@@ -278,7 +278,10 @@ public final class Inventory {
         if (player.distanceToSqr(recipient) > BRING_REACH_SQUARED) {
             throw new Rpc.RpcException(Rpc.INVALID_PARAMS, "toss recipient out of reach");
         }
-        Vec3 delta = recipient.getEyePosition().subtract(player.getEyePosition());
+        // Vanilla starts the drop 0.3 below our eyes and adds lift. Aim at
+        // the recipient's feet so a close throw lands within pickup reach.
+        Vec3 launch = player.getEyePosition().add(0, -0.3, 0);
+        Vec3 delta = recipient.position().subtract(launch);
         Look.applyLook(player, Math.atan2(-delta.x, -delta.z), Math.atan2(delta.y, Math.hypot(delta.x, delta.z)));
         // As for oriented placement, send rotation before the server judges the click.
         player.connection.send(new ServerboundMovePlayerPacket.Rot(
