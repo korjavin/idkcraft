@@ -50,11 +50,39 @@ match offline-mode logins, so the server rejects chat-sent commands.)
 | `BRAIN_TIMEOUT_MS` | `BRAIN_TICK_MS` | Per-call deadline for the remote brain |
 | `BOT_LEAVE_AFTER_MS` | `60000` | Nobody-online grace (ms) before the bot quits and re-polls; `0` disables (always on) |
 | `BOT_AUTONOMOUS` | `` (off) | `1`/`true` = stay and work with nobody online (free brain only); chat `autonomous on` does the same until restart |
+| `BOT_STANDALONE` | `` (off) | `1` runs a single bot with autonomous work, no chat commands, and greeting-only chat |
 | `BOT_SKILLS` | `` (off) | `1`/`true`/`yes` = load the promoted generated skills (`bot/skills/*.js`, [contract](skills/README.md)) into the recover/step menus. In compose `bot` reads `BOT_SKILLS` and `bot2` reads `BOT2_SKILLS`. Chat `skills off` lasts until restart; a skill that fails 3 times is banned until restart (`skill <name> banned`). Rollback = flag off |
 | `BOT_MEMORY_FILE` | `/app/memory/<name>.json` | Override for the disk-memory file (tests point it at a tmp file) |
 | `WORKER_NAME` | `` (off) | Hybrid worker (jlda.2): the Baritone worker's player name; empty disables the bridge entirely (zero behaviour diff) |
 | `WORKER_HOST` | `baritone` | Worker bridge host (the worker container's write-only console port) |
 | `WORKER_PORT` | `7777` | Worker bridge port |
+
+### Standalone Baritone on a separate server
+
+From the repository root, set `STANDALONE_HOST` to the Java server address and
+`STANDALONE_USERNAME` to the Minecraft Java profile name on the Microsoft
+account. Set `STANDALONE_PORT` when the server uses a port other than 25565.
+Use a server that permits automated play.
+
+```sh
+docker compose -f docker-compose.standalone.yml build
+docker compose -f docker-compose.standalone.yml run --rm --no-deps body --command login
+docker compose -f docker-compose.standalone.yml up -d
+docker compose -f docker-compose.standalone.yml logs -f bot body
+```
+
+Confirm the device-code login in Microsoft with the intended account and exit
+the login container before running `up`. The separate Compose project keeps
+Microsoft credentials and world memory in distinct local volumes and publishes
+no bridge ports. Use `docker compose -f docker-compose.standalone.yml down`
+to disconnect and retain both volumes.
+
+The bot ignores chat commands and replies «Хай» after two seconds to
+`hi` or `хай`. It stays online, builds a home, then searches for a separate
+castle site and uses the castle's terrain-preparation and construction steps.
+It uses the existing farm, stockpile, and supply-chest behaviors. When the
+server identifies a player as the source of damage, the bot attempts to flee
+before it fights back.
 
 Cost guards: with no player online the bot makes no brain calls at all (local
 idle decision, slow 10 s poll — 1 s while the melee reflex is swinging at a

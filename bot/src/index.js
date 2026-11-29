@@ -10,7 +10,8 @@ const stuck = require('./stuck')
 const { limitChat } = require('./chat-limit')
 const { UNSEEN_HOME_TICKS } = stuck
 const body = require('./body')
-const { handleChat, advancePendingSearch, clearPendingSearch, wakeBody } = require('./chat')
+const { handleChat, advancePendingSearch, clearPendingSearch, wakeBody, startStandaloneCastleSearch } = require('./chat')
+const standaloneMode = require('./standalone')
 const llmOrders = require('./llm-orders')
 const { createOrders } = require('./orders')
 const { eatReflex, EDIBLE_FOODS, breathReflex, BREATH_OXYGEN_LOW, BREATH_OXYGEN_FULL, meleeReflex, fleeReflex, installEquipGuard } = require('./reflexes')
@@ -108,7 +109,7 @@ const TARGET_GONE_TICKS = 10
 const ADOPT_GRACE = 5
 const FAR_FROM_SPAWN = 64
 
-function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, followName = '', leaveAfterMs = 0, onLeave = null, now = () => Date.now(), brainEngine = '', greeter = null, autonomous = false }) {
+function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, followName = '', leaveAfterMs = 0, onLeave = null, now = () => Date.now(), brainEngine = '', greeter = null, autonomous = false, standalone = false }) {
   // Hybrid worker (idkcraft-jlda.2): env read once here; empty WORKER_NAME
   // leaves every worker export a no-op (zero behaviour diff).
   try { worker.configure(process.env) } catch (_) { /* worker best-effort */ }
@@ -508,10 +509,19 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
       if (ctx.paused) return parkedTick()
       const { target, workAlone } = presence()
       if (workAlone) workTickFast = true
-      if (!target && !workAlone) return await aloneTick()
+      const playerDefense = standalone && ctx.playerDefense && bot.entity?.position
+      if (!target && !workAlone && !playerDefense) return await aloneTick()
       const state = tickState(target)
       const guarded = reflexGuards(state, calledBrain)
       if (guarded) return guarded
+      if (playerDefense) {
+        const action = standaloneMode.defend(bot, ctx, now())
+        if (action) {
+          workTickFast = true
+          return { decision: { action, sprint: false, source: 'player-defense' }, calledBrain }
+        }
+        if (!target && !workAlone) return await aloneTick()
+      }
       let decision = null
       // Enclosed (prod 2026-11-15): noPath on 3 distinct targets in 60 s -> open one own-build doorway.
       // A live stall-chooser pick (task.js genericTick) preempts the enclosed/recover reflexes.
@@ -643,6 +653,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
     try { doors.doorReflex(bot, ctx) } catch (_) { /* doors best-effort */ }
     // Roadside table pickup (owner 2026-11-18: one table per craft littered the map).
     try { require('./behaviours/tablespot').reclaimTable(bot, ctx) } catch (_) { /* reclaim best-effort */ }
+    if (standalone && ctx.work && !ctx.playerDefense && goal.timeWord(bot) === 'day') startStandaloneCastleSearch(bot, ctx, now())
     // Far-search slices (amb): at most ~120ms CPU here, completion chats.
     try { await advancePendingSearch(bot, { setLead: (order) => { clearStuck(); ctx.lead = order; ctx.leadTargetGone = 0; ctx.paused = false; ctx.gocastle = null; if (ctx.bring) { metrics.bring.inc({ outcome: 'cancelled', kind: (ctx.bring && ctx.bring.kind) || 'block' }); ctx.bring = null; bringMod.clearSearchLeg(ctx) } resetNightStep(); homeMod.releaseMeet(bot, ctx) }, clearStuck: () => { clearStuck() } }, ctx) } catch (_) { /* search never breaks the tick */ }
     // LLM order plan (vf8e.6): ctx reads only, next step's chat line or pin;
@@ -1586,22 +1597,29 @@ async function waitForWorkerLeave(bot, { waitMs = WORKER_LEAVE_WAIT_MS, pollMs =
 }
 
 const SESSION_BARREN = {} // castlefetch barren-chest marks per bot name, kept for the process
-function runOnce({ host, port, username, tickMs, brain, leaveAfterMs, followName, idleTickMs = IDLE_TICK_MS, brainEngine = '', autonomous = false, createBot = (opts) => mineflayer.createBot(opts), pingFn = require('minecraft-protocol').ping, bodyTag = '' }) {
+function runOnce({ host, port, username, tickMs, brain, leaveAfterMs, followName, idleTickMs = IDLE_TICK_MS, brainEngine = '', autonomous = false, standalone = false, auth = 'offline', createBot = (opts) => mineflayer.createBot(opts), pingFn = require('minecraft-protocol').ping, bodyTag = '' }) {
+  if (standalone) {
+    followName = ''
+    leaveAfterMs = 0
+    autonomous = true
+  }
   return new Promise((resolve) => {
     const bot = createBot({
       host,
       port,
       username,
-      auth: 'offline' // offline-mode server; see README for the online-mode note
+      auth
     })
     bot.loadPlugin(pathfinder)
     // idkcraft-vewo.3: on login, not here — mineflayer installs bot.chat when its plugins inject.
-    bot.once('login', () => limitChat(bot))
+    if (standalone) standaloneMode.installChat(bot, username)
+    else bot.once('login', () => limitChat(bot))
     let wantQuit = false
     const ticker = createTicker({
-      bot, brain, tickMs, idleTickMs, followName, leaveAfterMs, brainEngine, autonomous,
+      bot, brain, tickMs, idleTickMs, followName, leaveAfterMs, brainEngine, autonomous, standalone,
       onLeave: () => { void confirmLeave() }
     })
+    if (standalone) standaloneMode.installDefense(bot, bot._tickerCtx)
     // prod 2026-11-15 bot3: a chest found empty stays barren across reconnects (the ticker ctx is per connection).
     if (bot._tickerCtx) bot._tickerCtx.castleChestBarren = SESSION_BARREN[username] || (SESSION_BARREN[username] = {})
     // The streak only proves nobody is *visible*. Re-check the world-wide
@@ -1646,7 +1664,7 @@ function runOnce({ host, port, username, tickMs, brain, leaveAfterMs, followName
         const bp = bot.entity && bot.entity.position
         const sp = bot.spawnPoint
         const alone = tickCtx && tickCtx.autonomous && Object.keys(worker.players(bot)).length === 0
-        if (tickCtx && bp && sp && !alone && Math.hypot(bp.x - sp.x, bp.y - sp.y, bp.z - sp.z) > FAR_FROM_SPAWN && !findTarget(bot, followName)) {
+        if (!standalone && tickCtx && bp && sp && !alone && Math.hypot(bp.x - sp.x, bp.y - sp.y, bp.z - sp.z) > FAR_FROM_SPAWN && !findTarget(bot, followName)) {
           tickCtx.unseenTicks = UNSEEN_HOME_TICKS
         }
       } catch (_) { /* best-effort */ }
@@ -1665,7 +1683,7 @@ function runOnce({ host, port, username, tickMs, brain, leaveAfterMs, followName
       if (tickCtx && ticker && typeof ticker.selectResidence === 'function') ticker.selectResidence()
       // idkcraft-p4s: follow survives the deploy — adopt the remembered (or
       // sole) target before the first decision, so work mode never starts.
-      if (tickCtx && ticker && !followName && !flatMod.swarmHelper() && typeof ticker.setFollow === 'function') {
+      if (!standalone && tickCtx && ticker && !followName && !flatMod.swarmHelper() && typeof ticker.setFollow === 'function') {
         const adopted = startupFollow(bot, tickCtx.followName)
         if (adopted) ticker.setFollow(adopted)
       }
@@ -1677,7 +1695,7 @@ function runOnce({ host, port, username, tickMs, brain, leaveAfterMs, followName
       // tpd1: a swarm helper parks until a flat order (stand still, no homing walk).
       if (flatMod.swarmHelper()) ticker.stop()
       else if ((!tickCtx || (tickCtx.unseenTicks || 0) < UNSEEN_HOME_TICKS) && !followName && !followedNow) ticker.work()
-      if (typeof ticker.resumeFlat === 'function') ticker.resumeFlat() // vewo.8: after the follow/stop above
+      if (!standalone && typeof ticker.resumeFlat === 'function') ticker.resumeFlat() // vewo.8: after the follow/stop above
       ticker.start()
     })
     bot.on('spawn', () => { metrics.events.inc({ event: 'spawn' }); metrics.online.set(1); fightMod.equipGear(bot); console.log(kitLine(bot)) })
@@ -1691,7 +1709,7 @@ function runOnce({ host, port, username, tickMs, brain, leaveAfterMs, followName
     bot.on('message', (chatMsg, position, senderUuid) => {
       if (position === 'chat' && senderUuid) lastChatSender = { text: String(chatMsg), uuid: String(senderUuid) }
     })
-    bot.on('chat', (chatUsername, message) => {
+    if (!standalone) bot.on('chat', (chatUsername, message) => {
       const senderUuid = lastChatSender && lastChatSender.text.endsWith(message) ? lastChatSender.uuid : null
       handleChat(bot, ticker, chatUsername, message, senderUuid)
     })
@@ -1782,8 +1800,12 @@ function runArgsFor(sel, base) {
 }
 
 async function main() {
+  const standalone = process.env.BOT_STANDALONE === '1'
   const sel = selectBody(process.env)
   if (sel.fatal) fatal('body', sel.fatal)
+  if (standalone && Number(process.env.BOT_SWARM_I || 0) > 0) {
+    fatal('body', 'BOT_STANDALONE=1 requires a single bot')
+  }
   if (sel.idle) {
     console.log(process.env.BOT_SWARM_I ? 'swarm idle: BOT_SWARM_I >= BOT_SWARM_N' : 'v2 idle: BOT_USERNAME empty')
     setInterval(() => {}, 60000) // hold the loop: a bare await would drain and exit
@@ -1796,6 +1818,7 @@ async function main() {
   const port = parseInt(process.env.MC_PORT || '25565', 10)
   const username = process.env.BOT_USERNAME || 'IdkBot'
   const followName = process.env.BOT_FOLLOW || ''
+  const auth = standalone ? (process.env.MC_AUTH || 'offline') : 'offline'
   const brain = makeBrain(process.env)
   // 82zl: the opt-in prod brain carries a menu ask (menuAsk, PLANNER seam)
   // so the goal classifier arbitrates in prod; combat decide() stays the
@@ -1809,12 +1832,12 @@ async function main() {
     // 0 disables the leave: join immediately and stay on, like before.
     // Autonomous joins an empty server too: staying is the point. The chat
     // toggle (not the env const) decides, so 'autonomous off' lasts.
-    const autonomous = autonomousEffective(process.env)
+    const autonomous = standalone || autonomousEffective(process.env)
     if (joinWaits(process.env, username, leaveAfterMs, autonomous)) {
       await waitForPlayers({ host, port, pingFn, username, workerConfigured: worker.configured() })
       await sleep(JOIN_SETTLE_MS)
     }
-    await runOnce(runArgsFor(sel, { host, port, username, tickMs, brain, leaveAfterMs, followName, brainEngine, autonomous }))
+    await runOnce(runArgsFor(sel, { host, port, username, tickMs, brain, leaveAfterMs, followName, brainEngine, autonomous, standalone, auth }))
   }
 }
 

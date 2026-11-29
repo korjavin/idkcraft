@@ -62,6 +62,7 @@ public final class Lifecycle {
         if (packet instanceof ClientboundDamageEventPacket p) {
             JsonObject params = new JsonObject();
             params.addProperty("id", p.entityId());
+            if (p.sourceCauseId() >= 0) params.addProperty("sourceId", p.sourceCauseId());
             server.push("entityHurt", params);
         } else if (packet instanceof ClientboundTakeItemEntityPacket p) {
             JsonObject params = new JsonObject();

@@ -78,11 +78,13 @@ describe('bridge lifecycle events (idkcraft-neuc.10)', () => {
     const item = bot.entities['9']
     assert.ok(zombie && item)
     const seen = {}
-    bot.on('entityHurt', (e) => { seen.hurt = e })
+    bot.on('entityHurt', (e, source) => { seen.hurt = [e, source] })
     bot.on('playerCollect', (collector, collected) => { seen.collect = [collector, collected] })
     bot.on('entityGone', (e) => { seen.gone = e })
     transport.inject('entityHurt', { id: 7 })
-    assert.equal(seen.hurt, zombie)
+    assert.deepEqual(seen.hurt, [zombie, undefined])
+    transport.inject('entityHurt', { id: 7, sourceId: 9 })
+    assert.deepEqual(seen.hurt, [zombie, item])
     transport.inject('playerCollect', { collectorId: 7, itemId: 9 })
     assert.deepEqual(seen.collect, [zombie, item])
     transport.inject('entity.gone', { id: 9 })
