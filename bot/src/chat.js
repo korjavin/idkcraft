@@ -1047,11 +1047,8 @@ function castleChat(bot, ticker, playerName, cmd, broadcast) {
     }
     return `not right here (${why}) — looking for a castle spot within ${ctx.pendingSearch.cursor.radius} blocks…`
   }
-  if (broadcast && cmd === 'castle forget' && fleet.role(bot) === 'member' && (!st || st.fleetProject)) {
-    try {
-      const ticket = previousTicket || fleet.begin(bot)
-      if (previousTicket || fleet.read(bot, ticket)) fleet.retire(bot, ticket)
-    } catch (_) { return 'could not forget the fleet castle; try again' }
+  if (broadcast && cmd === 'castle forget' && previousTicket) {
+    try { fleet.retire(bot, previousTicket) } catch (_) { return 'could not forget the fleet castle; try again' }
   }
   if (leavingAway && !st) return 'left the fleet castle'
   if (broadcast && cmd === 'castle stop' && ctx.pendingSearch?.ticket) {

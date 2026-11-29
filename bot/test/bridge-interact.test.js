@@ -137,6 +137,20 @@ describe('bridge dig/place (idkcraft-neuc.7)', () => {
     assert.equal(bot.heldItem.name, 'wooden_shovel')
   })
 
+  it('rechecks a guarded dig after equipping in the adapter', async () => {
+    transport.state.inventory.push({ slot: 12, name: 'diamond_pickaxe', count: 1 })
+    await bot.refresh()
+    const block = bot.blockAt(new Vec3(6, 64, 5))
+    const pending = Promise.withResolvers()
+    bot.equip = () => pending.promise
+    const dig = bot.dig(block, undefined, undefined, () => bot.blockAt(block.position).name === block.name)
+    transport.inject('block.update', { x: 6, y: 64, z: 5, stateId: REGISTRY.blocksByName.andesite.defaultState })
+    pending.resolve()
+    await assert.rejects(dig, { code: 'STALE_INTERACTION' })
+    assert.deepEqual(transport.state.digLog || [], [])
+    assert.equal(bot.targetDigBlock, null)
+  })
+
   it('Baritone pauses across a dig while pathing and resumes after', async () => {
     bot._pathing = true
     await bot.dig(bot.blockAt(new Vec3(5, 64, 5)))

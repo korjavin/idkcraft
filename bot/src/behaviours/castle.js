@@ -2953,7 +2953,7 @@ function live(ctx, token) { return ctx.castleFlight && ctx.castleFlight.token ==
 async function placeFaced(bot, ref, c, canPlace) {
   if (typeof bot.lookAt === 'function') await bot.lookAt(new Vec3(c.x + 0.5, c.y + 0.5, c.z + 0.5))
   if (canPlace && !canPlace()) return false
-  if (typeof bot._placeBlockWithOptions === 'function') return bot._placeBlockWithOptions(ref.ref, ref.face, { forceLook: 'ignore' })
+  if (typeof bot._placeBlockWithOptions === 'function') return bot._placeBlockWithOptions(ref.ref, ref.face, { forceLook: 'ignore', ...(canPlace && { canPlace }) })
   return bot.placeBlock(ref.ref, ref.face)
 }
 
@@ -2992,7 +2992,7 @@ async function placeStairs(bot, ref, c, canPlace) {
   if (typeof bot.look === 'function') await bot.look(yaw, 0)
   if (canPlace && !canPlace()) return false
   if (typeof bot._placeBlockWithOptions === 'function') {
-    return bot._placeBlockWithOptions(ref.ref, ref.face, { forceLook: 'ignore', half: 'bottom', swingArm: 'right' })
+    return bot._placeBlockWithOptions(ref.ref, ref.face, { forceLook: 'ignore', half: 'bottom', swingArm: 'right', ...(canPlace && { canPlace }) })
   }
   return bot.placeBlock(ref.ref, ref.face)
 }
@@ -3116,7 +3116,7 @@ function placeCell(bot, ctx, st, c, item, now) {
         if (await placeFaced(bot, ref, c, canPlace) === false) return
       } else if ((c.kind === 'stairs' || c.kind === 'gate') && c.face) {
         if (await placeStairs(bot, ref, c, canPlace) === false) return
-      } else await bot.placeBlock(ref.ref, ref.face)
+      } else await bot.placeBlock(ref.ref, ref.face, canPlace ? { canPlace } : undefined)
       if (activeFlight(bot, ctx, st, token)) {
         // A stair that lands facing wrong is not done: strike it now so a
         // placement bug blocks after STRIKES instead of digging/relaying
@@ -3124,8 +3124,8 @@ function placeCell(bot, ctx, st, c, item, now) {
         if (c.kind === 'stairs' && c.face && !done(bot, c)) strike(ctx, st, c, 'wrong-facing', Date.now())
         else ctx.castleFails = null
       }
-    } catch (_) {
-      if (!activeFlight(bot, ctx, st, token)) return
+    } catch (err) {
+      if (err?.code === 'STALE_INTERACTION' || !activeFlight(bot, ctx, st, token)) return
       const occ = nameAt(bot, c)
       if (occ != null && done(bot, c)) { ctx.castleFails = null; return } // landed anyway (a prep fill: any filler)
       strike(ctx, st, c, occ || 'refused', Date.now()) // an occupant clears via digCell next tick
@@ -3148,11 +3148,12 @@ function jumpFill(bot, ctx, st, c, item) {
       await bot.equip(item, 'hand')
       bot.setControlState('jump', true)
       for (let i = 0; i < JUMP_TICKS && bodyPos(bot) && bodyPos(bot).y < c.y + 1; i++) await new Promise((res) => setTimeout(res, 50))
-      if (st.fleetProject && !fleetCanPlace(bot, ctx, st, c, below, token)) return
-      await bot.placeBlock(below, new Vec3(0, 1, 0))
+      const canPlace = st.fleetProject && (() => fleetCanPlace(bot, ctx, st, c, below, token))
+      if (canPlace && !canPlace()) return
+      await bot.placeBlock(below, new Vec3(0, 1, 0), canPlace ? { canPlace } : undefined)
       if (activeFlight(bot, ctx, st, token)) ctx.castleFails = null
-    } catch (_) {
-      if (activeFlight(bot, ctx, st, token) && !done(bot, c)) strike(ctx, st, c, 'refused', Date.now())
+    } catch (err) {
+      if (err?.code !== 'STALE_INTERACTION' && activeFlight(bot, ctx, st, token) && !done(bot, c)) strike(ctx, st, c, 'refused', Date.now())
     } finally {
       try { bot.setControlState('jump', false) } catch (_) { /* best-effort */ }
     }
@@ -3264,9 +3265,10 @@ function digCell(bot, ctx, st, c, now) {
   flight(ctx, 'digInFlight', c, async (token) => {
     try {
       if (tool) await bot.equip(tool, 'hand')
-      if (st.fleetProject && (!activeFlight(bot, ctx, st, token) || nameAt(bot, c) !== name ||
-        done(bot, c) || (c.prep && blueprint.protects(st, c, name)) || flat.threatenedByPlayer(othersOnly(bot), c.x, c.y, c.z))) return
-      await bot.dig(b)
+      const canDig = st.fleetProject && (() => activeFlight(bot, ctx, st, token) && nameAt(bot, c) === name &&
+        !done(bot, c) && !(c.prep && blueprint.protects(st, c, name)) && !flat.threatenedByPlayer(othersOnly(bot), c.x, c.y, c.z))
+      if (canDig && !canDig()) return
+      await bot.dig(b, undefined, undefined, canDig)
       if (activeFlight(bot, ctx, st, token)) {
         // Stairs relay (g0z.47): digging a mis-faced stair keeps the
         // wrong-facing strikes, so a placement bug blocks after STRIKES
@@ -3280,8 +3282,8 @@ function digCell(bot, ctx, st, c, now) {
         }
         if (spoilWalk(st, c) && !(c.prep && prepInReach(bot, ctx, c))) ctx.castlePickup = { x: c.x, y: c.y, z: c.z, ticks: 0 }
       }
-    } catch (_) {
-      if (activeFlight(bot, ctx, st, token) && nameAt(bot, c) !== 'air' && (!st.fleetProject || !done(bot, c))) strike(ctx, st, c, 'dig-refused', Date.now())
+    } catch (err) {
+      if (err?.code !== 'STALE_INTERACTION' && activeFlight(bot, ctx, st, token) && nameAt(bot, c) !== 'air' && (!st.fleetProject || !done(bot, c))) strike(ctx, st, c, 'dig-refused', Date.now())
     }
   })
 }

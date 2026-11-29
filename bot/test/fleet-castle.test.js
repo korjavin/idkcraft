@@ -10,6 +10,9 @@ const { createTicker, handleChat, advancePendingSearch } = require('../src/index
 const castle = require('../src/behaviours/castle')
 const blueprint = require('../src/castle')
 const fleet = require('../src/fleet-castle')
+const { BaritoneBot } = require('../src/bridge')
+const { FakeTransport } = require('../src/bridge/transport')
+const { trackPlaced, installPlaceTiming } = require('../src/behaviours/util')
 
 const names = ['BuilderA', 'BuilderB', 'BuilderC', 'BuilderD']
 const owner = 'Alex'
@@ -150,6 +153,62 @@ test('compare-and-publish rereads the winner, and a delayed proposal cannot reop
   fleet.retire(c.bot, ticket)
   assert.ok(fleet.isCurrent(c.bot, c.ctx.castle))
 })
+
+test('a delayed forget from a detached listener cannot retire the next fleet castle', async t => {
+  const { client } = setup(t)
+  const [fast, slow] = names.slice(0, 2).map(client)
+  fast.say(order)
+  slow.say(order)
+  fast.say('castle forget')
+  await slow.tickSearch()
+  assert.ok(!slow.ctx.castle)
+  fast.say(order)
+  slow.say('castle forget')
+  fast.activate()
+  assert.ok(fleet.isCurrent(fast.bot, fast.ctx.castle))
+})
+
+for (const change of ['peer places', 'project retired']) {
+  test(`V2 sends no place.once after ${change} while the selected slot is pending`, async t => {
+    const { client } = setup(t)
+    client(names[0]).activate()
+    const registry = require('minecraft-data')('26.1.2')
+    const transport = new FakeTransport({
+      pos: { x: 4.5, y: 64, z: 5.5, onGround: true },
+      blocks: { '5,64,5': 'dirt' }, inventory: [{ slot: 36, name: 'cobblestone', count: 32 }],
+    })
+    const bot = new BaritoneBot(transport, { Vec3, registry, username: names[0] })
+    await bot.start({ pollMs: 0 })
+    t.after(() => bot.stop())
+    const origin = { x: 0, y: 0, z: 0 }
+    const planCell = blueprint.absPlan(origin, 0, version).cells.find(c => c.y === 0 && c.kind === 'stone')
+    const site = { x: 5 - planCell.x, y: 65, z: 5 - planCell.z }
+    const ticket = fleet.begin(bot)
+    const anchor = fleet.publish(bot, ticket, { site, rot: 0, blueprintVersion: version })
+    const c = blueprint.absPlan(site, 0, version).cells[planCell.idx]
+    const st = { ...anchor, phase: 'body', blocked: {} }
+    const ctx = { castle: st, castleGoalIdx: c.idx }
+    trackPlaced(bot, ctx)
+    installPlaceTiming(bot)
+    bot.equip = async () => {} // already holding the intended stack
+    const pending = Promise.withResolvers()
+    bot._selectPending = pending.promise
+    const listeners = bot.listenerCount('blockUpdate')
+    castle.placeCell(bot, ctx, st, c, bot.heldItem, Date.now())
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(bot.listenerCount('blockUpdate'), listeners + 1, 'place reached bridge selection await')
+    if (change === 'peer places') {
+      transport.inject('block.update', { x: c.x, y: c.y, z: c.z, stateId: registry.blocksByName.andesite.defaultState })
+    } else fleet.retire(bot, ticket)
+    pending.resolve()
+    await new Promise(resolve => setImmediate(resolve))
+    assert.deepEqual(transport.state.placeLog || [], [])
+    assert.equal(bot.heldItem.count, 32)
+    assert.equal(ctx.placedTotal || 0, 0)
+    assert.equal(ctx.castleFails, undefined)
+    assert.equal(ctx.castleFlight, null)
+  })
+}
 
 test('addressing, private saves, owner gate, cancellation and stale or wrong-dimension members', async t => {
   const { client, dir } = setup(t)
