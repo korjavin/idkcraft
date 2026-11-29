@@ -220,19 +220,26 @@ describe('b2o: build here starts work in ticks, not just in the reply', () => {
     ]
     const ticker = createTicker({ bot, brain: { decide: async () => ({ action: 'idle' }) } })
     const ctx = bot._tickerCtx
-    const farm = { ordered: true, built: false, site: { x: 25, y: 64, z: 25 } }
+    const farm = { ordered: true, built: false, site: { x: 25, y: 64, z: 25 }, state: { buildCellsInFlight: true } }
     const farmbuild = require('../src/behaviours/farmbuild')
     const day = { time: 'day' }
     ctx.farmBuild = farm
+    let stopped = 0
+    bot.stopBuild = async () => {
+      stopped++
+      farm.state.buildCellsInFlight = false
+    }
     try {
       handleChat(bot, ticker, 'Steve', 'build here')
       assert.equal(bot.chats.at(-1), "I can't see you, come closer")
       assert.equal(farmbuild.feasible(day, bot, ctx), true, 'a rejected order leaves farm priority alone')
+      assert.equal(stopped, 0, 'a rejected order leaves the live batch alone')
 
       bot.players.Steve = visiblePlayer('Steve', 10)
       handleChat(bot, ticker, 'Steve', 'build here')
       assert.ok(bot.chats.some(line => line.startsWith('building a home at ')))
       assert.equal(ctx.farmBuild, farm)
+      assert.equal(stopped, 1, 'the old farm batch stops before house work starts')
       assert.equal((await ticker.tick()).decision.action, 'build')
       assert.equal(farmbuild.feasible(day, bot, ctx), false)
 

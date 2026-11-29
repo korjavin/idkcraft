@@ -557,7 +557,14 @@ function handleChat(bot, ticker, username, message, senderUuid) {
       return
     }
     if (ticker && typeof ticker.setHome === 'function') {
-      if (process.env.BOT_BODY === 'baritone') site.ownerRequestedBuild = true
+      if (process.env.BOT_BODY === 'baritone') {
+        site.ownerRequestedBuild = true
+        // Farm batches live on the farm's own builder state. A new house
+        // still uses the work lease, so the bridge needs an explicit stop.
+        if (lctx?.farmBuild?.state?.buildCellsInFlight && typeof bot.stopBuild === 'function') {
+          bot.stopBuild().catch(() => { /* builder's deadline still applies */ })
+        }
+      }
       ticker.setHome(site, { fresh: true })
     }
     if (ticker) ticker.work()
