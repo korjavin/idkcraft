@@ -654,7 +654,12 @@ function reforest(bot, ctx, target, state) {
   // A full pack banks through stockpile/deliver instead of scattering
   // drops (task.js preempts the same way for gather/forage).
   try {
-    if (require('./stockpile').packFull(bot, ctx)) {
+    const stock = require('./stockpile')
+    const { workCapacityBlocked } = require('./packroom')
+    const full = process.env.BOT_BODY === 'baritone' && ctx.work
+      ? !planting && (stock.slotReserved(bot, ctx) || workCapacityBlocked(bot, ctx, name => typeof name === 'string' && name.endsWith('_sapling')))
+      : stock.packFull(bot, ctx)
+    if (full) {
       finish(bot, ctx, r, 'pack-full')
       return
     }

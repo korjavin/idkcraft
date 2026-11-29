@@ -802,7 +802,11 @@ function digTick(bot, ctx, st, bp) {
   // no adopted chest and nobody online — the last slot is the bootstrap
   // chest craft's room. Fails (held, never day-latched) so stockpile banks.
   let reserved = false
-  try { reserved = !!require('./packroom').slotReserved(bot, ctx) } catch (_) { reserved = false }
+  try {
+    const pack = require('./packroom')
+    reserved = pack.slotReserved(bot, ctx) ||
+      pack.workCapacityBlocked(bot, ctx, name => name === 'cobblestone')
+  } catch (_) { reserved = false }
   if (reserved) {
     fail(bot, ctx, 'pack-full', new Error('pack full, banking first'))
     return
