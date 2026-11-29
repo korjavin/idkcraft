@@ -109,14 +109,17 @@ function control(bot, ctx, ep) {
     (!bot.pathfinder.goal || bot.pathfinder.goal === ep.goal)
 }
 function say(ep, action, outcome) {
-  console.log(`castle recovery target=${key(ep.cell)} action=${action} outcome=${outcome} calls=${ep.calls} attempts=${ep.actions}`)
+  console.log(`castle recovery target=${key(ep.cell)} action=${action} outcome=${outcome} calls=${ep.calls + Number(!!ep.paid)} attempts=${ep.actions}`)
+}
+function logEscalation(ep, outcome) {
+  console.log(`escalation target=${key(ep.cell)} kind=${ep.cell.kind} call=1 jev_calls=${ep.calls} plan=${ep.plan} outcome=${outcome}`)
 }
 function end(s, ep, now, outcome) {
   if (s.episode !== ep) return
-  if (ep.esc && ep.plan) console.log(`escalation target=${key(ep.cell)} kind=${ep.cell.kind} call=${ep.calls} plan=${ep.plan} outcome=${outcome}`)
-  // Only a real planner invocation spends the lifetime episode budget.
-  // Paid calls stay charged even when a later fight/timeout preempts them.
-  if (ep.calls === 0) ep.entry.recoveries = Math.max(0, ep.entry.recoveries - 1)
+  if (ep.esc && ep.plan) logEscalation(ep, outcome)
+  // Unused episodes are refunded. An attempted local action on the opt-in
+  // path spends a slot even if the world never needed a planner call.
+  if (ep.calls === 0 && !ep.paid && !(ep.localFirst && ep.actions > 0)) ep.entry.recoveries = Math.max(0, ep.entry.recoveries - 1)
   ep.cancelled = true
   s.cooldown.set(ep.cell.idx, now + BACKOFF_MS)
   s.until = now + 30000 // many old holes must not create one model call per tick
@@ -228,9 +231,10 @@ function effect(bot, ep, a, hooks) {
   if (a.type === 'support' && name(bot, a.p) === a.itemName) return 'enabled'
   return 'unchanged'
 }
-function record(bot, ctx, s, ep, a, hooks) {
+function record(bot, ctx, s, ep, a, hooks, failure = 'unchanged') {
   if (!control(bot, ctx, ep) || ep.cancelled) return
-  const outcome = effect(bot, ep, a, hooks)
+  const observed = effect(bot, ep, a, hooks)
+  const outcome = observed === 'unchanged' ? failure : observed
   ep.recent.push({ id: a.id, signature: JSON.stringify(a.stamps), outcome })
   say(ep, a.id, outcome)
   ep.pending = false
@@ -298,23 +302,36 @@ async function act(bot, ctx, s, ep, a, hooks, afterWalk = false) {
 
 function tick(bot, ctx, st, cells, now, hooks) {
   const s = state(ctx, st)
+  const canEscalate = escalation(ctx)
   let ep = s.episode
-  if (ep && (!control(bot, ctx, ep) || now - ep.started >= (escalation(ctx) ? ESC_EPISODE_MS : EPISODE_MS) || (ep.pending && now - ep.waitAt >= WAIT_MS))) {
-    // Cancel only our state: a new body's goal must never be cleared by
-    // a stale episode or its late asynchronous completion.
+  if (ep) {
     const owned = control(bot, ctx, ep)
-    if (owned && ep.actions) {
-      try { if (typeof bot.stopBuild === 'function') Promise.resolve(bot.stopBuild()).catch(() => {}) } catch (_) { /* stop best-effort */ }
-      try { if (typeof bot.stopDigging === 'function') bot.stopDigging() } catch (_) { /* stop best-effort */ }
+    const interrupted = !owned || (ep.localFirst && !canEscalate) || now - ep.started >= (ep.localFirst ? ESC_EPISODE_MS : EPISODE_MS)
+    const actionExpired = ep.pending && now - ep.waitAt >= WAIT_MS
+    if (!interrupted && actionExpired && ep.localFirst && !ep.esc && ep.walk) {
+      const action = ep.walk
+      ep.walk = null
       if (ep.goal && bot.pathfinder.goal === ep.goal) bot.pathfinder.setGoal(null)
+      ep.goal = null
+      record(bot, ctx, s, ep, action, hooks, 'walk-timeout')
+      return true
     }
-    end(s, ep, now, owned ? 'timeout' : 'preempted')
-    return false
+    if (interrupted || actionExpired) {
+      // Cancel only our state: a new body's goal must never be cleared by
+      // a stale episode or its late asynchronous completion.
+      if (owned && ep.actions) {
+        try { if (typeof bot.stopBuild === 'function') Promise.resolve(bot.stopBuild()).catch(() => {}) } catch (_) { /* stop best-effort */ }
+        try { if (typeof bot.stopDigging === 'function') bot.stopDigging() } catch (_) { /* stop best-effort */ }
+        if (ep.goal && bot.pathfinder.goal === ep.goal) bot.pathfinder.setGoal(null)
+      }
+      end(s, ep, now, owned ? 'timeout' : 'preempted')
+      return false
+    }
   }
   if (!ep) {
     const c = eligible(bot, ctx, st, cells, now, hooks)
     if (!c) return false
-    ep = { castle: st, cell: Object.freeze({ ...c }), work: ctx.work, gen: stepGen(ctx), started: now,
+    ep = { castle: st, cell: Object.freeze({ ...c }), work: ctx.work, gen: stepGen(ctx), started: now, localFirst: canEscalate,
       calls: 0, actions: 0, recent: [], history: [], pending: false, goal: bot.pathfinder.goal || null }
     if (!control(bot, ctx, ep)) {
       const why = blocker(bot, ctx) || (ctx.step !== 'castle' ? `step-${ctx.step}` : 'goal-or-gen')
@@ -329,7 +346,7 @@ function tick(bot, ctx, st, cells, now, hooks) {
     s.episode = ep
   }
   st.status = `diagnosing obstacle at ${key(ep.cell)}`
-  if (escalation(ctx)) return escTick(bot, ctx, s, ep, now, hooks)
+  if (ep.esc) return escTick(bot, ctx, s, ep, now, hooks)
   if (ep.walk) {
     if (!bot.pathfinder.isMoving()) {
       const a = ep.walk, b = position(bot)
@@ -344,7 +361,11 @@ function tick(bot, ctx, st, cells, now, hooks) {
   if (ep.pending) return true
   if (ep.answer) {
     const a = ep.choices.find((o) => o.id === ep.answer.step)
-    if (!a || a.type === 'defer') { end(s, ep, now, a ? 'deferred' : 'invalid'); return true }
+    if (!a || a.type === 'defer') {
+      if (ep.localFirst) { ep.answer = null; ep.jevUnavailable = true }
+      else end(s, ep, now, a ? 'deferred' : 'invalid')
+      return true
+    }
     if (!unchanged(bot, a.stamps)) { ep.answer = null; ep.recent.push({ id: a.id, signature: JSON.stringify(a.stamps), outcome: 'world-changed' }); return true }
     if (a.type === 'clear') {
       const b = block(bot, a.p), req = tools.requirement(b)
@@ -365,21 +386,54 @@ function tick(bot, ctx, st, cells, now, hooks) {
     return true
   }
   if (!hooks.findItem(bot, ep.cell.kind, ctx) || name(bot, ep.cell) == null || hooks.done(bot, ep.cell)) { end(s, ep, now, 'unavailable-or-correct'); return false }
-  if (ep.calls >= MAX_CALLS || ep.actions >= MAX_ACTIONS) { end(s, ep, now, 'exhausted'); return true }
+  if (ep.calls >= MAX_CALLS || ep.actions >= MAX_ACTIONS) {
+    if (ep.localFirst) return escTick(bot, ctx, s, ep, now, hooks)
+    end(s, ep, now, 'exhausted')
+    return true
+  }
   const choices = menu(bot, ctx, ep, hooks)
-  if (choices.actions.length === 1) { end(s, ep, now, 'no-safe-action'); return true }
+  if (choices.actions.length === 1) {
+    if (ep.localFirst) return escTick(bot, ctx, s, ep, now, hooks)
+    end(s, ep, now, 'no-safe-action')
+    return true
+  }
   ep.choices = choices.actions
+  let choose = ctx.brain.plan
+  if (ep.localFirst) {
+    choose = ep.actions > 0 && choices.actions.length > 2 && !ep.jevUnavailable ? jevChoice(ctx) : null
+    if (!choose) {
+      const direct = choices.actions.find((a) => a.type === 'retry') || choices.actions[0]
+      ep.answer = { step: direct.id }
+      return true
+    }
+  }
   ep.pending = true; ep.waitAt = now
   const req = prompt(bot, ctx, ep, choices, hooks)
   Promise.resolve().then(() => {
     if (!control(bot, ctx, ep) || ep.cancelled) return null
     ep.calls++
-    return ctx.brain.plan(req)
+    return choose.call(ctx.brain, req)
   }).then(
-    (answer) => { if (control(bot, ctx, ep) && !ep.cancelled) { ep.pending = false; ep.answer = answer && typeof answer.step === 'string' ? { step: answer.step } : { step: '' } } },
-    () => { if (control(bot, ctx, ep) && !ep.cancelled) end(s, ep, Date.now(), 'planner-unavailable') },
+    (answer) => {
+      if (!control(bot, ctx, ep) || ep.cancelled) return
+      ep.pending = false
+      const lowConfidence = ep.localFirst && typeof answer?.confidence === 'number' && answer.confidence < 0.5
+      ep.answer = { step: !lowConfidence && typeof answer?.step === 'string' ? answer.step : '' }
+    },
+    () => {
+      if (!control(bot, ctx, ep) || ep.cancelled) return
+      if (ep.localFirst) { ep.pending = false; ep.answer = { step: '' } }
+      else end(s, ep, Date.now(), 'planner-unavailable')
+    },
   )
   return true
+}
+
+function jevChoice(ctx) {
+  if (typeof ctx.brain.jevPlan === 'function') return ctx.brain.jevPlan
+  const key = process.env.TYPESAFE_API_KEY
+  // The general brain.plan slot can be an LLM. Known choices use keyed JEV.
+  return key && ctx.brain.planner !== 'none' ? require('../brain').planner(key, undefined, ESC_TIMEOUT_MS).plan : null
 }
 
 // --- 8hx3: generic LLM escalation over safe primitives (CASTLE_LLM_ESCALATION=1).
@@ -419,6 +473,7 @@ function observe(bot, ctx, ep, hooks) {
     bot: b && { x: Math.floor(b.x), y: Math.floor(b.y), z: Math.floor(b.z) },
     bot_grid: voxelSlice(bot, ctx), legend: LEGEND,
     inventory: (bot.inventory.items() || []).map((it) => `${it.name}x${it.count}`),
+    known_attempts: ep.recent.map(({ id, outcome }) => ({ action: id, outcome })),
     history: ep.history.slice(-12),
   }
 }
@@ -531,9 +586,9 @@ function escTick(bot, ctx, s, ep, now, hooks) {
     })
     return true
   }
-  if (ep.plan) console.log(`escalation target=${key(ep.cell)} kind=${ep.cell.kind} call=${ep.calls} plan=${ep.plan} outcome=unfinished`)
-  if (ep.calls >= MAX_CALLS) {
-    try { bot.chat(`castle ${key(ep.cell)}: stuck on this ${ep.cell.kind} after ${ep.calls} tries, please help`) } catch (_) { /* chat best-effort */ }
+  if (ep.plan) logEscalation(ep, 'unfinished')
+  if (ep.paid) {
+    try { bot.chat(`castle ${key(ep.cell)}: stuck on this ${ep.cell.kind} after ${ep.actions} tries, please help`) } catch (_) { /* chat best-effort */ }
     ep.plan = null
     end(s, ep, now, 'ask-owner')
     return true
@@ -544,7 +599,7 @@ function escTick(bot, ctx, s, ep, now, hooks) {
   ep.pending = true; ep.waitAt = now
   Promise.resolve().then(() => {
     if (!control(bot, ctx, ep) || ep.cancelled) return null
-    ep.calls++
+    ep.paid = true
     return ask(obs)
   }).then((ans) => {
     if (!control(bot, ctx, ep) || ep.cancelled) return
