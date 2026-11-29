@@ -1,14 +1,20 @@
 'use strict'
 
 const { goals } = require('mineflayer-pathfinder')
-const { clearGoal, issueGoal, denyReason, isOwnPlaced, isTreeLog, say } = require('./util')
+const Vec3 = require('vec3')
+const { clearGoal, issueGoal, denyReason, inHouseFootprint, isInteractRef, isOwnPlaced, isTreeLog, say } = require('./util')
 const { withChest, INTERACT_REACH } = require('./packroom')
 const { carried, requirement } = require('./toolprep')
+const { blocksAccess } = require('./placesafe')
 
 const BATCH_LOGS = 8
 const WALK_MS = 20000
 const PICKUP_MS = 12000
 const CHEST_RADIUS = 32
+const PLACE_ATTEMPTS = 4
+const NEW_CHESTS_PER_BATCH = 2
+const AIR = new Set(['air', 'cave_air', 'void_air'])
+const SIDES = [[1, 0], [-1, 0], [0, 1], [0, -1]]
 const WOOD = /^(?:(?!stripped_).+_log|crimson_stem|warped_stem)$/
 
 function count(bot, name) {
@@ -36,10 +42,9 @@ function prepare(bot, center, radius) {
   const logs = targets(bot, center, radius)
   if (!logs.length) return 'no trees found in that area'
   const storage = chests(bot, center)
-  if (!storage.length) return 'place a chest within 32 blocks of the clearing first'
   const base = new Map()
   for (const item of bot.inventory.items()) base.set(item.name, (base.get(item.name) || 0) + item.count)
-  return { logs, storage, base, wood: new Set(), cut: 0, stored: 0, missed: 0, skipped: 0, batch: 0, chestIndex: 0 }
+  return { logs, storage, base, wood: new Set(), cut: 0, stored: 0, used: 0, missed: 0, skipped: 0, batch: 0, chestIndex: 0 }
 }
 
 function cancel(bot, ctx) {
@@ -49,20 +54,25 @@ function cancel(bot, ctx) {
   if (ctx.deforestFlight === 'dig' && bot.targetDigBlock) bot.stopDigging?.()
 }
 
+function pause(ctx) {
+  if (ctx.deforest) ctx.deforest.paused = true
+}
+
 function finish(bot, ctx, job, why = '') {
   cancel(bot, ctx)
   const remaining = job.logs.length + job.skipped
-  say(bot, `deforest ${why ? 'stopped: ' + why : remaining || job.missed ? 'partly complete' : 'done'} — cut ${job.cut}, stored ${job.stored} planks${remaining ? `, ${remaining} targets left` : ''}${job.missed ? `, ${job.missed} drops missed` : ''}`)
+  const used = job.used ? `, used ${job.used} planks for storage` : ''
+  say(bot, `deforest ${why ? 'stopped: ' + why : remaining || job.missed ? 'partly complete' : 'done'} — cut ${job.cut}, stored ${job.stored} planks${used}${remaining ? `, ${remaining} targets left` : ''}${job.missed ? `, ${job.missed} drops missed` : ''}`)
 }
 
-function walk(bot, ctx, job, p, range, key, now) {
+function walk(bot, ctx, job, p, range, key, now, goal = new goals.GoalNear(p.x, p.y, p.z, range)) {
   const pos = bot.entity.position
   const dist = pos.distanceTo(p.offset(0.5, 0, 0.5))
   if (job.walk?.key !== key) job.walk = { key, dist, at: now }
   if (dist < job.walk.dist - 0.5) job.walk = { key, dist, at: now }
   if (now - job.walk.at >= WALK_MS) return false
   if (ctx.lastGoalKey !== key || !bot.pathfinder.goal) {
-    issueGoal(bot, ctx, new goals.GoalNear(p.x, p.y, p.z, range), key, false)
+    issueGoal(bot, ctx, goal, key, false)
   }
   return true
 }
@@ -104,6 +114,142 @@ function dropTick(bot, ctx, job, now) {
   clearGoal(bot, ctx)
 }
 
+function chestSupport(bot, ctx, p) {
+  if (bot.entity.position.floored().equals(p) || inHouseFootprint(ctx.home, p) || blocksAccess(bot, p.x, p.y, p.z)) return null
+  const castle = require('../castle')
+  if (castle.anyCastle(ctx, st => castle.inFootprint(st, p))) return null
+  const farm = ctx.farmBuild?.site
+  if (farm) {
+    const { W, D } = require('../farm-plan')
+    if (p.x >= farm.x && p.x < farm.x + W && p.z >= farm.z && p.z < farm.z + D) return null
+  }
+  if (!AIR.has(bot.blockAt(p)?.name) || !AIR.has(bot.blockAt(p.offset(0, 1, 0))?.name)) return null
+  if (SIDES.some(([x, z]) => bot.blockAt(p.offset(x, 0, z))?.name === 'chest')) return null
+  const below = bot.blockAt(p.offset(0, -1, 0))
+  return below?.boundingBox === 'block' && !isInteractRef(below.name) && !denyReason(bot, below, ctx) ? below : null
+}
+
+function findChestSpot(bot, ctx, tried) {
+  const feet = bot.entity.position.floored()
+  const spots = []
+  for (let x = -4; x <= 4; x++) {
+    for (let z = -4; z <= 4; z++) {
+      for (let y = -1; y <= 1; y++) spots.push(feet.offset(x, y, z))
+    }
+  }
+  spots.sort((a, b) => a.distanceTo(feet) - b.distanceTo(feet))
+  return spots.find(p => !tried.has(String(p)) && chestSupport(bot, ctx, p))
+}
+
+function placeChest(bot, ctx, job, chest, now) {
+  const tried = job.triedSpots || (job.triedSpots = new Set())
+  const p = job.chestSpot || (job.chestSpot = tried.size < PLACE_ATTEMPTS && findChestSpot(bot, ctx, tried))
+  if (!p) { finish(bot, ctx, job, 'no safe reachable chest spot; keeping the planks'); return }
+  const reject = () => {
+    tried.add(String(p))
+    job.chestSpot = null
+    clearGoal(bot, ctx)
+  }
+  if (bot.entity.position.distanceTo(p.offset(0.5, 0.5, 0.5)) > INTERACT_REACH) {
+    if (!walk(bot, ctx, job, p, 2, `deforest:storage:${p}`, now)) reject()
+    return
+  }
+  clearGoal(bot, ctx)
+  run(bot, ctx, job, 'chest placement', async (active) => {
+    try {
+      await bot.equip(chest, 'hand')
+      if (!active() || job.paused) return
+      const support = chestSupport(bot, ctx, p)
+      if (support) await bot.placeBlock(support, new Vec3(0, 1, 0))
+    } catch (_) { /* use the observed block to decide */ }
+    if (!active()) return
+    if (bot.blockAt(p)?.name !== 'chest') {
+      if (!job.paused) reject()
+      return
+    }
+    job.storage.push(p)
+    job.chestSpot = null
+    job.chestNeeded = false
+    job.newChests = (job.newChests || 0) + 1
+    tried.clear()
+    require('./stockpile').rememberChests(ctx, [p])
+  })
+}
+
+function provision(bot, ctx, job, planks, now) {
+  if (job.newChests >= NEW_CHESTS_PER_BATCH) {
+    finish(bot, ctx, job, 'new chests could not take the harvest; keeping the planks')
+    return
+  }
+  const chest = bot.inventory.items().find(item => item.name === 'chest')
+  if (chest) { placeChest(bot, ctx, job, chest, now); return }
+  const craft = require('./craft')
+  const { standingTable, mixPlanks } = require('./craftany')
+  const tables = require('./tablespot')
+  const station = job.storageTable
+  let table = station && bot.blockAt(station.pos)?.name === 'crafting_table'
+    ? station : job.tableUnreachable ? null : standingTable(bot, ctx)
+  if (!job.tableUnreachable) {
+    const pos = tables.seenTable(bot, bot.entity.position)
+    const block = pos && bot.blockAt(pos)
+    if (block?.name === 'crafting_table' && (!table ||
+        tables.dist3(bot.entity.position, pos) < tables.dist3(bot.entity.position, table.pos))) table = { block, pos }
+  }
+  const carriedTable = count(bot, 'crafting_table') > 0
+  const need = table || carriedTable ? 8 : 12
+  const pack = Object.fromEntries(planks.map(name => [name, count(bot, name) - (job.base.get(name) || 0)]))
+  const total = Object.values(pack).reduce((n, amount) => n + amount, 0)
+  if (total < need) {
+    if (job.logs.length && bot.inventory.emptySlotCount() >= 2) {
+      job.batch = 0 // collect more of the ordered clearing before trying again
+      clearGoal(bot, ctx)
+    } else finish(bot, ctx, job, `need ${need} harvested planks for storage; keeping the planks`)
+    return
+  }
+  if (table && !craft.tableUsable(bot, table.block, table.pos)) {
+    if (!walk(bot, ctx, job, table.pos, 3, `deforest:table:${table.pos}`, now, craft.tableGoal(bot, table.pos))) {
+      job.storageTable = null
+      job.tableUnreachable = true
+      clearGoal(bot, ctx)
+    }
+    return
+  }
+  clearGoal(bot, ctx)
+  if (!table && carriedTable) {
+    job.tableTries = (job.tableTries || 0) + 1
+    if (job.tableTries > PLACE_ATTEMPTS) { finish(bot, ctx, job, 'no safe reachable crafting table'); return }
+    run(bot, ctx, job, 'crafting table placement', async (active) => {
+      const placed = await tables.tableFor(bot, ctx, {
+        local: true, active: () => active() && !job.paused, allowDig: false,
+      }).catch(() => null) // tablespot remembers rejected placement cells
+      if (placed && active()) job.storageTable = placed
+    })
+    return
+  }
+  const name = table ? 'chest' : 'crafting_table'
+  const type = bot.registry.itemsByName[name]?.id
+  const recipe = type == null ? null : bot.recipesAll?.(type, null, table?.block || null)?.[0]
+  const tailored = recipe && mixPlanks(bot, recipe, pack)
+  if (!tailored?.delta?.every(ingredient => ingredient.count >= 0 ||
+      planks.some(wood => bot.registry.itemsByName[wood]?.id === ingredient.id && pack[wood] >= -ingredient.count))) {
+    finish(bot, ctx, job, `no usable recipe for ${name}; keeping the planks`)
+    return
+  }
+  const before = count(bot, name)
+  if (name === 'chest') job.chestNeeded = true
+  run(bot, ctx, job, `${name} craft`, async (active) => {
+    try {
+      await craft.safeCraft(bot, tailored, 1, table?.block || null, { ctx, item: name, active: () => active() && !job.paused, keepInventory: true })
+      if (active() && !job.paused && count(bot, name) <= before) await craft.syncInventory(bot)
+    } finally {
+      job.used += Object.entries(pack).reduce((spent, [wood, amount]) =>
+        spent + Math.max(0, amount - Math.max(0, count(bot, wood) - (job.base.get(wood) || 0))), 0)
+    }
+    if (!active()) return
+    if (!job.paused && count(bot, name) <= before) throw new Error('craft did not land')
+  })
+}
+
 function bankTick(bot, ctx, job, now) {
   for (const name of job.wood) {
     const logs = count(bot, name) - (job.base.get(name) || 0)
@@ -124,8 +270,13 @@ function bankTick(bot, ctx, job, now) {
   }
   const planks = [...new Set([...job.wood].map(name => name.replace(/_(?:log|stem)$/, '_planks')))]
     .filter(name => count(bot, name) > (job.base.get(name) || 0))
+  if (!planks.length && job.chestNeeded && count(bot, 'chest') > 0) {
+    provision(bot, ctx, job, planks, now) // the final chest recipe may have spent the whole batch
+    return
+  }
   if (!planks.length) {
     job.batch = 0
+    job.newChests = 0
     job.wood.clear()
     job.chestIndex = 0
     if (!job.logs.length) finish(bot, ctx, job)
@@ -133,7 +284,7 @@ function bankTick(bot, ctx, job, now) {
   }
 
   const at = job.storage[job.chestIndex]
-  if (!at) { finish(bot, ctx, job, 'chests full or unreachable; carrying remaining planks'); return }
+  if (!at) { provision(bot, ctx, job, planks, now); return }
   if (bot.entity.position.distanceTo(at.offset(0.5, 0.5, 0.5)) > INTERACT_REACH) {
     if (!walk(bot, ctx, job, at, 2, `deforest:chest:${at}`, now)) job.chestIndex++
     return
@@ -166,7 +317,9 @@ function bankTick(bot, ctx, job, now) {
 
 function tick(bot, ctx, now) {
   const job = ctx.deforest
-  if (!job || ctx.deforestFlight || ctx.digInFlight || ctx.craftInFlight || bot.currentWindow) return
+  if (!job || ctx.deforestFlight || ctx.digInFlight || ctx.craftInFlight || ctx.gearInFlight ||
+      ctx.equipInFlight || ctx.stockpileInFlight || ctx.reclaimInFlight || bot.currentWindow) return
+  job.paused = false
   if (job.pickup) { dropTick(bot, ctx, job, now); return }
   if (job.batch >= BATCH_LOGS || !job.logs.length || (job.batch && bot.inventory.emptySlotCount() < 2)) {
     bankTick(bot, ctx, job, now)
@@ -212,4 +365,4 @@ function tick(bot, ctx, now) {
   }
 }
 
-module.exports = { prepare, cancel, tick }
+module.exports = { prepare, cancel, pause, tick }

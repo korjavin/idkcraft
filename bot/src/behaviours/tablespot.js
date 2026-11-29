@@ -85,7 +85,7 @@ function castleTableSpot(bot, ctx, bp, skip) {
 // the menu from re-picking us). Name checks are load-bearing: an air or
 // wrong block reads truthy, and activating it waits out the window timeout
 // instead of failing (live 26.1 lesson).
-function tableFor(bot, ctx, { local = false } = {}) {
+function tableFor(bot, ctx, { local = false, active = null, allowDig = true } = {}) {
   const nope = (why) => Promise.reject(new Error(why))
   const bp = bot.entity && bot.entity.position
   // Named sites (idkcraft-u07s): the log says which leg failed — pos (no
@@ -302,18 +302,22 @@ function tableFor(bot, ctx, { local = false } = {}) {
   let digCell = null
   if (!ref) { // pit/tunnel/wall-side stance: widen to any reachable floor, dig one out last
     const sp = stationSpot(bot, ctx, bp, skip)
-    if (sp) { ref = sp.ref; at = sp.at; digCell = sp.dig || null }
+    if (sp && (allowDig || !sp.dig)) { ref = sp.ref; at = sp.at; digCell = sp.dig || null }
   }
   if (!ref) return nope('no-table-ref')
   // mineflayer places the HELD item: hold the table or a planks block lands
   // (and reads truthy) where the table should be.
+  let expired = false
+  const canPlace = () => !expired && (!active || active())
   const run = async () => {
+    if (!canPlace()) return null
     if (digCell) await bot.dig(digCell)
     if (typeof bot.equip === 'function') {
       try {
         await bot.equip(tableItem, 'hand')
       } catch (_) { /* held already or bust: placement decides */ }
     }
+    if (!canPlace()) return null
     try {
       await bot.placeBlock(ref, face)
     } catch (err) {
@@ -355,11 +359,12 @@ function tableFor(bot, ctx, { local = false } = {}) {
   }
   // A hung placement must not wedge the menu (see the in-flight stickiness
   // in decide()): time out into the loud failure instead.
+  let timer
   const timeout = new Promise((_, reject) => {
-    const t = setTimeout(() => reject(new Error('table-timeout')), 15000)
-    if (t && typeof t.unref === 'function') t.unref()
+    timer = setTimeout(() => { expired = true; reject(new Error('table-timeout')) }, 15000)
+    timer?.unref?.()
   })
-  return Promise.race([run(), timeout])
+  return Promise.race([run(), timeout]).finally(() => clearTimeout(timer))
 }
 
 // Nearest standing crafting table within FAR_TABLE, or null.

@@ -513,10 +513,11 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
       if (!target && !workAlone && !playerDefense) return await aloneTick()
       const state = tickState(target)
       const guarded = reflexGuards(state, calledBrain)
-      if (guarded) return guarded
+      if (guarded) { deforest.pause(ctx); return guarded }
       if (playerDefense) {
         const action = standaloneMode.defend(bot, ctx, now())
         if (action) {
+          deforest.pause(ctx)
           workTickFast = true
           return { decision: { action, sprint: false, source: 'player-defense' }, calledBrain }
         }
@@ -537,6 +538,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
       }
       // Post-kill loot: walk over the drops before the step hunts on; a near hostile ends it.
       if (loot.tick(bot, ctx, urgentFight(state) || !!(state.hostile && state.hostile_distance < 10) || !!ctx.retreat)) {
+        deforest.pause(ctx)
         console.log(`decision source=reflex action=loot sprint=false dist=none ${pathSuffix()}`)
         return { decision: { action: 'loot', sprint: false, source: 'reflex' }, calledBrain }
       }
@@ -652,7 +654,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
     // runs ahead of every branch (paused, alone, normal) like unpin.
     try { doors.doorReflex(bot, ctx) } catch (_) { /* doors best-effort */ }
     // Roadside table pickup (owner 2026-11-18: one table per craft littered the map).
-    try { require('./behaviours/tablespot').reclaimTable(bot, ctx) } catch (_) { /* reclaim best-effort */ }
+    try { if (!ctx.deforest) require('./behaviours/tablespot').reclaimTable(bot, ctx) } catch (_) { /* reclaim best-effort */ }
     if (standalone && ctx.work && !ctx.playerDefense && goal.timeWord(bot) === 'day') startStandaloneCastleSearch(bot, ctx, now())
     // Far-search slices (amb): at most ~120ms CPU here, completion chats.
     try { await advancePendingSearch(bot, { setLead: (order) => { clearStuck(); ctx.lead = order; ctx.leadTargetGone = 0; ctx.paused = false; ctx.gocastle = null; if (ctx.bring) { metrics.bring.inc({ outcome: 'cancelled', kind: (ctx.bring && ctx.bring.kind) || 'block' }); ctx.bring = null; bringMod.clearSearchLeg(ctx) } resetNightStep(); homeMod.releaseMeet(bot, ctx) }, clearStuck: () => { clearStuck() } }, ctx) } catch (_) { /* search never breaks the tick */ }
@@ -945,6 +947,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
   }
 
   async function ordersDispatch(target, state, decision, calledBrain) {
+    if (decision.action === 'fight' || ctx.comehome || ctx.gocastle || ctx.lead || ctx.bring) deforest.pause(ctx)
     // Come-home is an explicit player order like lead: it owns the body
     // above follow/work, except fight which still preempts. Placed before
     // lead so an armed doorway exit runs ahead of any new order's path.

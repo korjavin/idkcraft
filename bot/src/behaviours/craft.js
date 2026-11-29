@@ -980,6 +980,7 @@ function chestCandidates(bot, ctx, packroom) {
 async function ensureRoom(bot, recipe, count, opts) {
   const res = resultOf(bot, recipe, opts && opts.item)
   if (roomFor(bot, res, count, recipe) !== false) return
+  if (opts?.keepInventory) throw new Error('inventory-full')
   // No room with a foreign cursor item held: removal clicks would swap
   // onto it and post-bank room reads would lie — fail honestly instead.
   // clearGrid already tried to put it back, so a stuck one means no room
@@ -1206,8 +1207,9 @@ async function safeCraft(bot, recipe, count, table, opts) {
   // The reserved last slot frees a junk slot too (vmzq.38): otherwise the
   // table -> sticks -> pickaxe chain stalls one op after the first shed.
   if (reserveBlocks(bot, recipe, count, opts) &&
-    (!(await freeSlot(bot, room)) || reserveBlocks(bot, recipe, count, opts))) throw new Error('inventory-full')
+    (opts?.keepInventory || !(await freeSlot(bot, room)) || reserveBlocks(bot, recipe, count, opts))) throw new Error('inventory-full')
   await paceWindowOp(bot)
+  if (opts?.active && !opts.active()) return
   if (!table) await clearGrid(bot)
   await ensureStacks(bot, recipe, count)
   try {
@@ -1216,7 +1218,7 @@ async function safeCraft(bot, recipe, count, table, opts) {
     // Free slot (g0z.26 R3, vmzq.38): any craft at zero empties drops one
     // policy-junk stack, else sheds one into a pillar, and retries room
     // once — the 36/36 exit. Anything else keeps the honest inventory-full.
-    if (!err || err.message !== 'inventory-full' || !(await freeSlot(bot, room))) throw err
+    if (opts?.keepInventory || !err || err.message !== 'inventory-full' || !(await freeSlot(bot, room))) throw err
     await ensureRoom(bot, recipe, count, opts)
   }
   // g0z.40 (the z80 race, gear.stopSteering, for every table caller): a
@@ -1224,6 +1226,7 @@ async function safeCraft(bot, recipe, count, table, opts) {
   // live here — craftany/equip/light/stockpile start at reach 4 while their
   // GoalNear range is 3 — steers the head off the table, the server ignores
   // the use: 20 s windowOpen timeouts (castle panes, pick upgrades).
+  if (opts?.active && !opts.active()) return
   if (table) clearGoal(bot, (opts && opts.ctx) || {})
   // Out of reach / sight fails at once with its own reason, never the 20 s
   // wait (rig: a latched craftany table used from 19 blocks away).
