@@ -680,6 +680,7 @@ describe('vf8e.25.7 single-drop toss faces the recipient', () => {
     const bot = mockBot({ spots, names, items: [{ name: 'stone_pickaxe', count: 1 }], playerPos: eyePos(30, 64, 0) })
     const seq = []
     bot.lookAt = async (p) => { seq.push(['look', p.x, p.y, p.z]); if (lookAt) lookAt(bot) }
+    bot.waitForTicks = async (ticks) => { seq.push(['wait', ticks]) }
     const toss = bot.toss
     bot.toss = async (...a) => { seq.push(['toss']); return toss(...a) }
     bot._moving = true
@@ -699,32 +700,42 @@ describe('vf8e.25.7 single-drop toss faces the recipient', () => {
   it('looks at the recipient eyes before the drop toss', async () => {
     const { bot, seq } = await run()
     const t = seq.findIndex((s) => s[0] === 'toss')
-    assert.ok(t > 0, `seq: ${JSON.stringify(seq)}`)
-    assert.deepEqual(seq[t - 1], ['look', 30, 64 + 1.8 * 0.9, 0])
+    assert.ok(t >= 2, `seq: ${JSON.stringify(seq)}`)
+    assert.deepEqual(seq.slice(t - 2, t), [['look', 30, 64 + 1.8 * 0.9, 0], ['wait', 1]])
     assert.deepEqual(bot.tossCalls, [[ITEMS.coal, null, 3]])
   })
-  it('v2: aims the drop at the current recipient and cancels before the queued toss', async () => {
+  it('v2: pre-aims low, allows two ticks for movement updates, and honors cancellation', async () => {
     const prev = process.env.BOT_BODY
     process.env.BOT_BODY = 'baritone'
-    const atReturn = (cancel) => {
+    const atReturn = (cancelAt) => {
       const bot = mockBot({ items: [{ name: 'coal', count: 3 }], playerPos: eyePos(30, 64, 0) })
       bot.entity.position = pos(31, 64, 0)
       bot.players.P.entity.id = 42
+      const seq = []
+      bot.lookAt = async (p) => { seq.push(['look', p.x, p.y, p.z]) }
+      bot.waitForTicks = async (ticks) => {
+        seq.push(['wait', ticks])
+        if (cancelAt === 'wait') bot._tickerCtx.bring = null
+      }
       const toss = bot.toss
       bot.toss = async (id, metadata, count, recipient) => {
-        if (cancel) bot._tickerCtx.bring = null
-        assert.equal(recipient(), cancel ? null : 42)
-        if (!cancel) return toss(id, metadata, count)
+        seq.push(['toss'])
+        if (cancelAt === 'queue') bot._tickerCtx.bring = null
+        assert.equal(recipient(), cancelAt === 'queue' ? null : 42)
+        if (!cancelAt) return toss(id, metadata, count)
       }
       bot._tickerCtx = { lastGoalKey: '', bring: { name: 'coal', want: 3, by: 'P', block: 'coal_ore', drop: 'coal', pos: null, phase: 'return', stalls: 0, lastPos: null, have: 3, announced: true } }
-      return bot
+      return { bot, seq }
     }
     try {
-      for (const cancel of [false, true]) {
-        const bot = atReturn(cancel)
+      for (const cancelAt of [null, 'wait', 'queue']) {
+        const { bot, seq } = atReturn(cancelAt)
         bring(bot, bot._tickerCtx, null, {})
         for (let k = 0; k < 5; k++) await flush()
-        assert.deepEqual(bot.tossCalls, cancel ? [] : [[ITEMS.coal, null, 3]], `cancel=${cancel}`)
+        const expected = [['look', 30, 64.3, 0], ['wait', 2]]
+        if (cancelAt !== 'wait') expected.push(['toss'])
+        assert.deepEqual(seq, expected, `cancel=${cancelAt}`)
+        assert.deepEqual(bot.tossCalls, cancelAt ? [] : [[ITEMS.coal, null, 3]], `cancel=${cancelAt}`)
       }
     } finally {
       if (prev === undefined) delete process.env.BOT_BODY

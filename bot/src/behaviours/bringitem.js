@@ -1933,11 +1933,16 @@ function capByLive(items, live) {
 // sends the live aim on the same tick as its throw.
 async function faceRecipient(bot, o) {
   try {
+    const v2 = process.env.BOT_BODY === 'baritone'
     const p = require('../worker').players(bot)[o && o.by]
     const e = p && p.entity
-    if (e && e.position && typeof bot.lookAt === 'function') await bot.lookAt(e.position.offset(0, (e.height || 1.8) * 0.9, 0), true)
-    // mineflayer sends the look with the next position packet: let it go out first.
-    if (process.env.BOT_BODY !== 'baritone' && typeof bot.waitForTicks === 'function') await bot.waitForTicks(1)
+    if (e && e.position && typeof bot.lookAt === 'function') {
+      // Match the bridge's feet aim from the vanilla drop point, 0.3 below the eyes.
+      const height = v2 ? 0.3 : (e.height || 1.8) * 0.9
+      await bot.lookAt(e.position.offset(0, height, 0), true)
+    } else if (v2) return
+    // Give the normal movement update time to send the new rotation before the toss.
+    if (typeof bot.waitForTicks === 'function') await bot.waitForTicks(v2 ? 2 : 1)
   } catch (_) { /* aim best-effort */ }
 }
 
