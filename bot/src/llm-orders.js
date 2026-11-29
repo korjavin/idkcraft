@@ -940,7 +940,7 @@ function unparkTask(ctx, o) {
 
 // Called only at a step boundary, never once per tick. A cancelled or
 // replaced order cannot install a late response into the new order.
-function replanBring(bot, ctx, o, observation, { rootSelfNeed = false } = {}) {
+function replanBring(bot, ctx, o, observation, { currentGoalSelfNeed = false } = {}) {
   const g = o.bringGoal
   if (!g || o.replanning || ctx.llmOrder !== o) return
   // 8hpy.2: a JEV-picked need never asks the LLM; it fails (tried in the episode).
@@ -964,14 +964,16 @@ function replanBring(bot, ctx, o, observation, { rootSelfNeed = false } = {}) {
   g.repeats = g.repeats || {}
   g.repeats[signature] = (g.repeats[signature] || 0) + 1
   if (g.repeats[signature] >= 3) {
-    // A player goal can still have an executable bring after the model
-    // repeatedly asks for the root as its own prerequisite.
-    if (rootSelfNeed && !g.rootAttempted) {
+    // The normal bring resolver may be able to fulfill the player order
+    // after the model loops on the root or a nested prerequisite.
+    if (currentGoalSelfNeed && !g.self && !g.rootAttempted) {
+      const reason = g.stack.length === 1 ? 'root self-need' : 'nested self-need'
+      g.stack.length = 1
       o.steps = [{ step: 'bring', item: g.item, count: g.remaining }]
       o.i = 0
       o.cur = null
       o.waitAt = null
-      console.log(`llm order fallback step=${label(o.steps[0])} reason=root self-need`)
+      console.log(`llm order fallback step=${label(o.steps[0])} reason=${reason}`)
       return
     }
     o.bringGoal = null
@@ -1043,7 +1045,7 @@ function startStep(bot, ctx, o, s, now) {
     const top = g.stack[g.stack.length - 1]
     if (top && top.item === s.item) {
       const playerRoot = g.stack.length === 1 && !g.self
-      return replanBring(bot, ctx, o, `cannot add ${s.item}: it is already the current goal; need one missing input of it, or ${playerRoot ? 'bring' : 'acquire'} it`, { rootSelfNeed: playerRoot })
+      return replanBring(bot, ctx, o, `cannot add ${s.item}: it is already the current goal; need one missing input of it, or ${playerRoot ? 'bring' : 'acquire'} it`, { currentGoalSelfNeed: true })
     }
     if (g.stack.some((x) => x.item === s.item)) return replanBring(bot, ctx, o, `cannot add ${s.item}: cycle (already on the goal stack)`)
     if (g.stack.length >= BRING_DEPTH) return replanBring(bot, ctx, o, `cannot add ${s.item}: depth limit ${BRING_DEPTH}`)

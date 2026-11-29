@@ -12,6 +12,7 @@ const { handleChat, createTicker } = require('../src/index')
 const llmOrders = require('../src/llm-orders')
 const bringbase = require('../src/behaviours/bringbase')
 const { resetLlmBudget, LLM_MODEL } = require('../src/brain')
+const { nextStepGen, stepFailed } = require('../src/step')
 
 function pos(x, y, z) {
   const p = { x, y, z, distanceTo: (q) => Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z), clone() { return pos(p.x, p.y, p.z) } }
@@ -447,20 +448,26 @@ describe('llm orders: flag on', () => {
     }
   })
 
-  it('v2 stops a repeated nested prerequisite cycle without a bring fallback', async () => {
+  it('v2 stops a repeated nested prerequisite cycle after a root bring attempt', async () => {
     const prev = process.env.BOT_BODY
     process.env.BOT_BODY = 'baritone'
     try {
       const bot = mockBot([{ name: 'torch', count: 1 }])
       const ticker = tickerFor(bot)
       const ctx = bot._tickerCtx
-      answer = '{"plan":[{"step":"need","item":"stick","count":1}]}'
+      answer = '{"plan":[{"step":"bring","item":"torch","count":1}]}'
       handleChat(bot, ticker, 'P', 'bring me torch 1')
+      await flush()
+      llmOrders.tick(bot, ctx)
+      assert.equal(ctx.bring?.name, 'torch')
+      bringbase.refuse(bot, ctx, 'not reachable')
+      answer = '{"plan":[{"step":"need","item":"stick","count":1}]}'
+      llmOrders.tick(bot, ctx)
       await flush()
       for (let i = 0; i < 4; i++) { llmOrders.tick(bot, ctx); await flush() }
       assert.equal(ctx.llmOrder, null)
       assert.ok(!ctx.bring)
-      assert.equal(calls.length, 4)
+      assert.equal(calls.length, 5)
       assert.ok(bot.lines.some((line) => line.includes('no progress')))
     } finally {
       if (prev === undefined) delete process.env.BOT_BODY
@@ -1623,6 +1630,65 @@ describe('llm orders: real-model bring reply shapes (vf8e.25.5)', () => {
   const bring = { bring: true }
 
   const needBucket = '{"plan":[{"step":"need","item":"bucket","count":1}]}'
+
+  for (const outcome of ['craft', 'refused', 'stopped']) {
+    it(`gives a repeated nested self-need one normal root attempt (${outcome})`, async () => v2(async () => {
+      const bot = mockBot([{ name: 'coal', count: 2 }, { name: 'oak_log', count: 2 }])
+      bot.registry = require('minecraft-data')('26.1.2')
+      const { Recipe } = require('prismarine-recipe')(bot.registry)
+      bot.recipesAll = (id, metadata) => Recipe.find(id, metadata)
+      const ticker = tickerFor(bot)
+      const ctx = bot._tickerCtx
+      const need = (item, count) => JSON.stringify({ plan: [{ step: 'need', item, count }] })
+      // Paper trace: gather finds no trees, then coal 4 is pushed and the model
+      // keeps asking for its own prerequisite despite having enough to craft.
+      queue(bot, ['{"plan":[{"step":"gather"}]}', need('coal', 4), need('coal', 4),
+        need('coal', 2), need('coal', 2), need('coal', 2),
+        need('torch', 4), need('torch', 4), need('torch', 4)])
+      handleChat(bot, ticker, 'P', 'bring me torch 4')
+      await flush()
+      llmOrders.tick(bot, ctx)
+      assert.equal(ctx.taskPlanStep, 'gather')
+      ctx.step = 'gather'
+      nextStepGen(ctx)
+      stepFailed(ctx, 'no-trees')
+      llmOrders.tick(bot, ctx)
+      await flush()
+      for (let i = 0; i < 5; i++) { llmOrders.tick(bot, ctx); await flush() }
+
+      assert.equal(calls.length, 6)
+      assert.match(calls[1].messages[0].content, /gather: failed:no-trees/)
+      assert.deepEqual(ctx.llmOrder?.bringGoal.stack, [{ item: 'torch', count: 4 }])
+      assert.deepEqual(ctx.llmOrder.steps, [{ step: 'bring', item: 'torch', count: 4 }])
+      assert.ok(!ctx.bring, 'normal dispatch runs on the next tick')
+      if (outcome === 'stopped') {
+        handleChat(bot, ticker, 'P', 'stop')
+        llmOrders.tick(bot, ctx)
+        assert.equal(ctx.llmOrder, null)
+        assert.ok(!ctx.bring)
+        assert.equal(calls.length, 6)
+        return
+      }
+
+      llmOrders.tick(bot, ctx)
+      assert.equal(ctx.bring?.name, 'torch')
+      assert.equal(ctx.bring.want, 4)
+      assert.equal(ctx.bring.by, 'P')
+      assert.equal(ctx.bring.phase, 'craft')
+      if (outcome === 'craft') return
+
+      bringbase.refuse(bot, ctx, 'recipient is unreachable')
+      llmOrders.tick(bot, ctx)
+      await flush()
+      assert.match(calls[6].messages[0].content, /bring torch 4: failed:refused \(recipient is unreachable\)/)
+      for (let i = 0; i < 3; i++) { llmOrders.tick(bot, ctx); await flush() }
+      assert.equal(ctx.llmOrder, null)
+      assert.equal(ctx.bring, null)
+      assert.equal(calls.length, 9)
+      assert.ok(bot.lines.some((line) => line.includes('no progress')))
+      assert.ok(!bot.lines.some((line) => line.includes('pickup not verified')))
+    }))
+  }
 
   it('gives a repeated root self-need one normal bring attempt and feeds back its refusal', async () => v2(async () => {
     const bot = mockBot([{ name: 'bucket', count: 3 }])
