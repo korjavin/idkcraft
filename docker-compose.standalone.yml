@@ -1,0 +1,32 @@
+name: idkcraft-standalone
+
+services:
+  body:
+    build: ./baritone
+    image: idkcraft-standalone-body
+    restart: unless-stopped
+    mem_limit: 2500m
+    environment:
+      BARITONE_API: "1"
+      BODY_JVM_ARGS: -Xmx1500m
+    volumes:
+      - microsoft-auth:/headlessmc/HeadlessMC/auth
+
+  bot:
+    build: ./bot
+    image: idkcraft-standalone-bot
+    restart: unless-stopped
+    depends_on: [body]
+    environment:
+      BOT_BODY: baritone
+      BOT_STANDALONE: "1"
+      BOT_USERNAME: ${STANDALONE_USERNAME:?Set the Java profile name}
+      MC_HOST: ${STANDALONE_HOST:?Set the Java server address}
+      MC_PORT: ${STANDALONE_PORT:-25565}
+      BRIDGE_HOST: body
+    volumes:
+      - memory:/app/memory
+
+volumes:
+  microsoft-auth:
+  memory:

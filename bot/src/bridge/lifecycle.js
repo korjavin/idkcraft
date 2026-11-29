@@ -7,7 +7,7 @@
 // mod push on the shared _dead latch so it can never double-emit. This
 // module folds them into the exact mineflayer emit
 // shapes bot/src/index.js wires (death/respawn no args, health after the
-// bot.health/food update, entityHurt (entity), playerCollect (collector,
+// bot.health/food update, entityHurt (entity, source), playerCollect (collector,
 // collected), kicked (reason, loggedIn), end (reason)). entityGone /
 // entitySpawn / playerJoined / playerLeft stay in entities.js (neuc.3).
 // physicsTick/move/forcedMove are synthesised in index.js at poll cadence.
@@ -60,7 +60,7 @@ function handleLifecycleEvent(bot, method, params) {
       bot.emit('health')
       return true
     case 'entityHurt':
-      bot.emit('entityHurt', entityById(bot, p.id))
+      bot.emit('entityHurt', entityById(bot, p.id), entityById(bot, p.sourceId) || undefined)
       return true
     case 'playerCollect':
       bot.emit('playerCollect', entityById(bot, p.collectorId), entityById(bot, p.itemId))

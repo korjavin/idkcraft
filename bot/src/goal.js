@@ -22,7 +22,7 @@ const PLANK_COUNT = buildMod.PLANK_COUNT
 const metrics = require('./metrics')
 const residence = require('./residence')
 const { recordAttempt, markAttemptStart } = require('./stall-state')
-const { failReason, isFinished, nextStepGen, chatStep, STEP_CHAT_SAME_MS, stepDone, stepFailed } = require('./step')
+const { failReason, isFinished, stepGen, nextStepGen, chatStep, STEP_CHAT_SAME_MS, stepDone, stepFailed } = require('./step')
 const { LOW_HP_GATE_MS, LOW_HP_GAP_MS, lowHpNoFood, lowHpGated } = require('./health-gate')
 
 // House budget and bounded-hold windows live in the leaf budget.js
@@ -189,7 +189,9 @@ const MENU = {
       // Deferred require (same cycle as registered() below): goal.js loads
       // inside the equip->craft->goal chain, so the mark is read at decide()
       // time, never at load time.
-      return (facts.scaffold || 0) < require('./behaviours/equip').SCAFFOLD_LOW
+      if ((facts.scaffold || 0) < require('./behaviours/equip').SCAFFOLD_LOW) return true
+      // Craftable armor (any tier the pack's materials make) with a table to hand.
+      return ((facts.table || 0) > 0 || !!facts.tablePlaced || !!facts.houseTable) && !!require('./behaviours/fight').armorCraftable(bot)
     },
     chat: () => 'on my own: rearming tools and blocks',
     verb: 'rearming',
@@ -1526,7 +1528,8 @@ function goalFacts(bot, ctx) {
   let unlit = 0
   try {
     const hh = ctx && ctx.home
-    if (hh && hh.site) unlit = require('./behaviours/light').countUnlit(bot, hh, ctx.lightSkip)
+    const lm = require('./behaviours/light')
+    if (hh && hh.site) unlit = lm.countUnlit(bot, hh, ctx.lightSkip) + lm.zoneUnlit(bot, ctx)
   } catch (_) { /* unscannable reads as lit: light yields, nothing churns */ }
   // Residence floors (g0z.28 residence.interior; hut/house: the floored
   // ctx.home.interior box). One predicate with home.isInside (revmux
@@ -1853,11 +1856,37 @@ function siteValidNow(bot, ctx) {
   ctx.skySiteProbe = { at: Date.now(), ok }
   return ok
 }
+const WORK_DWELL_MS = 90000
+const WORK_DWELL_EXEMPT = new Set(['rest', 'stay', 'gohome', 'shelter'])
+
+function workBlock(step) {
+  return STEP_ORDER.includes(step) && !WORK_DWELL_EXEMPT.has(step)
+}
+
+function workRetryHeld(ctx, step, now = Date.now()) {
+  const failure = ctx?.stepFail?.[step]
+  return now < (failure?.workRetryAt || 0) &&
+    (!failure.ownerOrder || failure.ownerOrder === orderedWork(ctx)?.order)
+}
+
+function orderedWork(ctx) {
+  const order = ctx?.farmBuild
+  return order?.ordered && !order.built ? { id: 'farmbuild', order } : null
+}
+
 function failHolds(ctx, name, text, bot) {
   try {
+    if (workRetryHeld(ctx, name)) return true
     if (SELF_ADVANCING[name]) return false
     if (emptyHeld(ctx, name)) return true
     const sf = ctx && ctx.stepFail && ctx.stepFail[name]
+    // A current owner order retries on a clock. Inventory, position and
+    // unrelated facts can change while recovery is making progress.
+    if (sf?.ownerOrder) {
+      if (orderedWork(ctx)?.order !== sf.ownerOrder) return false
+      if (Date.now() - sf.at < WORK_DWELL_MS) return true
+      if (!sf.status.startsWith('failed:no-effect-')) return false
+    }
     // Nothing workable (failed:idle, any step): yield for IDLE_RETRY_MS
     // whatever else drifts; a change in the step's own word releases it.
     // Only new work releases it: a stock-level flip (castle stone-batch <->
@@ -2002,10 +2031,104 @@ function shapeGoalMenu(names, model) {
 // BOT_MENU_ASK=1) and is read solely here — retreat/recover/bring read
 // brain.ask only, so they keep the FSM in prod. Manual 'brain jev|laya'
 // brains carry ask() and consult as before.
+// One asynchronous request per step boundary. The ticker continues to
+// arbitrate survival and orders while the request is in flight.
+function brainCatalogue(bot, ctx) {
+  if (typeof ctx.brainOptions !== 'function') return null
+  try {
+    return new Map(ctx.brainOptions(bot, ctx).map((option) => [option.id, option]))
+  } catch (_) { return null }
+}
+
+function finishWorkEpisode(bot, ctx, status, text) {
+  const run = ctx.workEpisode
+  if (!run) return
+  const progress = brainCatalogue(bot, ctx)?.get(run.choice)?.progress
+  require('./episodes').finishWork(ctx, stepGen(ctx), progress, status, text)
+}
+
+function noteWorkSkip(brain, ctx, why) {
+  if (!ctx || typeof brain?.workChoice !== 'function') return
+  const times = ctx.workSkipAt || (ctx.workSkipAt = {})
+  const now = Date.now()
+  if (times[why] != null && now - times[why] < 60000) return
+  times[why] = now
+  console.log(`brain work skip why=${why}`)
+}
+
+function workChoice(brain, ctx, bot, boundary, names, text, fsm, preferred) {
+  const catalogue = brainCatalogue(bot, ctx)
+  let options = names.filter((name) => {
+    if (name === 'rest') return false
+    const option = catalogue?.get(name)
+    return catalogue ? option?.feasible && !option.held : !!STEP_CRITERIA[name]
+  })
+  if (options.length < 2) {
+    noteWorkSkip(brain, ctx, 'no-alternatives')
+    return null
+  }
+  const now = Date.now()
+  const history = brain.workFeedback ? require('./episodes').workRates(ctx, options, now) : null
+  if (history) options = options.filter((id) => !history[id].coolingDown)
+  const first = options.includes(preferred) ? preferred : fsm
+  const fallback = { step: options.includes(first) ? first : (options[0] || fsm), source: 'fsm-fallback', fsm, model: 'jev' }
+  if (brain.workFeedback) fallback.workBy = 'fallback'
+  if (options.length === 0) return fallback
+  if (options.length === 1) return { ...fallback, step: options[0] }
+  let request = ctx.workChoice
+  if (!request || request.boundary !== boundary || request.brain !== brain) {
+    if (now < (ctx.workChoiceRetryAt || 0) || (request?.pending && now < request.until)) return fallback
+    request = ctx.workChoice = { boundary, brain, options, until: now + 3000, pending: true }
+    const ranked = history ? options.slice().sort((a, b) => history[b].successRate - history[a].successRate) : options
+    const criteria = Object.fromEntries(ranked.map((name) => [name, catalogue?.get(name)?.why || STEP_CRITERIA[name] || name]))
+    const inventory = {}
+    try {
+      for (const item of bot.inventory.items()) {
+        if (typeof item?.name === 'string' && Number.isFinite(item.count)) {
+          inventory[item.name] = (inventory[item.name] || 0) + item.count
+        }
+      }
+    } catch (_) { /* use the facts if inventory is unreadable */ }
+    const state = { facts: text, inventory, outcomes: (ctx.stepOutcomes || []).slice() }
+    if (catalogue) state.blocks = ranked.map((id) => {
+      const option = catalogue.get(id)
+      return { id, cost: option.cost ?? null, progress: option.progress ?? null }
+    })
+    if (history) state.history = history
+    if (options.includes(preferred)) state.previousPlan = preferred
+    Promise.resolve().then(() => brain.workChoice({
+      state, criteria,
+      instructions: 'Select the next executable action that advances the current work. Prefer measured progress and use block success estimates and recent outcomes to avoid repeating an approach that just failed in similar circumstances.',
+    })).then(
+      (answer) => {
+        request.pending = false
+        if (Date.now() <= request.until) request.answer = answer
+      },
+      () => { request.pending = false },
+    )
+  }
+  if (request.pending && now < request.until) return { step: null, source: 'jev-work-pending', fsm, model: 'jev' }
+  const answer = request.answer
+  if (request.options.includes(answer?.step) && options.includes(answer.step) && (answer.confidence == null || answer.confidence >= 0.5)) {
+    const choice = { step: answer.step, source: 'jev-work', fsm, model: 'jev' }
+    if (brain.workFeedback) {
+      choice.workBy = 'jev'
+      choice.confidence = answer.confidence
+    }
+    return choice
+  }
+  ctx.workChoiceRetryAt = now + 15000
+  return fallback
+}
+
 async function chooseStep(brain, facts, feasible, home, extra, ctx = null) {
   const names = STEP_ORDER.filter((n) => feasible.includes(n))
   const text = goalText(facts, home)
   const fsm = goalFsm(facts, names)
+  const skip = (step, why) => {
+    noteWorkSkip(brain, ctx, why === 'only-option' ? extra?.hardPin || why : why)
+    return { step, source: why, fsm, model: null }
+  }
   // Deadlock escalation (idkcraft-u19u phase C): the work-mode twin of the
   // task-executive watchdog, owned by task.js (goal.js never requires the
   // task layer, oqul.1). Observes every re-decide — rest-only menus
@@ -2013,26 +2136,36 @@ async function chooseStep(brain, facts, feasible, home, extra, ctx = null) {
   // back. Null runs the existing path byte-identical.
   if (extra && typeof extra.deadlock === 'function') {
     const deadlock = extra.deadlock(brain, facts, feasible, home, extra, fsm)
-    if (deadlock) return deadlock
+    if (deadlock) {
+      noteWorkSkip(brain, ctx, 'deadlock-rule')
+      return deadlock
+    }
   }
-  if (names.length <= 1) return { step: names[0] || 'rest', source: 'only-option', fsm, model: null }
+  if (names.length <= 1) return skip(names[0] || 'rest', 'only-option')
   // bhz2: the night safety steps are a rule, not a preference — the model never overrides them.
   // xhqv: shelter too — a latched gohome hands the night to shelter, and a
   // model re-pick to a day step would undo the latch.
-  if (fsm === 'stay' || fsm === 'gohome' || fsm === 'shelter') return { step: fsm, source: 'night-rule', fsm, model: null }
+  if (fsm === 'stay' || fsm === 'gohome' || fsm === 'shelter') return skip(fsm, 'night-rule')
   // Owner order rule (prod 2026-11-19 bot2: 'build farm' lost to the castle-rule tidy):
   // a standing owner order for a step outranks the castle and fun rules while it is feasible.
-  const fbo = ctx && ctx.farmBuild
-  if (fbo && fbo.ordered && !fbo.built && names.includes('farmbuild')) return { step: 'farmbuild', source: 'order-rule', fsm, model: null }
-  if (fsm === 'fun') return { step: fsm, source: 'fun-rule', fsm, model: null }
+  const order = orderedWork(ctx)
+  if (order && names.includes(order.id)) return skip(order.id, 'order-rule')
+  if (fsm === 'fun') return skip(fsm, 'fun-rule')
   // Castle rule (vmzq.19 R2, major 2, the night-rule precedent): a runnable
-  // castle is a rule, not a preference — run3's laya picked equip then
+  // castle normally leads — run3's laya picked equip then
   // beds over a feasible castle and walked 500 blocks home. The model is
-  // consulted only when the castle cannot run now.
+  // consulted for a soft plan or recovery from a held owner farm as well.
   // vmzq.37: the pickless rearm (goalFsm) rides the same rule.
   // vmzq.50: the return-to-site walk rides it too — displaced, the model
   // must not wander to forage/explore instead of walking back.
-  if (fsm === 'castle' || fsm === 'castlefetch' || fsm === 'gocastle' || fsm === 'sitebed' || (fsm === 'equip' && picklessCastle(facts, names))) return { step: fsm, source: 'castle-rule', fsm, model: null }
+  const recoveryChoice = extra?.workBoundary && (extra.preferred || extra.orderRecovery)
+  if ((!recoveryChoice && (fsm === 'castle' || fsm === 'castlefetch')) || fsm === 'gocastle' || fsm === 'sitebed' || (fsm === 'equip' && picklessCastle(facts, names))) return skip(fsm, 'castle-rule')
+  if (ctx && facts.time === 'day' && extra?.workBoundary && typeof brain?.workChoice === 'function') {
+    const choice = workChoice(brain, ctx, extra.bot, extra.workBoundary, names, text, fsm, extra.preferred)
+    if (choice) return choice
+  }
+  if (extra?.preferred && names.includes(extra.preferred)) return skip(extra.preferred, 'task-plan')
+  if (!extra?.workBoundary) noteWorkSkip(brain, ctx, facts.time === 'day' ? 'running-step' : 'night-rule')
   // Strategic choice (idkcraft-u19u phase 2): the multi-option day
   // work-menu branch goes through the task-owned strategic chooser (wired
   // via ctx by taskTick — goal.js never requires the task layer, oqul.1).
@@ -2629,7 +2762,9 @@ function textForce(prev, facts, bot, ctx, status, text) {
     if (k) seen = goalText({ ...facts, known: k }, ctx.home)
   }
   if (seen === (typeof ctx.heldText === 'string' ? ctx.heldText : ctx.goalText)) return false
-  if (FORCES.some((f) => f.kind === 'word' && f.fires(prev, facts, ctx, status, bot, text))) return true
+  const ownsPlan = ctx.stepPick?.step === prev && ctx.stepPick.source === 'task-plan' && facts.pinned === prev
+  if (FORCES.some((f) => f.kind === 'word' && !(ownsPlan && ctx.llmOrder?.choose && f.name === 'castle-word') &&
+      f.fires(prev, facts, ctx, status, bot, text))) return true
   // qxql.1: the FSM answer moving to castle mid-leg is the same cut.
   if (fetchLegCommitted(prev, ctx, status)) {
     ctx.heldText = seen
@@ -2637,7 +2772,7 @@ function textForce(prev, facts, bot, ctx, status, text) {
   }
   const pick = ctx.stepPick
   if (!pick || pick.step !== prev || typeof pick.fsm !== 'string') return true
-  if (pick.source === 'task-plan' && facts.pinned === prev) {
+  if (ownsPlan) {
     ctx.heldText = seen
     return false
   }
@@ -2773,6 +2908,10 @@ function recordOutcome(bot, ctx, facts, prev, status, finished, text) {
       const old = ctx.stepFail[prev]
       const bp = bot && bot.entity && bot.entity.position
       const rec = { status, text, pos: bp ? { x: bp.x, y: bp.y, z: bp.z } : null, at: Date.now() }
+      const order = orderedWork(ctx)
+      const pick = ctx.stepPick
+      if (order?.id === prev) rec.ownerOrder = pick?.workUntil && pick.ownerOrder ? pick.ownerOrder : order.order
+      if (workBlock(prev) && pick?.step === prev && pick.workUntil > rec.at) rec.workRetryAt = pick.workUntil
       // prkh: the fetch hold parks one kind — carry the failed kind the
       // behaviour stamped (castlefetchFailKind), so other kinds still run.
       // Consumed (revmux 01 core-1): an unstamped later failure must fall
@@ -2913,7 +3052,7 @@ function stickyHold(bot, ctx, facts, prev, status, finished, nightFarWalk) {
   // zombie the tick the veto dropped and died there. While the latch
   // stands the leg re-issues instead of re-deciding; a failed leg or a
   // truly clear tick (bands) clears the latch and falls through.
-  if (prev === 'retreat' || prev === 'pillar') {
+  if (prev === 'retreat' || prev === 'pillar' || prev === 'digin') {
     try {
       const failed = failReason(status) !== null
       const rm = require('./behaviours/retreat')
@@ -3075,6 +3214,9 @@ function siteFarFor(bot, ctx, facts, prev, status, finished, commitStep) {
 // Returns the menu and which pin applied.
 function pinMenu(bot, ctx, facts, names, planStep, commitActive, commitStep) {
   const menu = names
+  const order = orderedWork(ctx)
+  const heldOwner = order && !menu.includes(order.id) ? order.id : null
+  const explicit = ctx.llmOrder?.explicit || (ctx.taskPlanArgs?.by && ctx.taskPlanArgs.by !== 'self')
   // Stall-point plan (vmzq.5): the one-shot forced re-pick — the planned
   // step as the only menu entry. Consumed on use (one-shot); applied only
   // while still feasible and registered (a stale answer degrades to the
@@ -3107,7 +3249,10 @@ function pinMenu(bot, ctx, facts, names, planStep, commitActive, commitStep) {
   if (planStep && !nightOwns && !rearm) {
     let ok = false
     try {
-      ok = !!(MENU[planStep] && MENU[planStep].feasible(facts, bot, ctx) && registered(planStep))
+      const selfPlan = ctx.llmOrder?.choose && !ctx.llmOrder.explicit
+      ok = (planStep !== heldOwner || explicit) && (!workRetryHeld(ctx, planStep) || explicit) &&
+        (!selfPlan || menu.includes(planStep)) &&
+        !!(MENU[planStep] && MENU[planStep].feasible(facts, bot, ctx) && registered(planStep))
     } catch (_) {
       ok = false
     }
@@ -3125,7 +3270,7 @@ function pinMenu(bot, ctx, facts, names, planStep, commitActive, commitStep) {
     if (!nightOwns) {
       let ok = false
       try {
-        ok = !!(MENU[commitStep] && MENU[commitStep].feasible(facts, bot, ctx) && registered(commitStep))
+        ok = commitStep !== heldOwner && !workRetryHeld(ctx, commitStep) && !!(MENU[commitStep] && MENU[commitStep].feasible(facts, bot, ctx) && registered(commitStep))
       } catch (_) {
         ok = false
       }
@@ -3161,6 +3306,7 @@ function forceName(bot, ctx, facts, prev, status, text, gateFired) {
 // gohome), ctx.stepStatus, ctx.stepPick, ctx.stockpilePierced,
 // ctx.goalText, ctx.heldText.
 function applyChoice(bot, ctx, facts, choice, prev, finished, why, text) {
+  if (ctx.workEpisode && (finished || choice.step !== prev || choice.workBy)) finishWorkEpisode(bot, ctx, null, text)
   // vhlb.3: the step that just ended joins the attempts ring (plan() state).
   if (prev && (choice.step !== prev || finished)) recordAttempt(ctx, prev, bot)
   if (choice.step !== prev || finished) markAttemptStart(ctx, bot)
@@ -3209,7 +3355,25 @@ function applyChoice(bot, ctx, facts, choice, prev, finished, why, text) {
   // gwvg: status() reads who picked this step and why from the stamp.
   // The step rides along (01 core-2): orders and retreat move ctx.step
   // without re-stamping, and must not inherit the age/source.
+  const oldPick = ctx.stepPick
   ctx.stepPick = { step: choice.step, source: choice.source, fsm: choice.fsm, why, at: Date.now() }
+  if (choice.recovery) ctx.stepPick.recovery = choice.recovery
+  if (process.env.BOT_BODY === 'baritone' && workBlock(choice.step)) {
+    const sameRun = !finished && oldPick?.step === choice.step && oldPick.workUntil
+    ctx.stepPick.workUntil = sameRun ? oldPick.workUntil : ctx.stepPick.at + WORK_DWELL_MS
+    ctx.stepPick.ownerOrder = orderedWork(ctx)?.order
+  } else if (process.env.BOT_BODY === 'baritone' && choice.step === 'rest') {
+    const at = ctx.stepPick.at
+    // Rest is the fallback when work has cooled out of the menu. Wake on
+    // the first retry deadline, even if facts change while strolling.
+    const retries = Object.keys(ctx.stepFail || {})
+      .filter((step) => workRetryHeld(ctx, step, at))
+      .map((step) => ctx.stepFail[step].workRetryAt)
+    if (retries.length > 0) {
+      ctx.stepPick.workUntil = Math.min(...retries)
+      ctx.stepPick.ownerOrder = orderedWork(ctx)?.order
+    }
+  }
   // A banking trip picked under the pierce latches for the trip (R4):
   // set on a pick only, and only stockpile's own finish releases it above. A site
   // pick is not a pierce (the site is near by definition), so only a
@@ -3337,9 +3501,22 @@ async function decide(bot, ctx) {
     if (g && typeof g === 'object') return g
     if (g) status = g
   }
-  status = emptyRun(ctx, prev, status, finished)
-  if (finished) noteOutcome(ctx, prev, status === 'done' && ctx && ctx.stepPickText === text ? 'done-flat' : status)
-  recordOutcome(bot, ctx, facts, prev, status, finished, text)
+  const workRun = ctx?.workEpisode
+  if (workRun) {
+    if (finished || workRun.generation !== stepGen(ctx) || workRun.choice !== prev) {
+      finishWorkEpisode(bot, ctx, finished && workRun.choice === prev ? status : null, text)
+    } else if (!workRun.reported && Date.now() - workRun.at >= require('./episodes').WORK_WINDOW_MS) {
+      const progress = brainCatalogue(bot, ctx)?.get(workRun.choice)?.progress
+      require('./episodes').sampleWork(ctx, stepGen(ctx), progress, text)
+    }
+  }
+  if (finished && prev) ctx.observePlanTerminal?.(ctx, prev, status)
+  const boundary = `${stepGen(ctx)}:${prev}:${status}`
+  if (ctx?.workChoice?.boundary !== boundary && !ctx?.workChoice?.boundary?.startsWith(`${boundary}:`)) {
+    status = emptyRun(ctx, prev, status, finished)
+    if (finished) noteOutcome(ctx, prev, status === 'done' && ctx && ctx.stepPickText === text ? 'done-flat' : status)
+    recordOutcome(bot, ctx, facts, prev, status, finished, text)
+  }
   // Night-step stickiness (rw4.5): gohome/stay own multi-tick door phases
   // (walk->open->enter->close). A facts-changed re-decision must not preempt
   // them mid-phase: stepping inside flips inside, which would hand stay the
@@ -3389,6 +3566,27 @@ async function decide(bot, ctx) {
     console.log('goal step=chestSearch source=survival why=hungry-no-chest')
     return { action: 'chestSearch', sprint: false, source: 'goal-fsm' }
   }
+  const order = orderedWork(ctx)
+  const pick = ctx?.stepPick?.step === prev ? ctx.stepPick : null
+  const recovery = pick?.recovery
+  const sameOrder = recovery && recovery.order === order?.order
+  const now = Date.now()
+  const recoveryExpired = sameOrder && now >= recovery.until
+  const explicitPlan = ctx?.llmOrder?.explicit || (ctx?.taskPlanArgs?.by && ctx.taskPlanArgs.by !== 'self')
+  const sharedDwell = pick?.workUntil > now && pick.ownerOrder === order?.order
+  if (!finished && (sharedDwell || (sameOrder && !recoveryExpired)) && facts.time === 'day' &&
+      !explicitPlan && !threatNear(bot)) return { action: prev, sprint: false, source: 'goal-fsm' }
+  // A cooled block can become available with unchanged facts (including
+  // while the body is resting). Consume the clock edge once.
+  let retryOpened = false
+  if (facts.time === 'day') {
+    for (const failure of Object.values(ctx?.stepFail || {})) {
+      if (failure?.workRetryAt && now >= failure.workRetryAt) {
+        delete failure.workRetryAt
+        retryOpened = true
+      }
+    }
+  }
   const { chainOwns, fetchRetry, gateOpened, buildRetry, siteRetry } = gateForces(fires)
   const pins = readPins(ctx)
   const planStep = pins.planStep
@@ -3406,7 +3604,8 @@ async function decide(bot, ctx) {
   if (prev && !finished && ctx) {
     try { factsForce = textForce(prev, facts, bot, ctx, status, text) } catch (_) { factsForce = ctx.goalText !== text }
   }
-  if (!prev || finished || foodExit || factsForce || chainOwns || nightFarWalk || nightNearShelter || siteFarWalk || fetchRetry || siteRetry || gateOpened || buildRetry || planStep || commitForce) {
+  if (!prev || finished || retryOpened || (recovery && (!sameOrder || recoveryExpired)) ||
+      (pick?.workUntil && pick.ownerOrder !== order?.order) || foodExit || factsForce || chainOwns || nightFarWalk || nightNearShelter || siteFarWalk || fetchRetry || siteRetry || gateOpened || buildRetry || planStep || commitForce) {
     if (commitEnded) {
       try {
         require('./commitment').commitFinished(bot, ctx, status) // oqul.5: task.js registers it
@@ -3414,7 +3613,13 @@ async function decide(bot, ctx) {
       commitActive = false
       commitStep = null
     }
-    const { names, planApplied, commitApplied } = pinMenu(bot, ctx, facts, menuNames(facts, bot, ctx, text), planStep, commitActive, commitStep)
+    const ordinary = menuNames(facts, bot, ctx, text)
+    const workBrain = typeof ctx?.brain?.workChoice === 'function'
+    // An autonomous one-shot plan is a preference at its work boundary.
+    // Explicit order arguments and active commitments keep their pins.
+    const preferred = workBrain && facts.time === 'day' && !commitActive && !ctx.taskPlanArgs && !ctx.llmOrder &&
+      planStep && ordinary.includes(planStep) && !picklessCastle(facts, ordinary) ? planStep : null
+    const { names, planApplied, commitApplied } = pinMenu(bot, ctx, facts, ordinary, preferred ? null : planStep, commitActive, commitStep)
     const why = planApplied || commitApplied ? 'task-plan' : !prev ? 'start' : finished ? (status === 'done' ? 'step-done' : 'step-failed') : nightFarWalk ? 'night-far' : nightNearShelter ? 'night-near' : siteFarWalk ? 'site-far' : 'facts-changed'
     const gateFired = { chain: chainOwns, 'fetch-retry': fetchRetry, 'gate-opened': gateOpened, 'build-retry': buildRetry, 'site-retry': siteRetry, 'night-far': nightFarWalk, 'night-near': nightNearShelter }
     const force = forceName(bot, ctx, facts, prev, status, text, gateFired)
@@ -3428,10 +3633,28 @@ async function decide(bot, ctx) {
     } catch (_) {
       stratExtra = null
     }
+    const orderRecovery = order && !ordinary.includes(order.id) && failHolds(ctx, order.id, text, bot)
+    if (workBrain && (preferred || !prev || finished || recoveryExpired)) {
+      stratExtra = { ...stratExtra, bot, preferred, orderRecovery,
+        workBoundary: `${stepGen(ctx)}:${prev}:${status}${preferred ? `:${preferred}` : ''}` }
+    }
+    if (workBrain && (planApplied || commitApplied)) stratExtra = { ...stratExtra, hardPin: 'task-plan' }
     const choice = await chooseStep(ctx && ctx.brain, facts, names, ctx && ctx.home, stratExtra, ctx)
+    if (choice.source === 'jev-work-pending') return { action: 'idle', sprint: false, source: 'jev-work-pending' }
+    if (preferred && ctx.taskPlanStep === preferred && choice.source !== 'night-rule') ctx.taskPlanStep = null
     if (planApplied || commitApplied) choice.source = 'task-plan'
+    if (orderRecovery && choice.step !== order.id &&
+        (choice.source === 'jev-work' || choice.source === 'fsm-fallback')) {
+      choice.recovery = { order: order.order, until: Date.now() + WORK_DWELL_MS }
+    }
     const ms = Date.now() - t0
     applyChoice(bot, ctx, facts, choice, prev, finished, why, text)
+    if (ctx.brain?.workFeedback && (choice.workBy || (choice.model && choice.source === choice.model))) {
+      const progress = brainCatalogue(bot, ctx)?.get(choice.step)?.progress
+      require('./episodes').beginWork(bot, ctx, choice.step, stepGen(ctx), progress, text, {
+        by: choice.workBy || choice.model, conf: choice.confidence,
+      })
+    }
     noteChoice(bot, ctx, facts, names, choice, prev, status, why, force, text, ms)
   }
   return { action: ctx.step, sprint: false, source: 'goal-fsm' }

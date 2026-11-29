@@ -1043,6 +1043,19 @@
     ],
     "owner": "src/behaviours/deep.js"
   },
+  "deforest": {
+    "writers": [
+      "src/behaviours/deforest.js",
+      "src/orders.js"
+    ],
+    "owner": "src/behaviours/deforest.js"
+  },
+  "deforestFlight": {
+    "writers": [
+      "src/behaviours/deforest.js"
+    ],
+    "owner": "src/behaviours/deforest.js"
+  },
   "deliver": {
     "writers": [
       "src/behaviours/deliver.js"
@@ -1842,7 +1855,8 @@
       "src/behaviours/forage.js",
       "src/behaviours/gather.js",
       "src/behaviours/reforest.js",
-      "src/index.js"
+      "src/index.js",
+      "src/standalone.js"
     ],
     "owner": "src/behaviours/forage.js"
   },

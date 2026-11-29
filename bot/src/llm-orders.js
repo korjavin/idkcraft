@@ -390,11 +390,15 @@ function rosterOnline(bot) {
 // Trigger predicate (qxql.10): the FSM's pick is nothing-useful, the bot is
 // in work mode with no plan running or asking, and the rate limit allows it.
 // Pure except for the flag/env read; never throws.
+function orderedFarmPending(ctx) {
+  return !!ctx?.farmBuild?.ordered && !ctx.farmBuild.built
+}
+
 function shouldChoose(pick, ctx, facts, now = Date.now()) {
   try {
     if (!chooseEnabled()) return false
     if (!ctx || !ctx.work || ctx.paused) return false
-    if (ctx.llmOrder || ctx.llmAsk) return false
+    if (ctx.llmOrder || ctx.llmAsk || orderedFarmPending(ctx)) return false
     if (typeof pick !== 'string' || !pick) return false
     const t = now == null ? Date.now() : now
     const min = chooseMinMs()
@@ -495,6 +499,7 @@ async function jevChoose(bot, ctx, regime, cands, fetchFn) {
 function ask(bot, ctx, req, fetchFn) {
   if (!ctx || ctx.llmAsk) return false
   const isChoose = !!(req && req.choose)
+  if (isChoose && orderedFarmPending(ctx)) return false
   const a = { text: String(req.text).slice(0, 200), at: Date.now() }
   ctx.llmAsk = a
   if (isChoose) {
@@ -526,6 +531,7 @@ function ask(bot, ctx, req, fetchFn) {
       // No JEV key: no await, the LLM ask starts in the same turn as before.
       if (process.env.TYPESAFE_API_KEY) try { jp = await jevChoose(bot, ctx, regime, open, fetchFn) } catch (err) { console.log(`choose jev error="${String(err && err.message ? err.message : err).slice(0, 60).replace(/"/g, "'")}"`) }
       if (ctx.llmAsk !== a) return
+      if (orderedFarmPending(ctx)) { ctx.llmAsk = null; return }
       const sayC = rosterOnline(bot) ? say : () => {}
       // Re-check against a fresh list (work steps: candidateFeasible inside):
       // a pick gone stale during the await counts as no pick.
@@ -562,6 +568,7 @@ function ask(bot, ctx, req, fetchFn) {
       }
       if (ctx.llmAsk !== a) return // cancelled mid-ask (stop / follow me / go work)
       ctx.llmAsk = null
+      if (orderedFarmPending(ctx)) return
       if (r.outcome !== 'error' && r.outcome !== 'budget') ep.llm++ // a transient failure keeps the episode's call
       // a5xy: a need step drives the bring goal stack for the bot itself;
       // the rest of the plan is dropped (the FSM resumes work afterwards).
@@ -917,7 +924,7 @@ function end(bot, ctx, o, result) {
   if (ctx.llmOrder === o) ctx.llmOrder = null
   const why = failReason(result)
   if (result === 'done' && o.bringGoal && o.bringGoal.self) unparkTask(ctx, o)
-  if (result === 'done' && o.bringGoal && !o.bringGoal.self) chatStep(bot, ctx, `tossed ${o.bringGoal.item} near ${o.by}; pickup not verified`)
+  if (result === 'done' && o.bringGoal && !o.bringGoal.self) chatStep(bot, ctx, `attempted to toss ${o.bringGoal.item} near ${o.by}; pickup not verified`)
   else if (result === 'done') chatStep(bot, ctx, `done: ${o.text}`.slice(0, 250))
   else if (why !== null) chatStep(bot, ctx, `plan stopped at ${label(o.steps[o.i])}: ${why || 'failed'}`.slice(0, 250))
 }
@@ -933,7 +940,7 @@ function unparkTask(ctx, o) {
 
 // Called only at a step boundary, never once per tick. A cancelled or
 // replaced order cannot install a late response into the new order.
-function replanBring(bot, ctx, o, observation) {
+function replanBring(bot, ctx, o, observation, { rootSelfNeed = false } = {}) {
   const g = o.bringGoal
   if (!g || o.replanning || ctx.llmOrder !== o) return
   // 8hpy.2: a JEV-picked need never asks the LLM; it fails (tried in the episode).
@@ -957,6 +964,16 @@ function replanBring(bot, ctx, o, observation) {
   g.repeats = g.repeats || {}
   g.repeats[signature] = (g.repeats[signature] || 0) + 1
   if (g.repeats[signature] >= 3) {
+    // A player goal can still have an executable bring after the model
+    // repeatedly asks for the root as its own prerequisite.
+    if (rootSelfNeed && !g.rootAttempted) {
+      o.steps = [{ step: 'bring', item: g.item, count: g.remaining }]
+      o.i = 0
+      o.cur = null
+      o.waitAt = null
+      console.log(`llm order fallback step=${label(o.steps[0])} reason=root self-need`)
+      return
+    }
     o.bringGoal = null
     return end(bot, ctx, o, 'failed:no progress')
   }
@@ -1024,7 +1041,10 @@ function startStep(bot, ctx, o, s, now) {
     const g = o.bringGoal
     // vf8e.25.6: name which rule refused the need (real haiku re-needed the current goal 6x on "cycle or depth limit").
     const top = g.stack[g.stack.length - 1]
-    if (top && top.item === s.item) return replanBring(bot, ctx, o, `cannot add ${s.item}: it is already the current goal; need one missing input of it, or ${g.stack.length > 1 ? 'acquire' : 'bring'} it`)
+    if (top && top.item === s.item) {
+      const playerRoot = g.stack.length === 1 && !g.self
+      return replanBring(bot, ctx, o, `cannot add ${s.item}: it is already the current goal; need one missing input of it, or ${playerRoot ? 'bring' : 'acquire'} it`, { rootSelfNeed: playerRoot })
+    }
     if (g.stack.some((x) => x.item === s.item)) return replanBring(bot, ctx, o, `cannot add ${s.item}: cycle (already on the goal stack)`)
     if (g.stack.length >= BRING_DEPTH) return replanBring(bot, ctx, o, `cannot add ${s.item}: depth limit ${BRING_DEPTH}`)
     if (heldItem(bot, s.item) >= s.count) return replanBring(bot, ctx, o, `already holding ${s.count} ${s.item}`)
@@ -1053,6 +1073,7 @@ function startStep(bot, ctx, o, s, now) {
   if (o.choose && !order && !candidateFeasible(bot, ctx, s)) return end(bot, ctx, o, missWhy(bot, ctx, o, s) || 'failed:not possible now')
   o.cur = { at: now, gen: stepGen(ctx), seen: false, status: null, miss: 0, led: false }
   if (order) {
+    if (o.bringGoal && s.step === 'bring') o.bringGoal.rootAttempted = true
     // Accepted = the line created (or resumed) its own executor; an
     // unrelated order already running is not this step's (codex P2).
     const before = { bring: ctx.bring, lead: ctx.lead, ps: ctx.pendingSearch, flat: ctx.flat, parked: !!(ctx.flat && ctx.flat.parked) }
@@ -1100,10 +1121,26 @@ function startStep(bot, ctx, o, s, now) {
   pinArgs(ctx, o, s) // rewritten on every work step, so a later step never reads an earlier step's args
 }
 
+// The arbiter may replace a finished action after this tick's plan
+// observer ran. Preserve its terminal result before the generation moves.
+function observeTerminal(ctx, step, status) {
+  const order = ctx.llmOrder
+  const current = order?.cur
+  if (!current || order.steps[order.i]?.step !== step || !isFinished(status) ||
+      ctx.stepPick?.step !== step || ctx.stepPick.source !== 'task-plan' ||
+      ctx.taskPlanArgs?.step !== step || (!current.seen && current.gen === stepGen(ctx))) return
+  current.seen = true
+  current.status = status
+}
+
 // Every tick (index.js), cheap: no plan, no work.
 function tick(bot, ctx, now = Date.now()) {
   const o = ctx && ctx.llmOrder
   if (!o) return
+  if (o.choose && !o.explicit && orderedFarmPending(ctx)) {
+    if (o.aside && ctx.taskPlanStep === 'rest') ctx.taskPlanStep = null
+    return end(bot, ctx, o, 'owner-farm')
+  }
   if (o.replanning) return
   const s = o.steps[o.i]
   if (!s) return o.bringGoal ? replanBring(bot, ctx, o, 'steps ended without a confirmed toss') : end(bot, ctx, o, 'done')
@@ -1449,4 +1486,4 @@ function statusLine(ctx) {
   return `plan ${o.i + 1}/${o.steps.length}: ${label(s)}${s.done ? ` (done when ${s.done})` : ''} — for "${o.text}"`
 }
 
-module.exports = { enabled, ask, cancel, feeding, tick, statusLine, validatePlan, validateBringPlan, stepList, workSteps, skillSteps, installPlan, orderStep, planOrder, ORDER_STEPS, WORK_STEPS, STEP_MS, chooseEnabled, chooseMinMs, planChoose, chooseStepList, shouldChoose, castleActive, rosterOnline, CHOOSE_MAX_STEPS, CHOOSE_MIN_MS_DEFAULT, CHOOSE_WAIT_MAX_MS, HOUSE_CHAIN, expandBuildPlan, siteBuildHere, packPlanks, packCounts, KIT_STEPS, BUILD_BATCH, RECIPE_MAX_DEPTH, RECIPE_MAX_STEPS, RECIPE_TIMEOUT_MS, RECIPE_VERBS, checkRecipeShape, requestRecipe, planRecipe, chooseCandidates, chooseEpisode }
+module.exports = { observeTerminal, enabled, ask, cancel, feeding, tick, statusLine, validatePlan, validateBringPlan, stepList, workSteps, skillSteps, installPlan, orderStep, planOrder, ORDER_STEPS, WORK_STEPS, STEP_MS, chooseEnabled, chooseMinMs, planChoose, chooseStepList, shouldChoose, castleActive, rosterOnline, CHOOSE_MAX_STEPS, CHOOSE_MIN_MS_DEFAULT, CHOOSE_WAIT_MAX_MS, HOUSE_CHAIN, expandBuildPlan, siteBuildHere, packPlanks, packCounts, KIT_STEPS, BUILD_BATCH, RECIPE_MAX_DEPTH, RECIPE_MAX_STEPS, RECIPE_TIMEOUT_MS, RECIPE_VERBS, checkRecipeShape, requestRecipe, planRecipe, chooseCandidates, chooseEpisode }

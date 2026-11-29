@@ -9,6 +9,7 @@ const { helpReply, lookupCommand, detailLine } = require('./commands')
 const goal = require('./goal')
 const siteMod = require('./site')
 const bringMod = require('./behaviours/bring')
+const deforest = require('./behaviours/deforest')
 const flatMod = require('./behaviours/flat')
 const homeMod = require('./behaviours/home')
 const { denyReason } = require('./behaviours/util')
@@ -56,7 +57,8 @@ function resSubmerged(bot, ctx, res) {
 // completion build the same order and announce the honest distance.
 function startBlockOrder(bot, ctx, { name, want, by, self }, res) {
   if (!bringMod.isBringable(res.name)) return `can't bring ${res.name} — ores and logs only`
-  if (bringMod.needsPickaxe(res.name) && !bringMod.hasPickaxe(bot, res.name)) {
+  // V2 prepares the required tool in the bring executor before digging.
+  if (process.env.BOT_BODY !== 'baritone' && bringMod.needsPickaxe(res.name) && !bringMod.hasPickaxe(bot, res.name)) {
     return bringMod.tierRefusal(bot, res.name)
   }
   // The chat-time commit bypassed the bring-loop submerged skips — a wet
@@ -370,7 +372,7 @@ function fixTypo(msg) {
   console.log(`chat typo "${msg}" -> "${hits[0]}"`)
   return hits[0]
 }
-const OWNER_ORDER = /^(?:stop|follow me|go work|free|lead anyway|come home|go home|go castle|build here|build farm|build castle(?: \d+)?|castle(?: .*)?|find me(?: .*)?|flat(?: .*)?|make flat(?: .*)?|flatten(?: .*)?|reforest(?: \d+)?|share|bring me(?: .*)?|make(?: .*)?|craft(?: .*)?)$/
+const OWNER_ORDER = /^(?:stop|follow me|go work|free|lead anyway|come home|go home|go castle|build here|build farm|build castle(?: \d+)?|castle(?: .*)?|find me(?: .*)?|flat(?: .*)?|make flat(?: .*)?|flatten(?: .*)?|deforest(?: \d+)?|reforest(?: \d+)?|share|bring me(?: .*)?|make(?: .*)?|craft(?: .*)?)$/
 // vf8e.17: the `do <step> [count]` grammar. Only grammar-shaped lines take
 // the deterministic verb (a valid one replaces the running plan through
 // installPlan); anything else starting with `do ` (`do you have coal`)
@@ -453,6 +455,7 @@ function handleChat(bot, ticker, username, message, senderUuid) {
     require('./behaviours/food-recovery').invalidate(lctx)
     try { pushOrderLog(lctx, msg) } catch (_) { /* ring best-effort */ }
     llmOrders.cancel(lctx, msg.split(' ')[0])
+    if (!/^deforest(?: |$)/.test(msg)) deforest.cancel(bot, lctx)
   }
   if (msg === 'follow me') {
     if (!ownerOk) return
@@ -736,13 +739,16 @@ function handleChat(bot, ticker, username, message, senderUuid) {
         const name = bringMod.normalizeBringName(m[1])
         const food = bringMod.isFoodRequest(name)
         const sapling = bringMod.isSapling(name)
+        const v2Bring = process.env.BOT_BODY === 'baritone' && /^[a-z0-9_]{1,40}$/.test(name) &&
+          (food || !!bringMod.resolveItem(bot, name) || bringMod.canBringName(bot, name))
+        const singular = v2Bring && /^(?:a|an)\s/.test(m[1])
+        const defaultWant = food ? bringMod.WANT_FOOD : (sapling ? 1 : (/logs?$|_log$/.test(name) ? bringMod.WANT_LOGS : bringMod.WANT_ORE))
         const want = m[2]
           ? Math.min(bringMod.WANT_MAX, Math.max(1, parseInt(m[2], 10)))
-          : (food ? bringMod.WANT_FOOD : (sapling ? 1 : (/logs?$|_log$/.test(name) ? bringMod.WANT_LOGS : bringMod.WANT_ORE)))
+          : (singular ? 1 : defaultWant)
         // On v2 the LLM can guide ordinary bring orders too. Its own
         // re-fed bring line bypasses this branch via feeding().
-        if (process.env.BOT_BODY === 'baritone' && /^[a-z0-9_]{1,40}$/.test(name) &&
-            (food || !!bringMod.resolveItem(bot, name) || bringMod.canBringName(bot, name))) {
+        if (v2Bring) {
           const fallback = () => { const reply = ticker.setBring({ name, want, by: playerName }); if (reply) bot.chat(reply) }
           if (llmAsk(null, msg, true, { item: name, remaining: want, history: [] }, fallback)) {
             if (typeof ticker.prepareBring === 'function') ticker.prepareBring()
@@ -768,6 +774,11 @@ function handleChat(bot, ticker, username, message, senderUuid) {
       // vf8e.6: force the planner on any line (A/B against the FSM parse).
       // (owner gate lives inside llmAsk.)
       llmAsk(null, msg.slice(5).trim(), true)
+    } else if (msg === 'deforest' || msg.startsWith('deforest ')) {
+      if (!ownerOk || peerBot) return
+      const m = /^deforest(?:\s+(\d+))?$/.exec(msg)
+      if (!m) bot.chat('try: deforest 8 (radius 1–16)')
+      else if (ticker?.setDeforest) bot.chat(ticker.setDeforest({ radius: Number(m[1] ?? 8), by: playerName }))
     } else if (msg === 'reforest' || /^reforest \d+$/.test(msg)) {
       // idkcraft-rd6q: explicit reforest order — the setReforest handler
       // (orders.js), never the LLM plan path. Strict digits only: other
@@ -837,6 +848,18 @@ function startCastle(ticker, site, rot, announce, v = blueprint.BLUEPRINT_VERSIO
   ticker.work()
   const n = blueprint.blueprintOf(v).PLAN.filter((c) => blueprint.isPlaceTarget(c.kind)).length
   return `castle at ${at(site)}, ~${n} blocks, this will take many hours; I work while someone is online (or autonomous on)`
+}
+
+function startStandaloneCastleSearch(bot, ctx, now) {
+  if (!ctx.home?.built || ctx.castle || ctx.pendingSearch || now < (ctx.nextCastleSearchAt || 0)) return
+  const pos = bot.entity?.position
+  if (!pos) return
+  ctx.nextCastleSearchAt = now + 60000
+  ctx.pendingSearch = {
+    kind: 'castle', ticker: ctx.ordersTicker,
+    cursor: castleMod.startSiteSearch(pos, blueprint.BLUEPRINT_VERSION,
+      (site, rot) => overlapsHome(ctx.home, site, rot)),
+  }
 }
 
 const SEARCH_WHY = {
@@ -1086,4 +1109,4 @@ function wakeBody(bot) {
   void (async () => { try { await bot.wake() } catch (_) { /* already awake: the event won */ } })()
 }
 
-module.exports = { fixTypo, handleChat, advancePendingSearch, clearPendingSearch, startBlockOrder, answerFound, resSubmerged, wakeBody, castleSite }
+module.exports = { fixTypo, handleChat, advancePendingSearch, clearPendingSearch, startBlockOrder, answerFound, resSubmerged, wakeBody, castleSite, startStandaloneCastleSearch }

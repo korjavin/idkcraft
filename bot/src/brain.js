@@ -793,11 +793,17 @@ function makeBrain(env) {
   // source names the asker so chooseStep shapes menus like the manual
   // brain (jev asks the full menu; anything else gets the hg8 shaping).
   let b = base
+  if (key && env.BOT_BODY === 'baritone' && String(env.BOT_WORK_JEV || '1') !== '0') {
+    b = {
+      ...b, workChoice: planner(key, undefined, brainTimeoutMs(env)).plan,
+      workFeedback: env.BOT_WORK_FEEDBACK !== '0',
+    }
+  }
   if (menuAskEnabled(env)) {
     if (plannerChoice(env) === 'llm') {
-      b = { ...base, source: 'llm', menuAsk: llmAsk(env.ANTHROPIC_API_KEY, undefined, brainTimeoutMs(env), env.LLM_MODEL || LLM_MODEL).ask }
+      b = { ...b, source: 'llm', menuAsk: llmAsk(env.ANTHROPIC_API_KEY, undefined, brainTimeoutMs(env), env.LLM_MODEL || LLM_MODEL).ask }
     } else if (key) {
-      b = { ...base, source: 'jev', menuAsk: jevBrain(key, undefined, brainTimeoutMs(env), JEV_ENDPOINT).ask }
+      b = { ...b, source: 'jev', menuAsk: jevBrain(key, undefined, brainTimeoutMs(env), JEV_ENDPOINT).ask }
     }
   }
   // 8hpy.2: with the stall chooser on (STALL_DECIDE, default on) a JEV key
@@ -807,7 +813,7 @@ function makeBrain(env) {
   } else {
     b = withPlanner(b, env)
   }
-  console.log(`brain=stub planner=${plannerName(b)} ask=${(b.ask && b.source) || 'none'} menuAsk=${(b.menuAsk && b.source) || 'none'}`)
+  console.log(`brain=stub planner=${plannerName(b)} ask=${(b.ask && b.source) || 'none'} menuAsk=${(b.menuAsk && b.source) || 'none'} workChoice=${b.workChoice ? 'jev' : 'none'}`)
   return b
 }
 

@@ -530,6 +530,106 @@ describe('qxql.27 recovery word vs a running fence fetch', () => {
 describe('castle LLM escalation (8hx3)', () => {
   const oldEsc = process.env.CASTLE_LLM_ESCALATION
   afterEach(() => { if (oldEsc === undefined) delete process.env.CASTLE_LLM_ESCALATION; else process.env.CASTLE_LLM_ESCALATION = oldEsc })
+
+  it('a guarded direct retry completes the cell without a model call', async () => {
+    process.env.CASTLE_LLM_ESCALATION = '1'
+    const f = fixture({ occupant: 'air' }); retire(f)
+    let paid = 0
+    f.ctx.brain.escalate = async () => { paid++; return { plan: [] } }
+    await ticks(f, 5)
+    assert.equal(f.bot.blockAt(f.target).name, 'cobblestone')
+    assert.equal(f.calls.plans.length, 0)
+    assert.equal(paid, 0)
+  })
+
+  it('uses keyed JEV for known alternatives after an unchanged retry', async () => {
+    const { JEV_ENDPOINT } = require('../src/brain')
+    process.env.CASTLE_LLM_ESCALATION = '1'
+    const f = fixture({ occupant: 'air', stanceProblem: true }); retire(f)
+    const key = process.env.TYPESAFE_API_KEY
+    const fetch = globalThis.fetch
+    const seen = []
+    let paid = 0
+    f.ctx.brain.escalate = async () => { paid++; return { plan: [] } }
+    try {
+      process.env.TYPESAFE_API_KEY = 'test-key'
+      globalThis.fetch = async (url, options) => {
+        const request = JSON.parse(options.body)
+        const criteria = request.questions.action.criteria
+        const choice = Object.keys(criteria).find((id) => id.startsWith('stance_'))
+        seen.push({ url, criteria, recent: request.state.recent })
+        return { ok: true, json: async () => ({ answers: { action: { choice, confidence: 0.9 } } }) }
+      }
+      await ticks(f, 10)
+    } finally {
+      if (key === undefined) delete process.env.TYPESAFE_API_KEY
+      else process.env.TYPESAFE_API_KEY = key
+      globalThis.fetch = fetch
+    }
+    assert.equal(seen.length, 1)
+    assert.equal(seen[0].url, JEV_ENDPOINT)
+    assert.ok(!Object.hasOwn(seen[0].criteria, 'retry_cell'))
+    assert.deepEqual(seen[0].recent, [{ action: 'retry_cell', outcome: 'unchanged' }])
+    assert.equal(f.calls.plans.length, 0, 'the generic planner is bypassed')
+    assert.equal(paid, 0)
+    assert.equal(f.bot.blockAt(f.target).name, 'cobblestone')
+  })
+
+  it('tries remaining safe options when JEV declines', async () => {
+    process.env.CASTLE_LLM_ESCALATION = '1'
+    const f = fixture({ occupant: 'air', stanceProblem: true }); retire(f)
+    let choices = 0, paid = 0
+    f.ctx.brain.jevPlan = async () => { choices++; return { step: 'defer' } }
+    f.ctx.brain.escalate = async () => { paid++; return { plan: [] } }
+    await ticks(f, 10)
+    assert.equal(choices, 1)
+    assert.equal(paid, 0)
+    assert.equal(f.bot.blockAt(f.target).name, 'cobblestone')
+  })
+
+  it('flag off still uses the prior menu planner', async () => {
+    process.env.CASTLE_LLM_ESCALATION = '0'
+    const f = fixture(); retire(f)
+    let paid = 0
+    f.ctx.brain.escalate = async () => { paid++; return { plan: [] } }
+    await ticks(f, 5)
+    assert.equal(f.calls.plans.length, 1)
+    assert.equal(paid, 0)
+    assert.equal(f.bot.blockAt(f.target).name, 'cobblestone')
+  })
+
+  it('times out owned local stances and reaches one paid proposal in the same episode', async () => {
+    process.env.CASTLE_LLM_ESCALATION = '1'
+    const f = fixture({ occupant: 'air', ineffective: true }); retire(f)
+    f.bot.pathfinder.isMoving = () => !!f.bot.pathfinder.goal
+    f.ctx.brain.jevPlan = async () => ({ step: 'defer' })
+    const paid = []
+    f.ctx.brain.escalate = async (obs) => { paid.push(obs); return { plan: [] } }
+    const clock = Date.now
+    let now = clock()
+    try {
+      Date.now = () => now
+      const attempted = []
+      for (let n = 0; n < 2; n++) {
+        for (let i = 0; i < 8 && !f.bot.pathfinder.goal; i++) await ticks(f, 1)
+        const goal = f.bot.pathfinder.goal
+        assert.ok(goal && !attempted.includes(f.key(goal)), 'tries a different local stance')
+        attempted.push(f.key(goal))
+        now += 9999
+        await ticks(f, 1)
+        assert.equal(f.bot.pathfinder.goal, goal, 'the stance gets its full action budget')
+        now++
+        await ticks(f, 1)
+        assert.equal(f.bot.pathfinder.goal, null)
+        assert.equal(recovery.busy(f.ctx), true, 'only the stance expires')
+      }
+      await ticks(f, 8)
+    } finally { Date.now = clock }
+    assert.equal(paid.length, 1)
+    assert.deepEqual(paid[0].known_attempts.filter((a) => a.outcome === 'walk-timeout').map((a) => a.action), ['stance_1', 'stance_2'])
+    assert.equal(f.st.blocked[`3:${f.target.idx}`].recoveries, 1)
+  })
+
   // Prod 2026-11-09: site 199,64,-51 rot 2 v3, retired frame hole 206,67,-37.
   function prod(plans) {
     process.env.CASTLE_LLM_ESCALATION = '1'
@@ -550,53 +650,95 @@ describe('castle LLM escalation (8hx3)', () => {
     f.calls.esc = []
     f.calls.chat = []
     f.bot.chat = (t) => f.calls.chat.push(t)
-    f.ctx.brain = { escalate: async (obs) => { f.calls.esc.push(obs); return plans(obs, near, f) } }
+    // Known stances in this fixture remain unchanged. The selected paid plan
+    // exercises the existing coordinate/primitive execution on the same cell.
+    const place = f.bot.placeBlock
+    f.bot.placeBlock = (...args) => f.calls.esc.length ? place(...args) : Promise.resolve()
+    f.ctx.brain = {
+      jevPlan: async () => ({ step: 'defer' }),
+      escalate: async (obs) => { f.calls.esc.push(obs); return plans(obs, near, f) },
+    }
     f.st.blocked[`3:${f.target.idx}`] = { why: 'build-miss', tries: 3, until: Date.now() - 1, retired: true }
     return f
   }
 
   it('(a) prod geometry: the model picks walk_to + place and the frame hole is filled', async () => {
     const f = prod((obs, near) => ({ plan: [{ op: 'walk_to', ...near }, { op: 'place', item: 'oak_log', x: obs.target.x, y: obs.target.y, z: obs.target.z }] }))
-    await ticks(f, 8)
+    await ticks(f, 20)
     assert.equal(f.calls.esc.length, 1)
     assert.equal(f.calls.esc[0].target.kind, 'frame')
+    assert.ok(f.calls.esc[0].known_attempts.some((entry) => entry.outcome === 'unchanged'))
     assert.ok(Array.isArray(f.calls.esc[0].bot_grid))
     assert.equal(f.bot.blockAt(f.target).name, 'oak_log')
     assert.equal(f.st.blocked[`3:${f.target.idx}`], undefined)
   })
 
-  it('(b) a protected/owner block or castle cell is refused and the refusal goes back to the model', async () => {
+  it('(b) refuses protected blocks in the paid plan and never asks again', async () => {
     const f = prod((obs, near, f) => {
       const p = { x: near.x, y: near.y - 1, z: near.z }
       f.set(p, 'chest')
       return { plan: [{ op: 'dig', ...p }, { op: 'dig', x: f.st.site.x, y: f.st.site.y, z: f.st.site.z }] }
     })
-    await ticks(f, 8)
+    const logs = []
+    const log = console.log
+    console.log = (line) => logs.push(String(line))
+    try { await ticks(f, 20) } finally { console.log = log }
     assert.equal(f.calls.digs.length, 0)
-    assert.ok(f.calls.esc[1].history.some((h) => /dig\(.*\) -> refused:/.test(h)), JSON.stringify(f.calls.esc[1].history))
+    assert.equal(f.calls.esc.length, 1)
+    assert.ok(logs.some((line) => /escalation primitive=dig\(.*\) result=refused:/.test(line)), logs.join('\n'))
   })
 
   it('(c) the call cap ends in ask_owner and backs off', async () => {
-    const f = prod(() => ({ plan: [{ op: 'wait', s: 0 }] }))
+    const f = prod(() => ({ plan: Array.from({ length: 5 }, () => ({ op: 'wait', s: 1 })) }))
     const clock = Date.now
+    const log = console.log
+    const logs = []
     let now = clock()
     try {
       Date.now = () => now
-      for (let i = 0; i < 20; i++) { await ticks(f, 1); now += 1500 }
-    } finally { Date.now = clock }
-    assert.equal(f.calls.esc.length, recovery.MAX_CALLS)
+      console.log = (line) => logs.push(String(line))
+      for (let i = 0; i < 30; i++) { await ticks(f, 1); now += 1500 }
+    } finally { Date.now = clock; console.log = log }
+    assert.equal(f.calls.esc.length, 1)
+    assert.ok(f.calls.esc[0].known_attempts.length <= 3)
+    assert.equal(logs.filter((line) => line.startsWith('escalation primitive=wait(')).length, 4)
+    assert.ok(logs.some((line) => /escalation target=.* call=1 jev_calls=\d+ plan=/.test(line)), logs.join('\n'))
     assert.ok(f.calls.chat.some((t) => /please help/.test(t)), f.calls.chat.join('|'))
     assert.ok(f.st.blocked[`3:${f.target.idx}`].retired)
   })
 
   it('(d) fight preempts mid-plan: no placement after the walk', async () => {
     const f = prod((obs, near) => ({ plan: [{ op: 'walk_to', ...near }, { op: 'place', item: 'oak_log', x: obs.target.x, y: obs.target.y, z: obs.target.z }] }))
+    for (let i = 0; i < 20 && f.calls.esc.length === 0; i++) await ticks(f, 1)
+    assert.equal(f.calls.esc.length, 1)
+    const before = f.calls.goals.length
     await ticks(f, 1)
-    await ticks(f, 1) // plan arrives, walk starts
-    assert.ok(f.calls.goals.some((g) => g && g.constructor.name === 'GoalBlock'))
+    assert.ok(f.calls.goals.slice(before).some((g) => g && g.constructor.name === 'GoalBlock'))
     f.ctx.lastDecision = { action: 'fight' }
     await ticks(f, 6)
     assert.equal(f.calls.places.length, 0)
     assert.equal(f.bot.blockAt(f.target).name, 'air')
+  })
+
+  it('drops late JEV and paid answers after the generation changes for the same cell', async () => {
+    for (const tier of ['jev', 'paid']) {
+      let finish
+      const delayed = () => new Promise((resolve) => { finish = resolve })
+      const f = tier === 'paid' ? prod(delayed) : fixture({ occupant: 'air', stanceProblem: true })
+      if (tier === 'jev') {
+        process.env.CASTLE_LLM_ESCALATION = '1'
+        retire(f)
+        f.ctx.brain.jevPlan = delayed
+        f.ctx.brain.escalate = async () => { assert.fail('a stale choice must not ask for a paid plan') }
+      }
+      for (let i = 0; i < 20 && !finish; i++) await ticks(f, 1)
+      assert.equal(typeof finish, 'function', tier)
+      const actions = [f.calls.places.length, f.calls.digs.length, f.calls.goals.filter(Boolean).length]
+      nextStepGen(f.ctx)
+      finish(tier === 'jev' ? { step: 'stance_1' } : { plan: [{ op: 'place', item: 'oak_log', x: f.target.x, y: f.target.y, z: f.target.z }] })
+      await settle(); await ticks(f, 2)
+      assert.deepEqual([f.calls.places.length, f.calls.digs.length, f.calls.goals.filter(Boolean).length], actions, tier)
+      assert.equal(f.bot.blockAt(f.target).name, 'air', tier)
+    }
   })
 })

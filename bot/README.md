@@ -45,14 +45,44 @@ match offline-mode logins, so the server rejects chat-sent commands.)
 | `BRAIN_TICK_MS` | `1000` | Reflex tick interval |
 | `TYPESAFE_API_KEY` | `` (stub brain) | JEV key; enables only the stall-point plan() and the manual `brain jev` (a bad key shows `stub-fallback` only after `brain jev`) |
 | `BRAIN_URL` | `` | Retired (vhlb.5): ignored with a `BRAIN_URL ignored` log line; the FSM decides every tick. |
+| `BOT_WORK_FEEDBACK` | `1` | Record v2 JEV work outcomes and include block success estimates in later choices. Set `0` to omit this feedback. |
+| `BOT_WORK_JEV` | `1` | With a JEV key on v2, consult JEV at daytime work boundaries. Set `0` for existing arbitration. |
 | `BRAIN_TIMEOUT_MS` | `BRAIN_TICK_MS` | Per-call deadline for the remote brain |
 | `BOT_LEAVE_AFTER_MS` | `60000` | Nobody-online grace (ms) before the bot quits and re-polls; `0` disables (always on) |
 | `BOT_AUTONOMOUS` | `` (off) | `1`/`true` = stay and work with nobody online (free brain only); chat `autonomous on` does the same until restart |
+| `BOT_STANDALONE` | `` (off) | `1` runs a single bot with autonomous work, no chat commands, and greeting-only chat |
 | `BOT_SKILLS` | `` (off) | `1`/`true`/`yes` = load the promoted generated skills (`bot/skills/*.js`, [contract](skills/README.md)) into the recover/step menus. In compose `bot` reads `BOT_SKILLS` and `bot2` reads `BOT2_SKILLS`. Chat `skills off` lasts until restart; a skill that fails 3 times is banned until restart (`skill <name> banned`). Rollback = flag off |
 | `BOT_MEMORY_FILE` | `/app/memory/<name>.json` | Override for the disk-memory file (tests point it at a tmp file) |
 | `WORKER_NAME` | `` (off) | Hybrid worker (jlda.2): the Baritone worker's player name; empty disables the bridge entirely (zero behaviour diff) |
 | `WORKER_HOST` | `baritone` | Worker bridge host (the worker container's write-only console port) |
 | `WORKER_PORT` | `7777` | Worker bridge port |
+
+### Standalone Baritone on a separate server
+
+From the repository root, set `STANDALONE_HOST` to the Java server address and
+`STANDALONE_USERNAME` to the Minecraft Java profile name on the Microsoft
+account. Set `STANDALONE_PORT` when the server uses a port other than 25565.
+Use a server that permits automated play.
+
+```sh
+docker compose -f docker-compose.standalone.yml build
+docker compose -f docker-compose.standalone.yml run --rm --no-deps body --command login
+docker compose -f docker-compose.standalone.yml up -d
+docker compose -f docker-compose.standalone.yml logs -f bot body
+```
+
+Confirm the device-code login in Microsoft with the intended account and exit
+the login container before running `up`. The separate Compose project keeps
+Microsoft credentials and world memory in distinct local volumes and publishes
+no bridge ports. Use `docker compose -f docker-compose.standalone.yml down`
+to disconnect and retain both volumes.
+
+The bot ignores chat commands and replies «Хай» after two seconds to
+`hi` or `хай`. It stays online, builds a home, then searches for a separate
+castle site and uses the castle's terrain-preparation and construction steps.
+It uses the existing farm, stockpile, and supply-chest behaviors. When the
+server identifies a player as the source of damage, the bot attempts to flee
+before it fights back.
 
 Cost guards: with no player online the bot makes no brain calls at all (local
 idle decision, slow 10 s poll — 1 s while the melee reflex is swinging at a
@@ -202,6 +232,7 @@ see the full table and verdicts in the idkcraft-872.3 PR body.
 | `autonomous on\|off` | Stays and works with nobody online (free brain only) | Chat toggle lasts until restart; permanent default is `BOT_AUTONOMOUS` |
 | `skills [off]` | Reports the generated skills (`skills: on n=2`, `banned=` once one is), or takes them off the menus | Only with `BOT_SKILLS` on; `off` lasts until restart |
 | `share` | Hands over everything carried except gear | Keeps tools, weapons, armour and the 32-block pillar reserve |
+| `deforest [radius]` | Cuts trees, collects the logs, crafts planks, and stores them in nearby chests | Radius 1–16 (default 8), centered on where you stand when you give the order. Scans from 12 blocks below your feet to 32 above. Put a chest within 32 blocks. Address one bot, e.g. `IdkBot2: deforest 8`. Say `stop` to cancel. |
 | `reforest [count]` | Runs the reforest work step deterministically (no LLM call, no API key) | Count 1..64 repeats the step (default: one run); refuses `no leaves nearby and no saplings to plant` when there is nothing to do, `try: reforest 10` when out of range; `stop` / any other order ends it like any plan |
 | `farm [count]` | Grows wheat deterministically (hoe→till→water→plant→harvest→feed sheep, no LLM call) | Count 1..64 repeats the step (default: one run); refuses `no wheat to tend and no sheep nearby` when there is nothing to do, `try: farm 10` when out of range; `stop` / any other order ends it like any plan |
 | `OWNER_USERNAME` (stack env) | When set, only that player's chat lines become orders | Compared case-insensitively, leading-dot-insensitive (Bedrock `.Name` == Java `Name`); everyone else's order lines are silently ignored; `help`/`status` and greetings stay open to all |

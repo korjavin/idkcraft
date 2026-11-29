@@ -28,6 +28,8 @@ const PROGRESS_BLOCKS = 0.5
 // ponytail: hysteresis margin (blocks). A newcomer this much nearer than
 // the incumbent wins immediately.
 const STICKY_MARGIN_BLOCKS = 2
+const RANGED_CAP_MS = 5000
+const RANGED_HURT_MS = 3000
 
 // ponytail: one function, no base class or activate/deactivate hooks —
 // same shape as follow.js. One swing per tick (1/s); a 600 ms swing timer
@@ -71,6 +73,23 @@ function fight(bot, ctx, target, state) {
     if (wet || FLYERS.has(hostile.name)) giveUp(bot, ctx, hostile, wet ? 'wet' : 'airborne')
     follow(bot, ctx, target, state)
     return
+  }
+  // Engagement cap (prod 2026-11-20: 22 s chasing a skeleton, 20 -> 3 hp):
+  // hurt while the mob stayed out of swing reach this long = it is shooting
+  // from where we cannot hit it. Write it off; the taking-fire leg takes cover.
+  const rec = ctx.fightRec
+  if (rec && rec.id === hostile.id) {
+    const now = Date.now()
+    if (inRange) rec.reachAt = now
+    const since = rec.reachAt || rec.at
+    if (!inRange && ctx.fightGivenUpId !== hostile.id && typeof ctx.lastHurtAt === 'number' &&
+        ctx.lastHurtAt > since && now - ctx.lastHurtAt < RANGED_HURT_MS && now - since >= RANGED_CAP_MS) {
+      console.log(`fight pursuit=give-up branch=ranged target=${hostile.id}:${hostile.name} secs=${Math.round((now - since) / 1000)} hp=${bot.health}`)
+      giveUp(bot, ctx, hostile, 'ranged')
+      if (ctx.lastGoalKey === key) clearGoal(bot, ctx)
+      follow(bot, ctx, target, state)
+      return
+    }
   }
   if (ctx.fightGivenUpId === hostile.id) {
     // Pursuit abandoned (the brain sees hostile_reachable=false and yields
@@ -239,11 +258,54 @@ async function gearBatch(bot) {
   if (!Array.isArray(items)) return
   const sword = items.find((i) => i && typeof i.name === 'string' && i.name.endsWith('_sword'))
   if (sword) await equipOne(bot, sword, 'hand')
-  for (const { suffix, dest, slot } of ARMOR_SLOTS) {
-    if (bot.inventory.slots && bot.inventory.slots[slot]) continue // already geared
-    const piece = items.find((i) => i && typeof i.name === 'string' && i.name.endsWith(suffix))
+  for (const { dest, slot, piece } of armorUpgrades(bot, items)) {
     if (piece) await equipOne(bot, piece, dest)
   }
+}
+
+// Armor rank = the item's max durability from the registry (leather < gold <
+// iron < diamond < netherite), so no tier list lives here.
+function armorRank(bot, name) {
+  try { return (bot.registry.itemsByName[name].maxDurability) || 1 } catch (_) { return 1 }
+}
+// Per slot: the best pack piece when it beats what is worn (or the slot is empty).
+function armorUpgrades(bot, items) {
+  const out = []
+  for (const { suffix, dest, slot } of ARMOR_SLOTS) {
+    let best = null
+    for (const i of items) {
+      if (i && typeof i.name === 'string' && i.name.endsWith(suffix) && (!best || armorRank(bot, i.name) > armorRank(bot, best.name))) best = i
+    }
+    const worn = bot.inventory.slots && bot.inventory.slots[slot]
+    if (best && (!worn || armorRank(bot, best.name) > armorRank(bot, worn.name))) out.push({ dest, slot, piece: best })
+  }
+  return out
+}
+// Every-tick check (reflexGuards): a better piece in the pack goes on now.
+function wearArmor(bot) {
+  if (gearPending) return false
+  let items
+  try { items = bot.inventory.items() } catch (_) { return false }
+  if (!Array.isArray(items) || armorUpgrades(bot, items).length === 0) return false
+  equipGear(bot)
+  return true
+}
+// The best armor piece craftable from the pack (recipe tables via
+// bot.recipesFor, assuming a table) for a slot with nothing worn or packed.
+function armorCraftable(bot) {
+  try {
+    const items = bot.inventory.items()
+    let best = null
+    for (const { suffix, slot } of ARMOR_SLOTS) {
+      if (bot.inventory.slots && bot.inventory.slots[slot]) continue
+      if (items.some((i) => i && typeof i.name === 'string' && i.name.endsWith(suffix))) continue
+      for (const it of bot.registry.itemsArray) {
+        if (!it.name.endsWith(suffix) || (best && armorRank(bot, it.name) <= armorRank(bot, best))) continue
+        if ((bot.recipesFor(it.id, null, 1, true) || []).length > 0) best = it.name
+      }
+    }
+    return best
+  } catch (_) { return null }
 }
 
 // Serialised across calls: one mineflayer equip is two window clicks
@@ -265,11 +327,16 @@ function equipGear(bot) {
 // running or working with it on our back is how those deaths happened.
 // Sealed shelter (dug-in pit, inside the home box) keeps its hold.
 const ENGAGE_RANGE = SWING_RANGE + 1
+const LOW_HP = 6 // = the brain's low-health-hostile line
+const ADJACENT = 2
 function engageNow(bot, ctx, state) {
   const h = state && state.hostile
   const d = state && state.hostile_distance
   if (!h || h.isValid === false || typeof d !== 'number' || d > ENGAGE_RANGE) return false
   if ((state.nearby_hostiles || 0) > 1) return false
+  // Low health disengages (prod 2026-11-20: won at 5.8, re-engaged at 3.3, died):
+  // only a mob already adjacent is fought; anything further is retreated from.
+  if (typeof bot.health === 'number' && bot.health < LOW_HP && d > ADJACENT) return false
   if (d > SWING_RANGE && state.hostile_reachable === false) return false
   if (wetOrAir(bot, h)) return false
   const sh = ctx.shelter
@@ -331,3 +398,5 @@ module.exports.swing = swing
 module.exports.airborne = airborne
 module.exports.inWater = inWater
 module.exports.equipGear = equipGear
+module.exports.wearArmor = wearArmor
+module.exports.armorCraftable = armorCraftable
