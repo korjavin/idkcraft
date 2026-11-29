@@ -77,6 +77,22 @@ function freshCtx() {
   return { lastGoalKey: '', stepStatus: 'running' }
 }
 
+it('V2 gather yields for storage before digging into a full pack at an adopted home', async t => {
+  const previous = process.env.BOT_BODY
+  process.env.BOT_BODY = 'baritone'
+  t.after(() => { if (previous === undefined) delete process.env.BOT_BODY; else process.env.BOT_BODY = previous })
+  const items = Array.from({ length: 36 }, () => ({ name: 'bone', count: 64 }))
+  const bot = mockBot({ spots: [pos(1, 64, 0)], names: { '1,64,0': 'oak_log' }, items })
+  bot.inventory.emptySlotCount = () => 36 - items.length
+  const ctx = { ...freshCtx(), work: true, home: { site: pos(0, 64, 0), built: true, chest: pos(2, 64, 0) } }
+  for (let i = 0; i < 12 && ctx.stepStatus === 'running'; i++) {
+    gather(bot, ctx)
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  assert.equal(ctx.stepStatus, 'failed:pack-full')
+  assert.equal(bot.digCalls, 0)
+})
+
 it('v2 gather holds its original target/progress until the axe equips, then digs', async () => {
   const previous = process.env.BOT_BODY
   process.env.BOT_BODY = 'baritone'

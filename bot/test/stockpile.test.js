@@ -124,6 +124,297 @@ function homeCtx(over = {}) {
 
 const flush = () => new Promise((r) => { setImmediate(() => setImmediate(r)) })
 
+describe('V2 capacity banking', () => {
+  const { decide, goalFacts } = require('../src/goal')
+  const chestAt = { x: 2, y: 64, z: 0 }
+
+  function capacityBot(t, { inv, chest, failOpen = false } = {}) {
+    const priorBody = process.env.BOT_BODY
+    process.env.BOT_BODY = 'baritone'
+    t.after(() => { if (priorBody === undefined) delete process.env.BOT_BODY; else process.env.BOT_BODY = priorBody })
+    const bot = mockBot({
+      inv: inv || [{ name: 'stone_pickaxe', count: 1 }, { name: 'stone_sword', count: 1 },
+        ...Array.from({ length: 34 }, () => ({ name: 'bone', count: 64 }))],
+      cells: { '2,64,0': 'chest' }, chest, failOpen,
+    })
+    bot.inventory.emptySlotCount = () => 36 - bot.inv.length
+    bot._syncWindow = async () => {}
+    const open = bot.openChest
+    bot.openChest = async (...args) => {
+      const window = await open(...args)
+      window.inventoryStart = 27
+      window.inventoryEnd = 63
+      const item = stack => ({ ...stack, type: bot.registry.itemsByName[stack.name].id, metadata: null, stackSize: 64 })
+      Object.defineProperty(window, 'slots', { get() {
+        const contents = []
+        for (const stack of bot.chest) {
+          for (let left = stack.count; left > 0; left -= 64) contents.push(item({ ...stack, count: Math.min(left, 64) }))
+        }
+        const slots = Array(63).fill(null)
+        contents.slice(0, 27).forEach((entry, i) => { slots[i] = entry })
+        bot.inv.forEach((entry, i) => { slots[27 + i] = item(entry) })
+        return slots
+      } })
+      return window
+    }
+    bot.time = { timeOfDay: 6000 }
+    bot.health = bot.food = 20
+    bot.players = { Owner: { username: 'Owner', entity: { position: pos(2, 64, 2) } } }
+    return bot
+  }
+
+  function blockedGather() {
+    return homeCtx({
+      home: { chest: chestAt },
+      ctx: {
+        work: true, step: 'gather', stepStatus: 'failed:pack-full', haul: { bone: 64 },
+        gather: { final: 'failed:pack-full', atLogs: 0, failPos: pos(0, 64, 0) },
+      },
+    })
+  }
+
+  async function deposit(bot, ctx) {
+    stockpile(bot, ctx) // aim at the chest
+    stockpile(bot, ctx) // open and deposit
+    await flush()
+  }
+
+  it('banks a blocked gather before a waiting player haul and retries the gather', async t => {
+    const bot = capacityBot(t)
+    const ctx = blockedGather()
+    const otherHold = { status: 'failed:unreachable' }
+    ctx.stepFail = { forage: otherHold }
+    assert.equal(goalFacts(bot, ctx).haul, 'waiting')
+    assert.equal(goalFacts(bot, ctx).player, 'near')
+    assert.equal((await decide(bot, ctx)).action, 'stockpile')
+    assert.equal(ctx.capacityBank.step, 'gather')
+    await deposit(bot, ctx)
+    assert.ok(bot.inventory.emptySlotCount() > 0)
+    assert.equal(bot.calls.opens, 1)
+    assert.equal(bot.inv.some(item => item.name === 'stone_pickaxe'), true)
+    assert.equal(ctx.stepFail.gather, undefined)
+    assert.equal(ctx.stepFail.forage, otherHold)
+    assert.equal(ctx.gather.final, null)
+    assert.equal((await decide(bot, ctx)).action, 'gather')
+  })
+
+  it('keeps the originating hold when a partial deposit leaves every slot occupied', async t => {
+    const inv = [{ name: 'dirt', count: stockpile.SCAFFOLD_KEEP + 1 }, { name: 'stone_pickaxe', count: 1 },
+      ...Array.from({ length: 34 }, () => ({ name: 'bone', count: 64 }))]
+    const bot = capacityBot(t, { inv })
+    const open = bot.openChest
+    bot.openChest = async (...args) => {
+      const window = await open(...args)
+      const put = window.deposit
+      const dirt = bot.registry.itemsByName.dirt.id
+      window.deposit = async (type, meta, count) => {
+        if (type !== dirt) throw new Error('chest full')
+        return put(type, meta, count)
+      }
+      return window
+    }
+    const ctx = blockedGather()
+    assert.equal((await decide(bot, ctx)).action, 'stockpile')
+    const hold = ctx.stepFail.gather
+    await deposit(bot, ctx)
+    assert.equal(bot.inventory.emptySlotCount(), 0)
+    assert.ok(bot.calls.deposits.length > 0)
+    assert.equal(ctx.stepFail.gather, hold)
+    assert.equal(ctx.gather.final, 'failed:pack-full')
+    assert.equal(ctx.capacityBank.ready, undefined)
+    await decide(bot, ctx)
+    assert.equal(ctx.capacityBank, null)
+  })
+
+  it('uses a carried chest and then banks without attempting a discard', async t => {
+    const inv = [{ name: 'chest', count: 1 }, { name: 'stone_pickaxe', count: 1 },
+      ...Array.from({ length: 34 }, () => ({ name: 'bone', count: 64 }))]
+    const bot = capacityBot(t, { inv })
+    bot.entity.position = pos(4, 64, 0)
+    const ctx = blockedGather()
+    ctx.home.chest = null
+    assert.equal((await decide(bot, ctx)).action, 'stockpile')
+    await deposit(bot, ctx)
+    assert.ok(ctx.home.chest, 'the real placement is adopted')
+    await deposit(bot, ctx)
+    assert.equal(ctx.stepFail.gather, undefined)
+    assert.ok(bot.calls.deposits.length > 0)
+  })
+
+  it('retires only the blocked castle material hold after banking', async t => {
+    const bot = capacityBot(t)
+    const torch = { at: Date.now(), pos: pos(12, 64, 0) }
+    const ctx = blockedGather()
+    ctx.step = 'castlefetch'
+    ctx.stepStatus = 'failed:castlefetch-pack-full'
+    ctx.castleFetchFailKind = 'stone'
+    ctx.stepFail = { castlefetch: { kinds: { torch }, parked: { fence: 'today' } } }
+    assert.equal((await decide(bot, ctx)).action, 'stockpile')
+    await deposit(bot, ctx)
+    assert.ok(ctx.capacityBank.ready)
+    assert.deepEqual(ctx.stepFail.castlefetch.kinds, { torch })
+    assert.deepEqual(ctx.stepFail.castlefetch.parked, { fence: 'today' })
+  })
+
+  it('ends an expired banking walk and keeps the original hold', async t => {
+    const bot = capacityBot(t)
+    const ctx = blockedGather()
+    assert.equal((await decide(bot, ctx)).action, 'stockpile')
+    stockpile(bot, ctx)
+    assert.ok(stockpile.capacityBankWalk(bot, ctx))
+    ctx.capacityBank.until = Date.now() - 1
+    stockpile(bot, ctx)
+    assert.equal(bot.pathfinder.goal, null)
+    assert.equal(ctx.stepStatus, 'failed:capacity-banking-timeout')
+    assert.equal(ctx.stepFail.gather.status, 'failed:pack-full')
+    assert.equal(bot.calls.opens, 0)
+  })
+
+  it('never starts a transfer into a full incompatible chest', async t => {
+    const bot = capacityBot(t, { chest: Array.from({ length: 27 }, () => ({ name: 'obsidian', count: 64 })) })
+    const ctx = blockedGather()
+    assert.equal((await decide(bot, ctx)).action, 'stockpile')
+    await deposit(bot, ctx)
+    assert.equal(bot.calls.opens, 1)
+    assert.deepEqual(bot.calls.deposits, [])
+    assert.equal(bot.inventory.emptySlotCount(), 0)
+    assert.equal(ctx.stepFail.gather.status, 'failed:pack-full')
+  })
+
+  it('puts a refused transfer back in a player slot before closing', async t => {
+    const bot = capacityBot(t)
+    const open = bot.openChest
+    const restored = []
+    bot.openChest = async () => {
+      const window = await open()
+      window.deposit = async () => {
+        window.selectedItem = bot.inv.pop()
+        throw new Error('destination refused the item')
+      }
+      bot.clickWindow = async (slot, button, mode) => {
+        restored.push({ slot, button, mode })
+        bot.inv.push(window.selectedItem)
+        window.selectedItem = null
+      }
+      return window
+    }
+    const ctx = blockedGather()
+    assert.equal((await decide(bot, ctx)).action, 'stockpile')
+    await deposit(bot, ctx)
+    assert.ok(restored.length > 0)
+    assert.ok(restored.every(move => move.slot >= 27 && move.slot < 63 && move.button === 0 && move.mode === 0))
+    assert.equal(bot.inventory.emptySlotCount(), 0)
+    assert.equal(bot.calls.closes, 1)
+    assert.equal(ctx.stepFail.gather.status, 'failed:pack-full')
+  })
+
+  it('cancels a late open on a new order without depositing or erasing a replacement goal', async t => {
+    const bot = capacityBot(t)
+    const ctx = blockedGather()
+    const open = bot.openChest
+    let finishOpening
+    bot.openChest = () => new Promise(resolve => { finishOpening = () => resolve(open()) })
+    assert.equal((await decide(bot, ctx)).action, 'stockpile')
+    stockpile(bot, ctx)
+    stockpile(bot, ctx)
+    const hold = ctx.stepFail.gather
+    const replacement = {}
+    bot.pathfinder.setGoal(replacement)
+    ctx.lead = {}
+    stockpile.cancelCapacityBank(bot, ctx)
+    finishOpening()
+    await flush()
+    assert.equal(bot.pathfinder.goal, replacement)
+    assert.equal(bot.calls.deposits.length, 0)
+    assert.equal(bot.calls.closes, 1)
+    assert.equal(ctx.stepFail.gather, hold)
+  })
+
+  for (const command of ['bring me food', 'go work']) {
+    it(`waits for a picked-up bank stack to return before dispatching ${command}`, async t => {
+      const { createTicker, handleChat, BEHAVIOURS } = require('../src/index')
+      const bot = capacityBot(t)
+      const ticker = createTicker({ bot, brain: { decide: async () => ({ action: 'idle', source: 'stub' }) } })
+      const ctx = Object.assign(bot._tickerCtx, blockedGather())
+      const open = bot.openChest
+      let settleTransfer
+      let restored = false
+      bot.openChest = async (...args) => {
+        const window = await open(...args)
+        const close = window.close
+        window.deposit = type => {
+          const i = bot.inv.findIndex(item => bot.registry.itemsByName[item.name].id === type)
+          window.selectedItem = bot.inv.splice(i, 1)[0]
+          return new Promise((resolve, reject) => { settleTransfer = () => reject(new Error('refused deposit')) })
+        }
+        window.close = () => { bot.currentWindow = null; close() }
+        bot.currentWindow = window
+        return window
+      }
+      bot.clickWindow = async (slot, button, mode, window) => {
+        assert.equal(window, bot.currentWindow)
+        assert.ok(slot >= window.inventoryStart && slot < window.inventoryEnd && !window.slots[slot])
+        bot.inv.push(window.selectedItem)
+        window.selectedItem = null
+        restored = true
+      }
+      const bring = t.mock.method(BEHAVIOURS, 'bring', async () => {
+        assert.equal(bot.currentWindow, null)
+        bot.currentWindow = { title: 'order chest' }
+      })
+      assert.equal((await decide(bot, ctx)).action, 'stockpile')
+      stockpile(bot, ctx)
+      stockpile(bot, ctx)
+      await flush()
+      assert.equal(typeof settleTransfer, 'function')
+      assert.equal(bot.currentWindow.selectedItem.name, 'bone')
+      handleChat(bot, ticker, 'Owner', command)
+      assert.equal(ctx.capacityBank, null)
+      assert.equal((await ticker.tick()).decision.source, 'bank-window')
+      assert.equal(bring.mock.callCount(), 0)
+      settleTransfer()
+      await flush()
+      assert.equal(restored, true)
+      assert.equal(bot.calls.closes, 1)
+      assert.equal(bot.inventory.emptySlotCount(), 0)
+      const next = (await ticker.tick()).decision
+      if (command === 'bring me food') assert.equal(next.action, 'bring')
+      else assert.notEqual(next.source, 'bank-window')
+    })
+  }
+
+  it('invalidates an unfinished chest open when daylight ends', async t => {
+    const bot = capacityBot(t)
+    const ctx = blockedGather()
+    const open = bot.openChest
+    let finishOpening
+    bot.openChest = () => new Promise(resolve => { finishOpening = () => resolve(open()) })
+    assert.equal((await decide(bot, ctx)).action, 'stockpile')
+    stockpile(bot, ctx)
+    stockpile(bot, ctx)
+    bot.time.timeOfDay = 16000
+    assert.equal((await decide(bot, ctx)).action, 'idle')
+    assert.equal(ctx.capacityBank, null)
+    finishOpening()
+    await flush()
+    assert.equal(bot.calls.deposits.length, 0)
+    assert.equal(bot.calls.closes, 1)
+    assert.equal(ctx.stepFail.gather.status, 'failed:pack-full')
+  })
+
+  it('neither overrides a completing explicit plan nor admits banking with no chest', async t => {
+    const bot = capacityBot(t)
+    const ctx = blockedGather()
+    ctx.llmOrder = { explicit: true }
+    ctx.observePlanTerminal = () => { ctx.llmOrder = null }
+    await decide(bot, ctx)
+    assert.equal(ctx.capacityBank, undefined)
+    const homeless = { ...blockedGather(), home: null }
+    await decide(bot, homeless)
+    assert.equal(homeless.capacityBank, undefined)
+  })
+})
+
 describe('stockpile depositPlan', () => {
   it('banks logs, planks and ores, keeps tools and light fuel', () => {
     const bot = mockBot({ inv: [

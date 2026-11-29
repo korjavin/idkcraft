@@ -459,11 +459,21 @@ function acquireTick(bot, ctx, f, d) {
   const alts = require('../sources').family(f.acquire.item).filter((i) => blueprint.matches(d.kind, i))
   const r = acquireMod.acquire(bot, ctx, f.acquire.item, f.acquire.n, [], alts)
   if (r === 'running') { spend(f, ctx.acquire && ctx.acquire.expedition ? 'walk' : 'other'); return true }
+  if (r === 'failed:pack-full' && stockpileMod.canBankCapacity(bot, ctx)) {
+    finish(bot, ctx, 'failed:castlefetch-pack-full')
+    return true
+  }
   // A pack that filled mid-harvest ends the trip with what it holds: the craft/lay rungs take it.
   if ((r === 'done' || (r === 'failed:pack-full' && countItems(bot, (x) => alts.includes(x)) > 0)) && !f.acquireDone) { f.acquireDone = true; f.craftOut = false; return true } // the craft rung takes it next tick
   try { console.log(`castlefetch ${d.kind}: acquire ${r}`) } catch (_) { /* log best-effort */ }
   if (d.acquire && r !== 'done') ctx.acquireHeld = { ...(ctx.acquireHeld || {}), [d.kind]: Date.now() }
   return false
+}
+
+function gatherBlockedByCapacity(bot, ctx) {
+  if (failReason(ctx.stepStatus) !== 'pack-full' || !stockpileMod.canBankCapacity(bot, ctx)) return false
+  finish(bot, ctx, 'failed:castlefetch-pack-full')
+  return true
 }
 
 // KIND still short for the next unlaid cells: the batch target (capped by
@@ -1532,6 +1542,7 @@ function fuelTick(bot, ctx, f, target, state, n, dry) {
     // No logs: gather chops a load and ends the leg itself; the next leg
     // re-enters here with logs (the wood-kinds branch shape).
     deps.gather(bot, ctx, target, state)
+    if (gatherBlockedByCapacity(bot, ctx)) return true
     if (isFinished(ctx.stepStatus)) ctx.castleFetch = null
     return true
   }
@@ -1596,6 +1607,7 @@ function cobbleTick(bot, ctx, f, target, state, dry, want = 8, kind = 'pane') {
     if (r === 'running' || (r && r.done)) return
     if (countItems(bot, (nm) => nm.endsWith('_log') || nm.endsWith('_planks')) > 0) { dry('no-pickaxe'); return } // wood on hand, craft failed (table, reach)
     deps.gather(bot, ctx, target, state)
+    if (gatherBlockedByCapacity(bot, ctx)) return
     if (isFinished(ctx.stepStatus)) ctx.castleFetch = null
     return
   }
@@ -2692,7 +2704,11 @@ function digTick(bot, ctx, f, d) {
   if (!bp) { spend(f, 'other'); return }
   if (typeof bot.mine === 'function' && !toolPrep.ready(bot, ctx, f, { name: 'stone' }, () => finish(bot, ctx, 'failed:castlefetch-no-pickaxe'))) return
   if (!hasPickaxe(bot) && process.env.BOT_BODY !== 'baritone') { spend(f, 'other'); finish(bot, ctx, 'done'); return } // equip rearms first
-  if (!roomForDrop(bot, ctx)) { spend(f, 'other'); if (!stockpileMod.tossJunk(bot, ctx)) finish(bot, ctx, 'failed:castlefetch-pack-full'); return }
+  if (!roomForDrop(bot, ctx)) {
+    spend(f, 'other')
+    if (stockpileMod.canBankCapacity(bot, ctx) || !stockpileMod.tossJunk(bot, ctx)) finish(bot, ctx, 'failed:castlefetch-pack-full')
+    return
+  }
   // Mid-leg pick upgrade (idkcraft-vmzq.20): the first fetch digs on a
   // wooden pick (~1.4x slower on stone) and no equip step ever interjects
   // while castle legs are feasible, so upgrade in place once the pack
@@ -3154,7 +3170,7 @@ function castlefetch(bot, ctx, target, state) {
       ctx.castleFetchMine = false
       ctx.castleFetchInFlight = false
       try { if (bot && typeof bot.cancelMine === 'function') bot.cancelMine(new Error('mine-stopped')) } catch (_) { /* cancel best-effort */ }
-      if (!stockpileMod.tossJunk(bot, ctx)) finish(bot, ctx, 'failed:castlefetch-pack-full')
+      if (stockpileMod.canBankCapacity(bot, ctx) || !stockpileMod.tossJunk(bot, ctx)) finish(bot, ctx, 'failed:castlefetch-pack-full')
       return
     }
     return
@@ -3408,6 +3424,7 @@ function castlefetch(bot, ctx, target, state) {
     // harvest) owns the leg before any owner ask (prod 2026-11-16 bot3).
     if (f.woodAcquire) stepFailed(ctx, 'no-trees') // the expedition above gave up
     else deps.gather(bot, ctx, target, state)
+    if (gatherBlockedByCapacity(bot, ctx)) return
     if (!f.woodAcquire && failReason(ctx.stepStatus) === 'no-trees') {
       f.woodAcquire = true
       ctx.stepStatus = null
@@ -3479,6 +3496,7 @@ function castlefetch(bot, ctx, target, state) {
       if (f.acquireDone) { finish(bot, ctx, 'done'); return } // the haul is on hand: the next leg crafts/lays it
       stepFailed(ctx, 'no-trees')
     } else deps.gather(bot, ctx, target, state)
+    if (gatherBlockedByCapacity(bot, ctx)) return
     if (!f.woodAcquire && failReason(ctx.stepStatus) === 'no-trees') {
       f.woodAcquire = true // the expedition first, then the honest ceiling below
       ctx.stepStatus = null

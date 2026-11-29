@@ -25,6 +25,7 @@ const { goals } = require('mineflayer-pathfinder')
 const { Vec3 } = require('vec3')
 const bring = require('./bringbase') //oqul.14: progressed() displacement check lives in the leaf
 const harvest = require('./harvest') // qfus: shared harvest predicates live in the leaf
+const { capacitySlots, ordinaryStorageWork, slotReserved } = require('./packroom')
 const { stepDone, stepFailed } = require('../step') // oqul.6: status writes go through step.js
 const { say, clearGoal, issueGoal, botPos, denyReason, protectedReason, inHouseFootprint } = require('./util')
 const { countItems } = require('../perception')
@@ -651,10 +652,9 @@ function reforest(bot, ctx, target, state) {
       return
     }
   } catch (_) { /* cap unreadable: run */ }
-  // A full pack banks through stockpile/deliver instead of scattering
-  // drops (task.js preempts the same way for gather/forage).
+  const ordinaryWork = ordinaryStorageWork(ctx)
   try {
-    if (require('./stockpile').packFull(bot, ctx)) {
+    if (!ordinaryWork && require('./stockpile').packFull(bot, ctx)) {
       finish(bot, ctx, r, 'pack-full')
       return
     }
@@ -837,6 +837,12 @@ function reforest(bot, ctx, target, state) {
       // like gather's trap denials — no strike for a property of the cell.
       strike(ctx, r, r.pos)
       r.streak = Math.max(0, (r.streak || 1) - 1)
+      return
+    }
+    // The target leaf can drop items of several types. Keep an unreserved
+    // slot for the drops, even if a different sapling stack has room.
+    if (ordinaryWork && (capacitySlots(bot) === 0 || slotReserved(bot, ctx))) {
+      finish(bot, ctx, r, 'pack-full')
       return
     }
     ctx.digInFlight = true

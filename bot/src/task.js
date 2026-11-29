@@ -3289,7 +3289,10 @@ function commitTickTop(bot, ctx, now) {
       }
       // castlefetch makes room itself first (prod 2026-11-14 stall loop)
       if (full && c.step === 'castlefetch') {
-        try { full = !require('./behaviours/stockpile').tossJunk(bot, ctx) } catch (_) { /* preempt as before */ }
+        try {
+          const stock = require('./behaviours/stockpile')
+          full = stock.canBankCapacity(bot, ctx) || !stock.tossJunk(bot, ctx)
+        } catch (_) { /* preempt as before */ }
       }
       if (full) {
         endCommit(bot, ctx, c.kind, state, c, 'preempted:pack-full', now)

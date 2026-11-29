@@ -3,7 +3,7 @@
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
 const Vec3 = require('vec3')
-const { createTicker, handleChat } = require('../src/index')
+const { createTicker, handleChat, BEHAVIOURS } = require('../src/index')
 const deforest = require('../src/behaviours/deforest')
 
 function fixture({ storage = 'usable', logs = 2, carriedChest = false, emptyPack = false, existingTable = false } = {}) {
@@ -395,6 +395,59 @@ test('stop while opening a full-pack storage window prevents its late deposit', 
   assert.equal(bot._tickerCtx.deforest, null)
   assert.equal(deposited, false)
   assert.deepEqual(pack, before)
+})
+
+test('a bring order waits for deforest to return a picked-up stack and close its window', async t => {
+  const game = fixture({ storage: 'full' })
+  const { bot, pack } = game
+  fillPack(game, 0)
+  const before = { ...pack }
+  let settleTransfer
+  let closed = false
+  const window = {
+    slots: [null, ...bot.inventory.items()], inventoryStart: 1, inventoryEnd: 37,
+    deposit(type) {
+      const src = window.slots.findIndex((item, i) => i >= 1 && item && bot.registry.itemsByName[item.name].id === type)
+      window.selectedItem = window.slots[src]
+      window.slots[src] = null
+      pack[window.selectedItem.name] -= window.selectedItem.count
+      return new Promise((resolve, reject) => { settleTransfer = () => reject(new Error('refused deposit')) })
+    },
+    close() {
+      assert.equal(window.selectedItem, null)
+      bot.currentWindow = null
+      closed = true
+    },
+  }
+  bot.openChest = async () => { bot.currentWindow = window; return window }
+  bot._syncWindow = async () => {}
+  bot.clickWindow = async (slot, button, mode, expected) => {
+    assert.equal(expected, bot.currentWindow)
+    assert.ok(slot >= window.inventoryStart && slot < window.inventoryEnd && !window.slots[slot])
+    pack[window.selectedItem.name] += window.selectedItem.count
+    window.slots[slot] = window.selectedItem
+    window.selectedItem = null
+  }
+  const bring = t.mock.method(BEHAVIOURS, 'bring', async () => {
+    assert.equal(bot.currentWindow, null)
+    bot.currentWindow = { title: 'order chest' }
+  })
+  const ticker = createTicker({ bot, brain: { decide: async () => ({ action: 'idle', source: 'stub' }) } })
+  handleChat(bot, ticker, 'Owner', 'deforest 8')
+  assert.equal((await ticker.tick()).decision.action, 'deforest')
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(typeof settleTransfer, 'function')
+  assert.ok(window.selectedItem?.count > 0)
+  handleChat(bot, ticker, 'Owner', 'bring me food')
+  assert.equal((await ticker.tick()).decision.source, 'bank-window')
+  assert.equal(bring.mock.callCount(), 0)
+  assert.equal(bot._tickerCtx.deforest, null)
+  settleTransfer()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(closed, true)
+  assert.deepEqual(pack, before)
+  assert.equal((await ticker.tick()).decision.action, 'bring')
+  assert.equal(bring.mock.callCount(), 1)
 })
 
 for (const logs of [3, 4]) {

@@ -215,7 +215,11 @@ function acquire(bot, ctx, item, n, path = [], alts = [item], construction = fal
     const count = Math.min(short, room(bot))
     // A full pack sheds junk first (never the items this chain is after),
     // then mines; only a pack with no junk fails to the stockpile bank.
-    if (count <= 0) return require('./stockpile').tossJunk(bot, ctx, [...path, ...alts]) ? 'running' : 'failed:pack-full'
+    if (count <= 0) {
+      const stock = require('./stockpile')
+      if (ctx.step === 'castlefetch' && stock.canBankCapacity(bot, ctx)) return 'failed:pack-full'
+      return stock.tossJunk(bot, ctx, [...path, ...alts]) ? 'running' : 'failed:pack-full'
+    }
     // A failed mine is remembered per item (mineFail holds only the last):
     // another episode goes to the hand dig / expedition, not the same mine.
     const nm = a.noMine && a.noMine[item]
