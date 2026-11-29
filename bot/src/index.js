@@ -444,6 +444,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
   }
 
   function applyDecision(decision, target, state) {
+    if (ctx.restPeekWalk && decision.action !== 'rest') require('./behaviours/rest').cancelInventoryWalk(bot, ctx)
     if (decision.action !== 'foodRecovery') require('./behaviours/food-recovery').invalidate(ctx, SAFETY_ACTIONS.has(decision.action))
     const handler = BEHAVIOURS[decision.action]
     if (typeof handler === 'function') {
