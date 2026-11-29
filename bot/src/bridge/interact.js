@@ -75,7 +75,7 @@ function installInteract(bot) {
   // mineflayer dig(block, forceLook, digFace): resolves when the block is
   // gone (the mod's dig.done = the client saw air), rejects 'Digging
   // aborted' on stopDigging and on the mod's dig.abort (reason appended).
-  bot.dig = async (block, forceLook, digFace) => {
+  bot.dig = async (block, forceLook, digFace, canDig) => {
     if (block === null || block === undefined) throw new Error('dig was called with an undefined or null block')
     if (digTimeOf(bot, block) === Infinity) throw new Error(`dig time for ${block.name ?? block} is Infinity`)
     if (!block.position) throw new Error('dig: block has no position')
@@ -97,6 +97,7 @@ function installInteract(bot) {
       bot.entity.pitch = pitch
     }
     await withBaritonePaused(bot, () => new Promise((resolve, reject) => {
+      if (canDig && !canDig()) throw Object.assign(new Error('dig superseded'), { code: 'STALE_INTERACTION' })
       // A dig that slipped in during the #pause round-trip is superseded
       // here (its own pre-await stopDigging saw no target yet).
       if (bot._dig && settle(bot._dig, new Error('Digging aborted'))) {
@@ -172,6 +173,7 @@ function installInteract(bot) {
       bot.on('blockUpdate', onUpdate)
       try {
         if (bot._selectPending) { try { await bot._selectPending } catch (_) { /* logged by select */ } }
+        if (options.canPlace && !options.canPlace()) throw Object.assign(new Error('placement superseded'), { code: 'STALE_INTERACTION' })
         await bot.transport.call('place.once', { ...dest, face: faceName(faceVector), yaw, pitch, cursor, sneak })
         bot.entity.yaw = yaw
         bot.entity.pitch = pitch
@@ -191,7 +193,7 @@ function installInteract(bot) {
   }
 
   // mineflayer placeBlock = _placeBlockWithOptions with swingArm (the mod swings).
-  bot.placeBlock = (referenceBlock, faceVector) => bot._placeBlockWithOptions(referenceBlock, faceVector, { swingArm: 'right' })
+  bot.placeBlock = (referenceBlock, faceVector, options) => bot._placeBlockWithOptions(referenceBlock, faceVector, { swingArm: 'right', canPlace: options?.canPlace })
 }
 
 // Mod dig notifications. dig.done writes the broken cell through (the

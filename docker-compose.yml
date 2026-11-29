@@ -155,6 +155,7 @@ services:
   #    MC_PORT: 25565
   #    BOT_USERNAME: ${BOT_USERNAME:-IdkBot}
   #    BOT2_USERNAME: ${BOT2_USERNAME:-} # peer name only: ownerOnline excludes it (neuc.45)
+  #    BOT_FLEET: ${BOT2_USERNAME:-},${BOT3_USERNAME:-},${BOT4_USERNAME:-},${BOT5_USERNAME:-}
   #    BOT_FOLLOW: ${BOT_FOLLOW:-}
   #    BOT_LEAVE_AFTER_MS: ${BOT_LEAVE_AFTER_MS:-60000}
   #    BOT_AUTONOMOUS: ${BOT_AUTONOMOUS:-}
@@ -239,6 +240,7 @@ services:
       MC_HOST: mc
       MC_PORT: 25565
       BOT_BODY: baritone
+      LEVEL: ${LEVEL:-world}
       BOT_USERNAME: ${BOT2_USERNAME:-}
       # j3af: every v2 name, so siblings are bots (never owners/orders) to each other
       BOT_FLEET: ${BOT2_USERNAME:-},${BOT3_USERNAME:-},${BOT4_USERNAME:-},${BOT5_USERNAME:-}

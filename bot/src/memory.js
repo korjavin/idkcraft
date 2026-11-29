@@ -15,48 +15,14 @@ const Vec3 = require('vec3')
 const resources = require('./resources')
 const danger = require('./danger')
 const { savedProject } = require('./fun-project-plan')
+const fleet = require('./fleet-castle')
+const { fileFor, safeName, worldKey } = require('./memory-location')
 
 const VERSION = 1
-const DIR_DEFAULT = '/app/memory'
 const SAVE_MIN_MS = 45000 // periodic tick save at most this often
 const VISITED_MAX = 4096 // MAX_RADIUS 512 spiral holds ~3.2k chunks
 const HOMES_MAX = 8
 const CHESTS_MAX = 32 // remembered non-home chest sightings (0jvh follow-up)
-
-function safeName(name) {
-  const s = typeof name === 'string' && name ? name : 'IdkBot'
-  return (s.replace(/[^A-Za-z0-9_.-]+/g, '_').slice(0, 64) || 'IdkBot')
-}
-
-function fileFor(env, username) {
-  try {
-    const e = env || {}
-    if (typeof e.BOT_MEMORY_FILE === 'string' && e.BOT_MEMORY_FILE) return e.BOT_MEMORY_FILE
-    return path.join(DIR_DEFAULT, `${safeName(username)}.json`)
-  } catch (_) {
-    return path.join(DIR_DEFAULT, 'IdkBot.json')
-  }
-}
-
-// World identity: world spawn is fixed per world (mineflayer exposes no
-// level name/seed, so spawn coords are the key, plus the level name when a
-// future bot exposes one). A moved spawn or a fresh world on the same
-// ground reads as a new world — accepted: memory then skips a run instead
-// of misleading it.
-function worldKey(bot) {
-  try {
-    const parts = []
-    const lvl = bot && bot.game && typeof bot.game.levelName === 'string' ? bot.game.levelName : null
-    if (lvl) parts.push(`level:${lvl}`)
-    const sp = bot && bot.spawnPoint
-    if (sp && typeof sp.x === 'number' && typeof sp.z === 'number') {
-      parts.push(`spawn:${Math.round(sp.x)},${Math.round(sp.y || 0)},${Math.round(sp.z)}`)
-    }
-    return parts.length ? parts.join('|') : null
-  } catch (_) {
-    return null
-  }
-}
 
 function num(n) {
   return typeof n === 'number' && Number.isFinite(n) ? n : null
@@ -527,10 +493,13 @@ function snapshot(bot, ctx, now) {
   // Castle (g0z.3), tri-state like follow: a record, null for an explicit
   // 'castle forget', undefined for a ctx that never restored (save keeps
   // the file's record then).
-  let castle
+  let castle, fleetCastle
   try {
-    if (ctx.castle === null) castle = null
-    else if (ctx.castle) castle = castleOf(ctx.castle) || undefined
+    if (ctx.castle === null) { castle = null; fleetCastle = null }
+    else if (ctx.castle?.fleetProject) {
+      const { world, dimension, fleetProject, fleetId } = ctx.castle
+      fleetCastle = { ...castleOf(ctx.castle), world, dimension, fleetProject, fleetId }
+    } else if (ctx.castle) { castle = castleOf(ctx.castle) || undefined; fleetCastle = null }
   } catch (_) { /* castle best-effort */ }
   let sheep
   try { sheep = sheepOf(ctx.beds && ctx.beds.noWool, t) || undefined } catch (_) { /* latch best-effort */ }
@@ -554,7 +523,7 @@ function snapshot(bot, ctx, now) {
   // Farm (qphv.1): undefined for a ctx without one — save keeps the file's record.
   const farm = farmOf(ctx.farmBuild) || undefined
   const funProject = savedProject(ctx.funProject) || undefined
-  return { v: VERSION, world, savedAt: t, homes, resources: items, visited, danger: spots, follow, gear, castle, sheep, flat, chests, episodes, farm, funProject }
+  return { v: VERSION, world, savedAt: t, homes, resources: items, visited, danger: spots, follow, gear, castle, fleetCastle, sheep, flat, chests, episodes, farm, funProject }
 }
 
 // Gear ledger maps, sanitized both ways (own write, but a hand-edited
@@ -612,7 +581,7 @@ function save(bot, ctx, file, now) {
     // An empty snapshot carries no information (revmux 01-review): writing
     // it would clobber a real file with nothing — e.g. an 'end' before the
     // spawn handler ever restored. Skip the write entirely.
-    const empty = !doc.homes.length && !doc.resources.length && !doc.visited.length && !doc.danger.length && !doc.follow && !doc.gear && !doc.castle && !doc.sheep && !doc.flat && !(doc.chests && doc.chests.length) && !(doc.episodes && doc.episodes.length) && !doc.farm && !doc.funProject
+    const empty = !doc.homes.length && !doc.resources.length && !doc.visited.length && !doc.danger.length && !doc.follow && !doc.gear && !doc.castle && !doc.fleetCastle && !doc.sheep && !doc.flat && !(doc.chests && doc.chests.length) && !(doc.episodes && doc.episodes.length) && !doc.farm && !doc.funProject
     f = file || fileFor(process.env, bot && bot.username)
     let prev = null
     try {
@@ -634,6 +603,8 @@ function save(bot, ctx, file, now) {
     // Same-world gate as the castle: restore ignores another world's name.
     if (doc.follow === undefined && prevFollow && prev.v === VERSION && prev.world === doc.world) doc.follow = prevFollow
     if (doc.castle === undefined && prevCastle) doc.castle = prevCastle
+    const prevFleet = prev?.v === VERSION && prev.world === doc.world && prev.fleetCastle
+    if (doc.fleetCastle === undefined && prevFleet) doc.fleetCastle = prevFleet
     const prevFlat = prev && prev.v === VERSION && prev.world === doc.world ? flatOf(prev.flat) : null
     if (doc.flat === undefined && prevFlat) doc.flat = prevFlat
     // Chests: an unrestored ctx (undefined) never wipes the file's record.
@@ -645,7 +616,7 @@ function save(bot, ctx, file, now) {
     // Another world's flat would make main() rejoin an empty server forever
     // (hasFlat cannot check the world before login): replace that file.
     const staleFlat = !!(prev && prev.flat && !prevFlat)
-    if (empty && !staleFlat && !(prevFollow && doc.follow === null) && !(prevCastle && doc.castle === null) && !(prevFlat && doc.flat === null)) return false
+    if (empty && !staleFlat && !(prevFollow && doc.follow === null) && !(prevCastle && doc.castle === null) && !(prevFleet && doc.fleetCastle === null) && !(prevFlat && doc.flat === null)) return false
     tmp = `${f}.tmp-${process.pid}`
     fs.writeFileSync(tmp, JSON.stringify(doc))
     fs.renameSync(tmp, f)
@@ -687,7 +658,12 @@ function restore(bot, ctx, file, now) {
     if (farm) ctx.farmBuild = farm
     const funProject = savedProject(doc.funProject)
     if (funProject) ctx.funProject = funProject
-    const castle = castleOf(doc.castle)
+    let castle = castleOf(doc.castle)
+    if (!castle && doc.fleetCastle && fleet.role(bot) === 'member') {
+      const status = fleet.status(bot, doc.fleetCastle)
+      if (status === 'current') castle = localFleetCastle(doc.fleetCastle)
+      else if (status !== 'ended') ctx.fleetCastleAway = localFleetCastle(doc.fleetCastle)
+    }
     if (castle) {
       ctx.castle = rearmPark(castle)
       out.castle = 1
@@ -839,6 +815,52 @@ function saveThrottled(bot, ctx, now) {
 // once per SAVE_MIN_MS: a castle a peer completes later lands without a
 // restart. A half-written or other-world file reads nothing.
 let peerAt = 0
+function localFleetCastle(record) {
+  const state = castleOf(record)
+  if (!state) return null
+  const { world, dimension, fleetProject, fleetId } = record
+  return { ...state, world, dimension, fleetProject, fleetId }
+}
+
+// Hide the site from every ordinary goal while a different dimension or
+// temporary volume error prevents verification. Restore the same membership
+// on return; a positively retired anchor can be forgotten.
+function syncFleetCastle(bot, ctx, forgetAway = false) {
+  if (ctx.castle && !ctx.castle.fleetProject) { delete ctx.fleetCastleAway; return }
+  const st = ctx.castle || ctx.fleetCastleAway
+  if (!st) return
+  const status = fleet.status(bot, st)
+  if (status === 'ended' || (forgetAway && status !== 'current')) {
+    delete ctx.fleetCastleAway
+    ctx.ordersTicker?.setCastle(null)
+  } else if (status === 'current' && fleet.role(bot) === 'member') {
+    ctx.castle = st
+    delete ctx.fleetCastleAway
+  } else {
+    ctx.fleetCastleAway = st
+    ctx.castle = undefined
+  }
+}
+
+// The proposed footprint must also leave a peer's unfinished solo site and
+// saved houses intact, even before they have visible walls.
+function personalSites(bot) {
+  const dir = path.dirname(fileFor(process.env, bot.username))
+  const world = worldKey(bot)
+  const homes = [], castles = []
+  for (const n of fs.readdirSync(dir).filter(n => n.endsWith('.json'))) {
+    let doc
+    try { doc = readDoc(path.join(dir, n)) } catch (err) {
+      if (err.code === 'ENOENT' || err instanceof SyntaxError) continue
+      throw err
+    }
+    if (doc?.v !== VERSION || doc.world !== world) continue
+    const c = castleOf(doc.castle)
+    if (c) castles.push(c)
+    for (const h of (Array.isArray(doc.homes) ? doc.homes : [])) if (homeOf(h)) homes.push(h)
+  }
+  return { homes, castles }
+}
 function refreshKnownCastles(bot, ctx, now, env) {
   try {
     const t = typeof now === 'number' ? now : Date.now()
@@ -859,7 +881,10 @@ function refreshKnownCastles(bot, ctx, now, env) {
       let c = null
       try {
         const doc = readDoc(f)
-        if (doc && doc.v === VERSION && world && doc.world === world) c = castleOf(doc.castle)
+        if (doc && doc.v === VERSION && world && doc.world === world) {
+          c = castleOf(doc.castle)
+          if (!c && doc.fleetCastle && fleet.status(bot, doc.fleetCastle) === 'current') c = localFleetCastle(doc.fleetCastle)
+        }
       } catch (_) { c = null }
       if (!c || c.phase !== 'complete' || !(c.blueprintVersion >= 2)) continue
       known.push(c)
@@ -872,3 +897,5 @@ function refreshKnownCastles(bot, ctx, now, env) {
 
 module.exports = { save, restore, hasFlat, saveThrottled, refreshKnownCastles, fileFor, worldKey, SAVE_MIN_MS, VISITED_MAX, HOMES_MAX, CHESTS_MAX, chestSpotsOf }
 module.exports.castleOf = castleOf
+module.exports.personalSites = personalSites
+module.exports.syncFleetCastle = syncFleetCastle

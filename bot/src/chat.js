@@ -17,6 +17,8 @@ const blueprint = require('./castle')
 const stepMod = require('./step')
 const worker = require('./worker')
 const castleMod = require('./behaviours/castle')
+const fleet = require('./fleet-castle')
+const memory = require('./memory')
 const taskMod = require('./task')
 const llmOrders = require('./llm-orders')
 const { pushOrderLog } = require('./situation')
@@ -123,10 +125,19 @@ function answerFound(bot, ticker, playerName, refY, res) {
 // stall the fight reflexes. A negative names the cursor's own edge — the
 // radius actually scanned, not a re-probe that may have drifted.
 async function advancePendingSearch(bot, ticker, ctx) {
+  if (ctx) memory.syncFleetCastle(bot, ctx)
   const p = ctx && ctx.pendingSearch
   if (!p || p.deciding) return
   if (ctx.lastHostileSnap && ctx.lastHostileSnap.count > 0) return
-  if (p.kind === 'castle') { advanceCastleSearch(bot, ctx, p); return }
+  if (p.kind === 'castle') {
+    if (p.ticket) {
+      try { advanceFleetCastle(bot, ctx, p) } catch (_) {
+        clearPendingSearch(ctx)
+        bot.chat('fleet castle storage unavailable; repeat build castle to retry')
+      }
+    } else advanceCastleSearch(bot, ctx, p)
+    return
+  }
   // Bring shells carry the walk gate (atl.22), the searchfar twin's predicate.
   const r = stepFarSearch(bot, p.cursor, p.kind === 'bring'
     ? { gate: (q) => bringMod.descentGated(bot.entity && bot.entity.position, q) }
@@ -445,6 +456,7 @@ function handleChat(bot, ticker, username, message, senderUuid) {
   const lctx = bot._tickerCtx
   // Peer bots (v1/v2 hear each other's lines) never spend a call.
   const peerBot = worker.botNames().includes(username)
+  if (!addr && /^build castle(?: \d+)?$/.test(msg) && (fleet.role(bot) === 'listener' || peerBot)) return
   const llmAsk = (fallback, text = msg, explicit = false, bringGoal = null, fallbackFn = null) => {
     if (!(ticker && lctx && !peerBot && ownerOk && llmOrders.enabled() && !llmOrders.feeding(lctx) && worker.players(bot)[playerName])) return false
     const fired = llmOrders.ask(bot, lctx, { text, by: playerName, ticker, fallback, fallbackFn, bringGoal, explicit, feed: (line) => handleChat(bot, ticker, username, line, senderUuid) })
@@ -481,6 +493,9 @@ function handleChat(bot, ticker, username, message, senderUuid) {
   } else if (msg === 'stop') {
     if (!ownerOk) return
     if (ticker) {
+      if (!addr && lctx?.pendingSearch?.ticket) {
+        try { fleet.cancelSearch(bot, lctx.pendingSearch.ticket) } catch (_) { /* local stop still wins */ }
+      }
       ticker.setFollow('')
       ticker.stop()
     }
@@ -601,7 +616,7 @@ function handleChat(bot, ticker, username, message, senderUuid) {
     if (ticker) ticker.work('farm')
   } else if (/^build castle(?: \d+)?$/.test(msg) || msg === 'castle' || msg.startsWith('castle ') || msg === 'repair') {
     if (!ownerOk) return
-    const reply = castleChat(bot, ticker, playerName, msg === 'repair' ? 'castle repair' : msg)
+    const reply = castleChat(bot, ticker, playerName, msg === 'repair' ? 'castle repair' : msg, !addr && !peerBot)
     if (reply) bot.chat(reply)
   } else if (msg === 'status') {
     if (ticker && typeof ticker.status === 'function') ticker.status()
@@ -863,6 +878,66 @@ function startCastle(ticker, site, rot, announce, v = blueprint.BLUEPRINT_VERSIO
   return `castle at ${at(site)}, ~${n} blocks, this will take many hours; I work while someone is online (or autonomous on)`
 }
 
+function fleetSiteGuard(ctx, saved, site, rot, version) {
+  if ([ctx.home, ...saved.homes].some(h => overlapsHome(h, site, rot, version))) return true
+  const { w, d } = blueprint.siteDimensions(rot, version)
+  return [...saved.castles, ...(ctx.knownCastles || [])].some(c => {
+    const size = blueprint.siteDimensions(c.rot, c.blueprintVersion)
+    const r = blueprint.apronR(c.blueprintVersion)
+    return site.x < c.site.x + size.w + r && site.x + w > c.site.x - r &&
+      site.z < c.site.z + size.d + r && site.z + d > c.site.z - r
+  })
+}
+
+function joinFleetCastle(bot, ctx, p, anchor) {
+  clearPendingSearch(ctx)
+  if (anchor.closed || ctx.castle) return 'fleet castle order ended'
+  if (anchor.blueprintVersion !== p.version) return 'a fleet castle at another scale is active; say castle forget first'
+  if (overlapsHome(ctx.home, anchor.site, anchor.rot, anchor.blueprintVersion) && ctx.home?.kind !== 'castle') return 'the fleet castle overlaps my house'
+  if (!fleet.isCurrent(bot, anchor)) return 'fleet castle order ended'
+  p.ticker.setCastle({ ...anchor, phase: 'prep', blocked: {}, parked: false })
+  p.ticker.work()
+  return `joining fleet castle at ${at(anchor.site)}`
+}
+
+function advanceFleetCastle(bot, ctx, p) {
+  if (ctx.castle) { clearPendingSearch(ctx); return }
+  let a = fleet.read(bot, p.ticket)
+  if (!a && p.cursor) {
+    const result = castleMod.stepSiteSearch(bot, p.cursor)
+    if (!result.done) return
+    p.cursor = null // Keep listening when our own loaded area had no site.
+    if (result.site) a = fleet.publish(bot, p.ticket, { site: result.site, rot: result.rot, blueprintVersion: p.version })
+  }
+  if (a) bot.chat(joinFleetCastle(bot, ctx, p, a))
+}
+
+function orderFleetCastle(bot, ctx, ticker, playerName, version) {
+  try {
+    const ticket = fleet.begin(bot)
+    const p = { kind: 'castle', ticker, ticket, version }
+    const a = fleet.read(bot, ticket)
+    if (a) return joinFleetCastle(bot, ctx, p, a)
+    const speaker = worker.players(bot)[playerName]?.entity
+    if (speaker?.position) {
+      const saved = memory.personalSites(bot)
+      const reject = (s, q) => fleetSiteGuard(ctx, saved, s, q, version)
+      const { site, rot } = castleSite(speaker.position, speaker.yaw, version)
+      const r = !reject(site, rot) && castleMod.siteEval(bot, site, rot, version, { strict: true })
+      if (r && !r.bad) {
+        const winner = fleet.publish(bot, ticket, { site: { ...site, y: r.y }, rot, blueprintVersion: version })
+        return joinFleetCastle(bot, ctx, p, winner)
+      }
+      p.cursor = castleMod.startSiteSearch(speaker.position, version, reject)
+    }
+    ctx.pendingSearch = p
+    return p.cursor ? 'looking for a fleet castle site' : 'waiting for the fleet castle site'
+  } catch (_) {
+    clearPendingSearch(ctx)
+    return 'fleet castle storage or world unavailable; repeat build castle to retry'
+  }
+}
+
 function startStandaloneCastleSearch(bot, ctx, now) {
   if (!ctx.home?.built || ctx.castle || ctx.pendingSearch || now < (ctx.nextCastleSearchAt || 0)) return
   const pos = bot.entity?.position
@@ -938,15 +1013,22 @@ function damageOf(by) {
 // and resumes the relay, 'castle forget' drops the project
 // (the laid blocks stay), 'castle upgrade' relays a complete older castle
 // to the current blueprint. Returns the reply line, or null for silence.
-function castleChat(bot, ticker, playerName, cmd) {
+function castleChat(bot, ticker, playerName, cmd, broadcast) {
   const ctx = bot && bot._tickerCtx
   if (!ticker || !ctx || typeof ticker.setCastle !== 'function') return null
+  const member = ctx.castle?.fleetProject ? ctx.castle : ctx.fleetCastleAway
+  const previousTicket = member ? fleet.ticketOf(member) : ctx.pendingSearch?.ticket
+  const leavingAway = cmd === 'castle forget' && !!ctx.fleetCastleAway
+  memory.syncFleetCastle(bot, ctx, leavingAway)
   const st = ctx.castle
   const scale = /^build castle(?: (\d+))?$/.exec(cmd)
   if (scale) {
     const pct = Number(scale[1] || 0) // N = percent growth of every dimension
     if (pct > blueprint.MAX_SCALE_PCT) return `castle scale is 0..${blueprint.MAX_SCALE_PCT} percent`
+    if (ctx.fleetCastleAway) return 'my fleet castle is unavailable here; say castle forget to leave it'
     if (st) return `I already have a castle at ${at(st.site)} — say castle forget first`
+    if (broadcast && fleet.role(bot) === 'member') return orderFleetCastle(bot, ctx, ticker, playerName, blueprint.scaledVersion(blueprint.BLUEPRINT_VERSION, pct))
+    clearPendingSearch(ctx)
     const speakerEntry = worker.players(bot)[playerName]
     const speaker = speakerEntry && speakerEntry.entity
     const pos = speaker && speaker.position
@@ -964,6 +1046,13 @@ function castleChat(bot, ticker, playerName, cmd) {
       cursor: castleMod.startSiteSearch(pos, v, (s, q) => overlapsHome(ctx.home, s, q, v)),
     }
     return `not right here (${why}) — looking for a castle spot within ${ctx.pendingSearch.cursor.radius} blocks…`
+  }
+  if (broadcast && cmd === 'castle forget' && previousTicket) {
+    try { fleet.retire(bot, previousTicket) } catch (_) { return 'could not forget the fleet castle; try again' }
+  }
+  if (leavingAway && !st) return 'left the fleet castle'
+  if (broadcast && cmd === 'castle stop' && ctx.pendingSearch?.ticket) {
+    try { fleet.cancelSearch(bot, ctx.pendingSearch.ticket) } catch (_) { /* local stop still wins */ }
   }
   if (!st) {
     if (ctx.pendingSearch && ctx.pendingSearch.kind === 'castle' && (cmd === 'castle forget' || cmd === 'castle stop')) {
