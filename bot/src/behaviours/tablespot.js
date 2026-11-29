@@ -85,6 +85,10 @@ function castleTableSpot(bot, ctx, bp, skip) {
 // the menu from re-picking us). Name checks are load-bearing: an air or
 // wrong block reads truthy, and activating it waits out the window timeout
 // instead of failing (live 26.1 lesson).
+function rememberRoadsideTable(ctx, at) {
+  ctx.roadsideTable = { x: at.x, y: at.y, z: at.z, used: Date.now() }
+}
+
 function tableFor(bot, ctx, { local = false, active = null, allowDig = true } = {}) {
   const nope = (why) => Promise.reject(new Error(why))
   const bp = bot.entity && bot.entity.position
@@ -353,7 +357,7 @@ function tableFor(bot, ctx, { local = false, active = null, allowDig = true } = 
       ctx.claimedTable = new Vec3(at.x, at.y, at.z)
       // The castle residence's own station (no build claims it there).
       if (castleSpot && ref === castleSpot.below) ctx.home.table = new Vec3(at.x, at.y, at.z)
-      else ctx.roadsideTable = { x: at.x, y: at.y, z: at.z, used: Date.now() } // reclaimTable picks it back up
+      else rememberRoadsideTable(ctx, at) // reclaimTable picks it back up
     } catch (_) { /* claim best-effort */ }
     return { block, pos: at }
   }
@@ -473,4 +477,4 @@ function stationSpot(bot, ctx, bp, skip = new Set()) {
   return dig
 }
 
-module.exports = { stationSpot, FAR_TABLE, PLACE_OVER, itemsOf, dist3, dayOf, tableFar, castleTableSpot, tableFor, seenTable, reclaimTable }
+module.exports = { stationSpot, FAR_TABLE, PLACE_OVER, itemsOf, dist3, dayOf, tableFar, castleTableSpot, tableFor, seenTable, rememberRoadsideTable, reclaimTable }

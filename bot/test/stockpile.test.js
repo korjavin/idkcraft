@@ -128,14 +128,14 @@ describe('V2 capacity banking', () => {
   const { decide, goalFacts } = require('../src/goal')
   const chestAt = { x: 2, y: 64, z: 0 }
 
-  function capacityBot(t, { inv, chest, failOpen = false } = {}) {
+  function capacityBot(t, { inv, chest, cells = { '2,64,0': 'chest' }, failOpen = false } = {}) {
     const priorBody = process.env.BOT_BODY
     process.env.BOT_BODY = 'baritone'
     t.after(() => { if (priorBody === undefined) delete process.env.BOT_BODY; else process.env.BOT_BODY = priorBody })
     const bot = mockBot({
       inv: inv || [{ name: 'stone_pickaxe', count: 1 }, { name: 'stone_sword', count: 1 },
         ...Array.from({ length: 34 }, () => ({ name: 'bone', count: 64 }))],
-      cells: { '2,64,0': 'chest' }, chest, failOpen,
+      cells, chest, failOpen,
     })
     bot.inventory.emptySlotCount = () => 36 - bot.inv.length
     bot._syncWindow = async () => {}
@@ -413,6 +413,226 @@ describe('V2 capacity banking', () => {
     await decide(bot, homeless)
     assert.equal(homeless.capacityBank, undefined)
   })
+
+  function fieldBot(t, { blocks = {}, ...options } = {}) {
+    const inv = options.inv || [{ name: 'stone_axe', count: 1 }, ...Array.from({ length: 35 }, () => ({ name: 'bone', count: 64 }))]
+    const cells = { '1,64,0': 'oak_log', '1,65,0': 'oak_log', '1,66,0': 'oak_leaves', ...blocks }
+    const bot = capacityBot(t, { ...options, inv, cells })
+    const at = bot.blockAt
+    bot.blockAt = p => {
+      const block = at(p)
+      block.boundingBox = block.name === 'air' || block.name === 'water' ? 'empty' : 'block'
+      return block
+    }
+    bot.registry.blocksByName = Object.fromEntries(['oak_log', 'oak_leaves', 'chest', 'trapped_chest', 'crafting_table'].map(name => [name, bot.registry.itemsByName[name]]))
+    bot.findBlocks = ({ matching }) => Object.entries(cells)
+      .filter(([, name]) => [matching].flat().includes(bot.registry.blocksByName[name]?.id))
+      .map(([key]) => pos(...key.split(',').map(Number)))
+    bot.canDigBlock = () => true
+    bot.equip = async item => { bot.heldItem = item }
+    bot.tossStack = () => assert.fail('field recovery must retain the pack')
+    return bot
+  }
+
+  async function cutOrBlock(bot, ctx) {
+    const gather = require('../src/behaviours/gather')
+    for (let i = 0; i < 12 && ctx.stepStatus === 'running' && !bot.calls.digs.length; i++) {
+      gather(bot, ctx)
+      await flush()
+    }
+  }
+
+  it('banks a real no-home gather at a local chest and cuts the pending tree with its own axe', async t => {
+    const axe = { name: 'stone_axe', count: 1 }
+    const spare = { name: 'stone_axe', count: 1, durabilityUsed: 120 }
+    const inv = [axe, spare, ...Array.from({ length: 34 }, () => ({ name: 'bone', count: 64 }))]
+    const bot = fieldBot(t, { inv, blocks: { '2,64,0': 'chest' } })
+    const ctx = { work: true, step: 'gather', stepStatus: 'running' }
+    await cutOrBlock(bot, ctx)
+    assert.equal(ctx.stepStatus, 'failed:pack-full')
+    const target = ctx.gather.pos
+    assert.equal((await decide(bot, ctx)).action, 'stockpile')
+    assert.equal(ctx.capacityBank.field.chests.length, 1)
+    stockpile(bot, ctx)
+    await flush()
+    assert.equal(bot.calls.opens, 1)
+    assert.equal(bot.calls.closes, 1)
+    assert.deepEqual(bot.inv.filter(item => item.name === 'stone_axe'), [axe, spare])
+    assert.ok(bot.inventory.emptySlotCount() > 0)
+    assert.equal((await decide(bot, ctx)).action, 'gather')
+    assert.deepEqual(ctx.gather.pos, target)
+    await cutOrBlock(bot, ctx)
+    assert.deepEqual(bot.calls.digs, ['oak_log'])
+    assert.equal(bot.heldItem, axe)
+  })
+
+  it('keeps ordinary gather running on a compatible partial stack in a full pack', async t => {
+    const inv = [{ name: 'stone_axe', count: 1 }, { name: 'oak_log', count: 1, stackSize: 64 },
+      ...Array.from({ length: 34 }, () => ({ name: 'bone', count: 64 }))]
+    const bot = fieldBot(t, { inv, blocks: { '2,64,0': 'chest' } })
+    const ctx = { work: true, step: 'gather', stepStatus: 'running' }
+    await cutOrBlock(bot, ctx)
+    assert.deepEqual(bot.calls.digs, ['oak_log'])
+    assert.equal(bot.calls.opens, 0)
+    assert.equal(ctx.capacityBank, undefined)
+  })
+
+  function fullFieldBootstrapBot(t, occupied = false) {
+    const inv = [{ name: 'stone_axe', count: 1 }, { name: 'oak_planks', count: 16, stackSize: 64 },
+      ...Array.from({ length: 34 }, () => ({ name: 'bone', count: 64 }))]
+    const bot = fieldBot(t, { inv })
+    const equipped = bot.equip
+    const heldOffHand = occupied ? { name: 'shield', count: 1 } : null
+    let buffered = heldOffHand
+    bot.inventory.inventoryStart = 9
+    bot.inventory.inventoryEnd = 45
+    Object.defineProperty(bot.inventory, 'slots', { get() {
+      const slots = Array(46).fill(null)
+      bot.inv.forEach((item, index) => { slots[9 + index] = { ...item, type: bot.registry.itemsByName[item.name].id } })
+      slots[45] = buffered
+      return slots
+    } })
+    bot.equip = async (item, dest) => {
+      if (dest !== 'off-hand') return equipped(item, dest)
+      assert.equal(buffered, null)
+      buffered = bot.inv.splice(bot.inv.indexOf(item), 1)[0]
+    }
+    bot.unequip = async dest => { assert.equal(dest, 'off-hand'); bot.inv.push(buffered); buffered = null }
+    const plankId = bot.registry.itemsByName.oak_planks.id
+    const stationRecipes = Object.fromEntries([['crafting_table', 4], ['chest', 8]].map(([name, n]) => {
+      const type = bot.registry.itemsByName[name].id
+      return [type, { result: { id: type, name, count: 1 }, delta: [{ id: plankId, count: -n }, { id: type, count: 1 }] }]
+    }))
+    bot.recipesAll = type => [stationRecipes[type]].filter(Boolean)
+    const placing = bot.placeBlock
+    const placed = []
+    bot.placeBlock = async (ref, face) => {
+      const key = `${ref.position.x + face.x},${ref.position.y + face.y},${ref.position.z + face.z}`
+      if (bot.heldItem.name === 'chest') await placing(ref, face)
+      else {
+        const read = bot.blockAt
+        bot.blockAt = at => `${at.x},${at.y},${at.z}` === key
+          ? { name: 'crafting_table', position: at, boundingBox: 'block' } : read(at)
+        bot.inv.splice(bot.inv.indexOf(bot.heldItem), 1)
+      }
+      placed.push(bot.heldItem.name)
+    }
+    bot.craft = async (recipe, amount, table) => {
+      assert.equal(amount, 1)
+      if (recipe.result.name === 'chest') assert.equal(table.name, 'crafting_table')
+      assert.ok(bot.inventory.emptySlotCount() > 0)
+      bot.inv.find(item => item.name === 'oak_planks').count += recipe.delta[0].count
+      bot.inv.push({ name: recipe.result.name, count: 1 })
+    }
+    return { bot, placed, offHand: () => buffered, heldOffHand }
+  }
+
+  for (const alone of [false, true]) {
+    const location = alone ? 'with a distant chestless home and no players' : 'with no home'
+    it(`provisions a local table and chest from a full pack ${location}`, async t => {
+      const { bot, placed, offHand } = fullFieldBootstrapBot(t)
+      const home = alone ? { built: true, site: pos(100, 64, 0) } : null
+      if (alone) bot.players = {}
+      const ctx = { ...blockedGather(), home, haul: null, autonomous: alone }
+      assert.equal((await decide(bot, ctx)).action, 'stockpile')
+      stockpile(bot, ctx)
+      for (let i = 0; i < 250 && ctx.stockpileInFlight; i++) await new Promise(resolve => setTimeout(resolve, 5))
+      assert.deepEqual(placed, ['crafting_table', 'chest'])
+      assert.equal(offHand(), null)
+      assert.ok(bot.inventory.emptySlotCount() >= (alone ? 2 : 1))
+      assert.equal(bot.inv.find(item => item.name === 'oak_planks').count, 4)
+      const packBones = bot.inv.filter(item => item.name === 'bone').reduce((n, item) => n + item.count, 0)
+      assert.equal(bot.chest.find(item => item.name === 'bone').count + packBones, 64 * 34)
+      assert.equal(ctx.capacityBank.ready, true)
+      assert.equal((await decide(bot, ctx)).action, 'gather')
+    })
+  }
+
+  it('backs off from impossible full-pack bootstrap when the off-hand is already occupied', async t => {
+    const { bot, placed, offHand, heldOffHand } = fullFieldBootstrapBot(t, true)
+    const ctx = { ...blockedGather(), home: null, haul: null }
+    const before = bot.inv.map(item => ({ ...item }))
+    assert.equal((await decide(bot, ctx)).action, 'stockpile')
+    stockpile(bot, ctx)
+    await flush()
+    assert.equal(ctx.stepStatus, 'failed:capacity-field-storage')
+    assert.deepEqual(placed, [])
+    assert.equal(offHand(), heldOffHand)
+    assert.deepEqual(bot.inv, before)
+    await decide(bot, ctx)
+    assert.equal(ctx.stepFail.gather.status, 'failed:pack-full')
+    assert.equal(ctx.capacityBank, null)
+  })
+
+  it('tries one local field chest after the home capacity route refuses access', async t => {
+    const bot = fieldBot(t, { blocks: { '2,64,0': 'chest', '0,64,2': 'chest' } })
+    const open = bot.openChest
+    const attempts = []
+    bot.openChest = async block => {
+      attempts.push([block.position.x, block.position.z])
+      if (block.position.x === 2) throw new Error('home lid refused')
+      return open(block)
+    }
+    const ctx = blockedGather()
+    assert.equal((await decide(bot, ctx)).action, 'stockpile')
+    assert.equal(ctx.capacityBank.site, true)
+    await deposit(bot, ctx)
+    assert.equal((await decide(bot, ctx)).action, 'stockpile')
+    stockpile(bot, ctx)
+    await flush()
+    assert.deepEqual(attempts, [[2, 0], [0, 2]])
+    assert.equal(ctx.capacityBank.ready, true)
+    assert.equal((await decide(bot, ctx)).action, 'gather')
+  })
+
+  it('closes an outstanding field open after stop without banking old inventory', async t => {
+    const { createTicker, handleChat } = require('../src/index')
+    const bot = fieldBot(t, { blocks: { '2,64,0': 'chest' } })
+    const ticker = createTicker({ bot, brain: { decide: async () => ({ action: 'idle', source: 'stub' }) } })
+    const ctx = Object.assign(bot._tickerCtx, { ...blockedGather(), home: null, haul: null })
+    const open = bot.openChest
+    let release
+    bot.openChest = block => new Promise(resolve => { release = () => resolve(open(block)) })
+    assert.equal((await decide(bot, ctx)).action, 'stockpile')
+    stockpile(bot, ctx)
+    await flush()
+    assert.equal(typeof release, 'function')
+    handleChat(bot, ticker, 'Owner', 'stop')
+    release()
+    await flush()
+    assert.equal(ctx.capacityBank, null)
+    assert.equal(ctx.capacityBankWindow, false)
+    assert.equal(bot.calls.closes, 1)
+    assert.equal(bot.calls.deposits.length, 0)
+    assert.equal(bot.inventory.emptySlotCount(), 0)
+  })
+
+  for (const mode of ['full', 'refused', 'blocked lid', 'trapped chest', 'no materials']) {
+    it(`preserves the inventory and originating hold when field storage is ${mode}`, async t => {
+      const cells = mode === 'no materials' ? {} : {
+        '2,64,0': mode === 'trapped chest' ? 'trapped_chest' : 'chest',
+        ...(mode === 'blocked lid' ? { '2,65,0': 'stone' } : {}),
+      }
+      const chest = mode === 'full' ? Array.from({ length: 27 }, () => ({ name: 'obsidian', count: 64 })) : []
+      const bot = fieldBot(t, { blocks: cells, chest, failOpen: mode === 'refused' })
+      const ctx = { ...blockedGather(), home: null, haul: null }
+      const before = bot.inv.map(item => ({ ...item }))
+      const first = await decide(bot, ctx)
+      if (mode === 'full' || mode === 'refused') {
+        assert.equal(first.action, 'stockpile')
+        stockpile(bot, ctx)
+        await flush()
+        assert.equal(ctx.stepStatus, 'failed:capacity-field-insufficient')
+        await decide(bot, ctx)
+        assert.equal(ctx.capacityBank, null)
+        assert.equal(bot.calls.opens, 1)
+      } else assert.equal(bot.calls.opens, 0)
+      assert.equal(ctx.stepFail.gather.status, 'failed:pack-full')
+      assert.deepEqual(bot.inv, before)
+      assert.equal(bot.inventory.selectedItem, undefined)
+      assert.equal(bot.calls.deposits.length, 0)
+    })
+  }
 })
 
 describe('stockpile depositPlan', () => {

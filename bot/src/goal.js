@@ -3471,6 +3471,10 @@ function capacityChoice(bot, ctx, facts, prev, status, finished, text, explicitP
   if (!ctx?.capacityBank && !blocked) return null
   const trip = stockpileMod.currentCapacityBank(ctx)
   const safe = !explicitPlan && facts.time === 'day' && !threatNear(bot)
+  if (trip && safe && finished && stockpileMod.fallbackCapacityBank(bot, ctx, trip)) {
+    ctx.stepStatus = 'running'
+    return { action: 'stockpile', sprint: false, source: 'goal-fsm' }
+  }
   if (ctx?.capacityBank && (!trip || !safe || finished)) stockpileMod.cancelCapacityBank(bot, ctx)
   if (!safe) return null
   if (trip) {
@@ -3481,13 +3485,14 @@ function capacityChoice(bot, ctx, facts, prev, status, finished, text, explicitP
     noteChoice(bot, ctx, facts, [trip.step], choice, prev, status, 'inventory-banked', null, text, 0)
     return { action: trip.step, sprint: false, source: 'goal-fsm' }
   }
-  if (!blocked || !stockpileMod.canBankCapacity(bot, ctx)) return null
+  const route = blocked && stockpileMod.capacityBankRoute(bot, ctx)
+  if (!route) return null
   const hold = ctx.stepFail?.[prev]
   if (!hold || hold.status !== status) return null
   if (ctx.goal?.commit?.step === prev) require('./commitment').commitFinished(bot, ctx, status)
   const choice = { step: 'stockpile', source: 'capacity', fsm: 'stockpile' }
   applyChoice(bot, ctx, facts, choice, prev, finished, 'inventory-full', text)
-  stockpileMod.startCapacityBank(bot, ctx, prev, hold)
+  stockpileMod.startCapacityBank(bot, ctx, prev, hold, route)
   noteChoice(bot, ctx, facts, ['stockpile'], choice, prev, status, 'inventory-full', null, text, 0)
   return { action: 'stockpile', sprint: false, source: 'goal-fsm' }
 }

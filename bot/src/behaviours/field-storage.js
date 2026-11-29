@@ -1,0 +1,227 @@
+'use strict'
+
+const Vec3 = require('vec3')
+const { denyReason, inHouseFootprint, isInteractRef } = require('./util')
+const { blocksAccess } = require('./placesafe')
+const { INTERACT_REACH, capacitySlots } = require('./packroom')
+
+const OFF_HAND_SLOT = 45
+const AIR = new Set(['air', 'cave_air', 'void_air'])
+const SIDES = [[1, 0], [-1, 0], [0, 1], [0, -1]]
+const WOOD = /^(?:(?!stripped_).+_log|crimson_stem|warped_stem)$/
+const plankFor = name => name.replace(/_(?:log|stem)$/, '_planks')
+const woodValue = item => WOOD.test(item.name) ? item.count * 4 : item.name.endsWith('_planks') ? item.count : 0
+
+function storageChests(bot, center, radius, limit) {
+  const types = ['chest', 'trapped_chest'].map(name => bot.registry?.blocksByName?.[name]?.id).filter(Number.isInteger)
+  return types.length && typeof bot.findBlocks === 'function'
+    ? bot.findBlocks({ point: center, matching: types, maxDistance: radius, count: limit }) : []
+}
+
+function insideWorkSite(ctx, p) {
+  if (inHouseFootprint(ctx.home, p)) return true
+  const castle = require('../castle')
+  if (castle.anyCastle(ctx, st => castle.inFootprint(st, p))) return true
+  const farm = ctx.farmBuild?.site
+  if (farm) {
+    const { W, D } = require('../farm-plan')
+    if (p.x >= farm.x && p.x < farm.x + W && p.z >= farm.z && p.z < farm.z + D) return true
+  }
+  return false
+}
+
+function chestSupport(bot, ctx, p) {
+  const { x, y, z } = bot.entity.position
+  if (p.x === Math.floor(x) && p.y === Math.floor(y) && p.z === Math.floor(z)) return null
+  if (insideWorkSite(ctx, p) || blocksAccess(bot, p.x, p.y, p.z)) return null
+  if (!AIR.has(bot.blockAt(p)?.name) || !AIR.has(bot.blockAt(p.offset(0, 1, 0))?.name)) return null
+  if (SIDES.some(([x, z]) => bot.blockAt(p.offset(x, 0, z))?.name === 'chest')) return null
+  const below = bot.blockAt(p.offset(0, -1, 0))
+  return below?.boundingBox === 'block' && !isInteractRef(below.name) && !denyReason(bot, below, ctx) ? below : null
+}
+
+function findChestSpot(bot, ctx, tried, reachable = () => true) {
+  const { x: bx, y: by, z: bz } = bot.entity.position
+  const feet = new Vec3(Math.floor(bx), Math.floor(by), Math.floor(bz))
+  const spots = []
+  for (let x = -4; x <= 4; x++) {
+    for (let z = -4; z <= 4; z++) {
+      for (let y = -1; y <= 1; y++) spots.push(feet.offset(x, y, z))
+    }
+  }
+  spots.sort((a, b) => a.distanceTo(feet) - b.distanceTo(feet))
+  return spots.find(p => !tried.has(String(p)) && reachable(p) && chestSupport(bot, ctx, p))
+}
+
+async function placeStorageBlock(bot, ctx, pos, item, active) {
+  try {
+    await bot.equip(item, 'hand')
+    if (!active()) return false
+    const support = chestSupport(bot, ctx, pos)
+    if (support) await bot.placeBlock(support, new Vec3(0, 1, 0))
+  } catch (_) { /* use the observed block to decide */ }
+  return bot.blockAt(pos)?.name === item.name
+}
+
+function storageBufferItem(bot, available) {
+  const slots = bot.inventory.slots
+  if (!Array.isArray(slots) || slots.length <= OFF_HAND_SLOT || slots[OFF_HAND_SLOT] ||
+      typeof bot.unequip !== 'function') return null
+  const items = bot.inventory.items().filter(item => item.name !== 'crafting_table' && available(item))
+  const wood = items.reduce((total, item) => total + woodValue(item), 0)
+  return items.find(item => woodValue(item) === 0) || items.find(item => wood - woodValue(item) >= 12)
+}
+
+function storageStation(bot, ctx, station, unreachable) {
+  const { standingTable } = require('./craftany')
+  const tables = require('./tablespot')
+  let table = station && bot.blockAt(station.pos)?.name === 'crafting_table'
+    ? station : unreachable ? null : standingTable(bot, ctx)
+  if (!unreachable) {
+    const pos = tables.seenTable(bot, bot.entity.position)
+    const block = pos && bot.blockAt(pos)
+    if (block?.name === 'crafting_table' && (!table ||
+        tables.dist3(bot.entity.position, pos) < tables.dist3(bot.entity.position, table.pos))) table = { block, pos }
+  }
+  return table
+}
+
+function storageRecipe(bot, name, table, pack) {
+  const type = bot.registry.itemsByName[name]?.id
+  const recipe = type == null ? null : bot.recipesAll?.(type, null, table || null)?.[0]
+  const tailored = recipe && require('./craftany').mixPlanks(bot, recipe, pack)
+  if (!tailored?.delta?.every(ingredient => ingredient.count >= 0 ||
+      Object.entries(pack).some(([wood, count]) => bot.registry.itemsByName[wood]?.id === ingredient.id && count >= -ingredient.count))) return null
+  return tailored
+}
+
+function plankRecipe(bot, name) {
+  const plank = bot.registry.itemsByName[plankFor(name)]
+  const log = bot.registry.itemsByName[name]
+  if (!plank || !log) return null
+  return bot.recipesFor(plank.id, null, 1, null)
+    .find(r => r.delta.some(i => i.id === log.id && i.count === -1))
+}
+
+function chestCapacity(window, item, size) {
+  return window.slots.slice(0, window.inventoryStart).reduce((n, stack) => {
+    if (!stack) return n + size
+    const matches = stack.type === item.type && (stack.metadata ?? null) === (item.metadata ?? null) &&
+      !stack.nbt && !item.nbt
+    return n + (matches ? Math.max(0, size - stack.count) : 0)
+  }, 0)
+}
+
+async function restoreStorageCursor(bot, window, source) {
+  if (!window.selectedItem || typeof bot.clickWindow !== 'function') return
+  const slot = source >= window.inventoryStart && source < window.inventoryEnd && !window.slots[source]
+    ? source : window.slots.findIndex((item, index) =>
+      !item && index >= window.inventoryStart && index < window.inventoryEnd)
+  // A refused deposit normally leaves its source slot empty. An explicit
+  // click avoids the inventory helper's outside-window toss fallback.
+  if (slot >= 0) await bot.clickWindow(slot, 0, 0, window)
+}
+
+function inReach(bot, pos) {
+  const p = bot.entity?.position
+  return !!p && Math.hypot(p.x - pos.x - 0.5, p.y - pos.y - 0.5, p.z - pos.z - 0.5) <= INTERACT_REACH
+}
+
+function fieldChestUsable(bot, ctx, pos) {
+  return inReach(bot, pos) && !insideWorkSite(ctx, pos) && bot.blockAt(pos)?.name === 'chest' &&
+    AIR.has(bot.blockAt(pos.offset(0, 1, 0))?.name)
+}
+
+function fieldOptions(bot, ctx, supplies, skipChests) {
+  const p = bot.entity?.position
+  if (!p || !bot.inventory || typeof bot.blockAt !== 'function' || typeof bot.openChest !== 'function' || !supplies.length) return null
+  const origin = new Vec3(p.x, p.y, p.z)
+  const chests = storageChests(bot, origin, INTERACT_REACH + 1, 8)
+    .map(at => new Vec3(at.x, at.y, at.z))
+    .filter(at => !skipChests?.has(String(at)) && fieldChestUsable(bot, ctx, at))
+  const carried = bot.inventory.items().some(item => item.name === 'chest')
+  const spot = typeof bot.equip === 'function' && typeof bot.placeBlock === 'function' &&
+    (carried || supplies.reduce((sum, item) => sum + woodValue(item), 0) >= 8)
+    ? findChestSpot(bot, ctx, new Set(), at => inReach(bot, at)) : null
+  return chests.length || spot ? { chests, spot } : null
+}
+
+function itemCount(bot, name) {
+  return bot.inventory.items().reduce((sum, item) => sum + (item.name === name ? item.count : 0), 0)
+}
+
+async function restoreFieldBuffer(bot, buffered) {
+  if (!buffered) return true
+  const hand = bot.inventory.slots?.[OFF_HAND_SLOT]
+  if (hand?.name !== buffered.name || hand.count !== buffered.count || capacitySlots(bot) <= 0) return false
+  const before = itemCount(bot, buffered.name)
+  await bot.unequip('off-hand')
+  return !bot.inventory.slots?.[OFF_HAND_SLOT] && itemCount(bot, buffered.name) - before === buffered.count
+}
+
+// Provision at the current stand, with at most one off-hand buffer and
+// only the caller's unreserved wood. A bounded number of verified crafts
+// funds a table and chest; no clearing dig or discard can make room.
+async function provisionFieldChest(bot, ctx, pos, supplies, active, storage) {
+  const craft = require('./craft')
+  const craftOne = async (recipe, name, table) => {
+    const before = itemCount(bot, name)
+    try {
+      await craft.safeCraft(bot, recipe, 1, table, { ctx, item: name, active, keepInventory: true })
+    } catch (error) {
+      if (error?.message !== 'inventory-full' || capacitySlots(bot) !== 0 || storage.buffered || !active()) throw error
+      const spare = supplies()
+      const item = storageBufferItem(bot, entry =>
+        !recipe.delta.some(input => input.count < 0 && input.id === bot.registry.itemsByName[entry.name]?.id) &&
+        spare.filter(allowed => allowed.name === entry.name).reduce((sum, allowed) => sum + allowed.count, 0) === itemCount(bot, entry.name))
+      if (!item || item.name === 'chest') throw error
+      try { await bot.equip(item, 'off-hand') } catch (_) { /* verify the observed slot */ }
+      const hand = bot.inventory.slots?.[OFF_HAND_SLOT]
+      if (hand?.name === item.name) storage.buffered = { name: hand.name, count: hand.count }
+      if (!storage.buffered || capacitySlots(bot) === 0) throw error
+      if (active()) await craft.safeCraft(bot, recipe, 1, table, { ctx, item: name, active, keepInventory: true })
+    }
+    if (active() && itemCount(bot, name) <= before) await craft.syncInventory(bot)
+    return itemCount(bot, name) > before
+  }
+
+  for (let attempts = 0; attempts < 8 && active(); attempts++) {
+    if (!inReach(bot, pos) || !chestSupport(bot, ctx, pos)) return false
+    const chest = bot.inventory.items().find(item => item.name === 'chest')
+    if (chest) return placeStorageBlock(bot, ctx, pos, chest, active)
+    if (typeof bot.craft !== 'function') return false
+    const table = storageStation(bot, ctx, storage.table)
+    const station = table && craft.tableUsable(bot, table.block, table.pos) ? table : null
+    const carryTable = bot.inventory.items().find(item => item.name === 'crafting_table')
+    const tableSpot = !station && findChestSpot(bot, ctx, new Set([String(pos)]), at => inReach(bot, at))
+    if (!station && !tableSpot) return false
+    const spare = supplies()
+    const needed = station || carryTable ? 8 : 12
+    if (spare.reduce((sum, item) => sum + woodValue(item), 0) < needed) return false
+    if (!station && carryTable) {
+      if (!await placeStorageBlock(bot, ctx, tableSpot, carryTable, active) || !active()) return false
+      storage.table = { block: bot.blockAt(tableSpot), pos: tableSpot }
+      require('./tablespot').rememberRoadsideTable(ctx, tableSpot)
+      continue
+    }
+    const name = station ? 'chest' : 'crafting_table'
+    const pack = {}
+    for (const item of spare) {
+      if (item.name.endsWith('_planks')) pack[item.name] = (pack[item.name] || 0) + item.count
+    }
+    const recipe = storageRecipe(bot, name, station?.block, pack)
+    if (recipe) {
+      if (!await craftOne(recipe, name, station?.block || null)) return false
+      continue
+    }
+    const log = spare.find(item => WOOD.test(item.name) && plankRecipe(bot, item.name))
+    if (!log || !await craftOne(plankRecipe(bot, log.name), plankFor(log.name), null)) return false
+  }
+  return false
+}
+
+module.exports = {
+  WOOD, OFF_HAND_SLOT, plankFor, storageChests, findChestSpot, placeStorageBlock,
+  plankRecipe, storageBufferItem, storageStation, storageRecipe, chestCapacity, restoreStorageCursor,
+  fieldOptions, fieldChestUsable, provisionFieldChest, restoreFieldBuffer,
+}

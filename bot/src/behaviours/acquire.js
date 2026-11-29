@@ -213,11 +213,10 @@ function acquire(bot, ctx, item, n, path = [], alts = [item], construction = fal
     a.blocks = blocks // resources.scan remembers these while the need lives
     if (typeof bot.mine !== 'function') return `failed:no-mine-${item}`
     const count = Math.min(short, room(bot))
-    // A full pack sheds junk first (never the items this chain is after),
-    // then mines; only a pack with no junk fails to the stockpile bank.
+    // Ordinary V2 work leaves the blocking pack for bank recovery.
     if (count <= 0) {
       const stock = require('./stockpile')
-      if (ctx.step === 'castlefetch' && stock.canBankCapacity(bot, ctx)) return 'failed:pack-full'
+      if (ctx.step === 'castlefetch' && require('./packroom').ordinaryStorageWork(ctx)) return 'failed:pack-full'
       return stock.tossJunk(bot, ctx, [...path, ...alts]) ? 'running' : 'failed:pack-full'
     }
     // A failed mine is remembered per item (mineFail holds only the last):
