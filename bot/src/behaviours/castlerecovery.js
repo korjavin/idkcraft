@@ -231,9 +231,10 @@ function effect(bot, ep, a, hooks) {
   if (a.type === 'support' && name(bot, a.p) === a.itemName) return 'enabled'
   return 'unchanged'
 }
-function record(bot, ctx, s, ep, a, hooks) {
+function record(bot, ctx, s, ep, a, hooks, failure = 'unchanged') {
   if (!control(bot, ctx, ep) || ep.cancelled) return
-  const outcome = effect(bot, ep, a, hooks)
+  const observed = effect(bot, ep, a, hooks)
+  const outcome = observed === 'unchanged' ? failure : observed
   ep.recent.push({ id: a.id, signature: JSON.stringify(a.stamps), outcome })
   say(ep, a.id, outcome)
   ep.pending = false
@@ -303,18 +304,29 @@ function tick(bot, ctx, st, cells, now, hooks) {
   const s = state(ctx, st)
   const canEscalate = escalation(ctx)
   let ep = s.episode
-  if (ep && (!control(bot, ctx, ep) || (ep.localFirst && !canEscalate) ||
-      now - ep.started >= (ep.localFirst ? ESC_EPISODE_MS : EPISODE_MS) || (ep.pending && now - ep.waitAt >= WAIT_MS))) {
-    // Cancel only our state: a new body's goal must never be cleared by
-    // a stale episode or its late asynchronous completion.
+  if (ep) {
     const owned = control(bot, ctx, ep)
-    if (owned && ep.actions) {
-      try { if (typeof bot.stopBuild === 'function') Promise.resolve(bot.stopBuild()).catch(() => {}) } catch (_) { /* stop best-effort */ }
-      try { if (typeof bot.stopDigging === 'function') bot.stopDigging() } catch (_) { /* stop best-effort */ }
+    const interrupted = !owned || (ep.localFirst && !canEscalate) || now - ep.started >= (ep.localFirst ? ESC_EPISODE_MS : EPISODE_MS)
+    const actionExpired = ep.pending && now - ep.waitAt >= WAIT_MS
+    if (!interrupted && actionExpired && ep.localFirst && !ep.esc && ep.walk) {
+      const action = ep.walk
+      ep.walk = null
       if (ep.goal && bot.pathfinder.goal === ep.goal) bot.pathfinder.setGoal(null)
+      ep.goal = null
+      record(bot, ctx, s, ep, action, hooks, 'walk-timeout')
+      return true
     }
-    end(s, ep, now, owned ? 'timeout' : 'preempted')
-    return false
+    if (interrupted || actionExpired) {
+      // Cancel only our state: a new body's goal must never be cleared by
+      // a stale episode or its late asynchronous completion.
+      if (owned && ep.actions) {
+        try { if (typeof bot.stopBuild === 'function') Promise.resolve(bot.stopBuild()).catch(() => {}) } catch (_) { /* stop best-effort */ }
+        try { if (typeof bot.stopDigging === 'function') bot.stopDigging() } catch (_) { /* stop best-effort */ }
+        if (ep.goal && bot.pathfinder.goal === ep.goal) bot.pathfinder.setGoal(null)
+      }
+      end(s, ep, now, owned ? 'timeout' : 'preempted')
+      return false
+    }
   }
   if (!ep) {
     const c = eligible(bot, ctx, st, cells, now, hooks)

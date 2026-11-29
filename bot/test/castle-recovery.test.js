@@ -598,6 +598,38 @@ describe('castle LLM escalation (8hx3)', () => {
     assert.equal(f.bot.blockAt(f.target).name, 'cobblestone')
   })
 
+  it('times out owned local stances and reaches one paid proposal in the same episode', async () => {
+    process.env.CASTLE_LLM_ESCALATION = '1'
+    const f = fixture({ occupant: 'air', ineffective: true }); retire(f)
+    f.bot.pathfinder.isMoving = () => !!f.bot.pathfinder.goal
+    f.ctx.brain.jevPlan = async () => ({ step: 'defer' })
+    const paid = []
+    f.ctx.brain.escalate = async (obs) => { paid.push(obs); return { plan: [] } }
+    const clock = Date.now
+    let now = clock()
+    try {
+      Date.now = () => now
+      const attempted = []
+      for (let n = 0; n < 2; n++) {
+        for (let i = 0; i < 8 && !f.bot.pathfinder.goal; i++) await ticks(f, 1)
+        const goal = f.bot.pathfinder.goal
+        assert.ok(goal && !attempted.includes(f.key(goal)), 'tries a different local stance')
+        attempted.push(f.key(goal))
+        now += 9999
+        await ticks(f, 1)
+        assert.equal(f.bot.pathfinder.goal, goal, 'the stance gets its full action budget')
+        now++
+        await ticks(f, 1)
+        assert.equal(f.bot.pathfinder.goal, null)
+        assert.equal(recovery.busy(f.ctx), true, 'only the stance expires')
+      }
+      await ticks(f, 8)
+    } finally { Date.now = clock }
+    assert.equal(paid.length, 1)
+    assert.deepEqual(paid[0].known_attempts.filter((a) => a.outcome === 'walk-timeout').map((a) => a.action), ['stance_1', 'stance_2'])
+    assert.equal(f.st.blocked[`3:${f.target.idx}`].recoveries, 1)
+  })
+
   // Prod 2026-11-09: site 199,64,-51 rot 2 v3, retired frame hole 206,67,-37.
   function prod(plans) {
     process.env.CASTLE_LLM_ESCALATION = '1'
