@@ -40,10 +40,12 @@ function fixture({ storage = 'usable', logs = 2, carriedChest = false, emptyPack
   const placed = []
   let stored = 0
   const opened = []
+  const plankCell = { id: 4, metadata: null }
+  const plankRow = [plankCell, plankCell, plankCell]
   const recipes = {
-    4: { delta: [{ id: 1, count: -1 }, { id: 4, count: 4 }] },
-    3: { delta: [{ id: 4, count: -8 }, { id: 3, count: 1 }], requiresTable: true },
-    5: { delta: [{ id: 4, count: -4 }, { id: 5, count: 1 }] },
+    4: { delta: [{ id: 1, count: -1 }, { id: 4, count: 4 }], ingredients: [{ id: 1 }], result: { id: 4, name: 'oak_planks', count: 4 } },
+    3: { delta: [{ id: 4, count: -8 }, { id: 3, count: 1 }], inShape: [plankRow, [plankCell, { id: -1 }, plankCell], plankRow], result: { id: 3, count: 1 }, requiresTable: true },
+    5: { delta: [{ id: 4, count: -4 }, { id: 5, count: 1 }], inShape: [[plankCell, plankCell], [plankCell, plankCell]], result: { id: 5, count: 1 } },
   }
   const bot = {
     username: 'IdkBot2',
@@ -101,6 +103,91 @@ function fixture({ storage = 'usable', logs = 2, carriedChest = false, emptyPack
   return { bot, pack, built, outside, natural, opened, placed, stored: () => stored }
 }
 
+function fillPack(game, freeSlots) {
+  const { bot, pack } = game
+  const registry = bot.registry.itemsByName
+  const stackCount = () => Object.entries(pack).reduce((n, [name, count]) =>
+    n + Math.ceil(Math.max(0, count) / registry[name].stackSize), 0)
+  for (let i = 0; stackCount() < 36 - freeSlots; i++) {
+    const name = `filler_${i}`
+    registry[name] ||= { id: 100 + i, stackSize: 64 }
+    pack[name] = 64
+  }
+  bot.inventory.inventoryStart = 9
+  bot.inventory.inventoryEnd = 45
+  bot.inventory.emptySlotCount = () => 36 - stackCount()
+  bot.inventory.items = () => Object.entries(pack).flatMap(([name, count]) => {
+    const size = registry[name].stackSize
+    return Array.from({ length: Math.ceil(Math.max(0, count) / size) },
+      (_, i) => ({ name, count: Math.min(size, count - i * size) }))
+  })
+  let offHand = null
+  Object.defineProperty(bot.inventory, 'slots', {
+    configurable: true,
+    get() {
+      const slots = Array(46).fill(null)
+      bot.inventory.items().forEach((item, index) => { slots[9 + index] = { ...item, type: registry[item.name].id } })
+      slots[45] = offHand
+      return slots
+    },
+  })
+  const equip = bot.equip
+  bot.equip = async (item, dest) => {
+    if (dest !== 'off-hand') return equip(item)
+    assert.equal(offHand, null)
+    offHand = item
+    pack[item.name] -= item.count
+  }
+  bot.unequip = async dest => {
+    assert.equal(dest, 'off-hand')
+    pack[offHand.name] += offHand.count
+    offHand = null
+  }
+}
+
+function pressureWindows(game, { refuseFirst = false } = {}) {
+  const { bot, pack } = game
+  bot._syncWindow = async () => {}
+  const bank = {}
+  const contents = new Map()
+  bot.openChest = async block => {
+    game.opened.push(block.position)
+    if (block.position.equals(new Vec3(0, 64, 2))) {
+      if (refuseFirst) throw new Error('blocked lid')
+      return { inventoryStart: 1, slots: [{ type: 4, count: 64 }], close() {} }
+    }
+    const key = String(block.position)
+    if (!contents.has(key)) contents.set(key, Array(27).fill(null))
+    const slots = contents.get(key)
+    const transfers = []
+    return {
+      inventoryStart: slots.length,
+      slots,
+      async deposit(type, metadata, amount) {
+        const name = Object.keys(bot.registry.itemsByName).find(n => bot.registry.itemsByName[n].id === type)
+        for (let i = 0; i < slots.length && amount; i++) {
+          if (slots[i] && slots[i].type !== type) continue
+          const moved = Math.min(amount, bot.registry.itemsByName[name].stackSize - (slots[i]?.count || 0))
+          if (moved === 0) continue
+          slots[i] ||= { type, name, count: 0 }
+          slots[i].count += moved
+          transfers.push({ name, moved })
+          amount -= moved
+        }
+        assert.equal(amount, 0)
+      },
+      close() {
+        for (const { name, moved } of transfers) {
+          pack[name] -= moved
+          bank[name] = (bank[name] || 0) + moved
+          assert.ok(pack[name] >= 0)
+        }
+      },
+    }
+  }
+  return bank
+}
+
 async function complete(bot) {
   const ticker = createTicker({ bot, brain: { decide: async () => ({ action: 'follow', source: 'stub' }) } })
   handleChat(bot, ticker, 'Owner', 'deforest 8')
@@ -143,6 +230,171 @@ test('stop cancels deforest before its next action', () => {
   deforest.tick(bot, bot._tickerCtx, Date.now())
   assert.equal(bot._tickerCtx.deforest, null)
   assert.equal(bot.blockAt(natural[0]).name, 'oak_log')
+})
+
+test('an initially full pack banks starting stock and resumes the original clearing', async () => {
+  const game = fixture()
+  fillPack(game, 0)
+  const bank = pressureWindows(game)
+  await complete(game.bot)
+  assert.ok(bank.filler_0 > 0)
+  assert.equal(bank.oak_log, 5)
+  assert.equal(bank.oak_planks, 20)
+  assert.match(game.bot.chats.at(-1), /done.*cut 2, stored 8 planks/)
+  assert.ok(game.natural.every(p => game.bot.blockAt(p).name === 'air'))
+})
+
+test('a full pack before log conversion banks other stacks and keeps the harvest', async () => {
+  const game = fixture()
+  fillPack(game, 2)
+  const bank = pressureWindows(game, { refuseFirst: true })
+  const dig = game.bot.dig
+  let filled = false
+  game.bot.dig = async block => {
+    await dig(block)
+    if (!filled) {
+      fillPack(game, 0)
+      filled = true
+    }
+  }
+  await complete(game.bot)
+  assert.ok(bank.filler_0 > 0)
+  assert.equal(bank.oak_log, undefined)
+  assert.equal(bank.oak_planks, 8)
+  assert.equal(game.pack.oak_log, 5)
+  assert.equal(game.pack.oak_planks, 12)
+  assert.match(game.bot.chats.at(-1), /done.*cut 2, stored 8 planks/)
+})
+
+test('provisions storage with a carried chest when the only other chest is full', async () => {
+  const game = fixture({ storage: 'full', carriedChest: true })
+  fillPack(game, 0)
+  const bank = pressureWindows(game)
+  await complete(game.bot)
+  assert.deepEqual(game.placed, ['chest'])
+  assert.ok(bank.filler_0 > 0)
+  assert.match(game.bot.chats.at(-1), /done.*cut 2, stored 8 planks/)
+})
+
+test('makes and fills a chest from starting logs on a full pack using an empty off-hand', async () => {
+  const game = fixture({ storage: 'none', logs: 3 })
+  game.pack.oak_planks = 0
+  fillPack(game, 0)
+  const bank = pressureWindows(game)
+  await complete(game.bot)
+  assert.deepEqual(game.placed, ['crafting_table', 'chest'])
+  assert.equal(game.bot.inventory.slots[45], null)
+  assert.ok(bank.filler_0 > 0)
+  assert.equal(bank.oak_planks, 12)
+  assert.match(game.bot.chats.at(-1), /done.*cut 3, stored 12 planks, used 12 planks for storage/)
+})
+
+test('one free slot is enough to stage a table and chest from logs', async () => {
+  const game = fixture({ storage: 'none', logs: 3 })
+  game.pack.oak_planks = 0
+  fillPack(game, 1)
+  pressureWindows(game)
+  const equip = game.bot.equip
+  game.bot.equip = (item, destination) => {
+    assert.notEqual(destination, 'off-hand')
+    return equip(item, destination)
+  }
+  await complete(game.bot)
+  assert.deepEqual(game.placed, ['crafting_table', 'chest'])
+  assert.match(game.bot.chats.at(-1), /done.*cut 3, stored 12 planks/)
+})
+
+test('the full pack can temporarily buffer surplus wood and keep the working axe', async () => {
+  const game = fixture({ storage: 'none', logs: 3 })
+  const startingLogs = 35 * 64
+  game.pack.oak_log = startingLogs
+  game.pack.oak_planks = 0
+  game.bot.registry.itemsByName.iron_axe = { id: 7, stackSize: 1 }
+  game.pack.iron_axe = 1
+  fillPack(game, 0)
+  const bank = pressureWindows(game)
+  await complete(game.bot)
+  assert.deepEqual(game.placed, ['crafting_table', 'chest'])
+  assert.equal(game.bot.inventory.slots[45], null)
+  assert.equal(game.pack.iron_axe, 1)
+  assert.equal(game.pack.oak_log + bank.oak_log, startingLogs - 3)
+  assert.equal(bank.oak_planks, 12)
+  assert.match(game.bot.chats.at(-1), /done.*cut 3, stored 12 planks/)
+})
+
+test('returns a refused deposit cursor before closing and retries with another chest', async () => {
+  const game = fixture()
+  const { bot, pack } = game
+  fillPack(game, 0)
+  const bank = pressureWindows(game)
+  const open = bot.openChest
+  const sync = bot._syncWindow
+  let returned = 0
+  let syncedAfterReturn = false
+  bot._syncWindow = async inventory => {
+    if (returned) syncedAfterReturn = true
+    return sync(inventory)
+  }
+  bot.openChest = async block => {
+    if (!block.position.equals(new Vec3(0, 64, 2))) return open(block)
+    const window = {
+      slots: [null, ...bot.inventory.items()],
+      inventoryStart: 1,
+      inventoryEnd: 37,
+      selectedItem: null,
+      async deposit(type) {
+        const src = window.slots.findIndex((item, i) => i >= 1 && bot.registry.itemsByName[item.name].id === type)
+        window.selectedItem = window.slots[src]
+        window.slots[src] = null
+        pack[window.selectedItem.name] -= window.selectedItem.count
+        throw new Error('server refused the chest click')
+      },
+      close() { assert.equal(window.selectedItem, null) },
+    }
+    bot.clickWindow = async slot => {
+      assert.ok(slot >= 1 && !window.slots[slot])
+      pack[window.selectedItem.name] += window.selectedItem.count
+      window.slots[slot] = window.selectedItem
+      window.selectedItem = null
+      returned++
+    }
+    return window
+  }
+  await complete(bot)
+  assert.equal(returned, 1)
+  assert.equal(syncedAfterReturn, true)
+  assert.equal(bank.oak_log, 5)
+  assert.match(bot.chats.at(-1), /done.*cut 2, stored 8 planks/)
+})
+
+test('no safe storage preserves the full pack and ends with a specific blocker', async () => {
+  const game = fixture({ storage: 'none', emptyPack: true })
+  fillPack(game, 0)
+  const before = { ...game.pack }
+  await complete(game.bot)
+  assert.equal(game.bot.inventory.slots[45], null)
+  assert.deepEqual(game.pack, before)
+  assert.match(game.bot.chats.at(-1), /no room or materials to make storage; keeping the inventory/)
+})
+
+test('stop while opening a full-pack storage window prevents its late deposit', async () => {
+  const game = fixture({ storage: 'full' })
+  const { bot, pack } = game
+  fillPack(game, 0)
+  const before = { ...pack }
+  let open
+  let deposited = false
+  bot.openChest = () => new Promise(resolve => { open = resolve })
+  const ticker = createTicker({ bot, brain: {} })
+  handleChat(bot, ticker, 'Owner', 'deforest 8')
+  deforest.tick(bot, bot._tickerCtx, Date.now())
+  assert.equal(typeof open, 'function')
+  handleChat(bot, ticker, 'Owner', 'stop')
+  open({ slots: [null], inventoryStart: 1, deposit() { deposited = true }, close() {} })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(bot._tickerCtx.deforest, null)
+  assert.equal(deposited, false)
+  assert.deepEqual(pack, before)
 })
 
 for (const logs of [3, 4]) {
