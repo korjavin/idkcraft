@@ -6,6 +6,7 @@
 const { it } = require('node:test')
 const assert = require('node:assert/strict')
 const { Vec3 } = require('vec3')
+const body = require('../src/body')
 const residence = require('../src/residence')
 const rest = require('../src/behaviours/rest')
 
@@ -87,8 +88,28 @@ it('V2 reads the nearest stale chest without scanning or withdrawing, then respe
   rest(bot, ctx, null, {})
   assert.equal(ctx.lastGoalKey, 'rest-inventory:8,64,0')
   assert.equal(goals[0].canDig, false, 'an optional inventory walk uses the no-dig policy')
+  assert.equal(bot.pathfinder.movements.canDig, false, 'the policy lasts for the owned walk')
+  rest.cancelInventoryWalk(bot, ctx)
   assert.equal(bot.pathfinder.movements.canDig, true, 'the walk does not lend its flags to other work')
   assert.equal(bot.findBlocks.mock.callCount(), 0)
+})
+
+it('a castle boundary movement sync keeps the optional chest walk no-dig', (t) => {
+  const { bot, ctx, chest } = rememberedWorld(t)
+  ctx.castle = { site: new Vec3(0, 64, 0) }
+  ctx.chests = [chest(38)]
+  const synced = []
+  bot.pathfinder.setMovements = (movements) => synced.push(movements.canDig)
+  bot.entity.position = new Vec3(51, 64, 0)
+  rest(bot, ctx, null, {})
+  const walkGoal = bot.pathfinder.goal
+
+  bot.entity.position = new Vec3(46, 64, 0)
+  body.movementsFor('work', bot, ctx)
+  assert.equal(bot.pathfinder.goal, walkGoal)
+  assert.equal(synced.at(-1), false, 'a real boundary sync did not turn digging back on')
+  rest.cancelInventoryWalk(bot, ctx)
+  assert.equal(bot.pathfinder.movements.canDig, true)
 })
 
 it('bounds a moving but stalled optional walk and tries the next chest', async (t) => {
@@ -134,6 +155,20 @@ it('an order can replace the optional chest goal without a later cancellation cl
   const aside = bot.pathfinder.goal
   rest.cancelInventoryWalk(bot, ctx)
   assert.equal(bot.pathfinder.goal, aside)
+})
+
+it('the ticker releases the optional chest walk as soon as a lead order resets rest', (t) => {
+  const { bot, ctx, chest } = rememberedWorld(t)
+  const ticker = require('../src').createTicker({ bot, brain: {} })
+  t.after(() => ticker.destroy())
+  const state = bot._tickerCtx
+  Object.assign(state, ctx, { chests: [chest(8)] })
+  rest(bot, state, null, {})
+  assert.ok(bot.pathfinder.goal)
+  ticker.setLead({ target: new Vec3(12, 64, 0) })
+  assert.equal(bot.pathfinder.goal, null)
+  assert.equal(state.restPeekWalk, null)
+  assert.equal(bot.pathfinder.movements.canDig, true)
 })
 
 it('late rest chest reads leave the next step and its goal alone', async (t) => {

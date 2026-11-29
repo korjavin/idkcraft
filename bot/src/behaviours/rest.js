@@ -62,9 +62,11 @@ function cancelInventoryWalk(bot, ctx, failed = false) {
   const walk = ctx && ctx.restPeekWalk
   if (!walk) return
   ctx.restPeekWalk = null
-  if (ctx.lastGoalKey !== walk.key) return
-  if (failed || (!bot.pathfinder.goal && ctx.lastPathStatus === 'noPath')) require('./stockpile').markChestFailed(ctx, walk.p)
-  if (!bot.pathfinder.goal || bot.pathfinder.goal === walk.goal) require('./util').clearGoal(bot, ctx)
+  if (ctx.lastGoalKey === walk.key) {
+    if (failed || (!bot.pathfinder.goal && ctx.lastPathStatus === 'noPath')) require('./stockpile').markChestFailed(ctx, walk.p)
+    if (!bot.pathfinder.goal || bot.pathfinder.goal === walk.goal) require('./util').clearGoal(bot, ctx)
+  }
+  body.movementsFor(ctx.body?.owner || 'work', bot, ctx)
 }
 
 function chestInventory(bot, ctx, refreshRemembered = false) {

@@ -31,6 +31,7 @@ const stepMod = require('./step')
 const worker = require('./worker')
 
 const fightMod = require('./behaviours/fight')
+const { cancelInventoryWalk } = require('./behaviours/rest')
 const retreatMod = require('./behaviours/retreat')
 const bringMod = require('./behaviours/bring')
 const deforest = require('./behaviours/deforest')
@@ -292,6 +293,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
   // gohome/stay record (or shelter) must not survive an order, stop or fresh
   // work — the next decide re-arms from facts.
   function resetNightStep() {
+    cancelInventoryWalk(bot, ctx)
     ctx.step = null
     ctx.stepStatus = null
     stepMod.nextStepGen(ctx) // oqul.7: the old step's late async completions drop
@@ -444,7 +446,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
   }
 
   function applyDecision(decision, target, state) {
-    if (ctx.restPeekWalk && decision.action !== 'rest') require('./behaviours/rest').cancelInventoryWalk(bot, ctx)
+    if (decision.action !== 'rest') cancelInventoryWalk(bot, ctx)
     if (decision.action !== 'foodRecovery') require('./behaviours/food-recovery').invalidate(ctx, SAFETY_ACTIONS.has(decision.action))
     const handler = BEHAVIOURS[decision.action]
     if (typeof handler === 'function') {
