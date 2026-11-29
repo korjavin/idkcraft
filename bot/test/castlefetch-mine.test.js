@@ -466,6 +466,24 @@ describe('castlefetch v2 mine branch (idkcraft-neuc.53)', () => {
       assert.equal(ctx.stepStatus, 'failed:castlefetch-pack-full')
     } finally { castleMod.menuFact = origMenuFact }
   })
+
+  it('does not toss quarry clutter when a bank can accept it', async t => {
+    const previous = process.env.BOT_BODY
+    process.env.BOT_BODY = 'baritone'
+    t.after(() => { if (previous === undefined) delete process.env.BOT_BODY; else process.env.BOT_BODY = previous })
+    const bot = mockBot({
+      items: [{ name: 'stone_pickaxe', count: 1 }, ...Array.from({ length: 35 }, () => ({ name: 'gravel', count: 64 }))],
+    })
+    bot.inventory.emptySlotCount = () => 36 - bot._items.length
+    let discarded = 0
+    bot.toss = async () => { discarded++ }
+    const ctx = { ...stoneCtx(), work: true, step: 'castlefetch',
+      home: { built: true, site: { ...OUTSIDE }, chest: { ...OUTSIDE } } }
+    castlefetch.digTick(bot, ctx, ctx.castleFetch, { kind: 'stone', word: 'batch', short: 8 })
+    await flush()
+    assert.equal(ctx.stepStatus, 'failed:castlefetch-pack-full')
+    assert.equal(discarded, 0)
+  })
 })
 
 describe('castlefetch v2 dead quarry walks away from the site before mining', () => {

@@ -741,6 +741,9 @@ function huntTick(bot, ctx, f, bp, grounded, { replanTarget, stall, finishTarget
 }
 
 function forage(bot, ctx, target, state) {
+  if (ctx.stepPick?.why === 'inventory-banked' && ctx.forageFinal?.status === 'failed:pack-full') {
+    ctx.forageFinal = null
+  }
   // A finished failure stays finished until the world changes (memory
   // count or banked haul): the tick after a fail re-runs this function
   // before decide() re-picks, and restarting would clobber unreachable
@@ -944,7 +947,10 @@ function forage(bot, ctx, target, state) {
     // food hunts never reach this phase (survival: the kill self-drains).
     // Fails (time-held) so the stockpile step banks instead of spinning.
     let reserved = false
-    try { reserved = !!require('./packroom').slotReserved(bot, ctx) } catch (_) { reserved = false }
+    try {
+      const pack = require('./packroom')
+      reserved = pack.slotReserved(bot, ctx) || pack.workCapacityBlocked(bot, ctx, name => name === t.drop)
+    } catch (_) { reserved = false }
     if (reserved && !questExempt(bot, ctx, t)) {
       finish(bot, ctx, f, false, 'pack-full', true)
       return

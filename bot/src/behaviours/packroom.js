@@ -99,6 +99,26 @@ function invItems(bot) {
   }
 }
 
+function ordinaryStorageWork(ctx) {
+  return process.env.BOT_BODY === 'baritone' && !!ctx?.work && !ctx.paused &&
+    !ctx.bring && !ctx.deforest && !ctx.lead && !ctx.comehome && !ctx.gocastle &&
+    !(ctx.flat && !ctx.flat.parked) && !ctx.llmOrder?.explicit &&
+    !(ctx.farmBuild?.ordered && !ctx.farmBuild.built) &&
+    !(ctx.taskPlanArgs?.by && ctx.taskPlanArgs.by !== 'self')
+}
+
+function capacitySlots(bot) {
+  try {
+    const slots = bot.inventory.emptySlotCount()
+    return Number.isInteger(slots) && slots >= 0 ? slots : null
+  } catch (_) { return null }
+}
+
+function workCapacityBlocked(bot, ctx, accepts) {
+  if (!ordinaryStorageWork(ctx) || capacitySlots(bot) !== 0) return false
+  return !invItems(bot).some(item => item && accepts(item.name) && item.count < (item.stackSize || 64))
+}
+
 // Above-ceiling wood in inventory order, keep-first (the ensureRoom bank
 // list, craft.js). Empty when the ceiling is off.
 function surplusWood(bot, ctx) {
@@ -253,6 +273,9 @@ module.exports = {
   reserveCorner,
   slotReserved,
   invItems,
+  ordinaryStorageWork,
+  capacitySlots,
+  workCapacityBlocked,
   surplusWood,
   withChest,
   withdrawFromChest,

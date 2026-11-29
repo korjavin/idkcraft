@@ -489,6 +489,7 @@ function gather(bot, ctx, target, state) {
   if (!ctx.gather) ctx.gather = { pos: null, name: 'log', phase: 'walk', skip: new Set(), gskip: new Set(), streak: 0, final: null, atLogs: -1, lastProgressAt: Date.now(), felled: 0, replanted: 0 }
   const g = ctx.gather
   if (toolPrep.hold(bot, ctx, g)) return
+  if (ctx.stepPick?.why === 'inventory-banked' && failReason(g.final) === 'pack-full') g.final = null
   // (vmzq.66) the stranded record holds only at the log count that
   // produced it — wood landing (a retry's chop, a walk-out gain) clears
   // it even with no final on the books (the gyw release keeps none).
@@ -836,7 +837,11 @@ function gather(bot, ctx, target, state) {
     // bootstrap chest craft's room. No quest exemption (forage runs it);
     // the log-count hold below releases when the stockpile banks.
     let reserved = false
-    try { reserved = !!require('./stockpile').slotReserved(bot, ctx) } catch (_) { reserved = false }
+    try {
+      const pack = require('./packroom')
+      reserved = pack.slotReserved(bot, ctx) ||
+        pack.workCapacityBlocked(bot, ctx, name => name === g.block?.name)
+    } catch (_) { reserved = false }
     if (reserved) {
       failFinal(bot, ctx, g, logs, 'failed:pack-full')
       return

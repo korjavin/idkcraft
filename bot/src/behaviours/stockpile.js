@@ -17,12 +17,14 @@ const { Vec3 } = require('vec3')
 const { countItems } = require('../perception')
 const metrics = require('../metrics')
 const residence = require('../residence')
+const { failReason, stepFailed, stepGen } = require('../step')
 const { CHEST_SPOTS, CHEST_SPOTS_V2 } = residence
 // Pack room reads and the adopted-chest window live in packroom.js
 // (idkcraft-oqul.14); the exports below re-export them unchanged.
 const {
   PLANK_KEEP, LOG_KEEP, PACK_RESERVE, INTERACT_REACH, castleWoodOpen, woodCapped,
   packStacks, reserveCorner, slotReserved, invItems, surplusWood, withChest, withdrawFromChest,
+  ordinaryStorageWork, capacitySlots,
 } = require('./packroom')
 
 // Candidate chest cells, site-relative. v1 (frozen): table is BLUEPRINT[0]
@@ -215,7 +217,7 @@ const REPROBE_RADIUS = 32
 // floats) stamps a park so far legs don't each cost a walk home to
 // rediscover it; a freed spot retries within the hour (revmux 03-review).
 const NO_SPOT_RETRY_MS = 60 * 60 * 1000
-const { canBreak, CLEAR_FLORA, protectedReason, isInteractRef } = require('./util')
+const { canBreak, CLEAR_FLORA, protectedReason, isInteractRef, clearGoal } = require('./util')
 // A full chest parks the step, but only for this long: the owner empties
 // the chest by hand (no ctx write), so the park must expire and re-probe
 // instead of holding until a bring fetch or a restart (revmux 01-review).
@@ -314,7 +316,7 @@ function gearLadderDone(bot, ctx) {
 // Finished-goods exception (ipn.3): forged owner tools bank up to the gear
 // ledger count (ctx.gearFinished); the rest of the kit stays. Without ctx
 // the behaviour is exactly the old one.
-function depositPlan(bot, ctx) {
+function depositPlan(bot, ctx, keepKit = !!currentCapacityBank(ctx)) {
   const list = invItems(bot)
   const edible = edibles()
   const raw = rawFallback()
@@ -410,7 +412,7 @@ function depositPlan(bot, ctx) {
   }
   let finished = null
   try {
-    finished = (ctx && ctx.gearFinished) || null
+    finished = keepKit ? null : ctx?.gearFinished || null
   } catch (_) { /* no allowance */ }
   const totals = {}
   for (const j of list) {
@@ -833,6 +835,7 @@ function say(bot, line) {
 // keeps never ride along); deliver clamps to live anyway, so a stale claim
 // can never overspend. Deferred require (deliver -> bring -> goal chain).
 function offerHaul(bot, ctx) {
+  if (currentCapacityBank(ctx)) return false
   let level = 'none'
   try {
     level = require('./deliver').playerStatus(bot).level
@@ -1244,6 +1247,137 @@ function storagePick(bot, ctx) {
   }
 }
 
+function homeChestParked(bot, ctx) {
+  const chest = ctx?.home?.chest
+  if (!chest) return false
+  const fullAt = ctx.chestFull ? (ctx.chestFullAt ?? 0) : -Infinity
+  const sealedAt = Math.max(fullAt, ctx.chestErrorAt ?? -Infinity)
+  if (sealedAt === -Infinity) return false
+  if (Date.now() - sealedAt < CHEST_FULL_RETRY_MS) return true
+  const p = bot?.entity?.position
+  return !(p && typeof p.x === 'number' && Math.hypot(p.x - chest.x, p.y - chest.y, p.z - chest.z) <= REPROBE_RADIUS)
+}
+
+const CAPACITY_FAILURE = {
+  gather: 'pack-full', forage: 'pack-full', reforest: 'pack-full',
+  equip: 'equip-pack-full', castlefetch: 'castlefetch-pack-full',
+}
+const CAPACITY_BANK_MS = 90000
+const CAPACITY_BANK_RETRY_MS = 120000
+
+function canBankCapacity(bot, ctx) {
+  if (!ordinaryStorageWork(ctx) || Date.now() < (ctx.capacityBankRetryAt || 0)) return false
+  if (!depositPlan(bot, ctx, true).length) return false
+  if (siteMode(bot, ctx) && siteChestTodo(bot, ctx) !== 'none') return true
+  if (!ctx.home?.built || !ctx.home.site) return false
+  if (storagePick(bot, ctx) || (ctx.home.chest && !homeChestParked(bot, ctx))) return true
+  if (ctx.home.chest) return false
+  return chestTodo(bot, ctx, 0) === 'adopt' ||
+    (fundedForChest(bot) && (countItems(bot, n => n === 'chest') > 0 || !!standingTable(bot, ctx)) &&
+      chestTodo(bot, ctx, 8) === 'place')
+}
+
+function capacityFailure(step, status) {
+  return Object.hasOwn(CAPACITY_FAILURE, step) && failReason(status) === CAPACITY_FAILURE[step]
+}
+
+function currentCapacityBank(ctx) {
+  const trip = ctx?.capacityBank
+  if (!trip || ctx.step !== 'stockpile' || stepGen(ctx) !== trip.gen || !ordinaryStorageWork(ctx)) return null
+  return trip
+}
+
+function capacityBankWalk(bot, ctx) {
+  const goal = currentCapacityBank(ctx)?.goal
+  return !!goal && bot.pathfinder?.goal === goal
+}
+
+function startCapacityBank(bot, ctx, step, hold) {
+  ctx.capacityBank = { step, hold, gen: stepGen(ctx), until: Date.now() + CAPACITY_BANK_MS, slots: capacitySlots(bot) }
+  ctx.capacityBankRetryAt = Date.now() + CAPACITY_BANK_RETRY_MS
+}
+
+function cancelCapacityBank(bot, ctx, reason = 'capacity-banking-interrupted') {
+  const trip = ctx?.capacityBank
+  if (!trip) return
+  if (ctx.stepStatus === 'running' && currentCapacityBank(ctx)) stepFailed(ctx, reason, trip.gen)
+  ctx.capacityBank = null
+  ctx.stockpileHomeLatch = null
+  ctx.stockpilePierced = false
+  if (trip.goal && bot.pathfinder?.goal === trip.goal) clearGoal(bot, ctx)
+}
+
+function rearmCapacityWork(ctx, trip) {
+  const { step, hold } = trip
+  if (ctx.stepFail?.[step] !== hold) return false
+  if (step === 'castlefetch' && hold.kind && hold.kinds) {
+    delete hold.kinds[hold.kind]
+    if (Object.keys(hold.kinds).length || hold.counts || hold.parked) {
+      // Keep any unrelated per-kind cooldowns and day-park entries. The
+      // headline belongs to the capacity failure we are retiring.
+      delete hold.kind
+      delete hold.status
+    } else delete ctx.stepFail[step]
+  } else delete ctx.stepFail[step]
+  if (step === 'gather' && capacityFailure(step, ctx.gather?.final)) ctx.gather.final = null
+  return true
+}
+
+function observeCapacityDeposit(bot, ctx, trip, banked) {
+  if (!trip || currentCapacityBank(ctx) !== trip || banked <= 0) return
+  const slots = capacitySlots(bot)
+  // The pane/blast fetch rungs leave two empty slots for their next craft.
+  const twoSlots = trip.step === 'castlefetch' && ['pane', 'blast_furnace'].includes(trip.hold.kind)
+  if (trip.slots === null || slots === null || slots <= trip.slots || (twoSlots && slots < 2) || slotReserved(bot, ctx)) return
+  trip.ready = rearmCapacityWork(ctx, trip)
+  if (trip.ready) {
+    ctx.capacityBankRetryAt = 0
+    console.log(`stockpile capacity resumed step=${trip.step} slots=${trip.slots}->${slots}`)
+  }
+}
+
+async function withBankChest(bot, ctx, fn, at, valid) {
+  if (!valid) return withChest(bot, ctx, fn, at)
+  ctx.capacityBankWindow = true
+  try {
+    return await withChest(bot, ctx, fn, at, valid)
+  } finally {
+    ctx.capacityBankWindow = false
+  }
+}
+
+async function capacityDeposit(bot, window, type, requested) {
+  if (window.selectedItem) throw new Error('occupied chest cursor')
+  const { slots, inventoryStart, inventoryEnd } = window
+  if (!Array.isArray(slots) || !Number.isInteger(inventoryStart) || !Number.isInteger(inventoryEnd)) return 0
+  const source = slots.findIndex((item, i) => i >= inventoryStart && i < inventoryEnd && item?.type === type)
+  const item = slots[source]
+  if (!item || !(item.count > 0) || !(item.stackSize > 0)) return 0
+  let capacity = 0
+  for (const stack of slots.slice(0, inventoryStart)) {
+    if (!stack) capacity += item.stackSize
+    else if (stack.type === type && stack.metadata === item.metadata && !stack.nbt && !item.nbt) {
+      capacity += Math.max(0, item.stackSize - stack.count)
+    }
+  }
+  const amount = Math.min(requested, item.count, capacity)
+  if (amount <= 0) return 0
+  try {
+    await window.deposit(type, item.metadata, amount, item.nbt)
+    return amount
+  } catch (error) {
+    // The bridge picks up the source before noticing a refused destination.
+    // Return the cursor to a player slot without its outside-drop fallback.
+    if (window.selectedItem) {
+      const empty = window.slots[source] ? window.slots.findIndex((entry, i) =>
+        !entry && i >= inventoryStart && i < inventoryEnd) : source
+      if (empty >= 0 && typeof bot.clickWindow === 'function') await bot.clickWindow(empty, 0, 0, window)
+      if (window.selectedItem) throw error
+    }
+    return 0
+  }
+}
+
 // Stock lookup: the nearest known chest (home, own or peer sightings,
 // radius) whose last read holds an item wants(name) accepts. Own reads
 // shadow peer snapshots (nearbyChestsAll order). Logs the hit once.
@@ -1613,7 +1747,9 @@ function doublePending(bot, pending) {
 function clearPackFullHold(ctx) {
   try {
     const sf = ctx && ctx.stepFail && ctx.stepFail.castlefetch
-    if (sf && sf.status === 'failed:castlefetch-pack-full') delete ctx.stepFail.castlefetch
+    if (!capacityFailure('castlefetch', sf?.status)) return
+    if (process.env.BOT_BODY === 'baritone') rearmCapacityWork(ctx, { step: 'castlefetch', hold: sf })
+    else delete ctx.stepFail.castlefetch
   } catch (_) { /* hold best-effort */ }
 }
 
@@ -1777,6 +1913,8 @@ function stockpileSite(bot, ctx, bp) {
     fail(ctx, 'far')
     return
   }
+  const trip = currentCapacityBank(ctx)
+  const valid = trip && (() => currentCapacityBank(ctx) === trip && Date.now() < trip.until)
   ctx.stockpileInFlight = true
   void (async () => {
     try {
@@ -1784,20 +1922,26 @@ function stockpileSite(bot, ctx, bp) {
       for (const p of planOf(bot, ctx)) before += p.count
       const names = []
       let banked = 0
-      const res = await withChest(bot, ctx, async (window) => {
+      const res = await withBankChest(bot, ctx, async (window) => {
         for (const p of planOf(bot, ctx)) {
+          if (valid && !valid()) break
           const entry = bot.registry && bot.registry.itemsByName && bot.registry.itemsByName[p.name]
           const type = entry && typeof entry.id === 'number' ? entry.id : null
           if (type == null) continue
           try {
-            await window.deposit(type, null, p.count)
-            banked += p.count
-            names.push(`${p.count} ${p.name}`)
-          } catch (_) { /* chest full or stack unmovable: stop at the rest */ }
+            const moved = trip ? await capacityDeposit(bot, window, type, p.count) : p.count
+            if (!trip) await window.deposit(type, null, moved)
+            if (moved > 0) { banked += moved; names.push(`${moved} ${p.name}`) }
+          } catch (error) {
+            if (trip) throw error
+            // Legacy stockpile tries the remaining kinds.
+          }
         }
         return true
-      }, c)
+      }, c, valid)
+      if (valid && valid() && banked > 0) await require('./craft').syncInventory(bot)
       ctx.stockpileInFlight = false
+      if (valid && !valid()) return
       if (!res || res.status === 'gone') {
         if (!bankAt) st.siteChest = null // a gone castle chest: castleBankAt reads null next tick
         ctx.siteDouble = null
@@ -1821,7 +1965,8 @@ function stockpileSite(bot, ctx, bp) {
         ctx.siteChestFullAt = null
         rearmCastleDraw(ctx, names)
         ctx.siteExpanded = false
-        clearPackFullHold(ctx)
+        if (trip) observeCapacityDeposit(bot, ctx, trip, banked)
+        else if (process.env.BOT_BODY !== 'baritone' || !packFull(bot, ctx)) clearPackFullHold(ctx)
         // The summary once per session (revmux 01 minor): later banks are
         // plain stockpile lines, not a fresh completion event.
         if (bankAt && !ctx.castleBankSaid) {
@@ -1858,7 +2003,7 @@ function stockpileSite(bot, ctx, bp) {
       ctx.stepStatus = 'done'
     } catch (_) {
       ctx.stockpileInFlight = false
-      fail(ctx, 'deposit')
+      if (!valid || valid()) fail(ctx, 'deposit')
     }
   })()
 }
@@ -1894,7 +2039,22 @@ function homeFallbackViable(bot, ctx) {
   }
 }
 
-function stockpile(bot, ctx, target, state) {
+function stockpile(bot, ctx) {
+  const trip = currentCapacityBank(ctx)
+  if (trip && Date.now() >= trip.until && !ctx.stockpileInFlight) {
+    cancelCapacityBank(bot, ctx, 'capacity-banking-timeout')
+    return
+  }
+  if (trip && bot.inventory?.selectedItem) {
+    cancelCapacityBank(bot, ctx, 'capacity-banking-cursor')
+    return
+  }
+  const before = trip && bot.pathfinder?.goal
+  stockpileStep(bot, ctx)
+  if (trip && bot.pathfinder?.goal !== before) trip.goal = bot.pathfinder?.goal
+}
+
+function stockpileStep(bot, ctx) {
   if (!ctx) return
   if (ctx.stockpileInFlight) return // exactly one window op at a time (craft.js rule)
   const bp = bot && bot.entity && bot.entity.position
@@ -1973,7 +2133,7 @@ function stockpile(bot, ctx, target, state) {
     }
     if (spot && spot.adopt) {
       adopted(ctx, spot)
-    } else if (spot && questShedDue(bot, ctx)) {
+    } else if (spot && !currentCapacityBank(ctx) && questShedDue(bot, ctx)) {
       questShed(bot, ctx, bp)
       return
     } else if (spot) {
@@ -2025,7 +2185,7 @@ function stockpile(bot, ctx, target, state) {
     home.chest = null // mined or never there: re-place, same step
     ctx.homeDouble = null // the double's neighbour is gone too
     ctx.stepStatus = 'running'
-    stockpile(bot, ctx, target, state)
+    stockpile(bot, ctx)
     return
   }
 
@@ -2073,6 +2233,8 @@ function stockpile(bot, ctx, target, state) {
     return
   }
 
+  const trip = currentCapacityBank(ctx)
+  const valid = trip && (() => currentCapacityBank(ctx) === trip && Date.now() < trip.until)
   ctx.stockpileInFlight = true
   void (async () => {
     try {
@@ -2080,21 +2242,30 @@ function stockpile(bot, ctx, target, state) {
       const names = []
       const bankedByName = {}
       let banked = 0
-      const res = await withChest(bot, ctx, async (window) => {
+      const res = await withBankChest(bot, ctx, async (window) => {
         for (const p of depositPlan(bot, ctx)) {
+          if (valid && !valid()) break
           const entry = bot.registry && bot.registry.itemsByName && bot.registry.itemsByName[p.name]
           const type = entry && typeof entry.id === 'number' ? entry.id : null
           if (type == null) continue
           try {
-            await window.deposit(type, null, p.count)
-            banked += p.count
-            bankedByName[p.name] = (bankedByName[p.name] || 0) + p.count
-            names.push(`${p.count} ${p.name}`)
-          } catch (_) { /* chest full or stack unmovable: stop at the rest */ }
+            const moved = trip ? await capacityDeposit(bot, window, type, p.count) : p.count
+            if (!trip) await window.deposit(type, null, moved)
+            if (moved > 0) {
+              banked += moved
+              bankedByName[p.name] = (bankedByName[p.name] || 0) + moved
+              names.push(`${moved} ${p.name}`)
+            }
+          } catch (error) {
+            if (trip) throw error
+            // Legacy stockpile tries the remaining kinds.
+          }
         }
         return true
-      }, alt ? c : null)
+      }, alt ? c : null, valid)
+      if (valid && valid() && banked > 0) await require('./craft').syncInventory(bot)
       ctx.stockpileInFlight = false
+      if (valid && !valid()) return
       if (alt && (!res || res.status === 'gone' || res.status === 'error')) { altFailed('failAt'); return }
       if (!res || res.status === 'gone') {
         home.chest = null // vanished mid-step: re-place, same step
@@ -2150,7 +2321,8 @@ function stockpile(bot, ctx, target, state) {
         ctx.chestErrorAt = null
         ctx.homeExpanded = false
         rearmCastleDraw(ctx, names)
-        clearPackFullHold(ctx)
+        if (trip) observeCapacityDeposit(bot, ctx, trip, banked)
+        else if (process.env.BOT_BODY !== 'baritone' || !packFull(bot, ctx)) clearPackFullHold(ctx)
         say(bot, `stockpiled ${names.join(', ')}`)
         if (handed.length > 0) {
           say(bot, `handed ${handed.join(', ')} to the home chest`)
@@ -2185,7 +2357,7 @@ function stockpile(bot, ctx, target, state) {
       ctx.stepStatus = 'done'
     } catch (_) {
       ctx.stockpileInFlight = false
-      fail(ctx, 'deposit')
+      if (!valid || valid()) fail(ctx, 'deposit')
     }
   })()
 }
@@ -2197,6 +2369,8 @@ function stockpile(bot, ctx, target, state) {
 // (site mode): a table past 32 fails instead of walking across the map.
 // opts.pendingKey (a double): the ctx key to clear when the place fails.
 function placeChest(bot, ctx, spot, bp, opts = {}) {
+  const trip = currentCapacityBank(ctx)
+  const active = trip ? () => currentCapacityBank(ctx) === trip && Date.now() < trip.until : null
   const adoptMode = opts.adopt || 'home'
   const goalPrefix = opts.goalPrefix || 'stockpile-place'
   const sayPlaced = opts.sayPlaced || 'placed the home chest'
@@ -2243,7 +2417,7 @@ function placeChest(bot, ctx, spot, bp, opts = {}) {
     // The table lands beside the body, so walk to the chest spot first: a
     // table out in the field would leave home tableless again.
     if (tableBlock) dropRun()
-    if (!tableBlock && !opts.noFarTable) {
+    if (!tableBlock && !opts.noFarTable && !trip) {
       let craftany = null
       let plan = null
       try {
@@ -2316,16 +2490,22 @@ function placeChest(bot, ctx, spot, bp, opts = {}) {
       return
     }
     ctx.stockpileInFlight = true
+    if (trip) ctx.capacityBankWindow = true
     void (async () => {
       try {
-        await craftMod.safeCraft(bot, found[0], 1, tableBlock, { ctx, item: 'chest', avoid: spot })
+        await craftMod.safeCraft(bot, found[0], 1, tableBlock, {
+          ctx, item: 'chest', avoid: spot, active, keepInventory: !!trip,
+        })
       } catch (_) {
         ctx.stockpileInFlight = false
+        if (active && !active()) return
         // A room failure still hands the surplus over when a player is
         // online (revmux 01 major): without the haul the pack never drains.
         if (offerHaul(bot, ctx)) say(bot, 'no room to craft a chest — bringing the surplus to you')
         failHere( 'craft') // loud: failHolds parks until the situation moves
         return
+      } finally {
+        if (trip) ctx.capacityBankWindow = false
       }
       ctx.stockpileInFlight = false
     })()
@@ -2371,9 +2551,10 @@ function placeChest(bot, ctx, spot, bp, opts = {}) {
         }
       } catch (_) {
         ctx.stockpileInFlight = false
-        failHere( 'dig')
+        if (!active || active()) failHere( 'dig')
         return
       }
+      if (active && !active()) { ctx.stockpileInFlight = false; return }
       const items = bot.inventory.items()
       const item = Array.isArray(items) ? items.find((i) => i && i.name === 'chest') : null
       if (!item) {
@@ -2382,9 +2563,11 @@ function placeChest(bot, ctx, spot, bp, opts = {}) {
         return
       }
       if (typeof bot.equip === 'function') await bot.equip(item, 'hand')
+      if (active && !active()) { ctx.stockpileInFlight = false; return }
       await bot.placeBlock(below, new Vec3(0, 1, 0))
       const landed = blockNameAt(bot, spot.x, spot.y, spot.z)
       ctx.stockpileInFlight = false
+      if (active && !active()) return
       if (landed === 'chest') {
         if (adoptMode === 'site') siteAdopted(ctx, spot)
         else if (adoptMode === 'home') adopted(ctx, spot)
@@ -2396,7 +2579,7 @@ function placeChest(bot, ctx, spot, bp, opts = {}) {
       }
     } catch (_) {
       ctx.stockpileInFlight = false
-      failHere( 'place')
+      if (!active || active()) failHere( 'place')
     }
   })()
 }
@@ -2475,3 +2658,10 @@ module.exports.rearmCastleDraw = rearmCastleDraw
 module.exports.SITE_CHEST_RADIUS = SITE_CHEST_RADIUS
 module.exports.storagePick = storagePick
 module.exports.stockHit = stockHit
+module.exports.homeChestParked = homeChestParked
+module.exports.canBankCapacity = canBankCapacity
+module.exports.capacityFailure = capacityFailure
+module.exports.currentCapacityBank = currentCapacityBank
+module.exports.startCapacityBank = startCapacityBank
+module.exports.cancelCapacityBank = cancelCapacityBank
+module.exports.capacityBankWalk = capacityBankWalk

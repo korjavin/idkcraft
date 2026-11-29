@@ -99,10 +99,15 @@ function installWindows(bot) {
   // mineflayer clickWindow: one vanilla click on the open window (or the
   // player inventory). Baritone is paused across the click so the body
   // never walks out of reach mid-click (.9's pause rule, goal restored).
-  bot.clickWindow = async (slot, mouseButton, mode) => {
+  bot.clickWindow = async (slot, mouseButton, mode, expectedWindow = null) => {
     if (!(mode >= 0 && mode <= 6)) throw new Error(`clickWindow: invalid mode ${mode}`)
-    const win = bot.currentWindow || bot.inventory
-    const r = await withBaritonePaused(bot, () => call('window.click', { windowId: win.id, slot, mouseButton, mode }))
+    const win = expectedWindow || bot.currentWindow || bot.inventory
+    const stillOpen = () => win === (bot.currentWindow || bot.inventory)
+    const r = await withBaritonePaused(bot, () => {
+      if (!stillOpen()) throw new Error('clickWindow: window changed')
+      return call('window.click', { windowId: win.id, slot, mouseButton, mode })
+    })
+    if (!stillOpen()) throw new Error('clickWindow: window changed')
     applyMenu(bot, win, r)
   }
 
@@ -127,14 +132,14 @@ function installWindows(bot) {
       const sel = window.selectedItem
       const item = window.findItemRange(start, end, sel.type, sel.metadata, true, sel.nbt)
       if (item && item.stackSize !== item.count) {
-        await bot.clickWindow(item.slot, 0, 0)
+        await bot.clickWindow(item.slot, 0, 0, window)
       } else {
         const empty = window.firstEmptySlotRange(start, end)
         if (empty !== null) {
-          await bot.clickWindow(empty, 0, 0)
+          await bot.clickWindow(empty, 0, 0, window)
         } else {
-          if (slot != null) await bot.clickWindow(slot, 0, 0)
-          if (window.selectedItem) await bot.clickWindow(-999, 0, 0)
+          if (slot != null) await bot.clickWindow(slot, 0, 0, window)
+          if (window.selectedItem) await bot.clickWindow(-999, 0, 0, window)
         }
       }
       // Bridge items carry no components, so a same-type stack that differs
@@ -170,7 +175,7 @@ function installWindows(bot) {
           throw new Error(`Can't find ${entry ? entry.name : itemType} in slots [${sourceStart} - ${sourceEnd}], (item id: ${itemType})`)
         }
         if (firstSourceSlot === null) firstSourceSlot = src.slot
-        await bot.clickWindow(src.slot, 0, 0)
+        await bot.clickWindow(src.slot, 0, 0, window)
         if (!window.selectedItem) throw new Error(`transfer: pick-up of slot ${src.slot} did not land`)
       }
       const held = window.selectedItem
@@ -180,10 +185,10 @@ function installWindows(bot) {
       const moved = Math.min(held.stackSize - (destItem ? destItem.count : 0), held.count)
       const before = held.count
       if (moved <= count) {
-        await bot.clickWindow(destSlot, 0, 0)
+        await bot.clickWindow(destSlot, 0, 0, window)
         count -= moved
       } else {
-        await bot.clickWindow(destSlot, 1, 0)
+        await bot.clickWindow(destSlot, 1, 0, window)
         count -= 1
       }
       // A click the server/client refused leaves the cursor unchanged:

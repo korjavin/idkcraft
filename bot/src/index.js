@@ -40,6 +40,7 @@ const homeMod = require('./behaviours/home')
 const buildMod = require('./behaviours/build')
 const castleMod = require('./behaviours/castle')
 const goal = require('./goal')
+const { cancelCapacityBank, capacityBankWalk } = require('./behaviours/stockpile')
 const memory = require('./memory')
 const taskMod = require('./task')
 const recover = require('./behaviours/recover')
@@ -294,6 +295,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
   // work — the next decide re-arms from facts.
   function resetNightStep() {
     cancelInventoryWalk(bot, ctx)
+    cancelCapacityBank(bot, ctx)
     ctx.step = null
     ctx.stepStatus = null
     stepMod.nextStepGen(ctx) // oqul.7: the old step's late async completions drop
@@ -447,6 +449,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
 
   function applyDecision(decision, target, state) {
     if (decision.action !== 'rest') cancelInventoryWalk(bot, ctx)
+    if (decision.action !== 'stockpile') cancelCapacityBank(bot, ctx)
     if (decision.action !== 'foodRecovery') require('./behaviours/food-recovery').invalidate(ctx, SAFETY_ACTIONS.has(decision.action))
     const handler = BEHAVIOURS[decision.action]
     if (typeof handler === 'function') {
@@ -517,11 +520,13 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
       const state = tickState(target)
       const inventoryWalk = ctx.restPeekWalk && tickInventoryWalk(bot, ctx)
       if (inventoryWalk && !ctx.restPeekWalk) ctx.lastPathStatus = 'none'
-      const guarded = reflexGuards(state, calledBrain, inventoryWalk)
-      if (guarded) { deforest.pause(ctx); return guarded }
+      const storageWalk = inventoryWalk || capacityBankWalk(bot, ctx)
+      const guarded = reflexGuards(state, calledBrain, storageWalk)
+      if (guarded) { cancelCapacityBank(bot, ctx); deforest.pause(ctx); return guarded }
       if (playerDefense) {
         const action = standaloneMode.defend(bot, ctx, now())
         if (action) {
+          cancelCapacityBank(bot, ctx)
           deforest.pause(ctx)
           workTickFast = true
           return { decision: { action, sprint: false, source: 'player-defense' }, calledBrain }
@@ -532,22 +537,25 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
       // Enclosed (prod 2026-11-15): noPath on 3 distinct targets in 60 s -> open one own-build doorway.
       // A live stall-chooser pick (task.js genericTick) preempts the enclosed/recover reflexes.
       const stallPick = !!(ctx.stallPreempt && ctx.stallPreempt.until > Date.now())
-      if (!inventoryWalk && !ctx.deforest && !urgentFight(state) && !stallPick && enclosed.tick(bot, ctx)) {
+      if (!storageWalk && !ctx.deforest && !urgentFight(state) && !stallPick && enclosed.tick(bot, ctx)) {
+        cancelCapacityBank(bot, ctx)
         console.log(`decision source=escalation action=enclosed sprint=false dist=none ${pathSuffix()}`)
         return { decision: { action: 'enclosed', sprint: false, source: 'escalation' }, calledBrain }
       }
       // u04q: LLM_ESCALATION (v2) gets the stuck/noPath/unreachable step first; off = no-op.
-      if (!inventoryWalk && !ctx.deforest && unstick.tick(bot, ctx, urgentFight(state) || !!(state.hostile && state.hostile_distance < 10))) {
+      if (!storageWalk && !ctx.deforest && unstick.tick(bot, ctx, urgentFight(state) || !!(state.hostile && state.hostile_distance < 10))) {
+        cancelCapacityBank(bot, ctx)
         console.log(`decision source=escalation action=unstick sprint=false dist=none ${pathSuffix()}`)
         return { decision: { action: 'unstick', sprint: false, source: 'escalation' }, calledBrain }
       }
       // Post-kill loot: walk over the drops before the step hunts on; a near hostile ends it.
       if (loot.tick(bot, ctx, urgentFight(state) || !!(state.hostile && state.hostile_distance < 10) || !!ctx.retreat)) {
+        cancelCapacityBank(bot, ctx)
         deforest.pause(ctx)
         console.log(`decision source=reflex action=loot sprint=false dist=none ${pathSuffix()}`)
         return { decision: { action: 'loot', sprint: false, source: 'reflex' }, calledBrain }
       }
-      if (!inventoryWalk && !ctx.deforest) unreachable.tick(bot, ctx) // noPath fails ordinary work
+      if (!storageWalk && !ctx.deforest) unreachable.tick(bot, ctx) // storage walks own their timeout
       if (!ctx.deforest && ctx.stuck && !urgentFight(state) && !stallPick) return await recoverTick(target, state, calledBrain)
       const key = stateKey(state)
       if (lastDecision && key === lastStateKey) {
@@ -982,6 +990,14 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
       console.log(`decision source=${decision.source} action=lead sprint=${decision.sprint} dist=${leadDist} ${pathSuffix()}`)
       return { decision: { ...decision, action: 'lead' }, calledBrain }
     }
+    if (decision.action !== 'fight' && bankWindowInFlight() &&
+        (ctx.bring || (ctx.flat && !ctx.flat.parked) || (ctx.deforest && ctx.capacityBankWindow))) {
+      // An order can replace the logical step immediately. Its chest or
+      // craft clicks must wait until the old source cursor is back or banked.
+      cancelCapacityBank(bot, ctx)
+      deforest.pause(ctx)
+      return { decision: { action: 'idle', sprint: false, source: 'bank-window' }, calledBrain }
+    }
     // Bring-me is an explicit player order like lead: it owns the body
     // above work, except fight which still preempts. Placed after lead
     // so the newest order wins its ticks.
@@ -1013,6 +1029,12 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
       console.log(`decision source=${decision.source} action=flat sprint=${decision.sprint} dist=${flatDist} ${pathSuffix()}`)
       return { decision: { ...decision, action: 'flat' }, calledBrain }
     }
+  }
+
+  function bankWindowInFlight() {
+    const clearing = ctx.deforestFlight
+    return ctx.capacityBankWindow || clearing === 'inventory deposit' || clearing === 'deposit' ||
+      clearing === 'craft' || clearing?.endsWith(' craft')
   }
 
   function holdFlags(target, state, decision) {
@@ -1293,6 +1315,9 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
         if (!ctx.paused) ctx.retreat = null
         return { decision: brainFight, calledBrain }
       }
+    }
+    if (bankWindowInFlight() && !ctx.capacityBank) {
+      return { decision: { action: 'idle', sprint: false, source: 'bank-window' }, calledBrain }
     }
     decision = await goal.decide(bot, ctx)
     if (ctx.paused || !ctx.work) {

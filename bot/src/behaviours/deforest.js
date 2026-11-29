@@ -360,7 +360,7 @@ async function restoreStorageCursor(bot, window) {
     !item && index >= window.inventoryStart && index < window.inventoryEnd)
   // A refused deposit normally leaves its source slot empty. An explicit
   // click avoids the inventory helper's outside-window toss fallback.
-  if (slot >= 0) await bot.clickWindow(slot, 0, 0)
+  if (slot >= 0) await bot.clickWindow(slot, 0, 0, window)
 }
 
 function capacityTick(bot, ctx, job, now) {

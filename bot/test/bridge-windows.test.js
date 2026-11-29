@@ -100,6 +100,30 @@ describe('bridge container windows (idkcraft-neuc.11)', () => {
       assert.equal(transport.state.cursor, null) // leftovers went back
     })
 
+    it('never sends an old transfer or cursor repair click to a replacement window', async t => {
+      const win = await bot.openChest(bot.blockAt(new Vec3(2, 64, 0)))
+      const call = transport.call.bind(transport)
+      let releasePickup
+      t.mock.method(transport, 'call', async (method, params) => {
+        const result = await call(method, params)
+        if (method === 'window.click' && params.windowId === win.id && params.slot === 27) {
+          await new Promise(resolve => { releasePickup = resolve })
+        }
+        return result
+      })
+      const transfer = win.deposit(id('cobblestone'), null, 40)
+      const rejected = assert.rejects(transfer, /window changed/)
+      await settle()
+      assert.equal(typeof releasePickup, 'function')
+      assert.equal(transport.state.cursor.name, 'cobblestone')
+      const replacement = await bot.openFurnace(bot.blockAt(new Vec3(-2, 64, 0)))
+      releasePickup()
+      await rejected
+      await assert.rejects(bot.clickWindow(27, 0, 0, win), /window changed/)
+      assert.equal(bot.currentWindow, replacement)
+      assert.deepEqual(transport.state.clickLog.map(({ windowId, slot }) => [windowId, slot]), [[win.id, 27]])
+    })
+
     it('REAL packroom.withdrawFromChest: takes what it asked for', async () => {
       const ctx = { home: { chest: { ...CHEST } } }
       const { got } = await packroom.withdrawFromChest(bot, ctx, 'oak_log', 12)

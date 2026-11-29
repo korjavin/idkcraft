@@ -1587,23 +1587,7 @@ function goalFacts(bot, ctx) {
   // seal needs an adopted chest: an unadopted one must re-place, never
   // park on a stale flag (03-review).
   let chestParked = false
-  try {
-    const c = ctx && ctx.home && ctx.home.chest
-    const fullAt = ctx && ctx.chestFull ? (ctx.chestFullAt == null ? 0 : ctx.chestFullAt) : null
-    const errAt = ctx ? ctx.chestErrorAt : null
-    const sealedAt = fullAt == null ? errAt : errAt == null ? fullAt : Math.max(fullAt, errAt)
-    if (c && sealedAt != null) {
-      const retry = (stockpileMod && stockpileMod.CHEST_FULL_RETRY_MS) || 600000
-      if (Date.now() - sealedAt < retry) {
-        chestParked = true
-      } else {
-        const bp = bot && bot.entity && bot.entity.position
-        const r = (stockpileMod && stockpileMod.REPROBE_RADIUS) || 32
-        chestParked = !(bp && typeof bp.x === 'number' &&
-          Math.hypot(bp.x - c.x, bp.y - c.y, bp.z - c.z) <= r)
-      }
-    }
-  } catch (_) { /* not parked */ }
+  try { chestParked = stockpileMod.homeChestParked(bot, ctx) } catch (_) { /* not parked */ }
   let known = 'none'
   try {
     if (forageMod.planForage(bot, ctx)) known = 'near'
@@ -2967,7 +2951,8 @@ function recordOutcome(bot, ctx, facts, prev, status, finished, text) {
       // and main materials (stone/planks/stairs) keep retrying — a briefly
       // blocked quarry or a repair-stone gap must never stall the castle
       // for the date.
-      if (prev === 'castlefetch' && typeof rec.kind === 'string' && rec.kind) {
+      const capacityOnly = process.env.BOT_BODY === 'baritone' && stockpileMod.capacityFailure(prev, status)
+      if (!capacityOnly && prev === 'castlefetch' && typeof rec.kind === 'string' && rec.kind) {
         try {
           const complete = ctx && ctx.castle && ctx.castle.phase === 'complete'
           const main = rec.kind === 'stone' || rec.kind === 'planks' || rec.kind === 'stairs'
@@ -3478,6 +3463,35 @@ function noteOutcome(ctx, step, result) {
   while (ring.length > OUTCOMES_KEPT) ring.shift()
 }
 
+// A capacity failure can make the next work step feasible without another
+// planner call. Use the existing stockpile step and give the original work
+// first refusal once its own hold is released.
+function capacityChoice(bot, ctx, facts, prev, status, finished, text, explicitPlan) {
+  const blocked = stockpileMod.capacityFailure(prev, status)
+  if (!ctx?.capacityBank && !blocked) return null
+  const trip = stockpileMod.currentCapacityBank(ctx)
+  const safe = !explicitPlan && facts.time === 'day' && !threatNear(bot)
+  if (ctx?.capacityBank && (!trip || !safe || finished)) stockpileMod.cancelCapacityBank(bot, ctx)
+  if (!safe) return null
+  if (trip) {
+    if (!finished) return { action: 'stockpile', sprint: false, source: 'goal-fsm' }
+    if (!trip.ready || !MENU[trip.step].feasible(facts, bot, ctx) || failHolds(ctx, trip.step, text, bot)) return null
+    const choice = { step: trip.step, source: 'capacity', fsm: trip.step }
+    applyChoice(bot, ctx, facts, choice, prev, finished, 'inventory-banked', text)
+    noteChoice(bot, ctx, facts, [trip.step], choice, prev, status, 'inventory-banked', null, text, 0)
+    return { action: trip.step, sprint: false, source: 'goal-fsm' }
+  }
+  if (!blocked || !stockpileMod.canBankCapacity(bot, ctx)) return null
+  const hold = ctx.stepFail?.[prev]
+  if (!hold || hold.status !== status) return null
+  if (ctx.goal?.commit?.step === prev) require('./commitment').commitFinished(bot, ctx, status)
+  const choice = { step: 'stockpile', source: 'capacity', fsm: 'stockpile' }
+  applyChoice(bot, ctx, facts, choice, prev, finished, 'inventory-full', text)
+  stockpileMod.startCapacityBank(bot, ctx, prev, hold)
+  noteChoice(bot, ctx, facts, ['stockpile'], choice, prev, status, 'inventory-full', null, text, 0)
+  return { action: 'stockpile', sprint: false, source: 'goal-fsm' }
+}
+
 // Decision point: re-decide when there is no step, the step finished
 // (done/failed:*), or a force fires (FORCES, textForce). The model picks through chooseStep
 // at those points only (same dedup as lastStateKey); the return shape stays
@@ -3493,6 +3507,17 @@ async function decide(bot, ctx) {
   const prev = (ctx && ctx.step) || null
   let status = (ctx && ctx.stepStatus) || null
   let finished = isFinished(status)
+  const capacityOrder = orderedWork(ctx) || ctx?.llmOrder?.explicit || (ctx?.taskPlanArgs?.by && ctx.taskPlanArgs.by !== 'self')
+  if (ctx?.capacityBank && (capacityOrder || facts.time !== 'day' || threatNear(bot))) {
+    stockpileMod.cancelCapacityBank(bot, ctx)
+    status = ctx.stepStatus
+    finished = isFinished(status)
+  }
+  // Stop further chest clicks immediately, then let the open window settle
+  // before selecting a different window-owning work step.
+  if (prev === 'stockpile' && ctx.stockpileInFlight && failReason(status) === 'capacity-banking-interrupted') {
+    return { action: 'idle', sprint: false, source: 'goal-fsm' }
+  }
   // Force probe (vmzq.62): reads status at call time (the gear translation
   // below rewrites it).
   const fires = (name) => FORCE[name].fires(prev, facts, ctx, status, bot, text)
@@ -3566,6 +3591,8 @@ async function decide(bot, ctx) {
     console.log('goal step=chestSearch source=survival why=hungry-no-chest')
     return { action: 'chestSearch', sprint: false, source: 'goal-fsm' }
   }
+  const capacity = capacityChoice(bot, ctx, facts, prev, status, finished, text, capacityOrder)
+  if (capacity) return capacity
   const order = orderedWork(ctx)
   const pick = ctx?.stepPick?.step === prev ? ctx.stepPick : null
   const recovery = pick?.recovery
