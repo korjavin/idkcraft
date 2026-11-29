@@ -850,6 +850,18 @@ function startCastle(ticker, site, rot, announce, v = blueprint.BLUEPRINT_VERSIO
   return `castle at ${at(site)}, ~${n} blocks, this will take many hours; I work while someone is online (or autonomous on)`
 }
 
+function startStandaloneCastleSearch(bot, ctx, now) {
+  if (!ctx.home?.built || ctx.castle || ctx.pendingSearch || now < (ctx.nextCastleSearchAt || 0)) return
+  const pos = bot.entity?.position
+  if (!pos) return
+  ctx.nextCastleSearchAt = now + 60000
+  ctx.pendingSearch = {
+    kind: 'castle', ticker: ctx.ordersTicker,
+    cursor: castleMod.startSiteSearch(pos, blueprint.BLUEPRINT_VERSION,
+      (site, rot) => overlapsHome(ctx.home, site, rot)),
+  }
+}
+
 const SEARCH_WHY = {
   water: 'water', uneven: 'ground too uneven', built: "somebody's buildings",
   house: 'my house in the way', unloaded: "ground I can't see (not loaded)",
@@ -1097,4 +1109,4 @@ function wakeBody(bot) {
   void (async () => { try { await bot.wake() } catch (_) { /* already awake: the event won */ } })()
 }
 
-module.exports = { fixTypo, handleChat, advancePendingSearch, clearPendingSearch, startBlockOrder, answerFound, resSubmerged, wakeBody, castleSite }
+module.exports = { fixTypo, handleChat, advancePendingSearch, clearPendingSearch, startBlockOrder, answerFound, resSubmerged, wakeBody, castleSite, startStandaloneCastleSearch }

@@ -648,7 +648,7 @@ source — no empty rows:
 | `respawn` | same: first live poll after the Look `respawn` RPC revives the body (neuc.21) | no args; `isAlive=true` | bridge-lifecycle (same) + runOnce death→respawn logs |
 | `spawnReset` | `ClientboundGameEventPacket` NO_RESPAWN_BLOCK_AVAILABLE, or tick spawn-point change (first observed = baseline, no fire) | no args | bridge-lifecycle (same) |
 | `health` | tick change of health/food/saturation | no args, after `bot.health/food/foodSaturation` update | bridge-lifecycle: health updates before emitting |
-| `entityHurt` | `ClientboundDamageEventPacket` `{id}` | `(entity)` resolved from `bot.entities` (self aliased); mineflayer's 2nd `source` arg DROPPED — no consumer in bot/src | bridge-lifecycle: entityHurt resolves ids |
+| `entityHurt` | `ClientboundDamageEventPacket` `{id,sourceId?}` | `(entity, source)` resolved from `bot.entities` (self aliased). Source is undefined when absent or unknown. | bridge-lifecycle: entityHurt resolves ids |
 | `entityGone` | Entities tick id diff `entity.gone {id}` (neuc.3; the list diff is the reliable twin) | `(entity)`, then `isValid=false` + delete | bridge-lifecycle (same) + bridge-entities |
 | `entitySpawn` | Entities `entities.list` diff (neuc.3) | `(entity)` | bridge-entities |
 | `playerCollect` | `ClientboundTakeItemEntityPacket` `{collectorId,itemId}` | `(collector, collected)` entity objects | bridge-lifecycle: playerCollect resolves ids |
@@ -663,8 +663,7 @@ source — no empty rows:
 | `end` | disconnect packet; a silent drop with no packet is neuc.20's sustained null-pos grace in the adapter poll (`bridge: left world`) | `(reason)`; once per disconnect (the transport-close twin drops; our own `quit()` is not doubled) | bridge-lifecycle: end fires once + runOnce wanted-end resolves |
 | `error` | transport ws error / handshake failure (createBot) | `(Error)` — runOnce fatal()s it like v1 | bridge-body: unknown hello.mc surfaces as error |
 
-Deliberate drops: the deprecated `physicTick` alias (no consumer);
-`entityHurt`'s source entity (no consumer); a dimension-change
+Deliberate drops: the deprecated `physicTick` alias (no consumer); a dimension-change
 `respawn` packet while not dead (mineflayer fires it, but index.js's
 createLifecycle already pairs respawn lines to deaths, so the visible
 behaviour is identical); physics consumers that only make sense under
