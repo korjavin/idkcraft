@@ -225,10 +225,7 @@ describe('b2o: build here starts work in ticks, not just in the reply', () => {
     const day = { time: 'day' }
     ctx.farmBuild = farm
     let stopped = 0
-    bot.stopBuild = async () => {
-      stopped++
-      farm.state.buildCellsInFlight = false
-    }
+    bot.stopBuild = async () => { stopped++ }
     try {
       handleChat(bot, ticker, 'Steve', 'build here')
       assert.equal(bot.chats.at(-1), "I can't see you, come closer")
@@ -241,6 +238,10 @@ describe('b2o: build here starts work in ticks, not just in the reply', () => {
       assert.equal(ctx.farmBuild, farm)
       assert.equal(stopped, 1, 'the old farm batch stops before house work starts')
       assert.equal((await ticker.tick()).decision.action, 'build')
+      assert.equal(ctx.buildCellIdx, undefined, 'the house waits for the old batch to settle')
+      farm.state.buildCellsInFlight = false
+      assert.equal((await ticker.tick()).decision.action, 'build')
+      assert.ok(ctx.buildCellIdx >= 0, 'the same house order starts a cell after settlement')
       assert.equal(farmbuild.feasible(day, bot, ctx), false)
 
       ctx.farmBuild = { ...farm, ordered: false }
@@ -251,9 +252,13 @@ describe('b2o: build here starts work in ticks, not just in the reply', () => {
 
       handleChat(bot, ticker, 'Steve', 'build here')
       assert.equal(farmbuild.feasible(day, bot, ctx), false)
+      ctx.buildCellsInFlight = true
       handleChat(bot, ticker, 'Steve', 'build farm')
       assert.equal(ctx.home.ownerRequestedBuild, undefined)
+      assert.equal(stopped, 2, 'the newer farm order stops an active house batch')
       assert.equal(farmbuild.feasible(day, bot, ctx), true, 'a newer farm order overrides the house')
+      farmbuild.run(bot, ctx)
+      assert.equal(ctx.farmBuild.kind, undefined, 'farm work waits for the house batch to settle')
     } finally {
       ticker.destroy()
       if (prevBody === undefined) delete process.env.BOT_BODY

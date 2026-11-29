@@ -112,6 +112,7 @@ function progressLine(bot, ctx, fb, idx, now) {
 }
 
 function run(bot, ctx) {
+  if (ctx.buildCellsInFlight) return // let a preempted house batch settle before using the builder
   const fb = ctx.farmBuild || (ctx.farmBuild = {})
   fb.kind = 'farm'
   if (!fb.site) {

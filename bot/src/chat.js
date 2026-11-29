@@ -399,6 +399,11 @@ function ownerLineOk(playerName) {
   return n(playerName) === n(o)
 }
 
+function stopBuilder(bot) {
+  if (typeof bot.stopBuild !== 'function') return
+  try { bot.stopBuild().catch(() => { /* builder's deadline still applies */ }) } catch (_) { /* best-effort stop */ }
+}
+
 function handleChat(bot, ticker, username, message, senderUuid) {
   if (username === bot.username) return
   // Hybrid worker (idkcraft-jlda.2): its chat is Baritone/console noise,
@@ -561,9 +566,7 @@ function handleChat(bot, ticker, username, message, senderUuid) {
         site.ownerRequestedBuild = true
         // Farm batches live on the farm's own builder state. A new house
         // still uses the work lease, so the bridge needs an explicit stop.
-        if (lctx?.farmBuild?.state?.buildCellsInFlight && typeof bot.stopBuild === 'function') {
-          bot.stopBuild().catch(() => { /* builder's deadline still applies */ })
-        }
+        if (lctx?.farmBuild?.state?.buildCellsInFlight) stopBuilder(bot)
       }
       ticker.setHome(site, { fresh: true })
     }
@@ -577,6 +580,7 @@ function handleChat(bot, ticker, username, message, senderUuid) {
     if (!ctx) return
     const startFarmWork = () => {
       if (ctx.home?.ownerRequestedBuild) {
+        if (ctx.buildCellsInFlight) stopBuilder(bot)
         delete ctx.home.ownerRequestedBuild
         ticker?.saveMemory?.()
       }
