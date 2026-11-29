@@ -377,7 +377,11 @@ function movementsFor(owner, bot, ctx, extra) {
   let sprint = false
   let parkour = true
   try {
-    if (owner === 'deforest' || (extra && extra.walk) || ctx.deepRan || ctx.intruderFight || gohomeWalk(ctx) || meetDig(ctx) || castleWalk(ctx)) canDig = false
+    // A settings sync mid-walk must keep an optional chest visit no-dig.
+    const chestWalk = owner === 'work' && ctx.step === 'rest' &&
+      ctx.restPeekWalk && bot.pathfinder.goal === ctx.restPeekWalk.goal
+    if (owner === 'deforest' || (extra && extra.walk) || ctx.deepRan || ctx.intruderFight ||
+      gohomeWalk(ctx) || meetDig(ctx) || castleWalk(ctx) || chestWalk) canDig = false
     if (extra && extra.sprint) {
       const bp = bodyPos(bot)
       const nodes = ctx.lastPathNodes

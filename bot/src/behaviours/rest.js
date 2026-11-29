@@ -2,7 +2,9 @@
 
 const Vec3 = require('vec3')
 const { goals } = require('mineflayer-pathfinder')
+const body = require('../body')
 const roam = require('./roam')
+const { stepGen } = require('../step')
 
 // Castle anchor (g0z.23): with nobody visible and an open castle, wait at
 // its entrance (the gocastle stance) instead of the home site, so a
@@ -19,36 +21,106 @@ function castleAnchor(ctx) {
   }
 }
 
-// Castle inventory pass: a castle home reads every chest in its box once
-// (then again once a read is INVENTORY_STALE_MS old) while resting, so
-// stored wool, iron and food are known stock (chest-first lookups,
-// storagePick, gear). withChest snapshots the read into ctx.chests.
 const INVENTORY_STALE_MS = 30 * 60 * 1000
-function castleInventory(bot, ctx) {
+const INVENTORY_WALK_MS = 30000
+
+// Keep the existing castle discovery pass. Other sites use scout's
+// remembered chests, so resting does not add another world scan.
+function castleChests(bot, home) {
+  if (!home || home.kind !== 'castle' || !home.site) return []
   try {
-    const home = ctx && ctx.home
-    if (!home || home.kind !== 'castle' || !home.site || ctx.restPeekInFlight) return !!(ctx && ctx.restPeekInFlight)
-    const bp = bot.entity && bot.entity.position
     const box = require('../residence').of(home).box(home)
     const ids = require('../blockids').resolveIds(bot, ['chest', 'trapped_chest', 'barrel'])
-    if (!bp || !ids || ids.length === 0) return false
+    if (!ids || ids.length === 0) return []
     const inBox = (p) => p.x >= box.min.x && p.x <= box.max.x && p.y >= box.min.y && p.y <= box.max.y && p.z >= box.min.z && p.z <= box.max.z
+    return (bot.findBlocks({ matching: ids, maxDistance: 96, count: 64 }) || []).filter(inBox)
+  } catch (_) {
+    return []
+  }
+}
+
+function pickInventoryChest(bot, ctx, bp, refreshRemembered, now) {
+  const sp = require('./stockpile')
+  const found = castleChests(bot, ctx.home)
+  if (found.length > 0) sp.rememberChests(ctx, found)
+  const remembered = ctx.chests || []
+  const distance = (p) => Math.hypot(bp.x - p.x, bp.y - p.y, bp.z - p.z)
+  const nearby = refreshRemembered ? remembered.filter((p) => distance(p) <= sp.NEARBY_CHEST_RADIUS) : []
+  let pick = null
+  for (const p of [...found, ...nearby]) {
+    const e = remembered.find((c) => c.x === p.x && c.y === p.y && c.z === p.z)
+    if (e && Number.isFinite(e.at) && now - e.at < INVENTORY_STALE_MS) continue
+    if (e && Number.isFinite(e.failAt) && now - e.failAt < INVENTORY_STALE_MS) continue
+    const d = distance(p)
+    if (!pick || d < pick.d) pick = { p, d }
+  }
+  if (pick) pick.passive = !found.some((p) => p.x === pick.p.x && p.y === pick.p.y && p.z === pick.p.z)
+  return pick
+}
+
+function cancelInventoryWalk(bot, ctx, failed = false) {
+  const walk = ctx && ctx.restPeekWalk
+  if (!walk) return
+  ctx.restPeekWalk = null
+  if (ctx.lastGoalKey === walk.key) {
+    if (failed || (!bot.pathfinder.goal && ctx.lastPathStatus === 'noPath')) require('./stockpile').markChestFailed(ctx, walk.p)
+    if (!bot.pathfinder.goal || bot.pathfinder.goal === walk.goal) require('./util').clearGoal(bot, ctx)
+  }
+  body.claimBody(bot, ctx, ctx.body?.owner || 'work')
+}
+
+// Optional reads own their timeout. Do not turn a failed or stalled visit
+// into the work step's general dig/escape recovery target.
+function tickInventoryWalk(bot, ctx, now = Date.now()) {
+  const walk = ctx.restPeekWalk
+  const goal = bot.pathfinder.goal
+  if (!walk || ctx.step !== 'rest' || ctx.lastGoalKey !== walk.key || (goal && goal !== walk.goal)) return false
+  if (ctx.stuck || ctx.recovery) {
+    cancelInventoryWalk(bot, ctx)
+    return false
+  }
+  const bp = bot.entity?.position
+  const { p } = walk
+  if (bp && Math.hypot(bp.x - p.x, bp.y - p.y, bp.z - p.z) > require('./packroom').INTERACT_REACH &&
+    (!goal || now >= walk.until || ctx.lastPathStatus === 'noPath' || ctx.lastPathStatus === 'timeout')) {
+    cancelInventoryWalk(bot, ctx, true)
+  }
+  return true
+}
+
+function chestInventory(bot, ctx, refreshRemembered = false) {
+  try {
+    if (!ctx || ctx.restPeekInFlight) return !!(ctx && ctx.restPeekInFlight)
+    const bp = bot.entity && bot.entity.position
+    if (!bp || (refreshRemembered && typeof bot.openChest !== 'function')) return false
     const sp = require('./stockpile')
-    const found = (bot.findBlocks({ matching: ids, maxDistance: 96, count: 64 }) || []).filter(inBox)
-    if (found.length > 0) sp.rememberChests(ctx, found)
     const now = Date.now()
-    let pick = null
-    for (const p of found) {
-      const e = ctx.chests.find((c) => c.x === p.x && c.y === p.y && c.z === p.z)
-      if (e && Number.isFinite(e.at) && now - e.at < INVENTORY_STALE_MS) continue
-      if (e && Number.isFinite(e.failAt) && now - e.failAt < INVENTORY_STALE_MS) continue
-      const d = Math.hypot(bp.x - p.x, bp.y - p.y, bp.z - p.z)
-      if (!pick || d < pick.d) pick = { p, d }
-    }
+    if (ctx.restPeekWalk && ctx.lastGoalKey !== ctx.restPeekWalk.key) cancelInventoryWalk(bot, ctx)
+    const walk = refreshRemembered && ctx.restPeekWalk
+    const pick = walk || pickInventoryChest(bot, ctx, bp, refreshRemembered, now)
     if (!pick) return false
-    const p = pick.p
+    const { p } = pick
+    const passive = walk || (refreshRemembered && pick.passive)
     const key = `rest-inventory:${p.x},${p.y},${p.z}`
-    if (pick.d > require('./packroom').INTERACT_REACH) {
+    const packroom = require('./packroom')
+    if (Math.hypot(bp.x - p.x, bp.y - p.y, bp.z - p.z) > packroom.INTERACT_REACH) {
+      if (passive) {
+        if (!walk) {
+          const goal = new goals.GoalNear(p.x, p.y, p.z, 2)
+          const owner = ctx.body?.owner || 'work'
+          body.claimBody(bot, ctx, owner, { walk: true })
+          try {
+            require('./util').issueGoal(bot, ctx, goal, key, false)
+            ctx.restPeekWalk = { p, key, goal, until: now + INVENTORY_WALK_MS }
+          } catch (_) {
+            sp.markChestFailed(ctx, p)
+            return false
+          } finally {
+            body.claimBody(bot, ctx, owner)
+          }
+        } else tickInventoryWalk(bot, ctx, now)
+        return true
+      }
       if (ctx.lastGoalKey === key && !bot.pathfinder.isMoving()) {
         ctx.restPeekStalls = (ctx.restPeekStalls || 0) + 1
         if (ctx.restPeekStalls > 10) { sp.markChestFailed(ctx, p); ctx.restPeekStalls = 0; ctx.lastGoalKey = null }
@@ -57,13 +129,20 @@ function castleInventory(bot, ctx) {
       if (ctx.lastGoalKey !== key) { ctx.restPeekStalls = 0; require('./util').issueGoal(bot, ctx, new goals.GoalNear(p.x, p.y, p.z, 2), key, false) }
       return true
     }
+    if (passive) cancelInventoryWalk(bot, ctx)
+    const gen = stepGen(ctx)
+    const goalKey = ctx.lastGoalKey
+    const valid = passive ? () => !ctx.paused && ctx.work && stepGen(ctx) === gen && ctx.lastGoalKey === goalKey : null
     ctx.restPeekInFlight = true
-    void require('./packroom').withChest(bot, ctx, async () => true, new Vec3(p.x, p.y, p.z)).then((r) => {
+    void packroom.withChest(bot, ctx, async () => true, new Vec3(p.x, p.y, p.z), valid).then((r) => {
       ctx.restPeekInFlight = false
+      if (valid && !valid()) return
       ctx.lastGoalKey = null
+      if (passive && r?.status === 'gone') return // withChest removed the old sighting
       if (!r || r.status !== 'ok') { sp.markChestFailed(ctx, p); return }
       const e = ctx.chests.find((c) => c.x === p.x && c.y === p.y && c.z === p.z)
-      try { console.log(`castle inventory chest=${p.x},${p.y},${p.z} items=${Object.keys((e && e.contents) || {}).length}`) } catch (_) { /* log best-effort */ }
+      const label = passive ? 'rest inventory' : 'castle inventory'
+      try { console.log(`${label} chest=${p.x},${p.y},${p.z} items=${Object.keys((e && e.contents) || {}).length}`) } catch (_) { /* log best-effort */ }
     }, () => { ctx.restPeekInFlight = false })
     return true
   } catch (_) {
@@ -81,6 +160,7 @@ function rest(bot, ctx, target, state) {
   // An order's step-aside walk (llm-orders retry) owns rest while it runs.
   const aside = ctx && ctx.orderAside
   if (aside && Date.now() < aside.until) {
+    cancelInventoryWalk(bot, ctx)
     const key = `aside:${Math.round(aside.x)},${Math.round(aside.z)}`
     try {
       if (ctx.lastGoalKey !== key || !bot.pathfinder.isMoving()) {
@@ -94,10 +174,11 @@ function rest(bot, ctx, target, state) {
   // stands next to the bot (p4s). Roam reuses follow at >6 blocks and picks
   // new points past the executor wedge — no new logic here.
   if (target && target.position) {
+    cancelInventoryWalk(bot, ctx)
     roam(bot, ctx, target, state)
     return
   }
-  if (castleInventory(bot, ctx)) return
+  if (chestInventory(bot, ctx, process.env.BOT_BODY === 'baritone' && ctx?.work)) return
   const site = castleAnchor(ctx) || (ctx.home && ctx.home.site) || (bot && bot.spawnPoint)
   if (!site) return
   const p = site && typeof site.floored === 'function' ? site : new Vec3(site.x, site.y, site.z)
@@ -105,4 +186,6 @@ function rest(bot, ctx, target, state) {
 }
 
 module.exports = rest
-module.exports.castleInventory = castleInventory
+module.exports.castleInventory = chestInventory
+module.exports.cancelInventoryWalk = cancelInventoryWalk
+module.exports.tickInventoryWalk = tickInventoryWalk
