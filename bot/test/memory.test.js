@@ -60,6 +60,27 @@ function fillCtx(ctx, now) {
 }
 
 describe('disk memory', () => {
+  it('restores an unfinished house order without changing the postponed farm', () => {
+    const bot = botAt(SPAWN_A)
+    const home = { ...homeAt(10, 64, 20), ownerRequestedBuild: true }
+    const farmBuild = { site: { x: 30, y: 64, z: 20 }, built: false, ordered: true }
+    const farmbuild = require('../src/behaviours/farmbuild')
+    const day = { time: 'day' }
+    assert.equal(memory.save(bot, { home, farmBuild }, file), true)
+    const restored = {}
+    assert.ok(memory.restore(bot, restored, file))
+    assert.deepEqual(restored.farmBuild, farmBuild)
+    assert.equal(farmbuild.feasible(day, bot, restored), false)
+    assert.equal(restored.hutHome.ownerRequestedBuild, undefined)
+
+    home.built = true
+    assert.equal(memory.save(bot, { home, farmBuild }, file), true)
+    const complete = {}
+    assert.ok(memory.restore(bot, complete, file))
+    assert.equal(complete.home.ownerRequestedBuild, undefined)
+    assert.equal(farmbuild.feasible(day, bot, complete), true)
+  })
+
   it('round-trips home, resources, visited and danger into a fresh ctx', () => {
     const now = Date.now()
     const ctx1 = {}

@@ -556,7 +556,10 @@ function handleChat(bot, ticker, username, message, senderUuid) {
         : "I can't see the ground there yet — say build here again in a moment")
       return
     }
-    if (ticker && typeof ticker.setHome === 'function') ticker.setHome(site, { fresh: true })
+    if (ticker && typeof ticker.setHome === 'function') {
+      if (process.env.BOT_BODY === 'baritone') site.ownerRequestedBuild = true
+      ticker.setHome(site, { fresh: true })
+    }
     if (ticker) ticker.work()
     const st = (site && site.site) || {}
     bot.chat(`building a home at ${st.x} ${st.y} ${st.z}`)
@@ -565,6 +568,13 @@ function handleChat(bot, ticker, username, message, senderUuid) {
     // qphv.1: the farm order — site chosen by the step (near the castle or house).
     const ctx = bot && bot._tickerCtx
     if (!ctx) return
+    const startFarmWork = () => {
+      if (ctx.home?.ownerRequestedBuild) {
+        delete ctx.home.ownerRequestedBuild
+        ticker?.saveMemory?.()
+      }
+      if (ticker) ticker.work()
+    }
     // Owner 2026-11-19: the farm goes where the speaker stands (like 'build here'), not
     // at the cheapest spot near the castle. Out of sight: the old castle-anchored order.
     const se = worker.players(bot)[playerName]
@@ -575,7 +585,7 @@ function handleChat(bot, ticker, username, message, senderUuid) {
       const at = { x: Math.floor(pos.x), y: Math.floor(pos.y), z: Math.floor(pos.z) }
       ctx.farmBuild = { ordered: true, at }
       bot.chat(`building a farm here at ${at.x} ${at.y} ${at.z}`)
-      if (ticker) ticker.work()
+      startFarmWork()
       return
     }
     const fb = ctx.farmBuild
@@ -585,7 +595,7 @@ function handleChat(bot, ticker, username, message, senderUuid) {
       if (fb.built) return
     } else bot.chat('building a farm')
     ctx.farmBuild = { ...(fb || {}), ordered: true }
-    if (ticker) ticker.work()
+    startFarmWork()
   } else if (/^build castle(?: \d+)?$/.test(msg) || msg === 'castle' || msg.startsWith('castle ') || msg === 'repair') {
     if (!ownerOk) return
     const reply = castleChat(bot, ticker, playerName, msg === 'repair' ? 'castle repair' : msg)
