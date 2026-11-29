@@ -1,0 +1,115 @@
+'use strict'
+
+const fs = require('node:fs')
+const path = require('node:path')
+const { createHash, randomUUID } = require('node:crypto')
+const blueprint = require('./castle')
+
+function role(bot) {
+  const names = String(process.env.BOT_FLEET || '').split(',').map(n => n.trim()).filter(Boolean)
+  if (names.length < 2 || process.env.BOT_STANDALONE === '1') return 'solo'
+  return process.env.BOT_BODY === 'baritone' && names.includes(bot.username) ? 'member' : 'listener'
+}
+
+function location(bot) {
+  const memory = require('./memory')
+  const memoryWorld = memory.worldKey(bot)
+  const dimension = bot.game?.dimension
+  if (!memoryWorld || typeof dimension !== 'string' || !dimension) throw new Error('world or dimension unknown')
+  const world = JSON.stringify([process.env.LEVEL || '', memoryWorld])
+  const dir = path.dirname(memory.fileFor(process.env, bot.username))
+  const hash = createHash('sha256').update(JSON.stringify([world, dimension])).digest('hex')
+  return { world, dimension, prefix: path.join(dir, `.fleet-castle-${hash}-`) }
+}
+
+function closed(file) {
+  try { fs.statSync(file + '.closed'); return true } catch (err) {
+    if (err.code === 'ENOENT') return false
+    throw err
+  }
+}
+
+// An explicit broadcast forget closes exactly the generation its recipient saw.
+// Old proposals and late forgets can never replace or remove a newer project.
+function begin(bot) {
+  const { world, dimension } = location(bot)
+  const ticket = { world, dimension, generation: 1 }
+  while (read(bot, ticket)?.closed) ticket.generation++
+  return ticket
+}
+
+function filename(bot, ticket) {
+  const { world, dimension, prefix } = location(bot)
+  if (ticket.world !== world || ticket.dimension !== dimension || !Number.isSafeInteger(ticket.generation) || ticket.generation < 1) return null
+  return prefix + ticket.generation
+}
+
+function read(bot, ticket) {
+  const file = filename(bot, ticket)
+  if (!file || closed(file)) return { closed: true }
+  let a
+  try {
+    const content = fs.readFileSync(file, 'utf8')
+    if (!content) return { closed: true } // stop won before any validated proposal
+    a = JSON.parse(content)
+  } catch (err) {
+    if (err.code === 'ENOENT') return null
+    throw err
+  }
+  if (!a || a.world !== ticket.world || a.dimension !== ticket.dimension || a.fleetProject !== ticket.generation ||
+      typeof a.fleetId !== 'string' || !/^[0-9a-f-]{36}$/.test(a.fleetId) ||
+      ![a.site?.x, a.site?.y, a.site?.z].every(Number.isSafeInteger) ||
+      !Number.isInteger(a.rot) || a.rot < 0 || a.rot > 3 || !Number.isInteger(a.blueprintVersion) ||
+      blueprint.blueprintOf(a.blueprintVersion).version !== a.blueprintVersion) throw new Error('invalid fleet castle')
+  return closed(file) ? { closed: true } : a
+}
+
+function publish(bot, ticket, proposal) {
+  const current = read(bot, ticket)
+  if (current) return current
+  const file = filename(bot, ticket)
+  const fleetId = randomUUID()
+  const tmp = file + '.' + fleetId
+  const anchor = { ...proposal, world: ticket.world, dimension: ticket.dimension, fleetProject: ticket.generation, fleetId }
+  // link is atomic and fails on EEXIST. A crash before linking leaves only
+  // a private temp file, even when every container has the same process ID.
+  fs.writeFileSync(tmp, JSON.stringify(anchor), { flag: 'wx' })
+  try {
+    try { fs.linkSync(tmp, file) } catch (err) { if (err.code !== 'EEXIST') throw err }
+  } finally { fs.unlinkSync(tmp) }
+  return read(bot, ticket)
+}
+
+function retire(bot, ticket) {
+  const file = filename(bot, ticket)
+  if (!file) return
+  try { fs.writeFileSync(file + '.closed', '', { flag: 'wx' }) } catch (err) { if (err.code !== 'EEXIST') throw err }
+}
+
+function cancelSearch(bot, ticket) {
+  const file = filename(bot, ticket)
+  if (!file) return
+  // Only a pending search is cancelled. A published project stays resumable.
+  try { fs.closeSync(fs.openSync(file, 'wx')) } catch (err) { if (err.code !== 'EEXIST') throw err }
+}
+
+function ticketOf(st) {
+  return { world: st.world, dimension: st.dimension, generation: st.fleetProject }
+}
+
+function status(bot, st) {
+  try {
+    const ticket = ticketOf(st)
+    if (!filename(bot, ticket)) return 'away'
+    const a = read(bot, ticket)
+    if (!a || a.closed || a.fleetId !== st.fleetId || a.rot !== st.rot || a.blueprintVersion !== st.blueprintVersion ||
+        a.site.x !== st.site.x || a.site.y !== st.site.y || a.site.z !== st.site.z) return 'ended'
+    return 'current'
+  } catch (_) { return 'unavailable' }
+}
+
+function isCurrent(bot, st) {
+  return role(bot) === 'member' && status(bot, st) === 'current'
+}
+
+module.exports = { role, begin, read, publish, retire, cancelSearch, ticketOf, status, isCurrent }

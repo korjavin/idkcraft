@@ -28,6 +28,7 @@
 const Vec3 = require('vec3')
 const { goals } = require('mineflayer-pathfinder')
 const blueprint = require('../castle')
+const fleetCastle = require('../fleet-castle')
 const access = require('../reach')
 const park = require('../castle-park') // dlpo: same-day park state (a leaf — no cycle)
 const { SCAFFOLD_LOW, CASTLEFETCH_RETRY_MS } = require('../budget') // oqul.11: was a deferred equip.js read
@@ -242,6 +243,31 @@ function done(bot, c) {
     return st.facing === blueprint.faceName(c.face) && st.half === 'bottom'
   }
   return blueprint.matches(c.kind, nameAt(bot, c))
+}
+
+function fleetWorking(bot, ctx, st) {
+  return ctx.castle === st && !ctx.paused && !st.parked && fleetCastle.isCurrent(bot, st)
+}
+
+function activeFlight(bot, ctx, st, token) {
+  return live(ctx, token) && (!st.fleetProject || fleetWorking(bot, ctx, st))
+}
+
+function openForPlace(bot, c) {
+  const name = nameAt(bot, c)
+  return (AIR.has(name) || name === 'water') && !flat.cellOccupied(bot, c.x, c.y, c.z)
+}
+
+function missingPlanFloor(bot, at, c) {
+  const below = at.get(`${c.x},${c.y - 1},${c.z}`)
+  return below && blueprint.isPlaceTarget(below.kind) && !done(bot, below) ? below : null
+}
+
+function fleetCanPlace(bot, ctx, st, c, ref, token) {
+  if (!activeFlight(bot, ctx, st, token) || !openForPlace(bot, c)) return false
+  if (nameAt(bot, ref.position) !== ref.name) return false
+  const { at } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
+  return c.prep || !CASTLE_BUILDER_KINDS.has(c.kind) || !missingPlanFloor(bot, at, c)
 }
 function clearing(c) { return !blueprint.isPlaceTarget(c.kind) }
 // Gauge cells (vmzq.55): place cells plus the moat 'dig' cells, so the
@@ -965,15 +991,20 @@ function prepTargets(bot, ctx, st, now) {
   const key = `${st.site.x},${st.site.y},${st.site.z},${st.rot | 0}`
   const c0 = ctx && ctx.castlePrep
   const seen = ctx && ctx.castlePrepRecur && ctx.castlePrepRecur.key === key ? ctx.castlePrepRecur : { key, done: new Set(), n: {} }
+  const at = blueprint.absPlan(st.site, st.rot, st.blueprintVersion).at
+  const peerLaid = (c) => {
+    if (!st.fleetProject) return false
+    const p = at.get(`${c.x},${c.y},${c.z}`)
+    return p && blueprint.isPlaceTarget(p.kind) && done(bot, p)
+  }
   if (ctx) ctx.castlePrepRecur = seen
   if (c0 && c0.key === key && now - c0.at < FULL_RESCAN_MS && !c0.unknown) {
-    const live = c0.list.filter((c) => !(done(bot, c) && seen.done.add(c.idx)))
+    const live = c0.list.filter((c) => !((done(bot, c) || peerLaid(c)) && seen.done.add(c.idx)))
     if (live.length || c0.list.length === 0) return prepNote(bot, ctx, seen, live, now) // a list that filtered to empty is rescanned once
   }
   const { w, d } = blueprint.siteDimensions(st.rot | 0, st.blueprintVersion)
   const { x: sx, y: sy, z: sz } = st.site
   const idx = (x, y, z) => 1000000 + ((x - sx) * d + (z - sz)) * 80 + (y - sy + 12) // fills reach sy-1-MAX_DIP
-  const at = blueprint.absPlan(st.site, st.rot, st.blueprintVersion).at
   const core = coreOf(st.rot, st.blueprintVersion)
   const logs = []
   const cuts = []
@@ -1006,7 +1037,7 @@ function prepTargets(bot, ctx, st, now) {
   const list = logs.sort((a, b) => a.y - b.y)
     .concat(cuts.sort((a, b) => b.y - a.y), fills.sort((a, b) => a.y - b.y))
     .filter((c) => {
-      if (seen.n[c.idx] >= 2) return false
+      if (seen.n[c.idx] >= 2 || peerLaid(c)) return false
       if (!seen.done.has(c.idx)) return true
       seen.done.delete(c.idx)
       seen.n[c.idx] = (seen.n[c.idx] || 0) + 1
@@ -1990,6 +2021,9 @@ function builtWhy(bot, st, cells, touched, dug) {
   let rest = 0
   for (const c of cells) {
     if (c.prep || !gauged(c) || done(bot, c)) continue
+    // Another body can finish a held cell. A private strike, touch or past
+    // moat dig cannot declare the shared structure complete.
+    if (st.fleetProject) return `${c.kind}@${c.x},${c.y},${c.z} missing`
     // The moat is cosmetic (refilled by water or walkers, #898 bot3
     // dig@-175,70,392): it never holds the flip back.
     if (c.kind === 'dig') continue
@@ -2082,6 +2116,7 @@ function menuFact(bot, ctx, now = Date.now()) {
 function menuWord(bot, ctx, now = Date.now()) {
   const st = ctx && ctx.castle
   if (!st || !st.site || typeof st.site.x !== 'number') return 'none'
+  if (st.fleetProject && !fleetCastle.isCurrent(bot, st)) return 'none'
   if (!ctx.castlePhaseSaid) { // once per process: the restored phase (complete castles skip checkBuilt silently)
     ctx.castlePhaseSaid = true
     console.log(`castle phase=${st.phase} at ${st.site.x},${st.site.y},${st.site.z} progress=${st.progress ? `${st.progress.done}/${st.progress.total}` : '?'}`)
@@ -2167,7 +2202,7 @@ function menuWord(bot, ctx, now = Date.now()) {
     // retired ones and re-read, so the word names them (todo or demand).
     if (!r.cell && !r.waiting && st.progress && st.progress.done < st.progress.total && requeueRetired(bot, ctx, st, now) > 0) r = peek(bot, st, now, ctx)
     const fetching = ctx.step === 'castlefetch' && ctx.stepStatus === 'running'
-    if (!fetching && cellRecovery.startable(bot, ctx, st, r.cells, now, RECOVERY_HOOKS)) {
+    if (!st.fleetProject && !fetching && cellRecovery.startable(bot, ctx, st, r.cells, now, RECOVERY_HOOKS)) {
       ctx.castleWord = { word: 'clear' }
       return 'clear'
     }
@@ -2427,7 +2462,7 @@ function progress(bot, st, cells, ctx) {
   for (const c of cells) {
     if (!gauged(c)) continue
     total++
-    if (c.kind === 'dig') {
+    if (c.kind === 'dig' && !st.fleetProject) {
       if (done(bot, c)) ctx.castleDug.idx.add(c.idx)
       if (ctx.castleDug.idx.has(c.idx)) n++
     } else if (done(bot, c)) { n++; now.add(c.idx) } else if (ctx.castleDug.was.has(c.idx)) lost.push(c)
@@ -2610,6 +2645,9 @@ function far(bot, ctx, st, c, reach, now) {
   } catch (_) { /* log best-effort */ }
   if (hold) { ctx.lastPathStatus = null; return true }
   if (f.n >= STRIKES) {
+    // The solo access ladder can tunnel through freshly laid plan cells.
+    // On the shared site yield this target and let another stance try.
+    if (st.fleetProject) { blockCell(ctx, st, c, 'unreachable', now); return true }
     // Unreachable plan cell (prod 2026-11-16 bot3: torches 15-40 below, 82x
     // 'unreachable'): before striking, one more ladder with the stuck window
     // open, so A* tunnels/stairs through laid cells (re-laid, #876) and
@@ -2805,6 +2843,11 @@ function stepMove(bot, ctx, c, s) {
 // Only a failed stage strikes, logged with the body and stance positions.
 const STANCE_PATH_TICKS = 3
 function stanceRemedy(bot, ctx, st, c, s, now) {
+  if (st.fleetProject) {
+    ctx.castleGoalIdx = -1
+    strike(ctx, st, c, 'off-apron', now)
+    return
+  }
   let r = ctx.castleStance
   if (!r || r.idx !== c.idx) r = ctx.castleStance = { idx: c.idx, stage: 'clear', n: 0, digging: false, err: false, step: null }
   ctx.castleGoalIdx = c.idx // the remedy owns the goal; approach() must not re-issue
@@ -2907,8 +2950,9 @@ function live(ctx, token) { return ctx.castleFlight && ctx.castleFlight.token ==
 // forced look returns with the rotation still unsent, and the frozen
 // place would land on the stale yaw — the awaited look resolves once
 // the physics tick has sent the rotation.
-async function placeFaced(bot, ref, c) {
+async function placeFaced(bot, ref, c, canPlace) {
   if (typeof bot.lookAt === 'function') await bot.lookAt(new Vec3(c.x + 0.5, c.y + 0.5, c.z + 0.5))
+  if (canPlace && !canPlace()) return false
   if (typeof bot._placeBlockWithOptions === 'function') return bot._placeBlockWithOptions(ref.ref, ref.face, { forceLook: 'ignore' })
   return bot.placeBlock(ref.ref, ref.face)
 }
@@ -2943,9 +2987,10 @@ function stairWaits(bot, cells, c) {
 // the plan face first (mineflayer yaw convention, non-forced like
 // placeFaced) and place with the look frozen, the cursor low (half
 // 'bottom'). findRef already excluded the top ref for stairs.
-async function placeStairs(bot, ref, c) {
+async function placeStairs(bot, ref, c, canPlace) {
   const yaw = Math.atan2(-c.face.dx, -c.face.dz)
   if (typeof bot.look === 'function') await bot.look(yaw, 0)
+  if (canPlace && !canPlace()) return false
   if (typeof bot._placeBlockWithOptions === 'function') {
     return bot._placeBlockWithOptions(ref.ref, ref.face, { forceLook: 'ignore', half: 'bottom', swingArm: 'right' })
   }
@@ -3063,10 +3108,16 @@ function placeCell(bot, ctx, st, c, item, now) {
   flight(ctx, 'placeInFlight', c, async (token) => {
     try {
       await bot.equip(item, 'hand')
-      if (c.kind === 'blast_furnace' && c.stance) await placeFaced(bot, ref, c)
-      else if ((c.kind === 'stairs' || c.kind === 'gate') && c.face) await placeStairs(bot, ref, c) // g0z.46: a gate faces the look too
-      else await bot.placeBlock(ref.ref, ref.face)
-      if (live(ctx, token)) {
+      // Equipping or facing can take multiple ticks. A peer's acceptable
+      // stone/planks, a new occupant or a cancelled order wins the race.
+      const canPlace = st.fleetProject && (() => fleetCanPlace(bot, ctx, st, c, ref.ref, token))
+      if (canPlace && !canPlace()) return
+      if (c.kind === 'blast_furnace' && c.stance) {
+        if (await placeFaced(bot, ref, c, canPlace) === false) return
+      } else if ((c.kind === 'stairs' || c.kind === 'gate') && c.face) {
+        if (await placeStairs(bot, ref, c, canPlace) === false) return
+      } else await bot.placeBlock(ref.ref, ref.face)
+      if (activeFlight(bot, ctx, st, token)) {
         // A stair that lands facing wrong is not done: strike it now so a
         // placement bug blocks after STRIKES instead of digging/relaying
         // forever (the dig-then-place path relays it next tick).
@@ -3074,7 +3125,7 @@ function placeCell(bot, ctx, st, c, item, now) {
         else ctx.castleFails = null
       }
     } catch (_) {
-      if (!live(ctx, token)) return
+      if (!activeFlight(bot, ctx, st, token)) return
       const occ = nameAt(bot, c)
       if (occ != null && done(bot, c)) { ctx.castleFails = null; return } // landed anyway (a prep fill: any filler)
       strike(ctx, st, c, occ || 'refused', Date.now()) // an occupant clears via digCell next tick
@@ -3097,10 +3148,11 @@ function jumpFill(bot, ctx, st, c, item) {
       await bot.equip(item, 'hand')
       bot.setControlState('jump', true)
       for (let i = 0; i < JUMP_TICKS && bodyPos(bot) && bodyPos(bot).y < c.y + 1; i++) await new Promise((res) => setTimeout(res, 50))
+      if (st.fleetProject && !fleetCanPlace(bot, ctx, st, c, below, token)) return
       await bot.placeBlock(below, new Vec3(0, 1, 0))
-      if (live(ctx, token)) ctx.castleFails = null
+      if (activeFlight(bot, ctx, st, token)) ctx.castleFails = null
     } catch (_) {
-      if (live(ctx, token) && !done(bot, c)) strike(ctx, st, c, 'refused', Date.now())
+      if (activeFlight(bot, ctx, st, token) && !done(bot, c)) strike(ctx, st, c, 'refused', Date.now())
     } finally {
       try { bot.setControlState('jump', false) } catch (_) { /* best-effort */ }
     }
@@ -3123,6 +3175,7 @@ function jumpFill(bot, ctx, st, c, item) {
 const REDIG_MAX = 3
 function digCell(bot, ctx, st, c, now) {
   const name = nameAt(bot, c)
+  if (st.fleetProject && (name == null || done(bot, c))) return
   const rk = c.kind === 'dig' ? bkey(st, c.idx) : null
   const r = rk && ctx.castleRedig ? ctx.castleRedig[rk] : null
   if (r && !AIR.has(name) && r.digs >= REDIG_MAX + r.blocks) {
@@ -3156,8 +3209,8 @@ function digCell(bot, ctx, st, c, now) {
   // castle step (util.castleClears), a box relocates with its contents.
   // The sill's natural ground is groundCell (castleProtects): only this dig
   // may swap it (lqgo).
-  const clear = c.sill ? { ...ctx, castleClear: true, castleSill: true } : { ...ctx, castleClear: true }
-  if (name != null && RELOCATE.test(name) && castleClears({ ...ctx, castleClear: 'emptied' }, c, name)) { relocate(bot, ctx, st, c, name, now); return }
+  const clear = { ...ctx, castleClear: !st.fleetProject, castleSill: !!c.sill }
+  if (!st.fleetProject && name != null && RELOCATE.test(name) && castleClears({ ...ctx, castleClear: 'emptied' }, c, name)) { relocate(bot, ctx, st, c, name, now); return }
   const footprintOnly = name != null && !ours && !natural
   if (footprintOnly && !castleClears(clear, c, name)) { blockCell(ctx, st, c, `kept-${name}`, now); return }
   // The doorway clears from the apron like the door places (rig: scaffold
@@ -3211,8 +3264,10 @@ function digCell(bot, ctx, st, c, now) {
   flight(ctx, 'digInFlight', c, async (token) => {
     try {
       if (tool) await bot.equip(tool, 'hand')
+      if (st.fleetProject && (!activeFlight(bot, ctx, st, token) || nameAt(bot, c) !== name ||
+        done(bot, c) || (c.prep && blueprint.protects(st, c, name)) || flat.threatenedByPlayer(othersOnly(bot), c.x, c.y, c.z))) return
       await bot.dig(b)
-      if (live(ctx, token)) {
+      if (activeFlight(bot, ctx, st, token)) {
         // Stairs relay (g0z.47): digging a mis-faced stair keeps the
         // wrong-facing strikes, so a placement bug blocks after STRIKES
         // instead of digging/relaying forever. Any other dig resets.
@@ -3226,7 +3281,7 @@ function digCell(bot, ctx, st, c, now) {
         if (spoilWalk(st, c) && !(c.prep && prepInReach(bot, ctx, c))) ctx.castlePickup = { x: c.x, y: c.y, z: c.z, ticks: 0 }
       }
     } catch (_) {
-      if (live(ctx, token) && nameAt(bot, c) !== 'air') strike(ctx, st, c, 'dig-refused', Date.now())
+      if (activeFlight(bot, ctx, st, token) && nameAt(bot, c) !== 'air' && (!st.fleetProject || !done(bot, c))) strike(ctx, st, c, 'dig-refused', Date.now())
     }
   })
 }
@@ -3600,6 +3655,7 @@ function guardCastle(bot, ctx) {
 // all of them, so sfmk's "repair on return" needs no cadence code.
 const CASTLE_BUILDER_KINDS = new Set(['stone', 'planks', 'frame', 'torch'])
 const CASTLE_BUILDER_BATCH = 256
+const FLEET_CANDIDATES = 12
 // Fences stay on the per-cell path (core-6): Baritone compares full block
 // state, and a connected fence ring never matches the default schematic
 // state — the builder would break/re-lay (or refuse) it forever. Plain
@@ -3631,13 +3687,14 @@ function takeName(h) {
   h.q[0].left--
   return h.q[0].name
 }
-function castleBuilderCells(bot, ctx, st) {
+function castleBuilderCells(bot, ctx, st, fleetRank) {
   try {
     if (!st || !st.site || st.phase === 'prep') return null
     const { cells, at } = blueprint.absPlan(st.site, st.rot | 0, st.blueprintVersion)
     const blocked = st.blocked || {}
     const now = Date.now()
     const held = {}
+    const fleet = fleetRank !== undefined
     const batched = new Set()
     const out = []
     // Bottom-up (idkcraft-synq): plan order interleaves tower tops ahead
@@ -3651,8 +3708,10 @@ function castleBuilderCells(bot, ctx, st) {
     const gate = stairGateY(bot, ctx, st, cells)
     for (const i of order) {
       const c = cells[i]
-      if (out.length >= CASTLE_BUILDER_BATCH) break
+      if (out.length >= (fleet ? FLEET_CANDIDATES : CASTLE_BUILDER_BATCH)) break
+      if (fleet && out.length && c.y !== out[0].y) break
       if (!CASTLE_BUILDER_KINDS.has(c.kind) || c.prep) continue
+      if (fleet && (rank(c) !== fleetRank || !openForPlace(bot, c) || !supported(bot, c))) continue
       if (done(bot, c)) continue
       const b = blocked[bkey(st, c.idx)]
       if (b && (b.retired || b.until > now || b.wide || b.why === 'build-miss-wide')) continue // a wide hole is per-cell only (why survives a restart)
@@ -3666,8 +3725,14 @@ function castleBuilderCells(bot, ctx, st) {
       // instead of wedging the builder; once the floor lays, the cell
       // batches. Below-supports are only ever stone/planks/frame (never
       // door/stairs), so no deferral deadlock.
-      const below = at.get(`${c.x},${c.y - 1},${c.z}`)
-      if (below && blueprint.isPlaceTarget(below.kind) && !done(bot, below) && !batched.has(below.idx)) continue
+      const below = missingPlanFloor(bot, at, c)
+      if (below && !batched.has(below.idx)) continue
+      if (fleet) {
+        // These are alternatives for ONE placement: every candidate needs
+        // real support and any available item above reserve can pay for it.
+        if (usable(bot, c.kind, ctx) > 0) out.push(c)
+        continue
+      }
       // Held kinds only: an unheld kind falls through to work()'s material
       // path (failed:no-<kind>) so castlefetch fetches it as today.
       if (held[c.kind] === undefined) held[c.kind] = heldStacks(bot, c.kind, usable(bot, c.kind, ctx), ctx)
@@ -3696,6 +3761,7 @@ function castleSame(want, have) {
 }
 const BATCH_OFF_MS = 10 * 60 * 1000 // per-cell spell after a builder stall
 function castleBuilderBatch(bot, ctx, st, c) {
+  if (st.fleetProject) return false
   if (ctx.castleBuildFlight) return true
   if (typeof ctx.castleBatchOff === 'number' && Date.now() < ctx.castleBatchOff) return false
   if (!c || clearing(c) || c.prep || c.sill || !CASTLE_BUILDER_KINDS.has(c.kind)) return false
@@ -3991,6 +4057,7 @@ function rideDown(bot, st, c) {
   return !!b && b.boundingBox === 'block' && !flat.isLiquidName(b.name)
 }
 function work(bot, ctx, st, c, now, status) {
+  if (st.fleetProject && done(bot, c)) return
   if (upkeepDone(bot, ctx, st, now, c)) return
   if (upkeepKind(st, c)) ctx.castleUpkeep = c
   if (c && !c.prep && Number.isInteger(c.idx) && c.idx < LITTER_BOX_BASE) (ctx.castleTouched || (ctx.castleTouched = new Set())).add(c.idx)
@@ -4044,6 +4111,11 @@ function work(bot, ctx, st, c, now, status) {
   if (over) { blockCell(ctx, st, c, over, now); return }
   const occ = nameAt(bot, c)
   const open = occ == null || AIR.has(occ) || occ === 'water'
+  if (st.fleetProject && item && open && !c.prep && CASTLE_BUILDER_KINDS.has(c.kind) &&
+      missingPlanFloor(bot, blueprint.absPlan(st.site, st.rot, st.blueprintVersion).at, c)) {
+    blockCell(ctx, st, c, 'missing-floor', now)
+    return
+  }
   if (item && open) placeCell(bot, ctx, st, c, item, now)
   else digCell(bot, ctx, st, c, now)
 }
@@ -4130,6 +4202,7 @@ const RECOVERY_HOOKS = {
 function castle(bot, ctx) {
   const st = ctx.castle
   if (!st || !st.site || typeof st.site.x !== 'number') return
+  if (st.fleetProject && !fleetWorking(bot, ctx, st)) return
   if (toolPrep.hold(bot, ctx, st)) return
   if (!st.blocked || typeof st.blocked !== 'object') st.blocked = {}
   const now = Date.now()
@@ -4140,12 +4213,12 @@ function castle(bot, ctx) {
     ctx[fl.kind] = false
     ctx.castleFlight = null
     const c = fl.cell || blueprint.absPlan(st.site, st.rot, st.blueprintVersion).cells[fl.idx]
-    if (c) strike(ctx, st, c, 'flight-hang', now)
+    if (c && (!st.fleetProject || !done(bot, c))) strike(ctx, st, c, 'flight-hang', now)
   }
   if (ctx.placeInFlight || ctx.digInFlight || ctx.castleBuildFlight) return
   guardCastle(bot, ctx)
   const recoveryCells = blueprint.absPlan(st.site, st.rot, st.blueprintVersion).cells
-  if (cellRecovery.tick(bot, ctx, st, recoveryCells, now, RECOVERY_HOOKS)) return
+  if (!st.fleetProject && cellRecovery.tick(bot, ctx, st, recoveryCells, now, RECOVERY_HOOKS)) return
   if (st.announce) arrive(bot, st)
   if (ctx.castlePickup && pickup(bot, ctx)) return
   if (ctx.castleCarry && stow(bot, ctx, st, now)) return
@@ -4246,6 +4319,11 @@ function castle(bot, ctx) {
     }
     // Holes stay on the status past completion (sayHoles set it above),
     // so 'castle' keeps reporting the gaps, not just 'complete'.
+    if (st.fleetProject && !builtOut(bot, st, cells)) {
+      st.status = 'waiting for missing castle cells'
+      stepFailed(ctx, 'blocked')
+      return
+    }
     if (!holes.length) st.status = 'complete'
     // Listed upkeep cells all retired/backing off: 'done' would re-pick the
     // castle every tick (prod bot4: stuck=397 of 397); idle yields the body.
@@ -4254,7 +4332,17 @@ function castle(bot, ctx) {
     markComplete(bot, st)
     return
   }
-  work(bot, ctx, st, cells[r.idx], now, 'building')
+  let c = cells[r.idx]
+  if (st.fleetProject && CASTLE_BUILDER_KINDS.has(c.kind)) {
+    // Stick to this body's choice while walking. Re-sample when a world
+    // read removes it, including when another body has placed it.
+    const batch = castleBuilderCells(bot, ctx, st, rank(c))
+    if (batch) {
+      c = batch.cells.find(o => o.idx === st.fleetCell) || batch.cells[Math.floor(Math.random() * batch.cells.length)]
+      st.fleetCell = c.idx
+    }
+  }
+  work(bot, ctx, st, c, now, 'building')
 }
 
 module.exports = castle
