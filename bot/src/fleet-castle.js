@@ -4,6 +4,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const { createHash, randomUUID } = require('node:crypto')
 const blueprint = require('./castle')
+const { fileFor, worldKey } = require('./memory-location')
 
 function role(bot) {
   const names = String(process.env.BOT_FLEET || '').split(',').map(n => n.trim()).filter(Boolean)
@@ -12,12 +13,11 @@ function role(bot) {
 }
 
 function location(bot) {
-  const memory = require('./memory')
-  const memoryWorld = memory.worldKey(bot)
+  const memoryWorld = worldKey(bot)
   const dimension = bot.game?.dimension
   if (!memoryWorld || typeof dimension !== 'string' || !dimension) throw new Error('world or dimension unknown')
   const world = JSON.stringify([process.env.LEVEL || '', memoryWorld])
-  const dir = path.dirname(memory.fileFor(process.env, bot.username))
+  const dir = path.dirname(fileFor(process.env, bot.username))
   const hash = createHash('sha256').update(JSON.stringify([world, dimension])).digest('hex')
   return { world, dimension, prefix: path.join(dir, `.fleet-castle-${hash}-`) }
 }
