@@ -177,7 +177,7 @@ describe('llm orders: flag on', () => {
     }
   })
 
-  it('v2 routes a known bring order through the model and reports only a confirmed inventory toss', async () => {
+  it('v2 routes a known bring order through the model and reports an unverified toss attempt', async () => {
     const prev = process.env.BOT_BODY
     process.env.BOT_BODY = 'baritone'
     try {
@@ -199,7 +199,7 @@ describe('llm orders: flag on', () => {
       llmOrders.tick(bot, ctx)
       assert.equal(ctx.llmOrder, null)
       assert.equal(ctx.work, true, 'the pre-order work mode resumes after bring')
-      assert.ok(bot.lines.some((line) => line.includes('pickup not verified')))
+      assert.ok(bot.lines.includes('attempted to toss torch near P; pickup not verified'))
       assert.ok(!bot.lines.some((line) => line.startsWith('done:')))
     } finally {
       if (prev === undefined) delete process.env.BOT_BODY
@@ -232,7 +232,7 @@ describe('llm orders: flag on', () => {
       await flush()
       llmOrders.tick(bot, ctx)
       assert.equal(ctx.llmOrder, null)
-      assert.ok(bot.lines.some((line) => line.includes('pickup not verified')))
+      assert.ok(bot.lines.includes('attempted to toss coal near P; pickup not verified'))
     } finally {
       if (prev === undefined) delete process.env.BOT_BODY
       else process.env.BOT_BODY = prev
