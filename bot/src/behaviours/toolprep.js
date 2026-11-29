@@ -108,6 +108,9 @@ function ready(bot, ctx, owner, block, onUnavailable) {
   // belongs to the castle, so switching steps cannot mint fresh retries.
   const budget = ctx.castleFetch === owner && ctx.castle ? ctx.castle : owner
   const ownerKey = ['bring', 'flat', 'gather', 'castleFetch', 'castle'].find((key) => ctx[key] === owner)
+  // An explicit flat order can clear soft terrain immediately. Equip a
+  // carried tool, but avoid a procurement trip for blocks that drop by hand.
+  const handFallback = ownerKey === 'flat' && req.hand
   const tool = carried(bot, req)
   if (tool) {
     if (bot.heldItem === tool || (bot.heldItem && bot.heldItem.name === tool.name)) {
@@ -117,6 +120,7 @@ function ready(bot, ctx, owner, block, onUnavailable) {
       return true
     }
     if ((budget.toolEquipBackoff && budget.toolEquipBackoff[req.kind]) > Date.now()) {
+      if (handFallback) return true
       if (budget.toolPrepFailures && budget.toolPrepFailures[req.kind] >= 2 && onUnavailable) onUnavailable()
       return false
     }
@@ -133,6 +137,7 @@ function ready(bot, ctx, owner, block, onUnavailable) {
     }).finally(() => { p.flight = false })
     return false
   }
+  if (handFallback) return true
   const until = budget.toolPrepBackoff && budget.toolPrepBackoff[req.kind]
   if (until > Date.now()) {
     if (!req.hand && budget.toolPrepFailures && budget.toolPrepFailures[req.kind] >= 2 && onUnavailable) onUnavailable()

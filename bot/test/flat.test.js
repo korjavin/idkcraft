@@ -175,6 +175,37 @@ it('v2 flat holds its anchored episode until the shovel equips, then shaves the 
   }
 })
 
+for (const hasShovel of [false, true]) {
+  it(`v2 flat shaves dirt by hand ${hasShovel ? 'after equip fails' : 'without acquiring a shovel'}`, async () => {
+    const previous = process.env.BOT_BODY
+    process.env.BOT_BODY = 'baritone'
+    const toolPrep = require('../src/behaviours/toolprep')
+    try {
+      const world = makeWorld()
+      world.set(2, 64, 0, 'dirt')
+      const bot = mockBot(world, { items: hasShovel ? [{ name: 'stone_shovel', count: 1 }] : [] })
+      const f = startEpisode(0, 0, 4, 74, 'P')
+      const ctx = { flat: f }
+      let acquisitions = 0
+      let equips = 0
+      toolPrep.setDriver(() => { acquisitions++ })
+      bot.equip = async () => { equips++; throw new Error('equip failed') }
+      for (let i = 0; i < 12 && !bot.calls.digs.length; i++) {
+        flat(bot, ctx)
+        await settle()
+      }
+      assert.deepEqual(bot.calls.digs, ['dirt'])
+      assert.equal(f.blocks, 1)
+      assert.equal(acquisitions, 0)
+      assert.equal(equips, hasShovel ? 1 : 0)
+    } finally {
+      toolPrep.setDriver(require('../src/behaviours/bring'))
+      if (previous === undefined) delete process.env.BOT_BODY
+      else process.env.BOT_BODY = previous
+    }
+  })
+}
+
 it('v2 flat skips just the stone bump when tool acquisition is exhausted', async () => {
   const previous = process.env.BOT_BODY
   process.env.BOT_BODY = 'baritone'
