@@ -3291,7 +3291,7 @@ function commitTickTop(bot, ctx, now) {
       if (full && c.step === 'castlefetch') {
         try {
           const stock = require('./behaviours/stockpile')
-          full = stock.canBankCapacity(bot, ctx) || !stock.tossJunk(bot, ctx)
+          full = require('./behaviours/packroom').ordinaryStorageWork(ctx) || !stock.tossJunk(bot, ctx)
         } catch (_) { /* preempt as before */ }
       }
       if (full) {

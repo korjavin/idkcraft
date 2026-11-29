@@ -24,6 +24,7 @@ const blueprint = require('../castle')
 const castleMod = require('./castle')
 const toolPrep = require('./toolprep')
 const stockpileMod = require('./stockpile')
+const { ordinaryStorageWork } = require('./packroom')
 const acquireMod = require('./acquire')
 const ladder = require('../source-ladder')
 const danger = require('../danger')
@@ -2706,7 +2707,7 @@ function digTick(bot, ctx, f, d) {
   if (!hasPickaxe(bot) && process.env.BOT_BODY !== 'baritone') { spend(f, 'other'); finish(bot, ctx, 'done'); return } // equip rearms first
   if (!roomForDrop(bot, ctx)) {
     spend(f, 'other')
-    if (stockpileMod.canBankCapacity(bot, ctx) || !stockpileMod.tossJunk(bot, ctx)) finish(bot, ctx, 'failed:castlefetch-pack-full')
+    if (ordinaryStorageWork(ctx) || !stockpileMod.tossJunk(bot, ctx)) finish(bot, ctx, 'failed:castlefetch-pack-full')
     return
   }
   // Mid-leg pick upgrade (idkcraft-vmzq.20): the first fetch digs on a
@@ -3170,7 +3171,7 @@ function castlefetch(bot, ctx, target, state) {
       ctx.castleFetchMine = false
       ctx.castleFetchInFlight = false
       try { if (bot && typeof bot.cancelMine === 'function') bot.cancelMine(new Error('mine-stopped')) } catch (_) { /* cancel best-effort */ }
-      if (stockpileMod.canBankCapacity(bot, ctx) || !stockpileMod.tossJunk(bot, ctx)) finish(bot, ctx, 'failed:castlefetch-pack-full')
+      if (ordinaryStorageWork(ctx) || !stockpileMod.tossJunk(bot, ctx)) finish(bot, ctx, 'failed:castlefetch-pack-full')
       return
     }
     return
