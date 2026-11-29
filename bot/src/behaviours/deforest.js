@@ -229,15 +229,23 @@ function bufferForStorage(bot, ctx, job, room) {
   if (room.bufferTried || !Array.isArray(slots) || slots.length <= OFF_HAND_SLOT ||
       slots[OFF_HAND_SLOT] || typeof bot.unequip !== 'function') return false
   const axe = carried(bot, { kind: 'axe', tier: 0 })
-  const item = bot.inventory.items().find(i => i.name !== axe?.name &&
-    i.name !== 'crafting_table' && !WOOD.test(i.name) && !i.name.endsWith('_planks'))
+  const items = bot.inventory.items().filter(i => i.name !== axe?.name && i.name !== 'crafting_table')
+  const woodValue = i => WOOD.test(i.name) ? i.count * 4 : i.name.endsWith('_planks') ? i.count : 0
+  const wood = items.reduce((n, i) => n + woodValue(i), 0)
+  const item = items.find(i => woodValue(i) === 0) || items.find(i => wood - woodValue(i) >= 12)
   if (!item) return false
   room.bufferTried = true
   run(bot, ctx, job, 'off-hand storage buffer', async (active) => {
+    const before = count(bot, item.name)
     try { await bot.equip(item, 'off-hand') } catch (_) { /* verify the observed slot */ }
     if (!active()) return
-    if (bot.inventory.slots?.[OFF_HAND_SLOT]?.name === item.name) {
-      room.buffered = item.name
+    const hand = bot.inventory.slots?.[OFF_HAND_SLOT]
+    const moved = hand?.name === item.name ? Math.min(hand.count, before - count(bot, item.name)) : 0
+    if (moved > 0) {
+      const base = job.base.get(item.name) || 0
+      const original = Math.min(base, moved)
+      room.buffered = { name: item.name, original }
+      if (original) job.base.set(item.name, base - original)
       room.storageCraftBlocked = false
       room.triedWood.clear()
     }
@@ -346,6 +354,15 @@ function chestCapacity(window, item, size) {
   }, 0)
 }
 
+async function restoreStorageCursor(bot, window) {
+  if (!window.selectedItem || typeof bot.clickWindow !== 'function') return
+  const slot = window.slots.findIndex((item, index) =>
+    !item && index >= window.inventoryStart && index < window.inventoryEnd)
+  // A refused deposit normally leaves its source slot empty. An explicit
+  // click avoids the inventory helper's outside-window toss fallback.
+  if (slot >= 0) await bot.clickWindow(slot, 0, 0)
+}
+
 function capacityTick(bot, ctx, job, now) {
   // safeCraft clears the player cursor, which can drop it when the pack has
   // no room. A stale cursor must never be cleared to start bulk storage.
@@ -372,25 +389,38 @@ function capacityTick(bot, ctx, job, now) {
     const isHarvest = name => job.wood.has(name) || harvestPlanks.has(name)
     const stacks = [...bot.inventory.items()].sort((a, b) => Number(isHarvest(a.name)) - Number(isHarvest(b.name)))
     const transfers = new Map()
+    let cursorUnresolved = false
     let free = bot.inventory.emptySlotCount()
     await withChest(bot, ctx, async window => {
-      for (const item of stacks) {
-        if (!valid()) return
-        if (free >= 2 && isHarvest(item.name)) break
-        if (free >= ROOM_TARGET && transfers.size) break
-        const entry = bot.registry.itemsByName[item.name]
-        if (!entry) continue
-        const transfer = transfers.get(item.name) || { before: count(bot, item.name), amount: 0 }
-        const remaining = transfer.before - transfer.amount - Number(axe?.name === item.name)
-        const capacity = chestCapacity(window, { ...item, type: entry.id }, entry.stackSize)
-        const amount = Math.min(item.count, remaining, capacity)
-        if (amount <= 0) continue
-        transfers.set(item.name, transfer)
-        transfer.amount += amount
-        await window.deposit(entry.id, item.metadata ?? null, amount, item.nbt)
-        if (amount === item.count) free++
+      try {
+        for (const item of stacks) {
+          if (!valid()) return
+          if (free >= 2 && isHarvest(item.name)) break
+          if (free >= ROOM_TARGET && transfers.size) break
+          const entry = bot.registry.itemsByName[item.name]
+          if (!entry) continue
+          const transfer = transfers.get(item.name) || { before: count(bot, item.name), amount: 0 }
+          const remaining = transfer.before - transfer.amount - Number(axe?.name === item.name)
+          const capacity = chestCapacity(window, { ...item, type: entry.id }, entry.stackSize)
+          const amount = Math.min(item.count, remaining, capacity)
+          if (amount <= 0) continue
+          transfers.set(item.name, transfer)
+          transfer.amount += amount
+          await window.deposit(entry.id, item.metadata ?? null, amount, item.nbt)
+          if (amount === item.count) free++
+        }
+      } finally {
+        try { await restoreStorageCursor(bot, window) } catch (_) { /* recount after close */ }
+        cursorUnresolved = !!window.selectedItem
       }
     }, at, valid)
+    if (transfers.size) {
+      try { await require('./craft').syncInventory(bot) } catch (_) { /* use the observed pack */ }
+    }
+    if (cursorUnresolved) {
+      if (valid()) finish(bot, ctx, job, 'chest transfer could not be verified')
+      return
+    }
     for (const [name, { before, amount }] of transfers) {
       const moved = Math.max(0, Math.min(amount, before - count(bot, name)))
       const base = job.base.get(name) || 0
@@ -400,16 +430,22 @@ function capacityTick(bot, ctx, job, now) {
       else if (job.wood.has(name)) job.storedLogs = (job.storedLogs || 0) + moved - original
     }
     if (!valid()) return
-    if (bot.inventory.emptySlotCount() >= 2) {
-      if (room.buffered && bot.inventory.slots?.[OFF_HAND_SLOT]?.name === room.buffered) {
+    const slots = bot.inventory.emptySlotCount()
+    if (slots >= 2) {
+      const buffered = room.buffered
+      if (buffered && bot.inventory.slots?.[OFF_HAND_SLOT]?.name === buffered.name) {
+        const before = count(bot, buffered.name)
         room.buffered = null
         try { await bot.unequip('off-hand') } catch (_) { /* preserve it in the off-hand on failure */ }
+        const returned = Math.min(buffered.original, Math.max(0, count(bot, buffered.name) - before))
+        if (returned) job.base.set(buffered.name, (job.base.get(buffered.name) || 0) + returned)
         return
       }
       job.room = null
       job.chestIndex = 0
       job.newChests = 0
       job.chestNeeded = false
+      console.log(`deforest storage resumed freeSlots=${slots}`)
     } else room.chestIndex++
   })
 }

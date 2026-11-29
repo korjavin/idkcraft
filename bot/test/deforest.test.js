@@ -106,7 +106,8 @@ function fixture({ storage = 'usable', logs = 2, carriedChest = false, emptyPack
 function fillPack(game, freeSlots) {
   const { bot, pack } = game
   const registry = bot.registry.itemsByName
-  const stackCount = () => Object.values(pack).filter(count => count > 0).length
+  const stackCount = () => Object.entries(pack).reduce((n, [name, count]) =>
+    n + Math.ceil(Math.max(0, count) / registry[name].stackSize), 0)
   for (let i = 0; stackCount() < 36 - freeSlots; i++) {
     const name = `filler_${i}`
     registry[name] ||= { id: 100 + i, stackSize: 64 }
@@ -115,6 +116,11 @@ function fillPack(game, freeSlots) {
   bot.inventory.inventoryStart = 9
   bot.inventory.inventoryEnd = 45
   bot.inventory.emptySlotCount = () => 36 - stackCount()
+  bot.inventory.items = () => Object.entries(pack).flatMap(([name, count]) => {
+    const size = registry[name].stackSize
+    return Array.from({ length: Math.ceil(Math.max(0, count) / size) },
+      (_, i) => ({ name, count: Math.min(size, count - i * size) }))
+  })
   let offHand = null
   Object.defineProperty(bot.inventory, 'slots', {
     configurable: true,
@@ -141,6 +147,7 @@ function fillPack(game, freeSlots) {
 
 function pressureWindows(game, { refuseFirst = false } = {}) {
   const { bot, pack } = game
+  bot._syncWindow = async () => {}
   const bank = {}
   const contents = new Map()
   bot.openChest = async block => {
@@ -295,6 +302,69 @@ test('one free slot is enough to stage a table and chest from logs', async () =>
   await complete(game.bot)
   assert.deepEqual(game.placed, ['crafting_table', 'chest'])
   assert.match(game.bot.chats.at(-1), /done.*cut 3, stored 12 planks/)
+})
+
+test('the full pack can temporarily buffer surplus wood and keep the working axe', async () => {
+  const game = fixture({ storage: 'none', logs: 3 })
+  const startingLogs = 35 * 64
+  game.pack.oak_log = startingLogs
+  game.pack.oak_planks = 0
+  game.bot.registry.itemsByName.iron_axe = { id: 7, stackSize: 1 }
+  game.pack.iron_axe = 1
+  fillPack(game, 0)
+  const bank = pressureWindows(game)
+  await complete(game.bot)
+  assert.deepEqual(game.placed, ['crafting_table', 'chest'])
+  assert.equal(game.bot.inventory.slots[45], null)
+  assert.equal(game.pack.iron_axe, 1)
+  assert.equal(game.pack.oak_log + bank.oak_log, startingLogs - 3)
+  assert.equal(bank.oak_planks, 12)
+  assert.match(game.bot.chats.at(-1), /done.*cut 3, stored 12 planks/)
+})
+
+test('returns a refused deposit cursor before closing and retries with another chest', async () => {
+  const game = fixture()
+  const { bot, pack } = game
+  fillPack(game, 0)
+  const bank = pressureWindows(game)
+  const open = bot.openChest
+  const sync = bot._syncWindow
+  let returned = 0
+  let syncedAfterReturn = false
+  bot._syncWindow = async inventory => {
+    if (returned) syncedAfterReturn = true
+    return sync(inventory)
+  }
+  bot.openChest = async block => {
+    if (!block.position.equals(new Vec3(0, 64, 2))) return open(block)
+    const window = {
+      slots: [null, ...bot.inventory.items()],
+      inventoryStart: 1,
+      inventoryEnd: 37,
+      selectedItem: null,
+      async deposit(type) {
+        const src = window.slots.findIndex((item, i) => i >= 1 && bot.registry.itemsByName[item.name].id === type)
+        window.selectedItem = window.slots[src]
+        window.slots[src] = null
+        pack[window.selectedItem.name] -= window.selectedItem.count
+        throw new Error('server refused the chest click')
+      },
+      close() { assert.equal(window.selectedItem, null) },
+    }
+    bot.clickWindow = async slot => {
+      assert.ok(slot >= 1 && !window.slots[slot])
+      pack[window.selectedItem.name] += window.selectedItem.count
+      window.slots[slot] = window.selectedItem
+      window.selectedItem = null
+      returned++
+    }
+    return window
+  }
+  await complete(bot)
+  assert.equal(returned, 1)
+  assert.equal(syncedAfterReturn, true)
+  assert.equal(bank.oak_log, 5)
+  assert.match(bot.chats.at(-1), /done.*cut 2, stored 8 planks/)
 })
 
 test('no safe storage preserves the full pack and ends with a specific blocker', async () => {
