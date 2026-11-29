@@ -330,6 +330,59 @@ describe('V2 capacity banking', () => {
     assert.equal(ctx.stepFail.gather, hold)
   })
 
+  for (const command of ['bring me food', 'go work']) {
+    it(`waits for a picked-up bank stack to return before dispatching ${command}`, async t => {
+      const { createTicker, handleChat, BEHAVIOURS } = require('../src/index')
+      const bot = capacityBot(t)
+      const ticker = createTicker({ bot, brain: { decide: async () => ({ action: 'idle', source: 'stub' }) } })
+      const ctx = Object.assign(bot._tickerCtx, blockedGather())
+      const open = bot.openChest
+      let settleTransfer
+      let restored = false
+      bot.openChest = async (...args) => {
+        const window = await open(...args)
+        const close = window.close
+        window.deposit = type => {
+          const i = bot.inv.findIndex(item => bot.registry.itemsByName[item.name].id === type)
+          window.selectedItem = bot.inv.splice(i, 1)[0]
+          return new Promise((resolve, reject) => { settleTransfer = () => reject(new Error('refused deposit')) })
+        }
+        window.close = () => { bot.currentWindow = null; close() }
+        bot.currentWindow = window
+        return window
+      }
+      bot.clickWindow = async (slot, button, mode, window) => {
+        assert.equal(window, bot.currentWindow)
+        assert.ok(slot >= window.inventoryStart && slot < window.inventoryEnd && !window.slots[slot])
+        bot.inv.push(window.selectedItem)
+        window.selectedItem = null
+        restored = true
+      }
+      const bring = t.mock.method(BEHAVIOURS, 'bring', async () => {
+        assert.equal(bot.currentWindow, null)
+        bot.currentWindow = { title: 'order chest' }
+      })
+      assert.equal((await decide(bot, ctx)).action, 'stockpile')
+      stockpile(bot, ctx)
+      stockpile(bot, ctx)
+      await flush()
+      assert.equal(typeof settleTransfer, 'function')
+      assert.equal(bot.currentWindow.selectedItem.name, 'bone')
+      handleChat(bot, ticker, 'Owner', command)
+      assert.equal(ctx.capacityBank, null)
+      assert.equal((await ticker.tick()).decision.source, 'bank-window')
+      assert.equal(bring.mock.callCount(), 0)
+      settleTransfer()
+      await flush()
+      assert.equal(restored, true)
+      assert.equal(bot.calls.closes, 1)
+      assert.equal(bot.inventory.emptySlotCount(), 0)
+      const next = (await ticker.tick()).decision
+      if (command === 'bring me food') assert.equal(next.action, 'bring')
+      else assert.notEqual(next.source, 'bank-window')
+    })
+  }
+
   it('invalidates an unfinished chest open when daylight ends', async t => {
     const bot = capacityBot(t)
     const ctx = blockedGather()

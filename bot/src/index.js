@@ -990,6 +990,14 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
       console.log(`decision source=${decision.source} action=lead sprint=${decision.sprint} dist=${leadDist} ${pathSuffix()}`)
       return { decision: { ...decision, action: 'lead' }, calledBrain }
     }
+    if (decision.action !== 'fight' && bankWindowInFlight() &&
+        (ctx.bring || (ctx.flat && !ctx.flat.parked) || (ctx.deforest && ctx.capacityBankWindow))) {
+      // An order can replace the logical step immediately. Its chest or
+      // craft clicks must wait until the old source cursor is back or banked.
+      cancelCapacityBank(bot, ctx)
+      deforest.pause(ctx)
+      return { decision: { action: 'idle', sprint: false, source: 'bank-window' }, calledBrain }
+    }
     // Bring-me is an explicit player order like lead: it owns the body
     // above work, except fight which still preempts. Placed after lead
     // so the newest order wins its ticks.
@@ -1021,6 +1029,12 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
       console.log(`decision source=${decision.source} action=flat sprint=${decision.sprint} dist=${flatDist} ${pathSuffix()}`)
       return { decision: { ...decision, action: 'flat' }, calledBrain }
     }
+  }
+
+  function bankWindowInFlight() {
+    const clearing = ctx.deforestFlight
+    return ctx.capacityBankWindow || clearing === 'inventory deposit' || clearing === 'deposit' ||
+      clearing === 'craft' || clearing?.endsWith(' craft')
   }
 
   function holdFlags(target, state, decision) {
@@ -1301,6 +1315,9 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
         if (!ctx.paused) ctx.retreat = null
         return { decision: brainFight, calledBrain }
       }
+    }
+    if (bankWindowInFlight() && !ctx.capacityBank) {
+      return { decision: { action: 'idle', sprint: false, source: 'bank-window' }, calledBrain }
     }
     decision = await goal.decide(bot, ctx)
     if (ctx.paused || !ctx.work) {

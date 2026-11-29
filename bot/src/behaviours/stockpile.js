@@ -1336,6 +1336,16 @@ function observeCapacityDeposit(bot, ctx, trip, banked) {
   }
 }
 
+async function withBankChest(bot, ctx, fn, at, valid) {
+  if (!valid) return withChest(bot, ctx, fn, at)
+  ctx.capacityBankWindow = true
+  try {
+    return await withChest(bot, ctx, fn, at, valid)
+  } finally {
+    ctx.capacityBankWindow = false
+  }
+}
+
 async function capacityDeposit(bot, window, type, requested) {
   if (window.selectedItem) throw new Error('occupied chest cursor')
   const { slots, inventoryStart, inventoryEnd } = window
@@ -1361,7 +1371,7 @@ async function capacityDeposit(bot, window, type, requested) {
     if (window.selectedItem) {
       const empty = window.slots[source] ? window.slots.findIndex((entry, i) =>
         !entry && i >= inventoryStart && i < inventoryEnd) : source
-      if (empty >= 0 && typeof bot.clickWindow === 'function') await bot.clickWindow(empty, 0, 0)
+      if (empty >= 0 && typeof bot.clickWindow === 'function') await bot.clickWindow(empty, 0, 0, window)
       if (window.selectedItem) throw error
     }
     return 0
@@ -1912,7 +1922,7 @@ function stockpileSite(bot, ctx, bp) {
       for (const p of planOf(bot, ctx)) before += p.count
       const names = []
       let banked = 0
-      const res = await withChest(bot, ctx, async (window) => {
+      const res = await withBankChest(bot, ctx, async (window) => {
         for (const p of planOf(bot, ctx)) {
           if (valid && !valid()) break
           const entry = bot.registry && bot.registry.itemsByName && bot.registry.itemsByName[p.name]
@@ -2232,7 +2242,7 @@ function stockpileStep(bot, ctx) {
       const names = []
       const bankedByName = {}
       let banked = 0
-      const res = await withChest(bot, ctx, async (window) => {
+      const res = await withBankChest(bot, ctx, async (window) => {
         for (const p of depositPlan(bot, ctx)) {
           if (valid && !valid()) break
           const entry = bot.registry && bot.registry.itemsByName && bot.registry.itemsByName[p.name]
@@ -2480,6 +2490,7 @@ function placeChest(bot, ctx, spot, bp, opts = {}) {
       return
     }
     ctx.stockpileInFlight = true
+    if (trip) ctx.capacityBankWindow = true
     void (async () => {
       try {
         await craftMod.safeCraft(bot, found[0], 1, tableBlock, {
@@ -2493,6 +2504,8 @@ function placeChest(bot, ctx, spot, bp, opts = {}) {
         if (offerHaul(bot, ctx)) say(bot, 'no room to craft a chest — bringing the surplus to you')
         failHere( 'craft') // loud: failHolds parks until the situation moves
         return
+      } finally {
+        if (trip) ctx.capacityBankWindow = false
       }
       ctx.stockpileInFlight = false
     })()
