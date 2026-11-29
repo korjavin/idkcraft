@@ -13,9 +13,12 @@ const PICKUP_MS = 12000
 const CHEST_RADIUS = 32
 const PLACE_ATTEMPTS = 4
 const NEW_CHESTS_PER_BATCH = 2
+const OFF_HAND_SLOT = 45
+const ROOM_TARGET = 4
 const AIR = new Set(['air', 'cave_air', 'void_air'])
 const SIDES = [[1, 0], [-1, 0], [0, 1], [0, -1]]
 const WOOD = /^(?:(?!stripped_).+_log|crimson_stem|warped_stem)$/
+const plankFor = name => name.replace(/_(?:log|stem)$/, '_planks')
 
 function count(bot, name) {
   return bot.inventory.items().reduce((n, item) => n + (item.name === name ? item.count : 0), 0)
@@ -62,7 +65,8 @@ function finish(bot, ctx, job, why = '') {
   cancel(bot, ctx)
   const remaining = job.logs.length + job.skipped
   const used = job.used ? `, used ${job.used} planks for storage` : ''
-  say(bot, `deforest ${why ? 'stopped: ' + why : remaining || job.missed ? 'partly complete' : 'done'} — cut ${job.cut}, stored ${job.stored} planks${used}${remaining ? `, ${remaining} targets left` : ''}${job.missed ? `, ${job.missed} drops missed` : ''}`)
+  const raw = job.storedLogs ? ` and ${job.storedLogs} logs` : ''
+  say(bot, `deforest ${why ? 'stopped: ' + why : remaining || job.missed ? 'partly complete' : 'done'} — cut ${job.cut}, stored ${job.stored} planks${raw}${used}${remaining ? `, ${remaining} targets left` : ''}${job.missed ? `, ${job.missed} drops missed` : ''}`)
 }
 
 function walk(bot, ctx, job, p, range, key, now, goal = new goals.GoalNear(p.x, p.y, p.z, range)) {
@@ -176,6 +180,71 @@ function placeChest(bot, ctx, job, chest, now) {
   })
 }
 
+function plankRecipe(bot, name) {
+  const plank = bot.registry.itemsByName[plankFor(name)]
+  const log = bot.registry.itemsByName[name]
+  if (!plank || !log) return null
+  return bot.recipesFor(plank.id, null, 1, null)
+    .find(r => r.delta.some(i => i.id === log.id && i.count === -1))
+}
+
+function convertStorageWood(bot, ctx, job, room) {
+  for (const item of bot.inventory.items()) {
+    const name = item.name
+    if (!WOOD.test(name) || room.triedWood.has(name)) continue
+    const recipe = plankRecipe(bot, name)
+    if (!recipe) continue
+    const plank = plankFor(name)
+    const before = count(bot, name)
+    const beforePlanks = count(bot, plank)
+    clearGoal(bot, ctx)
+    run(bot, ctx, job, 'storage wood craft', async (active) => {
+      try {
+        // These planks fund the storage itself. They may use the bootstrap
+        // slot, with safeCraft still checking room for the actual result.
+        await require('./craft').safeCraft(bot, recipe, 1, null, {
+          ctx, active: () => active() && !job.paused, keepInventory: true,
+        })
+      } catch (_) { /* inventory may still have changed */ }
+      if (!active()) return
+      const used = Math.max(0, before - count(bot, name))
+      const original = Math.min(used, job.base.get(name) || 0)
+      const made = Math.max(0, count(bot, plank) - beforePlanks)
+      job.base.set(name, (job.base.get(name) || 0) - original)
+      if (original && made) job.base.set(plank, (job.base.get(plank) || 0) + made)
+      if (used && made) {
+        if (!original) job.wood.add(name)
+        room.triedWood.clear()
+      } else if (!job.paused) room.triedWood.add(name)
+    })
+    return true
+  }
+  return false
+}
+
+// An unused off-hand can hold one nonessential stack while the bot makes a
+// chest on a genuinely full pack. No cursor hold or dropped stack is needed.
+function bufferForStorage(bot, ctx, job, room) {
+  const slots = bot.inventory.slots
+  if (room.bufferTried || !Array.isArray(slots) || slots.length <= OFF_HAND_SLOT ||
+      slots[OFF_HAND_SLOT] || typeof bot.unequip !== 'function') return false
+  const axe = carried(bot, { kind: 'axe', tier: 0 })
+  const item = bot.inventory.items().find(i => i.name !== axe?.name &&
+    i.name !== 'crafting_table' && !WOOD.test(i.name) && !i.name.endsWith('_planks'))
+  if (!item) return false
+  room.bufferTried = true
+  run(bot, ctx, job, 'off-hand storage buffer', async (active) => {
+    try { await bot.equip(item, 'off-hand') } catch (_) { /* verify the observed slot */ }
+    if (!active()) return
+    if (bot.inventory.slots?.[OFF_HAND_SLOT]?.name === item.name) {
+      room.buffered = item.name
+      room.storageCraftBlocked = false
+      room.triedWood.clear()
+    }
+  })
+  return true
+}
+
 function provision(bot, ctx, job, planks, now) {
   if (job.newChests >= NEW_CHESTS_PER_BATCH) {
     finish(bot, ctx, job, 'new chests could not take the harvest; keeping the planks')
@@ -183,6 +252,11 @@ function provision(bot, ctx, job, planks, now) {
   }
   const chest = bot.inventory.items().find(item => item.name === 'chest')
   if (chest) { placeChest(bot, ctx, job, chest, now); return }
+  const room = job.room
+  if (room?.storageCraftBlocked) {
+    if (!bufferForStorage(bot, ctx, job, room)) finish(bot, ctx, job, 'no room to craft storage; keeping the inventory')
+    return
+  }
   const craft = require('./craft')
   const { standingTable, mixPlanks } = require('./craftany')
   const tables = require('./tablespot')
@@ -196,11 +270,16 @@ function provision(bot, ctx, job, planks, now) {
         tables.dist3(bot.entity.position, pos) < tables.dist3(bot.entity.position, table.pos))) table = { block, pos }
   }
   const carriedTable = count(bot, 'crafting_table') > 0
-  const need = table || carriedTable ? 8 : 12
-  const pack = Object.fromEntries(planks.map(name => [name, count(bot, name) - (job.base.get(name) || 0)]))
+  // With pressure and no table, stage its four planks first. Consuming
+  // that whole stack can fit at zero empty slots and releases it on place.
+  const need = table ? 8 : room ? (carriedTable ? 0 : 4) : (carriedTable ? 8 : 12)
+  const pack = Object.fromEntries(planks.map(name => [name, count(bot, name) - (room ? 0 : job.base.get(name) || 0)]))
   const total = Object.values(pack).reduce((n, amount) => n + amount, 0)
   if (total < need) {
-    if (job.logs.length && bot.inventory.emptySlotCount() >= 2) {
+    if (room && convertStorageWood(bot, ctx, job, room)) return
+    if (room?.triedWood.size && bufferForStorage(bot, ctx, job, room)) return
+    if (room) finish(bot, ctx, job, 'no room or materials to make storage; keeping the inventory')
+    else if (job.logs.length && bot.inventory.emptySlotCount() >= 2) {
       job.batch = 0 // collect more of the ordered clearing before trying again
       clearGoal(bot, ctx)
     } else finish(bot, ctx, job, `need ${need} harvested planks for storage; keeping the planks`)
@@ -241,12 +320,97 @@ function provision(bot, ctx, job, planks, now) {
     try {
       await craft.safeCraft(bot, tailored, 1, table?.block || null, { ctx, item: name, active: () => active() && !job.paused, keepInventory: true })
       if (active() && !job.paused && count(bot, name) <= before) await craft.syncInventory(bot)
+    } catch (error) {
+      if (!room || error?.message !== 'inventory-full') throw error
+      if (active() && !job.paused) room.storageCraftBlocked = true
+      return
     } finally {
-      job.used += Object.entries(pack).reduce((spent, [wood, amount]) =>
-        spent + Math.max(0, amount - Math.max(0, count(bot, wood) - (job.base.get(wood) || 0))), 0)
+      for (const [wood, amount] of Object.entries(pack)) {
+        const base = job.base.get(wood) || 0
+        const spent = Math.max(0, amount - Math.max(0, count(bot, wood) - (room ? 0 : base)))
+        job.used += spent
+        if (room && spent) job.base.set(wood, Math.max(0, base - spent))
+      }
     }
     if (!active()) return
     if (!job.paused && count(bot, name) <= before) throw new Error('craft did not land')
+  })
+}
+
+function chestCapacity(window, item, size) {
+  return window.slots.slice(0, window.inventoryStart).reduce((n, stack) => {
+    if (!stack) return n + size
+    const matches = stack.type === item.type && (stack.metadata ?? null) === (item.metadata ?? null) &&
+      !stack.nbt && !item.nbt
+    return n + (matches ? Math.max(0, size - stack.count) : 0)
+  }, 0)
+}
+
+function capacityTick(bot, ctx, job, now) {
+  // safeCraft clears the player cursor, which can drop it when the pack has
+  // no room. A stale cursor must never be cleared to start bulk storage.
+  if (bot.inventory.selectedItem) {
+    finish(bot, ctx, job, 'inventory cursor occupied; keeping the inventory')
+    return
+  }
+  const room = job.room || (job.room = { chestIndex: 0, triedWood: new Set() })
+  const at = job.storage[room.chestIndex]
+  if (!at) {
+    const planks = [...new Set(bot.inventory.items().map(item => item.name).filter(name => name.endsWith('_planks')))]
+    provision(bot, ctx, job, planks, now)
+    return
+  }
+  if (bot.entity.position.distanceTo(at.offset(0.5, 0.5, 0.5)) > INTERACT_REACH) {
+    if (!walk(bot, ctx, job, at, 2, `deforest:chest:${at}`, now)) room.chestIndex++
+    return
+  }
+  clearGoal(bot, ctx)
+  run(bot, ctx, job, 'inventory deposit', async (active) => {
+    const valid = () => active() && !job.paused
+    const axe = carried(bot, { kind: 'axe', tier: 0 })
+    const harvestPlanks = new Set([...job.wood].map(plankFor))
+    const isHarvest = name => job.wood.has(name) || harvestPlanks.has(name)
+    const stacks = [...bot.inventory.items()].sort((a, b) => Number(isHarvest(a.name)) - Number(isHarvest(b.name)))
+    const transfers = new Map()
+    let free = bot.inventory.emptySlotCount()
+    await withChest(bot, ctx, async window => {
+      for (const item of stacks) {
+        if (!valid()) return
+        if (free >= 2 && isHarvest(item.name)) break
+        if (free >= ROOM_TARGET && transfers.size) break
+        const entry = bot.registry.itemsByName[item.name]
+        if (!entry) continue
+        const transfer = transfers.get(item.name) || { before: count(bot, item.name), amount: 0 }
+        const remaining = transfer.before - transfer.amount - Number(axe?.name === item.name)
+        const capacity = chestCapacity(window, { ...item, type: entry.id }, entry.stackSize)
+        const amount = Math.min(item.count, remaining, capacity)
+        if (amount <= 0) continue
+        transfers.set(item.name, transfer)
+        transfer.amount += amount
+        await window.deposit(entry.id, item.metadata ?? null, amount, item.nbt)
+        if (amount === item.count) free++
+      }
+    }, at, valid)
+    for (const [name, { before, amount }] of transfers) {
+      const moved = Math.max(0, Math.min(amount, before - count(bot, name)))
+      const base = job.base.get(name) || 0
+      const original = Math.min(base, moved)
+      if (original) job.base.set(name, base - original)
+      if (harvestPlanks.has(name)) job.stored += moved - original
+      else if (job.wood.has(name)) job.storedLogs = (job.storedLogs || 0) + moved - original
+    }
+    if (!valid()) return
+    if (bot.inventory.emptySlotCount() >= 2) {
+      if (room.buffered && bot.inventory.slots?.[OFF_HAND_SLOT]?.name === room.buffered) {
+        room.buffered = null
+        try { await bot.unequip('off-hand') } catch (_) { /* preserve it in the off-hand on failure */ }
+        return
+      }
+      job.room = null
+      job.chestIndex = 0
+      job.newChests = 0
+      job.chestNeeded = false
+    } else room.chestIndex++
   })
 }
 
@@ -254,12 +418,9 @@ function bankTick(bot, ctx, job, now) {
   for (const name of job.wood) {
     const logs = count(bot, name) - (job.base.get(name) || 0)
     if (logs <= 0) continue
-    const plank = name.replace(/_(?:log|stem)$/, '_planks')
-    const type = bot.registry.itemsByName[plank]?.id
-    const recipe = type == null ? null : bot.recipesFor(type, null, 1, null)
-      .find(r => r.delta.some(i => i.id === bot.registry.itemsByName[name]?.id && i.count === -1))
+    const recipe = plankRecipe(bot, name)
     if (!recipe) { finish(bot, ctx, job, `no recipe for ${name}`); return }
-    if (bot.inventory.emptySlotCount() < 1) { finish(bot, ctx, job, 'inventory full'); return }
+    if (bot.inventory.emptySlotCount() < 1) { capacityTick(bot, ctx, job, now); return }
     clearGoal(bot, ctx)
     run(bot, ctx, job, 'craft', async (active) => {
       const before = count(bot, name)
@@ -268,7 +429,7 @@ function bankTick(bot, ctx, job, now) {
     })
     return
   }
-  const planks = [...new Set([...job.wood].map(name => name.replace(/_(?:log|stem)$/, '_planks')))]
+  const planks = [...new Set([...job.wood].map(plankFor))]
     .filter(name => count(bot, name) > (job.base.get(name) || 0))
   if (!planks.length && job.chestNeeded && count(bot, 'chest') > 0) {
     provision(bot, ctx, job, planks, now) // the final chest recipe may have spent the whole batch
@@ -321,11 +482,12 @@ function tick(bot, ctx, now) {
       ctx.equipInFlight || ctx.stockpileInFlight || ctx.reclaimInFlight || bot.currentWindow) return
   job.paused = false
   if (job.pickup) { dropTick(bot, ctx, job, now); return }
+  if (job.room) { capacityTick(bot, ctx, job, now); return }
   if (job.batch >= BATCH_LOGS || !job.logs.length || (job.batch && bot.inventory.emptySlotCount() < 2)) {
     bankTick(bot, ctx, job, now)
     return
   }
-  if (bot.inventory.emptySlotCount() < 2) { finish(bot, ctx, job, 'inventory full'); return }
+  if (bot.inventory.emptySlotCount() < 2) { capacityTick(bot, ctx, job, now); return }
   if (!job.target) selectLog(bot, job)
   const { pos, name } = job.target
   const advance = () => {
