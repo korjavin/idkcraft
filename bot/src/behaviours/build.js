@@ -276,6 +276,45 @@ function placementStands(bot, home, cell, target) {
   })
 }
 
+function onPlacementStand(bot, stands) {
+  const pos = bot.entity?.position
+  const feet = pos && new Vec3(pos.x, pos.y, pos.z).floored()
+  return feet && stands.some(p => p.equals(feet))
+}
+
+function walkToPlacementStand(bot, ctx, stands, idx, p, moving) {
+  const key = String(p)
+  let walk = ctx.buildStandWalk
+  if (!walk || walk.key !== key) ctx.buildStandWalk = walk = { key, tried: new Set() }
+  if (walk.goal && bot.pathfinder.goal === walk.goal) {
+    if (stands.some(at => at.equals(walk.at))) {
+      if (moving || ctx.lastPathStatus !== 'noPath') return
+      walk.tried.add(String(walk.at))
+    }
+    if (!stands.length) {
+      try { bot.pathfinder.setGoal(null) } catch (_) { /* obstruction may clear */ }
+    }
+  }
+  if (!stands.length) return // a temporary obstruction can clear within the cell budget
+  const at = stands.find(pos => !walk.tried.has(String(pos)))
+  if (!at) {
+    if (bot.pathfinder.goal === walk.goal) {
+      try { bot.pathfinder.setGoal(null) } catch (_) { /* skip owns this cell */ }
+    }
+    skipCell(ctx, idx, p, 'unreachable-stand')
+    ctx.buildStandWalk = null
+    return
+  }
+  const goal = new goals.GoalBlock(at.x, at.y, at.z)
+  try {
+    // Baritone does not emit goal_updated for a fresh bridge goal.
+    ctx.lastPathStatus = 'none'
+    bot.pathfinder.setGoal(goal)
+    walk.at = at
+    walk.goal = goal
+  } catch (_) { /* retry next tick */ }
+}
+
 // Blueprint invariant (8si): the doorway column and the living rooms are
 // never plank targets — planks walled in there break adopt and churn the
 // rebuild. Checked for planks cells before every placement, not just at
@@ -1343,38 +1382,27 @@ function build(bot, ctx, target, state, acquireMaterial) {
 
   let moving = false
   try { moving = bot.pathfinder.isMoving() } catch (_) { /* treat as arrived */ }
-  let stand = null
-  let atStand = false
   if (cell.stand) {
-    const candidates = placementStands(bot, ctx.home, cell, p)
-    if (candidates.length === 0) {
-      ctx.buildGoalStand = null
+    const stands = placementStands(bot, ctx.home, cell, p)
+    if (!onPlacementStand(bot, stands)) {
+      walkToPlacementStand(bot, ctx, stands, idx, p, moving)
       return
     }
-    const bp = bot.entity?.position
-    const feet = bp && new Vec3(bp.x, bp.y, bp.z).floored()
-    const here = feet && candidates.find((point) => point.equals(feet))
-    atStand = !!here
-    const previous = ctx.buildGoalIdx === idx ? candidates.findIndex((point) => point.toString() === ctx.buildGoalStand) : -1
-    const retry = previous >= 0 && !moving && ctx.lastPathStatus === 'noPath'
-    stand = here || candidates[retry ? (previous + 1) % candidates.length : Math.max(0, previous)]
+    ctx.buildStandWalk = null
   }
-  const standKey = stand?.toString() || null
   // A bottom-up fill changes target Y while its blueprint index stays fixed.
   const goalY = typeof bot.buildCells === 'function' && FILL_KINDS.has(cell.kind) ? p.y : null
-  if (ctx.buildGoalIdx !== idx || ctx.buildGoalY !== goalY || ctx.buildGoalStand !== standKey) {
+  if (!cell.stand && (ctx.buildGoalIdx !== idx || ctx.buildGoalY !== goalY)) {
     // (Re)approach: GoalPlaceBlock walks into place range of the cell.
     // When the walk ends (!isMoving) the flight below places.
     ctx.buildGoalIdx = idx
     ctx.buildGoalY = goalY
-    ctx.buildGoalStand = standKey
     // The v2 door goes in from the doorstep side (d7i): after the partition
     // the body stands inside, and a door set from in there seals it in (the
     // pathfinder never opens doors). The north wall holds the door, so
     // outside is -z.
     try {
-      const goal = stand ? new goals.GoalBlock(stand.x, stand.y, stand.z)
-        : cell.kind === 'door' && ctx.home.v === 2
+      const goal = cell.kind === 'door' && ctx.home.v === 2
         ? new goals.GoalNearXZ(p.x, p.z - 2, 1)
         : cell.kind === 'clear' // a dig, not a place: no face, no LOS (dig 'auto')
           ? new goals.GoalNear(p.x, p.y, p.z, PLACE_RANGE - 1)
@@ -1389,10 +1417,6 @@ function build(bot, ctx, target, state, acquireMaterial) {
     return
   }
   if (moving) return
-
-  // A closure cell may be in reach from inside. Require its outdoor stand
-  // before placing so the builder cannot close a room around itself.
-  if (stand && !atStand) return
 
   // At the cell (or the walk never started): place — but only in reach.
   // A preemption that carried the body away (fight, flee, lead, follow me)
@@ -1472,10 +1496,14 @@ function build(bot, ctx, target, state, acquireMaterial) {
   ctx.placeInFlight = true
   ctx.buildFlightSince = Date.now()
   const flightIdx = idx
+  const gen = stepGen(ctx)
+  const canPlaceFromHere = () => !cell.stand || (stepGen(ctx) === gen &&
+    onPlacementStand(bot, placementStands(bot, ctx.home, cell, p)))
   const fails = () => ctx.buildFails || 0
   ;(async () => {
     try {
       await bot.equip(item, 'hand')
+      if (!canPlaceFromHere()) return
       await bot.placeBlock(ref.ref, ref.face)
       if (ctx.buildFailIdx === flightIdx) ctx.buildFails = 0
       unskipAround(ctx, p)
@@ -1515,6 +1543,7 @@ function build(bot, ctx, target, state, acquireMaterial) {
           try {
             await bot.dig(cell || bot.blockAt(p))
             await bot.equip(item, 'hand')
+            if (!canPlaceFromHere()) return
             await bot.placeBlock(ref.ref, ref.face)
             ctx.buildFails = 0
           } catch (_) {

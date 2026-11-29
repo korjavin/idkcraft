@@ -53,7 +53,7 @@ it('builds the roof before the closures and seals it only from the outside apron
 })
 
 
-it('tries a different exterior stand after obstruction or no path', async (t) => {
+it('tries a different exterior stand on a fresh failure and rechecks after equipping', async (t) => {
   t.mock.method(console, 'log', () => {})
   const site = { x: 0, y: 64, z: 0, w: 5, d: 6, cost: 0 }
   const cell = mobTrap().plan().at(-1)
@@ -62,7 +62,7 @@ it('tries a different exterior stand after obstruction or no path', async (t) =>
   const bot = {
     entity: { position: new Vec3(2.5, 64, 2.5) },
     inventory: { items: () => [{ name: 'cobblestone', count: 1 }] },
-    pathfinder: { isMoving: () => false, setGoal: (goal) => goals.push(goal) },
+    pathfinder: { isMoving: () => false, setGoal(goal) { this.goal = goal; goals.push(goal) } },
     blockAt(p) {
       const name = blocks.get(p.toArray().join(',')) || (p.y < 64 ? 'stone' : 'air')
       return { name, position: p, boundingBox: name === 'air' ? 'empty' : 'block' }
@@ -71,17 +71,27 @@ it('tries a different exterior stand after obstruction or no path', async (t) =>
     async placeBlock(ref, face) { blocks.set(ref.position.plus(face).toArray().join(','), 'cobblestone') },
   }
   const ctx = {
-    step: 'fun', stepStatus: 'running',
+    step: 'fun', stepStatus: 'running', lastPathStatus: 'noPath',
     funProject: savedProject({ id: 'mob-trap', site, blueprint: [cell] }),
   }
   run(bot, ctx, 'idle')
   assert.ok(goals.at(-1).isEnd(new Vec3(1, 64, 0)))
+  assert.equal(ctx.lastPathStatus, 'none')
+  run(bot, ctx, 'idle')
+  assert.equal(goals.length, 1)
   ctx.lastPathStatus = 'noPath'
   run(bot, ctx, 'idle')
   assert.ok(goals.at(-1).isEnd(new Vec3(3, 64, 0)))
   assert.equal(blocks.has('2,65,1'), false)
 
   bot.entity.position = new Vec3(3.5, 64, 0.5)
+  bot.equip = async () => { bot.entity.position = new Vec3(2.5, 64, 2.5) }
+  run(bot, ctx, 'idle')
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(blocks.has('2,65,1'), false, 'movement during equip cannot close the trap from inside')
+
+  bot.entity.position = new Vec3(3.5, 64, 0.5)
+  bot.equip = async () => {}
   run(bot, ctx, 'idle')
   await new Promise((resolve) => setImmediate(resolve))
   assert.equal(blocks.get('2,65,1'), 'cobblestone')
