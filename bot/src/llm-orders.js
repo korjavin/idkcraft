@@ -924,7 +924,7 @@ function end(bot, ctx, o, result) {
   if (ctx.llmOrder === o) ctx.llmOrder = null
   const why = failReason(result)
   if (result === 'done' && o.bringGoal && o.bringGoal.self) unparkTask(ctx, o)
-  if (result === 'done' && o.bringGoal && !o.bringGoal.self) chatStep(bot, ctx, `tossed ${o.bringGoal.item} near ${o.by}; pickup not verified`)
+  if (result === 'done' && o.bringGoal && !o.bringGoal.self) chatStep(bot, ctx, `attempted to toss ${o.bringGoal.item} near ${o.by}; pickup not verified`)
   else if (result === 'done') chatStep(bot, ctx, `done: ${o.text}`.slice(0, 250))
   else if (why !== null) chatStep(bot, ctx, `plan stopped at ${label(o.steps[o.i])}: ${why || 'failed'}`.slice(0, 250))
 }
