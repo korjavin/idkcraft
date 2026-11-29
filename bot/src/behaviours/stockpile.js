@@ -1336,6 +1336,38 @@ function observeCapacityDeposit(bot, ctx, trip, banked) {
   }
 }
 
+async function capacityDeposit(bot, window, type, requested) {
+  if (window.selectedItem) throw new Error('occupied chest cursor')
+  const { slots, inventoryStart, inventoryEnd } = window
+  if (!Array.isArray(slots) || !Number.isInteger(inventoryStart) || !Number.isInteger(inventoryEnd)) return 0
+  const source = slots.findIndex((item, i) => i >= inventoryStart && i < inventoryEnd && item?.type === type)
+  const item = slots[source]
+  if (!item || !(item.count > 0) || !(item.stackSize > 0)) return 0
+  let capacity = 0
+  for (const stack of slots.slice(0, inventoryStart)) {
+    if (!stack) capacity += item.stackSize
+    else if (stack.type === type && stack.metadata === item.metadata && !stack.nbt && !item.nbt) {
+      capacity += Math.max(0, item.stackSize - stack.count)
+    }
+  }
+  const amount = Math.min(requested, item.count, capacity)
+  if (amount <= 0) return 0
+  try {
+    await window.deposit(type, item.metadata, amount, item.nbt)
+    return amount
+  } catch (error) {
+    // The bridge picks up the source before noticing a refused destination.
+    // Return the cursor to a player slot without its outside-drop fallback.
+    if (window.selectedItem) {
+      const empty = window.slots[source] ? window.slots.findIndex((entry, i) =>
+        !entry && i >= inventoryStart && i < inventoryEnd) : source
+      if (empty >= 0 && typeof bot.clickWindow === 'function') await bot.clickWindow(empty, 0, 0)
+      if (window.selectedItem) throw error
+    }
+    return 0
+  }
+}
+
 // Stock lookup: the nearest known chest (home, own or peer sightings,
 // radius) whose last read holds an item wants(name) accepts. Own reads
 // shadow peer snapshots (nearbyChestsAll order). Logs the hit once.
@@ -1887,10 +1919,13 @@ function stockpileSite(bot, ctx, bp) {
           const type = entry && typeof entry.id === 'number' ? entry.id : null
           if (type == null) continue
           try {
-            await window.deposit(type, null, p.count)
-            banked += p.count
-            names.push(`${p.count} ${p.name}`)
-          } catch (_) { /* chest full or stack unmovable: stop at the rest */ }
+            const moved = trip ? await capacityDeposit(bot, window, type, p.count) : p.count
+            if (!trip) await window.deposit(type, null, moved)
+            if (moved > 0) { banked += moved; names.push(`${moved} ${p.name}`) }
+          } catch (error) {
+            if (trip) throw error
+            // Legacy stockpile tries the remaining kinds.
+          }
         }
         return true
       }, c, valid)
@@ -1998,6 +2033,10 @@ function stockpile(bot, ctx) {
   const trip = currentCapacityBank(ctx)
   if (trip && Date.now() >= trip.until && !ctx.stockpileInFlight) {
     cancelCapacityBank(bot, ctx, 'capacity-banking-timeout')
+    return
+  }
+  if (trip && bot.inventory?.selectedItem) {
+    cancelCapacityBank(bot, ctx, 'capacity-banking-cursor')
     return
   }
   const before = trip && bot.pathfinder?.goal
@@ -2200,11 +2239,17 @@ function stockpileStep(bot, ctx) {
           const type = entry && typeof entry.id === 'number' ? entry.id : null
           if (type == null) continue
           try {
-            await window.deposit(type, null, p.count)
-            banked += p.count
-            bankedByName[p.name] = (bankedByName[p.name] || 0) + p.count
-            names.push(`${p.count} ${p.name}`)
-          } catch (_) { /* chest full or stack unmovable: stop at the rest */ }
+            const moved = trip ? await capacityDeposit(bot, window, type, p.count) : p.count
+            if (!trip) await window.deposit(type, null, moved)
+            if (moved > 0) {
+              banked += moved
+              bankedByName[p.name] = (bankedByName[p.name] || 0) + moved
+              names.push(`${moved} ${p.name}`)
+            }
+          } catch (error) {
+            if (trip) throw error
+            // Legacy stockpile tries the remaining kinds.
+          }
         }
         return true
       }, alt ? c : null, valid)
@@ -2493,9 +2538,10 @@ function placeChest(bot, ctx, spot, bp, opts = {}) {
         }
       } catch (_) {
         ctx.stockpileInFlight = false
-        failHere( 'dig')
+        if (!active || active()) failHere( 'dig')
         return
       }
+      if (active && !active()) { ctx.stockpileInFlight = false; return }
       const items = bot.inventory.items()
       const item = Array.isArray(items) ? items.find((i) => i && i.name === 'chest') : null
       if (!item) {
@@ -2520,7 +2566,7 @@ function placeChest(bot, ctx, spot, bp, opts = {}) {
       }
     } catch (_) {
       ctx.stockpileInFlight = false
-      failHere( 'place')
+      if (!active || active()) failHere( 'place')
     }
   })()
 }

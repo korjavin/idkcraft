@@ -422,6 +422,27 @@ describe('reforest execution', () => {
       /^reforest leaves=0 saplings=\+0 fail=pack-full planted=0$/)
   })
 
+  it('reports V2 leaf capacity before digging with only a different sapling stack available', (t) => {
+    const priorBody = process.env.BOT_BODY
+    process.env.BOT_BODY = 'baritone'
+    t.after(() => {
+      if (priorBody === undefined) delete process.env.BOT_BODY
+      else process.env.BOT_BODY = priorBody
+    })
+    quiet(() => {
+      const bot = mockBot({ leaves: [{ x: 3, y: 64, z: 0 }], items: [
+        { name: 'birch_sapling', count: 1, stackSize: 64 },
+      ] })
+      bot.inventory.emptySlotCount = () => 0
+      const ctx = { ...ctxOf(), work: true, step: 'reforest' }
+      reforest(bot, ctx)
+      assert.equal(ctx.reforest.phase, 'dig')
+      reforest(bot, ctx)
+      assert.equal(ctx.stepStatus, 'failed:pack-full')
+      assert.equal(bot.world.get('3,64,0'), 'oak_leaves')
+    })
+  })
+
   it('failed:unreachable comes from the strike cap, not the empty scan', () => {
     const lines = []
     const orig = console.log

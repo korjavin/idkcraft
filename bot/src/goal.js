@@ -2951,7 +2951,8 @@ function recordOutcome(bot, ctx, facts, prev, status, finished, text) {
       // and main materials (stone/planks/stairs) keep retrying — a briefly
       // blocked quarry or a repair-stone gap must never stall the castle
       // for the date.
-      if (prev === 'castlefetch' && typeof rec.kind === 'string' && rec.kind) {
+      const capacityOnly = process.env.BOT_BODY === 'baritone' && stockpileMod.capacityFailure(prev, status)
+      if (!capacityOnly && prev === 'castlefetch' && typeof rec.kind === 'string' && rec.kind) {
         try {
           const complete = ctx && ctx.castle && ctx.castle.phase === 'complete'
           const main = rec.kind === 'stone' || rec.kind === 'planks' || rec.kind === 'stairs'
@@ -3506,6 +3507,17 @@ async function decide(bot, ctx) {
   const prev = (ctx && ctx.step) || null
   let status = (ctx && ctx.stepStatus) || null
   let finished = isFinished(status)
+  const capacityOrder = orderedWork(ctx) || ctx?.llmOrder?.explicit || (ctx?.taskPlanArgs?.by && ctx.taskPlanArgs.by !== 'self')
+  if (ctx?.capacityBank && (capacityOrder || facts.time !== 'day' || threatNear(bot))) {
+    stockpileMod.cancelCapacityBank(bot, ctx)
+    status = ctx.stepStatus
+    finished = isFinished(status)
+  }
+  // Stop further chest clicks immediately, then let the open window settle
+  // before selecting a different window-owning work step.
+  if (prev === 'stockpile' && ctx.stockpileInFlight && failReason(status) === 'capacity-banking-interrupted') {
+    return { action: 'idle', sprint: false, source: 'goal-fsm' }
+  }
   // Force probe (vmzq.62): reads status at call time (the gear translation
   // below rewrites it).
   const fires = (name) => FORCE[name].fires(prev, facts, ctx, status, bot, text)
@@ -3523,7 +3535,6 @@ async function decide(bot, ctx) {
       require('./episodes').sampleWork(ctx, stepGen(ctx), progress, text)
     }
   }
-  const capacityOrder = ctx?.llmOrder?.explicit || (ctx?.taskPlanArgs?.by && ctx.taskPlanArgs.by !== 'self')
   if (finished && prev) ctx.observePlanTerminal?.(ctx, prev, status)
   const boundary = `${stepGen(ctx)}:${prev}:${status}`
   if (ctx?.workChoice?.boundary !== boundary && !ctx?.workChoice?.boundary?.startsWith(`${boundary}:`)) {

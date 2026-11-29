@@ -103,6 +103,7 @@ function ordinaryStorageWork(ctx) {
   return process.env.BOT_BODY === 'baritone' && !!ctx?.work && !ctx.paused &&
     !ctx.bring && !ctx.deforest && !ctx.lead && !ctx.comehome && !ctx.gocastle &&
     !(ctx.flat && !ctx.flat.parked) && !ctx.llmOrder?.explicit &&
+    !(ctx.farmBuild?.ordered && !ctx.farmBuild.built) &&
     !(ctx.taskPlanArgs?.by && ctx.taskPlanArgs.by !== 'self')
 }
 
