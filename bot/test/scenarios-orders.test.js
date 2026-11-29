@@ -208,6 +208,64 @@ describe('cra: deep find warns first, leads on consent, shallow walks', () => {
 })
 
 describe('b2o: build here starts work in ticks, not just in the reply', () => {
+  it('a V2 house order suspends an unfinished farm until completion or a new farm order', async () => {
+    const prevBody = process.env.BOT_BODY
+    process.env.BOT_BODY = 'baritone'
+    const bot = orderBot()
+    bot.players = { Steve: visiblePlayer('Steve', 100) }
+    bot._items = [
+      { name: 'oak_planks', count: 32 }, { name: 'crafting_table', count: 1 },
+      { name: 'oak_door', count: 1 }, { name: 'stone_sword', count: 1 },
+      { name: 'stone_pickaxe', count: 1 }, { name: 'cobblestone', count: 64 },
+    ]
+    const ticker = createTicker({ bot, brain: { decide: async () => ({ action: 'idle' }) } })
+    const ctx = bot._tickerCtx
+    const farm = { ordered: true, built: false, site: { x: 25, y: 64, z: 25 }, state: { buildCellsInFlight: true } }
+    const farmbuild = require('../src/behaviours/farmbuild')
+    const day = { time: 'day' }
+    ctx.farmBuild = farm
+    let stopped = 0
+    bot.stopBuild = async () => { stopped++ }
+    try {
+      handleChat(bot, ticker, 'Steve', 'build here')
+      assert.equal(bot.chats.at(-1), "I can't see you, come closer")
+      assert.equal(farmbuild.feasible(day, bot, ctx), true, 'a rejected order leaves farm priority alone')
+      assert.equal(stopped, 0, 'a rejected order leaves the live batch alone')
+
+      bot.players.Steve = visiblePlayer('Steve', 10)
+      handleChat(bot, ticker, 'Steve', 'build here')
+      assert.ok(bot.chats.some(line => line.startsWith('building a home at ')))
+      assert.equal(ctx.farmBuild, farm)
+      assert.equal(stopped, 1, 'the old farm batch stops before house work starts')
+      assert.equal((await ticker.tick()).decision.action, 'build')
+      assert.equal(ctx.buildCellIdx, undefined, 'the house waits for the old batch to settle')
+      farm.state.buildCellsInFlight = false
+      assert.equal((await ticker.tick()).decision.action, 'build')
+      assert.ok(ctx.buildCellIdx >= 0, 'the same house order starts a cell after settlement')
+      assert.equal(farmbuild.feasible(day, bot, ctx), false)
+
+      ctx.farmBuild = { ...farm, ordered: false }
+      ctx.castle = { phase: 'complete' }
+      assert.equal(farmbuild.feasible(day, bot, ctx), false, 'an automatic farm also waits')
+      ctx.home.built = true
+      assert.equal(farmbuild.feasible(day, bot, ctx), true, 'farm work may resume once the house stands')
+
+      handleChat(bot, ticker, 'Steve', 'build here')
+      assert.equal(farmbuild.feasible(day, bot, ctx), false)
+      ctx.buildCellsInFlight = true
+      handleChat(bot, ticker, 'Steve', 'build farm')
+      assert.equal(ctx.home.ownerRequestedBuild, undefined)
+      assert.equal(stopped, 2, 'the newer farm order stops an active house batch')
+      assert.equal(farmbuild.feasible(day, bot, ctx), true, 'a newer farm order overrides the house')
+      farmbuild.run(bot, ctx)
+      assert.equal(ctx.farmBuild.kind, undefined, 'farm work waits for the house batch to settle')
+    } finally {
+      ticker.destroy()
+      if (prevBody === undefined) delete process.env.BOT_BODY
+      else process.env.BOT_BODY = prevBody
+    }
+  })
+
   it('follow -> build here -> work steps dispatch through ticks', async () => {
     // Bead b2o wired the chat transition (follow clears, site sets, coords
     // answered) and checked goal.decide directly. E2E: the ticks after the
