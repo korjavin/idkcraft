@@ -399,6 +399,11 @@ function ownerLineOk(playerName) {
   return n(playerName) === n(o)
 }
 
+function stopBuilder(bot) {
+  if (typeof bot.stopBuild !== 'function') return
+  try { bot.stopBuild().catch(() => { /* builder's deadline still applies */ }) } catch (_) { /* best-effort stop */ }
+}
+
 function handleChat(bot, ticker, username, message, senderUuid) {
   if (username === bot.username) return
   // Hybrid worker (idkcraft-jlda.2): its chat is Baritone/console noise,
@@ -556,7 +561,15 @@ function handleChat(bot, ticker, username, message, senderUuid) {
         : "I can't see the ground there yet — say build here again in a moment")
       return
     }
-    if (ticker && typeof ticker.setHome === 'function') ticker.setHome(site, { fresh: true })
+    if (ticker && typeof ticker.setHome === 'function') {
+      if (process.env.BOT_BODY === 'baritone') {
+        site.ownerRequestedBuild = true
+        // Farm batches live on the farm's own builder state. A new house
+        // still uses the work lease, so the bridge needs an explicit stop.
+        if (lctx?.farmBuild?.state?.buildCellsInFlight) stopBuilder(bot)
+      }
+      ticker.setHome(site, { fresh: true })
+    }
     if (ticker) ticker.work()
     const st = (site && site.site) || {}
     bot.chat(`building a home at ${st.x} ${st.y} ${st.z}`)
@@ -575,7 +588,7 @@ function handleChat(bot, ticker, username, message, senderUuid) {
       const at = { x: Math.floor(pos.x), y: Math.floor(pos.y), z: Math.floor(pos.z) }
       ctx.farmBuild = { ordered: true, at }
       bot.chat(`building a farm here at ${at.x} ${at.y} ${at.z}`)
-      if (ticker) ticker.work()
+      if (ticker) ticker.work('farm')
       return
     }
     const fb = ctx.farmBuild
@@ -585,7 +598,7 @@ function handleChat(bot, ticker, username, message, senderUuid) {
       if (fb.built) return
     } else bot.chat('building a farm')
     ctx.farmBuild = { ...(fb || {}), ordered: true }
-    if (ticker) ticker.work()
+    if (ticker) ticker.work('farm')
   } else if (/^build castle(?: \d+)?$/.test(msg) || msg === 'castle' || msg.startsWith('castle ') || msg === 'repair') {
     if (!ownerOk) return
     const reply = castleChat(bot, ticker, playerName, msg === 'repair' ? 'castle repair' : msg)

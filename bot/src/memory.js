@@ -230,6 +230,7 @@ function homeOf(h) {
   if (!site) return null
   const out = { site, interior: null, door: v3(h.door), table: v3(h.table), built: h.built === true, v: h && h.v === 2 ? 2 : 1 }
   if (ref) { out.kind = 'castle'; out.rot = ref.rot; out.castle = ref }
+  if (!ref && !out.built && h.ownerRequestedBuild === true) out.ownerRequestedBuild = true
   // Task park (vmzq.3): a restart mid-park keeps the house veto, the
   // episode timer and the day count instead of wandering or freezing.
   try {
@@ -733,7 +734,11 @@ function restore(bot, ctx, file, now) {
       // (g0z.29): the newest non-castle home of the history.
       for (let i = doc.homes.length - 1; i >= 0; i--) {
         const hh = homeOf(doc.homes[i])
-        if (hh && hh.kind !== 'castle') { ctx.hutHome = hh; break }
+        if (hh && hh.kind !== 'castle') {
+          delete hh.ownerRequestedBuild // a fallback residence is not an active order
+          ctx.hutHome = hh
+          break
+        }
       }
       let h = homeOf(doc.homes[doc.homes.length - 1])
       // A castle home lives only while its castle does: after a forget the

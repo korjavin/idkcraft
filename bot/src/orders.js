@@ -159,7 +159,16 @@ function createOrders(box) {
       if (real) ctx.paused = false
     },
     // Work mode (epic rw4): autonomous goal steps until follow me / stop.
-    work: () => startWork(), // a swarm helper's refusal line, else undefined
+    work: (next) => {
+      if (next === 'farm' && ctx.home?.ownerRequestedBuild) {
+        if (ctx.buildCellsInFlight && typeof bot.stopBuild === 'function') {
+          try { bot.stopBuild().catch(() => { /* builder's deadline still applies */ }) } catch (_) { /* best-effort stop */ }
+        }
+        delete ctx.home.ownerRequestedBuild
+        try { memory.save(bot, ctx) } catch (_) { /* memory best-effort */ }
+      }
+      return startWork() // a swarm helper's refusal line, else undefined
+    },
     // Home site (epic rw4.4): 'build here' and spawn adoption replace the
     // site. Fail counts reset with it — a new origin is a new plan — but
     // given-up cells ride a same-site swap (ipn.10, ybt mirror): a fresh

@@ -1190,6 +1190,9 @@ function build(bot, ctx, target, state, acquireMaterial) {
     ctx.buildFailIdx = -1
     ctx.buildFarIdx = -1
   }
+  // A stop request is acknowledged before the bridge settles its old
+  // farm batch. Wait for that settlement before using the house builder.
+  if (ctx.home.ownerRequestedBuild && ctx.farmBuild?.state?.buildCellsInFlight) return
   // Hung own flight (ipn.10): drop the flag so the cell re-attempts; the
   // strike counts like a refusal, so three hangs skip the cell. A late
   // settlement lands through the flightIdx guard in the flight below.

@@ -112,6 +112,7 @@ function progressLine(bot, ctx, fb, idx, now) {
 }
 
 function run(bot, ctx) {
+  if (ctx.buildCellsInFlight) return // let a preempted house batch settle before using the builder
   const fb = ctx.farmBuild || (ctx.farmBuild = {})
   fb.kind = 'farm'
   if (!fb.site) {
@@ -311,6 +312,9 @@ function cropTick(bot, ctx, fb) {
 // seeds) or every CROP_EVERY_MS.
 function feasible(facts, bot, ctx) {
   if (!facts || facts.time !== 'day' || !ctx) return false
+  // An accepted house order suspends farm work until the house stands or
+  // the owner explicitly orders a farm again. Keep the farm site intact.
+  if (ctx.home?.ownerRequestedBuild && !ctx.home.built) return false
   const fb = ctx.farmBuild
   if (fb && fb.built) {
     if (!bot || !fb.site) return false
