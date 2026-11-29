@@ -1849,6 +1849,7 @@
   },
   "lastPathStatus": {
     "writers": [
+      "src/behaviours/build.js",
       "src/behaviours/castle.js",
       "src/behaviours/castlefetch.js",
       "src/behaviours/food-recovery.js",
