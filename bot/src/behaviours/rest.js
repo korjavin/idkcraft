@@ -66,7 +66,26 @@ function cancelInventoryWalk(bot, ctx, failed = false) {
     if (failed || (!bot.pathfinder.goal && ctx.lastPathStatus === 'noPath')) require('./stockpile').markChestFailed(ctx, walk.p)
     if (!bot.pathfinder.goal || bot.pathfinder.goal === walk.goal) require('./util').clearGoal(bot, ctx)
   }
-  body.movementsFor(ctx.body?.owner || 'work', bot, ctx)
+  body.claimBody(bot, ctx, ctx.body?.owner || 'work')
+}
+
+// Optional reads own their timeout. Do not turn a failed or stalled visit
+// into the work step's general dig/escape recovery target.
+function tickInventoryWalk(bot, ctx, now = Date.now()) {
+  const walk = ctx.restPeekWalk
+  const goal = bot.pathfinder.goal
+  if (!walk || ctx.step !== 'rest' || ctx.lastGoalKey !== walk.key || (goal && goal !== walk.goal)) return false
+  if (ctx.stuck || ctx.recovery) {
+    cancelInventoryWalk(bot, ctx)
+    return false
+  }
+  const bp = bot.entity?.position
+  const { p } = walk
+  if (bp && Math.hypot(bp.x - p.x, bp.y - p.y, bp.z - p.z) > require('./packroom').INTERACT_REACH &&
+    (!goal || now >= walk.until || ctx.lastPathStatus === 'noPath' || ctx.lastPathStatus === 'timeout')) {
+    cancelInventoryWalk(bot, ctx, true)
+  }
+  return true
 }
 
 function chestInventory(bot, ctx, refreshRemembered = false) {
@@ -89,7 +108,7 @@ function chestInventory(bot, ctx, refreshRemembered = false) {
         if (!walk) {
           const goal = new goals.GoalNear(p.x, p.y, p.z, 2)
           const owner = ctx.body?.owner || 'work'
-          body.movementsFor(owner, bot, ctx, { walk: true })
+          body.claimBody(bot, ctx, owner, { walk: true })
           try {
             require('./util').issueGoal(bot, ctx, goal, key, false)
             ctx.restPeekWalk = { p, key, goal, until: now + INVENTORY_WALK_MS }
@@ -97,11 +116,9 @@ function chestInventory(bot, ctx, refreshRemembered = false) {
             sp.markChestFailed(ctx, p)
             return false
           } finally {
-            body.movementsFor(owner, bot, ctx)
+            body.claimBody(bot, ctx, owner)
           }
-        } else if (!bot.pathfinder.goal || now >= walk.until || ctx.lastPathStatus === 'noPath') {
-          cancelInventoryWalk(bot, ctx, true)
-        }
+        } else tickInventoryWalk(bot, ctx, now)
         return true
       }
       if (ctx.lastGoalKey === key && !bot.pathfinder.isMoving()) {
@@ -171,3 +188,4 @@ function rest(bot, ctx, target, state) {
 module.exports = rest
 module.exports.castleInventory = chestInventory
 module.exports.cancelInventoryWalk = cancelInventoryWalk
+module.exports.tickInventoryWalk = tickInventoryWalk

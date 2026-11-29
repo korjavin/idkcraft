@@ -31,7 +31,7 @@ const stepMod = require('./step')
 const worker = require('./worker')
 
 const fightMod = require('./behaviours/fight')
-const { cancelInventoryWalk } = require('./behaviours/rest')
+const { cancelInventoryWalk, tickInventoryWalk } = require('./behaviours/rest')
 const retreatMod = require('./behaviours/retreat')
 const bringMod = require('./behaviours/bring')
 const deforest = require('./behaviours/deforest')
@@ -515,7 +515,9 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
       const playerDefense = standalone && ctx.playerDefense && bot.entity?.position
       if (!target && !workAlone && !playerDefense) return await aloneTick()
       const state = tickState(target)
-      const guarded = reflexGuards(state, calledBrain)
+      const inventoryWalk = ctx.restPeekWalk && tickInventoryWalk(bot, ctx)
+      if (inventoryWalk && !ctx.restPeekWalk) ctx.lastPathStatus = 'none'
+      const guarded = reflexGuards(state, calledBrain, inventoryWalk)
       if (guarded) { deforest.pause(ctx); return guarded }
       if (playerDefense) {
         const action = standaloneMode.defend(bot, ctx, now())
@@ -530,12 +532,12 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
       // Enclosed (prod 2026-11-15): noPath on 3 distinct targets in 60 s -> open one own-build doorway.
       // A live stall-chooser pick (task.js genericTick) preempts the enclosed/recover reflexes.
       const stallPick = !!(ctx.stallPreempt && ctx.stallPreempt.until > Date.now())
-      if (!ctx.deforest && !urgentFight(state) && !stallPick && enclosed.tick(bot, ctx)) {
+      if (!inventoryWalk && !ctx.deforest && !urgentFight(state) && !stallPick && enclosed.tick(bot, ctx)) {
         console.log(`decision source=escalation action=enclosed sprint=false dist=none ${pathSuffix()}`)
         return { decision: { action: 'enclosed', sprint: false, source: 'escalation' }, calledBrain }
       }
       // u04q: LLM_ESCALATION (v2) gets the stuck/noPath/unreachable step first; off = no-op.
-      if (!ctx.deforest && unstick.tick(bot, ctx, urgentFight(state) || !!(state.hostile && state.hostile_distance < 10))) {
+      if (!inventoryWalk && !ctx.deforest && unstick.tick(bot, ctx, urgentFight(state) || !!(state.hostile && state.hostile_distance < 10))) {
         console.log(`decision source=escalation action=unstick sprint=false dist=none ${pathSuffix()}`)
         return { decision: { action: 'unstick', sprint: false, source: 'escalation' }, calledBrain }
       }
@@ -545,7 +547,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
         console.log(`decision source=reflex action=loot sprint=false dist=none ${pathSuffix()}`)
         return { decision: { action: 'loot', sprint: false, source: 'reflex' }, calledBrain }
       }
-      if (!ctx.deforest) unreachable.tick(bot, ctx) // noPath fails ordinary work; deforest has per-target timeouts
+      if (!inventoryWalk && !ctx.deforest) unreachable.tick(bot, ctx) // noPath fails ordinary work
       if (!ctx.deforest && ctx.stuck && !urgentFight(state) && !stallPick) return await recoverTick(target, state, calledBrain)
       const key = stateKey(state)
       if (lastDecision && key === lastStateKey) {
@@ -899,7 +901,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
     return state
   }
 
-  function reflexGuards(state, calledBrain) {
+  function reflexGuards(state, calledBrain, inventoryWalk) {
     // every-tick hooks (no body cost) go here
     if (!ctx.scout && bot.registry) ctx.scout = makeScout(bot, { ctx })
     if (ctx.scout) ctx.scout.tick()
@@ -924,7 +926,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
       return { decision: { action: 'breath', sprint: false, source: 'reflex' }, calledBrain }
     }
     // Hard-case stuck (ef3) detection lives in stuck.js; routing stays below.
-    if (!ctx.deforest) stuck.update(bot, ctx)
+    if (!inventoryWalk && !ctx.deforest) stuck.update(bot, ctx)
     // Task stall clock (idkcraft-vmzq.2): before recover and the
     // inShelter/fight short-circuits so recover, fight and shelter time
     // counts toward the stall at tick cadence (verify 02 body-1).

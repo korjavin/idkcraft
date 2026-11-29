@@ -144,6 +144,43 @@ it('does not reissue a refresh walk whose goal was cleared by the path watchdog'
   assert.equal(goals.filter(({ goal }) => goal !== null).length, 1)
 })
 
+it('the ticker cools down an optional walk without escalating near the generic stillness threshold', async (t) => {
+  const { bot, ctx, chest, advance } = rememberedWorld(t)
+  const envEscalation = process.env.LLM_ESCALATION
+  process.env.LLM_ESCALATION = '1'
+  t.after(() => {
+    if (envEscalation === undefined) delete process.env.LLM_ESCALATION
+    else process.env.LLM_ESCALATION = envEscalation
+  })
+  Object.assign(bot, {
+    health: 20, food: 20, time: { timeOfDay: 1000 },
+    players: {}, entities: {}, inventory: { items: () => [] }, chat: () => {},
+  })
+  const decision = { action: 'rest', source: 'goal-fsm', sprint: false }
+  const plan = t.mock.fn(async () => ({ plan: [] }))
+  const brain = { decide: async () => decision, escalate: plan }
+  const ticker = require('../src').createTicker({ bot, brain, autonomous: true })
+  t.after(() => ticker.destroy())
+  t.mock.method(require('../src/goal'), 'decide', async () => decision)
+  const p = chest(12)
+  const state = bot._tickerCtx
+  Object.assign(state, ctx, {
+    chests: [p], lastPos: bot.entity.position.clone(),
+    stuckTicks: require('../src/behaviours/recover').STUCK_TICKS_ENTRY - 1,
+  })
+  rest(bot, state, null, {})
+  await ticker.tick()
+  assert.equal(plan.mock.callCount(), 0)
+  assert.equal(state.stuck, null)
+  assert.equal(state.restPeekWalk.p, p)
+
+  advance(31000)
+  await ticker.tick()
+  assert.equal(plan.mock.callCount(), 0)
+  assert.equal(p.failAt, Date.now())
+  assert.equal(state.restPeekWalk, null)
+})
+
 it('an order can replace the optional chest goal without a later cancellation clearing it', (t) => {
   const { bot, ctx, chest } = rememberedWorld(t)
   ctx.chests = [chest(8)]
