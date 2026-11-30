@@ -6,7 +6,7 @@ const Vec3 = require('vec3')
 const castle = require('./castle')
 const fleet = require('./fleet-castle')
 
-const MAX_STEPS = 5
+const MAX_STEPS = 6
 const latest = new Map()
 const diskPath = Symbol('current fleet access file')
 const materials = [...castle.STONE_ITEMS, 'dirt']
