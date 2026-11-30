@@ -1755,6 +1755,7 @@ function forageHeld(ctx) {
 const MISSING_ITEM_RE = /^failed:no-(planks|table|door)$/
 // Failed-build hold (idkcraft-67z3): BUILD_RETRY_MS and its why in budget.js.
 const MENU_DROP_LOG_MS = 5 * 60 * 1000
+const FLEET_ROUTE_RETRY_MS = 30000
 
 function buildHeld(ctx) {
   try {
@@ -1864,6 +1865,14 @@ function failHolds(ctx, name, text, bot) {
     if (SELF_ADVANCING[name]) return false
     if (emptyHeld(ctx, name)) return true
     const sf = ctx && ctx.stepFail && ctx.stepFail[name]
+    // A remote failure is a short route retry for this fleet project.
+    // Inventory and cell changes must not immediately send the same walk.
+    if (name === 'castle' && sf?.status === 'failed:castle-site-route') {
+      if (!ctx.castle?.fleetProject || sf.fleetId !== ctx.castle.fleetId || Date.now() - sf.at >= FLEET_ROUTE_RETRY_MS) return false
+      const castle = require('./behaviours/castle')
+      const dist = castle.siteDist(bot, ctx.castle)
+      return dist == null || dist > castle.SITE_WALK_DIST
+    }
     // A current owner order retries on a clock. Inventory, position and
     // unrelated facts can change while recovery is making progress.
     if (sf?.ownerOrder) {
@@ -2892,6 +2901,7 @@ function recordOutcome(bot, ctx, facts, prev, status, finished, text) {
       const old = ctx.stepFail[prev]
       const bp = bot && bot.entity && bot.entity.position
       const rec = { status, text, pos: bp ? { x: bp.x, y: bp.y, z: bp.z } : null, at: Date.now() }
+      if (prev === 'castle' && status === 'failed:castle-site-route') rec.fleetId = ctx.castle?.fleetId
       const order = orderedWork(ctx)
       const pick = ctx.stepPick
       if (order?.id === prev) rec.ownerOrder = pick?.workUntil && pick.ownerOrder ? pick.ownerOrder : order.order
