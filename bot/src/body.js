@@ -373,6 +373,9 @@ function nearAnyCastle(bot, ctx) {
 function movementsFor(owner, bot, ctx, extra) {
   const movs = movementTargets(bot, ctx)
   if (movs.length === 0) return
+  const route = ctx?.fleetCastleWalk
+  const fleetSiteWalk = route && owner === 'work' && ctx.step === 'castle' && route.project === ctx.castle &&
+    (extra?.fleetSiteWalk || route.goal === bot.pathfinder?.goal)
   let canDig = true
   let sprint = false
   let parkour = true
@@ -381,7 +384,7 @@ function movementsFor(owner, bot, ctx, extra) {
     const chestWalk = owner === 'work' && ctx.step === 'rest' &&
       ctx.restPeekWalk && bot.pathfinder.goal === ctx.restPeekWalk.goal
     if (owner === 'deforest' || (extra && extra.walk) || ctx.deepRan || ctx.intruderFight ||
-      gohomeWalk(ctx) || meetDig(ctx) || castleWalk(ctx) || chestWalk) canDig = false
+      gohomeWalk(ctx) || meetDig(ctx) || castleWalk(ctx) || chestWalk || fleetSiteWalk) canDig = false
     if (extra && extra.sprint) {
       const bp = bodyPos(bot)
       const nodes = ctx.lastPathNodes
@@ -400,7 +403,7 @@ function movementsFor(owner, bot, ctx, extra) {
   const keepStone = castleStone(bot, ctx)
   const v2 = process.env.BOT_BODY === 'baritone'
   const v2Guard = v2 ? castleNamesGuard(bot, nearCastle(bot, ctx), !!(ctx && ctx.ownBreakUntil > Date.now())) : null
-  const noPlace = v2 && nearAnyCastle(bot, ctx)
+  const noPlace = v2 && (fleetSiteWalk || nearAnyCastle(bot, ctx))
   const flip = v2 && ((placeNear !== undefined && placeNear !== noPlace) || !!(v2Guard && castleNames.flipped))
   if (v2) placeNear = noPlace
   for (const mov of movs) {

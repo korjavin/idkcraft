@@ -38,6 +38,7 @@ const toolPrep = require('./toolprep')
 const cellRecovery = require('./castlerecovery')
 const { stuckDeny, relay, structureOwner, protectedReason, denyReason, logDeny, NATURAL_SOLID, castleProtects, castleClears, RELOCATE, isInteractRef, yardDigBan, isOwnPlaced } = require('./util')
 const { stepDone, stepFailed, stepGen, failReason } = require('../step')
+const body = require('../body')
 const worker = require('../worker')
 const enclosed = require('../enclosed')
 
@@ -3648,6 +3649,7 @@ const SITE_TOP = 16 // crenellation dy 13 + headroom
 // range a material-short cell walks to itself (running, never failed); on
 // site it fails and castlefetch fetches.
 const SITE_WALK_DIST = 32
+const FLEET_ROUTE_STILL_TICKS = 3
 // XZ distance from the body to the site footprint (0 on it), null unknown.
 // Also the task clock's far-walk progress signal (vmzq.35).
 function siteDist(bot, st) {
@@ -4158,6 +4160,58 @@ function rideDown(bot, st, c) {
   const b = blockAtXYZ(bot, c.x, c.y - 1, c.z)
   return !!b && b.boundingBox === 'block' && !flat.isLiquidName(b.name)
 }
+
+function startFleetSiteWalk(bot, ctx, st, dest, pos, gen, apron = false) {
+  const goal = new goals.GoalNearXZ(dest.x, dest.z, 8)
+  ctx.fleetCastleWalk = { project: st, gen, goal, pos: { ...pos }, still: 0, apron }
+  body.claimBody(bot, ctx, ctx.body?.owner || 'work', { fleetSiteWalk: true })
+  ctx.castleGoalIdx = -1
+  approach(bot, ctx, { idx: 'far:fleet' }, () => goal)
+}
+
+// Keep the site's walk across local cell choices. A peer can complete
+// the original cell while this body is still walking to the footprint.
+function fleetSiteWalk(bot, ctx, st, c, sd) {
+  const pf = bot.pathfinder
+  const gen = stepGen(ctx)
+  const walk = ctx.fleetCastleWalk
+  const pos = bodyPos(bot)
+  if (!walk || walk.project !== st || walk.gen !== gen || walk.goal !== pf.goal) {
+    startFleetSiteWalk(bot, ctx, st, c, pos, gen)
+    return
+  }
+  // Baritone keeps the Goal object after a terminal noPath. Its bridge
+  // ignores old goal IDs, and a fresh setGoal clears the terminal status.
+  if (pf.isMoving() || ctx.lastPathStatus !== 'noPath' ||
+      Math.hypot(pos.x - walk.pos.x, pos.y - walk.pos.y, pos.z - walk.pos.z) > build.CELL_PROGRESS) {
+    walk.still = 0
+    walk.pos = { ...pos }
+    return
+  }
+  if (++walk.still < FLEET_ROUTE_STILL_TICKS) return
+  const where = `${Math.floor(pos.x)},${Math.floor(pos.y)},${Math.floor(pos.z)}`
+  const detail = `castle site route noPath from=${where} goal=${walk.goal.x},${walk.goal.z} footprintDist=${sd.toFixed(1)}`
+  if (!walk.apron) {
+    const e = entrance(st)
+    const below = blockAtXYZ(bot, e.x, e.y - 1, e.z)
+    if ((walk.goal.x !== e.x || walk.goal.z !== e.z) &&
+        below?.boundingBox === 'block' && !flat.isLiquidName(below.name) &&
+        AIR.has(nameAt(bot, e)) && AIR.has(nameAt(bot, { ...e, y: e.y + 1 })) &&
+        !flat.cellOccupied(bot, e.x, e.y, e.z)) {
+      console.log(`${detail} action=apron`)
+      startFleetSiteWalk(bot, ctx, st, e, pos, gen, true)
+      return
+    }
+  }
+  pf.setGoal(null)
+  ctx.castleGoal = null
+  ctx.castleGoalIdx = -1
+  ctx.fleetCastleWalk = null
+  st.status = 'site route blocked; waiting to retry'
+  console.log(`${detail} action=backoff`)
+  stepFailed(ctx, 'castle-site-route', gen)
+}
+
 function work(bot, ctx, st, c, now, status) {
   if (st.fleetProject && done(bot, c)) return
   if (upkeepDone(bot, ctx, st, now, c)) return
@@ -4175,6 +4229,10 @@ function work(bot, ctx, st, c, now, status) {
     const sd = siteDist(bot, st)
     if (sd != null && sd > SITE_WALK_DIST) {
       st.status = 'walking to the site'
+      if (st.fleetProject) {
+        fleetSiteWalk(bot, ctx, st, c, sd)
+        return
+      }
       // Re-issue after a clear (revmux 01 core-1): approach() only
       // re-arms on a new idx or a foreign goal — a goal cleared to
       // null (recover, night break) would otherwise strand the step
@@ -4184,6 +4242,11 @@ function work(bot, ctx, st, c, now, status) {
       // own goal for the same cell instead of inheriting the XZ walk.
       approach(bot, ctx, { idx: `far:${c.idx}` }, () => new goals.GoalNearXZ(c.x, c.z, 8))
       return
+    }
+    if (ctx.fleetCastleWalk) {
+      if (bot.pathfinder.goal === ctx.fleetCastleWalk.goal) bot.pathfinder.setGoal(null)
+      ctx.fleetCastleWalk = null
+      body.claimBody(bot, ctx, ctx.body?.owner || 'work')
     }
   } catch (_) { /* walk best-effort: fall through to the cell */ }
   // v2 builder (neuc.54): plain-cube place cells batch through
