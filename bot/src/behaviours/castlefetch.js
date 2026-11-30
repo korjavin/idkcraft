@@ -2904,8 +2904,9 @@ function digTick(bot, ctx, f, d) {
     const mine = ctx.castleFetchMine = Symbol('castlefetch mine')
     spend(f, 'dig')
     const gen = stepGen(ctx) // round-1 core-1: a late settle must not finish a step that is gone
+    const stoneLeg = (d?.kind ?? f.kind ?? 'stone') === 'stone'
     const settleMine = () => {
-      if (d.kind === 'stone') require('../temporary-egress').endQuarry(bot, ctx, mine)
+      if (stoneLeg) require('../temporary-egress').endQuarry(bot, ctx, mine)
       if (ctx.castleFetchMine !== mine) return false
       ctx.castleFetchInFlight = false
       ctx.castleFetchMine = false
@@ -2923,7 +2924,7 @@ function digTick(bot, ctx, f, d) {
     try { armHave = cobble(bot) } catch (_) { /* pack unreadable: no reloc below */ }
     f.mineArmHave = armHave
     const options = { radius: DIG_RADIUS, forbid, guard }
-    if (d.kind === 'stone') options.onArm = () => {
+    if (stoneLeg) options.onArm = () => {
       if (ctx.castleFetchMine !== mine || stale(ctx, gen) || ctx.castle !== st0) return false
       require('../temporary-egress').beginQuarry(bot, ctx, mine)
       return true
