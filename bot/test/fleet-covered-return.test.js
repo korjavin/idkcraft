@@ -62,13 +62,24 @@ test('ordinary fleet work walks out a known tunnel and rejoins prep through stri
   ctx.taskPlanStep = 'build'
   ctx.stallPreempt = { step: 'build', until: start + 60000 }
   assert.equal(goal.fleetPrepWaiting(bot, ctx), false)
+  // Let the real search exhaust its 8ms slice after each node. A pending
+  // search owns the tick before it can give the native body a waypoint.
+  let clock = 0, pending = 0
+  t.mock.method(performance, 'now', () => (clock += 10))
   for (let x = 1; x <= 12; x++) {
-    const result = await ticker.tick()
-    assert.equal(result.decision.action, 'gocastle')
-    const g = bot.pathfinder.goal
+    let g
+    for (let tick = 0; tick < 32 && !g; tick++) {
+      const result = await ticker.tick()
+      assert.equal(result.decision.action, 'gocastle')
+      assert.equal(ctx.stepStatus, 'running')
+      g = bot.pathfinder.goal
+      if (!g) pending++
+    }
+    assert.ok(g, `missing surface waypoint ${x}`)
     assert.deepEqual([g.x, g.y, g.z], [x, 49 + x, -2])
     bot.entity.position = new Vec3(g.x + 0.5, g.y, g.z + 0.5)
   }
+  assert.ok(pending > 0)
   assert.equal(ctx.goal.commit, null)
   assert.equal(ctx.taskPlanStep, null)
   assert.ok(targets.every(x => x.strict === true && !x.canDig && !x.place))
