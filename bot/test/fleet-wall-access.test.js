@@ -76,7 +76,7 @@ function wall(t) {
     await current.ticker.tick()
     await settle()
     const w = ctx.fleetCastleWalk
-    if (w?.goal === bot.pathfinder.goal && w?.goal) {
+    if (!bot.holdPosition && w?.goal === bot.pathfinder.goal && w?.goal) {
       assert.equal(bot.pathfinder.movements.canDig, false)
       assert.equal(bot.pathfinder.movements.strictNoBreak, true)
       bot.entity.position = new Vec3(w.goal.x + 0.5, w.goal.y, w.goal.z + 0.5)
@@ -202,4 +202,29 @@ test('deepslate kit records its actual horizontal side-click axis', async t => {
   const job = f.job()
   const Block = require(require.resolve('prismarine-block', { paths: [require.resolve('mineflayer')] }))(data)
   assert.ok(job.kit.every(k => k.material === 'deepslate' && Block.fromStateId(k.state).getProperties().axis === (job.face.x ? 'x' : 'z')))
+})
+
+test('an unreachable next step releases the goal, keeps the confirmed step, and retries later', async t => {
+  const f = wall(t), c = f.member()
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  c.bot.holdPosition = true
+  for (let i = 0; i < 10 && !c.ctx.fleetCastleWalk; i++) await f.tick()
+  const job = f.job()
+  assert.equal(job.stages[0], 'owned')
+  assert.ok(c.ctx.fleetCastleWalk?.access)
+  c.ctx.lastPathStatus = 'noPath'
+  now += 2000
+  await f.tick()
+  assert.equal(c.ctx.fleetCastleWalk, null)
+  assert.equal(castle.menuFact(c.bot, c.ctx, now), 'blocked')
+  assert.deepEqual(f.job().stages, job.stages)
+  const low = rec.geometry(job).steps[0].pos
+  await assert.rejects(c.bot.dig(c.bot.blockAt(low)), /protected/)
+  now += 31000
+  assert.equal(castle.menuFact(c.bot, c.ctx, now), 'clear')
+  c.bot.holdPosition = false
+  for (let i = 0; i < 80 && f.job().mode !== 'finished'; i++) await f.tick()
+  assert.equal(f.job().mode, 'finished')
+  assert.equal(c.bot.blockAt(f.target).name, 'cobblestone')
 })

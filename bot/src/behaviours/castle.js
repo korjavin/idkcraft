@@ -2479,7 +2479,7 @@ function menuWord(bot, ctx, now = Date.now()) {
         ctx.castleMenuProgressAt = now
         progress(bot, st, blueprint.absPlan(st.site, st.rot, st.blueprintVersion).cells, ctx)
       }
-      if (r.job?.owner === bot.username && r.job.mode !== 'finished' &&
+      if (r.job?.owner === bot.username && r.job.mode !== 'finished' && !wallAccess.cooling(ctx, r.job, now) &&
           !(r.job.mode === 'clean' && wallAccess.depends(bot, st, r.job)) &&
           !(r.job.mode === 'use' && local.cell && !local.funded)) return 'clear'
       if (r.offer) {

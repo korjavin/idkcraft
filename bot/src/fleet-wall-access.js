@@ -15,6 +15,8 @@ const capPermit = require('./fleet-cap-permit')
 const { geometry, same, vec } = record
 const { air, key, xz } = route
 const sessions = new WeakMap()
+const WALK_MS = 15000
+const RETRY_MS = 30000
 const livingTypes = new Set(['player', 'mob', 'living', 'animal', 'passive', 'hostile', 'water_creature', 'ambient'])
 
 // Keep one spendable structural stone beyond the steps and keep the ordinary
@@ -34,6 +36,7 @@ function stairKit(bot, proposal, hooks) {
       if (!(index >= 0)) continue
       state = b.minStateId + index
     }
+    if (!Number.isSafeInteger(state) || state < 0) continue
     const count = items.filter(i => i.name === material).reduce((sum, i) => sum + i.count, 0)
     const n = Math.min(count, material === 'dirt' ? hooks.dirt() : stone, proposal.stages.length - kit.length)
     for (let i = 0; i < n; i++) kit.push({ material, state })
@@ -80,7 +83,7 @@ function depends(bot, st, job) {
 function session(ctx, job) {
   let s = sessions.get(ctx)
   if (!s || s.id !== job.id) {
-    s = { id: job.id, flight: null, reached: false }
+    s = { id: job.id, flight: null, reached: false, retryAt: 0 }
     sessions.set(ctx, s)
   }
   return s
@@ -98,15 +101,31 @@ function standing(bot, p) {
   const feet = bot.entity.position
   return bot.entity.onGround !== false && Math.abs(feet.y - p.y) < 0.1 && same(vec(feet).floored(), p)
 }
-function go(bot, ctx, st, p, hooks) {
+// A bridge noPath, changed stance or lost face cannot own the goal menu
+// continuously. Keep the durable steps protected while other work runs.
+function cooling(ctx, job, now) {
+  const s = sessions.get(ctx)
+  return s?.id === job.id && s.retryAt > now
+}
+function hold(bot, ctx, job) {
+  clearWalk(bot, ctx)
+  session(ctx, job).retryAt = Date.now() + RETRY_MS
+  return false
+}
+function go(bot, ctx, st, job, p, hooks) {
   const w = ctx.fleetCastleWalk
   if (standing(bot, p)) { clearWalk(bot, ctx); return true }
-  if (bot.pathfinder.goal && bot.pathfinder.goal !== ctx.castleGoal && bot.pathfinder.isMoving()) return false
-  if (!hooks.safe(bot, p)) return false
-  if (w?.access && w.goal === bot.pathfinder.goal && same(w.goal, p) && Date.now() < w.until) return false
+  if (bot.pathfinder.goal && bot.pathfinder.goal !== ctx.castleGoal && bot.pathfinder.isMoving()) return hold(bot, ctx, job)
+  if (!hooks.safe(bot, p)) return hold(bot, ctx, job)
+  const now = Date.now()
+  if (w?.access && same(w.goal, p)) {
+    const noPath = now > w.since + 1000 && !bot.pathfinder.isMoving() && ctx.lastPathStatus === 'noPath'
+    if (w.goal !== bot.pathfinder.goal || now >= w.until || noPath) return hold(bot, ctx, job)
+    return false
+  }
   clearWalk(bot, ctx)
   const goal = new goals.GoalBlock(p.x, p.y, p.z)
-  ctx.fleetCastleWalk = { project: st, goal, gen: stepGen(ctx), access: true, stone: -1, until: Date.now() + 15000 }
+  ctx.fleetCastleWalk = { project: st, goal, gen: stepGen(ctx), access: true, stone: -1, since: now, until: now + WALK_MS }
   ctx.castleGoal = goal
   body.claimBody(bot, ctx, ctx.body?.owner || 'work', { fleetSiteWalk: true, egressWalk: true })
   bot.pathfinder.setGoal(goal)
@@ -180,7 +199,7 @@ async function remove(bot, ctx, st, job, i, hooks) {
     const policy = capPermit.read(bot, st)
     return !policy?.error && !policy?.columns?.has(xz(pos))
   }
-  if (!canDig()) return
+  if (!canDig()) return hold(bot, ctx, job)
   const guard = { expectedStateId: state, dimension: st.dimension, accessOwner: job.id,
     consume() {
       if (!canDig() || pending) return false
@@ -209,6 +228,7 @@ function tick(bot, ctx, st, choice, job, hooks) {
   if (job.error || job.owner !== bot.username) return false
   const s = session(ctx, job)
   if (s.flight) return true
+  if (cooling(ctx, job, Date.now())) return !choice.cell && !choice.waiting
   const { steps, landing, start } = geometry(job)
   // After restart an in-flight packet cannot prove ownership. Air needs no
   // cleanup; a remaining ambiguous or changed block is left untouched.
@@ -230,11 +250,14 @@ function tick(bot, ctx, st, choice, job, hooks) {
       if (bot.blockAt(pos)) record.update(bot, st, job, { mode: 'clean' })
       return true
     }
-    if (go(bot, ctx, st, stand, hooks) && cellAllowed(bot, ctx, st, job, i, hooks)) flight(s, () => place(bot, ctx, st, job, i, hooks))
+    if (go(bot, ctx, st, job, stand, hooks)) {
+      if (cellAllowed(bot, ctx, st, job, i, hooks)) flight(s, () => place(bot, ctx, st, job, i, hooks))
+      else hold(bot, ctx, job)
+    }
     return true
   }
   if (job.mode === 'use') {
-    if (!s.reached && !go(bot, ctx, st, landing, hooks)) return true
+    if (!s.reached && !go(bot, ctx, st, job, landing, hooks)) return true
     s.reached = true
     if (independent?.cell) return false
     record.update(bot, st, job, { mode: 'clean' })
@@ -246,9 +269,9 @@ function tick(bot, ctx, st, choice, job, hooks) {
   const c = steps[i], b = bot.blockAt(c.pos)
   if (!b) return true
   if (!exact(bot, c)) { mark(bot, st, job, i, air(b) ? 'restored' : 'conflict'); return true }
-  if (!go(bot, ctx, st, i ? steps[i - 1].pos.offset(0, 1, 0) : start, hooks)) return true
+  if (!go(bot, ctx, st, job, i ? steps[i - 1].pos.offset(0, 1, 0) : start, hooks)) return true
   flight(s, () => remove(bot, ctx, st, job, i, hooks))
   return true
 }
 
-module.exports = { plan, tick, depends }
+module.exports = { plan, tick, depends, cooling }
