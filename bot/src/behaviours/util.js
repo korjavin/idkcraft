@@ -564,7 +564,19 @@ function installDigGuard(bot, ctx) {
     const pos = block && block.position
     let props = null
     try { props = block && typeof block.getProperties === 'function' ? block.getProperties() : null } catch (_) { props = null }
-    const owner = structureOwner(ctx, pos, block && block.name, props)
+    let owner = structureOwner(ctx, pos, block && block.name, props)
+    // Fleet access steps remain protected even when a different work step
+    // calls dig directly. Only the recorded owner's guarded cleanup may dig.
+    if (!owner && ctx?.castle?.fleetId && pos && castle.inFootprint(ctx.castle, pos)) {
+      const access = require('../fleet-access-record')
+      const job = access.read(bot, ctx.castle)
+      if (job?.error || access.reservations(job).has([pos.x, pos.y, pos.z].join(','))) {
+        const guard = rest[3]
+        if (job?.mode !== 'clean' || job.owner !== bot.username || !guard || guard.accessOwner !== job.id ||
+            guard.expectedStateId !== job.state || guard.dimension !== job.dimension || typeof guard.consume !== 'function' ||
+            !access.geometry(job).steps.some(s => s.stage === 'owned' && access.same(s.pos, pos))) owner = 'fleet-access'
+      }
+    }
     if (owner) {
       console.log(`protect skip ${Math.floor(pos.x)},${Math.floor(pos.y)},${Math.floor(pos.z)} ${block.name} owner=${owner} by=${(ctx && ctx.step) || '-'}/${digCaller()}`)
       return Promise.reject(new Error('protected'))

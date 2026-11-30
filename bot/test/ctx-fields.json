@@ -644,7 +644,8 @@
   },
   "castleGoal": {
     "writers": [
-      "src/behaviours/castle.js"
+      "src/behaviours/castle.js",
+      "src/fleet-wall-access.js"
     ],
     "owner": "src/behaviours/castle.js"
   },
@@ -731,6 +732,7 @@
   "castlePrep": {
     "writers": [
       "src/behaviours/castle.js",
+      "src/fleet-wall-access.js",
       "src/orders.js"
     ],
     "owner": "src/behaviours/castle.js"
@@ -1343,6 +1345,13 @@
       "src/reflexes.js"
     ],
     "owner": "src/reflexes.js"
+  },
+  "fleetCastleWalk": {
+    "writers": [
+      "src/behaviours/castle.js",
+      "src/fleet-wall-access.js"
+    ],
+    "owner": "src/behaviours/castle.js"
   },
   "followIssuedAt": {
     "writers": [

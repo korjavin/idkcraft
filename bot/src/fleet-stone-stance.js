@@ -9,20 +9,26 @@ const key = (x, y, z) => `${x},${y},${z}`
 
 // The independent placement always clicks the center of the direct support's
 // top face. Traverse the actual eye ray; unreadable space cannot witness it.
-function seesTop(bot, feet, cell) {
+const UP = new Vec3(0, 1, 0)
+function seesFace(bot, feet, ref, face) {
   const eye = new Vec3(feet.x, feet.y + 1.62, feet.z)
-  const ray = new Vec3(cell.x + 0.5, cell.y, cell.z + 0.5).minus(eye)
+  const ray = new Vec3(ref.x + 0.5 + face.x * 0.5, ref.y + 0.5 + face.y * 0.5, ref.z + 0.5 + face.z * 0.5).minus(eye)
   const distance = ray.norm()
-  if (ray.y >= 0 || distance > EYE_REACH ||
-      (Math.floor(feet.x) === cell.x && Math.floor(feet.z) === cell.z &&
-       (Math.floor(feet.y) === cell.y || Math.floor(feet.y) + 1 === cell.y))) return false
+  if (ray.dot(face) >= 0 || distance > EYE_REACH) return false
+  const side = face.y === 1 ? 1 : face.x === 1 ? 5 : face.x === -1 ? 4 : face.z === 1 ? 3 : 2
   const trace = new RaycastIterator(eye, ray.scaled(1 / distance), distance + 0.0001)
   for (let p = trace.next(); p; p = trace.next()) {
-    if (p.x === cell.x && p.y === cell.y - 1 && p.z === cell.z) return p.face === 1
+    if (p.x === ref.x && p.y === ref.y && p.z === ref.z) return p.face === side
     const block = bot.blockAt(new Vec3(p.x, p.y, p.z))
     if (block?.boundingBox !== 'empty' || /water|lava/.test(block.name)) return false
   }
   return false
+}
+
+function seesTop(bot, feet, cell) {
+  if (Math.floor(feet.x) === cell.x && Math.floor(feet.z) === cell.z &&
+      (Math.floor(feet.y) === cell.y || Math.floor(feet.y) + 1 === cell.y)) return false
+  return seesFace(bot, feet, new Vec3(cell.x, cell.y - 1, cell.z), UP)
 }
 
 function fullFooting(bot, p, safe) {
@@ -105,4 +111,4 @@ function nearest(bot, area, pos, cell, suitable) {
   return stand
 }
 
-module.exports = { seesTop, connected, nearest, routeClear }
+module.exports = { seesFace, seesTop, connected, nearest, routeClear }
