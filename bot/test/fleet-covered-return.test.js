@@ -1,0 +1,164 @@
+'use strict'
+
+const { test } = require('node:test')
+const assert = require('node:assert/strict')
+const { Vec3 } = require('vec3')
+const { setup, names, owner } = require('./fixtures/fleet-castle')
+const fleetCastle = require('../src/fleet-castle')
+const castle = require('../src/behaviours/castle')
+const goal = require('../src/goal')
+const task = require('../src/task')
+const { terrain } = require('../src/temporary-egress')
+
+function cave(t, open = true) {
+  t.mock.method(console, 'log', () => {})
+  const { client } = setup(t)
+  const { bot, ctx, ticker, say } = client(names[0])
+  ticker.work()
+  bot.entity.position = new Vec3(0.5, 49, -1.5)
+  bot.entity.onGround = true
+  bot.game.minY = -64
+  bot.game.height = 384
+  bot.health = bot.food = 20
+  bot.entities = {}
+  bot.dig = () => assert.fail('covered return dug terrain')
+  bot.placeBlock = () => assert.fail('covered return placed terrain')
+  bot.mine = () => assert.fail('covered return armed native mining')
+  bot.pathfinder.movements = { canDig: true, allow1by1towers: true }
+  bot.pathfinder.setMovements = () => {}
+  const targets = []
+  bot.pathfinder.setGoal = function (g) {
+    this.goal = g
+    if (g) targets.push({ point: [g.x, g.y, g.z], canDig: this.movements.canDig, strict: this.movements.strictNoBreak, place: this.movements.allow1by1towers })
+  }
+  bot.blockAt = (p) => {
+    const surface = p.x === -2 && p.z === -2 ? 49 : 64 // a legitimate natural low bench
+    const tread = 49 + p.x
+    const corridor = p.z === -2 && p.x >= 0 && p.x <= 14 && p.y >= tread && p.y <= tread + 2 &&
+      (open || p.x === 0 && p.y < tread + 2)
+    const air = p.y >= surface || corridor
+    return { position: p, name: air ? 'air' : 'stone', stateId: air ? 0 : 1, boundingBox: air ? 'empty' : 'block' }
+  }
+  const anchor = fleetCastle.publish(bot, fleetCastle.begin(bot), { site: { x: 0, y: 64, z: 0 }, rot: 0, blueprintVersion: 2 })
+  ctx.castle = { ...anchor, phase: 'prep', progress: { done: 50, total: 700 }, blocked: {} }
+  ctx.step = 'castle'
+  ctx.stepStatus = 'running'
+  ctx.lastGoalKey = 'stay'
+  const menu = t.mock.method(castle, 'menuFact', () => {
+    ctx.castleWord = { word: 'blocked' }
+    return 'blocked'
+  })
+  say('autonomous on')
+  delete bot.players[owner]
+  assert.equal(goal.goalFacts(bot, ctx).castle, 'blocked')
+  return { bot, ctx, ticker, targets, menu, openRoute: () => { open = true } }
+}
+
+test('ordinary fleet work walks out a known tunnel and rejoins prep through strict grounded waypoints', async t => {
+  const { bot, ctx, ticker, targets } = cave(t)
+  const start = Date.now()
+  task.taskTick(bot, ctx, start)
+  assert.equal(task.applyCommit(bot, ctx, 'castle', 'house-build', 'build', start, { houseStep: 'build' }), true)
+  ctx.taskPlanStep = 'build'
+  ctx.stallPreempt = { step: 'build', until: start + 60000 }
+  assert.equal(goal.fleetPrepWaiting(bot, ctx), false)
+  for (let x = 1; x <= 12; x++) {
+    const result = await ticker.tick()
+    assert.equal(result.decision.action, 'gocastle')
+    const g = bot.pathfinder.goal
+    assert.deepEqual([g.x, g.y, g.z], [x, 49 + x, -2])
+    bot.entity.position = new Vec3(g.x + 0.5, g.y, g.z + 0.5)
+  }
+  assert.equal(ctx.goal.commit, null)
+  assert.equal(ctx.taskPlanStep, null)
+  assert.ok(targets.every(x => x.strict === true && !x.canDig && !x.place))
+  assert.equal(ctx.stepStatus, 'running')
+  assert.equal((await ticker.tick()).decision.action, 'gocastle')
+  assert.equal(ctx.stepStatus, 'done')
+  assert.equal(bot.pathfinder.goal ?? null, null)
+  assert.equal(goal.fleetPrepWaiting(bot, ctx), true)
+  assert.equal((await goal.decide(bot, ctx)).action, 'castle')
+})
+
+test('low outdoor ground stays in fleet prep and shelter or explicit orders keep priority', async t => {
+  const { bot, ctx } = cave(t)
+  bot.entity.position = new Vec3(-1.5, 49, -1.5)
+  assert.equal(goal.fleetPrepWaiting(bot, ctx), true)
+  assert.equal((await goal.decide(bot, ctx)).action, 'castle')
+  bot.entity.position = new Vec3(0.5, 49, -1.5)
+  ctx.bring = { item: 'stone' }
+  assert.equal(goal.fleetSurfaceReturning(bot, ctx), false)
+  delete ctx.bring
+  ctx.inShelter = true
+  assert.equal(goal.fleetSurfaceReturning(bot, ctx), false)
+  ctx.inShelter = false
+  bot.time.timeOfDay = 14500
+  assert.equal(goal.fleetSurfaceReturning(bot, ctx), false)
+})
+
+test('a recorded active quarry return gets the body before the covered-site return', async t => {
+  const { bot, ctx, ticker, targets } = cave(t)
+  ctx.castle.quarryEntrance = { x: 15, y: 64, z: -2, floor: 1, world: terrain.identity(bot) }
+  const result = await ticker.tick()
+  assert.equal(result.decision.action, 'enclosed')
+  assert.equal(ctx.lastGoalKey, 'castle-quarry-walk')
+  assert.deepEqual(targets.map(x => x.point), [[1, 50, -2]])
+  assert.equal(ctx.castle.quarryEntrance.y, 64)
+})
+
+test('a sealed covered pocket reports bounded no route without guessing an edit or claiming arrival', async t => {
+  const { bot, ctx, ticker, targets, openRoute } = cave(t, false)
+  assert.equal((await ticker.tick()).decision.action, 'gocastle')
+  assert.equal(ctx.stepStatus, 'failed:castle-surface-route')
+  const leg = ctx.gosite
+  for (let i = 0; i < 4; i++) {
+    ctx.lastPathStatus = 'noPath'
+    ctx.stuck = true
+    assert.equal((await ticker.tick()).decision.action, 'idle')
+    assert.equal(ctx.stepStatus, 'failed:castle-surface-route')
+    assert.equal(ctx.gosite, leg)
+  }
+  assert.equal(bot.pathfinder.goal ?? null, null)
+  assert.deepEqual(targets, [])
+  assert.equal(goal.fleetPrepWaiting(bot, ctx), false)
+  openRoute()
+  assert.equal((await ticker.tick()).decision.action, 'idle', 'reuse the bounded retry clock at the same stance')
+  ctx.gosite.surface.retryAt = Date.now() - 1
+  assert.equal((await ticker.tick()).decision.action, 'gocastle')
+  assert.deepEqual(targets.map(x => x.point), [[1, 50, -2]])
+})
+
+test('a surfaced body leaves a sealed retry immediately even before its clock opens', async t => {
+  const { bot, ctx, ticker } = cave(t, false)
+  assert.equal((await ticker.tick()).decision.action, 'gocastle')
+  bot.entity.position = new Vec3(-1.5, 49, -1.5)
+  assert.equal((await goal.decide(bot, ctx)).action, 'castle')
+})
+
+test('urgent combat stops the live escape waypoint on the same tick', async t => {
+  const { bot, ctx, ticker } = cave(t)
+  assert.equal((await ticker.tick()).decision.action, 'gocastle')
+  const old = bot.pathfinder.goal
+  assert.ok(old)
+  bot.inventory.items = () => [{ name: 'diamond_sword', count: 1 }]
+  bot.heldItem = bot.inventory.items()[0]
+  bot.attack = () => {}
+  bot.lookAt = async () => {}
+  bot.entities[9] = { id: 9, name: 'zombie', type: 'mob', position: new Vec3(0.7, 49, -1.5), onGround: true, isValid: true }
+  assert.equal((await ticker.tick()).decision.action, 'fight')
+  assert.notEqual(bot.pathfinder.goal, old)
+  assert.equal(ctx.temporaryEgressGoal ?? null, null)
+})
+
+test('a food emergency can preempt the live surface movement immediately', async t => {
+  const { bot, ctx, ticker } = cave(t)
+  assert.equal((await ticker.tick()).decision.action, 'gocastle')
+  const old = bot.pathfinder.goal
+  assert.ok(old)
+  bot.food = 2
+  bot.health = 7
+  t.mock.method(require('../src/behaviours/food-recovery'), 'available', () => true)
+  assert.equal((await ticker.tick()).decision.action, 'foodRecovery')
+  assert.notEqual(bot.pathfinder.goal, old)
+  assert.equal(ctx.temporaryEgressGoal ?? null, null)
+})

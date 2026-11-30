@@ -203,7 +203,7 @@ function trapsSelf(bot, cell) {
 }
 
 // Record noPath targets; true = the escape owns this tick.
-function tick(bot, ctx, now = Date.now(), resumeQuarry) {
+function tick(bot, ctx, now = Date.now(), resumeQuarry, skipLegacy = false) {
   if (!bot.entity || !bot.entity.position || typeof bot.blockAt !== 'function') return false
   const repair = temporaryEgress.maintain(bot, ctx, now)
   if (repair !== null) return repair
@@ -213,7 +213,13 @@ function tick(bot, ctx, now = Date.now(), resumeQuarry) {
   const s = st(ctx)
   const p = bot.entity.position
   const feet = { x: Math.floor(p.x), y: Math.floor(p.y), z: Math.floor(p.z) }
-  if (s.ep) return run(bot, ctx, s, feet, now)
+  if (s.ep) {
+    if (!skipLegacy) return run(bot, ctx, s, feet, now)
+    if (s.ep.digging) return true // let an already dispatched operation settle
+    if (s.ep.rec && ctx.recovery === s.ep.rec) ctx.recovery = null
+    if (s.ep.goal && s.ep.goal === bot.pathfinder?.goal) bot.pathfinder.setGoal(null)
+    s.ep = null
+  }
   const moved = s.anchor && Math.hypot(p.x - s.anchor.x, p.z - s.anchor.z) + Math.abs(p.y - s.anchor.y) > MOVED
   if (moved) { s.seen.clear(); s.trapped = false }
   // Once detected here, a still-stuck body re-tries each cooldown instead of
@@ -230,6 +236,7 @@ function tick(bot, ctx, now = Date.now(), resumeQuarry) {
   // The quarry's observed entry is the return target. A wide cave floor
   // can pass the local flood without offering a way back to that entry.
   if (temporaryEgress.isQuarryReturn(bot, ctx, now)) return temporaryEgress.start(bot, ctx, now)
+  if (skipLegacy) return false // the verified surface walk owns this covered position
   // A walkable way out (doors included) is not enclosed: a castle room is closed by design
   // (prod bot3: own planks broken and re-laid 10x). noPath there is the planner's, not a cage.
   if (flood(bot, feet, null, OPEN_R).escaped) {

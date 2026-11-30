@@ -220,7 +220,29 @@ function walking(bot, ctx, q, now) {
     ctx.castle.quarryEntrance = { ...q.entry, world: q.world }
     if (!memory.save(bot, ctx)) { delete ctx.castle.quarryEntrance; return 'unsaved' }
   }
-  return T.waypoint(bot, ctx, q, path[1], now, 'castle-quarry-walk') ? 'walking' : 'blocked'
+  return T.waypoint(bot, ctx, q, path[1], now, q.walkKey || 'castle-quarry-walk') ? 'walking' : 'blocked'
+}
+
+// Reuse the quarry's verified outdoor search without arming a supply trip.
+// A covered body gets the same dry, checked waypoints and no edit authority.
+function walkToSurface(bot, ctx, q, now) {
+  const pos = T.feet(bot)
+  if (!pos || now >= q.deadline) return 'blocked'
+  if (!q.plan) {
+    if (!bot.entity.onGround) return 'walking'
+    const start = T.stance(bot, pos)
+    if (!start) return 'blocked'
+    if (!q.search || !T.same(q.search.queue[0].p, start)) q.search = search(start)
+    const result = scan(bot, ctx, q, 'exit')
+    if (result === null) return 'walking'
+    q.search = null
+    if (!result) return 'blocked'
+    q.plan = result
+  }
+  const result = walking(bot, ctx, q, now)
+  if (result !== 'arrived') return result
+  const stand = T.stance(bot, pos)
+  return bot.entity.onGround && stand && outdoor(bot, stand) ? 'arrived' : 'blocked'
 }
 
 function returnTrip(bot, ctx, q, status) {
@@ -423,4 +445,4 @@ function resume(bot, ctx, now) {
   return null
 }
 
-module.exports = { tick, resume, active }
+module.exports = { tick, resume, active, walkToSurface }

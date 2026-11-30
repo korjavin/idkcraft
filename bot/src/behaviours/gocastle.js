@@ -4,11 +4,14 @@
 // apron and hold there until countermanded (follow me / go work / stop / come home).
 const Vec3 = require('vec3')
 const { goals } = require('mineflayer-pathfinder')
-const { entrance } = require('./castle')
+const { entrance, nearSite } = require('./castle')
 const body = require('../body')
 const worker = require('../worker')
-const { stepFailed } = require('../step')
-const { issueGoal } = require('./util')
+const { stepDone, stepFailed } = require('../step')
+const { issueGoal, NATURAL_SOLID } = require('./util')
+const { ordinaryStorageWork } = require('./packroom')
+const { isCurrent } = require('../fleet-castle')
+const { terrain } = require('../temporary-egress')
 
 const MOVE_TOLERANCE = 0.5
 const STALL_TICKS = 10
@@ -23,6 +26,9 @@ const MAX_REISSUES = 3
 // climb it (leaves used to read as deep cover and the leg towered at
 // every tree). Anything passable (empty box) passes with them.
 const CLIMB_HEADROOM = 8
+const SURFACE_LEG_MS = 120000
+const SURFACE_RETRY_MS = 30000
+const SURFACE_WALK_KEY = 'gocastle-surface'
 const CLIMB_AIR = new Set(['air', 'cave_air', 'water', 'bubble_column'])
 const CLIMB_WALKOUT = /(_leaves$|_log$|_stem$|_sapling$|_flower$|_grass$|fern$|_bush$|roots$|vines?$|sugar_cane|cactus|mushroom$|planks$|_door$|_bed$|fence|glass|torch|ladder|_slab$|stairs$|rail$|carpet$|^snow$|web$)/
 function openAbove(b) {
@@ -59,6 +65,55 @@ function bodyPos(bot) {
   return p && typeof p.x === 'number' ? p : null
 }
 
+function coveredFleetReturn(bot, ctx) {
+  const st = ctx?.castle
+  if (!st?.fleetProject || st.phase !== 'prep' || st.parked || !st.site || !ordinaryStorageWork(ctx) ||
+      ctx.inShelter || ctx.retreat || ctx.capacityBank || ctx.toolPrepActive ||
+      (ctx.home?.ownerRequestedBuild && !ctx.home.built) || ctx.castleBuildFlight || ctx.castleFetchInFlight ||
+      ctx.castleFetchMine || (ctx.step === 'castlefetch' && ctx.stepStatus === 'running' && ctx.castleFetch)) return false
+  const p = terrain.feet(bot)
+  const surface = ctx.gosite?.surface
+  if (ctx.step === 'gocastle' && surface?.project === st &&
+      ((ctx.stepStatus === 'running' && surface.deadline) || terrain.same(p, surface.at))) {
+    return isCurrent(bot, st)
+  }
+  if (!p || p.y > st.site.y - CLIMB_HEADROOM || !nearSite(bot, st)) return false
+  // Loaded natural cover below grade is evidence of a tunnel. A low hill,
+  // leaves or a built roof is insufficient evidence to leave its work.
+  for (let dy = 2; dy <= CLIMB_HEADROOM; dy++) {
+    const b = terrain.at(bot, terrain.shift(p, 0, dy))
+    if (!b) return false
+    if (b.boundingBox === 'block' && NATURAL_SOLID.has(b.name)) return isCurrent(bot, st)
+  }
+  return false
+}
+
+function suspendSurface(bot, ctx) {
+  if (ctx.lastGoalKey === SURFACE_WALK_KEY) terrain.clearWalk(bot, ctx)
+}
+
+function surfaceCooling(bot, ctx, now = Date.now()) {
+  const surface = ctx.gosite?.surface
+  return !!surface && surface.project === ctx.castle && now < surface.retryAt && terrain.same(terrain.feet(bot), surface.at)
+}
+
+function surfaceReturn(bot, ctx, od, walkToSurface) {
+  const now = Date.now()
+  if (!od.surface?.deadline) od.surface = { project: ctx.castle, walkKey: SURFACE_WALK_KEY, deadline: now + SURFACE_LEG_MS }
+  const result = walkToSurface(bot, ctx, od.surface, now)
+  if (result === 'walking') return
+  suspendSurface(bot, ctx)
+  if (result === 'arrived') {
+    console.log(`fleet castle surface return reached ${terrain.key(terrain.feet(bot))}`)
+    stepDone(ctx)
+    ctx.gosite = null
+  } else {
+    console.log('fleet castle surface return failed: no verified walkable outlet')
+    od.surface = { project: ctx.castle, at: terrain.feet(bot), retryAt: now + SURFACE_RETRY_MS }
+    stepFailed(ctx, 'castle-surface-route')
+  }
+}
+
 function atEntrance(bp, ent) {
   return Math.hypot(bp.x - (ent.x + 0.5), bp.z - (ent.z + 0.5)) <= 1.5 && Math.abs(bp.y - ent.y) <= 1.5
 }
@@ -82,7 +137,7 @@ function setGoal(bot, ctx, key, goal) {
   } catch (_) { /* retry next tick */ }
 }
 
-function gocastle(bot, ctx, target, state) {
+function gocastle(bot, ctx, target, state, walkToSurface) {
   const order = ctx && ctx.gocastle
   // Work-step mode (idkcraft-vmzq.50): the goal arbiter's return-to-site
   // leg reuses this walk with step-local state — no owner order is armed
@@ -112,6 +167,16 @@ function gocastle(bot, ctx, target, state) {
   }
   const bp = bodyPos(bot)
   if (!bp) return
+
+  if (stepMode && ctx.stepPick?.source === 'fleet-covered-return') {
+    if (!coveredFleetReturn(bot, ctx)) {
+      suspendSurface(bot, ctx)
+      stepFailed(ctx, 'castle-surface-preempted')
+      ctx.gosite = null
+      return
+    }
+    return surfaceReturn(bot, ctx, od, walkToSurface)
+  }
 
   if (od.phase === 'hold') {
     if (!atEntrance(bp, ent)) {
@@ -369,3 +434,6 @@ function gocastle(bot, ctx, target, state) {
 module.exports = gocastle
 module.exports.climbNeeded = climbNeeded
 module.exports.CLIMB_HEADROOM = CLIMB_HEADROOM
+module.exports.coveredFleetReturn = coveredFleetReturn
+module.exports.suspendSurface = suspendSurface
+module.exports.surfaceCooling = surfaceCooling
