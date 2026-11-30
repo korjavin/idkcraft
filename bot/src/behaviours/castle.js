@@ -1212,6 +1212,15 @@ function independentStructure(bot, ctx, st, prepColumns, now, access, policy) {
   const estates = {}
   const plankSpace = supplied && (p => plankSpaceAllowed(bot, ctx, p, policy, estates, reserved))
   const choice = independentCourse(bot, ctx, st, prepColumns, now, reserved, fundedStone, plankSpace)
+  const pos = bodyPos(bot)
+  if (supplied && pos) {
+    const feet = new Vec3(Math.floor(pos.x), Math.floor(pos.y), Math.floor(pos.z))
+    const committed = choice.cell && (choice.stand.equals(feet) || ctx.fleetCastleWalk?.stone === choice.cell.idx)
+    if (!committed) {
+      const deck = sidePlankChoice(bot, ctx, st, prepColumns, reserved, plankSpace, now)
+      if (deck && (!choice.cell || deck.stand.distanceTo(feet) < choice.stand.distanceTo(feet))) return deck
+    }
+  }
   // The existing stone fetch is useful when the supplied wood cannot be laid.
   if (supplied && !fundedStone && !choice.cell) return independentCourse(bot, ctx, st, prepColumns, now, reserved, false, null)
   return choice
@@ -1285,6 +1294,71 @@ function independentCourse(bot, ctx, st, prepColumns, now, reserved, fundedStone
     }
   }
   return { gate: noStand ? 'no connected stance with a clear support face' : gate || 'all stone course targets already laid or in pending prep columns' }
+}
+
+// A side-supported deck never extends from another plank or a temporary step.
+// Only the blueprint adjacency is static. Verify the actual rooted stone,
+// settled target column, ray and protected spaces again before the packet.
+function sidePlankReady(bot, st, cell, side, at) {
+  const support = side.support
+  if (!done(bot, support) || !AIR.has(nameAt(bot, cell)) || missingPlanFloor(bot, at, cell) ||
+      flat.cellOccupied(bot, cell.x, cell.y, cell.z) || flat.cellOccupiedByMob(bot, cell.x, cell.y, cell.z) ||
+      enclosed.trapsSelf(bot, cell) || lavaNear(bot, cell) || stoneCourseColumnGate(bot, st, support)) return false
+  return !stoneCourseColumnGate(bot, st, { x: cell.x, y: st.site.y, z: cell.z })
+}
+
+function seesIndependent(bot, pos, local) {
+  return local.side ? stoneStance.seesFace(bot, pos, local.side.support, local.side.face) : stoneStance.seesTop(bot, pos, local.cell)
+}
+
+function deckWalkOpen(reserved, p) {
+  return ![p.y - 1, p.y, p.y + 1].some(y => reserved.has(`${p.x},${y},${p.z}`))
+}
+
+function sidePlankChoice(bot, ctx, st, prepColumns, reserved, plankSpace, now) {
+  const cache = ctx.castlePrep, pos = bodyPos(bot)
+  if (!cache || !pos) return null
+  const { cells, at } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
+  if (!cache.sidePlanks) {
+    cache.sidePlanks = []
+    for (const cell of cells) {
+      if (cell.kind !== 'planks' || cell.dy <= 0) continue
+      for (const [dx, dz] of SIDES4) {
+        const support = at.get(`${cell.x - dx},${cell.y},${cell.z - dz}`)
+        if (support?.kind === 'stone') cache.sidePlanks.push({ cell, side: { support, face: new Vec3(dx, 0, dz) } })
+      }
+    }
+  }
+  const feet = new Vec3(Math.floor(pos.x), Math.floor(pos.y), Math.floor(pos.z))
+  const safe = (b, p) => deckWalkOpen(reserved, p) && safeStoneStand(b, p)
+  const clean = p => !prepColumns.has(`${p.x},${p.z}`) && plankSpace(p)
+  const pinned = ctx.fleetCastleWalk?.stone
+  const distance = c => (c.x - pos.x) ** 2 + (c.y - pos.y) ** 2 + (c.z - pos.z) ** 2
+  // Check real adjacency before any column scans or connectivity searches.
+  const options = cache.sidePlanks.filter(({ cell, side }) => AIR.has(nameAt(bot, cell)) && done(bot, side.support))
+  options.sort((a, b) => (b.cell.idx === pinned) - (a.cell.idx === pinned) || distance(a.cell) - distance(b.cell))
+  const workable = []
+  const standOk = (c, p) => deckWalkOpen(reserved, p) && clean(p) && independentStoneStand(bot, st, c, p, prepColumns)
+  for (const { cell, side } of options) {
+    const hold = st.blocked?.[bkey(st, cell.idx)]
+    if (hold?.retired || hold?.until > now || !clean(cell) || !clean(side.support)) continue
+    const local = { cell, side, plankSpace, prepColumns, reserved, funded: true, left: options.length }
+    if (seesIndependent(bot, pos, local) && standOk(cell, feet) && sidePlankReady(bot, st, cell, side, at)) return { ...local, stand: feet }
+    workable.push(local)
+  }
+  if (!workable.length || !safe(bot, feet)) return null
+  const signature = [...reserved].join('|')
+  if (cache.deckWalk?.signature !== signature) cache.deckWalk = { signature }
+  const area = stoneStance.connected(bot, cache.deckWalk, pos, safe, st.site, blueprint.siteDimensions(st.rot, st.blueprintVersion))
+  for (const local of workable) {
+    const c = local.cell
+    const stand = stoneStance.nearest(bot, area, pos, c, p => standOk(c, p), (b, p) => seesIndependent(b, p, local))
+    if (!stand || !sidePlankReady(bot, st, c, local.side, at)) continue
+    if (stoneStance.routeClear(bot, area, pos, stand, safe)) return { ...local, stand }
+    cache.deckWalk = null
+    break
+  }
+  return null
 }
 
 function safeStoneStand(bot, p) {
@@ -3368,7 +3442,7 @@ function reachable(bot, c, bp = bodyPos(bot)) {
   return !!bp && Math.hypot(bp.x - (c.x + 0.5), (bp.y + 1.6) - (c.y + 0.5), bp.z - (c.z + 0.5)) <= build.PLACE_REACH
 }
 
-function placeCell(bot, ctx, st, c, item, now, independent = null) {
+function placeCell(bot, ctx, st, c, item, now, independent = null, side = null) {
   const p = new Vec3(c.x, c.y, c.z)
   // The door is placed from the entrance apron, so the bot ends OUTSIDE
   // the closed tower instead of sealing itself in. Gate banners (g0z.32)
@@ -3424,7 +3498,10 @@ function placeCell(bot, ctx, st, c, item, now, independent = null) {
   if (far(bot, ctx, st, c, build.PLACE_REACH, now)) return
   if (deferTrap(bot, ctx, c)) return // goal idx kept: no re-approach back into the pocket
   let ref = null
-  if (independent || c.kind === 'door') {
+  if (side) {
+    const support = blockAtXYZ(bot, side.support.x, side.support.y, side.support.z)
+    if (support?.position) ref = { ref: support, face: side.face }
+  } else if (independent || c.kind === 'door') {
     try {
       const below = bot.blockAt(new Vec3(c.x, c.y - 1, c.z))
       if (below && below.position && below.boundingBox !== 'empty') ref = { ref: below, face: new Vec3(0, 1, 0) }
@@ -4519,7 +4596,7 @@ function safeFleetArrival(bot, ctx, st, local, now, cap = false) {
   if (walk?.stone != null && walk.goal !== bot.pathfinder.goal) { stopStoneWalk(bot, ctx); return }
   if (bot.pathfinder.goal && bot.pathfinder.goal !== ctx.castleGoal && bot.pathfinder.isMoving()) return
   const ready = cap ? inReach(bot, c) && safeStoneStand(bot, feet) :
-    (!local.plankSpace || local.plankSpace(feet)) && stoneStance.seesTop(bot, p, c) && independentStoneStand(bot, st, c, feet, local.prepColumns)
+    (!local.plankSpace || local.plankSpace(feet)) && (!local.side || deckWalkOpen(local.reserved, feet)) && seesIndependent(bot, p, local) && independentStoneStand(bot, st, c, feet, local.prepColumns)
   if (!ready) {
     const stand = local.stand
     if (walk?.stone === c.idx && walk.goal === bot.pathfinder.goal && walk.gen === stepGen(ctx) &&
@@ -4552,13 +4629,17 @@ function workIndependentStructure(bot, ctx, st, local, now) {
     const feet = { x: Math.floor(pos.x), y: Math.floor(pos.y), z: Math.floor(pos.z) }
     if (c.kind === 'planks') {
       const policy = capPermit.read(bot, st), access = accessRecord.snapshot(bot, st), estates = {}
-      if (access.error || ![c, feet].every(p => plankSpaceAllowed(bot, ctx, p, policy, estates, access.reserved))) return false
+      const spaces = local.side ? [c, feet, local.side.support] : [c, feet]
+      if (access.error || (local.side && !deckWalkOpen(access.reserved, feet))) return false
+      if (!spaces.every(p => plankSpaceAllowed(bot, ctx, p, policy, estates, access.reserved))) return false
     }
-    return ctx.castle === st && st.phase === 'prep' && ctx.step === 'castle' && gen === stepGen(ctx) && bot.entity?.onGround !== false && stoneStance.seesTop(bot, pos, c) &&
+    return ctx.castle === st && st.phase === 'prep' && ctx.step === 'castle' && gen === stepGen(ctx) && bot.entity?.onGround !== false && seesIndependent(bot, pos, local) &&
       independentStoneStand(bot, st, c, feet, local.prepColumns) &&
-      usable(bot, c.kind, ctx) > 0 && !independentStoneGate(bot, st, c)
+      usable(bot, c.kind, ctx) > 0 && (local.side
+        ? sidePlankReady(bot, st, c, local.side, blueprint.absPlan(st.site, st.rot, st.blueprintVersion).at)
+        : !independentStoneGate(bot, st, c))
   }
-  placeCell(bot, ctx, st, c, item, now, allowed)
+  placeCell(bot, ctx, st, c, item, now, allowed, local.side)
 }
 
 function work(bot, ctx, st, c, now, status) {
