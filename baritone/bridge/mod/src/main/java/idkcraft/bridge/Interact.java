@@ -8,14 +8,18 @@ import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket;
+import net.minecraft.network.protocol.game.ClientboundSectionBlocksUpdatePacket;
 import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
@@ -62,24 +66,55 @@ public final class Interact {
     private static final long SHIFT_SETTLE_MS = 120;
 
     private final BridgeServer server;
-    /** The one dig in flight; client thread only. */
-    private Dig dig;
+    /** The client thread owns this flight. The packet listener only records server block updates. */
+    private volatile Dig dig;
+
+    private record Guard(int stateId, String dimension) {
+        static Guard parse(JsonObject params) throws Rpc.RpcException {
+            int stateId = requiredInt(params, "expectedStateId");
+            if (stateId < 0 || stateId != params.get("expectedStateId").getAsDouble()
+                    || !params.has("dimension") || !params.get("dimension").isJsonPrimitive()
+                    || !params.getAsJsonPrimitive("dimension").isString()
+                    || params.get("dimension").getAsString().isBlank()) {
+                throw new Rpc.RpcException(Rpc.INVALID_PARAMS, "invalid guarded dig target");
+            }
+            String dimension = params.get("dimension").getAsString();
+            return new Guard(stateId, dimension.contains(":") ? dimension : "minecraft:" + dimension);
+        }
+
+        boolean safe(LocalPlayer player, ClientLevel level, BlockPos pos) {
+            if (player.isDeadOrDying() || !dimension.equals(level.dimension().identifier().toString())
+                    || !player.isWithinBlockInteractionRange(pos, 0)
+                    || level.getChunkSource().getChunk(pos.getX() >> 4, pos.getZ() >> 4, ChunkStatus.FULL, false) == null) {
+                return false;
+            }
+            AABB occupied = new AABB(pos).expandTowards(0, 1, 0);
+            return !player.getBoundingBox().intersects(occupied)
+                    && level.getEntitiesOfClass(LivingEntity.class, occupied, LivingEntity::isAlive).isEmpty();
+        }
+    }
 
     private static final class Dig {
         final BlockPos pos;
         final Direction dir;
         final Block block;
         final long id;
+        final Guard guard;
+        final ClientLevel level;
+        volatile boolean confirmedAir;
+        boolean predictedAir;
         final long startMs;
         int lastStage = -2;
         /** neuc.67: client ticks this dig was driven (tick() calls). */
         int ticks;
 
-        Dig(BlockPos pos, Direction dir, Block block, long id) {
+        Dig(BlockPos pos, Direction dir, Block block, long id, Guard guard, ClientLevel level) {
             this.pos = pos;
             this.dir = dir;
             this.block = block;
             this.id = id;
+            this.guard = guard;
+            this.level = level;
             this.startMs = System.currentTimeMillis();
         }
     }
@@ -91,17 +126,19 @@ public final class Interact {
     public static void install(BridgeServer server) {
         Interact in = new Interact(server);
         server.onClientTick(in::tick);
-        server.register("dig.start", params -> {
-            int x = requiredInt(params, "x");
-            int y = requiredInt(params, "y");
-            int z = requiredInt(params, "z");
-            Direction dir = direction(params);
-            boolean look = !params.has("look") || !params.get("look").isJsonPrimitive()
-                    || params.get("look").getAsBoolean();
-            Double rawId = optDouble(params, "id");
-            long id = rawId != null ? rawId.longValue() : 0;
-            return in.onPlayer(player -> in.start(player, new BlockPos(x, y, z), dir, look, id));
+        server.onPacket(packet -> {
+            Dig d = in.dig;
+            if (d == null || d.guard == null) return;
+            if (packet instanceof ClientboundBlockUpdatePacket p && d.pos.equals(p.getPos())) {
+                d.confirmedAir = p.getBlockState().isAir();
+            } else if (packet instanceof ClientboundSectionBlocksUpdatePacket p) {
+                p.runUpdates((pos, state) -> {
+                    if (d.pos.equals(pos)) d.confirmedAir = state.isAir();
+                });
+            }
         });
+        server.register("dig.start", params -> in.requestDig(params, null));
+        server.register("dig.guarded", params -> in.requestDig(params, Guard.parse(params)));
         server.register("dig.abort", params -> in.onPlayer(player -> {
             JsonObject res = ok();
             res.addProperty("aborted", in.dig != null);
@@ -225,16 +262,35 @@ public final class Interact {
                 .noneMatch(s -> s.getFluidState().is(FluidTags.LAVA) || s.is(BlockTags.FIRE));
     }
 
+    private JsonObject requestDig(JsonObject params, Guard guard) throws Rpc.RpcException {
+        BlockPos pos = new BlockPos(requiredInt(params, "x"), requiredInt(params, "y"), requiredInt(params, "z"));
+        if (guard != null && (pos.getX() != params.get("x").getAsDouble()
+                || pos.getY() != params.get("y").getAsDouble() || pos.getZ() != params.get("z").getAsDouble())) {
+            throw new Rpc.RpcException(Rpc.INVALID_PARAMS, "guarded dig requires exact coordinates");
+        }
+        Direction dir = direction(params);
+        boolean look = !params.has("look") || !params.get("look").isJsonPrimitive() || params.get("look").getAsBoolean();
+        Double rawId = optDouble(params, "id");
+        long id = rawId != null ? rawId.longValue() : 0;
+        return onPlayer(player -> start(player, pos, dir, look, id, guard));
+    }
+
     /** Client thread: begin a dig (replacing any dig in flight). */
-    private JsonObject start(LocalPlayer player, BlockPos pos, Direction dir, boolean look, long id)
+    private JsonObject start(LocalPlayer player, BlockPos pos, Direction dir, boolean look, long id, Guard guard)
             throws Rpc.RpcException {
         Minecraft client = Minecraft.getInstance();
         ClientLevel level = client.level;
         if (level == null || client.gameMode == null) {
             throw new Rpc.RpcException(Rpc.NOT_IN_WORLD, "not in world");
         }
-        abort("changed"); // mineflayer: a new dig cancels the old one
+        if (guard != null && (dig != null || !guard.safe(player, level, pos))) {
+            throw new Rpc.RpcException(Rpc.INVALID_PARAMS, "guarded dig unsafe");
+        }
         BlockState state = level.getBlockState(pos);
+        if (guard != null && (state.isAir() || !state.getFluidState().isEmpty() || Block.getId(state) != guard.stateId())) {
+            throw new Rpc.RpcException(Rpc.INVALID_PARAMS, "guarded dig target changed");
+        }
+        abort("changed"); // mineflayer: a new dig cancels the old one
         if (state.isAir()) { // already gone (Node's cache lagged): done at once, the write-through fixes it
             JsonObject p = at(pos, id);
             p.addProperty("broke", false);
@@ -260,10 +316,11 @@ public final class Interact {
         }
         IPlayerController pc = controller();
         pc.syncHeldItem();
+        if (guard != null) dig = new Dig(pos, dir, state.getBlock(), id, guard, level);
         pc.clickBlock(pos, dir);
         player.swing(InteractionHand.MAIN_HAND);
         pc.setHittingBlock(false);
-        dig = new Dig(pos, dir, state.getBlock(), id);
+        if (guard == null) dig = new Dig(pos, dir, state.getBlock(), id, null, level);
         // The tool switch is selection-only (no slot content changes), so the
         // inventory.update diff never carries it: the reply does.
         JsonObject res = ok();
@@ -282,6 +339,10 @@ public final class Interact {
         ClientLevel level = client != null ? client.level : null;
         if (player == null || level == null || client.gameMode == null || player.isDeadOrDying()) {
             abort("unreachable");
+            return;
+        }
+        if (d.guard != null && (level != d.level || !d.guard.safe(player, level, d.pos))) {
+            abort("unsafe");
             return;
         }
         if (finished(level, d)) {
@@ -320,6 +381,18 @@ public final class Interact {
      */
     private boolean finished(ClientLevel level, Dig d) {
         BlockState now = level.getBlockState(d.pos);
+        if (d.guard != null) {
+            if (now.isAir()) {
+                d.predictedAir = true;
+                if (!d.confirmedAir) {
+                    if (System.currentTimeMillis() - d.startMs > DIG_TIMEOUT_MS) abort("timeout");
+                    return true; // wait without swinging until the server confirms the actual cell
+                }
+            } else if (d.predictedAir || Block.getId(now) != d.guard.stateId()) {
+                abort("changed");
+                return true;
+            }
+        }
         if (now.getBlock() == d.block) {
             return false;
         }

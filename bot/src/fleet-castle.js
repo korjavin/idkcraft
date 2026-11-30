@@ -127,4 +127,4 @@ function isCurrent(bot, st) {
   return role(bot) === 'member' && status(bot, st) === 'current'
 }
 
-module.exports = { role, begin, read, publish, noteSearch, lastSearch, retire, cancelSearch, ticketOf, status, isCurrent }
+module.exports = { role, begin, filename, read, publish, noteSearch, lastSearch, retire, cancelSearch, ticketOf, status, isCurrent }

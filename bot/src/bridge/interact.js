@@ -75,11 +75,15 @@ function installInteract(bot) {
   // mineflayer dig(block, forceLook, digFace): resolves when the block is
   // gone (the mod's dig.done = the client saw air), rejects 'Digging
   // aborted' on stopDigging and on the mod's dig.abort (reason appended).
-  bot.dig = async (block, forceLook, digFace, canDig) => {
+  bot.dig = async (block, forceLook, digFace, canDig, guard) => {
+    if (guard !== undefined && (!guard || bot.supportsGuardedDig !== true ||
+        !Number.isSafeInteger(guard.expectedStateId) || guard.expectedStateId < 0 ||
+        typeof guard.dimension !== 'string' || !guard.dimension || typeof guard.consume !== 'function' ||
+        typeof canDig !== 'function')) throw new Error('guarded dig unavailable or invalid')
     if (block === null || block === undefined) throw new Error('dig was called with an undefined or null block')
     if (digTimeOf(bot, block) === Infinity) throw new Error(`dig time for ${block.name ?? block} is Infinity`)
     if (!block.position) throw new Error('dig: block has no position')
-    if (bot.targetDigBlock) bot.stopDigging()
+    if (!guard && bot.targetDigBlock) bot.stopDigging()
     // The mod's tool pick sees the hotbar only: a best tool in the main pack
     // (slot < 36) is equipped first, else stone is hit with whatever is held.
     try {
@@ -98,12 +102,22 @@ function installInteract(bot) {
     }
     await withBaritonePaused(bot, () => new Promise((resolve, reject) => {
       if (canDig && !canDig()) throw Object.assign(new Error('dig superseded'), { code: 'STALE_INTERACTION' })
+      if (guard && (guard.dimension !== bot.game.dimension || bot.blockAt(block.position)?.stateId !== guard.expectedStateId)) {
+        throw Object.assign(new Error('guarded dig target changed'), { code: 'STALE_INTERACTION' })
+      }
+      if (guard && bot._dig) throw Object.assign(new Error('guarded dig busy'), { code: 'STALE_INTERACTION' })
       // A dig that slipped in during the #pause round-trip is superseded
       // here (its own pre-await stopDigging saw no target yet).
       if (bot._dig && settle(bot._dig, new Error('Digging aborted'))) {
         bot.transport.call('dig.abort', {}).catch((e) => failLog('dig.abort', e))
       }
       const d = { id: (bot._digSeq = (bot._digSeq | 0) + 1), pos, block, resolve, reject, guard: null, t0: Date.now(), expect: digTimeOf(bot, block) }
+      const params = { ...pos, face, look, id: d.id }
+      if (guard) {
+        params.expectedStateId = guard.expectedStateId
+        params.dimension = guard.dimension
+        if (guard.consume() !== true) throw Object.assign(new Error('guarded dig refused'), { code: 'STALE_INTERACTION' })
+      }
       bot._dig = d
       bot.targetDigBlock = block // stuck.js / deep.js read this mid-dig
       d.guard = setTimeout(() => {
@@ -112,7 +126,7 @@ function installInteract(bot) {
         }
       }, DIG_GUARD_MS)
       if (typeof d.guard.unref === 'function') d.guard.unref()
-      bot.transport.call('dig.start', { ...pos, face, look, id: d.id }).then((r) => {
+      bot.transport.call(guard ? 'dig.guarded' : 'dig.start', params).then((r) => {
         d.rpcMs = Date.now() - d.t0 // neuc.67: the start leg of wall (the mod creates the dig before it replies)
         // The mod's tool pick is selection-only: no inventory.update carries it.
         if (r && typeof r.selected === 'number' && r.selected !== bot.quickBarSlot) {

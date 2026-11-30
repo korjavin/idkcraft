@@ -1,0 +1,156 @@
+'use strict'
+
+const { test } = require('node:test')
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const { createHash } = require('node:crypto')
+const Vec3 = require('vec3')
+const { setup, names, owner, key } = require('./fixtures/fleet-castle')
+const fleet = require('../src/fleet-castle')
+const blueprint = require('../src/castle')
+const castle = require('../src/behaviours/castle')
+const permit = require('../src/fleet-cap-permit')
+
+const settle = () => new Promise(resolve => setImmediate(resolve))
+
+function site(t) {
+  const { client, blocks, dir } = setup(t)
+  const members = names.slice(0, 2).map(client)
+  const props = new Map(), unknown = new Set()
+  const registry = require('minecraft-data')('26.1.2')
+  const dispatches = []
+  for (const c of members) {
+    c.bot.players[owner].entity.yaw = Math.PI
+    c.say('build castle 80')
+    c.bot.supportsGuardedDig = true
+    const read = c.bot.blockAt.bind(c.bot)
+    c.bot.blockAt = p => {
+      if (unknown.has(key(p))) return null
+      const b = read(p)
+      b.stateId = registry.blocksByName[b.name].defaultState - (props.get(key(p))?.snowy ? 1 : 0)
+      b.getProperties = () => props.get(key(p)) || (b.name === 'grass_block' ? { snowy: false } : {})
+      return b
+    }
+    const shovel = { name: 'diamond_shovel', count: 1 }
+    c.bot.inventory.items = () => [shovel, c.item]
+    c.bot.heldItem = shovel
+    c.tick = async () => { c.activate(); await c.ticker.tick(); await settle() }
+    c.bot.dig = async (b, look, face, valid, guarded) => {
+      assert.ok(guarded, 'only a guarded V2 dig may spend this cap')
+      if (!valid() || !guarded.consume()) return
+      dispatches.push([c.bot.username, key(b.position)])
+      blocks.set(key(b.position), 'air')
+    }
+  }
+  const st = members[0].ctx.castle
+  const p = (dx, dy, dz) => new Vec3(st.site.x + dx, st.site.y + dy, st.site.z + dz)
+  const cap = p(5, 0, 5), other = p(5, 0, 7)
+  const { at } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
+  assert.equal(at.get(key(cap.offset(0, -1, 0))).kind, 'dig')
+  blocks.set(key(cap), 'grass_block')
+  blocks.set(key(other), 'grass_block')
+  const base = fleet.filename(members[0].bot, fleet.ticketOf(st))
+  const binding = Object.fromEntries(['world', 'dimension', 'fleetProject', 'fleetId', 'site', 'rot', 'blueprintVersion'].map(k => [k, st[k]]))
+  const doc = { ...binding, caps: [{ x: cap.x, y: cap.y, z: cap.z, name: 'grass_block', properties: { snowy: false } }] }
+  function scope(permitDoc = doc) {
+    const bytes = JSON.stringify(permitDoc)
+    fs.writeFileSync(base + '.caps-scope.json', JSON.stringify({ ...binding, columns: [[cap.x, cap.z]], permitSha256: createHash('sha256').update(bytes).digest('hex') }))
+    return bytes
+  }
+  function enable() { fs.writeFileSync(base + '.caps-permit.json', scope()) }
+  for (const [i, c] of members.entries()) c.bot.entity.position = cap.offset(i ? -0.5 : 1.5, 0, 0.5)
+  return { client, members, blocks, props, unknown, cap, other, st, base, scope, enable, doc, dir, dispatches }
+}
+
+test('two fleet members spend one exact soil cap; the excluded cap and moat below survive restart and revocation', async t => {
+  const f = site(t)
+  const [a, b] = f.members
+  await a.tick()
+  assert.ok(!f.dispatches.length)
+  f.scope()
+  await a.tick()
+  assert.ok(!f.dispatches.length, 'scope must be safe before grant installation')
+  f.enable()
+  const pause = Promise.withResolvers()
+  a.bot.equip = () => pause.promise
+  await a.tick()
+  assert.equal(a.ctx.digInFlight, true)
+  await b.tick()
+  pause.resolve()
+  await settle()
+  assert.deepEqual(f.dispatches, [[b.bot.username, key(f.cap)]])
+  assert.equal(a.bot.blockAt(f.cap).name, 'air')
+  assert.equal(a.bot.blockAt(f.other).name, 'grass_block')
+  const restart = f.client(b.bot.username)
+  restart.restore()
+  assert.equal(restart.ctx.castle.fleetId, f.st.fleetId)
+  const lower = f.cap.offset(0, -1, 0)
+  assert.equal(a.bot.blockAt(lower).name, 'dirt')
+  f.blocks.set(key(f.cap), 'grass_block') // indistinguishable replacement at the spent location
+  const cut = { ...f.cap, prep: 'cut' }
+  assert.match(permit.inspect(permit.read(restart.bot, restart.ctx.castle), cut, a.bot.blockAt(f.cap)).reason, /already dispatched/)
+  fs.unlinkSync(f.base + '.caps-permit.json')
+  assert.match(permit.inspect(permit.read(a.bot, f.st), cut, a.bot.blockAt(f.cap)).reason, /revoked/)
+  f.enable()
+  assert.match(permit.inspect(permit.read(a.bot, f.st), { ...lower, prep: 'cut' }, a.bot.blockAt(lower)).reason, /outside approved/)
+  a.activate()
+  const planCell = blueprint.absPlan(f.st.site, f.st.rot, f.st.blueprintVersion).at.get(key(lower))
+  castle.digCell(a.bot, a.ctx, a.ctx.castle, planCell, Date.now())
+  await settle()
+  assert.ok(Object.values(a.ctx.castle.blocked).some(entry => entry.why === 'outside approved soil cap'))
+  for (const c of f.members) await c.tick()
+  assert.equal(f.dispatches.length, 1)
+  assert.ok(f.members.every(c => c.ctx.castle.phase === 'prep'))
+})
+
+test('guarded cap validation is repeatable and rejects changed state, occupied terrain, estates, retirement and a switched grant', async t => {
+  const f = site(t)
+  const [a, b] = f.members
+  f.enable()
+  const observed = []
+  a.bot.dig = async (block, look, face, valid, guarded) => {
+    const check = () => observed.push(valid())
+    check()
+    f.props.set(key(f.cap), { snowy: true }); check(); f.props.delete(key(f.cap))
+    f.unknown.add(key(f.cap)); check(); f.unknown.clear()
+    a.bot.players.Visitor = { entity: { position: f.cap.offset(0.5, 1, 0.5) } }; check(); delete a.bot.players.Visitor
+    a.bot.entities = { pig: { type: 'mob', name: 'pig', position: f.cap } }; check(); a.bot.entities = {}
+    f.blocks.set(key(f.cap.offset(0, 1, 0)), 'sand'); check(); f.blocks.delete(key(f.cap.offset(0, 1, 0)))
+    a.ctx.home = { site: f.cap }; check(); a.ctx.home = null
+    b.activate(); b.ctx.home = { site: f.cap, built: true }; b.ticker.saveMemory(); a.activate(); check()
+    fs.unlinkSync(f.dir + '/' + b.bot.username + '.json')
+    const original = fs.readFileSync(f.base + '.caps-permit.json')
+    fs.writeFileSync(f.base + '.caps-permit.json', JSON.stringify({ ...f.doc, rot: 1 })); check()
+    fs.writeFileSync(f.base + '.caps-permit.json', original)
+    check()
+    fleet.retire(a.bot, fleet.ticketOf(f.st)); check()
+    assert.equal(guarded.consume(), false)
+  }
+  await a.tick()
+  assert.deepEqual(observed, [true, false, false, false, false, false, false, false, false, true, false])
+  assert.deepEqual(f.dispatches, [])
+  assert.equal(a.bot.blockAt(f.cap).name, 'grass_block')
+})
+
+test('a revoked grant governs its columns while ordinary cuts elsewhere keep their existing rules', async t => {
+  const f = site(t)
+  const [a] = f.members
+  f.enable()
+  const cut = p => ({ x: p.x, y: p.y, z: p.z, prep: 'cut', kind: 'air' })
+  a.bot.supportsGuardedDig = false
+  await a.tick()
+  assert.equal(f.dispatches.length, 0)
+  assert.equal(a.bot.blockAt(f.cap).name, 'grass_block')
+  a.bot.supportsGuardedDig = true
+  const policy = permit.read(a.bot, f.st)
+  const receipt = permit.inspect(policy, cut(f.cap), a.bot.blockAt(f.cap)).receipt
+  assert.ok(permit.consume(receipt))
+  assert.equal(permit.consume(receipt), false)
+  fs.unlinkSync(f.base + '.caps-permit.json')
+  const revoked = permit.read(a.bot, f.st)
+  assert.match(permit.inspect(revoked, cut(f.cap), a.bot.blockAt(f.cap)).reason, /revoked/)
+  assert.equal(permit.inspect(revoked, cut(f.other), a.bot.blockAt(f.other)), null)
+  fs.writeFileSync(f.base + '.caps-scope.json', '{')
+  assert.match(permit.inspect(permit.read(a.bot, f.st), cut(f.other), a.bot.blockAt(f.other)).reason, /unreadable/)
+  assert.equal(a.bot.blockAt(f.other).name, 'grass_block')
+})

@@ -151,6 +151,66 @@ describe('bridge dig/place (idkcraft-neuc.7)', () => {
     assert.equal(bot.targetDigBlock, null)
   })
 
+  it('sends an exact guarded dig once after equip only when the one-use claim succeeds', async () => {
+    bot.supportsGuardedDig = true
+    const b = bot.blockAt(new Vec3(6, 64, 5))
+    const calls = []
+    const call = transport.call.bind(transport)
+    transport.call = async (method, params) => {
+      if (method !== 'dig.guarded') return call(method, params)
+      calls.push(params)
+      setImmediate(() => transport.inject('dig.done', { ...params, broke: true, stateId: 0 }))
+      return { ok: true }
+    }
+    const events = []
+    const guard = { expectedStateId: b.stateId, dimension: 'overworld', consume: () => { events.push('consume'); return false } }
+    const check = () => { events.push('check'); return true }
+    await assert.rejects(bot.dig(b, undefined, undefined, check, guard), { code: 'STALE_INTERACTION' })
+    assert.deepEqual(calls, [])
+    assert.equal(bot.targetDigBlock, null)
+    guard.consume = () => { events.push('consume'); return true }
+    await bot.dig(b, undefined, undefined, check, guard)
+    assert.deepEqual(events, ['check', 'consume', 'check', 'consume'])
+    assert.deepEqual(calls, [{ x: 6, y: 64, z: 5, face: 'up', look: true, id: 2, dimension: 'overworld', expectedStateId: b.stateId }])
+    assert.deepEqual(transport.state.digLog || [], [])
+  })
+
+  it('refuses old bodies, changed dimensions and exact block states without spending a claim', async () => {
+    const b = bot.blockAt(new Vec3(5, 64, 5))
+    let claims = 0
+    const guard = { expectedStateId: b.stateId, dimension: bot.game.dimension, consume: () => { claims++; return true } }
+    const send = () => bot.dig(b, undefined, undefined, () => true, guard)
+    await assert.rejects(send(), /guarded dig unavailable/)
+    bot.supportsGuardedDig = true
+    bot.game.dimension = 'the_nether'
+    await assert.rejects(send(), { code: 'STALE_INTERACTION' })
+    bot.game.dimension = 'overworld'
+    transport.state.inventory.push({ slot: 12, name: 'diamond_shovel', count: 1 })
+    await bot.refresh()
+    const equipped = Promise.withResolvers()
+    bot.equip = () => equipped.promise
+    const pending = send()
+    transport.inject('block.update', { x: 5, y: 64, z: 5, stateId: REGISTRY.blocksByName.grass_block.defaultState })
+    equipped.resolve()
+    await assert.rejects(pending, { code: 'STALE_INTERACTION' })
+    assert.equal(claims, 0)
+    assert.deepEqual(transport.state.digLog || [], [])
+  })
+
+  it('leaves an active ordinary dig running when a guarded request races it', async () => {
+    transport.state.digScript = 'hang'
+    bot.supportsGuardedDig = true
+    const active = bot.blockAt(new Vec3(6, 64, 5))
+    const pending = bot.dig(active)
+    const other = bot.blockAt(new Vec3(5, 64, 5))
+    const guard = { expectedStateId: other.stateId, dimension: bot.game.dimension, consume: () => assert.fail('spent a claim while busy') }
+    await assert.rejects(bot.dig(other, undefined, undefined, () => true, guard), /guarded dig busy/)
+    assert.equal(bot.targetDigBlock, active)
+    assert.equal(transport.state.digAborts | 0, 0)
+    bot.stopDigging()
+    await assert.rejects(pending, /Digging aborted/)
+  })
+
   it('Baritone pauses across a dig while pathing and resumes after', async () => {
     bot._pathing = true
     await bot.dig(bot.blockAt(new Vec3(5, 64, 5)))
