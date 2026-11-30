@@ -17,6 +17,7 @@ const { goals } = require('mineflayer-pathfinder')
 const castle = require('./castle')
 const { breakable, COST, OK, stuckDeny, stuckCost, relay, KEEP, recoverNote } = require('./behaviours/util')
 const { countItems } = require('./perception')
+const temporaryEgress = require('./temporary-egress')
 
 const WINDOW_MS = 60000
 const DISTINCT = 3
@@ -198,6 +199,10 @@ function trapsSelf(bot, cell) {
 // Record noPath targets; true = the escape owns this tick.
 function tick(bot, ctx, now = Date.now()) {
   if (!bot.entity || !bot.entity.position || typeof bot.blockAt !== 'function') return false
+  const repair = temporaryEgress.maintain(bot, ctx, now)
+  if (repair !== null) return repair
+  const quarry = temporaryEgress.retry(bot, ctx, now)
+  if (quarry !== null) return quarry
   const s = st(ctx)
   const p = bot.entity.position
   const feet = { x: Math.floor(p.x), y: Math.floor(p.y), z: Math.floor(p.z) }
@@ -222,6 +227,7 @@ function tick(bot, ctx, now = Date.now()) {
     s.coolUntil = now + WINDOW_MS
     return false
   }
+  if (temporaryEgress.isQuarryReturn(bot, ctx, now)) return temporaryEgress.start(bot, ctx, now)
   s.trapped = true
   ctx.enclosedUntil = Date.now() + GRACE_MS // recover: own-cell digs allowed, no sidestep shuffle
   log(`enclosed at ${feet.x},${feet.y},${feet.z}`)
@@ -378,6 +384,7 @@ function runUp(bot, ctx, ep, feet, walk, finish, fail) {
 
 // A stall-chooser pick (task.js genericTick) ends the episode.
 function reset(ctx) { sessions.delete(ctx); ctx.enclosedUntil = 0 }
-module.exports = { tick, reset, stuckDeny, stuckCost, pickExit, pickExits, trapsSelf, WINDOW_MS, DISTINCT, LAYERS, MAX_OWN }
+module.exports = { tick, reset, suspendTemporaryEgress: temporaryEgress.suspend, quarryHeld: temporaryEgress.held,
+  stuckDeny, stuckCost, pickExit, pickExits, trapsSelf, WINDOW_MS, DISTINCT, LAYERS, MAX_OWN }
 // Late require: recover pulls in much of the behaviour tree.
 module.exports.pillar = (bot, ctx) => require('./behaviours/recover').pillarUpRun(bot, ctx)

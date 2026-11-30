@@ -2922,7 +2922,11 @@ function digTick(bot, ctx, f, d) {
     try { armHave = cobble(bot) } catch (_) { /* pack unreadable: no reloc below */ }
     f.mineArmHave = armHave
     bot.mine(MINE_ROCK, need, { radius: DIG_RADIUS, forbid, guard }).then(
-      () => { if (settleMine()) finish(bot, ctx, 'done') },
+      () => {
+        if (!settleMine()) return
+        if (d.kind === 'stone') require('../temporary-egress').noteQuarry(bot, ctx)
+        finish(bot, ctx, 'done')
+      },
       (err) => {
         if (!settleMine()) return
         const m = err && err.message
