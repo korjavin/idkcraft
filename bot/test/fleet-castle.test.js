@@ -738,7 +738,8 @@ test('held fleet prep fetches stone, walks without breaking or scaffolding, and 
 test('held ground-course placement rechecks the world and intent at the packet boundary', async t => {
   const { c, st, pos, put, tick } = heldGroundCourse(t)
   const bot = c.bot, ctx = c.ctx
-  bot.entity.position = pos(13, 0, 12).offset(0.5, 0, 0.5)
+  // Keep the intended grass-supported cell uniquely nearest across fleet tie-breaks.
+  bot.entity.position = pos(13, 0, 12).offset(0.25, 0, 0.5)
   const cell = pos(13, 0, 13), floor = cell.offset(0, -1, 0)
   const item = { name: 'andesite', count: 128 }
   const equip = Promise.withResolvers()
@@ -776,6 +777,7 @@ test('held ground-course placement rechecks the world and intent at the packet b
   }
   assert.equal(await tick(), 'castle')
   assert.equal(ctx.placeInFlight, true)
+  assert.equal(key(ctx.castleFlight.cell), key(cell))
   put(cell, 'stone')
   equip.resolve()
   await new Promise(resolve => setImmediate(resolve))
