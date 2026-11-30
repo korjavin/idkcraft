@@ -12,7 +12,7 @@ const util = require('../src/behaviours/util')
 
 const settle = () => new Promise(resolve => setImmediate(resolve))
 
-function wall(t) {
+function wall(t, groundStart = false) {
   const { client, blocks } = setup(t)
   let current = client(names[0])
   current.bot.players[owner].entity.yaw = Math.PI
@@ -26,12 +26,12 @@ function wall(t) {
   for (const c of cells) if (c.kind === 'stone' && c.idx !== allowed.idx) st.blocked[`${st.blueprintVersion}:${c.idx}`] = { why: 'fixture', until: Date.now() + 600000 }
   // An upright wall seven blocks above walking grade. The single outside
   // floor block leads to a five-step air-only run along its finished face.
-  for (let x = 32; x <= 38; x++) for (let y = 0; y <= 6; y++) {
+  for (let x = groundStart ? 31 : 32; x <= 38; x++) for (let y = 0; y <= 6; y++) {
     const pos = p(x, y, 35)
     if (at.get(key(pos))?.kind !== 'stone') continue
     blocks.set(key(pos), 'cobblestone')
   }
-  blocks.set(key(p(31, 0, 36)), 'dirt')
+  if (!groundStart) blocks.set(key(p(31, 0, 36)), 'dirt')
   blocks.set(key(p(27, 0, 5)), 'grass_block')
   const edits = []
   function attach(c) {
@@ -41,7 +41,7 @@ function wall(t) {
     bot.registry = data
     bot.entity.type = 'player'
     bot.entity.username = bot.username
-    bot.entity.position = p(31, 1, 36).offset(0.5, 0, 0.5)
+    bot.entity.position = (groundStart ? p(30, 0, 36) : p(31, 1, 36)).offset(0.5, 0, 0.5)
     bot.players[owner].entity.position = p(0, 0, -6)
     bot.players[owner].entity.username = owner
     bot.players[owner].entity.type = 'player'
@@ -119,7 +119,7 @@ test('wall owner builds a visible stair, places structural stone, and cleans it 
 
 test('stairs reserve structural stock and require a grounded actor through dispatch', async t => {
   const f = wall(t), c = f.member()
-  c.item.count = castle.reserveOf('stone') + rec.MAX_STEPS
+  c.item.count = castle.reserveOf('stone') + 5
   assert.equal(castle.menuFact(c.bot, c.ctx), 'stone-none')
   assert.equal(require('../src/behaviours/castlefetch').demand(c.bot, c.ctx).short, 1)
   assert.equal(f.job(), null)
@@ -227,4 +227,13 @@ test('an unreachable next step releases the goal, keeps the confirmed step, and 
   for (let i = 0; i < 80 && f.job().mode !== 'finished'; i++) await f.tick()
   assert.equal(f.job().mode, 'finished')
   assert.equal(c.bot.blockAt(f.target).name, 'cobblestone')
+})
+
+test('a ground-level approach uses six empty risers to reach the wall and restores every step', async t => {
+  const f = wall(t, true)
+  for (let i = 0; i < 80 && f.job()?.mode !== 'finished'; i++) await f.tick()
+  assert.equal(f.job()?.mode, 'finished')
+  assert.deepEqual(f.job().stages, Array(6).fill('restored'))
+  assert.deepEqual(f.edits.filter(([a]) => a === 'structure'), [['structure', key(f.target)]])
+  for (const step of rec.geometry(f.job()).steps) assert.equal(f.member().bot.blockAt(step.pos).name, 'air')
 })
