@@ -72,7 +72,13 @@ test('held fleet prep places successive planned stones from lower, settled footi
   assert.equal(f.bot.blockAt(f.next).name, 'air')
   assert.equal(f.st.phase, 'prep')
 
-  // Keep the same safe feet at grade while placing on the newly laid stone.
+  // The next top face is above a pair of eyes at grade. A peer-laid
+  // adjacent foundation gives this bot a higher, still settled stance.
+  await f.tick()
+  assert.deepEqual(f.placed, [key(f.upper)])
+  const step = f.pos(13, 0, 21)
+  f.put(step, 'cobblestone')
+  f.feet(step.offset(0, 1, 0))
   assert.equal(await f.tick(), 'castle')
   assert.deepEqual(f.placed, [key(f.upper), key(f.next)])
   assert.equal(f.bot.blockAt(f.blocker).name, 'grass_block')
@@ -87,6 +93,40 @@ test('held fleet prep places successive planned stones from lower, settled footi
   for (let i = 0; i < 4 && f.st.phase === 'prep'; i++) await f.tick()
   assert.equal(f.st.phase, 'body')
   assert.equal(f.ctx.castle, f.st)
+})
+
+test('a funded wall cell uses a connected non-adjacent stance and rechecks the support ray after equip', async t => {
+  const f = setup(t)
+  const cell = f.pos(14, 3, 21)
+  // A three-high wall has clear standing space on top, disconnected from grade.
+  // A settled two-block column three blocks away has a one-step stone approach.
+  const ledge = f.pos(13, 1, 19), step = f.pos(13, 0, 18)
+  for (const [x, z, height] of [[14, 21, 3], [13, 19, 2], [13, 18, 1]]) {
+    for (let dy = 0; dy < height; dy++) f.put(f.pos(x, dy, z), 'cobblestone')
+  }
+  for (const c of f.at.values()) if (c.kind === 'stone' && key(c) !== key(cell)) {
+    f.st.blocked[`80003:${c.idx}`] = { until: Infinity, why: 'fixture' }
+  }
+  f.feet(step.offset(0, 0, -3))
+  assert.equal(await f.tick(), 'castle')
+  const walk = f.ctx.fleetCastleWalk
+  assert.ok(walk?.goal)
+  assert.deepEqual([walk.goal.x, walk.goal.y, walk.goal.z], [ledge.x, ledge.y + 1, ledge.z])
+  assert.equal(f.movement.canDig, false)
+  assert.equal(f.movement.allow1by1towers, false)
+  const stand = ledge.offset(0, 1, 0)
+  f.feet(stand)
+  const obstruction = f.pos(14, 3, 20)
+  const old = f.bot.equip
+  f.bot.equip = async (...args) => { await old(...args); f.put(obstruction, 'stone') }
+  await f.tick()
+  assert.deepEqual(f.placed, [])
+  f.bot.equip = old
+  f.put(obstruction, 'air')
+  await f.tick()
+  assert.deepEqual(f.placed, [key(cell)])
+  assert.equal(f.st.phase, 'prep')
+  assert.deepEqual(f.digs, [])
 })
 
 test('held fleet prep skips missing, wrong, or unresolved supports in other stone columns', async t => {
@@ -239,4 +279,18 @@ test('held prep replaces only ground-level short grass and builds on the verifie
   assert.equal(f.bot.blockAt(f.blocker).name, 'grass_block')
   assert.equal(f.st.phase, 'prep')
   assert.deepEqual(f.digs, [])
+})
+
+test('a peer closing the approach invalidates the cached connection before issuing a walk', t => {
+  const f = setup(t)
+  const stance = require('../src/fleet-stone-stance')
+  const s = f.pos(13, 0, 18)
+  const mid = s.offset(0, 0, 1)
+  const end = mid.offset(0, 0, 1)
+  const safe = (bot, p) => p.x === s.x && p.y === s.y && p.z >= s.z && p.z <= end.z && bot.blockAt(p).name === 'air'
+  const start = s.offset(0.5, 0, 0.5)
+  const area = stance.connected(f.bot, {}, start, safe, f.st.site, { w: 56, d: 49 })
+  assert.ok(stance.routeClear(f.bot, area, start, end, safe))
+  f.put(mid, 'cobblestone')
+  assert.equal(stance.routeClear(f.bot, area, start, end, safe), false)
 })

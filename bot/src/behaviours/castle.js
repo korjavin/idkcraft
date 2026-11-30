@@ -30,6 +30,7 @@ const { goals } = require('mineflayer-pathfinder')
 const blueprint = require('../castle')
 const fleetCastle = require('../fleet-castle')
 const capPermit = require('../fleet-cap-permit')
+const stoneStance = require('../fleet-stone-stance')
 const memory = require('../memory')
 const farmPlan = require('../farm-plan')
 const access = require('../reach')
@@ -1187,9 +1188,10 @@ function independentStone(bot, ctx, st, prepColumns, now) {
     cache.stoneOffset = Math.floor(Math.random() * cells.length)
   }
   const distance = c => (c.x - pos.x) ** 2 + (c.y - pos.y) ** 2 + (c.z - pos.z) ** 2
-  const reach = Math.ceil(build.PLACE_REACH + 1.6)
-  const top = st.site.y + blueprint.siteTop(st.blueprintVersion)
+  let area
+  const feet = new Vec3(Math.floor(pos.x), Math.floor(pos.y), Math.floor(pos.z))
   const pinned = ctx.fleetCastleWalk?.stone
+  let noStand = false
   let gate = null
   for (const course of cache.stoneCourses) {
     if (!course) continue
@@ -1199,27 +1201,39 @@ function independentStone(bot, ctx, st, prepColumns, now) {
     const offset = cache.stoneOffset % options.length
     const near = options.slice(offset).concat(options.slice(0, offset))
     near.sort((a, b) => (b.idx === pinned) - (a.idx === pinned) || distance(a) - distance(b))
+    const workable = []
     for (const c of near) {
       const hold = st.blocked?.[bkey(st, c.idx)]
       if (hold?.retired || hold?.until > now) { gate ??= hold.why || 'cell cooling down'; continue }
+      const visible = stoneStance.seesTop(bot, pos, c)
+      const knownArea = cache.stoneWalkArea
+      if (!visible && knownArea?.visited.has(`${feet.x},${feet.y},${feet.z}`) && knownArea.misses.get(c.idx) > now) {
+        noStand = true
+        continue
+      }
       const reason = independentStoneGate(bot, st, c)
       if (reason) { gate ??= reason; continue }
-      const minY = c.dy === 0 ? c.y : Math.max(st.site.y, c.y - reach)
-      const maxY = c.dy === 0 ? c.y : Math.min(top, c.y + reach)
-      let stand = null
-      for (let y = minY; y <= maxY; y++) {
-        for (const [dx, dz] of SIDESTEPS) {
-          const p = { x: c.x + dx, y, z: c.z + dz }
-          if (stand && distance(p) >= distance(stand)) continue
-          if (prepColumns.has(`${p.x},${p.z}`) || !reachable(bot, c, { x: p.x + 0.5, y, z: p.z + 0.5 })) continue
-          if (independentStoneStand(bot, st, c, p, prepColumns)) stand = p
+      const result = { cell: c, prepColumns, funded: usable(bot, 'stone', ctx) > 0, left: options.length }
+      if (visible && independentStoneStand(bot, st, c, feet, prepColumns)) return { ...result, stand: feet }
+      workable.push(result)
+    }
+    for (const result of workable) {
+      const c = result.cell
+      area ||= stoneStance.connected(bot, cache, pos, safeStoneStand, st.site, blueprint.siteDimensions(st.rot, st.blueprintVersion))
+      if (!(area.misses.get(c.idx) > now)) {
+        const stand = stoneStance.nearest(bot, area, pos, c, p => independentStoneStand(bot, st, c, p, prepColumns))
+        if (stand) {
+          if (stoneStance.routeClear(bot, area, pos, stand, safeStoneStand)) return { ...result, stand }
+          // Re-flood on the next read. Never dispatch the stale walk.
+          cache.stoneWalkArea = null
+          return { gate: 'connected approach changed' }
         }
+        area.misses.set(c.idx, now + OCC_WAIT_MS)
       }
-      if (!stand) { gate ??= 'no readable clear stance'; continue }
-      return { cell: c, stand, prepColumns, funded: usable(bot, 'stone', ctx) > 0, left: options.length }
+      noStand = true
     }
   }
-  return { gate: gate || 'all stone course targets already laid or in pending prep columns' }
+  return { gate: noStand ? 'no connected stance with a clear support face' : gate || 'all stone course targets already laid or in pending prep columns' }
 }
 
 function safeStoneStand(bot, p) {
@@ -1247,8 +1261,8 @@ function stoneCourseColumnGate(bot, st, p) {
 }
 
 function independentStoneStand(bot, st, c, p, prepColumns) {
-  if (!safeStoneStand(bot, p)) return false
-  return c.dy === 0 || (p.y >= st.site.y && !prepColumns.has(`${p.x},${p.z}`) && !stoneCourseColumnGate(bot, st, p))
+  if (prepColumns.has(`${p.x},${p.z}`) || !safeStoneStand(bot, p)) return false
+  return c.dy === 0 || (p.y >= st.site.y && !stoneCourseColumnGate(bot, st, p))
 }
 
 function independentStoneGate(bot, st, c) {
@@ -4441,7 +4455,7 @@ function safeFleetArrival(bot, ctx, st, local, now, cap = false) {
   const walk = ctx.fleetCastleWalk
   if (walk?.stone != null && walk.goal !== bot.pathfinder.goal) { stopStoneWalk(bot, ctx); return }
   if (bot.pathfinder.goal && bot.pathfinder.goal !== ctx.castleGoal && bot.pathfinder.isMoving()) return
-  const ready = cap ? inReach(bot, c) && safeStoneStand(bot, feet) : reachable(bot, c) && independentStoneStand(bot, st, c, feet, local.prepColumns)
+  const ready = cap ? inReach(bot, c) && safeStoneStand(bot, feet) : stoneStance.seesTop(bot, p, c) && independentStoneStand(bot, st, c, feet, local.prepColumns)
   if (!ready) {
     const stand = local.stand
     if (walk?.stone === c.idx && walk.goal === bot.pathfinder.goal && walk.gen === stepGen(ctx) &&
@@ -4470,7 +4484,7 @@ function workIndependentStone(bot, ctx, st, local, now) {
   const gen = stepGen(ctx)
   const allowed = () => {
     const pos = bodyPos(bot)
-    return ctx.castle === st && st.phase === 'prep' && ctx.step === 'castle' && gen === stepGen(ctx) && reachable(bot, c) && pos &&
+    return ctx.castle === st && st.phase === 'prep' && ctx.step === 'castle' && gen === stepGen(ctx) && pos && stoneStance.seesTop(bot, pos, c) &&
       independentStoneStand(bot, st, c, { x: Math.floor(pos.x), y: Math.floor(pos.y), z: Math.floor(pos.z) }, local.prepColumns) &&
       usable(bot, 'stone', ctx) > 0 && !independentStoneGate(bot, st, c)
   }
