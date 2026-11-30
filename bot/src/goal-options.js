@@ -317,6 +317,9 @@ function plainSteps(bot, ctx, kind = null) {
 // Full option list for a goal kind. `logSkip` collects unavailable reasons
 // (the caller logs them). Returns [{ id, step, unlock, criterion }].
 function goalOptions(bot, ctx, kind, logSkip = null) {
+  if (kind === 'castle' && require('./goal').fleetPrepWaiting(bot, ctx)) {
+    return [{ id: 'castle', step: 'castle', unlock: null, criterion: 'recheck local prep and structural access' }]
+  }
   const out = []
   const skip = (id, why) => {
     try {
