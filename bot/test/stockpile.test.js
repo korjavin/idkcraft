@@ -203,6 +203,149 @@ describe('V2 capacity banking', () => {
       ? { name: 'chest', position: pos(2, 64, 0) } : blockAt(p)
   }
 
+  function directStone(t) {
+    const state = heldStone(t)
+    const { bot, ctx, sources } = state
+    // The stone quarry has no source hold, so the real fetch uses its
+    // normal storage/dig ladder. Another material keeps its own hold.
+    delete sources.kinds.stone
+    sources.kind = 'torch'
+    bot.heldItem = bot.inv[0]
+    return state
+  }
+
+  it('resumes direct stone from another work step after real inventory room returns', async t => {
+    const { bot, ctx, fetch, sources } = directStone(t)
+    assert.ok(!fetch.demand(bot, ctx).acquire)
+    fetch(bot, ctx)
+    assert.equal(ctx.stepStatus, 'failed:castlefetch-pack-full')
+    assert.notEqual((await decide(bot, ctx)).action, 'castlefetch')
+    for (let i = 0; i < 3; i++) {
+      assert.equal(fetch.demand(bot, ctx), null)
+      assert.notEqual((await decide(bot, ctx)).action, 'castlefetch')
+    }
+    assert.equal(bot.mine.mock.callCount(), 0)
+    assert.equal(bot.tossStack.mock.callCount(), 0)
+    bot.inv[2] = { name: 'dirt', count: 12 }
+    assert.equal(fetch.demand(bot, ctx), null, 'a partial dirt stack cannot accept mixed quarry drops')
+    bot.inv.pop()
+    assert.equal((await decide(bot, ctx)).action, 'castlefetch')
+    assert.ok(!fetch.demand(bot, ctx).acquire)
+    assert.equal(ctx.stepFail.castlefetch, sources)
+    bot.entity.position = pos(-45, 64, 0)
+    bot.blockAt = () => null
+    fetch(bot, ctx)
+    assert.equal(bot.mine.mock.callCount(), 1)
+  })
+
+  it('starts a bounded bank when a direct stone route becomes available after the terminal tick', async t => {
+    const { bot, ctx, fetch, sources } = directStone(t)
+    let now = Date.now()
+    t.mock.method(Date, 'now', () => now)
+    fetch(bot, ctx)
+    assert.equal(ctx.stepStatus, 'failed:castlefetch-pack-full')
+    assert.notEqual((await decide(bot, ctx)).action, 'stockpile')
+    adoptChest(bot, ctx)
+    now += 5100
+    assert.equal((await decide(bot, ctx)).action, 'stockpile')
+    assert.equal(ctx.capacityBank.step, 'castlefetch')
+    await deposit(bot, ctx)
+    assert.ok(ctx.capacityBank.ready)
+    assert.equal((await decide(bot, ctx)).action, 'castlefetch')
+    assert.equal(ctx.stepFail.castlefetch, sources)
+    assert.equal(bot.tossStack.mock.callCount(), 0)
+  })
+
+  it('lays a direct stone partial from a full pack without claiming the quarry has failed', async t => {
+    const { bot, ctx, fetch, sources } = directStone(t)
+    fetch(bot, ctx)
+    assert.equal(ctx.stepStatus, 'failed:castlefetch-pack-full')
+    await decide(bot, ctx)
+    // The bag is still full. Eight stones above the reserve can already
+    // be laid, less than a full building batch.
+    bot.inv[2] = { name: 'andesite', count: 32 }
+    bot.blockAt = () => null
+    require('../src/behaviours/castle').menuFact.mock.restore()
+    assert.equal(goalFacts(bot, ctx).castle, 'stone-some')
+    require('../src/step').stepDone(ctx)
+    assert.equal((await decide(bot, ctx)).action, 'castle')
+    assert.equal(ctx.stepFail.castlefetch, sources)
+    assert.equal(sources.kinds.stone, undefined)
+    assert.equal(bot.mine.mock.callCount(), 0)
+  })
+
+  it('immediately lays a direct partial when the chestless reserve holds the last slot', async t => {
+    const { bot, ctx, fetch, sources } = directStone(t)
+    bot.players = {}
+    bot.inv.pop()
+    bot.inv[2] = { name: 'andesite', count: 32 }
+    bot.blockAt = () => null
+    require('../src/behaviours/castle').menuFact.mock.restore()
+    assert.equal(bot.inventory.emptySlotCount(), 1)
+    assert.equal(stockpile.roomForDrop(bot, ctx), false)
+    assert.equal(goalFacts(bot, ctx).castle, 'stone-some')
+    fetch(bot, ctx)
+    assert.equal(ctx.stepStatus, 'done')
+    assert.ok(stockpile.acquireCapacity(ctx, 'stone'))
+    assert.equal((await decide(bot, ctx)).action, 'castle')
+    assert.equal(ctx.stepFail.castlefetch, sources)
+    assert.equal(sources.kinds.stone, undefined)
+    assert.equal(bot.mine.mock.callCount(), 0)
+    assert.equal(bot.tossStack.mock.callCount(), 0)
+  })
+
+  it('banks a direct stone capacity failure immediately when a safe chest is already available', async t => {
+    const { bot, ctx, fetch, sources } = directStone(t)
+    adoptChest(bot, ctx)
+    // The source chest was tried before digging. It can still take a deposit.
+    ctx.castleFetch = { kind: 'stone', chestDone: true, chestTried: new Set(['2,64,0']) }
+    fetch(bot, ctx)
+    assert.equal(ctx.stepStatus, 'failed:castlefetch-pack-full')
+    assert.equal((await decide(bot, ctx)).action, 'stockpile')
+    await deposit(bot, ctx)
+    assert.ok(ctx.capacityBank.ready)
+    assert.equal((await decide(bot, ctx)).action, 'castlefetch')
+    assert.equal(ctx.stepFail.castlefetch, sources)
+  })
+
+  it('only wakes the same direct stone project while ordinary safe work still needs stone', async t => {
+    const { bot, ctx, fetch } = directStone(t)
+    let now = Date.now()
+    t.mock.method(Date, 'now', () => now)
+    fetch(bot, ctx)
+    await decide(bot, ctx)
+    adoptChest(bot, ctx)
+    now += 5100
+    const wait = stockpile.acquireCapacity(ctx, 'stone')
+    assert.ok(wait)
+    ctx.paused = true
+    await decide(bot, ctx)
+    assert.ok(!ctx.capacityBank)
+    ctx.paused = false
+    ctx.llmOrder = { explicit: true }
+    await decide(bot, ctx)
+    assert.ok(!ctx.capacityBank)
+    ctx.llmOrder = null
+    bot.time.timeOfDay = 18000
+    await decide(bot, ctx)
+    assert.ok(!ctx.capacityBank)
+    bot.time.timeOfDay = 6000
+    bot.entities = { 1: { type: 'mob', name: 'zombie', position: pos(2, 64, 0) } }
+    await decide(bot, ctx)
+    assert.ok(!ctx.capacityBank)
+    bot.entities = {}
+    ctx.castleWord.left = 0
+    await decide(bot, ctx)
+    assert.ok(!ctx.capacityBank)
+    ctx.castleWord.left = 100
+    ctx.castle = { ...ctx.castle, site: pos(25, 64, 0) }
+    await decide(bot, ctx)
+    assert.equal(stockpile.acquireCapacity(ctx, 'stone'), null)
+    assert.ok(!ctx.capacityBank)
+    assert.equal(bot.calls.deposits.length, 0)
+    assert.equal(bot.mine.mock.callCount(), 0)
+  })
+
   it('retains the actual acquire capacity failure until a free slot allows the owed stone again', async t => {
     const { bot, ctx, fetch, sources } = heldStone(t)
     assert.equal(fetch.demand(bot, ctx).acquire, true)

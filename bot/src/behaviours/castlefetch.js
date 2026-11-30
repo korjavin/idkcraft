@@ -2710,6 +2710,20 @@ function handRock(bot, ctx, bp, forbid) {
   return best
 }
 
+function quarryPackFull(bot, ctx, f) {
+  if (ordinaryStorageWork(ctx)) {
+    if (f?.kind === 'stone') {
+      stockpileMod.holdAcquireCapacity(ctx, 'stone')
+      if (castleMod.usable(bot, 'stone', ctx, ctx.castleWord?.left) > 0) {
+        f.partialPack = true
+        finish(bot, ctx, 'done')
+        return
+      }
+    }
+  } else if (stockpileMod.tossJunk(bot, ctx)) return
+  finish(bot, ctx, 'failed:castlefetch-pack-full')
+}
+
 function digTick(bot, ctx, f, d) {
   const bp = bodyPos(bot)
   if (!bp) { spend(f, 'other'); return }
@@ -2717,7 +2731,7 @@ function digTick(bot, ctx, f, d) {
   if (!hasPickaxe(bot) && process.env.BOT_BODY !== 'baritone') { spend(f, 'other'); finish(bot, ctx, 'done'); return } // equip rearms first
   if (!roomForDrop(bot, ctx)) {
     spend(f, 'other')
-    if (ordinaryStorageWork(ctx) || !stockpileMod.tossJunk(bot, ctx)) finish(bot, ctx, 'failed:castlefetch-pack-full')
+    quarryPackFull(bot, ctx, f)
     return
   }
   // Mid-leg pick upgrade (idkcraft-vmzq.20): the first fetch digs on a
@@ -2886,11 +2900,16 @@ function digTick(bot, ctx, f, d) {
     }
     ctx.castleFetchInFlight = true
     ctx.castleFetchFlight = 'dig' // in-flight ticks keep bucketing as dig
-    ctx.castleFetchMine = true // a bridge mine owns the tick (not a v1 flight): pack-full can cancel it below
+    // A canceled bridge call can settle after a replacement mine has started.
+    const mine = ctx.castleFetchMine = Symbol('castlefetch mine')
     spend(f, 'dig')
     const gen = stepGen(ctx) // round-1 core-1: a late settle must not finish a step that is gone
-    const settleMine = () => { ctx.castleFetchInFlight = false; ctx.castleFetchMine = false }
-    const settled = () => isFinished(ctx.stepStatus) || stale(ctx, gen) || (ctx.step && ctx.step !== 'castlefetch')
+    const settleMine = () => {
+      if (ctx.castleFetchMine !== mine) return false
+      ctx.castleFetchInFlight = false
+      ctx.castleFetchMine = false
+      return !isFinished(ctx.stepStatus) && !stale(ctx, gen) && (!ctx.step || ctx.step === 'castlefetch')
+    }
     // A goal key while the mine owns the body (round-3 core-3): stopOnce
     // gates on lastGoalKey !== 'idle' before it ever reads the goal, so a
     // mine started from a parked tick would survive an owner stop.
@@ -2903,10 +2922,9 @@ function digTick(bot, ctx, f, d) {
     try { armHave = cobble(bot) } catch (_) { /* pack unreadable: no reloc below */ }
     f.mineArmHave = armHave
     bot.mine(MINE_ROCK, need, { radius: DIG_RADIUS, forbid, guard }).then(
-      () => { settleMine(); if (!settled()) finish(bot, ctx, 'done') },
+      () => { if (settleMine()) finish(bot, ctx, 'done') },
       (err) => {
-        settleMine()
-        if (settled()) return
+        if (!settleMine()) return
         const m = err && err.message
         // mine-stopped settles quietly (round-2 core-2): a fight borrowing
         // the body keeps step/gen, and finish's clearGoal would kill its
@@ -3181,7 +3199,7 @@ function castlefetch(bot, ctx, target, state) {
       ctx.castleFetchMine = false
       ctx.castleFetchInFlight = false
       try { if (bot && typeof bot.cancelMine === 'function') bot.cancelMine(new Error('mine-stopped')) } catch (_) { /* cancel best-effort */ }
-      if (ordinaryStorageWork(ctx) || !stockpileMod.tossJunk(bot, ctx)) finish(bot, ctx, 'failed:castlefetch-pack-full')
+      quarryPackFull(bot, ctx, ctx.castleFetch)
       return
     }
     return

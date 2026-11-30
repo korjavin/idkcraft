@@ -1314,8 +1314,8 @@ function fallbackCapacityBank(bot, ctx, trip) {
 
 function canBankCapacity(bot, ctx) { return !!capacityBankRoute(bot, ctx) }
 
-// A full acquire can happen while both the quarry and the bank are unavailable.
-// Keep the inventory wait independent of the quarry's per-kind/site record.
+// Either a direct quarry or a held material's acquire leg can fill its pack.
+// The inventory wait is independent of the quarry's per-kind/site record.
 function holdAcquireCapacity(ctx, kind) {
   if (!ctx.castleAcquirePack || ctx.castleAcquirePack.project !== ctx.castle) ctx.castleAcquirePack = { project: ctx.castle, kinds: {} }
   ctx.castleAcquirePack.kinds[kind] = { kind, project: ctx.castle, status: 'failed:castlefetch-pack-full' }
@@ -1332,7 +1332,7 @@ function acquireBodyBusy(ctx) {
 }
 
 function acquireCanResume(bot, ctx, hold) {
-  return !acquireBodyBusy(ctx) && capacityRoom(bot, ctx, { slots: 0, step: 'castlefetch', hold })
+  return ordinaryStorageWork(ctx) && !acquireBodyBusy(ctx) && capacityRoom(bot, ctx, { slots: 0, step: 'castlefetch', hold })
 }
 
 function releaseAcquireCapacity(ctx, hold) {
