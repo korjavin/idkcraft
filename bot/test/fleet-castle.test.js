@@ -648,7 +648,7 @@ test('fleet prep reports a required protected log, structure or occupied cell an
   delete c.bot.players.Visitor
   c.bot.entity.position = chest.offset(1.5, 0, 0.5)
   t.mock.timers.tick(100000)
-  for (let i = 0; i < 20 && !c.bot.placed.length; i++) await tick()
+  for (let i = 0; i < 20 && st.phase === 'prep'; i++) await tick()
   assert.deepEqual(trail, [key(safe), key(chest)])
   assert.equal(st.phase, 'body')
   assert.ok(c.bot.placed.length > 0)
@@ -723,4 +723,181 @@ test('a below-feet trap does not mask protection on a required prep log', async 
   assert.deepEqual(trail, [])
   assert.ok(c.ctx.castle.status.includes('(protected)'), c.ctx.castle.status)
   assert.equal(c.ctx.castle.phase, 'prep')
+})
+
+// Scale and entrance orientation from the held project; translate the world
+// to the test origin. The bridge deck below the raised yard still needs prep.
+function heldGroundCourse(t) {
+  const { client, blocks } = setup(t)
+  const c = client(names[0])
+  c.bot.players[owner].entity.yaw = Math.PI
+  c.say('build castle 80')
+  const st = c.ctx.castle
+  assert.equal(st.rot, 0)
+  const pos = (dx, dy, dz) => new Vec3(st.site.x + dx, st.site.y + dy, st.site.z + dz)
+  const put = (p, name) => blocks.set(key(p), name)
+  const log = pos(27, -1, 1), yard = pos(27, 0, 5), ground = pos(13, -1, 13)
+  put(log, 'oak_log')
+  put(yard, 'grass_block')
+  put(ground, 'grass_block')
+  const { cells, at } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
+  const stones = cells.filter(c => c.kind === 'stone' && c.y === st.site.y)
+  for (const c of stones.slice(-7)) put(c, 'chest')
+  const dependent = stones.at(-8)
+  const raised = new Vec3(dependent.x, dependent.y + 1, dependent.z)
+  while (at.has(key(raised))) raised.y++
+  put(raised, 'grass_block') // a protected above-grade cut in an otherwise open stone column
+  const tick = async () => {
+    const action = (await c.ticker.tick()).decision?.action
+    await new Promise(resolve => setImmediate(resolve))
+    return action
+  }
+  return { c, st, ground, log, yard, pos, put, tick, stones, dependent }
+}
+
+test('held fleet prep fetches stone, walks without breaking or scaffolding, and grows on supported ground', async t => {
+  const { c, st, ground, log, yard, pos, tick, dependent } = heldGroundCourse(t)
+  const fetch = require('../src/behaviours/castlefetch')
+  const bot = c.bot, ctx = c.ctx
+  const move = bot.pathfinder.movements = { canDig: true, allow1by1towers: true }
+  bot.inventory.items = () => [{ name: 'stone_pickaxe', count: 1 }]
+  bot.entity.position = pos(13, 0, 0)
+  assert.equal(castle.menuFact(bot, ctx), 'stone-none')
+  assert.equal(ctx.castleWord.left, 168)
+  assert.equal(fetch.demand(bot, ctx).kind, 'stone')
+  assert.equal(await tick(), 'castlefetch')
+  assert.equal(st.progress.done, 0)
+  assert.ok(st.status.includes(`grass_block at ${yard.x} ${yard.y} ${yard.z} (protected yard)`), st.status)
+  assert.ok(ctx.castlePrep.list.every(c => key(c) !== key(log)))
+  assert.equal(st.phase, 'prep')
+  bot.inventory.items = () => [c.item]
+  assert.equal(castle.menuFact(bot, ctx), 'clear')
+  for (let i = 0; i < 4 && !ctx.fleetCastleWalk; i++) await tick()
+  assert.equal(ctx.step, 'castle')
+  const walk = ctx.fleetCastleWalk
+  assert.equal(walk.stone, 0, st.status)
+  assert.equal(move.canDig, false)
+  assert.equal(move.allow1by1towers, false)
+  assert.equal(bot.placed.length, 0)
+  bot.entity.position = new Vec3(walk.goal.x + 0.5, walk.goal.y, walk.goal.z + 0.5)
+  const place = bot.placeBlock.bind(bot)
+  bot.placeBlock = (ref, face, opts) => {
+    assert.equal(key(ref.position), key(ground))
+    assert.equal(ref.name, 'grass_block')
+    assert.deepEqual([face.x, face.y, face.z], [0, 1, 0])
+    assert.ok(opts.canPlace())
+    return place(ref, face)
+  }
+  assert.equal(await tick(), 'castle')
+  assert.equal(bot.placed.length, 1, st.status)
+  assert.equal(bot.blockAt(log).name, 'oak_log')
+  assert.equal(bot.blockAt(yard).name, 'grass_block')
+  assert.equal(bot.blockAt(dependent).name, 'air')
+  castle.menuFact(bot, ctx)
+  assert.equal(st.progress.done, 1)
+  assert.equal(st.phase, 'prep')
+  assert.ok(!bot.chats.some(m => m.includes('site ready')))
+})
+
+test('held ground-course placement rechecks the world and intent at the packet boundary', async t => {
+  const { c, st, pos, put, tick } = heldGroundCourse(t)
+  const bot = c.bot, ctx = c.ctx
+  bot.entity.position = pos(13, 0, 12).offset(0.5, 0, 0.5)
+  const cell = pos(13, 0, 13), floor = cell.offset(0, -1, 0)
+  const item = { name: 'andesite', count: 128 }
+  const equip = Promise.withResolvers()
+  bot.equip = () => equip.promise
+  let checked = false
+  bot.placeBlock = (ref, face, { canPlace }) => {
+    assert.equal(key(ref.position), key(floor))
+    assert.equal(canPlace(), true)
+    for (const [block, name, initial] of [
+      [cell, 'andesite', 'air'], [cell, 'water', 'air'], [cell, 'chest', 'air'],
+      [floor, 'air', 'grass_block'], [floor, 'stone', 'grass_block'],
+      [cell.offset(0, 1, 0), 'grass_block', 'air'],
+    ]) {
+      put(block, name)
+      assert.equal(canPlace(), false, name)
+      put(block, initial)
+    }
+    bot.players.Neighbour = { entity: { position: cell } }
+    assert.equal(canPlace(), false)
+    delete bot.players.Neighbour
+    bot.entities = { sheep: { type: 'mob', name: 'sheep', position: cell } }
+    assert.equal(canPlace(), false)
+    bot.entities = {}
+    bot.inventory.items = () => []
+    assert.equal(canPlace(), false)
+    bot.inventory.items = () => [item]
+    st.phase = 'body'
+    assert.equal(canPlace(), false)
+    st.phase = 'prep'
+    assert.equal(canPlace(), true)
+    c.say('stop')
+    assert.equal(canPlace(), false)
+    checked = true
+    throw Object.assign(new Error('interaction superseded'), { code: 'STALE_INTERACTION' })
+  }
+  assert.equal(await tick(), 'castle')
+  assert.equal(ctx.placeInFlight, true)
+  put(cell, 'stone')
+  equip.resolve()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(ctx.placeInFlight, false)
+  assert.equal(checked, false, 'a peer completed the cell during equip')
+  put(cell, 'air')
+  await tick()
+  assert.ok(checked)
+  assert.equal(bot.placed.length, 0)
+  assert.equal(st.phase, 'prep')
+})
+
+test('a held ground-course approach backs off and yields a borrowed goal intact', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  const { c, pos, tick } = heldGroundCourse(t)
+  const bot = c.bot, ctx = c.ctx
+  bot.entity.position = pos(13, 0, 0)
+  await tick()
+  const first = ctx.fleetCastleWalk
+  assert.ok(first)
+  t.mock.timers.tick(60000)
+  await tick()
+  assert.equal(ctx.fleetCastleWalk, null)
+  assert.ok(Object.values(ctx.castle.blocked).some(b => b.why === 'no safe route'))
+  await tick()
+  assert.notEqual(ctx.fleetCastleWalk.stone, first.stone)
+  const borrower = { x: 25, y: 64, z: 25 }
+  bot.pathfinder.setGoal(borrower)
+  bot.pathfinder.isMoving = () => true
+  await tick()
+  assert.equal(ctx.fleetCastleWalk, null)
+  assert.equal(bot.pathfinder.goal, borrower)
+})
+
+
+test('a protected oak at entrance height holds prep while an occupied last ground stone waits and recovers', async t => {
+  const { c, st, log, put, tick, stones } = heldGroundCourse(t)
+  const bot = c.bot, ctx = c.ctx
+  const oak = log.offset(0, 1, 0)
+  put(log, 'dirt')
+  put(oak, 'oak_log')
+  const cell = stones[0]
+  for (const s of stones.slice(1)) put(s, 'cobblestone')
+  const stand = new Vec3(cell.x + 0.5, cell.y, cell.z - 0.5)
+  bot.entity.position = stand
+  bot.players.Neighbour = { entity: { position: new Vec3(cell.x + 0.5, cell.y, cell.z + 0.5) } }
+  assert.equal(castle.menuFact(bot, ctx), 'blocked')
+  assert.ok(st.status.includes(`oak_log at ${oak.x} ${oak.y} ${oak.z} (protected)`), st.status)
+  assert.ok(st.status.includes('target unreadable or occupied'), st.status)
+  await tick()
+  assert.equal(st.phase, 'prep')
+  assert.equal(bot.placed.length, 0)
+  assert.equal(bot.blockAt(oak).name, 'oak_log')
+  delete bot.players.Neighbour
+  assert.equal(castle.menuFact(bot, ctx), 'clear')
+  for (let i = 0; i < 4 && !bot.placed.length; i++) await tick()
+  assert.deepEqual(bot.placed.map(key), [key(cell)])
+  assert.equal(bot.blockAt(oak).name, 'oak_log')
+  assert.equal(st.phase, 'prep')
+  assert.equal(ctx.castle, st)
 })

@@ -2552,6 +2552,7 @@ module.exports.planBring = planBring
 module.exports.cellOccupied = cellOccupied
 module.exports.cellOccupiedSelf = cellOccupiedSelf
 module.exports.cellOccupiedByPlayer = cellOccupiedByPlayer
+module.exports.cellOccupiedByMob = cellOccupiedByMob
 module.exports.threatenedSelf = threatenedSelf
 module.exports.threatenedByPlayer = threatenedByPlayer
 module.exports.isDiggable = isDiggable
