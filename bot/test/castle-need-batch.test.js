@@ -151,25 +151,62 @@ describe('hot castle lighting on a full pack', () => {
     items.pop()
     ctx.step = 'castlefetch'
     ctx.stepStatus = 'running'
-    bot.entity.position = new Vec3(SITE.x - 50, SITE.y, SITE.z - 50)
+    const entry = new Vec3(SITE.x - 50, SITE.y, SITE.z - 50)
+    const face = entry.offset(3, 0, 0)
+    bot.entity.position = entry.offset(0.5, 0, 0.5)
+    bot.entity.onGround = true
+    bot.game = { dimension: 'overworld', minY: 0, height: SITE.y + 8 }
+    bot.spawnPoint = entry
+    bot.supportsGuardedDig = true
     bot.heldItem = items.find(i => i.name === 'stone_pickaxe')
     bot.findBlocks = () => []
-    const mine = Promise.withResolvers()
-    bot.mine = t.mock.fn(() => mine.promise)
-    for (let tick = 0; tick < 3 && !bot.mine.mock.callCount(); tick++) {
+    bot.mine = t.mock.fn()
+    t.mock.method(require('../src/memory'), 'save', () => true)
+    const atSite = bot.blockAt
+    let rock = true
+    bot.blockAt = p => {
+      if (p.x > face.x + 5) return atSite(p)
+      const lane = p.y >= entry.y && p.z === entry.z && p.x >= entry.x && p.x <= face.x
+      const name = rock && face.equals(p) ? 'andesite' : lane ? 'air' : 'bedrock'
+      return { position: p, name, stateId: { andesite: 2, air: 0, bedrock: 1 }[name], boundingBox: name === 'air' ? 'empty' : 'block' }
+    }
+    const cut = Promise.withResolvers()
+    bot.dig = t.mock.fn(async (block, _look, _face, check, guard) => {
+      assert.ok(block.position.equals(face) && check())
+      assert.equal(guard.expectedStateId, block.stateId)
+      assert.ok(guard.consume())
+      await cut.promise
+      rock = false
+      items.push({ name: 'andesite', count: 1 })
+    })
+    async function tick() {
       castlefetch(bot, ctx)
       await new Promise(resolve => setImmediate(resolve))
+      const g = bot.pathfinder.goal
+      if (g) bot.entity.position = new Vec3(g.x + 0.5, g.y, g.z + 0.5)
     }
-    assert.equal(bot.mine.mock.callCount(), 1)
+    for (let i = 0; i < 15 && !bot.dig.mock.callCount(); i++) await tick()
+    assert.equal(bot.dig.mock.callCount(), 1)
     assert.equal(ctx.castleFetch.kind, 'stone')
-    assert.ok(ctx.castleFetchInFlight)
+    assert.ok(ctx.castleFetch.quarryTrip.busy)
     ctx.castleDangerAt = Date.now()
     assert.equal(castle.menuFact(bot, ctx), 'stone-none')
-    castlefetch(bot, ctx)
-    assert.equal(bot.mine.mock.callCount(), 1)
-    mine.resolve()
+    assert.equal((await goal.decide(bot, ctx)).action, 'castlefetch')
+    await tick()
+    assert.equal(bot.dig.mock.callCount(), 1)
+    cut.resolve()
     await new Promise(resolve => setImmediate(resolve))
+    assert.equal(ctx.stepStatus, 'running')
+    assert.ok(!bot.entity.position.floored().equals(entry), 'the cut does not finish the away leg')
+    for (let i = 0; i < 20 && ctx.stepStatus === 'running'; i++) {
+      assert.equal((await goal.decide(bot, ctx)).action, 'castlefetch')
+      await tick()
+    }
+    assert.equal(items.find(i => i.name === 'andesite').count, 1)
+    assert.deepEqual(bot.entity.position.floored(), entry)
     assert.equal(ctx.stepStatus, 'done')
+    assert.equal(castle.menuFact(bot, ctx), 'torch-none')
+    assert.equal(bot.mine.mock.callCount(), 0)
   })
 
   it('rechecks the torch target, ask budget and project while the torch leg is active', t => {

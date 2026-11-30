@@ -317,12 +317,20 @@ describe('neuc.58 v2 stone haul = forecast', () => {
     await v2(async () => {
       const items = [{ name: 'cobblestone', count: 40 }, pick('stone_pickaxe', 131, 0)]
       const bot = makeBot({ items })
+      // The V2 leg now starts from a grounded guarded body with its pick equipped.
+      bot.heldItem = items[1]
+      bot.entity.onGround = true
+      bot.game = { dimension: 'overworld', minY: 0, height: 75 }
+      bot.supportsGuardedDig = true
+      const blockAt = bot.blockAt
+      bot.blockAt = p => ({ ...blockAt(p), stateId: p.y <= 63 ? 1 : 0 })
       const t0 = Date.now() - LEG_MAX_MS - 1
       const ctx = { castle: castleState(), work: true, step: 'castlefetch', stepStatus: 'running', castleFetch: { kind: 'stone', t0, blocks0: 30, skips: 0 } }
       assert.equal(castleMod.menuFact(bot, ctx), 'stone-batch')
       fetch(bot, ctx) // 40 > 30: a gain this leg, the clock restarts
       assert.equal(ctx.stepStatus, 'running')
       assert.ok(ctx.castleFetch.lastGainAt >= t0 + LEG_MAX_MS)
+      assert.equal(ctx.castleFetch.quarryTrip.mode, 'face')
       ctx.castleFetch.lastGainAt = Date.now() - LEG_MAX_MS - 1 // no gain since
       fetch(bot, ctx)
       assert.equal(ctx.stepStatus, 'done')

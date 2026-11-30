@@ -107,6 +107,36 @@ test('ordinary castlefetch collects a batch at the deep returnable face and walk
   for (const p of ramp) assert.equal(f.bot.blockAt(p.offset(0, -1, 0)).name, 'bedrock')
 })
 
+test('a new stone extends the outbound batch, then an idle funded leg returns before handing it over', async t => {
+  const f = game(t)
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  f.ctx.castleWord.left = 100
+  f.items[1].count = 40
+  castle.menuFact.mock.mockImplementation(() => 'stone-batch')
+  for (let x = 1; x <= 6; x++) f.open(f.entry.offset(x, 0, 0))
+  const first = f.entry.offset(3, 0, 1)
+  const next = f.entry.offset(6, 0, 1)
+  f.put(first, 'andesite')
+  f.put(next, 'andesite')
+  for (let i = 0; i < 20 && !f.cuts.length; i++) await f.tick()
+  assert.equal(f.items[1].count, 41)
+  const trip = f.ctx.castleFetch.quarryTrip
+  now += castlefetch.LEG_MAX_MS + 1
+  await f.tick() // the just-confirmed inventory gain extends the trip
+  assert.equal(trip.mode, 'face')
+  assert.equal(trip.deadline, now + castlefetch.LEG_MAX_MS)
+  assert.ok(!f.bot.entity.position.floored().equals(f.entry))
+  now += castlefetch.LEG_MAX_MS + 1
+  await f.tick()
+  assert.equal(trip.mode, 'return')
+  assert.equal(f.ctx.stepStatus, 'running')
+  assert.equal(await f.run(), 'done')
+  assert.deepEqual(f.bot.entity.position.floored(), f.entry)
+  assert.equal(f.cuts.length, 1)
+  assert.equal(f.bot.blockAt(next).name, 'andesite')
+})
+
 test('natural overburden is opened as supported stairs only for a confirmed reachable stone seam', async t => {
   const f = game(t)
   // Two descending landings slope away from the outdoor entrance.

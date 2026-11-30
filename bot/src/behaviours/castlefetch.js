@@ -75,7 +75,7 @@ const FETCH = { stone: 64, planks: 32, door: 1, torch: 16, fence: 16, frame: cas
 // nothing it hauls is banked straight back. v1 keeps FETCH.
 const LOAD = { ...FETCH, stone: 296, planks: 62, stairs: 64 }
 function capOf(kind) { return process.env.BOT_BODY === 'baritone' ? LOAD[kind] : FETCH[kind] }
-const LEG_MAX_MS = 5 * 60 * 1000
+const { CASTLEFETCH_LEG_MS: LEG_MAX_MS } = require('../budget')
 const MINE_BATCH = 64 // v2: stone per bridge mine before the leg hands back to the castle
 // One craft op per call; the next tick re-checks the target.
 const CRAFT_COUNT = { planks: 4, door: 1, torch: 4, fence: 3, chest: 1, pane: 16, banner: 1, bookshelf: 1, enchanting_table: 1, blast_furnace: 1, stairs: 4, gate: 1 }
@@ -3195,7 +3195,8 @@ function verifiedQuarryTick(bot, ctx, f, short) {
     if (!roomForDrop(bot, ctx)) { quarryPackFull(bot, ctx, f); return }
     if (!toolPrep.ready(bot, ctx, f, { name: 'stone' }, () => finish(bot, ctx, 'failed:castlefetch-no-pickaxe'))) return
   }
-  const status = require('../castle-quarry').tick(bot, ctx, f, Math.min(MINE_BATCH, Math.max(1, short || MINE_BATCH)))
+  const batchReady = () => !f.acquire && !f.chest?.far && castleMod.menuFact(bot, ctx) === 'stone-batch'
+  const status = require('../castle-quarry').tick(bot, ctx, f, Math.min(MINE_BATCH, Math.max(1, short || MINE_BATCH)), batchReady)
   if (status === 'running') {
     if (f.quarryTrip?.busy) ctx.lastGoalKey = 'castle-quarry-dig'
     spend(f, f.quarryTrip?.busy ? 'dig' : 'walk')

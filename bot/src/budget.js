@@ -20,6 +20,8 @@ const NEED_PLANKS_V1 = 48
 // failure, but expires — an owner restock of the castle chest moves no
 // fact, so without the expiry an idle bot by the castle never re-looks.
 const CASTLEFETCH_RETRY_MS = 5 * 60 * 1000
+// A layable partial batch hands back after this long without a gain.
+const CASTLEFETCH_LEG_MS = 5 * 60 * 1000
 // Same-day park (idkcraft-dlpo): a castlefetch kind that fails this many
 // times on the same day parks for the day (counts, not time) — the
 // per-kind hold above covers retry timing, this covers give-up. Unparks
@@ -55,4 +57,4 @@ const SCAFFOLD_LOW = 16
 // many blocks is walked to, not used in place.
 const TABLE_REACH = 4
 
-module.exports = { NEED_LOGS, NEED_PLANKS, NEED_PLANKS_V1, CASTLEFETCH_RETRY_MS, CASTLEFETCH_PARK_FAILS, FORAGE_RETRY_MS, BUILD_RETRY_MS, IDLE_RETRY_MS, SCAFFOLD_LOW, TABLE_REACH }
+module.exports = { NEED_LOGS, NEED_PLANKS, NEED_PLANKS_V1, CASTLEFETCH_LEG_MS, CASTLEFETCH_RETRY_MS, CASTLEFETCH_PARK_FAILS, FORAGE_RETRY_MS, BUILD_RETRY_MS, IDLE_RETRY_MS, SCAFFOLD_LOW, TABLE_REACH }

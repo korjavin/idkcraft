@@ -22,7 +22,7 @@ const stock = bot => countItems(bot, castle.isStone)
 const firm = b => T.solid(b) || (b?.boundingBox === 'block' && EARTH.has(b.name))
 const clean = b => T.air(b) || firm(b)
 const MAX_NODES = 4096
-const CUT_BUDGET = 5 * 60 * 1000
+const { CASTLEFETCH_LEG_MS } = require('./budget')
 const STALL_MS = 12000
 const PICKUP_MS = 2500
 const resumes = new WeakMap()
@@ -160,6 +160,11 @@ function current(bot, ctx, f, q) {
     (!ctx.body?.owner || ctx.body.owner === 'work')
 }
 
+function active(bot, ctx) {
+  const f = ctx?.castleFetch
+  return !!f?.quarryTrip && current(bot, ctx, f, f.quarryTrip)
+}
+
 function track(q, p) {
   const i = q.trail.findIndex(n => T.same(n, p))
   if (i >= 0) q.trail.length = i + 1
@@ -222,7 +227,7 @@ function returnTrip(bot, ctx, q, status) {
   T.clearWalk(bot, ctx)
   q.mode = 'return'
   q.status = status
-  q.deadline = Date.now() + CUT_BUDGET
+  q.deadline = Date.now() + CASTLEFETCH_LEG_MS
   q.search = null
   q.plan = q.trail.length && T.same(T.feet(bot), q.trail.at(-1)) ? { path: [...q.trail].reverse() } : null
 }
@@ -263,7 +268,7 @@ function cut(bot, ctx, f, q, face) {
   return true
 }
 
-function tick(bot, ctx, f, need, now = Date.now()) {
+function tick(bot, ctx, f, need, batchReady, now = Date.now()) {
   const pos = T.feet(bot)
   let q = f.quarryTrip
   if (!q) {
@@ -275,19 +280,27 @@ function tick(bot, ctx, f, need, now = Date.now()) {
     }
     const outside = outdoor(bot, start)
     q = f.quarryTrip = { bot, world: T.identity(bot), project: ctx.castle, gen: stepGen(ctx), entry: outside ? start : null,
-      mode: outside ? 'face' : 'exit', trail: outside ? [start] : [], start: stock(bot), need,
-      skip: new Set(), deadline: now + CUT_BUDGET, attempts: 0 }
+      mode: outside ? 'face' : 'exit', trail: outside ? [start] : [], start: stock(bot), bestGain: 0, need,
+      skip: new Set(), deadline: now + CASTLEFETCH_LEG_MS, attempts: 0 }
   }
   if (!current(bot, ctx, f, q)) return 'failed:quarry-interrupted'
   if (q.busy) return 'running'
   if (q.mode !== 'face' && now >= q.deadline) return q.mode === 'exit' ? 'failed:quarry-no-entrance' : 'failed:quarry-return-blocked'
   const gain = stock(bot) - q.start
+  // Only new castle stone extends a cutting leg. Exit and return have their
+  // own fixed deadlines, and a funded leg completes only at its entrance.
+  if (q.mode === 'face' && gain > q.bestGain) {
+    q.bestGain = gain
+    f.lastGainAt = now
+    q.deadline = now + CASTLEFETCH_LEG_MS
+  }
+  const yieldBatch = q.mode === 'face' && now - (f.lastGainAt ?? f.t0) >= CASTLEFETCH_LEG_MS && batchReady()
   if (q.mode === 'face' && ((!ctx.temporaryEgressGoal && !T.same(pos, q.trail.at(-1))) || T.routeObstruction(bot, q.trail) === 'changed')) {
     returnTrip(bot, ctx, q, gain > 0 ? 'done' : 'failed:quarry-route-changed')
   }
-  if (q.mode === 'face' && (gain >= q.need || !roomForDrop(bot, ctx) || !/_pickaxe$/.test(bot.heldItem?.name || '') ||
+  if (q.mode === 'face' && (yieldBatch || gain >= q.need || !roomForDrop(bot, ctx) || !/_pickaxe$/.test(bot.heldItem?.name || '') ||
       now >= q.deadline || q.attempts >= 8 || q.trail.length >= 128)) {
-    const status = (q.capacity || !roomForDrop(bot, ctx)) ? 'failed:castlefetch-pack-full' : gain > 0 ? 'done' : 'failed:quarry-no-supply'
+    const status = (q.capacity || !roomForDrop(bot, ctx)) ? 'failed:castlefetch-pack-full' : (gain > 0 || yieldBatch) ? 'done' : 'failed:quarry-no-supply'
     returnTrip(bot, ctx, q, status)
   }
   if (q.mode === 'face' && q.pickup) {
@@ -410,4 +423,4 @@ function resume(bot, ctx, now) {
   return null
 }
 
-module.exports = { tick, resume }
+module.exports = { tick, resume, active }
