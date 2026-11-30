@@ -286,6 +286,11 @@ function castleOf(c) {
         Number.isInteger(c.upgrade.at) && c.upgrade.at >= 0) {
       out.upgrade = { from: c.upgrade.from, at: c.upgrade.at }
     }
+    const entrance = c.quarryEntrance
+    if (entrance && typeof entrance.world === 'string' && entrance.world.length <= 512 &&
+        [entrance.x, entrance.y, entrance.z, entrance.floor].every(Number.isSafeInteger) && entrance.floor >= 0) {
+      out.quarryEntrance = { world: entrance.world, x: entrance.x, y: entrance.y, z: entrance.z, floor: entrance.floor }
+    }
     // Quarry frame latch (idkcraft-vmzq.20): one staircase base per side
     // (null = unprobed). A restart resumes the same frame instead of
     // re-probing dug floors as ground and walking the trench down.

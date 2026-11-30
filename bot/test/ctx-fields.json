@@ -415,6 +415,7 @@
   "castle": {
     "writers": [
       "src/behaviours/castle.js",
+      "src/castle-quarry.js",
       "src/index.js",
       "src/memory.js",
       "src/orders.js"

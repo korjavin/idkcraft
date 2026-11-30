@@ -1,0 +1,413 @@
+'use strict'
+
+// The quarry may change rock and natural overburden. The walking graph
+// contains only already open, reversible edges, including each new tread
+// after its last block update. Search never gives Baritone a mining goal.
+const { Vec3 } = require('vec3')
+const { performance } = require('node:perf_hooks')
+const { terrain: T, reachedEntrance } = require('./temporary-egress')
+const memory = require('./memory')
+const castle = require('./castle')
+const { stepGen } = require('./step')
+const { isCurrent } = require('./fleet-castle')
+const { ordinaryStorageWork } = require('./behaviours/packroom')
+const { roomForDrop } = require('./behaviours/stockpile')
+const { countItems } = require('./perception')
+
+const DIR = [[1, 0], [-1, 0], [0, 1], [0, -1]]
+const ADJACENT = [...DIR.map(([x, z]) => [x, 0, z]), [0, 1, 0], [0, -1, 0]]
+const EARTH = new Set(['dirt', 'grass_block'])
+const ROCK = new Set(castle.QUARRY_ROCK)
+const stock = bot => countItems(bot, castle.isStone)
+const firm = b => T.solid(b) || (b?.boundingBox === 'block' && EARTH.has(b.name))
+const clean = b => T.air(b) || firm(b)
+const MAX_NODES = 4096
+const CUT_BUDGET = 5 * 60 * 1000
+const STALL_MS = 12000
+const PICKUP_MS = 2500
+const resumes = new WeakMap()
+
+function clearSky(bot, p) {
+  const top = bot.game?.minY + bot.game?.height
+  if (!Number.isSafeInteger(top) || top <= p.y + 2) return false
+  for (let y = p.y + 2; y < top; y++) if (!T.air(T.at(bot, { ...p, y }))) return false
+  return true
+}
+
+function outdoor(bot, p) {
+  // A shaft floor can see the sky. Require an open surface edge that
+  // the body can cross both ways, beyond its own vertical column.
+  if (!clearSky(bot, p)) return false
+  return DIR.some(([dx, dz]) => [0, -1, 1].some(dy => {
+    const next = T.stance(bot, T.shift(p, dx, dy, dz))
+    return next && T.stepClear(bot, p, next) && clearSky(bot, next)
+  }))
+}
+
+function canCut(bot, ctx, p, protectedPath) {
+  const b = T.at(bot, p)
+  if (!Number.isSafeInteger(b?.stateId) || b.boundingBox !== 'block' || !(ROCK.has(b.name) || EARTH.has(b.name))) return false
+  if (protectedPath.some(n => p.x === n.x && p.z === n.z && p.y === n.y - 1)) return false
+  // No undermining an entire castle column, including below the moat.
+  if (castle.anyCastle(ctx, st => castle.onSite(st, { ...p, y: st.site.y }))) return false
+  if (!T.clearEstate(bot, ctx, b) || T.occupied(bot, p)) return false
+  return ADJACENT.every(([dx, dy, dz]) => clean(T.at(bot, T.shift(p, dx, dy, dz))))
+}
+
+function roomForCut(bot, block) {
+  const slots = bot.inventory.items()
+  if (slots.length < 36) return true
+  const silk = bot.heldItem?.enchants?.some(e => e.name === 'silk_touch')
+  const drop = !silk && ({ stone: 'cobblestone', deepslate: 'cobbled_deepslate', grass_block: 'dirt' })[block.name] || block.name
+  return slots.some(it => it.name === drop && it.count < (it.stackSize || 64))
+}
+
+function exposed(bot, ctx, p, skip, path) {
+  for (const [dx, dz] of DIR) for (const dy of [0, 1, -1]) {
+    const pos = T.shift(p, dx, dy, dz)
+    const b = T.at(bot, pos)
+    if (!ROCK.has(b?.name) || skip.has(T.key(pos)) || !canCut(bot, ctx, pos, path)) continue
+    // A lower face can become a single reversible tread, never a drop.
+    const below = T.at(bot, T.shift(pos, 0, -1))
+    if (!firm(below) && !(dy === 1 && T.air(below) && firm(T.at(bot, T.shift(pos, 0, -2))))) continue
+    if (dy < 0 && (!T.air(T.at(bot, T.shift(pos, 0, 1))) || !T.air(T.at(bot, T.shift(pos, 0, 2))))) continue
+    const support = firm(below) ? below : T.at(bot, T.shift(pos, 0, -2))
+    return { pos, state: b.stateId, support: support.position, floor: support.stateId, side: dy < 0 ? new Vec3(0, 1, 0) : new Vec3(-dx, 0, -dz) }
+  }
+}
+
+// On a soil plain, look ahead through a bounded amount of overburden for
+// actual rock. Plan each stair before the first cut. Each old tread stays
+// solid, and each new landing must be confirmed again before walking on it.
+function bench(bot, ctx, p, skip, path) {
+  for (const [dx, dz] of DIR) {
+    const steps = []
+    let prev = p
+    for (let i = 0; i < 12; i++) {
+      // A level landing after each descent leaves open ground behind the
+      // next cut. The ordinary below-feet trap guard still owns every dig.
+      const down = i % 2 === 0
+      const next = T.shift(prev, dx, down ? -1 : 0, dz)
+      const floor = T.at(bot, T.shift(next, 0, -1))
+      if (!firm(floor) || !Number.isSafeInteger(floor.stateId)) break
+      const cuts = []
+      let witness
+      let valid = true
+      for (const dy of down ? [2, 1, 0] : [1, 0]) {
+        const pos = T.shift(next, 0, dy)
+        const b = T.at(bot, pos)
+        if (T.air(b)) continue
+        if (skip.has(T.key(pos)) || !canCut(bot, ctx, pos, path)) { valid = false; break }
+        if (ROCK.has(b.name)) witness = { pos, state: b.stateId }
+        cuts.push({ pos, state: b.stateId, support: floor.position, floor: floor.stateId, side: down && dy === 0 ? new Vec3(0, 1, 0) : new Vec3(-dx, 0, -dz) })
+      }
+      if (!valid || (!steps.length && !cuts.length)) break
+      steps.push({ next: { x: next.x, y: next.y, z: next.z, floor: floor.stateId }, cuts })
+      if (witness) return { steps, witness }
+      prev = next
+    }
+  }
+  return null
+}
+
+function search(start) {
+  return { queue: [{ p: start, parent: null }], seen: new Set([T.key(start)]), index: 0, bench: null }
+}
+
+function pathTo(node) {
+  const path = []
+  for (let n = node; n; n = n.parent) path.push(n.p)
+  return path.reverse()
+}
+
+function scan(bot, ctx, q, mode) {
+  const scan = q.search
+  const stop = performance.now() + 8
+  do {
+    const node = scan.queue[scan.index++]
+    const p = node.p
+    if (mode === 'exit' ? outdoor(bot, p) : mode === 'return' && T.same(p, q.entry)) return { path: pathTo(node) }
+    if (mode === 'face') {
+      const path = pathTo(node)
+      const guarded = q.trail.concat(path)
+      const face = exposed(bot, ctx, p, q.skip, guarded)
+      if (face) return { path, face }
+      if (!scan.bench) {
+        const plan = bench(bot, ctx, p, q.skip, guarded)
+        if (plan) scan.bench = { path, ...plan }
+      }
+      if (scan.bench && scan.index >= 64) return scan.bench
+    }
+    for (const [dx, dz] of DIR) for (const dy of [0, -1, 1]) {
+      const v = T.shift(p, dx, dy, dz)
+      const k = T.key(v)
+      if (scan.seen.has(k) || scan.queue.length >= MAX_NODES) continue
+      const n = T.stance(bot, v)
+      if (!n || !T.stepClear(bot, p, n) || T.routeObstruction(bot, [p, n])) continue
+      scan.seen.add(k)
+      scan.queue.push({ p: n, parent: node })
+    }
+    if (scan.index === scan.queue.length) return scan.bench || false
+  } while (performance.now() < stop)
+  return null
+}
+
+function current(bot, ctx, f, q) {
+  return ctx.castleFetch === f && f.quarryTrip === q && ctx.castle === q.project && q.bot === bot &&
+    q.world === T.identity(bot) && q.gen === stepGen(ctx) && ctx.stepStatus === 'running' && ctx.step === 'castlefetch' &&
+    !ctx.toolPrepActive && ordinaryStorageWork(ctx) && (!ctx.castle.fleetProject || isCurrent(bot, ctx.castle)) &&
+    !ctx.castle.parked && !ctx.retreat && !ctx.inShelter &&
+    (!ctx.body?.owner || ctx.body.owner === 'work')
+}
+
+function track(q, p) {
+  const i = q.trail.findIndex(n => T.same(n, p))
+  if (i >= 0) q.trail.length = i + 1
+  else q.trail.push(p)
+}
+
+function arrived(bot, ctx) {
+  if (ctx.castle.quarryEntrance) {
+    delete ctx.castle.quarryEntrance
+    memory.save(bot, ctx)
+  }
+  reachedEntrance(bot, ctx)
+}
+
+function walking(bot, ctx, q, now) {
+  const path = q.plan.path
+  const from = T.feet(bot)
+  // The headless body can coast past one waypoint on a downward stair.
+  // Both adjacent edges were planned; recheck every crossed tread before
+  // advancing. A position off the verified path never supplies a shortcut.
+  if (path.length > 1 && bot.entity.onGround) {
+    const index = path.findIndex((p, i) => i <= 2 && T.same(from, p))
+    if (index > 0 && !T.routeObstruction(bot, path.slice(0, index + 1))) {
+      if (q.entry && q.mode !== 'return') for (const p of path.slice(1, index + 1)) track(q, p)
+      path.splice(0, index)
+      T.clearWalk(bot, ctx)
+    } else if (index < 0 && q.mode === 'face' && ctx.temporaryEgressGoal && T.same(ctx.temporaryEgressGoal, path[1])) {
+      // The final downhill waypoint may settle a tread past the target.
+      // Replan from that actual stance only with both loaded return edges.
+      const here = T.stance(bot, from)
+      if (here && T.stepClear(bot, path[1], here) && T.stepClear(bot, path[0], path[1]) &&
+          !T.routeObstruction(bot, [path[0], path[1], here])) {
+        track(q, path[1])
+        track(q, here)
+        T.clearWalk(bot, ctx)
+        q.plan = null
+        return 'walking'
+      }
+    }
+  }
+  const obstruction = T.routeObstruction(bot, path)
+  if (obstruction || !T.same(from, path[0])) {
+    const moving = ctx.temporaryEgressGoal && ctx.temporaryEgressGoal === bot.pathfinder.goal && path.length > 1 &&
+      Math.abs(from.x - path[1].x) + Math.abs(from.z - path[1].z) <= 1 && Math.abs(from.y - path[1].y) <= 2
+    if (!obstruction && moving && now < q.walkUntil) return 'walking'
+    T.clearWalk(bot, ctx)
+    if (obstruction === 'occupied' && now < (q.waitUntil ||= now + STALL_MS)) return 'walking'
+    return 'blocked'
+  }
+  q.waitUntil = 0
+  if (path.length === 1) return 'arrived'
+  if (q.mode === 'face' && !ctx.castle.quarryEntrance) {
+    ctx.castle.quarryEntrance = { ...q.entry, world: q.world }
+    if (!memory.save(bot, ctx)) { delete ctx.castle.quarryEntrance; return 'unsaved' }
+  }
+  return T.waypoint(bot, ctx, q, path[1], now, 'castle-quarry-walk') ? 'walking' : 'blocked'
+}
+
+function returnTrip(bot, ctx, q, status) {
+  T.clearWalk(bot, ctx)
+  q.mode = 'return'
+  q.status = status
+  q.deadline = Date.now() + CUT_BUDGET
+  q.search = null
+  q.plan = q.trail.length && T.same(T.feet(bot), q.trail.at(-1)) ? { path: [...q.trail].reverse() } : null
+}
+
+function cut(bot, ctx, f, q, face) {
+  const plan = q.plan
+  const original = T.at(bot, face.pos)
+  const witness = plan.witness && !plan.witnessHit && T.at(bot, plan.witness.pos)
+  if (original && (!roomForCut(bot, original) || (witness && !roomForCut(bot, witness)))) {
+    q.capacity = true
+    return false
+  }
+  const valid = () => current(bot, ctx, f, q) && plan === q.plan && bot.entity.onGround && T.same(T.feet(bot), plan.path[0]) &&
+    (!plan.witness || plan.witnessHit || T.at(bot, plan.witness.pos)?.stateId === plan.witness.state) &&
+    /_pickaxe$/.test(bot.heldItem?.name || '') && roomForDrop(bot, ctx) && roomForCut(bot, original) && T.at(bot, face.pos)?.stateId === face.state &&
+    T.at(bot, face.support)?.stateId === face.floor && !T.routeObstruction(bot, q.trail) && canCut(bot, ctx, face.pos, q.trail)
+  if (!original || !valid()) return false
+  const b = original
+  const stone = ROCK.has(b.name)
+  const before = stock(bot)
+  let sent = false
+  q.busy = true
+  void (async () => {
+    try {
+      await bot.dig(b, undefined, face.side, valid, {
+        expectedStateId: face.state, dimension: bot.game.dimension,
+        consume: () => !sent && valid() && (sent = true),
+      })
+      if (!current(bot, ctx, f, q) || !T.air(T.at(bot, face.pos))) return
+      f.dug = (f.dug || 0) + 1
+      if (!plan.steps) q.plan = null
+      if (plan.witness && T.same(plan.witness.pos, face.pos)) plan.witnessHit = true
+      if (stone) q.pickup = { pos: face.pos, before, until: Date.now() + PICKUP_MS }
+    } catch (_) { q.skip.add(T.key(face.pos)); q.plan = null }
+    finally { q.busy = false }
+  })()
+  f.starts = (f.starts || 0) + 1
+  return true
+}
+
+function tick(bot, ctx, f, need, now = Date.now()) {
+  const pos = T.feet(bot)
+  let q = f.quarryTrip
+  if (!q) {
+    if (!bot.supportsGuardedDig || !pos || !T.identity(bot)) return 'failed:quarry-unavailable'
+    const start = T.stance(bot, pos)
+    if (!bot.entity.onGround || !start) {
+      if (now < (f.quarryWarmUntil ||= now + STALL_MS)) return 'running'
+      return 'failed:quarry-no-entrance'
+    }
+    const outside = outdoor(bot, start)
+    q = f.quarryTrip = { bot, world: T.identity(bot), project: ctx.castle, gen: stepGen(ctx), entry: outside ? start : null,
+      mode: outside ? 'face' : 'exit', trail: outside ? [start] : [], start: stock(bot), need,
+      skip: new Set(), deadline: now + CUT_BUDGET, attempts: 0 }
+  }
+  if (!current(bot, ctx, f, q)) return 'failed:quarry-interrupted'
+  if (q.busy) return 'running'
+  if (q.mode !== 'face' && now >= q.deadline) return q.mode === 'exit' ? 'failed:quarry-no-entrance' : 'failed:quarry-return-blocked'
+  const gain = stock(bot) - q.start
+  if (q.mode === 'face' && ((!ctx.temporaryEgressGoal && !T.same(pos, q.trail.at(-1))) || T.routeObstruction(bot, q.trail) === 'changed')) {
+    returnTrip(bot, ctx, q, gain > 0 ? 'done' : 'failed:quarry-route-changed')
+  }
+  if (q.mode === 'face' && (gain >= q.need || !roomForDrop(bot, ctx) || !/_pickaxe$/.test(bot.heldItem?.name || '') ||
+      now >= q.deadline || q.attempts >= 8 || q.trail.length >= 128)) {
+    const status = (q.capacity || !roomForDrop(bot, ctx)) ? 'failed:castlefetch-pack-full' : gain > 0 ? 'done' : 'failed:quarry-no-supply'
+    returnTrip(bot, ctx, q, status)
+  }
+  if (q.mode === 'face' && q.pickup) {
+    const pick = q.pickup
+    if (stock(bot) <= pick.before && now < pick.until) return 'running'
+    if (stock(bot) <= pick.before) {
+      const p = T.stance(bot, pick.pos)
+      const from = T.stance(bot, pos)
+      if (from && p && T.stepClear(bot, from, p) && !T.routeObstruction(bot, [from, p])) {
+        q.plan = { path: [from, p] }
+      }
+      q.attempts++
+    } else q.attempts = 0
+    q.pickup = null
+  }
+  if (!q.plan) {
+    const start = pos && bot.entity.onGround && T.stance(bot, pos)
+    if (!start) return 'failed:quarry-no-stance'
+    q.search ||= search(start)
+    const found = scan(bot, ctx, q, q.mode)
+    if (found === null) return 'running'
+    q.search = null
+    if (!found) {
+      if (q.mode === 'face') {
+        returnTrip(bot, ctx, q, q.capacity ? 'failed:castlefetch-pack-full' : gain > 0 ? 'done' : 'failed:quarry-no-supply')
+        return 'running'
+      }
+      return q.mode === 'exit' ? 'failed:quarry-no-entrance' : 'failed:quarry-return-blocked'
+    }
+    q.plan = found
+    if (q.mode === 'face' && !q.announced) {
+      console.log('castle quarry: verified ' + (found.face ? 'exposed face' : 'stepped seam') + ' via ' + (found.path.length - 1) + ' steps')
+      q.announced = true
+    }
+  }
+  const result = walking(bot, ctx, q, now)
+  if (result === 'unsaved') return 'failed:quarry-return-unavailable'
+  if (result === 'walking') return 'running'
+  if (result === 'blocked') {
+    if (q.plan.face) q.skip.add(T.key(q.plan.face.pos))
+    q.attempts++
+    q.plan = null
+    if (q.mode !== 'face' && q.attempts >= 8) return 'failed:quarry-return-blocked'
+    return 'running'
+  }
+  if (q.mode === 'exit') {
+    if (!outdoor(bot, pos)) { q.plan = null; return 'running' }
+    q.entry = T.stance(bot, pos)
+    q.trail = [q.entry]
+    q.plan = null
+    q.mode = 'face'
+    return 'running'
+  }
+  if (q.mode === 'return') {
+    if (!T.same(pos, q.entry) || !bot.entity.onGround) return 'running'
+    arrived(bot, ctx)
+    console.log('castle quarry: returned to entrance with +' + Math.max(0, gain) + ' stone')
+    return q.status
+  }
+  if (q.plan.face) {
+    const face = q.plan.face
+    if (!cut(bot, ctx, f, q, face)) { q.skip.add(T.key(face.pos)); q.attempts++ }
+    delete q.plan.face
+    return 'running'
+  }
+  const step = q.plan.steps?.[0]
+  if (step) {
+    if (T.at(bot, T.shift(step.next, 0, -1))?.stateId !== step.next.floor) { q.plan = null; q.attempts++; return 'running' }
+    const face = step.cuts.find(c => !T.air(T.at(bot, c.pos)))
+    if (face) {
+      if (!cut(bot, ctx, f, q, face)) { q.skip.add(T.key(face.pos)); q.plan = null; q.attempts++ }
+      return 'running'
+    }
+    const next = T.stance(bot, step.next)
+    if (next?.floor === step.next.floor && T.stepClear(bot, q.plan.path[0], next)) {
+      q.plan.steps.shift()
+      q.plan.path.push(next)
+      return 'running'
+    }
+  }
+  q.plan = null
+  return 'running'
+}
+
+// An interrupted leg retains only its entrance in the bot's own castle
+// memory. A new process walks a freshly proved route; it never replays cuts.
+function resume(bot, ctx, now) {
+  const entry = ctx.castle?.quarryEntrance
+  if (!entry || (ctx.step === 'castlefetch' && ctx.castleFetch?.quarryTrip?.gen === stepGen(ctx)) || !ordinaryStorageWork(ctx) || ctx.retreat || ctx.inShelter ||
+      ctx.castle.parked || ctx.toolPrepActive || ctx.castleBuildFlight || ctx.castleFetchInFlight ||
+      (ctx.step && !['castle', 'castlefetch', 'gocastle', 'rest'].includes(ctx.step)) ||
+      (ctx.body?.owner && !['work', 'idle'].includes(ctx.body.owner)) ||
+      entry.world !== T.identity(bot) || (ctx.castle.fleetProject && !isCurrent(bot, ctx.castle))) return null
+  const pos = T.feet(bot)
+  if (!pos || !bot.entity.onGround) return null
+  const start = T.stance(bot, pos)
+  if (!start) return null
+  if (T.same(pos, entry) || (Math.abs(pos.x - entry.x) + Math.abs(pos.z - entry.z) > 128 && outdoor(bot, start))) {
+    T.clearWalk(bot, ctx)
+    arrived(bot, ctx)
+    return null
+  }
+  let q = resumes.get(ctx)
+  if (q?.entry !== entry) {
+    q = { mode: 'return', entry }
+    resumes.set(ctx, q)
+  }
+  if (now < (q.retryAt || 0)) return null
+  if (!q.plan) {
+    q.search ||= search(start)
+    const result = scan(bot, ctx, q, 'return')
+    if (result === null) return true
+    q.search = null
+    if (result) q.plan = result
+  }
+  if (q.plan && walking(bot, ctx, q, now) !== 'blocked') return true
+  T.clearWalk(bot, ctx)
+  q.plan = null
+  q.retryAt = now + 30000
+  return null
+}
+
+module.exports = { tick, resume }

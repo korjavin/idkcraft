@@ -57,8 +57,8 @@ function noteQuarry(bot, ctx, now = Date.now()) {
 
 function quarryFloor(bot, p) {
   const b = at(bot, shift(p, 0, -1))
-  if (!Number.isSafeInteger(b?.stateId) || !(solid(b) || (b.name === 'grass_block' && b.boundingBox === 'block'))) return null
-  return b.stateId
+  if (!Number.isSafeInteger(b?.stateId) || b.boundingBox !== 'block') return null
+  return solid(b) || b.name === 'grass_block' || castle.isStone(b.name) || b.name.endsWith('_planks') ? b.stateId : null
 }
 
 function stepBetween(a, b) {
@@ -606,4 +606,15 @@ function held(bot, ctx, now = Date.now()) {
   return !!quarry.get(ctx)?.hold && allowed(ctx) && isQuarryReturn(bot, ctx, now)
 }
 
-module.exports = { noteQuarry, beginQuarry, endQuarry, isQuarryReturn, start, retry, maintain, suspend, held }
+// A checked trip has physically reached a verified outdoor entrance.
+function reachedEntrance(bot, ctx) {
+  const prior = quarry.get(ctx)
+  if (prior && !prior.mine && prior.bot === bot && prior.world === identity(bot) && prior.project === ctx.castle) {
+    prior.detach?.()
+    quarry.delete(ctx)
+  }
+}
+
+const terrain = { identity, key, shift, same, feet, at, air, solid, stance, stepClear, routeObstruction, occupied, clearEstate, waypoint, clearWalk }
+
+module.exports = { terrain, reachedEntrance, noteQuarry, beginQuarry, endQuarry, isQuarryReturn, start, retry, maintain, suspend, held }

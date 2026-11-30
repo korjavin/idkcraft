@@ -112,10 +112,7 @@ const DIG_TIMEOUT_MS = 10000
 // (isStone). The v2 mine must target the whole family: with only
 // stone/cobblestone Baritone tunnels mixed rock whose drops neither side
 // counts, and every leg stalls at 60 s with +a few uncounted blocks.
-const STONE_FAMILY = Array.isArray(blueprint.STONE_ITEMS) && blueprint.STONE_ITEMS.length > 0
-  ? [...blueprint.STONE_ITEMS] : ['stone', 'cobblestone']
-// owner 2026-11-13: mine natural rock only — cobblestone and dressed stone are what the castle walls are made of (prod bot3 mined its own walls: castle 2451 -> 2441)
-const MINE_ROCK = STONE_FAMILY.filter((n) => n !== 'cobblestone' && !/^(polished_|cobbled_|cracked_|chiseled_)|_(bricks|tiles)$/.test(n))
+const MINE_ROCK = blueprint.QUARRY_ROCK || ['stone']
 const CHEST_REACH = stockpileMod.INTERACT_REACH
 const CHEST_WAITS = 30 // ticks without closing in on the chest
 const CHEST_TIMEOUT_MS = 15000
@@ -338,7 +335,7 @@ function holdFor(bot, ctx, kind) {
 // World-stage failure reasons (idkcraft-klh2): the dig/chop ground failed,
 // not the pack or the chest. Only these park a site the same-kind hop then
 // routes around; craft/pack-full ends stay siteless and hold as before.
-const WORLD_FAIL_RE = /(unreachable|no-stone|no-trees|dig-stall)$/
+const WORLD_FAIL_RE = /(unreachable|no-stone|no-trees|dig-stall|quarry-no-(?:supply|entrance|stance)|quarry-route-changed|quarry-return-blocked)$/
 
 // Stamp the failed kind for the hold record plus, for a world-stage
 // failure, its site (goal.js recordOutcome consumes both into the kinds
@@ -460,6 +457,7 @@ function acquireTick(bot, ctx, f, d) {
   // Any variant of the item the kind lays serves (birch planks for oak).
   const alts = require('../sources').family(f.acquire.item).filter((i) => blueprint.matches(d.kind, i))
   const r = acquireMod.acquire(bot, ctx, f.acquire.item, f.acquire.n, [], alts)
+  if (r === 'castle-quarry') { verifiedQuarryTick(bot, ctx, f, d.short); return true }
   if (r === 'running') { spend(f, ctx.acquire && ctx.acquire.expedition ? 'walk' : 'other'); return true }
   if (r === 'failed:pack-full' && ordinaryStorageWork(ctx)) {
     if (castleMod.usable(bot, d.kind, ctx, ctx.castleWord?.left) > 0) {
@@ -3188,6 +3186,26 @@ function digTick(bot, ctx, f, d) {
   }, () => { try { f.dug = (f.dug | 0) + 1; if (below) f.pickup = below } catch (_) { /* counter best-effort */ } })
 }
 
+function verifiedQuarryTick(bot, ctx, f, short) {
+  if (!f.quarryTrip) {
+    if (ctx.castle?.quarryEntrance) {
+      if (require('../castle-quarry').resume(bot, ctx, Date.now())) { spend(f, 'walk'); return }
+      if (ctx.castle.quarryEntrance) { finish(bot, ctx, 'failed:quarry-return-blocked'); return }
+    }
+    if (!roomForDrop(bot, ctx)) { quarryPackFull(bot, ctx, f); return }
+    if (!toolPrep.ready(bot, ctx, f, { name: 'stone' }, () => finish(bot, ctx, 'failed:castlefetch-no-pickaxe'))) return
+  }
+  const status = require('../castle-quarry').tick(bot, ctx, f, Math.min(MINE_BATCH, Math.max(1, short || MINE_BATCH)))
+  if (status === 'running') {
+    if (f.quarryTrip?.busy) ctx.lastGoalKey = 'castle-quarry-dig'
+    spend(f, f.quarryTrip?.busy ? 'dig' : 'walk')
+    return
+  }
+  if (status === 'failed:castlefetch-pack-full') { quarryPackFull(bot, ctx, f); return }
+  if (status !== 'done' && f.acquire) ctx.acquireHeld = { ...ctx.acquireHeld, stone: Date.now() }
+  finish(bot, ctx, status)
+}
+
 function castlefetch(bot, ctx, target, state) {
   if (toolPrep.hold(bot, ctx, ctx.castleFetch)) return
   // A dig (or chest op) spans ticks: the issue tick bucketed above, the
@@ -3247,6 +3265,7 @@ function castlefetch(bot, ctx, target, state) {
   }
   const st = ctx.castle
   if (!st || !st.site || typeof st.site.x !== 'number') { finish(bot, ctx, 'done'); return }
+  if (ctx.castleFetch?.quarryTrip) { verifiedQuarryTick(bot, ctx, ctx.castleFetch); return }
   let d = demand(bot, ctx)
   const capacity = stockpileMod.acquireCapacity(ctx, ctx.castleWord?.kind)
   if (capacity) {
@@ -3449,6 +3468,7 @@ function castlefetch(bot, ctx, target, state) {
         if (require('./equip').craftSparePick(bot, ctx)) return // deferred: craftany requires equip
       } catch (_) { /* unfunded: dig as before */ }
     }
+    if (d.kind === 'stone' && ctx.step === 'castlefetch' && ordinaryStorageWork(ctx)) { verifiedQuarryTick(bot, ctx, f, d.short); return }
     digTick(bot, ctx, f, d); return // neuc.53: the v2 mine sizes from d.short
   }
   if (WOOD.has(d.kind)) {

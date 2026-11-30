@@ -759,6 +759,9 @@ const STONE_ITEMS = Object.freeze(['cobblestone', 'stone', 'granite', 'diorite',
   'calcite', 'smooth_basalt', 'tuff', 'deepslate', 'polished_deepslate',
   'deepslate_bricks', 'deepslate_tiles', 'cracked_deepslate_bricks',
   'cracked_deepslate_tiles', 'chiseled_deepslate'])
+// Dressed stone and cobble can be part of a player's build.
+const QUARRY_ROCK = Object.freeze(STONE_ITEMS.filter(n => n !== 'cobblestone' &&
+  !/^(polished_|cobbled_|cracked_|chiseled_)|_(bricks|tiles)$/.test(n)))
 const STONE_SET = new Set(STONE_ITEMS)
 function isStone(name) {
   return STONE_SET.has(name)
@@ -1126,6 +1129,7 @@ module.exports = {
   billOfMaterials,
   matches,
   STONE_ITEMS,
+  QUARRY_ROCK,
   isStone,
   absPlan,
   DECOR,

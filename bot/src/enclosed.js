@@ -203,10 +203,11 @@ function trapsSelf(bot, cell) {
 }
 
 // Record noPath targets; true = the escape owns this tick.
-function tick(bot, ctx, now = Date.now()) {
+function tick(bot, ctx, now = Date.now(), resumeQuarry) {
   if (!bot.entity || !bot.entity.position || typeof bot.blockAt !== 'function') return false
   const repair = temporaryEgress.maintain(bot, ctx, now)
   if (repair !== null) return repair
+  if (ctx.castle?.quarryEntrance && resumeQuarry?.(bot, ctx, now)) return true
   const quarry = temporaryEgress.retry(bot, ctx, now)
   if (quarry !== null) return quarry
   const s = st(ctx)

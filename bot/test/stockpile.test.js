@@ -214,6 +214,30 @@ describe('V2 capacity banking', () => {
     return state
   }
 
+  // The unblocked direct/acquire leg has a genuinely loaded outdoor face.
+  // Its first new operation must preserve capacity and use checked digging.
+  function expectQuarryAfterRoom(bot, ctx, fetch) {
+    bot.entity.position = pos(-45.5, 64, 0.5)
+    bot.heldItem = bot.inv.find(i => i.name.endsWith('_pickaxe'))
+    bot.supportsGuardedDig = true
+    bot.game = { dimension: 'overworld', minY: 0, height: 80 }
+    bot.spawnPoint = pos(0, 64, 0)
+    bot.blockAt = p => {
+      const rock = p.x === -45 && p.y === 64 && p.z === 0
+      const name = p.y < 64 ? 'bedrock' : rock ? 'andesite' : 'air'
+      return { position: p, name, stateId: rock ? 2 : name === 'air' ? 0 : 1, boundingBox: name === 'air' ? 'empty' : 'block' }
+    }
+    let started = 0
+    bot.dig = async (_b, _look, _face, check, guard) => {
+      assert.equal(guard.expectedStateId, 2)
+      assert.ok(check() && guard.consume())
+      started++
+    }
+    fetch(bot, ctx)
+    assert.equal(started, 1)
+    assert.equal(bot.mine.mock.callCount(), 0)
+  }
+
   it('resumes direct stone from another work step after real inventory room returns', async t => {
     const { bot, ctx, fetch, sources } = directStone(t)
     assert.ok(!fetch.demand(bot, ctx).acquire)
@@ -232,10 +256,7 @@ describe('V2 capacity banking', () => {
     assert.equal((await decide(bot, ctx)).action, 'castlefetch')
     assert.ok(!fetch.demand(bot, ctx).acquire)
     assert.equal(ctx.stepFail.castlefetch, sources)
-    bot.entity.position = pos(-45, 64, 0)
-    bot.blockAt = () => null
-    fetch(bot, ctx)
-    assert.equal(bot.mine.mock.callCount(), 1)
+    expectQuarryAfterRoom(bot, ctx, fetch)
   })
 
   it('starts a bounded bank when a direct stone route becomes available after the terminal tick', async t => {
@@ -363,8 +384,7 @@ describe('V2 capacity banking', () => {
     bot.inv.pop()
     assert.equal((await decide(bot, ctx)).action, 'castlefetch')
     assert.equal(fetch.demand(bot, ctx).acquire, true)
-    fetch(bot, ctx)
-    assert.equal(bot.mine.mock.callCount(), 1)
+    expectQuarryAfterRoom(bot, ctx, fetch)
     assert.equal(ctx.stepFail.castlefetch, sources)
   })
 
@@ -386,8 +406,7 @@ describe('V2 capacity banking', () => {
     assert.equal((await decide(bot, ctx)).action, 'castlefetch')
     assert.equal(ctx.stepFail.castlefetch, sources)
     assert.deepEqual(sources.kinds, { stone, torch })
-    fetch(bot, ctx)
-    assert.equal(bot.mine.mock.callCount(), 1)
+    expectQuarryAfterRoom(bot, ctx, fetch)
     assert.equal(bot.tossStack.mock.callCount(), 0)
   })
 
