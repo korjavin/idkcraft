@@ -221,6 +221,23 @@ test('a rejected placement does not retire the repair on the dispatch cache read
   assert.equal(f.journal().cells[0].stage, 'open')
 })
 
+test('repair rechecks the exact material at the final placement callback', async (t) => {
+  const f = fixture(t)
+  await cross(f)
+  let allowed = null
+  f.bot.placeBlock = async (_ref, _face, { canPlace }) => {
+    f.bot.heldItem = { name: 'andesite' }
+    allowed = canPlace()
+    if (allowed) f.put(lower, 'andesite')
+    else throw new Error('placement superseded')
+  }
+  f.step(500)
+  await settle()
+  assert.equal(allowed, false)
+  assert.equal(f.bot.blockAt(lower).name, 'air')
+  assert.equal(f.journal().cells[0].stage, 'open')
+})
+
 test('pending repair leaves an independently replaced block and never repairs an ambiguous open cut', async (t) => {
   const f = fixture(t)
   f.qualify()

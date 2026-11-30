@@ -267,11 +267,12 @@ function dig(bot, ctx, s, c, now) {
   void (async () => {
     try {
       await bot.equip(tool, 'hand')
-      if (!canDig()) return
+      const equipped = () => /_pickaxe$/.test(bot.heldItem?.name || '') && canDig()
+      if (!equipped()) return
       const face = new Vec3(job.near.x - c.x, 0, job.near.z - c.z)
-      await bot.dig(block, undefined, face, canDig, {
+      await bot.dig(block, undefined, face, equipped, {
         expectedStateId: c.state, dimension: bot.game.dimension,
-        consume: () => canDig() && mark(s, c, 'cutting'),
+        consume: () => equipped() && mark(s, c, 'cutting'),
       })
       if (identity(bot) === job.world && air(at(bot, c)) && mark(s, c, 'open')) console.log(`quarry egress opened ${key(c)}`)
     } catch (_) { s.cut = false }
@@ -293,16 +294,17 @@ function place(bot, ctx, s, c, side, now) {
     const pocket = routes(bot, other, SCAN, job.wall, [0, 1, -1])
     return peers.some((p) => pocket.has(key(p)))
   }
-  const canPlace = () => s.active && allowed(ctx) && job.world === identity(bot) && same(feet(bot), side) &&
+  const repairReady = () => s.active && allowed(ctx) && job.world === identity(bot) && same(feet(bot), side) &&
     stepGen(ctx) === gen && air(at(bot, c)) && !occupied(bot, c) && exactPlaceable(bot, c) &&
     solid(ref) && ref.stateId === at(bot, ref.position)?.stateId && stableWall(bot, job.wall) &&
     clearEstate(bot, ctx, { name: c.name, position: shift(c) }) && !visitors()
-  if (!item || !canPlace()) return hold(bot, ctx, s, now, 'repair cell or stance unavailable')
+  if (!item || !repairReady()) return hold(bot, ctx, s, now, 'repair cell or stance unavailable')
   s.busy = true
   void (async () => {
     try {
       await bot.equip(item, 'hand')
-      if (!canPlace() || bot.heldItem?.name !== c.name) return
+      const canPlace = () => bot.heldItem?.name === c.name && repairReady()
+      if (!canPlace()) return
       await bot.placeBlock(ref, new Vec3(0, 1, 0), { canPlace })
       // V2 placement resolves only on a server block.update. Reconcile a
       // lost reply from the loaded world on a later tick, not this flight.
