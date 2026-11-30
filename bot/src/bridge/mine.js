@@ -186,7 +186,7 @@ function installMine(bot) {
     }
     st.promise = new Promise((resolve, reject) => { st.resolve = resolve; st.reject = reject })
     bot._mine = st
-    void run(bot, st, names, need, { radius, forbid, guard, stallMs, tickMs, warmupMs })
+    void run(bot, st, names, need, { radius, forbid, guard, stallMs, tickMs, warmupMs, onArm: opts?.onArm })
     return st.promise
   }
 }
@@ -214,7 +214,7 @@ function settle(bot, st, err, have) {
   else st.resolve({ have })
 }
 
-async function run(bot, st, names, need, { radius, forbid, guard, stallMs, tickMs, warmupMs }) {
+async function run(bot, st, names, need, { radius, forbid, guard, stallMs, tickMs, warmupMs, onArm }) {
   // A cancel between the awaits below (fight preemption, owner stop)
   // settles st through cancelMine; every leg checks it, so a dead run
   // sends nothing more (round-2 core-3).
@@ -263,6 +263,7 @@ async function run(bot, st, names, need, { radius, forbid, guard, stallMs, tickM
     // the targets, so it never counts toward the goal.
     const suspend = soilSuspendNames(bot.registry && bot.registry.blocksByName)
     if (suspend.length > 0) params.suspend = suspend
+    if (onArm && onArm() === false) throw new Error('mine-stopped')
     const r = await bot.transport.call('baritone.mine', params)
     if (!r || r.id == null || typeof r.target !== 'number') throw new Error(`mine: bad baritone.mine reply ${JSON.stringify(r)}`)
     // A goal that superseded us while the verb was in flight already

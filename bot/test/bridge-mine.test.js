@@ -99,7 +99,13 @@ describe('bridge mine (idkcraft-neuc.53)', () => {
     bot.world = { getChunk: () => { calls++; return loaded ? {} : null } }
     // pos (0,64,0) radius 12: one full pass is 4 chunk reads; waiting
     // adds sleep rounds, so more reads prove the gate held the verb.
-    await bot.mine(['dirt'], 3, { radius: 12, tickMs: 5, warmupMs: 5000 })
+    let armed = 0
+    await bot.mine(['dirt'], 3, { radius: 12, tickMs: 5, warmupMs: 5000, onArm() {
+      assert.equal(loaded, true)
+      assert.equal(transport.state.mineLog?.length || 0, 0)
+      armed++
+    } })
+    assert.equal(armed, 1)
     assert.ok(calls > 4, `gate waited for chunks (reads=${calls})`)
     assert.equal(transport.state.mineLog.length, 1)
   })

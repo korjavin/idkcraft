@@ -7,6 +7,8 @@ const path = require('node:path')
 const { setImmediate: settle } = require('node:timers/promises')
 const { test } = require('node:test')
 const { Vec3 } = require('vec3')
+const { EventEmitter } = require('node:events')
+const castlefetch = require('../src/behaviours/castlefetch')
 const { goals } = require('mineflayer-pathfinder')
 const { movementsToSettings } = require('../src/bridge')
 const egress = require('../src/temporary-egress')
@@ -98,6 +100,214 @@ function fixture(t) {
   const file = process.env.BOT_MEMORY_FILE + '.quarry-egress'
   return { bot, ctx, items, put, dig, place, moves, qualify, step, followGoal, file, journal: () => JSON.parse(fs.readFileSync(file, 'utf8')) }
 }
+
+// Native Mine is the only wire boundary replaced. The real castlefetch
+// arm, move callbacks, rejection/cancel paths and enclosed arbiter run.
+function miningRamp(t) {
+  const f = fixture(t)
+  const { bot, ctx } = f
+  const events = new EventEmitter()
+  bot.on = events.on.bind(events)
+  bot.removeListener = events.removeListener.bind(events)
+  bot.entity.onGround = true
+  bot.heldItem = f.items[0]
+  bot.findBlocks = () => []
+  ctx.castle = { site: v(200, 64, 200), phase: 'body', rot: 0, blueprintVersion: 1 }
+  const path = [v(-3, 51, 0), v(-2, 50, 0), v(-1, 49, 0), v(0, 48, 0)]
+  for (const p of path) {
+    f.put(p.offset(0, -1, 0), 'bedrock')
+    for (let dy = 0; dy <= 2; dy++) f.put(p.offset(0, dy, 0), 'air')
+  }
+  function move(p, grounded = true) {
+    bot.entity.position = p.offset(0.5, 0, 0.5)
+    bot.entity.onGround = grounded
+    events.emit('move')
+  }
+  function arm() {
+    ctx.step = 'castlefetch'
+    ctx.stepStatus = 'running'
+    const mine = Promise.withResolvers()
+    bot.mine = t.mock.fn((_names, _count, opts) => { opts.onArm?.(); return mine.promise })
+    const leg = ctx.castleFetch = { kind: 'stone', t0: Date.now(), blocks0: 0 }
+    castlefetch.digTick(bot, ctx, leg, { kind: 'stone', short: 12, word: 'none' })
+    assert.equal(bot.mine.mock.callCount(), 1)
+    return mine
+  }
+  function noPath() {
+    ctx.step = 'castle'
+    ctx.lastPathStatus = 'noPath'
+    for (let i = 0; i < 3; i++) {
+      bot.pathfinder.goal = new goals.GoalBlock(45 + i, 50, 9)
+      enclosed.tick(bot, ctx)
+    }
+  }
+  move(path[0])
+  return { ...f, path, events, arm, move, noPath }
+}
+
+for (const terminal of ['success', 'mine-stall', 'lost pick']) {
+  test(`native castle Mine retraces its witnessed stair to the arm after ${terminal}`, async t => {
+    const f = miningRamp(t)
+    const mine = f.arm()
+    for (const p of f.path.slice(1)) {
+      f.move(p.offset(0, 1, 0)) // grounded lip before the lower landing
+      f.move(p)
+    }
+    if (terminal === 'success') mine.resolve()
+    else if (terminal === 'mine-stall') mine.reject(new Error('mine-stall'))
+    else {
+      f.items.shift()
+      f.bot.cancelMine = t.mock.fn(() => {})
+      castlefetch(f.bot, f.ctx)
+      assert.equal(f.bot.cancelMine.mock.callCount(), 1)
+    }
+    await settle()
+    assert.ok(egress.isQuarryReturn(f.bot, f.ctx, Date.now()))
+    f.noPath()
+    assert.equal(f.events.listenerCount('move'), 0)
+    for (const p of f.path.slice(0, -1).reverse()) {
+      assert.equal(f.ctx.lastGoalKey, 'quarry-return-walk')
+      assert.equal(key(f.bot.pathfinder.goal), key(p))
+      const settings = f.moves.at(-1).settings
+      assert.equal(settings.allowBreak, 'false')
+      assert.equal(settings.allowPlace, 'false')
+      f.move(p)
+      f.step(Date.now())
+    }
+    assert.equal(egress.isQuarryReturn(f.bot, f.ctx, Date.now()), false)
+    assert.deepEqual(f.dig, [])
+    assert.deepEqual(f.place, [])
+    if (terminal === 'lost pick') { mine.reject(new Error('mine-stopped')); await settle() }
+  })
+}
+
+test('a stopped Mine can coast one witnessed step, then wait for a visitor to leave its stair', async t => {
+  const f = miningRamp(t)
+  const mine = f.arm()
+  for (const p of f.path.slice(1)) f.move(p)
+  mine.reject(new Error('mine-stopped'))
+  await settle()
+  const coast = v(0, 48, -1)
+  for (const y of [48, 49]) f.put(v(0, y, -1), 'air')
+  f.move(coast)
+  const p = f.path[1]
+  f.bot.players.visitor = { entity: { position: p.offset(0.5, 0, 0.5) } }
+  f.noPath()
+  assert.notEqual(f.ctx.lastGoalKey, 'quarry-return-walk')
+  assert.deepEqual(f.dig, [])
+  delete f.bot.players.visitor
+  f.step(Date.now() + 2100)
+  assert.equal(key(f.bot.pathfinder.goal), key(f.path.at(-1)))
+  f.move(f.path.at(-1))
+  f.step(Date.now() + 2200)
+  assert.equal(key(f.bot.pathfinder.goal), key(f.path.at(-2)))
+  f.move(f.path[0]) // already back at its entry without the pending waypoint
+  f.step(Date.now() + 2300)
+  assert.equal(egress.isQuarryReturn(f.bot, f.ctx, Date.now()), false)
+  assert.deepEqual(f.dig, [])
+})
+
+test('a recognized return holds or takes a verified alternative when its recorded route is unusable', async t => {
+  for (const why of ['gapped move', 'one-way drop', 'unknown', 'changed floor', 'project', 'different body', 'different world']) {
+    await t.test(why, async sub => {
+      const f = miningRamp(sub)
+      f.bot.supportsGuardedDig = false // no alternate corridor on this body
+      const mine = f.arm()
+      if (why === 'unknown') f.put(f.path[1].offset(0, -1, 0), null)
+      if (why === 'gapped move') f.move(f.path[2])
+      if (why === 'one-way drop') f.move(f.path[0].offset(0, -3, 0), false)
+      for (const p of f.path.slice(1)) f.move(p)
+      mine.reject(new Error('mine-stall'))
+      await settle()
+      if (why === 'changed floor') f.put(f.path[1].offset(0, -1, 0), 'stone')
+      if (why === 'project') f.ctx.castle = { ...f.ctx.castle }
+      if (why === 'different world') {
+        f.bot.game.dimension = 'the_nether'
+        assert.equal(egress.isQuarryReturn(f.bot, f.ctx, Date.now()), false)
+        return
+      }
+      if (why === 'different body') {
+        assert.equal(egress.isQuarryReturn({ ...f.bot }, f.ctx, Date.now()), false)
+        return
+      }
+      f.noPath()
+      assert.equal(egress.held(f.bot, f.ctx), true)
+      assert.notEqual(f.ctx.lastGoalKey, 'quarry-return-walk')
+      assert.deepEqual(f.dig, [])
+      assert.deepEqual(f.place, [])
+    })
+  }
+})
+
+test('one physically crossed lip can supply a loaded intermediate tread, never a missing floor or blocked jump', async t => {
+  for (const obstruction of [null, 'missing support', 'blocked headroom']) await t.test(obstruction || 'intact', async sub => {
+    const f = miningRamp(sub)
+    f.bot.supportsGuardedDig = false
+    const [arm, middle, landed] = f.path
+    const mine = f.arm()
+    if (obstruction === 'missing support') f.put(middle.offset(0, -1, 0), null)
+    if (obstruction === 'blocked headroom') f.put(middle.offset(0, 2, 0), 'bedrock')
+    f.move(middle.offset(0, 1, 0)) // actual sampled column, no grounded sample on its lower tread
+    f.move(landed)
+    mine.resolve()
+    await settle()
+    f.noPath()
+    if (obstruction) {
+      assert.equal(egress.held(f.bot, f.ctx), true)
+      assert.notEqual(f.ctx.lastGoalKey, 'quarry-return-walk')
+    } else {
+      assert.equal(key(f.bot.pathfinder.goal), key(middle))
+      f.move(middle)
+      f.step(Date.now())
+      assert.equal(key(f.bot.pathfinder.goal), key(arm))
+    }
+    assert.deepEqual(f.dig, [])
+  })
+})
+
+test('suspending the return clears only its goal and leaves a recent same-project route dormant', async t => {
+  const f = miningRamp(t)
+  const mine = f.arm()
+  for (const p of f.path.slice(1)) f.move(p)
+  mine.resolve()
+  await settle()
+  f.noPath()
+  assert.equal(f.ctx.lastGoalKey, 'quarry-return-walk')
+  f.ctx.paused = true
+  enclosed.suspendTemporaryEgress(f.bot, f.ctx)
+  assert.equal(f.bot.pathfinder.goal, null)
+  assert.equal(egress.held(f.bot, f.ctx), false)
+  f.ctx.paused = false
+  assert.equal(egress.isQuarryReturn(f.bot, f.ctx, Date.now()), true)
+  assert.equal(egress.isQuarryReturn(f.bot, f.ctx, Date.now() + 200000), false)
+  assert.equal(egress.isQuarryReturn(f.bot, { ...f.ctx }, Date.now()), false)
+})
+
+test('a late canceled Mine cannot retire a replacement flight or capture its movements', async t => {
+  const f = miningRamp(t)
+  const old = f.arm()
+  f.move(f.path[1])
+  f.bot.cancelMine = () => {}
+  const pick = f.items.shift()
+  castlefetch(f.bot, f.ctx)
+  f.items.unshift(pick)
+  const current = f.arm()
+  old.reject(new Error('mine-stopped'))
+  await settle()
+  assert.ok(f.ctx.castleFetchInFlight)
+  f.move(f.path[2])
+  f.move(f.path[3])
+  current.resolve()
+  await settle()
+  f.noPath()
+  assert.equal(key(f.bot.pathfinder.goal), key(f.path[2]))
+  f.move(f.path[2])
+  f.step(Date.now())
+  assert.equal(key(f.bot.pathfinder.goal), key(f.path[1]))
+  f.move(f.path[1])
+  f.step(Date.now())
+  assert.equal(egress.isQuarryReturn(f.bot, f.ctx, Date.now()), false)
+})
 
 async function cross(f) {
   f.qualify()

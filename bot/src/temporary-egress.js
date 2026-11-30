@@ -23,6 +23,8 @@ const RETURN_MS = 180000
 const RETRY_MS = 30000
 const CHUNK_RETRY_MS = 2000
 const WALK_MS = 12000
+const MAX_STANCES = 128
+const SAMPLE_GAP_MS = 750 // more than seven bridge state polls without an observation
 const quarry = new WeakMap()
 const sessions = new WeakMap()
 
@@ -50,14 +52,157 @@ function original(bot, c, b = at(bot, c)) { return b?.name === c.name && b.state
 function noteQuarry(bot, ctx, now = Date.now()) {
   const from = feet(bot)
   const world = identity(bot)
-  if (from && world) quarry.set(ctx, { from, world, project: ctx.castle, until: now + RETURN_MS })
+  if (from && world) quarry.set(ctx, { bot, from, world, project: ctx.castle, until: now + RETURN_MS })
+}
+
+function quarryFloor(bot, p) {
+  const b = at(bot, shift(p, 0, -1))
+  if (!Number.isSafeInteger(b?.stateId) || !(solid(b) || (b.name === 'grass_block' && b.boundingBox === 'block'))) return null
+  return b.stateId
+}
+
+function stepBetween(a, b) {
+  return Math.abs(a.x - b.x) + Math.abs(a.z - b.z) === 1 && Math.abs(a.y - b.y) <= 1
+}
+
+function stance(bot, p) {
+  const floor = quarryFloor(bot, p)
+  return floor !== null && air(at(bot, p)) && air(at(bot, shift(p, 0, 1))) ? { x: p.x, y: p.y, z: p.z, floor } : null
+}
+
+function stepClear(bot, a, b) {
+  return stepBetween(a, b) && (a.y === b.y || air(at(bot, shift(a.y < b.y ? a : b, 0, 2))))
+}
+
+function remember(q, p) {
+  const seen = q.route.findIndex(point => same(point, p))
+  if (seen >= 0) q.route.length = seen + 1
+  else if (q.route.length < MAX_STANCES) q.route.push(p)
+  else q.route = null // never substitute a suffix for a route to the actual arm
+}
+
+function sample(bot, q) {
+  const now = Date.now()
+  if (q.sampleAt && now - q.sampleAt > SAMPLE_GAP_MS) q.route = null
+  q.sampleAt = now
+  const p = feet(bot)
+  if (!p) { q.route = null; return }
+  q.from = p // keep endpoint provenance even for falls and unusable trails
+  if (!q.route) return
+  const previous = q.route.at(-1)
+  // The floored centre can cross the lip while the hitbox is still on
+  // the upper floor. Wait for a real supported landing; never bridge an
+  // unknown or non-adjacent crossing with two apparently valid endpoints.
+  const support = at(bot, shift(p, 0, -1))
+  if (!bot.entity.onGround || air(support)) {
+    const across = previous && Math.abs(p.x - previous.x) + Math.abs(p.z - previous.z)
+    if (!previous || !support || !air(at(bot, p)) || !air(at(bot, shift(p, 0, 1))) ||
+        p.y < previous.y - 1 || p.y > previous.y + 2) { q.route = null; return }
+    if (across === 1) {
+      // At normal walking speed the centre can cross an entire lower
+      // tread before onGround becomes true. Only the column actually
+      // crossed may supply one midpoint, with firm floor and jump clearance.
+      q.via = null
+      for (const dy of [0, -1, 1]) {
+        const mid = stance(bot, new Vec3(p.x, previous.y + dy, p.z))
+        if (mid && Math.abs(mid.y - p.y) <= 1 && stepClear(bot, previous, mid)) { q.via = mid; break }
+      }
+    } else if (across === 0) q.via = null
+    else if (across !== 2 || !q.via || Math.abs(p.x - q.via.x) + Math.abs(p.z - q.via.z) !== 1) q.route = null
+    return
+  }
+  const landed = stance(bot, p)
+  const via = q.via
+  q.via = null
+  if (!landed || (same(previous, p) && previous.floor !== landed.floor)) { q.route = null; return }
+  if (same(previous, p)) return
+  if (previous && !stepClear(bot, previous, landed)) {
+    if (!via || stance(bot, previous)?.floor !== previous.floor || stance(bot, via)?.floor !== via.floor || !stepClear(bot, previous, via) ||
+        !stepClear(bot, via, landed)) { q.route = null; return }
+    remember(q, via)
+  } else if (!previous && !same(q.arm, p)) { q.route = null; return }
+  if (q.route) remember(q, landed)
+}
+
+function beginQuarry(bot, ctx, token, now = Date.now()) {
+  if (process.env.BOT_BODY !== 'baritone') return
+  quarry.get(ctx)?.detach?.()
+  quarry.delete(ctx)
+  noteQuarry(bot, ctx, now)
+  const q = quarry.get(ctx)
+  if (!q) return
+  q.arm = q.from
+  q.mine = token
+  q.gen = stepGen(ctx)
+  q.route = bot.entity.onGround === true && typeof bot.on === 'function' && typeof bot.removeListener === 'function' ? [] : null
+  const observe = () => {
+    if (q.mine !== ctx.castleFetchMine || q.project !== ctx.castle || q.gen !== stepGen(ctx) ||
+        (ctx.step && ctx.step !== 'castlefetch') || (ctx.body?.owner && ctx.body.owner !== 'work') ||
+        q.world !== identity(bot)) {
+      endQuarry(bot, ctx, token)
+      return
+    }
+    sample(bot, q)
+  }
+  // The bridge emits move after each changed state poll (~100 ms). A
+  // landing can change onGround without moving, so sample physicsTick too.
+  bot.on?.('move', observe)
+  bot.on?.('physicsTick', observe)
+  q.detach = () => {
+    bot.removeListener?.('move', observe)
+    bot.removeListener?.('physicsTick', observe)
+  }
+  sample(bot, q)
+}
+
+function endQuarry(bot, ctx, token, now = Date.now()) {
+  const q = quarry.get(ctx)
+  if (!q || !token || q.bot !== bot || q.mine !== token) return
+  if (ctx.work && !ctx.paused && !ctx.lead && ctx.castleFetchMine === token && q.gen === stepGen(ctx) && q.project === ctx.castle &&
+      (!ctx.step || ctx.step === 'castlefetch') && (!ctx.body?.owner || ctx.body.owner === 'work') && q.world === identity(bot)) sample(bot, q)
+  q.detach()
+  delete q.detach
+  delete q.mine
+  if (!same(q.route?.at(-1), q.from) || !bot.entity.onGround) q.route = null
+  q.until = now + RETURN_MS
+  // The native stop can precede the last grounded footstep by several
+  // client ticks. Only an observed adjacent landing may connect back to
+  // the actual terminal stance; ordinary later travel is not a breadcrumb.
+  if (!q.route?.length || !allowed(ctx)) return
+  const brake = { arm: q.from, route: [q.route.at(-1)], sampleAt: Date.now() }
+  const detach = () => {
+    clearTimeout(timer)
+    bot.removeListener('physicsTick', coast)
+    bot.removeListener('move', coast)
+    delete q.detach
+  }
+  const coast = () => {
+    if (q.world !== identity(bot) || q.project !== ctx.castle || q.gen !== stepGen(ctx) || !allowed(ctx) || q.hold ||
+        (ctx.castleFetchMine && ctx.castleFetchMine !== token) || (ctx.body?.owner && ctx.body.owner !== 'work')) return detach()
+    sample(bot, brake)
+    if (!brake.route || brake.route.length > 2) return detach()
+    if (brake.route.length === 2) {
+      const p = brake.route[1]
+      const seen = q.route.findIndex(point => same(point, p))
+      if (seen >= 0) q.route.length = seen + 1
+      else if (q.route.length < MAX_STANCES) q.route.push(p)
+      q.from = feet(bot)
+      detach()
+    }
+  }
+  const timer = setTimeout(detach, 1000)
+  timer.unref()
+  q.detach = detach
+  bot.on('physicsTick', coast)
+  bot.on('move', coast)
 }
 
 function isQuarryReturn(bot, ctx, now) {
   const q = quarry.get(ctx)
   const p = feet(bot)
-  if (!q || !p || q.project !== ctx.castle || q.world !== identity(bot) || distance(q.from, p) > RANGE) return false
-  return q.hold || now <= q.until
+  if (!q || q.mine || ctx.castleFetchMine || !p || q.bot !== bot || q.world !== identity(bot) ||
+      (distance(q.from, p) > RANGE && !q.route?.some(point => same(point, p)))) return false
+  return (q.hold && q.project === ctx.castle) || now <= q.until
 }
 
 function walkable(bot, p) {
@@ -216,11 +361,17 @@ function clearWalk(bot, ctx) {
 }
 
 function suspend(bot, ctx) {
+  if (!ctx.work || ctx.paused || ctx.lead) {
+    const q = quarry.get(ctx)
+    if (q?.mine) endQuarry(bot, ctx, q.mine)
+    q?.detach?.()
+    if (q) q.hold = false
+  }
+  clearWalk(bot, ctx)
   const s = sessions.get(ctx)
   if (!s?.active) return
   s.active = false
   s.cut = false // after an interruption, only repair confirmed openings
-  clearWalk(bot, ctx)
   if (s.digging) bot.stopDigging?.()
 }
 
@@ -233,16 +384,69 @@ function walk(bot, ctx, s, from, to, now) {
   if (!node) return false
   while (node.parent && !same(node.parent, from)) node = path.get(key(node.parent))
   if (!node.parent) return false
-  const p = node.p
+  return waypoint(bot, ctx, s, node.p, now, 'quarry-egress-walk')
+}
+
+function waypoint(bot, ctx, s, p, now, name) {
   const old = ctx.temporaryEgressGoal
   if (old === bot.pathfinder.goal && same(old, p)) return now < s.walkUntil
   const goal = new goals.GoalBlock(p.x, p.y, p.z)
   ctx.temporaryEgressGoal = goal
-  ctx.lastGoalKey = 'quarry-egress-walk'
+  ctx.lastGoalKey = name
   s.walkUntil = now + WALK_MS
   body.claimBody(bot, ctx, ctx.body?.owner || 'work', { egressWalk: true })
   bot.pathfinder.setGoal(goal)
   return true
+}
+
+function routeObstruction(bot, path) {
+  for (const [i, p] of path.entries()) {
+    if (quarryFloor(bot, p) !== p.floor) return 'changed'
+    const cells = [p, shift(p, 0, 1)]
+    const next = path[i + 1]
+    if (next && p.y !== next.y) cells.push(shift(p.y < next.y ? p : next, 0, 2))
+    if (!cells.every(c => air(at(bot, c)))) return 'changed'
+    if (cells.some(c => Object.values(bot.players || {}).some(player => {
+        const pos = player?.entity?.position
+        if (!pos || player.entity === bot.entity || (bot.username && player.username === bot.username)) return false
+        return pos.x + 0.3 > c.x && pos.x - 0.3 < c.x + 1 && pos.z + 0.3 > c.z && pos.z - 0.3 < c.z + 1 &&
+          pos.y < c.y + 1 && pos.y + (player.entity.height || 1.8) > c.y
+      }) || flat.cellOccupiedByMob(bot, c.x, c.y, c.z))) return 'occupied'
+  }
+  return null
+}
+
+function retrace(bot, ctx, q, s, now) {
+  const from = feet(bot)
+  if (!(q.route?.length > 1)) return null
+  const obstruction = routeObstruction(bot, q.route)
+  if (obstruction === 'occupied') return hold(bot, ctx, s, now, 'observed return route occupied', CHUNK_RETRY_MS)
+  if (obstruction) {
+    clearWalk(bot, ctx)
+    q.route = null
+    return null
+  }
+  const last = q.route.at(-1)
+  const next = q.route.at(-2)
+  if (bot.entity.onGround && same(from, next) && same(ctx.temporaryEgressGoal, next)) {
+    q.route.pop()
+    q.from = from
+  } else if (!same(from, last)) {
+    const previous = bot.entity.onGround && !ctx.temporaryEgressGoal ? q.route.findIndex(p => same(p, from)) : -1
+    if (previous > 0) {
+      q.route.length = previous + 1
+      q.from = from
+    } else if (!(same(ctx.temporaryEgressGoal, next) && distance(from, last) <= 2 && distance(from, next) <= 2 &&
+        (!bot.entity.onGround || air(at(bot, shift(from, 0, -1)))))) {
+      clearWalk(bot, ctx)
+      q.route = null
+      return null
+    }
+  }
+  if (waypoint(bot, ctx, s, q.route.at(-2), now, 'quarry-return-walk')) return true
+  clearWalk(bot, ctx)
+  q.route = null
+  return null
 }
 
 function hold(bot, ctx, s, now, reason, retryMs = RETRY_MS) {
@@ -369,10 +573,20 @@ function maintain(bot, ctx, now) {
 
 function start(bot, ctx, now) {
   const q = quarry.get(ctx)
+  q.detach?.()
   q.hold = true
   const s = getSession(bot, ctx)
   if (!allowed(ctx) || s.job) return false
+  if (q.project !== ctx.castle || ctx.castle?.parked) { clearWalk(bot, ctx); return false }
+  if (q.arm && same(feet(bot), q.arm) && bot.entity.onGround) {
+    clearWalk(bot, ctx)
+    quarry.delete(ctx)
+    console.log('quarry return reached mining entry')
+    return true
+  }
   if (s.error || now < (s.retryAt || 0)) return false
+  const reverse = retrace(bot, ctx, q, s, now)
+  if (reverse !== null) return reverse
   if (!bot.supportsGuardedDig) { hold(bot, ctx, s, now, 'checked dig unavailable'); return false }
   const plan = candidate(bot, ctx, feet(bot))
   if (!plan) { hold(bot, ctx, s, now, 'no verified reversible outlet'); return false }
@@ -392,4 +606,4 @@ function held(bot, ctx, now = Date.now()) {
   return !!quarry.get(ctx)?.hold && allowed(ctx) && isQuarryReturn(bot, ctx, now)
 }
 
-module.exports = { noteQuarry, isQuarryReturn, start, retry, maintain, suspend, held }
+module.exports = { noteQuarry, beginQuarry, endQuarry, isQuarryReturn, start, retry, maintain, suspend, held }

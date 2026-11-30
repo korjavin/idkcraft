@@ -2905,6 +2905,7 @@ function digTick(bot, ctx, f, d) {
     spend(f, 'dig')
     const gen = stepGen(ctx) // round-1 core-1: a late settle must not finish a step that is gone
     const settleMine = () => {
+      if (d.kind === 'stone') require('../temporary-egress').endQuarry(bot, ctx, mine)
       if (ctx.castleFetchMine !== mine) return false
       ctx.castleFetchInFlight = false
       ctx.castleFetchMine = false
@@ -2921,10 +2922,15 @@ function digTick(bot, ctx, f, d) {
     let armHave = 0
     try { armHave = cobble(bot) } catch (_) { /* pack unreadable: no reloc below */ }
     f.mineArmHave = armHave
-    bot.mine(MINE_ROCK, need, { radius: DIG_RADIUS, forbid, guard }).then(
+    const options = { radius: DIG_RADIUS, forbid, guard }
+    if (d.kind === 'stone') options.onArm = () => {
+      if (ctx.castleFetchMine !== mine || stale(ctx, gen) || ctx.castle !== st0) return false
+      require('../temporary-egress').beginQuarry(bot, ctx, mine)
+      return true
+    }
+    bot.mine(MINE_ROCK, need, options).then(
       () => {
         if (!settleMine()) return
-        if (d.kind === 'stone') require('../temporary-egress').noteQuarry(bot, ctx)
         finish(bot, ctx, 'done')
       },
       (err) => {
@@ -3190,6 +3196,7 @@ function castlefetch(bot, ctx, target, state) {
     // A pick can break during a Baritone batch. Release that batch without
     // ending the parent leg; its next tick prepares the replacement.
     if (process.env.BOT_BODY === 'baritone' && ctx.castleFetchMine && !toolPrep.carried(bot, { kind: 'pickaxe', tier: 0 })) {
+      require('../temporary-egress').endQuarry(bot, ctx, ctx.castleFetchMine)
       ctx.castleFetchMine = false
       ctx.castleFetchInFlight = false
       try { if (typeof bot.cancelMine === 'function') bot.cancelMine(new Error('mine-stopped')) } catch (_) { /* next tick rechecks */ }
@@ -3200,6 +3207,7 @@ function castlefetch(bot, ctx, target, state) {
     // Cancel the bridge mine and bank instead; the v1 flight below owns no
     // cancellable handle, so this only runs for the mine marker above.
     if (ctx.castleFetchMine && !roomForDrop(bot, ctx)) {
+      require('../temporary-egress').endQuarry(bot, ctx, ctx.castleFetchMine)
       ctx.castleFetchMine = false
       ctx.castleFetchInFlight = false
       try { if (bot && typeof bot.cancelMine === 'function') bot.cancelMine(new Error('mine-stopped')) } catch (_) { /* cancel best-effort */ }
