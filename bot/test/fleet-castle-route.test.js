@@ -156,6 +156,41 @@ test('progress and genuine new goals reset the fleet route defence', async t => 
   assert.deepEqual(st.blocked, {})
 })
 
+test('the normal arbiter retries the site route after 30 seconds with unchanged facts', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 100000 })
+  const { bot, ctx, st, world, tick, noPath } = await fixture(t)
+  bot.inventory.items = () => [
+    { name: 'diamond_shovel', count: 1 }, { name: 'diamond_pickaxe', count: 1 },
+    { name: 'diamond_sword', count: 1 }, { name: 'bread', count: 16 },
+  ]
+  const e = castle.entrance(st)
+  world.set(`${e.x},${e.y},${e.z}`, 'water')
+  ctx.stepPick = { step: 'castle', workUntil: 190000 }
+  tick()
+  await settle()
+  noPath()
+  tick()
+  tick()
+  tick()
+  assert.equal(ctx.stepStatus, 'failed:castle-site-route')
+
+  const fallback = (await goal.decide(bot, ctx)).action
+  assert.notEqual(fallback, 'castle')
+  assert.equal(ctx.stepFail.castle.workRetryAt, 130000)
+  t.mock.timers.tick(29999)
+  assert.equal((await goal.decide(bot, ctx)).action, fallback)
+  t.mock.timers.tick(1)
+  ctx.equipInFlight = true
+  assert.equal((await goal.decide(bot, ctx)).action, fallback, 'an in-flight action still owns the body')
+  assert.equal(ctx.stepFail.castle.workRetryAt, 130000)
+  ctx.equipInFlight = false
+  assert.equal((await goal.decide(bot, ctx)).action, 'castle')
+  tick()
+  await settle()
+  assert.deepEqual([bot.pathfinder.goal.x, bot.pathfinder.goal.z], [13, 13])
+  assert.deepEqual(st.blocked, {})
+})
+
 test('a flooded apron skips the alternative and noPath remains private to the fleet route', async t => {
   const { bot, ctx, st, transport, world, tick, noPath } = await fixture(t)
   const e = castle.entrance(st)

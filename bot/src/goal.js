@@ -1861,18 +1861,18 @@ function orderedWork(ctx) {
 
 function failHolds(ctx, name, text, bot) {
   try {
-    if (workRetryHeld(ctx, name)) return true
-    if (SELF_ADVANCING[name]) return false
-    if (emptyHeld(ctx, name)) return true
     const sf = ctx && ctx.stepFail && ctx.stepFail[name]
     // A remote failure is a short route retry for this fleet project.
     // Inventory and cell changes must not immediately send the same walk.
     if (name === 'castle' && sf?.status === 'failed:castle-site-route') {
-      if (!ctx.castle?.fleetProject || sf.fleetId !== ctx.castle.fleetId || Date.now() - sf.at >= FLEET_ROUTE_RETRY_MS) return false
+      if (!ctx.castle?.fleetProject || sf.fleetId !== ctx.castle.fleetId || !workRetryHeld(ctx, name)) return false
       const castle = require('./behaviours/castle')
       const dist = castle.siteDist(bot, ctx.castle)
       return dist == null || dist > castle.SITE_WALK_DIST
     }
+    if (workRetryHeld(ctx, name)) return true
+    if (SELF_ADVANCING[name]) return false
+    if (emptyHeld(ctx, name)) return true
     // A current owner order retries on a clock. Inventory, position and
     // unrelated facts can change while recovery is making progress.
     if (sf?.ownerOrder) {
@@ -2901,11 +2901,13 @@ function recordOutcome(bot, ctx, facts, prev, status, finished, text) {
       const old = ctx.stepFail[prev]
       const bp = bot && bot.entity && bot.entity.position
       const rec = { status, text, pos: bp ? { x: bp.x, y: bp.y, z: bp.z } : null, at: Date.now() }
-      if (prev === 'castle' && status === 'failed:castle-site-route') rec.fleetId = ctx.castle?.fleetId
       const order = orderedWork(ctx)
       const pick = ctx.stepPick
       if (order?.id === prev) rec.ownerOrder = pick?.workUntil && pick.ownerOrder ? pick.ownerOrder : order.order
-      if (workBlock(prev) && pick?.step === prev && pick.workUntil > rec.at) rec.workRetryAt = pick.workUntil
+      if (prev === 'castle' && status === 'failed:castle-site-route') {
+        rec.fleetId = ctx.castle?.fleetId
+        rec.workRetryAt = rec.at + FLEET_ROUTE_RETRY_MS
+      } else if (workBlock(prev) && pick?.step === prev && pick.workUntil > rec.at) rec.workRetryAt = pick.workUntil
       // prkh: the fetch hold parks one kind — carry the failed kind the
       // behaviour stamped (castlefetchFailKind), so other kinds still run.
       // Consumed (revmux 01 core-1): an unstamped later failure must fall
@@ -3616,14 +3618,20 @@ async function decide(bot, ctx) {
   const recoveryExpired = sameOrder && now >= recovery.until
   const explicitPlan = ctx?.llmOrder?.explicit || (ctx?.taskPlanArgs?.by && ctx.taskPlanArgs.by !== 'self')
   const sharedDwell = pick?.workUntil > now && pick.ownerOrder === order?.order
-  if (!finished && (sharedDwell || (sameOrder && !recoveryExpired)) && facts.time === 'day' &&
+  const castleRetry = ctx?.stepFail?.castle
+  const routeRetry = castleRetry?.status === 'failed:castle-site-route' ? castleRetry : null
+  // Revisit the menu when the route is ready even if fallback work has
+  // unchanged facts and time left. Explicit orders and safety still win.
+  const routeRetryOpened = facts.time === 'day' && !order && !explicitPlan &&
+    routeRetry?.workRetryAt && !failHolds(ctx, 'castle', text, bot)
+  if (!finished && !routeRetryOpened && (sharedDwell || (sameOrder && !recoveryExpired)) && facts.time === 'day' &&
       !explicitPlan && !threatNear(bot)) return { action: prev, sprint: false, source: 'goal-fsm' }
   // A cooled block can become available with unchanged facts (including
   // while the body is resting). Consume the clock edge once.
   let retryOpened = false
   if (facts.time === 'day') {
     for (const failure of Object.values(ctx?.stepFail || {})) {
-      if (failure?.workRetryAt && now >= failure.workRetryAt) {
+      if (failure?.workRetryAt && (failure === routeRetry ? routeRetryOpened : now >= failure.workRetryAt)) {
         delete failure.workRetryAt
         retryOpened = true
       }
