@@ -4118,12 +4118,13 @@ function taskTick(bot, ctx, now = Date.now()) {
     } catch (_) { /* identity best-effort */ }
     const t = ctx.task
     const kind = goalKind(ctx)
-    const prepWait = kind === 'castle' && require('./goal').fleetPrepWaiting(bot, ctx)
+    const surfaceReturn = kind === 'castle' && require('./goal').fleetSurfaceReturning(bot, ctx)
+    const prepWait = !surfaceReturn && kind === 'castle' && require('./goal').fleetPrepWaiting(bot, ctx)
     // Commitment window accounting first (vmzq.21): preempts and pauses
     // apply on every tick, eligible or not, active task or none.
     try {
-      if (prepWait && ctx.goal?.commit?.kind === 'castle') {
-        endCommit(bot, ctx, kind, t[kind], ctx.goal.commit, 'preempted:prep-wait', now)
+      if ((prepWait || surfaceReturn) && ctx.goal?.commit?.kind === 'castle') {
+        endCommit(bot, ctx, kind, t[kind], ctx.goal.commit, surfaceReturn ? 'preempted:surface-return' : 'preempted:prep-wait', now)
       } else commitTickTop(bot, ctx, now)
     } catch (_) { /* window best-effort */ }
     if (kind) {
@@ -4261,7 +4262,7 @@ function taskTick(bot, ctx, now = Date.now()) {
     }
 
     const state = t[kind]
-    if (prepWait) {
+    if (prepWait || surfaceReturn) {
       // A geometry wait has its own live retry in castle. Disown earlier
       // asynchronous stall choices and pause the clocks that could park it.
       clearPlan(state)

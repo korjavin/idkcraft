@@ -880,7 +880,11 @@ function fleetPrepWaiting(bot, ctx) {
       (ctx.step !== 'castle' && (ctx.buildCellsInFlight || ctx.placeInFlight || ctx.digInFlight)) ||
       (ctx.step === 'castlefetch' && ctx.stepStatus === 'running' && ctx.castleFetch)) return false
   const castle = require('./behaviours/castle')
-  return timeWord(bot) === 'day' && castle.nearSite(bot, st) && castle.siteLoaded(bot, st)
+  return timeWord(bot) === 'day' && castle.nearSite(bot, st) && castle.siteLoaded(bot, st) && !fleetSurfaceReturning(bot, ctx)
+}
+
+function fleetSurfaceReturning(bot, ctx) {
+  return timeWord(bot) === 'day' && require('./behaviours/gocastle').coveredFleetReturn(bot, ctx)
 }
 
 // Pickless castle (idkcraft-vmzq.37): facts.rearm (equip.pickRearmDue —
@@ -3663,6 +3667,25 @@ async function decide(bot, ctx) {
   }
   const capacity = capacityChoice(bot, ctx, facts, prev, status, finished, text, capacityOrder)
   if (capacity) return capacity
+  if (fleetSurfaceReturning(bot, ctx) && !lowHpGated(bot, facts, ctx) && !threatNear(bot)) {
+    ctx.taskPlanStep = null
+    ctx.idleWhy = null
+    const sameReturn = prev === 'gocastle' && ctx.stepPick?.source === 'fleet-covered-return'
+    if (sameReturn && finished && require('./behaviours/gocastle').surfaceCooling(bot, ctx)) {
+      ctx.idleWhy = 'castle-surface-route'
+      return { action: 'idle', sprint: false, source: 'goal-fsm' }
+    }
+    if (!sameReturn || finished) {
+      if (bot.pathfinder?.goal) {
+        bot.pathfinder.setGoal(null)
+        ctx.lastGoalKey = ''
+      }
+      applyChoice(bot, ctx, facts, { step: 'gocastle', source: 'fleet-covered-return', fsm: 'gocastle' }, prev, finished, 'covered-below-site', text)
+      delete ctx.stepPick.workUntil
+      console.log('fleet castle returning to the surface from a covered tunnel')
+    }
+    return { action: 'gocastle', sprint: false, source: 'goal-fsm' }
+  }
   if (fleetPrepWaiting(bot, ctx) && !lowHpGated(bot, facts, ctx) && !threatNear(bot)) {
     ctx.taskPlanStep = null // only autonomous pins can reach this branch
     if (prev !== 'castle' || finished || ctx.stepPick?.source !== 'fleet-prep-wait') {
@@ -3678,7 +3701,7 @@ async function decide(bot, ctx) {
     ctx.idleWhy = 'fleet-prep-wait'
     return { action: 'castle', sprint: false, source: 'goal-fsm' }
   }
-  if (ctx.idleWhy === 'fleet-prep-wait') ctx.idleWhy = null
+  if (ctx.idleWhy === 'fleet-prep-wait' || ctx.idleWhy === 'castle-surface-route') ctx.idleWhy = null
   const order = orderedWork(ctx)
   const pick = ctx?.stepPick?.step === prev ? ctx.stepPick : null
   const recovery = pick?.recovery
@@ -3787,4 +3810,4 @@ async function decide(bot, ctx) {
   return { action: ctx.step, sprint: false, source: 'goal-fsm' }
 }
 
-module.exports = { fleetPrepWaiting, emptyRun, emptyHeld, noteOutcome, activityChat, ACTIVITY_CHAT_MS, opInFlight, FORCES, MENU, STEP_ORDER, AUTONOMOUS_EXPLORE_RADIUS, NEED_LOGS, NEED_PLANKS, NEED_PLANKS_V1, needPlanks, timeWord, goalFacts, goalText, goalFsm, menuNames, decide, chooseStep, shapeGoalMenu, stepWhy, restWhy, failHolds, registered, STEP_CRITERIA, ASK_INSTRUCTIONS, logBucket, plankBucket, siteFor, adoptHome, chatStep, STEP_CHAT_SAME_MS, gatherFailedHolds, CASTLEFETCH_RETRY_MS, CASTLEFETCH_PARK_FAILS, FORAGE_RETRY_MS, BUILD_RETRY_MS, LOW_HP_GATE_MS, lowHpGated, taskParked, PARK_FORAGE_RADIUS, packFull, homeLegVetoed, stockpileSiteBranch, GOSITE_DIST, displacedFromCastle, castleBandHome, textForce, recordOutcome, noteLoop, loopBlocked, castleGo, castleFetchWhy, acquireWhy }
+module.exports = { fleetPrepWaiting, fleetSurfaceReturning, emptyRun, emptyHeld, noteOutcome, activityChat, ACTIVITY_CHAT_MS, opInFlight, FORCES, MENU, STEP_ORDER, AUTONOMOUS_EXPLORE_RADIUS, NEED_LOGS, NEED_PLANKS, NEED_PLANKS_V1, needPlanks, timeWord, goalFacts, goalText, goalFsm, menuNames, decide, chooseStep, shapeGoalMenu, stepWhy, restWhy, failHolds, registered, STEP_CRITERIA, ASK_INSTRUCTIONS, logBucket, plankBucket, siteFor, adoptHome, chatStep, STEP_CHAT_SAME_MS, gatherFailedHolds, CASTLEFETCH_RETRY_MS, CASTLEFETCH_PARK_FAILS, FORAGE_RETRY_MS, BUILD_RETRY_MS, LOW_HP_GATE_MS, lowHpGated, taskParked, PARK_FORAGE_RADIUS, packFull, homeLegVetoed, stockpileSiteBranch, GOSITE_DIST, displacedFromCastle, castleBandHome, textForce, recordOutcome, noteLoop, loopBlocked, castleGo, castleFetchWhy, acquireWhy }
