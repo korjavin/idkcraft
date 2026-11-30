@@ -1,5 +1,7 @@
 'use strict'
 
+const { orderedFarmPending } = require('./farm-order')
+
 // LLM orders (idkcraft-vf8e.6). With BOT_LLM_ORDERS=1 (and ANTHROPIC_API_KEY)
 // a player's chat line the FSM cannot parse becomes a Messages-API call
 // (brain.llmCall: the .5 token counters + LLM_TOKENS_PER_HOUR cap) that
@@ -390,10 +392,6 @@ function rosterOnline(bot) {
 // Trigger predicate (qxql.10): the FSM's pick is nothing-useful, the bot is
 // in work mode with no plan running or asking, and the rate limit allows it.
 // Pure except for the flag/env read; never throws.
-function orderedFarmPending(ctx) {
-  return !!ctx?.farmBuild?.ordered && !ctx.farmBuild.built
-}
-
 function shouldChoose(pick, ctx, facts, now = Date.now()) {
   try {
     if (!chooseEnabled()) return false

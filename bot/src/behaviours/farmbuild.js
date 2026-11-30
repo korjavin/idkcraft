@@ -14,6 +14,7 @@
 // Site: near the castle, else the house, else the body; logged once
 // 'farm site=x,y,z'. Progress: 'farm progress built=N/M phase=…' per 30 s.
 
+const { farmDeferred } = require('../farm-order')
 const blueprint = require('../farm-blueprint')
 const build = require('./build')
 const { acquire, acquireCellMaterial, fromChest } = require('./acquire')
@@ -40,7 +41,14 @@ function viewOf(ctx, fb) {
   const mine = (k) => k === 'home' || (typeof k === 'string' && k.startsWith('build'))
   return new Proxy(ctx, {
     get(t, k) { return k === 'home' ? fb : mine(k) ? fb.state[k] : t[k] },
-    set(t, k, v) { if (k === 'home') return true; if (mine(k)) fb.state[k] = v; else t[k] = v; return true },
+    set(t, k, v) {
+      if (k === 'home') return true
+      // The physical batch can outlive this farm object if an owner picks another plot.
+      if (k === 'buildCellsInFlight') t.farmBuilderFlight = v ? { stopping: false } : null
+      if (mine(k)) fb.state[k] = v
+      else t[k] = v
+      return true
+    },
   })
 }
 
@@ -112,7 +120,7 @@ function progressLine(bot, ctx, fb, idx, now) {
 }
 
 function run(bot, ctx) {
-  if (ctx.buildCellsInFlight) return // let a preempted house batch settle before using the builder
+  if (farmDeferred(ctx) || ctx.buildCellsInFlight || ctx.farmBuilderFlight) return
   const fb = ctx.farmBuild || (ctx.farmBuild = {})
   fb.kind = 'farm'
   if (!fb.site) {
@@ -167,7 +175,7 @@ function run(bot, ctx) {
       }
       console.log(`farm site stalled completed=${done} for=${Math.round(fb.stallRun / 60000)}min -> re-picking`)
       // the stalled plot is not picked again (its box joins anchorOf's avoid)
-      ctx.farmBuild = { ordered: fb.ordered, avoid: [...(fb.avoid || []), { x0: fb.site.x, z0: fb.site.z, x1: fb.site.x + blueprint.W - 1, z1: fb.site.z + blueprint.D - 1 }] }
+      ctx.farmBuild = { ordered: fb.ordered, deferredForCastle: fb.deferredForCastle, avoid: [...(fb.avoid || []), { x0: fb.site.x, z0: fb.site.z, x1: fb.site.x + blueprint.W - 1, z1: fb.site.z + blueprint.D - 1 }] }
       stepFailed(ctx, 'site-stalled')
       return
     }
@@ -207,13 +215,13 @@ function run(bot, ctx) {
   // An unreachable self-picked site is dropped like a stalled one (the owner's spot is kept).
   // A started site (any cell ever done) is kept: the step fails, the farm is not dropped
   // (prod bot4 2026-11-20: 125/199 dropped from 423 blocks away after exploring).
-  if (!fb.at && ctx.stepStatus === 'failed:cannot-reach-site' && fb.stallDone > 0) {
+  if (!fb.at && failReason(ctx.stepStatus) === 'cannot-reach-site' && fb.stallDone > 0) {
     console.log(`farm site unreachable ${fb.site.x},${fb.site.y},${fb.site.z} started=${fb.stallDone} -> keeping it for the next try`)
     return
   }
-  if (!fb.at && ctx.stepStatus === 'failed:cannot-reach-site') {
+  if (!fb.at && failReason(ctx.stepStatus) === 'cannot-reach-site') {
     console.log(`farm site unreachable ${fb.site.x},${fb.site.y},${fb.site.z} -> re-picking`)
-    ctx.farmBuild = { ordered: fb.ordered, avoid: [...(fb.avoid || []), { x0: fb.site.x, z0: fb.site.z, x1: fb.site.x + blueprint.W - 1, z1: fb.site.z + blueprint.D - 1 }] }
+    ctx.farmBuild = { ordered: fb.ordered, deferredForCastle: fb.deferredForCastle, avoid: [...(fb.avoid || []), { x0: fb.site.x, z0: fb.site.z, x1: fb.site.x + blueprint.W - 1, z1: fb.site.z + blueprint.D - 1 }] }
     return
   }
   if (fb.built && ctx.stepStatus === 'done') console.log(`farm done site=${fb.site.x},${fb.site.y},${fb.site.z}`)
@@ -311,7 +319,7 @@ function cropTick(bot, ctx, fb) {
 // has work in sight (a missing cell, a ripe crop, empty farmland and
 // seeds) or every CROP_EVERY_MS.
 function feasible(facts, bot, ctx) {
-  if (!facts || facts.time !== 'day' || !ctx) return false
+  if (!facts || facts.time !== 'day' || !ctx || farmDeferred(ctx)) return false
   // An accepted house order suspends farm work until the house stands or
   // the owner explicitly orders a farm again. Keep the farm site intact.
   if (ctx.home?.ownerRequestedBuild && !ctx.home.built) return false

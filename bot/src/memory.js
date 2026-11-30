@@ -244,11 +244,13 @@ function homeOf(h) {
 // a known phase, blocked entries '<v>:<idx>' -> { tries, until, why? }.
 const CASTLE_PHASES = new Set(['prep', 'body', 'moat', 'complete'])
 const CASTLE_BLOCKED_MAX = 4096
-// Farm record (qphv.1): the site and the flags, nothing else.
+// An explicit farm can be saved before its first tick chooses a site.
 function farmOf(f) {
   const s = f && f.site
-  if (!s || ![s.x, s.y, s.z].every(Number.isFinite)) return null
-  const out = { site: { x: s.x | 0, y: s.y | 0, z: s.z | 0 }, built: f.built === true, ordered: f.ordered === true }
+  if (s ? ![s.x, s.y, s.z].every(Number.isFinite) : f?.ordered !== true) return null
+  const out = { built: !!s && f.built === true, ordered: f.ordered === true }
+  if (s) out.site = { x: s.x | 0, y: s.y | 0, z: s.z | 0 }
+  if (typeof f.deferredForCastle === 'string' && /^[0-9a-f-]{36}$/.test(f.deferredForCastle)) out.deferredForCastle = f.deferredForCastle
   // owner provenance survives a restart (no auto-relocation of an owner's spot)
   if (f.at && [f.at.x, f.at.y, f.at.z].every(Number.isFinite)) out.at = { x: f.at.x | 0, y: f.at.y | 0, z: f.at.z | 0 }
   return out

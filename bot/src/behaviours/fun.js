@@ -9,6 +9,7 @@
 // so it reads as a joke, never a malfunction; nothing spends the last of
 // anything; nothing touches the flat square, the house, or the castle.
 
+const { orderedFarmPending } = require('../farm-order')
 const Vec3 = require('vec3')
 const { goals } = require('mineflayer-pathfinder')
 const { stepDone, stepFailed, stepGen, stale, chatStep, isFinished } = require('../step')
@@ -272,7 +273,7 @@ function canAct(facts, bot, ctx, now = Date.now()) {
 function stallProjectFeasible(facts, bot, ctx, now) {
   if (!canAct(facts, bot, ctx, now)) return false
   if (ctx.step === 'fun' && !isFinished(ctx.stepStatus)) return false
-  if ((ctx.farmBuild?.ordered && !ctx.farmBuild.built) || (ctx.castle?.ordered && ctx.castle.phase !== 'complete')) return false
+  if (orderedFarmPending(ctx) || (ctx.castle?.ordered && ctx.castle.phase !== 'complete')) return false
   return projects.available(bot, ctx)
 }
 

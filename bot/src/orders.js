@@ -12,6 +12,7 @@ const { CHAT_LIMIT } = require('./commands')
 const { verdict } = require('./stuck')
 const goal = require('./goal')
 const memory = require('./memory')
+const { stopDeferredFarmBuilder } = require('./farm-order')
 const metrics = require('./metrics')
 const bringMod = require('./behaviours/bring')
 const woolMod = require('./behaviours/wool')
@@ -160,11 +161,14 @@ function createOrders(box) {
     },
     // Work mode (epic rw4): autonomous goal steps until follow me / stop.
     work: (next) => {
-      if (next === 'farm' && ctx.home?.ownerRequestedBuild) {
-        if (ctx.buildCellsInFlight && typeof bot.stopBuild === 'function') {
-          try { bot.stopBuild().catch(() => { /* builder's deadline still applies */ }) } catch (_) { /* best-effort stop */ }
+      if (next === 'farm') {
+        if (ctx.home?.ownerRequestedBuild) {
+          if (ctx.buildCellsInFlight && typeof bot.stopBuild === 'function') {
+            try { bot.stopBuild().catch(() => { /* builder's deadline still applies */ }) } catch (_) { /* best-effort stop */ }
+          }
+          delete ctx.home.ownerRequestedBuild
         }
-        delete ctx.home.ownerRequestedBuild
+        if (ctx.farmBuild) delete ctx.farmBuild.deferredForCastle
         try { memory.save(bot, ctx) } catch (_) { /* memory best-effort */ }
       }
       return startWork() // a swarm helper's refusal line, else undefined
@@ -210,7 +214,11 @@ function createOrders(box) {
     // Castle project (g0z.3): a new order or 'castle forget' (null). The
     // executor's per-site scratch resets with it; null persists as a drop.
     setCastle: (st) => {
+      if (st?.fleetId && st.fleetId !== ctx.castle?.fleetId && ctx.farmBuild) {
+        ctx.farmBuild.deferredForCastle = st.fleetId
+      }
       ctx.castle = st || null
+      stopDeferredFarmBuilder(bot, ctx)
       ctx.gocastle = null
       ctx.castleCursor = 0; ctx.castleNearIdx = null; ctx.castleScanKey = null; ctx.castleScanAt = 0; ctx.castleFails = null; ctx.castleCell = null; ctx.castleFar = null; ctx.castleGoalIdx = -1; ctx.castleSelfOcc = null; ctx.castleRedig = null; ctx.castleWord = null; ctx.castlePrepSaid = false; ctx.castlePrep = null
       try { if (ctx.stepFail && typeof ctx.stepFail === 'object') delete ctx.stepFail.castle } catch (_) { /* hold best-effort */ }

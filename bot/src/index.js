@@ -67,6 +67,7 @@ const IDLE_LOG_MS = 60000
 // few quiet ticks without fleeing stale shadows.
 const HURT_FRESH_MS = 5000
 // Body-for-survival actions: preempting food recovery with one is no strike.
+const { stopDeferredFarmBuilder } = require('./farm-order')
 const SAFETY_ACTIONS = new Set(['fight', 'retreat', 'pillar', 'digin', 'gohome', 'shelter'])
 const SHELTER_RELEASE_R = 3 // vmzq.58: melee range that releases an open shelter hold to fight
 const SHELTER_HURT_MS = 2000 // vmzq.58: ... or a hit this fresh with a hostile in the fight radius
@@ -1338,6 +1339,12 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
       applyDecision(brainFight, target, state)
       if (!ctx.paused) ctx.retreat = null
       return { decision: brainFight, calledBrain }
+    }
+    // The native builder may still be unwinding the old farm after stopBuild.
+    // Let urgent and night work through while ordinary work waits for its verdict.
+    if (stopDeferredFarmBuilder(bot, ctx) && !SAFETY_ACTIONS.has(decision.action) &&
+        decision.action !== 'foodRecovery' && decision.action !== 'chestSearch' && decision.action !== 'stay') {
+      return { decision: { action: 'idle', sprint: false, source: 'farm-builder-stop' }, calledBrain }
     }
     // LLM activity chooser (qxql.10): at a nothing-useful goal pick, ask the
     // model for 1-3 steps of useful work. Rate-limited, never per tick;
