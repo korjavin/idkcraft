@@ -1296,14 +1296,15 @@ function independentCourse(bot, ctx, st, prepColumns, now, reserved, fundedStone
   return { gate: noStand ? 'no connected stance with a clear support face' : gate || 'all stone course targets already laid or in pending prep columns' }
 }
 
-// A side-supported deck never extends from another plank or a temporary step.
-// Only the blueprint adjacency is static. Verify the actual rooted stone,
-// settled target column, ray and protected spaces again before the packet.
+// The click may use the permanent stone itself or one matching board beside it.
+// Both the board and its stone anchor are verified again before the packet.
 function sidePlankReady(bot, st, cell, side, at) {
-  const support = side.support
+  const { support, root } = side
+  if (root && (nameAt(bot, root) !== side.rootName || !done(bot, root) || missingPlanFloor(bot, at, support) ||
+      stoneCourseColumnGate(bot, st, { ...support, y: st.site.y }, support))) return false
   if (!done(bot, support) || !AIR.has(nameAt(bot, cell)) || missingPlanFloor(bot, at, cell) ||
       flat.cellOccupied(bot, cell.x, cell.y, cell.z) || flat.cellOccupiedByMob(bot, cell.x, cell.y, cell.z) ||
-      enclosed.trapsSelf(bot, cell) || lavaNear(bot, cell) || stoneCourseColumnGate(bot, st, support)) return false
+      enclosed.trapsSelf(bot, cell) || lavaNear(bot, cell) || stoneCourseColumnGate(bot, st, root || support)) return false
   return !stoneCourseColumnGate(bot, st, { x: cell.x, y: st.site.y, z: cell.z })
 }
 
@@ -1329,13 +1330,39 @@ function sidePlankChoice(bot, ctx, st, prepColumns, reserved, plankSpace, now) {
       }
     }
   }
+  const direct = [], anchors = []
+  for (const candidate of cache.sidePlanks) {
+    const { cell, side } = candidate
+    const name = nameAt(bot, cell)
+    if (AIR.has(name)) {
+      if (done(bot, side.support)) direct.push(candidate)
+    } else if (blueprint.matches('planks', name) && done(bot, side.support)) anchors.push(candidate)
+  }
+  const choose = options => chooseDeckStand(bot, ctx, st, prepColumns, reserved, plankSpace, now, at, options)
+  const first = choose(direct)
+  if (first || !anchors.length) return first
+  const extensions = []
+  for (const { cell: support, side: { support: root } } of anchors) {
+    if (prepColumns.has(`${root.x},${root.z}`) || !plankSpace(root)) continue
+    const rootName = nameAt(bot, root)
+    for (const [dx, dz] of SIDES4) {
+      const cell = at.get(`${support.x + dx},${support.y},${support.z + dz}`)
+      if (cell?.kind === 'planks' && AIR.has(nameAt(bot, cell))) {
+        extensions.push({ cell, side: { support, root, rootName, face: new Vec3(dx, 0, dz) } })
+      }
+    }
+  }
+  return choose(extensions)
+}
+
+function chooseDeckStand(bot, ctx, st, prepColumns, reserved, plankSpace, now, at, options) {
+  if (!options.length) return null
+  const cache = ctx.castlePrep, pos = bodyPos(bot)
   const feet = new Vec3(Math.floor(pos.x), Math.floor(pos.y), Math.floor(pos.z))
   const safe = (b, p) => deckWalkOpen(reserved, p) && safeStoneStand(b, p)
   const clean = p => !prepColumns.has(`${p.x},${p.z}`) && plankSpace(p)
   const pinned = ctx.fleetCastleWalk?.stone
   const distance = c => (c.x - pos.x) ** 2 + (c.y - pos.y) ** 2 + (c.z - pos.z) ** 2
-  // Check real adjacency before any column scans or connectivity searches.
-  const options = cache.sidePlanks.filter(({ cell, side }) => AIR.has(nameAt(bot, cell)) && done(bot, side.support))
   options.sort((a, b) => (b.cell.idx === pinned) - (a.cell.idx === pinned) || distance(a.cell) - distance(b.cell))
   const workable = []
   const standOk = (c, p) => deckWalkOpen(reserved, p) && clean(p) && independentStoneStand(bot, st, c, p, prepColumns)
@@ -1371,7 +1398,7 @@ function safeStoneStand(bot, p) {
 
 // Check the actual column rather than relying on the cached prep list.
 // Every supporting stone must match the plan down to the settled ground.
-function stoneCourseColumnGate(bot, st, p) {
+function stoneCourseColumnGate(bot, st, p, board = null) {
   const { at } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
   const foundation = at.get(`${p.x},${st.site.y - 1},${p.z}`)
   if (foundation && (!blueprint.isPlaceTarget(foundation.kind) || !done(bot, foundation))) return 'unfinished plan support'
@@ -1379,7 +1406,8 @@ function stoneCourseColumnGate(bot, st, p) {
     const support = at.get(`${p.x},${y},${p.z}`)
     if (support?.kind !== 'stone' || !done(bot, support)) return 'unfinished plan support'
   }
-  const laid = p.y > st.site.y && ((x, y, z, name) => at.get(`${x},${y},${z}`)?.kind === 'stone' && blueprint.isStone(name))
+  const laid = board ? ((_x, y, _z, name) => y === board.y && blueprint.matches('planks', name)) :
+    p.y > st.site.y && ((x, y, z, name) => at.get(`${x},${y},${z}`)?.kind === 'stone' && blueprint.isStone(name))
   const column = scanColumn(bot, p.x, p.z, st.site.y, blueprint.siteTop(st.blueprintVersion), laid)
   if (column.unknown || column.top !== st.site.y - 1 || column.logs?.length || column.water != null) return 'unsettled or unreadable column'
   return null
@@ -4630,6 +4658,7 @@ function workIndependentStructure(bot, ctx, st, local, now) {
     if (c.kind === 'planks') {
       const policy = capPermit.read(bot, st), access = accessRecord.snapshot(bot, st), estates = {}
       const spaces = local.side ? [c, feet, local.side.support] : [c, feet]
+      if (local.side?.root) spaces.push(local.side.root)
       if (access.error || (local.side && !deckWalkOpen(access.reserved, feet))) return false
       if (!spaces.every(p => plankSpaceAllowed(bot, ctx, p, policy, estates, access.reserved))) return false
     }
