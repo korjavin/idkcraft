@@ -764,8 +764,9 @@ function gocastleGo(facts, bot, ctx) {
     // respawn is full-hp anyway; the gate only bites a walk that has
     // already gone bad).
     if (lowHpGated(bot, facts, ctx, true) && threatNear(bot)) return false
-    // A live acquire leg (pack still short: demand ends the leg once covered) keeps the body by day.
-    if (facts && facts.time === 'day' && ctx.step === 'castlefetch' && ctx.stepStatus === 'running' && ctx.castleFetch && ctx.castleFetch.acquire) return false
+    // A live supply trip owns its daytime walk out and back to the quarry entrance.
+    if (facts && facts.time === 'day' && ctx.step === 'castlefetch' && ctx.stepStatus === 'running' &&
+        (ctx.castleFetch?.acquire || require('./castle-quarry').active(bot, ctx))) return false
     const t = facts && facts.time
     if (t === 'day') return true
     return t === 'dusk' && castleFirst(ctx) && needsClimb(bot) // the tidy trip is day only
@@ -804,9 +805,7 @@ function castleFetchWhy(facts, bot, ctx) {
   if (facts.time !== 'day') return 'night'
   if (lowHpGated(bot, facts, ctx)) return 'low health' // vmzq.49: eat first, then climb (.51: bounded)
   // Keep the verified return leg until its own entrance handoff. Night and health still preempt.
-  const quarry = ctx?.castleFetch?.quarryTrip
-  if (quarry && ctx.step === 'castlefetch' && ctx.stepStatus === 'running' && quarry.gen === stepGen(ctx) &&
-      quarry.project === ctx.castle && !ctx.castle.parked && require('./behaviours/packroom').ordinaryStorageWork(ctx)) return null
+  if (require('./castle-quarry').active(bot, ctx)) return null
   // Blocked (g0z.23): the gated kind (menuFact keeps it on castleWord)
   // still wants its batch while the build stands.
   let kind = null
