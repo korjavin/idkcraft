@@ -29,6 +29,9 @@ const Vec3 = require('vec3')
 const { goals } = require('mineflayer-pathfinder')
 const blueprint = require('../castle')
 const fleetCastle = require('../fleet-castle')
+const capPermit = require('../fleet-cap-permit')
+const memory = require('../memory')
+const farmPlan = require('../farm-plan')
 const access = require('../reach')
 const park = require('../castle-park') // dlpo: same-day park state (a leaf — no cycle)
 const { SCAFFOLD_LOW, CASTLEFETCH_RETRY_MS } = require('../budget') // oqul.11: was a deferred equip.js read
@@ -1141,16 +1144,26 @@ function fleetPrepChoice(bot, ctx, st, list, now) {
     return true
   }).sort((a, b) => rank[a.prep] - rank[b.prep] || distance(a) - distance(b))
   const guard = { ...ctx, castle: st, castleClear: false, castleSill: false, recovery: false }
+  const policy = capPermit.read(bot, st)
   let waiting = null
   let reason = null
   for (const c of candidates) {
     const hold = st.blocked?.[bkey(st, c.idx)]
     const b = blockAtXYZ(bot, c.x, c.y, c.z)
-    if (!c.prepWait || now >= c.prepWait.until || c.prepWait.name !== b?.name) {
-      const why = fleetPrepDeny(bot, guard, c, b, true)
+    const cap = c.prep !== 'fill' && capPermit.inspect(policy, c, b)
+    if (!c.prepWait || now >= c.prepWait.until || c.prepWait.name !== b?.name || cap) {
+      const why = cap?.reason || fleetPrepDeny(bot, guard, c, b, !cap, cap)
       c.prepWait = why ? { name: b?.name, why, until: now + OCC_WAIT_MS } : null
     }
-    const why = c.prepWait?.why || (c.recurrent && 'terrain recurred') || (hold?.until > now && (hold.why || 'backoff'))
+    let why = c.prepWait?.why || (c.recurrent && 'terrain recurred') || (hold?.until > now && (hold.why || 'backoff'))
+    if (!why && cap) {
+      why = capSiteDeny(bot, guard, c, policy)
+      if (!why) {
+        const stand = capStand(bot, c)
+        if (stand) return { cell: c, stand, approvedCap: true, cells: list }
+        why = 'no clear stance for approved soil cap'
+      }
+    }
     if (!why) return { cell: c, cells: list }
     if (c.optionalYard && (why.startsWith('protected') || why === 'foreign structure' || why === 'terrain recurred' || why === 'outside validated grade')) continue
     if (!waiting) { waiting = c; reason = why }
@@ -1251,7 +1264,7 @@ function independentStoneGate(bot, st, c) {
   return null
 }
 
-function fleetPrepDeny(bot, guard, c, b, canSidestep = false) {
+function fleetPrepDeny(bot, guard, c, b, canSidestep = false, cap = null) {
   if (!b) return 'unloaded'
   if (c.changedGrade) return 'outside validated grade'
   if (c.prep !== 'fill') {
@@ -1259,7 +1272,7 @@ function fleetPrepDeny(bot, guard, c, b, canSidestep = false) {
     const owner = structureOwner(guard, c, b.name)
     if (owner) return `protected ${owner}`
     if (FOREIGN.test(b.name)) return 'foreign structure'
-    let why = denyReason(bot, b, guard)
+    let why = denyReason(bot, b, guard, cap?.receipt && c)
     // A stance can change; a trap verdict must never mask an independent
     // structure/yard veto. Only a permitted target gets digCell's sidestep.
     if (canSidestep && (why === 'gravity' || why === 'below-feet')) why = protectedReason(bot, b, guard)
@@ -1268,6 +1281,58 @@ function fleetPrepDeny(bot, guard, c, b, canSidestep = false) {
   }
   if (!canSidestep && flat.threatenedSelf(bot, c.x, c.y, c.z)) return 'occupied'
   return flat.threatenedByPlayer(othersOnly(bot), c.x, c.y, c.z) ? 'occupied' : null
+}
+
+// A listed coordinate is permission for one observed cap, not for the
+// column beneath it. Re-read geometry and estates again before dispatch.
+function capSiteDeny(bot, ctx, c, policy) {
+  const st = ctx.castle
+  if (bot.supportsGuardedDig !== true || st.phase !== 'prep' || !yardDigBan(st, c, 'dirt')) return 'guarded soil dig unavailable'
+  const { at } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
+  let needed = at.get(`${c.x},${st.site.y - 1},${c.z}`)?.kind === 'dig'
+  for (let y = st.site.y; !needed && y < c.y; y++) needed = at.has(`${c.x},${y},${c.z}`)
+  if (!needed || c.optionalYard) return 'outside required cap geometry'
+  const top = scanColumn(bot, c.x, c.z, st.site.y, blueprint.siteTop(st.blueprintVersion))
+  if (top.top !== c.y || top.logs?.length || top.water != null) return 'changed cap column'
+  const below = blockAtXYZ(bot, c.x, c.y - 1, c.z)
+  if (below?.boundingBox !== 'block' || !NATURAL_SOLID.has(below.name)) return 'unsupported cap'
+  if (!AIR.has(nameAt(bot, { ...c, y: c.y + 1 }))) return 'occupied cap headroom'
+  for (const [dx, dz] of SIDESTEPS) {
+    const b = blockAtXYZ(bot, c.x + dx, c.y, c.z + dz)
+    if (!b || flat.isLiquidName(b.name)) return 'wet or unreadable cap edge'
+  }
+  if (flat.cellOccupiedByMob(bot, c.x, c.y, c.z) || flat.cellOccupiedByMob(bot, c.x, c.y + 1, c.z)) return 'occupied'
+  try {
+    const saved = policy.estates ||= memory.personalSites(bot, true)
+    for (const home of [ctx.home, ...saved.homes]) {
+      if (!home?.site) continue
+      if (home.kind === 'castle' && home.castle && blueprint.apronOf(home.castle, c)) return 'protected castle home'
+      if (home.kind === 'castle') continue
+      const lo = home.interior?.min || home.site
+      const hi = home.interior?.max || { x: home.site.x + 7, z: home.site.z + 6 }
+      if (c.x >= lo.x - 3 && c.x <= hi.x + 3 && c.z >= Math.min(lo.z, home.site.z) - 3 && c.z <= hi.z + 3) return 'protected house or porch'
+    }
+    for (const farm of [ctx.farmBuild, ...saved.farms]) {
+      const s = farm?.site || farm?.at
+      if (s && c.x >= s.x - 1 && c.x <= s.x + farmPlan.W && c.z >= s.z - 1 && c.z <= s.z + farmPlan.D) return 'protected farm'
+    }
+    for (const other of [...saved.castles, ...(ctx.knownCastles || [])]) {
+      if (other !== st && other.fleetId !== st.fleetId && blueprint.apronOf(other, c)) return 'protected peer estate'
+    }
+  } catch (_) { return 'unreadable estate' }
+  return null
+}
+
+function capStand(bot, c) {
+  const bp = bodyPos(bot)
+  if (!bp) return null
+  let best = null, dist = Infinity
+  for (const dy of [0, -1, 1]) for (const [dx, dz] of SIDESTEPS) {
+    const p = { x: c.x + dx, y: c.y + dy, z: c.z + dz }
+    const d = Math.hypot(bp.x - p.x - 0.5, bp.y - p.y, bp.z - p.z - 0.5)
+    if (d < dist && safeStoneStand(bot, p)) { best = p; dist = d }
+  }
+  return best
 }
 
 function reportPrepWait(bot, st, c, reason, local) {
@@ -3385,7 +3450,10 @@ function jumpFill(bot, ctx, st, c, item) {
 // count lives here and is carried into the entry: the MAX_HOLE_TRIES-th
 // refill retires the cell (revmux 01). Session-only; rebuild resets it.
 const REDIG_MAX = 3
-function digCell(bot, ctx, st, c, now) {
+function digCell(bot, ctx, st, c, now, approved = false) {
+  const governed = st.fleetProject && capPermit.inspect(capPermit.read(bot, st), c, blockAtXYZ(bot, c.x, c.y, c.z))
+  if (governed && !approved) { blockCell(ctx, st, c, governed.reason || 'guarded dispatch required', now); return }
+  if (approved && !governed?.receipt) return
   const name = nameAt(bot, c)
   if (st.fleetProject && (name == null || done(bot, c))) return
   const rk = c.kind === 'dig' ? bkey(st, c.idx) : null
@@ -3431,11 +3499,11 @@ function digCell(bot, ctx, st, c, now) {
   // Prep in reach (owner 2026-11-13): dig from where we stand, like a player
   // clearing the 3x3 around him, instead of a fresh walk per block.
   // Upkeep cells too (prod bot3: a fresh goal per in-reach litter cost a tick each).
-  if ((c.prep || upkeepKind(st, c)) && inReach(bot, c) && ctx.castleGoalIdx !== c.idx) {
+  if (!approved && (c.prep || upkeepKind(st, c)) && inReach(bot, c) && ctx.castleGoalIdx !== c.idx) {
     ctx.castleGoalIdx = c.idx
     try { bot.pathfinder.setGoal(null) } catch (_) { /* dig anyway */ }
   }
-  if (approach(bot, ctx, c, () => ent
+  if (!approved && approach(bot, ctx, c, () => ent
     ? new goals.GoalBlock(ent.x, ent.y, ent.z)
     : new goals.GoalNear(c.x, c.y, c.z, DIG_APPROACH))) return
   let moving = false
@@ -3443,23 +3511,23 @@ function digCell(bot, ctx, st, c, now) {
   if (moving) return
   // Self first: bot.players lists the bot too, so the player test alone
   // would strike our own stance on the cell (rig: standing on own scaffold).
-  const ride = rideDown(bot, st, c)
-  if (!ride && flat.threatenedSelf(bot, c.x, c.y, c.z)) { sidestep(bot, ctx, st, c, now); return }
+  const ride = !approved && rideDown(bot, st, c)
+  if (!ride && flat.threatenedSelf(bot, c.x, c.y, c.z)) { if (!approved) sidestep(bot, ctx, st, c, now); return }
   if (flat.threatenedByPlayer(othersOnly(bot), c.x, c.y, c.z)) { occupied(ctx, st, c, now); return }
-  if (far(bot, ctx, st, c, flat.REACH_DIG, now)) return
+  if (approved ? !inReach(bot, c) : far(bot, ctx, st, c, flat.REACH_DIG, now)) return
   let b = null
   try { b = bot.blockAt(new Vec3(c.x, c.y, c.z)) } catch (_) { b = null }
   // Ours (above) passes the type rules like placedByBot does; the trap,
   // gravity, submerged and castle-block rules still apply.
   const k = `${c.x},${c.y},${c.z}`
   const dctx = ours ? { ...clear, placedByBot: new Set([k]) } : clear
-  let deny = b ? denyReason(bot, b, dctx) : 'unreadable'
+  let deny = b ? denyReason(bot, b, dctx, approved && c) : 'unreadable'
   if (ride && deny === 'below-feet') deny = null
   if (deny) {
     if (b) logDeny(b, deny)
     // Stance rules (trap, gravity) change with the stance: step elsewhere,
     // since the approach goal is already satisfied where we stand (rig).
-    if (deny === 'below-feet' || deny === 'gravity') sidestep(bot, ctx, st, c, now, deny)
+    if (!approved && (deny === 'below-feet' || deny === 'gravity')) sidestep(bot, ctx, st, c, now, deny)
     else strike(ctx, st, c, deny, now)
     return
   }
@@ -3473,16 +3541,43 @@ function digCell(bot, ctx, st, c, now) {
   const tool = bare ? null : process.env.BOT_BODY === 'baritone' && toolPrep.requirement(b) ? bot.heldItem : harvestTool(bot, b)
   // Someone's block (vmzq.40) is never destroyed by hand: it waits for the tool.
   if (footprintOnly && !canHarvest(b, tool)) { blockCell(ctx, st, c, `no-tool-${name}`, now); return }
+  const gen = stepGen(ctx)
   flight(ctx, 'digInFlight', c, async (token) => {
     try {
       if (tool) await bot.equip(tool, 'hand')
+      const approvedReceipt = () => {
+        if (!activeFlight(bot, ctx, st, token) || ctx.step !== 'castle' || !ctx.work || ctx.body?.owner !== 'work' ||
+            stepGen(ctx) !== gen || !inReach(bot, c)) return null
+        const bp = bodyPos(bot)
+        if (!bp || !safeStoneStand(bot, { x: Math.floor(bp.x), y: Math.floor(bp.y), z: Math.floor(bp.z) })) return null
+        const policy = capPermit.read(bot, st)
+        const fresh = blockAtXYZ(bot, c.x, c.y, c.z)
+        const cap = capPermit.inspect(policy, c, fresh)
+        const guard = { ...ctx, castle: st, castleClear: false, castleSill: false, recovery: false }
+        if (!cap?.receipt || fresh.stateId !== b.stateId || fleetPrepDeny(bot, guard, c, fresh, false, cap) ||
+            capSiteDeny(bot, guard, c, policy)) return null
+        return cap.receipt
+      }
       const canDig = st.fleetProject && (() => {
-        if (!activeFlight(bot, ctx, st, token) || nameAt(bot, c) !== name || done(bot, c)) return false
+        if (approved) return !!approvedReceipt()
+        if (!activeFlight(bot, ctx, st, token) || nameAt(bot, c) !== name || done(bot, c) ||
+            capPermit.inspect(capPermit.read(bot, st), c, blockAtXYZ(bot, c.x, c.y, c.z))) return false
         if (c.prep) return !fleetPrepDeny(bot, { ...clear, recovery: false }, c, blockAtXYZ(bot, c.x, c.y, c.z))
         return !flat.threatenedByPlayer(othersOnly(bot), c.x, c.y, c.z)
       })
       if (canDig && !canDig()) return
-      await bot.dig(b, undefined, undefined, canDig)
+      if (approved) {
+        let dispatched = false
+        const consume = () => {
+          const receipt = approvedReceipt()
+          if (!receipt || !capPermit.consume(receipt)) return false
+          dispatched = true
+          return true
+        }
+        await bot.dig(b, undefined, undefined, canDig, { expectedStateId: b.stateId, dimension: st.dimension, consume })
+        if (!dispatched || !AIR.has(nameAt(bot, c))) return
+        console.log(`castle approved soil cap confirmed at ${c.x} ${c.y} ${c.z}`)
+      } else await bot.dig(b, undefined, undefined, canDig)
       if (activeFlight(bot, ctx, st, token)) {
         // Stairs relay (g0z.47): digging a mis-faced stair keeps the
         // wrong-facing strikes, so a placement bug blocks after STRIKES
@@ -3497,6 +3592,7 @@ function digCell(bot, ctx, st, c, now) {
         if (spoilWalk(st, c) && !(c.prep && prepInReach(bot, ctx, c))) ctx.castlePickup = { x: c.x, y: c.y, z: c.z, ticks: 0 }
       }
     } catch (err) {
+      if (approved) console.log(`castle soil cap unconfirmed at ${c.x} ${c.y} ${c.z}: ${err?.message || 'dig refused'}`)
       if (err?.code !== 'STALE_INTERACTION' && activeFlight(bot, ctx, st, token) && nameAt(bot, c) !== 'air' && (!st.fleetProject || !done(bot, c))) strike(ctx, st, c, 'dig-refused', Date.now())
     }
   })
@@ -4334,14 +4430,15 @@ function stopStoneWalk(bot, ctx) {
   body.claimBody(bot, ctx, ctx.body?.owner || 'work')
 }
 
-function workIndependentStone(bot, ctx, st, local, now) {
+function safeFleetArrival(bot, ctx, st, local, now, cap = false) {
   const c = local.cell
   const p = bodyPos(bot)
   const feet = { x: Math.floor(p.x), y: Math.floor(p.y), z: Math.floor(p.z) }
   const walk = ctx.fleetCastleWalk
   if (walk?.stone != null && walk.goal !== bot.pathfinder.goal) { stopStoneWalk(bot, ctx); return }
   if (bot.pathfinder.goal && bot.pathfinder.goal !== ctx.castleGoal && bot.pathfinder.isMoving()) return
-  if (!reachable(bot, c) || !independentStoneStand(bot, st, c, feet, local.prepColumns)) {
+  const ready = cap ? inReach(bot, c) && safeStoneStand(bot, feet) : reachable(bot, c) && independentStoneStand(bot, st, c, feet, local.prepColumns)
+  if (!ready) {
     const stand = local.stand
     if (walk?.stone === c.idx && walk.goal === bot.pathfinder.goal && walk.gen === stepGen(ctx) &&
         walk.goal.x === stand.x && walk.goal.y === stand.y && walk.goal.z === stand.z) {
@@ -4358,6 +4455,12 @@ function workIndependentStone(bot, ctx, st, local, now) {
     return
   }
   stopStoneWalk(bot, ctx)
+  return true
+}
+
+function workIndependentStone(bot, ctx, st, local, now) {
+  if (!safeFleetArrival(bot, ctx, st, local, now)) return
+  const c = local.cell
   const item = findItem(bot, 'stone', ctx)
   if (!item) return
   const gen = stepGen(ctx)
@@ -4558,6 +4661,10 @@ function castle(bot, ctx) {
       reportPrepWait(bot, st, choice.waiting, choice.reason, local)
       if (local.cell && local.funded) workIndependentStone(bot, ctx, st, local, now)
       else stopStoneWalk(bot, ctx)
+      return
+    }
+    if (choice?.approvedCap) {
+      if (safeFleetArrival(bot, ctx, st, choice, now, true)) digCell(bot, ctx, st, choice.cell, now, true)
       return
     }
     stopStoneWalk(bot, ctx)

@@ -311,7 +311,7 @@ function submergedAt(bot, x, y, z) {
   } catch (_) { return false }
 }
 
-function denyReason(bot, block, ctx) {
+function denyReason(bot, block, ctx, permittedYardCell) {
   try {
     if (!block || typeof block.name !== 'string') return 'protected'
     const name = block.name
@@ -345,7 +345,7 @@ function denyReason(bot, block, ctx) {
         return 'gravity'
       }
     }
-    return protectedReason(bot, block, ctx)
+    return protectedReason(bot, block, ctx, permittedYardCell)
   } catch (_) { return 'protected' }
 }
 
@@ -462,7 +462,7 @@ function isOwnPlaced(ctx, block) {
   } catch (_) { return false }
 }
 
-function protectedReason(bot, block, ctx) {
+function protectedReason(bot, block, ctx, permittedYardCell) {
   try {
     if (!block || typeof block.name !== 'string') return 'protected'
     const name = block.name
@@ -493,7 +493,8 @@ function protectedReason(bot, block, ctx) {
     // Castle yard (idkcraft-g0z.44): after the castle step's own clears
     // (prep cuts, litter, foreign-clear keep working), before the own
     // exemption — own scaffold in the yard is the sweep's, not recover's.
-    if (yardDigBan(ctx && ctx.castle, pos, name)) return 'protected'
+    const approvedHere = permittedYardCell && permittedYardCell.x === pos.x && permittedYardCell.y === pos.y && permittedYardCell.z === pos.z
+    if (!approvedHere && yardDigBan(ctx && ctx.castle, pos, name)) return 'protected'
     // House footprint (idkcraft-e5ba): natural ground under/around our own
     // house is its floor and door support, never scaffold. Solid ground only:
     // build's own clears (flora, snow) stay legal.

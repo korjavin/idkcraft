@@ -765,8 +765,17 @@ wrap `bot.placeBlock`; `handleInteractEvent` in the event router).
 | method | params | result | mineflayer surface |
 |---|---|---|---|
 | `dig.start` | `{x,y,z,face,look}` | `{ok}` at once; the outcome is a notification | `bot.dig(block, forceLook, digFace)` |
+| `dig.guarded` | `{x,y,z,face,look,id,expectedStateId,dimension}` | `{ok,selected}` after initial validation, then `dig.done` or `dig.abort` | `bot.dig(block, forceLook, digFace, canDig, {expectedStateId, dimension, consume})` |
 | `dig.abort` | — | `{ok,aborted}` | `bot.stopDigging()` |
 | `place.once` | `{x,y,z,face,yaw,pitch,cursor{x,y,z},sneak}` — x,y,z = the TARGET cell, `face` = the clicked face of the reference (ref = target − face); a grounded hitbox overlapping the target cell is first stepped clear by ≤ 0.9 (shorter axis, else the other; standing in the target column included) onto a collision-free stand with a floor under it and no lava/fire (+120 ms settle; airborne = no shift) — Baritone stops anywhere in a block, mineflayer centres | `{ok,result}` (vanilla InteractionResult) | `bot.placeBlock(ref, faceVector)` |
+
+The guarded method requires a native `hello` with `guardedDig: true`.
+After equip and pathing pause the adapter checks `canDig()`, the live
+dimension and state ID, then calls the synchronous one-use `consume()`.
+Only a true result sends the guarded RPC. The client checks the loaded
+dimension, full state, reach, and living entities in the cell or directly
+above before the click and each damage tick. An unsafe tick aborts with
+`unsafe`. Success requires an inbound block update confirming air.
 
 Notifications: `dig.progress {x,y,z,progress}` (0..1 on each destroy-stage
 change), `dig.done {x,y,z,broke,stateId,ticks,clientMs}` (the cell's

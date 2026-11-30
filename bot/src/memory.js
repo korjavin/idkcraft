@@ -846,22 +846,33 @@ function syncFleetCastle(bot, ctx, forgetAway = false) {
 
 // The proposed footprint must also leave a peer's unfinished solo site and
 // saved houses intact, even before they have visible walls.
-function personalSites(bot) {
+function personalSites(bot, strict = false) {
   const dir = path.dirname(fileFor(process.env, bot.username))
   const world = worldKey(bot)
-  const homes = [], castles = []
-  for (const n of fs.readdirSync(dir).filter(n => n.endsWith('.json'))) {
+  const homes = [], castles = [], farms = []
+  for (const n of fs.readdirSync(dir).filter(n => !n.startsWith('.') && n.endsWith('.json'))) {
     let doc
     try { doc = readDoc(path.join(dir, n)) } catch (err) {
-      if (err.code === 'ENOENT' || err instanceof SyntaxError) continue
+      if (err.code === 'ENOENT' || (!strict && err instanceof SyntaxError)) continue
       throw err
     }
-    if (doc?.v !== VERSION || doc.world !== world) continue
+    if (doc?.world !== world) continue
+    if (doc.v !== VERSION) { if (strict) throw new Error('unreadable estate version'); continue }
+    if (strict && doc.farm) {
+      const farm = farmOf(doc.farm)
+      if (!farm) throw new Error('unreadable farm estate')
+      farms.push(farm)
+    }
     const c = castleOf(doc.castle)
+    if (strict && doc.castle && !c) throw new Error('unreadable castle estate')
     if (c) castles.push(c)
-    for (const h of (Array.isArray(doc.homes) ? doc.homes : [])) if (homeOf(h)) homes.push(h)
+    if (strict && doc.homes && !Array.isArray(doc.homes)) throw new Error('unreadable home estates')
+    for (const h of (Array.isArray(doc.homes) ? doc.homes : [])) {
+      if (homeOf(h)) homes.push(h)
+      else if (strict) throw new Error('unreadable home estate')
+    }
   }
-  return { homes, castles }
+  return strict ? { homes, castles, farms } : { homes, castles }
 }
 function refreshKnownCastles(bot, ctx, now, env) {
   try {

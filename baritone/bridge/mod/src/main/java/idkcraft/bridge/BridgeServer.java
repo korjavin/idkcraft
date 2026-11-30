@@ -291,6 +291,7 @@ public final class BridgeServer {
         JsonObject res = new JsonObject();
         res.addProperty("mod", BridgeMod.MOD_ID);
         res.addProperty("v", 1);
+        res.addProperty("guardedDig", true);
         res.addProperty("mc", mcVersion);
         res.addProperty("baritone", baritoneVersion);
         return res;
