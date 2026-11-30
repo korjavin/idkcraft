@@ -9,6 +9,7 @@
 const { describe, it, before } = require('node:test')
 const assert = require('node:assert/strict')
 const path = require('node:path')
+const fs = require('node:fs')
 const { spawnSync } = require('node:child_process')
 const { Vec3 } = require('vec3')
 const skills = require('../src/skills')
@@ -40,7 +41,7 @@ function fakeBot(cells = new Map()) {
   const cellName = (x, y, z) => cells.get(key(x, y, z)) || (Math.floor(y) <= 60 ? 'dirt' : 'air')
   const block = (x, y, z) => {
     const n = cellName(x, y, z)
-    return { name: n, position: new Vec3(Math.floor(x), Math.floor(y), Math.floor(z)), boundingBox: n === 'air' ? 'empty' : 'block' }
+    return { name: n, position: new Vec3(Math.floor(x), Math.floor(y), Math.floor(z)), boundingBox: n === 'air' || n === 'water' ? 'empty' : 'block' }
   }
   let goal = null
   const bot = {
@@ -118,6 +119,104 @@ function tick(sk, bot, ctx = {}, st = { ticks: 0, hs: { busy: null, err: null } 
 async function flush() {
   for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r))
 }
+
+describe('generated bare-pit climb', () => {
+  function climb() {
+    const file = process.env.BARE_PIT_TEST_SKILL || path.join(__dirname, '..', 'skills', 'gen_bare_pit_climb.js')
+    const { sk } = skills.compile(file, fs.readFileSync(file, 'utf8'), { BOT_BODY: 'baritone' })
+    sk.reset()
+    return sk
+  }
+
+  function highNotch() {
+    // The air above this ledge is too high to target. Water can be poured
+    // into (1,66,0) against its side from directly below that cell.
+    const cells = new Map([['2,66,0', 'obsidian']])
+    const bot = fakeBot(cells)
+    bot.items = [{ name: 'water_bucket', count: 2 }]
+    const sk = climb()
+    const st = { ticks: 0, hs: { busy: null, err: null } }
+    const ctx = {}
+    async function advance() {
+      const out = sk.tick(bot, ctx, st)
+      await flush()
+      const walk = bot.pathfinder.goal
+      if (walk) bot.entity.position = new Vec3(walk.x + 0.5, walk.y, walk.z + 0.5)
+      return out
+    }
+    return { bot, cells, advance }
+  }
+
+  it('keeps the original bare-pit eligibility', () => {
+    const sk = climb()
+    const facts = { bucket: 1, goalDy: 2, pickaxe: false, scaffold: 0, lavaNear: false }
+    assert.equal(sk.feasible(facts), true)
+    for (const other of [{ pickaxe: true }, { scaffold: 1 }, { bucket: 0 }, { goalDy: 1 }, { lavaNear: true }]) {
+      assert.equal(sk.feasible({ ...facts, ...other }), false, JSON.stringify(other))
+    }
+    assert.equal(sk.feasible({ ...facts, water: true }), true)
+  })
+
+  it('pours against a reachable side when the top of the notch is out of reach', async () => {
+    const { bot, advance } = highNotch()
+    let out = 'running'
+    for (let n = 0; n < 35 && out === 'running' && !bot.used.length; n++) out = await advance()
+    assert.equal(out, 'running')
+    assert.deepEqual(bot.used, [{ item: 'water_bucket', at: '2,66,0' }])
+  })
+
+  it('scoops the source and recovers both buckets after a transient ray obstruction on the ledge', async () => {
+    const { bot, cells, advance } = highNotch()
+    const source = '1,66,0'
+    const obstruction = '1,67,0'
+    // The bucket use guard reads the held item before raycasting. Install the
+    // temporary block at that point so a terrain scan cannot consume it.
+    let held = null
+    let attemptedScoop = false
+    Object.defineProperty(bot, 'heldItem', {
+      get() {
+        if (held?.name === 'bucket' && !attemptedScoop) {
+          attemptedScoop = true
+          cells.set(obstruction, 'obsidian')
+        }
+        return held
+      },
+      set(item) { held = item },
+    })
+    const blockAt = bot.blockAt.bind(bot)
+    let blocked = 0
+    bot.blockAt = (p) => {
+      const b = blockAt(p)
+      if (key(p.x, p.y, p.z) === obstruction && b.name === 'obsidian') {
+        // Keep this block in the first raycast, then open the ray for a retry.
+        blocked++
+        cells.delete(obstruction)
+      }
+      return b
+    }
+    const activate = bot.activateItem.bind(bot)
+    bot.activateItem = () => {
+      activate()
+      if (bot.heldItem.name === 'water_bucket') {
+        bot.items = [{ name: 'water_bucket', count: 1 }, { name: 'bucket', count: 1 }]
+        bot.heldItem = bot.items[1]
+        cells.set(source, 'water')
+        bot.entity.position = new Vec3(2.5, 67, 0.5)
+      } else if (key(bot.looked.x, bot.looked.y, bot.looked.z) === source && cells.get(source) === 'water') {
+        cells.delete(source)
+        bot.items = [{ name: 'water_bucket', count: 2 }]
+        bot.heldItem = bot.items[0]
+      }
+    }
+    let out = 'running'
+    for (let n = 0; n < 61 && out === 'running'; n++) out = await advance()
+    assert.equal(blocked, 1, 'the first scoop ray hit the temporary obstruction')
+    assert.equal(out, 'done')
+    assert.deepEqual(bot.used.map(use => use.item), ['water_bucket', 'bucket'])
+    assert.deepEqual(bot.items, [{ name: 'water_bucket', count: 2 }])
+    assert.equal(cells.has(source), false)
+  })
+})
 
 async function runCount(skill, outcome) {
   const m = await metrics.skillRuns.get()
