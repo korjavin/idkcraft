@@ -10,6 +10,9 @@ const assert = require('node:assert/strict')
 const { Vec3 } = require('vec3')
 const blueprint = require('../src/castle')
 const castle = require('../src/behaviours/castle')
+const castlefetch = require('../src/behaviours/castlefetch')
+const stockpile = require('../src/behaviours/stockpile')
+const goal = require('../src/goal')
 
 const SITE = { x: 100, y: 64, z: 200 }
 const V = 2
@@ -83,5 +86,114 @@ describe('castle batch capped by need', () => {
     const list = quiet(() => castle.darkTargets(bot, ctx, st, Date.now()))
     assert.ok(list.length > 0)
     assert.ok(list.every((c) => Math.hypot(c.x - 15, c.z - 13) <= 60), 'every target inside the leash')
+  })
+})
+
+describe('hot castle lighting on a full pack', () => {
+  function lighting(t) {
+    const oldBody = process.env.BOT_BODY
+    process.env.BOT_BODY = 'baritone'
+    t.after(() => { if (oldBody == null) delete process.env.BOT_BODY; else process.env.BOT_BODY = oldBody })
+    const items = [{ name: 'charcoal', count: 1 }, { name: 'stick', count: 1 },
+      { name: 'stone_pickaxe', count: 1 }, { name: 'stone_sword', count: 1 },
+      ...Array.from({ length: 32 }, () => ({ name: 'bone', count: 64 }))]
+    const bot = worldBot(painted(plan.cells.find(c => c.kind === 'stone')), items)
+    bot.inventory.emptySlotCount = () => 36 - items.length
+    bot.health = bot.food = 20
+    bot.time = { timeOfDay: 6000 }
+    const blockAt = bot.blockAt
+    let light = 0
+    bot.blockAt = p => ({ ...blockAt(p), light })
+    const ctx = { castle: own(), castleDangerAt: Date.now(), work: true, step: 'equip', stepStatus: 'failed:equip-blocks' }
+    stockpile.holdAcquireCapacity(ctx, 'stone')
+    return { bot, ctx, items, relight() { light = 15; ctx.castleDark = null } }
+  }
+
+  it('dispatches the selected torch work while stone still waits for inventory', async t => {
+    const { bot, ctx, items } = lighting(t)
+    const stoneWait = stockpile.acquireCapacity(ctx, 'stone')
+    const crafts = []
+    t.mock.method(castlefetch.deps, 'craftItem', (_bot, _ctx, names) => {
+      crafts.push(names[0])
+      assert.equal(names[0], 'torch')
+      for (const name of ['charcoal', 'stick']) {
+        const index = items.findIndex(i => i.name === name)
+        assert.ok(index >= 0)
+        items.splice(index, 1)
+      }
+      items.push({ name: 'torch', count: 4 })
+      return { done: true }
+    })
+    assert.equal(goal.goalFacts(bot, ctx).castle, 'torch-none')
+    assert.equal((await goal.decide(bot, ctx)).action, 'castlefetch')
+    assert.equal(ctx.stepStatus, 'running')
+    castlefetch(bot, ctx)
+    assert.equal(ctx.stepStatus, 'running')
+    assert.deepEqual(crafts, ['torch'])
+    assert.equal(items.find(i => i.name === 'torch').count, 4)
+    assert.equal(stockpile.acquireCapacity(ctx, 'stone'), stoneWait)
+    assert.equal(castle.menuFact(bot, ctx), 'torch-batch')
+  })
+
+  it('reports an actual missing torch source without consuming a stone inventory wait', async t => {
+    const { bot, ctx, items } = lighting(t)
+    items[0] = { name: 'bone', count: 64 }
+    const stoneWait = stockpile.acquireCapacity(ctx, 'stone')
+    assert.equal((await goal.decide(bot, ctx)).action, 'castlefetch')
+    castlefetch(bot, ctx)
+    assert.equal(ctx.stepStatus, 'failed:castlefetch-no-torch')
+    assert.equal(stockpile.acquireCapacity(ctx, 'stone'), stoneWait)
+  })
+
+  it('lets an in-flight quarry finish when the site becomes dark and dangerous', async t => {
+    const { bot, ctx, items } = lighting(t)
+    delete ctx.castleDangerAt
+    items.pop()
+    ctx.step = 'castlefetch'
+    ctx.stepStatus = 'running'
+    bot.entity.position = new Vec3(SITE.x - 50, SITE.y, SITE.z - 50)
+    bot.heldItem = items.find(i => i.name === 'stone_pickaxe')
+    bot.findBlocks = () => []
+    const mine = Promise.withResolvers()
+    bot.mine = t.mock.fn(() => mine.promise)
+    for (let tick = 0; tick < 3 && !bot.mine.mock.callCount(); tick++) {
+      castlefetch(bot, ctx)
+      await new Promise(resolve => setImmediate(resolve))
+    }
+    assert.equal(bot.mine.mock.callCount(), 1)
+    assert.equal(ctx.castleFetch.kind, 'stone')
+    assert.ok(ctx.castleFetchInFlight)
+    ctx.castleDangerAt = Date.now()
+    assert.equal(castle.menuFact(bot, ctx), 'stone-none')
+    castlefetch(bot, ctx)
+    assert.equal(bot.mine.mock.callCount(), 1)
+    mine.resolve()
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(ctx.stepStatus, 'done')
+  })
+
+  it('rechecks the torch target, ask budget and project while the torch leg is active', t => {
+    const { bot, ctx, relight } = lighting(t)
+    assert.equal(castle.menuFact(bot, ctx), 'torch-none')
+    ctx.step = 'castlefetch'
+    ctx.stepStatus = 'running'
+    ctx.castleFetch = { kind: 'torch' }
+    assert.equal(castle.menuFact(bot, ctx), 'torch-none')
+    ctx.castleDarkAsk.rest = Date.now() + 60000
+    assert.equal(castle.menuFact(bot, ctx), 'stone-none')
+    ctx.step = 'equip'
+    ctx.castleDarkAsk = null
+    assert.equal(castle.menuFact(bot, ctx), 'torch-none')
+    ctx.step = 'castlefetch'
+    ctx.castle = own()
+    assert.equal(castle.menuFact(bot, ctx), 'stone-none')
+    ctx.step = 'equip'
+    assert.equal(castle.menuFact(bot, ctx), 'torch-none')
+    ctx.step = 'castlefetch'
+    ctx.castle.parked = true
+    assert.equal(castle.menuFact(bot, ctx), 'parked')
+    ctx.castle.parked = false
+    relight()
+    assert.equal(castle.menuFact(bot, ctx), 'stone-none')
   })
 })

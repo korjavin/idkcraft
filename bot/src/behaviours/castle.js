@@ -2489,7 +2489,11 @@ function menuWord(bot, ctx, now = Date.now()) {
     // and castle() still lays dark cells whenever a torch is on hand.
     const hot = (typeof ctx.castleDangerAt === 'number' && now - ctx.castleDangerAt < DANGER_MS) ||
       ((ctx.castleDark && ctx.castleDark.list) || []).some((c) => c.hot)
-    if (!fetching && hot) {
+    // The executor reads the word again after the arbiter marks castlefetch
+    // running. Keep this project's lighting request eligible through that
+    // handoff and its torch leg without diverting an active material trip.
+    const lightingFetch = ctx.castleWord?.lightingProject === st && (!ctx.castleFetch || ctx.castleFetch.kind === 'torch')
+    if ((!fetching || lightingFetch) && hot) {
       const dark = darkTargets(bot, ctx, st, now).filter((c) => nextDark(st, [c], now))
       const torchOut = dryKinds(ctx).has('torch') || (() => { try { return park.isParked(ctx, 'torch') } catch (_) { return false } })()
       // Lighting never blocks the build (prod 2026-11-16 bot3: castle +606
@@ -2497,7 +2501,7 @@ function menuWord(bot, ctx, now = Date.now()) {
       // DARK_ASK_MS rests DARK_REST_MS while the build words run.
       const held = usable(bot, 'torch', ctx) > 0
       if (dark.length && (held || (!torchOut && darkAskOpen(ctx, held, now)))) {
-        ctx.castleWord = { kind: 'torch', left: dark.length }
+        ctx.castleWord = { kind: 'torch', left: dark.length, lightingProject: st }
         return stockWord(bot, 'torch', dark.length, ctx)
       }
     }
