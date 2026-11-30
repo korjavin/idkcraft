@@ -1746,6 +1746,7 @@
   },
   "idleWhy": {
     "writers": [
+      "src/goal.js",
       "src/index.js"
     ],
     "owner": "src/index.js"
@@ -1816,6 +1817,7 @@
       "src/behaviours/roam.js",
       "src/behaviours/stockpile.js",
       "src/behaviours/util.js",
+      "src/goal.js",
       "src/index.js",
       "src/orders.js",
       "src/reflexes.js",

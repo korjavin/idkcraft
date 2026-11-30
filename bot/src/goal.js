@@ -870,6 +870,19 @@ function castleBlocked(facts) {
   return registered('castle')
 }
 
+// Fleet prep may have a protected obstruction and no independent stone or access
+// work this tick. The castle executor rechecks those offers at the site.
+function fleetPrepWaiting(bot, ctx) {
+  const st = ctx?.castle
+  if (!st?.fleetProject || ctx.fleetPrepBlocked !== st || st.phase !== 'prep' || st.parked || !st.site ||
+      !require('./behaviours/packroom').ordinaryStorageWork(ctx) ||
+      (ctx.home?.ownerRequestedBuild && !ctx.home.built) || ctx.capacityBank || ctx.toolPrepActive ||
+      (ctx.step !== 'castle' && (ctx.buildCellsInFlight || ctx.placeInFlight || ctx.digInFlight)) ||
+      (ctx.step === 'castlefetch' && ctx.stepStatus === 'running' && ctx.castleFetch)) return false
+  const castle = require('./behaviours/castle')
+  return timeWord(bot) === 'day' && castle.nearSite(bot, st) && castle.siteLoaded(bot, st)
+}
+
 // Pickless castle (idkcraft-vmzq.37): facts.rearm (equip.pickRearmDue —
 // no pickaxe, active castle, body underground, pack funds one) makes equip
 // feasible without a station and goalFsm/chooseStep rank it ahead of the
@@ -1639,6 +1652,12 @@ function goalFacts(bot, ctx) {
   try {
     if (ctx && ctx.castle) castle = require('./behaviours/castle').menuFact(bot, ctx)
   } catch (_) { /* no castle word */ }
+  // The watchdog runs before decide. Reuse the last project-specific verdict
+  // instead of rescanning every placement and access route for its menu.
+  if (ctx?.castle?.fleetProject || ctx?.fleetPrepBlocked) {
+    ctx.fleetPrepBlocked = ctx.castle?.fleetProject && ctx.castle.phase === 'prep' && castle === 'blocked' &&
+      ctx.castleWord?.word === 'blocked' && !ctx.castleWord.kind ? ctx.castle : null
+  }
   // Body state joins the facts so the model sees danger the FSM ignores.
   let health = 20
   try {
@@ -3644,6 +3663,22 @@ async function decide(bot, ctx) {
   }
   const capacity = capacityChoice(bot, ctx, facts, prev, status, finished, text, capacityOrder)
   if (capacity) return capacity
+  if (fleetPrepWaiting(bot, ctx) && !lowHpGated(bot, facts, ctx) && !threatNear(bot)) {
+    ctx.taskPlanStep = null // only autonomous pins can reach this branch
+    if (prev !== 'castle' || finished || ctx.stepPick?.source !== 'fleet-prep-wait') {
+      // The castle wait issues no path of its own to replace an exploration walk.
+      if (prev && prev !== 'castle' && bot.pathfinder?.goal) {
+        bot.pathfinder.setGoal(null)
+        ctx.lastGoalKey = ''
+      }
+      applyChoice(bot, ctx, facts, { step: 'castle', source: 'fleet-prep-wait', fsm: 'castle' }, prev, finished, 'prep-blocked', text)
+      delete ctx.stepPick.workUntil // new material/access is reconsidered on the next tick
+      console.log('fleet castle waiting at site for workable prep or structure')
+    }
+    ctx.idleWhy = 'fleet-prep-wait'
+    return { action: 'castle', sprint: false, source: 'goal-fsm' }
+  }
+  if (ctx.idleWhy === 'fleet-prep-wait') ctx.idleWhy = null
   const order = orderedWork(ctx)
   const pick = ctx?.stepPick?.step === prev ? ctx.stepPick : null
   const recovery = pick?.recovery
@@ -3752,4 +3787,4 @@ async function decide(bot, ctx) {
   return { action: ctx.step, sprint: false, source: 'goal-fsm' }
 }
 
-module.exports = { emptyRun, emptyHeld, noteOutcome, activityChat, ACTIVITY_CHAT_MS, opInFlight, FORCES, MENU, STEP_ORDER, AUTONOMOUS_EXPLORE_RADIUS, NEED_LOGS, NEED_PLANKS, NEED_PLANKS_V1, needPlanks, timeWord, goalFacts, goalText, goalFsm, menuNames, decide, chooseStep, shapeGoalMenu, stepWhy, restWhy, failHolds, registered, STEP_CRITERIA, ASK_INSTRUCTIONS, logBucket, plankBucket, siteFor, adoptHome, chatStep, STEP_CHAT_SAME_MS, gatherFailedHolds, CASTLEFETCH_RETRY_MS, CASTLEFETCH_PARK_FAILS, FORAGE_RETRY_MS, BUILD_RETRY_MS, LOW_HP_GATE_MS, lowHpGated, taskParked, PARK_FORAGE_RADIUS, packFull, homeLegVetoed, stockpileSiteBranch, GOSITE_DIST, displacedFromCastle, castleBandHome, textForce, recordOutcome, noteLoop, loopBlocked, castleGo, castleFetchWhy, acquireWhy }
+module.exports = { fleetPrepWaiting, emptyRun, emptyHeld, noteOutcome, activityChat, ACTIVITY_CHAT_MS, opInFlight, FORCES, MENU, STEP_ORDER, AUTONOMOUS_EXPLORE_RADIUS, NEED_LOGS, NEED_PLANKS, NEED_PLANKS_V1, needPlanks, timeWord, goalFacts, goalText, goalFsm, menuNames, decide, chooseStep, shapeGoalMenu, stepWhy, restWhy, failHolds, registered, STEP_CRITERIA, ASK_INSTRUCTIONS, logBucket, plankBucket, siteFor, adoptHome, chatStep, STEP_CHAT_SAME_MS, gatherFailedHolds, CASTLEFETCH_RETRY_MS, CASTLEFETCH_PARK_FAILS, FORAGE_RETRY_MS, BUILD_RETRY_MS, LOW_HP_GATE_MS, lowHpGated, taskParked, PARK_FORAGE_RADIUS, packFull, homeLegVetoed, stockpileSiteBranch, GOSITE_DIST, displacedFromCastle, castleBandHome, textForce, recordOutcome, noteLoop, loopBlocked, castleGo, castleFetchWhy, acquireWhy }

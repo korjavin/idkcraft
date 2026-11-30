@@ -4118,10 +4118,13 @@ function taskTick(bot, ctx, now = Date.now()) {
     } catch (_) { /* identity best-effort */ }
     const t = ctx.task
     const kind = goalKind(ctx)
+    const prepWait = kind === 'castle' && require('./goal').fleetPrepWaiting(bot, ctx)
     // Commitment window accounting first (vmzq.21): preempts and pauses
     // apply on every tick, eligible or not, active task or none.
     try {
-      commitTickTop(bot, ctx, now)
+      if (prepWait && ctx.goal?.commit?.kind === 'castle') {
+        endCommit(bot, ctx, kind, t[kind], ctx.goal.commit, 'preempted:prep-wait', now)
+      } else commitTickTop(bot, ctx, now)
     } catch (_) { /* window best-effort */ }
     if (kind) {
       try {
@@ -4258,6 +4261,18 @@ function taskTick(bot, ctx, now = Date.now()) {
     }
 
     const state = t[kind]
+    if (prepWait) {
+      // A geometry wait has its own live retry in castle. Disown earlier
+      // asynchronous stall choices and pause the clocks that could park it.
+      clearPlan(state)
+      if (state.wd) {
+        state.wd.pending = null
+        state.wd.answer = null
+        state.wd.llmPlan = null
+      }
+      state.lastAt = state.placedLastAt = now
+      return
+    }
     // Order goals (.22): have/cells/dist metrics, watchdog only (no L1/L2
     // ladder — the park is the watchdog's, the L1 stays the work summary).
     if (isOrderKind(kind)) {
