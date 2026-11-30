@@ -8,6 +8,7 @@ const os = require('node:os')
 const Vec3 = require('vec3')
 const { createTicker, handleChat, advancePendingSearch } = require('../src/index')
 const castle = require('../src/behaviours/castle')
+const { stubBrain } = require('../src/brain')
 const blueprint = require('../src/castle')
 const fleet = require('../src/fleet-castle')
 const { BaritoneBot } = require('../src/bridge')
@@ -66,7 +67,7 @@ function setup(t) {
       process.env.BOT_MEMORY_FILE = path.join(dir, name + '.json')
     }
     activate()
-    const ticker = createTicker({ bot, brain: null })
+    const ticker = createTicker({ bot, brain: stubBrain })
     const ctx = bot._tickerCtx
     return {
       bot, ctx, ticker, activate, item,
@@ -262,4 +263,138 @@ test('addressing, private saves, owner gate, cancellation and stale or wrong-dim
   const legacy = client('Legacy')
   legacy.say(order)
   assert.ok(!legacy.ctx.castle && !legacy.ctx.pendingSearch)
+})
+
+test('a verified shared castle takes the four listeners to the castle and retains their earlier farms', async t => {
+  const { client, blocks } = setup(t)
+  const members = names.map(client)
+  const site = { x: 145, y: 64, z: 110 }
+  const progress = require('../src/behaviours/build').houseProgress
+  const farmPlan = require('../src/farm-blueprint')
+  for (const c of members.slice(0, 2)) {
+    c.say('build farm')
+    Object.assign(c.ctx.farmBuild, { site: { ...site }, kind: 'farm', built: false })
+  }
+  const farm = members[0].ctx.farmBuild
+  const plank = farmPlan.planFor(farm).find(cell => cell.kind === 'planks')
+  const empty = progress(members[0].bot, farm)
+  blocks.set(key({ x: site.x + plank.dx, y: site.y + plank.dy, z: site.z + plank.dz }), 'oak_planks')
+  const before = progress(members[0].bot, farm)
+  assert.equal(before.done, empty.done + 1)
+  for (const c of members) c.say(order)
+  const anchor = members[0].ctx.castle
+  for (const c of members) {
+    assert.equal(c.ctx.castle.fleetId, anchor.fleetId)
+    c.activate()
+    assert.equal((await c.ticker.tick()).decision?.action, 'castle')
+    assert.deepEqual(c.ctx.castle.site, anchor.site)
+  }
+  const [traveler, supplier] = members
+  traveler.activate()
+  traveler.bot.entity.position = new Vec3(site.x, site.y, site.z)
+  // Re-evaluate after the ordinary bounded work commitment has elapsed.
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  t.mock.timers.tick(100000)
+  assert.equal((await traveler.ticker.tick()).decision?.action, 'gocastle')
+  const entrance = castle.entrance(anchor)
+  const dest = traveler.bot.pathfinder.goal
+  assert.equal(dest.x, entrance.x)
+  assert.equal(dest.z, entrance.z)
+  supplier.activate()
+  supplier.bot.inventory.items = () => [{ name: 'stone_pickaxe', count: 1 }]
+  assert.equal((await supplier.ticker.tick()).decision?.action, 'castlefetch')
+  traveler.activate()
+  traveler.bot.time.timeOfDay = 16000
+  assert.equal((await traveler.ticker.tick()).decision?.action, 'shelter')
+  traveler.bot.time.day++
+  traveler.bot.time.timeOfDay = 100
+  assert.equal((await traveler.ticker.tick()).decision?.action, 'gocastle')
+  assert.equal(members[0].ctx.farmBuild, farm)
+  const rejoined = client(names[0])
+  assert.equal(rejoined.restore().castle, 1)
+  assert.equal(rejoined.ctx.castle.fleetId, anchor.fleetId)
+  assert.deepEqual(rejoined.ctx.farmBuild.site, site)
+  assert.deepEqual(progress(rejoined.bot, { ...rejoined.ctx.farmBuild, kind: 'farm' }), before)
+  rejoined.ticker.work()
+  assert.equal((await rejoined.ticker.tick()).decision?.action, 'castle')
+})
+
+test('a later explicit farm survives duplicate broadcasts and a restart before it chooses a plot', async t => {
+  const { client } = setup(t)
+  const c = client(names[0])
+  c.say('build farm')
+  c.bot.unloaded = true
+  c.say(order)
+  assert.ok(c.ctx.pendingSearch)
+  assert.equal(c.ctx.farmBuild.deferredForCastle, undefined)
+  c.say('build farm')
+  c.bot.unloaded = false
+  await c.tickSearch()
+  assert.ok(!c.ctx.castle && !c.ctx.pendingSearch)
+
+  c.say(order)
+  const project = c.ctx.castle.fleetId
+  c.say('build farm', 'Visitor')
+  assert.equal(c.ctx.farmBuild.deferredForCastle, project)
+  c.say('build farm')
+  c.say(order)
+  assert.equal(c.ctx.farmBuild.deferredForCastle, undefined)
+  const resumed = client(names[0])
+  assert.equal(resumed.restore().castle, 1)
+  assert.equal(resumed.ctx.castle.fleetId, project)
+  assert.deepEqual(resumed.ctx.farmBuild.at, { x: 0, y: 64, z: 0 })
+  assert.equal(resumed.ctx.farmBuild.site, undefined)
+  resumed.ticker.work()
+  assert.equal((await resumed.ticker.tick()).decision?.action, 'farmbuild')
+})
+
+test('the castle waits for the farm builder final and ignores its stale verdict', async t => {
+  const { client } = setup(t)
+  const c = client(names[0])
+  c.say('build farm')
+  const farm = c.ctx.farmBuild
+  Object.assign(farm, { site: { x: 120, y: 64, z: 120, prep: [] }, kind: 'farm' })
+  const flight = Promise.withResolvers()
+  const batches = t.mock.method(c.bot, 'buildCells', () => flight.promise)
+  const stops = c.bot.stopBuild = t.mock.fn(async () => ({ stopped: true }))
+  const items = c.bot.inventory.items()
+  c.bot.inventory.items = () => [...items, { name: 'oak_planks', count: 12 }]
+  const view = require('../src/behaviours/farmbuild').viewOf(c.ctx, farm)
+  assert.equal(require('../src/behaviours/build').builderBatch(c.bot, view), true)
+  assert.equal(batches.mock.callCount(), 1)
+  c.say(order)
+  assert.equal(stops.mock.callCount(), 1)
+  assert.equal((await c.ticker.tick()).decision?.source, 'farm-builder-stop')
+  assert.equal(c.ctx.castleGoalIdx, -1)
+  assert.equal(c.bot.placed.length, 0)
+  flight.reject(new Error('build-stall'))
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(farm.state.buildCellsInFlight, false)
+  assert.equal(farm.state.buildBatchStrikes, undefined)
+  assert.equal(c.ctx.stepStatus, 'running')
+  assert.equal((await c.ticker.tick()).decision?.action, 'castle')
+  assert.ok(c.ctx.castleGoalIdx >= 0)
+  assert.equal(stops.mock.callCount(), 1)
+})
+
+test('stop, park and forget retain the farm, and an addressed private castle leaves its priority alone', async t => {
+  const { client } = setup(t)
+  const c = client(names[0])
+  c.say('build farm')
+  c.ctx.farmBuild.site = { x: 180, y: 64, z: 75 }
+  c.say(order)
+  const id = c.ctx.castle.fleetId
+  c.say('stop')
+  assert.equal((await c.ticker.tick()).decision?.action, 'idle')
+  c.say('castle stop')
+  c.say('go work')
+  assert.equal((await c.ticker.tick()).decision?.action, 'farmbuild')
+  c.say('castle go')
+  assert.equal((await c.ticker.tick()).decision?.action, 'castle')
+  assert.equal(c.ctx.castle.fleetId, id)
+  c.say('castle forget')
+  assert.equal((await c.ticker.tick()).decision?.action, 'farmbuild')
+  c.say(c.bot.username + ': ' + order)
+  assert.ok(c.ctx.castle && !c.ctx.castle.fleetId)
+  assert.equal((await c.ticker.tick()).decision?.action, 'farmbuild')
 })

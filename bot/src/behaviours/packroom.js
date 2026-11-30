@@ -8,6 +8,7 @@
 // move in this PR. Leaf: perception/vec3 only, plus a deferred deliver read
 // for the reserve corner (deliver never requires this module back).
 
+const { orderedFarmPending } = require('../farm-order')
 const { countItems } = require('../perception')
 const { Vec3 } = require('vec3')
 
@@ -103,7 +104,7 @@ function ordinaryStorageWork(ctx) {
   return process.env.BOT_BODY === 'baritone' && !!ctx?.work && !ctx.paused &&
     !ctx.bring && !ctx.deforest && !ctx.lead && !ctx.comehome && !ctx.gocastle &&
     !(ctx.flat && !ctx.flat.parked) && !ctx.llmOrder?.explicit &&
-    !(ctx.farmBuild?.ordered && !ctx.farmBuild.built) &&
+    !orderedFarmPending(ctx) &&
     !(ctx.taskPlanArgs?.by && ctx.taskPlanArgs.by !== 'self')
 }
 

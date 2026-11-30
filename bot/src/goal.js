@@ -13,6 +13,7 @@
 // fallback and disagreement reference, exactly like hybridBrain.
 
 const { countItems, wornItems, HOSTILE_NAMES } = require('./perception')
+const { orderedFarmPending } = require('./farm-order')
 const Vec3 = require('vec3')
 const buildMod = require('./behaviours/build')
 const forageMod = require('./behaviours/forage')
@@ -1854,8 +1855,7 @@ function workRetryHeld(ctx, step, now = Date.now()) {
 }
 
 function orderedWork(ctx) {
-  const order = ctx?.farmBuild
-  return order?.ordered && !order.built ? { id: 'farmbuild', order } : null
+  return orderedFarmPending(ctx) ? { id: 'farmbuild', order: ctx.farmBuild } : null
 }
 
 function failHolds(ctx, name, text, bot) {
