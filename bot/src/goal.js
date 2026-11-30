@@ -3721,7 +3721,10 @@ async function decide(bot, ctx) {
     routeRetry?.workRetryAt && !failHolds(ctx, 'castle', text, bot)
     ? menuNames(facts, bot, ctx, text) : null
   const retryCastle = routeMenu && goalFsm(facts, routeMenu.filter(step => step !== 'fun')) === 'castle'
-  if (!finished && !retryCastle && (sharedDwell || (sameOrder && !recoveryExpired)) && facts.time === 'day' &&
+  const pins = readPins(ctx)
+  const fleetMenu = !pins.commitActive && ctx.yieldChooserExplore?.(bot, ctx, facts)
+  if (fleetMenu) { facts.pinned = 'none'; facts.pinCount = 0 }
+  if (!finished && !retryCastle && !fleetMenu && (sharedDwell || (sameOrder && !recoveryExpired)) && facts.time === 'day' &&
       !explicitPlan && !threatNear(bot)) return { action: prev, sprint: false, source: 'goal-fsm' }
   // A cooled block can become available with unchanged facts (including
   // while the body is resting). Consume the clock edge once.
@@ -3735,8 +3738,7 @@ async function decide(bot, ctx) {
     }
   }
   const { chainOwns, fetchRetry, gateOpened, buildRetry, siteRetry } = gateForces(fires)
-  const pins = readPins(ctx)
-  const planStep = pins.planStep
+  const planStep = fleetMenu ? null : pins.planStep
   let { commitStep, commitActive } = pins
   const commitForce = commitForceFor(bot, ctx, facts, text, commitActive, commitStep)
   const siteFarWalk = siteFarFor(bot, ctx, facts, prev, status, finished, commitStep)
@@ -3751,7 +3753,7 @@ async function decide(bot, ctx) {
   if (prev && !finished && ctx) {
     try { factsForce = textForce(prev, facts, bot, ctx, status, text) } catch (_) { factsForce = ctx.goalText !== text }
   }
-  if (!prev || finished || retryOpened || retryCastle || (recovery && (!sameOrder || recoveryExpired)) ||
+  if (!prev || finished || fleetMenu || retryOpened || retryCastle || (recovery && (!sameOrder || recoveryExpired)) ||
       (pick?.workUntil && pick.ownerOrder !== order?.order) || foodExit || factsForce || chainOwns || nightFarWalk || nightNearShelter || siteFarWalk || fetchRetry || siteRetry || gateOpened || buildRetry || planStep || commitForce) {
     if (commitEnded) {
       try {
@@ -3760,7 +3762,7 @@ async function decide(bot, ctx) {
       commitActive = false
       commitStep = null
     }
-    const ordinary = routeMenu || menuNames(facts, bot, ctx, text)
+    const ordinary = fleetMenu || routeMenu || menuNames(facts, bot, ctx, text)
     const workBrain = typeof ctx?.brain?.workChoice === 'function'
     // An autonomous one-shot plan is a preference at its work boundary.
     // Explicit order arguments and active commitments keep their pins.
