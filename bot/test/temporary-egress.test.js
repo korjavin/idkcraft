@@ -11,6 +11,7 @@ const { goals } = require('mineflayer-pathfinder')
 const { movementsToSettings } = require('../src/bridge')
 const egress = require('../src/temporary-egress')
 const enclosed = require('../src/enclosed')
+const body = require('../src/body')
 
 const v = (x, y, z) => new Vec3(x, y, z)
 const key = (p) => `${p.x},${p.y},${p.z}`
@@ -141,7 +142,11 @@ test('restart resumes a partially repaired passage and waits for a peer behind t
   assert.deepEqual(f.place, [key(lower)])
   assert.deepEqual(f.journal().cells.map((c) => c.stage), ['restored', 'open'])
   const restarted = { work: true, step: 'castle' }
-  f.bot.players.peer = { entity: { position: v(-0.5, 48, 0.5) } }
+  // The peer is on a raised ledge in the same pocket, with room to step down.
+  f.put(v(-1, 48, 0), 'bedrock')
+  f.put(v(-1, 50, 0), 'air')
+  f.put(v(0, 50, 0), 'air')
+  f.bot.players.peer = { entity: { position: v(-0.5, 49, 0.5) } }
   f.step(600, restarted)
   await settle()
   assert.deepEqual(f.place, [key(lower)])
@@ -164,6 +169,27 @@ test('no outlet holds the quarry without a speculative side break or shaft', asy
   await settle()
   assert.deepEqual(f.dig, [])
   assert.equal(fs.existsSync(f.file), false)
+})
+
+test('a live ordinary goal pushes strict egress break settings even when placement was already disabled', (t) => {
+  const f = fixture(t)
+  const { bot, ctx } = f
+  ctx.step = 'rest'
+  ctx.castle = { site: v(0, 48, 0), rot: 0, blueprintVersion: 3, phase: 'complete' }
+  const goal = new goals.GoalBlock(30, 48, 0)
+  bot.pathfinder.goal = goal
+  const syncs = []
+  bot.pathfinder.setMovements = (mov) => syncs.push(movementsToSettings(mov, bot.registry))
+  body.claimBody(bot, ctx, 'work')
+  assert.equal(bot.pathfinder.movements.allow1by1towers, false)
+  syncs.length = 0
+  ctx.temporaryEgressHeld = true
+  body.claimBody(bot, ctx, 'work')
+  ctx.temporaryEgressHeld = false
+  body.claimBody(bot, ctx, 'work')
+  assert.equal(bot.pathfinder.goal, goal)
+  assert.deepEqual(syncs.map(({ allowBreak, allowBreakAnyway, allowPlace }) => [allowBreak, allowBreakAnyway, allowPlace]),
+    [['false', 'air', 'false'], ['true', undefined, 'false']])
 })
 
 test('changed state, lost reserve, occupied floor, or order replacement prevents the dispatch', async (t) => {

@@ -66,18 +66,21 @@ function walkable(bot, p) {
 
 // Search only same-level steps with full headroom and firm floor. Each
 // edge can become a real adjacent no-dig waypoint. Unknown reads add no edge.
-function routes(bot, start, radius, ignore = null) {
+function routes(bot, start, radius, ignore = null, steps = [0]) {
   const parents = new Map()
   if (!walkable(bot, start)) return parents
   const pending = [start]
   parents.set(key(start), { p: start, parent: null })
   for (const p of pending) {
     for (const [dx, dz] of DIRS) {
-      const n = shift(p, dx, 0, dz)
-      const k = key(n)
-      if (distance(start, n) > radius || parents.has(k) || same(n, ignore) || !walkable(bot, n)) continue
-      parents.set(k, { p: n, parent: p })
-      pending.push(n)
+      for (const dy of steps) {
+        const n = shift(p, dx, dy, dz)
+        const k = key(n)
+        if (distance(start, n) > radius || parents.has(k) || (n.x === ignore?.x && n.z === ignore?.z) || !walkable(bot, n)) continue
+        if (dy && !air(at(bot, shift(dy > 0 ? p : n, 0, 2)))) continue
+        parents.set(k, { p: n, parent: p })
+        pending.push(n)
+      }
     }
   }
   return parents
@@ -284,12 +287,11 @@ function place(bot, ctx, s, c, side, now) {
   const other = same(side, job.near) ? job.far : job.near
   const gen = stepGen(ctx)
   const visitors = () => {
-    const pocket = routes(bot, other, SCAN, job.wall)
-    return Object.values(bot.players || {}).some((player) => {
-      const entity = player?.entity
-      const p = feet({ entity })
-      return p && entity !== bot.entity && pocket.has(key(p))
-    })
+    const peers = Object.values(bot.players || {}).filter((p) => p?.entity !== bot.entity)
+      .map((p) => feet(p || {})).filter((p) => p && distance(other, p) <= SCAN)
+    if (!peers.length) return false
+    const pocket = routes(bot, other, SCAN, job.wall, [0, 1, -1])
+    return peers.some((p) => pocket.has(key(p)))
   }
   const canPlace = () => s.active && allowed(ctx) && job.world === identity(bot) && same(feet(bot), side) &&
     stepGen(ctx) === gen && air(at(bot, c)) && !occupied(bot, c) && exactPlaceable(bot, c) &&

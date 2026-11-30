@@ -409,7 +409,8 @@ function movementsFor(owner, bot, ctx, extra) {
   const v2 = process.env.BOT_BODY === 'baritone'
   const v2Guard = v2 ? castleNamesGuard(bot, nearCastle(bot, ctx), !!(ctx && ctx.ownBreakUntil > Date.now())) : null
   const noPlace = v2 && (egressWalk || fleetSiteWalk || nearAnyCastle(bot, ctx))
-  const flip = v2 && ((placeNear !== undefined && placeNear !== noPlace) || !!(v2Guard && castleNames.flipped))
+  const strictFlip = movs.some((mov) => !!mov.strictNoBreak !== !!egressWalk)
+  const flip = v2 && (strictFlip || (placeNear !== undefined && placeNear !== noPlace) || !!(v2Guard && castleNames.flipped))
   if (v2) placeNear = noPlace
   for (const mov of movs) {
     try {
