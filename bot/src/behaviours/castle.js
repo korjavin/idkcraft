@@ -264,8 +264,9 @@ function missingPlanFloor(bot, at, c) {
   return below && blueprint.isPlaceTarget(below.kind) && !done(bot, below) ? below : null
 }
 
-function fleetCanPlace(bot, ctx, st, c, ref, token) {
-  if (!activeFlight(bot, ctx, st, token) || !openForPlace(bot, c)) return false
+function fleetCanPlace(bot, ctx, st, c, ref, token, independent) {
+  if (!activeFlight(bot, ctx, st, token)) return false
+  if (!(independent ? independent() : openForPlace(bot, c))) return false
   if (nameAt(bot, ref.position) !== ref.name) return false
   const { at } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
   return c.prep || !CASTLE_BUILDER_KINDS.has(c.kind) || !missingPlanFloor(bot, at, c)
@@ -1238,7 +1239,10 @@ function independentStoneStand(bot, st, c, p, prepColumns) {
 }
 
 function independentStoneGate(bot, st, c) {
-  if (!AIR.has(nameAt(bot, c)) || flat.cellOccupied(bot, c.x, c.y, c.z) || flat.cellOccupiedByMob(bot, c.x, c.y, c.z)) return 'target unreadable or occupied'
+  const target = blockAtXYZ(bot, c.x, c.y, c.z)
+  // The direct top-face click can replace short grass at walking grade.
+  const grass = c.dy === 0 && target?.name === 'short_grass' && target.boundingBox === 'empty'
+  if ((!AIR.has(target?.name) && !grass) || flat.cellOccupied(bot, c.x, c.y, c.z) || flat.cellOccupiedByMob(bot, c.x, c.y, c.z)) return 'target unreadable or occupied'
   const floor = blockAtXYZ(bot, c.x, c.y - 1, c.z)
   if (!floor || floor.boundingBox !== 'block' || flat.isLiquidName(floor.name) || isInteractRef(floor.name)) return 'no solid direct support'
   const columnGate = stoneCourseColumnGate(bot, st, c)
@@ -3316,7 +3320,7 @@ function placeCell(bot, ctx, st, c, item, now, independent = null) {
       await bot.equip(item, 'hand')
       // Equipping or facing can take multiple ticks. A peer's acceptable
       // stone/planks, a new occupant or a cancelled order wins the race.
-      const canPlace = st.fleetProject && (() => fleetCanPlace(bot, ctx, st, c, ref.ref, token) && (!independent || independent()))
+      const canPlace = st.fleetProject && (() => fleetCanPlace(bot, ctx, st, c, ref.ref, token, independent))
       if (canPlace && !canPlace()) return
       if (c.kind === 'blast_furnace' && c.stance) {
         if (await placeFaced(bot, ref, c, canPlace) === false) return

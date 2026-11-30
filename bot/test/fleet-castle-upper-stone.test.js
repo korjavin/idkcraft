@@ -148,3 +148,95 @@ test('upper stone rechecks support and live stance before sending a placement', 
   assert.deepEqual(f.digs, [])
   assert.equal(f.st.phase, 'prep')
 })
+
+test('held prep replaces only ground-level short grass and builds on the verified stone', async t => {
+  const f = setup(t)
+  const cell = f.pos(21, 0, 21), upper = cell.offset(0, 1, 0), floor = cell.offset(0, -1, 0)
+  const beside = cell.offset(1, 0, 0)
+  assert.equal(f.at.get(key(cell)).kind, 'stone')
+  assert.equal(f.at.get(key(upper)).kind, 'stone')
+  delete f.st.blocked[`80003:${f.at.get(key(cell)).idx}`]
+  f.feet(cell.offset(0, 0, 1))
+  f.put(floor, 'grass_block')
+  f.put(beside, 'short_grass')
+  f.put(cell, 'short_grass')
+
+  const registry = require('minecraft-data')('26.1.2')
+  const read = f.bot.blockAt.bind(f.bot)
+  let unloaded = false, collidingGrass = false
+  f.bot.blockAt = p => {
+    if (unloaded && key(p) === key(cell)) return null
+    const b = read(p)
+    b.boundingBox = collidingGrass && key(p) === key(cell) ? 'block' : registry.blocksByName[b.name].boundingBox
+    return b
+  }
+  const equip = Promise.withResolvers()
+  f.bot.equip = () => equip.promise
+  const clicks = [], lateChecks = []
+  f.bot.placeBlock = async (ref, face, { canPlace }) => {
+    if (!canPlace()) return
+    const dest = ref.position.plus(face)
+    if (key(dest) === key(cell)) {
+      for (const swap of ['oak_planks', 'chest', 'fern']) {
+        f.put(cell, swap)
+        lateChecks.push(canPlace())
+      }
+      f.put(cell, 'short_grass')
+      unloaded = true
+      lateChecks.push(canPlace())
+      unloaded = false
+      f.bot.players.Visitor = { entity: { position: cell.offset(0.5, 0, 0.5) } }
+      lateChecks.push(canPlace())
+      delete f.bot.players.Visitor
+      f.bot.entities = { sheep: { name: 'sheep', type: 'mob', position: cell } }
+      lateChecks.push(canPlace())
+      f.bot.entities = {}
+      f.put(floor, 'dirt')
+      lateChecks.push(canPlace())
+      f.put(floor, 'grass_block')
+      assert.ok(canPlace())
+    }
+    clicks.push([key(ref.position), face.toArray(), key(dest), f.bot.blockAt(dest).name])
+    f.put(dest, 'andesite')
+  }
+  assert.equal(castle.menuFact(f.bot, f.ctx), 'clear')
+  await f.tick()
+  assert.equal(key(f.ctx.castleFlight.cell), key(cell))
+  f.put(cell, 'torch') // an empty collision box alone must never pass the final guard
+  equip.resolve()
+  await settle()
+  assert.deepEqual(clicks, [])
+
+  for (const veto of ['fern', 'tall_grass', 'torch', 'water', 'chest', 'oak_planks']) {
+    f.put(cell, veto)
+    assert.equal(castle.menuFact(f.bot, f.ctx), 'blocked', veto)
+  }
+  f.put(cell, 'short_grass')
+  collidingGrass = true
+  assert.equal(castle.menuFact(f.bot, f.ctx), 'blocked')
+  collidingGrass = false
+  unloaded = true
+  assert.equal(castle.menuFact(f.bot, f.ctx), 'blocked')
+  unloaded = false
+  f.bot.players.Visitor = { entity: { position: cell.offset(0.5, 0, 0.5) } }
+  assert.equal(castle.menuFact(f.bot, f.ctx), 'blocked')
+  delete f.bot.players.Visitor
+  f.bot.entities = { sheep: { name: 'sheep', type: 'mob', position: cell } }
+  assert.equal(castle.menuFact(f.bot, f.ctx), 'blocked')
+  f.bot.entities = {}
+  await f.tick()
+  assert.deepEqual(lateChecks, Array(7).fill(false))
+  assert.deepEqual(clicks, [[key(floor), [0, 1, 0], key(cell), 'short_grass']])
+  f.put(upper, 'short_grass')
+  assert.equal(castle.menuFact(f.bot, f.ctx), 'blocked')
+  await f.tick()
+  assert.equal(clicks.length, 1)
+  f.put(upper, 'air')
+  await f.tick()
+  assert.deepEqual(clicks[1], [key(cell), [0, 1, 0], key(upper), 'air'])
+  for (const p of [cell, upper]) assert.equal(f.bot.blockAt(p).name, 'andesite')
+  assert.equal(f.bot.blockAt(beside).name, 'short_grass')
+  assert.equal(f.bot.blockAt(f.blocker).name, 'grass_block')
+  assert.equal(f.st.phase, 'prep')
+  assert.deepEqual(f.digs, [])
+})
