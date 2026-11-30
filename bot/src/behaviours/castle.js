@@ -855,6 +855,9 @@ function siteEval(bot, site, rot, version, opts = {}) {
     const [dx, dz] = k.split(',').map(Number)
     const r = scan(site.x + dx, site.z + dz, site.y)
     if (!r) return { pause: true }
+    // A missing chunk cannot supply any build level. Skip thousands of
+    // median samples on a large footprint until the bridge loads it.
+    if (opts.strict && r.unknown) return { y: site.y, bad: `I can't see the ground at ${site.x + dx} ${site.z + dz} yet`, why: 'unloaded' }
     if (typeof r.top === 'number') tops.push(r.top)
   }
   tops.sort((a, b) => a - b)
@@ -953,6 +956,7 @@ function stepSiteSearch(bot, cur, budget = SEARCH_SCANS) {
     left--
     r = scanColumn(bot, x, z, sy, blueprint.siteTop(cur.version))
     cur.cache.set(k, r)
+    if (r.unknown && cur.missingChunks) cur.missingChunks.set(`${x >> 4},${z >> 4}`, new Vec3(x, sy, z))
     return r
   }
   try {

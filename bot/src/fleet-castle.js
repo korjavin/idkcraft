@@ -77,7 +77,22 @@ function publish(bot, ticket, proposal) {
   try {
     try { fs.linkSync(tmp, file) } catch (err) { if (err.code !== 'EEXIST') throw err }
   } finally { fs.unlinkSync(tmp) }
-  return read(bot, ticket)
+  fs.rmSync(file + '.searching', { force: true })
+  const winner = read(bot, ticket)
+  if (!winner) throw new Error('fleet castle publication unavailable')
+  return winner
+}
+
+// A slow, productive scan can outlast another member's entire local search.
+// The timestamp grants waiters a short grace without electing a publisher.
+function noteSearch(bot, ticket) {
+  const file = filename(bot, ticket)
+  if (file) fs.closeSync(fs.openSync(file + '.searching', 'w'))
+}
+
+function lastSearch(bot, ticket) {
+  const file = filename(bot, ticket)
+  return file && fs.statSync(file + '.searching', { throwIfNoEntry: false })?.mtimeMs
 }
 
 function retire(bot, ticket) {
@@ -112,4 +127,4 @@ function isCurrent(bot, st) {
   return role(bot) === 'member' && status(bot, st) === 'current'
 }
 
-module.exports = { role, begin, read, publish, retire, cancelSearch, ticketOf, status, isCurrent }
+module.exports = { role, begin, read, publish, noteSearch, lastSearch, retire, cancelSearch, ticketOf, status, isCurrent }
