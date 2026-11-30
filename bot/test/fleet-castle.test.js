@@ -1028,3 +1028,88 @@ test('held prep approaches and decks several open cells against permanent stone 
   assert.equal(bot.blockAt(yard).name, 'grass_block')
   assert.equal(st.phase, 'prep')
 })
+
+test('one additional planned deck plank uses the V2 side click only while both supports still match', async t => {
+  const { c, st, pos, put, tick, yard } = heldGroundCourse(t)
+  const { bot, ctx } = c
+  const root = pos(34, 3, 34), board = root.offset(-1, 0, 0), target = board.offset(-1, 0, 0)
+  const stand = pos(32, 0, 34)
+  const { at } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
+  for (let dy = -3; dy <= 0; dy++) {
+    const p = root.offset(0, dy, 0)
+    assert.equal(at.get(key(p)).kind, 'stone')
+    put(p, 'andesite')
+  }
+  for (const p of [board, target, target.offset(-1, 0, 0)]) assert.equal(at.get(key(p)).kind, 'planks')
+  bot.entity.position = stand.offset(0.5, 0, 0.5)
+  bot.entity.onGround = true
+  const transport = new FakeTransport({
+    pos: { ...bot.entity.position, onGround: true }, blocks: { [key(root)]: 'andesite' },
+    inventory: [{ slot: 36, name: 'spruce_planks', count: 16 }],
+  })
+  const native = new BaritoneBot(transport, { Vec3, registry: require('minecraft-data')('26.1.2'), username: names[0] })
+  await native.start({ pollMs: 0 })
+  t.after(() => native.stop())
+  native.on('blockUpdate', (_old, b) => { if (b) put(b.position, b.name) })
+  bot.inventory.items = () => [native.heldItem]
+  bot.equip = async item => { bot.heldItem = item }
+  bot.placeBlock = native.placeBlock
+  assert.equal(await tick(), 'castle')
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(bot.blockAt(board).name, 'spruce_planks')
+  assert.deepEqual(transport.state.placeLog.map(p => [key(p), p.face]), [[key(board), 'west']])
+  const cap = require('../src/fleet-cap-permit'), access = require('../src/fleet-access-record')
+  let scope = null
+  const reserved = new Set()
+  t.mock.method(cap, 'read', () => scope)
+  t.mock.method(access, 'snapshot', () => ({ jobs: [], reserved, tail: null }))
+  // The actual V2 adapter is suspended after equip and after the executor's
+  // preflight. Every late change must win before transport.place.once.
+  const equip = bot.equip
+  for (const [part, original] of [[root, 'andesite'], [board, 'spruce_planks']]) {
+    const pause = Promise.withResolvers()
+    bot.equip = async item => { await pause.promise; await equip(item) }
+    await tick()
+    assert.equal(key(ctx.castleFlight.cell), key(target))
+    put(part, 'air')
+    pause.resolve()
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(ctx.placeInFlight, false)
+    assert.equal(transport.state.placeLog.length, 1)
+    put(part, original)
+  }
+  bot.equip = equip
+  const baseline = native.listenerCount('blockUpdate')
+  for (const mutate of [
+    () => { put(root, 'air') }, () => { put(root, 'granite') },
+    () => { put(root.offset(0, -2, 0), 'air') }, () => { put(board, 'oak_log') },
+    () => { put(board, 'birch_planks') }, () => { put(board.offset(0, -2, 0), 'grass_block') },
+    () => { reserved.add(key(root)) }, () => { scope = { columns: new Set([root.x + ',' + root.z]) } },
+  ]) {
+    const pause = Promise.withResolvers()
+    native._selectPending = pause.promise
+    assert.equal(await tick(), 'castle')
+    assert.equal(ctx.placeInFlight, true)
+    assert.equal(key(ctx.castleFlight.cell), key(target))
+    assert.equal(native.listenerCount('blockUpdate'), baseline + 1)
+    mutate()
+    pause.resolve()
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(ctx.placeInFlight, false)
+    assert.equal(transport.state.placeLog.length, 1)
+    put(root, 'andesite'); put(root.offset(0, -2, 0), 'andesite')
+    put(board, 'spruce_planks'); put(board.offset(0, -2, 0), 'air')
+    reserved.clear(); scope = null
+  }
+  await tick()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(bot.blockAt(target).name, 'spruce_planks')
+  assert.deepEqual(transport.state.placeLog.map(p => [key(p), p.face]), [[key(board), 'west'], [key(target), 'west']])
+  // Finish the only other one-board neighbour. The next open plank on
+  // this line still has no direct stone, or single intermediate board.
+  put(board.offset(0, 0, -1), 'birch_planks')
+  assert.equal(bot.blockAt(target.offset(-1, 0, 0)).name, 'air')
+  assert.notEqual(castle.peek(bot, st, Date.now(), ctx).independent.cell?.kind, 'planks')
+  assert.equal(st.phase, 'prep')
+  assert.equal(bot.blockAt(yard).name, 'grass_block')
+})
