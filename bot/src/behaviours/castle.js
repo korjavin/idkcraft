@@ -31,6 +31,8 @@ const blueprint = require('../castle')
 const fleetCastle = require('../fleet-castle')
 const capPermit = require('../fleet-cap-permit')
 const stoneStance = require('../fleet-stone-stance')
+const accessRecord = require('../fleet-access-record')
+const wallAccess = require('../fleet-wall-access')
 const memory = require('../memory')
 const farmPlan = require('../farm-plan')
 const access = require('../reach')
@@ -269,7 +271,7 @@ function missingPlanFloor(bot, at, c) {
 }
 
 function fleetCanPlace(bot, ctx, st, c, ref, token, independent) {
-  if (!activeFlight(bot, ctx, st, token)) return false
+  if (!activeFlight(bot, ctx, st, token) || accessRecord.protects(bot, st, c)) return false
   if (!(independent ? independent() : openForPlace(bot, c))) return false
   if (nameAt(bot, ref.position) !== ref.name) return false
   const { at } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
@@ -1133,11 +1135,25 @@ function nearestPrep(bot, live) {
 
 // Prep candidates share physical columns. A denied log or top cut must
 // never expose the next block underneath it to the picker.
+function accessHooks(bot, ctx, st, columns, policy) {
+  const estates = policy || {}
+  return {
+    safe: safeStoneStand,
+    gate: c => st.blocked?.[bkey(st, c.idx)]?.until > Date.now() || st.blocked?.[bkey(st, c.idx)]?.retired || independentStoneGate(bot, st, c),
+    stand: (c, p) => independentStoneStand(bot, st, c, p, columns),
+    estate: (p, fresh) => savedEstateDeny(bot, ctx, p, fresh ? {} : estates),
+    stone: () => usable(bot, 'stone', ctx),
+    dirt: () => Math.max(0, dirtOnHand(bot) - SHELTER_RESERVE),
+  }
+}
+
 function fleetPrepChoice(bot, ctx, st, list, now) {
   const columns = new Set()
   const pos = bodyPos(bot)
   const distance = c => pos ? (c.x + 0.5 - pos.x) ** 2 + (c.y - pos.y) ** 2 + (c.z + 0.5 - pos.z) ** 2 : 0
   const rank = { log: 0, cut: 1, obstruction: 1, fill: 2 }
+  const job = accessRecord.read(bot, st)
+  const reserved = accessRecord.reservations(job)
   const candidates = list.filter(c => {
     const key = `${c.x},${c.z}`
     if (columns.has(key)) return false
@@ -1148,6 +1164,7 @@ function fleetPrepChoice(bot, ctx, st, list, now) {
   const policy = capPermit.read(bot, st)
   let waiting = null
   let reason = null
+  let accessHold = null
   for (const c of candidates) {
     const hold = st.blocked?.[bkey(st, c.idx)]
     const b = blockAtXYZ(bot, c.x, c.y, c.z)
@@ -1155,6 +1172,10 @@ function fleetPrepChoice(bot, ctx, st, list, now) {
     if (!c.prepWait || now >= c.prepWait.until || c.prepWait.name !== b?.name || cap) {
       const why = cap?.reason || fleetPrepDeny(bot, guard, c, b, !cap, cap)
       c.prepWait = why ? { name: b?.name, why, until: now + OCC_WAIT_MS } : null
+    }
+    if (reserved.has(`${c.x},${c.y},${c.z}`)) {
+      accessHold ||= c
+      continue
     }
     let why = c.prepWait?.why || (c.recurrent && 'terrain recurred') || (hold?.until > now && (hold.why || 'backoff'))
     if (!why && cap) {
@@ -1169,13 +1190,16 @@ function fleetPrepChoice(bot, ctx, st, list, now) {
     if (c.optionalYard && (why.startsWith('protected') || why === 'foreign structure' || why === 'terrain recurred' || why === 'outside validated grade')) continue
     if (!waiting) { waiting = c; reason = why }
   }
-  const independent = waiting && independentStone(bot, ctx, st, columns, now)
-  return { cell: null, waiting, reason, independent, cells: list }
+  if (!waiting && accessHold) { waiting = accessHold; reason = 'reserved wall access' }
+  const independent = waiting && independentStone(bot, ctx, st, columns, now, reserved)
+  const hooks = accessHooks(bot, ctx, st, columns, policy)
+  const offer = waiting && wallAccess.plan(bot, ctx, st, independent, columns, policy, hooks, job, now)
+  return { cell: null, waiting, reason, independent, job, offer, hooks, cells: list }
 }
 
 // Finish the lowest available stone course. Never clear a face, excavate
 // a stand or delegate a schematic while required prep is pending.
-function independentStone(bot, ctx, st, prepColumns, now) {
+function independentStone(bot, ctx, st, prepColumns, now, reserved) {
   const cache = ctx?.castlePrep
   const pos = bodyPos(bot)
   if (!cache || !pos) return { gate: 'position or local terrain unreadable' }
@@ -1195,7 +1219,7 @@ function independentStone(bot, ctx, st, prepColumns, now) {
   let gate = null
   for (const course of cache.stoneCourses) {
     if (!course) continue
-    const options = course.filter(c => !prepColumns.has(`${c.x},${c.z}`) && !done(bot, c))
+    const options = course.filter(c => !prepColumns.has(`${c.x},${c.z}`) && !reserved?.has(`${c.x},${c.y},${c.z}`) && !done(bot, c))
     if (!options.length) continue
     // A peer on the same stand can choose a different equally near cell.
     const offset = cache.stoneOffset % options.length
@@ -1316,6 +1340,11 @@ function capSiteDeny(bot, ctx, c, policy) {
     if (!b || flat.isLiquidName(b.name)) return 'wet or unreadable cap edge'
   }
   if (flat.cellOccupiedByMob(bot, c.x, c.y, c.z) || flat.cellOccupiedByMob(bot, c.x, c.y + 1, c.z)) return 'occupied'
+  return savedEstateDeny(bot, ctx, c, policy)
+}
+
+function savedEstateDeny(bot, ctx, c, policy) {
+  const st = ctx.castle
   try {
     const saved = policy.estates ||= memory.personalSites(bot, true)
     for (const home of [ctx.home, ...saved.homes]) {
@@ -2450,6 +2479,13 @@ function menuWord(bot, ctx, now = Date.now()) {
         ctx.castleMenuProgressAt = now
         progress(bot, st, blueprint.absPlan(st.site, st.rot, st.blueprintVersion).cells, ctx)
       }
+      if (r.job?.owner === bot.username && r.job.mode !== 'finished' && !wallAccess.cooling(ctx, r.job, now) &&
+          !(r.job.mode === 'clean' && wallAccess.depends(bot, st, r.job)) &&
+          !(r.job.mode === 'use' && local.cell && !local.funded)) return 'clear'
+      if (r.offer) {
+        ctx.castleWord = { kind: 'stone', left: r.offer.left, prepWait: true }
+        return r.offer.funded ? 'clear' : 'stone-none'
+      }
       if (local.cell) {
         ctx.castleWord = { kind: 'stone', left: local.left, prepWait: true }
         return local.funded ? 'clear' : 'stone-none'
@@ -3564,7 +3600,7 @@ function digCell(bot, ctx, st, c, now, approved = false) {
     try {
       if (tool) await bot.equip(tool, 'hand')
       const approvedReceipt = () => {
-        if (!activeFlight(bot, ctx, st, token) || ctx.step !== 'castle' || !ctx.work || ctx.body?.owner !== 'work' ||
+        if (!activeFlight(bot, ctx, st, token) || accessRecord.protects(bot, st, c) || ctx.step !== 'castle' || !ctx.work || ctx.body?.owner !== 'work' ||
             stepGen(ctx) !== gen || !inReach(bot, c)) return null
         const bp = bodyPos(bot)
         if (!bp || !safeStoneStand(bot, { x: Math.floor(bp.x), y: Math.floor(bp.y), z: Math.floor(bp.z) })) return null
@@ -3578,7 +3614,7 @@ function digCell(bot, ctx, st, c, now, approved = false) {
       }
       const canDig = st.fleetProject && (() => {
         if (approved) return !!approvedReceipt()
-        if (!activeFlight(bot, ctx, st, token) || nameAt(bot, c) !== name || done(bot, c) ||
+        if (!activeFlight(bot, ctx, st, token) || accessRecord.protects(bot, st, c) || nameAt(bot, c) !== name || done(bot, c) ||
             capPermit.inspect(capPermit.read(bot, st), c, blockAtXYZ(bot, c.x, c.y, c.z))) return false
         if (c.prep) return !fleetPrepDeny(bot, { ...clear, recovery: false }, c, blockAtXYZ(bot, c.x, c.y, c.z))
         return !flat.threatenedByPlayer(othersOnly(bot), c.x, c.y, c.z)
@@ -4484,7 +4520,7 @@ function workIndependentStone(bot, ctx, st, local, now) {
   const gen = stepGen(ctx)
   const allowed = () => {
     const pos = bodyPos(bot)
-    return ctx.castle === st && st.phase === 'prep' && ctx.step === 'castle' && gen === stepGen(ctx) && pos && stoneStance.seesTop(bot, pos, c) &&
+    return ctx.castle === st && st.phase === 'prep' && ctx.step === 'castle' && gen === stepGen(ctx) && pos && bot.entity?.onGround !== false && stoneStance.seesTop(bot, pos, c) &&
       independentStoneStand(bot, st, c, { x: Math.floor(pos.x), y: Math.floor(pos.y), z: Math.floor(pos.z) }, local.prepColumns) &&
       usable(bot, 'stone', ctx) > 0 && !independentStoneGate(bot, st, c)
   }
@@ -4673,6 +4709,13 @@ function castle(bot, ctx) {
       // A site can change after the cached scan. Verify before claiming ready.
       list = prepTargets(bot, ctx, st, now, true)
       choice = fleetPrepChoice(bot, ctx, st, list, now)
+    }
+    if (choice && bot.supportsGuardedDig === true) {
+      const job = choice.job === undefined ? accessRecord.read(bot, st) : choice.job
+      if (choice.offer || (job && !job.error && job.owner === bot.username && job.mode !== 'finished')) {
+        const hooks = choice.hooks || accessHooks(bot, ctx, st, new Set(), {})
+        if (wallAccess.tick(bot, ctx, st, choice, job, hooks)) return
+      }
     }
     if (choice?.waiting) {
       const local = choice.independent
