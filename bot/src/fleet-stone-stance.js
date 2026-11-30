@@ -1,0 +1,108 @@
+'use strict'
+
+const Vec3 = require('vec3')
+const { RaycastIterator } = require(require.resolve('prismarine-world', { paths: [require.resolve('mineflayer')] })).iterators
+const { EYE_REACH } = require('./behaviours/flat')
+
+const cross = [[1, 0], [-1, 0], [0, 1], [0, -1]]
+const key = (x, y, z) => `${x},${y},${z}`
+
+// The independent placement always clicks the center of the direct support's
+// top face. Traverse the actual eye ray; unreadable space cannot witness it.
+function seesTop(bot, feet, cell) {
+  const eye = new Vec3(feet.x, feet.y + 1.62, feet.z)
+  const ray = new Vec3(cell.x + 0.5, cell.y, cell.z + 0.5).minus(eye)
+  const distance = ray.norm()
+  if (ray.y >= 0 || distance > EYE_REACH ||
+      (Math.floor(feet.x) === cell.x && Math.floor(feet.z) === cell.z &&
+       (Math.floor(feet.y) === cell.y || Math.floor(feet.y) + 1 === cell.y))) return false
+  const trace = new RaycastIterator(eye, ray.scaled(1 / distance), distance + 0.0001)
+  for (let p = trace.next(); p; p = trace.next()) {
+    if (p.x === cell.x && p.y === cell.y - 1 && p.z === cell.z) return p.face === 1
+    const block = bot.blockAt(new Vec3(p.x, p.y, p.z))
+    if (block?.boundingBox !== 'empty' || /water|lava/.test(block.name)) return false
+  }
+  return false
+}
+
+function fullFooting(bot, p, safe) {
+  if (!safe(bot, p)) return false
+  const shapes = bot.blockAt(p.offset(0, -1, 0))?.shapes
+  return !shapes || shapes.some(s => s[0] === 0 && s[1] === 0 && s[2] === 0 && s[3] === 1 && s[4] === 1 && s[5] === 1)
+}
+
+function stepClear(bot, a, b) {
+  if (a.y === b.y) return true
+  const lower = a.y < b.y ? a : b
+  const name = bot.blockAt(lower.offset(0, 2, 0))?.name
+  return name === 'air' || name === 'cave_air' || name === 'void_air'
+}
+
+// Only level-ground walking and single dry steps between full floors. This
+// is a conservative connectivity witness; Baritone executes the no-edit walk.
+function connected(bot, cache, feet, safe, site, size) {
+  const start = new Vec3(Math.floor(feet.x), Math.floor(feet.y), Math.floor(feet.z))
+  const origin = key(start.x, start.y, start.z)
+  const previous = cache.stoneWalkArea
+  if (previous && (previous.origin === origin || previous.visited.has(origin))) return previous
+  const visited = new Map(), byColumn = new Map(), queue = [], checked = new Map()
+  function walkable(p) {
+    const k = key(p.x, p.y, p.z)
+    if (!checked.has(k)) checked.set(k, fullFooting(bot, p, safe))
+    return checked.get(k)
+  }
+  if (walkable(start)) { queue.push(start); visited.set(origin, null) }
+  for (let i = 0; i < queue.length && i < 8192; i++) {
+    const p = queue[i]
+    const column = p.x + ',' + p.z
+    if (!byColumn.has(column)) byColumn.set(column, [])
+    byColumn.get(column).push(p)
+    for (const [dx, dz] of cross) for (const dy of [0, 1, -1]) {
+      const n = p.offset(dx, dy, dz), k = key(n.x, n.y, n.z)
+      if (visited.has(k) || n.x < Math.min(site.x - 4, start.x) || n.x > Math.max(site.x + size.w + 3, start.x) ||
+          n.z < Math.min(site.z - 4, start.z) || n.z > Math.max(site.z + size.d + 3, start.z) || !walkable(n)) continue
+      if (!stepClear(bot, p, n)) continue
+      visited.set(k, p)
+      queue.push(n)
+    }
+  }
+  return (cache.stoneWalkArea = { origin, visited, byColumn, misses: new Map() })
+}
+
+// A peer may close a passage after the component was computed. Replay the
+// two tree branches to their common ancestor before handing a new goal to V2.
+function routeClear(bot, area, pos, stand, safe) {
+  const parent = p => area.visited.get(key(p.x, p.y, p.z))
+  const from = new Vec3(Math.floor(pos.x), Math.floor(pos.y), Math.floor(pos.z))
+  const back = new Map()
+  for (let p = from; p; p = parent(p)) back.set(key(p.x, p.y, p.z), p)
+  let meet = stand
+  function open(p) {
+    const next = parent(p)
+    return next && fullFooting(bot, p, safe) && stepClear(bot, p, next)
+  }
+  while (meet && !back.has(key(meet.x, meet.y, meet.z))) {
+    if (!open(meet)) return false
+    meet = parent(meet)
+  }
+  if (!meet || !fullFooting(bot, meet, safe)) return false
+  for (let p = from; !p.equals(meet); p = parent(p)) if (!open(p)) return false
+  return true
+}
+
+function nearest(bot, area, pos, cell, suitable) {
+  let stand = null, best = Infinity
+  for (let x = cell.x - 4; x <= cell.x + 4; x++) for (let z = cell.z - 4; z <= cell.z + 4; z++) {
+    for (const p of area.byColumn.get(x + ',' + z) || []) {
+      const dx = p.x + 0.5 - pos.x, dy = p.y - pos.y, dz = p.z + 0.5 - pos.z
+      const distance = dx * dx + dy * dy + dz * dz
+      if (distance < best && seesTop(bot, p.offset(0.5, 0, 0.5), cell) && suitable(p)) {
+        best = distance
+        stand = p
+      }
+    }
+  }
+  return stand
+}
+
+module.exports = { seesTop, connected, nearest, routeClear }
