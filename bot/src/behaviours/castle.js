@@ -272,6 +272,7 @@ function missingPlanFloor(bot, at, c) {
 
 function fleetCanPlace(bot, ctx, st, c, ref, token, independent) {
   if (!activeFlight(bot, ctx, st, token) || accessRecord.protects(bot, st, c)) return false
+  if (independent && c.kind === 'planks' && !ITEM.planks(bot.heldItem?.name || '')) return false
   if (!(independent ? independent() : openForPlace(bot, c))) return false
   if (nameAt(bot, ref.position) !== ref.name) return false
   const { at } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
@@ -1192,23 +1193,41 @@ function fleetPrepChoice(bot, ctx, st, list, now) {
     if (!waiting) { waiting = c; reason = why }
   }
   if (!waiting && accessHold) { waiting = accessHold; reason = 'reserved wall access' }
-  const independent = waiting && independentStone(bot, ctx, st, columns, now, reserved)
+  const independent = waiting && independentStructure(bot, ctx, st, columns, now, access, policy)
   const hooks = accessHooks(bot, ctx, st, columns, policy)
   const offer = waiting && wallAccess.plan(bot, ctx, st, independent, columns, policy, hooks, access, now)
   return { cell: null, waiting, reason, independent, job, offer, hooks, cells: list }
 }
 
-// Finish the lowest available stone course. Never clear a face, excavate
-// a stand or delegate a schematic while required prep is pending.
-function independentStone(bot, ctx, st, prepColumns, now, reserved) {
+function plankSpaceAllowed(bot, ctx, p, policy, estates, reserved) {
+  return !policy?.error && !policy?.columns.has(`${p.x},${p.z}`) &&
+    !reserved?.has(`${p.x},${p.y},${p.z}`) && !savedEstateDeny(bot, ctx, p, estates)
+}
+
+// Use the lowest funded stone or plank course without clearing a face or stand.
+function independentStructure(bot, ctx, st, prepColumns, now, access, policy) {
+  const { reserved } = access
+  const fundedStone = usable(bot, 'stone', ctx) > 0
+  const supplied = !access.error && !policy?.error && usable(bot, 'planks', ctx) > 0
+  const estates = {}
+  const plankSpace = supplied && (p => plankSpaceAllowed(bot, ctx, p, policy, estates, reserved))
+  const choice = independentCourse(bot, ctx, st, prepColumns, now, reserved, fundedStone, plankSpace)
+  // The existing stone fetch is useful when the supplied wood cannot be laid.
+  if (supplied && !fundedStone && !choice.cell) return independentCourse(bot, ctx, st, prepColumns, now, reserved, false, null)
+  return choice
+}
+
+function independentCourse(bot, ctx, st, prepColumns, now, reserved, fundedStone, plankSpace) {
   const cache = ctx?.castlePrep
   const pos = bodyPos(bot)
   if (!cache || !pos) return { gate: 'position or local terrain unreadable' }
-  if (!cache.stoneCourses) {
-    const { cells } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
-    cache.stoneCourses = []
+  if (!cache.structureCourses) {
+    const { cells, at } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
+    cache.structureCourses = []
     for (const c of cells) {
-      if (c.kind === 'stone' && c.dy >= 0) (cache.stoneCourses[c.dy] ||= []).push(c)
+      if (c.dy < 0) continue
+      if (c.kind === 'planks' && (c.dy === 0 || at.get(`${c.x},${c.y - 1},${c.z}`)?.kind !== 'stone')) continue
+      if (c.kind === 'stone' || c.kind === 'planks') (cache.structureCourses[c.dy] ||= []).push(c)
     }
     cache.stoneOffset = Math.floor(Math.random() * cells.length)
   }
@@ -1218,14 +1237,18 @@ function independentStone(bot, ctx, st, prepColumns, now, reserved) {
   const pinned = ctx.fleetCastleWalk?.stone
   let noStand = false
   let gate = null
-  for (const course of cache.stoneCourses) {
+  for (const course of cache.structureCourses) {
     if (!course) continue
-    const options = course.filter(c => !prepColumns.has(`${c.x},${c.z}`) && !reserved?.has(`${c.x},${c.y},${c.z}`) && !done(bot, c))
+    const options = course.filter(c => {
+      if (c.kind === 'planks' ? !plankSpace : !fundedStone && plankSpace) return false
+      return !prepColumns.has(`${c.x},${c.z}`) && !reserved.has(`${c.x},${c.y},${c.z}`) && !done(bot, c)
+    })
     if (!options.length) continue
     // A peer on the same stand can choose a different equally near cell.
     const offset = cache.stoneOffset % options.length
     const near = options.slice(offset).concat(options.slice(0, offset))
     near.sort((a, b) => (b.idx === pinned) - (a.idx === pinned) || distance(a) - distance(b))
+    const stones = options.filter(c => c.kind === 'stone').length
     const workable = []
     for (const c of near) {
       const hold = st.blocked?.[bkey(st, c.idx)]
@@ -1238,15 +1261,18 @@ function independentStone(bot, ctx, st, prepColumns, now, reserved) {
       }
       const reason = independentStoneGate(bot, st, c)
       if (reason) { gate ??= reason; continue }
-      const result = { cell: c, prepColumns, funded: usable(bot, 'stone', ctx) > 0, left: options.length }
-      if (visible && independentStoneStand(bot, st, c, feet, prepColumns)) return { ...result, stand: feet }
+      const wood = c.kind === 'planks'
+      if (wood && !plankSpace(c)) continue
+      const result = { cell: c, prepColumns, funded: wood || fundedStone, left: wood ? options.length - stones : stones }
+      if (wood) result.plankSpace = plankSpace
+      if (visible && (!wood || plankSpace(feet)) && independentStoneStand(bot, st, c, feet, prepColumns)) return { ...result, stand: feet }
       workable.push(result)
     }
     for (const result of workable) {
       const c = result.cell
       area ||= stoneStance.connected(bot, cache, pos, safeStoneStand, st.site, blueprint.siteDimensions(st.rot, st.blueprintVersion))
       if (!(area.misses.get(c.idx) > now)) {
-        const stand = stoneStance.nearest(bot, area, pos, c, p => independentStoneStand(bot, st, c, p, prepColumns))
+        const stand = stoneStance.nearest(bot, area, pos, c, p => (!result.plankSpace || result.plankSpace(p)) && independentStoneStand(bot, st, c, p, prepColumns))
         if (stand) {
           if (stoneStance.routeClear(bot, area, pos, stand, safeStoneStand)) return { ...result, stand }
           // Re-flood on the next read. Never dispatch the stale walk.
@@ -1380,7 +1406,7 @@ function capStand(bot, c) {
 }
 
 function reportPrepWait(bot, st, c, reason, local) {
-  const action = local.cell ? `${local.funded ? 'available' : 'need material'} stone at ${local.cell.x} ${local.cell.y} ${local.cell.z}` : local.gate
+  const action = local.cell ? `${local.funded ? 'available' : 'need material'} ${local.cell.kind} at ${local.cell.x} ${local.cell.y} ${local.cell.z}` : local.gate
   const message = `prep blocked: ${nameAt(bot, c) || 'unloaded'} at ${c.x} ${c.y} ${c.z} (${reason}); structure: ${action}`
   if (st.status !== message) console.log(`castle ${message}`)
   st.status = message
@@ -2488,8 +2514,8 @@ function menuWord(bot, ctx, now = Date.now()) {
         return r.offer.funded ? 'clear' : 'stone-none'
       }
       if (local.cell) {
-        ctx.castleWord = { kind: 'stone', left: local.left, prepWait: true }
-        return local.funded ? 'clear' : 'stone-none'
+        ctx.castleWord = { kind: local.cell.kind, left: local.left, prepWait: true }
+        return local.funded ? 'clear' : `${local.cell.kind}-none`
       }
       ctx.castleWord = { word: 'blocked' }
       return 'blocked'
@@ -4492,7 +4518,8 @@ function safeFleetArrival(bot, ctx, st, local, now, cap = false) {
   const walk = ctx.fleetCastleWalk
   if (walk?.stone != null && walk.goal !== bot.pathfinder.goal) { stopStoneWalk(bot, ctx); return }
   if (bot.pathfinder.goal && bot.pathfinder.goal !== ctx.castleGoal && bot.pathfinder.isMoving()) return
-  const ready = cap ? inReach(bot, c) && safeStoneStand(bot, feet) : stoneStance.seesTop(bot, p, c) && independentStoneStand(bot, st, c, feet, local.prepColumns)
+  const ready = cap ? inReach(bot, c) && safeStoneStand(bot, feet) :
+    (!local.plankSpace || local.plankSpace(feet)) && stoneStance.seesTop(bot, p, c) && independentStoneStand(bot, st, c, feet, local.prepColumns)
   if (!ready) {
     const stand = local.stand
     if (walk?.stone === c.idx && walk.goal === bot.pathfinder.goal && walk.gen === stepGen(ctx) &&
@@ -4513,17 +4540,23 @@ function safeFleetArrival(bot, ctx, st, local, now, cap = false) {
   return true
 }
 
-function workIndependentStone(bot, ctx, st, local, now) {
+function workIndependentStructure(bot, ctx, st, local, now) {
   if (!safeFleetArrival(bot, ctx, st, local, now)) return
   const c = local.cell
-  const item = findItem(bot, 'stone', ctx)
+  const item = findItem(bot, c.kind, ctx)
   if (!item) return
   const gen = stepGen(ctx)
   const allowed = () => {
     const pos = bodyPos(bot)
-    return ctx.castle === st && st.phase === 'prep' && ctx.step === 'castle' && gen === stepGen(ctx) && pos && bot.entity?.onGround !== false && stoneStance.seesTop(bot, pos, c) &&
-      independentStoneStand(bot, st, c, { x: Math.floor(pos.x), y: Math.floor(pos.y), z: Math.floor(pos.z) }, local.prepColumns) &&
-      usable(bot, 'stone', ctx) > 0 && !independentStoneGate(bot, st, c)
+    if (!pos) return false
+    const feet = { x: Math.floor(pos.x), y: Math.floor(pos.y), z: Math.floor(pos.z) }
+    if (c.kind === 'planks') {
+      const policy = capPermit.read(bot, st), access = accessRecord.snapshot(bot, st), estates = {}
+      if (access.error || ![c, feet].every(p => plankSpaceAllowed(bot, ctx, p, policy, estates, access.reserved))) return false
+    }
+    return ctx.castle === st && st.phase === 'prep' && ctx.step === 'castle' && gen === stepGen(ctx) && bot.entity?.onGround !== false && stoneStance.seesTop(bot, pos, c) &&
+      independentStoneStand(bot, st, c, feet, local.prepColumns) &&
+      usable(bot, c.kind, ctx) > 0 && !independentStoneGate(bot, st, c)
   }
   placeCell(bot, ctx, st, c, item, now, allowed)
 }
@@ -4721,7 +4754,7 @@ function castle(bot, ctx) {
     if (choice?.waiting) {
       const local = choice.independent
       reportPrepWait(bot, st, choice.waiting, choice.reason, local)
-      if (local.cell && local.funded) workIndependentStone(bot, ctx, st, local, now)
+      if (local.cell && local.funded) workIndependentStructure(bot, ctx, st, local, now)
       else stopStoneWalk(bot, ctx)
       return
     }
