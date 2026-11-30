@@ -374,8 +374,11 @@ function movementsFor(owner, bot, ctx, extra) {
   const movs = movementTargets(bot, ctx)
   if (movs.length === 0) return
   const route = ctx?.fleetCastleWalk
-  const fleetSiteWalk = route && owner === 'work' && ctx.step === 'castle' && route.project === ctx.castle &&
-    (extra?.fleetSiteWalk || route.goal === bot.pathfinder?.goal)
+  // A task switch may refresh movement flags before the new handler replaces
+  // the goal. Keep the physical stone approach no-dig until it actually ends.
+  const stoneWalk = route?.stone != null && route.goal === bot.pathfinder?.goal
+  const fleetSiteWalk = stoneWalk || (route && owner === 'work' && ctx.step === 'castle' && route.project === ctx.castle &&
+    (extra?.fleetSiteWalk || route.goal === bot.pathfinder?.goal))
   let canDig = true
   let sprint = false
   let parkour = true

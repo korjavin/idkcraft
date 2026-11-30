@@ -119,7 +119,7 @@ function idleRunGuard(bot, ctx, now = Date.now()) {
     const pf = bot.pathfinder
     const idle = ctx.work && ctx.stepStatus === 'running' && ctx.step && !IDLE_RUN_EXEMPT.has(ctx.step) && p &&
       pf && pf.goal == null && !(typeof pf.isMoving === 'function' && pf.isMoving()) &&
-      !ctx.idleWhy && !bot.targetDigBlock && !bot.currentWindow && !bot._build && !bot._mine &&
+      !ctx.idleWhy && !(ctx.step === 'castle' && ctx.castleFlight) && !bot.targetDigBlock && !bot.currentWindow && !bot._build && !bot._mine &&
       !(ctx.recovery && ctx.recovery.action)
     const r = ctx.idleRun
     if (!idle) { ctx.idleRun = null; return false }

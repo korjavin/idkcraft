@@ -449,6 +449,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
   }
 
   function applyDecision(decision, target, state) {
+    if (decision.action !== 'castle' && ctx.fleetCastleWalk?.stone != null) castleMod.stopStoneWalk(bot, ctx)
     if (decision.action !== 'rest') cancelInventoryWalk(bot, ctx)
     if (decision.action !== 'stockpile') cancelCapacityBank(bot, ctx)
     if (decision.action !== 'foodRecovery') require('./behaviours/food-recovery').invalidate(ctx, SAFETY_ACTIONS.has(decision.action))

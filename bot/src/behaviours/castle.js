@@ -1044,6 +1044,14 @@ function prepTargets(bot, ctx, st, now, refresh = false) {
         if (st.fleetProject) cuts.push({ x, y: r.y, z, kind: 'air', prep: 'obstruction', obstruction: r.foreign || r.liquid, idx: idx(x, r.y, z) })
         continue
       }
+      // A buried log with clear walking and head space is solid footing
+      // in an unplanned entrance column. Preserve it and the ground below.
+      if (st.fleetProject && !columns.has(`${x},${z}`) && r.logs.includes(sy - 1) &&
+          onDoorPath(st, x, z) && AIR.has(nameAt(bot, { x, y: sy, z })) &&
+          AIR.has(nameAt(bot, { x, y: sy + 1, z })) && blockAtXYZ(bot, x, sy - 1, z)?.boundingBox === 'block') {
+        r.logs = r.logs.filter(y => y >= sy)
+        r.top = sy - 1
+      }
       for (const y of r.logs) logs.push({ x, y, z, kind: 'air', prep: 'log', idx: idx(x, y, z) })
       // Past its cap the order refused it: a later change is not ours to level.
       if (Math.abs(r.top - (sy - 1)) > (core.has(`${dx},${dz}`) ? MAX_DIP : RING_DIP)) {
@@ -1146,7 +1154,62 @@ function fleetPrepChoice(bot, ctx, st, list, now) {
     if (c.optionalYard && (why.startsWith('protected') || why === 'foreign structure' || why === 'terrain recurred' || why === 'outside validated grade')) continue
     if (!waiting) { waiting = c; reason = why }
   }
-  return { cell: null, waiting, reason, cells: list }
+  const independent = waiting && independentStone(bot, ctx, st, columns, now)
+  return { cell: null, waiting, reason, independent, cells: list }
+}
+
+// Only the ground course: an empty plan stone, supported directly from
+// below, with no outstanding prep in the target's column. Never clear a
+// face, excavate a stand or delegate a schematic while prep is pending.
+function independentStone(bot, ctx, st, prepColumns, now) {
+  const cache = ctx?.castlePrep
+  const pos = bodyPos(bot)
+  if (!cache || !pos) return { gate: 'position or local terrain unreadable' }
+  if (!cache.stones) {
+    const { cells } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
+    cache.stones = cells.filter(c => c.y === st.site.y && c.kind === 'stone')
+    cache.stoneOffset = Math.floor(Math.random() * cache.stones.length)
+  }
+  const distance = c => (c.x - pos.x) ** 2 + (c.y - pos.y) ** 2 + (c.z - pos.z) ** 2
+  const options = cache.stones.filter(c => !prepColumns.has(`${c.x},${c.z}`) && !done(bot, c))
+  // A peer on the same stand can choose a different equally near cell.
+  const offset = cache.stoneOffset % (options.length || 1)
+  const near = options.slice(offset).concat(options.slice(0, offset))
+  const pinned = ctx.fleetCastleWalk?.stone
+  near.sort((a, b) => (b.idx === pinned) - (a.idx === pinned) || distance(a) - distance(b))
+  let gate = 'all ground stones already laid or in pending prep columns'
+  for (const c of near) {
+    const hold = st.blocked?.[bkey(st, c.idx)]
+    if (hold?.retired || hold?.until > now) { gate = hold.why || 'cell cooling down'; continue }
+    const reason = independentStoneGate(bot, st, c)
+    if (reason) { gate = reason; continue }
+    const stand = SIDESTEPS.map(([dx, dz]) => ({ x: c.x + dx, y: c.y, z: c.z + dz }))
+      .filter(p => !prepColumns.has(`${p.x},${p.z}`) && safeStoneStand(bot, p)).sort((a, b) => distance(a) - distance(b))[0]
+    if (!stand) { gate = 'no readable clear stance'; continue }
+    return { cell: c, stand, funded: usable(bot, 'stone', ctx) > 0, left: options.length }
+  }
+  return { gate }
+}
+
+function safeStoneStand(bot, p) {
+  const floor = blockAtXYZ(bot, p.x, p.y - 1, p.z)
+  return !!floor && floor.boundingBox === 'block' && !isInteractRef(floor.name) &&
+    !['magma_block', 'cactus', 'campfire', 'soul_campfire', 'powder_snow'].includes(floor.name) &&
+    !flat.isLiquidName(floor.name) && AIR.has(nameAt(bot, p)) && AIR.has(nameAt(bot, { ...p, y: p.y + 1 })) &&
+    !flat.cellOccupiedByPlayer(othersOnly(bot), p.x, p.y, p.z) && !flat.cellOccupiedByMob(bot, p.x, p.y, p.z)
+}
+
+function independentStoneGate(bot, st, c) {
+  if (!AIR.has(nameAt(bot, c)) || flat.cellOccupied(bot, c.x, c.y, c.z) || flat.cellOccupiedByMob(bot, c.x, c.y, c.z)) return 'target unreadable or occupied'
+  const floor = blockAtXYZ(bot, c.x, c.y - 1, c.z)
+  if (!floor || floor.boundingBox !== 'block' || flat.isLiquidName(floor.name) || isInteractRef(floor.name)) return 'no solid direct support'
+  const { at } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
+  const planFloor = at.get(`${c.x},${c.y - 1},${c.z}`)
+  if (planFloor && (!blueprint.isPlaceTarget(planFloor.kind) || !done(bot, planFloor))) return 'unfinished plan support'
+  const column = scanColumn(bot, c.x, c.z, st.site.y, blueprint.siteTop(st.blueprintVersion))
+  if (column.unknown || column.top !== st.site.y - 1 || column.logs?.length || column.water != null) return 'unsettled or unreadable target column'
+  if (enclosed.trapsSelf(bot, c)) return 'would close current escape'
+  return null
 }
 
 function fleetPrepDeny(bot, guard, c, b, canSidestep = false) {
@@ -1168,8 +1231,9 @@ function fleetPrepDeny(bot, guard, c, b, canSidestep = false) {
   return flat.threatenedByPlayer(othersOnly(bot), c.x, c.y, c.z) ? 'occupied' : null
 }
 
-function reportPrepWait(bot, st, c, reason) {
-  const message = `prep blocked: ${nameAt(bot, c) || 'unloaded'} at ${c.x} ${c.y} ${c.z} (${reason})`
+function reportPrepWait(bot, st, c, reason, local) {
+  const action = local.cell ? `${local.funded ? 'available' : 'need material'} stone at ${local.cell.x} ${local.cell.y} ${local.cell.z}` : local.gate
+  const message = `prep blocked: ${nameAt(bot, c) || 'unloaded'} at ${c.x} ${c.y} ${c.z} (${reason}); structure: ${action}`
   if (st.status !== message) console.log(`castle ${message}`)
   st.status = message
 }
@@ -2262,7 +2326,16 @@ function menuWord(bot, ctx, now = Date.now()) {
     noteVisit(bot, ctx, st, now)
     let r = peek(bot, st, now, ctx)
     if (st.fleetProject && st.phase === 'prep' && r.waiting) {
-      reportPrepWait(bot, st, r.waiting, r.reason)
+      const local = r.independent
+      reportPrepWait(bot, st, r.waiting, r.reason, local)
+      if (!st.progress || now - (ctx.castleMenuProgressAt || 0) >= FULL_RESCAN_MS) {
+        ctx.castleMenuProgressAt = now
+        progress(bot, st, blueprint.absPlan(st.site, st.rot, st.blueprintVersion).cells, ctx)
+      }
+      if (local.cell) {
+        ctx.castleWord = { kind: 'stone', left: local.left, prepWait: true }
+        return local.funded ? 'clear' : 'stone-none'
+      }
       ctx.castleWord = { word: 'blocked' }
       return 'blocked'
     }
@@ -3111,7 +3184,7 @@ function reachable(bot, c) {
   return !!bp && Math.hypot(bp.x - (c.x + 0.5), (bp.y + 1.6) - (c.y + 0.5), bp.z - (c.z + 0.5)) <= build.PLACE_REACH
 }
 
-function placeCell(bot, ctx, st, c, item, now) {
+function placeCell(bot, ctx, st, c, item, now, independent = null) {
   const p = new Vec3(c.x, c.y, c.z)
   // The door is placed from the entrance apron, so the bot ends OUTSIDE
   // the closed tower instead of sealing itself in. Gate banners (g0z.32)
@@ -3129,7 +3202,7 @@ function placeCell(bot, ctx, st, c, item, now) {
     ctx.castleGoalIdx = c.idx
     try { bot.pathfinder.setGoal(null) } catch (_) { /* place anyway */ }
   }
-  if (approach(bot, ctx, c, () => ent || stand
+  if (!independent && approach(bot, ctx, c, () => ent || stand
     ? new goals.GoalBlock((ent || stand).x, (ent || stand).y, (ent || stand).z)
     // Decor (g0z.31): 10 of 44 v2 windows hide every neighbour face from
     // the walkable stances behind a stair step; the server checks the click
@@ -3141,6 +3214,7 @@ function placeCell(bot, ctx, st, c, item, now) {
   // Already in reach with a face to click (prod 2026-11-15: cells 1 block
   // from the feet, goal 'calculating' forever, isMoving latched): place from
   // here, never wait on a path to a cell we can touch.
+  if (independent && !independent()) return
   const here = !ent && !stand && !c.wall && c.kind !== 'door' && c.kind !== 'stairs' && reachable(bot, c) && !!build.findRef(bot, p)
   let moving = false
   try { moving = !here && bot.pathfinder.isMoving() } catch (_) { /* treat as arrived */ }
@@ -3166,7 +3240,7 @@ function placeCell(bot, ctx, st, c, item, now) {
   if (far(bot, ctx, st, c, build.PLACE_REACH, now)) return
   if (deferTrap(bot, ctx, c)) return // goal idx kept: no re-approach back into the pocket
   let ref = null
-  if (c.kind === 'door') {
+  if (independent || c.kind === 'door') {
     try {
       const below = bot.blockAt(new Vec3(c.x, c.y - 1, c.z))
       if (below && below.position && below.boundingBox !== 'empty') ref = { ref: below, face: new Vec3(0, 1, 0) }
@@ -3208,7 +3282,7 @@ function placeCell(bot, ctx, st, c, item, now) {
       await bot.equip(item, 'hand')
       // Equipping or facing can take multiple ticks. A peer's acceptable
       // stone/planks, a new occupant or a cancelled order wins the race.
-      const canPlace = st.fleetProject && (() => fleetCanPlace(bot, ctx, st, c, ref.ref, token))
+      const canPlace = st.fleetProject && (() => fleetCanPlace(bot, ctx, st, c, ref.ref, token) && (!independent || independent()))
       if (canPlace && !canPlace()) return
       if (c.kind === 'blast_furnace' && c.stance) {
         if (await placeFaced(bot, ref, c, canPlace) === false) return
@@ -3216,6 +3290,7 @@ function placeCell(bot, ctx, st, c, item, now) {
         if (await placeStairs(bot, ref, c, canPlace) === false) return
       } else await bot.placeBlock(ref.ref, ref.face, canPlace ? { canPlace } : undefined)
       if (activeFlight(bot, ctx, st, token)) {
+        if (independent) ctx.castleMenuProgressAt = 0
         // A stair that lands facing wrong is not done: strike it now so a
         // placement bug blocks after STRIKES instead of digging/relaying
         // forever (the dig-then-place path relays it next tick).
@@ -4212,6 +4287,51 @@ function fleetSiteWalk(bot, ctx, st, c, sd) {
   stepFailed(ctx, 'castle-site-route', gen)
 }
 
+function stopStoneWalk(bot, ctx) {
+  const walk = ctx.fleetCastleWalk
+  if (walk?.stone == null) return
+  if (walk.goal === bot.pathfinder.goal) bot.pathfinder.setGoal(null)
+  if (ctx.castleGoal === walk.goal) ctx.castleGoal = null
+  ctx.fleetCastleWalk = null
+  body.claimBody(bot, ctx, ctx.body?.owner || 'work')
+}
+
+function workIndependentStone(bot, ctx, st, local, now) {
+  const c = local.cell
+  const p = bodyPos(bot)
+  const feet = { x: Math.floor(p.x), y: Math.floor(p.y), z: Math.floor(p.z) }
+  const walk = ctx.fleetCastleWalk
+  if (walk?.stone != null && walk.goal !== bot.pathfinder.goal) { stopStoneWalk(bot, ctx); return }
+  if (bot.pathfinder.goal && bot.pathfinder.goal !== ctx.castleGoal && bot.pathfinder.isMoving()) return
+  if (!reachable(bot, c) || !safeStoneStand(bot, feet)) {
+    const stand = local.stand
+    if (walk?.stone === c.idx && walk.goal === bot.pathfinder.goal && walk.gen === stepGen(ctx) &&
+        walk.goal.x === stand.x && walk.goal.y === stand.y && walk.goal.z === stand.z) {
+      if ((bot.pathfinder.isMoving() || ctx.lastPathStatus !== 'noPath') && now < walk.until) return
+      stopStoneWalk(bot, ctx)
+      blockCell(ctx, st, c, 'no safe route', now)
+      return
+    }
+    const goal = new goals.GoalBlock(stand.x, stand.y, stand.z)
+    ctx.fleetCastleWalk = { project: st, goal, gen: stepGen(ctx), stone: c.idx, until: now + UPKEEP_STALL_MS }
+    body.claimBody(bot, ctx, ctx.body?.owner || 'work', { fleetSiteWalk: true })
+    ctx.castleGoal = goal
+    bot.pathfinder.setGoal(goal)
+    return
+  }
+  stopStoneWalk(bot, ctx)
+  const item = findItem(bot, 'stone', ctx)
+  if (!item) return
+  const gen = stepGen(ctx)
+  const allowed = () => {
+    const pos = bodyPos(bot)
+    return ctx.castle === st && st.phase === 'prep' && ctx.step === 'castle' && gen === stepGen(ctx) && reachable(bot, c) && pos &&
+      safeStoneStand(bot, { x: Math.floor(pos.x), y: Math.floor(pos.y), z: Math.floor(pos.z) }) &&
+      usable(bot, 'stone', ctx) > 0 && !independentStoneGate(bot, st, c)
+  }
+  placeCell(bot, ctx, st, c, item, now, allowed)
+}
+
 function work(bot, ctx, st, c, now, status) {
   if (st.fleetProject && done(bot, c)) return
   if (upkeepDone(bot, ctx, st, now, c)) return
@@ -4395,7 +4515,14 @@ function castle(bot, ctx) {
       list = prepTargets(bot, ctx, st, now, true)
       choice = fleetPrepChoice(bot, ctx, st, list, now)
     }
-    if (choice?.waiting) { reportPrepWait(bot, st, choice.waiting, choice.reason); return }
+    if (choice?.waiting) {
+      const local = choice.independent
+      reportPrepWait(bot, st, choice.waiting, choice.reason, local)
+      if (local.cell && local.funded) workIndependentStone(bot, ctx, st, local, now)
+      else stopStoneWalk(bot, ctx)
+      return
+    }
+    stopStoneWalk(bot, ctx)
     const c = choice ? choice.cell : nearestPrep(bot, list.filter((o) => !done(bot, o) && !(st.blocked[bkey(st, o.idx)] && st.blocked[bkey(st, o.idx)].until > now)))
     if (c) {
       if (!ctx.castlePrepSaid) {
@@ -4607,6 +4734,7 @@ module.exports.far = far
 module.exports.nextLitter = nextLitter
 // Task executive (vmzq.2): prep remaining for the stall clock (cached 30 s).
 module.exports.prepTargets = prepTargets
+module.exports.stopStoneWalk = stopStoneWalk
 module.exports.nearestPrep = nearestPrep
 // Site storage (vmzq.39): stockpile reuses the stow ring and the door path.
 module.exports.stowSpot = stowSpot

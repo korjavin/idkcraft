@@ -3314,7 +3314,7 @@ function castlefetch(bot, ctx, target, state) {
     finish(bot, ctx, 'done')
     return
   }
-  if (st.status !== NO_WOOD || !(WOOD.has(d.kind) || d.kind === 'stairs')) st.status = `fetching ${d.kind}`
+  if (!ctx.castleWord?.prepWait && (st.status !== NO_WOOD || !(WOOD.has(d.kind) || d.kind === 'stairs'))) st.status = `fetching ${d.kind}`
   // Source ladder (src/source-ladder.js): pack craft -> site drops -> near
   // chests -> craft whatever a chest drew; the dig/gather tail below is the
   // obtain rung, far chests wait for the hold's hop leg (owner 2026-11-13:
