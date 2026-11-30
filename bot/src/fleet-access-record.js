@@ -9,7 +9,7 @@ const fleet = require('./fleet-castle')
 const MAX_STEPS = 5
 const latest = new Map()
 const diskPath = Symbol('current fleet access file')
-const materials = ['cobblestone', 'andesite', 'diorite', 'granite', 'dirt']
+const materials = [...castle.STONE_ITEMS, 'dirt']
 const stages = new Set(['air', 'placing', 'owned', 'removing', 'restored', 'conflict'])
 const modes = new Set(['build', 'use', 'clean', 'finished'])
 const same = (a, b) => !!a && !!b && a.x === b.x && a.y === b.y && a.z === b.z
@@ -23,7 +23,7 @@ function geometry(job) {
   const start = vec(job.start), along = vec(job.along), face = vec(job.face)
   const steps = job.stages.map((stage, i) => {
     const pos = start.plus(along.scaled(i + 1)).offset(0, i, 0)
-    return { pos, ref: pos.minus(face), stand: pos.minus(along), stage }
+    return { pos, ref: pos.minus(face), stand: pos.minus(along), stage, material: job.kit?.[i]?.material, state: job.kit?.[i]?.state }
   })
   const landing = steps.at(-1).ref.offset(0, 2, 0)
   return { start, steps, landing }
@@ -34,8 +34,8 @@ function valid(job, st) {
       !['world', 'dimension', 'fleetId', 'fleetProject', 'rot', 'blueprintVersion'].every(k => job[k] === st[k]) ||
       !same(job.site, st.site) || !cell(job.start) || !cell(job.target) || !direction(job.along) || !direction(job.face) ||
       vec(job.along).dot(vec(job.face)) !== 0 || !Array.isArray(job.stages) || !job.stages.length || job.stages.length > MAX_STEPS ||
-      !job.stages.every(v => stages.has(v)) || !modes.has(job.mode) || !materials.includes(job.material) ||
-      !Number.isSafeInteger(job.state) || job.state < 0) return false
+      !job.stages.every(v => stages.has(v)) || !modes.has(job.mode) || !Array.isArray(job.kit) || job.kit.length !== job.stages.length ||
+      !job.kit.every(k => materials.includes(k?.material) && Number.isSafeInteger(k.state) && k.state >= 0)) return false
   if (job.mode === 'finished' && job.stages.some(s => s !== 'restored' && s !== 'air' && s !== 'conflict') ||
       job.mode === 'use' && job.stages.some(s => s !== 'owned')) return false
   const { steps, landing } = geometry(job)

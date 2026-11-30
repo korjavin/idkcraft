@@ -1143,6 +1143,7 @@ function accessHooks(bot, ctx, st, columns, policy) {
     stand: (c, p) => independentStoneStand(bot, st, c, p, columns),
     estate: (p, fresh) => savedEstateDeny(bot, ctx, p, fresh ? {} : estates),
     stone: () => usable(bot, 'stone', ctx),
+    dirt: () => Math.max(0, dirtOnHand(bot) - SHELTER_RESERVE),
   }
 }
 

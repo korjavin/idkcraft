@@ -121,6 +121,7 @@ test('stairs reserve structural stock and require a grounded actor through dispa
   const f = wall(t), c = f.member()
   c.item.count = castle.reserveOf('stone') + rec.MAX_STEPS
   assert.equal(castle.menuFact(c.bot, c.ctx), 'stone-none')
+  assert.equal(require('../src/behaviours/castlefetch').demand(c.bot, c.ctx).short, 1)
   assert.equal(f.job(), null)
   c.item.count++
   c.bot.entity.onGround = false
@@ -168,10 +169,37 @@ test('a finished route permits exactly one successor, including a different memb
   assert.equal(prior.mode, 'finished')
   const peer = f.client(names[1])
   const proposed = { start: prior.start, along: prior.along, face: prior.face, target: prior.target,
-    material: prior.material, state: prior.state, stages: prior.stages.map(() => 'air') }
+    kit: prior.kit, stages: prior.stages.map(() => 'air') }
   const next = rec.publish(peer.bot, c.ctx.castle, proposed, prior)
   assert.equal(next?.owner, names[1])
   c.activate()
   assert.equal(rec.publish(c.bot, c.ctx.castle, proposed, prior), null)
   assert.equal(f.job().id, next.id)
+})
+
+test('mixed quarry variants fund one stair without spending shelter dirt', async t => {
+  const f = wall(t), c = f.member()
+  c.item.count = 2
+  const items = c.bot.inventory.items()
+  const dirt = { name: 'dirt', count: castle.SHELTER_RESERVE }
+  const basalt = { name: 'smooth_basalt', count: 2 }
+  items.push(dirt, basalt, { name: 'tuff', count: 2 }, { name: 'deepslate', count: 24 })
+  c.bot.inventory.items = () => items.filter(it => it.count > 0)
+  await f.tick()
+  const job = f.job()
+  assert.ok(job && job.kit.length === 5)
+  assert.deepEqual(job.kit.map(s => s.material), ['cobblestone', 'cobblestone', 'smooth_basalt', 'smooth_basalt', 'tuff'])
+  for (let i = 0; i < 80 && f.job().mode !== 'finished'; i++) await f.tick()
+  assert.deepEqual(f.job().stages, Array(5).fill('restored'))
+  assert.equal(dirt.count, castle.SHELTER_RESERVE)
+})
+
+test('deepslate kit records its actual horizontal side-click axis', async t => {
+  const f = wall(t), c = f.member()
+  c.item.name = 'deepslate'
+  c.bot.entity.onGround = false
+  await f.tick()
+  const job = f.job()
+  const Block = require(require.resolve('prismarine-block', { paths: [require.resolve('mineflayer')] }))(data)
+  assert.ok(job.kit.every(k => k.material === 'deepslate' && Block.fromStateId(k.state).getProperties().axis === (job.face.x ? 'x' : 'z')))
 })

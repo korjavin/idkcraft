@@ -573,8 +573,8 @@ function installDigGuard(bot, ctx) {
       if (job?.error || access.reservations(job).has([pos.x, pos.y, pos.z].join(','))) {
         const guard = rest[3]
         if (job?.mode !== 'clean' || job.owner !== bot.username || !guard || guard.accessOwner !== job.id ||
-            guard.expectedStateId !== job.state || guard.dimension !== job.dimension || typeof guard.consume !== 'function' ||
-            !access.geometry(job).steps.some(s => s.stage === 'owned' && access.same(s.pos, pos))) owner = 'fleet-access'
+            guard.dimension !== job.dimension || typeof guard.consume !== 'function' ||
+            !access.geometry(job).steps.some(s => s.stage === 'owned' && s.state === guard.expectedStateId && access.same(s.pos, pos))) owner = 'fleet-access'
       }
     }
     if (owner) {

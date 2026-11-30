@@ -17,13 +17,28 @@ const { air, key, xz } = route
 const sessions = new WeakMap()
 const livingTypes = new Set(['player', 'mob', 'living', 'animal', 'passive', 'hostile', 'water_creature', 'ambient'])
 
-function material(bot, n, availableStone) {
-  const items = bot.inventory.items()
-  for (const name of record.materials) {
-    const stacks = items.filter(i => i.name === name)
-    const state = bot.registry?.blocksByName?.[name]?.defaultState
-    if (availableStone <= (blueprint.isStone(name) ? n : 0)) continue
-    if (Number.isSafeInteger(state) && stacks.reduce((sum, i) => sum + i.count, 0) >= n) return { material: name, state }
+// Keep one spendable structural stone beyond the steps and keep the ordinary
+// shelter reserve. A mixed quarry haul need not contain five identical cubes.
+function stairKit(bot, proposal, hooks) {
+  let stone = hooks.stone() - 1
+  if (stone < 0) return null
+  const kit = [], items = bot.inventory.items()
+  for (const material of record.materials) {
+    const b = bot.registry?.blocksByName?.[material]
+    if (!b) continue
+    let state = b.defaultState
+    if (material === 'deepslate') {
+      // The sole pillar in the castle's full-stone family takes the clicked axis.
+      const axis = b.states.find(p => p.name === 'axis')
+      const index = axis?.values.indexOf(proposal.face.x ? 'x' : 'z')
+      if (!(index >= 0)) continue
+      state = b.minStateId + index
+    }
+    const count = items.filter(i => i.name === material).reduce((sum, i) => sum + i.count, 0)
+    const n = Math.min(count, material === 'dirt' ? hooks.dirt() : stone, proposal.stages.length - kit.length)
+    for (let i = 0; i < n; i++) kit.push({ material, state })
+    if (material !== 'dirt') stone -= n
+    if (kit.length === proposal.stages.length) return kit
   }
   return null
 }
@@ -38,9 +53,9 @@ function plan(bot, ctx, st, independent, columns, policy, hooks, job, now) {
     cache.wallSearch = { proposal, until: now + 15000 }
   }
   const p = cache.wallSearch.proposal
-  if (!p || (job && same(job.target, p.target))) return null
-  const stock = material(bot, p.stages.length, hooks.stone())
-  return { proposal: p, stock, funded: !!stock, left: p.stages.length + 1 }
+  if (!p) return null
+  const kit = stairKit(bot, p, hooks)
+  return { proposal: p, kit, funded: !!kit, left: p.stages.length + 1 }
 }
 
 function occupied(bot, p) {
@@ -107,9 +122,9 @@ function active(bot, ctx, st, gen) {
     stepGen(ctx) === gen && fleet.isCurrent(bot, st)
 }
 
-function exact(bot, job, p) {
-  const b = bot.blockAt(p)
-  return b?.name === job.material && b.stateId === job.state
+function exact(bot, step) {
+  const b = bot.blockAt(step.pos)
+  return b?.name === step.material && b.stateId === step.state
 }
 
 function cellAllowed(bot, ctx, st, job, i, hooks) {
@@ -120,18 +135,19 @@ function cellAllowed(bot, ctx, st, job, i, hooks) {
       !hooks.safe(bot, stand) || !air(bot.blockAt(pos)) || !air(bot.blockAt(pos.offset(0, 1, 0))) ||
       !air(bot.blockAt(pos.offset(0, 2, 0))) || occupied(bot, pos) || occupied(bot, pos.offset(0, 1, 0))) return false
   return blueprint.isStone(bot.blockAt(ref)?.name) && stance.seesFace(bot, bot.entity.position, ref, vec(job.face)) &&
-    (i === 0 || exact(bot, job, steps[i - 1].pos))
+    (i === 0 || exact(bot, steps[i - 1]))
 }
 
 async function place(bot, ctx, st, job, i, hooks) {
-  const item = bot.inventory.items().find(v => v.name === job.material)
-  if (!item) { record.update(bot, st, job, { mode: 'clean' }); return }
+  const step = geometry(job).steps[i]
+  const { pos, ref, material } = step
+  const item = bot.inventory.items().find(v => v.name === material)
+  if (!item || (material === 'dirt' ? hooks.dirt() < 1 : hooks.stone() < 2)) { record.update(bot, st, job, { mode: 'clean' }); return }
   const gen = stepGen(ctx)
-  const { pos, ref } = geometry(job).steps[i]
   await bot.equip(item, 'hand')
   let pending = null
   const canPlace = () => {
-    if (!active(bot, ctx, st, gen) || st.phase !== 'prep' || bot.heldItem?.name !== job.material || !cellAllowed(bot, ctx, st, job, i, hooks)) return false
+    if (!active(bot, ctx, st, gen) || st.phase !== 'prep' || bot.heldItem?.name !== material || !cellAllowed(bot, ctx, st, job, i, hooks)) return false
     const current = record.read(bot, st)
     if (current?.id !== job.id || current.mode !== 'build' || current.stages[i] !== (pending ? 'placing' : 'air')) return false
     if (!pending) pending = mark(bot, st, current, i, 'placing')
@@ -139,7 +155,7 @@ async function place(bot, ctx, st, job, i, hooks) {
   }
   try {
     await bot.placeBlock(bot.blockAt(ref), vec(job.face), { canPlace })
-    if (pending && exact(bot, job, pos) && mark(bot, st, pending, i, 'owned')) {
+    if (pending && exact(bot, step) && mark(bot, st, pending, i, 'owned')) {
       ctx.castlePrep = null
       console.log(`castle access placed ${key(pos)}`)
     }
@@ -150,21 +166,22 @@ async function place(bot, ctx, st, job, i, hooks) {
 }
 
 async function remove(bot, ctx, st, job, i, hooks) {
-  const { pos, stand } = geometry(job).steps[i]
+  const step = geometry(job).steps[i]
+  const { pos, stand, material, state } = step
   const gen = stepGen(ctx)
   let pending = null
   const canDig = () => {
     const doc = record.read(bot, st), block = bot.blockAt(pos)
-    const owned = { ...ctx, recovery: false, castleClear: false, castleSill: false, placedByBot: new Set([key(pos)]), placedNames: new Map([[key(pos), job.material]]) }
+    const owned = { ...ctx, recovery: false, castleClear: false, castleSill: false, placedByBot: new Set([key(pos)]), placedNames: new Map([[key(pos), material]]) }
     if (!active(bot, ctx, st, gen) || doc?.id !== job.id || doc.mode !== 'clean' || doc.stages[i] !== (pending ? 'removing' : 'owned') ||
-        !exact(bot, job, pos) || !standing(bot, stand) || !hooks.safe(bot, stand) ||
+        !exact(bot, step) || !standing(bot, stand) || !hooks.safe(bot, stand) ||
         depends(bot, st, job) || occupied(bot, pos) || occupied(bot, pos.offset(0, 1, 0)) || hooks.estate(pos, true) ||
         structureOwner(ctx, pos, block.name) || denyReason(bot, block, owned, pos)) return false
     const policy = capPermit.read(bot, st)
     return !policy?.error && !policy?.columns?.has(xz(pos))
   }
   if (!canDig()) return
-  const guard = { expectedStateId: job.state, dimension: st.dimension, accessOwner: job.id,
+  const guard = { expectedStateId: state, dimension: st.dimension, accessOwner: job.id,
     consume() {
       if (!canDig() || pending) return false
       pending = mark(bot, st, job, i, 'removing')
@@ -185,7 +202,7 @@ function tick(bot, ctx, st, choice, job, hooks) {
   const { offer, independent } = choice
   if (!job || job.mode === 'finished') {
     if (!offer?.funded) return false
-    job = record.publish(bot, st, { ...offer.proposal, ...offer.stock }, job)
+    job = record.publish(bot, st, { ...offer.proposal, kit: offer.kit }, job)
     if (!job) return true
     console.log(`castle access started steps=${job.stages.length} landing=${key(geometry(job).landing)}`)
   }
@@ -209,7 +226,7 @@ function tick(bot, ctx, st, choice, job, hooks) {
     const i = job.stages.indexOf('air')
     if (i < 0) { record.update(bot, st, job, { mode: 'use' }); ctx.castlePrep = null; return true }
     const { pos, stand } = steps[i]
-    if (i > 0 && !exact(bot, job, steps[i - 1].pos) || !air(bot.blockAt(pos))) {
+    if (i > 0 && !exact(bot, steps[i - 1]) || !air(bot.blockAt(pos))) {
       if (bot.blockAt(pos)) record.update(bot, st, job, { mode: 'clean' })
       return true
     }
@@ -228,7 +245,7 @@ function tick(bot, ctx, st, choice, job, hooks) {
   if (i < 0) { clearWalk(bot, ctx); record.update(bot, st, job, { mode: 'finished' }); return true }
   const c = steps[i], b = bot.blockAt(c.pos)
   if (!b) return true
-  if (!exact(bot, job, c.pos)) { mark(bot, st, job, i, air(b) ? 'restored' : 'conflict'); return true }
+  if (!exact(bot, c)) { mark(bot, st, job, i, air(b) ? 'restored' : 'conflict'); return true }
   if (!go(bot, ctx, st, i ? steps[i - 1].pos.offset(0, 1, 0) : start, hooks)) return true
   flight(s, () => remove(bot, ctx, st, job, i, hooks))
   return true
