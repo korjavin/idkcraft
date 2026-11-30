@@ -47,19 +47,18 @@ function stairKit(bot, proposal, hooks) {
   return null
 }
 
-function plan(bot, ctx, st, independent, columns, policy, hooks, job, now) {
-  if (bot.supportsGuardedDig !== true || job?.error || !ctx?.castlePrep || independent?.cell ||
-      independent?.gate !== 'no connected stance with a clear support face' ||
-      (job && (job.mode !== 'finished' || job.stages.includes('conflict')))) return null
+function plan(bot, ctx, st, independent, columns, policy, hooks, state, now) {
+  if (bot.supportsGuardedDig !== true || !record.mayStart(state, bot.username) || !ctx?.castlePrep || independent?.cell ||
+      independent?.gate !== 'no connected stance with a clear support face') return null
   const cache = ctx.castlePrep
-  if (!cache.wallSearch || now >= cache.wallSearch.until) {
-    const proposal = route.find(bot, st, cache.stoneWalkArea, columns, policy, hooks)
-    cache.wallSearch = { proposal, until: now + 15000 }
+  if (!cache.wallSearch || cache.wallSearch.tail !== state.tail?.id || now >= cache.wallSearch.until) {
+    const proposal = route.find(bot, st, cache.stoneWalkArea, columns, policy, hooks, state.reserved)
+    cache.wallSearch = { proposal, tail: state.tail?.id, until: now + 15000 }
   }
   const p = cache.wallSearch.proposal
   if (!p) return null
   const kit = stairKit(bot, p, hooks)
-  return { proposal: p, kit, funded: !!kit, left: p.stages.length + 1 }
+  return { proposal: p, previous: state.tail, kit, funded: !!kit, left: p.stages.length + 1 }
 }
 
 function occupied(bot, p) {
@@ -165,6 +164,21 @@ function exact(bot, step) {
   return b?.name === step.material && b.stateId === step.state
 }
 
+// While a peer depends on this route, its owner can descend without taking
+// away any blocks. Two elevated cleaners can thus both reach their ground
+// starts. Only walk down one still-owned riser at a time.
+function descentStand(bot, ctx, job) {
+  const { steps, landing } = geometry(job)
+  const w = ctx.fleetCastleWalk
+  const upper = steps.findLastIndex(c => c.stage === 'owned' && exact(bot, c) && standing(bot, c.pos.offset(0, 1, 0)))
+  let next
+  if (upper >= 0 && (upper === 0 || (steps[upper - 1].stage === 'owned' && exact(bot, steps[upper - 1])))) next = steps[upper].stand
+  else if (standing(bot, landing) && steps.at(-1).stage === 'owned' && exact(bot, steps.at(-1))) next = steps.at(-1).pos.offset(0, 1, 0)
+  else if (w?.descent === job.id && w.goal === bot.pathfinder.goal && !standing(bot, w.goal) &&
+      (same(w.goal, job.start) || steps.some(c => c.stage === 'owned' && exact(bot, c) && same(w.goal, c.pos.offset(0, 1, 0))))) next = vec(w.goal)
+  return next
+}
+
 function cellAllowed(bot, ctx, st, job, i, hooks) {
   const { steps } = geometry(job)
   const { pos, ref, stand } = steps[i]
@@ -186,7 +200,7 @@ async function place(bot, ctx, st, job, i, hooks) {
   let pending = null
   const canPlace = () => {
     if (!active(bot, ctx, st, gen) || st.phase !== 'prep' || bot.heldItem?.name !== material || !cellAllowed(bot, ctx, st, job, i, hooks)) return false
-    const current = record.read(bot, st)
+    const current = record.read(bot, st, job.id)
     if (current?.id !== job.id || current.mode !== 'build' || current.stages[i] !== (pending ? 'placing' : 'air')) return false
     if (!pending) pending = mark(bot, st, current, i, 'placing')
     return !!pending
@@ -209,7 +223,7 @@ async function remove(bot, ctx, st, job, i, hooks) {
   const gen = stepGen(ctx)
   let pending = null
   const canDig = () => {
-    const doc = record.read(bot, st), block = bot.blockAt(pos)
+    const doc = record.read(bot, st, job.id), block = bot.blockAt(pos)
     const owned = { ...ctx, recovery: false, castleClear: false, castleSill: false, placedByBot: new Set([key(pos)]), placedNames: new Map([[key(pos), material]]) }
     if (!active(bot, ctx, st, gen) || doc?.id !== job.id || doc.mode !== 'clean' || doc.stages[i] !== (pending ? 'removing' : 'owned') ||
         !exact(bot, step) || !standing(bot, stand) || !hooks.safe(bot, stand) ||
@@ -240,7 +254,7 @@ function tick(bot, ctx, st, choice, job, hooks) {
   const { offer, independent } = choice
   if (!job || job.mode === 'finished') {
     if (!offer?.funded) return false
-    job = record.publish(bot, st, { ...offer.proposal, kit: offer.kit }, job)
+    job = record.publish(bot, st, { ...offer.proposal, kit: offer.kit }, offer.previous)
     if (!job) return true
     console.log(`castle access started steps=${job.stages.length} landing=${key(geometry(job).landing)}`)
   }
@@ -282,7 +296,16 @@ function tick(bot, ctx, st, choice, job, hooks) {
     record.update(bot, st, job, { mode: 'clean' })
     return true
   }
-  if (depends(bot, st, job)) { clearWalk(bot, ctx); return !choice.cell && !(independent?.cell && independent.funded) }
+  if (depends(bot, st, job)) {
+    if (choice.cell || independent?.cell && independent.funded) { clearWalk(bot, ctx); return false }
+    const p = descentStand(bot, ctx, job)
+    if (p) {
+      go(bot, ctx, st, job, p, hooks)
+      const w = ctx.fleetCastleWalk
+      if (w?.access && same(w.goal, p)) w.descent = job.id
+    } else clearWalk(bot, ctx)
+    return true
+  }
   const i = job.stages.lastIndexOf('owned')
   if (i < 0) { clearWalk(bot, ctx); record.update(bot, st, job, { mode: 'finished' }); return true }
   const c = steps[i], b = bot.blockAt(c.pos)
@@ -293,4 +316,4 @@ function tick(bot, ctx, st, choice, job, hooks) {
   return true
 }
 
-module.exports = { plan, tick, depends, cooling }
+module.exports = { plan, tick, depends, descentStand, cooling }

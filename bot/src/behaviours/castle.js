@@ -1152,8 +1152,9 @@ function fleetPrepChoice(bot, ctx, st, list, now) {
   const pos = bodyPos(bot)
   const distance = c => pos ? (c.x + 0.5 - pos.x) ** 2 + (c.y - pos.y) ** 2 + (c.z + 0.5 - pos.z) ** 2 : 0
   const rank = { log: 0, cut: 1, obstruction: 1, fill: 2 }
-  const job = accessRecord.read(bot, st)
-  const reserved = accessRecord.reservations(job)
+  const access = accessRecord.snapshot(bot, st)
+  const job = access.jobs.find(j => j.owner === bot.username)
+  const reserved = access.reserved
   const candidates = list.filter(c => {
     const key = `${c.x},${c.z}`
     if (columns.has(key)) return false
@@ -1182,18 +1183,18 @@ function fleetPrepChoice(bot, ctx, st, list, now) {
       why = capSiteDeny(bot, guard, c, policy)
       if (!why) {
         const stand = capStand(bot, c)
-        if (stand) return { cell: c, stand, approvedCap: true, cells: list }
+        if (stand) return { cell: c, stand, approvedCap: true, job, cells: list }
         why = 'no clear stance for approved soil cap'
       }
     }
-    if (!why) return { cell: c, cells: list }
+    if (!why) return { cell: c, job, cells: list }
     if (c.optionalYard && (why.startsWith('protected') || why === 'foreign structure' || why === 'terrain recurred' || why === 'outside validated grade')) continue
     if (!waiting) { waiting = c; reason = why }
   }
   if (!waiting && accessHold) { waiting = accessHold; reason = 'reserved wall access' }
   const independent = waiting && independentStone(bot, ctx, st, columns, now, reserved)
   const hooks = accessHooks(bot, ctx, st, columns, policy)
-  const offer = waiting && wallAccess.plan(bot, ctx, st, independent, columns, policy, hooks, job, now)
+  const offer = waiting && wallAccess.plan(bot, ctx, st, independent, columns, policy, hooks, access, now)
   return { cell: null, waiting, reason, independent, job, offer, hooks, cells: list }
 }
 
@@ -2480,7 +2481,7 @@ function menuWord(bot, ctx, now = Date.now()) {
         progress(bot, st, blueprint.absPlan(st.site, st.rot, st.blueprintVersion).cells, ctx)
       }
       if (r.job?.owner === bot.username && r.job.mode !== 'finished' && !wallAccess.cooling(ctx, r.job, now) &&
-          !(r.job.mode === 'clean' && wallAccess.depends(bot, st, r.job)) &&
+          !(r.job.mode === 'clean' && wallAccess.depends(bot, st, r.job) && !wallAccess.descentStand(bot, ctx, r.job)) &&
           !(r.job.mode === 'use' && local.cell && !local.funded)) return 'clear'
       if (r.offer) {
         ctx.castleWord = { kind: 'stone', left: r.offer.left, prepWait: true }
@@ -4711,7 +4712,7 @@ function castle(bot, ctx) {
       choice = fleetPrepChoice(bot, ctx, st, list, now)
     }
     if (choice && bot.supportsGuardedDig === true) {
-      const job = choice.job === undefined ? accessRecord.read(bot, st) : choice.job
+      const job = choice.job
       if (choice.offer || (job && !job.error && job.owner === bot.username && job.mode !== 'finished')) {
         const hooks = choice.hooks || accessHooks(bot, ctx, st, new Set(), {})
         if (wallAccess.tick(bot, ctx, st, choice, job, hooks)) return

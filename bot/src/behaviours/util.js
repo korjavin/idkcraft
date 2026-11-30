@@ -569,9 +569,10 @@ function installDigGuard(bot, ctx) {
     // calls dig directly. Only the recorded owner's guarded cleanup may dig.
     if (!owner && ctx?.castle?.fleetId && pos && castle.inFootprint(ctx.castle, pos)) {
       const access = require('../fleet-access-record')
-      const job = access.read(bot, ctx.castle)
-      if (job?.error || access.reservations(job).has([pos.x, pos.y, pos.z].join(','))) {
+      const state = access.snapshot(bot, ctx.castle)
+      if (state.error || state.reserved.has([pos.x, pos.y, pos.z].join(','))) {
         const guard = rest[3]
+        const job = state.jobs.find(j => j.id === guard?.accessOwner)
         if (job?.mode !== 'clean' || job.owner !== bot.username || !guard || guard.accessOwner !== job.id ||
             guard.dimension !== job.dimension || typeof guard.consume !== 'function' ||
             !access.geometry(job).steps.some(s => s.stage === 'owned' && s.state === guard.expectedStateId && access.same(s.pos, pos))) owner = 'fleet-access'
