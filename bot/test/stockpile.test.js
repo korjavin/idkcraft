@@ -179,6 +179,146 @@ describe('V2 capacity banking', () => {
     await flush()
   }
 
+  function heldStone(t) {
+    const fetch = require('../src/behaviours/castlefetch')
+    const castle = require('../src/behaviours/castle')
+    const bot = capacityBot(t, { cells: {} })
+    bot.mine = t.mock.fn(async () => {})
+    bot.tossStack = t.mock.fn()
+    const ctx = homeCtx({ ctx: { work: true, step: 'castlefetch', stepStatus: 'running',
+      castle: { site: pos(10, 64, 0), rot: 0, blueprintVersion: 1, phase: 'body', blocked: {} },
+      castleWord: { kind: 'stone', left: 100 } } })
+    t.mock.method(castle, 'menuFact', () => 'stone-none')
+    const stone = { at: Date.now(), pos: pos(42, 64, 0), hopTried: ['2,64,0'] }
+    const torch = { at: Date.now(), pos: pos(15, 64, 0) }
+    const sources = { kind: 'stone', at: Date.now(), kinds: { stone, torch } }
+    ctx.stepFail = { castlefetch: sources }
+    return { bot, ctx, fetch, sources, stone, torch }
+  }
+
+  function adoptChest(bot, ctx) {
+    ctx.home.chest = chestAt
+    const blockAt = bot.blockAt
+    bot.blockAt = p => p.x === 2 && p.y === 64 && p.z === 0
+      ? { name: 'chest', position: pos(2, 64, 0) } : blockAt(p)
+  }
+
+  it('retains the actual acquire capacity failure until a free slot allows the owed stone again', async t => {
+    const { bot, ctx, fetch, sources } = heldStone(t)
+    assert.equal(fetch.demand(bot, ctx).acquire, true)
+    fetch(bot, ctx)
+    assert.equal(ctx.stepStatus, 'failed:castlefetch-pack-full')
+    assert.equal(ctx.acquireHeld?.stone, undefined)
+    await decide(bot, ctx)
+    assert.equal(ctx.stepFail.castlefetch, sources)
+    for (let i = 0; i < 3; i++) {
+      assert.equal(fetch.demand(bot, ctx), null)
+      assert.notEqual((await decide(bot, ctx)).action, 'castlefetch')
+    }
+    assert.equal(bot.tossStack.mock.callCount(), 0)
+    assert.equal(bot.mine.mock.callCount(), 0)
+    bot.inv.pop()
+    assert.equal((await decide(bot, ctx)).action, 'castlefetch')
+    assert.equal(fetch.demand(bot, ctx).acquire, true)
+    fetch(bot, ctx)
+    assert.equal(bot.mine.mock.callCount(), 1)
+    assert.equal(ctx.stepFail.castlefetch, sources)
+  })
+
+  it('recovers delayed acquire capacity through a verified bank while retaining genuine source holds', async t => {
+    const { bot, ctx, fetch, sources, stone, torch } = heldStone(t)
+    let now = Date.now()
+    t.mock.method(Date, 'now', () => now)
+    fetch(bot, ctx)
+    assert.equal(ctx.stepStatus, 'failed:castlefetch-pack-full')
+    await decide(bot, ctx)
+    assert.equal(ctx.capacityBank, undefined)
+    adoptChest(bot, ctx)
+    now += 5001
+    assert.equal((await decide(bot, ctx)).action, 'stockpile')
+    assert.equal(ctx.capacityBank.step, 'castlefetch')
+    await deposit(bot, ctx)
+    assert.equal(ctx.capacityBank.ready, true)
+    assert.ok(bot.calls.deposits.length > 0)
+    assert.equal((await decide(bot, ctx)).action, 'castlefetch')
+    assert.equal(ctx.stepFail.castlefetch, sources)
+    assert.deepEqual(sources.kinds, { stone, torch })
+    fetch(bot, ctx)
+    assert.equal(bot.mine.mock.callCount(), 1)
+    assert.equal(bot.tossStack.mock.callCount(), 0)
+  })
+
+  it('preserves an actual non-capacity acquire failure and its site cooldown', t => {
+    const { bot, ctx, fetch } = heldStone(t)
+    bot.mine = undefined
+    fetch(bot, ctx)
+    assert.equal(ctx.stepStatus, 'failed:castlefetch-no-stone')
+    assert.ok(ctx.acquireHeld.stone)
+    assert.equal(ctx.castleFetchFailSite.kind, 'stone')
+    assert.equal(stockpile.acquireCapacity(ctx, 'stone'), null)
+  })
+
+  it('hands a usable stone variant to the builder without spending the quarry hold', t => {
+    const { bot, ctx, fetch, sources } = heldStone(t)
+    bot.inv[2] = { name: 'andesite', count: 32 }
+    fetch(bot, ctx)
+    fetch(bot, ctx)
+    assert.equal(ctx.stepStatus, 'done')
+    assert.equal(ctx.acquireHeld?.stone, undefined)
+    assert.equal(stockpile.acquireCapacity(ctx, 'stone'), null)
+    require('../src/goal').recordOutcome(bot, ctx, {}, 'castlefetch', 'done', true, '')
+    assert.equal(ctx.stepFail.castlefetch, sources)
+    assert.ok(sources.kinds.stone)
+  })
+
+  it('stops the pending acquire bank when a different castle replaces its project', async t => {
+    const { bot, ctx, fetch, sources } = heldStone(t)
+    adoptChest(bot, ctx)
+    fetch(bot, ctx)
+    assert.equal((await decide(bot, ctx)).action, 'stockpile')
+    const trip = ctx.capacityBank
+    assert.equal(trip.step, 'castlefetch')
+    ctx.castle = { ...ctx.castle, site: pos(20, 64, 0) }
+    assert.equal(stockpile.currentCapacityBank(ctx), null)
+    stockpile(bot, ctx)
+    await decide(bot, ctx)
+    assert.notEqual(ctx.capacityBank, trip)
+    assert.equal(bot.calls.deposits.length, 0)
+    assert.equal(ctx.stepFail.castlefetch, sources)
+  })
+
+  it('lets an owned interaction finish and a funded castle lay its batch before deferred banking', async t => {
+    const { bot, ctx, fetch } = heldStone(t)
+    let now = Date.now()
+    t.mock.method(Date, 'now', () => now)
+    fetch(bot, ctx)
+    await decide(bot, ctx)
+    adoptChest(bot, ctx)
+    now += 5001
+    for (const field of ['placeInFlight', 'digInFlight', 'castleBuildFlight']) {
+      ctx[field] = true
+      await decide(bot, ctx)
+      assert.equal(ctx.capacityBank, undefined, field)
+      ctx[field] = false
+    }
+    ctx.body = { owner: 'recover' }
+    await decide(bot, ctx)
+    assert.equal(ctx.capacityBank, undefined)
+    bot.inv.pop()
+    assert.equal(fetch.demand(bot, ctx), null, 'a free slot cannot preempt recovery')
+    ctx.body.owner = 'work'
+    ctx.placeInFlight = true
+    assert.equal(fetch.demand(bot, ctx), null, 'a free slot cannot interrupt a placement')
+    ctx.placeInFlight = false
+    bot.inv[2] = { name: 'cobblestone', count: 48 }
+    require('../src/behaviours/castle').menuFact.mock.mockImplementation(() => 'stone-batch')
+    ctx.step = 'castle'
+    ctx.stepStatus = 'running'
+    assert.equal((await decide(bot, ctx)).action, 'castle')
+    assert.equal(ctx.capacityBank, undefined)
+    assert.equal(bot.calls.opens, 0)
+  })
+
   it('banks a blocked gather before a waiting player haul and retries the gather', async t => {
     const bot = capacityBot(t)
     const ctx = blockedGather()

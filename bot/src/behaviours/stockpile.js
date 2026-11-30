@@ -1314,6 +1314,33 @@ function fallbackCapacityBank(bot, ctx, trip) {
 
 function canBankCapacity(bot, ctx) { return !!capacityBankRoute(bot, ctx) }
 
+// A full acquire can happen while both the quarry and the bank are unavailable.
+// Keep the inventory wait independent of the quarry's per-kind/site record.
+function holdAcquireCapacity(ctx, kind) {
+  if (!ctx.castleAcquirePack || ctx.castleAcquirePack.project !== ctx.castle) ctx.castleAcquirePack = { project: ctx.castle, kinds: {} }
+  ctx.castleAcquirePack.kinds[kind] = { kind, project: ctx.castle, status: 'failed:castlefetch-pack-full' }
+}
+
+function acquireCapacity(ctx, kind) {
+  const waits = ctx?.castleAcquirePack
+  return waits && waits.project === ctx.castle ? waits.kinds[kind] : null
+}
+
+function acquireBodyBusy(ctx) {
+  return (ctx.body && ctx.body.owner !== 'work') || ctx.placeInFlight || ctx.digInFlight ||
+    ctx.castleBuildFlight || ctx.castleFetchInFlight || ctx.acquire?.mining
+}
+
+function acquireCanResume(bot, ctx, hold) {
+  return !acquireBodyBusy(ctx) && capacityRoom(bot, ctx, { slots: 0, step: 'castlefetch', hold })
+}
+
+function releaseAcquireCapacity(ctx, hold) {
+  if (acquireCapacity(ctx, hold.kind) !== hold) return false
+  delete ctx.castleAcquirePack.kinds[hold.kind]
+  return true
+}
+
 function capacityFailure(step, status) {
   return Object.hasOwn(CAPACITY_FAILURE, step) && failReason(status) === CAPACITY_FAILURE[step]
 }
@@ -1321,6 +1348,8 @@ function capacityFailure(step, status) {
 function currentCapacityBank(ctx) {
   const trip = ctx?.capacityBank
   if (!trip || ctx.step !== 'stockpile' || stepGen(ctx) !== trip.gen || !ordinaryStorageWork(ctx)) return null
+  const { hold } = trip
+  if (hold?.project && (hold.project !== ctx.castle || ctx.castle.parked || ctx.castleWord?.kind !== hold.kind)) return null
   return trip
 }
 
@@ -1338,7 +1367,7 @@ function startCapacityBank(bot, ctx, step, hold, route) {
 function cancelCapacityBank(bot, ctx, reason = 'capacity-banking-interrupted') {
   const trip = ctx?.capacityBank
   if (!trip) return
-  if (ctx.stepStatus === 'running' && currentCapacityBank(ctx)) stepFailed(ctx, reason, trip.gen)
+  if (ctx.stepStatus === 'running' && ctx.step === 'stockpile') stepFailed(ctx, reason, trip.gen)
   ctx.capacityBank = null
   ctx.stockpileHomeLatch = null
   ctx.stockpilePierced = false
@@ -1347,6 +1376,7 @@ function cancelCapacityBank(bot, ctx, reason = 'capacity-banking-interrupted') {
 
 function rearmCapacityWork(ctx, trip) {
   const { step, hold } = trip
+  if (hold?.project) return releaseAcquireCapacity(ctx, hold)
   if (ctx.stepFail?.[step] !== hold) return false
   if (step === 'castlefetch' && hold.kind && hold.kinds) {
     delete hold.kinds[hold.kind]
@@ -2127,6 +2157,7 @@ function homeFallbackViable(bot, ctx) {
 
 function stockpile(bot, ctx) {
   const trip = currentCapacityBank(ctx)
+  if (ctx?.capacityBank && !trip) { cancelCapacityBank(bot, ctx); return }
   if (trip && Date.now() >= trip.until && !ctx.stockpileInFlight) {
     if (trip.goal && bot.pathfinder?.goal === trip.goal) clearGoal(bot, ctx)
     stepFailed(ctx, 'capacity-banking-timeout', trip.gen)
@@ -2749,6 +2780,11 @@ module.exports.storagePick = storagePick
 module.exports.stockHit = stockHit
 module.exports.homeChestParked = homeChestParked
 module.exports.canBankCapacity = canBankCapacity
+module.exports.holdAcquireCapacity = holdAcquireCapacity
+module.exports.acquireCapacity = acquireCapacity
+module.exports.acquireBodyBusy = acquireBodyBusy
+module.exports.acquireCanResume = acquireCanResume
+module.exports.releaseAcquireCapacity = releaseAcquireCapacity
 module.exports.capacityBankRoute = capacityBankRoute
 module.exports.fallbackCapacityBank = fallbackCapacityBank
 module.exports.capacityFailure = capacityFailure
