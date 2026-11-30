@@ -37,11 +37,26 @@ function fullFooting(bot, p, safe) {
   return !shapes || shapes.some(s => s[0] === 0 && s[1] === 0 && s[2] === 0 && s[3] === 1 && s[4] === 1 && s[5] === 1)
 }
 
-function stepClear(bot, a, b) {
-  if (a.y === b.y) return true
-  const lower = a.y < b.y ? a : b
-  const name = bot.blockAt(lower.offset(0, 2, 0))?.name
+function airAt(bot, p) {
+  const name = bot.blockAt(p)?.name
   return name === 'air' || name === 'cave_air' || name === 'void_air'
+}
+
+function stepClear(bot, a, b) {
+  return a.y === b.y || airAt(bot, (a.y < b.y ? a : b).offset(0, 2, 0))
+}
+
+function rejoinLanding(bot, here, target, safe) {
+  const dx = here.x - target.x, dz = here.z - target.z
+  if (Math.abs(dx) + Math.abs(dz) !== 1 || here.y !== target.y || !fullFooting(bot, target, safe)) return false
+  // The centre can leave the target column while the grounded 0.6-wide
+  // hitbox still touches its support. Witness the actual strip of floor
+  // contact and both clear columns, with no possible third column.
+  const feet = bot.entity.position
+  const along = dx ? feet.x - target.x : feet.z - target.z
+  const across = dx ? feet.z - target.z : feet.x - target.x
+  return Math.max(-along, along - 1) < 0.3 && across >= 0.3 && across <= 0.7 &&
+    airAt(bot, here.offset(0, -1, 0)) && airAt(bot, here) && airAt(bot, here.offset(0, 1, 0))
 }
 
 // Only level-ground walking and single dry steps between full floors. This
@@ -111,4 +126,4 @@ function nearest(bot, area, pos, cell, suitable) {
   return stand
 }
 
-module.exports = { seesFace, seesTop, connected, nearest, routeClear }
+module.exports = { seesFace, seesTop, connected, nearest, routeClear, rejoinLanding }
