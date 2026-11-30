@@ -7,7 +7,7 @@ const castle = require('./castle')
 const fleet = require('./fleet-castle')
 
 const MAX_STEPS = 6
-const latest = new Map()
+const chains = new Map()
 const diskPath = Symbol('current fleet access file')
 const materials = [...castle.STONE_ITEMS, 'dirt']
 const stages = new Set(['air', 'placing', 'owned', 'removing', 'restored', 'conflict'])
@@ -53,24 +53,61 @@ function filename(bot, st) {
   if (!file) throw new Error('fleet access world unavailable')
   return file + '.wall-access'
 }
-function read(bot, st) {
-  if (!st?.fleetId) return null
+// Files keep their original names and format, including the first live
+// route. Finished records are immutable. Re-read unfinished owners and the
+// next append point, keeping only permanent conflicts from finished history.
+function snapshot(bot, st) {
+  const empty = { jobs: [], reserved: new Set(), tail: null }
+  if (!st?.fleetId) return empty
   try {
     const base = filename(bot, st)
-    let file = latest.get(base) || base
-    const seen = new Set()
-    while (!seen.has(file)) {
-      seen.add(file)
-      const doc = JSON.parse(fs.readFileSync(file, 'utf8'))
-      if (!valid(doc, st)) return { error: true }
-      latest.set(base, file)
-      Object.defineProperty(doc, diskPath, { value: file })
-      if (doc.mode !== 'finished' || doc.stages.includes('conflict')) return doc
-      file = base + '.after-' + doc.id
-      if (!fs.statSync(file, { throwIfNoEntry: false })) return doc
+    let chain = chains.get(base)
+    if (!chain) {
+      chain = { next: base, ids: new Set(), active: new Map(), conflicts: new Set(), tail: null }
+      chains.set(base, chain)
     }
-    return { error: true }
-  } catch (e) { return e.code === 'ENOENT' ? null : { error: true } }
+    function load(file, previous) {
+      const doc = JSON.parse(fs.readFileSync(file, 'utf8'))
+      if (!valid(doc, st) || (previous ? previous.id !== doc.id : chain.ids.has(doc.id))) throw Error('invalid access chain')
+      Object.defineProperty(doc, diskPath, { value: file })
+      if (doc.mode === 'finished') {
+        chain.active.delete(file)
+        for (const k of reservations(doc)) chain.conflicts.add(k)
+      } else {
+        chain.active.set(file, doc)
+      }
+      if (!previous || chain.tail?.id === doc.id) chain.tail = doc
+      return doc
+    }
+    for (const [file, doc] of chain.active) load(file, doc)
+    while (fs.statSync(chain.next, { throwIfNoEntry: false })) {
+      const doc = load(chain.next, null)
+      chain.ids.add(doc.id)
+      chain.next = base + '.after-' + doc.id
+    }
+    const jobs = [...chain.active.values()]
+    const reserved = new Set(chain.conflicts)
+    for (const job of jobs) for (const k of reservations(job)) reserved.add(k)
+    return { jobs, reserved, tail: chain.tail }
+  } catch (_) { return { ...empty, error: true } }
+}
+
+function read(bot, st, id) {
+  const state = snapshot(bot, st)
+  if (state.error) return { error: true }
+  if (id) return state.jobs.find(j => j.id === id) || (state.tail?.id === id ? state.tail : null)
+  return state.jobs.find(j => j.owner === bot.username) || state.tail
+}
+
+function mayStart(state, owner) {
+  return !state.error && state.jobs.every(j => j.mode === 'clean' && j.owner !== owner)
+}
+
+function overlaps(route, reserved) {
+  if (!reserved.size) return false
+  if (reserved.has([route.target.x, route.target.y, route.target.z].join(','))) return true
+  for (const k of reservations(route)) if (reserved.has(k)) return true
+  return false
 }
 
 function publish(bot, st, proposal, previous) {
@@ -80,8 +117,8 @@ function publish(bot, st, proposal, previous) {
   if (!valid(job, st)) return null
   // An immutable successor filename lets any member start the next clean
   // route. Two simultaneous publishers cannot overwrite each other's work.
-  const current = read(bot, st)
-  if (previous ? current?.id !== previous.id || current.mode !== 'finished' || current.stages.includes('conflict') : current) return null
+  const current = snapshot(bot, st)
+  if (current.tail?.id !== previous?.id || !mayStart(current, bot.username) || overlaps(job, current.reserved)) return null
   const base = filename(bot, st)
   const file = previous ? base + '.after-' + previous.id : base
   const tmp = file + '.' + job.id
@@ -93,9 +130,9 @@ function publish(bot, st, proposal, previous) {
 }
 
 function update(bot, st, job, changes) {
-  const old = read(bot, st)
-  if (old?.owner !== bot.username || old.id !== job.id || old.revision !== job.revision || !fleet.isCurrent(bot, st)) return null
-  const next = { ...old, ...changes, revision: old.revision + 1 }
+  const old = read(bot, st, job.id)
+  if (!old || old.owner !== bot.username || old.id !== job.id || old.revision !== job.revision || !fleet.isCurrent(bot, st)) return null
+  const next = { ...old, mode: changes.mode ?? old.mode, stages: changes.stages ?? old.stages, revision: old.revision + 1 }
   if (!valid(next, st)) return null
   const file = old[diskPath], tmp = file + '.' + randomUUID()
   try {
@@ -120,8 +157,8 @@ function reservations(job) {
   return cells
 }
 function protects(bot, st, pos) {
-  const job = read(bot, st)
-  return !!job?.error || reservations(job).has([pos.x, pos.y, pos.z].join(','))
+  const state = snapshot(bot, st)
+  return !!state.error || state.reserved.has([pos.x, pos.y, pos.z].join(','))
 }
 
-module.exports = { protects, MAX_STEPS, materials, geometry, same, vec, valid, read, publish, update, reservations }
+module.exports = { snapshot, mayStart, overlaps, protects, MAX_STEPS, materials, geometry, same, vec, valid, read, publish, update, reservations }

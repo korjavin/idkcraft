@@ -82,6 +82,14 @@ function wall(t, groundStart = false) {
       bot.entity.position = new Vec3(w.goal.x + 0.5, w.goal.y, w.goal.z + 0.5)
     }
   }
+  function join(name) {
+    const peer = client(name)
+    peer.bot.players[owner].entity.yaw = Math.PI
+    peer.say('build castle 80')
+    attach(peer)
+    return peer
+  }
+  function select(c) { current = c; current.activate() }
   function restart() {
     current.ticker.saveMemory()
     const prior = current, saved = prior.bot.entity.position
@@ -89,7 +97,7 @@ function wall(t, groundStart = false) {
     current.ctx.castle.blocked = prior.ctx.castle.blocked
     current.bot.entity.position = saved
   }
-  return { p, target, tick, restart, edits, blocks, client, member: () => current, job: () => rec.read(current.bot, current.ctx.castle) }
+  return { p, target, tick, restart, edits, blocks, client, join, select, member: () => current, job: () => rec.read(current.bot, current.ctx.castle) }
 }
 
 test('wall owner builds a visible stair, places structural stone, and cleans it after restart and peer descent', async t => {
@@ -159,7 +167,12 @@ test('an uncertain side placement survives restart without being claimed or dug'
   assert.deepEqual(f.job().stages.slice(0, 2), ['restored', 'conflict'])
   assert.deepEqual(f.edits.map(e => e[0]), ['step', 'restore'])
   assert.equal(f.blocks.get(key(ambiguous)), 'cobblestone')
-  assert.ok(rec.reservations(f.job()).has(key(ambiguous)))
+  const prior = f.job()
+  assert.ok(rec.reservations(prior).has(key(ambiguous)))
+  const peer = f.client(names[1]), st = f.member().ctx.castle
+  const p = { start: f.p(14, 1, 36), target: f.p(18, 7, 35), along: prior.along, face: prior.face, kit: prior.kit, stages: prior.stages.map(() => 'air') }
+  assert.ok(rec.publish(peer.bot, st, p, prior), 'a disjoint successor leaves the ambiguous block protected')
+  assert.ok(rec.protects(peer.bot, st, ambiguous))
 })
 
 test('a finished route permits exactly one successor, including a different member', async t => {
@@ -300,4 +313,119 @@ test('a ground-level approach uses six empty risers to reach the wall and restor
   assert.deepEqual(f.job().stages, Array(6).fill('restored'))
   assert.deepEqual(f.edits.filter(([a]) => a === 'structure'), [['structure', key(f.target)]])
   for (const step of rec.geometry(f.job()).steps) assert.equal(f.member().bot.blockAt(step.pos).name, 'air')
+})
+
+function addOtherWall(f, st) {
+  const { at } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
+  const target = f.p(18, 7, 35)
+  delete st.blocked[st.blueprintVersion + ':' + at.get(key(target)).idx]
+  for (let x = 15; x <= 21; x++) for (let y = 0; y <= 6; y++) {
+    const p = f.p(x, y, 35)
+    if (at.get(key(p))?.kind === 'stone') f.blocks.set(key(p), 'cobblestone')
+  }
+  f.blocks.set(key(f.p(14, 0, 36)), 'dirt')
+  return target
+}
+
+test('another member builds a disjoint wall while the restarted original cleaner keeps its own journal', async t => {
+  const f = wall(t)
+  for (let i = 0; i < 80 && !f.job()?.stages.includes('restored'); i++) await f.tick()
+  const original = f.job()
+  assert.equal(original.mode, 'clean')
+  f.restart()
+  const first = f.member(), peer = f.join(names[1]), st = peer.ctx.castle
+  const proposal = { start: original.start, along: original.along, face: original.face, target: original.target,
+    kit: original.kit, stages: original.stages.map(() => 'air') }
+  assert.equal(rec.publish(peer.bot, st, proposal, original), null, 'the old route remains reserved')
+  peer.ctx.castle.blocked = { ...first.ctx.castle.blocked }
+  const target = addOtherWall(f, st)
+  peer.bot.entity.position = f.p(14, 1, 36).offset(0.5, 0, 0.5)
+  f.select(peer)
+  for (let i = 0; i < 25 && rec.snapshot(peer.bot, st).jobs.length < 2; i++) await f.tick()
+  const other = f.job()
+  assert.equal(other.owner, peer.bot.username)
+  assert.equal(rec.overlaps(other, rec.reservations(original)), false)
+  const union = rec.snapshot(peer.bot, st).reserved
+  for (const job of [original, other]) for (const k of rec.reservations(job)) assert.ok(union.has(k))
+  const path = require.resolve('../src/fleet-access-record')
+  const cached = require.cache[path]
+  delete require.cache[path]
+  try {
+    const cold = require(path).snapshot(peer.bot, st)
+    assert.deepEqual(cold.jobs.map(j => j.id), [original.id, other.id])
+    assert.deepEqual(cold.reserved, union)
+  } finally { require.cache[path] = cached }
+  assert.equal(rec.publish(peer.bot, st, proposal, original), null, 'a stale tail cannot append a competing job')
+
+  // The earlier owner can update its original file after the new tail exists.
+  f.select(first)
+  for (let i = 0; i < 10 && f.job().revision === original.revision; i++) await f.tick()
+  assert.equal(f.job().id, original.id)
+  assert.ok(f.job().revision > original.revision)
+  assert.equal(rec.read(first.bot, first.ctx.castle, other.id).mode, 'build')
+  const firstOwned = rec.geometry(f.job()).steps.find(c => c.stage === 'owned')
+  f.select(peer)
+  await assert.rejects(peer.bot.dig(peer.bot.blockAt(firstOwned.pos)), /protected/)
+  for (let i = 0; i < 80 && peer.bot.blockAt(target).name === 'air'; i++) await f.tick()
+  assert.equal(peer.bot.blockAt(target).name, 'cobblestone')
+  assert.equal(rec.read(peer.bot, st, original.id).mode, 'clean')
+  // Both bodies are elevated. The cleaner walks down its own remaining
+  // steps while the other body holds every removal, then the peer can clean.
+  first.bot.players[peer.bot.username] = { entity: peer.bot.entity }
+  peer.bot.players[first.bot.username] = { entity: first.bot.entity }
+  const restored = f.edits.filter(([a]) => a === 'restore').length
+  f.select(first)
+  for (let i = 0; i < 24 && first.bot.entity.position.y > original.start.y; i++) await f.tick()
+  assert.equal(first.bot.entity.position.y, original.start.y)
+  assert.equal(f.edits.filter(([a]) => a === 'restore').length, restored)
+  f.select(peer)
+  for (let i = 0; i < 80 && f.job().mode !== 'finished'; i++) await f.tick()
+  assert.equal(f.job().id, other.id)
+  assert.ok(f.job().stages.every(s => s === 'restored'))
+  assert.equal(peer.bot.blockAt(firstOwned.pos).name, firstOwned.material)
+  f.select(first)
+  for (let i = 0; i < 80 && rec.snapshot(first.bot, first.ctx.castle).jobs.length; i++) await f.tick()
+  assert.deepEqual(rec.snapshot(first.bot, first.ctx.castle).jobs, [])
+  for (const job of [original, other]) for (const step of rec.geometry(job).steps) assert.equal(first.bot.blockAt(step.pos).name, 'air')
+  assert.equal(first.bot.blockAt(f.target).name, 'cobblestone')
+  assert.equal(first.bot.blockAt(target).name, 'cobblestone')
+})
+
+test('competing publishers that both pass the same tail check cannot overlap or replace the winner', async t => {
+  const f = wall(t), a = f.member()
+  for (let i = 0; i < 75 && f.job()?.mode !== 'finished'; i++) await f.tick()
+  const previous = f.job(), b = f.client(names[1]), c = f.client(names[2]), st = a.ctx.castle
+  const p = { start: previous.start, along: previous.along, face: previous.face, target: previous.target,
+    kit: previous.kit, stages: previous.stages.map(() => 'air') }
+  const fs = require('node:fs'), link = fs.linkSync
+  let competing = false, winner = null
+  t.mock.method(fs, 'linkSync', (from, to) => {
+    // B has already validated and written its provisional file. C publishes
+    // at this same boundary before B can link its immutable successor.
+    if (!competing) {
+      competing = true
+      c.activate()
+      winner = rec.publish(c.bot, st, p, previous)
+      b.activate()
+    }
+    return link(from, to)
+  })
+  b.activate()
+  assert.equal(rec.publish(b.bot, st, p, previous), null)
+  assert.equal(winner.owner, c.bot.username)
+  assert.deepEqual(rec.snapshot(b.bot, st).jobs.map(j => j.id), [winner.id])
+})
+
+test('route search skips reserved geometry and returns a different useful landing', t => {
+  const f = wall(t), c = f.member(), st = c.ctx.castle
+  addOtherWall(f, st)
+  c.bot.entity.position = f.p(23, 0, 38).offset(0.5, 0, 0.5)
+  const choice = castle.peek(c.bot, st, Date.now(), c.ctx)
+  const first = choice.offer.proposal
+  const reserved = rec.reservations(first)
+  const columns = new Set(choice.cells.map(p => p.x + ',' + p.z))
+  const alternative = require('../src/fleet-wall-route').find(c.bot, st, c.ctx.castlePrep.stoneWalkArea, columns, null, choice.hooks, reserved)
+  assert.ok(alternative)
+  assert.notDeepEqual(alternative.target, first.target)
+  assert.equal(rec.overlaps(alternative, reserved), false)
 })
