@@ -29,6 +29,7 @@ const { stepFailed, isFinished } = require('../step')
 const castle = require('../castle') // yardRing only (pure, no requires of its own)
 
 const MAX_FAILS = 3 // failed primitives before call_player + drop goal
+const NO_EDIT_RECOVER = new Set(['hop_step', 'sidestep', 'waterfall_up'])
 const REPEATS = 4 // max chained dones of one progress primitive, no re-ask
 const WAIT_TICKS = 10
 const APEX_TIMEOUT_TICKS = 20
@@ -2829,7 +2830,7 @@ async function consumeRecoverPlan(ctx, rec, facts, names) {
 // Decision point: entry (no episode) or a finished primitive. A running
 // primitive keeps its action with no re-ask. Returns a BEHAVIOURS action
 // (the primitive) or idle after release.
-async function decide(bot, ctx, state, target) {
+async function decide(bot, ctx, state, target, local = null) {
   const facts = recoverFacts(bot, ctx, state, target)
   const text = recoverText(facts)
   let rec = ctx.recovery
@@ -2841,7 +2842,7 @@ async function decide(bot, ctx, state, target) {
     return { action: rec.action, sprint: false, source: rec.source }
   }
   if (!rec) {
-    rec = ctx.recovery = { action: null, source: null, model: null, status: 'starting', st: null, attempts: 0, fails: 0, repeats: 0, last: null, calledPlayer: false, endEpisode: false, lastDy: null, lastY: null, flats: 0, placeError: (ctx.placeErrors || 0) > 0 }
+    rec = ctx.recovery = { action: null, source: null, model: null, status: 'starting', st: null, attempts: 0, fails: 0, repeats: 0, last: null, calledPlayer: false, endEpisode: false, lastDy: null, lastY: null, flats: 0, placeError: (ctx.placeErrors || 0) > 0, local }
     // A new episode elsewhere is a new situation: anchored streaks from a
     // far pit must not shape this menu (vmzq.47).
     try { resetRecoverStreaksIfMoved(ctx, botPos(bot)) } catch (_) { /* bans best-effort */ }
@@ -2857,6 +2858,7 @@ async function decide(bot, ctx, state, target) {
       }
     } catch (_) { /* body best-effort */ }
     if (dropGoal(ctx, facts)) {
+      if (local) local.result = 'exhausted'
       logRecover(bot, ctx, 'none', 'fsm', 'drop-goal', facts)
       return release(bot, ctx, 'drop-goal')
     }
@@ -2905,6 +2907,7 @@ async function decide(bot, ctx, state, target) {
     } catch (_) { /* body best-effort */ }
     if (outcome === 'done') {
       if (rec.endEpisode || !(RECOVER_MENU[prev] && RECOVER_MENU[prev].repeatable)) {
+        if (local) local.result = 'progress'
         return release(bot, ctx, rec.endEpisode ? 'gave-up' : 'done')
       }
       const fresh = recoverFacts(bot, ctx, state, target)
@@ -2975,11 +2978,12 @@ async function decide(bot, ctx, state, target) {
         logRecover(bot, ctx, prev, source, 'continue')
         return { action: prev, sprint: false, source }
       }
+      if (local) local.result = 'progress'
       return release(bot, ctx, 'done')
     }
     rec.fails = (rec.fails || 0) + 1
     rec.repeats = 0
-    if (rec.fails >= MAX_FAILS) {
+    if (!local && rec.fails >= MAX_FAILS) {
       // Pilot budget spent: one call for help (when anyone can hear it),
       // then the goal is dropped. call_player runs through the normal
       // choice path so its chat and metric stay in one place.
@@ -3006,11 +3010,19 @@ async function decide(bot, ctx, state, target) {
   }
   // Fresh choice: feasible menu through the smart model, FSM on failure.
   const names = RECOVER_ORDER.filter((n) => {
+    if (local && (!NO_EDIT_RECOVER.has(n) || local.attempts.has(n))) return false
     try { return RECOVER_MENU[n].feasible(facts, ctx) } catch (_) { return false }
   })
   try { logMenuDeadEnds(ctx, facts) } catch (_) { /* log best-effort */ }
   let choice
-  if (rec.planHold) {
+  if (local) {
+    const action = recoverFsm(facts, names)
+    if (action === 'wait') {
+      local.result = 'exhausted'
+      return release(bot, ctx, 'exhausted')
+    }
+    choice = { action, source: 'fsm', model: null }
+  } else if (rec.planHold) {
     choice = await consumeRecoverPlan(ctx, rec, facts, names)
   } else {
     if (wantsPlan(ctx, rec, facts, names) && firePlan(bot, ctx, rec, facts, names)) {
@@ -3056,6 +3068,10 @@ function run(bot, ctx) {
     rec.status = RECOVER_MENU[rec.action].run(bot, ctx)
   } catch (_) {
     rec.status = 'failed:error'
+  }
+  if (rec.local) {
+    rec.local.goal = bot.pathfinder?.goal
+    if (rec.status !== 'running') rec.local.attempts.set(rec.action, rec.status)
   }
 }
 
