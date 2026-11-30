@@ -1,63 +1,108 @@
 'use strict'
 
-// idkcraft-u04q: the 8hx3 escalation for any v2 step that cannot path to its
-// goal (noPath streak, ctx.stuck, or a step ending failed:unreachable).
-// Primitives, safety checks, plan parsing and the planner call are the
-// castlerecovery ones; this file only finds the episode and owns the tick.
+// V2 path recovery reuses the local menu before one optional navigation plan.
+const Vec3 = require('vec3')
 const esc = require('./castlerecovery')
-const { stepGen } = require('../step')
+const body = require('../body')
+const stuck = require('../stuck')
+const { failReason, stepGen } = require('../step')
 const { voxelSlice, LEGEND } = require('../stall-state')
 
-const MAX_CALLS = esc.MAX_CALLS
+const MAX_CALLS = 1
 const NOPATH_TICKS = 10
 const COOLDOWN_MS = 300000
 const EPISODE_MS = 180000
 const WAIT_MS = 10000
 const BOXED_MS = 120000
+const DANGEROUS_FLOOR = /^(magma_block|cactus|campfire|soul_campfire|pointed_dripstone|sweet_berry_bush|powder_snow)$/
+const SAFE_OPS = new Set(['walk_to', 'wait', 'ask_owner'])
 const SYSTEM = 'You unstick a Minecraft bot whose pathfinder cannot reach its goal. Answer with JSON only: ' +
-  '{"plan":[{"op":"walk_to","x":0,"y":0,"z":0},{"op":"dig","x":0,"y":0,"z":0},{"op":"place","item":"name","x":0,"y":0,"z":0},{"op":"wait","s":3},{"op":"ask_owner","text":"..."}]} ' +
-  `with at most ${esc.ESC_MAX_STEPS} steps, all within ${esc.ESC_RANGE} blocks of the bot. Typical fixes: dig through a 1-2 block wall, ` +
-  'place a block to step up or bridge a gap, walk to an intermediate spot. Coordinates are block coordinates; walk_to targets the feet cell. ' +
-  'Unsafe steps (owner/protected blocks, containers, lava, out of reach) are refused and reported back. ' +
-  'Blocks are not protected: dig or place through any wall, floor or rock to get out (the bot\'s castle repairs itself later); only containers and beds are refused.'
+  '{"plan":[{"op":"walk_to","x":0,"y":0,"z":0},{"op":"wait","s":3},{"op":"ask_owner","text":"..."}]} ' +
+  `with at most ${esc.ESC_MAX_STEPS} steps, all within ${esc.ESC_RANGE} blocks of the bot. Choose an intermediate standing cell ` +
+  'that the bot can reach without changing terrain. Coordinates are block coordinates; walk_to targets the feet cell.'
 const NOOP = Object.freeze({ done: () => false, findItem: () => null, own: () => {} })
 const sessions = new WeakMap()
 const key = (p) => `${p.x},${p.y},${p.z}`
 const floor = (p) => ({ x: Math.floor(p.x), y: Math.floor(p.y), z: Math.floor(p.z) })
 
-function on(ctx) {
-  return process.env.BOT_BODY === 'baritone' && /^(1|true|yes)$/i.test(String(process.env.LLM_ESCALATION || '')) && !!esc.escalator(ctx)
+function on() {
+  return process.env.BOT_BODY === 'baritone'
+}
+function modelEnabled(ctx) {
+  return /^(1|true|yes)$/i.test(String(process.env.LLM_ESCALATION || '')) && !!esc.escalator(ctx)
 }
 function state(ctx) {
   let s = sessions.get(ctx)
-  if (!s) { s = { cooldown: new Map(), nopath: 0, goal: null, episode: null }; sessions.set(ctx, s) }
+  if (!s) { s = { trials: new Map(), nopath: 0, goal: null, episode: null }; sessions.set(ctx, s) }
   return s
 }
 function goalPos(g) {
-  return g && [g.x, g.y, g.z].every(Number.isFinite) ? floor(g) : null
+  return g && !g.mine && [g.x, g.y, g.z].every(Number.isFinite) ? floor(g) : null
 }
-// fight/stop/shelter/breath/lead/follow (work off) preempt, like castlerecovery control().
+function dimension(bot) { return bot.game?.dimension }
+function blocked(ctx) {
+  return !ctx.work || ctx.paused || ctx.lead || ctx.bring || ctx.comehome || ctx.gocastle || (ctx.flat && !ctx.flat.parked) ||
+    ctx.inShelter || ctx.breath || quarryBusy(ctx) || ctx.lastDecision?.action === 'fight'
+}
+function quarryBusy(ctx) { return !!(ctx.castleFetchMine || ctx.castleFetch?.quarryTrip?.mode) }
+function sameStep(bot, ctx, ep) {
+  return !ep.cancelled && !blocked(ctx) && ctx.step === ep.step && stepGen(ctx) === ep.gen && dimension(bot) === ep.dimension
+}
 function live(bot, ctx, ep) {
-  return !ep.cancelled && ctx.work === ep.work && ctx.work && stepGen(ctx) === ep.gen && !ctx.paused && !ctx.lead &&
-    !ctx.inShelter && !ctx.breath && !(ctx.lastDecision && ctx.lastDecision.action === 'fight') &&
-    (!bot.pathfinder.goal || bot.pathfinder.goal === ep.goal)
+  return sameStep(bot, ctx, ep) && (!bot.pathfinder.goal || bot.pathfinder.goal === ep.goal)
+}
+function isUnreachable(ctx) { return failReason(ctx.stepStatus) === 'unreachable' }
+function trialFor(bot, ctx, s, goal, now) {
+  const p = bot.entity.position
+  if (!s.anchor || s.dimension !== dimension(bot) || Math.hypot(p.x - s.anchor.x, p.y - s.anchor.y, p.z - s.anchor.z) >= 3) {
+    s.anchor = { x: p.x, y: p.y, z: p.z }
+    s.dimension = dimension(bot)
+    s.trials.clear()
+  }
+  const id = `${ctx.step}:${key(goal)}`
+  let t = s.trials.get(id)
+  if (!t || (!t.sent && now - t.at >= COOLDOWN_MS)) {
+    if (s.trials.size >= 24) s.trials.delete(s.trials.keys().next().value)
+    t = { attempts: new Map(), at: now }
+    s.trials.set(id, t)
+  }
+  return t
 }
 function end(bot, ctx, s, ep, outcome) {
   if (s.episode !== ep) return
   ep.cancelled = true
   s.episode = null
   s.nopath = 0
-  s.cooldown.set(key(ep.target), Date.now() + COOLDOWN_MS)
+  ctx.unstickNoEdit = false
   if (ep.goal && bot.pathfinder.goal === ep.goal) bot.pathfinder.setGoal(null)
-  // reached: the step keeps going; an unreachable verdict is lifted so the step re-paths.
-  if (outcome === 'reached' && ep.trigger === 'unreachable' && ctx.stepStatus === 'failed:unreachable') ctx.stepStatus = 'running'
+  if ((outcome === 'reached' || outcome === 'repositioned') && isUnreachable(ctx)) ctx.stepStatus = 'running'
   console.log(`escalation target=${key(ep.target)} step=${ep.step} trigger=${ep.trigger} call=${ep.calls} plan=${ep.plan || '[]'} outcome=${outcome}`)
 }
-function trigger(bot, ctx, s) {
-  if (ctx.stepStatus === 'failed:unreachable') return 'unreachable'
-  if (ctx.stuck) return 'stuck'
-  if (s.nopath >= NOPATH_TICKS) return 'nopath'
-  return null
+
+// Keep outcomes if the watchdog preempts the body and later reissues the
+// same work from the same pocket. Its new step generation still invalidates
+// any asynchronous action or answer from the old attempt.
+function suspend(bot, ctx) {
+  const s = sessions.get(ctx)
+  const ep = s?.episode
+  if (!ep) return
+  if (ep.phase === 'model') {
+    end(bot, ctx, s, ep, 'preempted')
+    return
+  }
+  s.episode = null
+  ctx.unstickNoEdit = false
+  if (ctx.stuck !== ep.stuck) return
+  if (ep.local.goal && bot.pathfinder.goal === ep.local.goal) bot.pathfinder.setGoal(null)
+  stuck.clearStuck(ctx)
+}
+// Called only when the normal noPath reaction actually drops this goal.
+// The first such verdict goes back to ordinary work to try a different path.
+function noteUnreachable(bot, ctx, goal) {
+  const target = goalPos(goal)
+  if (!on() || !target || !bot.entity || blocked(ctx)) return
+  const s = state(ctx)
+  trialFor(bot, ctx, s, target, Date.now()).pathFailed = true
 }
 function observe(bot, ctx, ep) {
   return {
@@ -65,7 +110,7 @@ function observe(bot, ctx, ep) {
     target: ep.target, bot: floor(bot.entity.position),
     bot_grid: voxelSlice(bot, ctx), legend: LEGEND,
     inventory: (bot.inventory.items() || []).map((it) => `${it.name}x${it.count}`),
-    history: ep.history.slice(-12),
+    history: [...ep.local.attempts].map(([action, out]) => `local ${action} -> ${out}`).concat(ep.history).slice(-12),
   }
 }
 function note(ep, o, r) {
@@ -73,41 +118,93 @@ function note(ep, o, r) {
   console.log(`escalation primitive=${esc.primText(o)} result=${r}`)
 }
 
-// true = the episode owns this tick (the caller skips recover/brain dispatch).
-// fight = the caller's urgent-fight verdict for this tick.
-function tick(bot, ctx, fight = false) {
-  if (!on(ctx) || !bot.entity || !bot.pathfinder) return false
+// 'recover' runs the existing recovery executor; true owns the model tick.
+function tick(bot, ctx, preempt = false) {
+  if (!on() || !bot.entity || !bot.pathfinder || preempt || blocked(ctx)) {
+    suspend(bot, ctx)
+    return false
+  }
   const s = state(ctx), now = Date.now()
   let ep = s.episode
+  if (ep?.phase === 'local') {
+    if (!sameStep(bot, ctx, ep) || (!ep.local.result && ctx.stuck !== ep.stuck)) {
+      suspend(bot, ctx)
+      return false
+    }
+    if (!ep.local.result) return 'recover'
+    if (ep.local.result === 'progress') {
+      ep.local.result = null
+      if (isUnreachable(ctx)) ctx.stepStatus = 'running'
+      s.episode = null
+      ctx.unstickNoEdit = false
+      return false
+    }
+    return modelTick(bot, ctx, s, ep, now)
+  }
   if (ep) {
-    if (fight || !live(bot, ctx, ep) || now - ep.started >= EPISODE_MS || (ep.pending && now - ep.waitAt >= WAIT_MS)) {
-      const owned = !fight && live(bot, ctx, ep)
-      if (owned) { try { if (typeof bot.stopDigging === 'function') bot.stopDigging() } catch (_) { /* best-effort */ } }
-      end(bot, ctx, s, ep, owned ? 'timeout' : 'preempted')
+    if (!live(bot, ctx, ep) || now - ep.started >= EPISODE_MS || (ep.pending && now - ep.waitAt >= WAIT_MS)) {
+      end(bot, ctx, s, ep, live(bot, ctx, ep) ? 'timeout' : 'preempted')
       return false
     }
     return run(bot, ctx, s, ep, now)
   }
-  if (fight) return false
-  const g = goalPos(bot.pathfinder.goal)
-  if (g) s.goal = { pos: g, gen: stepGen(ctx) }
-  s.nopath = g && ctx.lastPathStatus === 'noPath' ? s.nopath + 1 : 0
-  const why = trigger(bot, ctx, s)
-  const target = g || (s.goal && s.goal.gen === stepGen(ctx) ? s.goal.pos : null)
+  if (bot.pathfinder.goal?.mine || ctx.recovery) return false
+  const activeGoal = bot.pathfinder.goal
+  const g = goalPos(activeGoal)
+  s.nopath = g && ctx.lastPathStatus === 'noPath'
+    ? (s.goal?.gen === stepGen(ctx) && key(s.goal.pos) === key(g) ? s.nopath : 0) + 1
+    : 0
+  if (g) s.goal = { pos: g, gen: stepGen(ctx), goal: activeGoal }
+  const remembered = s.goal?.gen === stepGen(ctx) ? s.goal : null
+  const target = goalPos(ctx.stuck?.goal) || remembered?.pos
   // Castle cells have their own 8hx3 episode; the castle step escalates here
   // only when the bot itself has not moved a block for BOXED_MS (prod
   // 2026-11-09: boxed in on the wall top, every cell noPath, 35+ min).
   const p = bot.entity.position
   if (!s.moved || Math.hypot(p.x - s.moved.x, p.y - s.moved.y, p.z - s.moved.z) >= 1) s.moved = { x: p.x, y: p.y, z: p.z, at: now }
   const boxed = now - s.moved.at >= BOXED_MS
-  if (!why || !target || !ctx.work || !ctx.step || (ctx.step === 'castle' && !boxed) || esc.busy(ctx) || ctx.paused || ctx.inShelter || ctx.breath || ctx.lead) return false
-  if ((s.cooldown.get(key(target)) || 0) > now) return false
+  if (!target || !ctx.step || (ctx.step === 'castle' && !boxed) || esc.busy(ctx)) return false
+  if (!ctx.stuck && !isUnreachable(ctx) && s.nopath === 0) return false
+  const local = trialFor(bot, ctx, s, target, now)
+  const why = ctx.stuck ? 'stuck' : isUnreachable(ctx) ? 'unreachable' : s.nopath >= NOPATH_TICKS || local.pathFailed ? 'nopath' : null
+  if (!why) return false
+  if (local.sent) {
+    if (goalPos(ctx.stuck?.goal)) stuck.clearStuck(ctx)
+    return false
+  }
   ep = { generic: true, trigger: why, target, step: ctx.step, cell: floor(bot.entity.position), castle: ctx.castle || null,
-    work: ctx.work, gen: stepGen(ctx), started: now, calls: 0, actions: 0, history: [], pending: false, goal: null }
+    originalGoal: remembered && key(remembered.pos) === key(target) ? remembered.goal : null,
+    dimension: dimension(bot), gen: stepGen(ctx), calls: 0, history: [], pending: false, goal: null, local }
   ep.live = () => live(bot, ctx, ep)
+  if (local.result === 'exhausted') {
+    if (ctx.stuck) stuck.clearStuck(ctx)
+    return modelTick(bot, ctx, s, ep, now)
+  }
+  if (!ctx.stuck && !stuck.request(bot, ctx, 'work-recovery', target, key(target))) return false
+  ep.stuck = ctx.stuck
+  ep.phase = 'local'
   s.episode = ep
+  ctx.unstickNoEdit = true
+  console.log(`unstick local target=${key(target)} step=${ep.step} trigger=${why} attempts=${local.attempts.size}`)
+  return 'recover'
+}
+
+function localTrial(ctx) { return sessions.get(ctx)?.episode?.local }
+
+function modelTick(bot, ctx, s, ep, now) {
+  s.episode = null
+  if (ep.local.sent || !modelEnabled(ctx)) {
+    ctx.unstickNoEdit = false
+    return false
+  }
+  ep.phase = 'model'
+  ep.started = now
+  ep.modelStart = floor(bot.entity.position)
+  s.episode = ep
+  ctx.unstickNoEdit = true
+  body.claimBody(bot, ctx, ctx.body?.owner || 'work')
   bot.pathfinder.setGoal(null)
-  console.log(`escalation target=${key(target)} step=${ep.step} trigger=${why} outcome=started`)
+  console.log(`escalation target=${key(ep.target)} step=${ep.step} trigger=${ep.trigger} outcome=started`)
   return run(bot, ctx, s, ep, now)
 }
 
@@ -115,17 +212,35 @@ function run(bot, ctx, s, ep, now) {
   if (ep.waitUntil > now || ep.pending) return true
   if (ep.walk) {
     if (bot.pathfinder.isMoving()) return true
-    const w = ep.walk, b = bot.entity.position
+    const w = ep.walk
     ep.walk = null
-    note(ep, w, Math.hypot(b.x - w.x - 0.5, b.y - w.y, b.z - w.z - 0.5) < 0.75 ? 'arrived' : 'not-arrived')
+    const arrived = bot.entity.onGround && key(floor(bot.entity.position)) === key(w)
+    if (arrived) ep.arrived = true
+    note(ep, w, arrived ? 'arrived' : 'not-arrived')
     if (ep.goal && bot.pathfinder.goal === ep.goal) bot.pathfinder.setGoal(null)
     ep.goal = null
   }
   const b = bot.entity.position, t = ep.target
-  if (Math.hypot(b.x - t.x - 0.5, b.y - t.y, b.z - t.z - 0.5) < 2) { end(bot, ctx, s, ep, 'reached'); return false }
+  const feet = floor(b)
+  const satisfied = typeof ep.originalGoal?.isEnd === 'function' ? ep.originalGoal.isEnd(feet) : key(feet) === key(t)
+  if (bot.entity.onGround && satisfied) { end(bot, ctx, s, ep, 'reached'); return false }
   if (ep.queue && ep.queue.length) {
     const o = ep.queue.shift()
-    ep.actions++
+    if (!SAFE_OPS.has(o.op)) {
+      note(ep, o, 'refused:no-edit-recovery')
+      return true
+    }
+    if (o.op === 'walk_to') {
+      const movement = bot.pathfinder.movements
+      if (!movement?.strictNoBreak || movement.canDig !== false || movement.allow1by1towers !== false) {
+        note(ep, o, 'refused:no-edit-lease')
+        return true
+      }
+      if (DANGEROUS_FLOOR.test(bot.blockAt(new Vec3(o.x, o.y - 1, o.z))?.name || '')) {
+        note(ep, o, 'refused:unsafe-floor')
+        return true
+      }
+    }
     ep.pending = true; ep.waitAt = now
     esc.primitive(bot, ctx, ep, o, NOOP).then((r) => r, (err) => (err && err.message === 'build-preempted' ? 'preempted' : 'error')).then((r) => {
       if (ep.cancelled) return
@@ -136,18 +251,24 @@ function run(bot, ctx, s, ep, now) {
     return true
   }
   if (ep.calls >= MAX_CALLS) {
-    try { bot.chat(`stuck ${key(t)}: cannot reach it for ${ep.step} after ${ep.calls} tries, please help`) } catch (_) { /* chat best-effort */ }
-    end(bot, ctx, s, ep, 'ask-owner')
+    if (ep.arrived && bot.entity.onGround && key(feet) !== key(ep.modelStart)) end(bot, ctx, s, ep, 'repositioned')
+    else {
+      try { bot.chat(`stuck ${key(t)}: cannot reach it for ${ep.step} after ${ep.calls} tries, please help`) } catch (_) { /* chat best-effort */ }
+      end(bot, ctx, s, ep, 'ask-owner')
+    }
     return false
   }
-  if (ep.plan) console.log(`escalation target=${key(t)} step=${ep.step} trigger=${ep.trigger} call=${ep.calls} plan=${ep.plan} outcome=unfinished`)
   const ask = (ctx.brain && ctx.brain.escalate) || ((obs) => esc.llmEscalate(obs, SYSTEM))
   const obs = observe(bot, ctx, ep)
   ep.plan = null
   ep.pending = true; ep.waitAt = now
-  ep.calls++
-  Promise.resolve().then(() => ask(obs)).then((ans) => {
-    if (ep.cancelled) return
+  Promise.resolve().then(() => {
+    if (!live(bot, ctx, ep)) return null
+    ep.local.sent = true
+    ep.calls++
+    return ask(obs)
+  }).then((ans) => {
+    if (!live(bot, ctx, ep)) return
     ep.pending = false
     ep.queue = esc.parsePlan(ans)
     ep.plan = `[${ep.queue.map(esc.primText).join(' ')}]`
@@ -156,4 +277,4 @@ function run(bot, ctx, s, ep, now) {
   return true
 }
 
-module.exports = { tick, MAX_CALLS, NOPATH_TICKS, COOLDOWN_MS }
+module.exports = { tick, localTrial, noteUnreachable, suspend, quarryBusy, MAX_CALLS, NOPATH_TICKS, COOLDOWN_MS }

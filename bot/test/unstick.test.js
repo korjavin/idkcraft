@@ -5,7 +5,11 @@ const { describe, it, beforeEach, afterEach } = require('node:test')
 const assert = require('node:assert/strict')
 const Vec3 = require('vec3')
 const { goals } = require('mineflayer-pathfinder')
+const body = require('../src/body')
+const stuck = require('../src/stuck')
 const unstick = require('../src/behaviours/unstick')
+const recover = require('../src/behaviours/recover')
+const unreachable = require('../src/unreachable')
 
 const env = { BOT_BODY: process.env.BOT_BODY, LLM_ESCALATION: process.env.LLM_ESCALATION }
 beforeEach(() => { process.env.BOT_BODY = 'baritone'; process.env.LLM_ESCALATION = '1' })
@@ -13,30 +17,43 @@ afterEach(() => { for (const [k, v] of Object.entries(env)) { if (v === undefine
 const settle = async () => { for (let i = 0; i < 8; i++) await new Promise((r) => setImmediate(r)) }
 
 // Flat dirt floor at y=63, a 2-high dirt wall at x=2 between the bot (0,64,0) and the farm goal (4,64,0).
-function fixture(plans, wall = 'dirt') {
+function fixture(plans, wall = 'dirt', local = null) {
   const map = new Map(), key = (p) => `${p.x},${p.y},${p.z}`
   const set = (p, n) => map.set(key(p), n)
   for (let dz = -3; dz <= 3; dz++) { set({ x: 2, y: 64, z: dz }, wall); set({ x: 2, y: 65, z: dz }, wall) }
-  const calls = { esc: [], digs: [], places: [], chat: [] }
+  if (!local) for (const [x, z] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+    set({ x, y: 64, z }, 'bedrock')
+    set({ x, y: 65, z }, 'bedrock')
+  }
+  const calls = { esc: [], digs: [], places: [], chat: [], movement: [], modelWalks: [] }
   const shovel = { name: 'stone_shovel', type: 273, count: 1 }
   const bot = {
-    entity: { position: new Vec3(0.5, 64, 0.5) },
-    inventory: { items: () => [shovel, { name: 'dirt', type: 3, count: 32 }] }, heldItem: shovel, players: {}, world: {},
+    entity: { onGround: true, position: new Vec3(0.5, 64, 0.5) },
+    inventory: { items: () => [shovel] }, heldItem: shovel, players: {}, world: {},
     blockAt: (p) => {
       const name = map.get(key(p)) || (p.y < 64 ? 'dirt' : 'air')
       return { name, position: new Vec3(p.x, p.y, p.z), boundingBox: name === 'air' ? 'empty' : 'block' }
     },
     pathfinder: {
       goal: null, isMoving: () => false,
-      movements: { exclusionAreasBreak: [], exclusionAreasPlace: [] },
+      movements: { canDig: true, allowParkour: true, allowSprinting: true, exclusionAreasBreak: [], exclusionAreasPlace: [] },
+      setMovements(movements) { this.movements = movements },
       setGoal(g) {
         this.goal = g
-        // the fake pathfinder walks only when x=2 is open
-        if (g instanceof goals.GoalBlock && bot.blockAt({ x: 2, y: 64, z: 0 }).name === 'air') bot.entity.position = new Vec3(g.x + 0.5, g.y, g.z + 0.5)
+        if (g instanceof goals.GoalNear && g.x !== 4) {
+          calls.movement.push([g.x, g.y, g.z])
+          if (local === 'move') bot.entity.position = new Vec3(g.x, g.y, g.z)
+        }
+        if (g instanceof goals.GoalBlock) {
+          calls.modelWalks.push({ goal: [g.x, g.y, g.z], canDig: this.movements.canDig, place: this.movements.allow1by1towers,
+            strict: this.movements.strictNoBreak, parkour: this.movements.allowParkour })
+          if (wall === 'air') bot.entity.position = new Vec3(g.x + 0.5, g.y, g.z + 0.5)
+        }
       },
       bestHarvestTool: () => shovel,
     },
     equip: async (it) => { bot.heldItem = it },
+    setControlState: () => {},
     dig: async (b) => { calls.digs.push(key(b.position)); set(b.position, 'air') },
     placeBlock: async (ref, face) => { calls.places.push(key(ref.position.plus(face))) },
     chat: (t) => calls.chat.push(t),
@@ -48,27 +65,49 @@ function fixture(plans, wall = 'dirt') {
 }
 async function ticks(f, n, fight = false) {
   let owned = false
-  for (let i = 0; i < n; i++) { owned = unstick.tick(f.bot, f.ctx, fight); await settle() }
+  for (let i = 0; i < n; i++) {
+    body.claimBody(f.bot, f.ctx, body.pickOwner(f.ctx))
+    owned = unstick.tick(f.bot, f.ctx, fight)
+    if (owned === 'recover') {
+      body.claimBody(f.bot, f.ctx, 'recover')
+      await recover.decide(f.bot, f.ctx, {}, null, unstick.localTrial(f.ctx))
+      recover.run(f.bot, f.ctx)
+    }
+    await settle()
+  }
   return owned
 }
 
 describe('unstick: LLM escalation for a stuck v2 step (u04q)', () => {
-  it('off by default: no flag, no call', async () => {
+  it('executes a successful local sidestep with the provider flag on or off', async () => {
+    for (const enabled of ['1', '0']) {
+      process.env.LLM_ESCALATION = enabled
+      const f = fixture(() => { throw Error('local progress must not prompt the model') }, 'dirt', 'move')
+      await ticks(f, unstick.NOPATH_TICKS + 3)
+      assert.equal(f.calls.movement.length, 1)
+      assert.ok(f.bot.entity.position.distanceTo(new Vec3(0.5, 64, 0.5)) > 1)
+      assert.equal(f.calls.esc.length, 0)
+      assert.equal(f.ctx.stepStatus, 'running')
+    }
+  })
+
+  it('off by default: exhausted local options make no call', async () => {
     delete process.env.LLM_ESCALATION
     const f = fixture(() => ({ plan: [] }))
     assert.equal(await ticks(f, 15), false)
     assert.equal(f.calls.esc.length, 0)
   })
 
-  it('(a) goal behind a 1-block wall with noPath: dig + walk_to, the bot arrives and the step continues', async () => {
-    const f = fixture(() => ({ plan: [{ op: 'dig', x: 2, y: 64, z: 0 }, { op: 'dig', x: 2, y: 65, z: 0 }, { op: 'walk_to', x: 4, y: 64, z: 0 }] }))
+  it('(a) after local exhaustion the model walk arrives under the no-edit lease', async () => {
+    const f = fixture(() => ({ plan: [{ op: 'walk_to', x: 4, y: 64, z: 0 }] }), 'air')
     assert.equal(await ticks(f, unstick.NOPATH_TICKS - 1), false, 'a short noPath streak never escalates')
     await ticks(f, 8)
     assert.equal(f.calls.esc.length, 1)
     assert.deepEqual(f.calls.esc[0].target, { x: 4, y: 64, z: 0 })
     assert.equal(f.calls.esc[0].trigger, 'nopath')
     assert.ok(Array.isArray(f.calls.esc[0].bot_grid))
-    assert.deepEqual(f.calls.digs, ['2,64,0', '2,65,0'])
+    assert.deepEqual(f.calls.digs, [])
+    assert.deepEqual(f.calls.modelWalks, [{ goal: [4, 64, 0], canDig: false, place: false, strict: true, parkour: false }])
     assert.equal(Math.floor(f.bot.entity.position.x), 4)
     assert.equal(f.ctx.step, 'farm')
     assert.equal(f.ctx.stepStatus, 'running')
@@ -76,7 +115,7 @@ describe('unstick: LLM escalation for a stuck v2 step (u04q)', () => {
   })
 
   it('(a2) a step that failed:unreachable is lifted back to running once reached', async () => {
-    const f = fixture(() => ({ plan: [{ op: 'dig', x: 2, y: 64, z: 0 }, { op: 'dig', x: 2, y: 65, z: 0 }, { op: 'walk_to', x: 4, y: 64, z: 0 }] }))
+    const f = fixture(() => ({ plan: [{ op: 'walk_to', x: 4, y: 64, z: 0 }] }), 'air')
     f.ctx.lastPathStatus = 'success'
     await ticks(f, 1) // remembers the goal
     f.bot.pathfinder.goal = null
@@ -86,15 +125,50 @@ describe('unstick: LLM escalation for a stuck v2 step (u04q)', () => {
     assert.equal(f.ctx.stepStatus, 'running')
   })
 
-  it('(b) a refused primitive (protected block) is reported back to the model', async () => {
+  it('still asks once when the grounded body is adjacent to a blocked exact goal', async () => {
+    const f = fixture(() => ({ plan: [] }))
+    f.bot.pathfinder.goal = new goals.GoalBlock(1, 64, 0)
+    await ticks(f, unstick.NOPATH_TICKS + 3)
+    assert.equal(f.bot.blockAt(new Vec3(1, 64, 0)).name, 'bedrock')
+    assert.equal(f.calls.esc.length, 1)
+    assert.deepEqual(f.calls.esc[0].target, { x: 1, y: 64, z: 0 })
+  })
+
+  it('resumes ordinary work after arriving at a distinct waypoint short of the exact goal', async () => {
+    const f = fixture(() => ({ plan: [{ op: 'walk_to', x: 3, y: 64, z: 1 }] }), 'air')
+    f.bot.pathfinder.goal = new goals.GoalBlock(4, 64, 0)
+    await ticks(f, 1)
+    f.ctx.stepStatus = 'failed:unreachable'
+    f.bot.pathfinder.goal = null
+    await ticks(f, 6)
+    assert.deepEqual(f.bot.entity.position, new Vec3(3.5, 64, 1.5))
+    assert.equal(f.ctx.stepStatus, 'running')
+    assert.equal(f.calls.esc.length, 1)
+    assert.equal(f.calls.chat.some(t => /please help/.test(t)), false)
+  })
+
+  it('keeps its one request available if exact arrival occurs before asking', async () => {
+    const f = fixture(() => ({ plan: [] }))
+    f.bot.pathfinder.goal = new goals.GoalBlock(1, 64, 0)
+    await ticks(f, unstick.NOPATH_TICKS) // local menu exhausts
+    f.bot.entity.position = new Vec3(1.5, 64, 0.5)
+    await ticks(f, 1)
+    assert.equal(f.calls.esc.length, 0)
+
+    f.bot.entity.position = new Vec3(0.5, 64, 0.5)
+    f.bot.pathfinder.goal = new goals.GoalBlock(1, 64, 0)
+    await ticks(f, unstick.NOPATH_TICKS + 2)
+    assert.equal(f.calls.esc.length, 1)
+  })
+
+  it('(b) refuses a protected primitive and does not request another plan', async () => {
     const f = fixture(() => ({ plan: [{ op: 'dig', x: 2, y: 64, z: 0 }] }), 'chest')
     await ticks(f, unstick.NOPATH_TICKS + 6)
     assert.equal(f.calls.digs.length, 0)
-    assert.ok(f.calls.esc.length >= 2)
-    assert.ok(f.calls.esc[1].history.some((h) => /dig\(2,64,0\) -> refused:/.test(h)), JSON.stringify(f.calls.esc[1].history))
+    assert.equal(f.calls.esc.length, 1)
   })
 
-  it('(c) cap and cooldown: never a 4th call, then ask_owner', async () => {
+  it('(c) cap and cooldown: one call, then ask_owner', async () => {
     const f = fixture(() => ({ plan: [{ op: 'wait', s: 0 }] }))
     const clock = Date.now
     let now = clock()
@@ -106,14 +180,64 @@ describe('unstick: LLM escalation for a stuck v2 step (u04q)', () => {
     assert.ok(f.calls.chat.some((t) => /please help/.test(t)), f.calls.chat.join('|'))
   })
 
+  it('lets the first unreachable target retarget and remembers failed local execution across a passive retry', async () => {
+    const f = fixture(() => ({ plan: [] }), 'dirt', 'blocked')
+    const target = f.bot.pathfinder.goal
+    assert.equal(await ticks(f, 1), false)
+    assert.equal(unreachable.tick(f.bot, f.ctx), false)
+    assert.equal(await ticks(f, 1), false)
+    assert.equal(unreachable.tick(f.bot, f.ctx), true)
+    unstick.noteUnreachable(f.bot, f.ctx, target)
+    assert.equal(f.calls.esc.length, 0)
+
+    f.ctx.stepGen = 1
+    f.ctx.stepStatus = 'running'
+    f.bot.pathfinder.goal = new goals.GoalNear(4, 64, 0, 1)
+    assert.equal(await ticks(f, 1), 'recover')
+    for (let i = 0; f.ctx.recovery.status === 'running' && i < 20; i++) await ticks(f, 1)
+    assert.equal(f.ctx.recovery.status, 'failed:no-progress')
+    assert.equal(f.calls.esc.length, 0)
+    assert.equal(f.calls.movement.length, 1)
+
+    assert.equal(await ticks(f, 1, true), false, 'watchdog yields the old attempt before consuming its result')
+    f.ctx.stepGen = 2
+    body.claimBody(f.bot, f.ctx, 'work')
+    f.bot.pathfinder.goal = new goals.GoalNear(4, 64, 0, 1)
+    await ticks(f, 5)
+    assert.equal(f.calls.movement.length, 1, 'a retried generation must not repeat the exhausted local action')
+    assert.equal(f.calls.esc.length, 1)
+    assert.deepEqual(f.calls.esc[0].target, { x: 4, y: 64, z: 0 })
+    assert.match(f.calls.esc[0].history.join(' '), /local sidestep -> failed:no-progress/)
+
+    f.ctx.stepGen = 3
+    const clock = Date.now
+    try {
+      const later = clock() + unstick.COOLDOWN_MS + 1000
+      Date.now = () => later
+      assert.equal(stuck.request(f.bot, f.ctx, 'no-displacement', new Vec3(4, 64, 0), 'retry'), true)
+      assert.equal(await ticks(f, 1), false)
+      assert.equal(f.ctx.stuck, null, 'the legacy recover path cannot re-escalate the same stuck target')
+      assert.equal(f.calls.esc.length, 1, 'elapsed time without relocation does not purchase another plan')
+    } finally { Date.now = clock }
+  })
+
+  it('lets an owned quarry continue without generic recovery', async () => {
+    const f = fixture(() => { throw Error('quarry must retain the body') }, 'dirt', 'move')
+    f.ctx.step = 'castlefetch'
+    f.ctx.castleFetch = { quarryTrip: { mode: 'face' } }
+    assert.equal(await ticks(f, unstick.NOPATH_TICKS + 4), false)
+    assert.equal(f.calls.movement.length, 0)
+    assert.equal(f.calls.esc.length, 0)
+  })
+
   it('(d) fight preempts mid-plan: nothing runs after it', async () => {
-    const f = fixture(() => ({ plan: [{ op: 'wait', s: 5 }, { op: 'dig', x: 2, y: 64, z: 0 }] }))
+    const f = fixture(() => ({ plan: [{ op: 'wait', s: 5 }, { op: 'walk_to', x: 4, y: 64, z: 0 }] }), 'air')
     await ticks(f, unstick.NOPATH_TICKS + 2)
     assert.equal(f.calls.esc.length, 1)
     assert.equal(await ticks(f, 1, true), false)
     await new Promise((r) => setTimeout(r, 10))
     await ticks(f, 3)
-    assert.equal(f.calls.digs.length, 0)
+    assert.equal(f.calls.modelWalks.length, 0)
   })
 
   it('(e) castle step escalates only once the bot has not moved for BOXED_MS', async () => {
@@ -132,10 +256,12 @@ describe('unstick: LLM escalation for a stuck v2 step (u04q)', () => {
   })
 })
 
-describe('unstick: no build protection for a stuck episode (owner 2026-11-09)', () => {
-  it('digs a default-deny block (wool), the protection yields', async () => {
-    const f = fixture(() => ({ plan: [{ op: 'dig', x: 2, y: 64, z: 0 }, { op: 'dig', x: 2, y: 65, z: 0 }, { op: 'walk_to', x: 4, y: 64, z: 0 }] }), 'white_wool')
+describe('unstick: no unjournaled world edits', () => {
+  it('refuses both dig and place even when a plan calls them recovery', async () => {
+    const f = fixture(() => ({ plan: [{ op: 'dig', x: 2, y: 64, z: 0 }, { op: 'place', item: 'dirt', x: 1, y: 66, z: 0 }] }), 'white_wool')
     await ticks(f, unstick.NOPATH_TICKS + 8)
-    assert.deepEqual(f.calls.digs, ['2,64,0', '2,65,0'])
+    assert.deepEqual(f.calls.digs, [])
+    assert.deepEqual(f.calls.places, [])
+    assert.equal(f.bot.blockAt(new Vec3(2, 64, 0)).name, 'white_wool')
   })
 })
