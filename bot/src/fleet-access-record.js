@@ -36,6 +36,8 @@ function valid(job, st) {
       vec(job.along).dot(vec(job.face)) !== 0 || !Array.isArray(job.stages) || !job.stages.length || job.stages.length > MAX_STEPS ||
       !job.stages.every(v => stages.has(v)) || !modes.has(job.mode) || !materials.includes(job.material) ||
       !Number.isSafeInteger(job.state) || job.state < 0) return false
+  if (job.mode === 'finished' && job.stages.some(s => s !== 'restored' && s !== 'air' && s !== 'conflict') ||
+      job.mode === 'use' && job.stages.some(s => s !== 'owned')) return false
   const { steps, landing } = geometry(job)
   const { at } = castle.absPlan(st.site, st.rot, st.blueprintVersion)
   const decor = castle.decorPlan(st.site, st.rot, st.blueprintVersion).at
@@ -52,6 +54,7 @@ function filename(bot, st) {
   return file + '.wall-access'
 }
 function read(bot, st) {
+  if (!st?.fleetId) return null
   try {
     const base = filename(bot, st)
     let file = latest.get(base) || base

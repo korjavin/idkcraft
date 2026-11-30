@@ -4713,7 +4713,7 @@ function castle(bot, ctx) {
       const job = choice.job === undefined ? accessRecord.read(bot, st) : choice.job
       if (choice.offer || (job && !job.error && job.owner === bot.username && job.mode !== 'finished')) {
         const hooks = choice.hooks || accessHooks(bot, ctx, st, new Set(), {})
-        if (wallAccess.tick(bot, ctx, st, job, choice.offer, choice.independent, hooks)) return
+        if (wallAccess.tick(bot, ctx, st, choice, job, hooks)) return
       }
     }
     if (choice?.waiting) {

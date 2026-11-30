@@ -107,6 +107,8 @@ test('wall owner builds a visible stair, places structural stone, and cleans it 
   const low = stair.steps[0].pos
   await assert.rejects(c.bot.dig(c.bot.blockAt(low)), /protected/)
   delete c.bot.players.visitor
+  // The actual V2 adapter also sets mobType on drops.
+  c.bot.entities = { drop: { type: 'other', name: 'item', mobType: 'Item', position: stair.landing } }
   for (let i = 0; i < 60 && f.job().mode !== 'finished'; i++) await f.tick()
   assert.equal(f.job().mode, 'finished')
   assert.deepEqual(f.edits.filter(([a]) => a === 'restore').map(v => v[1]), temporary.reverse())

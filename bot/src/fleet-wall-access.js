@@ -15,6 +15,7 @@ const capPermit = require('./fleet-cap-permit')
 const { geometry, same, vec } = record
 const { air, key, xz } = route
 const sessions = new WeakMap()
+const livingTypes = new Set(['player', 'mob', 'living', 'animal', 'passive', 'hostile', 'water_creature', 'ambient'])
 
 function material(bot, n, availableStone) {
   const items = bot.inventory.items()
@@ -49,14 +50,14 @@ function occupied(bot, p) {
 // A peer on the battlements can need the whole return stair even with no
 // entity directly standing on the step currently being considered.
 function depends(bot, st, job) {
-  const { start, landing, steps } = geometry(job)
+  const { start, steps } = geometry(job)
   const entities = new Set([...Object.values(bot.entities || {}), ...Object.values(bot.players || {}).map(p => p?.entity)])
   for (const e of entities) {
     if (!e?.position || e === bot.entity || e.username === bot.username ||
-        !['player', 'mob', 'animal', 'hostile', 'water_creature', 'ambient'].includes(e.type) && !e.username && !e.mobType) continue
+        !livingTypes.has(e.type) && !e.username) continue
     const p = vec(e.position).floored()
     if (steps.some(s => s.pos.distanceTo(p) <= 1.8)) return true
-    if (p.y > start.y && p.y >= Math.min(landing.y - 2, start.y + 1) && blueprint.inFootprint(st, p)) return true
+    if (p.y > start.y && blueprint.inFootprint(st, p)) return true
   }
   return false
 }
@@ -180,7 +181,8 @@ function flight(s, operation) {
   s.flight = operation().catch(e => console.log(`castle access held: ${e?.message || 'interaction unavailable'}`)).finally(() => { s.flight = null })
 }
 
-function tick(bot, ctx, st, job, offer, independent, hooks) {
+function tick(bot, ctx, st, choice, job, hooks) {
+  const { offer, independent } = choice
   if (!job || job.mode === 'finished') {
     if (!offer?.funded) return false
     job = record.publish(bot, st, { ...offer.proposal, ...offer.stock }, job)
@@ -221,7 +223,7 @@ function tick(bot, ctx, st, job, offer, independent, hooks) {
     record.update(bot, st, job, { mode: 'clean' })
     return true
   }
-  if (depends(bot, st, job)) { clearWalk(bot, ctx); return !independent?.cell || !independent.funded }
+  if (depends(bot, st, job)) { clearWalk(bot, ctx); return !choice.cell && !(independent?.cell && independent.funded) }
   const i = job.stages.lastIndexOf('owned')
   if (i < 0) { clearWalk(bot, ctx); record.update(bot, st, job, { mode: 'finished' }); return true }
   const c = steps[i], b = bot.blockAt(c.pos)
