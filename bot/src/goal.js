@@ -620,6 +620,7 @@ function castleGo(facts, ctx, bot = null) {
   // Partial batch (prod 2026-11-15 bot3: frame-some with logs on hand, the
   // fetch held for an hour): a held or loop-blocked fetch lays what the pack has.
   const kind = w.slice(0, w.lastIndexOf('-'))
+  if (stockpileMod.acquireCapacity(ctx, kind)) return true
   if (loopBlocked(ctx, kind)) return true
   try { return !!bot && require('./behaviours/castlefetch').holdFor(bot, ctx, kind) } catch (_) { return false }
 }
@@ -2899,7 +2900,7 @@ function gearOutcome(bot, ctx) {
 function recordOutcome(bot, ctx, facts, prev, status, finished, text) {
   if (finished && prev === 'castlefetch' && stockpileMod.capacityFailure(prev, status) &&
       stockpileMod.acquireCapacity(ctx, ctx.castleFetchFailKind || ctx.castleWord?.kind)) {
-    // The acquire inventory wait already records this failure. Its quarry and
+    // The material's inventory wait already records this failure. Its quarry and
     // chest holds must keep their own positions, tried chests and expiry.
     ctx.castleFetchFailKind = null
     ctx.castleFetchFailSite = null

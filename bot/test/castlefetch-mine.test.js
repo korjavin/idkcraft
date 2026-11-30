@@ -484,6 +484,42 @@ describe('castlefetch v2 mine branch (idkcraft-neuc.53)', () => {
     assert.equal(ctx.stepStatus, 'failed:castlefetch-pack-full')
     assert.equal(discarded, 0)
   })
+
+  it('ignores a canceled full-pack mine settling after its replacement starts', async t => {
+    const previous = process.env.BOT_BODY
+    process.env.BOT_BODY = 'baritone'
+    t.after(() => { if (previous === undefined) delete process.env.BOT_BODY; else process.env.BOT_BODY = previous })
+    const pick = { name: 'stone_pickaxe', count: 1 }
+    const items = [pick, ...Array.from({ length: 34 }, () => ({ name: 'bone', count: 64 }))]
+    const settle = []
+    const bot = mockBot({ items, mineImpl: () => () => new Promise(resolve => settle.push(resolve)) })
+    bot.heldItem = pick
+    bot.cancelMine = t.mock.fn()
+    bot.inventory.emptySlotCount = () => 36 - items.length
+    const ctx = { ...stoneCtx(), work: true, step: 'castlefetch', castleWord: { kind: 'stone', left: 100 } }
+    const demand = { kind: 'stone', word: 'none', short: 60 }
+    castlefetch.digTick(bot, ctx, ctx.castleFetch, demand)
+    assert.equal(settle.length, 1)
+    items.push({ name: 'gravel', count: 64 })
+    castlefetch(bot, ctx)
+    assert.equal(bot.cancelMine.mock.callCount(), 1)
+    assert.equal(ctx.stepStatus, 'failed:castlefetch-pack-full')
+    items.pop()
+    ctx.stepGen = (ctx.stepGen || 0) + 1
+    const next = ctx.castleFetch = stoneCtx().castleFetch
+    ctx.stepStatus = 'running'
+    castlefetch.digTick(bot, ctx, next, demand)
+    assert.equal(settle.length, 2)
+    settle[0]()
+    await flush()
+    assert.equal(ctx.castleFetchInFlight, true)
+    assert.equal(ctx.castleFetch, next)
+    assert.equal(ctx.stepStatus, 'running')
+    assert.equal(bot.cancelMine.mock.callCount(), 1)
+    settle[1]()
+    await flush()
+    assert.equal(ctx.stepStatus, 'done')
+  })
 })
 
 describe('castlefetch v2 dead quarry walks away from the site before mining', () => {
