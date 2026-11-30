@@ -3620,18 +3620,23 @@ async function decide(bot, ctx) {
   const sharedDwell = pick?.workUntil > now && pick.ownerOrder === order?.order
   const castleRetry = ctx?.stepFail?.castle
   const routeRetry = castleRetry?.status === 'failed:castle-site-route' ? castleRetry : null
-  // Revisit the menu when the route is ready even if fallback work has
-  // unchanged facts and time left. Explicit orders and safety still win.
-  const routeRetryOpened = facts.time === 'day' && !order && !explicitPlan &&
+  // A ready route can reclaim the body from optional fallback work. Keep
+  // the retry until this project can actually run, including after an order.
+  const st = ctx.castle
+  const ownerBuild = ctx.home?.ownerRequestedBuild && !ctx.home.built
+  const routeMenu = facts.time === 'day' && !order && !explicitPlan && !ownerBuild &&
+    st?.fleetProject && !st.parked && routeRetry?.fleetId === st.fleetId &&
     routeRetry?.workRetryAt && !failHolds(ctx, 'castle', text, bot)
-  if (!finished && !routeRetryOpened && (sharedDwell || (sameOrder && !recoveryExpired)) && facts.time === 'day' &&
+    ? menuNames(facts, bot, ctx, text) : null
+  const retryCastle = routeMenu && goalFsm(facts, routeMenu.filter(step => step !== 'fun')) === 'castle'
+  if (!finished && !retryCastle && (sharedDwell || (sameOrder && !recoveryExpired)) && facts.time === 'day' &&
       !explicitPlan && !threatNear(bot)) return { action: prev, sprint: false, source: 'goal-fsm' }
   // A cooled block can become available with unchanged facts (including
   // while the body is resting). Consume the clock edge once.
   let retryOpened = false
   if (facts.time === 'day') {
     for (const failure of Object.values(ctx?.stepFail || {})) {
-      if (failure?.workRetryAt && (failure === routeRetry ? routeRetryOpened : now >= failure.workRetryAt)) {
+      if (failure !== routeRetry && failure?.workRetryAt && now >= failure.workRetryAt) {
         delete failure.workRetryAt
         retryOpened = true
       }
@@ -3654,7 +3659,7 @@ async function decide(bot, ctx) {
   if (prev && !finished && ctx) {
     try { factsForce = textForce(prev, facts, bot, ctx, status, text) } catch (_) { factsForce = ctx.goalText !== text }
   }
-  if (!prev || finished || retryOpened || (recovery && (!sameOrder || recoveryExpired)) ||
+  if (!prev || finished || retryOpened || retryCastle || (recovery && (!sameOrder || recoveryExpired)) ||
       (pick?.workUntil && pick.ownerOrder !== order?.order) || foodExit || factsForce || chainOwns || nightFarWalk || nightNearShelter || siteFarWalk || fetchRetry || siteRetry || gateOpened || buildRetry || planStep || commitForce) {
     if (commitEnded) {
       try {
@@ -3663,14 +3668,15 @@ async function decide(bot, ctx) {
       commitActive = false
       commitStep = null
     }
-    const ordinary = menuNames(facts, bot, ctx, text)
+    const ordinary = routeMenu || menuNames(facts, bot, ctx, text)
     const workBrain = typeof ctx?.brain?.workChoice === 'function'
     // An autonomous one-shot plan is a preference at its work boundary.
     // Explicit order arguments and active commitments keep their pins.
     const preferred = workBrain && facts.time === 'day' && !commitActive && !ctx.taskPlanArgs && !ctx.llmOrder &&
       planStep && ordinary.includes(planStep) && !picklessCastle(facts, ordinary) ? planStep : null
-    const { names, planApplied, commitApplied } = pinMenu(bot, ctx, facts, ordinary, preferred ? null : planStep, commitActive, commitStep)
-    const why = planApplied || commitApplied ? 'task-plan' : !prev ? 'start' : finished ? (status === 'done' ? 'step-done' : 'step-failed') : nightFarWalk ? 'night-far' : nightNearShelter ? 'night-near' : siteFarWalk ? 'site-far' : 'facts-changed'
+    const { names, planApplied, commitApplied } = retryCastle ? { names: ordinary } :
+      pinMenu(bot, ctx, facts, ordinary, preferred ? null : planStep, commitActive, commitStep)
+    const why = retryCastle ? 'route-retry' : planApplied || commitApplied ? 'task-plan' : !prev ? 'start' : finished ? (status === 'done' ? 'step-done' : 'step-failed') : nightFarWalk ? 'night-far' : nightNearShelter ? 'night-near' : siteFarWalk ? 'site-far' : 'facts-changed'
     const gateFired = { chain: chainOwns, 'fetch-retry': fetchRetry, 'gate-opened': gateOpened, 'build-retry': buildRetry, 'site-retry': siteRetry, 'night-far': nightFarWalk, 'night-near': nightNearShelter }
     const force = forceName(bot, ctx, facts, prev, status, text, gateFired)
     const t0 = Date.now()
@@ -3689,7 +3695,8 @@ async function decide(bot, ctx) {
         workBoundary: `${stepGen(ctx)}:${prev}:${status}${preferred ? `:${preferred}` : ''}` }
     }
     if (workBrain && (planApplied || commitApplied)) stratExtra = { ...stratExtra, hardPin: 'task-plan' }
-    const choice = await chooseStep(ctx && ctx.brain, facts, names, ctx && ctx.home, stratExtra, ctx)
+    const choice = retryCastle ? { step: 'castle', source: 'castle-route-retry', fsm: 'castle' } :
+      await chooseStep(ctx && ctx.brain, facts, names, ctx && ctx.home, stratExtra, ctx)
     if (choice.source === 'jev-work-pending') return { action: 'idle', sprint: false, source: 'jev-work-pending' }
     if (preferred && ctx.taskPlanStep === preferred && choice.source !== 'night-rule') ctx.taskPlanStep = null
     if (planApplied || commitApplied) choice.source = 'task-plan'
@@ -3699,6 +3706,7 @@ async function decide(bot, ctx) {
     }
     const ms = Date.now() - t0
     applyChoice(bot, ctx, facts, choice, prev, finished, why, text)
+    if (retryCastle) delete routeRetry.workRetryAt
     if (ctx.brain?.workFeedback && (choice.workBy || (choice.model && choice.source === choice.model))) {
       const progress = brainCatalogue(bot, ctx)?.get(choice.step)?.progress
       require('./episodes').beginWork(bot, ctx, choice.step, stepGen(ctx), progress, text, {

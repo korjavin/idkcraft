@@ -12,6 +12,7 @@ const blueprint = require('../src/castle')
 const goal = require('../src/goal')
 const body = require('../src/body')
 const { nextStepGen } = require('../src/step')
+require('../src/index') // register the ticker's actual fun menu
 
 const CUT = '13,64,13'
 const NEXT = '13,64,21'
@@ -189,6 +190,42 @@ test('the normal arbiter retries the site route after 30 seconds with unchanged 
   await settle()
   assert.deepEqual([bot.pathfinder.goal.x, bot.pathfinder.goal.z], [13, 13])
   assert.deepEqual(st.blocked, {})
+})
+
+test('a due fleet retry reclaims a runnable route from an active fun project', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 100000 })
+  const { bot, ctx, st } = await fixture(t)
+  bot.inventory.items = () => [
+    { name: 'diamond_pickaxe', count: 1 }, { name: 'diamond_sword', count: 1 },
+    { name: 'cobblestone', count: 448 }, { name: 'oak_planks', count: 192 }, { name: 'bread', count: 16 },
+  ]
+  st.phase = 'body'
+  ctx.stepStatus = 'failed:castle-site-route'
+  await goal.decide(bot, ctx)
+  assert.equal(ctx.stepFail.castle.workRetryAt, 130000)
+
+  // Match the live fallback after stockpile yielded to a project walk.
+  ctx.step = 'fun'
+  ctx.stepStatus = 'running'
+  ctx.stepPick = { step: 'fun', fsm: 'fun', workUntil: 190000 }
+  ctx.funProject = { id: 'mob-trap', site: { x: -200, y: 64, z: -200 } }
+  const facts = goal.goalFacts(bot, ctx)
+  assert.equal(goal.MENU.fun.feasible(facts, bot, ctx), true)
+  assert.equal(goal.MENU.castle.feasible(facts, bot, ctx), true)
+  assert.equal((await goal.decide(bot, ctx)).action, 'fun')
+
+  t.mock.timers.tick(30000)
+  ctx.home = { site: new Vec3(-20, 64, -40), ownerRequestedBuild: true }
+  assert.equal((await goal.decide(bot, ctx)).action, 'fun', 'the retry waits for an explicit home order')
+  assert.equal(ctx.stepFail.castle.workRetryAt, 130000)
+  ctx.home = null
+  const unavailable = t.mock.method(goal.MENU.castle, 'feasible', () => false)
+  assert.equal((await goal.decide(bot, ctx)).action, 'fun', 'the retry waits for an available castle step')
+  assert.equal(ctx.stepFail.castle.workRetryAt, 130000)
+  unavailable.mock.restore()
+  assert.equal((await goal.decide(bot, ctx)).action, 'castle')
+  assert.equal(ctx.stepPick.source, 'castle-route-retry')
+  assert.equal(ctx.stepFail.castle.workRetryAt, undefined)
 })
 
 test('a flooded apron skips the alternative and noPath remains private to the fleet route', async t => {
