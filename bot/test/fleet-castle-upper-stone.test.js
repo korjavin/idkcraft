@@ -1,0 +1,150 @@
+'use strict'
+
+const { test } = require('node:test')
+const assert = require('node:assert/strict')
+const Vec3 = require('vec3')
+const castle = require('../src/behaviours/castle')
+const blueprint = require('../src/castle')
+const { setup: setupFleet, names, owner, key } = require('./fixtures/fleet-castle')
+
+const settle = () => new Promise(resolve => setImmediate(resolve))
+
+function setup(t) {
+  const { client, blocks } = setupFleet(t)
+  const c = client(names[0])
+  const { bot, ctx, item } = c
+  const movement = bot.pathfinder.movements = { canDig: true, allow1by1towers: true }
+  bot.inventory.items = () => [item, { name: 'stone_sword', count: 1 }]
+  bot.pathfinder.setGoal = function (g) { this.goal = g }
+  const placed = [], digs = []
+  const place = bot.placeBlock.bind(bot)
+  bot.placeBlock = async (ref, face, { canPlace }) => {
+    assert.ok(canPlace())
+    assert.deepEqual([face.x, face.y, face.z], [0, 1, 0])
+    await place(ref, face)
+    placed.push(key(ref.position.plus(face)))
+  }
+  bot.dig = b => { digs.push(key(b.position)); throw new Error('unexpected digging') }
+  bot.players[owner].entity.yaw = Math.PI
+  c.say('build castle 80')
+  const st = ctx.castle
+  assert.ok(st.fleetId)
+  assert.equal(st.rot, 0)
+  assert.equal(st.blueprintVersion, 80003)
+  const pos = (dx, dy, dz) => new Vec3(st.site.x + dx, st.site.y + dy, st.site.z + dz)
+  const put = (p, name) => blocks.set(key(p), name)
+  const { cells, at } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
+  // Isolate the observed upright rather than requiring a full grade course.
+  for (const c of cells) {
+    if (c.dy === 0 && c.kind === 'stone') st.blocked[`80003:${c.idx}`] = { until: Infinity, why: 'no safe route' }
+  }
+  const blocker = pos(27, 0, 5)
+  put(blocker, 'grass_block')
+  const lower = pos(14, 0, 21), upper = pos(14, 1, 21), next = pos(14, 2, 21)
+  const stand = pos(14, 0, 22)
+  for (const p of [lower, upper, next]) {
+    assert.equal(at.get(key(p)).kind, 'stone')
+  }
+  const feet = p => { bot.entity.position = p.offset(0.5, 0, 0.5) }
+  const tick = async () => {
+    const action = (await c.ticker.tick()).decision?.action
+    await settle()
+    return action
+  }
+  return { bot, ctx, st, movement, placed, digs, at, blocker, lower, upper, next, stand, pos, put, feet, tick }
+}
+
+test('held fleet prep places successive planned stones from lower, settled footing', async t => {
+  const f = setup(t)
+  f.put(f.lower, 'cobblestone')
+  f.feet(f.pos(14, 0, 13))
+  assert.equal(castle.menuFact(f.bot, f.ctx), 'clear')
+  assert.match(f.st.status, /protected yard/)
+  assert.equal(await f.tick(), 'castle')
+  assert.equal(f.ctx.fleetCastleWalk.goal.y, f.st.site.y, 'the next course is reachable from the lower course')
+  assert.equal(f.movement.canDig, false)
+  assert.equal(f.movement.allow1by1towers, false)
+  assert.deepEqual(f.placed, [])
+
+  f.feet(f.stand)
+  assert.equal(await f.tick(), 'castle')
+  assert.deepEqual(f.placed, [key(f.upper)])
+  assert.equal(f.bot.blockAt(f.next).name, 'air')
+  assert.equal(f.st.phase, 'prep')
+
+  // Keep the same safe feet at grade while placing on the newly laid stone.
+  assert.equal(await f.tick(), 'castle')
+  assert.deepEqual(f.placed, [key(f.upper), key(f.next)])
+  assert.equal(f.bot.blockAt(f.blocker).name, 'grass_block')
+  assert.equal(f.ctx.castle, f.st)
+  assert.equal(f.st.phase, 'prep')
+  assert.deepEqual(f.digs, [])
+  assert.ok(f.st.progress.done >= 2)
+  assert.ok(!f.bot.chats.some(m => m.includes('site ready')))
+
+  f.put(f.blocker, 'air')
+  f.st.blocked = {}
+  for (let i = 0; i < 4 && f.st.phase === 'prep'; i++) await f.tick()
+  assert.equal(f.st.phase, 'body')
+  assert.equal(f.ctx.castle, f.st)
+})
+
+test('held fleet prep skips missing, wrong, or unresolved supports in other stone columns', async t => {
+  const f = setup(t)
+  f.put(f.upper, 'cobblestone') // The next course still lacks the chain to settled ground.
+  const wrong = f.pos(13, 0, 21)
+  f.put(wrong, 'chest')
+  const held = f.pos(15, 0, 21)
+  f.put(held, 'cobblestone')
+  const obstruction = held.offset(0, 1, 0)
+  while (f.at.has(key(obstruction))) obstruction.y++
+  f.put(obstruction, 'grass_block')
+  f.feet(f.stand)
+  assert.equal(castle.menuFact(f.bot, f.ctx), 'blocked')
+  await f.tick()
+  assert.deepEqual(f.placed, [])
+  assert.deepEqual(f.digs, [])
+  assert.equal(f.bot.blockAt(f.next).name, 'air')
+  assert.equal(f.bot.blockAt(wrong.offset(0, 1, 0)).name, 'air')
+  assert.equal(f.bot.blockAt(held.offset(0, 1, 0)).name, 'air')
+  assert.equal(f.bot.blockAt(wrong).name, 'chest')
+  assert.equal(f.bot.blockAt(obstruction).name, 'grass_block')
+  assert.equal(f.st.phase, 'prep')
+})
+
+test('upper stone rechecks support and live stance before sending a placement', async t => {
+  const f = setup(t)
+  f.put(f.lower, 'cobblestone')
+  f.feet(f.stand)
+  const equip = Promise.withResolvers()
+  f.bot.equip = () => equip.promise
+  await f.tick()
+  assert.ok(f.ctx.placeInFlight)
+  f.put(f.lower, 'chest')
+  equip.resolve()
+  await settle()
+  assert.deepEqual(f.placed, [], 'race during equip never calls placeBlock')
+
+  f.put(f.lower, 'cobblestone')
+  f.bot.heldItem = { name: 'cobblestone' }
+  let checked = false
+  f.bot.placeBlock = (ref, face, { canPlace }) => {
+    assert.equal(key(ref.position), key(f.lower))
+    assert.equal(canPlace(), true)
+    f.put(f.lower, 'andesite')
+    assert.equal(canPlace(), false, 'the clicked reference was replaced')
+    f.put(f.lower, 'cobblestone')
+    f.put(f.stand.offset(0, 1, 0), 'grass_block')
+    assert.equal(canPlace(), false, 'the feet column lost its headroom')
+    f.put(f.stand.offset(0, 1, 0), 'air')
+    f.bot.players.Visitor = { entity: { position: f.stand.offset(0.5, 0, 0.5) } }
+    assert.equal(canPlace(), false, 'another player took the stance')
+    checked = true
+    throw Object.assign(new Error('superseded'), { code: 'STALE_INTERACTION' })
+  }
+  await f.tick()
+  assert.ok(checked)
+  assert.deepEqual(f.placed, [])
+  assert.deepEqual(f.digs, [])
+  assert.equal(f.st.phase, 'prep')
+})

@@ -821,6 +821,9 @@ test('a protected oak at entrance height holds prep while an occupied last groun
   put(oak, 'oak_log')
   const cell = stones[0]
   for (const s of stones.slice(1)) put(s, 'cobblestone')
+  for (const s of blueprint.absPlan(st.site, st.rot, st.blueprintVersion).cells) {
+    if (s.kind === 'stone' && s.dy > 0 && (s.x !== cell.x || s.z !== cell.z)) put(s, 'cobblestone')
+  }
   const stand = new Vec3(cell.x + 0.5, cell.y, cell.z - 0.5)
   bot.entity.position = stand
   bot.players.Neighbour = { entity: { position: new Vec3(cell.x + 0.5, cell.y, cell.z + 0.5) } }
