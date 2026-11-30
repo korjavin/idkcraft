@@ -36,7 +36,7 @@ const build = require('./build')
 const flat = require('./flat')
 const toolPrep = require('./toolprep')
 const cellRecovery = require('./castlerecovery')
-const { stuckDeny, relay, protectedReason, denyReason, logDeny, NATURAL_SOLID, castleProtects, castleClears, RELOCATE, isInteractRef, yardDigBan, isOwnPlaced } = require('./util')
+const { stuckDeny, relay, structureOwner, protectedReason, denyReason, logDeny, NATURAL_SOLID, castleProtects, castleClears, RELOCATE, isInteractRef, yardDigBan, isOwnPlaced } = require('./util')
 const { stepDone, stepFailed, stepGen, failReason } = require('../step')
 const worker = require('../worker')
 const enclosed = require('../enclosed')
@@ -725,6 +725,7 @@ function peek(bot, st, now, ctx) {
 function peekPlan(bot, st, now, ctx) {
   if (st.phase === 'prep') {
     const list = prepTargets(bot, ctx, st, now)
+    if (st.fleetProject) return fleetPrepChoice(bot, ctx, st, list, now)
     const bl = st.blocked || {}
     return { cell: list.find((c) => !done(bot, c) && !(bl[bkey(st, c.idx)] && bl[bkey(st, c.idx)].until > now)) || null, waiting: null, cells: list }
   }
@@ -798,12 +799,18 @@ function passes(n) { return AIR.has(n) || build.isReplaceable(n) || isTreeBlock(
 // disqualifies the column. Unloaded reads are 'unknown'. Water below the
 // level is read through to its bed (g0z.20: {top, water: y}, the fill's
 // to replace); lava, bubble columns and water at or above site.y refuse.
-function scanColumn(bot, x, z, sy, siteTop = SITE_TOP) {
+function scanColumn(bot, x, z, sy, siteTop = SITE_TOP, laid = null) {
   const logs = []
   let water = null
   for (let y = sy + siteTop; y >= sy - 1 - SCAN_DOWN; y--) {
     const name = nameAt(bot, { x, y, z })
     if (name == null) return { unknown: true }
+    // During fleet prep a built roof/beam can hide a lower obstruction.
+    // Scan through accepted above-grade plan cells; keep their support below.
+    if (laid && !AIR.has(name) && laid(x, y, z, name)) {
+      if (y < sy) return water == null ? { top: y, logs } : { top: y, logs, water }
+      continue
+    }
     if (FOREIGN.test(name)) return { foreign: name, y }
     if (flat.isLiquidName(name)) {
       if (name !== 'water' || y >= sy) return { liquid: name, y }
@@ -981,7 +988,8 @@ function stepSiteSearch(bot, cur, budget = SEARCH_SCANS) {
 
 function prepDone(bot, c) {
   const n = nameAt(bot, c)
-  if (c.prep === 'log') return !isLogName(n)
+  if (c.prep === 'obstruction') return n != null && n !== c.obstruction
+  if (c.prep === 'log') return n != null && !isLogName(n)
   if (c.prep === 'cut') return n != null && (AIR.has(n) || build.isReplaceable(n))
   return n != null && !AIR.has(n) && !build.isReplaceable(n) && !flat.isLiquidName(n)
 }
@@ -991,18 +999,18 @@ function prepDone(bot, c) {
 // decide is too much once the site grows).
 // ponytail: full site volume; a tall tree's upper logs sit out of reach and
 // block after three strikes — add a pillar-free skip if prod shows churn.
-function prepTargets(bot, ctx, st, now) {
-  const key = `${st.site.x},${st.site.y},${st.site.z},${st.rot | 0}`
+function prepTargets(bot, ctx, st, now, refresh = false) {
+  const key = `${st.site.x},${st.site.y},${st.site.z},${st.rot | 0},v${ver(st)},${st.fleetId || ''}`
   const c0 = ctx && ctx.castlePrep
   const seen = ctx && ctx.castlePrepRecur && ctx.castlePrepRecur.key === key ? ctx.castlePrepRecur : { key, done: new Set(), n: {} }
-  const at = blueprint.absPlan(st.site, st.rot, st.blueprintVersion).at
+  const { at, cells } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
   const peerLaid = (c) => {
     if (!st.fleetProject) return false
     const p = at.get(`${c.x},${c.y},${c.z}`)
     return p && blueprint.isPlaceTarget(p.kind) && done(bot, p)
   }
   if (ctx) ctx.castlePrepRecur = seen
-  if (c0 && c0.key === key && now - c0.at < FULL_RESCAN_MS && !c0.unknown) {
+  if (!refresh && c0 && c0.key === key && now - c0.at < FULL_RESCAN_MS && !c0.unknown) {
     const live = c0.list.filter((c) => !((done(bot, c) || peerLaid(c)) && seen.done.add(c.idx)))
     if (live.length || c0.list.length === 0) return prepNote(bot, ctx, seen, live, now) // a list that filtered to empty is rescanned once
   }
@@ -1013,17 +1021,34 @@ function prepTargets(bot, ctx, st, now) {
   const logs = []
   const cuts = []
   const fills = []
+  // A protected yard contour may stay only outside every blueprint column
+  // (including the below-grade moat/deck) and the entrance access lane.
+  const laid = st.fleetProject && ((x, y, z, name) => {
+    const p = at.get(`${x},${y},${z}`)
+    return p && blueprint.matches(p.kind, name) && done(bot, p)
+  })
+  const columns = st.fleetProject && new Set(cells.map(c => `${c.x},${c.z}`))
+  const door = st.fleetProject && sillOf(st)
+  const entry = st.fleetProject && entrance(st)
   let unknown = 0
   for (let dx = 0; dx < w; dx++) {
     for (let dz = 0; dz < d; dz++) {
       const x = sx + dx
       const z = sz + dz
-      const r = scanColumn(bot, x, z, sy, blueprint.siteTop(st.blueprintVersion))
+      const r = scanColumn(bot, x, z, sy, blueprint.siteTop(st.blueprintVersion), laid)
       if (r.unknown) unknown++
-      if (r.unknown || r.liquid || r.foreign) continue
+      if (r.unknown) continue
+      if (r.foreign || r.liquid) {
+        // A foreign structure or liquid can appear after site validation.
+        if (st.fleetProject) cuts.push({ x, y: r.y, z, kind: 'air', prep: 'obstruction', obstruction: r.foreign || r.liquid, idx: idx(x, r.y, z) })
+        continue
+      }
       for (const y of r.logs) logs.push({ x, y, z, kind: 'air', prep: 'log', idx: idx(x, y, z) })
       // Past its cap the order refused it: a later change is not ours to level.
-      if (Math.abs(r.top - (sy - 1)) > (core.has(`${dx},${dz}`) ? MAX_DIP : RING_DIP)) continue
+      if (Math.abs(r.top - (sy - 1)) > (core.has(`${dx},${dz}`) ? MAX_DIP : RING_DIP)) {
+        if (st.fleetProject) cuts.push({ x, y: r.top, z, kind: 'air', prep: 'obstruction', obstruction: nameAt(bot, { x, y: r.top, z }), changedGrade: true, idx: idx(x, r.top, z) })
+        continue
+      }
       for (let y = r.top; y >= sy; y--) {
         const c = { x, y, z, kind: 'air', prep: 'cut', idx: idx(x, y, z) }
         const p = at.get(`${x},${y},${z}`)
@@ -1041,13 +1066,20 @@ function prepTargets(bot, ctx, st, now) {
   const list = logs.sort((a, b) => a.y - b.y)
     .concat(cuts.sort((a, b) => b.y - a.y), fills.sort((a, b) => a.y - b.y))
     .filter((c) => {
-      if (seen.n[c.idx] >= 2 || peerLaid(c)) return false
+      if (peerLaid(c)) return false
+      if (st.fleetProject) {
+        const toDoor = c.x >= Math.min(entry.x, door.x) && c.x <= Math.max(entry.x, door.x) &&
+          c.z >= Math.min(entry.z, door.z) && c.z <= Math.max(entry.z, door.z)
+        c.optionalYard = !columns.has(`${c.x},${c.z}`) && !toDoor && !onDoorPath(st, c.x, c.z)
+      }
+      if (seen.n[c.idx] >= 2) { c.recurrent = true; return !!st.fleetProject }
       if (!seen.done.has(c.idx)) return true
       seen.done.delete(c.idx)
       seen.n[c.idx] = (seen.n[c.idx] || 0) + 1
       if (seen.n[c.idx] < 2) return true
       console.log(`castle prep cell=${c.x},${c.y},${c.z} kind=${c.prep} result=skip reason=recur recur=${seen.n[c.idx]}`)
-      return false
+      c.recurrent = true
+      return !!st.fleetProject
     })
   // unknown (g0z.15): unloaded columns — no cache, and prep stays open.
   if (ctx) ctx.castlePrep = { key, at: now, list, unknown }
@@ -1083,6 +1115,62 @@ function nearestPrep(bot, live) {
     if (dd < bd) { bd = dd; best = o }
   }
   return best
+}
+
+// Prep candidates share physical columns. A denied log or top cut must
+// never expose the next block underneath it to the picker.
+function fleetPrepChoice(bot, ctx, st, list, now) {
+  const columns = new Set()
+  const pos = bodyPos(bot)
+  const distance = c => pos ? (c.x + 0.5 - pos.x) ** 2 + (c.y - pos.y) ** 2 + (c.z + 0.5 - pos.z) ** 2 : 0
+  const rank = { log: 0, cut: 1, obstruction: 1, fill: 2 }
+  const candidates = list.filter(c => {
+    const key = `${c.x},${c.z}`
+    if (columns.has(key)) return false
+    columns.add(key)
+    return true
+  }).sort((a, b) => rank[a.prep] - rank[b.prep] || distance(a) - distance(b))
+  const guard = { ...ctx, castle: st, castleClear: false, castleSill: false, recovery: false }
+  let waiting = null
+  let reason = null
+  for (const c of candidates) {
+    const hold = st.blocked?.[bkey(st, c.idx)]
+    const b = blockAtXYZ(bot, c.x, c.y, c.z)
+    if (!c.prepWait || now >= c.prepWait.until || c.prepWait.name !== b?.name) {
+      const why = fleetPrepDeny(bot, guard, c, b, true)
+      c.prepWait = why ? { name: b?.name, why, until: now + OCC_WAIT_MS } : null
+    }
+    const why = c.prepWait?.why || (c.recurrent && 'terrain recurred') || (hold?.until > now && (hold.why || 'backoff'))
+    if (!why) return { cell: c, cells: list }
+    if (c.optionalYard && (why.startsWith('protected') || why === 'foreign structure' || why === 'terrain recurred' || why === 'outside validated grade')) continue
+    if (!waiting) { waiting = c; reason = why }
+  }
+  return { cell: null, waiting, reason, cells: list }
+}
+
+function fleetPrepDeny(bot, guard, c, b, canSidestep = false) {
+  if (!b) return 'unloaded'
+  if (c.changedGrade) return 'outside validated grade'
+  if (c.prep !== 'fill') {
+    if (flat.isLiquidName(b.name)) return 'liquid'
+    const owner = structureOwner(guard, c, b.name)
+    if (owner) return `protected ${owner}`
+    if (FOREIGN.test(b.name)) return 'foreign structure'
+    let why = denyReason(bot, b, guard)
+    // A stance can change; a trap verdict must never mask an independent
+    // structure/yard veto. Only a permitted target gets digCell's sidestep.
+    if (canSidestep && (why === 'gravity' || why === 'below-feet')) why = protectedReason(bot, b, guard)
+    if (why === 'protected' && yardDigBan(guard.castle, c, b.name)) return 'protected yard'
+    if (why) return why
+  }
+  if (!canSidestep && flat.threatenedSelf(bot, c.x, c.y, c.z)) return 'occupied'
+  return flat.threatenedByPlayer(othersOnly(bot), c.x, c.y, c.z) ? 'occupied' : null
+}
+
+function reportPrepWait(bot, st, c, reason) {
+  const message = `prep blocked: ${nameAt(bot, c) || 'unloaded'} at ${c.x} ${c.y} ${c.z} (${reason})`
+  if (st.status !== message) console.log(`castle ${message}`)
+  st.status = message
 }
 
 // Own litter (g0z.14): before 'complete', every off-plan block in the site
@@ -2172,6 +2260,11 @@ function menuWord(bot, ctx, now = Date.now()) {
     }
     noteVisit(bot, ctx, st, now)
     let r = peek(bot, st, now, ctx)
+    if (st.fleetProject && st.phase === 'prep' && r.waiting) {
+      reportPrepWait(bot, st, r.waiting, r.reason)
+      ctx.castleWord = { word: 'blocked' }
+      return 'blocked'
+    }
     // Prep with nothing left to prep (g0z.15): the next castle tick starts
     // the body, so the word is the body's — never 'finish' at 0/240.
     if (st.phase === 'prep' && !r.cell && !r.waiting) r = peek(bot, { ...st, phase: 'body' }, now, ctx)
@@ -3269,8 +3362,11 @@ function digCell(bot, ctx, st, c, now) {
   flight(ctx, 'digInFlight', c, async (token) => {
     try {
       if (tool) await bot.equip(tool, 'hand')
-      const canDig = st.fleetProject && (() => activeFlight(bot, ctx, st, token) && nameAt(bot, c) === name &&
-        !done(bot, c) && !(c.prep && blueprint.protects(st, c, name)) && !flat.threatenedByPlayer(othersOnly(bot), c.x, c.y, c.z))
+      const canDig = st.fleetProject && (() => {
+        if (!activeFlight(bot, ctx, st, token) || nameAt(bot, c) !== name || done(bot, c)) return false
+        if (c.prep) return !fleetPrepDeny(bot, { ...clear, recovery: false }, c, blockAtXYZ(bot, c.x, c.y, c.z))
+        return !flat.threatenedByPlayer(othersOnly(bot), c.x, c.y, c.z)
+      })
       if (canDig && !canDig()) return
       await bot.dig(b, undefined, undefined, canDig)
       if (activeFlight(bot, ctx, st, token)) {
@@ -4229,8 +4325,15 @@ function castle(bot, ctx) {
   if (ctx.castlePickup && pickup(bot, ctx)) return
   if (ctx.castleCarry && stow(bot, ctx, st, now)) return
   if (st.phase === 'prep') {
-    const list = prepTargets(bot, ctx, st, now)
-    const c = nearestPrep(bot, list.filter((o) => !done(bot, o) && !(st.blocked[bkey(st, o.idx)] && st.blocked[bkey(st, o.idx)].until > now)))
+    let list = prepTargets(bot, ctx, st, now)
+    let choice = st.fleetProject && fleetPrepChoice(bot, ctx, st, list, now)
+    if (choice && !choice.cell && !choice.waiting && !ctx.castlePrep.unknown && ctx.castlePrep.at !== now) {
+      // A site can change after the cached scan. Verify before claiming ready.
+      list = prepTargets(bot, ctx, st, now, true)
+      choice = fleetPrepChoice(bot, ctx, st, list, now)
+    }
+    if (choice?.waiting) { reportPrepWait(bot, st, choice.waiting, choice.reason); return }
+    const c = choice ? choice.cell : nearestPrep(bot, list.filter((o) => !done(bot, o) && !(st.blocked[bkey(st, o.idx)] && st.blocked[bkey(st, o.idx)].until > now)))
     if (c) {
       if (!ctx.castlePrepSaid) {
         ctx.castlePrepSaid = true

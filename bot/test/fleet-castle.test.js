@@ -570,3 +570,157 @@ test('stop, park and forget retain the farm, and an addressed private castle lea
   assert.ok(c.ctx.castle && !c.ctx.castle.fleetId)
   assert.equal((await c.ticker.tick()).decision?.action, 'farmbuild')
 })
+
+function prepWorld(t) {
+  const { client, blocks } = setup(t)
+  const c = client(names[0])
+  const speaker = c.bot.players[owner].entity
+  const v = blueprint.BLUEPRINT_VERSION
+  const { site, rot } = require('../src/chat').castleSite(speaker.position, speaker.yaw, v)
+  const pos = (x, z, y = 0) => {
+    const p = blueprint.rotatePlan([{ dx: x, dy: y, dz: z, kind: 'air' }], rot, v)[0]
+    return new Vec3(site.x + p.dx, site.y + p.dy, site.z + p.dz)
+  }
+  const put = (p, name) => blocks.set(key(p), name)
+  const trail = []
+  const shovel = { name: 'stone_shovel', count: 1 }
+  c.bot.heldItem = shovel
+  c.bot.inventory.items = () => [c.item, shovel]
+  c.bot.dig = async (b, forceLook, face, canDig) => {
+    assert.equal(canDig(), true, 'cell still safe at the interaction boundary')
+    trail.push(key(b.position))
+    put(b.position, 'air')
+  }
+  const tick = async () => {
+    c.activate()
+    const action = (await c.ticker.tick()).decision?.action
+    await new Promise(resolve => setImmediate(resolve))
+    return action
+  }
+  return { c, pos, put, trail, tick, site, rot }
+}
+
+test('fleet prep leaves a protected yard contour and unsupported log, clears a safe wall cell and places the body', async t => {
+  const { c, pos, put, trail, tick, site } = prepWorld(t)
+  const yard = pos(1, 1), log = pos(1, 2), dig = pos(11, 7)
+  put(yard, 'grass_block')
+  put(log, 'oak_log')
+  put(dig, 'grass_block')
+  c.say('build castle')
+  assert.deepEqual(c.ctx.castle.site, site)
+  c.bot.entity.position = dig.offset(1.5, 0, 0.5)
+  for (let i = 0; i < 20 && !c.bot.placed.length; i++) await tick()
+  assert.deepEqual(trail, [key(dig)])
+  assert.equal(c.bot.blockAt(yard).name, 'grass_block')
+  assert.equal(c.bot.blockAt(log).name, 'oak_log')
+  assert.equal(c.ctx.castle.phase, 'body')
+  assert.ok(c.bot.placed.length > 0, c.ctx.castle.status)
+})
+
+test('fleet prep reports a required protected log, structure or occupied cell and resumes after it clears', async t => {
+  const { c, pos, put, trail, tick } = prepWorld(t)
+  const now = Date.now()
+  t.mock.timers.enable({ apis: ['Date'], now })
+  const log = pos(7, 7), safe = pos(11, 7), chest = pos(11, 8)
+  put(log, 'oak_log')
+  put(safe, 'grass_block')
+  c.say('build castle')
+  c.bot.entity.position = safe.offset(1.5, 0, 0.5)
+  put(chest, 'chest') // another player edits the accepted site
+  const st = c.ctx.castle
+  for (let i = 0; i < 5; i++) await tick()
+  assert.deepEqual(trail, [key(safe)])
+  assert.equal(st.phase, 'prep')
+  assert.ok(st.status.includes(`oak_log at ${log.x} ${log.y} ${log.z} (protected)`), st.status)
+  assert.equal(c.bot.blockAt(chest).name, 'chest')
+  assert.ok(!c.bot.chats.some(m => m.includes('site ready')))
+  put(log, 'air')
+  t.mock.timers.tick(100000)
+  await tick()
+  assert.ok(st.status.includes(`chest at ${chest.x} ${chest.y} ${chest.z} (foreign structure)`), st.status)
+  put(chest, 'grass_block')
+  c.bot.players.Visitor = { entity: { position: chest.offset(0.5, 1, 0.5) } }
+  t.mock.timers.tick(100000)
+  await tick()
+  assert.ok(st.status.includes('(occupied)'), st.status)
+  assert.deepEqual(trail, [key(safe)])
+  assert.equal(st.phase, 'prep')
+  delete c.bot.players.Visitor
+  c.bot.entity.position = chest.offset(1.5, 0, 0.5)
+  t.mock.timers.tick(100000)
+  for (let i = 0; i < 20 && !c.bot.placed.length; i++) await tick()
+  assert.deepEqual(trail, [key(safe), key(chest)])
+  assert.equal(st.phase, 'body')
+  assert.ok(c.bot.placed.length > 0)
+})
+
+test('unfunded fleet prep waits for fill and a newly flooded required cell stays blocked', async t => {
+  const { c, pos, put, trail, tick } = prepWorld(t)
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  const wall = pos(11, 7)
+  const footing = wall.offset(0, -1, 0)
+  put(footing, 'air')
+  c.say('build castle')
+  c.bot.entity.position = wall.offset(1.5, 0, 0.5)
+  c.bot.inventory.items = () => [{ name: 'stone_pickaxe', count: 1 }]
+  assert.equal(await tick(), 'castlefetch')
+  assert.equal(c.ctx.castle.phase, 'prep')
+  assert.equal(c.bot.placed.length, 0)
+  c.bot.inventory.items = () => [c.item]
+  put(wall, 'water')
+  t.mock.timers.tick(100000)
+  await tick()
+  assert.equal(c.ctx.castle.phase, 'prep')
+  assert.ok(c.ctx.castle.status.includes('water') && c.ctx.castle.status.includes('(liquid)'), c.ctx.castle.status)
+  put(wall, 'air')
+  t.mock.timers.tick(100000)
+  for (let i = 0; i < 20 && c.ctx.castle.phase === 'prep'; i++) await tick()
+  assert.equal(c.bot.blockAt(footing).name, 'cobblestone')
+  assert.deepEqual(trail, [])
+  assert.equal(c.ctx.castle.phase, 'body')
+})
+
+test('a fleet dig rechecks tree evidence at dispatch even when the log name is unchanged', async t => {
+  const { c, pos, put, tick } = prepWorld(t)
+  const log = pos(11, 7), crown = log.offset(0, 2, 0)
+  put(log, 'oak_log')
+  put(log.offset(0, 1, 0), 'oak_log')
+  put(crown, 'oak_leaves')
+  c.say('build castle')
+  c.bot.entity.position = log.offset(1.5, 0, 0.5)
+  const axe = { name: 'stone_axe', count: 1 }
+  c.bot.heldItem = axe
+  c.bot.inventory.items = () => [c.item, axe]
+  let checked = false
+  c.bot.dig = async (b, forceLook, face, canDig) => {
+    assert.equal(key(b.position), key(log))
+    assert.equal(canDig(), true)
+    put(crown, 'air')
+    assert.equal(canDig(), false)
+    checked = true
+    throw Object.assign(new Error('superseded'), { code: 'STALE_INTERACTION' })
+  }
+  for (let i = 0; i < 5 && !checked; i++) await tick()
+  assert.ok(checked)
+  assert.equal(c.bot.blockAt(log).name, 'oak_log')
+  await tick()
+  assert.equal(c.ctx.castle.phase, 'prep')
+  assert.ok(c.ctx.castle.status.includes('(protected)'), c.ctx.castle.status)
+})
+
+test('a below-feet trap does not mask protection on a required prep log', async t => {
+  const { c, pos, put, tick, trail } = prepWorld(t)
+  const log = pos(7, 7)
+  put(log, 'oak_log')
+  c.say('build castle')
+  c.bot.entity.position = log.offset(0.5, 1, 0.5)
+  for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1]]) put(log.offset(dx, 1, dz), 'oak_planks')
+  const block = c.bot.blockAt(log)
+  const { denyReason, protectedReason } = require('../src/behaviours/util')
+  assert.equal(denyReason(c.bot, block, c.ctx), 'below-feet')
+  assert.equal(protectedReason(c.bot, block, c.ctx), 'protected')
+  await tick()
+  assert.deepEqual(trail, [])
+  assert.ok(c.ctx.castle.status.includes('(protected)'), c.ctx.castle.status)
+  assert.equal(c.ctx.castle.phase, 'prep')
+})
