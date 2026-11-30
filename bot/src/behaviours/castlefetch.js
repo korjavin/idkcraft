@@ -452,6 +452,7 @@ function acquireItem(bot, kind) {
 
 // One acquire() tick for the leg's remaining need; true = the tick is owned.
 function acquireTick(bot, ctx, f, d) {
+  if (f.partialPack) return false
   const item = acquireItem(bot, d.kind)
   if (!item) return false
   // Bulk trip: once at a source, harvest the castle's whole remainder of the kind (pack-room capped), not one batch.
@@ -460,7 +461,14 @@ function acquireTick(bot, ctx, f, d) {
   const alts = require('../sources').family(f.acquire.item).filter((i) => blueprint.matches(d.kind, i))
   const r = acquireMod.acquire(bot, ctx, f.acquire.item, f.acquire.n, [], alts)
   if (r === 'running') { spend(f, ctx.acquire && ctx.acquire.expedition ? 'walk' : 'other'); return true }
-  if (r === 'failed:pack-full' && stockpileMod.canBankCapacity(bot, ctx)) {
+  if (r === 'failed:pack-full' && ordinaryStorageWork(ctx)) {
+    if (castleMod.usable(bot, d.kind, ctx, ctx.castleWord?.left) > 0) {
+      f.acquireDone = true
+      f.partialPack = true
+      f.craftOut = false
+      return true
+    }
+    stockpileMod.holdAcquireCapacity(ctx, d.kind)
     finish(bot, ctx, 'failed:castlefetch-pack-full')
     return true
   }
@@ -518,6 +526,8 @@ function demand(bot, ctx) {
   const cw = ctx && ctx.castleWord
   const left = cw && cw.kind === kind && typeof cw.left === 'number' ? cw.left : castleMod.BATCH
   const target = Math.min(capOf(kind), left)
+  const capacity = stockpileMod.acquireCapacity(ctx, kind)
+  if (capacity && !stockpileMod.acquireCanResume(bot, ctx, capacity)) return null
   // Held (no world source near) or loop-blocked: a chest known to hold the
   // kind gets the hop below; otherwise acquire() takes the remaining need
   // (one try per CASTLEFETCH_RETRY_MS, ctx.acquireHeld), never an idle hold.
@@ -665,7 +675,7 @@ function finish(bot, ctx, status) {
   // klh2: a hop leg that served nothing (hopDry) retires nothing — the
   // decor dry mark and the kind hold below survive it.
   const hopDry = !!(f && f.hopDry)
-  if (status === 'done' && !hopDry) ctx.castleFetchDry = null // a leg that got stock retires the dry mark
+  if (status === 'done' && !hopDry && !f?.partialPack) ctx.castleFetchDry = null // a leg that got stock retires the dry mark
   if (status === 'done' && f && f.kind === 'stairs' && !f.stairsMine) ctx.castleStairsMines = 0 // 8njf: stairs on hand (chest, craft) re-arm the mine fallback
   // idkcraft-082d: an open leg always gets its over line — chest/craft
   // legs never touch spend, so the S2/S3 scoreboard (legs/finished,
@@ -699,8 +709,8 @@ function finish(bot, ctx, status) {
       // A served need retires its kind hold (hop or not); a hopDry end
       // served nothing and stamps nothing (revmux 03 core-1 shape).
       if (status === 'done') {
-        if (!hopDry) ctx.castleFetchDoneKind = f.kind
-        else {
+        if (!hopDry && !f.partialPack) ctx.castleFetchDoneKind = f.kind
+        if (hopDry) {
           // klh2 R2 major-1: remember the chests this hop tried on the live
           // hold entry — the next tick hops only to untried chests, never
           // re-polling an empty footprint chest for the whole window.
@@ -3207,6 +3217,15 @@ function castlefetch(bot, ctx, target, state) {
   const st = ctx.castle
   if (!st || !st.site || typeof st.site.x !== 'number') { finish(bot, ctx, 'done'); return }
   let d = demand(bot, ctx)
+  const capacity = stockpileMod.acquireCapacity(ctx, ctx.castleWord?.kind)
+  if (capacity) {
+    if (!stockpileMod.acquireCanResume(bot, ctx, capacity)) {
+      finish(bot, ctx, capacity.status)
+      ctx.castleFetchFailKind = capacity.kind
+      return
+    }
+    stockpileMod.releaseAcquireCapacity(ctx, capacity)
+  }
   // 8hpy: no demand while the castle still owes a kind is not 'done' (prod
   // bot2: stone owed, castlefetch done on its first tick 79x in 3 min) —
   // the generic acquire block takes it, or the leg fails naming the kind.

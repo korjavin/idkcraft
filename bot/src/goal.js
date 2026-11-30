@@ -835,6 +835,8 @@ function castleFetchWhy(facts, bot, ctx) {
 function acquireWhy(facts, bot, ctx, kind) {
   if (!facts || facts.time !== 'day') return 'night'
   if (lowHpGated(bot, facts, ctx)) return 'low health'
+  const capacity = stockpileMod.acquireCapacity(ctx, kind)
+  if (capacity && !stockpileMod.acquireCanResume(bot, ctx, capacity)) return 'waiting for inventory recovery'
   let short = 0
   try { short = require('./behaviours/castlefetch').shortOf(bot, ctx, kind) } catch (_) { return 'demand unreadable' }
   return short > 0 ? null : 'enough on hand'
@@ -2895,6 +2897,14 @@ function gearOutcome(bot, ctx) {
 // Outcome bookkeeping for a finished step. Reads status, facts, ctx.goalText;
 // writes ctx.stepFail (holds), the gohome fail note, ctx.stockpilePierced.
 function recordOutcome(bot, ctx, facts, prev, status, finished, text) {
+  if (finished && prev === 'castlefetch' && stockpileMod.capacityFailure(prev, status) &&
+      stockpileMod.acquireCapacity(ctx, ctx.castleFetchFailKind || ctx.castleWord?.kind)) {
+    // The acquire inventory wait already records this failure. Its quarry and
+    // chest holds must keep their own positions, tried chests and expiry.
+    ctx.castleFetchFailKind = null
+    ctx.castleFetchFailSite = null
+    return
+  }
   if (finished && prev && failReason(status) !== null) {
     try {
       if (!ctx.stepFail || typeof ctx.stepFail !== 'object') ctx.stepFail = {}
@@ -3475,12 +3485,24 @@ function noteOutcome(ctx, step, result) {
   while (ring.length > OUTCOMES_KEPT) ring.shift()
 }
 
+function pendingAcquireBank(bot, ctx, facts) {
+  const kind = ctx?.castleWord?.kind
+  const wait = stockpileMod.acquireCapacity(ctx, kind)
+  if (!wait || ctx.castle.parked || !(ctx.castleWord.left > 0) || !require('./behaviours/packroom').ordinaryStorageWork(ctx)) return null
+  const word = facts.castle
+  if (typeof word !== 'string' || (word !== 'blocked' && !word.startsWith(kind + '-'))) return null
+  if (castleGo(facts, ctx, bot) || (ctx.home?.ownerRequestedBuild && !ctx.home.built)) return null
+  if (stockpileMod.acquireBodyBusy(ctx)) return null
+  return require('./behaviours/castlefetch').shortOf(bot, ctx, kind) > 0 ? wait : null
+}
+
 // A capacity failure can make the next work step feasible without another
 // planner call. Use the existing stockpile step and give the original work
 // first refusal once its own hold is released.
 function capacityChoice(bot, ctx, facts, prev, status, finished, text, explicitPlan) {
   const blocked = stockpileMod.capacityFailure(prev, status)
-  if (!ctx?.capacityBank && !blocked) return null
+  const pending = pendingAcquireBank(bot, ctx, facts)
+  if (!ctx?.capacityBank && !blocked && !pending) return null
   const trip = stockpileMod.currentCapacityBank(ctx)
   const safe = !explicitPlan && facts.time === 'day' && !threatNear(bot)
   if (trip && safe && finished && stockpileMod.fallbackCapacityBank(bot, ctx, trip)) {
@@ -3489,22 +3511,30 @@ function capacityChoice(bot, ctx, facts, prev, status, finished, text, explicitP
   }
   if (ctx?.capacityBank && (!trip || !safe || finished)) stockpileMod.cancelCapacityBank(bot, ctx)
   if (!safe) return null
-  if (trip) {
-    if (!finished) return { action: 'stockpile', sprint: false, source: 'goal-fsm' }
-    if (!trip.ready || !MENU[trip.step].feasible(facts, bot, ctx) || failHolds(ctx, trip.step, text, bot)) return null
-    const choice = { step: trip.step, source: 'capacity', fsm: trip.step }
-    applyChoice(bot, ctx, facts, choice, prev, finished, 'inventory-banked', text)
-    noteChoice(bot, ctx, facts, [trip.step], choice, prev, status, 'inventory-banked', null, text, 0)
-    return { action: trip.step, sprint: false, source: 'goal-fsm' }
+  if (trip || (!blocked && pending && stockpileMod.acquireCanResume(bot, ctx, pending))) {
+    if (trip && !finished) return { action: 'stockpile', sprint: false, source: 'goal-fsm' }
+    const step = trip?.step || 'castlefetch'
+    if ((trip && !trip.ready) || !MENU[step].feasible(facts, bot, ctx) || failHolds(ctx, step, text, bot)) return null
+    if (!trip) stockpileMod.releaseAcquireCapacity(ctx, pending)
+    const why = trip ? 'inventory-banked' : 'inventory-room'
+    const choice = { step, source: 'capacity', fsm: step }
+    applyChoice(bot, ctx, facts, choice, prev, finished, why, text)
+    noteChoice(bot, ctx, facts, [step], choice, prev, status, why, null, text, 0)
+    return { action: step, sprint: false, source: 'goal-fsm' }
   }
-  const route = blocked && stockpileMod.capacityBankRoute(bot, ctx)
-  if (!route) return null
-  const hold = ctx.stepFail?.[prev]
-  if (!hold || hold.status !== status) return null
+  const waiting = pending && (!blocked || prev === 'castlefetch')
+  const hold = waiting ? pending : ctx.stepFail?.[prev]
+  if (!hold || (!waiting && hold.status !== status)) return null
+  if (waiting && Date.now() < (hold.probeAt || 0)) return null
+  const route = stockpileMod.capacityBankRoute(bot, ctx)
+  if (!route) {
+    if (waiting) hold.probeAt = Date.now() + 5000
+    return null
+  }
   if (ctx.goal?.commit?.step === prev) require('./commitment').commitFinished(bot, ctx, status)
   const choice = { step: 'stockpile', source: 'capacity', fsm: 'stockpile' }
   applyChoice(bot, ctx, facts, choice, prev, finished, 'inventory-full', text)
-  stockpileMod.startCapacityBank(bot, ctx, prev, hold, route)
+  stockpileMod.startCapacityBank(bot, ctx, waiting ? 'castlefetch' : prev, hold, route)
   noteChoice(bot, ctx, facts, ['stockpile'], choice, prev, status, 'inventory-full', null, text, 0)
   return { action: 'stockpile', sprint: false, source: 'goal-fsm' }
 }
@@ -3525,7 +3555,7 @@ async function decide(bot, ctx) {
   let status = (ctx && ctx.stepStatus) || null
   let finished = isFinished(status)
   const capacityOrder = orderedWork(ctx) || ctx?.llmOrder?.explicit || (ctx?.taskPlanArgs?.by && ctx.taskPlanArgs.by !== 'self')
-  if (ctx?.capacityBank && (capacityOrder || facts.time !== 'day' || threatNear(bot))) {
+  if (ctx?.capacityBank && (capacityOrder || facts.time !== 'day' || threatNear(bot) || !stockpileMod.currentCapacityBank(ctx))) {
     stockpileMod.cancelCapacityBank(bot, ctx)
     status = ctx.stepStatus
     finished = isFinished(status)
