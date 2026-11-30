@@ -219,6 +219,8 @@ function acquire(bot, ctx, item, n, path = [], alts = [item], construction = fal
       if (ctx.step === 'castlefetch' && require('./packroom').ordinaryStorageWork(ctx)) return 'failed:pack-full'
       return stock.tossJunk(bot, ctx, [...path, ...alts]) ? 'running' : 'failed:pack-full'
     }
+    if (!construction && ctx.step === 'castlefetch' && ctx.castleFetch?.kind === 'stone' &&
+        require('./packroom').ordinaryStorageWork(ctx) && require('../castle').isStone(item)) return 'castle-quarry'
     // A failed mine is remembered per item (mineFail holds only the last):
     // another episode goes to the hand dig / expedition, not the same mine.
     const nm = a.noMine && a.noMine[item]

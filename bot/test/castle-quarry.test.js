@@ -1,0 +1,230 @@
+'use strict'
+
+const { test } = require('node:test')
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
+const { Vec3 } = require('vec3')
+const castlefetch = require('../src/behaviours/castlefetch')
+const castle = require('../src/behaviours/castle')
+const { movementsToSettings } = require('../src/bridge')
+const memory = require('../src/memory')
+const enclosed = require('../src/enclosed')
+const egress = require('../src/temporary-egress')
+const quarry = require('../src/castle-quarry')
+const goal = require('../src/goal')
+const { isFinished } = require('../src/step')
+
+const v = (x, y, z) => new Vec3(x, y, z)
+const k = p => [p.x, p.y, p.z].join(',')
+const states = { air: 0, bedrock: 1, andesite: 2, dirt: 3, grass_block: 4, gravel: 5, water: 6 }
+
+function game(t) {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'castle-quarry-'))
+  const prevFile = process.env.BOT_MEMORY_FILE
+  process.env.BOT_MEMORY_FILE = path.join(tmp, 'quarry.json')
+  t.after(() => {
+    if (prevFile == null) delete process.env.BOT_MEMORY_FILE
+    else process.env.BOT_MEMORY_FILE = prevFile
+    fs.rmSync(tmp, { recursive: true, force: true })
+  })
+  const prior = process.env.BOT_BODY
+  process.env.BOT_BODY = 'baritone'
+  t.after(() => prior == null ? delete process.env.BOT_BODY : process.env.BOT_BODY = prior)
+  t.mock.method(castle, 'menuFact', () => 'stone-none')
+  const cells = new Map(), cuts = [], goals = [], native = []
+  const put = (p, name) => cells.set(k(p), name)
+  const entry = v(0, 40, 0)
+  const open = (p, head = 2) => { for (let i = 0; i <= head; i++) put(p.offset(0, i, 0), 'air') }
+  open(entry, 20)
+  open(entry.offset(0, 0, -1), 20)
+  const items = [{ name: 'stone_pickaxe', count: 1 }, { name: 'andesite', count: 0 }]
+  const bot = {
+    username: 'quarry', supportedFeatures: {}, supportsGuardedDig: true,
+    game: { dimension: 'overworld', minY: 0, height: 61 }, spawnPoint: entry, heldItem: items[0],
+    entity: { position: entry.offset(0.5, 0, 0.5), onGround: true }, entities: {}, players: {},
+    inventory: { items: () => items }, registry: { itemsByName: {}, blocksByName: {} },
+    blockAt(p) {
+      const n = cells.has(k(p)) ? cells.get(k(p)) : 'bedrock'
+      return n && { position: p, name: n, stateId: states[n], type: states[n], boundingBox: n === 'air' ? 'empty' : 'block' }
+    },
+    mine(...args) { native.push(args); return new Promise(() => {}) },
+    findBlocks: () => [], chat() {}, equip: async it => { bot.heldItem = it },
+    pathfinder: { goal: null, movements: { canDig: true, allowParkour: true, allow1by1towers: true, exclusionAreasBreak: [] },
+      isMoving() { return !!this.goal }, setGoal(g) {
+        this.goal = g
+        if (g) goals.push({ p: v(g.x, g.y, g.z), flags: movementsToSettings(this.movements, bot.registry) })
+      } },
+    async dig(b, _look, _face, check, guard) {
+      assert.equal(guard.dimension, bot.game.dimension)
+      assert.equal(guard.expectedStateId, b.stateId)
+      assert.ok(check())
+      await bot.beforeSend?.(b)
+      if (!guard.consume()) throw new Error('stale operation')
+      assert.equal(guard.consume(), false)
+      cuts.push({ p: b.position, name: b.name })
+      put(b.position, 'air')
+      if (b.name === 'andesite') items[1].count++
+    },
+  }
+  const ctx = { step: 'castlefetch', stepStatus: 'running', work: true, castleWord: { kind: 'stone', left: 3 },
+    castle: { site: v(150, 40, 150), rot: 0, blueprintVersion: 1, phase: 'body' } }
+  async function tick() {
+    castlefetch(bot, ctx)
+    await new Promise(resolve => setImmediate(resolve))
+    const g = bot.pathfinder.goal
+    if (g && Number.isInteger(g.x)) bot.entity.position = v(g.x + 0.5, g.y, g.z + 0.5)
+  }
+  async function run(n = 500) {
+    for (let i = 0; i < n && !isFinished(ctx.stepStatus); i++) await tick()
+    return ctx.stepStatus
+  }
+  return { bot, ctx, items, cuts, goals, native, put, open, tick, run, entry }
+}
+
+test('ordinary castlefetch collects a batch at the deep returnable face and walks back past a tempting shaft', async t => {
+  const f = game(t)
+  const ramp = [f.entry]
+  for (let i = 1; i <= 10; i++) {
+    const p = v(i, 40 - i, 0)
+    f.open(p)
+    ramp.push(p)
+  }
+  const end = ramp.at(-1)
+  const seam = [end.offset(1, 0, 0), end.offset(0, 0, 1), end.offset(0, 0, -1)]
+  for (const p of seam) f.put(p, 'andesite')
+  const shaft = v(-1, 32, 0)
+  f.open(shaft, 28)
+  f.put(shaft.offset(-1, 0, 0), 'andesite')
+  assert.equal(await f.run(), 'done')
+  assert.equal(f.items[1].count, 3)
+  assert.deepEqual(f.cuts.map(c => k(c.p)).sort(), seam.map(k).sort())
+  assert.deepEqual(f.bot.entity.position.floored(), f.entry)
+  assert.ok(f.goals.every(g => g.flags.allowBreak === 'false' && g.flags.allowPlace === 'false'))
+  assert.ok(f.goals.some(g => g.p.y === 30))
+  assert.equal(f.native.length, 0)
+  for (const p of ramp) assert.equal(f.bot.blockAt(p.offset(0, -1, 0)).name, 'bedrock')
+})
+
+test('natural overburden is opened as supported stairs only for a confirmed reachable stone seam', async t => {
+  const f = game(t)
+  // Two descending landings slope away from the outdoor entrance.
+  const first = f.entry.offset(1, -1, 0), landing = first.offset(1, 0, 0), second = landing.offset(1, -1, 0)
+  f.put(first, 'grass_block')
+  f.open(first.offset(0, 1, 0))
+  f.put(landing, 'dirt')
+  f.open(landing.offset(0, 1, 0))
+  f.put(second.offset(0, 2, 0), 'dirt')
+  f.put(second.offset(0, 1, 0), 'dirt')
+  f.put(second, 'andesite')
+  assert.equal(await f.run(), 'done')
+  assert.equal(f.items[1].count, 1)
+  assert.deepEqual(f.cuts.map(c => c.name), ['grass_block', 'dirt', 'dirt', 'dirt', 'andesite'])
+  assert.deepEqual(f.bot.entity.position.floored(), f.entry)
+  for (const p of [f.entry, first, second]) assert.equal(f.bot.blockAt(p.offset(0, -1, 0)).name, 'bedrock')
+})
+
+test('an isolated shaft, unknown side or unstable overburden cannot authorize a quarry cut', async t => {
+  const f = game(t)
+  const hole = v(-1, 31, 0)
+  f.open(hole, 29)
+  f.put(hole.offset(-1, 0, 0), 'andesite')
+  f.put(f.entry.offset(1, 0, 0), 'andesite')
+  f.put(f.entry.offset(1, 1, 0), 'gravel')
+  f.put(f.entry.offset(0, 0, 1), 'andesite')
+  f.put(f.entry.offset(0, 0, 2), null)
+  assert.equal(await f.run(), 'failed:quarry-no-supply')
+  assert.deepEqual(f.cuts, [])
+  assert.deepEqual(f.native, [])
+  assert.deepEqual(f.goals, [])
+})
+
+test('a replaced project or changed support immediately revokes a prepared guarded cut', async t => {
+  for (const change of ['project', 'floor', 'stop', 'state']) await t.test(change, async tt => {
+    const f = game(tt)
+    const p = f.entry.offset(1, 0, 0)
+    f.put(p, 'andesite')
+    f.bot.beforeSend = () => {
+      if (change === 'project') f.ctx.castle = { ...f.ctx.castle }
+      if (change === 'floor') f.put(f.entry.offset(0, -1, 0), 'dirt')
+      if (change === 'stop') f.ctx.work = false
+      if (change === 'state') f.put(p, 'dirt')
+    }
+    await f.run(8)
+    assert.deepEqual(f.cuts, [])
+    assert.deepEqual(f.native, [])
+  })
+})
+
+test('a process restart returns a partially funded leg to its saved entrance before releasing old egress work', async t => {
+  const f = game(t)
+  for (let i = 1; i <= 5; i++) f.open(f.entry.offset(i, -i, 0))
+  const end = f.entry.offset(5, -5, 0)
+  for (const p of [end.offset(1, 0, 0), end.offset(0, 0, 1)]) f.put(p, 'andesite')
+  for (let i = 0; i < 80 && f.items[1].count === 0; i++) await f.tick()
+  assert.equal(f.items[1].count, 1)
+  const restored = { work: true, step: 'castle', stepStatus: 'running' }
+  memory.restore(f.bot, restored)
+  assert.deepEqual(restored.castle.quarryEntrance, f.ctx.castle.quarryEntrance)
+  const entry = restored.castle.quarryEntrance
+  egress.noteQuarry(f.bot, restored)
+  f.bot.pathfinder.setGoal(null)
+  const before = f.goals.length
+  restored.paused = true
+  assert.equal(quarry.resume(f.bot, restored, Date.now()), null)
+  assert.equal(f.goals.length, before)
+  restored.paused = false
+  for (let i = 0; i < 50 && restored.castle.quarryEntrance; i++) {
+    enclosed.tick(f.bot, restored, Date.now(), quarry.resume)
+    const p = f.bot.pathfinder.goal
+    if (p) f.bot.entity.position = v(p.x + 0.5, p.y, p.z + 0.5)
+  }
+  assert.equal(egress.isQuarryReturn(f.bot, restored, Date.now()), false)
+  assert.deepEqual(f.bot.entity.position.floored(), f.entry)
+  assert.equal(f.cuts.length, 1)
+  assert.ok(entry)
+  assert.equal(restored.castle.quarryEntrance, undefined)
+  assert.equal(JSON.parse(fs.readFileSync(process.env.BOT_MEMORY_FILE)).castle.quarryEntrance, undefined)
+})
+
+test('no safe quarry stamps the site so a known castle chest can supply the next leg', async t => {
+  const f = game(t)
+  assert.equal(await f.run(), 'failed:quarry-no-supply')
+  assert.equal(f.ctx.castleFetchFailSite.kind, 'stone')
+  goal.recordOutcome(f.bot, f.ctx, {}, 'castlefetch', f.ctx.stepStatus, true, 'castle=stone-none')
+  f.ctx.castle.siteChest = { x: 2, y: 40, z: 2 }
+  assert.equal(castlefetch.demand(f.bot, f.ctx)?.hop, true)
+})
+
+test('a roofed start with no reachable outdoor stance releases the fetch without digging', async t => {
+  const f = game(t)
+  f.put(f.entry.offset(0, 3, 0), 'bedrock')
+  f.put(f.entry.offset(0, 3, -1), 'bedrock')
+  f.put(f.entry.offset(1, 0, 0), 'andesite')
+  assert.equal(await f.run(), 'failed:quarry-no-entrance')
+  assert.equal(f.ctx.castleFetch, null)
+  assert.deepEqual(f.cuts, [])
+  assert.deepEqual(f.goals, [])
+})
+
+test('a peer who cuts the selected face first cannot create a phantom pickup or a second dispatch', async t => {
+  const f = game(t)
+  const first = f.entry.offset(1, 0, 0)
+  const second = f.entry.offset(-1, 0, 0)
+  f.put(first, 'andesite')
+  f.put(second, 'andesite')
+  f.bot.beforeSend = b => { if (k(b.position) === k(first)) f.put(first, 'air') }
+  assert.equal(await f.run(), 'done')
+  assert.equal(f.items[1].count, 1)
+  assert.deepEqual(f.cuts.map(c => k(c.p)), [k(second)])
+})
+
+test('a full inventory with room only in the wrong stack returns capacity to banking', async t => {
+  const f = game(t)
+  f.items[1] = { name: 'dirt', count: 32 }
+  while (f.items.length < 36) f.items.push({ name: 'bone', count: 64 })
+  f.put(f.entry.offset(1, 0, 0), 'andesite')
+  assert.equal(await f.run(), 'failed:castlefetch-pack-full')
+  assert.deepEqual(f.cuts, [])
+})

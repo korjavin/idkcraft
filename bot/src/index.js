@@ -546,7 +546,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
       // A live stall-chooser pick (task.js genericTick) preempts the enclosed/recover reflexes.
       const stallPick = !!(ctx.stallPreempt && ctx.stallPreempt.until > Date.now())
       if (storageWalk || ctx.deforest || urgentFight(state) || stallPick) enclosed.suspendTemporaryEgress(bot, ctx)
-      else if (enclosed.tick(bot, ctx)) {
+      else if (enclosed.tick(bot, ctx, now(), require('./castle-quarry').resume)) {
         cancelCapacityBank(bot, ctx)
         unstick.suspend(bot, ctx)
         console.log(`decision source=escalation action=enclosed sprint=false dist=none ${pathSuffix()}`)

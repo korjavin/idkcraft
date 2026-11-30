@@ -803,6 +803,10 @@ function castleFetchWhy(facts, bot, ctx) {
   if (typeof w !== 'string') return 'no castle word'
   if (facts.time !== 'day') return 'night'
   if (lowHpGated(bot, facts, ctx)) return 'low health' // vmzq.49: eat first, then climb (.51: bounded)
+  // Keep the verified return leg until its own entrance handoff. Night and health still preempt.
+  const quarry = ctx?.castleFetch?.quarryTrip
+  if (quarry && ctx.step === 'castlefetch' && ctx.stepStatus === 'running' && quarry.gen === stepGen(ctx) &&
+      quarry.project === ctx.castle && !ctx.castle.parked && require('./behaviours/packroom').ordinaryStorageWork(ctx)) return null
   // Blocked (g0z.23): the gated kind (menuFact keeps it on castleWord)
   // still wants its batch while the build stands.
   let kind = null
