@@ -261,7 +261,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
     else if (ctx.autonomous) {
       noteStay()
       // prod 2026-11-19: 'follow me'/'flat' outlived the owner and 3 bots idled an hour alone.
-      if (!ctx.work && !swarmHelper && (followName || (ctx.flat && ctx.flat.parked))) { console.log('nobody online: autonomous, back to work'); startWork() }
+      if (!ctx.work && !swarmHelper && (followName || (ctx.flat && ctx.flat.parked))) { console.log('nobody online: autonomous, back to work'); startWork('resume') }
     } else noteEmpty()
   }
   // Tear-down for the join loop: after our own quit() the old ticker must
@@ -310,9 +310,12 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
     // that ends the walk mid-phase restores digging at once (8kc e3/e5).
     try { body.claimBody(bot, ctx, (ctx.body && ctx.body.owner) || 'idle') } catch (_) { /* lease best-effort */ }
   }
-  function startWork() {
+  function startWork(mode) {
     if (swarmHelper) return flatMod.SWARM_HELPER_LINE // tpd1: refused, nothing changes
-    clearPendingSearch(ctx)
+    // Automatic work resumption continues an accepted fleet order, including
+    // a listener still waiting for a peer. The search checks the ticket each tick.
+    const pending = ctx.pendingSearch
+    if (mode !== 'resume' || pending?.kind !== 'castle' || !pending.ticket) clearPendingSearch(ctx)
     clearStuck()
     resetNightStep()
     homeMod.releaseMeet(bot, ctx) // inside: the exit legs run before the first work path (jr2.3)
@@ -763,7 +766,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
     const followWaiting = !target && followName && worker.players(bot)[resolvePlayer(bot, followName)]
     // A visible player with skipped work resumes it at once (one-shot):
     // sighting is the normal end of the homing walk, arrival the other.
-    if (target && ctx.resumeWork && !followName) startWork()
+    if (target && ctx.resumeWork && !followName) startWork('resume')
     if (target && !ctx.recovery && ctx.stuck && ctx.stuck.by === 'home') {
       // Sighting ends the homing walk: drop the fact AND its still streak,
       // or it re-raises by=home this same tick (the key flips later).
@@ -783,7 +786,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
       // A pending follow order keeps the unseen latch: stand until the
       // player is visible instead of oscillating work-vs-home.
       if (!followWaiting) {
-        if (ctx.resumeWork && !followName) startWork()
+        if (ctx.resumeWork && !followName) startWork('resume')
         ctx.unseenTicks = 0
       }
     } else if (!target && (rosterOnline || ctx.autonomous) && (!ctx.work || followWaiting) && !ctx.bring && !ctx.deforest && !(ctx.flat && !ctx.flat.parked) && !ctx.comehome && !ctx.gocastle) {
@@ -1735,7 +1738,7 @@ function runOnce({ host, port, username, tickMs, brain, leaveAfterMs, followName
       const followedNow = ticker && typeof ticker.getFollowName === 'function' && ticker.getFollowName()
       // tpd1: a swarm helper parks until a flat order (stand still, no homing walk).
       if (flatMod.swarmHelper()) ticker.stop()
-      else if ((!tickCtx || (tickCtx.unseenTicks || 0) < UNSEEN_HOME_TICKS) && !followName && !followedNow) ticker.work()
+      else if ((!tickCtx || (tickCtx.unseenTicks || 0) < UNSEEN_HOME_TICKS) && !followName && !followedNow) ticker.work('resume')
       if (!standalone && typeof ticker.resumeFlat === 'function') ticker.resumeFlat() // vewo.8: after the follow/stop above
       ticker.start()
     })

@@ -171,7 +171,7 @@ function createOrders(box) {
         if (ctx.farmBuild) delete ctx.farmBuild.deferredForCastle
         try { memory.save(bot, ctx) } catch (_) { /* memory best-effort */ }
       }
-      return startWork() // a swarm helper's refusal line, else undefined
+      return startWork(next) // a swarm helper's refusal line, else undefined
     },
     // Home site (epic rw4.4): 'build here' and spawn adoption replace the
     // site. Fail counts reset with it — a new origin is a new plan — but
