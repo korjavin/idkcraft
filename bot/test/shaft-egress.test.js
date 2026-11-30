@@ -1,0 +1,207 @@
+'use strict'
+
+const { test } = require('node:test')
+const assert = require('node:assert/strict')
+const { Vec3 } = require('vec3')
+const { setup, names, key } = require('./fixtures/fleet-castle')
+const fleet = require('../src/fleet-castle')
+const enclosed = require('../src/enclosed')
+const record = require('../src/shaft-egress-record')
+const shaft = require('../src/shaft-egress')
+
+const id = { stone: 1, air: 0, dirt: 10, cobblestone: 14 }
+const cap = new Vec3(10, 63, 0)
+const file = '.shelter-shaft-egress'
+
+function fixture(t, startY = 50) {
+  t.mock.method(console, 'log', () => {})
+  const { client, blocks } = setup(t)
+  const { bot, ctx, ticker } = client(names[0])
+  ticker.work()
+  bot.supportsGuardedDig = true
+  bot.game.minY = -64
+  bot.game.height = 384
+  bot.players = {}
+  bot.entities = {}
+  bot.entity.position = new Vec3(10.5, startY, 0.5)
+  bot.entity.onGround = true
+  bot.food = bot.health = 20
+  bot.registry = { blocksByName: Object.fromEntries(Object.entries(id).map(([name, defaultState]) => [name, { defaultState }])),
+    itemsByName: { dirt: {}, cobblestone: {}, stone: {} } }
+  for (let y = startY; y <= 62; y++) blocks.set(key(new Vec3(10, y, 0)), 'air')
+  blocks.set(key(cap), 'cobblestone')
+  if (startY === 50) for (const [x, z] of [[8, -1], [9, -1], [9, 0]]) {
+    for (const y of [50, 51]) blocks.set(key(new Vec3(x, y, z)), 'air')
+  }
+  const initial = new Map(blocks)
+  const inventory = { dirt: 32, stone_pickaxe: 1 }
+  const pending = []
+  bot.inventory.items = () => Object.entries(inventory).map(([name, count]) => ({ name, count })).filter(i => i.count > 0)
+  bot.inventory.emptySlotCount = () => 10
+  bot.blockAt = p => {
+    const name = blocks.get(key(p)) ?? (p.y < 64 ? 'stone' : 'air')
+    return { position: p.floored(), stateId: id[name], name, boundingBox: name === 'air' ? 'empty' : 'block' }
+  }
+  bot.equip = async (item) => { bot.heldItem = item }
+  bot.pathfinder.bestHarvestTool = () => bot.inventory.items().find(i => i.name === 'stone_pickaxe')
+  bot.pathfinder.setGoal = function (g) {
+    this.goal = g
+    if (g) bot.entity.position = new Vec3(g.x + 0.5, g.y, g.z + 0.5)
+  }
+  bot.setControlState = (control, value) => {
+    if (control !== 'jump' || !value) return
+    bot.entity.onGround = false
+    bot.entity.position.y += 1.15
+  }
+  bot.placeBlock = async (ref, face, { canPlace }) => {
+    assert.ok(canPlace(), 'exact guarded placement denied')
+    const newPos = ref.position.plus(face)
+    assert.equal(bot.blockAt(newPos).name, 'air')
+    const placed = bot.heldItem.name
+    assert.ok(inventory[placed] > 0)
+    inventory[placed]--
+    blocks.set(key(newPos), placed)
+    pending.push(['place', newPos.y, placed])
+    if (placed === 'dirt') {
+      bot.entity.onGround = true
+      bot.entity.position.y = newPos.y + 1
+    }
+  }
+  bot.dig = async (b, _look, _face, safe, permit) => {
+    assert.ok(safe() && permit.consume(), 'exact guarded dig denied')
+    assert.equal(b.stateId, permit.expectedStateId)
+    assert.equal(bot.blockAt(b.position).stateId, b.stateId)
+    assert.equal(bot.entity.onGround, true)
+    assert.ok(b.position.y !== bot.entity.position.y - 1 || bot.entity.position.x >= 12)
+    pending.push(['dig', b.position.y, b.name])
+    if (b.name === 'cobblestone') inventory.cobblestone = 1
+    blocks.set(key(b.position), 'air')
+  }
+  const anchor = fleet.publish(bot, fleet.begin(bot), { site: { x: 25, y: 64, z: 0 }, rot: 0, blueprintVersion: 2 })
+  ctx.castle = { ...anchor, phase: 'prep', blocked: {} }
+  ctx.step = 'gocastle'
+  ctx.stepStatus = 'failed:castle-surface-route'
+  const verify = () => {
+    for (const [k, name] of initial) assert.equal(blocks.get(k), name, k)
+    assert.equal(blocks.size, initial.size)
+    assert.equal(record.read(bot, file), null)
+  }
+  return { bot, ctx, ticker, blocks, inventory, pending, verify, authorize: () => assert.equal(record.receipt(bot, bot.blockAt(cap), ctx.castle.fleetId), true) }
+}
+
+async function advance(bot, ctx, now) {
+  const result = enclosed.tick(bot, ctx, now, undefined, true)
+  await new Promise(resolve => setImmediate(resolve))
+  return result
+}
+
+test('ordinary enclosure returns through the surveyed shaft, reloads the durable job and restores its exact terrain', async t => {
+  const { bot, ctx, pending, inventory, verify, authorize } = fixture(t)
+  assert.equal(shaft.plan(bot, ctx, bot.entity.position.floored()), null)
+  authorize()
+  const start = Date.now()
+  let context = ctx
+  for (let i = 0; i < 70; i++) {
+    await advance(bot, context, start + i * 250)
+    if (context === ctx && bot.entity.position.y === 56 && record.read(bot, file)?.supports.length === 1) {
+      enclosed.suspendTemporaryEgress(bot, ctx)
+      context = { ...ctx }
+    }
+    if (pending.length && !record.read(bot, file)) break
+  }
+  assert.notEqual(context, ctx)
+  assert.deepEqual(bot.entity.position.floored(), new Vec3(12, 64, 0))
+  assert.equal(pending.filter(a => a[0] === 'dig' && a[2] === 'cobblestone').length, 1)
+  assert.equal(pending.filter(a => a[0] === 'place' && a[2] === 'dirt').length, 14)
+  assert.equal(inventory.cobblestone, 0)
+  verify()
+})
+
+test('missing provenance and insufficient support stock never change the enclosed world', async t => {
+  const { bot, ctx, pending, inventory, authorize } = fixture(t)
+  const start = Date.now()
+  assert.equal(await advance(bot, ctx, start), false)
+  assert.deepEqual(pending, [])
+  authorize()
+  inventory.dirt = 2
+  assert.equal(await advance(bot, ctx, start + 31000), false)
+  assert.equal(record.read(bot, file), null)
+  assert.deepEqual(pending, [])
+})
+
+test('a surveyed receipt cannot authorize a different project, owner, world or block state', t => {
+  const { bot, ctx, authorize } = fixture(t)
+  authorize()
+  const path = '.shelter-shaft-cap'
+  const original = record.read(bot, path)
+  for (const change of [{ owner: 'another' }, { project: 'old' }, { world: 'another-world' }, { cap: { ...original.cap, state: 10 } }]) {
+    assert.ok(record.write(bot, path, { ...original, ...change }))
+    assert.equal(shaft.plan(bot, ctx, bot.entity.position.floored()), null)
+  }
+  assert.ok(record.write(bot, path, { ...original, source: 'surveyed-current' }))
+  assert.ok(shaft.plan(bot, ctx, bot.entity.position.floored()))
+})
+
+test('paused and occupied shaft operations keep their journal and never dispatch a delayed placement', async t => {
+  const { bot, ctx, pending, authorize } = fixture(t)
+  authorize()
+  const start = Date.now()
+  const equip = bot.equip
+  let release
+  bot.equip = i => new Promise(resolve => { release = () => resolve(equip(i)) })
+  assert.equal(await advance(bot, ctx, start), true)
+  assert.ok(release)
+  ctx.paused = true
+  enclosed.suspendTemporaryEgress(bot, ctx)
+  release()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(pending, [])
+  assert.deepEqual(record.read(bot, file).supports, [])
+  ctx.paused = false
+  bot.equip = equip
+  bot.players.Peer = { username: 'Peer', entity: { position: new Vec3(9.5, 50, 0.5) } }
+  assert.equal(await advance(bot, ctx, start + 1000), true)
+  assert.deepEqual(pending, [])
+  delete bot.players.Peer
+  assert.equal(await advance(bot, ctx, start + 32000), true)
+  assert.deepEqual(pending, [['place', 50, 'dirt']])
+})
+
+test('dawn recovers from a known three-deep night shelter before handing over the body', async t => {
+  const { bot, ctx, pending, authorize } = fixture(t, 61)
+  authorize()
+  ctx.step = 'shelter'
+  ctx.stepStatus = 'running'
+  ctx.shelter = { dugIn: true }
+  ctx.inShelter = true
+  ctx.body = { owner: 'shelter' }
+  bot.time.timeOfDay = 14500
+  assert.equal(await advance(bot, ctx, Date.now()), false)
+  assert.deepEqual(pending, [])
+  bot.time.timeOfDay = 6000
+  assert.equal(await advance(bot, ctx, Date.now()), true)
+  assert.deepEqual(pending, [['dig', 63, 'cobblestone']])
+})
+
+test('ordinary ticker cancels the prepared shaft jump during urgent combat', async t => {
+  const { bot, ctx, ticker, inventory, pending, authorize } = fixture(t)
+  authorize()
+  ctx.autonomous = true
+  ctx.adoptDone = true
+  ctx.gosite = { surface: { project: ctx.castle, at: bot.entity.position.floored() } }
+  const equip = bot.equip
+  let release
+  bot.equip = i => new Promise(resolve => { release = () => resolve(equip(i)) })
+  assert.equal((await ticker.tick()).decision.action, 'enclosed')
+  assert.ok(release)
+  inventory.diamond_sword = 1
+  bot.heldItem = { name: 'diamond_sword', count: 1 }
+  bot.attack = () => {}
+  bot.lookAt = async () => {}
+  bot.entities[9] = { id: 9, name: 'zombie', type: 'mob', position: new Vec3(10.6, 50, 0.5), onGround: true, isValid: true }
+  assert.equal((await ticker.tick()).decision.action, 'fight')
+  release()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(pending, [])
+  assert.deepEqual(record.read(bot, file).supports, [])
+})

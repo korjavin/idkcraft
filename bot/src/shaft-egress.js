@@ -1,0 +1,431 @@
+'use strict'
+
+const { Vec3 } = require('vec3')
+const { setTimeout: delay } = require('node:timers/promises')
+const { terrain: T } = require('./temporary-egress')
+const record = require('./shaft-egress-record')
+const flat = require('./behaviours/flat')
+const { ordinaryStorageWork } = require('./behaviours/packroom')
+const { isOwnPlaced, inHouseFootprint, protectedReason } = require('./behaviours/util')
+const blueprint = require('./castle')
+const farm = require('./farm-plan')
+const fleet = require('./fleet-castle')
+const memory = require('./memory')
+const { timeWord } = require('./site')
+
+const STEPS = [[1, 0], [-1, 0], [0, 1], [0, -1]]
+const JOB = '.shelter-shaft-egress'
+const MAX_RISE = 16
+const POCKET_RADIUS = 6
+const RETRY_MS = 30000
+const PICKUP_MS = 12000
+const WALK_KEY = 'shaft-egress-walk'
+const TOP = new Vec3(0, 1, 0)
+const NATURAL_CAPS = new Set(['dirt', 'stone', 'andesite', 'diorite', 'granite', 'tuff', 'deepslate', 'calcite'])
+const states = new WeakMap()
+
+const isCell = p => [p?.x, p?.y, p?.z].every(Number.isSafeInteger)
+const atY = (base, y) => T.shift(base, 0, y - base.y)
+const exactAir = (bot, p) => {
+  const air = bot.registry?.blocksByName?.air?.defaultState
+  return Number.isSafeInteger(air) && T.at(bot, p)?.stateId === air
+}
+const matches = (bot, p) => T.at(bot, p)?.stateId === p.state
+const grounded = (bot, p) => bot.entity.onGround === true && T.same(T.feet(bot), p)
+const item = (bot, name) => bot.inventory.items().find(i => i.name === name && i.count > 0)
+const full = b => T.solid(b) || (b?.boundingBox === 'block' && (b.name === 'grass_block' || b.name.endsWith('_ore')))
+const countDirt = bot => bot.inventory.items().reduce((n, i) => n + (i.name === 'dirt' ? i.count : 0), 0)
+
+function exactPlaceable(bot, b) {
+  return Number.isSafeInteger(b.stateId) && bot.registry.blocksByName[b.name]?.defaultState === b.stateId &&
+    !!bot.registry.itemsByName[b.name]
+}
+
+function allowed(bot, ctx) {
+  const c = ctx.castle
+  const shelterExit = ctx.step === 'shelter' && ctx.shelter?.dugIn
+  return ordinaryStorageWork(ctx) && ctx.castle?.fleetProject && c.phase === 'prep' && !c.parked &&
+    (!ctx.inShelter || shelterExit) && !ctx.retreat && !ctx.capacityBank && !ctx.toolPrepActive && !ctx.castleBuildFlight &&
+    !ctx.buildCellsInFlight && !ctx.placeInFlight && !ctx.digInFlight &&
+    !ctx.castleFetchInFlight && !ctx.castleFetchMine && !(ctx.home?.ownerRequestedBuild && !ctx.home.built) &&
+    (!ctx.body?.owner || ['idle', 'work', 'recover'].includes(ctx.body.owner) || (shelterExit && ctx.body.owner === 'shelter')) &&
+    bot.supportsGuardedDig === true && timeWord(bot) === 'day'
+}
+
+function unclaimed(bot, ctx, p) {
+  try {
+    const saved = memory.personalSites(bot, true)
+    for (const c of [ctx.castle, ...(ctx.knownCastles || []), ...saved.castles]) {
+      if (c?.site && blueprint.onSite(c, { ...p, y: c.site.y })) return false
+    }
+    for (const home of [ctx.home, ...saved.homes]) if (inHouseFootprint(home, p)) return false
+    for (const f of [ctx.farmBuild, ...saved.farms]) {
+      const s = f?.site || f?.at
+      if (s && p.x >= s.x - 1 && p.x <= s.x + farm.W && p.z >= s.z - 1 && p.z <= s.z + farm.D) return false
+    }
+    return true
+  } catch (_) { return false }
+}
+
+function clearSky(bot, p) {
+  const limit = bot.game?.minY + bot.game?.height
+  if (!Number.isSafeInteger(limit) || limit <= p.y + 2) return false
+  for (let y = p.y; y < limit; y++) if (!T.air(T.at(bot, atY(p, y)))) return false
+  return true
+}
+
+function sides(bot, base, cap) {
+  const guards = []
+  for (let y = base.y; y <= cap.y + 1; y++) {
+    for (const [dx, dz] of STEPS) {
+      const p = T.shift(atY(base, y), dx, 0, dz)
+      const b = T.at(bot, p)
+      // Short lower recesses are part of the observed pocket. A high side
+      // exit needs its own route proof and is outside this straight shaft.
+      if (!Number.isSafeInteger(b?.stateId) || (!full(b) && (!T.air(b) || (y > base.y + 2 && y <= cap.y)))) return null
+      guards.push({ ...p, state: b.stateId })
+    }
+  }
+  return guards
+}
+
+function peerInShaft(bot, j) {
+  return Object.values(bot.players || {}).some(player => {
+    if (player?.username === bot.username || player?.entity === bot.entity) return false
+    const p = T.feet({ entity: player?.entity })
+    return p && (j.pocket.some(stand => T.same(stand, p)) ||
+      (Math.abs(p.x - j.base.x) <= 1 && Math.abs(p.z - j.base.z) <= 1 && p.y < j.landing.y && p.y >= j.base.y - 1))
+  }) || j.pocket.some(p => flat.cellOccupiedByMob(bot, p.x, p.y, p.z))
+}
+
+function ownership(bot, ctx, b, permit) {
+  if (NATURAL_CAPS.has(b.name) && protectedReason(bot, b, { ...ctx, recovery: null, castleClear: false }) === null) return 'natural'
+  if (b.name !== 'cobblestone') return null
+  if (isOwnPlaced(ctx, b) || (permit?.v === 1 && permit.world === T.identity(bot) && permit.owner === bot.username &&
+      permit.project === ctx.castle.fleetId && ['server-confirmed', 'surveyed-current'].includes(permit.source) &&
+      permit.cap?.name === b.name && permit.cap.state === b.stateId && T.same(permit.cap, b.position))) return 'owned'
+  return null
+}
+
+function plan(bot, ctx, from) {
+  const seen = T.routes(bot, from, POCKET_RADIUS)
+  if (!seen.size || seen.size > 12) return null
+  let permit
+  try { permit = record.read(bot, '.shelter-shaft-cap') } catch (_) { return null }
+  for (const { p: base } of seen.values()) {
+    let b, rise = 0
+    while (rise <= MAX_RISE && exactAir(bot, atY(base, base.y + rise))) rise++
+    if (rise < 2 || rise > MAX_RISE) continue
+    const cap = atY(base, base.y + rise)
+    b = T.at(bot, cap)
+    if (!full(b) || !exactPlaceable(bot, b) || !unclaimed(bot, ctx, cap)) continue
+    const proof = ownership(bot, ctx, b, permit)
+    if (!proof) continue
+    const ring = sides(bot, base, cap)
+    if (!ring || !clearSky(bot, T.shift(cap, 0, 1))) continue
+    for (const [dx, dz] of STEPS) {
+      const landing = T.stance(bot, T.shift(cap, dx, 1, dz))
+      const exit = landing && T.stance(bot, T.shift(landing, dx, 0, dz))
+      if (!exit || !clearSky(bot, landing) || T.routeObstruction(bot, [landing, exit])) continue
+      const floor = T.at(bot, T.shift(base, 0, -1))
+      if (!Number.isSafeInteger(floor?.stateId) || !full(floor)) continue
+      const j = { v: 1, owner: bot.username, world: T.identity(bot), project: ctx.castle.fleetId, base, cap: { ...cap, name: b.name, state: b.stateId },
+        proof, landing, exit, ring, floor: floor.stateId, pocket: [...seen.values()].map(({ p }) => p), supports: [], opened: false }
+      if (!peerInShaft(bot, j)) return j
+    }
+  }
+  return null
+}
+
+function valid(j) {
+  const { base, cap, landing, exit, pocket, ring, supports, pending } = j || {}
+  if (!(j?.v === 1 && typeof j.world === 'string' && typeof j.owner === 'string' && typeof j.project === 'string' &&
+    [base, cap, landing, exit].every(isCell) && base.x === cap.x && base.z === cap.z &&
+    cap.y - base.y >= 2 && cap.y - base.y <= MAX_RISE && landing.y === cap.y + 1 && exit.y === landing.y &&
+    Math.abs(base.x - landing.x) + Math.abs(base.z - landing.z) === 1 && exit.x === 2 * landing.x - cap.x && exit.z === 2 * landing.z - cap.z &&
+    typeof j.opened === 'boolean' && [j.floor, cap.state, landing.floor, exit.floor].every(Number.isSafeInteger) &&
+    (NATURAL_CAPS.has(cap.name) ? j.proof === 'natural' : cap.name === 'cobblestone' && j.proof === 'owned') &&
+    Array.isArray(pocket) && pocket.length > 0 && pocket.length <= 12 && pocket.every(p => isCell(p) && p.y === base.y) && pocket.some(p => T.same(p, base)) &&
+    Array.isArray(ring) && ring.length === 4 * (cap.y - base.y + 2) && ring.every(p => isCell(p) && Number.isSafeInteger(p.state)) &&
+    Array.isArray(supports) && supports.length <= 2 && supports.every((y, i) => Number.isSafeInteger(y) && y >= base.y &&
+      y <= (j.opened ? cap.y : cap.y - 3) && (!i || y === supports[i - 1] + 1)))) return false
+  if (!ring.every((p, i) => {
+    const [dx, dz] = STEPS[i % STEPS.length]
+    return p.x === base.x + dx && p.y === base.y + Math.floor(i / STEPS.length) && p.z === base.z + dz
+  })) return false
+  if (!pending) return true
+  if (!Number.isSafeInteger(pending.y) || pending.y < base.y || pending.y > cap.y) return false
+  if (pending.op === 'open') return !j.opened && pending.y === cap.y
+  if (pending.op === 'restore') return j.opened && !supports.length && pending.y === cap.y
+  if (pending.op === 'clear') return supports.includes(pending.y)
+  return pending.op === 'stage' && supports.length <= 1 && pending.y <= (j.opened ? cap.y : cap.y - 3) &&
+    (!supports.length ? pending.y === base.y : pending.y === supports[0] + 1)
+}
+
+function state(bot, ctx) {
+  let s = states.get(ctx)
+  if (!s) {
+    s = { active: false, epoch: 0, job: null }
+    try { s.job = record.read(bot, JOB); if (s.job && !valid(s.job)) throw Error('invalid shaft journal') }
+    catch (_) { s.job = null; s.error = true; console.log('shaft egress held: unreadable journal') }
+    states.set(ctx, s)
+  }
+  return s
+}
+
+function save(bot, s, next) {
+  if (!record.write(bot, JOB, next)) { s.error = true; return false }
+  s.job = next
+  return true
+}
+
+function stopWalk(bot, ctx) {
+  if (ctx.lastGoalKey === WALK_KEY) T.clearWalk(bot, ctx)
+}
+
+function suspend(bot, ctx) {
+  const s = states.get(ctx)
+  if (!s?.active) return
+  s.active = false
+  s.epoch++
+  stopWalk(bot, ctx)
+  if (s.jumping) bot.setControlState?.('jump', false)
+  if (s.digging) bot.stopDigging?.()
+}
+
+function hold(bot, ctx, s, now, reason, retryMs = RETRY_MS) {
+  stopWalk(bot, ctx)
+  if (s.reason !== reason) console.log(`shaft egress held: ${reason}`)
+  s.reason = reason
+  s.retryAt = now + retryMs
+  return true
+}
+
+function current(bot, ctx, s, j) {
+  return s.active && allowed(bot, ctx) && j.owner === bot.username && j.world === T.identity(bot) &&
+    j.project === ctx.castle.fleetId && fleet.isCurrent(bot, ctx.castle) && !peerInShaft(bot, j) &&
+    j.ring.every(p => matches(bot, p)) && unclaimed(bot, ctx, j.cap)
+}
+
+function localJob(bot, ctx, j, here) {
+  return j?.owner === bot.username && j.world === T.identity(bot) && j.project === ctx.castle.fleetId && here &&
+    Math.abs(here.x - j.base.x) + Math.abs(here.z - j.base.z) <= POCKET_RADIUS && here.y >= j.base.y - 1 && here.y <= j.exit.y + 2
+}
+
+function knownDawn(bot, ctx, here) {
+  if (ctx.step !== 'shelter' || !ctx.shelter?.dugIn || !here) return false
+  const cap = T.at(bot, T.shift(here, 0, 2))
+  if (!full(cap)) return false
+  try { return !!ownership(bot, ctx, cap, record.read(bot, '.shelter-shaft-cap')) }
+  catch (_) { return false }
+}
+
+// The ordinary watchdog may clear a stale task while the actor still
+// needs its own shelter exit. Survival and explicit orders still win.
+function priority(bot, ctx) {
+  if (!allowed(bot, ctx)) return false
+  const here = T.feet(bot)
+  const s = state(bot, ctx)
+  return ((!s.error && localJob(bot, ctx, s.job, here)) || knownDawn(bot, ctx, here)) && fleet.isCurrent(bot, ctx.castle)
+}
+
+function mutate(bot, ctx, s, now, run, stageTarget) {
+  const epoch = s.epoch
+  const live = () => s.epoch === epoch && current(bot, ctx, s, s.job)
+  s.busy = true
+  void (async () => {
+    try { await run(live) }
+    catch (e) {
+      if (s.epoch === epoch) {
+        const key = stageTarget && T.key(stageTarget)
+        if (key !== s.stageFailure?.key) s.stageFailure = { key, count: 0 }
+        const quick = stageTarget && exactAir(bot, stageTarget) && ++s.stageFailure.count <= 2
+        hold(bot, ctx, s, now, `interaction ${e.code === 'STALE_INTERACTION' ? 'interrupted' : 'unconfirmed'}`, quick ? 1000 : RETRY_MS)
+      }
+    }
+    finally { s.digging = s.busy = false }
+  })()
+  return true
+}
+
+function supportState(bot, j, y) {
+  return y === j.base.y - 1 ? j.floor : j.supports.includes(y) ? bot.registry.blocksByName.dirt.defaultState : null
+}
+
+function placeSupport(bot, ctx, s, here, now) {
+  const j = s.job
+  const dirt = item(bot, 'dirt')
+  const target = atY(j.base, here.y)
+  const floor = T.at(bot, T.shift(target, 0, -1))
+  const footing = supportState(bot, j, here.y - 1)
+  if (!dirt || footing === null || floor?.stateId !== footing || !exactAir(bot, target) ||
+      !exactAir(bot, T.shift(target, 0, 1)) || !exactAir(bot, T.shift(target, 0, 2))) {
+    return hold(bot, ctx, s, now, 'support material, footing or jump clearance unavailable')
+  }
+  stopWalk(bot, ctx)
+  return mutate(bot, ctx, s, now, async live => {
+    const epoch = s.epoch
+    await bot.equip(dirt, 'hand')
+    if (!live() || !grounded(bot, here) || bot.heldItem?.name !== 'dirt') return
+    const rising = () => {
+      const p = bot.entity.position
+      return bot.entity.onGround === false && Math.floor(p.x) === here.x && Math.floor(p.z) === here.z &&
+        p.y >= here.y + 0.9 && p.y <= here.y + 1.4 &&
+        exactAir(bot, target) && matches(bot, { ...floor.position, state: footing })
+    }
+    s.jumping = true
+    try {
+      bot.setControlState('jump', true)
+      const until = Date.now() + 1200
+      while (s.epoch === epoch && !rising() && Date.now() < until) await delay(25)
+      if (s.epoch !== epoch) return
+      bot.setControlState('jump', false)
+      if (!rising()) throw Error('unconfirmed jump')
+      await bot.placeBlock(floor, TOP, {
+        canPlace: () => live() && rising() && bot.heldItem?.name === 'dirt' && exactAir(bot, T.shift(target, 0, 1)) &&
+          exactAir(bot, T.shift(target, 0, 2)) && !flat.cellOccupiedByMob(bot, target.x, target.y, target.z) &&
+          save(bot, s, { ...j, pending: { op: 'stage', y: here.y } }),
+      })
+      if (j.world === T.identity(bot) && matches(bot, { ...target, state: bot.registry.blocksByName.dirt.defaultState })) {
+        save(bot, s, { ...j, supports: [...j.supports, here.y], pending: null })
+      }
+    } finally {
+      if (s.epoch === epoch) bot.setControlState('jump', false)
+      s.jumping = false
+    }
+  }, target)
+}
+
+function dig(bot, ctx, s, target, here, now, opening = false) {
+  const j = s.job
+  const b = T.at(bot, target)
+  const outside = T.same(here, j.exit)
+  const footing = outside ? j.exit.floor : supportState(bot, j, here.y - 1)
+  const floor = { ...T.shift(here, 0, -1), state: footing }
+  const expected = opening ? j.cap.state : bot.registry.blocksByName.dirt.defaultState
+  if (!b || b.stateId !== expected || footing === null || !matches(bot, floor)) return hold(bot, ctx, s, now, 'dig footing or exact block changed')
+  const tool = opening && b.name === 'cobblestone' ? bot.pathfinder.bestHarvestTool?.(b) : null
+  if (opening && b.name === 'cobblestone' && (!/_pickaxe$/.test(tool?.name || '') ||
+      (!item(bot, b.name) && !(bot.inventory.emptySlotCount?.() > 0)))) return hold(bot, ctx, s, now, 'cap pickup needs a working pick or an inventory slot')
+  return mutate(bot, ctx, s, now, async live => {
+    if (tool) await bot.equip(tool, 'hand')
+    const safe = () => live() && grounded(bot, here) && matches(bot, floor) && T.at(bot, target)?.stateId === expected &&
+      !T.occupied(bot, target) && (!tool || /_pickaxe$/.test(bot.heldItem?.name || '')) &&
+      (opening ? (here.y === target.y - 2 && (j.cap.name === 'cobblestone' || item(bot, j.cap.name))) :
+        (j.supports.includes(target.y) && (outside || here.y === target.y + 2)))
+    if (!safe()) return
+    s.digging = true
+    await bot.dig(b, undefined, opening ? new Vec3(0, -1, 0) : TOP, safe, {
+      expectedStateId: expected, dimension: bot.game.dimension,
+      consume: () => safe() && save(bot, s, { ...j, pending: { op: opening ? 'open' : 'clear', y: target.y } }),
+    })
+    if (j.world !== T.identity(bot) || !exactAir(bot, target)) return
+    if (opening) {
+      if (save(bot, s, { ...j, opened: true, pending: null })) {
+        s.pickupUntil = Date.now() + PICKUP_MS
+        console.log(`shaft egress opened exact cap ${T.key(j.cap)}`)
+      }
+    } else save(bot, s, { ...j, supports: j.supports.filter(y => y !== target.y), pending: null })
+  })
+}
+
+function restore(bot, ctx, s, now) {
+  const j = s.job
+  const material = item(bot, j.cap.name)
+  const ref = T.at(bot, T.shift(j.landing, 0, -1))
+  if (!material || ref?.stateId !== j.landing.floor || !exactAir(bot, j.cap)) return hold(bot, ctx, s, now, 'exact cap repair material or reference unavailable')
+  return mutate(bot, ctx, s, now, async live => {
+    await bot.equip(material, 'hand')
+    const face = new Vec3(j.cap.x - j.landing.x, 0, j.cap.z - j.landing.z)
+    const ready = () => live() && grounded(bot, j.exit) && exactAir(bot, j.cap) && !T.occupied(bot, j.cap) &&
+      matches(bot, { ...ref.position, state: j.landing.floor }) && bot.heldItem?.name === j.cap.name
+    if (!ready()) return
+    await bot.placeBlock(ref, face, { canPlace: () => ready() && save(bot, s, { ...j, pending: { op: 'restore', y: j.cap.y } }) })
+    if (j.world === T.identity(bot) && matches(bot, j.cap) && save(bot, s, null)) {
+      console.log(`shaft egress restored ${T.key(j.cap)} and removed the climbing supports`)
+    }
+  })
+}
+
+function retryPending(bot, ctx, s, now) {
+  const j = s.job
+  const { op, y } = j.pending
+  const p = atY(j.base, y)
+  const air = exactAir(bot, p)
+  const reset = changes => save(bot, s, { ...j, ...changes, pending: null })
+  if (op === 'restore' && matches(bot, j.cap) && save(bot, s, null)) {
+    console.log(`shaft egress re-observed exact restoration ${T.key(j.cap)}`)
+    return true
+  }
+  if (op === 'clear' && air) return reset({ supports: j.supports.filter(a => a !== y) })
+  if (op === 'open' && air) return reset({ opened: true })
+  if ((op === 'stage' || op === 'restore') ? air : matches(bot, { ...p, state: op === 'open' ? j.cap.state : bot.registry.blocksByName.dirt.defaultState })) {
+    return reset({})
+  }
+  return hold(bot, ctx, s, now, 'unconfirmed placement or terrain changed after dispatch')
+}
+
+function walk(bot, ctx, s, here, now) {
+  const j = s.job
+  const nodes = T.routes(bot, here, POCKET_RADIUS)
+  let node = nodes.get(T.key(j.base))
+  if (!node) return hold(bot, ctx, s, now, 'shaft footing unreachable')
+  while (node.parent && !T.same(node.parent, here)) node = nodes.get(T.key(node.parent))
+  if (!node.parent || !T.waypoint(bot, ctx, s, node.p, now, WALK_KEY)) return hold(bot, ctx, s, now, 'approach stalled')
+  return true
+}
+
+function tick(bot, ctx, now, covered) {
+  if (!allowed(bot, ctx)) { suspend(bot, ctx); return null }
+  const s = state(bot, ctx)
+  const here = T.feet(bot)
+  const dawn = knownDawn(bot, ctx, here)
+  const arm = (covered && ctx.stepStatus === 'failed:castle-surface-route') || dawn
+  if (!s.job && !arm) return null
+  if (!fleet.isCurrent(bot, ctx.castle)) { suspend(bot, ctx); return null }
+  if (!here) return null
+  if (s.job && !s.error && !localJob(bot, ctx, s.job, here)) { suspend(bot, ctx); return null }
+  if (s.error || s.busy || now < (s.retryAt || 0) || !bot.entity.onGround) return (!!s.job && !s.error) || dawn || null
+  if (!s.job) {
+    const j = plan(bot, ctx, here)
+    if (!j) { hold(bot, ctx, s, now, 'no verified owned or restorable natural shaft cap'); return dawn || null }
+    const dirtNeeded = j.cap.y - j.base.y + 1 + (j.cap.name === 'dirt' ? 1 : 0)
+    const spare = item(bot, j.cap.name)
+    const capDrop = j.cap.name === 'cobblestone' && bot.inventory.emptySlotCount?.() > 0 &&
+      /_pickaxe$/.test(bot.pathfinder.bestHarvestTool?.(T.at(bot, j.cap))?.name || '')
+    if (countDirt(bot) < dirtNeeded || (!spare && !capDrop)) {
+      hold(bot, ctx, s, now, 'complete climb or exact cap replacement stock unavailable')
+      return dawn || null
+    }
+    if (!save(bot, s, j)) return dawn || null
+    console.log(`shaft egress started ${T.key(j.base)} cap=${T.key(j.cap)}`)
+  }
+  const j = s.job
+  s.active = true
+  if (!current(bot, ctx, s, j)) return hold(bot, ctx, s, now, 'world, protected estate, peer occupancy or shaft changed')
+  if (j.pending) return retryPending(bot, ctx, s, now)
+  if (j.opened && !item(bot, j.cap.name)) {
+    return now < (s.pickupUntil ||= now + PICKUP_MS) || hold(bot, ctx, s, now, 'original cap drop not secured')
+  }
+  if (here.x === j.base.x && here.z === j.base.z && j.supports.includes(here.y - 2)) {
+    return dig(bot, ctx, s, atY(j.base, here.y - 2), here, now)
+  }
+  if (T.same(here, j.exit)) {
+    stopWalk(bot, ctx)
+    if (j.supports.length === 1 && j.supports[0] === j.cap.y) return dig(bot, ctx, s, j.cap, here, now)
+    return j.opened && !j.supports.length ? restore(bot, ctx, s, now) : hold(bot, ctx, s, now, 'unexpected outdoor repair state')
+  }
+  if (here.y === j.landing.y && (T.same(here, j.landing) || T.same(here, atY(j.base, here.y)))) {
+    const to = T.same(here, j.landing) ? j.exit : j.landing
+    const from = T.stance(bot, here)
+    if (!from || T.routeObstruction(bot, [from, to]) || !T.waypoint(bot, ctx, s, to, now, WALK_KEY)) return hold(bot, ctx, s, now, 'outside stance or walk unavailable')
+    return true
+  }
+  if (here.x !== j.base.x || here.z !== j.base.z) return walk(bot, ctx, s, here, now)
+  stopWalk(bot, ctx)
+  if (here.y === j.cap.y - 2 && !j.opened) return dig(bot, ctx, s, j.cap, here, now, true)
+  if (here.y < j.base.y || here.y > j.cap.y || j.supports.length > 1) return hold(bot, ctx, s, now, 'verified climbing stance unavailable')
+  return placeSupport(bot, ctx, s, here, now)
+}
+
+module.exports = { tick, suspend, plan, valid, priority }

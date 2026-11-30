@@ -38,4 +38,11 @@ function worldKey(bot) {
   }
 }
 
-module.exports = { fileFor, safeName, worldKey }
+function worldDimensionKey(bot) {
+  const world = worldKey(bot)
+  const dimension = bot.game?.dimension
+  if (!world || typeof dimension !== 'string' || !dimension) return null
+  return JSON.stringify([process.env.LEVEL || '', world, dimension])
+}
+
+module.exports = { fileFor, safeName, worldKey, worldDimensionKey }

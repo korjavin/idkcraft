@@ -3,7 +3,7 @@
 const fs = require('node:fs')
 const { Vec3 } = require('vec3')
 const { goals } = require('mineflayer-pathfinder')
-const { fileFor, worldKey } = require('./memory-location')
+const { fileFor, worldDimensionKey: identity } = require('./memory-location')
 const { stepGen } = require('./step')
 const { countItems } = require('./perception')
 const { denyReason } = require('./behaviours/util')
@@ -28,12 +28,6 @@ const SAMPLE_GAP_MS = 750 // more than seven bridge state polls without an obser
 const quarry = new WeakMap()
 const sessions = new WeakMap()
 
-function identity(bot) {
-  const world = worldKey(bot)
-  const dimension = bot.game?.dimension
-  if (!world || typeof dimension !== 'string' || !dimension) return null
-  return JSON.stringify([process.env.LEVEL || '', world, dimension])
-}
 const key = (p) => `${p.x},${p.y},${p.z}`
 const shift = (p, x = 0, y = 0, z = 0) => new Vec3(p.x + x, p.y + y, p.z + z)
 const same = (a, b) => !!a && !!b && a.x === b.x && a.y === b.y && a.z === b.z
@@ -615,6 +609,6 @@ function reachedEntrance(bot, ctx) {
   }
 }
 
-const terrain = { identity, key, shift, same, feet, at, air, solid, stance, stepClear, routeObstruction, occupied, clearEstate, waypoint, clearWalk }
+const terrain = { identity, key, shift, same, feet, at, air, solid, stance, stepClear, routeObstruction, occupied, clearEstate, routes, waypoint, clearWalk }
 
 module.exports = { terrain, reachedEntrance, noteQuarry, beginQuarry, endQuarry, isQuarryReturn, start, retry, maintain, suspend, held }

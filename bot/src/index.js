@@ -551,8 +551,9 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
       // Enclosed (prod 2026-11-15): noPath on 3 distinct targets in 60 s -> open one own-build doorway.
       // A live stall-chooser pick (task.js genericTick) preempts the enclosed/recover reflexes.
       const surfaceReturn = goal.fleetSurfaceReturning(bot, ctx)
+      const shaftReturn = enclosed.shaftPriority(bot, ctx)
       if (!surfaceReturn) suspendSurface(bot, ctx)
-      const stallPick = !surfaceReturn && !!(ctx.stallPreempt && ctx.stallPreempt.until > Date.now())
+      const stallPick = !surfaceReturn && !shaftReturn && !!(ctx.stallPreempt && ctx.stallPreempt.until > Date.now())
       if (storageWalk || ctx.deforest || urgentFight(state) || stallPick) enclosed.suspendTemporaryEgress(bot, ctx)
       else if (enclosed.tick(bot, ctx, now(), castleQuarry.resume, surfaceReturn)) {
         cancelCapacityBank(bot, ctx)
@@ -564,7 +565,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
       // or a different no-dig route, without entering the legacy shaft.
       const quarryHeld = ctx.temporaryEgressHeld = !urgentFight(state) && enclosed.quarryHeld(bot, ctx)
       if (quarryHeld) body.claimBody(bot, ctx, ctx.body?.owner || 'work')
-      const recoveryBlocked = surfaceReturn || quarryHeld || storageWalk || ctx.deforest || stallPick || urgentFight(state) || !!(state.hostile && state.hostile_distance < 10)
+      const recoveryBlocked = surfaceReturn || shaftReturn || quarryHeld || storageWalk || ctx.deforest || stallPick || urgentFight(state) || !!(state.hostile && state.hostile_distance < 10)
       const unstickAction = unstick.tick(bot, ctx, recoveryBlocked)
       if (unstickAction === 'recover') return await recoverTick(target, state, calledBrain, unstick.localTrial(ctx))
       if (unstickAction) {
@@ -579,11 +580,11 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
         console.log(`decision source=reflex action=loot sprint=false dist=none ${pathSuffix()}`)
         return { decision: { action: 'loot', sprint: false, source: 'reflex' }, calledBrain }
       }
-      if (!surfaceReturn && !storageWalk && !ctx.deforest) {
+      if (!surfaceReturn && !shaftReturn && !storageWalk && !ctx.deforest) {
         const goal = bot.pathfinder.goal
         if (unreachable.tick(bot, ctx) && !recoveryBlocked) unstick.noteUnreachable(bot, ctx, goal)
       }
-      if (!surfaceReturn && !quarryHeld && !unstick.quarryBusy(ctx) && !ctx.deforest && ctx.stuck && !urgentFight(state) && !stallPick) return await recoverTick(target, state, calledBrain)
+      if (!surfaceReturn && !shaftReturn && !quarryHeld && !unstick.quarryBusy(ctx) && !ctx.deforest && ctx.stuck && !urgentFight(state) && !stallPick) return await recoverTick(target, state, calledBrain)
       const key = stateKey(state)
       if (lastDecision && key === lastStateKey) {
         decision = lastDecision
