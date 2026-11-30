@@ -95,6 +95,23 @@ describe('castlefetch v2 mine branch (idkcraft-neuc.53)', () => {
     assert.equal(ctx.stepStatus, 'done')
   })
 
+  it('a native mine without a demand settles and only tracks the stone fetch leg', async () => {
+    for (const kind of ['stone', 'pane', 'stairs', undefined]) {
+      const bot = mockBot({
+        items: [{ name: 'stone_pickaxe', count: 1 }],
+        mineImpl: (_bot, calls) => async (_names, _count, opts) => { calls.mine.push(opts) },
+      })
+      const ctx = stoneCtx()
+      ctx.castleFetch.kind = kind
+      castlefetch.digTick(bot, ctx, ctx.castleFetch)
+      const opts = bot.calls.mine[0]
+      assert.equal(typeof opts.onArm === 'function', kind === 'stone' || kind === undefined)
+      await flush()
+      assert.equal(ctx.castleFetchInFlight, false)
+      assert.equal(ctx.stepStatus, 'done')
+    }
+  })
+
   it('a mine-stall keeps the dig-stall reason string', async () => {
     const bot = mockBot({
       items: [{ name: 'stone_pickaxe', count: 1 }],
