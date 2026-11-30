@@ -1158,37 +1158,54 @@ function fleetPrepChoice(bot, ctx, st, list, now) {
   return { cell: null, waiting, reason, independent, cells: list }
 }
 
-// Only the ground course: an empty plan stone, supported directly from
-// below, with no outstanding prep in the target's column. Never clear a
-// face, excavate a stand or delegate a schematic while prep is pending.
+// Finish the lowest available stone course. Never clear a face, excavate
+// a stand or delegate a schematic while required prep is pending.
 function independentStone(bot, ctx, st, prepColumns, now) {
   const cache = ctx?.castlePrep
   const pos = bodyPos(bot)
   if (!cache || !pos) return { gate: 'position or local terrain unreadable' }
-  if (!cache.stones) {
+  if (!cache.stoneCourses) {
     const { cells } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
-    cache.stones = cells.filter(c => c.y === st.site.y && c.kind === 'stone')
-    cache.stoneOffset = Math.floor(Math.random() * cache.stones.length)
+    cache.stoneCourses = []
+    for (const c of cells) {
+      if (c.kind === 'stone' && c.dy >= 0) (cache.stoneCourses[c.dy] ||= []).push(c)
+    }
+    cache.stoneOffset = Math.floor(Math.random() * cells.length)
   }
   const distance = c => (c.x - pos.x) ** 2 + (c.y - pos.y) ** 2 + (c.z - pos.z) ** 2
-  const options = cache.stones.filter(c => !prepColumns.has(`${c.x},${c.z}`) && !done(bot, c))
-  // A peer on the same stand can choose a different equally near cell.
-  const offset = cache.stoneOffset % (options.length || 1)
-  const near = options.slice(offset).concat(options.slice(0, offset))
+  const reach = Math.ceil(build.PLACE_REACH + 1.6)
+  const top = st.site.y + blueprint.siteTop(st.blueprintVersion)
   const pinned = ctx.fleetCastleWalk?.stone
-  near.sort((a, b) => (b.idx === pinned) - (a.idx === pinned) || distance(a) - distance(b))
-  let gate = 'all ground stones already laid or in pending prep columns'
-  for (const c of near) {
-    const hold = st.blocked?.[bkey(st, c.idx)]
-    if (hold?.retired || hold?.until > now) { gate = hold.why || 'cell cooling down'; continue }
-    const reason = independentStoneGate(bot, st, c)
-    if (reason) { gate = reason; continue }
-    const stand = SIDESTEPS.map(([dx, dz]) => ({ x: c.x + dx, y: c.y, z: c.z + dz }))
-      .filter(p => !prepColumns.has(`${p.x},${p.z}`) && safeStoneStand(bot, p)).sort((a, b) => distance(a) - distance(b))[0]
-    if (!stand) { gate = 'no readable clear stance'; continue }
-    return { cell: c, stand, funded: usable(bot, 'stone', ctx) > 0, left: options.length }
+  let gate = null
+  for (const course of cache.stoneCourses) {
+    if (!course) continue
+    const options = course.filter(c => !prepColumns.has(`${c.x},${c.z}`) && !done(bot, c))
+    if (!options.length) continue
+    // A peer on the same stand can choose a different equally near cell.
+    const offset = cache.stoneOffset % options.length
+    const near = options.slice(offset).concat(options.slice(0, offset))
+    near.sort((a, b) => (b.idx === pinned) - (a.idx === pinned) || distance(a) - distance(b))
+    for (const c of near) {
+      const hold = st.blocked?.[bkey(st, c.idx)]
+      if (hold?.retired || hold?.until > now) { gate ??= hold.why || 'cell cooling down'; continue }
+      const reason = independentStoneGate(bot, st, c)
+      if (reason) { gate ??= reason; continue }
+      const minY = c.dy === 0 ? c.y : Math.max(st.site.y, c.y - reach)
+      const maxY = c.dy === 0 ? c.y : Math.min(top, c.y + reach)
+      let stand = null
+      for (let y = minY; y <= maxY; y++) {
+        for (const [dx, dz] of SIDESTEPS) {
+          const p = { x: c.x + dx, y, z: c.z + dz }
+          if (stand && distance(p) >= distance(stand)) continue
+          if (prepColumns.has(`${p.x},${p.z}`) || !reachable(bot, c, { x: p.x + 0.5, y, z: p.z + 0.5 })) continue
+          if (independentStoneStand(bot, st, c, p, prepColumns)) stand = p
+        }
+      }
+      if (!stand) { gate ??= 'no readable clear stance'; continue }
+      return { cell: c, stand, prepColumns, funded: usable(bot, 'stone', ctx) > 0, left: options.length }
+    }
   }
-  return { gate }
+  return { gate: gate || 'all stone course targets already laid or in pending prep columns' }
 }
 
 function safeStoneStand(bot, p) {
@@ -1199,15 +1216,33 @@ function safeStoneStand(bot, p) {
     !flat.cellOccupiedByPlayer(othersOnly(bot), p.x, p.y, p.z) && !flat.cellOccupiedByMob(bot, p.x, p.y, p.z)
 }
 
+// Check the actual column rather than relying on the cached prep list.
+// Every supporting stone must match the plan down to the settled ground.
+function stoneCourseColumnGate(bot, st, p) {
+  const { at } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
+  const foundation = at.get(`${p.x},${st.site.y - 1},${p.z}`)
+  if (foundation && (!blueprint.isPlaceTarget(foundation.kind) || !done(bot, foundation))) return 'unfinished plan support'
+  for (let y = p.y - 1; y >= st.site.y; y--) {
+    const support = at.get(`${p.x},${y},${p.z}`)
+    if (support?.kind !== 'stone' || !done(bot, support)) return 'unfinished plan support'
+  }
+  const laid = p.y > st.site.y && ((x, y, z, name) => at.get(`${x},${y},${z}`)?.kind === 'stone' && blueprint.isStone(name))
+  const column = scanColumn(bot, p.x, p.z, st.site.y, blueprint.siteTop(st.blueprintVersion), laid)
+  if (column.unknown || column.top !== st.site.y - 1 || column.logs?.length || column.water != null) return 'unsettled or unreadable column'
+  return null
+}
+
+function independentStoneStand(bot, st, c, p, prepColumns) {
+  if (!safeStoneStand(bot, p)) return false
+  return c.dy === 0 || (p.y >= st.site.y && !prepColumns.has(`${p.x},${p.z}`) && !stoneCourseColumnGate(bot, st, p))
+}
+
 function independentStoneGate(bot, st, c) {
   if (!AIR.has(nameAt(bot, c)) || flat.cellOccupied(bot, c.x, c.y, c.z) || flat.cellOccupiedByMob(bot, c.x, c.y, c.z)) return 'target unreadable or occupied'
   const floor = blockAtXYZ(bot, c.x, c.y - 1, c.z)
   if (!floor || floor.boundingBox !== 'block' || flat.isLiquidName(floor.name) || isInteractRef(floor.name)) return 'no solid direct support'
-  const { at } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
-  const planFloor = at.get(`${c.x},${c.y - 1},${c.z}`)
-  if (planFloor && (!blueprint.isPlaceTarget(planFloor.kind) || !done(bot, planFloor))) return 'unfinished plan support'
-  const column = scanColumn(bot, c.x, c.z, st.site.y, blueprint.siteTop(st.blueprintVersion))
-  if (column.unknown || column.top !== st.site.y - 1 || column.logs?.length || column.water != null) return 'unsettled or unreadable target column'
+  const columnGate = stoneCourseColumnGate(bot, st, c)
+  if (columnGate) return columnGate
   if (enclosed.trapsSelf(bot, c)) return 'would close current escape'
   return null
 }
@@ -3179,8 +3214,7 @@ function deferTrap(bot, ctx, c) {
   return true
 }
 
-function reachable(bot, c) {
-  const bp = bodyPos(bot)
+function reachable(bot, c, bp = bodyPos(bot)) {
   return !!bp && Math.hypot(bp.x - (c.x + 0.5), (bp.y + 1.6) - (c.y + 0.5), bp.z - (c.z + 0.5)) <= build.PLACE_REACH
 }
 
@@ -4303,7 +4337,7 @@ function workIndependentStone(bot, ctx, st, local, now) {
   const walk = ctx.fleetCastleWalk
   if (walk?.stone != null && walk.goal !== bot.pathfinder.goal) { stopStoneWalk(bot, ctx); return }
   if (bot.pathfinder.goal && bot.pathfinder.goal !== ctx.castleGoal && bot.pathfinder.isMoving()) return
-  if (!reachable(bot, c) || !safeStoneStand(bot, feet)) {
+  if (!reachable(bot, c) || !independentStoneStand(bot, st, c, feet, local.prepColumns)) {
     const stand = local.stand
     if (walk?.stone === c.idx && walk.goal === bot.pathfinder.goal && walk.gen === stepGen(ctx) &&
         walk.goal.x === stand.x && walk.goal.y === stand.y && walk.goal.z === stand.z) {
@@ -4326,7 +4360,7 @@ function workIndependentStone(bot, ctx, st, local, now) {
   const allowed = () => {
     const pos = bodyPos(bot)
     return ctx.castle === st && st.phase === 'prep' && ctx.step === 'castle' && gen === stepGen(ctx) && reachable(bot, c) && pos &&
-      safeStoneStand(bot, { x: Math.floor(pos.x), y: Math.floor(pos.y), z: Math.floor(pos.z) }) &&
+      independentStoneStand(bot, st, c, { x: Math.floor(pos.x), y: Math.floor(pos.y), z: Math.floor(pos.z) }, local.prepColumns) &&
       usable(bot, 'stone', ctx) > 0 && !independentStoneGate(bot, st, c)
   }
   placeCell(bot, ctx, st, c, item, now, allowed)
