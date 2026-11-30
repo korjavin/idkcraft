@@ -130,6 +130,178 @@ test('four broadcast listeners converge across different visibility, build separ
   assert.ok(next && !blocks.has(key(next)), 'rejoin targets a world-observed gap')
 })
 
+test('forget, move and repeated +80% orders keep a later viewer scanning until four builders can place', async t => {
+  const { client, blocks, dir } = setup(t)
+  const members = names.map(client)
+  const viewer = members[2]
+  const moved = new Vec3(200, 64, 200)
+  const start = Date.now()
+  const clock = t.mock.method(Date, 'now', () => start)
+  const v = blueprint.scaledVersion(blueprint.BLUEPRINT_VERSION, 80)
+  const command = 'build castle 80'
+  members.forEach(c => c.say(order))
+  const old = fleet.ticketOf(viewer.ctx.castle)
+  members.forEach(c => c.say('castle forget'))
+  for (const c of members) {
+    c.bot.entity.position = moved.offset(2, 0, 2)
+    delete c.bot.players[owner].entity
+    c.say('build castle 200')
+    assert.match(c.bot.chats.at(-1), /0\.\.100/)
+    assert.ok(!c.ctx.pendingSearch)
+    c.say(command)
+  }
+  viewer.bot.players[owner].entity = { position: moved, yaw: Math.PI / 2 }
+  const preferred = require('../src/chat').castleSite(moved, Math.PI / 2, v)
+  const protectedBlock = key({ ...preferred.site, y: 64 })
+  blocks.set(protectedBlock, 'barrel')
+  await viewer.tickSearch()
+  const cursor = viewer.ctx.pendingSearch.cursor
+  assert.deepEqual(cursor.from, { x: 200, y: 64, z: 200 })
+  for (const elapsed of [47000, 60000]) {
+    clock.mock.mockImplementation(() => start + elapsed)
+    await viewer.tickSearch()
+    assert.ok(cursor.cache.size > 0)
+    members.forEach(c => c.say(command))
+    assert.equal(viewer.ctx.pendingSearch.cursor, cursor)
+  }
+  // The order remains at its accepted origin after the owner logs out.
+  clock.mock.mockImplementation(() => start + 82000)
+  delete viewer.bot.players[owner].entity
+  viewer.ticker.clearLead({ username: owner })
+  for (let n = 0; n < 160 && !viewer.ctx.castle; n++) await viewer.tickSearch()
+  const anchor = viewer.ctx.castle
+  assert.equal(anchor?.fleetProject, old.generation + 1)
+  assert.deepEqual(anchor.site, { x: 170, y: 64, z: 174 })
+  assert.equal(fleet.read(viewer.bot, old).closed, true)
+  assert.equal(blocks.get(protectedBlock), 'barrel')
+  assert.equal(fs.readdirSync(dir).filter(n => /-2$/.test(n)).length, 1)
+  for (const c of members) {
+    await c.tickSearch()
+    assert.equal(c.ctx.castle.fleetId, anchor.fleetId)
+    assert.deepEqual(c.ctx.castle.site, anchor.site)
+    assert.equal(c.ctx.castle.blueprintVersion, v)
+    assert.equal(c.ctx.castle.phase, 'prep')
+    for (let n = 0; n < 8 && !c.bot.placed.length; n++) await c.tickCastle()
+    assert.ok(c.bot.placed.length, c.ctx.castle.status)
+  }
+})
+
+test('an explicit move replaces a search and a local rejection still allows a slower publisher', async t => {
+  const { client, blocks, dir } = setup(t)
+  const [early, later] = names.slice(0, 2).map(client)
+  const start = Date.now() - 90000
+  const clock = t.mock.method(Date, 'now', () => start)
+  early.bot.unloaded = true
+  early.say(order)
+  const first = early.ctx.pendingSearch.cursor
+  early.bot.players[owner].entity.position.x += 20
+  early.say(order)
+  assert.notEqual(early.ctx.pendingSearch.cursor, first)
+  assert.equal(early.ctx.pendingSearch.origin.x, 20)
+  for (let n = 0; n < 200 && early.ctx.pendingSearch.cursor; n++) await early.tickSearch()
+  assert.match(early.ctx.pendingSearch.refusal, /spots/)
+  assert.equal(early.ctx.pendingSearch.cursor, null)
+  const pulse = fs.readdirSync(dir).find(n => n.endsWith('.searching'))
+  fs.utimesSync(path.join(dir, pulse), new Date(start), new Date(start))
+  // This member received the order blind. It may publish after the first
+  // member has no possible site in its own view.
+  const speaker = later.bot.players[owner].entity
+  delete later.bot.players[owner].entity
+  later.say(order)
+  later.bot.players[owner].entity = { ...speaker, position: new Vec3(20, 64, 0) }
+  const preferred = require('../src/chat').castleSite(new Vec3(20, 64, 0), speaker.yaw, version)
+  blocks.set(key(preferred.site), 'barrel')
+  clock.mock.mockImplementation(() => start + 90000)
+  await later.tickSearch()
+  assert.ok(later.ctx.pendingSearch.cursor)
+  await early.tickSearch()
+  assert.ok(early.ctx.pendingSearch, 'the active peer outlasts the local grace')
+  for (let n = 0; n < 100 && !later.ctx.castle; n++) await later.tickSearch()
+  await early.tickSearch()
+  assert.equal(early.ctx.castle.fleetId, later.ctx.castle.fleetId)
+})
+
+for (const command of ['castle stop', 'castle forget']) {
+  test(`a member that missed ${command} drops its old ticket even during combat`, async t => {
+    const { client } = setup(t)
+    const [sender, scan, blind] = names.slice(0, 3).map(client)
+    delete blind.bot.players[owner].entity
+    for (const c of [sender, scan, blind]) {
+      c.bot.unloaded = true
+      c.say(order)
+    }
+    const pulse = t.mock.method(fleet, 'noteSearch')
+    sender.say(command)
+    for (const c of [scan, blind]) {
+      c.ctx.lastHostileSnap = { count: 1 }
+      const before = c.bot.chats.length
+      await c.tickSearch()
+      assert.equal(c.ctx.pendingSearch, null)
+      assert.equal(c.bot.chats.length, before)
+    }
+    assert.equal(pulse.mock.callCount(), 0)
+  })
+}
+
+test('a missing contested publication releases the order, and an explicit retry succeeds', t => {
+  const { client } = setup(t)
+  const c = client(names[0])
+  const link = t.mock.method(fs, 'linkSync', () => { throw Object.assign(new Error('contested'), { code: 'EEXIST' }) })
+  c.say(order)
+  assert.match(c.bot.chats.at(-1), /storage.*unavailable/)
+  assert.ok(!c.ctx.castle && !c.ctx.pendingSearch)
+  link.mock.restore()
+  c.say(order)
+  assert.equal(c.ctx.castle.phase, 'prep')
+})
+
+for (const blind of [false, true]) {
+  test(`terminal ${blind ? 'blind' : 'no-fit'} search reports once and a fresh order starts again`, async t => {
+    const { client } = setup(t)
+    const members = names.map(client)
+    const start = Date.now()
+    const clock = t.mock.method(Date, 'now', () => start)
+    for (const c of members) {
+      if (blind) delete c.bot.players[owner].entity
+      else c.ctx.home = { site: new Vec3(0, 64, 0), interior: { min: new Vec3(-256, 64, -256), max: new Vec3(256, 68, 256) } }
+      c.say(order)
+      await c.tickSearch()
+    }
+    clock.mock.mockImplementation(() => start + 120000)
+    for (const c of members) {
+      const ticket = c.ctx.pendingSearch.ticket
+      await c.tickSearch()
+      await c.tickSearch()
+      assert.equal(c.ctx.pendingSearch, null)
+      assert.equal(fleet.read(c.bot, ticket), null)
+      const reports = c.bot.chats.filter(line => line.includes('repeat the order'))
+      assert.equal(reports.length, 1)
+      assert.match(reports[0], blind ? /couldn't see you/ : /house.*\d+ of \d+ spots/)
+    }
+    const again = members[0]
+    again.ctx.home = null
+    again.bot.players[owner].entity = { position: new Vec3(150, 64, 150) }
+    again.say(order)
+    assert.equal(again.ctx.castle?.phase, 'prep')
+  })
+}
+
+test('a finished unloaded scan revisits actual newly readable chunks even when the owner has left', async t => {
+  const { client } = setup(t)
+  const c = client(names[0])
+  c.bot.unloaded = true
+  c.say(order)
+  delete c.bot.players[owner].entity
+  for (let n = 0; n < 400 && c.ctx.pendingSearch.cursor; n++) await c.tickSearch()
+  assert.match(c.ctx.pendingSearch.refusal, /not loaded/)
+  assert.ok(!c.ctx.castle)
+  await c.tickSearch()
+  assert.equal(c.ctx.pendingSearch.cursor, null)
+  c.bot.unloaded = false
+  for (let n = 0; n < 60 && !c.ctx.castle; n++) await c.tickSearch()
+  assert.equal(c.ctx.castle?.blueprintVersion, version)
+})
+
 test('compare-and-publish rereads the winner, and a delayed proposal cannot reopen a forgotten generation', t => {
   const { client } = setup(t)
   const c = client(names[0])

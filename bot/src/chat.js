@@ -128,7 +128,7 @@ async function advancePendingSearch(bot, ticker, ctx) {
   if (ctx) memory.syncFleetCastle(bot, ctx)
   const p = ctx && ctx.pendingSearch
   if (!p || p.deciding) return
-  if (ctx.lastHostileSnap && ctx.lastHostileSnap.count > 0) return
+  if (ctx.lastHostileSnap?.count > 0 && !p.ticket) return
   if (p.kind === 'castle') {
     if (p.ticket) {
       try { advanceFleetCastle(bot, ctx, p) } catch (_) {
@@ -900,37 +900,94 @@ function joinFleetCastle(bot, ctx, p, anchor) {
   return `joining fleet castle at ${at(anchor.site)}`
 }
 
+const FLEET_WAIT_MS = 60000
+
+function searchFromSpeaker(bot, ctx, p, speaker) {
+  const pos = speaker.position
+  p.origin = { x: Math.floor(pos.x), y: Math.floor(pos.y), z: Math.floor(pos.z) }
+  const saved = memory.personalSites(bot)
+  const reject = (s, q) => fleetSiteGuard(ctx, saved, s, q, p.version)
+  const { site, rot } = castleSite(pos, speaker.yaw, p.version)
+  const r = !reject(site, rot) && castleMod.siteEval(bot, site, rot, p.version, { strict: true })
+  if (r && !r.bad) return fleet.publish(bot, p.ticket, { site: { ...site, y: r.y }, rot, blueprintVersion: p.version })
+  p.cursor = castleMod.startSiteSearch(p.origin, p.version, reject)
+  p.cursor.missingChunks = new Map()
+  return null
+}
+
 function advanceFleetCastle(bot, ctx, p) {
   if (ctx.castle) { clearPendingSearch(ctx); return }
-  let a = fleet.read(bot, p.ticket)
-  if (!a && p.cursor) {
+  let anchor = fleet.read(bot, p.ticket)
+  if (anchor?.closed) { clearPendingSearch(ctx); return }
+  if (ctx.lastHostileSnap?.count > 0) return
+  const now = Date.now()
+  if (!anchor && !p.origin) {
+    const speaker = worker.players(bot)[p.playerName]?.entity
+    if (speaker?.position) anchor = searchFromSpeaker(bot, ctx, p, speaker)
+  }
+  // The bridge fills announced chunks in the background. Revisit actual cache
+  // misses once their columns are readable, even after the speaker has left.
+  if (!anchor && !p.cursor && p.missingChunks && now < p.waitUntil &&
+      [...p.missingChunks.values()].some(pos => bot.blockAt(pos))) {
+    p.cursor = castleMod.startSiteSearch(p.origin, p.version, p.reject)
+    p.cursor.missingChunks = new Map()
+    p.missingChunks = null
+  }
+  if (!anchor && p.cursor) {
+    if (!p.lastPulse || now - p.lastPulse >= FLEET_WAIT_MS / 3) {
+      fleet.noteSearch(bot, p.ticket)
+      p.lastPulse = now
+    }
     const result = castleMod.stepSiteSearch(bot, p.cursor)
     if (!result.done) return
-    p.cursor = null // Keep listening when our own loaded area had no site.
-    if (result.site) a = fleet.publish(bot, p.ticket, { site: result.site, rot: result.rot, blueprintVersion: p.version })
+    if (result.site) {
+      // Slices may span a player edit, a chunk unload or a new personal save.
+      const guarded = fleetSiteGuard(ctx, memory.personalSites(bot), result.site, result.rot, p.version)
+      const live = guarded ? { why: 'house' } : castleMod.siteEval(bot, { ...result.site, y: p.origin.y }, result.rot, p.version, { strict: true })
+      if (live.why) {
+        p.cursor.why[live.why] = (p.cursor.why[live.why] || 0) + 1
+        p.cursor.cache.clear()
+        return
+      }
+      anchor = fleet.publish(bot, p.ticket, { site: { ...result.site, y: live.y }, rot: result.rot, blueprintVersion: p.version })
+    } else {
+      if (!p.refusal) p.waitUntil = now + FLEET_WAIT_MS
+      p.refusal = `no fleet castle spot within ${p.cursor.radius} blocks — mostly ${SEARCH_WHY[result.why] || 'unsuitable ground'} (${result.n} of ${result.of} spots)`
+      p.reject = p.cursor.reject
+      p.missingChunks = p.cursor.missingChunks
+      p.cursor = null
+    }
   }
-  if (a) bot.chat(joinFleetCastle(bot, ctx, p, a))
+  if (anchor) return bot.chat(joinFleetCastle(bot, ctx, p, anchor))
+  if (now >= p.waitUntil) {
+    // A peer still scanning gets to finish. Its last pulse ages out on exit.
+    if (now - (fleet.lastSearch(bot, p.ticket) || 0) < FLEET_WAIT_MS) return
+    clearPendingSearch(ctx)
+    bot.chat(p.refusal ? `${p.refusal}; try another area and repeat the order`
+      : "I couldn't see you for the fleet castle; come closer and repeat the order")
+  }
 }
 
 function orderFleetCastle(bot, ctx, ticker, playerName, version) {
   try {
     const ticket = fleet.begin(bot)
-    const p = { kind: 'castle', ticker, ticket, version }
+    const p = { kind: 'castle', ticker, ticket, version, playerName, waitUntil: Date.now() + FLEET_WAIT_MS }
     const a = fleet.read(bot, ticket)
     if (a) return joinFleetCastle(bot, ctx, p, a)
     const speaker = worker.players(bot)[playerName]?.entity
-    if (speaker?.position) {
-      const saved = memory.personalSites(bot)
-      const reject = (s, q) => fleetSiteGuard(ctx, saved, s, q, version)
-      const { site, rot } = castleSite(speaker.position, speaker.yaw, version)
-      const r = !reject(site, rot) && castleMod.siteEval(bot, site, rot, version, { strict: true })
-      if (r && !r.bad) {
-        const winner = fleet.publish(bot, ticket, { site: { ...site, y: r.y }, rot, blueprintVersion: version })
-        return joinFleetCastle(bot, ctx, p, winner)
-      }
-      p.cursor = castleMod.startSiteSearch(speaker.position, version, reject)
+    const previous = ctx.pendingSearch
+    const sameTicket = previous?.ticket && previous.ticket.generation === ticket.generation &&
+      previous.ticket.world === ticket.world && previous.ticket.dimension === ticket.dimension
+    const pos = speaker?.position
+    if (sameTicket && previous.playerName === playerName && previous.version === version &&
+        ((!pos && !previous.origin) || (pos && previous.origin && ['x', 'y', 'z'].every(k => Math.floor(pos[k]) === previous.origin[k])))) {
+      return previous.cursor ? 'still looking for a fleet castle site' : 'still waiting for the fleet castle site'
     }
     ctx.pendingSearch = p
+    if (speaker?.position) {
+      const anchor = searchFromSpeaker(bot, ctx, p, speaker)
+      if (anchor) return joinFleetCastle(bot, ctx, p, anchor)
+    }
     return p.cursor ? 'looking for a fleet castle site' : 'waiting for the fleet castle site'
   } catch (_) {
     clearPendingSearch(ctx)
