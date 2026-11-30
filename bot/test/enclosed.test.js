@@ -321,6 +321,27 @@ describe('enclosed escape (prod 2026-11-15 bot3 trapped in its castle)', () => {
     assert.ok(bot.entity.position.y <= 65, 'within a step of the ground')
     assert.equal(blocks.get('3,63,8'), 'stone', 'never dug below the ground once out')
   })
+
+  it('after restart ordinary V2 fleet castle work refuses a blind shaft while unrelated work retains descent', async t => {
+    const before = process.env.BOT_BODY
+    process.env.BOT_BODY = 'baritone'
+    t.after(() => { if (before == null) delete process.env.BOT_BODY; else process.env.BOT_BODY = before })
+    for (const fleet of [true, false]) {
+      const { bot, ctx, blocks } = world()
+      ctx.work = true
+      ctx.castle = { site: { x: 100, y: 64, z: 90 }, phase: 'prep', fleetProject: fleet ? 'generation-1' : null }
+      bot.entity.position = { x: 3.5, y: 71, z: 8.5 }
+      for (let y = 63; y <= 70; y++) blocks.set(`3,${y},8`, 'stone')
+      const dug = []
+      bot.dig = async b => { dug.push(b.position.y) }
+      for (let g = 1; g <= 3; g++) {
+        bot.pathfinder.setGoal({ x: g * 10, y: 64, z: 0 })
+        enclosed.tick(bot, ctx, 1000 + g)
+      }
+      await new Promise(resolve => setImmediate(resolve))
+      assert.deepEqual(dug, fleet ? [] : [70])
+    }
+  })
   it('never descends into lava or a lethal fall; logs the 3x3x3 cage after repeated refusals', () => {
     const { bot, ctx, blocks } = world('bedrock')
     blocks.set('3,63,8', 'dirt'); blocks.set('3,62,8', 'lava')

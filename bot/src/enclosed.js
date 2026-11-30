@@ -119,6 +119,7 @@ function planUp(bot, ctx, feet) {
 // it lands on solid ground with damage inside the health margin, or in
 // water; never into lava or the void. Returns { block, why } or { no }.
 function planDown(bot, ctx, feet) {
+  if (fleetCastleWork(ctx)) return { no: 'fleet-castle-return' }
   const floor = at(bot, feet.x, feet.y - 1, feet.z)
   if (!floor || air(floor)) return { no: 'no-floor' }
   let why = breakable(bot, ctx, floor)
@@ -135,6 +136,11 @@ function planDown(bot, ctx, feet) {
     return fall <= 3 || fall - 3 < hp - HP_MARGIN ? { block: floor, why } : { no: `fall-${fall}` }
   }
   return { no: 'void' }
+}
+
+function fleetCastleWork(ctx) {
+  return !!(ctx?.castle?.fleetProject && ctx.castle.site && !ctx.castle.parked && ctx.castle.phase !== 'complete' &&
+    require('./behaviours/packroom').ordinaryStorageWork(ctx) && !(ctx.home?.ownerRequestedBuild && !ctx.home.built))
 }
 function cage(bot, f) {
   const rows = []
@@ -220,6 +226,9 @@ function tick(bot, ctx, now = Date.now()) {
     if (s.seen.size < DISTINCT || now < s.coolUntil) return false
   }
   s.seen.clear()
+  // The quarry's observed entry is the return target. A wide cave floor
+  // can pass the local flood without offering a way back to that entry.
+  if (temporaryEgress.isQuarryReturn(bot, ctx, now)) return temporaryEgress.start(bot, ctx, now)
   // A walkable way out (doors included) is not enclosed: a castle room is closed by design
   // (prod bot3: own planks broken and re-laid 10x). noPath there is the planner's, not a cage.
   if (flood(bot, feet, null, OPEN_R).escaped) {
@@ -227,7 +236,6 @@ function tick(bot, ctx, now = Date.now()) {
     s.coolUntil = now + WINDOW_MS
     return false
   }
-  if (temporaryEgress.isQuarryReturn(bot, ctx, now)) return temporaryEgress.start(bot, ctx, now)
   s.trapped = true
   ctx.enclosedUntil = Date.now() + GRACE_MS // recover: own-cell digs allowed, no sidestep shuffle
   log(`enclosed at ${feet.x},${feet.y},${feet.z}`)
@@ -262,7 +270,7 @@ function run(bot, ctx, s, feet, now) {
   }
   // Door/up exhausted: descend if the floor allows it, else give up.
   const fail = (outcome) => {
-    if (!ep.canDown || ep.mode === 'down') return finish(outcome)
+    if (!ep.canDown || ep.mode === 'down' || fleetCastleWork(ctx)) return finish(outcome)
     log(`enclosed escape down after=${outcome}`)
     if (ctx.recovery === ep.rec) ctx.recovery = null
     ep.up = null
