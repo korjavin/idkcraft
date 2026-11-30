@@ -922,3 +922,90 @@ test('held fleet prep lays a supplied plank on its planned stone column with a l
   wood.count = 2
   assert.equal(castle.menuFact(bot, ctx), 'blocked')
 })
+
+test('held prep approaches and decks several open cells against permanent stone side faces', async t => {
+  const { c, st, pos, put, tick, yard } = heldGroundCourse(t)
+  const { bot, ctx } = c
+  const { at } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
+  const roots = [14, 15, 16].map(z => pos(21, 3, z))
+  const targets = new Set(roots.map(p => key(p.offset(1, 0, 0))))
+  const wood = { name: 'spruce_planks', count: 18 }
+  bot.inventory.items = () => [wood]
+  bot.equip = async item => { bot.heldItem = item }
+  for (const root of roots) {
+    for (let dy = -3; dy <= 0; dy++) {
+      const p = root.offset(0, dy, 0)
+      assert.equal(at.get(key(p)).kind, 'stone')
+      put(p, 'andesite')
+    }
+    assert.equal(at.get(key(root.offset(1, 0, 0))).kind, 'planks')
+    assert.equal(bot.blockAt(root.offset(1, -1, 0)).name, 'air')
+  }
+  const cap = require('../src/fleet-cap-permit'), access = require('../src/fleet-access-record')
+  let scope = null
+  const reserved = new Set()
+  t.mock.method(cap, 'read', () => scope)
+  t.mock.method(access, 'snapshot', () => ({ jobs: [], reserved, tail: null }))
+  // While the access journal owns the departure stand, its owner keeps
+  // the descent. A legal remote route appears from open ground.
+  bot.entity.position = pos(32, 0, 20).offset(0.5, 0, 0.5)
+  bot.entity.onGround = true
+  const start = bot.entity.position.floored()
+  reserved.add(key(start.offset(0, -1, 0)))
+  assert.equal(castle.menuFact(bot, ctx), 'stone-none')
+  reserved.clear()
+  assert.equal(castle.menuFact(bot, ctx), 'clear')
+  assert.equal(ctx.castleWord.kind, 'planks')
+  const actions = []
+  bot.placeBlock = async (ref, face, { canPlace }) => {
+    const target = ref.position.plus(face), feet = bot.entity.position.floored()
+    assert.ok(targets.has(key(target)))
+    assert.deepEqual(face, new Vec3(1, 0, 0))
+    assert.ok(canPlace())
+    const root = ref.position.offset(0, -2, 0)
+    put(root, 'air')
+    assert.equal(canPlace(), false, 'stone no longer rooted')
+    put(root, 'andesite')
+    put(ref.position, 'spruce_planks')
+    assert.equal(canPlace(), false, 'temporary or plank side cannot carry the deck')
+    put(ref.position, 'andesite')
+    put(target, 'birch_planks')
+    assert.equal(canPlace(), false, 'peer placed an acceptable deck')
+    put(target, 'air')
+    for (const p of [target, ref.position, feet, feet.offset(0, -1, 0)]) {
+      reserved.add(key(p))
+      assert.equal(canPlace(), false)
+      reserved.clear()
+    }
+    scope = { columns: new Set([ref.position.x + ',' + ref.position.z]) }
+    assert.equal(canPlace(), false)
+    scope = null
+    const here = bot.entity.position
+    bot.entity.position = ref.position.offset(-1.5, -2, 0.5)
+    assert.equal(canPlace(), false, 'wrong side of the selected face')
+    bot.entity.position = here
+    const nearby = target.offset(2, 0, 0)
+    const previous = bot.blockAt(nearby).name
+    put(nearby, 'lava')
+    assert.equal(canPlace(), false, 'flammable deck beside lava')
+    put(nearby, previous)
+    bot.entity.onGround = false
+    assert.equal(canPlace(), false)
+    bot.entity.onGround = true
+    assert.ok(canPlace())
+    actions.push(key(target))
+    put(target, wood.name)
+    wood.count--
+  }
+  for (let i = 0; i < 12 && actions.length < 3; i++) {
+    await tick()
+    const walk = ctx.fleetCastleWalk
+    if (walk?.stone != null) {
+      assert.equal(bot.pathfinder.goal, walk.goal)
+      bot.entity.position = new Vec3(walk.goal.x + 0.5, walk.goal.y, walk.goal.z + 0.5)
+    }
+  }
+  assert.deepEqual(new Set(actions), targets)
+  assert.equal(bot.blockAt(yard).name, 'grass_block')
+  assert.equal(st.phase, 'prep')
+})
