@@ -956,8 +956,12 @@ test('held prep approaches and decks several open cells against permanent stone 
   reserved.clear()
   assert.equal(castle.menuFact(bot, ctx), 'clear')
   assert.equal(ctx.castleWord.kind, 'planks')
+  const equip = bot.equip, delayed = Promise.withResolvers()
+  bot.equip = async item => { await delayed.promise; await equip(item) }
   const actions = []
+  let packets = 0
   bot.placeBlock = async (ref, face, { canPlace }) => {
+    packets++
     const target = ref.position.plus(face), feet = bot.entity.position.floored()
     assert.ok(targets.has(key(target)))
     assert.deepEqual(face, new Vec3(1, 0, 0))
@@ -997,13 +1001,28 @@ test('held prep approaches and decks several open cells against permanent stone 
     put(target, wood.name)
     wood.count--
   }
-  for (let i = 0; i < 12 && actions.length < 3; i++) {
-    await tick()
+  const walkToGoal = () => {
     const walk = ctx.fleetCastleWalk
     if (walk?.stone != null) {
       assert.equal(bot.pathfinder.goal, walk.goal)
       bot.entity.position = new Vec3(walk.goal.x + 0.5, walk.goal.y, walk.goal.z + 0.5)
     }
+  }
+  for (let i = 0; i < 4 && !ctx.placeInFlight; i++) {
+    await tick()
+    walkToGoal()
+  }
+  assert.equal(ctx.placeInFlight, true)
+  reserved.add(key(bot.entity.position.floored().offset(0, -1, 0)))
+  delayed.resolve()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(ctx.placeInFlight, false)
+  assert.equal(packets, 0, 'a new access reservation during equip vetoed the click')
+  reserved.clear()
+  bot.equip = equip
+  for (let i = 0; i < 12 && actions.length < 3; i++) {
+    await tick()
+    walkToGoal()
   }
   assert.deepEqual(new Set(actions), targets)
   assert.equal(bot.blockAt(yard).name, 'grass_block')
