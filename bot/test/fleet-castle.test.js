@@ -842,3 +842,83 @@ test('a protected oak at entrance height holds prep while an occupied last groun
   assert.equal(st.phase, 'prep')
   assert.equal(ctx.castle, st)
 })
+
+test('held fleet prep lays a supplied plank on its planned stone column with a live top-face check', async t => {
+  const { c, st, pos, put, tick, yard } = heldGroundCourse(t)
+  const { bot, ctx } = c
+  const cell = pos(25, 3, 25), stand = cell.offset(-1, 0, 0)
+  const { at } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
+  assert.equal(at.get(key(cell)).kind, 'planks')
+  for (const p of [cell, stand]) for (let dy = 1; dy <= 3; dy++) {
+    assert.equal(at.get(key(p.offset(0, -dy, 0))).kind, 'stone')
+    put(p.offset(0, -dy, 0), 'andesite')
+  }
+  bot.entity.position = stand.offset(0.5, 0, 0.5)
+  const wood = { name: 'spruce_planks', count: 8 }
+  bot.inventory.items = () => [wood]
+  bot.equip = async item => { bot.heldItem = item }
+  const cap = require('../src/fleet-cap-permit'), access = require('../src/fleet-access-record')
+  let scope = null
+  let reserved = new Set()
+  t.mock.method(cap, 'read', () => scope)
+  t.mock.method(access, 'snapshot', () => ({ jobs: [], reserved, tail: null }))
+  put(cell.offset(0, -2, 0), 'air')
+  assert.equal(castle.menuFact(bot, ctx), 'blocked')
+  put(cell.offset(0, -2, 0), 'andesite')
+  assert.equal(castle.menuFact(bot, ctx), 'clear')
+  assert.equal(ctx.castleWord.kind, 'planks')
+  let placements = 0
+  bot.placeBlock = async (ref, face, { canPlace }) => {
+    assert.deepEqual(ref.position, cell.offset(0, -1, 0))
+    assert.deepEqual(face, new Vec3(0, 1, 0))
+    assert.equal(canPlace(), true)
+    for (const name of ['birch_planks', 'water', 'short_grass', 'chest']) {
+      put(cell, name)
+      assert.equal(canPlace(), false, name)
+    }
+    put(cell, 'air')
+    put(ref.position, 'cobblestone')
+    assert.equal(canPlace(), false, 'changed support after equip')
+    put(ref.position, 'andesite')
+    bot.players.Neighbor = { entity: { position: cell } }
+    assert.equal(canPlace(), false)
+    delete bot.players.Neighbor
+    bot.heldItem = c.item
+    assert.equal(canPlace(), false, 'another item was selected before the click')
+    bot.heldItem = wood
+    for (const p of [cell, stand]) {
+      reserved = new Set([key(p)])
+      assert.equal(canPlace(), false, 'new staircase reservation')
+      reserved.clear()
+      scope = { columns: new Set([p.x + ',' + p.z]) }
+      assert.equal(canPlace(), false, 'new soil cap scope')
+      scope = null
+    }
+    ctx.farmBuild = { site: cell }
+    assert.equal(canPlace(), false, 'estate appeared')
+    delete ctx.farmBuild
+    assert.equal(canPlace(), true)
+    put(cell, bot.heldItem.name)
+    wood.count--
+    placements++
+  }
+  const equip = bot.equip, delayed = Promise.withResolvers()
+  bot.equip = async item => { await delayed.promise; await equip(item) }
+  assert.equal(await tick(), 'castle')
+  assert.equal(ctx.placeInFlight, true)
+  put(cell, 'birch_planks')
+  delayed.resolve()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(placements, 0)
+  assert.ok(castle.done(bot, at.get(key(cell))), 'a peer supplied a different acceptable wood')
+  put(cell, 'air')
+  bot.equip = equip
+  for (let i = 0; i < 4 && !placements; i++) await tick()
+  assert.equal(placements, 1, st.status)
+  assert.equal(bot.blockAt(cell).name, 'spruce_planks')
+  assert.ok(castle.done(bot, at.get(key(cell))))
+  assert.equal(bot.blockAt(yard).name, 'grass_block')
+  assert.equal(st.phase, 'prep')
+  wood.count = 2
+  assert.equal(castle.menuFact(bot, ctx), 'blocked')
+})

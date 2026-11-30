@@ -102,6 +102,10 @@ function wall(t, groundStart = false) {
 
 test('wall owner builds a visible stair, places structural stone, and cleans it after restart and peer descent', async t => {
   const f = wall(t)
+  // Supplied wood with no supported plank cell leaves the stone access offer intact.
+  const { bot, ctx } = f.member(), inventory = bot.inventory.items
+  bot.inventory.items = () => [...inventory(), { name: 'spruce_planks', count: 32 }]
+  assert.equal(castle.peek(bot, ctx.castle, Date.now(), ctx).offer.funded, true)
   for (let i = 0; i < 80 && !f.edits.some(([a]) => a === 'structure'); i++) await f.tick()
   const temporary = f.edits.filter(([a]) => a === 'step').map(v => v[1])
   assert.ok(temporary.length > 0 && temporary.length <= rec.MAX_STEPS, JSON.stringify(f.edits))
