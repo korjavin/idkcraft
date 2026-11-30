@@ -45,6 +45,7 @@ const stuck = require('../stuck')
 const reach = require('../reach')
 const { stepFailed, stepGen, failReason } = require('../step')
 const { countItems } = require('../perception')
+const { aimFace, faceVisible, USE_REACH } = require('./waterup')
 
 const PLACE_RANGE = 4 // GoalPlaceBlock range for the approach
 const FAR_PROGRESS = 1 // blocks of approach shortening that forgive a far reset (revmux 01 major)
@@ -393,8 +394,17 @@ function houseProgress(bot, home, { includeClear = false } = {}) {
   return { done, total }
 }
 
+function waterSourceAt(bot, p) {
+  try {
+    const b = bot.blockAt(p)
+    return b?.name === 'water' && Number(b.getProperties?.()?.level ?? b.metadata ?? 0) === 0
+  } catch (_) { return false }
+}
+
 function cellDone(bot, home, cell) {
-  const name = blockNameAt(bot, cellAbs(home, cell))
+  const p = cellAbs(home, cell)
+  if (cell.kind === 'water') return waterSourceAt(bot, p)
+  const name = blockNameAt(bot, p)
   if (name == null) return false
   if (cell.kind === 'block') return name === cell.block
   if (cell.kind === 'table') return name === 'crafting_table'
@@ -637,7 +647,6 @@ const FARM_KINDS = {
   fence: (n) => n.endsWith('_fence') && n !== 'nether_brick_fence',
   gate: (n) => n.endsWith('_fence_gate'),
   chest: (n) => n === 'chest',
-  water: (n) => n === 'water',
   farmland: (n) => n === 'farmland',
   // Farm site prep fills (qphv): field soil tills, other fill is any cheap block.
   soil: (n) => n === 'dirt' || n === 'grass_block' || n === 'farmland',
@@ -1413,7 +1422,7 @@ function build(bot, ctx, target, state, acquireMaterial) {
           // cell above it — GoalPlaceBlock's bridge side pick aims at a wall
           // column, and sight is not needed (place.once checks reach only,
           // baritone/bridge/PROTOCOL.md dig/place table).
-          : (cell.floor || cell.bed || cell.kind === 'farmland' || cell.kind === 'water') ? new goals.GoalNear(p.x, p.y + 1, p.z, 2) // 8542: bed floor under the roof too
+          : (cell.floor || cell.bed || cell.kind === 'farmland' || cell.kind === 'water') ? new goals.GoalNear(p.x, p.y + 1, p.z, cell.kind === 'water' ? 1 : 2) // water must see into the pit
           : new goals.GoalPlaceBlock(p, bot.world, { range: PLACE_RANGE })
       bot.pathfinder.setGoal(goal)
     } catch (_) { /* retry next tick */ }
@@ -1562,6 +1571,20 @@ function build(bot, ctx, target, state, acquireMaterial) {
   })().catch(() => { ctx.placeInFlight = false; ctx.buildFlightSince = null })
 }
 
+// The bucket ray has to hit a face bordering the pit. Check the floor
+// first, then the sides for a close stand where the rim hides the bottom.
+function waterPourAim(bot, p) {
+  const pos = bot.entity.position
+  const eye = new Vec3(pos.x, pos.y + (bot.entity.eyeHeight ?? 1.62), pos.z)
+  for (const [dx, dy, dz] of REF_DIRS) {
+    const ref = p.offset(dx, dy, dz)
+    const face = [-dx, -dy, -dz]
+    const aim = aimFace(ref, face)
+    if (eye.distanceTo(aim) <= USE_REACH && faceVisible(bot, eye, ref, face)) return aim
+  }
+  return null
+}
+
 // Use-cell flight (qphv.1): farmland = the hoe used on the soil (flora above
 // dug first, a hoe needs air there); water = the bucket poured into the
 // cleared pit (buckets pour through use, the farm.js lesson). A throw
@@ -1580,8 +1603,16 @@ function useCell(bot, ctx, idx, p, item, cell) {
         if (!b || (b.name !== 'grass_block' && b.name !== 'dirt')) throw new Error(`untillable-${b ? b.name : 'unloaded'}`)
         await bot.activateBlock(b)
       } else {
-        await bot.lookAt(new Vec3(p.x + 0.5, p.y, p.z + 0.5))
+        const aim = waterPourAim(bot, p)
+        // A shallow ray hits the rim and pours above the field, where the
+        // bucket refill can scoop it right back up.
+        if (!aim) throw new Error('water-pit-occluded')
+        await bot.lookAt(aim, true)
         await bot.activateItem()
+        if (!waterSourceAt(bot, p)) {
+          await new Promise((resolve) => setTimeout(resolve, 500)) // wait for the block update
+          if (!waterSourceAt(bot, p)) throw new Error('water-placement-missed')
+        }
       }
       if (ctx.buildFailIdx === flightIdx) ctx.buildFails = 0
     } catch (err) {

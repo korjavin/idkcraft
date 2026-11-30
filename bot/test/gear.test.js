@@ -1092,6 +1092,33 @@ describe('gear jsf.5: bucket craft and fill', () => {
     assert.equal(count(bot, 'bucket'), 0)
     assert.ok(bot.lines.some((l) => l.includes('forged water_bucket for me')))
   })
+  it('leaves farm irrigation in place and finishes aiming toward the other source before scooping', async () => {
+    const { WATER } = require('../src/farm-plan')
+    const bot = waterBot({
+      items: [{ name: 'iron_pickaxe', count: 1 }, { name: 'bucket', count: 1 }],
+      water: [[2, 64, 0], [3, 64, 0]],
+    })
+    const ctx = { home: home(), stepStatus: 'running', farmBuild: { site: { x: 2 - WATER.dx, y: 65, z: -WATER.dz } } }
+    const lookAt = bot.lookAt
+    let resolveAim
+    bot.lookAt = (...args) => {
+      lookAt(...args)
+      return new Promise((resolve) => { resolveAim = resolve })
+    }
+
+    gear(bot, ctx)
+    await tick(0)
+    try {
+      assert.deepEqual(bot.calls.lookAt, [[3.5, 64.5, 0.5, true]])
+      assert.equal(bot.calls.activate, 0)
+    } finally {
+      resolveAim?.()
+    }
+    await tick(700)
+    assert.equal(bot.calls.activate, 1)
+    assert.equal(count(bot, 'water_bucket'), 1)
+  })
+
   it('owner fill banks the haul and the finished record', async () => {
     const bot = waterBot({
       items: [{ name: 'iron_pickaxe', count: 1 }, { name: 'water_bucket', count: 2 }, { name: 'bucket', count: 1 }],

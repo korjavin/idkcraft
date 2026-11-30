@@ -17,14 +17,28 @@
 const { PLAN, W, D, DOOR, GATE, FIELD_GATE, WATER, BARN, PEN, FIELD, inField, protects, inFieldAt } = require('./farm-plan')
 
 const survey = require('./structure-site')
+const { requirement } = require('./behaviours/toolprep')
 const footprint = { w: W, d: D, needsSoil: inField, omitSoil: (x, z) => x === WATER.dx && z === WATER.dz }
 
 function footprintCost(col, x, z) {
   return survey.footprintCost(col, x, z, footprint)
 }
 
+function canPlant({ cs, y }) {
+  let field = 0
+  let rock = 0
+  for (const c of cs) {
+    if (c.dx <= FIELD.x0 || c.dx >= FIELD.x1 || c.dz <= FIELD.z0 || c.dz >= FIELD.z1 || footprint.omitSoil(c.dx, c.dz)) continue
+    field++
+    if (c.gy >= y && requirement({ name: c.top })?.kind === 'pickaxe') rock++
+  }
+  return rock <= field / 2
+}
+
 function pickSite(bot, around, avoid = [], skipWalk = null) {
-  return survey.pickSite(bot, around, { ...footprint, avoid, skipWalk })
+  // Prefer a field that can be graded without mining most of its planting beds.
+  // An explicit owner spot and prep for a saved plot keep their existing rules.
+  return survey.pickSite(bot, around, { ...footprint, avoid, skipWalk, accept: around?.exact ? null : canPlant })
 }
 
 function siteFor(bot, around, avoid) { return pickSite(bot, around, avoid).site }

@@ -13,6 +13,7 @@ const metrics = require('../metrics')
 const { say, clearGoal, issueGoal, denyReason, logDeny, submergedAt, solidBelow, protectedReason, atPos, isWetDigName } = require('./util')
 const itemMod = require('./bringitem')
 const toolPrep = require('./toolprep')
+const { protects: protectsFarm } = require('../farm-plan')
 const { stepFailed } = require('../step')
 const {
   WANT_ORE, WANT_MAX, countDrop, refuse, done, releaseSmelt, stopGuidedWork, dropFor, requiredTier,
@@ -1247,7 +1248,7 @@ function hasSolidAbove(bot, p) {
 }
 
 // Nearest-first source water cells, tried ones excluded.
-function findFillWater(bot, tried) {
+function findFillWater(bot, ctx, tried) {
   try {
     if (!bot || typeof bot.findBlocks !== 'function') return []
     const id = waterBlockId(bot)
@@ -1258,7 +1259,7 @@ function findFillWater(bot, tried) {
     for (const p of found) {
       if (!p || typeof p.x !== 'number') continue
       const key = `${Math.floor(p.x)},${Math.floor(p.y)},${Math.floor(p.z)}`
-      if (tried && tried[key]) continue
+      if (tried?.[key] || protectsFarm(ctx.farmBuild, p, 'water')) continue
       if (isFillFlow(bot, p)) continue
       if (hasSolidAbove(bot, p)) continue
       out.push({ x: Math.floor(p.x), y: Math.floor(p.y), z: Math.floor(p.z), key })
@@ -1306,9 +1307,13 @@ function fillBucket(bot, ctx, o, bp) {
     return
   }
   if (!o.fillTried || typeof o.fillTried !== 'object') o.fillTried = {}
+  if (o.fillTarget && protectsFarm(ctx.farmBuild, o.fillTarget, 'water')) {
+    if (ctx.lastGoalKey === `bring-fill:${o.fillTarget.key}`) clearGoal(bot, ctx)
+    o.fillTarget = null
+  }
   if (!o.fillTarget || o.fillTried[o.fillTarget.key]) o.fillTarget = null
   if (!o.fillTarget) {
-    const cands = findFillWater(bot, o.fillTried)
+    const cands = findFillWater(bot, ctx, o.fillTried)
     if (cands.length === 0) {
       // A partial fill that ran dry still delivers (revmux 01 core-2):
       // refusing here would strand buckets the bot just filled.
@@ -1369,7 +1374,11 @@ function fillBucket(bot, ctx, o, bp) {
       } catch (_) { item = null }
       if (!item) { o.fillInFlight = false; return }
       if (typeof bot.equip === 'function') await bot.equip(item, 'hand')
-      try { bot.lookAt(new Vec3(t.x + 0.5, t.y + 0.5, t.z + 0.5), true) } catch (_) { /* aim best-effort */ }
+      await bot.lookAt(new Vec3(t.x + 0.5, t.y + 0.5, t.z + 0.5), true)
+      if (ctx.bring !== o || protectsFarm(ctx.farmBuild, t, 'water')) {
+        o.fillInFlight = false
+        return
+      }
       bot.activateItem()
     } catch (_) {
       o.fillInFlight = false
