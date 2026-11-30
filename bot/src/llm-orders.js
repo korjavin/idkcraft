@@ -849,12 +849,41 @@ function stillFeasible(bot, ctx, step) {
   try { return !!(goal.MENU[step] && goal.MENU[step].feasible(goal.goalFacts(bot, ctx), bot, ctx) && goal.registered(step)) } catch (_) { return false }
 }
 
+// A self-selected exploration leg can give way only to the same funded work
+// the ordinary daytime menu would actually choose, including its route holds.
+function fundedFleetMenu(bot, ctx, facts) {
+  const st = ctx?.castle
+  if (facts?.time !== 'day' || !st?.fleetProject || st.parked || st.phase === 'complete' ||
+      !require('./behaviours/packroom').ordinaryStorageWork(ctx) || ctx.capacityBank ||
+      (ctx.home?.ownerRequestedBuild && !ctx.home.built) || (ctx.step === 'castlefetch' && ctx.stepStatus === 'running' && ctx.castleFetch)) return null
+  const local = facts.castle === 'clear' && ctx.castleWord?.prepWait
+  const kind = local ? ctx.castleWord.kind : /^(.*)-(?:batch|some)$/.exec(facts.castle)?.[1]
+  if (!kind) return null
+  const left = !local && ctx.castleWord?.kind === kind ? ctx.castleWord.left : 0
+  if (require('./behaviours/castle').usable(bot, kind, ctx, left) <= 0 ||
+      !require('./fleet-castle').isCurrent(bot, st)) return null
+  const ordinary = { ...facts, pinned: 'none', pinCount: 0 }
+  const names = goal.menuNames(ordinary, bot, ctx, goal.goalText(ordinary, ctx.home))
+  const work = goal.displacedFromCastle(bot, ctx) ? 'gocastle' : 'castle'
+  return names.includes('castle') && goal.goalFsm(ordinary, names) === work ? names : null
+}
+
+function yieldChooserExplore(bot, ctx, facts) {
+  const o = ctx.llmOrder
+  if (!o?.choose || o.explicit || o.by !== 'self' || o.bringGoal || o.steps[o.i]?.step !== 'explore') return null
+  const menu = fundedFleetMenu(bot, ctx, facts)
+  if (menu) end(bot, ctx, o, 'castle-ready')
+  return menu
+}
+
 // The pin menu's predicate, with the hypothetical candidate's pin/count.
 // Never install a live pin to probe an alternative: bank and promoted
 // skills can require these facts even before they own the body.
 function candidateFeasible(bot, ctx, s, facts) {
   try {
-    const f = { ...(facts || goal.goalFacts(bot, ctx)), pinned: s.step, pinCount: s.count || 0 }
+    const current = facts || goal.goalFacts(bot, ctx)
+    if (s.step === 'explore' && !ctx?.llmOrder && fundedFleetMenu(bot, ctx, current)) return false
+    const f = { ...current, pinned: s.step, pinCount: s.count || 0 }
     // A hypothetical autonomous candidate cannot borrow a player's castle
     // veto override from an order that happens to be live during the probe.
     const candidateCtx = ctx && ctx.llmOrder && ctx.llmOrder.explicit ? { ...ctx, llmOrder: null } : ctx
@@ -1486,4 +1515,4 @@ function statusLine(ctx) {
   return `plan ${o.i + 1}/${o.steps.length}: ${label(s)}${s.done ? ` (done when ${s.done})` : ''} — for "${o.text}"`
 }
 
-module.exports = { observeTerminal, enabled, ask, cancel, feeding, tick, statusLine, validatePlan, validateBringPlan, stepList, workSteps, skillSteps, installPlan, orderStep, planOrder, ORDER_STEPS, WORK_STEPS, STEP_MS, chooseEnabled, chooseMinMs, planChoose, chooseStepList, shouldChoose, castleActive, rosterOnline, CHOOSE_MAX_STEPS, CHOOSE_MIN_MS_DEFAULT, CHOOSE_WAIT_MAX_MS, HOUSE_CHAIN, expandBuildPlan, siteBuildHere, packPlanks, packCounts, KIT_STEPS, BUILD_BATCH, RECIPE_MAX_DEPTH, RECIPE_MAX_STEPS, RECIPE_TIMEOUT_MS, RECIPE_VERBS, checkRecipeShape, requestRecipe, planRecipe, chooseCandidates, chooseEpisode }
+module.exports = { yieldChooserExplore, observeTerminal, enabled, ask, cancel, feeding, tick, statusLine, validatePlan, validateBringPlan, stepList, workSteps, skillSteps, installPlan, orderStep, planOrder, ORDER_STEPS, WORK_STEPS, STEP_MS, chooseEnabled, chooseMinMs, planChoose, chooseStepList, shouldChoose, castleActive, rosterOnline, CHOOSE_MAX_STEPS, CHOOSE_MIN_MS_DEFAULT, CHOOSE_WAIT_MAX_MS, HOUSE_CHAIN, expandBuildPlan, siteBuildHere, packPlanks, packCounts, KIT_STEPS, BUILD_BATCH, RECIPE_MAX_DEPTH, RECIPE_MAX_STEPS, RECIPE_TIMEOUT_MS, RECIPE_VERBS, checkRecipeShape, requestRecipe, planRecipe, chooseCandidates, chooseEpisode }
