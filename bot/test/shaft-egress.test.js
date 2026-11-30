@@ -167,6 +167,55 @@ test('paused and occupied shaft operations keep their journal and never dispatch
   assert.deepEqual(pending, [['place', 50, 'dirt']])
 })
 
+test('a process can reload a missed placement reply only from the actual grounded supported body', async t => {
+  const { bot, ctx, pending, authorize, verify } = fixture(t)
+  authorize()
+  const original = bot.placeBlock
+  bot.placeBlock = async (...args) => { await original(...args); return new Promise(() => {}) }
+  const start = Date.now()
+  await advance(bot, ctx, start)
+  const intent = record.read(bot, file).pending
+  assert.deepEqual(intent, { op: 'stage', y: 50, floor: 1, before: 0, placed: 10 })
+  assert.equal(bot.entity.position.y, 51)
+  assert.deepEqual(pending, [['place', 50, 'dirt']])
+  bot.placeBlock = original
+
+  const groundedPose = bot.entity.position
+  bot.entity.position = new Vec3(9.5, 50, 0.5)
+  await advance(bot, { ...ctx }, start + 1000)
+  assert.deepEqual(record.read(bot, file).pending, intent)
+  assert.deepEqual(pending, [['place', 50, 'dirt']])
+
+  bot.entity.position = groundedPose
+  const resumed = { ...ctx }
+  await advance(bot, resumed, start + 2000)
+  assert.deepEqual(record.read(bot, file).supports, [50])
+  assert.equal(record.read(bot, file).pending, null)
+  for (let i = 1; i < 70 && record.read(bot, file); i++) await advance(bot, resumed, start + 2500 + i * 250)
+  verify()
+})
+
+test('an interrupted cap break resumes its exact pickup wait before any further rise', async t => {
+  const { bot, ctx, inventory, pending, authorize } = fixture(t, 61)
+  authorize()
+  const original = bot.dig
+  bot.dig = async (...args) => { await original(...args); return new Promise(() => {}) }
+  const start = Date.now()
+  await advance(bot, ctx, start)
+  assert.deepEqual(record.read(bot, file).pending, { op: 'open', y: 63 })
+  delete inventory.cobblestone
+  const resumed = { ...ctx }
+  await advance(bot, resumed, start + 1000)
+  assert.equal(record.read(bot, file).opened, true)
+  await advance(bot, resumed, start + 2000)
+  await advance(bot, resumed, start + 16000)
+  assert.deepEqual(pending, [['dig', 63, 'cobblestone']])
+  assert.equal(bot.entity.position.y, 61)
+  inventory.cobblestone = 1
+  await advance(bot, resumed, start + 47000)
+  assert.deepEqual(pending.at(-1), ['place', 61, 'dirt'])
+})
+
 test('dawn recovers from a known three-deep night shelter before handing over the body', async t => {
   const { bot, ctx, pending, authorize } = fixture(t, 61)
   authorize()

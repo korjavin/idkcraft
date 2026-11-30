@@ -159,6 +159,7 @@ function valid(j) {
   if (pending.op === 'restore') return j.opened && !supports.length && pending.y === cap.y
   if (pending.op === 'clear') return supports.includes(pending.y)
   return pending.op === 'stage' && supports.length <= 1 && pending.y <= (j.opened ? cap.y : cap.y - 3) &&
+    [pending.before, pending.placed, pending.floor].every(Number.isSafeInteger) && pending.before !== pending.placed &&
     (!supports.length ? pending.y === base.y : pending.y === supports[0] + 1)
 }
 
@@ -284,7 +285,8 @@ function placeSupport(bot, ctx, s, here, now) {
       await bot.placeBlock(floor, TOP, {
         canPlace: () => live() && rising() && bot.heldItem?.name === 'dirt' && exactAir(bot, T.shift(target, 0, 1)) &&
           exactAir(bot, T.shift(target, 0, 2)) && !flat.cellOccupiedByMob(bot, target.x, target.y, target.z) &&
-          save(bot, s, { ...j, pending: { op: 'stage', y: here.y } }),
+          save(bot, s, { ...j, pending: { op: 'stage', y: here.y, floor: footing,
+            before: bot.registry.blocksByName.air.defaultState, placed: bot.registry.blocksByName.dirt.defaultState } }),
       })
       if (j.world === T.identity(bot) && matches(bot, { ...target, state: bot.registry.blocksByName.dirt.defaultState })) {
         save(bot, s, { ...j, supports: [...j.supports, here.y], pending: null })
@@ -359,7 +361,26 @@ function retryPending(bot, ctx, s, now) {
   }
   if (op === 'clear' && air) return reset({ supports: j.supports.filter(a => a !== y) })
   if (op === 'open' && air) return reset({ opened: true })
-  if ((op === 'stage' || op === 'restore') ? air : matches(bot, { ...p, state: op === 'open' ? j.cap.state : bot.registry.blocksByName.dirt.defaultState })) {
+  if (op === 'stage') {
+    const { before, placed, floor } = j.pending
+    if (before === bot.registry.blocksByName.air.defaultState && placed === bot.registry.blocksByName.dirt.defaultState &&
+        floor === supportState(bot, j, y - 1) && matches(bot, { ...atY(j.base, y - 1), state: floor })) {
+      if (air) return reset({})
+      // The write-ahead record was armed from this actor's actual jump over
+      // exact air and support. A grounded arrival on the intended block,
+      // with the original support still below and the same empty chamber,
+      // supplies the physical receipt if the process missed the reply.
+      if (matches(bot, { ...p, state: placed }) && grounded(bot, atY(j.base, y + 1)) &&
+          exactAir(bot, atY(j.base, y + 1)) && exactAir(bot, atY(j.base, y + 2))) {
+        if (reset({ supports: [...j.supports, y] })) {
+          console.log(`shaft egress re-observed grounded support ${T.key(p)}`)
+          return true
+        }
+      }
+    }
+    return hold(bot, ctx, s, now, 'staged support lacks its grounded placement witness')
+  }
+  if (op === 'restore' ? air : matches(bot, { ...p, state: op === 'open' ? j.cap.state : bot.registry.blocksByName.dirt.defaultState })) {
     return reset({})
   }
   return hold(bot, ctx, s, now, 'unconfirmed placement or terrain changed after dispatch')
