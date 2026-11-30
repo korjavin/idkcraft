@@ -17,6 +17,7 @@ const { air, key, xz } = route
 const sessions = new WeakMap()
 const WALK_MS = 15000
 const RETRY_MS = 30000
+const SETTLE_MS = 350
 const livingTypes = new Set(['player', 'mob', 'living', 'animal', 'passive', 'hostile', 'water_creature', 'ambient'])
 
 // Keep one spendable structural stone beyond the steps and keep the ordinary
@@ -112,23 +113,41 @@ function hold(bot, ctx, job) {
   session(ctx, job).retryAt = Date.now() + RETRY_MS
   return false
 }
-function go(bot, ctx, st, job, p, hooks) {
+// A successful native descent can coast over the edge. Only settled
+// contact with the verified landing earns an early retry. Removal still
+// requires the original exact stance.
+function settledNeighbor(bot, ctx, walk, target, hooks, now) {
+  const here = vec(bot.entity.position).floored()
+  if (walk.rejoined || ctx.lastPathStatus !== 'success' || bot.pathfinder.isMoving() ||
+      bot.entity.onGround !== true || !standing(bot, here) || !stance.rejoinLanding(bot, here, target, hooks.safe)) {
+    walk.settle = null
+    return false
+  }
+  if (!same(walk.settle?.pos, here)) walk.settle = { pos: here, since: now }
+  return now - walk.settle.since >= SETTLE_MS
+}
+
+function go(bot, ctx, st, job, p, hooks, cleanup = false) {
   const w = ctx.fleetCastleWalk
   if (standing(bot, p)) { clearWalk(bot, ctx); return true }
   if (bot.pathfinder.goal && bot.pathfinder.goal !== ctx.castleGoal && bot.pathfinder.isMoving()) return hold(bot, ctx, job)
   if (!hooks.safe(bot, p)) return hold(bot, ctx, job)
   const now = Date.now()
+  let rejoined = false
   if (w?.access && same(w.goal, p)) {
     const noPath = now > w.since + 1000 && !bot.pathfinder.isMoving() && ctx.lastPathStatus === 'noPath'
     if (w.goal !== bot.pathfinder.goal || now >= w.until || noPath) return hold(bot, ctx, job)
-    return false
+    if (!cleanup || !settledNeighbor(bot, ctx, w, p, hooks, now)) return false
+    rejoined = true
   }
   clearWalk(bot, ctx)
   const goal = new goals.GoalBlock(p.x, p.y, p.z)
-  ctx.fleetCastleWalk = { project: st, goal, gen: stepGen(ctx), access: true, stone: -1, since: now, until: now + WALK_MS }
+  ctx.fleetCastleWalk = { project: st, goal, gen: stepGen(ctx), access: true, stone: -1, since: now,
+    until: rejoined ? w.until : now + WALK_MS, rejoined }
   ctx.castleGoal = goal
   body.claimBody(bot, ctx, ctx.body?.owner || 'work', { fleetSiteWalk: true, egressWalk: true })
   bot.pathfinder.setGoal(goal)
+  if (rejoined) console.log(`castle access rejoin from=${key(w.settle.pos)} stand=${key(p)}`)
   return false
 }
 
@@ -269,7 +288,7 @@ function tick(bot, ctx, st, choice, job, hooks) {
   const c = steps[i], b = bot.blockAt(c.pos)
   if (!b) return true
   if (!exact(bot, c)) { mark(bot, st, job, i, air(b) ? 'restored' : 'conflict'); return true }
-  if (!go(bot, ctx, st, job, i ? steps[i - 1].pos.offset(0, 1, 0) : start, hooks)) return true
+  if (!go(bot, ctx, st, job, i ? steps[i - 1].pos.offset(0, 1, 0) : start, hooks, true)) return true
   flight(s, () => remove(bot, ctx, st, job, i, hooks))
   return true
 }

@@ -229,6 +229,70 @@ test('an unreachable next step releases the goal, keeps the confirmed step, and 
   assert.equal(c.bot.blockAt(f.target).name, 'cobblestone')
 })
 
+test('a successful descent grounded across the edge reissues the exact stance once before the retry hold', async t => {
+  const f = wall(t), c = f.member()
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  for (let i = 0; i < 80 && f.job()?.mode !== 'clean'; i++) await f.tick()
+  assert.equal(f.job()?.mode, 'clean')
+  const { steps } = rec.geometry(f.job())
+  const past = steps.at(-3).pos.offset(0, 1, 0)
+  c.bot.holdPosition = true
+  await f.tick()
+  const original = c.ctx.fleetCastleWalk.goal
+  assert.equal(key(original), key(steps.at(-2).pos.offset(0, 1, 0)))
+
+  const stand = new Vec3(original.x, original.y, original.z).offset(0.5, 0, 0.5)
+  const spill = new Vec3(past.x - original.x, 0, past.z - original.z)
+  const edge = stand.plus(spill.scaled(0.7))
+  c.bot.entity.position = edge
+  c.ctx.lastPathStatus = 'success'
+  c.bot.entity.onGround = false
+  now += 1000
+  await f.tick()
+  assert.equal(c.ctx.fleetCastleWalk.goal, original)
+  c.bot.entity.onGround = true
+  const headroom = edge.floored().offset(0, 1, 0)
+  f.blocks.set(key(headroom), 'white_wool')
+  now += 1000
+  await f.tick()
+  now += 1000
+  await f.tick()
+  assert.equal(c.ctx.fleetCastleWalk.goal, original)
+  f.blocks.delete(key(headroom))
+
+  c.bot.entity.position = stand.plus(spill.scaled(0.9))
+  now += 1000
+  await f.tick()
+  now += 1000
+  await f.tick()
+  assert.equal(c.ctx.fleetCastleWalk.goal, original, 'an unsupported neighbour outside hitbox contact cannot rejoin')
+
+  c.bot.entity.position = edge
+  assert.equal(c.bot.blockAt(c.bot.entity.position.floored().offset(0, -1, 0)).name, 'air')
+  now += 1000
+  await f.tick()
+  assert.equal(c.ctx.fleetCastleWalk.goal, original)
+  now += 1000
+  await f.tick()
+  const retry = c.ctx.fleetCastleWalk.goal
+  assert.notEqual(retry, original, 'reissue the verified one-step return before the ordinary deadline')
+  assert.equal(key(retry), key(original))
+  assert.equal(c.bot.pathfinder.movements.strictNoBreak, true)
+  assert.equal(c.bot.pathfinder.movements.allow1by1towers, false)
+  assert.ok(f.job().stages.every(s => s === 'owned'), 'a nearby landing cannot authorize guarded removal')
+  now += 1000
+  await f.tick()
+  now += 1000
+  await f.tick()
+  assert.equal(c.ctx.fleetCastleWalk.goal, retry, 'only one early retry per descent approach')
+
+  c.bot.entity.position = new Vec3(retry.x + 0.5, retry.y, retry.z + 0.5)
+  await f.tick()
+  assert.equal(f.job().stages.at(-1), 'restored')
+  assert.equal(f.edits.filter(([action]) => action === 'restore').length, 1)
+})
+
 test('a ground-level approach uses six empty risers to reach the wall and restores every step', async t => {
   const f = wall(t, true)
   for (let i = 0; i < 80 && f.job()?.mode !== 'finished'; i++) await f.tick()
