@@ -44,7 +44,7 @@ function mockBot(w) {
       // Teleport next to the goal: the fake has no walking.
       setGoal: (g) => {
         const t = g && (g.pos || (typeof g.x === 'number' ? g : null))
-        if (t) bot.entity.position = new Vec3(t.x + 0.5, (typeof t.y === 'number' ? t.y : 64), (t.z || 0) - 1)
+        if (t) bot.entity.position = new Vec3(t.x + 0.5, (typeof t.y === 'number' ? t.y : 64), (t.z || 0) - (g.rangeSq === 1 ? 0.5 : 1))
       },
     },
     equip: async (it) => { bot.held = it.name },
@@ -87,6 +87,20 @@ describe('farm blueprint (qphv.1)', () => {
     }
   })
 
+  it('keeps a pit with runoff unfinished until it holds a source', () => {
+    const w = world()
+    const bot = mockBot(w)
+    const fb = { kind: 'farm', site: { x: 0, y: 64, z: 0 } }
+    const water = fp.PLAN.find((cell) => cell.kind === 'water')
+    w.set(water.dx, 64 + water.dy, water.dz, 'water')
+    const blockAt = bot.blockAt
+    let level = '4'
+    bot.blockAt = (p) => ({ ...blockAt(p), getProperties: () => ({ level }) })
+    assert.equal(build.cellDone(bot, fb, water), false)
+    level = '0'
+    assert.equal(build.cellDone(bot, fb, water), true)
+  })
+
   it('reports a reverted derived cell once: dry with no water in reach', () => {
     const w = world()
     const bot = mockBot(w)
@@ -107,6 +121,24 @@ describe('farm blueprint (qphv.1)', () => {
     assert.ok(s)
     assert.equal(s.y, 64)
     assert.ok(s.x + fp.W - 1 < -13 || s.x > 13 || s.z + fp.D - 1 < -13 || s.z > 13)
+  })
+
+  it('widens a self-picked search past a stone shelf and keeps an exact owner spot', () => {
+    const w = world()
+    const blockAt = w.blockAt
+    w.blockAt = (p) => {
+      const b = blockAt(p)
+      return b.position.y === 63 && b.position.x <= 55 ? { ...b, name: 'stone' } : b
+    }
+    const bot = mockBot(w)
+    const around = { x: 0, y: 64, z: 0 }
+    const r = fp.pickSite(bot, around)
+    assert.ok(r.site, r.reason)
+    assert.ok(r.site.x + fp.WATER.dx > 55, 'most field soil is past the stone shelf')
+
+    const exact = fp.pickSite(bot, { ...around, exact: true })
+    assert.deepEqual([exact.site.x, exact.site.y, exact.site.z], [-14, 64, -5])
+    assert.ok(exact.site.prep.some((cell) => cell.kind === 'soil'), 'the ordered plot can still be prepared')
   })
 
   it('takes a field on sand with dirt soil cells under it', () => {
@@ -329,6 +361,49 @@ describe('farmbuild step (qphv.1)', () => {
     assert.equal(ctx.stepStatus, 'done', logs.slice(-5).join('\n'))
     assert.ok(!logs.some((l) => l.startsWith('build skip')), logs.filter((l) => l.startsWith('build skip')).join('\n'))
     for (let y = 60; y <= 63; y++) assert.equal(w.blockAt({ x: 202, y, z: 202 }).name, 'dirt', `y=${y}`)
+  })
+
+  async function finishIrrigation(standOffset) {
+    const { rayFace } = require('../src/behaviours/waterup')
+    const w = world()
+    const bot = mockBot(w)
+    const block = { planks: 'oak_planks', door: 'oak_door', chest: 'chest', fence: 'oak_fence', gate: 'oak_fence_gate', farmland: 'farmland' }
+    for (const cell of fp.PLAN) if (block[cell.kind]) w.set(cell.dx, 64 + cell.dy, cell.dz, block[cell.kind])
+    const pit = new Vec3(fp.WATER.dx, 63, fp.WATER.dz)
+    w.set(pit.x, pit.y, pit.z, 'air')
+    const nearStand = pit.offset(-0.5, 1, 0.5)
+    bot.entity.position = pit.offset(standOffset, 1, 0.5)
+    bot.pathfinder.setGoal = (goal) => {
+      if (goal && !goal.isEnd(bot.entity.position.floored())) bot.entity.position = nearStand
+    }
+    let aim
+    const pours = []
+    bot.lookAt = async (point) => { aim = point }
+    bot.activateItem = async () => {
+      const hit = rayFace(bot, bot.entity.position.offset(0, 1.62, 0), aim)
+      if (!hit) return
+      const dest = new Vec3(hit.pos.x, hit.pos.y, hit.pos.z).offset(...hit.face)
+      pours.push({ dest: String(dest), face: hit.face })
+      w.set(dest.x, dest.y, dest.z, 'water')
+    }
+    const ctx = { step: 'farmbuild', stepStatus: 'running', farmBuild: { site: { x: 0, y: 64, z: 0, prep: [] } } }
+    for (let i = 0; i < 4 && ctx.stepStatus === 'running'; i++) {
+      farmbuild(bot, ctx)
+      await tick()
+    }
+    return { pours, pit, status: ctx.stepStatus }
+  }
+
+  it('walks close enough to pour into the irrigation pit instead of its rim', async () => {
+    const { pours, pit, status } = await finishIrrigation(-1.5)
+    assert.deepEqual(pours, [{ dest: String(pit), face: [0, 1, 0] }])
+    assert.equal(status, 'done')
+  })
+
+  it('pours through a side face when the rim hides the floor from a close stand', async () => {
+    const { pours, pit, status } = await finishIrrigation(-0.99)
+    assert.deepEqual(pours, [{ dest: String(pit), face: [-1, 0, 0] }])
+    assert.equal(status, 'done')
   })
 
   it('a restored site re-plans its prep; a self-picked site with no progress for 30 min of work is re-picked', () => {

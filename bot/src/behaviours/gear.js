@@ -46,6 +46,7 @@ const { Vec3 } = require('vec3')
 const craftMod = require('./craft')
 const { countItems, wornItems } = require('../perception')
 const { say } = require('./util')
+const { protects: protectsFarm } = require('../farm-plan')
 const chestStock = require('../cheststock')
 const { stepDone, stepFailed, failReason } = require('../step')
 const metrics = require('../metrics')
@@ -685,7 +686,7 @@ function waterId(bot) {
 // The tried widening (revmux jsf.5-01 core-2/body-2) rides along.
 // Returns { out, flow }: the flow count tells the latch whether water
 // is present-but-flowing (settle patience) or absent (instant latch).
-function findWater(bot, tried) {
+function findWater(bot, ctx, tried) {
   try {
     if (!bot || typeof bot.findBlocks !== 'function') return { out: [], flow: 0 }
     const id = waterId(bot)
@@ -697,7 +698,7 @@ function findWater(bot, tried) {
     for (const p of found) {
       if (!p || typeof p.x !== 'number') continue
       const key = `${Math.floor(p.x)},${Math.floor(p.y)},${Math.floor(p.z)}`
-      if (tried && tried[key]) continue
+      if (tried?.[key] || protectsFarm(ctx.farmBuild, p, 'water')) continue
       if (isFlowWater(bot, p)) {
         flow++
         continue
@@ -786,9 +787,11 @@ function runFillOp(bot, ctx, next, t, aim) {
         return
       }
       await bot.equip(item, 'hand')
-      try {
-        bot.lookAt(aim, true)
-      } catch (_) { /* aim best-effort */ }
+      await bot.lookAt(aim, true)
+      if (protectsFarm(ctx.farmBuild, t, 'water')) {
+        ctx.gearInFlight = false
+        return
+      }
       bot.activateItem()
     } catch (_) {
       ctx.gearInFlight = false
@@ -835,8 +838,12 @@ function fillTick(bot, ctx, next) {
   // every tick resets the walk give-up whenever the body moves past a
   // nearer cell, so an unreachable cell is never marked tried. The lock
   // holds until the cell fills, fails, or times out.
+  if (r.fillTarget && protectsFarm(ctx.farmBuild, r.fillTarget, 'water')) {
+    if (ctx.lastGoalKey === `gear-water:${r.fillTarget.key}`) stopSteering(bot, ctx)
+    r.fillTarget = null
+  }
   if (!r.fillTarget || r.fillTried[r.fillTarget.key]) r.fillTarget = null
-  const scan = findWater(bot, r.fillTried)
+  const scan = findWater(bot, ctx, r.fillTried)
   const cands = scan.out
   if (cands.length === 0) {
     if (nearHomeSite(bot, ctx, FILL_NEAR_HOME)) {

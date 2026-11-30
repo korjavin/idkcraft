@@ -163,6 +163,26 @@ describe('bring water_bucket fill (idkcraft-k2ze)', () => {
     assert.equal(bot._tickerCtx.lastGoalKey, 'bring-fill:30,64,0', 'walks to the source, not the in-reach flow')
   })
 
+  it('preserves the farm source and delivers a bucket from other water', async () => {
+    const { WATER } = require('../src/farm-plan')
+    const bot = mockBot({
+      items: [{ name: 'bucket', count: 1 }],
+      playerPos: pos(30, 64, 0),
+      water: [[2, 64, 0], [3, 64, 0]],
+      levels: { '2,64,0': '0', '3,64,0': '0' },
+    })
+    handleChat(bot, tickerFor(bot), 'P', 'bring me water_bucket 1')
+    const ctx = bot._tickerCtx
+    ctx.farmBuild = { site: { x: 2 - WATER.dx, y: 65, z: -WATER.dz }, built: true }
+    const aimed = []
+    bot.lookAt = async (target) => { aimed.push([target.x, target.y, target.z]) }
+
+    await drive(bot, ctx)
+
+    assert.deepEqual(aimed, [[3.5, 64.5, 0.5]])
+    assert.deepEqual(bot.tossCalls, [[ITEMS.water_bucket, null, 1]])
+  })
+
   it('a homed order that fell through an empty chest still fills (revmux 01 core-1)', async () => {
     const bot = mockBot({
       items: [{ name: 'bucket', count: 1 }],
