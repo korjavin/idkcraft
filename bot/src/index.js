@@ -508,6 +508,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
   async function runTick(scheduled = false) {
     if (inFlight) { scheduleNext(lastVisible); return { decision: null, calledBrain: false } }
     inFlight = true
+    ctx.temporaryEgressHeld = enclosed.quarryHeld(bot, ctx)
     await tickPrelude()
     let calledBrain = false
     // Fast cadence while the reflex swings with nobody online: those ticks
@@ -517,22 +518,23 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
     // goal arbiter must keep deciding every tick, like a visible player.
     let workTickFast = false
     try {
-      if (ctx.paused) return parkedTick()
+      if (ctx.paused) { enclosed.suspendTemporaryEgress(bot, ctx); return parkedTick() }
       const { target, workAlone } = presence()
       if (workAlone) workTickFast = true
       const playerDefense = standalone && ctx.playerDefense && bot.entity?.position
-      if (!target && !workAlone && !playerDefense) return await aloneTick()
+      if (!target && !workAlone && !playerDefense) { enclosed.suspendTemporaryEgress(bot, ctx); return await aloneTick() }
       const state = tickState(target)
       const inventoryWalk = ctx.restPeekWalk && tickInventoryWalk(bot, ctx)
       if (inventoryWalk && !ctx.restPeekWalk) ctx.lastPathStatus = 'none'
       const storageWalk = inventoryWalk || capacityBankWalk(bot, ctx)
       const guarded = reflexGuards(state, calledBrain, storageWalk)
-      if (guarded) { cancelCapacityBank(bot, ctx); deforest.pause(ctx); return guarded }
+      if (guarded) { cancelCapacityBank(bot, ctx); deforest.pause(ctx); enclosed.suspendTemporaryEgress(bot, ctx); return guarded }
       if (playerDefense) {
         const action = standaloneMode.defend(bot, ctx, now())
         if (action) {
           cancelCapacityBank(bot, ctx)
           deforest.pause(ctx)
+          enclosed.suspendTemporaryEgress(bot, ctx)
           workTickFast = true
           return { decision: { action, sprint: false, source: 'player-defense' }, calledBrain }
         }
@@ -542,13 +544,18 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
       // Enclosed (prod 2026-11-15): noPath on 3 distinct targets in 60 s -> open one own-build doorway.
       // A live stall-chooser pick (task.js genericTick) preempts the enclosed/recover reflexes.
       const stallPick = !!(ctx.stallPreempt && ctx.stallPreempt.until > Date.now())
-      if (!storageWalk && !ctx.deforest && !urgentFight(state) && !stallPick && enclosed.tick(bot, ctx)) {
+      if (storageWalk || ctx.deforest || urgentFight(state) || stallPick) enclosed.suspendTemporaryEgress(bot, ctx)
+      else if (enclosed.tick(bot, ctx)) {
         cancelCapacityBank(bot, ctx)
         console.log(`decision source=escalation action=enclosed sprint=false dist=none ${pathSuffix()}`)
         return { decision: { action: 'enclosed', sprint: false, source: 'escalation' }, calledBrain }
       }
+      // A quarry without a reversible outlet can still try ordinary work
+      // or a different no-dig route, without entering the legacy shaft.
+      const quarryHeld = ctx.temporaryEgressHeld = !urgentFight(state) && enclosed.quarryHeld(bot, ctx)
+      if (quarryHeld) body.claimBody(bot, ctx, ctx.body?.owner || 'work')
       // u04q: LLM_ESCALATION (v2) gets the stuck/noPath/unreachable step first; off = no-op.
-      if (!storageWalk && !ctx.deforest && unstick.tick(bot, ctx, urgentFight(state) || !!(state.hostile && state.hostile_distance < 10))) {
+      if (!quarryHeld && !storageWalk && !ctx.deforest && unstick.tick(bot, ctx, urgentFight(state) || !!(state.hostile && state.hostile_distance < 10))) {
         cancelCapacityBank(bot, ctx)
         console.log(`decision source=escalation action=unstick sprint=false dist=none ${pathSuffix()}`)
         return { decision: { action: 'unstick', sprint: false, source: 'escalation' }, calledBrain }
@@ -561,7 +568,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
         return { decision: { action: 'loot', sprint: false, source: 'reflex' }, calledBrain }
       }
       if (!storageWalk && !ctx.deforest) unreachable.tick(bot, ctx) // storage walks own their timeout
-      if (!ctx.deforest && ctx.stuck && !urgentFight(state) && !stallPick) return await recoverTick(target, state, calledBrain)
+      if (!quarryHeld && !ctx.deforest && ctx.stuck && !urgentFight(state) && !stallPick) return await recoverTick(target, state, calledBrain)
       const key = stateKey(state)
       if (lastDecision && key === lastStateKey) {
         decision = lastDecision

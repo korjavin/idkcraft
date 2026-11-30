@@ -303,7 +303,8 @@ function movementsToSettings(m, registry) {
   if (m.canDig === false) {
     const byName = (registry && registry.blocksByName) || {}
     const leaves = Object.keys(byName).filter((n) => n.endsWith('_leaves')).sort()
-    if (leaves.length > 0) desired.allowBreakAnyway = leaves.join(',')
+    if (m.strictNoBreak) desired.allowBreakAnyway = 'air'
+    else if (leaves.length > 0) desired.allowBreakAnyway = leaves.join(',')
   }
   if (typeof m.allowSprinting === 'boolean') desired.allowSprint = String(m.allowSprinting)
   if (typeof m.allowParkour === 'boolean') desired.allowParkour = String(m.allowParkour)
