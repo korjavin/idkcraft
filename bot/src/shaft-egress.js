@@ -295,16 +295,25 @@ function mutate(bot, ctx, s, now, run, stageTarget) {
   return true
 }
 
-function supportState(bot, j, y) {
-  return y === j.base.y - 1 ? j.floor : j.supports.includes(y) ? bot.registry.blocksByName.dirt.defaultState : null
+function supportState(bot, j, pos) {
+  const { dirt, grass_block: grass } = bot.registry.blocksByName
+  if (pos.y !== j.base.y - 1) return j.supports.includes(pos.y) ? dirt.defaultState : null
+  // The climb never edits the natural foundation. Opening the cap lets
+  // grass spread onto dirt. Pin its actual state for the next interaction.
+  if (j.floor === dirt.defaultState && pos.x === j.base.x && pos.z === j.base.z) {
+    const b = T.at(bot, pos)
+    if (b?.name === 'grass_block' && b.boundingBox === 'block' && Number.isSafeInteger(b.stateId) && b.stateId === grass?.defaultState) return b.stateId
+  }
+  return j.floor
 }
 
 function placeSupport(bot, ctx, s, here, now) {
   const j = s.job
   const dirt = item(bot, 'dirt')
   const target = atY(j.base, here.y)
-  const floor = T.at(bot, T.shift(target, 0, -1))
-  const footing = supportState(bot, j, here.y - 1)
+  const below = T.shift(target, 0, -1)
+  const floor = T.at(bot, below)
+  const footing = supportState(bot, j, below)
   if (!dirt || footing === null || floor?.stateId !== footing || !exactAir(bot, target) ||
       !exactAir(bot, T.shift(target, 0, 1)) || !exactAir(bot, T.shift(target, 0, 2))) {
     return hold(bot, ctx, s, now, 'support material, footing or jump clearance unavailable')
@@ -348,7 +357,7 @@ function dig(bot, ctx, s, target, here, now, opening = false) {
   const j = s.job
   const b = T.at(bot, target)
   const outside = T.same(here, j.exit)
-  const footing = outside ? j.exit.floor : supportState(bot, j, here.y - 1)
+  const footing = outside ? j.exit.floor : supportState(bot, j, T.shift(here, 0, -1))
   const floor = { ...T.shift(here, 0, -1), state: footing }
   const expected = opening ? j.cap.state : bot.registry.blocksByName.dirt.defaultState
   if (!b || b.stateId !== expected || footing === null || !matches(bot, floor)) return hold(bot, ctx, s, now, 'dig footing or exact block changed')
@@ -419,8 +428,10 @@ function retryPending(bot, ctx, s, now) {
   if (op === 'open' && air) return reset({ opened: true })
   if (op === 'stage') {
     const { before, placed, floor } = j.pending
+    const below = atY(j.base, y - 1)
+    const footing = supportState(bot, j, below)
     if (before === bot.registry.blocksByName.air.defaultState && placed === bot.registry.blocksByName.dirt.defaultState &&
-        floor === supportState(bot, j, y - 1) && matches(bot, { ...atY(j.base, y - 1), state: floor })) {
+        (floor === footing || (y === j.base.y && floor === j.floor)) && matches(bot, { ...below, state: footing })) {
       if (air) return reset({})
       // The write-ahead record was armed from this actor's actual jump over
       // exact air and support. A grounded arrival on the intended block,

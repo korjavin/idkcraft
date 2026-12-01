@@ -12,7 +12,7 @@ const enclosed = require('../src/enclosed')
 const record = require('../src/shaft-egress-record')
 const shaft = require('../src/shaft-egress')
 
-const id = { stone: 1, air: 0, dirt: 10, cobblestone: 14 }
+const id = { stone: 1, air: 0, grass_block: 9, dirt: 10, cobblestone: 14 }
 const cap = new Vec3(10, 63, 0)
 const file = '.shelter-shaft-egress'
 
@@ -217,6 +217,71 @@ test('an interrupted cap break resumes its exact pickup wait before any further 
   inventory.cobblestone = 1
   await advance(bot, resumed, start + 47000)
   assert.deepEqual(pending.at(-1), ['place', 61, 'dirt'])
+})
+
+test('a resumed climb accepts grass on its original dirt foundation and leaves it untouched', async t => {
+  const { bot, ctx, inventory, blocks, pending, authorize } = fixture(t, 61)
+  const base = bot.entity.position.floored(), foundation = base.offset(0, -1, 0)
+  blocks.set(key(foundation), 'dirt')
+  authorize()
+  inventory.cobblestone = 1
+  const start = Date.now()
+  await advance(bot, ctx, start)
+  assert.equal(record.read(bot, file).opened, true)
+  assert.equal(record.read(bot, file).floor, id.dirt)
+  const resumed = { ...ctx }
+  for (const [i, name] of ['air', 'short_grass', 'stone'].entries()) {
+    blocks.set(key(foundation), name)
+    await advance(bot, resumed, start + (i + 1) * 31000)
+    assert.deepEqual(pending, [['dig', cap.y, 'cobblestone']])
+  }
+  blocks.set(key(foundation), 'grass_block')
+  const place = bot.placeBlock
+  let witnessed = false
+  bot.placeBlock = async (ref, face, opts) => {
+    if (ref.position.equals(foundation)) {
+      assert.equal(ref.stateId, id.grass_block)
+      blocks.set(key(foundation), 'stone')
+      assert.equal(opts.canPlace(), false, 'footing changed during the jump')
+      blocks.set(key(foundation), 'grass_block')
+      witnessed = true
+    }
+    return place(ref, face, opts)
+  }
+  for (let i = 0; i < 50 && record.read(bot, file); i++) await advance(bot, resumed, start + 125000 + i * 250)
+  assert.ok(witnessed)
+  assert.equal(record.read(bot, file), null)
+  assert.deepEqual(bot.entity.position.floored(), new Vec3(12, 64, 0))
+  assert.equal(bot.blockAt(foundation).name, 'grass_block')
+  assert.equal(bot.blockAt(cap).name, 'cobblestone')
+  assert.equal(bot.blockAt(base).name, 'air')
+  assert.equal(bot.blockAt(base.offset(0, 1, 0)).name, 'air')
+  assert.ok(pending.every(([, y]) => y !== foundation.y))
+})
+
+test('a missed first stage can re-observe its dirt foundation after grass spreads, never a changed aid', async t => {
+  const { bot, ctx, blocks, pending, authorize } = fixture(t, 61)
+  const base = bot.entity.position.floored(), foundation = base.offset(0, -1, 0)
+  blocks.set(key(foundation), 'dirt')
+  authorize()
+  const start = Date.now()
+  await advance(bot, ctx, start)
+  const place = bot.placeBlock
+  bot.placeBlock = async (...args) => { await place(...args); return new Promise(() => {}) }
+  await advance(bot, ctx, start + 1000)
+  const intent = record.read(bot, file).pending
+  assert.deepEqual(intent, { op: 'stage', y: base.y, floor: id.dirt, before: id.air, placed: id.dirt })
+  bot.placeBlock = place
+  blocks.set(key(foundation), 'grass_block')
+  blocks.set(key(base), 'grass_block')
+  const resumed = { ...ctx }
+  await advance(bot, resumed, start + 2000)
+  assert.deepEqual(record.read(bot, file).pending, intent)
+  blocks.set(key(base), 'dirt')
+  await advance(bot, resumed, start + 34000)
+  assert.deepEqual(record.read(bot, file).supports, [base.y])
+  assert.equal(record.read(bot, file).pending, null)
+  assert.deepEqual(pending, [['dig', cap.y, 'cobblestone'], ['place', base.y, 'dirt']])
 })
 
 test('dawn recovers from a known three-deep night shelter before handing over the body', async t => {
