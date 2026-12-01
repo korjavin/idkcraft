@@ -2,6 +2,7 @@
 
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
+const { EventEmitter } = require('node:events')
 const { Vec3 } = require('vec3')
 const { setup, names, key } = require('./fixtures/fleet-castle')
 const fleet = require('../src/fleet-castle')
@@ -253,4 +254,79 @@ test('ordinary ticker cancels the prepared shaft jump during urgent combat', asy
   await new Promise(resolve => setImmediate(resolve))
   assert.deepEqual(pending, [])
   assert.deepEqual(record.read(bot, file).supports, [])
+})
+
+test('one exact replacement finishes the cap route without a pick or a pickup slot', async t => {
+  const { bot, ctx, inventory, pending, authorize, verify } = fixture(t, 61)
+  authorize()
+  delete inventory.stone_pickaxe
+  inventory.cobblestone = 1
+  bot.inventory.emptySlotCount = () => 0
+  const start = Date.now()
+  await advance(bot, ctx, start)
+  assert.deepEqual(pending, [['dig', 63, 'cobblestone']])
+  assert.equal(record.read(bot, file).opened, true)
+  for (let i = 1; i < 30 && record.read(bot, file); i++) await advance(bot, ctx, start + i * 250)
+  verify()
+  assert.equal(inventory.cobblestone, 0)
+})
+
+test('stock loss cancels a prepared or active stocked cap opening', async t => {
+  for (const phase of ['dispatch', 'in flight']) await t.test(phase, async sub => {
+    const { bot, ctx, inventory, pending, authorize } = fixture(sub, 61)
+    authorize()
+    delete inventory.stone_pickaxe
+    inventory.cobblestone = 1
+    const events = new EventEmitter()
+    bot.on = events.on.bind(events)
+    bot.removeListener = events.removeListener.bind(events)
+    let seen = false
+    let rejectDig
+    bot.dig = async (_block, _look, _face, safe, permit) => {
+      assert.equal(safe(), true)
+      seen = true
+      if (phase === 'dispatch') {
+        delete inventory.cobblestone
+        assert.equal(safe(), false)
+        assert.equal(permit.consume(), false)
+        return
+      }
+      assert.equal(permit.consume(), true)
+      return new Promise((_resolve, reject) => { rejectDig = reject })
+    }
+    bot.stopDigging = () => rejectDig(Error('cancelled'))
+    await advance(bot, ctx, Date.now())
+    assert.ok(seen)
+    if (phase === 'in flight') {
+      assert.ok(rejectDig)
+      delete inventory.cobblestone
+      events.emit('physicsTick')
+      await new Promise(resolve => setImmediate(resolve))
+    }
+    assert.equal(events.listenerCount('physicsTick'), 0)
+    assert.deepEqual(pending, [])
+    assert.equal(bot.blockAt(cap).name, 'cobblestone')
+    assert.equal(record.read(bot, file).opened, false)
+  })
+})
+
+test('drop mode rechecks owner stop and pickup room after pick equip', async t => {
+  for (const reason of ['owner stop', 'pickup slot taken']) await t.test(reason, async sub => {
+    const { bot, ctx, pending, authorize } = fixture(sub, 61)
+    authorize()
+    const equip = bot.equip
+    let release
+    bot.equip = i => new Promise(resolve => { release = () => resolve(equip(i)) })
+    await advance(bot, ctx, Date.now())
+    assert.ok(release)
+    if (reason === 'owner stop') {
+      ctx.paused = true
+      enclosed.suspendTemporaryEgress(bot, ctx)
+    } else bot.inventory.emptySlotCount = () => 0
+    release()
+    await new Promise(resolve => setImmediate(resolve))
+    assert.deepEqual(pending, [])
+    assert.equal(record.read(bot, file).pending, undefined)
+    assert.equal(bot.blockAt(cap).name, 'cobblestone')
+  })
 })
