@@ -181,6 +181,30 @@ test('ledge support dispatch respects a peer, changed footing or an explicit sto
   })
 })
 
+test('a pending clear can recheck an owned dirt aid that becomes grass during restart', async t => {
+  const { bot, ctx, ticker, blocks, original, pending } = ledgeFixture(t)
+  const last = new Vec3(4, 63, 1)
+  const dig = bot.dig
+  bot.dig = async (block, look, face, safe, permit) => {
+    if (!block.position.equals(last)) return dig(block, look, face, safe, permit)
+    assert.ok(safe() && permit.consume(), 'the final owned dirt clear must arm')
+    return new Promise(() => {})
+  }
+  await tickUntil(ticker, () => {
+    const job = record.read(bot, ledge.FILE)
+    return job?.pending?.op === 'clear' && ledge.operations(job.legs)[job.next].p.equals(last)
+  })
+  assert.equal(record.read(bot, ledge.FILE).pending.state, id.dirt)
+  blocks.set(key(last), 'grass_block')
+  bot.dig = dig
+  const restartedTicker = createTicker({ bot, brain: stubBrain })
+  restartedTicker.work()
+  Object.assign(bot._tickerCtx, { castle: ctx.castle, step: 'castle', adoptDone: true, autonomous: true })
+  await tickUntil(restartedTicker, () => !record.read(bot, ledge.FILE))
+  assert.deepEqual(pending.at(-1), ['dig', 63, 'grass_block'])
+  assert.deepEqual(blocks, original)
+})
+
 function incidentFixture(t, aged = false) {
   const f = fixture(t)
   const { bot, ctx, blocks, inventory, authorize } = f

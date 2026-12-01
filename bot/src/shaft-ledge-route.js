@@ -193,7 +193,10 @@ function terrain(bot, j, ops) {
   for (const p of j.baseline) {
     const k = T.key(p), seen = known(bot, p)
     if (k === target) {
-      if ([p.state, j.pending.state, ...(op.op === 'place' ? [grass] : [])].includes(seen)) continue
+      // Dirt from a dispatched placement, or an already recorded support
+      // whose clear was interrupted, can green before the next observation.
+      const couldGreen = op.op === 'place' || (aids.has(k) && j.pending.state === dirt)
+      if (seen === p.state || seen === j.pending.state || (couldGreen && seen === grass)) continue
       return null
     }
     if (aids.has(k)) {
