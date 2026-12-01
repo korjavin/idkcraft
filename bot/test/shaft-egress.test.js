@@ -11,6 +11,7 @@ const fleet = require('../src/fleet-castle')
 const enclosed = require('../src/enclosed')
 const record = require('../src/shaft-egress-record')
 const shaft = require('../src/shaft-egress')
+const incident = require('../src/shaft-incident-repair')
 
 const id = { stone: 1, air: 0, grass_block: 9, dirt: 10, cobblestone: 14 }
 const cap = new Vec3(10, 63, 0)
@@ -75,7 +76,7 @@ function fixture(t, startY = 50) {
     assert.equal(b.stateId, permit.expectedStateId)
     assert.equal(bot.blockAt(b.position).stateId, b.stateId)
     assert.equal(bot.entity.onGround, true)
-    assert.ok(b.position.y !== bot.entity.position.y - 1 || bot.entity.position.x >= 12)
+    assert.ok(!b.position.equals(bot.entity.position.floored().offset(0, -1, 0)))
     pending.push(['dig', b.position.y, b.name])
     if (b.name === 'cobblestone') inventory.cobblestone = 1
     blocks.set(key(b.position), 'air')
@@ -97,6 +98,91 @@ async function advance(bot, ctx, now) {
   await new Promise(resolve => setImmediate(resolve))
   return result
 }
+
+function incidentFixture(t) {
+  const f = fixture(t)
+  const { bot, ctx, blocks, inventory, authorize } = f
+  const cover = new Vec3(10, 64, 1)
+  const grass = new Vec3(10, 63, 1)
+  blocks.set(key(new Vec3(11, 63, 0)), 'grass_block')
+  blocks.set(key(grass), 'grass_block')
+  blocks.set(key(cover), 'air')
+  authorize()
+  const proposal = shaft.plan(bot, ctx, bot.entity.position.floored())
+  assert.ok(proposal)
+  assert.deepEqual(proposal.landing, { x: 11, y: 64, z: 0, floor: 9 })
+  assert.ok(record.write(bot, file, { ...proposal, supports: [60] }))
+  const historical = record.read(bot, file)
+  const receipt = { v: 1, owner: historical.owner, world: historical.world, project: historical.project,
+    journal: incident.signature(historical), side: 1, current: [10, 10, 10, 9, 10, 10],
+    pocketFloors: historical.pocket.map(p => bot.blockAt(new Vec3(p.x, p.y - 1, p.z)).stateId) }
+  const original = new Map(blocks)
+  for (const [spot, name] of [[cover, 'dirt'], [grass, 'dirt'], [cap, 'dirt'], [cap.offset(0, -1, 0), 'dirt'],
+    [cap.offset(0, -2, 0), 'dirt'], [cap.offset(0, -3, 0), 'grass_block']]) blocks.set(key(spot), name)
+  ctx.adoptDone = true
+  ctx.autonomous = true
+  inventory.cobblestone = 1
+  bot.entity.position = new Vec3(10.5, 65, 1.5)
+  return { ...f, historical, receipt, original, cover, grass }
+}
+
+test('ordinary ticker repairs the surveyed shaft, re-observes a lost reply and then retires the exact original', async t => {
+  const { bot, ctx, ticker, blocks, historical, receipt, original, pending, cover, grass } = incidentFixture(t)
+  assert.ok(record.write(bot, incident.RECEIPT, receipt))
+  const dig = bot.dig
+  bot.dig = async (...args) => {
+    await dig(...args)
+    if (args[0].position.equals(cap)) return new Promise(() => {})
+  }
+  let current = ticker
+  for (let i = 0; i < 10 && record.read(bot, incident.PROGRESS)?.pending == null; i++) {
+    await current.tick()
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  assert.deepEqual(record.read(bot, incident.PROGRESS), { v: 1, journal: receipt.journal, side: 1, next: 1, pending: id.dirt })
+  assert.equal(bot.blockAt(cap).name, 'air')
+  assert.deepEqual(record.read(bot, file), historical)
+
+  bot.dig = dig
+  current = createTicker({ bot, brain: stubBrain })
+  current.work()
+  Object.assign(bot._tickerCtx, { castle: ctx.castle, adoptDone: true, autonomous: true })
+  blocks.set(key(cap.offset(0, -1, 0)), 'grass_block')
+  for (let i = 0; i < 18 && record.read(bot, incident.PROGRESS)?.next !== 6; i++) {
+    await current.tick()
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  assert.equal(record.read(bot, incident.PROGRESS).next, 6,
+    JSON.stringify({ position: bot.entity.position, goal: bot._tickerCtx.lastGoalKey, pending }))
+  assert.deepEqual(record.read(bot, file), historical, 'wait for actual grass before clearing original record')
+  assert.equal(shaft.reserved(bot, bot._tickerCtx), false, 'observation alone releases the exterior body')
+  blocks.set(key(grass), 'grass_block')
+  current = createTicker({ bot, brain: stubBrain })
+  current.work()
+  Object.assign(bot._tickerCtx, { castle: ctx.castle, adoptDone: true, autonomous: true })
+  await current.tick()
+  assert.equal(record.read(bot, file), null)
+  assert.deepEqual(pending, [['dig', cover.y, 'dirt'], ['dig', 63, 'dirt'], ['dig', 61, 'dirt'],
+    ['dig', 60, 'grass_block'], ['dig', 62, 'grass_block'], ['place', 63, 'cobblestone']])
+  for (const [k, name] of original) assert.equal(blocks.get(k), name, k)
+  assert.deepEqual(bot.entity.position.floored(), new Vec3(12, 64, 0))
+})
+
+test('surveyed repair waits without dispatch on foreign receipt, changed terrain, occupancy or missing spare', async t => {
+  for (const reason of ['foreign receipt', 'extra changed witness', 'aged before dispatch', 'peer', 'cap stock']) await t.test(reason, async t => {
+    const { bot, ticker, blocks, historical, receipt, pending, inventory } = incidentFixture(t)
+    if (reason === 'foreign receipt') receipt.journal = '0'.repeat(64)
+    if (reason === 'extra changed witness') blocks.set(key(historical.ring[0]), 'dirt')
+    if (reason === 'aged before dispatch') blocks.set(key(cap.offset(0, -1, 0)), 'grass_block')
+    if (reason === 'peer') bot.players.Peer = { username: 'Peer', entity: { position: new Vec3(10.5, 50, 0.5) } }
+    if (reason === 'cap stock') inventory.cobblestone = 0
+    assert.ok(record.write(bot, incident.RECEIPT, receipt))
+    for (let i = 0; i < 3; i++) await ticker.tick()
+    assert.deepEqual(pending, [])
+    assert.deepEqual(record.read(bot, file), historical)
+    assert.equal(record.read(bot, incident.PROGRESS), null)
+  })
+})
 
 test('ordinary enclosure returns through the surveyed shaft, reloads the durable job and restores its exact terrain', async t => {
   const { bot, ctx, pending, inventory, verify, authorize } = fixture(t)
