@@ -2170,6 +2170,7 @@ function shelter(bot, ctx, target, state) {
   // (or the castle covering it) is inside.
   if (home && (home.built === true || home !== ctx.home) && isInside(bot, home)) {
     // Walked in by hand (or a lagged first tick): stay owns the inside.
+    require('../shelter-cover').release(bot, ctx)
     stepDone(ctx)
     return
   }
@@ -2178,6 +2179,7 @@ function shelter(bot, ctx, target, state) {
     time = factsTime(bot) || 'night'
   } catch (_) { /* hold on unknown time */ }
   if (time === 'day') {
+    require('../shelter-cover').release(bot, ctx)
     ctx.inShelter = false
     if (fieldBedPickup(bot, ctx)) return
     stepDone(ctx)
@@ -2200,6 +2202,7 @@ function shelter(bot, ctx, target, state) {
   const st = ctx.shelter
   if (!st.pillared && !st.dig && !ctx.recovery) {
     if (inSealedFleetPit(bot, ctx)) {
+      require('../shelter-cover').release(bot, ctx)
       st.dugIn = true
       ctx.inShelter = true
       logShelterPhase(bot, ctx, st, 'dug-in', state)
@@ -2209,11 +2212,21 @@ function shelter(bot, ctx, target, state) {
     // Constructed pits set pillared. An observed pit is checked each tick.
     if (st.dugIn) { st.dugIn = false; ctx.inShelter = false }
     if (fieldBedTick(bot, ctx, home, st, time)) {
+      require('../shelter-cover').release(bot, ctx)
       logShelterPhase(bot, ctx, st, 'field-bed', state)
       ctx.inShelter = false
       return
     }
   }
+  const wasUnderCover = !!st.cover
+  const cover = require('../shelter-cover').tick(bot, ctx, bot.health <= SLEEP_MIN_HP || phantomNear(bot), state)
+  if (cover) {
+    ctx.inShelter = cover === 'roof'
+    if (ctx.inShelter) holdStill(bot, ctx)
+    logShelterPhase(bot, ctx, st, cover, state)
+    return
+  }
+  if (wasUnderCover) ctx.inShelter = false
   try {
     const bp = botPos(bot)
     // Not while the dig-in walks to a dirt column (stone stance): arrival
