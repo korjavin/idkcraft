@@ -143,7 +143,7 @@ test('wall owner builds a visible stair, places structural stone, and cleans it 
   assert.equal(c.bot.blockAt(f.p(27, 0, 5)).name, 'grass_block')
 })
 
-test('a permanently supported continuation opens a funded cluster and reserves its exact return', t => {
+function continuedWall(t, upper = false) {
   const f = wall(t), { bot, ctx, item } = f.member(), st = ctx.castle
   const access = require('../src/fleet-wall-access')
   const route = require('../src/fleet-wall-route')
@@ -151,7 +151,7 @@ test('a permanently supported continuation opens a funded cluster and reserves i
   const { p, blocks } = f
   const start = p(20, 4, 22), middle = p(16, 8, 22), landing = p(16, 9, 21)
   const wood = middle.offset(0, -1, 0)
-  const ready = [13, 14, 15, 17, 18].map(x => p(x, 9, 21))
+  const ready = upper ? [p(13, 10, 19), p(15, 10, 21), p(17, 10, 21)] : [13, 14, 15, 17, 18].map(x => p(x, 9, 21))
   assert.equal(at.get(key(wood)).kind, 'planks')
   blocks.set(key(wood), 'oak_planks')
   blocks.set(key(start.offset(0, -1, 0)), 'oak_planks')
@@ -177,8 +177,13 @@ test('a permanently supported continuation opens a funded cluster and reserves i
   const safe = (b, q) => b.blockAt(q).name === 'air' && b.blockAt(q.offset(0, 1, 0)).name === 'air' &&
     b.blockAt(q.offset(0, -1, 0)).boundingBox === 'block'
   const hooks = { safe, stand: (_c, q) => safe(bot, q), gate: c => !ready.some(q => q.equals(new Vec3(c.x, c.y, c.z))),
-    estate: () => false, stone: () => item.count - castle.reserveOf('stone'), dirt: () => 0 }
+    columns: new Set(), estate: () => false, stone: () => item.count - castle.reserveOf('stone'), dirt: () => 0 }
   const plan = now => access.plan(bot, ctx, st, { gate: 'no connected stance with a clear support face' }, new Set(), policy, hooks, state, now)
+  return { bot, st, item, p, blocks, wood, middle, landing, ready, plan, route, hooks, at }
+}
+
+test('a permanently supported continuation opens a funded cluster and reserves its exact return', t => {
+  const { bot, st, item, blocks, wood, middle, landing, plan, route } = continuedWall(t)
   item.count = castle.reserveOf('stone') + 4
   const offer = plan(Date.now())
   assert.equal(offer.left, 6)
@@ -200,6 +205,40 @@ test('a permanently supported continuation opens a funded cluster and reserves i
   assert.equal(route.originalAir(bot, job, { name: 'cave_air', stateId: data.blocksByName.cave_air.defaultState }), false)
   blocks.set(key(wood), 'air')
   assert.equal(route.continuationWitness(bot, st, job), null)
+})
+
+test('an immediate supported upper course offers the continued route and uses the far support before near occlusion', t => {
+  const { bot, st, blocks, landing, ready, plan, route, hooks, at } = continuedWall(t, true)
+  const offer = plan(Date.now())
+  assert.ok(offer?.funded)
+  assert.equal(offer.placement.y, landing.y + 1)
+  assert.equal(offer.proposal.target.y, landing.y)
+  assert.equal(key(offer.proposal.target), key(offer.placement.offset(0, -1, 0)))
+  assert.equal(offer.proposal.placement, undefined)
+  assert.deepEqual(rec.geometry(offer.proposal).landing, landing)
+  const job = rec.publish(bot, st, { ...offer.proposal, kit: offer.kit }, null)
+  const saved = rec.read(bot, st)
+  assert.equal(saved.id, job.id)
+  assert.equal(key(saved.target), key(job.target))
+  assert.deepEqual(saved.continuation, job.continuation)
+  assert.equal(saved.placement, undefined)
+  assert.equal(rec.valid({ ...job, continuation: undefined }, st), false)
+  assert.equal(rec.valid({ ...job, target: new Vec3(job.target.x, landing.y + 2, job.target.z) }, st), false)
+  const reserved = rec.reservations(job)
+  const feet = landing.offset(0.5, 0, 0.5)
+  bot.entity.position = feet
+  const local = () => route.landingTargets(bot, st, landing, feet, hooks, reserved).map(key)
+  assert.equal(local().length, 3)
+  assert.equal(local()[0], key(ready[0]))
+  reserved.add(key(ready[0]))
+  assert.equal(local().length, 2)
+  reserved.delete(key(ready[0]))
+  const farFloor = ready[0].offset(0, -1, 0)
+  blocks.set(key(farFloor), 'air')
+  assert.equal(route.canBuildFromLanding(bot, st, at.get(key(ready[0])), landing, feet, hooks, reserved), false)
+  blocks.set(key(farFloor), 'cobblestone')
+  blocks.set(key(ready[1]), 'cobblestone')
+  assert.ok(!local().includes(key(ready[0])), 'the near stone obscures the farther support')
 })
 
 test('stairs reserve structural stock and require a grounded actor through dispatch', async t => {

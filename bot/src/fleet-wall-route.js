@@ -27,6 +27,30 @@ function continuationWitness(bot, st, job) {
   return { floors: standing.map(b => b.stateId), clearance: dry.map(b => b.stateId) }
 }
 
+function canBuildFromLanding(bot, st, c, landing, feet, hooks, reserved) {
+  const rise = c.y - landing.y
+  const p = record.vec(c)
+  if (c.kind !== 'stone' || c.dy <= 1 || (rise !== 0 && rise !== 1) || p.distanceSquared(landing) > 16 ||
+      hooks.columns.has(xz(p)) || reserved.has(key(p)) || !air(bot.blockAt(p)) || hooks.gate(c) || hooks.estate(p)) return false
+  const floor = p.offset(0, -1, 0), b = bot.blockAt(floor)
+  const { at } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
+  return at.get(key(floor))?.kind === 'stone' && stance.fullBlock(b) && blueprint.isStone(b.name) &&
+    (hooks.landing || hooks.stand)(c, landing) && stance.seesTop(bot, feet, c)
+}
+
+function landingTargets(bot, st, landing, feet, hooks, reserved) {
+  const { at } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
+  const targets = []
+  for (const dy of [0, 1]) for (let dx = -4; dx <= 4; dx++) for (let dz = -4; dz <= 4; dz++) {
+    const c = at.get(key(landing.offset(dx, dy, dz)))
+    if (c && canBuildFromLanding(bot, st, c, landing, feet, hooks, reserved)) targets.push(c)
+  }
+  // Keep the landing's own course first. An upper near block can hide the
+  // farther support faces, so do the farther upper clicks while visible.
+  return targets.sort((a, b) => a.y - b.y || (a.y === landing.y ? 1 : -1) *
+    (record.vec(a).distanceSquared(feet) - record.vec(b).distanceSquared(feet)) || a.idx - b.idx)
+}
+
 // Candidate landing and supports must already be permanent. Only the empty
 // steps are new, and each has a reachable click from the preceding stance.
 function find(bot, st, area, columns, policy, hooks, reserved = new Set()) {
@@ -40,30 +64,22 @@ function find(bot, st, area, columns, policy, hooks, reserved = new Set()) {
   const pos = bot.entity.position
   const destinations = cells.filter(c => c.kind === 'stone' && c.dy > 1 && !columns.has(xz(c)) && air(bot.blockAt(record.vec(c))) && stone(record.vec(c).offset(0, -1, 0)))
   destinations.sort((a, b) => a.y - b.y || record.vec(a).distanceSquared(pos) - record.vec(b).distanceSquared(pos) || a.idx - b.idx)
-  const eligible = new Set(destinations.map(key)), ready = new Map(), gates = new Map()
+  const ready = new Map(), gates = new Map()
   const gate = c => {
     if (!gates.has(c.idx)) gates.set(c.idx, hooks.gate(c))
     return gates.get(c.idx)
   }
   function localTargets(landing) {
     const k = key(landing)
-    if (ready.has(k)) return ready.get(k)
-    const found = []
-    for (let dx = -4; dx <= 4; dx++) for (let dz = -4; dz <= 4; dz++) {
-      const p = landing.offset(dx, 0, dz), name = key(p)
-      if (!eligible.has(name) || reserved.has(name) || hooks.estate(p)) continue
-      const c = at.get(name)
-      if (!gate(c) && hooks.stand(c, landing) && stance.seesTop(bot, landing.offset(0.5, 0, 0.5), c)) found.push(name)
-    }
-    ready.set(k, found)
-    return found
+    if (!ready.has(k)) ready.set(k, landingTargets(bot, st, landing, landing.offset(0.5, 0, 0.5), { ...hooks, columns, gate }, reserved).map(key))
+    return ready.get(k)
   }
   let shortest = null
   for (const extended of [false, true]) for (const c of destinations) {
     if (gate(c)) continue
     const target = record.vec(c)
-    for (const side of directions) {
-      const landing = target.plus(side)
+    for (const rise of (extended ? [0, 1] : [0])) for (const side of directions) {
+      const landing = target.plus(side).offset(0, -rise, 0)
       if (!allowed(landing) || area.visited.has(key(landing)) || !stone(landing.offset(0, -1, 0)) ||
           !hooks.stand(c, landing) || !stance.seesTop(bot, landing.offset(0.5, 0, 0.5), c)) continue
       if (extended && hooks.estate(landing)) continue
@@ -74,7 +90,7 @@ function find(bot, st, area, columns, policy, hooks, reserved = new Set()) {
           const extra = extended ? 1 : 0
           const start = landing.plus(face).minus(along.scaled(n + extra)).offset(0, -n - 1 - extra, 0)
           if (!area.visited.has(key(start)) || !hooks.safe(bot, start)) continue
-          const route = { start, along, face, target, stages: Array(n).fill('air') }
+          const route = { start, along, face, target: target.offset(0, -rise, 0), stages: Array(n).fill('air') }
           if (extended) route.continuation = true
           if (record.overlaps(route, reserved)) continue
           const { steps, middle, floors } = record.geometry(route)
@@ -90,6 +106,7 @@ function find(bot, st, area, columns, policy, hooks, reserved = new Set()) {
           const corridor = record.reservations(route)
           if (corridor.has(key(target)) || localTargets(landing).filter(k => !corridor.has(k)).length < CLUSTER_SIZE) continue
           route.continuation = witness
+          if (rise) route.placement = target
           if (!shortest || n < shortest.stages.length) shortest = route
           break
         }
@@ -99,4 +116,4 @@ function find(bot, st, area, columns, policy, hooks, reserved = new Set()) {
   return shortest
 }
 
-module.exports = { find, continuationWitness, originalAir, CLUSTER_SIZE, air, key, xz }
+module.exports = { find, continuationWitness, canBuildFromLanding, landingTargets, originalAir, CLUSTER_SIZE, air, key, xz }

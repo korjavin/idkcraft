@@ -1139,10 +1139,16 @@ function nearestPrep(bot, live) {
 // never expose the next block underneath it to the picker.
 function accessHooks(bot, ctx, st, columns, policy) {
   const estates = policy || {}
+  const stand = (c, p) => independentStoneStand(bot, st, c, p, columns)
   return {
+    columns,
     safe: safeStoneStand,
     gate: c => st.blocked?.[bkey(st, c.idx)]?.until > Date.now() || st.blocked?.[bkey(st, c.idx)]?.retired || independentStoneGate(bot, st, c),
-    stand: (c, p) => independentStoneStand(bot, st, c, p, columns),
+    stand,
+    landing: (c, p) => {
+      const tried = buildOptions.current(ctx, st, Date.now())?.targets.get(c.idx)
+      return stand(c, p) && (!tried || buildOptions.allowed(tried, undefined, p))
+    },
     estate: (p, fresh) => savedEstateDeny(bot, ctx, p, fresh ? {} : estates),
     stone: () => usable(bot, 'stone', ctx),
     dirt: () => Math.max(0, dirtOnHand(bot) - SHELTER_RESERVE),
@@ -5138,9 +5144,9 @@ function castle(bot, ctx) {
         if (wallAccess.tick(bot, ctx, st, choice, job, hooks)) return
       }
     }
-    if (choice?.waiting) {
+    if (choice?.waiting || choice?.independent?.checkContinuation) {
       const local = choice.independent
-      reportPrepWait(bot, st, choice.waiting, choice.reason, local)
+      if (choice.waiting) reportPrepWait(bot, st, choice.waiting, choice.reason, local)
       if (local.cell && local.funded) workIndependentStructure(bot, ctx, st, local, now)
       else stopStoneWalk(bot, ctx)
       return
