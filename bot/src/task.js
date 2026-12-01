@@ -27,6 +27,7 @@ const metrics = require('./metrics')
 const { CHAT_LIMIT } = require('./commands')
 const { orderStamp, carryOrderStamp, chatStep, failReason, isFinished } = require('./step') // oqul.11: moved for home.js
 const worker = require('./worker')
+const { sharedCastleFirst } = require('./goal-unlock')
 
 const TASK_STALL_L1_MS = 15 * 60 * 1000
 const TASK_STALL_L2_MS = 45 * 60 * 1000
@@ -698,6 +699,17 @@ function savePark(bot, ctx) {
   } catch (_) { /* park persistence best-effort */ }
 }
 
+// A member's stalled round cannot park the shared order. Pace the next
+// diagnosis while the ordinary work and safety menu keeps running.
+function holdSharedCastle(bot, ctx, done, total, state, now) {
+  const wd = wdOf(state)
+  if (now < wd.backoffUntil) return
+  wd.backoffUntil = now + GOAL_BACKOFF_MIN_MS
+  const why = diagnose(bot, ctx)
+  console.log(`goal hold kind=castle progress=${done}/${total} why=${why}`)
+  return why
+}
+
 // L2 park (vmzq.3): 45 eligible minutes without progress parks the task
 // with the diagnosis. Castle reuses the castle-stop fields (st.parked, so
 // castle status and castle go work unchanged); the house gets ctx.home.parked
@@ -710,6 +722,7 @@ function parkTask(bot, ctx, kind, done, total, now) {
   try {
     const rec = kind === 'castle' ? (ctx && ctx.castle) : (ctx && ctx.home)
     if (!rec || typeof rec !== 'object' || rec.taskPark) return undefined
+    if (kind === 'castle' && sharedCastleFirst(ctx)) return holdSharedCastle(bot, ctx, done, total, ctx.task?.castle, now)
     // A park voids any forced step decide() has not consumed yet (vmzq.5):
     // the retry window is over, the vetoes own the menu now.
     if (ctx && typeof ctx === 'object') ctx.taskPlanStep = null
@@ -2335,7 +2348,10 @@ function fireWatchdog(bot, ctx, kind, done, total, state, wd, now) {
       const extra = stallExtras(bot, ctx, kind, done, total, wd, loop)
       opts = loop ? extra.concat(opts) : opts.concat(extra)
     }
-    if (opts.length === 0) return
+    if (opts.length === 0) {
+      if (kind === 'castle' && sharedCastleFirst(ctx)) holdSharedCastle(bot, ctx, done, total, state, now)
+      return
+    }
     const criteria = {}
     for (const o of opts) criteria[o.id] = o.criterion
     const instructions = planInstructions(kind, ctx, done, total)
@@ -2783,7 +2799,10 @@ function fireStallLlm(bot, ctx, kind, done, total, state, wd, now) {
   try {
     const { goalOptions, planInstructions } = require('./goal-options')
     const opts = goalOptions(bot, ctx, kind).filter((o) => o.id !== 'park')
-    if (opts.length === 0) return
+    if (opts.length === 0) {
+      if (kind === 'castle' && sharedCastleFirst(ctx)) holdSharedCastle(bot, ctx, done, total, state, now)
+      return
+    }
     const criteria = {}
     for (const o of opts) criteria[o.id] = o.criterion
     const g = ctx && ctx.goal
@@ -3060,7 +3079,7 @@ function commitChatLine(ctx, kind, optionId, step, criterion) {
 function applyCommit(bot, ctx, kind, optionId, step, now, unlock = null, criterion = null) {
   try {
     const g = ctx && ctx.goal
-    if (!g || g.kind !== kind) return false
+    if (!g || g.kind !== kind || (unlock?.houseStep && sharedCastleFirst(ctx))) return false
     g.commit = {
       goalId: g.id, generation: g.generation, kind, optionId, step,
       until: now + goalCommitMs(), appliedAt: now, lastTick: now,
@@ -3212,6 +3231,14 @@ function commitTickTop(bot, ctx, now) {
     }
     if ((ctx.deaths || 0) !== (c.deaths || 0)) {
       endCommit(bot, ctx, c.kind, state, c, 'preempted:death', now)
+      return
+    }
+    if (c.unlock?.houseStep && sharedCastleFirst(ctx)) {
+      // Finish the accepted physical edit before releasing this step. The
+      // next normal work tick can then choose from the current project menu.
+      if (ctx.step === c.step && (ctx.buildCellsInFlight || ctx.placeInFlight)) return
+      require('./goal').releaseWorkDwell(ctx, c.step)
+      endCommit(bot, ctx, c.kind, state, c, 'preempted:shared-project', now)
       return
     }
     // Completed under the window: the ultimate progress.
@@ -3448,7 +3475,7 @@ function maxRounds(bot, ctx, kind, state, wd, now) {
     parkOrder(bot, ctx, kind, done, total, now)
     return
   }
-  if (!bot || ownerOnline(bot)) {
+  if (!bot || (kind === 'castle' && sharedCastleFirst(ctx)) || ownerOnline(bot)) {
     parkTask(bot, ctx, kind, done, total, now)
     return
   }

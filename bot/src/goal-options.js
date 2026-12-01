@@ -9,7 +9,7 @@
 // contract; unlocks use suffixed ids (explore-far, house-build, ...).
 // The watchdog choice is the optionId; applyCommit maps it to step+unlock.
 
-const { OUTER_DISK } = require('./goal-unlock')
+const { OUTER_DISK, sharedCastleFirst } = require('./goal-unlock')
 const { failReason } = require('./step')
 const { PLAN_INSTRUCTIONS, PLAN_PARK_CRITERION, STEP_EFFECT_TEXT } = require('./plan-consts') // oqul.5: was a lazy task.js require
 const worker = require('./worker')
@@ -489,8 +489,8 @@ function goalOptions(bot, ctx, kind, logSkip = null) {
     }
   }
 
-  // house-build / house-beds: ONE house step with castleFirst lifted.
-  if (kind === 'castle') {
+  // house-build / house-beds: ONE house step with the solo castle veto lifted.
+  if (kind === 'castle' && !sharedCastleFirst(ctx)) {
     for (const hs of ['build', 'beds']) {
       if (!registered(hs)) {
         skip(`house-${hs}`, `${hs} off`)

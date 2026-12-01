@@ -18,6 +18,14 @@
 
 const OUTER_DISK = 256
 
+// A watchdog can lend solo castle time to a private house. A shared
+// construction order keeps that time until it ends or the owner redirects it.
+function sharedCastleFirst(ctx) {
+  const st = ctx?.castle
+  return !!(st?.fleetProject && st.site && !st.parked && st.phase !== 'complete' &&
+    !(ctx.home?.ownerRequestedBuild && !ctx.home.built))
+}
+
 function clampRadius(r) {
   const n = typeof r === 'number' ? r : parseInt(r, 10)
   if (!Number.isFinite(n) || n <= 0) return null
@@ -43,6 +51,7 @@ function goalUnlock(ctx, key, now = Date.now()) {
       return clampRadius(u.radius)
     }
     if (key === 'houseStep') {
+      if (sharedCastleFirst(ctx)) return null
       return typeof u.houseStep === 'string' && u.houseStep ? u.houseStep : null
     }
     if (key === 'acquire') return typeof u.acquire === 'string' && u.acquire ? u.acquire : null
@@ -57,4 +66,4 @@ function goalUnlock(ctx, key, now = Date.now()) {
   }
 }
 
-module.exports = { goalUnlock, clampRadius, OUTER_DISK }
+module.exports = { goalUnlock, sharedCastleFirst, clampRadius, OUTER_DISK }
