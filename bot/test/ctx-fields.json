@@ -1399,6 +1399,13 @@
     ],
     "owner": "src/behaviours/food-recovery.js"
   },
+  "foodChestRoutes": {
+    "writers": [
+      "src/behaviours/food-recovery.js",
+      "src/memory.js"
+    ],
+    "owner": "src/behaviours/food-recovery.js"
+  },
   "foodInventoryLogAt": {
     "writers": [
       "src/behaviours/food-recovery.js"

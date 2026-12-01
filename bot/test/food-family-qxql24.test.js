@@ -98,7 +98,7 @@ it('the ordinary survival ticker tries each failed chest once, then eats carried
   } finally { ticker.destroy(); await bot.stop() }
 })
 
-it('confirmed food walks stay held across restart while new food routes remain available', async (t) => {
+it('confirmed food walks survive sighting eviction and restart while new food routes remain available', async (t) => {
   const fs = require('node:fs')
   const os = require('node:os')
   const path = require('node:path')
@@ -138,25 +138,26 @@ it('confirmed food walks stay held across restart while new food routes remain a
       assert.equal(first.ctx.lastGoalKey, key)
       const g = first.bot.pathfinder.goal
       first.ctx.foodRecovery.onNoPath({ ...g }, now)
-      assert.equal(chest.foodNoPathAt, undefined, 'an unrelated goal at the same coordinates has no ownership')
+      assert.ok(!first.ctx.foodChestRoutes?.some((p) => p.x === chest.x), 'an unrelated goal at the same coordinates has no ownership')
       first.ctx.lastPathStatus = 'noPath'
       for (let i = 0; i < unreachable.GRACE_TICKS; i++) unreachable.tick(first.bot, first.ctx, now)
-      assert.equal(chest.foodNoPathAt, now)
+      assert.equal(first.ctx.foodChestRoutes.find((p) => p.x === chest.x).foodNoPathAt, now)
       assert.equal(first.ctx.stepStatus, 'failed:unreachable')
     }
+    for (let i = 0; i < stockpile.CHEST_SIGHT_MAX; i++) stockpile.rememberChests(first.ctx, [{ x: 900 + i, y: 64, z: 0 }])
+    assert.equal(first.ctx.chests.length, 32)
+    assert.ok(first.ctx.chests.every((c) => c.y === 64), 'both deep endpoints were evicted by ordinary sightings')
     assert.ok(memory.save(first.bot, first.ctx, file))
   } finally { first.ticker.destroy(); await first.bot.stop() }
 
   now += 6 * 60000
   const { bot, ctx, ticker, transport } = await start()
   try {
-    assert.equal(memory.restore(bot, ctx, file).chests, 2)
+    assert.equal(memory.restore(bot, ctx, file).chests, 32)
     assert.equal(ctx.foodChestFailures, undefined)
-    stockpile.rememberChests(ctx, [a, b])
-    for (const chest of ctx.chests) {
-      assert.equal(chest.foodNoPathAt, now - 6 * 60000)
-      assert.equal(chest.at, undefined, 'sighting the same container is not a stock read')
-    }
+    ctx.peerChestsAt = now
+    ctx.peerChests = [{ ...a }, { ...b }]
+    assert.equal(recovery.normalFoodChest(bot, ctx), null, 'coordinate-only peer sightings cannot reopen either evicted route')
     await ticker.tick()
     assert.notEqual(ctx.step, 'foodRecovery', 'a hungry body does not repeat either deep failed walk')
     assert.equal(recovery.normalFoodChest(bot, ctx), null)
@@ -171,10 +172,14 @@ it('confirmed food walks stay held across restart while new food routes remain a
     const visible = t.mock.method(bot, 'canSeeBlock', () => true)
     assert.equal(recovery.normalFoodChest(bot, ctx).pos.x, a.x, 'a visible loaded chest in open range is reachable')
     visible.mock.mockImplementation(() => false)
-    ctx.chests[1].at = now
-    ctx.chests[1].contents = { bread: 2 }
+    stockpile.rememberChests(ctx, [a, b])
+    const rediscovered = ctx.chests.find((c) => c.x === b.x && c.y === b.y)
+    assert.equal(rediscovered.at, undefined)
+    assert.equal(recovery.normalFoodChest(bot, ctx), null, 'own re-observation also supplies no route evidence')
+    rediscovered.at = now
+    rediscovered.contents = { bread: 2 }
     assert.equal(recovery.normalFoodChest(bot, ctx).pos.x, b.x, 'a newer positive read reopens its own route')
-    ctx.chests[1].contents = {}
+    rediscovered.contents = {}
     assert.equal(recovery.normalFoodChest(bot, ctx), null)
     now += 9 * 60000
     assert.equal(recovery.normalFoodChest(bot, ctx).pos.x, a.x, 'expired route is eligible again')

@@ -7,8 +7,9 @@ const forage = require('./forage')
 const { stepDone, stepFailed } = require('../step')
 const { LOW_HP_FOOD, LOW_HP_GATE_MS, lowHpNoFood, needsFood } = require('../health-gate')
 const craftany = require('./craftany')
-const { chestHope, chestKeyOf, rememberChests, CHEST_SIGHT_MAX } = require('./stockpile')
+const { chestHope, chestKeyOf, CHEST_SIGHT_MAX } = require('./stockpile')
 const { Vec3 } = require('vec3')
+const foodRoutes = require('../food-route-memory')
 
 const RETRY_MS = 60000
 const RETRY_MAX_MS = 900000 // repeated empty runs: 1, 2, 4, 8, 15 min
@@ -108,20 +109,19 @@ function chestState(ctx, want, bot, normalOnly = false) {
   const held = ctx.foodChestFailures?.until > Date.now() ? ctx.foodChestFailures.endpoints : null
   const freshStock = new Map()
   const checkRefills = !normalOnly && since > 0 && !ctx.foodRecovery?.valid
-  const failedRoutes = new Set()
+  const failedRoutes = new Map()
   const reachable = new Set()
   const now = Date.now()
+  for (const route of ctx.foodChestRoutes || []) {
+    if (!foodRoutes.recent(route.foodNoPathAt, now)) continue
+    const key = chestKeyOf(route)
+    failedRoutes.set(key, route.foodNoPathAt)
+    if (directChest(bot, route)) reachable.add(key)
+  }
   for (const c of ctx.chests || []) {
-    const routeAt = c?.foodNoPathAt
-    const routeHeld = routeAt > 0 && routeAt <= now && now - routeAt < RETRY_MAX_MS
-    if (!checkRefills && !held && !routeHeld) continue
     const key = chestKeyOf(c)
-    const lastFailure = Math.max(held?.get(key) || 0, routeHeld ? routeAt : 0)
+    const lastFailure = Math.max(held?.get(key) || 0, failedRoutes.get(key) || 0)
     if ((lastFailure || checkRefills) && c?.at > (lastFailure || since) && chestHope(ctx, c, wants) === 2) freshStock.set(key, c.at)
-    if (routeHeld) {
-      if (directChest(bot, c)) reachable.add(key)
-      else failedRoutes.add(key)
-    }
   }
   // Neither losing sight nor ageing a stock read is evidence of a new source.
   const reopened = (key) => freshStock.has(key) || reachable.has(key)
@@ -226,15 +226,13 @@ function noteChestNoPath(bot, ctx, goal, now) {
   if (!r?.valid || r.phase !== 'chest' || r.chest?.phase !== 'chestfetch' || ctx.foodChestGoal !== goal) return
   const key = chestKeyOf(goal)
   if (key === null || key !== r.chest.foodChestTarget) return
-  const spot = rememberChests(ctx, [goal]).find((c) => chestKeyOf(c) === key)
-  if (spot) {
-    // A failed attempt already in open range uses the usual episode backoff.
-    if (directChest(bot, spot)) delete spot.foodNoPathAt
-    else {
-      spot.foodNoPathAt = now
-      console.log(`food recovery chest-route=noPath at=${key} retry_in=${RETRY_MAX_MS / 1000}s`)
-    }
+  const others = (ctx.foodChestRoutes || []).filter((p) => chestKeyOf(p) !== key)
+  // A failed attempt already in open range uses the usual episode backoff.
+  if (!directChest(bot, goal)) {
+    others.push({ x: goal.x, y: goal.y, z: goal.z, foodNoPathAt: now })
+    console.log(`food recovery chest-route=noPath at=${key} retry_in=${foodRoutes.HOLD_MS / 1000}s`)
   }
+  ctx.foodChestRoutes = foodRoutes.routesOf(others, now)
 }
 
 // Any end of a run that ate nothing (fail, idle no-target, preempt, retry,
