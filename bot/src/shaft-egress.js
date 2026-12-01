@@ -6,9 +6,10 @@ const { terrain: T } = require('./temporary-egress')
 const record = require('./shaft-egress-record')
 const shallow = require('./shallow-shaft')
 const incident = require('./shaft-incident-repair')
+const ledge = require('./shaft-ledge-route')
 const flat = require('./behaviours/flat')
 const { ordinaryStorageWork } = require('./behaviours/packroom')
-const { isOwnPlaced, inHouseFootprint, protectedReason } = require('./behaviours/util')
+const { isOwnPlaced, inHouseFootprint, protectedReason, NATURAL_SOLID } = require('./behaviours/util')
 const blueprint = require('./castle')
 const farm = require('./farm-plan')
 const fleet = require('./fleet-castle')
@@ -24,6 +25,7 @@ const RETRY_MS = 30000
 const PICKUP_MS = 12000
 const WALK_KEY = 'shaft-egress-walk'
 const SHALLOW_WALK_KEY = 'shallow-shaft-egress-walk'
+const LEDGE_WALK_KEY = 'shaft-ledge-walk'
 const TOP = new Vec3(0, 1, 0)
 const NATURAL_CAPS = new Set(['dirt', 'stone', 'andesite', 'diorite', 'granite', 'tuff', 'deepslate', 'calcite'])
 const states = new WeakMap()
@@ -60,7 +62,7 @@ function allowed(bot, ctx) {
   const saved = s?.job
   const shelterExit = ctx.shelter?.dugIn &&
     (ctx.step === 'shelter' || (saved && localJob(bot, ctx, saved, T.feet(bot), s.repair)))
-  return journalWork(bot, ctx, !!saved) &&
+  return journalWork(bot, ctx, !!(saved || s?.ledge.job)) &&
     (!ctx.inShelter || shelterExit) && !ctx.retreat && !ctx.capacityBank && !ctx.stockpileInFlight &&
     !ctx.bring?.chestInFlight && !ctx.bring?.fillInFlight && !ctx.bring?.plantInFlight && !ctx.bring?.shearInFlight &&
     !ctx.toolPrepActive && !ctx.castleBuildFlight &&
@@ -208,6 +210,11 @@ function state(bot, ctx) {
       s.shallow.job = record.read(bot, shallow.FILE)
       if (s.shallow.job && !shallow.valid(s.shallow.job)) throw Error('invalid shallow journal')
     } catch (_) { s.shallow.error = true; console.log('shallow shaft held: unreadable journal') }
+    s.ledge = { file: ledge.FILE, active: false, epoch: 0 }
+    try {
+      s.ledge.job = record.read(bot, ledge.FILE)
+      if (s.ledge.job && !ledge.valid(bot, s.ledge.job)) throw Error('invalid ledge journal')
+    } catch (_) { s.ledge.error = true; console.log('ledge egress held: unreadable journal') }
     states.set(ctx, s)
   }
   return s
@@ -220,12 +227,12 @@ function save(bot, s, next) {
 }
 
 function stopWalk(bot, ctx) {
-  if (ctx.lastGoalKey === WALK_KEY || ctx.lastGoalKey === SHALLOW_WALK_KEY) T.clearWalk(bot, ctx)
+  if ([WALK_KEY, SHALLOW_WALK_KEY, LEDGE_WALK_KEY].includes(ctx.lastGoalKey)) T.clearWalk(bot, ctx)
 }
 
 function suspend(bot, ctx) {
   const s = states.get(ctx)
-  for (const flight of [s, s?.shallow]) {
+  for (const flight of [s, s?.shallow, s?.ledge]) {
     if (!flight?.active) continue
     flight.active = false
     flight.epoch++
@@ -312,6 +319,22 @@ function ownsShallowWalk(bot, ctx, j) {
   return ctx.lastGoalKey === SHALLOW_WALK_KEY && goal === ctx.temporaryEgressGoal && T.same(goal, j.exit)
 }
 
+function ledgeReserved(bot, ctx, flight, here) {
+  const j = flight.job
+  if (flight.error || !ownedJournal(bot, ctx, j) || !fleet.isCurrent(bot, ctx.castle)) return false
+  flight.ops ||= ledge.operations(j.legs)
+  if (j.next < flight.ops.length) return ledge.local(j, here)
+  if (Date.now() < (flight.observeAt || 0)) return false
+  flight.observeAt = Date.now() + 2000
+  if (!T.at(bot, j.exit[0])) return false
+  const read = ledge.terrain(bot, j, flight.ops)
+  if (read && !read.observingGrass && save(bot, flight, null)) {
+    flight.ops = null
+    console.log('ledge egress verified original air and flooring after all temporary supports')
+  }
+  return false
+}
+
 function reserved(bot, ctx) {
   if (!journalWork(bot, ctx, true)) return false
   const here = T.feet(bot)
@@ -323,6 +346,7 @@ function reserved(bot, ctx) {
       if (nowObserved(bot, j) && save(bot, s.shallow, null)) console.log('shallow shaft observed original cap, footing and interior')
     } else if (shallow.local(j, here, ownsShallowWalk(bot, ctx, j))) return true
   }
+  if (ledgeReserved(bot, ctx, s.ledge, here)) return true
   loadIncident(bot, ctx, s, here)
   if (!s.error && awaitingGrass(s.repair)) {
     observeIncident(bot, ctx, s)
@@ -355,7 +379,8 @@ function priority(bot, ctx) {
   const here = T.feet(bot)
   const s = state(bot, ctx)
   return ((!s.shallow.error && ownedJournal(bot, ctx, s.shallow.job) && shallow.local(s.shallow.job, here, ownsShallowWalk(bot, ctx, s.shallow.job))) ||
-    (!s.error && localJob(bot, ctx, s.job, here, s.repair)) || knownDawn(bot, ctx, here)) && fleet.isCurrent(bot, ctx.castle)
+    (!s.error && localJob(bot, ctx, s.job, here, s.repair)) || knownDawn(bot, ctx, here) ||
+    (!s.job && !s.shallow.job && !s.ledge.job && ledgeCandidate(bot, ctx, s.ledge, here, Date.now()))) && fleet.isCurrent(bot, ctx.castle)
 }
 
 function mutate(bot, ctx, s, now, run, stageTarget, check = current) {
@@ -392,12 +417,23 @@ function supportState(bot, j, pos) {
 
 function placeSupport(bot, ctx, s, here, now) {
   const j = s.job
-  const dirt = item(bot, 'dirt')
-  const funded = () => !j.shallow || countDirt(bot) >= 2 || !!item(bot, 'grass_block')
   const target = atY(j.base, here.y)
-  const below = T.shift(target, 0, -1)
-  const floor = T.at(bot, below)
-  const footing = supportState(bot, j, below)
+  return jumpSupport(bot, ctx, s, here, now, {
+    target,
+    footing: supportState(bot, j, T.shift(target, 0, -1)),
+    funded: () => !j.shallow || countDirt(bot) >= 2 || !!item(bot, 'grass_block'),
+    pending: (observed, placed) => save(bot, s, { ...j, pending: { op: 'stage', y: here.y, floor: observed,
+      before: bot.registry.blocksByName.air.defaultState, placed } }),
+    confirmed: () => save(bot, s, { ...j, supports: [...j.supports, here.y], pending: null }),
+  })
+}
+
+function jumpSupport(bot, ctx, s, here, now, action) {
+  const { target, footing, funded, pending, confirmed, check = current } = action
+  const j = s.job
+  const dirt = item(bot, 'dirt')
+  const placed = bot.registry.blocksByName.dirt.defaultState
+  const floor = T.at(bot, T.shift(target, 0, -1))
   if (!dirt || !funded() || footing === null || floor?.stateId !== footing || !exactAir(bot, target) ||
       !exactAir(bot, T.shift(target, 0, 1)) || !exactAir(bot, T.shift(target, 0, 2))) {
     return hold(bot, ctx, s, now, 'support material, footing or jump clearance unavailable')
@@ -424,17 +460,14 @@ function placeSupport(bot, ctx, s, here, now) {
       await bot.placeBlock(floor, TOP, {
         canPlace: () => live() && rising() && funded() && bot.heldItem?.name === 'dirt' && exactAir(bot, T.shift(target, 0, 1)) &&
           exactAir(bot, T.shift(target, 0, 2)) && !flat.cellOccupiedByMob(bot, target.x, target.y, target.z) &&
-          save(bot, s, { ...j, pending: { op: 'stage', y: here.y, floor: footing,
-            before: bot.registry.blocksByName.air.defaultState, placed: bot.registry.blocksByName.dirt.defaultState } }),
+          pending(footing, placed),
       })
-      if (j.world === T.identity(bot) && matches(bot, { ...target, state: bot.registry.blocksByName.dirt.defaultState })) {
-        save(bot, s, { ...j, supports: [...j.supports, here.y], pending: null })
-      }
+      if (j.world === T.identity(bot) && matches(bot, { ...target, state: placed })) confirmed()
     } finally {
       if (s.epoch === epoch) bot.setControlState('jump', false)
       s.jumping = false
     }
-  }, target)
+  }, target, check)
 }
 
 function dig(bot, ctx, s, target, here, now, opening = false) {
@@ -695,17 +728,124 @@ function shallowTick(bot, ctx, parent, here, now) {
   return hold(bot, ctx, s, now, 'shallow shaft awaiting verified grounded lift or exterior')
 }
 
+function ledgeCandidate(bot, ctx, s, here, now) {
+  if (!here || here.y >= ctx.castle.site?.y || !(ctx.step === 'castle' || ctx.step === 'gocastle') ||
+      !bot.entity.onGround || !item(bot, 'dirt') || now < (s.tryAt || 0) || bot.pathfinder?.isMoving?.()) return false
+  const head = T.at(bot, T.shift(here, 0, 2))
+  return head?.boundingBox === 'block' && NATURAL_SOLID.has(head.name)
+}
+
+function ledgePlan(bot, ctx, s, here, now) {
+  if (!bot.entity.onGround || !item(bot, 'dirt') || now < (s.tryAt || 0)) return null
+  if (!T.same(here, s.search?.from)) {
+    if (bot.pathfinder?.goal) bot.pathfinder.setGoal(null)
+    s.search = { from: here, scan: ledge.plan(bot, ctx, here, clearSky, p => unclaimed(bot, ctx, p)) }
+  }
+  const end = performance.now() + 8
+  do {
+    const result = s.search.scan.next()
+    if (!result.done) continue
+    s.search = null
+    s.tryAt = now + RETRY_MS
+    const j = result.value
+    if (!j || countDirt(bot) < j.legs.reduce((n, leg) => n + leg.rise, 0) || ledge.occupied(bot, j)) return null
+    const ops = ledge.operations(j.legs)
+    if (!ledge.terrain(bot, j, ops) || !save(bot, s, j)) return null
+    s.ops = ops
+    console.log(`ledge egress verified ${j.legs.map(leg => leg.rise).join('+')} temporary supports and an independent surface route`)
+    return true
+  } while (performance.now() < end)
+  return true
+}
+
+function ledgeWalk(bot, ctx, s, o, here, now, advance) {
+  const from = T.stance(bot, o.from), to = T.stance(bot, o.to)
+  if (!from || !to || !T.stepClear(bot, from, to) || T.routeObstruction(bot, [from, to])) {
+    return hold(bot, ctx, s, now, 'ledge walkway lost exact footing or is occupied', 2000)
+  }
+  if (grounded(bot, o.to)) { stopWalk(bot, ctx); return advance() }
+  const g = ctx.temporaryEgressGoal
+  if (g && g === bot.pathfinder?.goal && T.same(g, o.to) && now < s.walkUntil &&
+      [from, to].some(p => here.x === p.x && here.z === p.z && Math.abs(here.y - p.y) <= 1)) return true
+  if (grounded(bot, o.from) && T.waypoint(bot, ctx, s, to, now, LEDGE_WALK_KEY)) return true
+  return hold(bot, ctx, s, now, 'ledge walkway did not reach its verified next stance', 2000)
+}
+
+function ledgeTick(bot, ctx, parent, here, now, arm) {
+  const s = parent.ledge
+  if (s.error || parent.error || parent.shallow.error) return null
+  const j = s.job
+  if (!j) return arm && !parent.job && (!parent.shallow.job || parent.shallow.job.observing) ? ledgePlan(bot, ctx, s, here, now) : null
+  if (!ownedJournal(bot, ctx, j) || !ledge.local(j, here)) return null
+  const ops = s.ops ||= ledge.operations(j.legs)
+  const o = ops[j.next]
+  if (!o) return null // grass-only re-observation lives in reserved()
+  if (s.busy || !bot.entity.onGround || now < (s.retryAt || 0)) return true
+  s.active = true
+  const check = (bot, ctx, s, job) => s.active && allowed(bot, ctx) && ownedJournal(bot, ctx, job) &&
+    fleet.isCurrent(bot, ctx.castle) && ledge.local(job, T.feet(bot)) && !ledge.occupied(bot, job) &&
+    (!o.p || unclaimed(bot, ctx, o.p)) && clearSky(bot, job.exit[0]) && !!ledge.terrain(bot, job, ops)
+  if (!check(bot, ctx, s, j)) return hold(bot, ctx, s, now, 'ledge terrain, estate or occupancy changed', 2000)
+  const advance = () => save(bot, s, { ...j, next: j.next + 1, pending: null })
+  const retry = () => save(bot, s, { ...j, pending: null })
+  if (j.pending) {
+    if (o.op === 'clear') return exactAir(bot, o.p) ? advance() : retry()
+    if (exactAir(bot, o.p)) return retry()
+    const a = T.shift(o.p, 0, 1)
+    const base = T.shift(o.p, 0, -1)
+    const floor = T.at(bot, base)?.stateId
+    const original = j.baseline.find(p => T.same(p, base))?.state
+    const { dirt, grass_block: grass } = bot.registry.blocksByName
+    if (grounded(bot, a) && exactAir(bot, a) && exactAir(bot, T.shift(a, 0, 1)) &&
+        (floor === j.pending.floor || (original === grass?.defaultState && floor === dirt.defaultState))) {
+      if (advance()) console.log(`ledge egress re-observed grounded support ${T.key(o.p)}`)
+      return true
+    }
+    return hold(bot, ctx, s, now, 'ledge pending support lacks its grounded placement witness', 2000)
+  }
+  if (o.op === 'walk') return ledgeWalk(bot, ctx, s, o, here, now, advance)
+  const footing = T.stance(bot, o.from)
+  if (!footing || !grounded(bot, o.from)) return hold(bot, ctx, s, now, 'ledge interaction needs its verified grounded stance', 2000)
+  if (o.op === 'place') return jumpSupport(bot, ctx, s, here, now, {
+    target: o.p,
+    footing: footing.floor,
+    funded: () => !!item(bot, 'dirt'),
+    pending: (floor, state) => save(bot, s, { ...j, pending: { op: 'place', state, floor } }),
+    confirmed: advance,
+    check,
+  })
+  stopWalk(bot, ctx)
+  const observed = ledge.terrain(bot, j, ops)
+  const b = T.at(bot, o.p)
+  if (!b || !observed?.aids.has(T.key(o.p))) return hold(bot, ctx, s, now, 'ledge clearance lacks an owned support', 2000)
+  return mutate(bot, ctx, s, now, async live => {
+    const safe = () => live() && grounded(bot, o.from) && T.stance(bot, o.from)?.floor === footing.floor &&
+      T.at(bot, o.p)?.stateId === b.stateId && !T.occupied(bot, o.p)
+    if (!safe()) return
+    s.digging = true
+    await bot.dig(b, undefined, undefined, safe, { expectedStateId: b.stateId, dimension: bot.game.dimension,
+      consume: () => safe() && save(bot, s, { ...j, pending: { op: 'clear', state: b.stateId, floor: footing.floor } }),
+    })
+    if (j.world === T.identity(bot) && exactAir(bot, o.p) && advance() && j.next + 1 === ops.length) {
+      console.log('ledge egress reached verified connected surface and removed its last owned aid')
+    }
+  }, null, check)
+}
+
 function tick(bot, ctx, now, covered) {
   if (!allowed(bot, ctx)) { suspend(bot, ctx); return null }
   const s = state(bot, ctx)
   const here = T.feet(bot)
   const dawn = knownDawn(bot, ctx, here)
   const arm = (covered && failReason(ctx.stepStatus) === 'castle-surface-route') || dawn
-  if (!s.job && !s.shallow.job && !arm) return null
+  const armLedge = !dawn && (arm || ledgeCandidate(bot, ctx, s.ledge, here, now))
+  if (!s.job && !s.shallow.job && !s.ledge.job && !arm && !armLedge) return null
   if (!fleet.isCurrent(bot, ctx.castle)) { suspend(bot, ctx); return null }
   if (!here) return null
   const newer = shallowTick(bot, ctx, s, here, now)
   if (newer) return true
+  const cutFree = ledgeTick(bot, ctx, s, here, now, armLedge && !arm)
+  if (cutFree) return true
   if (!s.job && !arm) return null
   loadIncident(bot, ctx, s, here)
   if (s.job && !s.error && !localJob(bot, ctx, s.job, here, s.repair)) { suspend(bot, ctx); return null }
@@ -715,7 +855,11 @@ function tick(bot, ctx, now, covered) {
   if (s.error || s.busy || now < (s.retryAt || 0) || !bot.entity.onGround) return (!!s.job && !s.error) || dawn || null
   if (!s.job) {
     const j = plan(bot, ctx, here)
-    if (!j) { hold(bot, ctx, s, now, 'no verified owned or restorable natural shaft cap'); return dawn || null }
+    if (!j) {
+      if (armLedge && ledgeTick(bot, ctx, s, here, now, true)) return true
+      hold(bot, ctx, s, now, 'no verified owned or restorable natural shaft cap')
+      return dawn || null
+    }
     const dirtNeeded = j.cap.y - j.base.y + 1 + (j.cap.name === 'dirt' ? 1 : 0)
     const spare = item(bot, j.cap.name)
     const capDrop = j.cap.name === 'cobblestone' && bot.inventory.emptySlotCount?.() > 0 &&
