@@ -1250,7 +1250,7 @@ function fleetPrepChoice(bot, ctx, st, list, now) {
   if (waiting && !offer && !independent.funded) {
     independent = gradeFenceChoice(bot, ctx, st, columns, access, policy, now) || independent
   }
-  if (waiting && !independent.funded && !offer?.funded) {
+  if (waiting && !independent.funded) {
     independent = runningPrepCraft(bot, ctx, st, access, policy, columns, now) || independent
   }
   if (independent?.continuingCraft) offer = null
