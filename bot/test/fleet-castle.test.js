@@ -832,6 +832,68 @@ test('a funded fleet builder repairs a missing grade stone under the surviving w
   assert.equal(st.phase, 'prep')
 })
 
+test('a successful stone arrival clicks the visible part of the top face from the actual eye', async t => {
+  const { c, st, pos, put, tick } = heldGroundCourse(t)
+  const { bot, ctx } = c
+  const { cells, at } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
+  const target = pos(21, 7, 29), landing = pos(19, 8, 27), start = pos(20, 7, 27)
+  for (const cell of cells) {
+    if (cell.idx !== at.get(key(target)).idx) st.blocked[st.blueprintVersion + ':' + cell.idx] = { retired: true }
+  }
+  for (const feet of [target, landing, start]) {
+    for (let y = st.site.y; y < feet.y; y++) put(new Vec3(feet.x, y, feet.z), 'andesite')
+  }
+  put(target.offset(0, 0, -1), 'cobblestone')
+  const blockAt = bot.blockAt.bind(bot)
+  bot.blockAt = p => {
+    const b = blockAt(p)
+    b.shapes = b.boundingBox === 'block' ? [[0, 0, 0, 1, 1, 1]] : []
+    return b
+  }
+  bot.entity.position = start.offset(0.65, 0, 0.25)
+  bot.entity.onGround = true
+  const stance = require('../src/fleet-stone-stance')
+  const transport = new FakeTransport({
+    pos: { ...bot.entity.position, onGround: true }, blocks: { [key(target.offset(0, -1, 0))]: 'andesite' },
+    inventory: [{ slot: 36, name: 'andesite', count: 64 }],
+  })
+  const native = new BaritoneBot(transport, { Vec3, registry: require('minecraft-data')('26.1.2'), username: names[0] })
+  await native.start({ pollMs: 0 })
+  t.after(() => native.stop())
+  native.on('blockUpdate', (_old, b) => { if (b) put(b.position, b.name) })
+  bot.inventory.items = () => [native.heldItem]
+  bot.equip = async item => { bot.heldItem = item }
+  bot.placeBlock = native.placeBlock
+  await tick()
+  const walk = ctx.fleetCastleWalk
+  assert.deepEqual([walk.goal.x, walk.goal.y, walk.goal.z], [landing.x, landing.y, landing.z])
+  const actual = landing.offset(0.696, 0, 0.569)
+  bot.entity.position = actual
+  assert.equal(stance.seesTop(bot, landing.offset(0.5, 0, 0.5), target), true)
+  assert.equal(stance.seesTop(bot, actual, target), false)
+  ctx.lastPathStatus = 'noPath'
+  bot.pathfinder.isMoving = () => true
+  await tick()
+  assert.equal((transport.state.placeLog || []).length, 0)
+  bot.pathfinder.isMoving = () => false
+  ctx.lastPathStatus = 'success'
+  const delayed = Promise.withResolvers()
+  native._selectPending = delayed.promise
+  await tick()
+  assert.equal(ctx.castleFlight?.cell.idx, at.get(key(target)).idx)
+  put(target.offset(-1, 0, 0), 'cobblestone')
+  delayed.resolve()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal((transport.state.placeLog || []).length, 0, 'ray obstructed after selecting the slot')
+  put(target.offset(-1, 0, 0), 'air')
+  await tick() // reestablish a current owned approach
+  ctx.lastPathStatus = 'success'
+  await tick()
+  assert.equal(bot.blockAt(target).name, 'andesite')
+  assert.deepEqual(transport.state.placeLog.map(p => [key(p), p.face, p.cursor]),
+    [[key(target), 'up', { x: 0.25, y: 1, z: 0.75 }]])
+})
+
 test('a held ground-course approach backs off and yields a borrowed goal intact', async t => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
   const { c, pos, tick } = heldGroundCourse(t)
