@@ -32,6 +32,10 @@ const exactAir = (bot, p) => {
   return Number.isSafeInteger(air) && T.at(bot, p)?.stateId === air
 }
 const matches = (bot, p) => T.at(bot, p)?.stateId === p.state
+const changedRingCell = (bot, j) => j.ring.find(p => {
+  const stateId = T.at(bot, p)?.stateId
+  return Number.isSafeInteger(stateId) && stateId !== p.state
+})
 const grounded = (bot, p) => bot.entity.onGround === true && T.same(T.feet(bot), p)
 const item = (bot, name) => bot.inventory.items().find(i => i.name === name && i.count > 0)
 const full = b => T.solid(b) || (b?.boundingBox === 'block' && (b.name === 'grass_block' || b.name.endsWith('_ore')))
@@ -42,15 +46,24 @@ function exactPlaceable(bot, b) {
     !!bot.registry.itemsByName[b.name]
 }
 
-function allowed(bot, ctx) {
+function journalWork(bot, ctx, allowSelfBring = false) {
   const c = ctx.castle
-  const shelterExit = ctx.step === 'shelter' && ctx.shelter?.dugIn
-  return ordinaryStorageWork(ctx) && ctx.castle?.fleetProject && c.phase === 'prep' && !c.parked &&
-    (!ctx.inShelter || shelterExit) && !ctx.retreat && !ctx.capacityBank && !ctx.toolPrepActive && !ctx.castleBuildFlight &&
+  return ordinaryStorageWork(ctx, allowSelfBring) && c?.fleetProject && c.phase === 'prep' && !c.parked &&
+    bot.supportsGuardedDig === true && !(ctx.home?.ownerRequestedBuild && !ctx.home.built)
+}
+
+function allowed(bot, ctx) {
+  const saved = states.get(ctx)?.job
+  const shelterExit = ctx.shelter?.dugIn &&
+    (ctx.step === 'shelter' || (saved && localJob(bot, ctx, saved, T.feet(bot))))
+  return journalWork(bot, ctx, !!saved) &&
+    (!ctx.inShelter || shelterExit) && !ctx.retreat && !ctx.capacityBank && !ctx.stockpileInFlight &&
+    !ctx.bring?.chestInFlight && !ctx.bring?.fillInFlight && !ctx.bring?.plantInFlight && !ctx.bring?.shearInFlight &&
+    !ctx.toolPrepActive && !ctx.castleBuildFlight &&
     !ctx.buildCellsInFlight && !ctx.placeInFlight && !ctx.digInFlight &&
-    !ctx.castleFetchInFlight && !ctx.castleFetchMine && !(ctx.home?.ownerRequestedBuild && !ctx.home.built) &&
+    !ctx.castleFetchInFlight && !ctx.castleFetchMine &&
     (!ctx.body?.owner || ['idle', 'work', 'recover'].includes(ctx.body.owner) || (shelterExit && ctx.body.owner === 'shelter')) &&
-    bot.supportsGuardedDig === true && timeWord(bot) === 'day'
+    timeWord(bot) === 'day'
 }
 
 function unclaimed(bot, ctx, p) {
@@ -226,8 +239,24 @@ function current(bot, ctx, s, j) {
 }
 
 function localJob(bot, ctx, j, here) {
-  return j?.owner === bot.username && j.world === T.identity(bot) && j.project === ctx.castle.fleetId && here &&
-    Math.abs(here.x - j.base.x) + Math.abs(here.z - j.base.z) <= POCKET_RADIUS && here.y >= j.base.y - 1 && here.y <= j.exit.y + 2
+  if (j?.owner !== bot.username || j.world !== T.identity(bot) || j.project !== ctx.castle.fleetId || !here ||
+      Math.abs(here.x - j.base.x) + Math.abs(here.z - j.base.z) > POCKET_RADIUS || here.y < j.base.y - 1 || here.y > j.exit.y + 2) return false
+  // An externally changed route can still need repair even after the bot
+  // is safely outside it. Keep the record without sending it back into a
+  // known conflict from a different outdoor stance above the landing.
+  return !(here.y > j.landing.y && (here.x !== j.base.x || here.z !== j.base.z) &&
+    bot.entity.onGround === true && changedRingCell(bot, j) &&
+    T.stance(bot, here) && clearSky(bot, here))
+}
+
+// Keep a local transaction reserved when editing has to wait for daylight.
+// The cap receipt alone gives ordinary night work no such reservation.
+function reserved(bot, ctx) {
+  if (!journalWork(bot, ctx, true)) return false
+  const here = T.feet(bot)
+  if (!here) return false
+  const s = state(bot, ctx)
+  return !s.error && localJob(bot, ctx, s.job, here) && fleet.isCurrent(bot, ctx.castle)
 }
 
 function knownDawn(bot, ctx, here) {
@@ -433,6 +462,9 @@ function tick(bot, ctx, now, covered) {
   if (!fleet.isCurrent(bot, ctx.castle)) { suspend(bot, ctx); return null }
   if (!here) return null
   if (s.job && !s.error && !localJob(bot, ctx, s.job, here)) { suspend(bot, ctx); return null }
+  if (s.job && bot.pathfinder?.goal && (ctx.lastGoalKey !== WALK_KEY || bot.pathfinder.goal !== ctx.temporaryEgressGoal)) {
+    bot.pathfinder.setGoal(null)
+  }
   if (s.error || s.busy || now < (s.retryAt || 0) || !bot.entity.onGround) return (!!s.job && !s.error) || dawn || null
   if (!s.job) {
     const j = plan(bot, ctx, here)
@@ -450,7 +482,10 @@ function tick(bot, ctx, now, covered) {
   }
   const j = s.job
   s.active = true
-  if (!current(bot, ctx, s, j)) return hold(bot, ctx, s, now, 'world, protected estate, peer occupancy or shaft changed')
+  if (!current(bot, ctx, s, j)) {
+    const changed = changedRingCell(bot, j)
+    return hold(bot, ctx, s, now, changed ? `shaft ring changed at ${T.key(changed)}` : 'world, protected estate, peer occupancy or shaft unavailable')
+  }
   if (j.pending) return retryPending(bot, ctx, s, now)
   if (j.opened && !item(bot, j.cap.name)) {
     return now < (s.pickupUntil ||= now + PICKUP_MS) || hold(bot, ctx, s, now, 'original cap drop not secured')
@@ -476,4 +511,4 @@ function tick(bot, ctx, now, covered) {
   return placeSupport(bot, ctx, s, here, now)
 }
 
-module.exports = { tick, suspend, plan, valid, priority, futureShelterExit }
+module.exports = { tick, suspend, plan, valid, priority, reserved, futureShelterExit }

@@ -48,6 +48,7 @@ const taskMod = require('./task')
 const recover = require('./behaviours/recover')
 const unstick = require('./behaviours/unstick')
 const enclosed = require('./enclosed')
+const shaftEgress = require('./shaft-egress')
 const { noteNoPath } = require('./nopath-log')
 const unreachable = require('./unreachable')
 const loot = require('./loot')
@@ -380,6 +381,41 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
     return state.hostile_reachable !== false
   }
 
+  function shaftCombat(state) {
+    if (!ctx.inShelter && retreatMod.retreatLatched(ctx) && !retreatMod.retreatClear(bot, state)) return true
+    if (!state.hostile || state.hostile.isValid === false || !(state.hostile_distance <= 8)) return false
+    return state.hostile_reachable !== false || state.bot_health < 6 ||
+      Date.now() - ctx.lastHurtAt < HURT_FRESH_MS
+  }
+
+  function holdShaft(calledBrain) {
+    shaftEgress.suspend(bot, ctx)
+    if (bot.pathfinder?.goal && ctx.lastGoalKey === 'idle') bot.pathfinder.setGoal(null)
+    stopOnce()
+    if (Date.now() - lastIdleLog >= IDLE_LOG_MS) {
+      lastIdleLog = Date.now()
+      console.log(`decision source=shaft-egress action=shaft-hold sprint=false dist=none ${pathSuffix()}`)
+    }
+    return { decision: { action: 'shaft-hold', sprint: false, source: 'shaft-egress' }, calledBrain }
+  }
+
+  function shaftTick(target, state, calledBrain) {
+    cancelInventoryWalk(bot, ctx)
+    cancelCapacityBank(bot, ctx)
+    suspendSurface(bot, ctx)
+    unstick.suspend(bot, ctx)
+    if (ctx.eatInFlight || ctx.stockpileInFlight || ctx.bring?.chestInFlight || bankWindowInFlight()) return holdShaft(calledBrain)
+    const food = goal.emergencyFoodDecision(bot, ctx)
+    if (food) {
+      shaftEgress.suspend(bot, ctx)
+      applyDecision(food, target, state)
+      return { decision: food, calledBrain }
+    }
+    if (!enclosed.tick(bot, ctx, now(), castleQuarry.resume, true)) return holdShaft(calledBrain)
+    console.log(`decision source=escalation action=enclosed sprint=false dist=none ${pathSuffix()}`)
+    return { decision: { action: 'enclosed', sprint: false, source: 'escalation' }, calledBrain }
+  }
+
   // Autonomous brain policy (dxl): alone, only free brains run. A jev
   // brain with an empty roster steps down to off; a manually chosen jev returns on the next
   // roster join. Downgrade fires once per empty period (brainRestore latch),
@@ -515,7 +551,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
     if (inFlight) { scheduleNext(lastVisible); return { decision: null, calledBrain: false } }
     inFlight = true
     ctx.temporaryEgressHeld = enclosed.quarryHeld(bot, ctx)
-    await tickPrelude()
+    const shaftHeld = await tickPrelude()
     let calledBrain = false
     // Fast cadence while the reflex swings with nobody online: those ticks
     // make no brain call, so speeding them up costs nothing.
@@ -530,10 +566,10 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
       const playerDefense = standalone && ctx.playerDefense && bot.entity?.position
       if (!target && !workAlone && !playerDefense) { unstick.suspend(bot, ctx); enclosed.suspendTemporaryEgress(bot, ctx); return await aloneTick() }
       const state = tickState(target)
-      const inventoryWalk = ctx.restPeekWalk && tickInventoryWalk(bot, ctx)
+      const inventoryWalk = !shaftHeld && ctx.restPeekWalk && tickInventoryWalk(bot, ctx)
       if (inventoryWalk && !ctx.restPeekWalk) ctx.lastPathStatus = 'none'
-      const storageWalk = inventoryWalk || capacityBankWalk(bot, ctx)
-      const guarded = reflexGuards(state, calledBrain, storageWalk)
+      const storageWalk = inventoryWalk || (!shaftHeld && capacityBankWalk(bot, ctx))
+      const guarded = reflexGuards(state, calledBrain, storageWalk, shaftHeld)
       if (guarded) { cancelCapacityBank(bot, ctx); deforest.pause(ctx); unstick.suspend(bot, ctx); enclosed.suspendTemporaryEgress(bot, ctx); return guarded }
       if (playerDefense) {
         const action = standaloneMode.defend(bot, ctx, now())
@@ -547,14 +583,15 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
         }
         if (!target && !workAlone) return await aloneTick()
       }
+      if (shaftHeld && !shaftCombat(state)) return shaftTick(target, state, calledBrain)
       let decision = null
       // Enclosed (prod 2026-11-15): noPath on 3 distinct targets in 60 s -> open one own-build doorway.
       // A live stall-chooser pick (task.js genericTick) preempts the enclosed/recover reflexes.
-      const surfaceReturn = goal.fleetSurfaceReturning(bot, ctx)
-      const shaftReturn = enclosed.shaftPriority(bot, ctx)
+      const surfaceReturn = !shaftHeld && goal.fleetSurfaceReturning(bot, ctx)
+      const shaftReturn = shaftHeld || enclosed.shaftPriority(bot, ctx)
       if (!surfaceReturn) suspendSurface(bot, ctx)
       const stallPick = !surfaceReturn && !shaftReturn && !!(ctx.stallPreempt && ctx.stallPreempt.until > Date.now())
-      if (storageWalk || ctx.deforest || urgentFight(state) || stallPick) enclosed.suspendTemporaryEgress(bot, ctx)
+      if (shaftHeld || storageWalk || ctx.deforest || urgentFight(state) || stallPick) enclosed.suspendTemporaryEgress(bot, ctx)
       else if (enclosed.tick(bot, ctx, now(), castleQuarry.resume, surfaceReturn)) {
         cancelCapacityBank(bot, ctx)
         unstick.suspend(bot, ctx)
@@ -574,7 +611,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
         return { decision: { action: 'unstick', sprint: false, source: 'escalation' }, calledBrain }
       }
       // Post-kill loot: walk over the drops before the step hunts on; a near hostile ends it.
-      if (loot.tick(bot, ctx, urgentFight(state) || !!(state.hostile && state.hostile_distance < 10) || !!ctx.retreat)) {
+      if (loot.tick(bot, ctx, shaftHeld || urgentFight(state) || !!(state.hostile && state.hostile_distance < 10) || !!ctx.retreat)) {
         cancelCapacityBank(bot, ctx)
         deforest.pause(ctx)
         console.log(`decision source=reflex action=loot sprint=false dist=none ${pathSuffix()}`)
@@ -610,13 +647,13 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
         }
         return { decision: { action: 'idle', sprint: false, source: 'local-idle' }, calledBrain }
       }
-      const ordered = await ordersDispatch(target, state, decision, calledBrain)
+      const ordered = shaftHeld ? null : await ordersDispatch(target, state, decision, calledBrain)
       if (ordered) return ordered
       const { shelterRun, nightGraceHold, intruder, dayDivert, dayNow } = holdFlags(target, state, decision)
       // Engage: one hostile in reach while armed beats any step and hp gate.
       const engage = fightMod.engageNow(bot, ctx, state)
       if (engage && decision.action !== 'fight') decision = { action: 'fight', sprint: false, source: 'engage' }
-      if (!engage && ctx.inShelter && decision.action === 'fight' && !intruder && !dayDivert) return shelterHold(target, state, decision, calledBrain, dayNow)
+      if (!shaftHeld && !engage && ctx.inShelter && decision.action === 'fight' && !intruder && !dayDivert) return shelterHold(target, state, decision, calledBrain, dayNow)
       // 0ay: taking fire from an unreachable hostile (arrows across a gap
       // drain a bot the FSM idles — prod 11:50: 20 to 6.8 in 18 s standing
       // still). Alone, close (<=8, the perception fight radius), hurt
@@ -641,7 +678,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
       // 5.8 hp, kept working, re-engaged at 3.3); only an adjacent mob is fought.
       const tooWeak = typeof state.bot_health === 'number' && state.bot_health < 6
       const standFight = tooWeak && state.hostile_reachable !== false && state.hostile_distance <= 2 && countItems(bot, (n) => n.endsWith('_sword')) > 0
-      const underFire = !ctx.inShelter && !ctx.lead && !ctx.bring && !target &&
+      const underFire = !ctx.inShelter && !ctx.lead && (!ctx.bring || shaftHeld) && !target &&
         typeof state.hostile_distance === 'number' && state.hostile_distance <= 8 &&
         ((tooWeak && !standFight) || (hurtFresh && (state.hostile_reachable === false || (outmatched && !cornered))))
       if (ctx.work && standFight && !target && !ctx.inShelter && typeof state.hostile_distance === 'number' && state.hostile_distance <= 8 && decision.action !== 'fight') {
@@ -649,10 +686,11 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
       }
       if (!hurtFresh) ctx.underFireLogged = false
       if (ctx.work && !engage && (decision.action !== 'fight' || shelterRun || nightGraceHold || underFire || dayDivert)) {
-        const held = adoptGate(calledBrain)
+        const held = !shaftHeld && adoptGate(calledBrain)
         if (held) return held
-        return await workTick(target, state, decision, calledBrain, underFire, nightGraceHold)
+        return await workTick(target, state, decision, calledBrain, underFire, nightGraceHold, shaftHeld)
       }
+      if (shaftHeld && decision.action !== 'fight') return holdShaft(calledBrain)
       applyDecision(decision, target, state)
       // Non-chain dispatch releases retreat ownership (see goal path).
       if (!ctx.paused) ctx.retreat = null
@@ -694,19 +732,26 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
     // shut our own openings behind us. Reads only + activateBlock, so it
     // runs ahead of every branch (paused, alone, normal) like unpin.
     try { doors.doorReflex(bot, ctx) } catch (_) { /* doors best-effort */ }
-    // Roadside table pickup (owner 2026-11-18: one table per craft littered the map).
-    try { if (!ctx.deforest) require('./behaviours/tablespot').reclaimTable(bot, ctx) } catch (_) { /* reclaim best-effort */ }
     if (standalone && ctx.work && !ctx.playerDefense && goal.timeWord(bot) === 'day') startStandaloneCastleSearch(bot, ctx, now())
     // Far-search slices (amb): at most ~120ms CPU here, completion chats.
-    try { await advancePendingSearch(bot, { setLead: (order) => { clearStuck(); ctx.lead = order; ctx.leadTargetGone = 0; ctx.paused = false; ctx.gocastle = null; if (ctx.bring) { metrics.bring.inc({ outcome: 'cancelled', kind: (ctx.bring && ctx.bring.kind) || 'block' }); ctx.bring = null; bringMod.clearSearchLeg(ctx) } resetNightStep(); homeMod.releaseMeet(bot, ctx) }, clearStuck: () => { clearStuck() } }, ctx) } catch (_) { /* search never breaks the tick */ }
-    // LLM order plan (vf8e.6): ctx reads only, next step's chat line or pin;
-    // a no-op without a plan (BOT_LLM_ORDERS off never makes one).
-    try { llmOrders.tick(bot, ctx) } catch (_) { /* plan never breaks the tick */ }
+    if (!ctx.pendingSearch?.self || !shaftEgress.reserved(bot, ctx)) {
+      try { await advancePendingSearch(bot, { setLead: (order) => { clearStuck(); ctx.lead = order; ctx.leadTargetGone = 0; ctx.paused = false; ctx.gocastle = null; if (ctx.bring) { metrics.bring.inc({ outcome: 'cancelled', kind: (ctx.bring && ctx.bring.kind) || 'block' }); ctx.bring = null; bringMod.clearSearchLeg(ctx) } resetNightStep(); homeMod.releaseMeet(bot, ctx) }, clearStuck: () => { clearStuck() } }, ctx) } catch (_) { /* search never breaks the tick */ }
+    }
+    const shaftHeld = shaftEgress.reserved(bot, ctx)
+    if (!shaftHeld) {
+      // Roadside table pickup (owner 2026-11-18: one table per craft littered the map).
+      try { if (!ctx.deforest) require('./behaviours/tablespot').reclaimTable(bot, ctx) } catch (_) { /* reclaim best-effort */ }
+      try { llmOrders.tick(bot, ctx) } catch (_) { /* plan never breaks the tick */ }
+    }
     // Body lease (idkcraft-6x7.3): the tick's owner, computed once here —
     // after the far-search await (a setLead mid-await takes the body this
     // tick) and before any dispatch. A switch runs the single cleanup and
     // applies movementsFor; otherwise this only re-applies the flags.
-    try { body.resetTick(ctx); body.claimBody(bot, ctx, body.pickOwner(ctx)) } catch (_) { /* lease best-effort */ }
+    try {
+      body.resetTick(ctx)
+      const owner = body.pickOwner(ctx)
+      body.claimBody(bot, ctx, shaftHeld && owner === 'bring' ? 'work' : owner)
+    } catch (_) { /* lease best-effort */ }
     // Castle guard (idkcraft-g0z.2): laid castle blocks are never break
     // candidates for ANY executor; re-installs after a Movements swap.
     castleMod.guardCastle(bot, ctx)
@@ -715,6 +760,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
     try { orders.selectResidence() } catch (_) { /* residence best-effort */ }
     try { fightMod.checkFight(bot, ctx) } catch (_) { /* fight log best-effort */ }
     ctx.reflexSwung = false // fresh each tick: fight skips its swing once the reflex swung
+    return shaftHeld
   }
 
   function parkedTick() {
@@ -937,7 +983,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
     return state
   }
 
-  function reflexGuards(state, calledBrain, inventoryWalk) {
+  function reflexGuards(state, calledBrain, inventoryWalk, shaftHeld) {
     // every-tick hooks (no body cost) go here
     if (!ctx.scout && bot.registry) ctx.scout = makeScout(bot, { ctx })
     if (ctx.scout) ctx.scout.tick()
@@ -962,6 +1008,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
       return { decision: { action: 'breath', sprint: false, source: 'reflex' }, calledBrain }
     }
     // Hard-case stuck (ef3) detection lives in stuck.js; routing stays below.
+    if (shaftHeld) return
     if (!inventoryWalk && !ctx.deforest) stuck.update(bot, ctx)
     // Task stall clock (idkcraft-vmzq.2): before recover and the
     // inShelter/fight short-circuits so recover, fight and shelter time
@@ -1288,7 +1335,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
     }
   }
 
-  async function workTick(target, state, decision, calledBrain, underFire, nightGraceHold) {
+  async function workTick(target, state, decision, calledBrain, underFire, nightGraceHold, shaftHeld) {
     // Retreat chain (1tj): a vetoed follow at low health with a hostile
     // on the bot means the FSM idles and the bot dies standing (gat).
     // 0ay extends it to taking fire from an unreachable hostile (the
@@ -1320,6 +1367,11 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
         applyDecision(rd, target, state)
         return { decision: rd, calledBrain }
       }
+    }
+    if (shaftHeld) {
+      if (decision.action !== 'fight') return holdShaft(calledBrain)
+      applyDecision(decision, target, state)
+      return { decision, calledBrain }
     }
     const brainFight = decision // lph3: the fight the grace hold preempts (for the fallback below)
     // Pre-check (lph3 revmux 02 minor): with no feasible night step,

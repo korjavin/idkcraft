@@ -100,9 +100,10 @@ function invItems(bot) {
   }
 }
 
-function ordinaryStorageWork(ctx) {
+function ordinaryStorageWork(ctx, allowSelfBring = false) {
   return process.env.BOT_BODY === 'baritone' && !!ctx?.work && !ctx.paused &&
-    !ctx.bring && !ctx.deforest && !ctx.lead && !ctx.comehome && !ctx.gocastle &&
+    (!ctx.bring || (allowSelfBring && ctx.bring.self && ctx.bring.by === 'self')) &&
+    !ctx.deforest && !ctx.lead && !ctx.comehome && !ctx.gocastle &&
     !(ctx.flat && !ctx.flat.parked) && !ctx.llmOrder?.explicit &&
     !orderedFarmPending(ctx) &&
     !(ctx.taskPlanArgs?.by && ctx.taskPlanArgs.by !== 'self')

@@ -24,7 +24,7 @@ const metrics = require('./metrics')
 const residence = require('./residence')
 const { recordAttempt, markAttemptStart } = require('./stall-state')
 const { failReason, isFinished, stepGen, nextStepGen, chatStep, STEP_CHAT_SAME_MS, stepDone, stepFailed } = require('./step')
-const { LOW_HP_GATE_MS, LOW_HP_GAP_MS, lowHpNoFood, lowHpGated } = require('./health-gate')
+const { LOW_HP_GATE_MS, LOW_HP_GAP_MS, needsFood, lowHpNoFood, lowHpGated } = require('./health-gate')
 
 // House budget and bounded-hold windows live in the leaf budget.js
 // (oqul.3) so behaviours read them without loading goal; re-exported here.
@@ -3566,6 +3566,32 @@ function capacityChoice(bot, ctx, facts, prev, status, finished, text, explicitP
   return { action: 'stockpile', sprint: false, source: 'goal-fsm' }
 }
 
+function foodRecoveryDecision(bot, ctx, facts, prev, status, finished, text) {
+  const foodRecovery = require('./behaviours/food-recovery')
+  // failed() before the exit's invalidate: an idle no-target end with no source
+  // left made foodExit true, invalidate ran first and failed() saw r.valid=false.
+  if (prev === 'foodRecovery' && finished && status !== 'done') foodRecovery.failed(ctx)
+  const foodExit = prev === 'foodRecovery' && !foodRecovery.needed(bot, ctx, facts)
+  if (foodExit) foodRecovery.invalidate(ctx)
+  if (prev === 'foodRecovery' && !finished && !foodExit) {
+    return { food: { action: prev, sprint: false, source: 'goal-fsm' }, foodExit }
+  }
+  if (prev !== 'foodRecovery' && foodRecovery.available(bot, ctx, facts)) {
+    const choice = { step: 'foodRecovery', source: 'survival', fsm: 'foodRecovery' }
+    applyChoice(bot, ctx, facts, choice, prev, finished, 'low-health-food', text)
+    console.log('goal step=foodRecovery source=survival why=low-health-food')
+    return { food: { action: 'foodRecovery', sprint: false, source: 'goal-fsm' }, foodExit }
+  }
+  return { food: null, foodExit }
+}
+
+function emergencyFoodDecision(bot, ctx) {
+  const facts = { time: timeWord(bot), health: bot.health, food: bot.food }
+  if (ctx.step !== 'foodRecovery' && !needsFood(facts)) return null
+  const status = ctx.stepStatus
+  return foodRecoveryDecision(bot, ctx, facts, ctx.step, status, isFinished(status), ctx.goalText).food
+}
+
 // Decision point: re-decide when there is no step, the step finished
 // (done/failed:*), or a force fires (FORCES, textForce). The model picks through chooseStep
 // at those points only (same dedup as lastStateKey); the return shape stays
@@ -3637,19 +3663,8 @@ async function decide(bot, ctx) {
   try { nightNearShelter = fires('night-near') } catch (_) { nightNearShelter = false }
   const held = stickyHold(bot, ctx, facts, prev, status, finished, nightFarWalk)
   if (held) return held
-  const foodRecovery = require('./behaviours/food-recovery')
-  // failed() before the exit's invalidate: an idle no-target end with no source
-  // left made foodExit true, invalidate ran first and failed() saw r.valid=false.
-  if (prev === 'foodRecovery' && finished && status !== 'done') foodRecovery.failed(ctx)
-  const foodExit = prev === 'foodRecovery' && !foodRecovery.needed(bot, ctx, facts)
-  if (foodExit) foodRecovery.invalidate(ctx)
-  if (prev === 'foodRecovery' && !finished && !foodExit) return { action: prev, sprint: false, source: 'goal-fsm' }
-  if (prev !== 'foodRecovery' && foodRecovery.available(bot, ctx, facts)) {
-    const choice = { step: 'foodRecovery', source: 'survival', fsm: 'foodRecovery' }
-    applyChoice(bot, ctx, facts, choice, prev, finished, 'low-health-food', text)
-    console.log('goal step=foodRecovery source=survival why=low-health-food')
-    return { action: 'foodRecovery', sprint: false, source: 'goal-fsm' }
-  }
+  const { food, foodExit } = foodRecoveryDecision(bot, ctx, facts, prev, status, finished, text)
+  if (food) return food
   // Chest search (owner 2026-11-12): hungry, no meal, no chest with hope -> a
   // bounded leg to find unseen chests, before the menu's forage/hunt.
   const chestSearch = require('./behaviours/chestsearch')
@@ -3812,4 +3827,4 @@ async function decide(bot, ctx) {
   return { action: ctx.step, sprint: false, source: 'goal-fsm' }
 }
 
-module.exports = { fleetPrepWaiting, fleetSurfaceReturning, emptyRun, emptyHeld, noteOutcome, activityChat, ACTIVITY_CHAT_MS, opInFlight, FORCES, MENU, STEP_ORDER, AUTONOMOUS_EXPLORE_RADIUS, NEED_LOGS, NEED_PLANKS, NEED_PLANKS_V1, needPlanks, timeWord, goalFacts, goalText, goalFsm, menuNames, decide, chooseStep, shapeGoalMenu, stepWhy, restWhy, failHolds, registered, STEP_CRITERIA, ASK_INSTRUCTIONS, logBucket, plankBucket, siteFor, adoptHome, chatStep, STEP_CHAT_SAME_MS, gatherFailedHolds, CASTLEFETCH_RETRY_MS, CASTLEFETCH_PARK_FAILS, FORAGE_RETRY_MS, BUILD_RETRY_MS, LOW_HP_GATE_MS, lowHpGated, taskParked, PARK_FORAGE_RADIUS, packFull, homeLegVetoed, stockpileSiteBranch, GOSITE_DIST, displacedFromCastle, castleBandHome, textForce, recordOutcome, noteLoop, loopBlocked, castleGo, castleFetchWhy, acquireWhy }
+module.exports = { fleetPrepWaiting, fleetSurfaceReturning, emptyRun, emptyHeld, noteOutcome, activityChat, ACTIVITY_CHAT_MS, opInFlight, FORCES, MENU, STEP_ORDER, AUTONOMOUS_EXPLORE_RADIUS, NEED_LOGS, NEED_PLANKS, NEED_PLANKS_V1, needPlanks, timeWord, goalFacts, goalText, goalFsm, menuNames, decide, emergencyFoodDecision, chooseStep, shapeGoalMenu, stepWhy, restWhy, failHolds, registered, STEP_CRITERIA, ASK_INSTRUCTIONS, logBucket, plankBucket, siteFor, adoptHome, chatStep, STEP_CHAT_SAME_MS, gatherFailedHolds, CASTLEFETCH_RETRY_MS, CASTLEFETCH_PARK_FAILS, FORAGE_RETRY_MS, BUILD_RETRY_MS, LOW_HP_GATE_MS, lowHpGated, taskParked, PARK_FORAGE_RADIUS, packFull, homeLegVetoed, stockpileSiteBranch, GOSITE_DIST, displacedFromCastle, castleBandHome, textForce, recordOutcome, noteLoop, loopBlocked, castleGo, castleFetchWhy, acquireWhy }
