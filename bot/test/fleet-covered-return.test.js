@@ -71,7 +71,10 @@ test('ordinary fleet work walks out a known tunnel and rejoins prep through stri
   const { bot, ctx, ticker, targets } = cave(t)
   const start = Date.now()
   task.taskTick(bot, ctx, start)
+  const fleetProject = ctx.castle.fleetProject
+  ctx.castle.fleetProject = null // the solo watchdog window predates the shared order
   assert.equal(task.applyCommit(bot, ctx, 'castle', 'house-build', 'build', start, { houseStep: 'build' }), true)
+  ctx.castle.fleetProject = fleetProject
   ctx.taskPlanStep = 'build'
   ctx.stallPreempt = { step: 'build', until: start + 60000 }
   assert.equal(goal.fleetPrepWaiting(bot, ctx), false)

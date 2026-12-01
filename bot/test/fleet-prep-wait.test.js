@@ -61,13 +61,92 @@ test('known prep wait offers no household unlock and ends a stale watchdog windo
   const before = read.mock.callCount()
   const start = Date.now()
   task.taskTick(bot, ctx, start)
+  const fleetProject = ctx.castle.fleetProject
+  ctx.castle.fleetProject = null // the solo watchdog window predates the shared order
   assert.equal(task.applyCommit(bot, ctx, 'castle', 'house-build', 'build', start, { houseStep: 'build' }), true)
+  ctx.castle.fleetProject = fleetProject
   for (let i = 1; i <= 30; i++) task.taskTick(bot, ctx, start + i * 10000)
   assert.equal(ctx.goal.commit, null)
   assert.equal(ctx.task.castle.stallMs, 0)
   assert.ok(!ctx.castle.parked)
   assert.deepEqual(goalOptions(bot, ctx, 'castle').map(o => o.id), ['castle'])
   assert.equal(read.mock.callCount(), before, 'watchdog reuses the measured verdict without more site scans')
+})
+
+test('a late solo house answer cannot redirect funded shared work on the normal ticker', async t => {
+  t.mock.method(console, 'log', () => {})
+  const { setup, names, owner } = require('./fixtures/fleet-castle')
+  const { bot, ctx, ticker, say, item } = setup(t).client(names[0])
+  say('build castle 80')
+  say('autonomous on')
+  const player = bot.players[owner]
+  delete bot.players[owner]
+  bot.health = bot.food = 20
+  bot.inventory.items = () => [item, ...['crafting_table', 'oak_door', 'diamond_pickaxe', 'diamond_sword', 'oak_planks'].map(name => ({ name, count: 64 }))]
+  t.mock.method(castle, 'menuFact', () => 'clear')
+  const { BEHAVIOURS } = require('../src/behaviours')
+  t.mock.method(BEHAVIOURS, 'castle', () => {}) // no progress while the watchdog fires
+  t.mock.method(BEHAVIOURS, 'build', () => {}) // keep the house step running across the handover
+  ctx.home = { site: { x: 220, y: 64, z: 0 }, built: false, v: 2 }
+  // An old solo round is waiting for its planner when the actor joins the shared site.
+  const st = ctx.castle, fleetProject = st.fleetProject
+  st.fleetProject = null
+  let answer
+  ctx.brain = { plan: () => new Promise(resolve => { answer = resolve }) }
+  const step = async () => {
+    const { decision } = await ticker.tick()
+    await new Promise(resolve => setImmediate(resolve))
+    return decision?.action
+  }
+  assert.equal(await step(), 'castle')
+  ctx.task.castle.stallMs = 90000
+  assert.equal(await step(), 'castle')
+  assert.ok(ctx.task.castle.wd.firedOpts.includes('house-build'))
+  assert.equal(typeof answer, 'function')
+  st.fleetProject = fleetProject
+  answer({ step: 'house-build', confidence: 1, source: 'single' })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(await step(), 'castle')
+  assert.equal(ctx.goal.commit ?? null, null)
+  const options = goalOptions(bot, ctx, 'castle').map(o => o.id)
+  assert.ok(options.includes('castle'))
+  assert.ok(!options.includes('house-build') && !options.includes('house-beds'))
+  assert.equal(task.applyCommit(bot, ctx, 'castle', 'house-build', 'build', Date.now(), { houseStep: 'build' }), false)
+
+  // A window that already started before the join yields on its first normal tick.
+  st.fleetProject = null
+  assert.equal(task.applyCommit(bot, ctx, 'castle', 'house-build', 'build', Date.now(), { houseStep: 'build' }), true)
+  assert.equal(goal.MENU.build.feasible(goal.goalFacts(bot, ctx), bot, ctx), true)
+  ctx.stepPick.workUntil = 0 // the previous work dwell ends; the solo house window takes the body
+  assert.equal(await step(), 'build')
+  assert.equal(ctx.stepPick.source, 'task-plan')
+  st.fleetProject = fleetProject
+  ctx.buildCellsInFlight = true
+  assert.equal(await step(), 'build') // the accepted physical batch still owns the body
+  ctx.buildCellsInFlight = false
+  assert.equal(await step(), 'castle')
+  assert.equal(ctx.goal.commit, null)
+  bot.players[owner] = player
+  say('build here')
+  assert.equal(ctx.home.ownerRequestedBuild, true)
+  task.taskTick(bot, ctx)
+  assert.equal(task.applyCommit(bot, ctx, 'castle', 'house-build', 'build', Date.now(), { houseStep: 'build' }), true)
+})
+
+test('exhausted shared work reports its hold and retries without switching projects', t => {
+  const { bot, ctx } = fleet(t)
+  ctx.home = { site: { x: 220, y: 64, z: 0 }, built: false, v: 2 }
+  task.taskTick(bot, ctx)
+  const state = ctx.task.castle
+  state.wd = { rounds: task.goalMaxRounds() - 1, planb: 'relocate' }
+  const now = Date.now()
+  assert.equal(task.applyCommit(bot, ctx, 'castle', 'castle', 'castle', now), true)
+  task.commitFinished(bot, ctx, 'failed:no-safe-route')
+  assert.equal(ctx.goal.commit, null)
+  assert.ok(!ctx.castle.parked)
+  assert.ok(!ctx.castle.planb)
+  assert.ok(state.wd.backoffUntil > now)
+  assert.ok(console.log.mock.calls.some(call => call.arguments[0]?.startsWith('goal hold kind=castle')))
 })
 
 test('the tick loop stays by protected prep, then places a structure block as soon as the support is built', async t => {
