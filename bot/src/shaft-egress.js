@@ -173,10 +173,15 @@ function futureShelterExit(bot, ctx, surface, depth) {
 
 function plan(bot, ctx, from) {
   const seen = T.routes(bot, from, POCKET_RADIUS)
-  if (!seen.size || seen.size > 12) return null
+  // The generic temporary-opening flood only accepts its own natural solid
+  // floors. A confirmed single-cell shelter can preserve an exact grass floor.
+  const grass = bot.registry?.blocksByName?.grass_block?.defaultState
+  const grassPocket = !seen.size && Number.isSafeInteger(grass) && T.stance(bot, from)?.floor === grass
+  if ((!seen.size && !grassPocket) || seen.size > 12) return null
+  const pocket = grassPocket ? [from] : [...seen.values()].map(({ p }) => p)
   let permit
   try { permit = record.read(bot, '.shelter-shaft-cap') } catch (_) { return null }
-  for (const { p: base } of seen.values()) {
+  for (const base of pocket) {
     let b, rise = 0
     while (rise <= MAX_RISE && exactAir(bot, atY(base, base.y + rise))) rise++
     if (rise < 2 || rise > MAX_RISE) continue
@@ -186,12 +191,13 @@ function plan(bot, ctx, from) {
     const proof = ownership(bot, ctx, b, permit)
     if (!proof) continue
     const capState = { ...cap, name: b.name, state: b.stateId }
-    const oneUp = seen.size === 1 && rise === 2 && b.name === 'cobblestone' && permit?.source === 'server-confirmed' &&
+    const confirmedShallow = pocket.length === 1 && rise === 2 && b.name === 'cobblestone' && permit?.source === 'server-confirmed' &&
       capReceipt(bot, ctx, capState, permit) && enclosedFeet(bot, base)
-    const surface = surfaceExit(bot, base, cap) || (oneUp && surfaceExit(bot, base, cap, ctx))
+    if (grassPocket && !confirmedShallow) continue
+    const surface = surfaceExit(bot, base, cap) || (confirmedShallow && surfaceExit(bot, base, cap, ctx))
     if (!surface) continue
     const j = { v: 1, owner: bot.username, world: T.identity(bot), project: ctx.castle.fleetId, base, cap: capState,
-      proof, ...surface, pocket: [...seen.values()].map(({ p }) => p), supports: [], opened: false }
+      proof, ...surface, pocket, supports: [], opened: false }
     if (!peerInShaft(bot, j)) return j
   }
   return null
@@ -282,8 +288,10 @@ function currentScope(bot, ctx, s, j) {
 }
 
 function current(bot, ctx, s, j) {
+  const needsReceipt = j.capRef || (j.cap.name === 'cobblestone' && j.floor === bot.registry?.blocksByName?.grass_block?.defaultState)
   return currentScope(bot, ctx, s, j) && j.ring.every(p => matches(bot, p)) &&
-    (!j.capRef || (matches(bot, j.capRef) && (j.opened || (j.pending?.op === 'open' && exactAir(bot, j.cap)) || confirmedCap(bot, ctx, j.cap)) &&
+    (!needsReceipt || j.opened || (j.pending?.op === 'open' && exactAir(bot, j.cap)) || confirmedCap(bot, ctx, j.cap)) &&
+    (!j.capRef || (matches(bot, j.capRef) &&
       !T.routeObstruction(bot, [j.landing, j.exit]) &&
       unclaimed(bot, ctx, j.landing) && unclaimed(bot, ctx, j.exit))) &&
     (!j.shallow || ((j.opened || j.pending?.op === 'open' || shallow.receipt(bot, j)) && clearSky(bot, T.shift(j.cap, 0, 1)) &&

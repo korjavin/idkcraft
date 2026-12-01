@@ -333,6 +333,72 @@ function highLedgeFixture(t) {
   return f
 }
 
+test('ordinary dawn exits a confirmed shallow shaft without disturbing its original grass floor', async t => {
+  const { bot, ctx, ticker, blocks, inventory, pending, authorize } = fixture(t, cap.y - 2)
+  const base = bot.entity.position.floored()
+  const floor = base.offset(0, -1, 0)
+  blocks.set(key(floor), 'grass_block')
+  const original = new Map(blocks)
+  ctx.step = 'castle'
+  ctx.stepStatus = 'running'
+  ctx.adoptDone = ctx.autonomous = true
+  inventory.cobblestone = 1
+  authorize()
+
+  const job = shaft.plan(bot, ctx, base)
+  assert.ok(job)
+  assert.equal(shaft.valid(job), true)
+  assert.equal(job.floor, id.grass_block)
+  assert.deepEqual(job.pocket, [base])
+  for (let i = 0; i < 30; i++) {
+    await ticker.tick()
+    await new Promise(resolve => setImmediate(resolve))
+    if (pending.length && !record.read(bot, file)) break
+  }
+  assert.deepEqual(bot.entity.position.floored(), new Vec3(job.exit.x, job.exit.y, job.exit.z))
+  assert.deepEqual(blocks, original)
+  assert.equal(record.read(bot, file), null)
+  assert.deepEqual(pending.at(-1), ['place', cap.y, 'cobblestone'])
+})
+
+test('a grass-floor exception cannot act on an unconfirmed cap or a changed foundation', async t => {
+  const { bot, ctx, blocks, inventory, pending, authorize } = fixture(t, cap.y - 2)
+  const base = bot.entity.position.floored()
+  const floor = base.offset(0, -1, 0)
+  const receiptFile = '.shelter-shaft-cap'
+  blocks.set(key(floor), 'grass_block')
+  assert.equal(shaft.plan(bot, ctx, base), null)
+  authorize()
+  const receipt = record.read(bot, receiptFile)
+  for (const invalid of [{ owner: 'another' }, { project: 'old' }, { world: 'another-world' }, { source: 'surveyed-current' }]) {
+    assert.ok(record.write(bot, receiptFile, { ...receipt, ...invalid }))
+    assert.equal(shaft.plan(bot, ctx, base), null)
+  }
+  assert.ok(record.write(bot, receiptFile, receipt))
+  const at = bot.blockAt
+  bot.blockAt = p => key(p) === key(floor) ? null : at(p)
+  assert.equal(shaft.plan(bot, ctx, base), null)
+  bot.blockAt = at
+  blocks.set(key(base.offset(0, 0, 1)), 'air')
+  assert.equal(shaft.plan(bot, ctx, base), null, 'the exception is a single enclosed pocket')
+  blocks.delete(key(base.offset(0, 0, 1)))
+  inventory.cobblestone = 1
+  let rechecked = false
+  bot.dig = async (_b, _look, _face, safe, permit) => {
+    assert.ok(safe())
+    blocks.set(key(floor), 'dirt')
+    assert.equal(permit.consume(), false)
+    blocks.set(key(floor), 'grass_block')
+    assert.ok(record.write(bot, receiptFile, { ...receipt, source: 'surveyed-current' }))
+    assert.equal(permit.consume(), false)
+    rechecked = true
+  }
+  await advance(bot, ctx, Date.now())
+  assert.equal(rechecked, true)
+  assert.equal(record.read(bot, file).opened, false)
+  assert.deepEqual(pending, [])
+})
+
 test('a confirmed shallow cap exits one rise, then reloads and reseals against its exact cap-level face', async t => {
   const { bot, ctx, blocks, pending, authorize } = highLedgeFixture(t)
   ctx.step = 'castle'
