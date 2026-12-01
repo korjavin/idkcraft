@@ -18,6 +18,7 @@ const castle = require('./castle')
 const { breakable, COST, OK, stuckDeny, stuckCost, relay, KEEP, recoverNote } = require('./behaviours/util')
 const { countItems } = require('./perception')
 const temporaryEgress = require('./temporary-egress')
+const shaftEgress = require('./shaft-egress')
 
 const WINDOW_MS = 60000
 const DISTINCT = 3
@@ -210,6 +211,8 @@ function tick(bot, ctx, now = Date.now(), resumeQuarry, skipLegacy = false) {
   if (ctx.castle?.quarryEntrance && resumeQuarry?.(bot, ctx, now)) return true
   const quarry = temporaryEgress.retry(bot, ctx, now)
   if (quarry !== null) return quarry
+  const shaft = shaftEgress.tick(bot, ctx, now, skipLegacy)
+  if (shaft !== null) return shaft
   const s = st(ctx)
   const p = bot.entity.position
   const feet = { x: Math.floor(p.x), y: Math.floor(p.y), z: Math.floor(p.z) }
@@ -400,7 +403,11 @@ function runUp(bot, ctx, ep, feet, walk, finish, fail) {
 
 // A stall-chooser pick (task.js genericTick) ends the episode.
 function reset(ctx) { sessions.delete(ctx); ctx.enclosedUntil = 0 }
-module.exports = { tick, reset, suspendTemporaryEgress: temporaryEgress.suspend, quarryHeld: temporaryEgress.held,
+function suspendTemporaryEgress(bot, ctx) {
+  shaftEgress.suspend(bot, ctx)
+  temporaryEgress.suspend(bot, ctx)
+}
+module.exports = { tick, reset, suspendTemporaryEgress, quarryHeld: temporaryEgress.held, shaftPriority: shaftEgress.priority,
   stuckDeny, stuckCost, pickExit, pickExits, trapsSelf, WINDOW_MS, DISTINCT, LAYERS, MAX_OWN }
 // Late require: recover pulls in much of the behaviour tree.
 module.exports.pillar = (bot, ctx) => require('./behaviours/recover').pillarUpRun(bot, ctx)

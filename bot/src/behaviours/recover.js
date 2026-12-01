@@ -27,6 +27,7 @@ const worker = require('../worker')
 const { waterUpRun, countBuckets, wall2At, findCombo, findComboStand, findWaterfall, waterfallUpRun } = require('./waterup')
 const { stepFailed, isFinished } = require('../step')
 const castle = require('../castle') // yardRing only (pure, no requires of its own)
+const shaftRecord = require('../shaft-egress-record')
 
 const MAX_FAILS = 3 // failed primitives before call_player + drop goal
 const NO_EDIT_RECOVER = new Set(['hop_step', 'sidestep', 'waterfall_up'])
@@ -1447,6 +1448,10 @@ function digInRun(bot, ctx, st, alive) {
       if (typeof bot.equip === 'function') await bot.equip(item, 'hand')
       if (alive && !alive()) return
       await bot.placeBlock(ref, face)
+      if (bot.supportsGuardedDig === true && ctx.step === 'shelter' && ctx.shelter?.dig === st) {
+        const placed = bot.blockAt(ref.position.plus(face))
+        if (placed?.name === item.name) shaftRecord.receipt(bot, placed, ctx.castle?.fleetId)
+      }
     } catch (_) { st.capError = true } finally { st.capInFlight = false }
   })()
   return 'running'
