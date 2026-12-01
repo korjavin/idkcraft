@@ -1539,6 +1539,7 @@ function chestFetch(bot, ctx, o, bp, valid = null, settled = null) {
     }
   }
   const key = `bring-chest:${c.x},${c.y},${c.z}`
+  if (food && valid) o.foodChestTarget = stockpileMod.chestKeyOf(c)
   if (key !== ctx.lastGoalKey) {
     try {
       bot.pathfinder.setGoal(new goals.GoalNear(c.x, c.y, c.z, 2), false)
