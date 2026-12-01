@@ -231,6 +231,79 @@ describe('ed88 shelter dig-in: no scaffold still closes the bot in', () => {
     assert.equal(ctx.shelter.pillared, true)
     assert.ok(logs.includes('shelter dig-in failed:undiggable:stone'), JSON.stringify(logs))
   })
+
+  it('a fresh fleet brain recognizes its sealed night pit without digging another one', async t => {
+    const oldBody = process.env.BOT_BODY
+    process.env.BOT_BODY = 'baritone'
+    t.after(() => { if (oldBody === undefined) delete process.env.BOT_BODY; else process.env.BOT_BODY = oldBody })
+    const bot = flatBot({ x: 0.5, y: 64, z: 0.5 })
+    bot.supportsGuardedDig = true
+    bot.registry = require('minecraft-data')('26.1.2')
+    const read = bot.blockAt.bind(bot)
+    bot.blockAt = p => {
+      const b = read(p)
+      b.stateId = bot.registry.blocksByName[b.name].defaultState
+      return b
+    }
+    const night = () => ({ work: true, castle: { fleetProject: 1 }, step: 'shelter', stepStatus: 'running' })
+    const original = night()
+    const digs = t.mock.method(bot, 'dig'), places = t.mock.method(bot, 'placeBlock')
+    for (let i = 0; i < 15 && !original.shelter?.dugIn; i++) {
+      home.shelter(bot, original, null, {})
+      await flush()
+    }
+    assert.ok(original.shelter?.dugIn)
+    assert.equal(digs.mock.callCount(), 3)
+    assert.equal(places.mock.callCount(), 1)
+    const moves = t.mock.method(bot.pathfinder, 'setGoal')
+    const fresh = night()
+    for (let i = 0; i < 4; i++) home.shelter(bot, fresh, null, {})
+    assert.equal(fresh.shelter.dugIn, true)
+    assert.equal(fresh.inShelter, true)
+    assert.equal(home.shelterOpen(fresh), false)
+    assert.equal(Math.floor(bot.entity.position.y), 61)
+    assert.equal(digs.mock.callCount(), 3)
+    assert.equal(places.mock.callCount(), 1)
+    assert.ok(moves.mock.calls.every(c => c.arguments[0] == null))
+    bot.time.timeOfDay = 1000
+    home.shelter(bot, fresh, null, {})
+    assert.equal(fresh.inShelter, false)
+    assert.equal(fresh.stepStatus, 'done')
+
+    bot.time.timeOfDay = 15000
+    const feet = new Vec3(0, 61, 0)
+    const normalRead = bot.blockAt
+    // Let ordinary survival run on refusal, without altering the fixture.
+    t.mock.method(recover, 'digInRun', () => 'running')
+    for (const [offset, name] of [
+      [[0, 0, 0], 'water'], [[0, 1, 0], 'stone'], [[0, -1, 0], 'magma_block'],
+      [[0, 2, 0], 'sand'], [[1, 1, -1], 'air'], [[0, 2, 0], null],
+    ]) {
+      const at = feet.offset(...offset)
+      const probe = night()
+      home.shelter(bot, probe, null, {})
+      assert.equal(probe.shelter.dugIn, true)
+      bot.blockAt = p => {
+        if (!p.equals(at)) return normalRead(p)
+        if (!name) return null
+        const type = bot.registry.blocksByName[name]
+        return { name, position: p, stateId: type.defaultState, boundingBox: type.boundingBox }
+      }
+      home.shelter(bot, probe, null, {})
+      assert.ok(!probe.shelter.dugIn, String(name))
+      bot.blockAt = normalRead
+    }
+    bot.players.Peer = { entity: { position: feet.offset(0.5, 0, 0.5) } }
+    const crowded = night()
+    home.shelter(bot, crowded, null, {})
+    assert.ok(!crowded.shelter.dugIn, 'crowded pit')
+    delete bot.players.Peer
+    bot.entities.zombie = { type: 'mob', name: 'zombie', position: feet.offset(0.5, 0, 0.5) }
+    const threatened = night()
+    home.shelter(bot, threatened, null, { hostile: true, hostile_distance: 0 })
+    assert.ok(!threatened.shelter.dugIn)
+    assert.ok(home.shelterOpen(threatened), 'combat may take the exposed body')
+  })
 })
 
 describe('ed88 death drops the night-step phase records', () => {
