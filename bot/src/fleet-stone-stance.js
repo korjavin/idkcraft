@@ -3,6 +3,7 @@
 const Vec3 = require('vec3')
 const { RaycastIterator } = require(require.resolve('prismarine-world', { paths: [require.resolve('mineflayer')] })).iterators
 const { EYE_REACH } = require('./behaviours/flat')
+const { fullBlock } = require('./block-shape')
 
 const cross = [[1, 0], [-1, 0], [0, 1], [0, -1]]
 const key = (x, y, z) => `${x},${y},${z}`
@@ -32,10 +33,6 @@ function seesTop(bot, feet, cell, cursor) {
   if (Math.floor(feet.x) === cell.x && Math.floor(feet.z) === cell.z &&
       (Math.floor(feet.y) === cell.y || Math.floor(feet.y) + 1 === cell.y)) return false
   return seesFace(bot, feet, new Vec3(cell.x, cell.y - 1, cell.z), UP, cursor)
-}
-
-function fullBlock(block) {
-  return block?.shapes?.some(s => s[0] === 0 && s[1] === 0 && s[2] === 0 && s[3] === 1 && s[4] === 1 && s[5] === 1)
 }
 
 function fullFooting(bot, p, safe) {

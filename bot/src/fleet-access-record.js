@@ -5,6 +5,7 @@ const { randomUUID } = require('node:crypto')
 const Vec3 = require('vec3')
 const castle = require('./castle')
 const fleet = require('./fleet-castle')
+const wallPath = require('./fleet-wall-path')
 
 const MAX_STEPS = 6
 const chains = new Map()
@@ -20,6 +21,7 @@ const direction = p => cell(p) && p.y === 0 && Math.abs(p.x) + Math.abs(p.z) ===
 // A straight stair stands beside a permanent wall. The two directions and
 // first stance define every potential edit, including the direct click face.
 function geometry(job) {
+  if (job.v === 2) return wallPath.geometry(job)
   const start = vec(job.start), along = vec(job.along), face = vec(job.face)
   const steps = job.stages.map((stage, i) => {
     const pos = start.plus(along.scaled(i + 1)).offset(0, i, 0)
@@ -38,14 +40,15 @@ function geometry(job) {
 }
 
 function valid(job, st) {
-  if (!job || !st || job.v !== 1 || !/^[0-9a-f-]{36}$/.test(job.id) || typeof job.owner !== 'string' ||
+  if (!job || !st || (job.v !== 1 && job.v !== 2) || !/^[0-9a-f-]{36}$/.test(job.id) || typeof job.owner !== 'string' ||
       !['world', 'dimension', 'fleetId', 'fleetProject', 'rot', 'blueprintVersion'].every(k => job[k] === st[k]) ||
-      !same(job.site, st.site) || !cell(job.start) || !cell(job.target) || !direction(job.along) || !direction(job.face) ||
-      vec(job.along).dot(vec(job.face)) !== 0 || !Array.isArray(job.stages) || !job.stages.length || job.stages.length > MAX_STEPS ||
+      !same(job.site, st.site) || !cell(job.start) || !cell(job.target) ||
+      !Array.isArray(job.stages) || !job.stages.length || job.stages.length > MAX_STEPS ||
       !job.stages.every(v => stages.has(v)) || !modes.has(job.mode) || !Array.isArray(job.kit) || job.kit.length !== job.stages.length ||
       !job.kit.every(k => materials.includes(k?.material) && Number.isSafeInteger(k.state) && k.state >= 0)) return false
   if (job.mode === 'finished' && job.stages.some(s => s !== 'restored' && s !== 'air' && s !== 'conflict') ||
       job.mode === 'use' && job.stages.some(s => s !== 'owned')) return false
+  if (job.v === 2 ? !wallPath.valid(job, st) : !direction(job.along) || !direction(job.face) || vec(job.along).dot(vec(job.face)) !== 0) return false
   const { steps, landing, floors, clearance } = geometry(job)
   const { at } = castle.absPlan(st.site, st.rot, st.blueprintVersion)
   const decor = castle.decorPlan(st.site, st.rot, st.blueprintVersion).at
@@ -127,7 +130,7 @@ function overlaps(route, reserved) {
 function publish(bot, st, proposal, previous) {
   if (!fleet.isCurrent(bot, st)) return null
   const binding = Object.fromEntries(['site', 'rot', 'blueprintVersion', 'world', 'dimension', 'fleetId', 'fleetProject'].map(k => [k, st[k]]))
-  const job = { ...binding, ...proposal, v: 1, id: randomUUID(), owner: bot.username, mode: 'build', revision: 0 }
+  const job = { ...binding, ...proposal, v: proposal.v ?? 1, id: randomUUID(), owner: bot.username, mode: 'build', revision: 0 }
   if (!valid(job, st)) return null
   // An immutable successor filename lets any member start the next clean
   // route. Two simultaneous publishers cannot overwrite each other's work.
@@ -164,6 +167,7 @@ function reservations(job) {
   if (job.mode !== 'finished') {
     for (const p of [start, landing]) { add(p); add(p.offset(0, 1, 0)) }
     if (floors) for (const p of [...floors, ...clearance]) add(p)
+    if (job.v === 2) for (const { ref } of steps) add(ref)
   }
   for (const c of steps) {
     if (job.mode !== 'finished' || c.stage === 'conflict') add(c.pos)

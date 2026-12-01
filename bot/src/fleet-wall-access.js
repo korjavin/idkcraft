@@ -12,6 +12,7 @@ const { denyReason, structureOwner } = require('./behaviours/util')
 const stance = require('./fleet-stone-stance')
 const record = require('./fleet-access-record')
 const route = require('./fleet-wall-route')
+const wallPath = require('./fleet-wall-path')
 const capPermit = require('./fleet-cap-permit')
 const { geometry, same, vec } = record
 const { air, originalAir, CLUSTER_SIZE, key, xz } = route
@@ -23,48 +24,61 @@ const livingTypes = new Set(['player', 'mob', 'living', 'animal', 'passive', 'ho
 
 // Keep one spendable structural stone beyond the steps and keep the ordinary
 // shelter reserve. A mixed quarry haul need not contain five identical cubes.
-const structuralStone = job => job.continuation ? CLUSTER_SIZE : 1
+const clustered = job => job.continuation || job.v === 2
+const structuralStone = job => clustered(job) ? CLUSTER_SIZE : 1
 
 function stairKit(bot, proposal, hooks) {
   let stone = hooks.stone() - structuralStone(proposal)
   if (stone < 0) return null
   const kit = [], items = bot.inventory.items()
+  const steps = proposal.v === 2 && geometry(proposal).steps
   for (const material of record.materials) {
     const b = bot.registry?.blocksByName?.[material]
     if (!b) continue
-    let state = b.defaultState
-    if (material === 'deepslate') {
-      // The sole pillar in the castle's full-stone family takes the clicked axis.
-      const axis = b.states.find(p => p.name === 'axis')
-      const index = axis?.values.indexOf(proposal.face.x ? 'x' : 'z')
-      if (!(index >= 0)) continue
-      state = b.minStateId + index
-    }
-    if (!Number.isSafeInteger(state) || state < 0) continue
     const count = items.filter(i => i.name === material).reduce((sum, i) => sum + i.count, 0)
     const n = Math.min(count, material === 'dirt' ? hooks.dirt() : stone, proposal.stages.length - kit.length)
-    for (let i = 0; i < n; i++) kit.push({ material, state })
-    if (material !== 'dirt') stone -= n
+    const before = kit.length
+    for (let i = 0; i < n; i++) {
+      let state = b.defaultState
+      if (material === 'deepslate') {
+        // The pillar takes the actual clicked axis on each edge.
+        const face = steps ? steps[kit.length].face : proposal.face
+        const axis = b.states.find(p => p.name === 'axis')?.values.indexOf(face.x ? 'x' : 'z')
+        if (!(axis >= 0)) break
+        state = b.minStateId + axis
+      }
+      if (!Number.isSafeInteger(state) || state < 0) break
+      kit.push({ material, state })
+    }
+    if (material !== 'dirt') stone -= kit.length - before
     if (kit.length === proposal.stages.length) return kit
   }
   return null
 }
 
 function plan(bot, ctx, st, independent, columns, policy, hooks, state, now) {
-  if (bot.supportsGuardedDig !== true || !record.mayStart(state, bot.username) || !ctx?.castlePrep || independent?.cell ||
+  if (bot.supportsGuardedDig !== true || state.error || state.jobs.some(j => j.owner === bot.username) || !ctx?.castlePrep || independent?.cell ||
       independent?.gate !== 'no connected stance with a clear support face') return null
   const cache = ctx.castlePrep
-  if (!cache.wallSearch || cache.wallSearch.tail !== state.tail?.id || now >= cache.wallSearch.until) {
-    const proposal = route.find(bot, st, cache.stoneWalkArea, columns, policy, hooks, state.reserved)
-    cache.wallSearch = { proposal, tail: state.tail?.id, until: now + 15000 }
+  const mayStart = record.mayStart(state, bot.username)
+  if (!cache.wallSearch || cache.wallSearch.tail !== state.tail?.id || cache.wallSearch.mayStart !== mayStart || now >= cache.wallSearch.until) {
+    const area = cache.stoneWalkArea
+    const proposal = (mayStart && route.find(bot, st, area, columns, policy, hooks, state.reserved)) ||
+      route.findPath(bot, st, area, columns, policy, hooks, state.reserved)
+    cache.wallSearch = { proposal, tail: state.tail?.id, mayStart, until: now + 15000 }
   }
   const p = cache.wallSearch.proposal
   if (!p) return null
+  const paid = p.v === 2 ? pathCandidate(bot, ctx, st, p, hooks, state.reserved) : structuralStone(p)
+  if (!paid) return null
   const kit = stairKit(bot, p, hooks)
-  const heldDirt = p.continuation && Number.isSafeInteger(bot.registry?.blocksByName?.dirt?.defaultState) ? hooks.dirt() : 0
-  const left = structuralStone(p) + Math.max(0, p.stages.length - heldDirt)
-  // Keep the durable geometry anchored to the landing course, so older
-  // readers can still load and clean it. The upper click is only an offer.
+  // An active builder reserves the write lane. Independent geometry can still
+  // request missing stock through the normal menu without publishing a job.
+  if (!mayStart && kit) return null
+  const heldDirt = clustered(p) && Number.isSafeInteger(bot.registry?.blocksByName?.dirt?.defaultState) ? hooks.dirt() : 0
+  const left = paid + Math.max(0, p.stages.length - heldDirt)
+  // Keep the geometry anchor on the landing course. The upper click is only
+  // an offer and must be checked again after the worker reaches the landing.
   const { placement, ...proposal } = p
   return { proposal, placement, previous: state.tail, kit, funded: !!kit, left }
 }
@@ -110,6 +124,12 @@ function standing(bot, p) {
   const feet = bot.entity.position
   return bot.entity.onGround !== false && Math.abs(feet.y - p.y) < 0.1 && same(vec(feet).floored(), p)
 }
+
+const borrowedWalk = (bot, ctx) => bot.pathfinder.goal && bot.pathfinder.goal !== ctx.castleGoal && bot.pathfinder.isMoving()
+
+function groundedRejoin(bot, here, target, safe) {
+  return bot.entity.onGround === true && standing(bot, here) && stance.rejoinLanding(bot, here, target, safe)
+}
 // A bridge noPath, changed stance or lost face cannot own the goal menu
 // continuously. Keep the durable steps protected while other work runs.
 function cooling(ctx, job, now) {
@@ -129,7 +149,7 @@ function hold(bot, ctx, job) {
 function settledNeighbor(bot, ctx, walk, target, hooks, now) {
   const here = vec(bot.entity.position).floored()
   if (walk.rejoined || ctx.lastPathStatus !== 'success' || bot.pathfinder.isMoving() ||
-      bot.entity.onGround !== true || !standing(bot, here) || !stance.rejoinLanding(bot, here, target, hooks.safe)) {
+      !groundedRejoin(bot, here, target, hooks.safe)) {
     walk.settle = null
     return false
   }
@@ -140,7 +160,7 @@ function settledNeighbor(bot, ctx, walk, target, hooks, now) {
 function go(bot, ctx, st, job, p, hooks, cleanup = false) {
   const w = ctx.fleetCastleWalk
   if (standing(bot, p)) { clearWalk(bot, ctx); return true }
-  if (bot.pathfinder.goal && bot.pathfinder.goal !== ctx.castleGoal && bot.pathfinder.isMoving()) return hold(bot, ctx, job)
+  if (borrowedWalk(bot, ctx)) return hold(bot, ctx, job)
   if (!hooks.safe(bot, p)) return hold(bot, ctx, job)
   const now = Date.now()
   let rejoined = false
@@ -182,17 +202,40 @@ function continuationOpen(bot, st, job, hooks) {
       !witness.clearance.every((v, i) => v === job.continuation.clearance[i])) return false
   const permit = capPermit.read(bot, st)
   if (permit?.error || floors.some(p => permit?.columns.has(xz(p)) || hooks.estate(p))) return false
+  return unoccupied(bot, clearance)
+}
+
+function unoccupied(bot, cells) {
   const others = Object.assign(Object.create(bot), {
     players: Object.fromEntries(Object.entries(bot.players || {}).filter(([, p]) =>
       p?.entity && p.entity !== bot.entity && p.username !== bot.username && p.entity.username !== bot.username)),
   })
-  return !clearance.some(p => occupied(others, p))
+  return !cells.some(p => occupied(others, p))
+}
+
+function pathOpen(bot, st, job, hooks, through = Infinity) {
+  const g = geometry(job), permit = capPermit.read(bot, st)
+  const clearance = g.clearance.filter((_, i) => g.clearanceAt[i] <= through)
+  const corridor = [...g.floors.slice(0, through + 1), ...clearance, ...g.steps.filter(s => s.at <= through).map(s => s.ref)]
+  return !permit?.error && !corridor.some(p => permit?.columns?.has(xz(p)) || hooks.estate(p)) &&
+    wallPath.exact(bot, st, job, g, through) && unoccupied(bot, clearance)
+}
+
+function pathCandidate(bot, ctx, st, job, hooks, reserved) {
+  if (record.overlaps(job, reserved) || !pathOpen(bot, st, job, hooks)) return 0
+  const area = ctx.castlePrep?.stoneWalkArea
+  const { start, floors, clearance, steps } = geometry(job), p = job.placement || job.target
+  if ([...floors, ...clearance, ...steps.map(s => s.ref)].some(q => hooks.columns.has(xz(q)))) return 0
+  const safe = (b, p) => [-1, 0, 1].every(dy => !reserved.has(key(p.offset(0, dy, 0)))) && hooks.safe(b, p)
+  if (!area || !stance.routeClear(bot, area, bot.entity.position, start, safe)) return 0
+  const targets = route.pathTargets(bot, st, job, hooks, reserved).filter(c => !hooks.estate(c, true))
+  return targets.length >= CLUSTER_SIZE && targets.some(c => same(c, p)) ? targets.length : 0
 }
 
 // Baritone ends a one-block drop before the falling body is settled. A
 // forward tap from rest limits momentum across the one-cell permanent step.
-async function descendStep(bot, ctx, st, job, hooks, from, to) {
-  if ((bot.pathfinder.goal && bot.pathfinder.goal !== ctx.castleGoal && bot.pathfinder.isMoving()) ||
+async function descendStep(bot, ctx, st, job, from, to, open, onLip) {
+  if (borrowedWalk(bot, ctx) ||
       typeof bot.lookAt !== 'function' || typeof bot.setControlState !== 'function' || bot.getControlState?.('forward')) return hold(bot, ctx, job)
   clearWalk(bot, ctx)
   const gen = stepGen(ctx)
@@ -211,9 +254,14 @@ async function descendStep(bot, ctx, st, job, hooks, from, to) {
   try {
     await bot.lookAt(new Vec3(to.x + 0.5, bot.entity.position.y + 1.62, to.z + 0.5), true)
     const until = Date.now() + 2500
-    while (live() && Date.now() < until && continuationOpen(bot, st, job, hooks)) {
+    while (live() && Date.now() < until && open()) {
       const { position: p, velocity: v, onGround } = bot.entity
-      if (!within(p) || p.y < to.y || p.y > from.y + 0.02) break
+      if (!within(p) || p.y < to.y || p.y > from.y + 0.02) {
+        // A turned cleanup can land over the next edge while still touching
+        // its exact dig stance. Release the tap and let the owned walk rejoin.
+        if (onLip?.(vec(p).floored())) return false
+        break
+      }
       if (done()) return true
       if (onGround === true && Math.hypot(v?.x || 0, v?.z || 0) < 0.045) {
         pressed = true
@@ -236,16 +284,18 @@ function settlingFall(s) {
   return now - s.fallSince < SETTLE_MS
 }
 
-function resumeDescent(bot, ctx, st, job, hooks, path, i) {
+function resumeDescent(bot, ctx, st, job, hooks, path, i, open = () => continuationOpen(bot, st, job, hooks), digStand) {
   const s = session(ctx, job)
   const { position: p, onGround } = bot.entity
   const here = vec(p).floored()
   const landing = path.at(-1), walk = ctx.fleetCastleWalk
   const returning = walk?.accessReturn === job.id && walk.project === st && walk.gen === stepGen(ctx) &&
     walk.goal === bot.pathfinder.goal && same(walk.goal, landing)
+  const descend = (from, to) => flight(s, () => descendStep(bot, ctx, st, job, from, to, open,
+    same(to, digStand) ? here => groundedRejoin(bot, here, to, hooks.safe) : undefined))
   if (onGround === true && i > 0) {
     s.fallSince = null
-    flight(s, () => descendStep(bot, ctx, st, job, hooks, path[i], path[i - 1]))
+    descend(path[i], path[i - 1])
     return false
   }
   // The owned return can finish horizontally before its one-block landing.
@@ -253,6 +303,7 @@ function resumeDescent(bot, ctx, st, job, hooks, path, i) {
       p.y >= landing.y && p.y <= landing.y + 1.02 && settlingFall(s)) return false
   for (let n = 1; n < path.length; n++) {
     const from = path[n], to = path[n - 1]
+    if (from.y === to.y) continue
     const lip = to.offset(0, 1, 0)
     if (here.x !== lip.x || here.z !== lip.z || p.y < to.y || p.y > from.y + 0.02) continue
     if (onGround === false) {
@@ -263,7 +314,7 @@ function resumeDescent(bot, ctx, st, job, hooks, path, i) {
     // upper floor. Keep descending along this certified cardinal edge.
     if (onGround === true && standing(bot, lip) && stance.rejoinLanding(bot, lip, from, hooks.safe)) {
       s.fallSince = null
-      flight(s, () => descendStep(bot, ctx, st, job, hooks, from, to))
+      descend(from, to)
       return false
     }
   }
@@ -303,6 +354,11 @@ function walkContinuation(bot, ctx, st, job, hooks, descending = false) {
 // away any blocks. Two elevated cleaners can thus both reach their ground
 // starts. Only walk down one still-owned riser at a time.
 function descentStand(bot, ctx, job) {
+  if (job.v === 2) {
+    const path = usablePath(geometry(job))
+    const i = groundedIndex(bot, path)
+    return i > 0 ? path[i - 1] : null
+  }
   const { steps, landing } = geometry(job)
   const w = ctx.fleetCastleWalk
   const upper = steps.findLastIndex(c => c.stage === 'owned' && exact(bot, c) && standing(bot, c.pos.offset(0, 1, 0)))
@@ -316,35 +372,36 @@ function descentStand(bot, ctx, job) {
 
 function cellAllowed(bot, ctx, st, job, i, hooks) {
   const { steps } = geometry(job)
-  const { pos, ref, stand } = steps[i]
+  const { pos, ref, stand, face } = steps[i]
   const policy = capPermit.read(bot, st)
   if (policy?.error || policy?.columns?.has(xz(pos)) || hooks.estate(pos, true) || !standing(bot, stand) ||
       !hooks.safe(bot, stand) || !originalAir(bot, job, bot.blockAt(pos)) || !air(bot.blockAt(pos.offset(0, 1, 0))) ||
       !air(bot.blockAt(pos.offset(0, 2, 0))) || occupied(bot, pos) || occupied(bot, pos.offset(0, 1, 0))) return false
-  if (job.continuation && !continuationOpen(bot, st, job, hooks)) return false
-  return blueprint.isStone(bot.blockAt(ref)?.name) && stance.seesFace(bot, bot.entity.position, ref, vec(job.face)) &&
+  if (job.v === 2 ? bot.entity.onGround !== true || borrowedWalk(bot, ctx) || !pathOpen(bot, st, job, hooks) :
+    job.continuation && !continuationOpen(bot, st, job, hooks)) return false
+  return blueprint.isStone(bot.blockAt(ref)?.name) && stance.seesFace(bot, bot.entity.position, ref, face || vec(job.face)) &&
     (i === 0 || exact(bot, steps[i - 1]))
 }
 
 async function place(bot, ctx, st, job, i, hooks) {
   const step = geometry(job).steps[i]
-  const { pos, ref, material } = step
+  const { pos, ref, material, face } = step
   const item = bot.inventory.items().find(v => v.name === material)
-  const funded = () => material === 'dirt' ? hooks.dirt() >= 1 && (!job.continuation || hooks.stone() >= structuralStone(job)) : hooks.stone() > structuralStone(job)
+  const funded = () => material === 'dirt' ? hooks.dirt() >= 1 && (!clustered(job) || hooks.stone() >= structuralStone(job)) : hooks.stone() > structuralStone(job)
   if (!item || !funded()) { record.update(bot, st, job, { mode: 'clean' }); return }
   const gen = stepGen(ctx)
   await bot.equip(item, 'hand')
   let pending = null
   const canPlace = () => {
     if (!active(bot, ctx, st, gen) || st.phase !== 'prep' || bot.heldItem?.name !== material ||
-        (job.continuation && !funded()) || !cellAllowed(bot, ctx, st, job, i, hooks)) return false
+        (clustered(job) && !funded()) || !cellAllowed(bot, ctx, st, job, i, hooks)) return false
     const current = record.read(bot, st, job.id)
     if (current?.id !== job.id || current.mode !== 'build' || current.stages[i] !== (pending ? 'placing' : 'air')) return false
     if (!pending) pending = mark(bot, st, current, i, 'placing')
     return !!pending
   }
   try {
-    await bot.placeBlock(bot.blockAt(ref), vec(job.face), { canPlace })
+    await bot.placeBlock(bot.blockAt(ref), face || vec(job.face), { canPlace })
     if (pending && exact(bot, step) && mark(bot, st, pending, i, 'owned')) {
       ctx.castlePrep = null
       console.log(`castle access placed ${key(pos)}`)
@@ -365,6 +422,7 @@ async function remove(bot, ctx, st, job, i, hooks) {
     const owned = { ...ctx, recovery: false, castleClear: false, castleSill: false, placedByBot: new Set([key(pos)]), placedNames: new Map([[key(pos), material]]) }
     if (!active(bot, ctx, st, gen) || doc?.id !== job.id || doc.mode !== 'clean' || doc.stages[i] !== (pending ? 'removing' : 'owned') ||
         !exact(bot, step) || !standing(bot, stand) || !hooks.safe(bot, stand) ||
+        (job.v === 2 && (bot.entity.onGround !== true || borrowedWalk(bot, ctx) || !pathOpen(bot, st, job, hooks, step.at - 1))) ||
         depends(bot, st, job) || occupied(bot, pos) || occupied(bot, pos.offset(0, 1, 0)) || hooks.estate(pos, true) ||
         structureOwner(ctx, pos, block.name) || denyReason(bot, block, owned, pos)) return false
     const policy = capPermit.read(bot, st)
@@ -388,10 +446,66 @@ function flight(s, operation) {
   s.flight = operation().catch(e => console.log(`castle access held: ${e?.message || 'interaction unavailable'}`)).finally(() => { s.flight = null })
 }
 
+function usablePath({ feet, steps }) {
+  return feet.slice(0, steps.find(s => s.stage !== 'owned')?.at ?? feet.length)
+}
+
+function groundedIndex(bot, path) {
+  return bot.entity.onGround === true ? path.findIndex(p => standing(bot, p)) : -1
+}
+
+function walkPath(bot, ctx, st, job, hooks, path, to) {
+  const open = () => pathOpen(bot, st, job, hooks, path.length - 1)
+  if (borrowedWalk(bot, ctx) || !open()) return hold(bot, ctx, job)
+  const i = groundedIndex(bot, path)
+  if (i === to) { clearWalk(bot, ctx); return true }
+  const w = ctx.fleetCastleWalk
+  const pending = w?.pathAccess === job.id && w.gen === stepGen(ctx) && w.goal === bot.pathfinder.goal && path.some(p => same(p, w.goal))
+  const cleanup = job.mode === 'clean', digStand = cleanup && path[to]
+  const rejoin = i < 0 && !pending && digStand && groundedRejoin(bot, vec(bot.entity.position).floored(), digStand, hooks.safe)
+  if (i > to || (i < 0 && !pending && !rejoin && cleanup && bot.entity.position.y > path[0].y)) {
+    return resumeDescent(bot, ctx, st, job, hooks, path, i, open, digStand)
+  }
+  if (i < 0 && !pending && bot.entity.onGround !== true) return false
+  const next = rejoin ? digStand : i < 0 && pending ? vec(w.goal) : path[i + 1]
+  go(bot, ctx, st, job, next, hooks, cleanup)
+  const current = ctx.fleetCastleWalk
+  if (current?.access && same(current.goal, next)) current.pathAccess = job.id
+  return false
+}
+
+function cleanPath(bot, ctx, st, job, hooks, choice) {
+  const g = geometry(job)
+  for (const [i, step] of g.steps.entries()) {
+    if (step.stage !== 'owned') continue
+    const b = bot.blockAt(step.pos)
+    if (Number.isSafeInteger(b?.stateId) && (b.name !== step.material || b.stateId !== step.state)) {
+      mark(bot, st, job, i, originalAir(bot, job, b) ? 'restored' : 'conflict')
+      return true
+    }
+  }
+  const path = usablePath(g)
+  if (depends(bot, st, job)) {
+    if (choice.cell || choice.independent?.funded) { clearWalk(bot, ctx); return false }
+    walkPath(bot, ctx, st, job, hooks, path, 0)
+    return true
+  }
+  const i = g.steps.findLastIndex(s => s.stage === 'owned' && s.at < path.length)
+  if (i < 0) {
+    if (job.stages.includes('owned')) hold(bot, ctx, job)
+    else { clearWalk(bot, ctx); record.update(bot, st, job, { mode: 'finished' }) }
+    return true
+  }
+  const step = g.steps[i]
+  if (walkPath(bot, ctx, st, job, hooks, path, step.at - 1)) flight(session(ctx, job), () => remove(bot, ctx, st, job, i, hooks))
+  return true
+}
+
 function tick(bot, ctx, st, choice, job, hooks) {
   const { offer, independent } = choice
   if (!job || job.mode === 'finished') {
     if (!offer?.funded) return false
+    if (offer.proposal.v === 2 && !pathCandidate(bot, ctx, st, { ...offer.proposal, placement: offer.placement }, hooks, record.snapshot(bot, st).reserved)) return false
     if (offer.proposal.continuation) {
       const { at } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
       const target = at.get(key(offer.placement || offer.proposal.target))
@@ -405,13 +519,13 @@ function tick(bot, ctx, st, choice, job, hooks) {
     }
     job = record.publish(bot, st, { ...offer.proposal, kit: offer.kit }, offer.previous)
     if (!job) return true
-    console.log(`castle access started steps=${job.stages.length} landing=${key(geometry(job).landing)}${job.continuation ? ' continued=true' : ''}`)
+    console.log(`castle access started steps=${job.stages.length} landing=${key(geometry(job).landing)}${clustered(job) ? ' continued=true' : ''}${job.v === 2 ? ` edges=${job.path.length - 1}` : ''}`)
   }
   if (job.error || job.owner !== bot.username) return false
   const s = session(ctx, job)
   if (s.flight) return true
   if (cooling(ctx, job, Date.now())) return !choice.cell && !choice.waiting
-  const { steps, landing, start } = geometry(job)
+  const g = geometry(job), { steps, landing, start } = g
   // After restart an in-flight packet cannot prove ownership. Air needs no
   // cleanup; a remaining ambiguous or changed block is left untouched.
   const uncertain = job.stages.findIndex(stage => stage === 'placing' || stage === 'removing')
@@ -432,25 +546,31 @@ function tick(bot, ctx, st, choice, job, hooks) {
       if (bot.blockAt(pos)) record.update(bot, st, job, { mode: 'clean' })
       return true
     }
-    if (go(bot, ctx, st, job, stand, hooks)) {
+    if (job.v === 2 ? walkPath(bot, ctx, st, job, hooks, usablePath(g), steps[i].at - 1) : go(bot, ctx, st, job, stand, hooks)) {
       if (cellAllowed(bot, ctx, st, job, i, hooks)) flight(s, () => place(bot, ctx, st, job, i, hooks))
       else hold(bot, ctx, job)
     }
     return true
   }
   if (job.mode === 'use') {
-    if (job.continuation) {
-      if (!walkContinuation(bot, ctx, st, job, hooks)) return true
+    if (clustered(job)) {
+      const path = job.v === 2 && usablePath(g)
+      if (path ? !walkPath(bot, ctx, st, job, hooks, path, path.length - 1) : !walkContinuation(bot, ctx, st, job, hooks)) return true
       const reserved = record.snapshot(bot, st).reserved
-      const targets = !choice.cell && hooks.stone() > 0 ? route.landingTargets(bot, st, landing, bot.entity.position, hooks, reserved) : []
-      const ordinary = independent?.funded && same(independent.stand, landing) && independent.cell?.y === landing.y ? independent.cell : null
+      let targets = []
+      if (!choice.cell && hooks.stone() > 0) {
+        targets = path ? route.productiveTargets(bot, st, job, hooks, reserved, bot.entity.position) :
+          route.landingTargets(bot, st, landing, bot.entity.position, hooks, reserved)
+      }
+      const ordinary = !path && independent?.funded && same(independent.stand, landing) && independent.cell?.y === landing.y ? independent.cell : null
       const c = targets.find(p => p.idx === ordinary?.idx) || targets[0]
       if (c) {
         const checkContinuation = feet => {
           const current = record.read(bot, st, job.id)
           return current?.id === job.id && current.mode === 'use' && same(feet, landing) && standing(bot, landing) &&
-            !hooks.estate(c, true) && continuationOpen(bot, st, current, hooks) &&
-            route.canBuildFromLanding(bot, st, c, landing, bot.entity.position, hooks, reserved)
+            !hooks.estate(c, true) && (path ? bot.entity.onGround === true && !borrowedWalk(bot, ctx) && pathOpen(bot, st, current, hooks) &&
+              route.cleanupVisible(bot, current, c) : continuationOpen(bot, st, current, hooks)) &&
+            route.canBuildFromLanding(bot, st, c, landing, bot.entity.position, hooks, reserved, !!path)
         }
         choice.independent = { cell: c, stand: landing, prepColumns: hooks.columns, funded: true, left: targets.length, checkContinuation }
         return false
@@ -464,6 +584,7 @@ function tick(bot, ctx, st, choice, job, hooks) {
     record.update(bot, st, job, { mode: 'clean' })
     return true
   }
+  if (job.v === 2) return cleanPath(bot, ctx, st, job, hooks, choice)
   if (job.continuation && !walkContinuation(bot, ctx, st, job, hooks, true)) return true
   if (depends(bot, st, job)) {
     if (choice.cell || independent?.cell && independent.funded) { clearWalk(bot, ctx); return false }
