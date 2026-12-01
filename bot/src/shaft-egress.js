@@ -4,6 +4,7 @@ const { Vec3 } = require('vec3')
 const { setTimeout: delay } = require('node:timers/promises')
 const { terrain: T } = require('./temporary-egress')
 const record = require('./shaft-egress-record')
+const incident = require('./shaft-incident-repair')
 const flat = require('./behaviours/flat')
 const { ordinaryStorageWork } = require('./behaviours/packroom')
 const { isOwnPlaced, inHouseFootprint, protectedReason } = require('./behaviours/util')
@@ -53,9 +54,10 @@ function journalWork(bot, ctx, allowSelfBring = false) {
 }
 
 function allowed(bot, ctx) {
-  const saved = states.get(ctx)?.job
+  const s = states.get(ctx)
+  const saved = s?.job
   const shelterExit = ctx.shelter?.dugIn &&
-    (ctx.step === 'shelter' || (saved && localJob(bot, ctx, saved, T.feet(bot))))
+    (ctx.step === 'shelter' || (saved && localJob(bot, ctx, saved, T.feet(bot), s.repair)))
   return journalWork(bot, ctx, !!saved) &&
     (!ctx.inShelter || shelterExit) && !ctx.retreat && !ctx.capacityBank && !ctx.stockpileInFlight &&
     !ctx.bring?.chestInFlight && !ctx.bring?.fillInFlight && !ctx.bring?.plantInFlight && !ctx.bring?.shearInFlight &&
@@ -232,21 +234,63 @@ function hold(bot, ctx, s, now, reason, retryMs = RETRY_MS) {
   return true
 }
 
-function current(bot, ctx, s, j) {
-  return s.active && allowed(bot, ctx) && j.owner === bot.username && j.world === T.identity(bot) &&
-    j.project === ctx.castle.fleetId && fleet.isCurrent(bot, ctx.castle) && !peerInShaft(bot, j) &&
-    j.ring.every(p => matches(bot, p)) && unclaimed(bot, ctx, j.cap)
+function currentScope(bot, ctx, s, j) {
+  return s.active && allowed(bot, ctx) && ownedJournal(bot, ctx, j) && fleet.isCurrent(bot, ctx.castle) && !peerInShaft(bot, j) &&
+    unclaimed(bot, ctx, j.cap)
 }
 
-function localJob(bot, ctx, j, here) {
-  if (j?.owner !== bot.username || j.world !== T.identity(bot) || j.project !== ctx.castle.fleetId || !here ||
-      Math.abs(here.x - j.base.x) + Math.abs(here.z - j.base.z) > POCKET_RADIUS || here.y < j.base.y - 1 || here.y > j.exit.y + 2) return false
+function current(bot, ctx, s, j) {
+  return currentScope(bot, ctx, s, j) && j.ring.every(p => matches(bot, p))
+}
+
+function ownedJournal(bot, ctx, j) {
+  return !!j && j.owner === bot.username && j.world === T.identity(bot) && j.project === ctx.castle.fleetId
+}
+
+function nearbyJob(bot, ctx, j, here) {
+  return ownedJournal(bot, ctx, j) && here &&
+    Math.abs(here.x - j.base.x) + Math.abs(here.z - j.base.z) <= POCKET_RADIUS && here.y >= j.base.y - 1 && here.y <= j.exit.y + 2
+}
+
+function awaitingGrass(repair) { return repair && repair.next === repair.operations.length }
+
+function localJob(bot, ctx, j, here, repair) {
+  if (!nearbyJob(bot, ctx, j, here)) return false
+  if (repair) return !awaitingGrass(repair)
   // An externally changed route can still need repair even after the bot
   // is safely outside it. Keep the record without sending it back into a
   // known conflict from a different outdoor stance above the landing.
   return !(here.y > j.landing.y && (here.x !== j.base.x || here.z !== j.base.z) &&
     bot.entity.onGround === true && changedRingCell(bot, j) &&
     T.stance(bot, here) && clearSky(bot, here))
+}
+
+function loadIncident(bot, ctx, s, here) {
+  if (!s.error && !s.repair && ownedJournal(bot, ctx, s.job) && Date.now() >= (s.repairReadAt || 0)) {
+    s.repairReadAt = Date.now() + 2000
+    if (nearbyJob(bot, ctx, s.job, here) || T.at(bot, s.job.cap)) s.repair = incident.read(bot, s.job)
+  }
+}
+
+function observeIncident(bot, ctx, s) {
+  const r = s.repair
+  if (Date.now() < (s.grassReadAt || 0)) return
+  s.grassReadAt = Date.now() + 2000
+  // The last interaction could only be armed from the exterior exit.
+  // Re-observation owns no movement or block writes.
+  const state = incident.stateAt(bot, r.sideGrass)
+  if (state !== r.grass) {
+    if (state === r.dirt && !s.grassLogged) {
+      s.grassLogged = true
+      console.log('shaft egress surveyed repair is observing natural grass restoration')
+    }
+    return
+  }
+  if (!ownedJournal(bot, ctx, s.job) || !fleet.isCurrent(bot, ctx.castle) || !incident.observed(bot, r)) return
+  if (save(bot, s, null)) {
+    s.repair = null
+    console.log(`shaft egress restored surveyed incident ${T.key(r.job.cap)} and observed the exact original ring and pocket`)
+  }
 }
 
 // Keep a local transaction reserved when editing has to wait for daylight.
@@ -256,7 +300,12 @@ function reserved(bot, ctx) {
   const here = T.feet(bot)
   if (!here) return false
   const s = state(bot, ctx)
-  return !s.error && localJob(bot, ctx, s.job, here) && fleet.isCurrent(bot, ctx.castle)
+  loadIncident(bot, ctx, s, here)
+  if (!s.error && awaitingGrass(s.repair)) {
+    observeIncident(bot, ctx, s)
+    return false
+  }
+  return !s.error && localJob(bot, ctx, s.job, here, s.repair) && fleet.isCurrent(bot, ctx.castle)
 }
 
 function knownDawn(bot, ctx, here) {
@@ -273,12 +322,12 @@ function priority(bot, ctx) {
   if (!allowed(bot, ctx)) return false
   const here = T.feet(bot)
   const s = state(bot, ctx)
-  return ((!s.error && localJob(bot, ctx, s.job, here)) || knownDawn(bot, ctx, here)) && fleet.isCurrent(bot, ctx.castle)
+  return ((!s.error && localJob(bot, ctx, s.job, here, s.repair)) || knownDawn(bot, ctx, here)) && fleet.isCurrent(bot, ctx.castle)
 }
 
-function mutate(bot, ctx, s, now, run, stageTarget) {
+function mutate(bot, ctx, s, now, run, stageTarget, check = current) {
   const epoch = s.epoch
-  const live = () => s.epoch === epoch && current(bot, ctx, s, s.job)
+  const live = () => s.epoch === epoch && check(bot, ctx, s, s.job)
   s.busy = true
   void (async () => {
     try { await run(live) }
@@ -463,6 +512,108 @@ function walk(bot, ctx, s, here, now) {
   return true
 }
 
+function repairWalk(bot, ctx, s, r, here, destination, now) {
+  const { job, inner } = r
+  const current = T.stance(bot, here)
+  if (!current) {
+    // The native executor can briefly report the crossed lip without a
+    // support directly under its centre. Keep only the checked live edge.
+    const leg = r.leg
+    const goal = ctx.temporaryEgressGoal
+    return leg && T.same(destination, leg.destination) && goal === bot.pathfinder?.goal &&
+      T.same(goal, leg.to) && now < s.walkUntil &&
+      (T.same(here, T.shift(leg.to, 0, leg.from.y - leg.to.y)) ||
+        T.same(here, T.shift(leg.from, 0, leg.to.y - leg.from.y))) &&
+      !T.routeObstruction(bot, [leg.from, leg.to])
+  }
+  const waypoint = to => {
+    if (!T.waypoint(bot, ctx, s, to, now, WALK_KEY)) return false
+    r.leg = { from: current, to, destination }
+    return true
+  }
+  const target = T.same(destination, inner) && !T.same(here, job.landing) ? job.landing : destination
+  if (T.same(here, inner) || T.same(target, inner)) {
+    const next = T.stance(bot, T.same(here, inner) ? job.landing : inner)
+    return next && T.stepClear(bot, current, next) && !T.routeObstruction(bot, [current, next]) &&
+      waypoint(next)
+  }
+  if (here.y < job.landing.y || !clearSky(bot, here)) return false
+  const queue = [{ p: current, first: null }]
+  const seen = new Set([T.key(current)])
+  for (const { p, first } of queue) {
+    if (first && T.same(p, target)) return waypoint(first)
+    for (const [dx, dz] of STEPS) for (const dy of [0, -1, 1]) {
+      const n = T.shift(p, dx, dy, dz)
+      const key = T.key(n)
+      if (seen.has(key) || n.y < job.landing.y || n.y > job.landing.y + 2 ||
+          Math.abs(n.x - job.base.x) + Math.abs(n.z - job.base.z) > POCKET_RADIUS ||
+          (n.x === job.base.x && n.z === job.base.z)) continue
+      const stand = T.stance(bot, n)
+      if (!stand || !T.stepClear(bot, p, stand) || T.routeObstruction(bot, [p, stand])) continue
+      seen.add(key)
+      queue.push({ p: stand, first: first || stand })
+    }
+  }
+  return false
+}
+
+function repairTick(bot, ctx, s, r, here, now) {
+  const { job } = r
+  const scope = (bot, ctx, s, j) => currentScope(bot, ctx, s, j) &&
+    unclaimed(bot, ctx, r.cover) && incident.observed(bot, r) &&
+    T.stance(bot, j.landing)?.floor === j.landing.floor && T.stance(bot, j.exit)?.floor === j.exit.floor &&
+    exactAir(bot, T.shift(j.cap, 0, 2))
+  const wait = reason => hold(bot, ctx, s, now, 'surveyed repair ' + reason)
+  if (!scope(bot, ctx, s, job)) {
+    if (T.same(here, r.inner) && repairWalk(bot, ctx, s, r, here, job.landing, now)) return true
+    return wait('current witness, estate or occupancy changed')
+  }
+  const op = r.operations[r.next]
+  if (r.pending !== null) {
+    if (!incident.save(bot, r, r.next + (incident.stateAt(bot, op.p) === op.after ? 1 : 0))) return wait('journal unavailable')
+    return true
+  }
+  const from = op.from
+  const material = item(bot, job.cap.name)
+  if (!material) {
+    if (T.same(here, r.inner)) return repairWalk(bot, ctx, s, r, here, job.landing, now) || wait('inner exit is obstructed')
+    return wait('needs the exact cap replacement in inventory')
+  }
+  if (!T.same(here, from)) return repairWalk(bot, ctx, s, r, here, from, now) || wait('has no verified dry surface approach')
+  stopWalk(bot, ctx)
+  const footing = T.stance(bot, from)
+  const b = T.at(bot, op.p)
+  const placing = op.after === job.cap.state
+  const ref = placing ? T.at(bot, T.shift(job.landing, 0, -1)) : null
+  if (!footing || (Number.isSafeInteger(from.floor) && from.floor !== footing.floor) || !b ||
+      (placing && ref?.stateId !== job.landing.floor)) return wait('footing or exact reference changed')
+  return mutate(bot, ctx, s, now, async live => {
+    const replacement = () => item(bot, job.cap.name)
+    const safe = () => live() && grounded(bot, from) && T.stance(bot, from)?.floor === footing.floor &&
+      incident.stateAt(bot, op.p) === b.stateId && !T.occupied(bot, op.p) && !!replacement()
+    const commit = () => safe() && r.pending === null && incident.save(bot, r, r.next, b.stateId)
+    if (!safe()) return
+    if (placing) {
+      await bot.equip(material, 'hand')
+      const face = new Vec3(job.cap.x - job.landing.x, 0, job.cap.z - job.landing.z)
+      await bot.placeBlock(ref, face, { canPlace: () =>
+        bot.heldItem?.name === job.cap.name && incident.stateAt(bot, ref.position) === ref.stateId && commit() })
+    } else {
+      s.digging = true
+      const checkStock = () => { if (!replacement()) bot.stopDigging?.() }
+      bot.on?.('physicsTick', checkStock)
+      try {
+        await bot.dig(b, undefined, undefined, safe, {
+          expectedStateId: b.stateId, dimension: bot.game.dimension, consume: commit,
+        })
+      } finally { bot.removeListener?.('physicsTick', checkStock) }
+    }
+    if (live() && incident.stateAt(bot, op.p) === op.after && incident.save(bot, r, r.next + 1)) {
+      console.log(`shaft egress surveyed repair verified ${T.key(op.p)} state=${op.after}`)
+    }
+  }, null, scope)
+}
+
 function tick(bot, ctx, now, covered) {
   if (!allowed(bot, ctx)) { suspend(bot, ctx); return null }
   const s = state(bot, ctx)
@@ -472,7 +623,8 @@ function tick(bot, ctx, now, covered) {
   if (!s.job && !arm) return null
   if (!fleet.isCurrent(bot, ctx.castle)) { suspend(bot, ctx); return null }
   if (!here) return null
-  if (s.job && !s.error && !localJob(bot, ctx, s.job, here)) { suspend(bot, ctx); return null }
+  loadIncident(bot, ctx, s, here)
+  if (s.job && !s.error && !localJob(bot, ctx, s.job, here, s.repair)) { suspend(bot, ctx); return null }
   if (s.job && bot.pathfinder?.goal && (ctx.lastGoalKey !== WALK_KEY || bot.pathfinder.goal !== ctx.temporaryEgressGoal)) {
     bot.pathfinder.setGoal(null)
   }
@@ -493,6 +645,7 @@ function tick(bot, ctx, now, covered) {
   }
   const j = s.job
   s.active = true
+  if (s.repair) return repairTick(bot, ctx, s, s.repair, here, now)
   if (!current(bot, ctx, s, j)) {
     const changed = changedRingCell(bot, j)
     return hold(bot, ctx, s, now, changed ? `shaft ring changed at ${T.key(changed)}` : 'world, protected estate, peer occupancy or shaft unavailable')
