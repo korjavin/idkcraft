@@ -1218,7 +1218,7 @@ function independentStructure(bot, ctx, st, prepColumns, now, access, policy) {
     const feet = new Vec3(Math.floor(pos.x), Math.floor(pos.y), Math.floor(pos.z))
     const committed = choice.cell && (choice.stand.equals(feet) || ctx.fleetCastleWalk?.stone === choice.cell.idx)
     if (!committed) {
-      const deck = sidePlankChoice(bot, ctx, st, prepColumns, reserved, plankSpace, now, walkable)
+      const deck = sidePlankChoice(bot, ctx, st, prepColumns, reserved, plankSpace, now, walkable, choice.cell?.kind !== 'planks')
       if (deck && (!choice.cell || deck.stand.distanceTo(feet) < choice.stand.distanceTo(feet))) return deck
     }
   }
@@ -1297,13 +1297,17 @@ function independentCourse(bot, ctx, st, prepColumns, now, reserved, fundedStone
   return { gate: noStand ? 'no connected stance with a clear support face' : gate || 'all stone course targets already laid or in pending prep columns' }
 }
 
-// The click may use the permanent stone itself or one matching board beside it.
-// Both the board and its stone anchor are verified again before the packet.
+// A side click may extend through at most two matching permanent boards.
+function settledBoard(bot, st, at, board) {
+  return done(bot, board) && !missingPlanFloor(bot, at, board) &&
+    !stoneCourseColumnGate(bot, st, { ...board, y: st.site.y }, board)
+}
+
 function sidePlankReady(bot, st, cell, side, at) {
-  const { support, root } = side
-  if (root && (nameAt(bot, root) !== side.rootName || !done(bot, root) || missingPlanFloor(bot, at, support) ||
-      stoneCourseColumnGate(bot, st, { ...support, y: st.site.y }, support))) return false
-  if (!done(bot, support) || !AIR.has(nameAt(bot, cell)) || missingPlanFloor(bot, at, cell) ||
+  const { support, root, innerBoard } = side
+  if (root && (nameAt(bot, root) !== side.rootName || !done(bot, root) || !settledBoard(bot, st, at, support))) return false
+  if (innerBoard && (nameAt(bot, innerBoard) !== side.innerName || !settledBoard(bot, st, at, innerBoard))) return false
+  if ((!root && !done(bot, support)) || !AIR.has(nameAt(bot, cell)) || missingPlanFloor(bot, at, cell) ||
       flat.cellOccupied(bot, cell.x, cell.y, cell.z) || flat.cellOccupiedByMob(bot, cell.x, cell.y, cell.z) ||
       enclosed.trapsSelf(bot, cell) || lavaNear(bot, cell) || stoneCourseColumnGate(bot, st, root || support)) return false
   return !stoneCourseColumnGate(bot, st, { x: cell.x, y: st.site.y, z: cell.z })
@@ -1317,7 +1321,7 @@ function deckWalkOpen(reserved, p) {
   return ![p.y - 1, p.y, p.y + 1].some(y => reserved.has(`${p.x},${y},${p.z}`))
 }
 
-function sidePlankChoice(bot, ctx, st, prepColumns, reserved, plankSpace, now, walkable) {
+function sidePlankChoice(bot, ctx, st, prepColumns, reserved, plankSpace, now, walkable, allowTwo = true) {
   const cache = ctx.castlePrep, pos = bodyPos(bot)
   if (!cache || !pos) return null
   const { cells, at } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
@@ -1342,18 +1346,33 @@ function sidePlankChoice(bot, ctx, st, prepColumns, reserved, plankSpace, now, w
   const choose = options => chooseDeckStand(bot, ctx, st, prepColumns, reserved, plankSpace, now, at, options, walkable)
   const first = choose(direct)
   if (first || !anchors.length) return first
-  const extensions = []
+  // Expand only from matching neighbours of the indexed stone faces. Try
+  // all one-board placements before considering any two-board placement.
+  const clean = p => !prepColumns.has(`${p.x},${p.z}`) && plankSpace(p)
+  let frontier = []
   for (const { cell: support, side: { support: root } } of anchors) {
-    if (prepColumns.has(`${root.x},${root.z}`) || !plankSpace(root)) continue
-    const rootName = nameAt(bot, root)
-    for (const [dx, dz] of SIDES4) {
-      const cell = at.get(`${support.x + dx},${support.y},${support.z + dz}`)
-      if (cell?.kind === 'planks' && AIR.has(nameAt(bot, cell))) {
-        extensions.push({ cell, side: { support, root, rootName, face: new Vec3(dx, 0, dz) } })
+    if (clean(root)) frontier.push({ support, root, rootName: nameAt(bot, root) })
+  }
+  for (let depth = 1; depth <= 2 && frontier.length; depth++) {
+    const extensions = [], next = []
+    for (const path of frontier) {
+      const { support } = path
+      if (!clean(support)) continue
+      for (const [dx, dz] of SIDES4) {
+        const cell = at.get(`${support.x + dx},${support.y},${support.z + dz}`)
+        if (cell?.kind !== 'planks') continue
+        const name = nameAt(bot, cell)
+        if (AIR.has(name)) extensions.push({ cell, side: { ...path, face: new Vec3(dx, 0, dz) } })
+        else if (allowTwo && depth === 1 && blueprint.matches('planks', name)) {
+          next.push({ ...path, innerBoard: support, innerName: nameAt(bot, support), support: cell })
+        }
       }
     }
+    const choice = choose(extensions)
+    if (choice) return choice
+    frontier = next
   }
-  return choose(extensions)
+  return null
 }
 
 function chooseDeckStand(bot, ctx, st, prepColumns, reserved, plankSpace, now, at, options, walkable) {
@@ -4677,6 +4696,7 @@ function workIndependentStructure(bot, ctx, st, local, now) {
       const policy = capPermit.read(bot, st), access = accessRecord.snapshot(bot, st), estates = {}
       const spaces = local.side ? [c, feet, local.side.support] : [c, feet]
       if (local.side?.root) spaces.push(local.side.root)
+      if (local.side?.innerBoard) spaces.push(local.side.innerBoard)
       if (access.error || (local.side && !deckWalkOpen(access.reserved, feet))) return false
       if (!spaces.every(p => plankSpaceAllowed(bot, ctx, p, policy, estates, access.reserved))) return false
     }

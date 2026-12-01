@@ -1071,7 +1071,7 @@ test('held prep approaches and decks several open cells against permanent stone 
   assert.equal(st.phase, 'prep')
 })
 
-test('one additional planned deck plank uses the V2 side click only while both supports still match', async t => {
+test('planned side planks click through at most two boards and recheck every permanent support', async t => {
   const { c, st, pos, put, tick, yard } = heldGroundCourse(t)
   const { bot, ctx } = c
   const root = pos(34, 3, 34), board = root.offset(-1, 0, 0), target = board.offset(-1, 0, 0)
@@ -1147,11 +1147,53 @@ test('one additional planned deck plank uses the V2 side click only while both s
   await new Promise(resolve => setImmediate(resolve))
   assert.equal(bot.blockAt(target).name, 'spruce_planks')
   assert.deepEqual(transport.state.placeLog.map(p => [key(p), p.face]), [[key(board), 'west'], [key(target), 'west']])
-  // Finish the only other one-board neighbour. The next open plank on
-  // this line still has no direct stone, or single intermediate board.
+  // Finish the remaining one-board option. The next cell needs both boards.
   put(board.offset(0, 0, -1), 'birch_planks')
   assert.equal(bot.blockAt(target.offset(-1, 0, 0)).name, 'air')
-  assert.notEqual(castle.peek(bot, st, Date.now(), ctx).independent.cell?.kind, 'planks')
+  const next = target.offset(-1, 0, 0)
+  bot.entity.position = next.offset(0.5, -3, 0.5)
+  const proposed = castle.peek(bot, st, Date.now(), ctx).independent
+  assert.deepEqual([proposed.cell, proposed.side.support, proposed.side.innerBoard, proposed.side.root].map(key),
+    [next, target, board, root].map(key))
+  const columns = new Set()
+  for (const [part, changed, original] of [
+    [root, 'granite', 'andesite'], [board, 'dark_oak_planks', 'spruce_planks'], [target, 'oak_planks', 'spruce_planks'],
+    [board.offset(0, -2, 0), 'grass_block', 'air'], [root.offset(0, -2, 0), 'air', 'andesite'],
+  ]) {
+    const pause = Promise.withResolvers()
+    native._selectPending = pause.promise
+    await tick()
+    assert.equal(key(ctx.castleFlight.cell), key(next))
+    put(part, changed)
+    pause.resolve()
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(transport.state.placeLog.length, 2)
+    put(part, original)
+  }
+  for (const hold of [() => reserved.add(key(board)), () => columns.add(board.x + ',' + board.z)]) {
+    scope = { columns }
+    const pause = Promise.withResolvers()
+    native._selectPending = pause.promise
+    await tick()
+    assert.equal(key(ctx.castleFlight.cell), key(next))
+    hold()
+    pause.resolve()
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(transport.state.placeLog.length, 2)
+    reserved.clear(); columns.clear()
+  }
+  await tick()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(bot.blockAt(next).name, 'spruce_planks')
+  assert.deepEqual(transport.state.placeLog.map(p => [key(p), p.face]), [board, target, next].map(p => [key(p), 'west']))
+
+  const fourth = next.offset(-1, 0, 0)
+  assert.equal(at.get(key(fourth)).kind, 'planks')
+  for (const planned of at.values()) {
+    if (planned.kind === 'planks' && key(planned) !== key(fourth)) st.blocked[st.blueprintVersion + ':' + planned.idx] = { retired: true }
+  }
+  bot.entity.position = fourth.offset(0.5, -3, 0.5)
+  assert.notEqual(castle.peek(bot, st, Date.now(), ctx).independent.cell?.idx, at.get(key(fourth)).idx)
   assert.equal(st.phase, 'prep')
   assert.equal(bot.blockAt(yard).name, 'grass_block')
 })
