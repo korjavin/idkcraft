@@ -1217,6 +1217,64 @@ test('a successful stone arrival clicks the visible part of the top face from th
     [[key(target), 'up', { x: 0.25, y: 1, z: 0.75 }]])
 })
 
+test('a reached upright deck repair clicks the visible top corner with the selected plank', async t => {
+  const { c, st, pos, put, tick } = heldGroundCourse(t)
+  const { bot, ctx } = c
+  const target = pos(27, 3, 33), stand = target.offset(2, 0, 2), floor = target.offset(0, -1, 0)
+  const { cells, at } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
+  assert.equal(at.get(key(target)).kind, 'planks')
+  assert.equal(at.get(key(floor)).kind, 'stone')
+  for (const cell of cells) {
+    if (key(cell) !== key(target)) st.blocked[st.blueprintVersion + ':' + cell.idx] = { retired: true }
+  }
+  for (const feet of [target, stand]) {
+    for (let y = st.site.y; y < feet.y; y++) put(new Vec3(feet.x, y, feet.z), 'andesite')
+  }
+  put(target.offset(0, 0, 1), 'oak_planks')
+  const read = bot.blockAt.bind(bot)
+  let partialSupport = false
+  bot.blockAt = p => {
+    const b = read(p)
+    const height = partialSupport && key(p) === key(floor) ? 0.5 : 1
+    return { ...b, shapes: b.boundingBox === 'block' ? [[0, 0, 0, 1, height, 1]] : [] }
+  }
+  const wood = { name: 'oak_planks', count: 40 }
+  bot.inventory.items = () => [wood]
+  bot.equip = async item => { bot.heldItem = item }
+  bot.entity.position = stand.offset(0.401, 0, 0.491)
+  bot.entity.onGround = true
+  const stance = require('../src/fleet-stone-stance')
+  assert.equal(stance.seesTop(bot, stand.offset(0.5, 0, 0.5), target), true)
+  assert.equal(stance.seesTop(bot, bot.entity.position, target), false)
+  let placed = false
+  bot.placeBlock = async (ref, face, { canPlace, topCursor }) => {
+    assert.deepEqual(ref.position, floor)
+    assert.deepEqual(face, new Vec3(0, 1, 0))
+    assert.deepEqual(topCursor, { x: 0.75, y: 1, z: 0.25 })
+    assert.ok(stance.seesTop(bot, bot.entity.position, target, topCursor))
+    assert.ok(canPlace())
+    bot.heldItem = c.item
+    assert.equal(canPlace(), false, 'wrong held material')
+    bot.heldItem = wood
+    partialSupport = true
+    assert.equal(canPlace(), false, 'support shape changed')
+    partialSupport = false
+    bot.players.Neighbor = { entity: { position: target } }
+    assert.equal(canPlace(), false, 'target occupied')
+    delete bot.players.Neighbor
+    assert.ok(canPlace())
+    put(target, wood.name)
+    placed = true
+  }
+  await tick()
+  assert.equal(key(ctx.fleetCastleWalk?.goal), key(stand))
+  ctx.lastPathStatus = 'success'
+  bot.pathfinder.isMoving = () => false
+  await tick()
+  assert.ok(placed, 'send one guarded click from the existing reached stance')
+  assert.equal(bot.blockAt(target).name, 'oak_planks')
+})
+
 for (const kind of ['stone', 'planks']) {
   test(`an unconfirmed ${kind} placement chooses a distinct verified witness`, async t => {
     const { c, st, pos, put, tick } = heldGroundCourse(t)

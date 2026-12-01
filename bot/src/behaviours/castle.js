@@ -3814,7 +3814,7 @@ function placeCell(bot, ctx, st, c, item, now, independent = null, choice = {}) 
       await bot.equip(item, 'hand')
       // The adapter runs this again after slot selection, immediately before sending.
       const canPlace = st.fleetProject && (() => {
-        if (!optionCurrent() || (topCursor && !ITEM.stone(bot.heldItem?.name || '')) || !fleetCanPlace(bot, ctx, st, c, ref.ref, token, independent)) return false
+        if (!optionCurrent() || (topCursor && !ITEM[c.kind](bot.heldItem?.name || '')) || !fleetCanPlace(bot, ctx, st, c, ref.ref, token, independent)) return false
         if (optionGen !== null) {
           const pos = bodyPos(bot), before = blockAtXYZ(bot, c.x, c.y, c.z)
           const reference = blockAtXYZ(bot, ref.ref.position.x, ref.ref.position.y, ref.ref.position.z)
@@ -3834,7 +3834,7 @@ function placeCell(bot, ctx, st, c, item, now, independent = null, choice = {}) 
         if (await placeStairs(bot, ref, c, canPlace) === false) return
       } else await bot.placeBlock(ref.ref, ref.face, canPlace ? { canPlace, topCursor } : undefined)
       if (!optionCurrent()) return
-      if (topCursor && done(bot, c)) console.log(`castle stone top-face placement at ${c.x} ${c.y} ${c.z}`)
+      if (topCursor && done(bot, c)) console.log(`castle ${c.kind} top-face placement at ${c.x} ${c.y} ${c.z}`)
       if (activeFlight(bot, ctx, st, token)) {
         if (attempt && observeResult() !== 'confirmed') return // retain cell strikes until the plan matches
         if (independent) ctx.castleMenuProgressAt = 0
@@ -4907,9 +4907,10 @@ function safeFleetArrival(bot, ctx, st, local, now, cap = false) {
 
 // A native block goal ends anywhere inside the voxel. From that actual
 // eye, a neighboring wall may hide only the center of the support face.
-function stoneCursorAtArrival(bot, ctx, st, local) {
+function topCursorAtArrival(bot, ctx, st, local) {
   const walk = ctx.fleetCastleWalk, c = local.cell
-  if (c.kind !== 'stone' || walk?.project !== st || walk.stone !== c.idx || walk.gen !== stepGen(ctx) ||
+  if (local.side || (c.kind !== 'stone' && c.kind !== 'planks')) return null
+  if (walk?.project !== st || walk.stone !== c.idx || walk.gen !== stepGen(ctx) ||
       walk.goal !== bot.pathfinder.goal || ctx.lastPathStatus !== 'success' || bot.pathfinder.isMoving() || !bot.entity.onGround) return null
   const p = bodyPos(bot), g = walk.goal
   if (!p || g.x !== Math.floor(p.x) || g.y !== Math.floor(p.y) || g.z !== Math.floor(p.z) ||
@@ -4922,7 +4923,7 @@ function stoneCursorAtArrival(bot, ctx, st, local) {
 }
 
 function workIndependentStructure(bot, ctx, st, local, now) {
-  const topCursor = stoneCursorAtArrival(bot, ctx, st, local)
+  const topCursor = topCursorAtArrival(bot, ctx, st, local)
   if (topCursor) local = { ...local, topCursor, stand: bodyPos(bot).floored() }
   if (!safeFleetArrival(bot, ctx, st, local, now)) return
   const c = local.cell
