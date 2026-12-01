@@ -130,6 +130,8 @@ function confirmedCap(bot, ctx, cap) {
   } catch (_) { return false }
 }
 
+const enclosedFeet = (bot, p) => STEPS.every(([dx, dz]) => full(T.at(bot, T.shift(p, dx, 0, dz))))
+
 function ownership(bot, ctx, b, permit) {
   if (NATURAL_CAPS.has(b.name) && protectedReason(bot, b, { ...ctx, recovery: null, castleClear: false }) === null) return 'natural'
   if (b.name !== 'cobblestone') return null
@@ -140,21 +142,23 @@ function ownership(bot, ctx, b, permit) {
 
 // The outside geometry is identical before the three-cell night dig and
 // after it is capped. No block or receipt needs projecting into the world.
-function surfaceExit(bot, base, cap, oneUp = false) {
+function surfaceExit(bot, base, cap, higherExitCtx = null) {
   const ring = sides(bot, base, cap)
   if (!ring || !clearSky(bot, T.shift(cap, 0, 1))) return null
   const floor = T.at(bot, T.shift(base, 0, -1))
   if (!Number.isSafeInteger(floor?.stateId) || !full(floor)) return null
   for (const [dx, dz] of STEPS) {
-    const landing = T.stance(bot, T.shift(cap, dx, oneUp ? 2 : 1, dz))
+    const landing = T.stance(bot, T.shift(cap, dx, higherExitCtx ? 2 : 1, dz))
     const exit = landing && T.stance(bot, T.shift(landing, dx, 0, dz))
     if (!exit || !clearSky(bot, landing) || T.routeObstruction(bot, [landing, exit])) continue
     const surface = { ring, floor: floor.stateId, landing, exit }
-    if (!oneUp) return surface
+    if (!higherExitCtx) return surface
     // The higher landing's floor is above the cap. Restore against its
     // original full side block at cap elevation instead.
     const ref = T.at(bot, T.shift(cap, dx, 0, dz))
-    if (full(ref) && clearSky(bot, exit)) return { ...surface, capRef: { ...ref.position, state: ref.stateId } }
+    if (full(ref) && clearSky(bot, exit) && unclaimed(bot, higherExitCtx, landing) && unclaimed(bot, higherExitCtx, exit)) {
+      return { ...surface, capRef: { ...ref.position, state: ref.stateId } }
+    }
   }
   return null
 }
@@ -182,8 +186,9 @@ function plan(bot, ctx, from) {
     const proof = ownership(bot, ctx, b, permit)
     if (!proof) continue
     const capState = { ...cap, name: b.name, state: b.stateId }
-    const oneUp = rise === 2 && b.name === 'cobblestone' && permit?.source === 'server-confirmed' && capReceipt(bot, ctx, capState, permit)
-    const surface = surfaceExit(bot, base, cap) || (oneUp && surfaceExit(bot, base, cap, true))
+    const oneUp = seen.size === 1 && rise === 2 && b.name === 'cobblestone' && permit?.source === 'server-confirmed' &&
+      capReceipt(bot, ctx, capState, permit) && enclosedFeet(bot, base)
+    const surface = surfaceExit(bot, base, cap) || (oneUp && surfaceExit(bot, base, cap, ctx))
     if (!surface) continue
     const j = { v: 1, owner: bot.username, world: T.identity(bot), project: ctx.castle.fleetId, base, cap: capState,
       proof, ...surface, pocket: [...seen.values()].map(({ p }) => p), supports: [], opened: false }
@@ -278,7 +283,8 @@ function currentScope(bot, ctx, s, j) {
 
 function current(bot, ctx, s, j) {
   return currentScope(bot, ctx, s, j) && j.ring.every(p => matches(bot, p)) &&
-    (!j.capRef || (matches(bot, j.capRef) && !T.routeObstruction(bot, [j.landing, j.exit]) &&
+    (!j.capRef || (matches(bot, j.capRef) && (j.opened || (j.pending?.op === 'open' && exactAir(bot, j.cap)) || confirmedCap(bot, ctx, j.cap)) &&
+      !T.routeObstruction(bot, [j.landing, j.exit]) &&
       unclaimed(bot, ctx, j.landing) && unclaimed(bot, ctx, j.exit))) &&
     (!j.shallow || ((j.opened || j.pending?.op === 'open' || shallow.receipt(bot, j)) && clearSky(bot, T.shift(j.cap, 0, 1)) &&
       clearSky(bot, j.exit) && shallow.grass(bot, T.shift(j.landing, 0, -1)) &&
@@ -392,6 +398,7 @@ function knownDawn(bot, ctx, here) {
   const cap = T.at(bot, T.shift(here, 0, 2))
   if (ctx.step !== 'shelter' || !ctx.shelter?.dugIn) {
     return cap?.name === 'cobblestone' && grounded(bot, here) && !!T.stance(bot, here) &&
+      enclosedFeet(bot, here) &&
       confirmedCap(bot, ctx, { ...cap.position, name: cap.name, state: cap.stateId })
   }
   if (!full(cap)) return false
@@ -515,7 +522,7 @@ function dig(bot, ctx, s, target, here, now, opening = false) {
     if (tool) await bot.equip(tool, 'hand')
     const canRestore = () => relyingOnDrop ? /_pickaxe$/.test(bot.heldItem?.name || '') && pickupSlot() : !!replacement()
     const safe = () => live() && grounded(bot, here) && matches(bot, floor) && T.at(bot, target)?.stateId === expected &&
-      !T.occupied(bot, target) && (opening ? (here.y === target.y - 2 && canRestore() && (!j.capRef || confirmedCap(bot, ctx, j.cap))) :
+      !T.occupied(bot, target) && (opening ? (here.y === target.y - 2 && canRestore()) :
         (j.supports.includes(target.y) && (outside || here.y === target.y + 2)))
     if (!safe()) return
     const pending = { op: opening ? 'open' : 'clear', y: target.y }
