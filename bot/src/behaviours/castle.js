@@ -1316,7 +1316,7 @@ function sidePlankReady(bot, st, cell, side, at) {
 }
 
 function seesIndependent(bot, pos, local) {
-  return local.side ? stoneStance.seesFace(bot, pos, local.side.support, local.side.face) : stoneStance.seesTop(bot, pos, local.cell)
+  return local.side ? stoneStance.seesFace(bot, pos, local.side.support, local.side.face) : stoneStance.seesTop(bot, pos, local.cell, local.topCursor)
 }
 
 function deckWalkOpen(reserved, p) {
@@ -3514,7 +3514,7 @@ function reachable(bot, c, bp = bodyPos(bot)) {
   return !!bp && Math.hypot(bp.x - (c.x + 0.5), (bp.y + 1.6) - (c.y + 0.5), bp.z - (c.z + 0.5)) <= build.PLACE_REACH
 }
 
-function placeCell(bot, ctx, st, c, item, now, independent = null, side = null) {
+function placeCell(bot, ctx, st, c, item, now, independent = null, side = null, topCursor = null) {
   const p = new Vec3(c.x, c.y, c.z)
   // The door is placed from the entrance apron, so the bot ends OUTSIDE
   // the closed tower instead of sealing itself in. Gate banners (g0z.32)
@@ -3615,13 +3615,15 @@ function placeCell(bot, ctx, st, c, item, now, independent = null, side = null) 
       await bot.equip(item, 'hand')
       // Equipping or facing can take multiple ticks. A peer's acceptable
       // stone/planks, a new occupant or a cancelled order wins the race.
-      const canPlace = st.fleetProject && (() => fleetCanPlace(bot, ctx, st, c, ref.ref, token, independent))
+      const canPlace = st.fleetProject && (() => (!topCursor || ITEM.stone(bot.heldItem?.name || '')) &&
+        fleetCanPlace(bot, ctx, st, c, ref.ref, token, independent))
       if (canPlace && !canPlace()) return
       if (c.kind === 'blast_furnace' && c.stance) {
         if (await placeFaced(bot, ref, c, canPlace) === false) return
       } else if ((c.kind === 'stairs' || c.kind === 'gate') && c.face) {
         if (await placeStairs(bot, ref, c, canPlace) === false) return
-      } else await bot.placeBlock(ref.ref, ref.face, canPlace ? { canPlace } : undefined)
+      } else await bot.placeBlock(ref.ref, ref.face, canPlace ? { canPlace, topCursor } : undefined)
+      if (topCursor && done(bot, c)) console.log(`castle stone top-face placement at ${c.x} ${c.y} ${c.z}`)
       if (activeFlight(bot, ctx, st, token)) {
         if (independent) ctx.castleMenuProgressAt = 0
         // A stair that lands facing wrong is not done: strike it now so a
@@ -4689,7 +4691,25 @@ function safeFleetArrival(bot, ctx, st, local, now, cap = false) {
   return true
 }
 
+// A native block goal ends anywhere inside the voxel. From that actual
+// eye, a neighboring wall may hide only the center of the support face.
+function stoneCursorAtArrival(bot, ctx, st, local) {
+  const walk = ctx.fleetCastleWalk, c = local.cell
+  if (c.kind !== 'stone' || walk?.project !== st || walk.stone !== c.idx || walk.gen !== stepGen(ctx) ||
+      walk.goal !== bot.pathfinder.goal || ctx.lastPathStatus !== 'success' || bot.pathfinder.isMoving() || !bot.entity.onGround) return null
+  const p = bodyPos(bot), g = walk.goal
+  if (!p || g.x !== Math.floor(p.x) || g.y !== Math.floor(p.y) || g.z !== Math.floor(p.z) ||
+      stoneStance.seesTop(bot, p, c) || !stoneStance.fullBlock(blockAtXYZ(bot, c.x, c.y - 1, c.z))) return null
+  for (const x of [0.25, 0.75]) for (const z of [0.25, 0.75]) {
+    const cursor = { x, y: 1, z }
+    if (stoneStance.seesTop(bot, p, c, cursor)) return cursor
+  }
+  return null
+}
+
 function workIndependentStructure(bot, ctx, st, local, now) {
+  const topCursor = stoneCursorAtArrival(bot, ctx, st, local)
+  if (topCursor) local = { ...local, topCursor, stand: bodyPos(bot).floored() }
   if (!safeFleetArrival(bot, ctx, st, local, now)) return
   const c = local.cell
   const item = findItem(bot, c.kind, ctx)
@@ -4699,6 +4719,7 @@ function workIndependentStructure(bot, ctx, st, local, now) {
     const pos = bodyPos(bot)
     if (!pos) return false
     const feet = { x: Math.floor(pos.x), y: Math.floor(pos.y), z: Math.floor(pos.z) }
+    if (topCursor && (!bot.entity.onGround || !local.stand.equals(feet) || !stoneStance.fullBlock(blockAtXYZ(bot, c.x, c.y - 1, c.z)))) return false
     if (c.kind === 'planks') {
       const policy = capPermit.read(bot, st), access = accessRecord.snapshot(bot, st), estates = {}
       const spaces = local.side ? [c, feet, local.side.support] : [c, feet]
@@ -4713,7 +4734,7 @@ function workIndependentStructure(bot, ctx, st, local, now) {
         ? sidePlankReady(bot, st, c, local.side, blueprint.absPlan(st.site, st.rot, st.blueprintVersion).at)
         : !independentStoneGate(bot, st, c))
   }
-  placeCell(bot, ctx, st, c, item, now, allowed, local.side)
+  placeCell(bot, ctx, st, c, item, now, allowed, local.side, local.topCursor)
 }
 
 function work(bot, ctx, st, c, now, status) {

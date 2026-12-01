@@ -7,12 +7,15 @@ const { EYE_REACH } = require('./behaviours/flat')
 const cross = [[1, 0], [-1, 0], [0, 1], [0, -1]]
 const key = (x, y, z) => `${x},${y},${z}`
 
-// The independent placement always clicks the center of the direct support's
-// top face. Traverse the actual eye ray; unreadable space cannot witness it.
+// Traverse the actual eye ray to the specified hit point on the support face.
 const UP = new Vec3(0, 1, 0)
-function seesFace(bot, feet, ref, face) {
+function seesFace(bot, feet, ref, face, cursor) {
   const eye = new Vec3(feet.x, feet.y + 1.62, feet.z)
-  const ray = new Vec3(ref.x + 0.5 + face.x * 0.5, ref.y + 0.5 + face.y * 0.5, ref.z + 0.5 + face.z * 0.5).minus(eye)
+  const ray = new Vec3(
+    ref.x + (cursor?.x ?? 0.5 + face.x * 0.5),
+    ref.y + (cursor?.y ?? 0.5 + face.y * 0.5),
+    ref.z + (cursor?.z ?? 0.5 + face.z * 0.5)
+  ).minus(eye)
   const distance = ray.norm()
   if (ray.dot(face) >= 0 || distance > EYE_REACH) return false
   const side = face.y === 1 ? 1 : face.x === 1 ? 5 : face.x === -1 ? 4 : face.z === 1 ? 3 : 2
@@ -25,10 +28,10 @@ function seesFace(bot, feet, ref, face) {
   return false
 }
 
-function seesTop(bot, feet, cell) {
+function seesTop(bot, feet, cell, cursor) {
   if (Math.floor(feet.x) === cell.x && Math.floor(feet.z) === cell.z &&
       (Math.floor(feet.y) === cell.y || Math.floor(feet.y) + 1 === cell.y)) return false
-  return seesFace(bot, feet, new Vec3(cell.x, cell.y - 1, cell.z), UP)
+  return seesFace(bot, feet, new Vec3(cell.x, cell.y - 1, cell.z), UP, cursor)
 }
 
 function fullBlock(block) {
