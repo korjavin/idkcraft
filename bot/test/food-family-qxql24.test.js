@@ -39,15 +39,64 @@ class FoodWorld extends FakeTransport {
       }
     }
     if (method === 'interact.item') {
-      const held = this.state.inventory.find((item) => item.slot === 36 + (this.state.selected || 0) && ['beef', 'bread'].includes(item.name))
+      const nutrition = { beef: 3, bread: 5, rotten_flesh: 4 }
+      const held = this.state.inventory.find((item) => item.slot === 36 + (this.state.selected || 0) && nutrition[item.name])
       if (held && held.count > 0) {
         held.count--
-        this.state.food += held.name === 'bread' ? 5 : 3
+        this.state.food = Math.min(20, this.state.food + nutrition[held.name])
       }
     }
     return result
   }
 }
+
+it('the ordinary survival ticker tries each failed chest once, then eats carried emergency food', async (t) => {
+  const previousBody = process.env.BOT_BODY
+  process.env.BOT_BODY = 'baritone'
+  t.after(() => {
+    if (previousBody === undefined) delete process.env.BOT_BODY
+    else process.env.BOT_BODY = previousBody
+  })
+  const transport = new FoodWorld({ health: 5.13, food: 16, inventory: [{ slot: 36, name: 'rotten_flesh', count: 2 }] })
+  const rpc = t.mock.method(transport, 'call')
+  const bot = new BaritoneBot(transport, { Vec3, registry, username: 'IdkBody' })
+  await bot.start({ pollMs: 0 })
+  const ticker = createTicker({ bot, brain: { decide: async () => ({ action: 'idle', source: 'stub' }) }, autonomous: true })
+  try {
+    const ctx = bot._tickerCtx
+    ctx.work = true
+    ctx.adoptDone = true
+    ctx.chests = [{ x: 1, y: 35, z: 0 }, { x: 3, y: 35, z: 0 }]
+    for (const [index, chest] of ctx.chests.entries()) {
+      for (let i = 0; i < 5 && ctx.lastGoalKey !== `bring-chest:${chest.x},35,0`; i++) await ticker.tick()
+      assert.equal(ctx.step, 'foodRecovery')
+      assert.equal(ctx.lastGoalKey, `bring-chest:${chest.x},35,0`)
+      assert.equal(transport.state.itemUses, undefined)
+      // The external no-path terminal arrives at the surface after each walk.
+      transport.state.pos = { ...transport.state.pos, x: index === 0 ? 5 : 0, y: 64 }
+      await bot.refresh()
+      ctx.lastPathStatus = 'noPath'
+      const unreachable = require('../src/unreachable')
+      for (let i = 0; i < unreachable.GRACE_TICKS; i++) unreachable.tick(bot, ctx)
+      assert.equal(ctx.stepStatus, 'failed:unreachable')
+    }
+    for (let i = 0; i < 5 && !ctx.eatInFlight; i++) await ticker.tick()
+    for (let i = 0; i < 100 && ctx.eatInFlight; i++) await sleep(20)
+    assert.equal(bot.food, 20)
+    assert.equal(bot.inventory.items().find((it) => it.name === 'rotten_flesh').count, 1)
+    assert.equal(transport.state.itemUses.length, 1)
+    assert.equal(ctx.foodRecoveryFails, 0)
+    assert.equal(ctx.foodRecoveryRetryAt, 0)
+    // Exertion after the meal cannot make the same two chest walks succeed.
+    transport.state.food = 16
+    await bot.refresh()
+    const recovery = require('../src/behaviours/food-recovery')
+    assert.equal(recovery.normalFoodChest(bot, ctx), null)
+    ctx.chests.push({ x: 2, y: 64, z: 1, at: Date.now(), contents: { bread: 2 } })
+    assert.equal(recovery.normalFoodChest(bot, ctx).pos.y, 64)
+    assert.deepEqual(rpc.mock.calls.map((c) => c.arguments[0]).filter((m) => /^(dig\.|place\.)/.test(m)), [])
+  } finally { ticker.destroy(); await bot.stop() }
+})
 
 it('critical hunger acquires and eats nearby prey despite remembered iron', async () => {
   const previousBody = process.env.BOT_BODY

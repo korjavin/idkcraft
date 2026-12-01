@@ -52,7 +52,8 @@ const LAST_RESORT = 'rotten_flesh'
 const starving = (bot) => !!bot && (bot.food <= 2 || bot.health < 6)
 // food-recovery registers its chest probe (no reflexes -> behaviours require: cycle).
 let foodChestProbe = null
-const setFoodChestProbe = (fn) => { foodChestProbe = fn }
+let mealConfirmed = null
+const setFoodChestProbe = (probe, onMeal) => { foodChestProbe = probe; mealConfirmed = onMeal }
 // ONE predicate for the chest draw, the edible count and the eater (prod
 // 2026-11-12 bot5: draw and eat disagreed, the run "acquired" flesh forever).
 function lastResortOk(bot, ctx) {
@@ -153,6 +154,7 @@ function eatReflex(bot, ctx, state) {
         try { await bot.equip(foodItem, 'hand') } catch (_) {} finally { ctx.eatEquipping = false }
       }
       await bot.consume()
+      mealConfirmed?.(ctx)
       console.log(`eat ${foodItem.name} food=${prevFood}`)
       require('./food-rate').note(ctx, 'eaten')
     } catch (_) {
