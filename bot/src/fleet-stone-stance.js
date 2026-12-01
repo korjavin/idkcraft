@@ -31,10 +31,14 @@ function seesTop(bot, feet, cell) {
   return seesFace(bot, feet, new Vec3(cell.x, cell.y - 1, cell.z), UP)
 }
 
+function fullBlock(block) {
+  return block?.shapes?.some(s => s[0] === 0 && s[1] === 0 && s[2] === 0 && s[3] === 1 && s[4] === 1 && s[5] === 1)
+}
+
 function fullFooting(bot, p, safe) {
   if (!safe(bot, p)) return false
-  const shapes = bot.blockAt(p.offset(0, -1, 0))?.shapes
-  return !shapes || shapes.some(s => s[0] === 0 && s[1] === 0 && s[2] === 0 && s[3] === 1 && s[4] === 1 && s[5] === 1)
+  const floor = bot.blockAt(p.offset(0, -1, 0))
+  return !floor?.shapes || fullBlock(floor)
 }
 
 function airAt(bot, p) {
@@ -65,7 +69,7 @@ function connected(bot, cache, feet, safe, site, size) {
   const start = new Vec3(Math.floor(feet.x), Math.floor(feet.y), Math.floor(feet.z))
   const origin = key(start.x, start.y, start.z)
   const previous = cache.stoneWalkArea
-  if (previous && (previous.origin === origin || previous.visited.has(origin))) return previous
+  if (previous?.visited.has(origin)) return previous // a previously unreadable or airborne origin can become walkable
   const visited = new Map(), byColumn = new Map(), queue = [], checked = new Map()
   function walkable(p) {
     const k = key(p.x, p.y, p.z)
@@ -126,4 +130,4 @@ function nearest(bot, area, pos, cell, suitable, visible = seesTop) {
   return stand
 }
 
-module.exports = { seesFace, seesTop, connected, nearest, routeClear, rejoinLanding }
+module.exports = { fullBlock, seesFace, seesTop, connected, nearest, routeClear, rejoinLanding }

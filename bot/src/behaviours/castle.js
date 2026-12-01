@@ -1211,22 +1211,23 @@ function independentStructure(bot, ctx, st, prepColumns, now, access, policy) {
   const supplied = !access.error && !policy?.error && usable(bot, 'planks', ctx) > 0
   const estates = {}
   const plankSpace = supplied && (p => plankSpaceAllowed(bot, ctx, p, policy, estates, reserved))
-  const choice = independentCourse(bot, ctx, st, prepColumns, now, reserved, fundedStone, plankSpace)
+  const walkable = placementWalkStand(bot, ctx, access, policy, estates)
+  const choice = independentCourse(bot, ctx, st, prepColumns, now, reserved, fundedStone, plankSpace, walkable)
   const pos = bodyPos(bot)
   if (supplied && pos) {
     const feet = new Vec3(Math.floor(pos.x), Math.floor(pos.y), Math.floor(pos.z))
     const committed = choice.cell && (choice.stand.equals(feet) || ctx.fleetCastleWalk?.stone === choice.cell.idx)
     if (!committed) {
-      const deck = sidePlankChoice(bot, ctx, st, prepColumns, reserved, plankSpace, now)
+      const deck = sidePlankChoice(bot, ctx, st, prepColumns, reserved, plankSpace, now, walkable)
       if (deck && (!choice.cell || deck.stand.distanceTo(feet) < choice.stand.distanceTo(feet))) return deck
     }
   }
   // The existing stone fetch is useful when the supplied wood cannot be laid.
-  if (supplied && !fundedStone && !choice.cell) return independentCourse(bot, ctx, st, prepColumns, now, reserved, false, null)
+  if (supplied && !fundedStone && !choice.cell) return independentCourse(bot, ctx, st, prepColumns, now, reserved, false, null, walkable)
   return choice
 }
 
-function independentCourse(bot, ctx, st, prepColumns, now, reserved, fundedStone, plankSpace) {
+function independentCourse(bot, ctx, st, prepColumns, now, reserved, fundedStone, plankSpace, walkable) {
   const cache = ctx?.castlePrep
   const pos = bodyPos(bot)
   if (!cache || !pos) return { gate: 'position or local terrain unreadable' }
@@ -1279,11 +1280,11 @@ function independentCourse(bot, ctx, st, prepColumns, now, reserved, fundedStone
     }
     for (const result of workable) {
       const c = result.cell
-      area ||= stoneStance.connected(bot, cache, pos, safeStoneStand, st.site, blueprint.siteDimensions(st.rot, st.blueprintVersion))
+      area ||= stoneStance.connected(bot, cache, pos, walkable, st.site, blueprint.siteDimensions(st.rot, st.blueprintVersion))
       if (!(area.misses.get(c.idx) > now)) {
         const stand = stoneStance.nearest(bot, area, pos, c, p => (!result.plankSpace || result.plankSpace(p)) && independentStoneStand(bot, st, c, p, prepColumns))
         if (stand) {
-          if (stoneStance.routeClear(bot, area, pos, stand, safeStoneStand)) return { ...result, stand }
+          if (stoneStance.routeClear(bot, area, pos, stand, walkable)) return { ...result, stand }
           // Re-flood on the next read. Never dispatch the stale walk.
           cache.stoneWalkArea = null
           return { gate: 'connected approach changed' }
@@ -1316,7 +1317,7 @@ function deckWalkOpen(reserved, p) {
   return ![p.y - 1, p.y, p.y + 1].some(y => reserved.has(`${p.x},${y},${p.z}`))
 }
 
-function sidePlankChoice(bot, ctx, st, prepColumns, reserved, plankSpace, now) {
+function sidePlankChoice(bot, ctx, st, prepColumns, reserved, plankSpace, now, walkable) {
   const cache = ctx.castlePrep, pos = bodyPos(bot)
   if (!cache || !pos) return null
   const { cells, at } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
@@ -1338,7 +1339,7 @@ function sidePlankChoice(bot, ctx, st, prepColumns, reserved, plankSpace, now) {
       if (done(bot, side.support)) direct.push(candidate)
     } else if (blueprint.matches('planks', name) && done(bot, side.support)) anchors.push(candidate)
   }
-  const choose = options => chooseDeckStand(bot, ctx, st, prepColumns, reserved, plankSpace, now, at, options)
+  const choose = options => chooseDeckStand(bot, ctx, st, prepColumns, reserved, plankSpace, now, at, options, walkable)
   const first = choose(direct)
   if (first || !anchors.length) return first
   const extensions = []
@@ -1355,11 +1356,11 @@ function sidePlankChoice(bot, ctx, st, prepColumns, reserved, plankSpace, now) {
   return choose(extensions)
 }
 
-function chooseDeckStand(bot, ctx, st, prepColumns, reserved, plankSpace, now, at, options) {
+function chooseDeckStand(bot, ctx, st, prepColumns, reserved, plankSpace, now, at, options, walkable) {
   if (!options.length) return null
   const cache = ctx.castlePrep, pos = bodyPos(bot)
   const feet = new Vec3(Math.floor(pos.x), Math.floor(pos.y), Math.floor(pos.z))
-  const safe = (b, p) => deckWalkOpen(reserved, p) && safeStoneStand(b, p)
+  const safe = (b, p) => deckWalkOpen(reserved, p) && walkable(b, p)
   const clean = p => !prepColumns.has(`${p.x},${p.z}`) && plankSpace(p)
   const pinned = ctx.fleetCastleWalk?.stone
   const distance = c => (c.x - pos.x) ** 2 + (c.y - pos.y) ** 2 + (c.z - pos.z) ** 2
@@ -1388,11 +1389,26 @@ function chooseDeckStand(bot, ctx, st, prepColumns, reserved, plankSpace, now, a
   return null
 }
 
-function safeStoneStand(bot, p) {
+// A grounded body standing in collision-empty grass may leave that exact
+// cell. All other walk cells and every placement stance still require air.
+function placementWalkStand(bot, ctx, access, policy, estates) {
+  const pos = bodyPos(bot)
+  if (!pos || bot.entity.onGround !== true || pos.y - Math.floor(pos.y) > 0.01) return safeStoneStand
+  const origin = new Vec3(Math.floor(pos.x), Math.floor(pos.y), Math.floor(pos.z))
+  const grass = blockAtXYZ(bot, origin.x, origin.y, origin.z)
+  if (grass?.name !== 'short_grass' || grass.boundingBox !== 'empty' || grass.shapes?.length !== 0 ||
+      access.error || !deckWalkOpen(access.reserved, origin) || !plankSpaceAllowed(bot, ctx, origin, policy, estates, access.reserved)) return safeStoneStand
+  if (!stoneStance.fullBlock(blockAtXYZ(bot, origin.x, origin.y - 1, origin.z)) ||
+      flat.cellOccupiedByPlayer(othersOnly(bot), origin.x, origin.y + 1, origin.z) ||
+      flat.cellOccupiedByMob(bot, origin.x, origin.y + 1, origin.z)) return safeStoneStand
+  return (b, p) => safeStoneStand(b, p, origin.equals(p))
+}
+
+function safeStoneStand(bot, p, grassOrigin = false) {
   const floor = blockAtXYZ(bot, p.x, p.y - 1, p.z)
   return !!floor && floor.boundingBox === 'block' && !isInteractRef(floor.name) &&
     !['magma_block', 'cactus', 'campfire', 'soul_campfire', 'powder_snow'].includes(floor.name) &&
-    !flat.isLiquidName(floor.name) && AIR.has(nameAt(bot, p)) && AIR.has(nameAt(bot, { ...p, y: p.y + 1 })) &&
+    !flat.isLiquidName(floor.name) && (AIR.has(nameAt(bot, p)) || (grassOrigin && nameAt(bot, p) === 'short_grass')) && AIR.has(nameAt(bot, { ...p, y: p.y + 1 })) &&
     !flat.cellOccupiedByPlayer(othersOnly(bot), p.x, p.y, p.z) && !flat.cellOccupiedByMob(bot, p.x, p.y, p.z)
 }
 
