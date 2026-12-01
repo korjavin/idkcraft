@@ -336,8 +336,12 @@ function currentScope(bot, ctx, s, j) {
 }
 
 function current(bot, ctx, s, j) {
+  return currentScope(bot, ctx, s, j) && currentGeometry(bot, ctx, j)
+}
+
+function currentGeometry(bot, ctx, j) {
   const needsReceipt = j.capRef || (j.cap.name === 'cobblestone' && j.floor === bot.registry?.blocksByName?.grass_block?.defaultState)
-  return currentScope(bot, ctx, s, j) && j.ring.every(p => matches(bot, p)) &&
+  return j.ring.every(p => matches(bot, p)) &&
     (!needsReceipt || j.opened || (j.pending?.op === 'open' && exactAir(bot, j.cap)) || confirmedCap(bot, ctx, j.cap)) &&
     (!j.capRef || (matches(bot, j.capRef) &&
       !T.routeObstruction(bot, [j.landing, j.exit]) &&
@@ -371,8 +375,21 @@ function localJob(bot, ctx, j, here, repair) {
 
 function ordinaryFlights(s) { return [s, ...s.recoveries.flights] }
 
-function exactShaftPose(j, here) {
-  return inShaftColumn(j, here) || T.same(j.landing, here) || T.same(j.exit, here) || j.pocket.some(p => T.same(p, here))
+function exactShaftPose(bot, s, here) {
+  const j = s.job
+  if (s.repair) return T.same(s.repair.operations[s.repair.next]?.from, here)
+  if (inShaftColumn(j, here) || j.pocket.some(p => T.same(p, here))) return true
+  if (!j.opened) return false
+  // Independent shafts can share a dry outdoor stance. Reserve it for the
+  // journal whose current phase can actually act from that stance.
+  const atExit = T.same(j.exit, here)
+  const atTop = T.same(atY(j.base, j.cap.y + 1), here)
+  const op = j.pending
+  if (op) return (atExit && (op.op === 'restore' || (op.op === 'clear' && op.y === j.cap.y))) ||
+    (atTop && op.op === 'stage' && op.y === j.cap.y)
+  const lastSupport = j.supports.length === 1 && j.supports[0] === j.cap.y
+  return ((atExit && !j.supports.length) || (lastSupport && (atExit || atTop || T.same(j.landing, here)))) &&
+    !!item(bot, j.cap.name)
 }
 
 function ownsShaftMotion(bot, ctx, primary, s) {
@@ -380,12 +397,19 @@ function ownsShaftMotion(bot, ctx, primary, s) {
     ctx.temporaryEgressGoal === bot.pathfinder?.goal)
 }
 
+function witnessedShaft(bot, ctx, s) {
+  const j = s.job
+  if (s.error || peerInShaft(bot, j) || !unclaimed(bot, ctx, j.cap)) return false
+  return s.repair ? incident.observed(bot, s.repair) : currentGeometry(bot, ctx, j)
+}
+
 function selectShaft(bot, ctx, primary, here) {
   let exact = null, nearby = null
   for (const s of ordinaryFlights(primary)) {
     if (!localJob(bot, ctx, s.job, here, s.repair)) continue
     if (ownsShaftMotion(bot, ctx, primary, s)) return s
-    if (exactShaftPose(s.job, here)) exact ||= s
+    if (exactShaftPose(bot, s, here) &&
+        (!exact || (!witnessedShaft(bot, ctx, exact) && witnessedShaft(bot, ctx, s)))) exact = s
     nearby ||= s
   }
   return exact || nearby
@@ -1013,7 +1037,7 @@ function tick(bot, ctx, now, covered) {
   let s = selectShaft(bot, ctx, parent, here)
   const cutFree = ledgeTick(bot, ctx, parent, here, now, armLedge && !arm && !s)
   if (cutFree) return true
-  const canPlan = arm && bot.entity.onGround && (!s || (!exactShaftPose(s.job, here) && !ownsShaftMotion(bot, ctx, parent, s))) &&
+  const canPlan = arm && bot.entity.onGround && (!s || (!exactShaftPose(bot, s, here) && !ownsShaftMotion(bot, ctx, parent, s))) &&
     (!T.same(parent.admission?.here, here) || now >= parent.admission.retryAt)
   if (canPlan) {
     if (!T.same(parent.admission?.here, here)) parent.admission = { here }
