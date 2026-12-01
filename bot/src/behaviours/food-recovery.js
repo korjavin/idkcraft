@@ -217,11 +217,12 @@ function strike(ctx, r) {
   const key = r.phase === 'chest' && r.chest?.phase === 'chestfetch' && r.chest.foodChestTarget
   if (key) {
     const now = Date.now()
-    const endpoints = ctx.foodChestFailures?.until > now ? ctx.foodChestFailures.endpoints : new Map()
+    const previous = ctx.foodChestFailures
+    const endpoints = previous?.until > now ? previous.endpoints : new Map()
     endpoints.delete(key)
     endpoints.set(key, now)
     if (endpoints.size > CHEST_SIGHT_MAX + 1) endpoints.delete(endpoints.keys().next().value) // plus the home chest
-    ctx.foodChestFailures = { endpoints, until: ctx.foodRecoveryRetryAt }
+    ctx.foodChestFailures = { endpoints, until: Math.max(previous?.until || 0, ctx.foodRecoveryRetryAt) }
     // A changed pose may expose another chest while this walk is failing.
     // A source observed but never attempted is still a valid alternative.
     ctx.foodRecoverySig = ctx.foodRecoverySig.filter((s) => !s.startsWith('chest:') && !s.startsWith('stocked:'))
@@ -234,10 +235,8 @@ function cancel(ctx, r) {
   if (r.valid) r.endedAt = Date.now()
   if (r.valid && !r.noStrike) {
     const b = r.bot
-    if (b && (b.food > r.startFood || hasMeal(b, ctx))) {
-      ctx.foodRecoveryFails = 0
-      ctx.foodChestFailures = null
-    } else strike(ctx, r)
+    if (b && (b.food > r.startFood || hasMeal(b, ctx))) ctx.foodRecoveryFails = 0
+    else strike(ctx, r)
   }
   r.valid = false
   if (r.bread && ctx.craftany && ctx.craftany.key === 'breadx1') ctx.craftany = null
@@ -404,8 +403,9 @@ function harvestTick(bot, ctx, r, done) {
 }
 
 require('../reflexes').setFoodChestProbe(normalFoodChest, (ctx) => {
-  if (!ctx.foodChestFailures) return
-  ctx.foodChestFailures = null
+  // The meal ends this survival episode. It says nothing about whether an
+  // unproductive chest walk can succeed the next time the body is hungry.
+  if (!(ctx.foodChestFailures?.until > Date.now())) return
   ctx.foodRecoveryFails = 0
   ctx.foodRecoveryRetryAt = 0
 })

@@ -86,7 +86,14 @@ it('the ordinary survival ticker tries each failed chest once, then eats carried
     assert.equal(bot.inventory.items().find((it) => it.name === 'rotten_flesh').count, 1)
     assert.equal(transport.state.itemUses.length, 1)
     assert.equal(ctx.foodRecoveryFails, 0)
-    assert.equal(ctx.foodChestFailures, null)
+    assert.equal(ctx.foodRecoveryRetryAt, 0)
+    // Exertion after the meal cannot make the same two chest walks succeed.
+    transport.state.food = 16
+    await bot.refresh()
+    const recovery = require('../src/behaviours/food-recovery')
+    assert.equal(recovery.normalFoodChest(bot, ctx), null)
+    ctx.chests.push({ x: 2, y: 64, z: 1, at: Date.now(), contents: { bread: 2 } })
+    assert.equal(recovery.normalFoodChest(bot, ctx).pos.y, 64)
     assert.deepEqual(rpc.mock.calls.map((c) => c.arguments[0]).filter((m) => /^(dig\.|place\.)/.test(m)), [])
   } finally { ticker.destroy(); await bot.stop() }
 })
