@@ -1850,3 +1850,132 @@ test('a grounded fleet builder leaves only its own empty short grass before clic
   assert.equal(st.phase, 'prep')
   assert.equal(bot.blockAt(origin).name, 'short_grass')
 })
+
+function supportedDeparture(t, edge = false, laid = false) {
+  const { c, st, pos, put, tick } = heldGroundCourse(t)
+  const { bot, ctx } = c
+  const origin = pos(22, 1, 36), neighbor = origin.offset(1, 0, 0)
+  if (laid) for (const cell of blueprint.absPlan(st.site, st.rot, st.blueprintVersion).cells) {
+    if (cell.kind === 'stone') put(cell, 'andesite')
+  }
+  put(origin, edge ? 'air' : 'stone_slab')
+  put(origin.offset(0, -1, 0), edge ? 'air' : 'andesite')
+  put(neighbor.offset(0, -1, 0), 'andesite')
+  const raw = bot.blockAt.bind(bot)
+  bot.blockAt = p => {
+    const b = raw(p)
+    return { ...b, shapes: b.name === 'air' ? [] : [[0, 0, 0, 1, b.name === 'stone_slab' ? 0.5 : 1, 1]] }
+  }
+  const stock = { name: 'cobblestone', count: 56 }
+  bot.inventory.items = () => [stock]
+  bot.entity.position = edge ? origin.offset(0.98, 0, 0.44) : origin.offset(0.5, 0.5, 0.5)
+  bot.entity.onGround = true
+  const move = bot.pathfinder.movements = { canDig: true, allow1by1towers: true }
+  return { c, bot, ctx, st, tick, origin, neighbor, move, stock, put, choice: () => castle.peek(bot, st, Date.now(), ctx) }
+}
+
+for (const edge of [false, true]) test('verified departure from ' + (edge ? 'neighbor floor contact' : 'a partial surface') + ' keeps placement on strict stances', async t => {
+  const { bot, ctx, st, tick, origin, neighbor, move, choice } = supportedDeparture(t, edge)
+  assert.equal(choice().independent.funded, true)
+  assert.ok(!ctx.castlePrep.stoneWalkArea.visited.has(key(origin)))
+  assert.equal(await tick(), 'castle')
+  const walk = ctx.fleetCastleWalk
+  assert.ok(walk?.departure, st.status)
+  assert.equal(key(walk.goal), key(neighbor))
+  assert.equal(move.strictNoBreak, true)
+  assert.equal(move.canDig, false)
+  assert.equal(move.allow1by1towers, false)
+  assert.deepEqual(bot.placed, [])
+  if (!edge) {
+    bot.entity.position = neighbor.offset(0.12, 0.24, 0.5)
+    bot.entity.onGround = false
+    assert.equal(await tick(), 'castle')
+    assert.equal(ctx.fleetCastleWalk, walk, 'the native step may finish an in-flight drop')
+    assert.deepEqual(bot.placed, [])
+  }
+  bot.entity.position = neighbor.offset(0.5, 0, 0.5)
+  bot.entity.onGround = true
+  assert.equal(await tick(), 'castle')
+  assert.ok(!ctx.fleetCastleWalk?.departure)
+  assert.equal(bot.blockAt(origin).name, edge ? 'air' : 'stone_slab')
+})
+
+test('verified departure exposes the ordinary shortage on grounded arrival', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  const { bot, ctx, tick, neighbor, stock, choice } = supportedDeparture(t)
+  stock.count = 20
+  assert.equal(choice().independent.funded, false)
+  assert.equal(await tick(), 'castle')
+  assert.equal(key(ctx.fleetCastleWalk.goal), key(neighbor))
+  bot.entity.position = neighbor.offset(0.5, 0, 0.5)
+  assert.equal(castle.menuFact(bot, ctx), 'stone-none')
+  assert.ok(require('../src/behaviours/castlefetch').demand(bot, ctx).short > 0)
+  let action
+  for (let i = 0; i < 6 && action !== 'castlefetch'; i++) {
+    t.mock.timers.tick(1000)
+    action = await tick()
+  }
+  assert.equal(action, 'castlefetch', require('../src/goal').castleFetchWhy({ castle: castle.menuFact(bot, ctx), time: 'day' }, bot, ctx))
+  assert.deepEqual(bot.placed, [])
+})
+
+test('no departure without a reachable useful option', async t => {
+  const { ctx, bot, choice, tick } = supportedDeparture(t, false, true)
+  assert.ok(!choice().departure)
+  await tick()
+  assert.ok(!ctx.fleetCastleWalk?.departure)
+  assert.deepEqual(bot.placed, [])
+})
+
+test('sleep, airborne origins, changed floor, and stop veto departure', async t => {
+  const { c, ctx, bot, tick, neighbor, choice, put } = supportedDeparture(t)
+  bot.isSleeping = true
+  assert.ok(!choice().departure)
+  bot.isSleeping = false
+  bot.entity.onGround = false
+  assert.ok(!choice().departure)
+  bot.entity.onGround = true
+  assert.ok(choice().departure)
+  await tick()
+  assert.ok(ctx.fleetCastleWalk?.departure)
+  bot.entity.position = neighbor.offset(0.1, 0.2, 0.5)
+  bot.entity.onGround = false
+  put(neighbor.offset(0, -1, 0), 'water')
+  await tick()
+  assert.ok(!ctx.fleetCastleWalk?.departure)
+  c.say('stop')
+  await tick()
+  assert.equal(bot.pathfinder.goal, null)
+  assert.deepEqual(bot.placed, [])
+})
+
+test('a late peer or another body owner can interrupt a verified departure', async t => {
+  for (const reason of ['peer', 'stop', 'borrowed']) await t.test(reason, async t => {
+    const { c, bot, ctx, tick, neighbor } = supportedDeparture(t)
+    await tick()
+    const active = ctx.fleetCastleWalk
+    assert.ok(active?.departure)
+    const borrowed = { x: 8, y: 80, z: 8 }
+    if (reason === 'peer') {
+      bot.entity.position = neighbor.offset(0.1, 0.2, 0.5)
+      bot.entity.onGround = false
+      bot.players.Other = { entity: { position: neighbor.offset(0.5, 0, 0.5) } }
+    }
+    if (reason === 'stop') c.say('stop')
+    if (reason === 'borrowed') bot.pathfinder.setGoal(borrowed)
+    await tick()
+    if (reason === 'stop') {
+      assert.equal(ctx.work, false)
+      assert.equal(await tick(), 'idle')
+    } else assert.ok(!ctx.fleetCastleWalk?.departure)
+    assert.equal(bot.pathfinder.goal, reason === 'borrowed' ? borrowed : null)
+    assert.deepEqual(bot.placed, [])
+  })
+})
+
+test('a partial contact over an unreadable gap does not seed a route', t => {
+  const { ctx, origin, choice, put } = supportedDeparture(t)
+  put(origin.offset(0, -1, 0), 'air')
+  assert.ok(!choice().departure)
+  assert.ok(!ctx.castlePrep.stoneWalkArea?.entry)
+})

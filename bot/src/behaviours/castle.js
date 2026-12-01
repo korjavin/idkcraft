@@ -1250,6 +1250,7 @@ function fleetPrepChoice(bot, ctx, st, list, now) {
   if (!waiting && accessHold) { waiting = accessHold; reason = 'reserved wall access' }
   const existingWait = waiting
   if (!waiting && optional) { waiting = optional; reason = 'optional yard grading' }
+  if (ctx.castlePrep) ctx.castlePrep.departure = waiting && !job && !(ctx.castlePrep.departureRetryAt > now) ? projectDeparture(bot, ctx, access, policy) : null
   let independent = waiting && independentStructure(bot, ctx, st, columns, now, access, policy)
   const hooks = accessHooks(bot, ctx, st, columns, policy)
   let offer = !optional && waiting && wallAccess.plan(bot, ctx, st, independent, columns, policy, hooks, access, now)
@@ -1282,7 +1283,10 @@ function fleetPrepChoice(bot, ctx, st, list, now) {
     if (!existingWait && !independent.cell && !offer) { waiting = null; reason = null }
     else if (!existingWait) reason = 'no verified optional fill stance'
   }
-  return { cell: null, waiting, reason, independent, job, offer, hooks, cells: list }
+  const demand = offer ? 'stone' : independent?.cell?.kind
+  const departure = waiting && !job && demand && !independent?.packCraft && !independent?.continuingCraft &&
+    (offer?.funded || independent?.funded || !fetchHeld(ctx, demand, now)) ? ctx.castlePrep?.departure : null
+  return { cell: null, waiting, reason, independent, job, offer, hooks, departure, cells: list }
 }
 
 function plankSpaceAllowed(bot, ctx, p, policy, estates, reserved) {
@@ -1382,7 +1386,7 @@ function independentCourse(bot, ctx, st, prepColumns, now, reserved, fundedStone
     }
     for (const result of workable) {
       const c = result.cell
-      area ||= stoneStance.connected(bot, cache, pos, walkable, st.site, blueprint.siteDimensions(st.rot, st.blueprintVersion))
+      area ||= stoneStance.connected(bot, cache, pos, walkable, st.site, blueprint.siteDimensions(st.rot, st.blueprintVersion), cache.departure)
       if (!(area.misses.get(c.idx) > now)) {
         const stand = stoneStance.nearest(bot, area, pos, c, p => (!result.standAllowed || result.standAllowed(p)) && (!result.plankSpace || result.plankSpace(p)) && independentStoneStand(bot, st, c, p, prepColumns))
         if (stand) {
@@ -1453,7 +1457,7 @@ function gradeFenceChoice(bot, ctx, st, columns, access, policy, now) {
   if (!options.length) return null
   const egress = stoneStance.connected(bot, cache.fenceYard ||= {}, apron, yard, st.site, size)
   if (!egress.visited.size) return null
-  const area = stoneStance.connected(bot, cache.fenceApproach ||= {}, pos, walk, st.site, size)
+  const area = stoneStance.connected(bot, cache.fenceApproach ||= {}, pos, walk, st.site, size, cache.departure)
   const distance = c => (c.x + 0.5 - pos.x) ** 2 + (c.z + 0.5 - pos.z) ** 2
   const pinned = ctx.fleetCastleWalk?.stone
   options.sort((a, b) => (b.idx === pinned) - (a.idx === pinned) || distance(a) - distance(b))
@@ -1585,10 +1589,10 @@ function chooseDeckStand(bot, ctx, st, prepColumns, reserved, plankSpace, now, a
     if ((!local.standAllowed || local.standAllowed(feet)) && seesIndependent(bot, pos, local) && standOk(cell, feet) && sidePlankReady(bot, st, cell, side, at)) return { ...local, stand: feet }
     workable.push(local)
   }
-  if (!workable.length || !safe(bot, feet)) return null
+  if (!workable.length || (!cache.departure && !safe(bot, feet))) return null
   const signature = [...reserved].join('|')
   if (cache.deckWalk?.signature !== signature) cache.deckWalk = { signature }
-  const area = stoneStance.connected(bot, cache.deckWalk, pos, safe, st.site, blueprint.siteDimensions(st.rot, st.blueprintVersion))
+  const area = stoneStance.connected(bot, cache.deckWalk, pos, safe, st.site, blueprint.siteDimensions(st.rot, st.blueprintVersion), cache.departure)
   for (const local of workable) {
     const c = local.cell
     const stand = stoneStance.nearest(bot, area, pos, c, p => (!local.standAllowed || local.standAllowed(p)) && standOk(c, p), (b, p) => seesIndependent(b, p, local))
@@ -1613,6 +1617,22 @@ function placementWalkStand(bot, ctx, access, policy, estates) {
       flat.cellOccupiedByPlayer(othersOnly(bot), origin.x, origin.y + 1, origin.z) ||
       flat.cellOccupiedByMob(bot, origin.x, origin.y + 1, origin.z)) return safeStoneStand
   return (b, p) => safeStoneStand(b, p, origin.equals(p))
+}
+
+const HAZARDOUS_FOOTING = new Set(['magma_block', 'cactus', 'campfire', 'soul_campfire', 'powder_snow', 'sweet_berry_bush', 'fire', 'soul_fire', 'wither_rose', 'pointed_dripstone', 'cobweb'])
+
+function projectDeparture(bot, ctx, access, policy, walk) {
+  const pos = walk?.from || bodyPos(bot)
+  if (!pos?.floored || (!walk && bot.entity.onGround !== true) || bot.isSleeping || access.error || policy?.error ||
+      safeStoneStand(bot, pos.floored())) return null
+  const nearby = othersOnly(bot), estates = {}
+  return stoneStance.departure(bot, pos, safeStoneStand, p => {
+    const foot = blockAtXYZ(bot, p.x, p.y, p.z), below = blockAtXYZ(bot, p.x, p.y - 1, p.z)
+    return [foot, below].every(b => b && !flat.isLiquidName(b.name) && !HAZARDOUS_FOOTING.has(b.name) &&
+      String(b.getProperties?.()?.waterlogged) !== 'true') &&
+      deckWalkOpen(access.reserved, p) && plankSpaceAllowed(bot, ctx, p, policy, estates, access.reserved) &&
+      ![0, 1, 2].some(dy => flat.cellOccupiedByPlayer(nearby, p.x, p.y + dy, p.z) || flat.cellOccupiedByMob(bot, p.x, p.y + dy, p.z))
+  }, walk?.goal)
 }
 
 function safeStoneStand(bot, p, grassOrigin = false) {
@@ -2831,6 +2851,7 @@ function menuWord(bot, ctx, now = Date.now()) {
     }
     noteVisit(bot, ctx, st, now)
     let r = peek(bot, st, now, ctx)
+    if (ctx.fleetCastleWalk?.departure && continuingDeparture(bot, ctx, st, r, now)) return 'clear'
     if (st.fleetProject && st.phase === 'prep' && r.waiting) {
       const local = r.independent
       reportPrepWait(bot, st, r.waiting, r.reason, local)
@@ -2841,6 +2862,10 @@ function menuWord(bot, ctx, now = Date.now()) {
       if (r.job?.owner === bot.username && r.job.mode !== 'finished' && !wallAccess.cooling(ctx, r.job, now) &&
           !(r.job.mode === 'clean' && wallAccess.depends(bot, st, r.job) && !wallAccess.descentStand(bot, ctx, r.job)) &&
           !(r.job.mode === 'use' && local.cell && !local.funded)) return 'clear'
+      if (r.departure) {
+        ctx.castleWord = { kind: r.offer ? 'stone' : local.cell.kind, left: r.offer?.left || local.left, prepWait: true }
+        return 'clear'
+      }
       if (r.offer) {
         ctx.castleWord = { kind: 'stone', left: r.offer.left, prepWait: true }
         return r.offer.funded ? 'clear' : 'stone-none'
@@ -4876,6 +4901,37 @@ function stopStoneWalk(bot, ctx) {
   body.claimBody(bot, ctx, ctx.body?.owner || 'work')
 }
 
+function blockSignature(bot, p) {
+  const b = bot.blockAt(p)
+  return b?.stateId ?? b?.name
+}
+
+function continuingDeparture(bot, ctx, st, choice, now) {
+  const w = ctx.fleetCastleWalk
+  const p = bodyPos(bot), to = w.goal
+  if (w.project !== st || w.gen !== stepGen(ctx) || ctx.step !== 'castle' || !ctx.work || ctx.paused || ctx.lead ||
+      ctx.body?.owner !== 'work' || bot.isSleeping || to !== bot.pathfinder.goal || now >= w.until ||
+      (now - w.since > 1000 && !bot.pathfinder.isMoving() && ctx.lastPathStatus === 'noPath')) return false
+  if (!p || (bot.entity.onGround === true && Math.abs(p.y - to.y) < 0.02 && p.floored().equals(to))) return false
+  if (bot.entity.onGround === true && p.floored().equals(w.from.floored()) && !choice?.departure) return false
+  if (p.y < to.y - 0.02 || p.y > w.from.y + 0.02 ||
+      ['x', 'z'].some(k => p[k] < Math.min(w.from[k], to[k] + 0.5) - 0.3 || p[k] > Math.max(w.from[k], to[k] + 0.5) + 0.3)) return false
+  const destination = new Vec3(to.x, to.y, to.z)
+  return blockSignature(bot, w.from.floored()) === w.contact && blockSignature(bot, destination.offset(0, -1, 0)) === w.floor &&
+    !!projectDeparture(bot, ctx, accessRecord.snapshot(bot, st), capPermit.read(bot, st), w)
+}
+
+function walkFromSupport(bot, ctx, st, to, now) {
+  if (!ctx.work || ctx.paused || ctx.lead || ctx.body?.owner !== 'work' || bot.isSleeping || bot.entity.onGround !== true ||
+      (bot.pathfinder.goal && bot.pathfinder.goal !== ctx.castleGoal && bot.pathfinder.isMoving())) return
+  const from = bodyPos(bot).clone(), goal = new goals.GoalBlock(to.x, to.y, to.z)
+  ctx.fleetCastleWalk = { departure: true, project: st, gen: stepGen(ctx), stone: -1, goal, from,
+    contact: blockSignature(bot, from.floored()), floor: blockSignature(bot, to.offset(0, -1, 0)), since: now, until: now + 4000 }
+  ctx.castleGoal = goal
+  body.claimBody(bot, ctx, 'work', { fleetSiteWalk: true, egressWalk: true })
+  bot.pathfinder.setGoal(goal)
+}
+
 function safeFleetArrival(bot, ctx, st, local, now, cap = false) {
   const c = local.cell
   const p = bodyPos(bot)
@@ -5136,6 +5192,22 @@ function castle(bot, ctx) {
       // A site can change after the cached scan. Verify before claiming ready.
       list = prepTargets(bot, ctx, st, now, true)
       choice = fleetPrepChoice(bot, ctx, st, list, now)
+    }
+    const departing = ctx.fleetCastleWalk
+    if (departing?.departure) {
+      if (continuingDeparture(bot, ctx, st, choice, now)) return
+      const p = bodyPos(bot), arrived = p && bot.entity.onGround === true &&
+        Math.abs(p.y - departing.goal.y) < 0.02 && p.floored().equals(departing.goal) &&
+        departing.goal === bot.pathfinder.goal && blockSignature(bot, p.floored().offset(0, -1, 0)) === departing.floor &&
+        !!projectDeparture(bot, ctx, accessRecord.snapshot(bot, st), capPermit.read(bot, st), departing)
+      stopStoneWalk(bot, ctx)
+      if (!arrived) { ctx.castlePrep.departureRetryAt = now + OCC_WAIT_MS; return }
+      const needed = choice?.offer || choice?.independent
+      if (needed && (choice.offer || needed.cell) && !needed.funded) { stepDone(ctx); return }
+    }
+    if (choice?.departure) {
+      walkFromSupport(bot, ctx, st, choice.departure, now)
+      return
     }
     if (choice && bot.supportsGuardedDig === true) {
       const job = choice.job

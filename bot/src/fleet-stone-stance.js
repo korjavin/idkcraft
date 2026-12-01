@@ -53,33 +53,66 @@ function stepClear(bot, a, b) {
   return a.y === b.y || airAt(bot, (a.y < b.y ? a : b).offset(0, 2, 0))
 }
 
-function rejoinLanding(bot, here, target, safe) {
+function rejoinLanding(bot, here, target, safe, feet = bot.entity.position) {
   const dx = here.x - target.x, dz = here.z - target.z
   if (Math.abs(dx) + Math.abs(dz) !== 1 || here.y !== target.y || !fullFooting(bot, target, safe)) return false
   // The centre can leave the target column while the grounded 0.6-wide
   // hitbox still touches its support. Witness the actual strip of floor
   // contact and both clear columns, with no possible third column.
-  const feet = bot.entity.position
   const along = dx ? feet.x - target.x : feet.z - target.z
   const across = dx ? feet.z - target.z : feet.x - target.x
   return Math.max(-along, along - 1) < 0.3 && across >= 0.3 && across <= 0.7 &&
     airAt(bot, here.offset(0, -1, 0)) && airAt(bot, here) && airAt(bot, here.offset(0, 1, 0))
 }
 
+// A departure is only the first edge. The fractional origin cannot serve as
+// a work stance, a route destination, or a shortcut between other cells.
+function departure(bot, pos, safe, clear, target) {
+  const from = pos.floored(), foot = bot.blockAt(from)
+  if (!foot || !clear(from)) return null
+  const height = pos.y - from.y
+  // The origin and destination both have a continuous floor at the lower
+  // level, even when the fractional collision surface ends before the edge.
+  const partial = height > 0.02 && height < 1 && fullBlock(bot.blockAt(from.offset(0, -1, 0))) && foot.boundingBox === 'block' &&
+    foot.shapes?.length && foot.shapes.every(s => s[4] <= height + 0.01) &&
+    foot.shapes.some(([x, , z, xx, y, zz]) => Math.abs(y - height) < 0.01 &&
+      pos.x - from.x >= x && pos.x - from.x <= xx && pos.z - from.z >= z && pos.z - from.z <= zz)
+  for (const [dx, dz] of cross) {
+    const to = from.offset(dx, 0, dz)
+    if ((target && !to.equals(target)) || !fullBlock(bot.blockAt(to.offset(0, -1, 0))) || !safe(bot, to) ||
+        !(partial || (height < 0.01 && rejoinLanding(bot, from, to, safe, pos)))) continue
+    // Include any third column already touched by the 0.6-wide body. On
+    // descent from a partial surface its head may still cross Y + 2.
+    const dest = to.offset(0.5, 0, 0.5)
+    let open = true
+    for (let x = Math.floor(Math.min(pos.x, dest.x) - 0.3); x <= Math.floor(Math.max(pos.x, dest.x) + 0.3); x++) {
+      for (let z = Math.floor(Math.min(pos.z, dest.z) - 0.3); z <= Math.floor(Math.max(pos.z, dest.z) + 0.3); z++) {
+        const p = new Vec3(x, from.y, z)
+        if (!clear(p) || (!p.equals(from) && !airAt(bot, p)) || !airAt(bot, p.offset(0, 1, 0)) ||
+            (height + 1.8 > 2 && !airAt(bot, p.offset(0, 2, 0)))) open = false
+      }
+    }
+    if (open) return to
+  }
+  return null
+}
+
 // Only level-ground walking and single dry steps between full floors. This
 // is a conservative connectivity witness; Baritone executes the no-edit walk.
-function connected(bot, cache, feet, safe, site, size) {
+function connected(bot, cache, feet, safe, site, size, entry = null) {
   const start = new Vec3(Math.floor(feet.x), Math.floor(feet.y), Math.floor(feet.z))
   const origin = key(start.x, start.y, start.z)
   const previous = cache.stoneWalkArea
-  if (previous?.visited.has(origin)) return previous // a previously unreadable or airborne origin can become walkable
+  if (entry && previous?.origin === origin && previous.entry?.equals(entry)) return previous
+  if (!entry && previous?.visited.has(origin)) return previous // a previously unreadable or airborne origin can become walkable
   const visited = new Map(), byColumn = new Map(), queue = [], checked = new Map()
   function walkable(p) {
     const k = key(p.x, p.y, p.z)
     if (!checked.has(k)) checked.set(k, fullFooting(bot, p, safe))
     return checked.get(k)
   }
-  if (walkable(start)) { queue.push(start); visited.set(origin, null) }
+  const first = entry && feet.equals?.(bot.entity.position) ? entry : start
+  if (walkable(first)) { queue.push(first); visited.set(key(first.x, first.y, first.z), null) }
   for (let i = 0; i < queue.length && i < 8192; i++) {
     const p = queue[i]
     const column = p.x + ',' + p.z
@@ -94,14 +127,15 @@ function connected(bot, cache, feet, safe, site, size) {
       queue.push(n)
     }
   }
-  return (cache.stoneWalkArea = { origin, visited, byColumn, misses: new Map() })
+  return (cache.stoneWalkArea = { origin, entry: first === start ? null : first, visited, byColumn, misses: new Map() })
 }
 
 // A peer may close a passage after the component was computed. Replay the
 // two tree branches to their common ancestor before handing a new goal to V2.
 function routeClear(bot, area, pos, stand, safe) {
   const parent = p => area.visited.get(key(p.x, p.y, p.z))
-  const from = new Vec3(Math.floor(pos.x), Math.floor(pos.y), Math.floor(pos.z))
+  let from = new Vec3(Math.floor(pos.x), Math.floor(pos.y), Math.floor(pos.z))
+  if (area.entry && area.origin === key(from.x, from.y, from.z)) from = area.entry
   const back = new Map()
   for (let p = from; p; p = parent(p)) back.set(key(p.x, p.y, p.z), p)
   let meet = stand
@@ -133,4 +167,4 @@ function nearest(bot, area, pos, cell, suitable, visible = seesTop) {
   return stand
 }
 
-module.exports = { fullBlock, seesFace, seesTop, connected, nearest, routeClear, rejoinLanding }
+module.exports = { fullBlock, seesFace, seesTop, connected, nearest, routeClear, rejoinLanding, departure }
