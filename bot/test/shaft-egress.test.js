@@ -409,6 +409,50 @@ test('the ordinary shaft registry preserves a distinct paused location and resum
   assert.deepEqual(bytes(file), historic)
 })
 
+test('a grounded restart at a shared exit selects the shaft with an exterior action', async t => {
+  for (const phase of ['unopened', 'pending interior support', 'awaiting cap material']) await t.test(phase, async t => {
+    const { bot, ctx, blocks, inventory, pending } = fixture(t, 62)
+    const put = (x, y, name) => blocks.set(key(new Vec3(x, y, 0)), name)
+    for (const x of [1, 2, 3]) put(x, 64, 'dirt')
+    for (const x of [0, 4]) {
+      put(x, 62, 'air')
+      put(x, 63, 'air')
+      put(x, 64, x === 0 ? 'dirt' : 'cobblestone')
+    }
+    const older = shaft.plan(bot, ctx, new Vec3(0, 62, 0))
+    assert.ok(record.receipt(bot, bot.blockAt(new Vec3(4, 64, 0)), ctx.castle.fleetId))
+    const recent = shaft.plan(bot, ctx, new Vec3(4, 62, 0))
+    assert.ok(shaft.valid(older) && shaft.valid(recent))
+    assert.deepEqual(older.exit, recent.exit)
+    assert.deepEqual(recent.exit, { x: 2, y: 65, z: 0, floor: id.dirt })
+    if (phase !== 'unopened') {
+      older.opened = true
+      put(0, 64, 'air')
+    }
+    if (phase === 'pending interior support') {
+      older.pending = { op: 'stage', y: 62, floor: id.stone, before: id.air, placed: id.dirt }
+    }
+    if (phase === 'awaiting cap material') inventory.dirt = 0
+    inventory.cobblestone = 1
+    put(4, 64, 'air')
+    assert.ok(shaft.valid(older))
+    assert.ok(record.write(bot, file, older))
+    assert.ok(record.write(bot, recoveryFile, { v: 1, jobs: [{ ...recent, opened: true }] }))
+    const before = fs.readFileSync(process.env.BOT_MEMORY_FILE + file)
+    const ticker = createTicker({ bot, brain: stubBrain })
+    ticker.work()
+    Object.assign(bot._tickerCtx, { castle: ctx.castle, autonomous: true, adoptDone: true, step: 'castle', stepStatus: 'running' })
+    bot.entity.position = new Vec3(2.5, 65, 0.5)
+    const result = await ticker.tick()
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(result.decision.action, 'enclosed')
+    assert.equal(bot.blockAt(new Vec3(4, 64, 0)).name, 'cobblestone')
+    assert.deepEqual(pending, [['place', 64, 'cobblestone']])
+    assert.deepEqual(recoveries(bot), [])
+    assert.deepEqual(fs.readFileSync(process.env.BOT_MEMORY_FILE + file), before)
+  })
+})
+
 test('surveyed repair waits without dispatch on foreign receipt, changed terrain, occupancy or missing spare', async t => {
   for (const reason of ['foreign receipt', 'extra changed witness', 'aged before dispatch', 'peer', 'cap stock']) await t.test(reason, async t => {
     const { bot, ticker, blocks, historical, receipt, pending, inventory } = incidentFixture(t)
