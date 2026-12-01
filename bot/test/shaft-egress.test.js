@@ -628,3 +628,89 @@ test('drop mode rechecks owner stop and pickup room after pick equip', async t =
     assert.equal(bot.blockAt(cap).name, 'cobblestone')
   })
 })
+
+function newerPocket(t) {
+  const f = incidentFixture(t)
+  const { bot, ctx, blocks, inventory, receipt } = f
+  const base = new Vec3(8, 62, -1), roof = base.offset(0, 2, 0), ledge = roof.offset(-1, 0, 0)
+  blocks.set(key(base), 'air')
+  blocks.set(key(base.offset(0, -1, 0)), 'grass_block')
+  blocks.set(key(base.offset(0, 1, 0)), 'air')
+  blocks.set(key(roof.offset(1, 0, 0)), 'grass_block')
+  blocks.set(key(roof), 'dirt')
+  assert.ok(record.receipt(bot, bot.blockAt(roof), ctx.castle.fleetId))
+  blocks.set(key(roof), 'grass_block')
+  bot.entity.position = base.offset(0.5, 0, 0.5)
+  inventory.stone_pickaxe = 0
+  inventory.dirt = 2
+  // Both independent jobs are present. Only the authenticated local cover
+  // can be reached from inside this pocket.
+  assert.ok(record.write(bot, incident.RECEIPT, receipt))
+  const place = bot.placeBlock
+  bot.placeBlock = async (ref, face, opts) => {
+    const feet = bot.entity.position.clone()
+    await place(ref, face, opts)
+    if (ref.position.plus(face).equals(roof)) bot.entity.position = feet
+  }
+  return { ...f, base, roof, ledge }
+}
+
+test('normal ticker frees the newer occupied dirt shelter and retains the older repair through restart', async t => {
+  const { bot, ctx, ticker, blocks, historical, pending, base, roof, ledge } = newerPocket(t)
+  const newer = require('../src/shallow-shaft')
+  let current = ticker
+  const tick = async () => { await current.tick(); await new Promise(resolve => setImmediate(resolve)) }
+  for (let i = 0; i < 10 && !bot.entity.position.floored().equals(ledge); i++) await tick()
+  const j = record.read(bot, newer.FILE)
+  assert.ok(newer.valid(j))
+  assert.deepEqual(j.supports, [base.y])
+  assert.equal(bot.blockAt(roof).name, 'air')
+  assert.equal(bot.blockAt(base).name, 'dirt')
+  assert.deepEqual(record.read(bot, file), historical)
+  assert.equal(record.read(bot, incident.PROGRESS), null)
+
+  current = createTicker({ bot, brain: stubBrain })
+  current.work()
+  Object.assign(bot._tickerCtx, { castle: ctx.castle, adoptDone: true, autonomous: true })
+  blocks.set(key(base), 'grass_block')
+  blocks.set(key(base.offset(0, -1, 0)), 'dirt') // shading by the confirmed lift
+  for (let i = 0; i < 8 && !record.read(bot, newer.FILE)?.observing; i++) await tick()
+  assert.ok(record.read(bot, newer.FILE)?.observing)
+  assert.equal(bot.blockAt(base).name, 'air')
+  assert.equal(bot.blockAt(roof).name, 'dirt')
+  assert.deepEqual(pending, [['dig', roof.y, 'grass_block'], ['place', base.y, 'dirt'],
+    ['dig', base.y, 'grass_block'], ['place', roof.y, 'dirt']])
+  assert.deepEqual(record.read(bot, file), historical)
+  blocks.set(key(roof), 'grass_block')
+  shaft.reserved(bot, bot._tickerCtx)
+  assert.ok(record.read(bot, newer.FILE)?.observing)
+  blocks.set(key(base.offset(0, -1, 0)), 'grass_block')
+  shaft.reserved(bot, bot._tickerCtx)
+  assert.equal(record.read(bot, newer.FILE), null)
+  assert.deepEqual(record.read(bot, file), historical)
+})
+
+test('shallow cover opening keeps the restore stock, current receipt, and outside stance guarded at dispatch', async t => {
+  const { bot, ctx, historical, pending, inventory, roof, ledge } = newerPocket(t)
+  let attempted = 0
+  const dig = bot.dig
+  bot.dig = async (b, look, face, safe, permit) => {
+    attempted++
+    assert.ok(safe())
+    inventory.dirt = 1
+    assert.equal(permit.consume(), false)
+    inventory.dirt = 2
+    bot.players.peer = { username: 'Peer', entity: { position: ledge.offset(0.5, 0, 0.5) } }
+    assert.equal(permit.consume(), false)
+    delete bot.players.peer
+    const capFile = '.shelter-shaft-cap'
+    record.write(bot, capFile, { ...record.read(bot, capFile), source: 'surveyed-current' })
+    assert.equal(permit.consume(), false)
+  }
+  await advance(bot, ctx, Date.now())
+  assert.equal(attempted, 1)
+  assert.equal(bot.blockAt(roof).name, 'grass_block')
+  assert.deepEqual(pending, [])
+  assert.deepEqual(record.read(bot, file), historical)
+  bot.dig = dig
+})
