@@ -52,8 +52,10 @@ function journalWork(bot, ctx, allowSelfBring = false) {
 }
 
 function allowed(bot, ctx) {
-  const shelterExit = ctx.step === 'shelter' && ctx.shelter?.dugIn
-  return journalWork(bot, ctx, !!states.get(ctx)?.job) &&
+  const saved = states.get(ctx)?.job
+  const shelterExit = ctx.shelter?.dugIn &&
+    (ctx.step === 'shelter' || (saved && localJob(bot, ctx, saved, T.feet(bot))))
+  return journalWork(bot, ctx, !!saved) &&
     (!ctx.inShelter || shelterExit) && !ctx.retreat && !ctx.capacityBank && !ctx.stockpileInFlight &&
     !ctx.bring?.chestInFlight && !ctx.bring?.fillInFlight && !ctx.bring?.plantInFlight && !ctx.bring?.shearInFlight &&
     !ctx.toolPrepActive && !ctx.castleBuildFlight &&

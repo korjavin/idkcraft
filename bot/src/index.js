@@ -411,7 +411,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
       applyDecision(food, target, state)
       return { decision: food, calledBrain }
     }
-    if (!shaftEgress.tick(bot, ctx, now(), false)) return holdShaft(calledBrain)
+    if (!enclosed.tick(bot, ctx, now(), castleQuarry.resume, true)) return holdShaft(calledBrain)
     console.log(`decision source=escalation action=enclosed sprint=false dist=none ${pathSuffix()}`)
     return { decision: { action: 'enclosed', sprint: false, source: 'escalation' }, calledBrain }
   }

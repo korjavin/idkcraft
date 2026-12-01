@@ -369,6 +369,31 @@ test('night reservation yields to real food, breathing, combat and an explicit s
   })
 })
 
+test('a saved dawn shaft resumes after emergency food and earlier reversible repair', async t => {
+  const { bot, ctx, ticker, inventory, pending, authorize } = fixture(t, 61)
+  authorize()
+  assert.ok(record.write(bot, file, shaft.plan(bot, ctx, bot.entity.position.floored())))
+  const job = record.read(bot, file)
+  ctx.adoptDone = true
+  ctx.autonomous = true
+  ctx.step = 'foodRecovery'
+  ctx.stepStatus = 'done'
+  ctx.shelter = { dugIn: true }
+  ctx.inShelter = true
+  inventory.cobblestone = 1
+  const older = require('../src/temporary-egress')
+  const repair = t.mock.method(older, 'maintain', () => true)
+  assert.equal((await ticker.tick()).decision.action, 'enclosed')
+  assert.equal(repair.mock.callCount(), 1)
+  assert.deepEqual(pending, [])
+  assert.deepEqual(record.read(bot, file), job)
+  repair.mock.restore()
+  assert.equal((await ticker.tick()).decision.action, 'enclosed')
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(pending, [['dig', 63, 'cobblestone']])
+  assert.equal(record.read(bot, file).opened, true)
+})
+
 test('one exact replacement finishes the cap route without a pick or a pickup slot', async t => {
   const { bot, ctx, inventory, pending, authorize, verify } = fixture(t, 61)
   authorize()
