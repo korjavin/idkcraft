@@ -238,3 +238,77 @@ test('a cleaner returns directly to its exact dig stance after coasting onto a s
   assert.equal(digs, 1)
   assert.deepEqual(record.read(bot, st).stages, ['owned', 'owned', 'restored', 'restored'])
 })
+
+function sideContact(t) {
+  const f = fixture(t), { first, st, left } = f, { bot, ctx } = first
+  const original = f.publish(first, left, null), steps = left.g.steps
+  const job = record.update(bot, st, original, { mode: 'clean', stages: ['owned', 'owned', 'owned', 'restored'] })
+  for (const { pos } of steps.slice(0, 3)) f.blocks.set(key(pos), 'cobblestone')
+  const support = left.g.feet[steps[2].at], digStand = steps[2].stand, hooks = f.hooks(left)
+  bot.entity.position = support.offset(-0.227728, 0, 0.530626)
+  const digs = [], taps = []
+  bot.dig = async b => { digs.push(key(b.position)) }
+  bot.lookAt = async p => { taps.push(p) }
+  bot.setControlState = () => {}
+  return { ...f, bot, ctx, job, support, digStand, hooks, digs, taps, tick: () => access.tick(bot, ctx, st, {}, job, hooks) }
+}
+
+test('a resumed turned cleaner recenters on its unique intermediate side support before continuing down', async t => {
+  const f = sideContact(t), { bot, ctx, job, support, digStand } = f
+  assert.equal(bot.blockAt(bot.entity.position.floored().offset(0, -1, 0)).name, 'air')
+  f.tick()
+  assert.equal(access.cooling(ctx, job, Date.now()), false)
+  assert.equal(key(bot.pathfinder.goal), key(support))
+  assert.equal(ctx.fleetCastleWalk.pathAccess, job.id)
+  assert.deepEqual(f.digs, [])
+  assert.deepEqual(f.taps, [])
+  assert.deepEqual(record.read(bot, ctx.castle), job)
+  bot.entity.position = support.offset(0.5, 0, 0.5)
+  f.tick()
+  await settle()
+  assert.deepEqual(f.taps, [digStand.offset(0.5, 2.62, 0.5)])
+  assert.deepEqual(f.digs, [])
+  ctx.work = false
+})
+
+test('an outgoing downhill lip still descends directly from the intermediate support', async t => {
+  const f = sideContact(t), { bot, ctx, support, digStand } = f
+  const outgoing = digStand.minus(support)
+  bot.entity.position = support.offset(0.5 + outgoing.x * 0.6, 0, 0.5 + outgoing.z * 0.6)
+  f.tick()
+  await settle()
+  assert.ok(!bot.pathfinder.goal)
+  assert.deepEqual(f.taps, [digStand.offset(0.5, 2.62, 0.5)])
+  assert.deepEqual(f.digs, [])
+  ctx.work = false
+})
+
+for (const why of ['airborne', 'ambiguous', 'unloaded', 'changed floor', 'living blockage', 'foreign goal', 'stopped']) {
+  test(`an intermediate side rejoin refuses ${why}`, async t => {
+    const f = sideContact(t), { bot, ctx, support } = f, floor = support.offset(0, -1, 0)
+    let foreign
+    if (why === 'airborne') bot.entity.onGround = false
+    if (why === 'ambiguous') {
+      const stance = require('../src/fleet-stone-stance'), rejoin = stance.rejoinLanding
+      t.mock.method(stance, 'rejoinLanding', (actor, here, target, safe) =>
+        target.equals(f.left.g.feet[1]) || rejoin(actor, here, target, safe))
+    }
+    if (why === 'unloaded') {
+      const read = bot.blockAt
+      bot.blockAt = p => key(p) === key(floor) ? null : read(p)
+    }
+    if (why === 'changed floor') f.blocks.set(key(floor), 'stone')
+    if (why === 'living blockage') bot.players.visitor = { entity: { type: 'player', username: 'visitor', position: support.offset(0.5, 0, 0.5) } }
+    if (why === 'foreign goal') {
+      foreign = { x: 1, y: 65, z: 1 }
+      bot.pathfinder.goal = foreign
+      bot.pathfinder.isMoving = () => true
+    }
+    if (why === 'stopped') ctx.work = false
+    f.tick()
+    await settle()
+    assert.equal(bot.pathfinder.goal, foreign)
+    assert.deepEqual(f.taps, [])
+    assert.deepEqual(f.digs, [])
+  })
+}

@@ -284,7 +284,7 @@ function settlingFall(s) {
   return now - s.fallSince < SETTLE_MS
 }
 
-function resumeDescent(bot, ctx, st, job, hooks, path, i, open = () => continuationOpen(bot, st, job, hooks), digStand) {
+function resumeDescent(bot, ctx, st, job, hooks, path, i, open = () => continuationOpen(bot, st, job, hooks), digStand, sideSupport) {
   const s = session(ctx, job)
   const { position: p, onGround } = bot.entity
   const here = vec(p).floored()
@@ -317,6 +317,10 @@ function resumeDescent(bot, ctx, st, job, hooks, path, i, open = () => continuat
       descend(from, to)
       return false
     }
+  }
+  if (sideSupport) {
+    s.fallSince = null
+    return goPath(bot, ctx, st, job, sideSupport, hooks, true)
   }
   // Fight or another task can leave the actor on a separate upper floor.
   // Rejoin from witnessed footing, while excluding ambiguous route columns.
@@ -454,6 +458,13 @@ function groundedIndex(bot, path) {
   return bot.entity.onGround === true ? path.findIndex(p => standing(bot, p)) : -1
 }
 
+function goPath(bot, ctx, st, job, next, hooks, cleanup) {
+  go(bot, ctx, st, job, next, hooks, cleanup)
+  const current = ctx.fleetCastleWalk
+  if (current?.access && same(current.goal, next)) current.pathAccess = job.id
+  return false
+}
+
 function walkPath(bot, ctx, st, job, hooks, path, to) {
   const open = () => pathOpen(bot, st, job, hooks, path.length - 1)
   if (borrowedWalk(bot, ctx) || !open()) return hold(bot, ctx, job)
@@ -462,16 +473,19 @@ function walkPath(bot, ctx, st, job, hooks, path, to) {
   const w = ctx.fleetCastleWalk
   const pending = w?.pathAccess === job.id && w.gen === stepGen(ctx) && w.goal === bot.pathfinder.goal && path.some(p => same(p, w.goal))
   const cleanup = job.mode === 'clean', digStand = cleanup && path[to]
-  const rejoin = i < 0 && !pending && digStand && groundedRejoin(bot, vec(bot.entity.position).floored(), digStand, hooks.safe)
-  if (i > to || (i < 0 && !pending && !rejoin && cleanup && bot.entity.position.y > path[0].y)) {
-    return resumeDescent(bot, ctx, st, job, hooks, path, i, open, digStand)
+  const here = vec(bot.entity.position).floored()
+  const rejoin = i < 0 && !pending && digStand && groundedRejoin(bot, here, digStand, hooks.safe)
+  // The center may be over air while the body still touches one exact floor.
+  // Begin a side rejoin only on the already-verified owned path.
+  const contacts = i < 0 && !pending && !rejoin && cleanup && bot.entity.onGround === true && active(bot, ctx, st, stepGen(ctx))
+    ? path.filter(p => groundedRejoin(bot, here, p, hooks.safe)) : []
+  const sideSupport = contacts.length === 1 ? contacts[0] : null
+  if (i > to || (i < 0 && !pending && !rejoin && cleanup && (sideSupport || bot.entity.position.y > path[0].y))) {
+    return resumeDescent(bot, ctx, st, job, hooks, path, i, open, digStand, sideSupport)
   }
   if (i < 0 && !pending && bot.entity.onGround !== true) return false
   const next = rejoin ? digStand : i < 0 && pending ? vec(w.goal) : path[i + 1]
-  go(bot, ctx, st, job, next, hooks, cleanup)
-  const current = ctx.fleetCastleWalk
-  if (current?.access && same(current.goal, next)) current.pathAccess = job.id
-  return false
+  return goPath(bot, ctx, st, job, next, hooks, cleanup)
 }
 
 function cleanPath(bot, ctx, st, job, hooks, choice) {
