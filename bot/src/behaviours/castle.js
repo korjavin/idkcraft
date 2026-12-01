@@ -1149,6 +1149,19 @@ function accessHooks(bot, ctx, st, columns, policy) {
   }
 }
 
+// A short inventory craft can outlive the approach which first requested it.
+// This witness permits crafting one recipe; placement always chooses a fresh stance.
+function runningPrepCraft(bot, ctx, st, access, policy, columns, now) {
+  const fetch = ctx.castleFetch, craft = fetch?.prepCraft
+  if (!craft || fetch.rung !== 'inventory' || fetch.craftOut || ctx.step !== 'castlefetch' || ctx.stepStatus !== 'running' || ctx.castleCarry ||
+      craft.project !== st || craft.gen !== stepGen(ctx) || craft.run !== ctx.craftany || now >= craft.until ||
+      usable(bot, 'fence', ctx) || fetchHeld(ctx, 'fence', now)) return null
+  const hold = st.blocked?.[bkey(st, craft.cell.idx)]
+  if (hold?.retired || hold?.until > now || !craft.open(access, policy, columns) ||
+      !craft.stocked()) return null
+  return { cell: craft.cell, left: 1, funded: false, continuingCraft: true }
+}
+
 function fleetPrepChoice(bot, ctx, st, list, now) {
   const columns = new Set()
   const pos = bodyPos(bot)
@@ -1203,12 +1216,15 @@ function fleetPrepChoice(bot, ctx, st, list, now) {
   if (!waiting && optional) { waiting = optional; reason = 'optional yard grading' }
   let independent = waiting && independentStructure(bot, ctx, st, columns, now, access, policy)
   const hooks = accessHooks(bot, ctx, st, columns, policy)
-  const offer = !optional && waiting && wallAccess.plan(bot, ctx, st, independent, columns, policy, hooks, access, now)
+  let offer = !optional && waiting && wallAccess.plan(bot, ctx, st, independent, columns, policy, hooks, access, now)
   if (waiting && !offer && !independent.funded) {
     independent = gradeFenceChoice(bot, ctx, st, columns, access, policy, now) || independent
   }
-  // Grade the optional yard when the currently reachable permanent work lacks material.
-  if (optional && !independent.funded) return { cell: optional, job, cells: list }
+  if (waiting && !independent.funded && !offer?.funded) {
+    independent = runningPrepCraft(bot, ctx, st, access, policy, columns, now) || independent
+  }
+  if (independent?.continuingCraft) offer = null
+  if (optional && !independent.funded && !independent.packCraft && !independent.continuingCraft) return { cell: optional, job, cells: list }
   return { cell: null, waiting, reason, independent, job, offer, hooks, cells: list }
 }
 
@@ -1333,6 +1349,7 @@ function gradeFenceChoice(bot, ctx, st, columns, access, policy, now) {
   const pos = bodyPos(bot), cache = ctx.castlePrep
   if (!pos || !cache || access.error || policy?.error || ctx.castleCarry || bot.entity?.onGround !== true) return null
   const funded = usable(bot, 'fence', ctx) > 0
+  let inPack = false
   if (!funded) {
     // At most ten planks for a table, sticks and one recipe. Retain the
     // normal plank reserve even when no workbench or sticks are available.
@@ -1346,6 +1363,14 @@ function gradeFenceChoice(bot, ctx, st, columns, access, policy, now) {
       return count >= 10 && fence && bot.recipesAll?.(fence.id, null, true)?.length
     })
     if (!canCraft) return null
+    // The ten spare boards also fund the intermediates. Each must already
+    // be carried or have a recipe in this body's registry.
+    const items = bot.inventory.items()
+    inPack = [['stick', 2], ['crafting_table', 1]].every(([name, count]) => {
+      if (items.reduce((n, it) => n + (it.name === name ? it.count : 0), 0) >= count) return true
+      const item = bot.registry.itemsByName[name]
+      return item && bot.recipesAll(item.id, null, true)?.length > 0
+    })
   }
   const size = blueprint.siteDimensions(st.rot, st.blueprintVersion)
   const inside = p => p.x > st.site.x && p.x < st.site.x + size.w - 1 && p.z > st.site.z && p.z < st.site.z + size.d - 1
@@ -1357,8 +1382,8 @@ function gradeFenceChoice(bot, ctx, st, columns, access, policy, now) {
   const { cells } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
   cache.gradeFences ??= cells.filter(c => c.kind === 'fence' && c.dy === 0 && !inside(c) && !onDoorPath(st, c.x, c.z))
   const estates = {}
-  function target(c, currentAccess, permit, sites) {
-    return !currentAccess.error && !columns.has(`${c.x},${c.z}`) &&
+  function target(c, currentAccess, permit, sites, prepColumns = columns) {
+    return !currentAccess.error && !prepColumns.has(`${c.x},${c.z}`) &&
       plankSpaceAllowed(bot, ctx, c, permit, sites, currentAccess.reserved) && deckWalkOpen(currentAccess.reserved, c) &&
       AIR.has(nameAt(bot, c)) && stoneStance.fullBlock(blockAtXYZ(bot, c.x, c.y - 1, c.z)) &&
       !flat.threatenedByPlayer(othersOnly(bot), c.x, c.y, c.z) && !flat.cellOccupiedByMob(bot, c.x, c.y + 1, c.z) &&
@@ -1390,7 +1415,10 @@ function gradeFenceChoice(bot, ctx, st, columns, access, policy, now) {
     }
     // The existing fetch can hand back the first finished recipe as soon
     // as one post is usable. It need not acquire logs for the whole ring.
-    return { cell, stand, funded, left: 1, prepColumns: columns, standAllowed, checkFence }
+    const packCraft = inPack && {
+      cell, open: (current, permit, prep) => target(cell, current, permit, {}, prep),
+    }
+    return { cell, stand, funded, left: 1, prepColumns: columns, standAllowed, checkFence, packCraft }
   }
   return null
 }
@@ -2762,6 +2790,8 @@ function menuWord(bot, ctx, now = Date.now()) {
       }
       if (local.cell) {
         ctx.castleWord = { kind: local.cell.kind, left: local.left, prepWait: true }
+        if (local.packCraft) ctx.castleWord.packCraft = local.packCraft
+        if (local.continuingCraft) ctx.castleWord.continuingCraft = true
         return local.funded ? 'clear' : `${local.cell.kind}-none`
       }
       ctx.castleWord = { word: 'blocked' }

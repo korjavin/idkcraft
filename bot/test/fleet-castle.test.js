@@ -776,6 +776,83 @@ test('sole retired optional grading leaves the fleet free to enter the body phas
   assert.equal(c.bot.blockAt(pit).name, 'air')
 })
 
+test('a stocked grade-post recipe keeps its short table trip through a changing surface forecast', async t => {
+  const { c, st, pos, put, tick, pit } = optionalYardFill(t)
+  const { bot, ctx } = c
+  bot.registry = require('minecraft-data')('26.1.2')
+  require('../src/bridge/craft').installCraft(bot, () => {})
+  const blockAt = bot.blockAt.bind(bot)
+  bot.blockAt = p => {
+    const b = blockAt(p)
+    b.shapes = b.boundingBox === 'block' ? [[0, 0, 0, 1, 1, 1]] : []
+    return b
+  }
+  const target = pos(17, 0, 0), stand = target.offset(0.5, 0, 2.5)
+  const wood = { name: 'oak_planks', count: 365 }, fence = { name: 'oak_fence', count: 3 }
+  const pack = [wood, { name: 'crafting_table', count: 1 }, { name: 'stick', count: 1 }, { name: 'dirt', count: 44 }]
+  c.item.count = 23
+  pack.push(c.item, { name: 'stone_pickaxe', count: 1 }, { name: 'stone_sword', count: 1 })
+  bot.inventory.items = () => pack
+  bot.equip = async item => { bot.heldItem = item }
+  bot.entity.position = stand
+  bot.entity.onGround = true
+  const { cells } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
+  for (const cell of cells) if (['planks', 'fence'].includes(cell.kind) && key(cell) !== key(target)) {
+    st.blocked[`${st.blueprintVersion}:${cell.idx}`] = { retired: true }
+  }
+  assert.equal(castle.menuFact(bot, ctx), 'fence-none', 'one in-pack recipe beats the optional yard fill')
+  let calls = 0
+  const fetch = require('../src/behaviours/castlefetch')
+  t.mock.method(fetch.deps, 'craftItem', (body, facts, names, count) => {
+    const plan = require('../src/behaviours/craftany').planCraft(body, facts, names, count)
+    assert.ok(plan.ok && plan.target === 'oak_fence')
+    if (++calls === 1) { facts.craftany = { plan }; return 'running' }
+    wood.count -= 6 // enough boards for the first two sticks and one recipe
+    pack.push(fence)
+    facts.craftany = null
+    return { done: true }
+  })
+  assert.equal(await tick(), 'castlefetch')
+  assert.equal(calls, 1)
+  const underway = ctx.castleFetch
+  bot.entity.position = pos(13, 0, 12).offset(0.5, 0, 0.5)
+  bot.entity.onGround = false // in transit to the table, no current fence approach
+  c.item.count = 64
+  assert.equal(castle.menuFact(bot, ctx), 'clear', 'ready permanent stone preempts the unfinished craft')
+  c.item.count = 23
+  assert.equal(castle.menuFact(bot, ctx), 'fence-none')
+  assert.ok(ctx.castleWord.continuingCraft)
+  const craft = underway.prepCraft
+  const deadline = craft.until
+  craft.until = Date.now() - 1
+  assert.notEqual(castle.menuFact(bot, ctx), 'fence-none', 'an expired table walk releases the current forecast')
+  craft.until = deadline
+  ctx.stepGen++
+  assert.notEqual(castle.menuFact(bot, ctx), 'fence-none', 'a preempted fetch cannot revive a craft')
+  ctx.stepGen--
+  put(target, fence.name)
+  assert.notEqual(castle.menuFact(bot, ctx), 'fence-none', 'a peer completed the original post')
+  put(target, 'air')
+  wood.count = 6
+  assert.notEqual(castle.menuFact(bot, ctx), 'fence-none', 'the recipe cannot spend the reserved wood')
+  wood.count = 365
+  assert.equal(fetch.demand(bot, ctx).short, 1)
+  assert.equal(await tick(), 'castlefetch')
+  assert.equal(ctx.castleFetch, underway)
+  assert.equal(calls, 2)
+  bot.entity.position = stand
+  bot.entity.onGround = true
+  bot.placeBlock = async (ref, face, opts) => {
+    assert.ok(opts.canPlace())
+    assert.equal(key(ref.position.plus(face)), key(target))
+    put(target, fence.name)
+    fence.count--
+  }
+  for (let i = 0; i < 5 && bot.blockAt(target).name === 'air'; i++) await tick()
+  assert.equal(bot.blockAt(target).name, 'oak_fence')
+  assert.equal(bot.blockAt(pit).name, 'air')
+})
+
 test('held grade fence sources one usable post and requires a live interior exit at the click', async t => {
   const { c, st, pos, put, tick } = heldGroundCourse(t)
   const { bot, ctx } = c
