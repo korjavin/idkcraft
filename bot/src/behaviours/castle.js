@@ -1162,6 +1162,33 @@ function runningPrepCraft(bot, ctx, st, access, policy, columns, now) {
   return { cell: craft.cell, left: 1, funded: false, continuingCraft: true }
 }
 
+// Optional fills have no reason to force a movement leg when no loaded eye
+// can reach a legal face. This is a local witness around the target, with no
+// path search or terrain edit. The ordinary executor still checks the click.
+function optionalFillWitness(bot, cell, reserved, now) {
+  const target = new Vec3(cell.x, cell.y, cell.z)
+  const refs = [[0, 1, 0], ...SIDESTEPS.map(([x, z]) => [x, 0, z]), [0, -1, 0]].map(([x, y, z]) => {
+    const face = new Vec3(x, y, z), ref = target.minus(face)
+    return { face, ref, block: blockAtXYZ(bot, ref.x, ref.y, ref.z) }
+  }).filter(({ ref, block }) => stoneStance.fullBlock(block) && !isInteractRef(block.name) && !reserved.has(`${ref.x},${ref.y},${ref.z}`))
+  if (refs.length && openForPlace(bot, cell) && !flat.cellOccupiedByMob(bot, cell.x, cell.y, cell.z)) {
+    const visible = (p, feet) => !(p.x === target.x && p.z === target.z && (p.y === target.y || p.y === target.y - 1)) &&
+      reachable(bot, cell, feet) && deckWalkOpen(reserved, p) && safeStoneStand(bot, p) &&
+      stoneStance.fullBlock(blockAtXYZ(bot, p.x, p.y - 1, p.z)) && refs.some(({ face, ref }) => stoneStance.seesFace(bot, feet, ref, face))
+    const feet = bodyPos(bot)
+    if (bot.entity?.onGround === true && feet && visible(new Vec3(Math.floor(feet.x), Math.floor(feet.y), Math.floor(feet.z)), feet)) return true
+    const range = Math.ceil(flat.EYE_REACH + 0.5)
+    for (let x = target.x - range; x <= target.x + range; x++) for (let z = target.z - range; z <= target.z + range; z++) {
+      for (let y = target.y - range - 1; y <= target.y + range - 1; y++) {
+        const p = new Vec3(x, y, z)
+        if (visible(p, p.offset(0.5, 0, 0.5))) return true
+      }
+    }
+  }
+  cell.optionalFillRetryAt = now + OCC_WAIT_MS
+  return false
+}
+
 function fleetPrepChoice(bot, ctx, st, list, now) {
   const columns = new Set()
   const pos = bodyPos(bot)
@@ -1181,8 +1208,9 @@ function fleetPrepChoice(bot, ctx, st, list, now) {
   let waiting = null
   let reason = null
   let accessHold = null
-  let optional = null
+  const optionals = []
   for (const c of candidates) {
+    const optionalFill = c.optionalYard && c.prep === 'fill'
     const hold = st.blocked?.[bkey(st, c.idx)]
     if (c.optionalYard && hold?.retired) continue
     const b = blockAtXYZ(bot, c.x, c.y, c.z)
@@ -1192,7 +1220,7 @@ function fleetPrepChoice(bot, ctx, st, list, now) {
       c.prepWait = why ? { name: b?.name, why, until: now + OCC_WAIT_MS } : null
     }
     if (reserved.has(`${c.x},${c.y},${c.z}`)) {
-      accessHold ||= c
+      if (!optionalFill) accessHold ||= c
       continue
     }
     let why = c.prepWait?.why || (c.recurrent && 'terrain recurred') || (hold?.until > now && (hold.why || 'backoff'))
@@ -1206,13 +1234,15 @@ function fleetPrepChoice(bot, ctx, st, list, now) {
     }
     if (!why) {
       if (!c.optionalYard) return { cell: c, job, cells: list }
-      optional ||= c
+      optionals.push(c)
       continue
     }
-    if (c.optionalYard && (why.startsWith('protected') || why === 'foreign structure' || why === 'terrain recurred' || why === 'outside validated grade')) continue
+    if (optionalFill || (c.optionalYard && (why.startsWith('protected') || why === 'foreign structure' || why === 'terrain recurred' || why === 'outside validated grade'))) continue
     if (!waiting) { waiting = c; reason = why }
   }
+  const optional = optionals[0]
   if (!waiting && accessHold) { waiting = accessHold; reason = 'reserved wall access' }
+  const existingWait = waiting
   if (!waiting && optional) { waiting = optional; reason = 'optional yard grading' }
   let independent = waiting && independentStructure(bot, ctx, st, columns, now, access, policy)
   const hooks = accessHooks(bot, ctx, st, columns, policy)
@@ -1224,7 +1254,28 @@ function fleetPrepChoice(bot, ctx, st, list, now) {
     independent = runningPrepCraft(bot, ctx, st, access, policy, columns, now) || independent
   }
   if (independent?.continuingCraft) offer = null
-  if (optional && !independent.funded && !independent.packCraft && !independent.continuingCraft) return { cell: optional, job, cells: list }
+  if (optional && !independent.funded && !independent.packCraft && !independent.continuingCraft) {
+    if (optional.prep !== 'fill') return { cell: optional, job, cells: list }
+    if (!access.error) {
+      // Rotate the local checks. An optional tail cannot block the phase
+      // while a large set of candidates is still being inspected.
+      const start = ctx.castlePrep.optionalFillCursor || 0
+      let remaining = 4
+      for (let i = 0; i < optionals.length && remaining > 0; i++) {
+        const index = (start + i) % optionals.length, cell = optionals[index]
+        ctx.castlePrep.optionalFillCursor = (index + 1) % optionals.length
+        if (cell.optionalFillRetryAt > now) continue
+        remaining--
+        if (optionalFillWitness(bot, cell, reserved, now)) {
+          ctx.castlePrep.optionalFillCursor = index
+          return { cell, job, cells: list }
+        }
+      }
+    }
+    offer ||= wallAccess.plan(bot, ctx, st, independent, columns, policy, hooks, access, now)
+    if (!existingWait && !independent.cell && !offer) { waiting = null; reason = null }
+    else if (!existingWait) reason = 'no verified optional fill stance'
+  }
   return { cell: null, waiting, reason, independent, job, offer, hooks, cells: list }
 }
 
