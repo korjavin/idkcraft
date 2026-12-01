@@ -58,6 +58,7 @@ function tick(bot, ctx, now = Date.now()) {
   if (w.n < GRACE_TICKS && !(cell && near(ctx, cell, now))) return false
   const restWaiting = ctx.step === 'rest' && ctx.stepPick?.step === 'rest' && now < ctx.stepPick.workUntil
   if (cell && !restWaiting) mark(ctx, cell, 1, now)
+  if (ctx.step === 'foodRecovery') ctx.foodRecovery?.onNoPath?.(g, now)
   w.goal = null
   w.n = 0
   try { bot.pathfinder.setGoal(null) } catch (_) { /* best-effort */ }
