@@ -203,8 +203,9 @@ function installInteract(bot) {
           bot.emit('blockPlaced', oldBlock, r.placed)
           return
         }
-        if (seen) throw new Error(`Server refused to place ${heldName} at ${fmt(dest)}: the block is still ${seen.name}`)
-        throw new Error(`Server did not answer the placement at ${fmt(dest)}: timeout`)
+        const why = seen ? `Server refused to place ${heldName} at ${fmt(dest)}: the block is still ${seen.name}` :
+          `Server did not answer the placement at ${fmt(dest)}: timeout`
+        throw Object.assign(new Error(why), { code: 'PLACE_UNCONFIRMED' })
       } finally {
         clearTimeout(timer)
         bot.removeListener('blockUpdate', onUpdate)

@@ -30,6 +30,7 @@ const { goals } = require('mineflayer-pathfinder')
 const blueprint = require('../castle')
 const fleetCastle = require('../fleet-castle')
 const capPermit = require('../fleet-cap-permit')
+const buildOptions = require('../fleet-build-options')
 const stoneStance = require('../fleet-stone-stance')
 const accessRecord = require('../fleet-access-record')
 const wallAccess = require('../fleet-wall-access')
@@ -1210,12 +1211,22 @@ function plankSpaceAllowed(bot, ctx, p, policy, estates, reserved) {
 // Use the lowest funded stone or plank course without clearing a face or stand.
 function independentStructure(bot, ctx, st, prepColumns, now, access, policy) {
   const { reserved } = access
+  const attempts = buildOptions.current(ctx, st, now)
+  if (attempts) for (const [idx, entry] of attempts.targets) {
+    const target = blockAtXYZ(bot, entry.cell.x, entry.cell.y, entry.cell.z)
+    if (!buildOptions.sameState(target, entry.after)) { attempts.targets.delete(idx); continue }
+    entry.tried = entry.tried.filter(w => {
+      const current = blockAtXYZ(bot, w.ref.x, w.ref.y, w.ref.z)
+      return buildOptions.sameState(current, w)
+    })
+    if (!entry.tried.length) attempts.targets.delete(idx)
+  }
   const fundedStone = usable(bot, 'stone', ctx) > 0
   const supplied = !access.error && !policy?.error && usable(bot, 'planks', ctx) > 0
   const estates = {}
   const plankSpace = supplied && (p => plankSpaceAllowed(bot, ctx, p, policy, estates, reserved))
   const walkable = placementWalkStand(bot, ctx, access, policy, estates)
-  const choice = independentCourse(bot, ctx, st, prepColumns, now, reserved, fundedStone, plankSpace, walkable)
+  let choice = independentCourse(bot, ctx, st, prepColumns, now, reserved, fundedStone, plankSpace, walkable)
   const pos = bodyPos(bot)
   if (supplied && pos) {
     const feet = new Vec3(Math.floor(pos.x), Math.floor(pos.y), Math.floor(pos.z))
@@ -1226,7 +1237,11 @@ function independentStructure(bot, ctx, st, prepColumns, now, access, policy) {
     }
   }
   // The existing stone fetch is useful when the supplied wood cannot be laid.
-  if (supplied && !fundedStone && !choice.cell) return independentCourse(bot, ctx, st, prepColumns, now, reserved, false, null, walkable)
+  if (supplied && !fundedStone && !choice.cell) choice = independentCourse(bot, ctx, st, prepColumns, now, reserved, false, null, walkable)
+  if (!choice.cell && attempts?.targets.size) {
+    const { cell, after, tried } = attempts.targets.values().next().value
+    return { ...choice, attempt: `${cell.kind} at ${cell.x} ${cell.y} ${cell.z} still ${after.name} after ${tried.length} placement attempt${tried.length === 1 ? '' : 's'}` }
+  }
   return choice
 }
 
@@ -1278,21 +1293,23 @@ function independentCourse(bot, ctx, st, prepColumns, now, reserved, fundedStone
       if (wood && !plankSpace(c)) continue
       const result = { cell: c, prepColumns, funded: wood || fundedStone, left: wood ? options.length - stones : stones }
       if (wood) result.plankSpace = plankSpace
-      if (visible && (!wood || plankSpace(feet)) && independentStoneStand(bot, st, c, feet, prepColumns)) return { ...result, stand: feet }
+      const entry = ctx.fleetBuildOptions?.targets.get(c.idx)
+      if (entry) result.standAllowed = p => buildOptions.allowed(entry, undefined, p)
+      if (visible && (!result.standAllowed || result.standAllowed(feet)) && (!wood || plankSpace(feet)) && independentStoneStand(bot, st, c, feet, prepColumns)) return { ...result, stand: feet }
       workable.push(result)
     }
     for (const result of workable) {
       const c = result.cell
       area ||= stoneStance.connected(bot, cache, pos, walkable, st.site, blueprint.siteDimensions(st.rot, st.blueprintVersion))
       if (!(area.misses.get(c.idx) > now)) {
-        const stand = stoneStance.nearest(bot, area, pos, c, p => (!result.plankSpace || result.plankSpace(p)) && independentStoneStand(bot, st, c, p, prepColumns))
+        const stand = stoneStance.nearest(bot, area, pos, c, p => (!result.standAllowed || result.standAllowed(p)) && (!result.plankSpace || result.plankSpace(p)) && independentStoneStand(bot, st, c, p, prepColumns))
         if (stand) {
           if (stoneStance.routeClear(bot, area, pos, stand, walkable)) return { ...result, stand }
           // Re-flood on the next read. Never dispatch the stale walk.
           cache.stoneWalkArea = null
           return { gate: 'connected approach changed' }
         }
-        area.misses.set(c.idx, now + OCC_WAIT_MS)
+        if (!result.standAllowed) area.misses.set(c.idx, now + OCC_WAIT_MS)
       }
       noStand = true
     }
@@ -1469,7 +1486,9 @@ function chooseDeckStand(bot, ctx, st, prepColumns, reserved, plankSpace, now, a
     const hold = st.blocked?.[bkey(st, cell.idx)]
     if (hold?.retired || hold?.until > now || !clean(cell) || !clean(side.support)) continue
     const local = { cell, side, plankSpace, prepColumns, reserved, funded: true, left: options.length }
-    if (seesIndependent(bot, pos, local) && standOk(cell, feet) && sidePlankReady(bot, st, cell, side, at)) return { ...local, stand: feet }
+    const entry = ctx.fleetBuildOptions?.targets.get(cell.idx)
+    if (entry) local.standAllowed = p => buildOptions.allowed(entry, side.support.idx, p)
+    if ((!local.standAllowed || local.standAllowed(feet)) && seesIndependent(bot, pos, local) && standOk(cell, feet) && sidePlankReady(bot, st, cell, side, at)) return { ...local, stand: feet }
     workable.push(local)
   }
   if (!workable.length || !safe(bot, feet)) return null
@@ -1478,7 +1497,7 @@ function chooseDeckStand(bot, ctx, st, prepColumns, reserved, plankSpace, now, a
   const area = stoneStance.connected(bot, cache.deckWalk, pos, safe, st.site, blueprint.siteDimensions(st.rot, st.blueprintVersion))
   for (const local of workable) {
     const c = local.cell
-    const stand = stoneStance.nearest(bot, area, pos, c, p => standOk(c, p), (b, p) => seesIndependent(b, p, local))
+    const stand = stoneStance.nearest(bot, area, pos, c, p => (!local.standAllowed || local.standAllowed(p)) && standOk(c, p), (b, p) => seesIndependent(b, p, local))
     if (!stand || !sidePlankReady(bot, st, c, local.side, at)) continue
     if (stoneStance.routeClear(bot, area, pos, stand, safe)) return { ...local, stand }
     cache.deckWalk = null
@@ -1625,7 +1644,8 @@ function capStand(bot, c) {
 
 function reportPrepWait(bot, st, c, reason, local) {
   const action = local.cell ? `${local.funded ? 'available' : 'need material'} ${local.cell.kind} at ${local.cell.x} ${local.cell.y} ${local.cell.z}` : local.gate
-  const message = `prep blocked: ${nameAt(bot, c) || 'unloaded'} at ${c.x} ${c.y} ${c.z} (${reason}); structure: ${action}`
+  const message = `prep blocked: ${nameAt(bot, c) || 'unloaded'} at ${c.x} ${c.y} ${c.z} (${reason}); structure: ${action}` +
+    (local.attempt ? `; ${local.attempt}` : '')
   if (st.status !== message) console.log(`castle ${message}`)
   st.status = message
 }
@@ -3586,7 +3606,8 @@ function reachable(bot, c, bp = bodyPos(bot)) {
   return !!bp && Math.hypot(bp.x - (c.x + 0.5), (bp.y + 1.6) - (c.y + 0.5), bp.z - (c.z + 0.5)) <= build.PLACE_REACH
 }
 
-function placeCell(bot, ctx, st, c, item, now, independent = null, side = null, topCursor = null) {
+function placeCell(bot, ctx, st, c, item, now, independent = null, choice = {}) {
+  const { side, topCursor } = choice
   const p = new Vec3(c.x, c.y, c.z)
   // The door is placed from the entrance apron, so the bot ends OUTSIDE
   // the closed tower instead of sealing itself in. Gate banners (g0z.32)
@@ -3682,21 +3703,44 @@ function placeCell(bot, ctx, st, c, item, now, independent = null, side = null, 
     strike(ctx, st, c, 'no-ref', now)
     return
   }
+  const optionGen = independent && (c.kind === 'stone' || c.kind === 'planks') ? stepGen(ctx) : null
+  const optionCurrent = () => optionGen === null || (ctx.castle === st && st.phase === 'prep' && ctx.step === 'castle' && stepGen(ctx) === optionGen)
   flight(ctx, 'placeInFlight', c, async (token) => {
+    let attempt
+    function observeResult() {
+      const after = blockAtXYZ(bot, c.x, c.y, c.z)
+      const matched = blueprint.matches(c.kind, after?.name)
+      if (!matched && !buildOptions.sameState(after, attempt.before)) return 'changed'
+      buildOptions.observe(ctx, st, c, side?.support.idx, attempt.ref, attempt.stand, after, matched, Date.now(), UPKEEP_STALL_MS)
+      return matched ? 'confirmed' : 'unchanged'
+    }
     try {
       await bot.equip(item, 'hand')
-      // Equipping or facing can take multiple ticks. A peer's acceptable
-      // stone/planks, a new occupant or a cancelled order wins the race.
-      const canPlace = st.fleetProject && (() => (!topCursor || ITEM.stone(bot.heldItem?.name || '')) &&
-        fleetCanPlace(bot, ctx, st, c, ref.ref, token, independent))
+      // The adapter runs this again after slot selection, immediately before sending.
+      const canPlace = st.fleetProject && (() => {
+        if (!optionCurrent() || (topCursor && !ITEM.stone(bot.heldItem?.name || '')) || !fleetCanPlace(bot, ctx, st, c, ref.ref, token, independent)) return false
+        if (optionGen !== null) {
+          const pos = bodyPos(bot), before = blockAtXYZ(bot, c.x, c.y, c.z)
+          const reference = blockAtXYZ(bot, ref.ref.position.x, ref.ref.position.y, ref.ref.position.z)
+          if (!before || !reference) return false
+          attempt = {
+            stand: new Vec3(Math.floor(pos.x), Math.floor(pos.y), Math.floor(pos.z)),
+            before: { name: before.name, stateId: before.stateId },
+            ref: { position: ref.ref.position, name: reference.name, stateId: reference.stateId },
+          }
+        }
+        return true
+      })
       if (canPlace && !canPlace()) return
       if (c.kind === 'blast_furnace' && c.stance) {
         if (await placeFaced(bot, ref, c, canPlace) === false) return
       } else if ((c.kind === 'stairs' || c.kind === 'gate') && c.face) {
         if (await placeStairs(bot, ref, c, canPlace) === false) return
       } else await bot.placeBlock(ref.ref, ref.face, canPlace ? { canPlace, topCursor } : undefined)
+      if (!optionCurrent()) return
       if (topCursor && done(bot, c)) console.log(`castle stone top-face placement at ${c.x} ${c.y} ${c.z}`)
       if (activeFlight(bot, ctx, st, token)) {
+        if (attempt && observeResult() !== 'confirmed') return // retain cell strikes until the plan matches
         if (independent) ctx.castleMenuProgressAt = 0
         // A stair that lands facing wrong is not done: strike it now so a
         // placement bug blocks after STRIKES instead of digging/relaying
@@ -3705,7 +3749,8 @@ function placeCell(bot, ctx, st, c, item, now, independent = null, side = null, 
         else ctx.castleFails = null
       }
     } catch (err) {
-      if (err?.code === 'STALE_INTERACTION' || !activeFlight(bot, ctx, st, token)) return
+      if (err?.code === 'STALE_INTERACTION' || !optionCurrent() || !activeFlight(bot, ctx, st, token)) return
+      if (attempt && err?.code === 'PLACE_UNCONFIRMED' && observeResult() === 'unchanged') return
       const occ = nameAt(bot, c)
       if (occ != null && done(bot, c)) { ctx.castleFails = null; return } // landed anyway (a prep fill: any filler)
       strike(ctx, st, c, occ || 'refused', Date.now()) // an occupant clears via digCell next tick
@@ -4791,6 +4836,7 @@ function workIndependentStructure(bot, ctx, st, local, now) {
     const pos = bodyPos(bot)
     if (!pos) return false
     const feet = { x: Math.floor(pos.x), y: Math.floor(pos.y), z: Math.floor(pos.z) }
+    if (!local.checkFence && local.standAllowed && !local.standAllowed(feet)) return false
     if (topCursor && (!bot.entity.onGround || !local.stand.equals(feet) || !stoneStance.fullBlock(blockAtXYZ(bot, c.x, c.y - 1, c.z)))) return false
     if (local.checkFence && !local.checkFence(feet)) return false
     if (c.kind === 'planks') {
@@ -4807,7 +4853,7 @@ function workIndependentStructure(bot, ctx, st, local, now) {
         ? sidePlankReady(bot, st, c, local.side, blueprint.absPlan(st.site, st.rot, st.blueprintVersion).at)
         : !independentStoneGate(bot, st, c))
   }
-  placeCell(bot, ctx, st, c, item, now, allowed, local.side, local.topCursor)
+  placeCell(bot, ctx, st, c, item, now, allowed, local)
 }
 
 function work(bot, ctx, st, c, now, status) {

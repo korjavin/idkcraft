@@ -266,10 +266,10 @@ describe('bridge dig/place (idkcraft-neuc.7)', () => {
     const ref = bot.blockAt(new Vec3(5, 64, 5))
     transport.state.refusePlace = true
     await assert.rejects(bot.placeBlock(ref, new Vec3(0, 1, 0)),
-      /^Error: Server refused to place cobblestone at \(5, 65, 5\): the block is still air$/)
+      { message: 'Server refused to place cobblestone at (5, 65, 5): the block is still air', code: 'PLACE_UNCONFIRMED' })
     transport.state.refusePlace = false
     transport.state.placeSilent = true
-    await assert.rejects(bot.placeBlock(ref, new Vec3(0, 1, 0)), /Server did not answer the placement at \(5, 65, 5\)/)
+    await assert.rejects(bot.placeBlock(ref, new Vec3(0, 1, 0)), { message: 'Server did not answer the placement at (5, 65, 5): timeout', code: 'PLACE_UNCONFIRMED' })
     transport.state.inventory = []
     await bot.refresh()
     await assert.rejects(bot.placeBlock(ref, new Vec3(0, 1, 0)), /^Error: must be holding an item to place$/)
