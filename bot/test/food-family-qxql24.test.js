@@ -98,6 +98,89 @@ it('the ordinary survival ticker tries each failed chest once, then eats carried
   } finally { ticker.destroy(); await bot.stop() }
 })
 
+it('confirmed food walks stay held across restart while new food routes remain available', async (t) => {
+  const fs = require('node:fs')
+  const os = require('node:os')
+  const path = require('node:path')
+  const memory = require('../src/memory')
+  const recovery = require('../src/behaviours/food-recovery')
+  const unreachable = require('../src/unreachable')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'food-route-'))
+  const file = path.join(dir, 'memory.json')
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  const previousBody = process.env.BOT_BODY
+  process.env.BOT_BODY = 'baritone'
+  t.after(() => {
+    if (previousBody === undefined) delete process.env.BOT_BODY
+    else process.env.BOT_BODY = previousBody
+  })
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  async function start() {
+    const transport = new FoodWorld({ health: 11, food: 16 })
+    const bot = new BaritoneBot(transport, { Vec3, registry, username: 'FoodWalker' })
+    await bot.start({ pollMs: 0 })
+    bot.spawnPoint = new Vec3(0, 64, 0)
+    const ticker = createTicker({ bot, brain: { decide: async () => ({ action: 'idle', source: 'stub' }) }, autonomous: true })
+    const ctx = bot._tickerCtx
+    ctx.work = true
+    ctx.adoptDone = true
+    return { bot, ctx, ticker, transport }
+  }
+  const first = await start()
+  const a = { x: 2, y: 35, z: 0 }
+  const b = { x: 5, y: 35, z: 0 }
+  try {
+    first.ctx.chests = [a, b]
+    for (const chest of [a, b]) {
+      const key = `bring-chest:${chest.x},35,0`
+      for (let i = 0; i < 5 && first.ctx.lastGoalKey !== key; i++) await first.ticker.tick()
+      assert.equal(first.ctx.lastGoalKey, key)
+      const g = first.bot.pathfinder.goal
+      first.ctx.foodRecovery.onNoPath({ ...g }, now)
+      assert.equal(chest.foodNoPathAt, undefined, 'an unrelated goal at the same coordinates has no ownership')
+      first.ctx.lastPathStatus = 'noPath'
+      for (let i = 0; i < unreachable.GRACE_TICKS; i++) unreachable.tick(first.bot, first.ctx, now)
+      assert.equal(chest.foodNoPathAt, now)
+      assert.equal(first.ctx.stepStatus, 'failed:unreachable')
+    }
+    assert.ok(memory.save(first.bot, first.ctx, file))
+  } finally { first.ticker.destroy(); await first.bot.stop() }
+
+  now += 6 * 60000
+  const { bot, ctx, ticker, transport } = await start()
+  try {
+    assert.equal(memory.restore(bot, ctx, file).chests, 2)
+    assert.equal(ctx.foodChestFailures, undefined)
+    stockpile.rememberChests(ctx, [a, b])
+    for (const chest of ctx.chests) {
+      assert.equal(chest.foodNoPathAt, now - 6 * 60000)
+      assert.equal(chest.at, undefined, 'sighting the same container is not a stock read')
+    }
+    await ticker.tick()
+    assert.notEqual(ctx.step, 'foodRecovery', 'a hungry body does not repeat either deep failed walk')
+    assert.equal(recovery.normalFoodChest(bot, ctx), null)
+    ctx.chests.push({ x: 3, y: 64, z: 0 })
+    for (let i = 0; i < 5 && ctx.lastGoalKey !== 'bring-chest:3,64,0'; i++) await ticker.tick()
+    assert.equal(ctx.lastGoalKey, 'bring-chest:3,64,0', 'a new nearby chest earns a real food dispatch')
+    ctx.chests.pop()
+    transport.state.pos = { x: a.x, y: a.y, z: 1 }
+    await bot.refresh()
+    assert.equal(recovery.normalFoodChest(bot, ctx), null, 'proximity alone cannot verify access')
+    t.mock.method(bot, 'blockAt', () => ({ name: 'chest' }))
+    const visible = t.mock.method(bot, 'canSeeBlock', () => true)
+    assert.equal(recovery.normalFoodChest(bot, ctx).pos.x, a.x, 'a visible loaded chest in open range is reachable')
+    visible.mock.mockImplementation(() => false)
+    ctx.chests[1].at = now
+    ctx.chests[1].contents = { bread: 2 }
+    assert.equal(recovery.normalFoodChest(bot, ctx).pos.x, b.x, 'a newer positive read reopens its own route')
+    ctx.chests[1].contents = {}
+    assert.equal(recovery.normalFoodChest(bot, ctx), null)
+    now += 9 * 60000
+    assert.equal(recovery.normalFoodChest(bot, ctx).pos.x, a.x, 'expired route is eligible again')
+  } finally { ticker.destroy(); await bot.stop() }
+})
+
 it('critical hunger acquires and eats nearby prey despite remembered iron', async () => {
   const previousBody = process.env.BOT_BODY
   process.env.BOT_BODY = 'baritone'

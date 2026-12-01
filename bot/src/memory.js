@@ -85,6 +85,7 @@ function chestSpotsOf(v) {
         if (seen.has(key)) continue
         seen.add(key)
         const spot = { x: e.x, y: e.y, z: e.z }
+        if (Number.isSafeInteger(e.foodNoPathAt) && e.foodNoPathAt > 0 && e.foodNoPathAt <= Date.now()) spot.foodNoPathAt = e.foodNoPathAt
         // y7lp: last-read snapshot (old x,y,z-only files simply have none)
         if (Number.isFinite(e.at) && e.contents && typeof e.contents === 'object' && !Array.isArray(e.contents)) {
           const contents = {}

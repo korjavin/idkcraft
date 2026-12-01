@@ -7,7 +7,7 @@ const forage = require('./forage')
 const { stepDone, stepFailed } = require('../step')
 const { LOW_HP_FOOD, LOW_HP_GATE_MS, lowHpNoFood, needsFood } = require('../health-gate')
 const craftany = require('./craftany')
-const { chestHope, chestKeyOf, CHEST_SIGHT_MAX } = require('./stockpile')
+const { chestHope, chestKeyOf, rememberChests, CHEST_SIGHT_MAX } = require('./stockpile')
 const { Vec3 } = require('vec3')
 
 const RETRY_MS = 60000
@@ -86,36 +86,54 @@ function needed(bot, ctx, facts, sources) {
 }
 
 function normalFoodChest(bot, ctx) {
-  return bring.pickChest(bot, ctx, { ...chestState(ctx), maxChestDistance: FOOD_CHEST_RADIUS })
+  return bring.pickChest(bot, ctx, { ...chestState(ctx, 1, bot, true), maxChestDistance: FOOD_CHEST_RADIUS })
 }
 
-function chestState(ctx, want = 1, bot = null) {
+// Only a directly visible, in-range container proves a previously failed walk unnecessary.
+function directChest(bot, p) {
+  const b = bot?.entity?.position
+  if (!b || Math.hypot(b.x - p.x, b.y - p.y, b.z - p.z) > 4) return false
+  try {
+    const block = bot.blockAt(new Vec3(p.x, p.y, p.z))
+    return ['chest', 'trapped_chest', 'barrel'].includes(block?.name) && bot.canSeeBlock(block)
+  } catch (_) { return false }
+}
+
+function chestState(ctx, want, bot, normalOnly = false) {
   if (!Array.isArray(ctx.foodRecoveryChestSeen)) ctx.foodRecoveryChestSeen = []
-  const rotten = !!bot && require('../reflexes').lastResortOk(bot, ctx)
-  const w = (f) => bot ? withWheat(bot, f) : f
+  const rotten = !normalOnly && require('../reflexes').lastResortOk(bot, ctx)
+  const w = (f) => normalOnly ? f : withWheat(bot, f)
   const wants = w(rotten ? orRotten : isEdible)
   const since = Math.max(ctx.foodRecovery?.endedAt || 0, (ctx.foodChestDryUntil || 0) - DRY_MS)
   const held = ctx.foodChestFailures?.until > Date.now() ? ctx.foodChestFailures.endpoints : null
   const freshStock = new Map()
-  const checkRefills = bot && since > 0 && !ctx.foodRecovery?.valid
-  if (checkRefills || held) {
-    for (const c of ctx.chests || []) {
-      const key = chestKeyOf(c)
-      const lastFailure = held?.get(key)
-      if ((lastFailure != null || checkRefills) && c?.at > (lastFailure ?? since) && chestHope(ctx, c, wants) === 2) freshStock.set(key, c.at)
+  const checkRefills = !normalOnly && since > 0 && !ctx.foodRecovery?.valid
+  const failedRoutes = new Set()
+  const reachable = new Set()
+  const now = Date.now()
+  for (const c of ctx.chests || []) {
+    const routeAt = c?.foodNoPathAt
+    const routeHeld = routeAt > 0 && routeAt <= now && now - routeAt < RETRY_MAX_MS
+    if (!checkRefills && !held && !routeHeld) continue
+    const key = chestKeyOf(c)
+    const lastFailure = Math.max(held?.get(key) || 0, routeHeld ? routeAt : 0)
+    if ((lastFailure || checkRefills) && c?.at > (lastFailure || since) && chestHope(ctx, c, wants) === 2) freshStock.set(key, c.at)
+    if (routeHeld) {
+      if (directChest(bot, c)) reachable.add(key)
+      else failedRoutes.add(key)
     }
   }
-  // A newer positive chest read can reopen a previously empty/failed chest.
-  // Ageing a read or losing sight of a chest supplies no new evidence.
-  const chestSeen = freshStock.size ? ctx.foodRecoveryChestSeen.filter((k) => !freshStock.has(k)) : ctx.foodRecoveryChestSeen
+  // Neither losing sight nor ageing a stock read is evidence of a new source.
+  const reopened = (key) => freshStock.has(key) || reachable.has(key)
+  const chestSeen = freshStock.size || reachable.size ? ctx.foodRecoveryChestSeen.filter((k) => !reopened(k)) : ctx.foodRecoveryChestSeen
   return {
-    kind: 'food', phase: 'chestfetch', want, wants, drawWants: w(bot && require('../reflexes').starving(bot) ? orRotten : isEdible),
+    kind: 'food', phase: 'chestfetch', want, wants, drawWants: w(!normalOnly && require('../reflexes').starving(bot) ? orRotten : isEdible),
     have: 0, drop: null, chestSeen, freshStock,
     chestAllowed: (p) => {
       const key = chestKeyOf(p)
-      return freshStock.has(key) || (!held?.has(key) && !(bot && chestsDry(ctx)))
+      return reopened(key) || (!failedRoutes.has(key) && !held?.has(key) && (normalOnly || !chestsDry(ctx)))
     },
-    maxChestDistance: bot && require('../reflexes').starving(bot) ? FOOD_CHEST_RADIUS : HUNGRY_CHEST_RADIUS,
+    maxChestDistance: !normalOnly && require('../reflexes').starving(bot) ? FOOD_CHEST_RADIUS : HUNGRY_CHEST_RADIUS,
   }
 }
 
@@ -201,6 +219,24 @@ function failed(ctx) {
   cancel(ctx, r)
 }
 
+// The shared no-path terminal still has the actual native goal here. A safety
+// interruption or a different goal that happened to run during recovery is no evidence.
+function noteChestNoPath(bot, ctx, goal, now) {
+  const r = ctx.foodRecovery
+  if (!r?.valid || r.phase !== 'chest' || r.chest?.phase !== 'chestfetch' || ctx.foodChestGoal !== goal) return
+  const key = chestKeyOf(goal)
+  if (key === null || key !== r.chest.foodChestTarget) return
+  const spot = rememberChests(ctx, [goal]).find((c) => chestKeyOf(c) === key)
+  if (spot) {
+    // A failed attempt already in open range uses the usual episode backoff.
+    if (directChest(bot, spot)) delete spot.foodNoPathAt
+    else {
+      spot.foodNoPathAt = now
+      console.log(`food recovery chest-route=noPath at=${key} retry_in=${RETRY_MAX_MS / 1000}s`)
+    }
+  }
+}
+
 // Any end of a run that ate nothing (fail, idle no-target, preempt, retry,
 // done with nothing eaten) is a strike: the cooldown doubles on repeats, so a
 // trigger with no workable source cannot restart every tick. Eating resets it.
@@ -256,6 +292,7 @@ function run(bot, ctx) {
     const hasChest = sources.some((key) => key.startsWith('chest:'))
     const phase = sources.includes('bread') ? 'bread' : chestsDry(ctx) && !hasChest ? 'hunt' : 'chest'
     r = ctx.foodRecovery = { valid: true, hungry: hungryRun, sources, chest, phase, startFood: bot.food }
+    r.onNoPath = (goal, now) => noteChestNoPath(bot, ctx, goal, now)
     Object.defineProperty(r, 'bot', { value: bot }) // for cancel()'s ate-check; kept out of JSON logs
     ctx.lastPathStatus = 'none'
     require('../food-rate').note(ctx, 'recoveries')
