@@ -19,10 +19,14 @@ const { failReason } = require('./step')
 
 const STEPS = [[1, 0], [-1, 0], [0, 1], [0, -1]]
 const JOB = '.shelter-shaft-egress'
+const RECOVERIES = '.shelter-shaft-recoveries'
+const MAX_RECOVERIES = 8
 const MAX_RISE = 16
 const POCKET_RADIUS = 6
 const RETRY_MS = 30000
 const PICKUP_MS = 12000
+const CENTER_MARGIN = 0.36 // Half the native player's width plus room for small position corrections.
+const CENTER_MS = 450
 const WALK_KEY = 'shaft-egress-walk'
 const SHALLOW_WALK_KEY = 'shallow-shaft-egress-walk'
 const LEDGE_WALK_KEY = 'shaft-ledge-walk'
@@ -59,10 +63,9 @@ function journalWork(bot, ctx, allowSelfBring = false) {
 
 function allowed(bot, ctx) {
   const s = states.get(ctx)
-  const saved = s?.job
   const shelterExit = ctx.shelter?.dugIn &&
-    (ctx.step === 'shelter' || (saved && localJob(bot, ctx, saved, T.feet(bot), s.repair)))
-  return journalWork(bot, ctx, !!(saved || s?.ledge.job)) &&
+    (ctx.step === 'shelter' || (s && selectShaft(bot, ctx, s, T.feet(bot))))
+  return journalWork(bot, ctx, !!(s?.job || s?.recoveries.flights.length || s?.ledge.job)) &&
     (!ctx.inShelter || shelterExit) && !ctx.retreat && !ctx.capacityBank && !ctx.stockpileInFlight &&
     !ctx.bring?.chestInFlight && !ctx.bring?.fillInFlight && !ctx.bring?.plantInFlight && !ctx.bring?.shearInFlight &&
     !ctx.toolPrepActive && !ctx.castleBuildFlight &&
@@ -231,12 +234,45 @@ function valid(j) {
     (!supports.length ? pending.y === base.y : pending.y === supports[0] + 1)
 }
 
+function inShaftColumn(j, p) {
+  return p && p.x === j.base.x && p.z === j.base.z && p.y >= j.base.y && p.y <= j.cap.y
+}
+
+function witnesses(j) {
+  const cells = [...j.ring, j.capRef].filter(Boolean)
+  for (const p of [...j.pocket, j.landing, j.exit]) cells.push(T.shift(p, 0, -1), p, T.shift(p, 0, 1))
+  for (let y = j.base.y - 1; y <= j.cap.y + 2; y++) cells.push(atY(j.base, y))
+  return cells
+}
+
+function overlaps(a, b) {
+  return a.world === b.world && (witnesses(a).some(p => inShaftColumn(b, p)) || witnesses(b).some(p => inShaftColumn(a, p)))
+}
+
+function readRecoveries(bot, primary) {
+  const recoveries = { flights: [], error: false }
+  try {
+    const saved = record.read(bot, RECOVERIES)
+    if (saved === null) return recoveries
+    if (saved.v !== 1 || !Array.isArray(saved.jobs) || saved.jobs.length > MAX_RECOVERIES || !saved.jobs.every(valid) ||
+        saved.jobs.some((j, i) => (primary && overlaps(j, primary)) || saved.jobs.slice(0, i).some(other => overlaps(j, other)))) {
+      throw Error('invalid shaft recovery registry')
+    }
+    recoveries.flights = saved.jobs.map(job => ({ job, queue: recoveries, active: false, epoch: 0 }))
+  } catch (_) {
+    recoveries.error = true
+    console.log('shaft egress held: unreadable or overlapping recovery journals')
+  }
+  return recoveries
+}
+
 function state(bot, ctx) {
   let s = states.get(ctx)
   if (!s) {
     s = { active: false, epoch: 0, job: null }
-    try { s.job = record.read(bot, JOB); if (s.job && !valid(s.job)) throw Error('invalid shaft journal') }
+    try { s.job = record.read(bot, JOB); if (s.job !== null && !valid(s.job)) throw Error('invalid shaft journal') }
     catch (_) { s.job = null; s.error = true; console.log('shaft egress held: unreadable journal') }
+    s.recoveries = readRecoveries(bot, s.job)
     s.shallow = { file: shallow.FILE, active: false, epoch: 0 }
     try {
       s.shallow.job = record.read(bot, shallow.FILE)
@@ -253,7 +289,18 @@ function state(bot, ctx) {
 }
 
 function save(bot, s, next) {
-  if (!record.write(bot, s.file || JOB, next)) { s.error = true; return false }
+  if (s.queue) {
+    if (s.retired) return false
+    const present = s.queue.flights.includes(s)
+    const jobs = s.queue.flights.map(f => f === s ? next : f.job).filter(Boolean)
+    if (next && !present) jobs.push(next)
+    if (!record.write(bot, RECOVERIES, { v: 1, jobs })) { s.error = true; return false }
+    if (next && !present) s.queue.flights.push(s)
+    if (!next) {
+      s.retired = true
+      s.queue.flights = s.queue.flights.filter(f => f !== s)
+    }
+  } else if (!record.write(bot, s.file || JOB, next)) { s.error = true; return false }
   s.job = next
   return true
 }
@@ -264,11 +311,12 @@ function stopWalk(bot, ctx) {
 
 function suspend(bot, ctx) {
   const s = states.get(ctx)
-  for (const flight of [s, s?.shallow, s?.ledge]) {
+  for (const flight of [s, ...(s?.recoveries.flights || []), s?.shallow, s?.ledge]) {
     if (!flight?.active) continue
     flight.active = false
     flight.epoch++
     stopWalk(bot, ctx)
+    releaseCenter(bot, flight)
     if (flight.jumping) bot.setControlState?.('jump', false)
     if (flight.digging) bot.stopDigging?.()
   }
@@ -300,7 +348,7 @@ function current(bot, ctx, s, j) {
 }
 
 function ownedJournal(bot, ctx, j) {
-  return !!j && j.owner === bot.username && j.world === T.identity(bot) && j.project === ctx.castle.fleetId
+  return !!j && j.owner === bot.username && j.world === T.identity(bot) && j.project === ctx.castle?.fleetId
 }
 
 function nearbyJob(bot, ctx, j, here) {
@@ -319,6 +367,41 @@ function localJob(bot, ctx, j, here, repair) {
   return !(here.y > j.landing.y && (here.x !== j.base.x || here.z !== j.base.z) &&
     bot.entity.onGround === true && changedRingCell(bot, j) &&
     T.stance(bot, here) && clearSky(bot, here))
+}
+
+function ordinaryFlights(s) { return [s, ...s.recoveries.flights] }
+
+function exactShaftPose(j, here) {
+  return inShaftColumn(j, here) || T.same(j.landing, here) || T.same(j.exit, here) || j.pocket.some(p => T.same(p, here))
+}
+
+function ownsShaftMotion(bot, ctx, primary, s) {
+  return s.busy || (primary.selected === s && ctx.lastGoalKey === WALK_KEY && !!ctx.temporaryEgressGoal &&
+    ctx.temporaryEgressGoal === bot.pathfinder?.goal)
+}
+
+function selectShaft(bot, ctx, primary, here) {
+  let exact = null, nearby = null
+  for (const s of ordinaryFlights(primary)) {
+    if (!localJob(bot, ctx, s.job, here, s.repair)) continue
+    if (ownsShaftMotion(bot, ctx, primary, s)) return s
+    if (exactShaftPose(s.job, here)) exact ||= s
+    nearby ||= s
+  }
+  return exact || nearby
+}
+
+function admissionBlock(primary, j) {
+  const flights = ordinaryFlights(primary)
+  if (primary.error || primary.recoveries.error || primary.shallow.error || primary.ledge.error ||
+      flights.some(s => s.error)) return 'another recovery journal is unreadable'
+  if (flights.some(s => s.busy)) return 'another shaft interaction is settling'
+  if (primary.job && primary.recoveries.flights.length >= MAX_RECOVERIES) return 'shaft recovery journal registry is full'
+  const shallowJob = primary.shallow.job
+  const ledgeJob = primary.ledge.job
+  if (flights.some(s => s.job && overlaps(s.job, j)) || (shallowJob && overlaps(shallowJob, j)) ||
+      (ledgeJob?.world === j.world && ledgeJob.baseline.some(p => inShaftColumn(j, p)))) return 'another recovery overlaps this shaft'
+  return null
 }
 
 function loadIncident(bot, ctx, s, here) {
@@ -387,9 +470,8 @@ function reserved(bot, ctx) {
   loadIncident(bot, ctx, s, here)
   if (!s.error && awaitingGrass(s.repair)) {
     observeIncident(bot, ctx, s)
-    return false
   }
-  return !s.error && localJob(bot, ctx, s.job, here, s.repair) && fleet.isCurrent(bot, ctx.castle)
+  return !!selectShaft(bot, ctx, s, here) && fleet.isCurrent(bot, ctx.castle)
 }
 
 function reclosed(bot, j) {
@@ -421,7 +503,7 @@ function priority(bot, ctx) {
   const here = T.feet(bot)
   const s = state(bot, ctx)
   return ((!s.shallow.error && ownedJournal(bot, ctx, s.shallow.job) && shallow.local(s.shallow.job, here, ownsShallowWalk(bot, ctx, s.shallow.job))) ||
-    (!s.error && localJob(bot, ctx, s.job, here, s.repair)) || knownDawn(bot, ctx, here) ||
+    selectShaft(bot, ctx, s, here) || knownDawn(bot, ctx, here) ||
     (!s.job && !s.shallow.job && !s.ledge.job && ledgeCandidate(bot, ctx, s.ledge, here, Date.now()))) && fleet.isCurrent(bot, ctx.castle)
 }
 
@@ -485,6 +567,10 @@ function jumpSupport(bot, ctx, s, here, now, action) {
     const epoch = s.epoch
     await bot.equip(dirt, 'hand')
     if (!live() || !grounded(bot, here) || bot.heldItem?.name !== 'dirt') return
+    if (!await centerShaft(bot, s, here, footing, live)) {
+      if (live()) hold(bot, ctx, s, now, 'cannot center above the verified shaft footing')
+      return
+    }
     const rising = () => {
       const p = bot.entity.position
       return bot.entity.onGround === false && Math.floor(p.x) === here.x && Math.floor(p.z) === here.z &&
@@ -512,6 +598,38 @@ function jumpSupport(bot, ctx, s, here, now, action) {
   }, target, check)
 }
 
+function centered(bot, here) {
+  const p = bot.entity.position
+  const inset = (n, cell) => n >= cell + CENTER_MARGIN && n <= cell + 1 - CENTER_MARGIN
+  return inset(p.x, here.x) && inset(p.z, here.z)
+}
+
+function releaseCenter(bot, s) {
+  if (!s.centering) return
+  bot.setControlState('forward', false)
+  if (!s.centering.sneak) bot.setControlState('sneak', false)
+  s.centering = null
+}
+
+async function centerShaft(bot, s, here, footing, live) {
+  const safe = () => live() && grounded(bot, here) && !bot.entity.isInWater &&
+    T.at(bot, T.shift(here, 0, -1))?.stateId === footing && exactAir(bot, here) && exactAir(bot, T.shift(here, 0, 1))
+  if (!safe()) return false
+  if (centered(bot, here)) return true
+  if (typeof bot.lookAt !== 'function' || bot.getControlState?.('forward')) return false
+  await bot.lookAt(new Vec3(here.x + 0.5, here.y + 1.6, here.z + 0.5), true)
+  if (!safe()) return false
+  s.centering = { sneak: bot.getControlState?.('sneak') }
+  try {
+    bot.setControlState('sneak', true)
+    bot.setControlState('forward', true)
+    const until = Date.now() + CENTER_MS
+    while (s.centering && safe() && !centered(bot, here) && Date.now() < until) await delay(25)
+  } finally { releaseCenter(bot, s) }
+  await delay(100)
+  return safe() && centered(bot, here)
+}
+
 function dig(bot, ctx, s, target, here, now, opening = false) {
   const j = s.job
   const b = T.at(bot, target)
@@ -527,10 +645,14 @@ function dig(bot, ctx, s, target, here, now, opening = false) {
   const pickupSlot = () => bot.inventory.emptySlotCount?.() > 0
   if (relyingOnDrop && (!/_pickaxe$/.test(tool?.name || '') || !pickupSlot())) return hold(bot, ctx, s, now, 'cap pickup needs a working pick or an inventory slot')
   return mutate(bot, ctx, s, now, async live => {
+    if (opening && !await centerShaft(bot, s, here, footing, live)) {
+      if (live()) hold(bot, ctx, s, now, 'cannot center above the verified shaft footing')
+      return
+    }
     if (tool) await bot.equip(tool, 'hand')
     const canRestore = () => relyingOnDrop ? /_pickaxe$/.test(bot.heldItem?.name || '') && pickupSlot() : !!replacement()
     const safe = () => live() && grounded(bot, here) && matches(bot, floor) && T.at(bot, target)?.stateId === expected &&
-      !T.occupied(bot, target) && (opening ? (here.y === target.y - 2 && canRestore()) :
+      !T.occupied(bot, target) && (opening ? (here.y === target.y - 2 && centered(bot, here) && canRestore()) :
         (j.supports.includes(target.y) && (outside || here.y === target.y + 2)))
     if (!safe()) return
     const pending = { op: opening ? 'open' : 'clear', y: target.y }
@@ -877,43 +999,54 @@ function ledgeTick(bot, ctx, parent, here, now, arm) {
 
 function tick(bot, ctx, now, covered) {
   if (!allowed(bot, ctx)) { suspend(bot, ctx); return null }
-  const s = state(bot, ctx)
+  const parent = state(bot, ctx)
   const here = T.feet(bot)
   const dawn = knownDawn(bot, ctx, here)
   const arm = (covered && failReason(ctx.stepStatus) === 'castle-surface-route') || dawn
-  const armLedge = !dawn && (arm || ledgeCandidate(bot, ctx, s.ledge, here, now))
-  if (!s.job && !s.shallow.job && !s.ledge.job && !arm && !armLedge) return null
+  const armLedge = !dawn && (arm || ledgeCandidate(bot, ctx, parent.ledge, here, now))
+  if (!parent.job && !parent.recoveries.flights.length && !parent.shallow.job && !parent.ledge.job && !arm && !armLedge) return null
   if (!fleet.isCurrent(bot, ctx.castle)) { suspend(bot, ctx); return null }
   if (!here) return null
-  const newer = shallowTick(bot, ctx, s, here, now)
+  const newer = shallowTick(bot, ctx, parent, here, now)
   if (newer) return true
-  const cutFree = ledgeTick(bot, ctx, s, here, now, armLedge && !arm)
+  loadIncident(bot, ctx, parent, here)
+  let s = selectShaft(bot, ctx, parent, here)
+  const cutFree = ledgeTick(bot, ctx, parent, here, now, armLedge && !arm && !s)
   if (cutFree) return true
-  if (!s.job && !arm) return null
-  loadIncident(bot, ctx, s, here)
-  if (s.job && !s.error && !localJob(bot, ctx, s.job, here, s.repair)) { suspend(bot, ctx); return null }
-  if (s.job && bot.pathfinder?.goal && (ctx.lastGoalKey !== WALK_KEY || bot.pathfinder.goal !== ctx.temporaryEgressGoal)) {
-    bot.pathfinder.setGoal(null)
-  }
-  if (s.error || s.busy || now < (s.retryAt || 0) || !bot.entity.onGround) return (!!s.job && !s.error) || dawn || null
-  if (!s.job) {
+  const canPlan = arm && bot.entity.onGround && (!s || (!exactShaftPose(s.job, here) && !ownsShaftMotion(bot, ctx, parent, s))) &&
+    (!T.same(parent.admission?.here, here) || now >= parent.admission.retryAt)
+  if (canPlan) {
+    if (!T.same(parent.admission?.here, here)) parent.admission = { here }
+    const admission = parent.admission
+    admission.retryAt = now + RETRY_MS
     const j = plan(bot, ctx, here)
-    if (!j) {
-      if (armLedge && ledgeTick(bot, ctx, s, here, now, true)) return true
-      hold(bot, ctx, s, now, 'no verified owned or restorable natural shaft cap')
+    if (!j && !s) {
+      if (armLedge && ledgeTick(bot, ctx, parent, here, now, true)) return true
+      hold(bot, ctx, admission, now, 'no verified owned or restorable natural shaft cap')
       return dawn || null
     }
-    const dirtNeeded = j.cap.y - j.base.y + 1 + (j.cap.name === 'dirt' ? 1 : 0)
-    const spare = item(bot, j.cap.name)
-    const capDrop = j.cap.name === 'cobblestone' && bot.inventory.emptySlotCount?.() > 0 &&
-      /_pickaxe$/.test(bot.pathfinder.bestHarvestTool?.(T.at(bot, j.cap))?.name || '')
-    if (countDirt(bot) < dirtNeeded || (!spare && !capDrop)) {
-      hold(bot, ctx, s, now, 'complete climb or exact cap replacement stock unavailable')
-      return dawn || null
+    const blocked = j && admissionBlock(parent, j)
+    if (blocked && !s) hold(bot, ctx, admission, now, blocked)
+    if (j && !blocked) {
+      const dirtNeeded = j.cap.y - j.base.y + 1 + (j.cap.name === 'dirt' ? 1 : 0)
+      const spare = item(bot, j.cap.name)
+      const capDrop = j.cap.name === 'cobblestone' && bot.inventory.emptySlotCount?.() > 0 &&
+        /_pickaxe$/.test(bot.pathfinder.bestHarvestTool?.(T.at(bot, j.cap))?.name || '')
+      if (countDirt(bot) < dirtNeeded || (!spare && !capDrop)) {
+        hold(bot, ctx, admission, now, 'complete climb or exact cap replacement stock unavailable')
+        return dawn || null
+      }
+      const queue = parent.recoveries
+      s = parent.job ? { queue, active: false, epoch: 0 } : parent
+      if (!save(bot, s, j)) return dawn || null
+      console.log(`shaft egress started ${T.key(j.base)} cap=${T.key(j.cap)}`)
     }
-    if (!save(bot, s, j)) return dawn || null
-    console.log(`shaft egress started ${T.key(j.base)} cap=${T.key(j.cap)}`)
   }
+  if (!s) { suspend(bot, ctx); return dawn || null }
+  if (bot.pathfinder?.goal && (ctx.lastGoalKey !== WALK_KEY || bot.pathfinder.goal !== ctx.temporaryEgressGoal)) bot.pathfinder.setGoal(null)
+  if (s.busy || now < (s.retryAt || 0) || !bot.entity.onGround) return true
+  if (s.error || parent.error || parent.recoveries.error) return hold(bot, ctx, s, now, 'shaft recovery journal is unreadable')
+  parent.selected = s
   const j = s.job
   s.active = true
   if (s.repair) return repairTick(bot, ctx, s, s.repair, here, now)
