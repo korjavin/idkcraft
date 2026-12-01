@@ -766,7 +766,7 @@ function gocastleGo(facts, bot, ctx) {
     if (lowHpGated(bot, facts, ctx, true) && threatNear(bot)) return false
     // A live supply trip owns its daytime walk out and back to the quarry entrance.
     if (facts && facts.time === 'day' && ctx.step === 'castlefetch' && ctx.stepStatus === 'running' &&
-        (ctx.castleFetch?.acquire || require('./castle-quarry').active(bot, ctx))) return false
+        ((facts.castle === 'fence-none' && ctx.castleWord?.continuingCraft) || ctx.castleFetch?.acquire || require('./castle-quarry').active(bot, ctx))) return false
     const t = facts && facts.time
     if (t === 'day') return true
     return t === 'dusk' && castleFirst(ctx) && needsClimb(bot) // the tidy trip is day only

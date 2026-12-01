@@ -106,6 +106,7 @@ const QSTANCE_RADIUS = 8 // stance-anchored arm wait: the vetted cell and
 // covers the pick's reads without stalling on the whole leg area
 const QSTANCE_MS = 20000 // per-stance bound: a cache that never warms arms anyway
 const NOGAIN_STRIKES = 8 // digs without the cobble count growing (neuc.51: v2 digs one a second, the pickup trails 1-2 digs; 5 failed live legs)
+const PREP_CRAFT_MS = 45000 // one in-pack post recipe, including its table walk
 const DIG_TIMEOUT_MS = 10000
 // Quarry truth (vmzq.38; neuc.53 rig evidence): granite/diorite/andesite/
 // tuff/calcite/deepslate land as often as cobble and the castle lays them
@@ -1394,7 +1395,15 @@ function craftTick(bot, ctx, f, d) {
   if (d.kind === 'torch' && require('./light').spendableFuel(countItems(bot, (n) => n === 'coal'), countItems(bot, (n) => n === 'charcoal')) <= 0) return false
   let r = null
   try { r = deps.craftItem(bot, ctx, names, CRAFT_COUNT[d.kind] || 1) } catch (_) { r = { done: false } }
-  if (r === 'running') return true
+  if (r === 'running') {
+    const work = ctx.castleWord?.packCraft
+    if (!f.prepCraft && work?.cell.kind === d.kind && isFence(ctx.craftany?.plan?.target || '')) {
+      const run = ctx.craftany
+      f.prepCraft = { ...work, project: ctx.castle, gen: stepGen(ctx), run, until: Date.now() + PREP_CRAFT_MS,
+        stocked: () => packFenceReady(bot, ctx, run.plan.target) }
+    }
+    return true
+  }
   if (r && r.done) { castleMod.noteDecorSource(ctx, d.kind, 'craft'); if (d.kind === 'stairs') ctx.castleStairsMines = 0; return true } // re-check the target next tick
   // idkcraft-pdjx: the failure line used to die here — a craft leg failed
   // with materials on hand and the reason was invisible in the logs.
@@ -1432,6 +1441,15 @@ function packFunds(bot, ctx, d) {
   const names = craftNames(bot, d.kind)
   if (names.length === 0) return false
   try { return !!require('./craftany').planCraft(bot, ctx, names, CRAFT_COUNT[d.kind] || 1).ok } catch (_) { return false }
+}
+
+// A single recipe needs four matching boards, two sticks and possibly a table.
+// Once the table or sticks have been made, protect only the remaining wood cost.
+function packFenceReady(bot, ctx, name) {
+  const plan = require('./craftany').planCraft(bot, ctx, name, CRAFT_COUNT.fence)
+  if (!plan.ok) return false
+  const sticks = countItems(bot, name => name === 'stick')
+  return castleMod.usable(bot, 'planks', ctx) >= 4 + (sticks < 2 ? 2 : 0) + (plan.tableRecipe ? 4 : 0)
 }
 
 // Wood stairs (prod 2026-11-14: failed:no-stairs with planks=enough and no
