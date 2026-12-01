@@ -7,7 +7,7 @@ const forage = require('./forage')
 const { stepDone, stepFailed } = require('../step')
 const { LOW_HP_FOOD, LOW_HP_GATE_MS, lowHpNoFood, needsFood } = require('../health-gate')
 const craftany = require('./craftany')
-const { chestHope, chestKeyOf } = require('./stockpile')
+const { chestHope, chestKeyOf, CHEST_SIGHT_MAX } = require('./stockpile')
 const { Vec3 } = require('vec3')
 
 const RETRY_MS = 60000
@@ -95,10 +95,14 @@ function chestState(ctx, want = 1, bot = null) {
   const w = (f) => bot ? withWheat(bot, f) : f
   const wants = w(rotten ? orRotten : isEdible)
   const since = Math.max(ctx.foodRecovery?.endedAt || 0, (ctx.foodChestDryUntil || 0) - DRY_MS)
+  const held = ctx.foodChestFailures?.until > Date.now() ? ctx.foodChestFailures.endpoints : null
   const freshStock = new Map()
-  if (bot && since > 0 && !ctx.foodRecovery?.valid) {
+  const checkRefills = bot && since > 0 && !ctx.foodRecovery?.valid
+  if (checkRefills || held) {
     for (const c of ctx.chests || []) {
-      if (c && c.at > since && chestHope(ctx, c, wants) === 2) freshStock.set(chestKeyOf(c), c.at)
+      const key = chestKeyOf(c)
+      const lastFailure = held?.get(key)
+      if ((lastFailure != null || checkRefills) && c?.at > (lastFailure ?? since) && chestHope(ctx, c, wants) === 2) freshStock.set(key, c.at)
     }
   }
   // A newer positive chest read can reopen a previously empty/failed chest.
@@ -107,7 +111,10 @@ function chestState(ctx, want = 1, bot = null) {
   return {
     kind: 'food', phase: 'chestfetch', want, wants, drawWants: w(bot && require('../reflexes').starving(bot) ? orRotten : isEdible),
     have: 0, drop: null, chestSeen, freshStock,
-    chestAllowed: bot && chestsDry(ctx) ? (p) => freshStock.has(chestKeyOf(p)) : null,
+    chestAllowed: (p) => {
+      const key = chestKeyOf(p)
+      return freshStock.has(key) || (!held?.has(key) && !(bot && chestsDry(ctx)))
+    },
     maxChestDistance: bot && require('../reflexes').starving(bot) ? FOOD_CHEST_RADIUS : HUNGRY_CHEST_RADIUS,
   }
 }
@@ -205,6 +212,20 @@ function strike(ctx, r) {
   const tried = (r.chest?.chestSeen || []).map(chestSourceKey)
   if (r.hunt?.target) tried.push(`hunt:${r.hunt.target.id}`)
   ctx.foodRecoverySig = [...(r.sources || []), ...current, ...tried]
+  // An external path failure can end chestFetch before its usual stall marks
+  // the chest tried. Keep the actual endpoint across changes of nearest chest.
+  const key = r.phase === 'chest' && r.chest?.phase === 'chestfetch' && r.chest.foodChestTarget
+  if (key) {
+    const now = Date.now()
+    const endpoints = ctx.foodChestFailures?.until > now ? ctx.foodChestFailures.endpoints : new Map()
+    endpoints.delete(key)
+    endpoints.set(key, now)
+    if (endpoints.size > CHEST_SIGHT_MAX + 1) endpoints.delete(endpoints.keys().next().value) // plus the home chest
+    ctx.foodChestFailures = { endpoints, until: ctx.foodRecoveryRetryAt }
+    // A changed pose may expose another chest while this walk is failing.
+    // A source observed but never attempted is still a valid alternative.
+    ctx.foodRecoverySig = ctx.foodRecoverySig.filter((s) => !s.startsWith('chest:') && !s.startsWith('stocked:'))
+  }
   console.log(`food recovery cooldown strikes=${n} retry_in=${Math.round(ms / 1000)}s`)
 }
 
@@ -213,8 +234,10 @@ function cancel(ctx, r) {
   if (r.valid) r.endedAt = Date.now()
   if (r.valid && !r.noStrike) {
     const b = r.bot
-    if (b && (b.food > r.startFood || hasMeal(b, ctx))) ctx.foodRecoveryFails = 0
-    else strike(ctx, r)
+    if (b && (b.food > r.startFood || hasMeal(b, ctx))) {
+      ctx.foodRecoveryFails = 0
+      ctx.foodChestFailures = null
+    } else strike(ctx, r)
   }
   r.valid = false
   if (r.bread && ctx.craftany && ctx.craftany.key === 'breadx1') ctx.craftany = null
@@ -380,6 +403,11 @@ function harvestTick(bot, ctx, r, done) {
     .finally(() => { hv.busy = false })
 }
 
-require('../reflexes').setFoodChestProbe(normalFoodChest)
+require('../reflexes').setFoodChestProbe(normalFoodChest, (ctx) => {
+  if (!ctx.foodChestFailures) return
+  ctx.foodChestFailures = null
+  ctx.foodRecoveryFails = 0
+  ctx.foodRecoveryRetryAt = 0
+})
 
 module.exports = { run, needed, available, invalidate, failed, normalFoodChest, safeHunt, RETRY_MS, HUNGRY_FOOD, HUNGRY_WANT }

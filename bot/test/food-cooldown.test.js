@@ -140,6 +140,50 @@ it('a different reachable stocked chest reopens the cooldown', (t) => {
   assert.equal(ctx.lastGoalKey, 'bring-chest:7,64,0')
 })
 
+it('the two failed endpoints stay held through the growing cooldown independent of body position', (t) => {
+  const { bot, ctx } = recoveryWorld(t)
+  ctx.chests.push({ ...CHEST_B })
+  failPath(bot, ctx)
+  assert.equal(fr.normalFoodChest(bot, ctx).pos.x, CHEST_B.x)
+  assert.equal(fr.available(bot, ctx, CRITICAL), true)
+  bot.entity.position = new Vec3(8, 64, 0)
+  failPath(bot, ctx)
+  const until = ctx.foodRecoveryRetryAt
+  t.mock.method(Date, 'now', () => until - 1)
+  ctx.chests[0].at = Date.now()
+  ctx.chests[0].contents = {}
+  for (const x of [0, 8, 0]) {
+    bot.entity.position = new Vec3(x, 64, 0)
+    assert.equal(fr.normalFoodChest(bot, ctx), null)
+    assert.equal(fr.available(bot, ctx, CRITICAL), false)
+    assert.equal(ctx.foodRecoveryRetryAt, until)
+  }
+  // The rejection is specific to autonomous food recovery.
+  assert.ok(require('../src/behaviours/bring').pickChest(bot, ctx, { kind: 'food' }))
+  t.mock.method(Date, 'now', () => until)
+  assert.ok(fr.normalFoodChest(bot, ctx))
+  assert.equal(fr.available(bot, ctx, CRITICAL), true)
+})
+
+it('a verified refill can predate failure at another endpoint and still reopen its own position', (t) => {
+  const { bot, ctx } = recoveryWorld(t)
+  ctx.chests.push({ ...CHEST_B })
+  failPath(bot, ctx)
+  assert.equal(fr.available(bot, ctx, CRITICAL), true)
+  fr.run(bot, ctx)
+  assert.equal(ctx.lastGoalKey, 'bring-chest:7,64,0')
+  // The first chest was read again while the second walk was in progress.
+  ctx.chests[0].at = Date.now() + 10
+  ctx.chests[0].contents = { bread: 2 }
+  t.mock.method(Date, 'now', () => 1000020)
+  require('../src/step').stepFailed(ctx, 'unreachable')
+  fr.failed(ctx)
+  assert.equal(fr.normalFoodChest(bot, ctx).pos.x, CHEST_A.x)
+  assert.equal(fr.available(bot, ctx, CRITICAL), true)
+  fr.run(bot, ctx)
+  assert.equal(ctx.lastGoalKey, 'bring-chest:4,64,0')
+})
+
 it('prey that the survival executor rejects does not lift the cooldown', (t) => {
   const { bot, ctx } = recoveryWorld(t)
   failPath(bot, ctx)
