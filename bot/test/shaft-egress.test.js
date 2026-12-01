@@ -12,6 +12,7 @@ const enclosed = require('../src/enclosed')
 const record = require('../src/shaft-egress-record')
 const shaft = require('../src/shaft-egress')
 const incident = require('../src/shaft-incident-repair')
+const ledge = require('../src/shaft-ledge-route')
 
 const id = { stone: 1, air: 0, grass_block: 9, dirt: 10, cobblestone: 14 }
 const cap = new Vec3(10, 63, 0)
@@ -98,6 +99,87 @@ async function advance(bot, ctx, now) {
   await new Promise(resolve => setImmediate(resolve))
   return result
 }
+
+function ledgeFixture(t) {
+  const f = fixture(t)
+  const { bot, ctx, blocks, inventory } = f
+  const put = (x, y, z, name) => blocks.set(key(new Vec3(x, y, z)), name)
+  for (const [x, z] of [[0, 0], [1, 0], [2, 0], [2, 1]]) {
+    put(x, 58, z, 'air')
+    put(x, 59, z, 'air')
+  }
+  for (let y = 60; y <= 63; y++) put(2, y, 1, 'air')
+  put(2, 64, 1, 'dirt')
+  put(2, 65, 1, 'grass_block')
+  put(3, 61, 1, 'grass_block')
+  for (const y of [62, 63]) put(3, y, 1, 'air')
+  put(4, 62, 1, 'grass_block')
+  put(4, 63, 1, 'air')
+  for (const [x, z] of [[3, 0], [3, 2], [4, 2], [5, 1]]) put(x, 64, z, 'stone')
+  for (const [x, z] of [[4, 2], [5, 1]]) put(x, 65, z, 'stone')
+  for (const [x, z] of [[4, 0], [5, 0], [5, -1], [5, -2]]) put(x, 64, z, 'grass_block')
+  bot.entity.position = new Vec3(0.5, 58, 0.5)
+  ctx.step = 'castle'
+  ctx.stepStatus = 'running'
+  ctx.adoptDone = true
+  ctx.autonomous = true
+  inventory.dirt = 18
+  return { ...f, original: new Map(blocks) }
+}
+
+async function tickUntil(ticker, done) {
+  for (let i = 0; i < 48 && !done(); i++) {
+    await ticker.tick()
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  assert.ok(done(), 'ordinary ticker did not reach expected ledge update')
+}
+
+test('ordinary near-site castle work takes the 3+1 cut-free route and cleans it after lost placement reply', async t => {
+  const { bot, ctx, ticker, blocks, original, pending } = ledgeFixture(t)
+  const place = bot.placeBlock
+  bot.placeBlock = async (ref, ...args) => {
+    await place(ref, ...args)
+    if (ref.position.equals(new Vec3(2, 58, 1))) return new Promise(() => {})
+  }
+  await tickUntil(ticker, () => record.read(bot, ledge.FILE)?.pending?.op === 'place' && bot.entity.position.y === 60)
+  const captured = record.read(bot, ledge.FILE)
+  assert.deepEqual(captured.legs.map(leg => leg.rise), [3, 1])
+  assert.equal(record.read(bot, file), null)
+  assert.deepEqual(pending, [['place', 58, 'dirt'], ['place', 59, 'dirt']])
+
+  bot.placeBlock = place
+  const restartedTicker = createTicker({ bot, brain: stubBrain })
+  restartedTicker.work()
+  Object.assign(bot._tickerCtx, { castle: ctx.castle, step: 'castle', adoptDone: true, autonomous: true })
+  bot.time.timeOfDay = 14500
+  assert.equal((await restartedTicker.tick()).decision.action, 'shaft-hold')
+  assert.deepEqual(record.read(bot, ledge.FILE), captured)
+  bot.time.timeOfDay = 6000
+  await tickUntil(restartedTicker, () => !record.read(bot, ledge.FILE))
+  assert.deepEqual(pending, [['place', 58, 'dirt'], ['place', 59, 'dirt'], ['dig', 58, 'dirt'], ['place', 60, 'dirt'],
+    ['dig', 59, 'dirt'], ['dig', 60, 'dirt'], ['place', 63, 'dirt'], ['dig', 63, 'dirt']])
+  assert.deepEqual(blocks, original)
+})
+
+test('ledge support dispatch respects a peer, changed footing or an explicit stop', async t => {
+  for (const reason of ['peer', 'footing', 'stop']) await t.test(reason, async t => {
+    const { bot, ctx, ticker, blocks, pending } = ledgeFixture(t)
+    const equip = bot.equip
+    let release
+    bot.equip = item => new Promise(resolve => { release = () => resolve(equip(item)) })
+    await tickUntil(ticker, () => !!release)
+    const captured = record.read(bot, ledge.FILE)
+    assert.equal(captured.pending, null)
+    if (reason === 'peer') bot.players.Peer = { username: 'Peer', entity: { position: new Vec3(2.5, 58, 1.5) } }
+    if (reason === 'footing') blocks.set(key(new Vec3(2, 57, 1)), 'dirt')
+    if (reason === 'stop') { ticker.stop(); await ticker.tick(); assert.equal(ctx.paused, true) }
+    release()
+    await new Promise(resolve => setImmediate(resolve))
+    assert.deepEqual(record.read(bot, ledge.FILE), captured)
+    assert.deepEqual(pending, [])
+  })
+})
 
 function incidentFixture(t, aged = false) {
   const f = fixture(t)
