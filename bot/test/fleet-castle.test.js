@@ -990,6 +990,105 @@ test('a successful stone arrival clicks the visible part of the top face from th
     [[key(target), 'up', { x: 0.25, y: 1, z: 0.75 }]])
 })
 
+for (const kind of ['stone', 'planks']) {
+  test(`an unconfirmed ${kind} placement chooses a distinct verified witness`, async t => {
+    const { c, st, pos, put, tick } = heldGroundCourse(t)
+    const { bot, ctx } = c
+    const { cells, at } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
+    const root = pos(34, 3, 34), board = root.offset(-1, 0, 0)
+    const target = kind === 'planks' ? board.offset(-1, 0, 0) : pos(14, 1, 21)
+    const stand = kind === 'planks' ? target.offset(0, -3, 0) : target.offset(0, -1, 1)
+    if (kind === 'planks') {
+      for (let dy = -3; dy <= 0; dy++) put(root.offset(0, dy, 0), 'andesite')
+      put(board, 'oak_planks')
+    } else put(target.offset(0, -1, 0), 'cobblestone')
+    for (const cell of cells) {
+      if (cell.idx !== at.get(key(target)).idx) st.blocked[st.blueprintVersion + ':' + cell.idx] = { retired: true }
+    }
+    const item = { name: kind === 'stone' ? 'andesite' : 'oak_planks', count: 64 }
+    bot.inventory.items = () => [item]
+    bot.equip = async held => { bot.heldItem = held }
+    bot.entity.onGround = true
+    bot.entity.position = stand.offset(0.5, 0, 0.5)
+    const tried = []
+    const priorStrike = { idx: at.get(key(target)).idx, n: 1 }
+    ctx.castleFails = priorStrike
+    bot.placeBlock = async (ref, face, { canPlace }) => {
+      assert.ok(canPlace())
+      assert.equal(key(ref.position.plus(face)), key(target))
+      tried.push(key(bot.entity.position.floored()))
+      if (tried.length === 2) put(target, item.name)
+    }
+    const dispatch = bot.placeBlock
+    bot.placeBlock = async () => { throw Object.assign(Error('slot superseded'), { code: 'STALE_INTERACTION' }) }
+    await tick()
+    assert.ok(!ctx.fleetBuildOptions, 'a stale precondition sent no placement')
+    assert.equal(ctx.castleFails, priorStrike)
+    bot.placeBlock = dispatch
+    await tick()
+    assert.deepEqual(tried, [key(stand)])
+    assert.equal(ctx.castleFails, priorStrike)
+    assert.equal(bot.blockAt(target).name, 'air')
+    await tick()
+    assert.equal(tried.length, 1, 'a successful callback with no world effect must not repeat the same click')
+    const walk = ctx.fleetCastleWalk
+    assert.ok(walk?.goal, 'the alternate has a verified supported landing')
+    const alternate = new Vec3(walk.goal.x, walk.goal.y, walk.goal.z)
+    assert.notEqual(key(alternate), key(stand))
+    bot.entity.position = alternate.offset(0.5, 0, 0.5)
+    await tick()
+    assert.deepEqual(tried, [key(stand), key(alternate)])
+    assert.equal(bot.blockAt(target).name, item.name)
+    assert.equal(st.phase, 'prep')
+  })
+}
+
+test('two unconfirmed choices hold only that target until its world state or retry changes', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  const { c, st, pos, put, tick } = heldGroundCourse(t)
+  const { bot, ctx } = c, target = pos(14, 1, 21), stand = target.offset(0, -1, 1)
+  const { cells, at } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
+  const idx = at.get(key(target)).idx
+  for (const cell of cells) if (cell.idx !== idx) st.blocked[st.blueprintVersion + ':' + cell.idx] = { retired: true }
+  put(target.offset(0, -1, 0), 'cobblestone')
+  bot.entity.position = stand.offset(0.5, 0, 0.5)
+  bot.entity.onGround = true
+  let sent = 0
+  bot.placeBlock = async (_ref, _face, { canPlace }) => {
+    assert.ok(canPlace())
+    sent++
+    throw Object.assign(Error('Server refused: still air'), { code: 'PLACE_UNCONFIRMED' })
+  }
+  await tick()
+  await tick()
+  const g = ctx.fleetCastleWalk.goal
+  bot.entity.position = new Vec3(g.x + 0.5, g.y, g.z + 0.5)
+  await tick()
+  for (let i = 0; i < 3; i++) await tick()
+  assert.equal(sent, 2)
+  assert.match(st.status, /stone at .* still air after 2 placement attempt/)
+  assert.equal(st.blocked[st.blueprintVersion + ':' + idx], undefined)
+  // A changed but still valid support invalidates the old witnesses immediately.
+  put(target.offset(0, -1, 0), 'granite')
+  await tick()
+  assert.equal(sent, 3)
+  // Re-run the normal guards on changed terrain, even during backoff.
+  put(target, 'chest')
+  await tick()
+  assert.equal(sent, 3)
+  put(target, 'air')
+  await tick()
+  assert.equal(sent, 4)
+  t.mock.timers.tick(60000)
+  await tick()
+  assert.equal(sent, 5, 'an unchanged witness may retry once its bounded hold expires')
+  // A matching peer placement also fulfils the target while the retry is held.
+  put(target, 'diorite')
+  await tick()
+  assert.equal(sent, 5)
+  assert.equal(castle.done(bot, at.get(key(target))), true)
+})
+
 test('a held ground-course approach backs off and yields a borrowed goal intact', async t => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
   const { c, pos, tick } = heldGroundCourse(t)
