@@ -587,7 +587,7 @@ const REFLEX_NOPATH_TICKS = 5
 const REFLEX_STALE_MS = 15000
 const REFLEX_REARM = 1.5
 // Returns 'go' (keep moving), or 'stuck' / 'stale' once it gives up.
-function reflexGuard(ctx, key, d, now = Date.now()) {
+function reflexGuard(ctx, key, d, now = Date.now(), away = false, owns = true) {
   const dropped = ctx.reflexDropped && ctx.reflexDropped[key]
   if (dropped != null) {
     if (d > dropped - REFLEX_REARM) return 'dropped'
@@ -595,8 +595,8 @@ function reflexGuard(ctx, key, d, now = Date.now()) {
   }
   let g = ctx.reflexMove
   if (!g || g.key !== key) g = ctx.reflexMove = { key, noPath: 0, bestD: d, bestAt: now }
-  if (d < g.bestD - 0.5) { g.bestD = d; g.bestAt = now }
-  g.noPath = key === ctx.lastGoalKey && ctx.lastPathStatus === 'noPath' ? g.noPath + 1 : 0
+  if (away ? d > g.bestD + 0.5 : d < g.bestD - 0.5) { g.bestD = d; g.bestAt = now }
+  g.noPath = owns && (away || key === ctx.lastGoalKey) && ctx.lastPathStatus === 'noPath' ? g.noPath + 1 : 0
   const why = g.noPath >= REFLEX_NOPATH_TICKS ? 'stuck' : now - g.bestAt >= REFLEX_STALE_MS ? 'stale' : null
   if (!why) return 'go'
   ;(ctx.reflexDropped = ctx.reflexDropped || {})[key] = d
@@ -614,6 +614,14 @@ function entityVisible(bot, e) {
     return !hit
   } catch (_) { return '?' }
 }
+function endFleetFlee(ctx) {
+  const prior = ctx.fleetFlee
+  if (!prior) return
+  if (ctx.reflexMove?.key === prior.key) ctx.reflexMove = null
+  if (ctx.reflexDropped) delete ctx.reflexDropped[prior.key]
+  ctx.fleetFlee = null
+}
+
 function fleeReflex(bot, ctx, state) {
   // rqdj: a creeper outside a closed house cannot reach us; running out is the danger.
   // inShelter alone is not enough (home.js sets it on the open-air night pillar
@@ -645,11 +653,14 @@ function fleeReflex(bot, ctx, state) {
   const range = cc ? CASTLE_CREEPER_RANGE : CREEPER_FLEE_RANGE
   let creeper = null
   try { creeper = (state && state._snap) ? state._creeper : findCreeper(bot, range) } catch (_) { return false }
-  if (!creeper) { ctx.fleeTargetId = null; return false }
   let d
-  try { d = bp.distanceTo(creeper.position) } catch (_) { return false }
-  if (typeof d !== 'number') return false
-  if (d > range) { ctx.fleeTargetId = null; return false }
+  try { d = creeper && bp.distanceTo(creeper.position) } catch (_) { return false }
+  if (!creeper || d > range) {
+    if (ctx.fleetFlee) endFleetFlee(ctx)
+    ctx.fleeTargetId = null
+    return false
+  }
+  if (!Number.isFinite(d)) return false
   let dx = bp.x - creeper.position.x
   let dz = bp.z - creeper.position.z
   if (dx === 0 && dz === 0) dx = 1
@@ -674,7 +685,15 @@ function fleeReflex(bot, ctx, state) {
   const key = `flee:${creeper.id}`
   const p = creeper.position
   ctx.reflexTrigger = `threat=creeper tpos=${Math.round(p.x)},${Math.round(p.y)},${Math.round(p.z)} tdist=${d.toFixed(1)} visible=${entityVisible(bot, creeper)}`
-  const verdict = reflexGuard(ctx, key, d)
+  const fleet = cc && ctx.work && !ctx.paused && !ctx.castle.parked && ctx.castle.fleetProject && process.env.BOT_BODY === 'baritone'
+  if (ctx.fleetFlee && (!fleet || ctx.fleetFlee.key !== key)) endFleetFlee(ctx)
+  const episode = fleet && (ctx.fleetFlee ||= { key })
+  const owns = !!episode?.goal && episode.goal === bot.pathfinder?.goal
+  if (episode && !owns && ctx.reflexMove?.key === key) {
+    ctx.reflexMove = null
+    episode.retryAt = 0
+  }
+  const verdict = reflexGuard(ctx, key, d, Date.now(), !!episode, !episode || owns)
   if (verdict !== 'go') {
     // Fleeing does not work here: hit it when it is in reach (knockback
     // resets the fuse), else hold still and let goal work have the body.
@@ -689,8 +708,26 @@ function fleeReflex(bot, ctx, state) {
   try { moving = !!(bot.pathfinder && typeof bot.pathfinder.isMoving === 'function' && bot.pathfinder.isMoving()) } catch (_) { /* stationary default */ }
   // Re-issue on a new creeper or a stalled executor (the creeper chases, so a
   // finished away-goal is stale); never tear down a running climb-out.
-  if (key !== ctx.lastGoalKey || !moving) {
-    issueGoal(bot, ctx, new goals.GoalNear(nx, bp.y, nz, 1), key, false)
+  if (!moving || (episode ? !owns : key !== ctx.lastGoalKey)) {
+    let goal = new goals.GoalNear(nx, bp.y, nz, 1)
+    if (episode) {
+      const escape = require('./fleet-flee')
+      const failed = owns && ctx.lastPathStatus === 'noPath'
+      const failedLeg = failed && ctx.fleetFleeWalk === episode.goal ? episode.goal : null
+      if ((!episode.retryAt || Date.now() >= episode.retryAt) && (failed || !escape.hasLanding(bot, goal))) {
+        const leg = escape.escapeLeg(bot, p, failedLeg)
+        if (leg) {
+          goal = leg
+          ctx.fleetFleeWalk = leg
+          body.claimBody(bot, ctx, ctx.body?.owner || 'work', { egressWalk: true })
+        }
+        // Unloaded or enclosed terrain must not trigger a scan every fast tick.
+        episode.retryAt = leg ? 0 : Date.now() + 2000
+      }
+      episode.goal = goal
+      ctx.lastPathStatus = 'none' // the next terminal verdict belongs to this new native walk
+    }
+    issueGoal(bot, ctx, goal, key, false)
   }
   if (ctx.fleeTargetId !== creeper.id) {
     ctx.fleeTargetId = creeper.id
