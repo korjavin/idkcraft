@@ -54,6 +54,19 @@ function cave(t, open = true) {
   return { bot, ctx, ticker, targets, menu, openRoute: () => { open = true } }
 }
 
+async function surfaceWaypoint(bot, ctx, ticker, x) {
+  for (let pending = 0; pending < 32; pending++) {
+    assert.equal((await ticker.tick()).decision.action, 'gocastle')
+    assert.equal(ctx.stepStatus, 'running')
+    const goal = bot.pathfinder.goal
+    if (goal) {
+      assert.deepEqual([goal.x, goal.y, goal.z], [x, 49 + x, -2])
+      return { goal, pending }
+    }
+  }
+  assert.fail(`missing surface waypoint ${x}`)
+}
+
 test('ordinary fleet work walks out a known tunnel and rejoins prep through strict grounded waypoints', async t => {
   const { bot, ctx, ticker, targets } = cave(t)
   const start = Date.now()
@@ -67,16 +80,9 @@ test('ordinary fleet work walks out a known tunnel and rejoins prep through stri
   let clock = 0, pending = 0
   t.mock.method(performance, 'now', () => (clock += 10))
   for (let x = 1; x <= 12; x++) {
-    let g
-    for (let tick = 0; tick < 32 && !g; tick++) {
-      const result = await ticker.tick()
-      assert.equal(result.decision.action, 'gocastle')
-      assert.equal(ctx.stepStatus, 'running')
-      g = bot.pathfinder.goal
-      if (!g) pending++
-    }
-    assert.ok(g, `missing surface waypoint ${x}`)
-    assert.deepEqual([g.x, g.y, g.z], [x, 49 + x, -2])
+    const result = await surfaceWaypoint(bot, ctx, ticker, x)
+    pending += result.pending
+    const g = result.goal
     bot.entity.position = new Vec3(g.x + 0.5, g.y, g.z + 0.5)
   }
   assert.ok(pending > 0)
@@ -148,9 +154,7 @@ test('a surfaced body leaves a sealed retry immediately even before its clock op
 
 test('urgent combat stops the live escape waypoint on the same tick', async t => {
   const { bot, ctx, ticker } = cave(t)
-  assert.equal((await ticker.tick()).decision.action, 'gocastle')
-  const old = bot.pathfinder.goal
-  assert.ok(old)
+  const { goal: old } = await surfaceWaypoint(bot, ctx, ticker, 1)
   bot.inventory.items = () => [{ name: 'diamond_sword', count: 1 }]
   bot.heldItem = bot.inventory.items()[0]
   bot.attack = () => {}
@@ -163,9 +167,7 @@ test('urgent combat stops the live escape waypoint on the same tick', async t =>
 
 test('a food emergency can preempt the live surface movement immediately', async t => {
   const { bot, ctx, ticker } = cave(t)
-  assert.equal((await ticker.tick()).decision.action, 'gocastle')
-  const old = bot.pathfinder.goal
-  assert.ok(old)
+  const { goal: old } = await surfaceWaypoint(bot, ctx, ticker, 1)
   bot.food = 2
   bot.health = 7
   t.mock.method(require('../src/behaviours/food-recovery'), 'available', () => true)

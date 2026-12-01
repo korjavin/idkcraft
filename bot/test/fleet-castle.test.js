@@ -1113,3 +1113,88 @@ test('one additional planned deck plank uses the V2 side click only while both s
   assert.equal(st.phase, 'prep')
   assert.equal(bot.blockAt(yard).name, 'grass_block')
 })
+
+test('a grounded fleet builder leaves only its own empty short grass before clicking a deck face', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  const { c, st, pos, put, tick } = heldGroundCourse(t)
+  const { bot, ctx } = c
+  const origin = pos(22, 1, 36), floor = origin.offset(0, -1, 0), head = origin.offset(0, 1, 0)
+  const root = pos(21, 3, 34), target = root.offset(1, 0, 0)
+  for (let dy = -3; dy <= 0; dy++) put(root.offset(0, dy, 0), 'andesite')
+  put(origin, 'short_grass')
+  put(floor, 'grass_block')
+  bot.entity.position = origin.offset(0.5, 0, 0.5)
+  bot.entity.onGround = true
+  const blocks = new Map(), full = [[0, 0, 0, 1, 1, 1]], raw = bot.blockAt.bind(bot)
+  bot.blockAt = p => {
+    const b = raw(p), k = key(p)
+    if (blocks.has(k)) { const patch = blocks.get(k); return patch && { ...b, ...patch } }
+    return b.name === 'short_grass' ? { ...b, boundingBox: 'empty', shapes: [] } : { ...b, shapes: b.name === 'air' ? [] : full }
+  }
+  const wood = { name: 'spruce_planks', count: 16 }
+  bot.inventory.items = () => [wood]
+  bot.equip = async item => { bot.heldItem = item }
+  const move = bot.pathfinder.movements = { canDig: true, allow1by1towers: true }
+  const reserved = new Set()
+  t.mock.method(require('../src/fleet-access-record'), 'snapshot', () => ({ jobs: [], reserved, tail: null }))
+  const funded = () => {
+    t.mock.timers.tick(31000) // ask the ordinary chooser to rescan each changed terrain
+    return castle.peek(bot, st, Date.now(), ctx).independent?.funded === true
+  }
+  for (const [p, patch] of [
+    [origin, { boundingBox: 'block', shapes: full }], [origin, { boundingBox: 'empty', shapes: full }],
+    [origin, { name: 'fern', boundingBox: 'empty', shapes: [] }], [origin, null], [floor, null],
+    [floor, { name: 'magma_block', boundingBox: 'block', shapes: full }],
+    [floor, { boundingBox: 'block', shapes: [[0, 0, 0, 1, 0.5, 1]] }], [head, null],
+    [head, { name: 'stone', boundingBox: 'block', shapes: full }],
+  ]) {
+    blocks.set(key(p), patch)
+    assert.equal(funded(), false)
+    blocks.clear()
+  }
+  bot.entity.onGround = false
+  assert.equal(funded(), false)
+  bot.entity.onGround = true
+  bot.players.Neighbor = { entity: { position: bot.entity.position } }
+  assert.equal(funded(), false)
+  delete bot.players.Neighbor
+  bot.entities = { flying: { type: 'mob', name: 'bee', position: head.offset(0.5, 0, 0.5) } }
+  assert.equal(funded(), false)
+  bot.entities = {}
+  reserved.add(key(floor))
+  assert.equal(funded(), false)
+  reserved.clear()
+  for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    for (const dy of [-1, 0, 1]) blocks.set(key(origin.offset(dx, dy, dz)), { name: 'chest', boundingBox: 'block', shapes: full })
+  }
+  assert.equal(funded(), false, 'no verified dry exit')
+  blocks.clear()
+  for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    blocks.set(key(origin.offset(dx, -1, dz)), { name: 'dirt', boundingBox: 'block', shapes: full })
+    blocks.set(key(origin.offset(dx, 0, dz)), { name: 'short_grass', boundingBox: 'empty', shapes: [] })
+  }
+  assert.equal(funded(), false, 'other grass cannot be a transit cell or stance')
+  blocks.clear()
+  assert.equal(funded(), true)
+  let placed = false
+  bot.placeBlock = async (ref, face, { canPlace }) => {
+    assert.ok(canPlace())
+    assert.deepEqual(ref.position.plus(face), target)
+    assert.equal(bot.blockAt(bot.entity.position.floored()).name, 'air')
+    put(target, wood.name)
+    placed = true
+  }
+  assert.equal(await tick(), 'castle')
+  const walk = ctx.fleetCastleWalk
+  assert.ok(walk?.goal, st.status)
+  assert.equal(placed, false)
+  assert.equal(move.strictNoBreak, true)
+  assert.equal(move.canDig, false)
+  assert.equal(move.allow1by1towers, false)
+  assert.equal(bot.blockAt(walk.goal).name, 'air')
+  bot.entity.position = new Vec3(walk.goal.x + 0.5, walk.goal.y, walk.goal.z + 0.5)
+  assert.equal(await tick(), 'castle')
+  assert.equal(placed, true)
+  assert.equal(st.phase, 'prep')
+  assert.equal(bot.blockAt(origin).name, 'short_grass')
+})
