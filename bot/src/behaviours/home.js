@@ -4,7 +4,7 @@ const Vec3 = require('vec3')
 const { goals } = require('mineflayer-pathfinder')
 const castleData = require('../castle')
 const { HOSTILE_NAMES } = require('../perception')
-const { carryOrderStamp, stepFailed } = require('../step') // oqul.11: was a deferred task.js require
+const { carryOrderStamp, stepDone, stepFailed } = require('../step') // oqul.11: was a deferred task.js require
 const worker = require('../worker')
 const { timeWord } = require('../site')
 // goalFacts(bot, ctx).time without the arbiter (oqul.11): the same word.
@@ -233,7 +233,7 @@ function exitDoorShut(bot, home) {
 // self-advancing, so failing there would re-pick and log every tick.
 function failNoDoor(ctx, st, where) {
   st.phase = 'failed'
-  ctx.stepStatus = 'failed:no-door'
+  stepFailed(ctx, 'no-door')
   console.log(`door missing at ${where}`)
 }
 
@@ -318,7 +318,7 @@ function walkTo(bot, ctx, st, key, goal, arrived) {
     }
     if (st.fails >= MAX_REISSUES) {
       st.phase = 'failed'
-      ctx.stepStatus = 'failed:cannot-reach-home'
+      stepFailed(ctx, 'cannot-reach-home')
       return false
     }
   }
@@ -399,7 +399,7 @@ function stepThrough(bot, ctx, st, legs, arrived, laneDX) {
     st.backing = 0
     try { bot.clearControlStates() } catch (_) { /* body best-effort */ }
     st.phase = 'failed'
-    ctx.stepStatus = 'failed:cannot-reach-home'
+    stepFailed(ctx, 'cannot-reach-home')
     return false
   }
   const last = st.legPos
@@ -559,7 +559,7 @@ function nightHome(bot, ctx) {
 function gohomeTick(bot, ctx, target, state) {
   const home = nightHome(bot, ctx)
   if (!home || !home.site) {
-    ctx.stepStatus = 'failed:no-home'
+    stepFailed(ctx, 'no-home')
     // The walk borrow needs a home site: refresh to release a leaked one.
     try { body.claimBody(bot, ctx, (ctx.body && ctx.body.owner) || 'idle') } catch (_) { /* lease best-effort */ }
     return
@@ -572,7 +572,7 @@ function gohomeTick(bot, ctx, target, state) {
     if (ctx.gohome && ctx.gohome.phase !== 'done') console.log('gohome: home re-opened, yielding to build')
     ctx.gohome = null
     ctx.shelterLeg = null
-    ctx.stepStatus = 'done'
+    stepDone(ctx)
     // A retreat latch on gohome would re-dispatch this instant done under a
     // hostile (revmux 01 minor): drop it so the chain re-asks retreat/pillar.
     if (ctx.retreatLatch && ctx.retreatLatch.action === 'gohome') ctx.retreatLatch = null
@@ -722,7 +722,7 @@ function gohomeTick(bot, ctx, target, state) {
     if (!door || doorOpen(door)) st.phase = 'enter'
     else if ((st.openTicks = (st.openTicks || 0) + 1) > OPEN_TICKS) {
       st.phase = 'failed'
-      ctx.stepStatus = 'failed:door-stuck'
+      stepFailed(ctx, 'door-stuck')
       return
     } else {
       tryToggle(bot, ctx, st, door)
@@ -744,7 +744,7 @@ function gohomeTick(bot, ctx, target, state) {
     if (!door) { failGoneDoor(bot, ctx, st, home, 'gohome-close'); return }
     if (!doorOpen(door)) {
       st.phase = 'done'
-      ctx.stepStatus = 'done'
+      stepDone(ctx)
       ctx.inShelter = true
       // rw4.16: one arrival line per night, never by day — a re-issued
       // done (stale shortcut, retreat re-pick) must not re-chat every
@@ -765,7 +765,7 @@ function gohomeTick(bot, ctx, target, state) {
     // cap as open: fail out and let the latch hand the night to shelter.
     if ((st.closeTicks = (st.closeTicks || 0) + 1) > OPEN_TICKS) {
       st.phase = 'failed'
-      ctx.stepStatus = 'failed:door-stuck'
+      stepFailed(ctx, 'door-stuck')
       return
     }
     tryToggle(bot, ctx, st, door)
@@ -1636,7 +1636,7 @@ function farFromInside(bot, inn) {
 function stay(bot, ctx, target, state) {
   const home = nightHome(bot, ctx)
   if (!home || !home.site) {
-    ctx.stepStatus = 'failed:no-home'
+    stepFailed(ctx, 'no-home')
     return
   }
   if (!ctx.stay || ctx.stay.phase === 'done' || ctx.stay.phase === 'failed') {
@@ -1650,7 +1650,7 @@ function stay(bot, ctx, target, state) {
   // outside with fight suppressed: only the walk-out phases may run while
   // not inside (revmux 01-review loop+goal-4).
   if (!isInside(bot, home) && st.phase !== 'exit' && st.phase !== 'close') {
-    ctx.stepStatus = 'failed:not-inside'
+    stepFailed(ctx, 'not-inside')
     ctx.inShelter = false
     return
   }
@@ -1708,7 +1708,7 @@ function stay(bot, ctx, target, state) {
     if (!door || doorOpen(door)) st.phase = 'exit'
     else if ((st.openTicks = (st.openTicks || 0) + 1) > OPEN_TICKS) {
       st.phase = 'failed'
-      ctx.stepStatus = 'failed:door-stuck' // gohome's 1l9 cap (idkcraft-470s)
+      stepFailed(ctx, 'door-stuck') // gohome's 1l9 cap (idkcraft-470s)
       return
     } else {
       tryToggle(bot, ctx, st, door)
@@ -1734,7 +1734,7 @@ function stay(bot, ctx, target, state) {
     if (!door) { failNoDoor(ctx, st, 'stay-close'); return }
     if (!doorOpen(door)) {
       st.phase = 'done'
-      ctx.stepStatus = 'done'
+      stepDone(ctx)
       ctx.inShelter = false
       // Compose before snapshotting: the line reads the opening, then the
       // report becomes the next opening (haul spans dawn to dawn).
@@ -2114,6 +2114,26 @@ function fieldBedPickup(bot, ctx) {
   setGoal(bot, ctx, 'fieldbed-pickup', new goals.GoalBlock(fb.foot.x, fb.foot.y, fb.foot.z))
   return true
 }
+// A new night or brain restart loses the dig-in phase. Read the occupied
+// pocket before starting another shelter underneath its existing roof.
+function inSealedFleetPit(bot, ctx) {
+  if (!ctx.castle?.fleetProject || ctx.castle.parked || bot.supportsGuardedDig !== true ||
+      bot.entity?.onGround !== true || bot.entity.isInWater || !require('./packroom').ordinaryStorageWork(ctx)) return false
+  const terrain = require('../temporary-egress').terrain
+  const feet = terrain.feet(bot)
+  const stand = feet && terrain.stance(bot, feet)
+  if (!stand || terrain.routeObstruction(bot, [stand])) return false
+  const firm = p => {
+    const b = terrain.at(bot, p)
+    return b?.boundingBox === 'block' && (b.name === 'dirt' || b.name === 'grass_block' || castleData.isStone(b.name))
+  }
+  if (!firm(feet.offset(0, -1, 0)) || !firm(feet.offset(0, 2, 0))) return false
+  for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
+    if ((dx || dz) && (!firm(feet.offset(dx, 0, dz)) || !firm(feet.offset(dx, 1, dz)))) return false
+  }
+  return true
+}
+
 function shelter(bot, ctx, target, state) {
   // Homeless is fine (vmzq.32: goal's castleSiteNight picks it for a
   // homeless castle): home only answers "already inside" and the swim aim.
@@ -2123,7 +2143,7 @@ function shelter(bot, ctx, target, state) {
   // (or the castle covering it) is inside.
   if (home && (home.built === true || home !== ctx.home) && isInside(bot, home)) {
     // Walked in by hand (or a lagged first tick): stay owns the inside.
-    ctx.stepStatus = 'done'
+    stepDone(ctx)
     return
   }
   let time = 'night'
@@ -2133,7 +2153,7 @@ function shelter(bot, ctx, target, state) {
   if (time === 'day') {
     ctx.inShelter = false
     if (fieldBedPickup(bot, ctx)) return
-    ctx.stepStatus = 'done'
+    stepDone(ctx)
     // Compose before snapshotting (stay-close mirror): the line reads the
     // opening, then the report becomes the next opening.
     let line = ''
@@ -2151,10 +2171,21 @@ function shelter(bot, ctx, target, state) {
   ensureNight(bot, ctx) // idempotent: the tally opens once, like gohome/stay
   if (!ctx.shelter || typeof ctx.shelter !== 'object') ctx.shelter = {}
   const st = ctx.shelter
-  if (!st.pillared && !st.dig && !ctx.recovery && fieldBedTick(bot, ctx, home, st, time)) {
-    logShelterPhase(bot, ctx, st, 'field-bed', state)
-    ctx.inShelter = false
-    return
+  if (!st.pillared && !st.dig && !ctx.recovery) {
+    if (inSealedFleetPit(bot, ctx)) {
+      st.dugIn = true
+      ctx.inShelter = true
+      logShelterPhase(bot, ctx, st, 'dug-in', state)
+      holdStill(bot, ctx)
+      return
+    }
+    // Constructed pits set pillared. An observed pit is checked each tick.
+    if (st.dugIn) { st.dugIn = false; ctx.inShelter = false }
+    if (fieldBedTick(bot, ctx, home, st, time)) {
+      logShelterPhase(bot, ctx, st, 'field-bed', state)
+      ctx.inShelter = false
+      return
+    }
   }
   try {
     const bp = botPos(bot)
@@ -2608,7 +2639,7 @@ function failMeet(bot, ctx, status) {
 // sheltered, one line out loud. Restores the walk's borrowed canDig.
 function arriveMeet(bot, ctx, order) {
   order.phase = 'hold'
-  ctx.stepStatus = 'done'
+  stepDone(ctx)
   ctx.inShelter = true
   try { body.claimBody(bot, ctx, (ctx.body && ctx.body.owner) || 'idle') } catch (_) { /* lease best-effort */ }
   try { bot.chat('home') } catch (_) { /* chat best-effort */ }
