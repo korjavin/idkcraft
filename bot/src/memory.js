@@ -16,6 +16,7 @@ const resources = require('./resources')
 const danger = require('./danger')
 const { savedProject } = require('./fun-project-plan')
 const fleet = require('./fleet-castle')
+const foodRoutes = require('./food-route-memory')
 const { fileFor, safeName, worldKey } = require('./memory-location')
 
 const VERSION = 1
@@ -526,12 +527,13 @@ function snapshot(bot, ctx, now) {
   try {
     if (Array.isArray(ctx.chests)) chests = chestSpotsOf(ctx.chests)
   } catch (_) { /* chests best-effort */ }
+  const foodChestRoutes = Array.isArray(ctx.foodChestRoutes) ? foodRoutes.routesOf(ctx.foodChestRoutes, t) : undefined
   // Episodes (8hpy.5): undefined for a ctx that never recorded — save keeps the file's list.
   const episodes = Array.isArray(ctx.episodes) ? require('./episodes').of(ctx.episodes) : undefined
   // Farm (qphv.1): undefined for a ctx without one — save keeps the file's record.
   const farm = farmOf(ctx.farmBuild) || undefined
   const funProject = savedProject(ctx.funProject) || undefined
-  return { v: VERSION, world, savedAt: t, homes, resources: items, visited, danger: spots, follow, gear, castle, fleetCastle, sheep, flat, chests, episodes, farm, funProject }
+  return { v: VERSION, world, savedAt: t, homes, resources: items, visited, danger: spots, follow, gear, castle, fleetCastle, sheep, flat, chests, foodChestRoutes, episodes, farm, funProject }
 }
 
 // Gear ledger maps, sanitized both ways (own write, but a hand-edited
@@ -589,7 +591,7 @@ function save(bot, ctx, file, now) {
     // An empty snapshot carries no information (revmux 01-review): writing
     // it would clobber a real file with nothing — e.g. an 'end' before the
     // spawn handler ever restored. Skip the write entirely.
-    const empty = !doc.homes.length && !doc.resources.length && !doc.visited.length && !doc.danger.length && !doc.follow && !doc.gear && !doc.castle && !doc.fleetCastle && !doc.sheep && !doc.flat && !(doc.chests && doc.chests.length) && !(doc.episodes && doc.episodes.length) && !doc.farm && !doc.funProject
+    const empty = !doc.homes.length && !doc.resources.length && !doc.visited.length && !doc.danger.length && !doc.follow && !doc.gear && !doc.castle && !doc.fleetCastle && !doc.sheep && !doc.flat && !(doc.chests && doc.chests.length) && !doc.foodChestRoutes?.length && !(doc.episodes && doc.episodes.length) && !doc.farm && !doc.funProject
     f = file || fileFor(process.env, bot && bot.username)
     let prev = null
     try {
@@ -618,13 +620,16 @@ function save(bot, ctx, file, now) {
     // Chests: an unrestored ctx (undefined) never wipes the file's record.
     const prevChests = prev && prev.v === VERSION && prev.world === doc.world ? chestSpotsOf(prev.chests) : null
     if (doc.chests === undefined && prevChests && prevChests.length) doc.chests = prevChests
+    const prevRoutes = prev?.v === VERSION && prev.world === doc.world ? foodRoutes.fromDocument(prev, doc.savedAt) : []
+    const clearedRoutes = prevRoutes.length > 0 && doc.foodChestRoutes?.length === 0
+    if (doc.foodChestRoutes === undefined && prevRoutes.length) doc.foodChestRoutes = prevRoutes
     if (doc.farm === undefined && prev && prev.v === VERSION && prev.world === doc.world && farmOf(prev.farm)) doc.farm = farmOf(prev.farm)
     if (doc.funProject === undefined && prev && prev.v === VERSION && prev.world === doc.world) doc.funProject = savedProject(prev.funProject) || undefined
     if (doc.episodes === undefined && prev && prev.v === VERSION && prev.world === doc.world && Array.isArray(prev.episodes)) doc.episodes = prev.episodes
     // Another world's flat would make main() rejoin an empty server forever
     // (hasFlat cannot check the world before login): replace that file.
     const staleFlat = !!(prev && prev.flat && !prevFlat)
-    if (empty && !staleFlat && !(prevFollow && doc.follow === null) && !(prevCastle && doc.castle === null) && !(prevFleet && doc.fleetCastle === null) && !(prevFlat && doc.flat === null)) return false
+    if (empty && !clearedRoutes && !staleFlat && !(prevFollow && doc.follow === null) && !(prevCastle && doc.castle === null) && !(prevFleet && doc.fleetCastle === null) && !(prevFlat && doc.flat === null)) return false
     tmp = `${f}.tmp-${process.pid}`
     fs.writeFileSync(tmp, JSON.stringify(doc))
     fs.renameSync(tmp, f)
@@ -686,6 +691,7 @@ function restore(bot, ctx, file, now) {
     // Remembered chests (0jvh follow-up): only a non-empty record lands
     // (the visited/danger pattern) — an empty list leaves ctx.chests
     // untouched, so nothing ever invents an empty array over one.
+    ctx.foodChestRoutes = foodRoutes.fromDocument(doc, t)
     const chests = chestSpotsOf(doc.chests)
     if (chests.length) {
       ctx.chests = chests

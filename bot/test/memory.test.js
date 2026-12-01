@@ -443,6 +443,46 @@ describe('followName persistence (idkcraft-p4s)', () => {
   })
 })
 
+describe('terminal food route memory', () => {
+  it('migrates only recent same-world legacy stamps and keeps a cleared route cleared', () => {
+    const now = Date.now()
+    const routes = require('../src/food-route-memory')
+    const recent = { x: 1, y: 25, z: 3, foodNoPathAt: now - 1000 }
+    const expired = { ...recent, x: 2, foodNoPathAt: now - routes.HOLD_MS }
+    const bot = botAt(SPAWN_A)
+    assert.ok(memory.save(bot, { chests: [expired, recent] }, file, now))
+    const ctx = {}
+    assert.ok(memory.restore(bot, ctx, file, now))
+    assert.deepEqual(ctx.foodChestRoutes, [recent])
+    assert.equal(memory.restore(botAt(SPAWN_B), {}, file, now), null)
+    // An early save from an unrestored context preserves the legacy failure
+    // even when a fresh discovery replaces the original sightings.
+    assert.ok(memory.save(bot, { chests: [{ x: 7, y: 65, z: 1 }] }, file, now))
+    const restored = {}
+    assert.ok(memory.restore(bot, restored, file, now))
+    assert.deepEqual(restored.foodChestRoutes, [recent])
+    assert.ok(memory.save(bot, { chests: [], foodChestRoutes: [] }, file, now))
+    const cleared = {}
+    assert.ok(memory.restore(bot, cleared, file, now))
+    assert.deepEqual(cleared.foodChestRoutes, [])
+  })
+
+  it('stores the newest 32 distinct valid failures even when no sightings remain', () => {
+    const now = Date.now()
+    const candidate = (n) => ({ x: n, y: 30, z: 0, foodNoPathAt: now - 100 + n })
+    const newer = { ...candidate(1), foodNoPathAt: now }
+    const rows = [...Array.from({ length: 33 }, (_, i) => candidate(i)), newer,
+      { ...newer, x: 2.5 }, { ...newer, x: 100, foodNoPathAt: now + 100000 }]
+    const bot = botAt(SPAWN_A)
+    assert.ok(memory.save(bot, { foodChestRoutes: rows }, file, now))
+    const ctx = {}
+    assert.ok(memory.restore(bot, ctx, file, now))
+    assert.equal(ctx.foodChestRoutes.length, 32)
+    assert.deepEqual(ctx.foodChestRoutes.at(-1), newer)
+    assert.ok(ctx.foodChestRoutes.every((r) => Number.isInteger(r.x) && r.x >= 1 && r.x <= 32))
+  })
+})
+
 describe('gear ledger persistence (idkcraft-ipn.3 round-2)', () => {
   it('round-trips given, finished and made into a fresh ctx', () => {
     const now = Date.now()
