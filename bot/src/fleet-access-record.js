@@ -25,8 +25,16 @@ function geometry(job) {
     const pos = start.plus(along.scaled(i + 1)).offset(0, i, 0)
     return { pos, ref: pos.minus(face), stand: pos.minus(along), stage, material: job.kit?.[i]?.material, state: job.kit?.[i]?.state }
   })
-  const landing = steps.at(-1).ref.offset(0, 2, 0)
-  return { start, steps, landing }
+  const last = steps.at(-1)
+  if (!job.continuation) return { start, steps, landing: last.ref.offset(0, 2, 0) }
+  // The next riser is already permanent work. Step onto it, then use
+  // the normal turn onto the wall instead of ever editing that riser.
+  const top = last.pos.offset(0, 1, 0)
+  const middle = top.plus(along).offset(0, 1, 0)
+  const landing = middle.minus(face).offset(0, 1, 0)
+  const floors = [middle.offset(0, -1, 0), landing.offset(0, -1, 0)]
+  const clearance = [top, middle, landing].flatMap((p, i) => (i < 2 ? [p, p.offset(0, 1, 0), p.offset(0, 2, 0)] : [p, p.offset(0, 1, 0)]))
+  return { start, steps, landing, top, middle, floors, clearance }
 }
 
 function valid(job, st) {
@@ -38,10 +46,16 @@ function valid(job, st) {
       !job.kit.every(k => materials.includes(k?.material) && Number.isSafeInteger(k.state) && k.state >= 0)) return false
   if (job.mode === 'finished' && job.stages.some(s => s !== 'restored' && s !== 'air' && s !== 'conflict') ||
       job.mode === 'use' && job.stages.some(s => s !== 'owned')) return false
-  const { steps, landing } = geometry(job)
+  const { steps, landing, floors, clearance } = geometry(job)
   const { at } = castle.absPlan(st.site, st.rot, st.blueprintVersion)
   const decor = castle.decorPlan(st.site, st.rot, st.blueprintVersion).at
   const key = p => [p.x, p.y, p.z].join(',')
+  if (job.continuation !== undefined) {
+    const observed = (states, n) => Array.isArray(states) && states.length === n && states.every(s => Number.isSafeInteger(s) && s >= 0)
+    if (!floors || steps.length >= MAX_STEPS || !observed(job.continuation?.floors, floors.length) ||
+        !observed(job.continuation?.clearance, clearance.length) ||
+        !['stone', 'planks'].includes(at.get(key(floors[0]))?.kind) || !castle.inFootprint(st, floors[0])) return false
+  }
   return castle.inFootprint(st, job.target) && job.target.y === landing.y && vec(job.target).distanceTo(landing) <= 4 &&
     at.get(key(job.target))?.kind === 'stone' && at.get(key(landing.offset(0, -1, 0)))?.kind === 'stone' &&
     steps.every(({ pos, ref }) => castle.inFootprint(st, pos) && pos.y >= st.site.y && !at.has(key(pos)) &&
@@ -145,10 +159,11 @@ function update(bot, st, job, changes) {
 function reservations(job) {
   const cells = new Set()
   if (!job || job.error) return cells
-  const { steps, start, landing } = geometry(job)
+  const { steps, start, landing, floors, clearance } = geometry(job)
   const add = p => cells.add([p.x, p.y, p.z].join(','))
   if (job.mode !== 'finished') {
     for (const p of [start, landing]) { add(p); add(p.offset(0, 1, 0)) }
+    if (floors) for (const p of [...floors, ...clearance]) add(p)
   }
   for (const c of steps) {
     if (job.mode !== 'finished' || c.stage === 'conflict') add(c.pos)

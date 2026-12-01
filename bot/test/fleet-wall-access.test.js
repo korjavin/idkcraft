@@ -143,6 +143,65 @@ test('wall owner builds a visible stair, places structural stone, and cleans it 
   assert.equal(c.bot.blockAt(f.p(27, 0, 5)).name, 'grass_block')
 })
 
+test('a permanently supported continuation opens a funded cluster and reserves its exact return', t => {
+  const f = wall(t), { bot, ctx, item } = f.member(), st = ctx.castle
+  const access = require('../src/fleet-wall-access')
+  const route = require('../src/fleet-wall-route')
+  const { at } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
+  const { p, blocks } = f
+  const start = p(20, 4, 22), middle = p(16, 8, 22), landing = p(16, 9, 21)
+  const wood = middle.offset(0, -1, 0)
+  const ready = [13, 14, 15, 17, 18].map(x => p(x, 9, 21))
+  assert.equal(at.get(key(wood)).kind, 'planks')
+  blocks.set(key(wood), 'oak_planks')
+  blocks.set(key(start.offset(0, -1, 0)), 'oak_planks')
+  blocks.set(key(landing.offset(0, -1, 0)), 'cobblestone')
+  // The straight old landing is solid masonry. The next would-be riser
+  // is already the planned floor, so stop staging and walk onto it.
+  blocks.set(key(p(17, 8, 21)), 'cobblestone')
+  for (let i = 0; i < 3; i++) blocks.set(key(p(19 - i, 4 + i, 21)), 'cobblestone')
+  for (const q of ready) {
+    assert.equal(at.get(key(q)).kind, 'stone')
+    blocks.set(key(q.offset(0, -1, 0)), 'cobblestone')
+  }
+  const read = bot.blockAt.bind(bot)
+  bot.blockAt = q => {
+    const b = read(q)
+    b.shapes = b.boundingBox === 'block' ? [[0, 0, 0, 1, 1, 1]] : []
+    return b
+  }
+  bot.entity.position = start.offset(0.5, 0, 0.5)
+  const area = { visited: new Map([[key(start), null]]) }
+  ctx.castlePrep = { stoneWalkArea: area }
+  const policy = { columns: new Set() }, state = { reserved: new Set(), jobs: [], tail: null }
+  const safe = (b, q) => b.blockAt(q).name === 'air' && b.blockAt(q.offset(0, 1, 0)).name === 'air' &&
+    b.blockAt(q.offset(0, -1, 0)).boundingBox === 'block'
+  const hooks = { safe, stand: (_c, q) => safe(bot, q), gate: c => !ready.some(q => q.equals(new Vec3(c.x, c.y, c.z))),
+    estate: () => false, stone: () => item.count - castle.reserveOf('stone'), dirt: () => 0 }
+  const plan = now => access.plan(bot, ctx, st, { gate: 'no connected stance with a clear support face' }, new Set(), policy, hooks, state, now)
+  item.count = castle.reserveOf('stone') + 4
+  const offer = plan(Date.now())
+  assert.equal(offer.left, 6)
+  assert.equal(offer.funded, false)
+  item.count += 2
+  const funded = plan(Date.now())
+  assert.equal(funded.funded, true)
+  const proposal = { ...funded.proposal, kit: funded.kit }
+  assert.deepEqual(proposal.continuation.floors, [data.blocksByName.oak_planks.defaultState, data.blocksByName.cobblestone.defaultState])
+  assert.equal(proposal.stages.length, 3)
+  const job = rec.publish(bot, st, proposal, null)
+  assert.ok(job)
+  const g = rec.geometry(job)
+  assert.deepEqual([g.middle, g.landing], [middle, landing])
+  assert.deepEqual(rec.read(bot, st).continuation, job.continuation)
+  for (const pos of [...g.floors, ...g.clearance]) assert.ok(rec.protects(bot, st, pos), key(pos))
+  assert.ok(!rec.protects(bot, st, job.target))
+  assert.equal(rec.valid({ ...job, continuation: { ...job.continuation, clearance: [] } }, st), false)
+  assert.equal(route.originalAir(bot, job, { name: 'cave_air', stateId: data.blocksByName.cave_air.defaultState }), false)
+  blocks.set(key(wood), 'air')
+  assert.equal(route.continuationWitness(bot, st, job), null)
+})
+
 test('stairs reserve structural stock and require a grounded actor through dispatch', async t => {
   const f = wall(t), c = f.member()
   c.item.count = castle.reserveOf('stone') + 5

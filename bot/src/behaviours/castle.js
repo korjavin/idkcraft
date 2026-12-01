@@ -4863,6 +4863,7 @@ function fleetSiteWalk(bot, ctx, st, c, sd) {
 function stopStoneWalk(bot, ctx) {
   const walk = ctx.fleetCastleWalk
   if (walk?.stone == null) return
+  walk.release?.()
   if (walk.goal === bot.pathfinder.goal) bot.pathfinder.setGoal(null)
   if (ctx.castleGoal === walk.goal) ctx.castleGoal = null
   ctx.fleetCastleWalk = null
@@ -4926,6 +4927,7 @@ function workIndependentStructure(bot, ctx, st, local, now) {
     const pos = bodyPos(bot)
     if (!pos) return false
     const feet = { x: Math.floor(pos.x), y: Math.floor(pos.y), z: Math.floor(pos.z) }
+    if (local.checkContinuation && !local.checkContinuation(feet)) return false
     if (!local.checkFence && local.standAllowed && !local.standAllowed(feet)) return false
     if (topCursor && (!bot.entity.onGround || !local.stand.equals(feet) || !stoneStance.fullBlock(blockAtXYZ(bot, c.x, c.y - 1, c.z)))) return false
     if (local.checkFence && !local.checkFence(feet)) return false
