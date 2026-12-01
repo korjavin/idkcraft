@@ -4,6 +4,7 @@ const { Vec3 } = require('vec3')
 const { setTimeout: delay } = require('node:timers/promises')
 const { terrain: T } = require('./temporary-egress')
 const record = require('./shaft-egress-record')
+const shallow = require('./shallow-shaft')
 const incident = require('./shaft-incident-repair')
 const flat = require('./behaviours/flat')
 const { ordinaryStorageWork } = require('./behaviours/packroom')
@@ -22,6 +23,7 @@ const POCKET_RADIUS = 6
 const RETRY_MS = 30000
 const PICKUP_MS = 12000
 const WALK_KEY = 'shaft-egress-walk'
+const SHALLOW_WALK_KEY = 'shallow-shaft-egress-walk'
 const TOP = new Vec3(0, 1, 0)
 const NATURAL_CAPS = new Set(['dirt', 'stone', 'andesite', 'diorite', 'granite', 'tuff', 'deepslate', 'calcite'])
 const states = new WeakMap()
@@ -201,29 +203,36 @@ function state(bot, ctx) {
     s = { active: false, epoch: 0, job: null }
     try { s.job = record.read(bot, JOB); if (s.job && !valid(s.job)) throw Error('invalid shaft journal') }
     catch (_) { s.job = null; s.error = true; console.log('shaft egress held: unreadable journal') }
+    s.shallow = { file: shallow.FILE, active: false, epoch: 0 }
+    try {
+      s.shallow.job = record.read(bot, shallow.FILE)
+      if (s.shallow.job && !shallow.valid(s.shallow.job)) throw Error('invalid shallow journal')
+    } catch (_) { s.shallow.error = true; console.log('shallow shaft held: unreadable journal') }
     states.set(ctx, s)
   }
   return s
 }
 
 function save(bot, s, next) {
-  if (!record.write(bot, JOB, next)) { s.error = true; return false }
+  if (!record.write(bot, s.file || JOB, next)) { s.error = true; return false }
   s.job = next
   return true
 }
 
 function stopWalk(bot, ctx) {
-  if (ctx.lastGoalKey === WALK_KEY) T.clearWalk(bot, ctx)
+  if (ctx.lastGoalKey === WALK_KEY || ctx.lastGoalKey === SHALLOW_WALK_KEY) T.clearWalk(bot, ctx)
 }
 
 function suspend(bot, ctx) {
   const s = states.get(ctx)
-  if (!s?.active) return
-  s.active = false
-  s.epoch++
-  stopWalk(bot, ctx)
-  if (s.jumping) bot.setControlState?.('jump', false)
-  if (s.digging) bot.stopDigging?.()
+  for (const flight of [s, s?.shallow]) {
+    if (!flight?.active) continue
+    flight.active = false
+    flight.epoch++
+    stopWalk(bot, ctx)
+    if (flight.jumping) bot.setControlState?.('jump', false)
+    if (flight.digging) bot.stopDigging?.()
+  }
 }
 
 function hold(bot, ctx, s, now, reason, retryMs = RETRY_MS) {
@@ -240,7 +249,10 @@ function currentScope(bot, ctx, s, j) {
 }
 
 function current(bot, ctx, s, j) {
-  return currentScope(bot, ctx, s, j) && j.ring.every(p => matches(bot, p))
+  return currentScope(bot, ctx, s, j) && j.ring.every(p => matches(bot, p)) &&
+    (!j.shallow || ((j.opened || j.pending?.op === 'open' || shallow.receipt(bot, j)) && clearSky(bot, T.shift(j.cap, 0, 1)) &&
+      clearSky(bot, j.exit) && shallow.grass(bot, T.shift(j.landing, 0, -1)) &&
+      !T.routeObstruction(bot, [j.exit]) && shallow.intact(bot, j)))
 }
 
 function ownedJournal(bot, ctx, j) {
@@ -295,17 +307,37 @@ function observeIncident(bot, ctx, s) {
 
 // Keep a local transaction reserved when editing has to wait for daylight.
 // The cap receipt alone gives ordinary night work no such reservation.
+function ownsShallowWalk(bot, ctx, j) {
+  const goal = bot.pathfinder?.goal
+  return ctx.lastGoalKey === SHALLOW_WALK_KEY && goal === ctx.temporaryEgressGoal && T.same(goal, j.exit)
+}
+
 function reserved(bot, ctx) {
   if (!journalWork(bot, ctx, true)) return false
   const here = T.feet(bot)
   if (!here) return false
   const s = state(bot, ctx)
+  if (!s.shallow.error && ownedJournal(bot, ctx, s.shallow.job) && fleet.isCurrent(bot, ctx.castle)) {
+    const j = s.shallow.job
+    if (j.observing) {
+      if (nowObserved(bot, j) && save(bot, s.shallow, null)) console.log('shallow shaft observed original cap, footing and interior')
+    } else if (shallow.local(j, here, ownsShallowWalk(bot, ctx, j))) return true
+  }
   loadIncident(bot, ctx, s, here)
   if (!s.error && awaitingGrass(s.repair)) {
     observeIncident(bot, ctx, s)
     return false
   }
   return !s.error && localJob(bot, ctx, s.job, here, s.repair) && fleet.isCurrent(bot, ctx.castle)
+}
+
+function reclosed(bot, j) {
+  return shallow.grass(bot, j.cap) || T.at(bot, j.cap)?.stateId === bot.registry.blocksByName.dirt.defaultState
+}
+
+function nowObserved(bot, j) {
+  return shallow.grass(bot, j.cap) && matches(bot, { ...T.shift(j.base, 0, -1), state: j.floor }) && exactAir(bot, j.base) && exactAir(bot, T.shift(j.base, 0, 1)) &&
+    j.ring.every(p => matches(bot, p))
 }
 
 function knownDawn(bot, ctx, here) {
@@ -322,7 +354,8 @@ function priority(bot, ctx) {
   if (!allowed(bot, ctx)) return false
   const here = T.feet(bot)
   const s = state(bot, ctx)
-  return ((!s.error && localJob(bot, ctx, s.job, here, s.repair)) || knownDawn(bot, ctx, here)) && fleet.isCurrent(bot, ctx.castle)
+  return ((!s.shallow.error && ownedJournal(bot, ctx, s.shallow.job) && shallow.local(s.shallow.job, here, ownsShallowWalk(bot, ctx, s.shallow.job))) ||
+    (!s.error && localJob(bot, ctx, s.job, here, s.repair)) || knownDawn(bot, ctx, here)) && fleet.isCurrent(bot, ctx.castle)
 }
 
 function mutate(bot, ctx, s, now, run, stageTarget, check = current) {
@@ -345,6 +378,7 @@ function mutate(bot, ctx, s, now, run, stageTarget, check = current) {
 }
 
 function supportState(bot, j, pos) {
+  if (j.shallow && pos.y === j.base.y - 1) return shallow.footing(bot, j)
   const { dirt, grass_block: grass } = bot.registry.blocksByName
   if (pos.y !== j.base.y - 1) return j.supports.includes(pos.y) ? dirt.defaultState : null
   // The climb never edits the natural foundation. Opening the cap lets
@@ -359,11 +393,12 @@ function supportState(bot, j, pos) {
 function placeSupport(bot, ctx, s, here, now) {
   const j = s.job
   const dirt = item(bot, 'dirt')
+  const funded = () => !j.shallow || countDirt(bot) >= 2 || !!item(bot, 'grass_block')
   const target = atY(j.base, here.y)
   const below = T.shift(target, 0, -1)
   const floor = T.at(bot, below)
   const footing = supportState(bot, j, below)
-  if (!dirt || footing === null || floor?.stateId !== footing || !exactAir(bot, target) ||
+  if (!dirt || !funded() || footing === null || floor?.stateId !== footing || !exactAir(bot, target) ||
       !exactAir(bot, T.shift(target, 0, 1)) || !exactAir(bot, T.shift(target, 0, 2))) {
     return hold(bot, ctx, s, now, 'support material, footing or jump clearance unavailable')
   }
@@ -387,7 +422,7 @@ function placeSupport(bot, ctx, s, here, now) {
       bot.setControlState('jump', false)
       if (!rising()) throw Error('unconfirmed jump')
       await bot.placeBlock(floor, TOP, {
-        canPlace: () => live() && rising() && bot.heldItem?.name === 'dirt' && exactAir(bot, T.shift(target, 0, 1)) &&
+        canPlace: () => live() && rising() && funded() && bot.heldItem?.name === 'dirt' && exactAir(bot, T.shift(target, 0, 1)) &&
           exactAir(bot, T.shift(target, 0, 2)) && !flat.cellOccupiedByMob(bot, target.x, target.y, target.z) &&
           save(bot, s, { ...j, pending: { op: 'stage', y: here.y, floor: footing,
             before: bot.registry.blocksByName.air.defaultState, placed: bot.registry.blocksByName.dirt.defaultState } }),
@@ -408,9 +443,9 @@ function dig(bot, ctx, s, target, here, now, opening = false) {
   const outside = T.same(here, j.exit)
   const footing = outside ? j.exit.floor : supportState(bot, j, T.shift(here, 0, -1))
   const floor = { ...T.shift(here, 0, -1), state: footing }
-  const expected = opening ? j.cap.state : bot.registry.blocksByName.dirt.defaultState
+  const expected = opening ? j.cap.state : (j.shallow ? shallow.liftState(bot, j) : bot.registry.blocksByName.dirt.defaultState)
   if (!b || b.stateId !== expected || footing === null || !matches(bot, floor)) return hold(bot, ctx, s, now, 'dig footing or exact block changed')
-  const replacement = () => item(bot, j.cap.name)
+  const replacement = () => j.shallow ? (countDirt(bot) >= (item(bot, 'grass_block') ? 1 : 2)) : item(bot, j.cap.name)
   const cobbleCap = opening && b.name === 'cobblestone'
   const relyingOnDrop = cobbleCap && !replacement()
   const tool = relyingOnDrop ? bot.pathfinder.bestHarvestTool?.(b) : null
@@ -423,16 +458,18 @@ function dig(bot, ctx, s, target, here, now, opening = false) {
       !T.occupied(bot, target) && (opening ? (here.y === target.y - 2 && canRestore()) :
         (j.supports.includes(target.y) && (outside || here.y === target.y + 2)))
     if (!safe()) return
+    const pending = { op: opening ? 'open' : 'clear', y: target.y }
+    if (j.shallow && !opening) pending.state = expected
     s.digging = true
     // A hand break can span several inventory polls. Keep the spare until
     // the server finishes, and let the existing journal handle a lost reply.
-    const watchStock = cobbleCap && !relyingOnDrop
+    const watchStock = (cobbleCap && !relyingOnDrop) || (opening && j.shallow)
     const checkStock = () => { if (!replacement()) bot.stopDigging?.() }
     if (watchStock) bot.on?.('physicsTick', checkStock)
     try {
       await bot.dig(b, undefined, opening ? new Vec3(0, -1, 0) : TOP, safe, {
         expectedStateId: expected, dimension: bot.game.dimension,
-        consume: () => safe() && save(bot, s, { ...j, pending: { op: opening ? 'open' : 'clear', y: target.y } }),
+        consume: () => safe() && save(bot, s, { ...j, pending }),
       })
     } finally { if (watchStock) bot.removeListener?.('physicsTick', checkStock) }
     if (j.world !== T.identity(bot) || !exactAir(bot, target)) return
@@ -441,23 +478,25 @@ function dig(bot, ctx, s, target, here, now, opening = false) {
         s.pickupUntil = Date.now() + PICKUP_MS
         console.log(`shaft egress opened exact cap ${T.key(j.cap)}`)
       }
-    } else save(bot, s, { ...j, supports: j.supports.filter(y => y !== target.y), pending: null })
+    } else save(bot, s, { ...j, supports: j.supports.filter(y => y !== target.y), ...(j.shallow && { clearedLift: true }), pending: null })
   })
 }
 
 function restore(bot, ctx, s, now) {
   const j = s.job
-  const material = item(bot, j.cap.name)
+  const material = item(bot, j.cap.name) || (j.shallow && item(bot, 'dirt'))
   const ref = T.at(bot, T.shift(j.landing, 0, -1))
   if (!material || ref?.stateId !== j.landing.floor || !exactAir(bot, j.cap)) return hold(bot, ctx, s, now, 'exact cap repair material or reference unavailable')
   return mutate(bot, ctx, s, now, async live => {
     await bot.equip(material, 'hand')
     const face = new Vec3(j.cap.x - j.landing.x, 0, j.cap.z - j.landing.z)
     const ready = () => live() && grounded(bot, j.exit) && exactAir(bot, j.cap) && !T.occupied(bot, j.cap) &&
-      matches(bot, { ...ref.position, state: j.landing.floor }) && bot.heldItem?.name === j.cap.name
+      matches(bot, { ...ref.position, state: j.landing.floor }) && bot.heldItem?.name === material.name
     if (!ready()) return
     await bot.placeBlock(ref, face, { canPlace: () => ready() && save(bot, s, { ...j, pending: { op: 'restore', y: j.cap.y } }) })
-    if (j.world === T.identity(bot) && matches(bot, j.cap) && save(bot, s, null)) {
+    if (j.shallow && j.world === T.identity(bot) && reclosed(bot, j)) {
+      if (save(bot, s, { ...j, observing: true, pending: null })) console.log('shallow shaft resealed; observing original cap and footing')
+    } else if (j.world === T.identity(bot) && matches(bot, j.cap) && save(bot, s, null)) {
       console.log(`shaft egress restored ${T.key(j.cap)} and removed the climbing supports`)
     }
   })
@@ -469,11 +508,13 @@ function retryPending(bot, ctx, s, now) {
   const p = atY(j.base, y)
   const air = exactAir(bot, p)
   const reset = changes => save(bot, s, { ...j, ...changes, pending: null })
+  if (j.shallow && op === 'restore' && reclosed(bot, j)) return reset({ observing: true })
   if (op === 'restore' && matches(bot, j.cap) && save(bot, s, null)) {
     console.log(`shaft egress re-observed exact restoration ${T.key(j.cap)}`)
     return true
   }
-  if (op === 'clear' && air) return reset({ supports: j.supports.filter(a => a !== y) })
+  if (op === 'clear' && air) return reset({ supports: j.supports.filter(a => a !== y), ...(j.shallow && { clearedLift: true }) })
+  if (j.shallow && op === 'clear' && shallow.liftState(bot, j) !== null) return reset({})
   if (op === 'open' && air) return reset({ opened: true })
   if (op === 'stage') {
     const { before, placed, floor } = j.pending
@@ -496,7 +537,7 @@ function retryPending(bot, ctx, s, now) {
     }
     return hold(bot, ctx, s, now, 'staged support lacks its grounded placement witness')
   }
-  if (op === 'restore' ? air : matches(bot, { ...p, state: op === 'open' ? j.cap.state : bot.registry.blocksByName.dirt.defaultState })) {
+  if (op === 'restore' ? air : matches(bot, { ...p, state: op === 'open' ? j.cap.state : (j.pending.state ?? bot.registry.blocksByName.dirt.defaultState) })) {
     return reset({})
   }
   return hold(bot, ctx, s, now, 'unconfirmed placement or terrain changed after dispatch')
@@ -614,15 +655,58 @@ function repairTick(bot, ctx, s, r, here, now) {
   }, null, scope)
 }
 
+// A later authenticated cap can enclose the worker inside the older repair's
+// radius. Only the occupied shallow pocket takes precedence over that job.
+function shallowTick(bot, ctx, parent, here, now) {
+  const s = parent.shallow
+  if (s.error || parent.error || parent.busy) return null
+  let j = s.job
+  if (!j) {
+    if (now < (s.tryAt || 0) || !nearbyJob(bot, ctx, parent.job, here) ||
+        (here.x === parent.job.base.x && here.z === parent.job.base.z)) return null
+    s.tryAt = now + 2000
+    if (!shallow.grass(bot, T.shift(here, 0, 2)) || !changedRingCell(bot, parent.job)) return null
+    j = shallow.plan(bot, ctx, parent.job, here, clearSky, unclaimed, sides)
+    if (!j || peerInShaft(bot, j)) return null
+    if (!save(bot, s, j)) return true
+    console.log(`shallow shaft verified newer cap ${T.key(j.cap)} and one-step exterior`)
+  }
+  if (s.busy) return true
+  if (!ownedJournal(bot, ctx, j) || !shallow.local(j, here, ownsShallowWalk(bot, ctx, j))) return null
+  if (bot.pathfinder?.goal && !ownsShallowWalk(bot, ctx, j)) bot.pathfinder.setGoal(null)
+  if (now < (s.retryAt || 0) || !bot.entity.onGround) return true
+  s.active = true
+  if (!current(bot, ctx, s, j)) return hold(bot, ctx, s, now, 'shallow shaft surroundings, receipt or occupancy changed')
+  if (ownsShallowWalk(bot, ctx, j) && !T.same(here, j.exit) && bot.pathfinder.isMoving() && now < s.walkUntil) return true
+  if (j.pending) return retryPending(bot, ctx, s, now)
+  if (!j.opened) {
+    if (!grounded(bot, j.base) || countDirt(bot) < (item(bot, 'grass_block') ? 1 : 2)) return hold(bot, ctx, s, now, 'shallow shaft needs lift and cap stock')
+    return dig(bot, ctx, s, j.cap, here, now, true)
+  }
+  if (T.same(here, j.exit)) {
+    stopWalk(bot, ctx)
+    if (j.supports.length) return dig(bot, ctx, s, j.base, here, now)
+    return restore(bot, ctx, s, now)
+  }
+  if (T.same(here, j.base) && !j.supports.length) return placeSupport(bot, ctx, s, here, now)
+  const from = T.stance(bot, here)
+  if (here.y === j.base.y + 1 && j.supports.length && from && T.stepClear(bot, here, j.exit) &&
+      !T.routeObstruction(bot, [from, j.exit]) && T.waypoint(bot, ctx, s, j.exit, now, SHALLOW_WALK_KEY)) return true
+  return hold(bot, ctx, s, now, 'shallow shaft awaiting verified grounded lift or exterior')
+}
+
 function tick(bot, ctx, now, covered) {
   if (!allowed(bot, ctx)) { suspend(bot, ctx); return null }
   const s = state(bot, ctx)
   const here = T.feet(bot)
   const dawn = knownDawn(bot, ctx, here)
   const arm = (covered && failReason(ctx.stepStatus) === 'castle-surface-route') || dawn
-  if (!s.job && !arm) return null
+  if (!s.job && !s.shallow.job && !arm) return null
   if (!fleet.isCurrent(bot, ctx.castle)) { suspend(bot, ctx); return null }
   if (!here) return null
+  const newer = shallowTick(bot, ctx, s, here, now)
+  if (newer) return true
+  if (!s.job && !arm) return null
   loadIncident(bot, ctx, s, here)
   if (s.job && !s.error && !localJob(bot, ctx, s.job, here, s.repair)) { suspend(bot, ctx); return null }
   if (s.job && bot.pathfinder?.goal && (ctx.lastGoalKey !== WALK_KEY || bot.pathfinder.goal !== ctx.temporaryEgressGoal)) {
