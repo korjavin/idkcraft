@@ -118,7 +118,9 @@ function cooling(ctx, job, now) {
 }
 function hold(bot, ctx, job) {
   clearWalk(bot, ctx)
-  session(ctx, job).retryAt = Date.now() + RETRY_MS
+  const s = session(ctx, job)
+  s.fallSince = null
+  s.retryAt = Date.now() + RETRY_MS
   return false
 }
 // A successful native descent can coast over the edge. Only settled
@@ -205,7 +207,7 @@ async function descendStep(bot, ctx, st, job, hooks, from, to) {
   body.claimBody(bot, ctx, ctx.body?.owner || 'work', { fleetSiteWalk: true, egressWalk: true })
   const live = () => ctx.fleetCastleWalk === walk && active(bot, ctx, st, gen)
   const within = p => [from, to].some(q => Math.floor(p.x) === q.x && Math.floor(p.z) === q.z)
-  const done = () => standing(bot, to) && Math.hypot(bot.entity.velocity?.x || 0, bot.entity.velocity?.z || 0) < 0.045
+  const done = () => bot.entity.onGround === true && standing(bot, to) && Math.hypot(bot.entity.velocity?.x || 0, bot.entity.velocity?.z || 0) < 0.045
   try {
     await bot.lookAt(new Vec3(to.x + 0.5, bot.entity.position.y + 1.62, to.z + 0.5), true)
     const until = Date.now() + 2500
@@ -228,21 +230,70 @@ async function descendStep(bot, ctx, st, job, hooks, from, to) {
   }
 }
 
+function settlingFall(s) {
+  const now = Date.now()
+  s.fallSince ??= now
+  return now - s.fallSince < SETTLE_MS
+}
+
+function resumeDescent(bot, ctx, st, job, hooks, path, i) {
+  const s = session(ctx, job)
+  const { position: p, onGround } = bot.entity
+  const here = vec(p).floored()
+  const landing = path.at(-1), walk = ctx.fleetCastleWalk
+  const returning = walk?.accessReturn === job.id && walk.project === st && walk.gen === stepGen(ctx) &&
+    walk.goal === bot.pathfinder.goal && same(walk.goal, landing)
+  if (onGround === true && i > 0) {
+    s.fallSince = null
+    flight(s, () => descendStep(bot, ctx, st, job, hooks, path[i], path[i - 1]))
+    return false
+  }
+  // The owned return can finish horizontally before its one-block landing.
+  if (returning && onGround === false && here.x === landing.x && here.z === landing.z &&
+      p.y >= landing.y && p.y <= landing.y + 1.02 && settlingFall(s)) return false
+  for (let n = 1; n < path.length; n++) {
+    const from = path[n], to = path[n - 1]
+    const lip = to.offset(0, 1, 0)
+    if (here.x !== lip.x || here.z !== lip.z || p.y < to.y || p.y > from.y + 0.02) continue
+    if (onGround === false) {
+      if (returning) clearWalk(bot, ctx)
+      if (settlingFall(s)) return false
+    }
+    // The feet can cross the edge while the hitbox still rests on the
+    // upper floor. Keep descending along this certified cardinal edge.
+    if (onGround === true && standing(bot, lip) && stance.rejoinLanding(bot, lip, from, hooks.safe)) {
+      s.fallSince = null
+      flight(s, () => descendStep(bot, ctx, st, job, hooks, from, to))
+      return false
+    }
+  }
+  // Fight or another task can leave the actor on a separate upper floor.
+  // Rejoin from witnessed footing, while excluding ambiguous route columns.
+  const outside = !path.some(q => q.x === here.x && q.z === here.z)
+  const grounded = onGround === true && standing(bot, here) && hooks.safe(bot, here) && stance.fullBlock(bot.blockAt(here.offset(0, -1, 0)))
+  if (outside && (grounded || (returning && onGround === false && bot.pathfinder.isMoving()))) {
+    s.fallSince = null
+    go(bot, ctx, st, job, landing, hooks)
+    const current = ctx.fleetCastleWalk
+    if (current?.access && same(current.goal, landing)) current.accessReturn = job.id
+    return false
+  }
+  return hold(bot, ctx, job)
+}
+
 function walkContinuation(bot, ctx, st, job, hooks, descending = false) {
   const g = geometry(job)
   const path = [g.top, g.middle, g.landing]
   const i = path.findIndex(p => standing(bot, p))
   const walk = ctx.fleetCastleWalk
   const pending = walk?.continuation === job.id && walk.goal === bot.pathfinder.goal
-  if (descending && (i === 0 || (i < 0 && !pending && bot.entity.position.y <= g.top.y))) return true
+  if (descending && bot.entity.onGround === true && (i === 0 || (i < 0 && bot.entity.position.y <= g.top.y))) return true
+  if (descending && bot.entity.position.y < g.top.y) return false
   if (!continuationOpen(bot, st, job, hooks) || !g.steps.every(s => s.stage === 'owned' && exact(bot, s))) return hold(bot, ctx, job)
-  if (!descending && i === path.length - 1) return true
-  const next = i < 0 ? (pending ? vec(walk.goal) : descending ? g.landing : g.top) : path[i + (descending ? -1 : 1)]
-  if (descending && i > 0) {
-    flight(session(ctx, job), () => descendStep(bot, ctx, st, job, hooks, path[i], next))
-    return false
-  }
-  go(bot, ctx, st, job, next, hooks, descending)
+  if (descending) return resumeDescent(bot, ctx, st, job, hooks, path, i)
+  if (i === path.length - 1) return true
+  const next = i < 0 ? (pending ? vec(walk.goal) : g.top) : path[i + 1]
+  go(bot, ctx, st, job, next, hooks)
   const current = ctx.fleetCastleWalk
   if (current?.access && same(current.goal, next)) current.continuation = job.id
   return false

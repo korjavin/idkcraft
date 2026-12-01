@@ -545,3 +545,144 @@ test('route search skips reserved geometry and returns a different useful landin
   assert.notDeepEqual(alternative.target, first.target)
   assert.equal(rec.overlaps(alternative, reserved), false)
 })
+
+function pausedDescent(t) {
+  const f = wall(t), { bot, ctx } = f.member(), st = ctx.castle
+  const access = require('../src/fleet-wall-access'), route = require('../src/fleet-wall-route')
+  const { p, blocks } = f
+  const proposal = { start: p(20, 4, 22), along: new Vec3(-1, 0, 0), face: new Vec3(0, 0, 1), target: p(15, 9, 21),
+    stages: Array(3).fill('air'), kit: Array(3).fill({ material: 'cobblestone', state: data.blocksByName.cobblestone.defaultState }), continuation: true }
+  const g = rec.geometry(proposal)
+  blocks.set(key(g.floors[0]), 'oak_planks')
+  blocks.set(key(g.floors[1]), 'cobblestone')
+  for (const { pos, ref } of g.steps) {
+    blocks.set(key(pos), 'cobblestone')
+    blocks.set(key(ref), 'cobblestone')
+  }
+  const read = bot.blockAt.bind(bot)
+  bot.blockAt = q => {
+    const b = read(q)
+    b.shapes = b.boundingBox === 'block' ? [[0, 0, 0, 1, 1, 1]] : []
+    return b
+  }
+  proposal.continuation = route.continuationWitness(bot, st, proposal)
+  assert.ok(proposal.continuation)
+  const published = rec.publish(bot, st, proposal, null)
+  const job = rec.update(bot, st, published, { mode: 'clean', stages: Array(3).fill('owned') })
+  assert.ok(job)
+  ctx.step = 'castle'
+  ctx.body = { owner: 'work' }
+  bot.entity.onGround = true
+  bot.entity.velocity = new Vec3(0, 0, 0)
+  const look = [], inputs = []
+  let forward = false
+  bot.lookAt = async p => { look.push(p) }
+  bot.setControlState = (name, value) => {
+    if (name !== 'forward' || value === forward) return
+    forward = value
+    inputs.push([name, value])
+  }
+  bot.getControlState = () => forward
+  bot.clearControlStates = () => bot.setControlState('forward', false)
+  const safe = (b, q) => b.blockAt(q).name === 'air' && b.blockAt(q.offset(0, 1, 0)).name === 'air' &&
+    b.blockAt(q.offset(0, -1, 0)).boundingBox === 'block'
+  const hooks = { safe, estate: () => false }
+  return { ...f, bot, ctx, access, g, look, inputs, job, tick: () => access.tick(bot, ctx, st, {}, job, hooks) }
+}
+
+function lipPose(from, to, distance = 0.6) {
+  return from.offset(0.5 + (to.x - from.x) * distance, 0, 0.5 + (to.z - from.z) * distance)
+}
+
+for (const [upper, lower] of [['landing', 'middle'], ['middle', 'top']]) {
+  test(`cleanup resumes ${upper} to ${lower} from grounded lip contact`, async t => {
+    const f = pausedDescent(t), { bot, ctx, g } = f
+    bot.entity.position = lipPose(g[upper], g[lower])
+    f.tick()
+    await settle()
+    assert.deepEqual(f.look, [g[lower].offset(0.5, 2.62, 0.5)])
+    assert.ok(!bot.pathfinder.goal, 'the body must not path back to the upper landing')
+    assert.deepEqual(f.inputs, [['forward', true]])
+    assert.equal(bot.pathfinder.movements.strictNoBreak, true)
+    assert.deepEqual(rec.read(bot, ctx.castle), f.job, 'lip contact never authorizes removal')
+    f.member().say('stop')
+    await f.member().ticker.tick()
+    assert.deepEqual(f.inputs, [['forward', true], ['forward', false]])
+    assert.deepEqual(f.edits, [])
+  })
+}
+
+test('a known airborne step waits briefly without reversing and preserves the journal on timeout', t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  const f = pausedDescent(t), { bot, ctx, g } = f
+  bot.entity.position = g.middle.offset(0.11, 0.45, 0.5)
+  bot.entity.onGround = false
+  f.tick()
+  assert.equal(f.access.cooling(ctx, f.job, Date.now()), false)
+  assert.ok(!bot.pathfinder.goal)
+  t.mock.timers.tick(1000)
+  f.tick()
+  assert.equal(f.access.cooling(ctx, f.job, Date.now()), true)
+  assert.deepEqual(f.look, [])
+  assert.deepEqual(f.edits, [])
+  assert.deepEqual(rec.read(bot, ctx.castle), f.job)
+})
+
+test('a cleaner displaced to a separate dry upper floor can rejoin without guessing a lip', async t => {
+  const f = pausedDescent(t), { bot, ctx, g } = f
+  const floor = g.landing.offset(-1, 0, 0)
+  f.blocks.set(key(floor), 'cobblestone')
+  bot.entity.position = floor.offset(0.5, 1, 0.5)
+  f.tick()
+  const goal = bot.pathfinder.goal
+  assert.equal(key(goal), key(g.landing))
+  assert.equal(bot.pathfinder.movements.strictNoBreak, true)
+  assert.equal(bot.pathfinder.movements.allow1by1towers, false)
+  assert.equal(ctx.fleetCastleWalk.accessReturn, f.job.id)
+  bot.entity.onGround = false
+  bot.pathfinder.isMoving = () => true
+  f.tick()
+  assert.equal(bot.pathfinder.goal, goal, 'only a still-running owned return may continue while airborne')
+
+  bot.entity.position = g.landing.offset(0.5, 0.536, 0.5)
+  bot.pathfinder.isMoving = () => false
+  f.tick()
+  assert.equal(bot.pathfinder.goal, goal, 'the finished horizontal goal can wait for its own landing')
+  assert.equal(f.access.cooling(ctx, f.job, Date.now()), false)
+  assert.deepEqual(f.inputs, [])
+
+  bot.entity.position = g.landing.offset(0.5, 0, 0.5)
+  bot.entity.onGround = true
+  f.tick()
+  await settle()
+  assert.ok(!bot.pathfinder.goal)
+  assert.deepEqual(f.look, [g.middle.offset(0.5, 2.62, 0.5)])
+  assert.deepEqual(rec.read(bot, ctx.castle), f.job)
+  f.member().say('stop')
+  assert.deepEqual(f.edits, [])
+})
+
+for (const cause of ['outside hitbox', 'wrong side', 'changed floor', 'living blockage', 'borrowed goal', 'unowned landing fall']) {
+  test(`continued cleanup holds on ${cause}`, async t => {
+    const f = pausedDescent(t), { bot, ctx, g } = f
+    bot.entity.position = lipPose(g.landing, g.middle, cause === 'outside hitbox' ? 0.87 : cause === 'wrong side' ? -0.6 : 0.6)
+    const foreign = { x: 5, y: 65, z: 8 }
+    if (cause === 'changed floor') f.blocks.set(key(g.floors[0]), 'birch_planks')
+    if (cause === 'living blockage') bot.players.visitor = { entity: { type: 'player', username: 'visitor', position: g.middle.offset(0.5, 0, 0.5) } }
+    if (cause === 'borrowed goal') {
+      bot.pathfinder.goal = foreign
+      bot.pathfinder.isMoving = () => true
+    }
+    if (cause === 'unowned landing fall') {
+      bot.entity.position = g.landing.offset(0.5, 0.536, 0.5)
+      bot.entity.onGround = false
+    }
+    f.tick()
+    await settle()
+    assert.equal(f.access.cooling(ctx, f.job, Date.now()), true)
+    assert.equal(bot.pathfinder.goal, cause === 'borrowed goal' ? foreign : undefined)
+    assert.deepEqual(f.look, [])
+    assert.deepEqual(f.inputs, [])
+    assert.deepEqual(rec.read(bot, ctx.castle), f.job)
+  })
+}
