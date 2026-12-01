@@ -1,0 +1,197 @@
+'use strict'
+
+const { test } = require('node:test')
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const Vec3 = require('vec3')
+const data = require('minecraft-data')('26.1.2')
+const { setup, names, owner, key } = require('./fixtures/fleet-castle')
+const blueprint = require('../src/castle')
+const fleet = require('../src/fleet-castle')
+const record = require('../src/fleet-access-record')
+const access = require('../src/fleet-wall-access')
+const route = require('../src/fleet-wall-route')
+const wallPath = require('../src/fleet-wall-path')
+
+const settle = () => new Promise(resolve => setImmediate(resolve))
+
+function fixture(t) {
+  const { client, blocks } = setup(t)
+  const members = names.slice(0, 2).map(name => {
+    const c = client(name)
+    c.bot.players[owner].entity.yaw = Math.PI
+    c.say('build castle 80')
+    c.bot.players[owner].entity.position = new Vec3(0, 64, -6)
+    c.bot.entity.onGround = true
+    c.bot.supportsGuardedDig = true
+    c.bot.registry = data
+    c.bot.pathfinder.setGoal = function (g) { this.goal = g }
+    const read = c.bot.blockAt.bind(c.bot)
+    c.bot.blockAt = p => {
+      const b = read(p)
+      b.stateId = data.blocksByName[b.name].defaultState
+      b.shapes = b.boundingBox === 'block' ? [[0, 0, 0, 1, 1, 1]] : []
+      return b
+    }
+    c.ctx.step = 'castle'
+    c.ctx.body = { owner: 'work' }
+    return c
+  })
+  const first = members[0], second = members[1], st = first.ctx.castle
+  assert.equal(st.rot, 0)
+  const xyz = (x, y, z) => new Vec3(st.site.x + x, st.site.y + y, st.site.z + z)
+  const { at } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
+  const normalBlock = b => b?.name === 'air'
+  const safe = (bot, p) => normalBlock(bot.blockAt(p)) && normalBlock(bot.blockAt(p.offset(0, 1, 0))) && bot.blockAt(p.offset(0, -1, 0))?.boundingBox === 'block'
+  function make(walk, aids, targets) {
+    const path = walk.map(o => xyz(...o)), paid = targets.map(o => xyz(...o))
+    const proposal = { v: 2, start: path[0], path, target: paid[0], placement: paid[0],
+      aids: aids.map(([at, x, z]) => ({ at, face: new Vec3(x, 0, z) })), stages: aids.map(() => 'air'),
+      kit: aids.map(() => ({ material: 'cobblestone', state: data.blocksByName.cobblestone.defaultState })) }
+    const g = record.geometry(proposal)
+    for (const [i, p] of g.floors.entries()) {
+      if (g.steps.some(s => s.at === i)) continue
+      const kind = at.get(key(p))?.kind
+      assert.ok(kind === 'stone' || kind === 'planks', key(p))
+      blocks.set(key(p), kind === 'stone' ? 'cobblestone' : 'oak_planks')
+    }
+    for (const { ref } of g.steps) blocks.set(key(ref), 'cobblestone')
+    for (const p of paid) {
+      assert.equal(at.get(key(p))?.kind, 'stone')
+      blocks.set(key(p.offset(0, -1, 0)), 'cobblestone')
+    }
+    return { proposal, g, paid }
+  }
+  const left = make([[22, 4, 26], [21, 5, 26], [20, 6, 26], [20, 7, 27], [20, 8, 28], [19, 9, 28], [19, 9, 27]],
+    [[1, 0, -1], [2, 0, -1], [4, -1, 0], [5, 0, 1]], [[15, 9, 27], [21, 10, 30], [21, 10, 28], [21, 10, 27], [18, 10, 27]])
+  const right = make([[23, 4, 32], [22, 5, 32], [22, 6, 33], [22, 7, 34], [21, 8, 34], [20, 9, 34], [20, 10, 35]],
+    [[1, 1, 0], [2, 1, 0], [3, 1, 0], [5, 0, -1]], [[21, 10, 32], [21, 10, 33], [21, 10, 35], [16, 11, 35], [18, 11, 35]])
+  for (const side of [left, right]) {
+    side.proposal.witness = wallPath.witness(first.bot, st, side.proposal)
+    assert.ok(side.proposal.witness)
+    assert.ok(wallPath.valid(side.proposal, st))
+  }
+  function hooks(side, stone = 0, dirt = 0) {
+    const allowed = new Set(side.paid.map(key))
+    return { columns: new Set(), safe, stand: (_c, p) => safe(first.bot, p), gate: c => !allowed.has(key(c)),
+      estate: () => false, stone: () => stone, dirt: () => dirt }
+  }
+  function publish(c, side, previous) {
+    c.activate()
+    const { placement, ...proposal } = side.proposal
+    return record.publish(c.bot, c.ctx.castle, proposal, previous)
+  }
+  return { first, second, st, blocks, left, right, hooks, publish }
+}
+
+test('turned geometry reserves both permanent and temporary cells and fails closed on unknown records', t => {
+  const f = fixture(t), { first, st, left, right } = f
+  const original = f.publish(first, left, null)
+  assert.ok(original)
+  assert.equal(record.valid(original, st), true)
+  assert.equal(record.valid({ ...original, v: 3 }, st), false)
+  assert.equal(record.valid({ ...original, path: original.path.toReversed() }, st), false)
+  assert.equal(record.valid({ ...original, aids: [{ at: 1, face: new Vec3(0, 1, 0) }, ...original.aids.slice(1)] }, st), false)
+  assert.equal(record.valid({ ...original, witness: { ...original.witness, refs: [] } }, st), false)
+  assert.equal(Object.hasOwn(record.read(first.bot, st), 'placement'), false)
+  const reserved = record.snapshot(first.bot, st).reserved
+  for (const p of [...left.g.clearance, ...left.g.floors, ...left.g.steps.map(s => s.ref)]) assert.ok(reserved.has(key(p)), key(p))
+  assert.equal(record.overlaps(left.proposal, reserved), true)
+  assert.equal(record.overlaps(right.proposal, reserved), false)
+  assert.equal(f.publish(f.second, right, original), null, 'the active builder still owns publication')
+  first.activate()
+  const filename = fleet.filename(first.bot, fleet.ticketOf(st)) + '.wall-access'
+  fs.writeFileSync(filename, JSON.stringify({ ...original, v: 3 }))
+  assert.equal(record.snapshot(first.bot, st).error, true)
+  assert.equal(record.protects(first.bot, st, right.g.start), true)
+})
+
+test('discovery sees blueprint targets through the native Vec3-only block reader', t => {
+  const f = fixture(t), { first, st, left } = f, { bot } = first
+  bot.entity.position = left.g.start.offset(0.5, 0, 0.5)
+  const read = bot.blockAt
+  bot.blockAt = p => typeof p?.floored === 'function' ? read(p) : null
+  const area = { visited: new Map([[key(left.g.start), null]]) }, hooks = f.hooks(left, 32)
+  const proposal = route.findPath(bot, st, area, hooks.columns, { columns: new Set() }, hooks)
+  assert.equal(proposal?.v, 2)
+  assert.ok(proposal.target)
+  assert.deepEqual(record.geometry(proposal).landing, left.g.landing)
+  assert.equal(proposal.stages.length, 4)
+})
+
+test('an active builder still permits a disjoint unfunded forecast, with fresh cluster verification', t => {
+  const f = fixture(t), { first, second, left, right } = f
+  const original = f.publish(first, left, null)
+  second.activate()
+  second.bot.entity.position = right.g.start.offset(0.5, 0, 0.5)
+  const st = second.ctx.castle, now = Date.now(), hooks = f.hooks(right, 0, 4), state = record.snapshot(second.bot, st)
+  second.ctx.castlePrep = { stoneWalkArea: { visited: new Map([[key(right.g.start), null]]) },
+    wallSearch: { proposal: right.proposal, tail: original.id, mayStart: false, until: now + 15000 } }
+  const policy = { columns: new Set() }, independent = { gate: 'no connected stance with a clear support face' }
+  const offer = () => access.plan(second.bot, second.ctx, st, independent, hooks.columns, policy, hooks, state, now)
+  const { at } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
+  const farther = at.get(key(right.paid[3])), landing = right.g.landing, feet = landing.offset(0.5, 0, 0.5)
+  assert.equal(route.canBuildFromLanding(second.bot, st, farther, landing, feet, hooks, state.reserved), false)
+  assert.equal(route.canBuildFromLanding(second.bot, st, farther, landing, feet, hooks, state.reserved, true), true)
+  const expected = route.pathTargets(second.bot, st, right.proposal, hooks, state.reserved)
+  assert.equal(expected.length, 5)
+  assert.equal(key(expected[0]), key(farther), 'the near same-course click must not hide the paid far upper face')
+  const click = expected[0]
+  right.proposal.placement = new Vec3(click.x, click.y, click.z)
+  right.proposal.target = new Vec3(click.x, landing.y, click.z)
+  assert.equal(offer()?.funded, false)
+  assert.equal(offer()?.left, expected.length, 'only confirmed successive clicks, with all aids covered by the dirt surplus')
+  assert.equal(record.snapshot(second.bot, st).jobs.length, 1)
+  hooks.stone = () => 96
+  assert.equal(offer(), null, 'a funded candidate cannot start while the other actor builds')
+  hooks.stone = () => 0
+  for (const c of expected.filter(c => key(c) !== key(click))) f.blocks.set(key(c), 'cobblestone')
+  assert.equal(offer(), null, 'the original first click cannot advertise an exhausted cluster')
+})
+
+test('a cleaner restores the exact reachable owned prefix and preserves a conflicted step and later owner', async t => {
+  const f = fixture(t), { first, st, left } = f, { bot, ctx } = first
+  const original = f.publish(first, left, null), steps = left.g.steps
+  const job = record.update(bot, st, original, { mode: 'clean', stages: ['owned', 'owned', 'owned', 'owned'] })
+  for (const [i, s] of steps.entries()) f.blocks.set(key(s.pos), i === 2 ? 'oak_planks' : 'cobblestone')
+  const edits = []
+  bot.dig = async (b, _look, _face, valid, guard) => {
+    assert.equal(valid(), true)
+    assert.equal(guard.consume(), true)
+    edits.push(key(b.position))
+    f.blocks.set(key(b.position), 'air')
+  }
+  const hooks = f.hooks(left)
+  // The fresh prep scan may list the route's owned blocks as soil cut columns.
+  for (const { pos } of steps) hooks.columns.add(`${pos.x},${pos.z}`)
+  bot.entity.position = steps[1].stand.offset(0.5, 0, 0.5)
+  access.tick(bot, ctx, st, {}, job, hooks)
+  assert.deepEqual(edits, [])
+  assert.deepEqual(record.read(bot, st).stages, ['owned', 'owned', 'conflict', 'owned'])
+  access.tick(bot, ctx, st, {}, record.read(bot, st), hooks)
+  await settle()
+  assert.deepEqual(edits, [key(steps[1].pos)])
+  assert.deepEqual(record.read(bot, st).stages, ['owned', 'restored', 'conflict', 'owned'])
+  assert.equal(bot.blockAt(steps[2].pos).name, 'oak_planks')
+  assert.equal(bot.blockAt(steps[3].pos).name, 'cobblestone')
+})
+
+test('a fresh prep scan of a confirmed aid does not block the next guarded placement', async t => {
+  const f = fixture(t), { first, st, left } = f, { bot, ctx } = first
+  const original = f.publish(first, left, null), [prior, next] = left.g.steps
+  const job = record.update(bot, st, original, { stages: ['owned', 'air', 'air', 'air'] })
+  f.blocks.set(key(prior.pos), 'cobblestone')
+  const hooks = f.hooks(left, 32)
+  hooks.columns.add(`${prior.pos.x},${prior.pos.z}`)
+  bot.entity.position = next.stand.offset(0.5, 0, 0.5)
+  bot.equip = async item => { bot.heldItem = item }
+  bot.placeBlock = async (ref, face, { canPlace }) => {
+    assert.equal(key(ref.position), key(next.ref))
+    assert.ok(face.equals(next.face))
+    assert.equal(canPlace(), true)
+    f.blocks.set(key(next.pos), 'cobblestone')
+  }
+  access.tick(bot, ctx, st, {}, job, hooks)
+  await settle()
+  assert.deepEqual(record.read(bot, st).stages, ['owned', 'owned', 'air', 'air'])
+})
