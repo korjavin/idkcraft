@@ -99,7 +99,7 @@ async function advance(bot, ctx, now) {
   return result
 }
 
-function incidentFixture(t) {
+function incidentFixture(t, aged = false) {
   const f = fixture(t)
   const { bot, ctx, blocks, inventory, authorize } = f
   const cover = new Vec3(10, 64, 1)
@@ -113,21 +113,23 @@ function incidentFixture(t) {
   assert.deepEqual(proposal.landing, { x: 11, y: 64, z: 0, floor: 9 })
   assert.ok(record.write(bot, file, { ...proposal, supports: [60] }))
   const historical = record.read(bot, file)
+  const states = aged ? [9, 9, 10, 10, 10, 10] : [10, 10, 10, 9, 10, 10]
+  const damage = [cover, cap, cap.offset(0, -2, 0), cap.offset(0, -3, 0), cap.offset(0, -1, 0), grass]
+    .map((spot, i) => [spot, states[i] === id.dirt ? 'dirt' : 'grass_block'])
   const receipt = { v: 1, owner: historical.owner, world: historical.world, project: historical.project,
-    journal: incident.signature(historical), side: 1, current: [10, 10, 10, 9, 10, 10],
+    journal: incident.signature(historical), side: 1, current: states,
     pocketFloors: historical.pocket.map(p => bot.blockAt(new Vec3(p.x, p.y - 1, p.z)).stateId) }
   const original = new Map(blocks)
-  for (const [spot, name] of [[cover, 'dirt'], [grass, 'dirt'], [cap, 'dirt'], [cap.offset(0, -1, 0), 'dirt'],
-    [cap.offset(0, -2, 0), 'dirt'], [cap.offset(0, -3, 0), 'grass_block']]) blocks.set(key(spot), name)
+  for (const [spot, name] of damage) blocks.set(key(spot), name)
   ctx.adoptDone = true
   ctx.autonomous = true
   inventory.cobblestone = 1
   bot.entity.position = new Vec3(10.5, 65, 1.5)
-  return { ...f, historical, receipt, original, cover, grass }
+  return { ...f, historical, receipt, original, damage, grass }
 }
 
-test('ordinary ticker repairs the surveyed shaft, re-observes a lost reply and then retires the exact original', async t => {
-  const { bot, ctx, ticker, blocks, historical, receipt, original, pending, cover, grass } = incidentFixture(t)
+async function repairAfterRestart(t, aged) {
+  const { bot, ctx, ticker, blocks, historical, receipt, original, pending, damage, grass } = incidentFixture(t, aged)
   assert.ok(record.write(bot, incident.RECEIPT, receipt))
   const dig = bot.dig
   bot.dig = async (...args) => {
@@ -139,7 +141,7 @@ test('ordinary ticker repairs the surveyed shaft, re-observes a lost reply and t
     await current.tick()
     await new Promise(resolve => setImmediate(resolve))
   }
-  assert.deepEqual(record.read(bot, incident.PROGRESS), { v: 1, journal: receipt.journal, side: 1, next: 1, pending: id.dirt })
+  assert.deepEqual(record.read(bot, incident.PROGRESS), { v: 1, journal: receipt.journal, side: 1, next: 1, pending: receipt.current[1] })
   assert.equal(bot.blockAt(cap).name, 'air')
   assert.deepEqual(record.read(bot, file), historical)
 
@@ -162,10 +164,17 @@ test('ordinary ticker repairs the surveyed shaft, re-observes a lost reply and t
   Object.assign(bot._tickerCtx, { castle: ctx.castle, adoptDone: true, autonomous: true })
   await current.tick()
   assert.equal(record.read(bot, file), null)
-  assert.deepEqual(pending, [['dig', cover.y, 'dirt'], ['dig', 63, 'dirt'], ['dig', 61, 'dirt'],
-    ['dig', 60, 'grass_block'], ['dig', 62, 'grass_block'], ['place', 63, 'cobblestone']])
+  assert.deepEqual(pending, [...damage.slice(0, 4).map(([spot, name]) => ['dig', spot.y, name]),
+    ['dig', 62, 'grass_block'], ['place', 63, 'cobblestone']])
   for (const [k, name] of original) assert.equal(blocks.get(k), name, k)
   assert.deepEqual(bot.entity.position.floored(), new Vec3(12, 64, 0))
+}
+
+test('ordinary ticker re-observes a lost repair reply and restores exact surveyed terrain after restart', async t => {
+  for (const aged of [false, true]) {
+    await t.test(aged ? 'freshly surveyed grass on the temporary cover and cap' : 'original temporary dirt cover and cap',
+      t => repairAfterRestart(t, aged))
+  }
 })
 
 test('surveyed repair waits without dispatch on foreign receipt, changed terrain, occupancy or missing spare', async t => {

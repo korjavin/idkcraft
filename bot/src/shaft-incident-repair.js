@@ -30,8 +30,8 @@ function geometry(bot, job, receipt) {
   const grass = ids?.grass_block?.defaultState
   if (![air, dirt, grass, ids?.cobblestone?.defaultState].every(Number.isSafeInteger) ||
       job.cap.state !== ids.cobblestone.defaultState || job.landing.floor !== grass) return null
-  const surveyed = [dirt, dirt, dirt, grass, dirt, dirt]
-  if (receipt.current.length !== surveyed.length || !surveyed.every((state, i) => state === receipt.current[i])) return null
+  const surveyed = receipt.current
+  if (surveyed.length !== 6 || !surveyed.every(state => state === dirt || state === grass)) return null
 
   const dx = (job.cap.z - job.landing.z) * receipt.side
   const dz = (job.landing.x - job.cap.x) * receipt.side
@@ -80,7 +80,7 @@ function stateAt(bot, p) { return T.at(bot, p)?.stateId }
 
 function agedSupport(bot, r, p, state) {
   // The retained surveyed dirt can age after the temporary cap is cleared.
-  const opened = r.next >= 2 || (r.next === 1 && r.pending === r.dirt)
+  const opened = r.next >= 2 || (r.next === 1 && r.pending === r.initial.get(T.key(r.inner)))
   return opened && T.same(p, r.footing) && state === r.grass &&
     stateAt(bot, r.inner) === r.air && stateAt(bot, T.shift(r.job.landing, 0, -1)) === r.grass
 }
