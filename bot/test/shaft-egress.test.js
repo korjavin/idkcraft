@@ -321,6 +321,87 @@ test('ordinary enclosure returns through the surveyed shaft, reloads the durable
   verify()
 })
 
+function highLedgeFixture(t) {
+  const f = fixture(t, cap.y - 2)
+  // Every direct neighbor at cap+1 is solid. Only east has two dry
+  // exterior stances one level higher, with a different cap-level face.
+  for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1], [2, 0]]) {
+    f.blocks.set(key(cap.offset(dx, 1, dz)), 'grass_block')
+  }
+  f.blocks.set(key(cap.offset(1, 0, 0)), 'dirt')
+  f.inventory.cobblestone = 1
+  return f
+}
+
+test('a confirmed shallow cap exits one rise, then reloads and reseals against its exact cap-level face', async t => {
+  const { bot, ctx, blocks, pending, authorize } = highLedgeFixture(t)
+  ctx.step = 'castle'
+  ctx.stepStatus = 'running'
+  const base = bot.entity.position.floored()
+  assert.equal(shaft.plan(bot, ctx, base), null)
+  assert.equal(shaft.priority(bot, ctx), false)
+  authorize()
+  assert.equal(shaft.priority(bot, ctx), true, 'the authenticated cap survives loss of the night step')
+  const j = shaft.plan(bot, ctx, base)
+  assert.deepEqual(j.capRef, { x: 11, y: 63, z: 0, state: id.dirt })
+  assert.deepEqual(j.landing, { x: 11, y: 65, z: 0, floor: id.grass_block })
+  assert.equal(shaft.valid(j), true)
+  assert.equal(shaft.valid({ ...j, capRef: { ...j.capRef, y: j.landing.y - 1 } }), false)
+  const initial = new Map(blocks)
+  let context = ctx
+  for (let i = 0; i < 40; i++) {
+    await advance(bot, context, Date.now() + i * 250)
+    if (context === ctx && bot.entity.position.floored().equals(new Vec3(12, 65, 0))) {
+      assert.deepEqual(record.read(bot, file).supports, [cap.y])
+      enclosed.suspendTemporaryEgress(bot, ctx)
+      context = { ...ctx }
+    }
+    if (pending.length && !record.read(bot, file)) break
+  }
+  assert.notEqual(context, ctx)
+  assert.deepEqual(blocks, initial)
+  assert.equal(record.read(bot, file), null)
+  assert.deepEqual(pending.at(-1), ['place', cap.y, 'cobblestone'])
+})
+
+test('an occupied higher exit, protected landing or unconfirmed cap cannot authorize the climb', async t => {
+  const { bot, ctx, blocks, pending, authorize } = highLedgeFixture(t)
+  const base = bot.entity.position.floored()
+  authorize()
+  const r = record.read(bot, '.shelter-shaft-cap')
+  record.write(bot, '.shelter-shaft-cap', { ...r, source: 'surveyed-current' })
+  assert.equal(shaft.plan(bot, ctx, base), null)
+  record.write(bot, '.shelter-shaft-cap', r)
+  bot.players.Visitor = { entity: { position: new Vec3(12.5, 65, 0.5) } }
+  assert.equal(shaft.plan(bot, ctx, base), null)
+  delete bot.players.Visitor
+  ctx.farmBuild = { site: { x: 13, y: 65, z: 0 } }
+  assert.equal(shaft.plan(bot, ctx, base), null)
+  ctx.farmBuild = null
+  blocks.set(key(cap.offset(1, 0, 0)), 'air')
+  assert.equal(shaft.plan(bot, ctx, base), null, 'the high grass floor cannot serve as a cap-level face')
+  assert.deepEqual(pending, [])
+})
+
+test('a replaced receipt while opening a higher exit vetoes the final native dig', async t => {
+  const { bot, ctx, authorize, blocks } = highLedgeFixture(t)
+  authorize()
+  const before = new Map(blocks)
+  let rechecked = false
+  bot.dig = async (_b, _look, _face, safe, permit) => {
+    assert.ok(safe())
+    const r = record.read(bot, '.shelter-shaft-cap')
+    record.write(bot, '.shelter-shaft-cap', { ...r, cap: { ...r.cap, x: r.cap.x + 1 } })
+    assert.equal(safe(), false)
+    assert.equal(permit.consume(), false)
+    rechecked = true
+  }
+  await advance(bot, ctx, Date.now())
+  assert.ok(rechecked)
+  assert.equal(record.read(bot, file).opened, false)
+  assert.deepEqual(blocks, before)
+})
+
 test('missing provenance and insufficient support stock never change the enclosed world', async t => {
   const { bot, ctx, pending, inventory, authorize } = fixture(t)
   const start = Date.now()

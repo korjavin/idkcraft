@@ -118,26 +118,47 @@ function peerInShaft(bot, j) {
   }) || j.pocket.some(p => flat.cellOccupiedByMob(bot, p.x, p.y, p.z))
 }
 
+function capReceipt(bot, ctx, cap, permit) {
+  return permit?.v === 1 && permit.world === T.identity(bot) && permit.owner === bot.username &&
+    permit.project === ctx.castle.fleetId && permit.cap?.name === cap.name && permit.cap.state === cap.state && T.same(permit.cap, cap)
+}
+
+function confirmedCap(bot, ctx, cap) {
+  try {
+    const r = record.read(bot, '.shelter-shaft-cap')
+    return r?.source === 'server-confirmed' && capReceipt(bot, ctx, cap, r)
+  } catch (_) { return false }
+}
+
+const enclosedFeet = (bot, p) => STEPS.every(([dx, dz]) => full(T.at(bot, T.shift(p, dx, 0, dz))))
+
 function ownership(bot, ctx, b, permit) {
   if (NATURAL_CAPS.has(b.name) && protectedReason(bot, b, { ...ctx, recovery: null, castleClear: false }) === null) return 'natural'
   if (b.name !== 'cobblestone') return null
-  if (isOwnPlaced(ctx, b) || (permit?.v === 1 && permit.world === T.identity(bot) && permit.owner === bot.username &&
-      permit.project === ctx.castle.fleetId && ['server-confirmed', 'surveyed-current'].includes(permit.source) &&
-      permit.cap?.name === b.name && permit.cap.state === b.stateId && T.same(permit.cap, b.position))) return 'owned'
+  if (isOwnPlaced(ctx, b) || (['server-confirmed', 'surveyed-current'].includes(permit?.source) &&
+      capReceipt(bot, ctx, { ...b.position, name: b.name, state: b.stateId }, permit))) return 'owned'
   return null
 }
 
 // The outside geometry is identical before the three-cell night dig and
 // after it is capped. No block or receipt needs projecting into the world.
-function surfaceExit(bot, base, cap) {
+function surfaceExit(bot, base, cap, higherExitCtx = null) {
   const ring = sides(bot, base, cap)
   if (!ring || !clearSky(bot, T.shift(cap, 0, 1))) return null
   const floor = T.at(bot, T.shift(base, 0, -1))
   if (!Number.isSafeInteger(floor?.stateId) || !full(floor)) return null
   for (const [dx, dz] of STEPS) {
-    const landing = T.stance(bot, T.shift(cap, dx, 1, dz))
+    const landing = T.stance(bot, T.shift(cap, dx, higherExitCtx ? 2 : 1, dz))
     const exit = landing && T.stance(bot, T.shift(landing, dx, 0, dz))
-    if (exit && clearSky(bot, landing) && !T.routeObstruction(bot, [landing, exit])) return { ring, floor: floor.stateId, landing, exit }
+    if (!exit || !clearSky(bot, landing) || T.routeObstruction(bot, [landing, exit])) continue
+    const surface = { ring, floor: floor.stateId, landing, exit }
+    if (!higherExitCtx) return surface
+    // The higher landing's floor is above the cap. Restore against its
+    // original full side block at cap elevation instead.
+    const ref = T.at(bot, T.shift(cap, dx, 0, dz))
+    if (full(ref) && clearSky(bot, exit) && unclaimed(bot, higherExitCtx, landing) && unclaimed(bot, higherExitCtx, exit)) {
+      return { ...surface, capRef: { ...ref.position, state: ref.stateId } }
+    }
   }
   return null
 }
@@ -164,9 +185,12 @@ function plan(bot, ctx, from) {
     if (!full(b) || !exactPlaceable(bot, b) || !unclaimed(bot, ctx, cap)) continue
     const proof = ownership(bot, ctx, b, permit)
     if (!proof) continue
-    const surface = surfaceExit(bot, base, cap)
+    const capState = { ...cap, name: b.name, state: b.stateId }
+    const oneUp = seen.size === 1 && rise === 2 && b.name === 'cobblestone' && permit?.source === 'server-confirmed' &&
+      capReceipt(bot, ctx, capState, permit) && enclosedFeet(bot, base)
+    const surface = surfaceExit(bot, base, cap) || (oneUp && surfaceExit(bot, base, cap, ctx))
     if (!surface) continue
-    const j = { v: 1, owner: bot.username, world: T.identity(bot), project: ctx.castle.fleetId, base, cap: { ...cap, name: b.name, state: b.stateId },
+    const j = { v: 1, owner: bot.username, world: T.identity(bot), project: ctx.castle.fleetId, base, cap: capState,
       proof, ...surface, pocket: [...seen.values()].map(({ p }) => p), supports: [], opened: false }
     if (!peerInShaft(bot, j)) return j
   }
@@ -177,7 +201,7 @@ function valid(j) {
   const { base, cap, landing, exit, pocket, ring, supports, pending } = j || {}
   if (!(j?.v === 1 && typeof j.world === 'string' && typeof j.owner === 'string' && typeof j.project === 'string' &&
     [base, cap, landing, exit].every(isCell) && base.x === cap.x && base.z === cap.z &&
-    cap.y - base.y >= 2 && cap.y - base.y <= MAX_RISE && landing.y === cap.y + 1 && exit.y === landing.y &&
+    cap.y - base.y >= 2 && cap.y - base.y <= MAX_RISE && landing.y === cap.y + (j.capRef ? 2 : 1) && exit.y === landing.y &&
     Math.abs(base.x - landing.x) + Math.abs(base.z - landing.z) === 1 && exit.x === 2 * landing.x - cap.x && exit.z === 2 * landing.z - cap.z &&
     typeof j.opened === 'boolean' && [j.floor, cap.state, landing.floor, exit.floor].every(Number.isSafeInteger) &&
     (NATURAL_CAPS.has(cap.name) ? j.proof === 'natural' : cap.name === 'cobblestone' && j.proof === 'owned') &&
@@ -189,6 +213,8 @@ function valid(j) {
     const [dx, dz] = STEPS[i % STEPS.length]
     return p.x === base.x + dx && p.y === base.y + Math.floor(i / STEPS.length) && p.z === base.z + dz
   })) return false
+  if (j.capRef && !(cap.y === base.y + 2 && cap.name === 'cobblestone' && j.proof === 'owned' &&
+    isCell(j.capRef) && T.same(j.capRef, T.shift(landing, 0, -2)) && ring.some(p => T.same(p, j.capRef) && p.state === j.capRef.state))) return false
   if (!pending) return true
   if (!Number.isSafeInteger(pending.y) || pending.y < base.y || pending.y > cap.y) return false
   if (pending.op === 'open') return !j.opened && pending.y === cap.y
@@ -257,6 +283,9 @@ function currentScope(bot, ctx, s, j) {
 
 function current(bot, ctx, s, j) {
   return currentScope(bot, ctx, s, j) && j.ring.every(p => matches(bot, p)) &&
+    (!j.capRef || (matches(bot, j.capRef) && (j.opened || (j.pending?.op === 'open' && exactAir(bot, j.cap)) || confirmedCap(bot, ctx, j.cap)) &&
+      !T.routeObstruction(bot, [j.landing, j.exit]) &&
+      unclaimed(bot, ctx, j.landing) && unclaimed(bot, ctx, j.exit))) &&
     (!j.shallow || ((j.opened || j.pending?.op === 'open' || shallow.receipt(bot, j)) && clearSky(bot, T.shift(j.cap, 0, 1)) &&
       clearSky(bot, j.exit) && shallow.grass(bot, T.shift(j.landing, 0, -1)) &&
       !T.routeObstruction(bot, [j.exit]) && shallow.intact(bot, j)))
@@ -365,8 +394,13 @@ function nowObserved(bot, j) {
 }
 
 function knownDawn(bot, ctx, here) {
-  if (ctx.step !== 'shelter' || !ctx.shelter?.dugIn || !here) return false
+  if (!here) return false
   const cap = T.at(bot, T.shift(here, 0, 2))
+  if (ctx.step !== 'shelter' || !ctx.shelter?.dugIn) {
+    return cap?.name === 'cobblestone' && grounded(bot, here) && !!T.stance(bot, here) &&
+      enclosedFeet(bot, here) &&
+      confirmedCap(bot, ctx, { ...cap.position, name: cap.name, state: cap.stateId })
+  }
   if (!full(cap)) return false
   try { return !!ownership(bot, ctx, cap, record.read(bot, '.shelter-shaft-cap')) }
   catch (_) { return false }
@@ -518,13 +552,14 @@ function dig(bot, ctx, s, target, here, now, opening = false) {
 function restore(bot, ctx, s, now) {
   const j = s.job
   const material = item(bot, j.cap.name) || (j.shallow && item(bot, 'dirt'))
-  const ref = T.at(bot, T.shift(j.landing, 0, -1))
-  if (!material || ref?.stateId !== j.landing.floor || !exactAir(bot, j.cap)) return hold(bot, ctx, s, now, 'exact cap repair material or reference unavailable')
+  const refCell = j.capRef || { ...T.shift(j.landing, 0, -1), state: j.landing.floor }
+  const ref = T.at(bot, refCell)
+  if (!material || ref?.stateId !== refCell.state || !exactAir(bot, j.cap)) return hold(bot, ctx, s, now, 'exact cap repair material or reference unavailable')
   return mutate(bot, ctx, s, now, async live => {
     await bot.equip(material, 'hand')
     const face = new Vec3(j.cap.x - j.landing.x, 0, j.cap.z - j.landing.z)
     const ready = () => live() && grounded(bot, j.exit) && exactAir(bot, j.cap) && !T.occupied(bot, j.cap) &&
-      matches(bot, { ...ref.position, state: j.landing.floor }) && bot.heldItem?.name === material.name
+      matches(bot, refCell) && bot.heldItem?.name === material.name
     if (!ready()) return
     await bot.placeBlock(ref, face, { canPlace: () => ready() && save(bot, s, { ...j, pending: { op: 'restore', y: j.cap.y } }) })
     if (j.shallow && j.world === T.identity(bot) && reclosed(bot, j)) {
@@ -890,10 +925,10 @@ function tick(bot, ctx, now, covered) {
     if (j.supports.length === 1 && j.supports[0] === j.cap.y) return dig(bot, ctx, s, j.cap, here, now)
     return j.opened && !j.supports.length ? restore(bot, ctx, s, now) : hold(bot, ctx, s, now, 'unexpected outdoor repair state')
   }
-  if (here.y === j.landing.y && (T.same(here, j.landing) || T.same(here, atY(j.base, here.y)))) {
+  if (T.same(here, j.landing) || (here.y === j.cap.y + 1 && T.same(here, atY(j.base, here.y)))) {
     const to = T.same(here, j.landing) ? j.exit : j.landing
     const from = T.stance(bot, here)
-    if (!from || T.routeObstruction(bot, [from, to]) || !T.waypoint(bot, ctx, s, to, now, WALK_KEY)) return hold(bot, ctx, s, now, 'outside stance or walk unavailable')
+    if (!from || !T.stepClear(bot, here, to) || T.routeObstruction(bot, [from, to]) || !T.waypoint(bot, ctx, s, to, now, WALK_KEY)) return hold(bot, ctx, s, now, 'outside stance or walk unavailable')
     return true
   }
   if (here.x !== j.base.x || here.z !== j.base.z) return walk(bot, ctx, s, here, now)
