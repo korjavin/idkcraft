@@ -12,6 +12,7 @@ const farm = require('./farm-plan')
 const fleet = require('./fleet-castle')
 const memory = require('./memory')
 const { timeWord } = require('./site')
+const { failReason } = require('./step')
 
 const STEPS = [[1, 0], [-1, 0], [0, 1], [0, -1]]
 const JOB = '.shelter-shaft-egress'
@@ -120,6 +121,29 @@ function ownership(bot, ctx, b, permit) {
   return null
 }
 
+// The outside geometry is identical before the three-cell night dig and
+// after it is capped. No block or receipt needs projecting into the world.
+function surfaceExit(bot, base, cap) {
+  const ring = sides(bot, base, cap)
+  if (!ring || !clearSky(bot, T.shift(cap, 0, 1))) return null
+  const floor = T.at(bot, T.shift(base, 0, -1))
+  if (!Number.isSafeInteger(floor?.stateId) || !full(floor)) return null
+  for (const [dx, dz] of STEPS) {
+    const landing = T.stance(bot, T.shift(cap, dx, 1, dz))
+    const exit = landing && T.stance(bot, T.shift(landing, dx, 0, dz))
+    if (exit && clearSky(bot, landing) && !T.routeObstruction(bot, [landing, exit])) return { ring, floor: floor.stateId, landing, exit }
+  }
+  return null
+}
+
+function futureShelterExit(bot, ctx, surface, depth) {
+  const cap = T.shift(surface, 0, -1), base = T.shift(surface, 0, -depth)
+  const stand = T.stance(bot, surface)
+  if (!stand || T.routeObstruction(bot, [stand]) || !unclaimed(bot, ctx, cap)) return false
+  const exit = surfaceExit(bot, base, cap)
+  return !!exit && !peerInShaft(bot, { base, landing: exit.landing, pocket: [base] })
+}
+
 function plan(bot, ctx, from) {
   const seen = T.routes(bot, from, POCKET_RADIUS)
   if (!seen.size || seen.size > 12) return null
@@ -134,18 +158,11 @@ function plan(bot, ctx, from) {
     if (!full(b) || !exactPlaceable(bot, b) || !unclaimed(bot, ctx, cap)) continue
     const proof = ownership(bot, ctx, b, permit)
     if (!proof) continue
-    const ring = sides(bot, base, cap)
-    if (!ring || !clearSky(bot, T.shift(cap, 0, 1))) continue
-    for (const [dx, dz] of STEPS) {
-      const landing = T.stance(bot, T.shift(cap, dx, 1, dz))
-      const exit = landing && T.stance(bot, T.shift(landing, dx, 0, dz))
-      if (!exit || !clearSky(bot, landing) || T.routeObstruction(bot, [landing, exit])) continue
-      const floor = T.at(bot, T.shift(base, 0, -1))
-      if (!Number.isSafeInteger(floor?.stateId) || !full(floor)) continue
-      const j = { v: 1, owner: bot.username, world: T.identity(bot), project: ctx.castle.fleetId, base, cap: { ...cap, name: b.name, state: b.stateId },
-        proof, landing, exit, ring, floor: floor.stateId, pocket: [...seen.values()].map(({ p }) => p), supports: [], opened: false }
-      if (!peerInShaft(bot, j)) return j
-    }
+    const surface = surfaceExit(bot, base, cap)
+    if (!surface) continue
+    const j = { v: 1, owner: bot.username, world: T.identity(bot), project: ctx.castle.fleetId, base, cap: { ...cap, name: b.name, state: b.stateId },
+      proof, ...surface, pocket: [...seen.values()].map(({ p }) => p), supports: [], opened: false }
+    if (!peerInShaft(bot, j)) return j
   }
   return null
 }
@@ -440,7 +457,7 @@ function tick(bot, ctx, now, covered) {
   const s = state(bot, ctx)
   const here = T.feet(bot)
   const dawn = knownDawn(bot, ctx, here)
-  const arm = (covered && ctx.stepStatus === 'failed:castle-surface-route') || dawn
+  const arm = (covered && failReason(ctx.stepStatus) === 'castle-surface-route') || dawn
   if (!s.job && !arm) return null
   if (!fleet.isCurrent(bot, ctx.castle)) { suspend(bot, ctx); return null }
   if (!here) return null
@@ -494,4 +511,4 @@ function tick(bot, ctx, now, covered) {
   return placeSupport(bot, ctx, s, here, now)
 }
 
-module.exports = { tick, suspend, plan, valid, priority, reserved }
+module.exports = { tick, suspend, plan, valid, priority, reserved, futureShelterExit }

@@ -1317,7 +1317,12 @@ function digInSupport(bot, bp) {
 // The walk owns the goal key, so a later holdStill clears the goal
 // instead of trusting a stale 'stay'.
 function digInWalk(bot, ctx, w) {
-  bot.pathfinder.setGoal(new goals.GoalBlock(w.x, w.y, w.z))
+  const goal = new goals.GoalBlock(w.x, w.y, w.z)
+  if (w.dawnExit) {
+    w.goal = goal
+    require('../body').claimBody(bot, ctx, ctx.body?.owner || 'work', { egressWalk: true })
+  }
+  bot.pathfinder.setGoal(goal)
   if (ctx) ctx.lastGoalKey = 'dig-in-walk'
 }
 // alive (optional, vf8e.21): the driving episode's liveness predicate —
@@ -1429,7 +1434,11 @@ function digInRun(bot, ctx, st, alive) {
     const apron = castle.inCastleApron(ctx, cap)
     if (apron && cy > apron.site.y) return 'failed:place-protected'
   }
-  const item = findScaffoldItem(bot)
+  const cap = st.dawnCap
+  const verified = cap && Math.floor(bp.x) === cap.x && Math.floor(bp.z) === cap.z && Math.floor(bp.y) + 2 === cap.y
+  if (verified && bot.entity?.onGround !== true) return ++st.airborne > DIG_IN_STEER_TICKS ? 'failed:airborne' : 'running'
+  const cobble = verified && bot.inventory.items().find(i => i.name === 'cobblestone' && i.count > 0)
+  const item = cobble || findScaffoldItem(bot)
   if (!item) return ++st.capWait > DIG_IN_CAP_WAIT_TICKS ? 'failed:no-cap' : 'running'
   let ref = null
   let face = null
@@ -1438,6 +1447,14 @@ function digInRun(bot, ctx, st, alive) {
     if (solid(c)) { ref = c; face = new Vec3(-dx, 0, -dz); break }
   }
   if (!ref || typeof bot.placeBlock !== 'function') return 'failed:no-cap-ref'
+  const dest = verified && ref.position.plus(face)
+  const canCap = verified && (() => {
+    const feet = botPos(bot)
+    return alive() &&
+      bot.entity?.onGround && feet && Math.floor(feet.x) === dest.x && Math.floor(feet.z) === dest.z &&
+      Math.floor(feet.y) + 2 === dest.y && bot.heldItem?.name === item.name &&
+      bot.blockAt(dest)?.name === 'air' && Number.isSafeInteger(ref.stateId) && bot.blockAt(ref.position)?.stateId === ref.stateId
+  })
   st.capInFlight = true
   // vf8e.21: the equip await can outlive the episode (a terminal tick or a
   // replaced episode while it is in flight). A place cannot be aborted like
@@ -1446,8 +1463,12 @@ function digInRun(bot, ctx, st, alive) {
   void (async () => {
     try {
       if (typeof bot.equip === 'function') await bot.equip(item, 'hand')
-      if (alive && !alive()) return
-      await bot.placeBlock(ref, face)
+      if (alive && !alive()) {
+        if (verified) st.capError = true
+        return
+      }
+      if (canCap) await bot.placeBlock(ref, face, { canPlace: canCap })
+      else await bot.placeBlock(ref, face)
       if (bot.supportsGuardedDig === true && ctx.step === 'shelter' && ctx.shelter?.dig === st) {
         const placed = bot.blockAt(ref.position.plus(face))
         if (placed?.name === item.name) shaftRecord.receipt(bot, placed, ctx.castle?.fleetId)
@@ -2586,7 +2607,7 @@ function release(bot, ctx, how) {
         ctx.restGaveUpAt = bp ? { x: bp.x, y: bp.y, z: bp.z } : null
       } catch (_) { ctx.restGaveUpAt = null }
       ctx.restGaveUpCalled = false // fresh mark, fresh lapse
-      ctx.stepStatus = 'failed:cannot-reach-home'
+      stepFailed(ctx, 'cannot-reach-home')
     }
     // One lapse per mark: a gave-up while marked and online consumes it —
     // whether the /tp chat landed or the player was out of entity range
@@ -3123,4 +3144,5 @@ module.exports = {
   pillarUpRun,
   digInRun,
   digInVeto,
+  DIG_IN_DEPTH,
 }

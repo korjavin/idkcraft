@@ -1845,9 +1845,11 @@ function offCastleSpot(bot, ctx) {
     // no such spot keeps the old gap-6 walk-off from the own box.
     const clear = (ax, az) => !castleData.inCastleApron(ctx, { x: ax, z: az })
     const reach = own ? castleData.apronR(own.blueprintVersion) + Math.ceil(Math.max(w, d) / 2) + 1 : castleData.CASTLE_APRON + 17
-    return (own ? walkOffSpot(bot, ctx, (ax, az) => clear(ax, az) && ring(ax, az), reach) : null) ||
-      walkOffSpot(bot, ctx, (ax, az) => clear(ax, az) && gap(ax, az), reach) ||
-      (own ? walkOffSpot(bot, ctx, gap) : null)
+    const preferExit = !!own?.fleetProject && !own.parked && bot.supportsGuardedDig === true &&
+      require('./packroom').ordinaryStorageWork(ctx) && !hostileNear(bot)
+    return (own ? walkOffSpot(bot, ctx, (ax, az) => clear(ax, az) && ring(ax, az), reach, preferExit) : null) ||
+      walkOffSpot(bot, ctx, (ax, az) => clear(ax, az) && gap(ax, az), reach, preferExit) ||
+      (own ? walkOffSpot(bot, ctx, gap, SHELTER_CASTLE_R, preferExit) : null)
   } catch (_) { return null }
 }
 // Gohome-failure walk-off (idkcraft-neuc.65.3): a gohome that failed
@@ -1876,32 +1878,39 @@ function refailSpot(bot, ctx) {
 }
 // The nearest standable feet cell within r (SHELTER_CASTLE_R) that keep(x, z)
 // takes and whose fresh dig the shared veto allows (the walk-offs above).
-function walkOffSpot(bot, ctx, keep, r = SHELTER_CASTLE_R) {
+function walkOffSpot(bot, ctx, keep, r = SHELTER_CASTLE_R, preferExit = false) {
   try {
     const bp = botPos(bot)
     if (!bp || typeof bot.blockAt !== 'function') return null
     const x0 = Math.floor(bp.x); const y0 = Math.floor(bp.y); const z0 = Math.floor(bp.z)
     const free = (b) => !!b && b.boundingBox === 'empty'
-    let best = null
-    let bd = Infinity
+    // Sky and exit checks read whole columns. Run them only for the nearest
+    // few otherwise diggable sites, keeping the closest for a survival fallback.
+    const nearest = []
+    const limit = preferExit ? 16 : 1
     for (let dx = -r; dx <= r; dx++) {
       for (let dz = -r; dz <= r; dz++) {
         const ax = x0 + dx; const az = z0 + dz
         if (!keep(ax, az)) continue
         for (let dy = 1; dy >= -4; dy--) { // nearestDry's climbable band
           const dist = Math.hypot(dx, dy, dz)
-          if (dist >= bd) continue
+          if (nearest.length === limit && dist >= nearest.at(-1).dist) continue
           const floor = bot.blockAt(new Vec3(ax, y0 + dy - 1, az))
           if (!floor || floor.boundingBox !== 'block') continue
           if (!free(bot.blockAt(new Vec3(ax, y0 + dy, az)))) continue
           if (!free(bot.blockAt(new Vec3(ax, y0 + dy + 1, az)))) continue
           if (recover.digInVeto(bot, ctx, dx, dy, dz, true)) continue
-          best = { x: ax, y: y0 + dy, z: az }
-          bd = dist
+          nearest.push({ spot: { x: ax, y: y0 + dy, z: az }, dist })
+          nearest.sort((a, b) => a.dist - b.dist)
+          if (nearest.length > limit) nearest.pop()
         }
       }
     }
-    return best
+    if (preferExit) {
+      const match = nearest.find(({ spot }) => require('../shaft-egress').futureShelterExit(bot, ctx, spot, recover.DIG_IN_DEPTH))
+      if (match) return { ...match.spot, dawnExit: true }
+    }
+    return nearest[0]?.spot || null
   } catch (_) { return null }
 }
 // vmzq.58: one line per shelter phase change — prod spent 40 s in a
@@ -2132,6 +2141,24 @@ function inSealedFleetPit(bot, ctx) {
     if ((dx || dz) && (!firm(feet.offset(dx, 0, dz)) || !firm(feet.offset(dx, 1, dz)))) return false
   }
   return true
+}
+
+// Keep the cap tied to the selected site and live shelter episode across
+// inventory and bridge waits. Only the server-confirmed placement earns a receipt.
+function shelterCapGuard(bot, ctx, dig) {
+  const w = dig.walk, feet = botPos(bot)
+  if (w?.dawnExit && feet && Math.floor(feet.x) === w.x && Math.floor(feet.y) === w.y && Math.floor(feet.z) === w.z &&
+      require('../shaft-egress').futureShelterExit(bot, ctx, w, recover.DIG_IN_DEPTH)) {
+    dig.dawnCap = { x: w.x, y: w.y - 1, z: w.z, project: ctx.castle }
+  }
+  const cap = dig.dawnCap
+  if (!cap) return undefined
+  return () => {
+    const flat = require('./flat')
+    return ctx.step === 'shelter' && ctx.shelter?.dig === dig && !ctx.paused && ctx.castle === cap.project &&
+      require('../fleet-castle').isCurrent(bot, ctx.castle) && !flat.cellOccupiedByPlayer(bot, cap.x, cap.y, cap.z) &&
+      !flat.cellOccupiedByMob(bot, cap.x, cap.y, cap.z)
+  }
 }
 
 function shelter(bot, ctx, target, state) {
@@ -2388,7 +2415,7 @@ function shelter(bot, ctx, target, state) {
     }
     if (st.dig) {
       let r = 'failed:error'
-      try { r = recover.digInRun(bot, ctx, st.dig) } catch (_) { /* fail into the hold */ }
+      try { r = recover.digInRun(bot, ctx, st.dig, shelterCapGuard(bot, ctx, st.dig)) } catch (_) { /* fail into the hold */ }
       // Committed once the descent starts (rig: fight ticks abandoned a
       // half-dug pit to chase, then died outside it): fight suppresses
       // and the dig finishes under melee cover. The walk to the pit
