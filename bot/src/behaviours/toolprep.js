@@ -26,13 +26,14 @@ function requirement(block) {
 function carried(bot, req) {
   let items = []
   try { items = bot.inventory.items() || [] } catch (_) { /* no pack */ }
-  return items.filter((it) => {
-    if (!it || !(it.count > 0)) return false
-    const m = String(it.name).match(/^(wooden|golden|stone|iron|diamond|netherite)_(pickaxe|axe|shovel)$/)
-    if (!m || m[2] !== req.kind || RANK[m[1]] < req.tier) return false
-    if (req.kind === 'pickaxe' && blockHarvest(req, it) === false) return false
-    return usable(bot, it)
-  }).sort((a, b) => RANK[b.name.split('_')[0]] - RANK[a.name.split('_')[0]])[0] || null
+  return items.filter(it => suitable(bot, req, it))
+    .sort((a, b) => RANK[b.name.split('_')[0]] - RANK[a.name.split('_')[0]])[0] || null
+}
+function suitable(bot, req, it) {
+  if (!it || !(it.count > 0)) return false
+  const m = String(it.name).match(/^(wooden|golden|stone|iron|diamond|netherite)_(pickaxe|axe|shovel)$/)
+  if (!m || m[2] !== req.kind || RANK[m[1]] < req.tier) return false
+  return (req.kind !== 'pickaxe' || blockHarvest(req, it)) && usable(bot, it)
 }
 function usable(bot, it) {
   const def = bot.registry && bot.registry.itemsByName && bot.registry.itemsByName[it.name]
@@ -176,4 +177,4 @@ function ready(bot, ctx, owner, block, onUnavailable) {
   return false
 }
 
-module.exports = { ready, hold, requirement, carried, usable, setDriver, LIMIT_MS, BACKOFF_MS }
+module.exports = { ready, hold, requirement, carried, suitable, usable, setDriver, LIMIT_MS, BACKOFF_MS }

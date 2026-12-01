@@ -12,12 +12,14 @@ const { stepGen } = require('./step')
 const { isCurrent } = require('./fleet-castle')
 const { ordinaryStorageWork } = require('./behaviours/packroom')
 const { roomForDrop } = require('./behaviours/stockpile')
+const toolPrep = require('./behaviours/toolprep')
 const { countItems } = require('./perception')
 
 const DIR = [[1, 0], [-1, 0], [0, 1], [0, -1]]
 const ADJACENT = [...DIR.map(([x, z]) => [x, 0, z]), [0, 1, 0], [0, -1, 0]]
 const EARTH = new Set(['dirt', 'grass_block'])
 const ROCK = new Set(castle.QUARRY_ROCK)
+const PICK = { kind: 'pickaxe', tier: 0 }
 const stock = bot => countItems(bot, castle.isStone)
 const firm = b => T.solid(b) || (b?.boundingBox === 'block' && EARTH.has(b.name))
 const clean = b => T.air(b) || firm(b)
@@ -54,10 +56,10 @@ function canCut(bot, ctx, p, protectedPath) {
   return ADJACENT.every(([dx, dy, dz]) => clean(T.at(bot, T.shift(p, dx, dy, dz))))
 }
 
-function roomForCut(bot, block) {
+function roomForCut(bot, block, tool = bot.heldItem) {
   const slots = bot.inventory.items()
   if (slots.length < 36) return true
-  const silk = bot.heldItem?.enchants?.some(e => e.name === 'silk_touch')
+  const silk = tool?.enchants?.some(e => e.name === 'silk_touch')
   const drop = !silk && ({ stone: 'cobblestone', deepslate: 'cobbled_deepslate', grass_block: 'dirt' })[block.name] || block.name
   return slots.some(it => it.name === drop && it.count < (it.stackSize || 64))
 }
@@ -256,24 +258,39 @@ function returnTrip(bot, ctx, q, status) {
 
 function cut(bot, ctx, f, q, face) {
   const plan = q.plan
-  const original = T.at(bot, face.pos)
+  const b = T.at(bot, face.pos)
+  if (!b) return false
   const witness = plan.witness && !plan.witnessHit && T.at(bot, plan.witness.pos)
-  if (original && (!roomForCut(bot, original) || (witness && !roomForCut(bot, witness)))) {
+  const stone = ROCK.has(b.name)
+  const requirement = { ...PICK, harvestTools: b.harvestTools }
+  const ready = () => stone ? toolPrep.suitable(bot, requirement, bot.heldItem) : !!toolPrep.carried(bot, PICK)
+  const equip = stone && !ready() ? toolPrep.carried(bot, requirement) : null
+  if (!roomForCut(bot, b, equip || bot.heldItem) || (witness && !roomForCut(bot, witness))) {
     q.capacity = true
     return false
   }
-  const valid = () => current(bot, ctx, f, q) && plan === q.plan && bot.entity.onGround && T.same(T.feet(bot), plan.path[0]) &&
+  const stillCutting = () => current(bot, ctx, f, q) && plan === q.plan
+  const safe = () => stillCutting() && bot.entity.onGround && T.same(T.feet(bot), plan.path[0]) &&
     (!plan.witness || plan.witnessHit || T.at(bot, plan.witness.pos)?.stateId === plan.witness.state) &&
-    /_pickaxe$/.test(bot.heldItem?.name || '') && roomForDrop(bot, ctx) && roomForCut(bot, original) && T.at(bot, face.pos)?.stateId === face.state &&
+    roomForDrop(bot, ctx) && T.at(bot, face.pos)?.stateId === face.state &&
     T.at(bot, face.support)?.stateId === face.floor && !T.routeObstruction(bot, q.trail) && canCut(bot, ctx, face.pos, q.trail)
-  if (!original || !valid()) return false
-  const b = original
-  const stone = ROCK.has(b.name)
-  const before = stock(bot)
+  const valid = () => ready() && safe() && roomForCut(bot, b)
+  if (!(equip || ready()) || !safe()) return false
+  const skip = () => {
+    if (!stillCutting()) return
+    q.skip.add(T.key(face.pos))
+    q.plan = null
+  }
   let sent = false
   q.busy = true
   void (async () => {
     try {
+      // The bridge may select a shovel for soil. Keep the pick in the pack
+      // across those cuts and verify it is equipped again before rock.
+      if (equip) await bot.equip(equip, 'hand')
+      if (!valid()) { skip(); return }
+      const before = stock(bot)
+      f.starts = (f.starts || 0) + 1
       await bot.dig(b, undefined, face.side, valid, {
         expectedStateId: face.state, dimension: bot.game.dimension,
         consume: () => !sent && valid() && (sent = true),
@@ -283,10 +300,9 @@ function cut(bot, ctx, f, q, face) {
       if (!plan.steps) q.plan = null
       if (plan.witness && T.same(plan.witness.pos, face.pos)) plan.witnessHit = true
       if (stone) q.pickup = { pos: face.pos, before, until: Date.now() + PICKUP_MS }
-    } catch (_) { q.skip.add(T.key(face.pos)); q.plan = null }
+    } catch (_) { skip() }
     finally { q.busy = false }
   })()
-  f.starts = (f.starts || 0) + 1
   return true
 }
 
@@ -320,7 +336,7 @@ function tick(bot, ctx, f, need, batchReady, now = Date.now()) {
   if (q.mode === 'face' && ((!ctx.temporaryEgressGoal && !T.same(pos, q.trail.at(-1))) || T.routeObstruction(bot, q.trail) === 'changed')) {
     returnTrip(bot, ctx, q, gain > 0 ? 'done' : 'failed:quarry-route-changed')
   }
-  if (q.mode === 'face' && (yieldBatch || gain >= q.need || !roomForDrop(bot, ctx) || !/_pickaxe$/.test(bot.heldItem?.name || '') ||
+  if (q.mode === 'face' && (yieldBatch || gain >= q.need || !roomForDrop(bot, ctx) || !toolPrep.carried(bot, PICK) ||
       now >= q.deadline || q.attempts >= 8 || q.trail.length >= 128)) {
     const status = (q.capacity || !roomForDrop(bot, ctx)) ? 'failed:castlefetch-pack-full' : (gain > 0 || yieldBatch) ? 'done' : 'failed:quarry-no-supply'
     returnTrip(bot, ctx, q, status)

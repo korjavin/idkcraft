@@ -137,8 +137,7 @@ test('a new stone extends the outbound batch, then an idle funded leg returns be
   assert.equal(f.bot.blockAt(next).name, 'andesite')
 })
 
-test('natural overburden is opened as supported stairs only for a confirmed reachable stone seam', async t => {
-  const f = game(t)
+function steppedSeam(f) {
   // Two descending landings slope away from the outdoor entrance.
   const first = f.entry.offset(1, -1, 0), landing = first.offset(1, 0, 0), second = landing.offset(1, -1, 0)
   f.put(first, 'grass_block')
@@ -148,11 +147,96 @@ test('natural overburden is opened as supported stairs only for a confirmed reac
   f.put(second.offset(0, 2, 0), 'dirt')
   f.put(second.offset(0, 1, 0), 'dirt')
   f.put(second, 'andesite')
+  return { first, second }
+}
+
+function shovelForSoil(f) {
+  const shovel = { name: 'stone_shovel', count: 1 }
+  f.items.push(shovel)
+  f.bot.beforeSend = b => { if (b.name !== 'andesite') f.bot.heldItem = shovel }
+  return shovel
+}
+
+test('natural overburden is opened as supported stairs only for a confirmed reachable stone seam', async t => {
+  const f = game(t), { first, second } = steppedSeam(f)
+  const shovel = shovelForSoil(f)
+  f.bot.beforeSend = b => {
+    if (b.name === 'andesite') assert.equal(f.bot.heldItem.name, 'stone_pickaxe')
+    else f.bot.heldItem = shovel
+  }
   assert.equal(await f.run(), 'done')
   assert.equal(f.items[1].count, 1)
   assert.deepEqual(f.cuts.map(c => c.name), ['grass_block', 'dirt', 'dirt', 'dirt', 'andesite'])
   assert.deepEqual(f.bot.entity.position.floored(), f.entry)
   for (const p of [f.entry, first, second]) assert.equal(f.bot.blockAt(p.offset(0, -1, 0)).name, 'bedrock')
+})
+
+test('a quarry with a lost or exhausted pick returns from its verified soil tread', async t => {
+  for (const loss of ['missing', 'broken']) await t.test(loss, async tt => {
+    const f = game(tt), { first, second } = steppedSeam(f)
+    shovelForSoil(f)
+    const pick = f.items[0]
+    f.bot.registry.itemsByName.stone_pickaxe = { maxDurability: 131 }
+    const dig = f.bot.dig.bind(f.bot)
+    f.bot.dig = async (...args) => {
+      await dig(...args)
+      if (f.cuts.length !== 2) return
+      assert.deepEqual(f.bot.entity.position.floored(), first)
+      if (loss === 'missing') f.items.splice(0, 1)
+      else pick.durabilityUsed = 131
+    }
+    assert.equal(await f.run(), 'failed:quarry-no-supply')
+    assert.deepEqual(f.cuts.map(c => c.name), ['grass_block', 'dirt'])
+    assert.deepEqual(f.bot.entity.position.floored(), f.entry)
+    assert.equal(f.bot.blockAt(second).name, 'andesite')
+  })
+})
+
+test('rock equip cannot dispatch after a changed order, target or return tread', async t => {
+  for (const change of ['stop', 'plan', 'target', 'trail', 'held tool']) await t.test(change, async tt => {
+    const f = game(tt), { second } = steppedSeam(f)
+    shovelForSoil(f)
+    let release
+    const equip = f.bot.equip
+    f.bot.equip = item => {
+      if (!f.ctx.castleFetch?.quarryTrip) return equip(item)
+      return new Promise(resolve => {
+        release = async () => {
+          if (change !== 'held tool') await equip(item)
+          resolve()
+        }
+      })
+    }
+    for (let i = 0; i < 80 && !release; i++) await f.tick()
+    assert.ok(release, 'ordinary quarry must ask for the carried pick before rock')
+    const trip = f.ctx.castleFetch.quarryTrip, attempts = f.ctx.castleFetch.starts
+    const replacement = { ...trip.plan }
+    if (change === 'stop') f.ctx.work = false
+    if (change === 'plan') trip.plan = replacement
+    if (change === 'target') f.put(second, 'dirt')
+    if (change === 'trail') f.put(f.entry.offset(0, -1, 0), 'dirt')
+    await release()
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(trip.busy, false)
+    assert.equal(f.ctx.castleFetch.starts, attempts)
+    assert.ok(f.cuts.every(c => c.name !== 'andesite'))
+    assert.equal(f.items[1].count, 0)
+    if (change === 'plan') assert.equal(trip.plan, replacement)
+  })
+})
+
+test('a tool change inside the bridge can still revoke the guarded rock packet', async t => {
+  const f = game(t), { second } = steppedSeam(f), shovel = shovelForSoil(f)
+  let rockAttempts = 0
+  f.bot.beforeSend = b => {
+    if (b.name === 'andesite') rockAttempts++
+    f.bot.heldItem = shovel
+  }
+  assert.equal(await f.run(), 'failed:quarry-no-supply')
+  assert.ok(rockAttempts > 0)
+  assert.ok(f.cuts.every(c => c.name !== 'andesite'))
+  assert.equal(f.bot.blockAt(second).name, 'andesite')
+  assert.deepEqual(f.bot.entity.position.floored(), f.entry)
 })
 
 test('an isolated shaft, unknown side or unstable overburden cannot authorize a quarry cut', async t => {
