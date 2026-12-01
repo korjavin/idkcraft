@@ -5,6 +5,8 @@ const assert = require('node:assert/strict')
 const { EventEmitter } = require('node:events')
 const { Vec3 } = require('vec3')
 const { setup, names, key } = require('./fixtures/fleet-castle')
+const { createTicker } = require('../src/index')
+const { stubBrain } = require('../src/brain')
 const fleet = require('../src/fleet-castle')
 const enclosed = require('../src/enclosed')
 const record = require('../src/shaft-egress-record')
@@ -254,6 +256,117 @@ test('ordinary ticker cancels the prepared shaft jump during urgent combat', asy
   await new Promise(resolve => setImmediate(resolve))
   assert.deepEqual(pending, [])
   assert.deepEqual(record.read(bot, file).supports, [])
+})
+
+test('ordinary ticker reserves a durable local shaft across night and restart, then resumes at dawn', async t => {
+  const { bot, ctx, blocks, pending, inventory, authorize } = fixture(t)
+  authorize()
+  const job = shaft.plan(bot, ctx, bot.entity.position.floored())
+  blocks.set(key(new Vec3(10, 60, 0)), 'dirt')
+  assert.ok(record.write(bot, file, { ...job, supports: [60] }))
+  const waiting = record.read(bot, file)
+  const original = new Map(blocks)
+  const ticker = createTicker({ bot, brain: { ...stubBrain, decide: () => assert.fail('shaft is local work') } })
+  ticker.work()
+  const restarted = bot._tickerCtx
+  assert.notEqual(restarted, ctx)
+  restarted.castle = { ...ctx.castle }
+  restarted.adoptDone = true
+  restarted.autonomous = true
+  restarted.step = 'stockpile'
+  restarted.stepStatus = 'running'
+  bot.entity.position = new Vec3(10.5, 61, 0.5)
+  bot.time.timeOfDay = 14500
+  inventory.cobblestone = 1
+  for (const x of [16, 17, 18]) {
+    bot.pathfinder.goal = { x, y: 64, z: 0 }
+    restarted.lastGoalKey = `stockpile-site-place:${x},64,0`
+    restarted.lastPathStatus = 'noPath'
+    assert.equal((await ticker.tick()).decision.action, 'shaft-hold')
+    assert.equal(bot.pathfinder.goal, null)
+  }
+  restarted.bring = { self: true, by: 'self' }
+  assert.equal((await ticker.tick()).decision.action, 'shaft-hold')
+  assert.deepEqual(bot.entity.position, new Vec3(10.5, 61, 0.5))
+  assert.deepEqual(pending, [])
+  assert.deepEqual(blocks, original)
+  assert.deepEqual(record.read(bot, file), waiting)
+  bot.time.timeOfDay = 1000
+  assert.equal((await ticker.tick()).decision.action, 'enclosed')
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(pending, [['dig', 63, 'cobblestone']])
+  assert.equal(record.read(bot, file).opened, true)
+})
+
+test('a fresh or foreign shaft journal cannot reserve unrelated night work', async t => {
+  for (const kind of ['receipt only', 'foreign owner', 'foreign world', 'foreign project', 'distant', 'already outside a changed route']) await t.test(kind, async t => {
+    const { bot, ctx, ticker, authorize, blocks, pending } = fixture(t)
+    authorize()
+    const job = shaft.plan(bot, ctx, bot.entity.position.floored())
+    let journal = null
+    if (kind.startsWith('foreign ')) {
+      const field = kind.split(' ')[1]
+      journal = { ...job, [field]: 'other' }
+    } else if (kind === 'distant') {
+      journal = job
+      bot.entity.position = new Vec3(19.5, 64, 0.5)
+    } else if (kind === 'already outside a changed route') {
+      journal = job
+      blocks.set(key(new Vec3(9, 64, 0)), 'dirt')
+      bot.entity.position = new Vec3(9.5, 65, 0.5)
+    }
+    if (journal) assert.ok(record.write(bot, file, journal))
+    const recorded = record.read(bot, file)
+    bot.time.timeOfDay = 14500
+    ctx.adoptDone = true
+    ctx.autonomous = true
+    assert.notEqual((await ticker.tick()).decision.action, 'shaft-hold')
+    assert.deepEqual(record.read(bot, file), recorded)
+    assert.deepEqual(pending, [])
+  })
+})
+
+test('night reservation yields to real food, breathing, combat and an explicit stop', async t => {
+  for (const reason of ['meal', 'food recovery', 'breath', 'fight', 'stop']) await t.test(reason, async t => {
+    const { bot, ctx, ticker, inventory, pending, authorize } = fixture(t)
+    authorize()
+    assert.ok(record.write(bot, file, shaft.plan(bot, ctx, bot.entity.position.floored())))
+    const job = record.read(bot, file)
+    bot.time.timeOfDay = 14500
+    ctx.adoptDone = true
+    ctx.autonomous = true
+    assert.equal((await ticker.tick()).decision.action, 'shaft-hold')
+    let wanted = reason
+    if (reason === 'meal') {
+      bot.food = 2
+      inventory.bread = 1
+      bot.consume = async () => { bot.food = 6 }
+      wanted = 'shaft-hold'
+    } else if (reason === 'food recovery') {
+      bot.health = 5
+      bot.food = 0
+      inventory.wheat = 3
+      const craft = require('../src/behaviours/craftany')
+      t.mock.method(craft, 'planCraft', () => ({ ok: true }))
+      wanted = 'foodRecovery'
+    } else if (reason === 'breath') {
+      bot.entity.isInWater = true
+      bot.oxygenLevel = 4
+    } else if (reason === 'fight') {
+      inventory.diamond_sword = 1
+      bot.heldItem = { name: 'diamond_sword', count: 1 }
+      bot.lookAt = async () => {}
+      bot.attack = () => {}
+      bot.entities[9] = { id: 9, name: 'zombie', type: 'mob', position: new Vec3(10.6, 50, 0.5), onGround: true, isValid: true }
+    } else {
+      ticker.stop()
+      wanted = 'idle'
+    }
+    assert.equal((await ticker.tick()).decision.action, wanted)
+    if (reason === 'meal') assert.equal(bot.food, 6)
+    assert.deepEqual(record.read(bot, file), job)
+    assert.deepEqual(pending, [])
+  })
 })
 
 test('one exact replacement finishes the cap route without a pick or a pickup slot', async t => {
