@@ -691,6 +691,102 @@ function heldGroundCourse(t) {
   return { c, st, ground, log, yard, pos, put, tick, stones, dependent }
 }
 
+test('held grade fence sources one usable post and requires a live interior exit at the click', async t => {
+  const { c, st, pos, put, tick } = heldGroundCourse(t)
+  const { bot, ctx } = c
+  bot.registry = require('minecraft-data')('26.1.2')
+  require('../src/bridge/craft').installCraft(bot, () => {})
+  const target = pos(17, 0, 0), support = target.offset(0, -1, 0), stand = target.offset(0, 0, 2)
+  const { cells, at } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
+  const apron = blueprint.blueprintOf(st.blueprintVersion).ENTRANCE
+  const exit = pos(apron.dx, apron.dy, apron.dz)
+  assert.equal(at.get(key(target)).kind, 'fence')
+  const blockAt = bot.blockAt.bind(bot)
+  bot.blockAt = p => {
+    const b = blockAt(p)
+    b.shapes = b.boundingBox === 'block' ? [[0, 0, 0, 1, 1, 1]] : []
+    return b
+  }
+  bot.entity.position = stand.offset(0.5, 0, 0.5)
+  bot.entity.onGround = true
+  const wood = { name: 'oak_planks', count: 64 }, fence = { name: 'oak_fence', count: 3 }
+  const pack = [c.item, wood, fence]
+  bot.inventory.items = () => pack
+  assert.equal(castle.menuFact(bot, ctx), 'clear')
+  assert.equal(ctx.castleWord.kind, 'stone', 'funded structural work still leads')
+  for (const cell of cells) if (['stone', 'planks', 'fence'].includes(cell.kind) && key(cell) !== key(target)) {
+    st.blocked[`${st.blueprintVersion}:${cell.idx}`] = { tries: 1, until: Date.now() + 600000 }
+  }
+  pack.splice(0, 3, wood)
+  wood.count = 8
+  assert.notEqual(castle.menuFact(bot, ctx), 'fence-none', 'reserve and workbench are funded before asking')
+  wood.count = 64
+  assert.equal(castle.menuFact(bot, ctx), 'fence-none')
+  const fetch = require('../src/behaviours/castlefetch')
+  assert.equal(fetch.demand(bot, ctx).short, 1)
+  t.mock.method(fetch.deps, 'craftItem', (body, facts, names, count) => {
+    const plan = require('../src/behaviours/craftany').planCraft(body, facts, names, count)
+    assert.equal(plan.target, 'oak_fence')
+    assert.ok(plan.ok && plan.requiresTable && plan.tableRecipe)
+    assert.equal(plan.times * plan.recipe.result.count, 3)
+    wood.count -= 10 // table, four sticks and first three posts
+    pack.push(fence)
+    return { done: true }
+  })
+  assert.equal(await tick(), 'castlefetch')
+  assert.ok(pack.includes(fence))
+  bot.equip = async item => { bot.heldItem = item }
+  const caps = require('../src/fleet-cap-permit'), access = require('../src/fleet-access-record')
+  let scope = null
+  let reserved = new Set()
+  t.mock.method(caps, 'read', () => scope)
+  t.mock.method(access, 'snapshot', () => ({ jobs: [], reserved }))
+  let placed = false
+  bot.placeBlock = async (ref, face, { canPlace }) => {
+    assert.equal(key(ref.position), key(support))
+    assert.deepEqual(face, new Vec3(0, 1, 0))
+    assert.ok(canPlace())
+    for (const p of [target, stand, support, exit]) {
+      reserved.add(key(p))
+      assert.equal(canPlace(), false, 'new reservation at ' + key(p))
+      reserved.clear()
+    }
+    scope = { columns: new Set([target.x + ',' + target.z]) }
+    assert.equal(canPlace(), false)
+    scope = null
+    ctx.farmBuild = { site: target }
+    assert.equal(canPlace(), false)
+    delete ctx.farmBuild
+    bot.players.Neighbor = { entity: { position: target.offset(0.5, 1, 0.5) } }
+    assert.equal(canPlace(), false)
+    delete bot.players.Neighbor
+    put(target, 'birch_fence')
+    assert.equal(canPlace(), false, 'peer supplied a matching variant')
+    put(target, 'air')
+    put(support, 'water')
+    assert.equal(canPlace(), false)
+    put(support, 'dirt')
+    bot.players.Neighbor = { entity: { position: exit.offset(0.5, 0, 0.5) } }
+    assert.equal(canPlace(), false, 'a peer entered the witnessed exit')
+    delete bot.players.Neighbor
+    put(exit, 'cobblestone')
+    assert.equal(canPlace(), false, 'a stale walk witness cannot certify egress')
+    put(exit, 'air')
+    bot.entity.position = target.offset(0.5, 0, -0.5)
+    assert.equal(canPlace(), false, 'outer pocket cannot be fenced off')
+    bot.entity.position = stand.offset(0.5, 0, 0.5)
+    bot.heldItem = wood
+    assert.equal(canPlace(), false, 'equipment changed after the first check')
+    bot.heldItem = fence
+    assert.ok(canPlace())
+    put(target, fence.name)
+    placed = true
+  }
+  for (let i = 0; i < 6 && !placed; i++) await tick()
+  assert.ok(placed, st.status)
+  assert.equal(st.phase, 'prep')
+})
+
 test('held fleet prep fetches stone, walks without breaking or scaffolding, and grows on supported ground', async t => {
   const { c, st, ground, log, yard, pos, tick, dependent } = heldGroundCourse(t)
   const fetch = require('../src/behaviours/castlefetch')

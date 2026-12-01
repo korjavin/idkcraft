@@ -272,7 +272,7 @@ function missingPlanFloor(bot, at, c) {
 
 function fleetCanPlace(bot, ctx, st, c, ref, token, independent) {
   if (!activeFlight(bot, ctx, st, token) || accessRecord.protects(bot, st, c)) return false
-  if (independent && c.kind === 'planks' && !ITEM.planks(bot.heldItem?.name || '')) return false
+  if (independent && (c.kind === 'planks' || c.kind === 'fence') && !ITEM[c.kind](bot.heldItem?.name || '')) return false
   if (!(independent ? independent() : openForPlace(bot, c))) return false
   if (nameAt(bot, ref.position) !== ref.name) return false
   const { at } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
@@ -1193,9 +1193,12 @@ function fleetPrepChoice(bot, ctx, st, list, now) {
     if (!waiting) { waiting = c; reason = why }
   }
   if (!waiting && accessHold) { waiting = accessHold; reason = 'reserved wall access' }
-  const independent = waiting && independentStructure(bot, ctx, st, columns, now, access, policy)
+  let independent = waiting && independentStructure(bot, ctx, st, columns, now, access, policy)
   const hooks = accessHooks(bot, ctx, st, columns, policy)
   const offer = waiting && wallAccess.plan(bot, ctx, st, independent, columns, policy, hooks, access, now)
+  if (waiting && !offer && !independent.funded) {
+    independent = gradeFenceChoice(bot, ctx, st, columns, access, policy, now) || independent
+  }
   return { cell: null, waiting, reason, independent, job, offer, hooks, cells: list }
 }
 
@@ -1295,6 +1298,75 @@ function independentCourse(bot, ctx, st, prepColumns, now, reserved, fundedStone
     }
   }
   return { gate: noStand ? 'no connected stance with a clear support face' : gate || 'all stone course targets already laid or in pending prep columns' }
+}
+
+// Place first-course perimeter posts from the yard side. A fence is 1.5 blocks
+// high: an exterior stance can lose its only exit when this one post appears.
+// The witnessed way back to the entrance stays strictly inside the perimeter.
+function gradeFenceChoice(bot, ctx, st, columns, access, policy, now) {
+  const pos = bodyPos(bot), cache = ctx.castlePrep
+  if (!pos || !cache || access.error || policy?.error || ctx.castleCarry || bot.entity?.onGround !== true) return null
+  const funded = usable(bot, 'fence', ctx) > 0
+  if (!funded) {
+    // At most ten planks for a table, sticks and one recipe. Retain the
+    // normal plank reserve even when no workbench or sticks are available.
+    if (usable(bot, 'planks', ctx) < 10 || fetchHeld(ctx, 'fence', now)) return null
+    const woods = new Map()
+    for (const item of bot.inventory.items()) {
+      if (ITEM.planks(item.name)) woods.set(item.name, (woods.get(item.name) || 0) + item.count)
+    }
+    const canCraft = [...woods].some(([name, count]) => {
+      const fence = bot.registry?.itemsByName?.[name.replace(/_planks$/, '_fence')]
+      return count >= 10 && fence && bot.recipesAll?.(fence.id, null, true)?.length
+    })
+    if (!canCraft) return null
+  }
+  const size = blueprint.siteDimensions(st.rot, st.blueprintVersion)
+  const inside = p => p.x > st.site.x && p.x < st.site.x + size.w - 1 && p.z > st.site.z && p.z < st.site.z + size.d - 1
+  const walkable = placementWalkStand(bot, ctx, access, policy, {})
+  const walk = (b, p) => deckWalkOpen(access.reserved, p) && walkable(b, p)
+  const yard = (b, p) => inside(p) && walk(b, p)
+  const entry = entrance(st)
+  const apron = new Vec3(entry.x, entry.y, entry.z)
+  const { cells } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
+  cache.gradeFences ??= cells.filter(c => c.kind === 'fence' && c.dy === 0 && !inside(c) && !onDoorPath(st, c.x, c.z))
+  const estates = {}
+  function target(c, currentAccess, permit, sites) {
+    return !currentAccess.error && !columns.has(`${c.x},${c.z}`) &&
+      plankSpaceAllowed(bot, ctx, c, permit, sites, currentAccess.reserved) && deckWalkOpen(currentAccess.reserved, c) &&
+      AIR.has(nameAt(bot, c)) && stoneStance.fullBlock(blockAtXYZ(bot, c.x, c.y - 1, c.z)) &&
+      !flat.threatenedByPlayer(othersOnly(bot), c.x, c.y, c.z) && !flat.cellOccupiedByMob(bot, c.x, c.y + 1, c.z) &&
+      !independentStoneGate(bot, st, c) && !lavaNear(bot, c)
+  }
+  const options = cache.gradeFences.filter(c => {
+    const hold = st.blocked?.[bkey(st, c.idx)]
+    return !hold?.retired && !(hold?.until > now) && !columns.has(`${c.x},${c.z}`) && AIR.has(nameAt(bot, c))
+  })
+  if (!options.length) return null
+  const egress = stoneStance.connected(bot, cache.fenceYard ||= {}, apron, yard, st.site, size)
+  if (!egress.visited.size) return null
+  const area = stoneStance.connected(bot, cache.fenceApproach ||= {}, pos, walk, st.site, size)
+  const distance = c => (c.x + 0.5 - pos.x) ** 2 + (c.z + 0.5 - pos.z) ** 2
+  const pinned = ctx.fleetCastleWalk?.stone
+  options.sort((a, b) => (b.idx === pinned) - (a.idx === pinned) || distance(a) - distance(b))
+  for (const cell of options) {
+    if (!target(cell, access, policy, estates)) continue
+    const standAllowed = (p, currentAccess = access, permit = policy, sites = estates) =>
+      !currentAccess.error && inside(p) && deckWalkOpen(currentAccess.reserved, p) &&
+      plankSpaceAllowed(bot, ctx, p, permit, sites, currentAccess.reserved) && independentStoneStand(bot, st, cell, p, columns) &&
+      stoneStance.routeClear(bot, egress, apron, new Vec3(p.x, p.y, p.z),
+        (b, q) => inside(q) && deckWalkOpen(currentAccess.reserved, q) && safeStoneStand(b, q))
+    const stand = stoneStance.nearest(bot, area, pos, cell, standAllowed)
+    if (!stand || !stoneStance.routeClear(bot, area, pos, stand, walk)) continue
+    const checkFence = feet => {
+      const current = accessRecord.snapshot(bot, st), permit = capPermit.read(bot, st), sites = {}
+      return bot.entity?.onGround === true && target(cell, current, permit, sites) && standAllowed(feet, current, permit, sites)
+    }
+    // The existing fetch can hand back the first finished recipe as soon
+    // as one post is usable. It need not acquire logs for the whole ring.
+    return { cell, stand, funded, left: 1, prepColumns: columns, standAllowed, checkFence }
+  }
+  return null
 }
 
 // A side click needs a settled, matching path of permanent boards to planned stone.
@@ -4670,7 +4742,7 @@ function safeFleetArrival(bot, ctx, st, local, now, cap = false) {
   if (walk?.stone != null && walk.goal !== bot.pathfinder.goal) { stopStoneWalk(bot, ctx); return }
   if (bot.pathfinder.goal && bot.pathfinder.goal !== ctx.castleGoal && bot.pathfinder.isMoving()) return
   const ready = cap ? inReach(bot, c) && safeStoneStand(bot, feet) :
-    (!local.plankSpace || local.plankSpace(feet)) && (!local.side || deckWalkOpen(local.reserved, feet)) && seesIndependent(bot, p, local) && independentStoneStand(bot, st, c, feet, local.prepColumns)
+    (!local.standAllowed || local.standAllowed(feet)) && (!local.plankSpace || local.plankSpace(feet)) && (!local.side || deckWalkOpen(local.reserved, feet)) && seesIndependent(bot, p, local) && independentStoneStand(bot, st, c, feet, local.prepColumns)
   if (!ready) {
     const stand = local.stand
     if (walk?.stone === c.idx && walk.goal === bot.pathfinder.goal && walk.gen === stepGen(ctx) &&
@@ -4720,6 +4792,7 @@ function workIndependentStructure(bot, ctx, st, local, now) {
     if (!pos) return false
     const feet = { x: Math.floor(pos.x), y: Math.floor(pos.y), z: Math.floor(pos.z) }
     if (topCursor && (!bot.entity.onGround || !local.stand.equals(feet) || !stoneStance.fullBlock(blockAtXYZ(bot, c.x, c.y - 1, c.z)))) return false
+    if (local.checkFence && !local.checkFence(feet)) return false
     if (c.kind === 'planks') {
       const policy = capPermit.read(bot, st), access = accessRecord.snapshot(bot, st), estates = {}
       const spaces = local.side ? [c, feet, local.side.support] : [c, feet]
