@@ -1422,8 +1422,10 @@ function stoneCourseColumnGate(bot, st, p, board = null) {
     const support = at.get(`${p.x},${y},${p.z}`)
     if (support?.kind !== 'stone' || !done(bot, support)) return 'unfinished plan support'
   }
+  // A missing grade stone can have intact planned masonry above it.
+  const gradeHole = p.kind === 'stone' && p.dy === 0 && AIR.has(nameAt(bot, p))
   const laid = board ? ((_x, y, _z, name) => y === board.y && blueprint.matches('planks', name)) :
-    p.y > st.site.y && ((x, y, z, name) => at.get(`${x},${y},${z}`)?.kind === 'stone' && blueprint.isStone(name))
+    (p.y > st.site.y || gradeHole) && ((x, y, z, name) => at.get(`${x},${y},${z}`)?.kind === 'stone' && blueprint.isStone(name))
   const column = scanColumn(bot, p.x, p.z, st.site.y, blueprint.siteTop(st.blueprintVersion), laid)
   if (column.unknown || column.top !== st.site.y - 1 || column.logs?.length || column.water != null) return 'unsettled or unreadable column'
   return null

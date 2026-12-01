@@ -790,6 +790,48 @@ test('held ground-course placement rechecks the world and intent at the packet b
   assert.equal(st.phase, 'prep')
 })
 
+test('a funded fleet builder repairs a missing grade stone under the surviving wall', async t => {
+  const { c, st, pos, put, tick, stones } = heldGroundCourse(t)
+  const { bot } = c
+  const hole = pos(21, 0, 32), floor = hole.offset(0, -1, 0)
+  const { at } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
+  const wall = ['cobblestone', 'cobblestone', 'diorite', 'cobblestone', 'cobblestone', 'cobbled_deepslate', 'cobblestone']
+  for (const other of stones) if (key(other) !== key(hole)) put(other, 'andesite')
+  put(floor, 'cobblestone')
+  for (const [i, name] of wall.entries()) {
+    const p = hole.offset(0, i + 1, 0)
+    assert.equal(at.get(key(p)).kind, 'stone')
+    put(p, name)
+  }
+  bot.entity.position = hole.offset(-0.5, 0, -2.5)
+  const place = bot.placeBlock.bind(bot)
+  bot.placeBlock = async (ref, face, { canPlace }) => {
+    assert.deepEqual(ref.position, floor)
+    assert.deepEqual(face, new Vec3(0, 1, 0))
+    assert.ok(canPlace())
+    const above = hole.offset(0, wall.length + 1, 0)
+    while (at.has(key(above))) above.y++
+    assert.ok(above.y <= st.site.y + blueprint.siteTop(st.blueprintVersion))
+    for (const name of ['stone', 'water', 'oak_log']) {
+      put(above, name)
+      assert.equal(canPlace(), false, name)
+    }
+    put(above, 'air')
+    put(floor, 'air')
+    assert.equal(canPlace(), false)
+    put(floor, 'cobblestone')
+    bot.players.Neighbor = { entity: { position: hole } }
+    assert.equal(canPlace(), false)
+    delete bot.players.Neighbor
+    assert.ok(canPlace())
+    return place(ref, face)
+  }
+  for (let i = 0; i < 4 && !bot.placed.length; i++) await tick()
+  assert.deepEqual(bot.placed.map(key), [key(hole)], st.status)
+  assert.deepEqual(wall.map((_, i) => bot.blockAt(hole.offset(0, i + 1, 0)).name), wall)
+  assert.equal(st.phase, 'prep')
+})
+
 test('a held ground-course approach backs off and yields a borrowed goal intact', async t => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
   const { c, pos, tick } = heldGroundCourse(t)
