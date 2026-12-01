@@ -691,6 +691,91 @@ function heldGroundCourse(t) {
   return { c, st, ground, log, yard, pos, put, tick, stones, dependent }
 }
 
+function optionalYardFill(t) {
+  const world = heldGroundCourse(t)
+  const { c, st, put, pos } = world
+  const pit = pos(52, -5, 44)
+  for (let dy = 0; dy < 5; dy++) put(pit.offset(0, dy, 0), 'air')
+  put(pit.offset(0, -1, 0), 'stone')
+  c.bot.entity.position = pos(13, 0, 12).offset(0.5, 0, 0.5)
+  const prep = castle.prepTargets(c.bot, c.ctx, st, Date.now(), true)
+  const fill = prep.find(cell => key(cell) === key(pit))
+  assert.ok(fill?.optionalYard && fill.prep === 'fill')
+  return { ...world, pit, fill }
+}
+
+test('funded permanent work runs ahead of an optional yard fill in the work ticker', async t => {
+  const { c, st, pit, tick } = optionalYardFill(t)
+  assert.equal(castle.menuFact(c.bot, c.ctx), 'clear')
+  assert.equal(c.ctx.castleWord.kind, 'stone')
+  for (let i = 0; i < 5 && !c.bot.placed.length; i++) await tick()
+  assert.equal(c.bot.placed.length, 1, st.status)
+  const { at } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
+  assert.equal(at.get(key(c.bot.placed[0]))?.kind, 'stone')
+  assert.equal(c.bot.blockAt(pit).name, 'air')
+  assert.equal(st.phase, 'prep')
+})
+
+test('a required foundation fill still leads funded permanent work and optional grading', async t => {
+  const { c, st, put, pos, tick } = optionalYardFill(t)
+  const required = pos(13, -1, 13)
+  put(required, 'air')
+  castle.prepTargets(c.bot, c.ctx, st, Date.now(), true)
+  const choice = castle.peek(c.bot, st, Date.now(), c.ctx)
+  assert.equal(key(choice.cell), key(required))
+  assert.equal(choice.cell.optionalYard, false)
+  for (let i = 0; i < 5 && !c.bot.placed.length; i++) await tick()
+  assert.equal(key(c.bot.placed[0]), key(required))
+})
+
+test('an available optional fill remains useful on reserves but its expired retirement never reclaims work', async t => {
+  const { c, st, fill, pit, tick } = optionalYardFill(t)
+  c.item.count = 24
+  c.bot.inventory.items = () => [c.item, { name: 'dirt', count: 40 }]
+  assert.equal(castle.menuFact(c.bot, c.ctx), 'clear')
+  assert.deepEqual(c.ctx.castleWord, { word: 'clear' }, 'the unfunded permanent work yields to a usable fill')
+  assert.equal(castle.peek(c.bot, st, Date.now(), c.ctx).cell.idx, fill.idx)
+  st.blocked[`${st.blueprintVersion}:${fill.idx}`] = { retired: true, tries: 8, ever: 8, why: 'unreachable', until: Date.now() - 1 }
+  assert.equal(castle.menuFact(c.bot, c.ctx), 'stone-none')
+  assert.equal(await tick(), 'castlefetch')
+  assert.equal(c.bot.placed.length, 0)
+  assert.equal(c.bot.blockAt(pit).name, 'air')
+  assert.equal(st.blocked[`${st.blueprintVersion}:${fill.idx}`].ever, 8)
+})
+
+test('a persisted active access job still runs before optional grading and funded structure', async t => {
+  const { c, st, put, pos, tick } = optionalYardFill(t)
+  const record = require('../src/fleet-access-record')
+  c.bot.supportsGuardedDig = true
+  const start = pos(38, 4, 26), along = new Vec3(-1, 0, 0), face = new Vec3(0, 0, -1)
+  const job = record.publish(c.bot, st, {
+    start, along, face, target: pos(34, 8, 27), stages: Array(3).fill('air'),
+    kit: Array(3).fill({ material: 'dirt', state: 10 }),
+  }, null)
+  assert.ok(job)
+  put(start.plus(along), 'chest') // a changed first step makes the access owner enter cleanup
+  await tick()
+  assert.equal(record.read(c.bot, st, job.id).mode, 'clean')
+  assert.equal(c.bot.placed.length, 0)
+  assert.equal(c.bot.blockAt(start.plus(along)).name, 'chest')
+})
+
+test('sole retired optional grading leaves the fleet free to enter the body phase', async t => {
+  const { client, blocks } = setup(t), c = client(names[0])
+  c.bot.players[owner].entity.yaw = Math.PI
+  c.say('build castle 80')
+  const st = c.ctx.castle, pit = new Vec3(st.site.x + 52, st.site.y - 1, st.site.z + 44)
+  blocks.set(key(pit), 'air')
+  c.bot.entity.position = pit.offset(1.5, 1, 0.5)
+  const prep = castle.prepTargets(c.bot, c.ctx, st, Date.now(), true)
+  assert.equal(prep.length, 1)
+  assert.ok(prep[0].optionalYard)
+  st.blocked[`${st.blueprintVersion}:${prep[0].idx}`] = { retired: true, until: 0 }
+  await c.tickCastle()
+  assert.equal(st.phase, 'body')
+  assert.equal(c.bot.blockAt(pit).name, 'air')
+})
+
 test('held grade fence sources one usable post and requires a live interior exit at the click', async t => {
   const { c, st, pos, put, tick } = heldGroundCourse(t)
   const { bot, ctx } = c

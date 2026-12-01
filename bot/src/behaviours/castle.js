@@ -1168,8 +1168,10 @@ function fleetPrepChoice(bot, ctx, st, list, now) {
   let waiting = null
   let reason = null
   let accessHold = null
+  let optional = null
   for (const c of candidates) {
     const hold = st.blocked?.[bkey(st, c.idx)]
+    if (c.optionalYard && hold?.retired) continue
     const b = blockAtXYZ(bot, c.x, c.y, c.z)
     const cap = c.prep !== 'fill' && capPermit.inspect(policy, c, b)
     if (!c.prepWait || now >= c.prepWait.until || c.prepWait.name !== b?.name || cap) {
@@ -1189,17 +1191,24 @@ function fleetPrepChoice(bot, ctx, st, list, now) {
         why = 'no clear stance for approved soil cap'
       }
     }
-    if (!why) return { cell: c, job, cells: list }
+    if (!why) {
+      if (!c.optionalYard) return { cell: c, job, cells: list }
+      optional ||= c
+      continue
+    }
     if (c.optionalYard && (why.startsWith('protected') || why === 'foreign structure' || why === 'terrain recurred' || why === 'outside validated grade')) continue
     if (!waiting) { waiting = c; reason = why }
   }
   if (!waiting && accessHold) { waiting = accessHold; reason = 'reserved wall access' }
+  if (!waiting && optional) { waiting = optional; reason = 'optional yard grading' }
   let independent = waiting && independentStructure(bot, ctx, st, columns, now, access, policy)
   const hooks = accessHooks(bot, ctx, st, columns, policy)
-  const offer = waiting && wallAccess.plan(bot, ctx, st, independent, columns, policy, hooks, access, now)
+  const offer = !optional && waiting && wallAccess.plan(bot, ctx, st, independent, columns, policy, hooks, access, now)
   if (waiting && !offer && !independent.funded) {
     independent = gradeFenceChoice(bot, ctx, st, columns, access, policy, now) || independent
   }
+  // Grade the optional yard when the currently reachable permanent work lacks material.
+  if (optional && !independent.funded) return { cell: optional, job, cells: list }
   return { cell: null, waiting, reason, independent, job, offer, hooks, cells: list }
 }
 
