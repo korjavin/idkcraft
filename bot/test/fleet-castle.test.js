@@ -1043,6 +1043,71 @@ for (const kind of ['stone', 'planks']) {
   })
 }
 
+for (const refused of [false, true]) {
+  test(`a late native ${refused ? 'refusal' : 'success'} leaves the new work generation untouched`, async t => {
+    const { c, st, pos, put, tick } = heldGroundCourse(t), { bot, ctx } = c
+    const target = pos(14, 1, 21), floor = target.offset(0, -1, 0)
+    const { cells, at } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
+    for (const cell of cells) if (cell.idx !== at.get(key(target)).idx) st.blocked[st.blueprintVersion + ':' + cell.idx] = { retired: true }
+    put(floor, 'andesite')
+    bot.entity.position = target.offset(0.5, -1, 1.5)
+    const transport = new FakeTransport({
+      pos: { ...bot.entity.position, onGround: true }, blocks: { [key(floor)]: 'andesite' },
+      inventory: [{ slot: 36, name: 'andesite', count: 64 }], refusePlace: refused,
+    })
+    const native = new BaritoneBot(transport, { Vec3, registry: require('minecraft-data')('26.1.2'), username: names[0] })
+    await native.start({ pollMs: 0 })
+    t.after(() => native.stop())
+    native.on('blockUpdate', (_old, b) => { if (b) put(b.position, b.name) })
+    bot.inventory.items = () => [native.heldItem]
+    bot.equip = async item => { bot.heldItem = item }
+    const resume = Promise.withResolvers(), call = transport.call.bind(transport)
+    transport.call = async (method, args) => {
+      const result = await call(method, args)
+      if (method === 'place.once') await resume.promise
+      return result
+    }
+    let settle
+    bot.placeBlock = (...args) => { settle = native.placeBlock(...args); return settle }
+    await tick()
+    assert.equal(transport.state.placeLog?.length, 1)
+    require('../src/step').nextStepGen(ctx)
+    ctx.step = 'foodRecovery'
+    const marker = { idx: -1, n: 1 }
+    ctx.castleFails = marker
+    ctx.castleMenuProgressAt = 123
+    resume.resolve()
+    await settle.catch(() => {})
+    await new Promise(resolve => setImmediate(resolve))
+    assert.ok(!ctx.fleetBuildOptions)
+    assert.equal(ctx.castleFails, marker)
+    assert.equal(ctx.castleMenuProgressAt, 123)
+  })
+}
+
+test('an unchanged eligible grass target retains its strikes and still admits an alternate', async t => {
+  const { c, st, pos, put, tick } = heldGroundCourse(t), { bot, ctx } = c
+  const target = pos(13, 0, 13), { cells, at } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
+  const idx = at.get(key(target)).idx
+  for (const cell of cells) if (cell.idx !== idx) st.blocked[st.blueprintVersion + ':' + cell.idx] = { retired: true }
+  put(target, 'short_grass')
+  const blockAt = bot.blockAt.bind(bot)
+  bot.blockAt = p => { const b = blockAt(p); return b.name === 'short_grass' ? { ...b, boundingBox: 'empty', stateId: 7 } : b }
+  bot.entity.position = target.offset(0.5, 0, -0.5)
+  bot.entity.onGround = true
+  const prior = { idx, n: 2 }
+  ctx.castleFails = prior
+  bot.placeBlock = async (_ref, _face, { canPlace }) => {
+    assert.ok(canPlace())
+    throw Object.assign(Error('no block placed'), { code: 'PLACE_UNCONFIRMED' })
+  }
+  await tick()
+  assert.equal(st.blocked[st.blueprintVersion + ':' + idx], undefined)
+  assert.equal(prior.n, 2)
+  await tick()
+  assert.ok(ctx.fleetCastleWalk?.goal)
+})
+
 test('two unconfirmed choices hold only that target until its world state or retry changes', async t => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
   const { c, st, pos, put, tick } = heldGroundCourse(t)

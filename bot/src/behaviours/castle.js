@@ -1213,10 +1213,11 @@ function independentStructure(bot, ctx, st, prepColumns, now, access, policy) {
   const { reserved } = access
   const attempts = buildOptions.current(ctx, st, now)
   if (attempts) for (const [idx, entry] of attempts.targets) {
-    if (nameAt(bot, entry.cell) !== entry.after) { attempts.targets.delete(idx); continue }
+    const target = blockAtXYZ(bot, entry.cell.x, entry.cell.y, entry.cell.z)
+    if (!buildOptions.sameState(target, entry.after)) { attempts.targets.delete(idx); continue }
     entry.tried = entry.tried.filter(w => {
       const current = blockAtXYZ(bot, w.ref.x, w.ref.y, w.ref.z)
-      return current?.name === w.name && current.stateId === w.stateId
+      return buildOptions.sameState(current, w)
     })
     if (!entry.tried.length) attempts.targets.delete(idx)
   }
@@ -1239,7 +1240,7 @@ function independentStructure(bot, ctx, st, prepColumns, now, access, policy) {
   if (supplied && !fundedStone && !choice.cell) choice = independentCourse(bot, ctx, st, prepColumns, now, reserved, false, null, walkable)
   if (!choice.cell && attempts?.targets.size) {
     const { cell, after, tried } = attempts.targets.values().next().value
-    return { gate: `${choice.gate}; ${cell.kind} at ${cell.x} ${cell.y} ${cell.z} still ${after || 'unreadable'} after ${tried.length} placement attempt${tried.length === 1 ? '' : 's'}` }
+    return { ...choice, attempt: `${cell.kind} at ${cell.x} ${cell.y} ${cell.z} still ${after.name} after ${tried.length} placement attempt${tried.length === 1 ? '' : 's'}` }
   }
   return choice
 }
@@ -1643,7 +1644,8 @@ function capStand(bot, c) {
 
 function reportPrepWait(bot, st, c, reason, local) {
   const action = local.cell ? `${local.funded ? 'available' : 'need material'} ${local.cell.kind} at ${local.cell.x} ${local.cell.y} ${local.cell.z}` : local.gate
-  const message = `prep blocked: ${nameAt(bot, c) || 'unloaded'} at ${c.x} ${c.y} ${c.z} (${reason}); structure: ${action}`
+  const message = `prep blocked: ${nameAt(bot, c) || 'unloaded'} at ${c.x} ${c.y} ${c.z} (${reason}); structure: ${action}` +
+    (local.attempt ? `; ${local.attempt}` : '')
   if (st.status !== message) console.log(`castle ${message}`)
   st.status = message
 }
@@ -3701,17 +3703,31 @@ function placeCell(bot, ctx, st, c, item, now, independent = null, choice = {}) 
     strike(ctx, st, c, 'no-ref', now)
     return
   }
+  const optionGen = independent && (c.kind === 'stone' || c.kind === 'planks') ? stepGen(ctx) : null
+  const optionCurrent = () => optionGen === null || (ctx.castle === st && st.phase === 'prep' && ctx.step === 'castle' && stepGen(ctx) === optionGen)
   flight(ctx, 'placeInFlight', c, async (token) => {
-    let attemptStand
+    let attempt
+    function observeResult() {
+      const after = blockAtXYZ(bot, c.x, c.y, c.z)
+      const matched = blueprint.matches(c.kind, after?.name)
+      if (!matched && !buildOptions.sameState(after, attempt.before)) return 'changed'
+      buildOptions.observe(ctx, st, c, side?.support.idx, attempt.ref, attempt.stand, after, matched, Date.now(), UPKEEP_STALL_MS)
+      return matched ? 'confirmed' : 'unchanged'
+    }
     try {
       await bot.equip(item, 'hand')
-      // Equipping or facing can take multiple ticks. A peer's acceptable
-      // stone/planks, a new occupant or a cancelled order wins the race.
+      // The adapter runs this again after slot selection, immediately before sending.
       const canPlace = st.fleetProject && (() => {
-        if ((topCursor && !ITEM.stone(bot.heldItem?.name || '')) || !fleetCanPlace(bot, ctx, st, c, ref.ref, token, independent)) return false
-        if (independent && (c.kind === 'stone' || c.kind === 'planks')) {
-          const pos = bodyPos(bot)
-          attemptStand = new Vec3(Math.floor(pos.x), Math.floor(pos.y), Math.floor(pos.z))
+        if (!optionCurrent() || (topCursor && !ITEM.stone(bot.heldItem?.name || '')) || !fleetCanPlace(bot, ctx, st, c, ref.ref, token, independent)) return false
+        if (optionGen !== null) {
+          const pos = bodyPos(bot), before = blockAtXYZ(bot, c.x, c.y, c.z)
+          const reference = blockAtXYZ(bot, ref.ref.position.x, ref.ref.position.y, ref.ref.position.z)
+          if (!before || !reference) return false
+          attempt = {
+            stand: new Vec3(Math.floor(pos.x), Math.floor(pos.y), Math.floor(pos.z)),
+            before: { name: before.name, stateId: before.stateId },
+            ref: { position: ref.ref.position, name: reference.name, stateId: reference.stateId },
+          }
         }
         return true
       })
@@ -3721,14 +3737,11 @@ function placeCell(bot, ctx, st, c, item, now, independent = null, choice = {}) 
       } else if ((c.kind === 'stairs' || c.kind === 'gate') && c.face) {
         if (await placeStairs(bot, ref, c, canPlace) === false) return
       } else await bot.placeBlock(ref.ref, ref.face, canPlace ? { canPlace, topCursor } : undefined)
+      if (!optionCurrent()) return
       if (topCursor && done(bot, c)) console.log(`castle stone top-face placement at ${c.x} ${c.y} ${c.z}`)
       if (activeFlight(bot, ctx, st, token)) {
-        if (attemptStand) {
-          const after = nameAt(bot, c), matched = blueprint.matches(c.kind, after)
-          buildOptions.observe(ctx, st, c, side?.support.idx, ref.ref, attemptStand, after, matched, Date.now(), UPKEEP_STALL_MS)
-          if (!matched) return // retain any prior cell strikes until the plan actually matches
-          ctx.castleMenuProgressAt = 0
-        } else if (independent) ctx.castleMenuProgressAt = 0
+        if (attempt && observeResult() !== 'confirmed') return // retain cell strikes until the plan matches
+        if (independent) ctx.castleMenuProgressAt = 0
         // A stair that lands facing wrong is not done: strike it now so a
         // placement bug blocks after STRIKES instead of digging/relaying
         // forever (the dig-then-place path relays it next tick).
@@ -3736,12 +3749,9 @@ function placeCell(bot, ctx, st, c, item, now, independent = null, choice = {}) 
         else ctx.castleFails = null
       }
     } catch (err) {
-      if (err?.code === 'STALE_INTERACTION' || !activeFlight(bot, ctx, st, token)) return
+      if (err?.code === 'STALE_INTERACTION' || !optionCurrent() || !activeFlight(bot, ctx, st, token)) return
+      if (attempt && err?.code === 'PLACE_UNCONFIRMED' && observeResult() === 'unchanged') return
       const occ = nameAt(bot, c)
-      if (attemptStand && err?.code === 'PLACE_UNCONFIRMED') {
-        buildOptions.observe(ctx, st, c, side?.support.idx, ref.ref, attemptStand, occ, blueprint.matches(c.kind, occ), Date.now(), UPKEEP_STALL_MS)
-        if (AIR.has(occ) || occ == null) return // try another witness before retrying this one
-      }
       if (occ != null && done(bot, c)) { ctx.castleFails = null; return } // landed anyway (a prep fill: any filler)
       strike(ctx, st, c, occ || 'refused', Date.now()) // an occupant clears via digCell next tick
     }

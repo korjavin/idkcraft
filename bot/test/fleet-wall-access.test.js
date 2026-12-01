@@ -100,6 +100,20 @@ function wall(t, groundStart = false) {
   return { p, target, tick, restart, edits, blocks, client, join, select, member: () => current, job: () => rec.read(current.bot, current.ctx.castle) }
 }
 
+test('an unconfirmed placement elsewhere preserves the reversible wall-access offer', t => {
+  const f = wall(t), { bot, ctx } = f.member(), st = ctx.castle, now = Date.now()
+  const { cells } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
+  const missed = cells.find(c => c.kind === 'stone' && c.dy === 0 && bot.blockAt(c).name === 'air')
+  const ref = bot.blockAt(new Vec3(missed.x, missed.y - 1, missed.z))
+  const normal = castle.peek(bot, st, now, ctx)
+  assert.ok(normal.offer?.funded)
+  require('../src/fleet-build-options').observe(ctx, st, missed, undefined, ref, bot.entity.position.floored(), bot.blockAt(missed), false, now, 45000)
+  const choice = castle.peek(bot, st, now, ctx)
+  assert.equal(choice.independent.gate, normal.independent.gate)
+  assert.ok(choice.offer?.funded)
+  assert.deepEqual(choice.offer.target, normal.offer.target)
+})
+
 test('wall owner builds a visible stair, places structural stone, and cleans it after restart and peer descent', async t => {
   const f = wall(t)
   // Supplied wood with no supported plank cell leaves the stone access offer intact.

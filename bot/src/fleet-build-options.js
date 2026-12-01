@@ -16,6 +16,10 @@ function current(ctx, project, now) {
   return ctx.fleetBuildOptions
 }
 
+function sameState(a, b) {
+  return !!a && !!b && a.name === b.name && a.stateId === b.stateId
+}
+
 function allowed(entry, support, feet) {
   return entry.tried.length < 2 && !entry.tried.some(w => w.support === support && w.stand.equals(feet))
 }
@@ -30,10 +34,10 @@ function observe(ctx, project, cell, support, ref, stand, after, matched, now, r
   const entry = state.targets.get(cell.idx) || { cell, tried: [] }
   if (!allowed(entry, support, stand)) return
   entry.tried.push({ support, ref: ref.position, name: ref.name, stateId: ref.stateId, stand })
-  entry.after = after
+  entry.after = { name: after.name, stateId: after.stateId }
   entry.until = now + retryMs
   state.targets.set(cell.idx, entry)
   console.log(`castle placement unconfirmed ${cell.kind} at ${cell.x} ${cell.y} ${cell.z} from ${stand.x} ${stand.y} ${stand.z}`)
 }
 
-module.exports = { current, allowed, observe }
+module.exports = { current, sameState, allowed, observe }
