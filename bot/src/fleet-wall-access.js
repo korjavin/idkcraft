@@ -63,7 +63,10 @@ function plan(bot, ctx, st, independent, columns, policy, hooks, state, now) {
   const kit = stairKit(bot, p, hooks)
   const heldDirt = p.continuation && Number.isSafeInteger(bot.registry?.blocksByName?.dirt?.defaultState) ? hooks.dirt() : 0
   const left = structuralStone(p) + Math.max(0, p.stages.length - heldDirt)
-  return { proposal: p, previous: state.tail, kit, funded: !!kit, left }
+  // Keep the durable geometry anchored to the landing course, so older
+  // readers can still load and clean it. The upper click is only an offer.
+  const { placement, ...proposal } = p
+  return { proposal, placement, previous: state.tail, kit, funded: !!kit, left }
 }
 
 function occupied(bot, p) {
@@ -340,8 +343,11 @@ function tick(bot, ctx, st, choice, job, hooks) {
     if (!offer?.funded) return false
     if (offer.proposal.continuation) {
       const { at } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
-      const target = at.get(key(offer.proposal.target))
-      if (!target || hooks.gate(target) || hooks.estate(target, true) || !continuationOpen(bot, st, offer.proposal, hooks)) {
+      const target = at.get(key(offer.placement || offer.proposal.target))
+      const { landing } = geometry(offer.proposal)
+      const reserved = record.snapshot(bot, st).reserved
+      if (!target || hooks.estate(target, true) || !continuationOpen(bot, st, offer.proposal, hooks) ||
+          !route.canBuildFromLanding(bot, st, target, landing, landing.offset(0.5, 0, 0.5), hooks, reserved)) {
         if (ctx.castlePrep) ctx.castlePrep.wallSearch = null
         return false
       }
@@ -384,14 +390,18 @@ function tick(bot, ctx, st, choice, job, hooks) {
   if (job.mode === 'use') {
     if (job.continuation) {
       if (!walkContinuation(bot, ctx, st, job, hooks)) return true
-      const c = independent?.cell
-      if (c?.kind === 'stone' && c.y === landing.y && independent.funded && same(independent.stand, landing) &&
-          !record.reservations(job).has(key(c)) && !hooks.estate(c, true)) {
-        independent.checkContinuation = feet => {
+      const reserved = record.snapshot(bot, st).reserved
+      const targets = !choice.cell && hooks.stone() > 0 ? route.landingTargets(bot, st, landing, bot.entity.position, hooks, reserved) : []
+      const ordinary = independent?.funded && same(independent.stand, landing) && independent.cell?.y === landing.y ? independent.cell : null
+      const c = targets.find(p => p.idx === ordinary?.idx) || targets[0]
+      if (c) {
+        const checkContinuation = feet => {
           const current = record.read(bot, st, job.id)
           return current?.id === job.id && current.mode === 'use' && same(feet, landing) && standing(bot, landing) &&
-            !hooks.estate(c, true) && continuationOpen(bot, st, current, hooks)
+            !hooks.estate(c, true) && continuationOpen(bot, st, current, hooks) &&
+            route.canBuildFromLanding(bot, st, c, landing, bot.entity.position, hooks, reserved)
         }
+        choice.independent = { cell: c, stand: landing, prepColumns: hooks.columns, funded: true, left: targets.length, checkContinuation }
         return false
       }
       record.update(bot, st, job, { mode: 'clean' })
