@@ -2,6 +2,7 @@
 
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
+const fs = require('node:fs')
 const { EventEmitter } = require('node:events')
 const { Vec3 } = require('vec3')
 const { setup, names, key } = require('./fixtures/fleet-castle')
@@ -283,6 +284,131 @@ test('ordinary ticker re-observes a lost repair reply and restores exact surveye
   }
 })
 
+const recoveryFile = '.shelter-shaft-recoveries'
+const recoveries = bot => record.read(bot, recoveryFile)?.jobs || []
+
+function distinctShaftFixture(t) {
+  const f = incidentFixture(t, true)
+  const { bot, ctx, blocks, inventory, receipt } = f
+  const base = new Vec3(-6, 61, 0)
+  const roof = base.offset(0, 2, 0)
+  blocks.set(key(base.offset(0, -1, 0)), 'grass_block')
+  blocks.set(key(base), 'air')
+  blocks.set(key(base.offset(0, 1, 0)), 'air')
+  blocks.set(key(roof), 'cobblestone')
+  Object.assign(ctx, { step: 'shelter', stepStatus: 'running', inShelter: true, shelter: { dugIn: true } })
+  bot.entity.position = base.offset(0.5, 0, 0.5)
+  inventory.cobblestone = 1
+  assert.ok(record.write(bot, incident.RECEIPT, receipt))
+  assert.ok(record.receipt(bot, bot.blockAt(roof), ctx.castle.fleetId))
+  const bytes = suffix => fs.readFileSync(process.env.BOT_MEMORY_FILE + suffix)
+  return { ...f, base, roof, bytes }
+}
+
+test('ordinary dawn recovers its distinct authenticated shaft across restart and preserves the historical records', async t => {
+  const { bot, ctx, ticker, blocks, pending, base, roof, bytes } = distinctShaftFixture(t)
+  const history = [file, incident.RECEIPT, '.shelter-shaft-cap'].map(suffix => [suffix, bytes(suffix)])
+  const terrain = new Map(blocks)
+  await ticker.tick()
+  await new Promise(resolve => setImmediate(resolve))
+  const [local] = recoveries(bot)
+  assert.ok(local?.opened)
+  assert.equal(local.cap.x, roof.x)
+  assert.deepEqual(pending, [['dig', roof.y, 'cobblestone']])
+  assert.equal(bot.entity.position.floored().equals(base), true)
+
+  const restarted = createTicker({ bot, brain: stubBrain })
+  restarted.work()
+  Object.assign(bot._tickerCtx, { castle: ctx.castle, autonomous: true, adoptDone: true, inShelter: true,
+    step: 'stockpile', stepStatus: 'running', shelter: { dugIn: true } })
+  bot.time.timeOfDay = 14500
+  assert.equal((await restarted.tick()).decision.action, 'shaft-hold')
+  assert.deepEqual(recoveries(bot), [local])
+  assert.equal(pending.length, 1)
+  bot.time.timeOfDay = 1000
+  for (let i = 0; i < 30 && recoveries(bot).length; i++) {
+    await restarted.tick()
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  assert.deepEqual(recoveries(bot), [])
+  assert.deepEqual(bot.entity.position.floored(), new Vec3(local.exit.x, local.exit.y, local.exit.z))
+  assert.deepEqual(blocks, terrain)
+  for (const [suffix, original] of history) assert.deepEqual(bytes(suffix), original)
+})
+
+test('a later shaft preserves opaque or overlapping records and rejects a stale cap receipt', async t => {
+  for (const reason of ['invalid primary', 'invalid registry', 'physical overlap', 'registry full', 'unconfirmed cap']) await t.test(reason, async t => {
+    const { bot, ctx, ticker, pending, base, bytes } = distinctShaftFixture(t)
+    if (reason === 'invalid primary') assert.ok(record.write(bot, file, { v: 1 }))
+    if (reason === 'invalid registry') assert.ok(record.write(bot, recoveryFile, { v: 1, jobs: [{ v: 1 }] }))
+    if (reason === 'physical overlap') {
+      const current = shaft.plan(bot, ctx, base)
+      assert.equal(shaft.valid(current), true)
+      assert.ok(record.write(bot, recoveryFile, { v: 1, jobs: [{ ...current, project: 'another-project' }] }))
+    }
+    if (reason === 'registry full') {
+      const current = shaft.plan(bot, ctx, base)
+      const jobs = Array.from({ length: 8 }, (_, i) => {
+        const shift = p => ({ ...p, x: p.x - (i + 1) * 20 })
+        return { ...current, base: shift(current.base), cap: shift(current.cap), landing: shift(current.landing),
+          exit: shift(current.exit), ring: current.ring.map(shift), pocket: current.pocket.map(shift) }
+      })
+      assert.ok(record.write(bot, recoveryFile, { v: 1, jobs }))
+    }
+    const currentCap = record.read(bot, '.shelter-shaft-cap')
+    if (reason === 'unconfirmed cap') assert.ok(record.write(bot, '.shelter-shaft-cap', { ...currentCap, source: 'surveyed-current' }))
+    if (reason !== 'unconfirmed cap') assert.ok(shaft.plan(bot, ctx, base))
+    const primary = bytes(file)
+    const local = record.read(bot, recoveryFile)
+    for (let i = 0; i < 3; i++) await ticker.tick()
+    assert.deepEqual(pending, [])
+    assert.deepEqual(bytes(file), primary)
+    assert.deepEqual(record.read(bot, recoveryFile), local)
+    if (reason === 'registry full') assert.ok(console.log.mock.calls.some(c => c.arguments[0].includes('registry is full')))
+  })
+})
+
+test('the ordinary shaft registry preserves a distinct paused location and resumes both material classes across restart', async t => {
+  const { bot, ctx, ticker, blocks, base, roof, bytes } = distinctShaftFixture(t)
+  const historic = bytes(file)
+  const natural = base.offset(-27, 0, 0)
+  const naturalCap = natural.offset(0, 2, 0)
+  blocks.set(key(natural), 'air')
+  blocks.set(key(natural.offset(0, 1, 0)), 'air')
+  blocks.set(key(naturalCap), 'dirt')
+  const initial = new Map(blocks)
+  const settle = async current => {
+    await current.tick()
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  const restartAt = at => {
+    const next = createTicker({ bot, brain: stubBrain })
+    next.work()
+    Object.assign(bot._tickerCtx, { castle: ctx.castle, autonomous: true, adoptDone: true, inShelter: true,
+      step: 'shelter', stepStatus: 'running', shelter: { dugIn: true } })
+    bot.entity.position = at.offset(0.5, 0, 0.5)
+    return next
+  }
+  bot.entity.position = natural.offset(0.5, 0, 0.5)
+  await settle(ticker)
+  const [paused] = recoveries(bot)
+  assert.equal(paused?.cap.name, 'dirt')
+  assert.equal(paused.proof, 'natural')
+  assert.equal(paused.opened, true)
+  let next = restartAt(base)
+  await settle(next)
+  assert.deepEqual(recoveries(bot).map(j => j.cap.name), ['dirt', 'cobblestone'])
+  assert.equal(recoveries(bot)[1].cap.x, roof.x)
+  for (let i = 0; i < 30 && recoveries(bot).length > 1; i++) await settle(next)
+  assert.deepEqual(recoveries(bot), [paused])
+  assert.equal(bot.blockAt(roof).name, 'cobblestone')
+  next = restartAt(natural)
+  for (let i = 0; i < 30 && recoveries(bot).length; i++) await settle(next)
+  assert.deepEqual(recoveries(bot), [])
+  assert.deepEqual(blocks, initial)
+  assert.deepEqual(bytes(file), historic)
+})
+
 test('surveyed repair waits without dispatch on foreign receipt, changed terrain, occupancy or missing spare', async t => {
   for (const reason of ['foreign receipt', 'extra changed witness', 'aged before dispatch', 'peer', 'cap stock']) await t.test(reason, async t => {
     const { bot, ticker, blocks, historical, receipt, pending, inventory } = incidentFixture(t)
@@ -359,6 +485,55 @@ test('ordinary dawn exits a confirmed shallow shaft without disturbing its origi
   assert.deepEqual(blocks, original)
   assert.equal(record.read(bot, file), null)
   assert.deepEqual(pending.at(-1), ['place', cap.y, 'cobblestone'])
+})
+
+test('a shaft centers above its unchanged footing before opening a cap at a hitbox edge', async t => {
+  const { bot, ctx, pending, inventory, authorize } = fixture(t, cap.y - 2)
+  bot.entity.position = new Vec3(cap.x + 0.3, cap.y - 2, cap.z + 0.37)
+  inventory.cobblestone = 1
+  authorize()
+  const controls = []
+  bot.lookAt = async p => assert.deepEqual(p, new Vec3(cap.x + 0.5, cap.y - 0.4, cap.z + 0.5))
+  bot.setControlState = (name, value) => {
+    controls.push([name, value])
+    if (name === 'forward' && value) bot.entity.position.x = cap.x + 0.46
+  }
+  const dig = bot.dig
+  bot.dig = async (...args) => {
+    assert.equal(bot.entity.position.x, cap.x + 0.46)
+    assert.deepEqual(controls, [['sneak', true], ['forward', true], ['forward', false], ['sneak', false]])
+    return dig(...args)
+  }
+  await advance(bot, ctx, Date.now())
+  assert.equal(record.read(bot, file).opened, false)
+  assert.deepEqual(pending, [])
+  for (let i = 0; i < 30 && !pending.length; i++) await new Promise(resolve => setTimeout(resolve, 10))
+  assert.deepEqual(pending, [['dig', cap.y, 'cobblestone']])
+})
+
+test('a shaft preserves its cap and releases the centering controls if movement fails, footing changes, or work stops', async t => {
+  for (const reason of ['no movement', 'footing changed', 'stop']) await t.test(reason, async t => {
+    const { bot, ctx, blocks, pending, inventory, authorize } = fixture(t, cap.y - 2)
+    bot.entity.position = new Vec3(cap.x + 0.3, cap.y - 2, cap.z + 0.37)
+    inventory.cobblestone = 1
+    authorize()
+    bot.lookAt = async () => {}
+    const controls = { forward: false, sneak: false }
+    bot.setControlState = (name, value) => { controls[name] = value }
+    await advance(bot, ctx, Date.now())
+    assert.equal(controls.forward, true)
+    if (reason === 'footing changed') blocks.set(key(cap.offset(0, -3, 0)), 'dirt')
+    if (reason === 'stop') {
+      ctx.paused = true
+      enclosed.suspendTemporaryEgress(bot, ctx)
+    }
+    const checks = reason === 'footing changed' ? 16 : 60
+    for (let i = 0; i < checks && controls.forward; i++) await new Promise(resolve => setTimeout(resolve, 10))
+    assert.deepEqual(controls, { forward: false, sneak: false })
+    assert.equal(record.read(bot, file).opened, false)
+    assert.equal(bot.blockAt(cap).name, 'cobblestone')
+    assert.deepEqual(pending, [])
+  })
 })
 
 test('a grass-floor exception cannot act on an unconfirmed cap or a changed foundation', async t => {
