@@ -835,7 +835,7 @@ test('more unverified optional fills than the local checking budget do not hold 
 })
 
 test('a stocked grade-post recipe keeps its short table trip through a changing surface forecast', async t => {
-  const { c, st, pos, put, tick, pit } = optionalYardFill(t)
+  const { c, st, pos, put, tick, pit, fill } = optionalYardFill(t)
   const { bot, ctx } = c
   bot.registry = require('minecraft-data')('26.1.2')
   require('../src/bridge/craft').installCraft(bot, () => {})
@@ -894,10 +894,17 @@ test('a stocked grade-post recipe keeps its short table trip through a changing 
   wood.count = 6
   assert.notEqual(castle.menuFact(bot, ctx), 'fence-none', 'the recipe cannot spend the reserved wood')
   wood.count = 365
+  st.blocked[`${st.blueprintVersion}:${fill.idx}`] = { retired: true }
+  const access = require('../src/fleet-wall-access')
+  const stairs = { funded: true, left: 4 }
+  const proposed = t.mock.method(access, 'plan', () => stairs)
+  assert.equal(castle.menuFact(bot, ctx), 'fence-none', 'a new temporary staircase can wait for the in-flight post recipe')
+  assert.ok(proposed.mock.callCount() > 0)
   assert.equal(fetch.demand(bot, ctx).short, 1)
   assert.equal(await tick(), 'castlefetch')
   assert.equal(ctx.castleFetch, underway)
   assert.equal(calls, 2)
+  proposed.mock.restore()
   bot.entity.position = stand
   bot.entity.onGround = true
   bot.placeBlock = async (ref, face, opts) => {
