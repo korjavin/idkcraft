@@ -691,13 +691,16 @@ function heldGroundCourse(t) {
   return { c, st, ground, log, yard, pos, put, tick, stones, dependent }
 }
 
-function optionalYardFill(t) {
+function optionalYardFill(t, depth = 5) {
   const world = heldGroundCourse(t)
   const { c, st, put, pos } = world
-  const pit = pos(52, -5, 44)
-  for (let dy = 0; dy < 5; dy++) put(pit.offset(0, dy, 0), 'air')
+  const pit = pos(52, -depth, 44)
+  for (let dy = 0; dy < depth; dy++) put(pit.offset(0, dy, 0), 'air')
   put(pit.offset(0, -1, 0), 'stone')
   c.bot.entity.position = pos(13, 0, 12).offset(0.5, 0, 0.5)
+  const face = [[0, 0, 0, 1, 1, 1]]
+  const read = c.bot.blockAt.bind(c.bot)
+  c.bot.blockAt = p => { const b = read(p); return { ...b, shapes: b.boundingBox === 'block' ? face : [] } }
   const prep = castle.prepTargets(c.bot, c.ctx, st, Date.now(), true)
   const fill = prep.find(cell => key(cell) === key(pit))
   assert.ok(fill?.optionalYard && fill.prep === 'fill')
@@ -729,7 +732,10 @@ test('a required foundation fill still leads funded permanent work and optional 
 })
 
 test('an available optional fill remains useful on reserves but its expired retirement never reclaims work', async t => {
-  const { c, st, fill, pit, tick } = optionalYardFill(t)
+  const { c, st, fill, pit, tick } = optionalYardFill(t, 1)
+  c.item.count = 0
+  assert.equal(castle.peek(c.bot, st, Date.now(), c.ctx).cell.idx, fill.idx)
+  assert.equal(castle.menuFact(c.bot, c.ctx), 'stone-none', 'a reachable fill still allows the ordinary material request')
   c.item.count = 24
   c.bot.inventory.items = () => [c.item, { name: 'dirt', count: 40 }]
   assert.equal(castle.menuFact(c.bot, c.ctx), 'clear')
@@ -741,6 +747,33 @@ test('an available optional fill remains useful on reserves but its expired reti
   assert.equal(c.bot.placed.length, 0)
   assert.equal(c.bot.blockAt(pit).name, 'air')
   assert.equal(st.blocked[`${st.blueprintVersion}:${fill.idx}`].ever, 8)
+})
+
+test('ordinary fleet work skips a deep optional fill without a dry reachable eye before using an alternate', async t => {
+  const { c, st, pit, fill, put, pos, tick } = optionalYardFill(t)
+  c.item.count = 24
+  c.bot.inventory.items = () => [c.item, { name: 'dirt', count: 40 }]
+  c.bot.entity.position = pit.offset(0.5, 5, 1.5)
+  c.bot.entity.onGround = true
+  const goals = []
+  const setGoal = c.bot.pathfinder.setGoal.bind(c.bot.pathfinder)
+  c.bot.pathfinder.setGoal = goal => { if (goal) goals.push(goal); setGoal(goal) }
+  await tick()
+  assert.ok(goals.every(g => !g.pos || key(g.pos) !== key(pit)))
+  assert.notEqual(castle.peek(c.bot, st, Date.now(), c.ctx).cell?.idx, fill.idx)
+  assert.equal(c.bot.blockAt(pit).name, 'air')
+
+  // A second yard column offers a real top click from the loaded surface.
+  const shallow = pos(52, -1, 42)
+  put(shallow, 'air')
+  c.ctx.step = 'castle'
+  c.ctx.stepStatus = 'running'
+  c.bot.entity.position = shallow.offset(0.5, 1, 1.5)
+  castle.prepTargets(c.bot, c.ctx, st, Date.now(), true)
+  assert.equal(key(castle.peek(c.bot, st, Date.now(), c.ctx).cell), key(shallow))
+  for (let i = 0; i < 5 && !c.bot.placed.length; i++) await tick()
+  assert.deepEqual(c.bot.placed.map(key), [key(shallow)])
+  assert.equal(c.bot.blockAt(pit).name, 'air')
 })
 
 test('a persisted active access job still runs before optional grading and funded structure', async t => {
@@ -774,6 +807,31 @@ test('sole retired optional grading leaves the fleet free to enter the body phas
   await c.tickCastle()
   assert.equal(st.phase, 'body')
   assert.equal(c.bot.blockAt(pit).name, 'air')
+})
+
+test('more unverified optional fills than the local checking budget do not hold prep', async t => {
+  const { client, blocks } = setup(t), c = client(names[0])
+  c.bot.players[owner].entity.yaw = Math.PI
+  c.say('build castle 80')
+  const st = c.ctx.castle
+  const pits = [[40, 38], [43, 38], [46, 38], [40, 44], [43, 44], [46, 44], [49, 44], [52, 44]]
+    .map(([dx, dz]) => new Vec3(st.site.x + dx, st.site.y - 5, st.site.z + dz))
+  for (const pit of pits) for (let dy = 0; dy < 5; dy++) blocks.set(key(pit.offset(0, dy, 0)), 'air')
+  c.bot.entity.position = pits[0].offset(0.5, 5, 1.5)
+  c.bot.entity.onGround = true
+  const full = [[0, 0, 0, 1, 1, 1]], read = c.bot.blockAt.bind(c.bot)
+  c.bot.blockAt = p => { const b = read(p); return { ...b, shapes: b.boundingBox === 'block' ? full : [] } }
+  const prep = castle.prepTargets(c.bot, c.ctx, st, Date.now(), true)
+  assert.ok(prep.length > 4 && prep.every(p => p.optionalYard && p.prep === 'fill'))
+  for (const cell of blueprint.absPlan(st.site, st.rot, st.blueprintVersion).cells) {
+    if (['stone', 'planks', 'fence'].includes(cell.kind)) st.blocked[`${st.blueprintVersion}:${cell.idx}`] = { retired: true, until: 0 }
+  }
+  const choice = castle.peek(c.bot, st, Date.now(), c.ctx)
+  assert.equal(choice.waiting, null)
+  assert.equal(choice.cell, null)
+  await c.tickCastle()
+  assert.equal(st.phase, 'body')
+  assert.ok(pits.every(p => c.bot.blockAt(p).name === 'air'))
 })
 
 test('a stocked grade-post recipe keeps its short table trip through a changing surface forecast', async t => {
