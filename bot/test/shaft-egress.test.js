@@ -410,7 +410,7 @@ test('the ordinary shaft registry preserves a distinct paused location and resum
 })
 
 test('a grounded restart at a shared exit selects the shaft with an exterior action', async t => {
-  for (const phase of ['unopened', 'pending interior support', 'awaiting cap material']) await t.test(phase, async t => {
+  for (const phase of ['unopened', 'pending interior support', 'awaiting cap material', 'changed exterior witness']) await t.test(phase, async t => {
     const { bot, ctx, blocks, inventory, pending } = fixture(t, 62)
     const put = (x, y, name) => blocks.set(key(new Vec3(x, y, 0)), name)
     for (const x of [1, 2, 3]) put(x, 64, 'dirt')
@@ -433,6 +433,7 @@ test('a grounded restart at a shared exit selects the shaft with an exterior act
       older.pending = { op: 'stage', y: 62, floor: id.stone, before: id.air, placed: id.dirt }
     }
     if (phase === 'awaiting cap material') inventory.dirt = 0
+    if (phase === 'changed exterior witness') blocks.set(key(older.ring[0]), 'grass_block')
     inventory.cobblestone = 1
     put(4, 64, 'air')
     assert.ok(shaft.valid(older))

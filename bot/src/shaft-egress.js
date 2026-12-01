@@ -336,8 +336,12 @@ function currentScope(bot, ctx, s, j) {
 }
 
 function current(bot, ctx, s, j) {
+  return currentScope(bot, ctx, s, j) && currentGeometry(bot, ctx, j)
+}
+
+function currentGeometry(bot, ctx, j) {
   const needsReceipt = j.capRef || (j.cap.name === 'cobblestone' && j.floor === bot.registry?.blocksByName?.grass_block?.defaultState)
-  return currentScope(bot, ctx, s, j) && j.ring.every(p => matches(bot, p)) &&
+  return j.ring.every(p => matches(bot, p)) &&
     (!needsReceipt || j.opened || (j.pending?.op === 'open' && exactAir(bot, j.cap)) || confirmedCap(bot, ctx, j.cap)) &&
     (!j.capRef || (matches(bot, j.capRef) &&
       !T.routeObstruction(bot, [j.landing, j.exit]) &&
@@ -393,12 +397,19 @@ function ownsShaftMotion(bot, ctx, primary, s) {
     ctx.temporaryEgressGoal === bot.pathfinder?.goal)
 }
 
+function witnessedShaft(bot, ctx, s) {
+  const j = s.job
+  if (s.error || peerInShaft(bot, j) || !unclaimed(bot, ctx, j.cap)) return false
+  return s.repair ? incident.observed(bot, s.repair) : currentGeometry(bot, ctx, j)
+}
+
 function selectShaft(bot, ctx, primary, here) {
   let exact = null, nearby = null
   for (const s of ordinaryFlights(primary)) {
     if (!localJob(bot, ctx, s.job, here, s.repair)) continue
     if (ownsShaftMotion(bot, ctx, primary, s)) return s
-    if (exactShaftPose(bot, s, here)) exact ||= s
+    if (exactShaftPose(bot, s, here) &&
+        (!exact || (!witnessedShaft(bot, ctx, exact) && witnessedShaft(bot, ctx, s)))) exact = s
     nearby ||= s
   }
   return exact || nearby
