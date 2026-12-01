@@ -1,0 +1,132 @@
+'use strict'
+
+const { test } = require('node:test')
+const assert = require('node:assert/strict')
+const { Vec3 } = require('vec3')
+const { setup, names, key } = require('./fixtures/fleet-castle')
+const fleet = require('../src/fleet-castle')
+const home = require('../src/behaviours/home')
+const cover = require('../src/shelter-cover')
+const shaft = require('../src/shaft-egress')
+
+function fixture(t) {
+  const { client, blocks } = setup(t)
+  const { bot, ctx, ticker } = client(names[0])
+  ticker.work()
+  ctx.castle = { ...fleet.publish(bot, fleet.begin(bot), { site: { x: 0, y: 64, z: 0 }, rot: 0, blueprintVersion: 2 }), phase: 'prep' }
+  ctx.step = 'shelter'
+  ctx.shelter = { perched: true, pillared: true }
+  ctx.inShelter = true
+  bot.entity.position = new Vec3(0.5, 64, 0.5)
+  bot.entity.onGround = true
+  bot.health = 7
+  bot.time.timeOfDay = 15000
+  bot.players = {}
+  bot.entities = {}
+  const read = bot.blockAt.bind(bot)
+  bot.blockAt = p => {
+    const b = read(p)
+    return { ...b, stateId: b.name === 'air' ? 0 : 1, shapes: b.name === 'air' ? [] : [[0, 0, 0, 1, 1, 1]] }
+  }
+  blocks.set('0,63,0', 'grass_block')
+  for (let x = 3; x <= 5; x++) for (let z = -1; z <= 1; z++) blocks.set(key(new Vec3(x, 67, z)), 'oak_planks')
+  return { bot, ctx, ticker, blocks }
+}
+
+test('a wounded fleet worker takes short observed dry steps to full cover and rechecks the roof', t => {
+  const { bot, ctx, blocks } = fixture(t)
+  const body = require('../src/body')
+  body.claimBody(bot, ctx, 'shelter')
+  for (let i = 0; i < 4; i++) {
+    home.shelter(bot, ctx, null, {})
+    assert.equal(ctx.inShelter, false, 'walking has not reached cover')
+    const goal = bot.pathfinder.goal
+    body.claimBody(bot, ctx, body.pickOwner(ctx))
+    assert.equal(bot.pathfinder.goal, goal, 'the following work tick retains the live roof waypoint')
+    assert.equal(goal, ctx.temporaryEgressGoal)
+    assert.deepEqual([goal.x, goal.y, goal.z], [i + 1, 64, 0])
+    bot.entity.position = new Vec3(goal.x + 0.5, goal.y, goal.z + 0.5)
+  }
+  home.shelter(bot, ctx, null, {})
+  assert.equal(cover.sheltered(bot, ctx), true)
+  assert.equal(ctx.inShelter, true)
+  assert.equal(bot.pathfinder.goal, null)
+  assert.equal(ctx.shelter.perched, false)
+  blocks.delete('5,67,1')
+  assert.equal(cover.sheltered(bot, ctx), false)
+  assert.equal(cover.tick(bot, ctx, true), false)
+  assert.deepEqual(bot.placed, [])
+})
+
+test('a missing roof corner, an occupied next step or a changed footing cannot qualify the walk', t => {
+  const { bot, ctx, blocks } = fixture(t)
+  blocks.delete('3,67,-1')
+  assert.equal(cover.tick(bot, ctx, true), false)
+  blocks.set('3,67,-1', 'oak_planks')
+  ctx.shelter.coverRetryAt = 0
+  assert.equal(cover.tick(bot, ctx, true), 'roof-walk')
+  bot.players.Visitor = { entity: { position: new Vec3(1.5, 64, 0.5) } }
+  assert.equal(cover.tick(bot, ctx, true), false)
+  assert.equal(bot.pathfinder.goal, null)
+  delete bot.players.Visitor
+  ctx.shelter.coverRetryAt = 0
+  assert.equal(cover.tick(bot, ctx, true), 'roof-walk')
+  blocks.set('1,63,0', 'water')
+  assert.equal(cover.tick(bot, ctx, true), false)
+  assert.equal(bot.pathfinder.goal, null)
+})
+
+test('a grounded bounding box crossing the downward edge retains only its verified waypoint', t => {
+  const { bot, ctx, blocks } = fixture(t)
+  blocks.set('1,64,0', 'stone')
+  assert.equal(cover.tick(bot, ctx, true), 'roof-walk')
+  bot.entity.position = new Vec3(1.5, 65, 0.5)
+  assert.equal(cover.tick(bot, ctx, true), 'roof-walk')
+  const lower = bot.pathfinder.goal
+  assert.deepEqual([lower.x, lower.y, lower.z], [2, 64, 0])
+  bot.entity.position = new Vec3(2.1, 65, 0.5)
+  assert.equal(cover.tick(bot, ctx, true), 'roof-walk')
+  assert.equal(bot.pathfinder.goal, lower)
+  bot.entity.position.y = 64
+  assert.equal(cover.tick(bot, ctx, true), 'roof-walk')
+  assert.equal(bot.pathfinder.goal.x, 3)
+})
+
+test('an active field bed releases the roof walk without replacing the bed action', t => {
+  const { bot, ctx } = fixture(t)
+  home.shelter(bot, ctx, null, {})
+  assert.equal(ctx.lastGoalKey, 'shelter-roof')
+  ctx.sleepInFlight = true
+  home.shelter(bot, ctx, null, {})
+  assert.equal(ctx.shelter.phaseLogged, 'field-bed')
+  assert.equal(bot.pathfinder.goal, null)
+  assert.equal(ctx.shelter.cover, null)
+})
+
+test('true perches, owned shelters, close combat and explicit orders retain their priority', t => {
+  const { bot, ctx, blocks } = fixture(t)
+  blocks.set('0,63,0', 'cobblestone')
+  assert.equal(cover.tick(bot, ctx, true), false)
+  assert.equal(ctx.shelter.perched, true)
+  blocks.set('0,63,0', 'grass_block')
+  ctx.placedByBot = new Set(['0,63,0'])
+  assert.equal(cover.tick(bot, ctx, true), false)
+  ctx.placedByBot.clear()
+  ctx.shelter.dugIn = true
+  assert.equal(cover.tick(bot, ctx, true), false)
+  ctx.shelter.dugIn = false
+  const reserved = t.mock.method(shaft, 'reserved', () => true)
+  assert.equal(cover.tick(bot, ctx, true), false)
+  reserved.mock.restore()
+  assert.equal(cover.tick(bot, ctx, true, { hostile: {}, hostile_distance: 2 }), false)
+  ctx.bring = { by: 'owner' }
+  assert.equal(cover.tick(bot, ctx, true), false)
+  ctx.bring = null
+  assert.equal(cover.tick(bot, ctx, false), false)
+  assert.equal(cover.tick(bot, ctx, true), 'roof-walk')
+  const other = { x: 15, y: 64, z: 0 }
+  bot.pathfinder.goal = other
+  assert.equal(cover.tick(bot, ctx, true), false)
+  assert.equal(bot.pathfinder.goal, other)
+  assert.deepEqual(bot.placed, [])
+})

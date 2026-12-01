@@ -299,6 +299,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
   // gohome/stay record (or shelter) must not survive an order, stop or fresh
   // work — the next decide re-arms from facts.
   function resetNightStep() {
+    require('./shelter-cover').release(bot, ctx)
     cancelInventoryWalk(bot, ctx)
     cancelCapacityBank(bot, ctx)
     ctx.step = null
@@ -736,6 +737,11 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
     // Far-search slices (amb): at most ~120ms CPU here, completion chats.
     if (!ctx.pendingSearch?.self || !shaftEgress.reserved(bot, ctx)) {
       try { await advancePendingSearch(bot, { setLead: (order) => { clearStuck(); ctx.lead = order; ctx.leadTargetGone = 0; ctx.paused = false; ctx.gocastle = null; if (ctx.bring) { metrics.bring.inc({ outcome: 'cancelled', kind: (ctx.bring && ctx.bring.kind) || 'block' }); ctx.bring = null; bringMod.clearSearchLeg(ctx) } resetNightStep(); homeMod.releaseMeet(bot, ctx) }, clearStuck: () => { clearStuck() } }, ctx) } catch (_) { /* search never breaks the tick */ }
+    }
+    if (ctx.shelter?.cover && (ctx.step !== 'shelter' || goal.timeWord(bot) === 'day' ||
+        (ctx.inShelter && !require('./shelter-cover').sheltered(bot, ctx)))) {
+      require('./shelter-cover').release(bot, ctx)
+      ctx.inShelter = false
     }
     const shaftHeld = shaftEgress.reserved(bot, ctx)
     if (!shaftHeld) {
