@@ -1871,6 +1871,7 @@
       "src/behaviours/gather.js",
       "src/behaviours/reforest.js",
       "src/index.js",
+      "src/reflexes.js",
       "src/standalone.js"
     ],
     "owner": "src/behaviours/forage.js"
