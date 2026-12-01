@@ -504,6 +504,82 @@ function highLedgeFixture(t) {
   return f
 }
 
+function rimFixture(t, turning) {
+  const f = fixture(t, cap.y - 2)
+  const { bot, ctx, blocks, inventory, authorize } = f
+  const base = bot.entity.position.floored()
+  const rim = cap.offset(-1, 1, 0)
+  blocks.set(key(base.offset(0, -1, 0)), 'grass_block')
+  blocks.set(key(rim), 'short_grass')
+  if (turning) {
+    for (const [dx, dz] of [[1, 0], [0, 1], [0, -2]]) blocks.set(key(cap.offset(dx, 1, dz)), 'stone')
+    for (const [dx, dz] of [[0, -1], [-1, -1]]) blocks.set(key(cap.offset(dx, 0, dz)), 'grass_block')
+  }
+  const read = bot.blockAt
+  bot.blockAt = p => {
+    const b = read(p)
+    return b.name === 'short_grass' ? { ...b, stateId: 2248, boundingBox: 'empty', shapes: [], getProperties: () => ({}) } : b
+  }
+  Object.assign(ctx, { step: 'castle', stepStatus: 'running', adoptDone: true, autonomous: true })
+  inventory.cobblestone = 1
+  authorize()
+  return { ...f, base, rim }
+}
+
+test('a dry untouched perimeter plant permits both straight and turning shaft exits with exact cleanup', async t => {
+  for (const turning of [false, true]) await t.test(turning ? 'open turn' : 'straight stays preferred', async t => {
+    const { bot, ctx, ticker, blocks, base, rim, pending } = rimFixture(t, turning)
+    const job = shaft.plan(bot, ctx, base)
+    assert.ok(job && shaft.valid(job))
+    assert.equal(job.ring.find(p => key(p) === key(rim)).state, 2248)
+    assert.deepEqual(job.exit, turning ? { x: 9, y: 64, z: -1, floor: id.grass_block } : { x: 12, y: 64, z: 0, floor: id.stone })
+    blocks.set(key(cap), 'grass_block')
+    assert.equal(shaft.futureShelterExit(bot, ctx, cap.offset(0, 1, 0), 3), true)
+    blocks.set(key(cap), 'cobblestone')
+    assert.equal(shaft.valid({ ...job, exit: { x: cap.x, y: job.landing.y, z: cap.z, floor: id.stone } }), false)
+    assert.equal(shaft.valid({ ...job, exit: { ...job.exit, y: job.exit.y - 1 } }), false)
+    const original = new Map(blocks)
+    for (let i = 0; i < 30; i++) {
+      await ticker.tick()
+      await new Promise(resolve => setImmediate(resolve))
+      if (pending.length && !record.read(bot, file)) break
+    }
+    assert.equal(record.read(bot, file), null)
+    assert.deepEqual(bot.entity.position.floored(), new Vec3(job.exit.x, job.exit.y, job.exit.z))
+    assert.deepEqual(blocks, original)
+    assert.deepEqual(pending.at(-1), ['place', cap.y, 'cobblestone'])
+  })
+})
+
+test('a shaft leaves an unverified plant, changed perimeter or foreign receipt untouched', async t => {
+  for (const reason of ['fluid in plant', 'changed perimeter', 'foreign receipt']) await t.test(reason, async t => {
+    const { bot, ctx, ticker, blocks, pending, base, rim } = rimFixture(t, true)
+    if (reason === 'fluid in plant') {
+      const read = bot.blockAt
+      bot.blockAt = p => key(p) === key(rim) ? { ...read(p), getProperties: () => ({ waterlogged: true }) } : read(p)
+    }
+    if (reason === 'foreign receipt') {
+      const receipt = record.read(bot, '.shelter-shaft-cap')
+      assert.ok(record.write(bot, '.shelter-shaft-cap', { ...receipt, owner: 'other' }))
+    }
+    if (reason !== 'changed perimeter') assert.equal(shaft.plan(bot, ctx, base), null)
+    let refused = false
+    bot.dig = async (_b, _look, _face, safe, permit) => {
+      assert.equal(reason, 'changed perimeter')
+      assert.ok(safe())
+      blocks.set(key(rim), 'air')
+      assert.equal(permit.consume(), false)
+      refused = true
+    }
+    await ticker.tick()
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(refused, reason === 'changed perimeter')
+    assert.equal(bot.blockAt(cap).name, 'cobblestone')
+    assert.deepEqual(pending, [])
+    assert.equal(record.read(bot, file)?.opened, reason === 'changed perimeter' ? false : undefined)
+  })
+})
+
 test('ordinary dawn exits a confirmed shallow shaft without disturbing its original grass floor', async t => {
   const { bot, ctx, ticker, blocks, inventory, pending, authorize } = fixture(t, cap.y - 2)
   const base = bot.entity.position.floored()
@@ -633,6 +709,7 @@ test('a confirmed shallow cap exits one rise, then reloads and reseals against i
   assert.deepEqual(j.landing, { x: 11, y: 65, z: 0, floor: id.grass_block })
   assert.equal(shaft.valid(j), true)
   assert.equal(shaft.valid({ ...j, capRef: { ...j.capRef, y: j.landing.y - 1 } }), false)
+  assert.equal(shaft.valid({ ...j, exit: { ...j.landing, z: j.landing.z + 1 } }), false)
   const initial = new Map(blocks)
   let context = ctx
   for (let i = 0; i < 40; i++) {

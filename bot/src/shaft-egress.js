@@ -9,7 +9,7 @@ const incident = require('./shaft-incident-repair')
 const ledge = require('./shaft-ledge-route')
 const flat = require('./behaviours/flat')
 const { ordinaryStorageWork } = require('./behaviours/packroom')
-const { isOwnPlaced, inHouseFootprint, protectedReason, NATURAL_SOLID } = require('./behaviours/util')
+const { isOwnPlaced, inHouseFootprint, protectedReason, NATURAL_SOLID, CLEAR_FLORA } = require('./behaviours/util')
 const blueprint = require('./castle')
 const farm = require('./farm-plan')
 const fleet = require('./fleet-castle')
@@ -105,7 +105,10 @@ function sides(bot, base, cap) {
       const b = T.at(bot, p)
       // Short lower recesses are part of the observed pocket. A high side
       // exit needs its own route proof and is outside this straight shaft.
-      if (!Number.isSafeInteger(b?.stateId) || (!full(b) && (!T.air(b) || (y > base.y + 2 && y <= cap.y)))) return null
+      // Dry, noncolliding flora can remain untouched at the top perimeter.
+      const rimPlant = y === cap.y + 1 && CLEAR_FLORA.has(b?.name) && b.boundingBox === 'empty' &&
+        b.shapes?.length === 0 && b.getProperties?.()?.waterlogged !== true
+      if (!Number.isSafeInteger(b?.stateId) || (!full(b) && !rimPlant && (!T.air(b) || (y > base.y + 2 && y <= cap.y)))) return null
       guards.push({ ...p, state: b.stateId })
     }
   }
@@ -150,18 +153,31 @@ function surfaceExit(bot, base, cap, higherExitCtx = null) {
   if (!ring || !clearSky(bot, T.shift(cap, 0, 1))) return null
   const floor = T.at(bot, T.shift(base, 0, -1))
   if (!Number.isSafeInteger(floor?.stateId) || !full(floor)) return null
+  const turns = []
+  const route = (landing, dx, dz, capRef, turning = false) => {
+    const exit = T.stance(bot, T.shift(landing, dx, 0, dz))
+    if (!exit || T.routeObstruction(bot, [landing, exit]) || ((turning || capRef) && !clearSky(bot, exit))) return null
+    if (capRef && !unclaimed(bot, higherExitCtx, exit)) return null
+    return { ring, floor: floor.stateId, landing, exit, ...(capRef && { capRef }) }
+  }
   for (const [dx, dz] of STEPS) {
     const landing = T.stance(bot, T.shift(cap, dx, higherExitCtx ? 2 : 1, dz))
-    const exit = landing && T.stance(bot, T.shift(landing, dx, 0, dz))
-    if (!exit || !clearSky(bot, landing) || T.routeObstruction(bot, [landing, exit])) continue
-    const surface = { ring, floor: floor.stateId, landing, exit }
-    if (!higherExitCtx) return surface
+    if (!landing || !clearSky(bot, landing)) continue
     // The higher landing's floor is above the cap. Restore against its
     // original full side block at cap elevation instead.
-    const ref = T.at(bot, T.shift(cap, dx, 0, dz))
-    if (full(ref) && clearSky(bot, exit) && unclaimed(bot, higherExitCtx, landing) && unclaimed(bot, higherExitCtx, exit)) {
-      return { ...surface, capRef: { ...ref.position, state: ref.stateId } }
+    let ref = null
+    if (higherExitCtx) {
+      const b = T.at(bot, T.shift(cap, dx, 0, dz))
+      if (!full(b) || !unclaimed(bot, higherExitCtx, landing)) continue
+      ref = { ...b.position, state: b.stateId }
     }
+    const straight = route(landing, dx, dz, ref)
+    if (straight) return straight
+    if (!higherExitCtx) turns.push({ landing, dx, dz })
+  }
+  for (const { landing, dx, dz } of turns) {
+    const turning = route(landing, dz, -dx, null, true) || route(landing, -dz, dx, null, true)
+    if (turning) return turning
   }
   return null
 }
@@ -211,7 +227,9 @@ function valid(j) {
   if (!(j?.v === 1 && typeof j.world === 'string' && typeof j.owner === 'string' && typeof j.project === 'string' &&
     [base, cap, landing, exit].every(isCell) && base.x === cap.x && base.z === cap.z &&
     cap.y - base.y >= 2 && cap.y - base.y <= MAX_RISE && landing.y === cap.y + (j.capRef ? 2 : 1) && exit.y === landing.y &&
-    Math.abs(base.x - landing.x) + Math.abs(base.z - landing.z) === 1 && exit.x === 2 * landing.x - cap.x && exit.z === 2 * landing.z - cap.z &&
+    Math.abs(base.x - landing.x) + Math.abs(base.z - landing.z) === 1 &&
+    Math.abs(exit.x - landing.x) + Math.abs(exit.z - landing.z) === 1 && Math.abs(exit.x - cap.x) + Math.abs(exit.z - cap.z) === 2 &&
+    (!j.capRef || (exit.x === 2 * landing.x - cap.x && exit.z === 2 * landing.z - cap.z)) &&
     typeof j.opened === 'boolean' && [j.floor, cap.state, landing.floor, exit.floor].every(Number.isSafeInteger) &&
     (NATURAL_CAPS.has(cap.name) ? j.proof === 'natural' : cap.name === 'cobblestone' && j.proof === 'owned') &&
     Array.isArray(pocket) && pocket.length > 0 && pocket.length <= 12 && pocket.every(p => isCell(p) && p.y === base.y) && pocket.some(p => T.same(p, base)) &&
@@ -341,7 +359,9 @@ function current(bot, ctx, s, j) {
 
 function currentGeometry(bot, ctx, j) {
   const needsReceipt = j.capRef || (j.cap.name === 'cobblestone' && j.floor === bot.registry?.blocksByName?.grass_block?.defaultState)
+  const turning = j.exit.x !== 2 * j.landing.x - j.cap.x || j.exit.z !== 2 * j.landing.z - j.cap.z
   return j.ring.every(p => matches(bot, p)) &&
+    (!turning || (clearSky(bot, j.exit) && !T.routeObstruction(bot, [j.landing, j.exit]))) &&
     (!needsReceipt || j.opened || (j.pending?.op === 'open' && exactAir(bot, j.cap)) || confirmedCap(bot, ctx, j.cap)) &&
     (!j.capRef || (matches(bot, j.capRef) &&
       !T.routeObstruction(bot, [j.landing, j.exit]) &&
