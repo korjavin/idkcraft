@@ -126,6 +126,10 @@ function standing(bot, p) {
 }
 
 const borrowedWalk = (bot, ctx) => bot.pathfinder.goal && bot.pathfinder.goal !== ctx.castleGoal && bot.pathfinder.isMoving()
+
+function groundedRejoin(bot, here, target, safe) {
+  return bot.entity.onGround === true && standing(bot, here) && stance.rejoinLanding(bot, here, target, safe)
+}
 // A bridge noPath, changed stance or lost face cannot own the goal menu
 // continuously. Keep the durable steps protected while other work runs.
 function cooling(ctx, job, now) {
@@ -145,7 +149,7 @@ function hold(bot, ctx, job) {
 function settledNeighbor(bot, ctx, walk, target, hooks, now) {
   const here = vec(bot.entity.position).floored()
   if (walk.rejoined || ctx.lastPathStatus !== 'success' || bot.pathfinder.isMoving() ||
-      bot.entity.onGround !== true || !standing(bot, here) || !stance.rejoinLanding(bot, here, target, hooks.safe)) {
+      !groundedRejoin(bot, here, target, hooks.safe)) {
     walk.settle = null
     return false
   }
@@ -230,7 +234,7 @@ function pathCandidate(bot, ctx, st, job, hooks, reserved) {
 
 // Baritone ends a one-block drop before the falling body is settled. A
 // forward tap from rest limits momentum across the one-cell permanent step.
-async function descendStep(bot, ctx, st, job, from, to, open) {
+async function descendStep(bot, ctx, st, job, from, to, open, onLip) {
   if (borrowedWalk(bot, ctx) ||
       typeof bot.lookAt !== 'function' || typeof bot.setControlState !== 'function' || bot.getControlState?.('forward')) return hold(bot, ctx, job)
   clearWalk(bot, ctx)
@@ -252,7 +256,12 @@ async function descendStep(bot, ctx, st, job, from, to, open) {
     const until = Date.now() + 2500
     while (live() && Date.now() < until && open()) {
       const { position: p, velocity: v, onGround } = bot.entity
-      if (!within(p) || p.y < to.y || p.y > from.y + 0.02) break
+      if (!within(p) || p.y < to.y || p.y > from.y + 0.02) {
+        // A turned cleanup can land over the next edge while still touching
+        // its exact dig stance. Release the tap and let the owned walk rejoin.
+        if (onLip?.(vec(p).floored())) return false
+        break
+      }
       if (done()) return true
       if (onGround === true && Math.hypot(v?.x || 0, v?.z || 0) < 0.045) {
         pressed = true
@@ -275,16 +284,18 @@ function settlingFall(s) {
   return now - s.fallSince < SETTLE_MS
 }
 
-function resumeDescent(bot, ctx, st, job, hooks, path, i, open = () => continuationOpen(bot, st, job, hooks)) {
+function resumeDescent(bot, ctx, st, job, hooks, path, i, open = () => continuationOpen(bot, st, job, hooks), digStand) {
   const s = session(ctx, job)
   const { position: p, onGround } = bot.entity
   const here = vec(p).floored()
   const landing = path.at(-1), walk = ctx.fleetCastleWalk
   const returning = walk?.accessReturn === job.id && walk.project === st && walk.gen === stepGen(ctx) &&
     walk.goal === bot.pathfinder.goal && same(walk.goal, landing)
+  const descend = (from, to) => flight(s, () => descendStep(bot, ctx, st, job, from, to, open,
+    same(to, digStand) ? here => groundedRejoin(bot, here, to, hooks.safe) : undefined))
   if (onGround === true && i > 0) {
     s.fallSince = null
-    flight(s, () => descendStep(bot, ctx, st, job, path[i], path[i - 1], open))
+    descend(path[i], path[i - 1])
     return false
   }
   // The owned return can finish horizontally before its one-block landing.
@@ -303,7 +314,7 @@ function resumeDescent(bot, ctx, st, job, hooks, path, i, open = () => continuat
     // upper floor. Keep descending along this certified cardinal edge.
     if (onGround === true && standing(bot, lip) && stance.rejoinLanding(bot, lip, from, hooks.safe)) {
       s.fallSince = null
-      flight(s, () => descendStep(bot, ctx, st, job, from, to, open))
+      descend(from, to)
       return false
     }
   }
@@ -450,12 +461,14 @@ function walkPath(bot, ctx, st, job, hooks, path, to) {
   if (i === to) { clearWalk(bot, ctx); return true }
   const w = ctx.fleetCastleWalk
   const pending = w?.pathAccess === job.id && w.gen === stepGen(ctx) && w.goal === bot.pathfinder.goal && path.some(p => same(p, w.goal))
-  if (i > to || (i < 0 && !pending && job.mode === 'clean' && bot.entity.position.y > path[0].y)) {
-    return resumeDescent(bot, ctx, st, job, hooks, path, i, open)
+  const cleanup = job.mode === 'clean', digStand = cleanup && path[to]
+  const rejoin = i < 0 && !pending && digStand && groundedRejoin(bot, vec(bot.entity.position).floored(), digStand, hooks.safe)
+  if (i > to || (i < 0 && !pending && !rejoin && cleanup && bot.entity.position.y > path[0].y)) {
+    return resumeDescent(bot, ctx, st, job, hooks, path, i, open, digStand)
   }
   if (i < 0 && !pending && bot.entity.onGround !== true) return false
-  const next = i < 0 && pending ? vec(w.goal) : path[i + 1]
-  go(bot, ctx, st, job, next, hooks)
+  const next = rejoin ? digStand : i < 0 && pending ? vec(w.goal) : path[i + 1]
+  go(bot, ctx, st, job, next, hooks, cleanup)
   const current = ctx.fleetCastleWalk
   if (current?.access && same(current.goal, next)) current.pathAccess = job.id
   return false

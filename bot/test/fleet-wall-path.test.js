@@ -195,3 +195,46 @@ test('a fresh prep scan of a confirmed aid does not block the next guarded place
   await settle()
   assert.deepEqual(record.read(bot, st).stages, ['owned', 'owned', 'air', 'air'])
 })
+
+test('a cleaner returns directly to its exact dig stance after coasting onto a supported lip', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  const f = fixture(t), { first, st, left } = f, { bot, ctx } = first
+  const original = f.publish(first, left, null), steps = left.g.steps
+  const job = record.update(bot, st, original, { mode: 'clean', stages: ['owned', 'owned', 'owned', 'restored'] })
+  for (const { pos } of steps.slice(0, 3)) f.blocks.set(key(pos), 'cobblestone')
+  const { stand } = steps[2], from = left.g.feet[steps[2].at], hooks = f.hooks(left)
+  bot.entity.position = from.offset(0.5, 0, 0.3)
+  bot.entity.velocity = new Vec3(0, 0, 0)
+  bot.lookAt = async () => {}
+  bot.setControlState = (_name, pressed) => {
+    if (pressed) bot.entity.position = stand.offset(0.4101, 0, -0.042)
+  }
+  let digs = 0
+  bot.dig = async (b, _look, _face, valid, guard) => {
+    assert.equal(valid(), true)
+    assert.equal(guard.consume(), true)
+    digs++
+    f.blocks.set(key(b.position), 'air')
+  }
+  access.tick(bot, ctx, st, {}, job, hooks)
+  for (let i = 0; ctx.fleetCastleWalk?.release && i < 40; i++) await new Promise(resolve => setTimeout(resolve, 20))
+  assert.ok(!ctx.fleetCastleWalk?.release)
+  assert.equal(access.cooling(ctx, job, Date.now()), false)
+  access.tick(bot, ctx, st, {}, job, hooks)
+  const firstGoal = bot.pathfinder.goal
+  assert.equal(key(firstGoal), key(stand))
+  assert.equal(digs, 0, 'remaining on the lip cannot authorize removal')
+  ctx.lastPathStatus = 'success'
+  t.mock.timers.tick(1000)
+  access.tick(bot, ctx, st, {}, job, hooks)
+  t.mock.timers.tick(400)
+  access.tick(bot, ctx, st, {}, job, hooks)
+  assert.notEqual(bot.pathfinder.goal, firstGoal, 'a successful native overhang gets one bounded reissue')
+  assert.equal(key(bot.pathfinder.goal), key(stand))
+  assert.equal(digs, 0)
+  bot.entity.position = stand.offset(0.5, 0, 0.5)
+  access.tick(bot, ctx, st, {}, job, hooks)
+  await settle()
+  assert.equal(digs, 1)
+  assert.deepEqual(record.read(bot, st).stages, ['owned', 'owned', 'restored', 'restored'])
+})
