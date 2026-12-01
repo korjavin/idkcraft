@@ -306,21 +306,31 @@ function dig(bot, ctx, s, target, here, now, opening = false) {
   const floor = { ...T.shift(here, 0, -1), state: footing }
   const expected = opening ? j.cap.state : bot.registry.blocksByName.dirt.defaultState
   if (!b || b.stateId !== expected || footing === null || !matches(bot, floor)) return hold(bot, ctx, s, now, 'dig footing or exact block changed')
-  const tool = opening && b.name === 'cobblestone' ? bot.pathfinder.bestHarvestTool?.(b) : null
-  if (opening && b.name === 'cobblestone' && (!/_pickaxe$/.test(tool?.name || '') ||
-      (!item(bot, b.name) && !(bot.inventory.emptySlotCount?.() > 0)))) return hold(bot, ctx, s, now, 'cap pickup needs a working pick or an inventory slot')
+  const replacement = () => item(bot, j.cap.name)
+  const cobbleCap = opening && b.name === 'cobblestone'
+  const relyingOnDrop = cobbleCap && !replacement()
+  const tool = relyingOnDrop ? bot.pathfinder.bestHarvestTool?.(b) : null
+  const pickupSlot = () => bot.inventory.emptySlotCount?.() > 0
+  if (relyingOnDrop && (!/_pickaxe$/.test(tool?.name || '') || !pickupSlot())) return hold(bot, ctx, s, now, 'cap pickup needs a working pick or an inventory slot')
   return mutate(bot, ctx, s, now, async live => {
     if (tool) await bot.equip(tool, 'hand')
+    const canRestore = () => relyingOnDrop ? /_pickaxe$/.test(bot.heldItem?.name || '') && pickupSlot() : !!replacement()
     const safe = () => live() && grounded(bot, here) && matches(bot, floor) && T.at(bot, target)?.stateId === expected &&
-      !T.occupied(bot, target) && (!tool || /_pickaxe$/.test(bot.heldItem?.name || '')) &&
-      (opening ? (here.y === target.y - 2 && (j.cap.name === 'cobblestone' || item(bot, j.cap.name))) :
+      !T.occupied(bot, target) && (opening ? (here.y === target.y - 2 && canRestore()) :
         (j.supports.includes(target.y) && (outside || here.y === target.y + 2)))
     if (!safe()) return
     s.digging = true
-    await bot.dig(b, undefined, opening ? new Vec3(0, -1, 0) : TOP, safe, {
-      expectedStateId: expected, dimension: bot.game.dimension,
-      consume: () => safe() && save(bot, s, { ...j, pending: { op: opening ? 'open' : 'clear', y: target.y } }),
-    })
+    // A hand break can span several inventory polls. Keep the spare until
+    // the server finishes, and let the existing journal handle a lost reply.
+    const watchStock = cobbleCap && !relyingOnDrop
+    const checkStock = () => { if (!replacement()) bot.stopDigging?.() }
+    if (watchStock) bot.on?.('physicsTick', checkStock)
+    try {
+      await bot.dig(b, undefined, opening ? new Vec3(0, -1, 0) : TOP, safe, {
+        expectedStateId: expected, dimension: bot.game.dimension,
+        consume: () => safe() && save(bot, s, { ...j, pending: { op: opening ? 'open' : 'clear', y: target.y } }),
+      })
+    } finally { if (watchStock) bot.removeListener?.('physicsTick', checkStock) }
     if (j.world !== T.identity(bot) || !exactAir(bot, target)) return
     if (opening) {
       if (save(bot, s, { ...j, opened: true, pending: null })) {
