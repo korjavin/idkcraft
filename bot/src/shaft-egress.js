@@ -23,6 +23,7 @@ const POCKET_RADIUS = 6
 const RETRY_MS = 30000
 const PICKUP_MS = 12000
 const WALK_KEY = 'shaft-egress-walk'
+const SHALLOW_WALK_KEY = 'shallow-shaft-egress-walk'
 const TOP = new Vec3(0, 1, 0)
 const NATURAL_CAPS = new Set(['dirt', 'stone', 'andesite', 'diorite', 'granite', 'tuff', 'deepslate', 'calcite'])
 const states = new WeakMap()
@@ -219,7 +220,7 @@ function save(bot, s, next) {
 }
 
 function stopWalk(bot, ctx) {
-  if (ctx.lastGoalKey === WALK_KEY) T.clearWalk(bot, ctx)
+  if (ctx.lastGoalKey === WALK_KEY || ctx.lastGoalKey === SHALLOW_WALK_KEY) T.clearWalk(bot, ctx)
 }
 
 function suspend(bot, ctx) {
@@ -249,7 +250,7 @@ function currentScope(bot, ctx, s, j) {
 
 function current(bot, ctx, s, j) {
   return currentScope(bot, ctx, s, j) && j.ring.every(p => matches(bot, p)) &&
-    (!j.shallow || (shallow.receipt(bot, j) && clearSky(bot, T.shift(j.cap, 0, 1)) &&
+    (!j.shallow || ((j.opened || j.pending?.op === 'open' || shallow.receipt(bot, j)) && clearSky(bot, T.shift(j.cap, 0, 1)) &&
       clearSky(bot, j.exit) && shallow.grass(bot, T.shift(j.landing, 0, -1)) &&
       !T.routeObstruction(bot, [j.exit]) && shallow.intact(bot, j)))
 }
@@ -306,6 +307,11 @@ function observeIncident(bot, ctx, s) {
 
 // Keep a local transaction reserved when editing has to wait for daylight.
 // The cap receipt alone gives ordinary night work no such reservation.
+function ownsShallowWalk(bot, ctx, j) {
+  const goal = bot.pathfinder?.goal
+  return ctx.lastGoalKey === SHALLOW_WALK_KEY && goal === ctx.temporaryEgressGoal && T.same(goal, j.exit)
+}
+
 function reserved(bot, ctx) {
   if (!journalWork(bot, ctx, true)) return false
   const here = T.feet(bot)
@@ -315,7 +321,7 @@ function reserved(bot, ctx) {
     const j = s.shallow.job
     if (j.observing) {
       if (nowObserved(bot, j) && save(bot, s.shallow, null)) console.log('shallow shaft observed original cap, footing and interior')
-    } else if (shallow.local(j, here)) return true
+    } else if (shallow.local(j, here, ownsShallowWalk(bot, ctx, j))) return true
   }
   loadIncident(bot, ctx, s, here)
   if (!s.error && awaitingGrass(s.repair)) {
@@ -348,7 +354,7 @@ function priority(bot, ctx) {
   if (!allowed(bot, ctx)) return false
   const here = T.feet(bot)
   const s = state(bot, ctx)
-  return ((!s.shallow.error && ownedJournal(bot, ctx, s.shallow.job) && shallow.local(s.shallow.job, here)) ||
+  return ((!s.shallow.error && ownedJournal(bot, ctx, s.shallow.job) && shallow.local(s.shallow.job, here, ownsShallowWalk(bot, ctx, s.shallow.job))) ||
     (!s.error && localJob(bot, ctx, s.job, here, s.repair)) || knownDawn(bot, ctx, here)) && fleet.isCurrent(bot, ctx.castle)
 }
 
@@ -666,11 +672,12 @@ function shallowTick(bot, ctx, parent, here, now) {
     console.log(`shallow shaft verified newer cap ${T.key(j.cap)} and one-step exterior`)
   }
   if (s.busy) return true
-  if (!ownedJournal(bot, ctx, j) || !shallow.local(j, here)) return null
-  if (bot.pathfinder?.goal && (ctx.lastGoalKey !== WALK_KEY || bot.pathfinder.goal !== ctx.temporaryEgressGoal)) bot.pathfinder.setGoal(null)
+  if (!ownedJournal(bot, ctx, j) || !shallow.local(j, here, ownsShallowWalk(bot, ctx, j))) return null
+  if (bot.pathfinder?.goal && !ownsShallowWalk(bot, ctx, j)) bot.pathfinder.setGoal(null)
   if (now < (s.retryAt || 0) || !bot.entity.onGround) return true
   s.active = true
   if (!current(bot, ctx, s, j)) return hold(bot, ctx, s, now, 'shallow shaft surroundings, receipt or occupancy changed')
+  if (ownsShallowWalk(bot, ctx, j) && !T.same(here, j.exit) && bot.pathfinder.isMoving() && now < s.walkUntil) return true
   if (j.pending) return retryPending(bot, ctx, s, now)
   if (!j.opened) {
     if (!grounded(bot, j.base) || countDirt(bot) < (item(bot, 'grass_block') ? 1 : 2)) return hold(bot, ctx, s, now, 'shallow shaft needs lift and cap stock')
@@ -684,7 +691,7 @@ function shallowTick(bot, ctx, parent, here, now) {
   if (T.same(here, j.base) && !j.supports.length) return placeSupport(bot, ctx, s, here, now)
   const from = T.stance(bot, here)
   if (here.y === j.base.y + 1 && j.supports.length && from && T.stepClear(bot, here, j.exit) &&
-      !T.routeObstruction(bot, [from, j.exit]) && T.waypoint(bot, ctx, s, j.exit, now, WALK_KEY)) return true
+      !T.routeObstruction(bot, [from, j.exit]) && T.waypoint(bot, ctx, s, j.exit, now, SHALLOW_WALK_KEY)) return true
   return hold(bot, ctx, s, now, 'shallow shaft awaiting verified grounded lift or exterior')
 }
 

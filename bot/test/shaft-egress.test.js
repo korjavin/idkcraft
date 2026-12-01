@@ -672,6 +672,11 @@ test('normal ticker frees the newer occupied dirt shelter and retains the older 
   current = createTicker({ bot, brain: stubBrain })
   current.work()
   Object.assign(bot._tickerCtx, { castle: ctx.castle, adoptDone: true, autonomous: true })
+  // A subsequent authorized mode can publish its own distinct receipt. The
+  // confirmed transaction still owns its two repair cells after restart.
+  const capFile = '.shelter-shaft-cap'
+  const replacement = { ...record.read(bot, capFile), cap: { x: 30, y: 80, z: 30, name: 'dirt', state: id.dirt } }
+  record.write(bot, capFile, replacement)
   blocks.set(key(base), 'grass_block')
   blocks.set(key(base.offset(0, -1, 0)), 'dirt') // shading by the confirmed lift
   for (let i = 0; i < 8 && !record.read(bot, newer.FILE)?.observing; i++) await tick()
@@ -681,6 +686,7 @@ test('normal ticker frees the newer occupied dirt shelter and retains the older 
   assert.deepEqual(pending, [['dig', roof.y, 'grass_block'], ['place', base.y, 'dirt'],
     ['dig', base.y, 'grass_block'], ['place', roof.y, 'dirt']])
   assert.deepEqual(record.read(bot, file), historical)
+  assert.deepEqual(record.read(bot, capFile), replacement)
   blocks.set(key(roof), 'grass_block')
   shaft.reserved(bot, bot._tickerCtx)
   assert.ok(record.read(bot, newer.FILE)?.observing)
@@ -713,4 +719,52 @@ test('shallow cover opening keeps the restore stock, current receipt, and outsid
   assert.deepEqual(pending, [])
   assert.deepEqual(record.read(bot, file), historical)
   bot.dig = dig
+})
+
+test('the shallow native step owns the interpolated ledge crossing over an older queued exterior repair', async t => {
+  const { bot, ctx, ticker, historical, ledge } = newerPocket(t)
+  const issue = bot.pathfinder.setGoal
+  bot.pathfinder.setGoal = function (g) {
+    issue.call(this, g)
+    if (g && [g.x, g.y, g.z].join() === [ledge.x, ledge.y, ledge.z].join()) {
+      bot.entity.position = ledge.offset(0.9, -0.6, 0.5)
+      bot.entity.onGround = false
+    }
+  }
+  for (let i = 0; i < 10 && bot.entity.onGround; i++) {
+    await ticker.tick()
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  const leg = bot.pathfinder.goal
+  assert.ok(leg && !bot.entity.onGround)
+  assert.equal(shaft.reserved(bot, ctx), true)
+  assert.equal(shaft.priority(bot, ctx), true)
+  await ticker.tick()
+  assert.equal(bot.pathfinder.goal, leg)
+  assert.equal(record.read(bot, incident.PROGRESS), null)
+  assert.deepEqual(record.read(bot, file), historical)
+})
+
+test('an aged unconfirmed lift after an interrupted placement remains recorded without a cleanup dig', async t => {
+  const { bot, ctx, ticker, blocks, historical, base } = newerPocket(t)
+  const fileName = require('../src/shallow-shaft').FILE
+  const place = bot.placeBlock
+  bot.placeBlock = async (...args) => {
+    await place(...args)
+    return new Promise(() => {}) // server placed, process lost the acknowledgement
+  }
+  for (let i = 0; i < 8 && record.read(bot, fileName)?.pending?.op !== 'stage'; i++) {
+    await ticker.tick()
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  const armed = record.read(bot, fileName)
+  assert.equal(armed.pending.op, 'stage')
+  blocks.set(key(base), 'grass_block')
+  const resumed = createTicker({ bot, brain: stubBrain })
+  resumed.work()
+  Object.assign(bot._tickerCtx, { castle: ctx.castle, adoptDone: true, autonomous: true })
+  bot.dig = () => assert.fail('an aged lift without its exact placement witness was dug')
+  await resumed.tick()
+  assert.deepEqual(record.read(bot, fileName), armed)
+  assert.deepEqual(record.read(bot, file), historical)
 })

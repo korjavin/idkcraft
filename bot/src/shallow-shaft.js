@@ -29,7 +29,7 @@ function receipt(bot, j) {
 // horizontal and one vertical step from the confirmed lift, and the grass
 // reference abuts the cap at the same elevation.
 function valid(j) {
-  if (!(j?.v === 1 && j.shallow === true && [j.base, j.cap, j.landing, j.exit].every(cell) &&
+  if (!(j?.v === 1 && j.shallow === true && j.proof === 'server-confirmed-dirt' && [j.base, j.cap, j.landing, j.exit].every(cell) &&
       j.cap.x === j.base.x && j.cap.z === j.base.z && j.cap.y === j.base.y + 2 &&
       j.cap.name === 'grass_block' && Number.isSafeInteger(j.cap.state) &&
       beside(j.cap, j.landing) && j.landing.y === j.cap.y + 1 && j.landing.floor === j.cap.state &&
@@ -59,7 +59,7 @@ function separate(j, old) {
 function plan(bot, ctx, old, base, clearSky, unclaimed, sides) {
   if (!base || !bot.entity.onGround || !old || !T.stance(bot, base)) return null
   const cap = T.shift(base, 0, 2)
-  const j = { v: 1, shallow: true, owner: bot.username, world: T.identity(bot), project: ctx.castle.fleetId,
+  const j = { v: 1, shallow: true, proof: 'server-confirmed-dirt', owner: bot.username, world: T.identity(bot), project: ctx.castle.fleetId,
     base, cap: { ...cap, name: 'grass_block', state: id(bot, 'grass_block') }, pocket: [base],
     floor: T.at(bot, T.shift(base, 0, -1))?.stateId, opened: false, supports: [] }
   if (!grass(bot, cap) || !receipt(bot, j) || !separate(j, old) || !unclaimed(bot, ctx, cap) ||
@@ -86,8 +86,9 @@ function plan(bot, ctx, old, base, clearSky, unclaimed, sides) {
   return null
 }
 
-function local(j, here) {
+function local(j, here, walking = false) {
   return !!(j && !j.observing && here && (T.same(j.exit, here) ||
+    (walking && here.x === j.exit.x && here.z === j.exit.z && here.y === j.exit.y - 1) ||
     (here.x === j.base.x && here.z === j.base.z && here.y >= j.base.y && here.y <= j.cap.y)))
 }
 
@@ -105,7 +106,7 @@ function intact(bot, j) {
   if (footing(bot, j) === null || !air(bot, T.shift(j.base, 0, 1))) return false
   const emptyBase = air(bot, j.base)
   if (j.pending?.op === 'stage') {
-    if (!emptyBase && T.at(bot, j.base)?.stateId !== id(bot, 'dirt')) return false
+    if (!emptyBase && T.at(bot, j.base)?.stateId !== id(bot, 'dirt') && !grass(bot, j.base)) return false
   } else if (j.supports.length) {
     if (!(emptyBase && j.pending?.op === 'clear') && liftState(bot, j) === null) return false
   } else if (!emptyBase) return false
