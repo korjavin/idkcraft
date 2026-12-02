@@ -23,11 +23,14 @@ function site(t) {
     c.bot.players[owner].entity.yaw = Math.PI
     c.say('build castle 80')
     c.bot.supportsGuardedDig = true
+    c.bot.entity.onGround = true
     const read = c.bot.blockAt.bind(c.bot)
     c.bot.blockAt = p => {
       if (unknown.has(key(p))) return null
       const b = read(p)
       b.stateId = registry.blocksByName[b.name].defaultState - (props.get(key(p))?.snowy ? 1 : 0)
+      if (b.name === 'short_grass') b.boundingBox = 'empty'
+      b.shapes = b.boundingBox === 'block' ? [[0, 0, 0, 1, 1, 1]] : []
       b.getProperties = () => props.get(key(p)) || (b.name === 'grass_block' ? { snowy: false } : {})
       return b
     }
@@ -153,4 +156,107 @@ test('a revoked grant governs its columns while ordinary cuts elsewhere keep the
   fs.writeFileSync(f.base + '.caps-scope.json', '{')
   assert.match(permit.inspect(permit.read(a.bot, f.st), cut(f.other), a.bot.blockAt(f.other)).reason, /unreadable/)
   assert.equal(a.bot.blockAt(f.other).name, 'grass_block')
+})
+
+function separatedCap(t) {
+  const f = site(t)
+  const [a] = f.members
+  f.enable()
+  for (const [x, z] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) f.blocks.set(key(f.cap.offset(x, -1, z)), 'water')
+  a.bot.entity.position = f.cap.offset(5.5, 0, 0.5)
+  return { ...f, a }
+}
+
+test('a cap with no dry adjacent stand uses pinned no-edit waypoints and spends only its own receipt', async t => {
+  const f = separatedCap(t)
+  const { a } = f
+  const before = new Map(f.blocks)
+  const binding = fs.readFileSync(f.base + '.caps-scope.json')
+  const grant = fs.readFileSync(f.base + '.caps-permit.json')
+  const unrelated = f.base + '.caps-used-' + key(f.other)
+  fs.writeFileSync(unrelated, 'prior receipt')
+  let walked = 0
+  for (let i = 0; i < 10 && !f.dispatches.length; i++) {
+    await a.tick()
+    const walk = a.ctx.fleetCastleWalk
+    if (!walk?.cap) continue
+    assert.ok(walk.cap.path)
+    assert.equal(walk.cap.cell.x, f.cap.x)
+    assert.equal(walk.cap.cell.z, f.cap.z)
+    assert.strictEqual(a.bot.pathfinder.goal, walk.goal)
+    assert.deepEqual(f.blocks, before)
+    const pos = a.bot.entity.position.floored()
+    assert.equal(Math.abs(walk.goal.x - pos.x) + Math.abs(walk.goal.z - pos.z), 1)
+    assert.ok(Math.abs(walk.goal.y - pos.y) <= 1)
+    a.bot.entity.position = new Vec3(walk.goal.x + 0.5, walk.goal.y, walk.goal.z + 0.5)
+    walked++
+  }
+  assert.ok(walked >= 1)
+  assert.deepEqual(f.dispatches, [[a.bot.username, key(f.cap)]])
+  before.set(key(f.cap), 'air')
+  assert.deepEqual(f.blocks, before)
+  assert.equal(fs.readFileSync(unrelated, 'utf8'), 'prior receipt')
+  assert.deepEqual(fs.readFileSync(f.base + '.caps-scope.json'), binding)
+  assert.deepEqual(fs.readFileSync(f.base + '.caps-permit.json'), grant)
+  assert.equal(a.ctx.fleetCastleWalk, null)
+})
+
+test('a new obstruction or a stop cancels a pinned cap approach before spending authority', async t => {
+  for (const preempt of ['obstruction', 'stop']) {
+    await t.test(preempt, async t => {
+      const { a, ...f } = separatedCap(t)
+      await a.tick()
+      const walk = a.ctx.fleetCastleWalk
+      assert.ok(walk?.cap?.path)
+      if (preempt === 'stop') a.say('stop')
+      else f.unknown.add(key(new Vec3(walk.goal.x, walk.goal.y + 1, walk.goal.z)))
+      await a.tick()
+      assert.notEqual(a.bot.pathfinder.goal, walk.goal)
+      assert.equal(a.ctx.fleetCastleWalk?.cap, undefined)
+      assert.deepEqual(f.dispatches, [])
+      assert.equal(a.bot.blockAt(f.cap).name, 'grass_block')
+      assert.equal(fs.existsSync(f.base + '.caps-used-' + key(f.cap)), false)
+    })
+  }
+})
+
+test('one verified lower cell past a downhill waypoint can complete the pinned approach', async t => {
+  const { a, ...f } = separatedCap(t)
+  f.blocks.set(key(f.cap.offset(5, 0, 0)), 'dirt')
+  a.bot.entity.position = a.bot.entity.position.offset(0, 1, 0)
+  await a.tick()
+  const { goal, cap } = a.ctx.fleetCastleWalk
+  assert.ok(cap.path)
+  assert.equal(goal.y, f.cap.y)
+  const lower = cap.path[2]
+  assert.equal(lower.x, goal.x - 1)
+  assert.equal(lower.y, goal.y)
+  assert.equal(lower.z, goal.z)
+  a.bot.entity.position = lower.offset(0.5, 0, 0.5)
+  await a.tick()
+  assert.deepEqual(f.dispatches, [[a.bot.username, key(f.cap)]])
+  assert.equal(a.ctx.fleetCastleWalk, null)
+})
+
+test('collision-empty short grass can only be the source of a downhill rejoin', async t => {
+  const { a, ...f } = separatedCap(t)
+  const origin = f.cap.offset(5, 0, 1), grass = f.cap.offset(3, 0, 1)
+  f.blocks.set(key(origin), 'dirt')
+  f.blocks.set(key(grass), 'short_grass')
+  a.bot.entity.position = origin.offset(0.5, 1, 0.5)
+  await a.tick()
+  const first = a.ctx.fleetCastleWalk
+  assert.ok(first.cap.path)
+  assert.equal(first.goal.x, grass.x + 1)
+  assert.equal(first.goal.y, grass.y)
+  assert.equal(first.goal.z, grass.z)
+  a.bot.entity.position = grass.offset(0.5, 0, 0.5)
+  await a.tick()
+  const recovery = a.ctx.fleetCastleWalk
+  assert.deepEqual(f.dispatches, [])
+  assert.strictEqual(recovery.cap.path, first.cap.path)
+  assert.ok(recovery.rejoin.equals(grass))
+  assert.notStrictEqual(recovery.goal, first.goal)
+  assert.deepEqual(recovery.goal, first.goal)
+  assert.equal(a.bot.blockAt(grass).name, 'short_grass')
 })

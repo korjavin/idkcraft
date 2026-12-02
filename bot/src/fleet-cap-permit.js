@@ -39,7 +39,8 @@ function read(bot, st) {
   try {
     if (columns.size !== scope.columns.length) throw Error()
     const bytes = fs.readFileSync(base + '.caps-permit.json')
-    if (createHash('sha256').update(bytes).digest('hex') !== scope.permitSha256) throw Error()
+    const signature = createHash('sha256').update(bytes).digest('hex')
+    if (signature !== scope.permitSha256) throw Error()
     const permit = JSON.parse(bytes)
     if (!sameProject(permit, st) || !Array.isArray(permit.caps) || permit.caps.length !== columns.size) throw Error()
     const caps = new Map()
@@ -48,7 +49,7 @@ function read(bot, st) {
           !columns.has(xz(c)) || caps.has(xz(c))) throw Error()
       caps.set(xz(c), c)
     }
-    return { base, columns, caps }
+    return { base, columns, caps, signature }
   } catch (_) { return { columns, error: 'cap permit unavailable or revoked' } }
 }
 
