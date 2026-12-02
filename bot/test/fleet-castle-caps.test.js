@@ -218,3 +218,21 @@ test('a new obstruction or a stop cancels a pinned cap approach before spending 
     })
   }
 })
+
+test('one verified lower cell past a downhill waypoint can complete the pinned approach', async t => {
+  const { a, ...f } = separatedCap(t)
+  f.blocks.set(key(f.cap.offset(5, 0, 0)), 'dirt')
+  a.bot.entity.position = a.bot.entity.position.offset(0, 1, 0)
+  await a.tick()
+  const { goal, cap } = a.ctx.fleetCastleWalk
+  assert.ok(cap.path)
+  assert.equal(goal.y, f.cap.y)
+  const lower = cap.path[2]
+  assert.equal(lower.x, goal.x - 1)
+  assert.equal(lower.y, goal.y)
+  assert.equal(lower.z, goal.z)
+  a.bot.entity.position = lower.offset(0.5, 0, 0.5)
+  await a.tick()
+  assert.deepEqual(f.dispatches, [[a.bot.username, key(f.cap)]])
+  assert.equal(a.ctx.fleetCastleWalk, null)
+})

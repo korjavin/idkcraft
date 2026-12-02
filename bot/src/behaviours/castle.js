@@ -5165,15 +5165,27 @@ function capArrival(bot, ctx, st, local, now) {
   const end = current?.end ?? now + CAP_APPROACH_MS
   if (now >= end) return fail()
   let index = current?.index ?? 0
+  let rejoin = current?.rejoin
   let next = local.stand
   if (path) {
-    const waypoint = path[index + 1]
+    const from = path[index], waypoint = path[index + 1]
     if (!capPathOpen(bot, ctx, path, index, access, policy)) return fail()
-    if (grounded && waypoint?.equals(feet)) index++
-    else if (!path[index].equals(feet)) {
+    if (grounded && waypoint?.equals(feet)) {
+      index++
+      rejoin = null
+    } else if (current && grounded && waypoint && from.y === waypoint.y + 1 && feet.y === waypoint.y &&
+        feet.x === 2 * waypoint.x - from.x && feet.z === 2 * waypoint.z - from.z) {
+      // Native pathing can coast one lower cell past a downhill waypoint.
+      // Accept that exact next route cell or rejoin by the same dry edge.
+      if (path[index + 2]?.equals(feet)) index += 2
+      else {
+        rejoin ||= Object.assign(feet, { floor: blockSignature(bot, feet.offset(0, -1, 0)) })
+        if (!rejoin.equals(feet) || !capPathOpen(bot, ctx, [rejoin, waypoint], 0, access, policy)) return fail()
+      }
+    } else if (!from.equals(feet)) {
       // A one-block ascent/descent can momentarily floor to the other Y.
       if (!current || !waypoint || now >= current.until ||
-          ![path[index], waypoint].some(p => p.x === feet.x && p.z === feet.z && Math.abs(p.y - pos.y) <= 1.02)) return fail()
+          ![from, waypoint].some(p => p.x === feet.x && p.z === feet.z && Math.abs(p.y - pos.y) <= 1.02)) return fail()
       return null
     }
     next = path[index + 1]
@@ -5187,12 +5199,13 @@ function capArrival(bot, ctx, st, local, now) {
     }
   }
   if (!next) return fail()
-  if (current && index === current.index && current.goal.x === next.x && current.goal.y === next.y && current.goal.z === next.z) {
+  if (current && index === current.index && rejoin === current.rejoin &&
+      current.goal.x === next.x && current.goal.y === next.y && current.goal.z === next.z) {
     return now >= current.until || (!pf.isMoving() && ctx.lastPathStatus === 'noPath') ? fail() : null
   }
   if (path && !grounded) return null
   const goal = new goals.GoalBlock(next.x, next.y, next.z)
-  ctx.fleetCastleWalk = { project: st, goal, gen: local.gen, stone: local.cell.idx, cap: local, index, end, until: now + CAP_WAYPOINT_MS }
+  ctx.fleetCastleWalk = { project: st, goal, gen: local.gen, stone: local.cell.idx, cap: local, index, rejoin, end, until: now + CAP_WAYPOINT_MS }
   body.claimBody(bot, ctx, 'work', { fleetSiteWalk: true })
   ctx.castleGoal = goal
   pf.setGoal(goal)
