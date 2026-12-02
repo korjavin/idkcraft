@@ -9,12 +9,14 @@ const { Vec3 } = require('vec3')
 const castlefetch = require('../src/behaviours/castlefetch')
 const castle = require('../src/behaviours/castle')
 const { movementsToSettings } = require('../src/bridge')
+const { createTicker } = require('../src/index')
+const { stubBrain } = require('../src/brain')
 const memory = require('../src/memory')
 const enclosed = require('../src/enclosed')
 const egress = require('../src/temporary-egress')
 const quarry = require('../src/castle-quarry')
 const goal = require('../src/goal')
-const { isFinished } = require('../src/step')
+const { isFinished, IDLE_RUN_MS, idleRunGuard } = require('../src/step')
 
 const v = (x, y, z) => new Vec3(x, y, z)
 const k = p => [p.x, p.y, p.z].join(',')
@@ -345,13 +347,13 @@ test('a full inventory with room only in the wrong stack returns capacity to ban
 
 // A real matched project supplies the guarded quarry, even though its current
 // placement menu has no usable cell. The target count comes from loaded air.
-function prepProject(t) {
+function prepProject(t, site = null) {
   const f = game(t)
   const prev = process.env.BOT_FLEET
   process.env.BOT_FLEET = 'quarry,peer'
   t.after(() => prev === undefined ? delete process.env.BOT_FLEET : process.env.BOT_FLEET = prev)
   const fleet = require('../src/fleet-castle')
-  const st = f.ctx.castle
+  const st = site ? { ...f.ctx.castle, site } : f.ctx.castle
   const ticket = fleet.begin(f.bot)
   f.ctx.castle = { ...fleet.publish(f.bot, ticket, { site: st.site, rot: 0, blueprintVersion: 1 }), phase: 'prep' }
   f.ctx.castleWord = { word: 'blocked', prepSupply: true }
@@ -361,6 +363,164 @@ function prepProject(t) {
   f.put(new Vec3(missing.x, missing.y, missing.z), 'air')
   return f
 }
+
+function idleQuarry(t) {
+  const f = prepProject(t, v(22, 40, 20))
+  const { bot } = f
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  Object.assign(bot, {
+    on() {}, once() {}, clearControlStates() {}, health: 20, food: 20,
+    time: { timeOfDay: 6000, day: 1 }, world: { getBlock: p => bot.blockAt(p) },
+  })
+  bot.pathfinder.stop = () => bot.pathfinder.setGoal(null)
+  const ticker = createTicker({ bot, brain: stubBrain, autonomous: true })
+  ticker.work()
+  const ctx = bot._tickerCtx
+  castle.menuFact.mock.mockImplementation(() => {
+    ctx.castleWord = { word: 'blocked', prepSupply: true }
+    return 'blocked'
+  })
+  Object.assign(ctx, { castle: f.ctx.castle, adoptDone: true, movements: bot.pathfinder.movements })
+  for (let x = -26; x <= 26; x++) for (let z = -26; z <= 26; z++) f.open(f.entry.offset(x, 0, z), 2)
+  f.open(f.entry, 20)
+  f.open(f.entry.offset(0, 0, -1), 20)
+  const seam = f.entry.offset(4, 0, 1)
+  f.put(seam, 'andesite')
+  return { ...f, ctx, ticker, seam, async dispatch(ms = 0) {
+    now += ms
+    const result = await ticker.tick()
+    await new Promise(resolve => setImmediate(resolve))
+    const g = bot.pathfinder.goal
+    if (g && Number.isInteger(g.x)) bot.entity.position = v(g.x + 0.5, g.y, g.z + 0.5)
+    return result.decision
+  } }
+}
+
+test('ordinary dispatch returns a funded advancing quarry at the generic idle boundary', async t => {
+  const f = idleQuarry(t)
+  for (let n = 0; n < 60 && !f.cuts.length; n++) await f.dispatch()
+  const q = f.ctx.castleFetch.quarryTrip
+  assert.equal(f.ctx.stepPick.source, 'fleet-prep-supply')
+  assert.equal(f.items[1].count, 1)
+  assert.equal(q.trail.length, 5)
+  assert.ok(f.ctx.castle.quarryEntrance)
+  let perf = 0
+  t.mock.method(require('node:perf_hooks').performance, 'now', () => (perf += 0.2))
+  const first = await f.dispatch()
+  assert.deepEqual([first.action, first.source], ['castlefetch', 'goal-fsm'])
+  const index = q.search.index
+  for (let n = 0; n < 9; n++) await f.dispatch(IDLE_RUN_MS / 10)
+  assert.ok(q.search.index > index)
+  assert.equal(q.mode, 'face')
+  await f.dispatch(IDLE_RUN_MS / 10)
+  assert.equal(f.ctx.stepStatus, 'running')
+  assert.equal(q.mode, 'return')
+  assert.ok(f.ctx.castle.quarryEntrance)
+  for (let n = 0; n < 12 && !isFinished(f.ctx.stepStatus); n++) await f.dispatch(250)
+  assert.equal(f.ctx.stepStatus, 'done')
+  assert.deepEqual(f.bot.entity.position.floored(), f.entry)
+  assert.equal(f.ctx.castle.quarryEntrance, undefined)
+  assert.equal(f.cuts.length, 1)
+})
+
+test('idle boundary fences a waiting cut and retains a blocked receipt', async t => {
+  for (const change of ['refused', 'late reply', 'late pickup', 'entrance floor', 'native cut', 'other order', 'different movement']) await t.test(change, async t => {
+    const f = idleQuarry(t)
+    let release
+    if (change === 'late reply' || change === 'late pickup') {
+      const dig = f.bot.dig
+      f.bot.dig = async (...args) => {
+        await dig(...args)
+        if (change === 'late pickup') f.items[1].count--
+        await new Promise(resolve => { release = resolve })
+      }
+    } else {
+      f.bot.beforeSend = () => new Promise(resolve => { release = resolve })
+    }
+    for (let n = 0; n < 60 && !release; n++) await f.dispatch()
+    assert.ok(release)
+    const fetch = f.ctx.castleFetch, q = fetch.quarryTrip, receipt = f.ctx.castle.quarryEntrance
+    assert.ok(receipt && q.busy)
+    const gained = change === 'late reply'
+    assert.equal(f.items[1].count, Number(gained))
+    if (change === 'entrance floor') f.put(f.entry.offset(0, -1, 0), 'dirt')
+    if (change === 'native cut') {
+      f.bot.targetDigBlock = f.bot.blockAt(f.seam)
+      await f.dispatch()
+      await f.dispatch(IDLE_RUN_MS + 1)
+      assert.equal(q.mode, 'face')
+      assert.equal(q.busy, true)
+      assert.equal(f.ctx.castle.quarryEntrance, receipt)
+      delete f.bot.targetDigBlock
+      release()
+      await new Promise(resolve => setImmediate(resolve))
+      assert.equal(f.cuts.length, 1)
+      return
+    }
+    if (change === 'other order') f.ctx.bring = { item: 'stone' }
+    if (change === 'different movement') f.ctx.temporaryEgressGoal = { x: 8, y: 1, z: 7 }
+    if (change === 'other order' || change === 'different movement') {
+      assert.equal(quarry.yieldIdle(f.bot, f.ctx, Date.now()), false)
+      assert.equal(q.mode, 'face')
+      assert.equal(q.busy, true)
+      assert.equal(f.ctx.castle.quarryEntrance, receipt)
+      return
+    }
+    await f.dispatch()
+    await f.dispatch(IDLE_RUN_MS)
+    assert.equal(q.mode, 'return')
+    assert.equal(q.busy, false)
+    assert.equal(f.ctx.castle.quarryEntrance, receipt)
+    release()
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(fetch.dug || 0, 0, 'a retired cut cannot update the new return phase')
+    assert.equal(f.cuts.length, Number(gained || change === 'late pickup'))
+    if (change === 'late pickup') f.items[1].count++
+    for (let n = 0; n < 20 && !isFinished(f.ctx.stepStatus); n++) await f.dispatch(250)
+    if (change === 'entrance floor') {
+      assert.equal(f.ctx.stepStatus, 'failed:quarry-return-blocked')
+      assert.equal(f.ctx.castle.quarryEntrance, receipt)
+      assert.equal(quarry.resume(f.bot, { ...f.ctx, step: 'castle' }, Date.now()), null)
+      assert.equal(f.ctx.castle.quarryEntrance, receipt)
+    } else {
+      assert.equal(f.ctx.stepStatus, gained || change === 'late pickup' ? 'done' : 'failed:quarry-idle')
+      assert.deepEqual(f.bot.entity.position.floored(), f.entry)
+      assert.equal(f.ctx.castle.quarryEntrance, undefined)
+    }
+  })
+})
+
+test('a stalled safe-return search hits a second idle boundary without retiring its entrance', async t => {
+  const f = idleQuarry(t)
+  for (let n = 0; n < 60 && !f.cuts.length; n++) await f.dispatch()
+  const q = f.ctx.castleFetch.quarryTrip, receipt = f.ctx.castle.quarryEntrance
+  let perf = 0
+  t.mock.method(require('node:perf_hooks').performance, 'now', () => (perf += 0.4))
+  await f.dispatch()
+  await f.dispatch(IDLE_RUN_MS)
+  assert.equal(q.mode, 'return')
+  const original = JSON.parse(fs.readFileSync(process.env.BOT_MEMORY_FILE)).fleetCastle.quarryEntrance
+  f.put(f.entry.offset(0, -1, 0), null)
+  await f.dispatch()
+  await f.dispatch(1)
+  assert.ok(q.search?.index > 0)
+  await f.dispatch(IDLE_RUN_MS)
+  assert.equal(f.ctx.stepStatus, 'running')
+  await f.dispatch(1)
+  assert.equal(f.ctx.stepStatus, 'failed:quarry-return-blocked')
+  assert.equal(f.ctx.castle.quarryEntrance, receipt)
+  assert.deepEqual(JSON.parse(fs.readFileSync(process.env.BOT_MEMORY_FILE)).fleetCastle.quarryEntrance, original)
+  assert.equal(f.cuts.length, 1)
+})
+
+test('a different idle running step still expires after the original threshold', t => {
+  const f = game(t)
+  f.ctx.step = 'explore'
+  assert.equal(idleRunGuard(f.bot, f.ctx, 1, quarry.yieldIdle), false)
+  assert.equal(idleRunGuard(f.bot, f.ctx, 1 + IDLE_RUN_MS, quarry.yieldIdle), true)
+  assert.equal(f.ctx.stepStatus, 'failed:no-target')
+})
 
 test('blocked project fetch requires actual demand, carried pick, available room and a returnable live rock witness', t => {
   const f = prepProject(t)
