@@ -137,7 +137,17 @@ function clearSky(bot, p) {
   return true
 }
 
-function sides(bot, base, cap) {
+function rootedCapPlant(bot, p) {
+  const b = T.at(bot, p)
+  const properties = b?.getProperties?.()
+  if (!['short_grass', 'fern'].includes(b?.name) || b.boundingBox !== 'empty' || b.shapes?.length !== 0 ||
+      !properties || String(properties.waterlogged) === 'true') return false
+  const soil = T.at(bot, T.shift(p, 0, -1))
+  return ['dirt', 'grass_block'].includes(soil?.name) && dryCube(soil) &&
+    soil.stateId === bot.registry?.blocksByName?.[soil.name]?.defaultState
+}
+
+function sides(bot, base, cap, confirmedCapRim) {
   const guards = []
   for (let y = base.y; y <= cap.y + 1; y++) {
     for (const [dx, dz] of STEPS) {
@@ -148,7 +158,8 @@ function sides(bot, base, cap) {
       // Dry, noncolliding flora can remain untouched at the top perimeter.
       const rimPlant = y === cap.y + 1 && CLEAR_FLORA.has(b?.name) && b.boundingBox === 'empty' &&
         b.shapes?.length === 0 && b.getProperties?.()?.waterlogged !== true
-      if (!Number.isSafeInteger(b?.stateId) || (!full(b) && !rimPlant && (!T.air(b) || (y > base.y + 2 && y <= cap.y)))) return null
+      const observedPlant = confirmedCapRim && y === cap.y && rootedCapPlant(bot, p)
+      if (!Number.isSafeInteger(b?.stateId) || (!full(b) && !rimPlant && !observedPlant && (!T.air(b) || (y > base.y + 2 && y <= cap.y)))) return null
       guards.push({ ...p, state: b.stateId })
     }
   }
@@ -188,8 +199,8 @@ function ownership(bot, ctx, b, permit) {
 
 // The outside geometry is identical before the three-cell night dig and
 // after it is capped. No block or receipt needs projecting into the world.
-function surfaceExit(bot, base, cap, higherExitCtx = null) {
-  const ring = sides(bot, base, cap)
+function surfaceExit(bot, base, cap, higherExitCtx = null, confirmedCapRim = false) {
+  const ring = sides(bot, base, cap, confirmedCapRim)
   if (!ring || !clearSky(bot, T.shift(cap, 0, 1))) return null
   const floor = T.at(bot, T.shift(base, 0, -1))
   if (!Number.isSafeInteger(floor?.stateId) || !full(floor)) return null
@@ -254,7 +265,10 @@ function plan(bot, ctx, from) {
     const confirmedShallow = pocket.length === 1 && rise === 2 && (b.name === 'cobblestone' || dirtOnGrass) &&
       confirmedCap(bot, ctx, capState, permit) && enclosedFeet(bot, base)
     if (grassPocket && !confirmedShallow) continue
-    const surface = surfaceExit(bot, base, cap) || (confirmedShallow && b.name === 'cobblestone' && surfaceExit(bot, base, cap, ctx))
+    // Both exits require a separate full block on the chosen side at cap
+    // elevation, as the landing floor or the face used to restore the cap.
+    const confirmedCobble = confirmedShallow && b.name === 'cobblestone'
+    const surface = surfaceExit(bot, base, cap, null, confirmedCobble) || (confirmedCobble && surfaceExit(bot, base, cap, ctx, true))
     if (!surface) continue
     const j = { v: 1, owner: bot.username, world: T.identity(bot), project: ctx.castle.fleetId, base, cap: capState,
       proof, ...surface, pocket, supports: [], opened: false }
@@ -439,10 +453,17 @@ function dryCube(b) {
 function currentGeometry(bot, ctx, j) {
   const grassFloor = j.floor === bot.registry?.blocksByName?.grass_block?.defaultState
   const dirtPocket = grassFloor && j.cap.name === 'dirt' && j.cap.y === j.base.y + 2
-  const needsReceipt = j.capRef || dirtPocket || (grassFloor && j.cap.name === 'cobblestone')
+  const capPlants = !j.shallow && j.cap.name === 'cobblestone'
+    ? j.ring.filter(p => p.y === j.cap.y && CLEAR_FLORA.has(T.at(bot, p)?.name))
+    : []
+  const observedPlant = capPlants.length > 0
+  const needsReceipt = j.capRef || dirtPocket || (grassFloor && j.cap.name === 'cobblestone') || observedPlant
   const turning = j.exit.x !== 2 * j.landing.x - j.cap.x || j.exit.z !== 2 * j.landing.z - j.cap.z
   return (j.v !== 2 || !!selectedSupport(bot, j)) && j.ring.every(p => ringMatches(bot, j, p)) &&
-    (!(turning || j.capRef) || !T.routeObstruction(bot, [j.landing, j.exit])) &&
+    (!(turning || j.capRef || observedPlant) || !T.routeObstruction(bot, [j.landing, j.exit])) &&
+    (!observedPlant || (capPlants.every(p => (p.x !== j.landing.x || p.z !== j.landing.z) && rootedCapPlant(bot, p) &&
+      j.ring.some(soil => T.same(soil, T.shift(p, 0, -1)) && matches(bot, soil))) &&
+      unclaimed(bot, ctx, j.landing) && unclaimed(bot, ctx, j.exit))) &&
     (!turning || (clearSky(bot, j.exit) && (!j.capRef ||
       (clearSky(bot, T.shift(j.cap, 0, 1)) && clearSky(bot, j.landing))))) &&
     // A cold dirt admission defers to survival before the first opening.
@@ -931,6 +952,31 @@ function reserved(bot, ctx) {
   return !!flight?.job && fleet.isCurrent(bot, ctx.castle)
 }
 
+// An exterior quarry entrance can be reachable from an unfinished climbing
+// aid. Finish the local, actionable restore before resuming that return.
+function restoringAtFooting(bot, ctx) {
+  if (!allowed(bot, ctx) || !fleet.isCurrent(bot, ctx.castle)) return false
+  const here = T.feet(bot)
+  const parent = state(bot, ctx)
+  if (!here || parent.error || parent.recoveries.error) return false
+  const s = selectShaft(bot, ctx, parent, here)
+  const j = s?.job
+  if (!j?.opened || s.repair || j.shallow || !item(bot, j.cap.name)) return false
+  if (ownsShaftMotion(bot, ctx, parent, s)) return true
+  const onAid = here.x === j.base.x && here.z === j.base.z && j.supports.includes(here.y - 1)
+  if (j.pending || !grounded(bot, here) || (!onAid && !exactShaftPose(bot, s, here)) || !witnessedShaft(bot, ctx, s) ||
+      T.routeObstruction(bot, [j.landing, j.exit])) return false
+  const support = selectedSupport(bot, j)
+  if (!support || !j.supports.every(y => T.at(bot, atY(j.base, y))?.stateId === support.state) ||
+      (!j.supports.includes(j.cap.y) && !exactAir(bot, j.cap))) return false
+  if (here.x !== j.base.x || here.z !== j.base.z) return T.same(here, j.landing) || T.same(here, j.exit)
+  const needsLift = here.y <= j.cap.y && !j.supports.includes(here.y - 2)
+  if (needsLift && (!item(bot, support.name) || (j.v === 2 && !stockedSupport(bot, j, here.y)) || !jumpClear(bot, here))) return false
+  const floor = T.shift(here, 0, -1)
+  const expected = supportState(bot, j, floor)
+  return Number.isSafeInteger(expected) && T.stance(bot, here)?.floor === expected
+}
+
 function reclosed(bot, j) {
   return shallow.grass(bot, j.cap) || T.at(bot, j.cap)?.stateId === bot.registry.blocksByName.dirt.defaultState
 }
@@ -1013,13 +1059,16 @@ function placeSupport(bot, ctx, s, here, now) {
   })
 }
 
+function jumpClear(bot, target) {
+  return exactAir(bot, target) && exactAir(bot, T.shift(target, 0, 1)) && exactAir(bot, T.shift(target, 0, 2))
+}
+
 function jumpSupport(bot, ctx, s, here, now, action) {
   const j = s.job
   const { target, footing, funded, pending, confirmed, check = current, material = selectedSupport(bot, j) } = action
   const stack = material && item(bot, material.name)
   const floor = T.at(bot, T.shift(target, 0, -1))
-  if (!stack || !funded() || footing === null || floor?.stateId !== footing || !exactAir(bot, target) ||
-      !exactAir(bot, T.shift(target, 0, 1)) || !exactAir(bot, T.shift(target, 0, 2))) {
+  if (!stack || !funded() || footing === null || floor?.stateId !== footing || !jumpClear(bot, target)) {
     return hold(bot, ctx, s, now, 'support material, footing or jump clearance unavailable')
   }
   stopWalk(bot, ctx)
@@ -1611,4 +1660,4 @@ function tick(bot, ctx, now, covered) {
   return placeSupport(bot, ctx, s, here, now)
 }
 
-module.exports = { tick, suspend, plan, valid, priority, reserved, futureShelterExit, startDirtShelter }
+module.exports = { tick, suspend, plan, valid, priority, reserved, restoringAtFooting, futureShelterExit, startDirtShelter }
