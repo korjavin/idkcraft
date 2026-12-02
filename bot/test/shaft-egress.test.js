@@ -638,24 +638,30 @@ function untouchedExterior(t) {
   return { ...f, job, from, to, bytes }
 }
 
-test('ordinary daylight work resumes from a verified dry climb outside an unopened shaft', async t => {
+test('ordinary daylight work crosses verified exterior ground in either direction without retaking an unopened shaft', async t => {
   const { bot, ctx, ticker, blocks, from, to, bytes, pending } = untouchedExterior(t)
   const before = bytes(), terrain = new Map(blocks)
-  assert.ok(shaft.reserved(bot, ctx))
-  assert.equal((await ticker.tick()).decision.action, 'enclosed')
-  assert.equal(ctx.lastGoalKey, 'shaft-exterior-walk')
-  assert.deepEqual(bot.entity.position.floored(), to)
-  assert.equal(bot.entity.position.y, from.y + 1)
-  await tickUntil(ticker, () => !shaft.reserved(bot, ctx))
-  assert.equal((await ticker.tick()).decision.action, 'castle')
+  let current = ticker, state = ctx
+  for (const p of [from, to, from, to, from]) {
+    bot.entity.position = p.offset(0.5, 0, 0.5)
+    if (p === to && current === ticker) {
+      current = createTicker({ bot, brain: stubBrain })
+      current.work()
+      state = bot._tickerCtx
+      Object.assign(state, { castle: ctx.castle, step: 'castle', stepStatus: 'running', autonomous: true, adoptDone: true })
+    }
+    assert.equal(shaft.reserved(bot, state), false)
+    assert.equal((await current.tick()).decision.action, 'castle')
+    assert.notEqual(state.lastGoalKey, 'shaft-exterior-walk')
+  }
   assert.deepEqual(bytes(), before)
   assert.deepEqual(blocks, terrain)
   assert.deepEqual(pending, [])
 })
 
-test('unopened journal departure requires exterior footing, sealed cap and no in-progress effect', async t => {
+test('unopened journal passage requires exterior footing, sealed cap and no in-progress effect', async t => {
   for (const reason of ['inside', 'covered', 'unknown cap', 'changed cap', 'occupied', 'pending', 'opened', 'owned support', 'late unsafe footing', 'stop']) await t.test(reason, sub => {
-    const { bot, ctx, blocks, job, from, to, bytes } = untouchedExterior(sub)
+    const { bot, ctx, blocks, job, from, bytes } = untouchedExterior(sub)
     if (reason === 'inside') bot.entity.position = new Vec3(job.base.x + 0.5, job.base.y, job.base.z + 0.5)
     if (reason === 'covered') blocks.set(key(from.offset(0, 3, 0)), 'stone')
     if (reason === 'unknown cap') blocks.set(key(cap), 'unknown')
@@ -680,16 +686,53 @@ test('unopened journal departure requires exterior footing, sealed cap and no in
       return
     }
     if (reason === 'late unsafe footing' || reason === 'stop') {
-      bot.pathfinder.setGoal = function (goal) { this.goal = goal }
-      assert.ok(shaft.tick(bot, ctx, Date.now(), false))
-      assert.equal(ctx.lastGoalKey, 'shaft-exterior-walk')
+      assert.equal(shaft.reserved(bot, ctx), false)
       if (reason === 'stop') ctx.paused = true
-      else blocks.set(key(to.offset(0, -1, 0)), 'unknown')
+      else blocks.set(key(from.offset(0, -1, 0)), 'unknown')
     }
-    shaft.tick(bot, ctx, Date.now(), false)
+    if (reason !== 'stop') assert.equal(shaft.reserved(bot, ctx), true)
+    assert.equal(shaft.tick(bot, ctx, Date.now(), false), reason === 'stop' ? null : true)
     assert.equal(bot.pathfinder.goal || null, null)
     assert.equal(ctx.temporaryEgressGoal || null, null)
     assert.deepEqual(bytes(), before)
+  })
+})
+
+test('a live castle walk can cross a verified one-block lip while airborne, with fresh footing and ownership', async t => {
+  for (const change of ['none', 'foreign goal', 'new step', 'expired', 'changed floor', 'visitor']) await t.test(change, sub => {
+    const { bot, ctx, blocks, from, to, pending } = untouchedExterior(sub)
+    const goal = { x: to.x, y: to.y, z: to.z }
+    Object.assign(ctx, { step: 'castle', castleGoal: goal, body: { owner: 'work' },
+      fleetCastleWalk: { project: ctx.castle, goal, gen: ctx.stepGen | 0, until: Date.now() + 10000 } })
+    bot.pathfinder.goal = goal
+    assert.equal(shaft.reserved(bot, ctx), false)
+    bot.entity.position = from.offset(0.5, 1.15, 0.5)
+    bot.entity.onGround = false
+    if (change === 'foreign goal') bot.pathfinder.goal = { ...goal }
+    if (change === 'new step') ctx.stepGen = (ctx.stepGen | 0) + 1
+    if (change === 'expired') ctx.fleetCastleWalk.until = Date.now() - 1
+    if (change === 'changed floor') blocks.set(key(from.offset(0, -1, 0)), 'unknown')
+    if (change === 'visitor') bot.players.visitor = { entity: { position: from.offset(0.5, 0, 0.5) } }
+    assert.equal(shaft.reserved(bot, ctx), change !== 'none')
+    if (change === 'none') {
+      assert.equal(shaft.tick(bot, ctx, Date.now(), false), null)
+      assert.equal(bot.pathfinder.goal, goal)
+    }
+    assert.deepEqual(pending, [])
+  })
+})
+
+test('ordinary exterior selection recognizes actual side contact after a native goal overshoots', async t => {
+  for (const contact of ['verified', 'outside hitbox', 'occupied clearance', 'unknown clearance']) await t.test(contact, sub => {
+    const { bot, ctx, blocks, from } = untouchedExterior(sub)
+    const centre = from.offset(1, 0, 0)
+    blocks.set(key(centre.offset(0, -1, 0)), 'air')
+    bot.entity.position = from.offset(contact === 'outside hitbox' ? 1.31 : 1.19, 0, 0.5)
+    bot.players[bot.username] = { username: bot.username, entity: bot.entity }
+    if (contact === 'occupied clearance') bot.players.visitor = { entity: { position: centre.offset(0.1, 0, 0.5) } }
+    if (contact === 'unknown clearance') blocks.set(key(centre.offset(0, 1, 0)), 'unknown')
+    assert.equal(shaft.reserved(bot, ctx), contact !== 'verified')
+    if (contact === 'verified') assert.equal(shaft.tick(bot, ctx, Date.now(), false), null)
   })
 })
 

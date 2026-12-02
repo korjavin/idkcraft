@@ -7,6 +7,7 @@ const record = require('./shaft-egress-record')
 const shallow = require('./shallow-shaft')
 const incident = require('./shaft-incident-repair')
 const ledge = require('./shaft-ledge-route')
+const { rejoinLanding } = require('./fleet-stone-stance')
 const flat = require('./behaviours/flat')
 const { ordinaryStorageWork } = require('./behaviours/packroom')
 const { isOwnPlaced, inHouseFootprint, protectedReason, NATURAL_SOLID, CLEAR_FLORA } = require('./behaviours/util')
@@ -499,12 +500,13 @@ function blockedShaft(bot, s) {
   return changed
 }
 
-function canLeaveShaft(bot, ctx, s) {
-  if (blockedShaft(bot, s)) return true
-  // An untouched sealed job has no work to recover from outside its pocket.
+function untouchedShaft(s) {
   const j = s.job
-  return !s.busy && !s.repair && !j.shallow && !j.opened && !j.pending && !j.supports.length &&
-    matches(bot, j.cap) && witnessedShaft(bot, ctx, s)
+  return !s.busy && !s.repair && !j.shallow && !j.opened && !j.pending && !j.supports.length
+}
+
+function canLeaveShaft(bot, ctx, s) {
+  return blockedShaft(bot, s) || (untouchedShaft(s) && matches(bot, s.job.cap) && witnessedShaft(bot, ctx, s))
 }
 
 function outsideCells(parent) {
@@ -516,14 +518,17 @@ function outsideCells(parent) {
     (!from || p.y === from.y || clear(T.shift(p.y < from.y ? p : from, 0, 2)))
 }
 
-function lowerDeparture(bot, ctx, parent, s, here) {
-  const j = s.job
-  if (parent.shallow.error || parent.ledge.error || !grounded(bot, here) || bot.entity.isInWater === true ||
-      (!j.opened && here.y < j.landing.y) || !canLeaveShaft(bot, ctx, s) || !unclaimed(bot, ctx, j.cap)) return null
+function exteriorPath(bot, parent, j, here, previous) {
   const distance = p => Math.abs(p.x - j.base.x) + Math.abs(p.z - j.base.z)
   const start = T.stance(bot, here)
   const clear = outsideCells(parent)
   if (distance(here) < 2 || !start || !clear(start) || !clearSky(bot, start) || T.routeObstruction(bot, [start])) return null
+  const index = previous?.findIndex(p => T.same(p, start)) ?? -1
+  if (index >= 0) {
+    const remaining = previous.slice(index)
+    if (remaining.every((p, i) => clear(p, remaining[i - 1])) && !T.routeObstruction(bot, remaining) &&
+        clearSky(bot, remaining.at(-1))) return remaining
+  }
   // The first two edges may turn around a lip without looping back
   // towards the shaft. Only the starting and destination columns need a
   // full sky scan; all steps still prove dry footing and swept air.
@@ -534,6 +539,41 @@ function lowerDeparture(bot, ctx, parent, s, here) {
     if (distance(end) > POCKET_RADIUS && end.y >= j.landing.y && clearSky(bot, end)) return path
   }
   return null
+}
+
+function lowerDeparture(bot, ctx, parent, s, here) {
+  const j = s.job
+  if (parent.shallow.error || parent.ledge.error || !grounded(bot, here) || bot.entity.isInWater === true ||
+      (!j.opened && here.y < j.landing.y) || !canLeaveShaft(bot, ctx, s) || !unclaimed(bot, ctx, j.cap)) return null
+  return exteriorPath(bot, parent, j, here)
+}
+
+function ordinaryExterior(bot, ctx, parent, s, here) {
+  const j = s.job
+  if (ctx.inShelter || parent.shallow.error || parent.ledge.error || bot.entity.isInWater === true ||
+      !matches(bot, j.cap) || !witnessedShaft(bot, ctx, s)) return false
+  let candidates = [here]
+  if (!grounded(bot, here)) {
+    const walk = ctx.fleetCastleWalk
+    // At a jump or step edge, only an installed ordinary work walk can
+    // borrow a stance immediately below the current loaded feet column.
+    if (ctx.step !== 'castle' || ctx.body?.owner !== 'work' || walk?.project !== ctx.castle ||
+        walk.gen !== stepGen(ctx) || !walk.goal || walk.goal !== ctx.castleGoal || walk.goal !== bot.pathfinder?.goal ||
+        (walk.until && Date.now() >= walk.until) || !T.air(T.at(bot, T.shift(here, 0, 1)))) return false
+    candidates = [here, T.shift(here, 0, -1)]
+  } else if (!T.stance(bot, here) && Math.abs(bot.entity.position.y - here.y) < 0.02 &&
+      outsideCells(parent)(here) && ![here, T.shift(here, 0, 1)].some(p => T.routeOccupied(bot, p))) {
+    // Native arrival can coast beyond the centre of its full floor while
+    // retaining positive hitbox contact. This only proves exterior passage.
+    candidates = STEPS.map(([dx, dz]) => here.offset(dx, 0, dz)).filter(p => rejoinLanding(bot, here, p, T.stance))
+  }
+  for (const p of candidates) {
+    if (p.y < j.landing.y) continue
+    const path = exteriorPath(bot, parent, j, p, s.exteriorPath)
+    if (path) { s.exteriorPath = path; return true }
+  }
+  s.exteriorPath = null
+  return false
 }
 
 function leavesWithWork(bot, ctx, s) {
@@ -563,13 +603,17 @@ function selectShaft(bot, ctx, primary, here, onDeparture) {
       if (!leavesWithWork(bot, ctx, s)) departure ||= { s, path }
       continue
     }
-    if (exactShaftPose(bot, s, here) &&
-        (!exact || (!witnessedShaft(bot, ctx, exact) && witnessedShaft(bot, ctx, s)))) exact = s
-    if (!lower && !primary.error && !primary.recoveries.error && timeWord(bot) === 'day') {
-      const path = lowerDeparture(bot, ctx, primary, s, here)
-      if (path) {
-        lower = { s, path, moving: leavesWithWork(bot, ctx, s) }
-        continue
+    const exactPose = exactShaftPose(bot, s, here)
+    if (exactPose && (!exact || (!witnessedShaft(bot, ctx, exact) && witnessedShaft(bot, ctx, s)))) exact = s
+    if (!primary.error && !primary.recoveries.error && timeWord(bot) === 'day') {
+      if (untouchedShaft(s)) {
+        if (!exactPose && ordinaryExterior(bot, ctx, primary, s, here)) continue
+      } else if (!lower) {
+        const path = lowerDeparture(bot, ctx, primary, s, here)
+        if (path) {
+          lower = { s, path, moving: leavesWithWork(bot, ctx, s) }
+          continue
+        }
       }
     }
     nearby ||= s

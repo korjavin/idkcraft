@@ -393,6 +393,15 @@ function waypoint(bot, ctx, s, p, now, name) {
   return true
 }
 
+function routeOccupied(bot, c) {
+  return Object.values(bot.players || {}).some(player => {
+    const pos = player?.entity?.position
+    if (!pos || player.entity === bot.entity || (bot.username && player.username === bot.username)) return false
+    return pos.x + 0.3 > c.x && pos.x - 0.3 < c.x + 1 && pos.z + 0.3 > c.z && pos.z - 0.3 < c.z + 1 &&
+      pos.y < c.y + 1 && pos.y + (player.entity.height || 1.8) > c.y
+  }) || flat.cellOccupiedByMob(bot, c.x, c.y, c.z)
+}
+
 function routeObstruction(bot, path) {
   for (const [i, p] of path.entries()) {
     if (quarryFloor(bot, p) !== p.floor) return 'changed'
@@ -400,12 +409,7 @@ function routeObstruction(bot, path) {
     const next = path[i + 1]
     if (next && p.y !== next.y) cells.push(shift(p.y < next.y ? p : next, 0, 2))
     if (!cells.every(c => air(at(bot, c)))) return 'changed'
-    if (cells.some(c => Object.values(bot.players || {}).some(player => {
-        const pos = player?.entity?.position
-        if (!pos || player.entity === bot.entity || (bot.username && player.username === bot.username)) return false
-        return pos.x + 0.3 > c.x && pos.x - 0.3 < c.x + 1 && pos.z + 0.3 > c.z && pos.z - 0.3 < c.z + 1 &&
-          pos.y < c.y + 1 && pos.y + (player.entity.height || 1.8) > c.y
-      }) || flat.cellOccupiedByMob(bot, c.x, c.y, c.z))) return 'occupied'
+    if (cells.some(c => routeOccupied(bot, c))) return 'occupied'
   }
   return null
 }
@@ -609,6 +613,6 @@ function reachedEntrance(bot, ctx) {
   }
 }
 
-const terrain = { identity, key, shift, same, feet, at, air, solid, stance, stepClear, routeObstruction, occupied, clearEstate, routes, waypoint, clearWalk }
+const terrain = { identity, key, shift, same, feet, at, air, solid, stance, stepClear, routeObstruction, routeOccupied, occupied, clearEstate, routes, waypoint, clearWalk }
 
 module.exports = { terrain, reachedEntrance, noteQuarry, beginQuarry, endQuarry, isQuarryReturn, start, retry, maintain, suspend, held }
