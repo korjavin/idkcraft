@@ -522,3 +522,67 @@ for (const interruption of ['peer before dispatch', 'peer after walk', 'construc
     if (interruption.endsWith('before dispatch')) assert.deepEqual(f.goals, [])
   })
 }
+
+function returningOnDownhillStep(t) {
+  const f = game(t)
+  const to = f.entry.offset(1, -1, 0)
+  f.open(to, 4)
+  f.put(to.offset(1, 0, 0), 'andesite')
+  const leg = f.ctx.castleFetch = { kind: 'stone', t0: Date.now() }
+  const tick = (now = Date.now()) => quarry.tick(f.bot, f.ctx, leg, 1, () => false, now)
+  for (let i = 0; i < 10 && !f.ctx.temporaryEgressGoal; i++) assert.equal(tick(), 'running')
+  const goal = f.ctx.temporaryEgressGoal
+  assert.ok(goal)
+  assert.equal(k(goal), k(to))
+  const receipt = f.ctx.castle.quarryEntrance
+  assert.ok(receipt)
+  f.bot.entity.position = to.offset(0.35, 0.2315, 0.5)
+  f.bot.entity.onGround = false
+  f.items[1].count++
+  return { ...f, tick, to, goal, receipt, leg }
+}
+
+test('last quarry pickup during a downhill step settles the existing goal before reversing the trail', t => {
+  const f = returningOnDownhillStep(t)
+  const issued = f.goals.length
+  assert.equal(f.tick(), 'running')
+  assert.equal(f.tick(), 'running')
+  assert.equal(f.bot.pathfinder.goal, f.goal)
+  assert.equal(f.ctx.castle.quarryEntrance, f.receipt)
+  assert.equal(f.goals.length, issued)
+  assert.deepEqual(f.cuts, [])
+  f.bot.entity.position = f.to.offset(0.45, 0, 0.5)
+  f.bot.entity.onGround = true
+  assert.equal(f.tick(), 'running')
+  assert.equal(f.leg.quarryTrip.mode, 'return')
+  assert.deepEqual(f.leg.quarryTrip.trail.map(k), [k(f.entry), k(f.to)])
+  assert.equal(f.tick(), 'running')
+  assert.equal(k(f.bot.pathfinder.goal), k(f.entry))
+  f.bot.entity.position = f.entry.offset(0.5, 0, 0.5)
+  assert.equal(f.tick(), 'done')
+  assert.equal(f.ctx.castle.quarryEntrance, undefined)
+  assert.deepEqual(f.cuts, [])
+})
+
+for (const why of ['changed floor', 'foreign goal', 'new recovery goal', 'timeout', 'outside corridor', 'false grounding', 'owner stop']) {
+  test('pending quarry return preserves the entrance on ' + why, t => {
+    const f = returningOnDownhillStep(t)
+    assert.equal(f.tick(), 'running')
+    const foreign = { x: 7, y: 7, z: 7 }
+    if (why === 'changed floor') f.put(f.to.offset(0, -1, 0), 'water')
+    if (why === 'foreign goal' || why === 'new recovery goal') f.bot.pathfinder.setGoal(foreign)
+    if (why === 'new recovery goal') f.ctx.temporaryEgressGoal = foreign
+    if (why === 'outside corridor') f.bot.entity.position = f.to.offset(0, 0.24, 1.1)
+    if (why === 'false grounding') f.bot.entity.onGround = true
+    if (why === 'owner stop') f.ctx.work = false
+    const issued = f.goals.length
+    if (why === 'timeout') f.leg.quarryTrip.walkUntil = Date.now() - 1
+    castlefetch(f.bot, f.ctx)
+    assert.ok(isFinished(f.ctx.stepStatus))
+    assert.equal(f.ctx.castle.quarryEntrance, f.receipt)
+    assert.equal(f.goals.length, issued)
+    assert.deepEqual(f.cuts, [])
+    assert.equal(f.bot.pathfinder.goal, ['foreign goal', 'new recovery goal'].includes(why) ? foreign : null)
+    if (why === 'new recovery goal') assert.equal(f.ctx.temporaryEgressGoal, foreign)
+  })
+}

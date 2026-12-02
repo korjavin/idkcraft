@@ -730,7 +730,9 @@ function finish(bot, ctx, status) {
   } catch (_) { /* stamp best-effort */ }
   ctx.castleFetch = null
   ctx.furnaceJob = null // g0z.38: a pane leg's job never outlives it (gear's iron smelt)
-  if (!departing) clearGoal(bot, ctx) // the first step releases just its owned goal above
+  if (f?.quarryTrip?.settlingReturn) {
+    if (f.quarryTrip.walkGoal === ctx.temporaryEgressGoal) require('../temporary-egress').terrain.clearWalk(bot, ctx)
+  } else if (!departing) clearGoal(bot, ctx) // the first step releases just its owned goal above
 }
 
 // (Re)issue the walk: a new key, or our goal was replaced/cleared (another

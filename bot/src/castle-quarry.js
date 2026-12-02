@@ -270,7 +270,9 @@ function walking(bot, ctx, q, now) {
     ctx.castle.quarryEntrance = { ...q.entry, world: q.world }
     if (!memory.save(bot, ctx)) { delete ctx.castle.quarryEntrance; return 'unsaved' }
   }
-  return T.waypoint(bot, ctx, q, path[1], now, q.walkKey || 'castle-quarry-walk') ? 'walking' : 'blocked'
+  if (!T.waypoint(bot, ctx, q, path[1], now, q.walkKey || 'castle-quarry-walk')) return 'blocked'
+  q.walkGoal = ctx.temporaryEgressGoal
+  return 'walking'
 }
 
 // Reuse the quarry's verified outdoor search without arming a supply trip.
@@ -302,6 +304,25 @@ function returnTrip(bot, ctx, q, status) {
   q.deadline = Date.now() + CASTLEFETCH_LEG_MS
   q.search = null
   q.plan = q.trail.length && T.same(T.feet(bot), q.trail.at(-1)) ? { path: [...q.trail].reverse() } : null
+}
+
+// A drop can enter the pack between two treads. Finish only the already
+// issued step before reversing the trail; never issue a forward waypoint here.
+function settleReturn(bot, ctx, q, now) {
+  const [from, to] = q.plan?.path || [], feet = bot.entity.position, pos = T.feet(bot)
+  if (!from || !to || !pos || !(q.walkGoal && q.walkGoal === ctx.temporaryEgressGoal && q.walkGoal === bot.pathfinder.goal) ||
+      !T.same(to, q.walkGoal) || !T.same(from, q.trail.at(-1)) || now >= q.walkUntil ||
+      !T.stepClear(bot, from, to) || T.routeObstruction(bot, [from, to])) return 'failed:quarry-return-blocked'
+  const column = p => pos.x === p.x && pos.z === p.z
+  if (!(column(from) || column(to)) || feet.y < Math.min(from.y, to.y) - 0.02 ||
+      feet.y > Math.max(from.y, to.y) + 1.25) return 'failed:quarry-return-blocked'
+  if (bot.entity.onGround !== true) return 'running'
+  const reached = column(to) ? to : from
+  if (Math.abs(feet.y - reached.y) > 0.02) return 'failed:quarry-return-blocked'
+  track(q, reached)
+  returnTrip(bot, ctx, q, q.settlingReturn)
+  delete q.settlingReturn
+  return 'running'
 }
 
 function cut(bot, ctx, f, q, face) {
@@ -373,6 +394,7 @@ function tick(bot, ctx, f, need, batchReady, now = Date.now()) {
   }
   if (!current(bot, ctx, f, q)) return 'failed:quarry-interrupted'
   if (q.busy) return 'running'
+  if (q.settlingReturn) return settleReturn(bot, ctx, q, now)
   if (q.mode !== 'face' && now >= q.deadline) return q.mode === 'exit' ? 'failed:quarry-no-entrance' : 'failed:quarry-return-blocked'
   const gain = stock(bot) - q.start
   // Only new castle stone extends a cutting leg. Exit and return have their
@@ -390,6 +412,10 @@ function tick(bot, ctx, f, need, batchReady, now = Date.now()) {
   if (q.mode === 'face' && (constructionReady || yieldBatch || gain >= q.need || !roomForDrop(bot, ctx) || !toolPrep.carried(bot, PICK) ||
       now >= q.deadline || q.attempts >= 8 || q.trail.length >= 128)) {
     const status = (q.capacity || !roomForDrop(bot, ctx)) ? 'failed:castlefetch-pack-full' : (gain > 0 || yieldBatch || constructionReady) ? 'done' : 'failed:quarry-no-supply'
+    if (q.walkGoal && q.plan?.path.length > 1 && (!bot.entity.onGround || !T.same(pos, q.trail.at(-1)))) {
+      q.settlingReturn = status
+      return settleReturn(bot, ctx, q, now)
+    }
     returnTrip(bot, ctx, q, status)
   }
   if (q.mode === 'face' && q.pickup) {
