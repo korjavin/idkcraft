@@ -137,7 +137,13 @@ function clearSky(bot, p) {
   return true
 }
 
-function sides(bot, base, cap) {
+function dryRimPlant(b) {
+  const properties = b?.getProperties?.()
+  return CLEAR_FLORA.has(b?.name) && b.boundingBox === 'empty' && b.shapes?.length === 0 &&
+    !!properties && String(properties.waterlogged) !== 'true'
+}
+
+function sides(bot, base, cap, confirmedCapRim) {
   const guards = []
   for (let y = base.y; y <= cap.y + 1; y++) {
     for (const [dx, dz] of STEPS) {
@@ -148,7 +154,8 @@ function sides(bot, base, cap) {
       // Dry, noncolliding flora can remain untouched at the top perimeter.
       const rimPlant = y === cap.y + 1 && CLEAR_FLORA.has(b?.name) && b.boundingBox === 'empty' &&
         b.shapes?.length === 0 && b.getProperties?.()?.waterlogged !== true
-      if (!Number.isSafeInteger(b?.stateId) || (!full(b) && !rimPlant && (!T.air(b) || (y > base.y + 2 && y <= cap.y)))) return null
+      const observedPlant = confirmedCapRim && y === cap.y && dryRimPlant(b)
+      if (!Number.isSafeInteger(b?.stateId) || (!full(b) && !rimPlant && !observedPlant && (!T.air(b) || (y > base.y + 2 && y <= cap.y)))) return null
       guards.push({ ...p, state: b.stateId })
     }
   }
@@ -188,8 +195,8 @@ function ownership(bot, ctx, b, permit) {
 
 // The outside geometry is identical before the three-cell night dig and
 // after it is capped. No block or receipt needs projecting into the world.
-function surfaceExit(bot, base, cap, higherExitCtx = null) {
-  const ring = sides(bot, base, cap)
+function surfaceExit(bot, base, cap, higherExitCtx = null, confirmedCapRim = false) {
+  const ring = sides(bot, base, cap, confirmedCapRim)
   if (!ring || !clearSky(bot, T.shift(cap, 0, 1))) return null
   const floor = T.at(bot, T.shift(base, 0, -1))
   if (!Number.isSafeInteger(floor?.stateId) || !full(floor)) return null
@@ -254,7 +261,10 @@ function plan(bot, ctx, from) {
     const confirmedShallow = pocket.length === 1 && rise === 2 && (b.name === 'cobblestone' || dirtOnGrass) &&
       confirmedCap(bot, ctx, capState, permit) && enclosedFeet(bot, base)
     if (grassPocket && !confirmedShallow) continue
-    const surface = surfaceExit(bot, base, cap) || (confirmedShallow && b.name === 'cobblestone' && surfaceExit(bot, base, cap, ctx))
+    // Both exits require a separate full block on the chosen side at cap
+    // elevation, as the landing floor or the face used to restore the cap.
+    const confirmedCobble = confirmedShallow && b.name === 'cobblestone'
+    const surface = surfaceExit(bot, base, cap, null, confirmedCobble) || (confirmedCobble && surfaceExit(bot, base, cap, ctx, true))
     if (!surface) continue
     const j = { v: 1, owner: bot.username, world: T.identity(bot), project: ctx.castle.fleetId, base, cap: capState,
       proof, ...surface, pocket, supports: [], opened: false }
@@ -439,10 +449,16 @@ function dryCube(b) {
 function currentGeometry(bot, ctx, j) {
   const grassFloor = j.floor === bot.registry?.blocksByName?.grass_block?.defaultState
   const dirtPocket = grassFloor && j.cap.name === 'dirt' && j.cap.y === j.base.y + 2
-  const needsReceipt = j.capRef || dirtPocket || (grassFloor && j.cap.name === 'cobblestone')
+  const capPlants = !j.shallow && j.cap.name === 'cobblestone'
+    ? j.ring.filter(p => p.y === j.cap.y && CLEAR_FLORA.has(T.at(bot, p)?.name))
+    : []
+  const observedPlant = capPlants.length > 0
+  const needsReceipt = j.capRef || dirtPocket || (grassFloor && j.cap.name === 'cobblestone') || observedPlant
   const turning = j.exit.x !== 2 * j.landing.x - j.cap.x || j.exit.z !== 2 * j.landing.z - j.cap.z
   return (j.v !== 2 || !!selectedSupport(bot, j)) && j.ring.every(p => ringMatches(bot, j, p)) &&
-    (!(turning || j.capRef) || !T.routeObstruction(bot, [j.landing, j.exit])) &&
+    (!(turning || j.capRef || observedPlant) || !T.routeObstruction(bot, [j.landing, j.exit])) &&
+    (!observedPlant || (capPlants.every(p => (p.x !== j.landing.x || p.z !== j.landing.z) && dryRimPlant(T.at(bot, p))) &&
+      unclaimed(bot, ctx, j.landing) && unclaimed(bot, ctx, j.exit))) &&
     (!turning || (clearSky(bot, j.exit) && (!j.capRef ||
       (clearSky(bot, T.shift(j.cap, 0, 1)) && clearSky(bot, j.landing))))) &&
     // A cold dirt admission defers to survival before the first opening.
