@@ -117,9 +117,9 @@ function tick(bot, ctx, vulnerable, state) {
           !DIRECTIONS.some(([dx, dz]) => T.stance(bot, T.shift(feet, dx, 0, dz)))) return false
     }
     const route = pathToCover(bot, T.stance(bot, feet))
-    if (!route) return vulnerable ? cancel() : false
+    if (!route) return vulnerable || st.openShaftRefused ? cancel() : false
     const back = vulnerable ? null : returnPath(bot, route)
-    if (!vulnerable && !back) return false
+    if (!vulnerable && !back) return st.openShaftRefused ? cancel() : false
     c = st.cover = { route, returnPath: back, project: ctx.castle.fleetId }
     st.perched = st.pillared = false
     st.pillarAt = null

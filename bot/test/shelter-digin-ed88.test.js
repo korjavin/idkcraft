@@ -249,7 +249,8 @@ describe('ed88 shelter dig-in: no scaffold still closes the bot in', () => {
     const original = night()
     const digs = t.mock.method(bot, 'dig'), places = t.mock.method(bot, 'placeBlock')
     for (let i = 0; i < 15 && !original.shelter?.dugIn; i++) {
-      home.shelter(bot, original, null, {})
+      // Establish the occupied pit through the existing emergency survival path.
+      home.shelter(bot, original, null, { hostile: true, hostile_distance: 3, hostile_reachable: true })
       await flush()
     }
     assert.ok(original.shelter?.dugIn)

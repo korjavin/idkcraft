@@ -229,3 +229,81 @@ test('true perches, owned shelters, close combat and explicit orders retain thei
   assert.equal(bot.pathfinder.goal, other)
   assert.deepEqual(bot.placed, [])
 })
+
+test('calm fleet declines a fresh unjournaled descent and can use new surface cover', t => {
+  const { bot, ctx, blocks } = routine(t)
+  bot.supportsGuardedDig = true
+  const roof = [...blocks.keys()].filter(k => k.split(',')[1] === '67')
+  for (const k of roof) blocks.delete(k)
+  const work = { x: 9, y: 64, z: 0 }
+  bot.pathfinder.goal = work
+  ctx.shelter.dig = { walk: { x: 2, y: 64, z: 0, goal: {} } }
+  const dig = t.mock.method(require('../src/behaviours/recover'), 'digInRun', () => assert.fail('new descent'))
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  home.shelter(bot, ctx, null, {})
+  assert.equal(ctx.shelter.phaseLogged, 'exposed-no-recoverable-descent')
+  assert.equal(ctx.inShelter, false)
+  assert.equal(bot.pathfinder.goal, work)
+  assert.equal(ctx.shelter.dig, null)
+  for (let i = 0; i < 3; i++) home.shelter(bot, ctx, null, {})
+  assert.ok(ctx.shelter.coverRetryAt > now)
+  assert.equal(dig.mock.callCount(), 0)
+  assert.equal(home.shelterOpen(ctx), true)
+  ctx.paused = true
+  home.shelter(bot, ctx, null, { hostile: true, hostile_distance: 2 })
+  assert.equal(bot.pathfinder.goal, work)
+  assert.equal(ctx.inShelter, false)
+  ctx.paused = false
+  for (const k of roof) blocks.set(k, 'oak_planks')
+  now = ctx.shelter.coverRetryAt + 1
+  home.shelter(bot, ctx, null, {})
+  assert.equal(ctx.lastGoalKey, 'shelter-roof')
+  assert.deepEqual(bot.placed, [])
+})
+
+test('an immediate threat can rearm emergency shelter after a calm pillar failure', t => {
+  const { bot, ctx } = routine(t)
+  bot.supportsGuardedDig = true
+  ctx.shelter.bandTried = true
+  ctx.shelter.refailTried = true
+  const recover = require('../src/behaviours/recover')
+  ctx.recovery = { action: 'pillar_up', status: 'failed:no-scaffold' }
+  t.mock.method(recover, 'run', (_bot, c) => { c.recovery.status = 'failed:no-scaffold' })
+  const dig = t.mock.method(recover, 'digInRun', () => 'running')
+  home.shelter(bot, ctx, null, {})
+  assert.equal(ctx.shelter.openShaftRefused, true)
+  assert.equal(dig.mock.callCount(), 0)
+  home.shelter(bot, ctx, null, { hostile: true, hostile_distance: 2, hostile_reachable: true })
+  assert.equal(dig.mock.callCount(), 1)
+  assert.equal(ctx.shelter.openShaftRefused, false)
+})
+
+test('water entering a refused shelter stance resumes the ordinary swim to dry ground', t => {
+  const { bot, ctx, blocks } = routine(t)
+  bot.supportsGuardedDig = true
+  ctx.shelter.dig = {}
+  const dig = t.mock.method(require('../src/behaviours/recover'), 'digInRun', () => assert.fail('new descent'))
+  home.shelter(bot, ctx, null, {})
+  assert.equal(ctx.shelter.openShaftRefused, true)
+  blocks.set('0,64,0', 'water')
+  home.shelter(bot, ctx, null, {})
+  assert.equal(ctx.shelter.phaseLogged, 'swim')
+  assert.match(ctx.lastGoalKey, /^shelter-dry/)
+  assert.equal(ctx.inShelter, false)
+  assert.equal(dig.mock.callCount(), 0)
+})
+
+test('surface refusal distinguishes a rejected first break from a committed shelter', async t => {
+  for (const stage of ['solid after attempt', 'confirmed air', 'lower feet', 'busy']) await t.test(stage, t => {
+    const { bot, ctx, blocks } = routine(t)
+    bot.supportsGuardedDig = true
+    ctx.shelter.dig = { digs: 1, floor0: 64, digInFlight: stage === 'busy' }
+    if (stage === 'confirmed air') blocks.set('0,63,0', 'air')
+    if (stage === 'lower feet') bot.entity.position.y--
+    const drive = t.mock.method(require('../src/behaviours/recover'), 'digInRun', () => 'running')
+    home.shelter(bot, ctx, null, {})
+    assert.equal(drive.mock.callCount(), stage === 'solid after attempt' ? 0 : 1)
+    assert.equal(ctx.inShelter, stage !== 'solid after attempt')
+  })
+})

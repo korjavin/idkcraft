@@ -1318,8 +1318,8 @@ function digInSupport(bot, bp) {
 // instead of trusting a stale 'stay'.
 function digInWalk(bot, ctx, w) {
   const goal = new goals.GoalBlock(w.x, w.y, w.z)
+  w.goal = goal
   if (w.dawnExit) {
-    w.goal = goal
     require('../body').claimBody(bot, ctx, ctx.body?.owner || 'work', { egressWalk: true })
   }
   bot.pathfinder.setGoal(goal)
