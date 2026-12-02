@@ -31,30 +31,41 @@ function tinyWorld() {
   return blocks
 }
 
-async function rigBot() {
+async function rigBot(timeChunkApply) {
   const transport = new FakeTransport({
     pos: { x: 0, y: 64, z: 0, yaw: 0, pitch: 0, onGround: true },
     blocks: tinyWorld(),
   })
   const bot = new BaritoneBot(transport, { Vec3, registry, username: 'IdkBody' })
+  if (timeChunkApply) bot.setChunkApplyTimer(timeChunkApply)
   await bot.start({ pollMs: 0 })
   return { transport, bot }
 }
+
+it('records synchronous application through the optional timer and preserves native chunk reads', async () => {
+  const metrics = require('../src/metrics')
+  const metric = metrics.client.register.getSingleMetric('idkcraft_bot_runtime_stage_seconds_total')
+  const wall = async () => (await metric.get()).values.find(v => v.labels.stage === 'chunk_apply' && v.labels.clock === 'wall')?.value || 0
+  const before = await wall()
+  const { bot } = await rigBot(metrics.timeChunkApply)
+  try {
+    assert.ok(await wall() > before)
+    assert.equal(bot.blockAt(new Vec3(3, 64, 0)).name, 'oak_log')
+  } finally { await bot.stop() }
+})
+
+it('a failing optional observer cannot prevent applying the native column', async () => {
+  for (const timer of [() => { throw Error('timer') }, () => () => { throw Error('observer') }]) {
+    const { bot } = await rigBot(timer)
+    try { assert.equal(bot.blockAt(new Vec3(3, 64, 0)).name, 'oak_log') } finally { await bot.stop() }
+  }
+})
 
 describe('bridge chunk cache (neuc.6)', () => {
   let transport
   let bot
   beforeEach(async () => { ({ transport, bot } = await rigBot()) })
   afterEach(async () => { await bot.stop() })
-
-  it('measures synchronous application of native columns separately from the fetch', async () => {
-    const metrics = require('../src/metrics')
-    const metric = metrics.client.register.getSingleMetric('idkcraft_bot_runtime_stage_seconds_total')
-    const applied = (await metric.get()).values.filter(v => v.labels.stage === 'chunk_apply')
-    assert.ok(applied.some(v => v.labels.clock === 'wall' && v.value > 0))
-    assert.ok(applied.some(v => v.labels.clock === 'cpu' && v.value >= 0))
-    assert.equal(bot.blockAt(new Vec3(3, 64, 0)).name, 'oak_log')
-  })
 
   it('blockAt matches a mineflayer prismarine-block for the same stateId', () => {
     for (const [pos, name] of [

@@ -1749,6 +1749,7 @@ function runOnce({ host, port, username, tickMs, brain, leaveAfterMs, followName
       username,
       auth
     })
+    bot.setChunkApplyTimer?.(metrics.timeChunkApply)
     bot.loadPlugin(pathfinder)
     // idkcraft-vewo.3: on login, not here — mineflayer installs bot.chat when its plugins inject.
     if (standalone) standaloneMode.installChat(bot, username)
