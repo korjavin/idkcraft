@@ -1212,6 +1212,11 @@ function fleetPrepChoice(bot, ctx, st, list, now) {
   }).sort((a, b) => rank[a.prep] - rank[b.prep] || distance(a) - distance(b))
   const guard = { ...ctx, castle: st, castleClear: false, castleSill: false, recovery: false }
   const policy = capPermit.read(bot, st)
+  const pinned = ctx.fleetCastleWalk?.cap
+  if (pinned && pinned.project === st && pinned.gen === stepGen(ctx)) {
+    const index = candidates.findIndex(c => c.idx === pinned.cell.idx)
+    if (index > 0) candidates.unshift(...candidates.splice(index, 1))
+  }
   let waiting = null
   let reason = null
   let accessHold = null
@@ -1234,8 +1239,8 @@ function fleetPrepChoice(bot, ctx, st, list, now) {
     if (!why && cap) {
       why = capSiteDeny(bot, guard, c, policy)
       if (!why) {
-        const stand = capStand(bot, c)
-        if (stand) return { cell: c, stand, approvedCap: true, job, cells: list }
+        const stance = capChoice(bot, ctx, st, c, b, access, policy, cap, now)
+        if (stance) return { cell: c, ...stance, approvedCap: true, job, cells: list }
         why = 'no clear stance for approved soil cap'
       }
     }
@@ -1874,16 +1879,70 @@ function savedEstateDeny(bot, ctx, c, policy) {
   return null
 }
 
-function capStand(bot, c) {
-  const bp = bodyPos(bot)
-  if (!bp) return null
+const CAP_FACES = [new Vec3(0, 1, 0), ...SIDESTEPS.map(([x, z]) => new Vec3(x, 0, z)), new Vec3(0, -1, 0)]
+const CAP_WALK_STEPS = 96
+
+function capFace(bot, feet, c, face = null) {
+  const eye = feet.y + (bot.entity?.eyeHeight ?? 1.62)
+  if (Math.hypot(feet.x - c.x - 0.5, eye - c.y - 0.5, feet.z - c.z - 0.5) > flat.REACH_DIG - 0.5) return null
+  if (face) return stoneStance.seesFace(bot, feet, c, face) ? face : null
+  return CAP_FACES.find(f => stoneStance.seesFace(bot, feet, c, f)) || null
+}
+
+function capWalkOpen(bot, ctx, p, access, policy) {
+  const floor = blockAtXYZ(bot, p.x, p.y - 1, p.z)
+  return !access.error && !policy.error && safeStoneStand(bot, p) &&
+    stoneStance.fullBlock(floor) && Number.isSafeInteger(floor.stateId) &&
+    !HAZARDOUS_FOOTING.has(floor.name) && String(floor.getProperties?.()?.waterlogged) !== 'true' &&
+    policy.caps.get(`${p.x},${p.z}`)?.y !== p.y - 1 && deckWalkOpen(access.reserved, p) &&
+    !savedEstateDeny(bot, ctx, p, policy) &&
+    !flat.cellOccupiedByPlayer(othersOnly(bot), p.x, p.y + 1, p.z) && !flat.cellOccupiedByMob(bot, p.x, p.y + 1, p.z)
+}
+
+function capPathOpen(bot, ctx, path, start, access, policy) {
+  const nearby = othersOnly(bot)
+  for (let i = start; i < path.length; i++) {
+    const p = path[i], next = path[i + 1]
+    if (blockSignature(bot, p.offset(0, -1, 0)) !== p.floor || !capWalkOpen(bot, ctx, p, access, policy)) return false
+    if (!next || next.y === p.y) continue
+    const head = (p.y < next.y ? p : next).offset(0, 2, 0)
+    if (!stoneStance.stepClear(bot, p, next) || access.reserved.has(`${head.x},${head.y},${head.z}`) ||
+        flat.cellOccupiedByPlayer(nearby, head.x, head.y, head.z) || flat.cellOccupiedByMob(bot, head.x, head.y, head.z)) return false
+  }
+  return true
+}
+
+function capChoice(bot, ctx, st, c, block, access, policy, cap, now) {
+  const pos = bodyPos(bot)
+  if (!pos || access.error) return null
+  const cached = ctx.castlePrep
+  const pinned = ctx.fleetCastleWalk?.cap
+  if (pinned?.project === st && pinned.gen === stepGen(ctx) && pinned.cell.idx === c.idx &&
+      pinned.receipt === cap.receipt && pinned.state === block.stateId && pinned.signature === policy.signature) return pinned
+  if (cached.capRetry?.idx === c.idx && cached.capRetry.until > now) return null
   let best = null, dist = Infinity
   for (const dy of [0, -1, 1]) for (const [dx, dz] of SIDESTEPS) {
-    const p = { x: c.x + dx, y: c.y + dy, z: c.z + dz }
-    const d = Math.hypot(bp.x - p.x - 0.5, bp.y - p.y, bp.z - p.z - 0.5)
-    if (d < dist && safeStoneStand(bot, p)) { best = p; dist = d }
+    const p = new Vec3(c.x + dx, c.y + dy, c.z + dz)
+    const d = pos.distanceTo(p.offset(0.5, 0, 0.5))
+    if (d < dist && capWalkOpen(bot, ctx, p, access, policy) && capFace(bot, p.offset(0.5, 0, 0.5), c)) { best = p; dist = d }
   }
-  return best
+  const identity = { project: st, gen: stepGen(ctx), receipt: cap.receipt, state: block.stateId, signature: policy.signature }
+  if (best) return { stand: best, ...identity }
+  if (bot.entity.onGround !== true || Math.abs(pos.y - Math.floor(pos.y)) > 0.02) return null
+  const walkable = (b, p) => capWalkOpen(b, ctx, p, access, policy)
+  const origin = pos.floored()
+  const cache = cached.capRoute ||= {}
+  // Root the bounded search here so the eventual waypoints retain their
+  // exact order, even after the body enters the previously explored area.
+  if (cache.stoneWalkArea?.origin !== `${origin.x},${origin.y},${origin.z}`) cache.stoneWalkArea = null
+  const area = stoneStance.connected(bot, cache, pos, walkable, st.site, blueprint.siteDimensions(st.rot, st.blueprintVersion))
+  const stand = stoneStance.nearest(bot, area, pos, c, p => walkable(bot, p), capFace)
+  if (!stand) return null
+  const route = stoneStance.pathFromOrigin(area, stand)
+  if (route.length > CAP_WALK_STEPS + 1) return null
+  const path = route.map(p => Object.assign(p.clone(), { floor: blockSignature(bot, p.offset(0, -1, 0)) }))
+  if (!capPathOpen(bot, ctx, path, 0, access, policy)) { cache.stoneWalkArea = null; return null }
+  return { stand, path, ...identity }
 }
 
 function reportPrepWait(bot, st, c, reason, local) {
@@ -4057,7 +4116,7 @@ function jumpFill(bot, ctx, st, c, item) {
 // count lives here and is carried into the entry: the MAX_HOLE_TRIES-th
 // refill retires the cell (revmux 01). Session-only; rebuild resets it.
 const REDIG_MAX = 3
-function digCell(bot, ctx, st, c, now, approved = false) {
+function digCell(bot, ctx, st, c, now, approved = null) {
   const governed = st.fleetProject && capPermit.inspect(capPermit.read(bot, st), c, blockAtXYZ(bot, c.x, c.y, c.z))
   if (governed && !approved) { blockCell(ctx, st, c, governed.reason || 'guarded dispatch required', now); return }
   if (approved && !governed?.receipt) return
@@ -4121,7 +4180,7 @@ function digCell(bot, ctx, st, c, now, approved = false) {
   const ride = !approved && rideDown(bot, st, c)
   if (!ride && flat.threatenedSelf(bot, c.x, c.y, c.z)) { if (!approved) sidestep(bot, ctx, st, c, now); return }
   if (flat.threatenedByPlayer(othersOnly(bot), c.x, c.y, c.z)) { occupied(ctx, st, c, now); return }
-  if (approved ? !inReach(bot, c) : far(bot, ctx, st, c, flat.REACH_DIG, now)) return
+  if (!approved && far(bot, ctx, st, c, flat.REACH_DIG, now)) return
   let b = null
   try { b = bot.blockAt(new Vec3(c.x, c.y, c.z)) } catch (_) { b = null }
   // Ours (above) passes the type rules like placedByBot does; the trap,
@@ -4153,15 +4212,18 @@ function digCell(bot, ctx, st, c, now, approved = false) {
     try {
       if (tool) await bot.equip(tool, 'hand')
       const approvedReceipt = () => {
-        if (!activeFlight(bot, ctx, st, token) || accessRecord.protects(bot, st, c) || ctx.step !== 'castle' || !ctx.work || ctx.body?.owner !== 'work' ||
-            stepGen(ctx) !== gen || !inReach(bot, c)) return null
+        if (!activeFlight(bot, ctx, st, token) || ctx.step !== 'castle' || !ctx.work || ctx.body?.owner !== 'work' ||
+            ctx.lead || bot.isSleeping || bot.game.dimension !== st.dimension || stepGen(ctx) !== approved.gen || stepGen(ctx) !== gen) return null
         const bp = bodyPos(bot)
-        if (!bp || !safeStoneStand(bot, { x: Math.floor(bp.x), y: Math.floor(bp.y), z: Math.floor(bp.z) })) return null
-        const policy = capPermit.read(bot, st)
+        const policy = capPermit.read(bot, st), access = accessRecord.snapshot(bot, st)
+        if (!bp || policy?.signature !== approved.signature || access.error ||
+            access.reserved.has(`${c.x},${c.y},${c.z}`) || !capFooting(bot, ctx, bp, access, policy) ||
+            (approved.path && !approved.stand.equals(bp.floored())) || !capFace(bot, bp, c, approved.face)) return null
         const fresh = blockAtXYZ(bot, c.x, c.y, c.z)
         const cap = capPermit.inspect(policy, c, fresh)
         const guard = { ...ctx, castle: st, castleClear: false, castleSill: false, recovery: false }
-        if (!cap?.receipt || fresh.stateId !== b.stateId || fleetPrepDeny(bot, guard, c, fresh, false, cap) ||
+        if (cap?.receipt !== approved.receipt || fresh?.stateId !== approved.state || fresh.stateId !== b.stateId ||
+            fleetPrepDeny(bot, guard, c, fresh, false, cap) ||
             capSiteDeny(bot, guard, c, policy)) return null
         return cap.receipt
       }
@@ -4181,7 +4243,7 @@ function digCell(bot, ctx, st, c, now, approved = false) {
           dispatched = true
           return true
         }
-        await bot.dig(b, undefined, undefined, canDig, { expectedStateId: b.stateId, dimension: st.dimension, consume })
+        await bot.dig(b, undefined, approved.face, canDig, { expectedStateId: b.stateId, dimension: st.dimension, consume })
         if (!dispatched || !AIR.has(nameAt(bot, c))) return
         console.log(`castle approved soil cap confirmed at ${c.x} ${c.y} ${c.z}`)
       } else await bot.dig(b, undefined, undefined, canDig)
@@ -5069,7 +5131,75 @@ function walkFromSupport(bot, ctx, st, to, now) {
   bot.pathfinder.setGoal(goal)
 }
 
-function safeFleetArrival(bot, ctx, st, local, now, cap = false) {
+const CAP_WAYPOINT_MS = 12000
+const CAP_APPROACH_MS = 150000
+
+function capFooting(bot, ctx, pos, access, policy) {
+  return bot.entity.onGround === true && Math.abs(pos.y - Math.floor(pos.y)) < 0.02 &&
+    capWalkOpen(bot, ctx, pos.floored(), access, policy)
+}
+
+function capArrival(bot, ctx, st, local, now) {
+  const pos = bodyPos(bot), pf = bot.pathfinder
+  const walk = ctx.fleetCastleWalk
+  if (!pos || !ctx.work || ctx.paused || ctx.lead || ctx.body?.owner !== 'work' || bot.isSleeping ||
+      ctx.step !== 'castle' || bot.game.dimension !== st.dimension || local.gen !== stepGen(ctx)) return null
+  if (walk?.stone != null && walk.goal !== pf.goal) { stopStoneWalk(bot, ctx); return null }
+  if (pf.goal && pf.goal !== ctx.castleGoal && pf.isMoving()) return null
+  const access = accessRecord.snapshot(bot, st), policy = capPermit.read(bot, st)
+  if (access.error || policy?.signature !== local.signature || access.reserved.has(`${local.cell.x},${local.cell.y},${local.cell.z}`)) {
+    stopStoneWalk(bot, ctx)
+    return null
+  }
+  const pinned = walk?.cap
+  const current = pinned?.cell.idx === local.cell.idx && pinned.signature === local.signature &&
+    pinned.state === local.state && pinned.path === local.path && pinned.gen === local.gen ? walk : null
+  const feet = pos.floored(), path = local.path
+  const grounded = capFooting(bot, ctx, pos, access, policy)
+  const fail = () => {
+    stopStoneWalk(bot, ctx)
+    ctx.castlePrep.capRetry = { idx: local.cell.idx, until: now + OCC_WAIT_MS }
+    if (ctx.castlePrep.capRoute) ctx.castlePrep.capRoute.stoneWalkArea = null
+    return null
+  }
+  const end = current?.end ?? now + CAP_APPROACH_MS
+  if (now >= end) return fail()
+  let index = current?.index ?? 0
+  let next = local.stand
+  if (path) {
+    const waypoint = path[index + 1]
+    if (!capPathOpen(bot, ctx, path, index, access, policy)) return fail()
+    if (grounded && waypoint?.equals(feet)) index++
+    else if (!path[index].equals(feet)) {
+      // A one-block ascent/descent can momentarily floor to the other Y.
+      if (!current || !waypoint || now >= current.until ||
+          ![path[index], waypoint].some(p => p.x === feet.x && p.z === feet.z && Math.abs(p.y - pos.y) <= 1.02)) return fail()
+      return null
+    }
+    next = path[index + 1]
+    if (!next && !grounded) return current && now >= current.until ? fail() : null
+  }
+  if (grounded && (!path || !next)) {
+    const face = capFace(bot, pos, local.cell)
+    if (face) {
+      stopStoneWalk(bot, ctx)
+      return face
+    }
+  }
+  if (!next) return fail()
+  if (current && index === current.index && current.goal.x === next.x && current.goal.y === next.y && current.goal.z === next.z) {
+    return now >= current.until || (!pf.isMoving() && ctx.lastPathStatus === 'noPath') ? fail() : null
+  }
+  if (path && !grounded) return null
+  const goal = new goals.GoalBlock(next.x, next.y, next.z)
+  ctx.fleetCastleWalk = { project: st, goal, gen: local.gen, stone: local.cell.idx, cap: local, index, end, until: now + CAP_WAYPOINT_MS }
+  body.claimBody(bot, ctx, 'work', { fleetSiteWalk: true })
+  ctx.castleGoal = goal
+  pf.setGoal(goal)
+  return null
+}
+
+function safeFleetArrival(bot, ctx, st, local, now) {
   const c = local.cell
   const p = bodyPos(bot)
   const feet = { x: Math.floor(p.x), y: Math.floor(p.y), z: Math.floor(p.z) }
@@ -5085,8 +5215,7 @@ function safeFleetArrival(bot, ctx, st, local, now, cap = false) {
     if (walk?.stone === c.idx) stopStoneWalk(bot, ctx)
     return
   }
-  const ready = cap ? inReach(bot, c) && safeStoneStand(bot, feet) :
-    (!local.standAllowed || local.standAllowed(feet)) && (!local.woodSpace || local.woodSpace(feet)) && (!local.side || deckWalkOpen(local.reserved, feet)) && seesIndependent(bot, p, local) &&
+  const ready = (!local.standAllowed || local.standAllowed(feet)) && (!local.woodSpace || local.woodSpace(feet)) && (!local.side || deckWalkOpen(local.reserved, feet)) && seesIndependent(bot, p, local) &&
     (!frame || (bot.entity.onGround === true && local.stand.equals(feet))) &&
     (rooted ? bot.entity.onGround === true && local.stand.equals(feet) : independentStoneStand(bot, st, c, feet, local.prepColumns))
   if (!ready) {
@@ -5371,6 +5500,7 @@ function castle(bot, ctx) {
       list = prepTargets(bot, ctx, st, now, true)
       choice = fleetPrepChoice(bot, ctx, st, list, now)
     }
+    if (ctx.fleetCastleWalk?.cap && (!choice?.approvedCap || choice.cell.idx !== ctx.fleetCastleWalk.cap.cell.idx)) stopStoneWalk(bot, ctx)
     const departing = ctx.fleetCastleWalk
     if (departing?.departure) {
       if (continuingDeparture(bot, ctx, st, choice, now)) return
@@ -5402,7 +5532,8 @@ function castle(bot, ctx) {
       return
     }
     if (choice?.approvedCap) {
-      if (safeFleetArrival(bot, ctx, st, choice, now, true)) digCell(bot, ctx, st, choice.cell, now, true)
+      const face = capArrival(bot, ctx, st, choice, now)
+      if (face) digCell(bot, ctx, st, choice.cell, now, { ...choice, face })
       return
     }
     stopStoneWalk(bot, ctx)

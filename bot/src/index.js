@@ -303,6 +303,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
     require('./shelter-cover').release(bot, ctx)
     cancelInventoryWalk(bot, ctx)
     cancelCapacityBank(bot, ctx)
+    if (ctx.fleetCastleWalk?.cap) castleMod.stopStoneWalk(bot, ctx)
     ctx.step = null
     ctx.stepStatus = null
     stepMod.nextStepGen(ctx) // oqul.7: the old step's late async completions drop

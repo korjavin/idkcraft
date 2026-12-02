@@ -11,7 +11,7 @@ const key = (x, y, z) => `${x},${y},${z}`
 // Traverse the actual eye ray to the specified hit point on the support face.
 const UP = new Vec3(0, 1, 0)
 function seesFace(bot, feet, ref, face, cursor) {
-  const eye = new Vec3(feet.x, feet.y + 1.62, feet.z)
+  const eye = new Vec3(feet.x, feet.y + (bot.entity?.eyeHeight ?? 1.62), feet.z)
   const ray = new Vec3(
     ref.x + (cursor?.x ?? 0.5 + face.x * 0.5),
     ref.y + (cursor?.y ?? 0.5 + face.y * 0.5),
@@ -19,7 +19,7 @@ function seesFace(bot, feet, ref, face, cursor) {
   ).minus(eye)
   const distance = ray.norm()
   if (ray.dot(face) >= 0 || distance > EYE_REACH) return false
-  const side = face.y === 1 ? 1 : face.x === 1 ? 5 : face.x === -1 ? 4 : face.z === 1 ? 3 : 2
+  const side = face.y === 1 ? 1 : face.y === -1 ? 0 : face.x === 1 ? 5 : face.x === -1 ? 4 : face.z === 1 ? 3 : 2
   const trace = new RaycastIterator(eye, ray.scaled(1 / distance), distance + 0.0001)
   for (let p = trace.next(); p; p = trace.next()) {
     if (p.x === ref.x && p.y === ref.y && p.z === ref.z) return p.face === side
@@ -149,6 +149,13 @@ function routeClear(bot, area, pos, stand, safe) {
   return true
 }
 
+// A caller that owns a new route from its original root can pin these edges.
+function pathFromOrigin(area, stand) {
+  const path = []
+  for (let p = stand; p; p = area.visited.get(key(p.x, p.y, p.z))) path.push(p)
+  return path.reverse()
+}
+
 function nearest(bot, area, pos, cell, suitable, visible = seesTop) {
   let stand = null, best = Infinity
   for (let x = cell.x - 4; x <= cell.x + 4; x++) for (let z = cell.z - 4; z <= cell.z + 4; z++) {
@@ -164,4 +171,4 @@ function nearest(bot, area, pos, cell, suitable, visible = seesTop) {
   return stand
 }
 
-module.exports = { fullBlock, seesFace, seesTop, connected, nearest, routeClear, rejoinLanding, departure }
+module.exports = { fullBlock, seesFace, seesTop, connected, nearest, routeClear, pathFromOrigin, stepClear, rejoinLanding, departure }
