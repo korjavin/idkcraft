@@ -201,20 +201,29 @@ const failedSupplies = new WeakMap()
 // Capture the material approach and its rock before walking/bench excavation
 // consumes the original arrays. Walking to the same rock from another pose
 // or removing a prefix of these cuts cannot advertise a different source.
-// Retain the action cells for this trip so their states always stay exact.
+// Only a floor used exclusively by one bench step can later become walking-only.
 function rememberCuts(q, plan) {
   const source = plan?.face || plan?.witness
   if (!source) return
   const stand = plan.path.at(-1)
   const cuts = plan.face ? [plan.face] : plan.steps.flatMap(step => step.cuts)
   if (q.actionCells) {
-    q.actionCells.add(T.key(T.shift(stand, 0, -1)))
-    q.actionCells.add(T.key(source.pos))
-    for (const cut of cuts) {
-      q.actionCells.add(T.key(cut.pos))
-      q.actionCells.add(T.key(cut.support))
+    // Keep every key for the trip. A sole bench floor starts with its step
+    // as owner; only actual grounded arrival hands it to a walking record.
+    // Null represents a cut, an ordinary work stand, or overlapping roles.
+    const roles = q.actionCells
+    roles.set(T.key(T.shift(stand, 0, -1)), null)
+    roles.set(T.key(source.pos), null)
+    for (const cut of cuts) roles.set(T.key(cut.pos), null)
+    if (plan.face) roles.set(T.key(plan.face.support), null)
+    for (const step of plan.steps || []) {
+      const floor = T.key(T.shift(step.next, 0, -1))
+      // Reusing any earlier role makes this cell permanently exact for the trip.
+      roles.set(floor, roles.has(floor) ? null : step)
+      for (const cut of step.cuts) {
+        if (T.key(cut.support) !== floor) roles.set(T.key(cut.support), null)
+      }
     }
-    for (const step of plan.steps || []) q.actionCells.add(T.key(T.shift(step.next, 0, -1)))
     if (q.actionCells.size > MAX_FAILED_CUTS) q.actionCells = null
   }
   if (!q.sourceCuts) return
@@ -302,7 +311,15 @@ function track(bot, q, p) {
     q.trail.push(p)
     if (p.floor === bot.registry?.blocksByName?.dirt?.defaultState) {
       const b = T.at(bot, T.shift(p, 0, -1))
-      if (b?.name === 'dirt' && b.stateId === p.floor && dryFullBlock(b)) q.walkedDirt.add(p)
+      if (b?.name === 'dirt' && b.stateId === p.floor && dryFullBlock(b)) {
+        q.walkedDirt.add(p)
+        const step = q.plan?.clearedStep
+        const key = T.key(b.position)
+        if (step && q.plan.path[1] === p && q.actionCells?.get(key) === step && T.same(p, step.next) &&
+            bot.entity.onGround && T.same(T.feet(bot), p) && Math.abs(bot.entity.position.y - p.y) < 0.02) {
+          q.actionCells.set(key, p)
+        }
+      }
     }
   }
 }
@@ -323,7 +340,8 @@ function refreshAgedTrail(bot, ctx, q) {
   for (const [i, p] of q.trail.entries()) {
     const floor = T.shift(p, 0, -1), block = T.at(bot, floor)
     if (block?.stateId === p.floor) { fresh.push(p); continue }
-    if (!i || i === q.trail.length - 1 || !q.walkedDirt.has(p) || q.actionCells.has(T.key(floor)) ||
+    const role = q.actionCells.get(T.key(floor))
+    if (!i || i === q.trail.length - 1 || !q.walkedDirt.has(p) || (role !== undefined && role !== p) ||
         block?.name !== 'grass_block' || block.stateId !== grass || String(block.getProperties?.()?.snowy) !== 'false' ||
         !dryFullBlock(block) || !allowed(floor)) return false
     fresh.push({ ...p, floor: grass })
@@ -532,7 +550,7 @@ function tick(bot, ctx, f, need, batchReady, now = Date.now()) {
     q = f.quarryTrip = { bot, world: T.identity(bot), project: ctx.castle, gen: stepGen(ctx), entry: outside ? start : null,
       mode: outside ? 'face' : 'exit', trail: outside ? [start] : [], start: stock(bot), bestGain: 0, need,
       skip: new Set(offer?.prior?.cuts), deadline: now + CASTLEFETCH_LEG_MS, attempts: 0, plan: offer?.plan,
-      actionCells: new Set(), walkedDirt: new WeakSet() }
+      actionCells: new Map(), walkedDirt: new WeakSet() }
     if (offer) {
       q.sourceCuts = new Set(offer.prior?.cuts)
       rememberCuts(q, offer.plan)
@@ -654,7 +672,7 @@ function tick(bot, ctx, f, need, batchReady, now = Date.now()) {
     }
     const next = T.stance(bot, step.next)
     if (next?.floor === step.next.floor && T.stepClear(bot, q.plan.path[0], next)) {
-      q.plan.steps.shift()
+      q.plan.clearedStep = q.plan.steps.shift()
       q.plan.path.push(next)
       return 'running'
     }
