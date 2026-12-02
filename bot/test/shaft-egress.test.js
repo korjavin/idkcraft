@@ -15,7 +15,7 @@ const shaft = require('../src/shaft-egress')
 const incident = require('../src/shaft-incident-repair')
 const ledge = require('../src/shaft-ledge-route')
 
-const id = { stone: 1, air: 0, grass_block: 9, dirt: 10, cobblestone: 14 }
+const id = { stone: 1, air: 0, grass_block: 9, dirt: 10, cobblestone: 14, oak_planks: 15, birch_planks: 17 }
 const cap = new Vec3(10, 63, 0)
 const file = '.shelter-shaft-egress'
 
@@ -68,7 +68,7 @@ function fixture(t, startY = 50) {
     inventory[placed]--
     blocks.set(key(newPos), placed)
     pending.push(['place', newPos.y, placed])
-    if (placed === 'dirt') {
+    if (placed === 'dirt' || placed.endsWith('_planks')) {
       bot.entity.onGround = true
       bot.entity.position.y = newPos.y + 1
     }
@@ -334,6 +334,74 @@ test('ordinary dawn recovers its distinct authenticated shaft across restart and
   assert.deepEqual(bot.entity.position.floored(), new Vec3(local.exit.x, local.exit.y, local.exit.z))
   assert.deepEqual(blocks, terrain)
   for (const [suffix, original] of history) assert.deepEqual(bytes(suffix), original)
+})
+
+function stockedShaft(t) {
+  const f = distinctShaftFixture(t)
+  f.inventory.dirt = 0
+  for (const name of ['oak_planks', 'birch_planks']) {
+    Object.assign(f.bot.registry.blocksByName[name], { minStateId: id[name], maxStateId: id[name], boundingBox: 'block' })
+    f.bot.registry.itemsByName[name] = {}
+  }
+  return f
+}
+
+test('ordinary dawn re-observes an exact stocked plank lift after a lost reply and then restores the shaft', async t => {
+  const { bot, ctx, ticker, blocks, inventory, pending, base, roof, bytes } = stockedShaft(t)
+  inventory.oak_planks = 3
+  const original = new Map(blocks)
+  const history = bytes(file)
+  const place = bot.placeBlock
+  bot.placeBlock = async (ref, ...args) => {
+    await place(ref, ...args)
+    if (ref.position.equals(base.offset(0, -1, 0))) return new Promise(() => {})
+  }
+  await tickUntil(ticker, () => recoveries(bot)[0]?.pending?.op === 'stage' && bot.entity.position.y === base.y + 1)
+  const [armed] = recoveries(bot)
+  assert.equal(armed.v, 2)
+  assert.deepEqual(armed.support, { name: 'oak_planks', state: id.oak_planks })
+  assert.equal(armed.pending.placed, id.oak_planks)
+  assert.equal(shaft.valid({ ...armed, pending: { ...armed.pending, placed: id.birch_planks } }), false)
+  bot.placeBlock = place
+
+  const restart = createTicker({ bot, brain: stubBrain })
+  restart.work()
+  Object.assign(bot._tickerCtx, { castle: ctx.castle, autonomous: true, adoptDone: true, inShelter: true,
+    step: 'stockpile', stepStatus: 'running', shelter: { dugIn: true } })
+  bot.time.timeOfDay = 14500
+  assert.equal((await restart.tick()).decision.action, 'shaft-hold')
+  assert.deepEqual(recoveries(bot), [armed])
+  assert.deepEqual(pending, [['dig', roof.y, 'cobblestone'], ['place', base.y, 'oak_planks']])
+  bot.time.timeOfDay = 1000
+  await tickUntil(restart, () => !recoveries(bot).length)
+  assert.deepEqual(pending, [['dig', roof.y, 'cobblestone'], ['place', base.y, 'oak_planks'],
+    ['place', base.y + 1, 'oak_planks'], ['dig', base.y, 'oak_planks'], ['place', roof.y, 'oak_planks'],
+    ['dig', base.y + 1, 'oak_planks'], ['dig', roof.y, 'oak_planks'], ['place', roof.y, 'cobblestone']])
+  assert.deepEqual(blocks, original)
+  assert.deepEqual(bytes(file), history)
+})
+
+test('stocked support admission requires one exact material and keeps the separate cap replacement', async t => {
+  for (const reason of ['mixed stacks', 'ambiguous state', 'no cap spare', 'stock changed at dig boundary']) await t.test(reason, async t => {
+    const { bot, ticker, inventory, pending, roof } = stockedShaft(t)
+    inventory.oak_planks = 3
+    if (reason === 'mixed stacks') { inventory.oak_planks = 2; inventory.birch_planks = 1 }
+    if (reason === 'ambiguous state') bot.registry.blocksByName.oak_planks.maxStateId++
+    if (reason === 'no cap spare') inventory.cobblestone = 0
+    if (reason === 'stock changed at dig boundary') {
+      bot.dig = async (_b, _look, _face, safe, permit) => {
+        assert.ok(safe())
+        inventory.oak_planks = 2
+        assert.equal(permit.consume(), false)
+      }
+    }
+    await ticker.tick()
+    await new Promise(resolve => setImmediate(resolve))
+    assert.deepEqual(pending, [])
+    assert.equal(bot.blockAt(roof).name, 'cobblestone')
+    if (reason === 'stock changed at dig boundary') assert.equal(recoveries(bot)[0].pending, undefined)
+    else assert.deepEqual(recoveries(bot), [])
+  })
 })
 
 test('a later shaft preserves opaque or overlapping records and rejects a stale cap receipt', async t => {
