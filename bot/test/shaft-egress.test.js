@@ -1644,3 +1644,88 @@ test('an aged unconfirmed lift after an interrupted placement remains recorded w
   assert.deepEqual(record.read(bot, fileName), armed)
   assert.deepEqual(record.read(bot, file), historical)
 })
+
+function agedRing(t, reason) {
+  const f = fixture(t, cap.y - 2)
+  const { bot, ctx, blocks, inventory, authorize } = f
+  const base = bot.entity.position.floored(), side = base.offset(0, 1, 1)
+  inventory.cobblestone = 1
+  blocks.set(key(side), 'dirt')
+  authorize()
+  const raw = bot.blockAt.bind(bot)
+  bot.blockAt = p => {
+    const b = raw(p)
+    const aged = key(p) === key(side) && b.name === 'grass_block'
+    if (aged && reason === 'unknown') return null
+    return { ...b, stateId: aged && reason === 'snowy' ? 8 : b.stateId,
+      shapes: b.name === 'air' ? [] : [[0, 0, 0, 1, aged && reason === 'partial' ? 0.5 : 1, 1]],
+      getProperties: () => ({ snowy: aged && reason === 'snowy', waterlogged: aged && reason === 'wet' }) }
+  }
+  ctx.step = 'castle'
+  ctx.stepStatus = 'running'
+  ctx.adoptDone = ctx.autonomous = true
+  const j = shaft.plan(bot, ctx, base)
+  assert.ok(j && j.ring.some(p => key(p) === key(side) && p.state === id.dirt))
+  const job = { ...j, pending: { op: 'open', y: cap.y } }
+  assert.ok(record.write(bot, file, job))
+  blocks.set(key(side), 'grass_block')
+  if (reason === 'backing lost') blocks.set(key(side.offset(0, -1, 0)), 'air')
+  if (reason === 'cap changed') blocks.set(key(cap), 'dirt')
+  if (reason === 'landing changed') blocks.set(key(new Vec3(job.landing.x, job.landing.y - 1, job.landing.z)), 'grass_block')
+  if (reason === 'occupied') bot.players.visitor = { entity: { position: base.offset(0.5, 0, 0.5) } }
+  return { ...f, base, side, job }
+}
+
+test('ordinary pending-open recovery leaves an aged observational side untouched through restoration', async t => {
+  const { bot, ticker, blocks, pending, job, side } = agedRing(t)
+  for (let i = 0; i < 32; i++) {
+    await ticker.tick()
+    await new Promise(resolve => setImmediate(resolve))
+    if (pending.length && !record.read(bot, file)) break
+  }
+  assert.deepEqual(bot.entity.position.floored(), new Vec3(job.exit.x, job.exit.y, job.exit.z))
+  assert.equal(record.read(bot, file), null)
+  assert.equal(blocks.get(key(side)), 'grass_block')
+  assert.equal(blocks.get(key(cap)), 'cobblestone')
+  assert.equal(pending.filter(([op,,name]) => op === 'dig' && name === 'grass_block').length, 0)
+})
+
+for (const reason of ['unknown', 'wet', 'partial', 'snowy', 'backing lost', 'cap changed', 'landing changed', 'occupied']) {
+  test('aged ring retains pending shaft recovery when ' + reason, async t => {
+    const { bot, ctx, base, job, pending } = agedRing(t, reason)
+    await advance(bot, ctx, Date.now())
+    await advance(bot, ctx, Date.now() + 30000)
+    assert.deepEqual(pending, [])
+    assert.deepEqual(record.read(bot, file).pending, job.pending)
+    assert.deepEqual(bot.entity.position.floored(), base)
+  })
+}
+
+test('opened ordinary shaft still cleans its exact top support when only a side aged', async t => {
+  const { bot, ctx, blocks, side, job, pending } = agedRing(t)
+  const { exit } = job
+  bot.entity.position = new Vec3(exit.x + 0.5, exit.y, exit.z + 0.5)
+  blocks.set(key(cap), 'dirt')
+  assert.ok(record.write(bot, file, { ...job, opened: true, pending: null, supports: [cap.y] }))
+  for (let i = 0; i < 10 && record.read(bot, file); i++) await advance(bot, ctx, Date.now() + i * 30000)
+  assert.equal(record.read(bot, file), null)
+  assert.equal(blocks.get(key(side)), 'grass_block')
+  assert.deepEqual(pending, [['dig', cap.y, 'dirt'], ['place', cap.y, 'cobblestone']])
+})
+
+test('late ring change at the pending-open packet boundary prevents the guarded dig', async t => {
+  const { bot, ctx, blocks, side, pending } = agedRing(t)
+  let checked = false
+  bot.dig = async (_b, _look, _face, safe, permit) => {
+    blocks.set(key(side), 'air')
+    assert.equal(safe(), false)
+    assert.equal(permit.consume(), false)
+    checked = true
+    throw new Error('stale terrain')
+  }
+  for (let i = 0; i < 4; i++) await advance(bot, ctx, Date.now() + i * 30000)
+  assert.equal(checked, true)
+  assert.deepEqual(pending, [])
+  assert.equal(blocks.get(key(cap)), 'cobblestone')
+  assert.ok(record.read(bot, file))
+})

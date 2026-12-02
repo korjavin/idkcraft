@@ -8,6 +8,7 @@ const shallow = require('./shallow-shaft')
 const incident = require('./shaft-incident-repair')
 const ledge = require('./shaft-ledge-route')
 const flat = require('./behaviours/flat')
+const { fullBlock } = require('./block-shape')
 const { ordinaryStorageWork } = require('./behaviours/packroom')
 const { isOwnPlaced, inHouseFootprint, protectedReason, NATURAL_SOLID, CLEAR_FLORA } = require('./behaviours/util')
 const blueprint = require('./castle')
@@ -42,9 +43,9 @@ const exactAir = (bot, p) => {
   return Number.isSafeInteger(air) && T.at(bot, p)?.stateId === air
 }
 const matches = (bot, p) => T.at(bot, p)?.stateId === p.state
-const changedRingCell = (bot, j) => j.ring.find(p => {
-  const stateId = T.at(bot, p)?.stateId
-  return Number.isSafeInteger(stateId) && stateId !== p.state
+const changedRingCell = (bot, j, ordinary = false) => j.ring.find(p => {
+  const b = T.at(bot, p)
+  return Number.isSafeInteger(b?.stateId) && (ordinary ? !ringMatches(bot, j, p, b) : b.stateId !== p.state)
 })
 const grounded = (bot, p) => bot.entity.onGround === true && T.same(T.feet(bot), p)
 const item = (bot, name) => bot.inventory.items().find(i => i.name === name && i.count > 0)
@@ -392,10 +393,28 @@ function current(bot, ctx, s, j) {
   return currentScope(bot, ctx, s, j) && currentGeometry(bot, ctx, j)
 }
 
+// The ring records the sides of the shaft; ordinary climbing never edits
+// them. A side that also supplies a route floor or placement face stays exact.
+function ringMatches(bot, j, p, b = T.at(bot, p)) {
+  if (b?.stateId === p.state) return true
+  const types = bot.registry?.blocksByName
+  if (j.shallow || j.proof !== 'owned' || p.state !== types?.dirt?.defaultState ||
+      b?.name !== 'grass_block' || b.stateId !== types?.grass_block?.defaultState ||
+      String(b.getProperties?.()?.snowy) !== 'false' || !dryCube(b)) return false
+  if (T.same(p, j.capRef) || [j.landing, j.exit, ...j.pocket].some(s =>
+    p.x === s.x && p.z === s.z && p.y >= s.y - 1 && p.y <= s.y + 1)) return false
+  return dryCube(T.at(bot, T.shift(p, 0, -1))) && !T.routeObstruction(bot, [j.landing, j.exit])
+}
+
+function dryCube(b) {
+  return Number.isSafeInteger(b?.stateId) && b.boundingBox === 'block' &&
+    String(b.getProperties?.()?.waterlogged) !== 'true' && fullBlock(b)
+}
+
 function currentGeometry(bot, ctx, j) {
   const needsReceipt = j.capRef || (j.cap.name === 'cobblestone' && j.floor === bot.registry?.blocksByName?.grass_block?.defaultState)
   const turning = j.exit.x !== 2 * j.landing.x - j.cap.x || j.exit.z !== 2 * j.landing.z - j.cap.z
-  return (j.v !== 2 || !!selectedSupport(bot, j)) && j.ring.every(p => matches(bot, p)) &&
+  return (j.v !== 2 || !!selectedSupport(bot, j)) && j.ring.every(p => ringMatches(bot, j, p)) &&
     (!turning || (clearSky(bot, j.exit) && !T.routeObstruction(bot, [j.landing, j.exit]))) &&
     (!needsReceipt || j.opened || (j.pending?.op === 'open' && exactAir(bot, j.cap)) || confirmedCap(bot, ctx, j.cap)) &&
     (!j.capRef || (matches(bot, j.capRef) &&
@@ -492,9 +511,9 @@ function blockedShaft(bot, s) {
   if (!support || !supportStates.every(Number.isSafeInteger)) return false
   let changed = supportStates.some(state => state !== support.state)
   for (const p of j.ring) {
-    const state = T.at(bot, p)?.stateId
-    if (!Number.isSafeInteger(state)) return false
-    if (state !== p.state) changed = true
+    const b = T.at(bot, p)
+    if (!Number.isSafeInteger(b?.stateId)) return false
+    if (!ringMatches(bot, j, p, b)) changed = true
   }
   return changed
 }
@@ -1312,7 +1331,7 @@ function tick(bot, ctx, now, covered) {
   s.active = true
   if (s.repair) return repairTick(bot, ctx, s, s.repair, here, now)
   if (!current(bot, ctx, s, j)) {
-    const changed = changedRingCell(bot, j)
+    const changed = changedRingCell(bot, j, true)
     return hold(bot, ctx, s, now, changed ? `shaft ring changed at ${T.key(changed)}` : 'world, protected estate, peer occupancy or shaft unavailable')
   }
   if (j.pending) return retryPending(bot, ctx, s, now)
