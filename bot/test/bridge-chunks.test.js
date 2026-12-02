@@ -47,6 +47,15 @@ describe('bridge chunk cache (neuc.6)', () => {
   beforeEach(async () => { ({ transport, bot } = await rigBot()) })
   afterEach(async () => { await bot.stop() })
 
+  it('measures synchronous application of native columns separately from the fetch', async () => {
+    const metrics = require('../src/metrics')
+    const metric = metrics.client.register.getSingleMetric('idkcraft_bot_runtime_stage_seconds_total')
+    const applied = (await metric.get()).values.filter(v => v.labels.stage === 'chunk_apply')
+    assert.ok(applied.some(v => v.labels.clock === 'wall' && v.value > 0))
+    assert.ok(applied.some(v => v.labels.clock === 'cpu' && v.value >= 0))
+    assert.equal(bot.blockAt(new Vec3(3, 64, 0)).name, 'oak_log')
+  })
+
   it('blockAt matches a mineflayer prismarine-block for the same stateId', () => {
     for (const [pos, name] of [
       [new Vec3(0, 63, 0), 'stone'],

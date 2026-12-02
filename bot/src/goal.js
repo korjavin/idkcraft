@@ -1462,7 +1462,12 @@ function tryAdoptDoor(bot, at) {
   return home
 }
 
-function goalFacts(bot, ctx) {
+function goalFacts(bot, ctx, timing) {
+  timing?.enter('facts')
+  try { return readGoalFacts(bot, ctx) } finally { timing?.enter('decision') }
+}
+
+function readGoalFacts(bot, ctx) {
   const time = timeWord(bot) || 'day'
   const logs = countItems(bot, (n) => n.endsWith('_log'))
   const planks = countItems(bot, (n) => n.endsWith('_planks'))
@@ -3607,8 +3612,8 @@ function emergencyFoodDecision(bot, ctx) {
 // option, fsm-fallback) rides the step log line, the next: chat and the
 // goal_* metrics, never the decision source. Logs and chats only on a step
 // CHANGE, so a running step with steady facts stays silent.
-async function decide(bot, ctx) {
-  const facts = goalFacts(bot, ctx)
+async function decide(bot, ctx, timing) {
+  const facts = goalFacts(bot, ctx, timing)
   dayReset(bot, ctx, facts)
   const text = goalText(facts, ctx && ctx.home)
   lowHpClock(bot, ctx, facts)
