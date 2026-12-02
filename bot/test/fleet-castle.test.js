@@ -1615,7 +1615,9 @@ test('ordinary top-face plank work can use a rooted permanent deck stance', asyn
   put(target.offset(0, -2, 0), 'granite')
   assert.equal(castle.menuFact(bot, ctx), 'clear')
   assert.equal(ctx.castleWord.kind, 'planks')
+  let dispatches = 0
   bot.placeBlock = async (ref, face, { canPlace }) => {
+    dispatches++
     assert.deepEqual(ref.position, target.offset(0, -1, 0))
     assert.deepEqual(face, new Vec3(0, 1, 0))
     assert.equal(canPlace(), true)
@@ -1675,12 +1677,17 @@ test('ordinary top-face plank work can use a rooted permanent deck stance', asyn
   ctx.lastPathStatus = 'success'
   ctx.fleetCastleWalk = { goal: old, stone: at.get(key(target)).idx, gen: require('../src/step').stepGen(ctx),
     project: st, until: Date.now() + 15000 }
-  scope = { columns: new Set([`${stale.x},${stale.z}`]) }
   const next = castle.peek(bot, st, Date.now(), ctx).independent
   assert.ok(next.rootedFooting)
   assert.ok(!next.stand.equals(stale))
   assert.equal(await tick(), 'castle')
-  assert.equal(bot.placed.length, 0, 'a visible old goal corner cannot borrow a different rooted footing')
+  assert.equal(dispatches, 0, 'a visible old goal corner cannot borrow a different rooted footing')
+  assert.equal(key(bot.pathfinder.goal), key(next.stand))
+
+  bot.pathfinder.goal = ctx.castleGoal = null
+  ctx.fleetCastleWalk = null
+  scope = { columns: new Set([`${stale.x},${stale.z}`]) }
+  assert.equal(await tick(), 'castle')
   assert.equal(key(bot.pathfinder.goal), key(next.stand), 'no-edit transit still permits a protected departure column')
   scope = null
   bot.entity.position = stand.offset(0.5, 0, 0.5)
