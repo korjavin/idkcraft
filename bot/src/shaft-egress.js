@@ -346,7 +346,7 @@ function state(bot, ctx) {
     s.dirt = { file: dirtShelter.FILE, active: false, epoch: 0 }
     try {
       s.dirt.job = record.read(bot, dirtShelter.FILE)
-      if (s.dirt.job && !dirtShelter.valid(bot, s.dirt.job)) throw Error('invalid dirt shelter')
+      if (s.dirt.job !== null && !dirtShelter.valid(bot, s.dirt.job)) throw Error('invalid dirt shelter')
       // A restart never continues excavating an unfinished night shelter.
       s.dirt.recover = !!s.dirt.job && !s.dirt.job.capped
     } catch (_) { s.dirt.error = true; console.log('dirt shelter held: unreadable construction journal') }
@@ -748,6 +748,25 @@ function dirtReserved(bot, ctx, s) {
     (dirtShelter.local(bot, j) || (s.dirt.departing && T.same(T.feet(bot), s.dirt.departing))) && fleet.isCurrent(bot, ctx.castle)
 }
 
+// A cold corrupt or foreign construction record grants no excavation
+// authority. It also must not turn its own three-deep pocket into a fresh
+// "natural cap" for an older recovery algorithm. Other work outside proceeds.
+function uncertainDirtPocket(bot, ctx, parent, here) {
+  const d = parent.dirt
+  if ((!d.error && !d.job) || dirtReserved(bot, ctx, parent) || !here || !grounded(bot, here)) return false
+  if (!d.error && (!dirtShelter.valid(bot, d.job) || !T.same(here, dirtShelter.column(d.job, 3)))) return false
+  if (!exactAir(bot, here) || !exactAir(bot, T.shift(here, 0, 1)) ||
+      !enclosedFeet(bot, here) || !enclosedFeet(bot, T.shift(here, 0, 1))) return false
+  const p = T.shift(here, 0, 2), cap = T.at(bot, p)
+  if (!cap || !['air', 'dirt', 'grass_block'].includes(cap.name)) return false
+  // A previously authenticated recovery can still finish using its own
+  // receipt and unchanged validation. No new right derives from the dirt file.
+  if (confirmedCap(bot, ctx, { ...p, state: cap.stateId, name: cap.name }) ||
+      [parent, ...parent.recoveries.flights, parent.shallow].some(f =>
+        !f.error && ownedJournal(bot, ctx, f.job) && T.same(f.job.base, here))) return false
+  return true
+}
+
 function dirtWork(bot, ctx) {
   return fleetWork(bot, ctx) && bot.health > 0 && !ctx.retreat && !ctx.breath && !ctx.eatInFlight &&
     !ctx.capacityBank && !ctx.stockpileInFlight && !ctx.toolPrepActive && !ctx.placeInFlight &&
@@ -764,6 +783,11 @@ function startDirtShelter(bot, ctx, now) {
   s.tryAt = now + 10000
   const j = dirtShelter.plan(bot, ctx, unclaimed, clearSky)
   if (!j || !dirtUnreserved(bot, ctx, j)) return false
+  // A later geometry-only match must not borrow a legacy receipt for this cap.
+  try {
+    const prior = record.read(bot, '.shelter-shaft-cap')
+    if (prior?.world === j.world && T.same(prior.cap, dirtShelter.column(j, 1))) return false
+  } catch (_) { return false }
   s.recover = false
   s.reason = null
   s.gen = stepGen(ctx)
@@ -777,10 +801,14 @@ function dirtUnreserved(bot, ctx, j) {
     !admissionBlock(state(bot, ctx), footprint)
 }
 
+function ownsDirtReply(bot, ctx, s, j) {
+  return !s.error && s.active && dirtWork(bot, ctx) && stepGen(ctx) === s.gen && ownedJournal(bot, ctx, j) &&
+    j.generation === ctx.castle.fleetProject && fleet.isCurrent(bot, ctx.castle)
+}
+
 function dirtCurrent(bot, ctx, s, j) {
   const threats = require('./perception').snapHostiles(bot)
-  return !(threats.count && threats.dist <= 8) && !s.error && s.active && dirtWork(bot, ctx) && ownedJournal(bot, ctx, j) && j.generation === ctx.castle.fleetProject &&
-    stepGen(ctx) === s.gen && fleet.isCurrent(bot, ctx.castle) && dirtShelter.local(bot, j) &&
+  return !(threats.count && threats.dist <= 8) && ownsDirtReply(bot, ctx, s, j) && dirtShelter.local(bot, j) &&
     (!bot.pathfinder?.goal || (bot.pathfinder.goal === s.goal && ctx.temporaryEgressGoal === s.goal)) &&
     (j.restore || (!s.recover && ctx.castle.phase === 'prep' && ['dusk', 'night'].includes(timeWord(bot)))) &&
     unclaimed(bot, ctx, dirtShelter.column(j, 1)) && unclaimed(bot, ctx, j.exit) &&
@@ -866,7 +894,7 @@ function dirtTick(bot, ctx, s, now) {
     }
     return true
   }
-  return dirtShelter.writeCell(bot, ctx, s, j, action, now, { current: dirtCurrent, jump: jumpSupport, save, mutate, hold })
+  return dirtShelter.writeCell(bot, ctx, s, j, action, now, { current: dirtCurrent, ownsReply: ownsDirtReply, jump: jumpSupport, save, mutate, hold })
 }
 
 function reserved(bot, ctx) {
@@ -874,7 +902,7 @@ function reserved(bot, ctx) {
   const here = T.feet(bot)
   if (!here) return false
   const s = state(bot, ctx)
-  if (dirtReserved(bot, ctx, s)) return true
+  if (dirtReserved(bot, ctx, s) || uncertainDirtPocket(bot, ctx, s, here)) return true
   if (ctx.castle.phase !== 'prep') return false
   const shallowJob = !s.shallow.error && ownedJournal(bot, ctx, s.shallow.job) &&
     fleet.isCurrent(bot, ctx.castle) && s.shallow.job
@@ -1466,6 +1494,9 @@ function tick(bot, ctx, now, covered) {
   if (dirtWork(bot, ctx)) {
     const parent = state(bot, ctx)
     if (dirtReserved(bot, ctx, parent)) return dirtTick(bot, ctx, parent.dirt, now)
+    if (uncertainDirtPocket(bot, ctx, parent, T.feet(bot))) {
+      return hold(bot, ctx, parent.dirt, now, 'unauthenticated shelter column; no natural cap admission')
+    }
   }
   if (!allowed(bot, ctx)) { suspend(bot, ctx); return null }
   const parent = state(bot, ctx)
@@ -1510,7 +1541,10 @@ function tick(bot, ctx, now, covered) {
       hold(bot, ctx, admission, now, 'no verified owned or restorable natural shaft cap')
       return dawn || null
     }
-    const blocked = j && admissionBlock(parent, j)
+    const d = parent.dirt
+    const overlapsDirt = j && dirtShelter.valid(bot, d.job) && overlaps(dirtShelter.footprint(d.job), j)
+    const blocked = j && (admissionBlock(parent, j) || (overlapsDirt && 'another construction record overlaps the shaft') ||
+      (d.error && !confirmedCap(bot, ctx, j.cap) && 'unreadable construction record; unreceipted cap'))
     if (blocked && !s) hold(bot, ctx, admission, now, blocked)
     if (j && !blocked) {
       const climbNeeded = j.cap.y - j.base.y + 1

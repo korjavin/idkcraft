@@ -162,10 +162,11 @@ function writeCell(bot, ctx, s, j, action, now, hooks) {
   const { op, depth } = action, p = column(j, depth), here = T.feet(bot)
   const dirt = dirtId(bot), required = j.restore ? j.open : 4
   const funded = () => countDirt(bot) >= required
+  const epoch = s.epoch
   const armed = { ...j, pending: op === 'jump' ? 'fill' : op }
   const pending = () => s.job === j && hooks.save(bot, s, armed)
   const confirm = () => {
-    if (T.identity(bot) === j.world && s.job === armed &&
+    if (s.epoch === epoch && s.job === armed && hooks.ownsReply(bot, ctx, s, j) &&
         T.at(bot, p)?.stateId === (op === 'dig' || op === 'uncap' ? airId(bot) : dirt)) {
       hooks.save(bot, s, updated(j, op))
     }

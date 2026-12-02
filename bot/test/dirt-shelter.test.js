@@ -49,7 +49,7 @@ function fixture(t) {
   bot.dig = async (b, _look, _face, safe, guard) => {
     assert.equal(safe(), true)
     assert.equal(guard.consume(), true)
-    assert.ok(record.read(bot, shelter.FILE).pending)
+    assert.ok(record.read(bot, shelter.FILE)?.pending || record.read(bot, '.shelter-shaft-egress')?.pending)
     assert.equal(b.stateId, guard.expectedStateId)
     blocks.set(key(b.position), 'air')
     ops.push(['dig', b.position.y])
@@ -248,4 +248,68 @@ test('a replaced or unreadable construction journal cannot authorize another wri
     assert.deepEqual(ops, [])
     assert.deepEqual(record.read(bot, shelter.FILE), other)
   })
+})
+
+test('invalid construction data cannot reopen its sealed cap through legacy natural-shaft admission', async t => {
+  for (const bad of [{ invalid: true }, false, 0, '', 'foreign owner', 'older generation']) await t.test(JSON.stringify(bad), async t => {
+    const { ctx, bot, blocks, item, start, tick, ops } = fixture(t)
+    item.count = 64
+    bot.registry.itemsByName = { dirt: {} }
+    start()
+    for (let i = 0; i < 10 && !ctx.inShelter; i++) await tick()
+    const j = record.read(bot, shelter.FILE)
+    const file = bad === 'foreign owner' ? { ...j, owner: 'another builder' } :
+      bad === 'older generation' ? { ...j, generation: j.generation + 1 } : bad
+    record.write(bot, shelter.FILE, file)
+    bot.time.timeOfDay = 1000
+    const cold = { ...ctx, inShelter: false, shelter: null, step: 'castle', stepStatus: 'failed:castle-surface-route' }
+    for (let i = 0; i < 3; i++) await tick(cold)
+    assert.equal(shaft.reserved(bot, cold), true)
+    assert.equal(ops.length, 4)
+    assert.equal(blocks.get(key(shelter.column(j, 1))), 'dirt')
+    assert.deepEqual(record.read(bot, shelter.FILE), file)
+    assert.equal(record.read(bot, '.shelter-shaft-egress'), null)
+    // An ambiguous file cannot arm another fresh construction outside, and
+    // must not take ownership of normal daytime surface work elsewhere.
+    bot.entity.position = new Vec3(3.5, 64, 0.5)
+    assert.equal(shaft.reserved(bot, cold), false)
+    bot.time.timeOfDay = 15000
+    cold.step = 'shelter'
+    assert.equal(shaft.startDirtShelter(bot, cold, Date.now()), false)
+    assert.deepEqual(record.read(bot, shelter.FILE), file)
+  })
+})
+
+test('a late acknowledgment after stop cannot authorize another session to restore ambiguous air', async t => {
+  const { ctx, bot, start, tick, ops } = fixture(t)
+  start()
+  let acknowledge
+  const prior = bot.dig
+  bot.dig = async (...args) => { await prior(...args); await new Promise(resolve => { acknowledge = resolve }) }
+  await tick()
+  const pending = record.read(bot, shelter.FILE)
+  assert.equal(pending.pending, 'dig')
+  assert.deepEqual(ops, [['dig', 63]])
+  ctx.paused = true
+  shaft.suspend(bot, ctx)
+  acknowledge()
+  await flush()
+  assert.deepEqual(record.read(bot, shelter.FILE), pending)
+})
+
+test('an independently confirmed legacy cap can still open beside an unreadable construction record', async t => {
+  const { ctx, bot, start, tick, item, ops } = fixture(t)
+  item.count = 64
+  bot.registry.itemsByName = { dirt: {} }
+  start()
+  for (let i = 0; i < 10 && !ctx.inShelter; i++) await tick()
+  const j = record.read(bot, shelter.FILE), cap = bot.blockAt(shelter.column(j, 1))
+  assert.equal(record.receipt(bot, cap, ctx.castle.fleetId), true)
+  record.write(bot, shelter.FILE, false)
+  bot.time.timeOfDay = 1000
+  const cold = { ...ctx, inShelter: false, shelter: null, step: 'castle', stepStatus: 'failed:castle-surface-route' }
+  for (let i = 0; i < 3 && ops.length === 4; i++) await tick(cold)
+  assert.deepEqual(ops[4], ['dig', 63])
+  assert.equal(record.read(bot, shelter.FILE), false)
+  assert.ok(record.read(bot, '.shelter-shaft-egress'))
 })
