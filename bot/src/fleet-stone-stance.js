@@ -62,6 +62,13 @@ function rejoinLanding(bot, here, target, safe, feet = bot.entity.position) {
     airAt(bot, here.offset(0, -1, 0)) && airAt(bot, here) && airAt(bot, here.offset(0, 1, 0))
 }
 
+function grassSupport(bot, p) {
+  const grass = bot.blockAt(p), floor = bot.blockAt(p.offset(0, -1, 0))
+  return grass?.name === 'short_grass' && grass.boundingBox === 'empty' && grass.shapes?.length === 0 &&
+    Number.isSafeInteger(grass.stateId) && fullBlock(floor) && Number.isSafeInteger(floor.stateId)
+    ? { p, floor: floor.stateId, grass: grass.stateId } : null
+}
+
 // A body over air can slide alongside its actual supporting cube onto a
 // second, level cube. Check that their expanded contact intervals overlap
 // along the stride; merely finding a safe neighboring voxel is insufficient.
@@ -70,9 +77,8 @@ function edgeDeparture(bot, pos, safe, clear, target) {
   if (Math.abs(pos.y - from.y) > 0.01 || !airAt(bot, from.offset(0, -1, 0))) return null
   for (const [sx, sz] of cross) {
     const support = from.offset(sx, 0, sz)
-    const grass = bot.blockAt(support), floor = bot.blockAt(support.offset(0, -1, 0))
-    if (grass?.name !== 'short_grass' || grass.boundingBox !== 'empty' || grass.shapes?.length !== 0 || !Number.isSafeInteger(grass.stateId) ||
-        !fullBlock(floor) || !Number.isSafeInteger(floor.stateId) || !clear(support, true) ||
+    const contactSupport = grassSupport(bot, support)
+    if (!contactSupport || !clear(support, true) ||
         !rejoinLanding(bot, from, support, () => true, pos)) continue
     for (const sign of [-1, 1]) {
       const dx = sz * sign, dz = sx * sign, to = from.offset(dx, 0, dz)
@@ -87,7 +93,7 @@ function edgeDeparture(bot, pos, safe, clear, target) {
       const corner = support.offset(dx, 0, dz)
       if (!clear(from) || !clear(corner) || !airAt(bot, corner) ||
           ![from, support, corner, to].every(p => airAt(bot, p.offset(0, 1, 0)))) continue
-      to.edgeSupport = { p: support, floor: floor.stateId, grass: grass.stateId }
+      to.edgeSupport = contactSupport
       return to
     }
   }
@@ -96,9 +102,9 @@ function edgeDeparture(bot, pos, safe, clear, target) {
 
 // A departure is only the first edge. The fractional origin cannot serve as
 // a work stance, a route destination, or a shortcut between other cells.
-function departure(bot, pos, safe, clear, target) {
+function departure(bot, pos, safe, clear, target, grass = null) {
   const from = pos.floored(), foot = bot.blockAt(from)
-  if (!foot || !clear(from)) return null
+  if (!foot || !clear(from, !!grass)) return null
   const height = pos.y - from.y
   // The origin and destination both have a continuous floor at the lower
   // level, even when the fractional collision surface ends before the edge.
@@ -108,8 +114,9 @@ function departure(bot, pos, safe, clear, target) {
       pos.x - from.x >= x && pos.x - from.x <= xx && pos.z - from.z >= z && pos.z - from.z <= zz)
   for (const [dx, dz] of cross) {
     const to = from.offset(dx, 0, dz)
-    if ((target && !to.equals(target)) || !fullBlock(bot.blockAt(to.offset(0, -1, 0))) || !safe(bot, to) ||
-        !(partial || (height < 0.01 && rejoinLanding(bot, from, to, safe, pos)))) continue
+    const floor = bot.blockAt(to.offset(0, -1, 0))
+    if ((target && !to.equals(target)) || !fullBlock(floor) || (grass && !Number.isSafeInteger(floor.stateId)) || !safe(bot, to) ||
+        !(partial || (height < 0.01 && (grass || rejoinLanding(bot, from, to, safe, pos))))) continue
     // Include any third column already touched by the 0.6-wide body. On
     // descent from a partial surface its head may still cross Y + 2.
     const dest = to.offset(0.5, 0, 0.5)
@@ -117,11 +124,14 @@ function departure(bot, pos, safe, clear, target) {
     for (let x = Math.floor(Math.min(pos.x, dest.x) - 0.3); x <= Math.floor(Math.max(pos.x, dest.x) + 0.3); x++) {
       for (let z = Math.floor(Math.min(pos.z, dest.z) - 0.3); z <= Math.floor(Math.max(pos.z, dest.z) + 0.3); z++) {
         const p = new Vec3(x, from.y, z)
-        if (!clear(p) || (!p.equals(from) && !airAt(bot, p)) || !airAt(bot, p.offset(0, 1, 0)) ||
+        if (!clear(p, !!grass && p.equals(from)) || (!p.equals(from) && !airAt(bot, p)) || !airAt(bot, p.offset(0, 1, 0)) ||
             (height + 1.8 > 2 && !airAt(bot, p.offset(0, 2, 0)))) open = false
       }
     }
-    if (open) return to
+    if (open) {
+      if (grass) to.edgeSupport = grass
+      return to
+    }
   }
   return null
 }
@@ -203,4 +213,4 @@ function nearest(bot, area, pos, cell, suitable, visible = seesTop) {
   return stand
 }
 
-module.exports = { fullBlock, seesFace, seesTop, connected, nearest, routeClear, pathFromOrigin, stepClear, rejoinLanding, departure, edgeDeparture }
+module.exports = { fullBlock, seesFace, seesTop, connected, nearest, routeClear, pathFromOrigin, stepClear, rejoinLanding, departure, edgeDeparture, grassSupport }
