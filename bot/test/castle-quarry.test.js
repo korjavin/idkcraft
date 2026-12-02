@@ -812,6 +812,51 @@ test('late fleet prep advice cannot interfere with an ordinary quarry leg', asyn
   assert.ok(!f.log.mock.calls.some(c => c.arguments[0]?.includes('fleet prep advice outcome=recheck')))
 })
 
+test('a pinned interval permanently invalidates the pending reply without rearming unchanged evidence', async t => {
+  const f = adviceQuarry(t)
+  let answer
+  const plan = t.mock.fn(() => new Promise(resolve => { answer = resolve }))
+  f.ctx.brain = { stallPlan: plan }
+  for (let i = 0; i < 8; i++) await f.dispatch(200)
+  await f.dispatch(13000)
+  assert.equal(plan.mock.callCount(), 1)
+
+  f.ctx.taskPlanStep = 'castle'
+  assert.equal((await f.dispatch(200)).action, 'castle')
+  assert.equal(f.ctx.taskPlanStep, null)
+  assert.equal((await f.dispatch(200)).action, 'castle')
+  assert.equal(goal.fleetPrepResult(f.bot, f.ctx).state, 'exhausted')
+  answer({ steps: ['castle'], reason: 'Observation from the interrupted interval.' })
+  await f.dispatch(200)
+  await f.dispatch(13000)
+  assert.equal(plan.mock.callCount(), 1)
+  assert.ok(!f.log.mock.calls.some(c => c.arguments[0]?.includes('fleet prep advice outcome=recheck')))
+  assert.equal(f.ctx.goal.commit ?? null, null)
+  assert.deepEqual(f.cuts, [])
+})
+
+test('changed evidence can rearm advice after the previous pending call settles', async t => {
+  const f = adviceQuarry(t)
+  let answer
+  const plan = t.mock.fn(() => new Promise(resolve => { answer = resolve }))
+  f.ctx.brain = { stallPlan: plan }
+  for (let i = 0; i < 8; i++) await f.dispatch(200)
+  await f.dispatch(13000)
+  assert.equal(plan.mock.callCount(), 1)
+
+  f.items.push({ name: 'dirt', count: 1, stackSize: 64 })
+  await f.dispatch(200)
+  await f.dispatch(13000)
+  assert.equal(plan.mock.callCount(), 1)
+  answer({ steps: ['castle'], reason: 'Observation from the previous pack.' })
+  await f.dispatch(200)
+  assert.ok(!f.log.mock.calls.some(c => c.arguments[0]?.includes('fleet prep advice outcome=recheck')))
+  await f.dispatch(13000)
+  assert.equal(plan.mock.callCount(), 2)
+  answer({ steps: ['castle'] })
+  await f.dispatch(200)
+})
+
 test('invalid or timed-out fleet prep advice leaves the same local hold without another request', async t => {
   for (const type of ['invalid', 'timeout']) await t.test(type, async st => {
     const f = adviceQuarry(st)
