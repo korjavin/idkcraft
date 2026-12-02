@@ -397,6 +397,100 @@ function idleQuarry(t) {
   } }
 }
 
+async function failedPrepRoute(f) {
+  for (let i = 0; i < 80 && !f.ctx.castleFetch?.quarryTrip?.walkGoal; i++) await f.dispatch()
+  const q = f.ctx.castleFetch?.quarryTrip
+  assert.ok(q?.walkGoal)
+  assert.ok(f.ctx.castle.quarryEntrance)
+  const source = q.plan.face.pos
+  egress.terrain.clearWalk(f.bot, f.ctx)
+  for (let i = 0; i < 60 && f.ctx.stepStatus !== 'failed:quarry-route-changed'; i++) await f.dispatch()
+  assert.equal(f.ctx.stepStatus, 'failed:quarry-route-changed')
+  assert.deepEqual(f.bot.entity.position.floored(), f.entry)
+  assert.equal(f.ctx.castle.quarryEntrance, undefined)
+  return source
+}
+
+test('normal prep supply can use fresh distinct rock before its previous cooldown expires', async t => {
+  const f = idleQuarry(t)
+  const first = await failedPrepRoute(f)
+  assert.deepEqual(first, f.seam)
+  const alternate = f.entry.offset(-1, 0, 0)
+  f.put(alternate, 'andesite')
+  // Only the fresh rock can be mined; the original witness remains in place.
+  for (let i = 0; i < 80 && !f.cuts.length; i++) await f.dispatch()
+  assert.equal(castlefetch.holdFor(f.bot, f.ctx, 'stone'), true)
+  assert.deepEqual(f.cuts.map(c => c.p), [alternate])
+  assert.equal(f.bot.blockAt(first).name, 'andesite')
+  assert.equal(f.items[1].count, 1)
+  for (let i = 0; i < 250 && !isFinished(f.ctx.stepStatus); i++) await f.dispatch(50)
+  assert.equal(f.ctx.stepStatus, 'done')
+  assert.deepEqual(f.bot.entity.position.floored(), f.entry)
+})
+
+test('a consumed soil prefix and a shifted entrance do not release the same remaining rock', async t => {
+  const f = prepProject(t)
+  const { first, second } = steppedSeam(f)
+  const supply = castlefetch.prepSupply(f.bot, f.ctx)
+  const initialCuts = supply.offer.plan.steps.flatMap(step => step.cuts.map(c => k(c.pos)))
+  castlefetch.beginPrepSupply(f.bot, f.ctx, supply)
+  for (let i = 0; i < 50 && !f.ctx.castleFetch.quarryTrip?.walkGoal; i++) await f.tick()
+  assert.deepEqual(f.cuts.map(c => c.p), [first])
+  assert.ok(supply.offer.plan.steps.length < 3)
+  egress.terrain.clearWalk(f.bot, f.ctx)
+  assert.equal(await f.run(), 'failed:quarry-route-changed')
+  goal.recordOutcome(f.bot, f.ctx, {}, 'castlefetch', f.ctx.stepStatus, true, 'castle=blocked')
+  assert.deepEqual([...quarry.failedSupply(f.bot, f.ctx).cuts].sort(), initialCuts.sort())
+  assert.equal(castlefetch.prepSupply(f.bot, f.ctx), null)
+  assert.equal(f.bot.blockAt(second).name, 'andesite')
+  assert.equal(f.bot.blockAt(first).name, 'air')
+})
+
+test('an alternate forecast rechecks its pack, park, interruption and current failure owner before entering', async t => {
+  const f = idleQuarry(t)
+  await failedPrepRoute(f)
+  goal.recordOutcome(f.bot, f.ctx, {}, 'castlefetch', f.ctx.stepStatus, true, 'castle=blocked')
+  f.put(f.entry.offset(-1, 0, 0), 'andesite')
+  const supply = castlefetch.prepSupply(f.bot, f.ctx)
+  assert.ok(supply?.offer.prior)
+  assert.ok(quarry.offerOpen(f.bot, f.ctx, supply.offer))
+  f.items[1] = { name: 'dirt', count: 12 }
+  while (f.items.length < 36) f.items.push({ name: 'bone', count: 64 })
+  assert.equal(quarry.offerOpen(f.bot, f.ctx, supply.offer), false)
+  f.items[1] = { name: 'andesite', count: 12 }
+  const sf = f.ctx.stepFail.castlefetch
+  sf.parked = { stone: require('../src/castle-park').parkDay() }
+  assert.equal(quarry.offerOpen(f.bot, f.ctx, supply.offer), false)
+  delete sf.parked
+  f.ctx.paused = true
+  assert.equal(quarry.offerOpen(f.bot, f.ctx, supply.offer), false)
+  f.ctx.paused = false
+  sf.kinds.stone = { at: sf.at }
+  assert.equal(quarry.offerOpen(f.bot, f.ctx, supply.offer), false)
+  assert.equal(f.cuts.length, 0)
+})
+
+test('failed sources accumulate on a second real return and an old offer cannot bypass another hold', async t => {
+  const f = idleQuarry(t)
+  assert.deepEqual(await failedPrepRoute(f), f.seam)
+  const b = f.entry.offset(-4, 0, 1)
+  f.put(b, 'andesite')
+  assert.deepEqual(await failedPrepRoute(f), b)
+  await f.dispatch()
+  const failed = quarry.failedSupply(f.bot, f.ctx)
+  assert.ok(failed)
+  assert.ok(failed.cuts.has(k(f.seam)) && failed.cuts.has(k(b)))
+  const old = f.ctx.stepFail.castlefetch.kinds.stone
+  f.bot.entity.position = f.entry.offset(0.5, 0, -0.5)
+  for (let i = 0; i < 15; i++) assert.equal(castlefetch.prepSupply(f.bot, f.ctx), null)
+  assert.deepEqual(f.cuts, [])
+  f.ctx.stepFail.castlefetch.kinds.stone = { at: old.at, pos: old.pos }
+  assert.equal(quarry.failedSupply(f.bot, f.ctx), null)
+  f.ctx.stepFail.castlefetch.kinds.stone = old
+  f.ctx.castle = { ...f.ctx.castle }
+  assert.equal(quarry.failedSupply(f.bot, f.ctx), null)
+})
+
 test('ordinary dispatch returns a funded advancing quarry at the generic idle boundary', async t => {
   const f = idleQuarry(t)
   for (let n = 0; n < 60 && !f.cuts.length; n++) await f.dispatch()

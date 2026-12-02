@@ -2982,6 +2982,9 @@ function recordOutcome(bot, ctx, facts, prev, status, finished, text) {
               if (fs && fs.kind === stamp && typeof fs.x === 'number') pos = { x: fs.x, y: fs.y, z: fs.z }
             } catch (_) { /* siteless */ }
             rec.kinds = { ...((prior && prior.kinds) || {}), [stamp]: { at: Date.now(), pos } }
+            if (stamp === 'stone' && status === 'failed:quarry-route-changed' && ctx.castleFetchFailSite?.quarryToken) {
+              rec.kinds[stamp].quarryToken = ctx.castleFetchFailSite.quarryToken
+            }
           }
           ctx.castleFetchFailKind = null
           try { ctx.castleFetchFailSite = null } catch (_) { /* consume best-effort */ }

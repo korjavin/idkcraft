@@ -402,13 +402,20 @@ function routeOccupied(bot, c) {
   }) || flat.cellOccupiedByMob(bot, c.x, c.y, c.z)
 }
 
-function routeObstruction(bot, path) {
+function routeObstruction(bot, path, onChanged) {
   for (const [i, p] of path.entries()) {
-    if (quarryFloor(bot, p) !== p.floor) return 'changed'
+    if (quarryFloor(bot, p) !== p.floor) {
+      onChanged?.('floor', shift(p, 0, -1), p.floor)
+      return 'changed'
+    }
     const cells = [p, shift(p, 0, 1)]
     const next = path[i + 1]
     if (next && p.y !== next.y) cells.push(shift(p.y < next.y ? p : next, 0, 2))
-    if (!cells.every(c => air(at(bot, c)))) return 'changed'
+    const blocked = cells.find(c => !air(at(bot, c)))
+    if (blocked) {
+      onChanged?.('clearance', blocked)
+      return 'changed'
+    }
     if (cells.some(c => routeOccupied(bot, c))) return 'occupied'
   }
   return null

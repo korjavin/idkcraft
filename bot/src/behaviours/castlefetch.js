@@ -725,7 +725,10 @@ function finish(bot, ctx, status) {
             }
           } catch (_) { /* hop memory best-effort */ }
         }
-      } else stampFailKindSite(bot, ctx, f.kind, status)
+      } else {
+        stampFailKindSite(bot, ctx, f.kind, status)
+        if (f.quarryToken && ctx.castleFetchFailSite) ctx.castleFetchFailSite.quarryToken = f.quarryToken
+      }
     }
   } catch (_) { /* stamp best-effort */ }
   ctx.castleFetch = null
@@ -3225,10 +3228,15 @@ function prepSupply(bot, ctx) {
   const st = ctx.castle
   if (!ctx.castleWord?.prepSupply || st?.phase !== 'prep' || !st.fleetProject || st.quarryEntrance ||
       !bot.supportsGuardedDig || !toolPrep.carried(bot, { kind: 'pickaxe', tier: 0 }) ||
-      !roomForDrop(bot, ctx) || holdFor(bot, ctx, 'stone') || ctx.loopBlocked?.stone > Date.now()) return null
+      !roomForDrop(bot, ctx) || ctx.loopBlocked?.stone > Date.now()) return null
   const have = castleMod.held(bot, 'stone'), reserve = castleMod.reserveOf('stone')
   if (have > reserve) return null
-  const offer = require('../castle-quarry').supplyOffer(bot, ctx, Date.now(), ctx.castleWord.departure)
+  const quarry = require('../castle-quarry')
+  const held = holdFor(bot, ctx, 'stone')
+  const prior = held && !isParked(ctx, 'stone') ? quarry.failedSupply(bot, ctx) : null
+  if (held && !prior) return null
+  const offer = quarry.supplyOffer(bot, ctx, Date.now(), ctx.castleWord.departure, prior)
+  if (offer && prior && !quarry.offerFitsPack(bot, offer, ctx)) return null
   if (!offer) return null
   const hold = stockpileMod.acquireCapacity(ctx, 'stone')
   const need = prepStoneNeed(bot, st, have)
