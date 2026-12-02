@@ -18,6 +18,7 @@ const fleet = require('./fleet-castle')
 const memory = require('./memory')
 const { timeWord } = require('./site')
 const { failReason, stepGen } = require('./step')
+const { needsFood } = require('./health-gate')
 
 const STEPS = [[1, 0], [-1, 0], [0, 1], [0, -1]]
 const JOB = '.shelter-shaft-egress'
@@ -163,10 +164,10 @@ function capReceipt(bot, ctx, cap, permit) {
     permit.project === ctx.castle.fleetId && permit.cap?.name === cap.name && permit.cap.state === cap.state && T.same(permit.cap, cap)
 }
 
-function confirmedCap(bot, ctx, cap) {
+function confirmedCap(bot, ctx, cap, permit) {
   try {
-    const r = record.read(bot, '.shelter-shaft-cap')
-    return r?.source === 'server-confirmed' && capReceipt(bot, ctx, cap, r)
+    const receipt = permit === undefined ? record.read(bot, '.shelter-shaft-cap') : permit
+    return receipt?.source === 'server-confirmed' && capReceipt(bot, ctx, cap, receipt)
   } catch (_) { return false }
 }
 
@@ -244,10 +245,11 @@ function plan(bot, ctx, from) {
     const proof = ownership(bot, ctx, b, permit)
     if (!proof) continue
     const capState = { ...cap, name: b.name, state: b.stateId }
-    const confirmedShallow = pocket.length === 1 && rise === 2 && b.name === 'cobblestone' && permit?.source === 'server-confirmed' &&
-      capReceipt(bot, ctx, capState, permit) && enclosedFeet(bot, base)
+    const dirtOnGrass = grassPocket && b.name === 'dirt' && !needsFood(bot)
+    const confirmedShallow = pocket.length === 1 && rise === 2 && (b.name === 'cobblestone' || dirtOnGrass) &&
+      confirmedCap(bot, ctx, capState, permit) && enclosedFeet(bot, base)
     if (grassPocket && !confirmedShallow) continue
-    const surface = surfaceExit(bot, base, cap) || (confirmedShallow && surfaceExit(bot, base, cap, ctx))
+    const surface = surfaceExit(bot, base, cap) || (confirmedShallow && b.name === 'cobblestone' && surfaceExit(bot, base, cap, ctx))
     if (!surface) continue
     const j = { v: 1, owner: bot.username, world: T.identity(bot), project: ctx.castle.fleetId, base, cap: capState,
       proof, ...surface, pocket, supports: [], opened: false }
@@ -413,11 +415,15 @@ function dryCube(b) {
 }
 
 function currentGeometry(bot, ctx, j) {
-  const needsReceipt = j.capRef || (j.cap.name === 'cobblestone' && j.floor === bot.registry?.blocksByName?.grass_block?.defaultState)
+  const grassFloor = j.floor === bot.registry?.blocksByName?.grass_block?.defaultState
+  const dirtPocket = grassFloor && j.cap.name === 'dirt' && j.cap.y === j.base.y + 2
+  const needsReceipt = j.capRef || dirtPocket || (grassFloor && j.cap.name === 'cobblestone')
   const turning = j.exit.x !== 2 * j.landing.x - j.cap.x || j.exit.z !== 2 * j.landing.z - j.cap.z
   return (j.v !== 2 || !!selectedSupport(bot, j)) && j.ring.every(p => ringMatches(bot, j, p)) &&
     (!turning || (clearSky(bot, j.exit) && !T.routeObstruction(bot, [j.landing, j.exit]))) &&
-    (!needsReceipt || j.opened || (j.pending?.op === 'open' && exactAir(bot, j.cap)) || confirmedCap(bot, ctx, j.cap)) &&
+    // A cold dirt admission defers to survival before the first opening.
+    (!needsReceipt || j.opened || (j.pending?.op === 'open' && exactAir(bot, j.cap)) ||
+      ((!dirtPocket || !needsFood(bot)) && confirmedCap(bot, ctx, j.cap))) &&
     (!j.capRef || (matches(bot, j.capRef) &&
       !T.routeObstruction(bot, [j.landing, j.exit]) &&
       unclaimed(bot, ctx, j.landing) && unclaimed(bot, ctx, j.exit))) &&
@@ -749,7 +755,10 @@ function knownDawn(bot, ctx, here) {
   if (!here) return false
   const cap = T.at(bot, T.shift(here, 0, 2))
   if (ctx.step !== 'shelter' || !ctx.shelter?.dugIn) {
-    return cap?.name === 'cobblestone' && grounded(bot, here) && !!T.stance(bot, here) &&
+    if (cap?.name !== 'cobblestone' && cap?.name !== 'dirt') return false
+    const stand = T.stance(bot, here)
+    const grassDirt = stand?.floor === bot.registry?.blocksByName?.grass_block?.defaultState && !needsFood(bot)
+    return !!stand && (cap.name === 'cobblestone' || grassDirt) && grounded(bot, here) &&
       enclosedFeet(bot, here) &&
       confirmedCap(bot, ctx, { ...cap.position, name: cap.name, state: cap.stateId })
   }

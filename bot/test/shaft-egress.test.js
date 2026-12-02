@@ -336,6 +336,109 @@ test('ordinary dawn recovers its distinct authenticated shaft across restart and
   for (const [suffix, original] of history) assert.deepEqual(bytes(suffix), original)
 })
 
+function dirtCapFixture(t) {
+  const f = distinctShaftFixture(t)
+  f.blocks.set(key(f.roof), 'dirt')
+  f.inventory.dirt = 42
+  assert.ok(record.receipt(f.bot, f.bot.blockAt(f.roof), f.ctx.castle.fleetId))
+  return f
+}
+
+test('ordinary dawn and cold work restore an authenticated dirt cap and keep detached shaft records', async t => {
+  for (const start of ['shelter', 'castle']) await t.test(start, async t => {
+    const { bot, ctx, ticker, blocks, base, roof, bytes, pending } = dirtCapFixture(t)
+    if (start === 'castle') Object.assign(ctx, { step: start, inShelter: false, shelter: null })
+    const terrain = new Map(blocks)
+    const history = [file, incident.RECEIPT, '.shelter-shaft-cap'].map(suffix => [suffix, bytes(suffix)])
+    assert.ok(shaft.priority(bot, ctx))
+    await tickUntil(ticker, () => recoveries(bot)[0]?.opened)
+    const [opened] = recoveries(bot)
+    assert.equal(opened.floor, id.grass_block)
+    assert.equal(opened.cap.state, id.dirt)
+    assert.equal(opened.proof, 'natural')
+    assert.equal(opened.landing.y, roof.y + 1)
+    assert.equal(opened.capRef, undefined)
+    assert.deepEqual(pending, [['dig', roof.y, 'dirt']])
+
+    const restarted = createTicker({ bot, brain: stubBrain })
+    restarted.work()
+    Object.assign(bot._tickerCtx, { castle: ctx.castle, autonomous: true, adoptDone: true, step: 'castle', stepStatus: 'running' })
+    await tickUntil(restarted, () => !recoveries(bot).length)
+    assert.deepEqual(bot.entity.position.floored(), new Vec3(opened.exit.x, opened.exit.y, opened.exit.z))
+    assert.deepEqual(pending, [['dig', roof.y, 'dirt'], ['place', base.y, 'dirt'], ['place', base.y + 1, 'dirt'],
+      ['dig', base.y, 'dirt'], ['place', roof.y, 'dirt'], ['dig', base.y + 1, 'dirt'],
+      ['dig', roof.y, 'dirt'], ['place', roof.y, 'dirt']])
+    assert.deepEqual(blocks, terrain)
+    for (const [suffix, original] of history) assert.deepEqual(bytes(suffix), original)
+  })
+})
+
+test('dirt cap admission retains authenticated grass footing, normal exit, stock and order guards', async t => {
+  for (const reason of ['owner', 'world', 'project', 'source', 'missing receipt', 'roof changed', 'cap grew grass', 'floor changed',
+    'missing stock', 'higher landing', 'occupied', 'occupied exits', 'conflicting repair', 'stop', 'low health']) await t.test(reason, async t => {
+    const { bot, ctx, ticker, blocks, inventory, pending, base, roof, bytes } = dirtCapFixture(t)
+    Object.assign(ctx, { step: 'castle', inShelter: false, shelter: null })
+    const receipt = record.read(bot, '.shelter-shaft-cap')
+    if (reason === 'missing receipt') assert.ok(record.write(bot, '.shelter-shaft-cap', null))
+    if (['owner', 'world', 'project', 'source'].includes(reason)) {
+      assert.ok(record.write(bot, '.shelter-shaft-cap', { ...receipt, [reason]: 'surveyed-current' }))
+    }
+    if (reason === 'roof changed') blocks.set(key(roof), 'stone')
+    if (reason === 'cap grew grass') blocks.set(key(roof), 'grass_block')
+    if (reason === 'floor changed') blocks.set(key(base.offset(0, -1, 0)), 'dirt')
+    if (reason === 'missing stock') inventory.dirt = 3
+    if (reason === 'higher landing') {
+      for (const [x, z] of [[1, 0], [-1, 0], [0, 1], [0, -1], [2, 0], [-2, 0], [0, 2], [0, -2]]) {
+        blocks.set(key(roof.offset(x, 1, z)), 'stone')
+      }
+    }
+    if (reason === 'occupied') bot.players.peer = { username: 'peer', entity: { position: base.offset(0.5, 0, 0.5) } }
+    if (reason === 'occupied exits') {
+      for (const [x, z] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const username = `peer:${x}:${z}`
+        bot.players[username] = { username, entity: { position: roof.offset(x + 0.5, 1, z + 0.5) } }
+      }
+    }
+    if (reason === 'conflicting repair') {
+      const current = shaft.plan(bot, ctx, base)
+      assert.ok(shaft.valid(current))
+      assert.ok(record.write(bot, recoveryFile, { v: 1, jobs: [{ ...current, project: 'another-project' }] }))
+    }
+    if (reason === 'stop') ctx.paused = true
+    if (reason === 'low health') {
+      Object.assign(bot, { health: 3, food: 2, consume: async () => { bot.food = 6 } })
+      inventory.bread = 1
+    }
+    const original = bytes(file)
+    await ticker.tick()
+    await new Promise(resolve => setImmediate(resolve))
+    assert.deepEqual(pending, [])
+    assert.deepEqual(bytes(file), original)
+  })
+})
+
+test('a saved but unopened dirt cap rechecks its exact footing and receipt after restart', async t => {
+  for (const reason of ['receipt changed', 'footing changed']) await t.test(reason, async t => {
+    const { bot, ctx, pending, base, roof, blocks, bytes } = dirtCapFixture(t)
+    const saved = shaft.plan(bot, ctx, base)
+    assert.ok(shaft.valid(saved))
+    assert.ok(record.write(bot, recoveryFile, { v: 1, jobs: [saved] }))
+    const original = bytes(recoveryFile)
+    if (reason === 'receipt changed') {
+      const receipt = record.read(bot, '.shelter-shaft-cap')
+      assert.ok(record.write(bot, '.shelter-shaft-cap', { ...receipt, source: 'surveyed-current' }))
+    } else blocks.set(key(base.offset(0, -1, 0)), 'dirt')
+    const restarted = createTicker({ bot, brain: stubBrain })
+    restarted.work()
+    Object.assign(bot._tickerCtx, { castle: ctx.castle, autonomous: true, adoptDone: true, step: 'castle', stepStatus: 'running' })
+    await restarted.tick()
+    await new Promise(resolve => setImmediate(resolve))
+    assert.deepEqual(pending, [])
+    assert.equal(bot.blockAt(roof).stateId, id.dirt)
+    assert.deepEqual(bytes(recoveryFile), original)
+  })
+})
+
 function stockedShaft(t) {
   const f = distinctShaftFixture(t)
   f.inventory.dirt = 0
