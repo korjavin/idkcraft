@@ -109,12 +109,10 @@ test('ordinary castlefetch collects a batch at the deep returnable face and walk
   for (const p of ramp) assert.equal(f.bot.blockAt(p.offset(0, -1, 0)).name, 'bedrock')
 })
 
-function agingRoute(t, lostShape = false) {
-  const f = game(t)
-  const { bot, entry } = f
+function useExactBlocks(f, lostShapeAt) {
+  const { bot } = f
   const registry = require('minecraft-data')('26.1.2')
   const Block = require('prismarine-block')(registry)
-  const turf = entry.offset(1, -1, 0), target = entry.offset(5, 0, 1)
   let snowy = false
   const original = bot.blockAt.bind(bot)
   bot.blockAt = p => {
@@ -123,16 +121,23 @@ function agingRoute(t, lostShape = false) {
     const props = b.name === 'grass_block' ? { snowy } : {}
     const exact = Block.fromProperties(registry.blocksByName[b.name].id, props, 0)
     exact.position = b.position
-    if (lostShape && b.name === 'dirt' && k(p) === k(turf)) exact.shapes = null
+    if (lostShapeAt && b.name === 'dirt' && k(p) === k(lostShapeAt)) exact.shapes = null
     return exact
   }
   bot.registry = registry
   bot.inventory.emptySlotCount = () => 30
   for (const it of f.items) it.type = registry.itemsByName[it.name].id
+  return () => { snowy = true }
+}
+
+function agingRoute(t, lostShape = false) {
+  const f = game(t), { entry } = f
+  const turf = entry.offset(1, -1, 0), target = entry.offset(5, 0, 1)
+  const makeSnowy = useExactBlocks(f, lostShape && turf)
   for (let x = 1; x <= 6; x++) f.open(entry.offset(x, 0, 0))
   f.put(turf, 'dirt')
   f.put(target, 'andesite')
-  return { ...f, turf, target, makeSnowy: () => { snowy = true } }
+  return { ...f, turf, target, makeSnowy }
 }
 
 test('ordinary quarry refreshes only the dry full turf already walked behind the worker', async t => {
@@ -186,6 +191,116 @@ test('ordinary quarry refreshes only the dry full turf already walked behind the
       }
     })
   }
+})
+
+function longBench(t, length, direction) {
+  const f = game(t)
+  useExactBlocks(f)
+  f.open(f.entry.offset(1, 0, 0), 20)
+  const stands = [f.entry]
+  for (let i = 1; i <= length; i++) {
+    const next = f.entry.offset(0, -Math.ceil(i / 2), i * direction)
+    stands.push(next)
+    f.open(next)
+    f.put(next, i === length ? 'andesite' : 'dirt')
+    f.put(next.offset(0, -1, 0), 'dirt')
+  }
+  return { ...f, stands }
+}
+
+test('grounded completed bench treads become walking-only after the next step', async t => {
+  for (const [length, direction] of [[7, -1], [5, 1]]) await t.test(`bench of ${length}`, async t => {
+    const f = longBench(t, length, direction), { bot, stands } = f
+    const floor = stands[2].offset(0, -1, 0)
+    let trip
+    for (let n = 0; n < 80; n++) {
+      await f.tick()
+      trip = f.ctx.castleFetch?.quarryTrip
+      if (trip?.trail.some(p => k(p) === k(stands[3]))) break
+    }
+    assert.equal(k(trip.trail.at(-1)), k(stands[3]))
+    assert.deepEqual(trip.plan.witness.pos, stands.at(-1))
+    const witness = trip.plan.witness, saved = f.ctx.castle.quarryEntrance, old = trip.trail
+    f.put(floor, 'grass_block')
+    await f.tick()
+    assert.equal(trip.mode, 'face')
+    assert.equal(trip.plan.witness, witness)
+    assert.equal(f.ctx.castle.quarryEntrance, saved)
+    assert.equal(old[2].floor, bot.registry.blocksByName.dirt.defaultState)
+    assert.equal(trip.trail[2].floor, bot.registry.blocksByName.grass_block.defaultState)
+    assert.equal(await f.run(), 'done')
+    assert.equal(f.items[1].count, 1)
+    assert.equal(bot.blockAt(floor).name, 'grass_block')
+    assert.deepEqual(f.cuts.map(c => k(c.p)), stands.slice(1).map(k))
+    assert.deepEqual(bot.entity.position.floored(), f.entry)
+    assert.equal(f.ctx.castle.quarryEntrance, undefined)
+  })
+})
+
+test('a bench floor stays exact without a grounded handoff or when reused for work', async t => {
+  for (const change of ['in transit', 'standing on last', 'coasted past', 'above floor', 'reused for work', 'estate']) await t.test(change, async t => {
+    const f = longBench(t, 7, 1), { bot, stands } = f
+    const floor = stands[2].offset(0, -1, 0), later = stands[3].offset(0, -1, 0)
+    let trip
+    for (let n = 0; n < 80; n++) {
+      await f.tick()
+      trip = f.ctx.castleFetch?.quarryTrip
+      if (k(bot.entity.position.floored()) === k(stands[2])) break
+    }
+    assert.equal(k(trip.trail.at(-1)), k(stands[1]))
+    const original = trip.plan
+    assert.deepEqual(original.clearedStep.next, { ...stands[2], floor: bot.registry.blocksByName.dirt.defaultState })
+    let workFace
+    if (change === 'in transit') {
+      // The waypoint has been sent but has not settled on the certified tread.
+      bot.entity.onGround = false
+      f.put(floor, 'grass_block')
+      await f.tick()
+      assert.equal(trip.trail.some(p => k(p) === k(stands[2])), false)
+      assert.ok(f.cuts.every(c => c.name !== 'andesite'))
+      return
+    }
+    if (change === 'coasted past') {
+      // The descent crossed a valid midpoint but the body never settled on it.
+      f.open(stands[3])
+      bot.entity.position = stands[3].offset(0.5, 0, 0.5)
+      await f.tick()
+      assert.equal(k(trip.trail.at(-1)), k(stands[3]))
+      assert.ok(trip.trail.some(p => k(p) === k(stands[2])))
+      f.put(floor, 'grass_block')
+      await f.tick()
+      assert.equal(trip.mode, 'return')
+      assert.equal(bot.blockAt(stands.at(-1)).name, 'andesite')
+      return
+    }
+    if (change === 'above floor') bot.entity.position.y += 0.25
+    // A changed upcoming landing discards the original plan before its next cut.
+    if (change === 'reused for work') f.put(later, 'bedrock')
+    await f.tick()
+    assert.equal(k(trip.trail.at(-1)), k(stands[2]))
+    if (change === 'reused for work') {
+      assert.equal(trip.plan, null)
+      workFace = stands[2].offset(1, 0, 0)
+      f.put(workFace, 'andesite')
+      f.put(later, 'dirt')
+      for (let n = 0; n < 30 && !f.cuts.some(c => k(c.p) === k(workFace)); n++) await f.tick()
+      assert.ok(f.cuts.some(c => k(c.p) === k(workFace)))
+      assert.equal(trip.actionCells.get(k(floor)), null, 'the new face keeps its working stand exact')
+      assert.equal(trip.actionCells.get(k(workFace)), null, 'the rock and actual dig stay recorded')
+    }
+    if (change !== 'standing on last') {
+      for (let n = 0; n < 50 && !trip.trail.some(p => k(p) === k(stands[3])); n++) await f.tick()
+      assert.equal(k(trip.trail.at(-1)), k(stands[3]))
+    }
+    if (change === 'estate') t.mock.method(memory, 'personalSites', () =>
+      ({ homes: [{ site: floor }], farms: [], castles: [] }))
+    const before = f.cuts.length
+    f.put(floor, 'grass_block')
+    await f.tick()
+    assert.equal(trip.mode, 'return')
+    assert.equal(f.cuts.length, before)
+    assert.equal(bot.blockAt(stands.at(-1)).name, 'andesite')
+  })
 })
 
 test('a later trip segment keeps its earlier cut footing exact', async t => {
