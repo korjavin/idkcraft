@@ -883,6 +883,25 @@ function fleetPrepWaiting(bot, ctx) {
   return timeWord(bot) === 'day' && castle.nearSite(bot, st) && castle.siteLoaded(bot, st) && !fleetSurfaceReturning(bot, ctx)
 }
 
+const fleetPrepResults = new WeakMap()
+
+function fleetPrepResult(bot, ctx) {
+  if (!fleetPrepWaiting(bot, ctx)) return null
+  const last = fleetPrepResults.get(ctx), p = bot.entity.position
+  if (last?.project === ctx.castle && last.gen === stepGen(ctx) && last.dimension === bot.game?.dimension &&
+      last.x === Math.floor(p.x) && last.y === Math.floor(p.y) && last.z === Math.floor(p.z)) return last.result
+  return { state: 'deferred', reason: 'prep-recheck-pending' }
+}
+
+function reportFleetPrep(bot, ctx, result) {
+  const last = fleetPrepResults.get(ctx), p = bot.entity.position
+  fleetPrepResults.set(ctx, { project: ctx.castle, gen: stepGen(ctx), dimension: bot.game?.dimension,
+    x: Math.floor(p.x), y: Math.floor(p.y), z: Math.floor(p.z), result })
+  if (last?.project !== ctx.castle || last.result.state !== result.state || last.result.reason !== result.reason) {
+    console.log(`fleet castle waiting at site state=${result.state} reason=${result.reason}`)
+  }
+}
+
 function fleetSurfaceReturning(bot, ctx) {
   return timeWord(bot) === 'day' && require('./behaviours/gocastle').coveredFleetReturn(bot, ctx)
 }
@@ -3528,10 +3547,10 @@ function noteOutcome(ctx, step, result) {
   while (ring.length > OUTCOMES_KEPT) ring.shift()
 }
 
-function choosePrepSupply(bot, ctx, facts, prev, finished, text) {
+function choosePrepSupply(bot, ctx, facts, prev, finished, text, report) {
   if (!registered('castlefetch') || opInFlight(ctx) || bot.pathfinder?.goal) return null
   const fetch = require('./behaviours/castlefetch')
-  const supply = fetch.prepSupply(bot, ctx)
+  const supply = fetch.prepSupply(bot, ctx, report)
   if (!supply) return null
   applyChoice(bot, ctx, facts, { step: 'castlefetch', source: 'fleet-prep-supply', fsm: 'castlefetch' }, prev, finished, 'verified-project-shortage', text)
   fetch.beginPrepSupply(bot, ctx, supply)
@@ -3561,7 +3580,7 @@ function pendingAcquireBank(bot, ctx, facts) {
 // A capacity failure can make the next work step feasible without another
 // planner call. Use the existing stockpile step and give the original work
 // first refusal once its own hold is released.
-function capacityChoice(bot, ctx, facts, prev, status, finished, text, explicitPlan) {
+function capacityChoice(bot, ctx, facts, prev, status, finished, text, explicitPlan, chooseSupply) {
   const blocked = stockpileMod.capacityFailure(prev, status)
   const pending = pendingAcquireBank(bot, ctx, facts)
   if (!ctx?.capacityBank && !blocked && !pending) return null
@@ -3595,7 +3614,7 @@ function capacityChoice(bot, ctx, facts, prev, status, finished, text, explicitP
   if (!hold || (!waiting && hold.status !== status)) return null
   if (waiting && Date.now() < (hold.probeAt || 0)) return null
   if (waiting && hold.prepDrop && fleetPrepWaiting(bot, ctx) && !lowHpGated(bot, facts, ctx)) {
-    const supply = choosePrepSupply(bot, ctx, facts, prev, finished, text)
+    const supply = chooseSupply()
     if (supply) return supply
   }
   const route = stockpileMod.capacityBankRoute(bot, ctx)
@@ -3725,7 +3744,15 @@ async function decide(bot, ctx, timing) {
     console.log('goal step=chestSearch source=survival why=hungry-no-chest')
     return { action: 'chestSearch', sprint: false, source: 'goal-fsm' }
   }
-  const capacity = capacityChoice(bot, ctx, facts, prev, status, finished, text, capacityOrder)
+  // The capacity handoff has first refusal on the same prep supply pass.
+  // If banking can't run, ordinary prep must not advance the scout twice.
+  let prepResult = null
+  const chooseSupply = () => {
+    if (prepResult) return null
+    prepResult = { state: 'deferred', reason: 'work-body-busy' }
+    return choosePrepSupply(bot, ctx, facts, prev, finished, text, result => { prepResult = result })
+  }
+  const capacity = capacityChoice(bot, ctx, facts, prev, status, finished, text, capacityOrder, chooseSupply)
   if (capacity) return capacity
   const supply = ctx.castleFetch?.prepSupply
   if (supply && prev === 'castlefetch' && !finished && ctx.stepPick?.source === 'fleet-prep-supply' &&
@@ -3757,7 +3784,7 @@ async function decide(bot, ctx, timing) {
   }
   if (fleetPrepWaiting(bot, ctx) && !lowHpGated(bot, facts, ctx) && !threatNear(bot)) {
     ctx.taskPlanStep = null // only autonomous pins can reach this branch
-    const choice = choosePrepSupply(bot, ctx, facts, prev, finished, text)
+    const choice = chooseSupply()
     if (choice) return choice
     if (prev !== 'castle' || finished || ctx.stepPick?.source !== 'fleet-prep-wait') {
       // The castle wait issues no path of its own to replace an exploration walk.
@@ -3767,8 +3794,8 @@ async function decide(bot, ctx, timing) {
       }
       applyChoice(bot, ctx, facts, { step: 'castle', source: 'fleet-prep-wait', fsm: 'castle' }, prev, finished, 'prep-blocked', text)
       delete ctx.stepPick.workUntil // new material/access is reconsidered on the next tick
-      console.log('fleet castle waiting at site for workable prep or structure')
     }
+    reportFleetPrep(bot, ctx, prepResult)
     ctx.idleWhy = 'fleet-prep-wait'
     return { action: 'castle', sprint: false, source: 'goal-fsm' }
   }
@@ -3883,4 +3910,4 @@ async function decide(bot, ctx, timing) {
   return { action: ctx.step, sprint: false, source: 'goal-fsm' }
 }
 
-module.exports = { releaseWorkDwell, fleetPrepWaiting, fleetSurfaceReturning, emptyRun, emptyHeld, noteOutcome, activityChat, ACTIVITY_CHAT_MS, opInFlight, FORCES, MENU, STEP_ORDER, AUTONOMOUS_EXPLORE_RADIUS, NEED_LOGS, NEED_PLANKS, NEED_PLANKS_V1, needPlanks, timeWord, goalFacts, goalText, goalFsm, menuNames, decide, emergencyFoodDecision, chooseStep, shapeGoalMenu, stepWhy, restWhy, failHolds, registered, STEP_CRITERIA, ASK_INSTRUCTIONS, logBucket, plankBucket, siteFor, adoptHome, chatStep, STEP_CHAT_SAME_MS, gatherFailedHolds, CASTLEFETCH_RETRY_MS, CASTLEFETCH_PARK_FAILS, FORAGE_RETRY_MS, BUILD_RETRY_MS, LOW_HP_GATE_MS, lowHpGated, taskParked, PARK_FORAGE_RADIUS, packFull, homeLegVetoed, stockpileSiteBranch, GOSITE_DIST, displacedFromCastle, castleBandHome, textForce, recordOutcome, noteLoop, loopBlocked, castleGo, castleFetchWhy, acquireWhy }
+module.exports = { releaseWorkDwell, fleetPrepWaiting, fleetPrepResult, fleetSurfaceReturning, emptyRun, emptyHeld, noteOutcome, activityChat, ACTIVITY_CHAT_MS, opInFlight, FORCES, MENU, STEP_ORDER, AUTONOMOUS_EXPLORE_RADIUS, NEED_LOGS, NEED_PLANKS, NEED_PLANKS_V1, needPlanks, timeWord, goalFacts, goalText, goalFsm, menuNames, decide, emergencyFoodDecision, chooseStep, shapeGoalMenu, stepWhy, restWhy, failHolds, registered, STEP_CRITERIA, ASK_INSTRUCTIONS, logBucket, plankBucket, siteFor, adoptHome, chatStep, STEP_CHAT_SAME_MS, gatherFailedHolds, CASTLEFETCH_RETRY_MS, CASTLEFETCH_PARK_FAILS, FORAGE_RETRY_MS, BUILD_RETRY_MS, LOW_HP_GATE_MS, lowHpGated, taskParked, PARK_FORAGE_RADIUS, packFull, homeLegVetoed, stockpileSiteBranch, GOSITE_DIST, displacedFromCastle, castleBandHome, textForce, recordOutcome, noteLoop, loopBlocked, castleGo, castleFetchWhy, acquireWhy }

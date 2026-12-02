@@ -73,6 +73,50 @@ test('known prep wait offers no household unlock and ends a stale watchdog windo
   assert.equal(read.mock.callCount(), before, 'watchdog reuses the measured verdict without more site scans')
 })
 
+test('capacity, prep, menu and watchdog share the same bounded work verdict', async t => {
+  const { bot, ctx, items, read } = fleet(t)
+  const fetch = require('../src/behaviours/castlefetch')
+  const stockpile = require('../src/behaviours/stockpile')
+  items[0].count = 12
+  ctx.body = { owner: 'work' }
+  read.mock.mockImplementation(() => {
+    ctx.castleWord = { word: 'blocked', prepSupply: true }
+    return 'blocked'
+  })
+  stockpile.holdAcquireCapacity(ctx, 'stone', 'dirt')
+  t.mock.method(fetch, 'prepStoneNeed', () => 1)
+  t.mock.method(stockpile, 'acquireCanResume', () => false)
+  const bank = t.mock.method(stockpile, 'capacityBankRoute', () => null)
+  let verdict = { state: 'searching', reason: 'source-protected' }
+  const scout = t.mock.method(fetch, 'prepSupply', (_bot, _ctx, report) => {
+    report(verdict)
+    return null
+  })
+
+  assert.equal((await goal.decide(bot, ctx)).action, 'castle')
+  assert.equal(bank.mock.callCount(), 1)
+  assert.equal(scout.mock.callCount(), 1)
+  assert.deepEqual(goal.fleetPrepResult(bot, ctx), verdict)
+  assert.match(goalOptions(bot, ctx, 'castle')[0].criterion, /continue the bounded local work search.*source-protected/)
+  task.taskTick(bot, ctx)
+  task.taskTick(bot, ctx)
+  assert.equal(scout.mock.callCount(), 1)
+
+  verdict = { state: 'exhausted', reason: 'no-source' }
+  assert.equal((await goal.decide(bot, ctx)).action, 'castle')
+  assert.equal(scout.mock.callCount(), 2)
+  assert.deepEqual(goal.fleetPrepResult(bot, ctx), verdict)
+  assert.match(goalOptions(bot, ctx, 'castle')[0].criterion, /recheck local prep.*no-source/)
+  assert.equal((await goal.decide(bot, ctx)).action, 'castle')
+  const reports = console.log.mock.calls.map(call => call.arguments[0]).filter(line => line?.startsWith('fleet castle waiting at site state='))
+  assert.deepEqual(reports, [
+    'fleet castle waiting at site state=searching reason=source-protected',
+    'fleet castle waiting at site state=exhausted reason=no-source',
+  ])
+  bot.entity.position.x++
+  assert.equal(goal.fleetPrepResult(bot, ctx).reason, 'prep-recheck-pending')
+})
+
 test('a late solo house answer cannot redirect funded shared work on the normal ticker', async t => {
   t.mock.method(console, 'log', () => {})
   const { setup, names, owner } = require('./fixtures/fleet-castle')

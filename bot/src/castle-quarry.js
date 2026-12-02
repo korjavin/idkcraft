@@ -103,7 +103,7 @@ function offerFitsPack(bot, offer, ctx) {
   return true
 }
 
-function exposed(bot, ctx, p, skip, path) {
+function exposed(bot, ctx, p, skip, path, admit) {
   for (const [dx, dz] of DIR) for (const dy of [0, 1, -1]) {
     const pos = T.shift(p, dx, dy, dz)
     const b = T.at(bot, pos)
@@ -113,14 +113,15 @@ function exposed(bot, ctx, p, skip, path) {
     if (!firm(below) && !(dy === 1 && T.air(below) && firm(T.at(bot, T.shift(pos, 0, -2))))) continue
     if (dy < 0 && (!T.air(T.at(bot, T.shift(pos, 0, 1))) || !T.air(T.at(bot, T.shift(pos, 0, 2))))) continue
     const support = firm(below) ? below : T.at(bot, T.shift(pos, 0, -2))
-    return { pos, state: b.stateId, support: support.position, floor: support.stateId, side: dy < 0 ? new Vec3(0, 1, 0) : new Vec3(-dx, 0, -dz) }
+    const face = { pos, state: b.stateId, support: support.position, floor: support.stateId, side: dy < 0 ? new Vec3(0, 1, 0) : new Vec3(-dx, 0, -dz) }
+    if (!admit || admit(face)) return face
   }
 }
 
 // On a soil plain, look ahead through a bounded amount of overburden for
 // actual rock. Plan each stair before the first cut. Each old tread stays
 // solid, and each new landing must be confirmed again before walking on it.
-function bench(bot, ctx, p, skip, path) {
+function bench(bot, ctx, p, skip, path, admit) {
   for (const [dx, dz] of DIR) {
     const steps = []
     let prev = p
@@ -144,7 +145,12 @@ function bench(bot, ctx, p, skip, path) {
       }
       if (!valid || (!steps.length && !cuts.length)) break
       steps.push({ next: { x: next.x, y: next.y, z: next.z, floor: floor.stateId }, cuts })
-      if (witness) return { steps, witness }
+      if (witness) {
+        const plan = { steps, witness }
+        if (!admit || admit(plan)) return plan
+        // A deeper seam in this direction would still need these cuts.
+        break
+      }
       prev = next
     }
   }
@@ -161,9 +167,15 @@ function pathTo(node) {
   return path.reverse()
 }
 
-function scan(bot, ctx, q, mode) {
+function scan(bot, ctx, q, mode, admit) {
   const scan = q.search
   const stop = performance.now() + 8
+  if (admit && scan.bench && !admit(scan.bench)) {
+    // A formerly usable bench can go stale between slices. Check the
+    // visited prefix again, since keeping it skipped other benches there.
+    scan.bench = null
+    scan.index = 0
+  }
   do {
     const node = scan.queue[scan.index++]
     const p = node.p
@@ -171,10 +183,10 @@ function scan(bot, ctx, q, mode) {
     if (mode === 'face') {
       const path = pathTo(node)
       const guarded = q.trail.concat(path)
-      const face = exposed(bot, ctx, p, q.skip, guarded)
+      const face = exposed(bot, ctx, p, q.skip, guarded, admit && (face => admit({ path, face })))
       if (face) return { path, face }
       if (!scan.bench) {
-        const plan = bench(bot, ctx, p, q.skip, guarded)
+        const plan = bench(bot, ctx, p, q.skip, guarded, admit && (plan => admit({ path, ...plan })))
         if (plan) scan.bench = { path, ...plan }
       }
       if (scan.bench && scan.index >= 64) return scan.bench
@@ -248,36 +260,73 @@ function supplyPolicy(bot, ctx) {
     !require('./behaviours/castle').savedEstateDeny(bot, ctx, p, estates)
 }
 
-function sourceOpen(bot, ctx, plan) {
-  const allowed = supplyPolicy(bot, ctx)
+function sourceRefusal(bot, ctx, plan, allowed) {
   const cells = plan.face ? [plan.face] : plan.steps.flatMap(step => step.cuts)
-  return !T.routeObstruction(bot, plan.path) && cells.every(c =>
-    allowed(c.pos) && T.at(bot, c.pos)?.stateId === c.state && canCut(bot, ctx, c.pos, plan.path))
+  for (const cut of cells) {
+    if (!allowed(cut.pos)) return 'source-protected'
+    if (T.at(bot, cut.pos)?.stateId !== cut.state || T.at(bot, cut.support)?.stateId !== cut.floor ||
+        !canCut(bot, ctx, cut.pos, plan.path)) return 'source-cut-changed'
+  }
+  return null
 }
 
-function supplyOffer(bot, ctx, now = Date.now(), departure = null, prior = null) {
+function sourceOpen(bot, ctx, plan) {
+  return !T.routeObstruction(bot, plan.path) && !sourceRefusal(bot, ctx, plan, supplyPolicy(bot, ctx))
+}
+
+function supplyAdmission(bot, ctx, pack, report) {
+  let allowed
+  const routeOpen = new WeakMap()
+  return plan => {
+    const refused = sourceRefusal(bot, ctx, plan, allowed ||= supplyPolicy(bot, ctx))
+    if (refused) {
+      report?.(refused)
+      return false
+    }
+    if (pack && !offerFitsPack(bot, { plan }, pack === 'reserve' ? ctx : undefined)) {
+      report?.('source-drop-does-not-fit')
+      return false
+    }
+    if (!routeOpen.has(plan.path)) routeOpen.set(plan.path, !T.routeObstruction(bot, plan.path))
+    if (!routeOpen.get(plan.path)) report?.('source-route-changed')
+    return routeOpen.get(plan.path)
+  }
+}
+
+function supplyOffer(bot, ctx, { now = Date.now(), departure = null, prior = null, pack = null } = {}) {
   const pos = T.feet(bot), world = T.identity(bot)
-  if (!world || !pos || !bot.entity.onGround || !bot.supportsGuardedDig || !toolPrep.carried(bot, PICK)) return null
+  if (!world || !pos || !bot.entity.onGround) return { state: 'deferred', reason: 'no-grounded-stance' }
+  if (!bot.supportsGuardedDig || !toolPrep.carried(bot, PICK)) return { state: 'deferred', reason: 'no-guarded-pickaxe' }
   const here = T.stance(bot, pos)
   const entry = here || (departure && T.stance(bot, departure))
-  if (!entry || !outdoor(bot, entry)) return null
+  if (!entry || !outdoor(bot, entry)) return { state: 'deferred', reason: 'no-outdoor-entrance' }
+  const gen = stepGen(ctx)
+  const shape = item => `${item?.name}:${item?.count}:${item?.stackSize}:${!!item?.enchants?.some(e => e.name === 'silk_touch')}`
+  const packKey = pack && [pack, pack === 'reserve' && reserveCorner(bot, ctx), shape(bot.heldItem), ...bot.inventory.items().map(shape).sort()].join('|')
   let scout = supplyScouts.get(bot)
-  if (!scout || scout.prior !== prior || scout.project !== ctx.castle || scout.world !== world || !T.same(entry, scout.entry) || entry.floor !== scout.entry.floor || now >= scout.retryAt) {
-    scout = { prior, project: ctx.castle, world, entry, search: search(entry), skip: new Set(prior?.cuts), trail: [entry], retryAt: Infinity }
+  if (!scout || scout.prior !== prior || scout.packKey !== packKey || scout.gen !== gen || scout.project !== ctx.castle || scout.world !== world ||
+      !T.same(pos, scout.pos) || !T.same(entry, scout.entry) || entry.floor !== scout.entry.floor || now >= scout.retryAt) {
+    scout = { prior, packKey, gen, project: ctx.castle, world, pos, entry, search: search(entry), skip: new Set(prior?.cuts), trail: [entry], retryAt: Infinity }
     supplyScouts.set(bot, scout)
   }
-  if (!scout.search) return null
-  const found = scan(bot, ctx, scout, 'face')
-  if (found === null) return null
+  if (!scout.search) return scout.result
+  // Reject individual candidates while the frontier still exists. Other
+  // faces of this very stance may be legal and fit a different drop stack.
+  const admit = supplyAdmission(bot, ctx, pack, reason => { scout.rejected = reason })
+  const found = scan(bot, ctx, scout, 'face', admit)
+  if (found === null) return { state: 'searching', reason: scout.rejected || 'scanning-source-frontier' }
+  const reason = scout.search.queue.length >= MAX_NODES ? 'source-scan-limit' : scout.rejected || 'no-source'
+  scout.result = found ? { state: 'deferred', reason: 'previous-offer-rescan' } : { state: 'exhausted', reason }
   scout.search = null
   scout.retryAt = now + STALL_MS
-  if (!found || !sourceOpen(bot, ctx, found)) return null
-  return { entry, plan: found, world, project: ctx.castle, departure: here ? null : departure, prior }
+  if (!found) return scout.result
+  return { state: 'ready', offer: { entry, plan: found, world, project: ctx.castle, departure: here ? null : departure, prior, pack } }
 }
 
 function offerOpen(bot, ctx, offer) {
   if (offer.prior && (failedSupply(bot, ctx) !== offer.prior || isParked(ctx, 'stone') || ctx.loopBlocked?.stone > Date.now() ||
-      !ordinaryStorageWork(ctx) || ctx.retreat || ctx.inShelter || bot.isSleeping || !offerFitsPack(bot, offer, ctx))) return false
+      !ordinaryStorageWork(ctx) || ctx.retreat || ctx.inShelter || bot.isSleeping)) return false
+  if ((offer.pack || offer.prior) && !offerFitsPack(bot, offer, offer.pack === 'stacks' ? undefined : ctx)) return false
   return offer.project === ctx.castle && offer.world === T.identity(bot) &&
     T.stance(bot, offer.entry)?.floor === offer.entry.floor && outdoor(bot, offer.entry) && sourceOpen(bot, ctx, offer.plan)
 }
@@ -609,7 +658,8 @@ function tick(bot, ctx, f, need, batchReady, now = Date.now()) {
     const start = pos && bot.entity.onGround && T.stance(bot, pos)
     if (!start) return 'failed:quarry-no-stance'
     q.search ||= search(start)
-    const found = scan(bot, ctx, q, q.mode)
+    const admit = q.mode === 'face' && f.prepSupply && supplyAdmission(bot, ctx, f.prepSupply.offer.pack)
+    const found = scan(bot, ctx, q, q.mode, admit)
     if (found === null) return 'running'
     q.search = null
     if (!found) {

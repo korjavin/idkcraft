@@ -3224,27 +3224,31 @@ function digTick(bot, ctx, f, d) {
   }, () => { try { f.dug = (f.dug | 0) + 1; if (below) f.pickup = below } catch (_) { /* counter best-effort */ } })
 }
 
-function prepSupply(bot, ctx) {
+function prepSupply(bot, ctx, report) {
+  const wait = (state, reason) => {
+    report?.({ state, reason })
+    return null
+  }
   const st = ctx.castle
-  if (!ctx.castleWord?.prepSupply || st?.phase !== 'prep' || !st.fleetProject || st.quarryEntrance ||
-      !bot.supportsGuardedDig || !toolPrep.carried(bot, { kind: 'pickaxe', tier: 0 }) ||
-      !roomForDrop(bot, ctx) || ctx.loopBlocked?.stone > Date.now()) return null
+  if (!ctx.castleWord?.prepSupply || st?.phase !== 'prep' || !st.fleetProject) return wait('deferred', 'prep-access-unverified')
+  if (st.quarryEntrance) return wait('deferred', 'quarry-return-owed')
   const have = castleMod.held(bot, 'stone'), reserve = castleMod.reserveOf('stone')
-  if (have > reserve) return null
+  if (have > reserve) return wait('exhausted', 'stone-reserve-met')
+  if (!roomForDrop(bot, ctx)) return wait('deferred', 'no-drop-room')
+  const now = Date.now()
+  if (ctx.loopBlocked?.stone > now) return wait('deferred', 'stone-loop-hold')
   const quarry = require('../castle-quarry')
   const held = holdFor(bot, ctx, 'stone')
   const prior = held && !isParked(ctx, 'stone') ? quarry.failedSupply(bot, ctx) : null
-  if (held && !prior) return null
-  const offer = quarry.supplyOffer(bot, ctx, Date.now(), ctx.castleWord.departure, prior)
-  if (offer && prior && !quarry.offerFitsPack(bot, offer, ctx)) return null
-  if (!offer) return null
+  if (held && !prior) return wait('deferred', 'stone-fetch-hold')
   const hold = stockpileMod.acquireCapacity(ctx, 'stone')
+  const pack = prior ? 'reserve' : hold?.prepDrop && !stockpileMod.acquireCanResume(bot, ctx, hold) ? 'stacks' : null
+  const { offer, state, reason } = quarry.supplyOffer(bot, ctx, { now, departure: ctx.castleWord.departure, prior, pack })
+  if (!offer) return wait(state, reason)
   const need = prepStoneNeed(bot, st, have)
-  if (need && hold?.prepDrop) {
-    if (!stockpileMod.acquireCanResume(bot, ctx, hold) && !require('../castle-quarry').offerFitsPack(bot, offer)) return null
-    stockpileMod.releaseAcquireCapacity(ctx, hold)
-  }
-  return need ? { offer, start: have, need } : null
+  if (!need) return wait('exhausted', 'no-loaded-stone-demand')
+  if (hold?.prepDrop) stockpileMod.releaseAcquireCapacity(ctx, hold)
+  return { offer, start: have, need }
 }
 
 function prepStoneNeed(bot, st, have) {

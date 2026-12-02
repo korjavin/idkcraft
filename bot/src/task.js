@@ -4146,12 +4146,13 @@ function taskTick(bot, ctx, now = Date.now()) {
     const t = ctx.task
     const kind = goalKind(ctx)
     const surfaceReturn = kind === 'castle' && require('./goal').fleetSurfaceReturning(bot, ctx)
-    const prepWait = !surfaceReturn && kind === 'castle' && require('./goal').fleetPrepWaiting(bot, ctx)
+    const prepWait = !surfaceReturn && kind === 'castle' && require('./goal').fleetPrepResult(bot, ctx)
     // Commitment window accounting first (vmzq.21): preempts and pauses
     // apply on every tick, eligible or not, active task or none.
     try {
       if ((prepWait || surfaceReturn) && ctx.goal?.commit?.kind === 'castle') {
-        endCommit(bot, ctx, kind, t[kind], ctx.goal.commit, surfaceReturn ? 'preempted:surface-return' : 'preempted:prep-wait', now)
+        const why = surfaceReturn ? 'preempted:surface-return' : `preempted:prep-wait:${prepWait.state}`
+        endCommit(bot, ctx, kind, t[kind], ctx.goal.commit, why, now)
       } else commitTickTop(bot, ctx, now)
     } catch (_) { /* window best-effort */ }
     if (kind) {

@@ -317,8 +317,10 @@ function plainSteps(bot, ctx, kind = null) {
 // Full option list for a goal kind. `logSkip` collects unavailable reasons
 // (the caller logs them). Returns [{ id, step, unlock, criterion }].
 function goalOptions(bot, ctx, kind, logSkip = null) {
-  if (kind === 'castle' && require('./goal').fleetPrepWaiting(bot, ctx)) {
-    return [{ id: 'castle', step: 'castle', unlock: null, criterion: 'recheck local prep and structural access' }]
+  const prep = kind === 'castle' && require('./goal').fleetPrepResult(bot, ctx)
+  if (prep) {
+    const action = prep.state === 'searching' ? 'continue the bounded local work search' : 'recheck local prep and structural access'
+    return [{ id: 'castle', step: 'castle', unlock: null, criterion: `${action} (${prep.reason})` }]
   }
   const out = []
   const skip = (id, why) => {
