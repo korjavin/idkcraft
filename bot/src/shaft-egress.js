@@ -2,7 +2,7 @@
 
 const { Vec3 } = require('vec3')
 const { setTimeout: delay } = require('node:timers/promises')
-const { terrain: T } = require('./temporary-egress')
+const { terrain: T, noteQuarryRelease } = require('./temporary-egress')
 const record = require('./shaft-egress-record')
 const shallow = require('./shallow-shaft')
 const incident = require('./shaft-incident-repair')
@@ -1191,8 +1191,16 @@ function dig(bot, ctx, s, target, here, now, opening = false) {
   })
 }
 
+function announceQuarryRelease(bot, ctx, j) {
+  if (j.shallow || !j.opened || j.supports.length || !ctx.castle?.quarryEntrance || !ownedJournal(bot, ctx, j) ||
+      !fleet.isCurrent(bot, ctx.castle) || !grounded(bot, j.exit)) return
+  for (let y = j.base.y; y < j.cap.y; y++) if (!exactAir(bot, atY(j.base, y))) return
+  noteQuarryRelease(bot, ctx, j.exit)
+}
+
 function restore(bot, ctx, s, now) {
   const j = s.job
+  const project = ctx.castle, entry = project?.quarryEntrance, gen = stepGen(ctx)
   const material = item(bot, j.cap.name) || (j.shallow && item(bot, 'dirt'))
   const refCell = j.capRef || { ...T.shift(j.landing, 0, -1), state: j.landing.floor }
   const ref = T.at(bot, refCell)
@@ -1207,6 +1215,7 @@ function restore(bot, ctx, s, now) {
     if (j.shallow && j.world === T.identity(bot) && reclosed(bot, j)) {
       if (save(bot, s, { ...j, observing: true, pending: null })) console.log('shallow shaft resealed; observing original cap and footing')
     } else if (j.world === T.identity(bot) && matches(bot, j.cap) && save(bot, s, null)) {
+      if (ctx.castle === project && project?.quarryEntrance === entry && stepGen(ctx) === gen) announceQuarryRelease(bot, ctx, j)
       console.log(`shaft egress restored ${T.key(j.cap)} and removed the climbing supports`)
     }
   })
@@ -1220,6 +1229,7 @@ function retryPending(bot, ctx, s, now) {
   const reset = changes => save(bot, s, { ...j, ...changes, pending: null })
   if (j.shallow && op === 'restore' && reclosed(bot, j)) return reset({ observing: true })
   if (op === 'restore' && matches(bot, j.cap) && save(bot, s, null)) {
+    announceQuarryRelease(bot, ctx, j)
     console.log(`shaft egress re-observed exact restoration ${T.key(j.cap)}`)
     return true
   }

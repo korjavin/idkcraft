@@ -27,6 +27,7 @@ const MAX_STANCES = 128
 const SAMPLE_GAP_MS = 750 // more than seven bridge state polls without an observation
 const quarry = new WeakMap()
 const sessions = new WeakMap()
+const quarryReleases = new WeakMap()
 
 const key = (p) => `${p.x},${p.y},${p.z}`
 const shift = (p, x = 0, y = 0, z = 0) => new Vec3(p.x + x, p.y + y, p.z + z)
@@ -355,6 +356,7 @@ function clearWalk(bot, ctx) {
 }
 
 function suspend(bot, ctx) {
+  quarryReleases.delete(ctx)
   if (!ctx.work || ctx.paused || ctx.lead) {
     const q = quarry.get(ctx)
     if (q?.mine) endQuarry(bot, ctx, q.mine)
@@ -613,6 +615,7 @@ function held(bot, ctx, now = Date.now()) {
 
 // A checked trip has physically reached a verified outdoor entrance.
 function reachedEntrance(bot, ctx) {
+  quarryReleases.delete(ctx)
   const prior = quarry.get(ctx)
   if (prior && !prior.mine && prior.bot === bot && prior.world === identity(bot) && prior.project === ctx.castle) {
     prior.detach?.()
@@ -620,6 +623,30 @@ function reachedEntrance(bot, ctx) {
   }
 }
 
+// The shaft owner writes this only after checking and retiring the restored
+// job. It conveys a new origin for a read-only search, with no edit rights.
+function noteQuarryRelease(bot, ctx, exit, now = Date.now()) {
+  const project = ctx.castle, entry = project?.quarryEntrance, world = identity(bot)
+  if (!entry || !world || entry.world !== world || bot.entity?.onGround !== true || !same(feet(bot), exit) ||
+      Math.abs(bot.entity.position.y - exit.y) >= 0.02) return
+  const stand = stance(bot, exit)
+  if (!stand || stand.floor !== exit.floor) return
+  quarryReleases.set(ctx, { bot, project, fleetId: project.fleetId, fleetProject: project.fleetProject,
+    world, entry, saved: { ...entry }, stand, gen: stepGen(ctx), now })
+}
+
+function takeQuarryRelease(bot, ctx, stand) {
+  const wake = quarryReleases.get(ctx)
+  if (!wake) return null
+  quarryReleases.delete(ctx)
+  const project = ctx.castle, entry = project?.quarryEntrance
+  return wake.bot === bot && wake.project === project && wake.fleetId === project.fleetId && wake.fleetProject === project.fleetProject &&
+    wake.world === identity(bot) && wake.gen === stepGen(ctx) && bot.entity?.onGround === true &&
+    Math.abs(bot.entity.position.y - stand.y) < 0.02 &&
+    wake.entry === entry && same(wake.saved, entry) && wake.saved.floor === entry.floor && wake.saved.world === entry.world &&
+    same(wake.stand, stand) && wake.stand.floor === stand.floor ? wake.now : null
+}
+
 const terrain = { identity, key, shift, same, feet, at, air, solid, stance, stepClear, routeObstruction, routeOccupied, occupied, clearEstate, routes, waypoint, clearWalk }
 
-module.exports = { terrain, reachedEntrance, noteQuarry, beginQuarry, endQuarry, isQuarryReturn, start, retry, maintain, suspend, held }
+module.exports = { terrain, reachedEntrance, noteQuarryRelease, takeQuarryRelease, noteQuarry, beginQuarry, endQuarry, isQuarryReturn, start, retry, maintain, suspend, held }

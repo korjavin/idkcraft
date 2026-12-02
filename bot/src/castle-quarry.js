@@ -5,7 +5,7 @@
 // after its last block update. Search never gives Baritone a mining goal.
 const { Vec3 } = require('vec3')
 const { performance } = require('node:perf_hooks')
-const { terrain: T, reachedEntrance } = require('./temporary-egress')
+const { terrain: T, reachedEntrance, takeQuarryRelease } = require('./temporary-egress')
 const { fullBlock } = require('./block-shape')
 const memory = require('./memory')
 const castle = require('./castle')
@@ -733,7 +733,7 @@ function tick(bot, ctx, f, need, batchReady, now = Date.now()) {
 
 // An interrupted leg retains only its entrance in the bot's own castle
 // memory. A new process walks a freshly proved route; it never replays cuts.
-function resume(bot, ctx, now) {
+function resume(bot, ctx, now, repairReleased) {
   const entry = ctx.castle?.quarryEntrance
   if (!entry || (ctx.step === 'castlefetch' && ctx.castleFetch?.quarryTrip?.gen === stepGen(ctx)) || !ordinaryStorageWork(ctx) || ctx.retreat || ctx.inShelter ||
       ctx.castle.parked || ctx.toolPrepActive || ctx.castleBuildFlight || ctx.castleFetchInFlight ||
@@ -752,13 +752,20 @@ function resume(bot, ctx, now) {
     return null
   }
   let q = resumes.get(ctx)
-  if (q?.entry !== entry) {
-    q = { mode: 'return', entry }
+  if (q?.entry !== entry || q.bot !== bot || q.project !== ctx.castle) {
+    q = { mode: 'return', entry, bot, project: ctx.castle }
     resumes.set(ctx, q)
   }
-  if (now < (q.retryAt || 0)) return null
+  const releasedAt = repairReleased ? takeQuarryRelease(bot, ctx, start) : null
+  if (now < (q.retryAt || 0)) {
+    if (releasedAt === null || releasedAt < q.failedAt || releasedAt > now || T.same(q.failedFrom, start) ||
+        !outdoor(bot, start) || !entranceReady(bot, entry) || !repairReleased()) return null
+    q.retryAt = 0
+  }
+  let failedFrom = start
   if (!q.plan) {
     q.search ||= search(start)
+    failedFrom = q.search.queue[0].p
     const result = scan(bot, ctx, q, 'return')
     if (result === null) return true
     q.search = null
@@ -767,6 +774,8 @@ function resume(bot, ctx, now) {
   if (q.plan && walking(bot, ctx, q, now) !== 'blocked') return true
   T.clearWalk(bot, ctx)
   q.plan = null
+  q.failedFrom = failedFrom
+  q.failedAt = now
   q.retryAt = now + 30000
   return null
 }

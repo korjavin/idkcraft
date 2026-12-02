@@ -520,6 +520,95 @@ test('a process restart returns a partially funded leg to its saved entrance bef
   assert.equal(JSON.parse(fs.readFileSync(process.env.BOT_MEMORY_FILE)).castle.quarryEntrance, undefined)
 })
 
+function warmQuarryReturn(t) {
+  const f = game(t)
+  const interior = f.entry.offset(4, -4, 0), exterior = f.entry.offset(-1, 0, 0)
+  f.open(interior, 1)
+  f.open(exterior, 20)
+  const terrain = egress.terrain
+  const entrance = { ...terrain.stance(f.bot, f.entry), world: terrain.identity(f.bot) }
+  const returning = { work: true, step: 'castle', stepStatus: 'running', castle: { ...f.ctx.castle, quarryEntrance: entrance } }
+  const move = p => { f.bot.entity.position = p.offset(0.5, 0, 0.5) }
+  const at = Date.now()
+
+  move(interior)
+  assert.equal(enclosed.tick(f.bot, returning, at, quarry.resume), false)
+  f.bot.entity.position.x += 0.2
+  assert.equal(enclosed.tick(f.bot, returning, at + 500, quarry.resume), false)
+  assert.equal(f.goals.length, 0)
+  assert.equal(returning.castle.quarryEntrance, entrance)
+
+  return { ...f, interior, exterior, entrance, returning, move, at, terrain }
+}
+
+test('a failed enclosed quarry search does not hold a newly grounded exterior after confirmed cleanup', t => {
+  const f = warmQuarryReturn(t)
+  const { exterior, entrance, returning, move, at, terrain } = f
+
+  move(exterior)
+  const control = { ...returning, castle: { ...returning.castle } }
+  assert.equal(enclosed.tick(f.bot, control, at + 1000, quarry.resume), true)
+  assert.deepEqual(f.goals.at(-1).p, f.entry)
+  f.bot.pathfinder.setGoal(null)
+
+  assert.equal(enclosed.tick(f.bot, returning, at + 1000, quarry.resume), false, 'changed footing alone gives no early retry')
+  egress.noteQuarryRelease(f.bot, returning, terrain.stance(f.bot, exterior), at + 1000)
+  assert.equal(enclosed.tick(f.bot, returning, at + 1000, quarry.resume), true)
+  assert.deepEqual(f.goals.at(-1).p, f.entry)
+  assert.equal(f.goals.at(-1).flags.allowBreak, 'false')
+  assert.equal(f.goals.at(-1).flags.allowPlace, 'false')
+  assert.equal(returning.castle.quarryEntrance, entrance, 'the real entry has yet to be reached')
+  move(f.entry)
+  enclosed.tick(f.bot, returning, at + 1500, quarry.resume)
+  assert.equal(returning.castle.quarryEntrance, undefined)
+  assert.deepEqual(f.cuts, [])
+})
+
+test('the retry hold remains when a receipt repeats the failed cell at a different fractional pose', t => {
+  const f = warmQuarryReturn(t)
+  const { interior, entrance, returning, at, terrain } = f
+  for (let i = 0; i < 4; i++) f.open(interior.offset(-i, i, 0), 30)
+  egress.noteQuarryRelease(f.bot, returning, terrain.stance(f.bot, interior), at + 1000)
+  assert.equal(enclosed.tick(f.bot, returning, at + 1000, quarry.resume), false)
+  assert.equal(f.goals.length, 0)
+  assert.equal(returning.castle.quarryEntrance, entrance)
+  assert.equal(enclosed.tick(f.bot, returning, at + 31000, quarry.resume), true)
+  assert.equal(f.goals.length, 1)
+  assert.deepEqual(f.cuts, [])
+})
+
+test('confirmed release cannot bypass an active repair, changed route, or interrupted authority', async t => {
+  for (const change of ['active repair', 'exit floor', 'entrance floor', 'saved entry', 'interruption', 'not grounded']) {
+    await t.test(change, st => {
+      const f = warmQuarryReturn(st)
+      const { exterior, entrance, returning, move, at, terrain } = f
+      move(exterior)
+      const stand = terrain.stance(f.bot, exterior)
+      if (change === 'not grounded') f.bot.entity.onGround = false
+      egress.noteQuarryRelease(f.bot, returning, stand, at + 1000)
+      f.bot.entity.onGround = true
+      let repairPending = change === 'active repair'
+      st.mock.method(require('../src/shaft-egress'), 'reserved', () => repairPending)
+      if (change === 'exit floor') f.put(exterior.offset(0, -1, 0), 'dirt')
+      if (change === 'entrance floor') f.put(f.entry.offset(0, -1, 0), 'dirt')
+      if (change === 'saved entry') entrance.floor++
+      if (change === 'interruption') egress.suspend(f.bot, returning)
+      assert.equal(enclosed.tick(f.bot, returning, at + 1000, quarry.resume), false)
+      assert.equal(f.goals.length, 0)
+      assert.equal(returning.castle.quarryEntrance, entrance)
+      assert.deepEqual(f.cuts, [])
+
+      repairPending = false
+      f.put(exterior.offset(0, -1, 0), 'bedrock')
+      f.put(f.entry.offset(0, -1, 0), 'bedrock')
+      if (change === 'saved entry') entrance.floor--
+      assert.equal(enclosed.tick(f.bot, returning, at + 1500, quarry.resume), false, 'the refused receipt is not replayed')
+      assert.equal(enclosed.tick(f.bot, returning, at + 31000, quarry.resume), true)
+      assert.deepEqual(f.goals.at(-1).p, f.entry)
+    })
+  }
+})
+
 test('no safe quarry stamps the site so a known castle chest can supply the next leg', async t => {
   const f = game(t)
   assert.equal(await f.run(), 'failed:quarry-no-supply')
