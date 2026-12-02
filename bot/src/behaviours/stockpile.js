@@ -17,6 +17,8 @@ const { Vec3 } = require('vec3')
 const { countItems } = require('../perception')
 const metrics = require('../metrics')
 const residence = require('../residence')
+const foodStock = require('../food-chest-stock')
+const { worldDimensionKey } = require('../memory-location')
 const { failReason, stepDone, stepFailed, stepGen } = require('../step')
 const { CHEST_SPOTS, CHEST_SPOTS_V2 } = residence
 // Pack room reads and the adopted-chest window live in packroom.js
@@ -1144,6 +1146,7 @@ function filterChests(bot, list, home, seen, radius) {
 // never hide another peer's nearby chest (revmux 01 core-2).
 // Re-read at most once per SAVE_MIN_MS, like the castles precedent.
 // Deferred require (memory -> resources -> castle; never the reverse).
+const legacyFoodReads = new WeakMap()
 function refreshPeerChests(bot, ctx, now) {
   try {
     if (!ctx || typeof ctx !== 'object') return []
@@ -1154,6 +1157,8 @@ function refreshPeerChests(bot, ctx, now) {
     if (Array.isArray(ctx.peerChests) && typeof ctx.peerChestsAt === 'number' && t - ctx.peerChestsAt < window) return ctx.peerChests
     const out = []
     const seen = new Set()
+    const stock = new Map()
+    const scope = bot && worldDimensionKey(bot)
     if (mem && bot) {
       try {
         const own = mem.fileFor(process.env, bot && bot.username)
@@ -1168,6 +1173,11 @@ function refreshPeerChests(bot, ctx, now) {
             const doc = JSON.parse(require('node:fs').readFileSync(f, 'utf8'))
             if (!doc || typeof doc !== 'object') continue
             if (!world || doc.world !== world) continue
+            if (scope && doc.v === 1 && Array.isArray(doc.chests)) {
+              for (const row of doc.chests.slice(0, CHEST_SIGHT_MAX)) {
+                if (row?.foodScope === scope) foodStock.addRead(stock, row, t)
+              }
+            }
             for (const c of mem.chestSpotsOf(doc.chests)) {
               const k = chestKeyOf(c)
               if (k === null || seen.has(k)) continue
@@ -1180,10 +1190,50 @@ function refreshPeerChests(bot, ctx, now) {
     }
     ctx.peerChests = out
     ctx.peerChestsAt = t
+    legacyFoodReads.set(ctx, { scope, stock })
     return out
   } catch (_) {
     return []
   }
+}
+
+// Only survival uses the shared contents. Sightings and local path stamps
+// keep their original meaning for bring orders and other stockpile clients.
+function foodChestView(bot, ctx) {
+  const now = Date.now()
+  const peers = refreshPeerChests(bot, ctx, now)
+  const scope = worldDimensionKey(bot)
+  const own = new Map(), reads = new Map(), local = new Map(), positions = new Map()
+  for (const p of ctx.chests || []) {
+    const key = chestKeyOf(p)
+    if (key === null) continue
+    local.set(key, p)
+    positions.set(key, p)
+    if (p.foodScope === undefined || (scope && p.foodScope === scope)) {
+      foodStock.addRead(own, p, now)
+      foodStock.addRead(reads, p, now)
+    }
+  }
+  for (const p of foodStock.read(bot, now).values()) foodStock.addRead(reads, p, now)
+  const legacy = legacyFoodReads.get(ctx)
+  if (legacy?.scope === scope) for (const p of legacy.stock.values()) foodStock.addRead(reads, p, now)
+  for (const p of [...peers, ...reads.values()]) {
+    const key = chestKeyOf(p)
+    if (!positions.has(key)) positions.set(key, p)
+  }
+  const hope = (pos, wants) => {
+    const key = chestKeyOf(pos)
+    const failAt = local.get(key)?.failAt
+    if (foodStock.recent(failAt, now) && !(own.get(key)?.at > failAt)) return 0
+    try {
+      const b = bot.blockAt(new Vec3(pos.x, pos.y, pos.z))
+      if (typeof b?.name === 'string' && !['chest', 'trapped_chest', 'barrel'].includes(b.name)) return 0
+    } catch (_) { /* no loaded observation */ }
+    const observation = reads.get(key)
+    return observation ? (Object.keys(observation.contents).some(wants) ? 2 : 0) : 1
+  }
+  const nearby = (seen, radius) => filterChests(bot, [...positions.values()], ctx.home?.chest, seen, radius)
+  return { reads, own, hope, nearby }
 }
 
 // Own sightings plus peer sightings (qwyl), deduped, same near-first
@@ -2736,6 +2786,7 @@ module.exports.refreshPeerChests = refreshPeerChests
 module.exports.chestKeyOf = chestKeyOf
 module.exports.markChestSeen = markChestSeen
 module.exports.chestHope = chestHope
+module.exports.foodChestView = foodChestView
 module.exports.markChestFailed = markChestFailed
 module.exports.CHEST_STALE_MS = CHEST_STALE_MS
 module.exports.NEARBY_CHEST_RADIUS = NEARBY_CHEST_RADIUS

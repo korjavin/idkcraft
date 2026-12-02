@@ -11,6 +11,8 @@
 const { orderedFarmPending } = require('../farm-order')
 const { countItems } = require('../perception')
 const { Vec3 } = require('vec3')
+const foodStock = require('../food-chest-stock')
+const { worldDimensionKey } = require('../memory-location')
 
 // Wood ceiling (idkcraft-g0z.26): while the castle is open the pack keeps
 // one stack of planks and one gather load of logs — enough for any single
@@ -182,7 +184,7 @@ async function withChest(bot, ctx, fn, at = null, valid = null) {
       // re-open): snapshot the open window's contents, tagged home/castle by
       // position. Runs only on an already-open chest, one sync list call.
       if (!valid || valid()) {
-        try { noteChestRead(ctx, c, window) } catch (_) { /* cache best-effort */ }
+        try { noteChestRead(bot, ctx, c, window, value?.status !== 'unknown' && !value?.why) } catch (_) { /* cache best-effort */ }
       }
       return { status: 'ok', value }
     } finally {
@@ -210,16 +212,17 @@ function chestSlot(ctx, c) {
   return null
 }
 
-function noteChestRead(ctx, c, window) {
+function noteChestRead(bot, ctx, c, window, healthy) {
   if (!ctx || typeof ctx !== 'object') return
+  if (window?._closed || (bot.currentWindow && bot.currentWindow !== window)) return
   const slot = chestSlot(ctx, c)
-  const stacks = window && typeof window.containerItems === 'function' ? window.containerItems() : []
+  const stacks = typeof window?.containerItems === 'function' ? window.containerItems() : null
+  if (!Array.isArray(stacks)) return
   const contents = {}
-  if (Array.isArray(stacks)) {
-    for (const s of stacks) {
-      if (!s || typeof s.name !== 'string') continue
-      contents[s.name] = (contents[s.name] || 0) + (typeof s.count === 'number' ? s.count : 1)
-    }
+  for (const s of stacks) {
+    if (!s || typeof s.name !== 'string' || !/^[a-z0-9][a-z0-9_]*$/.test(s.name)) { healthy = false; continue }
+    if (!Number.isSafeInteger(s.count) || s.count <= 0) healthy = false
+    contents[s.name] = (Object.hasOwn(contents, s.name) ? contents[s.name] : 0) + (typeof s.count === 'number' ? s.count : 1)
   }
   const at = Date.now()
   // y7lp: any opened chest joins the registry with its snapshot (bots use any chest)
@@ -230,6 +233,8 @@ function noteChestRead(ctx, c, window) {
     if (!e) { e = { x, y, z }; ctx.chests.push(e); while (ctx.chests.length > 32) ctx.chests.shift() } // stockpile.rememberChests (same cap) would be a require cycle
     e.contents = contents
     e.at = at
+    e.foodScope = healthy ? worldDimensionKey(bot) : null
+    if (e.foodScope && process.env.BOT_BODY === 'baritone') foodStock.publish(bot, e)
   } catch (_) { /* registry best-effort */ }
   if (!slot) return
   if (!ctx.chestLast || typeof ctx.chestLast !== 'object') ctx.chestLast = {}

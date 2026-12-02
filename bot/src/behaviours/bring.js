@@ -1423,6 +1423,7 @@ function pickChest(bot, ctx, o) {
   try {
     if (!o || typeof o !== 'object') return null
     if (!Array.isArray(o.chestSeen)) o.chestSeen = []
+    const sharedFood = o.survivalFood && stockpileMod.foodChestView(bot, ctx)
     const within = (p) => {
       if (o.chestAllowed && !o.chestAllowed(p)) return false
       if (!(typeof o.maxChestDistance === 'number')) return true
@@ -1430,13 +1431,19 @@ function pickChest(bot, ctx, o) {
       return !!(b && p && Math.hypot(b.x - p.x, b.y - p.y, b.z - p.z) <= o.maxChestDistance)
     }
     // o.wants (name => bool): skip chests a fresh read shows without it, stocked ones first.
-    const hope = (p) => typeof o.wants === 'function' ? stockpileMod.chestHope(ctx, p, o.wants) : 1
+    const hope = (p) => sharedFood ? sharedFood.hope(p, o.wants) : typeof o.wants === 'function' ? stockpileMod.chestHope(ctx, p, o.wants) : 1
     const h = ctx && ctx.home && ctx.home.chest
-    if (h && typeof h.x === 'number' && within(h) && hope(h) > 0) {
+    let home = null
+    if (h && typeof h.x === 'number' && within(h)) {
       const hk = stockpileMod.chestKeyOf(h)
-      if (hk !== null && !o.chestSeen.includes(hk)) return { pos: h, home: true }
+      const rank = hope(h)
+      if (hk !== null && !o.chestSeen.includes(hk) && rank > 0) {
+        home = { pos: h, home: true }
+        if (!sharedFood || rank === 2) return home
+      }
     }
-    let rest = (o.peerChests ? stockpileMod.nearbyChestsAll : stockpileMod.nearbyChests)(bot, ctx, o.chestSeen, o.maxChestDistance).filter(within)
+    let rest = (sharedFood ? sharedFood.nearby(o.chestSeen, o.maxChestDistance) :
+      (o.peerChests ? stockpileMod.nearbyChestsAll : stockpileMod.nearbyChests)(bot, ctx, o.chestSeen, o.maxChestDistance)).filter(within)
     if (o.peerChests && typeof o.wants === 'function') {
       // far/peer sightings (beds wool): only near chests or a snapshot showing the item earn the walk
       const b = bot && bot.entity && bot.entity.position
@@ -1449,6 +1456,7 @@ function pickChest(bot, ctx, o) {
       if (b && (ctx.chests || []).some((c) => c && typeof c.x === 'number' && atSite(c))) rest = rest.filter((c) => atSite(c) || Math.hypot(b.x - c.x, b.y - c.y, b.z - c.z) <= SITE_CHEST_TRIP)
       rest = rest.map((c) => [c, hope(c) + (atSite(c) ? 0.5 : 0)]).filter((e) => e[1] >= 1).sort((a, b) => b[1] - a[1]).map((e) => e[0])
     }
+    if (home && (!rest.length || hope(rest[0]) < 2)) return home
     if (rest.length > 0) return { pos: rest[0], home: false }
     // Armor trim chest scan (idkcraft-3dkc): when searching for armor trims,
     // scan the loaded area for chests before giving up.
@@ -1500,6 +1508,13 @@ function chestFetch(bot, ctx, o, bp, valid = null, settled = null) {
   const food = (o.kind || 'block') === 'food'
   const item = (o.kind || 'block') === 'item'
   if (!tgt) {
+    if (o.survivalFood && valid) {
+      if (ctx.foodChestGoal && ctx.foodChestGoal === bot.pathfinder.goal) {
+        try { bot.pathfinder.setGoal(null) } catch (_) { /* no owned walk to stop */ }
+      }
+      ctx.foodChestGoal = null
+      o.foodChestTarget = null
+    }
     o.chestTried = true
     if (item) { // adopted chest lost mid-order: wool hunts, the rest refuses
       itemMod.refuseItemOrHunt(bot, ctx, o)

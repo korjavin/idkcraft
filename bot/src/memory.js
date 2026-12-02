@@ -90,9 +90,11 @@ function chestSpotsOf(v) {
         // y7lp: last-read snapshot (old x,y,z-only files simply have none)
         if (Number.isFinite(e.at) && e.contents && typeof e.contents === 'object' && !Array.isArray(e.contents)) {
           const contents = {}
-          for (const [n, c] of Object.entries(e.contents)) if (Number.isInteger(c) && c > 0) contents[n] = c
+          const items = Object.entries(e.contents)
+          for (const [n, c] of items) if (Number.isInteger(c) && c > 0) contents[n] = c
           spot.contents = contents
           spot.at = e.at
+          if (typeof e.foodScope === 'string' && Object.keys(contents).length === items.length) spot.foodScope = e.foodScope
         }
         out.push(spot)
         if (out.length >= CHESTS_MAX) break
@@ -694,6 +696,9 @@ function restore(bot, ctx, file, now) {
     ctx.foodChestRoutes = foodRoutes.fromDocument(doc, t)
     const chests = chestSpotsOf(doc.chests)
     if (chests.length) {
+      // Older observations have no dimension provenance. They can supply
+      // positions and generic stock, but are unknown to food recovery.
+      for (const chest of chests) if (chest.contents && !chest.foodScope) chest.foodScope = null
       ctx.chests = chests
       out.chests = chests.length
     }

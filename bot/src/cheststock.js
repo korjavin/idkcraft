@@ -1,5 +1,7 @@
 'use strict'
 
+const { REMEMBERED_DRY_MS } = require('./budget')
+
 // Stock-first planning (idkcraft-2ket): remembered chest stock for the
 // planner decision. packroom.withChest snapshots every opened chest into
 // ctx.chestLast.{home,site,castle}.contents (the qxql.9 last-read cache);
@@ -87,7 +89,6 @@ function fetchStockOf(ctx, names, bot = null, kind = null) {
 // = stockpile.NEARBY_CHEST_RADIUS and castlefetch.CHEST_DRY_MS (a require
 // would be a cycle; the y7lp3 test pins them equal).
 const REMEMBERED_RADIUS = 32
-const REMEMBERED_DRY_MS = 10 * 60 * 1000
 function rememberedStockOf(ctx, names, bot, kind) {
   try {
     const bp = bot && bot.entity && bot.entity.position
