@@ -238,6 +238,36 @@ describe('V2 capacity banking', () => {
     assert.equal(bot.mine.mock.callCount(), 0)
   }
 
+  it('uses the existing lawful bank for a same-project prep shortage and releases only after a real deposit', async t => {
+    const { bot, ctx, fetch } = directStone(t)
+    adoptChest(bot, ctx)
+    Object.assign(ctx.castle, { fleetProject: 1, phase: 'prep' })
+    ctx.castleWord = { word: 'blocked', prepSupply: true }
+    require('../src/behaviours/castle').menuFact.mock.mockImplementation(() => 'blocked')
+    t.mock.method(fetch, 'prepStoneNeed', () => 64)
+    stockpile.holdAcquireCapacity(ctx, 'stone', 'dirt')
+    const wait = stockpile.acquireCapacity(ctx, 'stone')
+    assert.equal((await decide(bot, ctx)).action, 'stockpile')
+    const trip = ctx.capacityBank
+    assert.equal(trip.hold, wait)
+    ctx.castleWord = { word: 'blocked', prepSupply: true }
+    assert.equal(stockpile.currentCapacityBank(ctx), trip)
+    const project = ctx.castle
+    ctx.castle = { ...project }
+    assert.equal(stockpile.currentCapacityBank(ctx), null)
+    ctx.castle = project
+    ctx.castleWord = { kind: 'stone', left: 3 }
+    assert.equal(stockpile.currentCapacityBank(ctx), null)
+    ctx.castleWord = { word: 'blocked', prepSupply: true }
+    assert.equal(bot.inventory.emptySlotCount(), 0)
+    await deposit(bot, ctx)
+    assert.ok(trip.ready)
+    assert.ok(bot.inventory.emptySlotCount() > 0)
+    assert.ok(bot.chest.some(i => i.name === 'bone' && i.count > 0))
+    assert.ok(!stockpile.acquireCapacity(ctx, 'stone'))
+    assert.equal(bot.tossStack.mock.callCount(), 0)
+  })
+
   it('resumes direct stone from another work step after real inventory room returns', async t => {
     const { bot, ctx, fetch, sources } = directStone(t)
     assert.ok(!fetch.demand(bot, ctx).acquire)

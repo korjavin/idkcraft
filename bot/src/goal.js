@@ -3525,15 +3525,34 @@ function noteOutcome(ctx, step, result) {
   while (ring.length > OUTCOMES_KEPT) ring.shift()
 }
 
+function choosePrepSupply(bot, ctx, facts, prev, finished, text) {
+  if (!registered('castlefetch') || opInFlight(ctx) || bot.pathfinder?.goal) return null
+  const fetch = require('./behaviours/castlefetch')
+  const supply = fetch.prepSupply(bot, ctx)
+  if (!supply) return null
+  applyChoice(bot, ctx, facts, { step: 'castlefetch', source: 'fleet-prep-supply', fsm: 'castlefetch' }, prev, finished, 'verified-project-shortage', text)
+  fetch.beginPrepSupply(bot, ctx, supply)
+  ctx.idleWhy = null
+  return { action: 'castlefetch', sprint: false, source: 'goal-fsm' }
+}
+
 function pendingAcquireBank(bot, ctx, facts) {
-  const kind = ctx?.castleWord?.kind
+  const prep = stockpileMod.prepCapacityDemand(ctx)
+  const kind = prep ? 'stone' : ctx?.castleWord?.kind
   const wait = stockpileMod.acquireCapacity(ctx, kind)
-  if (!wait || ctx.castle.parked || !(ctx.castleWord.left > 0) || !require('./behaviours/packroom').ordinaryStorageWork(ctx)) return null
+  if (!wait || ctx.castle.parked || !require('./behaviours/packroom').ordinaryStorageWork(ctx)) return null
+  if (prep ? !wait.prepDrop : !(ctx.castleWord.left > 0)) return null
   const word = facts.castle
   if (typeof word !== 'string' || (word !== 'blocked' && !word.startsWith(kind + '-'))) return null
   if (castleGo(facts, ctx, bot) || (ctx.home?.ownerRequestedBuild && !ctx.home.built)) return null
   if (stockpileMod.acquireBodyBusy(ctx)) return null
-  return require('./behaviours/castlefetch').shortOf(bot, ctx, kind) > 0 ? wait : null
+  const fetch = require('./behaviours/castlefetch')
+  if (prep) {
+    const castle = require('./behaviours/castle')
+    const have = castle.held(bot, kind)
+    return have <= castle.reserveOf(kind) && fetch.prepStoneNeed(bot, ctx.castle, have) > 0 ? wait : null
+  }
+  return fetch.shortOf(bot, ctx, kind) > 0 ? wait : null
 }
 
 // A capacity failure can make the next work step feasible without another
@@ -3553,6 +3572,12 @@ function capacityChoice(bot, ctx, facts, prev, status, finished, text, explicitP
   if (!safe) return null
   if (trip || (!blocked && pending && stockpileMod.acquireCanResume(bot, ctx, pending))) {
     if (trip && !finished) return { action: 'stockpile', sprint: false, source: 'goal-fsm' }
+    if ((trip?.hold || pending)?.prepDrop) {
+      // The next haul still needs a newly verified source. Let the ordinary
+      // fleet chooser re-evaluate construction and the quarry at this pose.
+      if (!trip) stockpileMod.releaseAcquireCapacity(ctx, pending)
+      return null
+    }
     const step = trip?.step || 'castlefetch'
     if ((trip && !trip.ready) || !MENU[step].feasible(facts, bot, ctx) || failHolds(ctx, step, text, bot)) return null
     if (!trip) stockpileMod.releaseAcquireCapacity(ctx, pending)
@@ -3566,6 +3591,10 @@ function capacityChoice(bot, ctx, facts, prev, status, finished, text, explicitP
   const hold = waiting ? pending : ctx.stepFail?.[prev]
   if (!hold || (!waiting && hold.status !== status)) return null
   if (waiting && Date.now() < (hold.probeAt || 0)) return null
+  if (waiting && hold.prepDrop && fleetPrepWaiting(bot, ctx) && !lowHpGated(bot, facts, ctx)) {
+    const supply = choosePrepSupply(bot, ctx, facts, prev, finished, text)
+    if (supply) return supply
+  }
   const route = stockpileMod.capacityBankRoute(bot, ctx)
   if (!route) {
     if (waiting) hold.probeAt = Date.now() + 5000
@@ -3725,16 +3754,8 @@ async function decide(bot, ctx, timing) {
   }
   if (fleetPrepWaiting(bot, ctx) && !lowHpGated(bot, facts, ctx) && !threatNear(bot)) {
     ctx.taskPlanStep = null // only autonomous pins can reach this branch
-    if (registered('castlefetch') && !opInFlight(ctx) && !bot.pathfinder?.goal) {
-      const fetch = require('./behaviours/castlefetch')
-      const supply = fetch.prepSupply(bot, ctx)
-      if (supply) {
-        applyChoice(bot, ctx, facts, { step: 'castlefetch', source: 'fleet-prep-supply', fsm: 'castlefetch' }, prev, finished, 'verified-project-shortage', text)
-        fetch.beginPrepSupply(bot, ctx, supply)
-        ctx.idleWhy = null
-        return { action: 'castlefetch', sprint: false, source: 'goal-fsm' }
-      }
-    }
+    const choice = choosePrepSupply(bot, ctx, facts, prev, finished, text)
+    if (choice) return choice
     if (prev !== 'castle' || finished || ctx.stepPick?.source !== 'fleet-prep-wait') {
       // The castle wait issues no path of its own to replace an exploration walk.
       if (prev && prev !== 'castle' && bot.pathfinder?.goal) {

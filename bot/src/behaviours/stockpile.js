@@ -1366,9 +1366,9 @@ function canBankCapacity(bot, ctx) { return !!capacityBankRoute(bot, ctx) }
 
 // Either a direct quarry or a held material's acquire leg can fill its pack.
 // The inventory wait is independent of the quarry's per-kind/site record.
-function holdAcquireCapacity(ctx, kind) {
+function holdAcquireCapacity(ctx, kind, prepDrop) {
   if (!ctx.castleAcquirePack || ctx.castleAcquirePack.project !== ctx.castle) ctx.castleAcquirePack = { project: ctx.castle, kinds: {} }
-  ctx.castleAcquirePack.kinds[kind] = { kind, project: ctx.castle, status: 'failed:castlefetch-pack-full' }
+  ctx.castleAcquirePack.kinds[kind] = { kind, project: ctx.castle, status: 'failed:castlefetch-pack-full', ...(prepDrop && { prepDrop }) }
 }
 
 function acquireCapacity(ctx, kind) {
@@ -1395,11 +1395,17 @@ function capacityFailure(step, status) {
   return Object.hasOwn(CAPACITY_FAILURE, step) && failReason(status) === CAPACITY_FAILURE[step]
 }
 
+function prepCapacityDemand(ctx) {
+  const st = ctx?.castle
+  return st?.fleetProject && st.phase === 'prep' && !st.parked &&
+    ctx.castleWord?.word === 'blocked' && ctx.castleWord.prepSupply
+}
+
 function currentCapacityBank(ctx) {
   const trip = ctx?.capacityBank
   if (!trip || ctx.step !== 'stockpile' || stepGen(ctx) !== trip.gen || !ordinaryStorageWork(ctx)) return null
   const { hold } = trip
-  if (hold?.project && (hold.project !== ctx.castle || ctx.castle.parked || ctx.castleWord?.kind !== hold.kind)) return null
+  if (hold?.project && (hold.project !== ctx.castle || ctx.castle.parked || (hold.prepDrop ? !prepCapacityDemand(ctx) : ctx.castleWord?.kind !== hold.kind))) return null
   return trip
 }
 
@@ -2843,3 +2849,5 @@ module.exports.currentCapacityBank = currentCapacityBank
 module.exports.startCapacityBank = startCapacityBank
 module.exports.cancelCapacityBank = cancelCapacityBank
 module.exports.capacityBankWalk = capacityBankWalk
+
+module.exports.prepCapacityDemand = prepCapacityDemand
