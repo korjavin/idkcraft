@@ -2161,6 +2161,21 @@ function shelterCapGuard(bot, ctx, dig) {
   }
 }
 
+function shelterDigStarted(bot, dig) {
+  if (!dig.digs || dig.walk) return false
+  const terrain = require('../temporary-egress').terrain
+  const feet = terrain.feet(bot)
+  // The server can confirm air one tick before the body starts falling.
+  return feet && (feet.y < dig.floor0 || terrain.air(terrain.at(bot, terrain.shift(feet, 0, -1))))
+}
+
+function calmFleetShelter(bot, ctx, state) {
+  if (!ctx.castle?.fleetProject || ctx.castle.parked || bot.supportsGuardedDig !== true ||
+      !require('./packroom').ordinaryStorageWork(ctx) || phantomNear(bot)) return false
+  if (state?.hostile_reachable === false) return true
+  return !hostileNear(bot) && !(state?.hostile && Number.isFinite(state.hostile_distance) && state.hostile_distance < HOSTILE_SLEEP_D)
+}
+
 function shelter(bot, ctx, target, state) {
   // Homeless is fine (vmzq.32: goal's castleSiteNight picks it for a
   // homeless castle): home only answers "already inside" and the swim aim.
@@ -2180,6 +2195,7 @@ function shelter(bot, ctx, target, state) {
   } catch (_) { /* hold on unknown time */ }
   if (time === 'day') {
     require('../shelter-cover').release(bot, ctx)
+    if (ctx.shelter) delete ctx.shelter.openShaftRefused
     ctx.inShelter = false
     if (fieldBedPickup(bot, ctx)) return
     stepDone(ctx)
@@ -2200,6 +2216,7 @@ function shelter(bot, ctx, target, state) {
   ensureNight(bot, ctx) // idempotent: the tally opens once, like gohome/stay
   if (!ctx.shelter || typeof ctx.shelter !== 'object') ctx.shelter = {}
   const st = ctx.shelter
+  if (st.openShaftRefused && (ctx.step !== 'shelter' || !require('./packroom').ordinaryStorageWork(ctx))) return
   if (!st.pillared && !st.dig && !ctx.recovery) {
     if (inSealedFleetPit(bot, ctx)) {
       require('../shelter-cover').release(bot, ctx)
@@ -2227,6 +2244,10 @@ function shelter(bot, ctx, target, state) {
     return
   }
   if (wasUnderCover) ctx.inShelter = false
+  if (st.openShaftRefused) {
+    if (calmFleetShelter(bot, ctx, state)) return
+    st.openShaftRefused = false
+  }
   try {
     const bp = botPos(bot)
     // Not while the dig-in walks to a dirt column (stone stance): arrival
@@ -2427,6 +2448,21 @@ function shelter(bot, ctx, target, state) {
       try { ctx.recovery = null } catch (_) { /* release best-effort */ }
     }
     if (st.dig) {
+      // The final cap has a dawn exit, but an interrupted three-deep descent
+      // has no cap receipt and no recoverable route through its bottom walls.
+      // Beds and existing roofs remain available on subsequent shelter ticks.
+      if (!st.dig.digInFlight && !st.dig.capInFlight && calmFleetShelter(bot, ctx, state) && !shelterDigStarted(bot, st.dig)) {
+        const walk = st.dig.walk
+        if (walk?.goal && bot.pathfinder.goal === walk.goal) {
+          bot.pathfinder.setGoal(null)
+          ctx.lastGoalKey = null
+        }
+        st.dig = null
+        st.openShaftRefused = true
+        ctx.inShelter = false
+        logShelterPhase(bot, ctx, st, 'exposed-no-recoverable-descent', state)
+        return
+      }
       let r = 'failed:error'
       try { r = recover.digInRun(bot, ctx, st.dig, shelterCapGuard(bot, ctx, st.dig)) } catch (_) { /* fail into the hold */ }
       // Committed once the descent starts (rig: fight ticks abandoned a

@@ -10,7 +10,7 @@ const shaft = require('../src/shaft-egress')
 const home = require('../src/behaviours/home')
 const recover = require('../src/behaviours/recover')
 
-test('ordinary fleet shelter chooses a nearby reversible pit and records only the confirmed cap', async t => {
+test('threatened fleet shelter keeps its chosen exterior and records only the confirmed cap', async t => {
   const { client, blocks } = setup(t), { bot, ctx, ticker, item } = client(names[0])
   ticker.work()
   ctx.castle = { ...fleet.publish(bot, fleet.begin(bot), { site: { x: 0, y: 64, z: 0 }, rot: 0, blueprintVersion: 2 }), phase: 'prep' }
@@ -72,7 +72,7 @@ test('ordinary fleet shelter chooses a nearby reversible pit and records only th
     blocks.set(key(cap), bot.heldItem.name)
   }
   for (let i = 0; i < 15 && !ctx.shelter?.dugIn; i++) {
-    home.shelter(bot, ctx, null, {})
+    home.shelter(bot, ctx, null, { hostile: true, hostile_distance: 3, hostile_reachable: true })
     await new Promise(resolve => setImmediate(resolve))
   }
   assert.equal(ctx.shelter?.dugIn, true)
