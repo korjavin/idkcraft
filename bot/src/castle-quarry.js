@@ -46,6 +46,11 @@ function outdoor(bot, p) {
   }))
 }
 
+function entranceReady(bot, p) {
+  const stand = T.stance(bot, p)
+  return stand?.floor === p.floor && outdoor(bot, stand)
+}
+
 function canCut(bot, ctx, p, protectedPath) {
   const b = T.at(bot, p)
   if (!Number.isSafeInteger(b?.stateId) || b.boundingBox !== 'block' || !(ROCK.has(b.name) || EARTH.has(b.name))) return false
@@ -306,6 +311,29 @@ function returnTrip(bot, ctx, q, status) {
   q.plan = q.trail.length && T.same(T.feet(bot), q.trail.at(-1)) ? { path: [...q.trail].reverse() } : null
 }
 
+function yieldIdle(bot, ctx, now) {
+  const q = ctx.castleFetch?.quarryTrip, saved = ctx.castle?.quarryEntrance
+  if (!q?.entry || !saved || !active(bot, ctx) || saved.world !== q.world ||
+      saved.floor !== q.entry.floor || !T.same(saved, q.entry) ||
+      (ctx.temporaryEgressGoal && ctx.temporaryEgressGoal !== q.walkGoal) ||
+      bot.isSleeping || (ctx.home?.ownerRequestedBuild && !ctx.home.built)) return false
+  if (q.mode === 'return') {
+    q.deadline = now
+    console.log('castle quarry: idle phase=return outcome=return-blocked entrance=retained')
+    return true
+  }
+  if (q.mode !== 'face' || q.settlingReturn || bot.targetDigBlock) return false
+  const phase = q.busy ? 'cut-await' : q.pickup ? 'pickup' : q.search ? 'face-search' : 'face'
+  const gain = stock(bot) - q.start
+  // The idle guard excludes an active native dig. A delayed pre-send or
+  // acknowledged callback loses its captured face plan before we walk.
+  q.busy = false
+  returnTrip(bot, ctx, q, 'failed:quarry-idle')
+  if (!bot.entity.onGround) q.plan = null
+  console.log(`castle quarry: idle phase=${phase} outcome=return stockDelta=${gain}`)
+  return true
+}
+
 // A drop can enter the pack between two treads. Finish only the already
 // issued step before reversing the trail; never issue a forward waypoint here.
 function settleReturn(bot, ctx, q, now) {
@@ -338,7 +366,7 @@ function cut(bot, ctx, f, q, face) {
     q.capacity = true
     return false
   }
-  const stillCutting = () => current(bot, ctx, f, q) && plan === q.plan
+  const stillCutting = () => current(bot, ctx, f, q) && q.mode === 'face' && plan === q.plan
   const safe = () => stillCutting() && (!f.prepSupply || supplyPolicy(bot, ctx)(face.pos)) && bot.entity.onGround && T.same(T.feet(bot), plan.path[0]) &&
     (!plan.witness || plan.witnessHit || T.at(bot, plan.witness.pos)?.stateId === plan.witness.state) &&
     roomForDrop(bot, ctx) && T.at(bot, face.pos)?.stateId === face.state &&
@@ -364,7 +392,7 @@ function cut(bot, ctx, f, q, face) {
         expectedStateId: face.state, dimension: bot.game.dimension,
         consume: () => !sent && valid() && (sent = true),
       })
-      if (!current(bot, ctx, f, q) || !T.air(T.at(bot, face.pos))) return
+      if (!stillCutting() || !T.air(T.at(bot, face.pos))) return
       f.dug = (f.dug || 0) + 1
       if (!plan.steps) q.plan = null
       if (plan.witness && T.same(plan.witness.pos, face.pos)) plan.witnessHit = true
@@ -471,9 +499,10 @@ function tick(bot, ctx, f, need, batchReady, now = Date.now()) {
   }
   if (q.mode === 'return') {
     if (!T.same(pos, q.entry) || !bot.entity.onGround) return 'running'
+    if (!entranceReady(bot, q.entry)) return 'failed:quarry-return-blocked'
     arrived(bot, ctx)
     console.log('castle quarry: returned to entrance with +' + Math.max(0, gain) + ' stone')
-    return q.status
+    return q.status === 'failed:quarry-idle' && gain > 0 ? 'done' : q.status
   }
   if (q.plan.face) {
     const face = q.plan.face
@@ -513,7 +542,9 @@ function resume(bot, ctx, now) {
   if (!pos || !bot.entity.onGround) return null
   const start = T.stance(bot, pos)
   if (!start) return null
-  if (T.same(pos, entry) || (Math.abs(pos.x - entry.x) + Math.abs(pos.z - entry.z) > 128 && outdoor(bot, start))) {
+  const atEntrance = T.same(pos, entry)
+  if (atEntrance && !entranceReady(bot, entry)) return null
+  if (atEntrance || (Math.abs(pos.x - entry.x) + Math.abs(pos.z - entry.z) > 128 && outdoor(bot, start))) {
     T.clearWalk(bot, ctx)
     arrived(bot, ctx)
     return null
@@ -538,4 +569,4 @@ function resume(bot, ctx, now) {
   return null
 }
 
-module.exports = { tick, resume, active, walkToSurface, supplyOffer, offerOpen, returningSupply }
+module.exports = { tick, resume, active, walkToSurface, supplyOffer, offerOpen, returningSupply, yieldIdle }

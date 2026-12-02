@@ -113,7 +113,7 @@ function carryOrderStamp(from, to) {
 const IDLE_RUN_MS = 30000
 const IDLE_RUN_MOVE = 4 // blocks: water drift is not progress
 const IDLE_RUN_EXEMPT = new Set(['rest', 'stay', 'shelter'])
-function idleRunGuard(bot, ctx, now = Date.now()) {
+function idleRunGuard(bot, ctx, now = Date.now(), onIdle) {
   try {
     const p = bot.entity && bot.entity.position
     const pf = bot.pathfinder
@@ -128,6 +128,10 @@ function idleRunGuard(bot, ctx, now = Date.now()) {
       return false
     }
     if (now - r.since < IDLE_RUN_MS) return false
+    if (onIdle?.(bot, ctx, now)) {
+      ctx.idleRun = null
+      return false
+    }
     console.log(`idle running step=${ctx.step} for=${Math.round((now - r.since) / 1000)}s -> failed:no-target`)
     ctx.idleRun = null
     ctx.lastGoalKey = '' // the next pick re-issues its goal
