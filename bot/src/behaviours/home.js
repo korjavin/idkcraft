@@ -2176,6 +2176,15 @@ function calmFleetShelter(bot, ctx, state) {
   return !hostileNear(bot) && !(state?.hostile && Number.isFinite(state.hostile_distance) && state.hostile_distance < HOSTILE_SLEEP_D)
 }
 
+function shelterInWater(bot) {
+  if (bot.entity?.isInWater === true) return true
+  try {
+    const f = botPos(bot)
+    const b = f && bot.blockAt(new Vec3(Math.floor(f.x), Math.floor(f.y), Math.floor(f.z)))
+    return !!b && typeof b.name === 'string' && b.name.includes('water')
+  } catch (_) { return false }
+}
+
 function shelter(bot, ctx, target, state) {
   // Homeless is fine (vmzq.32: goal's castleSiteNight picks it for a
   // homeless castle): home only answers "already inside" and the swim aim.
@@ -2245,7 +2254,7 @@ function shelter(bot, ctx, target, state) {
   }
   if (wasUnderCover) ctx.inShelter = false
   if (st.openShaftRefused) {
-    if (calmFleetShelter(bot, ctx, state)) return
+    if (calmFleetShelter(bot, ctx, state) && !shelterInWater(bot)) return
     st.openShaftRefused = false
   }
   try {
@@ -2285,13 +2294,7 @@ function shelter(bot, ctx, target, state) {
   } catch (_) { /* anchor best-effort */ }
   if (!st.pillared && !ctx.recovery && !st.dig) {
     // yrtx: get out of the water first; the pillar anchor is set on land.
-    let wet = false
-    try {
-      const f = botPos(bot)
-      const b = f && bot.blockAt(new Vec3(Math.floor(f.x), Math.floor(f.y), Math.floor(f.z)))
-      wet = !!(b && typeof b.name === 'string' && b.name.includes('water')) ||
-        !!(bot.entity && bot.entity.isInWater === true)
-    } catch (_) { /* dry on doubt */ }
+    let wet = shelterInWater(bot)
     // Pre-pillar deadline (vmzq.58): a wet phase that has not reached a
     // pillar in SHELTER_PREPILLAR_MS while the feet stand on a floor
     // (shallow water, a reached swim goal that still reads wet) pillars

@@ -279,6 +279,21 @@ test('an immediate threat can rearm emergency shelter after a calm pillar failur
   assert.equal(ctx.shelter.openShaftRefused, false)
 })
 
+test('water entering a refused shelter stance resumes the ordinary swim to dry ground', t => {
+  const { bot, ctx, blocks } = routine(t)
+  bot.supportsGuardedDig = true
+  ctx.shelter.dig = {}
+  const dig = t.mock.method(require('../src/behaviours/recover'), 'digInRun', () => assert.fail('new descent'))
+  home.shelter(bot, ctx, null, {})
+  assert.equal(ctx.shelter.openShaftRefused, true)
+  blocks.set('0,64,0', 'water')
+  home.shelter(bot, ctx, null, {})
+  assert.equal(ctx.shelter.phaseLogged, 'swim')
+  assert.match(ctx.lastGoalKey, /^shelter-dry/)
+  assert.equal(ctx.inShelter, false)
+  assert.equal(dig.mock.callCount(), 0)
+})
+
 test('surface refusal distinguishes a rejected first break from a committed shelter', async t => {
   for (const stage of ['solid after attempt', 'confirmed air', 'lower feet', 'busy']) await t.test(stage, t => {
     const { bot, ctx, blocks } = routine(t)
