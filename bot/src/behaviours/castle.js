@@ -1351,6 +1351,16 @@ function independentCourse(bot, ctx, st, prepColumns, now, reserved, fundedStone
   const pinned = ctx.fleetCastleWalk?.stone
   let noStand = false
   let gate = null
+  const rooted = { proofs: new Map(), parts: new Map() }
+  const deckWalk = (b, p) => walkable(b, p) && deckWalkOpen(reserved, p)
+  const footing = (c, p) => {
+    if (independentStoneStand(bot, st, c, p, prepColumns)) return true
+    if (c.kind !== 'planks' || !plankSpace || p.y < st.site.y || prepColumns.has(`${p.x},${p.z}`) ||
+        !plankSpace(p) || !safeStoneStand(bot, p) || !deckWalk(bot, p)) return null
+    return rootedPlankFooting(bot, st, p, prepColumns, plankSpace, reserved, rooted)
+  }
+  const standing = (result, stand, proof, approach) => proof === true ? { ...result, stand } :
+    { ...result, stand, rootedFooting: proof, approach }
   for (const course of cache.structureCourses) {
     if (!course) continue
     const options = course.filter(c => {
@@ -1381,19 +1391,37 @@ function independentCourse(bot, ctx, st, prepColumns, now, reserved, fundedStone
       if (wood) result.plankSpace = plankSpace
       const entry = ctx.fleetBuildOptions?.targets.get(c.idx)
       if (entry) result.standAllowed = p => buildOptions.allowed(entry, undefined, p)
-      if (visible && (!result.standAllowed || result.standAllowed(feet)) && (!wood || plankSpace(feet)) && independentStoneStand(bot, st, c, feet, prepColumns)) return { ...result, stand: feet }
+      const proof = visible && (!result.standAllowed || result.standAllowed(feet)) && (!wood || plankSpace(feet)) && footing(c, feet)
+      if (proof) return standing(result, feet, proof)
       workable.push(result)
     }
     for (const result of workable) {
       const c = result.cell
       area ||= stoneStance.connected(bot, cache, pos, walkable, st.site, blueprint.siteDimensions(st.rot, st.blueprintVersion), cache.departure)
       if (!(area.misses.get(c.idx) > now)) {
-        const stand = stoneStance.nearest(bot, area, pos, c, p => (!result.standAllowed || result.standAllowed(p)) && (!result.plankSpace || result.plankSpace(p)) && independentStoneStand(bot, st, c, p, prepColumns))
+        const allowed = p => (!result.standAllowed || result.standAllowed(p)) && (!result.plankSpace || result.plankSpace(p))
+        const stand = stoneStance.nearest(bot, area, pos, c, p => allowed(p) && footing(c, p))
         if (stand) {
-          if (stoneStance.routeClear(bot, area, pos, stand, walkable)) return { ...result, stand }
-          // Re-flood on the next read. Never dispatch the stale walk.
-          cache.stoneWalkArea = null
-          return { gate: 'connected approach changed' }
+          const proof = footing(c, stand)
+          if (proof && stoneStance.routeClear(bot, area, pos, stand, proof === true ? walkable : deckWalk)) return standing(result, stand, proof, area)
+          if (proof === true) {
+            // Re-flood on the next read. Never dispatch the stale walk.
+            cache.stoneWalkArea = null
+            return { gate: 'connected approach changed' }
+          }
+          const ordinary = stoneStance.nearest(bot, area, pos, c, p => allowed(p) && independentStoneStand(bot, st, c, p, prepColumns))
+          if (ordinary && stoneStance.routeClear(bot, area, pos, ordinary, walkable)) return standing(result, ordinary, true)
+          // A lawful deck detour can go around a peer reservation that the
+          // ordinary connectivity graph did not exclude.
+          const scope = [...reserved].join('|')
+          if (cache.rootedDeckWalk?.scope !== scope) cache.rootedDeckWalk = { scope }
+          const strict = stoneStance.connected(bot, cache.rootedDeckWalk, pos, deckWalk, st.site, blueprint.siteDimensions(st.rot, st.blueprintVersion), cache.departure)
+          const alternate = stoneStance.nearest(bot, strict, pos, c, p => allowed(p) && footing(c, p))
+          if (alternate) {
+            const alternateProof = footing(c, alternate)
+            if (alternateProof && stoneStance.routeClear(bot, strict, pos, alternate, deckWalk)) return standing(result, alternate, alternateProof, strict)
+            cache.rootedDeckWalk = null
+          }
         }
         if (!result.standAllowed) area.misses.set(c.idx, now + OCC_WAIT_MS)
       }
@@ -1488,6 +1516,70 @@ function gradeFenceChoice(bot, ctx, st, columns, access, policy, now) {
 function settledBoard(bot, st, at, board) {
   return done(bot, board) && !missingPlanFloor(bot, at, board) &&
     !stoneCourseColumnGate(bot, st, { ...board, y: st.site.y }, board)
+}
+
+const MAX_ROOTED_FOOTING_BOARDS = 128
+
+function deckFootingPart(bot, st, at, cell) {
+  if (!cell || (cell.kind !== 'stone' && cell.kind !== 'planks')) return null
+  const block = blockAtXYZ(bot, cell.x, cell.y, cell.z)
+  if (!Number.isSafeInteger(block?.stateId) || !stoneStance.fullBlock(block)) return null
+  const solid = cell.kind === 'planks' ? settledBoard(bot, st, at, cell) : done(bot, cell) && !stoneCourseColumnGate(bot, st, cell)
+  return solid ? { cell, state: block.stateId } : null
+}
+
+function deckFootingOpen(cell, columns, space, reserved) {
+  return !columns.has(`${cell.x},${cell.z}`) && space(cell) &&
+    deckWalkOpen(reserved, new Vec3(cell.x, cell.y + 1, cell.z))
+}
+
+function rootedPlankFooting(bot, st, feet, columns, space, reserved, memo) {
+  const { at } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
+  const floor = at.get(`${feet.x},${feet.y - 1},${feet.z}`)
+  if (floor?.kind !== 'planks') return null
+  if (memo.proofs.has(floor.idx)) return memo.proofs.get(floor.idx)
+  const part = cell => {
+    if (!memo.parts.has(cell.idx)) {
+      memo.parts.set(cell.idx, deckFootingOpen(cell, columns, space, reserved) ? deckFootingPart(bot, st, at, cell) : null)
+    }
+    return memo.parts.get(cell.idx)
+  }
+  const first = part(floor)
+  if (!first) return null
+  const queue = [first], seen = new Set([floor.idx])
+  let limited = false
+  for (let i = 0; i < queue.length; i++) {
+    const parent = queue[i], { cell: p } = parent
+    for (const [dx, dz] of SIDES4) {
+      const cell = at.get(`${p.x + dx},${p.y},${p.z + dz}`)
+      if (!cell || seen.has(cell.idx)) continue
+      seen.add(cell.idx)
+      const next = part(cell)
+      if (!next) continue
+      if (cell.kind === 'stone') {
+        const proof = [next]
+        for (let p = parent; p; p = p.parent) proof.push({ cell: p.cell, state: p.state })
+        for (let j = 1; j < proof.length; j++) memo.proofs.set(proof[j].cell.idx, proof.slice(0, j + 1))
+        return proof
+      }
+      if (queue.length < MAX_ROOTED_FOOTING_BOARDS) queue.push({ ...next, parent })
+      else limited = true
+    }
+  }
+  if (limited) memo.proofs.set(floor.idx, null)
+  else for (const { cell } of queue) memo.proofs.set(cell.idx, null)
+  return null
+}
+
+function rootedPlankReady(bot, ctx, st, local, policy, access, estates) {
+  const floor = local.rootedFooting.at(-1)?.cell
+  if (!floor || !local.stand.offset(0, -1, 0).equals(floor)) return false
+  if (!ctx.work || ctx.paused || ctx.lead || ctx.body?.owner !== 'work' ||
+      access.error || policy?.error || !safeStoneStand(bot, local.stand)) return false
+  const { at } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
+  const space = p => plankSpaceAllowed(bot, ctx, p, policy, estates, access.reserved)
+  return local.rootedFooting.every(({ cell, state }) => deckFootingOpen(cell, local.prepColumns, space, access.reserved) &&
+    deckFootingPart(bot, st, at, cell)?.state === state)
 }
 
 function sidePlankReady(bot, st, cell, side, at) {
@@ -4939,8 +5031,15 @@ function safeFleetArrival(bot, ctx, st, local, now, cap = false) {
   const walk = ctx.fleetCastleWalk
   if (walk?.stone != null && walk.goal !== bot.pathfinder.goal) { stopStoneWalk(bot, ctx); return }
   if (bot.pathfinder.goal && bot.pathfinder.goal !== ctx.castleGoal && bot.pathfinder.isMoving()) return
+  const rooted = local.rootedFooting
+  const access = rooted && accessRecord.snapshot(bot, st), permit = rooted && capPermit.read(bot, st), estates = {}
+  if (rooted && !rootedPlankReady(bot, ctx, st, local, permit, access, estates)) {
+    if (walk?.stone === c.idx) stopStoneWalk(bot, ctx)
+    return
+  }
   const ready = cap ? inReach(bot, c) && safeStoneStand(bot, feet) :
-    (!local.standAllowed || local.standAllowed(feet)) && (!local.plankSpace || local.plankSpace(feet)) && (!local.side || deckWalkOpen(local.reserved, feet)) && seesIndependent(bot, p, local) && independentStoneStand(bot, st, c, feet, local.prepColumns)
+    (!local.standAllowed || local.standAllowed(feet)) && (!local.plankSpace || local.plankSpace(feet)) && (!local.side || deckWalkOpen(local.reserved, feet)) && seesIndependent(bot, p, local) &&
+    (rooted ? bot.entity.onGround === true && local.stand.equals(feet) : independentStoneStand(bot, st, c, feet, local.prepColumns))
   if (!ready) {
     const stand = local.stand
     if (walk?.stone === c.idx && walk.goal === bot.pathfinder.goal && walk.gen === stepGen(ctx) &&
@@ -4949,6 +5048,11 @@ function safeFleetArrival(bot, ctx, st, local, now, cap = false) {
       stopStoneWalk(bot, ctx)
       blockCell(ctx, st, c, 'no safe route', now)
       return
+    }
+    if (rooted) {
+      const walkable = placementWalkStand(bot, ctx, access, permit, estates)
+      if (!local.approach || bot.entity.onGround !== true || !stoneStance.routeClear(bot, local.approach, p, stand,
+        (b, q) => walkable(b, q) && deckWalkOpen(access.reserved, q))) return
     }
     const goal = new goals.GoalBlock(stand.x, stand.y, stand.z)
     ctx.fleetCastleWalk = { project: st, goal, gen: stepGen(ctx), stone: c.idx, until: now + UPKEEP_STALL_MS }
@@ -4971,6 +5075,7 @@ function topCursorAtArrival(bot, ctx, st, local) {
   const p = bodyPos(bot), g = walk.goal
   if (!p || g.x !== Math.floor(p.x) || g.y !== Math.floor(p.y) || g.z !== Math.floor(p.z) ||
       stoneStance.seesTop(bot, p, c) || !stoneStance.fullBlock(blockAtXYZ(bot, c.x, c.y - 1, c.z))) return null
+  if (local.rootedFooting && !local.stand.equals(p.floored())) return null
   for (const x of [0.25, 0.75]) for (const z of [0.25, 0.75]) {
     const cursor = { x, y: 1, z }
     if (stoneStance.seesTop(bot, p, c, cursor)) return cursor
@@ -5001,9 +5106,11 @@ function workIndependentStructure(bot, ctx, st, local, now) {
       for (let link = local.side?.path?.parent; link; link = link.parent) spaces.push(link.board)
       if (access.error || (local.side && !deckWalkOpen(access.reserved, feet))) return false
       if (!spaces.every(p => plankSpaceAllowed(bot, ctx, p, policy, estates, access.reserved))) return false
+      if (local.rootedFooting && (bot.entity.onGround !== true || !local.stand.equals(feet) ||
+          !rootedPlankReady(bot, ctx, st, local, policy, access, estates))) return false
     }
     return ctx.castle === st && st.phase === 'prep' && ctx.step === 'castle' && gen === stepGen(ctx) && bot.entity?.onGround !== false && seesIndependent(bot, pos, local) &&
-      independentStoneStand(bot, st, c, feet, local.prepColumns) &&
+      (local.rootedFooting || independentStoneStand(bot, st, c, feet, local.prepColumns)) &&
       usable(bot, c.kind, ctx) > 0 && (local.side
         ? sidePlankReady(bot, st, c, local.side, blueprint.absPlan(st.site, st.rot, st.blueprintVersion).at)
         : !independentStoneGate(bot, st, c))
