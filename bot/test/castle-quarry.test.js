@@ -109,6 +109,107 @@ test('ordinary castlefetch collects a batch at the deep returnable face and walk
   for (const p of ramp) assert.equal(f.bot.blockAt(p.offset(0, -1, 0)).name, 'bedrock')
 })
 
+function agingRoute(t, lostShape = false) {
+  const f = game(t)
+  const { bot, entry } = f
+  const registry = require('minecraft-data')('26.1.2')
+  const Block = require('prismarine-block')(registry)
+  const turf = entry.offset(1, -1, 0), target = entry.offset(5, 0, 1)
+  let snowy = false
+  const original = bot.blockAt.bind(bot)
+  bot.blockAt = p => {
+    const b = original(p)
+    if (!b) return null
+    const props = b.name === 'grass_block' ? { snowy } : {}
+    const exact = Block.fromProperties(registry.blocksByName[b.name].id, props, 0)
+    exact.position = b.position
+    if (lostShape && b.name === 'dirt' && k(p) === k(turf)) exact.shapes = null
+    return exact
+  }
+  bot.registry = registry
+  bot.inventory.emptySlotCount = () => 30
+  for (const it of f.items) it.type = registry.itemsByName[it.name].id
+  for (let x = 1; x <= 6; x++) f.open(entry.offset(x, 0, 0))
+  f.put(turf, 'dirt')
+  f.put(target, 'andesite')
+  return { ...f, turf, target, makeSnowy: () => { snowy = true } }
+}
+
+test('ordinary quarry refreshes only the dry full turf already walked behind the worker', async t => {
+  for (const change of ['dry grass', 'water', 'holes', 'unknown', 'snow', 'original shape unknown', 'occupied', 'headroom', 'reserved', 'face', 'face support']) {
+    await t.test(change, async t => {
+      const f = agingRoute(t, change === 'original shape unknown')
+      const { bot, ctx, entry, turf, target } = f
+      let trip
+      for (let n = 0; n < 36; n++) {
+        await f.tick()
+        trip = ctx.castleFetch?.quarryTrip
+        if (trip?.trail.length >= 3 && !f.cuts.length) break
+      }
+      assert.equal(trip.mode, 'face')
+      assert.equal(trip.trail.length, 3)
+      assert.ok(trip.plan.face)
+      assert.deepEqual(trip.plan.face.pos, target)
+      const saved = ctx.castle.quarryEntrance, old = trip.trail
+      assert.equal(old[1].floor, bot.registry.blocksByName.dirt.defaultState)
+      const oldFace = trip.plan.face.state, oldSupport = trip.plan.face.floor
+      const observed = { water: 'water', holes: 'air', unknown: null }
+      f.put(turf, Object.hasOwn(observed, change) ? observed[change] : 'grass_block')
+      if (change === 'snow') f.makeSnowy()
+      if (change === 'occupied') bot.players.Peer = { entity: { position: turf.offset(0.5, 1, 0.5) } }
+      if (change === 'headroom') f.put(turf.offset(0, 2, 0), 'bedrock')
+      if (change === 'reserved') t.mock.method(require('../src/fleet-access-record'), 'snapshot', () =>
+        ({ reserved: new Set([k(turf)]) }))
+      if (change === 'face') f.put(target, 'dirt')
+      if (change === 'face support') f.put(target.offset(0, -1, 0), 'water')
+
+      await f.tick()
+      assert.equal(ctx.castle.quarryEntrance, saved)
+      assert.equal(old[1].floor, bot.registry.blocksByName.dirt.defaultState, 'do not rewrite original plans and witnesses')
+      const valid = change === 'dry grass'
+      if (valid) {
+        assert.equal(trip.mode, 'face')
+        assert.equal(trip.trail[1].floor, bot.registry.blocksByName.grass_block.defaultState)
+        assert.equal(trip.plan.face.state, oldFace)
+        assert.equal(trip.plan.face.floor, oldSupport)
+      } else if (change !== 'face' && change !== 'face support') {
+        assert.equal(trip.trail, old, 'do not publish a partial witness on a changed or occupied route')
+      }
+      const status = await f.run()
+      assert.equal(f.items[1].count, Number(valid))
+      assert.deepEqual(f.cuts.map(c => k(c.p)), valid ? [k(target)] : [])
+      if (valid) {
+        assert.equal(status, 'done')
+        assert.deepEqual(bot.entity.position.floored(), entry)
+        assert.equal(ctx.castle.quarryEntrance, undefined)
+        assert.equal(bot.blockAt(turf).name, 'grass_block')
+      }
+    })
+  }
+})
+
+test('a later trip segment keeps its earlier cut footing exact', async t => {
+  const f = agingRoute(t)
+  const { bot, ctx, entry, target } = f
+  const first = entry.offset(2, 0, 1), workFloor = entry.offset(2, -1, 0)
+  f.put(first, 'andesite')
+  f.put(workFloor, 'dirt')
+  let trip
+  for (let n = 0; n < 32; n++) {
+    await f.tick()
+    trip = ctx.castleFetch?.quarryTrip
+    if (f.cuts.length === 1 && trip.trail.at(-1).x > 2) break
+  }
+  assert.deepEqual(f.cuts.map(c => k(c.p)), [k(first)])
+  assert.ok(trip.trail.slice(1, -1).some(p => k(p) === k(workFloor.offset(0, 1, 0))))
+  f.put(workFloor, 'grass_block')
+  await f.tick()
+  assert.equal(trip.mode, 'return')
+  await f.run()
+  assert.deepEqual(f.cuts.map(c => k(c.p)), [k(first)])
+  assert.equal(bot.blockAt(target).name, 'andesite')
+})
+
 test('a new stone extends the outbound batch, then an idle funded leg returns before handing it over', async t => {
   const f = game(t)
   let now = Date.now()

@@ -6,6 +6,7 @@
 const { Vec3 } = require('vec3')
 const { performance } = require('node:perf_hooks')
 const { terrain: T, reachedEntrance } = require('./temporary-egress')
+const { fullBlock } = require('./block-shape')
 const memory = require('./memory')
 const castle = require('./castle')
 const { stepGen } = require('./step')
@@ -200,14 +201,25 @@ const failedSupplies = new WeakMap()
 // Capture the material approach and its rock before walking/bench excavation
 // consumes the original arrays. Walking to the same rock from another pose
 // or removing a prefix of these cuts cannot advertise a different source.
+// Retain the action cells for this trip so their states always stay exact.
 function rememberCuts(q, plan) {
-  if (!q.sourceCuts || !plan) return
-  const source = plan.face || plan.witness
+  const source = plan?.face || plan?.witness
   if (!source) return
   const stand = plan.path.at(-1)
+  const cuts = plan.face ? [plan.face] : plan.steps.flatMap(step => step.cuts)
+  if (q.actionCells) {
+    q.actionCells.add(T.key(T.shift(stand, 0, -1)))
+    q.actionCells.add(T.key(source.pos))
+    for (const cut of cuts) {
+      q.actionCells.add(T.key(cut.pos))
+      q.actionCells.add(T.key(cut.support))
+    }
+    for (const step of plan.steps || []) q.actionCells.add(T.key(T.shift(step.next, 0, -1)))
+    if (q.actionCells.size > MAX_FAILED_CUTS) q.actionCells = null
+  }
+  if (!q.sourceCuts) return
   q.dispatchedSource = `${T.key(source.pos)}@${source.state} stand=${T.key(stand)} path=${plan.path.length}`
   q.firstSource ??= q.dispatchedSource
-  const cuts = plan.face ? [plan.face] : plan.steps.flatMap(step => step.cuts)
   for (const cut of cuts) q.sourceCuts.add(T.key(cut.pos))
   // On saturation require the ordinary cooldown instead of dropping older
   // identities and allowing two failing proposals to alternate.
@@ -279,10 +291,49 @@ function returningSupply(bot, ctx) {
   return !!f?.prepSupply && f.quarryTrip?.mode === 'return' && !(ctx.home?.ownerRequestedBuild && !ctx.home.built) && active(bot, ctx)
 }
 
-function track(q, p) {
+function dryFullBlock(block) {
+  return block?.boundingBox === 'block' && fullBlock(block) && String(block.getProperties?.()?.waterlogged) !== 'true'
+}
+
+function track(bot, q, p) {
   const i = q.trail.findIndex(n => T.same(n, p))
   if (i >= 0) q.trail.length = i + 1
-  else q.trail.push(p)
+  else {
+    q.trail.push(p)
+    if (p.floor === bot.registry?.blocksByName?.dirt?.defaultState) {
+      const b = T.at(bot, T.shift(p, 0, -1))
+      if (b?.name === 'dirt' && b.stateId === p.floor && dryFullBlock(b)) q.walkedDirt.add(p)
+    }
+  }
+}
+
+function reversible(bot, path) {
+  return !T.routeObstruction(bot, path) && !T.routeObstruction(bot, [...path].reverse()) &&
+    path.every((p, i) => !i || (T.stepClear(bot, path[i - 1], p) && T.stepClear(bot, p, path[i - 1])))
+}
+
+function refreshAgedTrail(bot, ctx, q) {
+  const saved = ctx.castle.quarryEntrance
+  const grass = bot.registry?.blocksByName?.grass_block?.defaultState
+  if (!q.actionCells || !saved || !T.same(saved, q.entry) || saved.floor !== q.entry.floor ||
+      saved.world !== q.world || !Number.isSafeInteger(grass)) return false
+  const allowed = supplyPolicy(bot, ctx)
+  const fresh = []
+  let changed = false
+  for (const [i, p] of q.trail.entries()) {
+    const floor = T.shift(p, 0, -1), block = T.at(bot, floor)
+    if (block?.stateId === p.floor) { fresh.push(p); continue }
+    if (!i || i === q.trail.length - 1 || !q.walkedDirt.has(p) || q.actionCells.has(T.key(floor)) ||
+        block?.name !== 'grass_block' || block.stateId !== grass || String(block.getProperties?.()?.snowy) !== 'false' ||
+        !dryFullBlock(block) || !allowed(floor)) return false
+    fresh.push({ ...p, floor: grass })
+    changed = true
+  }
+  // Only walking records behind this body can be refreshed. The active
+  // approach and every action witness keep their originally observed states.
+  if (!changed || !reversible(bot, fresh) || (q.plan && !reversible(bot, q.plan.path))) return false
+  q.trail = fresh
+  return true
 }
 
 function arrived(bot, ctx) {
@@ -302,7 +353,7 @@ function walking(bot, ctx, q, now) {
   if (path.length > 1 && bot.entity.onGround) {
     const index = path.findIndex((p, i) => i <= 2 && T.same(from, p))
     if (index > 0 && !T.routeObstruction(bot, path.slice(0, index + 1))) {
-      if (q.entry && q.mode !== 'return') for (const p of path.slice(1, index + 1)) track(q, p)
+      if (q.entry && q.mode !== 'return') for (const p of path.slice(1, index + 1)) track(bot, q, p)
       path.splice(0, index)
       T.clearWalk(bot, ctx)
     } else if (index < 0 && q.mode === 'face' && ctx.temporaryEgressGoal && T.same(ctx.temporaryEgressGoal, path[1])) {
@@ -311,8 +362,8 @@ function walking(bot, ctx, q, now) {
       const here = T.stance(bot, from)
       if (here && T.stepClear(bot, path[1], here) && T.stepClear(bot, path[0], path[1]) &&
           !T.routeObstruction(bot, [path[0], path[1], here])) {
-        track(q, path[1])
-        track(q, here)
+        track(bot, q, path[1])
+        track(bot, q, here)
         T.clearWalk(bot, ctx)
         q.plan = null
         return 'walking'
@@ -406,7 +457,7 @@ function settleReturn(bot, ctx, q, now) {
   if (bot.entity.onGround !== true) return 'running'
   const reached = column(to) ? to : from
   if (Math.abs(feet.y - reached.y) > 0.02) return 'failed:quarry-return-blocked'
-  track(q, reached)
+  track(bot, q, reached)
   returnTrip(bot, ctx, q, q.settlingReturn)
   delete q.settlingReturn
   return 'running'
@@ -480,7 +531,8 @@ function tick(bot, ctx, f, need, batchReady, now = Date.now()) {
     if (offer && (!T.same(start, offer.entry) || !offerOpen(bot, ctx, offer))) return 'failed:quarry-route-changed'
     q = f.quarryTrip = { bot, world: T.identity(bot), project: ctx.castle, gen: stepGen(ctx), entry: outside ? start : null,
       mode: outside ? 'face' : 'exit', trail: outside ? [start] : [], start: stock(bot), bestGain: 0, need,
-      skip: new Set(offer?.prior?.cuts), deadline: now + CASTLEFETCH_LEG_MS, attempts: 0, plan: offer?.plan }
+      skip: new Set(offer?.prior?.cuts), deadline: now + CASTLEFETCH_LEG_MS, attempts: 0, plan: offer?.plan,
+      actionCells: new Set(), walkedDirt: new WeakSet() }
     if (offer) {
       q.sourceCuts = new Set(offer.prior?.cuts)
       rememberCuts(q, offer.plan)
@@ -501,7 +553,7 @@ function tick(bot, ctx, f, need, batchReady, now = Date.now()) {
   const yieldBatch = q.mode === 'face' && now - (f.lastGainAt ?? f.t0) >= CASTLEFETCH_LEG_MS && batchReady()
   if (q.mode === 'face') {
     const offTrail = !ctx.temporaryEgressGoal && !T.same(pos, q.trail.at(-1))
-    if (offTrail || T.routeObstruction(bot, q.trail) === 'changed') {
+    if (offTrail || (T.routeObstruction(bot, q.trail) === 'changed' && !refreshAgedTrail(bot, ctx, q))) {
       if (f.prepSupply && gain <= 0) {
         let detail = `expected=${T.key(q.trail.at(-1))} actual=${pos ? T.key(pos) : 'unknown'}`
         if (!offTrail) T.routeObstruction(bot, q.trail, (reason, cell, expected) => {
