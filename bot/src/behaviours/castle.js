@@ -1889,9 +1889,9 @@ function capFace(bot, feet, c, face = null) {
   return CAP_FACES.find(f => stoneStance.seesFace(bot, feet, c, f)) || null
 }
 
-function capWalkOpen(bot, ctx, p, access, policy) {
+function capWalkOpen(bot, ctx, p, access, policy, safe = safeStoneStand) {
   const floor = blockAtXYZ(bot, p.x, p.y - 1, p.z)
-  return !access.error && !policy.error && safeStoneStand(bot, p) &&
+  return !access.error && !policy.error && safe(bot, p) &&
     stoneStance.fullBlock(floor) && Number.isSafeInteger(floor.stateId) &&
     !HAZARDOUS_FOOTING.has(floor.name) && String(floor.getProperties?.()?.waterlogged) !== 'true' &&
     policy.caps.get(`${p.x},${p.z}`)?.y !== p.y - 1 && deckWalkOpen(access.reserved, p) &&
@@ -1899,11 +1899,12 @@ function capWalkOpen(bot, ctx, p, access, policy) {
     !flat.cellOccupiedByPlayer(othersOnly(bot), p.x, p.y + 1, p.z) && !flat.cellOccupiedByMob(bot, p.x, p.y + 1, p.z)
 }
 
-function capPathOpen(bot, ctx, path, start, access, policy) {
+function capPathOpen(bot, ctx, path, start, access, policy, originSafe = safeStoneStand) {
   const nearby = othersOnly(bot)
   for (let i = start; i < path.length; i++) {
     const p = path[i], next = path[i + 1]
-    if (blockSignature(bot, p.offset(0, -1, 0)) !== p.floor || !capWalkOpen(bot, ctx, p, access, policy)) return false
+    const safe = i === start ? originSafe : safeStoneStand
+    if (blockSignature(bot, p.offset(0, -1, 0)) !== p.floor || !capWalkOpen(bot, ctx, p, access, policy, safe)) return false
     if (!next || next.y === p.y) continue
     const head = (p.y < next.y ? p : next).offset(0, 2, 0)
     if (!stoneStance.stepClear(bot, p, next) || access.reserved.has(`${head.x},${head.y},${head.z}`) ||
@@ -5134,9 +5135,10 @@ function walkFromSupport(bot, ctx, st, to, now) {
 const CAP_WAYPOINT_MS = 12000
 const CAP_APPROACH_MS = 150000
 
+const capGrounded = (bot, pos) => bot.entity.onGround === true && Math.abs(pos.y - Math.floor(pos.y)) < 0.02
+
 function capFooting(bot, ctx, pos, access, policy) {
-  return bot.entity.onGround === true && Math.abs(pos.y - Math.floor(pos.y)) < 0.02 &&
-    capWalkOpen(bot, ctx, pos.floored(), access, policy)
+  return capGrounded(bot, pos) && capWalkOpen(bot, ctx, pos.floored(), access, policy)
 }
 
 function capArrival(bot, ctx, st, local, now) {
@@ -5173,14 +5175,16 @@ function capArrival(bot, ctx, st, local, now) {
     if (grounded && waypoint?.equals(feet)) {
       index++
       rejoin = null
-    } else if (current && grounded && waypoint && from.y === waypoint.y + 1 && feet.y === waypoint.y &&
+    } else if (current && capGrounded(bot, pos) && waypoint && from.y === waypoint.y + 1 && feet.y === waypoint.y &&
         feet.x === 2 * waypoint.x - from.x && feet.z === 2 * waypoint.z - from.z) {
       // Native pathing can coast one lower cell past a downhill waypoint.
-      // Accept that exact next route cell or rejoin by the same dry edge.
-      if (path[index + 2]?.equals(feet)) index += 2
+      // Rejoin a verified dry route from the observed landing. The landing
+      // can be collision-empty short grass, never a work stance or goal.
+      if (grounded && path[index + 2]?.equals(feet)) index += 2
       else {
+        const originSafe = placementWalkStand(bot, ctx, access, policy, policy)
         rejoin ||= Object.assign(feet, { floor: blockSignature(bot, feet.offset(0, -1, 0)) })
-        if (!rejoin.equals(feet) || !capPathOpen(bot, ctx, [rejoin, waypoint], 0, access, policy)) return fail()
+        if (!rejoin.equals(feet) || !capPathOpen(bot, ctx, [rejoin, waypoint], 0, access, policy, originSafe)) return fail()
       }
     } else if (!from.equals(feet)) {
       // A one-block ascent/descent can momentarily floor to the other Y.
@@ -5203,7 +5207,7 @@ function capArrival(bot, ctx, st, local, now) {
       current.goal.x === next.x && current.goal.y === next.y && current.goal.z === next.z) {
     return now >= current.until || (!pf.isMoving() && ctx.lastPathStatus === 'noPath') ? fail() : null
   }
-  if (path && !grounded) return null
+  if (path && !grounded && !rejoin) return null
   const goal = new goals.GoalBlock(next.x, next.y, next.z)
   ctx.fleetCastleWalk = { project: st, goal, gen: local.gen, stone: local.cell.idx, cap: local, index, rejoin, end, until: now + CAP_WAYPOINT_MS }
   body.claimBody(bot, ctx, 'work', { fleetSiteWalk: true })

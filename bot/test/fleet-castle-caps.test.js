@@ -29,6 +29,7 @@ function site(t) {
       if (unknown.has(key(p))) return null
       const b = read(p)
       b.stateId = registry.blocksByName[b.name].defaultState - (props.get(key(p))?.snowy ? 1 : 0)
+      if (b.name === 'short_grass') b.boundingBox = 'empty'
       b.shapes = b.boundingBox === 'block' ? [[0, 0, 0, 1, 1, 1]] : []
       b.getProperties = () => props.get(key(p)) || (b.name === 'grass_block' ? { snowy: false } : {})
       return b
@@ -235,4 +236,27 @@ test('one verified lower cell past a downhill waypoint can complete the pinned a
   await a.tick()
   assert.deepEqual(f.dispatches, [[a.bot.username, key(f.cap)]])
   assert.equal(a.ctx.fleetCastleWalk, null)
+})
+
+test('collision-empty short grass can only be the source of a downhill rejoin', async t => {
+  const { a, ...f } = separatedCap(t)
+  const origin = f.cap.offset(5, 0, 1), grass = f.cap.offset(3, 0, 1)
+  f.blocks.set(key(origin), 'dirt')
+  f.blocks.set(key(grass), 'short_grass')
+  a.bot.entity.position = origin.offset(0.5, 1, 0.5)
+  await a.tick()
+  const first = a.ctx.fleetCastleWalk
+  assert.ok(first.cap.path)
+  assert.equal(first.goal.x, grass.x + 1)
+  assert.equal(first.goal.y, grass.y)
+  assert.equal(first.goal.z, grass.z)
+  a.bot.entity.position = grass.offset(0.5, 0, 0.5)
+  await a.tick()
+  const recovery = a.ctx.fleetCastleWalk
+  assert.deepEqual(f.dispatches, [])
+  assert.strictEqual(recovery.cap.path, first.cap.path)
+  assert.ok(recovery.rejoin.equals(grass))
+  assert.notStrictEqual(recovery.goal, first.goal)
+  assert.deepEqual(recovery.goal, first.goal)
+  assert.equal(a.bot.blockAt(grass).name, 'short_grass')
 })
