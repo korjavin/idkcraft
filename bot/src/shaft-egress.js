@@ -333,6 +333,7 @@ function suspend(bot, ctx) {
   for (const flight of [s, ...(s?.recoveries.flights || []), s?.shallow, s?.ledge]) {
     if (!flight?.active) continue
     flight.active = false
+    flight.departure = null
     flight.epoch++
     stopWalk(bot, ctx)
     releaseCenter(bot, flight)
@@ -450,24 +451,93 @@ function exteriorDeparture(bot, s, here) {
   return false
 }
 
+function blockedShaft(bot, s) {
+  const j = s.job
+  if (s.error || s.repair || j.shallow || !j.opened || j.pending || peerInShaft(bot, j)) return false
+  const dirt = bot.registry?.blocksByName?.dirt?.defaultState
+  const supportStates = j.supports.map(y => T.at(bot, atY(j.base, y))?.stateId)
+  if (!Number.isSafeInteger(dirt) || !supportStates.every(Number.isSafeInteger)) return false
+  let changed = supportStates.some(state => state !== dirt)
+  for (const p of j.ring) {
+    const state = T.at(bot, p)?.stateId
+    if (!Number.isSafeInteger(state)) return false
+    if (state !== p.state) changed = true
+  }
+  return changed
+}
+
+function outsideCells(parent) {
+  const jobs = [...ordinaryFlights(parent).map(s => s.job), parent.shallow.job].filter(Boolean)
+  const columns = new Set(jobs.map(j => `${j.base.x},${j.base.z}`))
+  const cells = new Set(jobs.flatMap(witnesses).concat(parent.ledge.job?.baseline || []).map(T.key))
+  const clear = p => !columns.has(`${p.x},${p.z}`) && !cells.has(T.key(p))
+  return (p, from) => [-1, 0, 1].every(dy => clear(T.shift(p, 0, dy))) &&
+    (!from || p.y === from.y || clear(T.shift(p.y < from.y ? p : from, 0, 2)))
+}
+
+function lowerDeparture(bot, ctx, parent, s, here) {
+  const j = s.job
+  if (parent.shallow.error || parent.ledge.error || !grounded(bot, here) || bot.entity.isInWater === true ||
+      !blockedShaft(bot, s) || !unclaimed(bot, ctx, j.cap)) return null
+  const distance = p => Math.abs(p.x - j.base.x) + Math.abs(p.z - j.base.z)
+  const start = T.stance(bot, here)
+  const clear = outsideCells(parent)
+  if (distance(here) < 2 || !start || !clear(start) || !clearSky(bot, start) || T.routeObstruction(bot, [start])) return null
+  // The first two edges may turn around a lip without looping back
+  // towards the shaft. Only the starting and destination columns need a
+  // full sky scan; all steps still prove dry footing and swept air.
+  const outward = (next, from, path) => distance(next) >= Math.max(2, distance(start) - 1) &&
+    (path.length <= 2 || distance(next) > distance(from)) && clear(next, from)
+  for (const path of ledge.groundedPaths(bot, start, 96, outward)) {
+    const end = path.at(-1)
+    if (distance(end) > POCKET_RADIUS && end.y >= j.landing.y && clearSky(bot, end)) return path
+  }
+  return null
+}
+
+function leavesWithWork(bot, ctx, s) {
+  const walk = ctx.fleetCastleWalk
+  return ctx.step === 'castle' && Number.isInteger(walk?.stone) && walk.stone >= 0 && walk.project === ctx.castle &&
+    walk.gen === stepGen(ctx) && walk.until > Date.now() && walk.goal && walk.goal === bot.pathfinder?.goal &&
+    walk.goal === ctx.castleGoal && bot.pathfinder.isMoving() &&
+    Math.abs(walk.goal.x - s.job.base.x) + Math.abs(walk.goal.z - s.job.base.z) > POCKET_RADIUS
+}
+
 function selectShaft(bot, ctx, primary, here, onDeparture) {
-  let exact = null, nearby = null, departure = null
-  for (const s of ordinaryFlights(primary)) {
+  const flights = ordinaryFlights(primary)
+  const ongoing = flights.find(s => s.departure && ownedJournal(bot, ctx, s.job))
+  if (ongoing) {
+    const repair = flights.find(s => s !== ongoing && localJob(bot, ctx, s.job, here, s.repair) &&
+      (ownsShaftMotion(bot, ctx, primary, s) || (exactShaftPose(bot, s, here) && witnessedShaft(bot, ctx, s))))
+    if (repair) return repair
+    onDeparture?.(ongoing.departure.path, true)
+    return ongoing
+  }
+  let exact = null, nearby = null, departure = null, lower = null
+  for (const s of flights) {
     if (!localJob(bot, ctx, s.job, here, s.repair)) continue
     if (ownsShaftMotion(bot, ctx, primary, s)) return s
     const path = !primary.error && !primary.recoveries.error && exteriorDeparture(bot, s, here)
     if (path) {
-      const walk = ctx.fleetCastleWalk
-      const leavesWithWork = ctx.step === 'castle' && Number.isInteger(walk?.stone) && walk.stone >= 0 && walk.project === ctx.castle &&
-        walk.gen === stepGen(ctx) && walk.until > Date.now() && walk.goal && walk.goal === bot.pathfinder?.goal &&
-        walk.goal === ctx.castleGoal && bot.pathfinder.isMoving() &&
-        Math.abs(walk.goal.x - s.job.base.x) + Math.abs(walk.goal.z - s.job.base.z) > POCKET_RADIUS
-      if (!leavesWithWork) departure ||= { s, path }
+      if (!leavesWithWork(bot, ctx, s)) departure ||= { s, path }
       continue
     }
     if (exactShaftPose(bot, s, here) &&
         (!exact || (!witnessedShaft(bot, ctx, exact) && witnessedShaft(bot, ctx, s)))) exact = s
+    if (!lower && !primary.error && !primary.recoveries.error && timeWord(bot) === 'day') {
+      const path = lowerDeparture(bot, ctx, primary, s, here)
+      if (path) {
+        lower = { s, path, moving: leavesWithWork(bot, ctx, s) }
+        continue
+      }
+    }
     nearby ||= s
+  }
+  if (lower && !exact) {
+    const repair = flights.find(s => s !== lower.s && localJob(bot, ctx, s.job, here, s.repair) &&
+      witnessedShaft(bot, ctx, s) && (s.repair || !blockedShaft(bot, s)))
+    if (repair) return repair
+    if (!lower.moving) { onDeparture?.(lower.path, true); return lower.s }
   }
   if (exact || nearby) return exact || nearby
   if (departure) onDeparture?.(departure.path)
@@ -522,11 +592,12 @@ function ownsShallowWalk(bot, ctx, j) {
   return ctx.lastGoalKey === SHALLOW_WALK_KEY && goal === ctx.temporaryEgressGoal && T.same(goal, j.exit)
 }
 
-function ledgeReserved(bot, ctx, flight, here) {
+function ledgeReserved(bot, ctx, flight, here, observe = true) {
   const j = flight.job
   if (flight.error || !ownedJournal(bot, ctx, j) || !fleet.isCurrent(bot, ctx.castle)) return false
   flight.ops ||= ledge.operations(j.legs)
   if (j.next < flight.ops.length) return ledge.local(j, here)
+  if (!observe) return false
   if (Date.now() < (flight.observeAt || 0)) return false
   flight.observeAt = Date.now() + 2000
   if (!T.at(bot, j.exit[0])) return false
@@ -543,18 +614,22 @@ function reserved(bot, ctx) {
   const here = T.feet(bot)
   if (!here) return false
   const s = state(bot, ctx)
-  if (!s.shallow.error && ownedJournal(bot, ctx, s.shallow.job) && fleet.isCurrent(bot, ctx.castle)) {
-    const j = s.shallow.job
-    if (j.observing) {
-      if (nowObserved(bot, j) && save(bot, s.shallow, null)) console.log('shallow shaft observed original cap, footing and interior')
-    } else if (shallow.local(j, here, ownsShallowWalk(bot, ctx, j))) return true
-  }
-  if (ledgeReserved(bot, ctx, s.ledge, here)) return true
+  const shallowJob = !s.shallow.error && ownedJournal(bot, ctx, s.shallow.job) &&
+    fleet.isCurrent(bot, ctx.castle) && s.shallow.job
+  if (shallowJob && shallow.local(shallowJob, here, ownsShallowWalk(bot, ctx, shallowJob))) return true
+  if (ledgeReserved(bot, ctx, s.ledge, here, false)) return true
   loadIncident(bot, ctx, s, here)
+  let departing = false
+  const flight = selectShaft(bot, ctx, s, here, (_path, lower) => { departing = lower === true })
+  if (departing) return fleet.isCurrent(bot, ctx.castle)
+  if (shallowJob?.observing && nowObserved(bot, shallowJob) && save(bot, s.shallow, null)) {
+    console.log('shallow shaft observed original cap, footing and interior')
+  }
+  ledgeReserved(bot, ctx, s.ledge, here)
   if (!s.error && awaitingGrass(s.repair)) {
     observeIncident(bot, ctx, s)
   }
-  return !!selectShaft(bot, ctx, s, here) && fleet.isCurrent(bot, ctx.castle)
+  return !!flight?.job && fleet.isCurrent(bot, ctx.castle)
 }
 
 function reclosed(bot, j) {
@@ -1080,6 +1155,45 @@ function ledgeTick(bot, ctx, parent, here, now, arm) {
   }, null, check)
 }
 
+function followLowerDeparture(bot, ctx, parent, s, here, path, now) {
+  if (!s.departure && s.reason === 'verified exterior departure interrupted' && now < s.retryAt) return true
+  s.active = true
+  const travel = s.departure ||= { path, index: 0 }
+  const interrupt = () => {
+    s.departure = null
+    return hold(bot, ctx, s, now, 'verified exterior departure interrupted', 2000)
+  }
+  const remaining = travel.path.slice(travel.index)
+  const clear = outsideCells(parent)
+  if (ctx.inShelter || bot.entity.isInWater === true || !currentScope(bot, ctx, s, s.job) || !blockedShaft(bot, s) ||
+      T.routeObstruction(bot, remaining) || !remaining.every((p, i) => clear(p, remaining[i - 1])) ||
+      !clearSky(bot, remaining.at(-1))) return interrupt()
+  let [from, to] = remaining
+  if (grounded(bot, to)) {
+    travel.index++
+    from = to
+    to = travel.path[travel.index + 1]
+  }
+  if (!to) {
+    if (!grounded(bot, from)) return interrupt()
+    stopWalk(bot, ctx)
+    s.departure = null
+    s.active = false
+    console.log('shaft egress walked beyond the blocked journal on verified exterior footing')
+    return true
+  }
+  const goal = bot.pathfinder?.goal
+  const owned = goal && goal === ctx.temporaryEgressGoal && T.same(goal, to)
+  if (!grounded(bot, from)) {
+    // The native hitbox can straddle these two columns during a one-block
+    // height change. Keep that exact goal until observed grounded arrival.
+    const crossing = [from, to].some(p => here.x === p.x && here.z === p.z) &&
+      here.y >= Math.min(from.y, to.y) && here.y <= Math.max(from.y, to.y) + 1
+    return owned && crossing && !bot.entity.onGround && now < s.walkUntil ? true : interrupt()
+  }
+  return T.waypoint(bot, ctx, s, to, now, OUTWARD_WALK_KEY) || interrupt()
+}
+
 function tick(bot, ctx, now, covered) {
   if (!allowed(bot, ctx)) { suspend(bot, ctx); return null }
   const parent = state(bot, ctx)
@@ -1093,8 +1207,17 @@ function tick(bot, ctx, now, covered) {
   const newer = shallowTick(bot, ctx, parent, here, now)
   if (newer) return true
   loadIncident(bot, ctx, parent, here)
-  let outward
-  let s = selectShaft(bot, ctx, parent, here, path => { outward = path })
+  let outward, lower
+  let s = selectShaft(bot, ctx, parent, here, (path, below) => { outward = path; lower = below })
+  if (lower && !ledgeReserved(bot, ctx, parent.ledge, here, false)) {
+    return followLowerDeparture(bot, ctx, parent, s, here, outward, now)
+  }
+  for (const flight of ordinaryFlights(parent)) {
+    if (!flight.departure) continue
+    flight.departure = null
+    flight.active = false
+    stopWalk(bot, ctx)
+  }
   if (outward) {
     s.active = true
     if (s.reason === 'exterior waypoint stalled' && now < s.retryAt) return true
