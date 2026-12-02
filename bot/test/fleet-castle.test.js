@@ -2369,3 +2369,31 @@ test('a partial contact over an unreadable gap does not seed a route', t => {
   assert.ok(!choice().departure)
   assert.ok(!ctx.castlePrep.stoneWalkArea?.entry)
 })
+
+test('grass-covered edge needs continuous full-footing contact and a clear, permitted sweep to a strict landing', () => {
+  const { edgeDeparture, fullBlock } = require('../src/fleet-stone-stance')
+  const origin = new Vec3(0, 64, 0), west = origin.offset(-1, 0, 0), north = origin.offset(0, 0, -1)
+  const corner = west.offset(0, 0, -1), start = origin.offset(0.219, 0, 0.499)
+  const air = { name: 'air', boundingBox: 'empty', shapes: [], stateId: 0 }
+  const grass = { ...air, name: 'short_grass', stateId: 7 }
+  const floor = { name: 'grass_block', boundingBox: 'block', shapes: [[0, 0, 0, 1, 1, 1]], stateId: 9 }
+  const cells = new Map([[key(west), grass], [key(west.offset(0, -1, 0)), floor], [key(north.offset(0, -1, 0)), floor]])
+  const bot = { blockAt: p => cells.has(key(p)) ? cells.get(key(p)) : air }
+  const safe = (b, p) => b.blockAt(p)?.name === 'air' && fullBlock(b.blockAt(p.offset(0, -1, 0)))
+  const choose = (pos = start, clear = () => true) => edgeDeparture(bot, pos, safe, clear)
+  assert.equal(key(choose()), key(north))
+  assert.deepEqual(choose().edgeSupport, { p: west, floor: 9, grass: 7 })
+  assert.equal(choose(origin.offset(0.29, 0, 0.499)), null, 'the two floor contacts would be separated by a gap')
+  assert.equal(choose(start, p => !p.equals(corner)), null, 'occupied or reserved swept corner')
+  for (const [pos, block] of [
+    [west, { ...grass, shapes: [[0, 0, 0, 1, 0.25, 1]] }],
+    [west.offset(0, -1, 0), air], [north.offset(0, -1, 0), null],
+    [north, grass], [corner.offset(0, 1, 0), floor]
+  ]) {
+    const k = key(pos), old = cells.get(k)
+    cells.set(k, block)
+    assert.equal(choose(), null)
+    if (old) cells.set(k, old)
+    else cells.delete(k)
+  }
+})

@@ -1743,13 +1743,26 @@ function projectDeparture(bot, ctx, access, policy, walk) {
   if (!pos?.floored || (!walk && bot.entity.onGround !== true) || bot.isSleeping || access.error || policy?.error ||
       safeStoneStand(bot, pos.floored())) return null
   const nearby = othersOnly(bot), estates = {}
-  return stoneStance.departure(bot, pos, safeStoneStand, p => {
+  const clear = (p, transit = false, occupiedSupport = false) => {
     const foot = blockAtXYZ(bot, p.x, p.y, p.z), below = blockAtXYZ(bot, p.x, p.y - 1, p.z)
     return [foot, below].every(b => b && !flat.isLiquidName(b.name) && !HAZARDOUS_FOOTING.has(b.name) &&
       String(b.getProperties?.()?.waterlogged) !== 'true') &&
-      deckWalkOpen(access.reserved, p) && plankSpaceAllowed(bot, ctx, p, policy, estates, access.reserved) &&
+      deckWalkOpen(access.reserved, p) && (transit
+        ? (occupiedSupport || AIR.has(below.name) || policy?.caps?.get(`${p.x},${p.z}`)?.y !== p.y - 1) && !savedEstateDeny(bot, ctx, p, estates)
+        : plankSpaceAllowed(bot, ctx, p, policy, estates, access.reserved)) &&
       ![0, 1, 2].some(dy => flat.cellOccupiedByPlayer(nearby, p.x, p.y + dy, p.z) || flat.cellOccupiedByMob(bot, p.x, p.y + dy, p.z))
-  }, walk?.goal)
+  }
+  const usual = stoneStance.departure(bot, pos, safeStoneStand, clear, walk?.goal)
+  const pin = walk?.edgeSupport
+  if (usual) return pin ? null : usual
+  if (!bot.entity.onGround || (!walk && bot.pathfinder?.isMoving?.() && ctx.fleetCastleWalk?.goal !== bot.pathfinder.goal)) return null
+  const to = stoneStance.edgeDeparture(bot, pos, safeStoneStand, (p, contact) => clear(p, true, contact), walk?.goal)
+  if (pin) {
+    if (!to?.edgeSupport || !pin.p.equals(to.edgeSupport.p) || pin.grass !== to.edgeSupport.grass || pin.floor !== to.edgeSupport.floor) return null
+    const feet = bodyPos(bot)
+    if (Math.abs(feet.y - to.y) > 0.02 || ![pin.p, to].some(p => Math.abs(feet.x - p.x - 0.5) < 0.8 && Math.abs(feet.z - p.z - 0.5) < 0.8)) return null
+  }
+  return to
 }
 
 function safeStoneStand(bot, p, grassOrigin = false) {
@@ -1935,15 +1948,19 @@ function capChoice(bot, ctx, st, c, block, access, policy, cap, now) {
   const cache = cached.capRoute ||= {}
   // Root the bounded search here so the eventual waypoints retain their
   // exact order, even after the body enters the previously explored area.
-  if (cache.stoneWalkArea?.origin !== `${origin.x},${origin.y},${origin.z}`) cache.stoneWalkArea = null
-  const area = stoneStance.connected(bot, cache, pos, walkable, st.site, blueprint.siteDimensions(st.rot, st.blueprintVersion))
+  const pinnedDeparture = ctx.fleetCastleWalk?.departure && ctx.fleetCastleWalk.project === st ? ctx.fleetCastleWalk : null
+  const departure = !walkable(bot, origin) && !(cached.departureRetryAt > now) && projectDeparture(bot, ctx, access, policy, pinnedDeparture)
+  const previous = cache.stoneWalkArea
+  if (previous && (previous.origin !== `${origin.x},${origin.y},${origin.z}` ||
+      !!previous.entry !== !!departure || (previous.entry && !previous.entry.equals(departure)))) cache.stoneWalkArea = null
+  const area = stoneStance.connected(bot, cache, pos, walkable, st.site, blueprint.siteDimensions(st.rot, st.blueprintVersion), departure || null)
   const stand = stoneStance.nearest(bot, area, pos, c, p => walkable(bot, p), capFace)
   if (!stand) return null
   const route = stoneStance.pathFromOrigin(area, stand)
   if (route.length > CAP_WALK_STEPS + 1) return null
   const path = route.map(p => Object.assign(p.clone(), { floor: blockSignature(bot, p.offset(0, -1, 0)) }))
   if (!capPathOpen(bot, ctx, path, 0, access, policy)) { cache.stoneWalkArea = null; return null }
-  return { stand, path, ...identity }
+  return { stand, path, departure: departure || null, ...identity }
 }
 
 function reportPrepWait(bot, st, c, reason, local) {
@@ -5127,7 +5144,7 @@ function walkFromSupport(bot, ctx, st, to, now) {
       (bot.pathfinder.goal && bot.pathfinder.goal !== ctx.castleGoal && bot.pathfinder.isMoving())) return
   const from = bodyPos(bot).clone(), goal = new goals.GoalBlock(to.x, to.y, to.z)
   ctx.fleetCastleWalk = { departure: true, project: st, gen: stepGen(ctx), stone: -1, goal, from,
-    contact: blockSignature(bot, from.floored()), floor: blockSignature(bot, to.offset(0, -1, 0)), since: now, until: now + 4000 }
+    contact: blockSignature(bot, from.floored()), edgeSupport: to.edgeSupport, floor: blockSignature(bot, to.offset(0, -1, 0)), since: now, until: now + 4000 }
   ctx.castleGoal = goal
   body.claimBody(bot, ctx, 'work', { fleetSiteWalk: true, egressWalk: true })
   bot.pathfinder.setGoal(goal)

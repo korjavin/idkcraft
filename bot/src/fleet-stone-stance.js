@@ -62,6 +62,38 @@ function rejoinLanding(bot, here, target, safe, feet = bot.entity.position) {
     airAt(bot, here.offset(0, -1, 0)) && airAt(bot, here) && airAt(bot, here.offset(0, 1, 0))
 }
 
+// A body over air can slide alongside its actual supporting cube onto a
+// second, level cube. Check that their expanded contact intervals overlap
+// along the stride; merely finding a safe neighboring voxel is insufficient.
+function edgeDeparture(bot, pos, safe, clear, target) {
+  const from = pos.floored()
+  if (Math.abs(pos.y - from.y) > 0.01 || !airAt(bot, from.offset(0, -1, 0))) return null
+  for (const [sx, sz] of cross) {
+    const support = from.offset(sx, 0, sz)
+    const grass = bot.blockAt(support), floor = bot.blockAt(support.offset(0, -1, 0))
+    if (grass?.name !== 'short_grass' || grass.boundingBox !== 'empty' || grass.shapes?.length !== 0 || !Number.isSafeInteger(grass.stateId) ||
+        !fullBlock(floor) || !Number.isSafeInteger(floor.stateId) || !clear(support, true) ||
+        !rejoinLanding(bot, from, support, () => true, pos)) continue
+    for (const sign of [-1, 1]) {
+      const dx = sz * sign, dz = sx * sign, to = from.offset(dx, 0, dz)
+      const destinationFloor = bot.blockAt(to.offset(0, -1, 0))
+      if ((target && !to.equals(target)) || !clear(to) || !safe(bot, to) || !fullBlock(destinationFloor) || !Number.isSafeInteger(destinationFloor.stateId)) continue
+      const end = to.offset(0.5, 0, 0.5)
+      const distance = dx ? Math.abs(end.x - pos.x) : Math.abs(end.z - pos.z)
+      // A 0.6-wide grounded body starts touching the destination 0.8 from
+      // its center. Demand positive overlap with the old floor at that point.
+      const contact = pos.plus(end.minus(pos).scaled(Math.max(0, 1 - 0.79 / distance)))
+      if (Math.abs(sx ? contact.x - support.x - 0.5 : contact.z - support.z - 0.5) >= 0.79) continue
+      const corner = support.offset(dx, 0, dz)
+      if (!clear(from) || !clear(corner) || !airAt(bot, corner) ||
+          ![from, support, corner, to].every(p => airAt(bot, p.offset(0, 1, 0)))) continue
+      to.edgeSupport = { p: support, floor: floor.stateId, grass: grass.stateId }
+      return to
+    }
+  }
+  return null
+}
+
 // A departure is only the first edge. The fractional origin cannot serve as
 // a work stance, a route destination, or a shortcut between other cells.
 function departure(bot, pos, safe, clear, target) {
@@ -171,4 +203,4 @@ function nearest(bot, area, pos, cell, suitable, visible = seesTop) {
   return stand
 }
 
-module.exports = { fullBlock, seesFace, seesTop, connected, nearest, routeClear, pathFromOrigin, stepClear, rejoinLanding, departure }
+module.exports = { fullBlock, seesFace, seesTop, connected, nearest, routeClear, pathFromOrigin, stepClear, rejoinLanding, departure, edgeDeparture }
