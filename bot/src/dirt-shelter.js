@@ -1,6 +1,7 @@
 'use strict'
 
 const { Vec3 } = require('vec3')
+const { randomUUID } = require('node:crypto')
 const { terrain: T } = require('./temporary-egress')
 const { fullBlock } = require('./block-shape')
 const { seesFace } = require('./fleet-stone-stance')
@@ -26,7 +27,7 @@ function perimeter(j) {
 }
 
 function valid(bot, j) {
-  return j?.v === 1 && typeof j.owner === 'string' && typeof j.world === 'string' &&
+  return j?.v === 1 && typeof j.id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(j.id) && typeof j.owner === 'string' && typeof j.world === 'string' &&
     typeof j.project === 'string' && Number.isSafeInteger(j.generation) && j.generation > 0 &&
     cell(j.exit) && directions.some(([dx, dz]) => dx === j.dx && dz === j.dz) &&
     Number.isSafeInteger(j.exit.floor) && Number.isSafeInteger(j.stock) && j.stock >= 4 &&
@@ -105,7 +106,7 @@ function plan(bot, ctx, unclaimed, sky) {
   const exit = T.stance(bot, here)
   if (!exit || !sky(bot, exit) || !unclaimed(bot, ctx, exit)) return null
   for (const [dx, dz] of directions) {
-    const j = { v: 1, world: T.identity(bot), owner: bot.username, project: ctx.castle.fleetId,
+    const j = { v: 1, id: randomUUID(), world: T.identity(bot), owner: bot.username, project: ctx.castle.fleetId,
       generation: ctx.castle.fleetProject, exit, dx, dz, stock, original: [],
       ring: [], open: 0, capped: false, restore: false, pending: null }
     if (!unclaimed(bot, ctx, column(j, 1)) || !sky(bot, column(j, 0))) continue
@@ -166,9 +167,13 @@ function writeCell(bot, ctx, s, j, action, now, hooks) {
   const armed = { ...j, pending: op === 'jump' ? 'fill' : op }
   const pending = () => s.job === j && hooks.save(bot, s, armed)
   const confirm = () => {
-    if (s.epoch === epoch && s.job === armed && hooks.ownsReply(bot, ctx, s, j) &&
+    if (s.job === armed && hooks.ownsReply(bot, ctx, s, j) &&
         T.at(bot, p)?.stateId === (op === 'dig' || op === 'uncap' ? airId(bot) : dirt)) {
-      hooks.save(bot, s, updated(j, op))
+      // Keep the original server confirmation after stop, but only on the
+      // still-identical pending record. It permits rollback, never another cut.
+      const next = updated(j, op)
+      if (s.epoch !== epoch || !hooks.activeIntent(bot, ctx, s)) next.restore = true
+      hooks.save(bot, s, next)
     }
   }
   if (op === 'jump') {
@@ -213,4 +218,14 @@ function footprint(j) {
     pocket: [rim], ring: perimeter(j) }
 }
 
-module.exports = { FILE, valid, column, plan, intact, occupied, local, next, writeCell, footprint, countDirt }
+// A fresh reader may still have the pending row cached when its original
+// dispatching process records the actual server response. Accept exactly the
+// next legal receipt of the same episode, without inferring it from the world.
+function acknowledged(j, observed) {
+  if (!j.pending || observed?.id !== j.id || observed.pending !== null) return false
+  const receipt = updated(j, j.pending)
+  if (observed.restore === true) receipt.restore = true
+  return JSON.stringify(receipt) === JSON.stringify(observed)
+}
+
+module.exports = { FILE, valid, column, plan, intact, occupied, local, next, writeCell, footprint, countDirt, acknowledged }

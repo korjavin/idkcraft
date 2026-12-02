@@ -280,21 +280,36 @@ test('invalid construction data cannot reopen its sealed cap through legacy natu
   })
 })
 
-test('a late acknowledgment after stop cannot authorize another session to restore ambiguous air', async t => {
-  const { ctx, bot, start, tick, ops } = fixture(t)
-  start()
-  let acknowledge
-  const prior = bot.dig
-  bot.dig = async (...args) => { await prior(...args); await new Promise(resolve => { acknowledge = resolve }) }
-  await tick()
-  const pending = record.read(bot, shelter.FILE)
-  assert.equal(pending.pending, 'dig')
-  assert.deepEqual(ops, [['dig', 63]])
-  ctx.paused = true
-  shaft.suspend(bot, ctx)
-  acknowledge()
-  await flush()
-  assert.deepEqual(record.read(bot, shelter.FILE), pending)
+test('a genuine late acknowledgment after stop records only the original pending episode', async t => {
+  for (const replace of [false, true]) await t.test(replace ? 'replacement journal' : 'same original journal', async t => {
+    const { ctx, bot, start, tick, ops } = fixture(t)
+    start()
+    let acknowledge
+    const prior = bot.dig
+    bot.dig = async (...args) => { await prior(...args); await new Promise(resolve => { acknowledge = resolve }) }
+    await tick()
+    const pending = record.read(bot, shelter.FILE)
+    assert.equal(pending.pending, 'dig')
+    assert.deepEqual(ops, [['dig', 63]])
+    ctx.paused = true
+    shaft.suspend(bot, ctx)
+    const replacement = { ...pending, id: require('node:crypto').randomUUID() }
+    if (replace) record.write(bot, shelter.FILE, replacement)
+    const cold = { ...ctx, paused: false }
+    await tick(cold) // cache the immutable pending row while no ACK is available
+    acknowledge()
+    await flush()
+    const observed = record.read(bot, shelter.FILE)
+    assert.deepEqual(observed, replace ? replacement : { ...pending, pending: null, open: 1, restore: true })
+    assert.deepEqual(ops, [['dig', 63]])
+    if (!replace) {
+      // The next process may consume that actual durable receipt.
+      await shaft.tick(bot, cold, Date.now() + 5000, true)
+      await shaft.tick(bot, cold, Date.now() + 5100, true)
+      await flush()
+      assert.deepEqual(ops, [['dig', 63], ['place', 63]])
+    }
+  })
 })
 
 test('an independently confirmed legacy cap can still open beside an unreadable construction record', async t => {

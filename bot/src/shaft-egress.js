@@ -802,13 +802,16 @@ function dirtUnreserved(bot, ctx, j) {
 }
 
 function ownsDirtReply(bot, ctx, s, j) {
-  return !s.error && s.active && dirtWork(bot, ctx) && stepGen(ctx) === s.gen && ownedJournal(bot, ctx, j) &&
-    j.generation === ctx.castle.fleetProject && fleet.isCurrent(bot, ctx.castle)
+  return !s.error && ownedJournal(bot, ctx, j) && j.generation === ctx.castle.fleetProject && fleet.isCurrent(bot, ctx.castle)
+}
+
+function activeDirtIntent(bot, ctx, s) {
+  return s.active && dirtWork(bot, ctx) && stepGen(ctx) === s.gen
 }
 
 function dirtCurrent(bot, ctx, s, j) {
   const threats = require('./perception').snapHostiles(bot)
-  return !(threats.count && threats.dist <= 8) && ownsDirtReply(bot, ctx, s, j) && dirtShelter.local(bot, j) &&
+  return !(threats.count && threats.dist <= 8) && ownsDirtReply(bot, ctx, s, j) && activeDirtIntent(bot, ctx, s) && dirtShelter.local(bot, j) &&
     (!bot.pathfinder?.goal || (bot.pathfinder.goal === s.goal && ctx.temporaryEgressGoal === s.goal)) &&
     (j.restore || (!s.recover && ctx.castle.phase === 'prep' && ['dusk', 'night'].includes(timeWord(bot)))) &&
     unclaimed(bot, ctx, dirtShelter.column(j, 1)) && unclaimed(bot, ctx, j.exit) &&
@@ -823,7 +826,7 @@ function stopDirtWalk(bot, ctx, s) {
 // An unacknowledged packet cannot authorize a repair. Outside in daylight,
 // hand the body back a single strict, verified step away from the column.
 function leavePendingDirt(bot, ctx, s, j, now) {
-  if (timeWord(bot) !== 'day' || s.error || bot.entity.isInWater || !bot.entity.onGround) return false
+  if (timeWord(bot) !== 'day' || bot.entity.isInWater || !bot.entity.onGround) return false
   if (s.departing && grounded(bot, s.departing)) {
     stopDirtWalk(bot, ctx, s)
     s.departing = null
@@ -854,6 +857,12 @@ function dirtTick(bot, ctx, s, now) {
   if (s.gen != null && s.gen !== stepGen(ctx)) s.recover = true
   s.gen = stepGen(ctx)
   if (s.error || j.pending) {
+    if (!s.error) {
+      try {
+        const observed = record.read(bot, s.file)
+        if (dirtShelter.acknowledged(j, observed)) { s.job = observed; return true }
+      } catch (_) { s.error = true }
+    }
     if (j.pending && leavePendingDirt(bot, ctx, s, j, now)) return true
     stopDirtWalk(bot, ctx, s)
     return hold(bot, ctx, s, now, 'unconfirmed shelter operation; ownership unresolved', 2000)
@@ -894,7 +903,7 @@ function dirtTick(bot, ctx, s, now) {
     }
     return true
   }
-  return dirtShelter.writeCell(bot, ctx, s, j, action, now, { current: dirtCurrent, ownsReply: ownsDirtReply, jump: jumpSupport, save, mutate, hold })
+  return dirtShelter.writeCell(bot, ctx, s, j, action, now, { current: dirtCurrent, ownsReply: ownsDirtReply, activeIntent: activeDirtIntent, jump: jumpSupport, save, mutate, hold })
 }
 
 function reserved(bot, ctx) {
