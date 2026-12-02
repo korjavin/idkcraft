@@ -466,6 +466,14 @@ function blockedShaft(bot, s) {
   return changed
 }
 
+function canLeaveShaft(bot, ctx, s) {
+  if (blockedShaft(bot, s)) return true
+  // An untouched sealed job has no work to recover from outside its pocket.
+  const j = s.job
+  return !s.busy && !s.repair && !j.shallow && !j.opened && !j.pending && !j.supports.length &&
+    matches(bot, j.cap) && witnessedShaft(bot, ctx, s)
+}
+
 function outsideCells(parent) {
   const jobs = [...ordinaryFlights(parent).map(s => s.job), parent.shallow.job].filter(Boolean)
   const columns = new Set(jobs.map(j => `${j.base.x},${j.base.z}`))
@@ -478,7 +486,7 @@ function outsideCells(parent) {
 function lowerDeparture(bot, ctx, parent, s, here) {
   const j = s.job
   if (parent.shallow.error || parent.ledge.error || !grounded(bot, here) || bot.entity.isInWater === true ||
-      !blockedShaft(bot, s) || !unclaimed(bot, ctx, j.cap)) return null
+      (!j.opened && here.y < j.landing.y) || !canLeaveShaft(bot, ctx, s) || !unclaimed(bot, ctx, j.cap)) return null
   const distance = p => Math.abs(p.x - j.base.x) + Math.abs(p.z - j.base.z)
   const start = T.stance(bot, here)
   const clear = outsideCells(parent)
@@ -535,7 +543,7 @@ function selectShaft(bot, ctx, primary, here, onDeparture) {
   }
   if (lower && !exact) {
     const repair = flights.find(s => s !== lower.s && localJob(bot, ctx, s.job, here, s.repair) &&
-      witnessedShaft(bot, ctx, s) && (s.repair || !blockedShaft(bot, s)))
+      witnessedShaft(bot, ctx, s) && (s.repair || !canLeaveShaft(bot, ctx, s)))
     if (repair) return repair
     if (!lower.moving) { onDeparture?.(lower.path, true); return lower.s }
   }
@@ -1165,7 +1173,7 @@ function followLowerDeparture(bot, ctx, parent, s, here, path, now) {
   }
   const remaining = travel.path.slice(travel.index)
   const clear = outsideCells(parent)
-  if (ctx.inShelter || bot.entity.isInWater === true || !currentScope(bot, ctx, s, s.job) || !blockedShaft(bot, s) ||
+  if (ctx.inShelter || bot.entity.isInWater === true || !currentScope(bot, ctx, s, s.job) || !canLeaveShaft(bot, ctx, s) ||
       T.routeObstruction(bot, remaining) || !remaining.every((p, i) => clear(p, remaining[i - 1])) ||
       !clearSky(bot, remaining.at(-1))) return interrupt()
   let [from, to] = remaining
