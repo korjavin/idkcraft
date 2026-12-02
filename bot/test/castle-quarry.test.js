@@ -20,7 +20,7 @@ const { isFinished, IDLE_RUN_MS, idleRunGuard } = require('../src/step')
 
 const v = (x, y, z) => new Vec3(x, y, z)
 const k = p => [p.x, p.y, p.z].join(',')
-const states = { air: 0, bedrock: 1, andesite: 2, dirt: 3, grass_block: 4, gravel: 5, water: 6 }
+const states = { air: 0, bedrock: 1, andesite: 2, dirt: 3, grass_block: 4, gravel: 5, water: 6, diorite: 7 }
 
 function game(t) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'castle-quarry-'))
@@ -627,6 +627,55 @@ async function failedPrepRoute(f) {
   return source
 }
 
+test('ordinary fleet work continues past a saved peer estate to a legal face', async t => {
+  const f = idleQuarry(t)
+  const denied = f.entry.offset(1, 0, 0)
+  const allowed = f.entry.offset(-1, 0, 0)
+  f.put(f.seam, 'air')
+  f.put(denied, 'andesite')
+  f.put(allowed, 'andesite')
+  const peerFile = path.join(path.dirname(process.env.BOT_MEMORY_FILE), 'peer.json')
+  fs.writeFileSync(peerFile, JSON.stringify({
+    v: 1, world: memory.worldKey(f.bot), homes: [{ site: f.entry.offset(4, 0, 0) }],
+  }))
+  assert.equal(egress.terrain.clearEstate(f.bot, f.ctx, f.bot.blockAt(denied)), true)
+  assert.equal(castle.savedEstateDeny(f.bot, f.ctx, denied, {}), 'protected house or porch')
+  assert.equal(castle.savedEstateDeny(f.bot, f.ctx, allowed, {}), null)
+
+  assert.equal((await f.dispatch()).action, 'castlefetch')
+  assert.ok(f.ctx.castleFetch.quarryTrip.firstSource.startsWith(`${k(allowed)}@`))
+  for (let i = 0; i < 250 && !isFinished(f.ctx.stepStatus); i++) await f.dispatch(50)
+  assert.equal(f.ctx.stepStatus, 'done')
+  assert.deepEqual(f.cuts.map(c => c.p), [allowed])
+  assert.equal(f.bot.blockAt(denied).name, 'andesite')
+  assert.equal(f.items[1].count, 1)
+  assert.deepEqual(f.bot.entity.position.floored(), f.entry)
+  assert.equal(f.ctx.castle.quarryEntrance, undefined)
+})
+
+test('ordinary fleet work skips a drop that fails a witnessed pack constraint', async t => {
+  const f = idleQuarry(t)
+  const denied = f.entry.offset(1, 0, 0), allowed = f.entry.offset(-1, 0, 0)
+  f.put(f.seam, 'air')
+  f.put(denied, 'diorite')
+  f.put(allowed, 'andesite')
+  f.items[1].count = 12
+  while (f.items.length < 36) f.items.push({ name: 'bone', count: 64, stackSize: 64 })
+  const stockpile = require('../src/behaviours/stockpile')
+  stockpile.holdAcquireCapacity(f.ctx, 'stone', 'dirt')
+  assert.equal(stockpile.acquireCanResume(f.bot, f.ctx, stockpile.acquireCapacity(f.ctx, 'stone')), false)
+
+  assert.equal((await f.dispatch()).action, 'castlefetch')
+  assert.ok(f.ctx.castleFetch.quarryTrip.firstSource.startsWith(`${k(allowed)}@`))
+  assert.equal(stockpile.acquireCapacity(f.ctx, 'stone'), undefined)
+  for (let i = 0; i < 250 && !isFinished(f.ctx.stepStatus); i++) await f.dispatch(50)
+  assert.equal(f.ctx.stepStatus, 'done')
+  assert.deepEqual(f.cuts.map(c => c.p), [allowed])
+  assert.equal(f.bot.blockAt(denied).name, 'diorite')
+  assert.equal(f.items[1].count, 13)
+  assert.deepEqual(f.bot.entity.position.floored(), f.entry)
+})
+
 test('normal prep supply can use fresh distinct rock before its previous cooldown expires', async t => {
   const f = idleQuarry(t)
   const first = await failedPrepRoute(f)
@@ -905,9 +954,9 @@ test('verified approach checks all expected soil drops, stack capacity and a rea
 test('no quarry trip for dry but sourceless terrain; new rock and a new scan offer a real leg', t => {
   const f = prepProject(t)
   const now = Date.now()
-  assert.equal(quarry.supplyOffer(f.bot, f.ctx, now), null)
+  assert.deepEqual(quarry.supplyOffer(f.bot, f.ctx, { now }), { state: 'exhausted', reason: 'no-source' })
   f.put(f.entry.offset(1, 0, 0), 'andesite')
-  assert.ok(quarry.supplyOffer(f.bot, f.ctx, now + 60000)?.plan.face)
+  assert.ok(quarry.supplyOffer(f.bot, f.ctx, { now: now + 60000 }).offer?.plan.face)
 })
 
 test('a stale route or newly saved peer estate refuses the pending fallback before a dig', async t => {
