@@ -2745,7 +2745,8 @@ function handRock(bot, ctx, bp, forbid) {
 function quarryPackFull(bot, ctx, f) {
   if (ordinaryStorageWork(ctx)) {
     if (f?.kind === 'stone') {
-      stockpileMod.holdAcquireCapacity(ctx, 'stone')
+      const prepDrop = f.prepSupply?.offer.project === ctx.castle && (f.quarryTrip?.capacity || 'unknown')
+      stockpileMod.holdAcquireCapacity(ctx, 'stone', prepDrop)
       if (castleMod.usable(bot, 'stone', ctx, ctx.castleWord?.left) > 0) {
         f.partialPack = true
         finish(bot, ctx, 'done')
@@ -3229,7 +3230,12 @@ function prepSupply(bot, ctx) {
   if (have > reserve) return null
   const offer = require('../castle-quarry').supplyOffer(bot, ctx, Date.now(), ctx.castleWord.departure)
   if (!offer) return null
+  const hold = stockpileMod.acquireCapacity(ctx, 'stone')
   const need = prepStoneNeed(bot, st, have)
+  if (need && hold?.prepDrop) {
+    if (!stockpileMod.acquireCanResume(bot, ctx, hold) && !require('../castle-quarry').offerFitsPack(bot, offer)) return null
+    stockpileMod.releaseAcquireCapacity(ctx, hold)
+  }
   return need ? { offer, start: have, need } : null
 }
 
@@ -3735,6 +3741,7 @@ module.exports.PIT_DEPTH = PIT_DEPTH
 module.exports.PIT_ROOM = PIT_ROOM
 module.exports.digTick = digTick
 module.exports.prepSupply = prepSupply
+module.exports.prepStoneNeed = prepStoneNeed
 module.exports.beginPrepSupply = beginPrepSupply
 module.exports.demand = demand
 module.exports.owedKind = owedKind

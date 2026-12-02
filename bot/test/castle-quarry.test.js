@@ -543,6 +543,55 @@ test('blocked project fetch requires actual demand, carried pick, available room
   assert.deepEqual(f.cuts, [])
 })
 
+test('prep supply holds the actual inaccessible drop and rearms only on a fitting verified source', async t => {
+  const f = prepProject(t)
+  const now = Date.now()
+  let at = now
+  t.mock.method(Date, 'now', () => at)
+  const seam = f.entry.offset(1, 0, 0)
+  f.put(seam, 'andesite')
+  f.items[1] = { name: 'cobblestone', count: 12, stackSize: 64 }
+  while (f.items.length < 36) f.items.push({ name: 'bone', count: 64 })
+  const offer = castlefetch.prepSupply(f.bot, f.ctx)
+  assert.ok(offer)
+  castlefetch.beginPrepSupply(f.bot, f.ctx, offer)
+  assert.equal(await f.run(), 'failed:castlefetch-pack-full')
+  const stockpile = require('../src/behaviours/stockpile')
+  assert.equal(stockpile.acquireCapacity(f.ctx, 'stone').prepDrop, 'andesite')
+  at += 60000
+  assert.equal(castlefetch.prepSupply(f.bot, f.ctx), null)
+  assert.deepEqual(f.cuts, [])
+  // An actual alternative face whose drop fits the existing stack.
+  f.put(seam, 'air')
+  const other = f.entry.offset(-1, 0, 0)
+  f.put(other, 'andesite')
+  f.items[2] = { name: 'andesite', count: 1, stackSize: 64 }
+  at += 60000
+  assert.deepEqual(castlefetch.prepSupply(f.bot, f.ctx)?.offer.plan.face.pos, other)
+  assert.equal(stockpile.acquireCapacity(f.ctx, 'stone'), undefined)
+})
+
+test('verified approach checks all expected soil drops, stack capacity and a real alternative tool', t => {
+  const f = prepProject(t)
+  while (f.items.length < 36) f.items.push({ name: 'bone', count: 64, stackSize: 64 })
+  const cuts = [1, 2].map(x => {
+    const pos = f.entry.offset(x, 0, 0)
+    f.put(pos, 'grass_block')
+    return { pos, state: states.grass_block }
+  })
+  const offer = { plan: { steps: [{ cuts }] } }
+  f.items[2] = { name: 'dirt', count: 63 }
+  assert.equal(quarry.offerFitsPack(f.bot, offer), false)
+  f.items[2].count = 62
+  assert.equal(quarry.offerFitsPack(f.bot, offer), true)
+  f.items[3] = { name: 'iron_shovel', count: 1, enchants: [{ name: 'silk_touch' }] }
+  assert.equal(quarry.offerFitsPack(f.bot, offer), false)
+  f.items[4] = { name: 'grass_block', count: 1 }
+  assert.equal(quarry.offerFitsPack(f.bot, offer), true)
+  f.put(cuts[0].pos, 'air')
+  assert.equal(quarry.offerFitsPack(f.bot, offer), false)
+})
+
 test('no quarry trip for dry but sourceless terrain; new rock and a new scan offer a real leg', t => {
   const f = prepProject(t)
   const now = Date.now()

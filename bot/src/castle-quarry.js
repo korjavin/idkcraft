@@ -61,12 +61,38 @@ function canCut(bot, ctx, p, protectedPath) {
   return ADJACENT.every(([dx, dy, dz]) => clean(T.at(bot, T.shift(p, dx, dy, dz))))
 }
 
+function quarryDrop(block, tool) {
+  const silk = tool?.enchants?.some(e => e.name === 'silk_touch')
+  return !silk && ({ stone: 'cobblestone', deepslate: 'cobbled_deepslate', grass_block: 'dirt' })[block.name] || block.name
+}
+
 function roomForCut(bot, block, tool = bot.heldItem) {
   const slots = bot.inventory.items()
   if (slots.length < 36) return true
-  const silk = tool?.enchants?.some(e => e.name === 'silk_touch')
-  const drop = !silk && ({ stone: 'cobblestone', deepslate: 'cobbled_deepslate', grass_block: 'dirt' })[block.name] || block.name
+  const drop = quarryDrop(block, tool)
   return slots.some(it => it.name === drop && it.count < (it.stackSize || 64))
+}
+
+// After a witnessed pack failure, an alternative source can still fit its
+// drops in existing stacks. Allow for the bridge changing tools before a cut.
+function offerFitsPack(bot, offer) {
+  const items = bot.inventory.items()
+  const room = new Map()
+  for (const it of items) room.set(it.name, (room.get(it.name) || 0) + (it.stackSize || 64) - it.count)
+  const { plan } = offer
+  const cuts = plan.face ? [plan.face] : plan.steps.flatMap(step => step.cuts)
+  for (const cut of cuts) {
+    const b = T.at(bot, cut.pos)
+    if (!b || b.stateId !== cut.state) return false
+    const tools = ROCK.has(b.name) ? items.filter(it => toolPrep.suitable(bot, { ...PICK, harvestTools: b.harvestTools }, it)) :
+      [bot.heldItem, ...items.filter(it => it.name.endsWith('_shovel'))]
+    if (!tools.length) return false
+    for (const drop of new Set(tools.map(tool => quarryDrop(b, tool)))) {
+      if (!(room.get(drop) > 0)) return false
+      room.set(drop, room.get(drop) - 1)
+    }
+  }
+  return true
 }
 
 function exposed(bot, ctx, p, skip, path) {
@@ -362,8 +388,11 @@ function cut(bot, ctx, f, q, face) {
   const requirement = { ...PICK, harvestTools: b.harvestTools }
   const ready = () => stone ? toolPrep.suitable(bot, requirement, bot.heldItem) : !!toolPrep.carried(bot, PICK)
   const equip = stone && !ready() ? toolPrep.carried(bot, requirement) : null
-  if (!roomForCut(bot, b, equip || bot.heldItem) || (witness && !roomForCut(bot, witness))) {
-    q.capacity = true
+  const tool = equip || bot.heldItem
+  const blockedDrop = !roomForCut(bot, b, tool) ? quarryDrop(b, tool) :
+    witness && !roomForCut(bot, witness) ? quarryDrop(witness, bot.heldItem) : null
+  if (blockedDrop) {
+    q.capacity = blockedDrop
     return false
   }
   const stillCutting = () => current(bot, ctx, f, q) && q.mode === 'face' && plan === q.plan
@@ -569,4 +598,4 @@ function resume(bot, ctx, now) {
   return null
 }
 
-module.exports = { tick, resume, active, walkToSurface, supplyOffer, offerOpen, returningSupply, yieldIdle }
+module.exports = { tick, resume, active, walkToSurface, supplyOffer, offerFitsPack, offerOpen, returningSupply, yieldIdle }
