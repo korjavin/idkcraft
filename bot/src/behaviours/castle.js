@@ -3066,7 +3066,7 @@ function menuWord(bot, ctx, now = Date.now()) {
     }
     noteVisit(bot, ctx, st, now)
     let r = peek(bot, st, now, ctx)
-    if (ctx.fleetCastleWalk?.departure && continuingDeparture(bot, ctx, st, r, now)) return 'clear'
+    if (ctx.fleetCastleWalk?.departure && !ctx.fleetCastleWalk.supply && continuingDeparture(bot, ctx, st, r, now)) return 'clear'
     if (st.fleetProject && st.phase === 'prep' && r.waiting) {
       const local = r.independent
       reportPrepWait(bot, st, r.waiting, r.reason, local)
@@ -3092,7 +3092,10 @@ function menuWord(bot, ctx, now = Date.now()) {
         return local.funded ? 'clear' : `${local.cell.kind}-none`
       }
       ctx.castleWord = { word: 'blocked' }
-      if (!r.job && ctx.castlePrep?.unknown === 0) ctx.castleWord.prepSupply = true
+      if (!r.job && ctx.castlePrep?.unknown === 0) {
+        ctx.castleWord.prepSupply = true
+        ctx.castleWord.departure = ctx.castlePrep.departure
+      }
       return 'blocked'
     }
     // Prep with nothing left to prep (g0z.15): the next castle tick starts
@@ -5130,7 +5133,7 @@ function blockSignature(bot, p) {
 function continuingDeparture(bot, ctx, st, choice, now) {
   const w = ctx.fleetCastleWalk
   const p = bodyPos(bot), to = w.goal
-  if (w.project !== st || w.gen !== stepGen(ctx) || ctx.step !== 'castle' || !ctx.work || ctx.paused || ctx.lead ||
+  if (w.project !== st || w.gen !== stepGen(ctx) || ctx.step !== (w.supply ? 'castlefetch' : 'castle') || !ctx.work || ctx.paused || ctx.lead ||
       ctx.body?.owner !== 'work' || bot.isSleeping || to !== bot.pathfinder.goal || now >= w.until ||
       (now - w.since > 1000 && !bot.pathfinder.isMoving() && ctx.lastPathStatus === 'noPath')) return false
   if (!p || (bot.entity.onGround === true && Math.abs(p.y - to.y) < 0.02 && p.floored().equals(to))) return false
@@ -5140,6 +5143,34 @@ function continuingDeparture(bot, ctx, st, choice, now) {
   const destination = new Vec3(to.x, to.y, to.z)
   return blockSignature(bot, w.from.floored()) === w.contact && blockSignature(bot, destination.offset(0, -1, 0)) === w.floor &&
     !!projectDeparture(bot, ctx, accessRecord.snapshot(bot, st), capPermit.read(bot, st), w)
+}
+
+function arrivedDeparture(bot, ctx, st, w) {
+  const p = bodyPos(bot)
+  return p && bot.entity.onGround === true && Math.abs(p.y - w.goal.y) < 0.02 && p.floored().equals(w.goal) &&
+    w.goal === bot.pathfinder.goal && blockSignature(bot, p.floored().offset(0, -1, 0)) === w.floor &&
+    !!projectDeparture(bot, ctx, accessRecord.snapshot(bot, st), capPermit.read(bot, st), w)
+}
+
+// A projected quarry entrance may fund this one no-edit move. Only the
+// quarry executor at the actual grounded entrance can start a mining trip.
+function supplyDeparture(bot, ctx, supply) {
+  const st = ctx.castle, now = Date.now(), w = ctx.fleetCastleWalk
+  const to = supply.offer.departure
+  if (w) {
+    if (w.supply !== supply || w.project !== st || w.gen !== stepGen(ctx)) return 'blocked'
+    if (continuingDeparture(bot, ctx, st, { departure: to }, now)) return 'moving'
+    const arrived = arrivedDeparture(bot, ctx, st, w)
+    stopStoneWalk(bot, ctx)
+    return arrived ? 'arrived' : 'blocked'
+  }
+  const fresh = projectDeparture(bot, ctx, accessRecord.snapshot(bot, st), capPermit.read(bot, st))
+  if (!fresh?.equals(to) || fresh.edgeSupport?.grass !== to.edgeSupport?.grass ||
+      fresh.edgeSupport?.floor !== to.edgeSupport?.floor || (to.edgeSupport && !to.edgeSupport.p.equals(fresh.edgeSupport.p))) return 'blocked'
+  walkFromSupport(bot, ctx, st, fresh, now)
+  if (!ctx.fleetCastleWalk) return 'blocked'
+  ctx.fleetCastleWalk.supply = supply
+  return 'moving'
 }
 
 function walkFromSupport(bot, ctx, st, to, now) {
@@ -5542,10 +5573,7 @@ function castle(bot, ctx) {
     const departing = ctx.fleetCastleWalk
     if (departing?.departure) {
       if (continuingDeparture(bot, ctx, st, choice, now)) return
-      const p = bodyPos(bot), arrived = p && bot.entity.onGround === true &&
-        Math.abs(p.y - departing.goal.y) < 0.02 && p.floored().equals(departing.goal) &&
-        departing.goal === bot.pathfinder.goal && blockSignature(bot, p.floored().offset(0, -1, 0)) === departing.floor &&
-        !!projectDeparture(bot, ctx, accessRecord.snapshot(bot, st), capPermit.read(bot, st), departing)
+      const arrived = arrivedDeparture(bot, ctx, st, departing)
       stopStoneWalk(bot, ctx)
       if (!arrived) { ctx.castlePrep.departureRetryAt = now + OCC_WAIT_MS; return }
       const needed = choice?.offer || choice?.independent
@@ -5805,3 +5833,5 @@ module.exports.upkeepDone = upkeepDone
 module.exports.isLitter = isLitter
 module.exports.litterRate = litterRate
 module.exports.upkeepLog = upkeepLog
+
+module.exports.supplyDeparture = supplyDeparture

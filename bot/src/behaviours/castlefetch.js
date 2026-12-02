@@ -671,6 +671,8 @@ function castleChest(bot, st) {
 
 function finish(bot, ctx, status) {
   const f = ctx.castleFetch
+  const departing = f?.prepSupply?.offer.departure
+  if (departing && ctx.fleetCastleWalk?.supply === f.prepSupply) castleMod.stopStoneWalk(bot, ctx)
   // klh2: a hop leg that served nothing (hopDry) retires nothing — the
   // decor dry mark and the kind hold below survive it.
   const hopDry = !!(f && f.hopDry)
@@ -728,7 +730,9 @@ function finish(bot, ctx, status) {
   } catch (_) { /* stamp best-effort */ }
   ctx.castleFetch = null
   ctx.furnaceJob = null // g0z.38: a pane leg's job never outlives it (gear's iron smelt)
-  clearGoal(bot, ctx)
+  if (f?.quarryTrip?.settlingReturn) {
+    if (f.quarryTrip.walkGoal === ctx.temporaryEgressGoal) require('../temporary-egress').terrain.clearWalk(bot, ctx)
+  } else if (!departing) clearGoal(bot, ctx) // the first step releases just its owned goal above
 }
 
 // (Re)issue the walk: a new key, or our goal was replaced/cleared (another
@@ -3223,8 +3227,13 @@ function prepSupply(bot, ctx) {
       !roomForDrop(bot, ctx) || holdFor(bot, ctx, 'stone') || ctx.loopBlocked?.stone > Date.now()) return null
   const have = castleMod.held(bot, 'stone'), reserve = castleMod.reserveOf('stone')
   if (have > reserve) return null
-  const offer = require('../castle-quarry').supplyOffer(bot, ctx)
+  const offer = require('../castle-quarry').supplyOffer(bot, ctx, Date.now(), ctx.castleWord.departure)
   if (!offer) return null
+  const need = prepStoneNeed(bot, st, have)
+  return need ? { offer, start: have, need } : null
+}
+
+function prepStoneNeed(bot, st, have) {
   // Count only loaded, still-open stone positions. Stop as soon as one
   // normal quarry load can serve the project; unreadable cells owe nothing.
   let missing = 0
@@ -3233,11 +3242,11 @@ function prepSupply(bot, ctx) {
     const name = bot.blockAt(new Vec3(cell.x, cell.y, cell.z))?.name
     if (['air', 'cave_air', 'void_air'].includes(name) && ++missing >= MINE_BATCH) break
   }
-  return missing ? { offer, start: have, need: Math.min(MINE_BATCH, reserve + missing - have) } : null
+  return missing ? Math.min(MINE_BATCH, castleMod.reserveOf('stone') + missing - have) : 0
 }
 
 function beginPrepSupply(bot, ctx, supply) {
-  ctx.castleFetch = { kind: 'stone', t0: Date.now(), blocks0: blocksOnHand(bot), haul: supply.need, nearOnly: true, prepSupply: supply }
+  ctx.castleFetch = { kind: 'stone', t0: Date.now(), blocks0: blocksOnHand(bot), haul: supply.need, nearOnly: true, prepSupply: supply, prepSupplyGen: stepGen(ctx) }
 }
 
 function verifiedQuarryTick(bot, ctx, f, short) {
@@ -3322,8 +3331,26 @@ function castlefetch(bot, ctx, target, state) {
   if (!st || !st.site || typeof st.site.x !== 'number') { finish(bot, ctx, 'done'); return }
   if (ctx.castleFetch?.prepSupply && !ctx.castleFetch.quarryTrip) {
     const f = ctx.castleFetch
+    if (f.prepSupply.offer.departure && (f.prepSupplyGen !== stepGen(ctx) || ctx.step !== 'castlefetch' || ctx.stepStatus !== 'running')) {
+      if (ctx.fleetCastleWalk?.supply === f.prepSupply) castleMod.stopStoneWalk(bot, ctx)
+      ctx.castleFetch = null
+      return // a newer order owns the step status and goal
+    }
     if (f.prepSupply.offer.project !== st || st.parked || !require('../fleet-castle').isCurrent(bot, st) || !ordinaryStorageWork(ctx) || ctx.stepPick?.source !== 'fleet-prep-supply') { finish(bot, ctx, 'failed:quarry-interrupted'); return }
     if (f.prepSupply.returnForBuild || castleMod.held(bot, 'stone') > f.prepSupply.start) { finish(bot, ctx, 'done'); return }
+    if (f.prepSupply.offer.departure) {
+      if (ctx.retreat || ctx.inShelter || bot.isSleeping || ctx.body?.owner !== 'work') { finish(bot, ctx, 'failed:quarry-interrupted'); return }
+      if (!ctx.fleetCastleWalk && castleMod.menuFact(bot, ctx) !== 'blocked') { finish(bot, ctx, 'done'); return }
+      if (!roomForDrop(bot, ctx) || !toolPrep.carried(bot, { kind: 'pickaxe', tier: 0 }) ||
+          !require('../castle-quarry').offerOpen(bot, ctx, f.prepSupply.offer)) { finish(bot, ctx, 'failed:quarry-route-changed'); return }
+      const result = castleMod.supplyDeparture(bot, ctx, f.prepSupply)
+      if (result === 'moving') { spend(f, 'walk'); return }
+      if (result !== 'arrived') { finish(bot, ctx, 'failed:quarry-route-changed'); return }
+      const need = prepStoneNeed(bot, st, castleMod.held(bot, 'stone'))
+      if (castleMod.menuFact(bot, ctx) !== 'blocked' || need <= 0) { finish(bot, ctx, 'done'); return }
+      f.haul = Math.min(f.haul, need)
+      delete f.prepSupply.offer.departure
+    }
     if (sweepTick(bot, ctx, f) || chestTick(bot, ctx, f, { kind: 'stone', short: f.haul })) return
     verifiedQuarryTick(bot, ctx, f, f.haul)
     return

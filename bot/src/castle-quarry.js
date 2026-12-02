@@ -172,10 +172,11 @@ function sourceOpen(bot, ctx, plan) {
     allowed(c.pos) && T.at(bot, c.pos)?.stateId === c.state && canCut(bot, ctx, c.pos, plan.path))
 }
 
-function supplyOffer(bot, ctx, now = Date.now()) {
+function supplyOffer(bot, ctx, now = Date.now(), departure = null) {
   const pos = T.feet(bot), world = T.identity(bot)
   if (!world || !pos || !bot.entity.onGround || !bot.supportsGuardedDig || !toolPrep.carried(bot, PICK)) return null
-  const entry = T.stance(bot, pos)
+  const here = T.stance(bot, pos)
+  const entry = here || (departure && T.stance(bot, departure))
   if (!entry || !outdoor(bot, entry)) return null
   let scout = supplyScouts.get(bot)
   if (!scout || scout.project !== ctx.castle || scout.world !== world || !T.same(entry, scout.entry) || entry.floor !== scout.entry.floor || now >= scout.retryAt) {
@@ -188,7 +189,12 @@ function supplyOffer(bot, ctx, now = Date.now()) {
   scout.search = null
   scout.retryAt = now + STALL_MS
   if (!found || !sourceOpen(bot, ctx, found)) return null
-  return { entry, plan: found, world, project: ctx.castle }
+  return { entry, plan: found, world, project: ctx.castle, departure: here ? null : departure }
+}
+
+function offerOpen(bot, ctx, offer) {
+  return offer.project === ctx.castle && offer.world === T.identity(bot) &&
+    T.stance(bot, offer.entry)?.floor === offer.entry.floor && outdoor(bot, offer.entry) && sourceOpen(bot, ctx, offer.plan)
 }
 
 function current(bot, ctx, f, q) {
@@ -264,7 +270,9 @@ function walking(bot, ctx, q, now) {
     ctx.castle.quarryEntrance = { ...q.entry, world: q.world }
     if (!memory.save(bot, ctx)) { delete ctx.castle.quarryEntrance; return 'unsaved' }
   }
-  return T.waypoint(bot, ctx, q, path[1], now, q.walkKey || 'castle-quarry-walk') ? 'walking' : 'blocked'
+  if (!T.waypoint(bot, ctx, q, path[1], now, q.walkKey || 'castle-quarry-walk')) return 'blocked'
+  q.walkGoal = ctx.temporaryEgressGoal
+  return 'walking'
 }
 
 // Reuse the quarry's verified outdoor search without arming a supply trip.
@@ -296,6 +304,25 @@ function returnTrip(bot, ctx, q, status) {
   q.deadline = Date.now() + CASTLEFETCH_LEG_MS
   q.search = null
   q.plan = q.trail.length && T.same(T.feet(bot), q.trail.at(-1)) ? { path: [...q.trail].reverse() } : null
+}
+
+// A drop can enter the pack between two treads. Finish only the already
+// issued step before reversing the trail; never issue a forward waypoint here.
+function settleReturn(bot, ctx, q, now) {
+  const [from, to] = q.plan?.path || [], feet = bot.entity.position, pos = T.feet(bot)
+  if (!from || !to || !pos || !(q.walkGoal && q.walkGoal === ctx.temporaryEgressGoal && q.walkGoal === bot.pathfinder.goal) ||
+      !T.same(to, q.walkGoal) || !T.same(from, q.trail.at(-1)) || now >= q.walkUntil ||
+      !T.stepClear(bot, from, to) || T.routeObstruction(bot, [from, to])) return 'failed:quarry-return-blocked'
+  const column = p => pos.x === p.x && pos.z === p.z
+  if (!(column(from) || column(to)) || feet.y < Math.min(from.y, to.y) - 0.02 ||
+      feet.y > Math.max(from.y, to.y) + 1.25) return 'failed:quarry-return-blocked'
+  if (bot.entity.onGround !== true) return 'running'
+  const reached = column(to) ? to : from
+  if (Math.abs(feet.y - reached.y) > 0.02) return 'failed:quarry-return-blocked'
+  track(q, reached)
+  returnTrip(bot, ctx, q, q.settlingReturn)
+  delete q.settlingReturn
+  return 'running'
 }
 
 function cut(bot, ctx, f, q, face) {
@@ -360,14 +387,14 @@ function tick(bot, ctx, f, need, batchReady, now = Date.now()) {
     }
     const outside = outdoor(bot, start)
     const offer = f.prepSupply?.offer
-    if (offer && (!outside || offer.project !== ctx.castle || offer.world !== T.identity(bot) ||
-        start.floor !== offer.entry.floor || !T.same(start, offer.entry) || !sourceOpen(bot, ctx, offer.plan))) return 'failed:quarry-route-changed'
+    if (offer && (!T.same(start, offer.entry) || !offerOpen(bot, ctx, offer))) return 'failed:quarry-route-changed'
     q = f.quarryTrip = { bot, world: T.identity(bot), project: ctx.castle, gen: stepGen(ctx), entry: outside ? start : null,
       mode: outside ? 'face' : 'exit', trail: outside ? [start] : [], start: stock(bot), bestGain: 0, need,
       skip: new Set(), deadline: now + CASTLEFETCH_LEG_MS, attempts: 0, plan: offer?.plan }
   }
   if (!current(bot, ctx, f, q)) return 'failed:quarry-interrupted'
   if (q.busy) return 'running'
+  if (q.settlingReturn) return settleReturn(bot, ctx, q, now)
   if (q.mode !== 'face' && now >= q.deadline) return q.mode === 'exit' ? 'failed:quarry-no-entrance' : 'failed:quarry-return-blocked'
   const gain = stock(bot) - q.start
   // Only new castle stone extends a cutting leg. Exit and return have their
@@ -385,6 +412,10 @@ function tick(bot, ctx, f, need, batchReady, now = Date.now()) {
   if (q.mode === 'face' && (constructionReady || yieldBatch || gain >= q.need || !roomForDrop(bot, ctx) || !toolPrep.carried(bot, PICK) ||
       now >= q.deadline || q.attempts >= 8 || q.trail.length >= 128)) {
     const status = (q.capacity || !roomForDrop(bot, ctx)) ? 'failed:castlefetch-pack-full' : (gain > 0 || yieldBatch || constructionReady) ? 'done' : 'failed:quarry-no-supply'
+    if (q.walkGoal && q.plan?.path.length > 1 && bot.entity.onGround === false) {
+      q.settlingReturn = status
+      return settleReturn(bot, ctx, q, now)
+    }
     returnTrip(bot, ctx, q, status)
   }
   if (q.mode === 'face' && q.pickup) {
@@ -507,4 +538,4 @@ function resume(bot, ctx, now) {
   return null
 }
 
-module.exports = { tick, resume, active, walkToSurface, supplyOffer, returningSupply }
+module.exports = { tick, resume, active, walkToSurface, supplyOffer, offerOpen, returningSupply }
