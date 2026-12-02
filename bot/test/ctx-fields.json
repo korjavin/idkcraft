@@ -1764,7 +1764,8 @@
       "src/chat.js",
       "src/goal.js",
       "src/index.js",
-      "src/orders.js"
+      "src/orders.js",
+      "src/shaft-egress.js"
     ],
     "owner": "src/behaviours/home.js"
   },
