@@ -1335,12 +1335,13 @@ function independentCourse(bot, ctx, st, prepColumns, now, reserved, fundedStone
   const cache = ctx?.castlePrep
   const pos = bodyPos(bot)
   if (!cache || !pos) return { gate: 'position or local terrain unreadable' }
+  const { cells, at } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
+  const below = c => at.get(`${c.x},${c.y - 1},${c.z}`)?.kind
   if (!cache.structureCourses) {
-    const { cells, at } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
     cache.structureCourses = []
     for (const c of cells) {
       if (c.dy < 0) continue
-      if (c.kind === 'planks' && (c.dy === 0 || at.get(`${c.x},${c.y - 1},${c.z}`)?.kind !== 'stone')) continue
+      if (c.kind === 'planks' && (c.dy === 0 || !['stone', 'planks'].includes(below(c)))) continue
       if (c.kind === 'stone' || c.kind === 'planks') (cache.structureCourses[c.dy] ||= []).push(c)
     }
     cache.stoneOffset = Math.floor(Math.random() * cells.length)
@@ -1383,12 +1384,18 @@ function independentCourse(bot, ctx, st, prepColumns, now, reserved, fundedStone
         noStand = true
         continue
       }
-      const reason = independentStoneGate(bot, st, c)
-      if (reason) { gate ??= reason; continue }
       const wood = c.kind === 'planks'
       if (wood && !plankSpace(c)) continue
+      const plankStack = wood && below(c) === 'planks' ? new Map() : null
+      const reason = independentStoneGate(bot, st, c, plankStack && ((support, state) => {
+        if (!plankSpace(support)) return false
+        plankStack.set(support.y, state)
+        return true
+      }))
+      if (reason) { gate ??= reason; continue }
       const result = { cell: c, prepColumns, funded: wood || fundedStone, left: wood ? options.length - stones : stones }
       if (wood) result.plankSpace = plankSpace
+      if (plankStack) result.plankStack = plankStack
       const entry = ctx.fleetBuildOptions?.targets.get(c.idx)
       if (entry) result.standAllowed = p => buildOptions.allowed(entry, undefined, p)
       const proof = visible && (!result.standAllowed || result.standAllowed(feet)) && (!wood || plankSpace(feet)) && footing(c, feet)
@@ -1735,20 +1742,37 @@ function safeStoneStand(bot, p, grassOrigin = false) {
     !flat.cellOccupiedByPlayer(othersOnly(bot), p.x, p.y, p.z) && !flat.cellOccupiedByMob(bot, p.x, p.y, p.z)
 }
 
-// Check the actual column rather than relying on the cached prep list.
-// Every supporting stone must match the plan down to the settled ground.
-function stoneCourseColumnGate(bot, st, p, board = null) {
+// Every supporting stone must match the plan down to settled ground. A
+// top-face board can also start with a run of individually verified boards.
+function stoneCourseColumnGate(bot, st, p, board = null, verifyStack = null) {
   const { at } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
+  const fullSupport = support => {
+    const b = blockAtXYZ(bot, support.x, support.y, support.z)
+    return stoneStance.fullBlock(b) && Number.isSafeInteger(b.stateId) &&
+      blueprint.matches(support.kind, b.name) && verifyStack(support, b.stateId)
+  }
   const foundation = at.get(`${p.x},${st.site.y - 1},${p.z}`)
-  if (foundation && (!blueprint.isPlaceTarget(foundation.kind) || !done(bot, foundation))) return 'unfinished plan support'
+  if (foundation && (!blueprint.isPlaceTarget(foundation.kind) || !done(bot, foundation) ||
+      (verifyStack && !fullSupport(foundation)))) return 'unfinished plan support'
+  let lowestPlank = p.y
+  let masonry = false
   for (let y = p.y - 1; y >= st.site.y; y--) {
     const support = at.get(`${p.x},${y},${p.z}`)
-    if (support?.kind !== 'stone' || !done(bot, support)) return 'unfinished plan support'
+    if (verifyStack && !masonry && support?.kind === 'planks') {
+      if (!fullSupport(support)) return 'unfinished plan support'
+      lowestPlank = y
+      continue
+    }
+    if (support?.kind !== 'stone' || (verifyStack ? !fullSupport(support) : !done(bot, support))) return 'unfinished plan support'
+    masonry = true
   }
+  if (verifyStack && !masonry) return 'unfinished plan masonry'
   // A missing grade stone can have intact planned masonry above it.
   const gradeHole = p.kind === 'stone' && p.dy === 0 && AIR.has(nameAt(bot, p))
   const laid = board ? ((_x, y, _z, name) => y === board.y && blueprint.matches('planks', name)) :
-    (p.y > st.site.y || gradeHole) && ((x, y, z, name) => at.get(`${x},${y},${z}`)?.kind === 'stone' && blueprint.isStone(name))
+    (p.y > st.site.y || gradeHole) && ((x, y, z, name) =>
+      (at.get(`${x},${y},${z}`)?.kind === 'stone' && blueprint.isStone(name)) ||
+      (y >= lowestPlank && y < p.y && blueprint.matches('planks', name)))
   const column = scanColumn(bot, p.x, p.z, st.site.y, blueprint.siteTop(st.blueprintVersion), laid)
   if (column.unknown || column.top !== st.site.y - 1 || column.logs?.length || column.water != null) return 'unsettled or unreadable column'
   return null
@@ -1759,14 +1783,14 @@ function independentStoneStand(bot, st, c, p, prepColumns) {
   return c.dy === 0 || (p.y >= st.site.y && !stoneCourseColumnGate(bot, st, p))
 }
 
-function independentStoneGate(bot, st, c) {
+function independentStoneGate(bot, st, c, verifyStack = null) {
   const target = blockAtXYZ(bot, c.x, c.y, c.z)
   // The direct top-face click can replace short grass at walking grade.
   const grass = c.dy === 0 && target?.name === 'short_grass' && target.boundingBox === 'empty'
   if ((!AIR.has(target?.name) && !grass) || flat.cellOccupied(bot, c.x, c.y, c.z) || flat.cellOccupiedByMob(bot, c.x, c.y, c.z)) return 'target unreadable or occupied'
   const floor = blockAtXYZ(bot, c.x, c.y - 1, c.z)
   if (!floor || floor.boundingBox !== 'block' || flat.isLiquidName(floor.name) || isInteractRef(floor.name)) return 'no solid direct support'
-  const columnGate = stoneCourseColumnGate(bot, st, c)
+  const columnGate = stoneCourseColumnGate(bot, st, c, null, verifyStack)
   if (columnGate) return columnGate
   if (enclosed.trapsSelf(bot, c)) return 'would close current escape'
   return null
@@ -5099,6 +5123,7 @@ function workIndependentStructure(bot, ctx, st, local, now) {
     if (!local.checkFence && local.standAllowed && !local.standAllowed(feet)) return false
     if (topCursor && (!bot.entity.onGround || !local.stand.equals(feet) || !stoneStance.fullBlock(blockAtXYZ(bot, c.x, c.y - 1, c.z)))) return false
     if (local.checkFence && !local.checkFence(feet)) return false
+    let verifyStack = null
     if (c.kind === 'planks') {
       const policy = capPermit.read(bot, st), access = accessRecord.snapshot(bot, st), estates = {}
       const spaces = local.side ? [c, feet, local.side.support] : [c, feet]
@@ -5108,12 +5133,17 @@ function workIndependentStructure(bot, ctx, st, local, now) {
       if (!spaces.every(p => plankSpaceAllowed(bot, ctx, p, policy, estates, access.reserved))) return false
       if (local.rootedFooting && (bot.entity.onGround !== true || !local.stand.equals(feet) ||
           !rootedPlankReady(bot, ctx, st, local, policy, access, estates))) return false
+      if (local.plankStack) {
+        if (bot.entity.onGround !== true) return false
+        verifyStack = (support, state) => local.plankStack.get(support.y) === state &&
+          plankSpaceAllowed(bot, ctx, support, policy, estates, access.reserved)
+      }
     }
     return ctx.castle === st && st.phase === 'prep' && ctx.step === 'castle' && gen === stepGen(ctx) && bot.entity?.onGround !== false && seesIndependent(bot, pos, local) &&
       (local.rootedFooting || independentStoneStand(bot, st, c, feet, local.prepColumns)) &&
       usable(bot, c.kind, ctx) > 0 && (local.side
         ? sidePlankReady(bot, st, c, local.side, blueprint.absPlan(st.site, st.rot, st.blueprintVersion).at)
-        : !independentStoneGate(bot, st, c))
+        : !independentStoneGate(bot, st, c, verifyStack))
   }
   placeCell(bot, ctx, st, c, item, now, allowed, local)
 }

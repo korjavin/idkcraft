@@ -1695,6 +1695,115 @@ test('ordinary top-face plank work can use a rooted permanent deck stance', asyn
   assert.deepEqual(bot.placed.map(key), [key(target)])
 })
 
+test('ordinary top-face work places on a full planned board stack rooted in masonry', async t => {
+  const { c, st, pos, put, tick } = heldGroundCourse(t), { bot, ctx } = c
+  const target = pos(32, 5, 25), stand = pos(34, 6, 27)
+  const top = target.offset(0, -1, 0), lower = target.offset(0, -2, 0), root = target.offset(0, -4, 0)
+  const { at, cells } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
+  for (const board of [target, top, lower]) assert.equal(at.get(key(board)).kind, 'planks')
+  put(top, 'oak_planks')
+  put(lower, 'birch_planks')
+  for (const [p, levels] of [[target, 3], [stand, 6]]) for (let dy = 0; dy < levels; dy++) {
+    const stone = new Vec3(p.x, st.site.y + dy, p.z)
+    assert.equal(at.get(key(stone)).kind, 'stone')
+    put(stone, 'granite')
+  }
+  for (const planned of cells) if (planned.kind === 'planks' && key(planned) !== key(target)) {
+    st.blocked[`${st.blueprintVersion}:${planned.idx}`] = { retired: true }
+  }
+  const data = require('minecraft-data')('26.1.2'), read = bot.blockAt.bind(bot)
+  let unloaded = null, partial = null
+  bot.blockAt = p => {
+    if (unloaded && key(p) === key(unloaded)) return null
+    const b = read(p)
+    return b && { ...b, stateId: data.blocksByName[b.name]?.defaultState,
+      shapes: b.boundingBox === 'block' ? [[0, 0, 0, 1, partial && key(p) === key(partial) ? 0.5 : 1, 1]] : [] }
+  }
+  const wood = { name: 'spruce_planks', count: 16 }
+  bot.inventory.items = () => [wood]
+  bot.equip = async item => { bot.heldItem = item }
+  bot.entity.position = stand.offset(0.5, 0, 0.5)
+  bot.entity.onGround = true
+  const cap = require('../src/fleet-cap-permit'), access = require('../src/fleet-access-record')
+  let scope = null
+  const reserved = new Set()
+  t.mock.method(cap, 'read', () => scope)
+  t.mock.method(access, 'snapshot', () => ({ jobs: [], reserved, tail: null }))
+
+  for (const name of ['air', 'barrel', 'granite']) {
+    put(lower, name)
+    assert.equal(castle.menuFact(bot, ctx), 'blocked', `invalid planned board ${name}`)
+  }
+  put(lower, 'birch_planks')
+  put(root, 'air')
+  assert.equal(castle.menuFact(bot, ctx), 'blocked', 'a hanging stone course cannot anchor boards')
+  put(root, 'granite')
+  partial = top
+  assert.equal(castle.menuFact(bot, ctx), 'blocked', 'the click face must be full height')
+  partial = null
+  unloaded = root
+  assert.equal(castle.menuFact(bot, ctx), 'blocked', 'every ancestor must be loaded')
+  unloaded = null
+  reserved.add(key(root))
+  assert.equal(castle.menuFact(bot, ctx), 'blocked', 'a peer may reserve an ancestor')
+  reserved.clear()
+  assert.equal(castle.menuFact(bot, ctx), 'clear')
+
+  let dispatches = 0
+  bot.placeBlock = async (ref, face, { canPlace }) => {
+    dispatches++
+    assert.deepEqual(ref.position, top)
+    assert.deepEqual(face, new Vec3(0, 1, 0))
+    assert.equal(canPlace(), true)
+    put(root, 'cobblestone')
+    assert.equal(canPlace(), false, 'a different matching stone still invalidates the witness')
+    put(root, 'granite')
+    unloaded = lower
+    assert.equal(canPlace(), false)
+    unloaded = null
+    reserved.add(key(lower))
+    assert.equal(canPlace(), false)
+    reserved.clear()
+    scope = { columns: new Set([`${target.x},${target.z}`]) }
+    assert.equal(canPlace(), false)
+    scope = null
+    ctx.farmBuild = { site: root }
+    assert.equal(canPlace(), false)
+    delete ctx.farmBuild
+    bot.entity.onGround = false
+    assert.equal(canPlace(), false)
+    bot.entity.onGround = true
+    put(target, 'birch_planks')
+    assert.equal(canPlace(), false)
+    put(target, 'air')
+    assert.equal(canPlace(), true)
+    put(target, wood.name)
+    bot.placed.push(target)
+  }
+  const equip = bot.equip, delayed = Promise.withResolvers()
+  bot.equip = async item => { await delayed.promise; await equip(item) }
+  assert.equal(await tick(), 'castle')
+  assert.equal(ctx.placeInFlight, true)
+  put(lower, 'oak_planks')
+  delayed.resolve()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(dispatches, 0, 'a changed ancestor during equip cannot dispatch')
+  put(lower, 'birch_planks')
+  bot.equip = equip
+  for (let i = 0; i < 4 && !bot.placed.length; i++) await tick()
+  assert.deepEqual(bot.placed.map(key), [key(target)])
+
+  const unsupported = pos(34, 4, 24), unsupportedCell = at.get(key(unsupported))
+  assert.equal(unsupportedCell.kind, 'planks')
+  assert.equal(at.get(key(unsupported.offset(0, -1, 0))).kind, 'planks')
+  assert.equal(at.get(key(unsupported.offset(0, -2, 0))), undefined)
+  put(unsupported.offset(0, -1, 0), 'birch_planks')
+  for (let dy = 2; dy <= 4; dy++) put(unsupported.offset(0, -dy, 0), 'granite')
+  delete st.blocked[`${st.blueprintVersion}:${unsupportedCell.idx}`]
+  await tick()
+  assert.equal(dispatches, 1, 'a solid but unplanned masonry column cannot anchor the stack')
+})
+
 test('held prep approaches and decks several open cells against permanent stone side faces', async t => {
   const { c, st, pos, put, tick, yard } = heldGroundCourse(t)
   const { bot, ctx } = c
