@@ -1,6 +1,7 @@
 'use strict'
 
 const { terrain: T } = require('./temporary-egress')
+const { groundedPaths } = require('./shaft-ledge-route')
 const { fullBlock } = require('./fleet-stone-stance')
 const { isStone } = require('./castle')
 const fleet = require('./fleet-castle')
@@ -10,6 +11,7 @@ const { timeWord } = require('./site')
 const body = require('./body')
 
 const MAX_STEPS = 8
+const RETURN_NODES = 96
 const RETRY_MS = 10000
 const DIRECTIONS = [[1, 0], [-1, 0], [0, 1], [0, -1]]
 
@@ -45,6 +47,30 @@ function pathToCover(bot, start) {
   return null
 }
 
+function opensToSky(bot, p) {
+  const top = bot.game?.minY + bot.game?.height
+  if (!Number.isSafeInteger(top) || top <= p.y + 2) return false
+  for (let y = p.y + 2; y < top; y++) if (!T.air(T.at(bot, { ...p, y }))) return false
+  return true
+}
+
+function returnOpen(bot, path) {
+  return !T.routeObstruction(bot, path) && opensToSky(bot, path.at(-1))
+}
+
+function returnPath(bot, route) {
+  const back = [...route].reverse()
+  if (returnOpen(bot, back)) return back
+  // A fresh worker may already be under cover, or may start under a
+  // neighboring overhang. Prove a short dry connection from the roof itself.
+  for (const path of groundedPaths(bot, back[0], RETURN_NODES, () => true)) {
+    if (opensToSky(bot, path.at(-1))) return path
+  }
+  return null
+}
+
+const returnVerified = (bot, cover) => !cover.returnPath || returnOpen(bot, cover.returnPath)
+
 function release(bot, ctx) {
   const st = ctx.shelter
   if (!st?.cover) return
@@ -56,12 +82,14 @@ function sheltered(bot, ctx) {
   const c = ctx.shelter?.cover
   const end = c?.route.at(-1)
   return !!end && c.project === ctx.castle?.fleetId && fleet.isCurrent(bot, ctx.castle) &&
-    bot.entity?.onGround === true && T.same(T.feet(bot), end) && roof(bot, end) && !T.routeObstruction(bot, [end])
+    bot.entity?.onGround === true && T.same(T.feet(bot), end) && roof(bot, end) &&
+    !T.routeObstruction(bot, [end]) && returnVerified(bot, c)
 }
 
 function tick(bot, ctx, vulnerable, state) {
   const st = ctx.shelter
-  if (!st.cover && !vulnerable) return false
+  if (!st.cover && !vulnerable && (ctx.step !== 'shelter' || st.pillared || st.perched || ctx.digInFlight ||
+      ctx.sleepInFlight || st.fieldSpot || st.fieldBed || bot.isSleeping)) return false
   if (!ctx.castle?.fleetProject || !ordinaryStorageWork(ctx) || ctx.breath || ctx.stuck || ctx.retreat || ctx.followName || ctx.castle.parked ||
       !['dusk', 'night'].includes(timeWord(bot)) || (state?.hostile && typeof state.hostile_distance === 'number' &&
         state.hostile_distance <= 3 && state.hostile_reachable !== false) ||
@@ -76,6 +104,7 @@ function tick(bot, ctx, vulnerable, state) {
   const feet = T.feet(bot)
   if (c && (c.project !== ctx.castle.fleetId || (c.goal && c.goal !== bot.pathfinder.goal &&
       (bot.pathfinder.goal || !T.same(c.goal, feet))))) return cancel()
+  if (c && !returnVerified(bot, c)) return cancel()
   if (!c && now < st.coverRetryAt) return false
   if (!bot.entity?.onGround) return c?.goal && now < c.walkUntil && roof(bot, c.route.at(-1)) &&
     !T.routeObstruction(bot, c.route) ? 'roof-walk' : cancel()
@@ -88,8 +117,10 @@ function tick(bot, ctx, vulnerable, state) {
           !DIRECTIONS.some(([dx, dz]) => T.stance(bot, T.shift(feet, dx, 0, dz)))) return false
     }
     const route = pathToCover(bot, T.stance(bot, feet))
-    if (!route) return cancel()
-    c = st.cover = { route, project: ctx.castle.fleetId }
+    if (!route) return vulnerable ? cancel() : false
+    const back = vulnerable ? null : returnPath(bot, route)
+    if (!vulnerable && !back) return false
+    c = st.cover = { route, returnPath: back, project: ctx.castle.fleetId }
     st.perched = st.pillared = false
     st.pillarAt = null
   }
