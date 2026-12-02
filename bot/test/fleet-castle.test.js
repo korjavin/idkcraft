@@ -1572,6 +1572,129 @@ test('held fleet prep lays a supplied plank on its planned stone column with a l
   assert.equal(castle.menuFact(bot, ctx), 'blocked')
 })
 
+test('ordinary top-face plank work can use a rooted permanent deck stance', async t => {
+  const { c, st, pos, put, tick } = heldGroundCourse(t), { bot, ctx } = c
+  const target = pos(30, 3, 25), stand = pos(30, 4, 24), root = pos(34, 3, 27)
+  const boards = [30, 31, 32, 33, 34].map(x => pos(x, 3, 24)).concat(pos(34, 3, 25), pos(34, 3, 26))
+  const { at, cells } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
+  assert.equal(at.get(key(target)).kind, 'planks')
+  for (const board of boards) {
+    assert.equal(at.get(key(board)).kind, 'planks')
+    put(board, 'oak_planks')
+  }
+  for (const [p, lowest] of [[target, 1], [root, 0]]) for (let dy = lowest; dy <= 3; dy++) {
+    const stone = p.offset(0, -dy, 0)
+    assert.equal(at.get(key(stone)).kind, 'stone')
+    put(stone, 'granite')
+  }
+  for (const planned of cells) if (planned.kind === 'planks' && key(planned) !== key(target)) {
+    st.blocked[`${st.blueprintVersion}:${planned.idx}`] = { retired: true }
+  }
+  const data = require('minecraft-data')('26.1.2'), read = bot.blockAt.bind(bot)
+  let unloaded = null
+  bot.blockAt = p => {
+    if (unloaded && key(p) === key(unloaded)) return null
+    const b = read(p)
+    return b && { ...b, stateId: data.blocksByName[b.name]?.defaultState, shapes: b.boundingBox === 'block' ? [[0, 0, 0, 1, 1, 1]] : [] }
+  }
+  const wood = { name: 'spruce_planks', count: 16 }
+  bot.inventory.items = () => [wood]
+  bot.equip = async item => { bot.heldItem = item }
+  bot.entity.position = stand.offset(0.5, 0, 0.5)
+  bot.entity.onGround = true
+  const cap = require('../src/fleet-cap-permit'), access = require('../src/fleet-access-record')
+  let scope = null
+  const reserved = new Set()
+  t.mock.method(cap, 'read', () => scope)
+  t.mock.method(access, 'snapshot', () => ({ jobs: [], reserved, tail: null }))
+  put(root.offset(0, -2, 0), 'air')
+  assert.equal(castle.menuFact(bot, ctx), 'blocked', 'an unrooted component cannot supply a stance')
+  put(root.offset(0, -2, 0), 'granite')
+  put(target.offset(0, -2, 0), 'air')
+  assert.equal(castle.menuFact(bot, ctx), 'blocked', 'the target still needs its own settled stone column')
+  put(target.offset(0, -2, 0), 'granite')
+  assert.equal(castle.menuFact(bot, ctx), 'clear')
+  assert.equal(ctx.castleWord.kind, 'planks')
+  let dispatches = 0
+  bot.placeBlock = async (ref, face, { canPlace }) => {
+    dispatches++
+    assert.deepEqual(ref.position, target.offset(0, -1, 0))
+    assert.deepEqual(face, new Vec3(0, 1, 0))
+    assert.equal(canPlace(), true)
+    const link = boards[3]
+    for (const name of ['air', 'granite', 'birch_planks']) {
+      put(link, name)
+      assert.equal(canPlace(), false, `changed board ${name}`)
+    }
+    put(link, 'oak_planks')
+    unloaded = link
+    assert.equal(canPlace(), false, 'unloaded board')
+    unloaded = null
+    reserved.add(key(link.offset(0, 2, 0)))
+    assert.equal(canPlace(), false, 'reserved route headspace')
+    reserved.clear()
+    scope = { columns: new Set([`${root.x},${root.z}`]) }
+    assert.equal(canPlace(), false, 'new cap scope on the root')
+    scope = null
+    ctx.farmBuild = { site: link }
+    assert.equal(canPlace(), false, 'new estate on a board')
+    delete ctx.farmBuild
+    bot.players.Neighbor = { entity: { position: stand.offset(0.5, 0, 0.5) } }
+    assert.equal(canPlace(), false, 'occupied footing')
+    delete bot.players.Neighbor
+    ctx.paused = true
+    assert.equal(canPlace(), false, 'paused owner')
+    ctx.paused = false
+    bot.entity.onGround = false
+    assert.equal(canPlace(), false, 'airborne close to footing')
+    bot.entity.onGround = true
+    put(target, 'birch_planks')
+    assert.equal(canPlace(), false, 'a peer has already completed the target')
+    put(target, 'air')
+    assert.equal(canPlace(), true)
+    put(target, wood.name)
+    bot.placed.push(target)
+  }
+  const equip = bot.equip, delayed = Promise.withResolvers()
+  bot.equip = async item => { await delayed.promise; await equip(item) }
+  assert.equal(await tick(), 'castle')
+  assert.equal(ctx.placeInFlight, true)
+  put(boards[3], 'birch_planks')
+  delayed.resolve()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(bot.placed.length, 0, 'a changed chain during equip cannot dispatch')
+  put(boards[3], 'oak_planks')
+  bot.equip = equip
+
+  const stale = stand.offset(-1, -1, 0)
+  put(stale.offset(0, -1, 0), 'dirt')
+  bot.entity.position = stale.offset(0.5, 0, 0.5)
+  const stance = require('../src/fleet-stone-stance'), seesTop = stance.seesTop
+  t.mock.method(stance, 'seesTop', (b, p, cell, cursor) => key(p) === key(stale) && key(cell) === key(target)
+    ? !!cursor : seesTop(b, p, cell, cursor))
+  const old = new (require('mineflayer-pathfinder').goals.GoalBlock)(stale.x, stale.y, stale.z)
+  bot.pathfinder.goal = ctx.castleGoal = old
+  ctx.lastPathStatus = 'success'
+  ctx.fleetCastleWalk = { goal: old, stone: at.get(key(target)).idx, gen: require('../src/step').stepGen(ctx),
+    project: st, until: Date.now() + 15000 }
+  const next = castle.peek(bot, st, Date.now(), ctx).independent
+  assert.ok(next.rootedFooting)
+  assert.ok(!next.stand.equals(stale))
+  assert.equal(await tick(), 'castle')
+  assert.equal(dispatches, 0, 'a visible old goal corner cannot borrow a different rooted footing')
+  assert.equal(key(bot.pathfinder.goal), key(next.stand))
+
+  bot.pathfinder.goal = ctx.castleGoal = null
+  ctx.fleetCastleWalk = null
+  scope = { columns: new Set([`${stale.x},${stale.z}`]) }
+  assert.equal(await tick(), 'castle')
+  assert.equal(key(bot.pathfinder.goal), key(next.stand), 'no-edit transit still permits a protected departure column')
+  scope = null
+  bot.entity.position = stand.offset(0.5, 0, 0.5)
+  for (let i = 0; i < 4 && !bot.placed.length; i++) await tick()
+  assert.deepEqual(bot.placed.map(key), [key(target)])
+})
+
 test('held prep approaches and decks several open cells against permanent stone side faces', async t => {
   const { c, st, pos, put, tick, yard } = heldGroundCourse(t)
   const { bot, ctx } = c
