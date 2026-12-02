@@ -18,7 +18,7 @@ const fleet = require('./fleet-castle')
 const memory = require('./memory')
 const { timeWord } = require('./site')
 const { failReason, stepGen } = require('./step')
-const { needsFood } = require('./health-gate')
+const { needsFood } = require('./budget')
 
 const STEPS = [[1, 0], [-1, 0], [0, 1], [0, -1]]
 const JOB = '.shelter-shaft-egress'
