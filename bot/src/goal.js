@@ -3695,6 +3695,15 @@ async function decide(bot, ctx, timing) {
   }
   const capacity = capacityChoice(bot, ctx, facts, prev, status, finished, text, capacityOrder)
   if (capacity) return capacity
+  const supply = ctx.castleFetch?.prepSupply
+  if (supply && prev === 'castlefetch' && !finished && ctx.stepPick?.source === 'fleet-prep-supply' &&
+      supply.offer.project === ctx.castle && !ctx.castle.parked && !(ctx.home?.ownerRequestedBuild && !ctx.home.built) && facts.time === 'day' &&
+      require('./behaviours/packroom').ordinaryStorageWork(ctx) && !lowHpGated(bot, facts, ctx) && !threatNear(bot)) {
+    const castle = require('./behaviours/castle')
+    if (castle.nearSite(bot, ctx.castle) && castle.siteLoaded(bot, ctx.castle) && ctx.castlePrep?.unknown === 0 &&
+        (facts.castle === 'clear' || facts.castle.endsWith('-batch'))) supply.returnForBuild = true
+    return { action: 'castlefetch', sprint: false, source: 'goal-fsm' }
+  }
   if (fleetSurfaceReturning(bot, ctx) && !lowHpGated(bot, facts, ctx) && !threatNear(bot)) {
     ctx.taskPlanStep = null
     ctx.idleWhy = null
@@ -3716,6 +3725,16 @@ async function decide(bot, ctx, timing) {
   }
   if (fleetPrepWaiting(bot, ctx) && !lowHpGated(bot, facts, ctx) && !threatNear(bot)) {
     ctx.taskPlanStep = null // only autonomous pins can reach this branch
+    if (registered('castlefetch') && !opInFlight(ctx) && !bot.pathfinder?.goal) {
+      const fetch = require('./behaviours/castlefetch')
+      const supply = fetch.prepSupply(bot, ctx)
+      if (supply) {
+        applyChoice(bot, ctx, facts, { step: 'castlefetch', source: 'fleet-prep-supply', fsm: 'castlefetch' }, prev, finished, 'verified-project-shortage', text)
+        fetch.beginPrepSupply(bot, ctx, supply)
+        ctx.idleWhy = null
+        return { action: 'castlefetch', sprint: false, source: 'goal-fsm' }
+      }
+    }
     if (prev !== 'castle' || finished || ctx.stepPick?.source !== 'fleet-prep-wait') {
       // The castle wait issues no path of its own to replace an exploration walk.
       if (prev && prev !== 'castle' && bot.pathfinder?.goal) {

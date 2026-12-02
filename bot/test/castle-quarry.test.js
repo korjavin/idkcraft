@@ -342,3 +342,111 @@ test('a full inventory with room only in the wrong stack returns capacity to ban
   assert.equal(await f.run(), 'failed:castlefetch-pack-full')
   assert.deepEqual(f.cuts, [])
 })
+
+// A real matched project supplies the guarded quarry, even though its current
+// placement menu has no usable cell. The target count comes from loaded air.
+function prepProject(t) {
+  const f = game(t)
+  const prev = process.env.BOT_FLEET
+  process.env.BOT_FLEET = 'quarry,peer'
+  t.after(() => prev === undefined ? delete process.env.BOT_FLEET : process.env.BOT_FLEET = prev)
+  const fleet = require('../src/fleet-castle')
+  const st = f.ctx.castle
+  const ticket = fleet.begin(f.bot)
+  f.ctx.castle = { ...fleet.publish(f.bot, ticket, { site: st.site, rot: 0, blueprintVersion: 1 }), phase: 'prep' }
+  f.ctx.castleWord = { word: 'blocked', prepSupply: true }
+  f.ctx.stepPick = { source: 'fleet-prep-supply' }
+  const plan = require('../src/castle').absPlan(st.site, 0, 1)
+  const missing = plan.cells.find(c => c.kind === 'stone')
+  f.put(new Vec3(missing.x, missing.y, missing.z), 'air')
+  return f
+}
+
+test('blocked project fetch requires actual demand, carried pick, available room and a returnable live rock witness', t => {
+  const f = prepProject(t)
+  f.items[1].count = castle.reserveOf('stone') + 1
+  const seam = f.entry.offset(1, 0, 0)
+  f.put(seam, 'andesite')
+  assert.equal(castlefetch.prepSupply(f.bot, f.ctx), null, 'already funded')
+  f.items[1].count = castle.reserveOf('stone') - 2
+  f.ctx.castleWord = { kind: 'stone', left: 1 }
+  assert.equal(castlefetch.prepSupply(f.bot, f.ctx), null, 'normal actionable work')
+  f.ctx.castleWord = { word: 'blocked', prepSupply: true }
+  const pick = f.items.shift()
+  assert.equal(castlefetch.prepSupply(f.bot, f.ctx), null, 'no pick')
+  f.items.unshift(pick)
+  const supply = castlefetch.prepSupply(f.bot, f.ctx)
+  assert.ok(supply)
+  assert.equal(supply.need, 3, 'two reserve plus the single observed missing stone')
+  assert.deepEqual(supply.offer.plan.face.pos, seam)
+  assert.deepEqual(f.goals, [])
+  assert.deepEqual(f.cuts, [])
+})
+
+test('no quarry trip for dry but sourceless terrain; new rock and a new scan offer a real leg', t => {
+  const f = prepProject(t)
+  const now = Date.now()
+  assert.equal(quarry.supplyOffer(f.bot, f.ctx, now), null)
+  f.put(f.entry.offset(1, 0, 0), 'andesite')
+  assert.ok(quarry.supplyOffer(f.bot, f.ctx, now + 60000)?.plan.face)
+})
+
+test('a stale route or newly saved peer estate refuses the pending fallback before a dig', async t => {
+  const f = prepProject(t)
+  const seam = f.entry.offset(2, 0, 0)
+  f.open(f.entry.offset(1, 0, 0))
+  f.put(seam, 'andesite')
+  const supply = castlefetch.prepSupply(f.bot, f.ctx)
+  assert.ok(supply)
+  castlefetch.beginPrepSupply(f.bot, f.ctx, supply)
+  t.mock.method(memory, 'personalSites', () => ({ homes: [{ site: seam }], castles: [], farms: [] }))
+  await f.tick()
+  assert.equal(f.ctx.stepStatus, 'failed:quarry-route-changed')
+  assert.deepEqual(f.goals, [])
+  assert.deepEqual(f.cuts, [])
+})
+
+
+test('fallback prefers only directly usable stock; deep, absent or obstructed chests leave the verified quarry available', t => {
+  const f = prepProject(t)
+  const near = f.entry.offset(2, 0, 0)
+  const deep = f.entry.offset(0, -20, 0)
+  f.ctx.castle.siteChest = deep
+  f.ctx.home = { chest: near }
+  f.ctx.castleChestState = Object.fromEntries([deep, near].map(p => [k(p), { ts: Date.now(), counts: { andesite: 8 } }]))
+  f.bot.canSeeBlock = () => true
+  f.put(near, 'chest')
+  f.put(near.offset(0, 1, 0), 'air')
+  f.put(deep, 'barrel')
+  const choose = () => castlefetch.pickChest(f.bot, f.ctx, { nearOnly: true, prepSupply: {} }, 'stone')
+  assert.equal(choose()?.k, k(near))
+  f.put(near.offset(0, 1, 0), 'bedrock')
+  assert.equal(choose(), null)
+  f.put(near.offset(0, 1, 0), 'air')
+  f.bot.canSeeBlock = () => false
+  assert.equal(choose(), null)
+  f.bot.canSeeBlock = () => true
+  f.put(near, 'air')
+  assert.equal(choose(), null)
+})
+
+
+test('only the current project, member and running return can retain its work lease through a stale stuck flag', async t => {
+  const f = prepProject(t)
+  const seam = f.entry.offset(1, 0, 0)
+  f.put(seam, 'andesite')
+  const supply = castlefetch.prepSupply(f.bot, f.ctx)
+  castlefetch.beginPrepSupply(f.bot, f.ctx, supply)
+  await f.tick()
+  const q = f.ctx.castleFetch.quarryTrip
+  assert.ok(q)
+  f.ctx.stuck = { by: 'work' }
+  assert.equal(quarry.returningSupply(f.bot, f.ctx), false, 'ordinary outbound work')
+  q.mode = 'return'
+  assert.equal(quarry.returningSupply(f.bot, f.ctx), true)
+  f.ctx.bring = { item: 'stone' }
+  assert.equal(quarry.returningSupply(f.bot, f.ctx), false, 'explicit order')
+  f.ctx.bring = null
+  f.ctx.stepGen = 1
+  assert.equal(quarry.returningSupply(f.bot, f.ctx), false, 'retired generation')
+})

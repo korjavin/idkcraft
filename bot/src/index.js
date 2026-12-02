@@ -766,7 +766,10 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
     // applies movementsFor; otherwise this only re-applies the flags.
     try {
       body.resetTick(ctx)
-      const owner = body.pickOwner(ctx)
+      let owner = body.pickOwner(ctx)
+      // Generic stuck recovery already yields to a running quarry below. Keep
+      // its observed return waypoint under the same work lease in tickPrelude.
+      if (owner === 'recover' && castleQuarry.returningSupply(bot, ctx)) owner = 'work'
       body.claimBody(bot, ctx, shaftHeld && owner === 'bring' ? 'work' : owner)
     } catch (_) { /* lease best-effort */ }
     // Castle guard (idkcraft-g0z.2): laid castle blocks are never break

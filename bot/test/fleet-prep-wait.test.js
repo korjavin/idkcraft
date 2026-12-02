@@ -225,3 +225,36 @@ test('changing scope, supply demand, and safety retain their normal arbitration'
   const facts = goal.goalFacts(bot, ctx)
   assert.ok(goal.MENU.castlefetch.feasible(facts, bot, ctx))
 })
+
+
+test('blocked prep takes a proved project supply leg and returns it to ordinary castle priority', async t => {
+  const { bot, ctx, setWord } = fleet(t)
+  const fetch = require('../src/behaviours/castlefetch')
+  const supply = { offer: { project: ctx.castle }, start: 22, need: 64 }
+  let available = true
+  const scout = t.mock.method(fetch, 'prepSupply', () => available ? supply : null)
+  setWord('clear')
+  assert.equal((await goal.decide(bot, ctx)).action, 'castle')
+  assert.equal(scout.mock.callCount(), 0)
+  setWord('blocked')
+  assert.equal((await goal.decide(bot, ctx)).action, 'castlefetch')
+  assert.equal(ctx.castleFetch.prepSupply, supply)
+  assert.equal(ctx.stepPick.source, 'fleet-prep-supply')
+  assert.equal((await goal.decide(bot, ctx)).action, 'castlefetch')
+  assert.equal(scout.mock.callCount(), 1)
+  setWord('clear')
+  ctx.castlePrep = { unknown: 0 }
+  bot.entity.position = new Vec3(200, 64, 200)
+  assert.equal((await goal.decide(bot, ctx)).action, 'castlefetch')
+  assert.ok(!supply.returnForBuild, 'a distant cached word cannot recall the quarry')
+  bot.entity.position = new Vec3(6, 64, 6)
+  assert.equal((await goal.decide(bot, ctx)).action, 'castlefetch')
+  assert.equal(supply.returnForBuild, true, 'the quarry finishes its verified return first')
+  ctx.castleFetch = null
+  ctx.stepStatus = 'done'
+  assert.equal((await goal.decide(bot, ctx)).action, 'castle')
+  setWord('blocked')
+  available = false
+  assert.equal((await goal.decide(bot, ctx)).action, 'castle')
+  assert.equal(ctx.idleWhy, 'fleet-prep-wait')
+})

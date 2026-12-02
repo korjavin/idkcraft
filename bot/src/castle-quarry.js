@@ -154,6 +154,43 @@ function scan(bot, ctx, q, mode) {
   return null
 }
 
+// Only advertise a trip from a real outdoor entrance. The ordinary scout
+// advances one bounded slice per decision and never issues a movement or cut.
+const supplyScouts = new WeakMap()
+
+function supplyPolicy(bot, ctx) {
+  const access = require('./fleet-access-record').snapshot(bot, ctx.castle)
+  const estates = {}
+  return p => !access.error && !access.reserved.has(T.key(p)) &&
+    !require('./behaviours/castle').savedEstateDeny(bot, ctx, p, estates)
+}
+
+function sourceOpen(bot, ctx, plan) {
+  const allowed = supplyPolicy(bot, ctx)
+  const cells = plan.face ? [plan.face] : plan.steps.flatMap(step => step.cuts)
+  return !T.routeObstruction(bot, plan.path) && cells.every(c =>
+    allowed(c.pos) && T.at(bot, c.pos)?.stateId === c.state && canCut(bot, ctx, c.pos, plan.path))
+}
+
+function supplyOffer(bot, ctx, now = Date.now()) {
+  const pos = T.feet(bot), world = T.identity(bot)
+  if (!world || !pos || !bot.entity.onGround || !bot.supportsGuardedDig || !toolPrep.carried(bot, PICK)) return null
+  const entry = T.stance(bot, pos)
+  if (!entry || !outdoor(bot, entry)) return null
+  let scout = supplyScouts.get(bot)
+  if (!scout || scout.project !== ctx.castle || scout.world !== world || !T.same(entry, scout.entry) || entry.floor !== scout.entry.floor || now >= scout.retryAt) {
+    scout = { project: ctx.castle, world, entry, search: search(entry), skip: new Set(), trail: [entry], retryAt: Infinity }
+    supplyScouts.set(bot, scout)
+  }
+  if (!scout.search) return null
+  const found = scan(bot, ctx, scout, 'face')
+  if (found === null) return null
+  scout.search = null
+  scout.retryAt = now + STALL_MS
+  if (!found || !sourceOpen(bot, ctx, found)) return null
+  return { entry, plan: found, world, project: ctx.castle }
+}
+
 function current(bot, ctx, f, q) {
   return ctx.castleFetch === f && f.quarryTrip === q && ctx.castle === q.project && q.bot === bot &&
     q.world === T.identity(bot) && q.gen === stepGen(ctx) && ctx.stepStatus === 'running' && ctx.step === 'castlefetch' &&
@@ -165,6 +202,11 @@ function current(bot, ctx, f, q) {
 function active(bot, ctx) {
   const f = ctx?.castleFetch
   return !!f?.quarryTrip && current(bot, ctx, f, f.quarryTrip)
+}
+
+function returningSupply(bot, ctx) {
+  const f = ctx.castleFetch
+  return !!f?.prepSupply && f.quarryTrip?.mode === 'return' && !(ctx.home?.ownerRequestedBuild && !ctx.home.built) && active(bot, ctx)
 }
 
 function track(q, p) {
@@ -270,7 +312,7 @@ function cut(bot, ctx, f, q, face) {
     return false
   }
   const stillCutting = () => current(bot, ctx, f, q) && plan === q.plan
-  const safe = () => stillCutting() && bot.entity.onGround && T.same(T.feet(bot), plan.path[0]) &&
+  const safe = () => stillCutting() && (!f.prepSupply || supplyPolicy(bot, ctx)(face.pos)) && bot.entity.onGround && T.same(T.feet(bot), plan.path[0]) &&
     (!plan.witness || plan.witnessHit || T.at(bot, plan.witness.pos)?.stateId === plan.witness.state) &&
     roomForDrop(bot, ctx) && T.at(bot, face.pos)?.stateId === face.state &&
     T.at(bot, face.support)?.stateId === face.floor && !T.routeObstruction(bot, q.trail) && canCut(bot, ctx, face.pos, q.trail)
@@ -317,9 +359,12 @@ function tick(bot, ctx, f, need, batchReady, now = Date.now()) {
       return 'failed:quarry-no-entrance'
     }
     const outside = outdoor(bot, start)
+    const offer = f.prepSupply?.offer
+    if (offer && (!outside || offer.project !== ctx.castle || offer.world !== T.identity(bot) ||
+        start.floor !== offer.entry.floor || !T.same(start, offer.entry) || !sourceOpen(bot, ctx, offer.plan))) return 'failed:quarry-route-changed'
     q = f.quarryTrip = { bot, world: T.identity(bot), project: ctx.castle, gen: stepGen(ctx), entry: outside ? start : null,
       mode: outside ? 'face' : 'exit', trail: outside ? [start] : [], start: stock(bot), bestGain: 0, need,
-      skip: new Set(), deadline: now + CASTLEFETCH_LEG_MS, attempts: 0 }
+      skip: new Set(), deadline: now + CASTLEFETCH_LEG_MS, attempts: 0, plan: offer?.plan }
   }
   if (!current(bot, ctx, f, q)) return 'failed:quarry-interrupted'
   if (q.busy) return 'running'
@@ -336,9 +381,10 @@ function tick(bot, ctx, f, need, batchReady, now = Date.now()) {
   if (q.mode === 'face' && ((!ctx.temporaryEgressGoal && !T.same(pos, q.trail.at(-1))) || T.routeObstruction(bot, q.trail) === 'changed')) {
     returnTrip(bot, ctx, q, gain > 0 ? 'done' : 'failed:quarry-route-changed')
   }
-  if (q.mode === 'face' && (yieldBatch || gain >= q.need || !roomForDrop(bot, ctx) || !toolPrep.carried(bot, PICK) ||
+  const constructionReady = f.prepSupply?.returnForBuild && bot.entity.onGround && T.same(pos, q.trail.at(-1))
+  if (q.mode === 'face' && (constructionReady || yieldBatch || gain >= q.need || !roomForDrop(bot, ctx) || !toolPrep.carried(bot, PICK) ||
       now >= q.deadline || q.attempts >= 8 || q.trail.length >= 128)) {
-    const status = (q.capacity || !roomForDrop(bot, ctx)) ? 'failed:castlefetch-pack-full' : (gain > 0 || yieldBatch) ? 'done' : 'failed:quarry-no-supply'
+    const status = (q.capacity || !roomForDrop(bot, ctx)) ? 'failed:castlefetch-pack-full' : (gain > 0 || yieldBatch || constructionReady) ? 'done' : 'failed:quarry-no-supply'
     returnTrip(bot, ctx, q, status)
   }
   if (q.mode === 'face' && q.pickup) {
@@ -461,4 +507,4 @@ function resume(bot, ctx, now) {
   return null
 }
 
-module.exports = { tick, resume, active, walkToSurface }
+module.exports = { tick, resume, active, walkToSurface, supplyOffer, returningSupply }

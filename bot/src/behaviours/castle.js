@@ -3012,6 +3012,7 @@ function menuWord(bot, ctx, now = Date.now()) {
         return local.funded ? 'clear' : `${local.cell.kind}-none`
       }
       ctx.castleWord = { word: 'blocked' }
+      if (!r.job && ctx.castlePrep?.unknown === 0) ctx.castleWord.prepSupply = true
       return 'blocked'
     }
     // Prep with nothing left to prep (g0z.15): the next castle tick starts
@@ -5583,6 +5584,7 @@ module.exports.SEARCH_SCANS = SEARCH_SCANS
 module.exports.EARTH_BUDGET = EARTH_BUDGET
 module.exports.progressByKind = progressByKind
 module.exports.progress = progress
+module.exports.savedEstateDeny = savedEstateDeny
 module.exports.castleMilestone = castleMilestone
 module.exports.castleRate = castleRate
 module.exports.usable = usable
