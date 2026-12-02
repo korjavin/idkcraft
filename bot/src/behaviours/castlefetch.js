@@ -3225,8 +3225,8 @@ function digTick(bot, ctx, f, d) {
 }
 
 function prepSupply(bot, ctx, report) {
-  const wait = (state, reason) => {
-    report?.({ state, reason })
+  const wait = (state, reason, measured) => {
+    report?.({ state, reason, ...(measured && { measured }) })
     return null
   }
   const st = ctx.castle
@@ -3243,8 +3243,8 @@ function prepSupply(bot, ctx, report) {
   if (held && !prior) return wait('deferred', 'stone-fetch-hold')
   const hold = stockpileMod.acquireCapacity(ctx, 'stone')
   const pack = prior ? 'reserve' : hold?.prepDrop && !stockpileMod.acquireCanResume(bot, ctx, hold) ? 'stacks' : null
-  const { offer, state, reason } = quarry.supplyOffer(bot, ctx, { now, departure: ctx.castleWord.departure, prior, pack })
-  if (!offer) return wait(state, reason)
+  const { offer, state, reason, measured } = quarry.supplyOffer(bot, ctx, { now, departure: ctx.castleWord.departure, prior, pack })
+  if (!offer) return wait(state, reason, measured)
   const need = prepStoneNeed(bot, st, have)
   if (!need) return wait('exhausted', 'no-loaded-stone-demand')
   if (hold?.prepDrop) stockpileMod.releaseAcquireCapacity(ctx, hold)

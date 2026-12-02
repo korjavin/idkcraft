@@ -314,13 +314,21 @@ function plainSteps(bot, ctx, kind = null) {
   })
 }
 
+// Only completed searches from an actual outdoor entrance can advise on a
+// local recheck. Bounds, stale terrain and a lack of material demand aren't
+// evidence that an actionable option was exhausted.
+function fleetPrepAdvisable(prep) {
+  return prep?.state === 'exhausted' && ['no-source', 'source-protected', 'source-drop-does-not-fit'].includes(prep.reason)
+}
+
 // Full option list for a goal kind. `logSkip` collects unavailable reasons
 // (the caller logs them). Returns [{ id, step, unlock, criterion }].
 function goalOptions(bot, ctx, kind, logSkip = null) {
   const prep = kind === 'castle' && require('./goal').fleetPrepResult(bot, ctx)
   if (prep) {
     const action = prep.state === 'searching' ? 'continue the bounded local work search' : 'recheck local prep and structural access'
-    return [{ id: 'castle', step: 'castle', unlock: null, criterion: `${action} (${prep.reason})` }]
+    return [{ id: 'castle', step: 'castle', unlock: null, criterion: `${action} (${prep.reason})`,
+      ...(fleetPrepAdvisable(prep) && { advisory: true }) }]
   }
   const out = []
   const skip = (id, why) => {
@@ -613,4 +621,4 @@ function planInstructions(kind, ctx, done, total) {
   return PLAN_INSTRUCTIONS
 }
 
-module.exports = { goalOptions, planInstructions, flatSummary, rememberedPast, castleFarCandidate, ownerOnline }
+module.exports = { goalOptions, fleetPrepAdvisable, planInstructions, flatSummary, rememberedPast, castleFarCandidate, ownerOnline }

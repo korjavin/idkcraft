@@ -676,6 +676,205 @@ test('ordinary fleet work skips a drop that fails a witnessed pack constraint', 
   assert.deepEqual(f.bot.entity.position.floored(), f.entry)
 })
 
+function adviceQuarry(t, overrides = {}) {
+  const f = idleQuarry(t)
+  const log = t.mock.method(console, 'log', () => {})
+  f.put(f.seam, 'air')
+  for (const [x, z] of [[1, 0], [-1, 0], [0, 1], [1, -1], [-1, -1], [0, -2]]) {
+    for (let y = 0; y < 3; y++) f.put(f.entry.offset(x, y, z), 'bedrock')
+  }
+  const flags = { LLM_ESCALATION: '1', STALL_DECIDE: '', GOAL_WATCHDOG_MS: '500', ...overrides }
+  for (const [key, val] of Object.entries(flags)) {
+    const old = process.env[key]
+    process.env[key] = val
+    t.after(() => old === undefined ? delete process.env[key] : process.env[key] = old)
+  }
+  return { ...f, log }
+}
+
+test('ordinary fleet prep asks once after its grounded source search is exhausted', async t => {
+  const f = adviceQuarry(t)
+  const requests = []
+  f.ctx.brain = { stallPlan: async req => {
+    requests.push(req)
+    return { steps: ['castle'], reason: 'Observe again after local terrain changes.' }
+  } }
+  assert.equal((await f.dispatch()).action, 'castle')
+  assert.deepEqual(goal.fleetPrepResult(f.bot, f.ctx), { state: 'exhausted', reason: 'no-source', measured: true })
+  assert.equal(requests.length, 0)
+  for (let i = 0; i < 10; i++) assert.equal((await f.dispatch(200)).action, 'castle')
+  assert.equal(requests.length, 0, 'the cached result cannot spend an advisory')
+  await f.dispatch(13000)
+  await f.dispatch(13000) // an unchanged new scout pass is the same episode
+  assert.equal(requests.length, 1)
+  assert.deepEqual(Object.keys(requests[0].criteria), ['castle'])
+  assert.deepEqual(requests[0].state.localWork, { state: 'exhausted', reason: 'no-source', measured: true })
+  assert.ok(f.log.mock.calls.some(c => c.arguments[0]?.includes('fleet prep advice outcome=recheck reason=no-source')))
+  assert.equal(f.ctx.goal.commit ?? null, null)
+  assert.equal(f.ctx.taskPlanStep ?? null, null)
+  assert.deepEqual(f.cuts, [])
+
+  f.items.push({ name: 'dirt', count: 1, stackSize: 64 })
+  await f.dispatch(200)
+  assert.equal(requests.length, 1, 'a changed relevant pack starts a fresh timing window')
+  for (let i = 0; i < 5; i++) await f.dispatch(200)
+  await f.dispatch(13000)
+  assert.equal(requests.length, 2)
+})
+
+test('fleet prep advice honors disabled gates and unresolved searches', async t => {
+  for (const flags of [{ STALL_DECIDE: '0' }, { STALL_DECIDE: 'false' }, { LLM_ESCALATION: '0' }, { GOAL_WATCHDOG_MS: '0' }]) {
+    await t.test(JSON.stringify(flags), async st => {
+      const f = adviceQuarry(st, flags)
+      const plan = st.mock.fn(async () => ({ steps: ['castle'] }))
+      f.ctx.brain = { stallPlan: plan }
+      for (let i = 0; i < 7; i++) await f.dispatch(200)
+      assert.equal(goal.fleetPrepResult(f.bot, f.ctx).state, 'exhausted')
+      assert.equal(plan.mock.callCount(), 0)
+    })
+  }
+  const f = adviceQuarry(t)
+  const plan = t.mock.fn(async () => ({ steps: ['castle'] }))
+  f.ctx.brain = { stallPlan: plan }
+  let verdict
+  t.mock.method(castlefetch, 'prepSupply', (_bot, _ctx, report) => {
+    report(verdict)
+    return null
+  })
+  for (const [state, reason] of [['searching', 'source-protected'], ['deferred', 'no-outdoor-entrance'],
+    ['exhausted', 'source-scan-limit'], ['exhausted', 'stone-reserve-met']]) {
+    verdict = { state, reason }
+    for (let i = 0; i < 7; i++) await f.dispatch(200)
+    assert.deepEqual(goal.fleetPrepResult(f.bot, f.ctx), verdict)
+  }
+  assert.equal(plan.mock.callCount(), 0)
+})
+
+test('fresh reachable work wins on the tick a stale prep verdict would reach the advisory threshold', async t => {
+  const f = adviceQuarry(t)
+  const plan = t.mock.fn(async () => ({ steps: ['castle'] }))
+  f.ctx.brain = { stallPlan: plan }
+  await f.dispatch()
+  await f.dispatch(200)
+  await f.dispatch(200)
+  assert.equal(goal.fleetPrepResult(f.bot, f.ctx).state, 'exhausted')
+  const quarryFace = f.entry.offset(-1, 0, 0)
+  f.put(quarryFace, 'andesite')
+  assert.equal((await f.dispatch(200)).action, 'castle')
+  assert.equal(plan.mock.callCount(), 0, 'new terrain is still ahead of the scheduled rescan')
+  assert.equal((await f.dispatch(13000)).action, 'castlefetch')
+  for (let i = 0; i < 150 && !isFinished(f.ctx.stepStatus); i++) await f.dispatch(50)
+  assert.equal(f.ctx.stepStatus, 'done')
+  assert.deepEqual(f.cuts.map(c => c.p), [quarryFace])
+  assert.equal(f.items[1].count, 1)
+  assert.deepEqual(f.bot.entity.position.floored(), f.entry)
+  assert.equal(plan.mock.callCount(), 0)
+})
+
+test('a pinned or pending edit holds off advice even when the scout finishes a measured pass', async t => {
+  const f = adviceQuarry(t)
+  const plan = t.mock.fn(async () => ({ steps: ['castle'] }))
+  f.ctx.brain = { stallPlan: plan }
+  for (let i = 0; i < 7; i++) await f.dispatch(200)
+  f.ctx.taskPlanStep = 'castle'
+  await f.dispatch(13000)
+  assert.equal(goal.fleetPrepResult(f.bot, f.ctx).measured, true)
+  assert.equal(plan.mock.callCount(), 0)
+  f.ctx.placeInFlight = true
+  await f.dispatch(13000)
+  assert.equal(goal.fleetPrepResult(f.bot, f.ctx).measured, true)
+  assert.equal(plan.mock.callCount(), 0)
+  f.ctx.placeInFlight = false
+  for (let i = 0; i < 7; i++) await f.dispatch(200)
+  await f.dispatch(13000)
+  assert.equal(plan.mock.callCount(), 1)
+})
+
+test('late fleet prep advice cannot interfere with an ordinary quarry leg', async t => {
+  const f = adviceQuarry(t)
+  let answer
+  const plan = t.mock.fn(() => new Promise(resolve => { answer = resolve }))
+  f.ctx.brain = { stallPlan: plan }
+  for (let i = 0; i < 8; i++) await f.dispatch(200)
+  await f.dispatch(13000)
+  assert.equal(plan.mock.callCount(), 1)
+  const quarryFace = f.entry.offset(-1, 0, 0)
+  f.put(quarryFace, 'andesite')
+  assert.equal((await f.dispatch(13000)).action, 'castlefetch')
+  answer({ steps: ['castle'], reason: 'Old observation.' })
+  for (let i = 0; i < 150 && !isFinished(f.ctx.stepStatus); i++) await f.dispatch(50)
+  assert.equal(f.ctx.stepStatus, 'done')
+  assert.deepEqual(f.cuts.map(c => c.p), [quarryFace])
+  assert.equal(f.items[1].count, 1)
+  assert.equal(f.ctx.goal.commit ?? null, null)
+  assert.equal(f.ctx.taskPlanStep ?? null, null)
+  assert.equal(plan.mock.callCount(), 1)
+  assert.ok(!f.log.mock.calls.some(c => c.arguments[0]?.includes('fleet prep advice outcome=recheck')))
+})
+
+test('a pinned interval permanently invalidates the pending reply without rearming unchanged evidence', async t => {
+  const f = adviceQuarry(t)
+  let answer
+  const plan = t.mock.fn(() => new Promise(resolve => { answer = resolve }))
+  f.ctx.brain = { stallPlan: plan }
+  for (let i = 0; i < 8; i++) await f.dispatch(200)
+  await f.dispatch(13000)
+  assert.equal(plan.mock.callCount(), 1)
+
+  f.ctx.taskPlanStep = 'castle'
+  assert.equal((await f.dispatch(200)).action, 'castle')
+  assert.equal(f.ctx.taskPlanStep, null)
+  assert.equal((await f.dispatch(200)).action, 'castle')
+  assert.equal(goal.fleetPrepResult(f.bot, f.ctx).state, 'exhausted')
+  answer({ steps: ['castle'], reason: 'Observation from the interrupted interval.' })
+  await f.dispatch(200)
+  await f.dispatch(13000)
+  assert.equal(plan.mock.callCount(), 1)
+  assert.ok(!f.log.mock.calls.some(c => c.arguments[0]?.includes('fleet prep advice outcome=recheck')))
+  assert.equal(f.ctx.goal.commit ?? null, null)
+  assert.deepEqual(f.cuts, [])
+})
+
+test('changed evidence can rearm advice after the previous pending call settles', async t => {
+  const f = adviceQuarry(t)
+  let answer
+  const plan = t.mock.fn(() => new Promise(resolve => { answer = resolve }))
+  f.ctx.brain = { stallPlan: plan }
+  for (let i = 0; i < 8; i++) await f.dispatch(200)
+  await f.dispatch(13000)
+  assert.equal(plan.mock.callCount(), 1)
+
+  f.items.push({ name: 'dirt', count: 1, stackSize: 64 })
+  await f.dispatch(200)
+  await f.dispatch(13000)
+  assert.equal(plan.mock.callCount(), 1)
+  answer({ steps: ['castle'], reason: 'Observation from the previous pack.' })
+  await f.dispatch(200)
+  assert.ok(!f.log.mock.calls.some(c => c.arguments[0]?.includes('fleet prep advice outcome=recheck')))
+  await f.dispatch(13000)
+  assert.equal(plan.mock.callCount(), 2)
+  answer({ steps: ['castle'] })
+  await f.dispatch(200)
+})
+
+test('invalid or timed-out fleet prep advice leaves the same local hold without another request', async t => {
+  for (const type of ['invalid', 'timeout']) await t.test(type, async st => {
+    const f = adviceQuarry(st)
+    const { parked } = f.ctx.castle
+    const plan = st.mock.fn(async () => {
+      if (type === 'timeout') throw new DOMException('brain timeout', 'TimeoutError')
+      return { steps: ['stockpile', 'toString'] }
+    })
+    f.ctx.brain = { stallPlan: plan }
+    for (let i = 0; i < 25; i++) assert.equal((await f.dispatch(600)).action, 'castle')
+    assert.equal(plan.mock.callCount(), 1)
+    assert.ok(f.log.mock.calls.some(c => c.arguments[0]?.includes(`fleet prep advice outcome=${type} reason=no-source`)))
+    assert.deepEqual(f.cuts, [])
+    assert.equal(f.ctx.goal.commit ?? null, null)
+    assert.equal(f.ctx.castle.parked, parked)
+  })
+})
+
 test('normal prep supply can use fresh distinct rock before its previous cooldown expires', async t => {
   const f = idleQuarry(t)
   const first = await failedPrepRoute(f)
@@ -954,7 +1153,7 @@ test('verified approach checks all expected soil drops, stack capacity and a rea
 test('no quarry trip for dry but sourceless terrain; new rock and a new scan offer a real leg', t => {
   const f = prepProject(t)
   const now = Date.now()
-  assert.deepEqual(quarry.supplyOffer(f.bot, f.ctx, { now }), { state: 'exhausted', reason: 'no-source' })
+  assert.deepEqual(quarry.supplyOffer(f.bot, f.ctx, { now }), { state: 'exhausted', reason: 'no-source', measured: true })
   f.put(f.entry.offset(1, 0, 0), 'andesite')
   assert.ok(quarry.supplyOffer(f.bot, f.ctx, { now: now + 60000 }).offer?.plan.face)
 })

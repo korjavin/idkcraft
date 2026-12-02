@@ -3783,6 +3783,7 @@ async function decide(bot, ctx, timing) {
     return { action: 'gocastle', sprint: false, source: 'goal-fsm' }
   }
   if (fleetPrepWaiting(bot, ctx) && !lowHpGated(bot, facts, ctx) && !threatNear(bot)) {
+    const pinned = !!ctx.taskPlanStep
     ctx.taskPlanStep = null // only autonomous pins can reach this branch
     const choice = chooseSupply()
     if (choice) return choice
@@ -3797,6 +3798,7 @@ async function decide(bot, ctx, timing) {
     }
     reportFleetPrep(bot, ctx, prepResult)
     ctx.idleWhy = 'fleet-prep-wait'
+    ctx.observeFleetPrep?.(bot, ctx, pinned ? null : prepResult)
     return { action: 'castle', sprint: false, source: 'goal-fsm' }
   }
   if (ctx.idleWhy === 'fleet-prep-wait' || ctx.idleWhy === 'castle-surface-route') ctx.idleWhy = null
