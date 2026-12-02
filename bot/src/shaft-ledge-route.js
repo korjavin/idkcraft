@@ -30,7 +30,7 @@ function* groundedPaths(bot, first, limit, accepts) {
       const k = T.key(p)
       if (seen.has(k) || queue.length >= limit) continue
       const next = T.stance(bot, p)
-      if (!next || !T.stepClear(bot, here, next) || T.routeObstruction(bot, [here, next]) || !accepts(next)) continue
+      if (!next || !T.stepClear(bot, here, next) || T.routeObstruction(bot, [here, next]) || !accepts(next, here)) continue
       seen.add(k)
       queue.push([...path, next])
     }
@@ -222,4 +222,4 @@ function occupied(bot, j) {
   })
 }
 
-module.exports = { FILE, plan, valid, terrain, operations, local, occupied }
+module.exports = { FILE, plan, valid, terrain, operations, local, occupied, groundedPaths }
