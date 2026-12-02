@@ -1,9 +1,16 @@
 'use strict'
 
-// Leaf constants (idkcraft-oqul.3): numbers the behaviours read at load
+// Leaf thresholds and bounds (idkcraft-oqul.3): values the behaviours read at load
 // time. They used to live on goal.js, which loads the behaviours — a
 // behaviour destructuring them off a half-loaded goal froze undefined.
 // No require here, ever: this module must be safe to load first.
+
+// Hungry or hurt (food recovery uses the same line). hpOnly is for threat
+// travel. Food recovery below 8 HP avoids waiting until a fight becomes critical.
+const LOW_HP_FOOD = 8
+function needsFood(facts, hpOnly) {
+  return !!(facts && (facts.health < LOW_HP_FOOD || (!hpOnly && facts.food < 6)))
+}
 
 // House budget (epic rw4, two blueprints since jr2.1): NEED_PLANKS is the
 // loose-plank target for a NEW (v2) house — 92 walls+roof+partition plus 5
@@ -58,4 +65,4 @@ const SCAFFOLD_LOW = 16
 const TABLE_REACH = 4
 const REMEMBERED_DRY_MS = 10 * 60 * 1000
 
-module.exports = { NEED_LOGS, NEED_PLANKS, NEED_PLANKS_V1, CASTLEFETCH_LEG_MS, CASTLEFETCH_RETRY_MS, CASTLEFETCH_PARK_FAILS, FORAGE_RETRY_MS, BUILD_RETRY_MS, IDLE_RETRY_MS, SCAFFOLD_LOW, TABLE_REACH, REMEMBERED_DRY_MS }
+module.exports = { LOW_HP_FOOD, needsFood, NEED_LOGS, NEED_PLANKS, NEED_PLANKS_V1, CASTLEFETCH_LEG_MS, CASTLEFETCH_RETRY_MS, CASTLEFETCH_PARK_FAILS, FORAGE_RETRY_MS, BUILD_RETRY_MS, IDLE_RETRY_MS, SCAFFOLD_LOW, TABLE_REACH, REMEMBERED_DRY_MS }
