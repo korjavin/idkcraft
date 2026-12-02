@@ -218,3 +218,28 @@ it('a batched last observation becomes visible and each actor applies its own em
   food.run(desperate.bot, desperate.ctx)
   assert.equal(key(desperate.ctx.foodChestGoal), key(reserve))
 })
+
+it('an actually opened dry chest can be probed once the recovery dry epoch expires', async t => {
+  const { client, activate, advance, counts, opens } = fixture(t)
+  const p = pos(3), actor = client('Reader', 5, 1)
+  const { bot, ctx } = actor
+  counts(p, [])
+  ctx.chests = [{ ...p }]
+  activate('Reader')
+  food.run(bot, ctx)
+  food.run(bot, ctx)
+  await ticked()
+  food.run(bot, ctx)
+  assert.equal(ctx.foodRecovery.phase, 'hunt')
+  assert.deepEqual(ctx.foodRecoveryChestSeen, [key(p)])
+  food.invalidate(ctx)
+  const facts = { time: 'day', health: 5 }
+  advance(REMEMBERED_DRY_MS - 1)
+  assert.equal(food.available(bot, ctx, facts), false)
+  advance(1)
+  assert.equal(food.available(bot, ctx, facts), true)
+  food.run(bot, ctx)
+  food.run(bot, ctx)
+  await ticked()
+  assert.deepEqual(opens, [['Reader', key(p)], ['Reader', key(p)]])
+})

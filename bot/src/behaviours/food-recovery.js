@@ -127,7 +127,9 @@ function chestState(ctx, want, bot, normalOnly = false) {
   }
   // Neither losing sight nor ageing a stock read is evidence of a new source.
   const reopened = (key) => freshStock.has(key) || reachable.has(key)
-  const chestSeen = freshStock.size || reachable.size ? ctx.foodRecoveryChestSeen.filter((k) => !reopened(k)) : ctx.foodRecoveryChestSeen
+  const dryExpired = !ctx.foodRecovery?.valid && ctx.foodChestDryUntil > 0 && ctx.foodChestDryUntil <= now
+  const seen = dryExpired ? [] : ctx.foodRecoveryChestSeen
+  const chestSeen = freshStock.size || reachable.size ? seen.filter((k) => !reopened(k)) : seen
   return {
     kind: 'food', survivalFood: true, phase: 'chestfetch', want, wants, drawWants: w(!normalOnly && require('../reflexes').starving(bot) ? orRotten : isEdible),
     have: 0, drop: null, chestSeen, freshStock,
