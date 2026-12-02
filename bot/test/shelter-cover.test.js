@@ -33,6 +33,105 @@ function fixture(t) {
   return { bot, ctx, ticker, blocks }
 }
 
+function routine(t) {
+  const f = fixture(t)
+  f.bot.health = 20
+  f.bot.food = 20
+  Object.assign(f.bot.game, { minY: 0, height: 100 })
+  Object.assign(f.ctx, { shelter: {}, inShelter: false, stepStatus: 'running' })
+  return f
+}
+
+test('a healthy ordinary shelter uses an existing roof with an exact dry route back to sky', t => {
+  const { bot, ctx } = routine(t)
+  for (let i = 0; i < 4; i++) {
+    home.shelter(bot, ctx, null, {})
+    assert.equal(ctx.lastGoalKey, 'shelter-roof')
+    assert.equal(ctx.inShelter, false)
+    const goal = bot.pathfinder.goal
+    assert.deepEqual([goal.x, goal.y, goal.z], [i + 1, 64, 0])
+    bot.entity.position = new Vec3(goal.x + 0.5, goal.y, goal.z + 0.5)
+  }
+  home.shelter(bot, ctx, null, {})
+  assert.equal(cover.sheltered(bot, ctx), true)
+  assert.equal(ctx.inShelter, true)
+  assert.deepEqual(ctx.shelter.cover.returnPath.map(p => p.x), [4, 3, 2, 1, 0])
+  assert.equal(ctx.shelter.dig, undefined)
+  bot.time.timeOfDay = 1000
+  home.shelter(bot, ctx, null, {})
+  assert.equal(ctx.shelter.cover, null)
+  assert.equal(ctx.inShelter, false)
+  assert.equal(ctx.stepStatus, 'done')
+  assert.deepEqual(bot.placed, [])
+})
+
+test('a fresh healthy shelter already under a roof can certify a loaded short exit', t => {
+  const { bot, ctx } = routine(t)
+  bot.entity.position = new Vec3(4.5, 64, 0.5)
+  assert.equal(cover.tick(bot, ctx, false), 'roof')
+  assert.ok(ctx.shelter.cover.returnPath.length > 1)
+  assert.equal(cover.sheltered(bot, ctx), true)
+})
+
+test('a known usable bed keeps priority over a healthy worker’s reversible roof', t => {
+  const { bot, ctx, blocks } = routine(t)
+  const foot = new Vec3(-2, 64, 0)
+  blocks.set(key(foot), 'white_bed')
+  blocks.set(key(foot.offset(0, 0, -1)), 'white_bed')
+  ctx.castle.siteBed = foot
+  bot.sleep = async () => {}
+  home.shelter(bot, ctx, null, {})
+  assert.equal(ctx.shelter.phaseLogged, 'field-bed')
+  assert.equal(ctx.shelter.fieldKnown, true)
+  assert.deepEqual(ctx.shelter.fieldBed.foot, foot)
+  assert.equal(ctx.shelter.cover, undefined)
+})
+
+test('routine roof admission preserves emergency cover and current shelter or ownership', async t => {
+  for (const reason of ['covered exit', 'unknown sky', 'field bed', 'armed dig', 'paused', 'melee']) await t.test(reason, sub => {
+    const { bot, ctx } = routine(sub)
+    let state = {}
+    if (reason === 'covered exit' || reason === 'unknown sky') {
+      const read = bot.blockAt
+      bot.blockAt = p => {
+        if (p.y !== 73) return read(p)
+        if (reason === 'unknown sky') return null
+        return { name: 'dirt', stateId: 1, position: p, boundingBox: 'block', shapes: [[0, 0, 0, 1, 1, 1]] }
+      }
+    }
+    if (reason === 'field bed') {
+      ctx.sleepInFlight = true
+      home.shelter(bot, ctx, null, state)
+      assert.equal(ctx.shelter.phaseLogged, 'field-bed')
+    }
+    const dig = { walk: { x: 9, y: 64, z: 0 } }
+    if (reason === 'armed dig') ctx.shelter.dig = dig
+    if (reason === 'paused') ctx.paused = true
+    if (reason === 'melee') state = { hostile: true, hostile_distance: 2 }
+    assert.equal(cover.tick(bot, ctx, false, state), false)
+    assert.ok(!ctx.shelter.cover)
+    if (reason === 'armed dig') assert.equal(ctx.shelter.dig, dig)
+    if (reason === 'covered exit' || reason === 'unknown sky') assert.equal(cover.tick(bot, ctx, true), 'roof-walk')
+    assert.deepEqual(bot.placed, [])
+  })
+})
+
+test('routine cover rechecks the way back even when the remaining path to shelter is clear', async t => {
+  for (const reason of ['changed floor', 'visitor', 'roof corner', 'stop']) await t.test(reason, sub => {
+    const { bot, ctx, blocks } = routine(sub)
+    assert.equal(cover.tick(bot, ctx, false), 'roof-walk')
+    bot.entity.position = new Vec3(1.5, 64, 0.5)
+    assert.equal(cover.tick(bot, ctx, false), 'roof-walk')
+    if (reason === 'changed floor') blocks.set('0,63,0', 'water')
+    if (reason === 'visitor') bot.players.Visitor = { entity: { position: new Vec3(0.5, 64, 0.5) } }
+    if (reason === 'roof corner') blocks.delete('3,67,-1')
+    if (reason === 'stop') ctx.paused = true
+    assert.equal(cover.tick(bot, ctx, false), false)
+    assert.equal(ctx.shelter.cover, null)
+    assert.equal(bot.pathfinder.goal, null)
+  })
+})
+
 test('a wounded fleet worker takes short observed dry steps to full cover and rechecks the roof', t => {
   const { bot, ctx, blocks } = fixture(t)
   const body = require('../src/body')
