@@ -49,7 +49,38 @@ const changedRingCell = (bot, j) => j.ring.find(p => {
 const grounded = (bot, p) => bot.entity.onGround === true && T.same(T.feet(bot), p)
 const item = (bot, name) => bot.inventory.items().find(i => i.name === name && i.count > 0)
 const full = b => T.solid(b) || (b?.boundingBox === 'block' && (b.name === 'grass_block' || b.name.endsWith('_ore')))
-const countDirt = bot => bot.inventory.items().reduce((n, i) => n + (i.name === 'dirt' ? i.count : 0), 0)
+const countMaterial = (bot, name) => bot.inventory.items().reduce((n, i) => n + (i.name === name ? i.count : 0), 0)
+const countDirt = bot => countMaterial(bot, 'dirt')
+const isPlank = name => typeof name === 'string' && /^[a-z0-9_]+_planks$/.test(name)
+
+function exactPlank(bot, name) {
+  if (!isPlank(name)) return null
+  const b = bot.registry?.blocksByName?.[name]
+  return b?.boundingBox === 'block' && b.minStateId === b.maxStateId && b.defaultState === b.minStateId &&
+    Number.isSafeInteger(b.defaultState) && bot.registry.itemsByName?.[name] ? { name, state: b.defaultState } : null
+}
+
+function selectedSupport(bot, j) {
+  if (j.v === 2) {
+    const plank = exactPlank(bot, j.support?.name)
+    return plank?.state === j.support?.state ? plank : null
+  }
+  const state = bot.registry?.blocksByName?.dirt?.defaultState
+  return Number.isSafeInteger(state) ? { name: 'dirt', state } : null
+}
+
+function stockedSupport(bot, j, y) {
+  const support = selectedSupport(bot, j)
+  return !!support && countMaterial(bot, support.name) >= j.cap.y - y + 1
+}
+
+function plankKit(bot, needed) {
+  for (const name of new Set(bot.inventory.items().map(i => i.name))) {
+    const material = exactPlank(bot, name)
+    if (material && countMaterial(bot, name) >= needed) return material
+  }
+  return null
+}
 
 function exactPlaceable(bot, b) {
   return Number.isSafeInteger(b.stateId) && bot.registry.blocksByName[b.name]?.defaultState === b.stateId &&
@@ -225,7 +256,8 @@ function plan(bot, ctx, from) {
 
 function valid(j) {
   const { base, cap, landing, exit, pocket, ring, supports, pending } = j || {}
-  if (!(j?.v === 1 && typeof j.world === 'string' && typeof j.owner === 'string' && typeof j.project === 'string' &&
+  const plank = j?.v === 2 && !j.shallow && isPlank(j.support?.name) && Number.isSafeInteger(j.support.state)
+  if (!((j?.v === 1 || plank) && typeof j.world === 'string' && typeof j.owner === 'string' && typeof j.project === 'string' &&
     [base, cap, landing, exit].every(isCell) && base.x === cap.x && base.z === cap.z &&
     cap.y - base.y >= 2 && cap.y - base.y <= MAX_RISE && landing.y === cap.y + (j.capRef ? 2 : 1) && exit.y === landing.y &&
     Math.abs(base.x - landing.x) + Math.abs(base.z - landing.z) === 1 &&
@@ -247,9 +279,10 @@ function valid(j) {
   if (!Number.isSafeInteger(pending.y) || pending.y < base.y || pending.y > cap.y) return false
   if (pending.op === 'open') return !j.opened && pending.y === cap.y
   if (pending.op === 'restore') return j.opened && !supports.length && pending.y === cap.y
-  if (pending.op === 'clear') return supports.includes(pending.y)
+  if (pending.op === 'clear') return supports.includes(pending.y) && (!plank || pending.state === j.support.state)
   return pending.op === 'stage' && supports.length <= 1 && pending.y <= (j.opened ? cap.y : cap.y - 3) &&
     [pending.before, pending.placed, pending.floor].every(Number.isSafeInteger) && pending.before !== pending.placed &&
+    (!plank || pending.placed === j.support.state) &&
     (!supports.length ? pending.y === base.y : pending.y === supports[0] + 1)
 }
 
@@ -362,7 +395,7 @@ function current(bot, ctx, s, j) {
 function currentGeometry(bot, ctx, j) {
   const needsReceipt = j.capRef || (j.cap.name === 'cobblestone' && j.floor === bot.registry?.blocksByName?.grass_block?.defaultState)
   const turning = j.exit.x !== 2 * j.landing.x - j.cap.x || j.exit.z !== 2 * j.landing.z - j.cap.z
-  return j.ring.every(p => matches(bot, p)) &&
+  return (j.v !== 2 || !!selectedSupport(bot, j)) && j.ring.every(p => matches(bot, p)) &&
     (!turning || (clearSky(bot, j.exit) && !T.routeObstruction(bot, [j.landing, j.exit]))) &&
     (!needsReceipt || j.opened || (j.pending?.op === 'open' && exactAir(bot, j.cap)) || confirmedCap(bot, ctx, j.cap)) &&
     (!j.capRef || (matches(bot, j.capRef) &&
@@ -426,7 +459,7 @@ function witnessedShaft(bot, ctx, s) {
 }
 
 function pendingClearState(bot, j) {
-  return j.pending.state ?? bot.registry?.blocksByName?.dirt?.defaultState
+  return j.pending.state ?? selectedSupport(bot, j)?.state
 }
 
 // A pending clear can neither confirm removal nor retry against a different
@@ -454,10 +487,10 @@ function exteriorDeparture(bot, s, here) {
 function blockedShaft(bot, s) {
   const j = s.job
   if (s.error || s.repair || j.shallow || !j.opened || j.pending || peerInShaft(bot, j)) return false
-  const dirt = bot.registry?.blocksByName?.dirt?.defaultState
+  const support = selectedSupport(bot, j)
   const supportStates = j.supports.map(y => T.at(bot, atY(j.base, y))?.stateId)
-  if (!Number.isSafeInteger(dirt) || !supportStates.every(Number.isSafeInteger)) return false
-  let changed = supportStates.some(state => state !== dirt)
+  if (!support || !supportStates.every(Number.isSafeInteger)) return false
+  let changed = supportStates.some(state => state !== support.state)
   for (const p of j.ring) {
     const state = T.at(bot, p)?.stateId
     if (!Number.isSafeInteger(state)) return false
@@ -695,7 +728,7 @@ function mutate(bot, ctx, s, now, run, stageTarget, check = current) {
 function supportState(bot, j, pos) {
   if (j.shallow && pos.y === j.base.y - 1) return shallow.footing(bot, j)
   const { dirt, grass_block: grass } = bot.registry.blocksByName
-  if (pos.y !== j.base.y - 1) return j.supports.includes(pos.y) ? dirt.defaultState : null
+  if (pos.y !== j.base.y - 1) return j.supports.includes(pos.y) ? (selectedSupport(bot, j)?.state ?? null) : null
   // The climb never edits the natural foundation. Opening the cap lets
   // grass spread onto dirt. Pin its actual state for the next interaction.
   if (j.floor === dirt.defaultState && pos.x === j.base.x && pos.z === j.base.z) {
@@ -711,7 +744,8 @@ function placeSupport(bot, ctx, s, here, now) {
   return jumpSupport(bot, ctx, s, here, now, {
     target,
     footing: supportState(bot, j, T.shift(target, 0, -1)),
-    funded: () => !j.shallow || countDirt(bot) >= 2 || !!item(bot, 'grass_block'),
+    material: selectedSupport(bot, j),
+    funded: () => j.v === 2 ? stockedSupport(bot, j, here.y) : (!j.shallow || countDirt(bot) >= 2 || !!item(bot, 'grass_block')),
     pending: (observed, placed) => save(bot, s, { ...j, pending: { op: 'stage', y: here.y, floor: observed,
       before: bot.registry.blocksByName.air.defaultState, placed } }),
     confirmed: () => save(bot, s, { ...j, supports: [...j.supports, here.y], pending: null }),
@@ -719,20 +753,19 @@ function placeSupport(bot, ctx, s, here, now) {
 }
 
 function jumpSupport(bot, ctx, s, here, now, action) {
-  const { target, footing, funded, pending, confirmed, check = current } = action
   const j = s.job
-  const dirt = item(bot, 'dirt')
-  const placed = bot.registry.blocksByName.dirt.defaultState
+  const { target, footing, funded, pending, confirmed, check = current, material = selectedSupport(bot, j) } = action
+  const stack = material && item(bot, material.name)
   const floor = T.at(bot, T.shift(target, 0, -1))
-  if (!dirt || !funded() || footing === null || floor?.stateId !== footing || !exactAir(bot, target) ||
+  if (!stack || !funded() || footing === null || floor?.stateId !== footing || !exactAir(bot, target) ||
       !exactAir(bot, T.shift(target, 0, 1)) || !exactAir(bot, T.shift(target, 0, 2))) {
     return hold(bot, ctx, s, now, 'support material, footing or jump clearance unavailable')
   }
   stopWalk(bot, ctx)
   return mutate(bot, ctx, s, now, async live => {
     const epoch = s.epoch
-    await bot.equip(dirt, 'hand')
-    if (!live() || !grounded(bot, here) || bot.heldItem?.name !== 'dirt') return
+    await bot.equip(stack, 'hand')
+    if (!live() || !grounded(bot, here) || bot.heldItem?.name !== material.name) return
     if (!await centerShaft(bot, s, here, footing, live)) {
       if (live()) hold(bot, ctx, s, now, 'cannot center above the verified shaft footing')
       return
@@ -752,11 +785,11 @@ function jumpSupport(bot, ctx, s, here, now, action) {
       bot.setControlState('jump', false)
       if (!rising()) throw Error('unconfirmed jump')
       await bot.placeBlock(floor, TOP, {
-        canPlace: () => live() && rising() && funded() && bot.heldItem?.name === 'dirt' && exactAir(bot, T.shift(target, 0, 1)) &&
+        canPlace: () => live() && rising() && funded() && bot.heldItem?.name === material.name && exactAir(bot, T.shift(target, 0, 1)) &&
           exactAir(bot, T.shift(target, 0, 2)) && !flat.cellOccupiedByMob(bot, target.x, target.y, target.z) &&
-          pending(footing, placed),
+          pending(footing, material.state),
       })
-      if (j.world === T.identity(bot) && matches(bot, { ...target, state: placed })) confirmed()
+      if (j.world === T.identity(bot) && matches(bot, { ...target, state: material.state })) confirmed()
     } finally {
       if (s.epoch === epoch) bot.setControlState('jump', false)
       s.jumping = false
@@ -802,11 +835,13 @@ function dig(bot, ctx, s, target, here, now, opening = false) {
   const outside = T.same(here, j.exit)
   const footing = outside ? j.exit.floor : supportState(bot, j, T.shift(here, 0, -1))
   const floor = { ...T.shift(here, 0, -1), state: footing }
-  const expected = opening ? j.cap.state : (j.shallow ? shallow.liftState(bot, j) : bot.registry.blocksByName.dirt.defaultState)
-  if (!b || b.stateId !== expected || footing === null || !matches(bot, floor)) return hold(bot, ctx, s, now, 'dig footing or exact block changed')
+  const expected = opening ? j.cap.state : (j.shallow ? shallow.liftState(bot, j) : selectedSupport(bot, j)?.state)
+  if (!Number.isSafeInteger(expected) || b?.stateId !== expected || footing === null || !matches(bot, floor)) {
+    return hold(bot, ctx, s, now, 'dig footing or exact block changed')
+  }
   const replacement = () => j.shallow ? (countDirt(bot) >= (item(bot, 'grass_block') ? 1 : 2)) : item(bot, j.cap.name)
   const cobbleCap = opening && b.name === 'cobblestone'
-  const relyingOnDrop = cobbleCap && !replacement()
+  const relyingOnDrop = cobbleCap && j.v !== 2 && !replacement()
   const tool = relyingOnDrop ? bot.pathfinder.bestHarvestTool?.(b) : null
   const pickupSlot = () => bot.inventory.emptySlotCount?.() > 0
   if (relyingOnDrop && (!/_pickaxe$/.test(tool?.name || '') || !pickupSlot())) return hold(bot, ctx, s, now, 'cap pickup needs a working pick or an inventory slot')
@@ -816,18 +851,19 @@ function dig(bot, ctx, s, target, here, now, opening = false) {
       return
     }
     if (tool) await bot.equip(tool, 'hand')
-    const canRestore = () => relyingOnDrop ? /_pickaxe$/.test(bot.heldItem?.name || '') && pickupSlot() : !!replacement()
+    const canRestore = () => (relyingOnDrop ? /_pickaxe$/.test(bot.heldItem?.name || '') && pickupSlot() : !!replacement()) &&
+      (j.v !== 2 || stockedSupport(bot, j, here.y))
     const safe = () => live() && grounded(bot, here) && matches(bot, floor) && T.at(bot, target)?.stateId === expected &&
       !T.occupied(bot, target) && (opening ? (here.y === target.y - 2 && centered(bot, here) && canRestore()) :
         (j.supports.includes(target.y) && (outside || here.y === target.y + 2)))
     if (!safe()) return
     const pending = { op: opening ? 'open' : 'clear', y: target.y }
-    if (j.shallow && !opening) pending.state = expected
+    if (!opening && (j.shallow || j.v === 2)) pending.state = expected
     s.digging = true
     // A hand break can span several inventory polls. Keep the spare until
     // the server finishes, and let the existing journal handle a lost reply.
-    const watchStock = (cobbleCap && !relyingOnDrop) || (opening && j.shallow)
-    const checkStock = () => { if (!replacement()) bot.stopDigging?.() }
+    const watchStock = opening && ((cobbleCap && !relyingOnDrop) || j.shallow || j.v === 2)
+    const checkStock = () => { if (!canRestore()) bot.stopDigging?.() }
     if (watchStock) bot.on?.('physicsTick', checkStock)
     try {
       await bot.dig(b, undefined, opening ? new Vec3(0, -1, 0) : TOP, safe, {
@@ -884,7 +920,7 @@ function retryPending(bot, ctx, s, now) {
     const { before, placed, floor } = j.pending
     const below = atY(j.base, y - 1)
     const footing = supportState(bot, j, below)
-    if (before === bot.registry.blocksByName.air.defaultState && placed === bot.registry.blocksByName.dirt.defaultState &&
+    if (before === bot.registry.blocksByName.air.defaultState && placed === selectedSupport(bot, j)?.state &&
         (floor === footing || (y === j.base.y && floor === j.floor)) && matches(bot, { ...below, state: footing })) {
       if (air) return reset({})
       // The write-ahead record was armed from this actor's actual jump over
@@ -1240,7 +1276,7 @@ function tick(bot, ctx, now, covered) {
     if (!T.same(parent.admission?.here, here)) parent.admission = { here }
     const admission = parent.admission
     admission.retryAt = now + RETRY_MS
-    const j = plan(bot, ctx, here)
+    let j = plan(bot, ctx, here)
     if (!j && !s) {
       if (armLedge && ledgeTick(bot, ctx, parent, here, now, true)) return true
       hold(bot, ctx, admission, now, 'no verified owned or restorable natural shaft cap')
@@ -1249,14 +1285,18 @@ function tick(bot, ctx, now, covered) {
     const blocked = j && admissionBlock(parent, j)
     if (blocked && !s) hold(bot, ctx, admission, now, blocked)
     if (j && !blocked) {
-      const dirtNeeded = j.cap.y - j.base.y + 1 + (j.cap.name === 'dirt' ? 1 : 0)
+      const climbNeeded = j.cap.y - j.base.y + 1
+      const dirtNeeded = climbNeeded + (j.cap.name === 'dirt' ? 1 : 0)
+      const dirtStocked = countDirt(bot) >= dirtNeeded
+      const support = !dirtStocked && plankKit(bot, climbNeeded)
       const spare = item(bot, j.cap.name)
       const capDrop = j.cap.name === 'cobblestone' && bot.inventory.emptySlotCount?.() > 0 &&
         /_pickaxe$/.test(bot.pathfinder.bestHarvestTool?.(T.at(bot, j.cap))?.name || '')
-      if (countDirt(bot) < dirtNeeded || (!spare && !capDrop)) {
+      if ((!dirtStocked && !support) || (!spare && (support || !capDrop))) {
         hold(bot, ctx, admission, now, 'complete climb or exact cap replacement stock unavailable')
         return dawn || null
       }
+      if (support) j = { ...j, v: 2, support }
       const queue = parent.recoveries
       s = parent.job ? { queue, active: false, epoch: 0 } : parent
       if (!save(bot, s, j)) return dawn || null
