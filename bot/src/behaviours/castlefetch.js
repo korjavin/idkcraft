@@ -821,6 +821,7 @@ function chestTick(bot, ctx, f, d) {
   }
   if (!f.chest) { f.chestDone = true; return false }
   const { at, k, bank, far } = f.chest
+  if (f.prepSupply && !directSupplyChest(bot, at)) { f.chest = null; return false }
   if (!near(bot, at, CHEST_REACH)) {
     // Far known chest: walk y-agnostic (vmzq.35) until close, then the near approach below.
     if (far) {
@@ -1101,6 +1102,13 @@ function stoneChestsBarren(ctx) {
   return !!(b && b.at && Date.now() - b.at < STONE_BARREN_MS)
 }
 
+function directSupplyChest(bot, at) {
+  if (!near(bot, at, CHEST_REACH)) return false
+  const block = bot.blockAt(at)
+  if (!['chest', 'trapped_chest', 'barrel'].includes(block?.name) || !bot.canSeeBlock?.(block)) return false
+  return block.name === 'barrel' || bot.blockAt(at.offset(0, 1, 0))?.boundingBox === 'empty'
+}
+
 function pickChest(bot, ctx, f, kind) {
   if (kind === 'stone' && stoneChestsBarren(ctx)) return null
   const tried = f.chestTried || (f.chestTried = new Set())
@@ -1128,7 +1136,7 @@ function pickChest(bot, ctx, f, kind) {
       // y7lp.3: a snapshot without the kind is no source (the draw re-reads live)
       // a stale empty snapshot falls back to the live read (a restocked chest counts again)
       if (c && c.contents && Number.isFinite(c.at) && Date.now() - c.at < CHEST_DRY_MS && !kindHeld(bot, kind, presentNames(c.contents))) continue
-      if (banks && c && typeof c.x === 'number') cands.push({ at: new Vec3(c.x, c.y, c.z), bank: true, mem: true })
+      if (banks && c && typeof c.x === 'number') cands.push({ at: new Vec3(c.x, c.y, c.z), bank: true, mem: true, stocked: c.contents && now - c.at < CHEST_DRY_MS && kindHeld(bot, kind, presentNames(c.contents)) })
     }
   } catch (_) { /* remembered sightings best-effort */ }
   let best = null
@@ -1136,6 +1144,10 @@ function pickChest(bot, ctx, f, kind) {
   for (const c of cands) {
     const k = `${c.at.x},${c.at.y},${c.at.z}`
     if (tried.has(k)) continue
+    if (f.prepSupply) {
+      if (!c.stocked && !kindHeld(bot, kind, presentNames(freshChestState(ctx, k)?.counts))) continue
+      if (!directSupplyChest(bot, c.at)) continue
+    }
     if (c.bank && typeof dry[`${kind}@${k}`] === 'number' && now - dry[`${kind}@${k}`] < CHEST_DRY_MS) continue
     if (c.bank && now - ((ctx.castleChestBarren || {})[`${kind}@${k}`] || -Infinity) < CHEST_BARREN_MS) continue
     // qwyl: a fresh snapshot answers without a walk — a kind the chest does
@@ -3204,6 +3216,30 @@ function digTick(bot, ctx, f, d) {
   }, () => { try { f.dug = (f.dug | 0) + 1; if (below) f.pickup = below } catch (_) { /* counter best-effort */ } })
 }
 
+function prepSupply(bot, ctx) {
+  const st = ctx.castle
+  if (!ctx.castleWord?.prepSupply || st?.phase !== 'prep' || !st.fleetProject || st.quarryEntrance ||
+      !bot.supportsGuardedDig || !toolPrep.carried(bot, { kind: 'pickaxe', tier: 0 }) ||
+      !roomForDrop(bot, ctx) || holdFor(bot, ctx, 'stone') || ctx.loopBlocked?.stone > Date.now()) return null
+  const have = castleMod.held(bot, 'stone'), reserve = castleMod.reserveOf('stone')
+  if (have > reserve) return null
+  const offer = require('../castle-quarry').supplyOffer(bot, ctx)
+  if (!offer) return null
+  // Count only loaded, still-open stone positions. Stop as soon as one
+  // normal quarry load can serve the project; unreadable cells owe nothing.
+  let missing = 0
+  for (const cell of blueprint.absPlan(st.site, st.rot, st.blueprintVersion).cells) {
+    if (cell.kind !== 'stone') continue
+    const name = bot.blockAt(new Vec3(cell.x, cell.y, cell.z))?.name
+    if (['air', 'cave_air', 'void_air'].includes(name) && ++missing >= MINE_BATCH) break
+  }
+  return missing ? { offer, start: have, need: Math.min(MINE_BATCH, reserve + missing - have) } : null
+}
+
+function beginPrepSupply(bot, ctx, supply) {
+  ctx.castleFetch = { kind: 'stone', t0: Date.now(), blocks0: blocksOnHand(bot), haul: supply.need, nearOnly: true, prepSupply: supply }
+}
+
 function verifiedQuarryTick(bot, ctx, f, short) {
   if (!f.quarryTrip) {
     if (ctx.castle?.quarryEntrance) {
@@ -3284,6 +3320,14 @@ function castlefetch(bot, ctx, target, state) {
   }
   const st = ctx.castle
   if (!st || !st.site || typeof st.site.x !== 'number') { finish(bot, ctx, 'done'); return }
+  if (ctx.castleFetch?.prepSupply && !ctx.castleFetch.quarryTrip) {
+    const f = ctx.castleFetch
+    if (f.prepSupply.offer.project !== st || st.parked || !require('../fleet-castle').isCurrent(bot, st) || !ordinaryStorageWork(ctx) || ctx.stepPick?.source !== 'fleet-prep-supply') { finish(bot, ctx, 'failed:quarry-interrupted'); return }
+    if (f.prepSupply.returnForBuild || castleMod.held(bot, 'stone') > f.prepSupply.start) { finish(bot, ctx, 'done'); return }
+    if (sweepTick(bot, ctx, f) || chestTick(bot, ctx, f, { kind: 'stone', short: f.haul })) return
+    verifiedQuarryTick(bot, ctx, f, f.haul)
+    return
+  }
   if (ctx.castleFetch?.quarryTrip) { verifiedQuarryTick(bot, ctx, ctx.castleFetch); return }
   let d = demand(bot, ctx)
   const capacity = stockpileMod.acquireCapacity(ctx, ctx.castleWord?.kind)
@@ -3663,6 +3707,8 @@ module.exports.PIT_LEN = PIT_LEN
 module.exports.PIT_DEPTH = PIT_DEPTH
 module.exports.PIT_ROOM = PIT_ROOM
 module.exports.digTick = digTick
+module.exports.prepSupply = prepSupply
+module.exports.beginPrepSupply = beginPrepSupply
 module.exports.demand = demand
 module.exports.owedKind = owedKind
 module.exports.shortOf = shortOf
