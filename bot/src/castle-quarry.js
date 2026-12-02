@@ -412,7 +412,7 @@ function tick(bot, ctx, f, need, batchReady, now = Date.now()) {
   if (q.mode === 'face' && (constructionReady || yieldBatch || gain >= q.need || !roomForDrop(bot, ctx) || !toolPrep.carried(bot, PICK) ||
       now >= q.deadline || q.attempts >= 8 || q.trail.length >= 128)) {
     const status = (q.capacity || !roomForDrop(bot, ctx)) ? 'failed:castlefetch-pack-full' : (gain > 0 || yieldBatch || constructionReady) ? 'done' : 'failed:quarry-no-supply'
-    if (q.walkGoal && q.plan?.path.length > 1 && (!bot.entity.onGround || !T.same(pos, q.trail.at(-1)))) {
+    if (q.walkGoal && q.plan?.path.length > 1 && bot.entity.onGround === false) {
       q.settlingReturn = status
       return settleReturn(bot, ctx, q, now)
     }
