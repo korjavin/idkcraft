@@ -2253,6 +2253,11 @@ function shelter(bot, ctx, target, state) {
     return
   }
   if (wasUnderCover) ctx.inShelter = false
+  if (!st.dig && !st.pillared && !ctx.recovery && calmFleetShelter(bot, ctx, state) &&
+      require('../shaft-egress').startDirtShelter(bot, ctx, Date.now())) {
+    logShelterPhase(bot, ctx, st, 'verified-dirt-shelter', state)
+    return
+  }
   if (st.openShaftRefused) {
     if (calmFleetShelter(bot, ctx, state) && !shelterInWater(bot)) return
     st.openShaftRefused = false
