@@ -99,12 +99,11 @@ describe('runOnce bodyTag (spawned-as line)', () => {
   function tagBrain() {
     return { async decide() { return { action: 'idle' } } }
   }
-  async function spawnLine(extraArgs) {
+  async function spawnLine(extraArgs, bot = tagBot()) {
     const lines = []
     const origLog = console.log
     console.log = (l) => { lines.push(String(l)) }
     try {
-      const bot = tagBot()
       runOnce({
         host: 'x', port: 1, username: 'IdkBot', tickMs: 10, idleTickMs: 100000,
         brain: tagBrain(), leaveAfterMs: 0, followName: '',
@@ -118,6 +117,14 @@ describe('runOnce bodyTag (spawned-as line)', () => {
       console.log = origLog
     }
   }
+
+  it('installs the runtime timer on a body that supports native chunk timing', async () => {
+    const bot = tagBot()
+    let timer
+    bot.setChunkApplyTimer = start => { timer = start }
+    await spawnLine({ bodyTag: ' body=baritone' }, bot)
+    assert.equal(timer, require('../src/metrics').timeChunkApply)
+  })
 
   it('v1 line is byte-identical (no tag by default)', async () => {
     assert.equal(await spawnLine({}), 'spawned as IdkBot')

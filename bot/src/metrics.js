@@ -60,9 +60,7 @@ function recordStage(stage, wall, cpu) {
 
 function timeChunkApply() {
   const start = performance.now(), cpu = cpuMillis()
-  return () => {
-    try { recordStage('chunk_apply', performance.now() - start, cpuMillis() - cpu) } catch (_) { /* telemetry must not cause a chunk retry */ }
-  }
+  return () => recordStage('chunk_apply', performance.now() - start, cpuMillis() - cpu)
 }
 
 let nextSlowTickLog = 0
