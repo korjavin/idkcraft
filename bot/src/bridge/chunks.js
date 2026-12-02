@@ -162,7 +162,8 @@ async function fetchColumn(bot, transport, cx, cz) {
     // An unload during the await wins: the reply is stale (or the empty
     // placeholder column) and must not resurrect the column (revmux 01 core-2).
     if (payload && (st.gens.get(key) || 0) === gen) {
-      applyChunk(bot, payload)
+      const done = require('../metrics').timeChunkApply()
+      try { applyChunk(bot, payload) } finally { done() }
       st.retried.delete(key)
       // neuc.33: the snapshot may predate updates pushed mid-fetch (the
       // mod pushes on receipt, applies on the client thread): replay them.

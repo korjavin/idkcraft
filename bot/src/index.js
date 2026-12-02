@@ -150,6 +150,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
     installPlaceTiming(bot) // idkcraft-6x7.11: jump-place waits for the feet to clear
   }
   let inFlight = false
+  let tickTiming = null
   let lastTargetPos = null
   let lastVisible = true
   let lastIdleLog = 0
@@ -492,6 +493,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
   }
 
   function applyDecision(decision, target, state) {
+    tickTiming?.enter('executor')
     if (decision.action !== 'castle' && ctx.fleetCastleWalk?.stone != null) castleMod.stopStoneWalk(bot, ctx)
     if (decision.action !== 'gocastle') suspendSurface(bot, ctx)
     if (decision.action !== 'rest') cancelInventoryWalk(bot, ctx)
@@ -510,6 +512,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
     // the only sprint application (see body.js). Same owner, no cleanup.
     try { body.claimBody(bot, ctx, (ctx.body && ctx.body.owner) || 'idle', { sprint: true, target, dist: state && state.distance_to_player }) } catch (_) { /* lease best-effort */ }
     greetCheck(decision)
+    tickTiming?.enter('decision')
     // sprint stays on the decision line as the brain's opinion; the body
     // sprints only on flat follow pursuit (see body.js).
     const dist = typeof state.distance_to_player === 'number' ? state.distance_to_player.toFixed(1) : 'none'
@@ -524,7 +527,9 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
   function scheduleNext(fast) {
     if (destroyed) return
     if (timer) { clearTimeout(timer); timer = null }
-    timer = setTimeout(() => { timer = null; void tick(true) }, fast ? tickMs : idleTickMs)
+    const delay = fast ? tickMs : idleTickMs
+    const due = performance.now() + delay
+    timer = setTimeout(() => { timer = null; void tick(true, Math.max(0, performance.now() - due)) }, delay)
     if (timer && typeof timer.unref === 'function') timer.unref()
   }
 
@@ -532,9 +537,11 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
   // harness loops) must not arm the background timer — under contention a
   // shadow tick lands mid-loop and advances recovery without the harness
   // stepBody, which flaked the 9sh/pillar climb acceptances (8e9).
-  async function tick(scheduled = false) {
+  async function tick(scheduled = false, lateMs = null) {
     const endTimer = metrics.tickDuration.startTimer()
-    const r = await runTick(scheduled)
+    const timing = inFlight ? null : metrics.startTickTiming(lateMs)
+    const r = await runTick(scheduled, timing)
+    timing?.enter('post')
     // Disk memory (idkcraft-hlk): one throttled write per window covers
     // every in-place store mutation (table claim, build done, arrival
     // scans, danger marks) with no per-store hooks. No world key (unit
@@ -545,14 +552,17 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
       endTimer({ brain_called: String(r.calledBrain) })
       metrics.decisions.inc({ source: r.decision.source, action: r.decision.action })
     }
+    timing?.finish()
     return r
   }
 
-  async function runTick(scheduled = false) {
+  async function runTick(scheduled, timing) {
     if (inFlight) { scheduleNext(lastVisible); return { decision: null, calledBrain: false } }
     inFlight = true
+    tickTiming = timing
     ctx.temporaryEgressHeld = enclosed.quarryHeld(bot, ctx)
     const shaftHeld = await tickPrelude()
+    timing.enter('decision')
     let calledBrain = false
     // Fast cadence while the reflex swings with nobody online: those ticks
     // make no brain call, so speeding them up costs nothing.
@@ -700,6 +710,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
       console.error(`tick error: ${err && err.message ? err.message : err}`)
       return { decision: null, calledBrain }
     } finally {
+      tickTiming = null
       inFlight = false
       // A body in water ticks fast even parked: the breath trigger window
       // (oxygen 10 → 0 ≈ 7.5 s) is shorter than one 10 s idle tick, so a
@@ -1388,7 +1399,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
     if (nightGraceHold) {
       let nightFeasible = true
       try {
-        const facts = goal.goalFacts(bot, ctx)
+        const facts = goal.goalFacts(bot, ctx, tickTiming)
         nightFeasible = !!(goal.MENU.stay.feasible(facts, bot, ctx) ||
           goal.MENU.gohome.feasible(facts, bot, ctx) || goal.MENU.shelter.feasible(facts, bot, ctx))
       } catch (_) { nightFeasible = true }
@@ -1405,7 +1416,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
     if (bankWindowInFlight() && !ctx.capacityBank) {
       return { decision: { action: 'idle', sprint: false, source: 'bank-window' }, calledBrain }
     }
-    decision = await goal.decide(bot, ctx)
+    decision = await goal.decide(bot, ctx, tickTiming)
     if (ctx.paused || !ctx.work) {
       // 'stop' (or a mode change) landed during the goal await: same
       // stale-decision guard as after the brain await above.
@@ -1443,7 +1454,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
       if (decision.source !== 'jev-work-pending' && ctx.idleWhy !== 'castle-surface-route' &&
           llmOrders.shouldChoose(pick, ctx, { time: goal.timeWord(bot) })) {
         let facts = null
-        try { facts = goal.goalFacts(bot, ctx) } catch (_) { facts = null }
+        try { facts = goal.goalFacts(bot, ctx, tickTiming) } catch (_) { facts = null }
         if (facts && llmOrders.shouldChoose(pick, ctx, facts)) {
           const regime = llmOrders.castleActive(ctx, facts) ? 'castle-stalled' : 'no-order'
           llmOrders.ask(bot, ctx, { text: `choose work: ${regime}`, by: 'self', ticker: orders, feed: null, fallback: null, explicit: false, choose: { regime, trigger: pick } })

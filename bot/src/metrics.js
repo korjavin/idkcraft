@@ -40,6 +40,61 @@ const tickDuration = new client.Histogram({
   labelNames: ['brain_called'],
   buckets: [0.001, 0.005, 0.01, 0.05, 0.1, 0.25, 0.5, 1, 2, 3, 5]
 })
+// CPU is process-wide. Other callbacks can run during an awaited stage;
+// chunk_apply measures its synchronous work separately and can overlap it.
+const runtimeStage = new client.Counter({
+  name: 'idkcraft_bot_runtime_stage_seconds_total',
+  help: 'Wall or process CPU seconds during ticker stages or synchronous V2 chunk application',
+  labelNames: ['stage', 'clock']
+})
+
+function cpuMillis() {
+  const { user, system } = process.cpuUsage()
+  return (user + system) / 1000
+}
+
+function recordStage(stage, wall, cpu) {
+  runtimeStage.inc({ stage, clock: 'wall' }, wall / 1000)
+  runtimeStage.inc({ stage, clock: 'cpu' }, cpu / 1000)
+}
+
+function timeChunkApply() {
+  const start = performance.now(), cpu = cpuMillis()
+  return () => {
+    try { recordStage('chunk_apply', performance.now() - start, cpuMillis() - cpu) } catch (_) { /* telemetry must not cause a chunk retry */ }
+  }
+}
+
+let nextSlowTickLog = 0
+function startTickTiming(lateMs) {
+  const start = performance.now()
+  let at = start, cpu = cpuMillis(), stage = 'prelude'
+  const totals = new Map()
+  function enter(next) {
+    const end = performance.now(), used = cpuMillis()
+    const wallMs = end - at, cpuMs = used - cpu
+    recordStage(stage, wallMs, cpuMs)
+    const sum = totals.get(stage) || { wall: 0, cpu: 0 }
+    sum.wall += wallMs
+    sum.cpu += cpuMs
+    totals.set(stage, sum)
+    at = end
+    cpu = used
+    stage = next
+  }
+  return {
+    enter,
+    finish() {
+      enter(null)
+      if (lateMs != null) runtimeStage.inc({ stage: 'timer_late', clock: 'wall' }, lateMs / 1000)
+      if (Math.max(at - start, lateMs || 0) < 1000 || at < nextSlowTickLog) return
+      nextSlowTickLog = at + 15000
+      const ms = [...totals].map(([name, s]) => `${name}=${Math.round(s.wall)}/${Math.round(s.cpu)}`)
+      console.log(`slow tick wallMs=${Math.round(at - start)} lateMs=${Math.round(lateMs || 0)} stagesMs(wall/cpu)=[${ms.join(' ')}]`)
+    }
+  }
+}
+
 const events = new client.Counter({
   name: 'idkcraft_bot_events_total',
   help: 'Body events: death, respawn, reflex_swing, spawn',
@@ -203,4 +258,4 @@ const llmCalls = new client.Counter({
   help: 'Anthropic Messages API calls by use and outcome (budget = skipped, LLM_TOKENS_PER_HOUR spent)',
   labelNames: ['use', 'outcome']
 })
-module.exports = { client, llmTokens, llmCalls, online, autonomous, searchDuration, routes, brainRequests, brainDuration, disagreements, decisions, tickDuration, events, bring, workerJobs, goalSteps, stepStaleCompletions, goalStep, goalDisagreements, goalChoiceDuration, escalation, recover, skillRuns, light, gearForged, gearGiven, taskProgress, taskTotal, taskStallSeconds, taskStallTotal, taskPlanTotal, goalWatchdogTotal, setVitals, serve }
+module.exports = { client, llmTokens, llmCalls, online, autonomous, searchDuration, routes, brainRequests, brainDuration, disagreements, decisions, tickDuration, events, bring, workerJobs, goalSteps, stepStaleCompletions, goalStep, goalDisagreements, goalChoiceDuration, escalation, recover, skillRuns, light, gearForged, gearGiven, taskProgress, taskTotal, taskStallSeconds, taskStallTotal, taskPlanTotal, goalWatchdogTotal, setVitals, serve, startTickTiming, timeChunkApply }

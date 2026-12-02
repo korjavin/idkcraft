@@ -85,6 +85,53 @@ describe('ticker with no target', () => {
   })
 })
 
+describe('ticker stage timing', () => {
+  it('separates real work facts, dispatch and post from scheduler lateness', async () => {
+    const metrics = require('../src/metrics')
+    const metric = metrics.client.register.getSingleMetric('idkcraft_bot_runtime_stage_seconds_total')
+    const counters = async () => Object.fromEntries((await metric.get()).values.map(v =>
+      [v.labels.stage + '/' + v.labels.clock, v.value]))
+    const before = await counters()
+    const bot = mockBot()
+    const ticker = createTicker({ bot, brain: mockBrain({ action: 'rest', source: 'test' }), autonomous: true })
+    try {
+      ticker.work()
+      bot._tickerCtx.adoptDone = true
+      const result = await ticker.tick()
+      assert.equal(result.decision.source, 'goal-fsm')
+      const after = await counters()
+      for (const { labels } of (await metric.get()).values) {
+        assert.deepEqual(Object.keys(labels).sort(), ['clock', 'stage'])
+        assert.ok(['prelude', 'decision', 'facts', 'executor', 'post', 'chunk_apply', 'timer_late'].includes(labels.stage))
+        assert.ok(['cpu', 'wall'].includes(labels.clock))
+      }
+      for (const stage of ['prelude', 'decision', 'facts', 'executor', 'post']) {
+        assert.ok(after[stage + '/wall'] > (before[stage + '/wall'] || 0), stage)
+        assert.ok(after[stage + '/cpu'] >= (before[stage + '/cpu'] || 0), stage)
+      }
+      assert.equal(after['timer_late/wall'], before['timer_late/wall'])
+    } finally { ticker.destroy() }
+  })
+  it('rate-limits slow tick logs and records each late timer separately', async t => {
+    const metrics = require('../src/metrics')
+    const metric = metrics.client.register.getSingleMetric('idkcraft_bot_runtime_stage_seconds_total')
+    const late = async () => (await metric.get()).values.find(v => v.labels.stage === 'timer_late')?.value || 0
+    const before = await late()
+    let clock = performance.now() + 20000
+    t.mock.method(performance, 'now', () => clock)
+    const log = t.mock.method(console, 'log', () => {})
+    for (const delay of [1700, 100, 1200]) {
+      const timing = metrics.startTickTiming(delay)
+      clock += 50
+      timing.finish()
+    }
+    assert.equal(log.mock.callCount(), 1)
+    assert.match(log.mock.calls[0].arguments[0], /slow tick wallMs=50 lateMs=1700/)
+    assert.ok(Math.abs((await late()) - before - 3) < 1e-8)
+  })
+
+})
+
 describe('stop guard', () => {
   it('idle after a stationary goal does not latch stop; the next follow still goals', async () => {
     // latch mock: mirrors mineflayer-pathfinder — stop() only sets a flag
