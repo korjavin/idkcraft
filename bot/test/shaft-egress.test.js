@@ -976,6 +976,16 @@ function highLedgeFixture(t) {
   return f
 }
 
+function higherTurnFixture(t, side = 1, keepStraight = false) {
+  const f = highLedgeFixture(t)
+  const landing = cap.offset(1, 2, 0), exit = landing.offset(0, 0, side)
+  for (const [dx, dz] of [[-1, 0], [0, -1], [0, 1]]) f.blocks.set(key(cap.offset(dx, 2, dz)), 'stone')
+  if (!keepStraight) f.blocks.delete(key(cap.offset(2, 1, 0)))
+  f.blocks.set(key(exit.offset(0, -1, 0)), 'grass_block')
+  Object.assign(f.ctx, { step: 'castle', stepStatus: 'running', autonomous: true, adoptDone: true })
+  return { ...f, landing, exit }
+}
+
 function rimFixture(t, turning) {
   const f = fixture(t, cap.y - 2)
   const { bot, ctx, blocks, inventory, authorize } = f
@@ -1181,7 +1191,7 @@ test('a confirmed shallow cap exits one rise, then reloads and reseals against i
   assert.deepEqual(j.landing, { x: 11, y: 65, z: 0, floor: id.grass_block })
   assert.equal(shaft.valid(j), true)
   assert.equal(shaft.valid({ ...j, capRef: { ...j.capRef, y: j.landing.y - 1 } }), false)
-  assert.equal(shaft.valid({ ...j, exit: { ...j.landing, z: j.landing.z + 1 } }), false)
+  assert.equal(shaft.valid({ ...j, exit: { ...j.landing, z: j.landing.z + 2 } }), false)
   const initial = new Map(blocks)
   let context = ctx
   for (let i = 0; i < 40; i++) {
@@ -1197,6 +1207,84 @@ test('a confirmed shallow cap exits one rise, then reloads and reseals against i
   assert.deepEqual(blocks, initial)
   assert.equal(record.read(bot, file), null)
   assert.deepEqual(pending.at(-1), ['place', cap.y, 'cobblestone'])
+})
+
+test('ordinary cold work crosses either verified high turn and restores the original cap after restart', async t => {
+  for (const side of [-1, 1]) await t.test(side === 1 ? 'clockwise' : 'counterclockwise', async t => {
+    const { bot, ctx, ticker, blocks, pending, inventory, landing, exit, authorize } = higherTurnFixture(t, side)
+    const initial = new Map(blocks)
+    const base = bot.entity.position.floored()
+    assert.equal(shaft.plan(bot, ctx, base), null)
+    authorize()
+    const j = shaft.plan(bot, ctx, base)
+    assert.ok(shaft.valid(j))
+    assert.deepEqual(j.capRef, { x: 11, y: 63, z: 0, state: id.dirt })
+    assert.deepEqual(j.landing, { x: landing.x, y: landing.y, z: landing.z, floor: id.grass_block })
+    assert.deepEqual(j.exit, { x: exit.x, y: exit.y, z: exit.z, floor: id.grass_block })
+    for (const changed of [
+      { exit: { ...j.exit, x: j.exit.x + 1 } },
+      { exit: { ...j.exit, y: j.exit.y - 1 } },
+      { exit: { ...j.exit, z: j.landing.z } },
+      { capRef: { ...j.capRef, state: id.grass_block } },
+      { capRef: undefined },
+    ]) assert.equal(shaft.valid({ ...j, ...changed }), false)
+    await tickUntil(ticker, () => record.read(bot, file)?.supports.includes(cap.y))
+    const saved = record.read(bot, file)
+    assert.ok(saved.opened && shaft.valid(saved))
+    assert.deepEqual(saved.supports, [cap.y - 1, cap.y])
+    assert.deepEqual(bot.entity.position.floored(), cap.offset(0, 1, 0))
+    const restart = createTicker({ bot, brain: stubBrain })
+    restart.work()
+    Object.assign(bot._tickerCtx, { castle: ctx.castle, step: 'castle', stepStatus: 'running', adoptDone: true, autonomous: true })
+    await tickUntil(restart, () => !record.read(bot, file))
+    assert.deepEqual(bot.entity.position.floored(), exit)
+    assert.deepEqual(blocks, initial)
+    assert.deepEqual(pending, [
+      ['dig', 63, 'cobblestone'], ['place', 61, 'dirt'], ['place', 62, 'dirt'], ['dig', 61, 'dirt'],
+      ['place', 63, 'dirt'], ['dig', 62, 'dirt'], ['dig', 63, 'dirt'], ['place', 63, 'cobblestone'],
+    ])
+    assert.equal(inventory.cobblestone, 0)
+  })
+})
+
+test('straight higher exit stays preferred and a fresh turn requires clear unclaimed exit space', async t => {
+  for (const reason of ['straight', 'visitor', 'blocked head', 'protected exit', 'missing reference', 'no escape']) await t.test(reason, t => {
+    const { bot, ctx, blocks, pending, exit, authorize } = higherTurnFixture(t, 1, reason === 'straight')
+    authorize()
+    if (reason === 'visitor') bot.players.Visitor = { entity: { position: exit.offset(0.5, 0, 0.5) } }
+    if (reason === 'blocked head') blocks.set(key(exit.offset(0, 1, 0)), 'stone')
+    if (reason === 'protected exit') ctx.farmBuild = { site: exit.offset(1, 0, 1) }
+    if (reason === 'missing reference') blocks.set(key(cap.offset(1, 0, 0)), 'air')
+    if (reason === 'no escape') blocks.delete(key(exit.offset(0, -1, 0)))
+    const j = shaft.plan(bot, ctx, bot.entity.position.floored())
+    if (reason === 'straight') assert.deepEqual(j.exit, { x: cap.x + 2, y: cap.y + 2, z: cap.z, floor: id.grass_block })
+    else assert.equal(j, null)
+    assert.deepEqual(pending, [])
+  })
+})
+
+test('a higher turn rechecks the jump, landing and exit before opening the cap', async t => {
+  for (const reason of ['shaft jump sweep', 'covered landing', 'new reference', 'new visitor', 'new estate']) await t.test(reason, async t => {
+    const { bot, ctx, blocks, pending, landing, exit, authorize } = higherTurnFixture(t)
+    authorize()
+    let checked = false
+    bot.dig = async (_b, _look, _face, safe, permit) => {
+      assert.ok(safe())
+      if (reason === 'shaft jump sweep') blocks.set(key(cap.offset(0, 3, 0)), 'stone')
+      if (reason === 'covered landing') blocks.set(key(landing.offset(0, 4, 0)), 'stone')
+      if (reason === 'new reference') blocks.set(key(cap.offset(1, 0, 0)), 'stone')
+      if (reason === 'new visitor') bot.players.Visitor = { entity: { position: exit.offset(0.5, 0, 0.5) } }
+      if (reason === 'new estate') ctx.farmBuild = { site: exit.offset(1, 0, 1) }
+      assert.equal(safe(), false)
+      assert.equal(permit.consume(), false)
+      checked = true
+    }
+    await advance(bot, ctx, Date.now())
+    assert.equal(checked, true)
+    assert.equal(record.read(bot, file).opened, false)
+    assert.equal(bot.blockAt(cap).name, 'cobblestone')
+    assert.deepEqual(pending, [])
+  })
 })
 
 test('an occupied higher exit, protected landing or unconfirmed cap cannot authorize the climb', async t => {

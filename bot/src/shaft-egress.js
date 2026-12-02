@@ -208,10 +208,10 @@ function surfaceExit(bot, base, cap, higherExitCtx = null) {
     }
     const straight = route(landing, dx, dz, ref)
     if (straight) return straight
-    if (!higherExitCtx) turns.push({ landing, dx, dz })
+    turns.push({ landing, dx, dz, ref })
   }
-  for (const { landing, dx, dz } of turns) {
-    const turning = route(landing, dz, -dx, null, true) || route(landing, -dz, dx, null, true)
+  for (const { landing, dx, dz, ref } of turns) {
+    const turning = route(landing, dz, -dx, ref, true) || route(landing, -dz, dx, ref, true)
     if (turning) return turning
   }
   return null
@@ -266,7 +266,6 @@ function valid(j) {
     cap.y - base.y >= 2 && cap.y - base.y <= MAX_RISE && landing.y === cap.y + (j.capRef ? 2 : 1) && exit.y === landing.y &&
     Math.abs(base.x - landing.x) + Math.abs(base.z - landing.z) === 1 &&
     Math.abs(exit.x - landing.x) + Math.abs(exit.z - landing.z) === 1 && Math.abs(exit.x - cap.x) + Math.abs(exit.z - cap.z) === 2 &&
-    (!j.capRef || (exit.x === 2 * landing.x - cap.x && exit.z === 2 * landing.z - cap.z)) &&
     typeof j.opened === 'boolean' && [j.floor, cap.state, landing.floor, exit.floor].every(Number.isSafeInteger) &&
     (NATURAL_CAPS.has(cap.name) ? j.proof === 'natural' : cap.name === 'cobblestone' && j.proof === 'owned') &&
     Array.isArray(pocket) && pocket.length > 0 && pocket.length <= 12 && pocket.every(p => isCell(p) && p.y === base.y) && pocket.some(p => T.same(p, base)) &&
@@ -420,12 +419,13 @@ function currentGeometry(bot, ctx, j) {
   const needsReceipt = j.capRef || dirtPocket || (grassFloor && j.cap.name === 'cobblestone')
   const turning = j.exit.x !== 2 * j.landing.x - j.cap.x || j.exit.z !== 2 * j.landing.z - j.cap.z
   return (j.v !== 2 || !!selectedSupport(bot, j)) && j.ring.every(p => ringMatches(bot, j, p)) &&
-    (!turning || (clearSky(bot, j.exit) && !T.routeObstruction(bot, [j.landing, j.exit]))) &&
+    (!(turning || j.capRef) || !T.routeObstruction(bot, [j.landing, j.exit])) &&
+    (!turning || (clearSky(bot, j.exit) && (!j.capRef ||
+      (clearSky(bot, T.shift(j.cap, 0, 1)) && clearSky(bot, j.landing))))) &&
     // A cold dirt admission defers to survival before the first opening.
     (!needsReceipt || j.opened || (j.pending?.op === 'open' && exactAir(bot, j.cap)) ||
       ((!dirtPocket || !needsFood(bot)) && confirmedCap(bot, ctx, j.cap))) &&
     (!j.capRef || (matches(bot, j.capRef) &&
-      !T.routeObstruction(bot, [j.landing, j.exit]) &&
       unclaimed(bot, ctx, j.landing) && unclaimed(bot, ctx, j.exit))) &&
     (!j.shallow || ((j.opened || j.pending?.op === 'open' || shallow.receipt(bot, j)) && clearSky(bot, T.shift(j.cap, 0, 1)) &&
       clearSky(bot, j.exit) && shallow.grass(bot, T.shift(j.landing, 0, -1)) &&
