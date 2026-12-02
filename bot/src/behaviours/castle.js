@@ -1756,7 +1756,10 @@ function projectDeparture(bot, ctx, access, policy, walk) {
   const pin = walk?.edgeSupport
   if (usual) return pin ? null : usual
   if (!bot.entity.onGround || (!walk && bot.pathfinder?.isMoving?.() && ctx.fleetCastleWalk?.goal !== bot.pathfinder.goal)) return null
-  const to = stoneStance.edgeDeparture(bot, pos, safeStoneStand, (p, contact) => clear(p, true, contact), walk?.goal)
+  const transitClear = (p, contact) => clear(p, true, contact)
+  const grass = stoneStance.grassSupport(bot, pos.floored())
+  const to = grass && safeStoneStand(bot, grass.p, true) ? stoneStance.departure(bot, pos, safeStoneStand, transitClear, walk?.goal, grass)
+    : stoneStance.edgeDeparture(bot, pos, safeStoneStand, transitClear, walk?.goal)
   if (pin) {
     if (!to?.edgeSupport || !pin.p.equals(to.edgeSupport.p) || pin.grass !== to.edgeSupport.grass || pin.floor !== to.edgeSupport.floor) return null
     const feet = bodyPos(bot)

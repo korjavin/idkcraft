@@ -2397,3 +2397,48 @@ test('grass-covered edge needs continuous full-footing contact and a clear, perm
     else cells.delete(k)
   }
 })
+
+function coveredDeparture(t, laid = false) {
+  const f = supportedDeparture(t, false, laid)
+  const { bot, origin, put } = f
+  put(origin, 'short_grass')
+  put(origin.offset(0, -1, 0), 'grass_block')
+  bot.entity.position = origin.offset(0.5, 0, 0.5)
+  const raw = bot.blockAt.bind(bot)
+  bot.blockAt = p => {
+    const b = raw(p)
+    return b.name === 'short_grass' ? { ...b, stateId: 7, boundingBox: 'empty', shapes: [] }
+      : { ...b, stateId: b.name === 'grass_block' ? 9 : b.name === 'dirt' ? 10 : 0 }
+  }
+  return f
+}
+
+test('grounded grass departure requires useful work and keeps the original full floor pinned', async t => {
+  const { bot, ctx, tick, choice, origin, put } = coveredDeparture(t)
+  const to = choice().departure
+  assert.ok(to, 'a neighboring strict landing connects to funded work')
+  assert.equal(bot.blockAt(to).name, 'air')
+  assert.equal(key(to.edgeSupport.p), key(origin))
+  assert.equal(to.edgeSupport.floor, 9)
+  bot.isSleeping = true
+  assert.ok(!choice().departure)
+  bot.isSleeping = false
+  bot.entity.onGround = false
+  assert.ok(!choice().departure)
+  bot.entity.onGround = true
+  await tick()
+  assert.ok(ctx.fleetCastleWalk?.departure)
+  put(origin.offset(0, -1, 0), 'dirt')
+  await tick()
+  assert.ok(!ctx.fleetCastleWalk?.departure)
+  assert.deepEqual(bot.placed, [])
+  assert.equal(bot.blockAt(origin).name, 'short_grass')
+})
+
+test('covered origin without useful work keeps the bot in place', async t => {
+  const { bot, ctx, choice, tick } = coveredDeparture(t, true)
+  assert.ok(!choice().departure)
+  await tick()
+  assert.ok(!ctx.fleetCastleWalk?.departure)
+  assert.deepEqual(bot.placed, [])
+})
