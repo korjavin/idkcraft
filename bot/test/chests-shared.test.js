@@ -48,6 +48,7 @@ describe('shared chests: every need withdraws first', () => {
 
   it('food: a remembered chest with bread is picked with no home and no castle', () => {
     const bot = makeBot()
+    bot.blockAt = (p) => p.x === 5 && p.y === 64 && p.z === 0 ? { name: 'chest', position: p } : null
     const ctx = { chests: [{ x: 5, y: 64, z: 0, contents: { bread: 8 }, at: Date.now() }] }
     const t = require('../src/behaviours/food-recovery').normalFoodChest(bot, ctx)
     assert.ok(t, 'a food chest is picked')

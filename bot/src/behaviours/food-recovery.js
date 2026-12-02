@@ -7,7 +7,7 @@ const forage = require('./forage')
 const { stepDone, stepFailed } = require('../step')
 const { LOW_HP_FOOD, LOW_HP_GATE_MS, lowHpNoFood, needsFood } = require('../health-gate')
 const craftany = require('./craftany')
-const { chestHope, chestKeyOf, CHEST_SIGHT_MAX } = require('./stockpile')
+const { foodChestView, chestKeyOf, CHEST_SIGHT_MAX } = require('./stockpile')
 const { Vec3 } = require('vec3')
 const foodRoutes = require('../food-route-memory')
 
@@ -108,7 +108,7 @@ function chestState(ctx, want, bot, normalOnly = false) {
   const since = Math.max(ctx.foodRecovery?.endedAt || 0, (ctx.foodChestDryUntil || 0) - DRY_MS)
   const held = ctx.foodChestFailures?.until > Date.now() ? ctx.foodChestFailures.endpoints : null
   const freshStock = new Map()
-  const checkRefills = !normalOnly && since > 0 && !ctx.foodRecovery?.valid
+  const checkRefills = !normalOnly && since > 0
   const failedRoutes = new Map()
   const reachable = new Set()
   const now = Date.now()
@@ -118,16 +118,20 @@ function chestState(ctx, want, bot, normalOnly = false) {
     failedRoutes.set(key, route.foodNoPathAt)
     if (directChest(bot, route)) reachable.add(key)
   }
-  for (const c of ctx.chests || []) {
-    const key = chestKeyOf(c)
+  const stock = foodChestView(bot, ctx)
+  for (const [key, c] of stock.reads) {
     const lastFailure = Math.max(held?.get(key) || 0, failedRoutes.get(key) || 0)
-    if ((lastFailure || checkRefills) && c?.at > (lastFailure || since) && chestHope(ctx, c, wants) === 2) freshStock.set(key, c.at)
+    // A peer can report a refill, but cannot prove this body's walk reopened.
+    const witness = lastFailure ? stock.own.get(key) : c
+    if ((lastFailure || checkRefills) && witness?.at > (lastFailure || since) && stock.hope(c, wants) === 2) freshStock.set(key, witness.at)
   }
   // Neither losing sight nor ageing a stock read is evidence of a new source.
   const reopened = (key) => freshStock.has(key) || reachable.has(key)
-  const chestSeen = freshStock.size || reachable.size ? ctx.foodRecoveryChestSeen.filter((k) => !reopened(k)) : ctx.foodRecoveryChestSeen
+  const dryExpired = !ctx.foodRecovery?.valid && ctx.foodChestDryUntil > 0 && ctx.foodChestDryUntil <= now
+  const seen = dryExpired ? [] : ctx.foodRecoveryChestSeen
+  const chestSeen = freshStock.size || reachable.size ? seen.filter((k) => !reopened(k)) : seen
   return {
-    kind: 'food', phase: 'chestfetch', want, wants, drawWants: w(!normalOnly && require('../reflexes').starving(bot) ? orRotten : isEdible),
+    kind: 'food', survivalFood: true, phase: 'chestfetch', want, wants, drawWants: w(!normalOnly && require('../reflexes').starving(bot) ? orRotten : isEdible),
     have: 0, drop: null, chestSeen, freshStock,
     chestAllowed: (p) => {
       const key = chestKeyOf(p)
@@ -361,6 +365,9 @@ function run(bot, ctx) {
       source('chest', 'dry', ` retry_in=${Math.round(DRY_MS / 1000)}s`)
       r.phase = 'hunt'; ctx.lastGoalKey = ''; return
     }
+    const { wants, drawWants, chestAllowed, chestSeen, freshStock } = chestState(ctx, r.chest.want, bot)
+    Object.assign(r.chest, { wants, drawWants, chestAllowed, chestSeen, freshStock })
+    ctx.foodRecoveryChestSeen = chestSeen
     const flight = { owner: r, at: Date.now() }
     ctx.foodRecoveryFlight = flight
     bring.chestFetch(bot, ctx, r.chest, bp, valid, () => {
