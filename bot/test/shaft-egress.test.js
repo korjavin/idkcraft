@@ -461,6 +461,99 @@ test('a worker outside an ambiguous final shaft clear can resume ordinary work a
   }
 })
 
+function lowerExterior(t, descent = false) {
+  const f = fixture(t, 61)
+  const { bot, ctx, blocks, inventory } = f
+  ctx.adoptDone = ctx.autonomous = true
+  inventory.cobblestone = inventory.oak_planks = 128
+  blocks.set(key(cap), 'dirt')
+  const j = shaft.plan(bot, ctx, bot.entity.position.floored())
+  assert.ok(j)
+  const farther = p => ({ ...p, x: p.x - 20 })
+  const historic = { ...j, base: farther(j.base), cap: farther(j.cap), landing: farther(j.landing),
+    exit: farther(j.exit), ring: j.ring.map(farther), pocket: j.pocket.map(farther) }
+  assert.ok(record.write(bot, file, historic))
+  assert.ok(record.write(bot, recoveryFile, { v: 1, jobs: [{ ...j, opened: true, supports: [cap.y] }] }))
+  const incidentProof = { observed: 'retain these exact bytes' }
+  assert.ok(record.write(bot, incident.RECEIPT, incidentProof))
+  const bytes = () => [file, recoveryFile, incident.RECEIPT].map(suffix => fs.readFileSync(process.env.BOT_MEMORY_FILE + suffix))
+  blocks.set(key(cap), 'grass_block')
+  blocks.set(key(j.ring[0]), 'grass_block')
+  const z = descent ? -4 : -3
+  const from = new Vec3(cap.x - 1, descent ? 63 : 62, z)
+  const turn = new Vec3(cap.x, 62, z)
+  const up = new Vec3(cap.x + 1, 63, z)
+  for (const p of [from, turn, up]) {
+    blocks.set(key(p.offset(0, -1, 0)), 'grass_block')
+    for (let y = p.y; y <= 65; y++) blocks.set(key(new Vec3(p.x, y, p.z)), 'air')
+  }
+  if (descent) for (const [dx, dz] of [[-1, 0], [0, -1], [0, 1]]) {
+    blocks.set(key(new Vec3(from.x + dx, 65, from.z + dz)), 'stone')
+  }
+  bot.entity.position = from.offset(0.5, 0, 0.5)
+  return { ...f, j, from, turn, up, bytes }
+}
+
+test('a blocked opened queue releases lower outdoor footing by a turn and bounded dry grade changes', async t => {
+  for (const descent of [false, true]) await t.test(descent ? 'down then climb' : 'turn then climb', async sub => {
+    const { bot, ctx, ticker, blocks, pending, j, from, turn, up, bytes } = lowerExterior(sub, descent)
+    const before = bytes()
+    const terrain = new Map(blocks)
+    const place = bot.pathfinder.setGoal
+    // Keep an asynchronous first step live across the native airborne tick.
+    bot.pathfinder.setGoal = function (goal) { this.goal = goal }
+    assert.ok(shaft.priority(bot, ctx))
+    assert.equal((await ticker.tick()).decision.action, 'enclosed')
+    assert.deepEqual(bot.pathfinder.goal, ctx.temporaryEgressGoal)
+    assert.deepEqual([bot.pathfinder.goal.x, bot.pathfinder.goal.y, bot.pathfinder.goal.z], turn.toArray())
+    bot.entity.onGround = false
+    bot.entity.position = from.offset(0.8, 0.4, 0.5)
+    assert.equal((await ticker.tick()).decision.action, 'enclosed')
+    assert.equal(bot.pathfinder.goal, ctx.temporaryEgressGoal)
+    bot.pathfinder.setGoal = place
+    bot.entity.onGround = true
+    bot.entity.position = turn.offset(0.5, 0, 0.5)
+    assert.equal((await ticker.tick()).decision.action, 'enclosed')
+    assert.deepEqual(bot.entity.position.floored(), up)
+
+    const current = createTicker({ bot, brain: stubBrain })
+    current.work()
+    const cold = bot._tickerCtx
+    Object.assign(cold, { castle: ctx.castle, step: 'castle', stepStatus: 'running', autonomous: true, adoptDone: true })
+    const outside = () => Math.abs(Math.floor(bot.entity.position.x) - j.base.x) +
+      Math.abs(Math.floor(bot.entity.position.z) - j.base.z) > 6 && !shaft.reserved(bot, cold)
+    await tickUntil(current, outside)
+    assert.equal((await current.tick()).decision.action, 'castle')
+    assert.deepEqual(bytes(), before)
+    assert.deepEqual(blocks, terrain)
+    assert.deepEqual(pending, [])
+  })
+})
+
+test('a blocked opened queue keeps a lower exterior worker held on unsafe or unverified evidence', async t => {
+  for (const reason of ['inside', 'wet', 'roofed', 'unknown footing', 'unknown support', 'peer', 'changed edge', 'stop']) await t.test(reason, sub => {
+    const { bot, ctx, blocks, from, turn, bytes, pending } = lowerExterior(sub)
+    const before = bytes()
+    if (reason === 'inside') bot.entity.position = new Vec3(cap.x + 0.5, 61, cap.z + 0.5)
+    if (reason === 'wet') bot.entity.isInWater = true
+    if (reason === 'roofed') blocks.set(key(from.offset(0, 3, 0)), 'stone')
+    if (reason === 'unknown footing') blocks.set(key(from.offset(0, -1, 0)), 'unknown')
+    if (reason === 'unknown support') blocks.set(key(cap), 'unknown')
+    if (reason === 'peer') bot.players.visitor = { entity: { position: from.offset(0.5, 0, 0.5) } }
+    if (reason === 'changed edge' || reason === 'stop') {
+      bot.pathfinder.setGoal = function (goal) { this.goal = goal }
+      assert.equal(shaft.tick(bot, ctx, Date.now(), false), true)
+      assert.equal(ctx.lastGoalKey, 'shaft-exterior-walk')
+      if (reason === 'stop') ctx.paused = true
+      else blocks.set(key(turn.offset(0, -1, 0)), 'unknown')
+    }
+    assert.equal(shaft.tick(bot, ctx, Date.now(), false), reason === 'stop' ? null : true)
+    assert.equal(bot.pathfinder.goal || null, null)
+    assert.deepEqual(bytes(), before)
+    assert.deepEqual(pending, [])
+  })
+})
+
 test('an uncertain clear keeps priority inside or without a currently verified exterior route', async t => {
   for (const reason of ['inside', 'airborne', 'changed exit floor', 'wet exit', 'unknown cap', 'blocked outward route',
     'occupied exit', 'air confirmed', 'recorded support present', 'explicit pending state present', 'shallow recovery']) await t.test(reason, t => {
