@@ -1804,6 +1804,106 @@ test('ordinary top-face work places on a full planned board stack rooted in maso
   assert.equal(dispatches, 1, 'a solid but unplanned masonry column cannot anchor the stack')
 })
 
+test('held prep places funded frames upright on settled masonry and retains them on a fresh scan', async t => {
+  const { c, st, pos, put, tick } = heldGroundCourse(t), { bot, ctx } = c
+  const targets = [pos(22, 3, 13), pos(33, 3, 13)]
+  const stands = [pos(21, 4, 15), pos(34, 4, 15)]
+  const { at, cells } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
+  for (const p of targets) assert.equal(at.get(key(p)).kind, 'frame')
+  for (const [p, height] of [...targets.map(p => [p, 3]), ...stands.map(p => [p, 4])]) for (let dy = 0; dy < height; dy++) {
+    const stone = new Vec3(p.x, st.site.y + dy, p.z)
+    assert.equal(at.get(key(stone)).kind, 'stone')
+    put(stone, 'granite')
+  }
+  for (const p of cells) if (p.kind === 'frame' && !targets.some(target => target.equals(p))) {
+    st.blocked[`${st.blueprintVersion}:${p.idx}`] = { retired: true }
+  }
+  const data = require('minecraft-data')('26.1.2'), read = bot.blockAt.bind(bot)
+  let unloaded = null
+  bot.blockAt = p => {
+    if (unloaded && key(p) === key(unloaded)) return null
+    const b = read(p)
+    return b && { ...b, stateId: data.blocksByName[b.name]?.defaultState, shapes: b.boundingBox === 'block' ? [[0, 0, 0, 1, 1, 1]] : [] }
+  }
+  const log = { name: 'oak_log', count: 4 }
+  bot.inventory.items = () => []
+  bot.equip = async item => { bot.heldItem = item }
+  bot.entity.position = stands[1].offset(0.5, 0, 0.5)
+  bot.entity.onGround = true
+  assert.equal(castle.peek(bot, st, Date.now(), ctx).independent?.cell?.kind === 'frame', false, 'no unfunded frame request')
+  bot.inventory.items = () => [log]
+  const choice = castle.peek(bot, st, Date.now(), ctx).independent
+  assert.equal(choice.cell?.kind, 'frame')
+  assert.ok(choice.left >= targets.length)
+  assert.equal(castle.menuFact(bot, ctx), 'clear')
+  bot.unloaded = true
+  bot.inventory.items = () => []
+  assert.equal(require('../src/behaviours/castlefetch').demand(bot, ctx), null, 'a stale funded frame never becomes a logging request')
+  bot.unloaded = false
+  bot.inventory.items = () => [log]
+  const first = new Vec3(choice.cell.x, choice.cell.y, choice.cell.z), root = first.offset(0, -2, 0)
+  const reserved = new Set()
+  t.mock.method(require('../src/fleet-access-record'), 'snapshot', () => ({ jobs: [], reserved, tail: null }))
+  let dispatches = 0
+  bot.placeBlock = async (ref, face, { canPlace }) => {
+    dispatches++
+    const target = ref.position.plus(face), ancestor = target.offset(0, -2, 0)
+    assert.deepEqual(face, new Vec3(0, 1, 0))
+    assert.ok(targets.some(p => p.equals(target)))
+    assert.equal(canPlace(), true)
+    for (const name of ['birch_log', 'oak_planks']) {
+      bot.heldItem = { name }
+      assert.equal(canPlace(), false, `swapped equipped item ${name}`)
+    }
+    bot.heldItem = log
+    unloaded = ancestor
+    assert.equal(canPlace(), false, 'unloaded masonry')
+    unloaded = null
+    reserved.add(key(ancestor))
+    assert.equal(canPlace(), false, 'new peer reservation')
+    reserved.clear()
+    put(target, 'birch_log')
+    assert.equal(canPlace(), false, 'peer completes the same plan cell')
+    put(target, 'air')
+    const lava = target.offset(0, 0, -2)
+    put(lava, 'lava')
+    assert.equal(canPlace(), false, 'fire exposure changed')
+    put(lava, 'air')
+    ctx.paused = true
+    assert.equal(canPlace(), false, 'owner stop')
+    ctx.paused = false
+    ctx.body.owner = 'fight'
+    assert.equal(canPlace(), false, 'urgent body preemption')
+    ctx.body.owner = 'work'
+    assert.equal(canPlace(), true)
+    put(target, log.name)
+    bot.placed.push(target)
+    log.count--
+  }
+  const equip = bot.equip, delayed = Promise.withResolvers()
+  bot.equip = async item => { await delayed.promise; await equip(item) }
+  assert.equal(await tick(), 'castle')
+  assert.equal(ctx.placeInFlight, true)
+  put(root, 'cobblestone')
+  delayed.resolve()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(dispatches, 0, 'changed matching ancestry during equip cannot dispatch')
+  put(root, 'granite')
+  bot.equip = equip
+  await tick()
+  assert.deepEqual(bot.placed.map(key), [key(targets[1])])
+  bot.entity.position = stands[0].offset(0.5, 0, 0.5)
+  await tick()
+  assert.deepEqual(bot.placed.map(key).sort(), targets.map(key).sort())
+  const tree = pos(31, 1, 12)
+  assert.equal(at.has(key(tree)), false)
+  put(tree, log.name)
+  const newScan = castle.prepTargets(bot, ctx, st, Date.now(), true)
+  assert.ok(newScan.some(p => p.prep === 'log' && key(p) === key(tree)), 'an unrelated natural log still appears in prep')
+  assert.ok(!newScan.some(p => targets.some(q => q.equals(p))), 'confirmed frames are never offered for clearing')
+  assert.equal(st.phase, 'prep')
+})
+
 test('held prep approaches and decks several open cells against permanent stone side faces', async t => {
   const { c, st, pos, put, tick, yard } = heldGroundCourse(t)
   const { bot, ctx } = c
