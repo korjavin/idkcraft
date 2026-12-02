@@ -172,10 +172,11 @@ function sourceOpen(bot, ctx, plan) {
     allowed(c.pos) && T.at(bot, c.pos)?.stateId === c.state && canCut(bot, ctx, c.pos, plan.path))
 }
 
-function supplyOffer(bot, ctx, now = Date.now()) {
+function supplyOffer(bot, ctx, now = Date.now(), departure = null) {
   const pos = T.feet(bot), world = T.identity(bot)
   if (!world || !pos || !bot.entity.onGround || !bot.supportsGuardedDig || !toolPrep.carried(bot, PICK)) return null
-  const entry = T.stance(bot, pos)
+  const here = T.stance(bot, pos)
+  const entry = here || (departure && T.stance(bot, departure))
   if (!entry || !outdoor(bot, entry)) return null
   let scout = supplyScouts.get(bot)
   if (!scout || scout.project !== ctx.castle || scout.world !== world || !T.same(entry, scout.entry) || entry.floor !== scout.entry.floor || now >= scout.retryAt) {
@@ -188,7 +189,12 @@ function supplyOffer(bot, ctx, now = Date.now()) {
   scout.search = null
   scout.retryAt = now + STALL_MS
   if (!found || !sourceOpen(bot, ctx, found)) return null
-  return { entry, plan: found, world, project: ctx.castle }
+  return { entry, plan: found, world, project: ctx.castle, departure: here ? null : departure }
+}
+
+function offerOpen(bot, ctx, offer) {
+  return offer.project === ctx.castle && offer.world === T.identity(bot) &&
+    T.stance(bot, offer.entry)?.floor === offer.entry.floor && outdoor(bot, offer.entry) && sourceOpen(bot, ctx, offer.plan)
 }
 
 function current(bot, ctx, f, q) {
@@ -360,8 +366,7 @@ function tick(bot, ctx, f, need, batchReady, now = Date.now()) {
     }
     const outside = outdoor(bot, start)
     const offer = f.prepSupply?.offer
-    if (offer && (!outside || offer.project !== ctx.castle || offer.world !== T.identity(bot) ||
-        start.floor !== offer.entry.floor || !T.same(start, offer.entry) || !sourceOpen(bot, ctx, offer.plan))) return 'failed:quarry-route-changed'
+    if (offer && (!T.same(start, offer.entry) || !offerOpen(bot, ctx, offer))) return 'failed:quarry-route-changed'
     q = f.quarryTrip = { bot, world: T.identity(bot), project: ctx.castle, gen: stepGen(ctx), entry: outside ? start : null,
       mode: outside ? 'face' : 'exit', trail: outside ? [start] : [], start: stock(bot), bestGain: 0, need,
       skip: new Set(), deadline: now + CASTLEFETCH_LEG_MS, attempts: 0, plan: offer?.plan }
@@ -507,4 +512,4 @@ function resume(bot, ctx, now) {
   return null
 }
 
-module.exports = { tick, resume, active, walkToSurface, supplyOffer, returningSupply }
+module.exports = { tick, resume, active, walkToSurface, supplyOffer, offerOpen, returningSupply }

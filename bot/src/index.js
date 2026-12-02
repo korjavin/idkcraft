@@ -495,7 +495,10 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
 
   function applyDecision(decision, target, state) {
     tickTiming?.enter('executor')
-    if (decision.action !== 'castle' && ctx.fleetCastleWalk?.stone != null) castleMod.stopStoneWalk(bot, ctx)
+    const walk = ctx.fleetCastleWalk
+    if (walk?.stone != null && (walk.supply
+      ? decision.action !== 'castlefetch' || walk.supply !== ctx.castleFetch?.prepSupply
+      : decision.action !== 'castle')) castleMod.stopStoneWalk(bot, ctx)
     if (decision.action !== 'gocastle') suspendSurface(bot, ctx)
     if (decision.action !== 'rest') cancelInventoryWalk(bot, ctx)
     if (decision.action !== 'stockpile') cancelCapacityBank(bot, ctx)

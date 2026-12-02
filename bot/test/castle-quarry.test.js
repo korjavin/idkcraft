@@ -450,3 +450,75 @@ test('only the current project, member and running return can retain its work le
   f.ctx.stepGen = 1
   assert.equal(quarry.returningSupply(f.bot, f.ctx), false, 'retired generation')
 })
+
+function coveredQuarry(t) {
+  const f = prepProject(t), landing = f.entry.offset(0, 0, -1), seam = landing.offset(1, 0, 0)
+  f.put(f.entry, 'short_grass')
+  f.open(landing.offset(0, 0, -1), 20)
+  f.put(seam, 'andesite')
+  const raw = f.bot.blockAt.bind(f.bot)
+  f.bot.blockAt = p => {
+    const b = raw(p)
+    if (!b) return b
+    if (b.name === 'short_grass') return { ...b, stateId: 7, boundingBox: 'empty', shapes: [] }
+    return { ...b, shapes: b.name === 'air' ? [] : [[0, 0, 0, 1, 1, 1]] }
+  }
+  f.ctx.body = { owner: 'work' }
+  castle.menuFact.mock.mockImplementation(() => 'blocked')
+  const stances = require('../src/fleet-stone-stance')
+  landing.edgeSupport = stances.grassSupport(f.bot, f.entry)
+  f.ctx.castleWord.departure = landing
+  return { ...f, landing, seam }
+}
+
+test('verified supply previews from a reachable landing and waits for the real arrival before harvesting', async t => {
+  const f = coveredQuarry(t)
+  const { bot, ctx, landing, seam } = f
+  assert.equal(egress.terrain.stance(bot, f.entry), null)
+  const supply = castlefetch.prepSupply(bot, ctx)
+  assert.ok(supply)
+  assert.equal(supply.offer.departure, landing)
+  assert.deepEqual(supply.offer.plan.face.pos, seam)
+  assert.deepEqual(f.goals, [])
+  castlefetch.beginPrepSupply(bot, ctx, supply)
+  castle.menuFact.mock.mockImplementation(() => 'blocked')
+  await f.tick()
+  assert.equal(k(f.goals[0]?.p), k(landing))
+  assert.equal(f.goals[0].flags.allowBreak, 'false')
+  assert.deepEqual(f.cuts, [])
+  assert.equal(ctx.castleFetch.quarryTrip, undefined)
+  assert.equal(await f.run(), 'done')
+  assert.deepEqual(f.cuts.map(c => k(c.p)), [k(seam)])
+  assert.equal(f.items[1].count, 1)
+  assert.deepEqual(bot.entity.position.floored(), new Vec3(landing.x, landing.y, landing.z))
+  assert.equal(bot.blockAt(f.entry).name, 'short_grass')
+})
+
+for (const interruption of ['peer before dispatch', 'peer after walk', 'construction before dispatch', 'construction ready', 'owner stop', 'fight', 'shaft recovery', 'replaced order']) {
+  test('projected quarry refuses stale edits on ' + interruption, async t => {
+    const f = coveredQuarry(t)
+    const supply = castlefetch.prepSupply(f.bot, f.ctx)
+    assert.ok(supply)
+    castlefetch.beginPrepSupply(f.bot, f.ctx, supply)
+    if (!interruption.endsWith('before dispatch')) {
+      await f.tick()
+      assert.equal(k(f.goals[0].p), k(f.landing))
+    }
+    if (interruption.startsWith('peer')) f.put(f.seam, 'air')
+    else if (interruption === 'owner stop') f.ctx.work = false
+    else if (interruption === 'fight') f.ctx.body.owner = 'fight'
+    else if (interruption === 'shaft recovery') f.ctx.inShelter = true
+    else if (interruption === 'replaced order') {
+      f.ctx.step = 'follow'
+      f.bot.pathfinder.setGoal({ owner: 'player' })
+    } else castle.menuFact.mock.mockImplementation(() => 'clear')
+    await f.tick()
+    if (interruption === 'replaced order') {
+      assert.equal(f.ctx.stepStatus, 'running')
+      assert.equal(f.bot.pathfinder.goal.owner, 'player')
+    } else assert.ok(isFinished(f.ctx.stepStatus))
+    assert.deepEqual(f.cuts, [])
+    assert.ok(!f.ctx.fleetCastleWalk)
+    if (interruption.endsWith('before dispatch')) assert.deepEqual(f.goals, [])
+  })
+}
