@@ -15,7 +15,7 @@ const farm = require('./farm-plan')
 const fleet = require('./fleet-castle')
 const memory = require('./memory')
 const { timeWord } = require('./site')
-const { failReason } = require('./step')
+const { failReason, stepGen } = require('./step')
 
 const STEPS = [[1, 0], [-1, 0], [0, 1], [0, -1]]
 const JOB = '.shelter-shaft-egress'
@@ -28,6 +28,7 @@ const PICKUP_MS = 12000
 const CENTER_MARGIN = 0.36 // Half the native player's width plus room for small position corrections.
 const CENTER_MS = 450
 const WALK_KEY = 'shaft-egress-walk'
+const OUTWARD_WALK_KEY = 'shaft-exterior-walk'
 const SHALLOW_WALK_KEY = 'shallow-shaft-egress-walk'
 const LEDGE_WALK_KEY = 'shaft-ledge-walk'
 const TOP = new Vec3(0, 1, 0)
@@ -324,7 +325,7 @@ function save(bot, s, next) {
 }
 
 function stopWalk(bot, ctx) {
-  if ([WALK_KEY, SHALLOW_WALK_KEY, LEDGE_WALK_KEY].includes(ctx.lastGoalKey)) T.clearWalk(bot, ctx)
+  if ([WALK_KEY, OUTWARD_WALK_KEY, SHALLOW_WALK_KEY, LEDGE_WALK_KEY].includes(ctx.lastGoalKey)) T.clearWalk(bot, ctx)
 }
 
 function suspend(bot, ctx) {
@@ -423,16 +424,54 @@ function witnessedShaft(bot, ctx, s) {
   return s.repair ? incident.observed(bot, s.repair) : currentGeometry(bot, ctx, j)
 }
 
-function selectShaft(bot, ctx, primary, here) {
-  let exact = null, nearby = null
+function pendingClearState(bot, j) {
+  return j.pending.state ?? bot.registry?.blocksByName?.dirt?.defaultState
+}
+
+// A pending clear can neither confirm removal nor retry against a different
+// full block. Walk away on dry, level ground before ordinary work can
+// quarry beside the exit. The ambiguous receipt remains unchanged.
+function exteriorDeparture(bot, s, here) {
+  const j = s.job
+  if (s.error || s.repair || j.shallow || !j.opened || j.pending?.op !== 'clear' || j.pending.y !== j.cap.y ||
+      j.supports.length !== 1 || j.supports[0] !== j.cap.y || !grounded(bot, here) || here.y < j.exit.y) return false
+  const cap = T.at(bot, j.cap)
+  const expected = pendingClearState(bot, j)
+  if (!Number.isSafeInteger(expected) || !Number.isSafeInteger(cap?.stateId) || cap.stateId === expected || !full(cap)) return false
+  const distance = p => Math.abs(p.x - j.cap.x) + Math.abs(p.z - j.cap.z)
+  const start = T.stance(bot, here)
+  if (distance(here) < 2 || !start || T.routeObstruction(bot, [j.landing, j.exit]) ||
+      T.routeObstruction(bot, [start]) || peerInShaft(bot, j) || !clearSky(bot, here) ||
+      (!T.same(here, j.exit) && !clearSky(bot, j.exit))) return false
+  const outward = (next, from) => next.y === from.y && distance(next) > distance(from)
+  for (const path of ledge.groundedPaths(bot, start, 32, outward)) {
+    if (distance(path.at(-1)) > POCKET_RADIUS) return path
+  }
+  return false
+}
+
+function selectShaft(bot, ctx, primary, here, onDeparture) {
+  let exact = null, nearby = null, departure = null
   for (const s of ordinaryFlights(primary)) {
     if (!localJob(bot, ctx, s.job, here, s.repair)) continue
     if (ownsShaftMotion(bot, ctx, primary, s)) return s
+    const path = !primary.error && !primary.recoveries.error && exteriorDeparture(bot, s, here)
+    if (path) {
+      const walk = ctx.fleetCastleWalk
+      const leavesWithWork = ctx.step === 'castle' && Number.isInteger(walk?.stone) && walk.stone >= 0 && walk.project === ctx.castle &&
+        walk.gen === stepGen(ctx) && walk.until > Date.now() && walk.goal && walk.goal === bot.pathfinder?.goal &&
+        walk.goal === ctx.castleGoal && bot.pathfinder.isMoving() &&
+        Math.abs(walk.goal.x - s.job.base.x) + Math.abs(walk.goal.z - s.job.base.z) > POCKET_RADIUS
+      if (!leavesWithWork) departure ||= { s, path }
+      continue
+    }
     if (exactShaftPose(bot, s, here) &&
         (!exact || (!witnessedShaft(bot, ctx, exact) && witnessedShaft(bot, ctx, s)))) exact = s
     nearby ||= s
   }
-  return exact || nearby
+  if (exact || nearby) return exact || nearby
+  if (departure) onDeparture?.(departure.path)
+  return departure?.s
 }
 
 function admissionBlock(primary, j) {
@@ -779,7 +818,7 @@ function retryPending(bot, ctx, s, now) {
     }
     return hold(bot, ctx, s, now, 'staged support lacks its grounded placement witness')
   }
-  if (op === 'restore' ? air : matches(bot, { ...p, state: op === 'open' ? j.cap.state : (j.pending.state ?? bot.registry.blocksByName.dirt.defaultState) })) {
+  if (op === 'restore' ? air : matches(bot, { ...p, state: op === 'open' ? j.cap.state : pendingClearState(bot, j) })) {
     return reset({})
   }
   return hold(bot, ctx, s, now, 'unconfirmed placement or terrain changed after dispatch')
@@ -1054,7 +1093,14 @@ function tick(bot, ctx, now, covered) {
   const newer = shallowTick(bot, ctx, parent, here, now)
   if (newer) return true
   loadIncident(bot, ctx, parent, here)
-  let s = selectShaft(bot, ctx, parent, here)
+  let outward
+  let s = selectShaft(bot, ctx, parent, here, path => { outward = path })
+  if (outward) {
+    s.active = true
+    if (s.reason === 'exterior waypoint stalled' && now < s.retryAt) return true
+    if (!T.waypoint(bot, ctx, s, outward[1], now, OUTWARD_WALK_KEY)) hold(bot, ctx, s, now, 'exterior waypoint stalled')
+    return true
+  }
   const cutFree = ledgeTick(bot, ctx, parent, here, now, armLedge && !arm && !s)
   if (cutFree) return true
   const canPlan = arm && bot.entity.onGround && (!s || (!exactShaftPose(bot, s, here) && !ownsShaftMotion(bot, ctx, parent, s))) &&

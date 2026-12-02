@@ -409,8 +409,96 @@ test('the ordinary shaft registry preserves a distinct paused location and resum
   assert.deepEqual(bytes(file), historic)
 })
 
+test('a worker outside an ambiguous final shaft clear can resume ordinary work across restart', async t => {
+  const { bot, ctx, blocks, inventory, pending } = fixture(t, 61)
+  inventory.cobblestone = 128
+  inventory.oak_planks = 128
+  blocks.set(key(cap), 'dirt')
+  const job = shaft.plan(bot, ctx, bot.entity.position.floored())
+  assert.ok(job)
+  Object.assign(job, { opened: true, supports: [cap.y], pending: { op: 'clear', y: cap.y } })
+  blocks.set(key(cap), 'grass_block')
+  assert.ok(record.write(bot, recoveryFile, { v: 1, jobs: [job] }))
+  const journal = process.env.BOT_MEMORY_FILE + recoveryFile
+  const before = fs.readFileSync(journal)
+  const terrain = new Map(blocks)
+  const exit = new Vec3(job.exit.x, job.exit.y, job.exit.z)
+  bot.entity.position = exit.offset(0.42, 0, 0.50)
+
+  // An ordinary funded approach already owns a strict no-edit waypoint.
+  const goal = exit.offset(11, 0, 0)
+  ctx.step = 'castle'
+  ctx.fleetCastleWalk = { goal, project: ctx.castle, gen: ctx.stepGen | 0, stone: 3, until: Date.now() + 10000 }
+  ctx.castleGoal = bot.pathfinder.goal = goal
+  const moving = bot.pathfinder.isMoving
+  bot.pathfinder.isMoving = () => true
+  assert.equal(shaft.reserved(bot, ctx), false)
+  assert.equal(shaft.tick(bot, ctx, Date.now(), false), null)
+  assert.equal(bot.pathfinder.goal, goal)
+  bot.pathfinder.isMoving = moving
+  ctx.castleGoal = bot.pathfinder.goal = null
+
+  for (let move = 0; move <= 5; move++) {
+    // Rehydrate the same receipt both on the exit and midway through departure.
+    const ticker = createTicker({ bot, brain: stubBrain })
+    ticker.work()
+    const current = bot._tickerCtx
+    Object.assign(current, { castle: ctx.castle, step: 'castle', stepStatus: 'running', autonomous: true, adoptDone: true })
+    const from = bot.entity.position.floored()
+    if (move < 5) {
+      assert.equal((await ticker.tick()).decision.action, 'enclosed')
+      assert.equal(current.lastGoalKey, 'shaft-exterior-walk')
+      assert.equal(bot.entity.position.floored().manhattanDistanceTo(from), 1)
+    } else {
+      assert.ok(!shaft.priority(bot, current))
+      assert.equal(shaft.reserved(bot, current), false)
+      assert.equal(shaft.tick(bot, current, Date.now(), false), null)
+      assert.equal((await ticker.tick()).decision.action, 'castle')
+    }
+    assert.deepEqual(fs.readFileSync(journal), before)
+    assert.deepEqual(blocks, terrain)
+    assert.deepEqual(pending, [])
+  }
+})
+
+test('an uncertain clear keeps priority inside or without a currently verified exterior route', async t => {
+  for (const reason of ['inside', 'airborne', 'changed exit floor', 'wet exit', 'unknown cap', 'blocked outward route',
+    'occupied exit', 'air confirmed', 'recorded support present', 'explicit pending state present', 'shallow recovery']) await t.test(reason, t => {
+    const { bot, ctx, blocks } = fixture(t, 61)
+    blocks.set(key(cap), 'dirt')
+    const j = shaft.plan(bot, ctx, bot.entity.position.floored())
+    Object.assign(j, { opened: true, supports: [cap.y], pending: { op: 'clear', y: cap.y } })
+    if (reason === 'explicit pending state present') j.pending.state = id.grass_block
+    if (reason === 'shallow recovery') j.shallow = true
+    assert.ok(record.write(bot, file, j))
+    blocks.set(key(cap), 'grass_block')
+    const exit = new Vec3(j.exit.x, j.exit.y, j.exit.z)
+    bot.entity.position = exit.offset(0.42, 0, 0.5)
+    if (reason === 'inside') bot.entity.position = new Vec3(j.base.x + 0.5, j.base.y, j.base.z + 0.5)
+    if (reason === 'airborne') bot.entity.onGround = false
+    if (reason === 'changed exit floor') blocks.set(key(exit.offset(0, -1, 0)), 'grass_block')
+    if (reason === 'wet exit') blocks.set(key(exit), 'water')
+    if (reason === 'unknown cap') blocks.set(key(cap), 'unknown')
+    if (reason === 'blocked outward route') {
+      for (const [dx, dz] of [[0, 1], [1, 0], [0, -1], [-1, 0]]) {
+        const p = exit.offset(dx, 0, dz)
+        if (p.x === j.landing.x && p.z === j.landing.z) continue
+        blocks.set(key(p), 'stone')
+        blocks.set(key(p.offset(0, 1, 0)), 'stone')
+      }
+    }
+    if (reason === 'occupied exit') bot.players.visitor = { entity: { position: exit.offset(0.5, 0, 0.5) } }
+    if (reason === 'air confirmed') blocks.set(key(cap), 'air')
+    if (reason === 'recorded support present') blocks.set(key(cap), 'dirt')
+    assert.ok(shaft.priority(bot, ctx), reason)
+    assert.equal(shaft.reserved(bot, ctx), true)
+    assert.equal(shaft.tick(bot, ctx, Date.now(), false), true)
+    assert.notEqual(ctx.lastGoalKey, 'shaft-exterior-walk')
+  })
+})
+
 test('a grounded restart at a shared exit selects the shaft with an exterior action', async t => {
-  for (const phase of ['unopened', 'pending interior support', 'awaiting cap material', 'changed exterior witness']) await t.test(phase, async t => {
+  for (const phase of ['unopened', 'pending interior support', 'awaiting cap material', 'changed exterior witness', 'ambiguous exterior clear']) await t.test(phase, async t => {
     const { bot, ctx, blocks, inventory, pending } = fixture(t, 62)
     const put = (x, y, name) => blocks.set(key(new Vec3(x, y, 0)), name)
     for (const x of [1, 2, 3]) put(x, 64, 'dirt')
@@ -434,6 +522,12 @@ test('a grounded restart at a shared exit selects the shaft with an exterior act
     }
     if (phase === 'awaiting cap material') inventory.dirt = 0
     if (phase === 'changed exterior witness') blocks.set(key(older.ring[0]), 'grass_block')
+    if (phase === 'ambiguous exterior clear') {
+      older.supports = [older.cap.y]
+      older.pending = { op: 'clear', y: older.cap.y }
+      put(0, 64, 'grass_block')
+      for (let z = 1; z <= 5; z++) blocks.set(key(new Vec3(2, 64, z)), 'grass_block')
+    }
     inventory.cobblestone = 1
     put(4, 64, 'air')
     assert.ok(shaft.valid(older))
