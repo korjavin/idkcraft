@@ -319,7 +319,7 @@ function supplyOffer(bot, ctx, { now = Date.now(), departure = null, prior = nul
   scout.result = found ? { state: 'deferred', reason: 'previous-offer-rescan' } : { state: 'exhausted', reason }
   scout.search = null
   scout.retryAt = now + STALL_MS
-  if (!found) return scout.result
+  if (!found) return { ...scout.result, measured: true }
   return { state: 'ready', offer: { entry, plan: found, world, project: ctx.castle, departure: here ? null : departure, prior, pack } }
 }
 
