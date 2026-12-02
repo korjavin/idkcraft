@@ -1068,6 +1068,12 @@ function capRimFixture(t, dx, dz) {
   const plant = cap.offset(-dx, 0, -dz)
   const landing = cap.offset(dx, 1, dz)
   f.blocks.set(key(plant), 'short_grass')
+  const soil = plant.offset(0, -1, 0)
+  f.blocks.set(key(soil), 'grass_block')
+  const read = f.bot.blockAt
+  f.bot.blockAt = p => key(p) === key(soil)
+    ? { ...read(p), shapes: [[0, 0, 0, 1, 1, 1]] }
+    : read(p)
   // A stone base exercises the independent receipt check. Only this landing
   // has sky and a floor; the opposite plant must never serve either role.
   f.blocks.set(key(f.base.offset(0, -1, 0)), 'stone')
@@ -1094,7 +1100,7 @@ test('confirmed shaft retains an untouched cap-level plant across orientations',
 })
 
 test('cap-level plant admission preserves exact geometry and receipt at dispatch', async t => {
-  for (const reason of ['fluid', 'shape', 'unknown', 'no landing', 'receipt replaced', 'plant changed', 'occupied exit']) {
+  for (const reason of ['fluid', 'shape', 'unknown', 'no landing', 'no soil', 'receipt replaced', 'plant changed', 'soil changed', 'occupied exit']) {
     await t.test(reason, async t => {
       const { bot, ctx, base, plant, landing, blocks, pending, ticker } = capRimFixture(t, -1, 0)
       const read = bot.blockAt
@@ -1107,7 +1113,8 @@ test('cap-level plant admission preserves exact geometry and receipt at dispatch
         }
       }
       if (reason === 'no landing') blocks.set(key(landing.offset(0, -1, 0)), 'short_grass')
-      if (['fluid', 'shape', 'unknown', 'no landing'].includes(reason)) {
+      if (reason === 'no soil') blocks.set(key(plant.offset(0, -1, 0)), 'air')
+      if (['fluid', 'shape', 'unknown', 'no landing', 'no soil'].includes(reason)) {
         assert.equal(shaft.plan(bot, ctx, base), null)
         return
       }
@@ -1118,6 +1125,7 @@ test('cap-level plant admission preserves exact geometry and receipt at dispatch
           const receipt = record.read(bot, '.shelter-shaft-cap')
           assert.ok(record.write(bot, '.shelter-shaft-cap', { ...receipt, owner: 'other' }))
         } else if (reason === 'plant changed') blocks.set(key(plant), 'air')
+        else if (reason === 'soil changed') blocks.set(key(plant.offset(0, -1, 0)), 'dirt')
         else bot.players.visitor = { entity: { position: landing.offset(-0.5, 0, 0.5) } }
         assert.equal(permit.consume(), false)
         refused = true
@@ -1130,6 +1138,72 @@ test('cap-level plant admission preserves exact geometry and receipt at dispatch
       assert.deepEqual(pending, [])
     })
   }
+})
+
+test('a plant attached to the cap cannot be an untouched ring witness', async t => {
+  for (const [name, dx, dz, face] of [['vine', -1, 0, 'west'], ['glow_lichen', 0, 1, 'south']]) {
+    await t.test(name, t => {
+      const { bot, ctx, base, plant } = capRimFixture(t, dx, dz)
+      const read = bot.blockAt
+      bot.blockAt = p => key(p) === key(plant)
+        ? { ...read(p), name, getProperties: () => ({ [face]: true, waterlogged: false }) }
+        : read(p)
+      assert.equal(shaft.plan(bot, ctx, base), null)
+    })
+  }
+})
+
+test('cold quarry return yields only on the current actionable shaft footing until exact reseal', async t => {
+  const { bot, ctx, ticker, blocks, plant, pending, inventory } = capRimFixture(t, -1, 0)
+  await tickUntil(ticker, () => record.read(bot, file)?.supports.length === 2)
+  const started = record.read(bot, file)
+  const entry = cap.offset(-3, 1, 0)
+  ctx.castle.quarryEntrance = { ...entry, world: started.world }
+  const fresh = createTicker({ bot, brain: stubBrain })
+  fresh.work()
+  const cold = bot._tickerCtx
+  Object.assign(cold, { castle: ctx.castle, step: 'castle', stepStatus: 'running', autonomous: true, adoptDone: true })
+  const raw = bot.entity.position
+  assert.equal(shaft.restoringAtFooting(bot, cold), true)
+  bot.entity.position = entry.offset(0.5, 0, 0.5)
+  assert.equal(shaft.restoringAtFooting(bot, cold), false)
+  bot.entity.position = raw
+  blocks.set(key(plant), 'air')
+  assert.equal(shaft.restoringAtFooting(bot, cold), false)
+  blocks.set(key(plant), 'short_grass')
+  cold.retreat = true
+  assert.equal(shaft.restoringAtFooting(bot, cold), false)
+  cold.retreat = false
+  let resumes = 0
+  const resume = () => {
+    const active = record.read(bot, file)
+    assert.ok(!active, `quarry displaced supports ${active?.supports} at ${bot.entity.position}`)
+    resumes++
+    return true
+  }
+  const dirt = inventory.dirt
+  inventory.dirt = 0
+  assert.equal(shaft.restoringAtFooting(bot, cold), true, 'clearing a lower aid needs no new dirt')
+  assert.ok(enclosed.tick(bot, cold, Date.now(), resume, true))
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(record.read(bot, file).supports, [cap.y - 1])
+  assert.equal(shaft.restoringAtFooting(bot, cold), false, 'next lift needs actual stock')
+  inventory.dirt = dirt
+  const clearance = cap.offset(0, 2, 0)
+  blocks.set(key(clearance), 'stone')
+  assert.equal(shaft.restoringAtFooting(bot, cold), false, 'next lift needs jump headroom')
+  blocks.delete(key(clearance))
+  for (let i = 0; i < 30 && record.read(bot, file); i++) {
+    assert.ok(enclosed.tick(bot, cold, Date.now(), resume, true))
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  assert.equal(resumes, 0)
+  assert.equal(record.read(bot, file), null)
+  assert.equal(key(bot.entity.position.floored()), key(started.exit))
+  assert.deepEqual(pending.at(-1), ['place', cap.y, 'cobblestone'])
+  assert.deepEqual(cold.castle.quarryEntrance, { ...entry, world: started.world })
+  assert.ok(enclosed.tick(bot, cold, Date.now(), resume, true))
+  assert.equal(resumes, 1)
 })
 
 test('ordinary dawn exits a confirmed shallow shaft without disturbing its original grass floor', async t => {

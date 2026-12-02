@@ -208,7 +208,7 @@ function tick(bot, ctx, now = Date.now(), resumeQuarry, skipLegacy = false) {
   if (!bot.entity || !bot.entity.position || typeof bot.blockAt !== 'function') return false
   const repair = temporaryEgress.maintain(bot, ctx, now)
   if (repair !== null) return repair
-  if (ctx.castle?.quarryEntrance && resumeQuarry?.(bot, ctx, now)) return true
+  if (ctx.castle?.quarryEntrance && !shaftEgress.restoringAtFooting(bot, ctx) && resumeQuarry?.(bot, ctx, now)) return true
   const quarry = temporaryEgress.retry(bot, ctx, now)
   if (quarry !== null) return quarry
   const shaft = shaftEgress.tick(bot, ctx, now, skipLegacy)
