@@ -554,6 +554,77 @@ test('a blocked opened queue keeps a lower exterior worker held on unsafe or unv
   })
 })
 
+function untouchedExterior(t) {
+  const f = fixture(t, 61)
+  const { bot, ctx, blocks, inventory, authorize } = f
+  authorize()
+  const job = shaft.plan(bot, ctx, bot.entity.position.floored())
+  assert.ok(job)
+  assert.ok(record.write(bot, recoveryFile, { v: 1, jobs: [job] }))
+  const from = new Vec3(cap.x - 6, job.landing.y, cap.z), to = from.offset(-1, 1, 0)
+  blocks.set(key(to.offset(0, -1, 0)), 'grass_block')
+  bot.entity.position = from.offset(0.5, 0, 0.5)
+  inventory.cobblestone = inventory.oak_planks = 128
+  Object.assign(ctx, { step: 'digin', stepStatus: 'running', autonomous: true, adoptDone: true })
+  const bytes = () => [recoveryFile, '.shelter-shaft-cap'].map(s => fs.readFileSync(process.env.BOT_MEMORY_FILE + s))
+  return { ...f, job, from, to, bytes }
+}
+
+test('ordinary daylight work resumes from a verified dry climb outside an unopened shaft', async t => {
+  const { bot, ctx, ticker, blocks, from, to, bytes, pending } = untouchedExterior(t)
+  const before = bytes(), terrain = new Map(blocks)
+  assert.ok(shaft.reserved(bot, ctx))
+  assert.equal((await ticker.tick()).decision.action, 'enclosed')
+  assert.equal(ctx.lastGoalKey, 'shaft-exterior-walk')
+  assert.deepEqual(bot.entity.position.floored(), to)
+  assert.equal(bot.entity.position.y, from.y + 1)
+  await tickUntil(ticker, () => !shaft.reserved(bot, ctx))
+  assert.equal((await ticker.tick()).decision.action, 'castle')
+  assert.deepEqual(bytes(), before)
+  assert.deepEqual(blocks, terrain)
+  assert.deepEqual(pending, [])
+})
+
+test('unopened journal departure requires exterior footing, sealed cap and no in-progress effect', async t => {
+  for (const reason of ['inside', 'covered', 'unknown cap', 'changed cap', 'occupied', 'pending', 'opened', 'owned support', 'late unsafe footing', 'stop']) await t.test(reason, sub => {
+    const { bot, ctx, blocks, job, from, to, bytes } = untouchedExterior(sub)
+    if (reason === 'inside') bot.entity.position = new Vec3(job.base.x + 0.5, job.base.y, job.base.z + 0.5)
+    if (reason === 'covered') blocks.set(key(from.offset(0, 3, 0)), 'stone')
+    if (reason === 'unknown cap') blocks.set(key(cap), 'unknown')
+    if (reason === 'changed cap') blocks.set(key(cap), 'stone')
+    if (reason === 'occupied') bot.players.visitor = { entity: { position: from.offset(0.5, 0, 0.5) } }
+    if (reason === 'pending') {
+      blocks.set(key(cap), 'stone')
+      assert.ok(record.write(bot, recoveryFile, { v: 1, jobs: [{ ...job, pending: { op: 'open', y: cap.y } }] }))
+    }
+    if (reason === 'opened') {
+      blocks.set(key(cap), 'air')
+      assert.ok(record.write(bot, recoveryFile, { v: 1, jobs: [{ ...job, opened: true }] }))
+    }
+    if (reason === 'owned support') {
+      blocks.set(key(cap), 'dirt')
+      assert.ok(record.write(bot, recoveryFile, { v: 1, jobs: [{ ...job, opened: true, supports: [cap.y] }] }))
+    }
+    const before = bytes()
+    if (reason === 'inside') {
+      // The exact pocket retains its own ordinary recovery priority.
+      assert.ok(shaft.priority(bot, ctx))
+      return
+    }
+    if (reason === 'late unsafe footing' || reason === 'stop') {
+      bot.pathfinder.setGoal = function (goal) { this.goal = goal }
+      assert.ok(shaft.tick(bot, ctx, Date.now(), false))
+      assert.equal(ctx.lastGoalKey, 'shaft-exterior-walk')
+      if (reason === 'stop') ctx.paused = true
+      else blocks.set(key(to.offset(0, -1, 0)), 'unknown')
+    }
+    shaft.tick(bot, ctx, Date.now(), false)
+    assert.equal(bot.pathfinder.goal || null, null)
+    assert.equal(ctx.temporaryEgressGoal || null, null)
+    assert.deepEqual(bytes(), before)
+  })
+})
+
 test('an uncertain clear keeps priority inside or without a currently verified exterior route', async t => {
   for (const reason of ['inside', 'airborne', 'changed exit floor', 'wet exit', 'unknown cap', 'blocked outward route',
     'occupied exit', 'air confirmed', 'recorded support present', 'explicit pending state present', 'shallow recovery']) await t.test(reason, t => {
