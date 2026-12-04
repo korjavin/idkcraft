@@ -1014,6 +1014,47 @@ test('held grade fence sources one usable post and requires a live interior exit
   assert.equal(st.phase, 'prep')
 })
 
+test('a fence candidate whose click left the world unchanged tries a different safe stance', async t => {
+  const { c, st, pos, put, tick } = heldGroundCourse(t)
+  const { bot, ctx } = c
+  const target = pos(17, 0, 0)
+  const { cells, at } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
+  const post = at.get(key(target))
+  for (const cell of cells) {
+    if (cell.idx !== post.idx) st.blocked[`${st.blueprintVersion}:${cell.idx}`] = { until: Infinity }
+  }
+  const blockAt = bot.blockAt.bind(bot)
+  bot.blockAt = p => {
+    const b = blockAt(p)
+    if (b.boundingBox === 'block') b.shapes = [[0, 0, 0, 1, 1, 1]]
+    return b
+  }
+  bot.entity.position = target.offset(0.5, 0, 2.5)
+  bot.entity.onGround = true
+  bot.inventory.items = () => [{ name: 'oak_fence', count: 3 }]
+  bot.equip = async item => { bot.heldItem = item }
+  const tried = []
+  bot.placeBlock = async (ref, face, { canPlace }) => {
+    assert.ok(canPlace())
+    assert.equal(key(ref.position.plus(face)), key(target))
+    tried.push(key(bot.entity.position))
+    if (tried.length === 1) throw Object.assign(new Error('world unchanged'), { code: 'PLACE_UNCONFIRMED' })
+    put(target, 'oak_fence')
+  }
+  for (let i = 0; i < 6 && tried.length === 0; i++) await tick()
+  assert.equal(tried.length, 1)
+  assert.equal(bot.blockAt(target).name, 'air')
+  assert.equal(ctx.fleetBuildOptions.targets.get(post.idx).tried.length, 1)
+  for (let i = 0; i < 6 && tried.length === 1; i++) {
+    await tick()
+    const g = ctx.fleetCastleWalk?.goal
+    if (g) bot.entity.position = new Vec3(g.x + 0.5, g.y, g.z + 0.5)
+  }
+  assert.equal(new Set(tried).size, 2)
+  assert.equal(bot.blockAt(target).name, 'oak_fence')
+  assert.equal(st.phase, 'prep')
+})
+
 test('held fleet prep fetches stone, walks without breaking or scaffolding, and grows on supported ground', async t => {
   const { c, st, ground, log, yard, pos, tick, dependent } = heldGroundCourse(t)
   const fetch = require('../src/behaviours/castlefetch')

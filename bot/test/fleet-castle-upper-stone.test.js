@@ -152,6 +152,48 @@ test('held fleet prep skips missing, wrong, or unresolved supports in other ston
   assert.equal(f.st.phase, 'prep')
 })
 
+test('protected grading below a dry stance does not hold supported masonry in another column', async t => {
+  const f = setup(t)
+  f.bot.entity.onGround = true
+  const ledge = f.pos(14, 0, 23)
+  const adjacent = f.pos(14, 0, 24)
+  assert.ok(!f.at.has(key(ledge)) && !f.at.has(key(adjacent)))
+  f.put(ledge, 'grass_block')
+  f.put(adjacent, 'grass_block')
+  f.put(f.lower, 'cobblestone')
+  f.put(f.upper, 'cobblestone')
+  const other = f.pos(15, 2, 21)
+  assert.equal(f.at.get(key(other)).kind, 'stone')
+  f.put(other.offset(0, -2, 0), 'cobblestone')
+  f.put(other.offset(0, -1, 0), 'cobblestone')
+  for (const c of f.at.values()) if (c.kind === 'stone' && ![key(f.next), key(other)].includes(key(c))) {
+    f.st.blocked[`80003:${c.idx}`] = { until: Infinity, why: 'fixture' }
+  }
+  const blockAt = f.bot.blockAt.bind(f.bot)
+  f.bot.blockAt = p => {
+    const b = blockAt(p)
+    if (b.boundingBox === 'block' && b.name !== 'farmland') b.shapes = [[0, 0, 0, 1, 1, 1]]
+    return b
+  }
+  f.feet(ledge.offset(0, 1, 0))
+  const before = castle.progressByKind(f.bot, f.st).stone.done
+  const equip = f.bot.equip
+  f.bot.equip = async () => { f.put(ledge, 'farmland') }
+  assert.equal(await f.tick(), 'castle')
+  assert.deepEqual(f.placed, [], 'equipping must not reuse a vanished full-block stance')
+  f.bot.equip = equip
+  f.put(ledge, 'grass_block')
+  assert.equal(await f.tick(), 'castle')
+  assert.equal(await f.tick(), 'castle')
+  assert.deepEqual(new Set(f.placed), new Set([key(f.next), key(other)]))
+  assert.equal(castle.progressByKind(f.bot, f.st).stone.done, before + 2)
+  assert.equal(f.st.phase, 'prep')
+  assert.equal(f.bot.blockAt(ledge).name, 'grass_block')
+  assert.equal(f.bot.blockAt(adjacent).name, 'grass_block')
+  assert.equal(f.bot.blockAt(f.blocker).name, 'grass_block')
+  assert.deepEqual(f.digs, [])
+})
+
 test('upper stone rechecks support and live stance before sending a placement', async t => {
   const f = setup(t)
   f.put(f.lower, 'cobblestone')
