@@ -260,8 +260,12 @@ function castlePreparing(ctx) {
   return ctx.castle?.phase === 'prep' && !ctx.castle.parked
 }
 
+function funEnabled() {
+  return /^(1|true|yes)$/i.test(String(process.env.BOT_FUN || '').trim())
+}
+
 function canAct(facts, bot, ctx, now = Date.now()) {
-  if (facts?.time !== 'day' || !ctx || ctx.paused || threatNear(bot)) return false
+  if (!funEnabled() || facts?.time !== 'day' || !ctx || ctx.paused || threatNear(bot)) return false
   // Site preparation needs uninterrupted travel to its next clearance cell.
   if (castlePreparing(ctx)) return false
   const ownPin = stallProjectPicked(ctx, now)
@@ -785,6 +789,7 @@ async function doImprov(bot, ctx, gen, fetchFn) {
 // at pick time, and stepStatus ends the step.
 async function run(bot, ctx) {
   if (!ctx || ctx.funBusy) return
+  if (!funEnabled()) { stepFailed(ctx, 'fun-disabled'); return }
   if (castlePreparing(ctx)) { stepFailed(ctx, 'castle-prep'); return }
   const why = stallProjectPicked(ctx, Date.now()) ? 'stall' : 'idle'
   if (projects.active(ctx.funProject) || ctx.funProjectIdle || why === 'stall') {

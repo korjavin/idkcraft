@@ -1,6 +1,6 @@
 'use strict'
 
-const { it } = require('node:test')
+const { beforeEach, it } = require('node:test')
 const assert = require('node:assert/strict')
 const Vec3 = require('vec3')
 const projects = require('../src/behaviours/fun-projects')
@@ -9,6 +9,8 @@ const goal = require('../src/goal')
 const consts = require('../src/plan-consts')
 const task = require('../src/task')
 const { savedProject } = require('../src/fun-project-plan')
+
+beforeEach(() => { process.env.BOT_FUN = '1' })
 
 const settle = () => new Promise((resolve) => setImmediate(resolve))
 function body() {
@@ -42,6 +44,34 @@ function register(id, weight, x) {
 }
 register('small', 1, 1)
 register('large', 3, 2)
+
+it('blocks due jokes, stall picks, and saved projects when BOT_FUN is unset or off', async (t) => {
+  fun.registerInto(goal, consts)
+  const bot = body()
+  bot.inventory.items = () => [{ name: 'dirt', count: 20 }]
+  const move = t.mock.method(bot.pathfinder, 'setGoal')
+  const place = t.mock.method(bot, 'placeBlock')
+  const facts = { time: 'day' }
+  const project = savedProject({
+    id: 'large', site: { x: 2, y: 64, z: 0, w: 1, d: 1, cost: 0 },
+    blueprint: [{ dx: 0, dy: 0, dz: 0, kind: 'block', block: 'dirt' }],
+  })
+  for (const setting of [undefined, '0']) {
+    if (setting === undefined) delete process.env.BOT_FUN
+    else process.env.BOT_FUN = setting
+    const idle = { step: 'rest', funNext: Date.now() - 1 }
+    assert.equal(goal.MENU.fun.feasible(facts, bot, idle), false)
+    assert.equal(fun.stallProjectFeasible(facts, bot, idle), false)
+    const ctx = { step: 'fun', stepStatus: 'running', funProject: project }
+    assert.equal(goal.MENU.fun.feasible(facts, bot, ctx), false)
+    await fun.run(bot, ctx)
+    assert.equal(ctx.stepStatus, 'failed:fun-disabled')
+    assert.equal(ctx.funProject, project)
+    assert.equal(project.failed, false)
+  }
+  assert.equal(move.mock.callCount(), 0)
+  assert.equal(place.mock.callCount(), 0)
+})
 
 it('keeps an active side project from walking away during castle preparation', async () => {
   const bot = body()

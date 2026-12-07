@@ -193,6 +193,9 @@ test('the normal arbiter retries the site route after 30 seconds with unchanged 
 })
 
 test('a due fleet retry reclaims a runnable route from an active fun project', async t => {
+  const prevFun = process.env.BOT_FUN
+  process.env.BOT_FUN = '1'
+  t.after(() => { if (prevFun === undefined) delete process.env.BOT_FUN; else process.env.BOT_FUN = prevFun })
   t.mock.timers.enable({ apis: ['Date'], now: 100000 })
   const { bot, ctx, st } = await fixture(t)
   bot.inventory.items = () => [

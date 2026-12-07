@@ -15,6 +15,7 @@ const consts = require('../src/plan-consts')
 const { STEP_ORDER } = consts
 // Explicit registration (o95q R1.5): goal.js stays untouched — the step
 // joins the menu through registerInto, in prod called by src/index.js.
+process.env.BOT_FUN = '1'
 fun.registerInto(goal, consts)
 
 const OLD_KEY = process.env.ANTHROPIC_API_KEY

@@ -11,6 +11,7 @@ const assert = require('node:assert/strict')
 const fun = require('../src/behaviours/fun')
 const goal = require('../src/goal')
 const consts = require('../src/plan-consts')
+process.env.BOT_FUN = '1'
 fun.registerInto(goal, consts)
 
 function botWith(items, extra = {}) {
