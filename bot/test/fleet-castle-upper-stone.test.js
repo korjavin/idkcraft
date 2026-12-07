@@ -152,6 +152,35 @@ test('held fleet prep skips missing, wrong, or unresolved supports in other ston
   assert.equal(f.st.phase, 'prep')
 })
 
+test('held fleet prep selects again when a target changes after goal facts', async t => {
+  const f = setup(t)
+  f.put(f.lower, 'cobblestone')
+  f.feet(f.stand)
+  for (const cell of f.at.values()) {
+    if (cell.kind === 'stone' && key(cell) !== key(f.upper)) {
+      f.st.blocked[`${f.st.blueprintVersion}:${cell.idx}`] = { until: Infinity, why: 'fixture' }
+    }
+  }
+  const goal = require('../src/goal')
+  const decide = goal.decide
+  const switchTarget = t.mock.method(goal, 'decide', async (...args) => {
+    const decision = await decide(...args)
+    if (decision.action === 'castle') f.put(f.upper, 'chest')
+    return decision
+  })
+  const equip = t.mock.method(f.bot, 'equip')
+  assert.equal(await f.tick(), 'castle')
+  assert.equal(f.bot.blockAt(f.upper).name, 'chest')
+  assert.equal(equip.mock.callCount(), 0)
+  assert.deepEqual(f.placed, [])
+  assert.deepEqual(f.digs, [])
+
+  switchTarget.mock.restore()
+  f.put(f.upper, 'air')
+  assert.equal(await f.tick(), 'castle')
+  assert.deepEqual(f.placed, [key(f.upper)])
+})
+
 test('protected grading below a dry stance does not hold supported masonry in another column', async t => {
   const f = setup(t)
   f.bot.entity.onGround = true

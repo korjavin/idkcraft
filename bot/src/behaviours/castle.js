@@ -1382,19 +1382,25 @@ function independentCourse(bot, ctx, st, prepColumns, now, access, policy, stock
   }
   for (const course of cache.structureCourses) {
     if (!course) continue
-    const options = course.filter(c => {
-      if (c.kind === 'stone' ? !stock.stone && woodSpace : !woodSpace || !stock[c.kind]) return false
-      return !prepColumns.has(`${c.x},${c.z}`) && !reserved.has(`${c.x},${c.y},${c.z}`) && !done(bot, c)
-    })
+    const options = []
+    const counts = {}
+    for (const cell of course) {
+      if (cell.kind === 'stone' ? !stock.stone && woodSpace : !woodSpace || !stock[cell.kind]) continue
+      if (prepColumns.has(`${cell.x},${cell.z}`) || reserved.has(`${cell.x},${cell.y},${cell.z}`)) continue
+      // Reuse the target observation in this synchronous course scan. The
+      // dispatcher and placement guard still read it afresh.
+      const target = blockAtXYZ(bot, cell.x, cell.y, cell.z) ?? null
+      if (blueprint.matches(cell.kind, target?.name)) continue
+      options.push({ cell, target })
+      counts[cell.kind] = (counts[cell.kind] || 0) + 1
+    }
     if (!options.length) continue
     // A peer on the same stand can choose a different equally near cell.
     const offset = cache.stoneOffset % options.length
     const near = options.slice(offset).concat(options.slice(0, offset))
-    near.sort((a, b) => (b.idx === pinned) - (a.idx === pinned) || distance(a) - distance(b))
-    const counts = {}
-    for (const c of options) counts[c.kind] = (counts[c.kind] || 0) + 1
+    near.sort((a, b) => (b.cell.idx === pinned) - (a.cell.idx === pinned) || distance(a.cell) - distance(b.cell))
     const workable = []
-    for (const c of near) {
+    for (const { cell: c, target } of near) {
       const hold = st.blocked?.[bkey(st, c.idx)]
       if (hold?.retired || hold?.until > now) { gate ??= hold.why || 'cell cooling down'; continue }
       const visible = stoneStance.seesTop(bot, pos, c)
@@ -1410,7 +1416,7 @@ function independentCourse(bot, ctx, st, prepColumns, now, access, policy, stock
         if (!woodSpace(support)) return false
         supportStates.set(support.y, state)
         return true
-      }))
+      }), target)
       if (reason) { gate ??= reason; continue }
       const result = { cell: c, prepColumns, funded: stock[c.kind], left: counts[c.kind] }
       if (wood) result.woodSpace = woodSpace
@@ -1838,8 +1844,7 @@ function naturalConstructionStand(bot, ctx, st, p, access, policy, estates) {
     plankSpaceAllowed(bot, ctx, floor, policy, estates, access.reserved)
 }
 
-function independentStoneGate(bot, st, c, verifySupport = null) {
-  const target = blockAtXYZ(bot, c.x, c.y, c.z)
+function independentStoneGate(bot, st, c, verifySupport = null, target = blockAtXYZ(bot, c.x, c.y, c.z)) {
   // The direct top-face click can replace short grass at walking grade.
   const grass = c.dy === 0 && target?.name === 'short_grass' && target.boundingBox === 'empty'
   if ((!AIR.has(target?.name) && !grass) || flat.cellOccupied(bot, c.x, c.y, c.z) || flat.cellOccupiedByMob(bot, c.x, c.y, c.z)) return 'target unreadable or occupied'
