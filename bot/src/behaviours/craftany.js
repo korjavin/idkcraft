@@ -14,12 +14,10 @@
 // orders own that) — only the pack plus one planks/sticks layer.
 
 const { goals } = require('mineflayer-pathfinder')
-const { Vec3 } = require('vec3')
 const craftMod = require('./craft')
 const gearMod = require('./gear')
-const { tableFor, dayOf } = require('./tablespot') // oqul.14: the pack-table placement lives in the leaf, not equip
+const { tableFor, tableStation, dayOf } = require('./tablespot') // oqul.14: the pack-table placement lives in the leaf, not equip
 const { countItems } = require('../perception')
-const { TABLE_REACH } = require('../budget')
 const { clearGoal } = require('./util')
 const WALK_GIVE_UP = 20 // table-walk ticks before the honest no-table line
 const TABLE_TRIES = 3 // place attempts before a crafted table gives up
@@ -251,27 +249,12 @@ function missingLine(target, missing) {
 // neuc.50 review 02: a table whose walk gave up today (the ajoe latch
 // tableFor keeps) is skipped, so the run crafts and places its own instead
 // of re-walking the same dead table every leg.
-function deadToday(bot, ctx, p) {
-  const u = ctx && ctx.equipTableUnreachable
-  return !!u && !!p && u.day === dayOf(bot) && u.x === p.x && u.y === p.y && u.z === p.z
-}
-
 function recoveringTable(bot, ctx, recoverTable) {
   return recoverTable && ctx?.equipTableUnreachable?.day === dayOf(bot)
 }
 
 function standingTable(bot, ctx, recoverTable = false) {
-  const local = recoveringTable(bot, ctx, recoverTable)
-  const tb = gearMod.tableBlock(bot, ctx, (p, b) => !deadToday(bot, ctx, p) &&
-    (!local || craftMod.tableUsable(bot, b, p)))
-  if (!tb || !ctx || !ctx.craftanyLocal) return tb
-  const bp = bot.entity && bot.entity.position
-  for (const p of [ctx.home && ctx.home.table, ctx.claimedTable]) {
-    if (!bp || !p || typeof p.x !== 'number' || deadToday(bot, ctx, p) || dist3(bp, p) > TABLE_REACH) continue
-    const block = bot.blockAt && bot.blockAt(new Vec3(p.x, p.y, p.z))
-    if (block && block.name === 'crafting_table') return { block, pos: p }
-  }
-  return null
+  return tableStation(bot, ctx, { local: recoveringTable(bot, ctx, recoverTable) })
 }
 
 function tablePathOf(bot, ctx, pack, recoverTable) {
@@ -574,9 +557,13 @@ function craftItem(bot, ctx, name, count, { recoverTable = false } = {}) {
     clearRun(ctx)
     return { done: true, target: plan.target }
   }
-  // g0z.40 rig: the run outlives the leg, so a table latched earlier is
-  // re-checked; the body walked away (19 blocks) -> unlatch and walk back.
-  if (st.table && st.table.position && !craftMod.tableUsable(bot, st.table, st.table.position)) st.table = null
+  // A workbench can be removed or left out of reach between batches.
+  if (st.table?.position) {
+    const pos = st.table.position
+    let block = null
+    try { block = bot.blockAt?.(pos) } catch (_) { /* unloaded */ }
+    if (block?.name !== 'crafting_table' || !craftMod.tableUsable(bot, block, pos)) st.table = null
+  }
   if (plan.requiresTable && !st.table) {
     let tb = null
     try {

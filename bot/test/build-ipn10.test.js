@@ -637,8 +637,10 @@ describe('d7i gave-up wedge skips the cell', () => {
     assert.deepEqual(ctx.buildSkip, [])
   })
 
-  it("a table that is not ours never resets the strikes: the door skips after 3", async () => {
+  it('skips the blocked doorway after three refused table digs', async () => {
     const { doorIdx, world, bot, ctx } = strayTableSetup(false)
+    let attempts = 0
+    bot.dig = async () => { attempts++ } // ack without removing the block
     const q = quiet()
     try {
       for (let t = 0; t < 20 && ctx.buildSkip.length === 0; t++) {
@@ -648,9 +650,9 @@ describe('d7i gave-up wedge skips the cell', () => {
     } finally {
       q.restore()
     }
-    assert.deepEqual(bot.calls.digs, [], 'a protected table is never dug')
+    assert.equal(attempts, 3)
     assert.equal(world.get(3, 64, 0), 'crafting_table')
-    assert.deepEqual(ctx.buildSkip, [doorIdx], 'refusals count: the cell skips instead of looping')
+    assert.deepEqual(ctx.buildSkip, [doorIdx])
   })
 
   // idkcraft-6x7.23 (JR-BUILD-FRESH batch aff7ffe): the pathfinder's own

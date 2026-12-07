@@ -1,6 +1,6 @@
 'use strict'
 
-const { goals } = require('mineflayer-pathfinder')
+const { tableStation, tableInSight, tableUsable, tableGoal } = require('./tablespot')
 const Vec3 = require('vec3')
 const { NEED_LOGS, TABLE_REACH } = require('../budget')
 const { countItems } = require('../perception')
@@ -1147,61 +1147,6 @@ async function pacedCraft(bot, recipe, count, table) {
   }
 }
 
-// g0z.40: a table use is a block use, honoured only with the table in sight
-// - the castle kitchen sits within reach 4 of the storeroom table through
-// the x=15 partition, the use went through the wall and the server ignored
-// it (20 s windowOpen timeouts, rig panes 16/44). The ray mirrors
-// activateBlock: eye to the block centre (the point it aims at).
-function seenFrom(world, eye, p) {
-  try {
-    const dir = new Vec3(p.x + 0.5, p.y + 0.5, p.z + 0.5).minus(eye)
-    const hit = world.raycast(eye, dir.normalize(), dir.norm() + 1)
-    return !hit || (hit.position.x === p.x && hit.position.y === p.y && hit.position.z === p.z)
-  } catch (_) {
-    return true // unreadable (mocks, unloaded column): the craft decides
-  }
-}
-
-// The body eye, or the eye over its cell centre — the point GoalSeeTable
-// ended the walk on (the pathfinder stops up to 0.35 off centre; revmux 03).
-function tableInSight(bot, table) {
-  try {
-    const e = bot.entity
-    const h = e.eyeHeight || 1.62
-    if (seenFrom(bot.world, e.position.offset(0, h, 0), table.position)) return true
-    const c = e.position.floored()
-    return seenFrom(bot.world, new Vec3(c.x + 0.5, c.y + h, c.z + 0.5), table.position)
-  } catch (_) {
-    return true
-  }
-}
-
-// Reach + sight: the one usable-table predicate for the walking callers.
-function tableUsable(bot, table, pos) {
-  const bp = bot.entity && bot.entity.position
-  return !!bp && dist3(bp, pos) <= TABLE_REACH && tableInSight(bot, table)
-}
-
-// The walk into a usable spot: the old GoalNear 3 range, ending only on a
-// cell the same eye-to-centre ray sees the table from (revmux 02: a face
-// ray would end where the predicate refuses — v2 house, furnace beside the
-// table). Range 3 on node ints keeps the body within TABLE_REACH.
-class GoalSeeTable extends goals.GoalNear {
-  constructor(world, pos) {
-    super(pos.x, pos.y, pos.z, 3)
-    this.world = world
-    this.pos = { x: pos.x, y: pos.y, z: pos.z }
-  }
-
-  isEnd(node) {
-    return super.isEnd(node) && seenFrom(this.world, new Vec3(node.x + 0.5, node.y + 1.62, node.z + 0.5), this.pos)
-  }
-}
-
-function tableGoal(bot, pos) {
-  return new GoalSeeTable(bot.world, pos)
-}
-
 async function safeCraft(bot, recipe, count, table, opts) {
   const room = { ...opts, recipe } // the free slot never takes an ingredient
   // The reserved last slot frees a junk slot too (vmzq.38): otherwise the
@@ -1267,24 +1212,7 @@ function craft(bot, ctx, target, state) {
   if (!bp) return
   const logs = tally(bot, '_log')
   const planks = tally(bot, '_planks')
-  // The equip step's placed station doubles (atl.6): without it a placed
-  // table the menu knows (tablePlaced) still reads as no station here, and
-  // the table branch below rebuilds one from planks every cycle. Verified
-  // once: a ghost claim (mined table) reads as no station, so the table
-  // branch rebuilds instead of the door branch walking to nothing forever.
-  // First verified-standing of home.table / claimedTable (h9z): reads are
-  // Vec3-normalised (a plain claim throws inside prismarine-world, prod:
-  // 20 extra tables in 12 h) and a ghost home claim (mined table) must not
-  // shadow the equip step's standing roadside table (rig: the door branch
-  // below never fired while the table branch rebuilt).
-  let tableBlock = null
-  let tablePos = null
-  for (const cand of [(ctx.home && ctx.home.table), (ctx && ctx.claimedTable)]) {
-    if (!cand || typeof cand.x !== 'number') continue
-    let b = null
-    try { b = bot.blockAt && bot.blockAt(new Vec3(cand.x, cand.y, cand.z)) } catch (_) { b = null }
-    if (b && b.name === 'crafting_table') { tableBlock = b; tablePos = cand; break }
-  }
+  const { block: tableBlock, pos: tablePos } = tableStation(bot, ctx, { holedFallback: true }) || {}
   // 8cx: every wood converts in one step — the batch gate (logs >=
   // NEED_LOGS) closes after the first wood, so a second-wood remainder
   // otherwise never converts and holds gather feasible forever.

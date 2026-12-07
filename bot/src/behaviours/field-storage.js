@@ -73,17 +73,8 @@ function storageBufferItem(bot, available) {
 }
 
 function storageStation(bot, ctx, station, unreachable) {
-  const { standingTable } = require('./craftany')
-  const tables = require('./tablespot')
-  let table = station && bot.blockAt(station.pos)?.name === 'crafting_table'
-    ? station : unreachable ? null : standingTable(bot, ctx)
-  if (!unreachable) {
-    const pos = tables.seenTable(bot, bot.entity.position)
-    const block = pos && bot.blockAt(pos)
-    if (block?.name === 'crafting_table' && (!table ||
-        tables.dist3(bot.entity.position, pos) < tables.dist3(bot.entity.position, table.pos))) table = { block, pos }
-  }
-  return table
+  if (station && bot.blockAt(station.pos)?.name === 'crafting_table') return station
+  return unreachable ? null : require('./craftany').standingTable(bot, ctx)
 }
 
 function storageRecipe(bot, name, table, pack) {

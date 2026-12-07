@@ -199,7 +199,7 @@ function run(bot, ctx) {
     const plan = blueprint.planFor(fb)
     const cell = plan[idx]
     const want = cell.kind === 'clear' ? null : build.wantItem(cell)
-    if (want && build.cellLoaded(bot, fb, cell) && countItems(bot, want) <= 0) {
+    if (want && build.cellLoaded(bot, fb, cell) && countItems(bot, want) <= 0 && !build.tableObstruction(bot, fb, cell)) {
       view.buildGoalIdx = -1
       const r = acquireCellMaterial(bot, ctx, fb, cell)
       if (r === 'running') return

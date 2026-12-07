@@ -39,7 +39,7 @@
 // placement budget.
 
 const Vec3 = require('vec3')
-const { denyReason, logDeny, isInteractRef, NATURAL_SOLID, isOwnPlaced, inHouseFootprint } = require('./util')
+const { clearGoal, denyReason, structureOwner, logDeny, isInteractRef, NATURAL_SOLID, isOwnPlaced, inHouseFootprint } = require('./util')
 const { goals } = require('mineflayer-pathfinder')
 const stuck = require('../stuck')
 const reach = require('../reach')
@@ -350,9 +350,35 @@ function isPlanCell(home, x, y, z) {
     // g0z.30: a castle residence keeps its own plan clear — walls, keep-clear
     // doorways/stairwells, torches (a station there cuts the path to a bed).
     if (home.kind === 'castle') return require('../castle').absPlan(s, home.rot | 0, 2).at.has(`${x},${y},${z}`)
-    return blueprintFor(home).some((c) => c.kind !== 'table' && c.kind !== 'fill' && c.kind !== 'clear' &&
-      s.x + c.dx === x && s.y + c.dy === y && s.z + c.dz === z)
+    return blueprintFor(home).some((c) => {
+      if (c.kind === 'table' || c.kind === 'fill') return false
+      if (s.x + c.dx === x && s.y + c.dy === y && s.z + c.dz === z) {
+        return c.kind !== 'clear' || home.kind === 'farm'
+      }
+      return approachCells(home, c, cellAbs(home, c)).some((p) => p.x === x && p.y === y && p.z === z)
+    })
   } catch (_) { return false }
+}
+
+function approachCells(home, cell, p) {
+  if (cell.kind === 'door' && home.kind !== 'farm') return [p.offset(0, 1, 0)]
+  if (home.kind !== 'farm' || (cell.kind !== 'door' && cell.kind !== 'gate')) return []
+  return [p.offset(0, 1, 0), p.offset(0, 0, -1), p.offset(0, 1, -1),
+    p.offset(0, 0, 1), p.offset(0, 1, 1)]
+}
+
+function movableTable(bot, ctx, block) {
+  const pos = block.position
+  const home = ctx?.home
+  const table = houseTableAt(bot, home)
+  return ![home?.table, table].some((p) => p && p.x === pos.x && p.y === pos.y && p.z === pos.z) &&
+    !structureOwner(ctx, pos, block.name)
+}
+
+function tableObstruction(bot, home, cell) {
+  const p = cellAbs(home, cell)
+  if (cell.kind === 'table' || (cell.kind === 'block' && cell.block === 'crafting_table')) return null
+  return [p, ...approachCells(home, cell, p)].find((at) => blockNameAt(bot, at) === 'crafting_table') || null
 }
 
 function blockNameAt(bot, p) {
@@ -403,6 +429,7 @@ function waterSourceAt(bot, p) {
 
 function cellDone(bot, home, cell) {
   const p = cellAbs(home, cell)
+  if ((cell.kind === 'door' || cell.kind === 'gate') && tableObstruction(bot, home, cell)) return false
   if (cell.kind === 'water') return waterSourceAt(bot, p)
   const name = blockNameAt(bot, p)
   if (name == null) return false
@@ -411,12 +438,14 @@ function cellDone(bot, home, cell) {
   if (cell.kind === 'door') return name.endsWith('_door')
   if (FARM_KINDS[cell.kind]) return FARM_KINDS[cell.kind](name)
   if (cell.kind === 'fill') {
+    if (name === 'crafting_table') return false
     if ((cell.sill || cell.bed) && process.env.BOT_BODY === 'baritone' && NATURAL_SOLID.has(name) && !SILL_KEEP.has(name) &&
       !(cell.bed && String(blockNameAt(bot, cellAbs(home, cell).offset(0, 1, 0))).endsWith('_bed'))) return false
     return fillGround(bot, home, cell, name)
   }
-  // Clear (rw4.19): only natural ground with collision is a leftover; air,
-  // flora and anything we put there (beds, chest, furnace, table) is done.
+  // Farm clear cells also keep the barn and field free of stray workbenches.
+  if (cell.kind === 'clear' && home.kind === 'farm' && name === 'crafting_table') return false
+  // Natural terrain with collision needs clearing. Existing furniture stays.
   if (cell.kind === 'clear') return !(NATURAL_SOLID.has(name) && hasCollision(bot, cellAbs(home, cell)))
   return name.endsWith('_planks')
 }
@@ -894,7 +923,7 @@ function builderCells(bot, home, skipped) {
       const cell = plan[i]
       if (!BUILDER_KINDS.has(cell.kind) || cell.floor || cell.stand || skip.has(i)) continue
       if (cell.kind === 'planks' && isDoorwayOrInterior(cell, home)) continue
-      if (!cellLoaded(bot, home, cell) || cellDone(bot, home, cell)) continue
+      if (!cellLoaded(bot, home, cell) || cellDone(bot, home, cell) || tableObstruction(bot, home, cell)) continue
       // an unsupported fill (hole under it) goes per-cell: supportBelow fills its column bottom-up
       if (cell.kind === 'fill' && !findRef(bot, cellAbs(home, cell), { excludeTop: true })) continue
       // 8542: BuilderProcess never swapped bed-floor dirt (gallery rig: 3x
@@ -1267,6 +1296,11 @@ function build(bot, ctx, target, state, acquireMaterial) {
     return
   }
   ctx.buildSiteWalk = null
+  const blockedByTable = tableObstruction(bot, ctx.home, cell)
+  if (blockedByTable) {
+    p = blockedByTable
+    cell = { kind: 'clear', phase: 'prep' }
+  }
   // Derived cell (farmland = tilled soil) with no base in place (air, water,
   // stone): lay the base kind this tick (acquire/dig/place as that kind); the
   // transform runs once the base stands.
@@ -1392,6 +1426,17 @@ function build(bot, ctx, target, state, acquireMaterial) {
     ctx.buildFails = 0
   }
 
+  const bp = bot.entity?.position
+  const farDist = bp && typeof bp.x === 'number'
+    ? Math.hypot(bp.x - (p.x + 0.5), (bp.y + 1.6) - (p.y + 0.5), bp.z - (p.z + 0.5))
+    : -1
+  if (blockedByTable && farDist >= 0 && farDist <= PLACE_REACH) {
+    clearGoal(bot, ctx)
+    ctx.buildGoalIdx = -1
+    digClear(bot, ctx, idx, p, true)
+    return
+  }
+
   let moving = false
   try { moving = bot.pathfinder.isMoving() } catch (_) { /* treat as arrived */ }
   if (cell.stand) {
@@ -1403,7 +1448,8 @@ function build(bot, ctx, target, state, acquireMaterial) {
     ctx.buildStandWalk = null
   }
   // A bottom-up fill changes target Y while its blueprint index stays fixed.
-  const goalY = typeof bot.buildCells === 'function' && FILL_KINDS.has(cell.kind) ? p.y : null
+  const goalY = blockedByTable ? `table:${p.x},${p.y},${p.z}`
+    : typeof bot.buildCells === 'function' && FILL_KINDS.has(cell.kind) ? p.y : null
   if (!cell.stand && (ctx.buildGoalIdx !== idx || ctx.buildGoalY !== goalY)) {
     // (Re)approach: GoalPlaceBlock walks into place range of the cell.
     // When the walk ends (!isMoving) the flight below places.
@@ -1440,10 +1486,6 @@ function build(bot, ctx, target, state, acquireMaterial) {
   // combine with them — only a stand that stops getting closer skips the
   // cell as 'unreachable' (revmux 01 major).
   try {
-    const bp = bot.entity && bot.entity.position
-    const farDist = bp && typeof bp.x === 'number'
-      ? Math.hypot(bp.x - (p.x + 0.5), (bp.y + 1.6) - (p.y + 0.5), bp.z - (p.z + 0.5))
-      : -1
     if (farDist > PLACE_REACH) {
       if (ctx.buildFarIdx !== idx) {
         ctx.buildFarIdx = idx
@@ -1471,9 +1513,9 @@ function build(bot, ctx, target, state, acquireMaterial) {
     // this line, so it still skips after 3.
     ctx.buildFarFails = 0
   } catch (_) { /* unverifiable: attempt anyway */ }
-  if (cellDone(bot, ctx.home, cell)) return // lagged double-place guard
+  if (!blockedByTable && cellDone(bot, ctx.home, cell)) return // lagged double-place guard
   if (cell.kind === 'clear') {
-    digClear(bot, ctx, idx, p)
+    digClear(bot, ctx, idx, p, !!blockedByTable)
     return
   }
   if (cell.kind === 'farmland' || cell.kind === 'water') {
@@ -1631,19 +1673,28 @@ function useCell(bot, ctx, idx, p, item, cell) {
 // above is neither, so the deny check runs without the home — the trap,
 // gravity, breath, bed and castle rules still apply. A refusal counts like
 // a placement refusal: three skip the cell (never an endless dig).
-function digClear(bot, ctx, idx, p) {
+function digClear(bot, ctx, idx, p, tableOnly = false) {
   ctx.placeInFlight = true
   ctx.buildFlightSince = Date.now()
   const flightIdx = idx
   ;(async () => {
     try {
       const b = bot.blockAt(p)
-      const deny = b ? denyReason(bot, b, { ...ctx, home: null }) : 'unreadable'
+      if (tableOnly && b?.name !== 'crafting_table') return
+      let deny = b ? denyReason(bot, b, { ...ctx, home: null }) : 'unreadable'
+      if (tableOnly && (deny === null || deny === 'protected')) {
+        deny = movableTable(bot, ctx, b) ? null : 'protected'
+      }
       if (deny) {
         if (b) logDeny(b, deny)
         throw new Error(deny)
       }
       await bot.dig(b)
+      if (tableOnly) {
+        if (blockNameAt(bot, p) === 'crafting_table') throw new Error('table-dig-refused')
+        console.log(`build cleared crafting table at ${p.x},${p.y},${p.z}`)
+        ctx.buildGoalIdx = -1
+      }
       if (ctx.buildFailIdx === flightIdx) ctx.buildFails = 0
     } catch (err) {
       if (ctx.buildFailIdx !== flightIdx) return // stale verdict (ipn.10)
@@ -1679,6 +1730,8 @@ module.exports.houseDoorOwed = houseDoorOwed
 module.exports.houseTableAt = houseTableAt
 module.exports.countRemainingPlanks = countRemainingPlanks
 module.exports.cellDone = cellDone
+module.exports.tableObstruction = tableObstruction
+module.exports.movableTable = movableTable
 module.exports.SILL_KEEP = SILL_KEEP
 module.exports.cellLoaded = cellLoaded
 module.exports.builderCells = builderCells

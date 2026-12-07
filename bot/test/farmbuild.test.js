@@ -708,3 +708,21 @@ describe('derived cells with no base (farmland over air)', () => {
     for (let dx = 19; dx <= 21; dx++) assert.equal(w.blockAt({ x: holed.x + dx, y: holed.y - 1, z: holed.z + 1 }).name, 'farmland')
   })
 })
+
+it('clears a table blocking the farm before looking for the next material', async () => {
+  const w = world()
+  w.set(1, 64, 1, 'crafting_table') // barn clear cell
+  w.set(0, 64, 0, 'crafting_table') // first wall cell
+  w.set(-2, 64, 0, 'crafting_table') // usable table outside the construction
+  w.set(5, 64, 4, 'chest') // barn storage already built
+  const bot = mockBot(w)
+  bot.inventory.items = () => []
+  const ctx = { farmBuild: { kind: 'farm', site: { x: 0, y: 64, z: 0, prep: [] } } }
+  farmbuild(bot, ctx)
+  await tick()
+  assert.equal(w.blockAt(new Vec3(1, 64, 1)).name, 'air')
+  farmbuild(bot, ctx)
+  await tick()
+  assert.equal(w.blockAt(new Vec3(0, 64, 0)).name, 'air')
+  assert.equal(w.blockAt(new Vec3(-2, 64, 0)).name, 'crafting_table')
+})

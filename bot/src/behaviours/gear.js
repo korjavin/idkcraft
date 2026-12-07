@@ -543,7 +543,8 @@ function liveCounts(bot, ctx) {
     // must not shadow the standing roadside table or the tick yields
     // wait-table forever while the menu offers gear.
     tablePlaced = !!stationStanding(bot, (ctx && ctx.home && ctx.home.table)) ||
-      !!stationStanding(bot, (ctx && ctx.claimedTable))
+      !!stationStanding(bot, (ctx && ctx.claimedTable)) ||
+      !!tableBlock(bot, ctx)
     furnaceClaim = !!(ctx && ctx.home && ctx.home.furnace)
   } catch (_) { /* no stations */ }
   // Armour: pack counts under the item name (owner math reads these —
@@ -646,8 +647,8 @@ function stopSteering(bot, ctx) {
 
 // Verified crafting table: one reader with the furnace step (g0z.36), so
 // a castle home's storeroom table counts for every gear/craftany craft.
-function tableBlock(bot, ctx, accept) {
-  return require('./furnace').tableBlock(bot, ctx, accept)
+function tableBlock(bot, ctx) {
+  return require('./tablespot').tableStation(bot, ctx)
 }
 
 // ---- bucket fill (jsf.5) ----

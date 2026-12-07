@@ -1,16 +1,10 @@
 'use strict'
 
-// Find-or-place a crafting table, moved verbatim out of equip.js
-// (idkcraft-oqul.14): craftany.js places its pack table through tableFor,
-// and the craftany->equip require edge closed the last craft/craftany/gear
-// require cycle. equip.js re-exports tableFor and reads the small helpers
-// (itemsOf/dist3/dayOf/tableFar) back from here. Leaf: pathfinder/vec3,
-// util, residence, budget, plus deferred bedfacts/build reads (neither
-// requires this module back).
+// Discover, place and recover crafting stations. Build reads are deferred.
 
 const { goals } = require('mineflayer-pathfinder')
 const Vec3 = require('vec3')
-const { issueGoal } = require('./util')
+const { clearGoal, issueGoal } = require('./util')
 const { TABLE_REACH } = require('../budget')
 
 // idkcraft-ajoe: a home table 113 blocks off (or one whose walk already
@@ -54,9 +48,13 @@ function dayOf(bot) {
 function tableFar(bot, ctx, bp, t) {
   try {
     if (dist3(bp, t) > (ctx && ctx.craftanyLocal ? TABLE_REACH : FAR_TABLE)) return true // vmzq.37 buried rearm
-    const u = ctx && ctx.equipTableUnreachable
-    return !!u && u.day === dayOf(bot) && u.x === t.x && u.y === t.y && u.z === t.z
+    return unreachableToday(bot, ctx, t)
   } catch (_) { return false }
+}
+
+function unreachableToday(bot, ctx, pos) {
+  const u = ctx?.equipTableUnreachable
+  return !!u && u.day === dayOf(bot) && u.x === pos.x && u.y === pos.y && u.z === pos.z
 }
 
 // Castle residence workbench (g0z.30): a carried table goes to the
@@ -78,17 +76,12 @@ function castleTableSpot(bot, ctx, bp, skip) {
   } catch (_) { return null }
 }
 
-// Placed table for the tool recipes: the walked-to ctx.home.table first
-// (craft-step contract), else a table from the inventory placed beside the
-// body. Resolves { block, pos }, resolves null while walking into reach,
-// and REJECTS when no table can be had (fail loudly, the atl.4 hold keeps
-// the menu from re-picking us). Name checks are load-bearing: an air or
-// wrong block reads truthy, and activating it waits out the window timeout
-// instead of failing (live 26.1 lesson).
 function rememberRoadsideTable(ctx, at) {
   ctx.roadsideTable = { x: at.x, y: at.y, z: at.z, used: Date.now() }
 }
 
+// Use a standing station or place one from the pack. A null result means
+// the bot is walking into reach. Failures reject so callers can retry or yield.
 function tableFor(bot, ctx, { local = false, active = null, allowDig = true } = {}) {
   const nope = (why) => Promise.reject(new Error(why))
   const bp = bot.entity && bot.entity.position
@@ -98,74 +91,28 @@ function tableFor(bot, ctx, { local = false, active = null, allowDig = true } = 
   // (fail() does not day-latch them); only no-table-item latches.
   if (!bp) return nope('no-table-pos')
   const st = (ctx.equip && typeof ctx.equip === 'object') ? ctx.equip : (ctx.equip = {})
-  // Candidate stations: the home table, our own placed one, the menu
-  // claim. Ghost entries (mined away) fall through to the inventory branch
-  // instead of shadowing it — and a fully-ghosted claim is retracted so the
-  // craft step rebuilds again instead of starving us.
-  const tables = []
-  if (ctx.home && ctx.home.table) tables.push(ctx.home.table)
-  if (st.tablePos) tables.push(st.tablePos)
-  if (ctx.claimedTable && ctx.claimedTable !== st.tablePos) tables.push(ctx.claimedTable)
-  // A standing house-cell table nobody claimed (goal facts.houseTable makes equip feasible on it).
-  try { const h = require('./build').houseTableAt(bot, ctx.home); if (h) tables.push(h) } catch (_) { /* no house table */ }
-  // Any table already standing nearby (owner 2026-11-18: the map was
-  // littered with one table per craft): walk to it before placing ours.
-  const seen = seenTable(bot, bp)
-  if (seen) tables.push(seen)
-  let homeTable = null
-  let homeBlock = null
-  let farTable = null
-  let farBlock = null
-  let claimedDead = false
-  for (const t of tables) {
-    let block = null
-    let unreadable = false
-    // Vec3-normalised (h9z): claims arrive plain ({x,y,z} from the roadside
-    // write below or an older memory file) and prismarine-world calls
-    // pos.floored() — a raw read throws, the standing table reads as a
-    // ghost, and the next op fails no-table with the item already eaten.
-    // Null/throwing reads are unknown (unloaded chunk), never dead: only a
-    // verified-different block condemns the roadside claim below.
-    try {
-      if (bot.blockAt && t && typeof t.x === 'number') {
-        block = bot.blockAt(new Vec3(t.x, t.y, t.z))
-        if (!block) unreadable = true
-      } else unreadable = true
-    } catch (_) { block = null; unreadable = true }
-    // mlob: a table inside a holed house is no station unless already in
-    // reach (build.entranceHoled: the walk would cross the hole); the
-    // pack/roadside branch below serves (revmux 02: one in reach still does).
-    if (block && block.name === 'crafting_table' && require('./build').entranceHoled(bot, ctx, t) &&
-      !require('./craft').tableUsable(bot, block, t)) continue
-    if (block && block.name === 'crafting_table') {
-      if (local && !require('./craft').tableUsable(bot, block, t)) continue
-      // ajoe: a far or today-unreachable station only wins when nothing
-      // nearer stands and no table is in the pack to place beside us.
-      if (!tableFar(bot, ctx, bp, t)) { homeTable = t; homeBlock = block; break }
-      if (!farTable) { farTable = t; farBlock = block }
-      continue
-    }
-    if (!unreadable && t && t === ctx.claimedTable) claimedDead = true
-  }
-  if (!homeTable && farTable && !itemsOf(bot).some((i) => i && i.name === 'crafting_table')) {
-    homeTable = farTable
-    homeBlock = farBlock
-  }
-  if (homeTable) {
+  const tableItem = itemsOf(bot).find((i) => i && i.name === 'crafting_table')
+  const station = tableStation(bot, ctx, {
+    local,
+    far: !tableItem,
+    retryUnreachable: true,
+    retractClaim: true,
+  })
+  const { pos: tablePos, block: tableBlock } = station || {}
+  if (tablePos) {
     // Reach AND sight (neuc.50 rig): a ditch table in reach but out of
     // sight resolved here and safeCraft threw table-out-of-sight every
     // pick — no pickaxe for 35 min. The walk ends on a seeing cell
-    // (craft.tableGoal, the craftany/door shape). Deferred: craft is not a leaf.
-    const craftMod = require('./craft')
-    if (craftMod.tableUsable(bot, homeBlock, homeTable)) {
+    // (the craftany/door shape).
+    if (tableUsable(bot, tableBlock, tablePos)) {
       st.walkWaits = 0
       const r = ctx.roadsideTable
-      if (r && r.x === homeTable.x && r.y === homeTable.y && r.z === homeTable.z) r.used = Date.now()
-      return Promise.resolve({ block: homeBlock, pos: homeTable })
+      if (r && r.x === tablePos.x && r.y === tablePos.y && r.z === tablePos.z) r.used = Date.now()
+      return Promise.resolve({ block: tableBlock, pos: tablePos })
     }
-    const key = `equip-table:${homeTable.x},${homeTable.y},${homeTable.z}`
+    const key = `equip-table:${tablePos.x},${tablePos.y},${tablePos.z}`
     if (key !== ctx.lastGoalKey && bot.pathfinder && typeof bot.pathfinder.setGoal === 'function') {
-      issueGoal(bot, ctx, craftMod.tableGoal(bot, homeTable), key, false)
+      issueGoal(bot, ctx, tableGoal(bot, tablePos), key, false)
     }
     st.walkWaits = (st.walkWaits || 0) + 1
     // Walking that never arrives is a stall, not progress: fail so the
@@ -173,20 +120,11 @@ function tableFor(bot, ctx, { local = false, active = null, allowDig = true } = 
     if (st.walkWaits > 20) {
       // ajoe: remember the dead walk for the day — the next pick crafts
       // and places its own table instead of re-walking for hours.
-      try { ctx.equipTableUnreachable = { day: dayOf(bot), x: homeTable.x, y: homeTable.y, z: homeTable.z } } catch (_) { /* best-effort */ }
+      try { ctx.equipTableUnreachable = { day: dayOf(bot), x: tablePos.x, y: tablePos.y, z: tablePos.z } } catch (_) { /* best-effort */ }
       return nope('table-unreachable')
     }
     return Promise.resolve(null) // walking: retry on a later tick
   }
-  // No station standing: retract a verified-dead roadside claim so craft
-  // rebuilds from planks instead of deadlocking the kit. An unreadable one
-  // (null/throwing: unloaded chunk) is kept — retracting it strands the
-  // standing table and litters a new one every episode. ctx.home.table is
-  // never retracted here: build owns that claim.
-  try {
-    if (claimedDead) delete ctx.claimedTable
-  } catch (_) { /* retract best-effort */ }
-  const tableItem = itemsOf(bot).find((i) => i && i.name === 'crafting_table')
   if (!tableItem || typeof bot.placeBlock !== 'function' || !bot.blockAt) return nope('no-table-item')
   // Beside the body, not under it: the feet cell collides with the bot and
   // the server rejects the placement. First free neighbour with solid
@@ -371,15 +309,155 @@ function tableFor(bot, ctx, { local = false, active = null, allowDig = true } = 
   return Promise.race([run(), timeout]).finally(() => clearTimeout(timer))
 }
 
-// Nearest standing crafting table within FAR_TABLE, or null.
-function seenTable(bot, bp) {
+// g0z.40: a table use is a block use, honoured only with the table in sight
+// - the castle kitchen sits within reach 4 of the storeroom table through
+// the x=15 partition, the use went through the wall and the server ignored
+// it (20 s windowOpen timeouts, rig panes 16/44). The ray mirrors
+// activateBlock: eye to the block centre (the point it aims at).
+function seenFrom(world, eye, p) {
+  try {
+    const dir = new Vec3(p.x + 0.5, p.y + 0.5, p.z + 0.5).minus(eye)
+    const hit = world.raycast(eye, dir.normalize(), dir.norm() + 1)
+    return !hit || (hit.position.x === p.x && hit.position.y === p.y && hit.position.z === p.z)
+  } catch (_) {
+    return true // unreadable (mocks, unloaded column): the craft decides
+  }
+}
+
+// The body eye, or the eye over its cell centre — the point GoalSeeTable
+// ended the walk on (the pathfinder stops up to 0.35 off centre; revmux 03).
+function tableInSight(bot, table) {
+  try {
+    const e = bot.entity
+    const h = e.eyeHeight || 1.62
+    if (seenFrom(bot.world, e.position.offset(0, h, 0), table.position)) return true
+    const c = e.position.floored()
+    return seenFrom(bot.world, new Vec3(c.x + 0.5, c.y + h, c.z + 0.5), table.position)
+  } catch (_) {
+    return true
+  }
+}
+
+// Reach + sight: the one usable-table predicate for the walking callers.
+function tableUsable(bot, table, pos) {
+  const bp = bot.entity && bot.entity.position
+  return !!bp && dist3(bp, pos) <= TABLE_REACH && tableInSight(bot, table)
+}
+
+// The walk into a usable spot: the old GoalNear 3 range, ending only on a
+// cell the same eye-to-centre ray sees the table from (revmux 02: a face
+// ray would end where the predicate refuses — v2 house, furnace beside the
+// table). Range 3 on node ints keeps the body within TABLE_REACH.
+class GoalSeeTable extends goals.GoalNear {
+  constructor(world, pos) {
+    super(pos.x, pos.y, pos.z, 3)
+    this.world = world
+    this.pos = { x: pos.x, y: pos.y, z: pos.z }
+  }
+
+  isEnd(node) {
+    return super.isEnd(node) && seenFrom(this.world, new Vec3(node.x + 0.5, node.y + 1.62, node.z + 0.5), this.pos)
+  }
+}
+
+function tableGoal(bot, pos) {
+  return new GoalSeeTable(bot.world, pos)
+}
+
+function readTableCell(bot, p) {
+  try { return bot.blockAt(new Vec3(p.x, p.y, p.z)) } catch (_) { return null }
+}
+
+function nearbyTablePositions(bot, bp, range) {
   try {
     const id = bot.registry.blocksByName.crafting_table.id
-    const hits = bot.findBlocks({ matching: id, maxDistance: FAR_TABLE, count: 8 })
-    let best = null
-    for (const p of hits || []) if (!best || dist3(bp, p) < dist3(bp, best)) best = p
-    return best ? new Vec3(best.x, best.y, best.z) : null
-  } catch (_) { return null }
+    return (bot.findBlocks({ matching: id, maxDistance: range, count: 8 }) || [])
+      .filter((pos) => dist3(bp, pos) <= range)
+      .sort((a, b) => dist3(bp, a) - dist3(bp, b))
+  } catch (_) { return [] }
+}
+
+// Shared by planning and execution so a table found in the world can
+// satisfy a recipe even when there is no table item or remembered claim.
+function tableStation(bot, ctx, {
+  local = false, far = true, retryUnreachable = false, retractClaim = false, holedFallback = false,
+} = {}) {
+  const bp = bot.entity?.position
+  const build = require('./build')
+  local ||= !!ctx?.craftanyLocal
+  const claims = [
+    ctx?.home?.table, ctx?.equip?.tablePos, ctx?.claimedTable,
+    build.houseTableAt(bot, ctx?.home),
+  ]
+  let nearby = null
+  let distant = null
+  let holed = null
+  const seen = new Set()
+  const check = (pos) => {
+    if (!pos || typeof pos.x !== 'number') return null
+    const key = `${pos.x},${pos.y},${pos.z}`
+    if (seen.has(key)) return null
+    seen.add(key)
+    const block = readTableCell(bot, pos)
+    if (block?.name !== 'crafting_table') {
+      // An unloaded chunk leaves the claim intact.
+      const claim = ctx?.claimedTable
+      if (retractClaim && block && claim?.x === pos.x && claim.y === pos.y && claim.z === pos.z) delete ctx.claimedTable
+      return null
+    }
+    const station = { block, pos }
+    if (tableUsable(bot, block, pos)) return station
+    if (local) return null
+    if (build.entranceHoled(bot, ctx, pos)) {
+      if (holedFallback) holed ||= station
+      return null
+    }
+    if (bp && !tableFar(bot, ctx, bp, pos)) {
+      if (!nearby || dist3(bp, pos) < dist3(bp, nearby.pos)) nearby = station
+    } else if (far && (retryUnreachable || !unreachableToday(bot, ctx, pos))) {
+      distant ||= station
+    }
+    return null
+  }
+  for (const pos of claims) {
+    const ready = check(pos)
+    if (ready) return ready
+  }
+  if (bp) {
+    for (const pos of nearbyTablePositions(bot, bp, local ? TABLE_REACH : FAR_TABLE)) {
+      const ready = check(pos)
+      if (ready) return ready
+    }
+  }
+  return nearby || distant || holed
+}
+
+// A one-wide corridor or ledge can have only one level exit. Count only
+// loaded cells and require floor and headroom on the obstructed side.
+function blocksOnlyExit(bot, bp, pos) {
+  const dx = pos.x - Math.floor(bp.x)
+  const dz = pos.z - Math.floor(bp.z)
+  const y = Math.floor(bp.y)
+  if (Math.abs(dx) + Math.abs(dz) !== 1 || pos.y < y || pos.y > y + 1) return false
+  const x = Math.floor(bp.x)
+  const z = Math.floor(bp.z)
+  const clear = (b) => b && (AIRISH.has(b.name) || PLACE_OVER.has(b.name))
+  const floor = (b) => b && b.boundingBox === 'block'
+  const read = (x, y, z) => readTableCell(bot, { x, y, z })
+  if (!floor(read(pos.x, y - 1, pos.z)) || !clear(read(pos.x, y + (pos.y === y ? 1 : 0), pos.z))) return false
+  return [[1, 0], [-1, 0], [0, 1], [0, -1]].every(([ox, oz]) => {
+    if (ox === dx && oz === dz) return true
+    const sx = x + ox
+    const sz = z + oz
+    const feet = read(sx, y, sz)
+    const head = read(sx, y + 1, sz)
+    const ground = read(sx, y - 1, sz)
+    const above = read(sx, y + 2, sz)
+    if (!feet || !head || !ground || !above) return false
+    const step = clear(feet) && floor(ground)
+    const jump = floor(feet) && clear(above)
+    return !clear(head) || (!step && !jump)
+  })
 }
 
 // Pick a roadside table back up once no craft has used it for RECLAIM_IDLE_MS
@@ -391,8 +469,10 @@ function reclaimTable(bot, ctx, now = Date.now()) {
   if (!r) return false
   try {
     const bp = bot.entity && bot.entity.position
-    if (!bp || ctx.reclaimInFlight) return !!ctx.reclaimInFlight
-    if (ctx.equipInFlight || ctx.craftInFlight || ctx.craftany) return false
+    if (!bp) return false
+    if (ctx.reclaimInFlight) return now - r.digStarted < 15000
+    if (ctx.equipInFlight || ctx.craftInFlight || ctx.gearInFlight || ctx.furnaceInFlight ||
+        ctx.placeInFlight || ctx.buildCellsInFlight || ctx.farmBuilderFlight || ctx.acquire?.buildChestBusy || ctx.craftany || bot.currentWindow) return false
     const hasTable = itemsOf(bot).some((i) => i && i.name === 'crafting_table')
     const pos = new Vec3(r.x, r.y, r.z)
     const d = dist3(bp, { x: r.x + 0.5, y: r.y, z: r.z + 0.5 })
@@ -404,14 +484,18 @@ function reclaimTable(bot, ctx, now = Date.now()) {
       return false
     }
     const b = bot.blockAt(pos)
-    if (!b || b.name !== 'crafting_table' || d > FAR_TABLE) { ctx.roadsideTable = null; return false }
-    if (now - (r.used || 0) < RECLAIM_IDLE_MS || hasTable || d > 4.5 || typeof bot.dig !== 'function') return false
+    if (b && b.name !== 'crafting_table') { ctx.roadsideTable = null; return false }
+    if (!b || d > 4.5 || typeof bot.dig !== 'function' || !require('./build').movableTable(bot, ctx, b)) return false
+    const blocking = blocksOnlyExit(bot, bp, pos)
+    if (!blocking && (now - (r.used || 0) < RECLAIM_IDLE_MS || hasTable)) return false
+    clearGoal(bot, ctx)
+    r.digStarted = now
     ctx.reclaimInFlight = true
     try { console.log(`table reclaim at ${r.x},${r.y},${r.z}`) } catch (_) { /* log best-effort */ }
     for (const k of ['claimedTable']) { const c = ctx[k]; if (c && c.x === r.x && c.y === r.y && c.z === r.z) delete ctx[k] }
     const st = ctx.equip
     if (st && st.tablePos && st.tablePos.x === r.x && st.tablePos.y === r.y && st.tablePos.z === r.z) st.tablePos = null
-    void Promise.resolve().then(() => bot.dig(b)).then(() => { r.dug = Date.now() }, () => { ctx.roadsideTable = null })
+    void Promise.resolve().then(() => bot.dig(b)).then(() => { r.dug = Date.now() }, () => { if (ctx.roadsideTable === r) ctx.roadsideTable = null })
       .finally(() => { ctx.reclaimInFlight = false })
     return true
   } catch (_) { ctx.reclaimInFlight = false; return false }
@@ -428,6 +512,8 @@ const AIRISH = new Set(['air', 'cave_air', 'void_air'])
 function spotBlocked(bot, ctx, x, y, z) {
   try {
     if (require('./placesafe').blocksAccess(bot, x, y, z)) return true // never hem a bed/door/chest in
+    const bp = bot.entity?.position
+    if (bp && blocksOnlyExit(bot, bp, { x, y, z })) return true
     if (require('./bedfacts').isBedroomCell(ctx && ctx.home, x, y, z)) return true
     const { isPlanCell } = require('./build')
     if (isPlanCell(ctx && ctx.home, x, y, z)) return true
@@ -477,4 +563,4 @@ function stationSpot(bot, ctx, bp, skip = new Set()) {
   return dig
 }
 
-module.exports = { stationSpot, FAR_TABLE, PLACE_OVER, itemsOf, dist3, dayOf, tableFar, castleTableSpot, tableFor, seenTable, rememberRoadsideTable, reclaimTable }
+module.exports = { stationSpot, FAR_TABLE, PLACE_OVER, itemsOf, dist3, dayOf, tableFar, castleTableSpot, tableFor, tableStation, tableInSight, tableUsable, tableGoal, rememberRoadsideTable, reclaimTable }

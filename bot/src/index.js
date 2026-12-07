@@ -599,6 +599,11 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
         if (!target && !workAlone) return await aloneTick()
       }
       if (shaftHeld && !shaftCombat(state)) return shaftTick(target, state, calledBrain)
+      if (!shaftHeld && !storageWalk && !ctx.deforest && !urgentFight(state) &&
+          require('./behaviours/tablespot').reclaimTable(bot, ctx)) {
+        workTickFast = true
+        return { decision: { action: 'reclaim-table', sprint: false, source: 'reflex' }, calledBrain }
+      }
       let decision = null
       // Enclosed (prod 2026-11-15): noPath on 3 distinct targets in 60 s -> open one own-build doorway.
       // A live stall-chooser pick (task.js genericTick) preempts the enclosed/recover reflexes.
@@ -760,8 +765,6 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
     }
     const shaftHeld = shaftEgress.reserved(bot, ctx)
     if (!shaftHeld) {
-      // Roadside table pickup (owner 2026-11-18: one table per craft littered the map).
-      try { if (!ctx.deforest) require('./behaviours/tablespot').reclaimTable(bot, ctx) } catch (_) { /* reclaim best-effort */ }
       try { llmOrders.tick(bot, ctx) } catch (_) { /* plan never breaks the tick */ }
     }
     // Body lease (idkcraft-6x7.3): the tick's owner, computed once here —

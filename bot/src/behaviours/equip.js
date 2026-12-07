@@ -11,7 +11,7 @@ const fightMod = require('./fight')
 const { canBreak, issueGoal, denyReason, logDeny, protectedReason, isOwnPlaced, inHouseFootprint } = require('./util')
 // Table placing and the small shared reads live in tablespot.js
 // (idkcraft-oqul.14); the tableFor export below re-exports it.
-const { tableFor, tableFar, itemsOf, dayOf } = require('./tablespot')
+const { tableFor, tableStation, tableFar, itemsOf, dayOf } = require('./tablespot')
 
 // equip: rebuild the starter kit after death (idkcraft-atl.6, owner
 // 2026-09-24: stone_pickaxe, stone_sword, ~32 scaffold blocks). Order is
@@ -161,6 +161,7 @@ function tableUnreachableToday(bot, ctx) {
     if (itemsOf(bot).some((i) => i && i.name === 'crafting_table')) return false
     const bp = bot.entity && bot.entity.position
     if (!bp || typeof bot.blockAt !== 'function') return false
+    if (tableStation(bot, ctx, { far: false })) return false
     const st = ctx && ctx.equip
     const claims = [ctx && ctx.home && ctx.home.table, st && st.tablePos]
     if (ctx && ctx.claimedTable && ctx.claimedTable !== (st && st.tablePos)) claims.push(ctx.claimedTable)
@@ -197,15 +198,7 @@ function stoneUpgradeDue(bot) {
 function tableReady(bot, ctx) {
   try {
     if (itemsOf(bot).some((i) => i && i.name === 'crafting_table')) return true
-    if (!bot || typeof bot.blockAt !== 'function') return false
-    const st = ctx && ctx.equip
-    const claims = [ctx && ctx.home && ctx.home.table, st && st.tablePos, ctx && ctx.claimedTable]
-    for (const t of claims) {
-      if (!t || typeof t.x !== 'number') continue
-      let block = null
-      try { block = bot.blockAt(new Vec3(t.x, t.y, t.z)) } catch (_) { block = null }
-      if (block && block.name === 'crafting_table') return true
-    }
+    return !!tableStation(bot, ctx)
   } catch (_) { /* probe best-effort */ }
   return false
 }
@@ -329,6 +322,7 @@ function ownTableOp(bot, ctx, op) {
   try {
     if (itemsOf(bot).some((i) => i && i.name === 'crafting_table')) return null
     if (ctx.equipTableDay === dayOf(bot)) return null
+    if (tableStation(bot, ctx, { far: false })) return null
     const bp = bot.entity && bot.entity.position
     const st = ctx.equip || {}
     let far = false

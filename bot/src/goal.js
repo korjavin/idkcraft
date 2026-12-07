@@ -1595,7 +1595,8 @@ function readGoalFacts(bot, ctx) {
   // reads as no station so craft rebuilds instead of equip failing
   // no-table forever; an unloaded chunk keeps its claim (stationStanding).
   const tablePlaced = stationStanding(bot, ctx && ctx.home && ctx.home.table) ||
-    stationStanding(bot, ctx && ctx.claimedTable)
+    stationStanding(bot, ctx && ctx.claimedTable) ||
+    !!require('./behaviours/tablespot').tableStation(bot, ctx, { far: false })
   // neuc.47: the house table cell stands (claimed or not yet): no new table.
   let houseTable = false
   try { houseTable = !!buildMod.houseTableAt(bot, ctx && ctx.home) } catch (_) { houseTable = false }

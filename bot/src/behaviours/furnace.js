@@ -89,30 +89,8 @@ function freshRun(job) {
   return { job, phase: 'ensure', smelted: 0, idleTicks: 0, winErrs: 0, walkTicks: 0, tookOnce: false, win: null, settled: false, result: null }
 }
 
-// Verified crafting table (craft pattern): the claim plus a live block
-// read, else null. Never trust the claim alone (mined table).
-function tableBlock(bot, ctx, accept = () => true) {
-  try {
-    // First verified-standing (h9z): a ghost home claim must not shadow
-    // the standing roadside table (craft.js pattern).
-    // A castle home has no claim: its storeroom table is the descriptor's
-    // cell (equip castleTableSpot precedent, g0z.36).
-    const home = ctx && ctx.home
-    const castleTable = home && home.kind === 'castle' && home.site ? residence.of(home).table(home) : null
-    for (const tablePos of [(home && home.table), (ctx && ctx.claimedTable), castleTable]) {
-      if (!tablePos || typeof tablePos.x !== 'number') continue
-      // Vec3-normalized: live blockAt calls .floored(), plain claims throw.
-      const block = bot.blockAt && bot.blockAt(new Vec3(tablePos.x, tablePos.y, tablePos.z))
-      if (block && block.name === 'crafting_table' && accept(tablePos, block)) {
-        // mlob: a table inside a holed house is no station unless already in
-        // reach (build.entranceHoled: the walk crosses the hole) — gear and
-        // craftany fall back to their own (revmux 02: one in reach serves).
-        if (require('./build').entranceHoled(bot, ctx, tablePos) && !require('./craft').tableUsable(bot, block, tablePos)) continue
-        return { block, pos: tablePos }
-      }
-    }
-    return null
-  } catch (_) { return null }
+function tableBlock(bot, ctx) {
+  return require('./tablespot').tableStation(bot, ctx)
 }
 
 // The residence's fixed furnace cells (site-relative), [] = roadside (hut).
