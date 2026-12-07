@@ -155,7 +155,8 @@ const MENU = {
           !(facts.castle === 'blocked' && ctx && ctx.castleWord && ctx.castleWord.kind === 'frame')) || (facts.maxPlanks >= 4 && facts.table === 0 && ((!facts.tablePlaced && !facts.houseTable) || facts.tableOwed)))
       }
       return ((facts.logs >= NEED_LOGS && !woodCapped(bot, ctx) && !String(facts.castle).startsWith('frame-') &&
-        !(facts.castle === 'blocked' && ctx && ctx.castleWord && ctx.castleWord.kind === 'frame')) || (facts.maxPlanks >= 4 && facts.table === 0 && ((!facts.tablePlaced && !facts.houseTable) || facts.tableOwed)) || (facts.maxPlanks >= 6 && facts.door === 0 && facts.tablePlaced))
+        !(facts.castle === 'blocked' && ctx && ctx.castleWord && ctx.castleWord.kind === 'frame')) || (facts.maxPlanks >= 4 && facts.table === 0 && ((!facts.tablePlaced && !facts.houseTable) || facts.tableOwed)) || (facts.maxPlanks >= 6 && facts.door === 0 && facts.tablePlaced &&
+          buildMod.houseDoorOwed(bot, ctx?.home, ctx?.buildSkip)))
     },
     chat: () => 'on my own: crafting planks and tools',
     verb: 'crafting',
@@ -2332,7 +2333,7 @@ function stepWhy(name, facts, bot, ctx, text) {
       if (houseChainVetoed(ctx) && !kitCraftGo(facts, bot, ctx)) return 'craft: castle comes first'
       if (facts.table === 0 && facts.tableOwed) return `craft: need 4 planks for the house table, have ${facts.maxPlanks}`
       if ((facts.table > 0 || facts.tablePlaced || facts.houseTable) && facts.door > 0) return 'craft: nothing to craft'
-      if (facts.door === 0 && facts.tablePlaced) return `craft: need 6 planks for the door, have ${facts.maxPlanks}`
+      if (facts.door === 0 && facts.tablePlaced && buildMod.houseDoorOwed(bot, ctx?.home, ctx?.buildSkip)) return `craft: need 6 planks for the door, have ${facts.maxPlanks}`
       if (facts.table === 0 && !facts.tablePlaced) return `craft: need 4 planks for the table, have ${facts.maxPlanks}`
       if (facts.logs >= NEED_LOGS && woodCapped(bot, ctx)) return 'craft: wood store full, banking the surplus'
       return `craft: need ${NEED_LOGS} logs, have ${facts.logs}`

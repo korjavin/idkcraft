@@ -54,7 +54,7 @@ test('craft planning and placement both reuse a reachable unclaimed table', asyn
 
 test('reclaim clears the only level exit before the idle timeout', async () => {
   const bot = fakeBot({
-    '1,64,0': 'crafting_table', '1,63,0': 'stone',
+    '1,64,0': 'crafting_table', '1,63,0': 'stone', '0,66,0': 'stone',
     '-1,64,0': 'stone', '-1,65,0': 'stone',
     '0,64,-1': 'stone', '0,65,-1': 'stone',
     '0,64,1': 'stone', '0,65,1': 'stone',

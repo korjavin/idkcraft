@@ -771,9 +771,11 @@ describe('decide decision point', () => {
     assert.equal(r.action, 'build')
   })
 
-  it('placed table unlocks craft for the door', async () => {
+  it('a standing unclaimed table unlocks craft when the house needs a door', async () => {
     const bot = goalBot({ items: [{ name: 'oak_planks', count: 6 }] })
-    const r = await decide(bot, { home: { table: pos(2, 64, 0) } })
+    const home = { site: pos(0, 64, 0), v: 1 }
+    bot.blockAt = (p) => ({ name: p.x === 4 && p.y === 64 && p.z === 1 ? 'crafting_table' : 'air' })
+    const r = await decide(bot, { home })
     assert.equal(r.action, 'craft')
   })
 

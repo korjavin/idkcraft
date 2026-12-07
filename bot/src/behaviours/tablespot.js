@@ -445,6 +445,8 @@ function blocksOnlyExit(bot, bp, pos) {
   const floor = (b) => b && b.boundingBox === 'block'
   const read = (x, y, z) => readTableCell(bot, { x, y, z })
   if (!floor(read(pos.x, y - 1, pos.z)) || !clear(read(pos.x, y + (pos.y === y ? 1 : 0), pos.z))) return false
+  // With room to jump, a feet-level table can serve as a step.
+  if (pos.y === y && clear(read(x, y + 2, z)) && clear(read(pos.x, y + 2, pos.z))) return false
   return [[1, 0], [-1, 0], [0, 1], [0, -1]].every(([ox, oz]) => {
     if (ox === dx && oz === dz) return true
     const sx = x + ox
@@ -453,7 +455,7 @@ function blocksOnlyExit(bot, bp, pos) {
     const head = read(sx, y + 1, sz)
     const ground = read(sx, y - 1, sz)
     const above = read(sx, y + 2, sz)
-    if (!feet || !head || !ground || !above) return false
+    if (!feet || !head || !ground || !above || ground.boundingBox == null) return false
     const step = clear(feet) && floor(ground)
     const jump = floor(feet) && clear(above)
     return !clear(head) || (!step && !jump)
