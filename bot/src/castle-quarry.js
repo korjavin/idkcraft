@@ -33,6 +33,7 @@ const MAX_FAILED_CUTS = 256
 const { CASTLEFETCH_LEG_MS } = require('./budget')
 const STALL_MS = 12000
 const PICKUP_MS = 2500
+const REPLAN_SETTLE_MS = 3000
 const APPROACH_DISTANCE = 16
 const APPROACH_NODES = 768
 const APPROACH_SOURCE_NODES = 16384
@@ -687,6 +688,16 @@ function settleReturn(bot, ctx, q, now) {
   return 'running'
 }
 
+function settlingReplan(bot, ctx, q, pos, now) {
+  const tread = q.trail.at(-1), saved = ctx.castle.quarryEntrance
+  if (q.mode !== 'face' || q.trail.length < 2 || saved?.world !== q.world || !T.same(saved, q.entry) ||
+      saved.floor !== q.entry.floor || bot.entity.onGround !== false || bot.pathfinder?.goal || ctx.temporaryEgressGoal ||
+      !T.same(pos, tread) || Math.abs(bot.entity.position.y - tread.y) > 0.25 || T.routeObstruction(bot, q.trail)) return false
+  // The cut plan is gone. Keep this exact footing while the native body
+  // settles, then let the ordinary grounded scout build a fresh witness.
+  return now < (q.replanSettleUntil ??= now + REPLAN_SETTLE_MS)
+}
+
 function cut(bot, ctx, f, q, face) {
   const plan = q.plan
   const b = T.at(bot, face.pos)
@@ -813,11 +824,12 @@ function tick(bot, ctx, f, need, batchReady, now = Date.now()) {
   }
   if (!q.plan) {
     const start = pos && bot.entity.onGround && T.stance(bot, pos)
-    if (!start) return 'failed:quarry-no-stance'
+    if (!start) return settlingReplan(bot, ctx, q, pos, now) ? 'running' : 'failed:quarry-no-stance'
     q.search ||= search(start)
     const admit = q.mode === 'face' && f.prepSupply && supplyAdmission(bot, ctx, f.prepSupply.offer.pack)
     const found = scan(bot, ctx, q, q.mode, admit)
     if (found === null) return 'running'
+    delete q.replanSettleUntil
     q.search = null
     if (!found) {
       if (q.mode === 'face') {
