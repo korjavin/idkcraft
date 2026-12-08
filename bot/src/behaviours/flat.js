@@ -66,6 +66,7 @@ const SCAN_UP_EXTEND = 30 // climb past a solid ceiling to find the true top
 const PLACE_ATTEMPTS = 3 // refused placements per hole before skip
 const DIG_ATTEMPTS = 3 // failed digs per bump column before skip
 const PICKUP_STALLS = 6 // pickup-walk ticks before the drop is left as litter
+const SHAVE_PICKUP_BATCH = 8 // finish a run of cuts from one stand before walking for drops
 const REACH_DIG = 4.5 // survival dig reach; past this the approach is stale
 const WALK_STALLS = 10 // no-displacement walk ticks before defer (gather scale)
 const HOLE_DEFERS = 4 // queue rotations before an unplaceable hole is skipped
@@ -423,7 +424,7 @@ function detectBumps(records, level, cx, cz, botName = '') {
     (botName ? (botCellScore(botName, a.x, a.z) - botCellScore(botName, b.x, b.z)) : 0) ||
     (Math.hypot(a.x - cx, a.z - cz) - Math.hypot(b.x - cx, b.z - cz)) ||
     (a.x - b.x) || (a.z - b.z))
-  return bumps.map((h) => ({ ...h, att: 0, def: 0, occ: 0, stalls: 0, lastPos: null, gateY: null, pickup: null }))
+  return bumps.map((h) => ({ ...h, att: 0, def: 0, occ: 0, stalls: 0, lastPos: null, pickup: null }))
 }
 
 // v8bq R1: bumps keep the centre-out budget guarantee — the SHAVE_TICKS
@@ -1209,19 +1210,47 @@ function digFlight(bot, ctx, f, h, block) {
   })) return
   ctx.digInFlight = true
   const at = { x: block.position.x, y: block.position.y, z: block.position.z }
+  const { x, y, z } = bot.entity.position
+  const stand = { x, y, z }
+  const key = ctx.lastGoalKey
+  const owner = ctx.body?.owner
+  const dimension = bot.game?.dimension
+  const stillOwned = () => ctx.flat === f && !f.parked && !ctx.paused && ctx.lastGoalKey === key &&
+    ctx.body?.owner === owner && !ctx.lead && !ctx.bring && !ctx.comehome && !ctx.gocastle && !ctx.deforest
+  // The bridge calls this immediately before sending dig.start, after any tool or pause await.
+  const canDispatch = () => {
+    const bp = bot.entity?.position
+    if (!stillOwned() || f.phase !== 'shave' || f.bumps[0] !== h || h.y !== at.y ||
+        bot.game?.dimension !== dimension || !bp || bot.entity.onGround === false || !shaveInReach(bp, f, h, at.y)) return false
+    try {
+      if (bot.pathfinder.isMoving()) return false
+      const live = bot.blockAt(block.position)
+      if (!live || live.name !== block.name || live.stateId !== block.stateId) return false
+      const terrain = shaveTerrain(bot, ctx, h, live)
+      return !terrain.skip && !threatenedSelf(bot, at.x, at.y, at.z) && !threatenedByPlayer(bot, at.x, at.y, at.z) &&
+        shaveDiggable(bot, live) && !shaveDenied(bot, ctx, live, terrain.pillar)
+    } catch (_) { return false }
+  }
   console.log(`flat dig ${at.x},${at.y},${at.z}`)
   ;(async () => {
+    let dug = false
     try {
       // Stone by hand takes ~7.5 s and drops nothing; the harvest tool
       // (forage.js pattern) keeps the job fast and banks the drops.
       let tool = null
       try { tool = bot.pathfinder && typeof bot.pathfinder.bestHarvestTool === 'function' ? bot.pathfinder.bestHarvestTool(block) : null } catch (_) { tool = null }
-      if (tool && typeof bot.equip === 'function' && (process.env.BOT_BODY !== 'baritone' || !toolPrep.requirement(block))) await bot.equip(tool, 'hand')
-      await bot.dig(block)
+      if (tool && typeof bot.equip === 'function' && (process.env.BOT_BODY !== 'baritone' || !toolPrep.requirement(block))) {
+        await bot.equip(tool, 'hand')
+        if (!canDispatch()) return
+      }
+      await bot.dig(block, undefined, undefined, canDispatch)
       f.blocks++
       h.pickup = at // walk the drop into the inventory (gather pattern)
+      h.digStand = stand
       f.lastProgressTick = f.ticks
+      dug = true
     } catch (e) {
+      if (!stillOwned() || e?.code === 'STALE_INTERACTION') return
       h.att++
       if (h.att >= DIG_ATTEMPTS) {
         console.log(`flat refused-dig ${at.x},${at.y},${at.z} att=${h.att} err=${shortErr(e)}`)
@@ -1229,6 +1258,8 @@ function digFlight(bot, ctx, f, h, block) {
       }
     } finally {
       ctx.digInFlight = false
+      if (dug && stillOwned() && cellAt(bot, at.x, at.y, at.z) === 'air' &&
+          shaveContinuation(bot, f, h, bot.entity?.position, shaveTargetY(bot, f, h))) ctx.wakeFlatShave?.(f)
     }
   })().catch(() => { ctx.digInFlight = false })
 }
@@ -2075,7 +2106,7 @@ function buildSweep(bot, f) {
     const name = blockNameAt(bot, new Vec3(sx, r.topY, sz))
     if (!SWEEP_MATS.has(name)) continue
     f.sweptTops[key] = r.topY
-    f.bumps.push({ x: sx, z: sz, topY: r.topY, y: r.topY, att: 0, def: 0, occ: 0, stalls: 0, lastPos: null, gateY: null, pickup: null, sweep: true })
+    f.bumps.push({ x: sx, z: sz, topY: r.topY, y: r.topY, att: 0, def: 0, occ: 0, stalls: 0, lastPos: null, pickup: null, sweep: true })
   }
   const n = f.bumps.length - before
   if (n > 0) f.sweepTotal = (f.sweepTotal || 0) + n
@@ -2148,7 +2179,7 @@ function recheckKept(bot, ctx, f) {
           // sweep column frozen by a now-gone marker must re-free.
           const sweepOk = !!k.sweep && SWEEP_MATS.has(name)
           if ((isDiggable(name) || sweepOk || pillar) && !structureNear(bot, k.x, r.topY, k.z)) {
-            const nb = { x: k.x, z: k.z, topY: r.topY, y: r.topY, att: 0, def: 0, occ: 0, stalls: 0, lastPos: null, gateY: null, pickup: null, recheck: true }
+            const nb = { x: k.x, z: k.z, topY: r.topY, y: r.topY, att: 0, def: 0, occ: 0, stalls: 0, lastPos: null, pickup: null, recheck: true }
             if (k.sweep) nb.sweep = true
             f.bumps.push(nb)
             f.totalBumps = (f.totalBumps || 0) + 1
@@ -2173,6 +2204,93 @@ function recheckKept(bot, ctx, f) {
   return n > 0
 }
 
+function shaveTargetY(bot, f, h) {
+  // Someone may have dug ahead of us, but never scan past an unloaded cell.
+  for (let y = h.y; y > f.level; y--) {
+    const cell = cellAt(bot, h.x, y, h.z)
+    if (cell === 'unloaded') return null
+    if (cell !== 'air') return y
+  }
+  return f.level
+}
+
+function shaveInReach(bp, f, h, y) {
+  return !!h && y !== null && y > f.level && Math.hypot(bp.x - h.x, bp.y - y, bp.z - h.z) <= REACH_DIG
+}
+
+function shaveTerrain(bot, ctx, h, block) {
+  const { x, y, z } = block.position
+  if (isLiquidName(block.name)) return { skip: 'water' }
+  const liquid = liquidNear(bot, x, y, z)
+  if (liquid) return { skip: liquid }
+  // Sweep materials and lone scaffold pillars bypass the allowlist only.
+  const pillar = PILLAR_MATS.has(block.name) && lonePillar(bot, ctx, x, y, z)
+  if (!isDiggable(block.name) && !(h.sweep && SWEEP_MATS.has(block.name)) && !pillar) {
+    return { skip: 'kept', kept: block.name }
+  }
+  const marker = structureNear(bot, x, y, z)
+  return marker ? { skip: 'kept', kept: marker, marker } : { pillar }
+}
+
+function shaveDiggable(bot, block) {
+  try { return typeof bot.canDigBlock !== 'function' || bot.canDigBlock(block) } catch (_) { return false }
+}
+
+function shaveDenied(bot, ctx, block, pillar) {
+  // House footprint, bed, castle and yard protections beat the pillar exemption.
+  const { x, y, z } = block.position
+  const asPillar = pillar && !util.inHouseFootprint(ctx.home, block.position)
+  return denyReason(bot, block, asPillar ? pillarCtx(ctx, x, y, z) : ctx)
+}
+
+function shaveContinuation(bot, f, h, bp, y) {
+  const s = h.digStand
+  if (!s || !bp || bot.entity?.onGround === false || Math.hypot(s.x - bp.x, s.y - bp.y, s.z - bp.z) > MOVE_TOLERANCE) return false
+  if (f.shavePickups?.length >= SHAVE_PICKUP_BATCH) return false
+  const done = y !== null && y <= f.level
+  const next = done ? f.bumps[1] : h
+  const nextY = done && next ? shaveTargetY(bot, f, next) : y
+  return shaveInReach(bp, f, next, nextY) && !threatenedSelf(bot, next.x, nextY, next.z)
+}
+
+function shavePickupKey(p) {
+  return `flat-shave-pickup:${p.x},${p.y},${p.z}`
+}
+
+function shavePickupPassive(bp, p) {
+  // High drops ride the column down. Near drops are collected by proximity;
+  // one block below the feet still needs a pickup walk.
+  return p.y - Math.floor(bp.y) >= 2 ||
+    (Math.hypot(bp.x - (p.x + 0.5), bp.z - (p.z + 0.5)) <= 1.5 && bp.y - p.y <= 0.5)
+}
+
+function shavePickupTick(bot, ctx, f, h, bp) {
+  const p = h.pickup
+  const key = shavePickupKey(p)
+  if (key !== ctx.lastGoalKey && !shavePickupPassive(bp, p)) {
+    try { bot.pathfinder.setGoal(new goals.GoalNear(p.x, p.y, p.z, 1), false) } catch (_) { return }
+    ctx.lastGoalKey = key
+    h.stalls = 0
+    h.lastPos = { x: bp.x, y: bp.y, z: bp.z }
+    return
+  }
+  let moving = false
+  try { moving = key === ctx.lastGoalKey && bot.pathfinder.isMoving() } catch (_) { /* treat as arrived */ }
+  if (moving) {
+    const grounded = !bot.entity || bot.entity.onGround !== false
+    if (progressed(bp, h.lastPos, grounded)) {
+      h.stalls = 0
+      h.lastPos = { x: bp.x, y: bp.y, z: bp.z }
+      return
+    }
+    if (++h.stalls < PICKUP_STALLS) return
+    recordLitter(f, p.x, p.y, p.z)
+  }
+  h.pickup = null
+  h.stalls = 0
+  f.lastProgressTick = f.ticks
+}
+
 function shaveTick(bot, ctx, f, bp) {
   f.ticks++
   f.shaveTicks = (f.shaveTicks || 0) + 1
@@ -2192,6 +2310,8 @@ function shaveTick(bot, ctx, f, bp) {
   // x3y6.4: back to the holes once enough is banked or the bumps ran out
   // (no bumps -> the next empty hand takes the restock walk, then finishes).
   if (f.shaveForFill && (f.bumps.length === 0 || countFill(bot) >= FILL_RESUME)) {
+    for (const { pickup: p } of f.shavePickups || []) recordLitter(f, p.x, p.y, p.z)
+    f.shavePickups = []
     f.shaveForFill = false
     f.phase = 'fill'
     f.orderDirty = true // v8bq: the shave walked the body — re-sort around it
@@ -2213,82 +2333,48 @@ function shaveTick(bot, ctx, f, bp) {
       return
     }
   }
-  if (f.bumps.length === 0) {
+  let h = f.bumps[0]
+  let y = h ? shaveTargetY(bot, f, h) : null
+  const pickups = f.shavePickups || (f.shavePickups = [])
+  const done = h && y !== null && y <= f.level
+  let chain = false
+  if (h?.pickup) {
+    const p = h.pickup
+    chain = ctx.lastGoalKey !== shavePickupKey(p) && shaveContinuation(bot, f, h, bp, y)
+    if (chain) {
+      if (!shavePickupPassive(bp, p)) pickups.push({ pickup: p, stalls: 0, lastPos: null })
+      h.pickup = null
+      h.stalls = 0
+    } else {
+      shavePickupTick(bot, ctx, f, h, bp)
+      return
+    }
+  }
+  if (done) {
+    shiftBumpDone(f)
+    if (!chain) return
+    f.orderDirty = false // still on the same stand with the same sorted queue
+    h = f.bumps[0]
+    y = h ? shaveTargetY(bot, f, h) : null
+  }
+  const deferred = pickups[0]
+  if (deferred && (ctx.lastGoalKey === shavePickupKey(deferred.pickup) ||
+      pickups.length >= SHAVE_PICKUP_BATCH || !shaveInReach(bp, f, h, y))) {
+    shavePickupTick(bot, ctx, f, deferred, bp)
+    if (!deferred.pickup) pickups.shift()
+    return
+  }
+  if (!h) {
     if (maybeSweep(bot, f)) return
     if (recheckKept(bot, ctx, f)) return
     finish(bot, ctx, f, null)
     return
   }
-  const h = f.bumps[0]
-  if (h.pickup) {
-    // A drop 2+ above the feet needs a tower to reach — more scaffold than
-    // the drop is worth. Skip the walk: the drop rides the column down as
-    // the dig descends and gets vacuumed at the bottom (core-3).
-    if (h.pickup.y - Math.floor(bp.y) >= 2) {
-      h.pickup = null
-      h.stalls = 0
-      f.lastProgressTick = f.ticks
-      return
-    }
-    const key = `flat-shave-pickup:${h.pickup.x},${h.pickup.y},${h.pickup.z}`
-    if (key !== ctx.lastGoalKey) {
-      // v8bq R1: the drop is already at our feet (chained in-reach dig)
-      // — vacuum by proximity, no pickup walk. Real pickup reach only:
-      // the feet at or above the drop within half a block (a drop 1-2
-      // below the feet is out of the pickup box — walk for it, and the
-      // timeout path records the litter). A drop above the feet falls
-      // down to them.
-      try {
-        if (Math.hypot(bp.x - (h.pickup.x + 0.5), bp.z - (h.pickup.z + 0.5)) <= 1.5 &&
-          bp.y - h.pickup.y <= 0.5) {
-          h.pickup = null
-          h.stalls = 0
-          f.lastProgressTick = f.ticks
-          return
-        }
-      } catch (_) { /* measure best-effort: walk as today */ }
-      try {
-        bot.pathfinder.setGoal(new goals.GoalNear(h.pickup.x, h.pickup.y, h.pickup.z, 1), false)
-      } catch (_) { /* retry next tick */ return }
-      ctx.lastGoalKey = key
-      h.stalls = 0
-      h.lastPos = { x: bp.x, y: bp.y, z: bp.z }
-      return
-    }
-    let moving = false
-    try { moving = bot.pathfinder.isMoving() } catch (_) { /* treat as arrived */ }
-    if (!moving) {
-      h.pickup = null
-      h.stalls = 0
-      f.lastProgressTick = f.ticks
-      return
-    }
-    const grounded = !bot.entity || bot.entity.onGround !== false
-    if (progressed(bp, h.lastPos, grounded)) {
-      h.stalls = 0
-      h.lastPos = { x: bp.x, y: bp.y, z: bp.z }
-    } else if (++h.stalls >= PICKUP_STALLS) {
-      recordLitter(f, h.pickup.x, h.pickup.y, h.pickup.z) // xxmn: the pack round vacuums it later
-      h.pickup = null // the drop stays as litter; the column still advances
-      h.stalls = 0
-      f.lastProgressTick = f.ticks
-    }
+  if (y === null) {
+    deferBump(f, h)
+    if (h.def > HOLE_DEFERS) shiftBumpSkip(f, 'unreachable')
+    else rotateBump(f)
     return
-  }
-  // Cascade past air: someone may have dug ahead of us, or the stack had
-  // gaps. Unloaded stops the cascade: digging blind is not an option.
-  let y = h.y
-  for (;;) {
-    if (y <= f.level) break
-    const cell = cellAt(bot, h.x, y, h.z)
-    if (cell === 'air') { y--; continue }
-    if (cell === 'unloaded') {
-      deferBump(f, h)
-      if (h.def > HOLE_DEFERS) shiftBumpSkip(f, 'unreachable')
-      else rotateBump(f)
-      return
-    }
-    break
   }
   if (y < h.y) h.selfOcc = 0 // new level, fresh sidestep budget (core-2)
   h.y = y
@@ -2296,40 +2382,20 @@ function shaveTick(bot, ctx, f, bp) {
     shiftBumpDone(f)
     return
   }
-  const target = cellAt(bot, h.x, y, h.z)
-  if (target === 'liquid') {
-    shiftBumpSkip(f, 'water')
+  let block = null
+  try { block = bot.blockAt(new Vec3(h.x, y, h.z)) } catch (_) { block = null }
+  if (!block) {
+    deferBump(f, h)
+    if (h.def > HOLE_DEFERS) shiftBumpSkip(f, 'unreachable')
+    else rotateBump(f)
     return
   }
-  const leak = liquidNear(bot, h.x, y, h.z)
-  if (leak === 'lava') {
-    shiftBumpSkip(f, 'lava')
+  const terrain = shaveTerrain(bot, ctx, h, block)
+  if (terrain.skip) {
+    if (terrain.marker) console.log(`flat bump ${h.x},${h.z} kept: ${terrain.marker} next to the dig`)
+    if (terrain.skip === 'kept') recordKept(f, h, terrain.kept)
+    shiftBumpSkip(f, terrain.skip)
     return
-  }
-  if (leak === 'water') {
-    shiftBumpSkip(f, 'water')
-    return
-  }
-  const name = blockNameAt(bot, new Vec3(h.x, y, h.z))
-  // Sweep bumps carry our own pillar dirt/cobble: let SWEEP_MATS past the
-  // allowlist (cobblestone is not diggable for ordinary bumps), and so do
-  // lone 1x1 pillar cells of scaffold fill (vewo.7). All other gates below
-  // (structure, liquid, under-feet) still apply.
-  const pillar = PILLAR_MATS.has(name) && lonePillar(bot, ctx, h.x, y, h.z)
-  if (!isDiggable(name) && !(h.sweep && SWEEP_MATS.has(name)) && !pillar) {
-    recordKept(f, h, name) // ore, wood, built: keep valuables, keep houses
-    shiftBumpSkip(f, 'kept')
-    return
-  }
-  if (h.gateY !== y) {
-    const marker = structureNear(bot, h.x, y, h.z)
-    if (marker) {
-      console.log(`flat bump ${h.x},${h.z} kept: ${marker} next to the dig`)
-      recordKept(f, h, marker)
-      shiftBumpSkip(f, 'kept')
-      return
-    }
-    h.gateY = y
   }
   const selfThreat = threatenedSelf(bot, h.x, y, h.z)
   const playerThreat = threatenedByPlayer(bot, h.x, y, h.z)
@@ -2405,24 +2471,11 @@ function shaveTick(bot, ctx, f, bp) {
     else rotateBump(f)
     return
   }
-  let block = null
-  try { block = bot.blockAt(new Vec3(h.x, y, h.z)) } catch (_) { block = null }
-  if (!block) {
-    deferBump(f, h)
-    if (h.def > HOLE_DEFERS) shiftBumpSkip(f, 'unreachable')
-    else rotateBump(f)
-    return
-  }
-  let diggable = true
-  try { diggable = typeof bot.canDigBlock === 'function' ? bot.canDigBlock(block) : true } catch (_) { diggable = false }
-  if (!diggable) {
+  if (!shaveDiggable(bot, block)) {
     shiftBumpSkip(f, 'refused')
     return
   }
-  // House footprint (box + apron) beats the lone-pillar exemption, like the
-  // bed/castle/yard rules: the own-scaffold ctx would pass it above site.y.
-  const asPillar = pillar && !util.inHouseFootprint(ctx && ctx.home, block.position)
-  const shaveDeny = denyReason(bot, block, asPillar ? pillarCtx(ctx, h.x, y, h.z) : ctx) // idkcraft-drq: shave terrain, not houses
+  const shaveDeny = shaveDenied(bot, ctx, block, terrain.pillar)
   if (shaveDeny) {
     logDeny(block, shaveDeny)
     shiftBumpSkip(f, 'protected')

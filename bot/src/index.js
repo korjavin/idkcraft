@@ -525,13 +525,23 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
 
   let timer = null
   let destroyed = false
+  let scheduledTick = false
+  let shaveWake = null
+  ctx.wakeFlatShave = (flat) => {
+    if (destroyed || (!timer && !scheduledTick) || ctx.flat !== flat || flat.parked || ctx.paused) return
+    shaveWake = flat
+    // Keep the ordinary arbitration, including safety reflexes and newer
+    // orders. Only a completed shave dig advances this scheduled wake.
+    if (timer) scheduleNext(true)
+  }
   // Per-tick fast-cadence flag, reset by runTick; the parked/alone blocks set
   // it and the finally reads it. inFlight serialises ticks, so one per ticker.
   let reflexFast = false
   function scheduleNext(fast) {
     if (destroyed) return
     if (timer) { clearTimeout(timer); timer = null }
-    const delay = fast ? tickMs : idleTickMs
+    const wake = shaveWake && ctx.flat === shaveWake && !shaveWake.parked && !ctx.paused
+    const delay = wake ? Math.min(tickMs, 50) : (fast ? tickMs : idleTickMs)
     const due = performance.now() + delay
     timer = setTimeout(() => { timer = null; void tick(true, Math.max(0, performance.now() - due)) }, delay)
     if (timer && typeof timer.unref === 'function') timer.unref()
@@ -563,6 +573,8 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
   async function runTick(scheduled, timing) {
     if (inFlight) { scheduleNext(lastVisible); return { decision: null, calledBrain: false } }
     inFlight = true
+    scheduledTick = scheduled
+    shaveWake = null
     tickTiming = timing
     ctx.temporaryEgressHeld = enclosed.quarryHeld(bot, ctx)
     const shaftHeld = await tickPrelude()
@@ -721,6 +733,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
     } finally {
       tickTiming = null
       inFlight = false
+      scheduledTick = false
       // A body in water ticks fast even parked: the breath trigger window
       // (oxygen 10 → 0 ≈ 7.5 s) is shorter than one 10 s idle tick, so a
       // slow first check can come after the lungs are already empty
