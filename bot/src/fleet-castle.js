@@ -20,6 +20,19 @@ function memberIndex(bot) {
   return Math.max(0, roster().indexOf(bot.username))
 }
 
+function placementSlot(bot) {
+  const names = roster()
+  const own = names.indexOf(bot.username)
+  const pos = bot.entity?.position
+  if (own < 0 || !pos) return null
+  for (const name of names) {
+    if (name === bot.username) continue
+    const peer = bot.players?.[name]?.entity?.position
+    if (peer && Math.hypot(peer.x - pos.x, peer.y - pos.y, peer.z - pos.z) <= 12) return { index: own, size: names.length }
+  }
+  return null
+}
+
 function location(bot) {
   const memoryWorld = worldKey(bot)
   const dimension = bot.game?.dimension
@@ -135,4 +148,4 @@ function isCurrent(bot, st) {
   return role(bot) === 'member' && status(bot, st) === 'current'
 }
 
-module.exports = { role, memberIndex, begin, filename, read, publish, noteSearch, lastSearch, retire, cancelSearch, ticketOf, status, isCurrent }
+module.exports = { role, memberIndex, placementSlot, begin, filename, read, publish, noteSearch, lastSearch, retire, cancelSearch, ticketOf, status, isCurrent }
