@@ -1203,7 +1203,7 @@ function optionalFillWitness(bot, cell, reserved, now) {
   return false
 }
 
-function fleetPrepChoice(bot, ctx, st, list, now, placementMember = 0) {
+function fleetPrepChoice(bot, ctx, st, list, now) {
   const columns = new Set()
   const pos = bodyPos(bot)
   const distance = c => pos ? (c.x + 0.5 - pos.x) ** 2 + (c.y - pos.y) ** 2 + (c.z + 0.5 - pos.z) ** 2 : 0
@@ -1276,7 +1276,7 @@ function fleetPrepChoice(bot, ctx, st, list, now, placementMember = 0) {
   const existingWait = waiting
   if (!waiting && optional) { waiting = optional; reason = 'optional yard grading' }
   if (ctx.castlePrep) ctx.castlePrep.departure = waiting && !job && !(ctx.castlePrep.departureRetryAt > now) ? projectDeparture(bot, ctx, access, policy) : null
-  let independent = waiting && independentStructure(bot, ctx, st, columns, now, access, policy, placementMember)
+  let independent = waiting && independentStructure(bot, ctx, st, columns, now, access, policy)
   const hooks = accessHooks(bot, ctx, st, columns, policy)
   let offer = !optional && waiting && wallAccess.plan(bot, ctx, st, independent, columns, policy, hooks, access, now)
   if (waiting && !offer && !independent.funded) {
@@ -1320,7 +1320,7 @@ function plankSpaceAllowed(bot, ctx, p, policy, estates, reserved) {
 }
 
 // Use the lowest funded stone or plank course without clearing a face or stand.
-function independentStructure(bot, ctx, st, prepColumns, now, access, policy, member) {
+function independentStructure(bot, ctx, st, prepColumns, now, access, policy) {
   const { reserved } = access
   const attempts = buildOptions.current(ctx, st, now)
   if (attempts) for (const [idx, entry] of attempts.targets) {
@@ -1340,7 +1340,14 @@ function independentStructure(bot, ctx, st, prepColumns, now, access, policy, me
   const woodSpace = (stock.planks || stock.frame) && (p => plankSpaceAllowed(bot, ctx, p, policy, estates, reserved))
   const walkable = placementWalkStand(bot, ctx, access, policy, estates)
   const transit = constructionWalkStand(bot, ctx, access, policy, estates, walkable)
-  let choice = independentCourse(bot, ctx, st, prepColumns, now, access, policy, stock, woodSpace, transit, member)
+  const slot = fleetCastle.placementSlot(bot)
+  // Both the target and the approach endpoint have the same roster preference.
+  // Coordinate membership does not change with a worker's distance or view.
+  const prefer = slot && (p => {
+    const offset = p.x - st.site.x + p.z - st.site.z
+    return ((offset % slot.size) + slot.size) % slot.size === slot.index
+  })
+  let choice = independentCourse(bot, ctx, st, prepColumns, now, access, policy, stock, woodSpace, transit, prefer)
   const pos = bodyPos(bot)
   if (stock.planks && pos) {
     const feet = new Vec3(Math.floor(pos.x), Math.floor(pos.y), Math.floor(pos.z))
@@ -1351,7 +1358,7 @@ function independentStructure(bot, ctx, st, prepColumns, now, access, policy, me
     }
   }
   // The existing stone fetch is useful when the supplied wood cannot be laid.
-  if (woodSpace && !fundedStone && !choice.cell) choice = independentCourse(bot, ctx, st, prepColumns, now, access, policy, stock, null, transit, member)
+  if (woodSpace && !fundedStone && !choice.cell) choice = independentCourse(bot, ctx, st, prepColumns, now, access, policy, stock, null, transit, prefer)
   if (!choice.cell && attempts?.targets.size) {
     const { cell, after, tried } = attempts.targets.values().next().value
     return { ...choice, attempt: `${cell.kind} at ${cell.x} ${cell.y} ${cell.z} still ${after.name} after ${tried.length} placement attempt${tried.length === 1 ? '' : 's'}` }
@@ -1359,7 +1366,7 @@ function independentStructure(bot, ctx, st, prepColumns, now, access, policy, me
   return choice
 }
 
-function independentCourse(bot, ctx, st, prepColumns, now, access, policy, stock, woodSpace, walkable, member) {
+function independentCourse(bot, ctx, st, prepColumns, now, access, policy, stock, woodSpace, walkable, prefer) {
   const cache = ctx?.castlePrep
   const pos = bodyPos(bot)
   if (!cache || !pos) return { gate: 'position or local terrain unreadable' }
@@ -1422,22 +1429,20 @@ function independentCourse(bot, ctx, st, prepColumns, now, access, policy, stock
     const near = options.sort((a, b) => (b.cell.idx === pinned) - (a.cell.idx === pinned) ||
       distance(a.cell) - distance(b.cell) || a.cell.idx - b.cell.idx)
     const workable = []
-    const choices = []
-    const stands = new Set()
+    let fallback = null
     let spareStands = FLEET_CANDIDATES
     let spareRoutes = FLEET_CANDIDATES
-    const add = choice => {
-      if (choice.cell.idx === pinned || !choice.funded) return choice
-      if (choice.approach) {
-        const key = `${choice.stand.x},${choice.stand.y},${choice.stand.z}`
-        if (stands.has(key)) return null
-        stands.add(key)
-      }
-      choices.push(choice)
-      return choices.length > member ? choices[member] : null
+    const matching = choice => !prefer || (prefer(choice.cell) && (!choice.approach || prefer(choice.stand)))
+    const select = choice => {
+      if (choice.cell.idx === pinned || !choice.funded || matching(choice)) return choice
+      if (!fallback || (prefer(choice.cell) && !prefer(fallback.cell))) fallback = choice
+      return null
     }
     for (const { cell: c, target } of near) {
-      if (choices.length && spareStands-- <= 0) break
+      if (fallback) {
+        if (spareStands-- <= 0) break
+        if (!prefer(c)) continue
+      }
       const hold = st.blocked?.[bkey(st, c.idx)]
       if (hold?.retired || hold?.until > now) { gate ??= hold.why || 'cell cooling down'; continue }
       const visible = stoneStance.seesTop(bot, pos, c)
@@ -1462,9 +1467,10 @@ function independentCourse(bot, ctx, st, prepColumns, now, access, policy, stock
       if (entry) result.standAllowed = p => buildOptions.allowed(entry, undefined, p)
       const proof = visible && (!result.standAllowed || result.standAllowed(feet)) && (!wood || woodSpace(feet)) && footing(c, feet)
       if (proof) {
-        const selected = add(standing(result, feet, proof))
+        const selected = select(standing(result, feet, proof))
         if (selected) {
           if (!selected.funded || workable[0]?.cell.idx !== pinned) return selected
+          fallback = selected
           break
         }
         continue
@@ -1473,32 +1479,37 @@ function independentCourse(bot, ctx, st, prepColumns, now, access, policy, stock
     }
     for (const result of workable) {
       const c = result.cell
-      if (c.idx !== pinned && (choices.length > member || (choices.length && spareRoutes-- <= 0))) break
+      if (c.idx !== pinned && fallback) {
+        if (matching(fallback) || spareRoutes-- <= 0) break
+        if (!prefer?.(c)) continue
+      }
       area ||= stoneStance.connected(bot, cache, pos, walkable, st.site, blueprint.siteDimensions(st.rot, st.blueprintVersion), cache.departure)
       if (!(area.misses.get(c.idx) > now)) {
         const allowed = p => (!result.standAllowed || result.standAllowed(p)) && (!result.woodSpace || result.woodSpace(p))
+        const stancePreference = result.funded && prefer?.(c) ? prefer : null
+        const nearest = (from, suitable) => stoneStance.nearest(bot, from, pos, c, p => allowed(p) && suitable(p), undefined, stancePreference)
         const keep = c.idx === pinned && area.visited.has(`${pinnedStand.x},${pinnedStand.y},${pinnedStand.z}`) &&
           stoneStance.seesTop(bot, pinnedStand.offset(0.5, 0, 0.5), c) && allowed(pinnedStand) && footing(c, pinnedStand)
-        const stand = keep ? pinnedStand : stoneStance.nearest(bot, area, pos, c, p => allowed(p) && footing(c, p))
+        const stand = keep ? pinnedStand : nearest(area, p => footing(c, p))
         if (stand) {
           const proof = footing(c, stand)
           const natural = c.kind === 'stone' && !independentStoneStand(bot, st, c, stand, prepColumns)
           const ordinary = c.kind !== 'frame' && proof === true && !natural
           if (proof && stoneStance.routeClear(bot, area, pos, stand, ordinary ? walkable : deckWalk)) {
-            const selected = add(standing(result, stand, proof, area))
+            const selected = select(standing(result, stand, proof, area))
             if (selected) return selected
             continue
           }
           if (ordinary) {
             // Re-flood on the next read. Never dispatch the stale walk.
             cache.stoneWalkArea = null
-            if (choices.length) return choices[member % choices.length]
+            if (fallback) return fallback
             return { gate: 'connected approach changed' }
           }
           if (c.kind !== 'frame') {
-            const alternate = stoneStance.nearest(bot, area, pos, c, p => allowed(p) && independentStoneStand(bot, st, c, p, prepColumns))
+            const alternate = nearest(area, p => independentStoneStand(bot, st, c, p, prepColumns))
             if (alternate && stoneStance.routeClear(bot, area, pos, alternate, walkable)) {
-              const selected = add(standing(result, alternate, true, area))
+              const selected = select(standing(result, alternate, true, area))
               if (selected) return selected
               continue
             }
@@ -1508,11 +1519,11 @@ function independentCourse(bot, ctx, st, prepColumns, now, access, policy, stock
           const scope = [...reserved].join('|')
           if (cache.rootedDeckWalk?.scope !== scope) cache.rootedDeckWalk = { scope }
           const strict = stoneStance.connected(bot, cache.rootedDeckWalk, pos, deckWalk, st.site, blueprint.siteDimensions(st.rot, st.blueprintVersion), cache.departure)
-          const alternate = stoneStance.nearest(bot, strict, pos, c, p => allowed(p) && footing(c, p))
+          const alternate = nearest(strict, p => footing(c, p))
           if (alternate) {
             const alternateProof = footing(c, alternate)
             if (alternateProof && stoneStance.routeClear(bot, strict, pos, alternate, deckWalk)) {
-              const selected = add(standing(result, alternate, alternateProof, strict))
+              const selected = select(standing(result, alternate, alternateProof, strict))
               if (selected) return selected
               continue
             }
@@ -1523,7 +1534,7 @@ function independentCourse(bot, ctx, st, prepColumns, now, access, policy, stock
       }
       noStand = true
     }
-    if (choices.length) return choices[member % choices.length]
+    if (fallback) return fallback
   }
   return { gate: noStand ? 'no connected stance with a clear support face' : gate || 'all stone course targets already laid or in pending prep columns' }
 }
@@ -5684,12 +5695,11 @@ function castle(bot, ctx) {
   if (ctx.castleCarry && stow(bot, ctx, st, now)) return
   if (st.phase === 'prep') {
     let list = prepTargets(bot, ctx, st, now)
-    const placementMember = st.fleetProject ? fleetCastle.memberIndex(bot) : 0
-    let choice = st.fleetProject && fleetPrepChoice(bot, ctx, st, list, now, placementMember)
+    let choice = st.fleetProject && fleetPrepChoice(bot, ctx, st, list, now)
     if (choice && !choice.cell && !choice.waiting && !ctx.castlePrep.unknown && ctx.castlePrep.at !== now) {
       // A site can change after the cached scan. Verify before claiming ready.
       list = prepTargets(bot, ctx, st, now, true)
-      choice = fleetPrepChoice(bot, ctx, st, list, now, placementMember)
+      choice = fleetPrepChoice(bot, ctx, st, list, now)
     }
     if (ctx.fleetCastleWalk?.cap && (!choice?.approvedCap || choice.cell.idx !== ctx.fleetCastleWalk.cap.cell.idx)) stopStoneWalk(bot, ctx)
     const departing = ctx.fleetCastleWalk

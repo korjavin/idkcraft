@@ -203,15 +203,18 @@ function pathFromOrigin(area, stand) {
   return path.reverse()
 }
 
-function nearest(bot, area, pos, cell, suitable, visible = seesTop) {
-  let stand = null, best = Infinity
+function nearest(bot, area, pos, cell, suitable, visible = seesTop, prefer = null) {
+  let stand = null, best = Infinity, preferred = false
   for (let x = cell.x - 4; x <= cell.x + 4; x++) for (let z = cell.z - 4; z <= cell.z + 4; z++) {
     for (const p of area.byColumn.get(x + ',' + z) || []) {
       const dx = p.x + 0.5 - pos.x, dy = p.y - pos.y, dz = p.z + 0.5 - pos.z
       const distance = dx * dx + dy * dy + dz * dz
-      if (distance < best && visible(bot, p.offset(0.5, 0, 0.5), cell) && suitable(p)) {
+      const priority = !!prefer?.(p)
+      if ((priority && !preferred || priority === preferred && distance < best) &&
+          visible(bot, p.offset(0.5, 0, 0.5), cell) && suitable(p)) {
         best = distance
         stand = p
+        preferred = priority
       }
     }
   }

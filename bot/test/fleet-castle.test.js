@@ -764,15 +764,22 @@ function heldGroundCourse(t, yaw = Math.PI, workers = 1) {
   return { c, st, ground, log, yard, pos, put, tick, stones, dependent, members }
 }
 
-for (const yaw of [Math.PI, Math.PI / 2]) {
-  test(`supplied fleet workers spread independent masonry placements at yaw ${yaw}`, async t => {
+const lineFormation = [[13, 7], [13, 8], [13, 9], [13, 10]]
+const placementFormations = {
+  line: lineFormation,
+  'reversed line': [...lineFormation].reverse(),
+  compact: [[13, 9], [14, 9], [13, 10], [14, 10]],
+}
+for (const [shape, positions] of Object.entries(placementFormations)) for (const yaw of [Math.PI, Math.PI / 2]) {
+  test(`supplied fleet workers spread independent masonry placements in ${shape} at yaw ${yaw}`, async t => {
     const { st, yard, pos, members } = heldGroundCourse(t, yaw, names.length)
     const { promise: deliver, resolve: deliverAll } = Promise.withResolvers()
     t.after(deliverAll)
     const pending = new Map()
     for (const [i, member] of members.entries()) {
       const { bot } = member
-      bot.entity.position = pos(13, 0, 7 + i).offset(0.5, 0, 0.5)
+      const [x, z] = positions[i]
+      bot.entity.position = pos(x, 0, z).offset(0.5, 0, 0.5)
       bot.entity.onGround = true
       for (const other of members) {
         if (other !== member) bot.players[other.bot.username] = { username: other.bot.username, entity: other.bot.entity }
@@ -843,6 +850,10 @@ test('one active fleet worker falls back to the lone viable cell and revalidates
   const target = castle.peek(bot, st, Date.now(), ctx).independent.cell
   assert.ok(stones.some(c => c.idx === target.idx))
   for (const other of stones) if (other.idx !== target.idx) put(other, 'chest')
+  const peer = members[0].bot.username
+  // This visible roster slot is still parked, including when it occupies a
+  // selected stance. The last slot can work outside its preferred cells.
+  bot.players[peer] = { username: peer, entity: { position: origin.offset(-4, 0, 0) } }
   const tick = async () => {
     assert.equal((await ticker.tick()).decision?.action, 'castle')
     await new Promise(resolve => setImmediate(resolve))
@@ -850,13 +861,12 @@ test('one active fleet worker falls back to the lone viable cell and revalidates
   await tick()
   const first = ctx.fleetCastleWalk
   assert.equal(first?.stone, target.idx)
-  const peer = members[0].bot.username
   const block = new Vec3(first.goal.x + 0.5, first.goal.y, first.goal.z + 0.5)
   bot.players[peer] = { username: peer, entity: { position: block } }
   await tick()
   assert.notEqual(bot.pathfinder.goal, first.goal, 'a visible peer invalidates the occupied approach')
   assert.deepEqual(bot.placed, [])
-  delete bot.players[peer]
+  bot.players[peer].entity.position = origin.offset(-4, 0, 0)
   for (let i = 0; i < 6 && !ctx.fleetCastleWalk; i++) await tick()
   const goal = ctx.fleetCastleWalk?.goal
   assert.ok(goal)
