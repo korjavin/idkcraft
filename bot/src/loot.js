@@ -47,7 +47,7 @@ function end(ctx, left, bot) {
 }
 
 // true = loot owns this tick's body. danger: hostile close / fleeing.
-function tick(bot, ctx, danger) {
+function tick(bot, ctx, danger, defer) {
   const now = Date.now()
   const s = bot._lootSwung
   if (s && now - s.at > SWING_FRESH_MS) bot._lootSwung = null
@@ -67,6 +67,7 @@ function tick(bot, ctx, danger) {
   if (danger || now - L.at > LOOT_MS) return end(ctx, drops.length, bot)
   // Drops spawn at the death, before the corpse entity is removed: none now means none.
   if (!drops.length) { if (!L.seen.size) { ctx.loot = null; return false } return end(ctx, 0, bot) }
+  if (defer?.()) return false
   const bp = bot.entity.position
   drops.sort((a, b) => a.position.distanceTo(bp) - b.position.distanceTo(bp))
   const d = drops[0].position

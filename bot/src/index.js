@@ -644,8 +644,12 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
         console.log(`decision source=escalation action=unstick sprint=false dist=none ${pathSuffix()}`)
         return { decision: { action: 'unstick', sprint: false, source: 'escalation' }, calledBrain }
       }
-      // Post-kill loot: walk over the drops before the step hunts on; a near hostile ends it.
-      if (loot.tick(bot, ctx, shaftHeld || urgentFight(state) || !!(state.hostile && state.hostile_distance < 10) || !!ctx.retreat)) {
+      // A checked durable return dispatches through enclosed above. While a
+      // live quarry owns the route, optional loot must leave its body and
+      // inventory alone, including when a new order takes over the return.
+      const deferLoot = () => castleQuarry.active(bot, ctx) || castleQuarry.supplyApproachActive(ctx) ||
+        (ctx.castle?.quarryEntrance && ['comehome', 'gocastle', 'lead', 'bring', 'flat', 'deforest'].includes(ctx.body?.owner))
+      if (loot.tick(bot, ctx, shaftHeld || urgentFight(state) || !!(state.hostile && state.hostile_distance < 10) || !!ctx.retreat, deferLoot)) {
         cancelCapacityBank(bot, ctx)
         deforest.pause(ctx)
         console.log(`decision source=reflex action=loot sprint=false dist=none ${pathSuffix()}`)
