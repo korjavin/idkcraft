@@ -112,6 +112,37 @@ it('an actual peer read redirects one food walk and lets two readers eat without
   assert.equal(readdir.mock.callCount(), 0, 'unchanged tick reuses both cached sources')
 })
 
+it('partial wheat does not pin survival recovery to wheat at the next chest', async t => {
+  const { client, activate, advance, counts, opens } = fixture(t)
+  const wheat = pos(3), pantry = pos(7), unchecked = pos(10)
+  const { bot, ctx, inventory } = client('Reader')
+  activate('Reader')
+  counts(wheat, [{ name: 'wheat', count: 2, type: 1 }])
+  counts(pantry, [{ name: 'bread', count: 20, type: 2 }])
+  counts(unchecked, [])
+  ctx.chests = [{ ...wheat }, { ...pantry }, { ...unchecked }]
+  // The earlier walk failed, but the next chest is in reach with line of
+  // sight once the bot visits the wheat chest.
+  ctx.foodChestRoutes = [{ ...pantry, foodNoPathAt: Date.now() - 10 }]
+  bot.canSeeBlock = () => true
+  ctx.stepStatus = 'running'
+  food.run(bot, ctx)
+  assert.equal(key(bot.pathfinder.goal), key(wheat))
+  bot.entity.position = wheat
+  food.run(bot, ctx)
+  await ticked()
+  assert.deepEqual(inventory.map(({ name, count }) => [name, count]), [['wheat', 2]])
+
+  for (let i = 0; i < 12 && ctx.stepStatus === 'running'; i++) {
+    advance(1000)
+    food.run(bot, ctx)
+    await ticked()
+  }
+  assert.deepEqual(opens, [['Reader', key(wheat)], ['Reader', key(pantry)]])
+  assert.deepEqual(inventory.map(({ name, count }) => [name, count]), [['wheat', 2], ['bread', food.HUNGRY_WANT]])
+  assert.equal(ctx.stepStatus, 'done')
+})
+
 it('newest inspected stock beats sightings and defaults, but never overrides the reader’s own failed route', async t => {
   const { file, client, activate, advance, counts, terrain, legacy } = fixture(t)
   const dry = pos(3), pantry = pos(9), replacement = pos(14), bad = pos(16)
