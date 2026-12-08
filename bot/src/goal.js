@@ -3794,7 +3794,8 @@ async function decide(bot, ctx, timing) {
   // The ordinary stone leg checks the bank first. A failed quarry entrance
   // can be bypassed only by the same verified prep-supply approach scout.
   const stoneFailure = ctx.stepFail?.castlefetch
-  if (!prepWaiting && facts.castle === 'stone-none' && ctx.castleWord?.prepWait && ctx.castleWord.kind === 'stone' &&
+  if (!prepWaiting && prev === 'castlefetch' && finished && status === stoneFailure?.status &&
+      facts.castle === 'stone-none' && ctx.castleWord?.prepWait && ctx.castleWord.kind === 'stone' &&
       !capacityOrder && !needsFood(facts) && !threatNear(bot) && fleetPrepWaiting(bot, ctx, true) &&
       Date.now() - stoneFailure?.at < STONE_SCOUT_WAIT_MS &&
       require('./behaviours/castlefetch').prepEntranceHold(bot, ctx)) {
@@ -3806,7 +3807,7 @@ async function decide(bot, ctx, timing) {
     if (prepResult?.state === 'searching') {
       stoneScoutWaits.set(ctx, { boundary, failure: stoneFailure })
       reportFleetPrep(bot, ctx, prepResult)
-      return { action: 'idle', sprint: false, source: 'goal-fsm' }
+      return { action: 'idle', sprint: false, source: 'fleet-prep-scout' }
     }
   }
   if (prepWaiting && !lowHpGated(bot, facts, ctx) && !threatNear(bot)) {

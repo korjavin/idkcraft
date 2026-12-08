@@ -852,7 +852,7 @@ test('ordinary stone demand checks an empty bank, then uses a witnessed approach
 })
 
 test('ordinary entrance scouting releases its stationary wait', async t => {
-  for (const reason of ['exhausted', 'deferred', 'deadline', 'material', 'hunger', 'dusk', 'flat']) await t.test(reason, async st => {
+  for (const reason of ['exhausted', 'deferred', 'deadline', 'material', 'hunger', 'dusk', 'flat', 'newer step']) await t.test(reason, async st => {
     const f = leafQuarry(st, 1)
     let word = 'stone-none'
     castle.menuFact.mock.mockImplementation(() => {
@@ -863,7 +863,11 @@ test('ordinary entrance scouting releases its stationary wait', async t => {
     st.mock.method(quarry, 'supplyOffer', () => { calls++; return { state, reason: 'test-scout' } })
     for (let i = 0; i < 60 && !calls; i++) await f.dispatch(1000)
     assert.equal(calls, 1)
-    assert.equal((await f.dispatch(1000)).action, 'idle')
+    const llmOrders = require('../src/llm-orders')
+    st.mock.method(llmOrders, 'shouldChoose', pick => pick === 'idle')
+    const ask = st.mock.method(llmOrders, 'ask', () => {})
+    assert.deepEqual(await f.dispatch(1000), { action: 'idle', sprint: false, source: 'fleet-prep-scout' })
+    assert.equal(ask.mock.callCount(), 0)
     assert.equal(calls, 2)
     assert.deepEqual(f.goals, [])
     assert.deepEqual(f.cuts, [])
@@ -877,11 +881,16 @@ test('ordinary entrance scouting releases its stationary wait', async t => {
       f.bot.players.Owner = { username: 'Owner', entity: { position: f.entry.offset(0.5, 0, 0.5) } }
       assert.match(f.ticker.setFlat({ radius: 64, explicit: true, by: 'Owner' }), /scanning/)
     }
+    if (reason === 'newer step') {
+      require('../src/step').nextStepGen(f.ctx)
+      f.ctx.step = 'forage'
+      f.ctx.stepStatus = 'running'
+    }
     const decision = await f.dispatch(reason === 'deadline' ? 20_000 : 1000)
-    assert.notEqual(decision.action, 'idle')
+    assert.notEqual(decision.source, 'fleet-prep-scout')
     assert.ok(!f.ctx.castleFetch?.prepSupply)
     assert.deepEqual(f.cuts, [])
-    if (['deadline', 'material', 'hunger', 'dusk', 'flat'].includes(reason)) assert.equal(calls, 2)
+    if (['deadline', 'material', 'hunger', 'dusk', 'flat', 'newer step'].includes(reason)) assert.equal(calls, 2)
     if (reason === 'flat') assert.equal(decision.action, 'flat')
   })
 })
