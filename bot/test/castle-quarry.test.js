@@ -1359,9 +1359,24 @@ test('ordinary quarry defends itself and gives the funded return priority over p
     if (route === 'invalid') {
       assert.equal(ctx.stepStatus, 'failed:quarry-return-blocked')
       assert.equal(ctx.castle.quarryEntrance, entryReceipt)
-      let action
-      for (let n = 0; n < 20 && action !== 'loot'; n++) action = (await f.dispatch(100)).action
-      assert.equal(action, 'loot', 'an unusable saved entrance does not reserve the body')
+      // Bound the fresh verification to two connected stances. Force the
+      // scan to spend one node per tick, independent of CI runner speed.
+      const feet = bot.entity.position.floored()
+      const end = feet.offset(0, 0, 1)
+      f.open(end)
+      f.put(end.offset(0, -1, 0), 'bedrock')
+      const walls = [feet.offset(0, 0, -1), end.offset(0, 0, 1),
+        feet.offset(-1, 0, 0), feet.offset(1, 0, 0), end.offset(-1, 0, 0), end.offset(1, 0, 0)]
+      const floodedFloor = entry.offset(0, -1, 0)
+      for (const wall of walls) for (const dy of [-1, 0, 1]) {
+        const cell = wall.offset(0, dy, 0)
+        if (!cell.equals(floodedFloor)) f.put(cell, 'bedrock')
+      }
+      let cpu = 0
+      st.mock.method(require('node:perf_hooks').performance, 'now', () => (cpu += 9))
+      assert.equal((await f.dispatch(100)).action, 'enclosed')
+      assert.equal(tossed, 0)
+      assert.equal((await f.dispatch(100)).action, 'loot', 'an unreachable saved entrance releases the body after the scan')
       assert.equal(ctx.castle.quarryEntrance, entryReceipt)
       return
     }
