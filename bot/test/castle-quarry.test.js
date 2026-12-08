@@ -742,6 +742,153 @@ test('ordinary fleet work continues past a saved peer estate to a legal face', a
   assert.equal(f.ctx.castle.quarryEntrance, undefined)
 })
 
+function leafQuarry(t, side, raised = false) {
+  const f = idleQuarry(t)
+  const { entry, bot } = f
+  for (let x = -10; x <= 10; x++) for (let z = -10; z <= 10; z++) {
+    for (let y = -1; y <= 20; y++) f.put(entry.offset(x, y, z), 'bedrock')
+  }
+  const dy = Number(raised)
+  const ground = [entry, entry.offset(side, 0, 0), entry.offset(2 * side, dy, 0), entry.offset(3 * side, dy, 0)]
+  for (const p of ground) f.open(p)
+  const leaves = raised ? ground.slice(1, 3) : ground.slice(0, 3)
+  for (const p of leaves) f.put(p, 'leaf_litter')
+  const decoy = entry.offset(-2 * side, 0, 0)
+  f.open(entry.offset(-side, 0, 0))
+  f.put(entry.offset(-side, 0, 0), 'leaf_litter')
+  f.open(decoy, 20)
+  f.open(decoy.offset(0, 0, -1), 20)
+  const landing = ground.at(-1).offset(0, 0, -1)
+  const ear = landing.offset(0, 0, -1)
+  const seam = ear.offset(side, 0, 0)
+  for (const p of [landing, ear]) f.open(p, 20)
+  f.put(seam, 'andesite')
+  const read = bot.blockAt.bind(bot)
+  bot.blockAt = (p) => {
+    const b = read(p)
+    if (b?.name === 'leaf_litter') return { ...b, stateId: 60, boundingBox: 'empty', shapes: [], getProperties: () => ({ waterlogged: false }) }
+    return b
+  }
+  return { ...f, ground, leaves, landing, ear, rock: seam }
+}
+
+for (const [name, side, raised] of [['covered origin and level turn', 1, false], ['clear outdoor origin and uphill approach', -1, true]]) {
+  test(`ordinary fleet prep finds stone past a dry leaf-litter ${name}`, async t => {
+    const f = leafQuarry(t, side, raised)
+    if (raised) {
+      f.open(f.entry, 20)
+      f.open(f.entry.offset(0, 0, 1), 20) // a strict outdoor component has no cuts to offer
+    }
+    let sawSupply = false
+    let entrance
+    for (let i = 0; i < 80 && !f.ctx.fleetCastleWalk; i++) {
+      const decision = await f.dispatch(100)
+      sawSupply ||= decision.action === 'castlefetch'
+    }
+    const offer = f.ctx.castleFetch?.prepSupply?.offer
+    assert.ok(sawSupply && offer?.approach)
+    assert.ok(offer.approach.length >= 5, 'the closer air-only decoy does not end the scout')
+    assert.ok(offer.approach.some(p => f.bot.blockAt(p).name === 'leaf_litter'))
+    entrance = offer.entry
+    assert.equal(f.bot.blockAt(entrance).name, 'air')
+    assert.equal(f.ctx.castle.quarryEntrance, undefined, 'walking has no durable quarry state')
+    assert.deepEqual(f.cuts, [])
+    for (let i = 0; i < 250 && !isFinished(f.ctx.stepStatus); i++) await f.dispatch(100)
+    assert.equal(f.ctx.stepStatus, 'done')
+    assert.deepEqual(f.cuts.map(c => k(c.p)), [k(f.rock)])
+    assert.equal(f.items[1].count, 1)
+    assert.equal(k(f.bot.entity.position.floored()), k(entrance))
+    assert.equal(f.ctx.castle.quarryEntrance, undefined)
+    for (const p of f.leaves) assert.equal(f.bot.blockAt(p).name, 'leaf_litter')
+    for (const g of f.goals) assert.deepEqual([g.flags.allowBreak, g.flags.allowBreakAnyway, g.flags.allowPlace], ['false', 'air', 'false'])
+  })
+}
+
+test('ordinary stone demand checks an empty bank, then uses a witnessed approach before the entrance hold expires', async t => {
+  const f = leafQuarry(t, 1)
+  const chest = f.entry.offset(0, 0, 1)
+  f.put(chest, 'chest')
+  f.ctx.castle.siteChest = chest
+  let opened = 0
+  f.bot.openChest = async () => ({ containerItems: () => { opened++; return [] }, close() {} })
+  castle.menuFact.mock.mockImplementation(() => {
+    f.ctx.castleWord = { kind: 'stone', left: 3, prepWait: true }
+    return 'stone-none'
+  })
+  assert.equal((await f.dispatch()).action, 'castlefetch')
+  assert.equal(f.ctx.stepPick.source, 'castle-rule')
+  let held = false
+  for (let i = 0; i < 80 && !f.ctx.fleetCastleWalk; i++) {
+    await f.dispatch(1000)
+    held ||= f.ctx.stepStatus === 'failed:quarry-no-entrance'
+  }
+  assert.ok(opened > 0, 'ordinary demand read the empty bank before quarry fallback')
+  assert.ok(held, 'the existing quarry rejected the initial non-air stance')
+  assert.ok(f.ctx.castleFetch?.prepSupply?.offer.approach, 'a verified route superseded the still-active entrance hold')
+  assert.ok(castlefetch.holdFor(f.bot, f.ctx, 'stone'))
+  for (let i = 0; i < 120 && !isFinished(f.ctx.stepStatus); i++) await f.dispatch(100)
+  assert.equal(f.ctx.stepStatus, 'done')
+  assert.deepEqual(f.cuts.map(c => k(c.p)), [k(f.rock)])
+  assert.equal(f.items[1].count, 1)
+  assert.equal(k(f.bot.entity.position.floored()), k(f.landing))
+})
+
+test('ordinary leaf-litter supply refuses stale transit or source before sending another waypoint', async t => {
+  for (const change of ['water', 'actor', 'source', 'stop', 'new step', 'no-source']) await t.test(change, async st => {
+    const f = leafQuarry(st, 1)
+    if (change === 'no-source') f.put(f.rock, 'bedrock')
+    for (let i = 0; i < 30 && !f.ctx.fleetCastleWalk && goal.fleetPrepResult(f.bot, f.ctx)?.state !== 'exhausted'; i++) await f.dispatch(100)
+    if (change === 'no-source') {
+      assert.equal(goal.fleetPrepResult(f.bot, f.ctx)?.reason, 'no-source')
+      assert.ok(!f.ctx.fleetCastleWalk)
+      assert.deepEqual(f.goals, [])
+    } else {
+      const path = f.ctx.castleFetch.prepSupply.offer.approach
+      assert.ok(path)
+      const next = new Vec3(path[2].x, path[2].y, path[2].z)
+      if (change === 'water') f.put(next, 'water')
+      if (change === 'actor') f.bot.players.peer = { username: 'peer', entity: { position: next.offset(0.5, 0, 0.5) } }
+      if (change === 'source') f.put(f.rock, 'air')
+      if (change === 'stop') {
+        const old = f.bot.pathfinder.goal
+        assert.ok(old)
+        f.ticker.stop()
+        assert.notEqual(f.bot.pathfinder.goal, old, 'stop cancels the existing native waypoint immediately')
+      }
+      if (change === 'new step') {
+        const unstick = require('../src/behaviours/unstick')
+        assert.ok(unstick.quarryBusy(f.ctx))
+        f.ctx.step = 'explore'
+        assert.ok(!unstick.quarryBusy(f.ctx), 'a stale approach cannot suppress recovery for newer work')
+        return
+      }
+      const before = f.goals.length
+      await f.dispatch()
+      assert.equal(f.goals.length, before)
+      if (change !== 'stop') assert.equal(f.ctx.stepStatus, 'failed:quarry-route-changed')
+    }
+    assert.deepEqual(f.cuts, [])
+    assert.equal(f.ctx.castle.quarryEntrance, undefined)
+  })
+})
+
+test('flat can preempt an approach while scanning and leaves any newer goal alone', async t => {
+  for (const newerGoal of [false, true]) await t.test(String(newerGoal), async st => {
+    const f = leafQuarry(st, 1)
+    for (let i = 0; i < 80 && !f.ctx.fleetCastleWalk; i++) await f.dispatch(100)
+    const approach = f.ctx.fleetCastleWalk?.goal
+    assert.ok(approach)
+    f.bot.players.Owner = { username: 'Owner', entity: { position: f.entry.offset(0.5, 0, 0.5) } }
+    assert.match(f.ticker.setFlat({ radius: 64, explicit: true, by: 'Owner' }), /scanning/)
+    const next = { newer: true }
+    if (newerGoal) f.bot.pathfinder.setGoal(next)
+    assert.equal((await f.dispatch()).action, 'flat')
+    assert.equal(f.bot.pathfinder.goal, newerGoal ? next : null)
+    assert.equal(f.ctx.fleetCastleWalk, null)
+    assert.deepEqual(f.cuts, [])
+  })
+})
+
 test('ordinary fleet work skips a drop that fails a witnessed pack constraint', async t => {
   const f = idleQuarry(t)
   const denied = f.entry.offset(1, 0, 0), allowed = f.entry.offset(-1, 0, 0)

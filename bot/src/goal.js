@@ -873,9 +873,9 @@ function castleBlocked(facts) {
 
 // Fleet prep may have a protected obstruction and no independent stone or access
 // work this tick. The castle executor rechecks those offers at the site.
-function fleetPrepWaiting(bot, ctx) {
+function fleetPrepWaiting(bot, ctx, missingStone = false) {
   const st = ctx?.castle
-  if (!st?.fleetProject || ctx.fleetPrepBlocked !== st || st.phase !== 'prep' || st.parked || !st.site ||
+  if (!st?.fleetProject || (!missingStone && ctx.fleetPrepBlocked !== st) || st.phase !== 'prep' || st.parked || !st.site ||
       !require('./behaviours/packroom').ordinaryStorageWork(ctx) ||
       (ctx.home?.ownerRequestedBuild && !ctx.home.built) || ctx.capacityBank || ctx.toolPrepActive ||
       (ctx.step !== 'castle' && (ctx.buildCellsInFlight || ctx.placeInFlight || ctx.digInFlight)) ||
@@ -3784,7 +3784,16 @@ async function decide(bot, ctx, timing) {
     }
     return { action: 'gocastle', sprint: false, source: 'goal-fsm' }
   }
-  if (fleetPrepWaiting(bot, ctx) && !lowHpGated(bot, facts, ctx) && !threatNear(bot)) {
+  const prepWaiting = fleetPrepWaiting(bot, ctx)
+  // The ordinary stone leg checks the bank first. A failed quarry entrance
+  // can be bypassed only by the same verified prep-supply approach scout.
+  if (!prepWaiting && facts.castle === 'stone-none' && ctx.castleWord?.prepWait && ctx.castleWord.kind === 'stone' &&
+      !lowHpGated(bot, facts, ctx) && !threatNear(bot) && fleetPrepWaiting(bot, ctx, true) &&
+      require('./behaviours/castlefetch').prepEntranceHold(bot, ctx)) {
+    const choice = chooseSupply()
+    if (choice) return choice
+  }
+  if (prepWaiting && !lowHpGated(bot, facts, ctx) && !threatNear(bot)) {
     const pinned = !!ctx.taskPlanStep
     ctx.taskPlanStep = null // only autonomous pins can reach this branch
     const choice = chooseSupply()
