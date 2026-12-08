@@ -1214,8 +1214,23 @@ function digFlight(bot, ctx, f, h, block) {
   const stand = { x, y, z }
   const key = ctx.lastGoalKey
   const owner = ctx.body?.owner
+  const dimension = bot.game?.dimension
   const stillOwned = () => ctx.flat === f && !f.parked && !ctx.paused && ctx.lastGoalKey === key &&
     ctx.body?.owner === owner && !ctx.lead && !ctx.bring && !ctx.comehome && !ctx.gocastle && !ctx.deforest
+  // The bridge calls this immediately before sending dig.start, after any tool or pause await.
+  const canDispatch = () => {
+    const bp = bot.entity?.position
+    if (!stillOwned() || f.phase !== 'shave' || f.bumps[0] !== h || h.y !== at.y ||
+        bot.game?.dimension !== dimension || !bp || bot.entity.onGround === false || !shaveInReach(bp, f, h, at.y)) return false
+    try {
+      if (bot.pathfinder.isMoving()) return false
+      const live = bot.blockAt(block.position)
+      if (!live || live.name !== block.name || live.stateId !== block.stateId) return false
+      const terrain = shaveTerrain(bot, ctx, h, live)
+      return !terrain.skip && !threatenedSelf(bot, at.x, at.y, at.z) && !threatenedByPlayer(bot, at.x, at.y, at.z) &&
+        shaveDiggable(bot, live) && !shaveDenied(bot, ctx, live, terrain.pillar)
+    } catch (_) { return false }
+  }
   console.log(`flat dig ${at.x},${at.y},${at.z}`)
   ;(async () => {
     let dug = false
@@ -1224,16 +1239,18 @@ function digFlight(bot, ctx, f, h, block) {
       // (forage.js pattern) keeps the job fast and banks the drops.
       let tool = null
       try { tool = bot.pathfinder && typeof bot.pathfinder.bestHarvestTool === 'function' ? bot.pathfinder.bestHarvestTool(block) : null } catch (_) { tool = null }
-      if (tool && typeof bot.equip === 'function' && (process.env.BOT_BODY !== 'baritone' || !toolPrep.requirement(block))) await bot.equip(tool, 'hand')
-      if (!stillOwned()) return
-      await bot.dig(block, undefined, undefined, stillOwned)
+      if (tool && typeof bot.equip === 'function' && (process.env.BOT_BODY !== 'baritone' || !toolPrep.requirement(block))) {
+        await bot.equip(tool, 'hand')
+        if (!canDispatch()) return
+      }
+      await bot.dig(block, undefined, undefined, canDispatch)
       f.blocks++
       h.pickup = at // walk the drop into the inventory (gather pattern)
       h.digStand = stand
       f.lastProgressTick = f.ticks
       dug = true
     } catch (e) {
-      if (!stillOwned()) return
+      if (!stillOwned() || e?.code === 'STALE_INTERACTION') return
       h.att++
       if (h.att >= DIG_ATTEMPTS) {
         console.log(`flat refused-dig ${at.x},${at.y},${at.z} att=${h.att} err=${shortErr(e)}`)
@@ -2201,6 +2218,31 @@ function shaveInReach(bp, f, h, y) {
   return !!h && y !== null && y > f.level && Math.hypot(bp.x - h.x, bp.y - y, bp.z - h.z) <= REACH_DIG
 }
 
+function shaveTerrain(bot, ctx, h, block) {
+  const { x, y, z } = block.position
+  if (isLiquidName(block.name)) return { skip: 'water' }
+  const liquid = liquidNear(bot, x, y, z)
+  if (liquid) return { skip: liquid }
+  // Sweep materials and lone scaffold pillars bypass the allowlist only.
+  const pillar = PILLAR_MATS.has(block.name) && lonePillar(bot, ctx, x, y, z)
+  if (!isDiggable(block.name) && !(h.sweep && SWEEP_MATS.has(block.name)) && !pillar) {
+    return { skip: 'kept', kept: block.name }
+  }
+  const marker = structureNear(bot, x, y, z)
+  return marker ? { skip: 'kept', kept: marker, marker } : { pillar }
+}
+
+function shaveDiggable(bot, block) {
+  try { return typeof bot.canDigBlock !== 'function' || bot.canDigBlock(block) } catch (_) { return false }
+}
+
+function shaveDenied(bot, ctx, block, pillar) {
+  // House footprint, bed, castle and yard protections beat the pillar exemption.
+  const { x, y, z } = block.position
+  const asPillar = pillar && !util.inHouseFootprint(ctx.home, block.position)
+  return denyReason(bot, block, asPillar ? pillarCtx(ctx, x, y, z) : ctx)
+}
+
 function shaveContinuation(bot, f, h, bp, y) {
   const s = h.digStand
   if (!s || !bp || bot.entity?.onGround === false || Math.hypot(s.x - bp.x, s.y - bp.y, s.z - bp.z) > MOVE_TOLERANCE) return false
@@ -2340,36 +2382,19 @@ function shaveTick(bot, ctx, f, bp) {
     shiftBumpDone(f)
     return
   }
-  const target = cellAt(bot, h.x, y, h.z)
-  if (target === 'liquid') {
-    shiftBumpSkip(f, 'water')
+  let block = null
+  try { block = bot.blockAt(new Vec3(h.x, y, h.z)) } catch (_) { block = null }
+  if (!block) {
+    deferBump(f, h)
+    if (h.def > HOLE_DEFERS) shiftBumpSkip(f, 'unreachable')
+    else rotateBump(f)
     return
   }
-  const leak = liquidNear(bot, h.x, y, h.z)
-  if (leak === 'lava') {
-    shiftBumpSkip(f, 'lava')
-    return
-  }
-  if (leak === 'water') {
-    shiftBumpSkip(f, 'water')
-    return
-  }
-  const name = blockNameAt(bot, new Vec3(h.x, y, h.z))
-  // Sweep bumps carry our own pillar dirt/cobble: let SWEEP_MATS past the
-  // allowlist (cobblestone is not diggable for ordinary bumps), and so do
-  // lone 1x1 pillar cells of scaffold fill (vewo.7). All other gates below
-  // (structure, liquid, under-feet) still apply.
-  const pillar = PILLAR_MATS.has(name) && lonePillar(bot, ctx, h.x, y, h.z)
-  if (!isDiggable(name) && !(h.sweep && SWEEP_MATS.has(name)) && !pillar) {
-    recordKept(f, h, name) // ore, wood, built: keep valuables, keep houses
-    shiftBumpSkip(f, 'kept')
-    return
-  }
-  const marker = structureNear(bot, h.x, y, h.z)
-  if (marker) {
-    console.log(`flat bump ${h.x},${h.z} kept: ${marker} next to the dig`)
-    recordKept(f, h, marker)
-    shiftBumpSkip(f, 'kept')
+  const terrain = shaveTerrain(bot, ctx, h, block)
+  if (terrain.skip) {
+    if (terrain.marker) console.log(`flat bump ${h.x},${h.z} kept: ${terrain.marker} next to the dig`)
+    if (terrain.skip === 'kept') recordKept(f, h, terrain.kept)
+    shiftBumpSkip(f, terrain.skip)
     return
   }
   const selfThreat = threatenedSelf(bot, h.x, y, h.z)
@@ -2446,24 +2471,11 @@ function shaveTick(bot, ctx, f, bp) {
     else rotateBump(f)
     return
   }
-  let block = null
-  try { block = bot.blockAt(new Vec3(h.x, y, h.z)) } catch (_) { block = null }
-  if (!block) {
-    deferBump(f, h)
-    if (h.def > HOLE_DEFERS) shiftBumpSkip(f, 'unreachable')
-    else rotateBump(f)
-    return
-  }
-  let diggable = true
-  try { diggable = typeof bot.canDigBlock === 'function' ? bot.canDigBlock(block) : true } catch (_) { diggable = false }
-  if (!diggable) {
+  if (!shaveDiggable(bot, block)) {
     shiftBumpSkip(f, 'refused')
     return
   }
-  // House footprint (box + apron) beats the lone-pillar exemption, like the
-  // bed/castle/yard rules: the own-scaffold ctx would pass it above site.y.
-  const asPillar = pillar && !util.inHouseFootprint(ctx && ctx.home, block.position)
-  const shaveDeny = denyReason(bot, block, asPillar ? pillarCtx(ctx, h.x, y, h.z) : ctx) // idkcraft-drq: shave terrain, not houses
+  const shaveDeny = shaveDenied(bot, ctx, block, terrain.pillar)
   if (shaveDeny) {
     logDeny(block, shaveDeny)
     shiftBumpSkip(f, 'protected')

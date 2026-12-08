@@ -464,7 +464,7 @@ describe('scheduled flat shave', () => {
   beforeEach(() => { cap = capture() })
   afterEach(() => { cap.release() })
 
-  function scheduledShave(t) {
+  function scheduledShave(t, delayedDispatch = false) {
     t.mock.timers.enable({ apis: ['setTimeout'] })
     const world = makeWorld()
     const cells = [[-2, -2], [-2, 0], [-2, 2], [0, -2], [0, 2], [2, -2], [2, 0], [2, 2]]
@@ -473,11 +473,16 @@ describe('scheduled flat shave', () => {
     const bot = mockBot(world, { feet: stand, players: { P: { username: 'P', entity: { position: stand } } } })
     const ticker = createTicker({ bot, brain: { async decide() { return { action: 'roam', source: 'stub' } } } })
     t.after(() => ticker.destroy())
+    const requests = []
     const starts = []
     const dig = bot.dig
     let ms = 0
     let digging = false
-    bot.dig = async (block) => {
+    bot.dig = async (block, _forceLook, _face, canDispatch) => {
+      requests.push(block.position)
+      // The Baritone bridge calls the guard after its pause/equip round trips.
+      if (delayedDispatch && requests.length === 2) await new Promise((resolve) => setTimeout(resolve, 100))
+      if (canDispatch && !canDispatch()) throw Object.assign(new Error('dig superseded'), { code: 'STALE_INTERACTION' })
       assert.equal(digging, false, 'one dig in flight')
       digging = true
       starts.push(ms)
@@ -494,7 +499,7 @@ describe('scheduled flat shave', () => {
         await settle(1)
       }
     }
-    return { advance, bot, ticker, world, cells, starts }
+    return { advance, bot, ticker, world, cells, starts, requests }
   }
 
   it('starts eight reachable cuts at adapter completion plus 50 ms, without a pickup walk between them', async (t) => {
@@ -526,6 +531,26 @@ describe('scheduled flat shave', () => {
     assert.ok(starts.length > 1, 'other cuts can still proceed')
     assert.equal(world.blockAt({ x, y, z }).name, 'dirt')
   })
+
+  for (const [hazard, change] of [
+    ['a player', (bot, _world, x, y, z) => { bot.players.Q = { entity: { position: pos(x + 0.5, y + 1, z + 0.5) } } }],
+    ['a structure marker', (_bot, world, x, y, z) => { world.set(x, y + 1, z, 'chest') }],
+    ['an adjacent liquid', (_bot, world, x, y, z) => { world.set(x, y + 1, z, 'water') }],
+    ['a changed target', (_bot, world, x, y, z) => { world.set(x, y, z, 'coarse_dirt') }],
+    ['a changed stance', (bot) => { bot.entity.position = pos(20, 64, 20) }],
+  ]) {
+    it(`refuses adapter dispatch when ${hazard} makes a chained cut stale`, async (t) => {
+      const { advance, bot, world, starts, requests } = scheduledShave(t, true)
+      await advance(2150)
+      assert.equal(requests.length, 2, 'second cut has reached the adapter')
+      const { x, y, z } = requests[1]
+      change(bot, world, x, y, z)
+      await advance(150)
+      assert.deepEqual(starts, [2000], 'only the first cut reached physical dig dispatch')
+      assert.notEqual(world.blockAt({ x, y, z }).name, 'air')
+      assert.equal(bot._tickerCtx.flat.bumps[0].att, 0, 'a stale interaction spends no refusal attempts')
+    })
+  }
 })
 
 describe('shave safety: restock never digs under a player', () => {
