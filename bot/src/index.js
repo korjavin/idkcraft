@@ -1477,7 +1477,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
       const pick = decision && decision.action
       // Time is cheap. Until the castle word is read, shouldChoose accepts any
       // existing castle site. Only a plausible pick needs fresh terrain facts.
-      if (decision.source !== 'jev-work-pending' && ctx.idleWhy !== 'castle-surface-route' &&
+      if (decision.source !== 'jev-work-pending' && decision.source !== 'fleet-prep-scout' && ctx.idleWhy !== 'castle-surface-route' &&
           llmOrders.shouldChoose(pick, ctx, { time: goal.timeWord(bot) })) {
         let facts = null
         try { facts = goal.goalFacts(bot, ctx, tickTiming) } catch (_) { facts = null }

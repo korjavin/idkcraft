@@ -811,6 +811,14 @@ test('ordinary stone demand checks an empty bank, then uses a witnessed approach
   f.ctx.castle.siteChest = chest
   let opened = 0
   f.bot.openChest = async () => ({ containerItems: () => { opened++; return [] }, close() {} })
+  f.bot.food = 18
+  const scout = quarry.supplyOffer
+  let slices = 0
+  t.mock.method(quarry, 'supplyOffer', (...args) => {
+    let ms = 0
+    const clock = t.mock.method(performance, 'now', () => { ms += 2; return ms })
+    try { return scout(...args) } finally { clock.mock.restore(); slices++ }
+  })
   castle.menuFact.mock.mockImplementation(() => {
     f.ctx.castleWord = { kind: 'stone', left: 3, prepWait: true }
     return 'stone-none'
@@ -818,12 +826,22 @@ test('ordinary stone demand checks an empty bank, then uses a witnessed approach
   assert.equal((await f.dispatch()).action, 'castlefetch')
   assert.equal(f.ctx.stepPick.source, 'castle-rule')
   let held = false
+  let waiting = 0
   for (let i = 0; i < 80 && !f.ctx.fleetCastleWalk; i++) {
-    await f.dispatch(1000)
+    const goals = f.goals.length
+    const decision = await f.dispatch(1000)
     held ||= f.ctx.stepStatus === 'failed:quarry-no-entrance'
+    if (held && decision.action === 'idle') {
+      waiting++
+      assert.equal(f.ctx.stepFail.castlefetch.kind, 'stone')
+      assert.equal(f.goals.length, goals)
+      assert.ok(f.bot.entity.position.floored().equals(f.entry))
+      assert.deepEqual(f.cuts, [])
+    }
   }
   assert.ok(opened > 0, 'ordinary demand read the empty bank before quarry fallback')
   assert.ok(held, 'the existing quarry rejected the initial non-air stance')
+  assert.ok(waiting >= 2 && slices > waiting, 'the real scout needs multiple stationary ticks')
   assert.ok(f.ctx.castleFetch?.prepSupply?.offer.approach, 'a verified route superseded the still-active entrance hold')
   assert.ok(castlefetch.holdFor(f.bot, f.ctx, 'stone'))
   for (let i = 0; i < 120 && !isFinished(f.ctx.stepStatus); i++) await f.dispatch(100)
@@ -831,6 +849,50 @@ test('ordinary stone demand checks an empty bank, then uses a witnessed approach
   assert.deepEqual(f.cuts.map(c => k(c.p)), [k(f.rock)])
   assert.equal(f.items[1].count, 1)
   assert.equal(k(f.bot.entity.position.floored()), k(f.landing))
+})
+
+test('ordinary entrance scouting releases its stationary wait', async t => {
+  for (const reason of ['exhausted', 'deferred', 'deadline', 'material', 'hunger', 'dusk', 'flat', 'newer step']) await t.test(reason, async st => {
+    const f = leafQuarry(st, 1)
+    let word = 'stone-none'
+    castle.menuFact.mock.mockImplementation(() => {
+      f.ctx.castleWord = { kind: 'stone', left: 3, prepWait: true }
+      return word
+    })
+    let state = 'searching', calls = 0
+    st.mock.method(quarry, 'supplyOffer', () => { calls++; return { state, reason: 'test-scout' } })
+    for (let i = 0; i < 60 && !calls; i++) await f.dispatch(1000)
+    assert.equal(calls, 1)
+    const llmOrders = require('../src/llm-orders')
+    st.mock.method(llmOrders, 'shouldChoose', pick => pick === 'idle')
+    const ask = st.mock.method(llmOrders, 'ask', () => {})
+    assert.deepEqual(await f.dispatch(1000), { action: 'idle', sprint: false, source: 'fleet-prep-scout' })
+    assert.equal(ask.mock.callCount(), 0)
+    assert.equal(calls, 2)
+    assert.deepEqual(f.goals, [])
+    assert.deepEqual(f.cuts, [])
+    assert.equal(f.ctx.stepFail.castlefetch.kind, 'stone')
+
+    if (reason === 'exhausted' || reason === 'deferred') state = reason
+    if (reason === 'material') word = 'stone-some'
+    if (reason === 'hunger') f.bot.food = 1
+    if (reason === 'dusk') f.bot.time.timeOfDay = 13000
+    if (reason === 'flat') {
+      f.bot.players.Owner = { username: 'Owner', entity: { position: f.entry.offset(0.5, 0, 0.5) } }
+      assert.match(f.ticker.setFlat({ radius: 64, explicit: true, by: 'Owner' }), /scanning/)
+    }
+    if (reason === 'newer step') {
+      require('../src/step').nextStepGen(f.ctx)
+      f.ctx.step = 'forage'
+      f.ctx.stepStatus = 'running'
+    }
+    const decision = await f.dispatch(reason === 'deadline' ? 20_000 : 1000)
+    assert.notEqual(decision.source, 'fleet-prep-scout')
+    assert.ok(!f.ctx.castleFetch?.prepSupply)
+    assert.deepEqual(f.cuts, [])
+    if (['deadline', 'material', 'hunger', 'dusk', 'flat', 'newer step'].includes(reason)) assert.equal(calls, 2)
+    if (reason === 'flat') assert.equal(decision.action, 'flat')
+  })
 })
 
 test('ordinary leaf-litter supply refuses stale transit or source before sending another waypoint', async t => {
