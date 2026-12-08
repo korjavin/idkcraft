@@ -46,6 +46,11 @@ function airAt(bot, p) {
   return name === 'air' || name === 'cave_air' || name === 'void_air'
 }
 
+function dryLeafLitter(block) {
+  return block?.name === 'leaf_litter' && block.boundingBox === 'empty' && block.shapes?.length === 0 &&
+    String(block.getProperties?.()?.waterlogged) !== 'true'
+}
+
 function stepClear(bot, a, b) {
   return a.y === b.y || airAt(bot, (a.y < b.y ? a : b).offset(0, 2, 0))
 }
@@ -213,4 +218,4 @@ function nearest(bot, area, pos, cell, suitable, visible = seesTop) {
   return stand
 }
 
-module.exports = { fullBlock, seesFace, seesTop, connected, nearest, routeClear, pathFromOrigin, stepClear, rejoinLanding, departure, edgeDeparture, grassSupport }
+module.exports = { fullBlock, seesFace, seesTop, connected, nearest, routeClear, pathFromOrigin, stepClear, rejoinLanding, departure, edgeDeparture, grassSupport, dryLeafLitter }

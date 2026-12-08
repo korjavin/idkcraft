@@ -1339,7 +1339,8 @@ function independentStructure(bot, ctx, st, prepColumns, now, access, policy) {
   const estates = {}
   const woodSpace = (stock.planks || stock.frame) && (p => plankSpaceAllowed(bot, ctx, p, policy, estates, reserved))
   const walkable = placementWalkStand(bot, ctx, access, policy, estates)
-  let choice = independentCourse(bot, ctx, st, prepColumns, now, access, policy, stock, woodSpace, walkable)
+  const transit = constructionWalkStand(bot, ctx, access, policy, estates, walkable)
+  let choice = independentCourse(bot, ctx, st, prepColumns, now, access, policy, stock, woodSpace, transit)
   const pos = bodyPos(bot)
   if (stock.planks && pos) {
     const feet = new Vec3(Math.floor(pos.x), Math.floor(pos.y), Math.floor(pos.z))
@@ -1350,7 +1351,7 @@ function independentStructure(bot, ctx, st, prepColumns, now, access, policy) {
     }
   }
   // The existing stone fetch is useful when the supplied wood cannot be laid.
-  if (woodSpace && !fundedStone && !choice.cell) choice = independentCourse(bot, ctx, st, prepColumns, now, access, policy, stock, null, walkable)
+  if (woodSpace && !fundedStone && !choice.cell) choice = independentCourse(bot, ctx, st, prepColumns, now, access, policy, stock, null, transit)
   if (!choice.cell && attempts?.targets.size) {
     const { cell, after, tried } = attempts.targets.values().next().value
     return { ...choice, attempt: `${cell.kind} at ${cell.x} ${cell.y} ${cell.z} still ${after.name} after ${tried.length} placement attempt${tried.length === 1 ? '' : 's'}` }
@@ -1464,7 +1465,7 @@ function independentCourse(bot, ctx, st, prepColumns, now, access, policy, stock
           }
           if (c.kind !== 'frame') {
             const alternate = stoneStance.nearest(bot, area, pos, c, p => allowed(p) && independentStoneStand(bot, st, c, p, prepColumns))
-            if (alternate && stoneStance.routeClear(bot, area, pos, alternate, walkable)) return standing(result, alternate, true)
+            if (alternate && stoneStance.routeClear(bot, area, pos, alternate, walkable)) return standing(result, alternate, true, area)
           }
           // A lawful deck detour can go around a peer reservation that the
           // ordinary connectivity graph did not exclude.
@@ -1765,10 +1766,27 @@ function placementWalkStand(bot, ctx, access, policy, estates) {
   if (!stoneStance.fullBlock(blockAtXYZ(bot, origin.x, origin.y - 1, origin.z)) ||
       flat.cellOccupiedByPlayer(othersOnly(bot), origin.x, origin.y + 1, origin.z) ||
       flat.cellOccupiedByMob(bot, origin.x, origin.y + 1, origin.z)) return safeStoneStand
-  return (b, p) => safeStoneStand(b, p, origin.equals(p))
+  return (b, p) => safeStoneStand(b, p, origin.equals(p) ? 'short_grass' : undefined)
 }
 
 const HAZARDOUS_FOOTING = new Set(['magma_block', 'cactus', 'campfire', 'soul_campfire', 'powder_snow', 'sweet_berry_bush', 'fire', 'soul_fire', 'wither_rose', 'pointed_dripstone', 'cobweb'])
+
+// Leaf litter can cover a dry corridor without changing its collision.
+// Only the independent construction route uses this test; the destination
+// and the dig, quarry, and support checks still require their own footing.
+function constructionWalkStand(bot, ctx, access, policy, estates, ordinary = placementWalkStand(bot, ctx, access, policy, estates)) {
+  if (access.error || policy?.error) return ordinary
+  const nearby = othersOnly(bot)
+  return (b, p) => {
+    if (ordinary(b, p)) return true
+    if (!stoneStance.dryLeafLitter(blockAtXYZ(b, p.x, p.y, p.z))) return false
+    const floor = blockAtXYZ(b, p.x, p.y - 1, p.z)
+    return stoneStance.fullBlock(floor) && !HAZARDOUS_FOOTING.has(floor.name) &&
+      String(floor.getProperties?.()?.waterlogged) !== 'true' && safeStoneStand(b, p, 'leaf_litter') &&
+      deckWalkOpen(access.reserved, p) && plankSpaceAllowed(b, ctx, p, policy, estates, access.reserved) &&
+      !flat.cellOccupiedByPlayer(nearby, p.x, p.y + 1, p.z) && !flat.cellOccupiedByMob(b, p.x, p.y + 1, p.z)
+  }
+}
 
 function projectDeparture(bot, ctx, access, policy, walk) {
   const pos = walk?.from || bodyPos(bot)
@@ -1790,7 +1808,7 @@ function projectDeparture(bot, ctx, access, policy, walk) {
   if (!bot.entity.onGround || (!walk && bot.pathfinder?.isMoving?.() && ctx.fleetCastleWalk?.goal !== bot.pathfinder.goal)) return null
   const transitClear = (p, contact) => clear(p, true, contact)
   const grass = stoneStance.grassSupport(bot, pos.floored())
-  const to = grass && safeStoneStand(bot, grass.p, true) ? stoneStance.departure(bot, pos, safeStoneStand, transitClear, walk?.goal, grass)
+  const to = grass && safeStoneStand(bot, grass.p, 'short_grass') ? stoneStance.departure(bot, pos, safeStoneStand, transitClear, walk?.goal, grass)
     : stoneStance.edgeDeparture(bot, pos, safeStoneStand, transitClear, walk?.goal)
   if (pin) {
     if (!to?.edgeSupport || !pin.p.equals(to.edgeSupport.p) || pin.grass !== to.edgeSupport.grass || pin.floor !== to.edgeSupport.floor) return null
@@ -1800,11 +1818,12 @@ function projectDeparture(bot, ctx, access, policy, walk) {
   return to
 }
 
-function safeStoneStand(bot, p, grassOrigin = false) {
+function safeStoneStand(bot, p, extraFoot) {
   const floor = blockAtXYZ(bot, p.x, p.y - 1, p.z)
+  const foot = nameAt(bot, p)
   return !!floor && floor.boundingBox === 'block' && !isInteractRef(floor.name) &&
     !['magma_block', 'cactus', 'campfire', 'soul_campfire', 'powder_snow'].includes(floor.name) &&
-    !flat.isLiquidName(floor.name) && (AIR.has(nameAt(bot, p)) || (grassOrigin && nameAt(bot, p) === 'short_grass')) && AIR.has(nameAt(bot, { ...p, y: p.y + 1 })) &&
+    !flat.isLiquidName(floor.name) && (AIR.has(foot) || (extraFoot && foot === extraFoot)) && AIR.has(nameAt(bot, { ...p, y: p.y + 1 })) &&
     !flat.cellOccupiedByPlayer(othersOnly(bot), p.x, p.y, p.z) && !flat.cellOccupiedByMob(bot, p.x, p.y, p.z)
 }
 
@@ -5324,7 +5343,8 @@ function safeFleetArrival(bot, ctx, st, local, now) {
   const rooted = local.rootedFooting
   const frame = c.kind === 'frame'
   const guarded = rooted || frame || local.naturalStand
-  const access = guarded && accessRecord.snapshot(bot, st), permit = guarded && capPermit.read(bot, st), estates = {}
+  const recheck = guarded || !!local.approach
+  const access = recheck && accessRecord.snapshot(bot, st), permit = recheck && capPermit.read(bot, st), estates = {}
   if ((rooted && !rootedPlankReady(bot, ctx, st, local, permit, access, estates)) ||
       (frame && !frameStandReady(bot, ctx, local, permit, access, estates))) {
     if (walk?.stone === c.idx) stopStoneWalk(bot, ctx)
@@ -5337,17 +5357,27 @@ function safeFleetArrival(bot, ctx, st, local, now) {
       : independentStoneStand(bot, st, c, feet, local.prepColumns))
   if (!ready) {
     const stand = local.stand
-    if (walk?.stone === c.idx && walk.goal === bot.pathfinder.goal && walk.gen === stepGen(ctx) &&
-        walk.goal.x === stand.x && walk.goal.y === stand.y && walk.goal.z === stand.z) {
+    const continuing = walk?.stone === c.idx && walk.goal === bot.pathfinder.goal && walk.gen === stepGen(ctx) &&
+      walk.goal.x === stand.x && walk.goal.y === stand.y && walk.goal.z === stand.z
+    if (continuing && bot.entity.onGround === false && bot.pathfinder.isMoving() && now < walk.until) return
+    if (recheck) {
+      // The new route may start on non-air foliage only after physical
+      // contact with a full floor. Keep the existing dry-air route policy
+      // for an unsettled body and do not interrupt a native jump in flight.
+      const grounded = bot.entity.onGround === true && p.y - feet.y < 0.01
+      const walkable = grounded ? constructionWalkStand(bot, ctx, access, permit, estates)
+        : placementWalkStand(bot, ctx, access, permit, estates)
+      const safe = guarded ? (b, q) => walkable(b, q) && deckWalkOpen(access.reserved, q) : walkable
+      if (!local.approach || (guarded && bot.entity.onGround !== true) || !stoneStance.routeClear(bot, local.approach, p, stand, safe)) {
+        if (walk?.stone === c.idx) stopStoneWalk(bot, ctx)
+        return
+      }
+    }
+    if (continuing) {
       if ((bot.pathfinder.isMoving() || ctx.lastPathStatus !== 'noPath') && now < walk.until) return
       stopStoneWalk(bot, ctx)
       blockCell(ctx, st, c, 'no safe route', now)
       return
-    }
-    if (guarded) {
-      const walkable = placementWalkStand(bot, ctx, access, permit, estates)
-      if (!local.approach || bot.entity.onGround !== true || !stoneStance.routeClear(bot, local.approach, p, stand,
-        (b, q) => walkable(b, q) && deckWalkOpen(access.reserved, q))) return
     }
     const goal = new goals.GoalBlock(stand.x, stand.y, stand.z)
     ctx.fleetCastleWalk = { project: st, goal, gen: stepGen(ctx), stone: c.idx, until: now + UPKEEP_STALL_MS }
