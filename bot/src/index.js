@@ -42,6 +42,7 @@ const castleMod = require('./behaviours/castle')
 const castleQuarry = require('./castle-quarry')
 const { suspendSurface } = require('./behaviours/gocastle')
 const goal = require('./goal')
+const stallStatus = require('./stall-status')
 const { cancelCapacityBank, capacityBankWalk } = require('./behaviours/stockpile')
 const memory = require('./memory')
 const taskMod = require('./task')
@@ -563,6 +564,12 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
     try { memory.saveThrottled(bot, ctx) } catch (_) { /* memory best-effort */ }
     try { memory.refreshKnownCastles(bot, ctx) } catch (_) { /* g0z.59/.63: read-only peer castles, best-effort */ }
     if (r.decision) {
+      try {
+        const { action, source } = r.decision
+        const prep = source === 'fleet-prep-scout' || (action === 'castle' && ctx.stepPick?.source === 'fleet-prep-wait')
+          ? goal.observedFleetPrep(bot, ctx) : null
+        stallStatus.observe(bot, ctx, r.decision, now(), prep && Date.now() - prep.at <= 5_000 ? prep.result : null, swarmHelper)
+      } catch (_) { /* stall reporting never affects dispatch */ }
       endTimer({ brain_called: String(r.calledBrain) })
       metrics.decisions.inc({ source: r.decision.source, action: r.decision.action })
     }

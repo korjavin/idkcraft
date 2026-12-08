@@ -11,6 +11,7 @@ const { clearPendingSearch, startBlockOrder } = require('./chat')
 const { CHAT_LIMIT } = require('./commands')
 const { verdict } = require('./stuck')
 const goal = require('./goal')
+const stallStatus = require('./stall-status')
 const memory = require('./memory')
 const { stopDeferredFarmBuilder } = require('./farm-order')
 const metrics = require('./metrics')
@@ -85,10 +86,12 @@ function statusLines(bot, ctx, followName, now = Date.now()) {
   let need = null
   const f = ctx.castleFetch
   const cw = ctx.castleWord
+  const stall = stallStatus.status(bot, ctx, now)
   let stuck = false
   try { stuck = verdict(ctx).state === 'STUCK' } catch (_) { stuck = false }
   if (plan) need = plan
   else if (stuck || (ctx.recovery && ctx.recovery.action)) need = 'Stuck — trying to get free'
+  else if (stall) need = stall
   else if (ctx.lastPathStatus === 'noPath' || ctx.lastPathStatus === 'timeout') need = "Can't find a way to my target"
   else if (c && c.taskPark) need = 'Castle on hold — no progress lately, I will retry later'
   else if (ctx.home && ctx.home.taskPark) need = 'House on hold — no progress lately, I will retry later'
