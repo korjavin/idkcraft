@@ -692,12 +692,12 @@ function idleQuarry(t) {
   f.open(f.entry.offset(0, 0, -1), 20)
   const seam = f.entry.offset(4, 0, 1)
   f.put(seam, 'andesite')
-  return { ...f, ctx, ticker, seam, async dispatch(ms = 0) {
+  return { ...f, ctx, ticker, seam, async dispatch(ms = 0, walk = true) {
     now += ms
     const result = await ticker.tick()
     await new Promise(resolve => setImmediate(resolve))
     const g = bot.pathfinder.goal
-    if (g && Number.isInteger(g.x)) bot.entity.position = v(g.x + 0.5, g.y, g.z + 0.5)
+    if (walk && g && Number.isInteger(g.x)) bot.entity.position = v(g.x + 0.5, g.y, g.z + 0.5)
     return result.decision
   } }
 }
@@ -1278,6 +1278,104 @@ test('ordinary dispatch returns a funded advancing quarry at the generic idle bo
   assert.deepEqual(f.bot.entity.position.floored(), f.entry)
   assert.equal(f.ctx.castle.quarryEntrance, undefined)
   assert.equal(f.cuts.length, 1)
+})
+
+test('ordinary quarry defends itself and gives the funded return priority over post-fight loot', async t => {
+  for (const route of ['level', 'descent', 'receipt only', 'invalid', 'owner flat', 'dusk']) await t.test(route, async st => {
+    const f = idleQuarry(st)
+    const { bot, ctx, entry } = f
+    if (route === 'descent') {
+      f.put(f.seam, 'air')
+      const ledge = [entry.offset(-1, -1, 0), entry.offset(-2, -2, 0), entry.offset(-3, -2, 0)]
+      for (const stand of ledge) f.open(stand)
+      f.put(ledge.at(-1).offset(-1, 0, 0), 'andesite')
+    }
+    for (let n = 0; n < 100 && !f.items[1].count; n++) await f.dispatch(100)
+    assert.equal(f.items[1].count, 1)
+    const entryReceipt = ctx.castle.quarryEntrance
+    assert.ok(entryReceipt)
+    if (route === 'descent') assert.ok(bot.entity.position.y < entry.y)
+    assert.ok(quarry.yieldIdle(bot, ctx, Date.now()))
+    assert.ok(quarry.returningSupply(bot, ctx))
+
+    const hostile = { id: 91, type: 'mob', name: 'skeleton', height: 1.8, position: bot.entity.position.offset(0, 0, 1) }
+    const drop = { id: 92, name: 'item', position: bot.entity.position.offset(1, -2, 2) }
+    const sword = { name: 'wooden_sword', count: 1 }
+    bot.entities[hostile.id] = hostile
+    bot.heldItem = sword
+    f.items.push(sword)
+    let swings = 0, tossed = 0
+    bot.look = async () => {}
+    bot.lookAt = async () => {}
+    bot.attack = entity => {
+      assert.equal(entity, hostile)
+      swings++
+    }
+    while (f.items.length < 36) f.items.push({ name: 'leaf_litter', count: 1, type: f.items.length })
+    bot.tossStack = async item => { tossed++; f.items.splice(f.items.indexOf(item), 1) }
+    assert.equal((await f.dispatch(100, false)).action, 'fight') // the hostile is already within swing range
+    assert.equal(swings, 1)
+    assert.equal(ctx.castle.quarryEntrance, entryReceipt)
+    delete bot.entities[hostile.id]
+    bot.entities[drop.id] = drop
+
+    if (route === 'receipt only') {
+      ctx.castleFetch = null
+      ctx.step = 'castle'
+    }
+    if (route === 'invalid') f.put(entry.offset(0, -1, 0), 'water')
+    if (route === 'owner flat') {
+      bot.players.Owner = { username: 'Owner', entity: { position: bot.entity.position } }
+      assert.match(f.ticker.setFlat({ radius: 64, explicit: true, by: 'Owner' }), /scanning/)
+    }
+    if (route === 'dusk') bot.time.timeOfDay = 13000
+    const first = await f.dispatch(100)
+    assert.notEqual(first.action, 'loot')
+    assert.equal(tossed, 0)
+    if (route === 'owner flat' || route === 'dusk') {
+      assert.equal(first.action, route === 'owner flat' ? 'flat' : 'shelter')
+      assert.equal(ctx.castle.quarryEntrance, entryReceipt)
+      return
+    }
+    let looted = false
+    let lootOrigin
+    const setGoal = bot.pathfinder.setGoal
+    bot.pathfinder.setGoal = function (goal, dynamic) {
+      if (goal && k(goal) === k(drop.position.floored())) lootOrigin = bot.entity.position.floored()
+      setGoal.call(this, goal, dynamic)
+    }
+    for (let n = 0; n < 20 && ctx.castle.quarryEntrance && !isFinished(ctx.stepStatus); n++) {
+      const decision = await f.dispatch(100)
+      if (decision.action === 'loot') {
+        assert.equal(route, 'receipt only')
+        assert.equal(ctx.castle.quarryEntrance, undefined)
+        looted = true
+        break
+      }
+      assert.equal(tossed, 0)
+    }
+    assert.equal(f.cuts.length, 1)
+    assert.equal(f.items[1].count, 1)
+    if (route === 'invalid') {
+      assert.equal(ctx.stepStatus, 'failed:quarry-return-blocked')
+      assert.equal(ctx.castle.quarryEntrance, entryReceipt)
+      let action
+      for (let n = 0; n < 20 && action !== 'loot'; n++) action = (await f.dispatch(100)).action
+      assert.equal(action, 'loot', 'an unusable saved entrance does not reserve the body')
+      assert.equal(ctx.castle.quarryEntrance, entryReceipt)
+      return
+    }
+    if (route === 'receipt only') assert.equal(first.action, 'enclosed')
+    else assert.equal(ctx.stepStatus, 'done')
+    assert.equal(ctx.castle.quarryEntrance, undefined)
+    if (!looted) {
+      assert.ok(bot.entity.onGround && bot.entity.position.floored().equals(entry))
+      assert.equal((await f.dispatch(100)).action, 'loot')
+    }
+    assert.equal(tossed, 1)
+    assert.ok(lootOrigin?.equals(entry))
+    assert.equal(f.items[1].count, 1)
+  })
 })
 
 test('idle boundary fences a waiting cut and retains a blocked receipt', async t => {
