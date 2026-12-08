@@ -51,7 +51,7 @@ function setup(t) {
     await settle()
     return action
   }
-  return { bot, ctx, st, movement, placed, digs, at, blocker, lower, upper, next, stand, pos, put, feet, tick }
+  return { bot, ctx, st, movement, placed, digs, at, blocker, lower, upper, next, stand, pos, put, feet, tick, ticker: c.ticker }
 }
 
 test('held fleet prep places successive planned stones from lower, settled footing', async t => {
@@ -222,6 +222,114 @@ test('protected grading below a dry stance does not hold supported masonry in an
   assert.equal(f.bot.blockAt(f.blocker).name, 'grass_block')
   assert.deepEqual(f.digs, [])
 })
+
+function sideWorld(t, raised) {
+  const f = setup(t)
+  const { bot, pos, put, at, st } = f
+  const cell = pos(raised ? 15 : 14, raised ? 3 : 2, 21)
+  const ref = cell.offset(1, 0, 0)
+  const stand = pos(raised ? 14 : 13, raised ? 1 : 0, raised ? 23 : 22)
+  assert.equal(at.get(key(ref)).kind, 'stone')
+  assert.equal(at.get(key(cell)).kind, 'stone')
+  for (const c of at.values()) {
+    if (c.kind === 'stone' && key(c) !== key(cell)) st.blocked[`${st.blueprintVersion}:${c.idx}`] = { until: Infinity }
+  }
+  for (let dy = 0; dy < cell.y - st.site.y; dy++) put(new Vec3(cell.x, st.site.y + dy, cell.z), 'cobblestone')
+  for (let dy = 0; dy <= cell.y - st.site.y; dy++) put(new Vec3(ref.x, st.site.y + dy, ref.z), 'cobblestone')
+  if (raised) {
+    put(stand.offset(0, -1, 0), 'grass_block')
+    put(stand.offset(0, -1, 1), 'grass_block')
+  }
+  const blockAt = bot.blockAt.bind(bot)
+  const { blocksByName } = require('minecraft-data')('26.1.2')
+  bot.blockAt = p => {
+    const b = blockAt(p)
+    b.shapes = b.boundingBox === 'block' ? [[0, 0, 0, 1, 1, 1]] : []
+    b.stateId = blocksByName[b.name]?.defaultState
+    return b
+  }
+  bot.entity.onGround = true
+  f.feet(stand)
+  bot.equip = async item => { bot.heldItem = item }
+  const place = async (support, face, { canPlace }) => {
+    assert.equal(key(support.position), key(ref))
+    assert.deepEqual([face.x, face.y, face.z], [-1, 0, 0])
+    if (!canPlace()) return false
+    assert.equal(bot.blockAt(cell).name, 'air')
+    bot.placed.push(cell)
+    put(cell, bot.heldItem.name)
+    bot.heldItem.count--
+    return true
+  }
+  bot.placeBlock = place
+  return { ...f, cell, ref, stand, place }
+}
+
+for (const raised of [false, true]) {
+  test(`held fleet prep lays supported masonry from a horizontal face on ${raised ? 'a raised terrace' : 'level ground'}`, async t => {
+    const f = sideWorld(t, raised)
+    assert.equal(await f.tick(), 'castle')
+    assert.deepEqual(f.bot.placed, [f.cell])
+    assert.equal(f.bot.blockAt(f.cell).name, 'cobblestone')
+    assert.equal(f.bot.heldItem.count, 127)
+    assert.equal(f.bot.blockAt(f.blocker).name, 'grass_block')
+    assert.deepEqual(f.digs, [])
+  })
+}
+
+for (const changed of ['reference', 'target', 'footing', 'owner']) {
+  test(`horizontal masonry rechecks ${changed} after preparing the click`, async t => {
+    const f = sideWorld(t, false)
+    let prepared = false
+    f.bot.placeBlock = async (ref, face, options) => {
+      await settle()
+      prepared = true
+      if (changed === 'reference') f.put(f.ref, 'andesite')
+      if (changed === 'target') f.put(f.cell, 'dirt')
+      if (changed === 'footing') f.put(f.stand.offset(0, -1, 0), 'air')
+      if (changed === 'owner') f.ticker.stop()
+      assert.equal(await f.place(ref, face, options), false)
+    }
+    assert.equal(await f.tick(), 'castle')
+    await settle()
+    assert.ok(prepared)
+    assert.deepEqual(f.bot.placed, [])
+    assert.equal(f.bot.heldItem.count, 128)
+  })
+}
+
+for (const missing of ['planned masonry', 'spendable stock']) {
+  test(`horizontal masonry holds without ${missing}`, async t => {
+    const f = sideWorld(t, false)
+    if (missing === 'planned masonry') f.put(f.ref, 'oak_planks')
+    else f.bot.inventory.items()[0].count = 24
+    await f.tick()
+    assert.equal(f.bot.blockAt(f.cell).name, 'air')
+    assert.equal(f.ctx.fleetCastleWalk?.sideStone, undefined)
+    assert.deepEqual(f.digs, [])
+  })
+}
+
+for (const superseded of [false, true]) {
+  test(`a flat order clears a side-masonry walk and ${superseded ? 'preserves a newer native goal' : 'stops its exact native goal'}`, async t => {
+    const f = sideWorld(t, false)
+    f.feet(f.pos(8, 0, 23))
+    assert.equal(await f.tick(), 'castle')
+    const walk = f.ctx.fleetCastleWalk
+    assert.ok(walk?.sideStone)
+    assert.equal(f.bot.pathfinder.goal, walk.goal)
+    assert.equal(f.movement.canDig, false)
+    f.bot.pathfinder.isMoving = () => !!f.bot.pathfinder.goal
+    const newerGoal = superseded ? { x: 1, y: 64, z: 1 } : null
+    if (newerGoal) f.bot.pathfinder.setGoal(newerGoal)
+    f.bot.players[owner].entity.position = f.bot.entity.position.offset(3, 0, 0)
+    assert.match(f.ticker.setFlat({ radius: 64, explicit: true, by: owner }), /^scanning/)
+    assert.equal(await f.tick(), 'flat')
+    assert.equal(f.ctx.fleetCastleWalk, null)
+    assert.equal(f.bot.pathfinder.goal, newerGoal)
+    assert.deepEqual(f.bot.placed, [])
+  })
+}
 
 test('upper stone rechecks support and live stance before sending a placement', async t => {
   const f = setup(t)

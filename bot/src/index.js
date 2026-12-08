@@ -1089,6 +1089,10 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
 
   async function ordersDispatch(target, state, decision, calledBrain) {
     castleQuarry.cancelStaleSupplyApproach(bot, ctx)
+    const sideWalk = ctx.fleetCastleWalk
+    if (sideWalk?.sideStone && (sideWalk.project !== ctx.castle || sideWalk.gen !== stepMod.stepGen(ctx) ||
+        ctx.castle?.phase !== 'prep' || ctx.step !== 'castle' || sideWalk.goal !== bot.pathfinder.goal ||
+        !require('./behaviours/packroom').ordinaryStorageWork(ctx))) castleMod.stopStoneWalk(bot, ctx)
     if (decision.action === 'fight' || ctx.comehome || ctx.gocastle || ctx.lead || ctx.bring) deforest.pause(ctx)
     // Come-home is an explicit player order like lead: it owns the body
     // above follow/work, except fight which still preempts. Placed before
