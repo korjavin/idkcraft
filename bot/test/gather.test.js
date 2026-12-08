@@ -419,6 +419,82 @@ describe('gather step', () => {
     }
   })
 
+  it('does not replant or collect a stump cleared by a peer during our refused dig', async () => {
+    const names = { '2,63,0': 'dirt', '2,64,0': 'oak_log', '2,65,0': 'oak_log', '2,66,0': 'oak_leaves' }
+    const bot = mockBot({ spots: [pos(2, 64, 0)], names, bare: true, items: [{ name: 'oak_sapling', count: 1 }] })
+    bot.time = { timeOfDay: 6000 }
+    let equipCalls = 0, plantCalls = 0
+    bot.equip = async () => { equipCalls++ }
+    bot.placeBlock = async () => { plantCalls++ }
+    bot.dig = async () => {
+      names['2,64,0'] = names['2,65,0'] = 'air'
+      throw new Error('peer got there first')
+    }
+    const ctx = freshCtx()
+    gather(bot, ctx)
+    gather(bot, ctx)
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(ctx.gather.felled, 0)
+    assert.equal(ctx.gather.replanted, 0)
+    assert.equal(equipCalls, 0)
+    assert.equal(plantCalls, 0)
+    assert.equal(ctx.gather.phase, 'walk')
+    assert.equal(ctx.gather.pickup, null)
+    assert.equal(bot.pathfinder.goal, null)
+    assert.equal(names['2,64,0'], 'air')
+  })
+
+  it('uses the work lease to collect beside a planted stump and releases it after collection', async t => {
+    const { createTicker } = require('../src/index')
+    const { stubBrain } = require('../src/brain')
+    const { Vec3 } = require('vec3')
+    const previousBody = process.env.BOT_BODY
+    process.env.BOT_BODY = 'baritone'
+    t.after(() => { if (previousBody === undefined) delete process.env.BOT_BODY; else process.env.BOT_BODY = previousBody })
+    const warnings = t.mock.method(console, 'warn', () => {})
+    const names = { '0,63,0': 'dirt', '0,64,0': 'air', '0,65,0': 'air',
+      '1,63,0': 'dirt', '1,64,0': 'air', '1,65,0': 'air', '2,63,0': 'dirt',
+      '2,64,0': 'oak_log', '2,65,0': 'oak_log', '2,66,0': 'oak_leaves' }
+    const axe = { name: 'stone_axe', count: 1 }
+    const bot = mockBot({ spots: [pos(2, 64, 0)], names, items: [axe, { name: 'oak_sapling', count: 1 }], bare: true })
+    Object.assign(bot, { username: 'testworker', game: { dimension: 'overworld' }, time: { timeOfDay: 6000, day: 1 }, health: 20, food: 20,
+      players: { Owner: { username: 'Owner', entity: { position: new Vec3(0.5, 64, 0.5) } } }, heldItem: axe,
+      on() {}, once() {}, clearControlStates() {}, setControlState() {}, world: { getBlock: p => bot.blockAt(p) } })
+    Object.assign(bot.entity, { position: new Vec3(0.5, 64, 0.5), onGround: true })
+    bot.pathfinder.movements = { canDig: true, allow1by1towers: true }
+    bot.pathfinder.stop = () => bot.pathfinder.setGoal(null)
+    bot.inventory.emptySlotCount = () => 36 - bot._items.length
+    bot.equip = async item => { bot.heldItem = item }
+    bot.placeBlock = async (soil, face) => {
+      names[[soil.position.x + face.x, soil.position.y + face.y, soil.position.z + face.z].join(',')] = bot.heldItem.name
+      bot._items = bot._items.filter(item => item !== bot.heldItem)
+    }
+    bot.dig = async () => {
+      names['2,64,0'] = names['2,65,0'] = 'air'
+      bot.entities = { log: { position: new Vec3(2.5, 64.1, 0.5), onGround: true,
+        getDroppedItem: () => ({ name: 'oak_log' }) } }
+    }
+    const ticker = createTicker({ bot, brain: stubBrain, autonomous: true })
+    t.after(() => ticker.destroy())
+    ticker.work()
+    const ctx = bot._tickerCtx
+    Object.assign(ctx, { adoptDone: true, step: 'gather', stepStatus: 'running', movements: bot.pathfinder.movements })
+    const tick = async () => { await ticker.tick(); await new Promise(resolve => setImmediate(resolve)) }
+    for (let i = 0; i < 15 && !ctx.gather?.pickup?.goal; i++) await tick()
+    assert.equal(names['2,64,0'], 'oak_sapling')
+    assert.ok(bot.pathfinder.goal?.isEnd({ x: 1, y: 64, z: 0 }))
+    assert.equal(bot.pathfinder.movements.strictNoBreak, true)
+    bot.entity.position = new Vec3(1.5, 64, 0.5)
+    bot._items.push({ name: 'oak_log', count: 1 })
+    bot.entities = {}
+    await tick()
+    await tick()
+    assert.equal(ctx.gather.pickup, null)
+    assert.equal(bot.pathfinder.movements.strictNoBreak, false)
+    assert.equal(names['2,64,0'], 'oak_sapling')
+    assert.ok(!warnings.mock.calls.some(call => String(call.arguments[0]).includes('body lease violation')))
+  })
+
   it('(d) done at NEED_LOGS with one chat line', () => {
     const bot = mockBot({ items: [{ name: 'oak_log', count: NEED_LOGS }] })
     const ctx = freshCtx()

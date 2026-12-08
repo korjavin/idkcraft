@@ -508,10 +508,20 @@ function gatherPickup(bot, ctx, g, bp) {
   // Falling items are not a path target. Only a seen resting item or the
   // former ground-level log cell can supply a supported pickup destination.
   const drop = matching.find(e => e.onGround === true)
-  const target = drop ? T.feet({ entity: drop }) : matching.length ? null : p.pos
-  if (!target || bot.entity?.onGround === false || Math.abs(target.y - Math.floor(bp.y)) > 1 ||
-      !T.stance(bot, target) || Math.hypot(target.x + 0.5 - bp.x, target.z + 0.5 - bp.z) > 4 ||
-      T.same(T.feet(bot), target)) {
+  const at = drop ? T.feet({ entity: drop }) : matching.length ? null : p.pos
+  const distance = (pos, to) => Math.hypot(pos.x + 0.5 - to.x, pos.z + 0.5 - to.z)
+  const safe = pos => pos && bot.entity?.onGround !== false && Math.abs(pos.y - Math.floor(bp.y)) <= 1 &&
+    distance(pos, bp) <= 4 && T.stance(bot, pos)
+  let target = safe(at) ? at : null
+  // A replanted stump can hold a resting item. Approach it from a clear
+  // cardinal neighbor within pickup range of that observed item.
+  if (!target && drop && at) {
+    const approaches = [[-1, 0], [1, 0], [0, -1], [0, 1]]
+      .map(([dx, dz]) => T.shift(at, dx, 0, dz))
+      .filter(pos => distance(pos, drop.position) <= 1 && safe(pos))
+    target = approaches.sort((a, b) => distance(a, bp) - distance(b, bp))[0]
+  }
+  if (!target || T.same(T.feet(bot), target)) {
     if (p.goal && bot.pathfinder?.goal === p.goal) clearGoal(bot, ctx)
     return
   }
@@ -520,7 +530,7 @@ function gatherPickup(bot, ctx, g, bp) {
   const goal = new goals.GoalBlock(target.x, target.y, target.z)
   p.goal = goal
   try {
-    require('../body').movementsFor(ctx.body?.owner || 'work', bot, ctx, { noEditWalk: true })
+    require('../body').claimBody(bot, ctx, ctx.body?.owner || 'work', { noEditWalk: true })
     issueGoal(bot, ctx, goal, key, false)
     ctx.lastPathStatus = 'none'
   } catch (_) { releaseTarget(bot, ctx, g) }
@@ -920,12 +930,16 @@ function gather(bot, ctx, target, state) {
     const before = countItems(bot, n => n === block.name)
     const active = () => ctx.gather === g && stepGen(ctx) === gen && !ctx.paused && ctx.lastGoalKey === digKey
     const run = async () => {
-      try { await bot.dig(block) } catch (_) { /* verify the live block below */ }
+      let dug = false
+      try {
+        await bot.dig(block)
+        dug = true
+      } catch (_) { /* another worker can clear a refused target */ }
       ctx.digInFlight = false
       if (!active()) { releaseTarget(bot, ctx, g); return }
       const dp = block.position
       const air = dp && ['air', 'cave_air', 'void_air'].includes(cellNameAt(bot, dp.x, dp.y, dp.z))
-      if (!air) {
+      if (!dug || !air) {
         g.skip.add(keyOf(g.pos))
         clearGoal(bot, ctx)
         releaseTarget(bot, ctx, g)
