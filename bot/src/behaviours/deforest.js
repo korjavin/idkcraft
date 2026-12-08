@@ -16,30 +16,50 @@ const PICKUP_MS = 12000
 const PLACE_ATTEMPTS = 4
 const NEW_CHESTS_PER_BATCH = 2
 const ROOM_TARGET = 4
+const MAX_RADIUS = 64
+const LOCAL_RADIUS = 16
+const RADIUS_USAGE = `try: deforest 8 (radius 1–${MAX_RADIUS})`
 
 function count(bot, name) {
   return bot.inventory.items().reduce((n, item) => n + (item.name === name ? item.count : 0), 0)
 }
 
-function targets(bot, center, radius) {
-  const wood = Object.values(bot.registry.blocksByName).filter(b => WOOD.test(b.name)).map(b => b.id)
-  if (!wood.length) return []
-  return bot.findBlocks({ point: center, matching: wood, maxDistance: 48, count: 65536 })
-    .filter(p => Math.abs(p.x - center.x) <= radius && Math.abs(p.z - center.z) <= radius &&
-      p.y >= center.y - 12 && p.y <= center.y + 32)
+function targets(bot, wood, point, maxDistance, { minX, maxX, minZ, maxZ, minY, maxY }) {
+  return bot.findBlocks({ point, matching: wood, maxDistance, count: 65536 })
+    .filter(p => p.x >= minX && p.x <= maxX && p.z >= minZ && p.z <= maxZ && p.y >= minY && p.y <= maxY)
     .flatMap(p => {
       const block = bot.blockAt(p)
       return block && isTreeLog(bot, block) ? [{ pos: p, name: block.name }] : []
     })
 }
 
+function surveyChunks(bounds) {
+  const chunks = []
+  for (let x = Math.floor(bounds.minX / 16) * 16; x <= bounds.maxX; x += 16) {
+    for (let z = Math.floor(bounds.minZ / 16) * 16; z <= bounds.maxZ; z += 16) {
+      const minX = Math.max(x, bounds.minX), maxX = Math.min(x + 15, bounds.maxX)
+      const minZ = Math.max(z, bounds.minZ), maxZ = Math.min(z + 15, bounds.maxZ)
+      const point = new Vec3(Math.floor((minX + maxX) / 2), bounds.minY + 22, Math.floor((minZ + maxZ) / 2))
+      chunks.push({ minX, maxX, minZ, maxZ, minY: bounds.minY, maxY: bounds.maxY, point })
+    }
+  }
+  return chunks
+}
+
 function prepare(bot, center, radius) {
-  const logs = targets(bot, center, radius)
-  if (!logs.length) return 'no trees found in that area'
+  const wood = Object.values(bot.registry.blocksByName).filter(b => WOOD.test(b.name)).map(b => b.id)
+  if (!wood.length) return 'no trees found in that area'
+  const bounds = { minX: center.x - radius, maxX: center.x + radius, minZ: center.z - radius, maxZ: center.z + radius,
+    minY: center.y - 12, maxY: center.y + 32 }
+  // Keep the immediate answer for small, loaded orders. Larger clearings
+  // may span chunks not sent to the bot until it walks closer to them.
+  const survey = radius > LOCAL_RADIUS ? surveyChunks(bounds) : []
+  const logs = survey.length ? [] : targets(bot, wood, center, 48, bounds)
+  if (!survey.length && !logs.length) return 'no trees found in that area'
   const storage = storageChests(bot, center, 32, 32)
   const base = new Map()
   for (const item of bot.inventory.items()) base.set(item.name, (base.get(item.name) || 0) + item.count)
-  return { logs, storage, base, wood: new Set(), cut: 0, stored: 0, used: 0, missed: 0, skipped: 0, batch: 0, chestIndex: 0 }
+  return { logs, survey, logTypes: wood, unseen: 0, storage, base, wood: new Set(), cut: 0, stored: 0, used: 0, missed: 0, skipped: 0, batch: 0, chestIndex: 0 }
 }
 
 function cancel(bot, ctx) {
@@ -58,7 +78,8 @@ function finish(bot, ctx, job, why = '') {
   const remaining = job.logs.length + job.skipped
   const used = job.used ? `, used ${job.used} planks for storage` : ''
   const raw = job.storedLogs ? ` and ${job.storedLogs} logs` : ''
-  say(bot, `deforest ${why ? 'stopped: ' + why : remaining || job.missed ? 'partly complete' : 'done'} — cut ${job.cut}, stored ${job.stored} planks${raw}${used}${remaining ? `, ${remaining} targets left` : ''}${job.missed ? `, ${job.missed} drops missed` : ''}`)
+  const unseen = job.unseen + job.survey.length
+  say(bot, `deforest ${why ? 'stopped: ' + why : remaining || job.missed || unseen ? 'partly complete' : 'done'} — cut ${job.cut}, stored ${job.stored} planks${raw}${used}${remaining ? `, ${remaining} targets left` : ''}${job.missed ? `, ${job.missed} drops missed` : ''}${unseen ? `, ${unseen} chunks not surveyed` : ''}`)
 }
 
 function walk(bot, ctx, job, p, range, key, now, goal = new goals.GoalNear(p.x, p.y, p.z, range)) {
@@ -79,6 +100,34 @@ function run(bot, ctx, job, kind, action) {
   void action(active).catch(() => {
     if (active()) finish(bot, ctx, job, `${kind} failed`)
   }).finally(() => { ctx.deforestFlight = null })
+}
+
+function surveyTick(bot, ctx, job, now) {
+  if (!job.surveyTarget) {
+    const pos = bot.entity.position
+    job.survey.sort((a, b) => a.point.xzDistanceTo(pos) - b.point.xzDistanceTo(pos))
+    job.surveyTarget = job.survey[0]
+  }
+  const area = job.surveyTarget
+  const { point, minX, maxX, minZ, maxZ } = area
+  const key = `deforest:survey:${point.x},${point.z}`
+  // The target tile and the two-block margin used to recognize leaf crowns
+  // may span several world chunks. Wait for those reads before classifying.
+  const ready = [minX - 2, point.x, maxX + 2].every(x =>
+    [minZ - 2, point.z, maxZ + 2].every(z => bot.blockAt(new Vec3(x, point.y, z)) != null))
+  if (ready) {
+    // At most eight blocks horizontally and 22 vertically in any direction.
+    // A small search per chunk also avoids missing distant diagonal sections
+    // in the octahedral findBlocks iterator.
+    job.logs = targets(bot, job.logTypes, point, 25, area)
+  } else {
+    const approach = new Vec3(point.x, bot.entity.position.y, point.z)
+    if (walk(bot, ctx, job, approach, 2, key, now, new goals.GoalNearXZ(point.x, point.z, 2))) return
+    job.unseen++
+  }
+  job.survey.shift()
+  job.surveyTarget = null
+  if (ctx.lastGoalKey === key) clearGoal(bot, ctx)
 }
 
 function selectLog(bot, job) {
@@ -225,7 +274,7 @@ function provision(bot, ctx, job, planks, now) {
     if (room && convertStorageWood(bot, ctx, job, room)) return
     if (room?.triedWood.size && bufferForStorage(bot, ctx, job, room)) return
     if (room) finish(bot, ctx, job, 'no room or materials to make storage; keeping the inventory')
-    else if (job.logs.length && bot.inventory.emptySlotCount() >= 2) {
+    else if ((job.logs.length || job.survey.length) && bot.inventory.emptySlotCount() >= 2) {
       job.batch = 0 // collect more of the ordered clearing before trying again
       clearGoal(bot, ctx)
     } else finish(bot, ctx, job, `need ${need} harvested planks for storage; keeping the planks`)
@@ -393,7 +442,7 @@ function bankTick(bot, ctx, job, now) {
     job.newChests = 0
     job.wood.clear()
     job.chestIndex = 0
-    if (!job.logs.length) finish(bot, ctx, job)
+    if (!job.logs.length && !job.survey.length) finish(bot, ctx, job)
     return
   }
 
@@ -436,11 +485,12 @@ function tick(bot, ctx, now) {
   job.paused = false
   if (job.pickup) { dropTick(bot, ctx, job, now); return }
   if (job.room) { capacityTick(bot, ctx, job, now); return }
-  if (job.batch >= BATCH_LOGS || !job.logs.length || (job.batch && bot.inventory.emptySlotCount() < 2)) {
+  if (job.batch >= BATCH_LOGS || (!job.logs.length && !job.survey.length) || (job.batch && bot.inventory.emptySlotCount() < 2)) {
     bankTick(bot, ctx, job, now)
     return
   }
   if (bot.inventory.emptySlotCount() < 2) { capacityTick(bot, ctx, job, now); return }
+  if (!job.logs.length) { surveyTick(bot, ctx, job, now); return }
   if (!job.target) selectLog(bot, job)
   const { pos, name } = job.target
   const advance = () => {
@@ -480,4 +530,4 @@ function tick(bot, ctx, now) {
   }
 }
 
-module.exports = { prepare, cancel, pause, tick }
+module.exports = { MAX_RADIUS, LOCAL_RADIUS, RADIUS_USAGE, prepare, cancel, pause, tick }

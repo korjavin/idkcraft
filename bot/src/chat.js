@@ -805,7 +805,7 @@ function handleChat(bot, ticker, username, message, senderUuid) {
     } else if (msg === 'deforest' || msg.startsWith('deforest ')) {
       if (!ownerOk || peerBot) return
       const m = /^deforest(?:\s+(\d+))?$/.exec(msg)
-      if (!m) bot.chat('try: deforest 8 (radius 1–16)')
+      if (!m) bot.chat(deforest.RADIUS_USAGE)
       else if (ticker?.setDeforest) bot.chat(ticker.setDeforest({ radius: Number(m[1] ?? 8), by: playerName }))
     } else if (msg === 'reforest' || /^reforest \d+$/.test(msg)) {
       // idkcraft-rd6q: explicit reforest order — the setReforest handler

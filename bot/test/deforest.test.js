@@ -100,7 +100,7 @@ function fixture({ storage = 'usable', logs = 2, carriedChest = false, emptyPack
       }
     },
   }
-  return { bot, pack, built, outside, natural, opened, placed, stored: () => stored }
+  return { bot, pack, built, outside, natural, opened, place, placed, stored: () => stored }
 }
 
 function fillPack(game, freeSlots) {
@@ -219,6 +219,71 @@ test('deforest chat order clears the bounded trees and banks only the job planks
   for (const p of natural) assert.equal(bot.blockAt(p).name, 'air')
   for (const p of [built, ...outside]) assert.equal(bot.blockAt(p).name, 'oak_log')
   assert.match(bot.chats.at(-1), /done.*cut 2, stored 8 planks/)
+})
+
+test('deforest 64 surveys unloaded chunks and cuts distant corners inside the original square', async () => {
+  const { bot, place } = fixture({ logs: 0 })
+  const tree = (x, y, z) => {
+    const root = new Vec3(x, y, z)
+    place(root, 'oak_log')
+    place(root.offset(0, 1, 0), 'oak_log')
+    place(root.offset(0, 2, 0), 'oak_leaves')
+    return root
+  }
+  const lowerCorner = tree(-64, 52, -64)
+  const upperCorner = tree(64, 95, 64)
+  const outside = tree(65, 64, 64)
+  const high = tree(48, 97, 60)
+  const originalBlockAt = bot.blockAt
+  const originalFindBlocks = bot.findBlocks
+  // Both bodies search only loaded chunks and filter by Euclidean distance.
+  bot.blockAt = p => bot.entity.position.xzDistanceTo(p) <= 42 ? originalBlockAt(p) : null
+  bot.findBlocks = options => originalFindBlocks(options).filter(p =>
+    bot.blockAt(p) && p.distanceTo(options.point) <= options.maxDistance).slice(0, options.count)
+  const paths = []
+  bot.pathfinder.setGoal = function (goal) {
+    this.goal = goal
+    if (!goal) return
+    paths.push(goal)
+    bot.entity.position = new Vec3(goal.x, goal.y ?? 64, goal.z)
+  }
+  const ticker = createTicker({ bot, brain: { decide: async () => ({ action: 'follow', source: 'stub' }) } })
+  handleChat(bot, ticker, 'Owner', 'help deforest')
+  assert.match(bot.chats.at(-1), /1–64/)
+  for (const radius of [0, 65, -1]) {
+    handleChat(bot, ticker, 'Owner', `deforest ${radius}`)
+    assert.match(bot.chats.at(-1), /radius 1–64/)
+    assert.ok(!bot._tickerCtx.deforest)
+  }
+  handleChat(bot, ticker, 'Owner', 'deforest 64')
+  const ctx = bot._tickerCtx
+  assert.ok(ctx.deforest)
+  assert.match(bot.chats.at(-1), /129x129 square around 0,0/)
+  bot.players.Owner.entity.position = new Vec3(200, 64, 200)
+  for (let i = 0; i < 250 && ctx.deforest; i++) {
+    assert.equal((await ticker.tick()).decision.action, 'deforest')
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  assert.equal(ctx.deforest, null)
+  assert.ok(paths.some(goal => goal.constructor.name === 'GoalNearXZ'))
+  for (const p of [lowerCorner, upperCorner]) {
+    assert.equal(originalBlockAt(p).name, 'air')
+    assert.equal(originalBlockAt(p.offset(0, 1, 0)).name, 'air')
+  }
+  for (const p of [outside, high]) assert.equal(originalBlockAt(p).name, 'oak_log')
+  assert.match(bot.chats.at(-1), /done.*cut 6, stored 24 planks/)
+})
+
+test('a large deforest order reports chunks it cannot approach', () => {
+  const { bot } = fixture()
+  bot.blockAt = () => null
+  const ticker = createTicker({ bot, brain: {} })
+  handleChat(bot, ticker, 'Owner', 'deforest 17')
+  const ctx = bot._tickerCtx
+  assert.ok(ctx.deforest)
+  for (let i = 0; i < 40 && ctx.deforest; i++) deforest.tick(bot, ctx, i * 21000)
+  assert.equal(ctx.deforest, null)
+  assert.match(bot.chats.at(-1), /partly complete.*16 chunks not surveyed/)
 })
 
 test('stop cancels deforest before its next action', () => {
