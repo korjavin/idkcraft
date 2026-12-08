@@ -1347,6 +1347,12 @@ function independentStructure(bot, ctx, st, prepColumns, now, access, policy) {
     const offset = p.x - st.site.x + p.z - st.site.z
     return ((offset % slot.size) + slot.size) % slot.size === slot.index
   })
+  const walk = ctx.fleetCastleWalk
+  const pinnedSide = walk?.project === st && walk.gen === stepGen(ctx) && walk.goal === bot.pathfinder?.goal && walk.sideStone
+  if (fundedStone && pinnedSide && !prepColumns.has(`${pinnedSide.cell.x},${pinnedSide.cell.z}`) &&
+      stoneSideReady(bot, ctx, st, pinnedSide.cell, pinnedSide.side, access, policy, estates)) {
+    return { ...pinnedSide, prepColumns, reserved }
+  }
   let choice = independentCourse(bot, ctx, st, prepColumns, now, access, policy, stock, woodSpace, transit, prefer)
   const pos = bodyPos(bot)
   if (stock.planks && pos) {
@@ -1359,6 +1365,10 @@ function independentStructure(bot, ctx, st, prepColumns, now, access, policy) {
   }
   // The existing stone fetch is useful when the supplied wood cannot be laid.
   if (woodSpace && !fundedStone && !choice.cell) choice = independentCourse(bot, ctx, st, prepColumns, now, access, policy, stock, null, transit, prefer)
+  if (fundedStone && !choice.cell && !access.error && !policy?.error) {
+    const side = sideStoneChoice(bot, ctx, st, prepColumns, now, access, policy, estates, prefer)
+    if (side) return side
+  }
   if (!choice.cell && attempts?.targets.size) {
     const { cell, after, tried } = attempts.targets.values().next().value
     return { ...choice, attempt: `${cell.kind} at ${cell.x} ${cell.y} ${cell.z} still ${after.name} after ${tried.length} placement attempt${tried.length === 1 ? '' : 's'}` }
@@ -1702,6 +1712,100 @@ function sidePlankReady(bot, st, cell, side, at) {
       flat.cellOccupied(bot, cell.x, cell.y, cell.z) || flat.cellOccupiedByMob(bot, cell.x, cell.y, cell.z) ||
       enclosed.trapsSelf(bot, cell) || lavaNear(bot, cell) || stoneCourseColumnGate(bot, st, root || support)) return false
   return !stoneCourseColumnGate(bot, st, { x: cell.x, y: st.site.y, z: cell.z })
+}
+
+function stoneSideReady(bot, ctx, st, cell, side, access, policy, estates) {
+  const bottom = new Vec3(cell.x, cell.y - 1, cell.z)
+  return !access.error && !policy?.error &&
+    [cell, side.support, bottom].every(p => plankSpaceAllowed(bot, ctx, p, policy, estates, access.reserved)) &&
+    buildOptions.sameState(blockAtXYZ(bot, cell.x, cell.y, cell.z), side.targetState) &&
+    buildOptions.sameState(blockAtXYZ(bot, side.support.x, side.support.y, side.support.z), side.refState) &&
+    buildOptions.sameState(bot.blockAt(bottom), side.floorState) &&
+    !independentStoneGate(bot, st, cell)
+}
+
+function sideStoneTransit(bot, ctx, access, policy, estates) {
+  const walkable = constructionWalkStand(bot, ctx, access, policy, estates)
+  return (b, p) => {
+    if (access.error || policy?.error || !walkable(b, p) || !deckWalkOpen(access.reserved, p)) return false
+    const below = p.offset(0, -1, 0), floor = b.blockAt(below)
+    return stoneStance.fullBlock(floor) && !HAZARDOUS_FOOTING.has(floor.name) &&
+      String(floor.getProperties?.()?.waterlogged) !== 'true' &&
+      !flat.cellOccupiedByPlayer(othersOnly(b), p.x, p.y + 1, p.z) && !flat.cellOccupiedByMob(b, p.x, p.y + 1, p.z) &&
+      plankSpaceAllowed(b, ctx, p, policy, estates, access.reserved) &&
+      plankSpaceAllowed(b, ctx, below, policy, estates, access.reserved)
+  }
+}
+
+function sideStoneChoice(bot, ctx, st, prepColumns, now, access, policy, estates, prefer) {
+  const pos = bodyPos(bot), cache = ctx.castlePrep
+  if (!pos || !cache || bot.entity?.onGround !== true || pos.y - Math.floor(pos.y) >= 0.02 ||
+      cache.sideStoneRetryAt > now) return null
+  const feet = pos.floored()
+  const { at } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
+  if (!cache.sideStoneTargets) {
+    cache.sideStoneTargets = cache.structureCourses.flatMap(course => course.filter(c => c.kind === 'stone').map(cell => ({
+      cell,
+      faces: SIDESTEPS.flatMap(([dx, dz]) => {
+        const support = at.get(`${cell.x - dx},${cell.y},${cell.z - dz}`)
+        return support?.kind === 'stone' ? [{ support, face: new Vec3(dx, 0, dz) }] : []
+      }),
+    })).filter(entry => entry.faces.length))
+  }
+  const safe = sideStoneTransit(bot, ctx, access, policy, estates)
+  const terrain = cache.sideStoneTerrain ||= {}
+  const stateOf = ({ name, stateId }) => ({ name, stateId })
+  let area = null
+  let fallback = null
+  let scanned = 0
+  const targets = cache.sideStoneTargets
+  const start = cache.sideStoneCursor || 0
+  for (let i = 0; i < targets.length; i++) {
+    const index = (start + i) % targets.length
+    const { cell, faces } = targets[index]
+    const hold = st.blocked?.[bkey(st, cell.idx)]
+    if (prepColumns.has(`${cell.x},${cell.z}`) || hold?.retired || hold?.until > now) continue
+    const targetState = blockAtXYZ(bot, cell.x, cell.y, cell.z)
+    if (!AIR.has(targetState?.name) || !Number.isSafeInteger(targetState.stateId)) continue
+    const floorState = blockAtXYZ(bot, cell.x, cell.y - 1, cell.z)
+    if (!stoneStance.fullBlock(floorState) || !Number.isSafeInteger(floorState.stateId)) continue
+    let admissible = false
+    for (const { support, face } of faces) {
+      const refState = blockAtXYZ(bot, support.x, support.y, support.z)
+      if (!stoneStance.fullBlock(refState) || !Number.isSafeInteger(refState.stateId) || !blueprint.matches('stone', refState.name)) continue
+      const side = { masonry: true, support, face, targetState: stateOf(targetState), refState: stateOf(refState), floorState: stateOf(floorState) }
+      if (!stoneSideReady(bot, ctx, st, cell, side, access, policy, estates)) continue
+      admissible = true
+      const tried = buildOptions.current(ctx, st, now)?.targets.get(cell.idx)
+      const standAllowed = tried && (p => buildOptions.allowed(tried, support.idx, p))
+      const suitable = p => (!standAllowed || standAllowed(p)) && safe(bot, p) &&
+        (independentStoneStand(bot, st, cell, p, prepColumns) || naturalConstructionStand(bot, ctx, st, p, access, policy, estates))
+      const visible = (b, p) => reachable(b, cell, p) && stoneStance.seesFace(b, p, support, face)
+      let stand = suitable(feet) && visible(bot, pos) ? feet : null
+      let approach = null
+      if (!stand) {
+        area ||= stoneStance.connected(bot, terrain, pos, safe, st.site, blueprint.siteDimensions(st.rot, st.blueprintVersion))
+        stand = stoneStance.nearest(bot, area, pos, cell, suitable, visible, prefer?.(cell) ? prefer : null)
+        if (stand && stoneStance.routeClear(bot, area, pos, stand, safe)) approach = area
+        else stand = null
+      }
+      if (stand) {
+        const choice = { cell, side, stand, approach, prepColumns, reserved: access.reserved, standAllowed, funded: true, left: 1,
+          naturalStand: !independentStoneStand(bot, st, cell, stand, prepColumns) }
+        if (!prefer || (prefer(cell) && (!approach || prefer(stand)))) return choice
+        if (!fallback || (prefer(cell) && !prefer(fallback.cell))) fallback = choice
+      }
+    }
+    if (admissible && ++scanned >= FLEET_CANDIDATES) {
+      cache.sideStoneCursor = (index + 1) % targets.length
+      break
+    }
+  }
+  if (!fallback) {
+    terrain.stoneWalkArea = null
+    cache.sideStoneRetryAt = now + OCC_WAIT_MS
+  }
+  return fallback
 }
 
 function seesIndependent(bot, pos, local) {
@@ -4174,7 +4278,7 @@ function placeCell(bot, ctx, st, c, item, now, independent = null, choice = {}) 
       await bot.equip(item, 'hand')
       // The adapter runs this again after slot selection, immediately before sending.
       const canPlace = st.fleetProject && (() => {
-        if (!optionCurrent() || (topCursor && !ITEM[c.kind](bot.heldItem?.name || '')) ||
+        if (!optionCurrent() || ((topCursor || side?.masonry) && !ITEM[c.kind](bot.heldItem?.name || '')) ||
             (independent && c.kind === 'frame' && bot.heldItem?.name !== item.name) ||
             !fleetCanPlace(bot, ctx, st, c, ref.ref, token, independent)) return false
         if (optionGen !== null) {
@@ -4199,6 +4303,10 @@ function placeCell(bot, ctx, st, c, item, now, independent = null, choice = {}) 
       if (topCursor && done(bot, c)) console.log(`castle ${c.kind} top-face placement at ${c.x} ${c.y} ${c.z}`)
       if (activeFlight(bot, ctx, st, token)) {
         if (attempt && observeResult() !== 'confirmed') return // retain cell strikes until the plan matches
+        if (side?.masonry) {
+          if (ctx.castlePrep?.sideStoneTerrain) ctx.castlePrep.sideStoneTerrain.stoneWalkArea = null
+          if (attempt) console.log('castle side masonry placement confirmed')
+        }
         if (attempt && c.kind === 'fence') console.log(`castle placement confirmed fence at ${c.x} ${c.y} ${c.z}`)
         if (independent) ctx.castleMenuProgressAt = 0
         // A stair that lands facing wrong is not done: strike it now so a
@@ -5394,7 +5502,8 @@ function safeFleetArrival(bot, ctx, st, local, now) {
   if (bot.pathfinder.goal && bot.pathfinder.goal !== ctx.castleGoal && bot.pathfinder.isMoving()) return
   const rooted = local.rootedFooting
   const frame = c.kind === 'frame'
-  const guarded = rooted || frame || local.naturalStand
+  const masonry = local.side?.masonry
+  const guarded = rooted || frame || local.naturalStand || masonry
   const recheck = guarded || !!local.approach
   const access = recheck && accessRecord.snapshot(bot, st), permit = recheck && capPermit.read(bot, st), estates = {}
   if ((rooted && !rootedPlankReady(bot, ctx, st, local, permit, access, estates)) ||
@@ -5403,7 +5512,7 @@ function safeFleetArrival(bot, ctx, st, local, now) {
     return
   }
   const ready = (!local.standAllowed || local.standAllowed(feet)) && (!local.woodSpace || local.woodSpace(feet)) && (!local.side || deckWalkOpen(local.reserved, feet)) && seesIndependent(bot, p, local) &&
-    (!frame || (bot.entity.onGround === true && local.stand.equals(feet))) &&
+    (!(frame || masonry) || (bot.entity.onGround === true && local.stand.equals(feet))) &&
     (rooted ? bot.entity.onGround === true && local.stand.equals(feet) : local.naturalStand
       ? bot.entity.onGround === true && local.stand.equals(feet) && naturalConstructionStand(bot, ctx, st, feet, access, permit, estates)
       : independentStoneStand(bot, st, c, feet, local.prepColumns))
@@ -5419,8 +5528,10 @@ function safeFleetArrival(bot, ctx, st, local, now) {
       const grounded = bot.entity.onGround === true && p.y - feet.y < 0.01
       const walkable = grounded ? constructionWalkStand(bot, ctx, access, permit, estates)
         : placementWalkStand(bot, ctx, access, permit, estates)
-      const safe = guarded ? (b, q) => walkable(b, q) && deckWalkOpen(access.reserved, q) : walkable
+      const safe = masonry ? sideStoneTransit(bot, ctx, access, permit, estates)
+        : guarded ? (b, q) => walkable(b, q) && deckWalkOpen(access.reserved, q) : walkable
       if (!local.approach || (guarded && bot.entity.onGround !== true) || !stoneStance.routeClear(bot, local.approach, p, stand, safe)) {
+        if (masonry && ctx.castlePrep?.sideStoneTerrain) ctx.castlePrep.sideStoneTerrain.stoneWalkArea = null
         if (walk?.stone === c.idx) stopStoneWalk(bot, ctx)
         return
       }
@@ -5433,6 +5544,7 @@ function safeFleetArrival(bot, ctx, st, local, now) {
     }
     const goal = new goals.GoalBlock(stand.x, stand.y, stand.z)
     ctx.fleetCastleWalk = { project: st, goal, gen: stepGen(ctx), stone: c.idx, until: now + UPKEEP_STALL_MS }
+    if (masonry) ctx.fleetCastleWalk.sideStone = local
     body.claimBody(bot, ctx, ctx.body?.owner || 'work', { fleetSiteWalk: true })
     ctx.castleGoal = goal
     bot.pathfinder.setGoal(goal)
@@ -5490,6 +5602,16 @@ function workIndependentStructure(bot, ctx, st, local, now) {
     if (!local.checkFence && local.standAllowed && !local.standAllowed(feet)) return false
     if (topCursor && (!bot.entity.onGround || !local.stand.equals(feet) || !stoneStance.fullBlock(blockAtXYZ(bot, c.x, c.y - 1, c.z)))) return false
     if (local.checkFence && !local.checkFence(feet)) return false
+    if (local.side?.masonry) {
+      const policy = capPermit.read(bot, st), access = accessRecord.snapshot(bot, st), estates = {}
+      return require('./packroom').ordinaryStorageWork(ctx) && ctx.body?.owner === 'work' && !bot.currentWindow && !bot.isSleeping &&
+        bot.entity.onGround === true && local.stand.equals(feet) && Math.abs(pos.y - feet.y) < 0.02 &&
+        usable(bot, 'stone', ctx) > 0 &&
+        (independentStoneStand(bot, st, c, feet, local.prepColumns) || local.naturalStand &&
+          naturalConstructionStand(bot, ctx, st, feet, access, policy, estates)) &&
+        sideStoneTransit(bot, ctx, access, policy, estates)(bot, local.stand) &&
+        stoneSideReady(bot, ctx, st, c, local.side, access, policy, estates) && seesIndependent(bot, pos, local)
+    }
     const naturalStand = local.naturalStand && bot.entity.onGround === true && local.stand.equals(feet) &&
       naturalConstructionStand(bot, ctx, st, feet, accessRecord.snapshot(bot, st), capPermit.read(bot, st), {})
     let verifySupport = null
