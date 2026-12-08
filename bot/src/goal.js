@@ -885,6 +885,8 @@ function fleetPrepWaiting(bot, ctx, missingStone = false) {
 }
 
 const fleetPrepResults = new WeakMap()
+const stoneScoutWaits = new WeakMap()
+const STONE_SCOUT_WAIT_MS = 20_000
 
 function fleetPrepResult(bot, ctx) {
   if (!fleetPrepWaiting(bot, ctx)) return null
@@ -3703,7 +3705,11 @@ async function decide(bot, ctx, timing) {
   }
   if (finished && prev) ctx.observePlanTerminal?.(ctx, prev, status)
   const boundary = `${stepGen(ctx)}:${prev}:${status}`
-  if (ctx?.workChoice?.boundary !== boundary && !ctx?.workChoice?.boundary?.startsWith(`${boundary}:`)) {
+  const stoneScoutWait = stoneScoutWaits.get(ctx)
+  // The stationary scout leaves the finished fetch in place. Its failure was
+  // already recorded, including the stone kind stamp consumed on the first tick.
+  const recorded = stoneScoutWait?.boundary === boundary && stoneScoutWait.failure === ctx.stepFail?.castlefetch
+  if (!recorded && ctx?.workChoice?.boundary !== boundary && !ctx?.workChoice?.boundary?.startsWith(`${boundary}:`)) {
     status = emptyRun(ctx, prev, status, finished)
     if (finished) noteOutcome(ctx, prev, status === 'done' && ctx && ctx.stepPickText === text ? 'done-flat' : status)
     recordOutcome(bot, ctx, facts, prev, status, finished, text)
@@ -3787,11 +3793,21 @@ async function decide(bot, ctx, timing) {
   const prepWaiting = fleetPrepWaiting(bot, ctx)
   // The ordinary stone leg checks the bank first. A failed quarry entrance
   // can be bypassed only by the same verified prep-supply approach scout.
+  const stoneFailure = ctx.stepFail?.castlefetch
   if (!prepWaiting && facts.castle === 'stone-none' && ctx.castleWord?.prepWait && ctx.castleWord.kind === 'stone' &&
-      !lowHpGated(bot, facts, ctx) && !threatNear(bot) && fleetPrepWaiting(bot, ctx, true) &&
+      !capacityOrder && !needsFood(facts) && !threatNear(bot) && fleetPrepWaiting(bot, ctx, true) &&
+      Date.now() - stoneFailure?.at < STONE_SCOUT_WAIT_MS &&
       require('./behaviours/castlefetch').prepEntranceHold(bot, ctx)) {
     const choice = chooseSupply()
     if (choice) return choice
+    // Keep the pose and generation that the unfinished scout is reading.
+    // Unlike the blocked prep wait, this branch releases to the ordinary menu
+    // when the scout stops making progress or its short window ends.
+    if (prepResult?.state === 'searching') {
+      stoneScoutWaits.set(ctx, { boundary, failure: stoneFailure })
+      reportFleetPrep(bot, ctx, prepResult)
+      return { action: 'idle', sprint: false, source: 'goal-fsm' }
+    }
   }
   if (prepWaiting && !lowHpGated(bot, facts, ctx) && !threatNear(bot)) {
     const pinned = !!ctx.taskPlanStep
