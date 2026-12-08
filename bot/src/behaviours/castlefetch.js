@@ -671,8 +671,8 @@ function castleChest(bot, st) {
 
 function finish(bot, ctx, status) {
   const f = ctx.castleFetch
-  const departing = f?.prepSupply?.offer.departure
-  if (departing && ctx.fleetCastleWalk?.supply === f.prepSupply) castleMod.stopStoneWalk(bot, ctx)
+  const departing = f?.prepSupply && (f.prepSupply.offer.departure || f.prepSupply.offer.approach)
+  if (f?.prepSupply && ctx.fleetCastleWalk?.supply === f.prepSupply) castleMod.stopStoneWalk(bot, ctx)
   // klh2: a hop leg that served nothing (hopDry) retires nothing — the
   // decor dry mark and the kind hold below survive it.
   const hopDry = !!(f && f.hopDry)
@@ -3224,13 +3224,21 @@ function digTick(bot, ctx, f, d) {
   }, () => { try { f.dug = (f.dug | 0) + 1; if (below) f.pickup = below } catch (_) { /* counter best-effort */ } })
 }
 
+function prepEntranceHold(bot, ctx) {
+  const failure = ctx.stepFail?.castlefetch
+  const cause = failReason(failure?.status)
+  return failure?.kind === 'stone' && (cause === 'quarry-no-entrance' || cause === 'quarry-no-stance') &&
+    !isParked(ctx, 'stone') && holdFor(bot, ctx, 'stone')
+}
+
 function prepSupply(bot, ctx, report) {
   const wait = (state, reason, measured) => {
     report?.({ state, reason, ...(measured && { measured }) })
     return null
   }
   const st = ctx.castle
-  if (!ctx.castleWord?.prepSupply || st?.phase !== 'prep' || !st.fleetProject) return wait('deferred', 'prep-access-unverified')
+  const entranceHold = prepEntranceHold(bot, ctx), word = ctx.castleWord
+  if ((!word?.prepSupply && !(entranceHold && word?.prepWait && word.kind === 'stone')) || st?.phase !== 'prep' || !st.fleetProject) return wait('deferred', 'prep-access-unverified')
   if (st.quarryEntrance) return wait('deferred', 'quarry-return-owed')
   const have = castleMod.held(bot, 'stone'), reserve = castleMod.reserveOf('stone')
   if (have > reserve) return wait('exhausted', 'stone-reserve-met')
@@ -3240,11 +3248,12 @@ function prepSupply(bot, ctx, report) {
   const quarry = require('../castle-quarry')
   const held = holdFor(bot, ctx, 'stone')
   const prior = held && !isParked(ctx, 'stone') ? quarry.failedSupply(bot, ctx) : null
-  if (held && !prior) return wait('deferred', 'stone-fetch-hold')
+  if (held && !prior && !entranceHold) return wait('deferred', 'stone-fetch-hold')
   const hold = stockpileMod.acquireCapacity(ctx, 'stone')
   const pack = prior ? 'reserve' : hold?.prepDrop && !stockpileMod.acquireCanResume(bot, ctx, hold) ? 'stacks' : null
   const { offer, state, reason, measured } = quarry.supplyOffer(bot, ctx, { now, departure: ctx.castleWord.departure, prior, pack })
   if (!offer) return wait(state, reason, measured)
+  if (held && entranceHold && !offer.approach) return wait('deferred', 'stone-fetch-hold')
   const need = prepStoneNeed(bot, st, have)
   if (!need) return wait('exhausted', 'no-loaded-stone-demand')
   if (hold?.prepDrop) stockpileMod.releaseAcquireCapacity(ctx, hold)
@@ -3349,25 +3358,33 @@ function castlefetch(bot, ctx, target, state) {
   if (!st || !st.site || typeof st.site.x !== 'number') { finish(bot, ctx, 'done'); return }
   if (ctx.castleFetch?.prepSupply && !ctx.castleFetch.quarryTrip) {
     const f = ctx.castleFetch
-    if (f.prepSupply.offer.departure && (f.prepSupplyGen !== stepGen(ctx) || ctx.step !== 'castlefetch' || ctx.stepStatus !== 'running')) {
+    const { offer } = f.prepSupply
+    const approaching = offer.departure || offer.approach
+    if (approaching && (f.prepSupplyGen !== stepGen(ctx) || ctx.step !== 'castlefetch' || ctx.stepStatus !== 'running')) {
       if (ctx.fleetCastleWalk?.supply === f.prepSupply) castleMod.stopStoneWalk(bot, ctx)
       ctx.castleFetch = null
       return // a newer order owns the step status and goal
     }
     if (f.prepSupply.offer.project !== st || st.parked || !require('../fleet-castle').isCurrent(bot, st) || !ordinaryStorageWork(ctx) || ctx.stepPick?.source !== 'fleet-prep-supply') { finish(bot, ctx, 'failed:quarry-interrupted'); return }
     if (f.prepSupply.returnForBuild || castleMod.held(bot, 'stone') > f.prepSupply.start) { finish(bot, ctx, 'done'); return }
-    if (f.prepSupply.offer.departure) {
+    if (approaching) {
       if (ctx.retreat || ctx.inShelter || bot.isSleeping || ctx.body?.owner !== 'work') { finish(bot, ctx, 'failed:quarry-interrupted'); return }
-      if (!ctx.fleetCastleWalk && castleMod.menuFact(bot, ctx) !== 'blocked') { finish(bot, ctx, 'done'); return }
+      const needsApproach = () => {
+        const word = castleMod.menuFact(bot, ctx)
+        return word === 'blocked' || (offer.approach && word === 'stone-none' && ctx.castleWord?.prepWait && ctx.castleWord.kind === 'stone')
+      }
+      if (!ctx.fleetCastleWalk && !needsApproach()) { finish(bot, ctx, 'done'); return }
+      const quarry = require('../castle-quarry')
       if (!roomForDrop(bot, ctx) || !toolPrep.carried(bot, { kind: 'pickaxe', tier: 0 }) ||
-          !require('../castle-quarry').offerOpen(bot, ctx, f.prepSupply.offer)) { finish(bot, ctx, 'failed:quarry-route-changed'); return }
-      const result = castleMod.supplyDeparture(bot, ctx, f.prepSupply)
+          (!offer.approach && !quarry.offerOpen(bot, ctx, offer))) { finish(bot, ctx, 'failed:quarry-route-changed'); return }
+      const result = offer.approach ? quarry.walkSupplyApproach(bot, ctx, f.prepSupply) : castleMod.supplyDeparture(bot, ctx, f.prepSupply)
       if (result === 'moving') { spend(f, 'walk'); return }
       if (result !== 'arrived') { finish(bot, ctx, 'failed:quarry-route-changed'); return }
       const need = prepStoneNeed(bot, st, castleMod.held(bot, 'stone'))
-      if (castleMod.menuFact(bot, ctx) !== 'blocked' || need <= 0) { finish(bot, ctx, 'done'); return }
+      if (!needsApproach() || need <= 0) { finish(bot, ctx, 'done'); return }
       f.haul = Math.min(f.haul, need)
-      delete f.prepSupply.offer.departure
+      delete offer.departure
+      delete offer.approach
     }
     if (sweepTick(bot, ctx, f) || chestTick(bot, ctx, f, { kind: 'stone', short: f.haul })) return
     verifiedQuarryTick(bot, ctx, f, f.haul)
@@ -3753,6 +3770,7 @@ module.exports.PIT_DEPTH = PIT_DEPTH
 module.exports.PIT_ROOM = PIT_ROOM
 module.exports.digTick = digTick
 module.exports.prepSupply = prepSupply
+module.exports.prepEntranceHold = prepEntranceHold
 module.exports.prepStoneNeed = prepStoneNeed
 module.exports.beginPrepSupply = beginPrepSupply
 module.exports.demand = demand

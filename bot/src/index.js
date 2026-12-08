@@ -587,6 +587,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
     // goal arbiter must keep deciding every tick, like a visible player.
     let workTickFast = false
     try {
+      castleQuarry.cancelStaleSupplyApproach(bot, ctx)
       if (ctx.paused) { unstick.suspend(bot, ctx); enclosed.suspendTemporaryEgress(bot, ctx); return parkedTick() }
       const { target, workAlone } = presence()
       if (workAlone) workTickFast = true
@@ -597,6 +598,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
       if (inventoryWalk && !ctx.restPeekWalk) ctx.lastPathStatus = 'none'
       const storageWalk = inventoryWalk || (!shaftHeld && capacityBankWalk(bot, ctx))
       const guarded = reflexGuards(state, calledBrain, storageWalk, shaftHeld)
+      if (guarded || shaftHeld || urgentFight(state)) castleQuarry.stopSupplyApproach(bot, ctx)
       if (guarded) { cancelCapacityBank(bot, ctx); deforest.pause(ctx); unstick.suspend(bot, ctx); enclosed.suspendTemporaryEgress(bot, ctx); return guarded }
       if (playerDefense) {
         const action = standaloneMode.defend(bot, ctx, now())
@@ -1075,6 +1077,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
   }
 
   async function ordersDispatch(target, state, decision, calledBrain) {
+    castleQuarry.cancelStaleSupplyApproach(bot, ctx)
     if (decision.action === 'fight' || ctx.comehome || ctx.gocastle || ctx.lead || ctx.bring) deforest.pause(ctx)
     // Come-home is an explicit player order like lead: it owns the body
     // above follow/work, except fight which still preempts. Placed before

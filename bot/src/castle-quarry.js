@@ -4,6 +4,7 @@
 // contains only already open, reversible edges, including each new tread
 // after its last block update. Search never gives Baritone a mining goal.
 const { Vec3 } = require('vec3')
+const { goals } = require('mineflayer-pathfinder')
 const { performance } = require('node:perf_hooks')
 const { terrain: T, reachedEntrance, takeQuarryRelease } = require('./temporary-egress')
 const { fullBlock } = require('./block-shape')
@@ -16,6 +17,8 @@ const { isParked } = require('./castle-park')
 const { roomForDrop } = require('./behaviours/stockpile')
 const toolPrep = require('./behaviours/toolprep')
 const { countItems } = require('./perception')
+const body = require('./body')
+const stoneStance = require('./fleet-stone-stance')
 
 const DIR = [[1, 0], [-1, 0], [0, 1], [0, -1]]
 const ADJACENT = [...DIR.map(([x, z]) => [x, 0, z]), [0, 1, 0], [0, -1, 0]]
@@ -30,6 +33,11 @@ const MAX_FAILED_CUTS = 256
 const { CASTLEFETCH_LEG_MS } = require('./budget')
 const STALL_MS = 12000
 const PICKUP_MS = 2500
+const APPROACH_DISTANCE = 16
+const APPROACH_NODES = 768
+const APPROACH_SOURCE_NODES = 16384
+const APPROACH_WAYPOINT_MS = 8000
+const APPROACH_GOAL_KEY = 'castle-quarry-approach'
 const resumes = new WeakMap()
 
 function clearSky(bot, p) {
@@ -167,9 +175,8 @@ function pathTo(node) {
   return path.reverse()
 }
 
-function scan(bot, ctx, q, mode, admit) {
+function scan(bot, ctx, q, mode, admit, stop = performance.now() + 8) {
   const scan = q.search
-  const stop = performance.now() + 8
   if (admit && scan.bench && !admit(scan.bench)) {
     // A formerly usable bench can go stale between slices. Check the
     // visited prefix again, since keeping it skipped other benches there.
@@ -196,7 +203,14 @@ function scan(bot, ctx, q, mode, admit) {
       const k = T.key(v)
       if (scan.seen.has(k) || scan.queue.length >= MAX_NODES) continue
       const n = T.stance(bot, v)
-      if (!n || !T.stepClear(bot, p, n) || T.routeObstruction(bot, [p, n])) continue
+      if (!n) {
+        // A strict outdoor entrance still wins. Only check alternate walking
+        // entrances after its source scan actually meets this terrain seam.
+        if (q.direct && !q.approach && !q.leafSeen &&
+            Math.abs(v.x - q.pos.x) + Math.abs(v.z - q.pos.z) <= APPROACH_DISTANCE && stoneStance.dryLeafLitter(T.at(bot, v))) q.leafSeen = true
+        continue
+      }
+      if (!T.stepClear(bot, p, n) || T.routeObstruction(bot, [p, n])) continue
       scan.seen.add(k)
       scan.queue.push({ p: n, parent: node })
     }
@@ -293,34 +307,121 @@ function supplyAdmission(bot, ctx, pack, report) {
   }
 }
 
+// Walking to an entrance owns no terrain actions. The quarry itself keeps
+// its air-only stance, sky, affected-cell and return checks.
+function approachStance(bot, p) {
+  const ground = T.at(bot, p)
+  const foliage = stoneStance.dryLeafLitter(ground)
+  const reading = foliage ? { blockAt: cell => T.same(cell, p) ? { name: 'air' } : bot.blockAt(cell) } : bot
+  const stand = T.stance(reading, p)
+  return stand && Number.isSafeInteger(ground?.stateId) ? { ...stand, contact: ground.stateId, foliage } : null
+}
+
+function approachAllowed(bot, ctx) {
+  const st = ctx.castle
+  const reserved = require('./fleet-access-record').snapshot(bot, st)
+  const permission = require('./fleet-cap-permit').read(bot, st)
+  const estates = {}
+  const deny = require('./behaviours/castle').savedEstateDeny
+  return (p, previous) => !reserved.error && !permission?.error && [p, T.shift(p, 0, 1),
+    ...(previous && p.y !== previous.y ? [T.shift(p.y < previous.y ? p : previous, 0, 2)] : [])].every(cell =>
+    !reserved.reserved.has(T.key(cell)) && !T.routeOccupied(bot, cell) && !deny(bot, ctx, cell, estates)) &&
+    !reserved.reserved.has(T.key(T.shift(p, 0, -1))) && permission?.caps?.get(`${p.x},${p.z}`)?.y !== p.y - 1
+}
+
+function approachPathOpen(bot, ctx, path, start = 0) {
+  const allowed = approachAllowed(bot, ctx)
+  return path.slice(start).every((p, index) => {
+    const live = approachStance(bot, p)
+    const prev = path[start + index - 1]
+    return live?.floor === p.floor && live.contact === p.contact && allowed(p, index ? prev : null) &&
+      (!index || T.stepClear(bot, prev, p))
+  })
+}
+
+function approachSearch(bot, ctx, pos) {
+  const here = approachStance(bot, pos)
+  if (!here || Math.abs(bot.entity.position.y - pos.y) > 0.02 || !approachAllowed(bot, ctx)(here)) return null
+  return { ...search(here), foliageSeen: here.foliage, checkedSourceNodes: 0 }
+}
+
+function approachOffer(bot, ctx, scout, pack, stop) {
+  const frontier = scout.approach
+  const allowed = approachAllowed(bot, ctx)
+  const admit = supplyAdmission(bot, ctx, pack, reason => { scout.rejected = reason })
+  while (performance.now() < stop && frontier.checkedSourceNodes < APPROACH_SOURCE_NODES) {
+    if (scout.search) {
+      const found = scan(bot, ctx, scout, 'face', admit, stop)
+      if (found === null) return null
+      frontier.checkedSourceNodes += scout.search.index
+      scout.search = null
+      if (found && approachPathOpen(bot, ctx, scout.path)) return found
+    }
+    const node = frontier.queue[frontier.index++]
+    if (!node) return false
+    const p = node.p
+    if (node.depth !== APPROACH_DISTANCE) for (const [dx, dz] of DIR) for (const dy of [0, -1, 1]) {
+      const next = T.shift(p, dx, dy, dz), key = T.key(next)
+      if (frontier.seen.has(key) || frontier.queue.length >= APPROACH_NODES) continue
+      const stand = approachStance(bot, next)
+      if (!stand || !T.stepClear(bot, p, stand) || !allowed(stand, p)) continue
+      frontier.seen.add(key)
+      frontier.foliageSeen ||= stand.foliage
+      frontier.queue.push({ p: stand, parent: node, depth: (node.depth || 0) + 1, foliage: node.foliage || p.foliage || stand.foliage })
+    }
+    if (!node.foliage || p.foliage || !outdoor(bot, p)) continue
+    scout.entry = p
+    scout.path = pathTo(node)
+    scout.search = search(p)
+    scout.trail = [p]
+  }
+  return frontier.checkedSourceNodes >= APPROACH_SOURCE_NODES ? false : null
+}
+
 function supplyOffer(bot, ctx, { now = Date.now(), departure = null, prior = null, pack = null } = {}) {
   const pos = T.feet(bot), world = T.identity(bot)
   if (!world || !pos || !bot.entity.onGround) return { state: 'deferred', reason: 'no-grounded-stance' }
   if (!bot.supportsGuardedDig || !toolPrep.carried(bot, PICK)) return { state: 'deferred', reason: 'no-guarded-pickaxe' }
   const here = T.stance(bot, pos)
-  const entry = here || (departure && T.stance(bot, departure))
-  if (!entry || !outdoor(bot, entry)) return { state: 'deferred', reason: 'no-outdoor-entrance' }
+  const start = here && outdoor(bot, here) ? here : departure && T.stance(bot, departure)
+  const entry = start && outdoor(bot, start) ? start : null
   const gen = stepGen(ctx)
   const shape = item => `${item?.name}:${item?.count}:${item?.stackSize}:${!!item?.enchants?.some(e => e.name === 'silk_touch')}`
   const packKey = pack && [pack, pack === 'reserve' && reserveCorner(bot, ctx), shape(bot.heldItem), ...bot.inventory.items().map(shape).sort()].join('|')
   let scout = supplyScouts.get(bot)
   if (!scout || scout.prior !== prior || scout.packKey !== packKey || scout.gen !== gen || scout.project !== ctx.castle || scout.world !== world ||
-      !T.same(pos, scout.pos) || !T.same(entry, scout.entry) || entry.floor !== scout.entry.floor || now >= scout.retryAt) {
-    scout = { prior, packKey, gen, project: ctx.castle, world, pos, entry, search: search(entry), skip: new Set(prior?.cuts), trail: [entry], retryAt: Infinity }
+      !T.same(pos, scout.pos) || (!!entry !== !!scout.direct) || (entry && (!T.same(entry, scout.direct) || entry.floor !== scout.direct.floor)) || now >= scout.retryAt) {
+    const approach = entry ? null : approachSearch(bot, ctx, pos)
+    if (!entry && !approach) return { state: 'deferred', reason: 'no-outdoor-entrance' }
+    scout = { prior, packKey, gen, project: ctx.castle, world, pos, entry, direct: entry, approach,
+      search: entry && search(entry), skip: new Set(prior?.cuts), trail: [entry], retryAt: Infinity }
     supplyScouts.set(bot, scout)
   }
-  if (!scout.search) return scout.result
+  if (scout.result) return scout.result
   // Reject individual candidates while the frontier still exists. Other
   // faces of this very stance may be legal and fit a different drop stack.
-  const admit = supplyAdmission(bot, ctx, pack, reason => { scout.rejected = reason })
-  const found = scan(bot, ctx, scout, 'face', admit)
-  if (found === null) return { state: 'searching', reason: scout.rejected || 'scanning-source-frontier' }
-  const reason = scout.search.queue.length >= MAX_NODES ? 'source-scan-limit' : scout.rejected || 'no-source'
-  scout.result = found ? { state: 'deferred', reason: 'previous-offer-rescan' } : { state: 'exhausted', reason }
+  const found = scout.approach ? approachOffer(bot, ctx, scout, pack, performance.now() + 8)
+    : scan(bot, ctx, scout, 'face', supplyAdmission(bot, ctx, pack, reason => { scout.rejected = reason }))
+  if (found === null) return { state: 'searching', reason: scout.approach ? 'scanning-entrance-approach' : scout.rejected || 'scanning-source-frontier' }
+  if (!found && !scout.approach && scout.leafSeen) {
+    scout.approach = approachSearch(bot, ctx, pos)
+    if (scout.approach) {
+      scout.search = null
+      scout.rejected = null
+      return { state: 'searching', reason: 'scanning-entrance-approach' }
+    }
+  }
+  const limited = scout.approach ? scout.approach.queue.length >= APPROACH_NODES || scout.approach.checkedSourceNodes >= APPROACH_SOURCE_NODES
+    : scout.search.queue.length >= MAX_NODES
+  const reason = limited ? 'source-scan-limit' : scout.rejected || 'no-source'
+  const noEntrance = !found && !entry && !scout.approach.foliageSeen
+  scout.result = found ? { state: 'deferred', reason: 'previous-offer-rescan' }
+    : noEntrance ? { state: 'deferred', reason: 'no-outdoor-entrance' } : { state: 'exhausted', reason }
   scout.search = null
   scout.retryAt = now + STALL_MS
-  if (!found) return { ...scout.result, measured: true }
-  return { state: 'ready', offer: { entry, plan: found, world, project: ctx.castle, departure: here ? null : departure, prior, pack } }
+  if (!found) return noEntrance ? scout.result : { ...scout.result, measured: true }
+  return { state: 'ready', offer: { entry: scout.entry, plan: found, world, project: ctx.castle,
+    departure: entry && !T.same(pos, entry) ? departure : null, approach: scout.path, prior, pack } }
 }
 
 function offerOpen(bot, ctx, offer) {
@@ -329,6 +430,62 @@ function offerOpen(bot, ctx, offer) {
   if ((offer.pack || offer.prior) && !offerFitsPack(bot, offer, offer.pack === 'stacks' ? undefined : ctx)) return false
   return offer.project === ctx.castle && offer.world === T.identity(bot) &&
     T.stance(bot, offer.entry)?.floor === offer.entry.floor && outdoor(bot, offer.entry) && sourceOpen(bot, ctx, offer.plan)
+}
+
+function supplyApproachActive(ctx) {
+  const f = ctx.castleFetch, offer = f?.prepSupply?.offer
+  return !!(offer?.approach && ctx.castle?.fleetProject && offer.project === ctx.castle && !ctx.castle.parked &&
+    ctx.step === 'castlefetch' && ctx.stepStatus === 'running' && f.prepSupplyGen === stepGen(ctx) &&
+    ctx.stepPick?.source === 'fleet-prep-supply' && ordinaryStorageWork(ctx) && !ctx.retreat && !ctx.inShelter)
+}
+
+function stopSupplyApproach(bot, ctx) {
+  if (ctx.fleetCastleWalk?.approach) require('./behaviours/castle').stopStoneWalk(bot, ctx)
+}
+
+function cancelStaleSupplyApproach(bot, ctx) {
+  const walk = ctx.fleetCastleWalk
+  if (walk?.approach && (!supplyApproachActive(ctx) || walk.supply !== ctx.castleFetch.prepSupply ||
+      walk.supply.offer.world !== T.identity(bot) || walk.goal !== bot.pathfinder.goal)) stopSupplyApproach(bot, ctx)
+}
+
+function walkSupplyApproach(bot, ctx, supply, now = Date.now()) {
+  const { offer } = supply, path = offer.approach
+  const castleMod = require('./behaviours/castle')
+  const walk = ctx.fleetCastleWalk, pf = bot.pathfinder, p = bot.entity.position
+  let at = supply.approachAt || 0
+  const from = path[at], next = path[at + 1]
+  if (!p || offer.project !== ctx.castle || offer.world !== T.identity(bot) ||
+      !offerOpen(bot, ctx, offer) || !approachPathOpen(bot, ctx, path, at)) return 'blocked'
+  const here = T.feet(bot)
+  const grounded = bot.entity.onGround && Math.abs(p.y - here.y) <= 0.02
+  if (walk) {
+    if (walk.supply !== supply || walk.gen !== stepGen(ctx) || walk.goal !== pf.goal || !T.same(walk.goal, next)) return 'blocked'
+    if (grounded && T.same(here, next)) {
+      castleMod.stopStoneWalk(bot, ctx)
+      at = supply.approachAt = at + 1
+    } else {
+      const onEdge = ['x', 'z'].every(axis => p[axis] >= Math.min(from[axis], next[axis]) - 0.3 &&
+        p[axis] <= Math.max(from[axis], next[axis]) + 1.3) && p.y >= Math.min(from.y, next.y) - 0.02 && p.y <= Math.max(from.y, next.y) + 1.3
+      return onEdge && now < walk.until && (pf.isMoving() || ctx.lastPathStatus !== 'noPath') ? 'moving' : 'blocked'
+    }
+  } else if (pf.goal || !grounded || !T.same(here, from)) return 'blocked'
+  const dest = path[at + 1]
+  if (!dest) {
+    console.log(`castle quarry approach arrived steps=${at}`)
+    return 'arrived'
+  }
+  if (!at) console.log(`castle quarry approach walking steps=${path.length - 1}`)
+  const goal = new goals.GoalBlock(dest.x, dest.y, dest.z)
+  const release = () => { if (pf.goal === goal && ctx.lastGoalKey === APPROACH_GOAL_KEY) ctx.lastGoalKey = '' }
+  ctx.fleetCastleWalk = { approach: true, project: ctx.castle, gen: stepGen(ctx), stone: -1, goal,
+    supply, until: now + APPROACH_WAYPOINT_MS, release }
+  ctx.castleGoal = goal
+  ctx.lastGoalKey = APPROACH_GOAL_KEY
+  ctx.lastPathStatus = 'none'
+  body.claimBody(bot, ctx, 'work', { fleetSiteWalk: true, egressWalk: true })
+  pf.setGoal(goal)
+  return 'moving'
 }
 
 function current(bot, ctx, f, q) {
@@ -780,4 +937,5 @@ function resume(bot, ctx, now, repairReleased) {
   return null
 }
 
-module.exports = { tick, resume, active, walkToSurface, supplyOffer, offerFitsPack, offerOpen, failedSupply, returningSupply, yieldIdle }
+module.exports = { tick, resume, active, walkToSurface, supplyOffer, offerFitsPack, offerOpen, walkSupplyApproach,
+  supplyApproachActive, stopSupplyApproach, cancelStaleSupplyApproach, failedSupply, returningSupply, yieldIdle }

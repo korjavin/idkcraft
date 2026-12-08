@@ -645,6 +645,7 @@
   "castleGoal": {
     "writers": [
       "src/behaviours/castle.js",
+      "src/castle-quarry.js",
       "src/fleet-wall-access.js"
     ],
     "owner": "src/behaviours/castle.js"
@@ -1349,6 +1350,7 @@
   "fleetCastleWalk": {
     "writers": [
       "src/behaviours/castle.js",
+      "src/castle-quarry.js",
       "src/fleet-wall-access.js"
     ],
     "owner": "src/behaviours/castle.js"
@@ -1825,6 +1827,7 @@
       "src/behaviours/roam.js",
       "src/behaviours/stockpile.js",
       "src/behaviours/util.js",
+      "src/castle-quarry.js",
       "src/goal.js",
       "src/index.js",
       "src/orders.js",
@@ -1878,6 +1881,7 @@
       "src/behaviours/forage.js",
       "src/behaviours/gather.js",
       "src/behaviours/reforest.js",
+      "src/castle-quarry.js",
       "src/index.js",
       "src/reflexes.js",
       "src/standalone.js"

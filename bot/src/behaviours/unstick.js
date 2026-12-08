@@ -44,7 +44,9 @@ function blocked(ctx) {
   return !ctx.work || ctx.paused || ctx.lead || ctx.bring || ctx.comehome || ctx.gocastle || (ctx.flat && !ctx.flat.parked) ||
     ctx.inShelter || ctx.breath || quarryBusy(ctx) || ctx.lastDecision?.action === 'fight'
 }
-function quarryBusy(ctx) { return !!(ctx.castleFetchMine || ctx.castleFetch?.quarryTrip?.mode) }
+function quarryBusy(ctx) {
+  return !!(ctx.castleFetchMine || ctx.castleFetch?.quarryTrip?.mode || require('../castle-quarry').supplyApproachActive(ctx))
+}
 function sameStep(bot, ctx, ep) {
   return !ep.cancelled && !blocked(ctx) && ctx.step === ep.step && stepGen(ctx) === ep.gen && dimension(bot) === ep.dimension
 }
