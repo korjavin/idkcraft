@@ -1101,7 +1101,7 @@ function prepTargets(bot, ctx, st, now, refresh = false) {
       return !!st.fleetProject
     })
   // unknown (g0z.15): unloaded columns — no cache, and prep stays open.
-  if (ctx) ctx.castlePrep = { key, at: now, list, unknown }
+  if (ctx) ctx.castlePrep = { key, at: now, list, unknown, workLogAt: c0?.key === key ? c0.workLogAt : undefined }
   return prepNote(bot, ctx, seen, list, now)
 }
 // Diagnostic, once per 10 s: the prep cell in front and how often cells came back.
@@ -1113,6 +1113,13 @@ function prepNote(bot, ctx, seen, list, now) {
   const recur = Object.values(seen.n).reduce((a, b) => a + b, 0)
   console.log(`castle prep cell=${c.x},${c.y},${c.z} kind=${c.prep} body=${p ? `${Math.floor(p.x)},${Math.floor(p.y)},${Math.floor(p.z)}` : '?'} goal=${ctx.lastGoalKey || '-'} left=${list.length} recur=${recur}`)
   return list
+}
+
+function prepWorkNote(ctx, c, now) {
+  const prep = ctx.castlePrep
+  if (!prep || now - (prep.workLogAt ?? -Infinity) < 10000) return
+  prep.workLogAt = now
+  console.log(`castle prep work=${c.x},${c.y},${c.z} kind=${c.prep}`)
 }
 
 // Nearest workable prep cell (owner 2026-11-13: prep walked the whole site
@@ -1213,15 +1220,19 @@ function fleetPrepChoice(bot, ctx, st, list, now) {
   const guard = { ...ctx, castle: st, castleClear: false, castleSill: false, recovery: false }
   const policy = capPermit.read(bot, st)
   const pinned = ctx.fleetCastleWalk?.cap
-  if (pinned && pinned.project === st && pinned.gen === stepGen(ctx)) {
-    const index = candidates.findIndex(c => c.idx === pinned.cell.idx)
-    if (index > 0) candidates.unshift(...candidates.splice(index, 1))
-  }
+  const keep = pinned?.project === st && pinned.gen === stepGen(ctx) ? pinned.cell.idx : ctx.castleCell?.idx
+  const index = candidates.findIndex(c => c.idx === keep)
+  if (index > 0) candidates.unshift(...candidates.splice(index, 1))
+  const member = fleetCastle.memberIndex(bot)
+  const eligible = []
   let waiting = null
   let reason = null
   let accessHold = null
   const optionals = []
   for (const c of candidates) {
+    // Share equivalent nearby work without depending on peers being online.
+    // A worker holding a live head keeps it even if its distance rank changes.
+    if (eligible.length && rank[c.prep] !== rank[eligible[0].cell.prep]) break
     const optionalFill = c.optionalYard && c.prep === 'fill'
     const hold = st.blocked?.[bkey(st, c.idx)]
     if (c.optionalYard && hold?.retired) continue
@@ -1236,23 +1247,31 @@ function fleetPrepChoice(bot, ctx, st, list, now) {
       continue
     }
     let why = c.prepWait?.why || (c.recurrent && 'terrain recurred') || (hold?.until > now && (hold.why || 'backoff'))
+    let stance
     if (!why && cap) {
       why = capSiteDeny(bot, guard, c, policy)
       if (!why) {
-        const stance = capChoice(bot, ctx, st, c, b, access, policy, cap, now)
-        if (stance) return { cell: c, ...stance, approvedCap: true, job, cells: list }
-        why = 'no clear stance for approved soil cap'
+        stance = capChoice(bot, ctx, st, c, b, access, policy, cap, now)
+        if (!stance) why = 'no clear stance for approved soil cap'
       }
     }
     if (!why) {
-      if (!c.optionalYard) return { cell: c, job, cells: list }
-      optionals.push(c)
+      if (c.optionalYard) optionals.push(c)
+      else {
+        const choice = stance ? { cell: c, ...stance, approvedCap: true, job, cells: list } : { cell: c, job, cells: list }
+        if (c.idx === keep) return choice
+        eligible.push(choice)
+        if (eligible.length > member) return choice
+      }
       continue
     }
     if (optionalFill || (c.optionalYard && (why.startsWith('protected') || why === 'foreign structure' || why === 'terrain recurred' || why === 'outside validated grade'))) continue
     if (!waiting) { waiting = c; reason = why }
   }
-  const optional = optionals[0]
+  if (eligible.length) return eligible[member % eligible.length]
+  const optionalRank = rank[optionals[0]?.prep]
+  const preferred = optionals.filter(c => rank[c.prep] === optionalRank)
+  const optional = optionals[0]?.idx === keep || !preferred.length ? optionals[0] : preferred[member % preferred.length]
   if (!waiting && accessHold) { waiting = accessHold; reason = 'reserved wall access' }
   const existingWait = waiting
   if (!waiting && optional) { waiting = optional; reason = 'optional yard grading' }
@@ -1272,7 +1291,7 @@ function fleetPrepChoice(bot, ctx, st, list, now) {
     if (!access.error) {
       // Rotate the local checks. An optional tail cannot block the phase
       // while a large set of candidates is still being inspected.
-      const start = ctx.castlePrep.optionalFillCursor || 0
+      const start = optional.idx === keep ? 0 : (ctx.castlePrep.optionalFillCursor ?? member)
       let remaining = 4
       for (let i = 0; i < optionals.length && remaining > 0; i++) {
         const index = (start + i) % optionals.length, cell = optionals[index]
@@ -5630,7 +5649,10 @@ function castle(bot, ctx) {
     }
     if (choice?.approvedCap) {
       const face = capArrival(bot, ctx, st, choice, now)
-      if (face) digCell(bot, ctx, st, choice.cell, now, { ...choice, face })
+      if (face) {
+        prepWorkNote(ctx, choice.cell, now)
+        digCell(bot, ctx, st, choice.cell, now, { ...choice, face })
+      }
       return
     }
     stopStoneWalk(bot, ctx)
@@ -5641,6 +5663,7 @@ function castle(bot, ctx) {
         const n = (p) => list.filter((o) => o.prep === p).length
         try { bot.chat(`preparing the castle site: ${n('log')} logs to chop, ${n('cut')} blocks to cut, ${n('fill')} holes to fill`) } catch (_) { /* chat best-effort */ }
       }
+      if (choice) prepWorkNote(ctx, c, now)
       work(bot, ctx, st, c, now, 'preparing the site')
       return
     }

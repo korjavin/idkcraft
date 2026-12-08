@@ -6,10 +6,18 @@ const { createHash, randomUUID } = require('node:crypto')
 const blueprint = require('./castle')
 const { fileFor, worldKey } = require('./memory-location')
 
+function roster() {
+  return String(process.env.BOT_FLEET || '').split(',').map(n => n.trim()).filter(Boolean)
+}
+
 function role(bot) {
-  const names = String(process.env.BOT_FLEET || '').split(',').map(n => n.trim()).filter(Boolean)
+  const names = roster()
   if (names.length < 2 || process.env.BOT_STANDALONE === '1') return 'solo'
   return process.env.BOT_BODY === 'baritone' && names.includes(bot.username) ? 'member' : 'listener'
+}
+
+function memberIndex(bot) {
+  return Math.max(0, roster().indexOf(bot.username))
 }
 
 function location(bot) {
@@ -127,4 +135,4 @@ function isCurrent(bot, st) {
   return role(bot) === 'member' && status(bot, st) === 'current'
 }
 
-module.exports = { role, begin, filename, read, publish, noteSearch, lastSearch, retire, cancelSearch, ticketOf, status, isCurrent }
+module.exports = { role, memberIndex, begin, filename, read, publish, noteSearch, lastSearch, retire, cancelSearch, ticketOf, status, isCurrent }

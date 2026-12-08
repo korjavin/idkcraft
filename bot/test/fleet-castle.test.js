@@ -553,6 +553,74 @@ test('fleet prep leaves a protected yard contour and unsupported log, clears a s
   assert.ok(c.bot.placed.length > 0, c.ctx.castle.status)
 })
 
+test('four fleet workers spread across independent prep heads and keep a viable approach', async t => {
+  const { client, blocks } = setup(t)
+  const members = names.map(client)
+  const reporter = members[0].bot.players[owner].entity
+  const v = blueprint.BLUEPRINT_VERSION
+  const { site, rot } = require('../src/chat').castleSite(reporter.position, reporter.yaw, v)
+  const pos = (x, z) => {
+    const p = blueprint.rotatePlan([{ dx: x, dy: 0, dz: z, kind: 'air' }], rot, v)[0]
+    return new Vec3(site.x + p.dx, site.y, site.z + p.dz)
+  }
+  const roots = [11, 15, 19, 23].map(x => pos(x, 7))
+  for (const root of roots) {
+    blocks.set(key(root), 'oak_log')
+    blocks.set(key(root.offset(0, 1, 0)), 'oak_log')
+    blocks.set(key(root.offset(0, 2, 0)), 'oak_leaves')
+  }
+  const from = pos(17, 15).offset(0.5, 0, 0.5)
+  for (const member of members) {
+    member.bot.entity.position = from.clone()
+    member.say('build castle')
+    member.activate()
+    assert.equal((await member.ticker.tick()).decision?.action, 'castle')
+  }
+  const goalOf = member => member.bot.pathfinder.goal
+  assert.deepEqual(new Set(members.map(member => key(goalOf(member)))), new Set(roots.map(key)),
+    'every member approaches a different column head, with upper logs waiting')
+  assert.ok(members.every(member => member.ctx.castle.phase === 'prep'))
+
+  const last = members.at(-1), approach = goalOf(last)
+  const activeIdx = last.ctx.castleCell.idx
+  const closer = roots.find(root => key(root) !== key(approach))
+  last.bot.entity.position = closer.offset(0.5, 0, 3.5)
+  last.activate()
+  await last.ticker.tick()
+  assert.equal(goalOf(last), approach, 'a different nearest head must not replace the live approach')
+  assert.equal(last.ctx.castleCell.idx, activeIdx)
+
+  last.ctx.castle.blocked[`${v}:${activeIdx}`] = { tries: 1, until: Date.now() + 30000 }
+  last.bot.entity.position = from.clone()
+  await last.ticker.tick()
+  assert.notEqual(last.ctx.castleCell.idx, activeIdx, 'a target in backoff releases the approach')
+  assert.ok(roots.some(root => key(root) === key(goalOf(last))), 'the lower log still gates its entire column')
+
+  // Only this member is ticking now. A peer may have completed the other
+  // columns, or the roster may retain idle members after they stop work.
+  for (const root of roots) {
+    if (root === closer) continue
+    blocks.set(key(root), 'air')
+    blocks.set(key(root.offset(0, 1, 0)), 'air')
+  }
+  last.bot.entity.position = from.clone()
+  await last.ticker.tick()
+  assert.equal(key(goalOf(last)), key(closer), 'the last viable head is usable from any roster slot')
+  const axe = { name: 'stone_axe', count: 1 }
+  last.bot.entity.position = closer.offset(1.5, 0, 0.5)
+  last.bot.heldItem = axe
+  last.bot.inventory.items = () => [last.item, axe]
+  last.bot.dig = async (block, _forceLook, _face, canDig) => {
+    assert.equal(key(block.position), key(closer))
+    assert.equal(canDig(), true)
+    blocks.set(key(block.position), 'air')
+  }
+  await last.ticker.tick()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(last.bot.blockAt(closer).name, 'air')
+  assert.equal(last.bot.blockAt(closer.offset(0, 1, 0)).name, 'oak_log')
+})
+
 test('fleet prep reports a required protected log, structure or occupied cell and resumes after it clears', async t => {
   const { c, pos, put, trail, tick } = prepWorld(t)
   const now = Date.now()
