@@ -8,6 +8,7 @@ const castle = require('../src/behaviours/castle')
 const fetch = require('../src/behaviours/castlefetch')
 const goal = require('../src/goal')
 const { statusLines } = require('../src/orders')
+const { stepFailed } = require('../src/step')
 const stockpile = require('../src/behaviours/stockpile')
 
 const scouting = "I'm checking for a usable quarry route."
@@ -16,6 +17,8 @@ const full = "My pack is full and I can't unload it right now."
 const protectedGround = "The next prep work is blocked by protected ground."
 const daylight = "I'm waiting for daylight."
 const path = "I can't find a way to my current target."
+const surface = "I can't find a safe way back to the surface."
+const noStone = "I didn't find usable stone in the quarry."
 
 function trackedFleet(t, count = 1) {
   let now = Date.now()
@@ -107,6 +110,38 @@ test('the normal capacity wait tells status why stone work is held', async t => 
   await run(1_000)
   assert.ok(!readStatus(member).includes(full))
   assert.equal(member.bot.chats.filter(line => line === full).length, 1)
+})
+
+test('the real covered-return cooldown retains its route explanation through idle dispatch', async t => {
+  const { members: [member], run, readStatus } = trackedFleet(t)
+  const { bot, ctx } = member
+  ctx.step = 'gocastle'
+  ctx.stepPick = { step: 'gocastle', source: 'fleet-covered-return' }
+  ctx.gosite = { surface: { project: ctx.castle, at: bot.entity.position.floored(), retryAt: Date.now() + 60_000 } }
+  stepFailed(ctx, 'castle-surface-route')
+  assert.deepEqual(await run(0), ['idle'])
+  assert.ok(console.log.mock.calls.some(call => call.arguments[0]?.includes('why=castle-surface-route')))
+  assert.ok(readStatus(member).includes(surface))
+  for (let i = 0; i < 3; i++) assert.deepEqual(await run(10_000), ['idle'])
+  assert.equal(bot.chats.filter(line => line === surface).length, 1)
+
+  ctx.stepPick = { step: 'gocastle', source: 'castle-rule' }
+  assert.ok(!readStatus(member).includes(surface), 'the old cooldown does not follow a new step owner')
+})
+
+test('status distinguishes a quarry that yielded no usable stone from an unavailable route', async t => {
+  const { members: [member], run, readStatus } = trackedFleet(t)
+  const { ctx } = member
+  ctx.step = 'castlefetch'
+  t.mock.method(goal, 'decide', async () => ({ action: 'castlefetch', sprint: false, source: 'goal-fsm' }))
+  t.mock.method(BEHAVIOURS, 'castlefetch', () => stepFailed(ctx, 'quarry-no-supply'))
+  assert.deepEqual(await run(0), ['castlefetch'])
+  const report = readStatus(member)
+  assert.ok(report.includes(noStone))
+  assert.ok(!report.includes(noQuarry))
+  member.say('flat 2')
+  assert.ok(member.ctx.flat)
+  assert.ok(!readStatus(member).includes(noStone), 'the old quarry result does not follow a new order')
 })
 
 test('fleet messages stagger and require a nearby owner rather than only a peer or tab-list entry', async t => {

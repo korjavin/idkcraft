@@ -20,7 +20,9 @@ const unavailableQuarry = new Set(['no-source', 'source-scan-limit', 'no-outdoor
 const lines = {
   scouting: "I'm checking for a usable quarry route.",
   quarry: "I haven't found a usable quarry route.",
+  stone: "I didn't find usable stone in the quarry.",
   quarryReturn: "My quarry exit is blocked.",
+  surface: "I can't find a safe way back to the surface.",
   full: "My pack is full and I can't unload it right now.",
   protected: "The next prep work is blocked by protected ground.",
   route: "I can't find a way to my current target.",
@@ -53,15 +55,22 @@ function moved(from, to) {
 }
 
 function reasonFor(bot, ctx, decision, prep, now, order) {
-  const failure = decision.action === ctx.step || decision.source === 'fleet-prep-scout' ? failReason(ctx.stepStatus) : null
+  // The ticker's path log consumes idleWhy. The covered-return cooldown
+  // keeps this exact failed step while dispatching idle instead of gocastle.
+  const surfaceCooldown = decision.action === 'idle' && decision.source === 'goal-fsm' &&
+    ctx.step === 'gocastle' && ctx.stepPick?.source === 'fleet-covered-return'
+  const failure = decision.action === ctx.step || decision.source === 'fleet-prep-scout' || surfaceCooldown
+    ? failReason(ctx.stepStatus) : null
   const capacity = ctx.castleAcquirePack
   const wait = workSources.has(decision.source) && !order && capacity?.project === ctx.castle &&
     capacity?.kinds?.[ctx.castleWord?.kind || 'stone']
   if (wait?.probeAt > now || failure === 'castlefetch-pack-full' || failure === 'pack-full' || prep?.reason === 'no-drop-room') return 'full'
   if (failure === 'quarry-return-blocked') return 'quarryReturn'
+  if (failure === 'castle-surface-route') return 'surface'
   if ((bot.pathfinder?.goal && noRoute.has(ctx.lastPathStatus)) || failure === 'unreachable' ||
       failure === 'cannot-reach-castle' || failure === 'castle-site-route') return 'route'
   if (prep?.state === 'searching') return 'scouting'
+  if (failure === 'quarry-no-supply') return 'stone'
   if (unavailableQuarry.has(prep?.reason) || failure === 'quarry-no-entrance' || failure === 'quarry-no-stance') return 'quarry'
   if (decision.action === 'castle' && ctx.fleetPrepBlocked === ctx.castle &&
       / \(protected(?: [^)]+)?\); structure:/.test(ctx.castle?.status || '')) return 'protected'
@@ -114,7 +123,7 @@ function observe(bot, ctx, decision, now, prep = null, quiet = false) {
   }
   const reason = night ? 'daylight' : reasonFor(bot, ctx, decision, prep, now, order)
   Object.assign(wait, { reason, at: now, gen: stepGen(ctx), step: ctx.step, status: ctx.stepStatus,
-    goal: bot.pathfinder?.goal, path: ctx.lastPathStatus })
+    source: ctx.stepPick?.source, goal: bot.pathfinder?.goal, path: ctx.lastPathStatus })
   sample.wait = wait
   samples.set(ctx, sample)
   const key = reason || 'still'
@@ -140,7 +149,7 @@ function status(bot, ctx, now) {
   if (!wait || !p || ctx.paused || (!ctx.work && !orderOf(ctx)) || orderOf(ctx) !== wait.order ||
       ctx.castle !== wait.castle || ctx.home !== wait.home || bot.game?.dimension !== wait.dimension || now - wait.at > FRESH_MS ||
       ctx.step !== wait.step || stepGen(ctx) !== wait.gen || ctx.stepStatus !== wait.status ||
-      bot.pathfinder?.goal !== wait.goal || ctx.lastPathStatus !== wait.path || moved(wait.origin, p) ||
+      ctx.stepPick?.source !== wait.source || bot.pathfinder?.goal !== wait.goal || ctx.lastPathStatus !== wait.path || moved(wait.origin, p) ||
       progress(ctx).some((n, i) => n !== wait.marks[i]) || liveOperation(bot, ctx) ||
       (wait.night && timeWord(bot) === 'day')) return null
   if (wait.reason === 'rest' && ctx.step === 'rest') return null // the status header already says this
