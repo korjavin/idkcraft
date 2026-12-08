@@ -64,7 +64,8 @@ function mockBot({ registry = LOGREG, spots = [], names = {}, items = [], bare =
     blockAt(p) {
       const k = [Math.floor(p.x), Math.floor(p.y), Math.floor(p.z)]
       const n = bare ? names[k.join(',')] : treeCell(names, k[0], k[1], k[2])
-      return n ?{ name: n, position: pos(Math.floor(p.x), Math.floor(p.y), Math.floor(p.z)) } : null
+      return n ? { name: n, position: pos(Math.floor(p.x), Math.floor(p.y), Math.floor(p.z)),
+        stateId: n === 'air' ? 0 : 1, boundingBox: n === 'air' ? 'empty' : 'block' } : null
     },
     canDigBlock: () => true,
     dig: async () => { bot.digCalls++ },
@@ -237,9 +238,10 @@ describe('gather step', () => {
 
   it('(b) digs exactly once while the dig is in flight', async () => {
     let release = null
+    const names = { '2,64,0': 'oak_log', '2,65,0': 'oak_log', '3,65,0': 'oak_leaves' }
     const bot = mockBot({
       spots: [pos(2, 64, 0)],
-      names: { '2,64,0': 'oak_log', '2,65,0': 'oak_log', '3,65,0': 'oak_leaves' },
+      names,
     })
     bot.dig = () => new Promise((resolve) => { release = resolve; bot.digCalls++ })
     const ctx = freshCtx()
@@ -251,16 +253,25 @@ describe('gather step', () => {
     gather(bot, ctx, null, {}) // still in flight: no second dig
     gather(bot, ctx, null, {})
     assert.equal(bot.digCalls, 1) // fails if dig runs every tick
+    names['2,64,0'] = 'air'
     release()
     await new Promise((resolve) => setImmediate(resolve))
     assert.equal(ctx.gather.phase, 'pickup')
   })
 
-  it('(c) after the dig walks onto the drop with GoalBlock', async () => {
+  it('(c) after cutting a ground-level log walks to its supported collection spot', async () => {
+    const names = { '2,62,0': 'dirt', '2,63,0': 'oak_log', '2,64,0': 'oak_log',
+      '2,65,1': 'oak_leaves', '3,63,0': 'dirt', '3,64,0': 'air', '3,65,0': 'air' }
     const bot = mockBot({
       spots: [pos(2, 64, 0)],
-      names: { '2,64,0': 'oak_log', '2,65,0': 'oak_log', '3,65,0': 'oak_leaves' },
+      names, bare: true,
     })
+    bot.dig = async () => {
+      bot.digCalls++
+      names['2,64,0'] = 'air'
+      bot.entities = { log: { position: pos(3.5, 64.1, 0.5), onGround: true,
+        getDroppedItem: () => ({ name: 'oak_log' }) } }
+    }
     const ctx = freshCtx()
     gather(bot, ctx, null, {})
     gather(bot, ctx, null, {}) // dig starts (mock dig resolves at once)
@@ -270,6 +281,218 @@ describe('gather step', () => {
     gather(bot, ctx, null, {}) // pickup goal
     assert.equal(bot.calls.setGoal, n + 1)
     assert.equal(bot.calls.goals[bot.calls.goals.length - 1].constructor.name, 'GoalBlock')
+    assert.equal(bot.pathfinder.goal.x, 3)
+    assert.equal(bot.pathfinder.goal.y, 64)
+  })
+
+  for (const [species, height] of [['oak', 2], ['birch', 5]]) {
+    it(`collects a fallen ${species} log from +${height} and cuts the next natural trunk cell`, async t => {
+      const { movementsFor } = require('../src/body')
+      const priorBody = process.env.BOT_BODY
+      process.env.BOT_BODY = 'baritone'
+      t.after(() => { if (priorBody === undefined) delete process.env.BOT_BODY; else process.env.BOT_BODY = priorBody })
+      const y = 64 + height
+      const name = `${species}_log`
+      const names = { '0,63,0': 'dirt', '0,64,0': 'air', '0,65,0': 'air',
+        '1,63,0': 'grass_block', '1,64,0': 'air', '1,65,0': 'air',
+        [`0,${y - 1},0`]: 'air', [`0,${y},0`]: name, [`0,${y + 1},0`]: name,
+        [`0,${y + 2},0`]: `${species}_leaves` }
+      const axe = { name: 'stone_axe', count: 1 }
+      const bot = mockBot({ spots: [pos(0, y, 0), pos(0, y + 1, 0)], names, bare: true, items: [axe] })
+      bot.entity.position = pos(0.5, 64, 0.5)
+      bot.entity.onGround = true
+      bot.heldItem = axe
+      bot.inventory.emptySlotCount = () => 36 - bot._items.length
+      bot.pathfinder.movements = { canDig: true, allow1by1towers: true }
+      const item = { position: pos(0.5, y, 0.5), onGround: false,
+        getDroppedItem: () => ({ name: `minecraft:${name}` }) }
+      bot.dig = async block => {
+        bot.digCalls++
+        names[`0,${block.position.y},0`] = 'air'
+        bot.entities = { log: item }
+      }
+      const ctx = freshCtx()
+      gather(bot, ctx)
+      gather(bot, ctx)
+      await new Promise(resolve => setImmediate(resolve))
+      assert.equal(bot.digCalls, 1)
+      assert.equal(ctx.gather.phase, 'pickup')
+      gather(bot, ctx)
+      assert.equal(bot.pathfinder.goal, null)
+      item.position = pos(1.5, 64.1, 0.5)
+      item.onGround = true
+      gather(bot, ctx)
+      assert.ok(bot.pathfinder.goal.isEnd({ x: 1, y: 64, z: 0 }))
+      assert.equal(bot.pathfinder.movements.canDig, false)
+      assert.equal(bot.pathfinder.movements.allow1by1towers, false)
+      movementsFor('work', bot, ctx)
+      assert.equal(bot.pathfinder.movements.strictNoBreak, true)
+      bot.entity.position = pos(1.5, 64, 0.5)
+      bot._items.push({ name, count: 1 })
+      bot.entities = {}
+      gather(bot, ctx)
+      assert.equal(bot.pathfinder.goal, null)
+      assert.equal(ctx.gather.phase, 'walk')
+      gather(bot, ctx)
+      gather(bot, ctx)
+      await new Promise(resolve => setImmediate(resolve))
+      assert.equal(bot.digCalls, 2)
+      assert.equal(names[`0,${y + 1},0`], 'air')
+    })
+  }
+
+  it('does not send a pickup walk when an overhead drop is missing or already collected', async t => {
+    let now = Date.now()
+    t.mock.method(Date, 'now', () => now)
+    for (const picked of [false, true]) {
+      const names = { '0,65,0': 'air', '0,66,0': 'oak_log', '0,67,0': 'oak_leaves' }
+      const bot = mockBot({ spots: [pos(0, 66, 0)], names, bare: true })
+      bot.dig = async () => { names['0,66,0'] = 'air'; if (picked) bot._items.push({ name: 'oak_log', count: 1 }) }
+      const ctx = freshCtx()
+      gather(bot, ctx)
+      gather(bot, ctx)
+      await new Promise(resolve => setImmediate(resolve))
+      gather(bot, ctx)
+      assert.equal(bot.pathfinder.goal, null)
+      assert.equal(ctx.gather.phase, picked ? 'walk' : 'pickup')
+      now += 6000
+      if (!picked) gather(bot, ctx)
+      assert.equal(ctx.gather.phase, 'walk')
+      assert.ok(!bot.calls.goals.some(goal => goal?.constructor.name === 'GoalBlock'))
+    }
+  })
+
+  it('moves past an unreachable high crown after collecting a lower log', async () => {
+    const names = { '0,65,0': 'air', '0,66,0': 'oak_log', '0,67,0': 'oak_leaves',
+      '4,72,0': 'birch_log', '4,73,0': 'birch_log', '4,74,0': 'birch_leaves' }
+    const bot = mockBot({ spots: [pos(0, 66, 0), pos(4, 72, 0), pos(4, 73, 0)], names, bare: true })
+    bot.canDigBlock = block => block.position.y - bot.entity.position.y <= 6
+    bot.dig = async () => {
+      bot.digCalls++
+      names['0,66,0'] = 'air'
+      bot._items.push({ name: 'oak_log', count: 1 })
+    }
+    const ctx = freshCtx()
+    gather(bot, ctx)
+    gather(bot, ctx)
+    await new Promise(resolve => setImmediate(resolve))
+    gather(bot, ctx)
+    gather(bot, ctx)
+    assert.match(ctx.lastGoalKey, /^gather:4,72,0$/)
+    ctx.lastPathStatus = 'noPath'
+    gather(bot, ctx)
+    assert.equal(bot.digCalls, 1)
+    assert.equal(ctx.gather.pos, null)
+    assert.ok(ctx.gather.skip.has('4,72,0'))
+    assert.equal(names['4,72,0'], 'birch_log')
+    assert.equal(names['4,73,0'], 'birch_log')
+  })
+
+  it('neither a refused cut nor a stopped cut creates a pickup goal', async () => {
+    const { nextStepGen } = require('../src/step')
+    for (const stopped of [false, true]) {
+      const names = { '0,65,0': 'air', '0,66,0': 'oak_log', '0,67,0': 'oak_leaves' }
+      const bot = mockBot({ spots: [pos(0, 66, 0)], names, bare: true })
+      const ctx = freshCtx()
+      let release
+      bot.dig = stopped ? () => new Promise(resolve => { release = resolve }) :
+        async () => { throw new Error('refused') }
+      gather(bot, ctx)
+      gather(bot, ctx)
+      if (stopped) {
+        ctx.paused = true
+        nextStepGen(ctx)
+        const orderGoal = { owner: 'new order' }
+        bot.pathfinder.setGoal(orderGoal)
+        names['0,66,0'] = 'air'
+        release()
+        await new Promise(resolve => setImmediate(resolve))
+        assert.equal(bot.pathfinder.goal, orderGoal)
+      } else {
+        await new Promise(resolve => setImmediate(resolve))
+        assert.equal(names['0,66,0'], 'oak_log')
+        assert.equal(bot.pathfinder.goal, null)
+      }
+      assert.equal(ctx.gather.phase, 'walk')
+      assert.equal(ctx.gather.pickup, null)
+      assert.ok(!bot.calls.goals.some(goal => goal?.constructor.name === 'GoalBlock'))
+    }
+  })
+
+  it('does not replant or collect a stump cleared by a peer during our refused dig', async () => {
+    const names = { '2,63,0': 'dirt', '2,64,0': 'oak_log', '2,65,0': 'oak_log', '2,66,0': 'oak_leaves' }
+    const bot = mockBot({ spots: [pos(2, 64, 0)], names, bare: true, items: [{ name: 'oak_sapling', count: 1 }] })
+    bot.time = { timeOfDay: 6000 }
+    let equipCalls = 0, plantCalls = 0
+    bot.equip = async () => { equipCalls++ }
+    bot.placeBlock = async () => { plantCalls++ }
+    bot.dig = async () => {
+      names['2,64,0'] = names['2,65,0'] = 'air'
+      throw new Error('peer got there first')
+    }
+    const ctx = freshCtx()
+    gather(bot, ctx)
+    gather(bot, ctx)
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(ctx.gather.felled, 0)
+    assert.equal(ctx.gather.replanted, 0)
+    assert.equal(equipCalls, 0)
+    assert.equal(plantCalls, 0)
+    assert.equal(ctx.gather.phase, 'walk')
+    assert.equal(ctx.gather.pickup, null)
+    assert.equal(bot.pathfinder.goal, null)
+    assert.equal(names['2,64,0'], 'air')
+  })
+
+  it('uses the work lease to collect beside a planted stump and releases it after collection', async t => {
+    const { createTicker } = require('../src/index')
+    const { stubBrain } = require('../src/brain')
+    const { Vec3 } = require('vec3')
+    const previousBody = process.env.BOT_BODY
+    process.env.BOT_BODY = 'baritone'
+    t.after(() => { if (previousBody === undefined) delete process.env.BOT_BODY; else process.env.BOT_BODY = previousBody })
+    const warnings = t.mock.method(console, 'warn', () => {})
+    const names = { '0,63,0': 'dirt', '0,64,0': 'air', '0,65,0': 'air',
+      '1,63,0': 'dirt', '1,64,0': 'air', '1,65,0': 'air', '2,63,0': 'dirt',
+      '2,64,0': 'oak_log', '2,65,0': 'oak_log', '2,66,0': 'oak_leaves' }
+    const axe = { name: 'stone_axe', count: 1 }
+    const bot = mockBot({ spots: [pos(2, 64, 0)], names, items: [axe, { name: 'oak_sapling', count: 1 }], bare: true })
+    Object.assign(bot, { username: 'testworker', game: { dimension: 'overworld' }, time: { timeOfDay: 6000, day: 1 }, health: 20, food: 20,
+      players: { Owner: { username: 'Owner', entity: { position: new Vec3(0.5, 64, 0.5) } } }, heldItem: axe,
+      on() {}, once() {}, clearControlStates() {}, setControlState() {}, world: { getBlock: p => bot.blockAt(p) } })
+    Object.assign(bot.entity, { position: new Vec3(0.5, 64, 0.5), onGround: true })
+    bot.pathfinder.movements = { canDig: true, allow1by1towers: true }
+    bot.pathfinder.stop = () => bot.pathfinder.setGoal(null)
+    bot.inventory.emptySlotCount = () => 36 - bot._items.length
+    bot.equip = async item => { bot.heldItem = item }
+    bot.placeBlock = async (soil, face) => {
+      names[[soil.position.x + face.x, soil.position.y + face.y, soil.position.z + face.z].join(',')] = bot.heldItem.name
+      bot._items = bot._items.filter(item => item !== bot.heldItem)
+    }
+    bot.dig = async () => {
+      names['2,64,0'] = names['2,65,0'] = 'air'
+      bot.entities = { log: { position: new Vec3(2.5, 64.1, 0.5), onGround: true,
+        getDroppedItem: () => ({ name: 'oak_log' }) } }
+    }
+    const ticker = createTicker({ bot, brain: stubBrain, autonomous: true })
+    t.after(() => ticker.destroy())
+    ticker.work()
+    const ctx = bot._tickerCtx
+    Object.assign(ctx, { adoptDone: true, step: 'gather', stepStatus: 'running', movements: bot.pathfinder.movements })
+    const tick = async () => { await ticker.tick(); await new Promise(resolve => setImmediate(resolve)) }
+    for (let i = 0; i < 15 && !ctx.gather?.pickup?.goal; i++) await tick()
+    assert.equal(names['2,64,0'], 'oak_sapling')
+    assert.ok(bot.pathfinder.goal?.isEnd({ x: 1, y: 64, z: 0 }))
+    assert.equal(bot.pathfinder.movements.strictNoBreak, true)
+    bot.entity.position = new Vec3(1.5, 64, 0.5)
+    bot._items.push({ name: 'oak_log', count: 1 })
+    bot.entities = {}
+    await tick()
+    await tick()
+    assert.equal(ctx.gather.pickup, null)
+    assert.equal(bot.pathfinder.movements.strictNoBreak, false)
+    assert.equal(names['2,64,0'], 'oak_sapling')
+    assert.ok(!warnings.mock.calls.some(call => String(call.arguments[0]).includes('body lease violation')))
   })
 
   it('(d) done at NEED_LOGS with one chat line', () => {

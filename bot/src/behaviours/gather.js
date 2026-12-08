@@ -11,7 +11,7 @@ const exploreMod = require('./explore')
 const { startFarSearch, stepFarSearch, keyOf } = require('./scout')
 const { NEED_LOGS } = require('../budget')
 const { gatherFailedHolds, farStartOk, LATE_DAY_TICKS } = require('../holds')
-const { stepDone, stepFailed, failReason } = require('../step') // oqul.4 twin: status writes go through step.js
+const { stepDone, stepFailed, failReason, stepGen } = require('../step')
 const { countItems } = require('../perception')
 const { say, clearGoal, issueGoal, denyReason, logDeny, protectedReason } = require('./util')
 const Vec3 = require('vec3')
@@ -90,6 +90,7 @@ const CROWN_SKIP_RADIUS = 3 // horizontal blocks, strict: one strike per tree,
 // not per column — acacia crowns branch into neighbouring x,z-columns, while
 // trunks a full 3 blocks apart still count as different trees
 const PROGRESS_INTERVAL_MS = 10_000 // same cadence as lead.js progress lines
+const PICKUP_MS = 5000
 // idkcraft-m7ke: a log this far above the feet needs a climb; with no
 // scaffold a terminal planner verdict (noPath/timeout) on it is a cliff,
 // not a long walk — strike the tree at once instead of stalling into a
@@ -484,6 +485,57 @@ function haulNeed(bot, ctx) {
   return NEED_LOGS
 }
 
+function releaseTarget(bot, ctx, g) {
+  if (g.pickup?.goal && bot.pathfinder?.goal === g.pickup.goal) clearGoal(bot, ctx)
+  g.pickup = null
+  g.pos = null
+  g.block = null
+  g.phase = 'walk'
+}
+
+function gatherPickup(bot, ctx, g, bp) {
+  const p = g.pickup
+  if (!p || p.gen !== stepGen(ctx) || ctx.paused || countItems(bot, n => n === p.name) > p.before ||
+      Date.now() >= p.until || (p.goal && bot.pathfinder?.goal === p.goal && ['noPath', 'timeout'].includes(ctx.lastPathStatus))) {
+    releaseTarget(bot, ctx, g)
+    return
+  }
+  const T = require('../temporary-egress').terrain
+  const matching = Object.values(bot.entities || {}).filter(e => e?.isValid !== false && e?.position &&
+    e.getDroppedItem?.()?.name?.replace(/^minecraft:/, '') === p.name &&
+    Math.hypot(e.position.x - p.pos.x - 0.5, e.position.z - p.pos.z - 0.5) <= 2 &&
+    e.position.y >= p.pos.y - 7 && e.position.y <= p.pos.y + 1)
+  // Falling items are not a path target. Only a seen resting item or the
+  // former ground-level log cell can supply a supported pickup destination.
+  const drop = matching.find(e => e.onGround === true)
+  const at = drop ? T.feet({ entity: drop }) : matching.length ? null : p.pos
+  const distance = (pos, to) => Math.hypot(pos.x + 0.5 - to.x, pos.z + 0.5 - to.z)
+  const safe = pos => pos && bot.entity?.onGround !== false && Math.abs(pos.y - Math.floor(bp.y)) <= 1 &&
+    distance(pos, bp) <= 4 && T.stance(bot, pos)
+  let target = safe(at) ? at : null
+  // A replanted stump can hold a resting item. Approach it from a clear
+  // cardinal neighbor within pickup range of that observed item.
+  if (!target && drop && at) {
+    const approaches = [[-1, 0], [1, 0], [0, -1], [0, 1]]
+      .map(([dx, dz]) => T.shift(at, dx, 0, dz))
+      .filter(pos => distance(pos, drop.position) <= 1 && safe(pos))
+    target = approaches.sort((a, b) => distance(a, bp) - distance(b, bp))[0]
+  }
+  if (!target || T.same(T.feet(bot), target)) {
+    if (p.goal && bot.pathfinder?.goal === p.goal) clearGoal(bot, ctx)
+    return
+  }
+  const key = `gather-pickup:${target.x},${target.y},${target.z}`
+  if (ctx.lastGoalKey === key && bot.pathfinder?.goal === p.goal) return
+  const goal = new goals.GoalBlock(target.x, target.y, target.z)
+  p.goal = goal
+  try {
+    require('../body').claimBody(bot, ctx, ctx.body?.owner || 'work', { noEditWalk: true })
+    issueGoal(bot, ctx, goal, key, false)
+    ctx.lastPathStatus = 'none'
+  } catch (_) { releaseTarget(bot, ctx, g) }
+}
+
 function gather(bot, ctx, target, state) {
   const logs = countItems(bot, (n) => n.endsWith('_log'))
   if (!ctx.gather) ctx.gather = { pos: null, name: 'log', phase: 'walk', skip: new Set(), gskip: new Set(), streak: 0, final: null, atLogs: -1, lastProgressAt: Date.now(), felled: 0, replanted: 0 }
@@ -548,6 +600,7 @@ function gather(bot, ctx, target, state) {
   if (g.plantInFlight) return
   const need = haulNeed(bot, ctx)
   if (logs >= need) {
+    if (g.phase === 'pickup') releaseTarget(bot, ctx, g)
     g.final = 'done'
     g.atLogs = logs
     stepDone(ctx)
@@ -558,6 +611,7 @@ function gather(bot, ctx, target, state) {
   }
   const bp = bot.entity && bot.entity.position
   if (!bp) return
+  if (g.phase === 'pickup') { gatherPickup(bot, ctx, g, bp); return }
   if (!g.pos && homeReadTick(bot, ctx, g)) return
   if (!g.pos && chestLogsTick(bot, ctx, g, logs, bp)) return
   // mnx pit memory: no target within a gave-up spot's radius.
@@ -872,34 +926,41 @@ function gather(bot, ctx, target, state) {
     ctx.digInFlight = true
     const block = g.block
     const digKey = ctx.lastGoalKey // revmux 01 core-4: the replant only fires under this goal
+    const gen = stepGen(ctx)
+    const before = countItems(bot, n => n === block.name)
+    const active = () => ctx.gather === g && stepGen(ctx) === gen && !ctx.paused && ctx.lastGoalKey === digKey
     const run = async () => {
-      try { await bot.dig(block) } catch (_) { /* gone or interrupted: pickup anyway */ }
+      let dug = false
+      try {
+        await bot.dig(block)
+        dug = true
+      } catch (_) { /* another worker can clear a refused target */ }
       ctx.digInFlight = false
+      if (!active()) { releaseTarget(bot, ctx, g); return }
+      const dp = block.position
+      const air = dp && ['air', 'cave_air', 'void_air'].includes(cellNameAt(bot, dp.x, dp.y, dp.z))
+      if (!dug || !air) {
+        g.skip.add(keyOf(g.pos))
+        clearGoal(bot, ctx)
+        releaseTarget(bot, ctx, g)
+        return
+      }
       // qfus R1: the landing records the fell and plants the recorded base
       // once its trunk is clear — awaited, so pickup and the terminal
       // summary never race the flight.
       await harvestLanding(bot, ctx, g, block, banned, digKey)
+      if (!active()) { releaseTarget(bot, ctx, g); return }
+      clearGoal(bot, ctx)
       g.phase = 'pickup'
+      g.pickup = { pos: dp, name: block.name, before, gen, until: Date.now() + PICKUP_MS }
       // revmux 01 core-5: the dug cell leaves resource memory — a later
       // empty-search run must not re-walk a chopped stand.
       try {
-        const dp = block && block.position
         if (dp && typeof dp.x === 'number') resources.forget(ctx, Math.floor(dp.x), Math.floor(dp.y), Math.floor(dp.z))
       } catch (_) { /* forget best-effort */ }
     }
     void run()
     return
-  }
-  if (g.phase === 'pickup') {
-    const key = `gather-pickup:${g.pos.x},${g.pos.y},${g.pos.z}`
-    if (key !== ctx.lastGoalKey) {
-      issueGoal(bot, ctx, new goals.GoalBlock(g.pos.x, g.pos.y, g.pos.z), key, false)
-      return
-    }
-    // Reached or gave up getting there: the drop is picked up by proximity
-    // and the inventory count is the truth — move to the next tree.
-    g.pos = null
-    g.phase = 'walk'
   }
 }
 
