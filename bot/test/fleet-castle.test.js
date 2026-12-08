@@ -2350,6 +2350,72 @@ test('a grounded fleet builder leaves only its own empty short grass before clic
   assert.equal(bot.blockAt(origin).name, 'short_grass')
 })
 
+for (const litterAtFeet of [true, false]) {
+  test(`held preparation can build across leaf litter ${litterAtFeet ? 'at the origin' : 'surrounding a dry origin'}`, async t => {
+    const { c, st, pos, put, tick, yard } = heldGroundCourse(t)
+    const { bot, ctx } = c
+    const origin = pos(13, 0, 7)
+    const ring = [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([x, z]) => origin.offset(x, 0, z))
+    const litter = litterAtFeet ? [origin] : ring
+    for (const p of litter) put(p, 'leaf_litter')
+    bot.entity.position = origin.offset(0.5, 0, 0.5)
+    bot.entity.onGround = true
+    const original = bot.blockAt.bind(bot)
+    const cube = [[0, 0, 0, 1, 1, 1]]
+    const invalid = new Map()
+    bot.blockAt = p => {
+      if (invalid.has(key(p))) return invalid.get(key(p))
+      const block = original(p)
+      const empty = ['air', 'leaf_litter'].includes(block.name)
+      return { ...block, boundingBox: empty ? 'empty' : 'block', shapes: empty ? [] : cube }
+    }
+    const movements = bot.pathfinder.movements = { canDig: true, allow1by1towers: true }
+    const reserved = new Set()
+    t.mock.method(require('../src/fleet-access-record'), 'snapshot', () => ({ jobs: [], reserved }))
+    const candidates = () => castle.peek(bot, st, Date.now(), ctx).independent
+    assert.equal(candidates()?.funded, true)
+    assert.equal(await tick(), 'castle')
+    const walk = ctx.fleetCastleWalk
+    assert.ok(walk?.goal, st.status)
+    assert.equal(movements.strictNoBreak, true)
+    assert.equal(movements.allow1by1towers, false)
+    assert.equal(bot.blockAt(walk.goal).name, 'air')
+
+    // At the next ordinary tick, deny the whole only passage using the
+    // live reservation ledger (one geometry) or changed collision (other).
+    if (litterAtFeet) {
+      const floor = origin.offset(0, -1, 0)
+      invalid.set(key(floor), { name: 'magma_block', boundingBox: 'block', shapes: cube })
+    } else for (const p of ring) reserved.add(key(p))
+    await tick()
+    assert.notEqual(bot.pathfinder.goal, walk.goal)
+    assert.equal(bot.placed.length, 0)
+    invalid.clear()
+    reserved.clear()
+    ctx.castlePrep = null // a fresh terrain pass after the obstacle changes
+
+    c.item.count = litterAtFeet ? 0 : 12 // twelve blocks still belong to the shared reserve
+    assert.equal(candidates()?.funded, false)
+    assert.equal(await tick(), 'castlefetch', 'the reachable stone demand reaches the ordinary acquisition arbiter')
+    c.item.count = 64
+    for (let i = 0; i < 5 && !ctx.fleetCastleWalk; i++) await tick()
+    const goal = ctx.fleetCastleWalk?.goal
+    assert.ok(goal, st.status)
+    bot.entity.position = new Vec3(goal.x + 0.5, goal.y, goal.z + 0.5)
+    const place = bot.placeBlock.bind(bot)
+    bot.placeBlock = async (ref, face, { canPlace }) => {
+      assert.equal(canPlace(), true)
+      assert.equal(bot.blockAt(bot.entity.position.floored()).name, 'air')
+      await place(ref, face)
+    }
+    for (let i = 0; i < 5 && !bot.placed.length; i++) await tick()
+    assert.equal(bot.placed.length, 1)
+    assert.equal(blueprint.absPlan(st.site, st.rot, st.blueprintVersion).at.get(key(bot.placed[0])).kind, 'stone')
+    assert.ok(litter.every(p => bot.blockAt(p).name === 'leaf_litter'))
+    assert.equal(bot.blockAt(yard).name, 'grass_block')
+  })
+}
+
 function supportedDeparture(t, edge = false, laid = false) {
   const { c, st, pos, put, tick } = heldGroundCourse(t)
   const { bot, ctx } = c
