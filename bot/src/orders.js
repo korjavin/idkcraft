@@ -718,12 +718,12 @@ function createOrders(box) {
     },
     setDeforest: ({ radius, by }) => {
       if (box.swarmHelper) return flatMod.SWARM_HELPER_LINE
-      if (!Number.isInteger(radius) || radius < 1 || radius > 16) return 'try: deforest 8 (radius 1–16)'
+      if (!Number.isInteger(radius) || radius < 1 || radius > deforest.MAX_RADIUS) return deforest.RADIUS_USAGE
       if (!bot.registry?.blocksByName || !bot.inventory || ctx.deforestFlight) return 'deforest: bot is busy, try again in a moment'
       const pos = worker.players(bot)[by]?.entity?.position
       if (!pos) return "I can't see you — come closer"
       const center = new Vec3(Math.floor(pos.x), Math.floor(pos.y), Math.floor(pos.z))
-      if (!flatMod.squareLoaded(bot, center.x, center.z, radius, center.y)) return "I can't see the whole clearing — come closer"
+      if (radius <= deforest.LOCAL_RADIUS && !flatMod.squareLoaded(bot, center.x, center.z, radius, center.y)) return "I can't see the whole clearing — come closer"
       const job = deforest.prepare(bot, center, radius)
       if (typeof job === 'string') return job
       startWork()
