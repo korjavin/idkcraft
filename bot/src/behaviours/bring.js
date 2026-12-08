@@ -1506,9 +1506,10 @@ function chestFetch(bot, ctx, o, bp, valid = null, settled = null) {
   if (o.chestInFlight) return
   const tgt = pickChest(bot, ctx, o)
   const food = (o.kind || 'block') === 'food'
+  const survivalFood = food && o.survivalFood
   const item = (o.kind || 'block') === 'item'
   if (!tgt) {
-    if (o.survivalFood && valid) {
+    if (survivalFood && valid) {
       if (ctx.foodChestGoal && ctx.foodChestGoal === bot.pathfinder.goal) {
         try { bot.pathfinder.setGoal(null) } catch (_) { /* no owned walk to stop */ }
       }
@@ -1616,7 +1617,7 @@ function chestFetch(bot, ctx, o, bp, valid = null, settled = null) {
         return
       }
       const need = Math.max(o.want - o.have, 0)
-      const res = food && !o.drop
+      const res = food && (survivalFood || !o.drop)
         ? await stockpileMod.withdrawEdible(bot, ctx, need, at, valid, o.drawWants || o.wants)
         : await stockpileMod.withdrawFromChest(bot, ctx, o.drop, need, at)
       if (valid && !valid()) return
@@ -1625,10 +1626,13 @@ function chestFetch(bot, ctx, o, bp, valid = null, settled = null) {
       o.chestInFlight = false
       markChestSeen(o, c)
       ctx.chestFull = false // a fetch may have made room: re-arm the step
-      if (food && !o.drop && res && res.name) o.drop = res.name
+      if (food && !survivalFood && !o.drop && res && res.name) o.drop = res.name
       o.have = o.drop ? countDrop(bot, o.drop) : 0 // inventory count is the truth
       if (res && res.got > 0) say(bot, `took ${res.got} ${res.name || o.drop || 'items'} from a chest`)
-      if (o.have >= o.want) {
+      // Survival reassesses what it can eat or craft after every draw. A
+      // partial wheat draw must not turn its following chest visits into a
+      // wheat-only order when those chests have ready-to-eat food.
+      if (survivalFood ? res?.got > 0 : o.have >= o.want) {
         o.phase = 'return'
         o.saidWaiting = false
       } else if (pickChest(bot, ctx, o)) {
