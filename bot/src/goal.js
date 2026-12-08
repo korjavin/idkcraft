@@ -890,15 +890,20 @@ const STONE_SCOUT_WAIT_MS = 20_000
 
 function fleetPrepResult(bot, ctx) {
   if (!fleetPrepWaiting(bot, ctx)) return null
-  const last = fleetPrepResults.get(ctx), p = bot.entity.position
-  if (last?.project === ctx.castle && last.gen === stepGen(ctx) && last.dimension === bot.game?.dimension &&
-      last.x === Math.floor(p.x) && last.y === Math.floor(p.y) && last.z === Math.floor(p.z)) return last.result
-  return { state: 'deferred', reason: 'prep-recheck-pending' }
+  const last = observedFleetPrep(bot, ctx)
+  return last ? last.result : { state: 'deferred', reason: 'prep-recheck-pending' }
+}
+
+function observedFleetPrep(bot, ctx) {
+  const last = fleetPrepResults.get(ctx), p = bot.entity?.position
+  if (last && p && last.project === ctx.castle && last.gen === stepGen(ctx) && last.dimension === bot.game?.dimension &&
+      last.x === Math.floor(p.x) && last.y === Math.floor(p.y) && last.z === Math.floor(p.z)) return last
+  return null
 }
 
 function reportFleetPrep(bot, ctx, result) {
   const last = fleetPrepResults.get(ctx), p = bot.entity.position
-  fleetPrepResults.set(ctx, { project: ctx.castle, gen: stepGen(ctx), dimension: bot.game?.dimension,
+  fleetPrepResults.set(ctx, { project: ctx.castle, gen: stepGen(ctx), dimension: bot.game?.dimension, at: Date.now(),
     x: Math.floor(p.x), y: Math.floor(p.y), z: Math.floor(p.z), result })
   if (last?.project !== ctx.castle || last.result.state !== result.state || last.result.reason !== result.reason) {
     console.log(`fleet castle waiting at site state=${result.state} reason=${result.reason}`)
@@ -3941,3 +3946,4 @@ async function decide(bot, ctx, timing) {
 }
 
 module.exports = { releaseWorkDwell, fleetPrepWaiting, fleetPrepResult, fleetSurfaceReturning, emptyRun, emptyHeld, noteOutcome, activityChat, ACTIVITY_CHAT_MS, opInFlight, FORCES, MENU, STEP_ORDER, AUTONOMOUS_EXPLORE_RADIUS, NEED_LOGS, NEED_PLANKS, NEED_PLANKS_V1, needPlanks, timeWord, goalFacts, goalText, goalFsm, menuNames, decide, emergencyFoodDecision, chooseStep, shapeGoalMenu, stepWhy, restWhy, failHolds, registered, STEP_CRITERIA, ASK_INSTRUCTIONS, logBucket, plankBucket, siteFor, adoptHome, chatStep, STEP_CHAT_SAME_MS, gatherFailedHolds, CASTLEFETCH_RETRY_MS, CASTLEFETCH_PARK_FAILS, FORAGE_RETRY_MS, BUILD_RETRY_MS, LOW_HP_GATE_MS, lowHpGated, taskParked, PARK_FORAGE_RADIUS, packFull, homeLegVetoed, stockpileSiteBranch, GOSITE_DIST, displacedFromCastle, castleBandHome, textForce, recordOutcome, noteLoop, loopBlocked, castleGo, castleFetchWhy, acquireWhy }
+module.exports.observedFleetPrep = observedFleetPrep
