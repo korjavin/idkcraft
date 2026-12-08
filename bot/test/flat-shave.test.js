@@ -6,7 +6,7 @@
 
 const { describe, it, beforeEach, afterEach } = require('node:test')
 const assert = require('node:assert/strict')
-const { createTicker } = require('../src/index')
+const { createTicker, handleChat } = require('../src/index')
 const flat = require('../src/behaviours/flat')
 const {
   detectBumps, isDiggable, DIG_ALLOWLIST, isStructureMarker, structureNear,
@@ -456,6 +456,75 @@ describe('shave ticker: resume counts bumps', () => {
       const line = ticker.setFlat({ radius: 4, by: 'P', explicit: true })
       assert.match(line, /resuming flat, 1 holes \+ 1 bumps left/)
     } finally { ticker.destroy() }
+  })
+})
+
+describe('scheduled flat shave', () => {
+  let cap
+  beforeEach(() => { cap = capture() })
+  afterEach(() => { cap.release() })
+
+  function scheduledShave(t) {
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    const world = makeWorld()
+    const cells = [[-2, -2], [-2, 0], [-2, 2], [0, -2], [0, 2], [2, -2], [2, 0], [2, 2]]
+    for (const [x, z] of cells) world.set(x, 64, z, 'dirt')
+    const stand = pos(0.5, 64, 0.5)
+    const bot = mockBot(world, { feet: stand, players: { P: { username: 'P', entity: { position: stand } } } })
+    const ticker = createTicker({ bot, brain: { async decide() { return { action: 'roam', source: 'stub' } } } })
+    t.after(() => ticker.destroy())
+    const starts = []
+    const dig = bot.dig
+    let ms = 0
+    let digging = false
+    bot.dig = async (block) => {
+      assert.equal(digging, false, 'one dig in flight')
+      digging = true
+      starts.push(ms)
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      await dig(block)
+      digging = false
+    }
+    handleChat(bot, ticker, 'P', 'flat 4')
+    ticker.start()
+    const advance = async (duration) => {
+      for (let elapsed = 0; elapsed < duration; elapsed += 50) {
+        ms += 50
+        t.mock.timers.tick(50)
+        await settle(1)
+      }
+    }
+    return { advance, bot, ticker, world, cells, starts }
+  }
+
+  it('starts eight reachable cuts at adapter completion plus 50 ms, without a pickup walk between them', async (t) => {
+    const { advance, bot, world, cells, starts } = scheduledShave(t)
+    await advance(3200)
+    assert.deepEqual(starts, [2000, 2150, 2300, 2450, 2600, 2750, 2900, 3050])
+    assert.equal(bot.calls.goals.filter(Boolean).length, 0, 'same stance for all eight digs')
+    for (const [x, z] of cells) assert.equal(world.blockAt({ x, y: 64, z }).name, 'air')
+    await advance(1000)
+    assert.ok(bot.calls.goals.some(Boolean), 'pickup walks resume after the run of cuts')
+  })
+
+  it('does not wake another dig after a stop command during the flight', async (t) => {
+    const { advance, bot, ticker, starts } = scheduledShave(t)
+    await advance(2000)
+    assert.deepEqual(starts, [2000])
+    handleChat(bot, ticker, 'P', 'stop')
+    await advance(3000)
+    assert.equal(bot._tickerCtx.paused, true)
+    assert.deepEqual(starts, [2000])
+  })
+
+  it('checks for players again before the next cut in a run', async (t) => {
+    const { advance, bot, world, starts } = scheduledShave(t)
+    await advance(2000)
+    const { x, y, z } = bot._tickerCtx.flat.bumps[1]
+    bot.players.Q = { username: 'Q', entity: { position: pos(x + 0.5, y + 1, z + 0.5) } }
+    await advance(6000)
+    assert.ok(starts.length > 1, 'other cuts can still proceed')
+    assert.equal(world.blockAt({ x, y, z }).name, 'dirt')
   })
 })
 
