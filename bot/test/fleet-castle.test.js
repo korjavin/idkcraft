@@ -731,14 +731,19 @@ test('a below-feet trap does not mask protection on a required prep log', async 
 
 // Scale and entrance orientation from the held project; translate the world
 // to the test origin. The bridge deck below the raised yard still needs prep.
-function heldGroundCourse(t) {
+function heldGroundCourse(t, yaw = Math.PI, workers = 1) {
   const { client, blocks } = setup(t)
-  const c = client(names[0])
-  c.bot.players[owner].entity.yaw = Math.PI
-  c.say('build castle 80')
+  const members = names.slice(0, workers).map(client)
+  const [c] = members
+  for (const member of members) {
+    member.bot.players[owner].entity.yaw = yaw
+    member.say('build castle 80')
+  }
   const st = c.ctx.castle
-  assert.equal(st.rot, 0)
-  const pos = (dx, dy, dz) => new Vec3(st.site.x + dx, st.site.y + dy, st.site.z + dz)
+  const pos = (dx, dy, dz) => {
+    const p = blueprint.rotatePlan([{ dx, dy, dz, kind: 'air' }], st.rot, st.blueprintVersion)[0]
+    return new Vec3(st.site.x + p.dx, st.site.y + p.dy, st.site.z + p.dz)
+  }
   const put = (p, name) => blocks.set(key(p), name)
   const log = pos(27, -1, 1), yard = pos(27, 0, 5), ground = pos(13, -1, 13)
   put(log, 'oak_log')
@@ -756,8 +761,141 @@ function heldGroundCourse(t) {
     await new Promise(resolve => setImmediate(resolve))
     return action
   }
-  return { c, st, ground, log, yard, pos, put, tick, stones, dependent }
+  return { c, st, ground, log, yard, pos, put, tick, stones, dependent, members }
 }
+
+for (const yaw of [Math.PI, Math.PI / 2]) {
+  test(`supplied fleet workers spread independent masonry placements at yaw ${yaw}`, async t => {
+    const { st, yard, pos, members } = heldGroundCourse(t, yaw, names.length)
+    const { promise: deliver, resolve: deliverAll } = Promise.withResolvers()
+    t.after(deliverAll)
+    const pending = new Map()
+    for (const [i, member] of members.entries()) {
+      const { bot } = member
+      bot.entity.position = pos(13, 0, 7 + i).offset(0.5, 0, 0.5)
+      bot.entity.onGround = true
+      for (const other of members) {
+        if (other !== member) bot.players[other.bot.username] = { username: other.bot.username, entity: other.bot.entity }
+      }
+      const blockAt = bot.blockAt.bind(bot)
+      bot.blockAt = p => {
+        const block = blockAt(p)
+        return { ...block, shapes: block.boundingBox === 'block' ? [[0, 0, 0, 1, 1, 1]] : [] }
+      }
+      const place = bot.placeBlock.bind(bot)
+      bot.placeBlock = async (ref, face, { canPlace }) => {
+        pending.set(member, key(ref.position.plus(face)))
+        await deliver
+        if (canPlace()) await place(ref, face)
+      }
+    }
+    const tickMember = async member => {
+      member.activate()
+      assert.equal((await member.ticker.tick()).decision?.action, 'castle')
+      await new Promise(resolve => setImmediate(resolve))
+    }
+    const plan = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
+    for (const member of members) await tickMember(member)
+    const targetKey = member => {
+      const walk = member.ctx.fleetCastleWalk
+      return walk ? key(plan.cells[walk.stone]) : pending.get(member)
+    }
+    const picks = members.map(targetKey)
+    assert.ok(picks.every(Boolean))
+    assert.equal(new Set(picks).size, members.length, 'all admitted placement targets differ before any block is laid')
+    const stands = members.map(member => key(member.ctx.fleetCastleWalk?.goal || member.bot.entity.position))
+    assert.equal(new Set(stands).size, members.length, 'workers do not queue for the same stance')
+    for (const member of members) {
+      const walk = member.ctx.fleetCastleWalk
+      if (!walk) continue
+      const goal = walk.goal
+      await tickMember(member)
+      assert.equal(member.ctx.fleetCastleWalk?.goal, goal, 'a valid same-generation approach stays pinned')
+      member.bot.entity.position = new Vec3(goal.x + 0.5, goal.y, goal.z + 0.5)
+    }
+    for (const [i, member] of members.entries()) {
+      if (!pending.has(member)) await tickMember(member)
+      assert.equal(pending.get(member), picks[i])
+    }
+    // Let each delayed adapter commit against one shared physical world.
+    deliverAll()
+    await new Promise(resolve => setImmediate(resolve))
+    assert.deepEqual(new Set(members.flatMap(member => member.bot.placed.map(key))), new Set(picks))
+    assert.equal(members.reduce((n, member) => n + member.bot.placed.length, 0), members.length)
+    assert.equal(members[0].bot.blockAt(yard).name, 'grass_block')
+    assert.ok(members.every(member => member.ctx.castle.phase === 'prep'))
+  })
+}
+
+test('one active fleet worker falls back to the lone viable cell and revalidates it before placing', async t => {
+  const { pos, put, stones, members, yard } = heldGroundCourse(t, Math.PI, names.length)
+  const { bot, ctx, ticker, activate } = members.at(-1)
+  const st = ctx.castle
+  const origin = pos(13, 0, 7).offset(0.5, 0, 0.5)
+  bot.entity.position = origin.clone()
+  bot.entity.onGround = true
+  const blockAt = bot.blockAt.bind(bot)
+  bot.blockAt = p => {
+    const block = blockAt(p)
+    return { ...block, shapes: block.boundingBox === 'block' ? [[0, 0, 0, 1, 1, 1]] : [] }
+  }
+  activate()
+  const target = castle.peek(bot, st, Date.now(), ctx).independent.cell
+  assert.ok(stones.some(c => c.idx === target.idx))
+  for (const other of stones) if (other.idx !== target.idx) put(other, 'chest')
+  const tick = async () => {
+    assert.equal((await ticker.tick()).decision?.action, 'castle')
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  await tick()
+  const first = ctx.fleetCastleWalk
+  assert.equal(first?.stone, target.idx)
+  const peer = members[0].bot.username
+  const block = new Vec3(first.goal.x + 0.5, first.goal.y, first.goal.z + 0.5)
+  bot.players[peer] = { username: peer, entity: { position: block } }
+  await tick()
+  assert.notEqual(bot.pathfinder.goal, first.goal, 'a visible peer invalidates the occupied approach')
+  assert.deepEqual(bot.placed, [])
+  delete bot.players[peer]
+  for (let i = 0; i < 6 && !ctx.fleetCastleWalk; i++) await tick()
+  const goal = ctx.fleetCastleWalk?.goal
+  assert.ok(goal)
+  bot.entity.position = new Vec3(goal.x + 0.5, goal.y, goal.z + 0.5)
+  const place = bot.placeBlock.bind(bot)
+  let checked = false
+  bot.placeBlock = async (ref, face, { canPlace }) => {
+    assert.equal(key(ref.position.plus(face)), key(target))
+    assert.ok(canPlace())
+    put(target, 'chest')
+    assert.equal(canPlace(), false, 'a peer or player can fill the cell during adapter delay')
+    checked = true
+  }
+  await tick()
+  assert.ok(checked)
+  assert.deepEqual(bot.placed, [])
+  assert.equal(bot.blockAt(target).name, 'chest')
+  put(target, 'air')
+  bot.placeBlock = async (ref, face, { canPlace }) => {
+    assert.ok(canPlace())
+    await place(ref, face)
+  }
+  for (let i = 0; i < 4 && !bot.placed.length; i++) await tick()
+  assert.deepEqual(bot.placed.map(key), [key(target)])
+  assert.equal(bot.blockAt(yard).name, 'grass_block')
+
+  put(target, 'air')
+  let preempted = false
+  bot.placeBlock = async (_ref, _face, { canPlace }) => {
+    assert.ok(canPlace())
+    ticker.stop()
+    assert.equal(canPlace(), false, 'stop releases the placement before adapter commit')
+    preempted = true
+  }
+  for (let i = 0; i < 4 && !preempted; i++) await tick()
+  assert.ok(preempted)
+  assert.equal(bot.blockAt(target).name, 'air')
+  assert.equal(bot.placed.length, 1)
+})
 
 function optionalYardFill(t, depth = 5) {
   const world = heldGroundCourse(t)
