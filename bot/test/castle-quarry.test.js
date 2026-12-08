@@ -193,8 +193,9 @@ test('ordinary quarry refreshes only the dry full turf already walked behind the
   }
 })
 
-function longBench(t, length, direction) {
-  const f = game(t)
+function longBench(t, length, direction, setup = game) {
+  const f = setup(t)
+  if (f.seam) f.put(f.seam, 'air')
   useExactBlocks(f)
   f.open(f.entry.offset(1, 0, 0), 20)
   const stands = [f.entry]
@@ -207,6 +208,124 @@ function longBench(t, length, direction) {
   }
   return { ...f, stands }
 }
+
+async function replanBench(f, tick, changed) {
+  let trip
+  for (let n = 0; n < 100; n++) {
+    await tick()
+    trip = f.ctx.castleFetch?.quarryTrip
+    if (f.cuts.length && egress.terrain.same(trip?.trail.at(-1), f.stands[1]) && trip.plan?.steps?.length) break
+  }
+  assert.ok(trip?.plan?.steps?.length)
+  const next = trip.plan.steps[0].next
+  const floor = egress.terrain.shift(next, 0, -1)
+  assert.equal(f.bot.blockAt(floor).name, 'dirt')
+  f.put(floor, changed)
+  await tick()
+  assert.equal(trip.plan, null, 'the changed future tread invalidates the exact old plan')
+  assert.ok(f.ctx.castle.quarryEntrance)
+  assert.ok(f.bot.entity.position.floored().equals(f.stands[1]))
+  assert.equal(f.items[1].count, 0)
+  return trip
+}
+
+test('ordinary quarry settles on its certified tread and replans to real stone', async t => {
+  for (const [direction, steps, changed] of [[1, 7, 'bedrock'], [-1, 5, 'grass_block']]) await t.test(changed, async st => {
+    const f = longBench(st, steps, direction)
+    const trip = await replanBench(f, f.tick, changed)
+    const receipt = f.ctx.castle.quarryEntrance
+    const before = f.cuts.length, goals = f.goals.length
+    f.bot.entity.onGround = false
+    f.bot.entity.position.y += 0.1
+    await f.tick()
+    assert.equal(f.ctx.stepStatus, 'running')
+    assert.equal(trip.plan, null)
+    assert.equal(f.ctx.castle.quarryEntrance, receipt)
+    assert.equal(f.cuts.length, before)
+    assert.equal(f.goals.length, goals)
+
+    f.bot.entity.position.y -= 0.1
+    f.bot.entity.onGround = true
+    assert.equal(await f.run(), 'done')
+    assert.ok(f.cuts.some(c => c.name === 'andesite' && k(c.p) === k(f.stands.at(-1))))
+    assert.equal(f.items[1].count, 1)
+    assert.ok(f.bot.entity.onGround && f.bot.entity.position.floored().equals(f.entry))
+    assert.equal(f.ctx.castle.quarryEntrance, undefined)
+  })
+})
+
+test('ordinary quarry settle keeps strict footing and releases an unsafe or overdue replan', async t => {
+  for (const reason of ['grounded', 'floor', 'fall', 'occupied', 'timeout']) await t.test(reason, async st => {
+    const f = longBench(st, 7, 1)
+    let now = Date.now()
+    st.mock.method(Date, 'now', () => now)
+    const trip = await replanBench(f, f.tick, 'bedrock')
+    const receipt = f.ctx.castle.quarryEntrance
+    const before = f.cuts.length, goals = f.goals.length
+    const feet = f.bot.entity.position.floored()
+    if (reason === 'grounded') {
+      assert.equal(await f.run(), 'done')
+      assert.equal(f.items[1].count, 1)
+      assert.equal(f.ctx.castle.quarryEntrance, undefined)
+      return
+    }
+    f.bot.entity.onGround = false
+    if (reason === 'floor') f.put(feet.offset(0, -1, 0), 'water')
+    if (reason === 'fall') f.bot.entity.position.y -= 1
+    if (reason === 'occupied') f.bot.players.peer = { entity: { position: f.bot.entity.position.clone() } }
+    await f.tick()
+    if (reason === 'timeout') {
+      assert.equal(f.ctx.stepStatus, 'running')
+      now += 3000
+      await f.tick()
+    } else {
+      assert.equal(trip.replanSettleUntil, undefined)
+      if (reason === 'floor') {
+        assert.equal(trip.mode, 'return')
+        await f.tick()
+      }
+    }
+    assert.equal(f.ctx.stepStatus, 'failed:quarry-no-stance')
+    assert.equal(f.ctx.castle.quarryEntrance, receipt)
+    assert.equal(f.cuts.length, before)
+    assert.equal(f.goals.length, goals)
+  })
+})
+
+test('ordinary ticker lets stop and urgent defense preempt a stationary quarry replan', async t => {
+  for (const action of ['stop', 'fight']) await t.test(action, async st => {
+    const f = longBench(st, 7, 1, idleQuarry)
+    const { bot, ctx } = f
+    await replanBench(f, () => f.dispatch(100), 'bedrock')
+    const receipt = ctx.castle.quarryEntrance, before = f.cuts.length, goals = f.goals.length
+    bot.entity.onGround = false
+    assert.equal((await f.dispatch(100)).action, 'castlefetch')
+    assert.equal(ctx.stepStatus, 'running')
+    assert.equal(f.cuts.length, before)
+    assert.equal(f.goals.length, goals)
+
+    if (action === 'stop') {
+      f.ticker.stop()
+      assert.notEqual((await f.dispatch(100, false))?.action, 'castlefetch')
+      assert.equal(bot.pathfinder.goal, null)
+      assert.equal(f.goals.length, goals)
+    } else {
+      const sword = { name: 'wooden_sword', count: 1 }
+      const mob = { id: 91, type: 'mob', name: 'skeleton', height: 1.8, position: bot.entity.position.offset(0, 0, 1) }
+      let swings = 0
+      bot.heldItem = sword
+      f.items.push(sword)
+      bot.lookAt = async () => {}
+      bot.attack = target => { assert.equal(target, mob); swings++ }
+      bot.entities[mob.id] = mob
+      assert.equal((await f.dispatch(100, false)).action, 'fight')
+      assert.equal(swings, 1)
+    }
+    assert.equal(f.cuts.length, before)
+    assert.equal(ctx.castle.quarryEntrance, receipt)
+    assert.equal(f.items[1].count, 0)
+  })
+})
 
 test('grounded completed bench treads become walking-only after the next step', async t => {
   for (const [length, direction] of [[7, -1], [5, 1]]) await t.test(`bench of ${length}`, async t => {
