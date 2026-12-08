@@ -1779,9 +1779,7 @@ function constructionWalkStand(bot, ctx, access, policy, estates, ordinary = pla
   const nearby = othersOnly(bot)
   return (b, p) => {
     if (ordinary(b, p)) return true
-    const foot = blockAtXYZ(b, p.x, p.y, p.z)
-    if (foot?.name !== 'leaf_litter' || foot.boundingBox !== 'empty' || foot.shapes?.length !== 0 ||
-        String(foot.getProperties?.()?.waterlogged) === 'true') return false
+    if (!stoneStance.dryLeafLitter(blockAtXYZ(b, p.x, p.y, p.z))) return false
     const floor = blockAtXYZ(b, p.x, p.y - 1, p.z)
     return stoneStance.fullBlock(floor) && !HAZARDOUS_FOOTING.has(floor.name) &&
       String(floor.getProperties?.()?.waterlogged) !== 'true' && safeStoneStand(b, p, 'leaf_litter') &&
@@ -5363,7 +5361,12 @@ function safeFleetArrival(bot, ctx, st, local, now) {
       walk.goal.x === stand.x && walk.goal.y === stand.y && walk.goal.z === stand.z
     if (continuing && bot.entity.onGround === false && bot.pathfinder.isMoving() && now < walk.until) return
     if (recheck) {
-      const walkable = constructionWalkStand(bot, ctx, access, permit, estates)
+      // The new route may start on non-air foliage only after physical
+      // contact with a full floor. Keep the existing dry-air route policy
+      // for an unsettled body and do not interrupt a native jump in flight.
+      const grounded = bot.entity.onGround === true && p.y - feet.y < 0.01
+      const walkable = grounded ? constructionWalkStand(bot, ctx, access, permit, estates)
+        : placementWalkStand(bot, ctx, access, permit, estates)
       const safe = guarded ? (b, q) => walkable(b, q) && deckWalkOpen(access.reserved, q) : walkable
       if (!local.approach || (guarded && bot.entity.onGround !== true) || !stoneStance.routeClear(bot, local.approach, p, stand, safe)) {
         if (walk?.stone === c.idx) stopStoneWalk(bot, ctx)

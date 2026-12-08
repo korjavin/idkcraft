@@ -2374,12 +2374,30 @@ for (const litterAtFeet of [true, false]) {
     t.mock.method(require('../src/fleet-access-record'), 'snapshot', () => ({ jobs: [], reserved }))
     const candidates = () => castle.peek(bot, st, Date.now(), ctx).independent
     assert.equal(candidates()?.funded, true)
+    bot.entity.position.y += 0.1
+    bot.entity.onGround = false
+    await tick()
+    assert.ok(!ctx.fleetCastleWalk, 'an airborne body must not begin a litter-dependent route')
+    assert.equal(bot.placed.length, 0)
+    bot.entity.onGround = true
+    await tick()
+    assert.ok(!ctx.fleetCastleWalk, 'a fractional start does not witness contact with the full floor')
+    bot.entity.position = origin.offset(0.5, 0, 0.5)
     assert.equal(await tick(), 'castle')
     const walk = ctx.fleetCastleWalk
     assert.ok(walk?.goal, st.status)
     assert.equal(movements.strictNoBreak, true)
     assert.equal(movements.allow1by1towers, false)
     assert.equal(bot.blockAt(walk.goal).name, 'air')
+
+    bot.entity.position.y += 0.1
+    bot.entity.onGround = false
+    bot.pathfinder.isMoving = () => true
+    await tick()
+    assert.equal(bot.pathfinder.goal, walk.goal, 'an active native jump keeps its existing goal')
+    bot.pathfinder.isMoving = () => false
+    bot.entity.position = origin.offset(0.5, 0, 0.5)
+    bot.entity.onGround = true
 
     // At the next ordinary tick, deny the whole only passage using the
     // live reservation ledger (one geometry) or changed collision (other).
@@ -2393,6 +2411,23 @@ for (const litterAtFeet of [true, false]) {
     invalid.clear()
     reserved.clear()
     ctx.castlePrep = null // a fresh terrain pass after the obstacle changes
+
+    if (litterAtFeet) {
+      const floor = origin.offset(0, -1, 0)
+      for (const unsafeFloor of [
+        { name: 'water', boundingBox: 'block', shapes: cube },
+        { name: 'grass_block', boundingBox: 'block', shapes: cube, getProperties: () => ({ waterlogged: true }) },
+      ]) {
+        assert.equal(candidates()?.funded, true)
+        invalid.set(key(floor), unsafeFloor)
+        assert.notEqual(candidates()?.funded, true, 'cached routes must still cross a dry floor')
+        invalid.clear()
+      }
+      assert.equal(candidates()?.funded, true)
+      bot.entities = { bee: { type: 'mob', name: 'bee', position: origin.offset(0.5, 1, 0.5) } }
+      assert.notEqual(candidates()?.funded, true, 'a living obstruction invalidates the cached corridor')
+      bot.entities = {}
+    }
 
     c.item.count = litterAtFeet ? 0 : 12 // twelve blocks still belong to the shared reserve
     assert.equal(candidates()?.funded, false)
