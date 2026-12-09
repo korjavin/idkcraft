@@ -137,6 +137,29 @@ describe('bridge look/lookAt (idkcraft-neuc.9)', () => {
     assert.equal(transport.state.blockInteracts.length, 4)
   })
 
+  it('activateBlock checks the guarded click after aiming and returns its reply', async () => {
+    let transport
+    ;({ transport, bot } = await lookBot())
+    const block = { name: 'composter', position: new Vec3(1, 64, 0) }
+    const aim = Promise.withResolvers()
+    const look = bot.lookAt
+    bot.lookAt = async (...args) => {
+      await look(...args)
+      await aim.promise
+    }
+    let owned = true
+    const stale = bot.activateBlock(block, undefined, undefined, { canActivate: () => owned })
+    await tick()
+    assert.equal(transport.state.lookLog.at(-1).method, 'look.at')
+    owned = false
+    aim.resolve()
+    await assert.rejects(stale, { code: 'STALE_INTERACTION' })
+    assert.equal(transport.state.blockInteracts, undefined)
+    owned = true
+    assert.deepEqual(await bot.activateBlock(block, undefined, undefined, { canActivate: () => owned }), { ok: true, result: 'SUCCESS' })
+    assert.equal(transport.state.blockInteracts.length, 1)
+  })
+
   it('useOn/activateEntity interact with the entity id (idkcraft-h1nl)', async () => {
     let transport
     ;({ transport, bot } = await lookBot())

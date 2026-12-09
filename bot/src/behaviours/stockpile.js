@@ -29,6 +29,7 @@ const {
   ordinaryStorageWork, capacitySlots,
 } = require('./packroom')
 const { chestCapacity, restoreStorageCursor, fieldOptions, fieldChestUsable, provisionFieldChest, restoreFieldBuffer } = require('./field-storage')
+const { startComposting } = require('./compost')
 
 // Candidate chest cells, site-relative. v1 (frozen): table is BLUEPRINT[0]
 // at (4,0,1), so (5,0,1) is table+1 east; all sit beside the east wall,
@@ -2243,6 +2244,7 @@ function stockpileStep(bot, ctx) {
   if (ctx.stockpileInFlight) return // exactly one window op at a time (craft.js rule)
   const bp = bot && bot.entity && bot.entity.position
   if (!bp) return
+  try { if (startComposting(bot, ctx, depositPlan)) return } catch (_) { /* unreadable composter: bank normally */ }
   // Latched fallback (trip latch): while the site situation reads the
   // same, later ticks — including facts-changed re-picks, which re-stamp
   // stepPick every 1-3 s near the site — skip the failing site instead of
