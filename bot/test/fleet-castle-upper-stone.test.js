@@ -224,12 +224,12 @@ test('protected grading below a dry stance does not hold supported masonry in an
   assert.deepEqual(f.digs, [])
 })
 
-function sideWorld(t, raised) {
+function sideWorld(t, raised, side = 1) {
   const f = setup(t)
   const { bot, pos, put, at, st } = f
   const cell = pos(raised ? 15 : 14, raised ? 3 : 2, 21)
-  const ref = cell.offset(1, 0, 0)
-  const stand = pos(raised ? 14 : 13, raised ? 1 : 0, raised ? 23 : 22)
+  const ref = cell.offset(side, 0, 0)
+  const stand = pos(cell.x - st.site.x - side, raised ? 1 : 0, raised ? 23 : 22)
   assert.equal(at.get(key(ref)).kind, 'stone')
   assert.equal(at.get(key(cell)).kind, 'stone')
   for (const c of at.values()) {
@@ -245,6 +245,7 @@ function sideWorld(t, raised) {
   const { blocksByName } = require('minecraft-data')('26.1.2')
   bot.blockAt = p => {
     const b = blockAt(p)
+    if (['leaf_litter', 'fern'].includes(b.name)) b.boundingBox = blocksByName[b.name].boundingBox
     b.shapes = b.boundingBox === 'block' ? [[0, 0, 0, 1, 1, 1]] : []
     b.stateId = blocksByName[b.name]?.defaultState
     return b
@@ -254,7 +255,7 @@ function sideWorld(t, raised) {
   bot.equip = async item => { bot.heldItem = item }
   const place = async (support, face, { canPlace }) => {
     assert.equal(key(support.position), key(ref))
-    assert.deepEqual([face.x, face.y, face.z], [-1, 0, 0])
+    assert.deepEqual([face.x, face.y, face.z], [-side, 0, 0])
     if (!canPlace()) return false
     assert.equal(bot.blockAt(cell).name, 'air')
     bot.placed.push(cell)
@@ -277,6 +278,53 @@ for (const raised of [false, true]) {
     assert.deepEqual(f.digs, [])
   })
 }
+
+for (const [cover, raised, side] of [['leaf_litter', false, 1], ['leaf_litter', true, -1], ['fern', true, 1]]) {
+  test(`horizontal masonry from ${cover} on a ${raised ? 'raised' : 'level'} stance facing ${side > 0 ? 'east' : 'west'}`, async t => {
+    const f = sideWorld(t, raised, side)
+    f.put(f.stand, cover)
+    f.bot.entity.onGround = false
+    await f.tick()
+    assert.deepEqual(f.bot.placed, [], 'the body must land before placement')
+
+    f.bot.entity.onGround = true
+    assert.equal(await f.tick(), 'castle')
+    assert.deepEqual(f.bot.placed, [f.cell])
+    assert.equal(f.bot.blockAt(f.stand).name, cover)
+    assert.equal(f.bot.blockAt(f.blocker).name, 'grass_block')
+    assert.deepEqual(f.digs, [])
+  })
+}
+
+test('horizontal masonry rechecks cover and occupancy immediately before clicking', async t => {
+  const f = sideWorld(t, true)
+  f.put(f.stand, 'leaf_litter')
+  const read = f.bot.blockAt
+  let waterlogged = false
+  f.bot.blockAt = p => {
+    const block = read(p)
+    if (key(p) === key(f.stand)) block.getProperties = () => ({ waterlogged })
+    return block
+  }
+  const checks = []
+  f.bot.placeBlock = async (ref, face, { canPlace }) => {
+    checks.push(canPlace())
+    waterlogged = true
+    checks.push(canPlace())
+    waterlogged = false
+    f.put(f.stand, 'stone')
+    checks.push(canPlace())
+    f.put(f.stand, 'leaf_litter')
+    f.bot.players.Visitor = { entity: { position: f.stand.offset(0.5, 0, 0.5) } }
+    checks.push(canPlace())
+    return f.place(ref, face, { canPlace })
+  }
+  assert.equal(await f.tick(), 'castle')
+  assert.deepEqual(checks, [true, false, false, false])
+  assert.deepEqual(f.bot.placed, [])
+  assert.equal(f.bot.heldItem.count, 128)
+  assert.deepEqual(f.digs, [])
+})
 
 for (const changed of ['reference', 'target', 'footing', 'owner']) {
   test(`horizontal masonry rechecks ${changed} after preparing the click`, async t => {
