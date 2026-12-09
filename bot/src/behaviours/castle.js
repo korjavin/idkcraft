@@ -43,7 +43,7 @@ const build = require('./build')
 const flat = require('./flat')
 const toolPrep = require('./toolprep')
 const cellRecovery = require('./castlerecovery')
-const { stuckDeny, relay, structureOwner, protectedReason, denyReason, logDeny, NATURAL_SOLID, castleProtects, castleClears, RELOCATE, isInteractRef, yardDigBan, isOwnPlaced } = require('./util')
+const { stuckDeny, relay, structureOwner, protectedReason, denyReason, logDeny, CLEAR_FLORA, NATURAL_SOLID, castleProtects, castleClears, RELOCATE, isInteractRef, yardDigBan, isOwnPlaced } = require('./util')
 const { stepDone, stepFailed, stepGen, failReason } = require('../step')
 const body = require('../body')
 const worker = require('../worker')
@@ -1726,9 +1726,9 @@ function stoneSideReady(bot, ctx, st, cell, side, access, policy, estates) {
 }
 
 function sideStoneTransit(bot, ctx, access, policy, estates) {
-  const walkable = constructionWalkStand(bot, ctx, access, policy, estates)
   return (b, p) => {
-    if (access.error || policy?.error || !walkable(b, p) || !deckWalkOpen(access.reserved, p)) return false
+    if (access.error || policy?.error || !deckWalkOpen(access.reserved, p) ||
+        !safeStoneStand(b, p, dryMasonryCover(b, p))) return false
     const below = p.offset(0, -1, 0), floor = b.blockAt(below)
     return stoneStance.fullBlock(floor) && !HAZARDOUS_FOOTING.has(floor.name) &&
       String(floor.getProperties?.()?.waterlogged) !== 'true' &&
@@ -1780,7 +1780,7 @@ function sideStoneChoice(bot, ctx, st, prepColumns, now, access, policy, estates
       const tried = buildOptions.current(ctx, st, now)?.targets.get(cell.idx)
       const standAllowed = tried && (p => buildOptions.allowed(tried, support.idx, p))
       const suitable = p => (!standAllowed || standAllowed(p)) && safe(bot, p) &&
-        (independentStoneStand(bot, st, cell, p, prepColumns) || naturalConstructionStand(bot, ctx, st, p, access, policy, estates))
+        (independentStoneStand(bot, st, cell, p, prepColumns) || naturalConstructionStand(bot, ctx, st, p, access, policy, estates, true))
       const visible = (b, p) => reachable(b, cell, p) && stoneStance.seesFace(b, p, support, face)
       let stand = suitable(feet) && visible(bot, pos) ? feet : null
       let approach = null
@@ -1911,8 +1911,7 @@ function chooseDeckStand(bot, ctx, st, prepColumns, reserved, plankSpace, now, a
   return null
 }
 
-// A grounded body standing in collision-empty grass may leave that exact
-// cell. All other walk cells and every placement stance still require air.
+// The ordinary walk can leave a grounded body's exact short-grass cell.
 function placementWalkStand(bot, ctx, access, policy, estates) {
   const pos = bodyPos(bot)
   if (!pos || bot.entity.onGround !== true || pos.y - Math.floor(pos.y) > 0.01) return safeStoneStand
@@ -1984,6 +1983,13 @@ function safeStoneStand(bot, p, extraFoot) {
     !flat.cellOccupiedByPlayer(othersOnly(bot), p.x, p.y, p.z) && !flat.cellOccupiedByMob(bot, p.x, p.y, p.z)
 }
 
+// Side masonry may leave verified noncolliding ground cover in place.
+function dryMasonryCover(bot, p) {
+  const b = blockAtXYZ(bot, p.x, p.y, p.z)
+  if (CLEAR_FLORA.has(b?.name) && b.boundingBox === 'empty' && b.shapes?.length === 0 &&
+      String(b.getProperties?.()?.waterlogged) !== 'true') return b.name
+}
+
 // Every supporting stone must match the plan down to settled ground. A
 // top-face board can also start with a run of individually verified boards.
 function stoneCourseColumnGate(bot, st, p, board = null, verifySupport = null) {
@@ -2028,8 +2034,8 @@ function independentStoneStand(bot, st, c, p, prepColumns) {
 // Pending grading in a different column cannot invalidate a stable ledge
 // used solely to stand and click. The ledger, dig gates, and target support
 // checks still own all mutations to that terrain.
-function naturalConstructionStand(bot, ctx, st, p, access, policy, estates) {
-  if (p.y < st.site.y || access.error || !safeStoneStand(bot, p)) return false
+function naturalConstructionStand(bot, ctx, st, p, access, policy, estates, masonry = false) {
+  if (p.y < st.site.y || access.error || !safeStoneStand(bot, p, masonry && dryMasonryCover(bot, p))) return false
   const floor = new Vec3(p.x, p.y - 1, p.z)
   const support = blockAtXYZ(bot, floor.x, floor.y, floor.z)
   const planned = blueprint.absPlan(st.site, st.rot, st.blueprintVersion).at.get(`${floor.x},${floor.y},${floor.z}`)
@@ -5518,7 +5524,7 @@ function safeFleetArrival(bot, ctx, st, local, now) {
   const ready = (!local.standAllowed || local.standAllowed(feet)) && (!local.woodSpace || local.woodSpace(feet)) && (!local.side || deckWalkOpen(local.reserved, feet)) && seesIndependent(bot, p, local) &&
     (!(frame || masonry) || (bot.entity.onGround === true && local.stand.equals(feet))) &&
     (rooted ? bot.entity.onGround === true && local.stand.equals(feet) : local.naturalStand
-      ? bot.entity.onGround === true && local.stand.equals(feet) && naturalConstructionStand(bot, ctx, st, feet, access, permit, estates)
+      ? bot.entity.onGround === true && local.stand.equals(feet) && naturalConstructionStand(bot, ctx, st, feet, access, permit, estates, masonry)
       : independentStoneStand(bot, st, c, feet, local.prepColumns))
   if (!ready) {
     const stand = local.stand
@@ -5612,7 +5618,7 @@ function workIndependentStructure(bot, ctx, st, local, now) {
         bot.entity.onGround === true && local.stand.equals(feet) && Math.abs(pos.y - feet.y) < 0.02 &&
         usable(bot, 'stone', ctx) > 0 &&
         (independentStoneStand(bot, st, c, feet, local.prepColumns) || local.naturalStand &&
-          naturalConstructionStand(bot, ctx, st, feet, access, policy, estates)) &&
+          naturalConstructionStand(bot, ctx, st, feet, access, policy, estates, true)) &&
         sideStoneTransit(bot, ctx, access, policy, estates)(bot, local.stand) &&
         stoneSideReady(bot, ctx, st, c, local.side, access, policy, estates) && seesIndependent(bot, pos, local)
     }
