@@ -715,6 +715,18 @@ class BaritoneBot extends EventEmitter {
     try { return world.getBlock(pos) } catch (_) { return null }
   }
 
+  // Column scans only need the name and bounding box from the registry.
+  // Read the live state ID without constructing a Block for every voxel.
+  blockDefinitionAt(pos) {
+    try {
+      const world = chunks.ensureWorld(this)
+      const column = world?.getColumnAt(pos)
+      if (!column) return null
+      const id = column.getBlockStateId({ x: Math.floor(pos.x) & 15, y: Math.floor(pos.y), z: Math.floor(pos.z) & 15 })
+      return this.registry.blocksByStateId?.[id] || this.blockAt(pos)
+    } catch (_) { return this.blockAt(pos) }
+  }
+
   findBlocks(options) { return chunks.findBlocks(this, options) }
   findBlock(options) { return chunks.findBlock(this, options) }
   canSeeBlock(block) { return chunks.canSeeBlock(this, block) }

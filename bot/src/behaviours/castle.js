@@ -814,7 +814,10 @@ function scanColumn(bot, x, z, sy, siteTop = SITE_TOP, laid = null) {
   const logs = []
   let water = null
   for (let y = sy + siteTop; y >= sy - 1 - SCAN_DOWN; y--) {
-    const name = nameAt(bot, { x, y, z })
+    const b = typeof bot.blockDefinitionAt === 'function'
+      ? bot.blockDefinitionAt(new Vec3(x, y, z))
+      : blockAtXYZ(bot, x, y, z)
+    const name = typeof b?.name === 'string' ? b.name : null
     if (name == null) return { unknown: true }
     // During fleet prep a built roof/beam can hide a lower obstruction.
     // Scan through accepted above-grade plan cells; keep their support below.
@@ -830,9 +833,7 @@ function scanColumn(bot, x, z, sy, siteTop = SITE_TOP, laid = null) {
     }
     // Collision-free blocks (any flora, double-tall flowers included) are
     // not ground; mineflayer reads water as empty too, hence liquid first.
-    let soft = false
-    try { soft = bot.blockAt(new Vec3(x, y, z)).boundingBox === 'empty' } catch (_) { soft = false }
-    if (passes(name) || soft) {
+    if (passes(name) || b.boundingBox === 'empty') {
       if (isLogName(name)) logs.unshift(y)
       continue
     }
