@@ -1372,9 +1372,10 @@ function canBankCapacity(bot, ctx) { return !!capacityBankRoute(bot, ctx) }
 
 // Either a direct quarry or a held material's acquire leg can fill its pack.
 // The inventory wait is independent of the quarry's per-kind/site record.
-function holdAcquireCapacity(ctx, kind, prepDrop, chest = false) {
+function holdAcquireCapacity(ctx, kind, prepDrop, chest = false, prepSlots = 0) {
   if (!ctx.castleAcquirePack || ctx.castleAcquirePack.project !== ctx.castle) ctx.castleAcquirePack = { project: ctx.castle, kinds: {} }
-  ctx.castleAcquirePack.kinds[kind] = { kind, project: ctx.castle, status: 'failed:castlefetch-pack-full', ...(prepDrop && { prepDrop }), ...(chest && { chest }) }
+  ctx.castleAcquirePack.kinds[kind] = { kind, project: ctx.castle, status: 'failed:castlefetch-pack-full',
+    ...(prepDrop && { prepDrop }), ...(chest && { chest }), ...(prepSlots && { prepSlots }) }
 }
 
 function acquireCapacity(ctx, kind) {
@@ -1466,9 +1467,11 @@ function observeCapacityDeposit(bot, ctx, trip, banked) {
 function capacityRoom(bot, ctx, trip, spare = 0) {
   const slots = capacitySlots(bot)
   // The pane/blast fetch rungs leave two empty slots for their next craft.
-  const required = trip.step === 'castlefetch' && ['pane', 'blast_furnace'].includes(trip.hold.kind) ? 2 : 1
+  const reserve = reserveCorner(bot, ctx)
+  const required = trip.hold.prepSlots ? trip.hold.prepSlots + Number(reserve) :
+    trip.step === 'castlefetch' && ['pane', 'blast_furnace'].includes(trip.hold.kind) ? 2 : 1
   return trip.slots !== null && slots !== null && slots - spare > trip.slots && slots - spare >= required &&
-    !(reserveCorner(bot, ctx) && packStacks(bot) + spare >= PACK_RESERVE)
+    !(reserve && packStacks(bot) + spare >= PACK_RESERVE)
 }
 
 async function withBankChest(bot, ctx, fn, at, valid) {

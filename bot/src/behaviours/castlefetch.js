@@ -3315,8 +3315,14 @@ function prepSupply(bot, ctx, report) {
   const prior = held && !isParked(ctx, 'stone') ? quarry.failedSupply(bot, ctx) : null
   if (held && !prior && !entranceHold) return wait('deferred', 'stone-fetch-hold')
   const pack = prior ? 'reserve' : hold?.prepDrop && !stockpileMod.acquireCanResume(bot, ctx, hold) ? 'stacks' : null
-  const { offer, state, reason, measured } = quarry.supplyOffer(bot, ctx, { now, departure: ctx.castleWord.departure, prior, pack })
-  if (!offer) return wait(state, reason, measured)
+  const { offer, state, reason, measured, shortage } = quarry.supplyOffer(bot, ctx, { now, departure: ctx.castleWord.departure, prior, pack })
+  if (!offer) {
+    if (shortage && !hold && prepStoneNeed(bot, st, have)) {
+      stockpileMod.holdAcquireCapacity(ctx, 'stone', shortage.drop, false, shortage.slots)
+      return wait('deferred', 'source-drop-does-not-fit')
+    }
+    return wait(state, reason, measured)
+  }
   if (held && entranceHold && !offer.approach) return wait('deferred', 'stone-fetch-hold')
   const need = prepStoneNeed(bot, st, have)
   if (!need) return wait('exhausted', 'no-loaded-stone-demand')
