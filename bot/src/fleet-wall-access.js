@@ -70,7 +70,7 @@ function plan(bot, ctx, st, independent, columns, policy, hooks, state, now) {
   const p = cache.wallSearch.proposal
   if (!p) return null
   const paid = p.v === 2 ? pathCandidate(bot, ctx, st, p, hooks, state.reserved) : structuralStone(p)
-  if (!paid) return null
+  if (!paid || (p.v !== 2 && !route.approachClear(bot, cache.stoneWalkArea, vec(p.start), hooks, state.reserved))) return null
   const kit = stairKit(bot, p, hooks)
   // An active builder reserves the write lane. Independent geometry can still
   // request missing stock through the normal menu without publishing a job.
@@ -226,8 +226,7 @@ function pathCandidate(bot, ctx, st, job, hooks, reserved) {
   const area = ctx.castlePrep?.stoneWalkArea
   const { start, floors, clearance, steps } = geometry(job), p = job.placement || job.target
   if ([...floors, ...clearance, ...steps.map(s => s.ref)].some(q => hooks.columns.has(xz(q)))) return 0
-  const safe = (b, p) => [-1, 0, 1].every(dy => !reserved.has(key(p.offset(0, dy, 0)))) && hooks.safe(b, p)
-  if (!area || !stance.routeClear(bot, area, bot.entity.position, start, safe)) return 0
+  if (!route.approachClear(bot, area, start, hooks, reserved)) return 0
   const targets = route.pathTargets(bot, st, job, hooks, reserved).filter(c => !hooks.estate(c, true))
   return targets.length >= CLUSTER_SIZE && targets.some(c => same(c, p)) ? targets.length : 0
 }
@@ -518,13 +517,16 @@ function cleanPath(bot, ctx, st, job, hooks, choice) {
 function tick(bot, ctx, st, choice, job, hooks) {
   const { offer, independent } = choice
   if (!job || job.mode === 'finished') {
-    if (!offer?.funded) return false
-    if (offer.proposal.v === 2 && !pathCandidate(bot, ctx, st, { ...offer.proposal, placement: offer.placement }, hooks, record.snapshot(bot, st).reserved)) return false
+    if (!offer?.funded || !active(bot, ctx, st, stepGen(ctx))) return false
+    const snapshot = record.snapshot(bot, st)
+    if (snapshot.error || (offer.proposal.v === 2
+      ? !pathCandidate(bot, ctx, st, { ...offer.proposal, placement: offer.placement }, hooks, snapshot.reserved)
+      : !route.approachClear(bot, ctx.castlePrep?.stoneWalkArea, vec(offer.proposal.start), hooks, snapshot.reserved))) return false
     if (offer.proposal.continuation) {
       const { at } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
       const target = at.get(key(offer.placement || offer.proposal.target))
       const { landing } = geometry(offer.proposal)
-      const reserved = record.snapshot(bot, st).reserved
+      const { reserved } = snapshot
       if (!target || hooks.estate(target, true) || !continuationOpen(bot, st, offer.proposal, hooks) ||
           !route.canBuildFromLanding(bot, st, target, landing, landing.offset(0.5, 0, 0.5), hooks, reserved)) {
         if (ctx.castlePrep) ctx.castlePrep.wallSearch = null
