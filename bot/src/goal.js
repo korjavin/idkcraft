@@ -1521,11 +1521,11 @@ function tryAdoptDoor(bot, at) {
 }
 
 function goalFacts(bot, ctx, timing) {
-  timing?.enter('facts')
-  try { return readGoalFacts(bot, ctx) } finally { timing?.enter('decision') }
+  timing?.enter('facts:inventory')
+  try { return readGoalFacts(bot, ctx, timing) } finally { timing?.enter('decision') }
 }
 
-function readGoalFacts(bot, ctx) {
+function readGoalFacts(bot, ctx, timing) {
   const time = timeWord(bot) || 'day'
   const logs = countItems(bot, (n) => n.endsWith('_log'))
   const planks = countItems(bot, (n) => n.endsWith('_planks'))
@@ -1601,6 +1601,7 @@ function readGoalFacts(bot, ctx) {
       }
     }
   } catch (_) { /* inventory not ready: 0 */ }
+  timing?.enter('facts:residence')
   let home = !ctx || !ctx.home ? 'none' : ctx.home.built ? 'built' : 'site'
   // Night residence (g0z.59): an unbuilt house with a complete castle in
   // range reads built at dusk and night — the night steps go to the castle
@@ -1612,6 +1613,7 @@ function readGoalFacts(bot, ctx) {
   } catch (_) { /* the house reads as before */ }
   // Unlit torch spots around the house (rw4.13 light step): scanned like
   // the build remainder, so the step ends when the ring burns.
+  timing?.enter('facts:lighting')
   let unlit = 0
   try {
     const hh = ctx && ctx.home
@@ -1633,6 +1635,7 @@ function readGoalFacts(bot, ctx) {
   // Both claims verify against the world (h9z): a ghost (mined table)
   // reads as no station so craft rebuilds instead of equip failing
   // no-table forever; an unloaded chunk keeps its claim (stationStanding).
+  timing?.enter('facts:tables')
   const tablePlaced = stationStanding(bot, ctx && ctx.home && ctx.home.table) ||
     stationStanding(bot, ctx && ctx.claimedTable) ||
     !!require('./behaviours/tablespot').tableStation(bot, ctx, { far: false })
@@ -1647,6 +1650,7 @@ function readGoalFacts(bot, ctx) {
   // surplus, and the full park. Surplus flips only past SURPLUS_BATCH:
   // banking preempts forage, so one dug block must not re-fire the
   // decision mid-vein (revmux 02-review; craft batch-gate precedent).
+  timing?.enter('facts:stockpile')
   let chest = 'no'
   try { if (ctx && ctx.home && ctx.home.chest) chest = 'yes' } catch (_) { /* unadopted */ }
   let chestTodo = 'none'
@@ -1676,10 +1680,12 @@ function readGoalFacts(bot, ctx) {
   // park on a stale flag (03-review).
   let chestParked = false
   try { chestParked = stockpileMod.homeChestParked(bot, ctx) } catch (_) { /* not parked */ }
+  timing?.enter('facts:forage')
   let known = 'none'
   try {
     if (forageMod.planForage(bot, ctx)) known = 'near'
   } catch (_) { /* no plan: explore owns that */ }
+  timing?.enter('facts:delivery')
   let haul = 'none'
   try {
     if (deliverMod.haulTotal(bot, ctx) > 0) haul = 'waiting'
@@ -1691,6 +1697,7 @@ function readGoalFacts(bot, ctx) {
   // Bedroom beds (jr2.2): none/one/both placed. Deferred require (the light
   // precedent — goal.js loads inside the behaviour chain). Unreadable reads
   // both: beds yields, nothing churns.
+  timing?.enter('facts:beds')
   let beds = 'both'
   try {
     const bedsMod = require('./behaviours/beds')
@@ -1709,6 +1716,7 @@ function readGoalFacts(bot, ctx) {
   } catch (_) { /* unreadable beds */ }
   // Ladder state (ipn.3): done/ready/want/wait from the behaviour's plan.
   // Unreadable reads done (light precedent): gear yields, nothing churns.
+  timing?.enter('facts:gear')
   let gear = 'done'
   try {
     const gm = require('./behaviours/gear')
@@ -1716,6 +1724,7 @@ function readGoalFacts(bot, ctx) {
   } catch (_) { /* unreadable ladder */ }
   // Castle project word (g0z.3, castle.js menuFact). Deferred require (the
   // light precedent). Unreadable reads none: castle yields, nothing churns.
+  timing?.enter('facts:castle')
   let castle = 'none'
   try {
     if (ctx && ctx.castle) castle = require('./behaviours/castle').menuFact(bot, ctx)
@@ -1727,6 +1736,7 @@ function readGoalFacts(bot, ctx) {
       ctx.castleWord?.word === 'blocked' && !ctx.castleWord.kind ? ctx.castle : null
   }
   // Body state joins the facts so the model sees danger the FSM ignores.
+  timing?.enter('facts:body')
   let health = 20
   try {
     const hp = bot && typeof bot.health === 'number' ? bot.health : NaN

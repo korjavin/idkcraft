@@ -40,6 +40,12 @@ const tickDuration = new client.Histogram({
   labelNames: ['brain_called'],
   buckets: [0.001, 0.005, 0.01, 0.05, 0.1, 0.25, 0.5, 1, 2, 3, 5]
 })
+const workTickDuration = new client.Histogram({
+  name: 'idkcraft_bot_work_tick_stage_duration_seconds',
+  help: 'Wall time per tick that reads work facts, including the total tick, goal fact substages and timer lateness',
+  labelNames: ['stage'],
+  buckets: [0.001, 0.005, 0.01, 0.05, 0.1, 0.25, 0.5, 0.75, 1, 1.5, 2, 3, 5, 10]
+})
 // CPU is process-wide. Other callbacks can run during an awaited stage;
 // chunk_apply measures its synchronous work separately and can overlap it.
 const runtimeStage = new client.Counter({
@@ -68,14 +74,22 @@ function startTickTiming(lateMs) {
   const start = performance.now()
   let at = start, cpu = cpuMillis(), stage = 'prelude'
   const totals = new Map()
+  function accumulate(name, wallMs, cpuMs) {
+    const sum = totals.get(name) || { wall: 0, cpu: 0 }
+    sum.wall += wallMs
+    sum.cpu += cpuMs
+    totals.set(name, sum)
+  }
   function enter(next) {
     const end = performance.now(), used = cpuMillis()
     const wallMs = end - at, cpuMs = used - cpu
-    recordStage(stage, wallMs, cpuMs)
-    const sum = totals.get(stage) || { wall: 0, cpu: 0 }
-    sum.wall += wallMs
-    sum.cpu += cpuMs
-    totals.set(stage, sum)
+    if (stage.startsWith('facts:')) {
+      recordStage('facts', wallMs, cpuMs)
+      accumulate('facts', wallMs, cpuMs)
+    } else {
+      recordStage(stage, wallMs, cpuMs)
+    }
+    accumulate(stage, wallMs, cpuMs)
     at = end
     cpu = used
     stage = next
@@ -85,6 +99,15 @@ function startTickTiming(lateMs) {
     finish() {
       enter(null)
       if (lateMs != null) runtimeStage.inc({ stage: 'timer_late', clock: 'wall' }, lateMs / 1000)
+      if (totals.has('facts')) {
+        workTickDuration.observe({ stage: 'tick' }, (at - start) / 1000)
+        if (lateMs != null) workTickDuration.observe({ stage: 'timer_late' }, lateMs / 1000)
+        for (const [name, sum] of totals) {
+          if (name === 'facts' || name.startsWith('facts:')) {
+            workTickDuration.observe({ stage: name }, sum.wall / 1000)
+          }
+        }
+      }
       if (Math.max(at - start, lateMs || 0) < 1000 || at < nextSlowTickLog) return
       nextSlowTickLog = at + 15000
       const ms = [...totals].map(([name, s]) => `${name}=${Math.round(s.wall)}/${Math.round(s.cpu)}`)
