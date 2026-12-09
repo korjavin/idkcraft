@@ -495,6 +495,9 @@ function claimBody(bot, ctx, owner, extra) {
   let prev
   try { prev = ctx.body ? ctx.body.owner : undefined } catch (_) { prev = undefined }
   try { ctx.body = { owner } } catch (_) { /* frozen ctx: tick survives unleased */ }
+  const peerWalk = ctx.fleetCastleWalk
+  if (peerWalk?.peerAid && (owner !== 'work' || ctx.step !== 'castle' || ctx.castle !== peerWalk.project || ctx.castle?.phase !== 'prep' ||
+      ctx.paused || ctx.retreat || ctx.breath || ctx.eatInFlight || ctx.placeInFlight || ctx.digInFlight || ctx.castleBuildFlight)) peerWalk.release?.()
   checkTripwire(bot, ctx)
   if (prev !== owner && prev !== undefined && prev !== null) {
     try { console.log(`body owner ${prev} -> ${owner}`) } catch (_) { /* log best-effort */ }

@@ -1312,7 +1312,7 @@ function fleetPrepChoice(bot, ctx, st, list, now) {
   const demand = offer ? 'stone' : independent?.cell?.kind
   const departure = waiting && !job && demand && !independent?.packCraft && !independent?.continuingCraft &&
     (offer?.funded || independent?.funded || !fetchHeld(ctx, demand, now)) ? ctx.castlePrep?.departure : null
-  return { cell: null, waiting, reason, independent, job, offer, hooks, departure, cells: list }
+  return { cell: null, waiting, reason, independent, job, offer, hooks, departure, access, policy, cells: list }
 }
 
 function plankSpaceAllowed(bot, ctx, p, policy, estates, reserved) {
@@ -5798,6 +5798,8 @@ const RECOVERY_HOOKS = {
 
 function castle(bot, ctx) {
   const st = ctx.castle
+  if (ctx.fleetCastleWalk?.peerAid && (st?.phase !== 'prep' || ctx.placeInFlight || ctx.digInFlight ||
+      ctx.castleBuildFlight || ctx.castleCarry || ctx.castlePickup)) stopStoneWalk(bot, ctx)
   if (!st || !st.site || typeof st.site.x !== 'number') return
   if (st.fleetProject && !fleetWorking(bot, ctx, st)) return
   if (toolPrep.hold(bot, ctx, st)) return
@@ -5828,6 +5830,8 @@ function castle(bot, ctx) {
       choice = fleetPrepChoice(bot, ctx, st, list, now)
     }
     if (ctx.fleetCastleWalk?.cap && (!choice?.approvedCap || choice.cell.idx !== ctx.fleetCastleWalk.cap.cell.idx)) stopStoneWalk(bot, ctx)
+    if (ctx.fleetCastleWalk?.peerAid && (!choice?.waiting || choice.cell || choice.job || choice.offer?.funded ||
+        choice.departure || choice.independent?.funded)) stopStoneWalk(bot, ctx)
     const departing = ctx.fleetCastleWalk
     if (departing?.departure) {
       if (continuingDeparture(bot, ctx, st, choice, now)) return
@@ -5852,6 +5856,7 @@ function castle(bot, ctx) {
       const local = choice.independent
       if (choice.waiting) reportPrepWait(bot, st, choice.waiting, choice.reason, local)
       if (local.cell && local.funded) workIndependentStructure(bot, ctx, st, local, now)
+      else if (choice.waiting && choice.hooks && wallAccess.yieldPeerAid(bot, ctx, st, choice.hooks, choice.access, choice.policy)) return
       else stopStoneWalk(bot, ctx)
       return
     }
