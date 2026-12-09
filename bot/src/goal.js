@@ -916,7 +916,8 @@ function castlePlanningEvidence(bot, ctx) {
   const observed = observedFleetPrep(bot, ctx)
   const evidence = {
     stone: { held: castle.held(bot, 'stone'), reserve: castle.reserveOf('stone'), usable: castle.usable(bot, 'stone', ctx, need) },
-    supply: admitted ? 'admitted quarry offer, rechecked before work' : 'no admitted quarry offer',
+    supply: admitted && supply.offer.chest ? 'admitted stocked chest, rechecked before work' :
+      admitted ? 'admitted quarry offer, rechecked before work' : 'no admitted quarry offer',
   }
   if (observed && Date.now() - observed.at <= 15000) {
     const { state, reason, measured } = observed.result
