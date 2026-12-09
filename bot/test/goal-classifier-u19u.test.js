@@ -183,8 +183,9 @@ describe('JEV choice at normal v2 work boundaries', () => {
     const requests = []
     let resolve
     const brain = { workChoice: (req) => { requests.push(req); return new Promise((r) => { resolve = r }) } }
-    const ctx = { stepOutcomes: [{ step: 'build', result: 'failed:no-planks' }] }
-    const extra = { workBoundary: '12:build:failed:no-planks', choose: () => { throw new Error('legacy chooser ran') } }
+    const ctx = { castle: { phase: 'prep' }, stepOutcomes: [{ step: 'build', result: 'failed:no-planks' }] }
+    const bot = { inventory: { items: () => [{ name: 'andesite', count: 30 }, { name: 'diorite', count: 8 }] } }
+    const extra = { bot, workBoundary: '12:build:failed:no-planks', choose: () => { throw new Error('legacy chooser ran') } }
     const names = ['craft', 'gather', 'rest']
     const pick = () => goal.chooseStep(brain, facts(), names, null, extra, ctx)
 
@@ -193,6 +194,8 @@ describe('JEV choice at normal v2 work boundaries', () => {
     assert.equal(requests.length, 1)
     assert.deepEqual(Object.keys(requests[0].criteria), ['craft', 'gather'])
     assert.deepEqual(requests[0].state.outcomes, ctx.stepOutcomes)
+    assert.deepEqual(requests[0].state.castle.stone, { held: 38, reserve: 24, usable: 14 })
+    assert.equal(requests[0].state.castle.supply, 'no admitted quarry offer')
     resolve({ step: 'gather', confidence: 0.9 })
     await flush()
     assert.deepEqual(await pick(), { step: 'gather', source: 'jev-work', fsm: 'craft', model: 'jev' })

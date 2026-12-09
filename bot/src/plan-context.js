@@ -110,6 +110,7 @@ function needOf(bot, ctx, kind, done, total, chests) {
 // (amount@nearest m) | world nearest source m | owed by the goal. Wood is in
 // logs (planks 1/4), food in hunger points.
 const NEAR_M = 32
+const castleStone = require('./castle').isStone
 const FAMILIES = [
   { key: 'wood', test: (n) => /_log$|_stem$/.test(n) || n.endsWith('_planks'), per: (n) => n.endsWith('_planks') ? 0.25 : 1, world: /_log$|_stem$/ },
   { key: 'stone', test: (n) => /^(cobblestone|cobbled_deepslate|stone)$/.test(n), world: /^(stone|cobblestone|deepslate|andesite|diorite|granite)$/ },
@@ -132,7 +133,7 @@ function resMatrix(bot, ctx, kind, done, total, chests) {
   const packC = {}
   for (const i of bot.inventory.items()) packC[i.name] = (packC[i.name] || 0) + i.count
   const left = typeof done === 'number' && typeof total === 'number' ? Math.max(0, total - done) : 0
-  const fams = FAMILIES.slice()
+  const fams = FAMILIES.map(f => kind === 'castle' && f.key === 'stone' ? { ...f, test: castleStone } : f)
   const cw = ctx.castleWord
   if (kind === 'castle' && cw && cw.kind && !fams.some((f) => f.key === cw.kind)) fams.push({ key: cw.kind, test: (n) => n === cw.kind })
   const items = ctx.resources && ctx.resources.items instanceof Map ? [...ctx.resources.items.values()] : []
@@ -184,6 +185,10 @@ function planContext(bot, ctx, kind, done, total, goalText, criteria) {
   try { out.goal = { what: goalText, why: WHY[kind] || 'the current work goal', ...needOf(bot, c, kind, done, total, chests) } } catch (_) { /* skip */ }
   try { out.pack = packOf(bot) } catch (_) { /* skip */ }
   out.res = res.map((r) => r.line)
+  if (kind === 'castle') {
+    out.castle = require('./goal').castlePlanningEvidence(bot, c)
+    out.resourceEvidence = 'Near/far chest contents and world sightings are remembered observations. A supply route is usable only after local verification.'
+  }
   out.chests = chests.map((x) => `${x.tag} ${x.d}m${x.age !== null ? ` read ${x.age}m ago` : ''}: ${x.top}`)
   out.terrain = terrain
   try {
@@ -272,7 +277,7 @@ function sourceOptions(bot, ctx, kind, done, total) {
       const [name, n] = best
       out.push({
         id: `fetch:${name}@chest(${ch.d}m,${n})`, step: null, unlock: null, source: { resolver: 'chest', item: name, want: Math.min(n, wantOf(o, name)) },
-        criterion: `walk ${ch.d}m to the ${ch.tag} chest and take ${name} (it held ${n}, read ${ch.age === null ? '?' : ch.age}m ago)`,
+        criterion: `check the remembered ${ch.tag} chest ${ch.d}m away for ${name} (${n} recorded ${ch.age === null ? '?' : ch.age}m ago); route and stock require verification`,
       })
     }
     let near = null
@@ -281,7 +286,7 @@ function sourceOptions(bot, ctx, kind, done, total) {
     if (near) {
       out.push({
         id: `gather:${near.name}(nearest ${near.d}m)`, step: null, unlock: null, source: { resolver: 'ladder', item: near.name, want: wantOf(o, near.name) },
-        criterion: `walk ${near.d}m and dig/chop ${near.name} from the world`,
+        criterion: `check remembered ${near.name} ${near.d}m away; gather only after local verification`,
       })
     }
     const item = o.item || (o.planks ? 'oak_planks' : null)

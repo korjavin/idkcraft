@@ -3311,7 +3311,10 @@ function menuWord(bot, ctx, now = Date.now()) {
         if (local.continuingCraft) ctx.castleWord.continuingCraft = true
         return local.funded ? 'clear' : `${local.cell.kind}-none`
       }
-      ctx.castleWord = { word: 'blocked' }
+      ctx.castleWord = { word: 'blocked', prepBlocker: {
+        prep: r.reason?.startsWith('protected') ? 'protected' : 'unavailable',
+        placement: local.gate === 'no connected stance with a clear support face' ? 'no-connected-stance' : 'unavailable',
+      } }
       if (!r.job && ctx.castlePrep?.unknown === 0) {
         ctx.castleWord.prepSupply = true
         ctx.castleWord.departure = ctx.castlePrep.departure

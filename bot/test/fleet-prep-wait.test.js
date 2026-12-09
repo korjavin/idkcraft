@@ -110,8 +110,8 @@ test('capacity, prep, menu and watchdog share the same bounded work verdict', as
   assert.equal((await goal.decide(bot, ctx)).action, 'castle')
   const reports = console.log.mock.calls.map(call => call.arguments[0]).filter(line => line?.startsWith('fleet castle waiting at site state='))
   assert.deepEqual(reports, [
-    'fleet castle waiting at site state=searching reason=source-protected',
-    'fleet castle waiting at site state=exhausted reason=no-source',
+    'fleet castle waiting at site state=searching reason=source-protected placement=no-verified-work decision=local-recheck',
+    'fleet castle waiting at site state=exhausted reason=no-source placement=no-verified-work decision=local-recheck',
   ])
   bot.entity.position.x++
   assert.equal(goal.fleetPrepResult(bot, ctx).reason, 'prep-recheck-pending')

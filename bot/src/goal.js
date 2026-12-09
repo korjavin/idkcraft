@@ -896,17 +896,47 @@ function fleetPrepResult(bot, ctx) {
 
 function observedFleetPrep(bot, ctx) {
   const last = fleetPrepResults.get(ctx), p = bot.entity?.position
-  if (last && p && last.project === ctx.castle && last.gen === stepGen(ctx) && last.dimension === bot.game?.dimension &&
+  if (last && p && ctx.castle?.phase === 'prep' && last.project === ctx.castle && last.gen === stepGen(ctx) &&
+      last.dimension === bot.game?.dimension &&
       last.x === Math.floor(p.x) && last.y === Math.floor(p.y) && last.z === Math.floor(p.z)) return last
   return null
 }
 
+// Match the executor's stock calculation. Cached chest and terrain sightings
+// can guide a search, while an admitted quarry still needs its live guards.
+function castlePlanningEvidence(bot, ctx) {
+  const project = ctx?.castle
+  if (typeof bot?.inventory?.items !== 'function' || !project || project.parked || project.phase === 'complete') return null
+  const castle = require('./behaviours/castle')
+  const word = ctx.castleWord
+  const need = project.phase !== 'prep' && word?.kind === 'stone' ? word.left : 0
+  const supply = ctx.castleFetch?.prepSupply
+  const admitted = !!supply && ctx.step === 'castlefetch' && ctx.stepStatus === 'running' &&
+    ctx.castleFetch.prepSupplyGen === stepGen(ctx) && supply.offer?.project === project
+  const observed = observedFleetPrep(bot, ctx)
+  const evidence = {
+    stone: { held: castle.held(bot, 'stone'), reserve: castle.reserveOf('stone'), usable: castle.usable(bot, 'stone', ctx, need) },
+    supply: admitted ? 'admitted quarry offer, rechecked before work' : 'no admitted quarry offer',
+  }
+  if (observed && Date.now() - observed.at <= 15000) {
+    const { state, reason, measured } = observed.result
+    evidence.localQuarry = { state, reason, measured: measured === true }
+    evidence.localPlacement = { state: observed.placement, ...observed.blocker }
+  }
+  return evidence
+}
+
 function reportFleetPrep(bot, ctx, result) {
   const last = fleetPrepResults.get(ctx), p = bot.entity.position
+  const blocked = ctx.fleetPrepBlocked === ctx.castle
+  const placement = blocked ? 'no-verified-work' : 'waiting-for-stone'
+  const blocker = blocked ? ctx.castleWord?.prepBlocker : undefined
   fleetPrepResults.set(ctx, { project: ctx.castle, gen: stepGen(ctx), dimension: bot.game?.dimension, at: Date.now(),
-    x: Math.floor(p.x), y: Math.floor(p.y), z: Math.floor(p.z), result })
-  if (last?.project !== ctx.castle || last.result.state !== result.state || last.result.reason !== result.reason) {
-    console.log(`fleet castle waiting at site state=${result.state} reason=${result.reason}`)
+    x: Math.floor(p.x), y: Math.floor(p.y), z: Math.floor(p.z), result, placement, blocker })
+  if (last?.project !== ctx.castle || last.result.state !== result.state || last.result.reason !== result.reason ||
+      last.placement !== placement || last.blocker?.prep !== blocker?.prep || last.blocker?.placement !== blocker?.placement) {
+    const detail = blocker ? ` prep=${blocker.prep} access=${blocker.placement}` : ''
+    console.log(`fleet castle waiting at site state=${result.state} reason=${result.reason} placement=${placement} decision=local-recheck${detail}`)
   }
 }
 
@@ -2145,6 +2175,8 @@ function workChoice(brain, ctx, bot, boundary, names, text, fsm, preferred) {
       }
     } catch (_) { /* use the facts if inventory is unreadable */ }
     const state = { facts: text, inventory, outcomes: (ctx.stepOutcomes || []).slice() }
+    const castle = castlePlanningEvidence(bot, ctx)
+    if (castle) state.castle = castle
     if (catalogue) state.blocks = ranked.map((id) => {
       const option = catalogue.get(id)
       return { id, cost: option.cost ?? null, progress: option.progress ?? null }
@@ -3816,7 +3848,6 @@ async function decide(bot, ctx, timing) {
     }
   }
   if (prepWaiting && !lowHpGated(bot, facts, ctx) && !threatNear(bot)) {
-    const pinned = !!ctx.taskPlanStep
     ctx.taskPlanStep = null // only autonomous pins can reach this branch
     const choice = chooseSupply()
     if (choice) return choice
@@ -3831,7 +3862,6 @@ async function decide(bot, ctx, timing) {
     }
     reportFleetPrep(bot, ctx, prepResult)
     ctx.idleWhy = 'fleet-prep-wait'
-    ctx.observeFleetPrep?.(bot, ctx, pinned ? null : prepResult)
     return { action: 'castle', sprint: false, source: 'goal-fsm' }
   }
   if (ctx.idleWhy === 'fleet-prep-wait' || ctx.idleWhy === 'castle-surface-route') ctx.idleWhy = null
@@ -3947,3 +3977,4 @@ async function decide(bot, ctx, timing) {
 
 module.exports = { releaseWorkDwell, fleetPrepWaiting, fleetPrepResult, fleetSurfaceReturning, emptyRun, emptyHeld, noteOutcome, activityChat, ACTIVITY_CHAT_MS, opInFlight, FORCES, MENU, STEP_ORDER, AUTONOMOUS_EXPLORE_RADIUS, NEED_LOGS, NEED_PLANKS, NEED_PLANKS_V1, needPlanks, timeWord, goalFacts, goalText, goalFsm, menuNames, decide, emergencyFoodDecision, chooseStep, shapeGoalMenu, stepWhy, restWhy, failHolds, registered, STEP_CRITERIA, ASK_INSTRUCTIONS, logBucket, plankBucket, siteFor, adoptHome, chatStep, STEP_CHAT_SAME_MS, gatherFailedHolds, CASTLEFETCH_RETRY_MS, CASTLEFETCH_PARK_FAILS, FORAGE_RETRY_MS, BUILD_RETRY_MS, LOW_HP_GATE_MS, lowHpGated, taskParked, PARK_FORAGE_RADIUS, packFull, homeLegVetoed, stockpileSiteBranch, GOSITE_DIST, displacedFromCastle, castleBandHome, textForce, recordOutcome, noteLoop, loopBlocked, castleGo, castleFetchWhy, acquireWhy }
 module.exports.observedFleetPrep = observedFleetPrep
+module.exports.castlePlanningEvidence = castlePlanningEvidence
