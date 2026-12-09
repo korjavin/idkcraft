@@ -2997,10 +2997,12 @@ function gearOutcome(bot, ctx) {
 // Outcome bookkeeping for a finished step. Reads status, facts, ctx.goalText;
 // writes ctx.stepFail (holds), the gohome fail note, ctx.stockpilePierced.
 function recordOutcome(bot, ctx, facts, prev, status, finished, text) {
-  if (finished && prev === 'castlefetch' && stockpileMod.capacityFailure(prev, status) &&
-      stockpileMod.acquireCapacity(ctx, ctx.castleFetchFailKind || ctx.castleWord?.kind)) {
-    // The material's inventory wait already records this failure. Its quarry and
-    // chest holds must keep their own positions, tried chests and expiry.
+  if (finished && prev === 'castlefetch' && (
+    (stockpileMod.capacityFailure(prev, status) && stockpileMod.acquireCapacity(ctx, ctx.castleFetchFailKind || ctx.castleWord?.kind)) ||
+    (failReason(status) === 'chest-unavailable' && ctx.stepPick?.source === 'fleet-prep-supply')
+  )) {
+    // The inventory wait or the chest's own retry window owns this outcome.
+    // Preserve the existing quarry failure record and expiry.
     ctx.castleFetchFailKind = null
     ctx.castleFetchFailSite = null
     return

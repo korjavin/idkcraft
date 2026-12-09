@@ -919,6 +919,7 @@ async function withdrawAnyFromChest(bot, ctx, names, count, at = null) {
       let need = count
       let got = 0
       let first = null
+      let why = null
       if (Array.isArray(stacks)) {
         for (const s of stacks) {
           if (need <= 0) break
@@ -932,7 +933,12 @@ async function withdrawAnyFromChest(bot, ctx, names, count, at = null) {
             try { return invItems(bot).filter((i) => i.name === s.name).reduce((n, i) => n + i.count, 0) } catch (_) { return null }
           }
           const before = trace ? countInPack() : null
-          await window.withdraw(s.type, s.metadata, take)
+          try {
+            await window.withdraw(s.type, s.metadata, take)
+          } catch (error) {
+            why = /inventory is full|destination full/i.test(error?.message || '') ? 'pack-full' : 'transfer-failed'
+            break
+          }
           if (trace && before !== null) {
             const after = countInPack()
             const gained = after === null ? 0 : Math.min(take, Math.max(0, after - before))
@@ -958,11 +964,11 @@ async function withdrawAnyFromChest(bot, ctx, names, count, at = null) {
           }
         }
       } catch (_) { /* post-read best-effort */ }
-      return { got, name: first, counts }
+      return { got, name: first, counts, ...(why && { why }) }
     }, at)
-    return res && res.status === 'ok' ? res.value : { got: 0, name: null }
+    return res && res.status === 'ok' ? res.value : { got: 0, name: null, why: 'chest-unavailable' }
   } catch (_) {
-    return { got: 0, name: null }
+    return { got: 0, name: null, why: 'chest-unavailable' }
   }
 }
 
@@ -1366,9 +1372,9 @@ function canBankCapacity(bot, ctx) { return !!capacityBankRoute(bot, ctx) }
 
 // Either a direct quarry or a held material's acquire leg can fill its pack.
 // The inventory wait is independent of the quarry's per-kind/site record.
-function holdAcquireCapacity(ctx, kind, prepDrop) {
+function holdAcquireCapacity(ctx, kind, prepDrop, chest = false) {
   if (!ctx.castleAcquirePack || ctx.castleAcquirePack.project !== ctx.castle) ctx.castleAcquirePack = { project: ctx.castle, kinds: {} }
-  ctx.castleAcquirePack.kinds[kind] = { kind, project: ctx.castle, status: 'failed:castlefetch-pack-full', ...(prepDrop && { prepDrop }) }
+  ctx.castleAcquirePack.kinds[kind] = { kind, project: ctx.castle, status: 'failed:castlefetch-pack-full', ...(prepDrop && { prepDrop }), ...(chest && { chest }) }
 }
 
 function acquireCapacity(ctx, kind) {

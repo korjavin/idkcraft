@@ -683,6 +683,22 @@ test('a failed enclosed quarry search does not hold a newly grounded exterior af
   assert.deepEqual(f.cuts, [])
 })
 
+test('a failed chest interaction leaves a verified quarry available on the next prep dispatch', async t => {
+  const f = idleQuarry(t)
+  const { bot, ctx } = f
+  const chest = f.entry.offset(-1, 0, 0)
+  f.put(chest, 'barrel')
+  bot.canSeeBlock = () => true
+  const open = bot.openChest = t.mock.fn(async () => { throw Error('Window did not open') })
+  ctx.castle.siteChest = chest
+  castlefetch.snapshotChest(ctx, k(chest), { cobblestone: 64 })
+
+  for (let n = 0; n < 60 && !f.cuts.length; n++) await f.dispatch()
+  assert.equal(open.mock.callCount(), 1)
+  assert.equal(ctx.stepFail?.castlefetch?.kinds?.stone, undefined)
+  assert.ok(f.cuts.some(cut => cut.name === 'andesite'))
+})
+
 test('the retry hold remains when a receipt repeats the failed cell at a different fractional pose', t => {
   const f = warmQuarryReturn(t)
   const { interior, entrance, returning, at, terrain } = f
@@ -1390,6 +1406,72 @@ test('ordinary prep respects bank availability, stop and a matching rock stack',
     assert.equal(bot.openChest.mock.callCount(), 0)
     assert.equal(bot.tossStack.mock.callCount(), 0)
   })
+})
+
+test('ordinary prep draws from a stocked chest without a quarry, banking a full inventory first', async t => {
+  const f = idleQuarry(t, false)
+  const { bot, ctx, items } = f
+  f.put(f.seam, 'air')
+  while (items.length < 36) items.push({ name: 'bone', count: 64, stackSize: 64 })
+  bot.inventory.emptySlotCount = () => 36 - items.length
+  bot.canSeeBlock = () => true
+  bot._syncWindow = async () => {}
+  const moving = bot.pathfinder.isMoving
+  bot.pathfinder.isMoving = () => ctx.step !== 'stockpile' && moving.call(bot.pathfinder)
+
+  const chest = f.entry.offset(0, 0, 1)
+  f.put(chest, 'chest')
+  f.put(chest.offset(0, 1, 0), 'air')
+  ctx.castle.siteChest = chest
+  const stored = [{ name: 'cobblestone', count: 64 }]
+  const names = [...new Set(['cobblestone', 'bone', ...items.map(item => item.name)])]
+  const types = Object.fromEntries(names.map((name, i) => [name, { id: i + 1, stackSize: 64 }]))
+  Object.assign(bot.registry.itemsByName, types)
+  const stack = item => ({ ...item, type: types[item.name].id, stackSize: 64 })
+  castlefetch.snapshotChest(ctx, k(chest), { cobblestone: 64 })
+  castlefetch.noteStoneChest(ctx, 'stone', false)
+  castlefetch.noteStoneChest(ctx, 'stone', false)
+  let blocked = 0
+  let withdrawn = 0
+  bot.openChest = async block => {
+    assert.deepEqual(block.position, chest)
+    return {
+      inventoryStart: 27,
+      inventoryEnd: 63,
+      get slots() {
+        const slots = Array(63).fill(null)
+        stored.forEach((item, index) => { slots[index] = stack(item) })
+        items.forEach((item, index) => { slots[27 + index] = stack(item) })
+        return slots
+      },
+      containerItems: () => stored.map(stack),
+      async withdraw(type, _metadata, count) {
+        if (items.length === 36) {
+          blocked++
+          throw new Error('Unable to withdraw, Bot inventory is full.')
+        }
+        assert.equal(type, 1)
+        stored[0].count -= count
+        items.push({ name: 'cobblestone', count })
+        withdrawn += count
+      },
+      async deposit(type, _metadata, count) {
+        assert.equal(type, 2)
+        assert.equal(count, 64)
+        stored.push(items.splice(items.findIndex(item => item.name === 'bone'), 1)[0])
+      },
+      close() {},
+    }
+  }
+
+  const stockpile = require('../src/behaviours/stockpile')
+  for (let n = 0; n < 60 && !withdrawn; n++) await f.dispatch(100, false)
+  assert.equal(blocked, 1)
+  assert.ok(stored.some(item => item.name === 'bone'))
+  assert.ok(withdrawn > 0)
+  assert.equal(stockpile.acquireCapacity(ctx, 'stone'), undefined)
+  assert.equal(ctx.castle.quarryEntrance, undefined)
+  assert.deepEqual(f.cuts, [])
 })
 
 test('ordinary dispatch finishes an advancing quarry replan after the generic idle boundary', async t => {
