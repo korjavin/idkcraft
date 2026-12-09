@@ -720,11 +720,15 @@ class BaritoneBot extends EventEmitter {
   blockDefinitionAt(pos) {
     try {
       const world = chunks.ensureWorld(this)
-      const column = world?.getColumnAt(pos)
-      if (!column) return null
-      const id = column.getBlockStateId({ x: Math.floor(pos.x) & 15, y: Math.floor(pos.y), z: Math.floor(pos.z) & 15 })
-      return this.registry.blocksByStateId?.[id] || this.blockAt(pos)
-    } catch (_) { return this.blockAt(pos) }
+      if (world) {
+        const column = world.getColumnAt(pos)
+        if (!column) return null
+        const id = column.getBlockStateId({ x: Math.floor(pos.x) & 15, y: Math.floor(pos.y), z: Math.floor(pos.z) & 15 })
+        const definition = this.registry.blocksByStateId?.[id]
+        if (definition) return definition
+      }
+    } catch (_) { /* use the general block reader below */ }
+    return this.blockAt(pos)
   }
 
   findBlocks(options) { return chunks.findBlocks(this, options) }
