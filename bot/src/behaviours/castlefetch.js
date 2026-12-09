@@ -115,6 +115,7 @@ const DIG_TIMEOUT_MS = 10000
 // counts, and every leg stalls at 60 s with +a few uncounted blocks.
 const MINE_ROCK = blueprint.QUARRY_ROCK || ['stone']
 const CHEST_REACH = stockpileMod.INTERACT_REACH
+const CHEST_BLOCKS = ['chest', 'trapped_chest', 'barrel']
 const CHEST_WAITS = 30 // ticks without closing in on the chest
 const CHEST_TIMEOUT_MS = 15000
 const FAR_CHEST_RADIUS = 1000 // owner 2026-11-13: known chests this far feed the castle when none is near
@@ -838,7 +839,6 @@ function chestTick(bot, ctx, f, d) {
         walkTo(bot, ctx, `castlefetch-chest-far:${k}`, at, FAR_WALK_NEAR / 2, true)
         if (stalled(f.chestFarWalk || (f.chestFarWalk = {}), dxz, CHEST_WAITS)) {
           dryMarkAllKinds(ctx, k)
-          noteStoneChest(ctx, d.kind, false)
           f.chest = null
         }
         return true
@@ -908,7 +908,6 @@ function chestTick(bot, ctx, f, d) {
     const dd = bp ? Math.hypot(bp.x - at.x, bp.y - at.y, bp.z - at.z) : Infinity
     if (stalled(f.chestWalk || (f.chestWalk = {}), dd, CHEST_WAITS)) { // unreachable: next chest
       if (bank) dryMarkAllKinds(ctx, k)
-      noteStoneChest(ctx, d.kind, false)
       f.chest = null
     }
     return true
@@ -921,33 +920,43 @@ function chestTick(bot, ctx, f, d) {
   // hands over is never banked straight back (no deposit<->withdraw
   // ping-pong). The owner's footprint chest draws the whole short, as before.
   const need0 = bank ? (far ? farLoad(bot, ctx, d.kind, d.short, true) : (process.env.BOT_BODY === 'baritone' ? Math.min(farLoad(bot, ctx, d.kind, d.short), Math.max(d.short, bankCap(bot, d.kind))) : Math.min(d.short, bankCap(bot, d.kind)))) : d.short
+  const gen = stepGen(ctx)
+  const project = ctx.castle
   flight(ctx, async () => {
     const dr = await drawChest(bot, ctx, d, at, need0)
+    if (ctx.castleFetch !== f || gen !== stepGen(ctx) || ctx.castle !== project) return
     const left = dr.left
-    if (!bank) return
+    if (d.kind === 'stone' && dr.why === 'pack-full' && left === need0 && ordinaryStorageWork(ctx)) {
+      f.chestPackFull = { gen, project }
+      if (dr.counts) snapshotChest(ctx, k, dr.counts)
+      console.log('castlefetch stone: stocked chest withdrawal blocked by a full inventory')
+      return
+    }
+    if (dr.why) markChestDry(ctx, d.kind, k, 5000)
+    if (!bank && !f.prepSupply?.offer.chest) return
     // A stairs table fund is not the need: it never dry-marks the bank
     // (revmux 01 core-3 — the need line below would read 'drew 0 of N'
     // for a chest that just gave the table).
     const fund = dr.fund | 0
     const drew = Math.max(0, Math.round(need0 - left))
-    try { console.log(`castlefetch ${d.kind}: drew ${Math.max(0, Math.round(need0 - left))} of ${need0}${fund ? ` plus table fund x${fund}` : ''} from the bank chest at ${k}`) } catch (_) { /* log best-effort */ }
-    if (left > 0 && !fund) markChestDry(ctx, d.kind, k) // drained: no walk back to it within CHEST_DRY_MS
+    try { console.log(`castlefetch ${d.kind}: drew ${drew} of ${need0}${fund ? ` plus table fund x${fund}` : ''} from the bank chest at ${k}${dr.why ? ` outcome=${dr.why}` : ''}`) } catch (_) { /* log best-effort */ }
+    if (left > 0 && !fund && !dr.why) markChestDry(ctx, d.kind, k) // drained: no walk back to it within CHEST_DRY_MS
     if (drew > 0) f.drewAny = true // the hop end below reads it
-    if (drew <= 0 && !fund) markChestBarren(ctx, d.kind, k)
+    if (drew <= 0 && !fund && !dr.why) markChestBarren(ctx, d.kind, k)
     else if (left <= 0) f.bankFull = true // a full bank batch: the leg lays it instead of digging the rest
     // qwyl revmux 01 core-1 + owner TTL directive: one open feeds both
     // caches (positive snapshot + negative dry-marks, both CHEST_DRY_MS).
     // The contents come from the draw's own opens — a fallback peek only
     // runs when the draw never opened the chest (rare list shapes).
-    noteStoneChest(ctx, d.kind, drew > 0)
+    if (drew > 0 || !dr.why) noteStoneChest(ctx, d.kind, drew > 0)
     let peek = dr.counts || null
-    if (!peek) {
+    if (!peek && !dr.why) {
       try { peek = await stockpileMod.chestCounts(bot, ctx, null, at) } catch (_) { peek = null }
     }
     if (peek) {
       snapshotChest(ctx, k, peek)
       dryMarkEmpties(ctx, bot, k, peek, d.kind)
-    } else if (drew <= 0 && !fund) {
+    } else if (drew <= 0 && !fund && (!dr.why || chestGoneAt(bot, at))) {
       dropChestState(ctx, k) // fruitless draw, no re-read: cached state is stale, drop it fast
       if (chestGoneAt(bot, at)) dryMarkAllKinds(ctx, k) // vanished: no kind walks back within the window
     }
@@ -960,8 +969,8 @@ function chestTick(bot, ctx, f, d) {
 // drained/unreachable bank chest is dry for the kind for CHEST_DRY_MS (the
 // gather chestLogsTick shape), so it never loops.
 const CHEST_DRY_MS = 10 * 60 * 1000
-function markChestDry(ctx, kind, k) {
-  (ctx.castleChestDry || (ctx.castleChestDry = {}))[`${kind}@${k}`] = Date.now()
+function markChestDry(ctx, kind, k, ms = CHEST_DRY_MS) {
+  (ctx.castleChestDry || (ctx.castleChestDry = {}))[`${kind}@${k}`] = Date.now() - CHEST_DRY_MS + ms
 }
 // prod 2026-11-15: 8 empty site chests re-tried every planks leg (legs outlast
 // CHEST_DRY_MS); a chest that gave 0 of a kind is skipped for it for 30 min.
@@ -1038,7 +1047,7 @@ function chestGoneAt(bot, at) {
     if (!bot || typeof bot.blockAt !== 'function' || !at) return false
     const b = bot.blockAt(new Vec3(at.x, at.y, at.z))
     if (!b) return false
-    return b.name !== 'chest'
+    return !CHEST_BLOCKS.includes(b.name)
   } catch (_) {
     return false
   }
@@ -1112,12 +1121,12 @@ function stoneChestsBarren(ctx) {
 function directSupplyChest(bot, at) {
   if (!near(bot, at, CHEST_REACH)) return false
   const block = bot.blockAt(at)
-  if (!['chest', 'trapped_chest', 'barrel'].includes(block?.name) || !bot.canSeeBlock?.(block)) return false
+  if (!CHEST_BLOCKS.includes(block?.name) || !bot.canSeeBlock?.(block)) return false
   return block.name === 'barrel' || bot.blockAt(at.offset(0, 1, 0))?.boundingBox === 'empty'
 }
 
 function pickChest(bot, ctx, f, kind) {
-  if (kind === 'stone' && stoneChestsBarren(ctx)) return null
+  const skipUnverified = kind === 'stone' && stoneChestsBarren(ctx)
   const tried = f.chestTried || (f.chestTried = new Set())
   const banks = !f.bankFull && bankCap(bot, kind) > 0 // the keep packed: no bank walk
   const bp = bodyPos(bot)
@@ -1151,17 +1160,19 @@ function pickChest(bot, ctx, f, kind) {
   for (const c of cands) {
     const k = `${c.at.x},${c.at.y},${c.at.z}`
     if (tried.has(k)) continue
+    const observed = freshChestState(ctx, k)
+    const stocked = observed ? kindHeld(bot, kind, presentNames(observed.counts)) : c.stocked
+    if (skipUnverified && !stocked) continue
     if (f.prepSupply) {
-      if (!c.stocked && !kindHeld(bot, kind, presentNames(freshChestState(ctx, k)?.counts))) continue
+      if (!stocked) continue
       if (!directSupplyChest(bot, c.at)) continue
     }
-    if (c.bank && typeof dry[`${kind}@${k}`] === 'number' && now - dry[`${kind}@${k}`] < CHEST_DRY_MS) continue
-    if (c.bank && now - ((ctx.castleChestBarren || {})[`${kind}@${k}`] || -Infinity) < CHEST_BARREN_MS) continue
+    if ((c.bank || f.prepSupply) && typeof dry[`${kind}@${k}`] === 'number' && now - dry[`${kind}@${k}`] < CHEST_DRY_MS) continue
+    if ((c.bank || f.prepSupply) && now - ((ctx.castleChestBarren || {})[`${kind}@${k}`] || -Infinity) < CHEST_BARREN_MS) continue
     // qwyl: a fresh snapshot answers without a walk — a kind the chest does
     // not hold is skipped like a dry mark (no re-walk within the window).
     if (c.bank) {
-      const snap = freshChestState(ctx, k)
-      if (snap && !kindHeld(bot, kind, presentNames(snap.counts))) continue
+      if (observed && !stocked) continue
     }
     const dist = bp ? Math.hypot(bp.x - c.at.x, bp.z - c.at.z) : 0
     if (c.bank && (dist > require('./explore').TASK_SEARCH_RADIUS || (c.mem && dist > stockpileMod.NEARBY_CHEST_RADIUS))) {
@@ -1242,9 +1253,11 @@ async function swordFund(bot, drawFrom, seen) {
 async function drawChest(bot, ctx, d, at, need) {
   let fund = 0 // stairs table-fund items drawn (not the need — chestTick's bank log/dry-mark read it)
   let seen = null // last full post-draw contents at `at`: the chestTick snapshot source (qwyl, zero extra opens)
+  let why = null
   async function drawFrom(names, want) {
     const r = await stockpileMod.withdrawAnyFromChest(bot, ctx, names, want, at)
     if (r && r.counts) seen = r.counts
+    why ||= r?.why
     return r
   }
   for (const names of chestNames(bot, d.kind)) {
@@ -1360,6 +1373,8 @@ async function drawChest(bot, ctx, d, at, need) {
       need -= (r && r.got ? r.got : 0) * (logs || (glass ? 16 / 6 : wool ? 1 / BANNER_WOOL : book ? 1 / BOOKS_PER_SHELF : 1))
     }
   }
+  if (why && d.kind === 'stone') return { left: need, fund, counts: seen, why }
+  const materialFailure = why
   if (seen) await swordFund(bot, drawFrom, seen) // zero extra opens unless the chest holds a fund item
   // owner 2026-11-13 forest: a wood-starved castle takes saplings from any chest it opens (reforest plants them by the site)
   if (seen && require('../vetoes').woodStarved(ctx)) {
@@ -1400,7 +1415,7 @@ async function drawChest(bot, ctx, d, at, need) {
       }
     }
   }
-  return { left: need, fund, counts: seen }
+  return { left: need, fund, counts: seen, why: materialFailure }
 }
 
 // Source 2: craft from the pack. Returns true while it owns the tick.
@@ -3243,6 +3258,20 @@ function prepSupply(bot, ctx, report) {
   const have = castleMod.held(bot, 'stone'), reserve = castleMod.reserveOf('stone')
   if (have > reserve) return wait('exhausted', 'stone-reserve-met')
   const room = roomForDrop(bot, ctx)
+  let hold = stockpileMod.acquireCapacity(ctx, 'stone')
+  if (hold?.chest) {
+    if (!stockpileMod.acquireCanResume(bot, ctx, hold)) return wait('deferred', 'stocked-chest-needs-slot')
+    stockpileMod.releaseAcquireCapacity(ctx, hold)
+    hold = null
+  }
+  if (!hold && !stockpileMod.slotReserved(bot, ctx)) {
+    const chest = pickChest(bot, ctx, { prepSupply: true, nearOnly: true }, 'stone')
+    if (chest) {
+      const need = prepStoneNeed(bot, st, have)
+      if (!need) return wait('exhausted', 'no-loaded-stone-demand')
+      return { offer: { project: st, chest: true }, start: have, need }
+    }
+  }
   // A physically full pack can still scout for an exact bankable shortage.
   if (!room && stockpileMod.packStacks(bot) < 36) return wait('deferred', 'no-drop-room')
   const now = Date.now()
@@ -3251,7 +3280,6 @@ function prepSupply(bot, ctx, report) {
   const held = holdFor(bot, ctx, 'stone')
   const prior = held && !isParked(ctx, 'stone') ? quarry.failedSupply(bot, ctx) : null
   if (held && !prior && !entranceHold) return wait('deferred', 'stone-fetch-hold')
-  const hold = stockpileMod.acquireCapacity(ctx, 'stone')
   const pack = prior ? 'reserve' : hold?.prepDrop && !stockpileMod.acquireCanResume(bot, ctx, hold) ? 'stacks' : null
   const { offer, state, reason, measured } = quarry.supplyOffer(bot, ctx, { now, departure: ctx.castleWord.departure, prior, pack })
   if (!offer) return wait(state, reason, measured)
@@ -3368,11 +3396,21 @@ function castlefetch(bot, ctx, target, state) {
   }
   const st = ctx.castle
   if (!st || !st.site || typeof st.site.x !== 'number') { finish(bot, ctx, 'done'); return }
+  const chestPack = ctx.castleFetch?.chestPackFull
+  if (chestPack) {
+    if (chestPack.gen !== stepGen(ctx) || chestPack.project !== st || st.parked || !ordinaryStorageWork(ctx)) {
+      ctx.castleFetch = null
+      return
+    }
+    stockpileMod.holdAcquireCapacity(ctx, 'stone', stockpileMod.prepCapacityDemand(ctx) ? 'unknown' : null, true)
+    finish(bot, ctx, 'failed:castlefetch-pack-full')
+    return
+  }
   if (ctx.castleFetch?.prepSupply && !ctx.castleFetch.quarryTrip) {
     const f = ctx.castleFetch
     const { offer } = f.prepSupply
     const approaching = offer.departure || offer.approach
-    if (approaching && (f.prepSupplyGen !== stepGen(ctx) || ctx.step !== 'castlefetch' || ctx.stepStatus !== 'running')) {
+    if ((approaching || offer.chest) && (f.prepSupplyGen !== stepGen(ctx) || ctx.step !== 'castlefetch' || ctx.stepStatus !== 'running')) {
       if (ctx.fleetCastleWalk?.supply === f.prepSupply) castleMod.stopStoneWalk(bot, ctx)
       ctx.castleFetch = null
       return // a newer order owns the step status and goal
@@ -3398,7 +3436,8 @@ function castlefetch(bot, ctx, target, state) {
       delete offer.departure
       delete offer.approach
     }
-    if (sweepTick(bot, ctx, f) || chestTick(bot, ctx, f, { kind: 'stone', short: f.haul })) return
+    if ((!offer.chest && sweepTick(bot, ctx, f)) || chestTick(bot, ctx, f, { kind: 'stone', short: f.haul })) return
+    if (offer.chest) { finish(bot, ctx, 'failed:chest-unavailable'); return }
     verifiedQuarryTick(bot, ctx, f, f.haul)
     return
   }
