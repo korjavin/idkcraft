@@ -1268,12 +1268,14 @@ test('ordinary dispatch returns a funded advancing quarry at the generic idle bo
   assert.equal(f.cuts.length, 1)
 })
 
-function incompatiblePrepPack(t) {
+function incompatiblePrepPack(t, partial = true) {
   const f = idleQuarry(t, false)
   const { second: rock } = steppedSeam(f)
   f.put(rock, 'diorite')
-  f.items[1].count = castle.reserveOf('stone')
-  f.items.push({ name: 'dirt', count: 8, stackSize: 64 })
+  if (partial) {
+    f.items[1].count = castle.reserveOf('stone')
+    f.items.push({ name: 'dirt', count: 8, stackSize: 64 })
+  } else f.items.pop()
   while (f.items.length < 36) f.items.push({ name: 'bone', count: 64, stackSize: 64 })
   f.bot.inventory.emptySlotCount = () => 36 - f.items.length
   f.bot.tossStack = t.mock.fn()
@@ -1281,74 +1283,87 @@ function incompatiblePrepPack(t) {
 }
 
 test('ordinary prep banks for a verified incompatible rock drop before cutting the soil route', async t => {
-  const f = incompatiblePrepPack(t)
-  const { bot, ctx, items, rock } = f
-  const chest = f.entry.offset(0, 0, 1)
-  f.put(chest, 'chest')
-  ctx.castle.siteChest = chest
-  bot._syncWindow = async () => {}
-  const moving = bot.pathfinder.isMoving
-  bot.pathfinder.isMoving = () => ctx.step !== 'stockpile' && moving.call(bot.pathfinder)
-  const stockpile = require('../src/behaviours/stockpile')
-  const types = Object.fromEntries([...new Set(items.map(item => item.name))].map((name, index) => [name, { id: index + 10, stackSize: 64 }]))
-  Object.assign(bot.registry.itemsByName, types)
-  const stored = []
-  bot.openChest = async block => {
-    assert.deepEqual(block.position, chest)
-    return {
-      inventoryStart: 27,
-      inventoryEnd: 63,
-      get slots() {
-        const slots = Array(63).fill(null)
-        const stack = item => ({ ...item, type: types[item.name].id, stackSize: 64 })
-        stored.forEach((item, index) => { slots[index] = stack(item) })
-        items.forEach((item, index) => { slots[27 + index] = stack(item) })
-        return slots
-      },
-      containerItems: () => stored,
-      async deposit(type, _metadata, count) {
-        const index = items.findIndex(item => types[item.name].id === type)
-        const item = items[index]
-        assert.equal(item.name, 'bone')
-        assert.equal(count, item.count)
-        stored.push(items.splice(index, 1)[0])
-      },
-      close() {},
+  for (const partial of [true, false]) await t.test(partial ? 'partial unrelated stacks' : 'no usable partial stack', async t => {
+    const env = { ANTHROPIC_API_KEY: 'test-anthropic', TYPESAFE_API_KEY: 'test-typesafe', LLM_CHOOSE: '1', LLM_CHOOSE_MIN_MS: '0' }
+    const saved = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]))
+    Object.assign(process.env, env)
+    t.after(() => {
+      for (const [key, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[key]
+        else process.env[key] = value
+      }
+    })
+    const fetch = t.mock.method(globalThis, 'fetch', async () => { throw Error('unexpected model request') })
+    const f = incompatiblePrepPack(t, partial)
+    const { bot, ctx, items, rock } = f
+    const chest = f.entry.offset(0, 0, 1)
+    f.put(chest, 'chest')
+    ctx.castle.siteChest = chest
+    bot._syncWindow = async () => {}
+    const moving = bot.pathfinder.isMoving
+    bot.pathfinder.isMoving = () => ctx.step !== 'stockpile' && moving.call(bot.pathfinder)
+    const stockpile = require('../src/behaviours/stockpile')
+    const types = Object.fromEntries([...new Set(items.map(item => item.name))].map((name, index) => [name, { id: index + 10, stackSize: 64 }]))
+    Object.assign(bot.registry.itemsByName, types)
+    const stored = []
+    bot.openChest = async block => {
+      assert.deepEqual(block.position, chest)
+      return {
+        inventoryStart: 27,
+        inventoryEnd: 63,
+        get slots() {
+          const slots = Array(63).fill(null)
+          const stack = item => ({ ...item, type: types[item.name].id, stackSize: 64 })
+          stored.forEach((item, index) => { slots[index] = stack(item) })
+          items.forEach((item, index) => { slots[27 + index] = stack(item) })
+          return slots
+        },
+        containerItems: () => stored,
+        async deposit(type, _metadata, count) {
+          const index = items.findIndex(item => types[item.name].id === type)
+          const item = items[index]
+          assert.equal(item.name, 'bone')
+          assert.equal(count, item.count)
+          stored.push(items.splice(index, 1)[0])
+        },
+        close() {},
+      }
     }
-  }
-  const dig = bot.dig
-  bot.dig = async (...args) => {
-    await dig(...args)
-    if (args[0].name === 'diorite') items.push({ name: 'diorite', count: 1 })
-  }
-  for (let n = 0; n < 20 && !stockpile.acquireCapacity(ctx, 'stone'); n++) {
-    const decision = await f.dispatch(100)
-    assert.notEqual(decision.action, 'castlefetch', 'capacity must be identified before the quarry dispatches')
-    assert.equal(ctx.castle.quarryEntrance, undefined, 'capacity must be identified before the quarry claims an entrance')
-  }
-  assert.equal(stockpile.acquireCapacity(ctx, 'stone')?.prepDrop, 'diorite')
-  assert.equal(bot.inventory.emptySlotCount(), 0)
-  assert.deepEqual(f.cuts, [])
-  for (let n = 0; n < 60 && !stored.length; n++) await f.dispatch(100, false)
-  assert.ok(stored.some(item => item.name === 'bone'))
-  assert.ok(bot.inventory.emptySlotCount() > 0)
-  assert.equal(stockpile.acquireCapacity(ctx, 'stone'), undefined)
-  for (let n = 0; n < 180 && !items.some(item => item.name === 'diorite'); n++) await f.dispatch(100)
-  for (let n = 0; n < 50 && !isFinished(ctx.stepStatus); n++) await f.dispatch(100)
-  assert.equal(ctx.stepStatus, 'done')
-  assert.ok(f.cuts.length > 1)
-  assert.deepEqual(f.cuts.at(-1), { p: rock, name: 'diorite' })
-  assert.equal(items.find(item => item.name === 'diorite')?.count, 1)
-  assert.ok(bot.entity.onGround)
-  assert.deepEqual(bot.entity.position.floored(), f.entry)
-  assert.equal(ctx.castle.quarryEntrance, undefined)
-  assert.equal(bot.tossStack.mock.callCount(), 0)
+    const dig = bot.dig
+    bot.dig = async (...args) => {
+      await dig(...args)
+      if (args[0].name === 'diorite') items.push({ name: 'diorite', count: 1 })
+    }
+    for (let n = 0; n < 20 && !stockpile.acquireCapacity(ctx, 'stone'); n++) {
+      const decision = await f.dispatch(100)
+      assert.notEqual(decision.action, 'castlefetch', 'capacity must be identified before the quarry dispatches')
+      assert.equal(ctx.castle.quarryEntrance, undefined, 'capacity must be identified before the quarry claims an entrance')
+    }
+    assert.equal(stockpile.acquireCapacity(ctx, 'stone')?.prepDrop, partial ? 'diorite' : 'dirt')
+    assert.equal(bot.inventory.emptySlotCount(), 0)
+    assert.deepEqual(f.cuts, [])
+    for (let n = 0; n < 60 && !stored.length; n++) await f.dispatch(100, false)
+    assert.ok(stored.some(item => item.name === 'bone'))
+    assert.ok(bot.inventory.emptySlotCount() > 0)
+    assert.equal(stockpile.acquireCapacity(ctx, 'stone'), undefined)
+    for (let n = 0; n < 180 && !items.some(item => item.name === 'diorite'); n++) await f.dispatch(100)
+    for (let n = 0; n < 50 && !isFinished(ctx.stepStatus); n++) await f.dispatch(100)
+    assert.equal(ctx.stepStatus, 'done')
+    assert.ok(f.cuts.length > 1)
+    assert.deepEqual(f.cuts.at(-1), { p: rock, name: 'diorite' })
+    assert.equal(items.find(item => item.name === 'diorite')?.count, 1)
+    assert.ok(bot.entity.onGround)
+    assert.deepEqual(bot.entity.position.floored(), f.entry)
+    assert.equal(ctx.castle.quarryEntrance, undefined)
+    assert.equal(bot.tossStack.mock.callCount(), 0)
+    assert.equal(fetch.mock.callCount(), 0)
+  })
 })
 
 test('ordinary prep respects bank availability, stop and a matching rock stack', async t => {
   const stockpile = require('../src/behaviours/stockpile')
-  for (const reason of ['no bank', 'stop', 'matching stack']) await t.test(reason, async t => {
-    const f = incompatiblePrepPack(t)
+  for (const reason of ['no bank', 'full without bank', 'stop', 'matching stack']) await t.test(reason, async t => {
+    const f = incompatiblePrepPack(t, reason !== 'full without bank')
     const { bot, ctx, items } = f
     bot.openChest = t.mock.fn(async () => { throw Error('unexpected chest open') })
     if (reason === 'stop') {
@@ -1364,12 +1379,12 @@ test('ordinary prep respects bank availability, stop and a matching rock stack',
     } else {
       assert.equal((await f.dispatch()).action, 'castle')
       const hold = stockpile.acquireCapacity(ctx, 'stone')
-      assert.equal(hold?.prepDrop, 'diorite')
+      assert.equal(hold?.prepDrop, reason === 'full without bank' ? 'dirt' : 'diorite')
       if (reason === 'stop') f.ticker.stop()
       for (let n = 0; n < 20; n++) assert.notEqual((await f.dispatch(1000)).action, 'stockpile')
       assert.equal(ctx.castle.quarryEntrance, undefined)
       assert.equal(f.cuts.length, 0)
-      if (reason === 'no bank') assert.equal(stockpile.acquireCapacity(ctx, 'stone'), hold)
+      if (reason.endsWith('bank')) assert.equal(stockpile.acquireCapacity(ctx, 'stone'), hold)
     }
     assert.equal(bot.inventory.emptySlotCount(), 0)
     assert.equal(bot.openChest.mock.callCount(), 0)

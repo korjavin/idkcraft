@@ -3242,7 +3242,9 @@ function prepSupply(bot, ctx, report) {
   if (st.quarryEntrance) return wait('deferred', 'quarry-return-owed')
   const have = castleMod.held(bot, 'stone'), reserve = castleMod.reserveOf('stone')
   if (have > reserve) return wait('exhausted', 'stone-reserve-met')
-  if (!roomForDrop(bot, ctx)) return wait('deferred', 'no-drop-room')
+  const room = roomForDrop(bot, ctx)
+  // A physically full pack can still scout for an exact bankable shortage.
+  if (!room && stockpileMod.packStacks(bot) < 36) return wait('deferred', 'no-drop-room')
   const now = Date.now()
   if (ctx.loopBlocked?.stone > now) return wait('deferred', 'stone-loop-hold')
   const quarry = require('../castle-quarry')
@@ -3265,6 +3267,7 @@ function prepSupply(bot, ctx, report) {
       return wait('deferred', 'source-drop-does-not-fit')
     }
   }
+  if (!room) return wait('deferred', 'no-drop-room')
   if (hold?.prepDrop) stockpileMod.releaseAcquireCapacity(ctx, hold)
   return { offer, start: have, need }
 }
