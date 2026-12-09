@@ -211,4 +211,28 @@ test('emergency shelter rechecks estate and body ownership after a walk, before 
     assert.deepEqual(record.read(bot, '.shelter-shaft-cap'), saved)
     assert.equal(ctx.shelter.dugIn, undefined)
   })
+  for (const transition of ['replacement project', 'same project at dawn']) await t.test(transition + ' while server reply is in flight', async t => {
+    const { bot, ctx, actions } = emergencyFixture(t, new Vec3(-6.5, 64, 22.5))
+    const project = ctx.castle.fleetId
+    const prior = { v: 1, source: 'server-confirmed', owner: bot.username, project }
+    if (transition === 'replacement project') assert.ok(record.write(bot, '.shelter-shaft-cap', prior))
+    const place = bot.placeBlock
+    bot.placeBlock = async (...args) => {
+      await place(...args)
+      await new Promise(resolve => setImmediate(resolve))
+      if (transition === 'replacement project') ctx.castle = { ...ctx.castle, fleetId: 'new-project' }
+      else {
+        ctx.castle = { ...ctx.castle }
+        bot.time.timeOfDay = 1000
+        ctx.step = 'castle'
+        ctx.shelter = null
+      }
+    }
+    for (let i = 0; i < 4; i++) await shelterTick(bot, ctx)
+    await new Promise(resolve => setImmediate(resolve))
+    assert.deepEqual(actions.map(([action]) => action), ['dig', 'dig', 'dig', 'cap'])
+    const receipt = record.read(bot, '.shelter-shaft-cap')
+    if (transition === 'replacement project') assert.deepEqual(receipt, prior)
+    else assert.equal(receipt?.project, project)
+  })
 })

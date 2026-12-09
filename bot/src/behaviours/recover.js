@@ -28,6 +28,7 @@ const { waterUpRun, countBuckets, wall2At, findCombo, findComboStand, findWaterf
 const { stepFailed, isFinished } = require('../step')
 const castle = require('../castle') // yardRing only (pure, no requires of its own)
 const shaftRecord = require('../shaft-egress-record')
+const { worldDimensionKey } = require('../memory-location')
 
 const MAX_FAILS = 3 // failed primitives before call_player + drop goal
 const NO_EDIT_RECOVER = new Set(['hop_step', 'sidestep', 'waterfall_up'])
@@ -1478,6 +1479,9 @@ function digInRun(bot, ctx, st, alive, shelterPolicy) {
   }
   if (!ref || typeof bot.placeBlock !== 'function') return 'failed:no-cap-ref'
   const dest = ref.position.plus(face)
+  const project = ctx.castle, projectId = project?.fleetId, generation = project?.fleetProject, projectWorld = project?.world
+  const receiptWorld = worldDimensionKey(bot)
+  let dispatchedShelterCap = false
   const canCap = guarded && (() => {
     if (estate && !shelterPolicy.live(dest, dest)) return false
     const currentFeet = botPos(bot)
@@ -1500,12 +1504,17 @@ function digInRun(bot, ctx, st, alive, shelterPolicy) {
       }
       if (canCap) {
         if (!canCap()) { st.capError = true; return }
-        await bot.placeBlock(ref, face, { canPlace: canCap })
-      }
-      else await bot.placeBlock(ref, face)
-      if (bot.supportsGuardedDig === true && ctx.step === 'shelter' && ctx.shelter?.dig === st) {
-        const placed = bot.blockAt(ref.position.plus(face))
-        if (placed?.name === item.name) shaftRecord.receipt(bot, placed, ctx.castle?.fleetId)
+        await bot.placeBlock(ref, face, { canPlace: () => {
+          if (!canCap()) return false
+          dispatchedShelterCap = ctx.step === 'shelter' && ctx.shelter?.dig === st
+          return true
+        } })
+      } else await bot.placeBlock(ref, face)
+      const shelterCap = guarded ? dispatchedShelterCap : ctx.step === 'shelter' && ctx.shelter?.dig === st
+      if (bot.supportsGuardedDig === true && shelterCap && ctx.castle?.fleetId === projectId &&
+          ctx.castle?.fleetProject === generation && ctx.castle?.world === projectWorld && worldDimensionKey(bot) === receiptWorld) {
+        const placed = bot.blockAt(dest)
+        if (placed?.name === item.name) shaftRecord.receipt(bot, placed, projectId)
       }
     } catch (_) { st.capError = true } finally { st.capInFlight = false }
   })()
