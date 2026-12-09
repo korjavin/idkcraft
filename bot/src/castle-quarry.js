@@ -88,7 +88,7 @@ function roomForCut(bot, block, tool = bot.heldItem) {
 
 // After a witnessed pack failure, an alternative source can still fit its
 // drops in existing stacks. Allow for the bridge changing tools before a cut.
-function offerFitsPack(bot, offer, ctx) {
+function offerFitsPack(bot, offer, ctx, onFull) {
   const items = bot.inventory.items()
   let freeSlots = ctx ? 36 - items.length - Number(reserveCorner(bot, ctx)) : 0
   const room = new Map()
@@ -103,7 +103,10 @@ function offerFitsPack(bot, offer, ctx) {
     if (!tools.length) return false
     for (const drop of new Set(tools.map(tool => quarryDrop(b, tool)))) {
       if (!(room.get(drop) > 0)) {
-        if (freeSlots <= 0) return false
+        if (freeSlots <= 0) {
+          onFull?.(drop)
+          return false
+        }
         freeSlots--
         room.set(drop, bot.registry?.itemsByName?.[drop]?.stackSize || 64)
       }
@@ -111,6 +114,13 @@ function offerFitsPack(bot, offer, ctx) {
     }
   }
   return true
+}
+
+function blockedOfferDrop(bot, ctx, offer) {
+  if (bot.inventory.items().length < 36) return null
+  let blocked = null
+  offerFitsPack(bot, offer, ctx, drop => { blocked = drop })
+  return blocked
 }
 
 function exposed(bot, ctx, p, skip, path, admit) {
@@ -973,5 +983,5 @@ function resume(bot, ctx, now, repairReleased) {
   return null
 }
 
-module.exports = { tick, resume, active, walkToSurface, supplyOffer, offerFitsPack, offerOpen, walkSupplyApproach,
+module.exports = { tick, resume, active, walkToSurface, supplyOffer, offerFitsPack, blockedOfferDrop, offerOpen, walkSupplyApproach,
   supplyApproachActive, stopSupplyApproach, cancelStaleSupplyApproach, failedSupply, returningSupply, yieldIdle }

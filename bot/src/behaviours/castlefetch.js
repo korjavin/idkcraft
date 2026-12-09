@@ -3242,7 +3242,9 @@ function prepSupply(bot, ctx, report) {
   if (st.quarryEntrance) return wait('deferred', 'quarry-return-owed')
   const have = castleMod.held(bot, 'stone'), reserve = castleMod.reserveOf('stone')
   if (have > reserve) return wait('exhausted', 'stone-reserve-met')
-  if (!roomForDrop(bot, ctx)) return wait('deferred', 'no-drop-room')
+  const room = roomForDrop(bot, ctx)
+  // A physically full pack can still scout for an exact bankable shortage.
+  if (!room && stockpileMod.packStacks(bot) < 36) return wait('deferred', 'no-drop-room')
   const now = Date.now()
   if (ctx.loopBlocked?.stone > now) return wait('deferred', 'stone-loop-hold')
   const quarry = require('../castle-quarry')
@@ -3256,6 +3258,16 @@ function prepSupply(bot, ctx, report) {
   if (held && entranceHold && !offer.approach) return wait('deferred', 'stone-fetch-hold')
   const need = prepStoneNeed(bot, st, have)
   if (!need) return wait('exhausted', 'no-loaded-stone-demand')
+  // A partial stack of one material can pass the coarse room check while
+  // the verified route needs another drop. Bank before claiming the route.
+  if (!hold?.prepDrop) {
+    const blockedDrop = quarry.blockedOfferDrop(bot, ctx, offer)
+    if (blockedDrop) {
+      stockpileMod.holdAcquireCapacity(ctx, 'stone', blockedDrop)
+      return wait('deferred', 'source-drop-does-not-fit')
+    }
+  }
+  if (!room) return wait('deferred', 'no-drop-room')
   if (hold?.prepDrop) stockpileMod.releaseAcquireCapacity(ctx, hold)
   return { offer, start: have, need }
 }
