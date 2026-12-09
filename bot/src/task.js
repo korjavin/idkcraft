@@ -2827,117 +2827,6 @@ function fireStallLlm(bot, ctx, kind, done, total, state, wd, now) {
   } catch (_) { /* a failed fire falls back on the next undecided round */ }
 }
 
-function fleetPrepAdviceEnabled(ctx) {
-  return watchdogOn() && stallDecideOn() && !/^(?:0|false|off|no)$/i.test(String(process.env.STALL_DECIDE || '').trim()) &&
-    stallLlmOn() && typeof ctx.brain?.stallPlan === 'function'
-}
-
-function fleetPrepAdviceSafe(bot, ctx) {
-  return eligible(bot, ctx) && bot.entity?.onGround && !bot.isSleeping && ctx.body?.owner === 'work' &&
-    ctx.step === 'castle' && ctx.stepStatus === 'running' && ctx.stepPick?.source === 'fleet-prep-wait' && !ctx.castle?.parked &&
-    !ctx.castle?.quarryEntrance && !ctx.goal?.commit && !ctx.taskPlanStep && !ctx.taskPlanArgs &&
-    !ctx.llmOrder && !ctx.llmAsk && !ctx.recovery && !ctx.stuck && !ctx.retreat && !ctx.inShelter &&
-    !bot.pathfinder?.goal && !ctx.temporaryEgressGoal && !ctx.temporaryEgressHeld && !ctx.digInFlight && !ctx.placeInFlight &&
-    !ctx.buildCellsInFlight && !ctx.castleFetchInFlight && !ctx.castleBuildFlight &&
-    !require('./goal').opInFlight(ctx) && !require('./budget').needsFood({ health: bot.health, food: bot.food })
-}
-
-function fleetPrepEvidence(bot, ctx) {
-  const { terrain } = require('./temporary-egress')
-  const pos = terrain.feet(bot), world = terrain.identity(bot)
-  const stand = pos && terrain.stance(bot, pos)
-  if (!world || !stand) return null
-  const items = bot.inventory.items()
-  const isStone = require('./castle').isStone
-  const supplies = items.filter(it => isStone(it.name) || /_(pickaxe|shovel)$/.test(it.name) ||
-    ['dirt', 'grass_block', 'chest'].includes(it.name))
-    .map(it => `${it.name}:${it.count}:${it.stackSize}:${it.enchants?.some(e => e.name === 'silk_touch') || false}`).sort()
-  const project = ctx.castle
-  return JSON.stringify([world, project.fleetId, project.fleetProject, ctx.goal.generation, stand,
-    project.progress?.done, ctx.castlePrep?.left, items.length, supplies])
-}
-
-function pauseFleetPrepAdvice(episode, invalidate) {
-  if (!episode) return
-  episode.at = null
-  if (invalidate) episode.accepts = false
-}
-
-const fleetPrepAdvicePending = new WeakSet()
-
-// Run only after the current deterministic pass reported its local hold.
-// taskTick sees the previous verdict before new work and safety arbitration.
-// The response is advisory logging, with no commitment or world authority.
-function observeFleetPrep(bot, ctx, prep) {
-  try {
-    const state = ctx.task?.active === 'castle' && ctx.task.castle
-    if (!state || ctx.goal?.kind !== 'castle') return
-    let episode = state.prepAdvice
-    const { fleetPrepAdvisable, goalOptions } = require('./goal-options')
-    if (!prep || !fleetPrepAdviceEnabled(ctx) || !fleetPrepAdviceSafe(bot, ctx)) {
-      pauseFleetPrepAdvice(episode, true)
-      return
-    }
-    if (!fleetPrepAdvisable(prep)) {
-      pauseFleetPrepAdvice(episode, false)
-      return
-    }
-    const evidence = fleetPrepEvidence(bot, ctx)
-    if (!evidence) return
-    const project = ctx.castle, goal = ctx.goal, now = Date.now()
-    if (!episode || episode.project !== project || episode.goal !== goal || episode.evidence !== evidence) {
-      state.prepAdvice = { project, goal, evidence, at: now, ms: 0, spent: false }
-      return
-    }
-    if (episode.spent) return
-    if (episode.at !== null) episode.ms += Math.min(STALL_TICK_CLAMP_MS, Math.max(0, now - episode.at))
-    episode.at = now
-    // The local scout caches an exhausted result between bounded rechecks.
-    // Only the tick that actually finished a new pass can send advice.
-    if (!prep.measured || episode.ms < goalWatchdogMs() || fleetPrepAdvicePending.has(bot)) return
-
-    const criteria = Object.fromEntries(goalOptions(bot, ctx, 'castle').filter(o => o.advisory).map(o => [o.id, o.criterion]))
-    if (!Object.keys(criteria).length) return
-    const { snapHostiles } = require('./perception')
-    const danger = () => { const { dist } = snapHostiles(bot); return dist !== null && dist <= 10 }
-    if (danger()) return
-    episode.spent = true
-    episode.accepts = true
-    const brain = ctx.brain, gen = stepGen(ctx)
-    const currentOptions = () => {
-      try {
-        if (!episode.accepts || stepGen(ctx) !== gen || ctx.task?.castle !== state || state.prepAdvice !== episode ||
-            ctx.castle !== project || ctx.goal !== goal || ctx.brain !== brain ||
-            !fleetPrepAdviceEnabled(ctx) || !fleetPrepAdviceSafe(bot, ctx) || danger() || fleetPrepEvidence(bot, ctx) !== evidence ||
-            require('./goal').fleetPrepResult(bot, ctx)?.reason !== prep.reason) return []
-        return goalOptions(bot, ctx, 'castle').filter(o => o.advisory)
-      } catch (_) { return [] }
-    }
-    const req = {
-      state: { goal: goal.text, done: project.progress?.done, total: project.progress?.total, localWork: prep },
-      instructions: 'Give a short diagnosis of the observed castle work hold. The ordinary local recheck is the only listed operation.',
-      criteria,
-    }
-    fleetPrepAdvicePending.add(bot)
-    void (async () => {
-      try {
-        console.log(`fleet prep advice outcome=requested reason=${prep.reason}`)
-        const answer = await brain.stallPlan(req)
-        const options = currentOptions()
-        if (!options.length) return
-        const ids = Array.isArray(answer?.steps) ? answer.steps.slice(0, 4) : []
-        const choice = options.find(o => Object.hasOwn(criteria, o.id) && ids.includes(o.id))
-        const detail = choice && typeof answer.reason === 'string' ? answer.reason.replace(/\s+/g, ' ').trim().slice(0, 160) : ''
-        console.log(`fleet prep advice outcome=${choice ? 'recheck' : 'invalid'} reason=${prep.reason}${detail ? ` detail=${detail}` : ''}`)
-      } catch (err) {
-        if (currentOptions().length) console.log(`fleet prep advice outcome=${planErrReason(err)} reason=${prep.reason}`)
-      } finally {
-        fleetPrepAdvicePending.delete(bot)
-      }
-    })()
-  } catch (_) { /* optional advice never breaks the deterministic work pass */ }
-}
-
 // One tick of the fast watchdog: consume-first (the maybeL2 precedent),
 // then fire when the goal's metric sat flat for GOAL_WATCHDOG_MS of
 // eligible time. No planner, parked task, live window, in-flight call,
@@ -4212,7 +4101,6 @@ function castlePlacedProgressed(state, cur) {
 function taskTick(bot, ctx, now = Date.now()) {
   try {
     if (!ctx) return
-    ctx.observeFleetPrep = observeFleetPrep
     // Strategic chooser wiring (idkcraft-u19u phase 2): goal.js decide()
     // delegates the multi-option day work-menu branch through ctx, so the
     // arbiter never requires the task layer (oqul.1).
@@ -4259,7 +4147,6 @@ function taskTick(bot, ctx, now = Date.now()) {
     const kind = goalKind(ctx)
     const surfaceReturn = kind === 'castle' && require('./goal').fleetSurfaceReturning(bot, ctx)
     const prepWait = !surfaceReturn && kind === 'castle' && require('./goal').fleetPrepResult(bot, ctx)
-    if (t.castle?.prepAdvice && (!prepWait || !fleetPrepAdviceSafe(bot, ctx))) pauseFleetPrepAdvice(t.castle.prepAdvice, true)
     // Commitment window accounting first (vmzq.21): preempts and pauses
     // apply on every tick, eligible or not, active task or none.
     try {

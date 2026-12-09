@@ -6,7 +6,7 @@
 const { describe, it } = require('node:test')
 const assert = require('node:assert/strict')
 const { planState } = require('../src/task')
-const { withContext, MAX_BYTES } = require('../src/plan-context')
+const { planContext, withContext, MAX_BYTES } = require('../src/plan-context')
 
 function pos(x, y, z) {
   const p = { x, y, z, distanceTo: (q) => Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z), offset: (a, b, c) => pos(x + a, y + b, z + c), clone() { return pos(x, y, z) } }
@@ -43,6 +43,25 @@ function bot5() {
 }
 
 describe('plan context', () => {
+  it('counts exact spendable masonry and labels cached source evidence', () => {
+    const { bot, ctx } = bot5()
+    bot.inventory.items = () => [{ name: 'andesite', count: 18 }, { name: 'granite', count: 20 },
+      { name: 'polished_deepslate', count: 10 }, { name: 'minecraft:andesite', count: 43 }, { name: 'copper_block', count: 12 }]
+    ctx.castle = { phase: 'prep' }
+    ctx.castleCarry = { items: [{ name: 'granite', count: 8 }] }
+    ctx.castleWord = { kind: 'stone', left: 42, prepWait: true }
+    ctx.chestLast.home.contents = { andesite: 12, calcite: 5, copper_block: 11 }
+    ctx.peerChests[0].contents = { polished_granite: 3 }
+    ctx.resources.items.set('stone', { x: 118, y: 64, z: 100, name: 'andesite' })
+
+    const ctxView = planContext(bot, ctx, 'castle', 1, 150, 'finish the castle', { castlefetch: 'get stone' })
+    assert.deepEqual(ctxView.castle.stone, { held: 48, reserve: 24, usable: 16 })
+    assert.equal(ctxView.castle.supply, 'no admitted quarry offer')
+    assert.match(ctxView.resourceEvidence, /remembered observations/)
+    assert.ok(ctxView.res.includes('res stone pack=48 near=17 far=3@41m world=18m owe=42'))
+    assert.ok(JSON.stringify(ctxView).length <= MAX_BYTES)
+  })
+
   it('bot5 stall request carries every section, under the size cap', () => {
     const { bot, ctx } = bot5()
     const state = { stallMs: 5 * 60000, fails: ['gather failed:no-trees'], wd: { history: [{ choice: 'gather-far', outcome: 'flat', ms: 60000 }] } }
