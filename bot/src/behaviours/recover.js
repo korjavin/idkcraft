@@ -28,6 +28,7 @@ const { waterUpRun, countBuckets, wall2At, findCombo, findComboStand, findWaterf
 const { stepFailed, isFinished } = require('../step')
 const castle = require('../castle') // yardRing only (pure, no requires of its own)
 const shaftRecord = require('../shaft-egress-record')
+const { worldDimensionKey } = require('../memory-location')
 
 const MAX_FAILS = 3 // failed primitives before call_player + drop goal
 const NO_EDIT_RECOVER = new Set(['hop_step', 'sidestep', 'waterfall_up'])
@@ -1241,8 +1242,12 @@ function digInHazard(bot, ox, dy, oz) {
 // takes one more cell — the cap then lands at ground level against dirt
 // walls instead of in the open pillar cell (no-cap-ref). Walk targets are
 // ground columns and always veto at the normal depth.
-function digInVeto(bot, ctx, ox, oy, oz, fresh, extra = 0) {
+function digInVeto(bot, ctx, ox, oy, oz, fresh, extra = 0, estate) {
   const n = fresh ? DIG_IN_DEPTH + (extra | 0) : 1
+  if (fresh && estate) {
+    const p = botPos(bot)
+    if (!p || !estate(new Vec3(Math.floor(p.x) + ox, Math.floor(p.y) + oy + 2 - n, Math.floor(p.z) + oz))) return 'protected'
+  }
   for (let k = 1; k <= n; k++) {
     const c = cellAt(bot, ox, oy - k, oz)
     const here = ox === 0 && oz === 0 && k === 1
@@ -1281,7 +1286,7 @@ function digInVeto(bot, ctx, ox, oy, oz, fresh, extra = 0) {
 }
 // Nearest standable column within DIG_IN_SCAN_R that takes a fresh dig:
 // [dx, dy, dz] of its feet cell, or null.
-function digInSpot(bot, ctx) {
+function digInSpot(bot, ctx, estate) {
   let best = null
   let bestD = Infinity
   for (let dx = -DIG_IN_SCAN_R; dx <= DIG_IN_SCAN_R; dx++) {
@@ -1291,7 +1296,7 @@ function digInSpot(bot, ctx) {
         if (d >= bestD || (dx === 0 && dz === 0)) continue
         if (solid(cellAt(bot, dx, dy, dz)) || solid(cellAt(bot, dx, dy + 1, dz))) continue
         if (!solid(cellAt(bot, dx, dy - 1, dz))) continue
-        if (digInVeto(bot, ctx, dx, dy, dz, true)) continue
+        if (digInVeto(bot, ctx, dx, dy, dz, true, 0, estate)) continue
         best = [dx, dy, dz]
         bestD = d
       }
@@ -1316,10 +1321,11 @@ function digInSupport(bot, bp) {
 }
 // The walk owns the goal key, so a later holdStill clears the goal
 // instead of trusting a stale 'stay'.
-function digInWalk(bot, ctx, w) {
+function digInWalk(bot, ctx, w, noEdit) {
   const goal = new goals.GoalBlock(w.x, w.y, w.z)
   w.goal = goal
-  if (w.dawnExit) {
+  if (w.dawnExit || noEdit) {
+    w.noEdit = true
     require('../body').claimBody(bot, ctx, ctx.body?.owner || 'work', { egressWalk: true })
   }
   bot.pathfinder.setGoal(goal)
@@ -1328,12 +1334,14 @@ function digInWalk(bot, ctx, w) {
 // alive (optional, vf8e.21): the driving episode's liveness predicate —
 // the facade passes its own, the hand driver passes none (always live).
 // The cap leg checks it after the equip await and never lands a dead cap.
-function digInRun(bot, ctx, st, alive) {
+function digInRun(bot, ctx, st, alive, shelterPolicy) {
   const bp = botPos(bot)
   if (!bp) return 'failed:no-pos'
+  const estate = shelterPolicy?.estate
+  const feet = new Vec3(Math.floor(bp.x), Math.floor(bp.y), Math.floor(bp.z))
   if (st.floor0 == null) { st.floor0 = Math.floor(bp.y); st.waited = 0; st.steer = 0; st.capWait = 0; st.airborne = 0 }
   if (st.capError) return 'failed:cap-error'
-  if (st.digError) return 'failed:dig-error'
+  if (st.digError) return st.digError === 'protected' ? 'failed:protected' : 'failed:dig-error'
   if (st.digInFlight || st.capInFlight) {
     if (++st.waited > DIG_TIMEOUT_TICKS) return 'failed:dig-timeout'
     return 'running'
@@ -1343,6 +1351,10 @@ function digInRun(bot, ctx, st, alive) {
     // Walking to a hand-dig column (stone stance): arrival re-seeds the
     // descent there; the pathfinder owns the body until then.
     const w = st.walk
+    if (estate && !estate(new Vec3(w.x, w.y - 1, w.z))) {
+      if (w.goal && bot.pathfinder.goal === w.goal) bot.pathfinder.setGoal(null)
+      return 'failed:protected'
+    }
     if (Math.floor(bp.x) === w.x && Math.floor(bp.y) === w.y && Math.floor(bp.z) === w.z) {
       try { bot.pathfinder.setGoal(null) } catch (_) { /* goal best-effort */ }
       st.walk = null
@@ -1356,7 +1368,7 @@ function digInRun(bot, ctx, st, alive) {
     // A fight interlude (or any owner switch) replaced the goal: re-issue.
     try {
       const g = bot.pathfinder.goal
-      if (!g || g.x !== w.x || g.y !== w.y || g.z !== w.z) digInWalk(bot, ctx, w)
+      if (!g || g.x !== w.x || g.y !== w.y || g.z !== w.z) digInWalk(bot, ctx, w, !!estate)
     } catch (_) { /* goal best-effort */ }
     return 'running'
   }
@@ -1396,26 +1408,43 @@ function digInRun(bot, ctx, st, alive) {
     }
     setForward(bot, false)
     st.steer = 0
-    const veto = digInVeto(bot, ctx, 0, 0, 0, !st.digs, st.extra | 0)
+    const cap = new Vec3(feet.x, st.floor0 - DIG_IN_DEPTH - (st.extra | 0) + 2, feet.z)
+    const fresh = !st.digs, extra = st.extra | 0
+    const veto = estate && !estate(cap) ? 'protected' : digInVeto(bot, ctx, 0, 0, 0, fresh, extra)
     if (!veto) {
       if (typeof bot.dig !== 'function') return 'failed:no-dig'
       // A server that reverts the break (protection) would re-dig forever.
       if ((st.digs = (st.digs || 0) + 1) > DIG_IN_DEPTH + (st.extra | 0) + 2) return 'failed:dig-refused'
       st.digInFlight = true
       void (async () => {
-        try { await bot.dig(below) } catch (_) { st.digError = true } finally { st.digInFlight = false }
+        try {
+          if (estate) {
+            const safe = () => {
+              const p = botPos(bot)
+              return bot.entity.onGround === true && p && feet.equals(new Vec3(Math.floor(p.x), Math.floor(p.y), Math.floor(p.z))) &&
+                Number.isSafeInteger(below.stateId) && bot.blockAt(below.position)?.stateId === below.stateId &&
+                (!alive || alive()) && shelterPolicy.live(cap, below.position) && !digInVeto(bot, ctx, 0, 0, 0, fresh, extra)
+            }
+            if (!safe()) { st.digError = 'protected'; return }
+            await bot.dig(below, undefined, new Vec3(0, 1, 0), safe, {
+              expectedStateId: below.stateId, dimension: bot.game.dimension, consume: safe,
+            })
+          } else await bot.dig(below)
+        } catch (error) {
+          st.digError = estate && error?.code === 'STALE_INTERACTION' ? 'protected' : true
+        } finally { st.digInFlight = false }
       })()
       return 'running'
     }
     if (Math.floor(bp.y) === st.floor0) {
       // Refused at the top: walk once to the nearest column that digs.
-      const spot = !st.digs && !st.walked ? digInSpot(bot, ctx) : null
+      const spot = !st.digs && !st.walked ? digInSpot(bot, ctx, estate) : null
       if (!spot || typeof goals.GoalBlock !== 'function') return 'failed:' + veto
       st.walked = true
       st.extra = 0 // the perch geometry goes with the walk: arrival digs a ground column
       st.walkTicks = 0
       st.walk = { x: Math.floor(bp.x) + spot[0], y: Math.floor(bp.y) + spot[1], z: Math.floor(bp.z) + spot[2] }
-      try { digInWalk(bot, ctx, st.walk) } catch (_) { return 'failed:' + veto }
+      try { digInWalk(bot, ctx, st.walk, !!estate) } catch (_) { return 'failed:' + veto }
       return 'running'
     }
   }
@@ -1434,9 +1463,11 @@ function digInRun(bot, ctx, st, alive) {
     const apron = castle.inCastleApron(ctx, cap)
     if (apron && cy > apron.site.y) return 'failed:place-protected'
   }
-  const cap = st.dawnCap
-  const verified = cap && Math.floor(bp.x) === cap.x && Math.floor(bp.z) === cap.z && Math.floor(bp.y) + 2 === cap.y
-  if (verified && bot.entity?.onGround !== true) return ++st.airborne > DIG_IN_STEER_TICKS ? 'failed:airborne' : 'running'
+  const cap = feet.offset(0, 2, 0)
+  const verified = st.dawnCap && cap.equals(st.dawnCap)
+  if (estate && !estate(cap)) return 'failed:protected'
+  const guarded = verified || !!estate
+  if (guarded && bot.entity?.onGround !== true) return ++st.airborne > DIG_IN_STEER_TICKS ? 'failed:airborne' : 'running'
   const cobble = verified && bot.inventory.items().find(i => i.name === 'cobblestone' && i.count > 0)
   const item = cobble || findScaffoldItem(bot)
   if (!item) return ++st.capWait > DIG_IN_CAP_WAIT_TICKS ? 'failed:no-cap' : 'running'
@@ -1447,12 +1478,16 @@ function digInRun(bot, ctx, st, alive) {
     if (solid(c)) { ref = c; face = new Vec3(-dx, 0, -dz); break }
   }
   if (!ref || typeof bot.placeBlock !== 'function') return 'failed:no-cap-ref'
-  const dest = verified && ref.position.plus(face)
-  const canCap = verified && (() => {
-    const feet = botPos(bot)
-    return alive() &&
-      bot.entity?.onGround && feet && Math.floor(feet.x) === dest.x && Math.floor(feet.z) === dest.z &&
-      Math.floor(feet.y) + 2 === dest.y && bot.heldItem?.name === item.name &&
+  const dest = ref.position.plus(face)
+  const project = ctx.castle, projectId = project?.fleetId, generation = project?.fleetProject, projectWorld = project?.world
+  const receiptWorld = worldDimensionKey(bot)
+  let dispatchedShelterCap = false
+  const canCap = guarded && (() => {
+    if (estate && !shelterPolicy.live(dest, dest)) return false
+    const currentFeet = botPos(bot)
+    return (!alive || alive()) &&
+      bot.entity?.onGround && currentFeet && Math.floor(currentFeet.x) === dest.x && Math.floor(currentFeet.z) === dest.z &&
+      Math.floor(currentFeet.y) + 2 === dest.y && bot.heldItem?.name === item.name &&
       bot.blockAt(dest)?.name === 'air' && Number.isSafeInteger(ref.stateId) && bot.blockAt(ref.position)?.stateId === ref.stateId
   })
   st.capInFlight = true
@@ -1467,11 +1502,19 @@ function digInRun(bot, ctx, st, alive) {
         if (verified) st.capError = true
         return
       }
-      if (canCap) await bot.placeBlock(ref, face, { canPlace: canCap })
-      else await bot.placeBlock(ref, face)
-      if (bot.supportsGuardedDig === true && ctx.step === 'shelter' && ctx.shelter?.dig === st) {
-        const placed = bot.blockAt(ref.position.plus(face))
-        if (placed?.name === item.name) shaftRecord.receipt(bot, placed, ctx.castle?.fleetId)
+      if (canCap) {
+        if (!canCap()) { st.capError = true; return }
+        await bot.placeBlock(ref, face, { canPlace: () => {
+          if (!canCap()) return false
+          dispatchedShelterCap = ctx.step === 'shelter' && ctx.shelter?.dig === st
+          return true
+        } })
+      } else await bot.placeBlock(ref, face)
+      const shelterCap = guarded ? dispatchedShelterCap : ctx.step === 'shelter' && ctx.shelter?.dig === st
+      if (bot.supportsGuardedDig === true && shelterCap && ctx.castle?.fleetId === projectId &&
+          ctx.castle?.fleetProject === generation && ctx.castle?.world === projectWorld && worldDimensionKey(bot) === receiptWorld) {
+        const placed = bot.blockAt(dest)
+        if (placed?.name === item.name) shaftRecord.receipt(bot, placed, projectId)
       }
     } catch (_) { st.capError = true } finally { st.capInFlight = false }
   })()

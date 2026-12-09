@@ -139,6 +139,12 @@ function unclaimed(bot, ctx, p) {
   return outsideEstates(bot, ctx)(p)
 }
 
+function shelterEstate(bot, ctx) {
+  if (ctx.step !== 'shelter' || !ctx.castle?.fleetProject || !ctx.castle.fleetId || ctx.castle.parked || bot.supportsGuardedDig !== true ||
+      !ordinaryStorageWork(ctx)) return null
+  return outsideEstates(bot, ctx)
+}
+
 function clearSky(bot, p) {
   const limit = bot.game?.minY + bot.game?.height
   if (!Number.isSafeInteger(limit) || limit <= p.y + 2) return false
@@ -1755,4 +1761,4 @@ function tick(bot, ctx, now, covered) {
   return placeSupport(bot, ctx, s, here, now)
 }
 
-module.exports = { tick, suspend, plan, valid, priority, reserved, restoringAtFooting, futureShelterExit, startDirtShelter }
+module.exports = { tick, suspend, plan, valid, priority, reserved, restoringAtFooting, futureShelterExit, startDirtShelter, shelterEstate }

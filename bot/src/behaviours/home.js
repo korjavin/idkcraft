@@ -4,7 +4,7 @@ const Vec3 = require('vec3')
 const { goals } = require('mineflayer-pathfinder')
 const castleData = require('../castle')
 const { HOSTILE_NAMES } = require('../perception')
-const { carryOrderStamp, stepDone, stepFailed } = require('../step') // oqul.11: was a deferred task.js require
+const { carryOrderStamp, stepDone, stepFailed, stepGen } = require('../step') // oqul.11: was a deferred task.js require
 const worker = require('../worker')
 const { timeWord } = require('../site')
 // goalFacts(bot, ctx).time without the arbiter (oqul.11): the same word.
@@ -1888,6 +1888,7 @@ function walkOffSpot(bot, ctx, keep, r = SHELTER_CASTLE_R, preferExit = false) {
     // few otherwise diggable sites, keeping the closest for a survival fallback.
     const nearest = []
     const limit = preferExit ? 16 : 1
+    const estate = require('../shaft-egress').shelterEstate(bot, ctx)
     for (let dx = -r; dx <= r; dx++) {
       for (let dz = -r; dz <= r; dz++) {
         const ax = x0 + dx; const az = z0 + dz
@@ -1899,7 +1900,7 @@ function walkOffSpot(bot, ctx, keep, r = SHELTER_CASTLE_R, preferExit = false) {
           if (!floor || floor.boundingBox !== 'block') continue
           if (!free(bot.blockAt(new Vec3(ax, y0 + dy, az)))) continue
           if (!free(bot.blockAt(new Vec3(ax, y0 + dy + 1, az)))) continue
-          if (recover.digInVeto(bot, ctx, dx, dy, dz, true)) continue
+          if (recover.digInVeto(bot, ctx, dx, dy, dz, true, 0, estate)) continue
           nearest.push({ spot: { x: ax, y: y0 + dy, z: az }, dist })
           nearest.sort((a, b) => a.dist - b.dist)
           if (nearest.length > limit) nearest.pop()
@@ -2158,6 +2159,21 @@ function shelterCapGuard(bot, ctx, dig) {
     return ctx.step === 'shelter' && ctx.shelter?.dig === dig && !ctx.paused && ctx.castle === cap.project &&
       require('../fleet-castle').isCurrent(bot, ctx.castle) && !flat.cellOccupiedByPlayer(bot, cap.x, cap.y, cap.z) &&
       !flat.cellOccupiedByMob(bot, cap.x, cap.y, cap.z)
+  }
+}
+
+function shelterWorkPolicy(bot, ctx, dig) {
+  const { shelterEstate } = require('../shaft-egress')
+  const estate = shelterEstate(bot, ctx)
+  if (!estate) return undefined
+  const { terrain } = require('../temporary-egress')
+  const fleet = require('../fleet-castle')
+  const project = ctx.castle, gen = stepGen(ctx)
+  return {
+    estate,
+    live: (cap, target) => ctx.shelter?.dig === dig && ctx.castle === project && stepGen(ctx) === gen &&
+      ['work', 'shelter'].includes(ctx.body?.owner) && !ctx.retreat && !ctx.intruderFight && !ctx.breath && !ctx.eatInFlight &&
+      factsTime(bot) !== 'day' && shelterEstate(bot, ctx)?.(cap) && fleet.isCurrent(bot, project) && !terrain.routeOccupied(bot, target),
   }
 }
 
@@ -2472,7 +2488,9 @@ function shelter(bot, ctx, target, state) {
         return
       }
       let r = 'failed:error'
-      try { r = recover.digInRun(bot, ctx, st.dig, shelterCapGuard(bot, ctx, st.dig)) } catch (_) { /* fail into the hold */ }
+      try {
+        r = recover.digInRun(bot, ctx, st.dig, shelterCapGuard(bot, ctx, st.dig), shelterWorkPolicy(bot, ctx, st.dig))
+      } catch (_) { /* fail into the hold */ }
       // Committed once the descent starts (rig: fight ticks abandoned a
       // half-dug pit to chase, then died outside it): fight suppresses
       // and the dig finishes under melee cover. The walk to the pit
@@ -2553,7 +2571,8 @@ function shelter(bot, ctx, target, state) {
         // pit keeps the armed hold (ed88's committed descent:
         // abandoning it to chase is worse than holding it). Off the
         // castle every failure keeps the old armed hold.
-        const onCastle = st.offCastle || castleGroundHere(bot, ctx)
+        const onCastle = st.offCastle || castleGroundHere(bot, ctx) ||
+          (r === 'failed:protected' && require('../shaft-egress').shelterEstate(bot, ctx))
         if (onCastle && dugDown === 0) st.exposed = true
       }
       try { console.log(`shelter dig-in ${r}`) } catch (_) { /* log best-effort */ }

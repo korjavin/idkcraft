@@ -383,7 +383,8 @@ function movementsFor(owner, bot, ctx, extra) {
   const fleeWalk = ctx?.fleetFleeWalk && ctx.fleetFleeWalk === bot.pathfinder?.goal
   const pickup = ctx?.gather?.pickup?.goal
   const noEditWalk = extra?.noEditWalk || (pickup && pickup === bot.pathfinder?.goal) || fleeWalk ||
-    (pitWalk?.dawnExit && pitWalk.goal === bot.pathfinder?.goal) || stoneWalk || (extra?.fleetSiteWalk && route?.stone != null) || extra?.egressWalk ||
+    ((pitWalk?.dawnExit || pitWalk?.noEdit) && pitWalk.goal === bot.pathfinder?.goal) || stoneWalk ||
+    (extra?.fleetSiteWalk && route?.stone != null) || extra?.egressWalk ||
     ctx?.unstickNoEdit || ctx?.temporaryEgressHeld || (ctx?.temporaryEgressGoal && ctx.temporaryEgressGoal === bot.pathfinder?.goal)
   let canDig = true
   let sprint = false
