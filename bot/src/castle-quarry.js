@@ -966,13 +966,17 @@ function tick(bot, ctx, f, need, batchReady, now = Date.now()) {
   return 'running'
 }
 
-function returnLip(bot, ctx, q, pos, now) {
-  const walk = ctx.temporaryEgressGoal
-  if (!walk || walk !== q.walkGoal || walk !== bot.pathfinder?.goal) return null
-  const valid = p => Math.abs(bot.entity.position.y - pos.y) < 0.02 &&
+function lipContact(bot, pos, p) {
+  return Math.abs(bot.entity.position.y - pos.y) < 0.02 &&
     ![pos, pos.offset(0, 1, 0)].some(c => T.routeOccupied(bot, c)) &&
     stoneStance.rejoinLanding(bot, pos, T.shift(p), () => !T.routeObstruction(bot, [p]) &&
       String(T.at(bot, T.shift(p, 0, -1))?.getProperties?.()?.waterlogged) !== 'true')
+}
+
+function returnLip(bot, ctx, q, pos, now) {
+  const walk = ctx.temporaryEgressGoal
+  if (!walk || walk !== q.walkGoal || walk !== bot.pathfinder?.goal) return null
+  const valid = p => lipContact(bot, pos, p)
   if (q.lip) {
     if (q.lip.gen === stepGen(ctx) && now < q.walkUntil && bot.pathfinder.isMoving() && valid(q.lip.stand)) return true
     T.clearWalk(bot, ctx)
@@ -1000,21 +1004,94 @@ function returnLip(bot, ctx, q, pos, now) {
   return true
 }
 
+function stopColdLip(bot, ctx, q, now) {
+  if (q.walkGoal && ctx.temporaryEgressGoal === q.walkGoal) T.clearWalk(bot, ctx)
+  q.cold = q.plan = q.search = q.walkGoal = null
+  q.coldRetryAt = now + 30000
+}
+
+function coldRouteReady(bot, p, path, entry) {
+  return dryFullBlock(T.at(bot, T.shift(p, 0, -1))) && T.same(path.at(-1), entry) &&
+    path.at(-1).floor === entry.floor && !T.routeObstruction(bot, path)
+}
+
+function coldReturnLip(bot, ctx, q, pos, now) {
+  if (q.cold && q.walkGoal) {
+    if (q.walkGoal === ctx.temporaryEgressGoal && q.walkGoal === bot.pathfinder?.goal &&
+        q.cold.gen === stepGen(ctx) && now < q.walkUntil && bot.pathfinder.isMoving() &&
+        lipContact(bot, pos, q.cold.stand) && entranceReady(bot, q.entry) &&
+        coldRouteReady(bot, q.cold.stand, q.plan.path, q.entry)) return true
+    stopColdLip(bot, ctx, q, now)
+    return null
+  }
+  if (now < (q.coldRetryAt || 0) || !bot.pathfinder || bot.pathfinder.goal || bot.pathfinder.isMoving() || ctx.temporaryEgressGoal ||
+      !entranceReady(bot, q.entry)) return null
+  // With only the saved entrance, recover the supporting cube from the
+  // current hitbox. It may seed a no-edit return search only in this branch.
+  const stand = DIR.map(([dx, dz]) => T.stance(bot, pos.offset(dx, 0, dz)))
+    .find(p => p && dryFullBlock(T.at(bot, T.shift(p, 0, -1))) && lipContact(bot, pos, p))
+  if (!stand) {
+    q.cold = q.search = null
+    return null
+  }
+  const gen = stepGen(ctx)
+  if (!q.cold || q.cold.gen !== gen || !T.same(q.cold.stand, stand) || q.cold.stand.floor !== stand.floor) {
+    q.cold = { stand, gen }
+    q.search = search(stand)
+  }
+  const result = scan(bot, ctx, q, 'return')
+  if (result === null) return true
+  q.search = null
+  if (!result || !coldRouteReady(bot, stand, result.path, q.entry) ||
+      !T.waypoint(bot, ctx, q, stand, now, 'castle-quarry-cold-lip')) {
+    stopColdLip(bot, ctx, q, now)
+    return null
+  }
+  q.plan = result
+  q.walkGoal = ctx.temporaryEgressGoal
+  console.log('castle quarry: rejoining a verified return tread from saved entrance')
+  return true
+}
+
 // An interrupted leg retains only its entrance in the bot's own castle
 // memory. A new process walks a freshly proved route; it never replays cuts.
 function resume(bot, ctx, now, repairReleased) {
   const entry = ctx.castle?.quarryEntrance
+  let q = resumes.get(ctx)
   if (!entry || (ctx.step === 'castlefetch' && ctx.castleFetch?.quarryTrip?.gen === stepGen(ctx)) || !ordinaryStorageWork(ctx) || ctx.retreat || ctx.inShelter ||
       ctx.castle.parked || ctx.toolPrepActive || ctx.castleBuildFlight || ctx.castleFetchInFlight ||
       (ctx.step && !['castle', 'castlefetch', 'gocastle', 'rest'].includes(ctx.step)) ||
       (ctx.body?.owner && !['work', 'idle'].includes(ctx.body.owner)) ||
-      entry.world !== T.identity(bot) || (ctx.castle.fleetProject && !isCurrent(bot, ctx.castle))) return null
+      entry.world !== T.identity(bot) || (ctx.castle.fleetProject && !isCurrent(bot, ctx.castle))) {
+    if (q?.cold && q.bot === bot) stopColdLip(bot, ctx, q, now)
+    return null
+  }
   const pos = T.feet(bot)
-  if (!pos || !bot.entity.onGround) return null
-  let q = resumes.get(ctx)
   const sameReturn = q?.entry === entry && q.bot === bot && q.project === ctx.castle
+  const coldBusy = bot.isSleeping || bot.targetDigBlock || ctx.placeInFlight || ctx.digInFlight || ctx.eatInFlight ||
+    (ctx.home?.ownerRequestedBuild && !ctx.home.built)
+  if (q?.cold && q.bot === bot && (!sameReturn || coldBusy || (q.walkGoal && now >= q.walkUntil))) stopColdLip(bot, ctx, q, now)
+  if (!pos || !bot.entity.onGround) return null
+  if (!sameReturn) {
+    q = { mode: 'return', entry, bot, project: ctx.castle }
+    resumes.set(ctx, q)
+  }
   const start = T.stance(bot, pos)
-  if (!start) return sameReturn ? returnLip(bot, ctx, q, pos, now) : null
+  if (!start) {
+    if (!q.cold && q.walkGoal) return returnLip(bot, ctx, q, pos, now)
+    return coldBusy ? null : coldReturnLip(bot, ctx, q, pos, now)
+  }
+  if (q.cold) {
+    if (!q.walkGoal || q.walkGoal !== ctx.temporaryEgressGoal || q.walkGoal !== bot.pathfinder?.goal ||
+        q.cold.gen !== stepGen(ctx) || !T.same(start, q.cold.stand) || start.floor !== q.cold.stand.floor ||
+        Math.abs(bot.entity.position.y - start.y) >= 0.02 || !entranceReady(bot, entry) ||
+        !coldRouteReady(bot, start, q.plan.path, entry)) {
+      stopColdLip(bot, ctx, q, now)
+      return null
+    }
+    T.clearWalk(bot, ctx)
+    q.cold = q.walkGoal = null
+  }
   if (sameReturn && q.lip) {
     if (ctx.temporaryEgressGoal === q.walkGoal) T.clearWalk(bot, ctx)
     q.plan = q.search = q.lip = null
@@ -1025,10 +1102,6 @@ function resume(bot, ctx, now, repairReleased) {
     T.clearWalk(bot, ctx)
     arrived(bot, ctx)
     return null
-  }
-  if (!sameReturn) {
-    q = { mode: 'return', entry, bot, project: ctx.castle }
-    resumes.set(ctx, q)
   }
   const releasedAt = repairReleased ? takeQuarryRelease(bot, ctx, start) : null
   if (now < (q.retryAt || 0)) {
