@@ -91,6 +91,7 @@ function roomForCut(bot, block, tool = bot.heldItem) {
 function offerFitsPack(bot, offer, ctx, onFull) {
   const items = bot.inventory.items()
   let freeSlots = ctx ? 36 - items.length - Number(reserveCorner(bot, ctx)) : 0
+  let newSlots = 0, missing = null
   const room = new Map()
   for (const it of items) room.set(it.name, (room.get(it.name) || 0) + (it.stackSize || 64) - it.count)
   const { plan } = offer
@@ -104,16 +105,18 @@ function offerFitsPack(bot, offer, ctx, onFull) {
     for (const drop of new Set(tools.map(tool => quarryDrop(b, tool)))) {
       if (!(room.get(drop) > 0)) {
         if (freeSlots <= 0) {
-          onFull?.(drop)
-          return false
+          if (!onFull) return false
+          missing ??= drop
         }
         freeSlots--
+        newSlots++
         room.set(drop, bot.registry?.itemsByName?.[drop]?.stackSize || 64)
       }
       room.set(drop, room.get(drop) - 1)
     }
   }
-  return true
+  if (missing) onFull(missing, newSlots)
+  return !missing
 }
 
 function blockedOfferDrop(bot, ctx, offer) {
@@ -300,22 +303,29 @@ function sourceOpen(bot, ctx, plan) {
   return !T.routeObstruction(bot, plan.path) && !sourceRefusal(bot, ctx, plan, supplyPolicy(bot, ctx))
 }
 
-function supplyAdmission(bot, ctx, pack, report) {
+function supplyAdmission(bot, ctx, pack, report, shortage) {
   let allowed
   const routeOpen = new WeakMap()
+  const open = path => {
+    if (!routeOpen.has(path)) routeOpen.set(path, !T.routeObstruction(bot, path))
+    return routeOpen.get(path)
+  }
   return plan => {
     const refused = sourceRefusal(bot, ctx, plan, allowed ||= supplyPolicy(bot, ctx))
     if (refused) {
       report?.(refused)
       return false
     }
-    if (pack && !offerFitsPack(bot, { plan }, pack === 'reserve' ? ctx : undefined)) {
+    let blocked
+    const full = shortage && ((drop, slots) => { blocked = { drop, slots } })
+    if (pack && !offerFitsPack(bot, { plan }, pack === 'reserve' ? ctx : undefined, full)) {
       report?.('source-drop-does-not-fit')
+      if (blocked && open(plan.path)) shortage(blocked)
       return false
     }
-    if (!routeOpen.has(plan.path)) routeOpen.set(plan.path, !T.routeObstruction(bot, plan.path))
-    if (!routeOpen.get(plan.path)) report?.('source-route-changed')
-    return routeOpen.get(plan.path)
+    if (open(plan.path)) return true
+    report?.('source-route-changed')
+    return false
   }
 }
 
@@ -387,10 +397,11 @@ function approachSearch(bot, ctx, pos) {
   return { ...search(here), foliageSeen: here.foliage, checkedSourceNodes: 0 }
 }
 
-function approachOffer(bot, ctx, scout, pack, stop) {
+function approachOffer(bot, ctx, scout, pack, stop, shortage) {
   const frontier = scout.approach
   const allowed = approachAllowed(bot, ctx)
-  const admit = supplyAdmission(bot, ctx, pack, reason => { scout.rejected = reason })
+  const admit = supplyAdmission(bot, ctx, pack, reason => { scout.rejected = reason },
+    shortage && (blocked => { if (approachPathOpen(bot, ctx, scout.path)) shortage(blocked) }))
   while (performance.now() < stop && frontier.checkedSourceNodes < APPROACH_SOURCE_NODES) {
     if (scout.search) {
       const found = scan(bot, ctx, scout, 'face', admit, stop)
@@ -440,17 +451,24 @@ function supplyOffer(bot, ctx, { now = Date.now(), departure = null, prior = nul
     supplyScouts.set(bot, scout)
   }
   if (scout.result) return scout.result
+  let blocked
+  const shortage = pack === 'reserve' && (candidate => {
+    if (!blocked || candidate.slots < blocked.slots) blocked = candidate
+  })
   // Reject individual candidates while the frontier still exists. Other
   // faces of this very stance may be legal and fit a different drop stack.
-  const found = scout.approach ? approachOffer(bot, ctx, scout, pack, performance.now() + 8)
-    : scan(bot, ctx, scout, 'face', supplyAdmission(bot, ctx, pack, reason => { scout.rejected = reason }))
-  if (found === null) return { state: 'searching', reason: scout.approach ? 'scanning-entrance-approach' : scout.rejected || 'scanning-source-frontier' }
+  const found = scout.approach ? approachOffer(bot, ctx, scout, pack, performance.now() + 8, shortage)
+    : scan(bot, ctx, scout, 'face', supplyAdmission(bot, ctx, pack, reason => { scout.rejected = reason }, shortage))
+  // A fitting result or bench wins this slice. The capacity handoff checks
+  // the next slice before committing to a bank, without waiting for exhaustion.
+  const waiting = blocked && !scout.search?.bench ? { shortage: blocked } : {}
+  if (found === null) return { state: 'searching', reason: scout.approach ? 'scanning-entrance-approach' : scout.rejected || 'scanning-source-frontier', ...waiting }
   if (!found && !scout.approach && scout.leafSeen) {
     scout.approach = approachSearch(bot, ctx, pos)
     if (scout.approach) {
       scout.search = null
       scout.rejected = null
-      return { state: 'searching', reason: 'scanning-entrance-approach' }
+      return { state: 'searching', reason: 'scanning-entrance-approach', ...waiting }
     }
   }
   const limited = scout.approach ? scout.approach.queue.length >= APPROACH_NODES || scout.approach.checkedSourceNodes >= APPROACH_SOURCE_NODES
@@ -461,7 +479,7 @@ function supplyOffer(bot, ctx, { now = Date.now(), departure = null, prior = nul
     : noEntrance ? { state: 'deferred', reason: 'no-outdoor-entrance' } : { state: 'exhausted', reason }
   scout.search = null
   scout.retryAt = now + STALL_MS
-  if (!found) return noEntrance ? scout.result : { ...scout.result, measured: true }
+  if (!found) return noEntrance ? scout.result : { ...scout.result, measured: true, ...waiting }
   return { state: 'ready', offer: { entry: scout.entry, plan: found, world, project: ctx.castle,
     departure: entry && !T.same(pos, entry) ? departure : null, approach: scout.path, prior, pack } }
 }

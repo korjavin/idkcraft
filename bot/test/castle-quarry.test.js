@@ -1319,12 +1319,17 @@ test('normal prep supply can use fresh distinct rock before its previous cooldow
   const first = await failedPrepRoute(f)
   assert.deepEqual(first, f.seam)
   const alternate = f.entry.offset(-1, 0, 0)
+  const blocked = f.entry.offset(1, 0, 0)
+  f.put(blocked, 'diorite')
   f.put(alternate, 'andesite')
+  while (f.items.length < 36) f.items.push({ name: 'bone', count: 64 })
   // Only the fresh rock can be mined; the original witness remains in place.
   for (let i = 0; i < 80 && !f.cuts.length; i++) await f.dispatch()
   assert.equal(castlefetch.holdFor(f.bot, f.ctx, 'stone'), true)
   assert.deepEqual(f.cuts.map(c => c.p), [alternate])
   assert.equal(f.bot.blockAt(first).name, 'andesite')
+  assert.equal(f.bot.blockAt(blocked).name, 'diorite')
+  assert.equal(require('../src/behaviours/stockpile').acquireCapacity(f.ctx, 'stone'), null)
   assert.equal(f.items[1].count, 1)
   for (let i = 0; i < 250 && !isFinished(f.ctx.stepStatus); i++) await f.dispatch(50)
   assert.equal(f.ctx.stepStatus, 'done')
@@ -1436,7 +1441,8 @@ function incompatiblePrepPack(t, partial = true) {
 }
 
 test('ordinary prep banks for a verified incompatible rock drop before cutting the soil route', async t => {
-  for (const partial of [true, false]) await t.test(partial ? 'partial unrelated stacks' : 'no usable partial stack', async t => {
+  for (const layout of ['partial unrelated stacks', 'no usable partial stack',
+    'alternate exposed face', 'alternate soil bench', 'alternate bench with reserve']) await t.test(layout, async t => {
     const env = { ANTHROPIC_API_KEY: 'test-anthropic', TYPESAFE_API_KEY: 'test-typesafe', LLM_CHOOSE: '1', LLM_CHOOSE_MIN_MS: '0' }
     const saved = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]))
     Object.assign(process.env, env)
@@ -1447,8 +1453,27 @@ test('ordinary prep banks for a verified incompatible rock drop before cutting t
       }
     })
     const fetch = t.mock.method(globalThis, 'fetch', async () => { throw Error('unexpected model request') })
-    const f = incompatiblePrepPack(t, partial)
-    const { bot, ctx, items, rock } = f
+    const alternate = layout.startsWith('alternate')
+    const partial = layout === 'partial unrelated stacks'
+    const reserve = layout === 'alternate bench with reserve'
+    const bench = reserve || layout === 'alternate soil bench'
+    const empty = reserve ? 2 : bench ? 1 : 0
+    const f = alternate ? idleQuarry(t, false) : incompatiblePrepPack(t, partial)
+    let rock = f.rock
+    if (alternate) {
+      f.put(f.seam, 'air')
+      f.seam = f.entry.offset(-4, 0, 1)
+      for (let x = -4; x < 0; x++) f.open(f.entry.offset(x, 0, 0))
+      f.put(f.seam, 'andesite')
+      await failedPrepRoute(f)
+      rock = bench ? steppedSeam(f).second : f.entry.offset(1, 0, 0)
+      f.put(rock, 'diorite')
+      if (reserve) f.ctx.home = { built: true, site: f.entry.offset(300, 0, 300) }
+      while (f.items.length < 36 - empty) f.items.push({ name: 'bone', count: 64, stackSize: 64 })
+      f.bot.inventory.emptySlotCount = () => 36 - f.items.length
+      f.bot.tossStack = t.mock.fn()
+    }
+    const { bot, ctx, items } = f
     const chest = f.entry.offset(0, 0, 1)
     f.put(chest, 'chest')
     ctx.castle.siteChest = chest
@@ -1492,17 +1517,23 @@ test('ordinary prep banks for a verified incompatible rock drop before cutting t
       assert.notEqual(decision.action, 'castlefetch', 'capacity must be identified before the quarry dispatches')
       assert.equal(ctx.castle.quarryEntrance, undefined, 'capacity must be identified before the quarry claims an entrance')
     }
-    assert.equal(stockpile.acquireCapacity(ctx, 'stone')?.prepDrop, partial ? 'diorite' : 'dirt')
-    assert.equal(bot.inventory.emptySlotCount(), 0)
+    const hold = stockpile.acquireCapacity(ctx, 'stone')
+    assert.equal(hold?.prepDrop, partial || alternate ? 'diorite' : 'dirt')
+    if (alternate) {
+      assert.equal(hold?.prepSlots, bench ? 2 : 1)
+      assert.equal(stockpile.acquireCanResume(bot, ctx, hold), false)
+    }
+    assert.equal(bot.inventory.emptySlotCount(), empty)
     assert.deepEqual(f.cuts, [])
-    for (let n = 0; n < 60 && !stored.length; n++) await f.dispatch(100, false)
+    for (let n = 0; n < 60 && stockpile.acquireCapacity(ctx, 'stone'); n++) await f.dispatch(100, false)
     assert.ok(stored.some(item => item.name === 'bone'))
     assert.ok(bot.inventory.emptySlotCount() > 0)
     assert.equal(stockpile.acquireCapacity(ctx, 'stone'), undefined)
     for (let n = 0; n < 180 && !items.some(item => item.name === 'diorite'); n++) await f.dispatch(100)
     for (let n = 0; n < 50 && !isFinished(ctx.stepStatus); n++) await f.dispatch(100)
     assert.equal(ctx.stepStatus, 'done')
-    assert.ok(f.cuts.length > 1)
+    assert.ok(f.cuts.length >= (alternate && !bench ? 1 : 2))
+    if (alternate) assert.equal(bot.blockAt(f.seam).name, 'andesite')
     assert.deepEqual(f.cuts.at(-1), { p: rock, name: 'diorite' })
     assert.equal(items.find(item => item.name === 'diorite')?.count, 1)
     assert.ok(bot.entity.onGround)
