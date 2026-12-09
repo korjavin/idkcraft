@@ -4,19 +4,21 @@ const { test } = require('node:test')
 const assert = require('node:assert/strict')
 const { Vec3 } = require('vec3')
 const { setup, names, key } = require('./fixtures/fleet-castle')
+const body = require('../src/body')
 const fleet = require('../src/fleet-castle')
 const record = require('../src/shaft-egress-record')
 const shaft = require('../src/shaft-egress')
 const home = require('../src/behaviours/home')
 const recover = require('../src/behaviours/recover')
 
-test('threatened fleet shelter keeps its chosen exterior and records only the confirmed cap', async t => {
+function nightFixture(t, position) {
   const { client, blocks } = setup(t), { bot, ctx, ticker, item } = client(names[0])
   ticker.work()
   ctx.castle = { ...fleet.publish(bot, fleet.begin(bot), { site: { x: 0, y: 64, z: 0 }, rot: 0, blueprintVersion: 2 }), phase: 'prep' }
   ctx.step = 'shelter'
+  ctx.body = { owner: 'work' }
   Object.assign(bot.game, { minY: -64, height: 384 })
-  bot.entity.position = new Vec3(15.5, 64, 22.5)
+  bot.entity.position = position
   bot.entity.onGround = true
   bot.supportsGuardedDig = true
   bot.time.timeOfDay = 15000
@@ -28,6 +30,17 @@ test('threatened fleet shelter keeps its chosen exterior and records only the co
     const b = read(p), type = bot.registry.blocksByName[b.name]
     return { ...b, stateId: type.defaultState, boundingBox: type.boundingBox }
   }
+  bot.equip = async it => { bot.heldItem = it }
+  return { bot, ctx, ticker, blocks }
+}
+
+async function shelterTick(bot, ctx) {
+  home.shelter(bot, ctx, null, { hostile: true, hostile_distance: 3, hostile_reachable: true })
+  await new Promise(resolve => setImmediate(resolve))
+}
+
+test('threatened fleet shelter keeps its chosen exterior and records only the confirmed cap', async t => {
+  const { bot, ctx, blocks } = nightFixture(t, new Vec3(15.5, 64, 22.5))
   const nearest = home.offCastleSpot(bot, ctx)
   assert.ok(nearest.dawnExit)
   const fringe = new Vec3(nearest.x + 1, nearest.y, nearest.z)
@@ -53,7 +66,6 @@ test('threatened fleet shelter keeps its chosen exterior and records only the co
     blocks.set(key(b.position), 'air')
     bot.entity.position.y--
   }
-  bot.equip = async it => { bot.heldItem = it }
   bot.placeBlock = async (ref, face, { canPlace }) => {
     assert.deepEqual(ref.position.plus(face), cap)
     assert.equal(bot.heldItem.name, 'cobblestone')
@@ -71,10 +83,7 @@ test('threatened fleet shelter keeps its chosen exterior and records only the co
     assert.ok(canPlace())
     blocks.set(key(cap), bot.heldItem.name)
   }
-  for (let i = 0; i < 15 && !ctx.shelter?.dugIn; i++) {
-    home.shelter(bot, ctx, null, { hostile: true, hostile_distance: 3, hostile_reachable: true })
-    await new Promise(resolve => setImmediate(resolve))
-  }
+  for (let i = 0; i < 15 && !ctx.shelter?.dugIn; i++) await shelterTick(bot, ctx)
   assert.equal(ctx.shelter?.dugIn, true)
   const receipt = record.read(bot, '.shelter-shaft-cap')
   assert.equal(receipt?.source, 'server-confirmed')
@@ -85,4 +94,121 @@ test('threatened fleet shelter keeps its chosen exterior and records only the co
     blocks.set(key(cap), changed)
     assert.equal(shaft.plan(bot, ctx, base), null)
   }
+})
+
+function emergencyFixture(t, start) {
+  const { bot, ctx, ticker, blocks } = nightFixture(t, start)
+  ctx.shelter = { dig: {}, bandTried: true, refailTried: true }
+  const actions = []
+  bot.pathfinder.setGoal = function (goal) { this.goal = goal }
+  bot.pathfinder.movements = { canDig: true, allowParkour: true, allow1by1towers: true }
+  bot.dig = async (block, _look, _face, safe, permit) => {
+    assert.ok(safe() && permit.consume())
+    assert.equal(permit.expectedStateId, block.stateId)
+    actions.push(['dig', block.position])
+    blocks.set(key(block.position), 'air')
+    bot.entity.position.y--
+  }
+  bot.placeBlock = async (ref, face, { canPlace }) => {
+    assert.ok(canPlace())
+    const cap = ref.position.plus(face)
+    actions.push(['cap', cap])
+    blocks.set(key(cap), bot.heldItem.name)
+  }
+  return { bot, ctx, ticker, blocks, actions }
+}
+
+test('emergency descent walks past the fleet estate before editing and seals an approved alternate', async t => {
+  const { bot, ctx, actions } = emergencyFixture(t, new Vec3(-0.5, 64, 22.5))
+  const original = bot.entity.position.floored()
+  assert.equal(recover.digInVeto(bot, ctx, 0, 0, 0, true), null, 'the generic terrain veto permits this column')
+  assert.equal(shaft.shelterEstate(bot, ctx)(original.offset(0, -1, 0)), false)
+  await shelterTick(bot, ctx)
+  const goal = bot.pathfinder.goal
+  assert.ok(goal)
+  assert.equal(ctx.shelter.dig.walk.noEdit, true)
+  body.claimBody(bot, ctx, ctx.body.owner)
+  assert.equal(bot.pathfinder.movements.canDig, false)
+  const alternate = new Vec3(goal.x, goal.y, goal.z)
+  const cap = alternate.offset(0, -1, 0)
+  assert.ok(shaft.shelterEstate(bot, ctx)(cap))
+  assert.deepEqual(actions, [])
+  bot.entity.position = alternate.offset(0.5, 0, 0.5)
+  for (let i = 0; i < 10 && !ctx.shelter.dugIn; i++) await shelterTick(bot, ctx)
+  assert.equal(ctx.shelter.dugIn, true)
+  assert.deepEqual(actions, [['dig', cap], ['dig', cap.offset(0, -1, 0)], ['dig', cap.offset(0, -2, 0)], ['cap', cap]])
+  assert.ok(record.read(bot, '.shelter-shaft-cap'))
+})
+
+test('ordinary fleet ticker completes an outside emergency shelter without losing the work lease', async t => {
+  const { bot, ctx, ticker, actions } = emergencyFixture(t, new Vec3(-6.5, 64, 22.5))
+  ctx.stepStatus = 'running'
+  ctx.adoptDone = ctx.autonomous = true
+  bot.entities = { 7: { name: 'phantom', position: bot.entity.position.offset(0, 20, 0) } }
+  for (let i = 0; i < 10 && !ctx.shelter?.dugIn; i++) {
+    await ticker.tick()
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  assert.equal(ctx.shelter.dugIn, true)
+  assert.deepEqual(actions.map(([action]) => action), ['dig', 'dig', 'dig', 'cap'])
+  assert.ok(record.read(bot, '.shelter-shaft-cap'))
+})
+
+test('emergency shelter rechecks estate and body ownership after a walk, before a dig and before a cap', async t => {
+  const claim = (ctx, p) => {
+    ctx.knownCastles = [{ site: { x: p.x, y: p.y, z: p.z }, rot: 0, blueprintVersion: 2 }]
+  }
+  await t.test('new estate while walking leaves the bot free to fight', async t => {
+    const { bot, ctx, actions } = emergencyFixture(t, new Vec3(-0.5, 64, 22.5))
+    await shelterTick(bot, ctx)
+    const { x, y, z } = bot.pathfinder.goal
+    claim(ctx, new Vec3(x, y, z))
+    bot.entity.position = new Vec3(x + 0.5, y, z + 0.5)
+    await shelterTick(bot, ctx)
+    await shelterTick(bot, ctx)
+    assert.deepEqual(actions, [])
+    assert.equal(ctx.inShelter, false)
+    assert.equal(home.shelterOpen(ctx), true)
+    assert.equal(bot.pathfinder.goal, null)
+  })
+  for (const reason of ['new estate', 'flooded ring', 'fight lease']) await t.test(reason + ' during bridge dig wait', async t => {
+    const { bot, ctx, blocks, actions } = emergencyFixture(t, new Vec3(-6.5, 64, 22.5))
+    let checked = false
+    bot.dig = async (block, _look, _face, safe, permit) => {
+      assert.ok(safe())
+      if (reason === 'new estate') claim(ctx, block.position)
+      if (reason === 'flooded ring') blocks.set(key(block.position.offset(-1, 0, 0)), 'water')
+      if (reason === 'fight lease') ctx.body = { owner: 'fight' }
+      assert.equal(permit.consume(), false)
+      checked = true
+      throw Object.assign(new Error('guard cancelled the dig'), { code: 'STALE_INTERACTION' })
+    }
+    await shelterTick(bot, ctx)
+    await shelterTick(bot, ctx)
+    assert.equal(checked, true)
+    assert.deepEqual(actions, [])
+    assert.equal(record.read(bot, '.shelter-shaft-cap'), null)
+    assert.equal(ctx.inShelter, false)
+    assert.equal(home.shelterOpen(ctx), true)
+  })
+  for (const reason of ['after equip', 'before packet', 'lease preemption', 'owner preemption']) await t.test(reason, async t => {
+    const { bot, ctx, blocks, actions } = emergencyFixture(t, new Vec3(-6.5, 64, 22.5))
+    const cap = bot.entity.position.floored().offset(0, -1, 0)
+    const saved = { v: 1, source: 'server-confirmed', owner: bot.username, cap: { x: 7, y: 61, z: -35 } }
+    assert.ok(record.write(bot, '.shelter-shaft-cap', saved))
+    if (reason === 'after equip') bot.equip = async item => { bot.heldItem = item; claim(ctx, cap) }
+    bot.placeBlock = async (_ref, _face, { canPlace }) => {
+      assert.ok(canPlace())
+      if (reason === 'owner preemption') ctx.paused = true
+      else if (reason === 'lease preemption') ctx.body = { owner: 'fight' }
+      else claim(ctx, cap)
+      assert.equal(canPlace(), false)
+      throw new Error('guard cancelled the placement')
+    }
+    for (let i = 0; i < 5; i++) await shelterTick(bot, ctx)
+    assert.deepEqual(actions.map(([action]) => action), ['dig', 'dig', 'dig'])
+    assert.equal(blocks.get(key(cap)), 'air')
+    assert.deepEqual(record.read(bot, '.shelter-shaft-cap'), saved)
+    assert.equal(ctx.shelter.dugIn, undefined)
+  })
 })
