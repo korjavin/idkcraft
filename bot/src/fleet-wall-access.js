@@ -14,12 +14,15 @@ const record = require('./fleet-access-record')
 const route = require('./fleet-wall-route')
 const wallPath = require('./fleet-wall-path')
 const capPermit = require('./fleet-cap-permit')
+const { needsFood } = require('./budget')
 const { geometry, same, vec } = record
 const { air, originalAir, CLUSTER_SIZE, key, xz } = route
 const sessions = new WeakMap()
 const WALK_MS = 15000
 const RETRY_MS = 30000
 const SETTLE_MS = 350
+const PEER_EXIT_STEPS = 3
+const NO_RESERVATIONS = new Set()
 const livingTypes = new Set(['player', 'mob', 'living', 'animal', 'passive', 'hostile', 'water_creature', 'ambient'])
 
 // Keep one spendable structural stone beyond the steps and keep the ordinary
@@ -373,6 +376,96 @@ function descentStand(bot, ctx, job) {
   return next
 }
 
+function peerExitPoint(bot, p, hooks, permit, reserved, corridor) {
+  const floor = bot.blockAt(p.offset(0, -1, 0))
+  const space = [-1, 0, 1].map(dy => p.offset(0, dy, 0))
+  return hooks.safe(bot, p) && stance.fullBlock(floor) &&
+    String(floor.getProperties?.()?.waterlogged) !== 'true' && !/(?:^|_)(?:sand|gravel|concrete_powder)$/.test(floor.name) &&
+    !space.some(q => (reserved.has(key(q)) && !corridor.has(key(q))) || permit?.columns.has(xz(q)) || hooks.estate(q)) &&
+    unoccupied(bot, space.slice(1))
+}
+
+function peerExitPath(bot, st, job, hooks, permit, reserved) {
+  const g = geometry(job)
+  const feet = vec(bot.entity.position).floored()
+  const standingOn = g.steps.find(s => s.stage === 'owned' && exact(bot, s) && same(feet, s.pos.offset(0, 1, 0)))
+  if (!standingOn) return null
+  const climb = job.v === 2 ? usablePath(g) : [g.start, ...g.steps.map(s => s.pos.offset(0, 1, 0))]
+  const index = climb.findIndex(p => same(p, feet))
+  if (index <= 0) return null
+  const descent = climb.slice(0, index + 1).reverse()
+  if (job.v === 2 ? !pathOpen(bot, st, job, hooks, index) :
+    g.steps.slice(0, index).some(s => s.stage !== 'owned' || !exact(bot, s))) return null
+  const corridor = record.reservations(job)
+  if (!descent.every((p, i) => peerExitPoint(bot, p, hooks, permit, reserved, corridor) &&
+      (!i || stance.stepClear(bot, descent[i - 1], p)))) return null
+
+  const queue = [[g.start]], seen = new Set([key(g.start)])
+  for (const path of queue) {
+    const p = path.at(-1)
+    if (path.length > 1 && g.steps.every(s => s.pos.distanceTo(p) > 1.8) &&
+        (p.y <= g.start.y || !blueprint.inFootprint(st, p))) return descent.concat(path.slice(1))
+    if (path.length > PEER_EXIT_STEPS) continue
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) for (const dy of [0, -1]) {
+      const to = p.offset(dx, dy, dz), k = key(to)
+      if (seen.has(k)) continue
+      if (peerExitPoint(bot, to, hooks, permit, reserved, NO_RESERVATIONS) && stance.stepClear(bot, p, to)) {
+        seen.add(k)
+        queue.push([...path, to])
+      }
+    }
+  }
+  return null
+}
+
+function yieldPeerAid(bot, ctx, st, hooks, state, permit) {
+  const walk = ctx.fleetCastleWalk, previous = walk?.peerAid
+  const cancel = () => {
+    if (previous) clearWalk(bot, ctx)
+    return false
+  }
+  if (!active(bot, ctx, st, stepGen(ctx)) || bot.supportsGuardedDig !== true || needsFood(bot) || bot.entity.isInWater ||
+      ctx.retreat || ctx.breath || ctx.eatInFlight || ctx.placeInFlight || ctx.digInFlight ||
+      ctx.buildCellsInFlight || ctx.castleBuildFlight || ctx.castleFetchInFlight || ctx.castleFetchMine ||
+      (walk && !previous) || (bot.pathfinder.goal && bot.pathfinder.goal !== walk?.goal) ||
+      (previous && (walk.project !== st || walk.gen !== stepGen(ctx) || walk.goal !== bot.pathfinder.goal))) return cancel()
+  const { jobs, reserved, error } = state
+  if (error || permit?.error || jobs.some(j => j.owner === bot.username)) return cancel()
+  const feet = vec(bot.entity.position).floored()
+  const job = jobs.find(j => j.owner !== bot.username && j.mode === 'clean' && fleet.role({ username: j.owner }) === 'member' &&
+    (previous ? previous.id === j.id && previous.owner === j.owner && previous.revision === j.revision :
+      geometry(j).steps.some(s => s.stage === 'owned' && same(feet, s.pos.offset(0, 1, 0)))))
+  if (!job || cooling(ctx, job, Date.now()) || (!previous && bot.entity.onGround !== true)) return cancel()
+  const path = previous?.path || peerExitPath(bot, st, job, hooks, permit, reserved)
+  if (!path) return cancel()
+  const now = Date.now()
+  const at = path.findIndex(p => bot.entity.onGround === true && standing(bot, p))
+  if ((at < 0 && !previous) || at === path.length - 1) return cancel()
+  const fromIndex = at >= 0 ? at : previous.target - 1
+  const [from, to] = path.slice(fromIndex)
+  const corridor = record.reservations(job)
+  const states = p => [-1, 0, 1].map(dy => bot.blockAt(p.offset(0, dy, 0))?.stateId)
+  const witness = previous?.witness || path.map(states)
+  if (!path.slice(fromIndex).every((p, i) => peerExitPoint(bot, p, hooks, permit, reserved, corridor) &&
+      states(p).every((state, n) => Number.isSafeInteger(state) && state === witness[fromIndex + i][n]) &&
+      (!i || stance.stepClear(bot, path[fromIndex + i - 1], p)))) return cancel()
+  if (at < 0) {
+    const crossing = [from, to].some(p => p.x === feet.x && p.z === feet.z) && feet.y >= to.y && feet.y <= from.y + 1
+    return previous && crossing && !bot.entity.onGround && now < walk.until ? true : cancel()
+  }
+  go(bot, ctx, st, job, to, hooks)
+  const issued = ctx.fleetCastleWalk
+  if (!issued?.access || !same(issued.goal, to)) return false
+  issued.peerAid = { id: job.id, owner: job.owner, revision: job.revision, path, witness, target: at + 1 }
+  issued.release = () => {
+    if (ctx.fleetCastleWalk !== issued) return
+    if (issued.goal === bot.pathfinder.goal) bot.pathfinder.setGoal(null)
+    if (ctx.castleGoal === issued.goal) ctx.castleGoal = null
+    ctx.fleetCastleWalk = null
+  }
+  return true
+}
+
 function cellAllowed(bot, ctx, st, job, i, hooks) {
   const { steps } = geometry(job)
   const { pos, ref, stand, face } = steps[i]
@@ -622,4 +715,4 @@ function tick(bot, ctx, st, choice, job, hooks) {
   return true
 }
 
-module.exports = { plan, tick, depends, descentStand, cooling }
+module.exports = { plan, tick, depends, descentStand, cooling, yieldPeerAid }

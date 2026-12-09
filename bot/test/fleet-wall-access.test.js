@@ -9,6 +9,7 @@ const blueprint = require('../src/castle')
 const castle = require('../src/behaviours/castle')
 const rec = require('../src/fleet-access-record')
 const util = require('../src/behaviours/util')
+const access = require('../src/fleet-wall-access')
 
 const settle = () => new Promise(resolve => setImmediate(resolve))
 
@@ -491,6 +492,93 @@ test('wall access rechecks a cached covered approach and preserves strict editin
     await f.tick()
     assert.deepEqual(f.edits, [])
     assert.equal(f.job(), null)
+  })
+})
+
+function occupiedPeerAid(t, level) {
+  const f = wall(t, level), owner = f.member()
+  const { bot, ctx } = owner, st = ctx.castle
+  const offer = castle.peek(bot, st, Date.now(), ctx).offer
+  assert.ok(offer?.funded)
+  const job = rec.publish(bot, st, { ...offer.proposal, kit: offer.kit }, null)
+  const g = rec.geometry(job), first = g.steps[0]
+  const cleaning = rec.update(bot, st, job, { mode: 'clean', stages: ['owned', ...job.stages.slice(1).map(() => 'restored')] })
+  f.blocks.set(key(first.pos), first.material)
+  const guest = f.join(names[1])
+  guest.ctx.castle.blocked = st.blocked
+  bot.entity.position = g.landing.offset(0.5, 0, 0.5)
+  guest.bot.entity.position = first.pos.offset(0.5, 1, 0.5)
+  for (const [a, b] of [[owner, guest], [guest, owner]]) {
+    a.bot.entity.onGround = true
+    a.bot.players[b.bot.username] = { username: b.bot.username, entity: b.bot.entity }
+    const read = a.bot.blockAt
+    a.bot.blockAt = p => {
+      const block = read(p)
+      block.shapes = block.boundingBox === 'block' ? [[0, 0, 0, 1, 1, 1]] : []
+      return block
+    }
+  }
+  return { ...f, owner, guest, job: cleaning, geometry: g, first }
+}
+
+test('a guest yields a peer cleaning aid without editing, then its owner restores the original block', async t => {
+  for (const level of [true, false]) await t.test(level ? 'ground start' : 'raised start', async t => {
+    const f = occupiedPeerAid(t, level)
+    const { owner, guest, job, first, geometry } = f
+    assert.ok(access.depends(owner.bot, owner.ctx.castle, job))
+    f.select(guest)
+    await f.tick()
+    assert.equal(key(guest.bot.entity.position), key(geometry.start))
+    assert.ok(guest.ctx.fleetCastleWalk?.peerAid)
+    assert.equal(guest.bot.pathfinder.movements.canDig, false)
+    assert.deepEqual(f.edits, [])
+    for (let i = 0; i < 6 && access.depends(owner.bot, owner.ctx.castle, job); i++) await f.tick()
+    assert.equal(access.depends(owner.bot, owner.ctx.castle, job), false)
+    assert.deepEqual(f.edits, [])
+    const original = rec.read(guest.bot, guest.ctx.castle, job.id)
+    assert.deepEqual(original.stages, job.stages)
+    f.select(owner)
+    for (let i = 0; i < 10 && rec.read(owner.bot, owner.ctx.castle, job.id).mode !== 'finished'; i++) await f.tick()
+    const restored = rec.read(owner.bot, owner.ctx.castle, job.id)
+    assert.equal(restored.mode, 'finished')
+    assert.equal(restored.stages[0], 'restored')
+    assert.deepEqual(f.edits, [['restore', key(first.pos)]])
+    assert.equal(owner.bot.blockAt(first.pos).name, 'air')
+  })
+})
+
+test('a guest leaves the aid alone when there is no verified exit or its work is preempted', async t => {
+  for (const reason of ['water', 'occupied landing', 'new lease', 'changed job stage', 'own work in flight',
+    'late own work', 'late water', 'new project', 'former member']) await t.test(reason, async t => {
+    const f = occupiedPeerAid(t, true)
+    const { guest, owner, geometry, job, first } = f
+    const origin = guest.bot.entity.position.clone()
+    f.select(guest)
+    if (reason === 'water') f.blocks.set(key(geometry.start), 'water')
+    if (reason === 'occupied landing') f.owner.bot.entity.position = geometry.start.offset(0.5, 0, 0.5)
+    if (reason === 'own work in flight') guest.ctx.placeInFlight = true
+    if (['new lease', 'changed job stage', 'late own work', 'late water', 'new project', 'former member'].includes(reason)) {
+      guest.bot.holdPosition = true
+      await f.tick()
+      assert.ok(guest.ctx.fleetCastleWalk?.peerAid)
+      if (reason === 'new lease') guest.ctx.paused = true
+      if (reason === 'late own work') guest.ctx.placeInFlight = true
+      if (reason === 'late water') f.blocks.set(key(guest.ctx.fleetCastleWalk.peerAid.path.at(-1)), 'water')
+      if (reason === 'new project') guest.ctx.castle = { ...guest.ctx.castle, fleetId: 'stale' }
+      if (reason === 'former member') process.env.BOT_FLEET = names.slice(1).join(',')
+      if (reason === 'changed job stage') {
+        f.select(owner)
+        const stages = job.stages.slice()
+        stages[0] = 'conflict'
+        assert.ok(rec.update(owner.bot, owner.ctx.castle, job, { stages }))
+        f.select(guest)
+      }
+    }
+    await f.tick()
+    assert.equal(guest.ctx.fleetCastleWalk?.peerAid, undefined)
+    assert.deepEqual(guest.bot.entity.position, origin)
+    assert.deepEqual(f.edits, [])
+    assert.equal(guest.bot.blockAt(first.pos).name, first.material)
   })
 })
 
