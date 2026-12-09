@@ -431,6 +431,69 @@ test('a ground-level approach uses six empty risers to reach the wall and restor
   for (const step of rec.geometry(f.job()).steps) assert.equal(f.member().bot.blockAt(step.pos).name, 'air')
 })
 
+function groundCoverApproach(t, groundStart, axis) {
+  const f = wall(t, groundStart), { bot, ctx } = f.member()
+  bot.entity.onGround = true
+  const offer = castle.peek(bot, ctx.castle, Date.now(), ctx).offer
+  assert.ok(offer?.funded)
+  const { start } = rec.geometry(offer.proposal)
+  const to = axis === 'x' ? [-1, 0] : [0, 1]
+  const floorY = groundStart ? start.y : start.y - 1
+  const cover = new Vec3(start.x + to[0], floorY, start.z + to[1])
+  const origin = cover.offset(to[0], 0, to[1])
+  f.blocks.set(key(cover), 'leaf_litter')
+  // Only the covered exit from the worker's initial cell is open.
+  for (const [dx, dz] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) {
+    const side = origin.offset(dx, 0, dz)
+    if (side.equals(cover)) continue
+    f.blocks.set(key(side), 'fern')
+  }
+  const read = bot.blockAt
+  bot.blockAt = p => {
+    const b = read(p)
+    if (['leaf_litter', 'fern'].includes(b.name)) return { ...b, boundingBox: 'empty', shapes: [] }
+    return { ...b, shapes: b.boundingBox === 'block' ? [[0, 0, 0, 1, 1, 1]] : [] }
+  }
+  bot.entity.position = origin.offset(0.5, 0, 0.5)
+  ctx.castlePrep = null
+  return { ...f, bot, ctx, start, cover, origin }
+}
+
+test('ordinary wall access crosses ground cover from level and rising approaches, lays masonry, and restores every aid', async t => {
+  for (const [label, level, axis] of [['level', true, 'z'], ['rising', false, 'x']]) await t.test(label, async t => {
+    const f = groundCoverApproach(t, level, axis)
+    const offer = castle.peek(f.bot, f.ctx.castle, Date.now(), f.ctx).offer
+    assert.ok(offer?.funded)
+    assert.equal(f.job(), null)
+    for (let i = 0; i < 80 && f.job()?.mode !== 'finished'; i++) await f.tick()
+    assert.equal(f.job()?.mode, 'finished')
+    assert.deepEqual(f.edits.filter(([action]) => action === 'structure'), [['structure', key(f.target)]])
+    assert.ok(f.job().stages.every(stage => stage === 'restored'))
+    assert.equal(f.bot.blockAt(f.cover).name, 'leaf_litter')
+    for (const { pos } of rec.geometry(f.job()).steps) assert.equal(f.bot.blockAt(pos).name, 'air')
+  })
+})
+
+test('wall access rechecks a cached covered approach and preserves strict editing stances', async t => {
+  for (const reason of ['wet', 'head obstructed', 'missing floor', 'hazardous floor', 'peer', 'new estate',
+    'litter on action stance', 'stock spent', 'stopped']) await t.test(reason, async t => {
+    const f = groundCoverApproach(t, false, 'x')
+    assert.ok(castle.peek(f.bot, f.ctx.castle, Date.now(), f.ctx).offer?.funded)
+    if (reason === 'wet') f.blocks.set(key(f.cover), 'water')
+    if (reason === 'head obstructed') f.blocks.set(key(f.cover.offset(0, 1, 0)), 'stone')
+    if (reason === 'missing floor') f.blocks.set(key(f.cover.offset(0, -1, 0)), 'air')
+    if (reason === 'hazardous floor') f.blocks.set(key(f.cover.offset(0, -1, 0)), 'magma_block')
+    if (reason === 'peer') f.bot.players.peer = { username: 'peer', entity: { type: 'player', position: f.cover.offset(0.5, 0, 0.5) } }
+    if (reason === 'new estate') f.ctx.knownCastles = [{ site: f.cover, rot: 0, blueprintVersion: 2, phase: 'complete' }]
+    if (reason === 'litter on action stance') f.blocks.set(key(f.start), 'leaf_litter')
+    if (reason === 'stock spent') f.member().item.count = castle.reserveOf('stone')
+    if (reason === 'stopped') f.ctx.paused = true
+    await f.tick()
+    assert.deepEqual(f.edits, [])
+    assert.equal(f.job(), null)
+  })
+})
+
 function addOtherWall(f, st) {
   const { at } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
   const target = f.p(18, 7, 35)

@@ -12,6 +12,7 @@ const record = require('../src/fleet-access-record')
 const access = require('../src/fleet-wall-access')
 const route = require('../src/fleet-wall-route')
 const wallPath = require('../src/fleet-wall-path')
+const { fullBlock, dryLeafLitter } = require('../src/fleet-stone-stance')
 
 const settle = () => new Promise(resolve => setImmediate(resolve))
 
@@ -117,6 +118,32 @@ test('discovery sees blueprint targets through the native Vec3-only block reader
   assert.ok(proposal.target)
   assert.deepEqual(record.geometry(proposal).landing, left.g.landing)
   assert.equal(proposal.stages.length, 4)
+})
+
+test('a turned wall keeps its verified masonry sequence across a covered approach', t => {
+  const f = fixture(t), { first, st, left } = f, { bot } = first
+  const start = left.g.start
+  const cover = start.offset(1, 0, 0)
+  const origin = cover.offset(0, 0, -1)
+  for (const p of [origin, cover]) f.blocks.set(key(p.offset(0, -1, 0)), 'grass_block')
+  f.blocks.set(key(cover), 'leaf_litter')
+  const read = bot.blockAt
+  bot.blockAt = p => {
+    const b = read(p)
+    return b.name === 'leaf_litter' ? { ...b, boundingBox: 'empty', shapes: [] } : b
+  }
+  bot.entity.position = origin.offset(0.5, 0, 0.5)
+  const area = { visited: new Map([[key(origin), null], [key(cover), origin], [key(start), cover]]) }
+  const hooks = f.hooks(left, 32)
+  const policy = { columns: new Set() }
+  assert.equal(route.findPath(bot, st, area, hooks.columns, policy, hooks), null)
+  hooks.transit = (b, p) => hooks.safe(b, p) || (dryLeafLitter(b.blockAt(p)) &&
+    b.blockAt(p.offset(0, 1, 0)).name === 'air' && fullBlock(b.blockAt(p.offset(0, -1, 0))))
+  const proposal = route.findPath(bot, st, area, hooks.columns, policy, hooks)
+  assert.ok(proposal)
+  assert.deepEqual(record.geometry(proposal).landing, left.g.landing)
+  assert.equal(route.pathTargets(bot, st, proposal, hooks, new Set()).length, 5)
+  assert.equal(route.findPath(bot, st, area, hooks.columns, policy, hooks, new Set([key(cover.offset(0, 1, 0))])), null)
 })
 
 test('an active builder still permits a disjoint unfunded forecast, with fresh cluster verification', t => {

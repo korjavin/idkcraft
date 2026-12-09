@@ -101,6 +101,14 @@ function cleanupVisible(bot, job, placement) {
   return true
 }
 
+function approachClear(bot, area, start, hooks, reserved) {
+  const transit = hooks.transit || hooks.safe
+  const clear = (b, p) => (!reserved.size || [-1, 0, 1].every(dy => !reserved.has(key(p.offset(0, dy, 0))))) && transit(b, p)
+  // Ground cover may be crossed on the approach. Working from the first
+  // stair stance still requires its original strict footing.
+  return !!area && hooks.safe(bot, start) && stance.routeClear(bot, area, bot.entity.position, start, clear)
+}
+
 // Candidate landing and supports must already be permanent. Only the empty
 // steps are new, and each has a reachable click from the preceding stance.
 function find(bot, st, area, columns, policy, hooks, reserved = new Set()) {
@@ -109,8 +117,6 @@ function find(bot, st, area, columns, policy, hooks, reserved = new Set()) {
   const decor = blueprint.decorPlan(st.site, st.rot, st.blueprintVersion).at
   const stone = p => at.get(key(p))?.kind === 'stone' && blueprint.isStone(bot.blockAt(p)?.name)
   const allowed = p => !columns.has(xz(p)) && !policy?.columns.has(xz(p))
-  const safePath = reserved.size ? (b, p) => !reserved.has(key(p)) && !reserved.has(key(p.offset(0, -1, 0))) &&
-    !reserved.has(key(p.offset(0, 1, 0))) && hooks.safe(b, p) : hooks.safe
   const pos = bot.entity.position
   const destinations = cells.filter(c => c.kind === 'stone' && c.dy > 1 && !columns.has(xz(c)) && air(bot.blockAt(record.vec(c))) && stone(record.vec(c).offset(0, -1, 0)))
   destinations.sort((a, b) => a.y - b.y || record.vec(a).distanceSquared(pos) - record.vec(b).distanceSquared(pos) || a.idx - b.idx)
@@ -148,7 +154,7 @@ function find(bot, st, area, columns, policy, hooks, reserved = new Set()) {
               pos.y >= st.site.y && !hooks.estate(pos) && blueprint.inFootprint(st, pos) && stone(ref) && originalAir(bot, route, bot.blockAt(pos)) &&
               air(bot.blockAt(pos.offset(0, 1, 0))) && air(bot.blockAt(pos.offset(0, 2, 0))) &&
               air(bot.blockAt(stand.offset(0, 2, 0))) && stance.seesFace(bot, stand.offset(0.5, 0, 0.5), ref, face))) continue
-          if (!stance.routeClear(bot, area, pos, start, safePath)) continue
+          if (!approachClear(bot, area, start, hooks, reserved)) continue
           if (!extended) return route
           if (!allowed(middle) || hooks.estate(middle) || !hooks.safe(bot, middle) || !blueprint.inFootprint(st, floors[0])) continue
           const witness = continuationWitness(bot, st, route)
@@ -232,8 +238,7 @@ function findPath(bot, st, area, columns, policy, hooks, reserved = new Set()) {
   for (let i = 0; i < queue.length && i < 5000; i++) {
     const n = queue[i], u = n.p, current = shape(u)
     if (current.built && n.aids && area.visited.has(key(u))) {
-      const walkable = (b, p) => [-1, 0, 1].every(dy => !reserved.has(key(p.offset(0, dy, 0)))) && hooks.safe(b, p)
-      if ((!best || n.aids <= best.aids.length) && stance.routeClear(bot, area, pos, u, walkable)) consider(n)
+      if ((!best || n.aids <= best.aids.length) && approachClear(bot, area, u, hooks, reserved)) consider(n)
       continue
     }
     if (n.depth >= wallPath.MAX_EDGES) continue
@@ -254,4 +259,4 @@ function findPath(bot, st, area, columns, policy, hooks, reserved = new Set()) {
   return proposal
 }
 
-module.exports = { find, findPath, pathTargets, productiveTargets, cleanupVisible, continuationWitness, canBuildFromLanding, landingTargets, originalAir, CLUSTER_SIZE, air, key, xz }
+module.exports = { find, findPath, approachClear, pathTargets, productiveTargets, cleanupVisible, continuationWitness, canBuildFromLanding, landingTargets, originalAir, CLUSTER_SIZE, air, key, xz }

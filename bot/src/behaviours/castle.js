@@ -1145,12 +1145,13 @@ function nearestPrep(bot, live) {
 
 // Prep candidates share physical columns. A denied log or top cut must
 // never expose the next block underneath it to the picker.
-function accessHooks(bot, ctx, st, columns, policy) {
+function accessHooks(bot, ctx, st, columns, policy, access) {
   const estates = policy || {}
   const stand = (c, p) => independentStoneStand(bot, st, c, p, columns)
   return {
     columns,
     safe: safeStoneStand,
+    transit: access && constructionWalkStand(bot, ctx, access, policy, estates),
     gate: c => st.blocked?.[bkey(st, c.idx)]?.until > Date.now() || st.blocked?.[bkey(st, c.idx)]?.retired || independentStoneGate(bot, st, c),
     stand,
     landing: (c, p) => {
@@ -1277,7 +1278,7 @@ function fleetPrepChoice(bot, ctx, st, list, now) {
   if (!waiting && optional) { waiting = optional; reason = 'optional yard grading' }
   if (ctx.castlePrep) ctx.castlePrep.departure = waiting && !job && !(ctx.castlePrep.departureRetryAt > now) ? projectDeparture(bot, ctx, access, policy) : null
   let independent = waiting && independentStructure(bot, ctx, st, columns, now, access, policy)
-  const hooks = accessHooks(bot, ctx, st, columns, policy)
+  const hooks = accessHooks(bot, ctx, st, columns, policy, access)
   let offer = !optional && waiting && wallAccess.plan(bot, ctx, st, independent, columns, policy, hooks, access, now)
   if (waiting && !offer && !independent.funded) {
     independent = gradeFenceChoice(bot, ctx, st, columns, access, policy, now) || independent
