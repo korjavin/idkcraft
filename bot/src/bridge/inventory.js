@@ -84,6 +84,7 @@ function makeItem(bot, wire) {
     try { item.enchants = wire.enchantments.map((e) => ({ name: stripMcPrefix(e.name), lvl: e.level })) } catch (_) { /* unknown enchant: reads empty */ }
   }
   if (typeof wire.customName === 'string' && wire.customName) item.customName = wire.customName
+  if (typeof wire.hasCustomComponents === 'boolean') item.hasCustomComponents = wire.hasCustomComponents
   return item
 }
 

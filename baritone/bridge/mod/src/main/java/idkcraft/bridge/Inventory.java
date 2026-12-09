@@ -366,6 +366,7 @@ public final class Inventory {
         m.put("count", stack.getCount());
         m.put("damage", stack.getMaxDamage() > 0 ? stack.getDamageValue() : 0);
         m.put("maxDamage", stack.getMaxDamage());
+        m.put("hasCustomComponents", !stack.getComponentsPatch().isEmpty());
         List<Map<String, Object>> ench = new ArrayList<>();
         for (var e : stack.getEnchantments().entrySet()) {
             Holder<Enchantment> holder = e.getKey();
@@ -388,7 +389,7 @@ public final class Inventory {
 
     static String fingerprint(Map<String, Object> m) { // neuc.11: Windows reuses it
         return m.get("name") + "|" + m.get("count") + "|" + m.get("damage") + "|"
-                + m.get("enchantments") + "|" + m.get("customName");
+                + m.get("enchantments") + "|" + m.get("customName") + "|" + m.get("hasCustomComponents");
     }
 
     private static int requiredInt(JsonObject params, String key) throws Rpc.RpcException {

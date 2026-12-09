@@ -5,7 +5,7 @@ const blueprint = require('../castle')
 const fleetCastle = require('../fleet-castle')
 const { isFinished, stepGen } = require('../step')
 const { INTERACT_REACH, capacitySlots, invItems, ordinaryStorageWork } = require('./packroom')
-const { inHouseFootprint } = require('./util')
+const { inHouseFootprint, isOwnComposter } = require('./util')
 
 // Vanilla compost inputs with no ordinary provisioning role in this pass.
 const ORGANIC = new Set([
@@ -19,11 +19,24 @@ const OUTPUT_WAIT_MS = 700
 const UNCONFIRMED_RETRY_MS = 5000
 const attempts = new WeakMap()
 
-const plain = item => !item.customName && !item.nbt
+const plain = item => item.hasCustomComponents === false && !item.customName && !item.nbt
 const eligible = item => item && ORGANIC.has(item.name) && plain(item) && item.count > 0
-const sameHand = (live, before) => live == null ? before == null : !!before &&
-  live.slot === before.slot && live.type === before.type && live.name === before.name &&
-  live.count === before.count && live.customName === before.customName
+
+function handState(item) {
+  if (!item) return null
+  return {
+    name: item.name, type: item.type, slot: item.slot, count: item.count,
+    customName: item.customName || null, hasCustomComponents: item.hasCustomComponents,
+  }
+}
+
+function sameHand(item, snapshot) {
+  const live = handState(item)
+  if (!live || !snapshot) return live === snapshot
+  return live.name === snapshot.name && live.type === snapshot.type &&
+    live.slot === snapshot.slot && live.count === snapshot.count &&
+    live.customName === snapshot.customName && live.hasCustomComponents === snapshot.hasCustomComponents
+}
 
 function total(bot, name) {
   const items = bot.inventory.items()
@@ -48,7 +61,8 @@ function permitted(bot, ctx, at) {
 function readLevel(bot, at) {
   const block = bot.blockAt(at)
   if (block?.name !== 'composter' || !Number.isInteger(block.stateId)) return null
-  const level = block.getProperties?.()?.level
+  const raw = block.getProperties?.()?.level
+  const level = typeof raw === 'string' && /^[0-8]$/.test(raw) ? Number(raw) : raw
   return Number.isInteger(level) && level >= 0 && level <= 8 ? { block, level } : null
 }
 
@@ -57,7 +71,9 @@ function usable(bot, ctx, at) {
   const distance = Math.hypot(pose.x - at.x - 0.5, pose.y + (bot.entity.eyeHeight ?? 1.62) - at.y - 0.5, pose.z - at.z - 0.5)
   if (distance > INTERACT_REACH || !permitted(bot, ctx, at)) return null
   const state = readLevel(bot, at)
-  return state && bot.canSeeBlock(state.block) ? state : null
+  // The footprint authorizes work in the area. The placement ledger
+  // separately establishes permission to use this particular station.
+  return state && isOwnComposter(bot, ctx, state.block) && bot.canSeeBlock(state.block) ? state : null
 }
 
 function canCollect(bot, at) {
@@ -103,8 +119,8 @@ async function compost(bot, ctx, at, allowance, attempt, alive) {
     if (collecting ? !canCollect(bot, at) : !input) return
     const { x, y, z } = bot.entity.position
     if (!collecting) await bot.equip(input, 'hand')
-    const hand = bot.heldItem && { ...bot.heldItem }
-    if (!collecting && (!eligible(hand) || hand.name !== input.name || hand.type !== input.type)) return
+    const hand = handState(bot.heldItem)
+    if (!collecting && (!eligible(bot.heldItem) || hand.name !== input.name || hand.type !== input.type)) return
     const name = collecting ? 'bone_meal' : input.name
     const before = total(bot, name)
     if (before == null || (before < 1 && !collecting) || !alive()) return
@@ -114,7 +130,8 @@ async function compost(bot, ctx, at, allowance, attempt, alive) {
       reply = await bot.activateBlock(state.block, undefined, undefined, { canActivate: () => {
         const p = bot.entity?.position
         if (!p || !alive() || Math.hypot(p.x - x, p.y - y, p.z - z) >= 0.1 ||
-            !sameHand(bot.heldItem, hand) || total(bot, name) !== before ||
+            !sameHand(bot.heldItem, hand) ||
+            (!collecting && !eligible(bot.heldItem)) || total(bot, name) !== before ||
             usable(bot, ctx, at)?.block.stateId !== stateId || (collecting && !canCollect(bot, at))) return false
         sent = true
         return true
@@ -124,6 +141,7 @@ async function compost(bot, ctx, at, allowance, attempt, alive) {
     const confirmed = await observe(bot, at, name, before, state.level, collecting, alive)
     if (!confirmed || reply?.ok !== true || /^(?:fail|pass)\b/i.test(reply.result)) {
       attempt.retryAt = Date.now() + UNCONFIRMED_RETRY_MS
+      if (!confirmed) attempt.unconfirmed = { name, before, stateId }
       return
     }
     if (!collecting) allowance.set(name, allowance.get(name) - 1)
@@ -141,13 +159,16 @@ function startComposting(bot, ctx, depositPlan) {
   if (!Number.isInteger(type)) return false
   const at = bot.findBlocks({ matching: type, maxDistance: INTERACT_REACH + 1, count: 8 }).find(p => {
     const state = usable(bot, ctx, p)
+    const uncertain = last?.unconfirmed
+    if (uncertain && p.equals(last.at) && state?.block.stateId === uncertain.stateId &&
+        total(bot, uncertain.name) === uncertain.before) return false
     return state && (state.level < 7 || (state.level === 8 && canCollect(bot, p)))
   })
   if (!at) return false
   const allowance = new Map()
   for (const { name, count } of depositPlan(bot, ctx)) if (ORGANIC.has(name)) allowance.set(name, (allowance.get(name) || 0) + count)
   if (!invItems(bot).some(item => eligible(item) && allowance.get(item.name) > 0)) return false
-  const attempt = { gen }
+  const attempt = { gen, at }
   attempts.set(ctx, attempt)
   const dimension = bot.game?.dimension
   const alive = () => ctx.stockpileInFlight && bot.game?.dimension === dimension && active(bot, ctx, gen)
