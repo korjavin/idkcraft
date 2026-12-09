@@ -1234,6 +1234,98 @@ test('ordinary dawn exits a confirmed shallow shaft without disturbing its origi
   assert.deepEqual(pending.at(-1), ['place', cap.y, 'cobblestone'])
 })
 
+function coveredFixture(t, points) {
+  const f = fixture(t, cap.y - 2)
+  const { bot, ctx, inventory, blocks } = f
+  const kinds = { leaf_litter: 21, birch_leaves: 22, water: 23 }
+  const blockAt = bot.blockAt
+  bot.blockAt = p => {
+    const b = blockAt(p)
+    if (b.name === 'leaf_litter') return { ...b, stateId: kinds.leaf_litter, boundingBox: 'empty', shapes: [] }
+    return { ...b, stateId: b.stateId ?? kinds[b.name], shapes: b.name === 'air' ? [] : [[0, 0, 0, 1, 1, 1]] }
+  }
+  const top = cap.offset(0, 1, 0)
+  const route = points.map(([dx, dz]) => top.offset(dx, 0, dz))
+  const opening = [top, ...route]
+  for (let x = -6; x <= 6; x++) for (let z = -6; z <= 6; z++) {
+    if (!opening.some(p => p.equals(top.offset(x, 0, z)))) blocks.set(key(top.offset(x, 0, z)), 'stone')
+  }
+  for (const p of opening.slice(0, -1)) blocks.set(key(p.offset(0, 2, 0)), 'birch_leaves')
+  blocks.set(key(route[1]), 'leaf_litter')
+  ctx.step = 'castle'
+  ctx.stepStatus = 'running'
+  ctx.adoptDone = ctx.autonomous = true
+  inventory.cobblestone = 1
+  return { ...f, route }
+}
+
+test('ordinary dawn climbs and restores its covered cap from two connected outdoor routes', async t => {
+  for (const [label, points] of [
+    ['straight then around canopy', [[1, 0], [2, 0], [2, 1], [3, 1]]],
+    ['turn beside sheltered opening', [[0, -1], [-1, -1], [-2, -1], [-2, -2]]],
+  ]) await t.test(label, async t => {
+    const { bot, ctx, ticker, blocks, route, pending, authorize } = coveredFixture(t, points)
+    const base = bot.entity.position.floored()
+    const original = new Map(blocks)
+    assert.equal(shaft.plan(bot, ctx, base), null)
+    authorize()
+    const job = shaft.plan(bot, ctx, base)
+    assert.ok(shaft.valid(job))
+    assert.deepEqual(job.coveredRoute.map(key), route.map(key))
+    assert.equal(shaft.valid({ ...job, coveredRoute: [...job.coveredRoute.slice(0, 2), job.coveredRoute.at(-1)] }), false)
+    await tickUntil(ticker, () => pending.length && !record.read(bot, file))
+    assert.deepEqual(bot.entity.position.floored(), route[1])
+    assert.equal(bot.entity.onGround, true)
+    assert.deepEqual(blocks, original)
+    assert.deepEqual(pending, [
+      ['dig', cap.y, 'cobblestone'],
+      ['place', base.y, 'dirt'],
+      ['place', base.y + 1, 'dirt'],
+      ['dig', base.y, 'dirt'],
+      ['place', cap.y, 'dirt'],
+      ['dig', base.y + 1, 'dirt'],
+      ['dig', cap.y, 'dirt'],
+      ['place', cap.y, 'cobblestone'],
+    ])
+    assert.equal(enclosed.tick(bot, ctx, Date.now(), undefined, true), false)
+  })
+})
+
+test('covered cap cannot open with a missing or changed authority, obstacle, hazard or confined route', async t => {
+  const points = [[1, 0], [2, 0], [2, 1], [3, 1]]
+  for (const reason of ['owner', 'cap', 'estate', 'wet', 'headroom', 'footing', 'sealed', 'occupied']) await t.test(reason, t => {
+    const { bot, ctx, blocks, route, authorize } = coveredFixture(t, points)
+    const receiptFile = '.shelter-shaft-cap'
+    authorize()
+    const base = bot.entity.position.floored()
+    assert.ok(shaft.plan(bot, ctx, base)?.coveredRoute)
+    if (reason === 'owner') assert.ok(record.write(bot, receiptFile, { ...record.read(bot, receiptFile), owner: 'another-bot' }))
+    if (reason === 'cap') blocks.set(key(cap), 'stone')
+    if (reason === 'estate') ctx.knownCastles = [{ ...ctx.castle, site: { x: cap.x, y: 64, z: cap.z } }]
+    if (reason === 'wet') blocks.set(key(route[2]), 'water')
+    if (reason === 'headroom') blocks.set(key(cap.offset(0, 2, 0)), 'birch_leaves')
+    if (reason === 'footing') blocks.set(key(route[2].offset(0, -1, 0)), 'air')
+    if (reason === 'sealed') blocks.set(key(route.at(-1).offset(0, 2, 0)), 'birch_leaves')
+    if (reason === 'occupied') bot.players.peer = { entity: { position: route[2].offset(0.5, 0, 0.5) } }
+    assert.equal(shaft.plan(bot, ctx, base), null)
+  })
+  await t.test('outlet closes just before dispatch', async t => {
+    const { bot, ctx, blocks, route, authorize } = coveredFixture(t, points)
+    authorize()
+    let checked = false
+    bot.dig = async (_b, _look, _face, safe, permit) => {
+      assert.ok(safe())
+      blocks.set(key(route.at(-1).offset(0, 2, 0)), 'birch_leaves')
+      assert.equal(permit.consume(), false)
+      checked = true
+    }
+    await advance(bot, ctx, Date.now())
+    assert.equal(checked, true)
+    assert.equal(blocks.get(key(cap)), 'cobblestone')
+    assert.equal(record.read(bot, file).opened, false)
+  })
+})
+
 test('a shaft centers above its unchanged footing before opening a cap at a hitbox edge', async t => {
   const { bot, ctx, pending, inventory, authorize } = fixture(t, cap.y - 2)
   bot.entity.position = new Vec3(cap.x + 0.3, cap.y - 2, cap.z + 0.37)
