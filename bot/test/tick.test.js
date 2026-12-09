@@ -89,6 +89,7 @@ describe('ticker stage timing', () => {
   it('separates real work facts, dispatch and post from scheduler lateness', async () => {
     const metrics = require('../src/metrics')
     const metric = metrics.client.register.getSingleMetric('idkcraft_bot_runtime_stage_seconds_total')
+    const histogram = metrics.client.register.getSingleMetric('idkcraft_bot_work_tick_stage_duration_seconds')
     const counters = async () => Object.fromEntries((await metric.get()).values.map(v =>
       [v.labels.stage + '/' + v.labels.clock, v.value]))
     const before = await counters()
@@ -110,7 +111,41 @@ describe('ticker stage timing', () => {
         assert.ok(after[stage + '/cpu'] >= (before[stage + '/cpu'] || 0), stage)
       }
       assert.equal(after['timer_late/wall'], before['timer_late/wall'])
+      const { values } = await histogram.get()
+      assert.ok(values.some(v => v.metricName.endsWith('_count') && v.labels.stage === 'facts:castle' && v.value > 0))
     } finally { ticker.destroy() }
+  })
+  it('records one observation per work tick and sums repeated fact reads', async t => {
+    const { client, startTickTiming } = require('../src/metrics')
+    const histogram = client.register.getSingleMetric('idkcraft_bot_work_tick_stage_duration_seconds')
+    const observations = async (suffix) => Object.fromEntries((await histogram.get()).values
+      .filter(v => v.metricName.endsWith(suffix)).map(v => [v.labels.stage, v.value]))
+    const before = await observations('_count')
+    const sumsBefore = await observations('_sum')
+    let clock = performance.now()
+    t.mock.method(performance, 'now', () => clock)
+    const tick = startTickTiming(100)
+    tick.enter('facts:inventory')
+    clock += 50
+    tick.enter('facts:castle')
+    clock += 100
+    tick.enter('decision')
+    clock += 100
+    tick.enter('facts:castle')
+    clock += 150
+    tick.enter('decision')
+    clock += 100
+    tick.finish()
+    const idle = startTickTiming(100)
+    idle.finish()
+    const after = await observations('_count')
+    const sumsAfter = await observations('_sum')
+    for (const [stage, seconds] of Object.entries({
+      tick: 0.5, timer_late: 0.1, facts: 0.3, 'facts:inventory': 0.05, 'facts:castle': 0.25
+    })) {
+      assert.equal(after[stage] - (before[stage] || 0), 1, stage)
+      assert.ok(Math.abs(sumsAfter[stage] - (sumsBefore[stage] || 0) - seconds) < 1e-8, stage)
+    }
   })
   it('rate-limits slow tick logs and records each late timer separately', async t => {
     const metrics = require('../src/metrics')
