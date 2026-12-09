@@ -10,7 +10,7 @@ const { terrain: T, reachedEntrance, takeQuarryRelease } = require('./temporary-
 const { fullBlock } = require('./block-shape')
 const memory = require('./memory')
 const castle = require('./castle')
-const { stepGen } = require('./step')
+const { stepGen, resetIdleRun } = require('./step')
 const { isCurrent } = require('./fleet-castle')
 const { ordinaryStorageWork, reserveCorner } = require('./behaviours/packroom')
 const { isParked } = require('./castle-park')
@@ -840,7 +840,7 @@ function tick(bot, ctx, f, need, batchReady, now = Date.now()) {
     if (q.mode === 'face' && now >= q.search.until) {
       console.log(`castle quarry: face-search expired scanned=${q.search.furthest ?? 0}`)
       // Give a newly started return its own idle window.
-      ctx.idleRun = null
+      resetIdleRun(ctx)
       returnTrip(bot, ctx, q, gain > 0 ? 'done' : 'failed:quarry-idle')
       return 'running'
     }
