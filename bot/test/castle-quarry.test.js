@@ -1474,6 +1474,68 @@ test('ordinary prep draws from a stocked chest without a quarry, banking a full 
   assert.deepEqual(f.cuts, [])
 })
 
+function stockedFootpath(t, shaded) {
+  const f = idleQuarry(t, false)
+  const { bot, ctx, entry } = f
+  f.put(f.seam, 'air')
+  const route = shaded ? [[0, 0, 0], [-1, -1, 0], [-1, -2, 1], [0, -3, 1], [1, -3, 1], [2, -3, 1], [3, -3, 1]]
+    : [[0, 0, 0], [1, 0, 0], [2, 0, 0], [3, 0, 0], [4, 0, 0], [5, 0, 0]]
+  const feet = route.map(xyz => entry.offset(...xyz))
+  for (const p of feet) f.open(p)
+  for (const [i, p] of feet.entries()) f.put(p.offset(0, -1, 0), shaded && i < 2 ? 'acacia_log' : 'grass_block')
+  if (shaded) f.put(feet[5], 'leaf_litter')
+  const chest = feet.at(-1).offset(shaded ? 1 : 2, 0, shaded ? -1 : 0)
+  f.put(chest, 'barrel')
+  useExactBlocks(f)
+  bot.canSeeBlock = function (block) {
+    // A witness on the final dry platform can see the stock; the approach
+    // cannot complete by treating a log top as a workstation.
+    return block.position.equals(chest) && this.entity.position.floored().equals(feet.at(-1))
+  }
+  ctx.castle.siteChest = chest
+  castlefetch.snapshotChest(ctx, k(chest), { cobblestone: 64 })
+  const draw = bot.openChest = t.mock.fn(async block => {
+    assert.ok(block.position.equals(chest))
+    return {
+      containerItems: () => [{ name: 'cobblestone', count: 64, type: bot.registry.itemsByName.cobblestone.id }],
+      async withdraw(_type, _meta, count) { f.items.push({ name: 'cobblestone', count }) },
+      close() {},
+    }
+  })
+  return { ...f, feet, chest, draw }
+}
+
+test('a protected prep wait follows only a witnessed no-edit route to known stock', async t => {
+  for (const shaded of [true, false]) await t.test(shaded ? 'dry logs and litter on a descent' : 'level dry ground', async t => {
+    const f = stockedFootpath(t, shaded)
+    const wait = await f.dispatch(0, false)
+    assert.equal(wait.action, 'castlefetch')
+    assert.ok(f.ctx.castleFetch.prepSupply.offer.chest.at.equals(f.chest))
+    assert.equal(f.draw.mock.callCount(), 0)
+    for (let i = 0; i < 20 && !f.draw.mock.callCount(); i++) await f.dispatch(1000)
+    assert.ok(f.draw.mock.callCount() > 0)
+    assert.ok(f.items.some(item => item.name === 'cobblestone' && item.count > 0))
+    assert.deepEqual(f.goals.map(g => k(g.p)), f.feet.slice(1).map(k))
+    assert.ok(f.goals.every(g => g.flags.allowBreak === 'false' && g.flags.allowPlace === 'false'))
+    assert.deepEqual(f.cuts, [])
+    assert.equal(f.ctx.castle.quarryEntrance, undefined)
+  })
+})
+
+test('a changed stock approach or a stop cancels before opening the container', async t => {
+  for (const reason of ['terrain change', 'stop']) await t.test(reason, async t => {
+    const f = stockedFootpath(t, true)
+    await f.dispatch(0, false)
+    assert.ok(f.bot.pathfinder.goal)
+    if (reason === 'stop') f.ticker.stop()
+    else f.put(f.feet[1].offset(0, -1, 0), 'water')
+    await f.dispatch(1000, false)
+    assert.equal(f.bot.pathfinder.goal, null)
+    assert.equal(f.draw.mock.callCount(), 0)
+    assert.deepEqual(f.cuts, [])
+  })
+})
+
 test('ordinary dispatch finishes an advancing quarry replan after the generic idle boundary', async t => {
   for (const height of [0, 1]) await t.test(`later face height ${height}`, async t => {
     const f = idleQuarry(t)
@@ -1594,7 +1656,20 @@ test('ordinary quarry defends itself and gives the funded return priority over p
       ctx.castleFetch = null
       ctx.step = 'castle'
     }
-    if (route === 'invalid') f.put(entry.offset(0, -1, 0), 'water')
+    if (route === 'invalid') {
+      // Isolate two connected stances before the live return scans. A wide
+      // failed search could otherwise outlast the test's independent stuck
+      // detector and bypass the saved-entrance verification under load.
+      const feet = bot.entity.position.floored()
+      const end = feet.offset(0, 0, 1)
+      f.open(end)
+      f.put(end.offset(0, -1, 0), 'bedrock')
+      for (const p of [feet, end]) for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const wall = p.offset(dx, 0, dz)
+        if (!wall.equals(feet) && !wall.equals(end)) for (const dy of [-1, 0, 1]) f.put(wall.offset(0, dy, 0), 'bedrock')
+      }
+      f.put(entry.offset(0, -1, 0), 'water')
+    }
     if (route === 'owner flat') {
       bot.players.Owner = { username: 'Owner', entity: { position: bot.entity.position } }
       assert.match(f.ticker.setFlat({ radius: 64, explicit: true, by: 'Owner' }), /scanning/)
@@ -1630,19 +1705,7 @@ test('ordinary quarry defends itself and gives the funded return priority over p
     if (route === 'invalid') {
       assert.equal(ctx.stepStatus, 'failed:quarry-return-blocked')
       assert.equal(ctx.castle.quarryEntrance, entryReceipt)
-      // Bound the fresh verification to two connected stances. Force the
-      // scan to spend one node per tick, independent of CI runner speed.
-      const feet = bot.entity.position.floored()
-      const end = feet.offset(0, 0, 1)
-      f.open(end)
-      f.put(end.offset(0, -1, 0), 'bedrock')
-      const walls = [feet.offset(0, 0, -1), end.offset(0, 0, 1),
-        feet.offset(-1, 0, 0), feet.offset(1, 0, 0), end.offset(-1, 0, 0), end.offset(1, 0, 0)]
-      const floodedFloor = entry.offset(0, -1, 0)
-      for (const wall of walls) for (const dy of [-1, 0, 1]) {
-        const cell = wall.offset(0, dy, 0)
-        if (!cell.equals(floodedFloor)) f.put(cell, 'bedrock')
-      }
+      // Spend one verification node per tick, regardless of runner speed.
       let cpu = 0
       st.mock.method(require('node:perf_hooks').performance, 'now', () => (cpu += 9))
       assert.equal((await f.dispatch(100)).action, 'enclosed')

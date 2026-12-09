@@ -321,12 +321,18 @@ function supplyAdmission(bot, ctx, pack, report) {
 
 // Walking to an entrance owns no terrain actions. The quarry itself keeps
 // its air-only stance, sky, affected-cell and return checks.
-function approachStance(bot, p) {
+function approachStance(bot, p, logTransit = false) {
   const ground = T.at(bot, p)
   const foliage = stoneStance.dryLeafLitter(ground)
   const reading = foliage ? { blockAt: cell => T.same(cell, p) ? { name: 'air' } : bot.blockAt(cell) } : bot
   const stand = T.stance(reading, p)
-  return stand && Number.isSafeInteger(ground?.stateId) ? { ...stand, contact: ground.stateId, foliage } : null
+  if (!Number.isSafeInteger(ground?.stateId)) return null
+  if (stand) return { ...stand, contact: ground.stateId, foliage }
+  if (!logTransit || !T.air(ground) || !T.air(T.at(bot, T.shift(p, 0, 1)))) return null
+  const floor = T.at(bot, T.shift(p, 0, -1))
+  if (!floor?.name.endsWith('_log') || !stoneStance.fullBlock(floor) || !Number.isSafeInteger(floor.stateId) ||
+      String(floor.getProperties?.()?.waterlogged) === 'true') return null
+  return { x: p.x, y: p.y, z: p.z, floor: floor.stateId, contact: ground.stateId }
 }
 
 function approachAllowed(bot, ctx) {
@@ -341,14 +347,38 @@ function approachAllowed(bot, ctx) {
     !reserved.reserved.has(T.key(T.shift(p, 0, -1))) && permission?.caps?.get(`${p.x},${p.z}`)?.y !== p.y - 1
 }
 
-function approachPathOpen(bot, ctx, path, start = 0) {
+function approachPathOpen(bot, ctx, path, start = 0, logTransit = false) {
   const allowed = approachAllowed(bot, ctx)
   return path.slice(start).every((p, index) => {
-    const live = approachStance(bot, p)
+    const live = approachStance(bot, p, logTransit)
     const prev = path[start + index - 1]
     return live?.floor === p.floor && live.contact === p.contact && allowed(p, index ? prev : null) &&
       (!index || T.stepClear(bot, prev, p))
   })
+}
+
+// A nearby known bank can be reached without admitting a quarry or editing
+// terrain. Only this transit may use a dry log as a temporary floor.
+function stockApproach(bot, ctx, usable) {
+  const pos = T.feet(bot), world = T.identity(bot)
+  if (!pos || !world || bot.entity.onGround !== true || Math.abs(bot.entity.position.y - pos.y) > 0.02) return null
+  const here = approachStance(bot, pos, true), allowed = approachAllowed(bot, ctx)
+  if (!here || !allowed(here)) return null
+  const { queue, seen } = search(here)
+  for (let i = 0; i < queue.length; i++) {
+    const node = queue[i], p = node.p, depth = node.depth || 0
+    if (depth && T.stance(bot, p) && usable(p)) return { world, approach: pathTo(node) }
+    if (depth >= 8) continue
+    for (const [dx, dz] of DIR) for (const dy of [0, -1, 1]) {
+      const next = T.shift(p, dx, dy, dz), key = T.key(next)
+      if (seen.has(key) || queue.length >= 96) continue
+      const stand = approachStance(bot, next, true)
+      if (!stand || !T.stepClear(bot, p, stand) || !allowed(stand, p)) continue
+      seen.add(key)
+      queue.push({ p: stand, parent: node, depth: depth + 1 })
+    }
+  }
+  return null
 }
 
 function approachSearch(bot, ctx, pos) {
@@ -461,14 +491,15 @@ function cancelStaleSupplyApproach(bot, ctx) {
       walk.supply.offer.world !== T.identity(bot) || walk.goal !== bot.pathfinder.goal)) stopSupplyApproach(bot, ctx)
 }
 
-function walkSupplyApproach(bot, ctx, supply, now = Date.now()) {
+function walkSupplyApproach(bot, ctx, supply, now = Date.now(), stockOpen) {
   const { offer } = supply, path = offer.approach
   const castleMod = require('./behaviours/castle')
   const walk = ctx.fleetCastleWalk, pf = bot.pathfinder, p = bot.entity.position
   let at = supply.approachAt || 0
   const from = path[at], next = path[at + 1]
   if (!p || offer.project !== ctx.castle || offer.world !== T.identity(bot) ||
-      !offerOpen(bot, ctx, offer) || !approachPathOpen(bot, ctx, path, at)) return 'blocked'
+      !(stockOpen ? stockOpen(path.at(-1)) && T.stance(bot, path.at(-1)) : offerOpen(bot, ctx, offer)) ||
+      !approachPathOpen(bot, ctx, path, at, !!stockOpen)) return 'blocked'
   const here = T.feet(bot)
   const grounded = bot.entity.onGround && Math.abs(p.y - here.y) <= 0.02
   if (walk) {
@@ -484,16 +515,17 @@ function walkSupplyApproach(bot, ctx, supply, now = Date.now()) {
   } else if (pf.goal || !grounded || !T.same(here, from)) return 'blocked'
   const dest = path[at + 1]
   if (!dest) {
-    console.log(`castle quarry approach arrived steps=${at}`)
+    console.log(`castle ${stockOpen ? 'stock' : 'quarry'} approach arrived steps=${at}`)
     return 'arrived'
   }
-  if (!at) console.log(`castle quarry approach walking steps=${path.length - 1}`)
+  if (!at) console.log(`castle ${stockOpen ? 'stock' : 'quarry'} approach walking steps=${path.length - 1}`)
   const goal = new goals.GoalBlock(dest.x, dest.y, dest.z)
-  const release = () => { if (pf.goal === goal && ctx.lastGoalKey === APPROACH_GOAL_KEY) ctx.lastGoalKey = '' }
+  const key = stockOpen ? 'castle-stock-approach' : APPROACH_GOAL_KEY
+  const release = () => { if (pf.goal === goal && ctx.lastGoalKey === key) ctx.lastGoalKey = '' }
   ctx.fleetCastleWalk = { approach: true, project: ctx.castle, gen: stepGen(ctx), stone: -1, goal,
     supply, until: now + APPROACH_WAYPOINT_MS, release }
   ctx.castleGoal = goal
-  ctx.lastGoalKey = APPROACH_GOAL_KEY
+  ctx.lastGoalKey = key
   ctx.lastPathStatus = 'none'
   body.claimBody(bot, ctx, 'work', { fleetSiteWalk: true, egressWalk: true })
   pf.setGoal(goal)
@@ -983,5 +1015,5 @@ function resume(bot, ctx, now, repairReleased) {
   return null
 }
 
-module.exports = { tick, resume, active, walkToSurface, supplyOffer, offerFitsPack, blockedOfferDrop, offerOpen, walkSupplyApproach,
+module.exports = { tick, resume, active, walkToSurface, supplyOffer, offerFitsPack, blockedOfferDrop, offerOpen, walkSupplyApproach, stockApproach,
   supplyApproachActive, stopSupplyApproach, cancelStaleSupplyApproach, failedSupply, returningSupply, yieldIdle }

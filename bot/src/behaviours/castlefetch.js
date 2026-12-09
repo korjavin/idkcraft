@@ -1120,9 +1120,13 @@ function stoneChestsBarren(ctx) {
 
 function directSupplyChest(bot, at) {
   if (!near(bot, at, CHEST_REACH)) return false
+  const block = accessibleSupplyChest(bot, at)
+  return !!block && !!bot.canSeeBlock?.(block)
+}
+
+function accessibleSupplyChest(bot, at) {
   const block = bot.blockAt(at)
-  if (!CHEST_BLOCKS.includes(block?.name) || !bot.canSeeBlock?.(block)) return false
-  return block.name === 'barrel' || bot.blockAt(at.offset(0, 1, 0))?.boundingBox === 'empty'
+  return CHEST_BLOCKS.includes(block?.name) && (block.name === 'barrel' || bot.blockAt(at.offset(0, 1, 0))?.boundingBox === 'empty') ? block : null
 }
 
 function pickChest(bot, ctx, f, kind) {
@@ -1152,7 +1156,8 @@ function pickChest(bot, ctx, f, kind) {
       // y7lp.3: a snapshot without the kind is no source (the draw re-reads live)
       // a stale empty snapshot falls back to the live read (a restocked chest counts again)
       if (c && c.contents && Number.isFinite(c.at) && Date.now() - c.at < CHEST_DRY_MS && !kindHeld(bot, kind, presentNames(c.contents))) continue
-      if (banks && c && typeof c.x === 'number') cands.push({ at: new Vec3(c.x, c.y, c.z), bank: true, mem: true, stocked: c.contents && now - c.at < CHEST_DRY_MS && kindHeld(bot, kind, presentNames(c.contents)) })
+      if (banks && c && typeof c.x === 'number') cands.push({ at: new Vec3(c.x, c.y, c.z), bank: true, mem: true,
+        stockedAt: c.contents && now - c.at < CHEST_DRY_MS && kindHeld(bot, kind, presentNames(c.contents)) ? c.at : null })
     }
   } catch (_) { /* remembered sightings best-effort */ }
   let best = null
@@ -1161,11 +1166,11 @@ function pickChest(bot, ctx, f, kind) {
     const k = `${c.at.x},${c.at.y},${c.at.z}`
     if (tried.has(k)) continue
     const observed = freshChestState(ctx, k)
-    const stocked = observed ? kindHeld(bot, kind, presentNames(observed.counts)) : c.stocked
+    const stocked = observed ? kindHeld(bot, kind, presentNames(observed.counts)) : c.stockedAt !== null && c.stockedAt !== undefined
     if (skipUnverified && !stocked) continue
     if (f.prepSupply) {
       if (!stocked) continue
-      if (!directSupplyChest(bot, c.at)) continue
+      if (f.stockRoute ? !near(bot, c.at, 12) || !accessibleSupplyChest(bot, c.at) : !directSupplyChest(bot, c.at)) continue
     }
     if ((c.bank || f.prepSupply) && typeof dry[`${kind}@${k}`] === 'number' && now - dry[`${kind}@${k}`] < CHEST_DRY_MS) continue
     if ((c.bank || f.prepSupply) && now - ((ctx.castleChestBarren || {})[`${kind}@${k}`] || -Infinity) < CHEST_BARREN_MS) continue
@@ -1183,7 +1188,7 @@ function pickChest(bot, ctx, f, kind) {
     // prod 2026-11-14: a castle bank is a site chest (<= SITE_CHEST_RADIUS of the site), never one 200 away
     const site = ctx.castle && ctx.castle.site
     const atSite = !c.bank || !site || Math.hypot(site.x - c.at.x, site.z - c.at.z) <= SITE_CHEST_RADIUS
-    if (!best || (atSite && !best.atSite) || (atSite === best.atSite && ((!c.mem && best.mem) || (!!c.mem === !!best.mem && dist < best.dist)))) best = { ...c, k, dist, atSite }
+    if (!best || (atSite && !best.atSite) || (atSite === best.atSite && ((!c.mem && best.mem) || (!!c.mem === !!best.mem && dist < best.dist)))) best = { ...c, k, dist, atSite, stockedAt: observed?.ts ?? c.stockedAt }
   }
   if (!best && !f.nearOnly) best = far // the ladder's far rung: after obtain (hop legs)
   if (best) tried.add(best.k)
@@ -3246,6 +3251,34 @@ function prepEntranceHold(bot, ctx) {
     !isParked(ctx, 'stone') && holdFor(bot, ctx, 'stone')
 }
 
+const stockRouteMiss = new WeakMap()
+
+function stockOpenAt(bot, ctx, chest, stand) {
+  const position = new Vec3(stand.x + 0.5, stand.y, stand.z + 0.5)
+  if (position.distanceTo(chest.at.offset(0.5, 0.5, 0.5)) > CHEST_REACH) return false
+  const seen = freshChestState(ctx, chest.k)
+  if (Date.now() - chest.stockedAt >= CHEST_DRY_MS || (seen && !kindHeld(bot, 'stone', presentNames(seen.counts)))) return false
+  const projected = Object.assign(Object.create(bot), { entity: { ...bot.entity, position } })
+  return directSupplyChest(projected, chest.at)
+}
+
+function prepStockRoute(bot, ctx) {
+  const pos = bodyPos(bot)
+  if (!pos || bot.entity.onGround !== true) return null
+  const now = Date.now(), root = `${Math.floor(pos.x)},${Math.floor(pos.y)},${Math.floor(pos.z)}`
+  let search = stockRouteMiss.get(ctx)
+  if (search?.project !== ctx.castle || search.root !== root || now >= search.until) {
+    search = { project: ctx.castle, root, until: now + 5000, tried: new Set(), exhausted: false }
+    stockRouteMiss.set(ctx, search)
+  }
+  if (search.exhausted) return null
+  const chest = pickChest(bot, ctx, { prepSupply: true, nearOnly: true, stockRoute: true, chestTried: search.tried }, 'stone')
+  if (!chest) { search.exhausted = true; return null }
+  const route = require('../castle-quarry').stockApproach(bot, ctx, p => stockOpenAt(bot, ctx, chest, p))
+  if (route) return { ...route, chest, project: ctx.castle }
+  return null
+}
+
 function prepSupply(bot, ctx, report) {
   const wait = (state, reason, measured) => {
     report?.({ state, reason, ...(measured && { measured }) })
@@ -3266,10 +3299,11 @@ function prepSupply(bot, ctx, report) {
   }
   if (!hold && !stockpileMod.slotReserved(bot, ctx)) {
     const chest = pickChest(bot, ctx, { prepSupply: true, nearOnly: true }, 'stone')
-    if (chest) {
+    const offer = chest ? { project: st, chest: true } : prepStockRoute(bot, ctx)
+    if (offer) {
       const need = prepStoneNeed(bot, st, have)
       if (!need) return wait('exhausted', 'no-loaded-stone-demand')
-      return { offer: { project: st, chest: true }, start: have, need }
+      return { offer, start: have, need }
     }
   }
   // A physically full pack can still scout for an exact bankable shortage.
@@ -3425,16 +3459,22 @@ function castlefetch(bot, ctx, target, state) {
       }
       if (!ctx.fleetCastleWalk && !needsApproach()) { finish(bot, ctx, 'done'); return }
       const quarry = require('../castle-quarry')
-      if (!roomForDrop(bot, ctx) || !toolPrep.carried(bot, { kind: 'pickaxe', tier: 0 }) ||
-          (!offer.approach && !quarry.offerOpen(bot, ctx, offer))) { finish(bot, ctx, 'failed:quarry-route-changed'); return }
-      const result = offer.approach ? quarry.walkSupplyApproach(bot, ctx, f.prepSupply) : castleMod.supplyDeparture(bot, ctx, f.prepSupply)
+      if (!offer.chest && (!roomForDrop(bot, ctx) || !toolPrep.carried(bot, { kind: 'pickaxe', tier: 0 }) ||
+          (!offer.approach && !quarry.offerOpen(bot, ctx, offer)))) { finish(bot, ctx, 'failed:quarry-route-changed'); return }
+      const stockOpen = offer.chest && (p => stockOpenAt(bot, ctx, offer.chest, p))
+      const result = offer.approach ? quarry.walkSupplyApproach(bot, ctx, f.prepSupply, Date.now(), stockOpen) : castleMod.supplyDeparture(bot, ctx, f.prepSupply)
       if (result === 'moving') { spend(f, 'walk'); return }
-      if (result !== 'arrived') { finish(bot, ctx, 'failed:quarry-route-changed'); return }
+      if (result !== 'arrived' || (offer.chest && !directSupplyChest(bot, offer.chest.at))) {
+        if (offer.chest) markChestDry(ctx, 'stone', offer.chest.k, 5000)
+        finish(bot, ctx, offer.chest ? 'failed:chest-unavailable' : 'failed:quarry-route-changed')
+        return
+      }
       const need = prepStoneNeed(bot, st, castleMod.held(bot, 'stone'))
       if (!needsApproach() || need <= 0) { finish(bot, ctx, 'done'); return }
       f.haul = Math.min(f.haul, need)
       delete offer.departure
       delete offer.approach
+      if (offer.chest) f.chest = offer.chest
     }
     if ((!offer.chest && sweepTick(bot, ctx, f)) || chestTick(bot, ctx, f, { kind: 'stone', short: f.haul })) return
     if (offer.chest) { finish(bot, ctx, 'failed:chest-unavailable'); return }
