@@ -788,7 +788,7 @@ function prepProject(t, site = null) {
   return f
 }
 
-function idleQuarry(t) {
+function idleQuarry(t, wide = true) {
   const f = prepProject(t, v(22, 40, 20))
   const { bot } = f
   let now = Date.now()
@@ -806,7 +806,7 @@ function idleQuarry(t) {
     return 'blocked'
   })
   Object.assign(ctx, { castle: f.ctx.castle, adoptDone: true, movements: bot.pathfinder.movements })
-  for (let x = -26; x <= 26; x++) for (let z = -26; z <= 26; z++) f.open(f.entry.offset(x, 0, z), 2)
+  if (wide) for (let x = -26; x <= 26; x++) for (let z = -26; z <= 26; z++) f.open(f.entry.offset(x, 0, z), 2)
   f.open(f.entry, 20)
   f.open(f.entry.offset(0, 0, -1), 20)
   const seam = f.entry.offset(4, 0, 1)
@@ -1268,6 +1268,115 @@ test('ordinary dispatch returns a funded advancing quarry at the generic idle bo
   assert.equal(f.cuts.length, 1)
 })
 
+function incompatiblePrepPack(t) {
+  const f = idleQuarry(t, false)
+  const { second: rock } = steppedSeam(f)
+  f.put(rock, 'diorite')
+  f.items[1].count = castle.reserveOf('stone')
+  f.items.push({ name: 'dirt', count: 8, stackSize: 64 })
+  while (f.items.length < 36) f.items.push({ name: 'bone', count: 64, stackSize: 64 })
+  f.bot.inventory.emptySlotCount = () => 36 - f.items.length
+  f.bot.tossStack = t.mock.fn()
+  return { ...f, rock }
+}
+
+test('ordinary prep banks for a verified incompatible rock drop before cutting the soil route', async t => {
+  const f = incompatiblePrepPack(t)
+  const { bot, ctx, items, rock } = f
+  const chest = f.entry.offset(0, 0, 1)
+  f.put(chest, 'chest')
+  ctx.castle.siteChest = chest
+  bot._syncWindow = async () => {}
+  const moving = bot.pathfinder.isMoving
+  bot.pathfinder.isMoving = () => ctx.step !== 'stockpile' && moving.call(bot.pathfinder)
+  const stockpile = require('../src/behaviours/stockpile')
+  const types = Object.fromEntries([...new Set(items.map(item => item.name))].map((name, index) => [name, { id: index + 10, stackSize: 64 }]))
+  Object.assign(bot.registry.itemsByName, types)
+  const stored = []
+  bot.openChest = async block => {
+    assert.deepEqual(block.position, chest)
+    return {
+      inventoryStart: 27,
+      inventoryEnd: 63,
+      get slots() {
+        const slots = Array(63).fill(null)
+        const stack = item => ({ ...item, type: types[item.name].id, stackSize: 64 })
+        stored.forEach((item, index) => { slots[index] = stack(item) })
+        items.forEach((item, index) => { slots[27 + index] = stack(item) })
+        return slots
+      },
+      containerItems: () => stored,
+      async deposit(type, _metadata, count) {
+        const index = items.findIndex(item => types[item.name].id === type)
+        const item = items[index]
+        assert.equal(item.name, 'bone')
+        assert.equal(count, item.count)
+        stored.push(items.splice(index, 1)[0])
+      },
+      close() {},
+    }
+  }
+  const dig = bot.dig
+  bot.dig = async (...args) => {
+    await dig(...args)
+    if (args[0].name === 'diorite') items.push({ name: 'diorite', count: 1 })
+  }
+  for (let n = 0; n < 20 && !stockpile.acquireCapacity(ctx, 'stone'); n++) {
+    const decision = await f.dispatch(100)
+    assert.notEqual(decision.action, 'castlefetch', 'capacity must be identified before the quarry dispatches')
+    assert.equal(ctx.castle.quarryEntrance, undefined, 'capacity must be identified before the quarry claims an entrance')
+  }
+  assert.equal(stockpile.acquireCapacity(ctx, 'stone')?.prepDrop, 'diorite')
+  assert.equal(bot.inventory.emptySlotCount(), 0)
+  assert.deepEqual(f.cuts, [])
+  for (let n = 0; n < 60 && !stored.length; n++) await f.dispatch(100, false)
+  assert.ok(stored.some(item => item.name === 'bone'))
+  assert.ok(bot.inventory.emptySlotCount() > 0)
+  assert.equal(stockpile.acquireCapacity(ctx, 'stone'), undefined)
+  for (let n = 0; n < 180 && !items.some(item => item.name === 'diorite'); n++) await f.dispatch(100)
+  for (let n = 0; n < 50 && !isFinished(ctx.stepStatus); n++) await f.dispatch(100)
+  assert.equal(ctx.stepStatus, 'done')
+  assert.ok(f.cuts.length > 1)
+  assert.deepEqual(f.cuts.at(-1), { p: rock, name: 'diorite' })
+  assert.equal(items.find(item => item.name === 'diorite')?.count, 1)
+  assert.ok(bot.entity.onGround)
+  assert.deepEqual(bot.entity.position.floored(), f.entry)
+  assert.equal(ctx.castle.quarryEntrance, undefined)
+  assert.equal(bot.tossStack.mock.callCount(), 0)
+})
+
+test('ordinary prep respects bank availability, stop and a matching rock stack', async t => {
+  const stockpile = require('../src/behaviours/stockpile')
+  for (const reason of ['no bank', 'stop', 'matching stack']) await t.test(reason, async t => {
+    const f = incompatiblePrepPack(t)
+    const { bot, ctx, items } = f
+    bot.openChest = t.mock.fn(async () => { throw Error('unexpected chest open') })
+    if (reason === 'stop') {
+      const chest = f.entry.offset(0, 0, 1)
+      f.put(chest, 'chest')
+      ctx.castle.siteChest = chest
+    }
+    if (reason === 'matching stack') {
+      items[1].count--
+      items[3] = { name: 'diorite', count: 1, stackSize: 64 }
+      assert.equal((await f.dispatch()).action, 'castlefetch')
+      assert.ok(!stockpile.acquireCapacity(ctx, 'stone'))
+    } else {
+      assert.equal((await f.dispatch()).action, 'castle')
+      const hold = stockpile.acquireCapacity(ctx, 'stone')
+      assert.equal(hold?.prepDrop, 'diorite')
+      if (reason === 'stop') f.ticker.stop()
+      for (let n = 0; n < 20; n++) assert.notEqual((await f.dispatch(1000)).action, 'stockpile')
+      assert.equal(ctx.castle.quarryEntrance, undefined)
+      assert.equal(f.cuts.length, 0)
+      if (reason === 'no bank') assert.equal(stockpile.acquireCapacity(ctx, 'stone'), hold)
+    }
+    assert.equal(bot.inventory.emptySlotCount(), 0)
+    assert.equal(bot.openChest.mock.callCount(), 0)
+    assert.equal(bot.tossStack.mock.callCount(), 0)
+  })
+})
+
 test('ordinary dispatch finishes an advancing quarry replan after the generic idle boundary', async t => {
   for (const height of [0, 1]) await t.test(`later face height ${height}`, async t => {
     const f = idleQuarry(t)
@@ -1586,10 +1695,8 @@ test('prep supply holds the actual inaccessible drop and rearms only on a fittin
   f.put(seam, 'andesite')
   f.items[1] = { name: 'cobblestone', count: 12, stackSize: 64 }
   while (f.items.length < 36) f.items.push({ name: 'bone', count: 64 })
-  const offer = castlefetch.prepSupply(f.bot, f.ctx)
-  assert.ok(offer)
-  castlefetch.beginPrepSupply(f.bot, f.ctx, offer)
-  assert.equal(await f.run(), 'failed:castlefetch-pack-full')
+  assert.equal(castlefetch.prepSupply(f.bot, f.ctx), null)
+  assert.equal(f.ctx.castle.quarryEntrance, undefined)
   const stockpile = require('../src/behaviours/stockpile')
   assert.equal(stockpile.acquireCapacity(f.ctx, 'stone').prepDrop, 'andesite')
   at += 60000
