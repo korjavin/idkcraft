@@ -99,6 +99,23 @@ describe('bridge chunk cache (neuc.6)', () => {
     assert.equal(bot.blockAt(new Vec3(3, 64, 0)), null)
   })
 
+  it('reads current block definitions without materializing blocks or treating unloaded columns as air', async () => {
+    const changed = new Vec3(-1, 64, -1)
+    await bot.prefetch([changed])
+    const cases = [changed, new Vec3(-1, 63, -1), new Vec3(1, 64, 1)]
+    const before = cases.map(p => bot.blockAt(p))
+    bot.blockAt = () => { assert.fail('known state IDs should not need a full block') }
+    for (const [i, pos] of cases.entries()) {
+      const got = bot.blockDefinitionAt(pos)
+      assert.equal(got.name, before[i].name)
+      assert.equal(got.boundingBox, before[i].boundingBox)
+    }
+    transport.inject('block.update', { x: changed.x, y: changed.y, z: changed.z, stateId: registry.blocksByName.stone.defaultState })
+    assert.equal(bot.blockDefinitionAt(changed).name, 'stone')
+    transport.inject('chunk.unloaded', { cx: -1, cz: -1 })
+    assert.equal(bot.blockDefinitionAt(changed), null)
+  })
+
   it('findBlocks finds the log, respects maxDistance and count; findBlock wraps it', () => {
     const logId = registry.blocksByName.oak_log.id
     const hits = bot.findBlocks({ matching: [logId], maxDistance: 16, count: 64 })

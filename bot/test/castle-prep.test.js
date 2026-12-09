@@ -146,6 +146,24 @@ describe('g0z.5 site check', () => {
     assert.equal(check((w) => { w.set(101, 64, 201, 'rose_bush'); w.set(101, 65, 201, 'rose_bush') }), null, 'double-tall flora is not ground')
     assert.equal(check((w) => { for (let y = 64; y < 68; y++) w.set(102, y, 202, 'oak_log'); w.set(102, 68, 202, 'oak_leaves') }), null)
   })
+  it('uses one observation per voxel on a fresh flat prep scan', () => {
+    const world = makeWorld()
+    const bot = mockBot(world)
+    const reads = new Map()
+    bot.blockAt = p => {
+      const key = p.toString()
+      reads.set(key, (reads.get(key) || 0) + 1)
+      return world.blockAt(p)
+    }
+    const st = { site: SITE, rot: 0, phase: 'prep', blocked: {} }
+    const ctx = { castle: st }
+    const now = 1e9
+    assert.deepEqual(castle.prepTargets(bot, ctx, st, now), [])
+    assert.ok(reads.size > 0)
+    assert.ok([...reads.values()].every(count => count === 1))
+    world.set(SITE.x + 1, SITE.y, SITE.z + 1, 'dirt')
+    assert.ok(castle.prepTargets(bot, ctx, st, now + 1, true).some(cell => cell.prep === 'cut'))
+  })
   it('refuses water and lava in the footprint', () => {
     assert.match(check((w) => { w.set(105, 63, 205, 'water') }), /water at 105/)
     assert.match(check((w) => { w.set(105, 64, 205, 'lava') }), /lava at 105/)
