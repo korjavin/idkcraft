@@ -1071,7 +1071,10 @@ function resume(bot, ctx, now, repairReleased) {
   const coldBusy = bot.isSleeping || bot.targetDigBlock || ctx.placeInFlight || ctx.digInFlight || ctx.eatInFlight ||
     (ctx.home?.ownerRequestedBuild && !ctx.home.built)
   if (q?.cold && q.bot === bot && (!sameReturn || coldBusy || (q.walkGoal && now >= q.walkUntil))) stopColdLip(bot, ctx, q, now)
-  if (!pos || !bot.entity.onGround) return null
+  if (!pos || !bot.entity.onGround) {
+    if (q?.cold && q.bot === bot && q.walkGoal) stopColdLip(bot, ctx, q, now)
+    return null
+  }
   if (!sameReturn) {
     q = { mode: 'return', entry, bot, project: ctx.castle }
     resumes.set(ctx, q)
@@ -1091,6 +1094,7 @@ function resume(bot, ctx, now, repairReleased) {
     }
     T.clearWalk(bot, ctx)
     q.cold = q.walkGoal = null
+    q.coldRejoined = true
   }
   if (sameReturn && q.lip) {
     if (ctx.temporaryEgressGoal === q.walkGoal) T.clearWalk(bot, ctx)
@@ -1098,7 +1102,7 @@ function resume(bot, ctx, now, repairReleased) {
   }
   const atEntrance = T.same(pos, entry)
   if (atEntrance && !entranceReady(bot, entry)) return null
-  if (atEntrance || (Math.abs(pos.x - entry.x) + Math.abs(pos.z - entry.z) > 128 && outdoor(bot, start))) {
+  if (atEntrance || (!q.coldRejoined && Math.abs(pos.x - entry.x) + Math.abs(pos.z - entry.z) > 128 && outdoor(bot, start))) {
     T.clearWalk(bot, ctx)
     arrived(bot, ctx)
     return null

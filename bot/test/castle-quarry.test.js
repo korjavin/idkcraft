@@ -193,18 +193,21 @@ test('durable quarry return rejoins its verified tread after coasting onto the l
 })
 
 test('a fresh process returns from a grounded quarry lip only with a verified route', async t => {
-  for (const kind of ['dry contact', 'turned ramp', 'outside contact', 'diagonal contact', 'airborne', 'stale world',
+  for (const kind of ['dry contact', 'turned ramp', 'far outdoor contact', 'outside contact', 'diagonal contact', 'airborne', 'stale world',
     'changed entrance', 'occupied tread', 'blocked body', 'disconnected route', 'foreign goal', 'urgent owner',
-    'explicit order', 'changed during rejoin', 'order during rejoin', 'replacement during rejoin', 'rejoin timeout']) await t.test(kind, st => {
+    'explicit order', 'changed during rejoin', 'order during rejoin', 'replacement during rejoin',
+    'airborne during rejoin', 'rejoin timeout']) await t.test(kind, st => {
     const f = game(st)
     useExactBlocks(f)
     const { bot, ctx, entry } = f
     const T = egress.terrain
     ctx.step = 'castle'
-    const turn = entry.offset(1, 0, 0)
+    const far = kind === 'far outdoor contact'
+    const turn = entry.offset(far ? 129 : 1, 0, 0)
     const tread = kind === 'turned ramp' ? turn.offset(0, -1, 1) : turn
     const lip = kind === 'turned ramp' ? tread.offset(1, 0, 0) : tread.offset(0, 0, 1)
     for (const p of [turn, tread, lip]) f.open(p)
+    if (far) for (let x = 1; x <= 129; x++) f.open(entry.offset(x, 0, 0), 20)
     f.put(lip.offset(0, -1, 0), 'air')
     const receipt = ctx.castle.quarryEntrance = { ...T.stance(bot, entry), world: T.identity(bot) }
     bot.entity.position = kind === 'turned ramp' ? lip.offset(0.2, 0, 0.5) :
@@ -223,10 +226,9 @@ test('a fresh process returns from a grounded quarry lip only with a verified ro
     const other = { x: 9, y: 40, z: 0 }
     if (kind === 'foreign goal') bot.pathfinder.goal = other
 
-    const corrects = ['dry contact', 'turned ramp', 'changed during rejoin', 'order during rejoin',
-      'replacement during rejoin', 'rejoin timeout'].includes(kind)
+    const corrects = ['dry contact', 'turned ramp', 'far outdoor contact', 'rejoin timeout'].includes(kind) || kind.endsWith('during rejoin')
     let now = 1000
-    for (let i = 0; i < 10 && !bot.pathfinder.goal; i++) quarry.resume(bot, ctx, now += 100)
+    for (let i = 0; i < 100 && !bot.pathfinder.goal; i++) quarry.resume(bot, ctx, now += 100)
     assert.equal(ctx.castle.quarryEntrance, receipt)
     if (!corrects) {
       assert.equal(bot.pathfinder.goal, kind === 'foreign goal' ? other : null)
@@ -240,6 +242,7 @@ test('a fresh process returns from a grounded quarry lip only with a verified ro
     if (kind === 'changed during rejoin') f.put(tread.offset(0, -1, 0), 'dirt')
     if (kind === 'order during rejoin') ctx.gocastle = true
     if (kind === 'replacement during rejoin') bot.pathfinder.goal = other
+    if (kind === 'airborne during rejoin') bot.entity.onGround = false
     if (kind === 'rejoin timeout') now += 12000
     if (kind.endsWith('during rejoin') || kind === 'rejoin timeout') {
       assert.equal(quarry.resume(bot, ctx, now += 100), null)
@@ -249,7 +252,7 @@ test('a fresh process returns from a grounded quarry lip only with a verified ro
       assert.equal(f.goals.length, 1)
       return
     }
-    for (let i = 0; i < 10 && ctx.castle.quarryEntrance; i++) {
+    for (let i = 0; i < 140 && ctx.castle.quarryEntrance; i++) {
       const g = bot.pathfinder.goal
       assert.ok(g)
       bot.entity.position = v(g.x + 0.5, g.y, g.z + 0.5)
