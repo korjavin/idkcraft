@@ -32,6 +32,7 @@ const MAX_NODES = 4096
 const MAX_FAILED_CUTS = 256
 const { CASTLEFETCH_LEG_MS } = require('./budget')
 const STALL_MS = 12000
+const FACE_SEARCH_MS = 90000
 const PICKUP_MS = 2500
 const REPLAN_SETTLE_MS = 3000
 const APPROACH_DISTANCE = 16
@@ -660,6 +661,16 @@ function yieldIdle(bot, ctx, now) {
   if (q.mode !== 'face' || q.settlingReturn || bot.targetDigBlock) return false
   const phase = q.busy ? 'cut-await' : q.pickup ? 'pickup' : q.search ? 'face-search' : 'face'
   const gain = stock(bot) - q.start
+  const search = q.search
+  // A finite search can be doing useful work without a pathfinder goal.
+  // Give a fresh advance past the previous high-water mark time to find the
+  // first stone. A completed haul still returns at the ordinary idle limit.
+  if (phase === 'face-search' && gain <= 0 && !q.bestGain && now < search.until &&
+      now - search.advancedAt < STALL_MS && search.furthest > (search.idleIndex ?? 0)) {
+    search.idleIndex = search.furthest
+    console.log(`castle quarry: face-search continuing scanned=${search.furthest} elapsed=${Math.round((now - search.until + FACE_SEARCH_MS) / 1000)}s`)
+    return true
+  }
   // The idle guard excludes an active native dig. A delayed pre-send or
   // acknowledged callback loses its captured face plan before we walk.
   q.busy = false
@@ -825,10 +836,23 @@ function tick(bot, ctx, f, need, batchReady, now = Date.now()) {
   if (!q.plan) {
     const start = pos && bot.entity.onGround && T.stance(bot, pos)
     if (!start) return settlingReplan(bot, ctx, q, pos, now) ? 'running' : 'failed:quarry-no-stance'
-    q.search ||= search(start)
+    q.search ||= { ...search(start), until: now + FACE_SEARCH_MS }
+    if (q.mode === 'face' && now >= q.search.until) {
+      console.log(`castle quarry: face-search expired scanned=${q.search.furthest ?? 0}`)
+      // Give a newly started return its own idle window.
+      ctx.idleRun = null
+      returnTrip(bot, ctx, q, gain > 0 ? 'done' : 'failed:quarry-idle')
+      return 'running'
+    }
     const admit = q.mode === 'face' && f.prepSupply && supplyAdmission(bot, ctx, f.prepSupply.offer.pack)
     const found = scan(bot, ctx, q, q.mode, admit)
-    if (found === null) return 'running'
+    if (found === null) {
+      if (q.mode === 'face' && q.search.index > (q.search.furthest ?? 0)) {
+        q.search.furthest = q.search.index
+        q.search.advancedAt = now
+      }
+      return 'running'
+    }
     delete q.replanSettleUntil
     q.search = null
     if (!found) {

@@ -1399,6 +1399,83 @@ test('ordinary dispatch returns a funded advancing quarry at the generic idle bo
   assert.equal(f.cuts.length, 1)
 })
 
+test('ordinary dispatch finishes an advancing quarry replan after the generic idle boundary', async t => {
+  for (const height of [0, 1]) await t.test(`later face height ${height}`, async t => {
+    const f = idleQuarry(t)
+    const second = f.entry.offset(4, height, 7)
+    f.put(second, 'andesite')
+    for (let n = 0; n < 60 && !f.ctx.castleFetch?.quarryTrip?.walkGoal; n++) await f.dispatch()
+    const q = f.ctx.castleFetch.quarryTrip
+    assert.deepEqual(q.plan.face.pos, f.seam)
+    assert.ok(f.ctx.castle.quarryEntrance)
+    // The verified first face changes before the body reaches it. Keep the
+    // original runtime route and force the replacement search to slice.
+    f.put(f.seam, 'bedrock')
+    let cpu = 0
+    t.mock.method(require('node:perf_hooks').performance, 'now', () => (cpu += 9))
+    for (let n = 0; n < 32; n++) await f.dispatch(1000)
+    assert.equal(q.mode, 'face')
+    assert.ok(q.search?.index > 0)
+    assert.equal(f.cuts.length, 0)
+    for (let n = 0; n < 180 && !isFinished(f.ctx.stepStatus); n++) await f.dispatch(1000)
+    assert.equal(f.ctx.stepStatus, 'done')
+    assert.deepEqual(f.cuts.map(c => c.p), [second])
+    assert.equal(f.items[1].count, 1)
+    assert.ok(f.bot.entity.onGround)
+    assert.deepEqual(f.bot.entity.position.floored(), f.entry)
+    assert.equal(f.ctx.castle.quarryEntrance, undefined)
+  })
+})
+
+test('ordinary dispatch stops an unproductive quarry replan and keeps the guarded return', async t => {
+  for (const reason of ['exhausted', 'same prefix', 'deadline', 'stop']) await t.test(reason, async t => {
+    const f = idleQuarry(t)
+    for (let n = 0; n < 60 && !f.ctx.castleFetch?.quarryTrip?.walkGoal; n++) await f.dispatch()
+    const q = f.ctx.castleFetch.quarryTrip
+    const entryReceipt = f.ctx.castle.quarryEntrance
+    assert.ok(entryReceipt)
+    assert.deepEqual(q.plan.face.pos, f.seam)
+    f.put(f.seam, 'bedrock')
+    if (reason === 'exhausted') {
+      for (let x = -26; x <= 26; x++) for (let z = -26; z <= 26; z++) {
+        if (z === 0 && x >= 0 && x <= 4 || x === 0 && z === -1) continue
+        for (let y = 0; y < 3; y++) f.put(f.entry.offset(x, y, z), 'bedrock')
+      }
+    }
+    let cpu = 0
+    t.mock.method(require('node:perf_hooks').performance, 'now', () => (cpu += 9))
+    let elapsed = 0
+    while (q.mode === 'face' && elapsed < 100) {
+      // Model a stale bench resetting the scan to the already-read prefix.
+      if (reason === 'same prefix' && q.search) q.search.index = 0
+      if (reason === 'stop' && elapsed === 40) break
+      await f.dispatch(1000)
+      elapsed++
+    }
+    assert.deepEqual(f.cuts, [])
+    if (reason === 'stop') {
+      assert.equal(q.mode, 'face')
+      assert.ok(q.search?.index > 30)
+      f.ticker.stop()
+      const goals = f.goals.length
+      await f.dispatch(1000)
+      assert.deepEqual(f.cuts, [])
+      assert.equal(f.goals.length, goals)
+      assert.equal(f.ctx.castle.quarryEntrance, entryReceipt)
+      return
+    }
+    assert.equal(q.mode, 'return')
+    assert.equal(q.status, reason === 'exhausted' ? 'failed:quarry-no-supply' : 'failed:quarry-idle')
+    assert.ok(elapsed < (reason === 'deadline' ? 100 : reason === 'same prefix' ? 40 : 20))
+    if (reason === 'deadline') assert.ok(elapsed >= 90)
+    assert.equal(f.ctx.castle.quarryEntrance, entryReceipt)
+    for (let n = 0; n < 20 && !isFinished(f.ctx.stepStatus); n++) await f.dispatch(250)
+    assert.equal(f.ctx.stepStatus, q.status)
+    assert.deepEqual(f.bot.entity.position.floored(), f.entry)
+    assert.equal(f.ctx.castle.quarryEntrance, undefined)
+  })
+})
+
 test('ordinary quarry defends itself and gives the funded return priority over post-fight loot', async t => {
   for (const route of ['level', 'descent', 'receipt only', 'invalid', 'owner flat', 'dusk']) await t.test(route, async st => {
     const f = idleQuarry(st)
