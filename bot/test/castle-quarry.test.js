@@ -130,6 +130,68 @@ function useExactBlocks(f, lostShapeAt) {
   return () => { snowy = true }
 }
 
+test('durable quarry return rejoins its verified tread after coasting onto the lip', async t => {
+  for (const kind of ['dry contact', 'correction timeout', 'failed waypoint', 'changed floor', 'occupied tread', 'airborne', 'different goal', 'outside contact']) await t.test(kind, st => {
+    const f = game(st)
+    useExactBlocks(f)
+    const { bot, ctx, entry } = f
+    ctx.step = 'castle'
+    const tread = entry.offset(1, 0, 0)
+    const start = tread.offset(1, 0, 0)
+    const lip = tread.offset(0, 0, 1)
+    for (const p of [tread, start, lip]) f.open(p)
+    f.put(lip.offset(0, -1, 0), 'air')
+    bot.entity.position = start.offset(0.5, 0, 0.5)
+    const receipt = ctx.castle.quarryEntrance = { ...egress.terrain.stance(bot, entry), world: egress.terrain.identity(bot) }
+    let moving = true
+    bot.pathfinder.isMoving = () => moving
+    assert.equal(quarry.resume(bot, ctx, 1000), true)
+    const first = bot.pathfinder.goal
+    assert.deepEqual(f.goals.at(-1).p, tread)
+    bot.entity.position = lip.offset(0.5, 0, kind === 'outside contact' ? 0.31 : 0.2)
+    moving = false
+    ctx.lastPathStatus = kind === 'failed waypoint' ? 'noPath' : 'success'
+    if (kind === 'changed floor') f.put(tread.offset(0, -1, 0), 'dirt')
+    if (kind === 'occupied tread') bot.players.peer = { entity: { position: tread.offset(0.5, 0, 0.5) } }
+    if (kind === 'airborne') bot.entity.onGround = false
+    const other = { x: 9, y: 40, z: 0 }
+    if (kind === 'different goal') bot.pathfinder.setGoal(other)
+
+    const corrects = kind === 'dry contact' || kind === 'correction timeout'
+    assert.equal(quarry.resume(bot, ctx, 1100), corrects ? true : null)
+    assert.equal(ctx.castle.quarryEntrance, receipt)
+    assert.deepEqual(f.cuts, [])
+    assert.equal(f.native.length, 0)
+    if (!corrects) {
+      assert.equal(bot.pathfinder.goal, kind === 'different goal' ? other : kind === 'airborne' ? first : null)
+      return
+    }
+    assert.notEqual(bot.pathfinder.goal, first)
+    assert.deepEqual(f.goals.at(-1).p, tread)
+    const rejoin = bot.pathfinder.goal
+    moving = true
+    assert.equal(quarry.resume(bot, ctx, 1200), true)
+    assert.equal(bot.pathfinder.goal, rejoin)
+    if (kind === 'correction timeout') {
+      assert.equal(quarry.resume(bot, ctx, 13100), null)
+      assert.equal(quarry.resume(bot, ctx, 13200), null)
+      assert.equal(bot.pathfinder.goal, null)
+      assert.equal(ctx.castle.quarryEntrance, receipt)
+      assert.equal(f.goals.length, 2)
+      return
+    }
+    bot.entity.position = tread.offset(0.5, 0, 0.5)
+    assert.equal(quarry.resume(bot, ctx, 1300), true)
+    assert.deepEqual(f.goals.at(-1).p, entry)
+    assert.equal(ctx.castle.quarryEntrance, receipt)
+    bot.entity.position = entry.offset(0.5, 0, 0.5)
+    assert.equal(quarry.resume(bot, ctx, 1400), null)
+    assert.equal(ctx.castle.quarryEntrance, undefined)
+    assert.equal(bot.pathfinder.goal, null)
+    assert.ok(f.goals.every(g => g.flags.allowBreak === 'false' && g.flags.allowPlace === 'false'))
+  })
+})
+
 function agingRoute(t, lostShape = false) {
   const f = game(t), { entry } = f
   const turf = entry.offset(1, -1, 0), target = entry.offset(5, 0, 1)
