@@ -3592,7 +3592,12 @@ function noteOutcome(ctx, step, result) {
 }
 
 function choosePrepSupply(bot, ctx, facts, prev, finished, text, report) {
-  if (!registered('castlefetch') || opInFlight(ctx) || bot.pathfinder?.goal) return null
+  if (!registered('castlefetch')) return null
+  const operation = opInFlight(ctx)
+  if (operation || bot.pathfinder?.goal) {
+    report({ state: 'deferred', reason: operation ? 'work-operation-active' : 'movement-goal-held' })
+    return null
+  }
   const fetch = require('./behaviours/castlefetch')
   const supply = fetch.prepSupply(bot, ctx, report)
   if (!supply) return null

@@ -966,6 +966,40 @@ function tick(bot, ctx, f, need, batchReady, now = Date.now()) {
   return 'running'
 }
 
+function returnLip(bot, ctx, q, pos, now) {
+  const walk = ctx.temporaryEgressGoal
+  if (!walk || walk !== q.walkGoal || walk !== bot.pathfinder?.goal) return null
+  const valid = p => Math.abs(bot.entity.position.y - pos.y) < 0.02 &&
+    ![pos, pos.offset(0, 1, 0)].some(c => T.routeOccupied(bot, c)) &&
+    stoneStance.rejoinLanding(bot, pos, T.shift(p), () => !T.routeObstruction(bot, [p]) &&
+      String(T.at(bot, T.shift(p, 0, -1))?.getProperties?.()?.waterlogged) !== 'true')
+  if (q.lip) {
+    if (q.lip.gen === stepGen(ctx) && now < q.walkUntil && bot.pathfinder.isMoving() && valid(q.lip.stand)) return true
+    T.clearWalk(bot, ctx)
+    q.lip = null
+    return null
+  }
+  const moving = bot.pathfinder.isMoving()
+  if (now >= q.walkUntil || (!moving && ['noPath', 'timeout', 'stopped'].includes(ctx.lastPathStatus))) {
+    T.clearWalk(bot, ctx)
+    return null
+  }
+  if (moving || ctx.lastPathStatus !== 'success') return null
+  const path = q.plan?.path
+  // Only retry a tread from the exact edge that this return issued. The
+  // adjacent contact does not become a valid origin for the regular scout.
+  const target = path && T.same(path[1], walk) && path.slice(0, 2).find(valid)
+  T.clearWalk(bot, ctx)
+  if (!target || q.lipTried?.has(T.key(walk))) return null
+  const tried = q.lipTried ||= new Set()
+  tried.add(T.key(walk))
+  if (!T.waypoint(bot, ctx, q, target, now, 'castle-quarry-lip')) return null
+  q.lip = { stand: target, gen: stepGen(ctx) }
+  q.walkGoal = ctx.temporaryEgressGoal
+  console.log('castle quarry: rejoining a verified return tread')
+  return true
+}
+
 // An interrupted leg retains only its entrance in the bot's own castle
 // memory. A new process walks a freshly proved route; it never replays cuts.
 function resume(bot, ctx, now, repairReleased) {
@@ -977,8 +1011,14 @@ function resume(bot, ctx, now, repairReleased) {
       entry.world !== T.identity(bot) || (ctx.castle.fleetProject && !isCurrent(bot, ctx.castle))) return null
   const pos = T.feet(bot)
   if (!pos || !bot.entity.onGround) return null
+  let q = resumes.get(ctx)
+  const sameReturn = q?.entry === entry && q.bot === bot && q.project === ctx.castle
   const start = T.stance(bot, pos)
-  if (!start) return null
+  if (!start) return sameReturn ? returnLip(bot, ctx, q, pos, now) : null
+  if (sameReturn && q.lip) {
+    if (ctx.temporaryEgressGoal === q.walkGoal) T.clearWalk(bot, ctx)
+    q.plan = q.search = q.lip = null
+  }
   const atEntrance = T.same(pos, entry)
   if (atEntrance && !entranceReady(bot, entry)) return null
   if (atEntrance || (Math.abs(pos.x - entry.x) + Math.abs(pos.z - entry.z) > 128 && outdoor(bot, start))) {
@@ -986,8 +1026,7 @@ function resume(bot, ctx, now, repairReleased) {
     arrived(bot, ctx)
     return null
   }
-  let q = resumes.get(ctx)
-  if (q?.entry !== entry || q.bot !== bot || q.project !== ctx.castle) {
+  if (!sameReturn) {
     q = { mode: 'return', entry, bot, project: ctx.castle }
     resumes.set(ctx, q)
   }
