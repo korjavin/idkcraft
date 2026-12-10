@@ -257,6 +257,15 @@ describe('g0z.20 site level, ring and earthwork budget (v2 31x27)', () => {
     assert.equal(v2((w) => { for (let x = 0; x < 31; x++) for (let z = 0; z < 5; z++) for (let y = 64; y < 66; y++) w.set(SITE.x + x, y, SITE.z + z, 'dirt') }).bad, null)
   })
 
+  it('h0lo.19: an overhang slab counts its cuts against the earthwork budget', () => {
+    // 2-thick stone roof at y 68..69 over a 4-high walkable gap: cover, not ground.
+    const roof = (rows) => (w) => { for (let x = 0; x < 31; x++) for (let z = 0; z < rows; z++) for (let y = 68; y < 70; y++) w.set(SITE.x + x, y, SITE.z + z, 'stone') }
+    const r = v2(roof(27)) // 1674 cuts
+    assert.equal(r.why, 'uneven')
+    assert.match(r.bad, /levelling it moves 1674 blocks.*\(I move up to 1256\)/)
+    assert.equal(v2(roof(5)).bad, null, 'a small overhang (310 cuts) stays in budget')
+  })
+
   it('(d) water in the core refuses', () => {
     const r = v2((w) => { w.set(HALL.x, 63, HALL.z, 'water') })
     assert.equal(r.bad, `there is water at ${HALL.x} 63 ${HALL.z}`)

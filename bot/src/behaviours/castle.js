@@ -863,7 +863,8 @@ function scanColumn(bot, x, z, sy, siteTop = SITE_TOP, laid = null, cover = null
       let b = y
       while (b - 1 > sy + 2 && NATURAL_SOLID.has(nameAt(bot, { x, y: b - 1, z }))) b--
       if (b < y && [1, 2, 3].every((d) => passesAt(bot, x, b - d, z))) {
-        for (let s = y; s >= b; s--) if (cover.has?.(`${x},${s},${z}`)) over.push(s)
+        // cover: true (the site search, no plan yet): the whole slab counts as cuts (h0lo.19).
+        for (let s = y; s >= b; s--) if (cover === true || cover.has?.(`${x},${s},${z}`)) over.push(s)
         y = b // the loop resumes under the slab
         continue
       }
@@ -938,7 +939,7 @@ function siteEval(bot, site, rot, version, opts = {}) {
         firstWet = firstWet || { x, y: r.water, z }
       }
       const off = r.top - (sy - 1)
-      moved += Math.abs(off)
+      moved += Math.abs(off) + (r.over ? r.over.length : 0) // overhang slab = prep cuts (h0lo.19)
       if (!worst || Math.abs(off) > Math.abs(worst.off)) worst = { off, x, z }
       if (Math.abs(off) > (inCore ? MAX_DIP : RING_DIP)) {
         n++
