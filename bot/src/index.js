@@ -631,7 +631,8 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
       const surfaceReturn = !shaftHeld && goal.fleetSurfaceReturning(bot, ctx)
       const shaftReturn = shaftHeld || enclosed.shaftPriority(bot, ctx)
       if (!surfaceReturn) suspendSurface(bot, ctx)
-      const stallPick = !surfaceReturn && !shaftReturn && !!(ctx.stallPreempt && ctx.stallPreempt.until > Date.now())
+      const stallPick = !surfaceReturn && !shaftReturn && !!(ctx.stallPreempt && ctx.stallPreempt.until > Date.now()) &&
+        !(goal.timeWord(bot) === 'day' && ctx.castle?.fleetProject && castleQuarry.savedReturn(bot, ctx))
       if (shaftHeld || storageWalk || ctx.deforest || urgentFight(state) || stallPick) enclosed.suspendTemporaryEgress(bot, ctx)
       else if (enclosed.tick(bot, ctx, now(), castleQuarry.resume, surfaceReturn)) {
         cancelCapacityBank(bot, ctx)
@@ -1493,7 +1494,8 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
       // Time is cheap. Until the castle word is read, shouldChoose accepts any
       // existing castle site. Only a plausible pick needs fresh terrain facts.
       const banking = pick === 'stockpile' && ctx.stepPick?.source === 'capacity'
-      if (!banking && decision.source !== 'jev-work-pending' && decision.source !== 'fleet-prep-scout' && ctx.idleWhy !== 'castle-surface-route' &&
+      if (!banking && decision.source !== 'jev-work-pending' && decision.source !== 'fleet-prep-scout' &&
+          decision.source !== 'quarry-return-owed' && ctx.idleWhy !== 'castle-surface-route' &&
           llmOrders.shouldChoose(pick, ctx, { time: goal.timeWord(bot) })) {
         let facts = null
         try { facts = goal.goalFacts(bot, ctx, tickTiming) } catch (_) { facts = null }

@@ -568,6 +568,13 @@ function returningSupply(bot, ctx) {
   return !!f?.prepSupply && f.quarryTrip?.mode === 'return' && !(ctx.home?.ownerRequestedBuild && !ctx.home.built) && active(bot, ctx)
 }
 
+function savedReturn(bot, ctx, allowSelfBring = false) {
+  const project = ctx.castle, entry = project?.quarryEntrance
+  if (!entry || !ordinaryStorageWork(ctx, allowSelfBring) || ctx.retreat || ctx.inShelter || project.parked ||
+      entry.world !== T.identity(bot) || (project.fleetProject && !isCurrent(bot, project))) return null
+  return entry
+}
+
 function dryFullBlock(block) {
   return block?.boundingBox === 'block' && fullBlock(block) && String(block.getProperties?.()?.waterlogged) !== 'true'
 }
@@ -1076,11 +1083,10 @@ function coldReturnLip(bot, ctx, q, pos, now) {
 function resume(bot, ctx, now, repairReleased) {
   const entry = ctx.castle?.quarryEntrance
   let q = resumes.get(ctx)
-  if (!entry || (ctx.step === 'castlefetch' && ctx.castleFetch?.quarryTrip?.gen === stepGen(ctx)) || !ordinaryStorageWork(ctx) || ctx.retreat || ctx.inShelter ||
-      ctx.castle.parked || ctx.toolPrepActive || ctx.castleBuildFlight || ctx.castleFetchInFlight ||
+  if (!entry || (ctx.step === 'castlefetch' && ctx.castleFetch?.quarryTrip?.gen === stepGen(ctx)) ||
+      ctx.toolPrepActive || ctx.castleBuildFlight || ctx.castleFetchInFlight ||
       (ctx.step && !['castle', 'castlefetch', 'gocastle', 'rest'].includes(ctx.step)) ||
-      (ctx.body?.owner && !['work', 'idle'].includes(ctx.body.owner)) ||
-      entry.world !== T.identity(bot) || (ctx.castle.fleetProject && !isCurrent(bot, ctx.castle))) {
+      (ctx.body?.owner && !['work', 'idle'].includes(ctx.body.owner)) || !savedReturn(bot, ctx)) {
     if (q?.cold && q.bot === bot) stopColdLip(bot, ctx, q, now)
     return null
   }
@@ -1150,4 +1156,4 @@ function resume(bot, ctx, now, repairReleased) {
 }
 
 module.exports = { tick, resume, active, walkToSurface, supplyOffer, offerFitsPack, blockedOfferDrop, offerOpen, walkSupplyApproach, stockApproach,
-  supplyApproachActive, stopSupplyApproach, cancelStaleSupplyApproach, failedSupply, returningSupply, yieldIdle }
+  supplyApproachActive, stopSupplyApproach, cancelStaleSupplyApproach, failedSupply, returningSupply, savedReturn, yieldIdle }
