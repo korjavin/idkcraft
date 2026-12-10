@@ -129,6 +129,48 @@ describe('castle scale: protection and site checks', () => {
   const st = { site: { x: 100, y: 64, z: 200 }, rot: 0, blueprintVersion: v, phase: 'complete' }
   const at = (c) => ({ x: st.site.x + c.dx, y: st.site.y + c.dy, z: st.site.z + c.dz })
 
+  it('reuses both layouts when protection alternates between the project and a finished peer', () => {
+    const project = { site: { x: 1200, y: 64, z: 1200 }, rot: 1, blueprintVersion: bp.scaledVersion(3, 60), phase: 'prep' }
+    const peer = { site: { x: 1340, y: 67, z: 1370 }, rot: 3, blueprintVersion: 3, phase: 'complete' }
+    const abs = new Set()
+    const decor = new Set()
+    const stone = bp.absPlan(project.site, project.rot, project.blueprintVersion).cells.find(c => c.kind === 'stone')
+    const fence = bp.decorPlan(peer.site, peer.rot, peer.blueprintVersion).cells.find(c => c.kind === 'fence')
+    for (let i = 0; i < 10; i++) {
+      assert.equal(bp.protects(project, stone, 'cobblestone'), true)
+      assert.equal(bp.protects(peer, stone, 'cobblestone'), false)
+      assert.equal(bp.protects(peer, fence, 'oak_fence'), true)
+      assert.equal(bp.protects(project, fence, 'oak_fence'), false)
+      assert.equal(bp.protects(peer, fence, 'grass_block'), false)
+      for (const { site, rot, blueprintVersion } of [project, peer]) {
+        abs.add(bp.absPlan(site, rot, blueprintVersion))
+        decor.add(bp.decorPlan(site, rot, blueprintVersion))
+      }
+    }
+    assert.equal(abs.size, 2, 'one absolute plan per site')
+    assert.equal(decor.size, 2, 'one decor plan per site')
+  })
+
+  it('bounds layout retention and keeps the version and rotation in its keys', () => {
+    const site = { x: 840, y: 71, z: -1300 }
+    for (const plan of [bp.absPlan, bp.decorPlan]) {
+      const base = plan(site, 0, 3)
+      assert.notEqual(plan(site, 1, 3).key, base.key)
+      assert.notEqual(plan(site, 0, 2).key, base.key)
+      plan({ ...site, x: site.x + 1 }, 0, 3)
+      assert.equal(plan(site, 0, 3), base)
+      plan({ ...site, x: site.x + 2 }, 0, 3)
+      const rebuilt = plan(site, 0, 3)
+      assert.notEqual(rebuilt, base)
+      assert.deepEqual(rebuilt, base)
+      const state = { site, rot: 0, blueprintVersion: 3 }
+      const placed = plan === bp.absPlan ? ['stone', 'cobblestone'] : ['fence', 'oak_fence']
+      const cell = base.cells.find(c => c.kind === placed[0])
+      assert.equal(bp.protects(state, cell, placed[1]), true)
+      assert.equal(bp.protects(state, cell, 'grass_block'), false)
+    }
+  })
+
   it('protects the top crenellation, the outer fence ring and its second row', () => {
     const top = s.PLAN.filter((c) => c.kind === 'stone').reduce((a, c) => (c.dy > a.dy ? c : a))
     assert.ok(top.dy >= 29)

@@ -789,14 +789,24 @@ function matches(kind, name) {
   return false
 }
 
+// Protection can check the live project and a finished peer for every
+// candidate. Keep a few layouts so alternating between sites reuses them.
+const SITE_LAYOUT_CACHE_LIMIT = 4
+function rememberLayout(cache, layout) {
+  if (cache.size === SITE_LAYOUT_CACHE_LIMIT) cache.delete(cache.keys().next().value)
+  cache.set(layout.key, layout)
+  return layout
+}
+
 // Absolute plan for a site+rot+version, cached by key: cells carry
 // {x,y,z,kind,idx} plus a coord -> cell map for the protection guard. Pure.
 // Stairs cells (v3) also carry the rotated face {dx,dz}.
-let absCache = null
+const absCache = new Map()
 function absPlan(site, rot, version) {
   const bp = blueprintOf(version)
   const key = `${site.x},${site.y},${site.z},${rot | 0},v${bp.version}`
-  if (absCache && absCache.key === key) return absCache
+  const cached = absCache.get(key)
+  if (cached) return cached
   const cells = rotatePlan(bp.PLAN, rot | 0, bp.version).map((c, idx) => {
     const o = { x: site.x + c.dx, y: site.y + c.dy, z: site.z + c.dz, kind: c.kind, dy: c.dy, idx }
     if (c.face) o.face = { ...c.face }
@@ -804,8 +814,7 @@ function absPlan(site, rot, version) {
   })
   const at = new Map()
   for (const c of cells) at.set(`${c.x},${c.y},${c.z}`, c)
-  absCache = { key, cells, at }
-  return absCache
+  return rememberLayout(absCache, { key, cells, at })
 }
 
 // Decor layer (idkcraft-g0z.31): cosmetics laid after phase 'complete',
@@ -863,11 +872,12 @@ const DECOR = {
 // v3 shares v2's decor (same object): the full-castle cosmetics apply to both.
 DECOR[3] = DECOR[2]
 
-let decorCache = null
+const decorCache = new Map()
 function decorPlan(site, rot, version) {
   const bp = blueprintOf(version)
   const key = `${site.x},${site.y},${site.z},${rot | 0},v${bp.version}`
-  if (decorCache && decorCache.key === key) return decorCache
+  const cached = decorCache.get(key)
+  if (cached) return cached
   const local = DECOR[bp.version] || []
   const cells = rotatePlan(local, rot | 0, bp.version).map((c, i) => {
     const o = { x: site.x + c.dx, y: site.y + c.dy, z: site.z + c.dz, kind: c.kind, dy: c.dy, idx: DECOR_BASE + i }
@@ -885,8 +895,7 @@ function decorPlan(site, rot, version) {
   const at = new Map()
   for (const c of cells) at.set(`${c.x},${c.y},${c.z}`, c)
   const byIdx = new Map(cells.map((c) => [c.idx, c])) // cells is not dense: a retired slot leaves a gap
-  decorCache = { key, cells, at, byIdx }
-  return decorCache
+  return rememberLayout(decorCache, { key, cells, at, byIdx })
 }
 
 // Protection (g0z.2 revision): a laid castle block — a positive cell whose
