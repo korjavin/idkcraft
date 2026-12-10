@@ -104,8 +104,9 @@ function snapshot(bot, st) {
     }
     const jobs = [...chain.active.values()]
     const reserved = new Set(chain.conflicts)
-    for (const job of jobs) for (const k of reservations(job)) reserved.add(k)
-    return { jobs, reserved, tail: chain.tail }
+    const active = new Set() // live jobs only; finished conflicts stay in reserved
+    for (const job of jobs) for (const k of reservations(job)) { reserved.add(k); active.add(k) }
+    return { jobs, reserved, active, tail: chain.tail }
   } catch (_) { return { ...empty, error: true } }
 }
 
@@ -175,9 +176,11 @@ function reservations(job) {
   }
   return cells
 }
-function protects(bot, st, pos) {
-  const state = snapshot(bot, st)
-  return !!state.error || state.reserved.has([pos.x, pos.y, pos.z].join(','))
+// prepDig (h0lo.25): a prep clearance yields only to live jobs, not finished conflicts.
+function protects(bot, st, pos, prepDig = false) {
+  const state = module.exports.snapshot(bot, st) // via exports so a test double covers both reads
+  const k = [pos.x, pos.y, pos.z].join(',')
+  return !!state.error || (prepDig && state.active ? state.active : state.reserved).has(k)
 }
 
 module.exports = { snapshot, mayStart, overlaps, protects, MAX_STEPS, materials, geometry, same, vec, valid, read, publish, update, reservations }

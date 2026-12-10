@@ -46,7 +46,7 @@ const fakeJevFetch = async (url, req) => {
 // h0lo.20 prep row: the fleet-prep-wait unit scene (fleet-prep-wait.test.js) on the
 // ordinary ticker: ground stone retired and a held yard prep blocker. The owner
 // stays online (nobody online would class the wait as allowed and skip the round).
-function holdAllPrep(w, blocks, chest) {
+function holdAllPrep(w, blocks, chest, reserved, t) {
   const { ctx, bot, item } = w
   const st = ctx.castle
   ctx.gather = { final: 'failed:no-trees', atLogs: 0 }
@@ -57,7 +57,12 @@ function holdAllPrep(w, blocks, chest) {
   }
   const yard = new Vec3(st.site.x + 27, st.site.y, st.site.z + 5)
   blocks.set(key(yard), chest ? 'chest' : 'grass_block')
-  holdPrep(st, yard)
+  if (reserved) {
+    // h0lo.25: prod's 'reserved wall access' — a finished access job's conflict cell on the grass.
+    const record = require('../src/fleet-access-record')
+    t.mock.method(record, 'snapshot', () => ({ jobs: [], reserved: new Set([key(yard)]), active: new Set(), tail: null }))
+    w.yardAt = () => blocks.get(key(yard))
+  } else holdPrep(st, yard)
   const pack = [item, { name: 'diamond_sword', count: 1 }, { name: 'diamond_pickaxe', count: 1 }, { name: 'oak_planks', count: 64 }]
   bot.inventory.items = () => pack.filter(s => s.count > 0)
   bot.entity.position = new Vec3(st.site.x + 14.5, st.site.y, st.site.z + 22.5)
@@ -105,7 +110,8 @@ function holdAllPrep(w, blocks, chest) {
   w.chestAt = () => blocks.get(key(yard))
 }
 
-const ROWS = [...Object.keys(profiles), 'prep', 'prep-chest'] // prep: the held-prep scene on flat; prep-chest: a full chest on the held cell
+// prep: the held-prep scene on flat; prep-chest: a full chest on the held cell; prep-reserved: grass on a finished access conflict cell
+const ROWS = [...Object.keys(profiles), 'prep', 'prep-chest', 'prep-reserved']
 
 async function run(t, profile, jev) {
   const { client, blocks } = setup(t)
@@ -153,7 +159,7 @@ async function run(t, profile, jev) {
   if (held) bot.players[owner].entity.yaw = Math.PI
   w.say(held ? 'build castle 80' : 'build castle 10')
   for (let n = 0; n < 40 && !ctx.castle; n++) { await w.tickSearch(); now += 1000 }
-  if (held && ctx.castle) holdAllPrep(w, blocks, profile === 'prep-chest')
+  if (held && ctx.castle) holdAllPrep(w, blocks, profile === 'prep-chest', profile === 'prep-reserved', t)
   for (let i = 0; i < TICKS; i++) {
     w.activate()
     await ticker.tick()
@@ -171,7 +177,7 @@ async function run(t, profile, jev) {
   if (process.env.MATRIX_LOG) fs.writeFileSync(path.join(process.env.MATRIX_LOG, `${profile}${jev ? '-jev' : ''}.log`), logs.join('\n'))
   const jevDecides = logs.filter(l => /^stall decide .* by=jev /.test(l)).length
   const prepRounds = logs.filter(l => /^stall decide goal=wait:fleet-prep-wait /.test(l))
-  return { idle, placed: bot.placed.length, castle: !!ctx.castle, jevDecides, prepRounds, items: w.chestItems?.(), yard: w.chestAt?.(), logs }
+  return { idle, placed: bot.placed.length, castle: !!ctx.castle, jevDecides, prepRounds, items: w.chestItems?.(), yard: w.chestAt?.() || w.yardAt?.(), logs }
 }
 
 for (const profile of ROWS) {
@@ -185,6 +191,12 @@ for (const profile of ROWS) {
       assert.equal(r.items, 25, 'prep-chest: items lost')
       assert.notEqual(r.yard, 'chest', 'prep-chest: the chest still holds the prep cell')
       assert.ok(r.logs.some(l => /^castle restore ledger chest from=.* to=.* stacks=2 refilled=yes/.test(l)), 'prep-chest: no restore ledger line')
+    }
+    if (profile === 'prep-reserved') {
+      // h0lo.25: the reserved grass is dug (with a ledger line), and the wait never runs past its bound.
+      assert.notEqual(r.yard, 'grass_block', 'prep-reserved: the reserved grass still holds the prep cell')
+      assert.ok(r.logs.some(l => /^castle restore ledger reserved-access /.test(l)), 'prep-reserved: no ledger line')
+      assert.ok((r.idle['fleet-prep-wait'] || 0) <= 60, `prep-reserved: fleet-prep-wait ${r.idle['fleet-prep-wait']}s > 60s`)
     }
     if (process.env.GOLDEN_UPDATE) return
     const base = JSON.parse(fs.readFileSync(BASELINE, 'utf8'))[profile]

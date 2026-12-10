@@ -372,7 +372,8 @@ const MENU = {
     // stay/gohome/equip outrank it, so the bot still sleeps and rearms.
     // A running fetch owns the body to its stack target (revmux 01): the
     // model menu must not cut it at the batch line either.
-    feasible: (facts, bot, ctx) => castleGo(facts, ctx, bot) &&
+    // h0lo.25: a bounded prep wait does not re-pick the same held prep during its release.
+    feasible: (facts, bot, ctx) => castleGo(facts, ctx, bot) && !(ctx?.castle?.phase === 'prep' && prepWaitReleased(ctx)) &&
       !(ctx && ctx.step === 'castlefetch' && ctx.stepStatus === 'running' && castleFetchGo(facts, bot, ctx)),
     chat: () => 'on my own: building the castle',
     verb: 'building the castle',
@@ -892,6 +893,23 @@ function fleetPrepWaiting(bot, ctx, missingStone = false) {
 const fleetPrepResults = new WeakMap()
 const stoneScoutWaits = new WeakMap()
 const STONE_SCOUT_WAIT_MS = 20_000
+// h0lo.25: one fleet prep wait episode is bounded; then the ordinary menu runs for
+// a release window. Gaps under the stitch (travel resets) do not restart the clock.
+const PREP_WAIT_MAX_MS = 60_000, PREP_RELEASE_MS = 300_000, PREP_WAIT_STITCH_MS = 30_000
+function prepWaitReleased(ctx, now = Date.now()) {
+  const b = ctx.fleetPrepBound
+  return b?.project === ctx.castle && b.releaseUntil > now
+}
+// Called on each idle tick of the wait; arms the release once the episode passes the bound.
+function prepWaitClock(ctx, now = Date.now()) {
+  if (String(process.env.STALL_DECIDE || '') === '0') return // the old unbounded park path, as task.js stallDecideOn
+  let b = ctx.fleetPrepBound
+  if (!b || b.project !== ctx.castle || b.releaseUntil || now - b.lastAt > PREP_WAIT_STITCH_MS) b = ctx.fleetPrepBound = { project: ctx.castle, since: now }
+  b.lastAt = now
+  if (now - b.since < PREP_WAIT_MAX_MS) return
+  b.releaseUntil = now + PREP_RELEASE_MS
+  console.log(`fleet prep wait bounded secs=${Math.round((now - b.since) / 1000)} release=${PREP_RELEASE_MS / 1000}s`)
+}
 const QUARRY_OWED_MAX_MS = 45_000 // one 30 s resume retry, then retire the receipt
 
 function fleetPrepResult(bot, ctx) {
@@ -3337,6 +3355,16 @@ function commitForceFor(bot, ctx, facts, text, commitActive, commitStep) {
 
 // Return-to-site force. Reads ctx.castleFetch, gocastle feasibility;
 // writes nothing.
+// h0lo.25: prep works at the yard edge of a large site, past GOSITE_DIST from the
+// centre; during prep site-far measures from the footprint so that edge does not loop.
+function nearFootprint(bot, st) {
+  const p = bot.entity?.position
+  if (!p || !st?.site) return false
+  const { w, d } = require('./castle').siteDimensions(st.rot | 0, st.blueprintVersion)
+  const dx = Math.max(st.site.x - p.x, 0, p.x - st.site.x - w), dz = Math.max(st.site.z - p.z, 0, p.z - st.site.z - d)
+  return Math.hypot(dx, dz) <= GOSITE_DIST
+}
+
 function siteFarFor(bot, ctx, facts, prev, status, finished, commitStep) {
   // Return-to-site force (idkcraft-vmzq.50): a displacement moves no
   // bucket (the castle word reads the last word off-site), so without
@@ -3359,7 +3387,7 @@ function siteFarFor(bot, ctx, facts, prev, status, finished, commitStep) {
         // An acquire leg mines/explores wherever the source is; the leg ends once the short is covered.
         !!f.acquire)
     siteFarWalk = !finished && (prev === 'castle' || prev === 'castlefetch') &&
-      !farLeg && commitStep !== prev &&
+      !farLeg && commitStep !== prev && !fleetPrepWaiting(bot, ctx) && !(ctx.castle?.phase === 'prep' && nearFootprint(bot, ctx.castle)) &&
       !!MENU.gocastle.feasible(facts, bot, ctx)
   } catch (_) { siteFarWalk = false }
   return siteFarWalk
@@ -4030,7 +4058,7 @@ async function decide(bot, ctx, timing) {
       return waits.idle(ctx, 'quarry-return-owed', QUARRY_OWED_MAX_MS, 'quarry-return-owed')
     }
   }
-  const prepWaiting = !stallHeld && fleetPrepWaiting(bot, ctx)
+  const prepWaiting = !stallHeld && fleetPrepWaiting(bot, ctx) && !prepWaitReleased(ctx)
   // The ordinary stone leg checks the bank first. A failed quarry entrance
   // can be bypassed only by the same verified prep-supply approach scout.
   const stoneFailure = ctx.stepFail?.castlefetch
@@ -4081,6 +4109,7 @@ async function decide(bot, ctx, timing) {
     reportFleetPrep(bot, ctx, prepResult, () => ['prep', 'access'].map(tier =>
       optionProbes.ledger(optionProbes.probeAll(bot, ctx, facts, env, tier))).join(','))
     ctx.idleWhy = 'fleet-prep-wait'
+    prepWaitClock(ctx)
     waits.wait(ctx, 'fleet-prep-wait')
     return { action: 'castle', sprint: false, source: 'goal-fsm' }
   }
@@ -4128,6 +4157,8 @@ async function decide(bot, ctx, timing) {
   let { commitStep, commitActive } = pins
   const commitForce = commitForceFor(bot, ctx, facts, text, commitActive, commitStep)
   const siteFarWalk = siteFarFor(bot, ctx, facts, prev, status, finished, commitStep)
+  // h0lo.25: an expired prep wait re-arbitrates once (the pick then carries another source).
+  const prepRelease = prev === 'castle' && pick?.source === 'fleet-prep-wait' && prepWaitReleased(ctx)
   // A finished window step ends the window early (before any re-pick, so
   // the ended choice is never re-pinned below): failed names its reason,
   // done re-measures against the dispatch snapshot.
@@ -4140,7 +4171,7 @@ async function decide(bot, ctx, timing) {
     try { factsForce = textForce(prev, facts, bot, ctx, status, text) } catch (_) { factsForce = ctx.goalText !== text }
   }
   if (!prev || finished || fleetMenu || retryOpened || retryCastle || (recovery && (!sameOrder || recoveryExpired)) ||
-      (pick?.workUntil && pick.ownerOrder !== order?.order) || foodExit || factsForce || chainOwns || nightFarWalk || nightNearShelter || siteFarWalk || fetchRetry || siteRetry || gateOpened || buildRetry || planStep || commitForce) {
+      (pick?.workUntil && pick.ownerOrder !== order?.order) || foodExit || factsForce || chainOwns || nightFarWalk || nightNearShelter || siteFarWalk || prepRelease || fetchRetry || siteRetry || gateOpened || buildRetry || planStep || commitForce) {
     if (commitEnded) {
       try {
         require('./commitment').commitFinished(bot, ctx, status) // oqul.5: task.js registers it
@@ -4156,7 +4187,7 @@ async function decide(bot, ctx, timing) {
       planStep && ordinary.includes(planStep) && !picklessCastle(facts, ordinary) ? planStep : null
     const { names, planApplied, commitApplied } = retryCastle ? { names: ordinary } :
       pinMenu(bot, ctx, facts, ordinary, preferred ? null : planStep, commitActive, commitStep)
-    const why = retryCastle ? 'route-retry' : planApplied || commitApplied ? 'task-plan' : !prev ? 'start' : finished ? (status === 'done' ? 'step-done' : 'step-failed') : nightFarWalk ? 'night-far' : nightNearShelter ? 'night-near' : siteFarWalk ? 'site-far' : 'facts-changed'
+    const why = retryCastle ? 'route-retry' : planApplied || commitApplied ? 'task-plan' : !prev ? 'start' : finished ? (status === 'done' ? 'step-done' : 'step-failed') : nightFarWalk ? 'night-far' : nightNearShelter ? 'night-near' : siteFarWalk ? 'site-far' : prepRelease ? 'prep-wait-bounded' : 'facts-changed'
     const gateFired = { chain: chainOwns, 'fetch-retry': fetchRetry, 'gate-opened': gateOpened, 'build-retry': buildRetry, 'site-retry': siteRetry, 'night-far': nightFarWalk, 'night-near': nightNearShelter }
     const force = forceName(bot, ctx, facts, prev, status, text, gateFired)
     const t0 = Date.now()
