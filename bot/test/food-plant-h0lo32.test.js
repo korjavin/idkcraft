@@ -1,9 +1,10 @@
 'use strict'
 
 // idkcraft-h0lo.32: dry chests, no prey: food recovery breaks wild leaves
-// (apples) and picks mushrooms, then crafts a bowl and mushroom stew.
+// (apples) and picks mushrooms, walks onto the drops, then crafts a bowl and mushroom stew.
 const { it, beforeEach } = require('node:test')
 const assert = require('node:assert/strict')
+const { Vec3 } = require('vec3')
 
 const craftPath = require.resolve('../src/behaviours/craftany')
 const crafts = []
@@ -16,6 +17,7 @@ require.cache[craftPath].exports = fakeCraft
 const bring = require('../src/behaviours/bring')
 const forage = require('../src/behaviours/forage')
 const farm = require('../src/behaviours/farm')
+const loot = require('../src/loot')
 bring.pickChest = () => null
 forage.foodTarget = () => null
 const fr = require('../src/behaviours/food-recovery')
@@ -23,18 +25,36 @@ const fr = require('../src/behaviours/food-recovery')
 process.env.BOT_BODY = 'baritone'
 const facts = { time: 'day', health: 20 }
 let blocks
+let nextId
+// The dig leaves an item entity on the ground; nothing enters the pack until
+// the body stands on it (vanilla pickup ~1 block), as in the game.
 function mkBot() {
-  return {
-    health: 20, food: 10, entity: { position: { x: 0, y: 64, z: 0 } }, inventory: { items: () => inv },
+  const bot = {
+    health: 20, food: 10, entity: { position: new Vec3(0.5, 64, -2.5) }, inventory: { items: () => inv }, entities: {},
     registry: { blocksByName: Object.fromEntries(['oak_leaves', 'brown_mushroom', 'red_mushroom'].map((n, i) => [n, { id: i + 1 }])) },
     findBlocks: () => blocks.map((b) => b.position),
     blockAt: (p) => blocks.find((b) => b.position.x === p.x && b.position.y === p.y && b.position.z === p.z) || null,
-    dig: async (b) => { blocks = blocks.filter((x) => x !== b); if (b.name.endsWith('mushroom')) inv.push({ name: b.name, count: 1 }) },
+    dig: async (b) => {
+      blocks = blocks.filter((x) => x !== b)
+      if (b.name.endsWith('mushroom')) { const id = nextId++; bot.entities[id] = { id, name: 'item', drop: b.name, position: new Vec3(b.position.x + 0.5, 64, b.position.z + 0.5) } }
+    },
+    pathfinder: {
+      setGoal: (g) => {
+        if (!g) return
+        // a GoalNear walk stops in dig reach, out of pickup range; only a walk onto the cell picks up
+        const near = g.constructor.name !== 'GoalBlock'
+        bot.entity.position = new Vec3(g.x + 0.5, g.y, g.z + 0.5 - (near ? 3 : 0))
+        for (const e of Object.values(bot.entities)) {
+          if (e.position.distanceTo(bot.entity.position) <= 1.2) { inv.push({ name: e.drop, count: 1 }); delete bot.entities[e.id] }
+        }
+      },
+    },
   }
+  return bot
 }
 const blk = (name, x, persistent = false) => ({ name, position: { x, y: 64, z: 1 }, getProperties: () => ({ persistent }) })
 const tick = () => new Promise((r) => setImmediate(r))
-beforeEach(() => { inv = []; crafts.length = 0; blocks = [] })
+beforeEach(() => { inv = []; crafts.length = 0; blocks = []; nextId = 100 })
 
 it('wild leaves are an apple source; player leaves are not', async () => {
   blocks = [blk('oak_leaves', 1, true)]
@@ -44,26 +64,28 @@ it('wild leaves are an apple source; player leaves are not', async () => {
   assert.equal(fr.available(bot, ctx, facts), true)
   fr.run(bot, ctx)
   ctx.foodRecovery.phase = 'harvest' // no prey: hunt falls through to harvest
+  bot.entity.position = new Vec3(2.5, 64, -1.5) // within dig reach
   fr.run(bot, ctx)
   await tick()
-  assert.deepEqual(ctx.foodRecovery.harvest.dug, { apple: 1 })
+  assert.deepEqual(ctx.foodRecovery.harvest.dug, { oak_leaves: 1 })
+  assert.ok(ctx.loot, 'the dig hands its drop to the loot walk')
   assert.deepEqual(blocks.map((b) => b.position.x), [1], 'persistent leaf kept')
 })
 
-it('mushrooms -> bowl -> stew', async () => {
-  blocks = [blk('brown_mushroom', 1), blk('red_mushroom', 2)]
+it('mushrooms are picked up by walking onto the drop, then bowl -> stew', async () => {
+  blocks = [blk('brown_mushroom', 1), blk('red_mushroom', 4)]
   const bot = mkBot(); const ctx = { work: true, step: 'foodRecovery' }
   assert.equal(fr.available(bot, ctx, facts), true)
   fr.run(bot, ctx)
   ctx.foodRecovery.phase = 'harvest'
-  fr.run(bot, ctx); await tick()
-  fr.run(bot, ctx); await tick()
-  fr.run(bot, ctx) // both mushrooms in the pack: craft leg
-  assert.equal(ctx.foodRecovery.phase, 'bread')
-  fr.run(bot, ctx) // bowl
-  fr.run(bot, ctx) // stew
+  // the index loop: loot first, else the step
+  for (let i = 0; i < 20 && ctx.stepStatus !== 'done'; i++) {
+    if (!loot.tick(bot, ctx, false)) fr.run(bot, ctx)
+    await tick()
+  }
   assert.deepEqual(crafts, ['bowl', 'mushroom_stew'])
   assert.equal(ctx.stepStatus, 'done')
+  assert.deepEqual(ctx.foodRecovery.harvest.dug, { brown_mushroom: 1, red_mushroom: 1 }, 'cap per mushroom kind')
 })
 
 it('farm.nearestBlock is exported', () => assert.equal(typeof farm.nearestBlock, 'function'))

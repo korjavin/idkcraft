@@ -66,7 +66,11 @@ function tick(bot, ctx, danger, defer) {
   for (const id of ids) L.seen.add(id)
   if (danger || now - L.at > LOOT_MS) return end(ctx, drops.length, bot)
   // Drops spawn at the death, before the corpse entity is removed: none now means none.
-  if (!drops.length) { if (!L.seen.size) { ctx.loot = null; return false } return end(ctx, 0, bot) }
+  if (!drops.length) {
+    if (!L.seen.size && L.wait && now - L.at < L.wait) return false // a dug block's drop may not have spawned yet
+    if (!L.seen.size) { ctx.loot = null; return false }
+    return end(ctx, 0, bot)
+  }
   if (defer?.()) return false
   const bp = bot.entity.position
   drops.sort((a, b) => a.position.distanceTo(bp) - b.position.distanceTo(bp))
@@ -85,4 +89,11 @@ function tick(bot, ctx, danger, defer) {
 
 function active(ctx) { return !!(ctx && ctx.loot) }
 
-module.exports = { noteSwing, tick, active, makeRoom, freeSlots, LOOT_R, LOOT_MS }
+// A broken block's drop (food recovery plant digs, h0lo.32): the same bounded walk-onto-drops as a kill.
+function noteDig(bot, ctx, pos) {
+  // y at the feet: a leaf drop falls to the ground the body stands on
+  const y = Math.min(pos.y, bot?.entity?.position?.y ?? pos.y)
+  if (ctx) ctx.loot = { c: { x: pos.x + 0.5, y, z: pos.z + 0.5 }, at: Date.now(), wait: 1500, seen: new Set(), picked: new Set() }
+}
+
+module.exports = { noteSwing, noteDig, tick, active, makeRoom, freeSlots, LOOT_R, LOOT_MS }

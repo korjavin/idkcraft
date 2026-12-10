@@ -179,7 +179,7 @@ function craftFood(bot, ctx) {
 // and when breaking is worth it. Owner: food not only from animals.
 const PLANT_SOURCES = [
   // Both mushrooms + a bowl make a stew; only worth it if a bowl is in reach.
-  { kind: 'mushroom', blocks: ['brown_mushroom', 'red_mushroom'], cap: 2,
+  { kind: 'mushroom', blocks: ['brown_mushroom', 'red_mushroom'], cap: 1, // caps count per block name
     worth: (bot, ctx) => countOf(bot, 'bowl') > 0 || planOk(bot, ctx, 'bowl'), want: (bot, n) => countOf(bot, n) === 0 },
   // shortcut: an apple drops from ~1 in 200 hand-broken leaves; cap bounds the try, shears/fortune would be the upgrade.
   { kind: 'apple', blocks: ['oak_leaves', 'dark_oak_leaves'], cap: 24, worth: () => true, want: () => true },
@@ -189,8 +189,7 @@ const wildBlock = (b) => { try { const p = b.getProperties ? b.getProperties() :
 
 function plantTarget(bot, ctx, dug = {}) {
   for (const s of PLANT_SOURCES) {
-    if ((dug[s.kind] || 0) >= s.cap) continue
-    const names = s.blocks.filter((n) => s.want(bot, n))
+    const names = s.blocks.filter((n) => (dug[n] || 0) < s.cap && s.want(bot, n))
     if (names.length === 0 || !s.worth(bot, ctx)) continue
     let p = null
     try { p = require('./farm').nearestBlock(bot, ctx, names, wildBlock) } catch (_) { p = null }
@@ -518,9 +517,12 @@ function harvestTick(bot, ctx, r, done) {
   try { b = bot.blockAt(new Vec3(w.x, w.y, w.z)) } catch (_) { b = null }
   if (!b || !(w.kind ? w.names.includes(b.name) : farm.isMatureCrop(b))) return
   hv.busy = true
-  const fail = () => { if (w.kind) hv.dug[w.kind] = Infinity; else hv.digs = HARVEST_CAP }
+  const fail = () => { if (w.kind) hv.dug[b.name] = Infinity; else hv.digs = HARVEST_CAP }
   Promise.resolve().then(() => bot.dig(b)).then(() => {
-    if (w.kind) hv.dug[w.kind] = (hv.dug[w.kind] || 0) + 1; else hv.digs++
+    if (w.kind) {
+      hv.dug[b.name] = (hv.dug[b.name] || 0) + 1
+      require('../loot').noteDig(bot, ctx, w) // walk onto the drop: pickup range is ~1 block, dig reach is 4.5
+    } else hv.digs++
     console.log(`food recovery harvest ${b.name} at ${w.x},${w.y},${w.z}`)
   }, fail).finally(() => { hv.busy = false })
 }
