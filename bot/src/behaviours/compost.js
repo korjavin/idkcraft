@@ -148,7 +148,7 @@ async function compost(bot, ctx, at, allowance, attempt, alive) {
   }
 }
 
-function startComposting(bot, ctx, depositPlan) {
+function prepareComposting(bot, ctx, depositPlan) {
   const gen = stepGen(ctx)
   const last = attempts.get(ctx)
   if (!active(bot, ctx, gen) || last?.gen === gen || last?.retryAt > Date.now() ||
@@ -169,14 +169,14 @@ function startComposting(bot, ctx, depositPlan) {
   for (const { name, count } of depositPlan(bot, ctx)) if (ORGANIC.has(name)) allowance.set(name, (allowance.get(name) || 0) + count)
   if (!invItems(bot).some(item => eligible(item) && allowance.get(item.name) > 0)) return false
   const attempt = { gen, at }
-  attempts.set(ctx, attempt)
   const dimension = bot.game?.dimension
   const alive = () => ctx.stockpileInFlight && bot.game?.dimension === dimension && active(bot, ctx, gen)
-  ctx.stockpileInFlight = true
-  void compost(bot, ctx, at, allowance, attempt, alive).catch(() => {
-    attempt.retryAt = Date.now() + UNCONFIRMED_RETRY_MS
-  }).finally(() => { ctx.stockpileInFlight = false })
-  return true
+  return async () => {
+    attempts.set(ctx, attempt)
+    try { await compost(bot, ctx, at, allowance, attempt, alive) } catch (_) {
+      attempt.retryAt = Date.now() + UNCONFIRMED_RETRY_MS
+    }
+  }
 }
 
-module.exports = { startComposting }
+module.exports = { prepareComposting }
