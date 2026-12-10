@@ -157,7 +157,7 @@ test('each prep wait writes one measured ledger line, then only a heartbeat (qxq
 })
 
 test('the prep wait is bounded at 60 s, then the ordinary menu runs; travel gaps keep the clock (h0lo.25)', async t => {
-  const { bot, ctx } = fleet(t)
+  const { bot, ctx, setWord } = fleet(t)
   let now = 1_000_000
   t.mock.method(Date, 'now', () => now)
   const bounded = () => console.log.mock.calls.filter(c => /^fleet prep wait bounded /.test(c.arguments[0])).length
@@ -169,6 +169,8 @@ test('the prep wait is bounded at 60 s, then the ordinary menu runs; travel gaps
   await goal.decide(bot, ctx)
   assert.notEqual(ctx.idleWhy, 'fleet-prep-wait')
   assert.notEqual(ctx.stepPick?.source, 'fleet-prep-wait', 'the expired wait re-arbitrates')
+  setWord('clear') // castle is now feasible by its word: only the release exclusion keeps it off the menu
+  assert.equal(goal.MENU.castle.feasible(goal.goalFacts(bot, ctx), bot, ctx), false)
   for (let i = 0; i < 120; i++, now += 1000) {
     await goal.decide(bot, ctx)
     assert.notEqual(ctx.idleWhy, 'fleet-prep-wait', 'no re-entry of the wait during the release')
