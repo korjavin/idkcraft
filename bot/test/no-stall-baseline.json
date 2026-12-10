@@ -1,0 +1,20 @@
+{
+  "flat": {
+    "undeclared-goal-fsm": 32,
+    "rest": 2
+  },
+  "forest": {
+    "undeclared-goal-fsm": 277
+  },
+  "mountain": {
+    "undeclared-goal-fsm": 182,
+    "rest": 3
+  },
+  "water": {
+    "undeclared-goal-fsm": 33,
+    "rest": 11
+  },
+  "cave": {
+    "surface": 299
+  }
+}
