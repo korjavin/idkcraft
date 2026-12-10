@@ -69,3 +69,20 @@ test('idle: sleeping is allowed', t => {
   r.tick({ source: 'goal-fsm', action: 'rest' })
   assert.match(r.idle()[0], /allowed=1$/)
 })
+
+test('idle: an owner stay order holding on arrival is allowed', t => {
+  for (const key of ['comehome', 'gocastle']) {
+    const r = rig(t)
+    r.ctx[key] = { phase: 'hold' }
+    r.tick({ source: 'goal-fsm', action: key }, 5)
+    r.bot.entity.position = { x: 9, y: 64, z: 0 }
+    r.tick({ source: 'goal-fsm', action: key })
+    assert.match(r.idle()[0], /allowed=1$/)
+  }
+  const r = rig(t)
+  r.ctx.comehome = { phase: 'walk' }
+  r.tick({ source: 'goal-fsm', action: 'comehome' }, 5)
+  r.bot.entity.position = { x: 9, y: 64, z: 0 }
+  r.tick({ source: 'goal-fsm', action: 'comehome' })
+  assert.match(r.idle()[0], /allowed=0$/)
+})

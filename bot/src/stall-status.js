@@ -127,7 +127,9 @@ function clock(bot, ctx, decision, now, prep, sample) {
   const standing = p && !liveOperation(bot, ctx)
   const reason = standing && reasonClass(ctx.wait?.reason || prep?.reason ||
     reasonFor(bot, ctx, decision, prep, now, orderOf(ctx)) || `undeclared-${decision.source}`)
-  const allowed = standing && (bot.isSleeping || ctx.paused || nobodyOnline(bot)) ? 1 : 0
+  // h0lo.13: an owner come-home / go-castle order holding on arrival is a stay order.
+  const ownerStay = ctx.comehome?.phase === 'hold' || ctx.gocastle?.phase === 'hold'
+  const allowed = standing && (bot.isSleeping || ctx.paused || ownerStay || nobodyOnline(bot)) ? 1 : 0
   if (idle && (!standing || moved(idle.origin, p) || marks.some((n, i) => n !== idle.marks[i]))) {
     idleLog(bot, idle, (idle.last - idle.reported) / 1000)
     idle = null
