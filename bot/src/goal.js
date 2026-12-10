@@ -24,6 +24,7 @@ const metrics = require('./metrics')
 const residence = require('./residence')
 const { recordAttempt, markAttemptStart } = require('./stall-state')
 const { failReason, isFinished, stepGen, nextStepGen, chatStep, STEP_CHAT_SAME_MS, stepDone, stepFailed } = require('./step')
+const waits = require('./wait')
 const { LOW_HP_GATE_MS, LOW_HP_GAP_MS, needsFood, lowHpNoFood, lowHpGated } = require('./health-gate')
 
 // House budget and bounded-hold windows live in the leaf budget.js
@@ -3804,7 +3805,7 @@ async function decide(bot, ctx, timing) {
   // Stop further chest clicks immediately, then let the open window settle
   // before selecting a different window-owning work step.
   if (prev === 'stockpile' && ctx.stockpileInFlight && failReason(status) === 'capacity-banking-interrupted') {
-    return { action: 'idle', sprint: false, source: 'goal-fsm' }
+    return waits.idle(ctx, 'window-settle', waits.DEFAULT_MS, 'goal-fsm')
   }
   // Force probe (vmzq.62): reads status at call time (the gear translation
   // below rewrites it).
@@ -3897,7 +3898,7 @@ async function decide(bot, ctx, timing) {
     const sameReturn = prev === 'gocastle' && ctx.stepPick?.source === 'fleet-covered-return'
     if (sameReturn && finished && require('./behaviours/gocastle').surfaceCooling(bot, ctx)) {
       ctx.idleWhy = 'castle-surface-route'
-      return { action: 'idle', sprint: false, source: 'goal-fsm' }
+      return waits.idle(ctx, 'castle-surface-route', ctx.gosite.surface.retryAt - Date.now(), 'goal-fsm')
     }
     if (!sameReturn || finished) {
       if (bot.pathfinder?.goal) {
@@ -3937,7 +3938,7 @@ async function decide(bot, ctx, timing) {
         applyChoice(bot, ctx, facts, { step: 'castle', source: 'quarry-return-owed', fsm: 'castle' }, prev, finished, 'quarry-return-owed', text)
       }
       ctx.idleWhy = 'quarry-return-owed'
-      return { action: 'idle', sprint: false, source: 'quarry-return-owed' }
+      return waits.idle(ctx, 'quarry-return-owed', QUARRY_OWED_MAX_MS, 'quarry-return-owed')
     }
   }
   const prepWaiting = fleetPrepWaiting(bot, ctx)
@@ -3957,7 +3958,7 @@ async function decide(bot, ctx, timing) {
     if (prepResult?.state === 'searching') {
       stoneScoutWaits.set(ctx, { boundary, failure: stoneFailure })
       reportFleetPrep(bot, ctx, prepResult)
-      return { action: 'idle', sprint: false, source: 'fleet-prep-scout' }
+      return waits.idle(ctx, 'fleet-prep-scout', STONE_SCOUT_WAIT_MS, 'fleet-prep-scout')
     }
   }
   if (prepWaiting && !lowHpGated(bot, facts, ctx) && !threatNear(bot)) {
@@ -3988,6 +3989,7 @@ async function decide(bot, ctx, timing) {
       `departure:${ctx.castlePrep?.departure ? 'yes' : 'no'}`].join(',')
     reportFleetPrep(bot, ctx, prepResult, alts)
     ctx.idleWhy = 'fleet-prep-wait'
+    waits.wait(ctx, 'fleet-prep-wait')
     return { action: 'castle', sprint: false, source: 'goal-fsm' }
   }
   if (ctx.idleWhy === 'fleet-prep-wait' || ctx.idleWhy === 'castle-surface-route') ctx.idleWhy = null
@@ -4080,7 +4082,7 @@ async function decide(bot, ctx, timing) {
     if (workBrain && (planApplied || commitApplied)) stratExtra = { ...stratExtra, hardPin: 'task-plan' }
     const choice = retryCastle ? { step: 'castle', source: 'castle-route-retry', fsm: 'castle' } :
       await chooseStep(ctx && ctx.brain, facts, names, ctx && ctx.home, stratExtra, ctx)
-    if (choice.source === 'jev-work-pending') return { action: 'idle', sprint: false, source: 'jev-work-pending' }
+    if (choice.source === 'jev-work-pending') return waits.idle(ctx, 'jev-work-pending', waits.DEFAULT_MS, 'jev-work-pending')
     if (preferred && ctx.taskPlanStep === preferred && choice.source !== 'night-rule') ctx.taskPlanStep = null
     if (planApplied || commitApplied) choice.source = 'task-plan'
     if (orderRecovery && choice.step !== order.id &&

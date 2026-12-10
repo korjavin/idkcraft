@@ -558,6 +558,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
   async function tick(scheduled = false, lateMs = null) {
     const endTimer = metrics.tickDuration.startTimer()
     const timing = inFlight ? null : metrics.startTickTiming(lateMs)
+    if (!inFlight) require('./wait').begin(ctx) // h0lo.3: a tick that declares no wait ends the last one
     const r = await runTick(scheduled, timing)
     timing?.enter('post')
     // Disk memory (idkcraft-hlk): one throttled write per window covers
