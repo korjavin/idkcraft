@@ -3646,7 +3646,9 @@ function menuWord(bot, ctx, now, measure) {
     // running. Keep this project's lighting request eligible through that
     // handoff and its torch leg without diverting an active material trip.
     const lightingFetch = ctx.castleWord?.lightingProject === st && (!ctx.castleFetch || ctx.castleFetch.kind === 'torch')
-    if ((!fetching || lightingFetch) && hot) {
+    // Not in prep (h0lo.30, prod: torch-none/torch-batch held prep bots in
+    // castlefetch/gocastle loops): castle() runs prep before any dark cell.
+    if ((!fetching || lightingFetch) && hot && st.phase !== 'prep') {
       const dark = darkTargets(bot, ctx, st, now).filter((c) => nextDark(st, [c], now))
       const torchOut = dryKinds(ctx).has('torch') || (() => { try { return park.isParked(ctx, 'torch') } catch (_) { return false } })()
       // Lighting never blocks the build (prod 2026-11-16 bot3: castle +606

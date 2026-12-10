@@ -209,6 +209,15 @@ describe('hot castle lighting on a full pack', () => {
     assert.equal(bot.mine.mock.callCount(), 0)
   })
 
+  it('prep never words torch: castle() lays no dark cell before the body (h0lo.30)', t => {
+    const { bot, ctx } = lighting(t)
+    assert.equal(castle.menuFact(bot, ctx), 'torch-none')
+    ctx.castle = { ...own(), phase: 'prep' }
+    ctx.castleDark = null
+    const w = quiet(() => castle.menuFact(bot, ctx))
+    assert.ok(!/^torch-/.test(w), w)
+  })
+
   it('rechecks the torch target, ask budget and project while the torch leg is active', t => {
     const { bot, ctx, relight } = lighting(t)
     assert.equal(castle.menuFact(bot, ctx), 'torch-none')
