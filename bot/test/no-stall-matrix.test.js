@@ -2,7 +2,7 @@
 
 // h0lo.2: terrain matrix with an idle-seconds ratchet. One funded fleet
 // worker starts a castle order on each terrain, the ordinary ticker runs for
-// 5 simulated minutes (see TICKS), and the h0lo.1 idle lines are summed by reason.
+// 10 simulated minutes, and the h0lo.1 idle lines are summed by reason.
 // Ratchet: no profile may idle longer for a reason than no-stall-baseline.json
 // allows, nor idle for a reason the baseline does not declare.
 // GOLDEN_UPDATE=1 rewrites the baseline with today's numbers.
@@ -15,17 +15,17 @@ const { setup, names, owner, key } = require('./fixtures/fleet-castle')
 const { profiles, solid, standable } = require('./fixtures/terrain')
 
 const BASELINE = path.join(__dirname, 'no-stall-baseline.json')
-// shortcut: 5 simulated minutes (not 10) keeps the file under ~20 s in the
-// fast suite; the forest stall dominates. Raise once the stall gates are cheaper.
-const TICKS = 300
+const TICKS = 600 // 10 simulated minutes at the 1 s tick
 const results = {}
 
-// Nearest dry standable cell in the target column (±6) and its 8 neighbours.
+// Nearest dry standable cell in the target column (±6) and its 8 neighbours,
+// the requested cell first.
+const ring = [0, -1, 1]
 function landing(name, t) {
   for (let dy = 0; dy <= 6; dy++) {
     for (const y of [t.y - dy, t.y + dy]) {
-      for (let dx = -1; dx <= 1; dx++) {
-        for (let dz = -1; dz <= 1; dz++) {
+      for (const dx of ring) {
+        for (const dz of ring) {
           if (standable(name, t.x + dx, y, t.z + dz)) return new Vec3(t.x + dx, y, t.z + dz)
         }
       }
@@ -69,7 +69,9 @@ async function run(t, profile) {
   // Modeled walking: a goal moves the body to the nearest dry standable cell, or is refused.
   bot.pathfinder.setGoal = function (g) {
     this.goal = g
-    const p = g?.pos || (g && Number.isFinite(g.x) && Number.isFinite(g.z) ? { x: g.x, y: g.y ?? bot.entity.position.y, z: g.z } : null)
+    // A block-reach goal (g.pos) stands beside the block, as in the fleet-castle fixture.
+    const p = g?.pos ? { x: g.pos.x + 1, y: g.pos.y, z: g.pos.z }
+      : g && Number.isFinite(g.x) && Number.isFinite(g.z) ? { x: g.x, y: g.y ?? bot.entity.position.y, z: g.z } : null
     const to = p && landing(name, { x: Math.floor(p.x), y: Math.floor(p.y), z: Math.floor(p.z) })
     if (to) bot.entity.position = to.offset(0.5, 0, 0.5)
   }
@@ -95,15 +97,20 @@ async function run(t, profile) {
 for (const profile of Object.keys(profiles)) {
   test(`no-stall matrix: ${profile}`, async t => {
     const r = await run(t, profile)
-    results[profile] = r.idle
+    results[profile] = { idle: r.idle, placed: r.placed }
     process.stdout.write(`# matrix ${profile}: idle=${JSON.stringify(r.idle)} placed=${r.placed}\n`)
     assert.ok(r.castle, `fixture error: ${profile} never got a castle site`)
     if (process.env.GOLDEN_UPDATE) return
-    const base = JSON.parse(fs.readFileSync(BASELINE, 'utf8'))[profile] || {}
+    const base = JSON.parse(fs.readFileSync(BASELINE, 'utf8'))[profile]
+    assert.ok(base, `${profile}: no baseline row`)
     for (const [reason, secs] of Object.entries(r.idle)) {
-      assert.ok(reason in base, `${profile}: undeclared idle reason ${reason} (${secs}s)`)
-      assert.ok(secs <= base[reason], `${profile}: idle ${reason} ${secs}s > baseline ${base[reason]}s`)
+      assert.ok(reason in base.idle, `${profile}: undeclared idle reason ${reason} (${secs}s)`)
+      assert.ok(secs <= base.idle[reason], `${profile}: idle ${reason} ${secs}s > baseline ${base.idle[reason]}s`)
     }
+    // Moving without building resets the idle clock, so progress is ratcheted too.
+    assert.ok(r.placed >= base.placed, `${profile}: placed ${r.placed} < baseline ${base.placed}`)
+    // A silent meter would pass every limit above; reaching zero needs a baseline update.
+    if (Object.keys(base.idle).length) assert.ok(Object.keys(r.idle).length, `${profile}: no idle lines (meter silent?)`)
   })
 }
 
