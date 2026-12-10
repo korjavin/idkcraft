@@ -652,10 +652,10 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
         console.log(`decision source=escalation action=unstick sprint=false dist=none ${pathSuffix()}`)
         return { decision: { action: 'unstick', sprint: false, source: 'escalation' }, calledBrain }
       }
-      // A checked durable return dispatches through enclosed above. While a
-      // live quarry owns the route, optional loot must leave its body and
-      // inventory alone, including when a new order takes over the return.
+      // Optional loot also yields while a fleet worker owes a return to a
+      // still-valid entrance, even if it cannot prove the path this tick.
       const deferLoot = () => castleQuarry.active(bot, ctx) || castleQuarry.supplyApproachActive(ctx) ||
+        (ctx.castle?.fleetProject && castleQuarry.savedReturnReady(bot, ctx)) ||
         (ctx.castle?.quarryEntrance && ['comehome', 'gocastle', 'lead', 'bring', 'flat', 'deforest'].includes(ctx.body?.owner))
       if (loot.tick(bot, ctx, shaftHeld || urgentFight(state) || !!(state.hostile && state.hostile_distance < 10) || !!ctx.retreat, deferLoot)) {
         cancelCapacityBank(bot, ctx)

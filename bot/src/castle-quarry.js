@@ -575,6 +575,11 @@ function savedReturn(bot, ctx, allowSelfBring = false) {
   return entry
 }
 
+function savedReturnReady(bot, ctx) {
+  const entry = savedReturn(bot, ctx)
+  return !!entry && entranceReady(bot, entry)
+}
+
 function dryFullBlock(block) {
   return block?.boundingBox === 'block' && fullBlock(block) && String(block.getProperties?.()?.waterlogged) !== 'true'
 }
@@ -1156,4 +1161,4 @@ function resume(bot, ctx, now, repairReleased) {
 }
 
 module.exports = { tick, resume, active, walkToSurface, supplyOffer, offerFitsPack, blockedOfferDrop, offerOpen, walkSupplyApproach, stockApproach,
-  supplyApproachActive, stopSupplyApproach, cancelStaleSupplyApproach, failedSupply, returningSupply, savedReturn, yieldIdle }
+  supplyApproachActive, stopSupplyApproach, cancelStaleSupplyApproach, failedSupply, returningSupply, savedReturn, savedReturnReady, yieldIdle }

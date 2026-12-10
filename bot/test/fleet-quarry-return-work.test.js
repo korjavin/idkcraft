@@ -8,6 +8,7 @@ const fleet = require('../src/fleet-castle')
 const castle = require('../src/behaviours/castle')
 const stockpile = require('../src/behaviours/stockpile')
 const { BEHAVIOURS } = require('../src/behaviours')
+const loot = require('../src/loot')
 const orders = require('../src/llm-orders')
 const stall = require('../src/stall-status')
 const { terrain } = require('../src/temporary-egress')
@@ -51,7 +52,7 @@ function afterBank(t, receipt = true) {
   const log = new Vec3(6, 66, 0)
   blocks.set('6,66,0', 'oak_log')
   bot.findBlocks = () => [log]
-  return { bot, ctx, ticker, say, st, entrance, openRoute() {
+  return { bot, ctx, ticker, say, st, entrance, blocks, openRoute() {
     blocks.delete('1,64,0')
     blocks.delete('1,65,0')
   } }
@@ -97,6 +98,23 @@ test('ordinary work can still choose gather after an empty castle step without a
   assert.equal((await ticker.tick()).decision.action, 'castle')
   assert.equal(ctx.stepStatus, 'failed:no-target')
   assert.equal((await ticker.tick()).decision.action, 'gather')
+})
+
+test('post-fight loot cannot displace a blocked return to a still-valid entrance', async t => {
+  const { bot, ctx, ticker, st, entrance, blocks } = afterBank(t)
+  ctx.step = 'castle'
+  stepFailed(ctx, 'no-target')
+  const drop = { id: 21, name: 'item', position: new Vec3(4.5, 65, 3.5) }
+  bot.entities[drop.id] = drop
+  loot.noteSwing(bot, { id: 20, position: drop.position })
+  assert.equal((await ticker.tick()).decision.source, 'quarry-return-owed')
+  assert.equal(bot.pathfinder.goal ?? null, null)
+  assert.equal(st.quarryEntrance, entrance)
+
+  blocks.set('4,63,0', 'water')
+  assert.equal((await ticker.tick()).decision.action, 'loot')
+  assert.equal(ctx.lastGoalKey, 'loot:4,65,3')
+  assert.equal(st.quarryEntrance, entrance)
 })
 
 test('a late autonomous plan cannot take over an owed return', async t => {
