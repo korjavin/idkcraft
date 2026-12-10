@@ -1218,6 +1218,19 @@ function fleetPrepChoice(bot, ctx, st, list, now, measure = readUntimed) {
   const policy = capPermit.read(bot, st)
   const walk = ctx.fleetCastleWalk
   const goal = bot.pathfinder?.goal
+  const wallDeparture = walk?.wallUse && walk.goal === goal && walk.project === st && walk.gen === stepGen(ctx) ? walk : null
+  const centeredBed = !goal && job && pos?.floored && bot.entity.onGround === true && /_bed$/.test(nameAt(bot, pos.floored()) || '')
+  const obsoleteWall = (wallDeparture || centeredBed) && wallAccess.obsoleteUse(bot, ctx, st, job, wallDeparture)
+  if (wallDeparture || obsoleteWall) {
+    // Verify the exact use job during a single bed exit. The wall executor
+    // can choose cleanup only once the body is on ordinary footing.
+    const sameJob = !wallDeparture || (job?.id === wallDeparture.wallUse.id && job.revision === wallDeparture.wallUse.revision)
+    const wallUse = sameJob && obsoleteWall && job
+    const landed = wallDeparture && pos?.floored?.().equals(goal)
+    const departure = wallUse && !landed && bedDepartureAllowed(bot, ctx, st) && !(ctx.castlePrep?.departureRetryAt > now)
+      ? projectDeparture(bot, ctx, access, policy, wallDeparture) : null
+    return { cell: null, bedEdge: true, departure, bedDeparture: !!departure, wallUse, cells: list }
+  }
   const ownsBedEdge = walk?.bedSupport && walk.goal === goal && walk.project === st && walk.gen === stepGen(ctx)
   const bedEdge = pos?.floored && bot.entity.onGround === true && stoneStance.bedEdgeContact(bot, pos)
   if (bedEdge || ownsBedEdge) {
@@ -5417,6 +5430,7 @@ function continuingDeparture(bot, ctx, st, choice, now) {
   if (w.project !== st || w.gen !== stepGen(ctx) || ctx.step !== (w.supply ? 'castlefetch' : 'castle') || !ctx.work || ctx.paused || ctx.lead ||
       ctx.body?.owner !== 'work' || bot.isSleeping || to !== bot.pathfinder.goal || now >= w.until ||
       (w.bedDeparture && !bedDepartureAllowed(bot, ctx, st)) ||
+      (w.wallUse && !choice?.wallUse) ||
       (now - w.since > 1000 && !bot.pathfinder.isMoving() && ctx.lastPathStatus === 'noPath')) return false
   if (!p || (bot.entity.onGround === true && Math.abs(p.y - to.y) < 0.02 && p.floored().equals(to))) return false
   if (bot.entity.onGround === true && p.floored().equals(w.from.floored()) && !choice?.departure) return false
@@ -5455,14 +5469,14 @@ function supplyDeparture(bot, ctx, supply) {
   return 'moving'
 }
 
-function walkFromSupport(bot, ctx, st, to, now, bedDeparture = false) {
+function walkFromSupport(bot, ctx, st, to, now, bedDeparture = false, wallUse = null) {
   if (!ctx.work || ctx.paused || ctx.lead || ctx.body?.owner !== 'work' || bot.isSleeping || bot.entity.onGround !== true ||
       (bedDeparture && (bot.pathfinder.goal || !bedDepartureAllowed(bot, ctx, st))) ||
       (bot.pathfinder.goal && bot.pathfinder.goal !== ctx.castleGoal && bot.pathfinder.isMoving())) return
   const from = bodyPos(bot).clone(), goal = new goals.GoalBlock(to.x, to.y, to.z)
   ctx.fleetCastleWalk = { departure: true, bedDeparture, project: st, gen: stepGen(ctx), stone: -1, goal, from,
     contact: blockSignature(bot, from.floored()), edgeSupport: to.edgeSupport, bedSupport: to.bedSupport,
-    floor: blockSignature(bot, to.offset(0, -1, 0)), since: now, until: now + 4000 }
+    floor: blockSignature(bot, to.offset(0, -1, 0)), since: now, until: now + 4000, wallUse }
   ctx.castleGoal = goal
   body.claimBody(bot, ctx, 'work', { fleetSiteWalk: true, egressWalk: true })
   bot.pathfinder.setGoal(goal)
@@ -5892,7 +5906,7 @@ function castle(bot, ctx, _target, _state, measure = readUntimed) {
     const departing = ctx.fleetCastleWalk
     if (departing?.departure) {
       if (continuingDeparture(bot, ctx, st, choice, now)) return
-      const arrived = arrivedDeparture(bot, ctx, st, departing)
+      const arrived = (!departing.wallUse || choice?.wallUse) && arrivedDeparture(bot, ctx, st, departing)
       stopStoneWalk(bot, ctx)
       if (!arrived) { ctx.castlePrep.departureRetryAt = now + OCC_WAIT_MS; return }
       if (departing.bedDeparture) console.log('castle: grounded off the bed')
@@ -5900,7 +5914,7 @@ function castle(bot, ctx, _target, _state, measure = readUntimed) {
       if (needed && (choice.offer || needed.cell) && !needed.funded) { stepDone(ctx); return }
     }
     if (choice?.departure) {
-      walkFromSupport(bot, ctx, st, choice.departure, now, choice.bedDeparture)
+      walkFromSupport(bot, ctx, st, choice.departure, now, choice.bedDeparture, choice.wallUse)
       return
     }
     if (choice?.bedEdge) return

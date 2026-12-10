@@ -10,6 +10,7 @@ const castle = require('../src/behaviours/castle')
 const rec = require('../src/fleet-access-record')
 const util = require('../src/behaviours/util')
 const access = require('../src/fleet-wall-access')
+const fleet = require('../src/fleet-castle')
 
 const settle = () => new Promise(resolve => setImmediate(resolve))
 
@@ -143,6 +144,120 @@ test('wall owner builds a visible stair, places structural stone, and cleans it 
   for (const step of stair.steps) assert.equal(c.bot.blockAt(step.pos).name, 'air')
   assert.equal(c.bot.blockAt(f.p(27, 0, 5)).name, 'grass_block')
 })
+
+function obsoleteWall(t, foreign = false) {
+  const f = wall(t), { bot, ctx } = f.member()
+  fleet.retire(bot, fleet.ticketOf(ctx.castle))
+  const published = fleet.publish(bot, fleet.begin(bot), { site: ctx.castle.site, rot: 1, blueprintVersion: 50003 })
+  const st = ctx.castle = { ...published, phase: 'prep', blocked: {} }
+  const bed = f.p(23, 0, 22)
+  const target = f.p(29, 2, 15)
+  const worker = foreign ? Object.assign(Object.create(bot), { username: names[1] }) : bot
+  const built = rec.publish(worker, st, {
+    start: f.p(28, 0, 15), along: new Vec3(0, 0, 1), face: new Vec3(-1, 0, 0), target,
+    stages: ['air'], kit: [{ material: 'cobblestone', state: data.blocksByName.cobblestone.defaultState }],
+  }, null)
+  assert.ok(built)
+  const job = rec.update(worker, st, built, { mode: 'use', stages: ['owned'] })
+  const { start, landing, steps: [step] } = rec.geometry(job)
+  assert.equal(blueprint.absPlan(st.site, st.rot, st.blueprintVersion).at.get(key(landing)).kind, 'stone')
+  for (const p of [step.ref, landing.offset(0, -1, 0), landing, step.pos]) f.blocks.set(key(p), 'cobblestone')
+  f.blocks.set(key(bed), 'black_bed')
+  bot.entity.position = bed.offset(0.65, 9 / 16, 0.6)
+  bot.entity.onGround = true
+  const blockAt = bot.blockAt
+  bot.blockAt = p => {
+    const b = blockAt(p)
+    const height = b.name === 'black_bed' ? 9 / 16 : 1
+    b.shapes = b.boundingBox === 'block' ? [[0, 0, 0, 1, height, 1]] : []
+    return b
+  }
+  return { ...f, bot, ctx, st, bed, job, start, landing, step, readJob: () => rec.read(bot, st, job.id) }
+}
+
+test('ordinary wall work leaves a centered bed before retiring an obsolete use landing', async t => {
+  const f = obsoleteWall(t)
+  await f.tick()
+  assert.equal(f.ctx.fleetCastleWalk?.wallUse?.id, f.job.id)
+  assert.equal(f.readJob().mode, 'use')
+  assert.deepEqual(f.edits, [])
+  assert.equal(f.bot.entity.position.y, f.bed.y)
+  await f.tick()
+  assert.equal(f.readJob().mode, 'use')
+  await f.tick()
+  assert.equal(f.readJob().mode, 'clean')
+  assert.deepEqual(f.readJob().stages, ['owned'])
+  assert.ok(rec.protects(f.bot, f.st, f.step.pos))
+  for (let i = 0; i < 10 && !f.edits.some(([a]) => a === 'structure'); i++) await f.tick()
+  assert.equal(f.readJob().mode, 'finished')
+  assert.deepEqual(f.readJob().stages, ['restored'])
+  assert.deepEqual(f.edits.filter(([a]) => a === 'restore'), [['restore', key(f.step.pos)]])
+  assert.ok(f.edits.some(([a]) => a === 'structure'))
+  assert.equal(f.bot.blockAt(f.landing).name, 'cobblestone')
+  assert.equal(f.bot.blockAt(f.bed).name, 'black_bed')
+})
+
+test('bed departure releases its goal if the wall-use revision changes during the walk', async t => {
+  const f = obsoleteWall(t)
+  f.bot.holdPosition = true
+  await f.tick()
+  assert.ok(f.ctx.fleetCastleWalk?.wallUse)
+  assert.ok(rec.update(f.bot, f.st, f.readJob(), { mode: 'use' }))
+  await f.tick()
+  assert.equal(f.bot.pathfinder.goal, null)
+  assert.equal(f.readJob().mode, 'use')
+  assert.deepEqual(f.edits, [])
+})
+
+test('blocked cleanup preserves the owned riser and can resume through its existing guard', async t => {
+  const f = obsoleteWall(t)
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  await f.tick()
+  await f.tick()
+  await f.tick()
+  assert.equal(f.readJob().mode, 'clean')
+  f.blocks.set(key(f.start), 'dirt')
+  for (let i = 0; i < 5; i++) await f.tick()
+  assert.deepEqual(f.readJob().stages, ['owned'])
+  assert.equal(f.bot.blockAt(f.step.pos).name, f.step.material)
+  assert.ok(rec.protects(f.bot, f.st, f.step.pos))
+  assert.ok(!f.edits.some(([a]) => a === 'restore'))
+  f.blocks.delete(key(f.start))
+  now += 31000
+  for (let i = 0; i < 10 && f.readJob().mode !== 'finished'; i++) await f.tick()
+  assert.equal(f.readJob().mode, 'finished')
+  assert.deepEqual(f.edits.filter(([a]) => a === 'restore'), [['restore', key(f.step.pos)]])
+})
+
+for (const control of ['open', 'unreadable', 'foreign block', 'changed riser', 'dependent', 'foreign job', 'active walk', 'explicit order', 'urgent']) {
+  test(`obsolete use leaves the journal unchanged when the control is ${control}`, async t => {
+    const f = obsoleteWall(t, control === 'foreign job')
+    f.bot.entity.position = f.start.offset(0.5, 0, 0.5)
+    f.bot.holdPosition = true
+    if (control === 'open') f.blocks.delete(key(f.landing))
+    if (control === 'unreadable') {
+      const read = f.bot.blockAt
+      f.bot.blockAt = p => key(p) === key(f.landing) ? null : read(p)
+    }
+    if (control === 'foreign block') f.blocks.set(key(f.landing), 'dirt')
+    if (control === 'changed riser') f.blocks.set(key(f.step.pos), 'andesite')
+    if (control === 'dependent') f.bot.players.visitor = { entity: { type: 'player', username: 'visitor', position: f.step.pos.offset(0.5, 1, 0.5) } }
+    if (control === 'active walk') {
+      f.blocks.delete(key(f.landing))
+      await f.tick()
+      assert.equal(key(f.bot.pathfinder.goal), key(f.landing))
+      f.blocks.set(key(f.landing), 'cobblestone')
+    }
+    if (control === 'explicit order') f.ctx.bring = { by: owner, item: 'bread' }
+    if (control === 'urgent') f.bot.health = 4
+    await f.tick()
+    assert.equal(f.readJob().mode, 'use')
+    assert.equal(f.readJob().revision, f.job.revision)
+    assert.ok(!f.edits.some(([action]) => action === 'restore'))
+    if (control === 'open') assert.equal(key(f.bot.pathfinder.goal), key(f.landing))
+  })
+}
 
 function continuedWall(t, upper = false) {
   const f = wall(t), { bot, ctx, item } = f.member(), st = ctx.castle
