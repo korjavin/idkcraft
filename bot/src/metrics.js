@@ -70,7 +70,10 @@ function timeChunkApply() {
 }
 
 let nextSlowTickLog = 0
-const CASTLE_STAGES = new Set(['prep_targets', 'independent_structure', 'side_masonry', 'wall_access'])
+const CASTLE_STAGES = new Set([
+  'menu_site', 'progress_read', 'prep_targets', 'fleet_prep_choice',
+  'independent_structure', 'side_masonry', 'wall_access'
+])
 
 function startTickTiming(lateMs) {
   const start = performance.now()
