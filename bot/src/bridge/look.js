@@ -196,7 +196,9 @@ function installLook(bot) {
         if (bot._selectPending) { try { await bot._selectPending } catch (_) { /* logged by select */ } }
         if (!options.canActivate()) throw Object.assign(new Error('block interaction superseded'), { code: 'STALE_INTERACTION' })
       }
-      return bot.transport.call('interact.block', { x: bx, y: by, z: bz, face: faceName(direction), cursor, sneak: false })
+      const request = { x: bx, y: by, z: bz, face: faceName(direction), cursor, sneak: false }
+      if (options?.requirePrimaryUse) request.requirePrimaryUse = true
+      return bot.transport.call('interact.block', request)
     })
     if (options?.canActivate) return result
   }

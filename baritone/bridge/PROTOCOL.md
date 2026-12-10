@@ -564,11 +564,14 @@ constructor, `handleLookEvent` in the adapter's event router).
 | `look.at` | `{x,y,z}` | `{ok,yaw,pitch}` (aimed, mineflayer radians) | `bot.lookAt(point,force)` |
 | `attack` | `{entityId}` | `{ok}` | `bot.attack(entity)` |
 | `interact.entity` | `{entityId}` | `{ok,result}` | `bot.useOn(entity)` / `bot.activateEntity(entity)` (aims first, like mineflayer) |
-| `interact.block` | `{x,y,z,face,cursor{x,y,z},sneak}` | `{ok,result}` | `bot.activateBlock(block,direction,cursorPos)` |
+| `interact.block` | `{x,y,z,face,cursor{x,y,z},sneak,requirePrimaryUse?}` | `{ok,result,attempted?}` | `bot.activateBlock(block,direction,cursorPos)` |
 | `interact.item` | `{hand:'main'\|'off',holdMs?}` | `{ok}` | `bot.activateItem(offHand)` |
 | `interact.stop` | — | `{ok}` | `bot.deactivateItem()` |
 | `sleep` | `{x,y,z}` (bed block) | `{ok,accepted}` | `bot.sleep(bedBlock)` |
 | `wake` | — | `{ok}` | `bot.wake()` |
+
+With `requirePrimaryUse: true`, the native client refuses a secondary-use
+click and returns `attempted: false` before sending an interaction.
 
 Events: `sleep {}` / `wake {}` on the player's sleeping-state edge
 (per-tick hook in `Look`); the adapter flips `bot.isSleeping` and

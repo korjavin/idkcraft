@@ -127,7 +127,7 @@ async function compost(bot, ctx, at, allowance, attempt, alive) {
     let sent = false
     let reply
     try {
-      reply = await bot.activateBlock(state.block, undefined, undefined, { canActivate: () => {
+      reply = await bot.activateBlock(state.block, undefined, undefined, { requirePrimaryUse: true, canActivate: () => {
         const p = bot.entity?.position
         if (!p || !alive() || Math.hypot(p.x - x, p.y - y, p.z - z) >= 0.1 ||
             !sameHand(bot.heldItem, hand) ||
@@ -137,7 +137,7 @@ async function compost(bot, ctx, at, allowance, attempt, alive) {
         return true
       } })
     } catch (_) { /* a reply can be lost after the click was sent */ }
-    if (!sent) return
+    if (!sent || reply?.attempted === false) return
     const confirmed = await observe(bot, at, name, before, state.level, collecting, alive)
     if (!confirmed || reply?.ok !== true || /^(?:fail|pass)\b/i.test(reply.result)) {
       attempt.retryAt = Date.now() + UNCONFIRMED_RETRY_MS

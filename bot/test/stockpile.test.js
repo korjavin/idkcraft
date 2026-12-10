@@ -211,7 +211,8 @@ describe('ordinary V2 stockpile composting', () => {
     const call = transport.call.bind(transport)
     transport.call = async (method, params) => {
       const reply = await call(method, params)
-      if (method === 'interact.block') {
+      if (method === 'interact.block' && reply.attempted !== false) {
+        assert.equal(params.requirePrimaryUse, true)
         assert.deepEqual([params.x, params.y, params.z], at.toArray())
         assert.equal(bot.heldItem.name, 'leaf_litter')
         const stateId = Block.fromProperties(registry.blocksByName.composter.id, { level: '1' }, 0).stateId
@@ -221,6 +222,17 @@ describe('ordinary V2 stockpile composting', () => {
       }
       return reply
     }
+    // Native crouch can change after the last state poll. The wire must
+    // refuse this click before vanilla's secondary-use placement path.
+    transport.state.input.sneak = true
+    stockpile(bot, ctx)
+    await waitForPass()
+    assert.equal(transport.state.blockInteracts, undefined)
+    assert.equal(bot.blockAt(at).getProperties().level, '0')
+    assert.equal(bot.heldItem.count, 1)
+
+    transport.state.input.sneak = false
+    ctx.stepGen = 1
     stockpile(bot, ctx)
     assert.equal(ctx.stockpileInFlight, true)
     await waitForPass()

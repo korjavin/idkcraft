@@ -273,6 +273,9 @@ class FakeTransport extends EventEmitter {
         (s.entityInteracts = s.entityInteracts || []).push(params.entityId)
         return { ok: true, result: 'SUCCESS' }
       case 'interact.block': {
+        if (params.requirePrimaryUse && (params.sneak || s.input.sneak)) {
+          return { ok: true, attempted: false, result: 'FAIL' }
+        }
         (s.blockInteracts = s.blockInteracts || []).push({ ...params })
         const name = s.blocks[this.key(params.x, params.y, params.z)] || 'air'
         if (name.endsWith('_bed') || name === 'bed') s.isSleeping = true
