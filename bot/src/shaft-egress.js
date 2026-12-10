@@ -20,6 +20,7 @@ const memory = require('./memory')
 const { timeWord } = require('./site')
 const { failReason, stepGen } = require('./step')
 const { needsFood } = require('./budget')
+const waits = require('./wait')
 
 const STEPS = [[1, 0], [-1, 0], [0, 1], [0, -1]]
 const JOB = '.shelter-shaft-egress'
@@ -29,6 +30,8 @@ const MAX_RISE = 16
 const POCKET_RADIUS = 6
 const COVERED_STANCES = 7
 const RETRY_MS = 30000
+const UNREACHABLE_RETRY_MS = 5000
+const UNREACHABLE_GIVE_UP_MS = 15000
 const PICKUP_MS = 12000
 const CENTER_MARGIN = 0.36 // Half the native player's width plus room for small position corrections.
 const CENTER_MS = 450
@@ -494,11 +497,12 @@ function suspend(bot, ctx) {
   }
 }
 
-function hold(bot, ctx, s, now, reason, retryMs = RETRY_MS) {
+function hold(bot, ctx, s, now, reason, retryMs = RETRY_MS, giveUpMs) {
   stopWalk(bot, ctx)
   if (s.reason !== reason) console.log(`shaft egress held: ${reason}`)
+  waits.wait(ctx, 'shaft-hold', retryMs, now) // h0lo.31: a declared, bounded stand
   // Park only this state. Never wait forever: an opened cap stays in the journal and its restore resumes after the park.
-  if (stuckHold(s, now, reason, retryMs, 'shaft egress')) s.parkUntil = now + PARK_MS
+  if (stuckHold(s, now, reason, retryMs, 'shaft egress', giveUpMs)) s.parkUntil = now + PARK_MS
   s.reason = reason
   s.retryAt = now + retryMs
   return true
@@ -1363,7 +1367,8 @@ function walk(bot, ctx, s, here, now) {
   const j = s.job
   const nodes = T.routes(bot, here, POCKET_RADIUS)
   let node = nodes.get(T.key(j.base))
-  if (!node) return hold(bot, ctx, s, now, 'shaft footing unreachable')
+  // h0lo.31 (prod bot2: 123 s standing): a still body's route never changes; park fast so enclosed/planner dig or walk out.
+  if (!node) return hold(bot, ctx, s, now, 'shaft footing unreachable', UNREACHABLE_RETRY_MS, UNREACHABLE_GIVE_UP_MS)
   while (node.parent && !T.same(node.parent, here)) node = nodes.get(T.key(node.parent))
   if (!node.parent || !T.waypoint(bot, ctx, s, node.p, now, WALK_KEY)) return hold(bot, ctx, s, now, 'approach stalled')
   return true
