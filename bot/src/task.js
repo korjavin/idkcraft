@@ -1997,6 +1997,11 @@ function genericConsume(bot, ctx, g, now) {
   const log = (choice, why) => stallDecideLog(label, g, by, choice, conf, why, options)
   // The next round needs a fresh flat window either way.
   g.since = now
+  // A wait round's answer is moot once its standing episode ended (the body moved or works).
+  if (label.startsWith('wait:') && !require('./stall-status').standing(ctx, bot)) {
+    log('none', 'moot:moved')
+    return
+  }
   if (ans && ans.step === pc.ESCALATE_ID && stallLlmAvail(ctx, g)) {
     log(ans.step, 'escalate')
     genericAsk(bot, ctx, g, label, now, true)

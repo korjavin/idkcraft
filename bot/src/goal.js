@@ -4083,7 +4083,7 @@ async function decide(bot, ctx, timing) {
   // h0lo.4: a wait-round pick breaks the shared-work dwell only while nothing progressed
   // since the round (a castle that found work again keeps the body).
   const sp = ctx.stallPreempt
-  const waitPick = !!(sp?.wait && sp.until > now && pins.planStep === sp.step && (ctx.progressMarks || 0) === sp.marks)
+  const waitPick = !!(prev === 'castle' && !order && sp?.wait && sp.until > now && pins.planStep === sp.step && (ctx.progressMarks || 0) === sp.marks)
   const fleetMenu = !pins.commitActive && ctx.yieldChooserExplore?.(bot, ctx, facts)
   if (fleetMenu) { facts.pinned = 'none'; facts.pinCount = 0 }
   if (!finished && !retryCastle && !fleetMenu && !waitPick && (sharedDwell || (sameOrder && !recoveryExpired)) && facts.time === 'day' &&
@@ -4128,7 +4128,7 @@ async function decide(bot, ctx, timing) {
     const workBrain = typeof ctx?.brain?.workChoice === 'function'
     // An autonomous one-shot plan is a preference at its work boundary.
     // Explicit order arguments and active commitments keep their pins.
-    const preferred = workBrain && facts.time === 'day' && !commitActive && !ctx.taskPlanArgs && !ctx.llmOrder &&
+    const preferred = workBrain && !waitPick && facts.time === 'day' && !commitActive && !ctx.taskPlanArgs && !ctx.llmOrder &&
       planStep && ordinary.includes(planStep) && !picklessCastle(facts, ordinary) ? planStep : null
     const { names, planApplied, commitApplied } = retryCastle ? { names: ordinary } :
       pinMenu(bot, ctx, facts, ordinary, preferred ? null : planStep, commitActive, commitStep)
