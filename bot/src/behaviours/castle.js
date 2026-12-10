@@ -3373,6 +3373,8 @@ function menuWord(bot, ctx, now, measure) {
       ctx.castleWord = { word: 'blocked', prepBlocker: {
         prep: r.reason?.startsWith('protected') ? 'protected' : 'unavailable',
         placement: local.gate === 'no connected stance with a clear support face' ? 'no-connected-stance' : 'unavailable',
+        // The ledger class: letters only, so a reason naming a cell drops its coordinates.
+        gate: (local.gate || 'none').replace(/[^a-z]+/gi, '-').replace(/^-|-$/g, '') || 'none',
       } }
       if (!r.job && ctx.castlePrep?.unknown === 0) {
         ctx.castleWord.prepSupply = true

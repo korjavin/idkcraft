@@ -117,6 +117,44 @@ test('capacity, prep, menu and watchdog share the same bounded work verdict', as
   assert.equal(goal.fleetPrepResult(bot, ctx).reason, 'prep-recheck-pending')
 })
 
+test('each prep wait writes one measured ledger line, then only a heartbeat (qxql.127.14)', async t => {
+  const { bot, ctx, read } = fleet(t)
+  let prep
+  read.mock.mockImplementation(() => {
+    ctx.castleWord = { word: 'blocked', prepBlocker: { prep: 'protected', placement: 'no-connected-stance', gate: 'no-connected-stance-with-a-clear-support-face' } }
+    ctx.castlePrep = prep
+    return 'blocked'
+  })
+  let now = 1_000_000
+  t.mock.method(Date, 'now', () => now)
+  const visited = new Map([['6,64,6', null], ['7,64,6', null]])
+  const ledger = () => console.log.mock.calls.map(c => c.arguments[0]).filter(l => l?.startsWith('fleet prep ledger '))
+  const wait = async () => assert.equal((await goal.decide(bot, ctx)).action, 'castle')
+
+  prep = { stoneWalkArea: { origin: '6,64,6', visited }, wallDenial: 'no-route' }
+  const reads = t.mock.method(bot, 'blockAt')
+  await wait()
+  const emitting = reads.mock.callCount()
+  await wait()
+  assert.equal(reads.mock.callCount(), emitting * 2, 'the ledger line adds no block reads to the work tick')
+  assert.equal(ledger().length, 1, 'no spam on an unchanged tick')
+  assert.match(ledger()[0], /^fleet prep ledger bot=Builder state=\S+ reason=\S+ prep=protected gate=no-connected-stance-with-a-clear-support-face wall=no-route root=valid alts=supply:no:\S+,pick:no:\S+,bank:no:\S+,wall:no:no-route,departure:no component=2 stone=64\/\d+ planks=64 pack=2\/36$/)
+  now += 61_000
+  await wait()
+  assert.equal(ledger().length, 2, 'heartbeat after a minute')
+
+  prep = { stoneWalkArea: { origin: '6,64,6', visited: new Map() }, wallDenial: 'no-route' }
+  await wait(); await wait()
+  assert.equal(ledger().length, 3)
+  assert.match(ledger()[2], / root=invalid:unwalkable-feet .* component=0 /)
+
+  prep = { stoneWalkArea: { origin: '6,64,6', visited }, wallDenial: 'peer-builder' }
+  await wait(); await wait()
+  assert.equal(ledger().length, 4)
+  assert.match(ledger()[3], / wall=peer-builder root=valid .*wall:no:peer-builder/)
+  assert.ok(ledger().every(l => !/-?\d+,-?\d+,-?\d+/.test(l)), 'no coordinates')
+})
+
 test('a late solo house answer cannot redirect funded shared work on the normal ticker', async t => {
   t.mock.method(console, 'log', () => {})
   const { setup, names, owner } = require('./fixtures/fleet-castle')

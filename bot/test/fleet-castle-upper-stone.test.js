@@ -302,7 +302,7 @@ test('held fleet prep places successive planned stones from lower, settled footi
   // The next top face is above a pair of eyes at grade. A peer-laid
   // adjacent foundation gives this bot a higher, still settled stance.
   await f.tick()
-  assert.deepEqual(f.ctx.castleWord.prepBlocker, { prep: 'protected', placement: 'no-connected-stance' })
+  assert.deepEqual(f.ctx.castleWord.prepBlocker, { prep: 'protected', placement: 'no-connected-stance', gate: 'no-connected-stance-with-a-clear-support-face' })
   assert.deepEqual(f.placed, [key(f.upper)])
   const step = f.pos(13, 0, 21)
   f.put(step, 'cobblestone')
