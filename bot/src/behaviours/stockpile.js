@@ -28,7 +28,10 @@ const {
   packStacks, reserveCorner, slotReserved, invItems, surplusWood, withChest, withdrawFromChest,
   ordinaryStorageWork, capacitySlots,
 } = require('./packroom')
-const { chestCapacity, restoreStorageCursor, fieldOptions, fieldChestUsable, provisionFieldChest, restoreFieldBuffer } = require('./field-storage')
+const {
+  chestCapacity, restoreStorageCursor, fieldOptions, fieldChestUsable, provisionFieldChest, restoreFieldBuffer,
+  chestPlanks, fieldChestFunding, fieldSpace, fundedFieldStation, fundedStationOpen, fundedStandOpen,
+} = require('./field-storage')
 const { prepareComposting } = require('./compost')
 const { prepareSharedCompost } = require('./compost-station')
 
@@ -1349,19 +1352,36 @@ function fieldCapacityOptions(bot, ctx, step, skipChests) {
   } catch (_) { return null }
 }
 
+function fundedPrepBank(bot, ctx, hold) {
+  if (!prepCapacityDemand(ctx) || !hold?.prepDrop || hold !== acquireCapacity(ctx, 'stone') || bot.inventory?.selectedItem) return null
+  const funding = fieldChestFunding(bot, fieldSupplies(bot, ctx, 'castlefetch'))
+  if (!funding) return null
+  const space = fieldSpace(bot, ctx)
+  let field
+  const approach = require('../castle-quarry').capacityBankApproach(bot, ctx, p => {
+    field = fundedFieldStation(bot, ctx, p, funding, space)
+    return !!field
+  })
+  if (!approach) return null
+  field.stand = approach.approach.at(-1)
+  field.world = approach.world
+  return { field, offer: { ...approach, project: ctx.castle } }
+}
+
 function capacityBankRoute(bot, ctx) {
   if (!ordinaryStorageWork(ctx) || Date.now() < (ctx.capacityBankRetryAt || 0)) return null
   if (!depositPlan(bot, ctx, true).length) return null
   if (hasSiteCapacityBank(bot, ctx)) return { site: true }
   const field = fieldCapacityOptions(bot, ctx, ctx.step)
-  return field ? { field } : null
+  return field ? { field } : fundedPrepBank(bot, ctx, acquireCapacity(ctx, 'stone'))
 }
 
 function fallbackCapacityBank(bot, ctx, trip) {
   if (trip.field || trip.ready || !trip.site || bot.inventory?.selectedItem) return false
   const field = fieldCapacityOptions(bot, ctx, trip.step, trip.chests)
-  if (!field) return false
-  trip.field = field
+  const route = field ? { field } : fundedPrepBank(bot, ctx, trip.hold)
+  if (!route) return false
+  Object.assign(trip, route)
   trip.until = Date.now() + CAPACITY_BANK_MS
   ctx.capacityBankRetryAt = trip.until + CAPACITY_BANK_RETRY_MS
   ctx.stockpileHomeLatch = null
@@ -1511,9 +1531,11 @@ async function capacityDeposit(bot, window, type, requested) {
 function fieldBank(bot, ctx, trip) {
   if (ctx.stockpileInFlight) return
   if (bot.currentWindow) { stepFailed(ctx, 'capacity-field-window', trip.gen); return }
-  const active = () => currentCapacityBank(ctx) === trip && Date.now() < trip.until
-  const supplies = () => fieldSupplies(bot, ctx, trip.step)
   const field = trip.field
+  const owned = () => currentCapacityBank(ctx) === trip && Date.now() < trip.until
+  const active = () => owned() && (!field.funding || (ctx.body?.owner === 'work' && fundedStandOpen(bot, field)))
+  const supplies = () => fieldSupplies(bot, ctx, trip.step)
+  if (!active()) { stepFailed(ctx, 'capacity-field-route', trip.gen); return }
   let banked = 0
   const deposit = async at => {
     if (!fieldChestUsable(bot, ctx, at)) return
@@ -1548,12 +1570,12 @@ function fieldBank(bot, ctx, trip) {
       if (!await restoreFieldBuffer(bot, field.buffered)) throw new Error('field storage buffer remains in off-hand')
     }
   })().then(() => {
-    if (!active()) return
+    if (!owned()) return
     observeCapacityDeposit(bot, ctx, trip, banked)
     if (trip.ready) stepDone(ctx, trip.gen)
     else stepFailed(ctx, 'capacity-field-insufficient', trip.gen)
   }).catch(error => {
-    if (active()) {
+    if (owned()) {
       console.log(`stockpile field storage failed step=${trip.step} reason=${error?.message || 'unknown'}`)
       stepFailed(ctx, 'capacity-field-storage', trip.gen)
     }
@@ -1804,16 +1826,7 @@ function siteChestTodo(bot, ctx) {
     if (st.siteChest && typeof st.siteChest.x === 'number') return 'store'
     if (findSiteChest(bot, ctx)) return 'adopt'
     if (countItems(bot, (n) => n === 'chest') <= 0) {
-      let max = 0
-      try {
-        const perWood = {}
-        for (const i of invItems(bot)) {
-          if (!i || typeof i.name !== 'string' || !i.name.endsWith('_planks')) continue
-          perWood[i.name] = (perWood[i.name] || 0) + (typeof i.count === 'number' ? i.count : 1)
-        }
-        for (const n of Object.values(perWood)) if (n > max) max = n
-      } catch (_) { max = 0 }
-      if (max < 8) return 'none'
+      if (!chestPlanks(invItems(bot))) return 'none'
       // The site craft needs a table within reach: placeChest's noFarTable
       // fails past 32, so planks alone must not read 'place' — the menu
       // would preempt a castle leg to fail at once (revmux 01-review-b).
@@ -2235,7 +2248,20 @@ function stockpile(bot, ctx) {
     cancelCapacityBank(bot, ctx, 'capacity-banking-cursor')
     return
   }
-  if (trip?.field) { fieldBank(bot, ctx, trip); return }
+  if (trip?.field) {
+    if (trip.offer) {
+      const status = require('../castle-quarry').walkSupplyApproach(bot, ctx, trip, Date.now(), p =>
+        fundedStationOpen(bot, ctx, trip.field, p, fieldSupplies(bot, ctx, trip.step)))
+      if (status === 'blocked') {
+        if (trip.goal && bot.pathfinder?.goal === trip.goal) clearGoal(bot, ctx)
+        stepFailed(ctx, 'capacity-field-route', trip.gen)
+      }
+      if (status !== 'arrived') return
+      trip.offer = null
+    }
+    fieldBank(bot, ctx, trip)
+    return
+  }
   const before = trip && bot.pathfinder?.goal
   stockpileStep(bot, ctx)
   if (trip && bot.pathfinder?.goal !== before) trip.goal = bot.pathfinder?.goal

@@ -369,7 +369,7 @@ function approachPathOpen(bot, ctx, path, start = 0, logTransit = false) {
 
 // A nearby known bank can be reached without admitting a quarry or editing
 // terrain. Only this transit may use a dry log as a temporary floor.
-function stockApproach(bot, ctx, usable, maxSteps = 8, maxNodes = 96) {
+function stockApproach(bot, ctx, usable, maxSteps = 8, maxNodes = 96, allowHere = false) {
   const pos = T.feet(bot), world = T.identity(bot)
   if (!pos || !world || bot.entity.onGround !== true || Math.abs(bot.entity.position.y - pos.y) > 0.02) return null
   const here = approachStance(bot, pos, true), allowed = approachAllowed(bot, ctx)
@@ -377,7 +377,7 @@ function stockApproach(bot, ctx, usable, maxSteps = 8, maxNodes = 96) {
   const { queue, seen } = search(here)
   for (let i = 0; i < queue.length; i++) {
     const node = queue[i], p = node.p, depth = node.depth || 0
-    if (depth && T.stance(bot, p) && usable(p)) return { world, approach: pathTo(node) }
+    if ((depth || allowHere) && T.stance(bot, p) && usable(p)) return { world, approach: pathTo(node) }
     if (depth >= maxSteps) continue
     for (const [dx, dz] of DIR) for (const dy of [0, -1, 1]) {
       const next = T.shift(p, dx, dy, dz), key = T.key(next)
@@ -393,7 +393,7 @@ function stockApproach(bot, ctx, usable, maxSteps = 8, maxNodes = 96) {
 
 function capacityBankApproach(bot, ctx, usable) {
   if (!ctx.castle?.fleetProject || !ordinaryStorageWork(ctx) || !isCurrent(bot, ctx.castle)) return null
-  return stockApproach(bot, ctx, usable, 24, 768)
+  return stockApproach(bot, ctx, usable, 24, 768, true)
 }
 
 function approachSearch(bot, ctx, pos) {

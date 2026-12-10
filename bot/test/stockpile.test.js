@@ -1085,7 +1085,7 @@ describe('V2 capacity banking', () => {
       else {
         const read = bot.blockAt
         bot.blockAt = at => `${at.x},${at.y},${at.z}` === key
-          ? { name: 'crafting_table', position: at, boundingBox: 'block' } : read(at)
+          ? { name: 'crafting_table', position: at, boundingBox: 'block', stateId: 3 } : read(at)
         bot.heldItem.count--
         if (!bot.heldItem.count) bot.inv.splice(bot.inv.indexOf(bot.heldItem), 1)
       }
@@ -1096,7 +1096,7 @@ describe('V2 capacity banking', () => {
       if (recipe.result.name === 'chest') assert.equal(table.name, 'crafting_table')
       assert.ok(bot.inventory.emptySlotCount() > 0)
       bot.inv.find(item => item.name === 'oak_planks').count += recipe.delta[0].count
-      bot.inv.push({ name: recipe.result.name, count: 1 })
+      bot.inv.push({ name: recipe.result.name, count: 1, hasCustomComponents: false })
     }
     return { bot, placed, offHand: () => buffered, heldOffHand }
   }
@@ -1147,6 +1147,7 @@ describe('V2 capacity banking', () => {
       ...[64, 64, 63, 39].map(count => ({ name: 'oak_planks', count, stackSize: 64 })),
       ...Array.from({ length: 28 }, () => ({ name: 'bone', count: 64, stackSize: 64 })),
     ]
+    for (const item of pack) item.hasCustomComponents = false
     const fixture = fullFieldBootstrapBot(t, occupied, pack)
     const { bot } = fixture
     Object.assign(bot, { username: actor.username, game: actor.game, spawnPoint: actor.spawnPoint, players: {}, entities: {} })
@@ -1168,22 +1169,27 @@ describe('V2 capacity banking', () => {
     const ctx = { castle: { ...project, phase: 'prep' }, work: true, step: 'castle', stepStatus: 'running', body: { owner: 'work' },
       castleWord: { word: 'blocked', prepSupply: true } }
     stockpile.holdAcquireCapacity(ctx, 'stone', 'dirt', false, 1)
+    t.mock.method(require('../src/behaviours/castle'), 'menuFact', () => 'blocked')
+    t.mock.method(require('../src/behaviours/castlefetch'), 'prepStoneNeed', () => 64)
     return { ...fixture, ctx, pack }
   }
 
-  it('banks a blocked bridge quarry drop with one guarded project chest outside the worksite', async t => {
-    const { bot, ctx, placed, offHand, pack } = fleetQuarryBank(t)
-    const route = stockpile.capacityBankRoute(bot, ctx)
-    assert.ok(route?.field && route.offer?.approach.length > 1)
-    ctx.step = 'stockpile'
-    stockpile.startCapacityBank(bot, ctx, 'castlefetch', stockpile.acquireCapacity(ctx, 'stone'), route)
-    for (const p of route.offer.approach.slice(1)) {
+  async function reachQuarryBank(bot, ctx, placed) {
+    assert.equal((await decide(bot, ctx)).action, 'stockpile')
+    assert.ok(ctx.capacityBank?.field && ctx.capacityBank.offer?.approach.length > 1)
+    for (const p of ctx.capacityBank.offer.approach.slice(1)) {
       stockpile(bot, ctx)
       assert.equal(placed.length, 0)
       const g = bot.pathfinder.goal
       assert.deepEqual([g.x, g.y, g.z], [p.x, p.y, p.z])
       bot.entity.position = new Vec3(g.x + 0.5, g.y, g.z + 0.5)
     }
+  }
+
+  it('banks a blocked bridge quarry drop with one guarded project chest outside the worksite', async t => {
+    const { bot, ctx, placed, offHand, pack } = fleetQuarryBank(t)
+    assert.equal(bot.inventory.emptySlotCount(), 0)
+    await reachQuarryBank(bot, ctx, placed)
     stockpile(bot, ctx)
     for (let i = 0; i < 250 && ctx.stockpileInFlight; i++) await new Promise(resolve => setTimeout(resolve, 5))
     assert.equal(ctx.stepStatus, 'done')
@@ -1194,11 +1200,40 @@ describe('V2 capacity banking', () => {
     assert.equal(pack.filter(i => i.name === 'oak_planks').reduce((n, i) => n + i.count, 0), 222)
     assert.equal(pack.find(i => i.name === 'cobblestone').count, 24)
     assert.ok(!bot.chest.some(i => i.name === 'oak_planks' || i.name === 'cobblestone'))
+    assert.notEqual((await decide(bot, ctx)).action, 'stockpile')
   })
 
-  it('keeps an existing site bank ahead of provisioning and refuses a pack without a safe buffer', t => {
+  it('keeps an existing site bank ahead of provisioning', t => {
     const existing = fleetQuarryBank(t, { chest: true })
     assert.deepEqual(stockpile.capacityBankRoute(existing.bot, existing.ctx), { site: true })
+  })
+
+  it('keeps the exact off-hand buffer and holds the quarry when preempted after a full-pack craft', async t => {
+    const { bot, ctx, placed, offHand, pack } = fleetQuarryBank(t)
+    const craft = bot.craft
+    let finish, started
+    const inCraft = new Promise(resolve => { started = resolve })
+    bot.craft = async (...args) => {
+      await craft(...args)
+      started()
+      await new Promise(resolve => { finish = resolve })
+    }
+    await reachQuarryBank(bot, ctx, placed)
+    stockpile(bot, ctx)
+    await inCraft
+    assert.equal(bot.inventory.emptySlotCount(), 0)
+    assert.deepEqual(offHand(), { name: 'feather', count: 3, stackSize: 64, hasCustomComponents: false })
+    bot.time.timeOfDay = 16000
+    await decide(bot, ctx)
+    assert.equal(ctx.capacityBank, null)
+    finish()
+    await flush()
+    assert.deepEqual(placed, ['crafting_table'])
+    assert.equal(bot.calls.opens, 0)
+    assert.ok(pack.some(item => item.name === 'chest' && item.count === 1))
+    assert.equal(offHand()?.name, 'feather')
+    assert.equal(offHand()?.count, 3)
+    assert.ok(stockpile.acquireCapacity(ctx, 'stone'))
   })
 
   it('refuses remote project provisioning when the full pack cannot use off-hand', t => {
