@@ -194,6 +194,11 @@ const stepStaleCompletions = new client.Counter({
   help: 'Async step completions dropped because the step changed since the op started (oqul.7); step = the current step',
   labelNames: ['step']
 })
+const idleSeconds = new client.Counter({
+  name: 'idkcraft_bot_idle_seconds_total',
+  help: 'Standing seconds by reason class (h0lo.1): a small fixed set plus undeclared-<source>',
+  labelNames: ['reason']
+})
 const goalStep = new client.Gauge({
   name: 'idkcraft_bot_goal_step',
   help: 'Current goal step timeline (1 on the running step, 0 elsewhere)',
@@ -294,4 +299,4 @@ const llmCalls = new client.Counter({
   help: 'Anthropic Messages API calls by use and outcome (budget = skipped, LLM_TOKENS_PER_HOUR spent)',
   labelNames: ['use', 'outcome']
 })
-module.exports = { client, llmTokens, llmCalls, online, autonomous, searchDuration, routes, brainRequests, brainDuration, disagreements, decisions, tickDuration, events, bring, workerJobs, goalSteps, stepStaleCompletions, goalStep, goalDisagreements, goalChoiceDuration, escalation, recover, skillRuns, light, gearForged, gearGiven, taskProgress, taskTotal, taskStallSeconds, taskStallTotal, taskPlanTotal, goalWatchdogTotal, setVitals, serve, startTickTiming, timeChunkApply }
+module.exports = { client, llmTokens, llmCalls, online, autonomous, searchDuration, routes, brainRequests, brainDuration, disagreements, decisions, tickDuration, events, bring, workerJobs, goalSteps, stepStaleCompletions, idleSeconds, goalStep, goalDisagreements, goalChoiceDuration, escalation, recover, skillRuns, light, gearForged, gearGiven, taskProgress, taskTotal, taskStallSeconds, taskStallTotal, taskPlanTotal, goalWatchdogTotal, setVitals, serve, startTickTiming, timeChunkApply }

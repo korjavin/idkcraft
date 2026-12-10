@@ -149,6 +149,25 @@ test('prod-score: a prep wait ends on other work and runs across midnight', () =
   assert.match(score(log, { day: true }), /== 2026-10-20[\s\S]*prep A: r\|p\|g\|w\|valid:60s/)
 })
 
+test('prod-score: idle seconds per reason per bot (h0lo.1)', () => {
+  const out = score([
+    L('10:00:00', 'idle bot=A reason=enclosed secs=60 source=reflex action=idle step=castle allowed=0'),
+    L('10:01:00', 'idle bot=A reason=stone-reserve-met secs=30 source=goal-fsm action=castle step=castle allowed=0'),
+    L('10:01:30', 'idle bot=B reason=sleeping secs=40 source=goal-fsm action=rest step=rest allowed=1'),
+    L('10:02:00', 'idle bot=A reason=enclosed secs=10 source=reflex action=idle step=castle allowed=0'),
+  ].join('\n'), { day: true })
+  assert.match(out, /idle A: total=100s allowed=0s top=enclosed:70s,stone-reserve-met:30s/)
+  assert.match(out, /idle B: total=40s allowed=40s top=sleeping:40s/)
+})
+
+test('prod-score: ISO-stamped per-bot log prints the prep section (qxql.127.21)', () => {
+  // Sanitized from a real pulled per-bot log.
+  const line = t => `2026-12-10T${t}Z fleet prep ledger bot=Bot2 state=exhausted reason=stone-reserve-met prep=protected gate=no-connected-stance wall=no-route root=valid alts=supply:no:stone-reserve-met component=10 stone=64/24 planks=2 pack=24/36`
+  const out = score([line('11:47:47'), line('11:48:48'), '2026-12-10T11:49:00.123456789Z castle 5/10'].join('\n'), { day: true })
+  assert.match(out, /^== 2026-12-10/)
+  assert.match(out, /prep Bot2: stone-reserve-met\|protected\|no-connected-stance\|no-route\|valid:61s/)
+})
+
 test('prod-score: choose line is zeroed without chooser lines', () => {
   assert.match(score(fixture), /choose: calls=0 .* med-dur=- top-err=none top-step=none top-need=none/)
 })
