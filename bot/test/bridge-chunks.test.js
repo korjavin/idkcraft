@@ -61,6 +61,18 @@ it('a failing optional observer cannot prevent applying the native column', asyn
   }
 })
 
+it('uses blockAt for block definitions when the adapter has no native world', () => {
+  const tinyRegistry = { blocksByName: {}, blocks: [], itemsByName: {}, items: [] }
+  const bot = new BaritoneBot(new FakeTransport(), { Vec3, registry: tinyRegistry, username: 'IdkBody' })
+  const pos = new Vec3(3, 64, 0)
+  const block = { name: 'oak_log', boundingBox: 'block' }
+  bot.blockAt = p => {
+    assert.equal(p, pos)
+    return block
+  }
+  assert.equal(bot.blockDefinitionAt(pos), block)
+})
+
 describe('bridge chunk cache (neuc.6)', () => {
   let transport
   let bot
