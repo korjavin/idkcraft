@@ -1347,7 +1347,8 @@ function fleetPrepChoice(bot, ctx, st, list, now, measure = readUntimed) {
     /_bed$/.test(nameAt(bot, pos.floored()) || '')
   const demandedDeparture = demand && !independent?.packCraft && !independent?.continuingCraft &&
     (offer?.funded || independent?.funded || !fetchHeld(ctx, demand, now))
-  const departure = waiting && !job && (bedDeparture || demandedDeparture) ? supportDeparture : null
+  // Without a valid root the picker cannot see any demand, so a repair needs none.
+  const departure = waiting && !job && (bedDeparture || demandedDeparture || supportDeparture?.repair) ? supportDeparture : null
   return { cell: null, waiting, reason, independent, job, offer, hooks, departure, bedDeparture, access, policy, cells: list }
 }
 
@@ -1985,8 +1986,9 @@ function projectDeparture(bot, ctx, access, policy, walk, bedEdge = false) {
   if (!pos?.floored || (!walk && bot.entity.onGround !== true) || bot.isSleeping || access.error || policy?.error) return null
   const bed = bedEdge && stoneStance.bedEdgeContact(bot, pos)
   if ((bedEdge && !bed) || (walk?.bedSupport && (!bed || bed.state !== walk.bedSupport.state || !bed.p.equals(walk.bedSupport.p)))) return null
-  if (!bed && safeStoneStand(bot, pos.floored())) return null
-  const nearby = othersOnly(bot), estates = {}
+  // A valid flood root (connected's own test) needs no departure.
+  if (!bed && stoneStance.fullFooting(bot, pos.floored(), safeStoneStand)) return null
+  const nearby = othersOnly(bot), estates = {}, origin = pos.floored()
   const clear = (p, transit = false, occupiedSupport = false) => {
     const foot = blockAtXYZ(bot, p.x, p.y, p.z), below = blockAtXYZ(bot, p.x, p.y - 1, p.z)
     return [foot, below].every(b => b && !flat.isLiquidName(b.name) && !HAZARDOUS_FOOTING.has(b.name) &&
@@ -1994,10 +1996,11 @@ function projectDeparture(bot, ctx, access, policy, walk, bedEdge = false) {
       deckWalkOpen(access.reserved, p) && (transit
         ? (occupiedSupport || AIR.has(below.name) || policy?.caps?.get(`${p.x},${p.z}`)?.y !== p.y - 1) && !savedEstateDeny(bot, ctx, p, estates)
         : plankSpaceAllowed(bot, ctx, p, policy, estates, access.reserved)) &&
-      ![0, 1, 2].some(dy => flat.cellOccupiedByPlayer(nearby, p.x, p.y + dy, p.z) || flat.cellOccupiedByMob(bot, p.x, p.y + dy, p.z))
+      // The body already stands in its origin; a co-occupant cannot veto leaving it.
+      (p.equals(origin) || ![0, 1, 2].some(dy => flat.cellOccupiedByPlayer(nearby, p.x, p.y + dy, p.z) || flat.cellOccupiedByMob(bot, p.x, p.y + dy, p.z)))
   }
   if (bed) return stoneStance.bedEdgeDeparture(bot, pos, bed, safeStoneStand, clear, walk?.goal)
-  const usual = stoneStance.departure(bot, pos, safeStoneStand, clear, walk?.goal)
+  const usual = stoneStance.departure(bot, pos, safeStoneStand, clear, walk?.goal, null, fleetCastle.memberIndex(bot))
   const pin = walk?.edgeSupport
   if (usual) return pin ? null : usual
   if (!bot.entity.onGround || (!walk && bot.pathfinder?.isMoving?.() && ctx.fleetCastleWalk?.goal !== bot.pathfinder.goal)) return null
@@ -3353,7 +3356,7 @@ function menuWord(bot, ctx, now, measure) {
           !(r.job.mode === 'clean' && wallAccess.depends(bot, st, r.job) && !wallAccess.descentStand(bot, ctx, r.job)) &&
           !(r.job.mode === 'use' && local.cell && !local.funded)) return 'clear'
       if (r.departure) {
-        ctx.castleWord = r.bedDeparture ? { word: 'clear', prepWait: true }
+        ctx.castleWord = r.bedDeparture || (!r.offer && !local.cell) ? { word: 'clear', prepWait: true }
           : { kind: r.offer ? 'stone' : local.cell.kind, left: r.offer?.left || local.left, prepWait: true }
         return 'clear'
       }

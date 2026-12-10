@@ -158,27 +158,36 @@ function bedEdgeDeparture(bot, pos, bed, safe, clear, target) {
 
 // A departure is only the first edge. The fractional origin cannot serve as
 // a work stance, a route destination, or a shortcut between other cells.
-function departure(bot, pos, safe, clear, target, grass = null) {
+function departure(bot, pos, safe, clear, target, grass = null, member = 0) {
   const from = pos.floored(), foot = bot.blockAt(from)
   if (!foot || !clear(from, !!grass)) return null
   const height = pos.y - from.y
+  // Root repair: a grounded body on any level top surface (full cube, top
+  // slab, interact block) whose voxel is not itself a valid root, e.g. shared.
+  const support = bot.blockAt(from.offset(0, -1, 0))
+  const level = height < 0.01 && !grass && airAt(bot, from) && support?.boundingBox === 'block' &&
+    (fullBlock(support) || (support.shapes?.length && support.shapes.some(s => Math.abs(s[4] - 1) < 0.01)))
   // The origin and destination both have a continuous floor at the lower
   // level, even when the fractional collision surface ends before the edge.
   const partial = height > 0.02 && height < 1 && fullBlock(bot.blockAt(from.offset(0, -1, 0))) && foot.boundingBox === 'block' &&
     foot.shapes?.length && foot.shapes.every(s => s[4] <= height + 0.01) &&
     foot.shapes.some(([x, , z, xx, y, zz]) => Math.abs(y - height) < 0.01 &&
       pos.x - from.x >= x && pos.x - from.x <= xx && pos.z - from.z >= z && pos.z - from.z <= zz)
+  const exits = []
   for (const [dx, dz] of cross) {
     const to = from.offset(dx, 0, dz)
     const floor = bot.blockAt(to.offset(0, -1, 0))
-    if ((target && !to.equals(target)) || !fullBlock(floor) || (grass && !Number.isSafeInteger(floor.stateId)) || !safe(bot, to) ||
-        !(partial || (height < 0.01 && (grass || rejoinLanding(bot, from, to, safe, pos))))) continue
+    if ((target && !to.equals(target)) || !fullBlock(floor) || (grass && !Number.isSafeInteger(floor.stateId)) || !safe(bot, to)) continue
+    const shaped = partial || (height < 0.01 && (grass || rejoinLanding(bot, from, to, safe, pos)))
+    if (!shaped && !level) continue
     if (departureClear(bot, pos, to, clear, grass)) {
       if (grass) to.edgeSupport = grass
-      return to
+      if (!shaped) to.repair = true
+      exits.push(to)
     }
   }
-  return null
+  // Co-occupants pick different eligible exits by fleet member index.
+  return exits.length ? exits[member % exits.length] : null
 }
 
 // Only level-ground walking and single dry steps between full floors. This
@@ -261,4 +270,4 @@ function nearest(bot, area, pos, cell, suitable, visible = seesTop, prefer = nul
   return stand
 }
 
-module.exports = { fullBlock, seesFace, seesTop, connected, nearest, routeClear, pathFromOrigin, stepClear, rejoinLanding, departure, edgeDeparture, bedEdgeContact, bedEdgeDeparture, grassSupport, dryLeafLitter }
+module.exports = { fullBlock, fullFooting,seesFace, seesTop, connected, nearest, routeClear, pathFromOrigin, stepClear, rejoinLanding, departure, edgeDeparture, bedEdgeContact, bedEdgeDeparture, grassSupport, dryLeafLitter }
