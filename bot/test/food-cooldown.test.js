@@ -237,3 +237,20 @@ it('a newer verified refill reopens a tried chest during the dry window and prov
   assert.equal(ctx.stepStatus, 'done')
   assert.deepEqual(pack, [{ name: 'bread', type: 1, count: fr.HUNGRY_WANT }])
 })
+
+// prod 2026-12-10 bot4 (h0lo.26): empty food chests, 219 s idle inside foodRecovery.
+it('empty-chest starvation: a read-empty chest is no source and a stuck run ends on its time bound', (t) => {
+  const { bot, ctx } = recoveryWorld(t)
+  ctx.chests[0].contents = {}
+  ctx.chests[0].at = Date.now()
+  assert.equal(fr.available(bot, ctx, CRITICAL), false, 'an empty chest read is not re-toured')
+  ctx.chests[0].contents = undefined
+  ctx.chests[0].at = undefined
+  fr.run(bot, ctx)
+  assert.equal(ctx.foodRecovery.phase, 'chest')
+  t.mock.method(Date, 'now', () => 1000000 + fr.RUN_MS + 1)
+  fr.run(bot, ctx)
+  assert.equal(ctx.stepStatus, 'failed:timeout')
+  assert.equal(ctx.foodRecovery.valid, false)
+  assert.ok(ctx.foodRecoveryRetryAt > Date.now(), 'struck: the body returns to work')
+})

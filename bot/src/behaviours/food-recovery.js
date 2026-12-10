@@ -15,6 +15,9 @@ const RETRY_MS = 60000
 const RETRY_MAX_MS = 900000 // repeated empty runs: 1, 2, 4, 8, 15 min
 const WINDOW_TIMEOUT_MS = 30000
 const BREAD_TIMEOUT_MS = 120000 // walk + table make/place + craft, then the RETRY_MS cooldown
+// prod 2026-12-10 bot4 (h0lo.26): empty chests, then 219 s idle inside one run.
+// Whole-run bound: a run that has not eaten by then strikes its cooldown and the body goes back to work.
+const RUN_MS = 180000
 // Chest loop: a healthy but hungry body with no meal also draws from a chest
 // whose read holds food, or one never/long ago read (stockpile.chestHope).
 // prod 2026-11-19: every death in the hour was in foodRecovery — food sat at
@@ -293,7 +296,7 @@ function run(bot, ctx) {
     ctx.foodRecoveryChestSeen = chest.chestSeen
     const hasChest = sources.some((key) => key.startsWith('chest:'))
     const phase = sources.includes('bread') ? 'bread' : chestsDry(ctx) && !hasChest ? 'hunt' : 'chest'
-    r = ctx.foodRecovery = { valid: true, hungry: hungryRun, sources, chest, phase, startFood: bot.food }
+    r = ctx.foodRecovery = { valid: true, hungry: hungryRun, sources, chest, phase, startFood: bot.food, at: Date.now() }
     r.onNoPath = (goal, now) => noteChestNoPath(bot, ctx, goal, now)
     Object.defineProperty(r, 'bot', { value: bot }) // for cancel()'s ate-check; kept out of JSON logs
     ctx.lastPathStatus = 'none'
@@ -311,6 +314,12 @@ function run(bot, ctx) {
   }
   if (!valid()) { cancel(ctx, r); return }
   if (bot.food > r.startFood) { done(false); return }
+  if (r.at && Date.now() - r.at > RUN_MS) {
+    console.log(`food recovery result=timeout phase=${r.phase} health=${bot.health} food=${bot.food}`)
+    cancel(ctx, r) // strikes: the growing cooldown keeps the next run from restarting at once
+    stepFailed(ctx, 'timeout')
+    return
+  }
   const bp = bot.entity && bot.entity.position
   if (!bp) return
   if (r.phase === 'bread') {
@@ -452,4 +461,4 @@ require('../reflexes').setFoodChestProbe(normalFoodChest, (ctx) => {
   ctx.foodRecoveryRetryAt = 0
 })
 
-module.exports = { run, needed, available, invalidate, failed, normalFoodChest, safeHunt, RETRY_MS, HUNGRY_FOOD, HUNGRY_WANT }
+module.exports = { run, needed, available, invalidate, failed, normalFoodChest, safeHunt, RETRY_MS, RUN_MS, HUNGRY_FOOD, HUNGRY_WANT }
