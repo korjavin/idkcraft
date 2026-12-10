@@ -726,6 +726,8 @@ test('qxql.127.20: a full pack does not dig a required foreign bed (the drop wou
   put(bed, 'red_bed')
   c.bot.entity.position = bed.offset(1.5, 0, 0.5)
   c.bot.inventory.emptySlotCount = () => 0
+  const items = c.bot.inventory.items
+  c.bot.inventory.items = () => [...items(), { name: 'red_bed', count: 1, stackSize: 1 }] // beds do not stack
   for (let i = 0; i < 5; i++) await tick()
   assert.deepEqual(trail, [])
   assert.equal(c.ctx.castleCarry ?? null, null)

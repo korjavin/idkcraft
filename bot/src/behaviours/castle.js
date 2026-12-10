@@ -1289,6 +1289,13 @@ function fleetPrepChoice(bot, ctx, st, list, now, measure = readUntimed) {
     }
     let why = c.prepWait?.why || (c.recurrent && 'terrain recurred') || (hold?.until > now && (hold.why || 'backoff'))
     c.clearance = false
+    // Never wait forever, never re-clear forever (owner 2026-12-10): a required
+    // cell that keeps coming back is a gap; prep moves on, re-read on a new block.
+    if (c.recurrent && !c.optionalYard) {
+      if (c.gapName !== b?.name) console.log(`castle prep gap ${c.prep} ${b?.name}: terrain recurred`)
+      c.gapName = b?.name
+      continue
+    }
     // A struck clearance keeps its bounded backoff before the next try.
     if (why && !c.optionalYard && !cap && !(hold?.until > now) && c.prepWait?.why === why && (PERMANENT_PREP.has(why) || why.startsWith('protected '))) {
       // Owner 2026-12-10: required yard soil is cleared even outside a cap scope;
@@ -1299,13 +1306,6 @@ function fleetPrepChoice(bot, ctx, st, list, now, measure = readUntimed) {
         c.gapName = b?.name
         continue
       }
-    }
-    // Never wait forever (owner 2026-12-10): a required cell that keeps coming
-    // back is a gap; prep moves on, re-read when the block changes.
-    if (why === 'terrain recurred' && !c.optionalYard) {
-      if (c.gapName !== b?.name) console.log(`castle prep gap ${c.prep} ${b?.name}: ${why}`)
-      c.gapName = b?.name
-      continue
     }
     let stance
     if (!why && cap) {
@@ -4510,7 +4510,7 @@ function digCell(bot, ctx, st, c, now, approved = null) {
   if (restore && ctx.castleCarry) { blockCell(ctx, st, c, 'carrying', now); return }
   // A slot for the drop, or it lies on the ground (same check as relocate).
   if (restore && typeof bot.inventory.emptySlotCount === 'function' && bot.inventory.emptySlotCount() < 1 &&
-    !bot.inventory.items().some((it) => it.name === name && it.count < 64)) { blockCell(ctx, st, c, `no-slot-${name}`, now); return }
+    !bot.inventory.items().some((it) => it.name === name && it.count < (it.stackSize || 64))) { blockCell(ctx, st, c, `no-slot-${name}`, now); return }
   const footprintOnly = name != null && !ours && !natural
   if (footprintOnly && !castleClears(clear, c, name)) { blockCell(ctx, st, c, `kept-${name}`, now); return }
   // The doorway clears from the apron like the door places (rig: scaffold
