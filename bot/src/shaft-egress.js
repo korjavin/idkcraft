@@ -1106,7 +1106,7 @@ function priority(bot, ctx) {
   const flight = selectShaft(bot, ctx, s, here)
   return ((!s.shallow.error && !parked(s.shallow) && ownedJournal(bot, ctx, s.shallow.job) && shallow.local(s.shallow.job, here, ownsShallowWalk(bot, ctx, s.shallow.job))) ||
     (flight && !parked(flight)) || knownDawn(bot, ctx, here) ||
-    (ordinaryFlights(s).every(f => !f.job || parked(f)) && !s.shallow.job && !s.ledge.job && ledgeCandidate(bot, ctx, s.ledge, here, Date.now()))) && fleet.isCurrent(bot, ctx.castle)
+    ((!s.job || parked(s)) && !s.shallow.job && !s.ledge.job && ledgeCandidate(bot, ctx, s.ledge, here, Date.now()))) && fleet.isCurrent(bot, ctx.castle)
 }
 
 function mutate(bot, ctx, s, now, run, stageTarget, check = current) {
@@ -1558,7 +1558,7 @@ function ledgeTick(bot, ctx, parent, here, now, arm) {
   const s = parent.ledge
   if (s.error || parent.error || parent.shallow.error || parked(s, now)) return null
   const j = s.job
-  if (!j) return arm && !parent.job && (!parent.shallow.job || parent.shallow.job.observing) ? ledgePlan(bot, ctx, s, here, now) : null
+  if (!j) return arm && (!parent.job || parked(parent)) && (!parent.shallow.job || parent.shallow.job.observing) ? ledgePlan(bot, ctx, s, here, now) : null
   if (!ownedJournal(bot, ctx, j) || !ledge.local(j, here)) return null
   const ops = s.ops ||= ledge.operations(j.legs)
   const o = ops[j.next]
