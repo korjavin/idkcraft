@@ -11,8 +11,10 @@ const pos = (x, y, z) => ({ x, y, z, distanceTo: (q) => Math.hypot(x - q.x, y - 
 test('stock-ahead ends inside the site zone: decide leaves gather and never picks a far leg', async () => {
   const now = Date.now()
   const site = { x: 0, y: 64, z: 0 }
-  // The capped trip ends at most SCOUT_RADIUS off the site (gather scoutFar).
-  const bot = { entity: { position: pos(SCOUT_RADIUS, 64, 0) }, time: { timeOfDay: 2000 }, spawnPoint: pos(0, 64, 0), health: 20, food: 20, chat() {}, players: {} }
+  // The capped trip ends at most SCOUT_RADIUS off the site centre (gather
+  // scoutFar): the far edge, on the side away from the centre.
+  const c = goal.castleSiteCentre({ site, rot: 0 })
+  const bot = { entity: { position: pos(c.x - SCOUT_RADIUS, 64, c.z) }, time: { timeOfDay: 2000 }, spawnPoint: pos(0, 64, 0), health: 20, food: 20, chat() {}, players: {} }
   const items = [{ name: 'oak_log', count: goal.NEED_LOGS, type: 1 }]
   bot.inventory = { items: () => items, emptySlotCount: () => 30, slots: [] }
   const ctx = {
