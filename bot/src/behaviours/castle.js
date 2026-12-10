@@ -723,20 +723,22 @@ function pick(bot, ctx, st, cells, key, now) {
   }
 }
 
+const readUntimed = (_stage, read) => read()
+
 // Read-only twin of pick() for the work arbiter (g0z.3): the next cell the
 // executor would work now, or why there is none — same work order, skip
 // and backoff, no cursor/scan/blocked-map writes. Full scan from 0.
 // ponytail: O(plan) blockAt per decide; cache per tick if g0z.11's ~2000
 // cells ever show in the tick timer.
-function peek(bot, st, now, ctx) {
-  const r = peekPlan(bot, st, now, ctx)
+function peek(bot, st, now, ctx, measure = readUntimed) {
+  const r = peekPlan(bot, st, now, ctx, measure)
   const s = sillFirst(bot, ctx, st, r.cell, now)
   return s ? { cell: s, waiting: null, cells: r.cells } : r
 }
-function peekPlan(bot, st, now, ctx) {
+function peekPlan(bot, st, now, ctx, measure) {
   if (st.phase === 'prep') {
-    const list = prepTargets(bot, ctx, st, now)
-    if (st.fleetProject) return fleetPrepChoice(bot, ctx, st, list, now)
+    const list = measure('prep_targets', () => prepTargets(bot, ctx, st, now))
+    if (st.fleetProject) return fleetPrepChoice(bot, ctx, st, list, now, measure)
     const bl = st.blocked || {}
     return { cell: list.find((c) => !done(bot, c) && !(bl[bkey(st, c.idx)] && bl[bkey(st, c.idx)].until > now)) || null, waiting: null, cells: list }
   }
@@ -1205,7 +1207,7 @@ function optionalFillWitness(bot, cell, reserved, now) {
   return false
 }
 
-function fleetPrepChoice(bot, ctx, st, list, now) {
+function fleetPrepChoice(bot, ctx, st, list, now, measure = readUntimed) {
   const columns = new Set()
   const pos = bodyPos(bot)
   const distance = c => pos ? (c.x + 0.5 - pos.x) ** 2 + (c.y - pos.y) ** 2 + (c.z + 0.5 - pos.z) ** 2 : 0
@@ -1278,9 +1280,11 @@ function fleetPrepChoice(bot, ctx, st, list, now) {
   const existingWait = waiting
   if (!waiting && optional) { waiting = optional; reason = 'optional yard grading' }
   if (ctx.castlePrep) ctx.castlePrep.departure = waiting && !job && !(ctx.castlePrep.departureRetryAt > now) ? projectDeparture(bot, ctx, access, policy) : null
-  let independent = waiting && independentStructure(bot, ctx, st, columns, now, access, policy)
+  // The structure total includes side masonry when it runs.
+  let independent = waiting && measure('independent_structure', () => independentStructure(bot, ctx, st, columns, now, access, policy, measure))
   const hooks = accessHooks(bot, ctx, st, columns, policy, access)
-  let offer = !optional && waiting && wallAccess.plan(bot, ctx, st, independent, columns, policy, hooks, access, now)
+  const readWall = () => measure('wall_access', () => wallAccess.plan(bot, ctx, st, independent, columns, policy, hooks, access, now))
+  let offer = !optional && waiting && readWall()
   if (waiting && !offer && !independent.funded) {
     independent = gradeFenceChoice(bot, ctx, st, columns, access, policy, now) || independent
   }
@@ -1306,7 +1310,7 @@ function fleetPrepChoice(bot, ctx, st, list, now) {
         }
       }
     }
-    offer ||= wallAccess.plan(bot, ctx, st, independent, columns, policy, hooks, access, now)
+    offer ||= readWall()
     if (!existingWait && !independent.cell && !offer) { waiting = null; reason = null }
     else if (!existingWait) reason = 'no verified optional fill stance'
   }
@@ -1328,7 +1332,7 @@ function plankSpaceAllowed(bot, ctx, p, policy, estates, reserved) {
 }
 
 // Use the lowest funded stone or plank course without clearing a face or stand.
-function independentStructure(bot, ctx, st, prepColumns, now, access, policy) {
+function independentStructure(bot, ctx, st, prepColumns, now, access, policy, measure = readUntimed) {
   const { reserved } = access
   const attempts = buildOptions.current(ctx, st, now)
   if (attempts) for (const [idx, entry] of attempts.targets) {
@@ -1374,7 +1378,7 @@ function independentStructure(bot, ctx, st, prepColumns, now, access, policy) {
   // The existing stone fetch is useful when the supplied wood cannot be laid.
   if (woodSpace && !fundedStone && !choice.cell) choice = independentCourse(bot, ctx, st, prepColumns, now, access, policy, stock, null, transit, prefer)
   if (fundedStone && !choice.cell && !access.error && !policy?.error) {
-    const side = sideStoneChoice(bot, ctx, st, prepColumns, now, access, policy, estates, prefer)
+    const side = measure('side_masonry', () => sideStoneChoice(bot, ctx, st, prepColumns, now, access, policy, estates, prefer))
     if (side) return side
   }
   if (!choice.cell && attempts?.targets.size) {
@@ -3228,8 +3232,8 @@ function upkeepStats(bot, ctx, st, now = Date.now()) {
   return { clutter: list.length, workable, retired, backoff }
 }
 
-function menuFact(bot, ctx, now = Date.now()) {
-  const word = menuWord(bot, ctx, now)
+function menuFact(bot, ctx, now = Date.now(), measure = readUntimed) {
+  const word = menuWord(bot, ctx, now, measure)
   const st = ctx && ctx.castle
   // A complete castle's loaded read is the upkeep verdict: 'clear' (sweep,
   // fill) keeps the trip owed until a read finds nothing workable.
@@ -3240,7 +3244,7 @@ function menuFact(bot, ctx, now = Date.now()) {
   }
   return word
 }
-function menuWord(bot, ctx, now = Date.now()) {
+function menuWord(bot, ctx, now, measure) {
   const st = ctx && ctx.castle
   if (!st || !st.site || typeof st.site.x !== 'number') return 'none'
   if (st.fleetProject && !fleetCastle.isCurrent(bot, st)) return 'none'
@@ -3299,7 +3303,7 @@ function menuWord(bot, ctx, now = Date.now()) {
       return stockWord(bot, cells[workOrder(cells, key)[0]].kind, BATCH, ctx)
     }
     noteVisit(bot, ctx, st, now)
-    let r = peek(bot, st, now, ctx)
+    let r = peek(bot, st, now, ctx, measure)
     if (ctx.fleetCastleWalk?.departure && !ctx.fleetCastleWalk.supply && continuingDeparture(bot, ctx, st, r, now)) return 'clear'
     if (st.fleetProject && st.phase === 'prep' && r.waiting) {
       const local = r.independent
@@ -3338,7 +3342,7 @@ function menuWord(bot, ctx, now = Date.now()) {
     }
     // Prep with nothing left to prep (g0z.15): the next castle tick starts
     // the body, so the word is the body's — never 'finish' at 0/240.
-    if (st.phase === 'prep' && !r.cell && !r.waiting) r = peek(bot, { ...st, phase: 'body' }, now, ctx)
+    if (st.phase === 'prep' && !r.cell && !r.waiting) r = peek(bot, { ...st, phase: 'body' }, now, ctx, measure)
     // Task progress (vmzq.2): refresh st.progress while loaded so the stall
     // clock sees growth even when the castle step never runs (fight/shelter
     // ticks never reach the work block). Throttled to FULL_RESCAN_MS — no
@@ -3368,7 +3372,7 @@ function menuWord(bot, ctx, now = Date.now()) {
     // the castle then failed no-fence: a refetch loop).
     // Nothing workable in sight yet cells are missing: re-queue the stale
     // retired ones and re-read, so the word names them (todo or demand).
-    if (!r.cell && !r.waiting && st.progress && st.progress.done < st.progress.total && requeueRetired(bot, ctx, st, now) > 0) r = peek(bot, st, now, ctx)
+    if (!r.cell && !r.waiting && st.progress && st.progress.done < st.progress.total && requeueRetired(bot, ctx, st, now) > 0) r = peek(bot, st, now, ctx, measure)
     const fetching = ctx.step === 'castlefetch' && ctx.stepStatus === 'running'
     if (!st.fleetProject && !fetching && cellRecovery.startable(bot, ctx, st, r.cells, now, RECOVERY_HOOKS)) {
       ctx.castleWord = { word: 'clear' }
@@ -5821,7 +5825,7 @@ const RECOVERY_HOOKS = {
   },
 }
 
-function castle(bot, ctx) {
+function castle(bot, ctx, _target, _state, measure = readUntimed) {
   const st = ctx.castle
   if (ctx.fleetCastleWalk?.peerAid && (st?.phase !== 'prep' || ctx.placeInFlight || ctx.digInFlight ||
       ctx.castleBuildFlight || ctx.castleCarry || ctx.castlePickup)) stopStoneWalk(bot, ctx)
@@ -5847,12 +5851,12 @@ function castle(bot, ctx) {
   if (ctx.castlePickup && pickup(bot, ctx)) return
   if (ctx.castleCarry && stow(bot, ctx, st, now)) return
   if (st.phase === 'prep') {
-    let list = prepTargets(bot, ctx, st, now)
-    let choice = st.fleetProject && fleetPrepChoice(bot, ctx, st, list, now)
+    let list = measure('prep_targets', () => prepTargets(bot, ctx, st, now))
+    let choice = st.fleetProject && fleetPrepChoice(bot, ctx, st, list, now, measure)
     if (choice && !choice.cell && !choice.waiting && !ctx.castlePrep.unknown && ctx.castlePrep.at !== now) {
       // A site can change after the cached scan. Verify before claiming ready.
-      list = prepTargets(bot, ctx, st, now, true)
-      choice = fleetPrepChoice(bot, ctx, st, list, now)
+      list = measure('prep_targets', () => prepTargets(bot, ctx, st, now, true))
+      choice = fleetPrepChoice(bot, ctx, st, list, now, measure)
     }
     if (ctx.fleetCastleWalk?.cap && (!choice?.approvedCap || choice.cell.idx !== ctx.fleetCastleWalk.cap.cell.idx)) stopStoneWalk(bot, ctx)
     if (ctx.fleetCastleWalk?.peerAid && (!choice?.waiting || choice.cell || choice.job || choice.offer?.funded ||

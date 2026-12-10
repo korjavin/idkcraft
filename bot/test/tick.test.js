@@ -118,34 +118,56 @@ describe('ticker stage timing', () => {
   it('records one observation per work tick and sums repeated fact reads', async t => {
     const { client, startTickTiming } = require('../src/metrics')
     const histogram = client.register.getSingleMetric('idkcraft_bot_work_tick_stage_duration_seconds')
+    const runtime = client.register.getSingleMetric('idkcraft_bot_runtime_stage_seconds_total')
+    const runtimeWall = async (stage) => (await runtime.get()).values
+      .find(v => v.labels.stage === stage && v.labels.clock === 'wall')?.value || 0
     const observations = async (suffix) => Object.fromEntries((await histogram.get()).values
       .filter(v => v.metricName.endsWith(suffix)).map(v => [v.labels.stage, v.value]))
     const before = await observations('_count')
     const sumsBefore = await observations('_sum')
+    const factsBefore = await runtimeWall('facts')
+    const executorBefore = await runtimeWall('executor')
     let clock = performance.now()
     t.mock.method(performance, 'now', () => clock)
     const tick = startTickTiming(100)
     tick.enter('facts:inventory')
-    clock += 50
+    tick.measureCastle('prep_targets', () => { clock += 50 })
     tick.enter('facts:castle')
-    clock += 100
+    assert.equal(tick.measureCastle('prep_targets', () => { clock += 25; return 'targets' }), 'targets')
+    tick.measureCastle('independent_structure', () => {
+      tick.measureCastle('side_masonry', () => { clock += 20 })
+      clock += 30
+    })
+    tick.measureCastle('unknown_stage', () => { clock += 25 })
     tick.enter('decision')
     clock += 100
     tick.enter('facts:castle')
-    clock += 150
-    tick.enter('decision')
-    clock += 100
+    tick.measureCastle('prep_targets', () => { clock += 50 })
+    assert.throws(() => tick.measureCastle('wall_access', () => {
+      clock += 30
+      throw new Error('unreadable support')
+    }), /unreadable support/)
+    clock += 70
+    tick.enter('executor')
+    tick.measureCastle('prep_targets', () => { clock += 40 })
+    clock += 60
     tick.finish()
     const idle = startTickTiming(100)
     idle.finish()
     const after = await observations('_count')
     const sumsAfter = await observations('_sum')
     for (const [stage, seconds] of Object.entries({
-      tick: 0.5, timer_late: 0.1, facts: 0.3, 'facts:inventory': 0.05, 'facts:castle': 0.25
+      tick: 0.5, timer_late: 0.1, facts: 0.3, 'facts:inventory': 0.05, 'facts:castle': 0.25,
+      'facts:castle:prep_targets': 0.075, 'facts:castle:independent_structure': 0.05,
+      'facts:castle:side_masonry': 0.02, 'facts:castle:wall_access': 0.03, 'executor:castle:prep_targets': 0.04
     })) {
       assert.equal(after[stage] - (before[stage] || 0), 1, stage)
       assert.ok(Math.abs(sumsAfter[stage] - (sumsBefore[stage] || 0) - seconds) < 1e-8, stage)
     }
+    assert.equal(after['facts:castle:unknown_stage'], undefined)
+    assert.equal(after['executor:castle:wall_access'], undefined)
+    assert.ok(Math.abs(await runtimeWall('facts') - factsBefore - 0.3) < 1e-8)
+    assert.ok(Math.abs(await runtimeWall('executor') - executorBefore - 0.1) < 1e-8)
   })
   it('rate-limits slow tick logs and records each late timer separately', async t => {
     const metrics = require('../src/metrics')

@@ -388,6 +388,24 @@ function sideWorld(t, raised, side = 1) {
   return { ...f, cell, ref, stand, place }
 }
 
+test('one ticker records castle prep timings for facts and execution separately', async t => {
+  const f = sideWorld(t, false)
+  const { client } = require('../src/metrics')
+  const metric = client.register.getSingleMetric('idkcraft_bot_work_tick_stage_duration_seconds')
+  const counts = async () => Object.fromEntries((await metric.get()).values
+    .filter(v => v.metricName.endsWith('_count')).map(v => [v.labels.stage, v.value]))
+  const before = await counts()
+  assert.equal(await f.tick(), 'castle')
+  assert.deepEqual(f.bot.placed, [f.cell])
+  const after = await counts()
+  for (const prefix of ['facts:castle', 'executor:castle']) {
+    for (const scope of ['prep_targets', 'independent_structure', 'side_masonry', 'wall_access']) {
+      const label = prefix + ':' + scope
+      assert.equal(after[label] - (before[label] || 0), 1, label)
+    }
+  }
+})
+
 for (const raised of [false, true]) {
   test(`held fleet prep lays supported masonry from a horizontal face on ${raised ? 'a raised terrace' : 'level ground'}`, async t => {
     const f = sideWorld(t, raised)

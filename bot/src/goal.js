@@ -1727,7 +1727,7 @@ function readGoalFacts(bot, ctx, timing) {
   timing?.enter('facts:castle')
   let castle = 'none'
   try {
-    if (ctx && ctx.castle) castle = require('./behaviours/castle').menuFact(bot, ctx)
+    if (ctx && ctx.castle) castle = require('./behaviours/castle').menuFact(bot, ctx, undefined, timing?.measureCastle)
   } catch (_) { /* no castle word */ }
   // The watchdog runs before decide. Reuse the last project-specific verdict
   // instead of rescanning every placement and access route for its menu.

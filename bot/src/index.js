@@ -507,6 +507,8 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
     const handler = BEHAVIOURS[decision.action]
     if (decision.action === 'gocastle') {
       handler(bot, ctx, target, state, castleQuarry.walkToSurface)
+    } else if (decision.action === 'castle' && typeof handler === 'function') {
+      handler(bot, ctx, target, state, tickTiming?.measureCastle)
     } else if (typeof handler === 'function') {
       handler(bot, ctx, target, state)
     } else {
