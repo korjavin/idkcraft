@@ -462,6 +462,18 @@ function isOwnPlaced(ctx, block) {
   } catch (_) { return false }
 }
 
+// A composter is usable while we can still identify the continuously loaded
+// station we placed. A same-name block in a reloaded column proves nothing.
+const composterPlacements = new WeakMap()
+
+function isOwnComposter(bot, ctx, block) {
+  const at = block?.position
+  if (!at || block.name !== 'composter' || !isOwnPlaced(ctx, block)) return false
+  const proof = composterPlacements.get(ctx)?.get(`${at.x},${at.y},${at.z}`)
+  const column = proof?.column.deref()
+  return !!column && bot.game?.dimension === proof.dimension && column === bot.world?.getColumnAt?.(at)
+}
+
 function protectedReason(bot, block, ctx, permittedYardCell) {
   try {
     if (!block || typeof block.name !== 'string') return 'protected'
@@ -763,6 +775,7 @@ function trackPlaced(bot, ctx) {
         if (oldB && newB && oldB.type === newB.type) return // a door swinging stays ours
         const k = `${Math.floor(p.x)},${Math.floor(p.y)},${Math.floor(p.z)}`
         set.delete(k)
+        composterPlacements.get(ctx)?.delete(k)
         if (ctx.placedNames instanceof Map) ctx.placedNames.delete(k)
       } catch (_) { /* tracking never breaks the world view */ }
     })
@@ -770,6 +783,7 @@ function trackPlaced(bot, ctx) {
   try { console.log('trackPlaced: installed') } catch (_) { /* log best-effort */ }
   const orig = bot.placeBlock.bind(bot)
   bot.placeBlock = async (ref, face, opts) => {
+    const dimension = process.env.BOT_BODY === 'baritone' && bot.heldItem?.name === 'composter' && bot.game?.dimension
     const out = await orig(ref, face, opts)
     try {
       const rp = ref && ref.position
@@ -780,6 +794,7 @@ function trackPlaced(bot, ctx) {
           const oldest = ctx.placedByBot.values().next().value
           ctx.placedByBot.delete(oldest)
           ctx.placedNames.delete(oldest)
+          composterPlacements.get(ctx)?.delete(oldest)
         }
         const k = `${Math.floor(rp.x + face.x)},${Math.floor(rp.y + face.y)},${Math.floor(rp.z + face.z)}`
         ctx.placedByBot.add(k)
@@ -787,6 +802,13 @@ function trackPlaced(bot, ctx) {
         try { laid = typeof bot.blockAt === 'function' && bot.blockAt(new Vec3(rp.x + face.x, rp.y + face.y, rp.z + face.z)) } catch (_) { laid = null }
         if (laid && typeof laid.name === 'string') ctx.placedNames.set(k, laid.name)
         else ctx.placedNames.delete(k)
+        if (dimension && laid?.name === 'composter' && laid.position && bot.game?.dimension === dimension) {
+          const column = bot.world?.getColumnAt?.(laid.position)
+          if (column) {
+            if (!composterPlacements.has(ctx)) composterPlacements.set(ctx, new Map())
+            composterPlacements.get(ctx).set(k, { column: new WeakRef(column), dimension })
+          }
+        }
         // Prod acceptance grep (dahd): the set grows after an hour of work.
         ctx.placedTotal = (ctx.placedTotal || 0) + 1
         if (ctx.placedTotal % 100 === 0) console.log(`trackPlaced: placed=${ctx.placedTotal} placedByBot=${ctx.placedByBot.size}`)
@@ -948,4 +970,4 @@ function relay(ctx, b) {
 }
 
 
-module.exports = { isTreeLog, structureOwner, installDigGuard, BUILT_ONLY, breakable, COST, OK, stuckDeny, stuckRefusal, stuckCost, recoverNote, relay, KEEP, SAY_SAME_MS, say, clearGoal, issueGoal, botPos, isInside, atPos, canBreak, denyReason, logDeny, trackPlaced, installPlaceTiming, CLEAR_FLORA, NATURAL_SOLID, farmDiggable, submergedAt, solidBelow, protectedReason, castleProtects, castleClears, RELOCATE, doorOpen, doorLaneDX, DOOR_LANE_DX, isOwnPlaced, inHouseFootprint, isInteractRef, yardDigBan, isWetDigName }
+module.exports = { isTreeLog, structureOwner, installDigGuard, BUILT_ONLY, breakable, COST, OK, stuckDeny, stuckRefusal, stuckCost, recoverNote, relay, KEEP, SAY_SAME_MS, say, clearGoal, issueGoal, botPos, isInside, atPos, canBreak, denyReason, logDeny, trackPlaced, installPlaceTiming, CLEAR_FLORA, NATURAL_SOLID, farmDiggable, submergedAt, solidBelow, protectedReason, castleProtects, castleClears, RELOCATE, doorOpen, doorLaneDX, DOOR_LANE_DX, isOwnPlaced, isOwnComposter, inHouseFootprint, isInteractRef, yardDigBan, isWetDigName }

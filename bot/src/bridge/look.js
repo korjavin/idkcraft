@@ -179,7 +179,7 @@ function installLook(bot) {
   // gate under the feet is a Baritone stall (doors.openGateUnderFeet): it
   // never clicks a gate in the cell it stands in, so that open goes ahead.
   // Same for a shut door under the feet (idkcraft-da2f, doors.openGateUnderFeet).
-  bot.activateBlock = async (block, direction, cursorPos) => {
+  bot.activateBlock = async (block, direction, cursorPos, options) => {
     if (!block || !block.position) throw new Error('activateBlock: want a block with a position')
     const moving = bot.pathfinder && typeof bot.pathfinder.isMoving === 'function' && bot.pathfinder.isMoving()
     if (moving && typeof block.name === 'string' && block.name.endsWith('_door') && (gateOpen(block) || !underFeet(bot, block.position))) return
@@ -191,9 +191,16 @@ function installLook(bot) {
     await bot.lookAt(new bot.Vec3(bx + 0.5, by + 0.5, bz + 0.5))
     const cursor = cursorPos && typeof cursorPos.x === 'number'
       ? { x: cursorPos.x, y: cursorPos.y, z: cursorPos.z } : { x: 0.5, y: 0.5, z: 0.5 }
-    await withBaritonePaused(bot, () => bot.transport.call('interact.block', {
-      x: bx, y: by, z: bz, face: faceName(direction), cursor, sneak: false,
-    }))
+    const result = await withBaritonePaused(bot, async () => {
+      if (options?.canActivate) {
+        if (bot._selectPending) { try { await bot._selectPending } catch (_) { /* logged by select */ } }
+        if (!options.canActivate()) throw Object.assign(new Error('block interaction superseded'), { code: 'STALE_INTERACTION' })
+      }
+      const request = { x: bx, y: by, z: bz, face: faceName(direction), cursor, sneak: false }
+      if (options?.requirePrimaryUse) request.requirePrimaryUse = true
+      return bot.transport.call('interact.block', request)
+    })
+    if (options?.canActivate) return result
   }
 
   // mineflayer activateItem/deactivateItem are synchronous use start/stop.

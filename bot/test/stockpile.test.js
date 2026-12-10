@@ -5,7 +5,9 @@
 
 const { describe, it } = require('node:test')
 const assert = require('node:assert/strict')
+const Vec3 = require('vec3')
 const stockpile = require('../src/behaviours/stockpile')
+const { trackPlaced } = require('../src/behaviours/util')
 
 function pos(x, y, z) {
   return {
@@ -123,6 +125,244 @@ function homeCtx(over = {}) {
 }
 
 const flush = () => new Promise((r) => { setImmediate(() => setImmediate(r)) })
+
+describe('ordinary V2 stockpile composting', () => {
+  const registry = require('minecraft-data')('26.1.2')
+  const Block = require('prismarine-block')(registry)
+
+  async function fixture(t, { level = 1, body = 'baritone', count = 4 } = {}) {
+    const prior = process.env.BOT_BODY
+    process.env.BOT_BODY = body
+    t.after(() => { if (prior === undefined) delete process.env.BOT_BODY; else process.env.BOT_BODY = prior })
+    const at = new Vec3(1, 64, 0)
+    const item = { name: 'leaf_litter', count, type: 11, slot: 36, hasCustomComponents: false }
+    const bot = mockBot({ inv: [item, { name: 'wheat_seeds', count: 8 }, { name: 'bread', count: 10 }], cells: { '2,64,0': 'chest' } })
+    bot.entity.position = new Vec3(0.5, 64, 0.5)
+    bot.game = { dimension: 'overworld' }
+    const column = {}
+    bot.world.getColumnAt = () => column
+    const composter = registry.blocksByName.composter
+    bot.registry.blocksByName = { composter }
+    bot.findBlocks = () => [at]
+    bot.canSeeBlock = () => true
+    bot.inventory.emptySlotCount = () => 36 - bot.inv.length
+    bot.equip = async invItem => { bot.heldItem = invItem }
+    const ctx = homeCtx({
+      home: { chest: new Vec3(2, 64, 0), interior: { min: new Vec3(0, 64, 0), max: new Vec3(5, 68, 5) } },
+      ctx: { work: true, step: 'stockpile', body: { owner: 'work' } },
+    })
+    const state = { level, replaced: false, calls: 0 }
+    const read = bot.blockAt
+    bot.blockAt = p => {
+      if (!at.equals(p)) return read(p)
+      const block = state.replaced
+        ? Block.fromStateId(registry.blocksByName.chest.defaultState, 0)
+        : Block.fromProperties(composter.id, { level: String(state.level) }, 0)
+      block.position = at
+      return block
+    }
+    bot.placeBlock = async () => {}
+    bot.heldItem = { name: 'composter' }
+    trackPlaced(bot, ctx)
+    await bot.placeBlock({ position: at.offset(0, -1, 0) }, new Vec3(0, 1, 0))
+    bot.heldItem = null
+    bot.activateBlock = async (_block, _face, _cursor, { canActivate }) => {
+      if (!canActivate()) return
+      state.calls++
+      item.count--
+      if (item.count === 0) bot.inv.splice(bot.inv.indexOf(item), 1)
+      state.level++
+      return { ok: true, result: 'SUCCESS' }
+    }
+    async function waitForPass() {
+      const deadline = Date.now() + 2000
+      while (ctx.stockpileInFlight && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 10))
+      assert.equal(!!ctx.stockpileInFlight, false)
+    }
+    async function bank() {
+      stockpile(bot, ctx)
+      stockpile(bot, ctx)
+      await flush()
+    }
+    return { bot, ctx, state, item, waitForPass, bank }
+  }
+
+  it('uses the string level from a real V2 chunk and confirms its inventory update', async t => {
+    const { ctx, waitForPass } = await fixture(t)
+    const { BaritoneBot } = require('../src/bridge/index')
+    const { FakeTransport } = require('../src/bridge/transport')
+    const transport = new FakeTransport({
+      pos: { x: 0.5, y: 64, z: 0.5, onGround: true },
+      blocks: { '1,63,0': 'stone', '2,64,0': 'chest', '0,63,0': 'stone' },
+      inventory: [
+        { slot: 36, name: 'composter', count: 1, hasCustomComponents: false },
+        { slot: 37, name: 'leaf_litter', count: 1, hasCustomComponents: false },
+      ],
+    })
+    const bot = new BaritoneBot(transport, { Vec3, registry, username: 'Worker' })
+    t.after(() => bot.stop())
+    await bot.start({ pollMs: 0 })
+    const at = new Vec3(1, 64, 0)
+    trackPlaced(bot, ctx)
+    await bot.placeBlock(bot.blockAt(at.offset(0, -1, 0)), new Vec3(0, 1, 0))
+    assert.equal(bot.blockAt(at).getProperties().level, '0')
+    assert.equal(bot.canSeeBlock(bot.blockAt(at)), true)
+    assert.equal(bot.inventory.items()[0].hasCustomComponents, false)
+    const call = transport.call.bind(transport)
+    transport.call = async (method, params) => {
+      const reply = await call(method, params)
+      if (method === 'interact.block' && reply.attempted !== false) {
+        assert.equal(params.requirePrimaryUse, true)
+        assert.deepEqual([params.x, params.y, params.z], at.toArray())
+        assert.equal(bot.heldItem.name, 'leaf_litter')
+        const stateId = Block.fromProperties(registry.blocksByName.composter.id, { level: '1' }, 0).stateId
+        transport.inject('block.update', { x: at.x, y: at.y, z: at.z, stateId })
+        transport.state.inventory = []
+        transport.inject('inventory.update', { slot: 37, item: null, selected: 1 })
+      }
+      return reply
+    }
+    // Native crouch can change after the last state poll. The wire must
+    // refuse this click before vanilla's secondary-use placement path.
+    transport.state.input.sneak = true
+    stockpile(bot, ctx)
+    await waitForPass()
+    assert.equal(transport.state.blockInteracts, undefined)
+    assert.equal(bot.blockAt(at).getProperties().level, '0')
+    assert.equal(bot.heldItem.count, 1)
+
+    transport.state.input.sneak = false
+    ctx.stepGen = 1
+    stockpile(bot, ctx)
+    assert.equal(ctx.stockpileInFlight, true)
+    await waitForPass()
+    assert.equal(transport.state.blockInteracts?.length, 1)
+    assert.equal(bot.blockAt(at).getProperties().level, '1')
+    assert.equal(bot.inventory.items().length, 0)
+  })
+
+  it('distinguishes consumed inputs with and without a level advance and banks after an unconfirmed click', async t => {
+    const f = await fixture(t)
+    const logs = t.mock.method(console, 'log', () => {})
+    f.bot.activateBlock = async (_block, _face, _cursor, { canActivate }) => {
+      assert.equal(canActivate(), true)
+      if (++f.state.calls <= 2) f.item.count--
+      if (f.state.calls === 1) f.state.level++
+      return { ok: true, result: 'SUCCESS' }
+    }
+    stockpile(f.bot, f.ctx)
+    assert.equal(f.ctx.stockpileInFlight, true)
+    stockpile(f.bot, f.ctx)
+    await f.waitForPass()
+    assert.equal(f.state.calls, 3)
+    assert.equal(f.item.count, 2)
+    assert.deepEqual(f.bot.calls.goals, [])
+    const compost = logs.mock.calls.map(call => call.arguments[0]).filter(line => line.startsWith('compost action='))
+    assert.match(compost[0], /confirmed consumed=1 .*level=1->2/)
+    assert.match(compost[1], /confirmed consumed=1 .*level=2->2/)
+    assert.match(compost[2], /unconfirmed consumed=0 .*level=2->2/)
+    const now = Date.now()
+    t.mock.method(Date, 'now', () => now + 6000)
+    f.ctx.stepGen = 1
+    await f.bank()
+    assert.equal(f.state.calls, 3)
+    assert.deepEqual(f.bot.calls.deposits, ['2 leaf_litter'])
+    assert.deepEqual(f.bot.calls.withdraws, [])
+    assert.equal(f.ctx.stepStatus, 'done')
+  })
+
+  it('bounds a productive pass and sends the remainder to storage', async t => {
+    const f = await fixture(t, { level: 2, count: 10 })
+    f.bot.activateBlock = async (_block, _face, _cursor, { canActivate }) => {
+      assert.equal(canActivate(), true)
+      f.state.calls++
+      f.item.count--
+      return { ok: true, result: 'SUCCESS' }
+    }
+    stockpile(f.bot, f.ctx)
+    await f.waitForPass()
+    assert.equal(f.state.calls, 6)
+    await f.bank()
+    assert.deepEqual(f.bot.calls.deposits, ['4 leaf_litter'])
+  })
+
+  it('stops feeding when the composter reaches level seven', async t => {
+    const f = await fixture(t, { level: 6 })
+    stockpile(f.bot, f.ctx)
+    await f.waitForPass()
+    assert.deepEqual(f.state, { level: 7, replaced: false, calls: 1 })
+    await f.bank()
+    assert.deepEqual(f.bot.calls.deposits, ['3 leaf_litter'])
+  })
+
+  for (const produces of [true, false]) {
+    it(`collects at level eight and credits ${produces ? 'a real' : 'no unobserved'} bone-meal increment`, async t => {
+      const f = await fixture(t, { level: 8, count: 1 })
+      const logs = t.mock.method(console, 'log', () => {})
+      const feed = f.bot.activateBlock
+      f.bot.activateBlock = async (...args) => {
+        if (f.state.level !== 8) return feed(...args)
+        assert.equal(args[3].canActivate(), true)
+        f.state.calls++
+        f.state.level = 0
+        if (produces) setTimeout(() => f.bot.inv.push({ name: 'bone_meal', count: 1, hasCustomComponents: false }), 60)
+        return { ok: true, result: 'SUCCESS' }
+      }
+      stockpile(f.bot, f.ctx)
+      await f.waitForPass()
+      assert.ok(logs.mock.calls.some(call => call.arguments[0].includes(
+        `compost action=collect outcome=${produces ? 'confirmed' : 'unconfirmed'} consumed=0 output=${produces ? 1 : 0} level=8->0`)))
+      assert.equal(f.state.calls, produces ? 2 : 1)
+      assert.deepEqual(f.bot.calls.goals, [])
+    })
+  }
+
+  for (const late of ['owner', 'order', 'cursor', 'window', 'pose', 'block', 'station receipt', 'hand', 'component flag']) {
+    it(`rechecks ${late} after aiming, before a feed click`, async t => {
+      const f = await fixture(t)
+      const click = f.bot.activateBlock
+      f.bot.activateBlock = async (...args) => {
+        await flush()
+        if (late === 'owner') f.ctx.body.owner = 'fight'
+        if (late === 'order') f.ctx.bring = { by: 'owner' }
+        if (late === 'cursor') f.bot.inventory.selectedItem = f.item
+        if (late === 'window') f.bot.currentWindow = {}
+        if (late === 'pose') f.bot.entity.position.x += 0.2
+        if (late === 'block') f.state.replaced = true
+        if (late === 'station receipt') f.ctx.placedByBot.clear()
+        if (late === 'hand') f.bot.heldItem = { name: 'oak_sapling', type: 17, count: 1 }
+        if (late === 'component flag') f.item.hasCustomComponents = true
+        return click(...args)
+      }
+      stockpile(f.bot, f.ctx)
+      await f.waitForPass()
+      assert.equal(f.state.calls, 0)
+      assert.equal(f.item.count, 4)
+      assert.equal(f.ctx.stepStatus, 'running')
+    })
+  }
+
+  for (const reason of ['v1', 'invisible', 'foreign', 'untracked', 'new column', 'new dimension', 'no output room', 'too far for output', 'named input', 'custom components', 'legacy inventory wire']) {
+    it(`uses ordinary banking when composting cannot run: ${reason}`, async t => {
+      const output = reason === 'no output room' || reason === 'too far for output'
+      const f = await fixture(t, { body: reason === 'v1' ? 'mineflayer' : 'baritone', level: output ? 8 : 1 })
+      if (reason === 'invisible') f.bot.canSeeBlock = () => false
+      if (reason === 'foreign') f.ctx.home.interior = { min: new Vec3(15, 64, 15), max: new Vec3(20, 68, 20) }
+      if (reason === 'untracked') f.ctx.placedByBot.clear()
+      if (reason === 'new column') f.bot.world.getColumnAt = () => ({})
+      if (reason === 'new dimension') f.bot.game.dimension = 'the_nether'
+      if (reason === 'no output room') f.bot.inventory.emptySlotCount = () => 0
+      if (reason === 'too far for output') f.bot.entity.position.z += 2
+      if (reason === 'named input') f.item.customName = 'Keep'
+      if (reason === 'custom components') f.item.hasCustomComponents = true
+      if (reason === 'legacy inventory wire') delete f.item.hasCustomComponents
+      await f.bank()
+      assert.equal(f.state.calls, 0)
+      assert.deepEqual(f.bot.calls.deposits, ['4 leaf_litter'])
+      assert.deepEqual(f.bot.calls.withdraws, [])
+    })
+  }
+})
 
 describe('V2 capacity banking', () => {
   const { decide, goalFacts } = require('../src/goal')

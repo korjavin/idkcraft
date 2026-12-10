@@ -117,6 +117,7 @@ public final class Look {
             int z = requiredInt(params, "z");
             String face = optString(params, "face", "up");
             boolean sneak = optBool(params, "sneak", false);
+            boolean requirePrimaryUse = optBool(params, "requirePrimaryUse", false);
             double cx = optCursor(params, "x", 0.5);
             double cy = optCursor(params, "y", 0.5);
             double cz = optCursor(params, "z", 0.5);
@@ -124,6 +125,12 @@ public final class Look {
                 Minecraft client = Minecraft.getInstance();
                 if (client.gameMode == null) {
                     throw new Rpc.RpcException(Rpc.NOT_IN_WORLD, "not in world");
+                }
+                if (requirePrimaryUse && (sneak || player.isSecondaryUseActive())) {
+                    JsonObject res = ok();
+                    res.addProperty("attempted", false);
+                    res.addProperty("result", "FAIL");
+                    return res;
                 }
                 Direction dir;
                 try {
