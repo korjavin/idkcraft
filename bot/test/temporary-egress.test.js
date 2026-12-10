@@ -492,3 +492,14 @@ test('qxql.127.18: a hold repeating for two minutes gives up; a gap or new reaso
   s.reason = 'other'
   assert.equal(egress.stuckHold(s, t + 400000, 'other', 30000, 'x'), false)
 })
+
+test('h0lo.31: an unreachable shaft footing gives up after 15 s, not two minutes', () => {
+  const s = {}
+  let t = 0
+  for (; t < 15000; t += 5000) { assert.equal(egress.stuckHold(s, t, 'shaft footing unreachable', 5000, 'x', 15000), false); s.reason = 'shaft footing unreachable' }
+  assert.equal(egress.stuckHold(s, t, 'shaft footing unreachable', 5000, 'x', 15000), true)
+  const slow = {} // BRAIN_TICK_MS=16000: 16 s gaps still accumulate
+  assert.equal(egress.stuckHold(slow, 0, 'r', 5000, 'x', 15000), false)
+  slow.reason = 'r'
+  assert.equal(egress.stuckHold(slow, 16000, 'r', 5000, 'x', 15000), true)
+})

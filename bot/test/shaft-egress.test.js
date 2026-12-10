@@ -2200,17 +2200,19 @@ test('late ring change at the pending-open packet boundary prevents the guarded 
   assert.ok(record.read(bot, file))
 })
 
-test('qxql.127.18: an unopened shaft held on the same reason for two minutes releases the body to castle work', async t => {
+test('qxql.127.18 + h0lo.31: an unopened shaft whose footing is unreachable releases the body to castle work within 20 s', async t => {
   const { bot, ctx, ticker, blocks, from, bytes } = untouchedExterior(t)
   blocks.set(key(from.offset(0, 3, 0)), 'stone') // covered exit: the journal holds on the same reason
   const before = bytes()
   const t0 = Date.now()
   assert.equal(shaft.reserved(bot, ctx), true)
   let released = null
-  for (let dt = 0; dt <= 180000; dt += 31000) {
+  for (let dt = 0; dt <= 180000; dt += 1000) {
+    ctx.wait = null // the ticker's waits.begin(): every owned cooldown tick re-declares
     if (shaft.tick(bot, ctx, t0 + dt, false) === null) { released = dt; break }
+    assert.equal(ctx.wait?.reason, 'shaft-hold', `undeclared at ${dt}`)
   }
-  assert.ok(released !== null && released >= 120000, `released at ${released}`)
+  assert.ok(released !== null && released >= 15000 && released <= 20000, `released at ${released}`)
   assert.equal(shaft.reserved(bot, ctx), false)
   assert.equal(shaft.priority(bot, ctx), false)
   Object.assign(ctx, { step: 'castle', stepStatus: 'running' })
@@ -2240,7 +2242,7 @@ test('qxql.127.19: a parked shaft job does not block a new shelter signal; the p
   blocks.set(key(from.offset(0, 3, 0)), 'stone') // covered exit: holds, then parks
   const t0 = Date.now() - 400000 // park window ends before the real clock priority() reads
   let released = null
-  for (let dt = 0; dt <= 180000; dt += 31000) {
+  for (let dt = 0; dt <= 180000; dt += 5000) {
     if (shaft.tick(bot, ctx, t0 + dt, false) === null) { released = dt; break }
   }
   assert.ok(released !== null)
