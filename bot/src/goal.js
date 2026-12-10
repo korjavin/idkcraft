@@ -372,7 +372,8 @@ const MENU = {
     // stay/gohome/equip outrank it, so the bot still sleeps and rearms.
     // A running fetch owns the body to its stack target (revmux 01): the
     // model menu must not cut it at the batch line either.
-    feasible: (facts, bot, ctx) => castleGo(facts, ctx, bot) &&
+    // h0lo.25: a bounded prep wait does not re-pick the same held prep during its release.
+    feasible: (facts, bot, ctx) => castleGo(facts, ctx, bot) && !(ctx?.castle?.phase === 'prep' && prepWaitReleased(ctx)) &&
       !(ctx && ctx.step === 'castlefetch' && ctx.stepStatus === 'running' && castleFetchGo(facts, bot, ctx)),
     chat: () => 'on my own: building the castle',
     verb: 'building the castle',
