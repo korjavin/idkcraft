@@ -25,6 +25,17 @@ test('noPath on two ticks fails the step and marks the target', () => {
   assert.strictEqual(unreachable.tick(bot, ctx, 3000), true)
 })
 
+test('h0lo.35: an unreachable castlefetch leg marks its kind dry', () => {
+  const { bot, ctx } = rig()
+  ctx.step = 'castlefetch'
+  ctx.castleFetch = { kind: 'torch' }
+  unreachable.tick(bot, ctx, 0)
+  assert.strictEqual(unreachable.tick(bot, ctx, 1000), true)
+  const { dryKinds } = require('../src/behaviours/castle')
+  assert.ok(dryKinds(ctx, 2000).has('torch'))
+  assert.ok(!dryKinds(ctx, 1000 + unreachable.TTL_MS + 1).has('torch')) // never infinite
+})
+
 test('a verdict cleared by the behaviour resets the count', () => {
   const { bot, ctx } = rig()
   unreachable.tick(bot, ctx, 0)

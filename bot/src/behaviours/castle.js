@@ -3357,7 +3357,9 @@ function requeueRetired(bot, ctx, st, now) {
 // stock clears the set (castlefetch.finish); when every open kind is dry
 // the word retries the first and restarts the cycle. A legacy
 // single-kind string still reads as a one-kind set.
-function dryKinds(ctx) {
+function dryKinds(ctx, now = Date.now()) {
+  // h0lo.35: a noPath-driven dry mark carries a deadline (never infinite).
+  if (ctx && ctx.castleFetchDryUntil && now > ctx.castleFetchDryUntil) { ctx.castleFetchDry = null; ctx.castleFetchDryUntil = 0 }
   const v = ctx && ctx.castleFetchDry
   if (v instanceof Set) return v
   return new Set(typeof v === 'string' && v ? [v] : [])
@@ -3366,8 +3368,7 @@ function noteDry(ctx, kind) {
   if (!ctx || typeof kind !== 'string' || !kind) return
   const s = dryKinds(ctx)
   s.add(kind)
-  ctx.castleFetchDry = s
-}
+  ctx.castleFetchDry = s}
 
 // Built (owner 2026-11-17, bot4 2040/2048 answered 'not complete' to
 // repair): the phase flipped only once every plan cell was laid or retired
@@ -6488,6 +6489,7 @@ module.exports.castleRate = castleRate
 module.exports.usable = usable
 module.exports.kindOf = kindOf
 module.exports.noteDry = noteDry
+module.exports.dryKinds = dryKinds
 module.exports.noteDecorSource = noteDecorSource
 module.exports.placeFaced = placeFaced // g0z.50: the g0z.47 stairs reuse the faced placement
 module.exports.placeStairs = placeStairs
