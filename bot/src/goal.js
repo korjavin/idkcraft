@@ -3898,7 +3898,8 @@ async function decide(bot, ctx, timing) {
     const sameReturn = prev === 'gocastle' && ctx.stepPick?.source === 'fleet-covered-return'
     if (sameReturn && finished && require('./behaviours/gocastle').surfaceCooling(bot, ctx)) {
       ctx.idleWhy = 'castle-surface-route'
-      return waits.idle(ctx, 'castle-surface-route', ctx.gosite.surface.retryAt - Date.now(), 'goal-fsm')
+      const since = ctx.waitPrev?.reason === 'castle-surface-route' ? ctx.waitPrev.since : Date.now() // bound = the fixed retryAt
+      return waits.idle(ctx, 'castle-surface-route', ctx.gosite.surface.retryAt - since, 'goal-fsm')
     }
     if (!sameReturn || finished) {
       if (bot.pathfinder?.goal) {

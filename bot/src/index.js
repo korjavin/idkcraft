@@ -1488,6 +1488,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
     // Let urgent and night work through while ordinary work waits for its verdict.
     if (stopDeferredFarmBuilder(bot, ctx) && !SAFETY_ACTIONS.has(decision.action) &&
         decision.action !== 'foodRecovery' && decision.action !== 'chestSearch' && decision.action !== 'stay') {
+      ctx.wait = null // the goal's declared wait was not taken
       return { decision: { action: 'idle', sprint: false, source: 'farm-builder-stop' }, calledBrain }
     }
     // LLM activity chooser (qxql.10): at a nothing-useful goal pick, ask the
