@@ -138,7 +138,7 @@ test('each prep wait writes one measured ledger line, then only a heartbeat (qxq
   await wait()
   assert.equal(reads.mock.callCount(), emitting * 2, 'the ledger line adds no block reads to the work tick')
   assert.equal(ledger().length, 1, 'no spam on an unchanged tick')
-  assert.match(ledger()[0], /^fleet prep ledger bot=Builder state=\S+ reason=\S+ prep=protected gate=no-connected-stance-with-a-clear-support-face wall=no-route root=valid alts=supply-bank:no:\S+,supply-quarry:no:\S+,pick-craft:no:\S+,full-pack-bank:no:\S+,wall:no:no-route,departure:no component=2 stone=64\/\d+ planks=64 pack=2\/36$/)
+  assert.match(ledger()[0], /^fleet prep ledger bot=Builder state=\S+ reason=\S+ prep=protected gate=no-connected-stance-with-a-clear-support-face wall=no-route root=valid alts=supply-bank:no:\S+,supply-quarry:no:\S+,pick-craft:no:\S+,full-pack-bank:no:\S+,wall-access:no:no-route,departure:no:none,clear-blocker:no:unread component=2 stone=64\/\d+ planks=64 pack=2\/36$/)
   now += 61_000
   await wait()
   assert.equal(ledger().length, 2, 'heartbeat after a minute')
@@ -151,7 +151,7 @@ test('each prep wait writes one measured ledger line, then only a heartbeat (qxq
   prep = { stoneWalkArea: { origin: '6,64,6', visited }, wallDenial: 'peer-builder' }
   await wait(); await wait()
   assert.equal(ledger().length, 4)
-  assert.match(ledger()[3], / wall=peer-builder root=valid .*wall:no:peer-builder/)
+  assert.match(ledger()[3], / wall=peer-builder root=valid .*wall-access:no:peer-builder/)
   assert.ok(ledger().every(l => !/-?\d+,-?\d+,-?\d+/.test(l)), 'no coordinates')
 })
 
@@ -176,6 +176,26 @@ test('option probes are pure and list a stocked chest and a craftable pick toget
   assert.ok(!probes.ledger(a).includes('not-checked'))
   // The executor's own decline this tick wins over the recipe check (no repeated source scan).
   assert.match(probes.ledger(probes.probeAll(bot, ctx, facts, { ...env, pickDeclined: true }, 'prep')), /pick-craft:no:no-recipe-or-source/)
+})
+
+test('access rows read the cached castle facts beside an admitted quarry, and read unknown once the body moves (h0lo.6)', async t => {
+  const { bot, ctx, read } = fleet(t)
+  const probes = require('../src/option-probes')
+  const prep = { stoneWalkArea: { origin: '6,64,6', visited: new Map([['6,64,6', null]]) }, wallDenial: 'offer',
+    departure: { repair: true }, blockers: { clearable: 0, retired: 1 } }
+  read.mock.mockImplementation(() => { ctx.castleWord = { word: 'blocked' }; ctx.castlePrep = prep; return 'blocked' })
+  const reads = t.mock.method(bot, 'blockAt')
+  assert.equal((await goal.decide(bot, ctx)).action, 'castle')
+  ctx.step = 'castlefetch'; ctx.stepStatus = 'running'
+  ctx.castleFetch = { prepSupply: { offer: { project: ctx.castle, chest: false }, need: 8 } }
+  const facts = goal.goalFacts(bot, ctx), env = { result: () => ({ state: 'searching', reason: 'admitted' }) }
+  const before = reads.mock.callCount()
+  const pass = [...probes.probeAll(bot, ctx, facts, env, 'prep'), ...probes.probeAll(bot, ctx, facts, env, 'access')]
+  assert.equal(reads.mock.callCount(), before, 'no block reads')
+  assert.match(probes.ledger(pass), /supply-quarry:yes.*wall-access:yes,departure:yes,clear-blocker:no:retired$/)
+  bot.entity.position.x++
+  assert.equal(probes.ledger(probes.probeAll(bot, ctx, facts, env, 'access')), 'wall-access:no:unknown,departure:no:unknown,clear-blocker:no:unknown')
+  assert.equal(ctx.castlePrepRequest, undefined, 'probing requests nothing')
 })
 
 test('a late solo house answer cannot redirect funded shared work on the normal ticker', async t => {

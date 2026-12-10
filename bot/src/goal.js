@@ -4048,9 +4048,9 @@ async function decide(bot, ctx, timing) {
       delete ctx.stepPick.workUntil // new material/access is reconsidered on the next tick
     }
     // Every row above started nothing; the ledger's heartbeat probes them all.
-    reportFleetPrep(bot, ctx, prepResult, () => [optionProbes.ledger(optionProbes.probeAll(bot, ctx, facts, env, 'prep')),
-      `wall:${ctx.castlePrep?.wallDenial === 'offer' ? 'yes' : `no:${ctx.castlePrep?.wallDenial || 'unread'}`}`,
-      `departure:${ctx.castlePrep?.departure ? 'yes' : 'no'}`].join(','))
+    // Access rows (wall-access, departure, clear-blocker) are registered by castle.js (h0lo.6).
+    reportFleetPrep(bot, ctx, prepResult, () => ['prep', 'access'].map(tier =>
+      optionProbes.ledger(optionProbes.probeAll(bot, ctx, facts, env, tier))).join(','))
     ctx.idleWhy = 'fleet-prep-wait'
     return { action: 'castle', sprint: false, source: 'goal-fsm' }
   }

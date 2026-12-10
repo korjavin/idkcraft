@@ -1270,6 +1270,9 @@ function fleetPrepChoice(bot, ctx, st, list, now, measure = readUntimed) {
   let reason = null
   let accessHold = null
   const optionals = []
+  // Blocker facts for the clear-blocker probe row (h0lo.6); this read's counts only.
+  const blockers = { clearable: 0, retired: 0 }
+  if (ctx.castlePrep) ctx.castlePrep.blockers = blockers
   for (const c of candidates) {
     // Share equivalent nearby work without depending on peers being online.
     // A worker holding a live head keeps it even if its distance rank changes.
@@ -1300,7 +1303,8 @@ function fleetPrepChoice(bot, ctx, st, list, now, measure = readUntimed) {
     if (why && !c.optionalYard && !cap && !(hold?.until > now) && c.prepWait?.why === why && (PERMANENT_PREP.has(why) || why.startsWith('protected '))) {
       // Owner 2026-12-10: required yard soil is cleared even outside a cap scope;
       // a retired clearance (e.g. a chest that never opens) becomes a gap.
-      if (PERMANENT_PREP.has(why) && prepClearable(c, b) && !hold?.retired) { c.clearance = true; why = null } else {
+      if (PERMANENT_PREP.has(why) && prepClearable(c, b) && !hold?.retired) { c.clearance = true; why = null; blockers.clearable++ } else {
+        if (hold?.retired) blockers.retired++
         // A gap, re-read when the block changes (prepWait keys on the name).
         if (c.gapName !== b?.name) console.log(`castle prep gap ${c.prep} ${b?.name}: ${why}`)
         c.gapName = b?.name
@@ -5981,6 +5985,16 @@ function castle(bot, ctx, _target, _state, measure = readUntimed) {
       const needed = choice?.offer || choice?.independent
       if (needed && (choice.offer || needed.cell) && !needed.funded) { stepDone(ctx); return }
     }
+    // One-shot registry request (h0lo.6). Only departure changes the order:
+    // wall access and blocker clearance are already the default when offered.
+    const request = ctx.castlePrepRequest
+    if (request) {
+      ctx.castlePrepRequest = null
+      const live = request.project === st && request.gen === stepGen(ctx)
+      const take = live && request.id === 'departure' && choice?.waiting && !choice.job && !choice.departure && ctx.castlePrep?.departure
+      if (take) choice.departure = ctx.castlePrep.departure
+      console.log(`castle prep request ${request.id} ${!live ? 'stale' : take ? 'departure' : 'default-order'}`)
+    }
     if (choice?.departure) {
       walkFromSupport(bot, ctx, st, choice.departure, now, choice.bedDeparture, choice.wallUse)
       return
@@ -6131,6 +6145,30 @@ function castle(bot, ctx, _target, _state, measure = readUntimed) {
   }
   work(bot, ctx, st, c, now, 'building')
 }
+
+// Access rows (h0lo.6): probes read only what the last castle read cached on
+// ctx.castlePrep; a moved body (observedFleetPrep gone) reads unknown. start
+// leaves a one-shot request the next castle tick honours (see castlePrepRequest).
+// Tier 'access' keeps them out of goal.js startFirst('prep'): no decision change.
+const optionProbes = require('../option-probes')
+function accessRow(id, read) {
+  optionProbes.register({ id, tier: 'access',
+    probe(bot, ctx) {
+      const prep = ctx.castlePrep
+      if (!prep || !require('../goal').observedFleetPrep(bot, ctx)) return { feasible: false, why: 'unknown' }
+      return read(prep)
+    },
+    start(bot, ctx) {
+      ctx.castlePrepRequest = { id, project: ctx.castle, gen: stepGen(ctx) }
+      return { action: 'castle', sprint: false, source: 'goal-fsm' }
+    } })
+}
+accessRow('wall-access', p => p.wallDenial === 'offer' ? { feasible: true, why: 'offer', cost: null, gain: null }
+  : { feasible: false, why: p.wallDenial || 'unread' })
+accessRow('departure', p => p.departure ? { feasible: true, why: p.departure.repair ? 'root-repair' : 'support', cost: null, gain: null }
+  : { feasible: false, why: p.departureRetryAt > Date.now() ? 'retry-hold' : 'none' })
+accessRow('clear-blocker', p => p.blockers?.clearable ? { feasible: true, why: 'clearable', cost: null, gain: p.blockers.clearable }
+  : { feasible: false, why: !p.blockers ? 'unread' : p.blockers.retired ? 'retired' : 'none' })
 
 module.exports = castle
 module.exports.holesOf = holesOf
