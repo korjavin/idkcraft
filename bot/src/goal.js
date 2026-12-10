@@ -3643,6 +3643,24 @@ function choosePrepPick(bot, ctx, facts, prev, finished, text, result) {
   return { action: 'equip', sprint: false, source: 'goal-fsm' }
 }
 
+function choosePrepFullBank(bot, ctx, facts, prev, status, finished, text) {
+  if (needsFood(facts) || opInFlight(ctx) || stockpileMod.acquireBodyBusy(ctx) ||
+      bot.entity?.onGround !== true || bot.pathfinder?.goal || bot.currentWindow || bot.inventory?.selectedItem ||
+      Date.now() < (ctx.prepFullBankRetryAt || 0) || require('./behaviours/packroom').capacitySlots(bot) !== 0) return null
+  const hold = { prepFull: true, project: ctx.castle }
+  const route = stockpileMod.capacityBankRoute(bot, ctx, hold)
+  if (!route) {
+    ctx.prepFullBankRetryAt = Date.now() + 5000
+    return null
+  }
+  const choice = { step: 'stockpile', source: 'capacity', fsm: 'stockpile' }
+  applyChoice(bot, ctx, facts, choice, prev, finished, 'fleet-prep-inventory-full', text)
+  stockpileMod.startCapacityBank(bot, ctx, 'castle', hold, route)
+  noteChoice(bot, ctx, facts, ['stockpile'], choice, prev, status, 'fleet-prep-inventory-full', null, text, 0)
+  ctx.idleWhy = null
+  return { action: 'stockpile', sprint: false, source: 'goal-fsm' }
+}
+
 function pendingAcquireBank(bot, ctx, facts) {
   const prep = stockpileMod.prepCapacityDemand(ctx)
   const kind = prep ? 'stone' : ctx?.castleWord?.kind
@@ -3679,7 +3697,7 @@ function capacityChoice(bot, ctx, facts, prev, status, finished, text, explicitP
   if (!safe) return null
   if (trip || (!blocked && pending && stockpileMod.acquireCanResume(bot, ctx, pending))) {
     if (trip && !finished) return { action: 'stockpile', sprint: false, source: 'goal-fsm' }
-    if ((trip?.hold || pending)?.prepDrop) {
+    if (trip?.hold?.prepFull || (trip?.hold || pending)?.prepDrop) {
       // The next haul still needs a newly verified source. Let the ordinary
       // fleet chooser re-evaluate construction and the quarry at this pose.
       if (!trip) stockpileMod.releaseAcquireCapacity(ctx, pending)
@@ -3913,6 +3931,9 @@ async function decide(bot, ctx, timing) {
       ? { action: 'equip', sprint: false, source: 'goal-fsm' }
       : !capacityOrder && choosePrepPick(bot, ctx, facts, prev, finished, text, prepResult)
     if (pick) return pick
+    const bank = !capacityOrder && prepResult?.state === 'exhausted' &&
+      choosePrepFullBank(bot, ctx, facts, prev, status, finished, text)
+    if (bank) return bank
     if (prev !== 'castle' || finished || ctx.stepPick?.source !== 'fleet-prep-wait') {
       // The castle wait issues no path of its own to replace an exploration walk.
       if (prev && prev !== 'castle' && bot.pathfinder?.goal) {
