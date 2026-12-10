@@ -38,6 +38,24 @@ describe('castle dig-approach for unreachable cells', () => {
     } finally { console.log = orig }
   })
 
+  it('fleet cell: a noPath verdict on its goal yields at once; a reapproach declares its wait (h0lo.34)', () => {
+    const st = { site: { ...SITE }, rot: 0, blueprintVersion: V, blocked: {}, fleetProject: true }
+    const cell = { x: SITE.x, y: SITE.y + 7, z: SITE.z + 7, kind: 'stone', idx: 7 }
+    const bot = { entity: { position: new Vec3(SITE.x, SITE.y, SITE.z) } }
+    const orig = console.log
+    console.log = () => {}
+    try {
+      const now = Date.now()
+      const fresh = { castle: st, castleGoalIdx: 7, lastPathStatus: null }
+      castle.far(bot, fresh, st, cell, 4.5, now)
+      assert.equal(fresh.wait.reason, 'castle-approach', 'reapproach tick is a declared wait')
+      assert.equal(st.blocked['2:7'], undefined)
+      const ctx = { castle: st, castleGoalIdx: 7, lastPathStatus: 'noPath' }
+      castle.far(bot, ctx, st, cell, 4.5, now)
+      assert.equal(st.blocked['2:7'].why, 'unreachable', 'first noPath yields the cell')
+    } finally { console.log = orig }
+  })
+
   it('prep cut reached but out of reach: logs approach, escalates to the dig-approach (never an access build: own scaffold in the site is a new cut) (bot2 2026-11-18)', () => {
     const st = { site: { ...SITE }, rot: 0, blueprintVersion: V, blocked: {}, phase: 'prep' }
     const ctx = { castle: st }

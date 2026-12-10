@@ -4,7 +4,7 @@
 // and a bound. wait() stamps ctx.wait = { reason, since, until }; the idle
 // meter (stall-status) reads ctx.wait.reason. Leaf: requires nothing.
 const REASONS = Object.freeze([
-  'window-settle', 'castle-surface-route', 'quarry-return-owed', 'fleet-prep-scout', 'fleet-prep-wait', 'jev-work-pending',
+  'window-settle', 'castle-surface-route', 'castle-approach', 'quarry-return-owed', 'fleet-prep-scout', 'fleet-prep-wait', 'jev-work-pending',
   'shelter-fallback', 'shelter-exhausted',
   'bank-window', 'spawn-chunks', 'farm-builder-stop', 'shaft-hold', 'player-unseen', 'mode-change',
 ])
