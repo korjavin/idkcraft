@@ -100,8 +100,52 @@ function stagger(bot) {
   return hash * 1_000
 }
 
+const IDLE_BEAT_MS = 60_000
+const reasonClass = r => String(r).replace(/([a-z])([A-Z])/g, '$1-$2').toLowerCase().replace(/[^a-z-]+/g, '-')
+
+function nobodyOnline(bot) {
+  const known = worker.botNames().map(n => n.replace(/^\./, '').toLowerCase())
+  return !Object.keys(worker.players(bot)).some(name => {
+    const n = name.replace(/^\./, '').toLowerCase()
+    return name !== bot.username && !known.includes(n) && !worker.isSwarmBot(name)
+  })
+}
+
+function idleLog(bot, idle, secs) {
+  if (secs < 1) return
+  secs = Math.round(secs)
+  console.log(`idle bot=${bot.username} reason=${idle.reason} secs=${secs} source=${idle.source} action=${idle.action} step=${idle.step} allowed=${idle.allowed}`)
+  try { require('./metrics').idleSeconds.inc({ reason: idle.reason }, secs) } catch (_) { /* metrics best-effort */ }
+}
+
+// h0lo.1: one standing clock for EVERY decision source; measurement only.
+// Each log line carries the seconds not yet reported (heartbeat or episode end).
+function clock(bot, ctx, decision, now, prep, sample) {
+  const p = bot.entity?.position
+  let idle = sample.idle
+  const marks = progress(ctx)
+  const standing = p && !liveOperation(bot, ctx)
+  const reason = standing && reasonClass(ctx.wait?.reason || prep?.reason ||
+    reasonFor(bot, ctx, decision, prep, now, orderOf(ctx)) || `undeclared-${decision.source}`)
+  if (idle && (!standing || moved(idle.origin, p) || marks.some((n, i) => n !== idle.marks[i]) || reason !== idle.reason)) {
+    idleLog(bot, idle, (idle.last - idle.reported) / 1000)
+    idle = null
+  }
+  if (!standing) { sample.idle = null; return }
+  if (!idle) idle = { since: now, reported: now, origin: { x: p.x, y: p.y, z: p.z }, marks, reason }
+  Object.assign(idle, { last: now, source: decision.source, action: decision.action, step: ctx.step || '-',
+    allowed: bot.isSleeping || ctx.paused || nobodyOnline(bot) ? 1 : 0 })
+  if (now - idle.reported >= IDLE_BEAT_MS) {
+    idleLog(bot, idle, (now - idle.reported) / 1000)
+    idle.reported = now
+  }
+  sample.idle = idle
+}
+
 function observe(bot, ctx, decision, now, prep = null, quiet = false) {
   const sample = samples.get(ctx) || { lastSpoken: -Infinity }
+  try { clock(bot, ctx, decision, now, prep, sample) } catch (_) { /* the idle meter never affects chat or dispatch */ }
+  samples.set(ctx, sample)
   const p = bot.entity?.position
   const order = orderOf(ctx)
   const work = !ctx.paused && !urgent.has(decision.action) && (ctx.work || order) &&
