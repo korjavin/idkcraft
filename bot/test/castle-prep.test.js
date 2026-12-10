@@ -123,7 +123,9 @@ it('v2 castle prep holds its site/cell until the shovel equips, then clears it',
   }
 })
 
-it('v2 castle marks a stone prep cell no-tool after bounded acquisition failures', async () => {
+// h0lo.16: a natural prep cut with no pick to be had digs by hand (the spoil is
+// lost) instead of blocking no-tool: a pickless site still levels.
+it('v2 castle digs a natural stone prep cell by hand when no pick can be had', async () => {
   const previous = process.env.BOT_BODY
   process.env.BOT_BODY = 'baritone'
   const toolPrep = require('../src/behaviours/toolprep')
@@ -136,13 +138,13 @@ it('v2 castle marks a stone prep cell no-tool after bounded acquisition failures
     const ctx = { castle: st }
     let attempts = 0
     toolPrep.setDriver((_bot, child) => { attempts++; child.bring = null })
-    for (let i = 0; i < 30 && !Object.values(st.blocked).some((b) => b.why === 'no-tool-stone'); i++) {
+    for (let i = 0; i < 30 && !bot.calls.digs.length; i++) {
       await run(bot, ctx, 1)
       if (st.toolPrepFailures && st.toolPrepFailures.pickaxe === 1) st.toolPrepBackoff.pickaxe = 0
     }
-    assert.equal(attempts, 2)
-    assert.ok(Object.values(st.blocked).some((b) => b.why === 'no-tool-stone'))
-    assert.equal(bot.calls.digs.length, 0)
+    assert.ok(attempts >= 1)
+    assert.ok(!Object.values(st.blocked).some((b) => b.why === 'no-tool-stone'))
+    assert.ok(bot.calls.digs.length >= 1)
     assert.equal(ctx.castle, st)
   } finally {
     toolPrep.setDriver(bring)
