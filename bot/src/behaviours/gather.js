@@ -326,8 +326,11 @@ function taskFar(ctx, it, bot) {
 function scoutFar(ctx, p) {
   try {
     const cap = require('../goal-unlock').goalUnlock(ctx, 'scout')
-    const s = ctx && ctx.castle && ctx.castle.site
-    return !!(cap && s && p && Math.hypot(p.x - s.x, p.z - s.z) > cap)
+    // From the site centre, the point goal displacedFromCastle measures (h0lo.21).
+    const st = ctx && ctx.castle
+    if (!(cap && st && st.site && p)) return false
+    const { w, d } = require('../castle').siteDimensions(st.rot | 0, st.blueprintVersion)
+    return Math.hypot(p.x - st.site.x - w / 2, p.z - st.site.z - d / 2) > cap
   } catch (_) { return false }
 }
 
