@@ -3986,7 +3986,7 @@ async function decide(bot, ctx, timing) {
     return { action: 'gocastle', sprint: false, source: 'goal-fsm' }
   }
   // h0lo.4: a live stall-round pick (task.js genericTick) outranks the bounded waits below.
-  const stallHeld = (ctx.stallPreempt?.until || 0) > Date.now()
+  const stallHeld = !!ctx.stallPreempt?.wait && ctx.stallPreempt.until > Date.now()
   if (facts.time === 'day' && ctx.castle?.fleetProject && !(ctx.home?.ownerRequestedBuild && !ctx.home.built) &&
       !lowHpGated(bot, facts, ctx) && !threatNear(bot)) {
     const quarry = require('./castle-quarry')

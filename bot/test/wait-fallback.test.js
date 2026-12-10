@@ -68,6 +68,7 @@ it('a quarry-return-owed idle opens one keyless round within bound + 2 ticks and
   assert.doesNotMatch(lines[0], /choice=none/)
   assert.equal(typeof ctx.taskPlanStep, 'string')
   assert.equal(ctx.stallPreempt.step, ctx.taskPlanStep)
+  assert.equal(ctx.stallPreempt.wait, true, 'goal.js lets the pick through the bounded waits')
   assert.equal(paid, 0, 'a non-empty table never pays')
 })
 
