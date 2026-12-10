@@ -3845,6 +3845,20 @@ async function decide(bot, ctx, timing) {
     }
     return { action: 'gocastle', sprint: false, source: 'goal-fsm' }
   }
+  if (facts.time === 'day' && ctx.castle?.fleetProject && !(ctx.home?.ownerRequestedBuild && !ctx.home.built) &&
+      !lowHpGated(bot, facts, ctx) && !threatNear(bot)) {
+    const quarry = require('./castle-quarry')
+    if (quarry.savedReturn(bot, ctx)) {
+      if (quarry.active(bot, ctx)) return { action: 'castlefetch', sprint: false, source: 'goal-fsm' }
+      // The return executor already had first refusal. Keep a step it can
+      // resume from instead of letting an unrelated job move the body.
+      if (prev !== 'castle' || finished || ctx.stepPick?.source !== 'quarry-return-owed') {
+        applyChoice(bot, ctx, facts, { step: 'castle', source: 'quarry-return-owed', fsm: 'castle' }, prev, finished, 'quarry-return-owed', text)
+      }
+      ctx.idleWhy = 'quarry-return-owed'
+      return { action: 'idle', sprint: false, source: 'quarry-return-owed' }
+    }
+  }
   const prepWaiting = fleetPrepWaiting(bot, ctx)
   // The ordinary stone leg checks the bank first. A failed quarry entrance
   // can be bypassed only by the same verified prep-supply approach scout.
