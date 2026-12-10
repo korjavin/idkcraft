@@ -1362,9 +1362,16 @@ function fleetPrepChoice(bot, ctx, st, list, now, measure = readUntimed) {
       const why = cap?.reason || fleetPrepDeny(bot, guard, c, b, !cap, cap)
       c.prepWait = why ? { name: b?.name, why, until: now + OCC_WAIT_MS } : null
     }
-    if (reserved.has(`${c.x},${c.y},${c.z}`)) {
+    const rk = `${c.x},${c.y},${c.z}`
+    // h0lo.25: a finished access job's conflict cell holds nothing live; owner rule
+    // (no protected blocks): a block to clear there is dug, not held forever.
+    if (reserved.has(rk) && (c.prep === 'fill' || !access.active || access.active.has(rk))) {
       if (!optionalFill) accessHold ||= c
       continue
+    }
+    if (reserved.has(rk) && c.reservedClear !== b?.name) {
+      c.reservedClear = b?.name
+      console.log(`castle restore ledger reserved-access ${c.prep} ${b?.name} at=${rk} why=finished-access-conflict`)
     }
     let why = c.prepWait?.why || (c.recurrent && 'terrain recurred') || (hold?.until > now && (hold.why || 'backoff'))
     c.clearance = false

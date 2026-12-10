@@ -892,6 +892,22 @@ function fleetPrepWaiting(bot, ctx, missingStone = false) {
 const fleetPrepResults = new WeakMap()
 const stoneScoutWaits = new WeakMap()
 const STONE_SCOUT_WAIT_MS = 20_000
+// h0lo.25: one fleet prep wait episode is bounded; then the ordinary menu runs for
+// a release window. Gaps under the stitch (travel resets) do not restart the clock.
+const PREP_WAIT_MAX_MS = 60_000, PREP_RELEASE_MS = 300_000, PREP_WAIT_STITCH_MS = 30_000
+function prepWaitReleased(ctx, now = Date.now()) {
+  const b = ctx.fleetPrepBound
+  return b?.project === ctx.castle && b.releaseUntil > now
+}
+// Called on each idle tick of the wait; arms the release once the episode passes the bound.
+function prepWaitClock(ctx, now = Date.now()) {
+  let b = ctx.fleetPrepBound
+  if (!b || b.project !== ctx.castle || b.releaseUntil || now - b.lastAt > PREP_WAIT_STITCH_MS) b = ctx.fleetPrepBound = { project: ctx.castle, since: now }
+  b.lastAt = now
+  if (now - b.since < PREP_WAIT_MAX_MS) return
+  b.releaseUntil = now + PREP_RELEASE_MS
+  console.log(`fleet prep wait bounded secs=${Math.round((now - b.since) / 1000)} release=${PREP_RELEASE_MS / 1000}s`)
+}
 const QUARRY_OWED_MAX_MS = 45_000 // one 30 s resume retry, then retire the receipt
 
 function fleetPrepResult(bot, ctx) {
@@ -3337,6 +3353,16 @@ function commitForceFor(bot, ctx, facts, text, commitActive, commitStep) {
 
 // Return-to-site force. Reads ctx.castleFetch, gocastle feasibility;
 // writes nothing.
+// h0lo.25: the castle step works at the yard edge of a large site, past GOSITE_DIST
+// from the centre; site-far measures from the footprint so that edge does not loop.
+function nearFootprint(bot, st) {
+  const p = bot.entity?.position
+  if (!p || !st?.site) return false
+  const { w, d } = require('./castle').siteDimensions(st.rot | 0, st.blueprintVersion)
+  const dx = Math.max(st.site.x - p.x, 0, p.x - st.site.x - w), dz = Math.max(st.site.z - p.z, 0, p.z - st.site.z - d)
+  return Math.hypot(dx, dz) <= GOSITE_DIST
+}
+
 function siteFarFor(bot, ctx, facts, prev, status, finished, commitStep) {
   // Return-to-site force (idkcraft-vmzq.50): a displacement moves no
   // bucket (the castle word reads the last word off-site), so without
@@ -3359,7 +3385,7 @@ function siteFarFor(bot, ctx, facts, prev, status, finished, commitStep) {
         // An acquire leg mines/explores wherever the source is; the leg ends once the short is covered.
         !!f.acquire)
     siteFarWalk = !finished && (prev === 'castle' || prev === 'castlefetch') &&
-      !farLeg && commitStep !== prev &&
+      !farLeg && commitStep !== prev && !fleetPrepWaiting(bot, ctx) && !nearFootprint(bot, ctx.castle) &&
       !!MENU.gocastle.feasible(facts, bot, ctx)
   } catch (_) { siteFarWalk = false }
   return siteFarWalk
@@ -4030,7 +4056,7 @@ async function decide(bot, ctx, timing) {
       return waits.idle(ctx, 'quarry-return-owed', QUARRY_OWED_MAX_MS, 'quarry-return-owed')
     }
   }
-  const prepWaiting = !stallHeld && fleetPrepWaiting(bot, ctx)
+  const prepWaiting = !stallHeld && fleetPrepWaiting(bot, ctx) && !prepWaitReleased(ctx)
   // The ordinary stone leg checks the bank first. A failed quarry entrance
   // can be bypassed only by the same verified prep-supply approach scout.
   const stoneFailure = ctx.stepFail?.castlefetch
@@ -4081,6 +4107,7 @@ async function decide(bot, ctx, timing) {
     reportFleetPrep(bot, ctx, prepResult, () => ['prep', 'access'].map(tier =>
       optionProbes.ledger(optionProbes.probeAll(bot, ctx, facts, env, tier))).join(','))
     ctx.idleWhy = 'fleet-prep-wait'
+    prepWaitClock(ctx)
     waits.wait(ctx, 'fleet-prep-wait')
     return { action: 'castle', sprint: false, source: 'goal-fsm' }
   }

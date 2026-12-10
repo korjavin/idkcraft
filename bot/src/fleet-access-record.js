@@ -104,8 +104,9 @@ function snapshot(bot, st) {
     }
     const jobs = [...chain.active.values()]
     const reserved = new Set(chain.conflicts)
-    for (const job of jobs) for (const k of reservations(job)) reserved.add(k)
-    return { jobs, reserved, tail: chain.tail }
+    const active = new Set() // live jobs only; finished conflicts stay in reserved
+    for (const job of jobs) for (const k of reservations(job)) { reserved.add(k); active.add(k) }
+    return { jobs, reserved, active, tail: chain.tail }
   } catch (_) { return { ...empty, error: true } }
 }
 

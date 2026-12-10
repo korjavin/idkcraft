@@ -46,5 +46,12 @@
       "rest": 7
     },
     "placed": 22
+  },
+  "prep-reserved": {
+    "idle": {
+      "undeclared-goal-fsm": 69,
+      "rest": 8
+    },
+    "placed": 21
   }
 }

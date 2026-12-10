@@ -156,6 +156,20 @@ test('each prep wait writes one measured ledger line, then only a heartbeat (qxq
   assert.ok(ledger().every(l => !/-?\d+,-?\d+,-?\d+/.test(l)), 'no coordinates')
 })
 
+test('the prep wait is bounded at 60 s, then the ordinary menu runs; travel gaps keep the clock (h0lo.25)', async t => {
+  const { bot, ctx } = fleet(t)
+  let now = 1_000_000
+  t.mock.method(Date, 'now', () => now)
+  const bounded = () => console.log.mock.calls.filter(c => /^fleet prep wait bounded /.test(c.arguments[0])).length
+  for (let i = 0; i < 40; i++, now += 1000) await goal.decide(bot, ctx)
+  assert.equal(ctx.idleWhy, 'fleet-prep-wait')
+  ctx.step = 'gocastle'; ctx.stepStatus = 'done'; now += 12_000 // a travel reset under the stitch
+  for (let i = 0; i < 25 && !bounded(); i++, now += 1000) await goal.decide(bot, ctx)
+  assert.equal(bounded(), 1)
+  await goal.decide(bot, ctx)
+  assert.notEqual(ctx.idleWhy, 'fleet-prep-wait')
+})
+
 test('option probes are pure and list a stocked chest and a craftable pick together (h0lo.5)', t => {
   const { bot, ctx } = fleet(t)
   const probes = require('../src/option-probes')
