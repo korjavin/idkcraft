@@ -441,7 +441,8 @@ function createOrders(box) {
       // the want, and the sheep top it up. An item covered by recipe fallback
       // (vf8e.24 / gayf) falls through to gather/craft the remaining want.
       const canRecipe = resolved && bringMod.canRecipeFallback(bot, { name: resolved.family, names: resolved.names, want: need, by })
-      if (plan && plan.have > 0 && (plan.have >= need || (!worldFallback && !woolMod.isWoolFamily(resolved) && !canRecipe))) return openPackOrder()
+      const mineable = resolved && resolved.names.some((n) => n === 'cobblestone' || n === 'stone') // h0lo.37: short cobble mines the rest
+      if (plan && plan.have > 0 && (plan.have >= need || (!worldFallback && !woolMod.isWoolFamily(resolved) && !canRecipe && !mineable))) return openPackOrder()
       // Orders carry the canonical family name, so 'beds' reads as 'bed'
       // everywhere. The chest rung runs for every name with no diggable world
       // form — including exact block names like white_wool, dirt or torch.
@@ -560,6 +561,7 @@ function createOrders(box) {
           clearStuck()
           homeMod.releaseMeet(bot, ctx)
           ctx.paused = false
+          if (cline === 'refused') return null // the tool rung already said why
           return cline === true ? 'getting a pickaxe to mine stone' : cline
         }
         ctx.bring = prev

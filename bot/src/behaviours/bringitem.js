@@ -591,14 +591,15 @@ function openCobbleMine(bot, ctx, o) {
     if (o.cobbleTried) return false // the pickaxe rung already ran: honest line
     o.cobbleReturn = { name: o.name, names: o.names, want, self: !!o.self }
     o.cobbleTried = true
-    ensureTool(bot, ctx, o, 'wooden_pickaxe')
-    return true
+    // 'refused': the tool rung already said why and closed the order
+    return ensureTool(bot, ctx, o, 'wooden_pickaxe') === 'refused' ? 'refused' : true
   }
   const drop = plainPick(bot) ? 'cobblestone' : 'stone' // what the held pick actually drops
   const base = o.self ? 0 : countDrop(bot, drop)
   toBlockSub(bot, o, 'stone', drop, base + want, null, null, null)
   o.parent = null
   o.giveWant = want
+  o.fixedDrop = drop === 'stone' ? 'stone' : null
   return `mining stone for ${want} ${drop}`
 }
 
@@ -616,7 +617,7 @@ function resumeCobble(bot, ctx, o) {
   o.have = 0
   const line = openCobbleMine(bot, ctx, o)
   if (!line) refuse(bot, ctx, `can't get ${r.name}: no pickaxe`)
-  else if (line !== true) say(bot, line)
+  else if (typeof line === 'string' && line !== 'refused') say(bot, line)
 }
 
 // Run the next validated recipe step through the ladder rung it names —
@@ -1286,7 +1287,7 @@ function enterCraftOrRefuse(bot, ctx, o) {
   // h0lo.37: cobblestone has no recipe but is mined — any stone dug with a
   // pickaxe drops it. The block rung mines before the model is ever asked.
   const cobble = openCobbleMine(bot, ctx, o)
-  if (cobble) { if (cobble !== true) say(bot, cobble); return }
+  if (cobble) { if (typeof cobble === 'string' && cobble !== 'refused') say(bot, cobble); return }
   // Recipe fallback (idkcraft-6ci5.2): one model call for a ladder-runnable
   // acquisition recipe instead of the instant refusal; gated (flag/key, no
   // kept tool, no known recipe), so tool and sub orders read unchanged.

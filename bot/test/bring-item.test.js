@@ -404,7 +404,7 @@ describe('bring me <item> from the chest (idkcraft-did.1)', () => {
     const bot = mockBot({ playerPos: pos(30, 64, 0) }) // the mock has no recipes: the craft itself refuses
     const ctx = { bring: null }
     const o = { kind: 'item', name: 'cobblestone', names: ['cobblestone'], want: 5, by: 'P', self: true }
-    assert.equal(bring.openCobbleMine(bot, ctx, o), true)
+    assert.ok(bring.openCobbleMine(bot, ctx, o))
     assert.ok(o.cobbleReturn, 'the cobble order waits behind the pickaxe')
     assert.equal(o.toolName, 'wooden_pickaxe')
     // the pickaxe lands: the tool rung resumes the cobble mine
@@ -422,6 +422,7 @@ describe('bring me <item> from the chest (idkcraft-did.1)', () => {
     const ctx = bot._tickerCtx
     handleChat(bot, ticker, 'P', 'bring me cobblestone 5')
     assert.equal(ctx.bring && ctx.bring.drop, 'stone', `lines: ${bot.lines}`)
+    assert.equal(ctx.bring.fixedDrop, 'stone', 'the find commit keeps the stone drop')
     bot._items.push({ name: 'stone_pickaxe', count: 1 })
     assert.equal(bring.plainPick(bot).name, 'stone_pickaxe', 'a plain pick is preferred when held')
   })

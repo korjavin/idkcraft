@@ -787,7 +787,7 @@ function handleChat(bot, ticker, username, message, senderUuid) {
         const reply = ticker.setBring({ name, want, by: playerName })
         // vf8e.6: an unknown name ('bring me 8 torches') is the model's to
         // read; its empty answer chats this refusal after all.
-        if (!(/^unknown (?:item|block):/.test(String(reply)) && llmAsk(reply))) bot.chat(reply)
+        if (reply && !(/^unknown (?:item|block):/.test(String(reply)) && llmAsk(reply))) bot.chat(reply)
       }
     } else if (msg === 'make' || msg.startsWith('make ') || msg === 'craft' || msg.startsWith('craft ')) {
       // idkcraft-0jvh: explicit tool order ('make me a stone hoe', 'craft

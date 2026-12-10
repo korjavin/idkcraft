@@ -127,7 +127,7 @@ function usable(bot, kind, ctx, need = 0) {
   // h0lo.37: a failing castlefetch cannot refill the walk buffer, so the
   // castle lays carried stone down to the shelter pillar instead of idling no-stone.
   const sf = kind === 'stone' && ctx && ctx.stepFail && ctx.stepFail.castlefetch
-  const fetchDown = !!sf && /unreachable|no-stance/.test(String(sf.status || ''))
+  const fetchDown = !!sf && !!(sf.kinds && sf.kinds.stone) && /unreachable|no-stance/.test(failReason(sf.status) || '')
   const spare = Math.max(0, base - (fetchDown ? SHELTER_RESERVE : reserveOf(kind)))
   return need > 0 && base >= need ? Math.max(spare, need) : spare
 }
