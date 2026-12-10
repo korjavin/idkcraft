@@ -62,7 +62,10 @@ function ctxOf(brain) {
 it('a quarry-return-owed idle opens one keyless round within bound + 2 ticks and pins the pick', async () => {
   let paid = 0
   const ctx = ctxOf({ stallPlan: async () => { paid++; return null } })
-  const lines = await run(body(), ctx, 'quarry-return-owed', 7)
+  const bot = body()
+  bot.registry = { blocksByName: { oak_log: { id: 7 } } }
+  bot.findBlocks = () => [new Vec3(3, 64, 3)] // a loaded tree: gather is an honest row
+  const lines = await run(bot, ctx, 'quarry-return-owed', 7)
   assert.equal(lines.length, 1, lines.join('\n'))
   assert.match(lines[0], /goal=wait:quarry-return-owed .*by=stub choice=\S+ /)
   assert.doesNotMatch(lines[0], /choice=none/)
@@ -72,11 +75,12 @@ it('a quarry-return-owed idle opens one keyless round within bound + 2 ticks and
   assert.equal(paid, 0, 'a non-empty table never pays')
 })
 
-it('an undeclared reflex hold opens a round after 5 s', async () => {
+it('an undeclared reflex hold opens a round after 5 s; gather with no known tree is no row', async () => {
   const ctx = ctxOf({})
   const lines = await run(body(), ctx, null, 7)
   assert.equal(lines.length, 1, lines.join('\n'))
   assert.match(lines[0], /goal=wait:undeclared-reflex /)
+  assert.doesNotMatch(lines[0], /options=\[[^\]]*gather/)
 })
 
 it('an empty table logs choice=none options=[] and pays nothing (the planner needs option ids)', async () => {

@@ -1852,6 +1852,8 @@ function genericOptions(bot, ctx, g, loop) {
   const facts = goal.goalFacts(bot, ctx)
   const opts = []
   for (const n of deadlockRunnable(facts, bot, ctx)) {
+    // h0lo.4: a stall row must name a source it can reach (gather alone searches far, a lie here).
+    if (n === 'gather' && !require('./behaviours/gather').sourceKnown(bot, ctx)) continue
     const c = STEP_EFFECT_TEXT[n] || goal.STEP_CRITERIA[n]
     if (typeof c === 'string' && c) opts.push({ id: n, step: n, criterion: c })
   }
