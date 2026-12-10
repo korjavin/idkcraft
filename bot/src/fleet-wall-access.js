@@ -15,6 +15,7 @@ const route = require('./fleet-wall-route')
 const wallPath = require('./fleet-wall-path')
 const capPermit = require('./fleet-cap-permit')
 const { needsFood } = require('./budget')
+const { ordinaryStorageWork } = require('./behaviours/packroom')
 const { geometry, same, vec } = record
 const { air, originalAir, CLUSTER_SIZE, key, xz } = route
 const sessions = new WeakMap()
@@ -196,6 +197,23 @@ function active(bot, ctx, st, gen) {
 function exact(bot, step) {
   const b = bot.blockAt(step.pos)
   return b?.name === step.material && b.stateId === step.state
+}
+
+// A legacy straight stair can survive a later permanent course that fills
+// its old landing. Keep the owned aids in the journal and use normal cleanup.
+function obsoleteUse(bot, ctx, st, job, departure = null) {
+  if (!job || job.mode !== 'use' || clustered(job) || job.owner !== bot.username ||
+      st.phase !== 'prep' || st.parked || bot.supportsGuardedDig !== true || !ordinaryStorageWork(ctx) ||
+      !active(bot, ctx, st, stepGen(ctx)) || bot.isSleeping || bot.currentWindow || needsFood(bot) ||
+      ctx.inShelter || ctx.retreat || ctx.breath || ctx.temporaryEgressGoal || st.quarryEntrance ||
+      ctx.sleepInFlight || bot.targetDigBlock || ctx.digInFlight || ctx.placeInFlight || ctx.castleBuildFlight ||
+      ctx.castleFetchInFlight || ctx.craftInFlight || ctx.stockpileInFlight || ctx.eatInFlight || ctx.equipInFlight ||
+      sessions.get(ctx)?.flight || (ctx.fleetCastleWalk && ctx.fleetCastleWalk !== departure) ||
+      (bot.pathfinder.goal && bot.pathfinder.goal !== departure?.goal) || (!departure && bot.pathfinder.isMoving?.())) return false
+  const { landing, steps } = geometry(job)
+  const { at } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
+  return !!wallPath.permanent(bot, at, landing, true) &&
+    air(bot.blockAt(vec(job.target))) && steps.every(step => exact(bot, step)) && !depends(bot, st, job)
 }
 
 function continuationOpen(bot, st, job, hooks) {
@@ -633,6 +651,18 @@ function tick(bot, ctx, st, choice, job, hooks) {
   if (job.error || job.owner !== bot.username) return false
   const s = session(ctx, job)
   if (s.flight) return true
+  if (bot.entity.onGround === true && obsoleteUse(bot, ctx, st, job)) {
+    const feet = vec(bot.entity.position).floored()
+    const floor = bot.blockAt(feet.offset(0, -1, 0))
+    if (Math.abs(bot.entity.position.y - feet.y) < 0.02 && hooks.safe(bot, feet) &&
+        stance.fullBlock(floor) && String(floor.getProperties?.()?.waterlogged) !== 'true') {
+      if (record.update(bot, st, job, { mode: 'clean' })) {
+        s.retryAt = 0
+        console.log('castle access cleanup: permanent masonry occupies the landing')
+      }
+      return true
+    }
+  }
   if (cooling(ctx, job, Date.now())) return !choice.cell && !choice.waiting
   const g = geometry(job), { steps, landing, start } = g
   // After restart an in-flight packet cannot prove ownership. Air needs no
@@ -715,4 +745,4 @@ function tick(bot, ctx, st, choice, job, hooks) {
   return true
 }
 
-module.exports = { plan, tick, depends, descentStand, cooling, yieldPeerAid }
+module.exports = { plan, tick, depends, descentStand, cooling, yieldPeerAid, obsoleteUse }
