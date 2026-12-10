@@ -135,3 +135,68 @@ it('STALL_DECIDE=0 keeps today\'s decisions', async () => {
   assert.deepEqual(await run(body(), ctx, 'quarry-return-owed'), [])
   assert.equal(ctx.taskPlanStep, undefined)
 })
+
+// h0lo.7: a keyed fleet prep wait's round runs over the probe registry rows.
+const { mock } = require('node:test')
+const probes = require('../src/option-probes')
+function prepRows(verdicts) {
+  mock.method(goal, 'fleetPrepResult', () => ({ state: 'blocked', reason: 'wall' }))
+  mock.method(probes, 'probeAll', (b, c, f, e, tier) => tier === 'access' ? verdicts : [])
+}
+function prepCtx(plan) {
+  const asks = []
+  const ctx = ctxOf({ plan: async (req) => { asks.push(Object.keys(req.criteria)); return plan() }, stallPlan: async () => { asks.push('paid'); return null } })
+  ctx.idleWhy = 'fleet-prep-wait'
+  return { ctx, asks }
+}
+const ROWS = [{ id: 'wall-access', feasible: true, why: 'offer' }, { id: 'departure', feasible: true, why: 'support', gain: 2 }]
+
+it('two feasible rows go to JEV; the pick pins the row (no plan step) and its window logs a stall outcome (h0lo.7)', async () => {
+  prepRows(ROWS)
+  try {
+    const { ctx, asks } = prepCtx(() => ({ step: 'departure', confidence: 0.9, source: 'jev' }))
+    const lines = await run(body(), ctx, 'fleet-prep-wait', 7)
+    assert.equal(lines.length, 1, lines.join('\n'))
+    assert.match(lines[0], /by=jev choice=departure .*options=\[wall-access,departure\]/)
+    assert.deepEqual(asks, [['wall-access', 'departure']])
+    assert.equal(ctx.stallPreempt.row, true)
+    assert.equal(ctx.taskPlanStep, undefined, 'the row starts through its executor in decide')
+    ctx.stallPreempt.started = 'departure' // what goal.decide stamps when the executor starts it
+    const out = []
+    const log = console.log
+    console.log = (s) => out.push(String(s))
+    try { task.genericTick(body(), ctx, ctx.stallPreempt.until + 1) } finally { console.log = log }
+    assert.ok(out.some((l) => /^stall outcome goal=castle choice=departure progress=\S+ result=flat$/.test(l)), out.join('\n'))
+    assert.equal(ctx.episodes.at(-1).choice, 'departure')
+  } finally { mock.restoreAll() }
+})
+
+it('a stale answer falls back to the first feasible row; one row starts with no JEV call (h0lo.7)', async () => {
+  prepRows(ROWS)
+  try {
+    const { ctx } = prepCtx(() => ({ step: 'bogus', confidence: 0.9, source: 'jev' }))
+    const lines = await run(body(), ctx, 'fleet-prep-wait', 7)
+    assert.match(lines[0], /by=fallback choice=wall-access conf=. why=stale:bogus /)
+  } finally { mock.restoreAll() }
+  prepRows([ROWS[1], { id: 'wall-access', feasible: false, why: 'peer-builder' }])
+  try {
+    const { ctx, asks } = prepCtx(() => { throw new Error('no call') })
+    const lines = await run(body(), ctx, 'fleet-prep-wait', 7)
+    assert.match(lines[0], /by=only choice=departure /)
+    assert.deepEqual(asks, [])
+  } finally { mock.restoreAll() }
+})
+
+it('zero feasible rows log each row why with no JEV and no paid call; keyless keeps the old table (h0lo.7)', async () => {
+  prepRows([{ id: 'wall-access', feasible: false, why: 'peer-builder' }])
+  try {
+    const { ctx, asks } = prepCtx(() => ({ step: 'x' }))
+    const lines = await run(body(), ctx, 'fleet-prep-wait', 7)
+    assert.match(lines[0], /choice=none .*why=no-option wall-access:no:peer-builder options=\[\]/)
+    assert.deepEqual(asks, [])
+    const keyless = ctxOf({})
+    keyless.idleWhy = 'fleet-prep-wait'
+    const old = await run(body(), keyless, 'fleet-prep-wait', 7)
+    assert.doesNotMatch(old[0] || '', /wall-access|departure/)
+  } finally { mock.restoreAll() }
+})
