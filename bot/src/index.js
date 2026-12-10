@@ -558,6 +558,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
   async function tick(scheduled = false, lateMs = null) {
     const endTimer = metrics.tickDuration.startTimer()
     const timing = inFlight ? null : metrics.startTickTiming(lateMs)
+    if (!inFlight) require('./wait').begin(ctx) // h0lo.3: a tick that declares no wait ends the last one
     const r = await runTick(scheduled, timing)
     timing?.enter('post')
     // Disk memory (idkcraft-hlk): one throttled write per window covers
@@ -1487,6 +1488,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
     // Let urgent and night work through while ordinary work waits for its verdict.
     if (stopDeferredFarmBuilder(bot, ctx) && !SAFETY_ACTIONS.has(decision.action) &&
         decision.action !== 'foodRecovery' && decision.action !== 'chestSearch' && decision.action !== 'stay') {
+      require('./wait').clear(ctx) // the goal's declared wait was not taken
       return { decision: { action: 'idle', sprint: false, source: 'farm-builder-stop' }, calledBrain }
     }
     // LLM activity chooser (qxql.10): at a nothing-useful goal pick, ask the
