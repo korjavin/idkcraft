@@ -3004,7 +3004,21 @@ function commitSnapshot(bot, ctx, kind) {
     enGear: st && st.enGear,
     enReady: st && st.enReady,
     marks,
+    wood: stockWood(bot, ctx),
   }
+}
+
+// h0lo.18: plank-equivalent wood in the pack and remembered chests. A
+// stock-ahead window is judged by its own haul, not the castle metric.
+function stockWood(bot, ctx) {
+  try {
+    return require('./cheststock').stockOf(bot, ctx, (n) => /_(log|stem|planks)$/.test(n), (n) => (/_planks$/.test(n) ? 1 : 4))
+  } catch (_) { return null }
+}
+function stockAheadDelta(bot, ctx, c) {
+  const before = c && c.snapshot && c.snapshot.wood
+  const after = stockWood(bot, ctx)
+  return typeof before === 'number' && typeof after === 'number' ? { before, after } : null
 }
 
 // Did the goal-result signals advance past the window's snapshot? The
@@ -3012,6 +3026,10 @@ function commitSnapshot(bot, ctx, kind) {
 function commitAdvanced(bot, ctx, kind, c) {
   const s = (c && c.snapshot) || {}
   const k = kind || (c && c.kind)
+  if (c && c.optionId === 'stock-ahead') {
+    const d = stockAheadDelta(bot, ctx, c)
+    return !!d && d.after > d.before
+  }
   if (k === 'house') {
     let done = null
     try {
@@ -3044,6 +3062,10 @@ function commitAdvanced(bot, ctx, kind, c) {
 function commitDelta(bot, ctx, kind, c) {
   const s = (c && c.snapshot) || {}
   const k = kind || (c && c.kind)
+  if (c && c.optionId === 'stock-ahead') {
+    const d = stockAheadDelta(bot, ctx, c)
+    if (d) return `wood${d.before}->${d.after}`
+  }
   if (k === 'house') {
     let done = null
     try {

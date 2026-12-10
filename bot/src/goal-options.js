@@ -354,12 +354,12 @@ function boundedRows(bot, ctx, projectRows, skip) {
   const unlock = { scout: SCOUT_RADIUS }
   // stock-ahead (h0lo.18): one load of logs from a remembered, reachable trunk
   // within the cap of the site (gather bans every target past it under the window).
-  // shortcut: the demand is "logs short of one load" (every castle phase lays wood),
-  // not a per-phase blueprint read; read the plan if a stone-only phase idles.
+  // Demand: the castle's current material word is a wood kind (a stone phase never chops).
   // shortcut: tend is not offered — no existing site-local step without a trip fits.
   const stock = { scout: SCOUT_RADIUS, stock: true }
   const near = nearLog(ctx, st.site)
   if (!registered('gather')) skip('stock-ahead', 'gather off')
+  else if (WOOD_FETCH_KINDS.indexOf(ctx.castleWord && ctx.castleWord.kind) === -1) skip('stock-ahead', 'the phase needs no wood')
   else if (flat.has('stock-ahead')) skip('stock-ahead', 'flat this episode')
   else if (!near) skip('stock-ahead', `no known reachable log within ${SCOUT_RADIUS} of the site`)
   else if (!probeFeasible(bot, ctx, 'gather', stock)) skip('stock-ahead', 'gather not feasible')

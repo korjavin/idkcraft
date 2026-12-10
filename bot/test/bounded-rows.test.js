@@ -85,6 +85,38 @@ test('stock-ahead is offered only for a known log within the cap, and ranks firs
   assert.ok(fallbackRank('castle', opts, ctx.task.castle.wd.history, 'rest', new Set(['castlefetch'])).tier3)
 })
 
+test('a stone phase never offers stock-ahead', () => {
+  const { bot, ctx } = state()
+  ctx.task.castle.wd = { ...flatAll }
+  ctx.castleWord = { kind: 'stone', left: 40 }
+  resources.noteSpots(ctx, [{ x: 20, y: 64, z: 10, name: 'oak_log' }], Date.now())
+  const skips = []
+  assert.ok(!ids(bot, ctx, skips).includes('stock-ahead'))
+  assert.ok(skips.some((s) => s.id === 'stock-ahead' && /needs no wood/.test(s.why)), JSON.stringify(skips))
+})
+
+test('a stock-ahead haul is credited by its own wood gain: progress, not flat', () => {
+  const { applyCommit, commitFinished } = require('../src/task')
+  const run = (gain) => {
+    const { bot, ctx } = state()
+    ctx.task.castle.wd = { ...flatAll, history: [...flatAll.history] }
+    const pack = []
+    bot.inventory.items = () => pack
+    ctx.goal.kind = 'castle'
+    applyCommit(bot, ctx, 'castle', 'stock-ahead', 'gather', Date.now(), { scout: SCOUT_RADIUS, stock: true })
+    if (gain) pack.push({ name: 'oak_log', count: 14 })
+    const lines = []
+    const orig = console.log
+    console.log = (s) => lines.push(String(s))
+    try { commitFinished(bot, ctx, 'done') } finally { console.log = orig }
+    return { ctx, line: lines.find((l) => l.startsWith('stall outcome')) || '' }
+  }
+  const won = run(true)
+  assert.match(won.line, /choice=stock-ahead progress=wood0→56 result=progress/)
+  assert.strictEqual(won.ctx.task.castle.wd.rounds, 0, 'progress resets the episode')
+  assert.match(run(false).line, /result=flat/)
+})
+
 test('a project row turning feasible mid-trip preempts tier 3 at the next round', () => {
   const { bot, ctx } = state()
   resources.noteSpots(ctx, [{ x: 20, y: 64, z: 10, name: 'oak_log' }], Date.now())
