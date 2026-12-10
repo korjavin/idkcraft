@@ -246,11 +246,23 @@ function findPath(bot, st, area, columns, policy, hooks, reserved = new Set()) {
     if (aids > record.MAX_STEPS || (best && aids > best.aids.length)) continue
     for (const side of directions) for (const dy of [0, -1]) {
       const p = u.plus(side).offset(0, dy, 0), k = `${key(p)}:${n.goal}`
-      if (seen.has(k) || !shape(p) || (dy && !dry(p.offset(0, 2, 0)))) continue
+      if (seen.has(k)) continue
+      const next = shape(p)
+      const floorAt = !next && aids > 0 && area.visited.has(key(p)) ? p.offset(0, -1, 0) : null
+      // Natural ground can anchor the first stance. It never becomes an
+      // intermediate floor, a placement reference, or a permanent landing.
+      const naturalStart = floorAt && p.y >= st.site.y &&
+        blueprint.inFootprint(st, p) && !blocked(floorAt) && dry(p) && dry(p.offset(0, 1, 0)) &&
+        wallPath.naturalRoot(bot, at, decor, floorAt) && hooks.safe(bot, p)
+      if ((!next && !naturalStart) || (dy && !dry(p.offset(0, 2, 0)))) continue
       const floor = u.offset(0, -1, 0)
       const face = current.faces?.find(f => stance.seesFace(bot, p.offset(0.5, 0, 0.5), floor.minus(f), f))
       if (!current.built && !face) continue
       seen.add(k)
+      if (naturalStart) {
+        if (approachClear(bot, area, p, hooks, reserved)) consider({ p, next: n, face })
+        continue
+      }
       queue.push({ p, next: n, face, aids, depth: n.depth + 1, goal: n.goal })
     }
   }
