@@ -50,6 +50,17 @@ test('idle: a prep wait reports the ledger reason class; heartbeat at 60 s', t =
   assert.match(logs.find(s => s.startsWith('idle ')), /reason=stone-reserve-met secs=60 /)
 })
 
+test('idle: a reason flip while standing keeps every second', t => {
+  const r = rig(t)
+  r.tick(reflex, 3)
+  r.ctx.wait = { reason: 'other' }
+  r.tick(reflex, 3)
+  r.bot.entity.position = { x: 5, y: 64, z: 0 }
+  r.tick(reflex)
+  const total = r.idle().reduce((n, s) => n + +/secs=(\d+)/.exec(s)[1], 0)
+  assert.equal(total, 5)
+})
+
 test('idle: sleeping is allowed', t => {
   const r = rig(t, { isSleeping: true })
   r.tick({ source: 'goal-fsm', action: 'rest' }, 5)

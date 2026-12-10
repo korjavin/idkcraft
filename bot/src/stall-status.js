@@ -127,14 +127,18 @@ function clock(bot, ctx, decision, now, prep, sample) {
   const standing = p && !liveOperation(bot, ctx)
   const reason = standing && reasonClass(ctx.wait?.reason || prep?.reason ||
     reasonFor(bot, ctx, decision, prep, now, orderOf(ctx)) || `undeclared-${decision.source}`)
-  if (idle && (!standing || moved(idle.origin, p) || marks.some((n, i) => n !== idle.marks[i]) || reason !== idle.reason)) {
+  const allowed = standing && (bot.isSleeping || ctx.paused || nobodyOnline(bot)) ? 1 : 0
+  if (idle && (!standing || moved(idle.origin, p) || marks.some((n, i) => n !== idle.marks[i]))) {
     idleLog(bot, idle, (idle.last - idle.reported) / 1000)
     idle = null
+  } else if (idle && (reason !== idle.reason || allowed !== idle.allowed)) {
+    // Still standing, only the class changed: the gap up to now belongs to the old class.
+    idleLog(bot, idle, (now - idle.reported) / 1000)
+    idle = { ...idle, reported: now, reason }
   }
   if (!standing) { sample.idle = null; return }
   if (!idle) idle = { since: now, reported: now, origin: { x: p.x, y: p.y, z: p.z }, marks, reason }
-  Object.assign(idle, { last: now, source: decision.source, action: decision.action, step: ctx.step || '-',
-    allowed: bot.isSleeping || ctx.paused || nobodyOnline(bot) ? 1 : 0 })
+  Object.assign(idle, { last: now, source: decision.source, action: decision.action, step: ctx.step || '-', allowed })
   if (now - idle.reported >= IDLE_BEAT_MS) {
     idleLog(bot, idle, (now - idle.reported) / 1000)
     idle.reported = now

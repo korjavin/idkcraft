@@ -35,7 +35,7 @@ function scoreBlock(label, rows, carryN, lastN, prepLast = {}) {
   resetSeen()
   const a = { placed: [], ticks: [], share: {}, active: false, legs: 0, stone: 0, blocks: 0, wall: 0, dead: 0, fin: 0, skillRun: 0, skillBan: 0, dig: 0, walk: 0, stall: 0, miss: 0, slow: 0, deaths: 0, choose: { calls: 0, regime: {}, outcome: {}, steps: {}, needs: {}, errs: {}, done: 0, failed: 0, replaced: 0, durs: [] } }
   if (carryN != null) a.placed.push({ at: rows[0].at, n: carryN }) // a day without a change prints no castle line
-  const idle = {}
+  const idle = Object.create(null) // bot names as keys
   const prep = { bots: {}, tuples: {}, last: prepLast, marks: Object.fromEntries(Object.keys(PREP_MARKS).map(k => [k, 0])) }
   for (const { at, msg } of rows) {
     // qxql.127.14: a ledger line holds until the bot's next one, capped past the heartbeat.
