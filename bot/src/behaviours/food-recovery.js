@@ -314,7 +314,8 @@ function run(bot, ctx) {
   }
   if (!valid()) { cancel(ctx, r); return }
   if (bot.food > r.startFood) { done(false); return }
-  if (r.at && Date.now() - r.at > RUN_MS) {
+  // An in-flight craft or chest window settles first (it would write into the next step).
+  if (r.at && Date.now() - r.at > RUN_MS && !ctx.gearInFlight && !ctx.foodRecoveryFlight) {
     console.log(`food recovery result=timeout phase=${r.phase} health=${bot.health} food=${bot.food}`)
     cancel(ctx, r) // strikes: the growing cooldown keeps the next run from restarting at once
     stepFailed(ctx, 'timeout')
