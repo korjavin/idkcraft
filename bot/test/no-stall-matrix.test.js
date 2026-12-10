@@ -46,7 +46,7 @@ const fakeJevFetch = async (url, req) => {
 // h0lo.20 prep row: the fleet-prep-wait unit scene (fleet-prep-wait.test.js) on the
 // ordinary ticker: ground stone retired and a held yard prep blocker. The owner
 // stays online (nobody online would class the wait as allowed and skip the round).
-function holdAllPrep(w, blocks) {
+function holdAllPrep(w, blocks, chest) {
   const { ctx, bot, item } = w
   const st = ctx.castle
   ctx.gather = { final: 'failed:no-trees', atLogs: 0 }
@@ -55,17 +55,60 @@ function holdAllPrep(w, blocks) {
     if (cell.dy === 0 && cell.kind === 'stone') st.blocked[`${st.blueprintVersion}:${cell.idx}`] = { until: Infinity, why: 'no safe route' }
   }
   const yard = new Vec3(st.site.x + 27, st.site.y, st.site.z + 5)
-  blocks.set(key(yard), 'grass_block')
+  blocks.set(key(yard), chest ? 'chest' : 'grass_block')
   holdPrep(st, yard)
-  bot.inventory.items = () => [item, { name: 'diamond_sword', count: 1 }, { name: 'diamond_pickaxe', count: 1 }, { name: 'oak_planks', count: 64 }]
+  const pack = [item, { name: 'diamond_sword', count: 1 }, { name: 'diamond_pickaxe', count: 1 }, { name: 'oak_planks', count: 64 }]
+  bot.inventory.items = () => pack.filter(s => s.count > 0)
   bot.entity.position = new Vec3(st.site.x + 14.5, st.site.y, st.site.z + 22.5)
+  if (!chest) return
+  // h0lo.23: a chest with contents on the required prep cell. Items move pack <-> box only.
+  const boxes = new Map([[key(yard), [{ name: 'iron_ingot', type: 1, count: 20 }, { name: 'bread', type: 2, count: 5 }]]])
+  const take = (name, type, n) => {
+    let s = pack.find(p => p.name === name)
+    if (!s) pack.push(s = { name, type, count: 0 })
+    s.count += n
+  }
+  bot.inventory.emptySlotCount = () => 30
+  bot.openContainer = async b => {
+    const k = key(b.position)
+    assert.match(blocks.get(k) || '', /chest|barrel/, 'opened a non-container')
+    const box = boxes.get(k) || (boxes.set(k, []), boxes.get(k))
+    return {
+      containerItems: () => box.filter(s => s.count > 0).map(s => ({ ...s })),
+      async withdraw(type, _m, n) { const s = box.find(i => i.type === type); s.count -= n; take(s.name, type, n) },
+      async deposit(type, _m, n) {
+        const s = pack.find(p => p.type === type)
+        s.count -= n
+        const t = box.find(i => i.type === type)
+        if (t) t.count += n; else box.push({ name: s.name, type, count: n })
+      },
+      close() {},
+    }
+  }
+  const dig = bot.dig
+  bot.dig = async b => {
+    const k = key(b.position), n = blocks.get(k)
+    if (n === 'chest') { assert.equal((boxes.get(k) || []).reduce((a, s) => a + s.count, 0), 0, 'dug a non-empty chest'); boxes.delete(k); take('chest', 99, 1) }
+    return dig(b)
+  }
+  const place = bot.placeBlock.bind(bot)
+  bot.equip = async it => { bot.heldItem = it }
+  bot.placeBlock = async (ref, face) => {
+    if (bot.heldItem?.name !== 'chest') return place(ref, face)
+    const p = ref.position.plus(face)
+    bot.heldItem.count--
+    blocks.set(key(p), 'chest')
+    bot.placed.push(p)
+  }
+  w.chestItems = () => [...boxes.values()].flat().filter(s => s.type === 1 || s.type === 2).reduce((a, s) => a + s.count, 0)
+  w.chestAt = () => blocks.get(key(yard))
 }
 
-const ROWS = [...Object.keys(profiles), 'prep'] // prep: the held-prep scene on flat
+const ROWS = [...Object.keys(profiles), 'prep', 'prep-chest'] // prep: the held-prep scene on flat; prep-chest: a full chest on the held cell
 
 async function run(t, profile, jev) {
   const { client, blocks } = setup(t)
-  const held = profile === 'prep'
+  const held = profile.startsWith('prep')
   const terrain = profiles[held ? 'flat' : profile]
   const name = (x, y, z) => blocks.get(`${x},${y},${z}`) || terrain(x, y, z) // the fixture key, inlined: hot path
   const w = client(names[0])
@@ -109,7 +152,7 @@ async function run(t, profile, jev) {
   if (held) bot.players[owner].entity.yaw = Math.PI
   w.say(held ? 'build castle 80' : 'build castle 10')
   for (let n = 0; n < 40 && !ctx.castle; n++) { await w.tickSearch(); now += 1000 }
-  if (held && ctx.castle) holdAllPrep(w, blocks)
+  if (held && ctx.castle) holdAllPrep(w, blocks, profile === 'prep-chest')
   for (let i = 0; i < TICKS; i++) {
     w.activate()
     await ticker.tick()
@@ -127,7 +170,7 @@ async function run(t, profile, jev) {
   if (process.env.MATRIX_LOG) fs.writeFileSync(path.join(process.env.MATRIX_LOG, `${profile}${jev ? '-jev' : ''}.log`), logs.join('\n'))
   const jevDecides = logs.filter(l => /^stall decide .* by=jev /.test(l)).length
   const prepRounds = logs.filter(l => /^stall decide goal=wait:fleet-prep-wait /.test(l))
-  return { idle, placed: bot.placed.length, castle: !!ctx.castle, jevDecides, prepRounds }
+  return { idle, placed: bot.placed.length, castle: !!ctx.castle, jevDecides, prepRounds, items: w.chestItems?.(), yard: w.chestAt?.(), logs }
 }
 
 for (const profile of ROWS) {
@@ -136,6 +179,12 @@ for (const profile of ROWS) {
     results[profile] = { idle: r.idle, placed: r.placed }
     process.stdout.write(`# matrix ${profile}: idle=${JSON.stringify(r.idle)} placed=${r.placed}\n`)
     assert.ok(r.castle, `fixture error: ${profile} never got a castle site`)
+    if (profile === 'prep-chest') {
+      // h0lo.23: never lose items; the chest leaves the cell, is re-placed and refilled, with a ledger line.
+      assert.equal(r.items, 25, 'prep-chest: items lost')
+      assert.notEqual(r.yard, 'chest', 'prep-chest: the chest still holds the prep cell')
+      assert.ok(r.logs.some(l => /^castle restore ledger chest from=.* to=.* stacks=2 refilled=yes/.test(l)), 'prep-chest: no restore ledger line')
+    }
     if (process.env.GOLDEN_UPDATE) return
     const base = JSON.parse(fs.readFileSync(BASELINE, 'utf8'))[profile]
     assert.ok(base, `${profile}: no baseline row`)
