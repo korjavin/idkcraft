@@ -1,0 +1,35 @@
+{
+  "flat": {
+    "idle": {
+      "undeclared-goal-fsm": 3
+    },
+    "placed": 103
+  },
+  "forest": {
+    "idle": {
+      "undeclared-goal-fsm": 126,
+      "rest": 9
+    },
+    "placed": 104
+  },
+  "mountain": {
+    "idle": {
+      "undeclared-goal-fsm": 425,
+      "rest": 3
+    },
+    "placed": 0
+  },
+  "water": {
+    "idle": {
+      "undeclared-goal-fsm": 4
+    },
+    "placed": 93
+  },
+  "cave": {
+    "idle": {
+      "surface": 20,
+      "castle-surface-route": 579
+    },
+    "placed": 0
+  }
+}
