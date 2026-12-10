@@ -563,6 +563,63 @@ function openObsidianMine(bot, ctx, o) {
   o.sawSubmerged = false
 }
 
+function isSilk(it) {
+  try { return !!(it && Array.isArray(it.enchants) && it.enchants.some((e) => e && e.name === 'silk_touch')) } catch (_) { return false }
+}
+// The best pickaxe without silk touch, or null.
+function plainPick(bot) {
+  let best = null
+  try {
+    for (const it of bot.inventory.items() || []) {
+      if (!it || typeof it.name !== 'string' || !it.name.endsWith('_pickaxe') || isSilk(it)) continue
+      if (!best || tierOf(it.name) > tierOf(best.name)) best = it
+    }
+  } catch (_) { return null }
+  return best
+}
+
+// h0lo.37: cobblestone/stone have no craft recipe but are mined — any stone
+// dug with a pickaxe drops cobble. The block rung mines before the model is
+// ever asked; no pickaxe crafts a wooden one first (the shared tool rung,
+// o.cobbleReturn resumes here). Player orders mine on top of the pack, so
+// the pillar reserve stays out of the toss. A silk-only kit takes stone.
+function openCobbleMine(bot, ctx, o) {
+  if (!o || !Array.isArray(o.names) || o.recipe || o.subFor || o.toolName) return false
+  if (!o.names.some((n) => n === 'cobblestone' || n === 'stone')) return false
+  const want = o.want > 0 ? o.want : 1
+  if (!hasPickaxe(bot, 'stone')) {
+    if (o.cobbleTried) return false // the pickaxe rung already ran: honest line
+    o.cobbleReturn = { name: o.name, names: o.names, want, self: !!o.self }
+    o.cobbleTried = true
+    // 'refused': the tool rung already said why and closed the order
+    return ensureTool(bot, ctx, o, 'wooden_pickaxe') === 'refused' ? 'refused' : true
+  }
+  const drop = plainPick(bot) ? 'cobblestone' : 'stone' // what the held pick actually drops
+  const base = o.self ? 0 : countDrop(bot, drop)
+  toBlockSub(bot, o, 'stone', drop, base + want, null, null, null)
+  o.parent = null
+  o.giveWant = want
+  o.fixedDrop = drop === 'stone' ? 'stone' : null
+  return `mining stone for ${want} ${drop}`
+}
+
+// The wooden pickaxe landed: restore the cobble order and mine.
+function resumeCobble(bot, ctx, o) {
+  const r = o.cobbleReturn
+  o.cobbleReturn = null
+  o.kind = 'item'
+  o.name = r.name
+  o.names = r.names
+  o.want = r.want
+  o.toolName = null
+  o.craftTarget = null
+  o.items = []
+  o.have = 0
+  const line = openCobbleMine(bot, ctx, o)
+  if (!line) refuse(bot, ctx, `can't get ${r.name}: no pickaxe`)
+  else if (typeof line === 'string' && line !== 'refused') say(bot, line)
+}
+
 // Run the next validated recipe step through the ladder rung it names —
 // craft/smelt/gather/fill morphs the open order, mine calls the sibling rung
 // (validated present). Completions land back in enterCraftOrRefuse (or
@@ -1227,6 +1284,10 @@ function enterCraftOrRefuse(bot, ctx, o) {
   const g = planGap(bot, ctx, o, plan)
   if (g && g.open) { say(bot, g.line); return }
   if (g) { refuse(bot, ctx, g.line); return }
+  // h0lo.37: cobblestone has no recipe but is mined — any stone dug with a
+  // pickaxe drops it. The block rung mines before the model is ever asked.
+  const cobble = openCobbleMine(bot, ctx, o)
+  if (cobble) { if (typeof cobble === 'string' && cobble !== 'refused') say(bot, cobble); return }
   // Recipe fallback (idkcraft-6ci5.2): one model call for a ladder-runnable
   // acquisition recipe instead of the instant refusal; gated (flag/key, no
   // kept tool, no known recipe), so tool and sub orders read unchanged.
@@ -1288,6 +1349,7 @@ function ensureTool(bot, ctx, o, toolName) {
       o.chestSeen = null
       return ensureTool(bot, ctx, o, target)
     }
+    if (o.cobbleReturn) { resumeCobble(bot, ctx, o); return 'done' }
     equipTool(bot, tool)
     say(bot, `equipped ${tool}`)
     done(bot, ctx)
@@ -1361,6 +1423,7 @@ function giveOrRefuse(bot, ctx, o, failLine) {
         ensureTool(bot, ctx, o, target)
         return
       }
+      if (o.cobbleReturn) { resumeCobble(bot, ctx, o); return }
       const got = plan.items.length > 0 ? plan.items[0].name : o.toolName
       equipTool(bot, got)
       say(bot, `equipped ${got}`)
@@ -2041,6 +2104,9 @@ function shareToss(bot, ctx, o, retreat) {
 }
 
 module.exports.faceRecipient = faceRecipient
+module.exports.isSilk = isSilk
+module.exports.plainPick = plainPick
+module.exports.openCobbleMine = openCobbleMine
 module.exports.tossToRecipient = tossToRecipient
 module.exports.parseToolRequest = parseToolRequest
 module.exports.isToolName = isToolName
