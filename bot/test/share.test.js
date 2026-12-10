@@ -5,6 +5,7 @@ const assert = require('node:assert/strict')
 const bring = require('../src/behaviours/bring')
 const { sharePlan } = require('../src/behaviours/bring')
 const { handleChat, createTicker } = require('../src/index')
+const Vec3 = require('vec3')
 
 function pos(x, y, z) {
   const p = {
@@ -325,5 +326,152 @@ describe('share toss branches (idkcraft-pun)', () => {
     }
     assert.ok(bot.lines.some((l) => l === 'nothing to share'), `lines: ${bot.lines}`)
     assert.equal(bot._tickerCtx.bring, null)
+  })
+})
+
+describe('V2 share retreat', () => {
+  function fixture(t, { blocked = false, overlapping = false, decision = 'idle' } = {}) {
+    const body = process.env.BOT_BODY
+    process.env.BOT_BODY = 'baritone'
+    t.after(() => {
+      if (body === undefined) delete process.env.BOT_BODY
+      else process.env.BOT_BODY = body
+    })
+    const bot = mockBot({
+      items: [{ name: 'dirt', count: 40 }, { name: 'coal', count: 5 }],
+      playerPos: new Vec3(overlapping ? 0.5 : 1.5, 64, 0.5),
+    })
+    bot.entity.position = new Vec3(0.5, 64, 0.5)
+    bot.players.P.entity.id = 42
+    bot.pathfinder.movements = { canDig: true, allowParkour: true, exclusionAreasBreak: [] }
+    const air = { name: 'air', stateId: 0, shapes: [], boundingBox: 'empty' }
+    const floor = { name: 'grass_block', stateId: 1, shapes: [[0, 0, 0, 1, 1, 1]], boundingBox: 'block' }
+    bot.blockAt = (p) => p.y === 63 && (!blocked || p.x === 0 && p.z === 0) ? floor : air
+    let action = decision
+    const ticker = createTicker({
+      bot, autonomous: true, tickMs: 10, idleTickMs: 10,
+      brain: { decide: async () => ({ action, sprint: false, source: 'stub' }) },
+    })
+    let ms = 100000
+    const now = Date.now
+    Date.now = () => ms
+    t.after(() => { Date.now = now })
+    const tick = async (after = 0) => {
+      ms += after
+      await ticker.tick()
+      await flush()
+    }
+    const ctx = bot._tickerCtx
+    const commands = []
+    bot.toss = async (id, meta, n, recipient) => {
+      if (recipient() === null) return
+      commands.push(id)
+      const item = bot._items.find(it => ITEM_IDS[it.name] === id)
+      item.count -= n
+    }
+    return { bot, ticker, ctx, tick, commands, fight: () => {
+      bot.entities[43] = { id: 43, name: 'zombie', type: 'mob', height: 1.95, position: new Vec3(4, 64, 0.5) }
+      action = 'fight'
+    } }
+  }
+
+  it('starts a guarded retreat even after a later throw fails and waits clear for pickup', async (t) => {
+    const { bot, ticker, ctx, tick, commands } = fixture(t, { overlapping: true })
+    const toss = bot.toss
+    bot.toss = async (id, meta, n, recipient) => {
+      if (id === ITEM_IDS.coal) {
+        assert.equal(recipient(), 42)
+        throw new Error('RPC disconnected after slot dispatch')
+      }
+      await toss(id, meta, n, recipient)
+    }
+    assert.equal(ticker.setShare({ by: 'P' }), null)
+    await tick()
+    assert.deepEqual(commands, [ITEM_IDS.dirt])
+    assert.equal(ctx.bring.phase, 'share-retreat')
+    assert.equal(ctx.bring.shareRetreat.evidence.tossed, 8)
+    assert.match(ticker.setShare({ by: 'P' }), /already handing over/)
+    for (let i = 0; i < 2; i++) {
+      const goal = bot.pathfinder.goal
+      assert.equal(goal, ctx.bring.shareRetreat.goal)
+      assert.equal(bot.pathfinder.movements.canDig, false)
+      assert.equal(bot.pathfinder.movements.allowParkour, false)
+      assert.equal(bot.pathfinder.movements.allow1by1towers, false)
+      bot.entity.position = new Vec3(goal.x + 0.5, goal.y, goal.z + 0.5)
+      await tick(500)
+    }
+    assert.equal(bot.entity.position.distanceTo(bot.players.P.entity.position), 2)
+    assert.equal(bot.pathfinder.goal, null)
+    assert.equal(ctx.bring.phase, 'share-retreat')
+    await tick(3001)
+    assert.equal(ctx.bring, null)
+    assert.equal(ctx.bringEnd.tossed, 8)
+    assert.equal(ctx.bringEnd.retreat, 'clear')
+    assert.deepEqual(commands, [ITEM_IDS.dirt])
+  })
+
+  it('does not throw when there is no verified retreat', async (t) => {
+    const { bot, ticker, ctx, tick, commands } = fixture(t, { blocked: true })
+    ticker.setShare({ by: 'P' })
+    await tick()
+    assert.deepEqual(commands, [])
+    assert.equal(bot.pathfinder.goal, null)
+    assert.equal(ctx.bringEnd.outcome, 'refused')
+  })
+
+  it('rejects repeats while the toss is queued and cannot take over a replaced order', async (t) => {
+    const { bot, ticker, ctx, tick, commands } = fixture(t)
+    let release
+    const wait = new Promise((resolve) => { release = resolve })
+    const toss = bot.toss
+    bot.toss = async (...args) => { await wait; await toss(...args) }
+    ticker.setShare({ by: 'P' })
+    await tick()
+    assert.equal(ctx.bring.tossInFlight, true)
+    assert.match(ticker.setShare({ by: 'P' }), /already handing over/)
+    const stale = ctx.bring
+    ticker.setFollow('P')
+    release()
+    await flush()
+    assert.notEqual(ctx.bring, stale)
+    assert.deepEqual(commands, [])
+    assert.equal(bot.pathfinder.goal, null)
+  })
+
+  it('leaves direct V2 item delivery on the ordinary toss path', async (t) => {
+    const { bot, ctx, tick, commands } = fixture(t, { blocked: true })
+    ctx.bring = { kind: 'item', items: [{ name: 'coal', count: 2 }], by: 'P', phase: 'return' }
+    await tick()
+    assert.deepEqual(commands, [ITEM_IDS.coal])
+    assert.equal(bot.pathfinder.goal, null)
+    assert.equal(ctx.bring, null)
+    assert.equal(ctx.bringEnd.tossed, 2)
+  })
+
+  it('lets combat take over before any further share movement', async (t) => {
+    const { bot, ticker, ctx, tick, commands, fight } = fixture(t)
+    ticker.setShare({ by: 'P' })
+    await tick()
+    const retreatGoal = bot.pathfinder.goal
+    assert.ok(retreatGoal)
+    fight()
+    await tick(500)
+    assert.notEqual(bot.pathfinder.goal, retreatGoal)
+    assert.equal(ctx.bring.shareSuspended, true)
+    assert.deepEqual(commands, [ITEM_IDS.dirt, ITEM_IDS.coal])
+  })
+
+  it('keeps duplicates blocked if a foreign movement goal preempts the retreat', async (t) => {
+    const { bot, ticker, ctx, tick } = fixture(t)
+    ticker.setShare({ by: 'P' })
+    await tick()
+    const foreign = { x: 1, y: 64, z: 2 }
+    bot.pathfinder.setGoal(foreign)
+    await tick(500)
+    assert.equal(bot.pathfinder.goal, foreign)
+    assert.match(ticker.setShare({ by: 'P' }), /already handing over/)
+    await tick(3501)
+    assert.equal(bot.pathfinder.goal, foreign)
+    assert.equal(ctx.bringEnd.retreat, 'blocked')
   })
 })

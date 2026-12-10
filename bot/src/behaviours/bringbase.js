@@ -149,14 +149,14 @@ function refuse(bot, ctx, line) {
   clearGoal(bot, ctx)
 }
 
-function done(bot, ctx, evidence) {
+function done(bot, ctx, evidence, clearMovement = true) {
   sayHarvestDeficit(bot, ctx && ctx.bring)
   metrics.bring.inc({ outcome: 'done', kind: bringKind(ctx) })
   stopGuidedWork(ctx)
   ctx.bringEnd = { outcome: 'done', at: Date.now(), ...(evidence || {}) }
   ctx.bring = null
   releaseSmelt(ctx)
-  clearGoal(bot, ctx)
+  if (clearMovement) clearGoal(bot, ctx)
 }
 
 function dropFor(blockName) {

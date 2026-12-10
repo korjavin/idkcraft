@@ -384,6 +384,7 @@ function movementsFor(owner, bot, ctx, extra) {
   const pickup = ctx?.gather?.pickup?.goal
   const bankWalk = ctx?.capacityBank?.approachWalk?.goal
   const noEditWalk = extra?.noEditWalk || (pickup && pickup === bot.pathfinder?.goal) ||
+    bot.pathfinder?.goal?.shareRetreat ||
     (bankWalk && bankWalk === bot.pathfinder?.goal) || fleeWalk ||
     ((pitWalk?.dawnExit || pitWalk?.noEdit) && pitWalk.goal === bot.pathfinder?.goal) || stoneWalk ||
     (extra?.fleetSiteWalk && route?.stone != null) || extra?.egressWalk ||

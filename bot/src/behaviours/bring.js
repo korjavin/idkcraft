@@ -12,6 +12,7 @@ const stockpileMod = require('./stockpile')
 const metrics = require('../metrics')
 const { say, clearGoal, issueGoal, denyReason, logDeny, submergedAt, solidBelow, protectedReason, atPos, isWetDigName } = require('./util')
 const itemMod = require('./bringitem')
+const shareRetreat = require('./share-retreat')
 const toolPrep = require('./toolprep')
 const { protects: protectsFarm } = require('../farm-plan')
 const { stepFailed } = require('../step')
@@ -1506,6 +1507,7 @@ function chestFetch(bot, ctx, o, bp, valid = null, settled = null) {
   if (o.chestInFlight) return
   const tgt = pickChest(bot, ctx, o)
   const food = (o.kind || 'block') === 'food'
+
   const survivalFood = food && o.survivalFood
   const item = (o.kind || 'block') === 'item'
   if (!tgt) {
@@ -2008,6 +2010,8 @@ function guidedTick(bot, ctx, o, bp) {
 async function bring(bot, ctx, target, state) {
   const o = ctx.bring
   if (!o) return
+  if (o.shareSuspended) o.shareSuspended = false
+  if (o.phase === 'share-retreat') { shareRetreat.tick(bot, ctx, o); return }
   if (toolPrep.hold(bot, ctx, o)) return
   // qfus R1: a planting flight in the air holds the order — no pickup past
   // it, no terminal summary before its counts settle.
@@ -2539,6 +2543,22 @@ async function bring(bot, ctx, target, state) {
     o.saidWaiting = false
     const pp = p.position
     const key = `bring-return:${Math.round(pp.x)},${Math.round(pp.y)},${Math.round(pp.z)}`
+    if (o.kind === 'share' && process.env.BOT_BODY === 'baritone') {
+      if (o.tossInFlight || (bot.pathfinder.goal && bot.pathfinder.goal !== o.shareApproach)) return
+      if (bp.distanceTo(pp) > RETURN_RANGE + 0.5) {
+        if (key !== ctx.lastGoalKey || !bot.pathfinder.goal) {
+          o.shareApproach = new goals.GoalNear(pp.x, pp.y, pp.z, RETURN_RANGE)
+          issueGoal(bot, ctx, o.shareApproach, key, false)
+        }
+        return
+      }
+      if (!grounded) return
+      if (bot.pathfinder.goal === o.shareApproach) clearGoal(bot, ctx)
+      const retreat = shareRetreat.plan(bot, p)
+      if (!retreat) { refuse(bot, ctx, 'I cannot safely step away here to share'); return }
+      itemMod.shareToss(bot, ctx, o, retreat)
+      return
+    }
     if (key !== ctx.lastGoalKey) {
       issueGoal(bot, ctx, new goals.GoalNear(pp.x, pp.y, pp.z, RETURN_RANGE), key, false)
     }
