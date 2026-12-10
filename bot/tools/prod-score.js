@@ -25,7 +25,7 @@ const PREP_MARKS = {
   'share-retreat': /^share retreat outcome=/,
   'full-pack-bank': /^goal step=\S+ .*\bwhy=fleet-prep-inventory-full\b/,
 }
-const LINE =/^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d)\s+(.*)$/
+const LINE = /^(\d{4}-\d\d-\d\d)[ T](\d\d:\d\d:\d\d)(?:\.\d+)?Z?\s+(.*)$/ // qxql.127.21: docker -t stamps are ISO (T, Z)
 
 const top = (o, n) => Object.entries(o).sort((a, b) => b[1] - a[1]).slice(0, n).map(([k, v]) => `${k}:${v}`).join(',') || 'none'
 const secs = (o, n) => Object.entries(o).sort((a, b) => b[1] - a[1]).slice(0, n).map(([k, v]) => `${k}:${Math.round(v)}s`).join(',') || 'none'
@@ -35,6 +35,7 @@ function scoreBlock(label, rows, carryN, lastN, prepLast = {}) {
   resetSeen()
   const a = { placed: [], ticks: [], share: {}, active: false, legs: 0, stone: 0, blocks: 0, wall: 0, dead: 0, fin: 0, skillRun: 0, skillBan: 0, dig: 0, walk: 0, stall: 0, miss: 0, slow: 0, deaths: 0, choose: { calls: 0, regime: {}, outcome: {}, steps: {}, needs: {}, errs: {}, done: 0, failed: 0, replaced: 0, durs: [] } }
   if (carryN != null) a.placed.push({ at: rows[0].at, n: carryN }) // a day without a change prints no castle line
+  const idle = Object.create(null) // bot names as keys
   const prep = { bots: {}, tuples: {}, last: prepLast, marks: Object.fromEntries(Object.keys(PREP_MARKS).map(k => [k, 0])) }
   for (const { at, msg } of rows) {
     // qxql.127.14: a ledger line holds until the bot's next one, capped past the heartbeat.
@@ -55,6 +56,13 @@ function scoreBlock(label, rows, carryN, lastN, prepLast = {}) {
       // Decision lines carry no bot name: only a single-bot log can end a wait on one.
       const open = Object.keys(prep.last)
       if (open.length === 1) close(open[0])
+    }
+    const il = /^idle bot=(\S+) reason=(\S+) secs=(\d+) .*\ballowed=([01])/.exec(msg) // h0lo.1 standing clock
+    if (il) {
+      const b = idle[il[1]] ||= { total: 0, allowed: 0, reasons: {} }
+      b.total += +il[3]
+      if (il[4] === '1') b.allowed += +il[3]
+      b.reasons[il[2]] = (b.reasons[il[2]] || 0) + +il[3]
     }
     for (const [k, re] of Object.entries(PREP_MARKS)) if (re.test(msg)) prep.marks[k]++
     if (msg.startsWith('spawned as ')) seen.leg = null // v2 restart: an open leg died with the process
@@ -163,6 +171,7 @@ function scoreBlock(label, rows, carryN, lastN, prepLast = {}) {
     `deaths=${a.deaths}`,
     `prep: top=${secs(prep.tuples, 3)} marks=${Object.entries(prep.marks).map(([k, v]) => `${k}:${v}`).join(',')}`,
     ...Object.entries(prep.bots).map(([b, o]) => `prep ${b}: ${secs(o, 5)}`),
+    ...Object.entries(idle).map(([b, o]) => `idle ${b}: total=${o.total}s allowed=${o.allowed}s top=${secs(o.reasons, 5)}`),
     `choose: calls=${c.calls} castle-stalled=${c.regime['castle-stalled'] || 0} no-order=${c.regime['no-order'] || 0} ok=${c.outcome.ok || 0} empty=${c.outcome.empty || 0} budget=${c.outcome.budget || 0} error=${c.outcome.error || 0} timeout=${c.outcome.timeout || 0} other=${other} done=${c.done} failed=${c.failed} replaced=${c.replaced} med-dur=${med} top-err=${top(c.errs, 3)} top-step=${top(c.steps, 5)} top-need=${needs}`,
   ].join('\n')
 }

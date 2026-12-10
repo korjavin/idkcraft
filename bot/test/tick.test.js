@@ -2847,7 +2847,7 @@ describe('paused stop', () => {
     // idle dispatched once: the park stopped already, paused ticks add no more stops
     assert.equal(bot.calls.stop, stopsBefore)
     assert.deepEqual(r3.decision, { action: 'idle', sprint: false, source: 'local-idle' })
-    assert.ok(lines.every((l) => !l.includes('action=follow')), 'no follow decision while parked')
+    assert.ok(lines.every((l) => l.startsWith('idle ') || !l.includes('action=follow')), 'no follow decision while parked')
     assert.ok(bot.findCalls > 1, 'scout keeps scanning while parked')
     // (vmzq.66) the scan still runs; the sighting lands on the console, never chat.
     assert.ok(bot.lines.every((l) => !l.includes('9 60 2')), 'scout stays silent while parked')
