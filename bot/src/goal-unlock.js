@@ -57,6 +57,8 @@ function goalUnlock(ctx, key, now = Date.now()) {
     }
     // h0lo.9 tier-3 scout: a radius CAP (not a lift), never past SCOUT_RADIUS.
     if (key === 'scout') return typeof u.scout === 'number' && u.scout > 0 ? Math.min(u.scout, SCOUT_RADIUS) : null
+    // h0lo.18 stock-ahead: gather's wood leg under the scout cap (feasible past the house budget).
+    if (key === 'stock') return u.stock === true && typeof u.scout === 'number' && u.scout > 0 ? true : null
     if (key === 'acquire') return typeof u.acquire === 'string' && u.acquire ? u.acquire : null
     if (key === 'candidate') {
       const cd = u.candidate

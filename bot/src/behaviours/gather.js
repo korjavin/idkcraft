@@ -321,6 +321,16 @@ function taskFar(ctx, it, bot) {
 // the dig guard refuses is never walked to. A protected hit joins the
 // sticky gskip like the sync-48 path, so it is checked once and the far
 // search moves on to the next ring hit. Unloaded (blockAt null) passes.
+// h0lo.18: under a tier-3 window (stock-ahead) every target, tree or chest,
+// stays within the scout cap of the castle site — the trip never leaves it.
+function scoutFar(ctx, p) {
+  try {
+    const cap = require('../goal-unlock').goalUnlock(ctx, 'scout')
+    const s = ctx && ctx.castle && ctx.castle.site
+    return !!(cap && s && p && Math.hypot(p.x - s.x, p.z - s.z) > cap)
+  } catch (_) { return false }
+}
+
 function farReject(bot, ctx, g, bp, q) {
   if (g.gskip && g.gskip.has(keyOf(q))) return true
   if (ctx.home && q.y < resources.surfaceFloor(ctx, bp)) return true
@@ -399,7 +409,7 @@ function finalLine(g, final, search) {
 // drawn) once per attempt; when the refreshed stock reaches the cap the step
 // ends before any chop. True while the read is walking/in flight.
 function homeReadTick(bot, ctx, g) {
-  if (g.homeRead) return false
+  if (g.homeRead || scoutFar(ctx, ctx.home && ctx.home.chest)) return false
   const stock = require('../cheststock')
   try {
     if (!(ctx.home && ctx.home.built && ctx.home.chest) || require('./packroom').castleWoodOpen(ctx) || (!g.homeReadAt && !stock.homeChestStale(ctx))) return false
@@ -439,7 +449,7 @@ function chestLogsTick(bot, ctx, g, logs, bp) {
     const logged = [ctx.chests, ctx.peerChests].flatMap((l) => Array.isArray(l) ? l : []).filter((c) => c && c.contents && Object.entries(c.contents).some(([n, v]) => isWood(n) && v > 0))
     const cands = [h, ctx.castle && ctx.castle.siteChest, ...logged]
     for (const c of cands) {
-      if (!c || typeof c.x !== 'number') continue
+      if (!c || typeof c.x !== 'number' || scoutFar(ctx, c)) continue
       const k = `${c.x},${c.y},${c.z}`
       if (typeof dry[k] === 'number' && now - dry[k] < CHEST_DRY_MS) continue
       const d = Math.hypot(bp.x - c.x, bp.z - c.z)
@@ -625,7 +635,7 @@ function gather(bot, ctx, target, state) {
       return blueprint.protects(ctx.castle, p, b && b.name)
     } catch (_) { return false }
   }
-  const banned = (p) => danger.near(ctx, p) || danger.deathZone(ctx, p) || castleBeam(p) || require('../unreachable').near(ctx, p)
+  const banned = (p) => scoutFar(ctx, p) || danger.near(ctx, p) || danger.deathZone(ctx, p) || castleBeam(p) || require('../unreachable').near(ctx, p)
   if (!g.pos) {
     // A running staged search resolves before any new sync scan: the 48
     // below stays empty while the 96/160 shells stream in across ticks.
