@@ -3269,6 +3269,13 @@ function gateForces(fires) {
   return { chainOwns, fetchRetry, gateOpened, buildRetry, siteRetry }
 }
 
+// h0lo.4: a live wait-round pick (task.js genericConsume; a moved body's answer was
+// already dropped there): no owner order, nothing progressed since the round.
+function waitPickLive(bot, ctx) {
+  const sp = ctx?.stallPreempt
+  return !!(sp?.wait && sp.until > Date.now() && !orderedWork(ctx) && (ctx.progressMarks || 0) === sp.marks)
+}
+
 // Plan and commitment pins. Reads ctx.taskPlanStep, ctx.goal.commit;
 // writes nothing.
 function readPins(ctx) {
@@ -3986,7 +3993,7 @@ async function decide(bot, ctx, timing) {
     return { action: 'gocastle', sprint: false, source: 'goal-fsm' }
   }
   // h0lo.4: a live stall-round pick (task.js genericTick) outranks the bounded waits below.
-  const stallHeld = !!ctx.stallPreempt?.wait && ctx.stallPreempt.until > Date.now()
+  const stallHeld = waitPickLive(bot, ctx)
   if (facts.time === 'day' && ctx.castle?.fleetProject && !(ctx.home?.ownerRequestedBuild && !ctx.home.built) &&
       !lowHpGated(bot, facts, ctx) && !threatNear(bot)) {
     const quarry = require('./castle-quarry')
@@ -4006,7 +4013,7 @@ async function decide(bot, ctx, timing) {
         finished = true
         if (ctx.stepPick) delete ctx.stepPick.workUntil
       }
-    } else if (owed && !stallHeld) {
+    } else if (owed && !(stallHeld && !quarry.active(bot, ctx))) {
       if (quarry.active(bot, ctx)) return { action: 'castlefetch', sprint: false, source: 'goal-fsm' }
       // The return executor already had first refusal. Keep a step it can
       // resume from instead of letting an unrelated job move the body.
@@ -4082,8 +4089,7 @@ async function decide(bot, ctx, timing) {
   const pins = readPins(ctx)
   // h0lo.4: a wait-round pick breaks the shared-work dwell only while nothing progressed
   // since the round (a castle that found work again keeps the body).
-  const sp = ctx.stallPreempt
-  const waitPick = !!(prev === 'castle' && !order && sp?.wait && sp.until > now && pins.planStep === sp.step && (ctx.progressMarks || 0) === sp.marks)
+  const waitPick = prev === 'castle' && waitPickLive(bot, ctx) && pins.planStep === ctx.stallPreempt.step
   const fleetMenu = !pins.commitActive && ctx.yieldChooserExplore?.(bot, ctx, facts)
   if (fleetMenu) { facts.pinned = 'none'; facts.pinCount = 0 }
   if (!finished && !retryCastle && !fleetMenu && !waitPick && (sharedDwell || (sameOrder && !recoveryExpired)) && facts.time === 'day' &&
@@ -4177,3 +4183,4 @@ async function decide(bot, ctx, timing) {
 module.exports = { releaseWorkDwell, fleetPrepWaiting, fleetPrepResult, fleetSurfaceReturning, emptyRun, emptyHeld, noteOutcome, activityChat, ACTIVITY_CHAT_MS, opInFlight, FORCES, MENU, STEP_ORDER, AUTONOMOUS_EXPLORE_RADIUS, NEED_LOGS, NEED_PLANKS, NEED_PLANKS_V1, needPlanks, timeWord, goalFacts, goalText, goalFsm, menuNames, decide, emergencyFoodDecision, chooseStep, shapeGoalMenu, stepWhy, restWhy, failHolds, registered, STEP_CRITERIA, ASK_INSTRUCTIONS, logBucket, plankBucket, siteFor, adoptHome, chatStep, STEP_CHAT_SAME_MS, gatherFailedHolds, CASTLEFETCH_RETRY_MS, CASTLEFETCH_PARK_FAILS, FORAGE_RETRY_MS, BUILD_RETRY_MS, LOW_HP_GATE_MS, lowHpGated, taskParked, PARK_FORAGE_RADIUS, packFull, homeLegVetoed, stockpileSiteBranch, GOSITE_DIST, displacedFromCastle, castleBandHome, textForce, recordOutcome, noteLoop, loopBlocked, castleGo, castleFetchWhy, acquireWhy }
 module.exports.observedFleetPrep = observedFleetPrep
 module.exports.castlePlanningEvidence = castlePlanningEvidence
+module.exports.waitPickLive = waitPickLive

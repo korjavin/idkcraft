@@ -115,6 +115,20 @@ it('a walking body or an open window opens no round', async () => {
   assert.deepEqual(await run(busy, ctxOf({}), 'fleet-prep-wait'), [])
 })
 
+it('a wait pick outranks the bounded waits only with no owner order and no progress since the round', () => {
+  const bot = body()
+  const ctx = { progressMarks: 2, stallPreempt: { step: 'gather', until: Date.now() + 60_000, wait: true, marks: 2 } }
+  assert.equal(goal.waitPickLive(bot, ctx), true)
+  ctx.farmBuild = { ordered: true, built: false }
+  assert.equal(goal.waitPickLive(bot, ctx), false, 'an owner farm order keeps the body')
+  delete ctx.farmBuild
+  ctx.progressMarks = 3
+  assert.equal(goal.waitPickLive(bot, ctx), false, 'progress since the round ends the pick')
+  ctx.progressMarks = 2
+  ctx.stallPreempt.wait = false
+  assert.equal(goal.waitPickLive(bot, ctx), false, 'only wait rounds')
+})
+
 it('STALL_DECIDE=0 keeps today\'s decisions', async () => {
   process.env.STALL_DECIDE = '0'
   const ctx = ctxOf({})
