@@ -640,7 +640,16 @@ test('fleet prep clears a required building log and foreign chest (contents kept
     return { containerItems: () => inside, withdraw: async () => { inside = [] }, close () {} }
   }
   const st = c.ctx.castle
-  for (let i = 0; i < 10 && !trail.includes(key(chest)); i++) await tick()
+  let logCarried = false
+  for (let i = 0; i < 10 && !trail.includes(key(chest)); i++) {
+    await tick()
+    if (c.ctx.castleCarry?.name !== 'oak_log') continue
+    logCarried = true // the building log is carried for restoring; skip its stow here
+    c.ctx.castleCarry = null
+    c.ctx.castlePickup = null
+    t.mock.timers.tick(100000)
+  }
+  assert.ok(logCarried)
   assert.deepEqual(new Set(trail), new Set([key(log), key(safe), key(chest)]), st.status)
   assert.deepEqual(c.ctx.castleCarry.items.map(it => it.name), ['diamond', 'chest'], 'contents carried, never destroyed')
   c.ctx.castleCarry = null

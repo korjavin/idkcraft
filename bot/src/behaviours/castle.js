@@ -808,8 +808,11 @@ const FOREIGN = /(planks|_door$|_bed$|fence|glass|crafting_table|chest|furnace|b
 const PERMANENT_PREP = new Set(['protected', 'protected yard', 'foreign structure', 'outside validated grade'])
 // Slots relocate() cannot carry (only chest/barrel contents move): a gap.
 const HOLDS_ITEMS = /(furnace|smoker|shulker_box|hopper|dropper|dispenser|crafter|lectern|chiseled_bookshelf|decorated_pot|jukebox|brewing_stand|campfire|vault|spawner)$/
+// A block that drops nothing (glass without silk touch) could not be restored.
+// Beds drop themselves; minecraft-data lists their drops empty.
 function prepClearable(c, b) {
-  return c.prep !== 'fill' && !!b && b.diggable !== false && !HOLDS_ITEMS.test(b.name)
+  return c.prep !== 'fill' && !!b && b.diggable !== false && !HOLDS_ITEMS.test(b.name) &&
+    !(Array.isArray(b.drops) && b.drops.length === 0 && !/_bed$/.test(b.name))
 }
 
 function isLogName(n) { return typeof n === 'string' && (n.endsWith('_log') || n.endsWith('_stem')) && !n.startsWith('stripped_') }
@@ -1288,8 +1291,9 @@ function fleetPrepChoice(bot, ctx, st, list, now, measure = readUntimed) {
     c.clearance = false
     // A struck clearance keeps its bounded backoff before the next try.
     if (why && !c.optionalYard && !cap && !(hold?.until > now) && c.prepWait?.why === why && (PERMANENT_PREP.has(why) || why.startsWith('protected '))) {
-      // An installed cap scope stays the only lawful yard-soil dig (fleet-cap-permit).
-      if (PERMANENT_PREP.has(why) && prepClearable(c, b) && !(why === 'protected yard' && policy)) { c.clearance = true; why = null } else {
+      // An installed cap scope stays the only lawful yard-soil dig (fleet-cap-permit);
+      // a retired clearance (e.g. a chest that never opens) becomes a gap.
+      if (PERMANENT_PREP.has(why) && prepClearable(c, b) && !hold?.retired && !(policy && yardDigBan(st, c, b.name))) { c.clearance = true; why = null } else {
         // A gap, re-read when the block changes (prepWait keys on the name).
         if (c.gapName !== b?.name) console.log(`castle prep gap ${c.prep} ${b?.name}: ${why}`)
         c.gapName = b?.name
@@ -4492,7 +4496,8 @@ function digCell(bot, ctx, st, c, now, approved = null) {
   const clear = { ...ctx, castleClear: c.clearance ? 'clearance' : !st.fleetProject, castleSill: !!c.sill }
   if ((!st.fleetProject || c.clearance) && name != null && RELOCATE.test(name) && castleClears({ ...ctx, castleClear: c.clearance ? 'clearance' : 'emptied' }, c, name)) { relocate(bot, ctx, st, c, name, now); return }
   // A cleared foreign block is carried and stowed nearby (stow); one at a time.
-  const restore = c.clearance && name != null && !ours && !natural
+  // Ground soil/stone is spoil; anything else (a building log too) goes back.
+  const restore = c.clearance && name != null && !ours && !NATURAL_SOLID.has(name)
   if (restore && ctx.castleCarry) { blockCell(ctx, st, c, 'carrying', now); return }
   const footprintOnly = name != null && !ours && !natural
   if (footprintOnly && !castleClears(clear, c, name)) { blockCell(ctx, st, c, `kept-${name}`, now); return }
@@ -4651,7 +4656,10 @@ function relocate(bot, ctx, st, c, name, now) {
     let win = null
     let carry = null
     try {
+      // A stop or a changed box during the awaits: put back, never dig (qxql.127.15 review).
+      const current = () => { if (!activeFlight(bot, ctx, st, token) || nameAt(bot, c) !== name) throw new Error('superseded') }
       win = await bot.openContainer(b)
+      current()
       carry = { name, items: [], noBox: 0 }
       ctx.castleCarry = carry
       for (const it of win.containerItems()) {
@@ -4666,6 +4674,7 @@ function relocate(bot, ctx, st, c, name, now) {
       win.close()
       win = null
       if (tool) await bot.equip(tool, 'hand')
+      current()
       await bot.dig(b)
       carry.items.push({ name, count: 1, box: true })
       console.log(`castle relocate ${c.x} ${c.y} ${c.z} ${name}: carrying ${carry.items.length - 1} stacks`)
