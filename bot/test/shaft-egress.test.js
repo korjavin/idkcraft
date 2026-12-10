@@ -2232,3 +2232,26 @@ test('qxql.127.18: an opened cap held for two minutes releases, keeps its journa
   assert.equal(shaft.tick(bot, ctx, t0 + released + 31000, false), null)
   assert.equal(shaft.tick(bot, ctx, t0 + released + shaft.PARK_MS + 1000, false), true) // restore resumes
 })
+
+test('qxql.127.19: a parked shaft job does not block a new shelter signal; the parked restore still resumes', async t => {
+  const { bot, ctx, blocks, from, inventory, job } = untouchedExterior(t)
+  assert.ok(record.write(bot, file, job)) // the stalled job is the primary journal
+  assert.ok(record.write(bot, recoveryFile, { v: 1, jobs: [] }))
+  blocks.set(key(from.offset(0, 3, 0)), 'stone') // covered exit: holds, then parks
+  const t0 = Date.now() - 400000 // park window ends before the real clock priority() reads
+  let released = null
+  for (let dt = 0; dt <= 180000; dt += 31000) {
+    if (shaft.tick(bot, ctx, t0 + dt, false) === null) { released = dt; break }
+  }
+  assert.ok(released !== null)
+  // nightfall: natural ground overhead below the castle site, so a new exit is wanted
+  blocks.set(key(from.offset(0, -1, 0)), 'air')
+  blocks.set(key(from.offset(0, -2, 0)), 'stone')
+  blocks.set(key(from.offset(0, 1, 0)), 'dirt')
+  bot.entity.position = from.offset(0.5, -1, 0.5)
+  inventory.dirt = 18
+  Object.assign(ctx, { step: 'castle', stepStatus: 'running' })
+  assert.equal(shaft.priority(bot, ctx), true)
+  blocks.set(key(from.offset(0, 3, 0)), 'air')
+  assert.equal(shaft.tick(bot, ctx, t0 + released + shaft.PARK_MS + 1000, false), true) // parked restore resumes
+})
