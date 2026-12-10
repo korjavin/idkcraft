@@ -1291,9 +1291,9 @@ function fleetPrepChoice(bot, ctx, st, list, now, measure = readUntimed) {
     c.clearance = false
     // A struck clearance keeps its bounded backoff before the next try.
     if (why && !c.optionalYard && !cap && !(hold?.until > now) && c.prepWait?.why === why && (PERMANENT_PREP.has(why) || why.startsWith('protected '))) {
-      // An installed cap scope stays the only lawful yard-soil dig (fleet-cap-permit);
+      // Owner 2026-12-10: required yard soil is cleared even outside a cap scope;
       // a retired clearance (e.g. a chest that never opens) becomes a gap.
-      if (PERMANENT_PREP.has(why) && prepClearable(c, b) && !hold?.retired && !(policy && yardDigBan(st, c, b.name))) { c.clearance = true; why = null } else {
+      if (PERMANENT_PREP.has(why) && prepClearable(c, b) && !hold?.retired) { c.clearance = true; why = null } else {
         // A gap, re-read when the block changes (prepWait keys on the name).
         if (c.gapName !== b?.name) console.log(`castle prep gap ${c.prep} ${b?.name}: ${why}`)
         c.gapName = b?.name

@@ -18,7 +18,7 @@ function site(t) {
   const members = names.slice(0, 2).map(client)
   const props = new Map(), unknown = new Set()
   const registry = require('minecraft-data')('26.1.2')
-  const dispatches = []
+  const dispatches = [], cleared = []
   for (const c of members) {
     c.bot.players[owner].entity.yaw = Math.PI
     c.say('build castle 80')
@@ -30,6 +30,7 @@ function site(t) {
       const b = read(p)
       b.stateId = registry.blocksByName[b.name].defaultState - (props.get(key(p))?.snowy ? 1 : 0)
       if (b.name === 'short_grass') b.boundingBox = 'empty'
+      if (b.name === 'bedrock') b.diggable = false
       b.shapes = b.boundingBox === 'block' ? [[0, 0, 0, 1, 1, 1]] : []
       b.getProperties = () => props.get(key(p)) || (b.name === 'grass_block' ? { snowy: false } : {})
       return b
@@ -39,7 +40,15 @@ function site(t) {
     c.bot.heldItem = shovel
     c.tick = async () => { c.activate(); await c.ticker.tick(); await settle() }
     c.bot.dig = async (b, look, face, valid, guarded) => {
-      assert.ok(guarded, 'only a guarded V2 dig may spend this cap')
+      // Owner 2026-12-10 (qxql.127.20): required yard soil outside the scope is a
+      // plain clearance dig; it never spends a cap receipt.
+      if (!guarded) {
+        assert.notEqual(key(b.position), key(cap), 'the scoped cap only by a guarded dig')
+        if (valid && !valid()) return
+        cleared.push(key(b.position))
+        blocks.set(key(b.position), 'air')
+        return
+      }
       if (!valid() || !guarded.consume()) return
       dispatches.push([c.bot.username, key(b.position)])
       blocks.set(key(b.position), 'air')
@@ -62,7 +71,7 @@ function site(t) {
   }
   function enable() { fs.writeFileSync(base + '.caps-permit.json', scope()) }
   for (const [i, c] of members.entries()) c.bot.entity.position = cap.offset(i ? -0.5 : 1.5, 0, 0.5)
-  return { client, members, blocks, props, unknown, cap, other, st, base, scope, enable, doc, dir, dispatches }
+  return { client, members, blocks, props, unknown, cap, other, st, base, scope, enable, doc, dir, dispatches, cleared }
 }
 
 test('two fleet members spend one exact soil cap; the excluded cap and moat below survive restart and revocation', async t => {
@@ -83,7 +92,8 @@ test('two fleet members spend one exact soil cap; the excluded cap and moat belo
   await settle()
   assert.deepEqual(f.dispatches, [[b.bot.username, key(f.cap)]])
   assert.equal(a.bot.blockAt(f.cap).name, 'air')
-  assert.equal(a.bot.blockAt(f.other).name, 'grass_block')
+  // qxql.127.20 owner rule: required yard soil outside the scope is cleared, no receipt.
+  assert.ok(f.cleared.includes(key(f.other)))
   const restart = f.client(b.bot.username)
   restart.restore()
   assert.equal(restart.ctx.castle.fleetId, f.st.fleetId)
@@ -155,7 +165,7 @@ test('a revoked grant governs its columns while ordinary cuts elsewhere keep the
   assert.equal(permit.inspect(revoked, cut(f.other), a.bot.blockAt(f.other)), null)
   fs.writeFileSync(f.base + '.caps-scope.json', '{')
   assert.match(permit.inspect(permit.read(a.bot, f.st), cut(f.other), a.bot.blockAt(f.other)).reason, /unreadable/)
-  assert.equal(a.bot.blockAt(f.other).name, 'grass_block')
+  assert.ok(!f.dispatches.some(([, k]) => k === key(f.other)), 'outside the scope never spends a cap')
 })
 
 function separatedCap(t) {
@@ -222,7 +232,7 @@ test('a new obstruction or a stop cancels a pinned cap approach before spending 
 
 test('one verified lower cell past a downhill waypoint can complete the pinned approach', async t => {
   const { a, ...f } = separatedCap(t)
-  f.blocks.set(key(f.cap.offset(5, 0, 0)), 'dirt')
+  f.blocks.set(key(f.cap.offset(5, 0, 0)), 'bedrock') // an undiggable stand: required soil would be cleared (qxql.127.20)
   a.bot.entity.position = a.bot.entity.position.offset(0, 1, 0)
   await a.tick()
   const { goal, cap } = a.ctx.fleetCastleWalk
@@ -241,7 +251,7 @@ test('one verified lower cell past a downhill waypoint can complete the pinned a
 test('collision-empty short grass can only be the source of a downhill rejoin', async t => {
   const { a, ...f } = separatedCap(t)
   const origin = f.cap.offset(5, 0, 1), grass = f.cap.offset(3, 0, 1)
-  f.blocks.set(key(origin), 'dirt')
+  f.blocks.set(key(origin), 'bedrock') // undiggable, see above
   f.blocks.set(key(grass), 'short_grass')
   a.bot.entity.position = origin.offset(0.5, 1, 0.5)
   await a.tick()
