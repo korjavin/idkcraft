@@ -1283,6 +1283,7 @@ function fleetPrepChoice(bot, ctx, st, list, now, measure = readUntimed) {
     ctx.castlePrep.readPose = { project: st, dimension: bot.game?.dimension, feet: feetKey(pos) }
     ctx.castlePrep.bedDeparture = null
     ctx.castlePrep.relocate = { why: 'work-here' }
+    ctx.castlePrep.blockers = null // this read's loop below refills it; an early return leaves none
   }
   const wallDeparture = walk?.wallUse && walk.goal === goal && walk.project === st && walk.gen === stepGen(ctx) ? walk : null
   const centeredBed = !goal && job && pos?.floored && bot.entity.onGround === true && /_bed$/.test(nameAt(bot, pos.floored()) || '')
@@ -6186,7 +6187,8 @@ function castle(bot, ctx, _target, _state, measure = readUntimed) {
       if (take) choice.departure = ctx.castlePrep.departure
       // h0lo.22: lift held cells once per request; the next read digs them under the usual guards and strike ladder.
       const held = live && request.id === 'clear-blocker' ? ctx.castlePrep?.blockers?.held || [] : []
-      for (const k of held) if (st.blocked?.[k] && !st.blocked[k].retired) delete st.blocked[k]
+      // Only the wait ends: tries stay, so a cell that keeps failing still retires.
+      for (const k of held) if (st.blocked?.[k] && !st.blocked[k].retired) st.blocked[k].until = now
       if (held.length) console.log(`castle prep lifted ${held.length} held cell(s)`)
       console.log(`castle prep request ${request.id} ${!live ? 'stale' : take ? 'departure' : 'default-order'}`)
       if (take) {

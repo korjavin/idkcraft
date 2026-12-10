@@ -1850,7 +1850,7 @@ function genericTick(bot, ctx, now = Date.now(), waitOnly = false) {
   }
 }
 // h0lo.7: at a keyed fleet prep wait the round's table is the probe registry
-// (prep + access rows), probed fresh. h0lo.22: keyless too (its stub takes the top feasible row).
+// (prep + access rows), probed fresh. h0lo.22: keyless too when a row is feasible (its stub takes the top one).
 function prepWaitVerdicts(bot, ctx) {
   // The wait record, not idleWhy (index.js clears that when it logs the decision).
   if ((ctx.wait || ctx.waitPrev)?.reason !== 'fleet-prep-wait') return null
@@ -1860,7 +1860,9 @@ function prepWaitVerdicts(bot, ctx) {
   const probes = require('./option-probes')
   const facts = goal.goalFacts(bot, ctx)
   const env = { result: () => result }
-  return ['prep', 'access'].flatMap((tier) => probes.probeAll(bot, ctx, facts, env, tier))
+  const verdicts = ['prep', 'access'].flatMap((tier) => probes.probeAll(bot, ctx, facts, env, tier))
+  // Keyless keeps the generic table unless a row is feasible.
+  return require('./brain').plannerName(ctx.brain) === 'jev' || verdicts.some((v) => v.feasible) ? verdicts : null
 }
 function rowCriterion(ctx, v) {
   const last = (Array.isArray(ctx.episodes) ? ctx.episodes : []).filter((e) => e.choice === v.id).pop()
