@@ -2779,6 +2779,30 @@ test('no departure without a reachable useful option', async t => {
   assert.deepEqual(bot.placed, [])
 })
 
+test('h0lo.6: a registry departure request walks the cached exit through walkFromSupport; no request keeps the default', async t => {
+  const { ctx, bot, st, neighbor, stock } = supportedDeparture(t)
+  const row = require('../src/option-probes').rows('access').find(r => r.id === 'departure')
+  stock.count = 0
+  ctx.stepFail = { castlefetch: { kinds: { stone: Date.now() } } }
+  const choice = castle.peek(bot, st, Date.now(), ctx)
+  assert.ok(choice.waiting && !choice.departure, 'held fetch: the default order does not depart')
+  assert.ok(ctx.castlePrep.departure, 'the exit is cached')
+  ctx.body.owner = 'work' // the arbiter's grant on a castle tick
+  castle(bot, ctx) // the executor itself: the goal layer would pick castlefetch here
+  assert.ok(!ctx.fleetCastleWalk?.departure, 'no request, no decision change')
+  assert.equal(row.start(bot, ctx).action, 'castle')
+  castle(bot, ctx)
+  assert.equal(ctx.castlePrepRequest, null, 'one-shot')
+  assert.ok(ctx.fleetCastleWalk?.departure, st.status)
+  assert.equal(key(ctx.fleetCastleWalk.goal), key(neighbor))
+  assert.equal(bot.pathfinder.movements.canDig, false, 'the same guarded no-edit walk')
+  const walk = ctx.fleetCastleWalk
+  ctx.step = 'castle' // the step this executor runs under
+  castle(bot, ctx) // still on the origin block: the requested walk is not cancelled
+  assert.equal(ctx.fleetCastleWalk, walk)
+  assert.deepEqual(bot.placed, [])
+})
+
 // qxql.127.11: an origin that is not a valid flood root for any reason is
 // repaired by one no-edit step, without a funded demand.
 function invalidRoot(t, shape, workers = 1) {
