@@ -1230,6 +1230,11 @@ function fleetPrepChoice(bot, ctx, st, list, now, measure = readUntimed) {
   const policy = capPermit.read(bot, st)
   const walk = ctx.fleetCastleWalk
   const goal = bot.pathfinder?.goal
+  // The pose this read's access facts hold for (h0lo.6 probe rows go unknown once it moves).
+  if (ctx.castlePrep && pos) {
+    ctx.castlePrep.readPose = { project: st, dimension: bot.game?.dimension, feet: feetKey(pos) }
+    ctx.castlePrep.bedDeparture = null
+  }
   const wallDeparture = walk?.wallUse && walk.goal === goal && walk.project === st && walk.gen === stepGen(ctx) ? walk : null
   const centeredBed = !goal && job && pos?.floored && bot.entity.onGround === true && /_bed$/.test(nameAt(bot, pos.floored()) || '')
   const obsoleteWall = (wallDeparture || centeredBed) && wallAccess.obsoleteUse(bot, ctx, st, job, wallDeparture)
@@ -1241,6 +1246,7 @@ function fleetPrepChoice(bot, ctx, st, list, now, measure = readUntimed) {
     const landed = wallDeparture && pos?.floored?.().equals(goal)
     const departure = wallUse && !landed && bedDepartureAllowed(bot, ctx, st) && !(ctx.castlePrep?.departureRetryAt > now)
       ? projectDeparture(bot, ctx, access, policy, wallDeparture) : null
+    if (ctx.castlePrep) ctx.castlePrep.bedDeparture = departure
     return { cell: null, bedEdge: true, departure, bedDeparture: !!departure, wallUse, cells: list }
   }
   const ownsBedEdge = walk?.bedSupport && walk.goal === goal && walk.project === st && walk.gen === stepGen(ctx)
@@ -1251,6 +1257,7 @@ function fleetPrepChoice(bot, ctx, st, list, now, measure = readUntimed) {
     if (ctx.castlePrep) ctx.castlePrep.departure = null
     const departure = bedEdge && !job && (!goal || ownsBedEdge) && bedDepartureAllowed(bot, ctx, st) &&
       !(ctx.castlePrep?.departureRetryAt > now) ? projectDeparture(bot, ctx, access, policy, ownsBedEdge ? walk : null, true) : null
+    if (ctx.castlePrep) ctx.castlePrep.bedDeparture = departure
     return { cell: null, bedEdge: true, departure, bedDeparture: !!departure, cells: list }
   }
   const candidates = list.filter(c => {
@@ -1270,6 +1277,9 @@ function fleetPrepChoice(bot, ctx, st, list, now, measure = readUntimed) {
   let reason = null
   let accessHold = null
   const optionals = []
+  // Blocker facts for the clear-blocker probe row (h0lo.6); this read's counts only.
+  const blockers = { clearable: 0, retired: 0 }
+  if (ctx.castlePrep) ctx.castlePrep.blockers = blockers
   for (const c of candidates) {
     // Share equivalent nearby work without depending on peers being online.
     // A worker holding a live head keeps it even if its distance rank changes.
@@ -1300,7 +1310,8 @@ function fleetPrepChoice(bot, ctx, st, list, now, measure = readUntimed) {
     if (why && !c.optionalYard && !cap && !(hold?.until > now) && c.prepWait?.why === why && (PERMANENT_PREP.has(why) || why.startsWith('protected '))) {
       // Owner 2026-12-10: required yard soil is cleared even outside a cap scope;
       // a retired clearance (e.g. a chest that never opens) becomes a gap.
-      if (PERMANENT_PREP.has(why) && prepClearable(c, b) && !hold?.retired) { c.clearance = true; why = null } else {
+      if (PERMANENT_PREP.has(why) && prepClearable(c, b) && !hold?.retired) { c.clearance = true; why = null; blockers.clearable++ } else {
+        if (hold?.retired) blockers.retired++
         // A gap, re-read when the block changes (prepWait keys on the name).
         if (c.gapName !== b?.name) console.log(`castle prep gap ${c.prep} ${b?.name}: ${why}`)
         c.gapName = b?.name
@@ -5500,7 +5511,7 @@ function continuingDeparture(bot, ctx, st, choice, now) {
       (w.wallUse && !choice?.wallUse) ||
       (now - w.since > 1000 && !bot.pathfinder.isMoving() && ctx.lastPathStatus === 'noPath')) return false
   if (!p || (bot.entity.onGround === true && Math.abs(p.y - to.y) < 0.02 && p.floored().equals(to))) return false
-  if (bot.entity.onGround === true && p.floored().equals(w.from.floored()) && !choice?.departure) return false
+  if (bot.entity.onGround === true && p.floored().equals(w.from.floored()) && !choice?.departure && !w.requested) return false
   if (p.y < to.y - 0.02 || p.y > w.from.y + 0.02 ||
       ['x', 'z'].some(k => p[k] < Math.min(w.from[k], to[k] + 0.5) - 0.3 || p[k] > Math.max(w.from[k], to[k] + 0.5) + 0.3)) return false
   const destination = new Vec3(to.x, to.y, to.z)
@@ -5981,6 +5992,22 @@ function castle(bot, ctx, _target, _state, measure = readUntimed) {
       const needed = choice?.offer || choice?.independent
       if (needed && (choice.offer || needed.cell) && !needed.funded) { stepDone(ctx); return }
     }
+    // One-shot registry request (h0lo.6). Only departure changes the order:
+    // wall access and blocker clearance are already the default when offered.
+    const request = ctx.castlePrepRequest
+    if (request) {
+      ctx.castlePrepRequest = null
+      const live = request.project === st && request.gen === stepGen(ctx)
+      const take = live && request.id === 'departure' && choice?.waiting && !choice.job && !choice.departure && ctx.castlePrep?.departure
+      if (take) choice.departure = ctx.castlePrep.departure
+      console.log(`castle prep request ${request.id} ${!live ? 'stale' : take ? 'departure' : 'default-order'}`)
+      if (take) {
+        walkFromSupport(bot, ctx, st, choice.departure, now, false, choice.wallUse)
+        // Keep the requested walk alive while still on the origin block; its own guards still apply.
+        if (ctx.fleetCastleWalk?.departure) ctx.fleetCastleWalk.requested = true
+        return
+      }
+    }
     if (choice?.departure) {
       walkFromSupport(bot, ctx, st, choice.departure, now, choice.bedDeparture, choice.wallUse)
       return
@@ -6131,6 +6158,33 @@ function castle(bot, ctx, _target, _state, measure = readUntimed) {
   }
   work(bot, ctx, st, c, now, 'building')
 }
+
+// Access rows (h0lo.6): probes read only what the last castle read cached on
+// ctx.castlePrep; a moved body (observedFleetPrep gone) reads unknown. start
+// leaves a one-shot request the next castle tick honours (see castlePrepRequest).
+// Tier 'access' keeps them out of goal.js startFirst('prep'): no decision change.
+const optionProbes = require('../option-probes')
+const feetKey = p => `${Math.floor(p.x)},${Math.floor(p.y)},${Math.floor(p.z)}`
+function accessRow(id, read) {
+  optionProbes.register({ id, tier: 'access',
+    probe(bot, ctx) {
+      const prep = ctx.castlePrep, pose = prep?.readPose, p = bot.entity?.position
+      if (!pose || !p || pose.project !== ctx.castle || pose.dimension !== bot.game?.dimension || pose.feet !== feetKey(p)) {
+        return { feasible: false, why: 'unknown' }
+      }
+      return read(prep)
+    },
+    start(bot, ctx) {
+      ctx.castlePrepRequest = { id, project: ctx.castle, gen: stepGen(ctx) }
+      return { action: 'castle', sprint: false, source: 'goal-fsm' }
+    } })
+}
+accessRow('wall-access', p => p.wallDenial === 'offer' ? { feasible: true, why: 'offer', cost: null, gain: null }
+  : { feasible: false, why: p.wallDenial || 'unread' })
+accessRow('departure', p => p.bedDeparture ? { feasible: true, why: 'bed-exit', cost: null, gain: null } : p.departure ?{ feasible: true, why: p.departure.repair ? 'root-repair' : 'support', cost: null, gain: null }
+  : { feasible: false, why: p.departureRetryAt > Date.now() ? 'retry-hold' : 'none' })
+accessRow('clear-blocker', p => p.blockers?.clearable ? { feasible: true, why: 'clearable', cost: null, gain: p.blockers.clearable }
+  : { feasible: false, why: !p.blockers ? 'unread' : p.blockers.retired ? 'retired' : 'none' })
 
 module.exports = castle
 module.exports.holesOf = holesOf
