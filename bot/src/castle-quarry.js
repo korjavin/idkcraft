@@ -12,9 +12,8 @@ const memory = require('./memory')
 const castle = require('./castle')
 const { stepGen, resetIdleRun } = require('./step')
 const { isCurrent } = require('./fleet-castle')
-const { ordinaryStorageWork, reserveCorner } = require('./behaviours/packroom')
+const { ordinaryStorageWork, reserveCorner, roomForDrop } = require('./behaviours/packroom')
 const { isParked } = require('./castle-park')
-const { roomForDrop } = require('./behaviours/stockpile')
 const toolPrep = require('./behaviours/toolprep')
 const { countItems } = require('./perception')
 const body = require('./body')
@@ -369,7 +368,7 @@ function approachPathOpen(bot, ctx, path, start = 0, logTransit = false) {
 
 // A nearby known bank can be reached without admitting a quarry or editing
 // terrain. Only this transit may use a dry log as a temporary floor.
-function stockApproach(bot, ctx, usable) {
+function stockApproach(bot, ctx, usable, maxSteps = 8, maxNodes = 96, allowHere = false) {
   const pos = T.feet(bot), world = T.identity(bot)
   if (!pos || !world || bot.entity.onGround !== true || Math.abs(bot.entity.position.y - pos.y) > 0.02) return null
   const here = approachStance(bot, pos, true), allowed = approachAllowed(bot, ctx)
@@ -377,11 +376,11 @@ function stockApproach(bot, ctx, usable) {
   const { queue, seen } = search(here)
   for (let i = 0; i < queue.length; i++) {
     const node = queue[i], p = node.p, depth = node.depth || 0
-    if (depth && T.stance(bot, p) && usable(p)) return { world, approach: pathTo(node) }
-    if (depth >= 8) continue
+    if ((depth || allowHere) && T.stance(bot, p) && usable(p)) return { world, approach: pathTo(node) }
+    if (depth >= maxSteps) continue
     for (const [dx, dz] of DIR) for (const dy of [0, -1, 1]) {
       const next = T.shift(p, dx, dy, dz), key = T.key(next)
-      if (seen.has(key) || queue.length >= 96) continue
+      if (seen.has(key) || queue.length >= maxNodes) continue
       const stand = approachStance(bot, next, true)
       if (!stand || !T.stepClear(bot, p, stand) || !allowed(stand, p)) continue
       seen.add(key)
@@ -389,6 +388,11 @@ function stockApproach(bot, ctx, usable) {
     }
   }
   return null
+}
+
+function capacityBankApproach(bot, ctx, usable) {
+  if (!ctx.castle?.fleetProject || !ordinaryStorageWork(ctx) || !isCurrent(bot, ctx.castle)) return null
+  return stockApproach(bot, ctx, usable, 24, 768, true)
 }
 
 function approachSearch(bot, ctx, pos) {
@@ -511,11 +515,13 @@ function cancelStaleSupplyApproach(bot, ctx) {
 
 function walkSupplyApproach(bot, ctx, supply, now = Date.now(), stockOpen) {
   const { offer } = supply, path = offer.approach
+  const banking = supply === ctx.capacityBank
   const castleMod = require('./behaviours/castle')
-  const walk = ctx.fleetCastleWalk, pf = bot.pathfinder, p = bot.entity.position
+  const walk = banking ? supply.approachWalk : ctx.fleetCastleWalk, pf = bot.pathfinder, p = bot.entity.position
   let at = supply.approachAt || 0
   const from = path[at], next = path[at + 1]
-  if (!p || offer.project !== ctx.castle || offer.world !== T.identity(bot) ||
+  if (!p || (banking && (!stockOpen || !ordinaryStorageWork(ctx) || !isCurrent(bot, ctx.castle))) ||
+      offer.project !== ctx.castle || offer.world !== T.identity(bot) ||
       !(stockOpen ? stockOpen(path.at(-1)) && T.stance(bot, path.at(-1)) : offerOpen(bot, ctx, offer)) ||
       !approachPathOpen(bot, ctx, path, at, !!stockOpen)) return 'blocked'
   const here = T.feet(bot)
@@ -523,7 +529,11 @@ function walkSupplyApproach(bot, ctx, supply, now = Date.now(), stockOpen) {
   if (walk) {
     if (walk.supply !== supply || walk.gen !== stepGen(ctx) || walk.goal !== pf.goal || !T.same(walk.goal, next)) return 'blocked'
     if (grounded && T.same(here, next)) {
-      castleMod.stopStoneWalk(bot, ctx)
+      if (banking) {
+        pf.setGoal(null)
+        supply.goal = supply.approachWalk = null
+        ctx.lastGoalKey = ''
+      } else castleMod.stopStoneWalk(bot, ctx)
       at = supply.approachAt = at + 1
     } else {
       const onEdge = ['x', 'z'].every(axis => p[axis] >= Math.min(from[axis], next[axis]) - 0.3 &&
@@ -533,16 +543,22 @@ function walkSupplyApproach(bot, ctx, supply, now = Date.now(), stockOpen) {
   } else if (pf.goal || !grounded || !T.same(here, from)) return 'blocked'
   const dest = path[at + 1]
   if (!dest) {
-    console.log(`castle ${stockOpen ? 'stock' : 'quarry'} approach arrived steps=${at}`)
+    console.log(`castle ${banking ? 'capacity bank' : stockOpen ? 'stock' : 'quarry'} approach arrived steps=${at}`)
     return 'arrived'
   }
-  if (!at) console.log(`castle ${stockOpen ? 'stock' : 'quarry'} approach walking steps=${path.length - 1}`)
+  if (!at) console.log(`castle ${banking ? 'capacity bank' : stockOpen ? 'stock' : 'quarry'} approach walking steps=${path.length - 1}`)
   const goal = new goals.GoalBlock(dest.x, dest.y, dest.z)
-  const key = stockOpen ? 'castle-stock-approach' : APPROACH_GOAL_KEY
+  const key = banking ? 'castle-capacity-bank-approach' : stockOpen ? 'castle-stock-approach' : APPROACH_GOAL_KEY
   const release = () => { if (pf.goal === goal && ctx.lastGoalKey === key) ctx.lastGoalKey = '' }
-  ctx.fleetCastleWalk = { approach: true, project: ctx.castle, gen: stepGen(ctx), stone: -1, goal,
+  const issued = { approach: true, project: ctx.castle, gen: stepGen(ctx), stone: -1, goal,
     supply, until: now + APPROACH_WAYPOINT_MS, release }
-  ctx.castleGoal = goal
+  if (banking) {
+    supply.approachWalk = issued
+    supply.goal = goal
+  } else {
+    ctx.fleetCastleWalk = issued
+    ctx.castleGoal = goal
+  }
   ctx.lastGoalKey = key
   ctx.lastPathStatus = 'none'
   body.claimBody(bot, ctx, 'work', { fleetSiteWalk: true, egressWalk: true })
@@ -1160,5 +1176,5 @@ function resume(bot, ctx, now, repairReleased) {
   return null
 }
 
-module.exports = { tick, resume, active, walkToSurface, supplyOffer, offerFitsPack, blockedOfferDrop, offerOpen, walkSupplyApproach, stockApproach,
+module.exports = { tick, resume, active, walkToSurface, supplyOffer, offerFitsPack, blockedOfferDrop, offerOpen, walkSupplyApproach, stockApproach, capacityBankApproach,
   supplyApproachActive, stopSupplyApproach, cancelStaleSupplyApproach, failedSupply, returningSupply, savedReturn, savedReturnReady, yieldIdle }
