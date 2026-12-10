@@ -901,6 +901,7 @@ function prepWaitReleased(ctx, now = Date.now()) {
 }
 // Called on each idle tick of the wait; arms the release once the episode passes the bound.
 function prepWaitClock(ctx, now = Date.now()) {
+  if (String(process.env.STALL_DECIDE || '') === '0') return // the old unbounded park path, as task.js stallDecideOn
   let b = ctx.fleetPrepBound
   if (!b || b.project !== ctx.castle || b.releaseUntil || now - b.lastAt > PREP_WAIT_STITCH_MS) b = ctx.fleetPrepBound = { project: ctx.castle, since: now }
   b.lastAt = now
