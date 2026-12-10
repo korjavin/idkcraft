@@ -1,0 +1,44 @@
+{
+ "rebased": true,
+ "box": {
+  "min": {
+   "x": -32,
+   "y": 58,
+   "z": -32
+  },
+  "max": {
+   "x": 40,
+   "y": 80,
+   "z": 40
+  }
+ },
+ "pose": {
+  "x": 2.5,
+  "y": 64,
+  "z": 2.5
+ },
+ "pack": [
+  {
+   "name": "cobblestone",
+   "count": 128
+  }
+ ],
+ "memory": null,
+ "layers": {
+  "58": "stone",
+  "59": "stone",
+  "60": "stone",
+  "61": "dirt",
+  "62": "dirt",
+  "63": "grass_block"
+ },
+ "blocks": {
+  "6,64,6": "grass_block",
+  "6,63,6": "dirt",
+  "7,64,6": "grass_block",
+  "7,63,6": "dirt",
+  "-6,63,-6": "water",
+  "-6,62,-6": "water",
+  "-7,63,-6": "water"
+ }
+}
