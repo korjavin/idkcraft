@@ -134,20 +134,25 @@ describe('ticker stage timing', () => {
     tick.measureCastle('prep_targets', () => { clock += 50 })
     tick.enter('facts:castle')
     assert.equal(tick.measureCastle('prep_targets', () => { clock += 25; return 'targets' }), 'targets')
-    tick.measureCastle('independent_structure', () => {
-      tick.measureCastle('side_masonry', () => { clock += 20 })
-      clock += 30
+    tick.measureCastle('fleet_prep_choice', () => {
+      clock += 10
+      tick.measureCastle('independent_structure', () => {
+        tick.measureCastle('side_masonry', () => { clock += 20 })
+        clock += 30
+      })
     })
-    tick.measureCastle('unknown_stage', () => { clock += 25 })
+    tick.measureCastle('menu_site', () => { clock += 10 })
+    tick.measureCastle('unknown_stage', () => { clock += 5 })
     tick.enter('decision')
     clock += 100
     tick.enter('facts:castle')
     tick.measureCastle('prep_targets', () => { clock += 50 })
-    assert.throws(() => tick.measureCastle('wall_access', () => {
+    assert.throws(() => tick.measureCastle('fleet_prep_choice', () => tick.measureCastle('wall_access', () => {
       clock += 30
       throw new Error('unreadable support')
-    }), /unreadable support/)
-    clock += 70
+    })), /unreadable support/)
+    tick.measureCastle('menu_site', () => { clock += 10 })
+    tick.measureCastle('progress_read', () => { clock += 60 })
     tick.enter('executor')
     tick.measureCastle('prep_targets', () => { clock += 40 })
     clock += 60
@@ -158,6 +163,7 @@ describe('ticker stage timing', () => {
     const sumsAfter = await observations('_sum')
     for (const [stage, seconds] of Object.entries({
       tick: 0.5, timer_late: 0.1, facts: 0.3, 'facts:inventory': 0.05, 'facts:castle': 0.25,
+      'facts:castle:fleet_prep_choice': 0.09, 'facts:castle:menu_site': 0.02, 'facts:castle:progress_read': 0.06,
       'facts:castle:prep_targets': 0.075, 'facts:castle:independent_structure': 0.05,
       'facts:castle:side_masonry': 0.02, 'facts:castle:wall_access': 0.03, 'executor:castle:prep_targets': 0.04
     })) {
@@ -166,6 +172,7 @@ describe('ticker stage timing', () => {
     }
     assert.equal(after['facts:castle:unknown_stage'], undefined)
     assert.equal(after['executor:castle:wall_access'], undefined)
+    assert.equal(after['executor:castle:progress_read'], undefined)
     assert.ok(Math.abs(await runtimeWall('facts') - factsBefore - 0.3) < 1e-8)
     assert.ok(Math.abs(await runtimeWall('executor') - executorBefore - 0.1) < 1e-8)
   })

@@ -67,6 +67,25 @@ async function run(bot, ctx, ticks) {
   for (let i = 0; i < ticks; i++) { castle(bot, ctx); await settle() }
 }
 
+it('times loaded body progress only at its existing refresh boundary', () => {
+  const bot = mockBot(makeWorld())
+  const ctx = { castle: { site: SITE, rot: 0, phase: 'body', blocked: {} } }
+  const scopes = []
+  const measure = (scope, read) => {
+    scopes.push(scope)
+    return read()
+  }
+  const now = castle.FULL_RESCAN_MS
+  assert.equal(castle.menuFact(bot, ctx, now, measure), 'stone-batch')
+  assert.deepEqual(scopes.splice(0), ['menu_site', 'progress_read'])
+  assert.ok(ctx.castle.progress.total > 0)
+  assert.equal(castle.menuFact(bot, ctx, now + 1, measure), 'stone-batch')
+  assert.deepEqual(scopes.splice(0), ['menu_site'])
+  bot.blockAt = () => null
+  assert.equal(castle.menuFact(bot, ctx, now * 2, measure), 'stone-batch')
+  assert.deepEqual(scopes, ['menu_site'])
+})
+
 it('v2 castle prep holds its site/cell until the shovel equips, then clears it', async () => {
   const previous = process.env.BOT_BODY
   process.env.BOT_BODY = 'baritone'

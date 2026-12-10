@@ -505,11 +505,21 @@ test('one ticker records castle prep timings for facts and execution separately'
   assert.deepEqual(f.bot.placed, [f.cell])
   const after = await counts()
   for (const prefix of ['facts:castle', 'executor:castle']) {
-    for (const scope of ['prep_targets', 'independent_structure', 'side_masonry', 'wall_access']) {
+    for (const scope of ['prep_targets', 'fleet_prep_choice', 'independent_structure', 'side_masonry', 'wall_access']) {
       const label = prefix + ':' + scope
       assert.equal(after[label] - (before[label] || 0), 1, label)
     }
   }
+  for (const scope of ['menu_site', 'progress_read']) {
+    const label = 'facts:castle:' + scope
+    assert.equal(after[label] - (before[label] || 0), 1, label)
+  }
+  // The confirmed placement requests a progress refresh on the next tick.
+  await f.tick()
+  const refreshed = (await counts())['facts:castle:progress_read']
+  assert.equal(refreshed - after['facts:castle:progress_read'], 1)
+  await f.tick()
+  assert.equal((await counts())['facts:castle:progress_read'], refreshed)
 })
 
 for (const raised of [false, true]) {

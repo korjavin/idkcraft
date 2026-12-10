@@ -738,7 +738,7 @@ function peek(bot, st, now, ctx, measure = readUntimed) {
 function peekPlan(bot, st, now, ctx, measure) {
   if (st.phase === 'prep') {
     const list = measure('prep_targets', () => prepTargets(bot, ctx, st, now))
-    if (st.fleetProject) return fleetPrepChoice(bot, ctx, st, list, now, measure)
+    if (st.fleetProject) return measure('fleet_prep_choice', () => fleetPrepChoice(bot, ctx, st, list, now, measure))
     const bl = st.blocked || {}
     return { cell: list.find((c) => !done(bot, c) && !(bl[bkey(st, c.idx)] && bl[bkey(st, c.idx)].until > now)) || null, waiting: null, cells: list }
   }
@@ -1292,7 +1292,8 @@ function fleetPrepChoice(bot, ctx, st, list, now, measure = readUntimed) {
   const existingWait = waiting
   if (!waiting && optional) { waiting = optional; reason = 'optional yard grading' }
   if (ctx.castlePrep) ctx.castlePrep.departure = waiting && !job && !(ctx.castlePrep.departureRetryAt > now) ? projectDeparture(bot, ctx, access, policy) : null
-  // The structure total includes side masonry when it runs.
+  // The prep choice total includes structure and wall access. The structure
+  // total includes side masonry when it runs.
   let independent = waiting && measure('independent_structure', () => independentStructure(bot, ctx, st, columns, now, access, policy, measure))
   const hooks = accessHooks(bot, ctx, st, columns, policy, access)
   const readWall = () => measure('wall_access', () => wallAccess.plan(bot, ctx, st, independent, columns, policy, hooks, access, now))
@@ -3251,7 +3252,7 @@ function menuFact(bot, ctx, now = Date.now(), measure = readUntimed) {
   const st = ctx && ctx.castle
   // A complete castle's loaded read is the upkeep verdict: 'clear' (sweep,
   // fill) keeps the trip owed until a read finds nothing workable.
-  if (st && st.phase === 'complete' && word !== 'tidy' && siteLoaded(bot, st)) {
+  if (st && st.phase === 'complete' && word !== 'tidy' && measure('menu_site', () => siteLoaded(bot, st))) {
     const was = st.upkeepOwed
     st.upkeepOwed = word === 'clear'
     if (was && !st.upkeepOwed && nearSite(bot, st)) tidyNote(bot, ctx, st, now) // the owed upkeep just ended: say done
@@ -3261,7 +3262,7 @@ function menuFact(bot, ctx, now = Date.now(), measure = readUntimed) {
 function menuWord(bot, ctx, now, measure) {
   const st = ctx && ctx.castle
   if (!st || !st.site || typeof st.site.x !== 'number') return 'none'
-  if (st.fleetProject && !fleetCastle.isCurrent(bot, st)) return 'none'
+  if (st.fleetProject && !measure('menu_site', () => fleetCastle.isCurrent(bot, st))) return 'none'
   if (!ctx.castlePhaseSaid) { // once per process: the restored phase (complete castles skip checkBuilt silently)
     ctx.castlePhaseSaid = true
     console.log(`castle phase=${st.phase} at ${st.site.x},${st.site.y},${st.site.z} progress=${st.progress ? `${st.progress.done}/${st.progress.total}` : '?'}`)
@@ -3299,7 +3300,12 @@ function menuWord(bot, ctx, now, measure) {
   // visitedAt) opens the next window.
   if (st.phase === 'complete' && ctx.tidyFetchSpent === (st.visitedAt || 0) && !nearSite(bot, st)) return tidyDue(st, now) ? 'tidy' : 'done'
   try {
-    if (!siteLoaded(bot, st)) {
+    const loaded = measure('menu_site', () => {
+      if (!siteLoaded(bot, st)) return false
+      noteVisit(bot, ctx, st, now)
+      return true
+    })
+    if (!loaded) {
       if (st.phase === 'complete') {
         const last = ctx.castleWord
         if (last && last.repair) return stockWord(bot, last.kind, last.left, ctx) // owed repair (g0z.62): fetch it here, carry it back
@@ -3316,7 +3322,6 @@ function menuWord(bot, ctx, now, measure) {
       const { cells, key } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
       return stockWord(bot, cells[workOrder(cells, key)[0]].kind, BATCH, ctx)
     }
-    noteVisit(bot, ctx, st, now)
     let r = peek(bot, st, now, ctx, measure)
     if (ctx.fleetCastleWalk?.departure && !ctx.fleetCastleWalk.supply && continuingDeparture(bot, ctx, st, r, now)) return 'clear'
     if (r.bedEdge) {
@@ -3329,7 +3334,7 @@ function menuWord(bot, ctx, now, measure) {
       reportPrepWait(bot, st, r.waiting, r.reason, local)
       if (!st.progress || now - (ctx.castleMenuProgressAt || 0) >= FULL_RESCAN_MS) {
         ctx.castleMenuProgressAt = now
-        progress(bot, st, blueprint.absPlan(st.site, st.rot, st.blueprintVersion).cells, ctx)
+        measure('progress_read', () => progress(bot, st, blueprint.absPlan(st.site, st.rot, st.blueprintVersion).cells, ctx))
       }
       if (r.job?.owner === bot.username && r.job.mode !== 'finished' && !wallAccess.cooling(ctx, r.job, now) &&
           !(r.job.mode === 'clean' && wallAccess.depends(bot, st, r.job) && !wallAccess.descentStand(bot, ctx, r.job)) &&
@@ -3377,9 +3382,11 @@ function menuWord(bot, ctx, now, measure) {
         }
       } else if (now - (ctx.castleMenuProgressAt || 0) >= FULL_RESCAN_MS) {
         ctx.castleMenuProgressAt = now
-        progress(bot, st, r.cells, ctx)
-        // Whatever the word: a hole off its backoff reads as a workable r.cell.
-        checkBuilt(bot, st, r.cells, ctx)
+        measure('progress_read', () => {
+          progress(bot, st, r.cells, ctx)
+          // Whatever the word: a hole off its backoff reads as a workable r.cell.
+          checkBuilt(bot, st, r.cells, ctx)
+        })
       }
     } catch (_) { /* progress best-effort */ }
     // Retired builder misses need an actual menu route back to castle.
@@ -5872,11 +5879,12 @@ function castle(bot, ctx, _target, _state, measure = readUntimed) {
   if (ctx.castleCarry && stow(bot, ctx, st, now)) return
   if (st.phase === 'prep') {
     let list = measure('prep_targets', () => prepTargets(bot, ctx, st, now))
-    let choice = st.fleetProject && fleetPrepChoice(bot, ctx, st, list, now, measure)
+    const readChoice = () => measure('fleet_prep_choice', () => fleetPrepChoice(bot, ctx, st, list, now, measure))
+    let choice = st.fleetProject && readChoice()
     if (choice && !choice.bedEdge && !choice.cell && !choice.waiting && !ctx.castlePrep.unknown && ctx.castlePrep.at !== now) {
       // A site can change after the cached scan. Verify before claiming ready.
       list = measure('prep_targets', () => prepTargets(bot, ctx, st, now, true))
-      choice = fleetPrepChoice(bot, ctx, st, list, now, measure)
+      choice = readChoice()
     }
     if (ctx.fleetCastleWalk?.cap && (!choice?.approvedCap || choice.cell.idx !== ctx.fleetCastleWalk.cap.cell.idx)) stopStoneWalk(bot, ctx)
     if (ctx.fleetCastleWalk?.peerAid && (!choice?.waiting || choice.cell || choice.job || choice.offer?.funded ||
