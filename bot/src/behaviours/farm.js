@@ -172,7 +172,7 @@ function idsFor(bot, names) {
 // reforest's), then the vetting findBlocks cannot do — struck cells, the
 // house footprint (no lawn-tearing), the break guard (dig legs), and air
 // above (till/plant legs). Deterministic distance sort.
-function nearestCell(bot, ctx, names, radius, { forDig = false, ripe = false } = {}) {
+function nearestCell(bot, ctx, names, radius, { forDig = false, ripe = false, ok = null } = {}) {
   const bp = botPos(bot)
   if (!bp) return null
   const set = names instanceof Set ? names : new Set(names)
@@ -194,6 +194,7 @@ function nearestCell(bot, ctx, names, radius, { forDig = false, ripe = false } =
     try { b = bot.blockAt(new Vec3(x, y, z)) } catch (_) { b = null }
     if (!b || !set.has(b.name)) continue
     if (ripe && !isMatureCrop(b)) continue
+    if (ok && !ok(b)) continue
     try {
       const home = ctx && ctx.home
       if (home && require('./util').inHouseFootprint(home, b.position)) continue
@@ -826,6 +827,8 @@ module.exports.run = run
 module.exports.farmFeasible = farmFeasible
 // Food recovery's harvest rung: the nearest ripe crop that turns into a meal (carrot eaten, wheat -> bread).
 module.exports.ripeCrop = (bot, ctx) => nearestCell(bot, ctx, Object.keys(CROPS), farmRadius(ctx), { forDig: true, ripe: true })
+// Food recovery's plant rung (h0lo.32): the nearest diggable block of these names (leaves, mushrooms).
+module.exports.nearestBlock = (bot, ctx, names, ok) => nearestCell(bot, ctx, names, farmRadius(ctx), { forDig: true, ok })
 module.exports.workReady = workReady
 module.exports.walkTo = walkTo
 module.exports.feedReady = feedReady
