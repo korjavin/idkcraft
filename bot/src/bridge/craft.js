@@ -84,18 +84,33 @@ function installCraft(bot, openBlock) {
   bot.recipesAll = (itemType, metadata, craftingTable) =>
     recipeClass().find(itemType, metadata).filter((r) => !r.requiresTable || craftingTable)
 
-  async function waitResult(win, recipe) {
+  async function waitResult(win, recipe, canContinue) {
     const deadline = Date.now() + RESULT_WAIT_MS
     for (;;) {
+      if (canContinue && !canContinue()) return false
       const r = win.slots[0]
-      if (r && r.type === recipe.result.id) return
+      if (r && r.type === recipe.result.id) return true
       if (Date.now() >= deadline) throw new Error(`craft: no ${recipe.result.id} in the result slot`)
       await sleepMs(RESULT_POLL_MS)
     }
   }
 
-  async function craftOnce(recipe, win, w) {
+  async function restoreCraftCursor(win, preferred) {
+    const stack = win.selectedItem
+    if (!stack || win !== (bot.currentWindow || bot.inventory)) return
+    const { inventoryStart, inventoryEnd } = win
+    const candidate = preferred >= inventoryStart && preferred < inventoryEnd && !win.slots[preferred] ? preferred :
+      win.firstEmptySlotRange(inventoryStart, inventoryEnd)
+    if (candidate == null) throw new Error('craft: no verified room for its cursor')
+    await bot.clickWindow(candidate, 0, 0, win)
+    if (win.selectedItem) throw new Error('craft: cursor was not restored')
+  }
+
+  async function craftOnce(recipe, win, w, canContinue) {
     let originalSourceSlot = null
+    const grid = Array.from({ length: w * w }, (_, i) => i + 1)
+    if (canContinue && (win.selectedItem || grid.some(slot => win.slots[slot]))) return false
+    const send = (slot, button) => canContinue ? bot.clickWindow(slot, button, 0, win, canContinue) : bot.clickWindow(slot, button, 0)
     const place = async (ing, dest) => {
       if (!ing || ing.id === -1) return
       const sel = win.selectedItem
@@ -103,24 +118,39 @@ function installCraft(bot, openBlock) {
         const src = win.findInventoryItem(ing.id, ing.metadata)
         if (!src) throw new Error('missing ingredient')
         if (originalSourceSlot == null) originalSourceSlot = src.slot
-        await bot.clickWindow(src.slot, 0, 0)
+        await send(src.slot, 0)
       }
-      await bot.clickWindow(dest, 1, 0)
+      await send(dest, 1)
     }
-    const extra = unusedRecipeSlots(recipe, w, w)
-    if (recipe.inShape) {
-      for (let y = 0; y < recipe.inShape.length; y++) {
-        const row = recipe.inShape[y]
-        for (let x = 0; x < row.length; x++) await place(row[x], 1 + x + w * y)
+    try {
+      const extra = unusedRecipeSlots(recipe, w, w)
+      if (recipe.inShape) {
+        for (let y = 0; y < recipe.inShape.length; y++) {
+          const row = recipe.inShape[y]
+          for (let x = 0; x < row.length; x++) await place(row[x], 1 + x + w * y)
+        }
+      }
+      if (recipe.ingredients) for (const ing of recipe.ingredients) await place(ing, extra.pop())
+      if (canContinue) await restoreCraftCursor(win, originalSourceSlot)
+      else await bot.putSelectedItemRange(win.inventoryStart, win.inventoryEnd, win, originalSourceSlot)
+      if (!await waitResult(win, recipe, canContinue)) return false
+      if (canContinue) await send(0, 0)
+      else await bot.putAway(0)
+      return true
+    } catch (error) {
+      if (error?.code !== 'STALE_CRAFT') throw error
+      return false
+    } finally {
+      // Only a guarded craft that found a clean grid owns these leftovers.
+      // Finish its cursor/grid handback without a result or outside click.
+      if (canContinue && win === (bot.currentWindow || bot.inventory)) {
+        await restoreCraftCursor(win, originalSourceSlot)
+        for (const slot of grid) if (win.slots[slot]) await bot.clickWindow(slot, 0, 1, win)
       }
     }
-    if (recipe.ingredients) for (const ing of recipe.ingredients) await place(ing, extra.pop())
-    await bot.putSelectedItemRange(win.inventoryStart, win.inventoryEnd, win, originalSourceSlot)
-    await waitResult(win, recipe)
-    await bot.putAway(0)
   }
 
-  bot.craft = (recipe, count, craftingTable) => withBaritonePaused(bot, async () => {
+  bot.craft = (recipe, count, craftingTable, options) => withBaritonePaused(bot, async () => {
     if (!recipe) throw new Error('craft: no recipe')
     const n = parseInt(count ?? 1, 10)
     if (recipe.requiresTable && !craftingTable) {
@@ -128,6 +158,7 @@ function installCraft(bot, openBlock) {
     }
     let table = null
     try {
+      if (options?.canCraft && !options.canCraft()) return
       if (craftingTable) {
         table = await openBlock(craftingTable)
         if (!String(table.type).startsWith('minecraft:crafting')) {
@@ -136,9 +167,11 @@ function installCraft(bot, openBlock) {
       } else if (bot.currentWindow) {
         await bot.closeWindow(bot.currentWindow) // 2x2 clicks must land in the inventory menu
       }
-      for (let i = 0; i < n; i++) await craftOnce(recipe, table || bot.inventory, table ? 3 : 2)
+      if (options?.canCraft && !options.canCraft(table)) return
+      const canContinue = options?.canCraft && (() => options.canCraft(table, true))
+      for (let i = 0; i < n; i++) if (!await craftOnce(recipe, table || bot.inventory, table ? 3 : 2, canContinue)) break
     } finally {
-      if (table) await bot.closeWindow(table)
+      if (table && (!options?.canCraft || table === bot.currentWindow)) await bot.closeWindow(table)
     }
   })
 }

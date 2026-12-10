@@ -532,7 +532,7 @@ function spotBlocked(bot, ctx, x, y, z) {
 // an open cell above within 2 blocks of the body (diagonals too), not a
 // plan/bedroom/door cell. In a pit or tunnel nothing is open: dig a solid
 // feet-level neighbour (its floor stays) and place there. Null = none.
-function stationSpot(bot, ctx, bp, skip = new Set()) {
+function stationSpot(bot, ctx, bp, skip = new Set(), accept = null) {
   if (!bp || !bot || typeof bot.blockAt !== 'function') return null
   const bx = Math.floor(bp.x)
   const by = Math.floor(bp.y)
@@ -553,7 +553,10 @@ function stationSpot(bot, ctx, bp, skip = new Set()) {
           if (below.boundingBox != null && below.boundingBox !== 'block') continue
           const cell = read(x, y, z)
           if (!cell || !cell.name) continue // unloaded: never place blind
-          if (AIRISH.has(cell.name) || PLACE_OVER.has(cell.name)) return { ref: below, at: new Vec3(x, y, z) }
+          if (AIRISH.has(cell.name) || PLACE_OVER.has(cell.name)) {
+            const at = new Vec3(x, y, z)
+            if (!accept || accept(at, below)) return { ref: below, at }
+          }
           if (!dig && dy === 0 && r === 1 && Math.abs(dx) + Math.abs(dz) === 1 && typeof bot.dig === 'function' &&
               cell.boundingBox === 'block' && cell.diggable !== false && require('./util').NATURAL_SOLID.has(cell.name)) { // natural terrain only: never a player build
             dig = { ref: below, at: new Vec3(x, y, z), dig: cell }

@@ -99,12 +99,13 @@ function installWindows(bot) {
   // mineflayer clickWindow: one vanilla click on the open window (or the
   // player inventory). Baritone is paused across the click so the body
   // never walks out of reach mid-click (.9's pause rule, goal restored).
-  bot.clickWindow = async (slot, mouseButton, mode, expectedWindow = null) => {
+  bot.clickWindow = async (slot, mouseButton, mode, expectedWindow = null, canClick) => {
     if (!(mode >= 0 && mode <= 6)) throw new Error(`clickWindow: invalid mode ${mode}`)
     const win = expectedWindow || bot.currentWindow || bot.inventory
     const stillOpen = () => win === (bot.currentWindow || bot.inventory)
     const r = await withBaritonePaused(bot, () => {
       if (!stillOpen()) throw new Error('clickWindow: window changed')
+      if (canClick && !canClick()) throw Object.assign(new Error('craft click superseded'), { code: 'STALE_CRAFT' })
       return call('window.click', { windowId: win.id, slot, mouseButton, mode })
     })
     if (!stillOpen()) throw new Error('clickWindow: window changed')

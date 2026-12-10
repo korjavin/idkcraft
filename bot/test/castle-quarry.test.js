@@ -1053,6 +1053,115 @@ function leafQuarry(t, side, raised = false) {
   return { ...f, ground, leaves, landing, ear, rock: seam }
 }
 
+function picklessPrep(t, initial = [['oak_planks', 10]]) {
+  const f = idleQuarry(t)
+  useExactBlocks(f)
+  const { bot, items } = f
+  const wire = (name, count) => ({ name, count, type: bot.registry.itemsByName[name].id,
+    stackSize: bot.registry.itemsByName[name].stackSize, hasCustomComponents: false })
+  items.splice(0, items.length, ...initial.map(([name, count]) => wire(name, count)))
+  bot.heldItem = null
+  const World = require('prismarine-world')('26.1.2')
+  bot.world.getBlock = p => bot.blockAt(p.floored())
+  bot.world.raycast = new World(null).sync.raycast.bind(bot.world)
+  require('../src/bridge/craft').installCraft(bot, () => { throw new Error('test output only') })
+  bot.inventory.count = id => items.filter(it => it.type === id).reduce((n, it) => n + it.count, 0)
+  bot.inventory.emptySlotCount = () => 36 - items.length
+  bot._syncWindow = async () => {}
+  const writes = []
+  bot.craft = async (recipe, n, table, opts) => {
+    if (opts?.canCraft && !opts.canCraft()) return
+    assert.equal(n, 1)
+    assert.ok(!recipe.requiresTable || table?.name === 'crafting_table')
+    for (const part of recipe.delta) {
+      const current = items.find(it => it.type === part.id)
+      if (current) {
+        current.count += part.count
+        assert.ok(current.count >= 0)
+        if (current.count === 0) items.splice(items.indexOf(current), 1)
+      } else {
+        assert.ok(part.count > 0)
+        items.push(wire(bot.registry.items[part.id].name, part.count))
+      }
+    }
+    writes.push(bot.registry.items[recipe.result.id].name)
+  }
+  bot.placeBlock = async (ref, face, { canPlace }) => {
+    assert.ok(canPlace(), 'live pre-send evidence is required')
+    const at = ref.position.plus(face)
+    assert.equal(bot.blockAt(at).name, 'air')
+    assert.equal(bot.heldItem.name, 'crafting_table')
+    f.put(at, 'crafting_table')
+    items.splice(items.indexOf(bot.heldItem), 1)
+    bot.heldItem = null
+    writes.push('placed table')
+  }
+  return { ...f, writes, async tickPrep() {
+    const decision = await f.dispatch(500, false)
+    for (let i = 0; i < 60 && f.ctx.equipInFlight; i++) await new Promise(resolve => setTimeout(resolve, 10))
+    return decision
+  } }
+}
+
+test('ordinary fleet prep makes one guarded pick from ten planks and resumes the verified quarry', async t => {
+  const f = picklessPrep(t)
+  let choseTool = false
+  for (let i = 0; i < 80 && !f.ctx.castleFetch?.prepSupply; i++) {
+    const decision = await f.tickPrep()
+    choseTool ||= decision.action === 'equip'
+  }
+  assert.ok(choseTool)
+  assert.deepEqual(f.writes, ['crafting_table', 'placed table', 'stick', 'wooden_pickaxe'])
+  assert.deepEqual(f.items.map(it => [it.name, it.count]), [['oak_planks', 1], ['stick', 2], ['wooden_pickaxe', 1]])
+  assert.equal(f.ctx.stepPick.source, 'fleet-prep-supply')
+  const { offer } = f.ctx.castleFetch.prepSupply
+  assert.ok(offer.plan.face || offer.plan.steps?.length)
+  assert.deepEqual(f.native, [])
+})
+
+test('guarded first-pick leg leaves other prep, existing tools and unavailable workstations alone', async t => {
+  for (const blocked of ['sand', 'no bench', 'no source', 'existing pick', 'receipt', 'dusk', 'late owner order', 'late bed']) await t.test(blocked, async st => {
+    const initial = blocked === 'sand' ? [['sand', 5]] : [['oak_planks', 10]]
+    if (blocked === 'existing pick') initial.push(['wooden_pickaxe', 1])
+    const f = picklessPrep(st, initial)
+    if (blocked === 'no bench') {
+      const original = f.bot.blockAt.bind(f.bot)
+      f.bot.blockAt = p => p.y >= f.entry.y - 1 && p.y <= f.entry.y + 1 && (p.x !== f.entry.x || p.z !== f.entry.z) &&
+        Math.abs(p.x - f.entry.x) <= 2 && Math.abs(p.z - f.entry.z) <= 2 ? null : original(p)
+    }
+    if (blocked === 'no source') f.put(f.seam, 'bedrock')
+    if (blocked === 'receipt') f.ctx.castle.quarryEntrance = {
+      ...egress.terrain.stance(f.bot, f.entry.offset(0, 0, -1)), world: egress.terrain.identity(f.bot),
+    }
+    if (blocked === 'dusk') f.bot.time.timeOfDay = 13000
+    let orderHeld = false
+    if (blocked === 'late owner order' || blocked === 'late bed') {
+      const equip = f.bot.equip
+      f.bot.equip = async item => {
+        await equip(item)
+        if (blocked === 'late owner order') f.ctx.paused = true
+        else {
+          const { site } = require('../src/behaviours/quarry-pick').plan(f.bot, f.ctx, f.ctx.equip.quarryPick.source)
+          f.put(site.at.offset(-1, 0, 0), 'black_bed')
+          assert.ok(require('../src/behaviours/placesafe').blocksAccess(f.bot, site.at.x, site.at.y, site.at.z))
+        }
+        orderHeld = true
+      }
+    }
+    const ticks = blocked === 'receipt' ? 1 : 24
+    for (let i = 0; i < ticks && !f.ctx.castleFetch?.prepSupply && !orderHeld; i++) await f.tickPrep()
+    if (blocked === 'late owner order' || blocked === 'late bed') {
+      assert.equal(orderHeld, true)
+      assert.deepEqual(f.writes, ['crafting_table'])
+      assert.deepEqual(f.items.map(it => [it.name, it.count]), [['oak_planks', 6], ['crafting_table', 1]])
+    } else {
+      assert.deepEqual(f.writes, [])
+      assert.notEqual(f.ctx.stepPick?.source, 'fleet-prep-pick')
+      if (blocked === 'existing pick') assert.equal(f.ctx.stepPick.source, 'fleet-prep-supply')
+    }
+  })
+})
+
 for (const [name, side, raised] of [['covered origin and level turn', 1, false], ['clear outdoor origin and uphill approach', -1, true]]) {
   test(`ordinary fleet prep finds stone past a dry leaf-litter ${name}`, async t => {
     const f = leafQuarry(t, side, raised)

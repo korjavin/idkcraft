@@ -490,8 +490,26 @@ function bodyUnderwater(bot, bp) {
   } catch (_) { return false }
 }
 
+function quarryPick(bot, ctx, job) {
+  const work = require('./quarry-pick')
+  const gen = stepGen(ctx)
+  const active = (window, started) => ctx.step === 'equip' && ctx.equip?.quarryPick === job && stepGen(ctx) === gen && job.safe(window, started)
+  if (work.hasPick(bot)) { stepDone(ctx, gen); return }
+  const op = active() && work.plan(bot, ctx, job.source)
+  if (!op) { stepFailed(ctx, 'equip-quarry-pick', gen); return }
+  ctx.equipInFlight = true
+  void work.perform(bot, ctx, op, job.source, active).then(landed => {
+    if (!active()) return
+    if (work.hasPick(bot)) stepDone(ctx, gen)
+    else if (!landed) stepFailed(ctx, 'equip-quarry-pick', gen)
+  }).catch(() => {
+    if (active()) stepFailed(ctx, 'equip-quarry-pick', gen)
+  }).finally(() => { ctx.equipInFlight = false })
+}
+
 function equip(bot, ctx) {
   if (ctx.equipInFlight) return // exactly one op at a time
+  if (ctx.stepPick?.source === 'fleet-prep-pick' && ctx.equip?.quarryPick) { quarryPick(bot, ctx, ctx.equip.quarryPick); return }
   const bp = bot.entity && bot.entity.position
   if (!bp) return
   const st = (ctx.equip && typeof ctx.equip === 'object') ? ctx.equip : (ctx.equip = {})
