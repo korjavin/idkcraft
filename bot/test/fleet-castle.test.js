@@ -702,6 +702,52 @@ test('fleet prep clears a foreign bed from a required cell and restores it outsi
   const spot = c.bot.placed.slice(before).find(p => c.bot.blockAt(p).name === 'red_bed')
   assert.ok(spot, 'the bed stands again nearby')
   assert.ok(!blueprint.inFootprint({ site, rot: c.ctx.castle.rot, blueprintVersion: c.ctx.castle.blueprintVersion }, spot))
+  // qxql.127.20: a bed needs its second column free whichever way it faces.
+  for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) assert.equal(c.bot.blockAt(spot.offset(dx, 0, dz)).name, 'air')
+})
+
+test('qxql.127.20: a bed stow spot needs its second column free', async t => {
+  const { c, put } = prepWorld(t)
+  c.say('build castle')
+  const { stowSpot } = require('../src/behaviours/castle')
+  const one = stowSpot(c.bot, c.ctx.castle, null, 'chest')
+  for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1]]) put(new Vec3(one.x + dx, one.y, one.z + dz), 'stone')
+  assert.deepEqual(stowSpot(c.bot, c.ctx.castle, null, 'chest'), one)
+  const bed = stowSpot(c.bot, c.ctx.castle, null, 'red_bed')
+  assert.notDeepEqual(bed, one)
+  for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) assert.equal(c.bot.blockAt(new Vec3(bed.x + dx, bed.y, bed.z + dz)).name, 'air')
+})
+
+test('qxql.127.20: a full pack does not dig a required foreign bed (the drop would lie on the ground)', async t => {
+  const { c, pos, put, trail, tick } = prepWorld(t)
+  const bed = pos(11, 7)
+  put(bed, 'grass_block')
+  c.say('build castle')
+  put(bed, 'red_bed')
+  c.bot.entity.position = bed.offset(1.5, 0, 0.5)
+  c.bot.inventory.emptySlotCount = () => 0
+  const items = c.bot.inventory.items
+  c.bot.inventory.items = () => [...items(), { name: 'red_bed', count: 1, stackSize: 1 }] // beds do not stack
+  for (let i = 0; i < 5; i++) await tick()
+  assert.deepEqual(trail, [])
+  assert.equal(c.ctx.castleCarry ?? null, null)
+})
+
+test('qxql.127.20: a required cell whose terrain keeps coming back becomes a gap, prep never waits on it', async t => {
+  const { c, pos, put, trail, tick } = prepWorld(t)
+  const cell = pos(11, 7)
+  put(cell, 'grass_block')
+  c.say('build castle')
+  c.bot.entity.position = cell.offset(1.5, 0, 0.5)
+  c.bot.dig = async () => {} // keep the cell for the first read
+  await tick()
+  const idx = c.ctx.castlePrep.list.find(x => key(x) === key(cell)).idx
+  c.ctx.castlePrepRecur.n[idx] = 2 // dug twice, came back twice
+  c.ctx.castlePrep = null
+  c.bot.dig = async b => { trail.push(key(b.position)) }
+  for (let i = 0; i < 20 && c.ctx.castle.phase === 'prep'; i++) await tick()
+  assert.deepEqual(trail, [])
+  assert.notEqual(c.ctx.castle.phase, 'prep', c.ctx.castle.status)
 })
 
 test('unfunded fleet prep waits for fill and a newly flooded required cell stays blocked', async t => {

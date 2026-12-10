@@ -1289,11 +1289,18 @@ function fleetPrepChoice(bot, ctx, st, list, now, measure = readUntimed) {
     }
     let why = c.prepWait?.why || (c.recurrent && 'terrain recurred') || (hold?.until > now && (hold.why || 'backoff'))
     c.clearance = false
+    // Never wait forever, never re-clear forever (owner 2026-12-10): a required
+    // cell that keeps coming back is a gap; prep moves on, re-read on a new block.
+    if (c.recurrent && !c.optionalYard) {
+      if (c.gapName !== b?.name) console.log(`castle prep gap ${c.prep} ${b?.name}: terrain recurred`)
+      c.gapName = b?.name
+      continue
+    }
     // A struck clearance keeps its bounded backoff before the next try.
     if (why && !c.optionalYard && !cap && !(hold?.until > now) && c.prepWait?.why === why && (PERMANENT_PREP.has(why) || why.startsWith('protected '))) {
-      // An installed cap scope stays the only lawful yard-soil dig (fleet-cap-permit);
+      // Owner 2026-12-10: required yard soil is cleared even outside a cap scope;
       // a retired clearance (e.g. a chest that never opens) becomes a gap.
-      if (PERMANENT_PREP.has(why) && prepClearable(c, b) && !hold?.retired && !(policy && yardDigBan(st, c, b.name))) { c.clearance = true; why = null } else {
+      if (PERMANENT_PREP.has(why) && prepClearable(c, b) && !hold?.retired) { c.clearance = true; why = null } else {
         // A gap, re-read when the block changes (prepWait keys on the name).
         if (c.gapName !== b?.name) console.log(`castle prep gap ${c.prep} ${b?.name}: ${why}`)
         c.gapName = b?.name
@@ -4501,6 +4508,9 @@ function digCell(bot, ctx, st, c, now, approved = null) {
   // Ground soil/stone is spoil; anything else (a building log too) goes back.
   const restore = c.clearance && name != null && !ours && !NATURAL_SOLID.has(name)
   if (restore && ctx.castleCarry) { blockCell(ctx, st, c, 'carrying', now); return }
+  // A slot for the drop, or it lies on the ground (same check as relocate).
+  if (restore && typeof bot.inventory.emptySlotCount === 'function' && bot.inventory.emptySlotCount() < 1 &&
+    !bot.inventory.items().some((it) => it.name === name && it.count < (it.stackSize || 64))) { blockCell(ctx, st, c, `no-slot-${name}`, now); return }
   const footprintOnly = name != null && !ours && !natural
   if (footprintOnly && !castleClears(clear, c, name)) { blockCell(ctx, st, c, `kept-${name}`, now); return }
   // The doorway clears from the apron like the door places (rig: scaffold
@@ -4722,9 +4732,19 @@ function onDoorPath(st, x, z) {
 }
 // Stow spot (vmzq.40): the nearest standable air cell 2..5 out of the site
 // box, off the door path. Air above too: a chest lid needs it.
-function stowSpot(bot, st, bad) {
+function stowSpot(bot, st, bad, name) {
   const bp = bodyPos(bot)
   if (!bp) return null
+  const ok = (x, y, z) => {
+    if (!AIR.has(nameAt(bot, { x, y, z })) || !AIR.has(nameAt(bot, { x, y: y + 1, z }))) return false
+    let below = null
+    try { below = bot.blockAt(new Vec3(x, y - 1, z)) } catch (_) { below = null }
+    // An interactive support opens its GUI on the place click (vmzq.27).
+    return !!below && below.boundingBox === 'block' && !flat.isLiquidName(below.name) && !isInteractRef(below.name)
+  }
+  // A bed takes two columns, its head toward the facing we cannot pick: all four sides free.
+  const bed = /_bed$/.test(name || '')
+  const room = (x, y, z) => ok(x, y, z) && (!bed || [[1, 0], [-1, 0], [0, 1], [0, -1]].every(([dx, dz]) => ok(x + dx, y, z + dz)))
   const { w, d } = blueprint.siteDimensions(st.rot | 0, st.blueprintVersion)
   const { x: sx, y: sy, z: sz } = st.site
   const onPath = (x, z) => onDoorPath(st, x, z)
@@ -4736,11 +4756,7 @@ function stowSpot(bot, st, bad) {
         if (x > sx - r && x < sx + w - 1 + r && z > sz - r && z < sz + d - 1 + r) continue // ring r only
         if (onPath(x, z)) continue
         for (let y = y0 - 2; y <= y0 + 2; y++) {
-          if (!AIR.has(nameAt(bot, { x, y, z })) || !AIR.has(nameAt(bot, { x, y: y + 1, z }))) continue
-          let below = null
-          try { below = bot.blockAt(new Vec3(x, y - 1, z)) } catch (_) { below = null }
-          // An interactive support opens its GUI on the place click (vmzq.27).
-          if (!below || below.boundingBox !== 'block' || flat.isLiquidName(below.name) || isInteractRef(below.name)) continue
+          if (!room(x, y, z)) continue
           if (bad && bad.has(`${x},${y},${z}`)) continue
           const dist = Math.hypot(x + 0.5 - bp.x, y - bp.y, z + 0.5 - bp.z)
           if (!best || dist < best.dist) best = { x, y, z, dist }
@@ -4777,7 +4793,7 @@ function stow(bot, ctx, st, now) {
   const placed = cr.at && standing(nameAt(bot, cr.at))
   if (!box && !placed) { if (++cr.noBox > STOW_FAILS) giveUp('lost the drop of'); return false }
   if (!cr.bad) cr.bad = new Set()
-  if (!cr.at) cr.at = stowSpot(bot, st, cr.bad)
+  if (!cr.at) cr.at = stowSpot(bot, st, cr.bad, cr.name)
   if (!cr.at) { giveUp('no spot outside for'); return false }
   const c = { idx: 'stow', kind: 'stow', ...cr.at }
   const p = new Vec3(c.x, c.y, c.z)
