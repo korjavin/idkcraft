@@ -1052,6 +1052,26 @@ function chestHope(ctx, pos, wants) {
   } catch (_) { return 1 }
 }
 
+// h0lo.26 (prod bot4): a chest opened for food and found without any re-toured
+// itself once the 10-min read went stale. Its food-dry mark holds FOOD_DRY_MS
+// for every food fetch (survival or order) unless a newer read shows food.
+const FOOD_DRY_MS = 30 * 60 * 1000
+function markFoodDry(ctx, pos) {
+  const k = chestKeyOf(pos)
+  if (k === null || !ctx) return
+  if (!ctx.foodDryChests || typeof ctx.foodDryChests !== 'object') ctx.foodDryChests = {}
+  ctx.foodDryChests[k] = Date.now()
+}
+function foodDry(ctx, pos) {
+  const k = chestKeyOf(pos)
+  const at = k !== null && ctx && ctx.foodDryChests ? ctx.foodDryChests[k] : 0
+  if (!at || Date.now() - at >= FOOD_DRY_MS) return false
+  const edible = require('../reflexes').EDIBLE_FOODS
+  const e = Array.isArray(ctx.chests) ? ctx.chests.find((c) => chestKeyOf(c) === k) : null
+  return !(e && e.at > at && e.contents && Object.entries(e.contents).some(([n, v]) => v > 0 && edible.has(n)))
+}
+const anyFoodDry = (ctx) => !!(ctx && ctx.foodDryChests && Object.values(ctx.foodDryChests).some((at) => Date.now() - at < FOOD_DRY_MS))
+
 // Stamp a chest whose walk or open failed (no read): chestHope skips it for
 // CHEST_STALE_MS across episodes, so an unreachable chest is not re-toured.
 function markChestFailed(ctx, pos) {
@@ -1629,7 +1649,8 @@ async function withdrawEdible(bot, ctx, count, at = null, valid = null, wants = 
       const wanted = (n) => typeof wants === 'function' && wants(n)
       // good food, then wheat (bread), then whatever else wants allows (rotten flesh)
       const first = find((n) => edible.has(n)) || find((n) => n === 'wheat' && wanted(n)) || find(wanted)
-      if (!first) return { got: 0, name: null }
+      // dry (h0lo.26): a verified read with nothing any diet could eat or bake (food, wheat, last-resort flesh)
+      if (!first) return { got: 0, name: null, dry: !find((n) => edible.has(n) || n === 'wheat' || n === require('../reflexes').LAST_RESORT) }
       let want = first.name === 'wheat' ? Math.max(3, count * 3) : count // 3 wheat per bread
       let got = 0
       for (const s of stacks) {
@@ -2861,6 +2882,10 @@ module.exports.markChestSeen = markChestSeen
 module.exports.chestHope = chestHope
 module.exports.foodChestView = foodChestView
 module.exports.markChestFailed = markChestFailed
+module.exports.markFoodDry = markFoodDry
+module.exports.foodDry = foodDry
+module.exports.anyFoodDry = anyFoodDry
+module.exports.FOOD_DRY_MS = FOOD_DRY_MS
 module.exports.CHEST_STALE_MS = CHEST_STALE_MS
 module.exports.NEARBY_CHEST_RADIUS = NEARBY_CHEST_RADIUS
 module.exports.CHEST_SIGHT_MAX = CHEST_SIGHT_MAX

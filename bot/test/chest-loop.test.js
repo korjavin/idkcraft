@@ -78,6 +78,8 @@ it('an empty chest is remembered empty and not re-toured until stale; a refill i
   chest[0].count = 8 // refilled meanwhile
   ctx.chests[0].at -= stockpile.CHEST_STALE_MS
   ctx.foodChestDryUntil -= stockpile.CHEST_STALE_MS // the all-dry window ages with the read
+  assert.equal(foodRecovery.needed(bot, ctx, facts), false, 'stale read but food-dry mark holds (h0lo.26)')
+  ctx.foodDryChests['6,64,0'] -= stockpile.FOOD_DRY_MS
   assert.equal(foodRecovery.needed(bot, ctx, facts), true, 'stale read: look again')
   await drive(bot, ctx)
   assert.deepEqual(pack.map((i) => [i.name, i.count]), [['bread', foodRecovery.HUNGRY_WANT]])

@@ -237,3 +237,77 @@ it('a newer verified refill reopens a tried chest during the dry window and prov
   assert.equal(ctx.stepStatus, 'done')
   assert.deepEqual(pack, [{ name: 'bread', type: 1, count: fr.HUNGRY_WANT }])
 })
+
+// prod 2026-12-10 bot4 (h0lo.26): chests read empty at 19:42-19:43 were
+// re-toured at 19:56-19:58 (reads stale after 10 min), and a new unread chest
+// lifted the strike cooldown (19:43:47) only to be empty too.
+it('bot4 sequence: food-dry chests stay dry past read staleness; an unread chest does not lift the cooldown', async (t) => {
+  const { bot, ctx } = recoveryWorld(t)
+  let now = 1000000
+  t.mock.method(Date, 'now', () => now)
+  bot.health = 10
+  bot.food = 9
+  bot.inventory.items = () => []
+  bot.blockAt = () => ({ name: 'chest' })
+  bot.openChest = async () => ({ containerItems: () => [], close() {} })
+  bot.chat = () => {}
+  const hungry = { time: 'day', health: 10, food: 9 }
+  assert.equal(fr.available(bot, ctx, hungry), true)
+  fr.run(bot, ctx)
+  ctx.stepStatus = 'running'
+  for (let i = 0; i < 6 && ctx.foodRecovery.valid; i++) {
+    fr.run(bot, ctx)
+    await new Promise((resolve) => setImmediate(resolve))
+  }
+  assert.ok(ctx.foodDryChests && ctx.foodDryChests['4,64,0'], 'empty food read marked dry')
+  assert.ok(ctx.foodRecoveryRetryAt > now, 'struck')
+  // a never-read chest appears while the cooldown runs: no lift
+  ctx.chests.push({ ...CHEST_B })
+  assert.equal(fr.available(bot, ctx, hungry), false, 'unread chest is no reason to lift')
+  // 15 min later: the empty read is stale (10 min) but the chest stays food-dry
+  now += 15 * 60 * 1000
+  ctx.chests = [{ ...CHEST_A, contents: {}, at: 1000000 }]
+  assert.equal(fr.normalFoodChest(bot, ctx), null, 'dry chest not re-toured')
+  assert.equal(fr.available(bot, ctx, hungry), false)
+  // a newer read with food reopens it
+  ctx.chests[0] = { ...CHEST_A, contents: { bread: 4 }, at: now }
+  assert.ok(fr.normalFoodChest(bot, ctx), 'refill seen: chest back')
+})
+
+it('order path (no valid callback) reports a verified dry read; rotten flesh is never dry', async (t) => {
+  const { bot, ctx } = recoveryWorld(t)
+  const sp = require('../src/behaviours/stockpile')
+  let stacks = [{ name: 'dirt', type: 2, count: 3 }]
+  bot.blockAt = () => ({ name: 'chest' })
+  bot.openChest = async () => ({ containerItems: () => stacks, close() {} })
+  assert.equal((await sp.withdrawEdible(bot, ctx, 3, CHEST_A, null, (n) => n === 'bread')).dry, true)
+  stacks = [{ name: 'rotten_flesh', type: 3, count: 3 }]
+  assert.equal(!!(await sp.withdrawEdible(bot, ctx, 3, CHEST_A, null, (n) => n === 'bread')).dry, false)
+})
+
+it('a hunger episode past EPISODE_MS with only chest sources stops touring; prey still serves', (t) => {
+  const { bot, ctx } = recoveryWorld(t)
+  ctx.foodEpisodeAt = Date.now() - fr.EPISODE_MS - 1
+  ctx.foodDryChests = { '9,64,9': Date.now() } // some chest already proved dry
+  assert.equal(fr.available(bot, ctx, CRITICAL), false, 'chest-only: episode over')
+  bot.entities[3] = { name: 'cow', id: 3, position: new Vec3(4, 64, 0) }
+  bot.blockAt = () => ({ skyLight: 15 })
+  assert.equal(fr.available(bot, ctx, CRITICAL), true, 'a hunt is productive')
+})
+
+// prod 2026-12-10 bot4 (h0lo.26): empty food chests, 219 s idle inside foodRecovery.
+it('empty-chest starvation: a read-empty chest is no source and a stuck run ends on its time bound', (t) => {
+  const { bot, ctx } = recoveryWorld(t)
+  ctx.chests[0].contents = {}
+  ctx.chests[0].at = Date.now()
+  assert.equal(fr.available(bot, ctx, CRITICAL), false, 'an empty chest read is not re-toured')
+  ctx.chests[0].contents = undefined
+  ctx.chests[0].at = undefined
+  fr.run(bot, ctx)
+  assert.equal(ctx.foodRecovery.phase, 'chest')
+  t.mock.method(Date, 'now', () => 1000000 + fr.RUN_MS + 1)
+  fr.run(bot, ctx)
+  assert.equal(ctx.stepStatus, 'failed:timeout')
+  assert.equal(ctx.foodRecovery.valid, false)
+  assert.ok(ctx.foodRecoveryRetryAt > Date.now(), 'struck: the body returns to work')
+})
