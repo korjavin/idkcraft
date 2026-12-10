@@ -1040,14 +1040,13 @@ function markTimeoutChest(ctx, kind, k) {
 
 // True when the chest block is loaded and no longer a chest (packroom's
 // 'gone' verdict, re-checked locally so the shared withdraw keeps its
-// shape). Unreadable (null: unloaded chunk) is NOT gone — the single-kind
+// shape). An unreadable block is NOT gone — the single-kind
 // mark stands and the next leg retries, the szr1 shape.
 function chestGoneAt(bot, at) {
   try {
     if (!bot || typeof bot.blockAt !== 'function' || !at) return false
-    const b = bot.blockAt(new Vec3(at.x, at.y, at.z))
-    if (!b) return false
-    return !CHEST_BLOCKS.includes(b.name)
+    const name = bot.blockAt(new Vec3(at.x, at.y, at.z))?.name
+    return typeof name === 'string' && name.length > 0 && !CHEST_BLOCKS.includes(name)
   } catch (_) {
     return false
   }
@@ -1131,6 +1130,7 @@ function accessibleSupplyChest(bot, at) {
 
 function pickChest(bot, ctx, f, kind) {
   const skipUnverified = kind === 'stone' && stoneChestsBarren(ctx)
+  const checkRemembered = process.env.BOT_BODY === 'baritone' && !f.prepSupply
   const tried = f.chestTried || (f.chestTried = new Set())
   const banks = !f.bankFull && bankCap(bot, kind) > 0 // the keep packed: no bank walk
   const bp = bodyPos(bot)
@@ -1179,6 +1179,7 @@ function pickChest(bot, ctx, f, kind) {
     if (c.bank) {
       if (observed && !stocked) continue
     }
+    if (checkRemembered && c.mem && chestGoneAt(bot, c.at)) continue
     const dist = bp ? Math.hypot(bp.x - c.at.x, bp.z - c.at.z) : 0
     if (c.bank && (dist > require('./explore').TASK_SEARCH_RADIUS || (c.mem && dist > stockpileMod.NEARBY_CHEST_RADIUS))) {
       if (dist <= FAR_CHEST_RADIUS && (!far || dist < far.dist)) far = { ...c, k, dist, far: dist > require('./explore').TASK_SEARCH_RADIUS }
