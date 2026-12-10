@@ -1604,7 +1604,7 @@ describe('stockpile withdraw helpers', () => {
 
   it('withdrawEdible reports null with no food', async () => {
     const { bot, ctx } = chestBot([{ name: 'oak_log', count: 9 }])
-    assert.deepEqual(await stockpile.withdrawEdible(bot, ctx, 5), { got: 0, name: null })
+    assert.deepEqual(await stockpile.withdrawEdible(bot, ctx, 5), { got: 0, name: null, dry: true })
   })
 
   it('a blocked open withdraws nothing and keeps the adoption', async () => {
