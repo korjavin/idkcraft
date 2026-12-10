@@ -497,8 +497,8 @@ function suspend(bot, ctx) {
 function hold(bot, ctx, s, now, reason, retryMs = RETRY_MS) {
   stopWalk(bot, ctx)
   if (s.reason !== reason) console.log(`shaft egress held: ${reason}`)
-  // Park only this state; an opened cap keeps retrying its restore (player builds).
-  if (stuckHold(s, now, reason, retryMs, 'shaft egress') && !s.job?.opened) s.parkUntil = now + PARK_MS
+  // Park only this state. Never wait forever: an opened cap stays in the journal and its restore resumes after the park.
+  if (stuckHold(s, now, reason, retryMs, 'shaft egress')) s.parkUntil = now + PARK_MS
   s.reason = reason
   s.retryAt = now + retryMs
   return true
@@ -1768,4 +1768,4 @@ function tick(bot, ctx, now, covered) {
   return placeSupport(bot, ctx, s, here, now)
 }
 
-module.exports = { tick, suspend, plan, valid, priority, reserved, restoringAtFooting, futureShelterExit, startDirtShelter, shelterEstate }
+module.exports = { tick, suspend, plan, valid, priority, reserved, restoringAtFooting, futureShelterExit, startDirtShelter, shelterEstate, PARK_MS }
