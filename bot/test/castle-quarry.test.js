@@ -145,9 +145,19 @@ test('durable quarry return rejoins its verified tread after coasting onto the l
     const receipt = ctx.castle.quarryEntrance = { ...egress.terrain.stance(bot, entry), world: egress.terrain.identity(bot) }
     let moving = true
     bot.pathfinder.isMoving = () => moving
-    assert.equal(quarry.resume(bot, ctx, 1000), true)
+    // Let each search call visit one node, regardless of runner load.
+    let scanMs = 0
+    st.mock.method(performance, 'now', () => (scanMs += 8))
+    const nextWaypoint = now => {
+      const sent = f.goals.length
+      for (let i = 0; i < 10 && f.goals.length === sent; i++) {
+        assert.equal(quarry.resume(bot, ctx, now), true)
+      }
+      assert.equal(f.goals.length, sent + 1, 'the sliced search issues a return waypoint')
+      return f.goals.at(-1).p
+    }
+    assert.deepEqual(nextWaypoint(1000), tread)
     const first = bot.pathfinder.goal
-    assert.deepEqual(f.goals.at(-1).p, tread)
     bot.entity.position = lip.offset(0.5, 0, kind === 'outside contact' ? 0.31 : 0.2)
     moving = false
     ctx.lastPathStatus = kind === 'failed waypoint' ? 'noPath' : 'success'
@@ -181,8 +191,7 @@ test('durable quarry return rejoins its verified tread after coasting onto the l
       return
     }
     bot.entity.position = tread.offset(0.5, 0, 0.5)
-    assert.equal(quarry.resume(bot, ctx, 1300), true)
-    assert.deepEqual(f.goals.at(-1).p, entry)
+    assert.deepEqual(nextWaypoint(1300), entry)
     assert.equal(ctx.castle.quarryEntrance, receipt)
     bot.entity.position = entry.offset(0.5, 0, 0.5)
     assert.equal(quarry.resume(bot, ctx, 1400), null)
