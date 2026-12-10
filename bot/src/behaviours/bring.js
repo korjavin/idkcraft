@@ -2544,6 +2544,8 @@ async function bring(bot, ctx, target, state) {
     const pp = p.position
     const key = `bring-return:${Math.round(pp.x)},${Math.round(pp.y)},${Math.round(pp.z)}`
     if (o.kind === 'share' && process.env.BOT_BODY === 'baritone') {
+      // A repeated share replaces the order mid-approach: adopt the walk it left.
+      if (!o.shareApproach && bot.pathfinder.goal && ctx.lastGoalKey?.startsWith('bring-return:')) o.shareApproach = bot.pathfinder.goal
       if (o.tossInFlight || (bot.pathfinder.goal && bot.pathfinder.goal !== o.shareApproach)) return
       if (bp.distanceTo(pp) > RETURN_RANGE + 0.5) {
         if (key !== ctx.lastGoalKey || !bot.pathfinder.goal) {

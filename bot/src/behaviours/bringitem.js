@@ -1994,7 +1994,7 @@ function shareToss(bot, ctx, o, retreat) {
         let attempted = false
         let sentItem = false
         try {
-          await tossToRecipient(bot, ctx, o, id, n, retreat && (recipient => {
+          const toss = tossToRecipient(bot, ctx, o, id, n, retreat && (recipient => {
             if (Date.now() >= batchUntil || !shareRetreat.canToss(bot, ctx, o, retreat, recipient)) return false
             // Native throws acquire a pickup delay, so bound the batch
             // from the first slot dispatch and leave time to step clear.
@@ -2002,6 +2002,11 @@ function shareToss(bot, ctx, o, retreat) {
             sentItem = sent = true
             return true
           }))
+          // A slow bridge reply must not hold us on the drop past the batch window.
+          await (retreat ? new Promise((resolve, reject) => {
+            const iv = setInterval(() => { if (Date.now() >= batchUntil) { clearInterval(iv); resolve() } }, 50)
+            Promise.resolve(toss).then(v => { clearInterval(iv); resolve(v) }, e => { clearInterval(iv); reject(e) })
+          }) : toss)
           attempted = !retreat || sentItem
         } catch (_) { /* an earlier stack may have been tossed before this refusal */ }
         if (v2 && ctx.bring !== o) break
@@ -2017,7 +2022,8 @@ function shareToss(bot, ctx, o, retreat) {
     }
     if (v2 && ctx.bring !== o) return
     if (got.length === 0) {
-      refuse(bot, ctx, `could not toss ${(items[0] && items[0].name) || 'items'}`)
+      // A refused retreat toss never moved us; a goal now belongs to a reflex (flee).
+      refuse(bot, ctx, `could not toss ${(items[0] && items[0].name) || 'items'}`, !retreat)
       return
     }
     const one = got.length === 1 && /^1 \S/.test(got[0])

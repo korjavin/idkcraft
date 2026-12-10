@@ -658,7 +658,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
       }
       // Optional loot also yields while a fleet worker owes a return to a
       // still-valid entrance, even if it cannot prove the path this tick.
-      const deferLoot = () => castleQuarry.active(bot, ctx) || castleQuarry.supplyApproachActive(ctx) ||
+      const deferLoot = () => require('./behaviours/share-retreat').busy(ctx) || castleQuarry.active(bot, ctx) || castleQuarry.supplyApproachActive(ctx) ||
         (ctx.castle?.fleetProject && castleQuarry.savedReturnReady(bot, ctx)) ||
         (ctx.castle?.quarryEntrance && ['comehome', 'gocastle', 'lead', 'bring', 'flat', 'deforest'].includes(ctx.body?.owner))
       if (loot.tick(bot, ctx, shaftHeld || urgentFight(state) || !!(state.hostile && state.hostile_distance < 10) || !!ctx.retreat, deferLoot)) {

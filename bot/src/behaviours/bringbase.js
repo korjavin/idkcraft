@@ -99,7 +99,7 @@ function sayHarvestDeficit(bot, o) {
   } catch (_) { /* deficit best-effort */ }
 }
 
-function refuse(bot, ctx, line) {
+function refuse(bot, ctx, line, clearMovement = true) {
   // A recipe order that already gathered or held part of its target delivers
   // partial on sub-failure or budget exhaustion instead of keeping the stock.
   const o = ctx && ctx.bring
@@ -146,7 +146,7 @@ function refuse(bot, ctx, line) {
   if (process.env.BOT_BODY === 'baritone') ctx.bringEnd.reason = String(sub || line || 'refused').slice(0, 120)
   ctx.bring = null
   releaseSmelt(ctx)
-  clearGoal(bot, ctx)
+  if (clearMovement) clearGoal(bot, ctx)
 }
 
 function done(bot, ctx, evidence, clearMovement = true) {
