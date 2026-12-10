@@ -13,7 +13,7 @@ function setup(t) {
   const { client, blocks } = setupFleet(t)
   const c = client(names[0])
   const { bot, ctx, item } = c
-  const movement = bot.pathfinder.movements = { canDig: true, allow1by1towers: true }
+  const movement = bot.pathfinder.movements = { canDig: true, allow1by1towers: true, allowParkour: true }
   bot.inventory.items = () => [item, { name: 'stone_sword', count: 1 }]
   bot.pathfinder.setGoal = function (g) { this.goal = g }
   const placed = [], digs = []
@@ -53,6 +53,127 @@ function setup(t) {
   }
   return { bot, ctx, st, movement, placed, digs, at, blocker, lower, upper, next, stand, pos, put, feet, tick, ticker: c.ticker }
 }
+
+function bedDepartureWorld(t, turned = false) {
+  const f = setup(t)
+  const bed = f.pos(15, 0, 20)
+  const landing = turned ? bed.offset(0, 0, -1) : bed.offset(1, 0, 0)
+  const registry = require('minecraft-data')('26.1.2')
+  const Block = require('prismarine-block')(registry)
+  const read = f.bot.blockAt.bind(f.bot)
+  f.bot.blockAt = p => {
+    const b = read(p)
+    const properties = b.name === 'black_bed' ? { part: p.equals(bed) ? 'foot' : 'head', facing: turned ? 'east' : 'south', occupied: false } : {}
+    const exact = Block.fromProperties(registry.blocksByName[b.name].id, properties, 0)
+    exact.position = b.position
+    return exact
+  }
+  f.put(bed, 'black_bed')
+  f.put(turned ? bed.offset(1, 0, 0) : bed.offset(0, 0, 1), 'black_bed')
+  for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    const p = bed.offset(dx, 0, dz)
+    if (!p.equals(landing)) f.put(p.offset(0, 1, 0), 'bedrock')
+  }
+  f.put(bed.offset(0, -1, 0), 'grass_block')
+  f.put(landing.offset(0, -1, 0), 'grass_block')
+  f.bot.inventory.items = () => [{ name: 'diamond_pickaxe', count: 1 }, { name: 'stone_sword', count: 1 }, { name: 'bread', count: 16 }]
+  f.bot.supportsGuardedDig = true
+  f.bot.entity.onGround = true
+  f.bot.entity.position = bed.offset(0.5, 0.5625, 0.5)
+  return { ...f, bed, landing }
+}
+
+for (const orientation of ['forward', 'turned']) {
+  test('held fleet prep can leave a ' + orientation + ' bed without a funded work option', async t => {
+    const f = bedDepartureWorld(t, orientation === 'turned')
+    assert.equal(await f.tick(), 'castle')
+    const walk = f.ctx.fleetCastleWalk
+    assert.ok(walk?.bedDeparture)
+    assert.equal(walk.goal, f.bot.pathfinder.goal)
+    assert.deepEqual([walk.goal.x, walk.goal.y, walk.goal.z], [f.landing.x, f.landing.y, f.landing.z])
+    assert.equal(f.movement.canDig, false)
+    assert.equal(f.movement.allow1by1towers, false)
+    assert.equal(f.movement.allowParkour, false)
+
+    f.bot.entity.position = f.landing.offset(0.5, 0.15, 0.5)
+    f.bot.entity.onGround = false
+    assert.equal(await f.tick(), 'castle')
+    assert.equal(f.bot.pathfinder.goal, walk.goal)
+    f.feet(f.landing)
+    f.bot.entity.onGround = true
+    assert.equal(await f.tick(), 'castle')
+    assert.equal(f.ctx.fleetCastleWalk, null)
+    assert.equal(f.bot.pathfinder.goal, null)
+    assert.equal(f.bot.blockAt(f.bed).name, 'black_bed')
+    assert.deepEqual(f.digs, [])
+    assert.deepEqual(f.placed, [])
+  })
+}
+
+for (const refuse of ['sleeping', 'non-bed slab', 'occupied landing', 'unsafe drop', 'blocked swept headroom', 'airborne', 'owned goal']) {
+  test('fleet prep declines a bed departure with ' + refuse, async t => {
+    const f = bedDepartureWorld(t)
+    let foreign
+    if (refuse === 'sleeping') f.bot.isSleeping = true
+    if (refuse === 'non-bed slab') {
+      f.put(f.bed, 'stone_slab')
+      f.bot.entity.position = f.bed.offset(0.5, 0.5, 0.5)
+    }
+    if (refuse === 'occupied landing') f.bot.players.peer = { entity: { position: f.landing.offset(0.5, 0, 0.5) } }
+    if (refuse === 'unsafe drop') for (let dy = -1; dy >= -3; dy--) f.put(f.landing.offset(0, dy, 0), 'air')
+    if (refuse === 'blocked swept headroom') f.put(f.landing.offset(0, 2, 0), 'bedrock')
+    if (refuse === 'airborne') f.bot.entity.onGround = false
+    if (refuse === 'owned goal') {
+      f.bot.entity.onGround = false
+      await f.tick()
+      f.bot.entity.onGround = true
+      foreign = { x: 5, y: 64, z: 5 }
+      f.bot.pathfinder.setGoal(foreign)
+      f.bot.pathfinder.isMoving = () => true
+    }
+    await f.tick()
+    assert.equal(f.ctx.fleetCastleWalk?.bedDeparture, undefined)
+    if (foreign) assert.equal(f.bot.pathfinder.goal, foreign)
+    assert.deepEqual(f.digs, [])
+    assert.deepEqual(f.placed, [])
+  })
+}
+
+for (const stop of ['changed floor', 'flat order']) {
+  test('a ' + stop + ' preempts the owned bed waypoint', async t => {
+    const f = bedDepartureWorld(t)
+    await f.tick()
+    const walk = f.ctx.fleetCastleWalk
+    assert.ok(walk?.bedDeparture)
+    if (stop === 'changed floor') f.put(f.landing.offset(0, -1, 0), 'air')
+    else {
+      f.bot.players[owner].entity.position = f.bot.entity.position.offset(3, 0, 0)
+      assert.match(f.ticker.setFlat({ radius: 64, explicit: true, by: owner }), /^scanning/)
+    }
+    if (stop === 'flat order') assert.equal(await f.tick(), 'flat')
+    else await f.tick()
+    assert.equal(f.bot.pathfinder.goal, null)
+    assert.equal(f.ctx.fleetCastleWalk, null)
+    assert.equal(f.bot.blockAt(f.bed).name, 'black_bed')
+    assert.deepEqual(f.digs, [])
+    assert.deepEqual(f.placed, [])
+  })
+}
+
+test('a creeper flee takes over the bed departure goal', async t => {
+  const f = bedDepartureWorld(t)
+  await f.tick()
+  const walk = f.ctx.fleetCastleWalk
+  assert.ok(walk?.bedDeparture)
+  f.bot.entities = { 1: { id: 1, name: 'creeper', type: 'mob', height: 1.7, position: f.bed.offset(-3.5, 0, 0.5) } }
+  assert.equal(await f.tick(), 'flee')
+  assert.equal(f.ctx.fleetCastleWalk, null)
+  assert.ok(f.bot.pathfinder.goal)
+  assert.notEqual(f.bot.pathfinder.goal, walk.goal)
+  assert.equal(f.bot.blockAt(f.bed).name, 'black_bed')
+  assert.deepEqual(f.digs, [])
+  assert.deepEqual(f.placed, [])
+})
 
 test('held fleet prep places successive planned stones from lower, settled footing', async t => {
   const f = setup(t)

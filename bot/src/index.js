@@ -606,6 +606,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
       const storageWalk = inventoryWalk || (!shaftHeld && capacityBankWalk(bot, ctx))
       const guarded = reflexGuards(state, calledBrain, storageWalk, shaftHeld)
       if (guarded || shaftHeld || urgentFight(state)) castleQuarry.stopSupplyApproach(bot, ctx)
+      if (ctx.fleetCastleWalk?.bedDeparture && (guarded || shaftHeld || urgentFight(state))) castleMod.stopStoneWalk(bot, ctx)
       if (guarded) { cancelCapacityBank(bot, ctx); deforest.pause(ctx); unstick.suspend(bot, ctx); enclosed.suspendTemporaryEgress(bot, ctx); return guarded }
       if (playerDefense) {
         const action = standaloneMode.defend(bot, ctx, now())
@@ -1090,9 +1091,9 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
 
   async function ordersDispatch(target, state, decision, calledBrain) {
     castleQuarry.cancelStaleSupplyApproach(bot, ctx)
-    const sideWalk = ctx.fleetCastleWalk
-    if (sideWalk?.sideStone && (sideWalk.project !== ctx.castle || sideWalk.gen !== stepMod.stepGen(ctx) ||
-        ctx.castle?.phase !== 'prep' || ctx.step !== 'castle' || sideWalk.goal !== bot.pathfinder.goal ||
+    const castleWalk = ctx.fleetCastleWalk
+    if ((castleWalk?.sideStone || castleWalk?.bedDeparture) && (castleWalk.project !== ctx.castle || castleWalk.gen !== stepMod.stepGen(ctx) ||
+        ctx.castle?.phase !== 'prep' || ctx.step !== 'castle' || castleWalk.goal !== bot.pathfinder.goal ||
         !require('./behaviours/packroom').ordinaryStorageWork(ctx))) castleMod.stopStoneWalk(bot, ctx)
     if (decision.action === 'fight' || ctx.comehome || ctx.gocastle || ctx.lead || ctx.bring) deforest.pause(ctx)
     // Come-home is an explicit player order like lead: it owns the body

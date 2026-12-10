@@ -1311,9 +1311,15 @@ function fleetPrepChoice(bot, ctx, st, list, now) {
     else if (!existingWait) reason = 'no verified optional fill stance'
   }
   const demand = offer ? 'stone' : independent?.cell?.kind
-  const departure = waiting && !job && demand && !independent?.packCraft && !independent?.continuingCraft &&
-    (offer?.funded || independent?.funded || !fetchHeld(ctx, demand, now)) ? ctx.castlePrep?.departure : null
-  return { cell: null, waiting, reason, independent, job, offer, hooks, departure, access, policy, cells: list }
+  const walk = ctx.fleetCastleWalk
+  const goal = bot.pathfinder?.goal
+  const bedDeparture = !demand && !!ctx.castlePrep?.departure && bedDepartureAllowed(bot, ctx, st) &&
+    (!goal || (walk?.bedDeparture && walk.goal === goal && walk.project === st && walk.gen === stepGen(ctx))) &&
+    /_bed$/.test(nameAt(bot, pos.floored()) || '')
+  const demandedDeparture = demand && !independent?.packCraft && !independent?.continuingCraft &&
+    (offer?.funded || independent?.funded || !fetchHeld(ctx, demand, now))
+  const departure = waiting && !job && (bedDeparture || demandedDeparture) ? ctx.castlePrep?.departure : null
+  return { cell: null, waiting, reason, independent, job, offer, hooks, departure, bedDeparture, access, policy, cells: list }
 }
 
 function plankSpaceAllowed(bot, ctx, p, policy, estates, reserved) {
@@ -3306,7 +3312,8 @@ function menuWord(bot, ctx, now = Date.now()) {
           !(r.job.mode === 'clean' && wallAccess.depends(bot, st, r.job) && !wallAccess.descentStand(bot, ctx, r.job)) &&
           !(r.job.mode === 'use' && local.cell && !local.funded)) return 'clear'
       if (r.departure) {
-        ctx.castleWord = { kind: r.offer ? 'stone' : local.cell.kind, left: r.offer?.left || local.left, prepWait: true }
+        ctx.castleWord = r.bedDeparture ? { word: 'clear', prepWait: true }
+          : { kind: r.offer ? 'stone' : local.cell.kind, left: r.offer?.left || local.left, prepWait: true }
         return 'clear'
       }
       if (r.offer) {
@@ -5366,11 +5373,20 @@ function blockSignature(bot, p) {
   return b?.stateId ?? b?.name
 }
 
+function bedDepartureAllowed(bot, ctx, st) {
+  return require('./packroom').ordinaryStorageWork(ctx) && (!ctx.body || ctx.body.owner === 'work') &&
+    !st.quarryEntrance && !ctx.temporaryEgressGoal && !ctx.retreat && !ctx.inShelter && !ctx.breath &&
+    !(ctx.home?.ownerRequestedBuild && !ctx.home.built) && !bot.isSleeping && !ctx.sleepInFlight && !bot.currentWindow &&
+    !bot.targetDigBlock && !ctx.digInFlight && !ctx.placeInFlight && !ctx.castleBuildFlight &&
+    !ctx.castleFetchInFlight && !ctx.eatInFlight && !ctx.equipInFlight && !ctx.craftInFlight && !ctx.stockpileInFlight
+}
+
 function continuingDeparture(bot, ctx, st, choice, now) {
   const w = ctx.fleetCastleWalk
   const p = bodyPos(bot), to = w.goal
   if (w.project !== st || w.gen !== stepGen(ctx) || ctx.step !== (w.supply ? 'castlefetch' : 'castle') || !ctx.work || ctx.paused || ctx.lead ||
       ctx.body?.owner !== 'work' || bot.isSleeping || to !== bot.pathfinder.goal || now >= w.until ||
+      (w.bedDeparture && !bedDepartureAllowed(bot, ctx, st)) ||
       (now - w.since > 1000 && !bot.pathfinder.isMoving() && ctx.lastPathStatus === 'noPath')) return false
   if (!p || (bot.entity.onGround === true && Math.abs(p.y - to.y) < 0.02 && p.floored().equals(to))) return false
   if (bot.entity.onGround === true && p.floored().equals(w.from.floored()) && !choice?.departure) return false
@@ -5409,15 +5425,17 @@ function supplyDeparture(bot, ctx, supply) {
   return 'moving'
 }
 
-function walkFromSupport(bot, ctx, st, to, now) {
+function walkFromSupport(bot, ctx, st, to, now, bedDeparture = false) {
   if (!ctx.work || ctx.paused || ctx.lead || ctx.body?.owner !== 'work' || bot.isSleeping || bot.entity.onGround !== true ||
+      (bedDeparture && (bot.pathfinder.goal || !bedDepartureAllowed(bot, ctx, st))) ||
       (bot.pathfinder.goal && bot.pathfinder.goal !== ctx.castleGoal && bot.pathfinder.isMoving())) return
   const from = bodyPos(bot).clone(), goal = new goals.GoalBlock(to.x, to.y, to.z)
-  ctx.fleetCastleWalk = { departure: true, project: st, gen: stepGen(ctx), stone: -1, goal, from,
+  ctx.fleetCastleWalk = { departure: true, bedDeparture, project: st, gen: stepGen(ctx), stone: -1, goal, from,
     contact: blockSignature(bot, from.floored()), edgeSupport: to.edgeSupport, floor: blockSignature(bot, to.offset(0, -1, 0)), since: now, until: now + 4000 }
   ctx.castleGoal = goal
   body.claimBody(bot, ctx, 'work', { fleetSiteWalk: true, egressWalk: true })
   bot.pathfinder.setGoal(goal)
+  if (bedDeparture) console.log('castle: stepping off a grounded bed')
 }
 
 const CAP_WAYPOINT_MS = 12000
@@ -5845,11 +5863,12 @@ function castle(bot, ctx) {
       const arrived = arrivedDeparture(bot, ctx, st, departing)
       stopStoneWalk(bot, ctx)
       if (!arrived) { ctx.castlePrep.departureRetryAt = now + OCC_WAIT_MS; return }
+      if (departing.bedDeparture) console.log('castle: grounded off the bed')
       const needed = choice?.offer || choice?.independent
       if (needed && (choice.offer || needed.cell) && !needed.funded) { stepDone(ctx); return }
     }
     if (choice?.departure) {
-      walkFromSupport(bot, ctx, st, choice.departure, now)
+      walkFromSupport(bot, ctx, st, choice.departure, now, choice.bedDeparture)
       return
     }
     if (choice && bot.supportsGuardedDig === true) {
