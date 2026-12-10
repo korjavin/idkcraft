@@ -5476,6 +5476,7 @@ function supplyDeparture(bot, ctx, supply) {
 
 function walkFromSupport(bot, ctx, st, to, now, bedDeparture = false, wallUse = null) {
   if (!ctx.work || ctx.paused || ctx.lead || ctx.body?.owner !== 'work' || bot.isSleeping || bot.entity.onGround !== true ||
+      bot.currentWindow || bot.targetDigBlock || ctx.digInFlight || ctx.placeInFlight ||
       (bedDeparture && (bot.pathfinder.goal || !bedDepartureAllowed(bot, ctx, st))) ||
       (bot.pathfinder.goal && bot.pathfinder.goal !== ctx.castleGoal && bot.pathfinder.isMoving())) return
   const from = bodyPos(bot).clone(), goal = new goals.GoalBlock(to.x, to.y, to.z)
