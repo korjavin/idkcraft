@@ -2079,6 +2079,7 @@ const RELOCATE_WALK_MS = 60000
 function relocateStance(bot, ctx, st, access, policy, now) {
   const cache = ctx.castlePrep, area = cache.stoneWalkArea, pos = bodyPos(bot)
   if (!area || !pos || access.error || policy?.error || bot.entity.onGround !== true) return { why: 'unread' }
+  if (!area.visited.size) return { why: 'invalid-root' } // the departure row repairs the root first
   if (ctx.castleRelocate?.project !== st) ctx.castleRelocate = { project: st, tried: new Set() }
   const tried = ctx.castleRelocate.tried
   const last = cache.relocateScan
