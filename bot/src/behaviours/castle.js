@@ -863,7 +863,8 @@ function scanColumn(bot, x, z, sy, siteTop = SITE_TOP, laid = null, cover = null
       let b = y
       while (b - 1 > sy + 2 && NATURAL_SOLID.has(nameAt(bot, { x, y: b - 1, z }))) b--
       if (b < y && [1, 2, 3].every((d) => passesAt(bot, x, b - d, z))) {
-        for (let s = y; s >= b; s--) if (cover.has?.(`${x},${s},${z}`)) over.push(s)
+        // cover: true (the site search, no plan yet): the whole slab counts as cuts (h0lo.19).
+        for (let s = y; s >= b; s--) if (cover === true || cover.has?.(`${x},${s},${z}`)) over.push(s)
         y = b // the loop resumes under the slab
         continue
       }
@@ -887,6 +888,20 @@ function coreOf(rot, version) {
   }
   coreCache = { key, set }
   return set
+}
+
+// Planned kind by site-relative offset (h0lo.19: the search's overhang cuts), per rot/version.
+const kindsCache = new Map()
+function kindsOf(rot, version) {
+  const bp = blueprint.blueprintOf(version)
+  const key = `${rot | 0},${bp.version}`
+  let m = kindsCache.get(key)
+  if (!m) {
+    m = new Map()
+    for (const c of blueprint.rotatePlan(bp.PLAN, rot | 0, bp.version)) m.set(`${c.dx},${c.dy},${c.dz}`, c.kind)
+    kindsCache.set(key, m)
+  }
+  return m
 }
 
 // Order-time check (g0z.20): the level is the median ground top over the
@@ -939,6 +954,11 @@ function siteEval(bot, site, rot, version, opts = {}) {
       }
       const off = r.top - (sy - 1)
       moved += Math.abs(off)
+      // Overhang slab in planned cells = prep's cuts (h0lo.19), the same rule prep applies.
+      for (const y of r.over || []) {
+        const kind = kindsOf(rot, version).get(`${dx},${y - sy},${dz}`)
+        if (kind && !blueprint.matches(kind, nameAt(bot, { x, y, z }))) moved++
+      }
       if (!worst || Math.abs(off) > Math.abs(worst.off)) worst = { off, x, z }
       if (Math.abs(off) > (inCore ? MAX_DIP : RING_DIP)) {
         n++
