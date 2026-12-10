@@ -19,8 +19,9 @@ const BOT = 'BuilderA'
 const OWNER = 'Alex'
 const XZ = /^(x|z|cx|cz|minX|maxX|minZ|maxZ)$/
 const TRIPLE = /^(-?\d+),(-?\d+),(-?\d+)$/
-const IP = /\b(?:\d{1,3}\.){3}\d{1,3}\b/
-const HOST = /\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:org|com|net|io|dev|cloud|me|ru|de|uk|app|local|lan)\b/i
+const IP = /\b(?:\d{1,3}\.){3}\d{1,3}\b|\b[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,7}\b/i
+const HOST = /\b[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)*\.[a-z][a-z0-9-]*[a-z]\b/i // any dotted name: fail closed
+const WORLD_ID = /spawn:|level:/ // serialized world identities carry the spawn point
 
 // Rebase every x/z in a JSON value by (-ox, -oz) and replace names; strings
 // "x,y,z" (block keys) are rebased too. Returns a new value.
@@ -29,6 +30,7 @@ function rebase(v, ox, oz, names) {
   if (typeof v === 'string') {
     const m = TRIPLE.exec(v)
     if (m) return `${+m[1] - ox},${m[2]},${+m[3] - oz}`
+    if (WORLD_ID.test(v)) return 'replay-world'
     return names[v] ?? v
   }
   if (!v || typeof v !== 'object') return v
@@ -50,6 +52,7 @@ function check(slice, extraNames = []) {
       const m = TRIPLE.exec(v)
       if (m && (Math.abs(+m[1]) > LIMIT || Math.abs(+m[3]) > LIMIT)) bad.push(`${at}: absolute coordinate ${v}`)
       if (IP.test(v)) bad.push(`${at}: IP address`)
+      if (WORLD_ID.test(v)) bad.push(`${at}: world identity`)
       if (HOST.test(v)) bad.push(`${at}: hostname`)
       if (extraNames.includes(v)) bad.push(`${at}: player name`)
       return
@@ -95,8 +98,18 @@ function blockIn(chunk, x, y, z) {
 const nums = s => String(s).split(',').map(Number)
 
 async function capture(o) {
-  const [x1, y1, z1, x2, y2, z2] = nums(o.box)
-  const [ox, oz] = o.origin ? nums(o.origin) : [Math.min(x1, x2), Math.min(z1, z2)]
+  const ints = (s, n, what) => {
+    const v = nums(s)
+    if (v.length !== n || !v.every(Number.isFinite)) throw new Error(`--${what} needs ${n} numbers`)
+    return v.map(Math.floor)
+  }
+  const [x1, y1, z1, x2, y2, z2] = ints(o.box, 6, 'box')
+  const [ox, oz] = o.origin ? ints(o.origin, 2, 'origin') : [Math.min(x1, x2), Math.min(z1, z2)]
+  const span = [Math.abs(x2 - x1), Math.abs(y2 - y1), Math.abs(z2 - z1)].map(d => d + 1)
+  if (span[0] * span[1] * span[2] > 4_000_000) throw new Error('--box is larger than 4M voxels')
+  if ([x1 - ox, x2 - ox, z1 - oz, z2 - oz].some(v => Math.abs(v) > LIMIT)) throw new Error(`--box is more than ${LIMIT} from --origin`)
+  if (!fs.statSync(o.region, { throwIfNoEntry: false })?.isDirectory()) throw new Error('--region is not a directory')
+  const [px, py, pz] = ints(o.pose, 3, 'pose')
   const names = { [o.bot]: BOT }
   if (o.owner) names[o.owner] = OWNER
   const others = o.names ? o.names.split(',').filter(Boolean) : []
@@ -111,7 +124,9 @@ async function capture(o) {
         const rf = path.join(o.region, `r.${x >> 9}.${z >> 9}.mca`)
         if (!regions.has(rf)) regions.set(rf, fs.existsSync(rf) ? fs.readFileSync(rf) : null)
         const buf = regions.get(rf)
-        chunks.set(ck, buf ? await readChunk(buf, x >> 4, z >> 4) : null)
+        const chunk = buf && await readChunk(buf, x >> 4, z >> 4)
+        if (!chunk) throw new Error(`chunk ${ck} is not saved (missing terrain is not air)`)
+        chunks.set(ck, chunk)
       }
       for (let y = Math.min(y1, y2); y <= Math.max(y1, y2); y++) {
         const n = blockIn(chunks.get(ck), x, y, z)
@@ -119,7 +134,6 @@ async function capture(o) {
       }
     }
   }
-  const [px, py, pz] = nums(o.pose)
   let memory = null
   if (o.memory) {
     const doc = JSON.parse(fs.readFileSync(o.memory, 'utf8'))
@@ -131,7 +145,7 @@ async function capture(o) {
   const slice = {
     rebased: true,
     box: { min: { x: Math.min(x1, x2) - ox, y: Math.min(y1, y2), z: Math.min(z1, z2) - oz }, max: { x: Math.max(x1, x2) - ox, y: Math.max(y1, y2), z: Math.max(z1, z2) - oz } },
-    pose: { x: px - ox, y: py, z: pz - oz },
+    pose: { x: px - ox + 0.5, y: py, z: pz - oz + 0.5 }, // the voxel's centre
     pack, memory, blocks,
   }
   const bad = check(slice, Object.keys(names))
@@ -139,7 +153,7 @@ async function capture(o) {
   const dir = process.env.WORLD_REPLAY_DIR
   if (!dir) throw new Error('WORLD_REPLAY_DIR is not set (slices never live in the repo)')
   const out = path.join(dir, path.basename(o.out).replace(/(\.json)?$/, '.json'))
-  fs.writeFileSync(out, JSON.stringify(slice) + '\n')
+  fs.writeFileSync(out, JSON.stringify(slice) + '\n', { flag: 'wx' }) // never overwrite (the source memory may sit there)
   return out
 }
 
@@ -147,6 +161,7 @@ async function capture(o) {
 async function replay(slice, minutes = 10) {
   const bad = check(slice)
   if (bad.length) throw new Error(`sanitizer refused the slice:\n  ${bad.slice(0, 20).join('\n  ')}`)
+  if (!Number.isFinite(minutes) || minutes * 60 < 1 || minutes > 24 * 60) throw new Error('--minutes must be between 1/60 and 1440')
   const { setup, names, key } = require('../test/fixtures/fleet-castle')
   const { solid, standable } = require('../test/fixtures/terrain')
   const { worldKey } = require('../src/memory-location')
@@ -163,7 +178,8 @@ async function replay(slice, minutes = 10) {
   try {
     const { client, blocks, dir } = setup({ after: fn => cleanups.push(fn) })
     const name = (x, y, z) => blocks.get(`${x},${y},${z}`) || terrain(x, y, z)
-    let now = 1_800_000_000_000
+    // Captured memory runs at its own save time, so its backoffs and marks are as fresh as they were.
+    let now = Number.isFinite(slice.memory?.savedAt) ? slice.memory.savedAt : 1_800_000_000_000
     let seed = 1
     mock(Math, 'random', () => (seed = (seed * 16807) % 2147483647) / 2147483647)
     mock(Date, 'now', () => now)
@@ -185,10 +201,19 @@ async function replay(slice, minutes = 10) {
       return b
     }
     bot.dig = async b => { blocks.set(key(b.position), 'air') }
-    if (slice.pack?.length) {
-      Object.assign(w.item, slice.pack[0])
-      const rest = slice.pack.slice(1)
-      bot.inventory.items = () => [w.item, ...rest]
+    if (Array.isArray(slice.pack)) { // the held stack is the one placed and consumed
+      const stacks = slice.pack.map(s => ({ ...s }))
+      let held = stacks[0]
+      bot.inventory.items = () => stacks.filter(s => s.count > 0)
+      bot.equip = async it => { held = stacks.find(s => s.name === (it?.name ?? it)) || held }
+      bot.placeBlock = async (ref, face) => {
+        const at = ref.position.plus(face)
+        if (!held || held.count <= 0) throw new Error('nothing in hand')
+        if (solid(bot.blockAt(at).name)) throw new Error('occupied')
+        bot.placed.push(at)
+        blocks.set(key(at), held.name)
+        held.count--
+      }
     }
     const landing = t => {
       for (let dy = 0; dy <= 6; dy++) {
@@ -213,7 +238,14 @@ async function replay(slice, minutes = 10) {
       if (to) bot.entity.position = to.offset(0.5, 0, 0.5)
     }
     if (slice.memory) {
-      fs.writeFileSync(path.join(dir, names[0] + '.json'), JSON.stringify({ ...slice.memory, world: worldKey(bot) }))
+      const doc = { ...slice.memory, world: worldKey(bot) }
+      // The shared project file is not in the slice: resume a fleet castle as this worker's own.
+      if (doc.fleetCastle && !doc.castle) {
+        const { fleetProject, fleetId, world, dimension, ...own } = doc.fleetCastle // eslint-disable-line no-unused-vars
+        doc.castle = own
+        delete doc.fleetCastle
+      }
+      fs.writeFileSync(path.join(dir, names[0] + '.json'), JSON.stringify(doc))
       w.restore()
     }
     if (!ctx.castle) {
