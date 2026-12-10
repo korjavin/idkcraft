@@ -2437,6 +2437,8 @@ async function bring(bot, ctx, target, state) {
         }
         const isSapDrop = o.drop && (o.drop.endsWith('_sapling') || o.drop === 'mangrove_propagule' || o.drop === 'azalea' || o.drop === 'flowering_azalea')
         if (tool && tool.name === 'shears' && isSapDrop) tool = null
+        // h0lo.37: silk touch drops stone, not cobble — use a plain pick when one is held.
+        if (o.drop === 'cobblestone' && itemMod.isSilk(tool)) tool = itemMod.plainPick(bot) || tool
         if (tool && typeof bot.equip === 'function' && (process.env.BOT_BODY !== 'baritone' || ctx.internalTool || !toolPrep.requirement(block))) await bot.equip(tool, 'hand')
         const held = bot.heldItem
         if (held && held.name === 'shears' && isSapDrop) {
@@ -2580,7 +2582,7 @@ async function bring(bot, ctx, target, state) {
         refuse(bot, ctx, `could not toss ${o.drop}`)
         return
       }
-      const n = Math.min(o.have, o.want)
+      const n = Math.min(o.have, o.giveWant || o.want) // h0lo.37: a cobble mine on top of the pack gives only the order
       o.tossInFlight = true
       void (async () => {
         const v2 = process.env.BOT_BODY === 'baritone'
@@ -2718,6 +2720,8 @@ module.exports.planGap = itemMod.planGap
 module.exports.recipeCaps = itemMod.recipeCaps
 module.exports.setRecipeSource = itemMod.setRecipeSource
 module.exports.canRecipeFallback = itemMod.canRecipeFallback
+module.exports.openCobbleMine = itemMod.openCobbleMine
+module.exports.plainPick = itemMod.plainPick
 module.exports.resolveArmorTrim = itemMod.resolveArmorTrim
 module.exports.TRIM_STRUCTURES = itemMod.TRIM_STRUCTURES
 module.exports.startRecipeFallback = itemMod.startRecipeFallback

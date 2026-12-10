@@ -544,6 +544,26 @@ function createOrders(box) {
         }
         if (cPlan.fail === 'no-table') return cPlan.line
       }
+      // h0lo.37: no chest to check — cobble/stone is mined, never refused or asked of the model.
+      if (resolved && !worldFallback) {
+        const co = {
+          kind: 'item', name: resolved.family, names: resolved.names, want: need, by,
+          items: [], drop: null, have: 0, packBase: bringMod.packCounts(bot), phase: 'craft', announced: true,
+        }
+        const prev = ctx.bring
+        ctx.bring = co // installed first: the pickaxe rung may refuse through ctx.bring
+        const cline = bringMod.openCobbleMine(bot, ctx, co)
+        if (cline) {
+          if (ctx.lead) { ctx.lead = null; ctx.leadTargetGone = 0 }
+          ctx.unseenTicks = 0
+          ctx.resumeWork = false
+          clearStuck()
+          homeMod.releaseMeet(bot, ctx)
+          ctx.paused = false
+          return cline === true ? 'getting a pickaxe to mine stone' : cline
+        }
+        ctx.bring = prev
+      }
       const res = findNearest(bot, name)
       if (res === 'unknown' || (resolved && !worldFallback)) {
         if (!resolved) return `unknown item: ${name}`

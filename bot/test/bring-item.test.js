@@ -387,6 +387,45 @@ describe('bring me <item> from the chest (idkcraft-did.1)', () => {
     assert.ok(!bot.lines.some((l) => l.includes('no recipe')), `lines: ${bot.lines}`)
   })
 
+  it('h0lo.37: no home chest still mines; the pack reserve is never part of the give', () => {
+    const bot = mockBot({ items: [{ name: 'stone_pickaxe', count: 1 }, { name: 'cobblestone', count: 30 }], playerPos: pos(30, 64, 0) })
+    const ticker = tickerFor(bot)
+    const ctx = bot._tickerCtx
+    handleChat(bot, ticker, 'P', 'bring me cobblestone 5')
+    assert.ok(ctx.bring, `lines: ${bot.lines}`)
+    assert.equal(ctx.bring.kind, 'block')
+    assert.equal(ctx.bring.drop, 'cobblestone')
+    assert.equal(ctx.bring.want, 35, 'mines 5 on top of the 30 held')
+    assert.equal(ctx.bring.giveWant, 5, 'tosses only the order')
+    assert.ok(!bot.lines.some((l) => l.includes('no recipe')), `lines: ${bot.lines}`)
+  })
+
+  it('h0lo.37: no pickaxe crafts a wooden one first, then mines', () => {
+    const bot = mockBot({ playerPos: pos(30, 64, 0) }) // the mock has no recipes: the craft itself refuses
+    const ctx = { bring: null }
+    const o = { kind: 'item', name: 'cobblestone', names: ['cobblestone'], want: 5, by: 'P', self: true }
+    assert.equal(bring.openCobbleMine(bot, ctx, o), true)
+    assert.ok(o.cobbleReturn, 'the cobble order waits behind the pickaxe')
+    assert.equal(o.toolName, 'wooden_pickaxe')
+    // the pickaxe lands: the tool rung resumes the cobble mine
+    bot._items.push({ name: 'wooden_pickaxe', count: 1 })
+    bring.ensureTool(bot, ctx, o, 'wooden_pickaxe')
+    assert.equal(o.kind, 'block')
+    assert.equal(o.name, 'stone')
+    assert.equal(o.drop, 'cobblestone')
+    assert.equal(o.want, 5)
+  })
+
+  it('h0lo.37: a silk-touch-only kit mines stone (the drop it gets)', () => {
+    const bot = mockBot({ items: [{ name: 'diamond_pickaxe', count: 1, enchants: [{ name: 'silk_touch', lvl: 1 }] }], playerPos: pos(30, 64, 0) })
+    const ticker = tickerFor(bot)
+    const ctx = bot._tickerCtx
+    handleChat(bot, ticker, 'P', 'bring me cobblestone 5')
+    assert.equal(ctx.bring && ctx.bring.drop, 'stone', `lines: ${bot.lines}`)
+    bot._items.push({ name: 'stone_pickaxe', count: 1 })
+    assert.equal(bring.plainPick(bot).name, 'stone_pickaxe', 'a plain pick is preferred when held')
+  })
+
   it('a chest lost mid-order refuses with the item reason', async () => {
     const bot = mockBot({ chest: [{ name: 'white_wool', count: 5 }], playerPos: pos(30, 64, 0) })
     const ticker = tickerFor(bot)

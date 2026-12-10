@@ -216,6 +216,13 @@ describe('castle night-shelter dirt floor (vmzq.31)', () => {
     assert.ok(castleMod.findItem(botWith(pack(0, 25)), 'stone'), '25 lays one')
   })
 
+  it('h0lo.37: a failing castlefetch lets the castle lay carried stone down to the shelter floor', () => {
+    const ctx = { stepFail: { castlefetch: { status: 'failed:unreachable' } } }
+    const mixed = [{ name: 'cobblestone', count: 13 }, { name: 'stone', count: 10 }] // prod bot5 pack
+    assert.equal(castleMod.usable(botWith(mixed), 'stone'), 0, 'fetch fine: the buffer holds')
+    assert.equal(castleMod.usable(botWith(mixed), 'stone', ctx), 23 - castleMod.SHELTER_RESERVE)
+  })
+
   it('prep fill with only floor dirt reads stone-none, routing to castlefetch', () => {
     // Prep phase, one fill owed (a hole at the footprint corner): at the
     // floor the word is the material word (fetch more), never 'clear'.
