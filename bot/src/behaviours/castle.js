@@ -1327,7 +1327,7 @@ function fleetPrepChoice(bot, ctx, st, list, now, measure = readUntimed) {
   let accessHold = null
   const optionals = []
   // Blocker facts for the clear-blocker probe row (h0lo.6); this read's counts only.
-  const blockers = { clearable: 0, retired: 0 }
+  const blockers = { clearable: 0, retired: 0, held: [] }
   if (ctx.castlePrep) ctx.castlePrep.blockers = blockers
   for (const c of candidates) {
     // Share equivalent nearby work without depending on peers being online.
@@ -1367,6 +1367,11 @@ function fleetPrepChoice(bot, ctx, st, list, now, measure = readUntimed) {
         continue
       }
     }
+    // h0lo.22: a required cell waiting only on its own hold (no live deny) is
+    // lifted by the clear-blocker row (a clearable yard cell then takes the clearance
+    // path, which stows foreign blocks nearby); item holders keep their deny.
+    if (why && !c.optionalYard && !cap && hold?.until > now && !hold.retired &&
+        (!c.prepWait?.why || (PERMANENT_PREP.has(c.prepWait.why) && prepClearable(c, b)))) blockers.held.push(bkey(st, c.idx))
     let stance
     if (!why && cap) {
       why = capSiteDeny(bot, guard, c, policy)
@@ -6179,6 +6184,10 @@ function castle(bot, ctx, _target, _state, measure = readUntimed) {
       const live = request.project === st && request.gen === stepGen(ctx)
       const take = live && request.id === 'departure' && choice?.waiting && !choice.job && !choice.departure && ctx.castlePrep?.departure
       if (take) choice.departure = ctx.castlePrep.departure
+      // h0lo.22: lift held cells once per request; the next read digs them under the usual guards and strike ladder.
+      const held = live && request.id === 'clear-blocker' ? ctx.castlePrep?.blockers?.held || [] : []
+      for (const k of held) if (st.blocked?.[k] && !st.blocked[k].retired) delete st.blocked[k]
+      if (held.length) console.log(`castle prep lifted ${held.length} held cell(s)`)
       console.log(`castle prep request ${request.id} ${!live ? 'stale' : take ? 'departure' : 'default-order'}`)
       if (take) {
         walkFromSupport(bot, ctx, st, choice.departure, now, false, choice.wallUse)
@@ -6367,6 +6376,7 @@ accessRow('wall-access', p => p.wallDenial === 'offer' ? { feasible: true, why: 
 accessRow('departure', p => p.bedDeparture ? { feasible: true, why: 'bed-exit', cost: null, gain: null } : p.departure ?{ feasible: true, why: p.departure.repair ? 'root-repair' : 'support', cost: null, gain: null }
   : { feasible: false, why: p.departureRetryAt > Date.now() ? 'retry-hold' : 'none' })
 accessRow('clear-blocker', p => p.blockers?.clearable ? { feasible: true, why: 'clearable', cost: null, gain: p.blockers.clearable }
+  : p.blockers?.held?.length ? { feasible: true, why: 'held', cost: null, gain: p.blockers.held.length }
   : { feasible: false, why: !p.blockers ? 'unread' : p.blockers.retired ? 'retired' : 'none' })
 // relocate-stance (h0lo.8): the castle default walks it; start only re-requests the castle tick.
 accessRow('relocate-stance', p => p.relocate?.to ? { feasible: true, why: `side-${p.relocate.side}`, cost: p.relocate.cost, gain: p.relocate.gain }

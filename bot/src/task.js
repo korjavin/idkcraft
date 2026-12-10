@@ -1850,10 +1850,10 @@ function genericTick(bot, ctx, now = Date.now(), waitOnly = false) {
   }
 }
 // h0lo.7: at a keyed fleet prep wait the round's table is the probe registry
-// (prep + access rows), probed fresh. Keyless keeps today's generic table.
+// (prep + access rows), probed fresh. h0lo.22: keyless too (its stub takes the top feasible row).
 function prepWaitVerdicts(bot, ctx) {
   // The wait record, not idleWhy (index.js clears that when it logs the decision).
-  if ((ctx.wait || ctx.waitPrev)?.reason !== 'fleet-prep-wait' || require('./brain').plannerName(ctx.brain) !== 'jev') return null
+  if ((ctx.wait || ctx.waitPrev)?.reason !== 'fleet-prep-wait') return null
   const goal = require('./goal')
   const result = goal.fleetPrepResult(bot, ctx)
   if (!result) return null

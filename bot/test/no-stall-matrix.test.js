@@ -164,7 +164,8 @@ for (const profile of ROWS) {
     assert.ok(r.castle, `fixture error: ${profile} never got a castle site`)
     if (profile !== 'prep' || process.env.GOLDEN_UPDATE) return
     assert.ok(r.prepRounds.length > 0, 'prep: no keyed round at the fleet prep wait')
-    for (const l of r.prepRounds) assert.match(l, / by=(jev|only) | by=none choice=none .*why=no-option /)
+    // h0lo.22: the held prep cell is a feasible clear-blocker row, so the keyed round picks it.
+    for (const l of r.prepRounds) assert.match(l, / by=(jev|only) choice=clear-blocker /)
     const base = JSON.parse(fs.readFileSync(BASELINE, 'utf8')).prep.idle['fleet-prep-wait']
     assert.ok((r.idle['fleet-prep-wait'] || 0) <= base, `prep: jev fleet-prep-wait ${r.idle['fleet-prep-wait']}s > keyless ${base}s`)
   })
