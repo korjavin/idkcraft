@@ -314,13 +314,37 @@ function plainSteps(bot, ctx, kind = null) {
   })
 }
 
+// Feasible castle-effect rows at a fleet prep wait (8hpy.14): the acquire
+// and far-fetch legs the option table already probes, each with the held
+// stone against its reserve. The in-site chain (supply, pick, bank) runs
+// before the wait in goal.decide, so it is never a row here.
+const PREP_ROW = /^(acquire-|castlefetch-far$)/
+function prepRows(bot, ctx, logSkip = null) {
+  // Keyless (stub, no plan()) keeps the single wait row and its scan budget.
+  if (!ctx || !ctx.brain || typeof ctx.brain.plan !== 'function') return []
+  let stock = ''
+  try {
+    const castle = require('./behaviours/castle')
+    stock = ` [stone ${castle.held(bot, 'stone')}/${castle.reserveOf('stone')}]`
+  } catch (_) { /* measured facts best-effort */ }
+  try {
+    return goalOptions(bot, ctx, 'castle', logSkip, true)
+      .filter((o) => PREP_ROW.test(o.id))
+      .map((o) => ({ ...o, prep: true, criterion: o.criterion + stock }))
+  } catch (_) {
+    return []
+  }
+}
+
 // Full option list for a goal kind. `logSkip` collects unavailable reasons
 // (the caller logs them). Returns [{ id, step, unlock, criterion }].
-function goalOptions(bot, ctx, kind, logSkip = null) {
-  const prep = kind === 'castle' && require('./goal').fleetPrepResult(bot, ctx)
+function goalOptions(bot, ctx, kind, logSkip = null, prepOnly = false) {
+  const prep = !prepOnly && kind === 'castle' && require('./goal').fleetPrepResult(bot, ctx)
   if (prep) {
     const action = prep.state === 'searching' ? 'continue the bounded local work search' : 'recheck local prep and structural access'
-    return [{ id: 'castle', step: 'castle', unlock: null, criterion: `${action} (${prep.reason})` }]
+    const wait = { id: 'castle', step: 'castle', unlock: null, criterion: `${action} (${prep.reason})` }
+    // 8hpy.14: the wait row first (the keyless/deterministic answer), then the measured castle-effect rows.
+    return String(process.env.STALL_DECIDE || '') === '0' ? [wait] : [wait, ...prepRows(bot, ctx, logSkip)]
   }
   const out = []
   const skip = (id, why) => {
@@ -329,7 +353,7 @@ function goalOptions(bot, ctx, kind, logSkip = null) {
     } catch (_) { /* skip best-effort */ }
   }
   const isOrder = kind === 'bring' || kind === 'comehome' || kind === 'gocastle' || kind === 'lead' || kind === 'flat'
-  const isWork = kind === 'castle' || kind === 'house'
+  const isWork = !prepOnly && (kind === 'castle' || kind === 'house')
 
   if (isWork) {
     for (const p of plainSteps(bot, ctx, kind)) out.push(p)
@@ -492,7 +516,7 @@ function goalOptions(bot, ctx, kind, logSkip = null) {
   }
 
   // house-build / house-beds: ONE house step with the solo castle veto lifted.
-  if (kind === 'castle' && !sharedCastleFirst(ctx)) {
+  if (kind === 'castle' && !prepOnly && !sharedCastleFirst(ctx)) {
     for (const hs of ['build', 'beds']) {
       if (!registered(hs)) {
         skip(`house-${hs}`, `${hs} off`)
@@ -613,4 +637,4 @@ function planInstructions(kind, ctx, done, total) {
   return PLAN_INSTRUCTIONS
 }
 
-module.exports = { goalOptions, planInstructions, flatSummary, rememberedPast, castleFarCandidate, ownerOnline }
+module.exports = { goalOptions, prepRows, planInstructions, flatSummary, rememberedPast, castleFarCandidate, ownerOnline }

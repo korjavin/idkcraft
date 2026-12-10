@@ -3954,24 +3954,31 @@ async function decide(bot, ctx, timing) {
     const bank = !capacityOrder && prepResult?.state === 'exhausted' &&
       choosePrepFullBank(bot, ctx, facts, prev, status, finished, text)
     if (bank) return bank
-    if (prev !== 'castle' || finished || ctx.stepPick?.source !== 'fleet-prep-wait') {
-      // The castle wait issues no path of its own to replace an exploration walk.
-      if (prev && prev !== 'castle' && bot.pathfinder?.goal) {
-        bot.pathfinder.setGoal(null)
-        ctx.lastGoalKey = ''
+    // 8hpy.14: a live stall-chooser pin on a castle-effect row leaves the wait
+    // for the ordinary commit path, only while the row is still offered now.
+    const c = ctx.goal?.commit
+    const pinned = c && Date.now() < c.until && /^(acquire-|castlefetch-far$)/.test(c.optionId || '') &&
+      require('./goal-options').prepRows(bot, ctx).some((o) => o.id === c.optionId)
+    if (!pinned) {
+      if (prev !== 'castle' || finished || ctx.stepPick?.source !== 'fleet-prep-wait') {
+        // The castle wait issues no path of its own to replace an exploration walk.
+        if (prev && prev !== 'castle' && bot.pathfinder?.goal) {
+          bot.pathfinder.setGoal(null)
+          ctx.lastGoalKey = ''
+        }
+        applyChoice(bot, ctx, facts, { step: 'castle', source: 'fleet-prep-wait', fsm: 'castle' }, prev, finished, 'prep-blocked', text)
+        delete ctx.stepPick.workUntil // new material/access is reconsidered on the next tick
       }
-      applyChoice(bot, ctx, facts, { step: 'castle', source: 'fleet-prep-wait', fsm: 'castle' }, prev, finished, 'prep-blocked', text)
-      delete ctx.stepPick.workUntil // new material/access is reconsidered on the next tick
+      // Every alternate above returned nothing this tick; name why from values already in hand.
+      const alts = [`supply:no:${prepResult?.reason || 'unread'}`,
+        `pick:no:${capacityOrder ? 'capacity-order' : prepResult?.reason === 'no-guarded-pickaxe' ? 'unplanned' : 'not-checked'}`,
+        `bank:no:${capacityOrder ? 'capacity-order' : prepResult?.state !== 'exhausted' ? 'not-exhausted' : 'unavailable'}`,
+        `wall:${ctx.castlePrep?.wallDenial === 'offer' ? 'yes' : `no:${ctx.castlePrep?.wallDenial || 'unread'}`}`,
+        `departure:${ctx.castlePrep?.departure ? 'yes' : 'no'}`].join(',')
+      reportFleetPrep(bot, ctx, prepResult, alts)
+      ctx.idleWhy = 'fleet-prep-wait'
+      return { action: 'castle', sprint: false, source: 'goal-fsm' }
     }
-    // Every alternate above returned nothing this tick; name why from values already in hand.
-    const alts = [`supply:no:${prepResult?.reason || 'unread'}`,
-      `pick:no:${capacityOrder ? 'capacity-order' : prepResult?.reason === 'no-guarded-pickaxe' ? 'unplanned' : 'not-checked'}`,
-      `bank:no:${capacityOrder ? 'capacity-order' : prepResult?.state !== 'exhausted' ? 'not-exhausted' : 'unavailable'}`,
-      `wall:${ctx.castlePrep?.wallDenial === 'offer' ? 'yes' : `no:${ctx.castlePrep?.wallDenial || 'unread'}`}`,
-      `departure:${ctx.castlePrep?.departure ? 'yes' : 'no'}`].join(',')
-    reportFleetPrep(bot, ctx, prepResult, alts)
-    ctx.idleWhy = 'fleet-prep-wait'
-    return { action: 'castle', sprint: false, source: 'goal-fsm' }
   }
   if (ctx.idleWhy === 'fleet-prep-wait' || ctx.idleWhy === 'castle-surface-route') ctx.idleWhy = null
   const order = orderedWork(ctx)

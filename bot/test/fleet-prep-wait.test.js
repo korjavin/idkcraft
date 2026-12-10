@@ -340,3 +340,62 @@ test('blocked prep takes a proved project supply leg and returns it to ordinary 
   assert.equal((await goal.decide(bot, ctx)).action, 'castle')
   assert.equal(ctx.idleWhy, 'fleet-prep-wait')
 })
+
+// idkcraft-8hpy.14: JEV chooses among measured castle-effect rows at a prep wait.
+function prepRow(t, ctx, answer) {
+  const fetch = require('../src/behaviours/castlefetch')
+  t.mock.method(fetch, 'demand', () => ({ kind: 'stone' }))
+  t.mock.method(fetch, 'acquireItem', () => 'cobblestone')
+  t.mock.method(goal, 'acquireWhy', () => null)
+  const asks = []
+  ctx.brain = { plan: async req => { asks.push(Object.keys(req.criteria)); return answer() } }
+  return asks
+}
+
+test('a keyed prep wait offers the measured acquire row, JEV pins it and decide leaves the wait (8hpy.14)', async t => {
+  const { bot, ctx } = fleet(t)
+  const asks = prepRow(t, ctx, () => ({ step: 'acquire-cobblestone', confidence: 0.9, source: 'jev' }))
+  assert.equal((await goal.decide(bot, ctx)).action, 'castle')
+  const opts = goalOptions(bot, ctx, 'castle')
+  assert.deepEqual(opts.map(o => o.id), ['castle', 'acquire-cobblestone'])
+  assert.match(opts[1].criterion, /\[stone \d+\/\d+\]$/)
+  const start = Date.now()
+  for (let i = 0; i <= 20 && !ctx.goal?.commit; i++) {
+    task.taskTick(bot, ctx, start + i * 10000)
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  assert.ok(asks[0].includes('castle') && asks[0].includes('acquire-cobblestone'))
+  assert.equal(ctx.goal.commit.optionId, 'acquire-cobblestone')
+  const lines = console.log.mock.calls.map(c => c.arguments[0])
+  assert.ok(lines.some(l => /^stall decide goal=castle .*by=jev choice=acquire-cobblestone .*options=\[.*acquire-cobblestone/.test(l)))
+  ctx.goal.commit.until = Date.now() + 60000
+  ctx.idleWhy = null
+  await goal.decide(bot, ctx)
+  assert.notEqual(ctx.idleWhy, 'fleet-prep-wait', 'the pinned row leaves the wait')
+  // Stale row: the pin no longer offered falls back to the wait in the same tick.
+  require('../src/behaviours/castlefetch').acquireItem.mock.mockImplementation(() => null)
+  assert.equal((await goal.decide(bot, ctx)).action, 'castle')
+  assert.equal(ctx.idleWhy, 'fleet-prep-wait')
+  // The window's measured delta lands on the existing outcome line.
+  task.taskTick(bot, ctx, ctx.goal.commit.until + 1000)
+  assert.ok(console.log.mock.calls.some(c => /^stall outcome goal=castle choice=acquire-cobblestone progress=/.test(c.arguments[0])))
+})
+
+test('keyless, STALL_DECIDE=0 and zero rows keep the single paused wait row (8hpy.14)', async t => {
+  const { bot, ctx } = fleet(t)
+  const asks = prepRow(t, ctx, () => ({ step: 'acquire-cobblestone', confidence: 0.9, source: 'jev' }))
+  await goal.decide(bot, ctx)
+  const prev = process.env.STALL_DECIDE
+  process.env.STALL_DECIDE = '0'
+  t.after(() => { if (prev === undefined) delete process.env.STALL_DECIDE; else process.env.STALL_DECIDE = prev })
+  assert.deepEqual(goalOptions(bot, ctx, 'castle').map(o => o.id), ['castle'])
+  delete process.env.STALL_DECIDE
+  require('../src/behaviours/castlefetch').acquireItem.mock.mockImplementation(() => null)
+  const start = Date.now()
+  for (let i = 0; i <= 20; i++) task.taskTick(bot, ctx, start + i * 10000)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(asks.length, 0, 'no rows: no JEV call')
+  assert.equal(ctx.task.castle.stallMs, 0)
+  ctx.brain = null
+  assert.deepEqual(goalOptions(bot, ctx, 'castle').map(o => o.id), ['castle'])
+})

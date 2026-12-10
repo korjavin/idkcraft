@@ -2244,6 +2244,24 @@ function clearPlan(state) {
 // grace stamps (grants this episode + floor + run tracking), the plan-B
 // phase, and the low-confidence streak for the deterministic fallback
 // (vmzq.28: count + goal identity it belongs to).
+// Fleet prep wait chooser (8hpy.14): with a JEV plan() and at least one
+// feasible castle-effect row the castle clocks run, so a flat wait opens a
+// stall round over [castle wait, rows]. Keyless, STALL_DECIDE=0, no rows or
+// the round cap reached keep the old paused wait (no call, no park).
+const PREP_ROWS_CACHE_MS = 5000
+function prepChooserOpen(bot, ctx, state, now) {
+  if (!stallDecideOn() || !ctx.brain || typeof ctx.brain.plan !== 'function') return false
+  if (state && state.wd && (state.wd.rounds || 0) >= goalMaxRounds()) return false
+  const c = ctx.prepRowsSeen
+  if (c && now - c.at < PREP_ROWS_CACHE_MS) return c.n > 0
+  const n = require('./goal-options').prepRows(bot, ctx).length
+  ctx.prepRowsSeen = { at: now, n }
+  return n > 0
+}
+function prepCommit(c) {
+  return !!(c && typeof c.optionId === 'string' && /^(acquire-|castlefetch-far$)/.test(c.optionId))
+}
+
 function wdOf(state) {
   try {
     if (!state.wd || typeof state.wd !== 'object') {
@@ -4150,7 +4168,7 @@ function taskTick(bot, ctx, now = Date.now()) {
     // Commitment window accounting first (vmzq.21): preempts and pauses
     // apply on every tick, eligible or not, active task or none.
     try {
-      if ((prepWait || surfaceReturn) && ctx.goal?.commit?.kind === 'castle') {
+      if ((prepWait || surfaceReturn) && ctx.goal?.commit?.kind === 'castle' && !(prepWait && prepCommit(ctx.goal.commit))) {
         const why = surfaceReturn ? 'preempted:surface-return' : `preempted:prep-wait:${prepWait.state}`
         endCommit(bot, ctx, kind, t[kind], ctx.goal.commit, why, now)
       } else commitTickTop(bot, ctx, now)
@@ -4290,7 +4308,7 @@ function taskTick(bot, ctx, now = Date.now()) {
     }
 
     const state = t[kind]
-    if (prepWait || surfaceReturn) {
+    if (surfaceReturn || (prepWait && !prepChooserOpen(bot, ctx, state, now))) {
       // A geometry wait has its own live retry in castle. Disown earlier
       // asynchronous stall choices and pause the clocks that could park it.
       clearPlan(state)
