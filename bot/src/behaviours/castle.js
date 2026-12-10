@@ -254,6 +254,25 @@ function done(bot, c) {
   return blueprint.matches(c.kind, nameAt(bot, c))
 }
 
+// h0lo.21: open wood cells left in the whole blueprint (cached 30 s on ctx),
+// so a stone phase can stock wood ahead (goal-options stock-ahead gate).
+// n: plank-equivalents (a frame cell needs a whole log = 4); logs: frame cells.
+// shortcut: other wood cells count one plank (doors/chests cost more), upgrade if stocking runs short.
+const WOOD_AHEAD_KINDS = ['planks', 'door', 'fence', 'chest', 'frame'] // goal-options WOOD_FETCH_KINDS
+function woodAhead(bot, ctx, st, now) {
+  const c = ctx.castleWoodAhead
+  if (c && c.st === st && now - c.at < 30000) return
+  let n = 0
+  let logs = 0
+  try {
+    for (const o of blueprint.absPlan(st.site, st.rot, st.blueprintVersion).cells) {
+      if (!WOOD_AHEAD_KINDS.includes(o.kind) || done(bot, o)) continue
+      if (o.kind === 'frame') { logs++; n += 4 } else n++
+    }
+  } catch (_) { n = 0; logs = 0 }
+  ctx.castleWoodAhead = { st, at: now, n, logs }
+}
+
 function fleetWorking(bot, ctx, st) {
   return ctx.castle === st && !ctx.paused && !st.parked && fleetCastle.isCurrent(bot, st)
 }
@@ -3469,6 +3488,7 @@ function menuWord(bot, ctx, now, measure) {
     console.log(`castle phase=${st.phase} at ${st.site.x},${st.site.y},${st.site.z} progress=${st.progress ? `${st.progress.done}/${st.progress.total}` : '?'}`)
   }
   if (st.parked) { ctx.tidyLegMs = 0; return 'parked' }
+  if (st.phase !== 'complete') woodAhead(bot, ctx, st, now) // before any blocked/prep return
   // Tidy bound (g0z.62 revmux 01/02): the watchdog never watches a
   // complete castle, so a failed trip leg — or TIDY_TRIP_MS of leg time
   // without arriving (a walk that moves but never closes in) — counts as

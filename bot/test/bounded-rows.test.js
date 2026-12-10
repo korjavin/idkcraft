@@ -85,11 +85,27 @@ test('stock-ahead is offered only for a known log within the cap, and ranks firs
   assert.ok(fallbackRank('castle', opts, ctx.task.castle.wd.history, 'rest', new Set(['castlefetch'])).tier3)
 })
 
-test('a stone phase never offers stock-ahead', () => {
+test('a stone phase with no blueprint wood left never offers stock-ahead', () => {
   const { bot, ctx } = state()
   ctx.task.castle.wd = { ...flatAll }
   ctx.castleWord = { kind: 'stone', left: 40 }
+  ctx.castleWoodAhead = { st: ctx.castle, at: Date.now(), n: 0, logs: 0 }
   resources.noteSpots(ctx, [{ x: 20, y: 64, z: 10, name: 'oak_log' }], Date.now())
+  const skips = []
+  assert.ok(!ids(bot, ctx, skips).includes('stock-ahead'))
+  assert.ok(skips.some((s) => s.id === 'stock-ahead' && /needs no wood/.test(s.why)), JSON.stringify(skips))
+})
+
+test('a stone phase with blueprint wood still open stocks ahead until held wood covers it', () => {
+  const { bot, ctx } = state()
+  ctx.task.castle.wd = { ...flatAll }
+  ctx.castleWord = { kind: 'stone', left: 40 }
+  ctx.castleWoodAhead = { st: ctx.castle, at: Date.now(), n: 34, logs: 1 }
+  resources.noteSpots(ctx, [{ x: 20, y: 64, z: 10, name: 'oak_log' }], Date.now())
+  assert.ok(ids(bot, ctx).includes('stock-ahead'))
+  bot.inventory.items = () => [{ name: 'oak_planks', count: 40 }]
+  assert.ok(require('../src/goal-options').woodAheadOpen(bot, ctx), 'planks never cover a frame cell')
+  bot.inventory.items = () => [{ name: 'oak_log', count: 9 }] // 36 planks' worth >= 34, 9 logs >= 1
   const skips = []
   assert.ok(!ids(bot, ctx, skips).includes('stock-ahead'))
   assert.ok(skips.some((s) => s.id === 'stock-ahead' && /needs no wood/.test(s.why)), JSON.stringify(skips))
