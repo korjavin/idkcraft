@@ -30,6 +30,7 @@ const {
 } = require('./packroom')
 const { chestCapacity, restoreStorageCursor, fieldOptions, fieldChestUsable, provisionFieldChest, restoreFieldBuffer } = require('./field-storage')
 const { prepareComposting } = require('./compost')
+const { prepareSharedCompost } = require('./compost-station')
 
 // Candidate chest cells, site-relative. v1 (frozen): table is BLUEPRINT[0]
 // at (4,0,1), so (5,0,1) is table+1 east; all sit beside the east wall,
@@ -2095,6 +2096,7 @@ function stockpileSite(bot, ctx, bp) {
     return
   }
   const trip = currentCapacityBank(ctx)
+  if (!trip && sharedCompostBeforeBank(bot, ctx, c, planOf)) return
   const valid = trip && (() => currentCapacityBank(ctx) === trip && Date.now() < trip.until)
   if (trip) trip.chests.add(String(new Vec3(c.x, c.y, c.z)))
   ctx.stockpileInFlight = true
@@ -2239,6 +2241,29 @@ function stockpile(bot, ctx) {
   if (trip && bot.pathfinder?.goal !== before) trip.goal = bot.pathfinder?.goal
 }
 
+function runComposting(ctx, operation) {
+  if (!operation) return false
+  ctx.stockpileInFlight = true
+  void operation().catch(() => { /* ordinary banking resumes next tick */ }).finally(() => { ctx.stockpileInFlight = false })
+  return true
+}
+
+function sharedCompostBeforeBank(bot, ctx, at, planOf) {
+  try {
+    const operation = prepareSharedCompost(bot, ctx, at, planOf)
+    if (!operation) return false
+    const gen = stepGen(ctx), arrived = ctx.lastGoalKey
+    return runComposting(ctx, async () => {
+      try { await operation() } finally {
+        // The guarded table craft clears steering. Retain the already
+        // verified arrival so the next stockpile tick can use the station.
+        if (ctx.step === 'stockpile' && stepGen(ctx) === gen && ctx.body?.owner === 'work' &&
+            !ctx.lastGoalKey && !bot.pathfinder?.goal) ctx.lastGoalKey = arrived
+      }
+    })
+  } catch (_) { return false }
+}
+
 function stockpileStep(bot, ctx) {
   if (!ctx) return
   if (ctx.stockpileInFlight) return // exactly one window op at a time (craft.js rule)
@@ -2246,11 +2271,7 @@ function stockpileStep(bot, ctx) {
   if (!bp) return
   let compost
   try { compost = prepareComposting(bot, ctx, depositPlan) } catch (_) { /* unreadable composter: bank normally */ }
-  if (compost) {
-    ctx.stockpileInFlight = true
-    void compost().finally(() => { ctx.stockpileInFlight = false })
-    return
-  }
+  if (runComposting(ctx, compost)) return
   // Latched fallback (trip latch): while the site situation reads the
   // same, later ticks — including facts-changed re-picks, which re-stamp
   // stepPick every 1-3 s near the site — skip the failing site instead of
@@ -2426,6 +2447,7 @@ function stockpileStep(bot, ctx) {
   }
 
   const trip = currentCapacityBank(ctx)
+  if (!trip && sharedCompostBeforeBank(bot, ctx, c, depositPlan)) return
   const valid = trip && (() => currentCapacityBank(ctx) === trip && Date.now() < trip.until)
   if (trip) trip.chests.add(String(new Vec3(c.x, c.y, c.z)))
   ctx.stockpileInFlight = true

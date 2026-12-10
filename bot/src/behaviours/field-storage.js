@@ -30,14 +30,18 @@ function insideWorkSite(ctx, p) {
   return false
 }
 
-function chestSupport(bot, ctx, p) {
+function storageSupport(bot, ctx, p) {
   const { x, y, z } = bot.entity.position
   if (p.x === Math.floor(x) && p.y === Math.floor(y) && p.z === Math.floor(z)) return null
   if (insideWorkSite(ctx, p) || blocksAccess(bot, p.x, p.y, p.z)) return null
   if (!AIR.has(bot.blockAt(p)?.name) || !AIR.has(bot.blockAt(p.offset(0, 1, 0))?.name)) return null
-  if (SIDES.some(([x, z]) => bot.blockAt(p.offset(x, 0, z))?.name === 'chest')) return null
   const below = bot.blockAt(p.offset(0, -1, 0))
   return below?.boundingBox === 'block' && !isInteractRef(below.name) && !denyReason(bot, below, ctx) ? below : null
+}
+
+function chestSupport(bot, ctx, p) {
+  const below = storageSupport(bot, ctx, p)
+  return below && !SIDES.some(([x, z]) => bot.blockAt(p.offset(x, 0, z))?.name === 'chest') ? below : null
 }
 
 function findChestSpot(bot, ctx, tried, reachable = () => true) {
@@ -213,6 +217,7 @@ async function provisionFieldChest(bot, ctx, pos, supplies, active, storage) {
 
 module.exports = {
   WOOD, OFF_HAND_SLOT, plankFor, storageChests, findChestSpot, placeStorageBlock,
+  storageSupport,
   plankRecipe, storageBufferItem, storageStation, storageRecipe, chestCapacity, restoreStorageCursor,
   fieldOptions, fieldChestUsable, provisionFieldChest, restoreFieldBuffer,
 }
