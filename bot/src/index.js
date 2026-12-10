@@ -1000,7 +1000,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
       lastIdleLog = now
       console.log(`decision source=local-idle action=idle sprint=false dist=none ${pathSuffix()}`)
     }
-    return { decision: waits.idle(ctx, 'nobody-online', undefined, 'local-idle'), calledBrain: false }
+    return { decision: waits.idle(ctx, Object.keys(worker.players(bot)).length > 0 ? 'player-unseen' : 'nobody-online', undefined, 'local-idle'), calledBrain: false }
   }
 
   function tickState(target) {
@@ -1422,7 +1422,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
           // 'stop' (or a mode change) landed during the chain await:
           // same stale-decision guard as after the goal await below.
           stopOnce()
-          return { decision: waits.idle(ctx, 'paused', undefined, 'local-idle'), calledBrain }
+          return { decision: waits.idle(ctx, ctx.paused ? 'paused' : 'mode-change', undefined, 'local-idle'), calledBrain }
         }
         if (underFire && !ctx.underFireLogged) {
           console.log('taking-fire: unreachable hostile and fresh hurt, retreating')
@@ -1471,7 +1471,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
       // 'stop' (or a mode change) landed during the goal await: same
       // stale-decision guard as after the brain await above.
       stopOnce()
-      return { decision: waits.idle(ctx, 'paused', undefined, 'local-idle'), calledBrain }
+      return { decision: waits.idle(ctx, ctx.paused ? 'paused' : 'mode-change', undefined, 'local-idle'), calledBrain }
     }
     // Night grace holds only for night steps (lph3 revmux 01): with no
     // home (and no castle) the work block picks a day step — working
