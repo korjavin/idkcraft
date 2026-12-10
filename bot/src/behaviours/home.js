@@ -2477,7 +2477,10 @@ function shelter(bot, ctx, target, state) {
       // Beds and existing roofs remain available on subsequent shelter ticks.
       // h0lo.14: a one-shot walk-off plan is a deliberate new pit, not an
       // interrupted descent; dropping it left the bot exposed until dawn.
-      if (!st.dig.walkOff && !st.dig.digInFlight && !st.dig.capInFlight && calmFleetShelter(bot, ctx, state) && !shelterDigStarted(bot, st.dig)) {
+      // Kept only with a verified dawn exit: at pick (walk.dawnExit), then
+      // re-verified on arrival (shelterCapGuard's dawnCap) before any break.
+      const verifiedWalkOff = st.dig.walkOff && (st.dig.walk ? st.dig.walk.dawnExit : st.dig.dawnCap)
+      if (!verifiedWalkOff && !st.dig.digInFlight && !st.dig.capInFlight && calmFleetShelter(bot, ctx, state) && !shelterDigStarted(bot, st.dig)) {
         const walk = st.dig.walk
         if (walk?.goal && bot.pathfinder.goal === walk.goal) {
           bot.pathfinder.setGoal(null)

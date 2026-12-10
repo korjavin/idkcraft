@@ -308,17 +308,31 @@ test('surface refusal distinguishes a rejected first break from a committed shel
   })
 })
 
-test('h0lo.14: calm fleet castle-band walk-off is driven the same tick, not dropped', t => {
-  const { bot, ctx, blocks } = routine(t)
-  bot.supportsGuardedDig = true
-  for (const k of [...blocks.keys()].filter(k => k.split(',')[1] === '67')) blocks.delete(k)
-  t.mock.method(require('../src/castle'), 'nightBand', () => true)
-  const drive = t.mock.method(require('../src/behaviours/recover'), 'digInRun', () => 'running')
-  home.shelter(bot, ctx, null, {})
-  assert.equal(ctx.shelter.offCastle, true)
-  assert.equal(ctx.shelter.dig?.walkOff, true)
-  assert.notEqual(ctx.shelter.openShaftRefused, true)
-  assert.equal(drive.mock.callCount(), 1)
-  home.shelter(bot, ctx, null, {})
-  assert.equal(drive.mock.callCount(), 2)
+test('h0lo.14: calm fleet castle-band walk-off with a verified exit is driven the same tick, not dropped', async t => {
+  for (const exit of [true, false]) await t.test(`exit=${exit}`, t => {
+    const { bot, ctx, blocks } = routine(t)
+    bot.supportsGuardedDig = true
+    for (const k of [...blocks.keys()].filter(k => k.split(',')[1] === '67')) blocks.delete(k)
+    t.mock.method(require('../src/castle'), 'nightBand', () => true)
+    t.mock.method(shaft, 'futureShelterExit', () => exit)
+    const drive = t.mock.method(require('../src/behaviours/recover'), 'digInRun', () => 'running')
+    home.shelter(bot, ctx, null, {})
+    assert.equal(ctx.shelter.offCastle, true)
+    if (!exit) {
+      // Unverified pit: the declared calm refusal (surface cover retries), no dig.
+      assert.equal(ctx.shelter.openShaftRefused, true)
+      assert.equal(drive.mock.callCount(), 0)
+      return
+    }
+    assert.equal(ctx.shelter.dig?.walk?.dawnExit, true)
+    assert.notEqual(ctx.shelter.openShaftRefused, true)
+    assert.equal(drive.mock.callCount(), 1)
+    home.shelter(bot, ctx, null, {})
+    assert.equal(drive.mock.callCount(), 2)
+    // Arrived without a re-verified exit (no dawnCap): dropped before any break.
+    ctx.shelter.dig.walk = null
+    home.shelter(bot, ctx, null, {})
+    assert.equal(drive.mock.callCount(), 2)
+    assert.equal(ctx.shelter.openShaftRefused, true)
+  })
 })
