@@ -497,7 +497,7 @@ async function jevChoose(bot, ctx, regime, cands, fetchFn) {
 function ask(bot, ctx, req, fetchFn) {
   if (!ctx || ctx.llmAsk) return false
   const isChoose = !!(req && req.choose)
-  if (isChoose && orderedFarmPending(ctx)) return false
+  if (isChoose && (orderedFarmPending(ctx) || chooserYieldsToQuarry(bot, ctx))) return false
   const a = { text: String(req.text).slice(0, 200), at: Date.now() }
   ctx.llmAsk = a
   if (isChoose) {
@@ -762,6 +762,10 @@ function siteBuildHere(bot, ctx, req, steps) {
   }
 }
 
+function chooserYieldsToQuarry(bot, ctx) {
+  return ctx.castle?.fleetProject && require('./castle-quarry').savedReturn(bot, ctx, true)
+}
+
 // Install validated plan steps as the running order (vf8e.17): ask()'s
 // tail and the deterministic `do` verb share it. Replaces any running
 // plan and chats the plan line. No model call, no token or metric touch.
@@ -772,6 +776,7 @@ function siteBuildHere(bot, ctx, req, steps) {
 // what actually runs.
 function installPlan(bot, ctx, req, steps, say) {
   if (!ctx || !Array.isArray(steps) || !steps.length) return false
+  if (req.choose && chooserYieldsToQuarry(bot, ctx)) return false
   if (ctx.llmOrder) { release(ctx, ctx.llmOrder); console.log(`llm order end text="${ctx.llmOrder.text}" result=replaced`) }
   siteBuildHere(bot, ctx, req, steps)
   if (!req.choose) steps = expandBuildPlan(bot, steps, workSteps())
@@ -1166,6 +1171,7 @@ function observeTerminal(ctx, step, status) {
 function tick(bot, ctx, now = Date.now()) {
   const o = ctx && ctx.llmOrder
   if (!o) return
+  if (o.choose && !o.explicit && chooserYieldsToQuarry(bot, ctx)) return end(bot, ctx, o, 'quarry-return-owed')
   if (o.choose && !o.explicit && orderedFarmPending(ctx)) {
     if (o.aside && ctx.taskPlanStep === 'rest') ctx.taskPlanStep = null
     return end(bot, ctx, o, 'owner-farm')

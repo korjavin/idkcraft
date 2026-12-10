@@ -12,7 +12,7 @@ const NEAR = 24
 const MOVE = 0.75
 const samples = new WeakMap()
 const orderActions = new Set(['flat', 'deforest', 'bring', 'lead', 'comehome', 'gocastle'])
-const workSources = new Set(['goal-fsm', 'fleet-prep-scout', 'jev-work-pending'])
+const workSources = new Set(['goal-fsm', 'fleet-prep-scout', 'jev-work-pending', 'quarry-return-owed'])
 const urgent = new Set(['fight', 'flee', 'retreat', 'foodRecovery', 'chestSearch'])
 const shelterActions = new Set(['stay', 'gohome', 'shelter', 'rest'])
 const noRoute = new Set(['noPath', 'timeout'])
@@ -65,7 +65,7 @@ function reasonFor(bot, ctx, decision, prep, now, order) {
   const wait = workSources.has(decision.source) && !order && capacity?.project === ctx.castle &&
     capacity?.kinds?.[ctx.castleWord?.kind || 'stone']
   if (wait?.probeAt > now || failure === 'castlefetch-pack-full' || failure === 'pack-full' || prep?.reason === 'no-drop-room') return 'full'
-  if (failure === 'quarry-return-blocked') return 'quarryReturn'
+  if (failure === 'quarry-return-blocked' || decision.source === 'quarry-return-owed') return 'quarryReturn'
   if (failure === 'castle-surface-route') return 'surface'
   if ((bot.pathfinder?.goal && noRoute.has(ctx.lastPathStatus)) || failure === 'unreachable' ||
       failure === 'cannot-reach-castle' || failure === 'castle-site-route') return 'route'
