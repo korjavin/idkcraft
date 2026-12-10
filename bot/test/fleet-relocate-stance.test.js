@@ -70,7 +70,7 @@ test('mountain: below a step the probe is feasible, the no-edit walk reaches the
   const after = peek()
   assert.ok(after.independent?.cell, 'placement work from the new side: ' + after.independent?.gate)
   assert.equal(row().probe(bot, ctx).why, 'work-here')
-  assert.equal(ctx.castleRelocate, null, 'work ends the episode')
+  assert.ok(ctx.castleRelocate.tried.has(walk.relocate), 'found work does not wipe tried (h0lo.17)')
   assert.deepEqual(bot.placed.filter(p => p.distanceTo(bottom) < 3), [])
   void c
 })
@@ -110,4 +110,63 @@ test('flat site with work available: the row is infeasible with why=work-here', 
   assert.ok(choice.waiting && choice.independent?.cell, 'waiting at prep with structure work here')
   assert.ok(!choice.relocate)
   assert.deepEqual(row().probe(bot, ctx), { feasible: false, why: 'work-here' })
+})
+
+// idkcraft-h0lo.17 cause 1: the landing is the standable cell nearest the bot's
+// level, never a wall/scaffold top a no-edit walk cannot climb (prod: 18/36 noPath).
+test('h0lo.17 landing: scaffold tops around the ring are not chosen over ground cells', t => {
+  const { st, put, w, d, peek } = shaft(t)
+  // A scaffold deck two blocks up over the whole ring: both the ground and the deck top are standable.
+  for (let x = st.site.x - 4; x <= st.site.x + w + 3; x++) for (let z = st.site.z - 4; z <= st.site.z + d + 3; z++) {
+    if (x >= st.site.x && x < st.site.x + w && z >= st.site.z && z < st.site.z + d) continue
+    if (x === st.site.x - 2 && z === st.site.z + 4) continue
+    put(new Vec3(x, st.site.y + 2, z), 'cobblestone')
+  }
+  const r = peek().relocate
+  assert.ok(r?.to, 'a ground landing exists')
+  assert.ok(r.to.y < st.site.y + 3, `landed on a pillar top y=${r.to.y - st.site.y}`)
+})
+
+// cause 2: a flickering independent candidate stops the walk but keeps tried,
+// so the next relocate does not re-pick the same side (prod: bot3 side=n x24).
+test('h0lo.17 flicker: work-found stop logs its reason and keeps the side spent', t => {
+  const { bot, ctx, st, stand, peek, bottom, lines } = shaft(t)
+  const first = peek().relocate
+  castle(bot, ctx)
+  assert.equal(ctx.fleetCastleWalk?.relocate, first.side)
+  stand(new Vec3(st.site.x - 1, st.site.y, st.site.z + 4)) // the candidate appears
+  castle(bot, ctx)
+  assert.ok(lines.some(l => l === `castle relocate-stance stopped reason=work-found side=${first.side}`), lines.join('\n'))
+  stand(bottom) // ...and is gone again
+  bot.pathfinder.goal = null
+  assert.ok(ctx.castleRelocate.tried.has(first.side))
+  const next = peek().relocate
+  assert.ok(!next || next.side !== first.side, `re-picked ${first.side}`)
+})
+
+// cause 3: a side whose only landing has no stance with a clear support face is
+// never walked (prod: bot4 arrived and relocated again at once).
+test('h0lo.17 arrival: a landing without a clear-support stance is not offered', t => {
+  const { st, put, w, d, peek } = shaft(t)
+  for (let x = st.site.x - 4; x <= st.site.x + w + 3; x++) for (let z = st.site.z - 4; z <= st.site.z + d + 3; z++) {
+    if (x >= st.site.x && x < st.site.x + w && z >= st.site.z && z < st.site.z + d) continue
+    if (x === st.site.x - 2 && z === st.site.z + 4) continue
+    put(new Vec3(x, st.site.y - 1, z), 'water')
+  }
+  const pit = new Vec3(st.site.x + w + 1, st.site.y - 3, st.site.z + 4) // a sealed pit on the far side
+  for (let y = pit.y; y < st.site.y; y++) put(new Vec3(pit.x, y, pit.z), 'air')
+  put(pit.offset(0, -1, 0), 'stone')
+  const r = peek().relocate
+  assert.ok(!r || r.to.x !== pit.x || r.to.z !== pit.z, 'offered the sealed pit')
+})
+
+test('h0lo.17 stop reasons: noPath is named on the stop line', t => {
+  const { bot, ctx, peek, lines } = shaft(t)
+  const first = peek().relocate
+  castle(bot, ctx)
+  ctx.fleetCastleWalk.since -= 2000
+  bot.pathfinder.isMoving = () => false
+  ctx.lastPathStatus = 'noPath'
+  castle(bot, ctx)
+  assert.ok(lines.some(l => l === `castle relocate-stance stopped reason=noPath side=${first.side}`), lines.join('\n'))
 })
