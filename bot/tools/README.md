@@ -1643,3 +1643,31 @@ here; pull windows that are.
 `deaths-baseline.json` holds the BEFORE row (10-15..17, old death lines: no
 step/kit facts). Re-measure 3 prod days after the enriched line deploys and
 replace it.
+
+# World replay: run the real ticker on a saved world slice (h0lo.10)
+
+`world-replay.js` replays a captured terrain box through the ordinary ticker
+with the no-stall matrix's modeled body and prints one verdict line:
+
+```sh
+node bot/tools/world-replay.js <slice.json> [--minutes 10]
+# world-replay slice=… verdict=standing|moving idle={reason:secs} rounds=N choices={…} placed=N castle=… secs=…
+```
+
+Capture a slice from saved region files (read-only) and an optional bot
+memory file. Every coordinate is rebased so `--origin` (default the box's min
+corner) is 0,0; the bot becomes `BuilderA`, `--owner` becomes `Alex`, `--names`
+become `PlayerN`; the memory's `world` and `visited` are dropped:
+
+```sh
+WORLD_REPLAY_DIR=~/idkcraft-slices node bot/tools/world-replay.js capture \
+  --region <world>/region --box x1,y1,z1,x2,y2,z2 --pose x,y,z --bot <name> \
+  [--owner <name>] [--names a,b] [--memory <bot>.json] [--pack stone:64,dirt:8] --out <slice>
+```
+
+Privacy: slices live in `WORLD_REPLAY_DIR`, never in git. The sanitizer fails
+closed (capture and replay both refuse) on a slice not marked `rebased`, any
+x/z or `x,y,z` key beyond ±1024, an IP, a hostname or a replaced name. Only the
+synthetic `bot/test/fixtures/world-replay/*.json` is committed, and
+`test/world-replay.test.js` checks every file there. `WORLD_REPLAY_LOG=1`
+dumps the bot log to stderr.
