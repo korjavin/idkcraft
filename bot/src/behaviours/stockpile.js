@@ -26,7 +26,7 @@ const { CHEST_SPOTS, CHEST_SPOTS_V2 } = residence
 const {
   PLANK_KEEP, LOG_KEEP, PACK_RESERVE, INTERACT_REACH, castleWoodOpen, woodCapped,
   packStacks, reserveCorner, slotReserved, invItems, surplusWood, withChest, withdrawFromChest,
-  ordinaryStorageWork, capacitySlots,
+  ordinaryStorageWork, capacitySlots, roomForDrop,
 } = require('./packroom')
 const {
   chestCapacity, restoreStorageCursor, fieldOptions, fieldChestUsable, provisionFieldChest, restoreFieldBuffer,
@@ -89,34 +89,6 @@ const BLAST_KEEP = { raw_iron: 5, iron_ingot: 5, stone: 3, smooth_stone: 3, furn
 // and the next leg re-draws them, and after 3 same-day fails the kind parks
 // for the date naming missing mats the chest already holds.
 const TABLE_KEEP = { obsidian: 4, diamond: 2, book: 1 }
-// Pack room for a dig drop (moved from castlefetch, oqul.12; castlefetch
-// re-exports it). Pack-full yield (g0z.26): digging into a full pack drops
-// the cobble on the ground and counts no-gain strikes — castlefetch fails
-// fast instead, so the hold parks the leg while the stockpile step banks
-// the surplus. An empty slot or room on a cobble/dirt stack reads as room;
-// an unreadable inventory digs as before. R2 (revmux 01 major): with no
-// adopted chest and nobody online the reserve binds one slot earlier — the
-// last slot is the bootstrap chest craft's room, and a 36/36 chestless
-// pack has no drain.
-function roomForDrop(bot, ctx) {
-  try {
-    if (slotReserved(bot, ctx)) return false
-  } catch (_) { /* reserve unreadable: the room check below decides */ }
-  try {
-    const isStone = require('../castle').isStone
-    const items = (bot && bot.inventory && typeof bot.inventory.items === 'function' && bot.inventory.items()) || []
-    if (!Array.isArray(items)) return true
-    if (items.length < 36) return true
-    for (const s of items) {
-      if (!s || (!isStone(s.name) && s.name !== 'dirt')) continue
-      const cap = s && typeof s.stackSize === 'number' && s.stackSize > 0 ? s.stackSize : 64
-      if ((typeof s.count === 'number' ? s.count : 1) < cap) return true
-    }
-  } catch (_) {
-    return true
-  }
-  return false
-}
 // Pack-full pierce (vmzq.19 R3, round-2 major A; moved from vetoes,
 // oqul.12): stockpile is the only pack drain. The dig has no room exactly
 // when roomForDrop says so (36 stacks with no cobble/dirt room, or the
@@ -1435,6 +1407,7 @@ function currentCapacityBank(ctx) {
   if (!trip || ctx.step !== 'stockpile' || stepGen(ctx) !== trip.gen || !ordinaryStorageWork(ctx)) return null
   const { hold } = trip
   if (hold?.project && (hold.project !== ctx.castle || ctx.castle.parked || (hold.prepDrop ? !prepCapacityDemand(ctx) : ctx.castleWord?.kind !== hold.kind))) return null
+  if (trip.field?.funding && !trip.ready && hold !== acquireCapacity(ctx, 'stone')) return null
   return trip
 }
 
@@ -1533,8 +1506,9 @@ function fieldBank(bot, ctx, trip) {
   if (bot.currentWindow) { stepFailed(ctx, 'capacity-field-window', trip.gen); return }
   const field = trip.field
   const owned = () => currentCapacityBank(ctx) === trip && Date.now() < trip.until
-  const active = () => owned() && (!field.funding || (ctx.body?.owner === 'work' && fundedStandOpen(bot, field)))
+  const active = () => owned() && (!field.funding || (ctx.body?.owner === 'work' && fundedStandOpen(bot, ctx, field)))
   const supplies = () => fieldSupplies(bot, ctx, trip.step)
+  const rememberChest = at => rememberChests(ctx, [at])
   if (!active()) { stepFailed(ctx, 'capacity-field-route', trip.gen); return }
   let banked = 0
   const deposit = async at => {
@@ -1562,8 +1536,8 @@ function fieldBank(bot, ctx, trip) {
         await deposit(at)
       }
       if (active() && !capacityRoom(bot, ctx, trip) && field.spot &&
-          await provisionFieldChest(bot, ctx, field.spot, supplies, active, field)) {
-        rememberChests(ctx, [field.spot])
+          await provisionFieldChest(bot, ctx, field.spot, supplies, active, field, rememberChest)) {
+        if (!field.funding) rememberChest(field.spot)
         if (active()) await deposit(field.spot)
       }
     } finally {

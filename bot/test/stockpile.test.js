@@ -1208,6 +1208,27 @@ describe('V2 capacity banking', () => {
     assert.deepEqual(stockpile.capacityBankRoute(existing.bot, existing.ctx), { site: true })
   })
 
+  it('skips an open outside-footprint entrance lane when choosing both field cells', t => {
+    const { bot, ctx } = fleetQuarryBank(t)
+    const blueprint = require('../src/castle')
+    const { onDoorPath } = require('../src/behaviours/castle')
+    const { fieldSpace, fundedFieldStation } = require('../src/behaviours/field-storage')
+    const onPath = p => onDoorPath(ctx.castle, p.x, p.z)
+    let stand, openLane
+    for (let x = -16; x <= 16 && !stand; x++) for (let z = -16; z <= 16 && !stand; z++) {
+      const p = new Vec3(x, 64, z)
+      const unconstrained = fundedFieldStation(bot, ctx, p, 'oak_planks', () => true)
+      const lane = unconstrained && [unconstrained.spot, unconstrained.tableSpot].find(onPath)
+      if (lane) { stand = p; openLane = lane }
+    }
+    assert.ok(openLane && !blueprint.inFootprint(ctx.castle, openLane))
+    assert.equal(bot.blockAt(openLane).name, 'air')
+    const field = fundedFieldStation(bot, ctx, stand, 'oak_planks', fieldSpace(bot, ctx))
+    assert.ok(field?.spot && field.tableSpot)
+    assert.equal(onPath(field.spot), false)
+    assert.equal(onPath(field.tableSpot), false)
+  })
+
   it('keeps the exact off-hand buffer and holds the quarry when preempted after a full-pack craft', async t => {
     const { bot, ctx, placed, offHand, pack } = fleetQuarryBank(t)
     const craft = bot.craft

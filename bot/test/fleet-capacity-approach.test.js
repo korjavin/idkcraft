@@ -75,3 +75,49 @@ test('a bank approach rechecks occupied body space, changed footing, and an owne
   assert.equal(walk(), 'blocked')
   assert.equal(bot.pathfinder.goal ?? null, null)
 })
+
+for (const outcome of ['delayed', 'missing', 'preempted']) {
+  test(`the real bridge records field placement with ${outcome} inventory confirmation`, async t => {
+    setup(t).client(names[0])
+    const registry = require('minecraft-data')('26.1.2')
+    const { BaritoneBot } = require('../src/bridge/index')
+    const { FakeTransport } = require('../src/bridge/transport')
+    const { trackPlaced } = require('../src/behaviours/util')
+    const { placeStorageBlock } = require('../src/behaviours/field-storage')
+    const transport = new FakeTransport({
+      pos: { x: 0.5, y: 64, z: 0.5, yaw: 0, pitch: 0, onGround: true },
+      blocks: { '0,63,0': 'grass_block', '1,63,0': 'grass_block' },
+      inventory: [{ slot: 36, name: 'chest', count: 1, hasCustomComponents: false }],
+    })
+    const bot = new BaritoneBot(transport, { Vec3, registry, username: names[0] })
+    await bot.start({ pollMs: 0 })
+    t.after(() => bot.stop())
+    const castle = fleet.publish(bot, fleet.begin(bot), { site: { x: 20, y: 64, z: 20 }, rot: 0, blueprintVersion: 1 })
+    const ctx = { castle: { ...castle, phase: 'prep' } }
+    trackPlaced(bot, ctx)
+    const at = new Vec3(1, 64, 0), ref = bot.blockAt(at.offset(0, -1, 0))
+    const seen = []
+    let active = true, update
+    const inject = transport.inject.bind(transport)
+    transport.inject = (name, args) => {
+      if (name === 'inventory.update') { update = args; return }
+      if (outcome === 'preempted' && name === 'block.update') active = false
+      return inject(name, args)
+    }
+    const confirmed = block => {
+      assert.equal(bot.inventory.items()[0].count, 1)
+      assert.equal(ctx.placedNames.get('1,64,0'), 'chest')
+      seen.push(block.name)
+      if (outcome === 'delayed') setTimeout(() => inject('inventory.update', update), 20)
+    }
+    assert.equal(await placeStorageBlock(bot, ctx, at, bot.inventory.items()[0], () => active, {
+      floor: ref.stateId, confirmed,
+    }), outcome === 'delayed')
+    assert.ok(update, 'the asynchronous inventory update was withheld')
+    assert.deepEqual(seen, ['chest'])
+    assert.equal(bot.blockAt(at).name, 'chest')
+    assert.equal(transport.state.placeLog.length, 1)
+    inject('inventory.update', update)
+    assert.equal(bot.inventory.items().length, 0)
+  })
+}
