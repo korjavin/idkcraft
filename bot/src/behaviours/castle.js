@@ -3356,7 +3356,7 @@ function menuWord(bot, ctx, now, measure) {
           !(r.job.mode === 'clean' && wallAccess.depends(bot, st, r.job) && !wallAccess.descentStand(bot, ctx, r.job)) &&
           !(r.job.mode === 'use' && local.cell && !local.funded)) return 'clear'
       if (r.departure) {
-        ctx.castleWord = r.bedDeparture ? { word: 'clear', prepWait: true }
+        ctx.castleWord = r.bedDeparture || (!r.offer && !local.cell) ? { word: 'clear', prepWait: true }
           : { kind: r.offer ? 'stone' : local.cell.kind, left: r.offer?.left || local.left, prepWait: true }
         return 'clear'
       }

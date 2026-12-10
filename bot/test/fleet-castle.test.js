@@ -2698,7 +2698,8 @@ function invalidRoot(t, shape, workers = 1) {
 }
 
 test('a shared voxel is repaired by a no-edit step to different cells, then roots a component', async t => {
-  const { origin, members } = invalidRoot(t, 'full', 2)
+  const { origin, members, put } = invalidRoot(t, 'full', 2)
+  put(origin.offset(1, 0, 0), 'stone') // one blocked exit must not merge the two choices
   const [a, b] = members
   a.bot.players[b.bot.username] = { username: b.bot.username, entity: { position: b.bot.entity.position } }
   b.bot.players[a.bot.username] = { username: a.bot.username, entity: { position: a.bot.entity.position } }

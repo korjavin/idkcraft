@@ -173,9 +173,8 @@ function departure(bot, pos, safe, clear, target, grass = null, member = 0) {
     foot.shapes?.length && foot.shapes.every(s => s[4] <= height + 0.01) &&
     foot.shapes.some(([x, , z, xx, y, zz]) => Math.abs(y - height) < 0.01 &&
       pos.x - from.x >= x && pos.x - from.x <= xx && pos.z - from.z >= z && pos.z - from.z <= zz)
-  // Rotate by fleet member so two co-occupants pick different exits.
-  for (let i = 0; i < cross.length; i++) {
-    const [dx, dz] = cross[(i + member) % cross.length]
+  const exits = []
+  for (const [dx, dz] of cross) {
     const to = from.offset(dx, 0, dz)
     const floor = bot.blockAt(to.offset(0, -1, 0))
     if ((target && !to.equals(target)) || !fullBlock(floor) || (grass && !Number.isSafeInteger(floor.stateId)) || !safe(bot, to)) continue
@@ -184,10 +183,11 @@ function departure(bot, pos, safe, clear, target, grass = null, member = 0) {
     if (departureClear(bot, pos, to, clear, grass)) {
       if (grass) to.edgeSupport = grass
       if (!shaped) to.repair = true
-      return to
+      exits.push(to)
     }
   }
-  return null
+  // Co-occupants pick different eligible exits by fleet member index.
+  return exits.length ? exits[member % exits.length] : null
 }
 
 // Only level-ground walking and single dry steps between full floors. This
