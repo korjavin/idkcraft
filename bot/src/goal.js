@@ -887,6 +887,7 @@ function fleetPrepWaiting(bot, ctx, missingStone = false) {
 const fleetPrepResults = new WeakMap()
 const stoneScoutWaits = new WeakMap()
 const STONE_SCOUT_WAIT_MS = 20_000
+const QUARRY_OWED_MAX_MS = 45_000 // one 30 s resume retry, then retire the receipt
 
 function fleetPrepResult(bot, ctx) {
   if (!fleetPrepWaiting(bot, ctx)) return null
@@ -3892,7 +3893,17 @@ async function decide(bot, ctx, timing) {
   if (facts.time === 'day' && ctx.castle?.fleetProject && !(ctx.home?.ownerRequestedBuild && !ctx.home.built) &&
       !lowHpGated(bot, facts, ctx) && !threatNear(bot)) {
     const quarry = require('./castle-quarry')
-    if (quarry.savedReturn(bot, ctx)) {
+    const owed = quarry.savedReturn(bot, ctx)
+    if (owed && quarry.active(bot, ctx)) delete ctx.quarryOwed
+    else if (owed && ctx.quarryOwed?.entry !== owed) ctx.quarryOwed = { entry: owed, since: Date.now() }
+    // A receipt nothing resumes must not hold the body forever: retire it and fall through to other work.
+    if (owed && ctx.quarryOwed && Date.now() - ctx.quarryOwed.since > QUARRY_OWED_MAX_MS) {
+      console.log(`castle quarry: retiring an owed return nothing resumed for ${Math.round((Date.now() - ctx.quarryOwed.since) / 1000)}s`)
+      delete ctx.quarryOwed
+      delete ctx.castle.quarryEntrance
+      require('./memory').save(bot, ctx)
+      if (ctx.stepPick?.source === 'quarry-return-owed') stepDone(ctx)
+    } else if (owed) {
       if (quarry.active(bot, ctx)) return { action: 'castlefetch', sprint: false, source: 'goal-fsm' }
       // The return executor already had first refusal. Keep a step it can
       // resume from instead of letting an unrelated job move the body.

@@ -93,6 +93,19 @@ test('ordinary work keeps an owed quarry return ahead of gather after banking', 
   assert.equal(st.quarryEntrance, entrance)
 })
 
+test('an owed return nothing resumes is retired and work goes on (qxql.127.17)', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 100000 })
+  const { ctx, ticker, st } = afterBank(t)
+  ctx.step = 'castle'
+  stepFailed(ctx, 'no-target')
+  assert.equal((await ticker.tick()).decision.source, 'quarry-return-owed')
+  t.mock.timers.tick(46_000)
+  let source
+  for (let i = 0; i < 4; i++) source = (await ticker.tick()).decision.source
+  assert.equal(st.quarryEntrance, undefined)
+  assert.notEqual(source, 'quarry-return-owed')
+})
+
 test('ordinary work can still choose gather after an empty castle step without a receipt', async t => {
   const { ctx, ticker } = afterBank(t, false)
   assert.equal((await ticker.tick()).decision.action, 'castle')
