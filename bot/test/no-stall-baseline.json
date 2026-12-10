@@ -34,16 +34,17 @@
   "prep": {
     "idle": {
       "fleet-prep-wait": 6,
-      "undeclared-goal-fsm": 179,
-      "rest": 6
+      "undeclared-goal-fsm": 66,
+      "rest": 8
     },
-    "placed": 2
+    "placed": 21
   },
   "prep-chest": {
     "idle": {
       "fleet-prep-wait": 6,
-      "undeclared-goal-fsm": 155
+      "undeclared-goal-fsm": 57,
+      "rest": 7
     },
-    "placed": 143
+    "placed": 22
   }
 }

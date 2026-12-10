@@ -43,13 +43,17 @@ function setup(t) {
         const name = blocks.get(key(p)) || (p.y < 64 ? 'dirt' : 'air')
         return { name, position: new Vec3(Math.floor(p.x), Math.floor(p.y), Math.floor(p.z)), boundingBox: name === 'air' ? 'empty' : 'block' }
       },
-      equip: async () => {},
+      // h0lo.24: as mineflayer, equip holds the item and placeBlock lays the held one.
+      async equip(it, dest) { if (dest === 'hand') this.heldItem = it },
       async placeBlock(ref, face) {
         const p = ref.position.plus(face)
         assert.equal(this.blockAt(p).name, 'air')
+        // Never equipped (older scenes): the default stack. A tool or empty stack in hand places nothing.
+        const held = this.heldItem || item
+        if (!(held.count > 0) || /_(pickaxe|axe|shovel|sword)$/.test(held.name)) throw new Error(`cannot place ${held.name}`)
         this.placed.push(p)
-        blocks.set(key(p), item.name)
-        item.count--
+        blocks.set(key(p), held.name)
+        held.count--
       },
       buildCells() { assert.fail('shared project dispatched an exact-name schematic') },
       dig() { assert.fail('unexpected dig on the clean site') },

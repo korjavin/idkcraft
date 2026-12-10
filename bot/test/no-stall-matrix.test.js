@@ -52,7 +52,8 @@ function holdAllPrep(w, blocks, chest) {
   ctx.gather = { final: 'failed:no-trees', atLogs: 0 }
   const { cells } = require('../src/castle').absPlan(st.site, st.rot, st.blueprintVersion)
   for (const cell of cells) {
-    if (cell.dy === 0 && cell.kind === 'stone') st.blocked[`${st.blueprintVersion}:${cell.idx}`] = { until: Infinity, why: 'no safe route' }
+    // h0lo.24: retired, as blockCell leaves them; a never-retired until=Infinity hold has no production writer.
+    if (cell.dy === 0 && cell.kind === 'stone') st.blocked[`${st.blueprintVersion}:${cell.idx}`] = { tries: 6, until: 0, retired: true, retiredAt: Date.now(), why: 'no safe route' }
   }
   const yard = new Vec3(st.site.x + 27, st.site.y, st.site.z + 5)
   blocks.set(key(yard), chest ? 'chest' : 'grass_block')
