@@ -1345,7 +1345,8 @@ function capacityBankRoute(bot, ctx, hold = acquireCapacity(ctx, 'stone')) {
   if (!ordinaryStorageWork(ctx) || Date.now() < (ctx.capacityBankRetryAt || 0)) return null
   if (!depositPlan(bot, ctx, true).length) return null
   if (hasSiteCapacityBank(bot, ctx)) return { site: true }
-  const field = fieldCapacityOptions(bot, ctx, hold?.prepFull ? 'castle' : ctx.step, undefined, hold?.prepFull)
+  // A full-pack bank skips chests an earlier trip found full, so it can provision a fresh one.
+  const field = fieldCapacityOptions(bot, ctx, hold?.prepFull ? 'castle' : ctx.step, hold?.prepFull ? ctx.prepFullChestsFull : undefined, hold?.prepFull)
   return field ? { field } : fundedPrepBank(bot, ctx, hold)
 }
 
@@ -1536,6 +1537,7 @@ function fieldBank(bot, ctx, trip) {
     const usable = () => active() && fieldChestUsable(bot, ctx, at) &&
       (!trip.hold?.prepFull || fieldSpace(bot, ctx)(bot, at, [-1, 0, 1]))
     if (!usable()) return
+    const prior = banked
     let unresolved = false
     await withChest(bot, ctx, async window => {
       try {
@@ -1549,6 +1551,7 @@ function fieldBank(bot, ctx, trip) {
       }
     }, at, usable)
     if (unresolved) throw new Error('occupied chest cursor')
+    if (trip.hold?.prepFull && banked === prior) (ctx.prepFullChestsFull ||= new Set()).add(String(at))
     if (banked && active()) await require('./craft').syncInventory(bot)
   }
   ctx.stockpileInFlight = ctx.capacityBankWindow = true
