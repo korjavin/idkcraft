@@ -16,6 +16,9 @@ function begin(ctx) {
   ctx.wait = null
 }
 
+// The tick took another decision than the one that declared the wait.
+function clear(ctx) { ctx.wait = null }
+
 function wait(ctx, reason, maxMs = DEFAULT_MS, now = Date.now()) {
   if (!REASONS.includes(reason) && !ALLOWED.includes(reason)) throw new Error(`wait: unknown reason ${reason}`)
   const bound = ALLOWED.includes(reason) ? maxMs : Math.min(Math.max(0, maxMs), MAX_MS)
@@ -30,4 +33,4 @@ function idle(ctx, reason, maxMs, source) {
   return { action: 'idle', sprint: false, source }
 }
 
-module.exports = { REASONS, ALLOWED, MAX_MS, DEFAULT_MS, begin, wait, idle }
+module.exports = { REASONS, ALLOWED, MAX_MS, DEFAULT_MS, begin, clear, wait, idle }
