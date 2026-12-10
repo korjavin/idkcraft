@@ -168,6 +168,7 @@ test('the prep wait is bounded at 60 s, then the ordinary menu runs; travel gaps
   assert.equal(bounded(), 1)
   await goal.decide(bot, ctx)
   assert.notEqual(ctx.idleWhy, 'fleet-prep-wait')
+  assert.notEqual(ctx.stepPick?.source, 'fleet-prep-wait', 'the expired wait re-arbitrates')
 })
 
 test('option probes are pure and list a stocked chest and a craftable pick together (h0lo.5)', t => {

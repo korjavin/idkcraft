@@ -4766,7 +4766,7 @@ function digCell(bot, ctx, st, c, now, approved = null) {
       }
       const canDig = st.fleetProject && (() => {
         if (approved) return !!approvedReceipt()
-        if (!activeFlight(bot, ctx, st, token) || accessRecord.protects(bot, st, c) || nameAt(bot, c) !== name || done(bot, c) ||
+        if (!activeFlight(bot, ctx, st, token) || accessRecord.protects(bot, st, c, !!c.prep && c.prep !== 'fill') || nameAt(bot, c) !== name || done(bot, c) ||
             capPermit.inspect(capPermit.read(bot, st), c, blockAtXYZ(bot, c.x, c.y, c.z))) return false
         if (c.clearance) return !flat.threatenedByPlayer(othersOnly(bot), c.x, c.y, c.z)
         if (c.prep) return !fleetPrepDeny(bot, { ...clear, recovery: false }, c, blockAtXYZ(bot, c.x, c.y, c.z))

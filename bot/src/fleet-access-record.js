@@ -176,9 +176,11 @@ function reservations(job) {
   }
   return cells
 }
-function protects(bot, st, pos) {
-  const state = snapshot(bot, st)
-  return !!state.error || state.reserved.has([pos.x, pos.y, pos.z].join(','))
+// prepDig (h0lo.25): a prep clearance yields only to live jobs, not finished conflicts.
+function protects(bot, st, pos, prepDig = false) {
+  const state = module.exports.snapshot(bot, st) // via exports so a test double covers both reads
+  const k = [pos.x, pos.y, pos.z].join(',')
+  return !!state.error || (prepDig && state.active ? state.active : state.reserved).has(k)
 }
 
 module.exports = { snapshot, mayStart, overlaps, protects, MAX_STEPS, materials, geometry, same, vec, valid, read, publish, update, reservations }

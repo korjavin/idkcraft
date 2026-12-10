@@ -3353,8 +3353,8 @@ function commitForceFor(bot, ctx, facts, text, commitActive, commitStep) {
 
 // Return-to-site force. Reads ctx.castleFetch, gocastle feasibility;
 // writes nothing.
-// h0lo.25: the castle step works at the yard edge of a large site, past GOSITE_DIST
-// from the centre; site-far measures from the footprint so that edge does not loop.
+// h0lo.25: prep works at the yard edge of a large site, past GOSITE_DIST from the
+// centre; during prep site-far measures from the footprint so that edge does not loop.
 function nearFootprint(bot, st) {
   const p = bot.entity?.position
   if (!p || !st?.site) return false
@@ -3385,7 +3385,7 @@ function siteFarFor(bot, ctx, facts, prev, status, finished, commitStep) {
         // An acquire leg mines/explores wherever the source is; the leg ends once the short is covered.
         !!f.acquire)
     siteFarWalk = !finished && (prev === 'castle' || prev === 'castlefetch') &&
-      !farLeg && commitStep !== prev && !fleetPrepWaiting(bot, ctx) && !nearFootprint(bot, ctx.castle) &&
+      !farLeg && commitStep !== prev && !fleetPrepWaiting(bot, ctx) && !(ctx.castle?.phase === 'prep' && nearFootprint(bot, ctx.castle)) &&
       !!MENU.gocastle.feasible(facts, bot, ctx)
   } catch (_) { siteFarWalk = false }
   return siteFarWalk
@@ -4155,6 +4155,8 @@ async function decide(bot, ctx, timing) {
   let { commitStep, commitActive } = pins
   const commitForce = commitForceFor(bot, ctx, facts, text, commitActive, commitStep)
   const siteFarWalk = siteFarFor(bot, ctx, facts, prev, status, finished, commitStep)
+  // h0lo.25: an expired prep wait re-arbitrates once (the pick then carries another source).
+  const prepRelease = prev === 'castle' && pick?.source === 'fleet-prep-wait' && prepWaitReleased(ctx)
   // A finished window step ends the window early (before any re-pick, so
   // the ended choice is never re-pinned below): failed names its reason,
   // done re-measures against the dispatch snapshot.
@@ -4167,7 +4169,7 @@ async function decide(bot, ctx, timing) {
     try { factsForce = textForce(prev, facts, bot, ctx, status, text) } catch (_) { factsForce = ctx.goalText !== text }
   }
   if (!prev || finished || fleetMenu || retryOpened || retryCastle || (recovery && (!sameOrder || recoveryExpired)) ||
-      (pick?.workUntil && pick.ownerOrder !== order?.order) || foodExit || factsForce || chainOwns || nightFarWalk || nightNearShelter || siteFarWalk || fetchRetry || siteRetry || gateOpened || buildRetry || planStep || commitForce) {
+      (pick?.workUntil && pick.ownerOrder !== order?.order) || foodExit || factsForce || chainOwns || nightFarWalk || nightNearShelter || siteFarWalk || prepRelease || fetchRetry || siteRetry || gateOpened || buildRetry || planStep || commitForce) {
     if (commitEnded) {
       try {
         require('./commitment').commitFinished(bot, ctx, status) // oqul.5: task.js registers it
@@ -4183,7 +4185,7 @@ async function decide(bot, ctx, timing) {
       planStep && ordinary.includes(planStep) && !picklessCastle(facts, ordinary) ? planStep : null
     const { names, planApplied, commitApplied } = retryCastle ? { names: ordinary } :
       pinMenu(bot, ctx, facts, ordinary, preferred ? null : planStep, commitActive, commitStep)
-    const why = retryCastle ? 'route-retry' : planApplied || commitApplied ? 'task-plan' : !prev ? 'start' : finished ? (status === 'done' ? 'step-done' : 'step-failed') : nightFarWalk ? 'night-far' : nightNearShelter ? 'night-near' : siteFarWalk ? 'site-far' : 'facts-changed'
+    const why = retryCastle ? 'route-retry' : planApplied || commitApplied ? 'task-plan' : !prev ? 'start' : finished ? (status === 'done' ? 'step-done' : 'step-failed') : nightFarWalk ? 'night-far' : nightNearShelter ? 'night-near' : siteFarWalk ? 'site-far' : prepRelease ? 'prep-wait-bounded' : 'facts-changed'
     const gateFired = { chain: chainOwns, 'fetch-retry': fetchRetry, 'gate-opened': gateOpened, 'build-retry': buildRetry, 'site-retry': siteRetry, 'night-far': nightFarWalk, 'night-near': nightNearShelter }
     const force = forceName(bot, ctx, facts, prev, status, text, gateFired)
     const t0 = Date.now()
