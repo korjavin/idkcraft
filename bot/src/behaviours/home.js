@@ -2392,7 +2392,7 @@ function shelter(bot, ctx, target, state) {
     try { spot = offCastleSpot(bot, ctx) } catch (_) { spot = null }
     if (spot) {
       st.offCastle = true // the vmzq.48 walk-off marker: a failed walk holds exposed
-      st.dig = { walk: spot, walkTicks: 0, walked: true, extra: 0 }
+      st.dig = { walk: spot, walkTicks: 0, walked: true, extra: 0, walkOff: true }
       try { console.log(`shelter leaving the castle band, digging in at ${spot.x} ${spot.y} ${spot.z}`) } catch (_) { /* log best-effort */ }
     }
   }
@@ -2402,7 +2402,7 @@ function shelter(bot, ctx, target, state) {
     try { spot = refailSpot(bot, ctx) } catch (_) { spot = null }
     if (spot) {
       st.refailWalk = true
-      st.dig = { walk: spot, walkTicks: 0, walked: true, extra: 0 }
+      st.dig = { walk: spot, walkTicks: 0, walked: true, extra: 0, walkOff: true }
       try { console.log(`shelter leaving the gohome failure spot, digging in at ${spot.x} ${spot.y} ${spot.z}`) } catch (_) { /* log best-effort */ }
     }
   }
@@ -2475,7 +2475,9 @@ function shelter(bot, ctx, target, state) {
       // The final cap has a dawn exit, but an interrupted three-deep descent
       // has no cap receipt and no recoverable route through its bottom walls.
       // Beds and existing roofs remain available on subsequent shelter ticks.
-      if (!st.dig.digInFlight && !st.dig.capInFlight && calmFleetShelter(bot, ctx, state) && !shelterDigStarted(bot, st.dig)) {
+      // h0lo.14: a one-shot walk-off plan is a deliberate new pit, not an
+      // interrupted descent; dropping it left the bot exposed until dawn.
+      if (!st.dig.walkOff && !st.dig.digInFlight && !st.dig.capInFlight && calmFleetShelter(bot, ctx, state) && !shelterDigStarted(bot, st.dig)) {
         const walk = st.dig.walk
         if (walk?.goal && bot.pathfinder.goal === walk.goal) {
           bot.pathfinder.setGoal(null)
@@ -2555,7 +2557,7 @@ function shelter(bot, ctx, target, state) {
           try { spot = offCastleSpot(bot, ctx) } catch (_) { spot = null }
           if (spot) {
             st.offCastle = true
-            st.dig = { walk: spot, walkTicks: 0, walked: true, extra: 0 }
+            st.dig = { walk: spot, walkTicks: 0, walked: true, extra: 0, walkOff: true }
             try { console.log(`shelter leaving the castle footprint, digging in at ${spot.x} ${spot.y} ${spot.z}`) } catch (_) { /* log best-effort */ }
             return
           }

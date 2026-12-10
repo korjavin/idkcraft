@@ -307,3 +307,18 @@ test('surface refusal distinguishes a rejected first break from a committed shel
     assert.equal(ctx.inShelter, stage !== 'solid after attempt')
   })
 })
+
+test('h0lo.14: calm fleet castle-band walk-off is driven the same tick, not dropped', t => {
+  const { bot, ctx, blocks } = routine(t)
+  bot.supportsGuardedDig = true
+  for (const k of [...blocks.keys()].filter(k => k.split(',')[1] === '67')) blocks.delete(k)
+  t.mock.method(require('../src/castle'), 'nightBand', () => true)
+  const drive = t.mock.method(require('../src/behaviours/recover'), 'digInRun', () => 'running')
+  home.shelter(bot, ctx, null, {})
+  assert.equal(ctx.shelter.offCastle, true)
+  assert.equal(ctx.shelter.dig?.walkOff, true)
+  assert.notEqual(ctx.shelter.openShaftRefused, true)
+  assert.equal(drive.mock.callCount(), 1)
+  home.shelter(bot, ctx, null, {})
+  assert.equal(drive.mock.callCount(), 2)
+})
