@@ -325,6 +325,7 @@ function getSession(bot, ctx) {
 }
 
 function save(s, job) {
+  s.lastHeld = 0 // a journal change is progress: restart the give-up clock
   try {
     if (job) {
       const tmp = `${s.file}.${process.pid}.tmp`
@@ -456,10 +457,25 @@ function retrace(bot, ctx, q, s, now) {
   return null
 }
 
+// idkcraft-qxql.127.18: the same hold repeating back to back for GIVE_UP_MS
+// parks the egress for PARK_MS (journal kept) so enclosed/planner run instead.
+const GIVE_UP_MS = 120000
+const PARK_MS = 600000
+function stuckHold(s, now, reason, retryMs, label) {
+  if (s.reason !== reason || now - (s.lastHeld || 0) > 2 * retryMs + 5000) s.heldSince = now
+  s.lastHeld = now
+  if (now - s.heldSince < GIVE_UP_MS) return false
+  console.log(`${label} gave up after ${Math.round((now - s.heldSince) / 1000)}s: ${reason}; released to the planner`)
+  s.heldSince = now
+  return true
+}
+
 function hold(bot, ctx, s, now, reason, retryMs = RETRY_MS) {
   clearWalk(bot, ctx)
   s.retryAt = now + retryMs
   if (s.reason !== reason) console.log(`quarry egress held: ${reason}`)
+  // Never wait forever: an open cut stays in the record and its restore resumes after the park.
+  if (stuckHold(s, now, reason, retryMs, 'quarry egress')) s.parkUntil = now + PARK_MS
   s.reason = reason
   return true
 }
@@ -535,13 +551,14 @@ function place(bot, ctx, s, c, side, now) {
 function maintain(bot, ctx, now) {
   if (process.env.BOT_BODY !== 'baritone' || !bot.entity?.position || !bot.game?.dimension) return null
   const s = getSession(bot, ctx)
-  if (!s.job) return null
+  if (!s.job || now < (s.parkUntil || 0)) return null
   if (!allowed(ctx) || s.job.world !== identity(bot)) { suspend(bot, ctx); return false }
   s.active = true
   const from = feet(bot)
   const job = s.job
   if (!from || ![job.near, job.far].some((p) => distance(p, from) <= SCAN)) return false
-  if (s.error || s.busy || now < (s.retryAt || 0)) return true
+  if (s.busy || now < (s.retryAt || 0)) return true
+  if (s.error) return hold(bot, ctx, s, now, 'unreadable repair record')
   if (s.gen !== stepGen(ctx) || s.project !== ctx.castle) s.cut = false
   for (const c of job.cells) {
     if (c.stage === 'conflict') continue
@@ -591,7 +608,7 @@ function start(bot, ctx, now) {
     console.log('quarry return reached mining entry')
     return true
   }
-  if (s.error || now < (s.retryAt || 0)) return false
+  if (s.error || now < (s.retryAt || 0) || now < (s.parkUntil || 0)) return false
   const reverse = retrace(bot, ctx, q, s, now)
   if (reverse !== null) return reverse
   if (!bot.supportsGuardedDig) { hold(bot, ctx, s, now, 'checked dig unavailable'); return false }
@@ -604,13 +621,16 @@ function start(bot, ctx, now) {
   return maintain(bot, ctx, now)
 }
 
+const parked = (bot, ctx, now) => now < (getSession(bot, ctx).parkUntil || 0)
+
 function retry(bot, ctx, now) {
+  if (parked(bot, ctx, now)) return null
   if (quarry.get(ctx)?.hold && isQuarryReturn(bot, ctx, now)) return start(bot, ctx, now)
   return null
 }
 
 function held(bot, ctx, now = Date.now()) {
-  return !!quarry.get(ctx)?.hold && allowed(ctx) && isQuarryReturn(bot, ctx, now)
+  return !!quarry.get(ctx)?.hold && !parked(bot, ctx, now) && allowed(ctx) && isQuarryReturn(bot, ctx, now)
 }
 
 // A checked trip has physically reached a verified outdoor entrance.
@@ -649,4 +669,4 @@ function takeQuarryRelease(bot, ctx, stand) {
 
 const terrain = { identity, key, shift, same, feet, at, air, solid, stance, stepClear, routeObstruction, routeOccupied, occupied, clearEstate, routes, waypoint, clearWalk }
 
-module.exports = { terrain, reachedEntrance, noteQuarryRelease, takeQuarryRelease, noteQuarry, beginQuarry, endQuarry, isQuarryReturn, start, retry, maintain, suspend, held }
+module.exports = { terrain, reachedEntrance, noteQuarryRelease, takeQuarryRelease, noteQuarry, beginQuarry, endQuarry, isQuarryReturn, start, retry, maintain, suspend, held, stuckHold, PARK_MS }

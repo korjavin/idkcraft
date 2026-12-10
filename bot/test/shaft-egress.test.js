@@ -2199,3 +2199,36 @@ test('late ring change at the pending-open packet boundary prevents the guarded 
   assert.equal(blocks.get(key(cap)), 'cobblestone')
   assert.ok(record.read(bot, file))
 })
+
+test('qxql.127.18: an unopened shaft held on the same reason for two minutes releases the body to castle work', async t => {
+  const { bot, ctx, ticker, blocks, from, bytes } = untouchedExterior(t)
+  blocks.set(key(from.offset(0, 3, 0)), 'stone') // covered exit: the journal holds on the same reason
+  const before = bytes()
+  const t0 = Date.now()
+  assert.equal(shaft.reserved(bot, ctx), true)
+  let released = null
+  for (let dt = 0; dt <= 180000; dt += 31000) {
+    if (shaft.tick(bot, ctx, t0 + dt, false) === null) { released = dt; break }
+  }
+  assert.ok(released !== null && released >= 120000, `released at ${released}`)
+  assert.equal(shaft.reserved(bot, ctx), false)
+  assert.equal(shaft.priority(bot, ctx), false)
+  Object.assign(ctx, { step: 'castle', stepStatus: 'running' })
+  assert.equal((await ticker.tick()).decision.action, 'castle')
+  assert.deepEqual(bytes(), before) // journal kept for a later restore
+})
+
+test('qxql.127.18: an opened cap held for two minutes releases, keeps its journal, and resumes after the park', async t => {
+  const { bot, ctx, blocks, from, bytes } = lowerExterior(t)
+  blocks.set(key(from.offset(0, 3, 0)), 'stone') // roofed: the opened queue holds on one reason
+  const before = bytes()
+  const t0 = Date.now()
+  let released = null
+  for (let dt = 0; dt <= 180000; dt += 31000) {
+    if (shaft.tick(bot, ctx, t0 + dt, false) === null) { released = dt; break }
+  }
+  assert.ok(released !== null && released >= 120000, `released at ${released}`)
+  assert.deepEqual(bytes(), before) // the open cap stays recorded: restore deferred, not dropped
+  assert.equal(shaft.tick(bot, ctx, t0 + released + 31000, false), null)
+  assert.equal(shaft.tick(bot, ctx, t0 + released + shaft.PARK_MS + 1000, false), true) // restore resumes
+})

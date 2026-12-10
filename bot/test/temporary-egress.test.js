@@ -482,3 +482,13 @@ test('stored repair waits across dimension changes and later resumes in its orig
   assert.deepEqual(f.place, [key(upper)])
   assert.equal(fs.existsSync(f.file), false)
 })
+
+test('qxql.127.18: a hold repeating for two minutes gives up; a gap or new reason restarts the clock', () => {
+  const s = {}
+  let t = 0
+  for (; t < 120000; t += 30000) { assert.equal(egress.stuckHold(s, t, 'footing unreachable', 30000, 'x'), false); s.reason = 'footing unreachable' }
+  assert.equal(egress.stuckHold(s, t, 'footing unreachable', 30000, 'x'), true)
+  assert.equal(egress.stuckHold(s, t + 30000, 'other', 30000, 'x'), false)
+  s.reason = 'other'
+  assert.equal(egress.stuckHold(s, t + 400000, 'other', 30000, 'x'), false)
+})
