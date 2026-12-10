@@ -2675,6 +2675,79 @@ test('no departure without a reachable useful option', async t => {
   assert.deepEqual(bot.placed, [])
 })
 
+// qxql.127.11: an origin that is not a valid flood root for any reason is
+// repaired by one no-edit step, without a funded demand.
+function invalidRoot(t, shape, workers = 1) {
+  const { c, st, pos, put, tick, members } = heldGroundCourse(t, Math.PI, workers)
+  const origin = pos(22, 1, 36)
+  put(origin, 'air')
+  put(origin.offset(0, -1, 0), shape === 'slab' ? 'stone_slab_top' : 'andesite')
+  for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) put(origin.offset(dx, -1, dz), 'andesite')
+  for (const { bot } of members) {
+    const raw = bot.blockAt.bind(bot)
+    bot.blockAt = p => {
+      const b = raw(p)
+      return { ...b, shapes: b.name === 'air' ? [] : [b.name === 'stone_slab_top' ? [0, 0.5, 0, 1, 1, 1] : [0, 0, 0, 1, 1, 1]] }
+    }
+    bot.inventory.items = () => [{ name: 'cobblestone', count: 4 }]
+    bot.entity.position = origin.offset(0.5, 0, 0.5)
+    bot.entity.onGround = true
+    bot.pathfinder.movements = { canDig: true, allow1by1towers: true }
+  }
+  return { c, st, origin, put, tick, members }
+}
+
+test('a shared voxel is repaired by a no-edit step to different cells, then roots a component', async t => {
+  const { origin, members } = invalidRoot(t, 'full', 2)
+  const [a, b] = members
+  a.bot.players[b.bot.username] = { username: b.bot.username, entity: { position: b.bot.entity.position } }
+  b.bot.players[a.bot.username] = { username: a.bot.username, entity: { position: a.bot.entity.position } }
+  const goals = []
+  for (const m of members) {
+    const st = m.ctx.castle
+    const choice = castle.peek(m.bot, st, Date.now(), m.ctx)
+    assert.ok(choice.departure?.repair, 'repair without a funded demand: ' + JSON.stringify(choice.reason))
+    assert.equal(choice.departure.distanceTo(origin), 1)
+    goals.push(key(choice.departure))
+    await m.ticker.tick()
+    assert.equal(key(m.ctx.fleetCastleWalk?.goal), goals.at(-1))
+    assert.equal(m.bot.pathfinder.movements.canDig, false)
+    assert.deepEqual(m.bot.placed, [])
+  }
+  assert.notEqual(goals[0], goals[1], 'co-occupants pick different exits')
+  for (const m of members) {
+    const [x, y, z] = goals.shift().split(',').map(Number)
+    m.bot.entity.position = new Vec3(x + 0.5, y, z + 0.5)
+    m.bot.players = Object.fromEntries(Object.entries(m.bot.players).filter(([n]) => !members.some(o => o.bot.username === n)))
+    castle.peek(m.bot, m.ctx.castle, Date.now(), m.ctx)
+    assert.ok(m.ctx.castlePrep.stoneWalkArea.visited.size > 1, 'the new pose roots a non-empty component')
+  }
+})
+
+test('a top-slab support (non-full, not a hand-written shape) is repaired too', async t => {
+  const { c, origin, tick } = invalidRoot(t, 'slab')
+  const choice = castle.peek(c.bot, c.ctx.castle, Date.now(), c.ctx)
+  assert.ok(choice.departure?.repair)
+  assert.equal(choice.departure.distanceTo(origin), 1)
+  await tick()
+  assert.equal(key(c.ctx.fleetCastleWalk?.goal), key(choice.departure))
+  assert.deepEqual(c.bot.placed, [])
+})
+
+test('root repair negative controls: valid root, no dry exit, occupied or reserved exits', t => {
+  const { c, origin, put } = invalidRoot(t, 'slab')
+  const peek = () => castle.peek(c.bot, c.ctx.castle, Date.now(), c.ctx).departure
+  put(origin.offset(0, -1, 0), 'andesite')
+  assert.ok(!peek(), 'a valid root needs no repair')
+  put(origin.offset(0, -1, 0), 'stone_slab_top')
+  const exits = [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([dx, dz]) => origin.offset(dx, 0, dz))
+  for (const p of exits) put(p, 'stone')
+  assert.ok(!peek(), 'no exit without an edit')
+  for (const p of exits) put(p, 'air')
+  exits.forEach((p, i) => { c.bot.players['Other' + i] = { username: 'Other' + i, entity: { position: p.offset(0.5, 0, 0.5) } } })
+  assert.ok(!peek(), 'every exit occupied')
+})
+
 test('sleep, airborne origins, changed floor, and stop veto departure', async t => {
   const { c, ctx, bot, tick, neighbor, choice, put } = supportedDeparture(t)
   bot.isSleeping = true
