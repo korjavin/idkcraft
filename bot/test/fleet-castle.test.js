@@ -2796,6 +2796,10 @@ test('h0lo.6: a registry departure request walks the cached exit through walkFro
   assert.ok(ctx.fleetCastleWalk?.departure, st.status)
   assert.equal(key(ctx.fleetCastleWalk.goal), key(neighbor))
   assert.equal(bot.pathfinder.movements.canDig, false, 'the same guarded no-edit walk')
+  const walk = ctx.fleetCastleWalk
+  ctx.step = 'castle' // the step this executor runs under
+  castle(bot, ctx) // still on the origin block: the requested walk is not cancelled
+  assert.equal(ctx.fleetCastleWalk, walk)
   assert.deepEqual(bot.placed, [])
 })
 

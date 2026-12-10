@@ -128,10 +128,11 @@ test('each prep wait writes one measured ledger line, then only a heartbeat (qxq
   let now = 1_000_000
   t.mock.method(Date, 'now', () => now)
   const visited = new Map([['6,64,6', null], ['7,64,6', null]])
+  const pose = () => ({ project: ctx.castle, dimension: bot.game?.dimension, feet: '6,64,6' })
   const ledger = () => console.log.mock.calls.map(c => c.arguments[0]).filter(l => l?.startsWith('fleet prep ledger '))
   const wait = async () => assert.equal((await goal.decide(bot, ctx)).action, 'castle')
 
-  prep = { stoneWalkArea: { origin: '6,64,6', visited }, wallDenial: 'no-route' }
+  prep = { stoneWalkArea: { origin: '6,64,6', visited }, wallDenial: 'no-route', readPose: pose() }
   const reads = t.mock.method(bot, 'blockAt')
   await wait()
   const emitting = reads.mock.callCount()
@@ -148,7 +149,7 @@ test('each prep wait writes one measured ledger line, then only a heartbeat (qxq
   assert.equal(ledger().length, 3)
   assert.match(ledger()[2], / root=invalid:unwalkable-feet .* component=0 /)
 
-  prep = { stoneWalkArea: { origin: '6,64,6', visited }, wallDenial: 'peer-builder' }
+  prep = { stoneWalkArea: { origin: '6,64,6', visited }, wallDenial: 'peer-builder', readPose: pose() }
   await wait(); await wait()
   assert.equal(ledger().length, 4)
   assert.match(ledger()[3], / wall=peer-builder root=valid .*wall-access:no:peer-builder/)
@@ -181,12 +182,12 @@ test('option probes are pure and list a stocked chest and a craftable pick toget
 test('access rows read the cached castle facts beside an admitted quarry, and read unknown once the body moves (h0lo.6)', async t => {
   const { bot, ctx, read } = fleet(t)
   const probes = require('../src/option-probes')
-  const prep = { stoneWalkArea: { origin: '6,64,6', visited: new Map([['6,64,6', null]]) }, wallDenial: 'offer',
+  const prep = { stoneWalkArea: { origin: '6,64,6', visited: new Map([['6,64,6', null]]) }, wallDenial: 'offer', readPose: { project: ctx.castle, dimension: bot.game?.dimension, feet: '6,64,6' },
     departure: { repair: true }, blockers: { clearable: 0, retired: 1 } }
   read.mock.mockImplementation(() => { ctx.castleWord = { word: 'blocked' }; ctx.castlePrep = prep; return 'blocked' })
   const reads = t.mock.method(bot, 'blockAt')
   assert.equal((await goal.decide(bot, ctx)).action, 'castle')
-  ctx.step = 'castlefetch'; ctx.stepStatus = 'running'
+  ctx.step = 'castlefetch'; ctx.stepStatus = 'running'; ctx.stepGen = (ctx.stepGen | 0) + 1 // an admission bumps the generation
   ctx.castleFetch = { prepSupply: { offer: { project: ctx.castle, chest: false }, need: 8 } }
   const facts = goal.goalFacts(bot, ctx), env = { result: () => ({ state: 'searching', reason: 'admitted' }) }
   const before = reads.mock.callCount()
