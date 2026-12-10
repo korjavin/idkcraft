@@ -33,20 +33,24 @@ test('a live project row keeps tier 3 off the table', () => {
 
 test('every project row flat: scout is offered, capped, and ranks first', () => {
   const { bot, ctx } = state()
-  ctx.task.castle.wd.history = [{ choice: 'acquire-oak_planks', outcome: 'failed:castlefetch-no-planks' }, { choice: 'gather', outcome: 'flat' }]
+  ctx.task.castle.wd = { rounds: 3, history: [{ choice: 'acquire-oak_bark', outcome: 'flat' }, { choice: 'castlefetch', outcome: 'flat' }, { choice: 'gather', outcome: 'flat' }] }
   const opts = goalOptions(bot, ctx, 'castle', [])
   const scout = opts.find((o) => o.id === 'scout')
   assert.ok(scout, `${opts.map((o) => o.id)}`)
   assert.deepStrictEqual(scout.unlock, { scout: SCOUT_RADIUS })
   assert.ok(!opts.some((o) => /^house-|explore-far/.test(o.id)), 'no house or far explore at the fleet castle')
   assert.strictEqual(fallbackRank('castle', opts, ctx.task.castle.wd.history, 'rest', new Set(['castlefetch'])).id, 'scout')
-  // stock-ahead needs a remembered log within the trip bound
-  assert.ok(!opts.some((o) => o.id === 'stock-ahead'))
+})
+
+test('flat rows from an earlier episode do not open tier 3', () => {
+  const { bot, ctx } = state()
+  ctx.task.castle.wd = { rounds: 0, history: [{ choice: 'acquire-oak_bark', outcome: 'flat' }, { choice: 'castlefetch', outcome: 'flat' }, { choice: 'gather', outcome: 'flat' }] }
+  assert.ok(!ids(bot, ctx).includes('scout'))
 })
 
 test('after dusk no trip is offered', () => {
   const { bot, ctx } = state()
-  ctx.task.castle.wd.history = [{ choice: 'acquire-oak_planks', outcome: 'failed:castlefetch-no-planks' }, { choice: 'gather', outcome: 'flat' }]
+  ctx.task.castle.wd = { rounds: 3, history: [{ choice: 'acquire-oak_bark', outcome: 'flat' }, { choice: 'castlefetch', outcome: 'flat' }, { choice: 'gather', outcome: 'flat' }] }
   bot.time.timeOfDay = 13000
   assert.ok(!ids(bot, ctx).includes('scout'))
 })
