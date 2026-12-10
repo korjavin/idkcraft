@@ -319,6 +319,13 @@ function plainSteps(bot, ctx, kind = null) {
 // one capped leg (SCOUT_RADIUS from the site, one commit window); the window
 // end hands the body back to the menu inside the GOSITE_DIST (64) site zone. No
 // house, no fun, no 256 explore (qxql.55).
+function nearLog(ctx, site) {
+  try {
+    const unreach = require('./unreachable')
+    const out = (i) => !/_log$/.test(i.name) || Math.hypot(i.x - site.x, i.z - site.z) > SCOUT_RADIUS || unreach.near(ctx, i)
+    return require('./resources').nearest(ctx, site, null, out)
+  } catch (_) { return null }
+}
 function boundedRows(bot, ctx, projectRows, skip) {
   const st = ctx && ctx.castle
   if (!st || !st.site || st.parked || st.phase === 'complete') return []
@@ -345,8 +352,18 @@ function boundedRows(bot, ctx, projectRows, skip) {
   }
   const out = []
   const unlock = { scout: SCOUT_RADIUS }
-  // shortcut: stock-ahead and tend are not offered yet — gather has no site-relative
-  // cap to keep the trip inside SCOUT_RADIUS; add one before offering them.
+  // stock-ahead (h0lo.18): one load of logs from a remembered, reachable trunk
+  // within the cap of the site (gather bans every target past it under the window).
+  // Demand: the castle's current material word is a wood kind (a stone phase never chops).
+  // shortcut: tend is not offered — no existing site-local step without a trip fits.
+  const stock = { scout: SCOUT_RADIUS, stock: true }
+  const near = nearLog(ctx, st.site)
+  if (!registered('gather')) skip('stock-ahead', 'gather off')
+  else if (WOOD_FETCH_KINDS.indexOf(ctx.castleWord && ctx.castleWord.kind) === -1) skip('stock-ahead', 'the phase needs no wood')
+  else if (flat.has('stock-ahead')) skip('stock-ahead', 'flat this episode')
+  else if (!near) skip('stock-ahead', `no known reachable log within ${SCOUT_RADIUS} of the site`)
+  else if (!probeFeasible(bot, ctx, 'gather', stock)) skip('stock-ahead', 'gather not feasible')
+  else out.push({ id: 'stock-ahead', step: 'gather', unlock: stock, tier3: true, criterion: `chop one load of logs from the known ${near.name} ${Math.round(Math.hypot(near.x - st.site.x, near.z - st.site.z))} blocks from the site (bounded trip, ${SCOUT_RADIUS}-block cap, back to the site after; stocks wood the castle lays later)` })
   // scout: a capped ring walk that refreshes quarry, tree and chest facts.
   if (!registered('explore')) skip('scout', 'explore off')
   else if (!probeFeasible(bot, ctx, 'explore', unlock)) skip('scout', 'explore not feasible')

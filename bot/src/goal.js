@@ -424,6 +424,8 @@ const MENU = {
       try {
         if (gatherFailedHolds(ctx && ctx.gather, facts.logs, bot)) return false
       } catch (_) { /* fall through to facts */ }
+      // h0lo.18 stock-ahead window: one capped load of logs near the site.
+      if (require('./goal-unlock').goalUnlock(ctx, 'stock')) return (facts.logs || 0) < NEED_LOGS
       // Chests are shared (owner 2026-11-18): stocked chests never drop the
       // step; gather's chestLogsTick withdraws before any chop.
       // Post-build bed top-up (jr2.2) and the castle kit chop (qxql.2) keep
