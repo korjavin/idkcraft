@@ -138,7 +138,7 @@ test('each prep wait writes one measured ledger line, then only a heartbeat (qxq
   await wait()
   assert.equal(reads.mock.callCount(), emitting * 2, 'the ledger line adds no block reads to the work tick')
   assert.equal(ledger().length, 1, 'no spam on an unchanged tick')
-  assert.match(ledger()[0], /^fleet prep ledger bot=Builder state=\S+ reason=\S+ prep=protected gate=no-connected-stance-with-a-clear-support-face wall=no-route root=valid alts=supply:no:\S+,pick:no:\S+,bank:no:\S+,wall:no:no-route,departure:no component=2 stone=64\/\d+ planks=64 pack=2\/36$/)
+  assert.match(ledger()[0], /^fleet prep ledger bot=Builder state=\S+ reason=\S+ prep=protected gate=no-connected-stance-with-a-clear-support-face wall=no-route root=valid alts=supply-bank:no:\S+,supply-quarry:no:\S+,pick-craft:no:\S+,full-pack-bank:no:\S+,wall:no:no-route,departure:no component=2 stone=64\/\d+ planks=64 pack=2\/36$/)
   now += 61_000
   await wait()
   assert.equal(ledger().length, 2, 'heartbeat after a minute')
@@ -153,6 +153,31 @@ test('each prep wait writes one measured ledger line, then only a heartbeat (qxq
   assert.equal(ledger().length, 4)
   assert.match(ledger()[3], / wall=peer-builder root=valid .*wall:no:peer-builder/)
   assert.ok(ledger().every(l => !/-?\d+,-?\d+,-?\d+/.test(l)), 'no coordinates')
+})
+
+test('option probes are pure and list a stocked chest and a craftable pick together (h0lo.5)', t => {
+  const { bot, ctx } = fleet(t)
+  const probes = require('../src/option-probes')
+  const fetch = require('../src/behaviours/castlefetch')
+  const pick = require('../src/behaviours/quarry-pick')
+  ctx.castleWord = { word: 'blocked', prepSupply: true }
+  ctx.step = 'castle'; ctx.stepStatus = 'running'; ctx.stepPick = { step: 'castle', source: 'fleet-prep-wait' }
+  t.mock.method(castle, 'held', () => 0)
+  t.mock.method(fetch, 'pickChest', () => ({ at: new Vec3(1, 64, 1) }))
+  t.mock.method(pick, 'plan', () => ({ item: 'stick' }))
+  const env = { text: 'x', capacityOrder: false, result: () => ({ state: 'deferred', reason: 'no-guarded-pickaxe' }) }
+  const facts = goal.goalFacts(bot, ctx)
+  ctx.castleWord = { word: 'blocked', prepSupply: true } // goalFacts re-reads the word
+  const snap = () => JSON.stringify([ctx.step, ctx.stepPick, ctx.stepStatus, bot.pathfinder.goal])
+  const before = snap()
+  const a = probes.probeAll(bot, ctx, facts, env, 'prep'), b = probes.probeAll(bot, ctx, facts, env, 'prep')
+  assert.deepEqual(a, b, 'same verdict twice')
+  assert.equal(snap(), before, 'probes write nothing')
+  const ok = Object.fromEntries(a.map(v => [v.id, v.feasible]))
+  assert.equal(ok['supply-bank'], true, probes.ledger(a))
+  assert.equal(ok['pick-craft'], true)
+  assert.match(probes.ledger(a), /^supply-bank:yes,supply-quarry:no:no-guarded-pickaxe,pick-craft:yes,full-pack-bank:no:not-exhausted$/)
+  assert.ok(!probes.ledger(a).includes('not-checked'))
 })
 
 test('a late solo house answer cannot redirect funded shared work on the normal ticker', async t => {
