@@ -217,8 +217,9 @@ case "$RIG_ID" in ''|[a-z]) ;; *) echo "CASTLE_RIG_ID must be one letter a-z, 0 
 NIGHT="${CASTLE_NIGHT:-0}"
 if [ "${1:-}" = --night ]; then NIGHT=1; shift; if [ "${1:-}" = prod ]; then NIGHT=prod; shift; fi; fi
 # h0lo.11: --terrain <class> builds on unflattened ground at a terrain-spots.json spot.
-if [ "${1:-}" = --terrain ]; then CASTLE_TERRAIN="${2:-}"; shift; [ $# -ge 1 ] && shift; fi
+if [ "${1:-}" = --terrain ]; then [ -n "${2:-}" ] || { echo "--terrain needs a class"; exit 2; }; CASTLE_TERRAIN="$2"; shift 2; fi
 case "${CASTLE_TERRAIN:-}" in ''|forest|mountain|shore|cave|plains) export CASTLE_TERRAIN="${CASTLE_TERRAIN:-}" ;; *) echo "CASTLE_TERRAIN: want forest|mountain|shore|cave|plains, got '$CASTLE_TERRAIN'"; exit 2 ;; esac
+[ -z "$CASTLE_TERRAIN" ] || grep -q "\"$CASTLE_TERRAIN\": *\[" "$(dirname "$0")/terrain-spots.json" || { echo "CASTLE_TERRAIN: no spot recorded for '$CASTLE_TERRAIN' in terrain-spots.json (find it once with the pad probe)"; exit 2; }
 [ $# -le 1 ] || { echo "usage: castle-rig.sh [--night] [--terrain <class>] [mins] (--night prod: prod nights; got: $*)"; exit 2; }
 case "$NIGHT" in 0|1|prod) ;; *) echo "CASTLE_NIGHT: want 0|1|prod, got '$NIGHT'"; exit 2 ;; esac
 case "${CASTLE_HOUSE:-}" in '') ;; clean|bump|pit|gallery) [ "${CASTLE_BARE:-}" = 1 ] || { echo "CASTLE_HOUSE needs CASTLE_BARE=1"; exit 2; } ;; *) echo "CASTLE_HOUSE: want ''|clean|bump|pit|gallery, got '$CASTLE_HOUSE'"; exit 2 ;; esac

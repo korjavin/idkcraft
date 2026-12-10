@@ -2213,6 +2213,7 @@ async function main() {
   origLog(`CASTLE-RIG window: ${MINS} ${SPEED !== 1 ? `game min (tick rate ${TICKRATE}, ${(MINS / SPEED).toFixed(1)} wall min)` : 'min'}, ends ${new Date(endAt).toISOString()}`)
   if (night) await night.open()
   winT0 = t0
+  seen.standing = {} // h0lo.11: idle counts from window open, not setup
   let dropTimer = null
   if (HOUSE) {
     const h = tickCtx().home && tickCtx().home.site

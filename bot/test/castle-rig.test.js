@@ -1314,6 +1314,10 @@ describe('natural terrain + idle verdict (h0lo.11)', () => {
     assert.equal(r.status, 2)
     assert.match(r.stdout, /CASTLE_TERRAIN: want forest\|mountain/)
     const ok = spawnSync('sh', [path.join(__dirname, '..', 'tools', 'castle-rig.sh'), '--terrain', 'mountain', '30'], { encoding: 'utf8', env: { ...process.env, PRODWORLD: tmp, CASTLE_LOCK: path.join(tmp, 'lock'), RIG_PLANNER: 'stub' } })
-    assert.match(ok.stdout, /no START\.sh/) // parsed past the args, stopped at the missing world
+    const recorded = Array.isArray(require('../tools/terrain-spots.json').mountain)
+    assert.match(ok.stdout, recorded ? /no START\.sh/ : /no spot recorded for 'mountain'/) // fails before any docker work
+    const bare = spawnSync('sh', [path.join(__dirname, '..', 'tools', 'castle-rig.sh'), '--terrain'], { encoding: 'utf8', env: { ...process.env, PRODWORLD: tmp, CASTLE_LOCK: path.join(tmp, 'lock'), RIG_PLANNER: 'stub' } })
+    assert.equal(bare.status, 2)
+    assert.match(bare.stdout, /--terrain needs a class/)
   })
 })
