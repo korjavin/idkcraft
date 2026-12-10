@@ -29,7 +29,7 @@ test('wait: maxMs is capped at 30 s except the allowed class; unknown reasons th
 })
 
 // Raw idle literals may only go down; new waits go through wait.idle().
-const RAW_IDLE = { 'index.js': 14, 'brain.js': 3, 'behaviours/recover.js': 1 }
+const RAW_IDLE = { 'brain.js': 3, 'behaviours/recover.js': 1 }
 
 test('guard: no new raw idle literal outside wait.js', () => {
   const root = path.join(__dirname, '../src')

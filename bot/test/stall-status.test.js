@@ -11,7 +11,11 @@ const { statusLines } = require('../src/orders')
 const { stepFailed } = require('../src/step')
 const stockpile = require('../src/behaviours/stockpile')
 
-const scouting = "I'm checking for a usable quarry route."
+// These pin the chat lines of long standing waits; the h0lo.4 wait round
+// (covered by wait-fallback.test.js) would move the body off the wait.
+process.env.STALL_DECIDE = '0'
+
+const scouting ="I'm checking for a usable quarry route."
 const noQuarry = "I haven't found a usable quarry route."
 const full = "My pack is full and I can't unload it right now."
 const protectedGround = "The next prep work is blocked by protected ground."
