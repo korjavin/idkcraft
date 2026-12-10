@@ -23,6 +23,7 @@ const { Vec3 } = require('vec3')
 const { countItems } = require('../perception')
 const { say, clearGoal } = require('./util')
 const { WANT_ORE, WANT_MAX, refuse, done, countDrop, hasPickaxe, tierRefusal, hasEmptyBucket, toWaterFill } = require('./bringbase')
+const shareRetreat = require('./share-retreat')
 
 // Deferred require, same cycle as bring.js had: craftany->craft->goal
 // closes the loop back through forage/deliver->bring, so a top-level
@@ -1946,18 +1947,19 @@ async function faceRecipient(bot, o) {
   } catch (_) { /* aim best-effort */ }
 }
 
-function tossToRecipient(bot, ctx, o, id, count) {
+function tossToRecipient(bot, ctx, o, id, count, allow) {
   if (process.env.BOT_BODY !== 'baritone') return bot.toss(id, null, count)
   return bot.toss(id, null, count, () => {
     if (ctx.bring !== o) return null
     const recipient = require('../worker').players(bot)[o.by]?.entity
     if (!Number.isInteger(recipient?.id)) throw new Error('toss recipient unavailable')
+    if (allow && !allow(recipient)) return null
     return recipient.id
   })
 }
 
-function shareToss(bot, ctx, o) {
-  if (o.tossInFlight) return
+function shareToss(bot, ctx, o, retreat) {
+  if (o.tossInFlight || o.shareRetreat || (process.env.BOT_BODY === 'baritone' && o.kind === 'share' && !retreat)) return
   let live = []
   try {
     live = bot && bot.inventory && typeof bot.inventory.items === 'function' ? bot.inventory.items() : []
@@ -1972,11 +1974,13 @@ function shareToss(bot, ctx, o) {
   void (async () => {
     const got = []
     let tossed = 0
+    let batchUntil = Infinity
+    let sent = false
     const v2 = process.env.BOT_BODY === 'baritone'
     try {
       await faceRecipient(bot, o)
       for (const item of items) {
-        if (v2 && ctx.bring !== o) break
+        if ((v2 && ctx.bring !== o) || Date.now() >= batchUntil) break
         let id = null
         try {
           const entry = bot.registry && bot.registry.itemsByName && bot.registry.itemsByName[item.name]
@@ -1988,26 +1992,51 @@ function shareToss(bot, ctx, o) {
         const n = Math.min(have, item.count)
         if (n <= 0) continue
         let attempted = false
+        let sentItem = false
         try {
-          await tossToRecipient(bot, ctx, o, id, n)
-          attempted = true
+          const toss = tossToRecipient(bot, ctx, o, id, n, retreat && (recipient => {
+            if (Date.now() >= batchUntil || !shareRetreat.canToss(bot, ctx, o, retreat, recipient)) return false
+            // Native throws acquire a pickup delay, so bound the batch
+            // from the first slot dispatch and leave time to step clear.
+            if (!sent) batchUntil = Date.now() + 750
+            sentItem = sent = true
+            return true
+          }))
+          // A slow bridge reply must not hold us on the drop past the batch window.
+          await (retreat ? new Promise((resolve, reject) => {
+            const iv = setInterval(() => { if (Date.now() >= batchUntil) { clearInterval(iv); resolve() } }, 50)
+            Promise.resolve(toss).then(v => { clearInterval(iv); resolve(v) }, e => { clearInterval(iv); reject(e) })
+          }) : toss)
+          attempted = !retreat || sentItem
         } catch (_) { /* an earlier stack may have been tossed before this refusal */ }
         if (v2 && ctx.bring !== o) break
         const decrease = v2 ? Math.min(n, Math.max(0, have - countItems(bot, (name) => name === item.name))) : 0
         tossed += decrease
-        if (attempted || decrease > 0) got.push(`${attempted ? n : decrease} ${item.name}`)
+        if (attempted || sentItem || decrease > 0) {
+          const count = retreat ? decrease || n : attempted ? n : decrease
+          got.push(`${count} ${item.name}`)
+        }
       }
     } finally {
       o.tossInFlight = false
     }
     if (v2 && ctx.bring !== o) return
     if (got.length === 0) {
-      refuse(bot, ctx, `could not toss ${(items[0] && items[0].name) || 'items'}`)
+      // A refused retreat toss never moved us; a goal now belongs to a reflex (flee).
+      refuse(bot, ctx, `could not toss ${(items[0] && items[0].name) || 'items'}`, !retreat)
       return
     }
     const one = got.length === 1 && /^1 \S/.test(got[0])
     say(bot, `${v2 ? 'attempted to toss' : isItem ? (one ? 'here is' : 'here are') : 'shared:'} ${got.join(', ')}`)
-    done(bot, ctx, v2 ? { tossed, by: o.by } : null)
+    if (retreat) {
+      shareRetreat.start(bot, ctx, o, retreat, { tossed, by: o.by })
+      if (Date.now() >= batchUntil) {
+        try {
+          if (sharePlan(bot.inventory.items()).length) say(bot, 'Some share items are still in my pack')
+        } catch (_) { /* inventory unavailable for the partial report */ }
+      }
+    }
+    else done(bot, ctx, v2 ? { tossed, by: o.by } : null)
   })()
 }
 

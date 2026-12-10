@@ -326,6 +326,7 @@ function createOrders(box) {
     // bring (priority, stop, metrics) with kind 'share'; the behaviour
     // walks to the speaker and tosses, like the bring return.
     setShare: ({ by }) => {
+      if (require('./behaviours/share-retreat').busy(ctx)) return 'I am already handing over a share'
       clearPendingSearch(ctx)
       resetNightStep()
       ctx.gocastle = null
