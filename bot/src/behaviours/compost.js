@@ -66,14 +66,15 @@ function readLevel(bot, at) {
   return Number.isInteger(level) && level >= 0 && level <= 8 ? { block, level } : null
 }
 
-function usable(bot, ctx, at) {
+function usable(bot, ctx, at, shared) {
   const pose = bot.entity.position
   const distance = Math.hypot(pose.x - at.x - 0.5, pose.y + (bot.entity.eyeHeight ?? 1.62) - at.y - 0.5, pose.z - at.z - 0.5)
-  if (distance > INTERACT_REACH || !permitted(bot, ctx, at)) return null
+  if (distance > INTERACT_REACH || (shared && !shared.allowed(at))) return null
   const state = readLevel(bot, at)
   // The footprint authorizes work in the area. The placement ledger
   // separately establishes permission to use this particular station.
-  return state && isOwnComposter(bot, ctx, state.block) && bot.canSeeBlock(state.block) ? state : null
+  return state && (shared || (permitted(bot, ctx, at) && isOwnComposter(bot, ctx, state.block))) &&
+    bot.canSeeBlock(state.block) ? state : null
 }
 
 function canCollect(bot, at) {
@@ -109,9 +110,9 @@ async function observe(bot, at, name, before, level, collecting, alive) {
   return confirmed
 }
 
-async function compost(bot, ctx, at, allowance, attempt, alive) {
+async function compost(bot, ctx, at, allowance, attempt, alive, shared) {
   for (let clicks = 0; clicks < MAX_CLICKS && alive(); clicks++) {
-    const state = usable(bot, ctx, at)
+    const state = usable(bot, ctx, at, shared)
     if (!state || state.level === 7) return
     const stateId = state.block.stateId
     const collecting = state.level === 8
@@ -132,7 +133,7 @@ async function compost(bot, ctx, at, allowance, attempt, alive) {
         if (!p || !alive() || Math.hypot(p.x - x, p.y - y, p.z - z) >= 0.1 ||
             !sameHand(bot.heldItem, hand) ||
             (!collecting && !eligible(bot.heldItem)) || total(bot, name) !== before ||
-            usable(bot, ctx, at)?.block.stateId !== stateId || (collecting && !canCollect(bot, at))) return false
+            usable(bot, ctx, at, shared)?.block.stateId !== stateId || (collecting && !canCollect(bot, at))) return false
         sent = true
         return true
       } })
@@ -148,17 +149,18 @@ async function compost(bot, ctx, at, allowance, attempt, alive) {
   }
 }
 
-function prepareComposting(bot, ctx, depositPlan) {
+function prepareComposting(bot, ctx, depositPlan, shared) {
   const gen = stepGen(ctx)
   const last = attempts.get(ctx)
   if (!active(bot, ctx, gen) || last?.gen === gen || last?.retryAt > Date.now() ||
-      typeof bot.findBlocks !== 'function' || typeof bot.canSeeBlock !== 'function' ||
+      (!shared && typeof bot.findBlocks !== 'function') || typeof bot.canSeeBlock !== 'function' ||
       typeof bot.activateBlock !== 'function' || typeof bot.equip !== 'function' ||
       !invItems(bot).some(eligible)) return false
   const type = bot.registry?.blocksByName?.composter?.id
   if (!Number.isInteger(type)) return false
-  const at = bot.findBlocks({ matching: type, maxDistance: INTERACT_REACH + 1, count: 8 }).find(p => {
-    const state = usable(bot, ctx, p)
+  const positions = shared ? [shared.at] : bot.findBlocks({ matching: type, maxDistance: INTERACT_REACH + 1, count: 8 })
+  const at = positions.find(p => {
+    const state = usable(bot, ctx, p, shared)
     const uncertain = last?.unconfirmed
     if (uncertain && p.equals(last.at) && state?.block.stateId === uncertain.stateId &&
         total(bot, uncertain.name) === uncertain.before) return false
@@ -173,10 +175,14 @@ function prepareComposting(bot, ctx, depositPlan) {
   const alive = () => ctx.stockpileInFlight && bot.game?.dimension === dimension && active(bot, ctx, gen)
   return async () => {
     attempts.set(ctx, attempt)
-    try { await compost(bot, ctx, at, allowance, attempt, alive) } catch (_) {
+    try { await compost(bot, ctx, at, allowance, attempt, alive, shared) } catch (_) {
       attempt.retryAt = Date.now() + UNCONFIRMED_RETRY_MS
     }
   }
 }
 
-module.exports = { prepareComposting }
+function hasOrganicSurplus(bot, plan) {
+  return invItems(bot).some(item => eligible(item) && plan.some(p => p.name === item.name && p.count > 0))
+}
+
+module.exports = { prepareComposting, hasOrganicSurplus, active, plain }
