@@ -6,6 +6,7 @@
 const REASONS = Object.freeze([
   'window-settle', 'castle-surface-route', 'quarry-return-owed', 'fleet-prep-scout', 'fleet-prep-wait', 'jev-work-pending',
   'shelter-fallback', 'shelter-exhausted',
+  'bank-window', 'spawn-chunks', 'farm-builder-stop', 'shaft-hold', 'player-unseen', 'mode-change',
 ])
 // shelter-hold: perched/dug-in/roofed until dawn is the shelter itself (h0lo.15).
 const ALLOWED = Object.freeze(['sleep', 'paused', 'owner-stay', 'nobody-online', 'shelter-hold']) // uncapped

@@ -50,6 +50,7 @@ const recover = require('./behaviours/recover')
 const unstick = require('./behaviours/unstick')
 const enclosed = require('./enclosed')
 const shaftEgress = require('./shaft-egress')
+const waits = require('./wait')
 const { noteNoPath } = require('./nopath-log')
 const unreachable = require('./unreachable')
 const loot = require('./loot')
@@ -400,6 +401,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
       lastIdleLog = Date.now()
       console.log(`decision source=shaft-egress action=shaft-hold sprint=false dist=none ${pathSuffix()}`)
     }
+    waits.wait(ctx, 'shaft-hold', 30_000)
     return { decision: { action: 'shaft-hold', sprint: false, source: 'shaft-egress' }, calledBrain }
   }
 
@@ -558,7 +560,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
   async function tick(scheduled = false, lateMs = null) {
     const endTimer = metrics.tickDuration.startTimer()
     const timing = inFlight ? null : metrics.startTickTiming(lateMs)
-    if (!inFlight) require('./wait').begin(ctx) // h0lo.3: a tick that declares no wait ends the last one
+    if (!inFlight) waits.begin(ctx) // h0lo.3: a tick that declares no wait ends the last one
     const r = await runTick(scheduled, timing)
     timing?.enter('post')
     // Disk memory (idkcraft-hlk): one throttled write per window covers
@@ -696,7 +698,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
           lastIdleLog = now
           console.log(`decision source=local-idle action=idle sprint=false dist=none ${pathSuffix()}`)
         }
-        return { decision: { action: 'idle', sprint: false, source: 'local-idle' }, calledBrain }
+        return { decision: waits.idle(ctx, 'paused', undefined, 'local-idle'), calledBrain }
       }
       const ordered = shaftHeld ? null : await ordersDispatch(target, state, decision, calledBrain)
       if (ordered) return ordered
@@ -863,7 +865,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
       lastIdleLog = now
       console.log(`decision source=local-idle action=idle sprint=false dist=none ${pathSuffix()}`)
     }
-    return { decision: { action: 'idle', sprint: false, source: 'local-idle' }, calledBrain: false }
+    return { decision: waits.idle(ctx, 'paused', undefined, 'local-idle'), calledBrain: false }
   }
 
   function presence() {
@@ -977,7 +979,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
       const decision = await recover.decide(bot, ctx, idleState, null)
       if (ctx.paused) {
         stopOnce()
-        return { decision: { action: 'idle', sprint: false, source: 'local-idle' }, calledBrain: false }
+        return { decision: waits.idle(ctx, 'paused', undefined, 'local-idle'), calledBrain: false }
       }
       applyDecision(decision, null, idleState)
       return { decision, calledBrain: false }
@@ -998,7 +1000,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
       lastIdleLog = now
       console.log(`decision source=local-idle action=idle sprint=false dist=none ${pathSuffix()}`)
     }
-    return { decision: { action: 'idle', sprint: false, source: 'local-idle' }, calledBrain: false }
+    return { decision: waits.idle(ctx, Object.keys(worker.players(bot)).length > 0 ? 'player-unseen' : 'nobody-online', undefined, 'local-idle'), calledBrain: false }
   }
 
   function tickState(target) {
@@ -1084,7 +1086,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
       // 'stop' landed during the recover await: same stale-decision
       // guard as after the brain await below.
       stopOnce()
-      return { decision: { action: 'idle', sprint: false, source: 'local-idle' }, calledBrain }
+      return { decision: waits.idle(ctx, 'paused', undefined, 'local-idle'), calledBrain }
     }
     applyDecision(decision, target, state)
     // Stuck recovery taking the tick ends a retreat episode like any
@@ -1136,7 +1138,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
       // craft clicks must wait until the old source cursor is back or banked.
       cancelCapacityBank(bot, ctx)
       deforest.pause(ctx)
-      return { decision: { action: 'idle', sprint: false, source: 'bank-window' }, calledBrain }
+      return { decision: waits.idle(ctx, 'bank-window', undefined, 'bank-window'), calledBrain }
     }
     // Bring-me is an explicit player order like lead: it owns the body
     // above work, except fight which still preempts. Placed after lead
@@ -1344,7 +1346,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
       // still returns idle (no pursuit).
       if (ctx.shelter && ctx.shelter.dig && ctx.shelter.dig.walk) {
         console.log(`decision source=${decision.source} action=shelter dist=none ${pathSuffix()}`)
-        return { decision: { action: 'idle', sprint: false, source: 'local-idle' }, calledBrain }
+        return { decision: waits.idle(ctx, 'shelter-hold', 30_000, 'local-idle'), calledBrain }
       }
     }
     // Sheltered for the night: no pursuit through our own wall (the
@@ -1352,7 +1354,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
     // still swings at anything that gets inside.
     stopOnce()
     console.log(`decision source=${decision.source} action=shelter dist=none ${pathSuffix()}`)
-    return { decision: { action: 'idle', sprint: false, source: 'local-idle' }, calledBrain }
+    return { decision: waits.idle(ctx, 'shelter-hold', 30_000, 'local-idle'), calledBrain }
   }
 
   function adoptGate(calledBrain) {
@@ -1374,7 +1376,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
       try { if (bot.blockAt && bot.spawnPoint) ready = !!bot.blockAt(bot.spawnPoint) } catch (_) { ready = true }
       if (!ready && (ctx.adoptTries = (ctx.adoptTries || 0) + 1) <= 60) {
         if (ctx.adoptTries <= 1) console.log('waiting for spawn chunks before work')
-        return { decision: { action: 'idle', sprint: false, source: 'local-idle' }, calledBrain }
+        return { decision: waits.idle(ctx, 'spawn-chunks', 30_000, 'local-idle'), calledBrain }
       }
       let foundEarly = null
       try {
@@ -1395,7 +1397,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
         // a follow the owner just revoked with 'go work') or it keeps
         // driving the body through the grace (revmux 01 minor).
         try { stopOnce() } catch (_) { /* stop best-effort */ }
-        return { decision: { action: 'idle', sprint: false, source: 'local-idle' }, calledBrain }
+        return { decision: waits.idle(ctx, 'spawn-chunks', 30_000, 'local-idle'), calledBrain }
       }
     }
   }
@@ -1420,7 +1422,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
           // 'stop' (or a mode change) landed during the chain await:
           // same stale-decision guard as after the goal await below.
           stopOnce()
-          return { decision: { action: 'idle', sprint: false, source: 'local-idle' }, calledBrain }
+          return { decision: waits.idle(ctx, ctx.paused ? 'paused' : 'mode-change', undefined, 'local-idle'), calledBrain }
         }
         if (underFire && !ctx.underFireLogged) {
           console.log('taking-fire: unreachable hostile and fresh hurt, retreating')
@@ -1462,14 +1464,14 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
       }
     }
     if (bankWindowInFlight() && !ctx.capacityBank) {
-      return { decision: { action: 'idle', sprint: false, source: 'bank-window' }, calledBrain }
+      return { decision: waits.idle(ctx, 'bank-window', undefined, 'bank-window'), calledBrain }
     }
     decision = await goal.decide(bot, ctx, tickTiming)
     if (ctx.paused || !ctx.work) {
       // 'stop' (or a mode change) landed during the goal await: same
       // stale-decision guard as after the brain await above.
       stopOnce()
-      return { decision: { action: 'idle', sprint: false, source: 'local-idle' }, calledBrain }
+      return { decision: waits.idle(ctx, ctx.paused ? 'paused' : 'mode-change', undefined, 'local-idle'), calledBrain }
     }
     // Night grace holds only for night steps (lph3 revmux 01): with no
     // home (and no castle) the work block picks a day step — working
@@ -1488,8 +1490,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
     // Let urgent and night work through while ordinary work waits for its verdict.
     if (stopDeferredFarmBuilder(bot, ctx) && !SAFETY_ACTIONS.has(decision.action) &&
         decision.action !== 'foodRecovery' && decision.action !== 'chestSearch' && decision.action !== 'stay') {
-      require('./wait').clear(ctx) // the goal's declared wait was not taken
-      return { decision: { action: 'idle', sprint: false, source: 'farm-builder-stop' }, calledBrain }
+      return { decision: waits.idle(ctx, 'farm-builder-stop', undefined, 'farm-builder-stop'), calledBrain }
     }
     // LLM activity chooser (qxql.10): at a nothing-useful goal pick, ask the
     // model for 1-3 steps of useful work. Rate-limited, never per tick;
