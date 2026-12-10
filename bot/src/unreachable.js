@@ -70,6 +70,8 @@ function tick(bot, ctx, now = Date.now()) {
   // (lighting/decor skip dry kinds) instead of explore -> rest; a done leg clears it.
   if (ctx.step === 'castlefetch' && ctx.castleFetch && ctx.castleFetch.kind) {
     try { require('./behaviours/castle').noteDry(ctx, ctx.castleFetch.kind) } catch (_) { /* best-effort */ }
+    ctx.castleFetchDryUntil = now + TTL_MS // expires with the area mark
+
   }
   try { console.log(`path unreachable step=${ctx.step} goal=${(g.constructor && g.constructor.name) || 'goal'} ${cell ? `${Math.floor(cell.x)},${Math.floor(cell.z)}` : '?'}`) } catch (_) { /* log best-effort */ }
   return true

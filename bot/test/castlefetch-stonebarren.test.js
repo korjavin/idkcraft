@@ -35,6 +35,18 @@ describe('stone barren chests: legs go straight to mining', () => {
   })
 })
 
+describe('h0lo.35: unreachable-marked chests', () => {
+  it('skips an out-of-reach chest in a marked area, keeps an in-reach one', () => {
+    const unreachable = require('../src/unreachable')
+    const ctx = ctxOf()
+    unreachable.mark(ctx, { x: SITE.x - 10, z: SITE.z - 10 }, 1)
+    assert.equal(fetch.pickChest(bot(), ctx, {}, 'torch'), null, 'out of reach: skipped')
+    const b = bot()
+    b.entity.position = { x: SITE.x - 10, y: 64, z: SITE.z - 9 }
+    assert.ok(fetch.pickChest(b, ctx, {}, 'torch'), 'in reach: kept')
+  })
+})
+
 describe('barren chests per kind (prod 2026-11-15)', () => {
   it('a chest that gave 0 planks is skipped for planks 30 min, other kinds still draw', () => {
     const ctx = ctxOf()
