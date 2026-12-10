@@ -125,6 +125,45 @@ describe('castlefetch v2 chest-walk noPath retries (6fc1)', () => {
     return { bot, ctx, items, chest, tick, verdict, move, keys, gathered: () => gathered }
   }
 
+  it('nearChest skips confirmed absent V2 sightings and keeps readable containers or unknown sightings', () => {
+    const remembered = { x: FAR.x + 5, y: FAR.y, z: FAR.z }
+    const alternate = { x: FAR.x + 9, y: FAR.y, z: FAR.z }
+    const cases = [
+      ['baritone', { name: 'air' }, alternate],
+      ['baritone', { name: 'chest' }, remembered],
+      ['baritone', { name: 'trapped_chest' }, remembered],
+      ['baritone', { name: 'barrel' }, remembered],
+      ['baritone', null, remembered],
+      ['baritone', {}, remembered],
+      ['baritone', new Error('unreadable block'), remembered],
+      ['mineflayer', { name: 'air' }, remembered],
+    ]
+    for (const [body, block, expected] of cases) {
+      const { bot, ctx, tick } = fenceLeg()
+      process.env.BOT_BODY = body
+      bot.findBlocks = () => []
+      const blockAt = bot.blockAt
+      bot.blockAt = (p) => {
+        if (p.y === FAR.y && p.z === FAR.z) {
+          if (p.x === alternate.x) return { name: 'chest' }
+          if (p.x === remembered.x) {
+            if (block instanceof Error) throw block
+            return block
+          }
+        }
+        return blockAt(p)
+      }
+      ctx.chests = [remembered, alternate]
+
+      tick()
+
+      assert.equal(ctx.castleFetch.rung, 'nearChest')
+      assert.equal(ctx.lastGoalKey, `castlefetch-chest:${expected.x},${expected.y},${expected.z}`, `${body} ${block?.name || 'unknown'}`)
+      assert.deepEqual(ctx.chests, [remembered, alternate])
+      assert.equal(ctx.castleChestDry, undefined)
+    }
+  })
+
   it('a noPath chest walk re-issues, detours, and relays the planks with no gather', async () => {
     const t = fenceLeg()
     t.tick() // base walk issued
