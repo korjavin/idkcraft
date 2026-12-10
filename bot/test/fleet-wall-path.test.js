@@ -120,6 +120,65 @@ test('discovery sees blueprint targets through the native Vec3-only block reader
   assert.equal(proposal.stages.length, 4)
 })
 
+test('a connected natural root is witnessed, reserved and rechecked during cleanup', async t => {
+  const f = fixture(t), { first, st, left, blocks } = f, { bot, ctx } = first
+  const { at } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
+  const decor = blueprint.decorPlan(st.site, st.rot, st.blueprintVersion).at
+  const starts = [0, -1].flatMap(dy => [left.g.start.offset(1, dy, 0), left.g.start.offset(0, dy, 1),
+    left.g.start.offset(0, dy, -1), left.g.start.offset(-1, dy, 0)])
+  const start = starts.find(p => {
+    const floor = p.offset(0, -1, 0)
+    return !at.has(key(floor)) && !decor.has(key(floor)) && bot.blockAt(p).name === 'air' &&
+      bot.blockAt(p.offset(0, 1, 0)).name === 'air' &&
+      (p.y === left.g.start.y || bot.blockAt(p.offset(0, 2, 0)).name === 'air')
+  })
+  assert.ok(start)
+  const floor = start.offset(0, -1, 0)
+  bot.entity.position = start.offset(0.5, 0, 0.5)
+  const area = { visited: new Map([[key(start), null]]) }, hooks = f.hooks(left, 32)
+  const policy = { columns: new Set() }
+  const find = reserved => route.findPath(bot, st, area, hooks.columns, policy, hooks, reserved)
+  blocks.set(key(floor), 'oak_planks')
+  assert.equal(find(), null, 'unplanned player-plausible blocks cannot certify the first floor')
+  blocks.set(key(floor), 'grass_block')
+  assert.equal(find(new Set([key(floor)])), null, 'a reservation still owns its floor')
+  policy.columns.add(`${floor.x},${floor.z}`)
+  assert.equal(find(), null, 'an approved cap column cannot be a stair root')
+  policy.columns.clear()
+  const proposal = find()
+  assert.ok(proposal)
+  assert.deepEqual(proposal.start, start)
+  assert.equal(proposal.witness.floors[0], data.blocksByName.grass_block.defaultState)
+  assert.ok(route.pathTargets(bot, st, proposal, hooks, new Set()).length >= 3)
+  first.activate()
+  const { placement, ...path } = proposal
+  assert.ok(placement)
+  const job = record.publish(bot, st, { ...path, kit: left.proposal.kit }, null)
+  assert.ok(job)
+  assert.ok(record.snapshot(bot, st).reserved.has(key(floor)))
+  const g = record.geometry(job)
+  assert.ok(g.steps.every(s => !s.pos.equals(floor) && !s.ref.equals(floor)))
+  const [firstAid] = g.steps
+  blocks.set(key(firstAid.pos), 'cobblestone')
+  const cleaning = record.update(bot, st, job, { mode: 'clean', stages: job.stages.map((s, i) => i ? s : 'owned') })
+  const digs = []
+  bot.entity.position = firstAid.stand.offset(0.5, 0, 0.5)
+  bot.dig = async (b, _look, _face, valid, guard) => {
+    assert.ok(valid())
+    assert.ok(guard.consume())
+    digs.push(key(b.position))
+    blocks.set(key(b.position), 'air')
+  }
+  blocks.set(key(floor), 'dirt')
+  assert.equal(wallPath.exact(bot, st, cleaning, g, 0), false, 'a different safe floor is still a changed witness')
+  blocks.set(key(floor), 'grass_block')
+  access.tick(bot, ctx, st, {}, record.read(bot, st, job.id), hooks)
+  await settle()
+  assert.deepEqual(digs, [key(firstAid.pos)])
+  assert.equal(record.read(bot, st, job.id).stages[0], 'restored')
+  assert.equal(bot.blockAt(floor).name, 'grass_block')
+})
+
 test('a turned wall keeps its verified masonry sequence across a covered approach', t => {
   const f = fixture(t), { first, st, left } = f, { bot } = first
   const start = left.g.start
