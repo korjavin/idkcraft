@@ -49,7 +49,7 @@ function game(t) {
     inventory: { items: () => items }, registry: { itemsByName: {}, blocksByName: {} },
     blockAt(p) {
       const n = cells.has(k(p)) ? cells.get(k(p)) : 'bedrock'
-      return n && { position: p, name: n, stateId: states[n], type: states[n], boundingBox: n === 'air' ? 'empty' : 'block' }
+      return n && { position: p, name: n, stateId: states[n], type: states[n], boundingBox: n === 'air' ? 'empty' : 'block', diggable: n !== 'bedrock' }
     },
     mine(...args) { native.push(args); return new Promise(() => {}) },
     findBlocks: () => [], chat() {}, equip: async it => { bot.heldItem = it },
@@ -973,6 +973,9 @@ function idleQuarry(t, wide = true) {
   f.open(f.entry.offset(0, 0, -1), 20)
   const seam = f.entry.offset(4, 0, 1)
   f.put(seam, 'andesite')
+  // Bedrock prep cells are gaps since qxql.127.15: hold one in backoff so prep stays held.
+  const held = castle.prepTargets(bot, ctx, ctx.castle, now, true).find(c => !c.optionalYard && c.prep !== 'fill')
+  if (held) (ctx.castle.blocked ||= {})[`${ctx.castle.blueprintVersion}:${held.idx}`] = { until: Infinity, why: 'test hold' }
   return { ...f, ctx, ticker, seam, async dispatch(ms = 0, walk = true) {
     now += ms
     const result = await ticker.tick()

@@ -72,4 +72,13 @@ function setup(t) {
   return { blocks, dir, client }
 }
 
-module.exports = { setup, names, owner, key }
+// A required prep blocker is cleared since qxql.127.15. Worlds that test
+// held prep keep their blocker as a prep cell in backoff instead.
+function holdPrep(st, p, hold = true) {
+  const { d } = require('../../src/castle').siteDimensions(st.rot, st.blueprintVersion)
+  const k = `${st.blueprintVersion}:${1000000 + ((p.x - st.site.x) * d + (p.z - st.site.z)) * 80 + (p.y - st.site.y + 12)}`
+  if (hold) st.blocked[k] = { until: Infinity, why: 'test hold' }
+  else delete st.blocked[k]
+}
+
+module.exports = { setup, names, owner, key, holdPrep }

@@ -5,7 +5,7 @@ const assert = require('node:assert/strict')
 const Vec3 = require('vec3')
 const castle = require('../src/behaviours/castle')
 const blueprint = require('../src/castle')
-const { setup: setupFleet, names, owner, key } = require('./fixtures/fleet-castle')
+const { setup: setupFleet, names, owner, key, holdPrep } = require('./fixtures/fleet-castle')
 
 const settle = () => new Promise(resolve => setImmediate(resolve))
 
@@ -32,7 +32,11 @@ function setup(t) {
   assert.equal(st.rot, 0)
   assert.equal(st.blueprintVersion, 80003)
   const pos = (dx, dy, dz) => new Vec3(st.site.x + dx, st.site.y + dy, st.site.z + dz)
-  const put = (p, name) => blocks.set(key(p), name)
+  // These worlds test held prep: each blocker stays a prep cell in backoff.
+  const put = (p, name) => {
+    holdPrep(st, p, name !== 'air')
+    blocks.set(key(p), name)
+  }
   const { cells, at } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
   // Isolate the observed upright rather than requiring a full grade course.
   for (const c of cells) {

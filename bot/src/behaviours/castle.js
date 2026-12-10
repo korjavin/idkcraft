@@ -802,6 +802,15 @@ function earthBudget(w, d) { return Math.max(EARTH_BUDGET, Math.round(1.5 * w * 
 function ringWater(w, d) { return Math.max(RING_WATER, Math.round(0.02 * w * d)) }
 // Built things: someone's house, not terrain (the site check refuses them).
 const FOREIGN = /(planks|_door$|_bed$|fence|glass|crafting_table|chest|furnace|brick|wool|stairs|_slab$|_sign$|barrel|ladder|torch|(?<!moss_)carpet|concrete|bookshelf|_wall$)/
+// Owner 2026-12-10 (qxql.127.15): a required fleet prep cell is never held by
+// a block-type veto. These verdicts clear the block (stowed back nearby);
+// what cannot be cleared becomes a gap instead of an endless wait.
+const PERMANENT_PREP = new Set(['protected', 'protected yard', 'foreign structure', 'outside validated grade'])
+// Slots relocate() cannot carry (only chest/barrel contents move): a gap.
+const HOLDS_ITEMS = /(furnace|smoker|shulker_box|hopper|dropper|dispenser|crafter|lectern|chiseled_bookshelf|decorated_pot|jukebox|brewing_stand|campfire|vault|spawner)$/
+function prepClearable(c, b) {
+  return c.prep !== 'fill' && !!b && b.diggable !== false && !HOLDS_ITEMS.test(b.name)
+}
 
 function isLogName(n) { return typeof n === 'string' && (n.endsWith('_log') || n.endsWith('_stem')) && !n.startsWith('stripped_') }
 function isTreeBlock(n) { return isLogName(n) || (typeof n === 'string' && n.endsWith('_leaves')) }
@@ -1276,6 +1285,17 @@ function fleetPrepChoice(bot, ctx, st, list, now, measure = readUntimed) {
       continue
     }
     let why = c.prepWait?.why || (c.recurrent && 'terrain recurred') || (hold?.until > now && (hold.why || 'backoff'))
+    c.clearance = false
+    // A struck clearance keeps its bounded backoff before the next try.
+    if (why && !c.optionalYard && !cap && !(hold?.until > now) && c.prepWait?.why === why && (PERMANENT_PREP.has(why) || why.startsWith('protected '))) {
+      // An installed cap scope stays the only lawful yard-soil dig (fleet-cap-permit).
+      if (PERMANENT_PREP.has(why) && prepClearable(c, b) && !(why === 'protected yard' && policy)) { c.clearance = true; why = null } else {
+        // A gap, re-read when the block changes (prepWait keys on the name).
+        if (c.gapName !== b?.name) console.log(`castle prep gap ${c.prep} ${b?.name}: ${why}`)
+        c.gapName = b?.name
+        continue
+      }
+    }
     let stance
     if (!why && cap) {
       why = capSiteDeny(bot, guard, c, policy)
@@ -4466,8 +4486,11 @@ function digCell(bot, ctx, st, c, now, approved = null) {
   // castle step (util.castleClears), a box relocates with its contents.
   // The sill's natural ground is groundCell (castleProtects): only this dig
   // may swap it (lqgo).
-  const clear = { ...ctx, castleClear: !st.fleetProject, castleSill: !!c.sill }
-  if (!st.fleetProject && name != null && RELOCATE.test(name) && castleClears({ ...ctx, castleClear: 'emptied' }, c, name)) { relocate(bot, ctx, st, c, name, now); return }
+  const clear = { ...ctx, castleClear: c.clearance ? 'clearance' : !st.fleetProject, castleSill: !!c.sill }
+  if ((!st.fleetProject || c.clearance) && name != null && RELOCATE.test(name) && castleClears({ ...ctx, castleClear: c.clearance ? 'clearance' : 'emptied' }, c, name)) { relocate(bot, ctx, st, c, name, now); return }
+  // A cleared foreign block is carried and stowed nearby (stow); one at a time.
+  const restore = c.clearance && name != null && !ours && !natural
+  if (restore && ctx.castleCarry) { blockCell(ctx, st, c, 'carrying', now); return }
   const footprintOnly = name != null && !ours && !natural
   if (footprintOnly && !castleClears(clear, c, name)) { blockCell(ctx, st, c, `kept-${name}`, now); return }
   // The doorway clears from the apron like the door places (rig: scaffold
@@ -4542,6 +4565,7 @@ function digCell(bot, ctx, st, c, now, approved = null) {
         if (approved) return !!approvedReceipt()
         if (!activeFlight(bot, ctx, st, token) || accessRecord.protects(bot, st, c) || nameAt(bot, c) !== name || done(bot, c) ||
             capPermit.inspect(capPermit.read(bot, st), c, blockAtXYZ(bot, c.x, c.y, c.z))) return false
+        if (c.clearance) return !flat.threatenedByPlayer(othersOnly(bot), c.x, c.y, c.z)
         if (c.prep) return !fleetPrepDeny(bot, { ...clear, recovery: false }, c, blockAtXYZ(bot, c.x, c.y, c.z))
         return !flat.threatenedByPlayer(othersOnly(bot), c.x, c.y, c.z)
       })
@@ -4569,7 +4593,11 @@ function digCell(bot, ctx, st, c, now, approved = null) {
           const n = ctx.castleRedig[rk] || (ctx.castleRedig[rk] = { digs: 0, blocks: 0 })
           n.digs++
         }
-        if (spoilWalk(st, c) && !(c.prep && prepInReach(bot, ctx, c))) ctx.castlePickup = { x: c.x, y: c.y, z: c.z, ticks: 0 }
+        if (restore && !ctx.castleCarry) {
+          ctx.castleCarry = { name, items: [{ name, count: 1, box: true }], noBox: 0 }
+          ctx.castlePickup = { x: c.x, y: c.y, z: c.z, ticks: 0 }
+          console.log(`castle prep cleared ${name} at a required cell, restoring nearby`)
+        } else if (spoilWalk(st, c) && !(c.prep && prepInReach(bot, ctx, c))) ctx.castlePickup = { x: c.x, y: c.y, z: c.z, ticks: 0 }
       }
     } catch (err) {
       if (approved) console.log(`castle soil cap unconfirmed at ${c.x} ${c.y} ${c.z}: ${err?.message || 'dig refused'}`)
@@ -4606,7 +4634,7 @@ function relocate(bot, ctx, st, c, name, now) {
   if (far(bot, ctx, st, c, flat.REACH_DIG, now)) return
   let b = null
   try { b = bot.blockAt(new Vec3(c.x, c.y, c.z)) } catch (_) { b = null }
-  const deny = b ? denyReason(bot, b, { ...ctx, castleClear: 'emptied' }) : 'unreadable'
+  const deny = b ? denyReason(bot, b, { ...ctx, castleClear: c.clearance ? 'clearance' : 'emptied' }) : 'unreadable'
   if (deny) {
     if (b) logDeny(b, deny)
     if (deny === 'below-feet' || deny === 'gravity') sidestep(bot, ctx, st, c, now, deny)
@@ -4723,13 +4751,16 @@ function stow(bot, ctx, st, now) {
     try { bot.chat(`castle: ${why} the ${cr.name}, keeping its contents in my pack`) } catch (_) { /* chat best-effort */ }
   }
   let box = null
+  // Not a box: a cleared fleet prep blocker (bed, planks, ...) put back nearby.
+  const boxed = RELOCATE.test(cr.name)
   try {
     const inv = bot.inventory.items() || []
-    box = inv.find((it) => it && it.name === cr.name) || inv.find((it) => it && RELOCATE.test(it.name))
+    box = inv.find((it) => it && it.name === cr.name) || (boxed && inv.find((it) => it && RELOCATE.test(it.name)))
   } catch (_) { box = null }
   // pickup() ran first and is over; the server's pickup may lag a tick or two.
   // A box already standing at the spot (placed, deposit failed) still counts.
-  const placed = cr.at && RELOCATE.test(nameAt(bot, cr.at) || '')
+  const standing = (n) => boxed ? RELOCATE.test(n || '') : n === cr.name
+  const placed = cr.at && standing(nameAt(bot, cr.at))
   if (!box && !placed) { if (++cr.noBox > STOW_FAILS) giveUp('lost the drop of'); return false }
   if (!cr.bad) cr.bad = new Set()
   if (!cr.at) cr.at = stowSpot(bot, st, cr.bad)
@@ -4751,10 +4782,16 @@ function stow(bot, ctx, st, now) {
   flight(ctx, 'placeInFlight', c, async () => {
     let win = null
     try {
-      if (!RELOCATE.test(nameAt(bot, c) || '')) {
+      if (!standing(nameAt(bot, c))) {
         const below = bot.blockAt(new Vec3(c.x, c.y - 1, c.z))
         await bot.equip(box, 'hand')
         await bot.placeBlock(below, new Vec3(0, 1, 0))
+      }
+      if (!boxed) {
+        if (!standing(nameAt(bot, c))) throw new Error('not placed')
+        if (ctx.castleCarry === cr) ctx.castleCarry = null
+        console.log(`castle restored ${cr.name} outside the castle`)
+        return
       }
       win = await bot.openContainer(bot.blockAt(p))
       for (const it of cr.items.slice()) {
