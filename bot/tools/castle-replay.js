@@ -76,7 +76,24 @@ const GUIDE = `CastleGuide${TAG}`
 const FOLLOWER = `CastleBuild${TAG}`
 const MINS = Math.max(1, parseInt(process.env.CASTLE_MINS || '30', 10) || 30)
 const DIAG = process.env.CASTLE_DIAG === '1' // 6x7.26: set by castle-rig.sh for a component under 10 min
-const PAD = String(process.env.CASTLE_PAD || '300,300').split(',').map(Number)
+// h0lo.11: CASTLE_PAD=natural or CASTLE_TERRAIN=<class> (a spot from
+// terrain-spots.json) keeps the ground as generated: no pad scan, no fill.
+// Pure; throws on a bad value. Exported for tests.
+function padFrom(env, spots) {
+  const terrain = String(env.CASTLE_TERRAIN || '').trim()
+  if (terrain) {
+    const s = spots[terrain]
+    if (!Array.isArray(s) || s.length !== 2 || !s.every(Number.isFinite)) {
+      throw new Error(`CASTLE_TERRAIN: no spot for ${JSON.stringify(terrain)} in terrain-spots.json (classes: ${Object.keys(spots).filter((k) => !k.startsWith('_')).join('|')}; record it with the pad probe)`)
+    }
+    return { px: Math.floor(s[0]), pz: Math.floor(s[1]), natural: true, terrain }
+  }
+  const raw = String(env.CASTLE_PAD || '300,300').trim()
+  if (raw === 'natural') return { px: 300, pz: 300, natural: true, terrain: '' }
+  const p = raw.split(',').map(Number)
+  if (p.length !== 2 || !p.every(Number.isFinite)) throw new Error(`CASTLE_PAD: want "x,z"|natural, got ${JSON.stringify(env.CASTLE_PAD)}`)
+  return { px: Math.floor(p[0]), pz: Math.floor(p[1]), natural: false, terrain: '' }
+}
 const OUT = process.env.CASTLE_OUT || `${__dirname}/last-castle.json`
 const LOGFILE = process.env.CASTLE_LOG || `/tmp/castle-rig-${TAG}.log`
 const KIT = process.env.CASTLE_KIT || 'empty'
@@ -531,7 +548,12 @@ const PRINT = [/^goal step=/, /^castlefetch \S+: need /, /^castle blocked /, /^c
   /^goal watchdog /, /^goal outcome /, /^residence /]
 const origLog = console.log
 const origErr = console.error
-const seen = { flips: 0, steps: {}, fails: {}, progress: [], said: [], wdCalls: 0, wdChoices: {}, wdFirstAt: 0, outcomes: { progress: 0, flat: 0, preempted: 0 }, timeEvents: [], timeMaxDrift: 0, step: null, nightSteps: null, shelterEps: 0, regressAt: [], fetchEv: [], leg: null, lastWd: null, kitless: 0, falls: 0, drops: 0, doorLost: 0, gohomeFails: 0, shelterAt: null }
+const seen = { flips: 0, steps: {}, fails: {}, progress: [], said: [], wdCalls: 0, wdChoices: {}, wdFirstAt: 0, outcomes: { progress: 0, flat: 0, preempted: 0 }, timeEvents: [], timeMaxDrift: 0, step: null, nightSteps: null, shelterEps: 0, regressAt: [], fetchEv: [], leg: null, lastWd: null, kitless: 0, falls: 0, drops: 0, doorLost: 0, gohomeFails: 0, shelterAt: null, standing: {} }
+// h0lo.11 verdict field: idle seconds by reason (prod-score's idle block). Pure.
+function idleTag(standing) {
+  const e = Object.entries(standing).sort((a, b) => b[1] - a[1])
+  return `, idle=${e.reduce((n, [, s]) => n + s, 0)}s idle-top=${e.slice(0, 5).map(([k, v]) => `${k}:${v}s`).join(',') || 'none'}`
+}
 function resetSeen() {
   seen.kitless = 0
   seen.falls = 0
@@ -539,6 +561,7 @@ function resetSeen() {
   seen.doorLost = 0
   seen.gohomeFails = 0
   seen.shelterAt = null
+  seen.standing = {}
   seen.regressAt = []
   seen.fetchEv = []
   seen.leg = null
@@ -577,6 +600,8 @@ function hookConsole() {
 // bot's own log lines (in-process, loss-free). now is injectable for tests.
 function classify(line, now = Date.now()) {
   if (line.startsWith('castle regress ')) { seen.regressAt.push(now); return } // g0z.56
+  const il = /^idle bot=\S+ reason=(\S+) secs=(\d+)/.exec(line) // h0lo.11: prod-score's h0lo.1 standing clock
+  if (il) { seen.standing[il[1]] = (seen.standing[il[1]] || 0) + +il[2]; return }
   // neuc.65.2: kitless = a death line (neuc.65.1 facts) with no sword held.
   if (line.startsWith('death health=')) { if (/ sword=0( |$)/.test(line)) seen.kitless++; return }
   // neuc.65.2: where the shelter settled (the house-bump door distance).
@@ -1340,9 +1365,9 @@ async function main() {
   if (GUIDE.length > 16 || FOLLOWER.length > 16) {
     throw new Error(`bot names exceed 16 chars (TAG=${JSON.stringify(TAG)}); set a shorter CASTLE_TAG`)
   }
-  if (PAD.length !== 2 || !PAD.every(Number.isFinite)) throw new Error(`CASTLE_PAD: want "x,z", got ${JSON.stringify(process.env.CASTLE_PAD)}`)
+  const { px, pz, natural, terrain } = padFrom(process.env, require('./terrain-spots.json'))
   hookConsole()
-  const [px, pz] = PAD.map(Math.floor)
+  if (natural) origLog(`CASTLE-RIG terrain=${terrain || 'natural'} spot ${px},${pz} (unflattened)`)
   const index = require('../src/index')
   const brainMod = require('../src/brain')
   let brain = brainMod.stubBrain
@@ -1480,7 +1505,7 @@ async function main() {
     return { span: hi - lo, liquid, score: (hi - lo) + liquid * 2 }
   }
   let bx = px; let bz = pz; let brel = null
-  {
+  if (!natural) {
     const pick = pickPadSpot(scanRelief, px, pz)
     bx = pick.bx; bz = pick.bz; brel = pick.brel
     const tag = pick.best ? '' : (pick.pinned ? ' (pinned)' : ' (preferred, unreadable)')
@@ -1504,8 +1529,8 @@ async function main() {
   if (gy == null) fail('pad-probe', `guide never landed at ${bx},150,${bz}`)
   if (gy < 40 || gy > LANDING_CEIL) fail('pad-probe', `no landing at ${bx},150,${bz} (y=${gy})`)
   const x0 = bx - 24; const x1 = bx + 24; const z0 = bz - 24; const z1 = bz + 24
-  origLog(`CASTLE-RIG pad ${x0}..${x1} top ${gy} ${z0}..${z1}`)
-  for (const cmd of [
+  origLog(`CASTLE-RIG pad ${x0}..${x1} top ${gy} ${z0}..${z1}${natural ? ' (natural, not filled)' : ''}`)
+  for (const cmd of natural ? [] : [
     `fill ${x0} ${gy - 5} ${z0} ${x1} ${gy} ${z1} dirt`,
     `fill ${x0} ${gy + 1} ${z0} ${x1} ${gy + 7} ${z1} air`,
     `fill ${x0} ${gy + 8} ${z0} ${x1} ${gy + 14} ${z1} air`,
@@ -2834,7 +2859,7 @@ async function main() {
     litterV = `CASTLE-RIG litter: ${pass ? 'PASS' : 'FAIL'} (>= ${LITTER_PASS}/${litterSeed.litter.length} swept by ${litterByS}s: ${litterT == null ? 'never' : `${litterT}s`}; player intact ${intact.length}/${litterSeed.player.length}${broken.length ? ` broken=${broken.join(',')}` : ''}; plan ${done}/${total}, regress=${regress}${left.length ? `; left ${left.slice(0, 6).join(' ')}` : ''})`
   }
   const nightTag = (night ? night.tag() : '') + seedTag + startTag + paneTag + fenceTag + atticTag + blastTag + furnaceTag + upgradeTag + repairTag + litterTag + (resNights ? resNights.tag() : '') + (idle ? idle.tag() : '') + apronTag
-  const line = `castle ${done}/${total} in ${MINS} min, flips=${seen.flips}, deaths=${deaths}, top-steps=${top(seen.steps, 4)}, top-fail=${top(seen.fails, 3)}, watchdog=${seen.wdCalls}, first=${first}, choices=${top(seen.wdChoices, 3)}, outcomes=progress:${seen.outcomes.progress},flat:${seen.outcomes.flat},preempted:${seen.outcomes.preempted}${farTag}${buryTag}${pitTag}${nightTag}${tickTag}`
+  const line = `castle ${done}/${total} in ${MINS} min, flips=${seen.flips}, deaths=${deaths}, top-steps=${top(seen.steps, 4)}, top-fail=${top(seen.fails, 3)}, watchdog=${seen.wdCalls}, first=${first}, choices=${top(seen.wdChoices, 3)}, outcomes=progress:${seen.outcomes.progress},flat:${seen.outcomes.flat},preempted:${seen.outcomes.preempted}${idleTag(seen.standing)}${farTag}${buryTag}${pitTag}${nightTag}${tickTag}`
   let compLine = null
   if (COMPONENT) {
     let base = null
@@ -2876,4 +2901,4 @@ if (require.main === module) {
     process.exit(2)
   })
 }
-module.exports = { apronBox, apronCloneCmds, apronChanged, componentLine, baselineFor, fetchLine, bankedOf, repairCells, prkhCells, quarryDeadFills, chestwaterFills, stoneheldAt, litterSeeds, startPlan, createIdleTrack, IDLE_MAXDIST, IDLE_HOME, idleRespawnPoint, prodSpawnPoint, hookBotClock, rigHouseCommands, isFallDeath, createDropTrack, classify, seen, resetSeen, pickBlockedSeeds, createResidenceNights, seedCastleCells, seedMatches, parseSeedVersion, pickPadSpot, createTimeResync, timeDrift, createNightDriver, landingY, padFloats, acceptLanding, floatingPad }
+module.exports = { padFrom, idleTag, apronBox, apronCloneCmds, apronChanged, componentLine, baselineFor, fetchLine, bankedOf, repairCells, prkhCells, quarryDeadFills, chestwaterFills, stoneheldAt, litterSeeds, startPlan, createIdleTrack, IDLE_MAXDIST, IDLE_HOME, idleRespawnPoint, prodSpawnPoint, hookBotClock, rigHouseCommands, isFallDeath, createDropTrack, classify, seen, resetSeen, pickBlockedSeeds, createResidenceNights, seedCastleCells, seedMatches, parseSeedVersion, pickPadSpot, createTimeResync, timeDrift, createNightDriver, landingY, padFloats, acceptLanding, floatingPad }
