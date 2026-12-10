@@ -4831,7 +4831,7 @@ function relocate(bot, ctx, st, c, name, now) {
       const current = () => { if (!activeFlight(bot, ctx, st, token) || nameAt(bot, c) !== name) throw new Error('superseded') }
       win = await bot.openContainer(b)
       current()
-      carry = { name, items: [], noBox: 0 }
+      carry = { name, items: [], noBox: 0, from: `${c.x},${c.y},${c.z}` }
       ctx.castleCarry = carry
       for (const it of win.containerItems()) {
         await win.withdraw(it.type, it.metadata, it.count)
@@ -4847,6 +4847,7 @@ function relocate(bot, ctx, st, c, name, now) {
       if (tool) await bot.equip(tool, 'hand')
       current()
       await bot.dig(b)
+      carry.stacks = carry.items.length
       carry.items.push({ name, count: 1, box: true })
       console.log(`castle relocate ${c.x} ${c.y} ${c.z} ${name}: carrying ${carry.items.length - 1} stacks`)
       if (live(ctx, token)) {
@@ -4937,7 +4938,12 @@ function stow(bot, ctx, st, now) {
   const cr = ctx.castleCarry
   const giveUp = (why) => {
     if (ctx.castleCarry === cr) ctx.castleCarry = null
+    ledger('-', 'no', why)
     try { bot.chat(`castle: ${why} the ${cr.name}, keeping its contents in my pack`) } catch (_) { /* chat best-effort */ }
+  }
+  // h0lo.23: every moved box ends in one auditable line (where from, where to, what went back).
+  const ledger = (to, refilled, why = '') => {
+    if (cr.from) console.log(`castle restore ledger ${cr.name} from=${cr.from} to=${to} stacks=${cr.stacks ?? '-'} refilled=${refilled}${why ? ` why=${why.replace(/\s+/g, '-')}` : ''}`)
   }
   let box = null
   // Not a box: a cleared fleet prep blocker (bed, planks, ...) put back nearby.
@@ -4993,6 +4999,7 @@ function stow(bot, ctx, st, now) {
         cr.items.splice(cr.items.indexOf(it), 1)
       }
       if (ctx.castleCarry === cr) ctx.castleCarry = null
+      ledger(`${c.x},${c.y},${c.z}`, 'yes')
       try { bot.chat(`castle: moved the ${cr.name} out of the castle to ${c.x} ${c.y} ${c.z}, contents kept`) } catch (_) { /* chat best-effort */ }
     } catch (_) {
       fail()

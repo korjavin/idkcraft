@@ -38,5 +38,12 @@
       "rest": 6
     },
     "placed": 2
+  },
+  "prep-chest": {
+    "idle": {
+      "fleet-prep-wait": 6,
+      "undeclared-goal-fsm": 155
+    },
+    "placed": 143
   }
 }
