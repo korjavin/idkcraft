@@ -396,8 +396,12 @@ test('a picked probe row starts through its executor after a fresh probe; a stal
   assert.equal((await goal.decide(bot, ctx)).action, 'castle')
   assert.equal(ctx.castlePrepRequest?.id, 'departure')
   delete ctx.castlePrepRequest
-  prep.departure = null
+  assert.equal(ctx.stallPreempt.started, 'departure')
   await goal.decide(bot, ctx)
-  assert.notEqual(ctx.castlePrepRequest?.id, 'departure', 'an infeasible pick is not started')
-  assert.equal(ctx.idleWhy, 'fleet-prep-wait')
+  assert.equal(ctx.castlePrepRequest, undefined, 'started once per pick')
+  prep.departure = null
+  ctx.stallPreempt = { step: 'departure', until: Date.now() + 60000, wait: true, marks: 0, row: true }
+  await goal.decide(bot, ctx)
+  assert.equal(ctx.castlePrepRequest?.id, 'wall-access', 'a stale pick falls back to the first feasible row')
+  assert.equal(ctx.stallPreempt.started, 'wall-access')
 })

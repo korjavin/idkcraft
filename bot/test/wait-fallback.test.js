@@ -161,6 +161,7 @@ it('two feasible rows go to JEV; the pick pins the row (no plan step) and its wi
     assert.deepEqual(asks, [['wall-access', 'departure']])
     assert.equal(ctx.stallPreempt.row, true)
     assert.equal(ctx.taskPlanStep, undefined, 'the row starts through its executor in decide')
+    ctx.stallPreempt.started = 'departure' // what goal.decide stamps when the executor starts it
     const out = []
     const log = console.log
     console.log = (s) => out.push(String(s))

@@ -1852,7 +1852,8 @@ function genericTick(bot, ctx, now = Date.now(), waitOnly = false) {
 // h0lo.7: at a keyed fleet prep wait the round's table is the probe registry
 // (prep + access rows), probed fresh. Keyless keeps today's generic table.
 function prepWaitVerdicts(bot, ctx) {
-  if (ctx.idleWhy !== 'fleet-prep-wait' || !ctx.brain || typeof ctx.brain.plan !== 'function') return null
+  // The wait record, not idleWhy (index.js clears that when it logs the decision).
+  if ((ctx.wait || ctx.waitPrev)?.reason !== 'fleet-prep-wait' || require('./brain').plannerName(ctx.brain) !== 'jev') return null
   const goal = require('./goal')
   const result = goal.fleetPrepResult(bot, ctx)
   if (!result) return null
@@ -1872,9 +1873,12 @@ function castleDone(ctx) { return ctx.castle?.progress?.done ?? '?' }
 function rowOutcome(bot, ctx, g, now, result) {
   const r = g.rowRun
   g.rowRun = null
+  // Only a row decide actually started (it may have fallen back to another one).
+  const id = ctx.stallPreempt?.started
+  if (!id) return
   try {
-    console.log(`stall outcome goal=castle choice=${r.id} progress=${r.done}→${castleDone(ctx)} result=${result}`)
-    require('./episodes').record(bot, ctx, 'castle', r.id, result, now - r.at, now)
+    console.log(`stall outcome goal=castle choice=${id} progress=${r.done}→${castleDone(ctx)} result=${result}`)
+    require('./episodes').record(bot, ctx, 'castle', id, result, now - r.at, now)
   } catch (_) { /* outcome best-effort */ }
 }
 function genericOptions(bot, ctx, g, loop) {

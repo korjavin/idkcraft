@@ -4051,13 +4051,20 @@ async function decide(bot, ctx, timing) {
   if (prepWaiting && !lowHpGated(bot, facts, ctx) && !threatNear(bot)) {
     ctx.taskPlanStep = null // only autonomous pins can reach this branch
     const env = { prev, status, finished, text, capacityOrder, chooseSupply, result: () => prepResult }
-    const row = rowPick && optionProbes.rows().find(r => r.id === rowPick)
-    // A stale or infeasible pick falls through to the registry order this same tick.
-    const fresh = row && optionProbes.probeAll(bot, ctx, facts, env, row.tier).find(v => v.id === row.id)
-    const picked = fresh?.feasible ? row.start(bot, ctx, facts, env) : null
-    if (picked) return picked
     const choice = optionProbes.startFirst(bot, ctx, facts, env, 'prep')
     if (choice) return choice
+    if (rowPick && !ctx.stallPreempt.started) { // once per pick: the castle tick owns it after
+      // h0lo.7: the picked row after a fresh probe; a stale pick falls back to the
+      // first feasible row in registry order this same tick (prep rows just declined).
+      const verdicts = optionProbes.probeAll(bot, ctx, facts, env, 'access')
+      const ok = id => verdicts.some(v => v.id === id && v.feasible)
+      const row = optionProbes.rows('access').find(r => r.id === rowPick && ok(r.id)) || optionProbes.rows('access').find(r => ok(r.id))
+      const picked = row && row.start(bot, ctx, facts, env)
+      if (picked) {
+        ctx.stallPreempt.started = row.id
+        return picked
+      }
+    }
     if (prev !== 'castle' || finished || ctx.stepPick?.source !== 'fleet-prep-wait') {
       // The castle wait issues no path of its own to replace an exploration walk.
       if (prev && prev !== 'castle' && bot.pathfinder?.goal) {
