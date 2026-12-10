@@ -367,6 +367,25 @@ describe('bring me <item> from the chest (idkcraft-did.1)', () => {
     assert.equal(bot.tossCalls.length, 0)
   })
 
+  it('h0lo.37: chests out of cobblestone mine stone instead of no recipe, no source', async () => {
+    const bot = mockBot({ items: [{ name: 'stone_pickaxe', count: 1 }], chest: [{ name: 'torch', count: 9 }], playerPos: pos(30, 64, 0) })
+    const ticker = tickerFor(bot)
+    const ctx = bot._tickerCtx
+    chestHome(ctx)
+    handleChat(bot, ticker, 'P', 'bring me cobblestone 5')
+    for (let i = 0; i < 10 && ctx.bring && ctx.bring.kind === 'item'; i++) {
+      await bring(bot, ctx, null, {})
+      await flush()
+      if (ctx.bring && ctx.bring.phase === 'chestfetch') { bot._moving = false; bot.entity.position = pos(5, 64, 1) }
+    }
+    assert.ok(ctx.bring, `lines: ${bot.lines}`)
+    assert.equal(ctx.bring.kind, 'block')
+    assert.equal(ctx.bring.name, 'stone')
+    assert.equal(ctx.bring.drop, 'cobblestone')
+    assert.equal(ctx.bring.want, 5)
+    assert.ok(!bot.lines.some((l) => l.includes('no recipe')), `lines: ${bot.lines}`)
+  })
+
   it('a chest lost mid-order refuses with the item reason', async () => {
     const bot = mockBot({ chest: [{ name: 'white_wool', count: 5 }], playerPos: pos(30, 64, 0) })
     const ticker = tickerFor(bot)

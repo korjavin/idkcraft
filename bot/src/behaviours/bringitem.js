@@ -1227,6 +1227,15 @@ function enterCraftOrRefuse(bot, ctx, o) {
   const g = planGap(bot, ctx, o, plan)
   if (g && g.open) { say(bot, g.line); return }
   if (g) { refuse(bot, ctx, g.line); return }
+  // h0lo.37: cobblestone has no recipe but is mined — any stone dug with a
+  // pickaxe drops it. The block rung mines before the model is ever asked.
+  if (o && Array.isArray(o.names) && o.names.includes('cobblestone') && !o.recipe && !o.subFor && hasPickaxe(bot, 'stone')) {
+    const want = o.want > 0 ? o.want : 1
+    toBlockSub(bot, o, 'stone', 'cobblestone', want, null, null, null)
+    o.parent = null
+    say(bot, `mining stone for ${want} cobblestone`)
+    return
+  }
   // Recipe fallback (idkcraft-6ci5.2): one model call for a ladder-runnable
   // acquisition recipe instead of the instant refusal; gated (flag/key, no
   // kept tool, no known recipe), so tool and sub orders read unchanged.
