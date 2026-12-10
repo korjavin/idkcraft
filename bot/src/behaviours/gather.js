@@ -970,3 +970,11 @@ module.exports.chestLogsTick = chestLogsTick
 module.exports.homeReadTick = homeReadTick
 module.exports.noteFarWood = noteFarWood
 module.exports.harvestLanding = harvestLanding
+// h0lo.4: a known log source (carried/chest wood aside): resource memory, else the loaded sync-48 read.
+module.exports.sourceKnown = (bot, ctx) => {
+  const bp = bodyPos(bot)
+  if (!bp) return false
+  if (resources.nearest(ctx, bp, logNames(bot))) return true
+  try { if (require('../cheststock').homeChestWood(ctx) > 0) return true } catch (_) { /* no chest wood */ }
+  try { return (bot.findBlocks({ matching: logIds(bot), maxDistance: FIND_RADIUS, count: 1 }) || []).length > 0 } catch (_) { return false }
+}
