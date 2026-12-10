@@ -236,6 +236,7 @@ function scan(bot, ctx, q, mode, admit, stop = performance.now() + 8) {
 // Only advertise a trip from a real outdoor entrance. The ordinary scout
 // advances one bounded slice per decision and never issues a movement or cut.
 const supplyScouts = new WeakMap()
+const pickProbeMisses = new WeakMap()
 const failedSupplies = new WeakMap()
 
 // Capture the material approach and its rock before walking/bench excavation
@@ -435,10 +436,10 @@ function approachOffer(bot, ctx, scout, pack, stop, shortage) {
   return frontier.checkedSourceNodes >= APPROACH_SOURCE_NODES ? false : null
 }
 
-function supplyOffer(bot, ctx, { now = Date.now(), departure = null, prior = null, pack = null } = {}) {
+function supplyOffer(bot, ctx, { now = Date.now(), departure = null, prior = null, pack = null, probePickless = false } = {}) {
   const pos = T.feet(bot), world = T.identity(bot)
   if (!world || !pos || !bot.entity.onGround) return { state: 'deferred', reason: 'no-grounded-stance' }
-  if (!bot.supportsGuardedDig || !toolPrep.carried(bot, PICK)) return { state: 'deferred', reason: 'no-guarded-pickaxe' }
+  if (!bot.supportsGuardedDig || (!probePickless && !toolPrep.carried(bot, PICK))) return { state: 'deferred', reason: 'no-guarded-pickaxe' }
   const here = T.stance(bot, pos)
   const start = here && outdoor(bot, here) ? here : departure && T.stance(bot, departure)
   const entry = start && outdoor(bot, start) ? start : null
@@ -486,6 +487,28 @@ function supplyOffer(bot, ctx, { now = Date.now(), departure = null, prior = nul
   if (!found) return noEntrance ? scout.result : { ...scout.result, measured: true, ...waiting }
   return { state: 'ready', offer: { entry: scout.entry, plan: found, world, project: ctx.castle,
     departure: entry && !T.same(pos, entry) ? departure : null, approach: scout.path, prior, pack } }
+}
+
+// Survey the normal quarry from the present stance before spending a pick
+// recipe. The projected tool is only used to check the source and drop room.
+function prepPickSource(bot, ctx) {
+  const type = bot.registry?.itemsByName?.wooden_pickaxe?.id
+  if (!Number.isInteger(type) || !isCurrent(bot, ctx.castle)) return null
+  const at = T.feet(bot), world = T.identity(bot), now = Date.now()
+  const miss = pickProbeMisses.get(ctx)
+  if (miss?.until > now && miss.project === ctx.castle && world === miss.world && T.same(miss.at, at)) return null
+  const { offer, state } = supplyOffer(bot, ctx, { now, probePickless: true })
+  if (!offer) {
+    if (state !== 'searching') pickProbeMisses.set(ctx, { at, world, project: ctx.castle, until: now + STALL_MS })
+    return null
+  }
+  const items = [...bot.inventory.items(), { name: 'wooden_pickaxe', type, count: 1, stackSize: 1 }]
+  const projected = Object.assign(Object.create(bot), { inventory: { items: () => items } })
+  return offerFitsPack(projected, offer, ctx) ? offer : null
+}
+
+function prepPickSourceOpen(bot, ctx, offer) {
+  return offerOpen(bot, ctx, offer) && (!offer.approach || approachPathOpen(bot, ctx, offer.approach))
 }
 
 function offerOpen(bot, ctx, offer) {
@@ -1176,5 +1199,5 @@ function resume(bot, ctx, now, repairReleased) {
   return null
 }
 
-module.exports = { tick, resume, active, walkToSurface, supplyOffer, offerFitsPack, blockedOfferDrop, offerOpen, walkSupplyApproach, stockApproach, capacityBankApproach,
+module.exports = { tick, resume, active, walkToSurface, supplyOffer, offerFitsPack, blockedOfferDrop, offerOpen, walkSupplyApproach, stockApproach, capacityBankApproach, prepPickSource, prepPickSourceOpen,
   supplyApproachActive, stopSupplyApproach, cancelStaleSupplyApproach, failedSupply, returningSupply, savedReturn, savedReturnReady, yieldIdle }

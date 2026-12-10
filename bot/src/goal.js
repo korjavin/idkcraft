@@ -3617,6 +3617,32 @@ function choosePrepSupply(bot, ctx, facts, prev, finished, text, report) {
   return { action: 'castlefetch', sprint: false, source: 'goal-fsm' }
 }
 
+function choosePrepPick(bot, ctx, facts, prev, finished, text, result) {
+  if (result?.reason !== 'no-guarded-pickaxe' || !registered('equip') || needsFood(facts) ||
+      failHolds(ctx, 'equip', text, bot) || stockpileMod.acquireCapacity(ctx, 'stone')) return null
+  const pick = require('./behaviours/quarry-pick')
+  if (!pick.plan(bot, ctx)) return null
+  const quarry = require('./castle-quarry')
+  const fetch = require('./behaviours/castlefetch')
+  if (!fetch.prepStoneNeed(bot, ctx.castle, 0)) return null
+  const source = quarry.prepPickSource(bot, ctx)
+  if (!source || !pick.plan(bot, ctx, source)) return null
+  const project = ctx.castle
+  const start = pick.stand(bot, ctx)
+  const safe = window => {
+    const current = pick.stand(bot, ctx, window)
+    return current && ctx.castle === project && ctx.body?.owner === 'work' && timeWord(bot) === 'day' &&
+      !orderedWork(ctx) && !threatNear(bot) && current.world === start.world &&
+      current.contact.floor === start.contact.floor && require('./temporary-egress').terrain.same(current.contact, start.contact) &&
+      quarry.prepPickSourceOpen(bot, ctx, source)
+  }
+  applyChoice(bot, ctx, facts, { step: 'equip', source: 'fleet-prep-pick', fsm: 'equip' }, prev, finished, 'guarded-quarry-pick', text)
+  ctx.equip ||= {}
+  ctx.equip.quarryPick = { source, safe }
+  ctx.idleWhy = null
+  return { action: 'equip', sprint: false, source: 'goal-fsm' }
+}
+
 function pendingAcquireBank(bot, ctx, facts) {
   const prep = stockpileMod.prepCapacityDemand(ctx)
   const kind = prep ? 'stone' : ctx?.castleWord?.kind
@@ -3883,6 +3909,10 @@ async function decide(bot, ctx, timing) {
     ctx.taskPlanStep = null // only autonomous pins can reach this branch
     const choice = chooseSupply()
     if (choice) return choice
+    const pick = prev === 'equip' && !finished && ctx.stepPick?.source === 'fleet-prep-pick' && ctx.equip?.quarryPick?.safe()
+      ? { action: 'equip', sprint: false, source: 'goal-fsm' }
+      : !capacityOrder && choosePrepPick(bot, ctx, facts, prev, finished, text, prepResult)
+    if (pick) return pick
     if (prev !== 'castle' || finished || ctx.stepPick?.source !== 'fleet-prep-wait') {
       // The castle wait issues no path of its own to replace an exploration walk.
       if (prev && prev !== 'castle' && bot.pathfinder?.goal) {

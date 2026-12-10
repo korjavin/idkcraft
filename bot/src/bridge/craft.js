@@ -120,7 +120,7 @@ function installCraft(bot, openBlock) {
     await bot.putAway(0)
   }
 
-  bot.craft = (recipe, count, craftingTable) => withBaritonePaused(bot, async () => {
+  bot.craft = (recipe, count, craftingTable, options) => withBaritonePaused(bot, async () => {
     if (!recipe) throw new Error('craft: no recipe')
     const n = parseInt(count ?? 1, 10)
     if (recipe.requiresTable && !craftingTable) {
@@ -128,6 +128,7 @@ function installCraft(bot, openBlock) {
     }
     let table = null
     try {
+      if (options?.canCraft && !options.canCraft()) return
       if (craftingTable) {
         table = await openBlock(craftingTable)
         if (!String(table.type).startsWith('minecraft:crafting')) {
@@ -136,6 +137,7 @@ function installCraft(bot, openBlock) {
       } else if (bot.currentWindow) {
         await bot.closeWindow(bot.currentWindow) // 2x2 clicks must land in the inventory menu
       }
+      if (options?.canCraft && !options.canCraft(table)) return
       for (let i = 0; i < n; i++) await craftOnce(recipe, table || bot.inventory, table ? 3 : 2)
     } finally {
       if (table) await bot.closeWindow(table)

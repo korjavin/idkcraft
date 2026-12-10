@@ -98,6 +98,20 @@ describe('bridge craft (idkcraft-neuc.12)', () => {
     assert.equal(transport.state.closeLog.length, 1)
   })
 
+  it('closes a newly opened workbench without clicks when guarded craft loses authority', async () => {
+    ({ transport, bot } = craftBot([{ slot: 9, name: 'oak_planks', count: 3 }, { slot: 10, name: 'stick', count: 2 }]))
+    await bot.start({ pollMs: 0 })
+    const table = bot.blockAt(new Vec3(TABLE.x, TABLE.y, TABLE.z))
+    const recipe = bot.recipesFor(id('wooden_pickaxe'), null, 1, table)[0]
+    await craftStep.safeCraft(bot, recipe, 1, table, { item: 'wooden_pickaxe', guarded: true, active: window => !window })
+    assert.equal(bot.currentWindow, null)
+    assert.equal(transport.state.closeLog.length, 1)
+    assert.equal(transport.state.clickLog?.length || 0, 0)
+    assert.equal(fakeOf(transport, 'oak_planks'), 3)
+    assert.equal(fakeOf(transport, 'stick'), 2)
+    assert.equal(fakeOf(transport, 'wooden_pickaxe'), 0)
+  })
+
   it('a grid the server never fills fails instead of hanging', async () => {
     ({ transport, bot } = craftBot([{ slot: 9, name: 'oak_log', count: 1 }]))
     transport.state.recipes = []
