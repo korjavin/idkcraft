@@ -34,9 +34,9 @@
   "prep": {
     "idle": {
       "fleet-prep-wait": 6,
-      "undeclared-goal-fsm": 179,
-      "rest": 6
+      "undeclared-goal-fsm": 66,
+      "rest": 8
     },
-    "placed": 2
+    "placed": 21
   }
 }
