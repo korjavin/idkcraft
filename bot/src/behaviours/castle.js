@@ -1433,7 +1433,7 @@ function independentCourse(bot, ctx, st, prepColumns, now, access, policy, stock
   let area
   const feet = new Vec3(Math.floor(pos.x), Math.floor(pos.y), Math.floor(pos.z))
   const walk = ctx.fleetCastleWalk
-  const pinned = walk?.project === st && walk.gen === stepGen(ctx) && walk.goal === bot.pathfinder?.goal &&
+  const pinned = walk?.goal && walk.project === st && walk.gen === stepGen(ctx) && walk.goal === bot.pathfinder?.goal &&
     !walk.cap && !walk.supply && !walk.departure ? walk.stone : null
   const pinnedStand = pinned != null ? new Vec3(walk.goal.x, walk.goal.y, walk.goal.z) : null
   let noStand = false
