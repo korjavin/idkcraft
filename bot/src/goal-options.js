@@ -326,6 +326,15 @@ function nearLog(ctx, site) {
     return require('./resources').nearest(ctx, site, null, out)
   } catch (_) { return null }
 }
+// h0lo.21: a non-wood phase stocks ahead only while the blueprint's open wood
+// cells (castle.js woodAhead) exceed the wood held in pack + remembered chests.
+function woodAheadOpen(bot, ctx) {
+  const need = ctx.castleWoodAhead && ctx.castleWoodAhead.st === ctx.castle ? ctx.castleWoodAhead.n : 0
+  if (!(need > 0)) return false
+  try {
+    return require('./cheststock').stockOf(bot, ctx, (n) => /_(log|stem|planks)$/.test(n), (n) => (/_planks$/.test(n) ? 1 : 4)) < need
+  } catch (_) { return false }
+}
 function boundedRows(bot, ctx, projectRows, skip) {
   const st = ctx && ctx.castle
   if (!st || !st.site || st.parked || st.phase === 'complete') return []
@@ -359,7 +368,7 @@ function boundedRows(bot, ctx, projectRows, skip) {
   const stock = { scout: SCOUT_RADIUS, stock: true }
   const near = nearLog(ctx, st.site)
   if (!registered('gather')) skip('stock-ahead', 'gather off')
-  else if (WOOD_FETCH_KINDS.indexOf(ctx.castleWord && ctx.castleWord.kind) === -1) skip('stock-ahead', 'the phase needs no wood')
+  else if (WOOD_FETCH_KINDS.indexOf(ctx.castleWord && ctx.castleWord.kind) === -1 && !woodAheadOpen(bot, ctx)) skip('stock-ahead', 'the phase needs no wood')
   else if (flat.has('stock-ahead')) skip('stock-ahead', 'flat this episode')
   else if (!near) skip('stock-ahead', `no known reachable log within ${SCOUT_RADIUS} of the site`)
   else if (!probeFeasible(bot, ctx, 'gather', stock)) skip('stock-ahead', 'gather not feasible')

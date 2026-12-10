@@ -254,6 +254,20 @@ function done(bot, c) {
   return blueprint.matches(c.kind, nameAt(bot, c))
 }
 
+// h0lo.21: open wood cells left in the whole blueprint (cached 30 s on ctx),
+// so a stone phase can stock wood ahead (goal-options stock-ahead gate).
+// shortcut: one cell counts one plank (doors/chests cost more), upgrade if stocking runs short.
+const WOOD_AHEAD_KINDS = ['planks', 'door', 'fence', 'chest', 'frame'] // goal-options WOOD_FETCH_KINDS
+function woodAhead(bot, ctx, st, now) {
+  const c = ctx.castleWoodAhead
+  if (c && c.st === st && now - c.at < 30000) return
+  let n = 0
+  try {
+    for (const o of blueprint.absPlan(st.site, st.rot, st.blueprintVersion).cells) if (WOOD_AHEAD_KINDS.includes(o.kind) && !done(bot, o)) n++
+  } catch (_) { n = 0 }
+  ctx.castleWoodAhead = { st, at: now, n }
+}
+
 function fleetWorking(bot, ctx, st) {
   return ctx.castle === st && !ctx.paused && !st.parked && fleetCastle.isCurrent(bot, st)
 }
@@ -3798,6 +3812,7 @@ function menuWord(bot, ctx, now, measure) {
     // (the home furnace, a tidy visit's torches) and the castle step walks
     // it back. Decor and sweep words never latch.
     ctx.castleWord = st.phase === 'complete' ? { kind, left, repair: true } : { kind, left }
+    woodAhead(bot, ctx, st, now)
     const sw = stockWord(bot, kind, left, ctx)
     if (sw.endsWith('-none') && siteSource(bot, ctx, st, kind, now)) { ctx.castleWord = { word: 'clear' }; return 'clear' }
     return sw

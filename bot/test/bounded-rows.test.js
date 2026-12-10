@@ -95,6 +95,19 @@ test('a stone phase never offers stock-ahead', () => {
   assert.ok(skips.some((s) => s.id === 'stock-ahead' && /needs no wood/.test(s.why)), JSON.stringify(skips))
 })
 
+test('a stone phase with blueprint wood still open stocks ahead until held wood covers it', () => {
+  const { bot, ctx } = state()
+  ctx.task.castle.wd = { ...flatAll }
+  ctx.castleWord = { kind: 'stone', left: 40 }
+  ctx.castleWoodAhead = { st: ctx.castle, at: Date.now(), n: 30 }
+  resources.noteSpots(ctx, [{ x: 20, y: 64, z: 10, name: 'oak_log' }], Date.now())
+  assert.ok(ids(bot, ctx).includes('stock-ahead'))
+  bot.inventory.items = () => [{ name: 'oak_log', count: 8 }] // 32 planks' worth >= 30
+  const skips = []
+  assert.ok(!ids(bot, ctx, skips).includes('stock-ahead'))
+  assert.ok(skips.some((s) => s.id === 'stock-ahead' && /needs no wood/.test(s.why)), JSON.stringify(skips))
+})
+
 test('a stock-ahead haul is credited by its own wood gain: progress, not flat', () => {
   const { applyCommit, commitFinished } = require('../src/task')
   const run = (gain) => {
