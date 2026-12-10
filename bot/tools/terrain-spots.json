@@ -1,0 +1,8 @@
+{
+  "_note": "h0lo.11: rig-world [x, z] per terrain class for castle-rig.sh --terrain <class>; null = not recorded yet (find it once with the pad probe on the rig snapshot)",
+  "forest": null,
+  "mountain": null,
+  "shore": null,
+  "cave": null,
+  "plains": null
+}

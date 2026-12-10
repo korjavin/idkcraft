@@ -201,7 +201,7 @@ describe('castle-rig.sh --night and interrupt cleanup (idkcraft-ek69)', () => {
     assert.match(run(['--night']).stdout, /no START.sh/)
     const late = run(['6', '--night'])
     assert.equal(late.status, 2)
-    assert.match(late.stdout, /usage: castle-rig.sh \[--night\] \[mins\]/)
+    assert.match(late.stdout, /usage: castle-rig.sh \[--night\] \[--terrain <class>\] \[mins\]/)
     const bad = run([], { CASTLE_NIGHT: 'yes' })
     assert.equal(bad.status, 2)
     assert.match(bad.stdout, /CASTLE_NIGHT: want 0\|1/)
@@ -1276,5 +1276,48 @@ describe('apron diff (g0z.64)', () => {
     assert.deepEqual(out.map((c) => `${c.x},${c.y},${c.z}`).sort(), [...diff].sort())
     assert.equal(out.find((c) => c.x === 90).copyY, 70 - 61 - 58)
     assert.ok(calls < 100, `bisection, not a scan: ${calls}`)
+  })
+})
+
+describe('natural terrain + idle verdict (h0lo.11)', () => {
+  const { padFrom, idleTag, classify, seen, resetSeen } = require('../tools/castle-replay')
+  const spots = { _note: 'x', mountain: [120, -40], forest: null }
+
+  it('parses CASTLE_PAD / CASTLE_TERRAIN', () => {
+    assert.deepEqual(padFrom({}, spots), { px: 300, pz: 300, natural: false, terrain: '' })
+    assert.deepEqual(padFrom({ CASTLE_PAD: '10,-5' }, spots), { px: 10, pz: -5, natural: false, terrain: '' })
+    assert.deepEqual(padFrom({ CASTLE_PAD: 'natural' }, spots), { px: 300, pz: 300, natural: true, terrain: '' })
+    assert.deepEqual(padFrom({ CASTLE_TERRAIN: 'mountain', CASTLE_PAD: '1,1' }, spots), { px: 120, pz: -40, natural: true, terrain: 'mountain' })
+    assert.throws(() => padFrom({ CASTLE_TERRAIN: 'forest' }, spots), /no spot for "forest"/)
+    assert.throws(() => padFrom({ CASTLE_PAD: 'flat' }, spots), /want "x,z"\|natural/)
+  })
+
+  it('shipped terrain-spots.json lists the five classes', () => {
+    const shipped = require('../tools/terrain-spots.json')
+    for (const k of ['forest', 'mountain', 'shore', 'cave', 'plains']) assert.ok(k in shipped, k)
+  })
+
+  it('sums idle seconds by reason into the verdict field', () => {
+    resetSeen()
+    assert.equal(idleTag(seen.standing), ', idle=0s idle-top=none')
+    classify('idle bot=B reason=no-path secs=30 step=castle allowed=0')
+    classify('idle bot=B reason=eat secs=5 step=castle allowed=1')
+    classify('idle bot=B reason=no-path secs=12 step=castle allowed=0')
+    assert.equal(idleTag(seen.standing), ', idle=47s idle-top=no-path:42s,eat:5s')
+  })
+
+  it('castle-rig.sh rejects an unknown terrain class', () => {
+    const { spawnSync } = require('node:child_process')
+    const os = require('node:os')
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'castle-terrain-'))
+    const r = spawnSync('sh', [path.join(__dirname, '..', 'tools', 'castle-rig.sh'), '--terrain', 'moon', '30'], { encoding: 'utf8', env: { ...process.env, PRODWORLD: tmp, CASTLE_LOCK: path.join(tmp, 'lock'), RIG_PLANNER: 'stub' } })
+    assert.equal(r.status, 2)
+    assert.match(r.stdout, /CASTLE_TERRAIN: want forest\|mountain/)
+    const ok = spawnSync('sh', [path.join(__dirname, '..', 'tools', 'castle-rig.sh'), '--terrain', 'mountain', '30'], { encoding: 'utf8', env: { ...process.env, PRODWORLD: tmp, CASTLE_LOCK: path.join(tmp, 'lock'), RIG_PLANNER: 'stub' } })
+    const recorded = Array.isArray(require('../tools/terrain-spots.json').mountain)
+    assert.match(ok.stdout, recorded ? /no START\.sh/ : /no spot recorded for 'mountain'/) // fails before any docker work
+    const bare = spawnSync('sh', [path.join(__dirname, '..', 'tools', 'castle-rig.sh'), '--terrain'], { encoding: 'utf8', env: { ...process.env, PRODWORLD: tmp, CASTLE_LOCK: path.join(tmp, 'lock'), RIG_PLANNER: 'stub' } })
+    assert.equal(bare.status, 2)
+    assert.match(bare.stdout, /--terrain needs a class/)
   })
 })
