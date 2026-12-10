@@ -53,6 +53,16 @@ describe('castle dig-approach for unreachable cells', () => {
       const ctx = { castle: st, castleGoalIdx: 7, lastPathStatus: 'noPath' }
       castle.far(bot, ctx, st, cell, 4.5, now)
       assert.equal(st.blocked['2:7'].why, 'unreachable', 'first noPath yields the cell')
+      // h0lo.36: the cell comes back still unreachable -> build own access, not another yield.
+      const again = { castle: st, castleGoalIdx: 7, lastPathStatus: 'noPath' }
+      castle.far(bot, again, st, cell, 4.5, now)
+      assert.equal(st.blocked['2:7'].tries, 1, 'no second yield')
+      assert.ok(again.castleFar.build && again.reachBuild, 'access build armed')
+      const later = now + require('../src/reach').REACH_HOLD_MS
+      again.castleGoalIdx = 7
+      again.lastPathStatus = 'noPath'
+      castle.far(bot, again, st, cell, 4.5, later)
+      assert.equal(st.blocked['2:7'].tries, 2, 'access build spent: the cell yields again (bounded)')
     } finally { console.log = orig }
   })
 
