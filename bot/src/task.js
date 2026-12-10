@@ -1782,8 +1782,24 @@ function doneFlat(bot, ctx) {
     return typeof ctx.stepPickText === 'string' && goal.goalText(goal.goalFacts(bot, ctx), ctx.home) === ctx.stepPickText
   } catch (_) { return false }
 }
+// h0lo.4: standing past the declared wait bound (5 s when undeclared) opens a
+// round at once, whatever source declared the wait. Allowed class and urgent
+// bodies never; GOAL_WATCHDOG_MS keeps governing moving-but-flat stalls.
+const WAIT_ROUND_GAP_MS = 10_000
+const WAIT_URGENT = new Set(['fight', 'flee', 'retreat', 'shelter', 'stay', 'gohome', 'foodRecovery'])
+function waitDue(bot, ctx, now) {
+  const idle = require('./stall-status').standing(ctx)
+  if (!idle || idle.allowed || now - idle.last > 5_000 || WAIT_URGENT.has(idle.action) || !eligible(bot, ctx)) return null
+  const waits = require('./wait')
+  const w = ctx.wait || ctx.waitPrev // taskTick runs before this tick declares its wait
+  if (w && waits.ALLOWED.includes(w.reason)) return null
+  // Standing time, not wait age: a body walking under a declared wait is not stalled.
+  const until = idle.since + (w ? w.until - w.since : waits.DEFAULT_MS)
+  return now >= until ? `wait:${w ? w.reason : idle.reason}` : null
+}
 // Returns true while it owns the episode (deadlockTick stands down).
-function genericTick(bot, ctx, now = Date.now()) {
+// waitOnly: called with a goal kind active, only the wait trigger may fire.
+function genericTick(bot, ctx, now = Date.now(), waitOnly = false) {
   try {
     if (!stallDecideOn() || !watchdogOn() || !ctx || ctx.paused || !ctx.brain) return false
     const g = ctx.stallGen || (ctx.stallGen = { seq: 0, pending: null, answer: null })
@@ -1812,6 +1828,12 @@ function genericTick(bot, ctx, now = Date.now()) {
     }
     if (g.answer) { genericConsume(bot, ctx, g, now); return true }
     if (g.pending) return true
+    const due = waitDue(bot, ctx, now)
+    if (due && now >= (g.cooldownUntil || 0) && !(now - g.firedAt < WAIT_ROUND_GAP_MS)) {
+      genericAsk(bot, ctx, g, due, now, false)
+      return true
+    }
+    if (waitOnly) return false
     const label = genericLabel(ctx, now) || idleLabel(bot, ctx)
     if (!label) { g.since = now; return false }
     const W = goalWatchdogMs()
@@ -1895,7 +1917,13 @@ function genericAsk(bot, ctx, g, label, now, llm) {
   }
   g.loopAsked = llm ? null : loop
   const opts = genericOptions(bot, ctx, g, llm ? null : loop).filter((o) => !llm || o.id !== pc.ESCALATE_ID)
-  if (opts.length === 0) { g.cooldownUntil = now + goalWatchdogMs(); return }
+  if (opts.length === 0) {
+    // Empty table (h0lo.4 no-option): log, back off, the single LLM plan per episode if allowed.
+    stallDecideLog(label, g, 'none', 'none', '?', `no-option ${diagnose(bot, ctx)}`, '')
+    g.cooldownUntil = now + goalWatchdogMs()
+    if (!stallLlmAvail(ctx, g)) return
+    llm = true
+  }
   if (!llm && !genericFallback(ctx, g, opts)) {
     // Every option of this episode tried and flat: a brief backoff, then a fresh rotation.
     stallDecideLog(label, g, 'none', 'none', '?', `all-tried ${diagnose(bot, ctx)}`, opts.map((o) => o.id).join(','))
@@ -4155,6 +4183,8 @@ function taskTick(bot, ctx, now = Date.now()) {
         endCommit(bot, ctx, kind, t[kind], ctx.goal.commit, why, now)
       } else commitTickTop(bot, ctx, now)
     } catch (_) { /* window best-effort */ }
+    // h0lo.4: a goal kind keeps its own watchdog; only the standing-past-bound round runs here.
+    if (kind) { try { genericTick(bot, ctx, now, true) } catch (_) { /* best-effort */ } }
     if (kind) {
       try {
         ensureGoal(ctx, kind, now)

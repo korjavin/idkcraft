@@ -204,4 +204,7 @@ function status(bot, ctx, now) {
   return lines[wait.reason] || (now - wait.since >= WAIT_MS ? lines.still : null)
 }
 
-module.exports = { observe, status }
+// h0lo.4: the live standing episode (task.js genericTick reads it), or null.
+function standing(ctx) { return samples.get(ctx)?.idle || null }
+
+module.exports = { observe, status, standing }

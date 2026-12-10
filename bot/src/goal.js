@@ -3985,6 +3985,8 @@ async function decide(bot, ctx, timing) {
     }
     return { action: 'gocastle', sprint: false, source: 'goal-fsm' }
   }
+  // h0lo.4: a live stall-round pick (task.js genericTick) outranks the bounded waits below.
+  const stallHeld = (ctx.stallPreempt?.until || 0) > Date.now()
   if (facts.time === 'day' && ctx.castle?.fleetProject && !(ctx.home?.ownerRequestedBuild && !ctx.home.built) &&
       !lowHpGated(bot, facts, ctx) && !threatNear(bot)) {
     const quarry = require('./castle-quarry')
@@ -4004,7 +4006,7 @@ async function decide(bot, ctx, timing) {
         finished = true
         if (ctx.stepPick) delete ctx.stepPick.workUntil
       }
-    } else if (owed) {
+    } else if (owed && !stallHeld) {
       if (quarry.active(bot, ctx)) return { action: 'castlefetch', sprint: false, source: 'goal-fsm' }
       // The return executor already had first refusal. Keep a step it can
       // resume from instead of letting an unrelated job move the body.
@@ -4015,11 +4017,11 @@ async function decide(bot, ctx, timing) {
       return waits.idle(ctx, 'quarry-return-owed', QUARRY_OWED_MAX_MS, 'quarry-return-owed')
     }
   }
-  const prepWaiting = fleetPrepWaiting(bot, ctx)
+  const prepWaiting = !stallHeld && fleetPrepWaiting(bot, ctx)
   // The ordinary stone leg checks the bank first. A failed quarry entrance
   // can be bypassed only by the same verified prep-supply approach scout.
   const stoneFailure = ctx.stepFail?.castlefetch
-  if (!prepWaiting && prev === 'castlefetch' && finished && status === stoneFailure?.status &&
+  if (!stallHeld && !prepWaiting && prev === 'castlefetch' && finished && status === stoneFailure?.status &&
       facts.castle === 'stone-none' && ctx.castleWord?.prepWait && ctx.castleWord.kind === 'stone' &&
       !capacityOrder && !needsFood(facts) && !threatNear(bot) && fleetPrepWaiting(bot, ctx, true) &&
       Date.now() - stoneFailure?.at < STONE_SCOUT_WAIT_MS &&
