@@ -323,6 +323,17 @@ test('held fleet prep places successive planned stones from lower, settled footi
   assert.equal(f.ctx.castle, f.st)
 })
 
+test('fleet prep can inspect placement during a goal-less wall descent', t => {
+  const f = setup(t)
+  f.put(f.lower, 'cobblestone')
+  f.feet(f.pos(14, 0, 13))
+  f.bot.pathfinder.setGoal(null)
+  f.ctx.fleetCastleWalk = { project: f.st, gen: require('../src/step').stepGen(f.ctx), goal: null, access: true, stone: -1 }
+  const result = castle.peek(f.bot, f.st, Date.now(), f.ctx)
+  assert.ok(result.waiting)
+  assert.equal(result.independent?.cell?.idx, f.at.get(key(f.upper)).idx)
+})
+
 test('a funded wall cell uses a connected non-adjacent stance and rechecks the support ray after equip', async t => {
   const f = setup(t)
   const cell = f.pos(14, 3, 21)
