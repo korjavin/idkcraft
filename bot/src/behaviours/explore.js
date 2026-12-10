@@ -173,7 +173,12 @@ function capOf(bot, ctx, e) {
     const r = goalUnlock(ctx, 'radius')
     if (typeof r === 'number' && r > cap) cap = Math.min(e.maxRadius, r)
   } catch (_) { /* default cap */ }
-  return cap
+  const s = scoutCap(ctx)
+  return s ? Math.min(cap, s) : cap
+}
+// h0lo.9: a tier-3 scout window caps the spiral at the site (never an expedition).
+function scoutCap(ctx) {
+  try { return require('../goal-unlock').goalUnlock(ctx, 'scout') } catch (_) { return null }
 }
 function anchorOf(bot, ctx) {
   try {
@@ -291,6 +296,7 @@ function castleExpeditionOn(ctx) {
   try { return woodExpedition(ctx) || typeof require('../goal-unlock').goalUnlock(ctx, 'radius') === 'number' } catch (_) { return false }
 }
 function woodExpedition(ctx) {
+  if (scoutCap(ctx)) return false
   // gather's no-trees record (stranded wood) walks out too, any log its
   // source — unless a chosen explore-far window already sets the spiral
   let stranded = false
@@ -367,7 +373,7 @@ function explore(bot, ctx, target, state) {
   if (typeof e.maxRadius !== 'number') e.maxRadius = MAX_RADIUS
   // A far leg picked while someone was online is cancelled once the bot is
   // alone (Codex note): the cap is otherwise read only at pick time.
-  if (e.target && aloneIdle(bot, ctx) && Math.hypot(e.target.x - anchor.x, e.target.z - anchor.z) > capOf(bot, ctx, e)) {
+  if (e.target && (aloneIdle(bot, ctx) || scoutCap(ctx)) && Math.hypot(e.target.x - anchor.x, e.target.z - anchor.z) > capOf(bot, ctx, e)) {
     clearGoal(bot, ctx)
     e.target = null
     e.issuedKey = null

@@ -17,6 +17,7 @@
 // is reported honestly (the night rule shelters, it does not certify a way home).
 
 const OUTER_DISK = 256
+const SCOUT_RADIUS = 48 // h0lo.9 tier-3 trip bound from the site
 
 // A watchdog can lend solo castle time to a private house. A shared
 // construction order keeps that time until it ends or the owner redirects it.
@@ -54,6 +55,8 @@ function goalUnlock(ctx, key, now = Date.now()) {
       if (sharedCastleFirst(ctx)) return null
       return typeof u.houseStep === 'string' && u.houseStep ? u.houseStep : null
     }
+    // h0lo.9 tier-3 scout: a radius CAP (not a lift), never past SCOUT_RADIUS.
+    if (key === 'scout') return typeof u.scout === 'number' && u.scout > 0 ? Math.min(u.scout, SCOUT_RADIUS) : null
     if (key === 'acquire') return typeof u.acquire === 'string' && u.acquire ? u.acquire : null
     if (key === 'candidate') {
       const cd = u.candidate
@@ -66,4 +69,4 @@ function goalUnlock(ctx, key, now = Date.now()) {
   }
 }
 
-module.exports = { goalUnlock, sharedCastleFirst, clampRadius, OUTER_DISK }
+module.exports = { goalUnlock, sharedCastleFirst, clampRadius, OUTER_DISK, SCOUT_RADIUS }

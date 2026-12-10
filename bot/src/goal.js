@@ -583,6 +583,8 @@ const MENU = {
     // built-home search (vmzq.3: the parked wander is the failure to
     // stop); the stranded branch vetoes on the house park only (R2).
     feasible: (facts, bot, ctx) => {
+      // h0lo.9 tier-3 scout window: a capped day ring walk round the site.
+      if (require('./goal-unlock').goalUnlock(ctx, 'scout')) return facts.time === 'day' && require('./holds').farStartOk(bot)
       // Wood-starved and gather already failed here: explore past a park.
       if (facts.home === 'built') return !castleBlocked(facts) && (!taskParked(ctx) || (facts.time === 'day' && woodStarved(facts, ctx) && gatherOut(ctx, facts, bot)))
       if (facts.time !== 'day') return false
