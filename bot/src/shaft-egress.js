@@ -2,7 +2,7 @@
 
 const { Vec3 } = require('vec3')
 const { setTimeout: delay } = require('node:timers/promises')
-const { terrain: T, noteQuarryRelease } = require('./temporary-egress')
+const { terrain: T, noteQuarryRelease, stuckHold, PARK_MS } = require('./temporary-egress')
 const record = require('./shaft-egress-record')
 const shallow = require('./shallow-shaft')
 const incident = require('./shaft-incident-repair')
@@ -496,6 +496,8 @@ function suspend(bot, ctx) {
 function hold(bot, ctx, s, now, reason, retryMs = RETRY_MS) {
   stopWalk(bot, ctx)
   if (s.reason !== reason) console.log(`shaft egress held: ${reason}`)
+  const parent = states.get(ctx)
+  if (stuckHold(s, now, reason, retryMs, 'shaft egress') && parent) parent.parkUntil = now + PARK_MS
   s.reason = reason
   s.retryAt = now + retryMs
   return true
@@ -1017,8 +1019,10 @@ function dirtTick(bot, ctx, s, now) {
   return dirtShelter.writeCell(bot, ctx, s, j, action, now, { current: dirtCurrent, ownsReply: ownsDirtReply, activeIntent: activeDirtIntent, jump: jumpSupport, save, mutate, hold })
 }
 
+const parked = ctx => Date.now() < (states.get(ctx)?.parkUntil || 0)
+
 function reserved(bot, ctx) {
-  if (!fleetWork(bot, ctx, true)) return false
+  if (parked(ctx) || !fleetWork(bot, ctx, true)) return false
   const here = T.feet(bot)
   if (!here) return false
   const s = state(bot, ctx)
@@ -1095,7 +1099,7 @@ function knownDawn(bot, ctx, here) {
 // The ordinary watchdog may clear a stale task while the actor still
 // needs its own shelter exit. Survival and explicit orders still win.
 function priority(bot, ctx) {
-  if (!allowed(bot, ctx)) return false
+  if (parked(ctx) || !allowed(bot, ctx)) return false
   const here = T.feet(bot)
   const s = state(bot, ctx)
   return ((!s.shallow.error && ownedJournal(bot, ctx, s.shallow.job) && shallow.local(s.shallow.job, here, ownsShallowWalk(bot, ctx, s.shallow.job))) ||
@@ -1649,6 +1653,7 @@ function followLowerDeparture(bot, ctx, parent, s, here, path, now) {
 }
 
 function tick(bot, ctx, now, covered) {
+  if (now < (states.get(ctx)?.parkUntil || 0)) return null
   if (dirtWork(bot, ctx)) {
     const parent = state(bot, ctx)
     if (dirtReserved(bot, ctx, parent)) return dirtTick(bot, ctx, parent.dirt, now)
