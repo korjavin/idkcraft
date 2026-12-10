@@ -827,6 +827,8 @@ function passesAt(bot, x, y, z) { const n = nameAt(bot, { x, y, z }); return n !
 // to replace); lava, bubble columns and water at or above site.y refuse.
 function scanColumn(bot, x, z, sy, siteTop = SITE_TOP, laid = null, cover = null) {
   const logs = []
+  const over = []
+  const withOver = (r) => (over.length ? Object.assign(r, { over }) : r)
   let water = null
   for (let y = sy + siteTop; y >= sy - 1 - SCAN_DOWN; y--) {
     const b = typeof bot.blockDefinitionAt === 'function'
@@ -856,15 +858,20 @@ function scanColumn(bot, x, z, sy, siteTop = SITE_TOP, laid = null, cover = null
     // not ground (h0lo.16: the site levelled onto an unreachable roof over the speaker).
     // A gap of 3+ only: a 2-high tunnel through a hill stays under ground.
     // Natural rock 2+ thick only: a floating course or a lone block is a build or a cut, not cover.
-    if (y > sy + 2 && cover && NATURAL_SOLID.has(name) && !cover.has?.(`${x},${y},${z}`)) {
+    // cover: true, or the plan map — slab cells in planned cells come back as `over`, prep's cuts.
+    if (y > sy + 2 && cover && NATURAL_SOLID.has(name)) {
       let b = y
       while (b - 1 > sy + 2 && NATURAL_SOLID.has(nameAt(bot, { x, y: b - 1, z }))) b--
-      if (b < y && [1, 2, 3].every((d) => passesAt(bot, x, b - d, z))) { y = b; continue } // the loop resumes under the slab
+      if (b < y && [1, 2, 3].every((d) => passesAt(bot, x, b - d, z))) {
+        for (let s = y; s >= b; s--) if (cover.has?.(`${x},${s},${z}`)) over.push(s)
+        y = b // the loop resumes under the slab
+        continue
+      }
     }
-    return water == null ? { top: y, logs } : { top: y, logs, water }
+    return withOver(water == null ? { top: y, logs } : { top: y, logs, water })
   }
   const top = sy - 2 - SCAN_DOWN
-  return water == null ? { top, logs } : { top, logs, water }
+  return withOver(water == null ? { top, logs } : { top, logs, water })
 }
 
 // Core columns (g0z.20): under a planned cell at or above the floor, the
@@ -1005,7 +1012,11 @@ function stepSiteSearch(bot, cur, budget = SEARCH_SCANS) {
     return r
   }
   try {
-    while (cur.i < cur.cands.length) {
+    for (;;) {
+      // Near-level ground first (h0lo.16: the nearest passing site on a slope owed
+      // ~1300 cuts and placed nothing); none in range -> the full earth budget.
+      if (cur.i >= cur.cands.length && !cur.loose) { cur.loose = true; cur.i = 0; cur.why = {} }
+      if (cur.i >= cur.cands.length) break
       const [ox, oz] = cur.cands[cur.i]
       const rot = facing(ox, oz)
       const { w, d } = blueprint.siteDimensions(rot, cur.version)
@@ -1015,9 +1026,6 @@ function stepSiteSearch(bot, cur, budget = SEARCH_SCANS) {
       cur.i++
       if (!r.why) return { done: true, site: { ...site, y: r.y }, rot }
       cur.why[r.why] = (cur.why[r.why] || 0) + 1
-      // Near-level ground first (h0lo.16: the nearest passing site on a slope owed
-      // ~1300 cuts and placed nothing); none in range -> the full earth budget.
-      if (cur.i === cur.cands.length && !cur.loose) { cur.loose = true; cur.i = 0; cur.why = {} }
     }
   } finally {
     cur.lastScans = budget - left
@@ -1093,6 +1101,11 @@ function prepTargets(bot, ctx, st, now, refresh = false) {
         r.top = sy - 1
       }
       for (const y of r.logs) logs.push({ x, y, z, kind: 'air', prep: 'log', idx: idx(x, y, z) })
+      // Overhang rock in a planned cell (h0lo.16 cave roof): cut like any blocker.
+      for (const y of r.over || []) {
+        const c = { x, y, z, kind: 'air', prep: 'cut', idx: idx(x, y, z) }
+        if (!prepDone(bot, c) && !blueprint.matches(at.get(`${x},${y},${z}`).kind, nameAt(bot, c))) cuts.push(c)
+      }
       // Past its cap the order refused it: a later change is not ours to level.
       if (Math.abs(r.top - (sy - 1)) > (core.has(`${dx},${dz}`) ? MAX_DIP : RING_DIP)) {
         if (st.fleetProject) cuts.push({ x, y: r.top, z, kind: 'air', prep: 'obstruction', obstruction: nameAt(bot, { x, y: r.top, z }), changedGrade: true, idx: idx(x, r.top, z) })
@@ -4650,7 +4663,7 @@ function digCell(bot, ctx, st, c, now, approved = null) {
   // Prep cuts of natural terrain too (h0lo.16: a mountain site with no pick
   // to be had blocked every cut and placed nothing); the spoil is lost, the site clears.
   let bare = false
-  const handOk = upkeepKind(st, c) === 'litter' || (c.prep && !footprintOnly)
+  const handOk = upkeepKind(st, c) === 'litter' || (c.prep && !footprintOnly && !restore)
   if (!toolPrep.ready(bot, ctx, st, b, () => { if (handOk) bare = true; else blockCell(ctx, st, c, `no-tool-${name}`, now) }) && !bare) return
   const tool = bare ? null : process.env.BOT_BODY === 'baritone' && toolPrep.requirement(b) ? bot.heldItem : harvestTool(bot, b)
   // Someone's block (vmzq.40) is never destroyed by hand: it waits for the tool.

@@ -7,17 +7,16 @@
   },
   "forest": {
     "idle": {
-      "undeclared-goal-fsm": 126,
+      "undeclared-goal-fsm": 46,
       "rest": 9
     },
     "placed": 104
   },
   "mountain": {
     "idle": {
-      "undeclared-goal-fsm": 425,
-      "rest": 3
+      "undeclared-goal-fsm": 10
     },
-    "placed": 0
+    "placed": 67
   },
   "water": {
     "idle": {
@@ -27,9 +26,9 @@
   },
   "cave": {
     "idle": {
-      "surface": 20,
-      "castle-surface-route": 579
+      "undeclared-goal-fsm": 40,
+      "rest": 2
     },
-    "placed": 0
+    "placed": 47
   }
 }
