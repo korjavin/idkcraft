@@ -79,7 +79,7 @@ it('an undeclared reflex hold opens a round after 5 s', async () => {
   assert.match(lines[0], /goal=wait:undeclared-reflex /)
 })
 
-it('an empty table logs choice=none options=[] and pays once per episode', async () => {
+it('an empty table logs choice=none options=[] and pays nothing (the planner needs option ids)', async () => {
   const saved = []
   for (const entry of Object.values(goal.MENU)) { saved.push([entry, entry.feasible]); entry.feasible = () => false }
   let paid = 0
@@ -87,7 +87,7 @@ it('an empty table logs choice=none options=[] and pays once per episode', async
     const ctx = ctxOf({ stallPlan: async () => { paid++; return null } })
     const lines = await run(body(), ctx, 'fleet-prep-wait', 30)
     assert.match(lines[0], /choice=none .*why=no-option .*options=\[\]/)
-    assert.equal(paid, 1)
+    assert.equal(paid, 0)
   } finally { for (const [entry, feasible] of saved) entry.feasible = feasible }
 })
 

@@ -1788,13 +1788,13 @@ function doneFlat(bot, ctx) {
 const WAIT_ROUND_GAP_MS = 10_000
 const WAIT_URGENT = new Set(['fight', 'flee', 'retreat', 'shelter', 'stay', 'gohome', 'foodRecovery'])
 function waitDue(bot, ctx, now) {
-  const idle = require('./stall-status').standing(ctx)
+  const idle = require('./stall-status').standing(ctx, bot)
   if (!idle || idle.allowed || now - idle.last > 5_000 || WAIT_URGENT.has(idle.action) || !eligible(bot, ctx)) return null
   const waits = require('./wait')
   const w = ctx.wait || ctx.waitPrev // taskTick runs before this tick declares its wait
   if (w && waits.ALLOWED.includes(w.reason)) return null
-  // Standing time, not wait age: a body walking under a declared wait is not stalled.
-  const until = idle.since + (w ? w.until - w.since : waits.DEFAULT_MS)
+  // Standing time under this wait: neither walking nor an earlier class counts.
+  const until = w ? Math.max(idle.since, w.since) + (w.until - w.since) : idle.since + waits.DEFAULT_MS
   return now >= until ? `wait:${w ? w.reason : idle.reason}` : null
 }
 // Returns true while it owns the episode (deadlockTick stands down).
@@ -1830,6 +1830,8 @@ function genericTick(bot, ctx, now = Date.now(), waitOnly = false) {
     if (g.pending) return true
     const due = waitDue(bot, ctx, now)
     if (due && now >= (g.cooldownUntil || 0) && !(now - g.firedAt < WAIT_ROUND_GAP_MS)) {
+      // Under an active goal its watchdog owns the episode's one paid call.
+      if (waitOnly) g.llmUsed = true
       genericAsk(bot, ctx, g, due, now, false)
       return true
     }
@@ -1918,11 +1920,11 @@ function genericAsk(bot, ctx, g, label, now, llm) {
   g.loopAsked = llm ? null : loop
   const opts = genericOptions(bot, ctx, g, llm ? null : loop).filter((o) => !llm || o.id !== pc.ESCALATE_ID)
   if (opts.length === 0) {
-    // Empty table (h0lo.4 no-option): log, back off, the single LLM plan per episode if allowed.
+    // Empty table (h0lo.4 no-option): log and back off. shortcut: no LLM here, the
+    // stall planner needs option ids (brain.js stallPlan); add one once a primitive plan exists.
     stallDecideLog(label, g, 'none', 'none', '?', `no-option ${diagnose(bot, ctx)}`, '')
     g.cooldownUntil = now + goalWatchdogMs()
-    if (!stallLlmAvail(ctx, g)) return
-    llm = true
+    return
   }
   if (!llm && !genericFallback(ctx, g, opts)) {
     // Every option of this episode tried and flat: a brief backoff, then a fresh rotation.
