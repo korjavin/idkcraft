@@ -91,6 +91,7 @@ async function run(t, profile) {
     const m = /^idle bot=\S+ reason=(\S+) secs=(\d+) /.exec(l)
     if (m) idle[m[1]] = (idle[m[1]] || 0) + +m[2]
   }
+  if (process.env.MATRIX_LOG) fs.writeFileSync(path.join(process.env.MATRIX_LOG, `${profile}.log`), logs.join('\n'))
   return { idle, placed: bot.placed.length, castle: !!ctx.castle }
 }
 

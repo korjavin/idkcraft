@@ -819,13 +819,16 @@ function isLogName(n) { return typeof n === 'string' && (n.endsWith('_log') || n
 function isTreeBlock(n) { return isLogName(n) || (typeof n === 'string' && n.endsWith('_leaves')) }
 // Pass-through for the ground scan: air, flora, trees (leaves stay, logs chop).
 function passes(n) { return AIR.has(n) || build.isReplaceable(n) || isTreeBlock(n) }
+function passesAt(bot, x, y, z) { const n = nameAt(bot, { x, y, z }); return n != null && passes(n) && !flat.isLiquidName(n) }
 
 // Top-down column read over the site volume: first ground block, or what
 // disqualifies the column. Unloaded reads are 'unknown'. Water below the
 // level is read through to its bed (g0z.20: {top, water: y}, the fill's
 // to replace); lava, bubble columns and water at or above site.y refuse.
-function scanColumn(bot, x, z, sy, siteTop = SITE_TOP, laid = null) {
+function scanColumn(bot, x, z, sy, siteTop = SITE_TOP, laid = null, cover = null) {
   const logs = []
+  const over = []
+  const withOver = (r) => (over.length ? Object.assign(r, { over }) : r)
   let water = null
   for (let y = sy + siteTop; y >= sy - 1 - SCAN_DOWN; y--) {
     const b = typeof bot.blockDefinitionAt === 'function'
@@ -851,10 +854,24 @@ function scanColumn(bot, x, z, sy, siteTop = SITE_TOP, laid = null) {
       if (isLogName(name)) logs.unshift(y)
       continue
     }
-    return water == null ? { top: y, logs } : { top: y, logs, water }
+    // Cover over a walkable gap above the hint level (an overhang, a cave roof) is
+    // not ground (h0lo.16: the site levelled onto an unreachable roof over the speaker).
+    // A gap of 3+ only: a 2-high tunnel through a hill stays under ground.
+    // Natural rock 2+ thick only: a floating course or a lone block is a build or a cut, not cover.
+    // cover: true, or the plan map — slab cells in planned cells come back as `over`, prep's cuts.
+    if (y > sy + 2 && cover && NATURAL_SOLID.has(name)) {
+      let b = y
+      while (b - 1 > sy + 2 && NATURAL_SOLID.has(nameAt(bot, { x, y: b - 1, z }))) b--
+      if (b < y && [1, 2, 3].every((d) => passesAt(bot, x, b - d, z))) {
+        for (let s = y; s >= b; s--) if (cover.has?.(`${x},${s},${z}`)) over.push(s)
+        y = b // the loop resumes under the slab
+        continue
+      }
+    }
+    return withOver(water == null ? { top: y, logs } : { top: y, logs, water })
   }
   const top = sy - 2 - SCAN_DOWN
-  return water == null ? { top, logs } : { top, logs, water }
+  return withOver(water == null ? { top, logs } : { top, logs, water })
 }
 
 // Core columns (g0z.20): under a planned cell at or above the floor, the
@@ -882,7 +899,7 @@ function coreOf(rot, version) {
 function siteEval(bot, site, rot, version, opts = {}) {
   const { w, d } = blueprint.siteDimensions(rot | 0, version)
   const core = coreOf(rot, version)
-  const scan = opts.scan || ((x, z, sy) => scanColumn(bot, x, z, sy, blueprint.siteTop(version)))
+  const scan = opts.scan || ((x, z, sy) => scanColumn(bot, x, z, sy, blueprint.siteTop(version), null, true))
   const tops = []
   for (const k of core) {
     const [dx, dz] = k.split(',').map(Number)
@@ -895,6 +912,7 @@ function siteEval(bot, site, rot, version, opts = {}) {
   }
   tops.sort((a, b) => a - b)
   const sy = tops.length ? tops[tops.length >> 1] + 1 : site.y
+  const budget = Math.round(earthBudget(w, d) * (opts.share || 1)) // share < 1: the search's near-level first pass
   let n = 0
   let moved = 0
   let worst = null
@@ -927,18 +945,18 @@ function siteEval(bot, site, rot, version, opts = {}) {
         if (!over || Math.abs(off) > Math.abs(over.off)) over = { off, x, z } // the refusal names an offender
       }
       // The search needs the verdict, not the tally: stop reading here.
-      if (opts.strict && (n || moved > earthBudget(w, d))) return { y: sy, bad: 'the ground is too uneven', why: 'uneven' }
+      if (opts.strict && (n || moved > budget)) return { y: sy, bad: 'the ground is too uneven', why: 'uneven' }
     }
   }
   if (wet > ringWater(w, d)) {
     return { y: sy, bad: `there is water in ${wet} spots around it, first at ${firstWet.x} ${firstWet.y} ${firstWet.z} (I fill up to ${ringWater(w, d)})`, why: 'water' }
   }
-  if (!n && moved <= earthBudget(w, d)) return { y: sy, bad: null }
+  if (!n && moved <= budget) return { y: sy, bad: null }
   const p = n ? over : worst
   const by = p.off <= -(1 + SCAN_DOWN) ? `${1 + SCAN_DOWN}+` : String(Math.abs(p.off)) // the scan floor
   const at = `worst ${by} ${p.off > 0 ? 'up' : 'down'} at ${p.x} ${p.z}`
   if (n) return { y: sy, bad: `the ground is too uneven: ${n} spots are more than ${MAX_DIP} blocks off level, ${at} (I level up to ${MAX_DIP} under the castle)`, why: 'uneven' }
-  return { y: sy, bad: `the ground is too uneven: levelling it moves ${moved} blocks, ${at} (I move up to ${earthBudget(w, d)})`, why: 'uneven' }
+  return { y: sy, bad: `the ground is too uneven: levelling it moves ${moved} blocks, ${at} (I move up to ${budget})`, why: 'uneven' }
 }
 
 // Reason or null (tests, the legacy seam); an order builds on siteEval's y.
@@ -962,6 +980,7 @@ function facing(lx, lz) {
 const SEARCH_RADIUS = 48
 const SEARCH_STEP = 4
 const SEARCH_SCANS = 300 // new columns per tick, ~25 blockAt each
+const LEVEL_FIRST = 0.25 // first-pass share of the earth budget
 function startSiteSearch(from, version, reject) {
   const cands = []
   const radius = Math.round(SEARCH_RADIUS * blueprint.scaleOf(version)) // a bigger castle looks farther
@@ -987,18 +1006,22 @@ function stepSiteSearch(bot, cur, budget = SEARCH_SCANS) {
     if (r) return r
     if (left <= 0) return null
     left--
-    r = scanColumn(bot, x, z, sy, blueprint.siteTop(cur.version))
+    r = scanColumn(bot, x, z, sy, blueprint.siteTop(cur.version), null, true)
     cur.cache.set(k, r)
     if (r.unknown && cur.missingChunks) cur.missingChunks.set(`${x >> 4},${z >> 4}`, new Vec3(x, sy, z))
     return r
   }
   try {
-    while (cur.i < cur.cands.length) {
+    for (;;) {
+      // Near-level ground first (h0lo.16: the nearest passing site on a slope owed
+      // ~1300 cuts and placed nothing); none in range -> the full earth budget.
+      if (cur.i >= cur.cands.length && !cur.loose) { cur.loose = true; cur.i = 0; cur.why = {} }
+      if (cur.i >= cur.cands.length) break
       const [ox, oz] = cur.cands[cur.i]
       const rot = facing(ox, oz)
       const { w, d } = blueprint.siteDimensions(rot, cur.version)
       const site = { x: cur.from.x + ox - (w >> 1), y: cur.from.y, z: cur.from.z + oz - (d >> 1) }
-      const r = cur.reject && cur.reject(site, rot) ? { why: 'house' } : siteEval(bot, site, rot, cur.version, { scan, strict: true })
+      const r = cur.reject && cur.reject(site, rot) ? { why: 'house' } : siteEval(bot, site, rot, cur.version, { scan, strict: true, share: cur.loose ? 1 : LEVEL_FIRST })
       if (r.pause) return { done: false }
       cur.i++
       if (!r.why) return { done: true, site: { ...site, y: r.y }, rot }
@@ -1061,7 +1084,7 @@ function prepTargets(bot, ctx, st, now, refresh = false) {
     for (let dz = 0; dz < d; dz++) {
       const x = sx + dx
       const z = sz + dz
-      const r = scanColumn(bot, x, z, sy, blueprint.siteTop(st.blueprintVersion), laid)
+      const r = scanColumn(bot, x, z, sy, blueprint.siteTop(st.blueprintVersion), laid, at)
       if (r.unknown) unknown++
       if (r.unknown) continue
       if (r.foreign || r.liquid) {
@@ -1078,6 +1101,11 @@ function prepTargets(bot, ctx, st, now, refresh = false) {
         r.top = sy - 1
       }
       for (const y of r.logs) logs.push({ x, y, z, kind: 'air', prep: 'log', idx: idx(x, y, z) })
+      // Overhang rock in a planned cell (h0lo.16 cave roof): cut like any blocker.
+      for (const y of r.over || []) {
+        const c = { x, y, z, kind: 'air', prep: 'cut', idx: idx(x, y, z) }
+        if (!prepDone(bot, c) && !blueprint.matches(at.get(`${x},${y},${z}`).kind, nameAt(bot, c))) cuts.push(c)
+      }
       // Past its cap the order refused it: a later change is not ours to level.
       if (Math.abs(r.top - (sy - 1)) > (core.has(`${dx},${dz}`) ? MAX_DIP : RING_DIP)) {
         if (st.fleetProject) cuts.push({ x, y: r.top, z, kind: 'air', prep: 'obstruction', obstruction: nameAt(bot, { x, y: r.top, z }), changedGrade: true, idx: idx(x, r.top, z) })
@@ -2171,7 +2199,7 @@ function stoneCourseColumnGate(bot, st, p, board = null, verifySupport = null) {
     (p.y > st.site.y || gradeHole) && ((x, y, z, name) =>
       (at.get(`${x},${y},${z}`)?.kind === 'stone' && blueprint.isStone(name)) ||
       (y >= lowestPlank && y < p.y && blueprint.matches('planks', name)))
-  const column = scanColumn(bot, p.x, p.z, st.site.y, blueprint.siteTop(st.blueprintVersion), laid)
+  const column = scanColumn(bot, p.x, p.z, st.site.y, blueprint.siteTop(st.blueprintVersion), laid, at)
   if (column.unknown || column.top !== st.site.y - 1 || column.logs?.length || column.water != null) return 'unsettled or unreadable column'
   return null
 }
@@ -4632,9 +4660,11 @@ function digCell(bot, ctx, st, c, now, approved = null) {
   // and the spoil is kept — cobble counts for the castle (g0z.6).
   // Litter needs no drop: with no tool to be had it digs by hand (prod
   // bot3: fail:no-tool-cobblestone retired scaffold for want of a pick).
+  // Prep cuts of natural terrain too (h0lo.16: a mountain site with no pick
+  // to be had blocked every cut and placed nothing); the spoil is lost, the site clears.
   let bare = false
-  const litter = upkeepKind(st, c) === 'litter'
-  if (!toolPrep.ready(bot, ctx, st, b, () => { if (litter) bare = true; else blockCell(ctx, st, c, `no-tool-${name}`, now) }) && !bare) return
+  const handOk = upkeepKind(st, c) === 'litter' || (c.prep && !footprintOnly && !restore)
+  if (!toolPrep.ready(bot, ctx, st, b, () => { if (handOk) bare = true; else blockCell(ctx, st, c, `no-tool-${name}`, now) }) && !bare) return
   const tool = bare ? null : process.env.BOT_BODY === 'baritone' && toolPrep.requirement(b) ? bot.heldItem : harvestTool(bot, b)
   // Someone's block (vmzq.40) is never destroyed by hand: it waits for the tool.
   if (footprintOnly && !canHarvest(b, tool)) { blockCell(ctx, st, c, `no-tool-${name}`, now); return }
@@ -4685,6 +4715,9 @@ function digCell(bot, ctx, st, c, now, approved = null) {
         // instead of digging/relaying forever. Any other dig resets.
         const relay = c.kind === 'stairs' && c.face && blueprint.matches('stairs', name)
         if (!relay) ctx.castleFails = null
+        // A landed prep cut is progress for every stall clock (h0lo.16: a site that
+        // levels for minutes read as standing idle, castle progress stays 0 in prep).
+        if (c.prep && nameAt(bot, c) !== name) ctx.progressMarks = (ctx.progressMarks || 0) + 1
         if (rk) {
           ctx.castleRedig = ctx.castleRedig || {}
           const n = ctx.castleRedig[rk] || (ctx.castleRedig[rk] = { digs: 0, blocks: 0 })
@@ -6341,6 +6374,7 @@ module.exports.rank = rank
 module.exports.siteCheck = siteCheck
 module.exports.siteEval = siteEval
 module.exports.facing = facing
+module.exports.LEVEL_FIRST = LEVEL_FIRST
 module.exports.startSiteSearch = startSiteSearch
 module.exports.stepSiteSearch = stepSiteSearch
 module.exports.SEARCH_RADIUS = SEARCH_RADIUS

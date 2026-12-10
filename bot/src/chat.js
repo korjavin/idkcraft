@@ -909,8 +909,11 @@ function searchFromSpeaker(bot, ctx, p, speaker) {
   const saved = memory.personalSites(bot)
   const reject = (s, q) => fleetSiteGuard(ctx, saved, s, q, p.version)
   const { site, rot } = castleSite(pos, speaker.yaw, p.version)
-  const r = !reject(site, rot) && castleMod.siteEval(bot, site, rot, p.version, { strict: true })
+  // Near-level only (h0lo.16); a steeper spot in front is left to the search's second pass.
+  const r = !reject(site, rot) && castleMod.siteEval(bot, site, rot, p.version, { strict: true, share: castleMod.LEVEL_FIRST })
   if (r && !r.bad) return fleet.publish(bot, p.ticket, { site: { ...site, y: r.y }, rot, blueprintVersion: p.version })
+  // Off the search grid: kept as the last resort when the whole search finds nothing.
+  p.front = r && r.why === 'uneven' ? { site, rot } : null
   p.cursor = castleMod.startSiteSearch(p.origin, p.version, reject)
   p.cursor.missingChunks = new Map()
   return null
@@ -951,6 +954,11 @@ function advanceFleetCastle(bot, ctx, p) {
         return
       }
       anchor = fleet.publish(bot, p.ticket, { site: { ...result.site, y: live.y }, rot: result.rot, blueprintVersion: p.version })
+    } else if (p.front && !fleetSiteGuard(ctx, memory.personalSites(bot), p.front.site, p.front.rot, p.version) &&
+        !(p.front.r = castleMod.siteEval(bot, p.front.site, p.front.rot, p.version, { strict: true })).why) {
+      const { site, rot, r } = p.front
+      p.front = null
+      anchor = fleet.publish(bot, p.ticket, { site: { ...site, y: r.y }, rot, blueprintVersion: p.version })
     } else {
       if (!p.refusal) p.waitUntil = now + FLEET_WAIT_MS
       p.refusal = `no fleet castle spot within ${p.cursor.radius} blocks — mostly ${SEARCH_WHY[result.why] || 'unsuitable ground'} (${result.n} of ${result.of} spots)`
