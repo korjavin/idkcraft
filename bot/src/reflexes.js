@@ -39,11 +39,17 @@ const EDIBLE_FOODS = new Set([
   'porkchop',
   'mutton',
   'rabbit',
+  // idkcraft-h0lo.29 (prod bot4: health 7, food 17, a potato in the pack, no
+  // regen): every other safe food counts too; the small ones as fallback.
+  'cooked_cod', 'cooked_salmon', 'golden_carrot', 'pumpkin_pie', 'cookie',
+  'mushroom_stew', 'beetroot_soup', 'rabbit_stew',
+  'potato', 'beetroot', 'sweet_berries', 'glow_berries', 'melon_slice', 'dried_kelp', 'cod', 'salmon',
 ])
 
-// Raw meats eatReflex only touches as a fallback (vmzq.34 above): safe to
+// Raw/small foods eatReflex only touches as a fallback (vmzq.34 above): safe to
 // eat, but less hunger per slot than cooked, so anything else wins.
-const RAW_FALLBACK = new Set(['beef', 'porkchop', 'mutton', 'rabbit'])
+const RAW_FALLBACK = new Set(['beef', 'porkchop', 'mutton', 'rabbit',
+  'potato', 'beetroot', 'sweet_berries', 'glow_berries', 'melon_slice', 'dried_kelp', 'cod', 'salmon'])
 
 // Last resort (prod 2026-11-12: a home chest held only rotten flesh): eaten
 // only at critical hunger/health, nothing else on hand and no remembered chest

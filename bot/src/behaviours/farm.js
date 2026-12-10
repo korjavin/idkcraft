@@ -825,7 +825,7 @@ module.exports = run
 module.exports.run = run
 module.exports.farmFeasible = farmFeasible
 // Food recovery's harvest rung: the nearest ripe crop that turns into a meal (carrot eaten, wheat -> bread).
-module.exports.ripeCrop = (bot, ctx) => nearestCell(bot, ctx, ['wheat', 'carrots'], farmRadius(ctx), { forDig: true, ripe: true })
+module.exports.ripeCrop = (bot, ctx) => nearestCell(bot, ctx, Object.keys(CROPS), farmRadius(ctx), { forDig: true, ripe: true })
 module.exports.workReady = workReady
 module.exports.walkTo = walkTo
 module.exports.feedReady = feedReady

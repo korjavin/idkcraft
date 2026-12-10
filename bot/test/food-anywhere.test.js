@@ -52,6 +52,12 @@ function eater(food, items) {
 }
 const flush = () => new Promise((r) => setTimeout(r, 10))
 
+it('h0lo.29: a carried potato is a meal (fallback after real food, before flesh)', () => {
+  assert.equal(pickEdible([{ name: 'rotten_flesh' }, { name: 'potato' }]).name, 'potato')
+  assert.equal(pickEdible([{ name: 'potato' }, { name: 'bread' }]).name, 'bread')
+  assert.equal(pickEdible([{ name: 'sweet_berries' }, { name: 'beef' }]).name, 'sweet_berries')
+})
+
 it('rotten flesh: never picked over bread; eaten only when starving with no hope chest', async () => {
   assert.equal(pickEdible([{ name: 'rotten_flesh' }, { name: 'bread' }], true).name, 'bread')
   assert.equal(pickEdible([{ name: 'rotten_flesh' }]), null)

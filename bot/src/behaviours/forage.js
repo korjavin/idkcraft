@@ -385,12 +385,14 @@ function parkedHuntOk(ctx, found, bot) {
 // Step target: { kind, name, pos, drop, want }. Memory first; a passive
 // animal (bring.js finder) when nothing diggable is remembered. Null =
 // explore.
+const HUNT_FOOD_RADIUS = 96
 function foodTarget(bot, ctx, safeOnly = false) {
   let found = null
   try {
     const edible = require('../reflexes').EDIBLE_FOODS
     const prey = safeOnly ? Object.keys(bring.PREY_DROPS).filter((name) => edible.has(bring.PREY_DROPS[name])) : null
-    found = bring.findAnimal(bot, null, prey ? { prey } : undefined)
+    // idkcraft-h0lo.29: a survival hunt looks as far as entities load (prod: none within 48).
+    found = bring.findAnimal(bot, null, prey ? { prey, radius: HUNT_FOOD_RADIUS } : undefined)
   } catch (_) { found = null }
   if (!found) return null
   const drop = bring.PREY_DROPS[found.name] || null
