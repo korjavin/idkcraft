@@ -239,6 +239,7 @@ test('calm fleet declines a fresh unjournaled descent and can use new surface co
   bot.pathfinder.goal = work
   ctx.shelter.dig = { walk: { x: 2, y: 64, z: 0, goal: {} } }
   const dig = t.mock.method(require('../src/behaviours/recover'), 'digInRun', () => assert.fail('new descent'))
+  t.mock.method(shaft, 'futureShelterExit', () => false) // h0lo.15: no verified-exit spot to fall to
   let now = Date.now()
   t.mock.method(Date, 'now', () => now)
   home.shelter(bot, ctx, null, {})
@@ -334,5 +335,44 @@ test('h0lo.14: calm fleet castle-band walk-off with a verified exit is driven th
     home.shelter(bot, ctx, null, {})
     assert.equal(drive.mock.callCount(), 2)
     assert.equal(ctx.shelter.openShaftRefused, true)
+  })
+})
+
+test('h0lo.15: a refused walk-off falls to the next option within the bound, never idle till dawn', async t => {
+  for (const next of ['spot', 'pillar']) await t.test(next, t => {
+    const { bot, ctx, blocks } = routine(t)
+    bot.supportsGuardedDig = true
+    for (const k of [...blocks.keys()].filter(k => k.split(',')[1] === '67')) blocks.delete(k)
+    const band = t.mock.method(require('../src/castle'), 'nightBand', () => true)
+    const exit = t.mock.method(shaft, 'futureShelterExit', () => false)
+    const drive = t.mock.method(require('../src/behaviours/recover'), 'digInRun', () => 'running')
+    let now = 1_000_000
+    t.mock.method(Date, 'now', () => now)
+    home.shelter(bot, ctx, null, {})
+    assert.equal(ctx.shelter.openShaftRefused, true)
+    if (next === 'spot') {
+      // Another spot clear of the band has a verified exit: walked to, same tick.
+      band.mock.mockImplementation(() => false)
+      exit.mock.mockImplementation(() => true)
+      home.shelter(bot, ctx, null, {})
+      assert.equal(ctx.shelter.dig?.walk?.dawnExit, true)
+      assert.equal(drive.mock.callCount(), 1)
+      // The walk to it fails on the surface: the pillar comes next, not a surface hold.
+      drive.mock.mockImplementation(() => 'failed:no-walk')
+      home.shelter(bot, ctx, null, {})
+      assert.notEqual(ctx.shelter.pillared, true)
+      home.shelter(bot, ctx, null, {})
+      assert.equal(ctx.shelter.phaseLogged, 'pillar')
+      return
+    }
+    home.shelter(bot, ctx, null, {})
+    assert.equal(ctx.wait?.reason, 'shelter-fallback')
+    assert.ok(ctx.wait.until - ctx.wait.since <= 30_000)
+    assert.equal(ctx.recovery, null)
+    now += 16_000
+    home.shelter(bot, ctx, null, {})
+    assert.equal(ctx.shelter.pillarFallback, true)
+    assert.notEqual(ctx.shelter.openShaftRefused, true)
+    assert.equal(drive.mock.callCount(), 0)
   })
 })

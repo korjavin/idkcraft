@@ -1878,7 +1878,7 @@ function refailSpot(bot, ctx) {
 }
 // The nearest standable feet cell within r (SHELTER_CASTLE_R) that keep(x, z)
 // takes and whose fresh dig the shared veto allows (the walk-offs above).
-function walkOffSpot(bot, ctx, keep, r = SHELTER_CASTLE_R, preferExit = false) {
+function walkOffSpot(bot, ctx, keep, r = SHELTER_CASTLE_R, preferExit = false, exitOnly = false) {
   try {
     const bp = botPos(bot)
     if (!bp || typeof bot.blockAt !== 'function') return null
@@ -1886,8 +1886,9 @@ function walkOffSpot(bot, ctx, keep, r = SHELTER_CASTLE_R, preferExit = false) {
     const free = (b) => !!b && b.boundingBox === 'empty'
     // Sky and exit checks read whole columns. Run them only for the nearest
     // few otherwise diggable sites, keeping the closest for a survival fallback.
+    // exitOnly (h0lo.15 refusal retry): a wider candidate set, verified exit or nothing.
     const nearest = []
-    const limit = preferExit ? 16 : 1
+    const limit = exitOnly ? 64 : preferExit ? 16 : 1
     const estate = require('../shaft-egress').shelterEstate(bot, ctx)
     for (let dx = -r; dx <= r; dx++) {
       for (let dz = -r; dz <= r; dz++) {
@@ -1907,12 +1908,56 @@ function walkOffSpot(bot, ctx, keep, r = SHELTER_CASTLE_R, preferExit = false) {
         }
       }
     }
-    if (preferExit) {
+    if (preferExit || exitOnly) {
       const match = nearest.find(({ spot }) => require('../shaft-egress').futureShelterExit(bot, ctx, spot, recover.DIG_IN_DEPTH))
       if (match) return { ...match.spot, dawnExit: true }
+      if (exitOnly) return null
     }
     return nearest[0]?.spot || null
   } catch (_) { return null }
+}
+// h0lo.15: a refused walk-off (no verified dawn exit) used to stand till
+// dawn unless a roof turned up. Next options, in order: one wider walk-off
+// search that keeps only verified-exit spots, then (after a bounded wait for
+// surface cover) a pillar. Returns true when an option was taken; false =
+// declared bounded wait. A pillar that fails re-enters the dig gate, which
+// still refuses an unverified pit, so the exit invariant holds.
+const SHELTER_REFUSAL_COVER_MS = 15_000
+function refusalFallback(bot, ctx, st, now = Date.now()) {
+  if (typeof st.refusedAt !== 'number') st.refusedAt = now
+  if (!st.exitRetry) {
+    st.exitRetry = true
+    let spot = null
+    try {
+      const y = Math.floor(botPos(bot)?.y)
+      // walkOffSpot's feet band is dy -4..+1: clear of the night band at every candidate height.
+      const band = (ax, az) => [-4, -3, -2, -1, 0, 1].some(dy => castleData.nightBand(ctx.castle, { x: ax, y: y + dy, z: az }))
+      spot = walkOffSpot(bot, ctx, (ax, az) => !castleData.inCastleApron(ctx, { x: ax, z: az }) && !band(ax, az),
+        SHELTER_CASTLE_R, false, true)
+    } catch (_) { spot = null }
+    if (spot) {
+      // refailWalk: a walk or first break that fails on the surface pillars next tick.
+      st.refailWalk = true
+      st.dig = { walk: spot, walkTicks: 0, walked: true, extra: 0, walkOff: true }
+      st.refusedAt = null
+      try { console.log(`shelter refused walk-off, next spot with a dawn exit at ${spot.x} ${spot.y} ${spot.z}`) } catch (_) { /* log best-effort */ }
+      return true
+    }
+  }
+  if (!st.pillarFallback && now - st.refusedAt >= SHELTER_REFUSAL_COVER_MS) {
+    st.pillarFallback = true
+    st.refusedAt = null
+    try { console.log('shelter refused walk-off, no cover, pillaring here') } catch (_) { /* log best-effort */ }
+    return true
+  }
+  // Every option spent (pillar failed too): only surface cover is left, still
+  // retried each tick above; a distinct reason so prod sees the dead end.
+  if (st.pillarFallback && !st.exhaustedLogged) {
+    st.exhaustedLogged = true
+    try { console.log('shelter fallback exhausted, exposed until cover or dawn') } catch (_) { /* log best-effort */ }
+  }
+  require('../wait').wait(ctx, st.pillarFallback ? 'shelter-exhausted' : 'shelter-fallback', SHELTER_REFUSAL_COVER_MS, now)
+  return false
 }
 // vmzq.58: one line per shelter phase change — prod spent 40 s in a
 // pre-pillar phase with a zombie adjacent and nothing in the log said which.
@@ -2264,7 +2309,7 @@ function shelter(bot, ctx, target, state) {
   const cover = require('../shelter-cover').tick(bot, ctx, bot.health <= SLEEP_MIN_HP || phantomNear(bot), state)
   if (cover) {
     ctx.inShelter = cover === 'roof'
-    if (ctx.inShelter) holdStill(bot, ctx)
+    if (ctx.inShelter) { holdStill(bot, ctx); require('../wait').wait(ctx, 'shelter-hold', Infinity) }
     logShelterPhase(bot, ctx, st, cover, state)
     return
   }
@@ -2275,7 +2320,7 @@ function shelter(bot, ctx, target, state) {
     return
   }
   if (st.openShaftRefused) {
-    if (calmFleetShelter(bot, ctx, state) && !shelterInWater(bot)) return
+    if (calmFleetShelter(bot, ctx, state) && !shelterInWater(bot) && !refusalFallback(bot, ctx, st)) return
     st.openShaftRefused = false
   }
   try {
@@ -2627,6 +2672,8 @@ function shelter(bot, ctx, target, state) {
   // vmzq.48: a shelter that never enclosed on castle ground holds exposed
   // (st.exposed above) so fight preempts; every other hold arms as before.
   ctx.inShelter = !st.exposed
+  // h0lo.15 (prod bot3 perched 60 s undeclared): a sheltered hold is the plan till dawn.
+  if (ctx.inShelter && (st.perched || st.dugIn)) require('../wait').wait(ctx, 'shelter-hold', Infinity)
   logShelterPhase(bot, ctx, st, st.exposed ? 'exposed' : st.dugIn ? 'dug-in' : st.perched ? 'perched' : 'hold', state)
   holdStill(bot, ctx)
 }
