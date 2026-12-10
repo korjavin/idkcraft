@@ -474,7 +474,8 @@ function hold(bot, ctx, s, now, reason, retryMs = RETRY_MS) {
   clearWalk(bot, ctx)
   s.retryAt = now + retryMs
   if (s.reason !== reason) console.log(`quarry egress held: ${reason}`)
-  if (stuckHold(s, now, reason, retryMs, 'quarry egress')) s.parkUntil = now + PARK_MS
+  // An open cut keeps retrying its restore; only an intact or unstarted job parks.
+  if (stuckHold(s, now, reason, retryMs, 'quarry egress') && !s.job?.cells?.some(c => c.stage === 'open')) s.parkUntil = now + PARK_MS
   s.reason = reason
   return true
 }

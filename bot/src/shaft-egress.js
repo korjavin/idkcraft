@@ -497,8 +497,8 @@ function suspend(bot, ctx) {
 function hold(bot, ctx, s, now, reason, retryMs = RETRY_MS) {
   stopWalk(bot, ctx)
   if (s.reason !== reason) console.log(`shaft egress held: ${reason}`)
-  const parent = states.get(ctx)
-  if (stuckHold(s, now, reason, retryMs, 'shaft egress') && parent) parent.parkUntil = now + PARK_MS
+  // Park only this state; an opened cap keeps retrying its restore (player builds).
+  if (stuckHold(s, now, reason, retryMs, 'shaft egress') && !s.job?.opened) s.parkUntil = now + PARK_MS
   s.reason = reason
   s.retryAt = now + retryMs
   return true
@@ -1020,23 +1020,23 @@ function dirtTick(bot, ctx, s, now) {
   return dirtShelter.writeCell(bot, ctx, s, j, action, now, { current: dirtCurrent, ownsReply: ownsDirtReply, activeIntent: activeDirtIntent, jump: jumpSupport, save, mutate, hold })
 }
 
-const parked = ctx => Date.now() < (states.get(ctx)?.parkUntil || 0)
+const parked = (s, now = Date.now()) => now < (s?.parkUntil || 0)
 
 function reserved(bot, ctx) {
-  if (parked(ctx) || !fleetWork(bot, ctx, true)) return false
+  if (!fleetWork(bot, ctx, true)) return false
   const here = T.feet(bot)
   if (!here) return false
   const s = state(bot, ctx)
-  if (dirtReserved(bot, ctx, s) || uncertainDirtPocket(bot, ctx, s, here)) return true
+  if (!parked(s.dirt) && (dirtReserved(bot, ctx, s) || uncertainDirtPocket(bot, ctx, s, here))) return true
   if (ctx.castle.phase !== 'prep') return false
   const shallowJob = !s.shallow.error && ownedJournal(bot, ctx, s.shallow.job) &&
-    fleet.isCurrent(bot, ctx.castle) && s.shallow.job
+    fleet.isCurrent(bot, ctx.castle) && !parked(s.shallow) && s.shallow.job
   if (shallowJob && shallow.local(shallowJob, here, ownsShallowWalk(bot, ctx, shallowJob))) return true
-  if (ledgeReserved(bot, ctx, s.ledge, here, false)) return true
+  if (!parked(s.ledge) && ledgeReserved(bot, ctx, s.ledge, here, false)) return true
   loadIncident(bot, ctx, s, here)
   let departing = false
   const flight = selectShaft(bot, ctx, s, here, (_path, lower) => { departing = lower === true })
-  if (departing) return fleet.isCurrent(bot, ctx.castle)
+  if (departing && !parked(flight)) return fleet.isCurrent(bot, ctx.castle)
   if (shallowJob?.observing && nowObserved(bot, shallowJob) && save(bot, s.shallow, null)) {
     console.log('shallow shaft observed original cap, footing and interior')
   }
@@ -1044,7 +1044,7 @@ function reserved(bot, ctx) {
   if (!s.error && awaitingGrass(s.repair)) {
     observeIncident(bot, ctx, s)
   }
-  return !!flight?.job && fleet.isCurrent(bot, ctx.castle)
+  return !!flight?.job && !parked(flight) && fleet.isCurrent(bot, ctx.castle)
 }
 
 // An exterior quarry entrance can be reachable from an unfinished climbing
@@ -1100,11 +1100,12 @@ function knownDawn(bot, ctx, here) {
 // The ordinary watchdog may clear a stale task while the actor still
 // needs its own shelter exit. Survival and explicit orders still win.
 function priority(bot, ctx) {
-  if (parked(ctx) || !allowed(bot, ctx)) return false
+  if (!allowed(bot, ctx)) return false
   const here = T.feet(bot)
   const s = state(bot, ctx)
-  return ((!s.shallow.error && ownedJournal(bot, ctx, s.shallow.job) && shallow.local(s.shallow.job, here, ownsShallowWalk(bot, ctx, s.shallow.job))) ||
-    selectShaft(bot, ctx, s, here) || knownDawn(bot, ctx, here) ||
+  const flight = selectShaft(bot, ctx, s, here)
+  return ((!s.shallow.error && !parked(s.shallow) && ownedJournal(bot, ctx, s.shallow.job) && shallow.local(s.shallow.job, here, ownsShallowWalk(bot, ctx, s.shallow.job))) ||
+    (flight && !parked(flight)) || knownDawn(bot, ctx, here) ||
     (!s.job && !s.shallow.job && !s.ledge.job && ledgeCandidate(bot, ctx, s.ledge, here, Date.now()))) && fleet.isCurrent(bot, ctx.castle)
 }
 
@@ -1474,7 +1475,7 @@ function repairTick(bot, ctx, s, r, here, now) {
 // radius. Only the occupied shallow pocket takes precedence over that job.
 function shallowTick(bot, ctx, parent, here, now) {
   const s = parent.shallow
-  if (s.error || parent.error || parent.busy) return null
+  if (s.error || parent.error || parent.busy || parked(s, now)) return null
   let j = s.job
   if (!j) {
     if (now < (s.tryAt || 0) || !nearbyJob(bot, ctx, parent.job, here) ||
@@ -1555,7 +1556,7 @@ function ledgeWalk(bot, ctx, s, o, here, now, advance) {
 
 function ledgeTick(bot, ctx, parent, here, now, arm) {
   const s = parent.ledge
-  if (s.error || parent.error || parent.shallow.error) return null
+  if (s.error || parent.error || parent.shallow.error || parked(s, now)) return null
   const j = s.job
   if (!j) return arm && !parent.job && (!parent.shallow.job || parent.shallow.job.observing) ? ledgePlan(bot, ctx, s, here, now) : null
   if (!ownedJournal(bot, ctx, j) || !ledge.local(j, here)) return null
@@ -1654,8 +1655,7 @@ function followLowerDeparture(bot, ctx, parent, s, here, path, now) {
 }
 
 function tick(bot, ctx, now, covered) {
-  if (now < (states.get(ctx)?.parkUntil || 0)) return null
-  if (dirtWork(bot, ctx)) {
+  if (dirtWork(bot, ctx) && !parked(state(bot, ctx).dirt, now)) {
     const parent = state(bot, ctx)
     if (dirtReserved(bot, ctx, parent)) return dirtTick(bot, ctx, parent.dirt, now)
     if (uncertainDirtPocket(bot, ctx, parent, T.feet(bot))) {
@@ -1676,6 +1676,7 @@ function tick(bot, ctx, now, covered) {
   loadIncident(bot, ctx, parent, here)
   let outward, lower
   let s = selectShaft(bot, ctx, parent, here, (path, below) => { outward = path; lower = below })
+  if (parked(s, now)) { s = null; outward = lower = undefined }
   if (lower && !ledgeReserved(bot, ctx, parent.ledge, here, false)) {
     return followLowerDeparture(bot, ctx, parent, s, here, outward, now)
   }
@@ -1694,7 +1695,7 @@ function tick(bot, ctx, now, covered) {
   const cutFree = ledgeTick(bot, ctx, parent, here, now, armLedge && !arm && !s)
   if (cutFree) return true
   const canPlan = arm && bot.entity.onGround && (!s || (!exactShaftPose(bot, s, here) && !ownsShaftMotion(bot, ctx, parent, s))) &&
-    (!T.same(parent.admission?.here, here) || now >= parent.admission.retryAt)
+    (!T.same(parent.admission?.here, here) || (now >= parent.admission.retryAt && !parked(parent.admission, now)))
   if (canPlan) {
     if (!T.same(parent.admission?.here, here)) parent.admission = { here }
     const admission = parent.admission
