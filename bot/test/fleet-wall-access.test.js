@@ -427,6 +427,21 @@ test('a finished route permits exactly one successor, including a different memb
   assert.equal(f.job().id, next.id)
 })
 
+test('a finished route conflict cell is diggable by castle prep; a live route cell stays guarded (h0lo.28)', async t => {
+  const f = wall(t), c = f.member()
+  const cell = blueprint.absPlan(c.ctx.castle.site, c.ctx.castle.rot, c.ctx.castle.blueprintVersion).cells.find(x => x.kind === 'stone' && x.dy === 0)
+  const pos = new Vec3(cell.x, cell.y, cell.z), k = [pos.x, pos.y, pos.z].join(',')
+  assert.ok(blueprint.inFootprint(c.ctx.castle, pos))
+  c.bot.dig = async () => 'dug'
+  delete c.bot._digGuardInstalled
+  util.installDigGuard(c.bot, c.ctx)
+  // prod: a finished job's conflict cell (reserved, not active) was refused 'protected' on every prep dig
+  t.mock.method(rec, 'snapshot', () => ({ jobs: [], reserved: new Set([k]), active: new Set(), tail: null }))
+  assert.equal(await c.bot.dig({ position: pos, name: 'grass_block' }), 'dug')
+  rec.snapshot.mock.mockImplementation(() => ({ jobs: [], reserved: new Set([k]), active: new Set([k]), tail: null }))
+  await assert.rejects(c.bot.dig({ position: pos, name: 'grass_block' }), /protected/)
+})
+
 test('mixed quarry variants fund one stair without spending shelter dirt', async t => {
   const f = wall(t), c = f.member()
   c.item.count = 2

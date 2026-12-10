@@ -588,7 +588,9 @@ function installDigGuard(bot, ctx) {
     if (!owner && ctx?.castle?.fleetId && pos && castle.inFootprint(ctx.castle, pos)) {
       const access = require('../fleet-access-record')
       const state = access.snapshot(bot, ctx.castle)
-      if (state.error || state.reserved.has([pos.x, pos.y, pos.z].join(','))) {
+      // h0lo.28: only live jobs' cells; a finished job's conflict cell holds nothing
+      // (castle prep digs it, h0lo.25) - guarding it refused every prep dig in prod.
+      if (state.error || state.active.has([pos.x, pos.y, pos.z].join(','))) {
         const guard = rest[3]
         const job = state.jobs.find(j => j.id === guard?.accessOwner)
         if (job?.mode !== 'clean' || job.owner !== bot.username || !guard || guard.accessOwner !== job.id ||
