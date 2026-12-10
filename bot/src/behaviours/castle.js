@@ -1415,7 +1415,7 @@ function fleetPrepChoice(bot, ctx, st, list, now, measure = readUntimed) {
   // relocate-stance (h0lo.8): this component has no stance; another side of the site may.
   let relocate = null
   if (ctx.castlePrep) {
-    if (independent?.cell) ctx.castleRelocate = null // work found: the episode ends
+    // h0lo.17: a (possibly flickering) candidate does not reset tried; relocateStance resets it when the site changes.
     ctx.castlePrep.relocate = waiting && !job && !offer && !independent?.cell && !independent?.packCraft &&
       !independent?.continuingCraft && independent?.gate === NO_STANCE && !ctx.castlePrep.departure
       ? relocateStance(bot, ctx, st, access, policy, now) : { why: independent?.cell || !waiting ? 'work-here' : 'other-gate' }
@@ -2109,8 +2109,6 @@ function relocateStance(bot, ctx, st, access, policy, now) {
   const cache = ctx.castlePrep, area = cache.stoneWalkArea, pos = bodyPos(bot)
   if (!area || !pos || access.error || policy?.error || bot.entity.onGround !== true) return { why: 'unread' }
   if (!area.visited.size) return { why: 'invalid-root' } // the departure row repairs the root first
-  if (ctx.castleRelocate?.project !== st) ctx.castleRelocate = { project: st, tried: new Set() }
-  const tried = ctx.castleRelocate.tried
   const { w, d } = blueprint.siteDimensions(st.rot, st.blueprintVersion)
   const s = st.site, cx = s.x + w / 2, cz = s.z + d / 2
   const sideOf = p => Math.abs(p.x + 0.5 - cx) / w > Math.abs(p.z + 0.5 - cz) / d ? (p.x + 0.5 > cx ? 'e' : 'w') : (p.z + 0.5 > cz ? 's' : 'n')
@@ -2120,33 +2118,58 @@ function relocateStance(bot, ctx, st, access, policy, now) {
     [p, p.offset(0, -1, 0), p.offset(0, 1, 0)].every(q => dry(blockAtXYZ(bot, q.x, q.y, q.z))) &&
     !HAZARDOUS_FOOTING.has(blockAtXYZ(bot, p.x, p.y - 1, p.z)?.name) && deckWalkOpen(access.reserved, p) &&
     !savedEstateDeny(bot, ctx, p, estates) && ![0, 1].some(dy => flat.cellOccupiedByPlayer(nearby, p.x, p.y + dy, p.z))
+  const unfinished = { n: [], e: [], s: [], w: [] }
+  for (const c of (cache.structureCourses || []).flat()) if (!blueprint.matches(c.kind, nameAt(bot, c))) unfinished[sideOf(c)].push(c)
+  // h0lo.17: tried lives for the episode; only a changed site (a cell placed or lost) reopens the sides.
+  const left = Object.values(unfinished).reduce((n, l) => n + l.length, 0)
+  if (ctx.castleRelocate?.project !== st || ctx.castleRelocate.left !== left) ctx.castleRelocate = { project: st, left, tried: new Set() }
+  const tried = ctx.castleRelocate.tried
   // A recent verdict is reused only while its landing still checks out (a peer may have taken it).
   const last = cache.relocateScan
   if (last?.area === area && now - last.at < RELOCATE_RECHECK_MS && (last.verdict.to
     ? !tried.has(last.verdict.side) && standable(last.verdict.to) : true)) return last.verdict
-  const gain = { n: 0, e: 0, s: 0, w: 0 }
-  for (const c of (cache.structureCourses || []).flat()) if (!blueprint.matches(c.kind, nameAt(bot, c))) gain[sideOf(c)]++
+  const feetY = Math.floor(pos.y)
+  // h0lo.17: the landing's own component must hold a stance with a clear support face, or arriving proves nothing.
+  const lands = [] // one flood per landing component, shared by the candidates in it
+  const landingWorks = (to, cells) => {
+    let land = lands.find(l => l.visited.has(`${to.x},${to.y},${to.z}`))
+    if (land) return land.works
+    land = stoneStance.connected(bot, {}, to, safeStoneStand, s, { w, d })
+    lands.push(land)
+    const none = new Set()
+    const held = c => { const h = st.blocked?.[bkey(st, c.idx)]; return h?.retired || h?.until > now } // as the course picker
+    return (land.works = cells.filter(c => !held(c)).sort((a, b) => to.distanceTo(a) - to.distanceTo(b)).slice(0, 64)
+      .some(c => stoneStance.nearest(bot, land, to, c, p => independentStoneStand(bot, st, c, p, none))))
+  }
   let best = null
   for (const side of ['n', 'e', 's', 'w']) {
-    if (tried.has(side) || !gain[side] || (best && gain[side] < best.gain)) continue
+    const gain = unfinished[side].length
+    if (tried.has(side) || !gain || (best && gain < best.gain)) continue
+    lands.length = 0 // works is per side's cells
     const found = []
     for (let r = 1; r <= RELOCATE_RING; r++) {
       const along = side === 'n' || side === 's'
       for (let i = -1; i <= (along ? w : d); i++) {
         const x = along ? s.x + i : side === 'w' ? s.x - r : s.x + w - 1 + r
         const z = along ? (side === 'n' ? s.z - r : s.z + d - 1 + r) : s.z + i
+        // h0lo.17: the standable cell nearest the bot's level, not the highest (wall/scaffold tops a no-edit walk cannot reach).
+        let pick = null
         for (let y = s.y + 4; y >= s.y - 3; y--) {
           const p = new Vec3(x, y, z)
-          if (standable(p)) { found.push(p); break }
+          if ((!pick || Math.abs(y - feetY) < Math.abs(pick.y - feetY)) && standable(p)) pick = p
         }
+        if (pick) found.push(pick)
       }
     }
     if (!found.length) continue
-    // shortcut: straight-line distance stands in for the route length; Baritone's noPath gives the side up.
-    found.sort((a, b) => a.distanceTo(pos) - b.distanceTo(pos))
-    const to = found[fleetCastle.memberIndex(bot) % Math.min(found.length, 4)] // co-workers spread over near cells
-    const cost = Math.round(to.distanceTo(pos))
-    if (!best || gain[side] > best.gain || cost < best.cost) best = { to, side, gain: gain[side], cost, size: area.visited.size }
+    // shortcut: straight-line distance (climb weighted x3) stands in for the route length; Baritone's noPath gives the side up.
+    const cost = p => p.distanceTo(pos) + 3 * Math.max(0, p.y - feetY)
+    found.sort((a, b) => cost(a) - cost(b))
+    const usable = found.slice(0, 8).filter(p => landingWorks(p, unfinished[side])).slice(0, 4)
+    if (!usable.length) continue // no stance there: not walked; rescanned after RELOCATE_RECHECK_MS
+    const to = usable[fleetCastle.memberIndex(bot) % usable.length] // co-workers spread over near cells
+    const c = Math.round(cost(to))
+    if (!best || gain > best.gain || c < best.cost) best = { to, side, gain, cost: c, size: area.visited.size }
   }
   const verdict = best || { why: tried.size ? 'sides-tried' : 'no-candidate' }
   cache.relocateScan = { area, at: now, verdict }
@@ -5579,9 +5602,11 @@ function fleetSiteWalk(bot, ctx, st, c, sd) {
   stepFailed(ctx, 'castle-site-route', gen)
 }
 
-function stopStoneWalk(bot, ctx) {
+function stopStoneWalk(bot, ctx, why = 'cleared') {
   const walk = ctx.fleetCastleWalk
   if (walk?.stone == null) return
+  // h0lo.17: every relocate end is logged, including clears from other branches (the former silent ends).
+  if (walk.relocate) console.log(`castle relocate-stance ${why === 'arrived' ? 'arrived' : `stopped reason=${why}`} side=${walk.relocate}`)
   walk.release?.()
   if (walk.goal === bot.pathfinder.goal) bot.pathfinder.setGoal(null)
   if (ctx.castleGoal === walk.goal) ctx.castleGoal = null
@@ -5677,12 +5702,15 @@ function relocateWalk(bot, ctx, st, r, now) {
   console.log(`castle relocate-stance start side=${r.side} component=${r.size} gain=${r.gain} cost=${r.cost}`)
 }
 
-function continuingRelocate(bot, ctx, st, w, now) {
+// The reason the relocate walk ends now, or null while it continues (h0lo.17: every stop logs its cause).
+function relocateEnd(bot, ctx, st, w, now) {
   const p = bodyPos(bot)
-  if (w.project !== st || w.gen !== stepGen(ctx) || ctx.step !== 'castle' || !ctx.work || ctx.paused || ctx.lead ||
-      ctx.body?.owner !== 'work' || bot.isSleeping || w.goal !== bot.pathfinder.goal || now >= w.until || !p ||
-      (now - w.since > 1000 && !bot.pathfinder.isMoving() && ctx.lastPathStatus === 'noPath')) return false
-  return !(bot.entity.onGround === true && p.floored().equals(w.goal))
+  if (w.project !== st || w.gen !== stepGen(ctx) || ctx.step !== 'castle') return 'gen'
+  if (!ctx.work || ctx.paused || ctx.lead || ctx.body?.owner !== 'work' || bot.isSleeping || !p) return 'preempted'
+  if (w.goal !== bot.pathfinder.goal) return 'goal-taken'
+  if (now >= w.until) return 'timeout'
+  if (now - w.since > 1000 && !bot.pathfinder.isMoving() && ctx.lastPathStatus === 'noPath') return 'noPath'
+  return bot.entity.onGround === true && p.floored().equals(w.goal) ? 'arrived' : null
 }
 
 const CAP_WAYPOINT_MS = 12000
@@ -6109,11 +6137,10 @@ function castle(bot, ctx, _target, _state, measure = readUntimed) {
     if (relocating?.relocate) {
       // Work found on the way (or a peer freed a blocker) ends the walk; the dispatcher below takes it.
       const actionable = choice?.cell || choice?.job || choice?.offer || choice?.departure || choice?.independent?.cell
-      if (!actionable && continuingRelocate(bot, ctx, st, relocating, now)) return
-      stopStoneWalk(bot, ctx)
-      const p = bodyPos(bot)
+      const end = relocateEnd(bot, ctx, st, relocating, now) || (actionable && 'work-found')
+      if (!end) return
       // The ordinary castle recheck runs from here on this tick's read.
-      console.log(`castle relocate-stance ${p?.floored().equals(relocating.goal) ? 'arrived' : 'stopped'} side=${relocating.relocate}`)
+      stopStoneWalk(bot, ctx, end)
     }
     const departing = ctx.fleetCastleWalk
     if (departing?.departure) {
