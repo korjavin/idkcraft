@@ -158,16 +158,12 @@ test('each prep wait writes one measured ledger line, then only a heartbeat (qxq
 test('option probes are pure and list a stocked chest and a craftable pick together (h0lo.5)', t => {
   const { bot, ctx } = fleet(t)
   const probes = require('../src/option-probes')
-  const fetch = require('../src/behaviours/castlefetch')
   const pick = require('../src/behaviours/quarry-pick')
-  ctx.castleWord = { word: 'blocked', prepSupply: true }
-  ctx.step = 'castle'; ctx.stepStatus = 'running'; ctx.stepPick = { step: 'castle', source: 'fleet-prep-wait' }
-  t.mock.method(castle, 'held', () => 0)
-  t.mock.method(fetch, 'pickChest', () => ({ at: new Vec3(1, 64, 1) }))
+  ctx.step = 'castlefetch'; ctx.stepStatus = 'running'; ctx.stepPick = { step: 'castlefetch', source: 'fleet-prep-supply' }
+  ctx.castleFetch = { prepSupply: { offer: { project: ctx.castle, chest: true }, need: 8 } }
   t.mock.method(pick, 'plan', () => ({ item: 'stick' }))
   const env = { text: 'x', capacityOrder: false, result: () => ({ state: 'deferred', reason: 'no-guarded-pickaxe' }) }
   const facts = goal.goalFacts(bot, ctx)
-  ctx.castleWord = { word: 'blocked', prepSupply: true } // goalFacts re-reads the word
   const snap = () => JSON.stringify([ctx.step, ctx.stepPick, ctx.stepStatus, bot.pathfinder.goal])
   const before = snap()
   const a = probes.probeAll(bot, ctx, facts, env, 'prep'), b = probes.probeAll(bot, ctx, facts, env, 'prep')
@@ -178,6 +174,8 @@ test('option probes are pure and list a stocked chest and a craftable pick toget
   assert.equal(ok['pick-craft'], true)
   assert.match(probes.ledger(a), /^supply-bank:yes,supply-quarry:no:no-guarded-pickaxe,pick-craft:yes,full-pack-bank:no:not-exhausted$/)
   assert.ok(!probes.ledger(a).includes('not-checked'))
+  // The executor's own decline this tick wins over the recipe check (no repeated source scan).
+  assert.match(probes.ledger(probes.probeAll(bot, ctx, facts, { ...env, pickDeclined: true }, 'prep')), /pick-craft:no:no-recipe-or-source/)
 })
 
 test('a late solo house answer cannot redirect funded shared work on the normal ticker', async t => {

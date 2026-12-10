@@ -3688,22 +3688,31 @@ function choosePrepFullBank(bot, ctx, facts, prev, status, finished, text) {
 const optionProbes = require('./option-probes')
 const no = why => ({ feasible: false, why })
 const yes = (why, cost = null, gain = null) => ({ feasible: true, why, cost, gain })
+// Probes never re-run the chest or quarry scans: they read the admitted
+// supply and the verdict prepSupply left this tick (reasons below stop the
+// pass before its chest pick; the rest come after it, from the quarry scout).
+const PRE_CHEST = new Set(['prep-access-unverified', 'quarry-return-owed', 'stone-reserve-met', 'stocked-chest-needs-slot',
+  'work-operation-active', 'movement-goal-held', 'work-body-busy'])
+const admittedSupply = (ctx, chest) => {
+  const supply = ctx.castleFetch?.prepSupply
+  return supply && !!supply.offer?.chest === chest && supply.offer.project === ctx.castle &&
+    ctx.step === 'castlefetch' && !isFinished(ctx.stepStatus) ? supply : null
+}
+const supplyVerdict = (bot, ctx, env) => (env.result?.() || observedFleetPrep(bot, ctx)?.result)?.reason || 'unread'
 optionProbes.register({ id: 'supply-bank', tier: 'prep',
-  probe(bot, ctx) {
-    const st = ctx.castle, castle = require('./behaviours/castle')
-    if (st?.phase !== 'prep' || !st.fleetProject || !ctx.castleWord?.prepSupply) return no('prep-access-unverified')
-    if (castle.held(bot, 'stone') > castle.reserveOf('stone')) return no('stone-reserve-met')
-    if (stockpileMod.acquireCapacity(ctx, 'stone') || stockpileMod.slotReserved(bot, ctx)) return no('pack-hold')
-    const chest = require('./behaviours/castlefetch').pickChest(bot, ctx, { prepSupply: true, nearOnly: true }, 'stone')
-    return chest ? yes('stocked-chest') : no('no-stocked-chest')
+  probe(bot, ctx, facts, env) {
+    const supply = admittedSupply(ctx, true)
+    if (supply) return yes('stocked-chest', null, supply.need)
+    const why = supplyVerdict(bot, ctx, env)
+    return no(PRE_CHEST.has(why) || why === 'unread' || why === 'no-loaded-stone-demand' ? why : 'no-stocked-chest')
   },
   start: (bot, ctx, facts, env) => env.chooseSupply() })
 optionProbes.register({ id: 'supply-quarry', tier: 'prep',
   probe(bot, ctx, facts, env) {
-    const supply = ctx.castleFetch?.prepSupply
-    if (supply && !supply.offer?.chest && supply.offer?.project === ctx.castle && ctx.step === 'castlefetch' && !isFinished(ctx.stepStatus)) return yes('admitted', null, supply.need)
-    const seen = env.result?.() || observedFleetPrep(bot, ctx)?.result
-    return no(seen?.reason || 'unread')
+    const supply = admittedSupply(ctx, false)
+    if (supply) return yes('admitted', null, supply.need)
+    const why = supplyVerdict(bot, ctx, env)
+    return no(PRE_CHEST.has(why) ? `skipped-${why}` : why)
   },
   start: (bot, ctx, facts, env) => env.chooseSupply() })
 optionProbes.register({ id: 'pick-craft', tier: 'prep',
@@ -3714,18 +3723,23 @@ optionProbes.register({ id: 'pick-craft', tier: 'prep',
     if (needsFood(facts)) return no('hungry')
     if (failHolds(ctx, 'equip', env.text, bot)) return no('equip-held')
     if (stockpileMod.acquireCapacity(ctx, 'stone')) return no('pack-hold')
+    // The executor declined this tick: its source check (a scan) said no, so do not repeat it.
+    if (env.pickDeclined) return no('no-recipe-or-source')
     return require('./behaviours/quarry-pick').plan(bot, ctx) ? yes('craftable', null, 1) : no('no-recipe-or-stance')
   },
   start(bot, ctx, facts, env) {
     if (env.prev === 'equip' && !env.finished && ctx.stepPick?.source === 'fleet-prep-pick' && ctx.equip?.quarryPick?.safe()) {
       return { action: 'equip', sprint: false, source: 'goal-fsm' }
     }
-    return !env.capacityOrder && choosePrepPick(bot, ctx, facts, env.prev, env.finished, env.text, env.result())
+    const out = !env.capacityOrder && choosePrepPick(bot, ctx, facts, env.prev, env.finished, env.text, env.result())
+    env.pickDeclined = !out
+    return out
   } })
 optionProbes.register({ id: 'full-pack-bank', tier: 'prep',
   probe(bot, ctx, facts, env) {
     if (env.capacityOrder) return no('capacity-order')
     if (env.result?.()?.state !== 'exhausted') return no('not-exhausted')
+    if (env.bankRouteMissing) return no('no-bank-route')
     if (needsFood(facts)) return no('hungry')
     if (opInFlight(ctx) || stockpileMod.acquireBodyBusy(ctx) || bot.entity?.onGround !== true || bot.pathfinder?.goal ||
         bot.currentWindow || bot.inventory?.selectedItem) return no('body-busy')
@@ -3734,8 +3748,11 @@ optionProbes.register({ id: 'full-pack-bank', tier: 'prep',
     return stockpileMod.capacityBankRoute(bot, ctx, { prepFull: true, project: ctx.castle }) ? yes('bank-route') : no('no-bank-route')
   },
   start(bot, ctx, facts, env) {
-    return !env.capacityOrder && env.result()?.state === 'exhausted' &&
+    const armed = ctx.prepFullBankRetryAt
+    const out = !env.capacityOrder && env.result()?.state === 'exhausted' &&
       choosePrepFullBank(bot, ctx, facts, env.prev, env.status, env.finished, env.text)
+    env.bankRouteMissing = !out && ctx.prepFullBankRetryAt !== armed // this tick's route check found none
+    return out
   } })
 
 function pendingAcquireBank(bot, ctx, facts) {
