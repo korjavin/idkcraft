@@ -11,7 +11,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
 const Vec3 = require('vec3')
-const { setup, names, owner, key } = require('./fixtures/fleet-castle')
+const { setup, names, owner, key, holdPrep } = require('./fixtures/fleet-castle')
 const { profiles, solid, standable } = require('./fixtures/terrain')
 const { planner } = require('../src/brain')
 
@@ -36,15 +36,37 @@ function landing(name, t) {
 }
 
 // h0lo.20: a deterministic fake JEV behind the real planner (no network, no key):
-// it answers the first criterion with confidence 0.9.
+// it answers the first criterion with confidence 0.9 (at a prep wait the table is
+// the probe registry in rank order, so that is the top-ranked feasible row).
 const fakeJevFetch = async (url, req) => {
   const c = JSON.parse(req.body).questions.action.criteria
   return { ok: true, json: async () => ({ answers: { action: { choice: Object.keys(c)[0], confidence: 0.9 } } }) }
 }
 
+// h0lo.20 prep row: the fleet-prep-wait unit scene (fleet-prep-wait.test.js) on the
+// ordinary ticker: ground stone retired and a held yard prep blocker. The owner
+// stays online (nobody online would class the wait as allowed and skip the round).
+function holdAllPrep(w, blocks) {
+  const { ctx, bot, item } = w
+  const st = ctx.castle
+  ctx.gather = { final: 'failed:no-trees', atLogs: 0 }
+  const { cells } = require('../src/castle').absPlan(st.site, st.rot, st.blueprintVersion)
+  for (const cell of cells) {
+    if (cell.dy === 0 && cell.kind === 'stone') st.blocked[`${st.blueprintVersion}:${cell.idx}`] = { until: Infinity, why: 'no safe route' }
+  }
+  const yard = new Vec3(st.site.x + 27, st.site.y, st.site.z + 5)
+  blocks.set(key(yard), 'grass_block')
+  holdPrep(st, yard)
+  bot.inventory.items = () => [item, { name: 'diamond_sword', count: 1 }, { name: 'diamond_pickaxe', count: 1 }, { name: 'oak_planks', count: 64 }]
+  bot.entity.position = new Vec3(st.site.x + 14.5, st.site.y, st.site.z + 22.5)
+}
+
+const ROWS = [...Object.keys(profiles), 'prep'] // prep: the held-prep scene on flat
+
 async function run(t, profile, jev) {
   const { client, blocks } = setup(t)
-  const terrain = profiles[profile]
+  const held = profile === 'prep'
+  const terrain = profiles[held ? 'flat' : profile]
   const name = (x, y, z) => blocks.get(`${x},${y},${z}`) || terrain(x, y, z) // the fixture key, inlined: hot path
   const w = client(names[0])
   const { bot, ctx, ticker } = w
@@ -84,8 +106,10 @@ async function run(t, profile, jev) {
     const to = p && landing(name, { x: Math.floor(p.x), y: Math.floor(p.y), z: Math.floor(p.z) })
     if (to) bot.entity.position = to.offset(0.5, 0, 0.5)
   }
-  w.say('build castle 10')
+  if (held) bot.players[owner].entity.yaw = Math.PI
+  w.say(held ? 'build castle 80' : 'build castle 10')
   for (let n = 0; n < 40 && !ctx.castle; n++) { await w.tickSearch(); now += 1000 }
+  if (held && ctx.castle) holdAllPrep(w, blocks)
   for (let i = 0; i < TICKS; i++) {
     w.activate()
     await ticker.tick()
@@ -102,10 +126,11 @@ async function run(t, profile, jev) {
   }
   if (process.env.MATRIX_LOG) fs.writeFileSync(path.join(process.env.MATRIX_LOG, `${profile}${jev ? '-jev' : ''}.log`), logs.join('\n'))
   const jevDecides = logs.filter(l => /^stall decide .* by=jev /.test(l)).length
-  return { idle, placed: bot.placed.length, castle: !!ctx.castle, jevDecides }
+  const prepRounds = logs.filter(l => /^stall decide goal=wait:fleet-prep-wait /.test(l))
+  return { idle, placed: bot.placed.length, castle: !!ctx.castle, jevDecides, prepRounds }
 }
 
-for (const profile of Object.keys(profiles)) {
+for (const profile of ROWS) {
   test(`no-stall matrix: ${profile}`, async t => {
     const r = await run(t, profile)
     results[profile] = { idle: r.idle, placed: r.placed }
@@ -126,16 +151,22 @@ for (const profile of Object.keys(profiles)) {
   })
 }
 
-// h0lo.20: the same runs with a keyed (fake) JEV, reported only. A single bot
-// never reaches fleet-prep-wait here (the prep-row chooser is unit-tested in
-// wait-fallback/fleet-prep-wait), so this guards only that the keyed path runs.
+// h0lo.20: the same rows with a keyed (fake) JEV. Only the prep row reaches
+// fleet-prep-wait; there the keyed round must run over the probe rows (a pick
+// by=jev|only, or no-option with no paid call when none is feasible) and may not
+// idle longer at the wait than the keyless baseline.
 let jevDecides = 0
-for (const profile of Object.keys(profiles)) {
+for (const profile of ROWS) {
   test(`no-stall matrix jev: ${profile}`, async t => {
     const r = await run(t, profile, true)
     jevDecides += r.jevDecides
-    process.stdout.write(`# matrix-jev ${profile}: idle=${JSON.stringify(r.idle)} placed=${r.placed} jev=${r.jevDecides}\n`)
+    process.stdout.write(`# matrix-jev ${profile}: idle=${JSON.stringify(r.idle)} placed=${r.placed} jev=${r.jevDecides} prepRounds=${r.prepRounds.length}\n`)
     assert.ok(r.castle, `fixture error: ${profile} never got a castle site`)
+    if (profile !== 'prep' || process.env.GOLDEN_UPDATE) return
+    assert.ok(r.prepRounds.length > 0, 'prep: no keyed round at the fleet prep wait')
+    for (const l of r.prepRounds) assert.match(l, / by=(jev|only) | by=none choice=none .*why=no-option /)
+    const base = JSON.parse(fs.readFileSync(BASELINE, 'utf8')).prep.idle['fleet-prep-wait']
+    assert.ok((r.idle['fleet-prep-wait'] || 0) <= base, `prep: jev fleet-prep-wait ${r.idle['fleet-prep-wait']}s > keyless ${base}s`)
   })
 }
 test('no-stall matrix jev: the keyed chooser decides', () => {
@@ -148,13 +179,13 @@ test('no-stall matrix: the idle meter reports', () => {
   if (process.env.GOLDEN_UPDATE) return
   const total = rows => Object.values(rows).reduce((n, row) => n + Object.values(row.idle).reduce((a, b) => a + b, 0), 0)
   const base = JSON.parse(fs.readFileSync(BASELINE, 'utf8'))
-  if (total(base) && Object.keys(results).length === Object.keys(profiles).length) {
+  if (total(base) && Object.keys(results).length === ROWS.length) {
     assert.ok(total(results) > 0, 'no idle lines on any profile (meter silent?)')
   }
 })
 
 test.after(() => {
-  if (process.env.GOLDEN_UPDATE && Object.keys(results).length === Object.keys(profiles).length) {
+  if (process.env.GOLDEN_UPDATE && Object.keys(results).length === ROWS.length) {
     fs.writeFileSync(BASELINE, JSON.stringify(results, null, 2) + '\n')
   }
 })

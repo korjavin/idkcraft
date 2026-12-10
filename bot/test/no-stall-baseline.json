@@ -30,5 +30,11 @@
       "rest": 2
     },
     "placed": 47
+  },
+  "prep": {
+    "idle": {
+      "fleet-prep-wait": 599
+    },
+    "placed": 0
   }
 }
