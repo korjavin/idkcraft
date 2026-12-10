@@ -373,6 +373,7 @@ describe('bring me <item> from the chest (idkcraft-did.1)', () => {
     const ctx = bot._tickerCtx
     chestHome(ctx)
     handleChat(bot, ticker, 'P', 'bring me cobblestone 5')
+    ctx.bring.self = true // the stall-source self acquire (plan-context applySource)
     for (let i = 0; i < 10 && ctx.bring && ctx.bring.kind === 'item'; i++) {
       await bring(bot, ctx, null, {})
       await flush()

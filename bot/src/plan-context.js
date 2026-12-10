@@ -255,7 +255,7 @@ function owedOf(bot, ctx, kind, done, total) {
     try { item = require('./behaviours/castlefetch').acquireItem(bot, cw.kind) } catch (_) { item = null }
     if (!item) return null
     // h0lo.37: any stone-family block counts for a stone cell, not just cobble
-    return { fam: (n) => n === item || require('./castle').matches(cw.kind, n), item, want: cw.left | 0, world: new RegExp(`^${item}$`) }
+    return { fam: (n) => n === item || (cw.kind === 'stone' && castleStone(n)), item, want: cw.left | 0, world: new RegExp(`^${item}$`) }
   }
   return null
 }
