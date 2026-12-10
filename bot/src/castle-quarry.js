@@ -673,6 +673,11 @@ function refreshAgedTrail(bot, ctx, q) {
   return true
 }
 
+function retireSaved(bot, ctx) {
+  delete ctx.castle.quarryEntrance
+  memory.save(bot, ctx)
+}
+
 function arrived(bot, ctx) {
   if (ctx.castle.quarryEntrance) {
     delete ctx.castle.quarryEntrance
@@ -1200,4 +1205,4 @@ function resume(bot, ctx, now, repairReleased) {
 }
 
 module.exports = { tick, resume, active, walkToSurface, supplyOffer, offerFitsPack, blockedOfferDrop, offerOpen, walkSupplyApproach, stockApproach, capacityBankApproach, prepPickSource, prepPickSourceOpen,
-  supplyApproachActive, stopSupplyApproach, cancelStaleSupplyApproach, failedSupply, returningSupply, savedReturn, savedReturnReady, yieldIdle }
+  supplyApproachActive, stopSupplyApproach, cancelStaleSupplyApproach, failedSupply, returningSupply, savedReturn, savedReturnReady, retireSaved, yieldIdle }

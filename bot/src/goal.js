@@ -3902,8 +3902,7 @@ async function decide(bot, ctx, timing) {
     if (owed && ctx.quarryOwed && Date.now() - ctx.quarryOwed.since > QUARRY_OWED_MAX_MS) {
       console.log(`castle quarry: retiring an owed return nothing resumed for ${Math.round((Date.now() - ctx.quarryOwed.since) / 1000)}s`)
       delete ctx.quarryOwed
-      delete ctx.castle.quarryEntrance
-      require('./memory').save(bot, ctx)
+      quarry.retireSaved(bot, ctx)
       if (ctx.stepPick?.source === 'quarry-return-owed') {
         stepDone(ctx)
         status = ctx.stepStatus
