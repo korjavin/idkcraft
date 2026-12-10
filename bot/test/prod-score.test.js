@@ -112,6 +112,29 @@ test('prod-score: choose top-err attributes error reasons (bv9x)', () => {
   assert.match(out, /top-err=llm http 401:2/)
 })
 
+test('prod-score: prep ledger wait seconds per bot and tuple, native markers (qxql.127.14)', () => {
+  const P = (bot, reason, wall) => `fleet prep ledger bot=${bot} state=exhausted reason=${reason} prep=protected gate=g wall=${wall} root=valid alts=- component=4 stone=30/24 planks=0 pack=9/36`
+  const log = [
+    L('10:00:00', P('A', 'stone-reserve-met', 'no-route')),
+    L('10:01:00', P('A', 'stone-reserve-met', 'no-route')), // heartbeat
+    L('10:02:00', P('A', 'no-source', 'peer-builder')),
+    L('10:30:00', P('A', 'no-source', 'peer-builder')), // a long gap is capped at 90s
+    L('10:00:30', P('B', 'stone-reserve-met', 'no-route')),
+    L('10:00:40', P('B', 'stone-reserve-met', 'no-route')),
+    L('10:05:00', 'castle quarry: rejoining a verified return tread'),
+    L('10:05:01', 'castle access started steps=2 landing=1,2,3'),
+    L('10:05:02', 'castle access finished'),
+    L('10:05:03', 'share retreat outcome=done'),
+    L('10:05:04', 'goal step=equip prev=castle source=fsm fsm=equip why=guarded-quarry-pick menu=a'),
+    L('10:05:05', 'goal step=stockpile prev=castle source=fsm fsm=stockpile why=fleet-prep-inventory-full menu=a'),
+    L('10:05:06', 'castle capacity bank approach arrived steps=3'),
+  ].join('\n')
+  const out = score(log)
+  assert.match(out, /prep: top=stone-reserve-met\|protected\|g\|no-route\|valid:130s,no-source\|protected\|g\|peer-builder\|valid:90s marks=quarry-rejoin:1,capacity-bank:1,pick-craft:1,wall-start:1,wall-finish:1,share-retreat:1,full-pack-bank:1/)
+  assert.match(out, /prep A: stone-reserve-met\|protected\|g\|no-route\|valid:120s,no-source\|protected\|g\|peer-builder\|valid:90s/)
+  assert.match(out, /prep B: stone-reserve-met\|protected\|g\|no-route\|valid:10s/)
+})
+
 test('prod-score: choose line is zeroed without chooser lines', () => {
   assert.match(score(fixture), /choose: calls=0 .* med-dur=- top-err=none top-step=none top-need=none/)
 })

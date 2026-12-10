@@ -927,7 +927,7 @@ function castlePlanningEvidence(bot, ctx) {
   return evidence
 }
 
-function reportFleetPrep(bot, ctx, result) {
+function reportFleetPrep(bot, ctx, result, alts) {
   const last = fleetPrepResults.get(ctx), p = bot.entity.position
   const blocked = ctx.fleetPrepBlocked === ctx.castle
   const placement = blocked ? 'no-verified-work' : 'waiting-for-stone'
@@ -939,6 +939,25 @@ function reportFleetPrep(bot, ctx, result) {
     const detail = blocker ? ` prep=${blocker.prep} access=${blocker.placement}` : ''
     console.log(`fleet castle waiting at site state=${result.state} reason=${result.reason} placement=${placement} decision=local-recheck${detail}`)
   }
+  reportPrepLedger(bot, ctx, result, blocker, alts)
+}
+
+const LEDGER_HEARTBEAT_MS = 60000
+const prepLedgers = new WeakMap()
+// One measured wait line (idkcraft-qxql.127.14): classes only, no coordinates.
+// Reads only values the tick already computed and the inventory.
+function reportPrepLedger(bot, ctx, result, blocker, alts) {
+  const castle = require('./behaviours/castle')
+  const prep = ctx.castlePrep, area = prep?.stoneWalkArea, p = bot.entity.position
+  const feet = `${Math.floor(p.x)},${Math.floor(p.y)},${Math.floor(p.z)}`
+  const root = !area ? 'unknown' : !area.visited.size ? 'invalid:unwalkable-feet' : area.origin !== feet ? 'invalid:moved' : 'valid'
+  const classes = `state=${result.state} reason=${result.reason} prep=${blocker?.prep || 'none'} gate=${blocker?.gate || 'none'}` +
+    ` wall=${prep?.wallDenial || 'unread'} root=${root} alts=${alts || '-'}`
+  const now = Date.now(), last = prepLedgers.get(ctx)
+  if (last?.project === ctx.castle && last.classes === classes && now - last.at < LEDGER_HEARTBEAT_MS) return
+  prepLedgers.set(ctx, { project: ctx.castle, classes, at: now })
+  console.log(`fleet prep ledger bot=${bot.username} ${classes} component=${area?.visited.size ?? 0}` +
+    ` stone=${castle.held(bot, 'stone')}/${castle.reserveOf('stone')} planks=${castle.held(bot, 'planks')} pack=${bot.inventory.items().length}/36`)
 }
 
 function fleetSurfaceReturning(bot, ctx) {
@@ -3943,7 +3962,13 @@ async function decide(bot, ctx, timing) {
       applyChoice(bot, ctx, facts, { step: 'castle', source: 'fleet-prep-wait', fsm: 'castle' }, prev, finished, 'prep-blocked', text)
       delete ctx.stepPick.workUntil // new material/access is reconsidered on the next tick
     }
-    reportFleetPrep(bot, ctx, prepResult)
+    // Every alternate above returned nothing this tick; name why from values already in hand.
+    const alts = [`supply:no:${prepResult?.reason || 'unread'}`,
+      `pick:no:${capacityOrder ? 'capacity-order' : prepResult?.reason === 'no-guarded-pickaxe' ? 'unplanned' : 'has-pick'}`,
+      `bank:no:${capacityOrder ? 'capacity-order' : prepResult?.state !== 'exhausted' ? 'not-exhausted' : 'unavailable'}`,
+      `wall:${ctx.castlePrep?.wallDenial === 'offer' ? 'yes' : `no:${ctx.castlePrep?.wallDenial || 'unread'}`}`,
+      `departure:${ctx.castlePrep?.departure ? 'yes' : 'no'}`].join(',')
+    reportFleetPrep(bot, ctx, prepResult, alts)
     ctx.idleWhy = 'fleet-prep-wait'
     return { action: 'castle', sprint: false, source: 'goal-fsm' }
   }

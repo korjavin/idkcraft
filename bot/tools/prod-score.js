@@ -14,16 +14,42 @@ const { classify, seen, resetSeen } = require('./castle-replay')
 
 const HOUSE = new Set(['gather', 'craft', 'build', 'beds', 'light', 'stockpile'])
 const FLAT_MS = 10 * 60 * 1000
-const LINE = /^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d)\s+(.*)$/
+const PREP_GAP_MS = 90 * 1000
+// Native fleet-prep branches already logged elsewhere (qxql.127.2/.3/.7 evidence).
+const PREP_MARKS = {
+  'quarry-rejoin': /^castle quarry: rejoining /,
+  'capacity-bank': /^castle capacity bank approach arrived /,
+  'pick-craft': /^goal step=\S+ .*\bwhy=guarded-quarry-pick\b/,
+  'wall-start': /^castle access started /,
+  'wall-finish': /^castle access finished$/,
+  'share-retreat': /^share retreat outcome=/,
+  'full-pack-bank': /^goal step=\S+ .*\bwhy=fleet-prep-inventory-full\b/,
+}
+const LINE =/^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d)\s+(.*)$/
 
 const top = (o, n) => Object.entries(o).sort((a, b) => b[1] - a[1]).slice(0, n).map(([k, v]) => `${k}:${v}`).join(',') || 'none'
-const pct = (n, t) => (t ? Math.round((n / t) * 100) : 0)
+const secs = (o, n) => Object.entries(o).sort((a, b) => b[1] - a[1]).slice(0, n).map(([k, v]) => `${k}:${Math.round(v)}s`).join(',') || 'none'
+const pct =(n, t) => (t ? Math.round((n / t) * 100) : 0)
 
 function scoreBlock(label, rows, carryN, lastN) {
   resetSeen()
   const a = { placed: [], ticks: [], share: {}, active: false, legs: 0, stone: 0, blocks: 0, wall: 0, dead: 0, fin: 0, skillRun: 0, skillBan: 0, dig: 0, walk: 0, stall: 0, miss: 0, slow: 0, deaths: 0, choose: { calls: 0, regime: {}, outcome: {}, steps: {}, needs: {}, errs: {}, done: 0, failed: 0, replaced: 0, durs: [] } }
   if (carryN != null) a.placed.push({ at: rows[0].at, n: carryN }) // a day without a change prints no castle line
+  const prep = { bots: {}, tuples: {}, last: {}, marks: Object.fromEntries(Object.keys(PREP_MARKS).map(k => [k, 0])) }
   for (const { at, msg } of rows) {
+    // qxql.127.14: a ledger line holds until the bot's next one, capped past the heartbeat.
+    const pl = /^fleet prep ledger bot=(\S+) state=\S+ reason=(\S+) prep=(\S+) gate=(\S+) wall=(\S+) root=(\S+)/.exec(msg)
+    if (pl) {
+      const prev = prep.last[pl[1]]
+      if (prev) {
+        const s = Math.min(at - prev.at, PREP_GAP_MS) / 1000
+        prep.bots[pl[1]] ||= {}
+        prep.bots[pl[1]][prev.tuple] = (prep.bots[pl[1]][prev.tuple] || 0) + s
+        prep.tuples[prev.tuple] = (prep.tuples[prev.tuple] || 0) + s
+      }
+      prep.last[pl[1]] = { at, tuple: pl.slice(2).join('|') }
+    }
+    for (const [k, re] of Object.entries(PREP_MARKS)) if (re.test(msg)) prep.marks[k]++
     if (msg.startsWith('spawned as ')) seen.leg = null // v2 restart: an open leg died with the process
     if (msg.startsWith('goal step=')) a.active = / castle=(?!parked\b|done\b)\S+/.test(msg)
     // classify() only tracks stone legs; every kind is a leg for the scoreboard
@@ -128,6 +154,8 @@ function scoreBlock(label, rows, carryN, lastN) {
     `walk/dig=${a.dig ? (a.walk / a.dig).toFixed(2) : '-'} dead=${a.dead} top-fail=${top(seen.fails, 3)} flat=${flat} longest=${lstr}`,
     `holes: build-stall=${a.stall} build-miss=${a.miss} dig-slow/h=${t ? (a.slow / (t / 3600000)).toFixed(1) : '-'} skills=${a.skillRun}/${a.skillBan}`,
     `deaths=${a.deaths}`,
+    `prep: top=${secs(prep.tuples, 3)} marks=${Object.entries(prep.marks).map(([k, v]) => `${k}:${v}`).join(',')}`,
+    ...Object.entries(prep.bots).map(([b, o]) => `prep ${b}: ${secs(o, 5)}`),
     `choose: calls=${c.calls} castle-stalled=${c.regime['castle-stalled'] || 0} no-order=${c.regime['no-order'] || 0} ok=${c.outcome.ok || 0} empty=${c.outcome.empty || 0} budget=${c.outcome.budget || 0} error=${c.outcome.error || 0} timeout=${c.outcome.timeout || 0} other=${other} done=${c.done} failed=${c.failed} replaced=${c.replaced} med-dur=${med} top-err=${top(c.errs, 3)} top-step=${top(c.steps, 5)} top-need=${needs}`,
   ].join('\n')
 }

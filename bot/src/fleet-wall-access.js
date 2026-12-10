@@ -60,10 +60,16 @@ function stairKit(bot, proposal, hooks) {
   return null
 }
 
+// Each refusal names a short class for the fleet prep ledger (qxql.127.14).
 function plan(bot, ctx, st, independent, columns, policy, hooks, state, now) {
-  if (bot.supportsGuardedDig !== true || state.error || state.jobs.some(j => j.owner === bot.username) || !ctx?.castlePrep || independent?.cell ||
-      independent?.gate !== 'no connected stance with a clear support face') return null
-  const cache = ctx.castlePrep
+  const cache = ctx?.castlePrep
+  if (!cache) return null
+  const deny = why => { cache.wallDenial = why; return null }
+  if (bot.supportsGuardedDig !== true) return deny('no-guarded-dig')
+  if (state.error) return deny('record-error')
+  if (state.jobs.some(j => j.owner === bot.username)) return deny('own-job')
+  if (independent?.cell) return deny('structure-work')
+  if (independent?.gate !== 'no connected stance with a clear support face') return deny('stance-available')
   const mayStart = record.mayStart(state, bot.username)
   if (!cache.wallSearch || cache.wallSearch.tail !== state.tail?.id || cache.wallSearch.mayStart !== mayStart || now >= cache.wallSearch.until) {
     const area = cache.stoneWalkArea
@@ -72,13 +78,15 @@ function plan(bot, ctx, st, independent, columns, policy, hooks, state, now) {
     cache.wallSearch = { proposal, tail: state.tail?.id, mayStart, until: now + 15000 }
   }
   const p = cache.wallSearch.proposal
-  if (!p) return null
+  if (!p) return deny('no-route')
   const paid = p.v === 2 ? pathCandidate(bot, ctx, st, p, hooks, state.reserved) : structuralStone(p)
-  if (!paid || (p.v !== 2 && !route.approachClear(bot, cache.stoneWalkArea, vec(p.start), hooks, state.reserved))) return null
+  if (!paid) return deny('path-closed')
+  if (p.v !== 2 && !route.approachClear(bot, cache.stoneWalkArea, vec(p.start), hooks, state.reserved)) return deny('approach-blocked')
   const kit = stairKit(bot, p, hooks)
   // An active builder reserves the write lane. Independent geometry can still
   // request missing stock through the normal menu without publishing a job.
-  if (!mayStart && kit) return null
+  if (!mayStart && kit) return deny('peer-builder')
+  cache.wallDenial = 'offer'
   const heldDirt = clustered(p) && Number.isSafeInteger(bot.registry?.blocksByName?.dirt?.defaultState) ? hooks.dirt() : 0
   const left = paid + Math.max(0, p.stages.length - heldDirt)
   // Keep the geometry anchor on the landing course. The upper click is only
@@ -617,7 +625,7 @@ function cleanPath(bot, ctx, st, job, hooks, choice) {
   const i = g.steps.findLastIndex(s => s.stage === 'owned' && s.at < path.length)
   if (i < 0) {
     if (job.stages.includes('owned')) hold(bot, ctx, job)
-    else { clearWalk(bot, ctx); record.update(bot, st, job, { mode: 'finished' }) }
+    else { clearWalk(bot, ctx); if (record.update(bot, st, job, { mode: 'finished' })) console.log('castle access finished') }
     return true
   }
   const step = g.steps[i]
@@ -736,7 +744,7 @@ function tick(bot, ctx, st, choice, job, hooks) {
     return true
   }
   const i = job.stages.lastIndexOf('owned')
-  if (i < 0) { clearWalk(bot, ctx); record.update(bot, st, job, { mode: 'finished' }); return true }
+  if (i < 0) { clearWalk(bot, ctx); if (record.update(bot, st, job, { mode: 'finished' })) console.log('castle access finished'); return true }
   const c = steps[i], b = bot.blockAt(c.pos)
   if (!b) return true
   if (!exact(bot, c)) { mark(bot, st, job, i, originalAir(bot, job, b) ? 'restored' : 'conflict'); return true }
