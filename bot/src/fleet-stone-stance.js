@@ -105,6 +105,57 @@ function edgeDeparture(bot, pos, safe, clear, target) {
   return null
 }
 
+// On wake the centre can be in air while the hitbox still touches the
+// bed top. This contact witnesses only a departure from that bed edge.
+function bedEdgeContact(bot, pos) {
+  const from = pos.floored()
+  const height = pos.y - from.y
+  if (Math.abs(height - 9 / 16) >= 0.01 || !airAt(bot, from) || !fullBlock(bot.blockAt(from.offset(0, -1, 0)))) return null
+  let contact = null
+  for (const [dx, dz] of cross) {
+    const p = from.offset(dx, 0, dz), bed = bot.blockAt(p)
+    if (!bed?.name?.endsWith('_bed') || !Number.isSafeInteger(bed.stateId) || !bed.shapes?.length ||
+        bed.shapes.some(s => s[4] > height + 0.01)) continue
+    const touches = bed.shapes.some(([x, , z, xx, y, zz]) => Math.abs(y - height) < 0.01 &&
+      pos.x + 0.3 > p.x + x && pos.x - 0.3 < p.x + xx && pos.z + 0.3 > p.z + z && pos.z - 0.3 < p.z + zz)
+    if (!touches) continue
+    if (contact) return null
+    contact = { p, state: bed.stateId }
+  }
+  return contact
+}
+
+function departureClear(bot, pos, to, clear, grass = null, bed = null) {
+  // Include any third column already touched by the 0.6-wide body. On
+  // descent from a partial surface its head may still cross Y + 2.
+  const from = pos.floored(), dest = to.offset(0.5, 0, 0.5)
+  for (let x = Math.floor(Math.min(pos.x, dest.x) - 0.3); x <= Math.floor(Math.max(pos.x, dest.x) + 0.3); x++) {
+    for (let z = Math.floor(Math.min(pos.z, dest.z) - 0.3); z <= Math.floor(Math.max(pos.z, dest.z) + 0.3); z++) {
+      const p = new Vec3(x, from.y, z)
+      if (!clear(p, !!grass && p.equals(from)) ||
+          (!p.equals(from) && (!bed || !p.equals(bed)) && !airAt(bot, p)) ||
+          (bed && !fullBlock(bot.blockAt(p.offset(0, -1, 0)))) ||
+          !airAt(bot, p.offset(0, 1, 0)) ||
+          (pos.y - from.y + 1.8 > 2 && !airAt(bot, p.offset(0, 2, 0)))) return false
+    }
+  }
+  return true
+}
+
+function bedEdgeDeparture(bot, pos, bed, safe, clear, target) {
+  const from = pos.floored(), outward = from.minus(bed.p)
+  for (const [dx, dz] of cross) {
+    const to = from.offset(dx, 0, dz)
+    // The target must change the native goal cell and move the hitbox
+    // monotonically away from the verified contact.
+    if ((target && !to.equals(target)) || to.offset(0.5, 0, 0.5).minus(pos).dot(outward) <= 0 ||
+        !safe(bot, to) || !departureClear(bot, pos, to, clear, null, bed.p)) continue
+    to.bedSupport = bed
+    return to
+  }
+  return null
+}
+
 // A departure is only the first edge. The fractional origin cannot serve as
 // a work stance, a route destination, or a shortcut between other cells.
 function departure(bot, pos, safe, clear, target, grass = null) {
@@ -122,18 +173,7 @@ function departure(bot, pos, safe, clear, target, grass = null) {
     const floor = bot.blockAt(to.offset(0, -1, 0))
     if ((target && !to.equals(target)) || !fullBlock(floor) || (grass && !Number.isSafeInteger(floor.stateId)) || !safe(bot, to) ||
         !(partial || (height < 0.01 && (grass || rejoinLanding(bot, from, to, safe, pos))))) continue
-    // Include any third column already touched by the 0.6-wide body. On
-    // descent from a partial surface its head may still cross Y + 2.
-    const dest = to.offset(0.5, 0, 0.5)
-    let open = true
-    for (let x = Math.floor(Math.min(pos.x, dest.x) - 0.3); x <= Math.floor(Math.max(pos.x, dest.x) + 0.3); x++) {
-      for (let z = Math.floor(Math.min(pos.z, dest.z) - 0.3); z <= Math.floor(Math.max(pos.z, dest.z) + 0.3); z++) {
-        const p = new Vec3(x, from.y, z)
-        if (!clear(p, !!grass && p.equals(from)) || (!p.equals(from) && !airAt(bot, p)) || !airAt(bot, p.offset(0, 1, 0)) ||
-            (height + 1.8 > 2 && !airAt(bot, p.offset(0, 2, 0)))) open = false
-      }
-    }
-    if (open) {
+    if (departureClear(bot, pos, to, clear, grass)) {
       if (grass) to.edgeSupport = grass
       return to
     }
@@ -221,4 +261,4 @@ function nearest(bot, area, pos, cell, suitable, visible = seesTop, prefer = nul
   return stand
 }
 
-module.exports = { fullBlock, seesFace, seesTop, connected, nearest, routeClear, pathFromOrigin, stepClear, rejoinLanding, departure, edgeDeparture, grassSupport, dryLeafLitter }
+module.exports = { fullBlock, seesFace, seesTop, connected, nearest, routeClear, pathFromOrigin, stepClear, rejoinLanding, departure, edgeDeparture, bedEdgeContact, bedEdgeDeparture, grassSupport, dryLeafLitter }

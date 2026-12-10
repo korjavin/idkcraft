@@ -175,6 +175,73 @@ test('a creeper flee takes over the bed departure goal', async t => {
   assert.deepEqual(f.placed, [])
 })
 
+function bedEdgeWorld(t, turned = false) {
+  const f = bedDepartureWorld(t, turned)
+  const edge = f.landing, away = edge.minus(f.bed)
+  const landing = edge.plus(away)
+  const across = new Vec3(away.z, 0, away.x)
+  f.put(landing.offset(0, -1, 0), 'grass_block')
+  for (const sign of [-1, 1]) f.put(edge.plus(across.scaled(sign)).offset(0, 2, 0), 'bedrock')
+  f.bot.entity.position = edge.offset(0.5 - away.x * 0.4, 0.5625, 0.5 - away.z * 0.4)
+  return { ...f, edge, away, landing }
+}
+
+for (const orientation of ['forward', 'turned']) {
+  test('fleet prep leaves a ' + orientation + ' bed edge with positive hitbox contact', async t => {
+    const f = bedEdgeWorld(t, orientation === 'turned')
+    assert.equal(f.bot.blockAt(f.edge).name, 'air')
+    assert.equal(await f.tick(), 'castle')
+    const walk = f.ctx.fleetCastleWalk
+    assert.ok(walk?.bedDeparture && walk.bedSupport.p.equals(f.bed))
+    assert.equal(walk.goal, f.bot.pathfinder.goal)
+    assert.deepEqual([walk.goal.x, walk.goal.y, walk.goal.z], [f.landing.x, f.landing.y, f.landing.z])
+    assert.equal(f.movement.canDig, false)
+    assert.equal(f.movement.allow1by1towers, false)
+    assert.equal(f.movement.allowParkour, false)
+
+    f.feet(f.landing)
+    assert.equal(await f.tick(), 'castle')
+    assert.equal(f.ctx.fleetCastleWalk, null)
+    assert.equal(f.bot.pathfinder.goal, null)
+    assert.equal(f.bot.blockAt(f.bed).name, 'black_bed')
+    assert.deepEqual(f.digs, [])
+    assert.deepEqual(f.placed, [])
+  })
+}
+
+for (const obstacle of ['no bed contact', 'occupied landing', 'missing lower floor']) {
+  test('fleet prep declines a bed edge with ' + obstacle, async t => {
+    const f = bedEdgeWorld(t)
+    if (obstacle === 'no bed contact') f.bot.entity.position = f.bot.entity.position.plus(f.away.scaled(0.25))
+    if (obstacle === 'occupied landing') f.bot.players.peer = { entity: { position: f.landing.offset(0.5, 0, 0.5) } }
+    if (obstacle === 'missing lower floor') f.put(f.edge.offset(0, -1, 0), 'air')
+    await f.tick()
+    assert.ok(!f.ctx.fleetCastleWalk?.bedSupport)
+    assert.deepEqual(f.digs, [])
+    assert.deepEqual(f.placed, [])
+  })
+}
+
+for (const stop of ['changed contact bed', 'flat order']) {
+  test('a ' + stop + ' cancels the exact bed edge waypoint', async t => {
+    const f = bedEdgeWorld(t)
+    await f.tick()
+    const walk = f.ctx.fleetCastleWalk
+    assert.ok(walk?.bedSupport)
+    if (stop === 'changed contact bed') f.put(f.bed, 'red_bed')
+    else {
+      f.bot.players[owner].entity.position = f.bot.entity.position.offset(3, 0, 0)
+      assert.match(f.ticker.setFlat({ radius: 64, explicit: true, by: owner }), /^scanning/)
+    }
+    if (stop === 'flat order') assert.equal(await f.tick(), 'flat')
+    else await f.tick()
+    assert.notEqual(f.bot.pathfinder.goal, walk.goal)
+    assert.equal(f.ctx.fleetCastleWalk, null)
+    assert.deepEqual(f.digs, [])
+    assert.deepEqual(f.placed, [])
+  })
+}
+
 test('held fleet prep places successive planned stones from lower, settled footing', async t => {
   const f = setup(t)
   f.put(f.lower, 'cobblestone')

@@ -1317,12 +1317,14 @@ function fleetPrepChoice(bot, ctx, st, list, now, measure = readUntimed) {
   const demand = offer ? 'stone' : independent?.cell?.kind
   const walk = ctx.fleetCastleWalk
   const goal = bot.pathfinder?.goal
-  const bedDeparture = !demand && !!ctx.castlePrep?.departure && bedDepartureAllowed(bot, ctx, st) &&
+  const supportDeparture = ctx.castlePrep?.departure
+  const edgeBed = !!supportDeparture?.bedSupport
+  const bedDeparture = !!supportDeparture && bedDepartureAllowed(bot, ctx, st) &&
     (!goal || (walk?.bedDeparture && walk.goal === goal && walk.project === st && walk.gen === stepGen(ctx))) &&
-    /_bed$/.test(nameAt(bot, pos.floored()) || '')
+    (edgeBed || (!demand && /_bed$/.test(nameAt(bot, pos.floored()) || '')))
   const demandedDeparture = demand && !independent?.packCraft && !independent?.continuingCraft &&
     (offer?.funded || independent?.funded || !fetchHeld(ctx, demand, now))
-  const departure = waiting && !job && (bedDeparture || demandedDeparture) ? ctx.castlePrep?.departure : null
+  const departure = waiting && !job && (bedDeparture || (!edgeBed && demandedDeparture)) ? supportDeparture : null
   return { cell: null, waiting, reason, independent, job, offer, hooks, departure, bedDeparture, access, policy, cells: list }
 }
 
@@ -1957,8 +1959,10 @@ function constructionWalkStand(bot, ctx, access, policy, estates, ordinary = pla
 
 function projectDeparture(bot, ctx, access, policy, walk) {
   const pos = walk?.from || bodyPos(bot)
-  if (!pos?.floored || (!walk && bot.entity.onGround !== true) || bot.isSleeping || access.error || policy?.error ||
-      safeStoneStand(bot, pos.floored())) return null
+  if (!pos?.floored || (!walk && bot.entity.onGround !== true) || bot.isSleeping || access.error || policy?.error) return null
+  const bed = stoneStance.bedEdgeContact(bot, pos)
+  if (walk?.bedSupport && (!bed || bed.state !== walk.bedSupport.state || !bed.p.equals(walk.bedSupport.p))) return null
+  if (!bed && safeStoneStand(bot, pos.floored())) return null
   const nearby = othersOnly(bot), estates = {}
   const clear = (p, transit = false, occupiedSupport = false) => {
     const foot = blockAtXYZ(bot, p.x, p.y, p.z), below = blockAtXYZ(bot, p.x, p.y - 1, p.z)
@@ -1969,6 +1973,7 @@ function projectDeparture(bot, ctx, access, policy, walk) {
         : plankSpaceAllowed(bot, ctx, p, policy, estates, access.reserved)) &&
       ![0, 1, 2].some(dy => flat.cellOccupiedByPlayer(nearby, p.x, p.y + dy, p.z) || flat.cellOccupiedByMob(bot, p.x, p.y + dy, p.z))
   }
+  if (bed) return stoneStance.bedEdgeDeparture(bot, pos, bed, safeStoneStand, clear, walk?.goal)
   const usual = stoneStance.departure(bot, pos, safeStoneStand, clear, walk?.goal)
   const pin = walk?.edgeSupport
   if (usual) return pin ? null : usual
@@ -3336,7 +3341,7 @@ function menuWord(bot, ctx, now, measure) {
       } }
       if (!r.job && ctx.castlePrep?.unknown === 0) {
         ctx.castleWord.prepSupply = true
-        ctx.castleWord.departure = ctx.castlePrep.departure
+        if (!ctx.castlePrep.departure?.bedSupport) ctx.castleWord.departure = ctx.castlePrep.departure
       }
       return 'blocked'
     }
@@ -5435,7 +5440,8 @@ function walkFromSupport(bot, ctx, st, to, now, bedDeparture = false) {
       (bot.pathfinder.goal && bot.pathfinder.goal !== ctx.castleGoal && bot.pathfinder.isMoving())) return
   const from = bodyPos(bot).clone(), goal = new goals.GoalBlock(to.x, to.y, to.z)
   ctx.fleetCastleWalk = { departure: true, bedDeparture, project: st, gen: stepGen(ctx), stone: -1, goal, from,
-    contact: blockSignature(bot, from.floored()), edgeSupport: to.edgeSupport, floor: blockSignature(bot, to.offset(0, -1, 0)), since: now, until: now + 4000 }
+    contact: blockSignature(bot, from.floored()), edgeSupport: to.edgeSupport, bedSupport: to.bedSupport,
+    floor: blockSignature(bot, to.offset(0, -1, 0)), since: now, until: now + 4000 }
   ctx.castleGoal = goal
   body.claimBody(bot, ctx, 'work', { fleetSiteWalk: true, egressWalk: true })
   bot.pathfinder.setGoal(goal)
