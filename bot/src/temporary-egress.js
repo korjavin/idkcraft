@@ -325,6 +325,7 @@ function getSession(bot, ctx) {
 }
 
 function save(s, job) {
+  s.lastHeld = 0 // a journal change is progress: restart the give-up clock
   try {
     if (job) {
       const tmp = `${s.file}.${process.pid}.tmp`
@@ -606,7 +607,7 @@ function start(bot, ctx, now) {
     console.log('quarry return reached mining entry')
     return true
   }
-  if (s.error || now < (s.retryAt || 0)) return false
+  if (s.error || now < (s.retryAt || 0) || now < (s.parkUntil || 0)) return false
   const reverse = retrace(bot, ctx, q, s, now)
   if (reverse !== null) return reverse
   if (!bot.supportsGuardedDig) { hold(bot, ctx, s, now, 'checked dig unavailable'); return false }
@@ -619,13 +620,16 @@ function start(bot, ctx, now) {
   return maintain(bot, ctx, now)
 }
 
+const parked = (bot, ctx, now) => now < (getSession(bot, ctx).parkUntil || 0)
+
 function retry(bot, ctx, now) {
+  if (parked(bot, ctx, now)) return null
   if (quarry.get(ctx)?.hold && isQuarryReturn(bot, ctx, now)) return start(bot, ctx, now)
   return null
 }
 
 function held(bot, ctx, now = Date.now()) {
-  return !!quarry.get(ctx)?.hold && allowed(ctx) && isQuarryReturn(bot, ctx, now)
+  return !!quarry.get(ctx)?.hold && !parked(bot, ctx, now) && allowed(ctx) && isQuarryReturn(bot, ctx, now)
 }
 
 // A checked trip has physically reached a verified outdoor entrance.

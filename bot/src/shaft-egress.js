@@ -448,6 +448,7 @@ function state(bot, ctx) {
 }
 
 function save(bot, s, next) {
+  s.lastHeld = 0 // a journal change is progress: restart the give-up clock
   if (s.file === dirtShelter.FILE) {
     // A replacement session or a changed file must never be overwritten by
     // this process's delayed acknowledgment.
