@@ -1929,11 +1929,15 @@ function refusalFallback(bot, ctx, st, now = Date.now()) {
     st.exitRetry = true
     let spot = null
     try {
-      const y = botPos(bot)?.y
-      spot = walkOffSpot(bot, ctx, (ax, az) => !castleData.inCastleApron(ctx, { x: ax, z: az }) &&
-        !castleData.nightBand(ctx.castle, { x: ax, y, z: az }), SHELTER_CASTLE_R, false, true)
+      const y = Math.floor(botPos(bot)?.y)
+      // walkOffSpot's feet band is dy -4..+1: clear of the night band at every candidate height.
+      const band = (ax, az) => [-4, -3, -2, -1, 0, 1].some(dy => castleData.nightBand(ctx.castle, { x: ax, y: y + dy, z: az }))
+      spot = walkOffSpot(bot, ctx, (ax, az) => !castleData.inCastleApron(ctx, { x: ax, z: az }) && !band(ax, az),
+        SHELTER_CASTLE_R, false, true)
     } catch (_) { spot = null }
     if (spot) {
+      // refailWalk: a walk or first break that fails on the surface pillars next tick.
+      st.refailWalk = true
       st.dig = { walk: spot, walkTicks: 0, walked: true, extra: 0, walkOff: true }
       st.refusedAt = null
       try { console.log(`shelter refused walk-off, next spot with a dawn exit at ${spot.x} ${spot.y} ${spot.z}`) } catch (_) { /* log best-effort */ }
@@ -1946,7 +1950,13 @@ function refusalFallback(bot, ctx, st, now = Date.now()) {
     try { console.log('shelter refused walk-off, no cover, pillaring here') } catch (_) { /* log best-effort */ }
     return true
   }
-  require('../wait').wait(ctx, 'shelter-fallback', SHELTER_REFUSAL_COVER_MS, now)
+  // Every option spent (pillar failed too): only surface cover is left, still
+  // retried each tick above; a distinct reason so prod sees the dead end.
+  if (st.pillarFallback && !st.exhaustedLogged) {
+    st.exhaustedLogged = true
+    try { console.log('shelter fallback exhausted, exposed until cover or dawn') } catch (_) { /* log best-effort */ }
+  }
+  require('../wait').wait(ctx, st.pillarFallback ? 'shelter-exhausted' : 'shelter-fallback', SHELTER_REFUSAL_COVER_MS, now)
   return false
 }
 // vmzq.58: one line per shelter phase change — prod spent 40 s in a
@@ -2663,7 +2673,7 @@ function shelter(bot, ctx, target, state) {
   // (st.exposed above) so fight preempts; every other hold arms as before.
   ctx.inShelter = !st.exposed
   // h0lo.15 (prod bot3 perched 60 s undeclared): a sheltered hold is the plan till dawn.
-  if (ctx.inShelter) require('../wait').wait(ctx, 'shelter-hold', Infinity)
+  if (ctx.inShelter && (st.perched || st.dugIn)) require('../wait').wait(ctx, 'shelter-hold', Infinity)
   logShelterPhase(bot, ctx, st, st.exposed ? 'exposed' : st.dugIn ? 'dug-in' : st.perched ? 'perched' : 'hold', state)
   holdStill(bot, ctx)
 }

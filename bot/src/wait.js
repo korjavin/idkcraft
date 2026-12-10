@@ -5,7 +5,7 @@
 // meter (stall-status) reads ctx.wait.reason. Leaf: requires nothing.
 const REASONS = Object.freeze([
   'window-settle', 'castle-surface-route', 'quarry-return-owed', 'fleet-prep-scout', 'fleet-prep-wait', 'jev-work-pending',
-  'shelter-fallback',
+  'shelter-fallback', 'shelter-exhausted',
 ])
 // shelter-hold: perched/dug-in/roofed until dawn is the shelter itself (h0lo.15).
 const ALLOWED = Object.freeze(['sleep', 'paused', 'owner-stay', 'nobody-online', 'shelter-hold']) // uncapped

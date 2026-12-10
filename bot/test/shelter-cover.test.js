@@ -357,6 +357,12 @@ test('h0lo.15: a refused walk-off falls to the next option within the bound, nev
       home.shelter(bot, ctx, null, {})
       assert.equal(ctx.shelter.dig?.walk?.dawnExit, true)
       assert.equal(drive.mock.callCount(), 1)
+      // The walk to it fails on the surface: the pillar comes next, not a surface hold.
+      drive.mock.mockImplementation(() => 'failed:no-walk')
+      home.shelter(bot, ctx, null, {})
+      assert.notEqual(ctx.shelter.pillared, true)
+      home.shelter(bot, ctx, null, {})
+      assert.equal(ctx.shelter.phaseLogged, 'pillar')
       return
     }
     home.shelter(bot, ctx, null, {})
