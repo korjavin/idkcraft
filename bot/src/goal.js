@@ -3629,8 +3629,8 @@ function choosePrepPick(bot, ctx, facts, prev, finished, text, result) {
   if (!source || !pick.plan(bot, ctx, source)) return null
   const project = ctx.castle
   const start = pick.stand(bot, ctx)
-  const safe = window => {
-    const current = pick.stand(bot, ctx, window)
+  const safe = (window, started) => {
+    const current = pick.stand(bot, ctx, window, started)
     return current && ctx.castle === project && ctx.body?.owner === 'work' && timeWord(bot) === 'day' &&
       !orderedWork(ctx) && !threatNear(bot) && current.world === start.world &&
       current.contact.floor === start.contact.floor && require('./temporary-egress').terrain.same(current.contact, start.contact) &&

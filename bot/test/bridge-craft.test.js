@@ -112,6 +112,55 @@ describe('bridge craft (idkcraft-neuc.12)', () => {
     assert.equal(fakeOf(transport, 'wooden_pickaxe'), 0)
   })
 
+  for (const phase of ['cursor pickup', 'first ingredient', 'delayed result', 'output send']) {
+    it(`restores staged ingredients when guarded craft is revoked at ${phase}`, async () => {
+      ({ transport, bot } = craftBot([{ slot: 9, name: 'oak_planks', count: 3 }, { slot: 10, name: 'stick', count: 2 }]))
+      await bot.start({ pollMs: 0 })
+      const table = bot.blockAt(new Vec3(TABLE.x, TABLE.y, TABLE.z))
+      const recipe = bot.recipesFor(id('wooden_pickaxe'), null, 1, table)[0]
+      let active = true
+      const call = transport.call.bind(transport), click = bot.clickWindow
+      transport.call = async (method, params) => {
+        const reply = await call(method, params)
+        if (method === 'window.click' && params.mode === 0 && active &&
+            ((phase === 'cursor pickup' && params.slot >= 10) || (phase === 'first ingredient' && params.slot === 1))) active = false
+        return reply
+      }
+      transport.prependListener('event', (method, params) => {
+        if (phase === 'delayed result' && method === 'window.slot' && params.slot === 0 && params.item) active = false
+      })
+      bot.clickWindow = (...args) => {
+        if (phase === 'output send' && args[0] === 0) active = false
+        return click(...args)
+      }
+      await craftStep.safeCraft(bot, recipe, 1, table, { item: 'wooden_pickaxe', guarded: true, active: () => active })
+      assert.equal(active, false)
+      assert.equal(bot.currentWindow, null)
+      assert.equal(transport.state.cursor, null)
+      assert.ok(transport.state.clickLog.every(event => event.slot > 0), 'never select output or click outside')
+      assert.deepEqual(transport.state.containers['2,64,0'].slots, [])
+      assert.equal(fakeOf(transport, 'oak_planks'), 3)
+      assert.equal(fakeOf(transport, 'stick'), 2)
+      assert.equal(fakeOf(transport, 'wooden_pickaxe'), 0)
+    })
+  }
+
+  it('lands guarded stick and pick results through both native menu sizes', async () => {
+    ({ transport, bot } = craftBot([{ slot: 9, name: 'oak_planks', count: 6 }]))
+    await bot.start({ pollMs: 0 })
+    const active = window => !window || bot.currentWindow === window
+    await craftStep.safeCraft(bot, bot.recipesFor(id('stick'), null, 1, null)[0], 1, null,
+      { item: 'stick', guarded: true, active, keepInventory: true })
+    const table = bot.blockAt(new Vec3(TABLE.x, TABLE.y, TABLE.z))
+    const recipe = bot.recipesFor(id('wooden_pickaxe'), null, 1, table)[0]
+    await craftStep.safeCraft(bot, recipe, 1, table, { item: 'wooden_pickaxe', guarded: true, active, keepInventory: true })
+    assert.equal(fakeOf(transport, 'oak_planks'), 1)
+    assert.equal(fakeOf(transport, 'stick'), 2)
+    assert.equal(fakeOf(transport, 'wooden_pickaxe'), 1)
+    assert.equal(bot.currentWindow, null)
+    assert.equal(transport.state.cursor, null)
+  })
+
   it('a grid the server never fills fails instead of hanging', async () => {
     ({ transport, bot } = craftBot([{ slot: 9, name: 'oak_log', count: 1 }]))
     transport.state.recipes = []

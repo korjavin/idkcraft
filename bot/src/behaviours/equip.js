@@ -493,7 +493,7 @@ function bodyUnderwater(bot, bp) {
 function quarryPick(bot, ctx, job) {
   const work = require('./quarry-pick')
   const gen = stepGen(ctx)
-  const active = window => ctx.step === 'equip' && ctx.equip?.quarryPick === job && stepGen(ctx) === gen && job.safe(window)
+  const active = (window, started) => ctx.step === 'equip' && ctx.equip?.quarryPick === job && stepGen(ctx) === gen && job.safe(window, started)
   if (work.hasPick(bot)) { stepDone(ctx, gen); return }
   const op = active() && work.plan(bot, ctx, job.source)
   if (!op) { stepFailed(ctx, 'equip-quarry-pick', gen); return }

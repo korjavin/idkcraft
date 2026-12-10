@@ -1120,7 +1120,7 @@ test('ordinary fleet prep makes one guarded pick from ten planks and resumes the
 })
 
 test('guarded first-pick leg leaves other prep, existing tools and unavailable workstations alone', async t => {
-  for (const blocked of ['sand', 'no bench', 'no source', 'existing pick', 'receipt', 'dusk', 'late owner order']) await t.test(blocked, async st => {
+  for (const blocked of ['sand', 'no bench', 'no source', 'existing pick', 'receipt', 'dusk', 'late owner order', 'late bed']) await t.test(blocked, async st => {
     const initial = blocked === 'sand' ? [['sand', 5]] : [['oak_planks', 10]]
     if (blocked === 'existing pick') initial.push(['wooden_pickaxe', 1])
     const f = picklessPrep(st, initial)
@@ -1135,17 +1135,22 @@ test('guarded first-pick leg leaves other prep, existing tools and unavailable w
     }
     if (blocked === 'dusk') f.bot.time.timeOfDay = 13000
     let orderHeld = false
-    if (blocked === 'late owner order') {
+    if (blocked === 'late owner order' || blocked === 'late bed') {
       const equip = f.bot.equip
       f.bot.equip = async item => {
         await equip(item)
-        f.ctx.paused = true
+        if (blocked === 'late owner order') f.ctx.paused = true
+        else {
+          const { site } = require('../src/behaviours/quarry-pick').plan(f.bot, f.ctx, f.ctx.equip.quarryPick.source)
+          f.put(site.at.offset(-1, 0, 0), 'black_bed')
+          assert.ok(require('../src/behaviours/placesafe').blocksAccess(f.bot, site.at.x, site.at.y, site.at.z))
+        }
         orderHeld = true
       }
     }
     const ticks = blocked === 'receipt' ? 1 : 24
     for (let i = 0; i < ticks && !f.ctx.castleFetch?.prepSupply && !orderHeld; i++) await f.tickPrep()
-    if (blocked === 'late owner order') {
+    if (blocked === 'late owner order' || blocked === 'late bed') {
       assert.equal(orderHeld, true)
       assert.deepEqual(f.writes, ['crafting_table'])
       assert.deepEqual(f.items.map(it => [it.name, it.count]), [['oak_planks', 6], ['crafting_table', 1]])

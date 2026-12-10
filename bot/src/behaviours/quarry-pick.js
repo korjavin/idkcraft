@@ -18,11 +18,11 @@ const UP = new Vec3(0, 1, 0)
 const plain = item => item?.hasCustomComponents === false && !item.nbt && !item.customName && !item.enchants?.length
 const count = (bot, name) => bot.inventory.items().reduce((n, item) => n + (item.name === name ? item.count : 0), 0)
 
-function stand(bot, ctx, window) {
+function stand(bot, ctx, window, started) {
   if (!bot.supportsGuardedDig || !ordinaryStorageWork(ctx) || ctx.castle?.phase !== 'prep' || ctx.castle.parked ||
       ctx.castle.quarryEntrance || ctx.retreat || ctx.inShelter || ctx.breath || ctx.capacityBank ||
       ctx.home?.ownerRequestedBuild && !ctx.home.built || bot.isSleeping || (bot.currentWindow && bot.currentWindow !== window) ||
-      bot.inventory?.selectedItem || bot.pathfinder?.goal || bot.entity?.onGround !== true ||
+      (!started && bot.inventory?.selectedItem) || bot.pathfinder?.goal || bot.entity?.onGround !== true ||
       typeof bot.craft !== 'function' || typeof bot.recipesAll !== 'function' || !isCurrent(bot, ctx.castle)) return null
   const here = terrain.feet(bot), world = terrain.identity(bot)
   if (!here || !world || Math.abs(bot.entity.position.y - here.y) > 0.02) return null
@@ -91,8 +91,11 @@ async function perform(bot, ctx, op, source, active) {
   if (op.carryTable) {
     const equipment = ctx.equip
     const { at, ref } = op.site
-    const valid = () => active() && benchSpace(bot, at, bot.blockAt(at.minus(UP)), fieldSpace(bot, ctx)) &&
-      bot.blockAt(at.minus(UP))?.stateId === ref.stateId
+    const valid = () => {
+      if (!active()) return false
+      const current = plan(bot, ctx, source)
+      return current?.carryTable && current.site.at.equals(at) && current.site.ref.stateId === ref.stateId
+    }
     await bot.equip(op.carryTable, 'hand')
     const canPlace = () => valid() && bot.heldItem?.name === TABLE && plain(bot.heldItem)
     if (!canPlace()) return false
@@ -105,8 +108,13 @@ async function perform(bot, ctx, op, source, active) {
     if (count(bot, TABLE) === before && active()) await syncInventory(bot)
     return active() && count(bot, TABLE) === before - 1 && tableUsable(bot, block, at)
   }
-  const valid = window => {
-    if (!active(window)) return false
+  const valid = (window, started) => {
+    if (!active(window, started)) return false
+    if (started) {
+      const live = op.table && bot.blockAt(op.table.position)
+      return !op.table || live?.stateId === op.table.stateId && tableUsable(bot, live, op.table.position) &&
+        fieldSpace(bot, ctx)(bot, op.table.position, [-1, 0, 1])
+    }
     const current = plan(bot, ctx, source, window)
     return current?.item === op.item && current.recipe && (!op.table || current.table?.position.equals(op.table.position)) &&
       JSON.stringify(current.recipe.delta) === JSON.stringify(op.recipe.delta)

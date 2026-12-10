@@ -1156,8 +1156,10 @@ async function safeCraft(bot, recipe, count, table, opts) {
     (opts?.keepInventory || !(await freeSlot(bot, room)) || reserveBlocks(bot, recipe, count, opts))) throw new Error('inventory-full')
   await paceWindowOp(bot)
   if (opts?.active && !opts.active()) return
-  if (!table) await clearGrid(bot)
-  await ensureStacks(bot, recipe, count)
+  if (!opts?.guarded) {
+    if (!table) await clearGrid(bot)
+    await ensureStacks(bot, recipe, count)
+  }
   try {
     await ensureRoom(bot, recipe, count, opts)
   } catch (err) {
@@ -1190,7 +1192,7 @@ async function safeCraft(bot, recipe, count, table, opts) {
         console.error(`table craft failed item=${opts && opts.item} bot=${bp.x.toFixed(1)},${bp.y.toFixed(1)},${bp.z.toFixed(1)} table=${table.position} window=${bot.currentWindow ? bot.currentWindow.type : 'none'}`)
       } catch (_) { /* log best-effort */ }
     }
-    if (!table) {
+    if (!table && !opts?.guarded) {
       await clearGrid(bot)
       if (isSlotTimeout(err)) {
         const n = (gridTimeouts.get(bot) || 0) + 1
