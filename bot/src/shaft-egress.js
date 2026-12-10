@@ -1106,7 +1106,7 @@ function priority(bot, ctx) {
   const flight = selectShaft(bot, ctx, s, here)
   return ((!s.shallow.error && !parked(s.shallow) && ownedJournal(bot, ctx, s.shallow.job) && shallow.local(s.shallow.job, here, ownsShallowWalk(bot, ctx, s.shallow.job))) ||
     (flight && !parked(flight)) || knownDawn(bot, ctx, here) ||
-    (!s.job && !s.shallow.job && !s.ledge.job && ledgeCandidate(bot, ctx, s.ledge, here, Date.now()))) && fleet.isCurrent(bot, ctx.castle)
+    (ordinaryFlights(s).every(f => !f.job || parked(f)) && !s.shallow.job && !s.ledge.job && ledgeCandidate(bot, ctx, s.ledge, here, Date.now()))) && fleet.isCurrent(bot, ctx.castle)
 }
 
 function mutate(bot, ctx, s, now, run, stageTarget, check = current) {
