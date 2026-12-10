@@ -33,7 +33,7 @@ const pct =(n, t) => (t ? Math.round((n / t) * 100) : 0)
 
 function scoreBlock(label, rows, carryN, lastN, prepLast = {}) {
   resetSeen()
-  const a = { placed: [], ticks: [], share: {}, active: false, legs: 0, stone: 0, blocks: 0, wall: 0, dead: 0, fin: 0, skillRun: 0, skillBan: 0, dig: 0, walk: 0, stall: 0, miss: 0, slow: 0, deaths: 0, choose: { calls: 0, regime: {}, outcome: {}, steps: {}, needs: {}, errs: {}, done: 0, failed: 0, replaced: 0, durs: [] } }
+  const a = { placed: [], ticks: [], share: {}, active: false, legs: 0, stone: 0, blocks: 0, wall: 0, dead: 0, fin: 0, skillRun: 0, skillBan: 0, dig: 0, walk: 0, stall: 0, miss: 0, slow: 0, deaths: 0, tier: { fsm: 0, jev: 0, llm: 0, none: 0 }, esc: 0, tokens: {}, choose: { calls: 0, regime: {}, outcome: {}, steps: {}, needs: {}, errs: {}, done: 0, failed: 0, replaced: 0, durs: [] } }
   if (carryN != null) a.placed.push({ at: rows[0].at, n: carryN }) // a day without a change prints no castle line
   const idle = Object.create(null) // bot names as keys
   const prep = { bots: {}, tuples: {}, last: prepLast, marks: Object.fromEntries(Object.keys(PREP_MARKS).map(k => [k, 0])) }
@@ -112,6 +112,18 @@ function scoreBlock(label, rows, carryN, lastN, prepLast = {}) {
       if (ch[4] !== '-') { const first = ch[4].split('>')[0]; c.steps[first] = (c.steps[first] || 0) + 1 }
       if (ch[5]) c.needs[ch[5]] = (c.needs[ch[5]] || 0) + 1
     }
+    // 8hpy.3: decision tier (fsm -> jev -> llm) and LLM tokens by use, from the logged lines.
+    const sd = /^stall decide goal=\S+ .*\bby=(\S+)/.exec(msg)
+    if (sd) a.tier[sd[1] === 'jev' || sd[1] === 'llm' || sd[1] === 'fsm' ? sd[1] : 'none']++ // stub/fallback = no real decision
+    else if (/^escalation target=.* call=\d+ .*outcome=/.test(msg)) { a.tier.llm++; a.esc++ }
+    const tk = /\btokens=(\d+)\/(\d+)/.exec(msg)
+    const use = /^llm choose /.test(msg) ? 'choose' : /^llm order /.test(msg) ? 'orders' : null
+    if (tk && use) {
+      const u = a.tokens[use] ||= { calls: 0, tin: 0, tout: 0 }
+      u.calls++
+      u.tin += +tk[1]
+      u.tout += +tk[2]
+    }
     const ce = /^llm order end text="choose work:[^"]*" result=(\S+)/.exec(msg)
     if (ce) {
       const c = a.choose
@@ -161,6 +173,10 @@ function scoreBlock(label, rows, carryN, lastN, prepLast = {}) {
   const ok5 = ['ok', 'empty', 'budget', 'error', 'timeout']
   const other = Object.entries(c.outcome).reduce((n, [k, v]) => (ok5.includes(k) ? n : n + v), 0)
   const needs = Object.entries(c.needs).sort((x, y) => y[1] - x[1]).slice(0, 5).map(([k, v]) => `"${k.slice(0, 40)}":${v}`).join('; ') || 'none'
+  const tt = a.tier.fsm + a.tier.jev + a.tier.llm + a.tier.none
+  const tkUse = Object.entries(a.tokens).map(([k, u]) => `${k}:${u.tin + u.tout}(${u.calls} calls)`).join(',') || 'none'
+  const tkAll = Object.values(a.tokens).reduce((n, u) => n + u.tin + u.tout, 0)
+  const needsPerCall = c.calls ? (c.done / c.calls).toFixed(2) : '-'
   return [
     `== ${label}`,
     `placed=${min}->${max} (+${ns.length ? max - min : 0})`,
@@ -173,6 +189,8 @@ function scoreBlock(label, rows, carryN, lastN, prepLast = {}) {
     ...Object.entries(prep.bots).map(([b, o]) => `prep ${b}: ${secs(o, 5)}`),
     ...Object.entries(idle).map(([b, o]) => `idle ${b}: total=${o.total}s allowed=${o.allowed}s top=${secs(o.reasons, 5)}`),
     `choose: calls=${c.calls} castle-stalled=${c.regime['castle-stalled'] || 0} no-order=${c.regime['no-order'] || 0} ok=${c.outcome.ok || 0} empty=${c.outcome.empty || 0} budget=${c.outcome.budget || 0} error=${c.outcome.error || 0} timeout=${c.outcome.timeout || 0} other=${other} done=${c.done} failed=${c.failed} replaced=${c.replaced} med-dur=${med} top-err=${top(c.errs, 3)} top-step=${top(c.steps, 5)} top-need=${needs}`,
+    `tier: decisions=${tt} fsm:${pct(a.tier.fsm, tt)} jev:${pct(a.tier.jev, tt)} llm:${pct(a.tier.llm, tt)} none:${pct(a.tier.none, tt)} escalations=${a.esc}`,
+    `llm tokens: total=${tkAll} by-use=${tkUse} needs-done/choose-call=${needsPerCall} tokens/need=${c.done ? Math.round((a.tokens.choose ? a.tokens.choose.tin + a.tokens.choose.tout : 0) / c.done) : '-'}`,
   ].join('\n')
 }
 

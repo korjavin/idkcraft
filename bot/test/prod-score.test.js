@@ -168,6 +168,23 @@ test('prod-score: ISO-stamped per-bot log prints the prep section (qxql.127.21)'
   assert.match(out, /prep Bot2: stone-reserve-met\|protected\|no-connected-stance\|no-route\|valid:61s/)
 })
 
+test('prod-score: decision tier shares and LLM tokens by use (8hpy.3)', () => {
+  const s = (t, m) => L(t, m)
+  const out = score([
+    s('10:00:00', 'stall decide goal=castle round=1 by=jev choice=a conf=0.9 why=x options=[a,b]'),
+    s('10:00:01', 'stall decide goal=castle round=2 by=jev choice=b conf=0.8 why=x options=[a,b]'),
+    s('10:00:02', 'stall decide goal=gather round=1 by=llm choice=a conf=0.5 why=x options=[a]'),
+    s('10:00:03', 'stall decide goal=gather round=2 by=stub choice=a conf=0 why=x options=[a]'),
+    s('10:00:04', 'escalation target=1,2,3 step=gather trigger=nopath call=1 plan=[walk_to] outcome=ok'),
+    s('10:00:05', 'escalation target=1,2,3 step=gather trigger=nopath outcome=started'),
+    s('10:00:06', 'llm choose regime=no-order trigger=idle outcome=ok plan=gather>craft need="wood" why="x" situation="y" tokens=100/20 ms=5 err=""'),
+    s('10:00:07', 'llm order end text="choose work: wood" result=done dur=30s'),
+    s('10:00:08', 'llm order by=Owner text="bring me x" outcome=ok plan=a tokens=50/10 ms=9'),
+  ].join('\n'))
+  assert.match(out, /tier: decisions=5 fsm:0 jev:40 llm:40 none:20 escalations=1/)
+  assert.match(out, /llm tokens: total=180 by-use=choose:120\(1 calls\),orders:60\(1 calls\) needs-done\/choose-call=1\.00 tokens\/need=120/)
+})
+
 test('prod-score: choose line is zeroed without chooser lines', () => {
   assert.match(score(fixture), /choose: calls=0 .* med-dur=- top-err=none top-step=none top-need=none/)
 })
