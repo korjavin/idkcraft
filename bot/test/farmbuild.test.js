@@ -620,6 +620,20 @@ describe('farm crop cycle and building blocks (qphv.2)', () => {
     fb.walkKey = null
     await quiet(async () => { for (let t = 0; t < 20 && !fb.hay; t++) { farmbuild(bot, ctx); await tick() } })
     assert.equal(fb.hay, 2)
+    // h0lo.33: an empty field and no seeds is due only while grass is in reach (the seed source).
+    const inv = bot.inventory.items()
+    for (let i = inv.length - 1; i >= 0; i--) if (/seeds|carrot|potato/.test(inv[i].name)) inv.splice(i, 1)
+    for (const c of require('../src/farm-blueprint').PLAN) {
+      if (c.kind === 'farmland') { w.set(s.x + c.dx, s.y + c.dy, s.z + c.dz, 'farmland'); w.set(s.x + c.dx, s.y + c.dy + 1, s.z + c.dz, 'air') }
+    }
+    fb.cropAt = Date.now()
+    bot.findBlocks = () => []
+    assert.equal(farmbuild.feasible({ time: 'day' }, bot, ctx), false)
+    const g = { x: s.x - 2, y: s.y, z: s.z }
+    w.set(g.x, g.y, g.z, 'short_grass')
+    bot.registry = { blocksByName: { short_grass: { id: 31 } } }
+    bot.findBlocks = () => [new Vec3(g.x, g.y, g.z)]
+    assert.equal(farmbuild.feasible({ time: 'day' }, bot, ctx), true)
   })
 })
 

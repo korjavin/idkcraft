@@ -331,7 +331,10 @@ function feasible(facts, bot, ctx) {
     try {
       if (build.nextCellIdx(bot, fb, (fb.state && fb.state.buildSkip) || [], viewOf(ctx, fb)) >= 0) return true
       const s = fieldScan(bot, fb)
-      return s.mature > 0 || (s.empty > 0 && SEED_NAMES.some((i) => countItems(bot, (x) => x === i) > 0))
+      if (s.mature > 0) return true
+      if (s.empty <= 0) return false
+      // h0lo.33: no seeds -> grass in reach is the seed source (farm's tuft leg), not 'not feasible'
+      return SEED_NAMES.some((i) => countItems(bot, (x) => x === i) > 0) || !!require('./farm').seedTuft(bot, ctx)
     } catch (_) { return false }
   }
   return !!((fb && fb.ordered) || (ctx.castle && ctx.castle.phase === 'complete'))
