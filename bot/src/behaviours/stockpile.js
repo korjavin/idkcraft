@@ -1537,10 +1537,12 @@ function fieldBank(bot, ctx, trip) {
     const usable = () => active() && fieldChestUsable(bot, ctx, at) &&
       (!trip.hold?.prepFull || fieldSpace(bot, ctx)(bot, at, [-1, 0, 1]))
     if (!usable()) return
-    const prior = banked
-    let unresolved = false
+    let unresolved = false, full = false
     await withChest(bot, ctx, async window => {
       try {
+        // Only an opened window with no room for any surplus marks the chest full.
+        full = !!trip.hold?.prepFull && Array.isArray(window.slots) &&
+          supplies().every(item => chestCapacity(window, item, item.stackSize || 64) === 0)
         for (const item of supplies()) {
           if (!usable() || (banked && capacityRoom(bot, ctx, trip, Number(!!field.buffered)))) break
           const type = bot.registry.itemsByName?.[item.name]?.id
@@ -1551,7 +1553,7 @@ function fieldBank(bot, ctx, trip) {
       }
     }, at, usable)
     if (unresolved) throw new Error('occupied chest cursor')
-    if (trip.hold?.prepFull && banked === prior) (ctx.prepFullChestsFull ||= new Set()).add(String(at))
+    if (full) (ctx.prepFullChestsFull ||= new Set()).add(String(at))
     if (banked && active()) await require('./craft').syncInventory(bot)
   }
   ctx.stockpileInFlight = ctx.capacityBankWindow = true
