@@ -1168,7 +1168,7 @@ function pickChest(bot, ctx, f, kind) {
     if (tried.has(k)) continue
     // h0lo.35: a chest the shared noPath tick marked unreachable is skipped
     // (TTL), so the next leg falls through to craft/charcoal, not the same wall.
-    if (unreachable.near(ctx, c.at, now)) continue
+    if (!near(bot, c.at, CHEST_REACH) && unreachable.near(ctx, c.at, now)) continue
     const observed = freshChestState(ctx, k)
     const stocked = observed ? kindHeld(bot, kind, presentNames(observed.counts)) : c.stockedAt !== null && c.stockedAt !== undefined
     if (skipUnverified && !stocked) continue
