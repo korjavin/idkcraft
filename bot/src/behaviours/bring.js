@@ -1626,7 +1626,7 @@ function chestFetch(bot, ctx, o, bp, valid = null, settled = null) {
       if (valid && !valid()) return
       if (valid && res && res.outcome) console.log(`food recovery chest=${res.outcome} item=${res.name || 'none'} count=${res.got || 0}${res.why ? ` why=${JSON.stringify(res.why)}` : ''} at=${c && typeof c.x === 'number' ? `${c.x},${c.y},${c.z}` : 'home'}`)
       if (res && res.outcome && res.outcome !== 'withdrawn' && res.outcome !== 'empty') stockpileMod.markChestFailed(ctx, c)
-      if (food && res && res.outcome === 'empty') stockpileMod.markFoodDry(ctx, c)
+      if (food && res && res.dry) stockpileMod.markFoodDry(ctx, c)
       o.chestInFlight = false
       markChestSeen(o, c)
       ctx.chestFull = false // a fetch may have made room: re-arm the step

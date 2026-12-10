@@ -188,16 +188,22 @@ function available(bot, ctx, facts) {
   if (!ctx || ctx.foodRecoveryFlight) return false
   let cachedSources
   const currentSources = () => (cachedSources ??= foodSources(bot, ctx))
-  if (!needed(bot, ctx, facts, currentSources)) { ctx.foodEpisodeAt = 0; return false }
+  if (!needed(bot, ctx, facts, currentSources)) {
+    if (!(bot && bot.food < HUNGRY_FOOD) || hasMeal(bot, ctx)) ctx.foodEpisodeAt = 0 // hunger over, not a source gap
+    return false
+  }
   const sources = currentSources()
   // h0lo.26: once a chest proved food-dry, an unread chest is a guess, not a
   // new source: only food seen (stocked), prey, a crop or bread lift the cooldown,
   // and past EPISODE_MS a hunger episode stops touring chests altogether.
   const chestsProvenDry = stockpile.anyFoodDry(ctx)
-  const productive = (key) => !(key.startsWith('chest:') && chestsProvenDry)
+  // a chest whose read still shows food is known stock, not a guess
+  const stockedChest = (key) => { const [x, y, z] = key.slice(6).split(',').map(Number); return stockpile.chestHope(ctx, { x, y, z }, isEdible) === 2 }
+  const known = (key) => !key.startsWith('chest:') || stockedChest(key)
+  const productive = (key) => !chestsProvenDry || known(key)
   // A new episode once the dry marks lapse: chests may have been restocked by then.
   if (!ctx.foodEpisodeAt || Date.now() - ctx.foodEpisodeAt >= stockpile.FOOD_DRY_MS) ctx.foodEpisodeAt = Date.now()
-  if (chestsProvenDry && Date.now() - ctx.foodEpisodeAt > EPISODE_MS && !sources.some((key) => !key.startsWith('chest:'))) {
+  if (chestsProvenDry && Date.now() - ctx.foodEpisodeAt > EPISODE_MS && !sources.some(known)) {
     if (!ctx.foodEpisodeLogAt || Date.now() - ctx.foodEpisodeLogAt >= 60000) {
       ctx.foodEpisodeLogAt = Date.now()
       console.log(`food recovery episode=over age=${Math.round((Date.now() - ctx.foodEpisodeAt) / 1000)}s sources=chest-only`)

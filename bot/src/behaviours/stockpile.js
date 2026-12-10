@@ -1649,7 +1649,8 @@ async function withdrawEdible(bot, ctx, count, at = null, valid = null, wants = 
       const wanted = (n) => typeof wants === 'function' && wants(n)
       // good food, then wheat (bread), then whatever else wants allows (rotten flesh)
       const first = find((n) => edible.has(n)) || find((n) => n === 'wheat' && wanted(n)) || find(wanted)
-      if (!first) return { got: 0, name: null }
+      // dry (h0lo.26): a verified read with nothing any diet could eat or bake (food, wheat, last-resort flesh)
+      if (!first) return { got: 0, name: null, dry: !find((n) => edible.has(n) || n === 'wheat' || n === require('../reflexes').LAST_RESORT) }
       let want = first.name === 'wheat' ? Math.max(3, count * 3) : count // 3 wheat per bread
       let got = 0
       for (const s of stacks) {

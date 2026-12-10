@@ -274,6 +274,17 @@ it('bot4 sequence: food-dry chests stay dry past read staleness; an unread chest
   assert.ok(fr.normalFoodChest(bot, ctx), 'refill seen: chest back')
 })
 
+it('order path (no valid callback) reports a verified dry read; rotten flesh is never dry', async (t) => {
+  const { bot, ctx } = recoveryWorld(t)
+  const sp = require('../src/behaviours/stockpile')
+  let stacks = [{ name: 'dirt', type: 2, count: 3 }]
+  bot.blockAt = () => ({ name: 'chest' })
+  bot.openChest = async () => ({ containerItems: () => stacks, close() {} })
+  assert.equal((await sp.withdrawEdible(bot, ctx, 3, CHEST_A, null, (n) => n === 'bread')).dry, true)
+  stacks = [{ name: 'rotten_flesh', type: 3, count: 3 }]
+  assert.equal(!!(await sp.withdrawEdible(bot, ctx, 3, CHEST_A, null, (n) => n === 'bread')).dry, false)
+})
+
 it('a hunger episode past EPISODE_MS with only chest sources stops touring; prey still serves', (t) => {
   const { bot, ctx } = recoveryWorld(t)
   ctx.foodEpisodeAt = Date.now() - fr.EPISODE_MS - 1
