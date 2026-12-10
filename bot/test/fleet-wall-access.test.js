@@ -437,6 +437,9 @@ test('a finished route conflict cell is diggable by castle prep; a live route ce
   util.installDigGuard(c.bot, c.ctx)
   // prod: a finished job's conflict cell (reserved, not active) was refused 'protected' on every prep dig
   t.mock.method(rec, 'snapshot', () => ({ jobs: [], reserved: new Set([k]), active: new Set(), tail: null }))
+  c.ctx.step = 'gather'
+  await assert.rejects(c.bot.dig({ position: pos, name: 'grass_block' }), /protected/)
+  c.ctx.step = 'castle'
   assert.equal(await c.bot.dig({ position: pos, name: 'grass_block' }), 'dug')
   rec.snapshot.mock.mockImplementation(() => ({ jobs: [], reserved: new Set([k]), active: new Set([k]), tail: null }))
   await assert.rejects(c.bot.dig({ position: pos, name: 'grass_block' }), /protected/)
