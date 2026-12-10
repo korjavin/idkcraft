@@ -633,6 +633,7 @@ async function run(bot, ctx) {
         if (b && isSeedTuft(b.name)) {
           if (walkTo(bot, ctx, f, 'farm-seeds', t)) return
           await bot.dig(b)
+          try { require('../loot').noteDig(bot, ctx, t) } catch (_) { /* pickup best-effort */ } // seeds drop ~1 in 8: walk onto them
           f.seedDigs = (f.seedDigs | 0) + 1
           return
         }
@@ -829,6 +830,8 @@ module.exports.farmFeasible = farmFeasible
 module.exports.ripeCrop = (bot, ctx) => nearestCell(bot, ctx, Object.keys(CROPS), farmRadius(ctx), { forDig: true, ripe: true })
 // Food recovery's plant rung (h0lo.32): the nearest diggable block of these names (leaves, mushrooms).
 module.exports.nearestBlock = (bot, ctx, names, ok) => nearestCell(bot, ctx, names, farmRadius(ctx), { forDig: true, ok })
+// h0lo.33: a grass tuft to break for first seeds (the castle farm's empty field).
+module.exports.seedTuft = (bot, ctx) => nearestCell(bot, ctx, ['short_grass', 'grass', 'tall_grass', 'fern', 'large_fern'], farmRadius(ctx), { forDig: true })
 module.exports.workReady = workReady
 module.exports.walkTo = walkTo
 module.exports.feedReady = feedReady

@@ -308,7 +308,9 @@ function cropTick(bot, ctx, fb) {
   }
   if (!SEED_NAMES.some((s) => n(s) > 0) && fromChest(bot, ctx, SEED_NAMES, 16) === 'running') return
   const center = abs(fb, blueprint.WATER.dx, 0, blueprint.WATER.dz)
-  if (walk(bot, fb, 'farm-field', center, FIELD_NEAR)) return
+  // h0lo.33: a farm leg mid-walk (a tuft off the field) or a drop pickup finishes before the field pull
+  const away = (ctx.farm?.walkKey || require('../loot').active(ctx)) && now - (fb.cropAt || 0) < 60000
+  if (!away && walk(bot, fb, 'farm-field', center, FIELD_NEAR)) return
   fb.walkKey = null
   fb.cropAt = now
   return require('./farm')(bot, ctx)
@@ -331,7 +333,10 @@ function feasible(facts, bot, ctx) {
     try {
       if (build.nextCellIdx(bot, fb, (fb.state && fb.state.buildSkip) || [], viewOf(ctx, fb)) >= 0) return true
       const s = fieldScan(bot, fb)
-      return s.mature > 0 || (s.empty > 0 && SEED_NAMES.some((i) => countItems(bot, (x) => x === i) > 0))
+      if (s.mature > 0) return true
+      if (s.empty <= 0) return false
+      // h0lo.33: no seeds -> grass in reach is the seed source (farm's tuft leg), not 'not feasible'
+      return SEED_NAMES.some((i) => countItems(bot, (x) => x === i) > 0) || !!require('./farm').seedTuft(bot, ctx)
     } catch (_) { return false }
   }
   return !!((fb && fb.ordered) || (ctx.castle && ctx.castle.phase === 'complete'))
