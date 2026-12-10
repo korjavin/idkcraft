@@ -3997,7 +3997,9 @@ async function decide(bot, ctx, timing) {
     return { action: 'gocastle', sprint: false, source: 'goal-fsm' }
   }
   // h0lo.4: a live stall-round pick (task.js genericTick) outranks the bounded waits below.
-  const stallHeld = waitPickLive(bot, ctx)
+  // h0lo.7: a picked probe row stays in the prep branch, which starts it.
+  const rowPick = waitPickLive(bot, ctx) && ctx.stallPreempt.row ? ctx.stallPreempt.step : null
+  const stallHeld = !rowPick && waitPickLive(bot, ctx)
   if (facts.time === 'day' && ctx.castle?.fleetProject && !(ctx.home?.ownerRequestedBuild && !ctx.home.built) &&
       !lowHpGated(bot, facts, ctx) && !threatNear(bot)) {
     const quarry = require('./castle-quarry')
@@ -4053,6 +4055,18 @@ async function decide(bot, ctx, timing) {
     const env = { prev, status, finished, text, capacityOrder, chooseSupply, result: () => prepResult }
     const choice = optionProbes.startFirst(bot, ctx, facts, env, 'prep')
     if (choice) return choice
+    if (rowPick && !ctx.stallPreempt.started) { // once per pick: the castle tick owns it after
+      // h0lo.7: the picked row after a fresh probe; a stale pick falls back to the
+      // first feasible row in registry order this same tick (prep rows just declined).
+      const verdicts = optionProbes.probeAll(bot, ctx, facts, env, 'access')
+      const ok = id => verdicts.some(v => v.id === id && v.feasible)
+      const row = optionProbes.rows('access').find(r => r.id === rowPick && ok(r.id)) || optionProbes.rows('access').find(r => ok(r.id))
+      const picked = row && row.start(bot, ctx, facts, env)
+      if (picked) {
+        ctx.stallPreempt.started = row.id
+        return picked
+      }
+    }
     if (prev !== 'castle' || finished || ctx.stepPick?.source !== 'fleet-prep-wait') {
       // The castle wait issues no path of its own to replace an exploration walk.
       if (prev && prev !== 'castle' && bot.pathfinder?.goal) {

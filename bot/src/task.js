@@ -1821,7 +1821,9 @@ function genericTick(bot, ctx, now = Date.now(), waitOnly = false) {
     const placed = project?.placed || 0
     const projectAdvanced = placed > g.projectPlaced
     if (projectAdvanced) g.projectPlaced = placed
+    if (g.rowRun && now >= g.rowRun.until) rowOutcome(bot, ctx, g, now, 'flat')
     if ((ctx.progressMarks || 0) > g.mark || moved || projectAdvanced) {
+      if (g.rowRun) rowOutcome(bot, ctx, g, now, moved ? 'moved' : 'progress')
       genericReset(g, bot, ctx, now)
       g.answer = null
       return false
@@ -1841,13 +1843,48 @@ function genericTick(bot, ctx, now = Date.now(), waitOnly = false) {
     const W = goalWatchdogMs()
     if (now - g.since < W || now < (g.cooldownUntil || 0)) return false
     // Past the round cap: the LLM once if enabled, else keep rotating (genericAsk).
-    genericAsk(bot, ctx, g, label, now, g.rounds >= goalMaxRounds() && stallLlmAvail(ctx, g))
+    genericAsk(bot, ctx, g, label, now, g.rounds >= goalMaxRounds() && genLlmAvail(ctx, g))
     return true
   } catch (_) {
     return false
   }
 }
+// h0lo.7: at a keyed fleet prep wait the round's table is the probe registry
+// (prep + access rows), probed fresh. Keyless keeps today's generic table.
+function prepWaitVerdicts(bot, ctx) {
+  // The wait record, not idleWhy (index.js clears that when it logs the decision).
+  if ((ctx.wait || ctx.waitPrev)?.reason !== 'fleet-prep-wait' || require('./brain').plannerName(ctx.brain) !== 'jev') return null
+  const goal = require('./goal')
+  const result = goal.fleetPrepResult(bot, ctx)
+  if (!result) return null
+  const probes = require('./option-probes')
+  const facts = goal.goalFacts(bot, ctx)
+  const env = { result: () => result }
+  return ['prep', 'access'].flatMap((tier) => probes.probeAll(bot, ctx, facts, env, tier))
+}
+function rowCriterion(ctx, v) {
+  const last = (Array.isArray(ctx.episodes) ? ctx.episodes : []).filter((e) => e.choice === v.id).pop()
+  return `${v.id} (${v.why}) cost=${v.cost ?? '?'} gain=${v.gain ?? '?'} last=${last ? last.outcome : '-'}`
+}
+// The paid planner only when no probe row is feasible (JEV-first north star).
+function genLlmAvail(ctx, g) { return !g.prepVerdicts?.some((v) => v.feasible) && stallLlmAvail(ctx, g) }
+function castleDone(ctx) { return ctx.castle?.progress?.done ?? '?' }
+// The picked row's measured delta: one stall outcome line + an episode.
+function rowOutcome(bot, ctx, g, now, result) {
+  const r = g.rowRun
+  g.rowRun = null
+  // Only a row decide actually started (it may have fallen back to another one).
+  const id = ctx.stallPreempt?.started
+  if (!id) return
+  try {
+    console.log(`stall outcome goal=castle choice=${id} progress=${r.done}→${castleDone(ctx)} result=${result}`)
+    require('./episodes').record(bot, ctx, 'castle', id, result, now - r.at, now)
+  } catch (_) { /* outcome best-effort */ }
+}
 function genericOptions(bot, ctx, g, loop) {
+  const verdicts = prepWaitVerdicts(bot, ctx)
+  if (g) g.prepVerdicts = verdicts
+  if (verdicts) return verdicts.filter((v) => v.feasible).map((v) => ({ id: v.id, row: true, criterion: rowCriterion(ctx, v) }))
   const goal = require('./goal')
   const facts = goal.goalFacts(bot, ctx)
   const opts = []
@@ -1915,7 +1952,7 @@ function genericAsk(bot, ctx, g, label, now, llm) {
   g.last = null
   const loop = llm ? null : pc.loopOf(g.history)
   // Loop seen last round and JEV did not escalate: escalate for it.
-  if (loop && g.loopAsked && stallLlmAvail(ctx, g)) {
+  if (loop && g.loopAsked && genLlmAvail(ctx, g)) {
     console.log(`stall escalate goal=${label} by=auto loop=${loop}`)
     llm = true
   }
@@ -1924,7 +1961,8 @@ function genericAsk(bot, ctx, g, label, now, llm) {
   if (opts.length === 0) {
     // Empty table (h0lo.4 no-option): log and back off. shortcut: no LLM here, the
     // stall planner needs option ids (brain.js stallPlan); add one once a primitive plan exists.
-    stallDecideLog(label, g, 'none', 'none', '?', `no-option ${diagnose(bot, ctx)}`, '')
+    const why = g.prepVerdicts ? require('./option-probes').ledger(g.prepVerdicts) : diagnose(bot, ctx)
+    stallDecideLog(label, g, 'none', 'none', '?', `no-option ${why}`, '')
     g.cooldownUntil = now + goalWatchdogMs()
     return
   }
@@ -1963,6 +2001,8 @@ function genericAsk(bot, ctx, g, label, now, llm) {
   if (llm) {
     g.llmUsed = true
     ask = () => Promise.resolve(ctx.brain.stallPlan(req)).then((p) => genericPlanAns(g, p, criteria))
+  } else if (opts.length === 1 && opts[0].row) {
+    ask = () => ({ step: opts[0].id, confidence: 1, source: 'only' }) // one feasible row: no JEV call
   } else if (queued.length > 0) {
     const next = queued.shift()
     ask = () => ({ step: next, confidence: null, source: 'llm-plan' })
@@ -1984,6 +2024,7 @@ function genericFallback(ctx, g, opts) {
   const pc = require('./plan-context')
   const tried = new Set(g.tried || [])
   const untried = opts.filter((o) => o.id !== pc.ESCALATE_ID && !tried.has(o.id) && o.id !== 'park')
+  if (opts[0]?.row) return untried[0] || null // probe rows: registry order
   return fallbackRank(genericKind(ctx), untried, g.history, ctx.step, null) || null
 }
 function genericConsume(bot, ctx, g, now) {
@@ -2002,7 +2043,7 @@ function genericConsume(bot, ctx, g, now) {
     log('none', 'moot:moved')
     return
   }
-  if (ans && ans.step === pc.ESCALATE_ID && stallLlmAvail(ctx, g)) {
+  if (ans && ans.step === pc.ESCALATE_ID && genLlmAvail(ctx, g)) {
     log(ans.step, 'escalate')
     genericAsk(bot, ctx, g, label, now, true)
     return
@@ -2014,7 +2055,7 @@ function genericConsume(bot, ctx, g, now) {
       : (typeof ans.conf === 'number' && ans.conf < TASK_PLAN_MIN_CONF) ? `low-confidence conf=${conf}` : null
   if (bad) {
     // A decision always acts: the LLM if still unspent, else the top untried option.
-    if (stallLlmAvail(ctx, g)) {
+    if (genLlmAvail(ctx, g)) {
       log(pc.ESCALATE_ID, `${bad} escalate`)
       genericAsk(bot, ctx, g, label, now, true)
       return
@@ -2035,9 +2076,11 @@ function genericConsume(bot, ctx, g, now) {
   const until = now + Math.min(goalCommitMs(), DEADLOCK_COMMIT_MAX_MS)
   g.cooldownUntil = until
   // The chosen block preempts the reflex: index.js skips enclosed/recover while this is live.
-  ctx.stallPreempt = { step: opt.id, until, wait: label.startsWith('wait:'), marks: ctx.progressMarks || 0 }
+  ctx.stallPreempt = { step: opt.id, until, wait: label.startsWith('wait:'), marks: ctx.progressMarks || 0, row: !!opt.row }
   try { require('./enclosed').reset(ctx) } catch (_) { /* reflex reset best-effort */ }
-  if (opt.source) pc.applySource(ctx, opt.source)
+  // A probe row starts through its executor in goal.decide's prep branch (fresh probe there).
+  if (opt.row) g.rowRun = { id: opt.id, at: now, until, done: castleDone(ctx) }
+  else if (opt.source) pc.applySource(ctx, opt.source)
   else ctx.taskPlanStep = opt.step
 }
 
