@@ -125,7 +125,7 @@ test('prod-score: prep ledger wait seconds per bot and tuple, native markers (qx
     L('10:05:01', 'castle access started steps=2 landing=1,2,3'),
     L('10:05:02', 'castle access finished'),
     L('10:05:03', 'share retreat outcome=done'),
-    L('10:05:04', 'goal step=equip prev=castle source=fsm fsm=equip why=guarded-quarry-pick menu=a'),
+    L('10:05:04', 'fleet prep pick craft started'),
     L('10:05:05', 'goal step=stockpile prev=castle source=fsm fsm=stockpile why=fleet-prep-inventory-full menu=a'),
     L('10:05:06', 'castle capacity bank approach arrived steps=3'),
   ].join('\n')
@@ -133,6 +133,20 @@ test('prod-score: prep ledger wait seconds per bot and tuple, native markers (qx
   assert.match(out, /prep: top=stone-reserve-met\|protected\|g\|no-route\|valid:130s,no-source\|protected\|g\|peer-builder\|valid:90s marks=quarry-rejoin:1,capacity-bank:1,pick-craft:1,wall-start:1,wall-finish:1,share-retreat:1,full-pack-bank:1/)
   assert.match(out, /prep A: stone-reserve-met\|protected\|g\|no-route\|valid:120s,no-source\|protected\|g\|peer-builder\|valid:90s/)
   assert.match(out, /prep B: stone-reserve-met\|protected\|g\|no-route\|valid:10s/)
+})
+
+test('prod-score: a prep wait ends on other work and runs across midnight', () => {
+  const P = 'fleet prep ledger bot=A state=exhausted reason=r prep=p gate=g wall=w root=valid alts=- component=1 stone=0/24 planks=0 pack=1/36'
+  const log = [
+    L('10:00:00', P),
+    L('10:00:05', 'decision source=goal-fsm action=castle sprint=false why=fleet-prep-wait'),
+    L('10:00:20', 'decision source=goal-fsm action=castlefetch sprint=false why=x'),
+    L('10:00:50', P),
+    L('23:59:30', P),
+    L('00:00:30', P, '2026-10-20'),
+  ].join('\n')
+  assert.match(score(log), /prep A: r\|p\|g\|w\|valid:170s/) // 20 until other work, 90 capped gap, 60 across midnight
+  assert.match(score(log, { day: true }), /== 2026-10-20[\s\S]*prep A: r\|p\|g\|w\|valid:60s/)
 })
 
 test('prod-score: choose line is zeroed without chooser lines', () => {

@@ -950,7 +950,7 @@ function reportPrepLedger(bot, ctx, result, blocker, alts) {
   const castle = require('./behaviours/castle')
   const prep = ctx.castlePrep, area = prep?.stoneWalkArea, p = bot.entity.position
   const feet = `${Math.floor(p.x)},${Math.floor(p.y)},${Math.floor(p.z)}`
-  const root = !area ? 'unknown' : !area.visited.size ? 'invalid:unwalkable-feet' : area.origin !== feet ? 'invalid:moved' : 'valid'
+  const root = !area ? 'unknown' : !area.visited.size ? 'invalid:unwalkable-feet' : area.origin !== feet && !area.visited.has(feet) ? 'invalid:moved' : 'valid'
   const classes = `state=${result.state} reason=${result.reason} prep=${blocker?.prep || 'none'} gate=${blocker?.gate || 'none'}` +
     ` wall=${prep?.wallDenial || 'unread'} root=${root} alts=${alts || '-'}`
   const now = Date.now(), last = prepLedgers.get(ctx)
@@ -3658,6 +3658,7 @@ function choosePrepPick(bot, ctx, facts, prev, finished, text, result) {
   applyChoice(bot, ctx, facts, { step: 'equip', source: 'fleet-prep-pick', fsm: 'equip' }, prev, finished, 'guarded-quarry-pick', text)
   ctx.equip ||= {}
   ctx.equip.quarryPick = { source, safe }
+  console.log('fleet prep pick craft started')
   ctx.idleWhy = null
   return { action: 'equip', sprint: false, source: 'goal-fsm' }
 }
@@ -3964,7 +3965,7 @@ async function decide(bot, ctx, timing) {
     }
     // Every alternate above returned nothing this tick; name why from values already in hand.
     const alts = [`supply:no:${prepResult?.reason || 'unread'}`,
-      `pick:no:${capacityOrder ? 'capacity-order' : prepResult?.reason === 'no-guarded-pickaxe' ? 'unplanned' : 'has-pick'}`,
+      `pick:no:${capacityOrder ? 'capacity-order' : prepResult?.reason === 'no-guarded-pickaxe' ? 'unplanned' : 'not-checked'}`,
       `bank:no:${capacityOrder ? 'capacity-order' : prepResult?.state !== 'exhausted' ? 'not-exhausted' : 'unavailable'}`,
       `wall:${ctx.castlePrep?.wallDenial === 'offer' ? 'yes' : `no:${ctx.castlePrep?.wallDenial || 'unread'}`}`,
       `departure:${ctx.castlePrep?.departure ? 'yes' : 'no'}`].join(',')

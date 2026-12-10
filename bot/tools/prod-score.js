@@ -19,7 +19,7 @@ const PREP_GAP_MS = 90 * 1000
 const PREP_MARKS = {
   'quarry-rejoin': /^castle quarry: rejoining /,
   'capacity-bank': /^castle capacity bank approach arrived /,
-  'pick-craft': /^goal step=\S+ .*\bwhy=guarded-quarry-pick\b/,
+  'pick-craft': /^fleet prep pick craft started$/,
   'wall-start': /^castle access started /,
   'wall-finish': /^castle access finished$/,
   'share-retreat': /^share retreat outcome=/,
@@ -31,23 +31,30 @@ const top = (o, n) => Object.entries(o).sort((a, b) => b[1] - a[1]).slice(0, n).
 const secs = (o, n) => Object.entries(o).sort((a, b) => b[1] - a[1]).slice(0, n).map(([k, v]) => `${k}:${Math.round(v)}s`).join(',') || 'none'
 const pct =(n, t) => (t ? Math.round((n / t) * 100) : 0)
 
-function scoreBlock(label, rows, carryN, lastN) {
+function scoreBlock(label, rows, carryN, lastN, prepLast = {}) {
   resetSeen()
   const a = { placed: [], ticks: [], share: {}, active: false, legs: 0, stone: 0, blocks: 0, wall: 0, dead: 0, fin: 0, skillRun: 0, skillBan: 0, dig: 0, walk: 0, stall: 0, miss: 0, slow: 0, deaths: 0, choose: { calls: 0, regime: {}, outcome: {}, steps: {}, needs: {}, errs: {}, done: 0, failed: 0, replaced: 0, durs: [] } }
   if (carryN != null) a.placed.push({ at: rows[0].at, n: carryN }) // a day without a change prints no castle line
-  const prep = { bots: {}, tuples: {}, last: {}, marks: Object.fromEntries(Object.keys(PREP_MARKS).map(k => [k, 0])) }
+  const prep = { bots: {}, tuples: {}, last: prepLast, marks: Object.fromEntries(Object.keys(PREP_MARKS).map(k => [k, 0])) }
   for (const { at, msg } of rows) {
     // qxql.127.14: a ledger line holds until the bot's next one, capped past the heartbeat.
     const pl = /^fleet prep ledger bot=(\S+) state=\S+ reason=(\S+) prep=(\S+) gate=(\S+) wall=(\S+) root=(\S+)/.exec(msg)
+    const close = b => {
+      const prev = prep.last[b]
+      if (!prev) return
+      const s = Math.min(at - prev.at, PREP_GAP_MS) / 1000
+      prep.bots[b] ||= {}
+      prep.bots[b][prev.tuple] = (prep.bots[b][prev.tuple] || 0) + s
+      prep.tuples[prev.tuple] = (prep.tuples[prev.tuple] || 0) + s
+      delete prep.last[b]
+    }
     if (pl) {
-      const prev = prep.last[pl[1]]
-      if (prev) {
-        const s = Math.min(at - prev.at, PREP_GAP_MS) / 1000
-        prep.bots[pl[1]] ||= {}
-        prep.bots[pl[1]][prev.tuple] = (prep.bots[pl[1]][prev.tuple] || 0) + s
-        prep.tuples[prev.tuple] = (prep.tuples[prev.tuple] || 0) + s
-      }
+      close(pl[1])
       prep.last[pl[1]] = { at, tuple: pl.slice(2).join('|') }
+    } else if (/^decision source=/.test(msg) && !/\bwhy=fleet-prep-wait\b/.test(msg)) {
+      // Decision lines carry no bot name: only a single-bot log can end a wait on one.
+      const open = Object.keys(prep.last)
+      if (open.length === 1) close(open[0])
     }
     for (const [k, re] of Object.entries(PREP_MARKS)) if (re.test(msg)) prep.marks[k]++
     if (msg.startsWith('spawned as ')) seen.leg = null // v2 restart: an open leg died with the process
@@ -170,9 +177,10 @@ function score(text, { day = false } = {}) {
     groups.get(key).push({ at: Date.parse(`${m[1]}T${m[2]}Z`), msg: m[3] })
   }
   let carry = null
+  const prepLast = {} // an open prep wait runs on into the next day block
   return [...groups].map(([k, rows]) => {
     const lastN = {}
-    const out = scoreBlock(k, rows, carry, lastN)
+    const out = scoreBlock(k, rows, carry, lastN, prepLast)
     carry = lastN.n != null ? lastN.n : carry // the last printed n (a regress lowers it)
     return out
   }).join('\n')
