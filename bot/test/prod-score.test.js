@@ -180,9 +180,14 @@ test('prod-score: decision tier shares and LLM tokens by use (8hpy.3)', () => {
     s('10:00:06', 'llm choose regime=no-order trigger=idle outcome=ok plan=gather>craft need="wood" why="x" situation="y" tokens=100/20 ms=5 err=""'),
     s('10:00:07', 'llm order end text="choose work: wood" result=done dur=30s'),
     s('10:00:08', 'llm order by=Owner text="bring me x" outcome=ok plan=a tokens=50/10 ms=9'),
+    s('10:00:09', 'llm call use=choose tokens=100/20'),
+    s('10:00:10', 'llm call use=orders tokens=50/10'),
+    s('10:00:11', 'llm call use=escalation tokens=30/5'),
+    s('10:00:12', 'llm call use=stall tokens=7/3'),
   ].join('\n'))
-  assert.match(out, /tier: decisions=5 fsm:0 jev:40 llm:40 none:20 escalations=1/)
-  assert.match(out, /llm tokens: total=180 by-use=choose:120\(1 calls\),orders:60\(1 calls\) needs-done\/choose-call=1\.00 tokens\/need=120/)
+  assert.match(out, /tier: decisions=5 jev:40 llm:40 none:20 escalations=1/)
+  assert.doesNotMatch(out, /fsm:/)
+  assert.match(out, /llm tokens: total=225 by-use=choose:120\(1 calls\),orders:60\(1 calls\),escalation:35\(1 calls\),stall:10\(1 calls\) needs-done\/choose-call=1\.00 tokens\/need=120/)
 })
 
 test('prod-score: choose line is zeroed without chooser lines', () => {

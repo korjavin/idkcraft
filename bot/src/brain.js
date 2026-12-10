@@ -345,6 +345,7 @@ async function llmCall({ use, apiKey, body, signal, fetchFn }) {
   metrics.llmTokens.inc({ dir: 'in', use }, tin)
   metrics.llmTokens.inc({ dir: 'out', use }, tout)
   llmSpend.push({ t: Date.now(), n: tin + tout, use })
+  console.log(`llm call use=${use} tokens=${tin}/${tout}`) // prod-score reads this; never the key or prompt
   return data
 }
 

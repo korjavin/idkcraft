@@ -8,7 +8,7 @@
 
 const { describe, it, beforeEach, afterEach } = require('node:test')
 const assert = require('node:assert/strict')
-const { llmPlanner, llmTokensPerHour, resetLlmBudget, LLM_MODEL } = require('../src/brain')
+const { llmCall, llmPlanner,llmTokensPerHour, resetLlmBudget, LLM_MODEL } = require('../src/brain')
 const metrics = require('../src/metrics')
 const taskMod = require('../src/task')
 const { createTicker } = require('../src/index')
@@ -65,6 +65,11 @@ describe('llm budget (vf8e.5)', () => {
     assert.equal(llmTokensPerHour({ LLM_TOKENS_PER_HOUR: '0' }), 0)
     assert.equal(llmTokensPerHour({ LLM_TOKENS_PER_HOUR: '5000' }), 5000)
     assert.equal(llmTokensPerHour({ LLM_TOKENS_PER_HOUR: 'lots' }), 200000)
+  })
+
+  it('logs one `llm call use= tokens=in/out` line per paid call, no key or prompt', async () => {
+    await llmCall({ use: 'escalation', apiKey: 'sekret', body: { prompt: 'secret prompt' }, fetchFn: messagesFetch({ n: 0 }) })
+    assert.deepEqual(lines, ['llm call use=escalation tokens=600/30'])
   })
 
   it('usage counted; the N+1th call in the window is skipped with outcome budget, logged once', async () => {
