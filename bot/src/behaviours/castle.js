@@ -4071,13 +4071,16 @@ function far(bot, ctx, st, c, reach, now) {
   // stage): fast-yield now, or advance the last cell's ladder one stage.
   // A young access window (reach.js) holds: no noPath/strike escalation, the goal re-issues.
   const hold = !!f.build && access.holding(ctx, c, now)
-  if (!hold && upkeepKind(st, c) && ctx.castleGoalIdx === c.idx && ctx.lastPathStatus === 'noPath') f.n = Math.max(f.n, STRIKES)
+  // h0lo.34: a fleet cell yields to another stance anyway (below); two
+  // reapproach ticks after noPath only stood ~4 s per dead cell (prod diag5).
+  if (!hold && (upkeepKind(st, c) || st.fleetProject) && ctx.castleGoalIdx === c.idx && ctx.lastPathStatus === 'noPath') f.n = Math.max(f.n, STRIKES)
   ctx.castleGoalIdx = -1
   try {
-    const act = hold ? 'access-build' : f.n < STRIKES ? `reapproach#${f.n}` : !f.build && !c.prep ? 'access-build' : !f.dig ? 'dig-approach' : !f.step ? 'step-approach' : 'strike'
+    const act = hold ? 'access-build' : f.n < STRIKES ? `reapproach#${f.n}` : st.fleetProject ? 'yield' : !f.build && !c.prep ? 'access-build' : !f.dig ? 'dig-approach' : !f.step ? 'step-approach' : 'strike'
     console.log(`approach target=${c.x},${c.y},${c.z} stand=${bp.x.toFixed(1)},${bp.y.toFixed(1)},${bp.z.toFixed(1)} path=${ctx.lastPathStatus || 'none'} inReach=false dist=${dist.toFixed(1)} -> action=${act}`)
   } catch (_) { /* log best-effort */ }
   if (hold) { ctx.lastPathStatus = null; return true }
+  if (f.n < STRIKES) require('../wait').wait(ctx, 'castle-approach', 5_000, now)
   if (f.n >= STRIKES) {
     // The solo access ladder can tunnel through freshly laid plan cells.
     // On the shared site yield this target and let another stance try.
