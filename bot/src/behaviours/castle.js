@@ -2136,7 +2136,8 @@ function relocateStance(bot, ctx, st, access, policy, now) {
     land = stoneStance.connected(bot, {}, to, safeStoneStand, s, { w, d })
     lands.push(land)
     const none = new Set()
-    return (land.works = cells.sort((a, b) => to.distanceTo(a) - to.distanceTo(b)).slice(0, 64)
+    const held = c => { const h = st.blocked?.[bkey(st, c.idx)]; return h?.retired || h?.until > now } // as the course picker
+    return (land.works = cells.filter(c => !held(c)).sort((a, b) => to.distanceTo(a) - to.distanceTo(b)).slice(0, 64)
       .some(c => stoneStance.nearest(bot, land, to, c, p => independentStoneStand(bot, st, c, p, none))))
   }
   let best = null
@@ -2164,7 +2165,7 @@ function relocateStance(bot, ctx, st, access, policy, now) {
     const cost = p => p.distanceTo(pos) + 3 * Math.max(0, p.y - feetY)
     found.sort((a, b) => cost(a) - cost(b))
     const usable = found.slice(0, 8).filter(p => landingWorks(p, unfinished[side])).slice(0, 4)
-    if (!usable.length) { tried.add(side); continue } // no stance there: never walk it
+    if (!usable.length) continue // no stance there: not walked; rescanned after RELOCATE_RECHECK_MS
     const to = usable[fleetCastle.memberIndex(bot) % usable.length] // co-workers spread over near cells
     const c = Math.round(cost(to))
     if (!best || gain > best.gain || c < best.cost) best = { to, side, gain, cost: c, size: area.visited.size }
