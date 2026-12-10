@@ -1215,6 +1215,19 @@ function fleetPrepChoice(bot, ctx, st, list, now, measure = readUntimed) {
   const access = accessRecord.snapshot(bot, st)
   const job = access.jobs.find(j => j.owner === bot.username)
   const reserved = access.reserved
+  const policy = capPermit.read(bot, st)
+  const walk = ctx.fleetCastleWalk
+  const goal = bot.pathfinder?.goal
+  const ownsBedEdge = walk?.bedSupport && walk.goal === goal && walk.project === st && walk.gen === stepGen(ctx)
+  const bedEdge = pos?.floored && bot.entity.onGround === true && stoneStance.bedEdgeContact(bot, pos)
+  if (bedEdge || ownsBedEdge) {
+    // The fractional pose and its landing cannot root a construction
+    // component. Let the dedicated step finish before selecting other work.
+    if (ctx.castlePrep) ctx.castlePrep.departure = null
+    const departure = bedEdge && !job && (!goal || ownsBedEdge) && bedDepartureAllowed(bot, ctx, st) &&
+      !(ctx.castlePrep?.departureRetryAt > now) ? projectDeparture(bot, ctx, access, policy, ownsBedEdge ? walk : null, true) : null
+    return { cell: null, bedEdge: true, departure, bedDeparture: !!departure, cells: list }
+  }
   const candidates = list.filter(c => {
     const key = `${c.x},${c.z}`
     if (columns.has(key)) return false
@@ -1222,7 +1235,6 @@ function fleetPrepChoice(bot, ctx, st, list, now, measure = readUntimed) {
     return true
   }).sort((a, b) => rank[a.prep] - rank[b.prep] || distance(a) - distance(b))
   const guard = { ...ctx, castle: st, castleClear: false, castleSill: false, recovery: false }
-  const policy = capPermit.read(bot, st)
   const pinned = ctx.fleetCastleWalk?.cap
   const keep = pinned?.project === st && pinned.gen === stepGen(ctx) ? pinned.cell.idx : ctx.castleCell?.idx
   const index = candidates.findIndex(c => c.idx === keep)
@@ -1315,16 +1327,13 @@ function fleetPrepChoice(bot, ctx, st, list, now, measure = readUntimed) {
     else if (!existingWait) reason = 'no verified optional fill stance'
   }
   const demand = offer ? 'stone' : independent?.cell?.kind
-  const walk = ctx.fleetCastleWalk
-  const goal = bot.pathfinder?.goal
   const supportDeparture = ctx.castlePrep?.departure
-  const edgeBed = !!supportDeparture?.bedSupport
-  const bedDeparture = !!supportDeparture && bedDepartureAllowed(bot, ctx, st) &&
+  const bedDeparture = !demand && !!supportDeparture && bedDepartureAllowed(bot, ctx, st) &&
     (!goal || (walk?.bedDeparture && walk.goal === goal && walk.project === st && walk.gen === stepGen(ctx))) &&
-    (edgeBed || (!demand && /_bed$/.test(nameAt(bot, pos.floored()) || '')))
+    /_bed$/.test(nameAt(bot, pos.floored()) || '')
   const demandedDeparture = demand && !independent?.packCraft && !independent?.continuingCraft &&
     (offer?.funded || independent?.funded || !fetchHeld(ctx, demand, now))
-  const departure = waiting && !job && (bedDeparture || (!edgeBed && demandedDeparture)) ? supportDeparture : null
+  const departure = waiting && !job && (bedDeparture || demandedDeparture) ? supportDeparture : null
   return { cell: null, waiting, reason, independent, job, offer, hooks, departure, bedDeparture, access, policy, cells: list }
 }
 
@@ -1957,11 +1966,11 @@ function constructionWalkStand(bot, ctx, access, policy, estates, ordinary = pla
   }
 }
 
-function projectDeparture(bot, ctx, access, policy, walk) {
+function projectDeparture(bot, ctx, access, policy, walk, bedEdge = false) {
   const pos = walk?.from || bodyPos(bot)
   if (!pos?.floored || (!walk && bot.entity.onGround !== true) || bot.isSleeping || access.error || policy?.error) return null
-  const bed = stoneStance.bedEdgeContact(bot, pos)
-  if (walk?.bedSupport && (!bed || bed.state !== walk.bedSupport.state || !bed.p.equals(walk.bedSupport.p))) return null
+  const bed = bedEdge && stoneStance.bedEdgeContact(bot, pos)
+  if ((bedEdge && !bed) || (walk?.bedSupport && (!bed || bed.state !== walk.bedSupport.state || !bed.p.equals(walk.bedSupport.p)))) return null
   if (!bed && safeStoneStand(bot, pos.floored())) return null
   const nearby = othersOnly(bot), estates = {}
   const clear = (p, transit = false, occupiedSupport = false) => {
@@ -3310,6 +3319,11 @@ function menuWord(bot, ctx, now, measure) {
     noteVisit(bot, ctx, st, now)
     let r = peek(bot, st, now, ctx, measure)
     if (ctx.fleetCastleWalk?.departure && !ctx.fleetCastleWalk.supply && continuingDeparture(bot, ctx, st, r, now)) return 'clear'
+    if (r.bedEdge) {
+      ctx.castleWord = { word: r.departure ? 'clear' : 'blocked', prepWait: true }
+      if (!r.departure) st.status = 'prep blocked: bed edge departure unavailable'
+      return ctx.castleWord.word
+    }
     if (st.fleetProject && st.phase === 'prep' && r.waiting) {
       const local = r.independent
       reportPrepWait(bot, st, r.waiting, r.reason, local)
@@ -3341,7 +3355,7 @@ function menuWord(bot, ctx, now, measure) {
       } }
       if (!r.job && ctx.castlePrep?.unknown === 0) {
         ctx.castleWord.prepSupply = true
-        if (!ctx.castlePrep.departure?.bedSupport) ctx.castleWord.departure = ctx.castlePrep.departure
+        ctx.castleWord.departure = ctx.castlePrep.departure
       }
       return 'blocked'
     }
@@ -5403,14 +5417,14 @@ function continuingDeparture(bot, ctx, st, choice, now) {
       ['x', 'z'].some(k => p[k] < Math.min(w.from[k], to[k] + 0.5) - 0.3 || p[k] > Math.max(w.from[k], to[k] + 0.5) + 0.3)) return false
   const destination = new Vec3(to.x, to.y, to.z)
   return blockSignature(bot, w.from.floored()) === w.contact && blockSignature(bot, destination.offset(0, -1, 0)) === w.floor &&
-    !!projectDeparture(bot, ctx, accessRecord.snapshot(bot, st), capPermit.read(bot, st), w)
+    !!projectDeparture(bot, ctx, accessRecord.snapshot(bot, st), capPermit.read(bot, st), w, !!w.bedSupport)
 }
 
 function arrivedDeparture(bot, ctx, st, w) {
   const p = bodyPos(bot)
   return p && bot.entity.onGround === true && Math.abs(p.y - w.goal.y) < 0.02 && p.floored().equals(w.goal) &&
     w.goal === bot.pathfinder.goal && blockSignature(bot, p.floored().offset(0, -1, 0)) === w.floor &&
-    !!projectDeparture(bot, ctx, accessRecord.snapshot(bot, st), capPermit.read(bot, st), w)
+    !!projectDeparture(bot, ctx, accessRecord.snapshot(bot, st), capPermit.read(bot, st), w, !!w.bedSupport)
 }
 
 // A projected quarry entrance may fund this one no-edit move. Only the
@@ -5859,7 +5873,7 @@ function castle(bot, ctx, _target, _state, measure = readUntimed) {
   if (st.phase === 'prep') {
     let list = measure('prep_targets', () => prepTargets(bot, ctx, st, now))
     let choice = st.fleetProject && fleetPrepChoice(bot, ctx, st, list, now, measure)
-    if (choice && !choice.cell && !choice.waiting && !ctx.castlePrep.unknown && ctx.castlePrep.at !== now) {
+    if (choice && !choice.bedEdge && !choice.cell && !choice.waiting && !ctx.castlePrep.unknown && ctx.castlePrep.at !== now) {
       // A site can change after the cached scan. Verify before claiming ready.
       list = measure('prep_targets', () => prepTargets(bot, ctx, st, now, true))
       choice = fleetPrepChoice(bot, ctx, st, list, now, measure)
@@ -5881,6 +5895,7 @@ function castle(bot, ctx, _target, _state, measure = readUntimed) {
       walkFromSupport(bot, ctx, st, choice.departure, now, choice.bedDeparture)
       return
     }
+    if (choice?.bedEdge) return
     if (choice && bot.supportsGuardedDig === true) {
       const job = choice.job
       if (choice.offer || (job && !job.error && job.owner === bot.username && job.mode !== 'finished')) {

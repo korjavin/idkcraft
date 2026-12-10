@@ -222,6 +222,45 @@ for (const obstacle of ['no bed contact', 'occupied landing', 'missing lower flo
   })
 }
 
+test('a funded castle cannot route from a bed edge until its owned departure arrives', async t => {
+  const f = bedEdgeWorld(t)
+  f.bot.inventory.items = () => [
+    { name: 'diamond_pickaxe', count: 1 }, { name: 'stone_sword', count: 1 },
+    { name: 'bread', count: 16 }, { name: 'cobblestone', count: 120 },
+  ]
+  const target = [...f.at.values()].find(c => c.kind === 'stone' && c.dy === 1 && c.x >= f.edge.x + 7 && c.z === f.edge.z)
+  assert.ok(target)
+  for (const cell of f.at.values()) if (cell.kind === 'stone' && cell.idx !== target.idx) {
+    f.st.blocked[f.st.blueprintVersion + ':' + cell.idx] = { until: Infinity }
+  }
+  f.put(new Vec3(target.x, target.y - 1, target.z), 'cobblestone')
+
+  f.bot.targetDigBlock = { position: f.pos(6, 0, 5), name: 'dirt' }
+  assert.equal(await f.tick(), 'castle')
+  assert.ok(!f.ctx.fleetCastleWalk)
+  assert.ok(!f.bot.pathfinder.goal)
+  assert.equal(f.ctx.castlePrep.departure, null)
+  assert.ok(!f.ctx.castlePrep.stoneWalkArea)
+
+  f.bot.targetDigBlock = null
+  assert.equal(await f.tick(), 'castle')
+  const walk = f.ctx.fleetCastleWalk
+  assert.ok(walk?.bedSupport)
+  assert.deepEqual([walk.goal.x, walk.goal.y, walk.goal.z], [f.landing.x, f.landing.y, f.landing.z])
+  assert.equal(f.ctx.castlePrep.departure, null)
+  f.feet(f.landing)
+  assert.equal(await f.tick(), 'castle')
+  assert.equal(f.ctx.fleetCastleWalk, null)
+  assert.equal(f.bot.pathfinder.goal, null)
+
+  assert.equal(await f.tick(), 'castle')
+  assert.equal(f.ctx.fleetCastleWalk?.stone, target.idx)
+  assert.equal(f.ctx.fleetCastleWalk.goal, f.bot.pathfinder.goal)
+  assert.equal(f.bot.blockAt(f.bed).name, 'black_bed')
+  assert.deepEqual(f.digs, [])
+  assert.deepEqual(f.placed, [])
+})
+
 for (const stop of ['changed contact bed', 'flat order']) {
   test('a ' + stop + ' cancels the exact bed edge waypoint', async t => {
     const f = bedEdgeWorld(t)
