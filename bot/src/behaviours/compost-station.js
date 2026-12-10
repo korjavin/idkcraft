@@ -29,6 +29,8 @@ function bankBlock(bot, p) {
 }
 
 function stationSpace(bot, ctx, st, at) {
+  const castle = require('./castle')
+  if (castle.onDoorPath(st, at.x, at.z)) return false
   const p = bot.entity.position.floored()
   const feet = bot.blockAt(p)
   const covered = CLEAR_FLORA.has(feet?.name) && feet.boundingBox === 'empty' && feet.shapes?.length === 0 &&
@@ -39,7 +41,7 @@ function stationSpace(bot, ctx, st, at) {
   if (access.error || permit?.error) return false
   const reserved = q => access.reserved.has(xyz(q)) || permit?.columns.has(`${q.x},${q.z}`)
   return ![at.minus(UP), at, at.plus(UP), p, p.plus(UP)].some(reserved) &&
-    !require('./castle').savedEstateDeny(bot, ctx, at, {})
+    !castle.savedEstateDeny(bot, ctx, at, {})
 }
 
 function placement(bot, ctx, st, at) {
@@ -135,13 +137,12 @@ async function provision(bot, ctx, st, bank, at, floor, previous, planOf, plan, 
 
 function prepareSharedCompost(bot, ctx, bankAt, planOf) {
   const gen = stepGen(ctx), st = ctx.castle
-  if (!st?.fleetId || !active(bot, ctx, gen) || typeof bot.canSeeBlock !== 'function' ||
-      !hasOrganicSurplus(bot, planOf(bot, ctx))) return null
+  if (!st?.fleetId || !active(bot, ctx, gen) || typeof bot.canSeeBlock !== 'function') return null
   const bank = vec(bankAt)
   if (!blueprint.onSite(st, bank, 16, 8)) return null
   const b = bankBlock(bot, bank), state = records.snapshot(bot, st)
   if (!b || state.error) return null
-  const last = state.last
+  let last = state.last
   if (last?.status === 'pending') {
     records.expire(bot, st, last)
     return null
@@ -153,14 +154,19 @@ function prepareSharedCompost(bot, ctx, bankAt, planOf) {
     if (live.name === 'composter') {
       const allowed = p => {
         const now = records.snapshot(bot, st).last
-        return ctx.castle === st && now?.status === 'placed' && now.claim.id === last.claim.id && records.same(p, at) &&
-          records.same(bank, now.claim.bank) && bankBlock(bot, bank)?.stateId === now.claim.bankState &&
+        if (ctx.castle !== st || now?.status !== 'placed' || now.claim.id !== last.claim.id || !records.same(p, at)) return false
+        if (bot.blockAt(at)?.name !== 'composter') { records.retire(bot, st, now); return false }
+        return records.same(bank, now.claim.bank) && bankBlock(bot, bank)?.stateId === now.claim.bankState &&
           bot.blockAt(at.minus(UP))?.stateId === now.claim.floorState && stationSpace(bot, ctx, st, at)
       }
       return prepareComposting(bot, ctx, planOf, { at, allowed })
     }
+    records.retire(bot, st, last)
+    const current = records.snapshot(bot, st)
+    if (current.last?.claim.id !== last.claim.id || current.last.status !== 'retired') return null
+    last = current.last
   }
-  if (attempted.get(ctx) === gen || !isOwnStoragePlacement(bot, ctx, b) ||
+  if (attempted.get(ctx) === gen || !isOwnStoragePlacement(bot, ctx, b) || !hasOrganicSurplus(bot, planOf(bot, ctx)) ||
       typeof bot.placeBlock !== 'function' || typeof bot.equip !== 'function') return null
   const target = OFFSETS.map(([x, z]) => bank.offset(x, 0, z)).find(p => placement(bot, ctx, st, p))
   if (!target) return null

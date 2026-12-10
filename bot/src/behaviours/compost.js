@@ -69,11 +69,11 @@ function readLevel(bot, at) {
 function usable(bot, ctx, at, shared) {
   const pose = bot.entity.position
   const distance = Math.hypot(pose.x - at.x - 0.5, pose.y + (bot.entity.eyeHeight ?? 1.62) - at.y - 0.5, pose.z - at.z - 0.5)
-  if (distance > INTERACT_REACH) return null
+  if (distance > INTERACT_REACH || (shared && !shared.allowed(at))) return null
   const state = readLevel(bot, at)
   // The footprint authorizes work in the area. The placement ledger
   // separately establishes permission to use this particular station.
-  return state && (shared ? shared.allowed(at) : permitted(bot, ctx, at) && isOwnComposter(bot, ctx, state.block)) &&
+  return state && (shared || (permitted(bot, ctx, at) && isOwnComposter(bot, ctx, state.block))) &&
     bot.canSeeBlock(state.block) ? state : null
 }
 

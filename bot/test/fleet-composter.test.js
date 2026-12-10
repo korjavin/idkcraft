@@ -38,7 +38,7 @@ function project(t) {
     fs.rmSync(dir, { recursive: true, force: true })
   })
 
-  async function worker({ name = 'BuilderA', blocks = floor(), anchor, inventory = [], recipes } = {}) {
+  async function worker({ name = 'BuilderA', blocks = floor(), anchor, inventory = [], recipes, site = new Vec3(8, 64, 8), rot = 0 } = {}) {
     const transport = new FakeTransport({
       pos: { x: 5.5, y: 64, z: 12.5, yaw: 0, pitch: 0, onGround: true },
       blocks, inventory, recipes,
@@ -50,7 +50,7 @@ function project(t) {
     const bot = new BaritoneBot(transport, { Vec3, registry, username: name })
     await bot.start({ pollMs: 0 })
     t.after(() => bot.stop())
-    anchor ||= fleet.publish(bot, fleet.begin(bot), { site: new Vec3(8, 64, 8), rot: 0, blueprintVersion: 50003 })
+    anchor ||= fleet.publish(bot, fleet.begin(bot), { site, rot, blueprintVersion: 50003 })
     const ctx = { work: true, step: 'stockpile', stepStatus: 'running', body: { owner: 'work' },
       castle: { ...anchor, phase: 'prep', siteChest: bank }, claimedTable: table, lastGoalKey: `stockpile-site:${key(bank)}` }
     trackPlaced(bot, ctx)
@@ -141,6 +141,59 @@ test('a replaced station can be replaced at a different safe site without overwr
   assert.notEqual(last.claim.id, first.id)
   assert.notDeepEqual(last.claim.at, first.at)
   assert.equal(a.bot.blockAt(new Vec3(x, y, z)).name, 'dirt')
+})
+
+test('a peer with no building supplies retires a witnessed loss and an unrelated replacement stays untrusted', async t => {
+  const f = project(t)
+  const a = await f.worker({ inventory: [wire(36, 'chest'), wire(37, 'composter'), wire(38, 'leaf_litter')] })
+  await buildBank(a)
+  await a.tick()
+  const { claim } = records.snapshot(a.bot, a.ctx.castle).last
+  const at = new Vec3(claim.at.x, claim.at.y, claim.at.z)
+  const lost = { ...a.transport.state.blocks }
+  delete lost[key(at)]
+  const b = await f.worker({ name: 'BuilderB', anchor: a.anchor, blocks: lost, inventory: [wire(36, 'bone', 8)] })
+  const blockAt = b.bot.blockAt.bind(b.bot)
+  b.bot.blockAt = p => at.equals(p) ? null : blockAt(p)
+  await b.tick()
+  assert.equal(records.snapshot(b.bot, b.ctx.castle).last.status, 'placed', 'unreadable station cannot retire proof')
+
+  b.bot.blockAt = blockAt
+  b.ctx.stepStatus = 'running'
+  b.ctx.stepGen = 1
+  b.transport.state.inventory.push(wire(37, 'bone', 8))
+  b.transport.inject('inventory.update', { slot: 37, item: wire(37, 'bone', 8), selected: 0 })
+  await b.tick()
+  assert.equal(records.snapshot(b.bot, b.ctx.castle).last.status, 'retired')
+  assert.equal(b.ctx.stepStatus, 'done', 'ordinary banking still completes')
+  assert.equal(b.transport.state.placeLog, undefined)
+
+  const reboot = await f.worker({ name: 'BuilderB', anchor: a.anchor, blocks: { ...lost, [key(at)]: 'composter' },
+    inventory: [wire(36, 'leaf_litter')] })
+  await reboot.tick()
+  assert.equal(reboot.transport.state.blockInteracts, undefined)
+  assert.equal(reboot.transport.state.placeLog, undefined)
+  assert.equal(records.snapshot(reboot.bot, reboot.ctx.castle).last.status, 'retired')
+  assert.equal(reboot.ctx.stepStatus, 'done')
+})
+
+test('a clear outside-footprint entrance lane is skipped when choosing the station', async t => {
+  const f = project(t)
+  const a = await f.worker({ site: new Vec3(11, 64, -12), rot: 3,
+    inventory: [wire(36, 'chest'), wire(37, 'composter'), wire(38, 'leaf_litter')] })
+  await buildBank(a)
+  const lane = bank.offset(1, 0, 0)
+  const castle = require('../src/behaviours/castle')
+  const blueprint = require('../src/castle')
+  const st = a.ctx.castle
+  assert.equal(castle.onDoorPath(st, lane.x, lane.z), true)
+  assert.equal(blueprint.inFootprint(st, lane), false)
+  assert.equal(a.bot.blockAt(lane).name, 'air')
+  await a.tick()
+  const { last } = records.snapshot(a.bot, st)
+  assert.equal(last?.status, 'placed')
+  assert.equal(castle.onDoorPath(st, last.claim.at.x, last.claim.at.z), false)
+  assert.equal(a.bot.blockAt(lane).name, 'air')
 })
 
 test('stockpile never provisions or uses an unverified bank or composter', async t => {

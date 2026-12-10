@@ -29,7 +29,7 @@ function valid(claim, st) {
     Number.isSafeInteger(claim.bankState) && Number.isSafeInteger(claim.floorState)
 }
 
-// Each immutable claim and its owner-written result have their own atomic
+// Each immutable claim, result, and witnessed retirement has an atomic
 // link. Concurrent publishers must win the same predecessor's next slot.
 function snapshot(bot, st) {
   if (!fleet.isCurrent(bot, st)) return { error: true }
@@ -44,7 +44,9 @@ function snapshot(bot, st) {
       const result = read(file + '.result')
       if (result && (result.id !== claim.id || result.owner !== claim.owner ||
           !['placed', 'cancelled'].includes(result.status))) return { error: true }
-      last = { claim, status: result?.status || 'pending', file }
+      const retired = result?.status === 'placed' && read(file + '.retired')
+      if (retired && retired.id !== claim.id) return { error: true }
+      last = { claim, status: retired ? 'retired' : result?.status || 'pending', file }
       file = base + '.after-' + claim.id
     }
   } catch (_) { /* unreadable shared state never grants permission */ }
@@ -64,7 +66,7 @@ function link(file, value) {
 
 function claim(bot, st, previous, proposal) {
   const state = snapshot(bot, st)
-  if (state.error || state.last?.status === 'pending' ||
+  if (state.error || (state.last && !['cancelled', 'retired'].includes(state.last.status)) ||
       state.last?.claim.id !== previous?.claim.id || state.last?.status !== previous?.status) return null
   const record = {
     ...Object.fromEntries(binding.map(k => [k, st[k]])), ...proposal, site: st.site,
@@ -94,4 +96,13 @@ function expire(bot, st, previous) {
   return link(last.file + '.result', { id: last.claim.id, owner: last.claim.owner, status: 'cancelled' })
 }
 
-module.exports = { snapshot, claim, pending, finish, expire, same }
+function retire(bot, st, previous) {
+  const { last } = snapshot(bot, st)
+  if (!last || last.claim.id !== previous.claim.id || last.status !== 'placed') return false
+  const p = last.claim.at
+  const live = bot.blockAt(new Vec3(p.x, p.y, p.z))
+  if (!Number.isSafeInteger(live?.stateId) || typeof live.name !== 'string' || live.name === 'composter') return false
+  return link(last.file + '.retired', { id: last.claim.id })
+}
+
+module.exports = { snapshot, claim, pending, finish, expire, retire, same }
