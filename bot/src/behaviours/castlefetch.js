@@ -28,6 +28,7 @@ const { ordinaryStorageWork } = require('./packroom')
 const acquireMod = require('./acquire')
 const ladder = require('../source-ladder')
 const danger = require('../danger')
+const unreachable = require('../unreachable')
 const { countItems } = require('../perception')
 const { canBreak, clearGoal, denyReason, logDeny, protectedReason } = require('./util')
 const { cacheReady } = require('../bridge/mine')
@@ -1165,6 +1166,9 @@ function pickChest(bot, ctx, f, kind) {
   for (const c of cands) {
     const k = `${c.at.x},${c.at.y},${c.at.z}`
     if (tried.has(k)) continue
+    // h0lo.35: a chest the shared noPath tick marked unreachable is skipped
+    // (TTL), so the next leg falls through to craft/charcoal, not the same wall.
+    if (unreachable.near(ctx, c.at, now)) continue
     const observed = freshChestState(ctx, k)
     const stocked = observed ? kindHeld(bot, kind, presentNames(observed.counts)) : c.stockedAt !== null && c.stockedAt !== undefined
     if (skipUnverified && !stocked) continue
