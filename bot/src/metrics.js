@@ -42,7 +42,7 @@ const tickDuration = new client.Histogram({
 })
 const workTickDuration = new client.Histogram({
   name: 'idkcraft_bot_work_tick_stage_duration_seconds',
-  help: 'Wall time per tick that reads work facts, including the total tick, goal fact substages and timer lateness',
+  help: 'Wall time per tick that reads work facts, including the total tick, fact and castle executor substages, and timer lateness',
   labelNames: ['stage'],
   buckets: [0.001, 0.005, 0.01, 0.05, 0.1, 0.25, 0.5, 0.75, 1, 1.5, 2, 3, 5, 10]
 })
@@ -70,6 +70,8 @@ function timeChunkApply() {
 }
 
 let nextSlowTickLog = 0
+const CASTLE_STAGES = new Set(['prep_targets', 'independent_structure', 'side_masonry', 'wall_access'])
+
 function startTickTiming(lateMs) {
   const start = performance.now()
   let at = start, cpu = cpuMillis(), stage = 'prelude'
@@ -96,6 +98,16 @@ function startTickTiming(lateMs) {
   }
   return {
     enter,
+    measureCastle(name, read) {
+      if ((stage !== 'facts:castle' && stage !== 'executor') || !CASTLE_STAGES.has(name)) return read()
+      const outer = stage === 'executor' ? 'executor:castle' : stage
+      const begin = performance.now(), used = cpuMillis()
+      try { return read() } finally {
+        // Nested timings feed the histogram and slow log without advancing
+        // the outer tick stage clock or counting toward the runtime totals.
+        accumulate(`${outer}:${name}`, performance.now() - begin, cpuMillis() - used)
+      }
+    },
     finish() {
       enter(null)
       if (lateMs != null) runtimeStage.inc({ stage: 'timer_late', clock: 'wall' }, lateMs / 1000)
@@ -103,7 +115,7 @@ function startTickTiming(lateMs) {
         workTickDuration.observe({ stage: 'tick' }, (at - start) / 1000)
         if (lateMs != null) workTickDuration.observe({ stage: 'timer_late' }, lateMs / 1000)
         for (const [name, sum] of totals) {
-          if (name === 'facts' || name.startsWith('facts:')) {
+          if (name === 'facts' || name.startsWith('facts:') || name.startsWith('executor:castle:')) {
             workTickDuration.observe({ stage: name }, sum.wall / 1000)
           }
         }
