@@ -3895,14 +3895,21 @@ async function decide(bot, ctx, timing) {
     const quarry = require('./castle-quarry')
     const owed = quarry.savedReturn(bot, ctx)
     if (owed && quarry.active(bot, ctx)) delete ctx.quarryOwed
-    else if (owed && ctx.quarryOwed?.entry !== owed) ctx.quarryOwed = { entry: owed, since: Date.now() }
+    // Restart the clock when the hold was not continuous (a resumed return ran in the enclosed reflex).
+    else if (owed && (ctx.quarryOwed?.entry !== owed || Date.now() - ctx.quarryOwed.seen > 5000)) ctx.quarryOwed = { entry: owed, since: Date.now() }
+    if (ctx.quarryOwed) ctx.quarryOwed.seen = Date.now()
     // A receipt nothing resumes must not hold the body forever: retire it and fall through to other work.
     if (owed && ctx.quarryOwed && Date.now() - ctx.quarryOwed.since > QUARRY_OWED_MAX_MS) {
       console.log(`castle quarry: retiring an owed return nothing resumed for ${Math.round((Date.now() - ctx.quarryOwed.since) / 1000)}s`)
       delete ctx.quarryOwed
       delete ctx.castle.quarryEntrance
       require('./memory').save(bot, ctx)
-      if (ctx.stepPick?.source === 'quarry-return-owed') stepDone(ctx)
+      if (ctx.stepPick?.source === 'quarry-return-owed') {
+        stepDone(ctx)
+        status = ctx.stepStatus
+        finished = true
+        if (ctx.stepPick) delete ctx.stepPick.workUntil
+      }
     } else if (owed) {
       if (quarry.active(bot, ctx)) return { action: 'castlefetch', sprint: false, source: 'goal-fsm' }
       // The return executor already had first refusal. Keep a step it can

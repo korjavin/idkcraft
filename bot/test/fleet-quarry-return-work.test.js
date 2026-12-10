@@ -99,9 +99,11 @@ test('an owed return nothing resumes is retired and work goes on (qxql.127.17)',
   ctx.step = 'castle'
   stepFailed(ctx, 'no-target')
   assert.equal((await ticker.tick()).decision.source, 'quarry-return-owed')
-  t.mock.timers.tick(46_000)
   let source
-  for (let i = 0; i < 4; i++) source = (await ticker.tick()).decision.source
+  for (let i = 0; i < 25; i++) {
+    t.mock.timers.tick(2_000)
+    source = (await ticker.tick()).decision.source
+  }
   assert.equal(st.quarryEntrance, undefined)
   assert.notEqual(source, 'quarry-return-owed')
 })
