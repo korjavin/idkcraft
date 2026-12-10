@@ -19,6 +19,7 @@ const resources = require('../resources')
 const danger = require('../danger')
 const { say, clearGoal, issueGoal } = require('./util')
 const worker = require('../worker')
+const { stepDone, stepFailed } = require('../step')
 
 const RINGS = [16, 32, 64, 128, 192, 256, 320, 384, 448, 512] // spiral radii, feet
 // Inner rings first: a hands-only walker without tools closes 16-32
@@ -173,7 +174,12 @@ function capOf(bot, ctx, e) {
     const r = goalUnlock(ctx, 'radius')
     if (typeof r === 'number' && r > cap) cap = Math.min(e.maxRadius, r)
   } catch (_) { /* default cap */ }
-  return cap
+  const s = scoutCap(ctx)
+  return s ? Math.min(cap, s) : cap
+}
+// h0lo.9: a tier-3 scout window caps the spiral at the site (never an expedition).
+function scoutCap(ctx) {
+  try { return require('../goal-unlock').goalUnlock(ctx, 'scout') } catch (_) { return null }
 }
 function anchorOf(bot, ctx) {
   try {
@@ -255,7 +261,7 @@ function arrive(bot, ctx, e, t) {
     console.log(`explore to ${t.x} ${t.z} (${fresh} chunks new) no ${WOOD_KINDS.indexOf(k) === -1 ? k + ' source' : 'logs'} yet, walking on`)
     return
   }
-  ctx.stepStatus = 'done'
+  stepDone(ctx)
   console.log(`explore to ${t.x} ${t.z} (${fresh} chunks new)`)
 }
 
@@ -291,6 +297,7 @@ function castleExpeditionOn(ctx) {
   try { return woodExpedition(ctx) || typeof require('../goal-unlock').goalUnlock(ctx, 'radius') === 'number' } catch (_) { return false }
 }
 function woodExpedition(ctx) {
+  if (scoutCap(ctx)) return false
   // gather's no-trees record (stranded wood) walks out too, any log its
   // source — unless a chosen explore-far window already sets the spiral
   let stranded = false
@@ -306,7 +313,7 @@ function explore(bot, ctx, target, state) {
   if (!bp) return
   const anchor = anchorOf(bot, ctx)
   if (!anchor) {
-    ctx.stepStatus = 'failed:no-anchor'
+    stepFailed(ctx, 'no-anchor')
     return
   }
   e.visited.add(chunkOf(bp.x, bp.z))
@@ -357,7 +364,7 @@ function explore(bot, ctx, target, state) {
       e.climbKey = null
       e.climbFail = { x: bp.x, y: bp.y, z: bp.z, at: Date.now() }
       clearGoal(bot, ctx)
-      ctx.stepStatus = 'failed:too-deep'
+      stepFailed(ctx, 'too-deep')
       stuck.request(bot, ctx, 'explore', { x: Math.floor(bp.x), y: floor, z: Math.floor(bp.z) }, climbKey)
     }
     return
@@ -367,7 +374,7 @@ function explore(bot, ctx, target, state) {
   if (typeof e.maxRadius !== 'number') e.maxRadius = MAX_RADIUS
   // A far leg picked while someone was online is cancelled once the bot is
   // alone (Codex note): the cap is otherwise read only at pick time.
-  if (e.target && aloneIdle(bot, ctx) && Math.hypot(e.target.x - anchor.x, e.target.z - anchor.z) > capOf(bot, ctx, e)) {
+  if (e.target && (aloneIdle(bot, ctx) || scoutCap(ctx)) && Math.hypot(e.target.x - anchor.x, e.target.z - anchor.z) > capOf(bot, ctx, e)) {
     clearGoal(bot, ctx)
     e.target = null
     e.issuedKey = null
@@ -392,7 +399,7 @@ function explore(bot, ctx, target, state) {
       // bans still apply on the re-pick. This step still reports done.
       e.visited = new Set([chunkOf(bp.x, bp.z)])
       e.markStart = e.visited.size
-      ctx.stepStatus = 'done' // nowhere new within 512: the outward job is over
+      stepDone(ctx) // nowhere new within 512: the outward job is over
       console.log('explore done: all chunks within ' + cap + ' blocks visited')
       return
     }
@@ -449,7 +456,7 @@ function explore(bot, ctx, target, state) {
     if (castleExpeditionOn(ctx)) {
       if (typeof e.huntRay === 'number') e.huntRay = (e.huntRay + 1) % RAY_COUNT
       console.log(`explore leg unreachable at ${t.x},${t.z}: next target`)
-    } else ctx.stepStatus = 'failed:unreachable'
+    } else stepFailed(ctx, 'unreachable')
     // The target is the goal: without it dig_through has no direction and
     // goalDy/goalDist describe a bystander player (revmux round 1). One
     // escape per failed leg (core-1: else a pit cycles targets forever).

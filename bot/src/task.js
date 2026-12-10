@@ -2567,7 +2567,9 @@ function fallbackRank(kind, offered, history = null, currentStep = null, held = 
       const woodlessForageFar = isWork && o.id === 'forage-far' && o.wood === false
       // gocastle is offered only when displaced: walking back to the site
       // goes before any fetch (acquire is offered whenever a kind is short).
-      if (o.id === 'gocastle') {
+      if (o.tier3) {
+        s = -2 // h0lo.9: offered only once every project row went flat this episode
+      } else if (o.id === 'gocastle') {
         s = -1
       } else if (far !== -1 && !(isWork && o.id === 'explore-far') && !woodlessForageFar) {
         s = far

@@ -9,7 +9,7 @@
 // contract; unlocks use suffixed ids (explore-far, house-build, ...).
 // The watchdog choice is the optionId; applyCommit maps it to step+unlock.
 
-const { OUTER_DISK, sharedCastleFirst } = require('./goal-unlock')
+const { OUTER_DISK, SCOUT_RADIUS, sharedCastleFirst } = require('./goal-unlock')
 const { failReason } = require('./step')
 const { PLAN_INSTRUCTIONS, PLAN_PARK_CRITERION, STEP_EFFECT_TEXT } = require('./plan-consts') // oqul.5: was a lazy task.js require
 const worker = require('./worker')
@@ -314,6 +314,46 @@ function plainSteps(bot, ctx, kind = null) {
   })
 }
 
+// Tier 3 (idkcraft-h0lo.9): bounded productive rows, offered ONLY when every
+// project row on the table already went flat or failed this episode. Each is
+// one capped leg (SCOUT_RADIUS from the site, one commit window); the window
+// end hands the body back to the menu inside the GOSITE_DIST (64) site zone. No
+// house, no fun, no 256 explore (qxql.55).
+function boundedRows(bot, ctx, projectRows, skip) {
+  const st = ctx && ctx.castle
+  if (!st || !st.site || st.parked || st.phase === 'complete') return []
+  // Rows retrying one route share a key: every acquire-<item> runs the same resolver.
+  const route = (id) => (/^acquire-/.test(id) ? 'acquire' : id)
+  let flat = new Set()
+  try {
+    // This episode only: progress resets wd.rounds, not the diagnostic ring.
+    const wd = ctx.task?.castle?.wd
+    const n = Math.max(0, (wd && wd.rounds) || 0)
+    const hist = Array.isArray(wd?.history) && n > 0 ? wd.history.slice(-n) : []
+    for (const h of hist) if (h && (h.outcome === 'flat' || failReason(h.outcome) !== null)) flat.add(route(h.choice))
+  } catch (_) { flat = new Set() }
+  const live = projectRows.filter((o) => !flat.has(route(o.id)))
+  if (live.length > 0) {
+    skip('tier3', `project row feasible (${live.map((o) => o.id).join(',')})`)
+    return []
+  }
+  const goal = require('./goal')
+  const facts = goal.goalFacts(bot, ctx)
+  if (facts.time !== 'day' || !require('./holds').farStartOk(bot)) {
+    skip('tier3', 'no daylight for a trip')
+    return []
+  }
+  const out = []
+  const unlock = { scout: SCOUT_RADIUS }
+  // shortcut: stock-ahead and tend are not offered yet — gather has no site-relative
+  // cap to keep the trip inside SCOUT_RADIUS; add one before offering them.
+  // scout: a capped ring walk that refreshes quarry, tree and chest facts.
+  if (!registered('explore')) skip('scout', 'explore off')
+  else if (!probeFeasible(bot, ctx, 'explore', unlock)) skip('scout', 'explore not feasible')
+  else out.push({ id: 'scout', step: 'explore', unlock, tier3: true, criterion: `walk one ring hop within ${SCOUT_RADIUS} blocks of the site to find stone, trees or chests (bounded trip, back to the site after)` })
+  return out
+}
+
 // Full option list for a goal kind. `logSkip` collects unavailable reasons
 // (the caller logs them). Returns [{ id, step, unlock, criterion }].
 function goalOptions(bot, ctx, kind, logSkip = null) {
@@ -528,6 +568,8 @@ function goalOptions(bot, ctx, kind, logSkip = null) {
       })
     }
   }
+
+  if (kind === 'castle') for (const r of boundedRows(bot, ctx, out, skip)) out.push(r)
 
   // park: always offered (the deterministic out).
   out.push({ id: 'park', step: null, unlock: null, criterion: PLAN_PARK_CRITERION })
