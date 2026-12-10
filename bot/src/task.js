@@ -2028,7 +2028,7 @@ function genericConsume(bot, ctx, g, now) {
   const until = now + Math.min(goalCommitMs(), DEADLOCK_COMMIT_MAX_MS)
   g.cooldownUntil = until
   // The chosen block preempts the reflex: index.js skips enclosed/recover while this is live.
-  ctx.stallPreempt = { step: opt.id, until, wait: label.startsWith('wait:') }
+  ctx.stallPreempt = { step: opt.id, until, wait: label.startsWith('wait:'), marks: ctx.progressMarks || 0 }
   try { require('./enclosed').reset(ctx) } catch (_) { /* reflex reset best-effort */ }
   if (opt.source) pc.applySource(ctx, opt.source)
   else ctx.taskPlanStep = opt.step

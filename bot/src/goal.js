@@ -4080,9 +4080,13 @@ async function decide(bot, ctx, timing) {
     ? menuNames(facts, bot, ctx, text) : null
   const retryCastle = routeMenu && goalFsm(facts, routeMenu.filter(step => step !== 'fun')) === 'castle'
   const pins = readPins(ctx)
+  // h0lo.4: a wait-round pick breaks the shared-work dwell only while nothing progressed
+  // since the round (a castle that found work again keeps the body).
+  const sp = ctx.stallPreempt
+  const waitPick = !!(sp?.wait && sp.until > now && pins.planStep === sp.step && (ctx.progressMarks || 0) === sp.marks)
   const fleetMenu = !pins.commitActive && ctx.yieldChooserExplore?.(bot, ctx, facts)
   if (fleetMenu) { facts.pinned = 'none'; facts.pinCount = 0 }
-  if (!finished && !retryCastle && !fleetMenu && (sharedDwell || (sameOrder && !recoveryExpired)) && facts.time === 'day' &&
+  if (!finished && !retryCastle && !fleetMenu && !waitPick && (sharedDwell || (sameOrder && !recoveryExpired)) && facts.time === 'day' &&
       !explicitPlan && !threatNear(bot)) return { action: prev, sprint: false, source: 'goal-fsm' }
   // A cooled block can become available with unchanged facts (including
   // while the body is resting). Consume the clock edge once.
