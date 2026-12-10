@@ -74,7 +74,7 @@ function holdAllPrep(w, blocks, chest) {
     assert.match(blocks.get(k) || '', /chest|barrel/, 'opened a non-container')
     const box = boxes.get(k) || (boxes.set(k, []), boxes.get(k))
     return {
-      containerItems: () => box.filter(s => s.count > 0),
+      containerItems: () => box.filter(s => s.count > 0).map(s => ({ ...s })),
       async withdraw(type, _m, n) { const s = box.find(i => i.type === type); s.count -= n; take(s.name, type, n) },
       async deposit(type, _m, n) {
         const s = pack.find(p => p.type === type)
@@ -100,7 +100,7 @@ function holdAllPrep(w, blocks, chest) {
     blocks.set(key(p), 'chest')
     bot.placed.push(p)
   }
-  w.chestItems = () => [...boxes.values()].flat().concat(pack).filter(s => s.type === 1 || s.type === 2).reduce((a, s) => a + s.count, 0)
+  w.chestItems = () => [...boxes.values()].flat().filter(s => s.type === 1 || s.type === 2).reduce((a, s) => a + s.count, 0)
   w.chestAt = () => blocks.get(key(yard))
 }
 

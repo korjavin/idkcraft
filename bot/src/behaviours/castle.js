@@ -4938,7 +4938,7 @@ function stow(bot, ctx, st, now) {
   const cr = ctx.castleCarry
   const giveUp = (why) => {
     if (ctx.castleCarry === cr) ctx.castleCarry = null
-    ledger('-', 'no', why)
+    ledger(cr.placedAt || '-', cr.short ? 'partial' : 'no', why)
     try { bot.chat(`castle: ${why} the ${cr.name}, keeping its contents in my pack`) } catch (_) { /* chat best-effort */ }
   }
   // h0lo.23: every moved box ends in one auditable line (where from, where to, what went back).
@@ -4988,6 +4988,7 @@ function stow(bot, ctx, st, now) {
         console.log(`castle restored ${cr.name} outside the castle`)
         return
       }
+      if (standing(nameAt(bot, c))) cr.placedAt = `${c.x},${c.y},${c.z}`
       win = await bot.openContainer(bot.blockAt(p))
       for (const it of cr.items.slice()) {
         if (it.box) continue
@@ -4996,10 +4997,11 @@ function stow(bot, ctx, st, now) {
         let have = 0
         for (const s of bot.inventory.items() || []) if (s && s.type === it.type) have += s.count
         if (Math.min(have, it.count) > 0) await win.deposit(it.type, null, Math.min(have, it.count))
+        cr.short = (cr.short || 0) + Math.max(0, it.count - have)
         cr.items.splice(cr.items.indexOf(it), 1)
       }
       if (ctx.castleCarry === cr) ctx.castleCarry = null
-      ledger(`${c.x},${c.y},${c.z}`, 'yes')
+      ledger(`${c.x},${c.y},${c.z}`, cr.short ? `partial short=${cr.short}` : 'yes')
       try { bot.chat(`castle: moved the ${cr.name} out of the castle to ${c.x} ${c.y} ${c.z}, contents kept`) } catch (_) { /* chat best-effort */ }
     } catch (_) {
       fail()
