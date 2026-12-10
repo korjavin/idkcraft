@@ -953,11 +953,12 @@ function reportPrepLedger(bot, ctx, result, blocker, alts) {
   const feet = `${Math.floor(p.x)},${Math.floor(p.y)},${Math.floor(p.z)}`
   const root = !area ? 'unknown' : !area.visited.size ? 'invalid:unwalkable-feet' : area.origin !== feet && !area.visited.has(feet) ? 'invalid:moved' : 'valid'
   const classes = `state=${result.state} reason=${result.reason} prep=${blocker?.prep || 'none'} gate=${blocker?.gate || 'none'}` +
-    ` wall=${prep?.wallDenial || 'unread'} root=${root} alts=${alts || '-'}`
+    ` wall=${prep?.wallDenial || 'unread'} root=${root}`
   const now = Date.now(), last = prepLedgers.get(ctx)
   if (last?.project === ctx.castle && last.classes === classes && now - last.at < LEDGER_HEARTBEAT_MS) return
   prepLedgers.set(ctx, { project: ctx.castle, classes, at: now })
-  console.log(`fleet prep ledger bot=${bot.username} ${classes} component=${area?.visited.size ?? 0}` +
+  // alts is a thunk: the full probe pass runs only when the line prints.
+  console.log(`fleet prep ledger bot=${bot.username} ${classes} alts=${alts?.() || '-'} component=${area?.visited.size ?? 0}` +
     ` stone=${castle.held(bot, 'stone')}/${castle.reserveOf('stone')} planks=${castle.held(bot, 'planks')} pack=${bot.inventory.items().length}/36`)
 }
 
@@ -3682,6 +3683,78 @@ function choosePrepFullBank(bot, ctx, facts, prev, status, finished, text) {
   return { action: 'stockpile', sprint: false, source: 'goal-fsm' }
 }
 
+// Prep-wait rows (idkcraft-h0lo.5): registry order = the old decide order.
+// Both supply rows start the one prepSupply executor (it runs once a tick).
+const optionProbes = require('./option-probes')
+const no = why => ({ feasible: false, why })
+const yes = (why, cost = null, gain = null) => ({ feasible: true, why, cost, gain })
+// Probes never re-run the chest or quarry scans: they read the admitted
+// supply and the verdict prepSupply left this tick (reasons below stop the
+// pass before its chest pick; the rest come after it, from the quarry scout).
+const PRE_CHEST = new Set(['prep-access-unverified', 'quarry-return-owed', 'stone-reserve-met', 'stocked-chest-needs-slot',
+  'work-operation-active', 'movement-goal-held', 'work-body-busy'])
+const admittedSupply = (ctx, chest) => {
+  const supply = ctx.castleFetch?.prepSupply
+  return supply && !!supply.offer?.chest === chest && supply.offer.project === ctx.castle &&
+    ctx.step === 'castlefetch' && !isFinished(ctx.stepStatus) ? supply : null
+}
+const supplyVerdict = (bot, ctx, env) => (env.result?.() || observedFleetPrep(bot, ctx)?.result)?.reason || 'unread'
+optionProbes.register({ id: 'supply-bank', tier: 'prep',
+  probe(bot, ctx, facts, env) {
+    const supply = admittedSupply(ctx, true)
+    if (supply) return yes('stocked-chest', null, supply.need)
+    const why = supplyVerdict(bot, ctx, env)
+    return no(PRE_CHEST.has(why) || why === 'unread' || why === 'no-loaded-stone-demand' ? why : 'no-stocked-chest')
+  },
+  start: (bot, ctx, facts, env) => env.chooseSupply() })
+optionProbes.register({ id: 'supply-quarry', tier: 'prep',
+  probe(bot, ctx, facts, env) {
+    const supply = admittedSupply(ctx, false)
+    if (supply) return yes('admitted', null, supply.need)
+    const why = supplyVerdict(bot, ctx, env)
+    return no(PRE_CHEST.has(why) ? `skipped-${why}` : why)
+  },
+  start: (bot, ctx, facts, env) => env.chooseSupply() })
+optionProbes.register({ id: 'pick-craft', tier: 'prep',
+  probe(bot, ctx, facts, env) {
+    if (env.capacityOrder) return no('capacity-order')
+    if (env.result?.()?.reason !== 'no-guarded-pickaxe') return no('pick-not-needed')
+    if (!registered('equip')) return no('unregistered')
+    if (needsFood(facts)) return no('hungry')
+    if (failHolds(ctx, 'equip', env.text, bot)) return no('equip-held')
+    if (stockpileMod.acquireCapacity(ctx, 'stone')) return no('pack-hold')
+    // The executor declined this tick: its source check (a scan) said no, so do not repeat it.
+    if (env.pickDeclined) return no('no-recipe-or-source')
+    return require('./behaviours/quarry-pick').plan(bot, ctx) ? yes('craftable', null, 1) : no('no-recipe-or-stance')
+  },
+  start(bot, ctx, facts, env) {
+    if (env.prev === 'equip' && !env.finished && ctx.stepPick?.source === 'fleet-prep-pick' && ctx.equip?.quarryPick?.safe()) {
+      return { action: 'equip', sprint: false, source: 'goal-fsm' }
+    }
+    const out = !env.capacityOrder && choosePrepPick(bot, ctx, facts, env.prev, env.finished, env.text, env.result())
+    env.pickDeclined = !out
+    return out
+  } })
+optionProbes.register({ id: 'full-pack-bank', tier: 'prep',
+  probe(bot, ctx, facts, env) {
+    if (env.capacityOrder) return no('capacity-order')
+    if (env.result?.()?.state !== 'exhausted') return no('not-exhausted')
+    if (env.bankRouteMissing) return no('no-bank-route')
+    if (needsFood(facts)) return no('hungry')
+    if (opInFlight(ctx) || stockpileMod.acquireBodyBusy(ctx) || bot.entity?.onGround !== true || bot.pathfinder?.goal ||
+        bot.currentWindow || bot.inventory?.selectedItem) return no('body-busy')
+    if (Date.now() < (ctx.prepFullBankRetryAt || 0)) return no('retry-hold')
+    if (require('./behaviours/packroom').capacitySlots(bot) !== 0) return no('pack-has-room')
+    return stockpileMod.capacityBankRoute(bot, ctx, { prepFull: true, project: ctx.castle }) ? yes('bank-route') : no('no-bank-route')
+  },
+  start(bot, ctx, facts, env) {
+    const armed = ctx.prepFullBankRetryAt
+    const out = !env.capacityOrder && env.result()?.state === 'exhausted' &&
+      choosePrepFullBank(bot, ctx, facts, env.prev, env.status, env.finished, env.text)
+    env.bankRouteMissing = !out && ctx.prepFullBankRetryAt !== armed // this tick's route check found none
+    return out
+  } })
+
 function pendingAcquireBank(bot, ctx, facts) {
   const prep = stockpileMod.prepCapacityDemand(ctx)
   const kind = prep ? 'stone' : ctx?.castleWord?.kind
@@ -3962,15 +4035,9 @@ async function decide(bot, ctx, timing) {
   }
   if (prepWaiting && !lowHpGated(bot, facts, ctx) && !threatNear(bot)) {
     ctx.taskPlanStep = null // only autonomous pins can reach this branch
-    const choice = chooseSupply()
+    const env = { prev, status, finished, text, capacityOrder, chooseSupply, result: () => prepResult }
+    const choice = optionProbes.startFirst(bot, ctx, facts, env, 'prep')
     if (choice) return choice
-    const pick = prev === 'equip' && !finished && ctx.stepPick?.source === 'fleet-prep-pick' && ctx.equip?.quarryPick?.safe()
-      ? { action: 'equip', sprint: false, source: 'goal-fsm' }
-      : !capacityOrder && choosePrepPick(bot, ctx, facts, prev, finished, text, prepResult)
-    if (pick) return pick
-    const bank = !capacityOrder && prepResult?.state === 'exhausted' &&
-      choosePrepFullBank(bot, ctx, facts, prev, status, finished, text)
-    if (bank) return bank
     if (prev !== 'castle' || finished || ctx.stepPick?.source !== 'fleet-prep-wait') {
       // The castle wait issues no path of its own to replace an exploration walk.
       if (prev && prev !== 'castle' && bot.pathfinder?.goal) {
@@ -3980,13 +4047,10 @@ async function decide(bot, ctx, timing) {
       applyChoice(bot, ctx, facts, { step: 'castle', source: 'fleet-prep-wait', fsm: 'castle' }, prev, finished, 'prep-blocked', text)
       delete ctx.stepPick.workUntil // new material/access is reconsidered on the next tick
     }
-    // Every alternate above returned nothing this tick; name why from values already in hand.
-    const alts = [`supply:no:${prepResult?.reason || 'unread'}`,
-      `pick:no:${capacityOrder ? 'capacity-order' : prepResult?.reason === 'no-guarded-pickaxe' ? 'unplanned' : 'not-checked'}`,
-      `bank:no:${capacityOrder ? 'capacity-order' : prepResult?.state !== 'exhausted' ? 'not-exhausted' : 'unavailable'}`,
+    // Every row above started nothing; the ledger's heartbeat probes them all.
+    reportFleetPrep(bot, ctx, prepResult, () => [optionProbes.ledger(optionProbes.probeAll(bot, ctx, facts, env, 'prep')),
       `wall:${ctx.castlePrep?.wallDenial === 'offer' ? 'yes' : `no:${ctx.castlePrep?.wallDenial || 'unread'}`}`,
-      `departure:${ctx.castlePrep?.departure ? 'yes' : 'no'}`].join(',')
-    reportFleetPrep(bot, ctx, prepResult, alts)
+      `departure:${ctx.castlePrep?.departure ? 'yes' : 'no'}`].join(','))
     ctx.idleWhy = 'fleet-prep-wait'
     return { action: 'castle', sprint: false, source: 'goal-fsm' }
   }
