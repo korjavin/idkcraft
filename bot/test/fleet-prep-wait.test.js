@@ -139,7 +139,7 @@ test('each prep wait writes one measured ledger line, then only a heartbeat (qxq
   await wait()
   assert.equal(reads.mock.callCount(), emitting * 2, 'the ledger line adds no block reads to the work tick')
   assert.equal(ledger().length, 1, 'no spam on an unchanged tick')
-  assert.match(ledger()[0], /^fleet prep ledger bot=Builder state=\S+ reason=\S+ prep=protected gate=no-connected-stance-with-a-clear-support-face wall=no-route root=valid alts=supply-bank:no:\S+,supply-quarry:no:\S+,pick-craft:no:\S+,full-pack-bank:no:\S+,wall-access:no:no-route,departure:no:none,clear-blocker:no:unread component=2 stone=64\/\d+ planks=64 pack=2\/36$/)
+  assert.match(ledger()[0], /^fleet prep ledger bot=Builder state=\S+ reason=\S+ prep=protected gate=no-connected-stance-with-a-clear-support-face wall=no-route root=valid alts=supply-bank:no:\S+,supply-quarry:no:\S+,pick-craft:no:\S+,full-pack-bank:no:\S+,wall-access:no:no-route,departure:no:none,clear-blocker:no:unread,relocate-stance:no:unread component=2 stone=64\/\d+ planks=64 pack=2\/36$/)
   now += 61_000
   await wait()
   assert.equal(ledger().length, 2, 'heartbeat after a minute')
@@ -193,9 +193,9 @@ test('access rows read the cached castle facts beside an admitted quarry, and re
   const before = reads.mock.callCount()
   const pass = [...probes.probeAll(bot, ctx, facts, env, 'prep'), ...probes.probeAll(bot, ctx, facts, env, 'access')]
   assert.equal(reads.mock.callCount(), before, 'no block reads')
-  assert.match(probes.ledger(pass), /supply-quarry:yes.*wall-access:yes,departure:yes,clear-blocker:no:retired$/)
+  assert.match(probes.ledger(pass), /supply-quarry:yes.*wall-access:yes,departure:yes,clear-blocker:no:retired,relocate-stance:no:unread$/)
   bot.entity.position.x++
-  assert.equal(probes.ledger(probes.probeAll(bot, ctx, facts, env, 'access')), 'wall-access:no:unknown,departure:no:unknown,clear-blocker:no:unknown')
+  assert.equal(probes.ledger(probes.probeAll(bot, ctx, facts, env, 'access')), 'wall-access:no:unknown,departure:no:unknown,clear-blocker:no:unknown,relocate-stance:no:unknown')
   assert.equal(ctx.castlePrepRequest, undefined, 'probing requests nothing')
 })
 
