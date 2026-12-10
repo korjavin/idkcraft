@@ -109,10 +109,22 @@ for (const profile of Object.keys(profiles)) {
     }
     // Moving without building resets the idle clock, so progress is ratcheted too.
     assert.ok(r.placed >= base.placed, `${profile}: placed ${r.placed} < baseline ${base.placed}`)
-    // A silent meter would pass every limit above; reaching zero needs a baseline update.
-    if (Object.keys(base.idle).length) assert.ok(Object.keys(r.idle).length, `${profile}: no idle lines (meter silent?)`)
+    // One-way: improvements pass untouched so parallel PRs never collide on the baseline.
+    const better = Object.entries(base.idle).some(([k, s]) => (r.idle[k] || 0) < s) || r.placed > base.placed
+    if (better) process.stdout.write(`# matrix ${profile}: baseline can be tightened (GOLDEN_UPDATE=1)\n`)
   })
 }
+
+// A silent meter would pass every limit above: the matrix as a whole must still log idle
+// while the baseline declares any (an all-zero matrix means the epic is done).
+test('no-stall matrix: the idle meter reports', () => {
+  if (process.env.GOLDEN_UPDATE) return
+  const total = rows => Object.values(rows).reduce((n, row) => n + Object.values(row.idle).reduce((a, b) => a + b, 0), 0)
+  const base = JSON.parse(fs.readFileSync(BASELINE, 'utf8'))
+  if (total(base) && Object.keys(results).length === Object.keys(profiles).length) {
+    assert.ok(total(results) > 0, 'no idle lines on any profile (meter silent?)')
+  }
+})
 
 test.after(() => {
   if (process.env.GOLDEN_UPDATE && Object.keys(results).length === Object.keys(profiles).length) {
