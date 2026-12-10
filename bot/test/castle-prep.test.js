@@ -258,12 +258,17 @@ describe('g0z.20 site level, ring and earthwork budget (v2 31x27)', () => {
   })
 
   it('h0lo.19: an overhang slab counts its cuts against the earthwork budget', () => {
-    // 2-thick stone roof at y 68..69 over a 4-high walkable gap: cover, not ground.
-    const roof = (rows) => (w) => { for (let x = 0; x < 31; x++) for (let z = 0; z < rows; z++) for (let y = 68; y < 70; y++) w.set(SITE.x + x, y, SITE.z + z, 'stone') }
-    const r = v2(roof(27)) // 1674 cuts
+    // A dirt roof at y 68+ over a 4-high walkable gap: cover, not ground. Only its
+    // planned cells are cuts (prep's rule), so the count comes from the plan.
+    const roof = (rows, top) => (w) => { for (let x = 0; x < 31; x++) for (let z = 0; z < rows; z++) for (let y = 68; y <= top; y++) w.set(SITE.x + x, y, SITE.z + z, 'dirt') }
+    const at = blueprint.absPlan(SITE, 0, 2).at
+    let cuts = 0
+    for (let x = 0; x < 31; x++) for (let z = 0; z < 27; z++) for (let y = 68; y <= 75; y++) if (at.has(`${SITE.x + x},${y},${SITE.z + z}`)) cuts++
+    const first = (mutate) => { const w = makeWorld(); mutate(w); return castle.siteEval(mockBot(w), SITE, 0, 2, { share: castle.LEVEL_FIRST }) }
+    const r = first(roof(27, 75)) // the near-level pass budget: 314
     assert.equal(r.why, 'uneven')
-    assert.match(r.bad, /levelling it moves 1674 blocks.*\(I move up to 1256\)/)
-    assert.equal(v2(roof(5)).bad, null, 'a small overhang (310 cuts) stays in budget')
+    assert.match(r.bad, new RegExp(`levelling it moves ${cuts} blocks.*\\(I move up to 314\\)`))
+    assert.equal(first(roof(3, 69)).bad, null, 'a thin overhang strip stays in budget')
   })
 
   it('(d) water in the core refuses', () => {

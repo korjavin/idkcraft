@@ -939,7 +939,12 @@ function siteEval(bot, site, rot, version, opts = {}) {
         firstWet = firstWet || { x, y: r.water, z }
       }
       const off = r.top - (sy - 1)
-      moved += Math.abs(off) + (r.over ? r.over.length : 0) // overhang slab = prep cuts (h0lo.19)
+      moved += Math.abs(off)
+      // Overhang slab in planned cells = prep's cuts (h0lo.19), the same rule prep applies.
+      for (const y of r.over || []) {
+        const p = blueprint.absPlan({ x: site.x, y: sy, z: site.z }, rot, version).at.get(`${x},${y},${z}`)
+        if (p && !blueprint.matches(p.kind, nameAt(bot, { x, y, z }))) moved++
+      }
       if (!worst || Math.abs(off) > Math.abs(worst.off)) worst = { off, x, z }
       if (Math.abs(off) > (inCore ? MAX_DIP : RING_DIP)) {
         n++
