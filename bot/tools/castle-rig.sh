@@ -3,7 +3,11 @@
 # a disposable world copy, boot Paper, flatten a pad, order `build castle`
 # with an empty kit, run N minutes, print ONE verdict line:
 #   castle <laid>/<total> in <min> min, flips=<n>, deaths=<n>, top-steps=<...>, top-fail=<...>
-# Usage: sh castle-rig.sh [--night] [mins]   (default 6; CASTLE_MINS also
+# --terrain <class> (h0lo.11, or CASTLE_TERRAIN; CASTLE_PAD=natural at a
+#   given spot): no pad flattening, the spot from terrain-spots.json
+#   (forest|mountain|shore|cave|plains); manual/nightly, never a merge gate.
+#   Every verdict carries idle=<s> idle-top=<reason:s,...> (the idle meter).
+# Usage: sh castle-rig.sh [--night] [--terrain <class>] [mins]   (default 6; CASTLE_MINS also
 #   works; gate runs pass 30+ explicitly). --night (idkcraft-ek69, or
 #   CASTLE_NIGHT=1) runs the natural cycle from time 0 at window open: easy
 #   + 2 phantoms over the bot each nightfall, peaceful each dawn, one
@@ -212,7 +216,11 @@ fi
 case "$RIG_ID" in ''|[a-z]) ;; *) echo "CASTLE_RIG_ID must be one letter a-z, 0 or auto (got '$RIG_ID')"; exit 2 ;; esac
 NIGHT="${CASTLE_NIGHT:-0}"
 if [ "${1:-}" = --night ]; then NIGHT=1; shift; if [ "${1:-}" = prod ]; then NIGHT=prod; shift; fi; fi
-[ $# -le 1 ] || { echo "usage: castle-rig.sh [--night] [mins] (--night prod: prod nights; got: $*)"; exit 2; }
+# h0lo.11: --terrain <class> builds on unflattened ground at a terrain-spots.json spot.
+if [ "${1:-}" = --terrain ]; then [ -n "${2:-}" ] || { echo "--terrain needs a class"; exit 2; }; CASTLE_TERRAIN="$2"; shift 2; fi
+case "${CASTLE_TERRAIN:-}" in ''|forest|mountain|shore|cave|plains) export CASTLE_TERRAIN="${CASTLE_TERRAIN:-}" ;; *) echo "CASTLE_TERRAIN: want forest|mountain|shore|cave|plains, got '$CASTLE_TERRAIN'"; exit 2 ;; esac
+[ -z "$CASTLE_TERRAIN" ] || grep -q "\"$CASTLE_TERRAIN\": *\[" "$(dirname "$0")/terrain-spots.json" || { echo "CASTLE_TERRAIN: no spot recorded for '$CASTLE_TERRAIN' in terrain-spots.json (find it once with the pad probe)"; exit 2; }
+[ $# -le 1 ] || { echo "usage: castle-rig.sh [--night] [--terrain <class>] [mins] (--night prod: prod nights; got: $*)"; exit 2; }
 case "$NIGHT" in 0|1|prod) ;; *) echo "CASTLE_NIGHT: want 0|1|prod, got '$NIGHT'"; exit 2 ;; esac
 case "${CASTLE_HOUSE:-}" in '') ;; clean|bump|pit|gallery) [ "${CASTLE_BARE:-}" = 1 ] || { echo "CASTLE_HOUSE needs CASTLE_BARE=1"; exit 2; } ;; *) echo "CASTLE_HOUSE: want ''|clean|bump|pit|gallery, got '$CASTLE_HOUSE'"; exit 2 ;; esac
 COMPONENT="${CASTLE_COMPONENT:-}"
