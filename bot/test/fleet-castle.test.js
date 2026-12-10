@@ -2807,6 +2807,33 @@ test('root repair negative controls: valid root, no dry exit, occupied or reserv
   assert.ok(!peek(), 'every exit occupied')
 })
 
+// qxql.127.16: the repair is a no-edit walk; each veto below must keep it from starting.
+const rootRepairControls = {
+  'owner order': ({ c }) => c.say('follow me'),
+  fight: ({ bot, origin }) => { bot.entities = { 7: { id: 7, name: 'zombie', type: 'hostile', isValid: true, position: origin.offset(3.5, 0, 0.5) } } },
+  'live dig': ({ bot }) => { bot.targetDigBlock = {} },
+  'dig in flight': ({ ctx }) => { ctx.digInFlight = true },
+  'live place': ({ ctx }) => { ctx.placeInFlight = true },
+  'open window': ({ bot }) => { bot.currentWindow = {} },
+  'reserved target': ({ t, origin }) => {
+    const reserved = new Set([[1, 0], [-1, 0], [0, 1], [0, -1]].map(([dx, dz]) => key(origin.offset(dx, 0, dz))))
+    t.mock.method(require('../src/fleet-access-record'), 'snapshot', () => ({ jobs: [], reserved, tail: null }))
+  },
+  'parked peer': ({ ctx }) => { ctx.castle.parked = true },
+}
+for (const [name, veto] of Object.entries(rootRepairControls)) test('root repair control: ' + name + ' fires no repair step', async t => {
+  const { c, origin, tick } = invalidRoot(t, 'slab')
+  const { bot, ctx } = c
+  assert.ok(castle.peek(bot, ctx.castle, Date.now(), ctx).departure?.repair, 'baseline: the repair is on offer')
+  ctx.castlePrep.departure = null
+  ctx.castlePrep.at = 0
+  veto({ t, c, bot, ctx, origin })
+  await tick()
+  assert.ok(!ctx.fleetCastleWalk?.departure, 'no repair walk')
+  assert.notEqual(bot.pathfinder.goal?.constructor.name, 'GoalBlock', 'no repair goal')
+  assert.deepEqual(bot.placed, [])
+})
+
 test('sleep, airborne origins, changed floor, and stop veto departure', async t => {
   const { c, ctx, bot, tick, neighbor, choice, put } = supportedDeparture(t)
   bot.isSleeping = true
