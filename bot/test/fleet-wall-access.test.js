@@ -4,7 +4,7 @@ const { test } = require('node:test')
 const assert = require('node:assert/strict')
 const Vec3 = require('vec3')
 const data = require('minecraft-data')('26.1.2')
-const { setup, names, owner, key } = require('./fixtures/fleet-castle')
+const { setup, names, owner, key, holdPrep } = require('./fixtures/fleet-castle')
 const blueprint = require('../src/castle')
 const castle = require('../src/behaviours/castle')
 const rec = require('../src/fleet-access-record')
@@ -35,6 +35,7 @@ function wall(t, groundStart = false) {
   }
   if (!groundStart) blocks.set(key(p(31, 0, 36)), 'dirt')
   blocks.set(key(p(27, 0, 5)), 'grass_block')
+  holdPrep(st, p(27, 0, 5)) // the held-prep yard blocker (qxql.127.15)
   const edits = []
   function attach(c) {
     const { bot } = c
@@ -163,6 +164,10 @@ function obsoleteWall(t, foreign = false) {
   assert.equal(blueprint.absPlan(st.site, st.rot, st.blueprintVersion).at.get(key(landing)).kind, 'stone')
   for (const p of [step.ref, landing.offset(0, -1, 0), landing, step.pos]) f.blocks.set(key(p), 'cobblestone')
   f.blocks.set(key(bed), 'black_bed')
+  // The bed, yard and old wall stay held prep here, not clearance targets (qxql.127.15).
+  holdPrep(st, bed)
+  holdPrep(st, f.p(27, 0, 5))
+  for (let x = 31; x <= 38; x++) for (let y = 0; y <= 6; y++) holdPrep(st, f.p(x, y, 35))
   bot.entity.position = bed.offset(0.65, 9 / 16, 0.6)
   bot.entity.onGround = true
   const blockAt = bot.blockAt

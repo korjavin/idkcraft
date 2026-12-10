@@ -232,7 +232,7 @@ test('exhausted shared work reports its hold and retries without switching proje
 })
 
 test('the tick loop stays by protected prep, then places a structure block as soon as the support is built', async t => {
-  const { setup, names, owner, key } = require('./fixtures/fleet-castle')
+  const { setup, names, owner, key, holdPrep } = require('./fixtures/fleet-castle')
   const { client, blocks } = setup(t)
   const c = client(names[0])
   const { bot, ctx } = c
@@ -251,6 +251,7 @@ test('the tick loop stays by protected prep, then places a structure block as so
     if (cell.dy === 0 && cell.kind === 'stone') st.blocked[`${st.blueprintVersion}:${cell.idx}`] = { until: Infinity, why: 'no safe route' }
   }
   blocks.set(key(p(27, 0, 5)), 'grass_block')
+  holdPrep(st, p(27, 0, 5)) // the held-prep yard blocker (qxql.127.15)
   bot.entity.position = p(14, 0, 22).offset(0.5, 0, 0.5)
   bot.inventory.items = () => [c.item, { name: 'diamond_sword', count: 1 }, { name: 'diamond_pickaxe', count: 1 }, { name: 'oak_planks', count: 64 }]
   const tick = async () => {

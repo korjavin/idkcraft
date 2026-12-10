@@ -443,6 +443,8 @@ const KEEP_OWN = /(chest|furnace|_door)$/
 const CASTLE_KEEP = /(_bed|_door|chest|barrel|furnace|smoker|shulker_box|hopper|dropper|dispenser|crafter|lectern|chiseled_bookshelf|bookshelf|enchanting_table|decorated_pot|jukebox|brewing_stand|campfire|vault|spawner)$/ // g0z.49: the attic nook (a foreign-clear never digs shelves or the table)
 const RELOCATE = /^(chest|trapped_chest|barrel)$/
 function castleClears(ctx, pos, name) {
+  // 'clearance' (qxql.127.15): one required fleet prep cell, chosen and stowed by castle.js.
+  if (typeof name === 'string' && ctx && ctx.castleClear === 'clearance') return true
   if (typeof name !== 'string' || !ctx || !ctx.castleClear || !ctx.castle || !castle.inFootprint(ctx.castle, pos)) return false
   return !CASTLE_KEEP.test(name) || (ctx.castleClear === 'emptied' && RELOCATE.test(name))
 }
@@ -488,7 +490,7 @@ function protectedReason(bot, block, ctx, permittedYardCell) {
     // then the bed placed into the same cell) would license a recover dig to
     // pop the bedroom. No behaviour digs beds (bring-bed crafts fresh, the
     // bed step fails loud on halves).
-    if (name.endsWith('_bed')) return 'protected'
+    if (name.endsWith('_bed') && !(ctx && ctx.castleClear === 'clearance')) return 'protected'
     // Castle blocks (idkcraft-g0z.2): guarded for every executor BEFORE the
     // placedByBot exemption — the bot laid them, and that must not license
     // a recover/gather dig through the castle wall. Stairs (g0z.47) pass

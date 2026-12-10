@@ -12,7 +12,7 @@ const { BaritoneBot } = require('../src/bridge')
 const { FakeTransport } = require('../src/bridge/transport')
 const { trackPlaced, installPlaceTiming } = require('../src/behaviours/util')
 
-const { setup, names, owner, key } = require('./fixtures/fleet-castle')
+const { setup, names, owner, key, holdPrep } = require('./fixtures/fleet-castle')
 const order = 'build castle 10'
 const version = blueprint.scaledVersion(blueprint.BLUEPRINT_VERSION, 10)
 
@@ -523,7 +523,7 @@ function prepWorld(t) {
   c.bot.heldItem = shovel
   c.bot.inventory.items = () => [c.item, shovel]
   c.bot.dig = async (b, forceLook, face, canDig) => {
-    assert.equal(canDig(), true, 'cell still safe at the interaction boundary')
+    assert.equal(canDig ? canDig() : true, true, 'cell still safe at the interaction boundary')
     trail.push(key(b.position))
     put(b.position, 'air')
   }
@@ -621,7 +621,7 @@ test('four fleet workers spread across independent prep heads and keep a viable 
   assert.equal(last.bot.blockAt(closer.offset(0, 1, 0)).name, 'oak_log')
 })
 
-test('fleet prep reports a required protected log, structure or occupied cell and resumes after it clears', async t => {
+test('fleet prep clears a required building log and foreign chest (contents kept), holds an occupied cell and resumes', async t => {
   const { c, pos, put, trail, tick } = prepWorld(t)
   const now = Date.now()
   t.mock.timers.enable({ apis: ['Date'], now })
@@ -631,31 +631,77 @@ test('fleet prep reports a required protected log, structure or occupied cell an
   c.say('build castle')
   c.bot.entity.position = safe.offset(1.5, 0, 0.5)
   put(chest, 'chest') // another player edits the accepted site
+  // qxql.127.15 owner rule: no protected blocks, no endless wait. The chest
+  // is emptied into the pack before it is dug; stow() puts both back nearby.
+  const loot = { name: 'diamond', type: 9001, metadata: 0, count: 3 }
+  let inside = [loot]
+  c.bot.openContainer = async b => {
+    assert.equal(key(b.position), key(chest))
+    return { containerItems: () => inside, withdraw: async () => { inside = [] }, close () {} }
+  }
   const st = c.ctx.castle
-  for (let i = 0; i < 5; i++) await tick()
-  assert.deepEqual(trail, [key(safe)])
-  assert.equal(st.phase, 'prep')
-  assert.ok(st.status.includes(`oak_log at ${log.x} ${log.y} ${log.z} (protected)`), st.status)
-  assert.equal(c.bot.blockAt(chest).name, 'chest')
+  let logCarried = false
+  for (let i = 0; i < 10 && !trail.includes(key(chest)); i++) {
+    await tick()
+    if (c.ctx.castleCarry?.name !== 'oak_log') continue
+    logCarried = true // the building log is carried for restoring; skip its stow here
+    c.ctx.castleCarry = null
+    c.ctx.castlePickup = null
+    t.mock.timers.tick(100000)
+  }
+  assert.ok(logCarried)
+  assert.deepEqual(new Set(trail), new Set([key(log), key(safe), key(chest)]), st.status)
+  assert.deepEqual(c.ctx.castleCarry.items.map(it => it.name), ['diamond', 'chest'], 'contents carried, never destroyed')
+  c.ctx.castleCarry = null
+  c.ctx.castlePickup = null
   assert.ok(!c.bot.chats.some(m => m.includes('site ready')))
-  put(log, 'air')
-  t.mock.timers.tick(100000)
-  await tick()
-  assert.ok(st.status.includes(`chest at ${chest.x} ${chest.y} ${chest.z} (foreign structure)`), st.status)
+  c.bot.entity.position = safe.offset(1.5, 0, 0.5)
   put(chest, 'grass_block')
   c.bot.players.Visitor = { entity: { position: chest.offset(0.5, 1, 0.5) } }
   t.mock.timers.tick(100000)
   await tick()
   assert.ok(st.status.includes('(occupied)'), st.status)
-  assert.deepEqual(trail, [key(safe)])
+  assert.equal(trail.length, 3)
   assert.equal(st.phase, 'prep')
   delete c.bot.players.Visitor
   c.bot.entity.position = chest.offset(1.5, 0, 0.5)
   t.mock.timers.tick(100000)
   for (let i = 0; i < 20 && st.phase === 'prep'; i++) await tick()
-  assert.deepEqual(trail, [key(safe), key(chest)])
+  assert.deepEqual(trail.slice(3), [key(chest)])
   assert.equal(st.phase, 'body')
   assert.ok(c.bot.placed.length > 0)
+})
+
+test('fleet prep clears a foreign bed from a required cell and restores it outside the castle', async t => {
+  const { c, pos, put, trail, tick, site } = prepWorld(t)
+  const bed = pos(11, 7)
+  put(bed, 'grass_block')
+  c.say('build castle')
+  put(bed, 'red_bed') // another player edits the accepted site
+  c.bot.entity.position = bed.offset(1.5, 0, 0.5)
+  for (let i = 0; i < 10 && !trail.includes(key(bed)); i++) await tick()
+  assert.deepEqual(trail, [key(bed)], c.ctx.castle.status)
+  assert.equal(c.ctx.castleCarry?.name, 'red_bed')
+  c.ctx.castlePickup = null
+  const bedItem = { name: 'red_bed', type: 9002, count: 1 }
+  c.bot.inventory.items = () => [c.item, bedItem]
+  let held = null
+  c.bot.equip = async it => { held = it }
+  c.bot.placeBlock = async (ref, face) => {
+    const p = ref.position.plus(face)
+    c.bot.placed.push(p)
+    put(p, held.name)
+  }
+  const before = c.bot.placed.length
+  for (let i = 0; i < 20 && c.ctx.castleCarry; i++) {
+    const at = c.ctx.castleCarry.at
+    if (at) c.bot.entity.position = new Vec3(at.x + 1.5, at.y, at.z + 0.5)
+    await tick()
+  }
+  assert.equal(c.ctx.castleCarry, null)
+  const spot = c.bot.placed.slice(before).find(p => c.bot.blockAt(p).name === 'red_bed')
+  assert.ok(spot, 'the bed stands again nearby')
+  assert.ok(!blueprint.inFootprint({ site, rot: c.ctx.castle.rot, blueprintVersion: c.ctx.castle.blueprintVersion }, spot))
 })
 
 test('unfunded fleet prep waits for fill and a newly flooded required cell stays blocked', async t => {
@@ -707,9 +753,16 @@ test('a fleet dig rechecks tree evidence at dispatch even when the log name is u
   for (let i = 0; i < 5 && !checked; i++) await tick()
   assert.ok(checked)
   assert.equal(c.bot.blockAt(log).name, 'oak_log')
-  await tick()
-  assert.equal(c.ctx.castle.phase, 'prep')
-  assert.ok(c.ctx.castle.status.includes('(protected)'), c.ctx.castle.status)
+  // qxql.127.15: a required building log no longer holds prep; it is cleared.
+  let cleared = false
+  c.bot.dig = async (b, forceLook, face, canDig) => {
+    assert.equal(key(b.position), key(log))
+    assert.equal(canDig(), true)
+    put(log, 'air')
+    cleared = true
+  }
+  for (let i = 0; i < 5 && !cleared; i++) await tick()
+  assert.ok(cleared, c.ctx.castle.status)
 })
 
 test('a below-feet trap does not mask protection on a required prep log', async t => {
@@ -724,8 +777,9 @@ test('a below-feet trap does not mask protection on a required prep log', async 
   assert.equal(denyReason(c.bot, block, c.ctx), 'below-feet')
   assert.equal(protectedReason(c.bot, block, c.ctx), 'protected')
   await tick()
+  // qxql.127.15: the protected log is a clearance target, never dug from above.
   assert.deepEqual(trail, [])
-  assert.ok(c.ctx.castle.status.includes('(protected)'), c.ctx.castle.status)
+  assert.equal(c.ctx.castlePrep.list.find(x => key(x) === key(log))?.clearance, true)
   assert.equal(c.ctx.castle.phase, 'prep')
 })
 
@@ -744,7 +798,11 @@ function heldGroundCourse(t, yaw = Math.PI, workers = 1) {
     const p = blueprint.rotatePlan([{ dx, dy, dz, kind: 'air' }], st.rot, st.blueprintVersion)[0]
     return new Vec3(st.site.x + p.dx, st.site.y + p.dy, st.site.z + p.dz)
   }
-  const put = (p, name) => blocks.set(key(p), name)
+  // These worlds test held prep: each blocker stays a prep cell in backoff.
+  const put = (p, name) => {
+    for (const m of members) holdPrep(m.ctx.castle, p, name !== 'air')
+    blocks.set(key(p), name)
+  }
   const log = pos(27, -1, 1), yard = pos(27, 0, 5), ground = pos(13, -1, 13)
   put(log, 'oak_log')
   put(yard, 'grass_block')
