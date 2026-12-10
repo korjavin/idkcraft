@@ -1138,7 +1138,7 @@ describe('V2 capacity banking', () => {
     assert.equal(ctx.capacityBank, null)
   })
 
-  function fleetQuarryBank(t, { occupied = false, chest = false } = {}) {
+  function fleetQuarryBank(t, { occupied = false, chest = false, source = true } = {}) {
     const { setup, names } = require('./fixtures/fleet-castle')
     const { bot: actor } = setup(t).client(names[0])
     const pack = [
@@ -1152,6 +1152,7 @@ describe('V2 capacity banking', () => {
     const { bot } = fixture
     Object.assign(bot, { username: actor.username, game: actor.game, spawnPoint: actor.spawnPoint, players: {}, entities: {} })
     bot.entity.position = new Vec3(0.5, 64, 0.5)
+    bot.entity.onGround = true
     bot.canSeeBlock = () => true
     bot.pathfinder.movements = { canDig: true, allow1by1towers: true }
     bot.pathfinder.setMovements = () => {}
@@ -1168,7 +1169,14 @@ describe('V2 capacity banking', () => {
     if (chest) project.siteChest = { x: -2, y: 64, z: 0 }
     const ctx = { castle: { ...project, phase: 'prep' }, work: true, step: 'castle', stepStatus: 'running', body: { owner: 'work' },
       castleWord: { word: 'blocked', prepSupply: true } }
-    stockpile.holdAcquireCapacity(ctx, 'stone', 'dirt', false, 1)
+    if (source) stockpile.holdAcquireCapacity(ctx, 'stone', 'dirt', false, 1)
+    else {
+      ctx.fleetPrepBlocked = ctx.castle
+      t.mock.method(require('../src/behaviours/castlefetch'), 'prepSupply', (_bot, _ctx, report) => {
+        report({ state: 'exhausted', reason: 'stone-reserve-met' })
+        return null
+      })
+    }
     t.mock.method(require('../src/behaviours/castle'), 'menuFact', () => 'blocked')
     t.mock.method(require('../src/behaviours/castlefetch'), 'prepStoneNeed', () => 64)
     return { ...fixture, ctx, pack }
@@ -1206,6 +1214,84 @@ describe('V2 capacity banking', () => {
   it('keeps an existing site bank ahead of provisioning', t => {
     const existing = fleetQuarryBank(t, { chest: true })
     assert.deepEqual(stockpile.capacityBankRoute(existing.bot, existing.ctx), { site: true })
+  })
+
+  it('banks a waiting full castle pack without a verified stone shortage', async t => {
+    const { bot, ctx, placed, offHand, pack } = fleetQuarryBank(t, { source: false })
+    assert.equal(bot.inventory.emptySlotCount(), 0)
+    assert.equal(ctx.chests, undefined)
+    assert.equal(stockpile.acquireCapacity(ctx, 'stone'), null)
+    await reachQuarryBank(bot, ctx, placed)
+    stockpile(bot, ctx)
+    for (let i = 0; i < 250 && ctx.stockpileInFlight; i++) await new Promise(resolve => setTimeout(resolve, 5))
+    assert.deepEqual(placed, ['crafting_table', 'chest'])
+    assert.equal(ctx.stepStatus, 'done')
+    assert.equal(ctx.capacityBank.ready, true)
+    assert.equal(offHand(), null)
+    assert.ok(bot.inventory.emptySlotCount() >= 1)
+    assert.ok(bot.chest.some(i => i.name === 'bone' && i.count > 0))
+    assert.equal(pack.find(i => i.name === 'cobblestone').count, 24)
+    assert.ok(!bot.chest.some(i => i.name === 'oak_planks' || i.name === 'cobblestone'))
+    assert.equal(stockpile.acquireCapacity(ctx, 'stone'), null)
+    assert.equal((await decide(bot, ctx)).action, 'castle')
+    assert.equal(ctx.capacityBank, null)
+  })
+
+  it('field-crafts the missing table from funded wood before banking a full waiting pack', async t => {
+    const { bot, ctx, placed, offHand, pack } = fleetQuarryBank(t, { source: false })
+    pack[2] = { name: 'bone', count: 64, stackSize: 64, hasCustomComponents: false }
+    const planks = () => bot.inv.filter(i => i.name === 'oak_planks').reduce((n, i) => n + i.count, 0)
+    const before = planks()
+    await reachQuarryBank(bot, ctx, placed)
+    stockpile(bot, ctx)
+    for (let i = 0; i < 250 && ctx.stockpileInFlight; i++) await new Promise(resolve => setTimeout(resolve, 5))
+    assert.deepEqual(placed, ['crafting_table', 'chest'])
+    assert.equal(ctx.capacityBank.ready, true)
+    assert.equal(offHand(), null)
+    assert.equal(planks(), before - 12)
+    assert.ok(bot.inventory.emptySlotCount() >= 1)
+    assert.ok(bot.chest.some(i => i.count > 0), JSON.stringify(bot.chest))
+  })
+
+  it('keeps the waiting castle pack intact when full-pack provisioning cannot use off-hand', async t => {
+    const { bot, ctx, placed, offHand, heldOffHand } = fleetQuarryBank(t, { source: false, occupied: true })
+    assert.equal((await decide(bot, ctx)).action, 'castle')
+    assert.equal(ctx.capacityBank, undefined)
+    assert.equal(bot.inventory.emptySlotCount(), 0)
+    assert.deepEqual(placed, [])
+    assert.equal(offHand(), heldOffHand)
+  })
+
+  it('banks a full waiting pack while leaving an inapplicable earlier quarry hold intact', async t => {
+    const { bot, ctx, placed, pack } = fleetQuarryBank(t, { source: false })
+    pack.find(i => i.name === 'cobblestone').count = 25
+    stockpile.holdAcquireCapacity(ctx, 'stone', 'dirt', false, 1)
+    const hold = stockpile.acquireCapacity(ctx, 'stone')
+    await reachQuarryBank(bot, ctx, placed)
+    stockpile(bot, ctx)
+    for (let i = 0; i < 250 && ctx.stockpileInFlight; i++) await new Promise(resolve => setTimeout(resolve, 5))
+    assert.equal(ctx.capacityBank.ready, true)
+    assert.equal(stockpile.acquireCapacity(ctx, 'stone'), hold)
+  })
+
+  it('places a carried chest but requires the chest to receive surplus before completing the bank', async t => {
+    const { bot, ctx, placed, pack } = fleetQuarryBank(t, { source: false, occupied: true })
+    t.mock.method(require('../src/behaviours/castle'), 'stowSpot', () => null)
+    pack[2] = { name: 'chest', count: 1, stackSize: 64, hasCustomComponents: false }
+    const open = bot.openChest
+    bot.openChest = async (...args) => {
+      const window = await open(...args)
+      window.deposit = async () => {}
+      return window
+    }
+    await reachQuarryBank(bot, ctx, placed)
+    stockpile(bot, ctx)
+    await flush()
+    assert.deepEqual(placed, ['chest'])
+    assert.ok(bot.inventory.emptySlotCount() >= 1)
+    assert.equal(bot.chest.length, 0)
+    assert.equal(ctx.capacityBank.ready, undefined)
+    assert.equal(ctx.stepStatus, 'failed:capacity-field-insufficient')
   })
 
   it('skips an open outside-footprint entrance lane when choosing both field cells', t => {
