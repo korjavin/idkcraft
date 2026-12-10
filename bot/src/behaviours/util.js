@@ -117,6 +117,8 @@ const CLEAR_FLORA = new Set([
   // as 'protected' instead of 'kept').
   'leaf_litter', 'wildflowers', 'firefly_bush',
   'short_dry_grass', 'tall_dry_grass', 'pink_petals',
+  'brown_mushroom', 'red_mushroom', // h0lo.32: stew ingredients
+
   'sunflower', 'lilac', 'rose_bush', 'peony',
   'golden_dandelion', 'cactus_flower',
 ])

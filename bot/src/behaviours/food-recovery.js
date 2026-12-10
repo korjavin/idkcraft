@@ -164,6 +164,40 @@ function breadReady(bot, ctx) {
   try { return !!craftany.planCraft(bot, ctx, ['bread'], 1).ok } catch (_) { return false }
 }
 
+const planOk = (bot, ctx, item) => { try { return !!craftany.planCraft(bot, ctx, [item], 1).ok } catch (_) { return false } }
+
+// The craft leg's next item: bread from wheat, else mushroom stew (a bowl first).
+// A failed craft leg pauses every craft (foodBreadRetryAt), not chest/forage.
+function craftFood(bot, ctx) {
+  if (breadReady(bot, ctx)) return 'bread'
+  if (!(countOf(bot, 'brown_mushroom') && countOf(bot, 'red_mushroom')) || (ctx && ctx.foodBreadRetryAt && Date.now() < ctx.foodBreadRetryAt)) return null
+  const item = countOf(bot, 'bowl') > 0 ? 'mushroom_stew' : 'bowl'
+  return planOk(bot, ctx, item) ? item : null
+}
+
+// h0lo.32 plant sources, tried after ripe crops: blocks to break, a per-run cap,
+// and when breaking is worth it. Owner: food not only from animals.
+const PLANT_SOURCES = [
+  // Both mushrooms + a bowl make a stew; only worth it if a bowl is in reach.
+  { kind: 'mushroom', blocks: ['brown_mushroom', 'red_mushroom'], cap: 1, // caps count per block name
+    worth: (bot, ctx) => countOf(bot, 'bowl') > 0 || planOk(bot, ctx, 'bowl'), want: (bot, n) => countOf(bot, n) === 0 },
+  // shortcut: an apple drops from ~1 in 200 hand-broken leaves; cap bounds the try, shears/fortune would be the upgrade.
+  { kind: 'apple', blocks: ['oak_leaves', 'dark_oak_leaves'], cap: 24, worth: () => true, want: () => true },
+]
+// Player-placed leaves are persistent: a build, never food.
+const wildBlock = (b) => { try { const p = b.getProperties ? b.getProperties() : null; return !p || String(p.persistent) !== 'true' } catch (_) { return true } }
+
+function plantTarget(bot, ctx, dug = {}) {
+  for (const s of PLANT_SOURCES) {
+    const names = s.blocks.filter((n) => (dug[n] || 0) < s.cap && s.want(bot, n))
+    if (names.length === 0 || !s.worth(bot, ctx)) continue
+    let p = null
+    try { p = require('./farm').nearestBlock(bot, ctx, names, wildBlock) } catch (_) { p = null }
+    if (p) return { ...p, kind: s.kind, names }
+  }
+  return null
+}
+
 const huntSource = (bot, ctx) => safeHunt(bot, forage.foodTarget(bot, ctx, true))
 const chestSourceKey = (key) => `chest:${key}`
 
@@ -171,7 +205,8 @@ function foodSources(bot, ctx, order = null) {
   const active = ctx.foodRecovery?.valid && ctx.foodRecovery.chest
   const chest = order || active || chestState(ctx, 1, bot)
   const sources = []
-  if (breadReady(bot, ctx)) sources.push('bread')
+  const craft = craftFood(bot, ctx)
+  if (craft) sources.push(craft === 'bread' ? 'bread' : 'stew')
   const key = chestKeyOf(bring.pickChest(bot, ctx, chest)?.pos)
   if (key !== null) {
     sources.push(chestSourceKey(key))
@@ -181,6 +216,11 @@ function foodSources(bot, ctx, order = null) {
   if (hunt) sources.push(`hunt:${hunt.id}`)
   const crop = ripeCrop(bot, ctx)
   if (crop) sources.push(`crop:${crop.x},${crop.y},${crop.z}`)
+  else {
+    const plant = plantTarget(bot, ctx)
+    // kind only: another leaf nearby is no new source to lift a cooldown
+    if (plant) sources.push(`plant:${plant.kind}`)
+  }
   return sources
 }
 
@@ -302,7 +342,7 @@ function cancel(ctx, r) {
     else strike(ctx, r)
   }
   r.valid = false
-  if (r.bread && ctx.craftany && ctx.craftany.key === 'breadx1') ctx.craftany = null
+  if (r.bread && ctx.craftany && ctx.craftany.key === `${r.bread.item}x1`) ctx.craftany = null
 }
 
 function run(bot, ctx) {
@@ -317,7 +357,7 @@ function run(bot, ctx) {
     const sources = foodSources(bot, ctx, chest)
     ctx.foodRecoveryChestSeen = chest.chestSeen
     const hasChest = sources.some((key) => key.startsWith('chest:'))
-    const phase = sources.includes('bread') ? 'bread' : chestsDry(ctx) && !hasChest ? 'hunt' : 'chest'
+    const phase = sources.includes('bread') || sources.includes('stew') ? 'bread' : chestsDry(ctx) && !hasChest ? 'hunt' : 'chest'
     r = ctx.foodRecovery = { valid: true, hungry: hungryRun, sources, chest, phase, startFood: bot.food, at: Date.now() }
     r.onNoPath = (goal, now) => noteChestNoPath(bot, ctx, goal, now)
     Object.defineProperty(r, 'bot', { value: bot }) // for cancel()'s ate-check; kept out of JSON logs
@@ -345,29 +385,33 @@ function run(bot, ctx) {
   }
   const bp = bot.entity && bot.entity.position
   if (!bp) return
+  // The craft leg (phase name kept): bread, or a bowl then mushroom stew.
   if (r.phase === 'bread') {
     if (!r.bread) {
-      r.bread = { wheat0: wheatCount(bot), bread0: countOf(bot, 'bread'), table: hasTable(bot, ctx) ? 'reached' : 'placed', at: Date.now() }
+      const item = craftFood(bot, ctx) || 'bread'
+      r.bread = { item, wheat0: wheatCount(bot), bread0: countOf(bot, item), table: hasTable(bot, ctx) ? 'reached' : 'placed', at: Date.now() }
       ctx.craftany = null
-      console.log(`food recovery source=bread start wheat=${r.bread.wheat0}`)
+      console.log(`food recovery source=${item} start wheat=${r.bread.wheat0}`)
     }
-    // Success is bread in the pack (the craft may spend the last 3 wheat).
+    const item = r.bread.item
+    // Success is the item in the pack (the craft may spend the last 3 wheat).
     // craftany bounds the table walk/make/place itself; the deadline caps the leg.
-    const crafted = countOf(bot, 'bread') > r.bread.bread0
+    const crafted = countOf(bot, item) > r.bread.bread0
     const res = crafted ? { done: true }
       : Date.now() - r.bread.at > BREAD_TIMEOUT_MS && !ctx.gearInFlight ? { done: false, line: 'timeout' }
-        : craftany(bot, ctx, 'bread', 1)
+        : craftany(bot, ctx, item, 1)
     if (res === 'running') return
     ctx.craftany = null
-    if (crafted || countOf(bot, 'bread') > r.bread.bread0 || (res && res.done)) {
-      source('bread', 'crafted')
-      console.log(`food recovery source=bread table=${r.bread.table} why=crafted wheat=${wheatCount(bot)}`)
-      done(false) // bread is edible now: the eat reflex eats it, needed() goes false
+    if (crafted || countOf(bot, item) > r.bread.bread0 || (res && res.done)) {
+      source(item, 'crafted')
+      console.log(`food recovery source=${item} table=${r.bread.table} why=crafted wheat=${wheatCount(bot)}`)
+      if (item === 'bowl') { r.bread = null; return } // the stew next tick
+      done(false) // edible now: the eat reflex eats it, needed() goes false
       return
     }
-    console.log(`food recovery source=bread table=none why=${JSON.stringify((res && res.line) || 'unknown')} wheat=${wheatCount(bot)}`)
+    console.log(`food recovery source=${item} table=none why=${JSON.stringify((res && res.line) || 'unknown')} wheat=${wheatCount(bot)}`)
     ctx.foodBreadRetryAt = Date.now() + LOW_HP_GATE_MS // the rest of the low-HP episode
-    source('bread', 'failed')
+    source(item, 'failed')
     r.phase = chestsDry(ctx) && !bring.pickChest(bot, ctx, r.chest) ? 'hunt' : 'chest'; ctx.lastGoalKey = '' // same episode: chest, then hunt
     return
   }
@@ -385,7 +429,7 @@ function run(bot, ctx) {
     // (reflexes.lastResortOk): until then the same run tours the next chest.
     if (r.chest.phase === 'return') {
       // An eatable meal in the pack: needed() goes false with it, so no restart.
-      if (!noMeal(bot, ctx)) { source('chest', 'acquired'); done(false) } else if (breadReady(bot, ctx)) { source('chest', 'wheat'); r.phase = 'bread'; r.bread = null; ctx.lastGoalKey = '' } else {
+      if (!noMeal(bot, ctx)) { source('chest', 'acquired'); done(false) } else if (craftFood(bot, ctx)) { source('chest', 'wheat'); r.phase = 'bread'; r.bread = null; ctx.lastGoalKey = '' } else {
         const { want, chestAllowed } = r.chest
         r.chest = { ...chestState(ctx, want, bot), chestAllowed }
       }
@@ -457,23 +501,30 @@ function safeHunt(bot, target) {
 // 3 wheat flips the run to bread.
 function harvestTick(bot, ctx, r, done) {
   const farm = require('./farm')
-  if (!r.harvest) r.harvest = { f: {}, digs: 0, ticks: 0, busy: false }
+  if (!r.harvest) r.harvest = { f: {}, digs: 0, dug: {}, ticks: 0, busy: false }
   const hv = r.harvest
   if (hv.busy) return
-  if (breadReady(bot, ctx)) { source('harvest', 'wheat'); r.phase = 'bread'; r.bread = null; ctx.lastGoalKey = ''; return }
-  const w = hv.digs < HARVEST_CAP ? ripeCrop(bot, ctx) : null
+  if (craftFood(bot, ctx)) { source('harvest', 'craft'); r.phase = 'bread'; r.bread = null; ctx.lastGoalKey = ''; return }
+  // ripe crops first, then the plant sources (leaves, mushrooms), each with its own cap
+  const w = (hv.digs < HARVEST_CAP && ripeCrop(bot, ctx)) || plantTarget(bot, ctx, hv.dug)
   if (!w) { source('harvest', hv.digs > 0 ? 'short' : 'none'); done(true); return }
   if (farm.walkTo(bot, ctx, hv.f, 'food-harvest', w)) {
-    if (++hv.ticks > HARVEST_WALK_TICKS) { source('harvest', 'unreachable'); done(true) }
+    if (++hv.ticks > HARVEST_WALK_TICKS) { source(w.kind || 'harvest', 'unreachable'); done(true) }
     return
   }
   hv.ticks = 0
   let b = null
   try { b = bot.blockAt(new Vec3(w.x, w.y, w.z)) } catch (_) { b = null }
-  if (!b || !farm.isMatureCrop(b)) return
+  if (!b || !(w.kind ? w.names.includes(b.name) : farm.isMatureCrop(b))) return
   hv.busy = true
-  Promise.resolve().then(() => bot.dig(b)).then(() => { hv.digs++; console.log(`food recovery harvest ${b.name} at ${w.x},${w.y},${w.z}`) }, () => { hv.digs = HARVEST_CAP })
-    .finally(() => { hv.busy = false })
+  const fail = () => { if (w.kind) hv.dug[b.name] = Infinity; else hv.digs = HARVEST_CAP }
+  Promise.resolve().then(() => bot.dig(b)).then(() => {
+    if (w.kind) {
+      hv.dug[b.name] = (hv.dug[b.name] || 0) + 1
+      require('../loot').noteDig(bot, ctx, w) // walk onto the drop: pickup range is ~1 block, dig reach is 4.5
+    } else hv.digs++
+    console.log(`food recovery harvest ${b.name} at ${w.x},${w.y},${w.z}`)
+  }, fail).finally(() => { hv.busy = false })
 }
 
 require('../reflexes').setFoodChestProbe(normalFoodChest, (ctx) => {
