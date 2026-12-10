@@ -13,6 +13,7 @@ const path = require('node:path')
 const Vec3 = require('vec3')
 const { setup, names, owner, key } = require('./fixtures/fleet-castle')
 const { profiles, solid, standable } = require('./fixtures/terrain')
+const { planner } = require('../src/brain')
 
 const BASELINE = path.join(__dirname, 'no-stall-baseline.json')
 const TICKS = 600 // 10 simulated minutes at the 1 s tick
@@ -34,12 +35,20 @@ function landing(name, t) {
   return null
 }
 
-async function run(t, profile) {
+// h0lo.20: a deterministic fake JEV behind the real planner (no network, no key):
+// it answers the first criterion with confidence 0.9.
+const fakeJevFetch = async (url, req) => {
+  const c = JSON.parse(req.body).questions.action.criteria
+  return { ok: true, json: async () => ({ answers: { action: { choice: Object.keys(c)[0], confidence: 0.9 } } }) }
+}
+
+async function run(t, profile, jev) {
   const { client, blocks } = setup(t)
   const terrain = profiles[profile]
   const name = (x, y, z) => blocks.get(`${x},${y},${z}`) || terrain(x, y, z) // the fixture key, inlined: hot path
   const w = client(names[0])
   const { bot, ctx, ticker } = w
+  if (jev) ctx.brain = { ...ctx.brain, planner: 'jev', ...planner('fake', fakeJevFetch) }
   let now = 1_800_000_000_000 // fixed epoch and seeded random: deterministic runs
   let seed = 1
   t.mock.method(Math, 'random', () => (seed = (seed * 16807) % 2147483647) / 2147483647)
@@ -113,6 +122,20 @@ for (const profile of Object.keys(profiles)) {
     // One-way: improvements pass untouched so parallel PRs never collide on the baseline.
     const better = Object.entries(base.idle).some(([k, s]) => (r.idle[k] || 0) < s) || r.placed > base.placed
     if (better) process.stdout.write(`# matrix ${profile}: baseline can be tightened (GOLDEN_UPDATE=1)\n`)
+  })
+}
+
+// h0lo.20: the same runs with a keyed (fake) JEV. Reported, and the keyed path
+// may never idle longer at a fleet prep wait than keyless does.
+for (const profile of Object.keys(profiles)) {
+  test(`no-stall matrix jev: ${profile}`, async t => {
+    const r = await run(t, profile, true)
+    process.stdout.write(`# matrix-jev ${profile}: idle=${JSON.stringify(r.idle)} placed=${r.placed}\n`)
+    assert.ok(r.castle, `fixture error: ${profile} never got a castle site`)
+    if (process.env.GOLDEN_UPDATE) return
+    const base = JSON.parse(fs.readFileSync(BASELINE, 'utf8'))[profile]
+    const prep = r.idle['fleet-prep-wait'] || 0
+    assert.ok(prep <= (base.idle['fleet-prep-wait'] || 0), `${profile}: jev fleet-prep-wait ${prep}s > keyless baseline`)
   })
 }
 
