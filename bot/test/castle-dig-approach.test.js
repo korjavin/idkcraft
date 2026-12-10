@@ -63,6 +63,7 @@ describe('castle dig-approach for unreachable cells', () => {
       again.lastPathStatus = 'noPath'
       castle.far(bot, again, st, cell, 4.5, later)
       assert.equal(st.blocked['2:7'].tries, 2, 'access build spent: the cell yields again (bounded)')
+      assert.equal(again.reachBuild, null, 'scaffold window closed with the yield')
     } finally { console.log = orig }
   })
 

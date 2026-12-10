@@ -4079,7 +4079,7 @@ function far(bot, ctx, st, c, reach, now) {
   // h0lo.36 (prod 2026-12-10: every bot yielded every upper-level cell from the
   // ground until the owner teleported them up): a fleet cell yields once; one
   // already yielded unreachable builds its own access (pillar/scaffold) first.
-  const fleetYield = st.fleetProject && (f.build || c.prep || !(((st.blocked || {})[bkey(st, c.idx)] || {}).tries > 0))
+  const fleetYield = st.fleetProject && (f.build || c.prep || ((st.blocked || {})[bkey(st, c.idx)] || {}).why !== 'unreachable')
   try {
     const act = hold ? 'access-build' : f.n < STRIKES ? `reapproach#${f.n}` : fleetYield ? 'yield' : !f.build && !c.prep ? 'access-build' : !f.dig ? 'dig-approach' : !f.step ? 'step-approach' : 'strike'
     console.log(`approach target=${c.x},${c.y},${c.z} stand=${bp.x.toFixed(1)},${bp.y.toFixed(1)},${bp.z.toFixed(1)} path=${ctx.lastPathStatus || 'none'} inReach=false dist=${dist.toFixed(1)} -> action=${act}`)
@@ -4089,7 +4089,11 @@ function far(bot, ctx, st, c, reach, now) {
   if (f.n >= STRIKES) {
     // The solo access ladder can tunnel through freshly laid plan cells.
     // On the shared site yield this target and let another stance try.
-    if (fleetYield) { blockCell(ctx, st, c, 'unreachable', now); return true }
+    if (fleetYield) {
+      if (f.build) access.done(ctx, c, 'fail:unreachable', now) // close the scaffold window with the yield
+      blockCell(ctx, st, c, 'unreachable', now)
+      return true
+    }
     // Unreachable plan cell (prod 2026-11-16 bot3: torches 15-40 below, 82x
     // 'unreachable'): before striking, one more ladder with the stuck window
     // open, so A* tunnels/stairs through laid cells (re-laid, #876) and
