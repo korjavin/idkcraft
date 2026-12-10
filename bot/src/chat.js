@@ -909,7 +909,8 @@ function searchFromSpeaker(bot, ctx, p, speaker) {
   const saved = memory.personalSites(bot)
   const reject = (s, q) => fleetSiteGuard(ctx, saved, s, q, p.version)
   const { site, rot } = castleSite(pos, speaker.yaw, p.version)
-  const r = !reject(site, rot) && castleMod.siteEval(bot, site, rot, p.version, { strict: true })
+  // Near-level only (h0lo.16); a steeper spot in front is left to the search's second pass.
+  const r = !reject(site, rot) && castleMod.siteEval(bot, site, rot, p.version, { strict: true, share: castleMod.LEVEL_FIRST })
   if (r && !r.bad) return fleet.publish(bot, p.ticket, { site: { ...site, y: r.y }, rot, blueprintVersion: p.version })
   p.cursor = castleMod.startSiteSearch(p.origin, p.version, reject)
   p.cursor.missingChunks = new Map()
