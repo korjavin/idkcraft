@@ -500,7 +500,7 @@ function suspend(bot, ctx) {
 function hold(bot, ctx, s, now, reason, retryMs = RETRY_MS, giveUpMs) {
   stopWalk(bot, ctx)
   if (s.reason !== reason) console.log(`shaft egress held: ${reason}`)
-  waits.wait(ctx, 'shaft-hold', retryMs, now) // h0lo.31: a declared, bounded stand
+  ctx.shaftHold = { until: now + retryMs, ms: retryMs } // h0lo.31: tick() declares it on every cooldown tick
   // Park only this state. Never wait forever: an opened cap stays in the journal and its restore resumes after the park.
   if (stuckHold(s, now, reason, retryMs, 'shaft egress', giveUpMs)) s.parkUntil = now + PARK_MS
   s.reason = reason
@@ -1659,7 +1659,15 @@ function followLowerDeparture(bot, ctx, parent, s, here, path, now) {
   return T.waypoint(bot, ctx, s, to, now, OUTWARD_WALK_KEY) || interrupt()
 }
 
+// h0lo.31: a tick the shaft keeps while a hold's retry is pending is a declared, bounded stand.
 function tick(bot, ctx, now, covered) {
+  const r = tickInner(bot, ctx, now, covered)
+  const h = ctx.shaftHold
+  if (r === true && h && now < h.until) waits.wait(ctx, 'shaft-hold', h.ms, now)
+  return r
+}
+
+function tickInner(bot, ctx, now, covered) {
   if (dirtWork(bot, ctx) && !parked(state(bot, ctx).dirt, now)) {
     const parent = state(bot, ctx)
     if (dirtReserved(bot, ctx, parent)) return dirtTick(bot, ctx, parent.dirt, now)

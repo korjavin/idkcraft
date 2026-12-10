@@ -2207,11 +2207,12 @@ test('qxql.127.18 + h0lo.31: an unopened shaft whose footing is unreachable rele
   const t0 = Date.now()
   assert.equal(shaft.reserved(bot, ctx), true)
   let released = null
-  for (let dt = 0; dt <= 180000; dt += 5000) {
+  for (let dt = 0; dt <= 180000; dt += 1000) {
+    ctx.wait = null // the ticker's waits.begin(): every owned cooldown tick re-declares
     if (shaft.tick(bot, ctx, t0 + dt, false) === null) { released = dt; break }
+    assert.equal(ctx.wait?.reason, 'shaft-hold', `undeclared at ${dt}`)
   }
   assert.ok(released !== null && released >= 15000 && released <= 20000, `released at ${released}`)
-  assert.equal(ctx.wait?.reason, 'shaft-hold')
   assert.equal(shaft.reserved(bot, ctx), false)
   assert.equal(shaft.priority(bot, ctx), false)
   Object.assign(ctx, { step: 'castle', stepStatus: 'running' })

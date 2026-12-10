@@ -462,7 +462,8 @@ function retrace(bot, ctx, q, s, now) {
 const GIVE_UP_MS = 120000
 const PARK_MS = 600000
 function stuckHold(s, now, reason, retryMs, label, giveUpMs = GIVE_UP_MS) {
-  if (s.reason !== reason || now - (s.lastHeld || 0) > 2 * retryMs + 5000) s.heldSince = now
+  // The gap tolerance stays >= 65 s so a short retry still accumulates at a slow BRAIN_TICK_MS (h0lo.31).
+  if (s.reason !== reason || now - (s.lastHeld || 0) > 2 * Math.max(retryMs, 30000) + 5000) s.heldSince = now
   s.lastHeld = now
   if (now - s.heldSince < giveUpMs) return false
   console.log(`${label} gave up after ${Math.round((now - s.heldSince) / 1000)}s: ${reason}; released to the planner`)
