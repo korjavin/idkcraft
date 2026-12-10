@@ -268,6 +268,8 @@ it('an actually opened dry chest can be probed once the recovery dry epoch expir
   advance(REMEMBERED_DRY_MS - 1)
   assert.equal(food.available(bot, ctx, facts), false)
   advance(1)
+  assert.equal(food.available(bot, ctx, facts), false, 'food-dry mark outlives the read (h0lo.26)')
+  advance(require('../src/behaviours/stockpile').FOOD_DRY_MS - REMEMBERED_DRY_MS)
   assert.equal(food.available(bot, ctx, facts), true)
   food.run(bot, ctx)
   food.run(bot, ctx)

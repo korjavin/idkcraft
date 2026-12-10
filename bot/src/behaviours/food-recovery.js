@@ -18,6 +18,8 @@ const BREAD_TIMEOUT_MS = 120000 // walk + table make/place + craft, then the RET
 // prod 2026-12-10 bot4 (h0lo.26): empty chests, then 219 s idle inside one run.
 // Whole-run bound: a run that has not eaten by then strikes its cooldown and the body goes back to work.
 const RUN_MS = 180000
+const EPISODE_MS = 600000 // one hunger episode tours chests at most this long, across runs
+const stockpile = require('./stockpile')
 // Chest loop: a healthy but hungry body with no meal also draws from a chest
 // whose read holds food, or one never/long ago read (stockpile.chestHope).
 // prod 2026-11-19: every death in the hour was in foodRecovery — food sat at
@@ -186,12 +188,26 @@ function available(bot, ctx, facts) {
   if (!ctx || ctx.foodRecoveryFlight) return false
   let cachedSources
   const currentSources = () => (cachedSources ??= foodSources(bot, ctx))
-  if (!needed(bot, ctx, facts, currentSources)) return false
+  if (!needed(bot, ctx, facts, currentSources)) { ctx.foodEpisodeAt = 0; return false }
   const sources = currentSources()
+  // h0lo.26: once a chest proved food-dry, an unread chest is a guess, not a
+  // new source: only food seen (stocked), prey, a crop or bread lift the cooldown,
+  // and past EPISODE_MS a hunger episode stops touring chests altogether.
+  const chestsProvenDry = stockpile.anyFoodDry(ctx)
+  const productive = (key) => !(key.startsWith('chest:') && chestsProvenDry)
+  // A new episode once the dry marks lapse: chests may have been restocked by then.
+  if (!ctx.foodEpisodeAt || Date.now() - ctx.foodEpisodeAt >= stockpile.FOOD_DRY_MS) ctx.foodEpisodeAt = Date.now()
+  if (chestsProvenDry && Date.now() - ctx.foodEpisodeAt > EPISODE_MS && !sources.some((key) => !key.startsWith('chest:'))) {
+    if (!ctx.foodEpisodeLogAt || Date.now() - ctx.foodEpisodeLogAt >= 60000) {
+      ctx.foodEpisodeLogAt = Date.now()
+      console.log(`food recovery episode=over age=${Math.round((Date.now() - ctx.foodEpisodeAt) / 1000)}s sources=chest-only`)
+    }
+    return false
+  }
   if (ctx.foodRecoveryRetryAt && Date.now() < ctx.foodRecoveryRetryAt) {
     if (ctx.foodRecoverySig == null) ctx.foodRecoverySig = sources
     // Losing a candidate supplies no reason to retry any earlier source.
-    const added = sources.find((key) => !ctx.foodRecoverySig.includes(key))
+    const added = sources.find((key) => !ctx.foodRecoverySig.includes(key) && productive(key))
     if (!added) return false
     console.log(`food recovery cooldown lifted: sources changed kind=${added.split(':')[0]}`)
     ctx.foodRecoveryRetryAt = 0
@@ -276,7 +292,7 @@ function cancel(ctx, r) {
   if (r.valid) r.endedAt = Date.now()
   if (r.valid && !r.noStrike) {
     const b = r.bot
-    if (b && (b.food > r.startFood || hasMeal(b, ctx))) ctx.foodRecoveryFails = 0
+    if (b && (b.food > r.startFood || hasMeal(b, ctx))) { ctx.foodRecoveryFails = 0; ctx.foodEpisodeAt = 0 }
     else strike(ctx, r)
   }
   r.valid = false
@@ -462,4 +478,4 @@ require('../reflexes').setFoodChestProbe(normalFoodChest, (ctx) => {
   ctx.foodRecoveryRetryAt = 0
 })
 
-module.exports = { run, needed, available, invalidate, failed, normalFoodChest, safeHunt, RETRY_MS, RUN_MS, HUNGRY_FOOD, HUNGRY_WANT }
+module.exports = { run, needed, available, invalidate, failed, normalFoodChest, safeHunt, RETRY_MS, RUN_MS, EPISODE_MS, HUNGRY_FOOD, HUNGRY_WANT }
