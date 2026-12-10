@@ -100,8 +100,9 @@ async function run(t, profile, jev) {
     const m = /^idle bot=\S+ reason=(\S+) secs=(\d+) /.exec(l)
     if (m) idle[m[1]] = (idle[m[1]] || 0) + +m[2]
   }
-  if (process.env.MATRIX_LOG) fs.writeFileSync(path.join(process.env.MATRIX_LOG, `${profile}.log`), logs.join('\n'))
-  return { idle, placed: bot.placed.length, castle: !!ctx.castle }
+  if (process.env.MATRIX_LOG) fs.writeFileSync(path.join(process.env.MATRIX_LOG, `${profile}${jev ? '-jev' : ''}.log`), logs.join('\n'))
+  const jevDecides = logs.filter(l => /^stall decide .* by=jev /.test(l)).length
+  return { idle, placed: bot.placed.length, castle: !!ctx.castle, jevDecides }
 }
 
 for (const profile of Object.keys(profiles)) {
@@ -125,19 +126,21 @@ for (const profile of Object.keys(profiles)) {
   })
 }
 
-// h0lo.20: the same runs with a keyed (fake) JEV. Reported, and the keyed path
-// may never idle longer at a fleet prep wait than keyless does.
+// h0lo.20: the same runs with a keyed (fake) JEV, reported only. A single bot
+// never reaches fleet-prep-wait here (the prep-row chooser is unit-tested in
+// wait-fallback/fleet-prep-wait), so this guards only that the keyed path runs.
+let jevDecides = 0
 for (const profile of Object.keys(profiles)) {
   test(`no-stall matrix jev: ${profile}`, async t => {
     const r = await run(t, profile, true)
-    process.stdout.write(`# matrix-jev ${profile}: idle=${JSON.stringify(r.idle)} placed=${r.placed}\n`)
+    jevDecides += r.jevDecides
+    process.stdout.write(`# matrix-jev ${profile}: idle=${JSON.stringify(r.idle)} placed=${r.placed} jev=${r.jevDecides}\n`)
     assert.ok(r.castle, `fixture error: ${profile} never got a castle site`)
-    if (process.env.GOLDEN_UPDATE) return
-    const base = JSON.parse(fs.readFileSync(BASELINE, 'utf8'))[profile]
-    const prep = r.idle['fleet-prep-wait'] || 0
-    assert.ok(prep <= (base.idle['fleet-prep-wait'] || 0), `${profile}: jev fleet-prep-wait ${prep}s > keyless baseline`)
   })
 }
+test('no-stall matrix jev: the keyed chooser decides', () => {
+  assert.ok(jevDecides > 0, 'no stall decide by=jev line on any profile (fake JEV not wired?)')
+})
 
 // A silent meter would pass every limit above: the matrix as a whole must still log idle
 // while the baseline declares any (an all-zero matrix means the epic is done).
