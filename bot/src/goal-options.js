@@ -326,6 +326,18 @@ function nearLog(ctx, site) {
     return require('./resources').nearest(ctx, site, null, out)
   } catch (_) { return null }
 }
+// h0lo.21: a non-wood phase stocks ahead only while the blueprint's open wood
+// cells (castle.js woodAhead) exceed the wood held in pack + remembered chests.
+function woodAheadOpen(bot, ctx) {
+  const w = ctx.castleWoodAhead && ctx.castleWoodAhead.st === ctx.castle ? ctx.castleWoodAhead : null
+  if (!w || !(w.n > 0)) return false
+  try {
+    const cs = require('./cheststock')
+    // Frame cells take whole logs: planks never cover them.
+    if (cs.stockOf(bot, ctx, (n) => /_(log|stem)$/.test(n), () => 1) < (w.logs || 0)) return true
+    return cs.stockOf(bot, ctx, (n) => /_(log|stem|planks)$/.test(n), (n) => (/_planks$/.test(n) ? 1 : 4)) < w.n
+  } catch (_) { return false }
+}
 function boundedRows(bot, ctx, projectRows, skip) {
   const st = ctx && ctx.castle
   if (!st || !st.site || st.parked || st.phase === 'complete') return []
@@ -357,13 +369,14 @@ function boundedRows(bot, ctx, projectRows, skip) {
   // Demand: the castle's current material word is a wood kind (a stone phase never chops).
   // shortcut: tend is not offered — no existing site-local step without a trip fits.
   const stock = { scout: SCOUT_RADIUS, stock: true }
-  const near = nearLog(ctx, st.site)
+  const centre = { ...st.site, ...goal.castleSiteCentre(st) } // gather scoutFar caps from here
+  const near = nearLog(ctx, centre)
   if (!registered('gather')) skip('stock-ahead', 'gather off')
-  else if (WOOD_FETCH_KINDS.indexOf(ctx.castleWord && ctx.castleWord.kind) === -1) skip('stock-ahead', 'the phase needs no wood')
+  else if (WOOD_FETCH_KINDS.indexOf(ctx.castleWord && ctx.castleWord.kind) === -1 && !woodAheadOpen(bot, ctx)) skip('stock-ahead', 'the phase needs no wood')
   else if (flat.has('stock-ahead')) skip('stock-ahead', 'flat this episode')
   else if (!near) skip('stock-ahead', `no known reachable log within ${SCOUT_RADIUS} of the site`)
   else if (!probeFeasible(bot, ctx, 'gather', stock)) skip('stock-ahead', 'gather not feasible')
-  else out.push({ id: 'stock-ahead', step: 'gather', unlock: stock, tier3: true, criterion: `chop one load of logs from the known ${near.name} ${Math.round(Math.hypot(near.x - st.site.x, near.z - st.site.z))} blocks from the site (bounded trip, ${SCOUT_RADIUS}-block cap, back to the site after; stocks wood the castle lays later)` })
+  else out.push({ id: 'stock-ahead', step: 'gather', unlock: stock, tier3: true, criterion: `chop one load of logs from the known ${near.name} ${Math.round(Math.hypot(near.x - centre.x, near.z - centre.z))} blocks from the site (bounded trip, ${SCOUT_RADIUS}-block cap, back to the site after; stocks wood the castle lays later)` })
   // scout: a capped ring walk that refreshes quarry, tree and chest facts.
   if (!registered('explore')) skip('scout', 'explore off')
   else if (!probeFeasible(bot, ctx, 'explore', unlock)) skip('scout', 'explore not feasible')
@@ -672,4 +685,4 @@ function planInstructions(kind, ctx, done, total) {
   return PLAN_INSTRUCTIONS
 }
 
-module.exports = { goalOptions, planInstructions, flatSummary, rememberedPast, castleFarCandidate, ownerOnline }
+module.exports = { goalOptions, planInstructions, flatSummary, rememberedPast, castleFarCandidate, ownerOnline, woodAheadOpen }
