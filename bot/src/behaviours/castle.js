@@ -1361,15 +1361,6 @@ function fleetPrepChoice(bot, ctx, st, list, now, measure = readUntimed) {
     independent = runningPrepCraft(bot, ctx, st, access, policy, columns, now) || independent
   }
   if (independent?.continuingCraft) offer = null
-  // relocate-stance (h0lo.8): this component has no stance; another side of the site may.
-  let relocate = null
-  if (ctx.castlePrep) {
-    if (independent?.cell) ctx.castleRelocate = null // work found: the episode ends
-    ctx.castlePrep.relocate = waiting && !job && !offer && !optional && !independent?.cell && !independent?.packCraft &&
-      !independent?.continuingCraft && independent?.gate === NO_STANCE && !ctx.castlePrep.departure
-      ? relocateStance(bot, ctx, st, access, policy, now) : { why: independent?.cell || !waiting ? 'work-here' : 'other-gate' }
-    relocate = ctx.castlePrep.relocate.to ? ctx.castlePrep.relocate : null
-  }
   if (optional && !independent.funded && !independent.packCraft && !independent.continuingCraft) {
     if (optional.prep !== 'fill') return { cell: optional, job, cells: list }
     if (!access.error) {
@@ -1391,6 +1382,15 @@ function fleetPrepChoice(bot, ctx, st, list, now, measure = readUntimed) {
     offer ||= readWall()
     if (!existingWait && !independent.cell && !offer) { waiting = null; reason = null }
     else if (!existingWait) reason = 'no verified optional fill stance'
+  }
+  // relocate-stance (h0lo.8): this component has no stance; another side of the site may.
+  let relocate = null
+  if (ctx.castlePrep) {
+    if (independent?.cell) ctx.castleRelocate = null // work found: the episode ends
+    ctx.castlePrep.relocate = waiting && !job && !offer && !independent?.cell && !independent?.packCraft &&
+      !independent?.continuingCraft && independent?.gate === NO_STANCE && !ctx.castlePrep.departure
+      ? relocateStance(bot, ctx, st, access, policy, now) : { why: independent?.cell || !waiting ? 'work-here' : 'other-gate' }
+    relocate = ctx.castlePrep.relocate.to ? ctx.castlePrep.relocate : null
   }
   const demand = offer ? 'stone' : independent?.cell?.kind
   const supportDeparture = ctx.castlePrep?.departure
@@ -2082,19 +2082,21 @@ function relocateStance(bot, ctx, st, access, policy, now) {
   if (!area.visited.size) return { why: 'invalid-root' } // the departure row repairs the root first
   if (ctx.castleRelocate?.project !== st) ctx.castleRelocate = { project: st, tried: new Set() }
   const tried = ctx.castleRelocate.tried
-  const last = cache.relocateScan
-  if (last?.area === area && now - last.at < RELOCATE_RECHECK_MS && !(last.verdict.side && tried.has(last.verdict.side))) return last.verdict
   const { w, d } = blueprint.siteDimensions(st.rot, st.blueprintVersion)
   const s = st.site, cx = s.x + w / 2, cz = s.z + d / 2
   const sideOf = p => Math.abs(p.x + 0.5 - cx) / w > Math.abs(p.z + 0.5 - cz) / d ? (p.x + 0.5 > cx ? 'e' : 'w') : (p.z + 0.5 > cz ? 's' : 'n')
-  const gain = { n: 0, e: 0, s: 0, w: 0 }
-  for (const c of (cache.structureCourses || []).flat()) if (!blueprint.matches(c.kind, nameAt(bot, c))) gain[sideOf(c)]++
   const nearby = othersOnly(bot), estates = {}
   const dry = b => b && !flat.isLiquidName(b.name) && String(b.getProperties?.()?.waterlogged) !== 'true'
   const standable = p => !area.visited.has(`${p.x},${p.y},${p.z}`) && stoneStance.fullFooting(bot, p, safeStoneStand) &&
     [p, p.offset(0, -1, 0), p.offset(0, 1, 0)].every(q => dry(blockAtXYZ(bot, q.x, q.y, q.z))) &&
     !HAZARDOUS_FOOTING.has(blockAtXYZ(bot, p.x, p.y - 1, p.z)?.name) && deckWalkOpen(access.reserved, p) &&
     !savedEstateDeny(bot, ctx, p, estates) && ![0, 1].some(dy => flat.cellOccupiedByPlayer(nearby, p.x, p.y + dy, p.z))
+  // A recent verdict is reused only while its landing still checks out (a peer may have taken it).
+  const last = cache.relocateScan
+  if (last?.area === area && now - last.at < RELOCATE_RECHECK_MS && (last.verdict.to
+    ? !tried.has(last.verdict.side) && standable(last.verdict.to) : true)) return last.verdict
+  const gain = { n: 0, e: 0, s: 0, w: 0 }
+  for (const c of (cache.structureCourses || []).flat()) if (!blueprint.matches(c.kind, nameAt(bot, c))) gain[sideOf(c)]++
   let best = null
   for (const side of ['n', 'e', 's', 'w']) {
     if (tried.has(side) || !gain[side] || (best && gain[side] < best.gain)) continue
@@ -6071,7 +6073,9 @@ function castle(bot, ctx, _target, _state, measure = readUntimed) {
         choice.departure || choice.independent?.funded)) stopStoneWalk(bot, ctx)
     const relocating = ctx.fleetCastleWalk
     if (relocating?.relocate) {
-      if (continuingRelocate(bot, ctx, st, relocating, now)) return
+      // Work found on the way (or a peer freed a blocker) ends the walk; the dispatcher below takes it.
+      const actionable = choice?.cell || choice?.job || choice?.offer || choice?.departure || choice?.independent?.cell
+      if (!actionable && continuingRelocate(bot, ctx, st, relocating, now)) return
       stopStoneWalk(bot, ctx)
       const p = bodyPos(bot)
       // The ordinary castle recheck runs from here on this tick's read.
