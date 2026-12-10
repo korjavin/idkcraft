@@ -385,3 +385,19 @@ test('blocked prep takes a proved project supply leg and returns it to ordinary 
   assert.equal((await goal.decide(bot, ctx)).action, 'castle')
   assert.equal(ctx.idleWhy, 'fleet-prep-wait')
 })
+
+test('a picked probe row starts through its executor after a fresh probe; a stale one does not (h0lo.7)', async t => {
+  const { bot, ctx, read } = fleet(t)
+  const prep = { wallDenial: 'offer', departure: { repair: false }, readPose: { project: ctx.castle, dimension: bot.game?.dimension, feet: '6,64,6' } }
+  read.mock.mockImplementation(() => { ctx.castleWord = { word: 'blocked' }; ctx.castlePrep = prep; return 'blocked' })
+  assert.equal((await goal.decide(bot, ctx)).action, 'castle')
+  ctx.progressMarks = 0
+  ctx.stallPreempt = { step: 'departure', until: Date.now() + 60000, wait: true, marks: 0, row: true }
+  assert.equal((await goal.decide(bot, ctx)).action, 'castle')
+  assert.equal(ctx.castlePrepRequest?.id, 'departure')
+  delete ctx.castlePrepRequest
+  prep.departure = null
+  await goal.decide(bot, ctx)
+  assert.notEqual(ctx.castlePrepRequest?.id, 'departure', 'an infeasible pick is not started')
+  assert.equal(ctx.idleWhy, 'fleet-prep-wait')
+})

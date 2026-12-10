@@ -3993,7 +3993,9 @@ async function decide(bot, ctx, timing) {
     return { action: 'gocastle', sprint: false, source: 'goal-fsm' }
   }
   // h0lo.4: a live stall-round pick (task.js genericTick) outranks the bounded waits below.
-  const stallHeld = waitPickLive(bot, ctx)
+  // h0lo.7: a picked probe row stays in the prep branch, which starts it.
+  const rowPick = waitPickLive(bot, ctx) && ctx.stallPreempt.row ? ctx.stallPreempt.step : null
+  const stallHeld = !rowPick && waitPickLive(bot, ctx)
   if (facts.time === 'day' && ctx.castle?.fleetProject && !(ctx.home?.ownerRequestedBuild && !ctx.home.built) &&
       !lowHpGated(bot, facts, ctx) && !threatNear(bot)) {
     const quarry = require('./castle-quarry')
@@ -4047,6 +4049,11 @@ async function decide(bot, ctx, timing) {
   if (prepWaiting && !lowHpGated(bot, facts, ctx) && !threatNear(bot)) {
     ctx.taskPlanStep = null // only autonomous pins can reach this branch
     const env = { prev, status, finished, text, capacityOrder, chooseSupply, result: () => prepResult }
+    const row = rowPick && optionProbes.rows().find(r => r.id === rowPick)
+    // A stale or infeasible pick falls through to the registry order this same tick.
+    const fresh = row && optionProbes.probeAll(bot, ctx, facts, env, row.tier).find(v => v.id === row.id)
+    const picked = fresh?.feasible ? row.start(bot, ctx, facts, env) : null
+    if (picked) return picked
     const choice = optionProbes.startFirst(bot, ctx, facts, env, 'prep')
     if (choice) return choice
     if (prev !== 'castle' || finished || ctx.stepPick?.source !== 'fleet-prep-wait') {
