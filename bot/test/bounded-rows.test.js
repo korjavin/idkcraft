@@ -122,4 +122,13 @@ test('under the stock-ahead window gather never targets a tree past the cap of t
   w.ctx.goal.commit = { goalId: 'g', generation: 1, step: 'gather', until: w.now + 60000, unlock: { scout: SCOUT_RADIUS, stock: true } }
   gather(w.bot, w.ctx, null, {})
   assert.match(w.ctx.lastGoalKey, /^gather:-60,64,0$/, 'window: the log inside the cap of the site')
+  // A target cached by an earlier uncapped attempt is dropped when the window starts.
+  free.ctx.goal.commit = { goalId: 'g', generation: 1, step: 'gather', until: free.now + 60000, unlock: { scout: SCOUT_RADIUS, stock: true } }
+  gather(free.bot, free.ctx, null, {})
+  assert.ok(!free.ctx.gather.pos || Math.hypot(free.ctx.gather.pos.x + 40, free.ctx.gather.pos.z) <= SCOUT_RADIUS, JSON.stringify(free.ctx.gather.pos))
+  // The window ends: the leg yields to the menu instead of chopping on uncapped.
+  w.ctx.goal.commit.until = w.now - 1
+  gather(w.bot, w.ctx, null, {})
+  assert.strictEqual(w.ctx.stepStatus, 'done')
+  assert.strictEqual(w.ctx.gather.pos, null)
 })

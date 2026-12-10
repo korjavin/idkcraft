@@ -322,8 +322,8 @@ function plainSteps(bot, ctx, kind = null) {
 function nearLog(ctx, site) {
   try {
     const unreach = require('./unreachable')
-    const it = require('./resources').nearest(ctx, site, null, (i) => !/_log$/.test(i.name) || unreach.near(ctx, i))
-    return it && Math.hypot(it.x - site.x, it.z - site.z) <= SCOUT_RADIUS ? it : null
+    const out = (i) => !/_log$/.test(i.name) || Math.hypot(i.x - site.x, i.z - site.z) > SCOUT_RADIUS || unreach.near(ctx, i)
+    return require('./resources').nearest(ctx, site, null, out)
   } catch (_) { return null }
 }
 function boundedRows(bot, ctx, projectRows, skip) {

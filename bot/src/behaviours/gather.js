@@ -550,6 +550,21 @@ function gather(bot, ctx, target, state) {
   const logs = countItems(bot, (n) => n.endsWith('_log'))
   if (!ctx.gather) ctx.gather = { pos: null, name: 'log', phase: 'walk', skip: new Set(), gskip: new Set(), streak: 0, final: null, atLogs: -1, lastProgressAt: Date.now(), felled: 0, replanted: 0 }
   const g = ctx.gather
+  // h0lo.18 stock-ahead: an expired window ends the leg (the menu re-picks),
+  // and a target cached from an earlier uncapped attempt is dropped.
+  if (require('../goal-unlock').goalUnlock(ctx, 'stock')) g.stockLeg = true
+  else if (g.stockLeg) {
+    g.stockLeg = false
+    releaseTarget(bot, ctx, g)
+    clearGoal(bot, ctx)
+    stepDone(ctx)
+    return
+  }
+  if (g.stockLeg && ((g.pos && scoutFar(ctx, g.pos)) || (g.chestLogs && scoutFar(ctx, g.chestLogs.c)))) {
+    releaseTarget(bot, ctx, g)
+    g.chestLogs = null
+    clearGoal(bot, ctx)
+  }
   if (toolPrep.hold(bot, ctx, g)) return
   if (ctx.stepPick?.why === 'inventory-banked' && failReason(g.final) === 'pack-full') g.final = null
   // (vmzq.66) the stranded record holds only at the log count that
