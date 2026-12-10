@@ -53,12 +53,13 @@ function holdAllPrep(w, blocks) {
   const { cells } = require('../src/castle').absPlan(st.site, st.rot, st.blueprintVersion)
   for (const cell of cells) {
     // h0lo.24: retired, as blockCell leaves them; a never-retired until=Infinity hold has no production writer.
-    if (cell.dy === 0 && cell.kind === 'stone') st.blocked[`${st.blueprintVersion}:${cell.idx}`] = { tries: 6, until: 0, retired: true, retiredAt: 0, why: 'no safe route' }
+    if (cell.dy === 0 && cell.kind === 'stone') st.blocked[`${st.blueprintVersion}:${cell.idx}`] = { tries: 6, until: 0, retired: true, retiredAt: Date.now(), why: 'no safe route' }
   }
   const yard = new Vec3(st.site.x + 27, st.site.y, st.site.z + 5)
   blocks.set(key(yard), 'grass_block')
   holdPrep(st, yard)
-  bot.inventory.items = () => [item, { name: 'diamond_sword', count: 1 }, { name: 'diamond_pickaxe', count: 1 }, { name: 'oak_planks', count: 64 }]
+  const pack = [item, { name: 'diamond_sword', count: 1 }, { name: 'diamond_pickaxe', count: 1 }, { name: 'oak_planks', count: 64 }]
+  bot.inventory.items = () => pack.filter(i => i.count > 0) // the same stacks, so placements consume them
   bot.entity.position = new Vec3(st.site.x + 14.5, st.site.y, st.site.z + 22.5)
 }
 

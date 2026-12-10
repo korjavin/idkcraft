@@ -48,7 +48,9 @@ function setup(t) {
       async placeBlock(ref, face) {
         const p = ref.position.plus(face)
         assert.equal(this.blockAt(p).name, 'air')
-        const held = this.heldItem?.count > 0 && !/_(pickaxe|axe|shovel|sword)$/.test(this.heldItem.name) ? this.heldItem : item
+        // Never equipped (older scenes): the default stack. A tool or empty stack in hand places nothing.
+        const held = this.heldItem || item
+        if (!(held.count > 0) || /_(pickaxe|axe|shovel|sword)$/.test(held.name)) throw new Error(`cannot place ${held.name}`)
         this.placed.push(p)
         blocks.set(key(p), held.name)
         held.count--
