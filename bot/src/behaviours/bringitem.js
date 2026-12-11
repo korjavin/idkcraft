@@ -589,6 +589,8 @@ function openCobbleMine(bot, ctx, o, fetched = []) {
   if (!o || !Array.isArray(o.names) || o.recipe || o.subFor || o.toolName) return false
   if (!o.names.some((n) => n === 'cobblestone' || n === 'stone')) return false
   const want = o.want > 0 ? o.want : 1
+  // a failed mine still hands this haul over (bringbase.refuse)
+  if (Array.isArray(fetched) && fetched.length > 0) o.cobbleFetched = { name: o.name, names: o.names, want, items: fetched.map((i) => ({ name: i.name, count: i.count })) }
   if (!hasPickaxe(bot, 'stone')) {
     if (o.cobbleTried) return false // the pickaxe rung already ran: honest line
     o.cobbleReturn = { name: o.name, names: o.names, want, fetched, self: !!o.self }

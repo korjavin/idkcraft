@@ -415,6 +415,20 @@ describe('bring me <item> from the chest (idkcraft-did.1)', () => {
     assert.equal(s.want, 8, 'fetched stone is no cobble: the whole want is mined')
   })
 
+  it('h0lo.38: a failed top-up mine hands over the partial chest haul', () => {
+    const bot = mockBot({ items: [{ name: 'stone_pickaxe', count: 1 }, { name: 'cobblestone', count: 3 }], playerPos: pos(30, 64, 0) })
+    const o = { kind: 'item', name: 'cobblestone', names: ['cobblestone'], want: 5, by: 'P' }
+    const ctx = { bring: o }
+    bring.openCobbleMine(bot, ctx, o, [{ name: 'cobblestone', count: 3 }])
+    assert.equal(o.kind, 'block')
+    bring.refuse(bot, ctx, "can't find stone")
+    assert.equal(ctx.bring, o, 'the order lives on')
+    assert.equal(o.phase, 'return')
+    assert.equal(o.kind, 'item')
+    assert.deepEqual(o.items, [{ name: 'cobblestone', count: 3 }])
+    assert.ok(bot.lines.some((l) => l.includes('only 3 cobblestone') && l.includes('2 short')), `lines: ${bot.lines}`)
+  })
+
   it('h0lo.37: no pickaxe crafts a wooden one first, then mines', () => {
     const bot = mockBot({ playerPos: pos(30, 64, 0) }) // the mock has no recipes: the craft itself refuses
     const ctx = { bring: null }
