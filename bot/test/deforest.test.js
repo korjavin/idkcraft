@@ -430,20 +430,33 @@ test('returns a refused deposit cursor before closing and retries with another c
     return window
   }
   await complete(bot)
-  assert.equal(returned, 1)
+  assert.equal(returned, 3) // the refusing chest is retried twice before the next one
   assert.equal(syncedAfterReturn, true)
   assert.equal(bank.oak_log, 5)
   assert.match(bot.chats.at(-1), /done.*cut 2, stored 8 planks/)
 })
 
-test('no safe storage preserves the full pack and ends with a specific blocker', async () => {
+function tosser(game) {
+  const tossed = {}
+  game.bot.toss = async (type, metadata, amount) => {
+    const name = Object.keys(game.bot.registry.itemsByName).find(n => game.bot.registry.itemsByName[n].id === type)
+    game.pack[name] -= amount
+    tossed[name] = (tossed[name] || 0) + amount
+  }
+  return tossed
+}
+
+test('full pack, no planks, no table: the clearing finishes via the pile rung and keeps owner stacks', async () => {
   const game = fixture({ storage: 'none', emptyPack: true })
   fillPack(game, 0)
+  const tossed = tosser(game)
   const before = { ...game.pack }
   await complete(game.bot)
   assert.equal(game.bot.inventory.slots[45], null)
+  assert.ok(game.natural.every(p => game.bot.blockAt(p).name === 'air'))
+  assert.deepEqual(tossed, { oak_log: 2 })
   assert.deepEqual(game.pack, before)
-  assert.match(game.bot.chats.at(-1), /no room or materials to make storage; keeping the inventory/)
+  assert.match(game.bot.chats.at(-1), /^deforest done — cut 2, .*2 wood piled at 0,0/)
 })
 
 test('stop while opening a full-pack storage window prevents its late deposit', async () => {
@@ -596,7 +609,7 @@ test('keeps the harvest when neither existing storage nor a safe chest spot is a
   assert.equal(pack.chest, 1)
   assert.equal(pack.oak_planks, 20)
   assert.equal(stored(), 0)
-  assert.match(bot.chats.at(-1), /no safe reachable chest spot; keeping the planks/)
+  assert.match(bot.chats.at(-1), /^deforest done — cut 2/)
 })
 
 test('bounds replacement chests when freshly placed chests cannot be opened', async () => {
@@ -607,7 +620,49 @@ test('bounds replacement chests when freshly placed chests cannot be opened', as
   assert.deepEqual(placed, ['chest', 'chest'])
   assert.equal(pack.chest, 1)
   assert.equal(pack.oak_planks, 20)
-  assert.match(bot.chats.at(-1), /new chests could not take the harvest; keeping the planks/)
+  assert.match(bot.chats.at(-1), /^deforest done — cut 2/)
+})
+
+test('the pile rung tosses only the harvest, never the starting logs and planks of the same wood', async () => {
+  const game = fixture({ storage: 'none' })
+  game.pack.oak_log = 20
+  game.bot.recipesFor = () => []
+  game.bot.recipesAll = () => []
+  fillPack(game, 0)
+  const tossed = tosser(game)
+  await complete(game.bot)
+  assert.ok(game.natural.every(p => game.bot.blockAt(p).name === 'air'))
+  assert.deepEqual(tossed, { oak_log: 2 })
+  assert.equal(game.pack.oak_log, 20)
+  assert.equal(game.pack.oak_planks, 12)
+})
+
+test('a chest that breaks mid-deposit is retried, then the next chest takes the harvest', async () => {
+  const { bot, stored } = fixture()
+  const openChest = bot.openChest
+  let broken = 0
+  bot.openChest = async block => {
+    if (block.position.equals(new Vec3(0, 64, 2))) { broken++; throw new Error('chest gone') }
+    return openChest(block)
+  }
+  await complete(bot)
+  assert.equal(broken, 3)
+  assert.equal(stored(), 8)
+  assert.match(bot.chats.at(-1), /^deforest done — cut 2, stored 8 planks/)
+})
+
+test('deforest is accepted with the speaker out of sight, during a dig, and on an unloaded square', () => {
+  const { bot } = fixture()
+  const ticker = createTicker({ bot, brain: {} })
+  delete bot.players.Owner
+  bot._tickerCtx.deforestFlight = 'dig'
+  handleChat(bot, ticker, 'Owner', 'deforest 8')
+  assert.ok(bot._tickerCtx.deforest)
+  assert.match(bot.chats.at(-1), /square around my spot 0,0/)
+  bot.blockAt = () => null
+  handleChat(bot, ticker, 'Owner', 'deforest 8')
+  assert.ok(bot._tickerCtx.deforest.survey.length > 0)
+  assert.ok(bot.chats.every(l => !/can't|cannot|failed|no room|no safe|busy/.test(l)), bot.chats.join('\n'))
 })
 
 test('stop during chest equip keeps the chest and harvested planks in the pack', async () => {
