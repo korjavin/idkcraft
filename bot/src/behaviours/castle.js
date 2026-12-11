@@ -3406,15 +3406,19 @@ function noteDry(ctx, kind) {
 // Why the castle is not built yet (null = built): the first blocking cell.
 // Same cells as the counter (gauged: place + moat, a moat cell dug once
 // via ctx.castleDug counts); keep-clear cells hold decor panes once complete.
-function builtWhy(bot, st, cells, touched, dug) {
+// h0lo.45: a fleet cell retired this long is a gap, not a hold (castle comes first).
+const FLEET_GAP_MS = 10 * 60 * 1000
+function builtWhy(bot, st, cells, touched, dug, now = Date.now()) {
   const bl = st.blocked || {}
   const { at } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
   let rest = 0
   for (const c of cells) {
     if (c.prep || !gauged(c) || done(bot, c)) continue
     // Another body can finish a held cell. A private strike, touch or past
-    // moat dig cannot declare the shared structure complete.
-    if (st.fleetProject) return `${c.kind}@${c.x},${c.y},${c.z} missing`
+    // moat dig cannot declare the shared structure complete — until the cell
+    // has stayed retired FLEET_GAP_MS (h0lo.45): then it is a gap, reported once.
+    const e = bl[bkey(st, c.idx)]
+    if (st.fleetProject && !(e && e.retired && e.retiredAt && now - e.retiredAt >= FLEET_GAP_MS)) return `${c.kind}@${c.x},${c.y},${c.z} missing`
     // The moat is cosmetic (refilled by water or walkers, #898 bot3
     // dig@-175,70,392): it never holds the flip back.
     if (c.kind === 'dig') continue
@@ -4767,7 +4771,10 @@ function digCell(bot, ctx, st, c, now, approved = null) {
   // castle step (util.castleClears), a box relocates with its contents.
   // The sill's natural ground is groundCell (castleProtects): only this dig
   // may swap it (lqgo).
-  const clear = { ...ctx, castleClear: c.clearance ? 'clearance' : !st.fleetProject, castleSill: !!c.sill }
+  // h0lo.45: a fleet body cell clears a foreign footprint blocker too (prod: a
+  // sweet_berry_bush retired the last moat cell kept-, castle stuck at N-1/N).
+  // Fleet prep keeps its own clearance verdicts (fleetPrepChoice).
+  const clear = { ...ctx, castleClear: c.clearance ? 'clearance' : !(st.fleetProject && c.prep), castleSill: !!c.sill }
   if ((!st.fleetProject || c.clearance) && name != null && RELOCATE.test(name) && castleClears({ ...ctx, castleClear: c.clearance ? 'clearance' : 'emptied' }, c, name)) { relocate(bot, ctx, st, c, name, now); return }
   // A cleared foreign block is carried and stowed nearby (stow); one at a time.
   // Ground soil/stone is spoil; anything else (a building log too) goes back.

@@ -95,6 +95,12 @@ test('private retries cannot complete a fleet castle and a refilled moat loses i
   const dig = cells.find(c => c.kind === 'dig')
   const state = { ...st, blocked: { [`3:${stone.idx}`]: { retired: true } } }
   assert.equal(castle.builtOut(bot, state, [stone], new Set([stone.idx])), false)
+  // h0lo.45: retired past the gap window, the last cell is a gap, not a hold.
+  state.blocked[`3:${stone.idx}`].retiredAt = Date.now() - 5 * 60 * 1000
+  assert.equal(castle.builtOut(bot, state, [stone]), false, 'freshly retired still holds')
+  state.blocked[`3:${stone.idx}`].retiredAt = Date.now() - 11 * 60 * 1000
+  assert.equal(castle.builtOut(bot, state, [stone]), true, 'retired 10+ min: complete with a gap')
+  state.blocked[`3:${stone.idx}`].retiredAt = undefined
   const ctx = {}
   castle.progress(bot, state, [dig], ctx)
   assert.equal(state.progress.done, 1)
