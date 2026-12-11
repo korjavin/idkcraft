@@ -641,6 +641,24 @@ describe('Movements -> #set map', () => {
     assert.deepEqual(movementsToSettings({ canDig: true }, null), { allowBreak: 'true' })
   })
 
+  it('h0lo.56: the farm field guard avoids and bans crops only while on, and clears back', () => {
+    let on = true
+    const step = () => 0
+    step.fieldGuard = () => on
+    const castle = () => false
+    castle.banNames = ['stone_bricks']
+    const m = { exclusionAreasStep: [step], exclusionAreasBreak: [castle] }
+    assert.deepEqual(movementsToSettings(m, REGISTRY), {
+      blocksToAvoid: 'tripwire,wheat,carrots,potatoes,beetroots',
+      blocksToDisallowBreaking: 'stone_bricks,wheat,carrots,potatoes,beetroots',
+    })
+    on = false
+    assert.deepEqual(movementsToSettings(m, REGISTRY), { blocksToAvoid: 'tripwire', blocksToDisallowBreaking: 'stone_bricks' })
+    assert.deepEqual(movementsToSettings({ exclusionAreasStep: [step] }, REGISTRY), { blocksToAvoid: 'tripwire', blocksToDisallowBreaking: 'air' })
+    assert.deepEqual(movementsToSettings({ exclusionAreasStep: [() => 0] }, REGISTRY), { blocksToAvoid: 'tripwire', blocksToDisallowBreaking: 'air' })
+    assert.deepEqual(movementsToSettings({}, REGISTRY), {})
+  })
+
   it('pushes on setMovements, diffs on setGoal, never storms', async () => {
     const { transport, bot } = pathBot()
     await bot.start({ pollMs: 0 })

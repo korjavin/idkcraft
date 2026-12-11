@@ -44,7 +44,9 @@ function mockBot(w) {
       // Teleport next to the goal: the fake has no walking.
       setGoal: (g) => {
         const t = g && (g.pos || (typeof g.x === 'number' ? g : null))
-        if (t) bot.entity.position = new Vec3(t.x + 0.5, (typeof t.y === 'number' ? t.y : 64), (t.z || 0) - (g.rangeSq === 1 ? 0.5 : 1))
+        // a GoalBlock (h0lo.56 field stand) lands on its cell
+        const off = g.constructor.name === 'GoalBlock' ? -0.5 : g.rangeSq === 1 ? 0.5 : 1
+        if (t) bot.entity.position = new Vec3(t.x + 0.5, (typeof t.y === 'number' ? t.y : 64), (t.z || 0) - off)
       },
     },
     equip: async (it) => { bot.held = it.name },
@@ -830,4 +832,25 @@ it('clears a table blocking the farm before looking for the next material', asyn
   await tick()
   assert.equal(w.blockAt(new Vec3(0, 64, 0)).name, 'air')
   assert.equal(w.blockAt(new Vec3(-2, 64, 0)).name, 'crafting_table')
+})
+
+// h0lo.56: no farm stance stands on (or inside the ring of) the tilled field, and each is in reach.
+it('h0lo.56: every field cell is worked from a stand outside the fence ring within reach', () => {
+  const { fieldStance, PLAN, FIELD } = require('../src/farm-plan')
+  const fb = { site: { x: 100, y: 64, z: 200 } }
+  for (const c of PLAN.filter((c) => c.kind === 'farmland' || c.kind === 'water')) {
+    const p = { x: 100 + c.dx, y: 64 + c.dy, z: 200 + c.dz }
+    const st = fieldStance(fb, p, null, c.kind === 'water' ? 5 : 4)
+    const dx = st.x - 100, dz = st.z - 200
+    assert.ok(dx < FIELD.x0 || dx > FIELD.x1 || dz < FIELD.z0 || dz > FIELD.z1, `stance ${dx},${dz} for ${c.dx},${c.dz} is off the field`)
+    assert.equal(st.y, 64)
+    if (c.kind === 'farmland') assert.ok(Math.hypot(p.x + 0.5 - st.x - 0.5, p.y - st.y, p.z + 0.5 - st.z - 0.5) <= 4.5, `${c.dx},${c.dz} in reach`)
+  }
+  assert.equal(fieldStance(fb, { x: 100, y: 64, z: 200 }), null)
+  // a blocked nearest side falls to the next in-reach one, never back onto the field
+  const near = fieldStance(fb, { x: 125, y: 63, z: 204 })
+  const alt = fieldStance(fb, { x: 125, y: 63, z: 204 }, (s) => s.x !== near.x || s.z !== near.z)
+  assert.equal(near.x - 100, 27)
+  assert.equal(alt, null) // other sides are >4 away: the caller keeps its old goal
+  assert.ok(fieldStance(fb, { x: 121, y: 63, z: 203 }, (s) => s.z - 200 !== -1)) // (21,3): z side blocked -> x side at 4
 })

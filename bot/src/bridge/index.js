@@ -287,6 +287,20 @@ function nameForId(registry, kind, id) {
 // omitted (no `#set` spelling clears a list); both are non-empty whenever
 // body.js runs (the scaffold set never reads empty, vmzq.29; chest is a
 // default cant-break).
+// idkcraft-h0lo.56: farmbuild's step guard carries fieldGuard() (true while the
+// body is outside its farm field). Then crops are blocksToAvoid (not walked
+// through) and break-banned (else Baritone just breaks the instabreak crop).
+// Baritone 1.18 has no walk-on avoid: bare farmland stays walkable.
+const FIELD_CROPS = ['wheat', 'carrots', 'potatoes', 'beetroots']
+// null = not a real Movements (no step list): emit nothing; else the baseline
+// is sent too, so a reconnect clears a stale crop avoid.
+const fieldGuardOn = (m) => {
+  if (!Array.isArray(m.exclusionAreasStep)) return null
+  return m.exclusionAreasStep.some((fn) => {
+    try { return !!(fn && typeof fn.fieldGuard === 'function' && fn.fieldGuard()) } catch (_) { return false }
+  })
+}
+
 function movementsToSettings(m, registry) {
   if (!m || typeof m !== 'object') return {}
   const desired = {}
@@ -349,15 +363,21 @@ function movementsToSettings(m, registry) {
   // body.js's v2 castle guard (idkcraft-g0z.55): built-only castle kinds are
   // a hard ban (blocksToDisallowBreaking) — the avoid list above is a cost
   // a long detour outweighs.
+  const ban = []
   if (Array.isArray(m.exclusionAreasBreak)) {
-    const ban = []
     for (const fn of m.exclusionAreasBreak) {
       if (fn && Array.isArray(fn.banNames)) {
         for (const n of fn.banNames) if (!ban.includes(n)) ban.push(n)
       }
     }
-    if (ban.length > 0) desired.blocksToDisallowBreaking = ban.join(',')
   }
+  const field = fieldGuardOn(m)
+  if (field != null) {
+    // tripwire = Baritone's own default; 'air' stands for an empty ban (a list cannot be cleared).
+    desired.blocksToAvoid = field ? ['tripwire', ...FIELD_CROPS].join(',') : 'tripwire'
+    if (field) for (const n of FIELD_CROPS) if (!ban.includes(n)) ban.push(n)
+    desired.blocksToDisallowBreaking = ban.length > 0 ? ban.join(',') : 'air'
+  } else if (ban.length > 0) desired.blocksToDisallowBreaking = ban.join(',')
   return desired
 }
 

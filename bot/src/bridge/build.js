@@ -125,6 +125,8 @@ function installBuild(bot) {
         st.settled = true
         if (st.timer) clearInterval(st.timer)
         if (bot._build === st) bot._build = null
+        // Build.java restores its start-time ban on end: forget ours so the next push resends it (h0lo.56).
+        if (bot._settings) delete bot._settings.blocksToDisallowBreaking
         fn(val)
       }
       st.settle = settle

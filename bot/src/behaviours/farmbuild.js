@@ -331,14 +331,24 @@ function run(bot, ctx) {
 
 // Pathfinder step cost over the field (qphv.2): walks go round the crops
 // where a path exists. One closure per movements object.
-// shortcut: v1 mineflayer movements only; the bridge maps no step areas, add one if v2 tramples.
+// v2 (h0lo.56): the bridge reads fieldGuard() per goal and keeps Baritone off
+// the crops while the body is outside the field (inside, it must walk out)
+// and another step drives. Farm work's own goals are stands outside the
+// fence ring (farm-plan fieldStance), so it never targets tilled ground.
+// shortcut: Baritone may still cut across bare farmland en route to a stand; add walkway cells if prod still shows tramples.
 function guardField(bot, ctx) {
   const mov = bot && bot.pathfinder && bot.pathfinder.movements
   if (!mov || !Array.isArray(mov.exclusionAreasStep) || guarded.has(mov)) return
   guarded.add(mov)
-  mov.exclusionAreasStep.push((b) => {
+  const fn = (b) => {
     try { return b && b.position && blueprint.inFieldAt(ctx.farmBuild, b.position) ? FIELD_STEP_COST : 0 } catch (_) { return 0 }
-  })
+  }
+  fn.fieldGuard = () => {
+    const fb = ctx.farmBuild
+    const p = bot.entity && bot.entity.position
+    return !!(fb && fb.site && p && ctx.step !== 'farmbuild' && !blueprint.inFieldAt(fb, p))
+  }
+  mov.exclusionAreasStep.push(fn)
 }
 
 const abs = (fb, dx, dy, dz) => new Vec3(fb.site.x + dx, fb.site.y + dy, fb.site.z + dz)
@@ -366,13 +376,13 @@ function cropLine(bot, fb, now) {
   console.log(`farm crop planted=${s.planted} mature=${s.mature} harvested=${fb.harvested | 0} hay=${fb.hay | 0}`)
 }
 
-function walk(bot, fb, key, p, range) {
+function walk(bot, fb, key, p, range, near = 2) {
   const bp = bot.entity && bot.entity.position
   if (!bp) return true
   if (Math.hypot(bp.x - (p.x + 0.5), bp.y - p.y, bp.z - (p.z + 0.5)) <= range) { fb.walkKey = null; return false }
   if (fb.walkKey !== key) {
     fb.walkKey = key
-    try { bot.pathfinder.setGoal(new goals.GoalNear(p.x, p.y, p.z, 2)) } catch (_) { /* next tick retries */ }
+    try { bot.pathfinder.setGoal(new goals.GoalNear(p.x, p.y, p.z, near)) } catch (_) { /* next tick retries */ }
   }
   return true
 }
@@ -409,10 +419,13 @@ function cropTick(bot, ctx, fb) {
     return
   }
   if (!SEED_NAMES.some((s) => n(s) > 0) && fromChest(bot, ctx, SEED_NAMES, 16) === 'running') return
-  const center = abs(fb, blueprint.WATER.dx, 0, blueprint.WATER.dz)
+  const w = abs(fb, blueprint.WATER.dx, 0, blueprint.WATER.dz)
+  const fpl = require('../farm-plan')
+  const st = fpl.fieldStance(fb, w, (s) => fpl.standable(bot, s), 5) // h0lo.56: pull to the ring outside the field, not onto it
+  const center = st ? new Vec3(st.x, st.y, st.z) : w
   // h0lo.33: a farm leg mid-walk (a tuft off the field) or a drop pickup finishes before the field pull
   const away = (ctx.farm?.walkKey || require('../loot').active(ctx)) && now - (fb.cropAt || 0) < 60000
-  if (!away && walk(bot, fb, 'farm-field', center, FIELD_NEAR)) return
+  if (!away && walk(bot, fb, 'farm-field', center, FIELD_NEAR, st ? 1 : 2)) return
   fb.walkKey = null
   fb.cropAt = now
   return require('./farm')(bot, ctx)
