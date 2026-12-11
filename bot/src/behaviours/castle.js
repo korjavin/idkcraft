@@ -143,16 +143,19 @@ function kindOf(name) {
 }
 
 // Birch first (g0z.4: the Fachwerk infill prefers light wood), else any.
+// h0lo.74: a lighthouse prefers white stone / red planks (the stripes), any matching item otherwise.
 function findItem(bot, kind, ctx) {
   const want = ITEM[kind]
+  const tower = !!ctx?.castle && blueprint.isLighthouse(ctx.castle.blueprintVersion)
   const cw = ctx && ctx.castleWord
   const need = cw && cw.kind === kind && typeof cw.left === 'number' ? cw.left : 0
   if (!want || usable(bot, kind, ctx, need) <= 0) return null
+  const first = (name) => (tower ? (kind === 'stone' ? blueprint.LIGHT_STONE.includes(name) : blueprint.RED_PLANKS.includes(name)) : name.startsWith('birch_'))
   let any = null
   try {
     for (const it of bot.inventory.items() || []) {
       if (!it || typeof it.name !== 'string' || !want(it.name)) continue
-      if (it.name.startsWith('birch_')) return it
+      if (first(it.name)) return it
       any = any || it
     }
   } catch (_) { /* no inventory: no item */ }
@@ -3474,14 +3477,16 @@ function checkBuilt(bot, st, cells, ctx) {
       if (now - ctx.castleNotBuiltSince >= NOT_BUILT_RESET_MS) ctx.castleLaidSince = 0
     }
   }
-  if (built && (!ctx || now - ctx.castleLaidSince >= LAID_GRACE_MS)) markComplete(bot, st)
+  if (built && (!ctx || now - ctx.castleLaidSince >= LAID_GRACE_MS)) markComplete(bot, st, ctx)
   else console.log(`castle built=${built ? `grace ${Math.round((now - ctx.castleLaidSince) / 1000)}s` : 'no'} phase=${st.phase} ${why === null ? 'remainders' : why}`)
 }
-function markComplete(bot, st) {
+function markComplete(bot, st, ctx) {
   if (st.phase === 'complete') return
   st.phase = 'complete'
   delete st.upgrade // the relay (g0z.48) ends where the build does
   try { bot.chat(blueprint.isLighthouse(st.blueprintVersion) ? `lighthouse done at ${st.site.x} ${st.site.y} ${st.site.z}` : `castle done at ${st.site.x} ${st.site.y} ${st.site.z}`) } catch (_) { /* chat best-effort */ }
+  // h0lo.74: a finished lighthouse hands the slot back to the shelved castle.
+  if (ctx && ctx.castleShelf && ctx.castle === st && blueprint.isLighthouse(st.blueprintVersion)) ctx.castleHandBack = true // swapped on the next castle tick, after this one stops using st
 }
 // Maintenance counts (tidy log / repair reply): floor holes, interior
 // clutter, missing plan cells.
@@ -4012,8 +4017,8 @@ function progress(bot, st, cells, ctx) {
   else if (!gapAway && lost.length) console.log(`castle regress ${n} missing=${lost.slice(0, 10).map((c) => `${c.kind}@${c.x},${c.y},${c.z}`).join(' ')}`)
   if (ctx.castleProgressLog !== n) {
     ctx.castleProgressLog = n
-    console.log(`castle ${n}/${total}`) // prod-score reads this prefix
-    if (blueprint.isLighthouse(st.blueprintVersion)) console.log(`lighthouse ${n}/${total}`)
+    // prod-score reads the castle prefix; a lighthouse logs its own only (h0lo.74).
+    console.log(blueprint.isLighthouse(st.blueprintVersion) ? `lighthouse ${n}/${total}` : `castle ${n}/${total}`)
   }
 }
 
@@ -5098,7 +5103,7 @@ function stow(bot, ctx, st, now) {
   const giveUp = (why) => {
     if (ctx.castleCarry === cr) ctx.castleCarry = null
     ledger(cr.placedAt || '-', cr.short ? 'partial' : 'no', why)
-    try { bot.chat(`castle: ${why} the ${cr.name}, keeping its contents in my pack`) } catch (_) { /* chat best-effort */ }
+    try { bot.chat(blueprint.say(bot._tickerCtx?.castle?.blueprintVersion, `castle: ${why} the ${cr.name}, keeping its contents in my pack`)) } catch (_) { /* chat best-effort */ }
   }
   // h0lo.23: every moved box ends in one auditable line (where from, where to, what went back).
   const ledger = (to, refilled, why = '') => {
@@ -5161,7 +5166,7 @@ function stow(bot, ctx, st, now) {
       }
       if (ctx.castleCarry === cr) ctx.castleCarry = null
       ledger(`${c.x},${c.y},${c.z}`, cr.short ? `partial short=${cr.short}` : 'yes')
-      try { bot.chat(`castle: moved the ${cr.name} out of the castle to ${c.x} ${c.y} ${c.z}, contents kept`) } catch (_) { /* chat best-effort */ }
+      try { bot.chat(blueprint.say(bot._tickerCtx?.castle?.blueprintVersion, `castle: moved the ${cr.name} out of the castle to ${c.x} ${c.y} ${c.z}, contents kept`)) } catch (_) { /* chat best-effort */ }
     } catch (_) {
       fail()
     } finally {
@@ -5364,7 +5369,10 @@ function heldStacks(bot, kind, budget, ctx) {
       if (by[it.name]) by[it.name] = Math.max(0, by[it.name] - it.count)
     }
   } catch (_) { /* no inventory: no item */ }
-  const q = Object.entries(by).map(([name, left]) => ({ name, left })).sort((a, b) => b.left - a.left)
+  // h0lo.74: a lighthouse lays its stripe colours (white stone, red planks) first.
+  const tower = !!ctx?.castle && blueprint.isLighthouse(ctx.castle.blueprintVersion)
+  const pref = (n) => (tower && (blueprint.LIGHT_STONE.includes(n) || blueprint.RED_PLANKS.includes(n)) ? 1 : 0)
+  const q = Object.entries(by).map(([name, left]) => ({ name, left })).sort((a, b) => pref(b.name) - pref(a.name) || b.left - a.left)
   return { q, budget }
 }
 function takeName(h) {
@@ -6263,7 +6271,7 @@ function arrive(bot, st) {
   if (!bp || Math.hypot(bp.x - (st.site.x + w / 2), bp.z - (st.site.z + d / 2)) > Math.max(w, d) / 2) return
   st.announce = false
   const n = blueprint.blueprintOf(st.blueprintVersion).PLAN.filter((c) => blueprint.isPlaceTarget(c.kind)).length
-  try { bot.chat(`building the castle here at ${st.site.x} ${st.site.y} ${st.site.z} (~${n} blocks)`) } catch (_) { /* chat best-effort */ }
+  try { bot.chat(blueprint.say(st.blueprintVersion, `building the castle here at ${st.site.x} ${st.site.y} ${st.site.z} (~${n} blocks)`)) } catch (_) { /* chat best-effort */ }
 }
 
 const RECOVERY_HOOKS = {
@@ -6404,7 +6412,7 @@ function castle(bot, ctx, _target, _state, measure = readUntimed) {
       if (!ctx.castlePrepSaid) {
         ctx.castlePrepSaid = true
         const n = (p) => list.filter((o) => o.prep === p).length
-        try { bot.chat(`preparing the castle site: ${n('log')} logs to chop, ${n('cut')} blocks to cut, ${n('fill')} holes to fill`) } catch (_) { /* chat best-effort */ }
+        try { bot.chat(blueprint.say(st.blueprintVersion, `preparing the castle site: ${n('log')} logs to chop, ${n('cut')} blocks to cut, ${n('fill')} holes to fill`)) } catch (_) { /* chat best-effort */ }
       }
       if (choice) prepWorkNote(ctx, c, now)
       work(bot, ctx, st, c, now, 'preparing the site')
@@ -6416,7 +6424,7 @@ function castle(bot, ctx, _target, _state, measure = readUntimed) {
       st.phase = 'body'
       if (ctx.castlePrepSaid) {
         ctx.castlePrepSaid = false
-        try { bot.chat('castle site ready, starting to build') } catch (_) { /* chat best-effort */ }
+        try { bot.chat(blueprint.say(st.blueprintVersion, 'castle site ready, starting to build')) } catch (_) { /* chat best-effort */ }
       }
     }
   }
@@ -6505,7 +6513,7 @@ function castle(bot, ctx, _target, _state, measure = readUntimed) {
     // castle every tick (prod bot4: stuck=397 of 397); idle yields the body.
     if (owedIdle) stepFailed(ctx, 'idle')
     else stepDone(ctx)
-    markComplete(bot, st)
+    markComplete(bot, st, ctx)
     return
   }
   let c = cells[r.idx]

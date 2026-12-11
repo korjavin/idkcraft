@@ -508,6 +508,7 @@ function protectedReason(bot, block, ctx, permittedYardCell) {
     // Enclosed (src/enclosed.js): while the escape is live, recover digs may open laid own castle cells too.
     const enclosedOwn = !!(ctx && ctx.recovery && ctx.castle && ctx.enclosedUntil > Date.now()) && !CASTLE_KEEP.test(name) && castle.protects(ctx.castle, pos, name, props)
     if (ctx && ctx.castle && !sill && !groundEscape && !enclosedOwn && castleProtects(ctx.castle, pos, name, props)) return 'protected'
+    if (ctx && ctx.castleShelf && (castleProtects(ctx.castleShelf, pos, name, props) || yardDigBan(ctx.castleShelf, pos, name))) return 'protected' // h0lo.74: the shelved castle keeps its guards
     if (castle.anyCastle(ctx, (c, own) => !own && castle.protects(c, pos, name, props))) return 'protected' // a peer's laid castle cell
     if (castleClears(ctx, pos, name)) return null // vmzq.40: castle step, footprint blocker
     // Castle yard (idkcraft-g0z.44): after the castle step's own clears

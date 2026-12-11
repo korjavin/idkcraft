@@ -550,6 +550,30 @@ describe('castle blocked why survives a restart (g0z.23 follow-up)', () => {
     assert.equal(ctx2.castle.blocked['1:5'].tries, 2)
   })
 
+  it('h0lo.74: a shelved castle round-trips under its lighthouse; no shelf, no key', () => {
+    const now = Date.now()
+    const bp = require('../src/castle')
+    const home = { site: { x: 500, y: 64, z: 500 }, rot: 1, blueprintVersion: 3, phase: 'complete', blocked: { '3:7': { tries: 1, until: now + 30000, why: 'kept-chest' } }, parked: false, residence: true }
+    const tower = { site: { x: 100, y: 64, z: 200 }, rot: 0, blueprintVersion: bp.lighthouseVersion(24), phase: 'body', blocked: {}, parked: false }
+    assert.equal(memory.save(botAt(SPAWN_A), { castle: tower, castleShelf: home }, file, now), true)
+    const ctx2 = {}
+    assert.ok(memory.restore(botAt(SPAWN_A), ctx2, file, now))
+    assert.equal(ctx2.castle.blueprintVersion, tower.blueprintVersion)
+    assert.deepEqual(ctx2.castleShelf, memory.castleOf(home))
+    assert.deepEqual(memory.castleOf(ctx2.castleShelf), memory.castleOf(home))
+    // a shelf next to a non-lighthouse castle is dropped on load
+    fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), castle: memory.castleOf(home) }))
+    const ctx3 = {}
+    assert.ok(memory.restore(botAt(SPAWN_A), ctx3, file, now))
+    assert.equal(ctx3.castle.blueprintVersion, 3)
+    assert.equal(ctx3.castleShelf, null)
+    // without a lighthouse nothing writes a castleShelf key
+    const f2 = file + '.b'
+    assert.equal(memory.save(botAt(SPAWN_A), { castle: home }, f2, now), true)
+    assert.equal('castleShelf' in JSON.parse(fs.readFileSync(f2, 'utf8')), false)
+    fs.rmSync(f2, { force: true })
+  })
+
   it('round-trips a retired hole, drops a non-boolean flag (vmzq.27 revmux 02)', () => {
     const now = Date.now()
     const ctx1 = castleCtx({
