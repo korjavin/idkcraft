@@ -254,6 +254,8 @@ function farmOf(f) {
   if (s ? ![s.x, s.y, s.z].every(Number.isFinite) : f?.ordered !== true) return null
   const out = { built: !!s && f.built === true, ordered: f.ordered === true }
   if (s) out.site = { x: s.x | 0, y: s.y | 0, z: s.z | 0 }
+  // h0lo.55: accepted farm gaps, by world cell (not plan index: the prep prefix can change)
+  if (s && Array.isArray(f.gapKeys)) out.gapKeys = f.gapKeys.filter((k) => typeof k === 'string' && /^-?\d+,-?\d+,-?\d+$/.test(k)).slice(0, 400)
   if (typeof f.deferredForCastle === 'string' && /^[0-9a-f-]{36}$/.test(f.deferredForCastle)) out.deferredForCastle = f.deferredForCastle
   // owner provenance survives a restart (no auto-relocation of an owner's spot)
   if (f.at && [f.at.x, f.at.y, f.at.z].every(Number.isFinite)) out.at = { x: f.at.x | 0, y: f.at.y | 0, z: f.at.z | 0 }

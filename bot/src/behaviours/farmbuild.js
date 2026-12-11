@@ -96,33 +96,49 @@ const REVERT_GAP = 3
 const DWELL_GAP_MS = 2 * 60 * 1000
 const DWELL_NEAR = 6
 
-// An unstamped skip: never pruned nor retried by build (pruneBuildSkips/retrySkipsOnce).
-function gapCell(view, fb, idx, key, why) {
-  if (idx < 0) return
-  const skip = Array.isArray(view.buildSkip) ? view.buildSkip : (view.buildSkip = [])
-  if (skip.includes(idx)) return
-  view.buildSkip = [...skip, idx]
-  fb.gaps = (fb.gaps | 0) + 1
-  const c = blueprint.planFor(fb)[idx]
-  console.log(`farm gap cell=${key || `${fb.site.x + c.dx},${fb.site.y + c.dy},${fb.site.z + c.dz}`} kind=${c.kind} why=${why} gaps=${fb.gaps}`)
+const cellKey = (fb, c) => `${fb.site.x + c.dx},${fb.site.y + c.dy},${fb.site.z + c.dz}`
+
+// Gaps are kept by world cell (fb.gapKeys, persisted) and mirrored into the
+// builder's skip list as unstamped skips, which build never prunes nor retries.
+function syncGaps(view, fb, plan) {
+  if (!Array.isArray(fb.gapKeys) || !fb.gapKeys.length) return []
+  const keys = new Set(fb.gapKeys)
+  const idx = []
+  plan.forEach((c, i) => { if (keys.has(cellKey(fb, c))) idx.push(i) })
+  const skip = Array.isArray(view.buildSkip) ? view.buildSkip : []
+  if (idx.some((i) => !skip.includes(i))) view.buildSkip = [...new Set([...skip, ...idx])]
+  return idx
 }
 
-// Time the bot spends within DWELL_NEAR of the same next cell; past DWELL_GAP_MS
-// that cell is a gap and the next one is returned (no idling at a reached goal).
+function gapCell(view, fb, idx, why) {
+  if (idx < 0) return
+  const plan = blueprint.planFor(fb)
+  const key = cellKey(fb, plan[idx])
+  if (!Array.isArray(fb.gapKeys)) fb.gapKeys = []
+  if (fb.gapKeys.includes(key)) return
+  fb.gapKeys.push(key)
+  syncGaps(view, fb, plan)
+  console.log(`farm gap cell=${key} kind=${plan[idx].kind} why=${why} gaps=${fb.gapKeys.length}`)
+}
+
+// Time the bot spends within DWELL_NEAR of a cell while it is the next one,
+// summed per cell (a builder skip-and-retry does not reset it); past
+// DWELL_GAP_MS that cell is a gap and the next one is returned.
 function dwellGap(bot, view, fb, plan, idx) {
   const now = Date.now()
   const dt = fb.dwellTick ? Math.max(0, Math.min(now - fb.dwellTick, 5000)) : 0
   fb.dwellTick = now
-  if (idx < 0 || idx !== fb.dwellIdx) { fb.dwellIdx = idx; fb.dwellMs = 0; return idx }
+  if (idx < 0) return idx
   const c = plan[idx]
   const me = bot.entity && bot.entity.position
   const want = c.kind === 'clear' ? null : build.wantItem(c)
   if (want && countItems(bot, want) <= 0) return idx // still fetching material, not stuck at the cell
   if (!me || me.distanceTo(new Vec3(fb.site.x + c.dx, fb.site.y + c.dy, fb.site.z + c.dz)) > DWELL_NEAR) return idx
-  if ((fb.dwellMs = (fb.dwellMs || 0) + dt) <= DWELL_GAP_MS) return idx
-  gapCell(view, fb, idx, null, 'dwell')
-  fb.dwellIdx = -1
-  fb.dwellMs = 0
+  const dwell = fb.dwell || (fb.dwell = {})
+  const key = cellKey(fb, c)
+  if ((dwell[key] = (dwell[key] || 0) + dt) <= DWELL_GAP_MS) return idx
+  delete dwell[key]
+  gapCell(view, fb, idx, 'dwell')
   return build.nextCellIdx(bot, fb, view.buildSkip, view)
 }
 function walkToUnloaded(bot, fb, r) {
@@ -211,7 +227,11 @@ function run(bot, ctx) {
         console.log(`farm site stalled built=${own.done}/${own.total} for=${Math.round(fb.stallRun / 60000)}min -> keeping it as built`)
         // h0lo.55: its missing cells become gaps, else own-dug requeues them on the next tick
         const v = viewOf(ctx, fb)
-        for (let i; (i = build.nextCellIdx(bot, fb, v.buildSkip)) >= 0;) gapCell(v, fb, i, null, 'stalled')
+        const seen = [...(v.buildSkip || [])]
+        for (let i; (i = build.nextCellIdx(bot, fb, seen)) >= 0;) {
+          seen.push(i)
+          if (build.cellLoaded(bot, fb, blueprint.planFor(fb)[i])) gapCell(v, fb, i, 'stalled') // unreadable cells stay owed
+        }
         fb.built = true
         fb.stallRun = 0
         return
@@ -229,13 +249,15 @@ function run(bot, ctx) {
   for (const r of build.revertedCells(bot, fb, fb.derivedSeen || (fb.derivedSeen = new Set()))) {
     console.log(`farm cell reverted ${r.key} ${r.from}->${r.to} why=${r.why}`)
     const reverts = fb.reverts || (fb.reverts = {})
-    if ((reverts[r.key] = (reverts[r.key] | 0) + 1) >= REVERT_GAP) gapCell(view, fb, plan0.indexOf(r.cell), r.key, `reverted-${reverts[r.key]}`)
+    if ((reverts[r.key] = (reverts[r.key] | 0) + 1) >= REVERT_GAP) gapCell(view, fb, plan0.indexOf(r.cell), `reverted-${reverts[r.key]}`)
   }
+  const gapIdx = syncGaps(view, fb, plan0) // a restored farm re-skips its persisted gaps
   let idx = build.nextCellIdx(bot, fb, view.buildSkip, view)
   // h0lo.55: a cell the bot stands at for DWELL_GAP_MS without it landing is a gap
   idx = dwellGap(bot, view, fb, plan0, idx)
-  if (idx < 0 && !fb.built && fb.gaps > 0 && !build.isComplete(bot, fb)) {
-    console.log(`farm done with gaps=${fb.gaps} site=${fb.site.x},${fb.site.y},${fb.site.z}`)
+  // Only gaps left (retryable builder skips still go through build's retry first).
+  if (idx < 0 && !fb.built && gapIdx.length && (view.buildSkip || []).every((i) => gapIdx.includes(i) || build.cellDone(bot, fb, plan0[i]))) {
+    console.log(`farm done with gaps=${fb.gapKeys.length} site=${fb.site.x},${fb.site.y},${fb.site.z}`)
     fb.built = true
   }
   if (fb.built) {
@@ -264,6 +286,12 @@ function run(bot, ctx) {
     }
   }
   build(bot, view)
+  // h0lo.55: the builder retried its skips and still holds holes: they become gaps
+  if (failReason(ctx.stepStatus) === 'skipped-cells') {
+    for (const i of [...(view.buildSkip || [])]) {
+      if (build.cellLoaded(bot, fb, plan0[i]) && !build.cellDone(bot, fb, plan0[i])) gapCell(view, fb, i, 'skipped')
+    }
+  }
   // An unreachable self-picked site is dropped like a stalled one (the owner's spot is kept).
   // A started site (any cell ever done) is kept: the step fails, the farm is not dropped
   // (prod bot4 2026-11-20: 125/199 dropped from 423 blocks away after exploring).
