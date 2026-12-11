@@ -425,6 +425,8 @@ const MENU = {
       try {
         if (gatherFailedHolds(ctx && ctx.gather, facts.logs, bot)) return false
       } catch (_) { /* fall through to facts */ }
+      // h0lo.52: a woodless farmbuild is infeasible; chop (or bank chest logs) first.
+      try { if (require('./behaviours/farmbuild').woodShort(facts, bot, ctx)) return true } catch (_) { /* facts below */ }
       // h0lo.18 stock-ahead window: one capped load of logs near the site.
       if (require('./goal-unlock').goalUnlock(ctx, 'stock')) return (facts.logs || 0) < NEED_LOGS
       // Chests are shared (owner 2026-11-18): stocked chests never drop the

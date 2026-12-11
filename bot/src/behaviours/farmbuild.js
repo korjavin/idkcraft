@@ -352,7 +352,21 @@ function feasible(facts, bot, ctx) {
       return SEED_NAMES.some((i) => countItems(bot, (x) => x === i) > 0) || !!require('./farm').seedTuft(bot, ctx)
     } catch (_) { return false }
   }
-  return !!((fb && fb.ordered) || (ctx.castle && ctx.castle.phase === 'complete'))
+  return !!((fb && fb.ordered) || (ctx.castle && ctx.castle.phase === 'complete')) && !woodless(facts)
+}
+
+// h0lo.52: the unbuilt farm's cells all need planks; with no logs or planks
+// in the pack it only fails no-planks, so gather (woodShort) runs first.
+function woodless(facts) {
+  return facts.planks === 0 && facts.logs === 0
+}
+
+// The farm is next in line but the pack has no wood: gather's chain entry.
+function woodShort(facts, bot, ctx) {
+  const fb = ctx && ctx.farmBuild
+  return !!facts && !(fb && fb.built) && woodless(facts) &&
+    !!((fb && fb.ordered) || (ctx.castle && ctx.castle.phase === 'complete')) &&
+    facts.time === 'day' && !farmDeferred(ctx)
 }
 
 // Gauge for the goal rate line: placed farm cells, or null with no farm.
@@ -365,6 +379,7 @@ function progressDone(bot, ctx) {
 module.exports = run
 module.exports.run = run
 module.exports.feasible = feasible
+module.exports.woodShort = woodShort
 module.exports.progressDone = progressDone
 module.exports.viewOf = viewOf
 module.exports.anchorOf = anchorOf

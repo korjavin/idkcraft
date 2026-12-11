@@ -501,6 +501,17 @@ describe('farmbuild step (qphv.1)', () => {
     assert.equal(fp.prepAt(b, { x: 0, y: 64, z: 0 }), null)
   })
 
+  it('h0lo.52: no logs and no planks -> farmbuild infeasible, gather feasible; wood in pack restores it', () => {
+    const ctx = { castle: { phase: 'complete' }, home: { site: { x: 0, y: 64, z: 0 } } }
+    const dry = { time: 'day', planks: 0, logs: 0 }
+    assert.equal(farmbuild.feasible(dry, null, ctx), false)
+    assert.equal(farmbuild.woodShort(dry, null, ctx), true)
+    assert.equal(MENU.gather.feasible({ ...dry, home: 'built', maxPlanks: 0, sticks: 0, table: 1, door: 1 }, null, ctx), true)
+    const wet = { time: 'day', planks: 0, logs: 3 }
+    assert.equal(farmbuild.feasible(wet, null, ctx), true)
+    assert.equal(farmbuild.woodShort(wet, null, ctx), false)
+  })
+
   it('is feasible by day for an ordered farm or a complete castle, never once built', () => {
     const day = { time: 'day' }
     assert.equal(farmbuild.feasible(day, null, {}), false)
