@@ -1759,5 +1759,6 @@ module.exports.CELL_HARD_CAP = CELL_HARD_CAP
 module.exports.FLIGHT_TIMEOUT_MS = FLIGHT_TIMEOUT_MS
 module.exports.houseProgress = houseProgress
 module.exports.revertedCells = revertedCells
+module.exports.waterNear = waterNear
 module.exports.wantItem = wantItem
 module.exports.canSourceMaterials = canSourceMaterials

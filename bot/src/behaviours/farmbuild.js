@@ -113,7 +113,7 @@ function syncGaps(view, fb, plan) {
   return idx
 }
 
-function gapCell(view, fb, idx, why) {
+function gapCell(view, fb, idx, why, quiet) {
   if (idx < 0) return
   const plan = blueprint.planFor(fb)
   const key = cellKey(fb, plan[idx])
@@ -121,7 +121,25 @@ function gapCell(view, fb, idx, why) {
   if (fb.gapKeys.includes(key)) return
   fb.gapKeys.push(key)
   syncGaps(view, fb, plan)
-  console.log(`farm gap cell=${cellAt(fb, plan[idx])} kind=${plan[idx].kind} why=${why} gaps=${fb.gapKeys.length}`)
+  if (!quiet) console.log(`farm gap cell=${cellAt(fb, plan[idx])} kind=${plan[idx].kind} why=${why} gaps=${fb.gapKeys.length}`)
+}
+
+const WATER_IDX = blueprint.PLAN.findIndex((c) => c.kind === 'water')
+const waterGapped = (fb) => !!(fb && fb.site && Array.isArray(fb.gapKeys) && fb.gapKeys.includes(cellKey(fb, blueprint.PLAN[WATER_IDX])))
+
+// h0lo.61: the builder gave up the water cell (prod: water-pit-occluded) and no source
+// stands there: tilled cells out of hydration reach only dry back to dirt (prod: 45 dry
+// reverts, re-tilled forever). Water and every unhydrated farmland cell become gaps, reported once.
+function unhydrated(bot, view, fb, plan) {
+  if (WATER_IDX < 0 || waterGapped(fb) || !(view.buildSkip || []).includes(WATER_IDX)) return
+  const w = plan[WATER_IDX]
+  if (!build.cellLoaded(bot, fb, w) || build.cellDone(bot, fb, w)) return
+  gapCell(view, fb, WATER_IDX, 'unplaceable', true)
+  let n = 0
+  plan.forEach((c, i) => {
+    if (c.kind === 'farmland' && build.cellLoaded(bot, fb, c) && !build.waterNear(bot, abs(fb, c.dx, c.dy, c.dz))) { gapCell(view, fb, i, 'unhydrated', true); n++ }
+  })
+  console.log(`farm unhydrated water=${cellAt(fb, w)} farmland gaps=${n} total gaps=${fb.gapKeys.length}`)
 }
 
 // Time the bot spends within DWELL_NEAR of a cell while it is the next one,
@@ -263,6 +281,7 @@ function run(bot, ctx) {
     if ((reverts[r.key] = (reverts[r.key] | 0) + 1) >= REVERT_GAP) gapCell(view, fb, plan0.indexOf(r.cell), `reverted-${reverts[r.key]}`)
   }
   syncGaps(view, fb, plan0) // a restored farm re-skips its persisted gaps
+  unhydrated(bot, view, fb, plan0)
   let idx = build.nextCellIdx(bot, fb, view.buildSkip, view)
   // h0lo.55: a cell the bot stands at for DWELL_GAP_MS without it landing is a gap
   idx = dwellGap(bot, view, fb, plan0, idx)
@@ -343,7 +362,7 @@ function run(bot, ctx) {
 // where a path exists. One closure per movements object.
 // v2 (h0lo.56): the bridge reads fieldGuard() per goal and keeps Baritone off
 // the crops while the body is outside the field (inside, it must walk out)
-// and another step drives. Farm work's own goals are stands outside the
+// (any step, farmbuild included). Farm work's own goals are stands outside the
 // fence ring (farm-plan fieldStance), so it never targets tilled ground.
 // shortcut: Baritone may still cut across bare farmland en route to a stand; add walkway cells if prod still shows tramples.
 function guardField(bot, ctx) {
@@ -356,7 +375,8 @@ function guardField(bot, ctx) {
   fn.fieldGuard = () => {
     const fb = ctx.farmBuild
     const p = bot.entity && bot.entity.position
-    return !!(fb && fb.site && p && ctx.step !== 'farmbuild' && !blueprint.inFieldAt(fb, p))
+    // h0lo.61: farmbuild too (prod: its walks between field stands trampled planted cells)
+    return !!(fb && fb.site && p && !blueprint.inFieldAt(fb, p))
   }
   mov.exclusionAreasStep.push(fn)
 }
@@ -470,6 +490,7 @@ function feasible(facts, bot, ctx) {
   if (fb && fb.built) {
     if (!bot || !fb.site) return false
     guardField(bot, ctx)
+    if (waterGapped(fb)) return false // h0lo.61: an unhydrated field has no crop cycle
     if (Date.now() - (fb.cropAt || 0) >= CROP_EVERY_MS) return true
     try {
       if (loadedOwed(bot, fb, viewOf(ctx, fb)) >= 0) return true

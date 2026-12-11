@@ -657,6 +657,38 @@ describe('farm crop cycle and building blocks (qphv.2)', () => {
     assert.equal(ctx.farmBuild.built, true)
   })
 
+  it('h0lo.61: a given-up water cell gaps the unhydrated farmland once and ends the crop cycle', async () => {
+    const w = world()
+    const bot = mockBot(w)
+    const ctx = { step: 'farmbuild', stepStatus: 'running', home: null, castle: null }
+    await quiet(async () => { for (let t = 0; t < 4000 && ctx.stepStatus === 'running'; t++) { farmbuild(bot, ctx); await tick() } })
+    const fb = ctx.farmBuild
+    assert.equal(fb.built, true)
+    const s = fb.site
+    const wi = fp.PLAN.findIndex((c) => c.kind === 'water')
+    w.set(s.x + fp.WATER.dx, s.y - 1, s.z + fp.WATER.dz, 'air') // the pit never held water
+    fb.state.buildSkip = [...(fb.state.buildSkip || []), wi] // the builder's 3 refusals
+    ctx.stepStatus = 'running'
+    const logs = await quiet(async () => { for (let t = 0; t < 5; t++) { farmbuild(bot, ctx); ctx.stepStatus = 'running'; await tick() } })
+    const farmland = fp.PLAN.filter((c) => c.kind === 'farmland').length
+    assert.equal(logs.filter((l) => l.startsWith('farm unhydrated')).length, 1, logs.join('\n'))
+    assert.ok(logs.some((l) => l.includes(`farmland gaps=${farmland}`)), logs.join('\n'))
+    assert.ok(!logs.some((l) => l.startsWith('farm own-dug')), logs.join('\n'))
+    fb.cropAt = 0 // even a due crop cycle is not picked
+    assert.equal(farmbuild.feasible({ time: 'day' }, bot, ctx), false)
+  })
+
+  it('h0lo.61: the field guard holds for farmbuild walks too, off once inside the field', () => {
+    const ctx = { step: 'farmbuild', farmBuild: { site: { x: 0, y: 64, z: 0 }, built: true } }
+    const mov = { exclusionAreasStep: [] }
+    const bot = { entity: { position: new Vec3(10, 64, 3) }, pathfinder: { movements: mov }, blockAt: () => null }
+    farmbuild.feasible({ time: 'day' }, bot, ctx) // installs the guard
+    const g = mov.exclusionAreasStep.find((f) => typeof f.fieldGuard === 'function')
+    assert.equal(g.fieldGuard(), true)
+    bot.entity.position = new Vec3(20, 64, 3) // inside: it must walk out
+    assert.equal(g.fieldGuard(), false)
+  })
+
   it('requeues a trampled cell, then harvests ripe wheat and stores hay', async () => {
     const w = world()
     const bot = mockBot(w)
