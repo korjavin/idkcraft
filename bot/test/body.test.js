@@ -588,6 +588,21 @@ describe('castle break guard (g0z.55)', () => {
     })
   })
 
+  it('h0lo.62 v2: no Baritone placing by the farm (walk the gate, no step blocks over the fence)', () => {
+    withBody('baritone', () => {
+      const bot = v2Bot()
+      const ctx = { castle: null, knownCastles: [], farmBuild: { site: { x: 1000, y: 64, z: 1000 } } }
+      const sync = () => { body.movementsFor('work', bot, ctx); return movementsToSettings(bot.pathfinder.movements, registry).allowPlace }
+      bot.entity = { position: { x: 1030, y: 64, z: 1004 } }
+      assert.equal(sync(), 'false', 'just outside the field fence')
+      ctx.step = 'farmbuild'
+      assert.equal(sync(), 'true', 'the farm build step keeps allowPlace')
+      delete ctx.step
+      bot.entity.position = { x: 1060, y: 64, z: 1004 }
+      assert.equal(sync(), 'true', 'far from the farm')
+    })
+  })
+
   it('v1 (mineflayer body): allow1by1towers untouched near a castle', () => {
     withBody(null, () => {
       const bot = v2Bot()

@@ -342,6 +342,16 @@ function nearCastle(bot, ctx) {
 // ponytail: a radius, not the apron (Baritone takes a boolean); a mod-side
 // place-box hook if v2 must tower near a castle for anything.
 let placeNear
+// Farm box (farm-plan W x D from the site corner) plus a margin; the farm
+// build step keeps allowPlace.
+const FARM_MARGIN = 8
+function nearFarm(p, ctx) {
+  const s = ctx && ctx.step !== 'farmbuild' && ctx.farmBuild && ctx.farmBuild.site
+  if (!s || !p) return false
+  const { W, D } = require('./farm-plan')
+  return p.x >= s.x - FARM_MARGIN && p.x <= s.x + W + FARM_MARGIN &&
+    p.z >= s.z - FARM_MARGIN && p.z <= s.z + D + FARM_MARGIN && Math.abs(p.y - s.y) <= FARM_MARGIN
+}
 function nearAnyCastle(bot, ctx) {
   try {
     // Site prep levels the site: Baritone scaffold placed inside it is a new
@@ -365,6 +375,9 @@ function nearAnyCastle(bot, ctx) {
     // castle in range; approach walks between batches stay guarded (5g43
     // core-2: a peer-castle build ran the builder starved and stalled).
     if (ctx && ctx.step === 'build' && ctx.buildCellsInFlight) return false
+    // h0lo.62: by the farm Baritone stepped over the fence on throwaway blocks
+    // and left them; with no place it walks the gate (it opens gates itself).
+    if (nearFarm(p, ctx)) return true
     return !!castle.anyCastle(ctx, (c, own) => !(own && ctx.step === 'build') && inRockRange(p, c))
   } catch (_) { /* no castle read: far */ }
   return false
