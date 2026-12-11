@@ -331,14 +331,21 @@ function run(bot, ctx) {
 
 // Pathfinder step cost over the field (qphv.2): walks go round the crops
 // where a path exists. One closure per movements object.
-// v1 mineflayer only; v2 (Baritone) avoids crops/farmland via baritone/settings.txt (h0lo.56).
+// v2 (h0lo.56): the bridge reads fieldGuard() per goal and keeps Baritone off
+// the crops while the body is outside the field (inside, it must walk out).
 function guardField(bot, ctx) {
   const mov = bot && bot.pathfinder && bot.pathfinder.movements
   if (!mov || !Array.isArray(mov.exclusionAreasStep) || guarded.has(mov)) return
   guarded.add(mov)
-  mov.exclusionAreasStep.push((b) => {
+  const fn = (b) => {
     try { return b && b.position && blueprint.inFieldAt(ctx.farmBuild, b.position) ? FIELD_STEP_COST : 0 } catch (_) { return 0 }
-  })
+  }
+  fn.fieldGuard = () => {
+    const fb = ctx.farmBuild
+    const p = bot.entity && bot.entity.position
+    return !!(fb && fb.site && p && !blueprint.inFieldAt(fb, p))
+  }
+  mov.exclusionAreasStep.push(fn)
 }
 
 const abs = (fb, dx, dy, dz) => new Vec3(fb.site.x + dx, fb.site.y + dy, fb.site.z + dz)

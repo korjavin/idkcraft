@@ -287,8 +287,17 @@ function nameForId(registry, kind, id) {
 // omitted (no `#set` spelling clears a list); both are non-empty whenever
 // body.js runs (the scaffold set never reads empty, vmzq.29; chest is a
 // default cant-break).
-// Kept in step with baritone/settings.txt blocksToDisallowBreaking (h0lo.56).
+// idkcraft-h0lo.56: farmbuild's step guard carries fieldGuard() (true while the
+// body is outside its farm field). Then crops are blocksToAvoid (not walked
+// through) and break-banned (else Baritone just breaks the instabreak crop).
+// Baritone 1.18 has no walk-on avoid: bare farmland stays walkable.
 const FIELD_CROPS = ['wheat', 'carrots', 'potatoes', 'beetroots']
+const fieldGuardOn = (m) => {
+  if (!Array.isArray(m.exclusionAreasStep)) return null
+  const fns = m.exclusionAreasStep.filter((fn) => fn && typeof fn.fieldGuard === 'function')
+  if (fns.length === 0) return null
+  return fns.some((fn) => { try { return !!fn.fieldGuard() } catch (_) { return false } })
+}
 
 function movementsToSettings(m, registry) {
   if (!m || typeof m !== 'object') return {}
@@ -352,16 +361,21 @@ function movementsToSettings(m, registry) {
   // body.js's v2 castle guard (idkcraft-g0z.55): built-only castle kinds are
   // a hard ban (blocksToDisallowBreaking) — the avoid list above is a cost
   // a long detour outweighs.
+  const ban = []
   if (Array.isArray(m.exclusionAreasBreak)) {
-    const ban = []
     for (const fn of m.exclusionAreasBreak) {
       if (fn && Array.isArray(fn.banNames)) {
         for (const n of fn.banNames) if (!ban.includes(n)) ban.push(n)
       }
     }
-    // idkcraft-h0lo.56: a ban replaces settings.txt's crop ban, so the crops ride along.
-    if (ban.length > 0) desired.blocksToDisallowBreaking = ban.concat(FIELD_CROPS.filter((n) => !ban.includes(n))).join(',')
   }
+  const field = fieldGuardOn(m)
+  if (field != null) {
+    // tripwire = Baritone's own default; 'air' stands for an empty ban (a list cannot be cleared).
+    desired.blocksToAvoid = field ? ['tripwire', ...FIELD_CROPS].join(',') : 'tripwire'
+    if (field) for (const n of FIELD_CROPS) if (!ban.includes(n)) ban.push(n)
+    desired.blocksToDisallowBreaking = ban.length > 0 ? ban.join(',') : 'air'
+  } else if (ban.length > 0) desired.blocksToDisallowBreaking = ban.join(',')
   return desired
 }
 

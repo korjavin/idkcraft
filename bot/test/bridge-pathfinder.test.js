@@ -641,18 +641,21 @@ describe('Movements -> #set map', () => {
     assert.deepEqual(movementsToSettings({ canDig: true }, null), { allowBreak: 'true' })
   })
 
-  it('h0lo.56: crops stay unwalkable and unbreakable in the image settings and through a castle ban', () => {
-    const txt = require('node:fs').readFileSync(require('node:path').join(__dirname, '../../baritone/settings.txt'), 'utf8')
-    const val = (k) => (txt.match(new RegExp(`^${k} (.+)$`, 'm')) || [])[1]
-    for (const crop of ['wheat', 'carrots', 'potatoes', 'beetroots']) {
-      assert.ok(val('blocksToAvoid').split(',').includes(crop), `blocksToAvoid ${crop}`)
-      assert.ok(val('blocksToDisallowBreaking').split(',').includes(crop), `blocksToDisallowBreaking ${crop}`)
-    }
-    assert.ok(val('blocksToAvoid').split(',').includes('farmland'))
-    const guard = () => 0
-    guard.banNames = ['stone_bricks']
-    assert.equal(movementsToSettings({ exclusionAreasBreak: [guard] }, REGISTRY).blocksToDisallowBreaking,
-      'stone_bricks,wheat,carrots,potatoes,beetroots')
+  it('h0lo.56: the farm field guard avoids and bans crops only while on, and clears back', () => {
+    let on = true
+    const step = () => 0
+    step.fieldGuard = () => on
+    const castle = () => false
+    castle.banNames = ['stone_bricks']
+    const m = { exclusionAreasStep: [step], exclusionAreasBreak: [castle] }
+    assert.deepEqual(movementsToSettings(m, REGISTRY), {
+      blocksToAvoid: 'tripwire,wheat,carrots,potatoes,beetroots',
+      blocksToDisallowBreaking: 'stone_bricks,wheat,carrots,potatoes,beetroots',
+    })
+    on = false
+    assert.deepEqual(movementsToSettings(m, REGISTRY), { blocksToAvoid: 'tripwire', blocksToDisallowBreaking: 'stone_bricks' })
+    assert.deepEqual(movementsToSettings({ exclusionAreasStep: [step] }, REGISTRY), { blocksToAvoid: 'tripwire', blocksToDisallowBreaking: 'air' })
+    assert.deepEqual(movementsToSettings({ exclusionAreasStep: [() => 0] }, REGISTRY), {})
   })
 
   it('pushes on setMovements, diffs on setGoal, never storms', async () => {
