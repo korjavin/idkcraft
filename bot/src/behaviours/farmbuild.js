@@ -355,6 +355,22 @@ function feasible(facts, bot, ctx) {
   return !!((fb && fb.ordered) || (ctx.castle && ctx.castle.phase === 'complete'))
 }
 
+const WOOD_KINDS = new Set(['planks', 'door', 'fence', 'gate', 'chest', 'table'])
+// h0lo.52: the unbuilt farm's next cell needs planks and the pack has no
+// logs or planks: it would only fail no-planks, so gather runs first
+// (goal.js: farmbuild yields unless a held gather leaves the chest fallback).
+function woodShort(facts, bot, ctx) {
+  const fb = ctx && ctx.farmBuild
+  if (!facts || facts.planks !== 0 || facts.logs !== 0 || (fb && fb.built) || !feasible(facts, bot, ctx)) return false
+  try {
+    const plan = build.blueprintFor(fb)
+    const i = build.nextCellIdx(bot, fb, (fb.state && fb.state.buildSkip) || [], viewOf(ctx, fb))
+    if (i < 0) return false
+    const want = build.wantItem(plan[i])
+    return WOOD_KINDS.has(plan[i].kind) && !bot.inventory.items().some((it) => want(it.name))
+  } catch (_) { return true } // no site yet: the barn is planks
+}
+
 // Gauge for the goal rate line: placed farm cells, or null with no farm.
 function progressDone(bot, ctx) {
   const fb = ctx && ctx.farmBuild
@@ -365,6 +381,7 @@ function progressDone(bot, ctx) {
 module.exports = run
 module.exports.run = run
 module.exports.feasible = feasible
+module.exports.woodShort = woodShort
 module.exports.progressDone = progressDone
 module.exports.viewOf = viewOf
 module.exports.anchorOf = anchorOf

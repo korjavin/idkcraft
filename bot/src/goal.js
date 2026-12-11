@@ -425,6 +425,8 @@ const MENU = {
       try {
         if (gatherFailedHolds(ctx && ctx.gather, facts.logs, bot)) return false
       } catch (_) { /* fall through to facts */ }
+      // h0lo.52: a woodless farmbuild is infeasible; chop (or bank chest logs) first.
+      try { if (require('./behaviours/farmbuild').woodShort(facts, bot, ctx)) return true } catch (_) { /* facts below */ }
       // h0lo.18 stock-ahead window: one capped load of logs near the site.
       if (require('./goal-unlock').goalUnlock(ctx, 'stock')) return (facts.logs || 0) < NEED_LOGS
       // Chests are shared (owner 2026-11-18): stocked chests never drop the
@@ -556,7 +558,12 @@ const MENU = {
     // whose castle is complete; day only, off once built.
     feasible: (facts, bot, ctx) => {
       if (nightHurt(facts)) return false
-      try { return require('./behaviours/farmbuild').feasible(facts, bot, ctx) } catch (_) { return false }
+      try {
+        const fbm = require('./behaviours/farmbuild')
+        // h0lo.52: woodless -> gather first; a held gather leaves acquireCellMaterial's chest fallback.
+        if (fbm.woodShort(facts, bot, ctx) && !gatherFailedHolds(ctx && ctx.gather, facts.logs, bot)) return false
+        return fbm.feasible(facts, bot, ctx)
+      } catch (_) { return false }
     },
     chat: () => 'on my own: building the farm',
     verb: 'building the farm',
