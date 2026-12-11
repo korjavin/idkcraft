@@ -628,7 +628,7 @@ function handleChat(bot, ticker, username, message, senderUuid) {
     const towerUp = lighthouseWord && lc && !blueprint.isLighthouse(lc.castle?.blueprintVersion)
     const ps = lc?.pendingSearch
     const searching = towerUp && blueprint.isLighthouse(ps?.version ?? ps?.cursor?.version)
-    if (searching && (msg === 'castle forget' || msg === 'castle stop')) {
+    if (searching && /^castle (?:forget|stop)$/.test(msg)) {
       if (ps.ticket) try { fleet.cancelSearch(bot, ps.ticket) } catch (_) { /* local cancel still wins */ }
       clearPendingSearch(lc)
     }

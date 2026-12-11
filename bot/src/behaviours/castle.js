@@ -4018,7 +4018,7 @@ function progress(bot, st, cells, ctx) {
   if (ctx.castleProgressLog !== n) {
     ctx.castleProgressLog = n
     // prod-score reads the castle prefix; a lighthouse logs its own only (h0lo.74).
-    console.log(`${blueprint.isLighthouse(st.blueprintVersion) ? 'lighthouse' : 'castle'} ${n}/${total}`)
+    console.log(blueprint.isLighthouse(st.blueprintVersion) ? `lighthouse ${n}/${total}` : `castle ${n}/${total}`)
   }
 }
 
