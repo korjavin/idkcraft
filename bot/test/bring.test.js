@@ -437,7 +437,7 @@ describe('bring me order', () => {
     assert.match(ctx.lastGoalKey, /^bring-return:/)
   })
 
-  it("non-ore non-log blocks refuse ('bring me stone')", () => {
+  it("non-ore non-log blocks are acquired, never refused ('bring me stone', h0lo.75)", () => {
     const bot = mockBot({
       spots: [pos(2, 64, 0)],
       names: { '2,64,0': 'stone' },
@@ -445,8 +445,8 @@ describe('bring me order', () => {
       playerPos: pos(30, 64, 0),
     })
     handleChat(bot, tickerFor(bot), 'P', 'bring me stone')
-    assert.deepEqual(bot.lines, ["can't bring stone — ores and logs only"])
-    assert.ok(!bot._tickerCtx.bring, 'no order created')
+    assert.deepEqual(bot.lines, ['getting 3 stone myself'])
+    assert.equal(bot._tickerCtx.bring.phase, 'acquire')
   })
 
   it('wooden pickaxe is refused for iron ore', () => {

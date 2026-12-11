@@ -318,8 +318,8 @@ describe('bring me axe crafted (idkcraft-did.2)', () => {
   it('one log and nothing else is one honest line, nothing crafted', () => {
     const bot = mockBot({ items: [{ name: 'oak_log', count: 1 }], playerPos: pos(30, 64, 0) })
     handleChat(bot, tickerFor(bot), 'P', 'bring me axe')
-    assert.deepEqual(bot.lines, ['stone_axe materials: 0/3 cobblestone, 0/2 stick'])
-    assert.ok(!bot._tickerCtx.bring, 'no order created')
+    assert.deepEqual(bot.lines, ['getting 1 stone_axe myself']) // h0lo.75
+    assert.equal(bot._tickerCtx.bring.phase, 'acquire')
     assert.deepEqual(bot.calls.craft, [])
   })
 
@@ -444,8 +444,8 @@ describe('bring me torch/shears/bucket (idkcraft-did.2)', () => {
   it('an off-ladder gap refuses with the plan line, no wasted sub (body-4)', () => {
     const bot = mockBot({ playerPos: pos(30, 64, 0) })
     handleChat(bot, tickerFor(bot), 'P', 'bring me axe')
-    assert.deepEqual(bot.lines, ['stone_axe materials: 0/3 cobblestone, 0/2 stick'])
-    assert.ok(!bot._tickerCtx.bring, 'no stick sub opened without cobble')
+    assert.deepEqual(bot.lines, ['getting 1 stone_axe myself']) // h0lo.75
+    assert.equal(bot._tickerCtx.bring.phase, 'acquire')
     assert.deepEqual(bot.calls.craft, [])
   })
 
@@ -524,7 +524,7 @@ describe('bring me torch/shears/bucket (idkcraft-did.2)', () => {
     assert.deepEqual(bot.calls.craft, [], 'no stray table burned')
     await drive(bot, bot._tickerCtx) // the mock world holds no logs: one honest line
     assert.ok(!bot._tickerCtx.bring, 'order refused')
-    assert.ok(bot.lines.includes('could not get 2 sticks for the stone_axe in time'), `lines: ${bot.lines}`)
+    assert.ok(bot.lines.includes('0/3 stone_axe, still short: no-mine-oak_log'), `lines: ${bot.lines}`) // h0lo.75
   })
 
   it('mixed woods: the table burns the spare wood, not the recipe wood', async () => {

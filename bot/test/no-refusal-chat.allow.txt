@@ -26,11 +26,7 @@ behaviours/bringitem.js	`can't get ${T}: ${res.reason || 'wrong item'}`
 behaviours/bringitem.js	`can't get ${T}: recipe loops (${res.chain.join('>')})`
 behaviours/bringitem.js	`can't get ${T}: recipe needs ${res.step.do} ${res.step.item} (${res.reason || 'not possible'})`
 behaviours/bringitem.js	`can't get ${T}: recipe too deep (${res.chain.join('>')})`
-behaviours/bringitem.js	`can't get ${name}: no recipe, no source`
 behaviours/bringitem.js	`can't get ${r.name}: no pickaxe`
-behaviours/bringitem.js	`can't get ${target}: no recipe, no source`
-behaviours/bringitem.js	`can't make ${direct}: ${SMELT_OFF[direct]}`
-behaviours/bringitem.js	`can't make ${name} yet (crafting comes next)`
 behaviours/bringitem.js	`can't make ${o.name}: crafting failed`
 behaviours/bringitem.js	`could not craft ${res.target || o.name}`
 behaviours/bringitem.js	`could not get ${R.target} with the recipe`
@@ -44,7 +40,6 @@ behaviours/bringitem.js	`could not start gather ${step.item} for the ${R.target}
 behaviours/bringitem.js	`could not toss ${(items[0] && items[0].name) || 'items'}`
 behaviours/bringitem.js	`could not toss ${(o.items[0] && o.items[0].name) || o.name || 'items'}`
 behaviours/bringitem.js	`lost ${prev.item} before the ${R.target} was done`
-behaviours/bringitem.js	`my only ${keptName}, can't make another yet`
 behaviours/bringitem.js	`need a furnace: 8 cobblestone (have ${cobble})`
 behaviours/bringitem.js	`need a furnace: 8 cobblestone (have ${countDrop(bot, 'cobblestone')})`
 behaviours/bringitem.js	`need a pickaxe to dig stone for the ${tool}`
@@ -99,8 +94,6 @@ chat.js	'fleet castle storage or world unavailable; repeat build castle to retry
 chat.js	'fleet castle storage unavailable; repeat build castle to retry'
 chat.js	'my fleet castle is unavailable here; say castle forget to leave it'
 chat.js	`I can't see you — I'm at ${at}${dist}; come closer or /tp ${bot.username} ${playerName}`
-chat.js	`can't bring ${p.name} — ores and logs only`
-chat.js	`can't bring ${res.name} — ores and logs only`
 chat.js	`castle at ${at(st.site)} is intact — nothing to repair`
 chat.js	`castle at ${at(st.site)}: ${dmg.line} — all on protected ground, nothing to repair`
 dirt-shelter.js	'shelter footing, stock or interaction face unavailable'
@@ -137,7 +130,6 @@ metrics.js	'Recovery menu (ef3 stuck episodes) by primitive, choice source and o
 metrics.js	'Sandboxed skill runs by skill and outcome (done|failed|skill-timeout|skill-error)'
 orders.js	"Can't find a way to my target"
 orders.js	'nothing to share'
-orders.js	`can't bring ${name} — ores and logs only`
 orders.js	`can't see you — come within 48 or /tp ${bot.username} ${by || 'you'}`
 plan-consts.js	'The goal is stalled: pick the step most likely to move its progress metric now; park only if no step can help. Read world (voxel slice), attempts, inventory and target: do not repeat a step that just failed the same way from the same spot'
 shaft-egress.js	'cannot center above the verified shaft footing'

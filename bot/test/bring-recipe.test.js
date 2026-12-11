@@ -187,7 +187,7 @@ describe('recipe fallback: refusal sites', () => {
     const bot = mockBot()
     const ticker = tickerFor(bot)
     handleChat(bot, ticker, 'P', 'bring me atlantium')
-    assert.deepEqual(bot.lines, ["can't get atlantium: no recipe, no source"])
+    assert.deepEqual(bot.lines, ['atlantium: no source I know'])
     assert.equal(calls.length, 0)
     assert.ok(!bot._tickerCtx.bring)
   })
@@ -202,7 +202,7 @@ describe('recipe fallback: refusal sites', () => {
     await flush()
     assert.equal(calls.length, 1)
     assert.equal(ctx.bring, null)
-    assert.ok(bot.lines.includes("can't get atlantium: no recipe, no source"), `degrades cleanly: ${bot.lines}`)
+    assert.ok(bot.lines.includes('atlantium: no source I know'), `degrades cleanly: ${bot.lines}`)
   })
 })
 
@@ -280,10 +280,10 @@ describe('recipe execution', () => {
     const o = { kind: 'item', name: 'atlantium', names: ['atlantium'], want: 1, by: 'P' }
     ctx.bring = o
     o.phase = 'recipe'
-    o.recipe = { target: 'atlantium', pending: true, at: Date.now() - 30000, original: "can't get atlantium: no recipe, no source", i: 0, queue: null, executing: false, done: false }
+    o.recipe = { target: 'atlantium', pending: true, at: Date.now() - 30000, original: 'atlantium: no source I know', i: 0, queue: null, executing: false, done: false }
     bringitem.recipeTick(bot, ctx, o)
     assert.equal(ctx.bring, null)
-    assert.deepEqual(bot.lines, ["can't get atlantium: no recipe, no source"])
+    assert.deepEqual(bot.lines, ['atlantium: no source I know'])
   })
 
   it('obsidian queue runs the real mine leg with the real fill check', async () => {
@@ -347,7 +347,7 @@ describe('recipe execution', () => {
     ctx.paused = true
     ctx.lead = { kind: 'lead' }
     handleChat(bot, ticker, 'P', 'bring me atlantium')
-    assert.deepEqual(bot.lines, ["can't get atlantium: no recipe, no source"])
+    assert.deepEqual(bot.lines, ['atlantium: no source I know'])
     assert.equal(ctx.bring, prior, 'running order kept')
     assert.equal(ctx.paused, true, 'park kept')
     assert.deepEqual(ctx.lead, { kind: 'lead' }, 'lead kept')
@@ -386,7 +386,7 @@ describe('recipe execution', () => {
   it('smelt validates the dig tier, not just the name', () => {
     assert.match(bringitem.recipeCaps.smelt(mockBot([]), {}, 'iron_ingot').impossible, /stone pickaxe/)
     assert.equal(bringitem.recipeCaps.smelt(mockBot([{ name: 'raw_iron', count: 2 }]), {}, 'iron_ingot'), 'ok')
-    assert.match(bringitem.recipeCaps.smelt(mockBot([]), {}, 'brick').impossible, /clay/)
+    assert.match(bringitem.recipeCaps.smelt(mockBot([]), {}, 'brick').impossible, /smeltable/)
     assert.match(bringitem.recipeCaps.smelt(mockBot([]), {}, 'dirt').impossible, /smeltable/)
   })
 
@@ -451,8 +451,8 @@ describe('recipe execution', () => {
     // The second furnace lands ingot two; the queue runs out and delivers.
     bot._items.push({ name: 'iron_ingot', count: 1 })
     bringitem.enterCraftOrRefuse(bot, ctx, o)
-    assert.equal(o.phase, 'return', 'exhausted queue delivers')
-    assert.ok(bot.lines.some((l) => l === 'only 2 iron_ingot, coming'), `partial give: ${bot.lines}`)
+    assert.equal(o.phase, 'acquire', 'exhausted queue keeps going for the rest (h0lo.75)')
+    assert.ok(bot.lines.some((l) => l === 'getting 3 iron_ingot myself'), `acquire: ${bot.lines}`)
   })
 
   it('obsidian consent stays with explicit orders, never with recipes', () => {
@@ -732,10 +732,9 @@ describe('recipe execution', () => {
     const ctx = bot._tickerCtx
     assert.ok(ctx.bring && ctx.bring.phase === 'recipe')
     await flush()
-    assert.equal(bot.lines[bot.lines.length - 1], 'only 1 cherry_sapling, coming')
+    assert.equal(bot.lines[bot.lines.length - 1], 'getting 3 cherry_sapling myself') // h0lo.75: keeps going for the rest
     assert.ok(ctx.bring)
-    assert.equal(ctx.bring.phase, 'return')
-    assert.equal(ctx.bring.have, 1)
+    assert.equal(ctx.bring.phase, 'acquire')
   })
 
   it('pack holds partial saplings and recipe wait times out: delivers partial pack stock (core-1)', async () => {
@@ -747,10 +746,9 @@ describe('recipe execution', () => {
     assert.ok(ctx.bring && ctx.bring.phase === 'recipe')
     ctx.bring.recipe.at = Date.now() - 30000
     bringitem.recipeTick(bot, ctx, ctx.bring)
-    assert.equal(bot.lines[bot.lines.length - 1], 'only 1 cherry_sapling, coming')
+    assert.equal(bot.lines[bot.lines.length - 1], 'getting 3 cherry_sapling myself') // h0lo.75
     assert.ok(ctx.bring)
-    assert.equal(ctx.bring.phase, 'return')
-    assert.equal(ctx.bring.have, 1)
+    assert.equal(ctx.bring.phase, 'acquire')
   })
 
   it('pack holds 2 cherry saplings for want=3: expandRecipeQueue only expands 1 step (core-3)', async () => {

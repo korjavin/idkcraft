@@ -58,7 +58,13 @@ function resSubmerged(bot, ctx, res) {
 // Shared block-order creation (amb): sync setBring and far-search
 // completion build the same order and announce the honest distance.
 function startBlockOrder(bot, ctx, { name, want, by, self }, res) {
-  if (!bringMod.isBringable(res.name)) return `can't bring ${res.name} — ores and logs only`
+  if (!bringMod.isBringable(res.name)) { // h0lo.75: no dig form for it — the generic resolver acquires it
+    const ao = bringMod.openAcquireOrder(bot, ctx, { name: res.name, want, by, self })
+    if (!ao) return `${res.name}: no source I know`
+    ctx.bring = ao
+    ctx.paused = false
+    return ao.acqLine
+  }
   // V2 prepares the required tool in the bring executor before digging.
   if (process.env.BOT_BODY !== 'baritone' && bringMod.needsPickaxe(res.name) && !bringMod.hasPickaxe(bot, res.name)) {
     return bringMod.tierRefusal(bot, res.name)
@@ -171,16 +177,18 @@ async function advancePendingSearch(bot, ticker, ctx) {
       if (!exposed && !buried) {
         // atl.8: open the order instead of refusing — the first tick walks
         // search legs (the far shells just came up empty, skip the re-scan).
-        if (!bringMod.canBringName(bot, p.name)) {
-          bot.chat(`can't bring ${p.name} — ores and logs only`)
+        const ao = bringMod.canBringName(bot, p.name) ? null : bringMod.openAcquireOrder(bot, ctx, p) // h0lo.75
+        if (!ao && !bringMod.canBringName(bot, p.name)) {
+          bot.chat(`${p.name}: no source I know`)
           return
         }
+        if (ao) bot.chat(ao.acqLine)
         homeMod.releaseMeet(bot, ctx)
         // A shaft the gate dropped (chv) rides along for the honest refusal:
         // the stashed 48 hit when creation saw buried ore, else the far hit,
         // else a gated deep hike (atl.22).
         const gated = stash || farBuried || r.gated
-        ctx.bring = {
+        ctx.bring = ao || {
           kind: 'block', name: p.name, want: p.want, by: p.by, phase: bringMod.openPhase(ctx),
           have: 0, announced: false, searchSkipFar: true,
           ...(p.self ? { self: true } : {}),
@@ -257,12 +265,14 @@ async function advancePendingSearch(bot, ticker, ctx) {
     if (!r.result) {
       // atl.8: open the order instead of refusing — the first tick walks
       // search legs (the far shells just came up empty, skip the re-scan).
-      if (!bringMod.canBringName(bot, p.name)) {
-        bot.chat(`can't bring ${p.name} — ores and logs only`)
+      const ao = bringMod.canBringName(bot, p.name) ? null : bringMod.openAcquireOrder(bot, ctx, p) // h0lo.75
+      if (!ao && !bringMod.canBringName(bot, p.name)) {
+        bot.chat(`${p.name}: no source I know`)
         return
       }
+      if (ao) bot.chat(ao.acqLine)
       homeMod.releaseMeet(bot, ctx)
-      ctx.bring = {
+      ctx.bring = ao || {
         kind: 'block', name: p.name, want: p.want, by: p.by, phase: bringMod.openPhase(ctx),
         have: 0, announced: false, searchSkipFar: true,
         ...(p.self ? { self: true } : {}),

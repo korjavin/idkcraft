@@ -26,7 +26,7 @@ const { Vec3 } = require('vec3')
 const bring = require('./bringbase') //oqul.14: progressed() displacement check lives in the leaf
 const harvest = require('./harvest') // qfus: shared harvest predicates live in the leaf
 const { capacitySlots, ordinaryStorageWork, slotReserved } = require('./packroom')
-const { stepDone, stepFailed, isFinished } = require('../step')
+const { stepDone, stepFailed } = require('../step')
 const { say, clearGoal, issueGoal, botPos, denyReason, protectedReason, inHouseFootprint } = require('./util')
 const { countItems } = require('../perception')
 
@@ -629,7 +629,7 @@ function skipNoStrike(ctx, r, p) {
 
 function reforest(bot, ctx, target, state) {
   try {
-    if (isFinished(ctx?.stepStatus)) return
+    if (ctx?.stepStatus && ctx.stepStatus !== 'running') return
   } catch (_) { /* status unreadable: run */ }
   if (!ctx.reforest) {
     let saplings0 = 0

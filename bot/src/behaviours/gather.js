@@ -86,6 +86,7 @@ const REISSUE_TICKS = 2 // idle-executor no-displacement ticks before the walk
 // below (fewer counted resets, same skip); a hobble gets replans that may
 // fix it.
 const UNREACHABLE_FAILS = 6 // enough retries to try another stand after three blocked trees
+const CASTLE_FETCH_WALK_FAILS = 3 // keep the castle material leg's existing bound
 const CROWN_SKIP_RADIUS = 3 // horizontal blocks, strict: one strike per tree,
 // not per column — acacia crowns branch into neighbouring x,z-columns, while
 // trunks a full 3 blocks apart still count as different trees
@@ -645,6 +646,7 @@ function gather(bot, ctx, target, state) {
   }
   const bp = bot.entity && bot.entity.position
   if (!bp) return
+  const castleFetch = ctx.step === 'castlefetch'
   if (g.phase === 'pickup') { gatherPickup(bot, ctx, g, bp); return }
   if (!g.pos && homeReadTick(bot, ctx, g)) return
   if (!g.pos && chestLogsTick(bot, ctx, g, logs, bp)) return
@@ -695,7 +697,7 @@ function gather(bot, ctx, target, state) {
     try {
       found = bot.findBlocks({
         matching: logIds(bot), maxDistance: FIND_RADIUS, count: FIND_COUNT,
-        ...(g.skip.size ? { useExtraInfo: (block) => !block.position || !g.skip.has(keyOf(block.position)) } : {}),
+        ...(!castleFetch && g.skip.size ? { useExtraInfo: (block) => !block.position || !g.skip.has(keyOf(block.position)) } : {}),
       }) || []
     } catch (_) { found = [] }
     // (vmzq.66) near logs seen but unusable ride the give-up line.
@@ -883,7 +885,7 @@ function gather(bot, ctx, target, state) {
         g.blockedWalk = cliff ? null : { pos: g.pos, key }
         g.pos = null
         clearGoal(bot, ctx)
-        if (g.streak >= UNREACHABLE_FAILS) {
+        if (g.streak >= (castleFetch ? CASTLE_FETCH_WALK_FAILS : UNREACHABLE_FAILS)) {
           failFinal(bot, ctx, g, logs, 'failed:unreachable')
         }
       } else if (!unloadedFar && !execBusy(bot) && !g.reissued && stuck.verdict(ctx).placeErrors === 0 &&
