@@ -150,6 +150,14 @@ function standable(bot, p, at) {
     !planned(at, p) && !planned(at, { ...p, y: p.y + 1 }) &&
     !flat.cellOccupiedByPlayer(bot, p.x, p.y, p.z)
 }
+function nearestStandable(bot, p, at, r = 3) {
+  let best = null, bd = Infinity
+  for (let dx = -r; dx <= r; dx++) for (let dy = -r; dy <= r; dy++) for (let dz = -r; dz <= r; dz++) {
+    const q = { x: p.x + dx, y: p.y + dy, z: p.z + dz }, d = dx * dx + dy * dy + dz * dz
+    if (d < bd && standable(bot, q, at)) { best = q; bd = d }
+  }
+  return best
+}
 // qxql.29: torch too (a wall or floor ref gives wall_torch/torch, both match).
 // Stairs (2026-11-11 prod: 5 of 14 last holes) place faced via the builder.
 const PLACE_KINDS = ['stone', 'planks', 'frame', 'torch', 'stairs']
@@ -512,6 +520,11 @@ async function primitive(bot, ctx, ep, o, hooks) {
   bot.pathfinder.setGoal(null)
   ep.goal = null
   if (o.op === 'walk_to') {
+    // h0lo.70: a generic episode walks to the nearest standable cell instead of refusing the guess.
+    if (ep.generic && !standable(bot, o, at)) {
+      const near = nearestStandable(bot, o, at)
+      if (near) o = { ...o, ...near }
+    }
     if (!standable(bot, o, ep.generic ? new Map() : at)) return 'refused:not-standable'
     ep.goal = new goals.GoalBlock(o.x, o.y, o.z)
     bot.pathfinder.setGoal(ep.goal)
