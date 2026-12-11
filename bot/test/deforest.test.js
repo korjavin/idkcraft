@@ -808,6 +808,19 @@ test('a log standing on the ground beside a crown is not taken for a branch', as
   for (const p of game.natural) assert.equal(bot.blockAt(p).name, 'air')
 })
 
+test('a player log beam over air beside a crown is never cut', async () => {
+  const game = fixture({ logs: 4 })
+  const { bot, place } = game
+  mover(game)
+  bot.registry.blocksByName.oak_planks = { name: 'oak_planks', id: 4 }
+  const beam = [2, 3, 4, 5, 6].map(x => new Vec3(x, 67, 0))
+  for (const p of beam) { place(p, 'oak_log'); place(p.offset(0, 1, 0), 'oak_leaves') }
+  place(new Vec3(2, 67, 1), 'oak_planks')
+  await drive(game)
+  for (const p of beam) assert.equal(bot.blockAt(p).name, 'oak_log', `beam ${p}`)
+  for (const p of game.natural) assert.equal(bot.blockAt(p).name, 'air')
+})
+
 test('a partial clearing banks the pillar plank reserve before the end line', async () => {
   const game = fixture({ logs: 3 })
   const { bot, natural } = game

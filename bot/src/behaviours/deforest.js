@@ -2,7 +2,7 @@
 
 const { goals } = require('mineflayer-pathfinder')
 const Vec3 = require('vec3')
-const { clearGoal, issueGoal, denyReason, isOwnPlaced, isTreeLog, say, structureOwner, inHouseFootprint } = require('./util')
+const { clearGoal, issueGoal, denyReason, isOwnPlaced, isTreeLog, say, structureOwner, inHouseFootprint, BUILT_ONLY } = require('./util')
 const { withChest, INTERACT_REACH } = require('./packroom')
 const reach = require('../reach')
 const { carried, requirement } = require('./toolprep')
@@ -69,6 +69,10 @@ function targets(bot, wood, point, maxDistance, { minX, maxX, minZ, maxZ, minY, 
     const below = bot.blockAt(p.offset(0, -1, 0))
     return !below || below.boundingBox === 'empty' || WOOD.test(below.name) || below.name.endsWith('_leaves')
   }
+  // A log touching player-craft blocks (planks, glass, doors, fences...) is a
+  // build (beam, lintel, eave): never a branch, and the flood stops there.
+  const crafted = p => [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]
+    .some(([dx, dy, dz]) => BUILT_ONLY.test(bot.blockAt(p.offset(dx, dy, dz))?.name || ''))
   while (queue.length && out.length < 8192) {
     const at = queue.shift()
     for (const [dx, dy, dz] of N26) {
@@ -76,10 +80,31 @@ function targets(bot, wood, point, maxDistance, { minX, maxX, minZ, maxZ, minY, 
       if (seen.has(key(p)) || !inXZ(p) || p.y < minY - 16 || p.y > maxY + 48) continue
       seen.add(key(p))
       const block = bot.blockAt(p)
-      if (block && WOOD.test(block.name) && leafy(p) && floating(p)) accept(p, block)
+      if (block && WOOD.test(block.name) && leafy(p) && floating(p) && !crafted(p)) accept(p, block)
     }
   }
-  return out
+  // Taint the beam: from each log touching craft blocks, along horizontal
+  // log runs that are no trunk (no log right above or below), seeds included.
+  const trunk = p => [1, -1].some(dy => WOOD.test(bot.blockAt(p.offset(0, dy, 0))?.name || ''))
+  const built = new Set()
+  const done = new Set()
+  for (const t of out) {
+    if (done.has(key(t.pos)) || trunk(t.pos)) continue
+    const run = [t.pos]
+    done.add(key(t.pos))
+    let isBuilt = false
+    for (let i = 0; i < run.length && run.length < 512; i++) {
+      if (crafted(run[i])) isBuilt = true
+      for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const p = run[i].offset(dx, 0, dz)
+        if (done.has(key(p)) || !WOOD.test(bot.blockAt(p)?.name || '') || trunk(p)) continue
+        done.add(key(p))
+        run.push(p)
+      }
+    }
+    if (isBuilt) for (const p of run) built.add(key(p))
+  }
+  return built.size ? out.filter(t => !built.has(key(t.pos))) : out
 }
 
 function surveyChunks(bounds) {
