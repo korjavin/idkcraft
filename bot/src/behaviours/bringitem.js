@@ -1481,16 +1481,17 @@ function startAcquire(bot, ctx, o, quiet = false) {
   const r = acquireRoot(bot, o)
   if (!r) return false
   const { base, item, names, single } = r
-  const want = single ? 1 : base.want > 0 ? base.want : 1 // one tool/bed, not the default stack want
+  const want = base.want > 0 ? base.want : 1
+  const get = single ? 1 : want // one more tool/bed, not the default stack; the order keeps its want and gives all held
   const toolName = base === o ? o.toolName || null : base.toolName || null
   const pb = o.packBase && typeof o.packBase === 'object' ? o.packBase : packCounts(bot)
   o.acqTried = true
   Object.assign(o, { kind: 'item', name: base.name || item, names, want, toolName, toolReturn: null, toolStack: null, parent: null,
     subFor: null, subWant: null, subWord: null, cobbleReturn: null, cobbleFetched: null, block: null, pos: null, search: null,
     searchLegs: null, items: [], have: 0, drop: null, smelt: null, craftTarget: null, packBase: pb, phase: 'acquire',
-    acq: { item, n: (pb[item] || 0) + want, until: Date.now() + ACQ_MS } })
+    acq: { item, n: (pb[item] || 0) + get, until: Date.now() + ACQ_MS } })
   try { ctx.acquire = null; ctx.craftany = null } catch (_) { /* state best-effort */ }
-  o.acqLine = `getting ${want} ${item} myself`
+  o.acqLine = `getting ${get} ${item} myself`
   if (!quiet) say(bot, o.acqLine)
   return true
 }

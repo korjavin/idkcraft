@@ -97,6 +97,39 @@ describe('bring acquire fallback (h0lo.75)', () => {
     const o = { kind: 'item', name: 'axe', names: ['iron_axe', 'stone_axe', 'wooden_axe'], want: 3 }
     bringitem.startAcquire(bot, { bring: o }, o)
     assert.equal(o.acq.item, 'wooden_axe')
-    assert.equal(o.want, 1)
+    assert.equal(o.acq.n, 1)
+    assert.equal(o.want, 3, 'the order keeps its want')
+  })
+
+  it("'bed 3' with 2 beds in the pack keeps want 3 and delivers all held", () => {
+    const bot = mockBot([{ name: 'white_bed', count: 2 }])
+    const o = { kind: 'item', name: 'bed', names: ['white_bed', 'black_bed'], want: 3, by: 'P', items: [], have: 0, packBase: {}, craftTarget: 'white_bed' }
+    const ctx = { bring: o }
+    refuse(bot, ctx, 'x')
+    assert.equal(o.want, 3)
+    acquireMod.acquire = (b, c, item, n) => (b._items.reduce((t, i) => t + (i.name === item ? i.count : 0), 0) >= n ? 'done' : 'failed:no-source')
+    bringitem.acquireTick(bot, ctx, o)
+    assert.equal(o.phase, 'return')
+    assert.equal(o.have, 2, 'both held beds go, not one')
+  })
+})
+
+describe('acquire guards (h0lo.75)', () => {
+  it('bulk mine forbids a laid structure cell and allows plain ground', () => {
+    const bot = { blockAt: (p) => ({ name: 'stone', position: p }) }
+    assert.equal(acquireMod.guarded(bot, {}, { x: 1, y: 60, z: 1 }), false)
+    const castle = require('../src/castle')
+    const realP = castle.protects
+    castle.protects = () => true // every cell is a laid castle cell
+    try {
+      assert.equal(acquireMod.guarded(bot, { castle: { site: { x: 0, y: 64, z: 0 } } }, { x: 1, y: 64, z: 1 }), true)
+    } finally { castle.protects = realP }
+  })
+
+  it('a wool gap inside a bring acquire run ends at once, never idles on its own order', () => {
+    const bot = mockBot()
+    const ctx = { bring: { phase: 'acquire' }, acquire: {} }
+    const r = acquireMod.acquire(bot, ctx, 'white_wool', 3)
+    assert.match(String(r), /^failed:/)
   })
 })
