@@ -277,7 +277,7 @@ function run(bot, ctx) {
   if (fb.built) {
     // h0lo.57: an unloaded cell is unread, not dug (prod: a far bot requeued its done farm at 0/199)
     const dug = loadedOwed(bot, fb, view)
-    if (dug < 0) return cropTick(bot, ctx, fb)
+    if (dug < 0) return fenceSweep(bot, ctx, fb) || cropTick(bot, ctx, fb)
     // Own-dug (castle shape): a laid cell went missing (a trampled field
     // cell reads dirt) — back to the builder, which lays it again.
     const c = plan0[dug]
@@ -399,6 +399,50 @@ function walk(bot, fb, key, p, range, near = 2) {
     fb.walkKey = null
     return 'stuck'
   }
+  return true
+}
+
+// h0lo.63: one sweep per built farm (per process) of stray throwaway blocks
+// within 2 of the fence ring — v2 scaffold left from stepping over the fence
+// before h0lo.62. Only bare tops (air above) at or above the farm floor and
+// off the plan: natural surface is grass, so a hill is never cut. Returns
+// true while it works (walks or digs), false once done.
+const SWEEP_NAMES = new Set(['dirt', 'cobblestone', 'netherrack', 'cobbled_deepslate', 'stone'])
+function fenceStrays(bot, fb) {
+  const ring = blueprint.PLAN.filter((c) => c.kind === 'fence' || c.kind === 'gate')
+  const plan = new Set(blueprint.PLAN.map((c) => `${c.dx},${c.dy},${c.dz}`))
+  const out = new Map()
+  for (const r of ring) {
+    for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) for (let dy = 0; dy <= 1; dy++) {
+      const x = r.dx + dx, z = r.dz + dz, k = `${x},${dy},${z}`
+      if (out.has(k) || plan.has(k)) continue
+      const b = blockAt(bot, abs(fb, x, dy, z))
+      const up = blockAt(bot, abs(fb, x, dy + 1, z))
+      if (b && up && SWEEP_NAMES.has(b.name) && (up.name === 'air' || up.name === 'cave_air')) out.set(k, { x, y: dy, z, name: b.name })
+    }
+  }
+  return [...out.values()]
+}
+function fenceSweep(bot, ctx, fb) {
+  if (fb.fenceSwept || !bot.blockAt(abs(fb, 0, 0, 0))) return false
+  if (fb.sweepDig) return true
+  if (!fb.sweepList) {
+    fb.sweepList = fenceStrays(bot, fb)
+    console.log(`farm fence sweep strays=${fb.sweepList.length}`)
+  }
+  const c = fb.sweepList[0]
+  if (!c) { fb.fenceSwept = true; fb.sweepList = null; return false }
+  const p = abs(fb, c.x, c.y, c.z)
+  const b = blockAt(bot, p)
+  if (!b || b.name !== c.name) { fb.sweepList.shift(); return true }
+  const w = walk(bot, fb, `farm-sweep-${c.x},${c.y},${c.z}`, p, 4)
+  if (w === 'stuck') { console.log(`farm fence sweep skip ${p.x},${p.y},${p.z} unreachable`); fb.sweepList.shift(); return true }
+  if (w) return true
+  fb.sweepDig = true
+  Promise.resolve().then(() => bot.dig(b)).then(
+    () => console.log(`farm fence sweep dug ${c.name} at ${p.x},${p.y},${p.z}`),
+    (e) => console.log(`farm fence sweep dig failed ${c.name} at ${p.x},${p.y},${p.z}: ${(e && e.message) || e}`),
+  ).finally(() => { fb.sweepDig = false; if (fb.sweepList && fb.sweepList[0] === c) fb.sweepList.shift() })
   return true
 }
 
