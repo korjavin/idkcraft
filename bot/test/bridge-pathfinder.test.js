@@ -641,6 +641,20 @@ describe('Movements -> #set map', () => {
     assert.deepEqual(movementsToSettings({ canDig: true }, null), { allowBreak: 'true' })
   })
 
+  it('h0lo.56: crops stay unwalkable and unbreakable in the image settings and through a castle ban', () => {
+    const txt = require('node:fs').readFileSync(require('node:path').join(__dirname, '../../baritone/settings.txt'), 'utf8')
+    const val = (k) => (txt.match(new RegExp(`^${k} (.+)$`, 'm')) || [])[1]
+    for (const crop of ['wheat', 'carrots', 'potatoes', 'beetroots']) {
+      assert.ok(val('blocksToAvoid').split(',').includes(crop), `blocksToAvoid ${crop}`)
+      assert.ok(val('blocksToDisallowBreaking').split(',').includes(crop), `blocksToDisallowBreaking ${crop}`)
+    }
+    assert.ok(val('blocksToAvoid').split(',').includes('farmland'))
+    const guard = () => 0
+    guard.banNames = ['stone_bricks']
+    assert.equal(movementsToSettings({ exclusionAreasBreak: [guard] }, REGISTRY).blocksToDisallowBreaking,
+      'stone_bricks,wheat,carrots,potatoes,beetroots')
+  })
+
   it('pushes on setMovements, diffs on setGoal, never storms', async () => {
     const { transport, bot } = pathBot()
     await bot.start({ pollMs: 0 })

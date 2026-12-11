@@ -287,6 +287,9 @@ function nameForId(registry, kind, id) {
 // omitted (no `#set` spelling clears a list); both are non-empty whenever
 // body.js runs (the scaffold set never reads empty, vmzq.29; chest is a
 // default cant-break).
+// Kept in step with baritone/settings.txt blocksToDisallowBreaking (h0lo.56).
+const FIELD_CROPS = ['wheat', 'carrots', 'potatoes', 'beetroots']
+
 function movementsToSettings(m, registry) {
   if (!m || typeof m !== 'object') return {}
   const desired = {}
@@ -356,7 +359,8 @@ function movementsToSettings(m, registry) {
         for (const n of fn.banNames) if (!ban.includes(n)) ban.push(n)
       }
     }
-    if (ban.length > 0) desired.blocksToDisallowBreaking = ban.join(',')
+    // idkcraft-h0lo.56: a ban replaces settings.txt's crop ban, so the crops ride along.
+    if (ban.length > 0) desired.blocksToDisallowBreaking = ban.concat(FIELD_CROPS.filter((n) => !ban.includes(n))).join(',')
   }
   return desired
 }

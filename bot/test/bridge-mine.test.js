@@ -306,7 +306,7 @@ describe('bridge mine (idkcraft-neuc.53)', () => {
     const after = sets().slice(n + 1) // past the mid-mine allowSprint push
     assert.ok(after.some((c) => c === '#set allowBreak false'), 'allowBreak restores after settle')
     assert.ok(after.some((c) => c === '#set blocksToAvoidBreaking clay'), 'avoid restores after settle')
-    assert.ok(after.some((c) => c === '#set blocksToDisallowBreaking oak_planks'), 'ban restores after settle')
+    assert.ok(after.some((c) => c === '#set blocksToDisallowBreaking oak_planks,wheat,carrots,potatoes,beetroots'), 'ban restores after settle')
   })
 
   it('rejects empty names and non-positive counts without touching the wire', async () => {

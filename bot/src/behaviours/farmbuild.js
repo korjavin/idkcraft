@@ -331,7 +331,7 @@ function run(bot, ctx) {
 
 // Pathfinder step cost over the field (qphv.2): walks go round the crops
 // where a path exists. One closure per movements object.
-// shortcut: v1 mineflayer movements only; the bridge maps no step areas, add one if v2 tramples.
+// v1 mineflayer only; v2 (Baritone) avoids crops/farmland via baritone/settings.txt (h0lo.56).
 function guardField(bot, ctx) {
   const mov = bot && bot.pathfinder && bot.pathfinder.movements
   if (!mov || !Array.isArray(mov.exclusionAreasStep) || guarded.has(mov)) return

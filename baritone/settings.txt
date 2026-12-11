@@ -8,3 +8,10 @@ allowParkour false
 # prefix-less Baritone commands. The bridge calls the CommandManager directly
 # and '#' stays on via prefixControl, so nothing relies on bare chat commands.
 chatControl false
+# idkcraft-h0lo.56: the v2 body must not path across the farm field. Crops in
+# blocksToAvoid make planted cells non-walkable; disallow-breaking stops the
+# planner from breaking the crop to walk through instead. Farmland is listed
+# for the walk-on check where Baritone honours it. Harvest uses the bridge
+# dig (not Baritone), and baritone.build snapshots/restores this list.
+blocksToAvoid farmland,wheat,carrots,potatoes,beetroots
+blocksToDisallowBreaking wheat,carrots,potatoes,beetroots
