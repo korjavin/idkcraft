@@ -5,13 +5,21 @@
 
 const { describe, it } = require('node:test')
 const assert = require('node:assert/strict')
+const { Vec3 } = require('vec3')
 const bp = require('../src/castle')
 const castle = require('../src/behaviours/castle')
+const fetch = require('../src/behaviours/castlefetch')
+const tidy = require('../src/behaviours/tidy')
+const body = require('../src/body')
+const litter = require('../src/litter')
+const reach = require('../src/reach')
+const { movementsToSettings } = require('../src/bridge')
 const { createTicker, handleChat } = require('../src/index')
 
 const SITE = { x: 100, y: 64, z: 200 }
 const EMPTY = new Set(['air', 'torch', 'wall_torch'])
 const NAME = { stone: 'cobblestone', planks: 'oak_planks', door: 'oak_door', torch: 'torch', stairs: 'oak_stairs', fence: 'oak_fence' }
+const fallbackName = (kind) => NAME[bp.LIGHTHOUSE_MATERIALS[kind]?.fallback || kind]
 
 function makeWorld(planAt) {
   const cells = new Map()
@@ -73,7 +81,7 @@ describe('h0lo.67 lighthouse blueprint', () => {
       const b = bp.blueprintOf(bp.lighthouseVersion(h))
       assert.equal(b.version, bp.lighthouseVersion(h))
       const top = b.PLAN.filter((c) => bp.isPlaceTarget(c.kind)).reduce((m, c) => (c.dy > m.dy ? c : m))
-      assert.deepEqual([top.kind, top.dy], ['torch', h])
+      assert.deepEqual([top.kind, top.dy], ['lamp', h])
       assert.ok(bp.siteTop(b.version) > h)
       assert.equal(b.PLAN.filter((c) => c.kind === 'door').length, 1)
       assert.ok(b.DECOR.every((c) => c.kind === 'pane'))
@@ -84,12 +92,19 @@ describe('h0lo.67 lighthouse blueprint', () => {
     assert.equal(bp.isLighthouse(bp.scaledVersion(3, 50)), false)
   })
 
-  it('the shell is striped stone/planks in 4-high bands', () => {
+  it('the shell has dedicated white and red materials in 4-high bands', () => {
     const b = bp.blueprintOf(bp.lighthouseVersion(24))
     const at = (dy) => b.PLAN.find((c) => c.dx === 8 && c.dz === 5 && c.dy === dy)
-    assert.equal(at(1).kind, 'stone')
-    assert.equal(at(5).kind, 'planks')
-    assert.equal(at(9).kind, 'stone')
+    assert.equal(at(1).kind, 'white_stripe')
+    assert.equal(at(5).kind, 'red_stripe')
+    assert.equal(at(9).kind, 'white_stripe')
+    for (const kind of Object.keys(bp.LIGHTHOUSE_MATERIALS)) {
+      assert.ok(bp.matches(kind, fallbackName(kind)))
+      assert.ok(!bp.blueprintOf(3).PLAN.some((c) => c.kind === kind))
+    }
+    assert.equal(bp.matches('torch', 'lantern'), false)
+    assert.equal(bp.matches('stone', 'quartz_block'), false)
+    assert.equal(bp.matches('planks', 'red_terracotta'), false)
   })
 
   it('the balcony has a walk inside its railing and doorways from the lantern room', () => {
@@ -165,14 +180,15 @@ describe('h0lo.67 lighthouse build', () => {
     }
     const missing = places.filter((c) => !bp.matches(c.kind, world.get(c.x, c.y, c.z)))
     assert.deepEqual(missing.slice(0, 5), [], `${missing.length} missing`)
+    for (const c of places.filter((o) => bp.LIGHTHOUSE_MATERIALS[o.kind])) assert.equal(world.get(c.x, c.y, c.z), fallbackName(c.kind))
     assert.equal(ctx.stepStatus, 'done')
     assert.ok(bot.chats.includes(`lighthouse done at ${SITE.x} ${SITE.y} ${SITE.z}`), bot.chats.join('|'))
   })
 
-  it('h0lo.74: white/red stripes when held', async () => {
+  it('lays dyed stripes and a beacon lamp when held', async () => {
     const v = bp.lighthouseVersion(24)
     const world = makeWorld(bp.absPlan(SITE, 0, v).at)
-    const bot = mockBot(world, ['diorite', 'mangrove_planks'])
+    const bot = mockBot(world, ['quartz_block', 'red_terracotta', 'sea_lantern'])
     const ctx = { castle: { site: SITE, rot: 0, blueprintVersion: v }, castleShelf: { site: { x: 0, y: 64, z: 0 } } }
     const cells = bp.absPlan(SITE, 0, v).cells
     for (let i = 0; i < cells.length * 3 + 40 && ctx.stepStatus !== 'done'; i++) {
@@ -183,8 +199,119 @@ describe('h0lo.67 lighthouse build', () => {
     assert.equal(ctx.castleHandBack, true, 'a finished lighthouse asks for the hand-back')
     assert.deepEqual(bot.chats.filter((m) => /\bcastle\b/.test(m)), [], 'a lighthouse build never says castle')
     const shell = (kind) => cells.filter((c) => c.kind === kind && c.dy > 0 && c.dy < 8).map((c) => world.get(c.x, c.y, c.z))
-    assert.ok(shell('stone').every((n) => n === 'diorite'), shell('stone').join(','))
-    assert.ok(shell('planks').every((n) => n === 'mangrove_planks'), shell('planks').join(','))
+    assert.ok(shell('white_stripe').every((n) => n === 'quartz_block'))
+    assert.ok(shell('red_stripe').every((n) => n === 'red_terracotta'))
+    const lamp = cells.find((c) => c.kind === 'lamp')
+    assert.equal(world.get(lamp.x, lamp.y, lamp.z), 'sea_lantern')
+  })
+
+  it('fetches a lamp through the material resolver when the recipe is funded', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    const v = bp.lighthouseVersion(24)
+    const { at, cells } = bp.absPlan(SITE, 0, v)
+    const world = makeWorld(at)
+    for (const c of cells) {
+      if (c.kind !== 'lamp' && bp.isPlaceTarget(c.kind)) world.set(c.x, c.y, c.z, fallbackName(c.kind))
+      if (c.kind === 'door') world.set(c.x, c.y - 1, c.z, 'oak_planks')
+    }
+    const bot = mockBot(world)
+    bot.registry = require('minecraft-data')('26.1.2')
+    const lamp = bot.registry.itemsByName.glowstone.id
+    const dust = bot.registry.itemsByName.glowstone_dust.id
+    const pack = [{ name: 'glowstone_dust', count: 4 }]
+    bot.inventory.items = () => pack
+    bot.recipesAll = (id) => id === lamp ? [{ result: { id: lamp, count: 1 }, delta: [{ id: dust, count: -4 }] }] : []
+    bot.craft = async (recipe, count) => {
+      assert.equal(recipe.result.id, lamp)
+      assert.equal(count, 1)
+      pack.splice(0, 1, { name: 'glowstone', count: 1 })
+    }
+    const ctx = { step: 'castlefetch', stepStatus: 'running', castle: { site: SITE, rot: 0, blueprintVersion: v, phase: 'body' } }
+    assert.equal(fetch.demand(bot, ctx).kind, 'lamp')
+    for (let i = 0; i < 8 && ctx.stepStatus === 'running'; i++) {
+      fetch(bot, ctx)
+      await settle()
+      t.mock.timers.tick(1000)
+      await settle()
+    }
+    assert.equal(ctx.stepStatus, 'done')
+    assert.deepEqual(pack, [{ name: 'glowstone', count: 1 }])
+    assert.deepEqual(bot.chats, [])
+  })
+
+  it('v2 opens scaffold access to the beacon and tidies the ledger top-down', async (t) => {
+    const priorBody = process.env.BOT_BODY
+    process.env.BOT_BODY = 'baritone'
+    t.after(() => {
+      if (priorBody === undefined) delete process.env.BOT_BODY
+      else process.env.BOT_BODY = priorBody
+    })
+    const v = bp.lighthouseVersion(24)
+    const { at, cells } = bp.absPlan(SITE, 0, v)
+    const lamp = cells.find((c) => c.kind === 'lamp')
+    const world = makeWorld(at)
+    for (const c of cells) {
+      if (c !== lamp && bp.isPlaceTarget(c.kind)) world.set(c.x, c.y, c.z, fallbackName(c.kind))
+      if (c.kind === 'door') world.set(c.x, c.y - 1, c.z, 'oak_planks')
+    }
+    const bot = mockBot(world, ['dirt', 'glowstone'])
+    const ctx = { step: 'castle', castle: { site: SITE, rot: 0, blueprintVersion: v, phase: 'body' } }
+    const x = lamp.x + 4
+    const z = lamp.z + 1
+    const base = lamp.y - 8
+    bot.entity.position = new Vec3(x + 0.5, base, z + 0.5)
+    bot.entity.onGround = true
+    const settings = () => movementsToSettings(bot.pathfinder.movements, bot.registry)
+    bot.pathfinder.setGoal = (g) => { bot.pathfinder.goal = g }
+    body.claimBody(bot, ctx, 'work')
+    assert.equal(settings().allowInventory, 'false')
+    for (let i = 0; i < 10 && !reach.live(ctx); i++) {
+      castle(bot, ctx)
+      await settle(1)
+    }
+    assert.deepEqual([ctx.reachBuild?.how, ctx.reachBuild?.y], ['baritone', lamp.y])
+    body.claimBody(bot, ctx, 'work')
+    assert.equal(settings().allowPlace, 'true')
+    assert.equal(settings().allowInventory, 'true')
+
+    // Supply the synced Baritone path's observed block updates, with the
+    // body standing on the balcony as it begins its off-plan pillar.
+    const set = (p, name, now) => {
+      const old = world.blockAt(p)
+      world.set(p.x, p.y, p.z, name)
+      litter.onBlockUpdate(bot, ctx, old, world.blockAt(p), now)
+    }
+    for (let y = base; y <= lamp.y - 2; y++) {
+      bot.entity.position = new Vec3(x + 0.5, y + 1, z + 0.5)
+      set(new Vec3(x, y, z), 'dirt', Date.now())
+    }
+    const levels = ctx.litter.map((e) => e.y)
+    assert.equal(levels.length, 7)
+    assert.ok(ctx.litter.every((e) => e.reason === 'lighthouse-access' && bp.inFootprint(ctx.castle, e)))
+    for (let i = 0; i < 5 && world.get(lamp.x, lamp.y, lamp.z) === 'air'; i++) {
+      castle(bot, ctx)
+      await settle()
+    }
+    assert.equal(world.get(lamp.x, lamp.y, lamp.z), 'glowstone')
+    assert.equal(ctx.reachBuild, null)
+    assert.equal(ctx.reachSummary.by.baritone.ok, 1)
+
+    ctx.step = 'tidy'
+    for (const e of ctx.litter) e.t -= litter.OLD_MS
+    const dug = []
+    bot.dig = async (b) => {
+      const p = b.position
+      dug.push(p.y)
+      set(p, 'air')
+      bot.entity.position = new Vec3(x + 0.5, p.y, z + 0.5)
+    }
+    for (let i = 0; i < levels.length + 1; i++) {
+      tidy(bot, ctx)
+      await settle()
+    }
+    assert.deepEqual(dug, levels.reverse())
+    assert.deepEqual(ctx.litter, [])
+    assert.equal(world.get(lamp.x, lamp.y, lamp.z), 'glowstone')
   })
 })
 
