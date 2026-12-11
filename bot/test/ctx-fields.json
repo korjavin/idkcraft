@@ -2317,6 +2317,7 @@
       "src/behaviours/recover.js",
       "src/behaviours/retreat.js",
       "src/enclosed.js",
+      "src/goal.js",
       "src/index.js",
       "src/stranded.js",
       "src/stuck.js"

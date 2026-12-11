@@ -6,6 +6,7 @@
 // dying is fine, it respawns and keeps going). Afterwards pillar_up stays
 // off the menus for BACKOFF_MS so recover does not climb straight back up.
 const { Vec3 } = require('vec3')
+const { stepFailed } = require('./step')
 
 const STILL_MS = 5 * 60 * 1000
 const BACKOFF_MS = 10 * 60 * 1000
@@ -97,7 +98,8 @@ function tick(bot, ctx, now = Date.now()) {
     drive(bot, ctx, st, p, now)
     return true
   }
-  const moved = !st || Math.abs(p.x - st.x) + Math.abs(p.y - st.y) + Math.abs(p.z - st.z) > MOVE_EPS
+  if (staleRecovery(bot, ctx, p, now)) return false
+  const moved = !st ||Math.abs(p.x - st.x) + Math.abs(p.y - st.y) + Math.abs(p.z - st.z) > MOVE_EPS
   if (moved) { ctx.stranded = { x: p.x, y: p.y, z: p.z, since: now, mode: null }; return false }
   if (now - st.since < STILL_MS || !elevated(bot, p)) return false
   try { if (bot.pathfinder && typeof bot.pathfinder.setGoal === 'function') bot.pathfinder.setGoal(null) } catch (_) { /* body best-effort */ }
@@ -105,6 +107,21 @@ function tick(bot, ctx, now = Date.now()) {
   ctx.recovery = null // the pillar episode that put it here is over
   enter(bot, ctx, st, 'dig', now)
   drive(bot, ctx, st, p, now)
+  return true
+}
+
+// h0lo.54: any recover episode (one ctx.recovery record) alive STILL_MS on
+// any terrain is a loop: stuck detection is off under it. Release it and fail
+// the step so the menu picks other work. Elevated bodies keep the escape above.
+function staleRecovery(bot, ctx, p, now) {
+  const rec = ctx.recovery
+  if (!rec || typeof rec !== 'object') return false
+  if (typeof rec.watchSince !== 'number') { rec.watchSince = now; return false }
+  if (now - rec.watchSince < STILL_MS || elevated(bot, p)) return false
+  console.log(`recover watchdog action=${rec.action} source=${rec.source || '-'} step=${ctx.step || '-'} secs=${Math.round((now - rec.watchSince) / 1000)} outcome=released`)
+  ctx.recovery = null
+  ctx.stuck = null
+  if (ctx.step) stepFailed(ctx, 'recover-no-progress')
   return true
 }
 
