@@ -4047,7 +4047,10 @@ function far(bot, ctx, st, c, reach, now) {
   if (!bp) return false
   const dist = Math.hypot(bp.x - (c.x + 0.5), (bp.y + 1.6) - (c.y + 0.5), bp.z - (c.z + 0.5))
   if (dist <= reach) {
-    if (reachArmedFor(ctx, c)) access.done(ctx, c, 'ok', now) // the access build put the cell in reach
+    if (reachArmedFor(ctx, c)) {
+      access.done(ctx, c, 'ok', now) // the access build put the cell in reach
+      if (ctx.castleFar && ctx.castleFar.idx === c.idx) ctx.castleFar.build = false // losing reach again may rebuild access
+    }
     if (ctx.castleFar && ctx.castleFar.idx === c.idx) {
       ctx.castleFar.n = 0
       ctx.castleFar.minDist = Infinity

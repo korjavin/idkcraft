@@ -906,7 +906,7 @@ test('h0lo.39: a roofed deck start with no stone in the pack mines from anywhere
   f.put(f.entry.offset(1, 0, 0), 'andesite')
   t.mock.method(Date, 'now', (() => { let now = 1e12; return () => (now += 1000) })())
   assert.equal(await f.run(200), 'running')
-  assert.equal(f.ctx.castleFetch?.quarryFallback, true)
+  assert.ok(f.ctx.castleFetch?.quarryFallback)
   assert.equal(f.native.length, 1, 'the fallback mine armed from the roofed stance')
 })
 

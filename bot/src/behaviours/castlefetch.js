@@ -3366,8 +3366,21 @@ function beginPrepSupply(bot, ctx, supply) {
 // A body that has none from here mines anyway: digTick walks off the site
 // (pathfinder drops/ladders) and mines from wherever it stands.
 const NO_START = new Set(['failed:quarry-no-entrance', 'failed:quarry-no-stance'])
+const FALLBACK_EXIT_MS = 60 * 1000
 function verifiedQuarryTick(bot, ctx, f, short) {
-  if (f.quarryFallback) { digTick(bot, ctx, f, { kind: 'stone', short }); return }
+  if (f.quarryFallback) {
+    // Never arm the mine on the castle itself: a body that could not walk off the site in time releases the leg.
+    const guard = siteGuardBox(ctx.castle), bp = bodyPos(bot)
+    if (guard && bp && insideGuard(guard, bp)) {
+      if (Date.now() - f.quarryFallback >= FALLBACK_EXIT_MS) { finish(bot, ctx, 'failed:quarry-no-entrance'); return }
+      const exit = f.guardExit || (f.guardExit = guardExit(guard, bp))
+      walkTo(bot, ctx, `castlefetch-guard:${exit.x},${exit.z}`, exit, 0)
+      spend(f, 'walk')
+      return
+    }
+    digTick(bot, ctx, f, { kind: 'stone', short })
+    return
+  }
   if (!f.quarryTrip) {
     if (ctx.castle?.quarryEntrance) {
       if (require('../castle-quarry').resume(bot, ctx, Date.now())) { spend(f, 'walk'); return }
@@ -3385,10 +3398,10 @@ function verifiedQuarryTick(bot, ctx, f, short) {
   }
   if (status === 'failed:castlefetch-pack-full') { quarryPackFull(bot, ctx, f); return }
   // The prep phase keeps its entrance hold + approach scout (prepEntranceHold).
-  if (NO_START.has(status) && !(f.dug > 0) && !f.prepSupply && ctx.castle?.phase !== 'prep') {
+  if (NO_START.has(status) && !(f.dug > 0) && !f.prepSupply && ctx.castle?.phase !== 'prep' && !ctx.castle?.quarryEntrance) {
     try { console.log(`castlefetch stone: quarry ${status.slice(7)} from here, mining from anywhere`) } catch (_) { /* log best-effort */ }
     f.quarryTrip = null
-    f.quarryFallback = true
+    f.quarryFallback = Date.now()
     spend(f, 'other')
     return
   }
