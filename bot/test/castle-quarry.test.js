@@ -910,6 +910,30 @@ test('h0lo.39: a roofed deck start with no stone in the pack mines from anywhere
   assert.equal(f.native.length, 1, 'the fallback mine armed from the roofed stance')
 })
 
+test('h0lo.39: a raised deck start inside the site guard drops to ground outside, then mines', async t => {
+  const f = game(t)
+  f.ctx.castle.site = f.entry.offset(-3, -8, -3) // the start stands on the castle deck, 8 above the site floor
+  f.put(f.entry.offset(0, 3, 0), 'bedrock')
+  f.put(f.entry.offset(0, 3, -1), 'bedrock')
+  t.mock.method(Date, 'now', (() => { let now = 1e12; return () => (now += 1000) })())
+  const xz = []
+  f.bot.pathfinder.setGoal = g => { f.bot.pathfinder.goal = g; if (g) xz.push(g) }
+  for (let i = 0; i < 40 && !xz.length; i++) await f.tick()
+  const g = xz.at(-1)
+  assert.ok(g && g.y === undefined, 'an XZ goal: the pathfinder picks the ground height and may drop')
+  assert.equal(f.native.length, 0, 'no mine armed on the castle')
+  // noPath on the nearest side rotates to the next side.
+  f.ctx.lastPathStatus = 'noPath'
+  await f.tick()
+  assert.notDeepEqual([xz.at(-1).x, xz.at(-1).z], [g.x, g.z])
+  // The body reaches ground outside the guard: the mine arms there.
+  f.bot.pathfinder.goal = null
+  f.bot.entity.position = v(xz.at(-1).x + 0.5, f.ctx.castle.site.y, xz.at(-1).z + 0.5)
+  for (let i = 0; i < 40 && !f.native.length; i++) await f.tick()
+  assert.equal(f.native.length, 1)
+  assert.equal(f.ctx.stepStatus, 'running')
+})
+
 test('h0lo.39: the prep phase keeps the roofed no-entrance release', async t => {
   const f = game(t)
   f.ctx.castle.phase = 'prep'

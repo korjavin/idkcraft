@@ -2299,6 +2299,15 @@ function guardExit(guard, bp) {
   return { x: Math.floor(bp.x), y: Math.floor(bp.y), z: guard.z1 + 1 }
 }
 
+// All four guard sides, two blocks out, nearest first (h0lo.39 fallback).
+function guardExits(guard, bp) {
+  const x = Math.floor(bp.x), z = Math.floor(bp.z)
+  return [
+    { x: guard.x0 - 2, z, d: bp.x - guard.x0 }, { x: guard.x1 + 2, z, d: guard.x1 + 1 - bp.x },
+    { x, z: guard.z0 - 2, d: bp.z - guard.z0 }, { x, z: guard.z1 + 2, d: guard.z1 + 1 - bp.z },
+  ].sort((a, b) => a.d - b.d)
+}
+
 // Point pad blocks past the guard edge nearest the body, on the body's
 // side of the site (dead-quarry arm spot).
 const DEAD_AWAY = 12
@@ -3373,8 +3382,15 @@ function verifiedQuarryTick(bot, ctx, f, short) {
     const guard = siteGuardBox(ctx.castle), bp = bodyPos(bot)
     if (guard && bp && insideGuard(guard, bp)) {
       if (Date.now() - f.quarryFallback >= FALLBACK_EXIT_MS) { finish(bot, ctx, 'failed:quarry-no-entrance'); return }
-      const exit = f.guardExit || (f.guardExit = guardExit(guard, bp))
-      walkTo(bot, ctx, `castlefetch-guard:${exit.x},${exit.z}`, exit, 0)
+      // Deck height is air past the edge (prod: noPath from the deck): an XZ goal lets the
+      // pathfinder pick the ground height and drop; a noPath side rotates to the next one.
+      const exits = f.fallbackExits || (f.fallbackExits = guardExits(guard, bp))
+      if (ctx.lastPathStatus === 'noPath' && ctx.lastGoalKey?.startsWith('castlefetch-fallback:')) {
+        f.fallbackSide = ((f.fallbackSide | 0) + 1) % exits.length
+        ctx.lastPathStatus = null
+      }
+      const exit = exits[f.fallbackSide | 0]
+      walkTo(bot, ctx, `castlefetch-fallback:${exit.x},${exit.z}`, exit, 1, true)
       spend(f, 'walk')
       return
     }
