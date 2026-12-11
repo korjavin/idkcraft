@@ -122,6 +122,9 @@ describe('llm orders: plan validation', () => {
     // codex: bring clamps to WANT_MAX (16) — 32 refuses, never delivers 16 and says done
     assert.match(llmOrders.validatePlan({ plan: [{ step: 'bring', item: 'torch', count: 32 }] }, works).error, /bring count 32/)
     assert.equal(llmOrders.validatePlan({ plan: [{ step: 'bring', item: 'torch', count: 16 }] }, works).steps[0].count, 16)
+    // h0lo.41: a need/acquire asking the full missing total clamps to the cap instead of invalidating
+    assert.equal(llmOrders.validatePlan({ plan: [{ step: 'need', item: 'stone', count: 469 }] }, works, { need: true }).steps[0].count, 16)
+    assert.equal(llmOrders.validatePlan({ plan: [{ step: 'acquire', item: 'stone', count: 469 }] }, works, { bring: true }).steps[0].count, 16)
     assert.equal(llmOrders.validatePlan({ plan: [{ step: 'flat', count: 32 }] }, works).steps[0].count, 32)
     assert.ok(llmOrders.validatePlan({ plan: [{ step: 'bring' }] }, works).error)
   })
