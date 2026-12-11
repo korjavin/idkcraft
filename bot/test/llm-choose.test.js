@@ -203,7 +203,7 @@ describe('chooser trigger', () => {
 })
 
 describe('chooser ask', () => {
-  it('installs a self plan, chats only with a roster player online', async () => {
+  it('installs a self plan and never chats it, even with a roster player online (h0lo.71)', async () => {
     const { bot, ctx } = ctxWith(true)
     answer = '{"plan":[{"step":"gather","done":"wood held"}],"why":"empty kit","need":""}'
     const fired = llmOrders.ask(bot, ctx, { text: 'choose work: no-order', by: 'self', ticker: null, feed: null, fallback: null, explicit: false, choose: { regime: 'no-order', trigger: 'idle' } })
@@ -212,7 +212,8 @@ describe('chooser ask', () => {
     assert.ok(ctx.llmOrder)
     assert.equal(ctx.llmOrder.by, 'self')
     assert.ok(logs.some((l) => l.startsWith('llm choose regime=no-order trigger=idle outcome=ok plan=gather')), JSON.stringify(logs))
-    assert.ok(bot.lines.includes('plan: gather'), 'roster player P online: chats')
+    assert.deepEqual(bot.lines, [], 'chooser plans are internal bookkeeping')
+    assert.ok(logs.some((l) => l.includes('llm order chooser plan: gather')), JSON.stringify(logs))
   })
   it('logs only with nobody online', async () => {
     const { bot, ctx } = ctxWith(true)

@@ -684,9 +684,18 @@
     ],
     "owner": "src/behaviours/castle.js"
   },
+  "castleHandBack": {
+    "writers": [
+      "src/behaviours/castle.js",
+      "src/index.js",
+      "src/orders.js"
+    ],
+    "owner": "src/behaviours/castle.js"
+  },
   "castleLaidSince": {
     "writers": [
-      "src/behaviours/castle.js"
+      "src/behaviours/castle.js",
+      "src/orders.js"
     ],
     "owner": "src/behaviours/castle.js"
   },
@@ -717,7 +726,8 @@
   },
   "castleNotBuiltSince": {
     "writers": [
-      "src/behaviours/castle.js"
+      "src/behaviours/castle.js",
+      "src/orders.js"
     ],
     "owner": "src/behaviours/castle.js"
   },
@@ -765,6 +775,13 @@
       "src/orders.js"
     ],
     "owner": "src/behaviours/castle.js"
+  },
+  "castleShelf": {
+    "writers": [
+      "src/memory.js",
+      "src/orders.js"
+    ],
+    "owner": "src/orders.js"
   },
   "castleProgressLog": {
     "writers": [
@@ -858,7 +875,8 @@
   },
   "castleTouched": {
     "writers": [
-      "src/behaviours/castle.js"
+      "src/behaviours/castle.js",
+      "src/orders.js"
     ],
     "owner": "src/behaviours/castle.js"
   },
@@ -1898,6 +1916,7 @@
       "src/behaviours/forage.js",
       "src/behaviours/gather.js",
       "src/behaviours/reforest.js",
+      "src/behaviours/unstick.js",
       "src/castle-quarry.js",
       "src/index.js",
       "src/reflexes.js",

@@ -744,6 +744,14 @@ const LIGHTHOUSE_DEFAULT = 48
 function lighthouseVersion(h) { return h * SCALE_BASE + LIGHTHOUSE_KIND }
 function isLighthouse(version) { return Number.isInteger(version) && version > SCALE_BASE && version % SCALE_BASE === LIGHTHOUSE_KIND }
 function nounOf(version) { return isLighthouse(version) ? 'lighthouse' : 'castle' }
+// h0lo.74: a complete own (non-fleet) castle steps aside onto ctx.castleShelf
+// while a lighthouse is the active project, and comes back when it ends.
+// h0lo.74: owner-visible lines of a lighthouse project say lighthouse.
+function say(version, line) { return isLighthouse(version) ? String(line).replace(/\bcastle\b/g, 'lighthouse') : line }
+function shelvable(st) { return !!st && !!st.site && st.phase === 'complete' && !st.fleetProject && !isLighthouse(st.blueprintVersion) }
+// Stripe colours: white stone and red planks first when held, any otherwise.
+const LIGHT_STONE = Object.freeze(['diorite', 'polished_diorite', 'calcite'])
+const RED_PLANKS = Object.freeze(['mangrove_planks', 'crimson_planks', 'acacia_planks', 'cherry_planks'])
 function buildLighthouse(h) {
   const C = 5
   const S = h - 9 // deck
@@ -1263,6 +1271,10 @@ module.exports = {
   lighthouseVersion,
   isLighthouse,
   nounOf,
+  shelvable,
+  say,
+  LIGHT_STONE,
+  RED_PLANKS,
   buildPlan,
   buildFullPlan,
   rotatePlan,

@@ -5,7 +5,8 @@ const Vec3 = require('vec3')
 const esc = require('./castlerecovery')
 const body = require('../body')
 const stuck = require('../stuck')
-const { failReason, stepGen } = require('../step')
+const { goals } = require('mineflayer-pathfinder')
+const { failReason, stepFailed, stepGen } = require('../step')
 const { voxelSlice, LEGEND } = require('../stall-state')
 
 const MAX_CALLS = 1
@@ -15,11 +16,20 @@ const EPISODE_MS = 180000
 const WAIT_MS = 10000
 const BOXED_MS = 120000
 const DANGEROUS_FLOOR = /^(magma_block|cactus|campfire|soul_campfire|pointed_dripstone|sweet_berry_bush|powder_snow)$/
-const SAFE_OPS = new Set(['walk_to', 'wait', 'ask_owner'])
+// h0lo.70: the model may edit terrain through the guarded castlerecovery primitives.
+const SAFE_OPS = new Set(['walk_to', 'dig', 'place', 'wait'])
+// h0lo.70 deterministic rungs before the model: an editing walk to the goal
+// (Baritone digs, pillars and bridges; placed scaffold lands in the litter
+// ledger and the tidy step digs it back), then sideways detours.
+const EDIT_MS = 30000
+const DETOUR_MS = 25000
+const DETOURS = [16, -16, 32]
+const OWNER_LINE_MS = 3600000
+const ownerLines = new Map()
 const SYSTEM = 'You unstick a Minecraft bot whose pathfinder cannot reach its goal. Answer with JSON only: ' +
-  '{"plan":[{"op":"walk_to","x":0,"y":0,"z":0},{"op":"wait","s":3},{"op":"ask_owner","text":"..."}]} ' +
-  `with at most ${esc.ESC_MAX_STEPS} steps, all within ${esc.ESC_RANGE} blocks of the bot. Choose an intermediate standing cell ` +
-  'that the bot can reach without changing terrain. Coordinates are block coordinates; walk_to targets the feet cell.'
+  '{"plan":[{"op":"walk_to","x":0,"y":0,"z":0},{"op":"dig","x":0,"y":0,"z":0},{"op":"place","item":"name","x":0,"y":0,"z":0},{"op":"wait","s":3}]} ' +
+  `with at most ${esc.ESC_MAX_STEPS} steps, all within ${esc.ESC_RANGE} blocks of the bot. An editing walk and detours already ran: ` +
+  'dig through, or place carried blocks to bridge or pillar, toward the target. Coordinates are block coordinates; walk_to targets the feet cell.'
 const NOOP = Object.freeze({ done: () => false, findItem: () => null, own: () => {} })
 const sessions = new WeakMap()
 const key = (p) => `${p.x},${p.y},${p.z}`
@@ -73,6 +83,7 @@ function trialFor(bot, ctx, s, goal, now) {
 function end(bot, ctx, s, ep, outcome) {
   if (s.episode !== ep) return
   ep.cancelled = true
+  ctx.unstickLadder = false
   s.episode = null
   s.nopath = 0
   ctx.unstickNoEdit = false
@@ -144,10 +155,8 @@ function tick(bot, ctx, preempt = false) {
     return modelTick(bot, ctx, s, ep, now)
   }
   if (ep) {
-    if (!live(bot, ctx, ep) || now - ep.started >= EPISODE_MS || (ep.pending && now - ep.waitAt >= WAIT_MS)) {
-      end(bot, ctx, s, ep, live(bot, ctx, ep) ? 'timeout' : 'preempted')
-      return false
-    }
+    if (!live(bot, ctx, ep)) { end(bot, ctx, s, ep, 'preempted'); return false }
+    if (now - ep.started >= EPISODE_MS || (ep.pending && now - ep.waitAt >= WAIT_MS)) return giveUp(bot, ctx, s, ep, 'timeout')
     return run(bot, ctx, s, ep, now)
   }
   if (bot.pathfinder.goal?.mine || ctx.recovery) return false
@@ -195,19 +204,67 @@ function localTrial(ctx) { return sessions.get(ctx)?.episode?.local }
 
 function modelTick(bot, ctx, s, ep, now) {
   s.episode = null
-  if (ep.local.sent || !modelEnabled(ctx)) {
-    ctx.unstickNoEdit = false
-    return false
-  }
+  ctx.unstickNoEdit = false
+  if (ep.local.sent) return false
   ep.phase = 'model'
+  ctx.unstickLadder = true // read by litter.js: ladder scaffold is temporary even in a build step
   ep.started = now
   ep.modelStart = floor(bot.entity.position)
+  ep.rungs = rungsFor(bot, ep)
   s.episode = ep
-  ctx.unstickNoEdit = true
   body.claimBody(bot, ctx, ctx.body?.owner || 'work')
   bot.pathfinder.setGoal(null)
   console.log(`escalation target=${key(ep.target)} step=${ep.step} trigger=${ep.trigger} outcome=started`)
   return run(bot, ctx, s, ep, now)
+}
+
+function rungsFor(bot, ep) {
+  const b = floor(bot.entity.position), t = ep.target
+  const flat = t.x === b.x && t.z === b.z // straight up/down: detour along +x
+  const dx = flat ? 1 : t.x - b.x, dz = flat ? 0 : t.z - b.z, len = Math.hypot(dx, dz)
+  const out = [{ name: 'edit', ms: EDIT_MS, goal: () => ep.originalGoal || new goals.GoalBlock(t.x, t.y, t.z) }]
+  for (const r of DETOURS) {
+    const x = Math.round(b.x - (dz / len) * r), z = Math.round(b.z + (dx / len) * r)
+    out.push({ name: `detour${r}`, ms: DETOUR_MS, detour: { x, z }, goal: () => new goals.GoalNearXZ(x, z, 2) })
+  }
+  return out
+}
+
+// One rung tick: true while it runs, 'arrived' at a detour point, false when spent.
+function rungTick(bot, ctx, ep, now) {
+  const r = ep.rung
+  if (!r.at) {
+    r.at = now
+    ep.goal = r.goal()
+    ctx.lastPathStatus = 'none' // the next verdict belongs to this rung's goal
+    body.claimBody(bot, ctx, ctx.body?.owner || 'work')
+    bot.pathfinder.setGoal(ep.goal)
+    console.log(`escalation rung=${r.name} target=${key(ep.target)} step=${ep.step}`)
+    return true
+  }
+  const p = bot.entity.position
+  if (r.detour && bot.entity.onGround && Math.hypot(p.x - r.detour.x, p.z - r.detour.z) <= 3) return 'arrived'
+  const dropped = bot.pathfinder.goal !== ep.goal && !bot.pathfinder.isMoving()
+  if (now - r.at < r.ms && !dropped && ctx.lastPathStatus !== 'noPath') return true
+  console.log(`escalation rung=${r.name} result=${ctx.lastPathStatus === 'noPath' ? 'nopath' : dropped ? 'ended' : 'timeout'}`)
+  if (bot.pathfinder.goal === ep.goal) bot.pathfinder.setGoal(null)
+  ep.goal = null
+  return false
+}
+
+// R5: the step fails unreachable (the arbiter picks other work this tick);
+// the owner hears one short line per target per hour.
+function giveUp(bot, ctx, s, ep, outcome) {
+  ep.local.sent = true
+  const t = key(ep.target), now = Date.now()
+  end(bot, ctx, s, ep, outcome)
+  stepFailed(ctx, 'unreachable', ep.gen)
+  if (now - (ownerLines.get(t) || 0) >= OWNER_LINE_MS) {
+    if (ownerLines.size >= 64) ownerLines.delete(ownerLines.keys().next().value)
+    ownerLines.set(t, now)
+    try { bot.chat(`${ep.step}: switching to other work, back to ${t} later`) } catch (_) { /* chat best-effort */ }
+  }
+  return false
 }
 
 function run(bot, ctx, s, ep, now) {
@@ -226,38 +283,42 @@ function run(bot, ctx, s, ep, now) {
   const feet = floor(b)
   const satisfied = typeof ep.originalGoal?.isEnd === 'function' ? ep.originalGoal.isEnd(feet) : key(feet) === key(t)
   if (bot.entity.onGround && satisfied) { end(bot, ctx, s, ep, 'reached'); return false }
+  if (!ep.rung && ep.rungs?.length) ep.rung = ep.rungs.shift()
+  if (ep.rung) {
+    const r = rungTick(bot, ctx, ep, now)
+    if (r === true) return true
+    ep.rung = null
+    if (r === 'arrived') { end(bot, ctx, s, ep, 'repositioned'); return false }
+    return true
+  }
   if (ep.queue && ep.queue.length) {
     const o = ep.queue.shift()
     if (!SAFE_OPS.has(o.op)) {
-      note(ep, o, 'refused:no-edit-recovery')
+      note(ep, o, 'refused:unknown-op')
       return true
     }
-    if (o.op === 'walk_to') {
-      const movement = bot.pathfinder.movements
-      if (!movement?.strictNoBreak || movement.canDig !== false || movement.allow1by1towers !== false) {
-        note(ep, o, 'refused:no-edit-lease')
-        return true
-      }
-      if (DANGEROUS_FLOOR.test(bot.blockAt(new Vec3(o.x, o.y - 1, o.z))?.name || '')) {
-        note(ep, o, 'refused:unsafe-floor')
-        return true
-      }
+    if (o.op === 'walk_to' && DANGEROUS_FLOOR.test(bot.blockAt(new Vec3(o.x, o.y - 1, o.z))?.name || '')) {
+      note(ep, o, 'refused:unsafe-floor')
+      return true
     }
     ep.pending = true; ep.waitAt = now
     esc.primitive(bot, ctx, ep, o, NOOP).then((r) => r, (err) => (err && err.message === 'build-preempted' ? 'preempted' : 'error')).then((r) => {
       if (ep.cancelled) return
       ep.pending = false
       if (r !== 'walking') note(ep, o, r)
-      if (o.op === 'ask_owner') end(bot, ctx, s, ep, 'asked-owner')
+      if (r === 'dug' || r === 'placed') ep.edited = true
     })
     return true
   }
-  if (ep.calls >= MAX_CALLS) {
+  // A plan that changed the terrain gets one more editing walk on the changed route.
+  if (ep.edited && !ep.retried) {
+    ep.retried = true
+    ep.rungs = rungsFor(bot, ep).slice(0, 1)
+    return true
+  }
+  if (ep.calls >= MAX_CALLS || !modelEnabled(ctx)) {
     if (ep.arrived && bot.entity.onGround && key(feet) !== key(ep.modelStart)) end(bot, ctx, s, ep, 'repositioned')
-    else {
-      try { bot.chat(`stuck ${key(t)}: cannot reach it for ${ep.step} after ${ep.calls} tries, please help`) } catch (_) { /* chat best-effort */ }
-      end(bot, ctx, s, ep, 'ask-owner')
-    }
+    else return giveUp(bot, ctx, s, ep, 'unreachable')
     return false
   }
   const ask = (ctx.brain && ctx.brain.escalate) || ((obs) => esc.llmEscalate(obs, SYSTEM))
@@ -274,8 +335,8 @@ function run(bot, ctx, s, ep, now) {
     ep.pending = false
     ep.queue = esc.parsePlan(ans)
     ep.plan = `[${ep.queue.map(esc.primText).join(' ')}]`
-    if (!ep.queue.length) end(bot, ctx, s, ep, 'empty-plan')
-  }, () => { if (!ep.cancelled) end(bot, ctx, s, ep, 'planner-unavailable') })
+    if (!ep.queue.length) giveUp(bot, ctx, s, ep, 'empty-plan')
+  }, () => { if (live(bot, ctx, ep)) giveUp(bot, ctx, s, ep, 'planner-unavailable') })
   return true
 }
 

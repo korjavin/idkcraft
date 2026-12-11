@@ -508,6 +508,7 @@ function protectedReason(bot, block, ctx, permittedYardCell) {
     // Enclosed (src/enclosed.js): while the escape is live, recover digs may open laid own castle cells too.
     const enclosedOwn = !!(ctx && ctx.recovery && ctx.castle && ctx.enclosedUntil > Date.now()) && !CASTLE_KEEP.test(name) && castle.protects(ctx.castle, pos, name, props)
     if (ctx && ctx.castle && !sill && !groundEscape && !enclosedOwn && castleProtects(ctx.castle, pos, name, props)) return 'protected'
+    if (ctx && ctx.castleShelf && (castleProtects(ctx.castleShelf, pos, name, props) || yardDigBan(ctx.castleShelf, pos, name))) return 'protected' // h0lo.74: the shelved castle keeps its guards
     if (castle.anyCastle(ctx, (c, own) => !own && castle.protects(c, pos, name, props))) return 'protected' // a peer's laid castle cell
     if (castleClears(ctx, pos, name)) return null // vmzq.40: castle step, footprint blocker
     // Castle yard (idkcraft-g0z.44): after the castle step's own clears
@@ -982,4 +983,4 @@ function relay(ctx, b) {
 }
 
 
-module.exports = { isTreeLog, structureOwner, installDigGuard, BUILT_ONLY, breakable, COST, OK, stuckDeny, stuckRefusal, stuckCost, recoverNote, relay, KEEP, SAY_SAME_MS, say, clearGoal, issueGoal, botPos, isInside, atPos, canBreak, denyReason, logDeny, trackPlaced, installPlaceTiming, CLEAR_FLORA, NATURAL_SOLID, farmDiggable, submergedAt, solidBelow, protectedReason, castleProtects, castleClears, RELOCATE, doorOpen, doorLaneDX, DOOR_LANE_DX, isOwnPlaced, isOwnComposter, isOwnStoragePlacement, inHouseFootprint, isInteractRef, yardDigBan, isWetDigName }
+module.exports = { isTreeLog, structureOwner, installDigGuard, BUILT_ONLY, breakable, COST, OK, stuckDeny, stuckRefusal, stuckCost, recoverNote, relay, KEEP, SAY_SAME_MS, say, clearGoal, issueGoal, botPos, isInside, atPos, canBreak, denyReason, logDeny, trackPlaced, installPlaceTiming, CLEAR_FLORA, NATURAL_SOLID, farmDiggable, submergedAt, solidBelow, protectedReason, castleProtects, castleClears, RELOCATE, doorOpen, doorLaneDX, DOOR_LANE_DX, isOwnPlaced, isOwnComposter, isOwnStoragePlacement, inHouseFootprint, isInteractRef, yardDigBan, isWetDigName, natural }

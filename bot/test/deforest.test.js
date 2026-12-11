@@ -62,7 +62,11 @@ function fixture({ storage = 'usable', logs = 2, carriedChest = false, emptyPack
     findBlocks: ({ matching }) => [...blocks.values()].filter(b => [matching].flat().includes(b.type)).map(b => b.position),
     blockAt: p => blocks.get(String(p)) || { position: p, name: p.y === 63 ? 'dirt' : 'air', boundingBox: p.y === 63 ? 'block' : 'empty' },
     canDigBlock: () => true,
-    async dig(block) { blocks.delete(String(block.position)); pack.oak_log++ },
+    async dig(block) {
+      const name = blocks.get(String(block.position))?.name
+      blocks.delete(String(block.position))
+      if (name?.endsWith('_log')) pack[name] = (pack[name] || 0) + 1
+    },
     recipesFor: id => recipes[id] ? [recipes[id]] : [],
     recipesAll: (id, metadata, table) => recipes[id] && (!recipes[id].requiresTable || table) ? [recipes[id]] : [],
     async craft(recipe, amount, table) {
@@ -426,20 +430,33 @@ test('returns a refused deposit cursor before closing and retries with another c
     return window
   }
   await complete(bot)
-  assert.equal(returned, 1)
+  assert.equal(returned, 3) // the refusing chest is retried twice before the next one
   assert.equal(syncedAfterReturn, true)
   assert.equal(bank.oak_log, 5)
   assert.match(bot.chats.at(-1), /done.*cut 2, stored 8 planks/)
 })
 
-test('no safe storage preserves the full pack and ends with a specific blocker', async () => {
+function tosser(game) {
+  const tossed = {}
+  game.bot.toss = async (type, metadata, amount) => {
+    const name = Object.keys(game.bot.registry.itemsByName).find(n => game.bot.registry.itemsByName[n].id === type)
+    game.pack[name] -= amount
+    tossed[name] = (tossed[name] || 0) + amount
+  }
+  return tossed
+}
+
+test('full pack, no planks, no table: the clearing finishes via the pile rung and keeps owner stacks', async () => {
   const game = fixture({ storage: 'none', emptyPack: true })
   fillPack(game, 0)
+  const tossed = tosser(game)
   const before = { ...game.pack }
   await complete(game.bot)
   assert.equal(game.bot.inventory.slots[45], null)
+  assert.ok(game.natural.every(p => game.bot.blockAt(p).name === 'air'))
+  assert.deepEqual(tossed, { oak_log: 2 })
   assert.deepEqual(game.pack, before)
-  assert.match(game.bot.chats.at(-1), /no room or materials to make storage; keeping the inventory/)
+  assert.match(game.bot.chats.at(-1), /^deforest done — cut 2, .*2 wood piled at 0,0/)
 })
 
 test('stop while opening a full-pack storage window prevents its late deposit', async () => {
@@ -592,7 +609,7 @@ test('keeps the harvest when neither existing storage nor a safe chest spot is a
   assert.equal(pack.chest, 1)
   assert.equal(pack.oak_planks, 20)
   assert.equal(stored(), 0)
-  assert.match(bot.chats.at(-1), /no safe reachable chest spot; keeping the planks/)
+  assert.match(bot.chats.at(-1), /^deforest done — cut 2/)
 })
 
 test('bounds replacement chests when freshly placed chests cannot be opened', async () => {
@@ -603,7 +620,49 @@ test('bounds replacement chests when freshly placed chests cannot be opened', as
   assert.deepEqual(placed, ['chest', 'chest'])
   assert.equal(pack.chest, 1)
   assert.equal(pack.oak_planks, 20)
-  assert.match(bot.chats.at(-1), /new chests could not take the harvest; keeping the planks/)
+  assert.match(bot.chats.at(-1), /^deforest done — cut 2/)
+})
+
+test('the pile rung tosses only the harvest, never the starting logs and planks of the same wood', async () => {
+  const game = fixture({ storage: 'none' })
+  game.pack.oak_log = 20
+  game.bot.recipesFor = () => []
+  game.bot.recipesAll = () => []
+  fillPack(game, 0)
+  const tossed = tosser(game)
+  await complete(game.bot)
+  assert.ok(game.natural.every(p => game.bot.blockAt(p).name === 'air'))
+  assert.deepEqual(tossed, { oak_log: 2 })
+  assert.equal(game.pack.oak_log, 20)
+  assert.equal(game.pack.oak_planks, 12)
+})
+
+test('a chest that breaks mid-deposit is retried, then the next chest takes the harvest', async () => {
+  const { bot, stored } = fixture()
+  const openChest = bot.openChest
+  let broken = 0
+  bot.openChest = async block => {
+    if (block.position.equals(new Vec3(0, 64, 2))) { broken++; throw new Error('chest gone') }
+    return openChest(block)
+  }
+  await complete(bot)
+  assert.equal(broken, 3)
+  assert.equal(stored(), 8)
+  assert.match(bot.chats.at(-1), /^deforest done — cut 2, stored 8 planks/)
+})
+
+test('deforest is accepted with the speaker out of sight, during a dig, and on an unloaded square', () => {
+  const { bot } = fixture()
+  const ticker = createTicker({ bot, brain: {} })
+  delete bot.players.Owner
+  bot._tickerCtx.deforestFlight = 'dig'
+  handleChat(bot, ticker, 'Owner', 'deforest 8')
+  assert.ok(bot._tickerCtx.deforest)
+  assert.match(bot.chats.at(-1), /square around my spot 0,0/)
+  bot.blockAt = () => null
+  handleChat(bot, ticker, 'Owner', 'deforest 8')
+  assert.ok(bot._tickerCtx.deforest.survey.length > 0)
+  assert.ok(bot.chats.every(l => !/can't|cannot|failed|no room|no safe|busy/.test(l)), bot.chats.join('\n'))
 })
 
 test('stop during chest equip keeps the chest and harvested planks in the pack', async () => {
@@ -666,4 +725,162 @@ test('a timed-out table attempt cannot place later when equip finally resolves',
   await new Promise(resolve => setImmediate(resolve))
   assert.deepEqual(placed, [])
   assert.equal(pack.crafting_table, 1)
+})
+
+// h0lo.68: fake-time driver and movement model for the reach ladder.
+async function drive(game, { ticks = 600, step = 3000 } = {}) {
+  const { bot } = game
+  const ticker = createTicker({ bot, brain: {} })
+  handleChat(bot, ticker, 'Owner', 'deforest 8')
+  const ctx = bot._tickerCtx
+  assert.ok(ctx.deforest)
+  let now = Date.now()
+  for (let i = 0; i < ticks && ctx.deforest; i++) {
+    deforest.tick(bot, ctx, now += step)
+    await new Promise(resolve => setImmediate(resolve))
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  assert.equal(ctx.deforest, null)
+  for (const line of bot.chats) assert.doesNotMatch(line, /can't|cannot|failed|unreachable/i)
+  return ctx
+}
+
+// Teleports to a goal unless it is above the ground and no carried item is
+// in the scaffold set (no pillar material), or moving is off altogether.
+function mover(game, { moves = true } = {}) {
+  const { bot, pack } = game
+  bot.pathfinder.movements = { scafoldingBlocks: [] }
+  bot.pathfinder.setGoal = function (goal) {
+    this.goal = goal
+    if (!goal || !moves) return
+    const y = goal.y ?? 64
+    const ids = this.movements.scafoldingBlocks
+    const kit = Object.entries(pack).some(([name, n]) => n > 0 && ids.includes(bot.registry.itemsByName[name]?.id))
+    if (y > 65 && !kit) return
+    bot.entity.position = new Vec3(goal.x, y, goal.z)
+  }
+}
+
+const reach = bot => b => bot.entity.position.offset(0, 1.6, 0).distanceTo(b.position.offset(0.5, 0.5, 0.5)) <= 4.5
+
+test('a 9-high trunk with no dirt or stone is cut to the top by pillaring with harvested planks', async () => {
+  const game = fixture({ logs: 9, emptyPack: true })
+  const { bot, natural } = game
+  mover(game)
+  bot.canDigBlock = reach(bot)
+  await drive(game)
+  for (const p of natural) assert.equal(bot.blockAt(p).name, 'air', `log ${p}`)
+  assert.deepEqual(bot.pathfinder.movements.scafoldingBlocks, [])
+  assert.match(bot.chats.at(-1), /done.*cut 9/)
+})
+
+test('fancy oak branch logs with no log above or below are cut too', async () => {
+  const game = fixture({ logs: 4 })
+  const { bot, place } = game
+  mover(game)
+  const branches = [new Vec3(2, 67, 1), new Vec3(3, 68, 2), new Vec3(0, 67, -1)]
+  for (const p of branches) place(p, 'oak_log')
+  for (const p of [new Vec3(3, 67, 1), new Vec3(4, 68, 2), new Vec3(-1, 67, -1)]) place(p, 'oak_leaves')
+  await drive(game)
+  for (const p of [...game.natural, ...branches]) assert.equal(bot.blockAt(p).name, 'air', `log ${p}`)
+  assert.equal(bot.blockAt(game.built).name, 'oak_log')
+})
+
+test('a 2x2 jungle trunk is cut completely', async () => {
+  const game = fixture({ logs: 0 })
+  const { bot, place } = game
+  mover(game)
+  const logs = []
+  for (const [x, z] of [[1, 0], [2, 0], [1, 1], [2, 1]]) {
+    for (let y = 64; y < 70; y++) { logs.push(new Vec3(x, y, z)); place(logs.at(-1), 'oak_log') }
+    place(new Vec3(x, 70, z), 'oak_leaves')
+  }
+  await drive(game)
+  for (const p of logs) assert.equal(bot.blockAt(p).name, 'air', `log ${p}`)
+  assert.match(bot.chats.at(-1), /done.*cut 24/)
+})
+
+test('a log under the feet in a walled pit is cut after a sidestep', async () => {
+  const game = fixture({ logs: 3 })
+  const { bot, place } = game
+  mover(game)
+  bot.entity.position = new Vec3(0, 65, 0)
+  bot.registry.blocksByName.dirt = { name: 'dirt', id: 9 }
+  for (const p of [new Vec3(0, 64, 0), new Vec3(-1, 65, 0), new Vec3(0, 65, 1), new Vec3(0, 65, -1)]) place(p, 'dirt')
+  const lines = []
+  const log = console.log
+  console.log = line => { lines.push(String(line)); log(line) }
+  try { await drive(game) } finally { console.log = log }
+  assert.ok(lines.some(l => /deforest log 1 64 0 rung=a result=below-feet/.test(l)), lines.join('\n'))
+  for (const p of game.natural) assert.equal(bot.blockAt(p).name, 'air', `log ${p}`)
+})
+
+test('a log reachable only through leaves is cut after the leaves', async () => {
+  const game = fixture({ logs: 2 })
+  const { bot, place } = game
+  mover(game, { moves: false })
+  const leaf = new Vec3(0, 65, 0)
+  place(leaf, 'oak_leaves')
+  bot.canDigBlock = b => !(b.position.equals(game.natural[1]) && bot.blockAt(leaf).name === 'oak_leaves')
+  await drive(game)
+  for (const p of game.natural) assert.equal(bot.blockAt(p).name, 'air', `log ${p}`)
+  assert.match(bot.chats.at(-1), /done.*cut 2/)
+})
+
+test('a sealed log ends the job within the pass bound and the log line says where', async (t) => {
+  const game = fixture({ logs: 2 })
+  const { bot } = game
+  mover(game, { moves: false })
+  bot.canDigBlock = b => !b.name.endsWith('_log')
+  const lines = []
+  t.mock.method(console, 'log', line => lines.push(String(line)))
+  await drive(game)
+  assert.match(bot.chats.at(-1), /partly complete.*2 logs left/)
+  assert.ok(lines.some(l => /^deforest end .*left=2 .*at 1,64,0 1,65,0/.test(l)), lines.join('\n'))
+  assert.ok(lines.some(l => /deforest log 1 64 0 rung=e result=deferred/.test(l)))
+  assert.equal(game.pack.oak_planks, 12) // no harvest, the starting planks stay
+})
+
+test('a dig the server keeps refusing climbs the ladder and defers instead of stalling', async () => {
+  const game = fixture({ logs: 2 })
+  const { bot } = game
+  mover(game)
+  const dig = bot.dig
+  bot.dig = async block => { if (!block.name.endsWith('_log')) return dig(block); throw new Error('refused') }
+  await drive(game)
+  assert.match(bot.chats.at(-1), /partly complete.*2 logs left/)
+})
+
+test('a log standing on the ground beside a crown is not taken for a branch', async () => {
+  const game = fixture({ logs: 3 })
+  const { bot, place } = game
+  mover(game)
+  const wall = new Vec3(2, 64, 1)
+  place(wall, 'oak_log')
+  place(new Vec3(3, 65, 1), 'oak_leaves')
+  await drive(game)
+  assert.equal(bot.blockAt(wall).name, 'oak_log')
+  for (const p of game.natural) assert.equal(bot.blockAt(p).name, 'air')
+})
+
+test('a player log beam over air beside a crown is never cut', async () => {
+  const game = fixture({ logs: 4 })
+  const { bot, place } = game
+  mover(game)
+  bot.registry.blocksByName.oak_planks = { name: 'oak_planks', id: 4 }
+  const beam = [2, 3, 4, 5, 6].map(x => new Vec3(x, 67, 0))
+  for (const p of beam) { place(p, 'oak_log'); place(p.offset(0, 1, 0), 'oak_leaves') }
+  place(new Vec3(2, 67, 1), 'oak_planks')
+  await drive(game)
+  for (const p of beam) assert.equal(bot.blockAt(p).name, 'oak_log', `beam ${p}`)
+  for (const p of game.natural) assert.equal(bot.blockAt(p).name, 'air')
+})
+
+test('a partial clearing banks the pillar plank reserve before the end line', async () => {
+  const game = fixture({ logs: 3 })
+  const { bot, natural } = game
+  mover(game)
+  bot.canDigBlock = b => !b.position.equals(natural[2])
+  await drive(game)
+  assert.match(bot.chats.at(-1), /partly complete.*cut 2, stored 8 planks.*1 logs left/)
 })
