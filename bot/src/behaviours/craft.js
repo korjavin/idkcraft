@@ -979,7 +979,7 @@ function chestCandidates(bot, ctx, packroom) {
 
 async function ensureRoom(bot, recipe, count, opts) {
   const res = resultOf(bot, recipe, opts && opts.item)
-  if (roomFor(bot, res, count, recipe) !== false) return
+  if (!opts?.forceBank && roomFor(bot, res, count, recipe) !== false) return
   if (opts?.keepInventory) throw new Error('inventory-full')
   // No room with a foreign cursor item held: removal clicks would swap
   // onto it and post-bank room reads would lie — fail honestly instead.
@@ -1152,6 +1152,10 @@ async function safeCraft(bot, recipe, count, table, opts) {
   const room = { ...opts, recipe } // the free slot never takes an ingredient
   // The reserved last slot frees a junk slot too (vmzq.38): otherwise the
   // table -> sticks -> pickaxe chain stalls one op after the first shed.
+  // Chest first, drop last (h0lo.51): bank toward the reserved slot before freeSlot sheds.
+  if (reserveBlocks(bot, recipe, count, opts)) {
+    try { await ensureRoom(bot, recipe, count, { ...opts, forceBank: true }) } catch (_) { /* no chest: shed below */ }
+  }
   if (reserveBlocks(bot, recipe, count, opts) &&
     (opts?.keepInventory || !(await freeSlot(bot, room)) || reserveBlocks(bot, recipe, count, opts))) throw new Error('inventory-full')
   await paceWindowOp(bot)
