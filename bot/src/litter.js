@@ -120,7 +120,8 @@ function due(bot, ctx, now = Date.now()) {
     const h = Math.hypot(e.x + 0.5 - feet.x, e.z + 0.5 - feet.z)
     if (h > RANGE || Math.abs(e.y - feet.y) > RANGE) continue
     const age = now - e.t
-    if (age >= OLD_MS || (age >= LEFT_MS && h >= LEFT_DIST)) out.push({ e, h })
+    // tidy's own climb helpers are due at once: cleared in the same session.
+    if (e.reason === 'tidy' || age >= OLD_MS || (age >= LEFT_MS && h >= LEFT_DIST)) out.push({ e, h })
   }
   return out.sort((a, b) => a.h - b.h).map((o) => o.e)
 }

@@ -2,9 +2,11 @@
 
 // Tidy step (idkcraft-h0lo.64): dig back the due temporary-block ledger
 // entries (src/litter.js) top-down. Per column only the highest entry is a
-// target, so a pillar never leaves a floating top. A target under the feet
-// is never dug: the bot walks down to the column base first. An unreachable
-// top strikes its whole column; MAX_FAILS strikes retire it (logged).
+// target, so a pillar never leaves a floating top. A short column is dug
+// from a stance beside it; a tall one is climbed and dug down from the top,
+// one block underfoot at a time (only with solid support right below, so
+// every drop is 1 block). An unreachable column strikes; MAX_FAILS strikes
+// retire it (logged).
 
 const { goals } = require('mineflayer-pathfinder')
 const { Vec3 } = require('vec3')
@@ -35,10 +37,21 @@ function drop(ctx, e, why) {
 }
 
 // The highest due entry of the nearest due column.
+// Column tops only. The highest top in reach (not underfoot) first, so a climb
+// helper beside a pillar goes down level by level with it; then the column
+// underfoot; else the nearest due column.
 function pick(bot, ctx) {
-  const first = litter.due(bot, ctx)[0]
-  if (!first) return null
-  return column(ctx, first).filter((o) => (o.fails || 0) < litter.MAX_FAILS).sort((a, b) => b.y - a.y)[0] || null
+  const f = bot.entity.position
+  const eye = f.offset(0, 1.62, 0)
+  const tops = []
+  for (const o of litter.due(bot, ctx)) {
+    const top = column(ctx, o).filter((c) => (c.fails || 0) < litter.MAX_FAILS).sort((a, b) => b.y - a.y)[0]
+    if (top && !tops.includes(top)) tops.push(top)
+  }
+  const isUnder = (o) => o.x === Math.floor(f.x) && o.z === Math.floor(f.z) && o.y < f.y
+  const near = tops.filter((o) => !isUnder(o) && eye.distanceTo(new Vec3(o.x + 0.5, o.y + 0.5, o.z + 0.5)) <= REACH)
+  if (near.length) return near.sort((a, b) => b.y - a.y)[0]
+  return tops.find(isUnder) || tops[0] || null
 }
 
 function tidy(bot, ctx) {
@@ -60,25 +73,36 @@ function tidy(bot, ctx) {
   if (block && (litter.planned(ctx, pos, e.name) || !canBreak(bot, block, ctx))) { drop(ctx, e, 'protected'); t.target = null; return }
   const feet = bot.entity.position
   const under = Math.floor(feet.x) === e.x && Math.floor(feet.z) === e.z && Math.floor(feet.y) > e.y
+  // Standing on the top with solid support right below it: dig it underfoot,
+  // a 1-block drop, and repeat down the column.
+  const onTop = under && Math.floor(feet.y) === e.y + 1 && bot.entity.onGround !== false && solidAt(bot, e.x, e.y - 1, e.z)
   const eye = feet.offset(0, 1.62, 0)
-  if (block && !under && eye.distanceTo(pos.offset(0.5, 0.5, 0.5)) <= REACH) {
+  if (block && (onTop || (!under && eye.distanceTo(pos.offset(0.5, 0.5, 0.5)) <= REACH))) {
     clearGoal(bot, ctx)
     t.digging = true
     bot.dig(block).then(() => {
-      console.log(`tidy dug ${e.x},${e.y},${e.z} ${e.name} reason=${e.reason}`)
+      console.log(`tidy dug ${e.x},${e.y},${e.z} ${e.name} reason=${e.reason}${onTop ? ' from=top' : ''}`)
       ctx.progressMarks = (ctx.progressMarks || 0) + 1
+      // Column cleared: the shared bounded pickup walk over its drops.
+      if (!column(ctx, e).some((o) => o !== e)) require('../loot').noteDig(bot, ctx, { x: e.x, y: e.y, z: e.z })
     }, (err) => {
       strike(ctx, e, `dig-${(err && err.message) || 'error'}`)
     }).finally(() => { t.digging = false; t.target = null })
     return
   }
-  // Walk to a stance beside the column base (off the pillar when standing on
-  // it). shortcut: a top more than ~5 above the stance is out of reach and
-  // retires after MAX_FAILS; a tower climb if tall leftovers show in prod.
+  // Walk to a stance beside the column base; a top out of reach from there
+  // (tree-climb pillars) is climbed instead: the goal on the top lets the body
+  // tower up (its helper blocks land in the ledger, reason tidy) and the top
+  // is then dug down from above.
   if (ctx.lastGoalKey !== KEY + key(e)) {
-    const goal = stance(bot, ctx, e)
-    // No edits on the way (ledger-only cleanup); a bot on the pillar may dig down it.
-    if (!under) goal.tidyWalk = true
+    let goal = under ? stance(bot, ctx, e) : null
+    if (!goal) {
+      const side = stance(bot, ctx, e)
+      const reach = side instanceof goals.GoalBlock && e.y + 0.5 - (side.y + 1.62) <= REACH - 0.5
+      goal = reach ? side : new goals.GoalBlock(e.x, e.y + 1, e.z)
+      // No edits on the way to a side stance (ledger-only cleanup).
+      if (reach) goal.tidyWalk = true
+    }
     issueGoal(bot, ctx, goal, KEY + key(e), false)
     t.ticks = 0
     return
@@ -91,6 +115,11 @@ function tidy(bot, ctx) {
 }
 
 function key(e) { return `${e.x},${e.y},${e.z}` }
+
+function solidAt(bot, x, y, z) {
+  const b = bot.blockAt(new Vec3(x, y, z))
+  return !!b && b.boundingBox === 'block'
+}
 
 // A standable cell beside the column, at or just below its base; else near the base.
 function stance(bot, ctx, e) {

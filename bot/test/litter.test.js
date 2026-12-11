@@ -67,18 +67,74 @@ test('due: left behind after 30 s, or 10 min old; within 64', () => {
   assert.equal(litter.due(w.bot, ctx, litter.OLD_MS).length, 0)
 })
 
-test('tidy digs the column top-down, walks off a pillar first, and finishes done', async () => {
+// Fake body for tidy: goals teleport (a climb goal towers a helper column
+// beside the pillar through the ledger tracker), digs fall the body 1 block
+// at a time, and every world change goes through litter.onBlockUpdate.
+async function runTidy(w, ctx, max) {
+  const setBlock = (x, y, z, name) => {
+    const p = new Vec3(x, y, z)
+    const old = w.at(p)
+    w.blocks.set(w.k(p), name)
+    litter.onBlockUpdate(w.bot, ctx, old, w.at(p))
+  }
+  w.bot.pathfinder.setGoal = (g) => {
+    w.goals.push(g)
+    if (!g || g.x === undefined) return
+    const p = w.bot.entity.position
+    if (g.y > p.y + 1) { // climb: tower a helper beside the column, then step over
+      const hx = g.x + 1
+      const hz = g.z
+      for (let y = Math.floor(p.y); y < g.y; y++) {
+        w.bot.entity.position = new Vec3(hx + 0.5, y + 1, hz + 0.5)
+        setBlock(hx, y, hz, 'dirt')
+      }
+    }
+    w.bot.entity.position = new Vec3(g.x + 0.5, g.y, g.z + 0.5)
+  }
+  const dug = []
+  w.bot.dig = async (b) => {
+    dug.push(`${b.position.x},${b.position.y}`)
+    setBlock(b.position.x, b.position.y, b.position.z, 'air')
+    const p = w.bot.entity.position
+    while (w.at(p.offset(0, -1, 0)).boundingBox === 'empty') {
+      const before = p.y
+      w.bot.entity.position = p.offset(0, -1, 0)
+      assert.ok(before - w.bot.entity.position.y <= 1)
+      break // one block per dig at most (tidy never digs with air below)
+    }
+  }
+  for (let i = 0; i < max && ctx.stepStatus !== 'done'; i++) {
+    tidy(w.bot, ctx)
+    await new Promise((r) => setImmediate(r))
+  }
+  return dug
+}
+
+test('tidy removes a 10-high pillar: climbs (helper ledgered), digs down from the top, clears the helper', async () => {
+  const w = world()
+  const ctx = { step: 'tidy', stepGen: 1, litter: [] }
+  for (let y = 64; y < 74; y++) {
+    w.blocks.set(`0,${y},0`, 'dirt')
+    ctx.litter.push({ x: 0, y, z: 0, name: 'dirt', dim: 'overworld', reason: 'gather', t: 0 })
+  }
+  w.bot.entity.position = new Vec3(3.5, 64, 0.5)
+  await runTidy(w, ctx, 200)
+  assert.equal(ctx.stepStatus, 'done')
+  for (let y = 64; y < 80; y++) {
+    assert.equal(w.blocks.get(`0,${y},0`) || 'air', 'air', `pillar y=${y}`)
+    assert.equal(w.blocks.get(`1,${y},0`) || 'air', 'air', `helper y=${y}`)
+  }
+  assert.equal(ctx.litter.length, 0)
+  assert.ok(ctx.loot, 'pickup walk queued over the drops')
+})
+
+test('tidy digs a short column top-down from beside it and finishes done', async () => {
   const w = world()
   const ctx = { step: 'tidy', stepGen: 1, litter: [] }
   for (const y of [64, 65, 66]) {
     w.blocks.set(`0,${y},0`, 'dirt')
     ctx.litter.push({ x: 0, y, z: 0, name: 'dirt', dim: 'overworld', reason: 'pillar_up', t: 0 })
   }
-  // Standing on the pillar top: never dig the block underfoot, walk down.
-  w.bot.entity.position = new Vec3(0.5, 67, 0.5)
-  tidy(w.bot, ctx)
-  assert.equal(w.blocks.get('0,66,0'), 'dirt')
-  assert.equal(w.goals.length, 1)
   w.bot.entity.position = new Vec3(2.5, 64, 0.5)
   const dug = []
   const dig = w.bot.dig
