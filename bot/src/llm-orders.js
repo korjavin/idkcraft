@@ -77,8 +77,8 @@ const ORDER_STEPS = {
   // codex: max = the executor's own clamp (bring WANT_MAX, flat FLAT_MAX_RADIUS) so a
   // bigger count refuses instead of silently delivering less and reporting done.
   bring: { args: 'item, count', max: WANT_MAX, what: `gets an item to the player (count at most ${WANT_MAX}): from the pack, the home chest, by crafting or smelting it, mining the block, shearing sheep, hunting for food, or beating leaves for saplings`, chat: (s) => `bring me ${s.item}${s.count ? ` ${s.count}` : ''}` },
-  need: { args: 'item, count', max: WANT_MAX, what: 'push an item prerequisite onto the goal stack; solve it before resuming the parent' },
-  acquire: { args: 'item, count', max: WANT_MAX, what: 'obtain the current prerequisite and keep it in the bot inventory' },
+  need: { args: 'item, count', max: WANT_MAX, what: `push an item prerequisite onto the goal stack (count at most ${WANT_MAX}, one stack: ask for the rest afterwards); solve it before resuming the parent` },
+  acquire: { args: 'item, count', max: WANT_MAX, what: `obtain the current prerequisite and keep it in the bot inventory (count at most ${WANT_MAX})` },
   abandon: { args: '', what: 'abandon the current prerequisite and reconsider the parent goal' },
   find: { args: 'item', what: 'finds the nearest block of that name and leads the player to it', chat: (s) => `find me ${s.item}` },
   flat: { args: 'count', max: 64, what: 'levels the ground around the player, count = radius', chat: (s) => `flat ${s.count || 8}` },
@@ -125,7 +125,7 @@ const CHOOSE_SYSTEM = 'You pick useful work for a Minecraft companion bot for th
   'Answer JSON only, no prose: {"plan":[{"step":"<id>","count":<n>,"done":"<what is true when this step is done>"}],"why":"<one-line reason>","need":"<capability the bot lacks>"}. ' +
   'Leave out count when the step takes none. At most ' + CHOOSE_MAX_STEPS + ' steps; use the fewest. ' +
   'Prefer what the castle is missing when a castle order exists. ' +
-  'When a material or food the work needs is missing, answer one step {"step":"need","item":"<registry id>","count":<n>}: the bot gets it (craft, gather, prerequisites first; any food item hunts animals and is met by any edible) and then resumes its work. ' +
+  'When a material or food the work needs is missing, answer one step {"step":"need","item":"<registry id>","count":<n>} (n at most ' + WANT_MAX + ', one stack; a bigger total is clamped, ask for the rest after): the bot gets it (craft, gather, prerequisites first; any food item hunts animals and is met by any edible) and then resumes its work. ' +
   'Do not strip the area bare — gather only what a named need consumes. ' +
   'Answer {"plan":[],"need":"<capability the bot lacks>"} when no listed step helps.'
 
@@ -242,7 +242,9 @@ function validateSteps(raw, works, opts, allowOrders, steps, why, need) {
     }
     const rawCount = r.count != null ? r.count : sigCount
     if (knownOrder && knownOrder.args.includes('count') && rawCount != null) {
-      const c = Math.floor(Number(rawCount))
+      let c = Math.floor(Number(rawCount))
+      // h0lo.41: the model asks for the full missing total (469 stone); a prerequisite is clamped to one stack, the parent re-asks for the rest.
+      if (c > knownOrder.max && (id === 'need' || id === 'acquire')) c = knownOrder.max
       if (!(c >= 1 && c <= knownOrder.max)) return { error: `${id} count ${String(rawCount).slice(0, 8)}`, why, need }
       s.count = c
     }
