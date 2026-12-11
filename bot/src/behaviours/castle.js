@@ -3347,7 +3347,9 @@ function requeueRetired(bot, ctx, st, now) {
     // Skipped upkeep cells (litter/fill) stay skipped (prod bot3 2026-11-21:
     // 9 holes and the clutter re-queued every 10 min, the tidy never ended);
     // only 'castle repair' reopens them. Dark cells keep the bound.
-    if (Number(v) !== ver(st) || (c && done(bot, c)) || (!c && upkeepKind(st, { idx: Number(i) }))) continue
+    // h0lo.44: fleet litter retired on one unreachable fail comes back after RETIRE_MS (never forever).
+    const fleetLitter = st.fleetProject && e.why === 'unreachable' && upkeepKind(st, { idx: Number(i) }) === 'litter'
+    if (Number(v) !== ver(st) || (c && done(bot, c)) || (!c && upkeepKind(st, { idx: Number(i) }) && !fleetLitter)) continue
     const bound = RETIRED_PERMANENT_RE.test(String(e.why || '')) ? RETIRE_PERMANENT_MS : RETIRE_MS
     if (typeof e.retiredAt !== 'number') { e.retiredAt = now; continue } // legacy/restored entry: the bound starts now
     if (now - e.retiredAt < bound) continue

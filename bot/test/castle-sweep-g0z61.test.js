@@ -348,6 +348,18 @@ describe('g0z.61 own blocks, players, idx', () => {
     const near = { entity: { position: { x: cell.x + 1.5, y: cell.y, z: cell.z + 0.5 } }, players: {} }
     assert.equal(castle.nextLitter(st, [cell], 2000000, far), null, 'retired out of reach')
     assert.equal(castle.nextLitter(st, [cell], 2000000, near), cell, 'retired but now in reach')
+    // Never forever: the requeue reopens it after RETIRE_MS; solo litter stays skipped.
+    const k = `3:${cell.idx}`
+    castle.requeueRetired(far, {}, st, 1000000 + 5 * 60 * 1000)
+    assert.equal(st.blocked[k].retired, true, 'still retired inside the bound')
+    castle.requeueRetired(far, {}, st, 1000000 + 11 * 60 * 1000)
+    assert.equal(st.blocked[k].retired, false, 'requeued after the bound')
+    const solo = st3()
+    castle.blockCell({ castle: solo }, solo, cell, 'unreachable', 1000000)
+    castle.blockCell({ castle: solo }, solo, cell, 'unreachable', 1000000)
+    castle.blockCell({ castle: solo }, solo, cell, 'unreachable', 1000000)
+    castle.requeueRetired(far, {}, solo, 1000000 + 11 * 60 * 1000)
+    assert.equal(solo.blocked[k].retired, true, 'solo litter stays skipped')
   })
 })
 
