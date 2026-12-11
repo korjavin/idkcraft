@@ -575,6 +575,10 @@ async function primitive(bot, ctx, ep, o, hooks) {
   if (flat.cellOccupiedSelf(bot, o.x, o.y, o.z) || flat.cellOccupiedByPlayer(bot, o.x, o.y, o.z)) return 'refused:occupied-by-entity'
   await bot.equip(item, 'hand')
   if (!live()) return 'preempted'
+  // h0lo.73: the world may change during the equip await
+  const now = block(bot, o)
+  if (now && !AIR.has(now.name) && !flat.isLiquidName(now.name)) return 'refused:occupied'
+  if (flat.cellOccupiedSelf(bot, o.x, o.y, o.z) || flat.cellOccupiedByPlayer(bot, o.x, o.y, o.z)) return 'refused:occupied-by-entity'
   await bot.placeBlock(ref.ref, ref.face)
   if (isTarget) return hooks.done(bot, c) ? 'placed' : 'unchanged'
   if (name(bot, o) !== item.name) return 'unchanged'

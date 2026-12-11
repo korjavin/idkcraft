@@ -199,7 +199,7 @@ describe('lead behaviour', () => {
       if (t < GIVE_UP_TICKS) assert.ok(ctx.lead, `gave up early at tick ${t}`)
     }
     assert.equal(ctx.lead, null)
-    assert.ok(bot.calls.chats.some((l) => l === 'cannot reach diamond_ore at 10 64 0; following you again'))
+    assert.ok(bot.calls.chats.some((l) => l === 'route blocked to diamond_ore at 10 64 0; following you again'))
   })
 
   it('holds the order while an episode runs or waits', () => {
@@ -256,7 +256,7 @@ describe('lead behaviour', () => {
         now += 1000
       }
       assert.equal(ctx.lead, null)
-      assert.deepEqual(bot.calls.chats, ['cannot reach iron_ore at 10 64 0; following you again'])
+      assert.deepEqual(bot.calls.chats, ['route blocked to iron_ore at 10 64 0; following you again'])
     } finally {
       Date.now = originalNow
     }
@@ -310,7 +310,7 @@ describe('lead behaviour', () => {
         now += 1000
       }
       assert.equal(ctx.lead, null)
-      assert.deepEqual(bot.calls.chats, ['cannot reach iron_ore at 10 64 0; following you again'])
+      assert.deepEqual(bot.calls.chats, ['route blocked to iron_ore at 10 64 0; following you again'])
     } finally {
       Date.now = originalNow
     }
@@ -377,7 +377,7 @@ describe('lead behaviour', () => {
       lead(bot, ctx, playerEntity(2), { distance_to_player: 2 })
     }
     assert.equal(ctx.lead, null)
-    assert.deepEqual(bot.calls.chats.at(-1), 'cannot reach iron_ore at 10 64 0; following you again')
+    assert.deepEqual(bot.calls.chats.at(-1), 'route blocked to iron_ore at 10 64 0; following you again')
   })
 
   it('nudged resets only on real gain, not on walking back to the wedge', () => {
@@ -435,7 +435,7 @@ describe('lead behaviour', () => {
       lead(bot, ctx, playerEntity(20), { distance_to_player: 15 })
     }
     assert.equal(ctx.lead, null)
-    assert.deepEqual(bot.calls.chats, ['waiting for you, come to me (15 blocks)', 'giving up on iron_ore; following you again'])
+    assert.deepEqual(bot.calls.chats, ['waiting for you, come to me (15 blocks)', 'stopped leading to iron_ore; following you again'])
   })
 
   it('resuming before wait budget expires resets the wait budget', () => {
