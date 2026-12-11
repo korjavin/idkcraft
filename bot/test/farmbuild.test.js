@@ -600,6 +600,40 @@ describe('farm crop cycle and building blocks (qphv.2)', () => {
     assert.equal(fp.inFieldAt(fb, new Vec3(10, 64, 3)), false)
   })
 
+  it('h0lo.55: a cell that will not till is a gap after 2 min at it; one reverting 3 times too', async () => {
+    const w = world()
+    const bot = mockBot(w)
+    const ctx = { step: 'farmbuild', stepStatus: 'running', home: null, castle: null }
+    await quiet(async () => { for (let t = 0; t < 4000 && ctx.stepStatus === 'running'; t++) { farmbuild(bot, ctx); await tick() } })
+    const fb = ctx.farmBuild
+    assert.equal(fb.built, true)
+    const s = fb.site
+    const dead = { x: s.x + 19, y: s.y - 1, z: s.z + 1 }
+    const till = bot.activateBlock
+    bot.activateBlock = async (b) => { if (b.position.x === dead.x && b.position.z === dead.z) return; return till(b) }
+    w.set(dead.x, dead.y, dead.z, 'dirt')
+    const realNow = Date.now
+    let now = realNow()
+    Date.now = () => (now += 3000)
+    let logs
+    try {
+      ctx.stepStatus = 'running'
+      logs = await quiet(async () => { for (let t = 0; t < 400 && !logs; t++) { farmbuild(bot, ctx); ctx.stepStatus = 'running'; await tick() } })
+    } finally { Date.now = realNow }
+    assert.ok(logs.some((l) => l.startsWith(`farm gap cell=${dead.x},${dead.y},${dead.z} kind=farmland why=dwell`)), logs.slice(-5).join('\n'))
+    assert.equal(fb.built, true)
+    assert.ok(fb.state.buildSkip.length >= 1)
+    // a tillable cell trampled 3 times is a gap on the third revert
+    const tr = { x: s.x + 20, y: s.y - 1, z: s.z + 1 }
+    let all = []
+    for (let n = 0; n < 3; n++) {
+      w.set(tr.x, tr.y, tr.z, 'dirt')
+      all = all.concat(await quiet(async () => { for (let t = 0; t < 50; t++) { farmbuild(bot, ctx); ctx.stepStatus = 'running'; await tick() } }))
+    }
+    assert.ok(all.some((l) => l.startsWith(`farm gap cell=${tr.x},${tr.y},${tr.z} kind=farmland why=reverted-3`)), all.slice(-8).join('\n'))
+    assert.equal(fb.built, true)
+  })
+
   it('requeues a trampled cell, then harvests ripe wheat and stores hay', async () => {
     const w = world()
     const bot = mockBot(w)
