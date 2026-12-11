@@ -501,7 +501,7 @@ function castleMilestone(bot, ctx, done, total, now = Date.now()) {
   while (r.length > 2 && now - r[1].at >= RATE_WINDOW_MS) r.shift()
   const tenth = Math.floor((done / total) * 10)
   if (typeof ctx.castleTenthSaid === 'number' && tenth > ctx.castleTenthSaid) {
-    try { bot.chat(`castle ${tenth * 10}% built (${done}/${total})`) } catch (_) { /* chat best-effort */ }
+    try { bot.chat(`${blueprint.nounOf(ctx.castle && ctx.castle.blueprintVersion)} ${tenth * 10}% built (${done}/${total})`) } catch (_) { /* chat best-effort */ }
   }
   if (typeof ctx.castleTenthSaid !== 'number' || tenth > ctx.castleTenthSaid) ctx.castleTenthSaid = tenth
 }
@@ -3474,7 +3474,7 @@ function markComplete(bot, st) {
   if (st.phase === 'complete') return
   st.phase = 'complete'
   delete st.upgrade // the relay (g0z.48) ends where the build does
-  try { bot.chat(`castle done at ${st.site.x} ${st.site.y} ${st.site.z}`) } catch (_) { /* chat best-effort */ }
+  try { bot.chat(`${blueprint.nounOf(st.blueprintVersion)} done at ${st.site.x} ${st.site.y} ${st.site.z}`) } catch (_) { /* chat best-effort */ }
 }
 // Maintenance counts (tidy log / repair reply): floor holes, interior
 // clutter, missing plan cells.
@@ -4005,7 +4005,7 @@ function progress(bot, st, cells, ctx) {
   else if (!gapAway && lost.length) console.log(`castle regress ${n} missing=${lost.slice(0, 10).map((c) => `${c.kind}@${c.x},${c.y},${c.z}`).join(' ')}`)
   if (ctx.castleProgressLog !== n) {
     ctx.castleProgressLog = n
-    console.log(`castle ${n}/${total}`)
+    console.log(`${blueprint.nounOf(st.blueprintVersion)} ${n}/${total}`)
   }
 }
 

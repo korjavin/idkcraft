@@ -110,13 +110,13 @@ function holdAllPrep(w, blocks, chest, reserved, t) {
   w.chestAt = () => blocks.get(key(yard))
 }
 
-// prep: the held-prep scene on flat; prep-chest: a full chest on the held cell; prep-reserved: grass on a finished access conflict cell
-const ROWS = [...Object.keys(profiles), 'prep', 'prep-chest', 'prep-reserved']
+// lighthouse (h0lo.67): build lighthouse 24 on flat. prep: the held-prep scene on flat; prep-chest: a full chest on the held cell; prep-reserved: grass on a finished access conflict cell
+const ROWS = [...Object.keys(profiles), 'prep', 'prep-chest', 'prep-reserved', 'lighthouse']
 
 async function run(t, profile, jev) {
   const { client, blocks } = setup(t)
   const held = profile.startsWith('prep')
-  const terrain = profiles[held ? 'flat' : profile]
+  const terrain = profiles[held || profile === 'lighthouse' ? 'flat' : profile]
   const name = (x, y, z) => blocks.get(`${x},${y},${z}`) || terrain(x, y, z) // the fixture key, inlined: hot path
   const w = client(names[0])
   const { bot, ctx, ticker } = w
@@ -157,7 +157,7 @@ async function run(t, profile, jev) {
     if (to) bot.entity.position = to.offset(0.5, 0, 0.5)
   }
   if (held) bot.players[owner].entity.yaw = Math.PI
-  w.say(held ? 'build castle 80' : 'build castle 10')
+  w.say(profile === 'lighthouse' ? 'build lighthouse 24' : held ? 'build castle 80' : 'build castle 10')
   for (let n = 0; n < 40 && !ctx.castle; n++) { await w.tickSearch(); now += 1000 }
   if (held && ctx.castle) holdAllPrep(w, blocks, profile === 'prep-chest', profile === 'prep-reserved', t)
   for (let i = 0; i < TICKS; i++) {
