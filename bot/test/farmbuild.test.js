@@ -678,6 +678,7 @@ describe('farm crop cycle and building blocks (qphv.2)', () => {
     assert.equal(farmbuild.feasible({ time: 'day' }, bot, ctx), false)
     // the hourly retry hands the water back to the builder; once a source stands the field is owed again
     fb.dryRetryAt = 0
+    fb.gapKeys.push(`${s.x + fp.WATER.dx},${s.y - 1},${s.z + fp.WATER.dz}/water`) // the skipped-cells handler gapped it too
     assert.equal(farmbuild.feasible({ time: 'day' }, bot, ctx), true)
     const back = await quiet(async () => { for (let t = 0; t < 400 && !back0(); t++) { farmbuild(bot, ctx); ctx.stepStatus = 'running'; await tick() } })
     function back0() { return !(fb.dryKeys || []).length }

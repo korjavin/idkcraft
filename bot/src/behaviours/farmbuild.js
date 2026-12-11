@@ -151,7 +151,8 @@ function unhydrated(bot, view, fb, plan) {
   const keys = fb.dryKeys || (fb.dryKeys = [])
   let n = 0
   plan.forEach((c, i) => {
-    if (c.kind !== 'farmland' || keys.includes(cellKey(fb, c)) || !build.cellLoaded(bot, fb, c)) return
+    // a cell already a gap for another reason (trample, dwell) stays that gap
+    if (c.kind !== 'farmland' || (fb.gapKeys || []).includes(cellKey(fb, c)) || !build.cellLoaded(bot, fb, c)) return
     if (build.waterNear(bot, abs(fb, c.dx, c.dy, c.dz))) return
     keys.push(cellKey(fb, c))
     gapCell(view, fb, i, 'unhydrated', true)
@@ -317,11 +318,13 @@ function run(bot, ctx) {
       // h0lo.61: the water cell goes back to the builder (it was skipped; built farms never retry skips)
       fb.dryRetryAt = Date.now() + DRY_RETRY_MS
       const wi = plan0.findIndex((c) => c.kind === 'water')
+      const wk = cellKey(fb, plan0[wi])
+      if (Array.isArray(fb.gapKeys)) fb.gapKeys = fb.gapKeys.filter((k) => k !== wk) // else syncGaps re-skips it
       view.buildSkip = (view.buildSkip || []).filter((i) => i !== wi)
     }
     // h0lo.57: an unloaded cell is unread, not dug (prod: a far bot requeued its done farm at 0/199)
     const dug = loadedOwed(bot, fb, view)
-    if (dug < 0) return cropTick(bot, ctx, fb)
+    if (dug < 0) return dry(fb) ? stepDone(ctx) : cropTick(bot, ctx, fb) // h0lo.61: no crop cycle on a dry field
     // Own-dug (castle shape): a laid cell went missing (a trampled field
     // cell reads dirt) — back to the builder, which lays it again.
     const c = plan0[dug]
@@ -401,7 +404,10 @@ function guardField(bot, ctx) {
     const fb = ctx.farmBuild
     const p = bot.entity && bot.entity.position
     // h0lo.61: farmbuild too (prod: its walks between field stands trampled planted cells)
-    return !!(fb && fb.site && p && !blueprint.inFieldAt(fb, p))
+    if (!(fb && fb.site && p) || blueprint.inFieldAt(fb, p)) return false
+    // the pit sits mid-field: its pour walk may cross the crops (the only farm goal inside the ring)
+    const gi = ctx.step === 'farmbuild' && fb.state ? fb.state.buildGoalIdx : -1
+    return !(gi >= 0 && (blueprint.planFor(fb)[gi] || {}).kind === 'water')
   }
   mov.exclusionAreasStep.push(fn)
 }
