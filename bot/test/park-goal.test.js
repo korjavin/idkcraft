@@ -82,7 +82,7 @@ describe('park curriculum goal (vf8e.19)', () => {
       assert.equal(s.mode, 'order')
       assert.equal(s.order, 'do gen_park 4', `${s.name}: the AC square is r=4`)
       assert.deepEqual(s.expect, ['done: do gen_park'])
-      assert.deepEqual(s.fail, ['no step ', 'plan stopped at ', "I can't plan that", "can't "])
+      assert.deepEqual(s.fail, ['no step ', ' steps done', ': got ', "I can't plan that", "can't "])
       assert.deepEqual(s.spawn, [59.5, 64, -205.5])
       assert.deepEqual(s.goal, [62.5, 64, -205.5])
       assert.equal(s.scaffold, 0)

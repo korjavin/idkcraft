@@ -1976,6 +1976,19 @@ describe('llm orders: satisfied/infeasible steps never stop the plan (h0lo.71)',
     assert.ok(bot.lines.includes('done: beds and light'), String(bot.lines))
   })
 
+  it('an already-lit yard is done, not a failure', () => {
+    const bot = mockBot()
+    const ctx = { work: true }
+    goal.stepWhy = (step) => `${step}: yard lit` // goal.stepWhy's wording for a lit yard
+    owner(bot, ctx, [{ step: 'light' }], 'do light')
+    for (let i = 0; i < 5 && ctx.llmOrder; i++) {
+      llmOrders.tick(bot, ctx)
+      ctx.taskPlanStep = null
+    }
+    assert.equal(ctx.llmOrder, null)
+    assert.deepEqual(bot.lines, ['done: do light'])
+  })
+
   it('chooser [light infeasible, gather feasible]: gather runs, light re-checked after, zero chat', () => {
     const bot = mockBot()
     const ctx = { work: true }

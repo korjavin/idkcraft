@@ -62,7 +62,7 @@ function missWhy(bot, ctx, o, s) {
   }
 }
 // h0lo.71: stepWhy answers that mean the step's goal is already true.
-const SATISFIED = /^(both beds are in|kit complete|stock full|no material owed|already inside|already at the site)$/
+const SATISFIED = /^(both beds are in|kit complete|stock full|no material owed|already inside|already at the site|yard lit|nothing to craft|home built)$/
 function satisfied(result) {
   const why = failReason(result)
   return typeof why === 'string' && SATISFIED.test(why)
@@ -612,7 +612,8 @@ function ask(bot, ctx, req, fetchFn) {
         r.steps = expandBuildPlan(bot, r.steps, workSteps())
         const facts = goal.goalFacts(bot, ctx)
         const deferred = facts.time !== 'day' && nightHold(bot, ctx)
-        if (!deferred && !candidateFeasible(bot, ctx, r.steps[0], facts)) {
+        // h0lo.71: the sequencer skips an infeasible step, so any startable step admits the plan.
+        if (!deferred && !r.steps.some((s) => candidateFeasible(bot, ctx, s, facts))) {
           r.error = `cannot start ${label(r.steps[0])}`
           delete r.steps
           // Preserve the failed-plan throttle without installing a futile
@@ -988,9 +989,9 @@ function end(bot, ctx, o, result) {
   // h0lo.71: a chooser plan that failed puts its candidates on the episode's
   // tried list, so the stall round picks the next row; it never chats.
   if (o.choose) {
-    const ep = why !== null && ctx.llmChooseEp
+    const ep = (why !== null || o.failN > 0) && ctx.llmChooseEp
     if (ep && Array.isArray(ep.tried)) {
-      for (const st of o.steps || []) {
+      for (const st of (o.steps || []).slice(0, o.i + 1)) { // only steps it reached
         const id = st.step === 'acquire' ? `need_${st.item}` : st.step
         if (!ep.tried.includes(id)) ep.tried.push(id)
       }
@@ -1266,6 +1267,7 @@ function tick(bot, ctx, now = Date.now()) {
     // h0lo.71: a skipped step gets one re-check, once a later step got done
     // (that work may have unblocked it); nothing done since = nothing changed.
     const again = (o.skipped || []).filter((x) => (o.doneN | 0) > x.doneAt)
+    o.failN = (o.failN | 0) + (o.skipped || []).length - again.length // not re-checked = not done
     o.skipped = null
     if (again.length) {
       o.steps.push(...again)
