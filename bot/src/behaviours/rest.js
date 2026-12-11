@@ -193,12 +193,9 @@ function rest(bot, ctx, target, state) {
       /^roam(-back)?:/.test(String(ctx.lastGoalKey || ''))) {
     ctx.restAnchorFail = { x: site.x, y: site.y, z: site.z, until: now + ANCHOR_HOLD_MS }
     console.log(`rest anchor unreachable: standing ${ANCHOR_HOLD_MS / 1000}s`)
-    ctx.lastPathStatus = 'none'
-    ctx.lastGoalKey = null
   }
   if (v2 && sameAnchor(ctx.restAnchorFail) && now < ctx.restAnchorFail.until) {
-    if (bot.pathfinder.goal) require('./util').clearGoal(bot, ctx)
-    ctx.idleWhy = 'rest:anchor-unreachable'
+    require('./util').clearGoal(bot, ctx) // also drops lastGoalKey, so the noPath above latches once
     return
   }
   const p = site && typeof site.floored === 'function' ? site : new Vec3(site.x, site.y, site.z)

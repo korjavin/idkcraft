@@ -416,25 +416,23 @@ describe('enclosed quarry-return release (h0lo.40: 216 ticks enclosed, no action
     const { bot, ctx } = world()
     ctx.lastPathStatus = 'none'
     ctx.castle.quarryEntrance = { x: 0, y: 40, z: 0 }
-    const quarry = require('../src/castle-quarry')
-    const orig = quarry.retireSaved
     const origLog = console.log
     const logs = []
     let retired = 0
-    quarry.retireSaved = (b, c) => { retired++; delete c.castle.quarryEntrance }
+    const retire = (b, c) => { retired++; delete c.castle.quarryEntrance }
     console.log = (m) => logs.push(String(m))
     try {
       const resume = () => true
-      for (let t = 1000; t < 61000; t += 1000) assert.equal(enclosed.tick(bot, ctx, t, resume), true)
-      assert.equal(enclosed.tick(bot, ctx, 61000, resume), false)
+      for (let t = 1000; t < 61000; t += 1000) assert.equal(enclosed.tick(bot, ctx, t, resume, false, retire), true)
+      assert.equal(enclosed.tick(bot, ctx, 61000, resume, false, retire), false)
       assert.equal(retired, 1)
       assert.equal(ctx.castle.quarryEntrance, undefined)
       assert.ok(logs.some((l) => /quarry return stalled 60s/.test(l)))
       // a gap (pause) restarts the clock
       ctx.castle.quarryEntrance = { x: 0, y: 40, z: 0 }
-      assert.equal(enclosed.tick(bot, ctx, 70000, resume), true)
-      assert.equal(enclosed.tick(bot, ctx, 140000, resume), true)
+      assert.equal(enclosed.tick(bot, ctx, 70000, resume, false, retire), true)
+      assert.equal(enclosed.tick(bot, ctx, 140000, resume, false, retire), true)
       assert.equal(retired, 1)
-    } finally { quarry.retireSaved = orig; console.log = origLog }
+    } finally { console.log = origLog }
   })
 })

@@ -487,7 +487,7 @@ describe('rest anchor noPath (h0lo.40)', () => {
       for (let i = 0; i < 10; i++) rest(bot, ctx, null, {})
       assert.equal(bot.pathfinder.goal, null, 'failing goal dropped')
       assert.equal(bot.calls.setGoal, 2, 'only the clear, no re-issue')
-      assert.equal(ctx.idleWhy, 'rest:anchor-unreachable')
+      assert.ok(ctx.restAnchorFail, 'hold latched')
       ctx.restAnchorFail.until = 0
       rest(bot, ctx, null, {})
       assert.equal(bot.calls.setGoal, 3, 'hold is bounded: walks again after it')

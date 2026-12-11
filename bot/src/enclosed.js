@@ -207,7 +207,8 @@ function trapsSelf(bot, cell) {
 // quarry return that holds the body RESUME_STALL_MS without moving or digging
 // is retired, so the goal arbiter gets the body back.
 const RESUME_STALL_MS = 60000
-function resumeStalled(bot, ctx, now) {
+function resumeStalled(bot, ctx, now, retireQuarry) {
+  if (!retireQuarry) return false
   const s = st(ctx)
   const p = bot.entity.position
   const entry = ctx.castle.quarryEntrance
@@ -222,18 +223,19 @@ function resumeStalled(bot, ctx, now) {
   if (now - r.since < RESUME_STALL_MS) return false
   log(`enclosed quarry return stalled ${Math.round((now - r.since) / 1000)}s: retiring saved return`)
   s.rq = null
-  require('./castle-quarry').retireSaved(bot, ctx)
+  retireQuarry(bot, ctx)
   temporaryEgress.terrain.clearWalk(bot, ctx)
   return true
 }
 
 // Record noPath targets; true = the escape owns this tick.
-function tick(bot, ctx, now = Date.now(), resumeQuarry, skipLegacy = false) {
+// retireQuarry: castleQuarry.retireSaved, passed in (castle-quarry -> castle -> enclosed cycle).
+function tick(bot, ctx, now = Date.now(), resumeQuarry, skipLegacy = false, retireQuarry) {
   if (!bot.entity || !bot.entity.position || typeof bot.blockAt !== 'function') return false
   const repair = temporaryEgress.maintain(bot, ctx, now)
   if (repair !== null) return repair
   if (ctx.castle?.quarryEntrance && !shaftEgress.restoringAtFooting(bot, ctx) &&
-      resumeQuarry?.(bot, ctx, now, () => !shaftEgress.reserved(bot, ctx))) return !resumeStalled(bot, ctx, now)
+      resumeQuarry?.(bot, ctx, now, () => !shaftEgress.reserved(bot, ctx))) return !resumeStalled(bot, ctx, now, retireQuarry)
   const quarry = temporaryEgress.retry(bot, ctx, now)
   if (quarry !== null) return quarry
   const shaft = shaftEgress.tick(bot, ctx, now, skipLegacy)
