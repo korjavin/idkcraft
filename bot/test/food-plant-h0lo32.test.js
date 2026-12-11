@@ -114,4 +114,24 @@ it('h0lo.59: a ripe crop goes before chests; another ripe cell does not lift the
   assert.equal(fr.available(bot, ctx, facts), false)
 })
 
+it('h0lo.59: a crop dug by food recovery is replanted on its farmland', async () => {
+  const soil = { name: 'farmland', position: { x: 2, y: 63, z: 1 } }
+  blocks = [{ name: 'wheat', position: { x: 2, y: 64, z: 1 }, getProperties: () => ({ age: 7 }) }, soil]
+  const bot = mkBot(); bot.registry.blocksByName.wheat = { id: 9 }
+  bot.findBlocks = () => blocks.filter((b) => b.name === 'wheat').map((b) => b.position)
+  const planted = []
+  bot.equip = async () => {}
+  bot.activateBlock = async (b) => { planted.push(b) }
+  const ctx = { work: true, step: 'foodRecovery' }
+  assert.equal(fr.available(bot, ctx, facts), true)
+  fr.run(bot, ctx)
+  bot.entity.position = new Vec3(2.5, 64, -1.5)
+  fr.run(bot, ctx)
+  await tick()
+  inv.push({ name: 'wheat_seeds', count: 1 }) // the loot walk picked the drop up
+  fr.run(bot, ctx)
+  await tick()
+  assert.deepEqual(planted, [soil])
+})
+
 it('farm.nearestBlock is exported', () => assert.equal(typeof farm.nearestBlock, 'function'))

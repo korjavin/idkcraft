@@ -521,6 +521,25 @@ function safeHunt(bot, target) {
   return target
 }
 
+const SEED_OF = { wheat: 'wheat_seeds', carrots: 'carrot', potatoes: 'potato', beetroots: 'beetroot_seeds' }
+
+// One try, then the harvest goes on: the farm step's own plant leg covers a miss.
+function replant(bot, hv) {
+  const r = hv.replant
+  hv.replant = null
+  let soil = null
+  let item = null
+  try {
+    soil = bot.blockAt(new Vec3(r.x, r.y, r.z))
+    item = bot.inventory.items().find((i) => i && i.name === r.seed)
+  } catch (_) { return }
+  if (!item || !soil || soil.name !== 'farmland') return
+  hv.busy = true
+  Promise.resolve().then(() => bot.equip(item, 'hand')).then(() => bot.activateBlock(soil)).then(() => {
+    console.log(`food recovery plant ${r.seed} at ${r.x},${r.y},${r.z}`)
+  }, () => {}).finally(() => { hv.busy = false })
+}
+
 // Harvest rung: dig ripe wheat/carrots nearby (the farm step replants the
 // farmland). Carrots are eaten by the eat reflex (food rises: the run ends);
 // 3 wheat flips the run to bread.
@@ -529,6 +548,7 @@ function harvestTick(bot, ctx, r, done) {
   if (!r.harvest) r.harvest = { f: {}, digs: 0, dug: {}, ticks: 0, busy: false }
   const hv = r.harvest
   if (hv.busy) return
+  if (hv.replant) { replant(bot, hv); return }
   if (craftFood(bot, ctx)) { source('harvest', 'craft'); r.phase = 'bread'; r.bread = null; ctx.lastGoalKey = ''; return }
   // ripe crops first, then the plant sources (leaves, mushrooms), each with its own cap
   const crop = hv.digs < HARVEST_CAP && ripeCrop(bot, ctx)
@@ -558,7 +578,11 @@ function harvestTick(bot, ctx, r, done) {
   Promise.resolve().then(() => bot.dig(b)).then(() => {
     hv.w = null // reached and dug: a later loot-walk noPath is not this cell's fault
     if (w.kind) hv.dug[b.name] = (hv.dug[b.name] || 0) + 1
-    else hv.digs++
+    else {
+      hv.digs++
+      // the field stays a field (any owner's): replant once the loot walk has the drop
+      if (SEED_OF[b.name]) hv.replant = { x: w.x, y: w.y - 1, z: w.z, seed: SEED_OF[b.name] }
+    }
     require('../loot').noteDig(bot, ctx, w) // walk onto the drop: pickup range is ~1 block, dig reach is 4.5
     console.log(`food recovery harvest ${b.name} at ${w.x},${w.y},${w.z}`)
   }, fail).finally(() => { hv.busy = false })
