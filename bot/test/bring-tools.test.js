@@ -528,13 +528,21 @@ describe('ensureTool rung (idkcraft-0jvh)', () => {
     assert.notEqual(ctx.bring, null)
   })
 
-  it('a cobble gap with no pickaxe refuses honestly', () => {
+  it('a cobble gap with no pickaxe gets a wooden pickaxe first, then resumes (h0lo.72)', () => {
     const bot = mockBot({ items: [{ name: 'stick', count: 2 }] })
     const o = {}
     const ctx = rungCtx(o)
-    assert.equal(bring.ensureTool(bot, ctx, o, 'stone_hoe'), 'refused')
-    assert.deepEqual(bot.lines, ['need a pickaxe to dig stone for the stone_hoe'])
-    assert.equal(ctx.bring, null)
+    assert.equal(bring.ensureTool(bot, ctx, o, 'stone_hoe'), 'gap')
+    assert.equal(o.toolStack[0].toolName, 'stone_hoe')
+    assert.equal(o.subFor, 'wooden_pickaxe')
+    assert.notEqual(ctx.bring, null)
+    // the pick lands: the stone hoe order comes back and opens its cobble sub
+    bot.inventory.items = () => [{ name: 'stick', count: 2 }, { name: 'wooden_pickaxe', count: 1 }]
+    o.subFor = null
+    bring.ensureTool(bot, ctx, o, 'wooden_pickaxe')
+    assert.equal(o.toolStack.length, 0)
+    assert.equal(o.subFor, 'stone_hoe')
+    assert.equal(o.drop, 'cobblestone')
   })
 
   it('an iron tool with raw iron opens the smelt gap', () => {

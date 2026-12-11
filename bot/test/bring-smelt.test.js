@@ -309,12 +309,14 @@ describe('bring smelt rung (idkcraft-ipn.20)', () => {
     })
   })
 
-  it('no pickaxe tier for the ore: the tier line, no order left', () => {
+  it('no pickaxe tier for the ore: the stone pickaxe is acquired first (h0lo.72)', () => {
     const bot = mockBot({ items: [{ name: 'wooden_pickaxe', count: 1 }], cells: IRON_CELLS() })
     handleChat(bot, tickerFor(bot), 'P', 'bring me iron axe')
-    assert.equal(bot.lines.length, 1)
-    assert.match(bot.lines[0], /^need a stone pickaxe for iron_ore/)
-    assert.ok(!bot._tickerCtx.bring)
+    assert.deepEqual(bot.lines, ['getting a stone_pickaxe for iron_ore first'])
+    const o = bot._tickerCtx.bring
+    assert.equal(o.toolName, 'stone_pickaxe')
+    assert.equal(o.phase, 'smelt')
+    assert.equal(o.toolStack.length, 1)
   })
 
   it('no-fuel with pack logs: planks crafted, smelt retried once; a second no-fuel refuses', async () => {
