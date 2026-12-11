@@ -53,5 +53,11 @@
       "rest": 8
     },
     "placed": 21
+  },
+  "lighthouse": {
+    "idle": {
+      "undeclared-goal-fsm": 5
+    },
+    "placed": 28
   }
 }
