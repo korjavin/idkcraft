@@ -701,7 +701,7 @@ function restore(bot, ctx, file, now) {
     const shelf = castleOf(doc.castleShelf)
     if (shelf) {
       if (castle && require('./castle').isLighthouse(castle.blueprintVersion)) ctx.castleShelf = rearmPark(shelf)
-      else if (!castle) { ctx.castle = rearmPark(shelf); out.castle = 1 }
+      else if (!castle) { ctx.castle = rearmPark(shelf); out.castle = 1 } else ctx.castleShelf = null // stray shelf next to a castle: dropped
     }
     // vewo.8: parked, not live — the spawn handler resumes it last
     // (ticker.resumeFlat), after the startup follow/stop that clear ctx.flat.
