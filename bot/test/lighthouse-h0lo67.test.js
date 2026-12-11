@@ -173,15 +173,14 @@ describe('h0lo.67 lighthouse build', () => {
     const v = bp.lighthouseVersion(24)
     const world = makeWorld(bp.absPlan(SITE, 0, v).at)
     const bot = mockBot(world, ['diorite', 'mangrove_planks'])
-    const handed = []
-    const ctx = { castle: { site: SITE, rot: 0, blueprintVersion: v }, castleShelf: { site: { x: 0, y: 64, z: 0 } }, ordersTicker: { setCastle: (s) => handed.push(s) } }
+    const ctx = { castle: { site: SITE, rot: 0, blueprintVersion: v }, castleShelf: { site: { x: 0, y: 64, z: 0 } } }
     const cells = bp.absPlan(SITE, 0, v).cells
     for (let i = 0; i < cells.length * 3 + 40 && ctx.stepStatus !== 'done'; i++) {
       castle(bot, ctx)
       await settle()
     }
     assert.equal(ctx.stepStatus, 'done')
-    assert.deepEqual(handed, [null], 'a finished lighthouse hands the slot back once')
+    assert.equal(ctx.castleHandBack, true, 'a finished lighthouse asks for the hand-back')
     assert.deepEqual(bot.chats.filter((m) => /\bcastle\b/.test(m)), [], 'a lighthouse build never says castle')
     const shell = (kind) => cells.filter((c) => c.kind === kind && c.dy > 0 && c.dy < 8).map((c) => world.get(c.x, c.y, c.z))
     assert.ok(shell('stone').every((n) => n === 'diorite'), shell('stone').join(','))

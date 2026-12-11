@@ -683,9 +683,18 @@
     ],
     "owner": "src/behaviours/castle.js"
   },
+  "castleHandBack": {
+    "writers": [
+      "src/behaviours/castle.js",
+      "src/index.js",
+      "src/orders.js"
+    ],
+    "owner": "src/behaviours/castle.js"
+  },
   "castleLaidSince": {
     "writers": [
-      "src/behaviours/castle.js"
+      "src/behaviours/castle.js",
+      "src/orders.js"
     ],
     "owner": "src/behaviours/castle.js"
   },
@@ -716,7 +725,8 @@
   },
   "castleNotBuiltSince": {
     "writers": [
-      "src/behaviours/castle.js"
+      "src/behaviours/castle.js",
+      "src/orders.js"
     ],
     "owner": "src/behaviours/castle.js"
   },
@@ -864,7 +874,8 @@
   },
   "castleTouched": {
     "writers": [
-      "src/behaviours/castle.js"
+      "src/behaviours/castle.js",
+      "src/orders.js"
     ],
     "owner": "src/behaviours/castle.js"
   },

@@ -789,6 +789,11 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
     // shut our own openings behind us. Reads only + activateBlock, so it
     // runs ahead of every branch (paused, alone, normal) like unpin.
     try { doors.doorReflex(bot, ctx) } catch (_) { /* doors best-effort */ }
+    // h0lo.74: a finished lighthouse hands the slot back to the shelved castle, between ticks.
+    if (ctx.castleHandBack && !ctx.placeInFlight && !ctx.digInFlight) {
+      ctx.castleHandBack = false
+      if (ctx.castleShelf && require('./castle').isLighthouse(ctx.castle?.blueprintVersion)) try { ctx.ordersTicker?.setCastle(null) } catch (_) { /* hand-back best-effort */ }
+    }
     if (standalone && ctx.work && !ctx.playerDefense && goal.timeWord(bot) === 'day') startStandaloneCastleSearch(bot, ctx, now())
     // Far-search slices (amb): at most ~120ms CPU here, completion chats.
     if (!ctx.pendingSearch?.self || !shaftEgress.reserved(bot, ctx)) {

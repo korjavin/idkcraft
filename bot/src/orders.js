@@ -221,8 +221,9 @@ function createOrders(box) {
       // dropping the lighthouse (forget/done) brings the castle back.
       const bp = require('./castle')
       const cur = ctx.castle
-      if (st && cur && cur !== st && bp.isLighthouse(st.blueprintVersion) && bp.shelvable(cur) && !ctx.castleShelf) ctx.castleShelf = cur
-      else if (!st && ctx.castleShelf && cur && bp.isLighthouse(cur.blueprintVersion)) { st = ctx.castleShelf; ctx.castleShelf = null }
+      let swap = false
+      if (st && cur && cur !== st && bp.isLighthouse(st.blueprintVersion) && bp.shelvable(cur) && !ctx.castleShelf) { ctx.castleShelf = cur; swap = true }
+      else if (!st && ctx.castleShelf && cur && bp.isLighthouse(cur.blueprintVersion)) { st = ctx.castleShelf; ctx.castleShelf = null; swap = true }
       if (st?.fleetId && st.fleetId !== ctx.castle?.fleetId && ctx.farmBuild) {
         ctx.farmBuild.deferredForCastle = st.fleetId
       }
@@ -230,6 +231,7 @@ function createOrders(box) {
       stopDeferredFarmBuilder(bot, ctx)
       ctx.gocastle = null
       ctx.castleCursor = 0; ctx.castleNearIdx = null; ctx.castleScanKey = null; ctx.castleScanAt = 0; ctx.castleFails = null; ctx.castleCell = null; ctx.castleFar = null; ctx.castleGoalIdx = -1; ctx.castleSelfOcc = null; ctx.castleRedig = null; ctx.castleWord = null; ctx.castlePrepSaid = false; ctx.castlePrep = null
+      if (swap) { ctx.castleTouched = null; ctx.castleLaidSince = 0; ctx.castleNotBuiltSince = 0; ctx.castleHandBack = false } // h0lo.74: idx-keyed completion state is per project
       try { if (ctx.stepFail && typeof ctx.stepFail === 'object') delete ctx.stepFail.castle } catch (_) { /* hold best-effort */ }
       try { memory.save(bot, ctx) } catch (_) { /* memory best-effort */ }
       try { taskMod.resetTask(ctx) } catch (_) { /* task reset best-effort */ }

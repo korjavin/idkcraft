@@ -626,12 +626,16 @@ function handleChat(bot, ticker, username, message, senderUuid) {
     // h0lo.74: a lighthouse word never reaches the (restored or only) castle.
     const lc = bot._tickerCtx
     const towerUp = lighthouseWord && lc && !blueprint.isLighthouse(lc.castle?.blueprintVersion)
-    const searching = towerUp && blueprint.isLighthouse(lc.pendingSearch?.cursor?.version)
-    if (searching && (msg === 'castle forget' || msg === 'castle stop')) clearPendingSearch(lc)
+    const ps = lc?.pendingSearch
+    const searching = towerUp && blueprint.isLighthouse(ps?.version ?? ps?.cursor?.version)
+    if (searching && (msg === 'castle forget' || msg === 'castle stop')) {
+      if (ps.ticket) try { fleet.cancelSearch(bot, ps.ticket) } catch (_) { /* local cancel still wins */ }
+      clearPendingSearch(lc)
+    }
     const towerOrder = /^build lighthouse/.test(msg) || (!towerUp && !/^build castle/.test(msg) && (lighthouseWord || blueprint.isLighthouse(lc?.castle?.blueprintVersion)))
     const reply0 = towerUp ? (searching ? (lc.pendingSearch ? 'still looking for a lighthouse spot' : 'lighthouse search cancelled') : 'no lighthouse — say build lighthouse') : castleChat(bot, ticker, playerName, msg === 'repair' ? 'castle repair' : msg, !addr && !peerBot)
     // The forget reply already names both projects ('... back to my castle').
-    const reply = towerOrder && reply0 && !/back to my castle/.test(reply0) ? blueprint.say(blueprint.lighthouseVersion(blueprint.LIGHTHOUSE_DEFAULT), reply0) : reply0
+    const reply = towerOrder && reply0 && !/back to my castle|^I already have a castle/.test(reply0) ? blueprint.say(blueprint.lighthouseVersion(blueprint.LIGHTHOUSE_DEFAULT), reply0) : reply0
     console.log(`castle order cmd="${msg}" by=${playerName} reply="${reply || ''}"`)
     if (reply) bot.chat(reply)
   } else if (msg === 'status') {

@@ -3486,7 +3486,7 @@ function markComplete(bot, st, ctx) {
   delete st.upgrade // the relay (g0z.48) ends where the build does
   try { bot.chat(blueprint.isLighthouse(st.blueprintVersion) ? `lighthouse done at ${st.site.x} ${st.site.y} ${st.site.z}` : `castle done at ${st.site.x} ${st.site.y} ${st.site.z}`) } catch (_) { /* chat best-effort */ }
   // h0lo.74: a finished lighthouse hands the slot back to the shelved castle.
-  if (ctx && ctx.castleShelf && ctx.castle === st && blueprint.isLighthouse(st.blueprintVersion)) ctx.ordersTicker?.setCastle(null)
+  if (ctx && ctx.castleShelf && ctx.castle === st && blueprint.isLighthouse(st.blueprintVersion)) ctx.castleHandBack = true // swapped on the next castle tick, after this one stops using st
 }
 // Maintenance counts (tidy log / repair reply): floor holes, interior
 // clutter, missing plan cells.
