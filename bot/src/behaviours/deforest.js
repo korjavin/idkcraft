@@ -120,6 +120,12 @@ function surveyChunks(bounds) {
   return chunks
 }
 
+function snapshot(bot) {
+  const base = new Map()
+  for (const item of bot.inventory.items()) base.set(item.name, (base.get(item.name) || 0) + item.count)
+  return base
+}
+
 function prepare(bot, center, radius, unloaded = false) {
   const wood = Object.values(bot.registry.blocksByName).filter(b => WOOD.test(b.name)).map(b => b.id)
   if (!wood.length) return 'no trees found in that area'
@@ -131,12 +137,11 @@ function prepare(bot, center, radius, unloaded = false) {
   const logs = survey.length ? [] : targets(bot, wood, center, 48, bounds)
   if (!survey.length && !logs.length) return 'no trees found in that area'
   const storage = storageChests(bot, center, 32, 32)
-  const base = new Map()
-  for (const item of bot.inventory.items()) base.set(item.name, (base.get(item.name) || 0) + item.count)
+  const base = snapshot(bot)
   console.log(`deforest start r=${radius} logs=${logs.length} chunks=${survey.length}`)
   return { logs, survey, logTypes: wood, unseen: 0, storage, base, wood: new Set(), cut: 0, stored: 0, used: 0, missed: 0, batch: 0, chestIndex: 0,
     bounds, center, radius, members: new Set(logs.map(t => key(t.pos))), felled: [], deferred: [], pass: 1, passCut: 0, emptyPasses: 0,
-    leaves: 0, errs: {}, piled: 0, scaffold: [], scaffoldSets: [], surveyed: new Set() }
+    leaves: 0, errs: {}, piled: 0, piles: [], scaffold: [], scaffoldSets: [], surveyed: new Set() }
 }
 
 function remember(job, logs) {
@@ -190,7 +195,7 @@ function finish(bot, ctx, job) {
   const saplings = bot.inventory.items().filter(i => i.name.endsWith('_sapling'))
     .reduce((n, i) => n + i.count, 0) - [...job.base].reduce((n, [name, c]) => n + (name.endsWith('_sapling') ? c : 0), 0)
   console.log(`deforest end cut=${job.cut} left=${remaining} leaves=${job.leaves} saplings=${Math.max(0, saplings)}${remaining ? ' at ' + left.map(t => key(t.pos)).join(' ') : ''}`)
-  const piled = job.piled ? `, ${job.piled} wood piled at the centre` : ''
+  const piled = job.piled ? `, ${job.piled} wood piled at ${job.piles.map(p => `${p.x},${p.z}`).join(' ')}` : ''
   say(bot, `deforest ${remaining || unseen ? 'partly complete' : 'done'} — cut ${job.cut}, stored ${job.stored} planks${raw}${used}${piled}${remaining ? `, ${remaining} logs left (positions in the log)` : ''}${job.missed ? `, ${job.missed} drops missed` : ''}${unseen ? `, ${unseen} chunks not surveyed` : ''}`)
 }
 
@@ -246,6 +251,16 @@ function storageFallback(bot, ctx, job, why) {
   clearGoal(bot, ctx)
 }
 
+// withChest swallows open/deposit errors as status 'error': retry that chest
+// twice (the next tick re-reads it) before moving to the next one.
+function chestNext(job, res) {
+  if (res?.status !== 'error') { job.chestErrs = 0; return true }
+  job.chestErrs = (job.chestErrs || 0) + 1
+  if (job.chestErrs < 3) return false
+  job.chestErrs = 0
+  return true
+}
+
 function pileTick(bot, ctx, job, now) {
   if (job.pileOff || bot.inventory.selectedItem) return false
   const names = new Set([...job.wood, ...[...job.wood].map(plankFor)])
@@ -254,6 +269,9 @@ function pileTick(bot, ctx, job, now) {
   const c = job.center
   if (bot.entity.position.xzDistanceTo(c) > 3 && walk(bot, ctx, job, c, 2, 'deforest:pile', now, new goals.GoalNearXZ(c.x, c.z, 2))) return true
   clearGoal(bot, ctx)
+  // Walk timed out: pile where it stands; the end line names the real spot.
+  const spot = bot.entity.position.floored()
+  if (!job.piles.some(p => p.xzDistanceTo(spot) <= 3)) job.piles.push(spot)
   run(bot, ctx, job, 'pile', async (active) => {
     for (const { name, amount } of stacks) {
       if (!active()) return
@@ -527,7 +545,7 @@ function capacityTick(bot, ctx, job, now) {
     const transfers = new Map()
     let cursorUnresolved = false
     let free = bot.inventory.emptySlotCount()
-    await withChest(bot, ctx, async window => {
+    const res = await withChest(bot, ctx, async window => {
       try {
         for (const item of stacks) {
           if (!valid()) return
@@ -582,7 +600,7 @@ function capacityTick(bot, ctx, job, now) {
       job.newChests = 0
       job.chestNeeded = false
       console.log(`deforest storage resumed freeSlots=${slots}`)
-    } else room.chestIndex++
+    } else if (chestNext(job, res)) room.chestIndex++
   })
 }
 
@@ -632,7 +650,7 @@ function bankTick(bot, ctx, job, now) {
   clearGoal(bot, ctx)
   run(bot, ctx, job, 'deposit', async (active) => {
     const attempts = []
-    await withChest(bot, ctx, async window => {
+    const res = await withChest(bot, ctx, async window => {
       for (const name of planks) {
         if (!active()) return
         const item = bot.registry.itemsByName[name]
@@ -651,7 +669,7 @@ function bankTick(bot, ctx, job, now) {
     for (const { name, before, amount } of attempts) {
       job.stored += Math.max(0, Math.min(amount, before - count(bot, name)))
     }
-    if (active()) job.chestIndex++
+    if (active() && chestNext(job, res)) job.chestIndex++
   })
 }
 
@@ -660,6 +678,9 @@ function tick(bot, ctx, now) {
   if (!job || ctx.deforestFlight || ctx.digInFlight || ctx.craftInFlight || ctx.gearInFlight ||
       ctx.equipInFlight || ctx.stockpileInFlight || ctx.reclaimInFlight || bot.currentWindow) return
   job.paused = false
+  // An order accepted while the old job's action was in flight: count the
+  // starting stock only once that action has landed.
+  if (!job.ticked) { job.ticked = true; job.base = snapshot(bot) }
   if (job.pickup) { dropTick(bot, ctx, job, now); return }
   if (job.room) { capacityTick(bot, ctx, job, now); return }
   if (job.noStorage && bot.inventory.emptySlotCount() < 2 && pileTick(bot, ctx, job, now)) return
@@ -843,6 +864,7 @@ function sweepTick(bot, ctx, job, now) {
   const { minX, maxX, minZ, maxZ } = job.bounds
   const tried = job.itemTried || (job.itemTried = new Set())
   const drop = Object.values(bot.entities || {}).find(e => e.position && !tried.has(e.id) &&
+    !job.piles.some(p => e.position.xzDistanceTo(p) <= 4) && // our own pile stays put
     e.position.x >= minX && e.position.x <= maxX + 1 && e.position.z >= minZ && e.position.z <= maxZ + 1 &&
     /(_sapling|^apple|^stick|_log)$/.test(e.getDroppedItem?.()?.name?.replace(/^minecraft:/, '') || ''))
   if (!drop) return false

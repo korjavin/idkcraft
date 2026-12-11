@@ -430,7 +430,7 @@ test('returns a refused deposit cursor before closing and retries with another c
     return window
   }
   await complete(bot)
-  assert.equal(returned, 1)
+  assert.equal(returned, 3) // the refusing chest is retried twice before the next one
   assert.equal(syncedAfterReturn, true)
   assert.equal(bank.oak_log, 5)
   assert.match(bot.chats.at(-1), /done.*cut 2, stored 8 planks/)
@@ -456,7 +456,7 @@ test('full pack, no planks, no table: the clearing finishes via the pile rung an
   assert.ok(game.natural.every(p => game.bot.blockAt(p).name === 'air'))
   assert.deepEqual(tossed, { oak_log: 2 })
   assert.deepEqual(game.pack, before)
-  assert.match(game.bot.chats.at(-1), /^deforest done — cut 2, .*2 wood piled at the centre/)
+  assert.match(game.bot.chats.at(-1), /^deforest done — cut 2, .*2 wood piled at 0,0/)
 })
 
 test('stop while opening a full-pack storage window prevents its late deposit', async () => {
@@ -624,14 +624,15 @@ test('bounds replacement chests when freshly placed chests cannot be opened', as
 })
 
 test('a chest that breaks mid-deposit is retried, then the next chest takes the harvest', async () => {
-  const { bot, opened, stored } = fixture()
+  const { bot, stored } = fixture()
   const openChest = bot.openChest
+  let broken = 0
   bot.openChest = async block => {
-    if (block.position.equals(new Vec3(0, 64, 2))) throw new Error('chest gone')
+    if (block.position.equals(new Vec3(0, 64, 2))) { broken++; throw new Error('chest gone') }
     return openChest(block)
   }
   await complete(bot)
-  assert.ok(opened.length >= 1)
+  assert.equal(broken, 3)
   assert.equal(stored(), 8)
   assert.match(bot.chats.at(-1), /^deforest done — cut 2, stored 8 planks/)
 })
