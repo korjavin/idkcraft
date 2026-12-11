@@ -244,7 +244,7 @@ function validateSteps(raw, works, opts, allowOrders, steps, why, need) {
     if (knownOrder && knownOrder.args.includes('count') && rawCount != null) {
       let c = Math.floor(Number(rawCount))
       // h0lo.41: the model asks for the full missing total (469 stone); a prerequisite is clamped to one stack, the parent re-asks for the rest.
-      if (c > knownOrder.max && (id === 'need' || id === 'acquire')) c = knownOrder.max
+      if (Number.isFinite(c) && c > knownOrder.max && (id === 'need' || id === 'acquire')) c = knownOrder.max
       if (!(c >= 1 && c <= knownOrder.max)) return { error: `${id} count ${String(rawCount).slice(0, 8)}`, why, need }
       s.count = c
     }
