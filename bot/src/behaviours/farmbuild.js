@@ -165,6 +165,12 @@ function walkToUnloaded(bot, fb, r) {
   return true
 }
 
+// h0lo.57: the first owed cell that is loaded (unread cells may be laid), or -1.
+function loadedOwed(bot, fb) {
+  const skip = (fb.state && fb.state.buildSkip) || []
+  return blueprint.planFor(fb).findIndex((c, i) => !skip.includes(i) && build.cellLoaded(bot, fb, c) && !build.cellDone(bot, fb, c))
+}
+
 function progressLine(bot, ctx, fb, idx, now) {
   if (now - (fb.loggedAt || 0) < PROGRESS_LOG_MS) return
   fb.loggedAt = now
@@ -269,10 +275,11 @@ function run(bot, ctx) {
   }
   if (fb.built) {
     // h0lo.57: an unloaded cell is unread, not dug (prod: a far bot requeued its done farm at 0/199)
-    if (idx < 0 || !build.cellLoaded(bot, fb, plan0[idx])) return cropTick(bot, ctx, fb)
+    const dug = loadedOwed(bot, fb, view)
+    if (dug < 0) return cropTick(bot, ctx, fb)
     // Own-dug (castle shape): a laid cell went missing (a trampled field
     // cell reads dirt) — back to the builder, which lays it again.
-    const c = blueprint.planFor(fb)[idx]
+    const c = plan0[dug]
     console.log(`farm own-dug cell=${fb.site.x + c.dx},${fb.site.y + c.dy},${fb.site.z + c.dz} kind=${c.kind} requeued`)
     fb.built = false
   }
@@ -434,8 +441,7 @@ function feasible(facts, bot, ctx) {
     guardField(bot, ctx)
     if (Date.now() - (fb.cropAt || 0) >= CROP_EVERY_MS) return true
     try {
-      const i = build.nextCellIdx(bot, fb, (fb.state && fb.state.buildSkip) || [], viewOf(ctx, fb))
-      if (i >= 0 && build.cellLoaded(bot, fb, blueprint.planFor(fb)[i])) return true
+      if (loadedOwed(bot, fb, viewOf(ctx, fb)) >= 0) return true
       const s = fieldScan(bot, fb)
       if (s.mature > 0) return true
       if (s.empty <= 0) return false
@@ -465,12 +471,14 @@ function woodShort(facts, bot, ctx) {
     for (let k = 0, i; k < WOOD_LOOK && (i = build.nextCellIdx(bot, fb, seen, view)) >= 0; k++) {
       seen.push(i)
       const c = plan[i]
+      if (!build.cellLoaded(bot, fb, c)) break // unread may be laid: the builder walks there first
       if (!WOOD_COST[c.kind]) continue
       const u = used.get(c.kind) || 0
       if (c.kind !== 'planks' && countItems(bot, build.wantItem(c)) > u) used.set(c.kind, u + 1)
       else need += WOOD_COST[c.kind]
     }
-    const have = countItems(bot, (n) => n.endsWith('_planks')) + 4 * countItems(bot, (n) => /_(log|stem)$/.test(n))
+    // sticks in the pack stand in for half a plank each (the stick share of fence/gate)
+    const have = countItems(bot, (n) => n.endsWith('_planks')) + 4 * countItems(bot, (n) => /_(log|stem)$/.test(n)) + Math.floor(countItems(bot, (n) => n === 'stick') / 2)
     return need > have
   } catch (_) { return facts.planks === 0 && facts.logs === 0 } // no site yet: the barn is planks
 }
