@@ -120,14 +120,14 @@ function surveyChunks(bounds) {
   return chunks
 }
 
-function prepare(bot, center, radius) {
+function prepare(bot, center, radius, unloaded = false) {
   const wood = Object.values(bot.registry.blocksByName).filter(b => WOOD.test(b.name)).map(b => b.id)
   if (!wood.length) return 'no trees found in that area'
   const bounds = { minX: center.x - radius, maxX: center.x + radius, minZ: center.z - radius, maxZ: center.z + radius,
     minY: center.y - 12, maxY: center.y + 32 }
-  // Keep the immediate answer for small, loaded orders. Larger clearings
-  // may span chunks not sent to the bot until it walks closer to them.
-  const survey = radius > LOCAL_RADIUS ? surveyChunks(bounds) : []
+  // Keep the immediate answer for small, loaded orders. Larger or unloaded
+  // clearings may span chunks not sent to the bot until it walks closer.
+  const survey = radius > LOCAL_RADIUS || unloaded ? surveyChunks(bounds) : []
   const logs = survey.length ? [] : targets(bot, wood, center, 48, bounds)
   if (!survey.length && !logs.length) return 'no trees found in that area'
   const storage = storageChests(bot, center, 32, 32)
@@ -136,7 +136,7 @@ function prepare(bot, center, radius) {
   console.log(`deforest start r=${radius} logs=${logs.length} chunks=${survey.length}`)
   return { logs, survey, logTypes: wood, unseen: 0, storage, base, wood: new Set(), cut: 0, stored: 0, used: 0, missed: 0, batch: 0, chestIndex: 0,
     bounds, center, radius, members: new Set(logs.map(t => key(t.pos))), felled: [], deferred: [], pass: 1, passCut: 0, emptyPasses: 0,
-    leaves: 0, errors: 0, scaffold: [], scaffoldSets: [], surveyed: new Set() }
+    leaves: 0, errs: {}, piled: 0, scaffold: [], scaffoldSets: [], surveyed: new Set() }
 }
 
 function remember(job, logs) {
@@ -180,7 +180,7 @@ function pause(ctx) {
   scaffold(null, ctx, ctx.deforest, false)
 }
 
-function finish(bot, ctx, job, why = '') {
+function finish(bot, ctx, job) {
   cancel(bot, ctx)
   const left = [...job.logs, ...job.deferred, ...(job.left || [])]
   const remaining = left.length
@@ -189,8 +189,9 @@ function finish(bot, ctx, job, why = '') {
   const unseen = job.unseen + job.survey.length
   const saplings = bot.inventory.items().filter(i => i.name.endsWith('_sapling'))
     .reduce((n, i) => n + i.count, 0) - [...job.base].reduce((n, [name, c]) => n + (name.endsWith('_sapling') ? c : 0), 0)
-  console.log(`deforest end cut=${job.cut} left=${remaining} leaves=${job.leaves} saplings=${Math.max(0, saplings)}${remaining ? ' at ' + left.map(t => key(t.pos)).join(' ') : ''}${why ? ' why=' + why : ''}`)
-  say(bot, `deforest ${why ? 'stopped: ' + why : remaining || unseen ? 'partly complete' : 'done'} — cut ${job.cut}, stored ${job.stored} planks${raw}${used}${remaining ? `, ${remaining} logs left (positions in the log)` : ''}${job.missed ? `, ${job.missed} drops missed` : ''}${unseen ? `, ${unseen} chunks not surveyed` : ''}`)
+  console.log(`deforest end cut=${job.cut} left=${remaining} leaves=${job.leaves} saplings=${Math.max(0, saplings)}${remaining ? ' at ' + left.map(t => key(t.pos)).join(' ') : ''}`)
+  const piled = job.piled ? `, ${job.piled} wood piled at the centre` : ''
+  say(bot, `deforest ${remaining || unseen ? 'partly complete' : 'done'} — cut ${job.cut}, stored ${job.stored} planks${raw}${used}${piled}${remaining ? `, ${remaining} logs left (positions in the log)` : ''}${job.missed ? `, ${job.missed} drops missed` : ''}${unseen ? `, ${unseen} chunks not surveyed` : ''}`)
 }
 
 function logLine(t, rung, result) {
@@ -212,12 +213,58 @@ function walk(bot, ctx, job, p, range, key, now, goal = new goals.GoalNear(p.x, 
 function run(bot, ctx, job, kind, action) {
   ctx.deforestFlight = kind
   const active = () => ctx.deforest === job
-  void action(active).catch((error) => {
+  void action(active).then(() => { job.errs[kind] = 0 }, (error) => {
     if (!active()) return
-    // Never end on one error: retry on the next tick, bounded.
-    console.log(`deforest ${kind} error ${error?.message || error} n=${++job.errors}`)
-    if (job.errors >= 6) finish(bot, ctx, job, `${kind} kept erroring`)
+    // Never end on an error (h0lo.69): the next tick re-reads the world and
+    // retries; the third in a row moves that action to its next rung.
+    const n = job.errs[kind] = (job.errs[kind] || 0) + 1
+    console.log(`deforest ${kind} error ${error?.message || error} n=${n}`)
+    if (n < 3) return
+    job.errs[kind] = 0
+    if (kind === 'pile') job.pileOff = true
+    else if (kind === 'dig') {
+      const t = job.target
+      if (t) {
+        logLine(t, t.rung || 'a', 'dig-error')
+        job.deferred.push({ pos: t.pos, name: t.name })
+        job.logs = job.logs.filter(x => x !== t)
+        job.target = null
+      } else job.leafQueue?.shift()
+    } else storageFallback(bot, ctx, job, kind)
   }).finally(() => { ctx.deforestFlight = null })
+}
+
+// Storage ladder (h0lo.69): chests and crafting are a convenience, never a
+// precondition. Past the chest rungs the harvest stays in the pack as logs,
+// and a full pack piles it at the area centre; the clearing goes on.
+function storageFallback(bot, ctx, job, why) {
+  if (!job.noStorage) console.log(`deforest storage rung=logs why=${why}`)
+  job.noStorage = true
+  job.room = null
+  job.chestSpot = null
+  job.chestNeeded = false
+  clearGoal(bot, ctx)
+}
+
+function pileTick(bot, ctx, job, now) {
+  if (job.pileOff || bot.inventory.selectedItem) return false
+  const names = new Set([...job.wood, ...[...job.wood].map(plankFor)])
+  const stacks = [...names].map(name => ({ name, amount: count(bot, name) - (job.base.get(name) || 0) })).filter(s => s.amount > 0)
+  if (!stacks.length) return false
+  const c = job.center
+  if (bot.entity.position.xzDistanceTo(c) > 3 && walk(bot, ctx, job, c, 2, 'deforest:pile', now, new goals.GoalNearXZ(c.x, c.z, 2))) return true
+  clearGoal(bot, ctx)
+  run(bot, ctx, job, 'pile', async (active) => {
+    for (const { name, amount } of stacks) {
+      if (!active()) return
+      const before = count(bot, name)
+      await bot.toss(bot.registry.itemsByName[name].id, null, amount)
+      const n = Math.max(0, before - count(bot, name))
+      job.piled += n
+      console.log(`deforest storage rung=pile item=${name} n=${n}`)
+    }
+  })
+  return true
 }
 
 function surveyTick(bot, ctx, job, now) {
@@ -282,7 +329,7 @@ function dropTick(bot, ctx, job, now) {
 function placeChest(bot, ctx, job, chest, now) {
   const tried = job.triedSpots || (job.triedSpots = new Set())
   const p = job.chestSpot || (job.chestSpot = tried.size < PLACE_ATTEMPTS && findChestSpot(bot, ctx, tried))
-  if (!p) { finish(bot, ctx, job, 'no safe reachable chest spot; keeping the planks'); return }
+  if (!p) { storageFallback(bot, ctx, job, 'chest-spot'); return }
   const reject = () => {
     tried.add(String(p))
     job.chestSpot = null
@@ -371,14 +418,14 @@ function bufferForStorage(bot, ctx, job, room) {
 
 function provision(bot, ctx, job, planks, now) {
   if (job.newChests >= NEW_CHESTS_PER_BATCH) {
-    finish(bot, ctx, job, 'new chests could not take the harvest; keeping the planks')
+    storageFallback(bot, ctx, job, 'new-chests')
     return
   }
   const chest = bot.inventory.items().find(item => item.name === 'chest')
   if (chest) { placeChest(bot, ctx, job, chest, now); return }
   const room = job.room
   if (room?.storageCraftBlocked) {
-    if (!bufferForStorage(bot, ctx, job, room)) finish(bot, ctx, job, 'no room to craft storage; keeping the inventory')
+    if (!bufferForStorage(bot, ctx, job, room)) storageFallback(bot, ctx, job, 'craft-room')
     return
   }
   const craft = require('./craft')
@@ -393,11 +440,11 @@ function provision(bot, ctx, job, planks, now) {
   if (total < need) {
     if (room && convertStorageWood(bot, ctx, job, room)) return
     if (room?.triedWood.size && bufferForStorage(bot, ctx, job, room)) return
-    if (room) finish(bot, ctx, job, 'no room or materials to make storage; keeping the inventory')
+    if (room) storageFallback(bot, ctx, job, 'materials')
     else if ((job.logs.length || job.survey.length) && bot.inventory.emptySlotCount() >= 2) {
       job.batch = 0 // collect more of the ordered clearing before trying again
       clearGoal(bot, ctx)
-    } else finish(bot, ctx, job, `need ${need} harvested planks for storage; keeping the planks`)
+    } else storageFallback(bot, ctx, job, `planks<${need}`)
     return
   }
   if (table && !craft.tableUsable(bot, table.block, table.pos)) {
@@ -411,7 +458,7 @@ function provision(bot, ctx, job, planks, now) {
   clearGoal(bot, ctx)
   if (!table && carriedTable) {
     job.tableTries = (job.tableTries || 0) + 1
-    if (job.tableTries > PLACE_ATTEMPTS) { finish(bot, ctx, job, 'no safe reachable crafting table'); return }
+    if (job.tableTries > PLACE_ATTEMPTS) { storageFallback(bot, ctx, job, 'table-spot'); return }
     run(bot, ctx, job, 'crafting table placement', async (active) => {
       const placed = await tables.tableFor(bot, ctx, {
         local: true, active: () => active() && !job.paused, allowDig: false,
@@ -423,7 +470,7 @@ function provision(bot, ctx, job, planks, now) {
   const name = table ? 'chest' : 'crafting_table'
   const tailored = storageRecipe(bot, name, table?.block, pack)
   if (!tailored) {
-    finish(bot, ctx, job, `no usable recipe for ${name}; keeping the planks`)
+    storageFallback(bot, ctx, job, `recipe-${name}`)
     return
   }
   const before = count(bot, name)
@@ -453,9 +500,12 @@ function capacityTick(bot, ctx, job, now) {
   // safeCraft clears the player cursor, which can drop it when the pack has
   // no room. A stale cursor must never be cleared to start bulk storage.
   if (bot.inventory.selectedItem) {
-    finish(bot, ctx, job, 'inventory cursor occupied; keeping the inventory')
+    if (job.cursorTried) { storageFallback(bot, ctx, job, 'cursor'); return }
+    job.cursorTried = true
+    run(bot, ctx, job, 'cursor', async () => { await restoreStorageCursor(bot, bot.inventory) })
     return
   }
+  job.cursorTried = false
   const room = job.room || (job.room = { chestIndex: 0, triedWood: new Set() })
   const at = job.storage[room.chestIndex]
   if (!at) {
@@ -504,7 +554,7 @@ function capacityTick(bot, ctx, job, now) {
       try { await require('./craft').syncInventory(bot) } catch (_) { /* use the observed pack */ }
     }
     if (cursorUnresolved) {
-      if (valid()) finish(bot, ctx, job, 'chest transfer could not be verified')
+      if (valid()) room.chestIndex++
       return
     }
     for (const [name, { before, amount }] of transfers) {
@@ -537,11 +587,16 @@ function capacityTick(bot, ctx, job, now) {
 }
 
 function bankTick(bot, ctx, job, now) {
+  if (job.noStorage) { // logs rung: keep the harvest raw in the pack
+    job.batch = 0
+    if (!job.logs.length && !job.survey.length) endPass(bot, ctx, job, now)
+    return
+  }
   for (const name of job.wood) {
     const logs = count(bot, name) - (job.base.get(name) || 0)
     if (logs <= 0) continue
     const recipe = plankRecipe(bot, name)
-    if (!recipe) { finish(bot, ctx, job, `no recipe for ${name}`); return }
+    if (!recipe) continue // that wood stays as logs
     if (bot.inventory.emptySlotCount() < 1) { capacityTick(bot, ctx, job, now); return }
     clearGoal(bot, ctx)
     run(bot, ctx, job, 'craft', async (active) => {
@@ -607,11 +662,13 @@ function tick(bot, ctx, now) {
   job.paused = false
   if (job.pickup) { dropTick(bot, ctx, job, now); return }
   if (job.room) { capacityTick(bot, ctx, job, now); return }
+  if (job.noStorage && bot.inventory.emptySlotCount() < 2 && pileTick(bot, ctx, job, now)) return
   if (job.batch >= BATCH_LOGS || (!job.logs.length && !job.survey.length) || (job.batch && bot.inventory.emptySlotCount() < 2)) {
     bankTick(bot, ctx, job, now)
     return
   }
-  if (bot.inventory.emptySlotCount() < 2) { capacityTick(bot, ctx, job, now); return }
+  // Pile rung empty (nothing of ours to drop): cut on, drops count as missed.
+  if (!job.noStorage && bot.inventory.emptySlotCount() < 2) { capacityTick(bot, ctx, job, now); return }
   if (!job.logs.length) { surveyTick(bot, ctx, job, now); return }
   if (now - (job.progressAt ??= now) >= PROGRESS_MS) {
     job.progressAt = now

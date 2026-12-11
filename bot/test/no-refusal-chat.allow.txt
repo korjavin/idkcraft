@@ -65,10 +65,6 @@ behaviours/deep.js	'cannot get back to the shaft'
 behaviours/deep.js	'no safe ground for the shaft'
 behaviours/deep.js	'no safe way down here'
 behaviours/deep.js	`failed:${reason || 'unknown'}`
-behaviours/deforest.js	'no room or materials to make storage; keeping the inventory'
-behaviours/deforest.js	'no room to craft storage; keeping the inventory'
-behaviours/deforest.js	'no safe reachable chest spot; keeping the planks'
-behaviours/deforest.js	'no safe reachable crafting table'
 behaviours/deliver.js	`I can't see you — I'm at ${atPos(bot)} with your ${what}; come closer`
 behaviours/deliver.js	`can't reach ${ps.name} — holding your ${what}`
 behaviours/flat.js	'cannot reach the square'
@@ -157,8 +153,6 @@ llm-orders.js	`plan stopped at ${label(o.steps[o.i])}: ${why || 'failed'}`
 metrics.js	'Recovery menu (ef3 stuck episodes) by primitive, choice source and outcome (chosen|done|failed|gave-up)'
 metrics.js	'Sandboxed skill runs by skill and outcome (done|failed|skill-timeout|skill-error)'
 orders.js	"Can't find a way to my target"
-orders.js	"I can't see the whole clearing — come closer"
-orders.js	"I can't see you — come closer"
 orders.js	'nothing to share'
 orders.js	`can't bring ${name} — ores and logs only`
 orders.js	`can't craft ${name} now`
