@@ -1463,7 +1463,10 @@ function build(bot, ctx, target, state, acquireMaterial) {
       // h0lo.56: farmland is tilled from outside the field ring, never from tilled ground;
       // h0lo.58: the field's fence/gate ring is set from the stand one out (fieldStance d=1)
       const st = cell.kind === 'farmland' || (cell.phase === 'field' && (cell.kind === 'fence' || cell.kind === 'gate')) ? require('../farm-plan').fieldStance(ctx.home, p, (s) => require('../farm-plan').standable(bot, s)) : null
-      const goal = st ? new goals.GoalBlock(st.x, st.y, st.z)
+      // h0lo.61: after an occluded pour the next rim cell is the stand (see useCell)
+      const ws = cell.kind === 'water' && ctx.buildWaterStand ? POUR_RIM[(ctx.buildWaterStand - 1) % POUR_RIM.length] : null
+      const goal = ws ? new goals.GoalBlock(p.x + ws[0], p.y + 1, p.z + ws[1])
+        : st ? new goals.GoalBlock(st.x, st.y, st.z)
         : cell.kind === 'door' && ctx.home.v === 2
         ? new goals.GoalNearXZ(p.x, p.z - 2, 1)
         : cell.kind === 'clear' // a dig, not a place: no face, no LOS (dig 'auto')
@@ -1625,6 +1628,8 @@ function build(bot, ctx, target, state, acquireMaterial) {
 
 // The bucket ray has to hit a face bordering the pit. Check the floor
 // first, then the sides for a close stand where the rim hides the bottom.
+// Rim stands around the pit (feet one above the pit cell), sides first.
+const POUR_RIM = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]]
 function waterPourAim(bot, p) {
   const pos = bot.entity.position
   const eye = new Vec3(pos.x, pos.y + (bot.entity.eyeHeight ?? 1.62), pos.z)
@@ -1658,6 +1663,13 @@ function useCell(bot, ctx, idx, p, item, cell) {
         const aim = waterPourAim(bot, p)
         // A shallow ray hits the rim and pours above the field, where the
         // bucket refill can scoop it right back up.
+        if (!aim && (ctx.buildWaterStand | 0) < POUR_RIM.length) {
+          // h0lo.61: occluded from this stand: re-approach from the next rim cell, no strike
+          ctx.buildWaterStand = (ctx.buildWaterStand | 0) + 1
+          ctx.buildGoalIdx = -1
+          console.log(`build water pour occluded at ${p.x},${p.y},${p.z} -> rim stand ${ctx.buildWaterStand}/${POUR_RIM.length}`)
+          return
+        }
         if (!aim) throw new Error('water-pit-occluded')
         await bot.lookAt(aim, true)
         await bot.activateItem()

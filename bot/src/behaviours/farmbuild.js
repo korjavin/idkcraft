@@ -321,6 +321,7 @@ function run(bot, ctx) {
       const wk = cellKey(fb, plan0[wi])
       if (Array.isArray(fb.gapKeys)) fb.gapKeys = fb.gapKeys.filter((k) => k !== wk) // else syncGaps re-skips it
       view.buildSkip = (view.buildSkip || []).filter((i) => i !== wi)
+      view.buildWaterStand = 0 // every rim stand again
     }
     // h0lo.57: an unloaded cell is unread, not dug (prod: a far bot requeued its done farm at 0/199)
     const dug = loadedOwed(bot, fb, view)
