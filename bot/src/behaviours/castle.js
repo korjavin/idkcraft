@@ -501,7 +501,7 @@ function castleMilestone(bot, ctx, done, total, now = Date.now()) {
   while (r.length > 2 && now - r[1].at >= RATE_WINDOW_MS) r.shift()
   const tenth = Math.floor((done / total) * 10)
   if (typeof ctx.castleTenthSaid === 'number' && tenth > ctx.castleTenthSaid) {
-    try { bot.chat(`castle ${tenth * 10}% built (${done}/${total})`) } catch (_) { /* chat best-effort */ }
+    try { bot.chat(`${blueprint.nounOf(ctx.castle && ctx.castle.blueprintVersion)} ${tenth * 10}% built (${done}/${total})`) } catch (_) { /* chat best-effort */ }
   }
   if (typeof ctx.castleTenthSaid !== 'number' || tenth > ctx.castleTenthSaid) ctx.castleTenthSaid = tenth
 }
@@ -944,6 +944,7 @@ function kindsOf(rot, version) {
 // unloaded}; {pause: true} when opts.scan ran out of budget (the search
 // resumes it). opts.strict: an unloaded column refuses (the search);
 // without it it passes (the speaker stands there, the walk loads it).
+const BUILD_TOP = 319
 function siteEval(bot, site, rot, version, opts = {}) {
   const { w, d } = blueprint.siteDimensions(rot | 0, version)
   const core = coreOf(rot, version)
@@ -960,6 +961,8 @@ function siteEval(bot, site, rot, version, opts = {}) {
   }
   tops.sort((a, b) => a - b)
   const sy = tops.length ? tops[tops.length >> 1] + 1 : site.y
+  // h0lo.67: a tall structure must top out under the build limit (shortcut: overworld 319; read the dimension height if nether/end builds come).
+  if (sy + blueprint.siteTop(version) - 2 > BUILD_TOP) return { y: sy, bad: `it would rise past the build limit (y ${BUILD_TOP})`, why: 'uneven' }
   const budget = Math.round(earthBudget(w, d) * (opts.share || 1)) // share < 1: the search's near-level first pass
   let n = 0
   let moved = 0
@@ -2494,6 +2497,8 @@ function reportPrepWait(bot, st, c, reason, local) {
 const LITTER_BOX_BASE = 2000000
 const LITTER_BAND_BASE = 2200000
 const LITTER_BELOW = blueprint.NIGHT_BAND_BELOW
+// Y slots per litter column: 40 for every castle (keys unchanged); a lighthouse's taller box needs more (h0lo.67).
+function litterStride(st) { return Math.max(40, blueprint.siteTop(st && st.blueprintVersion) + LITTER_BELOW + 1) }
 // Scaffold names (body.js scafoldingBlocks = dirt + castle.STONE_ITEMS;
 // recover/flat pillars dirt/cobble): never grass, snow, beds, chests, doors.
 const SCAFFOLD_MATS = new Set([...flat.PILLAR_MATS, ...blueprint.STONE_ITEMS])
@@ -2711,7 +2716,7 @@ const fmtCounts = (o) => `{${Object.entries(o).sort((a, b) => b[1] - a[1]).map((
 function litterCell(st, d, x, y, z) {
   const R = blueprint.apronR(st.blueprintVersion)
   const dx = x - st.site.x, dy = y - st.site.y, dz = z - st.site.z
-  return { x, y, z, kind: 'air', dy, idx: LITTER_BAND_BASE + ((dx + R) * (d + 2 * R) + (dz + R)) * 40 + dy + LITTER_BELOW }
+  return { x, y, z, kind: 'air', dy, idx: LITTER_BAND_BASE + ((dx + R) * (d + 2 * R) + (dz + R)) * litterStride(st) + dy + LITTER_BELOW }
 }
 // Slice s: 0 = the fence band, s >= 1 = the x-strip site.x - R + s - 1 of
 // the grown box, top-down (a pillar sweeps from its top, so its lower
@@ -2804,7 +2809,7 @@ function litterTargets(bot, ctx, st, now) {
         // the bot placed it this session (trackPlaced), never the owner's.
         const ownCobble = n === 'cobblestone' && (!st.upgrade || placed.has(k))
         if (ownCobble || (placed.has(k) && NATURAL_SOLID.has(n))) {
-          list.push({ x, y, z, kind: 'air', dy, idx: LITTER_BOX_BASE + (dx * d + dz) * 40 + dy })
+          list.push({ x, y, z, kind: 'air', dy, idx: LITTER_BOX_BASE + (dx * d + dz) * litterStride(st) + dy })
         }
       }
     }
@@ -2910,8 +2915,9 @@ function bandOf(st, idx) {
   const { w, d } = blueprint.siteDimensions(st.rot | 0, st.blueprintVersion)
   const R = blueprint.apronR(st.blueprintVersion)
   const t = idx - LITTER_BAND_BASE
-  const dy = (t % 40) - LITTER_BELOW
-  const q = (t - (t % 40)) / 40
+  const S = litterStride(st)
+  const dy = (t % S) - LITTER_BELOW
+  const q = (t - (t % S)) / S
   const dz = (q % (d + 2 * R)) - R
   const dx = (q - (dz + R)) / (d + 2 * R) - R
   if (dy > blueprint.siteTop(st.blueprintVersion) || dx >= w + R || dz >= d + R) return null
@@ -2923,8 +2929,9 @@ function boxOf(st, idx) {
   if (!(idx >= LITTER_BOX_BASE && idx < LITTER_BAND_BASE)) return null
   const { w, d } = blueprint.siteDimensions(st.rot | 0, st.blueprintVersion)
   const t = idx - LITTER_BOX_BASE
-  const dy = t % 40
-  const q = (t - dy) / 40
+  const S = litterStride(st)
+  const dy = t % S
+  const q = (t - dy) / S
   const dz = q % d
   const dx = (q - dz) / d
   if (dx < 0 || dx >= w || dz < 0 || dz >= d || dy < 0 || dy > blueprint.siteTop(st.blueprintVersion)) return null
@@ -3474,7 +3481,7 @@ function markComplete(bot, st) {
   if (st.phase === 'complete') return
   st.phase = 'complete'
   delete st.upgrade // the relay (g0z.48) ends where the build does
-  try { bot.chat(`castle done at ${st.site.x} ${st.site.y} ${st.site.z}`) } catch (_) { /* chat best-effort */ }
+  try { bot.chat(blueprint.isLighthouse(st.blueprintVersion) ? `lighthouse done at ${st.site.x} ${st.site.y} ${st.site.z}` : `castle done at ${st.site.x} ${st.site.y} ${st.site.z}`) } catch (_) { /* chat best-effort */ }
 }
 // Maintenance counts (tidy log / repair reply): floor holes, interior
 // clutter, missing plan cells.
@@ -4005,7 +4012,8 @@ function progress(bot, st, cells, ctx) {
   else if (!gapAway && lost.length) console.log(`castle regress ${n} missing=${lost.slice(0, 10).map((c) => `${c.kind}@${c.x},${c.y},${c.z}`).join(' ')}`)
   if (ctx.castleProgressLog !== n) {
     ctx.castleProgressLog = n
-    console.log(`castle ${n}/${total}`)
+    console.log(`castle ${n}/${total}`) // prod-score reads this prefix
+    if (blueprint.isLighthouse(st.blueprintVersion)) console.log(`lighthouse ${n}/${total}`)
   }
 }
 

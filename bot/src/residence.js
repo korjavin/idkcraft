@@ -322,7 +322,7 @@ function wanted(ctx) {
   const st = ctx.castle
   const on = module.exports.RESIDENCE_CASTLE === true
   const isCastle = !!h && h.kind === 'castle'
-  if (on && st && st.site && st.phase === 'complete' && st.blueprintVersion >= 2) {
+  if (on && st && st.site && st.phase === 'complete' && st.blueprintVersion >= 2 && !castle.isLighthouse(st.blueprintVersion)) {
     // Edge, not level (01-review): adopted once (st.residence, persisted),
     // a later 'build here' stands until a new castle completes.
     return (isCastle && sameCastle(h, st)) || st.residence ? undefined : castleHome(st)
@@ -346,7 +346,7 @@ function nightHome(ctx, pos) {
     if (h && h.built === true) return h
     const own = ctx.castle && ctx.castle.phase === 'complete' ? ctx.castle : null
     const st = own || ctx.peerCastle
-    if (!st || !st.site || st.phase !== 'complete' || !(st.blueprintVersion >= 2)) return h
+    if (!st || !st.site || st.phase !== 'complete' || !(st.blueprintVersion >= 2) || castle.isLighthouse(st.blueprintVersion)) return h // h0lo.67: no residence layout
     const a = h && h.site ? h.site : pos
     if (!a || typeof a.x !== 'number' || Math.hypot(a.x - st.site.x, a.z - st.site.z) > NIGHT_CASTLE_RANGE) return h
     if (!sameCastle(ctx.nightCastle, st)) ctx.nightCastle = castleHome(st)

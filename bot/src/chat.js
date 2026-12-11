@@ -383,7 +383,7 @@ function fixTypo(msg) {
   console.log(`chat typo "${msg}" -> "${hits[0]}"`)
   return hits[0]
 }
-const OWNER_ORDER = /^(?:stop|follow me|go work|free|lead anyway|come home|go home|go castle|build here|build farm|build castle(?: \d+)?|castle(?: .*)?|find me(?: .*)?|flat(?: .*)?|make flat(?: .*)?|flatten(?: .*)?|deforest(?: \d+)?|reforest(?: \d+)?|share|bring me(?: .*)?|make(?: .*)?|craft(?: .*)?)$/
+const OWNER_ORDER = /^(?:stop|follow me|go work|free|lead anyway|come home|go home|go castle|build here|build farm|build castle(?: \d+)?|build lighthouse(?: \d+)?|castle(?: .*)?|lighthouse(?: (?:stop|go|forget|repair|tidy))?|find me(?: .*)?|flat(?: .*)?|make flat(?: .*)?|flatten(?: .*)?|deforest(?: \d+)?|reforest(?: \d+)?|share|bring me(?: .*)?|make(?: .*)?|craft(?: .*)?)$/
 // vf8e.17: the `do <step> [count]` grammar. Only grammar-shaped lines take
 // the deterministic verb (a valid one replaces the running plan through
 // installPlan); anything else starting with `do ` (`do you have coal`)
@@ -443,6 +443,8 @@ function handleChat(bot, ticker, username, message, senderUuid) {
     msg = addr[2]
   }
   msg = fixTypo(msg)
+  // h0lo.67: the lighthouse is a castle project; its status/forget/stop words are the castle's.
+  if (/^lighthouse(?: (?:stop|go|forget|repair|tidy))?$/.test(msg)) msg = 'castle' + msg.slice('lighthouse'.length)
   // Puppet sessions (idkcraft-jlw7): the only incoming-chat tag — session
   // review tells from=IdkTester apart from live players. No metric label.
   console.log(`chat from=${playerName} msg=${msg}`)
@@ -456,7 +458,7 @@ function handleChat(bot, ticker, username, message, senderUuid) {
   const lctx = bot._tickerCtx
   // Peer bots (v1/v2 hear each other's lines) never spend a call.
   const peerBot = worker.botNames().includes(username)
-  if (!addr && /^build castle(?: \d+)?$/.test(msg) && (fleet.role(bot) === 'listener' || peerBot)) {
+  if (!addr && /^build (?:castle|lighthouse)(?: \d+)?$/.test(msg) && (fleet.role(bot) === 'listener' || peerBot)) {
     console.log(`castle order cmd="${msg}" by=${playerName} ignored=${peerBot ? 'peer-bot' : 'fleet-listener'}`)
     return
   }
@@ -618,7 +620,7 @@ function handleChat(bot, ticker, username, message, senderUuid) {
     } else bot.chat('building a farm')
     ctx.farmBuild = { ...(fb || {}), ordered: true }
     if (ticker) ticker.work('farm')
-  } else if (/^build castle(?: \d+)?$/.test(msg) || msg === 'castle' || msg.startsWith('castle ') || msg === 'repair') {
+  } else if (/^build (?:castle|lighthouse)(?: \d+)?$/.test(msg) || msg === 'castle' || msg.startsWith('castle ') || msg === 'repair') {
     if (!ownerOk) return
     const reply = castleChat(bot, ticker, playerName, msg === 'repair' ? 'castle repair' : msg, !addr && !peerBot)
     console.log(`castle order cmd="${msg}" by=${playerName} reply="${reply || ''}"`)
@@ -880,7 +882,7 @@ function startCastle(ticker, site, rot, announce, v = blueprint.BLUEPRINT_VERSIO
   ticker.setCastle({ site, rot, blueprintVersion: v, phase: 'prep', blocked: {}, parked: false, announce })
   ticker.work()
   const n = blueprint.blueprintOf(v).PLAN.filter((c) => blueprint.isPlaceTarget(c.kind)).length
-  return `castle at ${at(site)}, ~${n} blocks, this will take many hours; I work while someone is online (or autonomous on)`
+  return `${blueprint.nounOf(v)} at ${at(site)}, ~${n} blocks, this will take many hours; I work while someone is online (or autonomous on)`
 }
 
 function fleetSiteGuard(ctx, saved, site, rot, version) {
@@ -1101,13 +1103,17 @@ function castleChat(bot, ticker, playerName, cmd, broadcast) {
   if (broadcast && cmd === 'castle forget') ctx.castleForgetAt = Date.now()
   memory.syncFleetCastle(bot, ctx, leavingAway)
   const st = ctx.castle
-  const scale = /^build castle(?: (\d+))?$/.exec(cmd)
+  const scale = /^build (castle|lighthouse)(?: (\d+))?$/.exec(cmd)
   if (scale) {
-    const pct = Number(scale[1] || 0) // N = percent growth of every dimension
-    if (pct > blueprint.MAX_SCALE_PCT) return `castle scale is 0..${blueprint.MAX_SCALE_PCT} percent`
+    const tower = scale[1] === 'lighthouse'
+    const n = Number(scale[2] || (tower ? blueprint.LIGHTHOUSE_DEFAULT : 0)) // castle: percent growth; lighthouse: height
+    if (tower && (n < blueprint.LIGHTHOUSE_MIN || n > blueprint.LIGHTHOUSE_MAX)) return `lighthouse height is ${blueprint.LIGHTHOUSE_MIN}..${blueprint.LIGHTHOUSE_MAX}`
+    if (!tower && n > blueprint.MAX_SCALE_PCT) return `castle scale is 0..${blueprint.MAX_SCALE_PCT} percent`
+    const v = tower ? blueprint.lighthouseVersion(n) : blueprint.scaledVersion(blueprint.BLUEPRINT_VERSION, n)
     if (ctx.fleetCastleAway) return 'my fleet castle is unavailable here; say castle forget to leave it'
+    if (st && blueprint.isLighthouse(st.blueprintVersion)) return `I already have a lighthouse at ${at(st.site)} — say lighthouse forget first`
     if (st) return `I already have a castle at ${at(st.site)} — say castle forget first`
-    if (broadcast && fleet.role(bot) === 'member') return orderFleetCastle(bot, ctx, ticker, playerName, blueprint.scaledVersion(blueprint.BLUEPRINT_VERSION, pct))
+    if (broadcast && fleet.role(bot) === 'member') return orderFleetCastle(bot, ctx, ticker, playerName, v)
     clearPendingSearch(ctx)
     const speakerEntry = worker.players(bot)[playerName]
     const speaker = speakerEntry && speakerEntry.entity
@@ -1115,7 +1121,6 @@ function castleChat(bot, ticker, playerName, cmd, broadcast) {
     if (!pos || typeof pos.x !== 'number') return "I can't see you, come closer"
     // The spot in front of the speaker first; else the bot searches the
     // nearest one itself (g0z.19), sliced over ticks by advancePendingSearch.
-    const v = blueprint.scaledVersion(blueprint.BLUEPRINT_VERSION, pct)
     const { site, rot } = castleSite(pos, speaker.yaw, v)
     const home = overlapsHome(ctx.home, site, rot, v)
     const r = home ? null : castleMod.siteEval(bot, site, rot, v)
@@ -1177,9 +1182,9 @@ function castleChat(bot, ticker, playerName, cmd, broadcast) {
     // g0z.56: a complete castle reports its damage by kind, not the
     // per-kind laid counts (the relay re-lays exactly these cells).
     const dmg = st.phase === 'complete' ? damageOf(by) : null
-    if (dmg) return `castle at ${at(st.site)}: ${pct}%, ${dmg.line}; ${tail}`
+    if (dmg) return `${blueprint.nounOf(st.blueprintVersion)} at ${at(st.site)}: ${pct}%, ${dmg.line}; ${tail}`
     const parts = Object.entries(by).map(([k, e]) => `${k} ${e.done}/${e.total}`).join(', ')
-    return `castle at ${at(st.site)}: ${pct}% (${parts}); ${tail}`
+    return `${blueprint.nounOf(st.blueprintVersion)} at ${at(st.site)}: ${pct}% (${parts}); ${tail}`
   }
   if (cmd === 'castle repair') {
     // g0z.56: owner-facing repair verb. The relay itself already runs on
