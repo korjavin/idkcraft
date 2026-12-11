@@ -410,7 +410,10 @@ function blockCell(ctx, st, c, why, now) {
     : why === 'protected'
       ? PROTECTED_MAX_TRIES
       : (isLitter && why === 'unreachable')
-        ? LITTER_MAX_TRIES
+        // h0lo.44 (prod bot5 on the deck: 46 litter fails, 50 s each): on the
+        // shared site one unreachable retires it for this body only (per-bot
+        // st.blocked); a bot on the open side still sweeps it.
+        ? (st.fleetProject ? 1 : LITTER_MAX_TRIES)
         : MAX_HOLE_TRIES
   const n = why === 'protected' ? (e.prot | 0) : e.tries
   // Lava (owner 2026-11-12) is a world condition, not a failed lay: nothing is

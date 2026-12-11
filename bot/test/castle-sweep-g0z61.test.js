@@ -338,6 +338,13 @@ describe('g0z.61 own blocks, players, idx', () => {
     assert.equal(st.blocked[k].tries, 3)
     assert.equal(st.blocked[k].retired, true)
   })
+  it('fleet litter unreachable retires for this body on the first fail (h0lo.44)', () => {
+    const st = { ...st3(), fleetProject: 1 }
+    const ctx = { castle: st }
+    const cell = { x: SITE.x + 2, y: SITE.y + 10, z: SITE.z + 2, kind: 'air', idx: castle.LITTER_BOX_BASE + 50 }
+    castle.blockCell(ctx, st, cell, 'unreachable', 1000000)
+    assert.equal(st.blocked[`3:${cell.idx}`].retired, true)
+  })
 })
 
 // Owner 2026-11-17: leftover scaffold of any material around the walls clears
