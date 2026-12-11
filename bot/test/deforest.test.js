@@ -623,6 +623,20 @@ test('bounds replacement chests when freshly placed chests cannot be opened', as
   assert.match(bot.chats.at(-1), /^deforest done — cut 2/)
 })
 
+test('the pile rung tosses only the harvest, never the starting logs and planks of the same wood', async () => {
+  const game = fixture({ storage: 'none' })
+  game.pack.oak_log = 20
+  game.bot.recipesFor = () => []
+  game.bot.recipesAll = () => []
+  fillPack(game, 0)
+  const tossed = tosser(game)
+  await complete(game.bot)
+  assert.ok(game.natural.every(p => game.bot.blockAt(p).name === 'air'))
+  assert.deepEqual(tossed, { oak_log: 2 })
+  assert.equal(game.pack.oak_log, 20)
+  assert.equal(game.pack.oak_planks, 12)
+})
+
 test('a chest that breaks mid-deposit is retried, then the next chest takes the harvest', async () => {
   const { bot, stored } = fixture()
   const openChest = bot.openChest
