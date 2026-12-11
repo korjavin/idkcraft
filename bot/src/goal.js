@@ -2024,7 +2024,8 @@ function failHolds(ctx, name, text, bot) {
     // unrelated facts can change while recovery is making progress.
     if (sf?.ownerOrder) {
       if (orderedWork(ctx)?.order !== sf.ownerOrder) return false
-      if (Date.now() - sf.at < WORK_DWELL_MS) return true
+      // h0lo.49: 90 s, 3, 6, then 12 min cap per repeat of the same failure.
+      if (Date.now() - sf.at < WORK_DWELL_MS * 2 ** Math.min((sf.n || 1) - 1, 3)) return true
       if (!sf.status.startsWith('failed:no-effect-')) return false
     }
     // Nothing workable (failed:idle, any step): yield for IDLE_RETRY_MS
@@ -2871,7 +2872,10 @@ function menuNames(facts, bot, ctx, text) {
   // parked house, gather held, 1038/3460 ticks resting): explore for new
   // ground/resources instead, as the stranded branch does.
   try {
-    if (names.length === 1 && names[0] === 'rest' && facts && facts.time === 'day' && facts.home !== 'built' &&
+    // h0lo.49: a built home with no castle in progress too (rest-only after held failures idled bot5);
+    // a castle still building keeps rest for the material branch below.
+    if (names.length === 1 && names[0] === 'rest' && facts && facts.time === 'day' &&
+      (facts.home !== 'built' || !ctx?.castle || ctx.castle.phase === 'complete') &&
       (facts.player === 'none' || houseSiteActive(ctx)) && !nightHurt(facts) && registered('explore') && !failHolds(ctx, 'explore', text, bot)) names.unshift('explore')
   } catch (_) { /* fallback best-effort */ }
   // h0lo.40: a daytime rest-only menu while the castle waits on material
@@ -3150,7 +3154,8 @@ function recordOutcome(bot, ctx, facts, prev, status, finished, text) {
           rec.n = (old && old.status === status && old.sig === sig) ? (old.n || 1) + 1 : 1
         }
       }
-      if (rec.n == null && String(status).startsWith('failed:no-effect-')) rec.n = old && old.status === status ? (old.n || 1) + 1 : 1
+      // h0lo.49: a repeating owner-order failure counts too, so its retry clock escalates.
+      if (rec.n == null && (rec.ownerOrder || String(status).startsWith('failed:no-effect-'))) rec.n = old && old.status === status ? (old.n || 1) + 1 : 1
       ctx.stepFail[prev] = rec
       // dlpo: same-day park — N fails of one kind park it for the day
       // (counts, not time). Unstamped failures stay time-held only. Only

@@ -493,6 +493,11 @@ describe('rest anchor noPath (h0lo.40)', () => {
       ctx.restAnchorFail.until = 0
       rest(bot, ctx, null, {})
       assert.equal(bot.calls.setGoal, 3, 'hold is bounded: walks again after it')
+      // h0lo.49: the same anchor failing again doubles the stand-in-place hold
+      ctx.stepStatus = 'running'
+      rest(bot, ctx, null, {})
+      assert.equal(ctx.restAnchorFail.n, 2)
+      assert.ok(ctx.restAnchorFail.until - Date.now() > 30000, 'second hold escalates')
       // a player-relative stroll failing is not the anchor's failure
       ctx.restAnchorFail = null
       rest(bot, ctx, { id: 7, username: 'P', position: pos(102, 64, 100) }, {})

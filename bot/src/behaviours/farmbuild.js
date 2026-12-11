@@ -87,6 +87,7 @@ const FAR_CASTLE = 128
 const SITE_WALK_IDLE = 30
 const SITE_WALK_FAILS = 3
 const STALL_MS = 30 * 60 * 1000
+const UNREACH_KEEP = 2
 const SITE_COOLDOWN_MS = 5 * 60 * 1000
 const chunkKey = (x, z) => `${x >> 4},${z >> 4}`
 function walkToUnloaded(bot, fb, r) {
@@ -162,7 +163,7 @@ function run(bot, ctx) {
     fb.stallTick = now
     // a far bot reads an unloaded site as 0 done: only time spent with the site loaded counts
     const loaded = !!bot.blockAt(new Vec3(fb.site.x, fb.site.y, fb.site.z))
-    if (fb.stallDone == null || done > fb.stallDone) { fb.stallDone = done; fb.stallRun = 0 }
+    if (fb.stallDone == null || done > fb.stallDone) { fb.stallDone = done; fb.stallRun = 0; fb.unreachN = 0 }
     else if (loaded && (fb.stallRun = (fb.stallRun || 0) + dt) > STALL_MS) {
       // a farm at least half raised is kept (its last stuck cells are left), never
       // relocated (prod bot2 2026-11-20: 198/199 dropped for a new 0/279 plot)
@@ -215,9 +216,14 @@ function run(bot, ctx) {
   // An unreachable self-picked site is dropped like a stalled one (the owner's spot is kept).
   // A started site (any cell ever done) is kept: the step fails, the farm is not dropped
   // (prod bot4 2026-11-20: 125/199 dropped from 423 blocks away after exploring).
+  // h0lo.49: a started site under half raised is kept for UNREACH_KEEP tries, then re-picked.
   if (!fb.at && failReason(ctx.stepStatus) === 'cannot-reach-site' && fb.stallDone > 0) {
-    console.log(`farm site unreachable ${fb.site.x},${fb.site.y},${fb.site.z} started=${fb.stallDone} -> keeping it for the next try`)
-    return
+    fb.unreachN = (fb.unreachN || 0) + 1
+    const total = build.houseProgress(bot, fb).total
+    if (fb.unreachN < UNREACH_KEEP || (total > 0 && fb.stallDone >= total * 0.5)) {
+      console.log(`farm site unreachable ${fb.site.x},${fb.site.y},${fb.site.z} started=${fb.stallDone} n=${fb.unreachN} -> keeping it for the next try`)
+      return
+    }
   }
   if (!fb.at && failReason(ctx.stepStatus) === 'cannot-reach-site') {
     console.log(`farm site unreachable ${fb.site.x},${fb.site.y},${fb.site.z} -> re-picking`)

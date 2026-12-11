@@ -199,8 +199,11 @@ function rest(bot, ctx, target, state) {
   if (v2 && ctx.restAnchorWalk && !sameAnchor(ctx.restAnchorWalk) && /^roam/.test(String(ctx.lastGoalKey || ''))) require('./util').clearGoal(bot, ctx)
   if (v2 && ctx.lastPathStatus === 'noPath' && sameAnchor(ctx.restAnchorWalk) &&
       /^roam-back:/.test(String(ctx.lastGoalKey || ''))) {
-    ctx.restAnchorFail = { x: site.x, y: site.y, z: site.z, until: now + ANCHOR_HOLD_MS }
-    console.log(`rest anchor unreachable: re-pick, standing <=${ANCHOR_HOLD_MS / 1000}s`)
+    // h0lo.49: a repeat on the same anchor stays in place for a doubling hold before walking it again.
+    const n = sameAnchor(ctx.restAnchorFail) ? (ctx.restAnchorFail.n || 1) + 1 : 1
+    const hold = ANCHOR_HOLD_MS * 2 ** Math.min(n - 1, 5)
+    ctx.restAnchorFail = { x: site.x, y: site.y, z: site.z, until: now + hold, n }
+    console.log(`rest anchor unreachable: re-pick, standing in place <=${hold / 1000}s n=${n}`)
     if (ctx.step === 'rest' && !isFinished(ctx.stepStatus)) stepFailed(ctx, 'unreachable')
   }
   if (v2 && sameAnchor(ctx.restAnchorFail) && now < ctx.restAnchorFail.until) {
