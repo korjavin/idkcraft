@@ -344,6 +344,10 @@ describe('g0z.61 own blocks, players, idx', () => {
     const cell = { x: SITE.x + 2, y: SITE.y + 10, z: SITE.z + 2, kind: 'air', idx: castle.LITTER_BOX_BASE + 50 }
     castle.blockCell(ctx, st, cell, 'unreachable', 1000000)
     assert.equal(st.blocked[`3:${cell.idx}`].retired, true)
+    const far = { entity: { position: { x: cell.x + 0.5, y: cell.y - 20, z: cell.z + 0.5 } }, players: {} }
+    const near = { entity: { position: { x: cell.x + 1.5, y: cell.y, z: cell.z + 0.5 } }, players: {} }
+    assert.equal(castle.nextLitter(st, [cell], 2000000, far), null, 'retired out of reach')
+    assert.equal(castle.nextLitter(st, [cell], 2000000, near), cell, 'retired but now in reach')
   })
 })
 

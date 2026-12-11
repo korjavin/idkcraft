@@ -2849,7 +2849,8 @@ function nextLitter(st, list, now, bot = null, ctx = null) {
   const r2 = LITTER_PLAYER_R * LITTER_PLAYER_R
   const open = list.filter((o) => {
     const b = bl[bkey(st, o.idx)]
-    if (b && (b.retired || b.until > now)) return false
+    // h0lo.44: an unreachable-retired cell the body now reaches is fair game again.
+    if (b && (b.until > now || (b.retired && !(b.why === 'unreachable' && bot && inReach(bot, o))))) return false
     return !near.some((p) => (p.x - o.x - 0.5) ** 2 + (p.y - o.y - 0.5) ** 2 + (p.z - o.z - 0.5) ** 2 < r2)
   })
   if (!open.length) return null
