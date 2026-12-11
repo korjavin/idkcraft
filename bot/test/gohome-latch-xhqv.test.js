@@ -114,6 +114,29 @@ describe('xhqv per-night gohome latch', () => {
     assert.ok(lines.some((l) => l.startsWith('goal gohome latched for the night fails=2 status=failed:door-stuck')), 'latch logged')
   })
 
+  it('h0lo.48: stay failing not-inside twice latches gohome, shelter takes the night', async () => {
+    const bot = menuBot({ x: 195, y: 64, z: 195 })
+    const ctx = menuCtx()
+    const failStay = () => {
+      ctx.step = 'stay'
+      ctx.stepStatus = 'failed:not-inside'
+      ctx.stay = { phase: 'failed' }
+      const text = goal.goalText(goal.goalFacts(bot, ctx), ctx.home)
+      ctx.goalText = text
+      ctx.askedKey = `${text}\nfailed:not-inside`
+      return goal.decide(bot, ctx)
+    }
+    await quiet(async () => {
+      assert.equal((await failStay()).action, 'gohome', 'the first not-inside walks home again')
+      // gohome then ends 'done' (its arrival check passed): the count survives.
+      ctx.stepStatus = 'done'
+      ctx.gohome = { phase: 'done' }
+      await goal.decide(bot, ctx)
+      assert.equal(ctx.gohomeLatch.fails, 1, 'a done gohome keeps tonight\'s count')
+      assert.equal((await failStay()).action, 'shelter', 'the second latches gohome for the night')
+    })
+  })
+
   it('failures far apart never latch', async () => {
     const bot = menuBot({ x: 195, y: 64, z: 195 })
     const ctx = menuCtx()
