@@ -383,6 +383,29 @@ describe('unstick: owner orders get the same ladder (h0lo.73)', () => {
     }
   })
 
+  it('an XZ-only order goal (flat travel, unloaded castle entrance) also starts the ladder', async () => {
+    const xz = new goals.GoalNearXZ(4, 0, 1)
+    const f = fixture(() => { throw Error('no model') }, 'dirt', null, (g, m) => g === xz && m.canDig)
+    f.bot.pathfinder.goal = xz
+    order(f, 'flat', () => ({ parked: false }))
+    await ticks(f, unstick.NOPATH_TICKS + 4)
+    assert.equal(f.calls.esc.length, 0)
+    assert.equal(Math.floor(f.bot.entity.position.x), 4, JSON.stringify(f.calls.rungs))
+  })
+
+  it('a reissued order gets a fresh ladder budget', async () => {
+    delete process.env.LLM_ESCALATION
+    const f = fixture(() => ({ plan: [] }))
+    order(f, 'gocastle', () => ({ phase: 'walk' }))
+    await ticks(f, 15 + R)
+    assert.equal(f.calls.rungs.length, 4)
+    f.ctx.gocastle = { phase: 'walk' }
+    f.ctx.lastPathStatus = 'noPath'
+    f.bot.pathfinder.goal = new goals.GoalNear(4, 64, 0, 1)
+    await ticks(f, 15 + R)
+    assert.equal(f.calls.rungs.length, 8)
+  })
+
   it('a sealed order target ends the ladder without failing the stale work step or chatting', async () => {
     delete process.env.LLM_ESCALATION
     for (const [name, val] of ORDERS) {

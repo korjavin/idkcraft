@@ -2776,12 +2776,12 @@ function failMeet(bot, ctx, status) {
   ctx.shelterLeg = null
   try { bot.clearControlStates() } catch (_) { /* body best-effort */ }
   if (status === 'failed:cannot-seat') {
-    try { bot.chat('common room route blocked, back to work') } catch (_) { /* chat best-effort */ }
+    try { bot.chat('common room route blocked') } catch (_) { /* chat best-effort */ }
     console.log(`comehome ${status}`)
     return
   }
   if (exiting && status === 'failed:door-stuck') {
-    try { bot.chat('door jammed, back to work') } catch (_) { /* chat best-effort */ }
+    try { bot.chat('door jammed') } catch (_) { /* chat best-effort */ }
     console.log(`comehome ${status}`)
     return
   }

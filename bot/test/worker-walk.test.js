@@ -470,7 +470,7 @@ describe('guided far walk fallback byte-identity', () => {
     gocastle(directBot, directCtx)
     assert.equal(directCtx.gocastle, null, 'direct failure drops the order')
     assert.equal(directCtx.stepStatus, 'failed:cannot-reach-castle')
-    assert.deepEqual(directBot.chats, ['castle route blocked, back to work'])
+    assert.deepEqual(directBot.chats, ['castle route blocked'])
     // Guided: delegation starts, the 240 s total elapses, the same failure.
     const sends = []
     stubWorker({ sends, entity: { box: { position: pos(at.x + 5, 64, at.z + 5) } } })
@@ -482,7 +482,7 @@ describe('guided far walk fallback byte-identity', () => {
     gocastle(bot, ctx)
     assert.equal(ctx.gocastle, null, 'guided failure drops the order')
     assert.equal(ctx.stepStatus, 'failed:cannot-reach-castle')
-    assert.deepEqual(bot.chats.slice(1), ['castle route blocked, back to work'], 'one delegation line, then the identical failure')
+    assert.deepEqual(bot.chats.slice(1), ['castle route blocked'], 'one delegation line, then the identical failure')
   })
 
   it('guided arrival hands back to the walk, which takes the success path', () => {

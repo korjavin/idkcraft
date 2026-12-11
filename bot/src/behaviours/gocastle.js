@@ -231,7 +231,7 @@ function gocastle(bot, ctx, target, state, walkToSurface) {
     if (order) {
       ctx.gocastle = null
       holdStill(bot, ctx)
-      try { bot.chat('castle route blocked, back to work') } catch (_) { /* chat best-effort */ }
+      try { bot.chat('castle route blocked') } catch (_) { /* chat best-effort */ }
     } else {
       ctx.gosite = null
       holdStill(bot, ctx)
@@ -419,7 +419,7 @@ function gocastle(bot, ctx, target, state, walkToSurface) {
       if (order) {
         ctx.gocastle = null
         holdStill(bot, ctx)
-        try { bot.chat('castle route blocked, back to work') } catch (_) { /* chat best-effort */ }
+        try { bot.chat('castle route blocked') } catch (_) { /* chat best-effort */ }
       } else {
         ctx.gosite = null
         holdStill(bot, ctx)

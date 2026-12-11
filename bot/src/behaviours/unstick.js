@@ -48,8 +48,10 @@ function state(ctx) {
   if (!s) { s = { trials: new Map(), nopath: 0, goal: null, episode: null }; sessions.set(ctx, s) }
   return s
 }
-function goalPos(g) {
-  return g && !g.mine && [g.x, g.y, g.z].every(Number.isFinite) ? floor(g) : null
+// An XZ-only goal (flat travel, an unloaded castle entrance) takes the feet height.
+function goalPos(g, bot) {
+  const y = Number.isFinite(g?.y) ? g.y : bot?.entity?.position?.y
+  return g && !g.mine && [g.x, y, g.z].every(Number.isFinite) ? floor({ x: g.x, y, z: g.z }) : null
 }
 function dimension(bot) { return bot.game?.dimension }
 // h0lo.73: owner orders run the same ladder; the order name stands in for the step.
@@ -81,9 +83,10 @@ function trialFor(bot, ctx, s, goal, now) {
   }
   const id = `${stepOf(ctx)}:${key(goal)}`
   let t = s.trials.get(id)
-  if (!t || (!t.sent && now - t.at >= COOLDOWN_MS)) {
+  const order = orderStep(ctx) ? ctx[orderStep(ctx)] : null // a reissued order gets a fresh budget
+  if (!t || t.order !== order || (!t.sent && now - t.at >= COOLDOWN_MS)) {
     if (s.trials.size >= 24) s.trials.delete(s.trials.keys().next().value)
-    t = { attempts: new Map(), at: now }
+    t = { attempts: new Map(), at: now, order }
     s.trials.set(id, t)
   }
   return t
@@ -121,7 +124,7 @@ function suspend(bot, ctx) {
 // Called only when the normal noPath reaction actually drops this goal.
 // The first such verdict goes back to ordinary work to try a different path.
 function noteUnreachable(bot, ctx, goal) {
-  const target = goalPos(goal)
+  const target = goalPos(goal, bot)
   if (!on() || !target || !bot.entity || blocked(ctx)) return
   const s = state(ctx)
   trialFor(bot, ctx, s, target, Date.now()).pathFailed = true
@@ -170,7 +173,7 @@ function tick(bot, ctx, preempt = false) {
   }
   if (bot.pathfinder.goal?.mine || ctx.recovery) return false
   const activeGoal = bot.pathfinder.goal
-  const g = goalPos(activeGoal)
+  const g = goalPos(activeGoal, bot)
   s.nopath = g && ctx.lastPathStatus === 'noPath'
     ? (s.goal?.gen === stepGen(ctx) && key(s.goal.pos) === key(g) ? s.nopath : 0) + 1
     : 0
@@ -279,7 +282,7 @@ function giveUp(bot, ctx, s, ep, outcome) {
   return false
 }
 
-// h0lo.73: after arrival, refill each cell the episode dug, top-down, with the
+// h0lo.73: after arrival, refill each cell the episode dug, bottom-up, with the
 // same block from the pack or the nearest natural equivalent; best-effort.
 const EQUIV = { stone: 'cobblestone', grass_block: 'dirt', podzol: 'dirt', mycelium: 'dirt', rooted_dirt: 'dirt', deepslate: 'cobbled_deepslate' }
 function refillItem(bot, name) {
@@ -290,7 +293,7 @@ function refillItem(bot, name) {
   return items.find((it) => natural(it.name) && litter.SCAFFOLD.test(it.name))?.name || null
 }
 function restore(bot, ctx, s, ep, now) {
-  const c = ep.dug.sort((a, b) => b.y - a.y).shift()
+  const c = ep.dug.sort((a, b) => a.y - b.y).shift() // bottom-up: each refill rests on the one below
   if (!c) { ctx.unstickRestore = false; end(bot, ctx, s, ep, ep.done); return false }
   const item = refillItem(bot, c.name)
   const o = { op: 'place', item: item || c.name, x: c.x, y: c.y, z: c.z }

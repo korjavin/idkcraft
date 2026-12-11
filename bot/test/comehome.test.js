@@ -225,7 +225,7 @@ describe('jr2.3 settle walks a bedroom to the common room, never holds it', () =
     for (let i = 0; i < 40 && ctx.comehome; i++) home.comehome(bot, ctx)
     assert.equal(ctx.comehome, null)
     assert.equal(ctx.stepStatus, 'failed:cannot-seat')
-    assert.deepEqual(bot.chats, ['common room route blocked, back to work'])
+    assert.deepEqual(bot.chats, ['common room route blocked'])
     assert.equal(bot.pathfinder.movements.canDig, true)
   })
 
@@ -558,7 +558,7 @@ describe('jr2.3 release walks the doorway before the new mode', () => {
     assert.equal(ctx.stepStatus, 'failed:door-stuck')
     assert.ok(ticks <= 12, `failed after ${ticks} ticks`)
     assert.equal(ctx.inShelter, false)
-    assert.deepEqual(bot.chats, ['door jammed, back to work'])
+    assert.deepEqual(bot.chats, ['door jammed'])
   })
 
   it('rw4.17: release inside arms the wall guard (backstop for an unsheltered release)', () => {
@@ -590,7 +590,7 @@ describe('jr2.3 release walks the doorway before the new mode', () => {
     assert.equal(ctx.stepStatus, 'failed:door-stuck')
     assert.equal(ctx.comehome, null)
     assert.equal(ctx.inShelter, false)
-    assert.deepEqual(bot.chats, ['door jammed, back to work'])
+    assert.deepEqual(bot.chats, ['door jammed'])
     assert.equal(bot.pathfinder.movements.exclusionAreasBreak.length, 1, 'the released body keeps the wall guard')
     assert.equal(typeof ctx.buildGuardFn, 'function')
   })

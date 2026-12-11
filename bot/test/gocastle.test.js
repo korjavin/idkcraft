@@ -312,7 +312,7 @@ describe("'go castle' command (idkcraft-3qia)", () => {
     assert.equal(bot.chats.filter((c) => c === 'at the castle').length, 1, 'did not repeat at the castle')
   })
 
-  it('give up after repeated stalls clears gocastle and chats cannot reach the castle', async () => {
+  it('give up after repeated stalls clears gocastle and chats the route-blocked line', async () => {
     const bot = tickBot({
       at: { x: 0, y: 64, z: 0 },
       players: { Steve: { username: 'Steve' } },
@@ -327,7 +327,7 @@ describe("'go castle' command (idkcraft-3qia)", () => {
 
     assert.equal(bot._tickerCtx.gocastle, null)
     assert.equal(bot._tickerCtx.stepStatus, 'failed:cannot-reach-castle')
-    assert.ok(bot.chats.includes('castle route blocked, back to work'))
+    assert.ok(bot.chats.includes('castle route blocked'))
   })
 
   it('go castle while sheltered inside home at night arms door-exit legs', () => {

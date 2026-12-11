@@ -353,6 +353,13 @@ function nearFarm(p, ctx) {
   return p.x >= s.x - FARM_MARGIN && p.x <= s.x + W + FARM_MARGIN &&
     p.z >= s.z - FARM_MARGIN && p.z <= s.z + D + FARM_MARGIN && Math.abs(p.y - s.y) <= FARM_MARGIN
 }
+const LADDER_HOME_R = 16
+function ladderDig(bot, ctx) {
+  if (!ctx?.unstickLadder || nearAnyCastle(bot, ctx)) return false
+  const s = ctx.home?.site, p = bodyPos(bot)
+  return !(s && p && Math.hypot(p.x - s.x, p.z - s.z) < LADDER_HOME_R)
+}
+
 function nearAnyCastle(bot, ctx) {
   try {
     // Site prep levels the site: Baritone scaffold placed inside it is a new
@@ -414,8 +421,9 @@ function movementsFor(owner, bot, ctx, extra) {
     const chestWalk = owner === 'work' && ctx.step === 'rest' &&
       ctx.restPeekWalk && bot.pathfinder.goal === ctx.restPeekWalk.goal
     if (owner === 'deforest' || (extra && extra.walk) || ctx.deepRan || ctx.intruderFight ||
-      // h0lo.73: the unstick ladder edits even under an order's no-dig walk borrow
-      (!ctx.unstickLadder && (gohomeWalk(ctx) || meetDig(ctx) || castleWalk(ctx))) || chestWalk || fleetSiteWalk || noEditWalk) canDig = false
+      // h0lo.73: the unstick ladder edits even under an order's no-dig walk borrow, away from
+      // castles and the house (Baritone breaks there skip the guarded dig and its refill)
+      (!ladderDig(bot, ctx) && (gohomeWalk(ctx) || meetDig(ctx) || castleWalk(ctx))) || chestWalk || fleetSiteWalk || noEditWalk) canDig = false
     if (extra && extra.sprint) {
       const bp = bodyPos(bot)
       const nodes = ctx.lastPathNodes
