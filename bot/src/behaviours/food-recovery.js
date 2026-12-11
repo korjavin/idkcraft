@@ -542,7 +542,11 @@ function harvestTick(bot, ctx, r, done) {
   if (!w) { source('harvest', hv.digs > 0 ? 'short' : 'none'); done(true); return }
   hv.w = w
   if (farm.walkTo(bot, ctx, hv.f, 'food-harvest', w)) {
-    if (++hv.ticks > HARVEST_WALK_TICKS) { source(w.kind || 'harvest', 'unreachable'); markUnreachable(ctx, w); done(true) }
+    if (++hv.ticks > HARVEST_WALK_TICKS) {
+      source(w.kind || 'harvest', 'unreachable'); markUnreachable(ctx, w)
+      if (r.cropFirst) { hv.ticks = 0; hv.w = null; return } // next ripe cell, else the chest/hunt rungs
+      done(true)
+    }
     return
   }
   hv.ticks = 0
@@ -552,10 +556,10 @@ function harvestTick(bot, ctx, r, done) {
   hv.busy = true
   const fail = () => { if (w.kind) hv.dug[b.name] = Infinity; else hv.digs = HARVEST_CAP }
   Promise.resolve().then(() => bot.dig(b)).then(() => {
-    if (w.kind) {
-      hv.dug[b.name] = (hv.dug[b.name] || 0) + 1
-      require('../loot').noteDig(bot, ctx, w) // walk onto the drop: pickup range is ~1 block, dig reach is 4.5
-    } else hv.digs++
+    hv.w = null // reached and dug: a later loot-walk noPath is not this cell's fault
+    if (w.kind) hv.dug[b.name] = (hv.dug[b.name] || 0) + 1
+    else hv.digs++
+    require('../loot').noteDig(bot, ctx, w) // walk onto the drop: pickup range is ~1 block, dig reach is 4.5
     console.log(`food recovery harvest ${b.name} at ${w.x},${w.y},${w.z}`)
   }, fail).finally(() => { hv.busy = false })
 }
