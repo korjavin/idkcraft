@@ -400,6 +400,17 @@ describe('bring me <item> from the chest (idkcraft-did.1)', () => {
     assert.ok(!bot.lines.some((l) => l.includes('no recipe')), `lines: ${bot.lines}`)
   })
 
+  it('h0lo.38: a partial chest yield mines only the rest and gives the whole order', () => {
+    const bot = mockBot({ items: [{ name: 'stone_pickaxe', count: 1 }, { name: 'cobblestone', count: 3 }], playerPos: pos(30, 64, 0) })
+    const ctx = { bring: null }
+    const o = { kind: 'item', name: 'cobblestone', names: ['cobblestone'], want: 5, by: 'P' }
+    ctx.bring = o
+    assert.ok(bring.openCobbleMine(bot, ctx, o, 3))
+    assert.equal(o.kind, 'block')
+    assert.equal(o.want, 5, 'the 3 fetched plus 2 mined')
+    assert.equal(o.giveWant, 5)
+  })
+
   it('h0lo.37: no pickaxe crafts a wooden one first, then mines', () => {
     const bot = mockBot({ playerPos: pos(30, 64, 0) }) // the mock has no recipes: the craft itself refuses
     const ctx = { bring: null }

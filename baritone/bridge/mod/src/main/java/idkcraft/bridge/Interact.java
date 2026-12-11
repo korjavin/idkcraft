@@ -272,11 +272,13 @@ public final class Interact {
         boolean look = !params.has("look") || !params.get("look").isJsonPrimitive() || params.get("look").getAsBoolean();
         Double rawId = optDouble(params, "id");
         long id = rawId != null ? rawId.longValue() : 0;
-        return onPlayer(player -> start(player, pos, dir, look, id, guard));
+        // h0lo.38: noSilk = the caller wants the plain drop (cobblestone), so the tool pick skips silk touch
+        boolean noSilk = params.has("noSilk") && params.get("noSilk").isJsonPrimitive() && params.get("noSilk").getAsBoolean();
+        return onPlayer(player -> start(player, pos, dir, look, id, guard, noSilk));
     }
 
     /** Client thread: begin a dig (replacing any dig in flight). */
-    private JsonObject start(LocalPlayer player, BlockPos pos, Direction dir, boolean look, long id, Guard guard)
+    private JsonObject start(LocalPlayer player, BlockPos pos, Direction dir, boolean look, long id, Guard guard, boolean noSilk)
             throws Rpc.RpcException {
         Minecraft client = Minecraft.getInstance();
         ClientLevel level = client.level;
@@ -303,7 +305,7 @@ public final class Interact {
         if (state.getDestroySpeed(level, pos) < 0) {
             throw new Rpc.RpcException(Rpc.INVALID_PARAMS, "not diggable at " + pos.toShortString());
         }
-        selectBestTool(player, state);
+        selectBestTool(player, state, noSilk);
         if (look) {
             Vec3 eye = player.getEyePosition();
             double px = pos.getX() + 0.5 + dir.getStepX() * 0.5;
@@ -437,12 +439,15 @@ public final class Interact {
      * site that equipped its own tool keeps it.
      * ponytail: efficiency enchants/effects ignored (equal-speed ties keep the hand).
      */
-    private static void selectBestTool(LocalPlayer player, BlockState state) {
+    private static void selectBestTool(LocalPlayer player, BlockState state, boolean noSilk) {
         Inventory inv = player.getInventory();
         int cur = inv.getSelectedSlot();
         int bestSlot = cur;
-        float best = toolScore(inv.getItem(cur), state);
+        float best = noSilk && isSilk(inv.getItem(cur)) ? -1f : toolScore(inv.getItem(cur), state);
         for (int i = 0; i < 9; i++) {
+            if (noSilk && isSilk(inv.getItem(i))) {
+                continue;
+            }
             float s = toolScore(inv.getItem(i), state);
             if (s > best) {
                 best = s;
@@ -452,6 +457,15 @@ public final class Interact {
         if (bestSlot != cur) {
             inv.setSelectedSlot(bestSlot); // syncHeldItem in start() sends the carried-item packet
         }
+    }
+
+    private static boolean isSilk(ItemStack stack) {
+        for (var e : stack.getEnchantments().entrySet()) {
+            if (e.getKey().unwrapKey().map(k -> k.identifier().getPath().equals("silk_touch")).orElse(false)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static float toolScore(ItemStack stack, BlockState state) {
