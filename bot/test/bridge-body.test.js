@@ -476,6 +476,13 @@ describe('bridge state mapping + chat shape', () => {
       transport.inject('chat', { username: 'Owner', uuid: 'uuid-1', message: 'where are you', position: 'chat' })
       assert.deepEqual(seen.chat, ['Owner', 'where are you'])
       assert.deepEqual(seen.message, ['where are you', 'chat', 'uuid-1'])
+      // h0lo.66: 'message' (uuid cache) before 'chat' (reader), as mineflayer,
+      // so a line never borrows the previous sender's uuid.
+      const order = []
+      bot.on('chat', () => order.push('chat'))
+      bot.on('message', () => order.push('message'))
+      transport.inject('chat', { username: 'Owner', uuid: 'uuid-2', message: 'build castle', position: 'chat' })
+      assert.deepEqual(order, ['message', 'chat'])
     } finally {
       await bot.stop()
     }

@@ -1172,9 +1172,11 @@ class BaritoneBot extends EventEmitter {
       }
       for (const m of q.splice(0)) {
         // mineflayer 'chat' is (username, message); 'message' carries a
-        // ChatMessage. index.js:1485 reads (msg, position, senderUuid).
-        this.emit('chat', m.username || '', m.message || '')
+        // ChatMessage. index.js caches the sender uuid on 'message' and reads
+        // it on 'chat', so 'message' goes first as in mineflayer (h0lo.66:
+        // the reverse order tagged a line with the previous sender's uuid).
         this.emit('message', { text: m.message || '', toString: () => String(m.message || '') }, m.position || 'chat', m.uuid || null)
+        this.emit('chat', m.username || '', m.message || '')
       }
     }
     flush()
