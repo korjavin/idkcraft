@@ -103,7 +103,6 @@ behaviours/stockpile.js	'no room for a chest — bringing the surplus to you'
 behaviours/stockpile.js	'no room for a site chest — bringing the surplus to you'
 behaviours/stockpile.js	'no room to craft a chest — bringing the surplus to you'
 behaviours/unstick.js	'You unstick a Minecraft bot whose pathfinder cannot reach its goal. Answer with JSON only: '
-behaviours/unstick.js	`stuck ${key(t)}: cannot reach it for ${ep.step} after ${ep.calls} tries, please help`
 bridge/index.js	`bridge: console connect ${host} ${port} failed (3 tries)`
 bridge/interact.js	'guarded dig unavailable or invalid'
 bridge/inventory.js	`Can't find ${name} in slots [${bot.inventory.inventoryStart} - ${bot.inventory.inventoryEnd}], (item id: ${itemType})`

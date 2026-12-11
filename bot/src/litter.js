@@ -53,6 +53,7 @@ function carries(bot, name) {
 function tempReason(ctx) {
   if (ctx.recovery) return ctx.recovery.action || 'recover'
   if (ctx.retreat) return 'retreat'
+  if (ctx.unstickLadder) return 'unstick' // h0lo.70: ladder scaffold during a build step is still temporary
   if (ctx.flat || BUILD_STEPS.has(ctx.step)) return null
   return ctx.step || 'move'
 }
