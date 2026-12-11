@@ -65,7 +65,7 @@ describe('castle bounded retirement', () => {
     const { bot, cells } = world()
     const now = Date.now()
     const k = `2:${cells[0].idx}`
-    const st = { site: { ...SITE }, rot: 0, blueprintVersion: V, blocked: { [k]: { tries: 3, why: 'kept-sweet_berry_bush', retired: true } } }
+    const st = { site: { ...SITE }, rot: 0, blueprintVersion: V, fleetProject: true, blocked: { [k]: { tries: 3, why: 'kept-sweet_berry_bush', retired: true } } }
     const ctx = {}
     const orig = console.log
     console.log = () => {}

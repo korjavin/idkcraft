@@ -3354,8 +3354,8 @@ function requeueRetired(bot, ctx, st, now) {
     const fleetLitter = st.fleetProject && e.why === 'unreachable' && upkeepKind(st, { idx: Number(i) }) === 'litter'
     if (Number(v) !== ver(st) || (c && done(bot, c)) || (!c && upkeepKind(st, { idx: Number(i) }) && !fleetLitter)) continue
     const bound = RETIRED_PERMANENT_RE.test(String(e.why || '')) ? RETIRE_PERMANENT_MS : RETIRE_MS
-    // h0lo.46: a restored kept-<block> retirement re-arms on the first scan after a restart (the clear rules may have changed).
-    if (firstScan && /^kept-/.test(String(e.why || ''))) { /* re-arm below */ } else if (typeof e.retiredAt !== 'number') { e.retiredAt = now; continue } // legacy/restored entry: the bound starts now
+    // h0lo.46: a restored fleet kept-<block> retirement re-arms on the first scan after a restart (h0lo.45 fleet cells now clear it).
+    if (firstScan && st.fleetProject && /^kept-/.test(String(e.why || ''))) { /* re-arm below */ } else if (typeof e.retiredAt !== 'number') { e.retiredAt = now; continue } // legacy/restored entry: the bound starts now
     else if (now - e.retiredAt < bound) continue
     e.retired = false
     e.until = 0
