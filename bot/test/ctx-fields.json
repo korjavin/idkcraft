@@ -1404,6 +1404,12 @@
     ],
     "owner": "src/behaviours/food-recovery.js"
   },
+  "foodUnreachable": {
+    "writers": [
+      "src/behaviours/food-recovery.js"
+    ],
+    "owner": "src/behaviours/food-recovery.js"
+  },
   "foodChestDryUntil": {
     "writers": [
       "src/behaviours/food-recovery.js"

@@ -539,7 +539,8 @@ function protectedReason(bot, block, ctx, permittedYardCell) {
     // may break seed tufts and MATURE wheat — regrowable, never part of a
     // build. Sits after the footprint/castle rules above, so walled fields
     // keep their protection.
-    if (ctx && (ctx.step === 'farm' || ctx.step === 'farmbuild') && farmDiggable(block, props)) return null // farmbuild: the built field's crop cycle
+    // h0lo.59: foodRecovery too (else a crop seen from farmbuild lifts the food cooldown, then the dig is refused)
+    if (ctx && (ctx.step === 'farm' || ctx.step === 'farmbuild' || ctx.step === 'foodRecovery') && farmDiggable(block, props)) return null // farmbuild: the built field's crop cycle
     if (name.endsWith('_ore') || name.endsWith('_leaves')) return null
     const woody = (name.endsWith('_log') && !name.startsWith('stripped_')) ||
       name.endsWith('_stem') || name.endsWith('_hyphae')
