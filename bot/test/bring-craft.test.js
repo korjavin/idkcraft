@@ -639,14 +639,14 @@ describe('bring craft handover and give-ups (idkcraft-did.2 revmux 01)', () => {
     }
   })
 
-  it('a blocked owner craft table walk opens the wood rung without revisiting the table', () => {
+  it('a blocked owner craft table walk opens the wood rung without revisiting the table', async () => {
     const bot = mockBot({
       items: [{ name: 'cobblestone', count: 3 }, { name: 'stick', count: 2 }],
       cells: { '100,64,0': 'crafting_table' },
     })
     const order = { kind: 'item', phase: 'craft', name: 'stone_axe', names: ['stone_axe'], want: 1 }
     const ctx = { home: { table: { x: 100, y: 64, z: 0 } }, bring: order }
-    for (let i = 0; i < 22; i++) assert.equal(craftany(bot, ctx, order.names, 1), 'running')
+    for (let i = 0; i < 22; i++) await bring(bot, ctx)
     assert.equal(order.phase, 'find')
     assert.equal(order.kind, 'block')
     assert.equal(order.subFor, 'stone_axe')
@@ -654,6 +654,15 @@ describe('bring craft handover and give-ups (idkcraft-did.2 revmux 01)', () => {
     assert.equal(bot.calls.goals.filter(Boolean).length, 1)
     assert.equal(bot.lines.length, 1)
     assert.match(bot.lines[0], /going for logs/)
+  })
+
+  it('a separate craft for the same item leaves a paused bring order alone', () => {
+    const bot = mockBot({ items: [{ name: 'cobblestone', count: 3 }, { name: 'stick', count: 2 }] })
+    const order = { kind: 'item', phase: 'craft', name: 'stone_axe', names: ['stone_axe'], want: 1 }
+    const ctx = { bring: order }
+    assert.equal(craftany(bot, ctx, order.names, 1).fail, 'no-table')
+    assert.equal(order.phase, 'craft')
+    assert.deepEqual(bot.lines, [])
   })
 
   it('g0z.40: a table in reach but behind a wall walks to a seen cell, never crafts', () => {

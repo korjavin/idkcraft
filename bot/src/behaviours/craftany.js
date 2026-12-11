@@ -523,18 +523,23 @@ function clearRun(ctx) {
 
 function ownerCraft(ctx, names) {
   const o = ctx?.bring
-  if (o?.phase !== 'craft' || o.self || o.internalTool || o.subFor || o.recipe?.executing) return null
-  return o.names?.some((name) => names.includes(name)) ? o : null
+  if (!orderRungs.has(ctx) || o?.phase !== 'craft' || o.self || o.internalTool || o.subFor || o.recipe?.executing) return null
+  return Array.isArray(o.names) && o.names.some((name) => names.includes(name)) ? o : null
 }
 
-// Wired at dispatch: bring already depends on the craft planner.
-let orderRungs = null
-function setOrderRungs(rungs) { orderRungs = rungs }
+// Only a directly dispatched bring craft can move its order to another
+// rung. Food recovery and skills may craft the same item while it is paused.
+const orderRungs = new WeakMap()
+function withOrderRungs(ctx, rungs, tick) {
+  orderRungs.set(ctx, rungs)
+  try { return tick() } finally { orderRungs.delete(ctx) }
+}
 
 function openCraftRung(bot, ctx, order, plan) {
-  if (!order || !orderRungs) return false
-  const line = plan.fail === 'no-table' ? orderRungs.openTableSub(bot, ctx, order, plan.target) : null
-  const gap = plan.fail === 'missing' ? orderRungs.planGap(bot, ctx, order, plan) : null
+  if (!order) return false
+  const rungs = orderRungs.get(ctx)
+  const line = plan.fail === 'no-table' ? rungs.openTableSub(bot, ctx, order, plan.target) : null
+  const gap = plan.fail === 'missing' ? rungs.planGap(bot, ctx, order, plan) : null
   if (!line && !gap?.open) return false
   if (ctx.lastGoalKey?.startsWith('craftany-table:')) clearGoal(bot, ctx)
   say(bot, line || gap.line)
@@ -729,4 +734,4 @@ module.exports.tableWood = tableWood
 module.exports.packCounts = packCounts
 module.exports.mixPlanks = mixPlanks
 module.exports.poolsPlanks = poolsPlanks
-module.exports.setOrderRungs = setOrderRungs
+module.exports.withOrderRungs = withOrderRungs

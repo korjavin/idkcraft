@@ -66,6 +66,4 @@ const BEHAVIOURS = {
   call_player: (bot, ctx) => recover.run(bot, ctx),
 }
 
-require('./craftany').setOrderRungs?.(bringMod)
-
 module.exports = { BEHAVIOURS }
