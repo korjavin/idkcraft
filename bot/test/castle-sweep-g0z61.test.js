@@ -338,6 +338,29 @@ describe('g0z.61 own blocks, players, idx', () => {
     assert.equal(st.blocked[k].tries, 3)
     assert.equal(st.blocked[k].retired, true)
   })
+  it('fleet litter unreachable retires for this body on the first fail (h0lo.44)', () => {
+    const st = { ...st3(), fleetProject: 1 }
+    const ctx = { castle: st }
+    const cell = { x: SITE.x + 2, y: SITE.y + 10, z: SITE.z + 2, kind: 'air', idx: castle.LITTER_BOX_BASE + 50 }
+    castle.blockCell(ctx, st, cell, 'unreachable', 1000000)
+    assert.equal(st.blocked[`3:${cell.idx}`].retired, true)
+    const far = { entity: { position: { x: cell.x + 0.5, y: cell.y - 20, z: cell.z + 0.5 } }, players: {} }
+    const near = { entity: { position: { x: cell.x + 1.5, y: cell.y, z: cell.z + 0.5 } }, players: {} }
+    assert.equal(castle.nextLitter(st, [cell], 2000000, far), null, 'retired out of reach')
+    assert.equal(castle.nextLitter(st, [cell], 2000000, near), cell, 'retired but now in reach')
+    // Never forever: the requeue reopens it after RETIRE_MS; solo litter stays skipped.
+    const k = `3:${cell.idx}`
+    castle.requeueRetired(far, {}, st, 1000000 + 5 * 60 * 1000)
+    assert.equal(st.blocked[k].retired, true, 'still retired inside the bound')
+    castle.requeueRetired(far, {}, st, 1000000 + 11 * 60 * 1000)
+    assert.equal(st.blocked[k].retired, false, 'requeued after the bound')
+    const solo = st3()
+    castle.blockCell({ castle: solo }, solo, cell, 'unreachable', 1000000)
+    castle.blockCell({ castle: solo }, solo, cell, 'unreachable', 1000000)
+    castle.blockCell({ castle: solo }, solo, cell, 'unreachable', 1000000)
+    castle.requeueRetired(far, {}, solo, 1000000 + 11 * 60 * 1000)
+    assert.equal(solo.blocked[k].retired, true, 'solo litter stays skipped')
+  })
 })
 
 // Owner 2026-11-17: leftover scaffold of any material around the walls clears

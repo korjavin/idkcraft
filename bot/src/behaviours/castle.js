@@ -410,7 +410,10 @@ function blockCell(ctx, st, c, why, now) {
     : why === 'protected'
       ? PROTECTED_MAX_TRIES
       : (isLitter && why === 'unreachable')
-        ? LITTER_MAX_TRIES
+        // h0lo.44 (prod bot5 on the deck: 46 litter fails, 50 s each): on the
+        // shared site one unreachable retires it for this body only (per-bot
+        // st.blocked); a bot on the open side still sweeps it.
+        ? (st.fleetProject ? 1 : LITTER_MAX_TRIES)
         : MAX_HOLE_TRIES
   const n = why === 'protected' ? (e.prot | 0) : e.tries
   // Lava (owner 2026-11-12) is a world condition, not a failed lay: nothing is
@@ -2846,7 +2849,8 @@ function nextLitter(st, list, now, bot = null, ctx = null) {
   const r2 = LITTER_PLAYER_R * LITTER_PLAYER_R
   const open = list.filter((o) => {
     const b = bl[bkey(st, o.idx)]
-    if (b && (b.retired || b.until > now)) return false
+    // h0lo.44: an unreachable-retired cell the body now reaches is fair game again.
+    if (b && (b.until > now || (b.retired && !(b.why === 'unreachable' && bot && inReach(bot, o))))) return false
     return !near.some((p) => (p.x - o.x - 0.5) ** 2 + (p.y - o.y - 0.5) ** 2 + (p.z - o.z - 0.5) ** 2 < r2)
   })
   if (!open.length) return null
@@ -3343,7 +3347,9 @@ function requeueRetired(bot, ctx, st, now) {
     // Skipped upkeep cells (litter/fill) stay skipped (prod bot3 2026-11-21:
     // 9 holes and the clutter re-queued every 10 min, the tidy never ended);
     // only 'castle repair' reopens them. Dark cells keep the bound.
-    if (Number(v) !== ver(st) || (c && done(bot, c)) || (!c && upkeepKind(st, { idx: Number(i) }))) continue
+    // h0lo.44: fleet litter retired on one unreachable fail comes back after RETIRE_MS (never forever).
+    const fleetLitter = st.fleetProject && e.why === 'unreachable' && upkeepKind(st, { idx: Number(i) }) === 'litter'
+    if (Number(v) !== ver(st) || (c && done(bot, c)) || (!c && upkeepKind(st, { idx: Number(i) }) && !fleetLitter)) continue
     const bound = RETIRED_PERMANENT_RE.test(String(e.why || '')) ? RETIRE_PERMANENT_MS : RETIRE_MS
     if (typeof e.retiredAt !== 'number') { e.retiredAt = now; continue } // legacy/restored entry: the bound starts now
     if (now - e.retiredAt < bound) continue
