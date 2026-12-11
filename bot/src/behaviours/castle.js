@@ -4052,13 +4052,13 @@ function far(bot, ctx, st, c, reach, now) {
       if (ctx.castleFar && ctx.castleFar.idx === c.idx) ctx.castleFar.build = false // losing reach again may rebuild access
     }
     if (ctx.castleFar && ctx.castleFar.idx === c.idx) {
-      if (ctx.castleFar.pillar && ctx.recovery === ctx.castleFar.pillar) ctx.recovery = null
-      ctx.castleFar.pillar = null
+      dropPillar(bot, ctx, ctx.castleFar)
       ctx.castleFar.n = 0
       ctx.castleFar.minDist = Infinity
     }
     return false
   }
+  if (ctx.castleFar && ctx.castleFar.idx !== c.idx) dropPillar(bot, ctx, ctx.castleFar) // cell replaced mid-climb
   const f = ctx.castleFar && ctx.castleFar.idx === c.idx
     ? ctx.castleFar
     : { idx: c.idx, dist, minDist: dist, n: 0 }
@@ -4088,7 +4088,8 @@ function far(bot, ctx, st, c, reach, now) {
   // strike (prod bot3: why=nopath 552/1496 ticks, STRIKES re-plans per
   // stage): fast-yield now, or advance the last cell's ladder one stage.
   // A young access window (reach.js) holds: no noPath/strike escalation, the goal re-issues.
-  let hold = !!f.build && (access.holding(ctx, c, now) || (!!f.pillar && access.live(ctx, now)))
+  let hold = !!f.build && !f.holdSpent && (access.holding(ctx, c, now) || (!!f.pillar && access.live(ctx, now)))
+  if (!hold) dropPillar(bot, ctx, f) // window expired mid-climb
   // h0lo.42 (prod: Baritone answered noPath to the wall-top cell for the whole
   // 45 s hold, 3/37 ok): HOLD_NOPATH noPath verdicts with no height gained ->
   // pillar up ourselves with carried scaffold; none / pillar fails -> end the hold.
@@ -4097,20 +4098,23 @@ function far(bot, ctx, st, c, reach, now) {
     if (f.holdY == null || y > f.holdY) { f.holdY = y; f.holdNoPath = 0 }
     if (ctx.lastPathStatus === 'noPath') f.holdNoPath = (f.holdNoPath | 0) + 1
     if (f.pillar && bp.y + 1.6 >= c.y) { // at height: a fresh hold for Baritone from here
-      if (ctx.recovery === f.pillar) ctx.recovery = null
-      f.pillar = null
+      dropPillar(bot, ctx, f)
       f.holdNoPath = 0
       ctx.reachBuild.since = now
     }
     else if (f.pillar || f.holdNoPath >= HOLD_NOPATH) {
-      if (!f.pillar && !f.pillarFail && bp.y + 1.6 < c.y) f.pillar = { st: null }
+      if (!f.pillar && !f.pillarFail && bp.y + 1.6 < c.y) {
+        f.pillar = { st: null }
+        // Before the first jump: a path reset clears every control state.
+        try { if (bot.pathfinder.goal) bot.pathfinder.setGoal(null) } catch (_) { /* no goal to clear */ }
+      }
       if (f.pillar) {
         ctx.recovery = f.pillar
         const r = require('./recover').pillarUpRun(bot, ctx) // late: recover pulls in much of the tree
         if (r === 'done') f.pillar = { st: null }
-        else if (r !== 'running') { ctx.recovery = null; f.pillar = null; f.pillarFail = r }
+        else if (r !== 'running') { dropPillar(bot, ctx, f); f.pillarFail = r }
         if (f.pillar) {
-          try { bot.pathfinder.setGoal(null) } catch (_) { /* no goal to clear */ }
+          ctx.recovery = f.pillar
           ctx.castleGoalIdx = c.idx // keep approach() off while we climb
           try { console.log(`approach target=${c.x},${c.y},${c.z} stand=${bp.x.toFixed(1)},${bp.y.toFixed(1)},${bp.z.toFixed(1)} path=noPath inReach=false dist=${dist.toFixed(1)} -> action=access-pillar r=${r}`) } catch (_) { /* log best-effort */ }
           return true
@@ -4118,6 +4122,7 @@ function far(bot, ctx, st, c, reach, now) {
       }
       try { console.log(`castle access hold end ${c.x} ${c.y} ${c.z}: noPath x${f.holdNoPath} pillar=${f.pillarFail || 'n/a'}`) } catch (_) { /* log best-effort */ }
       hold = false
+      f.holdSpent = true // the ladder's own progress-based retries from here
       f.n = Math.max(f.n, STRIKES)
     }
   }
@@ -4163,6 +4168,8 @@ function far(bot, ctx, st, c, reach, now) {
     // dig-approach opens a path through own laid cells; only a break target opens own-break.
     if (!f.build && !c.prep) { // prep: own scaffold in the site is a new cut (ping-pong)
       f.build = true
+      f.holdSpent = false
+      f.pillarFail = null
       f.n = 0
       f.minDist = Infinity
       access.arm(ctx, c, now)
@@ -4205,6 +4212,13 @@ function lastTry(st, c) {
 }
 const DIG_WINDOW_MS = 5 * 60 * 1000
 const HOLD_NOPATH = 3 // noPath verdicts (~2 s apart) before the access hold climbs itself or ends
+// Abandon the access hold's own pillar: free the recovery slot, release jump.
+function dropPillar(bot, ctx, f) {
+  if (!f || !f.pillar) return
+  if (ctx.recovery === f.pillar) ctx.recovery = null
+  f.pillar = null
+  try { if (typeof bot.setControlState === 'function') bot.setControlState('jump', false) } catch (_) { /* release best-effort */ }
+}
 const UNBREAKABLE_HARD = (b) => typeof b.hardness === 'number' && b.hardness < 0
 
 // Step mover (last resort after the dig-approach ladder): one block per leg

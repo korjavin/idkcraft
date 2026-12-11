@@ -94,6 +94,9 @@ describe('castle dig-approach for unreachable cells', () => {
       assert.ok(ctx.castleFar.pillarFail && !ctx.castleFar.pillar)
       assert.ok(lines.some((l) => l.startsWith('castle access hold end')), lines.join('\n'))
       assert.ok(ctx.castleFar.dig, 'dig-approach next, well inside the hold window')
+      ctx.lastPathStatus = 'success'
+      castle.far(bot, ctx, st, cell, 4.5, now)
+      assert.ok(!ctx.castleFar.step, 'spent hold stays closed: the dig ladder keeps its own retries')
     } finally { console.log = orig }
   })
 
