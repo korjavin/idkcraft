@@ -4,7 +4,7 @@ const Vec3 = require('vec3')
 const { goals } = require('mineflayer-pathfinder')
 const body = require('../body')
 const roam = require('./roam')
-const { stepGen, stepFailed, isFinished } = require('../step')
+const { stepGen, stepFailed, stepDone, isFinished } = require('../step')
 
 // Castle anchor (g0z.23): with nobody visible and an open castle, wait at
 // its entrance (the gocastle stance) instead of the home site, so a
@@ -189,6 +189,14 @@ function rest(bot, ctx, target, state) {
   const now = Date.now()
   const v2 = process.env.BOT_BODY === 'baritone'
   const sameAnchor = (a) => a && a.x === site.x && a.y === site.y && a.z === site.z
+  // A daytime rest while the castle waits on material ends every ANCHOR_HOLD_MS so
+  // the arbiter re-reads the menu (the held fetch is re-offered there, goal.js menuNames).
+  if (v2 && ctx.step === 'rest' && !isFinished(ctx.stepStatus) && ctx.castleWord?.kind && ctx.castle && !ctx.castle.parked) {
+    if (!ctx.restMaterialAt) ctx.restMaterialAt = now
+    else if (now - ctx.restMaterialAt >= ANCHOR_HOLD_MS) { ctx.restMaterialAt = 0; stepDone(ctx); return }
+  } else ctx.restMaterialAt = 0
+  // The anchor moved (castle parked -> home): drop a walk aimed at the old one.
+  if (v2 && ctx.restAnchorWalk && !sameAnchor(ctx.restAnchorWalk) && /^roam/.test(String(ctx.lastGoalKey || ''))) require('./util').clearGoal(bot, ctx)
   if (v2 && ctx.lastPathStatus === 'noPath' && sameAnchor(ctx.restAnchorWalk) &&
       /^roam-back:/.test(String(ctx.lastGoalKey || ''))) {
     ctx.restAnchorFail = { x: site.x, y: site.y, z: site.z, until: now + ANCHOR_HOLD_MS }

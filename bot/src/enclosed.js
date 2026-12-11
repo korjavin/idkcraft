@@ -237,6 +237,7 @@ function tick(bot, ctx, now = Date.now(), resumeQuarry, skipLegacy = false, reti
   if (repair !== null) return repair
   if (ctx.castle?.quarryEntrance && !shaftEgress.restoringAtFooting(bot, ctx) &&
       resumeQuarry?.(bot, ctx, now, () => !shaftEgress.reserved(bot, ctx))) return !resumeStalled(bot, ctx, now, retireQuarry)
+  st(ctx).rq = null // the resume declined: ownership was handed off
   const quarry = temporaryEgress.retry(bot, ctx, now)
   if (quarry !== null) return quarry
   const shaft = shaftEgress.tick(bot, ctx, now, skipLegacy)

@@ -2883,8 +2883,15 @@ function menuNames(facts, bot, ctx, text) {
       const lastFetch = ctx.stepFail?.castlefetch?.at || 0
       // The 5-min fetch hold is what left rest alone; read feasibility past it (a day park still wins).
       const unheld = { ...ctx, stepFail: { ...ctx.stepFail, castlefetch: undefined } }
-      if (ctx.castleWord?.kind === 'stone' && registered('castlefetch') && Date.now() - lastFetch >= MATERIAL_RETRY_MS &&
-        !require('./behaviours/castlefetch').isParked(ctx, 'stone') && MENU.castlefetch.feasible(facts, bot, unheld)) names.unshift('castlefetch')
+      if (process.env.BOT_BODY === 'baritone' && ctx.castleWord?.kind === 'stone' && registered('castlefetch') &&
+        Date.now() - lastFetch >= MATERIAL_RETRY_MS && !require('./behaviours/castlefetch').isParked(ctx, 'stone') &&
+        MENU.castlefetch.feasible(facts, bot, unheld)) {
+        // Lift the stone hold itself, so the dispatched leg runs the stone fetch (not the held acquire route).
+        const sf = ctx.stepFail.castlefetch
+        if (sf?.kinds && typeof sf.kinds === 'object') delete sf.kinds.stone
+        else if (sf) delete ctx.stepFail.castlefetch
+        names.unshift('castlefetch')
+      }
     }
   } catch (_) { /* fallback best-effort */ }
   return names
