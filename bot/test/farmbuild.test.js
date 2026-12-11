@@ -676,6 +676,13 @@ describe('farm crop cycle and building blocks (qphv.2)', () => {
     assert.ok(!logs.some((l) => l.startsWith('farm own-dug')), logs.join('\n'))
     fb.cropAt = 0 // even a due crop cycle is not picked
     assert.equal(farmbuild.feasible({ time: 'day' }, bot, ctx), false)
+    // the hourly retry hands the water back to the builder; once a source stands the field is owed again
+    fb.dryRetryAt = 0
+    assert.equal(farmbuild.feasible({ time: 'day' }, bot, ctx), true)
+    const back = await quiet(async () => { for (let t = 0; t < 400 && !back0(); t++) { farmbuild(bot, ctx); ctx.stepStatus = 'running'; await tick() } })
+    function back0() { return !(fb.dryKeys || []).length }
+    assert.ok(back.some((l) => l.startsWith(`farm hydrated water=`)), back.slice(-8).join('\n'))
+    assert.ok(!fb.gapKeys.some((k) => k.endsWith('/farmland')))
   })
 
   it('h0lo.61: the field guard holds for farmbuild walks too, off once inside the field', () => {
