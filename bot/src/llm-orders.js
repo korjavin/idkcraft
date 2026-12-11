@@ -976,7 +976,7 @@ function end(bot, ctx, o, result) {
     if (o && typeof o.text === 'string' && o.text.startsWith('choose work:') && ctx) {
       const min = chooseMinMs()
       const cur = typeof ctx.llmChooseWait === 'number' && ctx.llmChooseWait >= 0 ? ctx.llmChooseWait : min
-      if (typeof result === 'string' && result.startsWith('failed:')) ctx.llmChooseWait = Math.min(cur * 2, CHOOSE_WAIT_MAX_MS)
+      if ((typeof result === 'string' && result.startsWith('failed:')) || o.failN > 0) ctx.llmChooseWait = Math.min(cur * 2, CHOOSE_WAIT_MAX_MS)
       else if (result === 'done') { ctx.llmChooseWait = min; ctx.llmChooseEp = null }
       else ctx.llmChooseWait = cur
     }
@@ -1006,7 +1006,7 @@ function end(bot, ctx, o, result) {
 // h0lo.71: the owner hears what was achieved, in numbers, not why it stopped.
 function countLine(o) {
   const r = o.bringRoot
-  if (r && r.total > 0) return `${o.text}: got ${Math.max(0, r.total - Math.max(0, r.remaining))}/${r.total} ${r.item}`
+  if (r && r.total > 0) return `${o.text}: tossed ${Math.max(0, r.total - Math.max(0, r.remaining))}/${r.total} ${r.item}`
   const cs = o.steps && o.steps[o.i]
   const part = cs && cs.ran > 0 ? `, ${cs.step} ${cs.ran}/${cs.total}` : o.partial ? `, ${o.partial}` : ''
   return `${o.text}: ${o.doneN | 0}/${Math.max(o.n0 | 0, (o.doneN | 0) + 1)} steps done${part}`
@@ -1019,7 +1019,8 @@ function countLine(o) {
 function skipStep(bot, ctx, o, s, result) {
   if (o.bringGoal) return end(bot, ctx, o, result)
   release(ctx, o)
-  if (satisfied(result)) {
+  // A yard reads lit while abandoned spots (lightSkip) stay dark: not done then.
+  if (satisfied(result) && !(s.step === 'light' && Array.isArray(ctx.lightSkip) && ctx.lightSkip.length)) {
     console.log(`llm order step satisfied ${label(s)} why=${failReason(result)}`)
     o.doneN = (o.doneN | 0) + 1
   } else if (!o.choose && !s.retried && !s.recheck && !ORDER_STEPS[s.step] && !(s.fails > 0)) {
@@ -1291,7 +1292,7 @@ function tick(bot, ctx, now = Date.now()) {
     o.cur = { at: now, gen: stepGen(ctx), seen: false, status: null, miss: 0, led: false }
     return
   }
-  if (!c.held && now - c.at > STEP_MS) return end(bot, ctx, o, 'failed:timeout')
+  if (!c.held && now - c.at > STEP_MS) { s.retried = true; return skipStep(bot, ctx, o, s, 'failed:timeout') } // h0lo.71: no second STEP_MS try
   const next = () => { o.doneN = (o.doneN | 0) + 1; o.i++; o.cur = null; dropArgs(ctx) }
   // 5v4f-general: a work-step count N runs the step N times (owner prod:
   // "reforest 10" did one cycle and stopped; "counter should work for

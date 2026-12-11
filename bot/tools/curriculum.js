@@ -622,7 +622,7 @@ function proposeNeed(c, name, base) {
   return {
     spot: {
       name, mode: 'order', spawn: BRING_SPAWN, goal: BRING_GOAL, order,
-      expect: [`done: ${order}`], fail: ['no step ', ' steps done', ': got ', "I can't plan that", "can't "],
+      expect: [`done: ${order}`], fail: ['no step ', ' steps done', ': tossed ', "I can't plan that", "can't "],
       secs: 300, scaffold: 64, pickaxe: true, bead: 'idkcraft-vf8e.23',
     },
     scenario: {

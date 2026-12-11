@@ -471,7 +471,7 @@ describe('llm orders: flag on', () => {
       assert.equal(ctx.llmOrder, null)
       assert.ok(!ctx.bring)
       assert.equal(calls.length, 5)
-      assert.ok(bot.lines.includes('bring me torch 1: got 0/1 torch'), String(bot.lines)) // h0lo.71: counts, not the reason
+      assert.ok(bot.lines.includes('bring me torch 1: tossed 0/1 torch'), String(bot.lines)) // h0lo.71: counts, not the reason
     } finally {
       if (prev === undefined) delete process.env.BOT_BODY
       else process.env.BOT_BODY = prev
@@ -496,7 +496,7 @@ describe('llm orders: flag on', () => {
       }
       assert.equal(ctx.llmOrder, null)
       assert.equal(calls.length, 3)
-      assert.ok(bot.lines.includes('bring me coal 1: got 0/1 coal'), String(bot.lines))
+      assert.ok(bot.lines.includes('bring me coal 1: tossed 0/1 coal'), String(bot.lines))
     } finally {
       if (prev === undefined) delete process.env.BOT_BODY
       else process.env.BOT_BODY = prev
@@ -517,7 +517,7 @@ describe('llm orders: flag on', () => {
       for (let i = 0; i < 12; i++) { items[1].count++; llmOrders.tick(bot, ctx); await flush() }
       assert.equal(ctx.llmOrder, null)
       assert.equal(calls.length, 12)
-      assert.ok(bot.lines.includes('bring me torch 1: got 0/1 torch'), String(bot.lines))
+      assert.ok(bot.lines.includes('bring me torch 1: tossed 0/1 torch'), String(bot.lines))
     } finally {
       if (prev === undefined) delete process.env.BOT_BODY
       else process.env.BOT_BODY = prev
@@ -1694,7 +1694,7 @@ describe('llm orders: real-model bring reply shapes (vf8e.25.5)', () => {
       assert.equal(ctx.llmOrder, null)
       assert.equal(ctx.bring, null)
       assert.equal(calls.length, 9)
-      assert.ok(bot.lines.some((line) => line.endsWith(': got 0/4 torch')), String(bot.lines))
+      assert.ok(bot.lines.some((line) => line.endsWith(': tossed 0/4 torch')), String(bot.lines))
       assert.ok(!bot.lines.some((line) => line.includes('pickup not verified')))
     }))
   }

@@ -6,7 +6,7 @@
     "goal": [68.5, 64, -193.5],
     "order": "do gen_v2_facade",
     "expect": ["done: do gen_v2_facade"],
-    "fail": ["no step ", "try: do ", " steps done", ": got ", "I can't plan that"],
+    "fail": ["no step ", "try: do ", " steps done", ": tossed ", "I can't plan that"],
     "secs": 300,
     "scaffold": 0,
     "pickaxe": false,
