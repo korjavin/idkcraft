@@ -321,7 +321,10 @@ function walkTo(bot, ctx, f, leg, p, range, goalRange) {
     return false
   }
   if (!ctx || ctx.lastGoalKey !== gk) {
-    issueGoal(bot, ctx, new goals.GoalNear(cell.x, cell.y, cell.z, gr), gk, false)
+    // h0lo.56: a farm-field cell is worked from outside its fence ring, never from tilled ground
+    // (exact stand: <=4 from the cell, so the REACH arrival above holds; the pour keeps its own goal)
+    const st = ctx && leg !== 'farm-water' && require('../farm-plan').fieldStance(ctx.farmBuild, cell)
+    issueGoal(bot, ctx, st ? new goals.GoalBlock(st.x, st.y, st.z) : new goals.GoalNear(cell.x, cell.y, cell.z, gr), gk, false)
     f.walkKey = keyOf(cell)
     // Stall patience survives nearby re-targets within one leg (a strolling
     // sheep changes cells every few seconds): a leg switch or a far move

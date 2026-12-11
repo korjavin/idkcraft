@@ -80,4 +80,20 @@ function inFieldAt(fb, pos) {
   return inField(dx, dz) && dy >= -1 && dy <= 1
 }
 
-module.exports = { PLAN, W, D, DOOR, GATE, FIELD_GATE, WATER, BARN, PEN, FIELD, inField, protects, inFieldAt }
+// h0lo.56: the stand just outside the fence ring, straight out from a field cell
+// on its nearest side (<=4 from any farmland cell, in reach), so farm work never
+// stands on tilled ground. Feet level; null off the field.
+function fieldStance(fb, pos) {
+  const s = fb && fb.site
+  if (!s || !pos) return null
+  const dx = Math.floor(pos.x) - s.x, dz = Math.floor(pos.z) - s.z
+  if (!inField(dx, dz)) return null
+  const sides = [
+    [FIELD.x0 - 1, dz, dx - FIELD.x0 + 1], [FIELD.x1 + 1, dz, FIELD.x1 + 1 - dx],
+    [dx, FIELD.z0 - 1, dz - FIELD.z0 + 1], [dx, FIELD.z1 + 1, FIELD.z1 + 1 - dz],
+  ]
+  const [x, z] = sides.reduce((a, b) => (b[2] < a[2] ? b : a))
+  return { x: s.x + x, y: s.y, z: s.z + z }
+}
+
+module.exports = { PLAN, W, D, DOOR, GATE, FIELD_GATE, WATER, BARN, PEN, FIELD, inField, protects, inFieldAt, fieldStance }
