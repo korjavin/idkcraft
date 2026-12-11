@@ -214,8 +214,9 @@ function resumeStalled(bot, ctx, now, retireQuarry) {
   const entry = ctx.castle.quarryEntrance
   const r = s.rq
   // Any gap (pause, repair, another owner) or a new entrance restarts the clock.
-  if (!r || r.entry !== entry || now - r.seen > 5000 || bot.targetDigBlock ||
-      Math.hypot(p.x - r.x, p.z - r.z) + Math.abs(p.y - r.y) > MOVED) {
+  const gap = Math.max(5000, 3 * (Number(process.env.BRAIN_TICK_MS) || 1000))
+  if (!r || r.entry !== entry || now - r.seen > gap || bot.targetDigBlock ||
+      Math.hypot(p.x - r.x, p.z - r.z) + Math.abs(p.y - r.y) >= 1) {
     s.rq = { x: p.x, y: p.y, z: p.z, entry, since: now, seen: now }
     return false
   }

@@ -190,7 +190,7 @@ function rest(bot, ctx, target, state) {
   const v2 = process.env.BOT_BODY === 'baritone'
   const sameAnchor = (a) => a && a.x === site.x && a.y === site.y && a.z === site.z
   if (v2 && ctx.lastPathStatus === 'noPath' && sameAnchor(ctx.restAnchorWalk) &&
-      /^roam(-back)?:/.test(String(ctx.lastGoalKey || ''))) {
+      /^roam-back:/.test(String(ctx.lastGoalKey || ''))) {
     ctx.restAnchorFail = { x: site.x, y: site.y, z: site.z, until: now + ANCHOR_HOLD_MS }
     console.log(`rest anchor unreachable: standing ${ANCHOR_HOLD_MS / 1000}s`)
   }
