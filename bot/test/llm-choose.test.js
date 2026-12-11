@@ -656,6 +656,24 @@ describe('chooser need step', () => {
     assert.equal(ctx.llmChooseWait, wait * 2)
   })
 
+  it('h0lo.43: castle word clear refuses an unowed need and expires the castle holds', async () => {
+    const { bot, ctx, fake } = world({ at: 1, auto: true, diag: 'x' })
+    const now = Date.now()
+    ctx.castle.blocked = { '1:2': { tries: 1, until: now + 60000 }, '1:3': { tries: 3, until: now + 60000, retired: true } }
+    const real = goal.goalFacts
+    goal.goalFacts = (...a) => ({ ...real(...a), castle: 'clear' })
+    try {
+      answer = '{"plan":[{"step":"need","item":"cobblestone","count":16}]}'
+      needAsk(bot, ctx, fake)
+      await flush()
+    } finally { goal.goalFacts = real }
+    assert.ok(!ctx.llmOrder)
+    assert.ok(logs.some((l) => l.includes('err="need not owed cobblestone"')), JSON.stringify(logs))
+    assert.ok(ctx.castle.blocked['1:2'].until <= Date.now())
+    assert.ok(ctx.castle.blocked['1:3'].until > Date.now(), 'retired cells stay')
+    assert.equal(ctx.castleScanAt, 0)
+  })
+
   for (const item of ['bread', 'food']) {
     it(`need ${item} ends done with any edible held`, async () => {
       const { bot, ctx, items, fake } = world({ at: 1, auto: true, diag: 'x' })
