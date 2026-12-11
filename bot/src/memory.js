@@ -906,6 +906,8 @@ function personalSites(bot, strict = false) {
     const c = castleOf(doc.castle)
     if (strict && doc.castle && !c) throw new Error('unreadable castle estate')
     if (c) castles.push(c)
+    const shelf = castleOf(doc.castleShelf) // h0lo.74
+    if (shelf) castles.push(shelf)
     if (strict && doc.homes && !Array.isArray(doc.homes)) throw new Error('unreadable home estates')
     for (const h of (Array.isArray(doc.homes) ? doc.homes : [])) {
       if (homeOf(h)) homes.push(h)
@@ -935,7 +937,7 @@ function refreshKnownCastles(bot, ctx, now, env) {
       try {
         const doc = readDoc(f)
         if (doc && doc.v === VERSION && world && doc.world === world) {
-          c = castleOf(doc.castle)
+          c = castleOf(doc.castleShelf) || castleOf(doc.castle) // h0lo.74: the shelved castle stays the peer residence
           if (!c && doc.fleetCastle && fleet.status(bot, doc.fleetCastle) === 'current') c = localFleetCastle(doc.fleetCastle)
         }
       } catch (_) { c = null }

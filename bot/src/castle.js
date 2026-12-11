@@ -747,8 +747,6 @@ function nounOf(version) { return isLighthouse(version) ? 'lighthouse' : 'castle
 // h0lo.74: a complete own (non-fleet) castle steps aside onto ctx.castleShelf
 // while a lighthouse is the active project, and comes back when it ends.
 function shelvable(st) { return !!st && !!st.site && st.phase === 'complete' && !st.fleetProject && !isLighthouse(st.blueprintVersion) }
-// h0lo.74 beauty: the beacon prefers a real lamp; a torch still counts.
-const LAMP_ITEMS = Object.freeze(['sea_lantern', 'glowstone', 'shroomlight', 'lantern'])
 // Stripe colours: white stone and red planks first when held, any otherwise.
 const LIGHT_STONE = Object.freeze(['diorite', 'polished_diorite', 'calcite'])
 const RED_PLANKS = Object.freeze(['mangrove_planks', 'crimson_planks', 'acacia_planks', 'cherry_planks'])
@@ -909,7 +907,7 @@ function matches(kind, name) {
   if (kind === 'planks') return name.endsWith('_planks')
   if (kind === 'frame') return name.endsWith('_log')
   if (kind === 'door') return name.endsWith('_door')
-  if (kind === 'torch') return name === 'torch' || name === 'wall_torch' || LAMP_ITEMS.includes(name)
+  if (kind === 'torch') return name === 'torch' || name === 'wall_torch'
   if (kind === 'fence') return name.endsWith('_fence')
   if (kind === 'chest') return name === 'chest'
   if (kind === 'pane') return name === 'glass_pane' || name.endsWith('_stained_glass_pane')
@@ -1272,7 +1270,6 @@ module.exports = {
   isLighthouse,
   nounOf,
   shelvable,
-  LAMP_ITEMS,
   LIGHT_STONE,
   RED_PLANKS,
   buildPlan,

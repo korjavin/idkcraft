@@ -143,17 +143,10 @@ function kindOf(name) {
 }
 
 // Birch first (g0z.4: the Fachwerk infill prefers light wood), else any.
-// h0lo.74: a lighthouse prefers white stone / red planks (the stripes) and a
-// lamp on its beacon cell (c), any matching item otherwise.
-function findItem(bot, kind, ctx, c) {
+// h0lo.74: a lighthouse prefers white stone / red planks (the stripes), any matching item otherwise.
+function findItem(bot, kind, ctx) {
   const want = ITEM[kind]
   const tower = !!ctx?.castle && blueprint.isLighthouse(ctx.castle.blueprintVersion)
-  if (tower && kind === 'torch' && c && c.dy === blueprint.blueprintOf(ctx.castle.blueprintVersion).TOP) {
-    try {
-      const lamp = (bot.inventory.items() || []).find((it) => it && blueprint.LAMP_ITEMS.includes(it.name))
-      if (lamp) return lamp
-    } catch (_) { /* no inventory: the torch path */ }
-  }
   const cw = ctx && ctx.castleWord
   const need = cw && cw.kind === kind && typeof cw.left === 'number' ? cw.left : 0
   if (!want || usable(bot, kind, ctx, need) <= 0) return null
@@ -3484,17 +3477,16 @@ function checkBuilt(bot, st, cells, ctx) {
       if (now - ctx.castleNotBuiltSince >= NOT_BUILT_RESET_MS) ctx.castleLaidSince = 0
     }
   }
-  if (built && (!ctx || now - ctx.castleLaidSince >= LAID_GRACE_MS)) {
-    markComplete(bot, st)
-    // h0lo.74: a finished lighthouse hands the slot back to the shelved castle.
-    if (ctx && ctx.castleShelf && ctx.castle === st && blueprint.isLighthouse(st.blueprintVersion)) ctx.ordersTicker?.setCastle(null)
-  } else console.log(`castle built=${built ? `grace ${Math.round((now - ctx.castleLaidSince) / 1000)}s` : 'no'} phase=${st.phase} ${why === null ? 'remainders' : why}`)
+  if (built && (!ctx || now - ctx.castleLaidSince >= LAID_GRACE_MS)) markComplete(bot, st, ctx)
+  else console.log(`castle built=${built ? `grace ${Math.round((now - ctx.castleLaidSince) / 1000)}s` : 'no'} phase=${st.phase} ${why === null ? 'remainders' : why}`)
 }
-function markComplete(bot, st) {
+function markComplete(bot, st, ctx) {
   if (st.phase === 'complete') return
   st.phase = 'complete'
   delete st.upgrade // the relay (g0z.48) ends where the build does
   try { bot.chat(blueprint.isLighthouse(st.blueprintVersion) ? `lighthouse done at ${st.site.x} ${st.site.y} ${st.site.z}` : `castle done at ${st.site.x} ${st.site.y} ${st.site.z}`) } catch (_) { /* chat best-effort */ }
+  // h0lo.74: a finished lighthouse hands the slot back to the shelved castle.
+  if (ctx && ctx.castleShelf && ctx.castle === st && blueprint.isLighthouse(st.blueprintVersion)) ctx.ordersTicker?.setCastle(null)
 }
 // Maintenance counts (tidy log / repair reply): floor holes, interior
 // clutter, missing plan cells.
@@ -6104,7 +6096,7 @@ function workIndependentStructure(bot, ctx, st, local, now) {
   if (topCursor) local = { ...local, topCursor, stand: bodyPos(bot).floored() }
   if (!safeFleetArrival(bot, ctx, st, local, now)) return
   const c = local.cell
-  const item = findItem(bot, c.kind, ctx, c)
+  const item = findItem(bot, c.kind, ctx)
   if (!item) return
   const gen = stepGen(ctx)
   const allowed = () => {
@@ -6200,7 +6192,7 @@ function work(bot, ctx, st, c, now, status) {
   if (typeof bot.buildCells === 'function' && castleBuilderBatch(bot, ctx, st, c)) return
   let item = null
   if (!clearing(c)) {
-    item = c.prep === 'fill' ? fillItem(bot, ctx) : findItem(bot, c.kind, ctx, c)
+    item = c.prep === 'fill' ? fillItem(bot, ctx) : findItem(bot, c.kind, ctx)
     if (!item) {
       // Nothing to lay here: floor upkeep before handing to the fetch.
       const fill = c.prep !== 'fill' && st.phase !== 'prep' && fillItem(bot, ctx) ? nextFill(st, fillTargets(bot, ctx, st, now), now) : null
@@ -6521,7 +6513,7 @@ function castle(bot, ctx, _target, _state, measure = readUntimed) {
     // castle every tick (prod bot4: stuck=397 of 397); idle yields the body.
     if (owedIdle) stepFailed(ctx, 'idle')
     else stepDone(ctx)
-    markComplete(bot, st)
+    markComplete(bot, st, ctx)
     return
   }
   let c = cells[r.idx]

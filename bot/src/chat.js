@@ -444,7 +444,8 @@ function handleChat(bot, ticker, username, message, senderUuid) {
   }
   msg = fixTypo(msg)
   // h0lo.67: the lighthouse is a castle project; its status/forget/stop words are the castle's.
-  if (/^lighthouse(?: (?:stop|go|forget|repair|tidy))?$/.test(msg)) msg = 'castle' + msg.slice('lighthouse'.length)
+  const lighthouseWord = /^lighthouse(?: (?:stop|go|forget|repair|tidy))?$/.test(msg)
+  if (lighthouseWord) msg = 'castle' + msg.slice('lighthouse'.length)
   // Puppet sessions (idkcraft-jlw7): the only incoming-chat tag — session
   // review tells from=IdkTester apart from live players. No metric label.
   console.log(`chat from=${playerName} msg=${msg}`)
@@ -622,7 +623,12 @@ function handleChat(bot, ticker, username, message, senderUuid) {
     if (ticker) ticker.work('farm')
   } else if (/^build (?:castle|lighthouse)(?: \d+)?$/.test(msg) || msg === 'castle' || msg.startsWith('castle ') || msg === 'repair') {
     if (!ownerOk) return
-    const reply = castleChat(bot, ticker, playerName, msg === 'repair' ? 'castle repair' : msg, !addr && !peerBot)
+    // h0lo.74: a lighthouse word never reaches the (restored or only) castle.
+    const lc = bot._tickerCtx
+    const towerUp = lighthouseWord && lc && !blueprint.isLighthouse(lc.castle?.blueprintVersion)
+    const searching = towerUp && blueprint.isLighthouse(lc.pendingSearch?.cursor?.version)
+    if (searching && (msg === 'castle forget' || msg === 'castle stop')) clearPendingSearch(lc)
+    const reply = towerUp ? (searching ? (lc.pendingSearch ? 'still looking for a lighthouse spot' : 'lighthouse search cancelled') : 'no lighthouse — say build lighthouse') : castleChat(bot, ticker, playerName, msg === 'repair' ? 'castle repair' : msg, !addr && !peerBot)
     console.log(`castle order cmd="${msg}" by=${playerName} reply="${reply || ''}"`)
     if (reply) bot.chat(reply)
   } else if (msg === 'status') {
@@ -1113,7 +1119,7 @@ function castleChat(bot, ticker, playerName, cmd, broadcast) {
     if (ctx.fleetCastleAway) return 'my fleet castle is unavailable here; say castle forget to leave it'
     if (st && blueprint.isLighthouse(st.blueprintVersion)) return `I already have a lighthouse at ${at(st.site)} — say lighthouse forget first`
     if (st && !(tower && blueprint.shelvable(st) && !ctx.castleShelf)) return `I already have a castle at ${at(st.site)} — say castle forget first`
-    if (broadcast && fleet.role(bot) === 'member') return orderFleetCastle(bot, ctx, ticker, playerName, v)
+    if (broadcast && fleet.role(bot) === 'member' && !st) return orderFleetCastle(bot, ctx, ticker, playerName, v)
     clearPendingSearch(ctx)
     const speakerEntry = worker.players(bot)[playerName]
     const speaker = speakerEntry && speakerEntry.entity

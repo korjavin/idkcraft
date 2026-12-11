@@ -164,19 +164,19 @@ describe('h0lo.67 lighthouse build', () => {
     assert.ok(bot.chats.includes(`lighthouse done at ${SITE.x} ${SITE.y} ${SITE.z}`), bot.chats.join('|'))
   })
 
-  it('h0lo.74: white/red stripes and a lamp beacon when held', async () => {
+  it('h0lo.74: white/red stripes when held', async () => {
     const v = bp.lighthouseVersion(24)
     const world = makeWorld(bp.absPlan(SITE, 0, v).at)
-    const bot = mockBot(world, ['diorite', 'mangrove_planks', 'glowstone'])
-    const ctx = { castle: { site: SITE, rot: 0, blueprintVersion: v } }
+    const bot = mockBot(world, ['diorite', 'mangrove_planks'])
+    const handed = []
+    const ctx = { castle: { site: SITE, rot: 0, blueprintVersion: v }, castleShelf: { site: { x: 0, y: 64, z: 0 } }, ordersTicker: { setCastle: (s) => handed.push(s) } }
     const cells = bp.absPlan(SITE, 0, v).cells
     for (let i = 0; i < cells.length * 3 + 40 && ctx.stepStatus !== 'done'; i++) {
       castle(bot, ctx)
       await settle()
     }
     assert.equal(ctx.stepStatus, 'done')
-    const top = cells.find((c) => c.dy === bp.blueprintOf(v).TOP)
-    assert.equal(world.get(top.x, top.y, top.z), 'glowstone')
+    assert.deepEqual(handed, [null], 'a finished lighthouse hands the slot back once')
     const shell = (kind) => cells.filter((c) => c.kind === kind && c.dy > 0 && c.dy < 8).map((c) => world.get(c.x, c.y, c.z))
     assert.ok(shell('stone').every((n) => n === 'diorite'), shell('stone').join(','))
     assert.ok(shell('planks').every((n) => n === 'mangrove_planks'), shell('planks').join(','))
@@ -210,5 +210,8 @@ describe('h0lo.74 lighthouse next to a castle', () => {
     assert.equal(ctx.castleShelf, null)
     assert.equal(JSON.stringify(home), snap)
     assert.match(bot.chats[bot.chats.length - 1], /back to my castle/)
+    handleChat(bot, ticker, 'Steve', 'lighthouse forget')
+    assert.equal(ctx.castle, home, 'a repeated lighthouse forget never drops the castle')
+    assert.match(bot.chats[bot.chats.length - 1], /no lighthouse/)
   })
 })
