@@ -800,6 +800,7 @@
     "writers": [
       "src/behaviours/castle.js",
       "src/behaviours/util.js",
+      "src/llm-orders.js",
       "src/orders.js"
     ],
     "owner": "src/behaviours/castle.js"

@@ -54,6 +54,21 @@ describe('enclosed escape (prod 2026-11-15 bot3 trapped in its castle)', () => {
       assert.ok(logs.some((l) => l.startsWith('enclosed escape mode=door broken=2 outcome=out')))
     } finally { console.log = orig }
   })
+  it('h0lo.43: noPath during a live access build never counts (prod bot5 62x false enclosed)', () => {
+    const { bot, ctx } = world()
+    const now = Date.now()
+    ctx.reachBuild = { x: 0, y: 80, z: 0, since: now, until: now + 60000, how: 'baritone' }
+    for (const [i, g] of [[1, 1], [-2, 0], [0, 3], [4, 4]].entries()) {
+      bot.pathfinder.setGoal({ x: g[0], y: 76, z: g[1] })
+      assert.equal(enclosed.tick(bot, ctx, now + i * 1000), false)
+    }
+    // Goals away from the access target still count.
+    for (const [i, g] of [[50, 50], [-50, 0], [0, 90]].entries()) {
+      bot.pathfinder.setGoal({ x: g[0], y: 64, z: g[1] })
+      enclosed.tick(bot, ctx, now + 5000 + i * 1000)
+    }
+    assert.ok(ctx.enclosedUntil > 0, 'a real cage still trips')
+  })
   it('a thick own wall under a roof: never breaks more than MAX_OWN own cells (prod 12:00 tore up 20)', async () => {
     const { bot, ctx, blocks } = world()
     for (const z of [5, 6]) { blocks.set(`3,64,${z}`, 'stone'); blocks.set(`3,65,${z}`, 'stone') }

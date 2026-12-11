@@ -573,7 +573,24 @@ function ask(bot, ctx, req, fetchFn) {
       // a5xy: a need step drives the bring goal stack for the bot itself;
       // the rest of the plan is dropped (the FSM resumes work afterwards).
       const nd = r.steps && r.steps.find((s) => s.step === 'need')
-      if (nd && heldFor(bot, nd.item, true) >= (nd.count || 1)) {
+      // h0lo.43 (prod bot3 463 s chasing cobblestone with castleWord=clear): a
+      // castle-stalled need the castle does not owe is refused; the stall is
+      // reach, so the castle's timed holds expire and it re-scans for a new stand.
+      let unowed = false
+      if (nd && regime === 'castle-stalled' && !isSelfFood(nd.item)) {
+        // Fresh read: the pack and the castle word moved during the await.
+        try { const f = goal.goalFacts(bot, ctx); unowed = f.castle === 'clear' && !chooseCandidates(bot, ctx, f).some((c) => c.step === 'need' && c.item === nd.item) } catch (_) { unowed = false }
+      }
+      if (unowed) {
+        const bl = ctx.castle && ctx.castle.blocked
+        if (bl) for (const e of Object.values(bl)) if (e && !e.retired && e.why === 'unreachable' && e.until > Date.now()) e.until = Date.now()
+        ctx.castleScanAt = 0
+        const cur = typeof ctx.llmChooseWait === 'number' && ctx.llmChooseWait >= 0 ? ctx.llmChooseWait : chooseMinMs()
+        ctx.llmChooseWait = Math.min(cur * 2, CHOOSE_WAIT_MAX_MS)
+        delete r.steps
+        r.outcome = 'invalid'
+        r.error = `need not owed ${nd.item}`
+      } else if (nd && heldFor(bot, nd.item, true) >= (nd.count || 1)) {
         // core-1: an already-held need would end done at once and unpark a
         // stall it never fixed; the FSM pick stands, the backoff keeps doubling.
         const cur = typeof ctx.llmChooseWait === 'number' && ctx.llmChooseWait >= 0 ? ctx.llmChooseWait : chooseMinMs()
