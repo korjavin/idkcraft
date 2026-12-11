@@ -61,6 +61,22 @@ describe('castle bounded retirement', () => {
     assert.equal(castle.requeueRetired(bot, ctx, st, now + 20 * 60 * 1000), 0, 'protected: 10 min is not enough')
     assert.equal(castle.requeueRetired(bot, ctx, st, now + 61 * 60 * 1000), 1)
   })
+  it('h0lo.46: a restored retirement gets gapAt; a kept- cell re-arms once per restart', () => {
+    const { bot, cells } = world()
+    const now = Date.now()
+    const k = `2:${cells[0].idx}`
+    const st = { site: { ...SITE }, rot: 0, blueprintVersion: V, fleetProject: true, blocked: { [k]: { tries: 3, why: 'kept-sweet_berry_bush', retired: true } } }
+    const ctx = {}
+    const orig = console.log
+    console.log = () => {}
+    try {
+      assert.equal(castle.requeueRetired(bot, ctx, st, now), 1, 're-armed on the first scan')
+      assert.equal(st.blocked[k].gapAt, now, 'gap clock stamped and kept through the re-arm')
+      st.blocked[k].retired = true
+      assert.equal(castle.requeueRetired(bot, ctx, st, now + 2 * 60 * 1000), 0, 'only once per restart')
+      assert.equal(st.blocked[k].gapAt, now)
+    } finally { console.log = orig }
+  })
   it('skipped upkeep entries (litter/fill) stay skipped past the bound; only castle repair reopens them', () => {
     const { bot } = world()
     const now = Date.now()

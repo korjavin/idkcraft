@@ -3336,12 +3336,15 @@ const REQUEUE_SCAN_MS = 60 * 1000
 function requeueRetired(bot, ctx, st, now) {
   if (!st || !st.blocked || now - (ctx.castleRequeueAt || 0) < REQUEUE_SCAN_MS) return 0
   ctx.castleRequeueAt = now
+  const firstScan = !ctx.castleKeptScanned
+  ctx.castleKeptScanned = true
   const { cells } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
   const why = {}
   let n = 0
   for (const k of Object.keys(st.blocked)) {
     const e = st.blocked[k]
     if (!e || !e.retired) continue
+    if (!e.gapAt) e.gapAt = typeof e.retiredAt === 'number' ? e.retiredAt : now // h0lo.46: legacy/restored retirement starts the gap clock
     const [v, i] = String(k).split(':')
     const c = cells[Number(i)]
     // Skipped upkeep cells (litter/fill) stay skipped (prod bot3 2026-11-21:
@@ -3351,8 +3354,9 @@ function requeueRetired(bot, ctx, st, now) {
     const fleetLitter = st.fleetProject && e.why === 'unreachable' && upkeepKind(st, { idx: Number(i) }) === 'litter'
     if (Number(v) !== ver(st) || (c && done(bot, c)) || (!c && upkeepKind(st, { idx: Number(i) }) && !fleetLitter)) continue
     const bound = RETIRED_PERMANENT_RE.test(String(e.why || '')) ? RETIRE_PERMANENT_MS : RETIRE_MS
-    if (typeof e.retiredAt !== 'number') { e.retiredAt = now; continue } // legacy/restored entry: the bound starts now
-    if (now - e.retiredAt < bound) continue
+    // h0lo.46: a restored fleet kept-<block> retirement re-arms on the first scan after a restart (h0lo.45 fleet cells now clear it).
+    if (firstScan && st.fleetProject && /^kept-/.test(String(e.why || ''))) { /* re-arm below */ } else if (typeof e.retiredAt !== 'number') { e.retiredAt = now; continue } // legacy/restored entry: the bound starts now
+    else if (now - e.retiredAt < bound) continue
     e.retired = false
     e.until = 0
     e.tries = 0
@@ -3419,7 +3423,8 @@ function builtWhy(bot, st, cells, touched, dug, now = Date.now()) {
     // was first retired FLEET_GAP_MS ago (h0lo.45, gapAt outlives the requeue
     // rearm, so the LAID_GRACE_MS clock keeps running): then it is a gap.
     const e = bl[bkey(st, c.idx)]
-    if (st.fleetProject && !(e && e.gapAt && now - e.gapAt >= FLEET_GAP_MS)) return `${c.kind}@${c.x},${c.y},${c.z} missing`
+    if (e && e.retired && !e.gapAt) e.gapAt = typeof e.retiredAt === 'number' ? e.retiredAt : now // h0lo.46: restored retirement
+    if (st.fleetProject &&!(e && e.gapAt && now - e.gapAt >= FLEET_GAP_MS)) return `${c.kind}@${c.x},${c.y},${c.z} missing`
     // The moat is cosmetic (refilled by water or walkers, #898 bot3
     // dig@-175,70,392): it never holds the flip back.
     if (c.kind === 'dig') continue
