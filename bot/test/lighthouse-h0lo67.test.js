@@ -80,6 +80,7 @@ describe('h0lo.67 lighthouse blueprint', () => {
     for (let h = bp.LIGHTHOUSE_MIN; h <= bp.LIGHTHOUSE_MAX; h++) {
       const b = bp.blueprintOf(bp.lighthouseVersion(h))
       assert.equal(b.version, bp.lighthouseVersion(h))
+      assert.equal(Object.hasOwn(bp.BLUEPRINTS, b.version), false, 'keep the global castle break list independent of loaded lighthouse versions')
       const top = b.PLAN.filter((c) => bp.isPlaceTarget(c.kind)).reduce((m, c) => (c.dy > m.dy ? c : m))
       assert.deepEqual([top.kind, top.dy], ['lamp', h])
       assert.ok(bp.siteTop(b.version) > h)

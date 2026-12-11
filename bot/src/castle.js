@@ -410,18 +410,24 @@ const BLUEPRINTS = {
   2: { version: 2, W: FULL_W, D: FULL_D, ENTRANCE: FULL_ENTRANCE, DOOR: FULL_DOOR, PLAN: buildFullPlan() },
   3: { version: 3, W: FULL_W, D: FULL_D, ENTRANCE: FULL_ENTRANCE, DOOR: FULL_DOOR, PLAN: buildFullPlan({ stairs: true }) },
 }
+// The v2 movement bridge enumerates BLUEPRINTS for the global castle break
+// list, so loading a lighthouse must not add its palette to that list.
+const LIGHTHOUSES = new Map()
 
 // The blueprint of a castle version; unknown/missing -> v1 (every castle
 // ordered before g0z.11 is v1). A scaled version (scaledVersion) builds its
 // plan on first use.
 function blueprintOf(version) {
-  if (!BLUEPRINTS[version] && isLighthouse(version)) {
+  if (isLighthouse(version)) {
+    const cached = LIGHTHOUSES.get(version)
+    if (cached) return cached
     const h = Math.floor(version / SCALE_BASE)
     if (h >= LIGHTHOUSE_MIN && h <= LIGHTHOUSE_MAX) {
       const bp = buildLighthouse(h)
       bp.version = version
       DECOR[version] = bp.DECOR
-      BLUEPRINTS[version] = bp
+      LIGHTHOUSES.set(version, bp)
+      return bp
     }
   }
   if (!BLUEPRINTS[version] && Number.isInteger(version) && version > SCALE_BASE && version % SCALE_BASE === FULL_VERSION) {
