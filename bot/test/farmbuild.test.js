@@ -697,6 +697,30 @@ describe('farm site walk that never gets closer (bot5)', () => {
     assert.equal(ctx.farmBuild.avoid, undefined)
   })
 
+  it('a barely started site is re-picked after two unreachable tries (h0lo.49)', () => {
+    const bot = mockBot(world())
+    bot.blockAt = () => null
+    bot.pathfinder.isMoving = () => true
+    bot.pathfinder.setGoal = () => {}
+    const site = { x: 200, y: 64, z: 200, prep: [] }
+    const ctx = { step: 'farmbuild', stepStatus: 'running', farmBuild: { site, built: false, stallDone: 10 } }
+    const orig = console.log
+    console.log = () => {}
+    try {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        ctx.stepStatus = 'running'
+        for (let t = 0; t < 200 && ctx.stepStatus === 'running'; t++) {
+          bot.entity.position = new Vec3(t % 2 ? 5 : 0, 64, 0)
+          farmbuild(bot, ctx)
+        }
+        assert.equal(ctx.stepStatus, 'failed:cannot-reach-site')
+        if (attempt === 0) assert.equal(ctx.farmBuild.site, site, 'first try keeps it')
+      }
+    } finally { console.log = orig }
+    assert.equal(ctx.farmBuild.site, undefined, 'second try drops it')
+    assert.equal(ctx.farmBuild.avoid.length, 1)
+  })
+
   it('a steady approach keeps walking', () => {
     const { ctx } = run((t) => new Vec3(t, 64, t))
     assert.equal(ctx.stepStatus, 'running')

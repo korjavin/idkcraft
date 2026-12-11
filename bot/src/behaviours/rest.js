@@ -180,7 +180,11 @@ function rest(bot, ctx, target, state) {
     return
   }
   if (chestInventory(bot, ctx, process.env.BOT_BODY === 'baritone' && ctx?.work)) return
-  const site = castleAnchor(ctx) || (ctx.home && ctx.home.site) || (bot && bot.spawnPoint)
+  // h0lo.49: an anchor that failed twice is skipped for the next one (castle, home, spawn).
+  const anchors = [castleAnchor(ctx), ctx.home && ctx.home.site, bot && bot.spawnPoint].filter(Boolean)
+  const bad = ctx.restAnchorFail
+  const failedTwice = (a) => bad && bad.n >= 2 && a.x === bad.x && a.y === bad.y && a.z === bad.z
+  const site = anchors.find((a) => !failedTwice(a)) || anchors[0]
   if (!site) return
   // h0lo.40: a rest walk that answered noPath (deck above the anchor, prod
   // 415x unreachable + 90 wedges) fails the rest step so the arbiter re-picks
@@ -199,8 +203,12 @@ function rest(bot, ctx, target, state) {
   if (v2 && ctx.restAnchorWalk && !sameAnchor(ctx.restAnchorWalk) && /^roam/.test(String(ctx.lastGoalKey || ''))) require('./util').clearGoal(bot, ctx)
   if (v2 && ctx.lastPathStatus === 'noPath' && sameAnchor(ctx.restAnchorWalk) &&
       /^roam-back:/.test(String(ctx.lastGoalKey || ''))) {
-    ctx.restAnchorFail = { x: site.x, y: site.y, z: site.z, until: now + ANCHOR_HOLD_MS }
-    console.log(`rest anchor unreachable: re-pick, standing <=${ANCHOR_HOLD_MS / 1000}s`)
+    // h0lo.49: a repeat on the same anchor doubles the hold (cap 2 min); from the second
+    // fail the next anchor is walked instead, and the menu offers other work meanwhile.
+    const n = sameAnchor(ctx.restAnchorFail) ? (ctx.restAnchorFail.n || 1) + 1 : 1
+    const hold = Math.min(ANCHOR_HOLD_MS * 2 ** (n - 1), 2 * 60 * 1000)
+    ctx.restAnchorFail = { x: site.x, y: site.y, z: site.z, until: now + hold, n }
+    console.log(`rest anchor unreachable: re-pick, standing in place <=${hold / 1000}s n=${n}`)
     if (ctx.step === 'rest' && !isFinished(ctx.stepStatus)) stepFailed(ctx, 'unreachable')
   }
   if (v2 && sameAnchor(ctx.restAnchorFail) && now < ctx.restAnchorFail.until) {

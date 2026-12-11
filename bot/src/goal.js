@@ -606,7 +606,9 @@ const MENU = {
     verb: 'exploring',
   },
   rest: {
-    feasible: () => true,
+    // h0lo.49: by day, healthy, a rest whose anchor just failed is no option: other work wins the menu.
+    feasible: (facts, bot, ctx) => !(ctx?.restAnchorFail && Date.now() < ctx.restAnchorFail.until &&
+      facts?.time === 'day' && facts.health === 'ok' && facts.food === 'ok'),
     chat: (facts) => (facts.home === 'none' ? 'on my own: resting near spawn' : 'on my own: resting at the home site'),
     verb: 'resting',
   },
@@ -2024,7 +2026,8 @@ function failHolds(ctx, name, text, bot) {
     // unrelated facts can change while recovery is making progress.
     if (sf?.ownerOrder) {
       if (orderedWork(ctx)?.order !== sf.ownerOrder) return false
-      if (Date.now() - sf.at < WORK_DWELL_MS) return true
+      // h0lo.49: 90 s, 3, 6, then 12 min cap per repeat of the same failure.
+      if (Date.now() - sf.at < WORK_DWELL_MS * 2 ** Math.min((sf.n || 1) - 1, 3)) return true
       if (!sf.status.startsWith('failed:no-effect-')) return false
     }
     // Nothing workable (failed:idle, any step): yield for IDLE_RETRY_MS
@@ -3150,7 +3153,10 @@ function recordOutcome(bot, ctx, facts, prev, status, finished, text) {
           rec.n = (old && old.status === status && old.sig === sig) ? (old.n || 1) + 1 : 1
         }
       }
-      if (rec.n == null && String(status).startsWith('failed:no-effect-')) rec.n = old && old.status === status ? (old.n || 1) + 1 : 1
+      // h0lo.49: a repeating owner-order failure counts too, so its retry clock escalates.
+      if (rec.n == null && (rec.ownerOrder || String(status).startsWith('failed:no-effect-'))) rec.n = old && old.status === status ? (old.n || 1) + 1 : 1
+      // The arbiter wakes on workRetryAt: keep it on the escalated deadline failHolds uses.
+      if (rec.ownerOrder && rec.n > 1) rec.workRetryAt = Math.max(rec.workRetryAt || 0, rec.at + WORK_DWELL_MS * 2 ** Math.min(rec.n - 1, 3))
       ctx.stepFail[prev] = rec
       // dlpo: same-day park — N fails of one kind park it for the day
       // (counts, not time). Unstamped failures stay time-held only. Only

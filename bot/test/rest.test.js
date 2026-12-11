@@ -493,6 +493,22 @@ describe('rest anchor noPath (h0lo.40)', () => {
       ctx.restAnchorFail.until = 0
       rest(bot, ctx, null, {})
       assert.equal(bot.calls.setGoal, 3, 'hold is bounded: walks again after it')
+      // h0lo.49: the same anchor failing again doubles the stand-in-place hold
+      ctx.stepStatus = 'running'
+      rest(bot, ctx, null, {})
+      assert.equal(ctx.restAnchorFail.n, 2)
+      assert.ok(ctx.restAnchorFail.until - Date.now() > 30000, 'second hold escalates')
+      assert.ok(ctx.restAnchorFail.until - Date.now() <= 120000, 'hold capped at 2 min')
+      const { MENU } = require('../src/goal')
+      const day = { time: 'day', health: 'ok', food: 'ok' }
+      assert.equal(MENU.rest.feasible(day, bot, ctx), false, 'held rest leaves the menu to other work')
+      assert.equal(MENU.rest.feasible({ ...day, time: 'night' }, bot, ctx), true)
+      assert.equal(MENU.rest.feasible({ ...day, health: 'low' }, bot, ctx), true)
+      ctx.restAnchorFail.until = 0
+      ctx.lastPathStatus = null
+      rest(bot, ctx, null, {})
+      const g = bot.pathfinder.goal
+      assert.ok(Math.hypot(g.x - 0, g.z - 0) <= 8, `twice-failed home anchor skipped for spawn: ${g.x},${g.z}`)
       // a player-relative stroll failing is not the anchor's failure
       ctx.restAnchorFail = null
       rest(bot, ctx, { id: 7, username: 'P', position: pos(102, 64, 100) }, {})
