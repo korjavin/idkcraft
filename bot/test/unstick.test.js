@@ -290,10 +290,27 @@ describe('unstick: LLM escalation for a stuck v2 step (u04q)', () => {
 })
 
 describe('unstick: terrain edits from the model plan (h0lo.70)', () => {
-  it('digs through a plain block via the guarded primitive', async () => {
-    const f = fixture(() => ({ plan: [{ op: 'dig', x: 2, y: 64, z: 0 }, { op: 'place', item: 'dirt', x: 1, y: 66, z: 0 }] }), 'white_wool')
+  it('digs natural terrain via the guarded primitive', async () => {
+    const f = fixture(() => ({ plan: [{ op: 'dig', x: 2, y: 64, z: 0 }, { op: 'place', item: 'dirt', x: 1, y: 66, z: 0 }] }), 'dirt')
     await ticks(f, unstick.NOPATH_TICKS + 8 + R)
     assert.deepEqual(f.calls.digs, ['2,64,0'])
     assert.equal(f.bot.blockAt(new Vec3(2, 64, 0)).name, 'air')
+  })
+
+  it('refuses a player-built block and a house wall cell', async () => {
+    for (const [wall, home] of [['white_wool', null], ['dirt', { site: { x: 2, y: 64, z: 0 }, interior: { min: { x: 3, y: 64, z: -1 }, max: { x: 5, y: 66, z: 1 } } }]]) {
+      const f = fixture(() => ({ plan: [{ op: 'dig', x: 2, y: 64, z: 0 }] }), wall)
+      if (home) f.ctx.home = home
+      await ticks(f, unstick.NOPATH_TICKS + 8 + R)
+      assert.deepEqual(f.calls.digs, [], wall)
+      assert.equal(f.bot.blockAt(new Vec3(2, 64, 0)).name, wall)
+    }
+  })
+
+  it('digs a block the bot ledgered itself', async () => {
+    const f = fixture(() => ({ plan: [{ op: 'dig', x: 2, y: 64, z: 0 }] }), 'oak_planks')
+    f.ctx.litter = [{ x: 2, y: 64, z: 0, name: 'oak_planks' }]
+    await ticks(f, unstick.NOPATH_TICKS + 8 + R)
+    assert.deepEqual(f.calls.digs, ['2,64,0'])
   })
 })

@@ -9,7 +9,8 @@ const blueprint = require('../castle')
 const build = require('./build')
 const flat = require('./flat')
 const tools = require('./toolprep')
-const { denyReason, isInteractRef } = require('./util')
+const { denyReason, isInteractRef, natural } = require('./util')
+const litter = require('../litter')
 const { stepGen } = require('../step')
 const { voxelSlice, LEGEND } = require('../stall-state')
 
@@ -149,6 +150,13 @@ function standable(bot, p, at) {
     floor.boundingBox === 'block' && !flat.isLiquidName(floor.name) &&
     !planned(at, p) && !planned(at, { ...p, y: p.y + 1 }) &&
     !flat.cellOccupiedByPlayer(bot, p.x, p.y, p.z)
+}
+// h0lo.70: a generic stuck episode digs natural terrain outside castle/farm/house
+// footprints, or a block the bot itself ledgered; player builds stay (restore: h0lo.73).
+function genericDiggable(ctx, b, p) {
+  if (KEEP.test(b.name)) return false
+  if (Array.isArray(ctx.litter) && ctx.litter.some((e) => e.x === p.x && e.y === p.y && e.z === p.z && e.name === b.name)) return true
+  return natural(b.name) && !litter.planned(ctx, p, b.name)
 }
 function nearestStandable(bot, p, at, r = 3) {
   let best = null, bd = Infinity
@@ -513,7 +521,8 @@ async function primitive(bot, ctx, ep, o, hooks) {
   // Containers stay refused: their contents would spill.
   const pc = at.get(key(o))
   const own = ep.generic && (pc || blueprint.inCastleApron(ctx, o))
-  const escape = own && !(pc && (pc.kind === 'chest' || pc.kind === 'blast_furnace'))
+  // h0lo.70 verifier: a generic episode no longer waives the castle's own cells (no restore yet, h0lo.73)
+  const escape = !ep.generic && own && !(pc && (pc.kind === 'chest' || pc.kind === 'blast_furnace'))
   if (!isTarget && pc && o.op !== 'walk_to' && !escape) return 'refused:castle-cell'
   if (typeof bot.stopBuild === 'function') await bot.stopBuild()
   if (!live()) return 'preempted'
@@ -543,7 +552,7 @@ async function primitive(bot, ctx, ep, o, hooks) {
     // escape: the castle's own build protection yields; trap/gravity/water rules still refuse
     // Owner 2026-11-09: a stuck episode ignores build protection everywhere
     // (default-deny refused plain mountain rock); only containers and beds stay.
-    const loose = escape || (ep.generic && !KEEP.test(b.name))
+    const loose = escape || (ep.generic && genericDiggable(ctx, b, o))
     const deny = denyReason(bot, b, ctx)
     if (deny && !(loose && deny === 'protected')) return 'refused:protected'
     if (!safeDig(bot, ctx, o, loose)) return 'refused:out-of-reach-or-occupied'
