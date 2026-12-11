@@ -985,9 +985,10 @@ function orderFleetCastle(bot, ctx, ticker, playerName, version) {
   try {
     let ticket = fleet.begin(bot)
     let a = fleet.read(bot, ticket)
-    // h0lo.65: the owner's newest order wins over an open project from before
-    // this bot's forget, or at another scale (no castle here: checked by the caller).
-    if (a && (a.blueprintVersion !== version || (a.publishedAt || 0) <= (ctx.castleForgetAt || 0))) {
+    // h0lo.65: an order after a broadcast forget wins over a project published
+    // before it (the forget missed it: this bot had no linked castle).
+    // shortcut: wall-clock, a forget received late can retire a newer project; bind to a generation if seen.
+    if (a && (a.publishedAt || 0) <= (ctx.castleForgetAt || 0)) {
       console.log(`castle order retires stale fleet castle gen=${ticket.generation} v=${a.blueprintVersion} for v=${version}`)
       fleet.retire(bot, ticket)
       ticket = fleet.begin(bot)
@@ -1097,7 +1098,7 @@ function castleChat(bot, ticker, playerName, cmd, broadcast) {
   const member = ctx.castle?.fleetProject ? ctx.castle : ctx.fleetCastleAway
   const previousTicket = member ? fleet.ticketOf(member) : ctx.pendingSearch?.ticket
   const leavingAway = cmd === 'castle forget' && !!ctx.fleetCastleAway
-  if (cmd === 'castle forget') ctx.castleForgetAt = Date.now()
+  if (broadcast && cmd === 'castle forget') ctx.castleForgetAt = Date.now()
   memory.syncFleetCastle(bot, ctx, leavingAway)
   const st = ctx.castle
   const scale = /^build castle(?: (\d+))?$/.exec(cmd)
