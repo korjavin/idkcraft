@@ -225,7 +225,7 @@ describe('jr2.3 settle walks a bedroom to the common room, never holds it', () =
     for (let i = 0; i < 40 && ctx.comehome; i++) home.comehome(bot, ctx)
     assert.equal(ctx.comehome, null)
     assert.equal(ctx.stepStatus, 'failed:cannot-seat')
-    assert.deepEqual(bot.chats, ['cannot reach the common room'])
+    assert.deepEqual(bot.chats, ['common room route blocked, back to work'])
     assert.equal(bot.pathfinder.movements.canDig, true)
   })
 
@@ -414,7 +414,7 @@ describe('jr2.3 meet failures end out loud', () => {
     assert.equal(ctx.comehome.phase, 'enter')
     bot.entity.position = { x: MEET2.x, y: MEET2.y, z: MEET2.z + 0.5 }
     home.comehome(bot, ctx) // inside -> close -> no-door fail in one tick
-    assert.deepEqual(bot.chats, ['cannot reach home: no door'])
+    assert.deepEqual(bot.chats, ['home route blocked: no door'])
     assert.equal(ctx.comehome, null)
     assert.equal(ctx.stepStatus, 'failed:no-door')
     assert.equal(bot.pathfinder.movements.canDig, true)
@@ -429,7 +429,7 @@ describe('jr2.3 meet failures end out loud', () => {
     }
     assert.equal(ctx.comehome, null)
     assert.equal(ctx.stepStatus, 'failed:cannot-reach-home')
-    assert.deepEqual(bot.chats, ['cannot reach home'])
+    assert.deepEqual(bot.chats, ['home route blocked'])
   })
 
   it('a door that never reads open fails within ~10 ticks (xhqv, gohome 1l9 cap)', () => {
@@ -440,14 +440,14 @@ describe('jr2.3 meet failures end out loud', () => {
     while (ctx.comehome && ticks < 30) { home.comehome(bot, ctx); ticks++ }
     assert.equal(ctx.stepStatus, 'failed:door-stuck')
     assert.ok(ticks <= 12, `failed after ${ticks} ticks`)
-    assert.deepEqual(bot.chats, ['cannot reach home: door stuck'])
+    assert.deepEqual(bot.chats, ['home route blocked: door stuck'])
   })
 
   it('no home fails loud without touching the door', () => {
     const bot = doorBot({ at: { ...OUT2 } })
     const ctx = { comehome: home.startMeet('Steve', false) }
     home.comehome(bot, ctx)
-    assert.deepEqual(bot.chats, ['cannot reach home: no home'])
+    assert.deepEqual(bot.chats, ['home route blocked: no home'])
     assert.equal(ctx.comehome, null)
     assert.equal(bot.calls.activates, 0)
     assert.equal(bot.calls.goals.length, 0)
@@ -558,7 +558,7 @@ describe('jr2.3 release walks the doorway before the new mode', () => {
     assert.equal(ctx.stepStatus, 'failed:door-stuck')
     assert.ok(ticks <= 12, `failed after ${ticks} ticks`)
     assert.equal(ctx.inShelter, false)
-    assert.deepEqual(bot.chats, ['cannot get out: door stuck'])
+    assert.deepEqual(bot.chats, ['door jammed, back to work'])
   })
 
   it('rw4.17: release inside arms the wall guard (backstop for an unsheltered release)', () => {
@@ -590,7 +590,7 @@ describe('jr2.3 release walks the doorway before the new mode', () => {
     assert.equal(ctx.stepStatus, 'failed:door-stuck')
     assert.equal(ctx.comehome, null)
     assert.equal(ctx.inShelter, false)
-    assert.deepEqual(bot.chats, ['cannot get out: door stuck'])
+    assert.deepEqual(bot.chats, ['door jammed, back to work'])
     assert.equal(bot.pathfinder.movements.exclusionAreasBreak.length, 1, 'the released body keeps the wall guard')
     assert.equal(typeof ctx.buildGuardFn, 'function')
   })

@@ -3693,7 +3693,7 @@ describe('lead hygiene: death, respawn, and player left', () => {
     }
     await ticker.tick() // Nth tick
     assert.equal(ticker.getLead(), null)
-    assert.deepEqual(chats, ['giving up on coal; following you again'])
+    assert.deepEqual(chats, ['stopped leading to coal; following you again'])
   })
 
   it('target returning before N ticks resets the target-gone counter', async () => {

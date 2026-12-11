@@ -2493,7 +2493,7 @@ function travelTick(bot, ctx, f, bp) {
   // square is unreachable from here: finish (parks a helper, re-arms leave).
   const d = Math.floor(Math.hypot(bp.x - f.cx, bp.z - f.cz))
   if (f.travelBest == null || d < f.travelBest) { f.travelBest = d; f.travelStall = 0 } else if (++f.travelStall >= TRAVEL_STALL_TICKS) {
-    finish(bot, ctx, f, 'cannot reach the square')
+    finish(bot, ctx, f, 'square route blocked, back to work')
     return
   }
   const key = `flat:travel:${f.cx},${f.cz}`

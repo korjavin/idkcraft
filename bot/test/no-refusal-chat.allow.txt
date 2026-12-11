@@ -70,29 +70,21 @@ behaviours/deforest.js	'no room to craft storage; keeping the inventory'
 behaviours/deforest.js	'no safe reachable chest spot; keeping the planks'
 behaviours/deforest.js	'no safe reachable crafting table'
 behaviours/deliver.js	`I can't see you — I'm at ${atPos(bot)} with your ${what}; come closer`
-behaviours/deliver.js	`can't reach ${ps.name} — holding your ${what}`
-behaviours/flat.js	'cannot reach the square'
 behaviours/flat.js	'nothing to steal'
 behaviours/food-recovery.js	'inventory unavailable'
 behaviours/forage.js	`failed:${reason || 'no-known'}`
 behaviours/fun.js	'time is day, the house stands finished, nothing known nearby, and the pack holds junk or cheap mats (beds owed weighs against the joke, as does other owed work — gear, table, light, haul — while any of it can run; when every work step is held, parked, latched or failed the joke runs on the idle pins alone): play a tiny rare joke'
 behaviours/gather.js	'cannot reach the trees'
 behaviours/gear.js	`failed:leg-threw:${err && err.message ? err.message : err}`
-behaviours/gocastle.js	'cannot reach the castle'
 behaviours/home.js	"I can't reach my bed"
 behaviours/home.js	"can't sleep yet (eating first), holding"
 behaviours/home.js	"can't sleep yet (healing first), holding"
 behaviours/home.js	"can't sleep yet (hostiles roaming close), holding"
 behaviours/home.js	"can't sleep yet (monsters too close), holding"
 behaviours/home.js	'cannot dig'
-behaviours/home.js	'cannot get out: door stuck'
-behaviours/home.js	'cannot reach the common room'
 behaviours/home.js	'cannot wake'
 behaviours/home.js	'hungry with nothing to eat, trying anyway'
 behaviours/home.js	`can't sleep tonight (${why}), holding till dawn`
-behaviours/home.js	`cannot reach home${why}`
-behaviours/lead.js	`cannot reach ${order.name} at ${order.pos.x} ${order.pos.y} ${order.pos.z}`
-behaviours/lead.js	`giving up on ${order.name}`
 behaviours/recover.js	'do not repeat a failed action unless the world changed.'
 behaviours/recover.js	'primitives already tried this episode with outcomes, failed_here the kinds that failed at this spot '
 behaviours/reforest.js	'cannot reach the leaves'
@@ -135,7 +127,6 @@ goal.js	'gohome: failed at the same spot tonight'
 goal.js	'stockpile: no chest to adopt, nothing to place it with'
 goal.js	'stockpile: no site chest to adopt, nothing to place it with'
 goal.js	'stockpile: nothing to bank'
-index.js	`giving up on ${ctx.lead.name}; following you again`
 llm-orders.js	'Choose only listed actions. When a prerequisite is missing, answer with a single need step; that pushes it onto the goal stack and you will be asked again. For a prerequisite goal use acquire to keep it; the parent resumes afterwards. If a prerequisite cannot be obtained, use abandon to reconsider its parent. For the root goal use bring with the requested item and remaining count. '
 llm-orders.js	'You turn a Minecraft bring order the bot cannot otherwise fill into an acquisition recipe its order ladder can run. '
 llm-orders.js	'failed:episode llm budget'

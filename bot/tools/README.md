@@ -247,7 +247,7 @@ S6-LEAD by the lost order (`reached`).
   `test/stuck-oracle.test.js`).
 - Exact markers (idkcraft-6x7.8): a `=` prefix matches the full line
   only. `come home` arrives with a bare `home` while its refusals read
-  `cannot reach home…` — a substring expect would verdict a refusal as
+  `home route blocked…` — a substring expect would verdict a refusal as
   delivered (fail-open), so Q0H-PIT expects `=home`.
 - JR-SLOPE is a slope bring (`bring me acacia_log 1`): it spawns AT the
   jr2.4 site (-145 72 -78) and works the slope acacias (an ore bring
@@ -290,8 +290,8 @@ S6-LEAD by the lost order (`reached`).
 - S6-LEAD (idkcraft-au4j) is the recover-budget order carrier (see
   Sensitivity): a `find me` lead to a prep-planted block — the order
   names a block nothing else within 48 is made of, so the lead target is
-  fixed. Markers: `here: emerald_block` delivers; `cannot reach `,
-  `giving up on `, the not-found and too-deep answers fail. A lead keeps
+  fixed. Markers: `here: emerald_block` delivers; `route blocked to `,
+  `stopped leading to `, the not-found and too-deep answers fail. A lead keeps
   follow, so it may sit among the follow spots — it stays right after
   S6-PIT, prep restoring the brow both dig (pinned in
   `test/stuck-oracle.test.js`).

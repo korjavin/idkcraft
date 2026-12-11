@@ -327,7 +327,7 @@ describe("'go castle' command (idkcraft-3qia)", () => {
 
     assert.equal(bot._tickerCtx.gocastle, null)
     assert.equal(bot._tickerCtx.stepStatus, 'failed:cannot-reach-castle')
-    assert.ok(bot.chats.includes('cannot reach the castle'))
+    assert.ok(bot.chats.includes('castle route blocked, back to work'))
   })
 
   it('go castle while sheltered inside home at night arms door-exit legs', () => {

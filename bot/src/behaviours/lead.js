@@ -106,7 +106,7 @@ function stalled(bot, ctx, order, bp) {
     const gk = order.pos ? `lead:${order.pos.x},${order.pos.y},${order.pos.z}` : 'lead'
     if (stuck.request(bot, ctx, 'lead', gp, gk)) return
   }
-  finish(bot, ctx, `cannot reach ${order.name} at ${order.pos.x} ${order.pos.y} ${order.pos.z}`)
+  finish(bot, ctx, `route blocked to ${order.name} at ${order.pos.x} ${order.pos.y} ${order.pos.z}`)
   holdGoal(bot, ctx)
 }
 
@@ -131,7 +131,7 @@ function lead(bot, ctx, target, state) {
     } else {
       order.waitTicks = (order.waitTicks || 0) + 1
       if (order.waitTicks > WAIT_BUDGET_TICKS) {
-        finish(bot, ctx, `giving up on ${order.name}`)
+        finish(bot, ctx, `stopped leading to ${order.name}`)
         holdGoal(bot, ctx)
         return
       }

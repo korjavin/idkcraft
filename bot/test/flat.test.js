@@ -838,7 +838,7 @@ describe('flat ticker wiring', () => {
       for (let i = 0; i <= flat.TRAVEL_STALL_TICKS; i++) flat(bot, ctx, null, null)
       assert.equal(ctx.flat, null)
       assert.equal(ctx.paused, true, 'a helper parks, so the leave re-arms')
-      assert.ok(bot.chats.some((c) => c.includes('cannot reach the square')), bot.chats.join('\n'))
+      assert.ok(bot.chats.some((c) => c.includes('square route blocked')), bot.chats.join('\n'))
     })
 
     it('x3y6.6: a far fill/shave phase walks to the square first; inside TRAVEL_FAR it does not', () => {

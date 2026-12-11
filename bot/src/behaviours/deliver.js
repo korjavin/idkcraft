@@ -184,7 +184,7 @@ function deliver(bot, ctx, target, state) {
           clearGoal(bot, ctx)
           ctx.stepStatus = 'failed:no-path'
           const what = Object.keys(live.items).map((n) => `${live.items[n]} ${n}`).join(', ')
-          say(bot, `can't reach ${ps.name} — holding your ${what}`)
+          say(bot, `${ps.name} out of reach — holding your ${what}`)
           return
         }
       }

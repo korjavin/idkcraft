@@ -994,7 +994,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
     if (ctx.lead) {
       ctx.leadTargetGone = (ctx.leadTargetGone || 0) + 1
       if (ctx.leadTargetGone >= TARGET_GONE_TICKS) {
-        bot.chat(`giving up on ${ctx.lead.name}; following you again`)
+        bot.chat(`stopped leading to ${ctx.lead.name}; following you again`)
         ctx.lead = null
         ctx.leadTargetGone = 0
       }

@@ -53,7 +53,7 @@ function fixture(plans, wall = 'dirt', local = null, edit = null) {
         // h0lo.70 rungs: the editing walk to the goal, then sideways detours.
         if ((g instanceof goals.GoalNear && g.x === 4) || g instanceof goals.GoalNearXZ) {
           calls.rungs.push({ goal: g.constructor.name, x: g.x, z: g.z, canDig: this.movements.canDig, strict: !!this.movements.strictNoBreak })
-          if (edit && edit(g, this.movements)) bot.entity.position = new Vec3(g.x + 0.5, 64, g.z + 0.5)
+          if (edit && edit(g, this.movements)) bot.entity.position = new Vec3(g.x + 0.5, g.y ?? 64, g.z + 0.5)
           else ctx.lastPathStatus = 'noPath'
         }
       },
@@ -312,5 +312,88 @@ describe('unstick: terrain edits from the model plan (h0lo.70)', () => {
     f.ctx.litter = [{ x: 2, y: 64, z: 0, name: 'oak_planks' }]
     await ticks(f, unstick.NOPATH_TICKS + 8 + R)
     assert.deepEqual(f.calls.digs, ['2,64,0'])
+  })
+
+  it('(h0lo.73) refuses a castle wall cell', async () => {
+    const f = fixture(() => ({ plan: [{ op: 'dig', x: 2, y: 64, z: 0 }] }), 'cobblestone')
+    f.ctx.castle = { site: { x: 2, y: 64, z: -1 }, rot: 0, phase: 'body' }
+    await ticks(f, unstick.NOPATH_TICKS + 8 + R)
+    assert.deepEqual(f.calls.digs, [])
+    assert.equal(f.bot.blockAt(new Vec3(2, 64, 0)).name, 'cobblestone')
+  })
+
+  it('(h0lo.73) refills the cells a plan dug once the bot arrives, same block or natural equivalent', async () => {
+    for (const [wall, pack, want] of [['dirt', 'dirt', 'dirt'], ['grass_block', 'dirt', 'dirt']]) {
+      let f = null
+      f = fixture(() => ({ plan: [{ op: 'dig', x: 2, y: 65, z: 0 }, { op: 'dig', x: 2, y: 64, z: 0 }] }), wall, null,
+        (g) => g.constructor.name === 'GoalNear' && f.bot.blockAt(new Vec3(2, 64, 0)).name === 'air')
+      const shovel = f.bot.heldItem
+      f.bot.inventory.items = () => [shovel, { name: pack, type: 1, count: 8 }]
+      f.bot.placeBlock = async (ref, face) => { f.calls.places.push(ref.position.plus(face).toString()); f.set(ref.position.plus(face), f.bot.heldItem.name) }
+      await ticks(f, unstick.NOPATH_TICKS + 14 + R)
+      assert.equal(f.calls.esc.length, 1)
+      assert.equal(Math.floor(f.bot.entity.position.x), 4, wall)
+      assert.equal(f.calls.places.length, 2, `${wall}: ${f.calls.places.join('|')}`)
+      assert.equal(f.bot.blockAt(new Vec3(2, 64, 0)).name, want)
+      assert.equal(f.bot.blockAt(new Vec3(2, 65, 0)).name, want)
+      assert.equal(f.ctx.unstickRestore, false)
+      assert.equal(unstick.tick(f.bot, f.ctx), false, 'episode over after the refill')
+    }
+  })
+})
+
+describe('unstick: owner orders get the same ladder (h0lo.73)', () => {
+  const ORDERS = [
+    ['gocastle', () => ({ phase: 'walk' })],
+    ['comehome', () => ({ phase: 'walk' })],
+    ['lead', () => ({ name: 'iron_ore', pos: { x: 4, y: 64, z: 0 } })],
+    ['bring', () => ({ name: 'oak_log' })],
+    ['flat', () => ({ parked: false })],
+  ]
+  function order(f, name, val) {
+    f.ctx.step = null
+    f.ctx.work = false
+    f.ctx[name] = val()
+  }
+
+  it('the editing walk reaches the order target without a model call, digging allowed', async () => {
+    for (const [name, val] of ORDERS) {
+      const f = fixture(() => { throw Error(`${name}: rung arrival must not prompt the model`) }, 'dirt', null,
+        (g, m) => g.constructor.name === 'GoalNear' && m.canDig)
+      order(f, name, val)
+      await ticks(f, unstick.NOPATH_TICKS + 4)
+      assert.equal(f.calls.esc.length, 0, name)
+      assert.equal(Math.floor(f.bot.entity.position.x), 4, `${name}: ${JSON.stringify(f.calls.rungs)}`)
+      assert.equal(f.calls.chat.length, 0, name)
+    }
+  })
+
+  it('pit, gap and cliff targets: the editing walk gets there and the episode ends reached', async () => {
+    for (const [shape, goal] of [['pit', [4, 61, 0]], ['gap', [4, 64, 0]], ['cliff', [4, 70, 0]]]) {
+      for (const name of ['farm', 'gocastle']) {
+        const f = fixture(() => { throw Error('no model') }, 'dirt', null, (g, m) => g.constructor.name === 'GoalNear' && m.canDig && !m.strictNoBreak)
+        if (shape === 'gap') for (let x = 1; x <= 3; x++) for (let y = 55; y < 64; y++) f.set({ x, y, z: 0 }, 'air')
+        f.bot.pathfinder.goal = new goals.GoalNear(goal[0], goal[1], goal[2], 1)
+        if (name !== 'farm') order(f, name, () => ({ phase: 'walk' }))
+        await ticks(f, unstick.NOPATH_TICKS + 4)
+        assert.equal(f.calls.esc.length, 0, `${shape}/${name}`)
+        assert.deepEqual([Math.floor(f.bot.entity.position.x), Math.floor(f.bot.entity.position.y)], [goal[0], goal[1]], `${shape}/${name}`)
+        assert.equal(unstick.tick(f.bot, f.ctx), false, `${shape}/${name}: episode ended`)
+      }
+    }
+  })
+
+  it('a sealed order target ends the ladder without failing the stale work step or chatting', async () => {
+    delete process.env.LLM_ESCALATION
+    for (const [name, val] of ORDERS) {
+      const f = fixture(() => ({ plan: [] }))
+      order(f, name, val)
+      f.ctx.stepStatus = 'running'
+      await ticks(f, 15 + R)
+      assert.equal(f.calls.rungs.length, 4, name)
+      assert.equal(f.ctx.stepStatus, 'running', name)
+      assert.deepEqual(f.calls.chat, [], name)
+      assert.equal(await ticks(f, 3), false, `${name}: the order's own path owns the body again`)
+    }
   })
 })

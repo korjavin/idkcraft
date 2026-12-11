@@ -414,7 +414,8 @@ function movementsFor(owner, bot, ctx, extra) {
     const chestWalk = owner === 'work' && ctx.step === 'rest' &&
       ctx.restPeekWalk && bot.pathfinder.goal === ctx.restPeekWalk.goal
     if (owner === 'deforest' || (extra && extra.walk) || ctx.deepRan || ctx.intruderFight ||
-      gohomeWalk(ctx) || meetDig(ctx) || castleWalk(ctx) || chestWalk || fleetSiteWalk || noEditWalk) canDig = false
+      // h0lo.73: the unstick ladder edits even under an order's no-dig walk borrow
+      (!ctx.unstickLadder && (gohomeWalk(ctx) || meetDig(ctx) || castleWalk(ctx))) || chestWalk || fleetSiteWalk || noEditWalk) canDig = false
     if (extra && extra.sprint) {
       const bp = bodyPos(bot)
       const nodes = ctx.lastPathNodes
