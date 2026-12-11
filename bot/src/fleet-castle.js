@@ -91,7 +91,7 @@ function publish(bot, ticket, proposal) {
   const file = filename(bot, ticket)
   const fleetId = randomUUID()
   const tmp = file + '.' + fleetId
-  const anchor = { ...proposal, world: ticket.world, dimension: ticket.dimension, fleetProject: ticket.generation, fleetId }
+  const anchor = { ...proposal, publishedAt: Date.now(), world: ticket.world, dimension: ticket.dimension, fleetProject: ticket.generation, fleetId }
   // link is atomic and fails on EEXIST. A crash before linking leaves only
   // a private temp file, even when every container has the same process ID.
   fs.writeFileSync(tmp, JSON.stringify(anchor), { flag: 'wx' })

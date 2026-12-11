@@ -456,7 +456,10 @@ function handleChat(bot, ticker, username, message, senderUuid) {
   const lctx = bot._tickerCtx
   // Peer bots (v1/v2 hear each other's lines) never spend a call.
   const peerBot = worker.botNames().includes(username)
-  if (!addr && /^build castle(?: \d+)?$/.test(msg) && (fleet.role(bot) === 'listener' || peerBot)) return
+  if (!addr && /^build castle(?: \d+)?$/.test(msg) && (fleet.role(bot) === 'listener' || peerBot)) {
+    console.log(`castle order cmd="${msg}" by=${playerName} ignored=${peerBot ? 'peer-bot' : 'fleet-listener'}`)
+    return
+  }
   const llmAsk = (fallback, text = msg, explicit = false, bringGoal = null, fallbackFn = null) => {
     if (!(ticker && lctx && !peerBot && ownerOk && llmOrders.enabled() && !llmOrders.feeding(lctx) && worker.players(bot)[playerName])) return false
     const fired = llmOrders.ask(bot, lctx, { text, by: playerName, ticker, fallback, fallbackFn, bringGoal, explicit, feed: (line) => handleChat(bot, ticker, username, line, senderUuid) })
@@ -618,6 +621,7 @@ function handleChat(bot, ticker, username, message, senderUuid) {
   } else if (/^build castle(?: \d+)?$/.test(msg) || msg === 'castle' || msg.startsWith('castle ') || msg === 'repair') {
     if (!ownerOk) return
     const reply = castleChat(bot, ticker, playerName, msg === 'repair' ? 'castle repair' : msg, !addr && !peerBot)
+    console.log(`castle order cmd="${msg}" by=${playerName} reply="${reply || ''}"`)
     if (reply) bot.chat(reply)
   } else if (msg === 'status') {
     if (ticker && typeof ticker.status === 'function') ticker.status()
@@ -979,9 +983,18 @@ function advanceFleetCastle(bot, ctx, p) {
 
 function orderFleetCastle(bot, ctx, ticker, playerName, version) {
   try {
-    const ticket = fleet.begin(bot)
+    let ticket = fleet.begin(bot)
+    let a = fleet.read(bot, ticket)
+    // h0lo.65: an order after a broadcast forget wins over a project published
+    // before it (the forget missed it: this bot had no linked castle).
+    // shortcut: wall-clock, a forget received late can retire a newer project; bind to a generation if seen.
+    if (a && (a.publishedAt || 0) <= (ctx.castleForgetAt || 0)) {
+      console.log(`castle order retires stale fleet castle gen=${ticket.generation} v=${a.blueprintVersion} for v=${version}`)
+      fleet.retire(bot, ticket)
+      ticket = fleet.begin(bot)
+      a = fleet.read(bot, ticket)
+    }
     const p = { kind: 'castle', ticker, ticket, version, playerName, waitUntil: Date.now() + FLEET_WAIT_MS }
-    const a = fleet.read(bot, ticket)
     if (a) return joinFleetCastle(bot, ctx, p, a)
     const speaker = worker.players(bot)[playerName]?.entity
     const previous = ctx.pendingSearch
@@ -1085,6 +1098,7 @@ function castleChat(bot, ticker, playerName, cmd, broadcast) {
   const member = ctx.castle?.fleetProject ? ctx.castle : ctx.fleetCastleAway
   const previousTicket = member ? fleet.ticketOf(member) : ctx.pendingSearch?.ticket
   const leavingAway = cmd === 'castle forget' && !!ctx.fleetCastleAway
+  if (broadcast && cmd === 'castle forget') ctx.castleForgetAt = Date.now()
   memory.syncFleetCastle(bot, ctx, leavingAway)
   const st = ctx.castle
   const scale = /^build castle(?: (\d+))?$/.exec(cmd)

@@ -778,6 +778,7 @@ class BaritoneBot extends EventEmitter {
     // A failed call logs, never emits 'error': runOnce fatal()s every 'error'
     // (process exit), and a timed-out chat.send on a live socket is not a
     // dead connection (revmux 01 core-2).
+    console.log(`bot chat msg=${message}`) // h0lo.65: replies were invisible in the logs
     for (const part of chatParts(message)) {
       this.transport.call('chat.send', { message: part }).catch((e) => {
         console.log(`bridge chat.send failed: ${(e && e.message) || e}`)
