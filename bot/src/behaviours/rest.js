@@ -181,9 +181,25 @@ function rest(bot, ctx, target, state) {
   if (chestInventory(bot, ctx, process.env.BOT_BODY === 'baritone' && ctx?.work)) return
   const site = castleAnchor(ctx) || (ctx.home && ctx.home.site) || (bot && bot.spawnPoint)
   if (!site) return
+  // h0lo.40: a rest walk that answered noPath (deck above the anchor, prod
+  // 415x unreachable + 90 wedges) stands still here for a while instead of
+  // re-issuing the same failing goal every tick.
+  const now = Date.now()
+  if (ctx.lastPathStatus === 'noPath' && /^roam(-back)?:/.test(String(ctx.lastGoalKey || ''))) {
+    ctx.restAnchorFail = { until: now + ANCHOR_HOLD_MS }
+    console.log(`rest anchor unreachable: standing ${ANCHOR_HOLD_MS / 1000}s`)
+    ctx.lastPathStatus = 'none'
+    ctx.lastGoalKey = null
+  }
+  if (ctx.restAnchorFail && now < ctx.restAnchorFail.until) {
+    if (bot.pathfinder.goal) require('./util').clearGoal(bot, ctx)
+    ctx.idleWhy = 'rest:anchor-unreachable'
+    return
+  }
   const p = site && typeof site.floored === 'function' ? site : new Vec3(site.x, site.y, site.z)
   roam(bot, ctx, { position: p }, state)
 }
+const ANCHOR_HOLD_MS = 5 * 60 * 1000
 
 module.exports = rest
 module.exports.castleInventory = chestInventory

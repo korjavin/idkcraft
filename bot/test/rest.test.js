@@ -471,3 +471,24 @@ describe('rest waits at the castle site while it is open (g0z.23)', () => {
     }
   })
 })
+
+describe('rest anchor noPath (h0lo.40)', () => {
+  it('a noPath rest walk stands still instead of re-issuing the goal', () => {
+    const bot = mockBot()
+    const ctx = { lastGoalKey: '', home: { site: pos(100, 64, 100) } }
+    const orig = console.log
+    console.log = () => {}
+    try {
+      rest(bot, ctx, null, {})
+      assert.equal(bot.calls.setGoal, 1)
+      ctx.lastPathStatus = 'noPath'
+      for (let i = 0; i < 10; i++) rest(bot, ctx, null, {})
+      assert.equal(bot.pathfinder.goal, null, 'failing goal dropped')
+      assert.equal(bot.calls.setGoal, 2, 'only the clear, no re-issue')
+      assert.equal(ctx.idleWhy, 'rest:anchor-unreachable')
+      ctx.restAnchorFail.until = 0
+      rest(bot, ctx, null, {})
+      assert.equal(bot.calls.setGoal, 3, 'hold is bounded: walks again after it')
+    } finally { console.log = orig }
+  })
+})

@@ -410,3 +410,33 @@ describe('enclosed escape (prod 2026-11-15 bot3 trapped in its castle)', () => {
     } finally { console.log = orig }
   })
 })
+
+describe('enclosed quarry-return release (h0lo.40: 216 ticks enclosed, no action)', () => {
+  it('a resume that holds the body 60 s without motion retires the saved return', () => {
+    const { bot, ctx } = world()
+    ctx.lastPathStatus = 'none'
+    ctx.castle.quarryEntrance = { x: 0, y: 40, z: 0 }
+    const quarry = require('../src/castle-quarry')
+    const orig = quarry.retireSaved
+    const origLog = console.log
+    const logs = []
+    let retired = 0
+    quarry.retireSaved = (b, c) => { retired++; delete c.castle.quarryEntrance }
+    console.log = (m) => logs.push(String(m))
+    try {
+      const resume = () => true
+      assert.equal(enclosed.tick(bot, ctx, 1000, resume), true)
+      assert.equal(enclosed.tick(bot, ctx, 40000, resume), true)
+      assert.equal(enclosed.tick(bot, ctx, 62000, resume), false)
+      assert.equal(retired, 1)
+      assert.equal(ctx.castle.quarryEntrance, undefined)
+      assert.ok(logs.some((l) => /quarry return stalled 61s/.test(l)))
+      // motion restarts the clock
+      ctx.castle.quarryEntrance = { x: 0, y: 40, z: 0 }
+      assert.equal(enclosed.tick(bot, ctx, 70000, resume), true)
+      bot.entity.position = { x: 10.5, y: 64, z: 8.5 }
+      assert.equal(enclosed.tick(bot, ctx, 125000, resume), true)
+      assert.equal(retired, 1)
+    } finally { quarry.retireSaved = orig; console.log = origLog }
+  })
+})
