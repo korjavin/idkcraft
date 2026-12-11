@@ -154,6 +154,8 @@ describe('h0lo.67 lighthouse chat', () => {
     assert.match(bot.chats[0], /^lighthouse at /)
     handleChat(bot, ticker, 'Steve', 'lighthouse')
     assert.match(bot.chats[bot.chats.length - 1], /^lighthouse at .*%/)
+    handleChat(bot, ticker, 'Steve', 'go castle')
+    assert.equal(bot.chats[bot.chats.length - 1], 'going to lighthouse')
     handleChat(bot, ticker, 'Steve', 'lighthouse forget')
     assert.equal(bot._tickerCtx.castle, null)
     assert.deepEqual(bot.chats.filter((m) => /\bcastle\b/.test(m)), [], 'a lighthouse order never says castle')
@@ -267,8 +269,13 @@ describe('h0lo.67 lighthouse build', () => {
     const ctx = { castle: st }
     const quartz = castle.castleBuilderCells(mockBot(world, ['quartz_block']), ctx, st)
     assert.equal(quartz?.cells.find((c) => c.idx === stripe.idx)?.block, 'quartz_block')
-    const wool = castle.castleBuilderCells(mockBot(world, ['white_wool']), ctx, st)
+    const distant = cells.find((c) => c.kind === stripe.kind && c.y === stripe.y && Math.abs(c.x - stripe.x) > 3)
+    world.set(distant.x, distant.y, distant.z, 'air')
+    const woolBot = mockBot(world)
+    woolBot.inventory.items = () => [{ name: 'white_wool', count: 1 }]
+    const wool = castle.castleBuilderCells(woolBot, ctx, st)
     assert.ok(!wool?.cells.some((c) => c.idx === stripe.idx))
+    assert.equal(wool?.cells.find((c) => c.idx === distant.idx)?.block, 'white_wool')
   })
 
   it('v2 opens scaffold access to the beacon and tidies the ledger top-down', async (t) => {

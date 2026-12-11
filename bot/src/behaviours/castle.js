@@ -372,12 +372,12 @@ function bodyPos(bot) {
 // Kinds that burn (wood); stone/cobble/glass/stairs (cobble) do not.
 const FLAMMABLE = new Set(['planks', 'fence', 'frame', 'door', 'gate', 'bookshelf', 'banner'])
 function stripeKind(kind) { return kind === 'white_stripe' || kind === 'red_stripe' }
+function stripeBurns(name) { return /(?:_wool|_planks)$/.test(name) && !/^(?:warped|crimson)_/.test(name) }
 // Lava within 3 blocks sideways, 3 below to 1 above a flammable cell: lava's
 // random tick puts fire up to 2 sideways/2 up, and that fire lights its
 // side neighbour, 3 sideways (vanilla LavaFluid.randomTick, b63u review).
-function lavaNear(bot, c, material) {
-  const stripeBurns = stripeKind(c?.kind) && /(?:_wool|_planks)$/.test(material || '') && !/^(?:warped|crimson)_/.test(material)
-  if (!c || !(FLAMMABLE.has(c.kind) || stripeBurns) || typeof bot.blockAt !== 'function') return false
+function fireRiskNear(bot, c) {
+  if (typeof bot.blockAt !== 'function') return false
   for (let dy = -3; dy <= 1; dy++) {
     for (let dx = -3; dx <= 3; dx++) {
       for (let dz = -3; dz <= 3; dz++) {
@@ -389,6 +389,7 @@ function lavaNear(bot, c, material) {
   }
   return false
 }
+function lavaNear(bot, c) { return !!c && FLAMMABLE.has(c.kind) && fireRiskNear(bot, c) }
 
 // The live access window (reach.js) was armed for this cell; litter reports its own outcome in upkeepLog.
 function reachArmedFor(ctx, c) {
@@ -3330,7 +3331,13 @@ function reopenRepairs(bot, ctx, st, transientOnly) {
       // Off-plan entries are someone else's; the explicit repair also reopens skipped upkeep (litter/fill).
       if (!c) { if (!transientOnly && upkeepKind(st, { idx })) { delete st.blocked[k]; n++ } continue }
       if (done(bot, c)) continue // healed: pick's prune drops the entry
-      if (e.why === 'lava' && lavaNear(bot, c, stripeKind(c.kind) ? findItem(bot, c.kind, ctx)?.name : undefined)) continue
+      if (e.why === 'lava') {
+        if (lavaNear(bot, c)) continue
+        if (stripeKind(c.kind)) {
+          const item = findItem(bot, c.kind, ctx)
+          if ((!item || stripeBurns(item.name)) && fireRiskNear(bot, c)) continue
+        }
+      }
       // Automatic tidy must not mint a fresh paid recovery budget every
       // hour. Keep history/counter; only an explicit owner repair resets it.
       if (transientOnly && e.requeues > 0) continue // h0lo.47: its escalating requeue rest stands
@@ -5394,12 +5401,13 @@ function heldStacks(bot, kind, budget, ctx) {
   const q = Object.entries(by).map(([name, left]) => ({ name, left })).sort((a, b) => pref(b.name) - pref(a.name) || b.left - a.left)
   return { q, budget }
 }
-function takeName(h, used, kind) {
+function takeName(h, used, kind, permitted) {
   const spent = Object.entries(used).reduce((n, [name, count]) => n + (ITEM[kind](name) ? count : 0), 0)
   if (spent >= h.budget) return null
   while (h.q.length && h.q[0].left <= (used[h.q[0].name] || 0)) h.q.shift()
   if (!h.q.length) return null
   const name = h.q[0].name
+  if (permitted && !permitted(name)) return null
   used[name] = (used[name] || 0) + 1
   return name
 }
@@ -5453,9 +5461,9 @@ function castleBuilderCells(bot, ctx, st, fleetRank) {
       // Held kinds only: an unheld kind falls through to work()'s material
       // path (failed:no-<kind>) so castlefetch fetches it as today.
       if (held[c.kind] === undefined) held[c.kind] = heldStacks(bot, c.kind, usable(bot, c.kind, ctx), ctx)
-      const block = takeName(held[c.kind], used, c.kind)
+      const permitted = stripeKind(c.kind) ? (name) => !stripeBurns(name) || !fireRiskNear(bot, c) : null
+      const block = takeName(held[c.kind], used, c.kind, permitted)
       if (!block) continue
-      if (stripeKind(c.kind) && lavaNear(bot, c, block)) continue
       batched.add(c.idx)
       out.push({ x: c.x, y: c.y, z: c.z, kind: c.kind, idx: c.idx, block })
     }
@@ -6226,7 +6234,7 @@ function work(bot, ctx, st, c, now, status) {
       stepFailed(ctx, `no-${c.kind}`)
       return
     }
-    if (stripeKind(c.kind) && lavaNear(bot, c, item.name)) { st.status = `${c.kind} near lava`; blockCell(ctx, st, c, 'lava', now); return }
+    if (stripeKind(c.kind) && stripeBurns(item.name) && fireRiskNear(bot, c)) { st.status = `${c.kind} near lava`; blockCell(ctx, st, c, 'lava', now); return }
   }
   st.status = status
   const over = overBudget(bot, ctx, c.idx)

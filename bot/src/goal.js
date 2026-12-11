@@ -1096,7 +1096,7 @@ function castleChopKind(facts) {
     if (typeof facts.castle !== 'string') return null
     const m = /^(stone|planks|frame|door|fence|chest|white_stripe|red_stripe)-(none|some)$/.exec(facts.castle)
     if (!m || (facts.logs || 0) >= NEED_LOGS) return null
-    return m[1]
+    return require('./castle').LIGHTHOUSE_MATERIALS[m[1]]?.fallback || m[1]
   } catch (_) {
     return null
   }

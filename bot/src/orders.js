@@ -1010,7 +1010,7 @@ function createOrders(box) {
         fails: 0,
         lastPos: null,
       }
-      return 'going to castle'
+      return require('./castle').say(st.blueprintVersion, 'going to castle')
     },
     status: () => {
       // The old internal dump stays in the log for debugging.
