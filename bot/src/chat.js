@@ -1049,7 +1049,7 @@ function advanceCastleSearch(bot, ctx, p) {
     bot.chat(`I found no castle spot within ${p.cursor.radius} blocks — mostly ${why} (${r.n} of ${r.of} spots); try another area`)
     return
   }
-  if (ctx.castle) return // ordered meanwhile (another speaker)
+  if (ctx.castle && !(blueprint.isLighthouse(p.cursor.version) && blueprint.shelvable(ctx.castle) && !ctx.castleShelf)) return // ordered meanwhile (another speaker)
   const { w, d } = blueprint.siteDimensions(r.rot, p.cursor.version)
   const f = p.cursor.from
   const dist = Math.round(Math.hypot(r.site.x + w / 2 - f.x, r.site.z + d / 2 - f.z))
@@ -1112,7 +1112,7 @@ function castleChat(bot, ticker, playerName, cmd, broadcast) {
     const v = tower ? blueprint.lighthouseVersion(n) : blueprint.scaledVersion(blueprint.BLUEPRINT_VERSION, n)
     if (ctx.fleetCastleAway) return 'my fleet castle is unavailable here; say castle forget to leave it'
     if (st && blueprint.isLighthouse(st.blueprintVersion)) return `I already have a lighthouse at ${at(st.site)} — say lighthouse forget first`
-    if (st) return `I already have a castle at ${at(st.site)} — say castle forget first`
+    if (st && !(tower && blueprint.shelvable(st) && !ctx.castleShelf)) return `I already have a castle at ${at(st.site)} — say castle forget first`
     if (broadcast && fleet.role(bot) === 'member') return orderFleetCastle(bot, ctx, ticker, playerName, v)
     clearPendingSearch(ctx)
     const speakerEntry = worker.players(bot)[playerName]
@@ -1260,7 +1260,8 @@ function castleChat(bot, ticker, playerName, cmd, broadcast) {
   }
   if (cmd === 'castle forget') {
     ticker.setCastle(null)
-    return `castle at ${at(st.site)} forgotten — the blocks stay`
+    const back = ctx.castle ? `; back to my castle at ${at(ctx.castle.site)}` : ''
+    return `${blueprint.nounOf(st.blueprintVersion)} at ${at(st.site)} forgotten — the blocks stay${back}`
   }
   if (cmd === 'castle upgrade') {
     // Stairs relay (g0z.48): a complete older castle re-enters 'body' on

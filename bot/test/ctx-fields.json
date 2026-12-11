@@ -765,6 +765,13 @@
     ],
     "owner": "src/behaviours/castle.js"
   },
+  "castleShelf": {
+    "writers": [
+      "src/memory.js",
+      "src/orders.js"
+    ],
+    "owner": "src/orders.js"
+  },
   "castleProgressLog": {
     "writers": [
       "src/behaviours/castle.js"

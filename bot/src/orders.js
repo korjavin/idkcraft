@@ -217,6 +217,12 @@ function createOrders(box) {
     // Castle project (g0z.3): a new order or 'castle forget' (null). The
     // executor's per-site scratch resets with it; null persists as a drop.
     setCastle: (st) => {
+      // h0lo.74: a lighthouse order shelves a complete castle (data untouched);
+      // dropping the lighthouse (forget/done) brings the castle back.
+      const bp = require('./castle')
+      const cur = ctx.castle
+      if (st && cur && cur !== st && bp.isLighthouse(st.blueprintVersion) && bp.shelvable(cur) && !ctx.castleShelf) ctx.castleShelf = cur
+      else if (!st && ctx.castleShelf && cur && bp.isLighthouse(cur.blueprintVersion)) { st = ctx.castleShelf; ctx.castleShelf = null }
       if (st?.fleetId && st.fleetId !== ctx.castle?.fleetId && ctx.farmBuild) {
         ctx.farmBuild.deferredForCastle = st.fleetId
       }

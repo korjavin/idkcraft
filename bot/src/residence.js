@@ -319,7 +319,7 @@ function sameCastle(home, st) {
 function wanted(ctx) {
   if (!ctx) return undefined
   const h = ctx.home
-  const st = ctx.castle
+  const st = ctx.castleShelf || ctx.castle // h0lo.74: a shelved castle stays the residence
   const on = module.exports.RESIDENCE_CASTLE === true
   const isCastle = !!h && h.kind === 'castle'
   if (on && st && st.site && st.phase === 'complete' && st.blueprintVersion >= 2 && !castle.isLighthouse(st.blueprintVersion)) {
@@ -344,7 +344,7 @@ function nightHome(ctx, pos) {
   try {
     const h = ctx && ctx.home
     if (h && h.built === true) return h
-    const own = ctx.castle && ctx.castle.phase === 'complete' ? ctx.castle : null
+    const own = ctx.castleShelf || (ctx.castle && ctx.castle.phase === 'complete' ? ctx.castle : null)
     const st = own || ctx.peerCastle
     if (!st || !st.site || st.phase !== 'complete' || !(st.blueprintVersion >= 2) || castle.isLighthouse(st.blueprintVersion)) return h // h0lo.67: no residence layout
     const a = h && h.site ? h.site : pos
