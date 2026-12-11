@@ -748,6 +748,12 @@ describe('craft shed at the shared root (vmzq.38)', () => {
     assert.equal(craft.dropVictim(pack).name, 'bowl', 'bowl before a spare tool')
     assert.equal(craft.dropVictim(pack.slice(0, 3)), pack[2], 'the second pickaxe is the spare')
     const ench = Object.assign(stack('bow', 1), { enchants: [{ name: 'power', lvl: 1 }] })
+    const worn = Object.assign(stack('stone_pickaxe', 1), { durabilityUsed: 120 })
+    const fresh = Object.assign(stack('stone_pickaxe', 1), { durabilityUsed: 2 })
+    assert.equal(craft.dropVictim([worn, fresh]), worn, 'the least-worn copy is kept')
+    const comp = Object.assign(stack('bow', 1), { enchants: { power: 1 } }) // item-component shape
+    assert.equal(craft.dropVictim([stack('bow', 1), comp]).enchants, undefined, 'component enchants are special too')
+    assert.equal(craft.dropVictim([stack('bow', 1), stack('bow', 1)], new Set(['bow'])), null, 'skipped (owed) names stay')
     const plainBow = stack('bow', 1)
     assert.equal(craft.dropVictim([plainBow, ench]), plainBow, 'the enchanted copy is the keeper')
     assert.equal(craft.dropVictim([ench, Object.assign(stack('bow', 1), { customName: 'x' })]), null, 'special copies are never spares')

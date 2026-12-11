@@ -473,7 +473,8 @@ const MENU = {
     feasible: (facts, bot, ctx) => {
       // h0lo.50: nothing to bank (no batch surplus, no handover, room in the
       // pack) is a no-op pick — done on its first tick, failed:idle loop.
-      if (facts.surplus !== 'yes' && facts.gearHandover !== 'waiting' && facts.haul !== 'waiting' && !packFull(bot, ctx)) return false
+      if (facts.surplus !== 'yes' && facts.gearHandover !== 'waiting' && facts.haul !== 'waiting' &&
+        facts.chestTodo !== 'shed' && !packFull(bot, ctx)) return false
       // Site first; when the site cannot take it the home walk below is
       // still the unblock (vmzq.19 R3: a full pack pierces the leash).
       try {

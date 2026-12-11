@@ -185,7 +185,9 @@ describe('fun gating (o95q idle-only)', () => {
     assert.equal(goal.MENU.fun.feasible(facts({ unlit: 2, torches: 0 }), b(), yard()), true)
     // Stockpile's complement: a chest to adopt/place, bankable surplus,
     // or finished goods awaiting handover all veto the joke.
-    assert.equal(goal.MENU.fun.feasible(facts({ chest: 'no', chestTodo: 'place' }), b(), idleCtx()), false)
+    // h0lo.50: a chest to place with nothing to bank is no stockpile work.
+    assert.equal(goal.MENU.fun.feasible(facts({ chest: 'no', chestTodo: 'place' }), b(), idleCtx()), true)
+    assert.equal(goal.MENU.fun.feasible(facts({ chest: 'no', chestTodo: 'place', surplus: 'yes' }), b(), idleCtx()), false)
     assert.equal(goal.MENU.fun.feasible(facts({ gearHandover: 'waiting' }), b(), idleCtx()), false)
     assert.equal(goal.MENU.fun.feasible(facts({ surplus: 'yes' }), b(), idleCtx()), false)
     // ...while a standing chest with nothing to bank is no veto.

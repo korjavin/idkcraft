@@ -764,10 +764,16 @@ function spareCopies(items) {
   for (const s of items) {
     if (!s || typeof s.name !== 'string' || !SPARE_RE.test(s.name)) continue
     let special = false // enchanted or named: never a spare (damage nbt is fine)
-    try { special = (Array.isArray(s.enchants) && s.enchants.length > 0) || !!s.customName } catch (_) { special = true }
+    try {
+      const e = s.enchants // array (nbt) or object (item components)
+      special = (Array.isArray(e) ? e.length > 0 : !!e && typeof e === 'object' && Object.keys(e).length > 0) || !!s.customName
+    } catch (_) { special = true }
     if (special) kept.set(s.name, true)
     else plain.push(s)
   }
+  // Least-worn plain copy is the keeper (stable sort: slot order breaks ties).
+  const worn = (s) => { try { return Number(s.durabilityUsed) || 0 } catch (_) { return 0 } }
+  plain.sort((a, b) => worn(a) - worn(b))
   const out = new Set()
   for (const s of plain) {
     if (kept.has(s.name)) out.add(s)
@@ -803,7 +809,11 @@ async function freeSlot(bot, opts) {
   try {
     const items = bot.inventory.items()
     if (!Array.isArray(items) || items.length < 35) return false
-    const victim = dropVictim(items, opts && opts.recipe ? ingredientNames(bot, opts.recipe) : null)
+    const skip = new Set(opts && opts.recipe ? ingredientNames(bot, opts.recipe) : [])
+    // Forged goods owed to the owner (gear handover) are never spares.
+    const owed = (opts && opts.ctx && opts.ctx.gearFinished) || {}
+    for (const n of Object.keys(owed)) if (owed[n] > 0) skip.add(n)
+    const victim = dropVictim(items, skip)
     why = victim ? (cursorOccupied(bot) ? 'cursor' : 'no-toss') : 'no-junk'
     if (victim && typeof bot.tossStack === 'function' && !cursorOccupied(bot)) {
       try {
