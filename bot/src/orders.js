@@ -528,7 +528,8 @@ function createOrders(box) {
           ctx.paused = false
           return `making you a ${cPlan.target}`
         }
-        if (cPlan.fail === 'missing' || smeltOut) {
+        const noTable = cPlan.fail === 'no-table' && !smeltOut
+        if (cPlan.fail === 'missing' || smeltOut || noTable) {
           // One gap resolver with the tick (bringitem.planGap, ipn.20):
           // smelt gaps first (body-4), then a ladder sub. The order object
           // is built off ctx and only lands when the gap opens, so a
@@ -538,7 +539,9 @@ function createOrders(box) {
             items: [], drop: null, have: 0, packBase: bringMod.packCounts(bot),
             phase: 'craft', announced: true, keptName,
           }
-          const g = bringMod.planGap(bot, ctx, o, cPlan)
+          // h0lo.72: mats but no table — dig the table's wood (the tick's rung), never refuse.
+          const tline = noTable && bringMod.openTableSub(bot, ctx, o, cPlan.target)
+          const g = noTable ? (tline ? { open: true, line: tline } : null) : bringMod.planGap(bot, ctx, o, cPlan)
           if (g && g.open) {
             if (ctx.lead) { ctx.lead = null; ctx.leadTargetGone = 0 }
             ctx.unseenTicks = 0

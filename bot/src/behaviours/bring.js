@@ -2765,6 +2765,7 @@ module.exports.pickSubGap = itemMod.pickSubGap
 module.exports.subWordFor = itemMod.subWordFor
 module.exports.smeltingGap = itemMod.smeltingGap
 module.exports.planGap = itemMod.planGap
+module.exports.openTableSub = itemMod.openTableSub
 module.exports.recipeCaps = itemMod.recipeCaps
 module.exports.setRecipeSource = itemMod.setRecipeSource
 module.exports.canRecipeFallback = itemMod.canRecipeFallback

@@ -1,0 +1,184 @@
+behaviours/acquire.js	`failed:smelt-${item}-${out.replace(/^failed:/, '')}`
+behaviours/bring.js	'I cannot safely step away here to share'
+behaviours/bring.js	'could not fill the bucket in time'
+behaviours/bring.js	'could not fill the bucket'
+behaviours/bring.js	'lost the bucket before it filled'
+behaviours/bring.js	'no water nearby to fill the bucket'
+behaviours/bring.js	`I can't see you — I'm at ${atPos(bot)} with your ${o.have} ${o.drop}; come closer`
+behaviours/bring.js	`I can't see you — I'm at ${atPos(bot)}; come closer`
+behaviours/bring.js	`could not break ${o.block}`
+behaviours/bring.js	`could not bring ${o.block || o.name}`
+behaviours/bring.js	`could not pick up ${o.drop}`
+behaviours/bring.js	`could not prepare a suitable tool for ${o.name}`
+behaviours/bring.js	`could not reach ${o.animal.name}`
+behaviours/bring.js	`could not toss ${o.drop}`
+behaviours/bring.js	`no progress on ${kind === 'share' ? 'the share' : (o.drop || o.name)} for 3 min, back to work`
+behaviours/bring.js	`searched ${n} areas, ${base}${deep}`
+behaviours/bring.js	`unknown block: ${o.name}`
+behaviours/bringbase.js	`${base} (my ${held} can't break it)`
+behaviours/bringitem.js	'need a crafting table'
+behaviours/bringitem.js	'nothing to gather'
+behaviours/bringitem.js	'nothing to share'
+behaviours/bringitem.js	'toss recipient unavailable'
+behaviours/bringitem.js	`can't get ${R.target}: recipe needs mine ${step.item} (no mine leg)`
+behaviours/bringitem.js	`can't get ${R.target}: unknown recipe step ${String(step.do).slice(0, 20)}`
+behaviours/bringitem.js	`can't get ${T}: ${res.reason || 'wrong item'}`
+behaviours/bringitem.js	`can't get ${T}: recipe loops (${res.chain.join('>')})`
+behaviours/bringitem.js	`can't get ${T}: recipe needs ${res.step.do} ${res.step.item} (${res.reason || 'not possible'})`
+behaviours/bringitem.js	`can't get ${T}: recipe too deep (${res.chain.join('>')})`
+behaviours/bringitem.js	`can't get ${name}: no recipe, no source`
+behaviours/bringitem.js	`can't get ${r.name}: no pickaxe`
+behaviours/bringitem.js	`can't get ${target}: no recipe, no source`
+behaviours/bringitem.js	`can't make ${direct}: ${SMELT_OFF[direct]}`
+behaviours/bringitem.js	`can't make ${name} yet (crafting comes next)`
+behaviours/bringitem.js	`can't make ${o.name}: crafting failed`
+behaviours/bringitem.js	`could not craft ${res.target || o.name}`
+behaviours/bringitem.js	`could not get ${R.target} with the recipe`
+behaviours/bringitem.js	`could not mine ${step.item} for the ${R.target}`
+behaviours/bringitem.js	`could not smelt ${direct}`
+behaviours/bringitem.js	`could not smelt ${s.input}: ${String(out).replace(/^failed:/, '')}`
+behaviours/bringitem.js	`could not smelt ${s.input}: furnace-unreachable`
+behaviours/bringitem.js	`could not smelt ${s.input}: no fuel`
+behaviours/bringitem.js	`could not smelt ${step.item} for the ${R.target}`
+behaviours/bringitem.js	`could not start gather ${step.item} for the ${R.target}`
+behaviours/bringitem.js	`could not toss ${(items[0] && items[0].name) || 'items'}`
+behaviours/bringitem.js	`could not toss ${(o.items[0] && o.items[0].name) || o.name || 'items'}`
+behaviours/bringitem.js	`lost ${prev.item} before the ${R.target} was done`
+behaviours/bringitem.js	`my only ${keptName}, can't make another yet`
+behaviours/bringitem.js	`need a furnace: 8 cobblestone (have ${cobble})`
+behaviours/bringitem.js	`need a furnace: 8 cobblestone (have ${countDrop(bot, 'cobblestone')})`
+behaviours/bringitem.js	`need a pickaxe to dig stone for the ${tool}`
+behaviours/castle.js	'guarded soil dig unavailable'
+behaviours/castle.js	'no safe route'
+behaviours/castle.js	'prep blocked: bed edge departure unavailable'
+behaviours/castle.js	`I can't see the ground at ${site.x + dx} ${site.z + dz} yet`
+behaviours/castle.js	`I can't see the ground at ${x} ${z} yet`
+behaviours/castlefetch.js	`can't craft ${d.kind}: no planks or logs`
+behaviours/castlefetch.js	`can't craft the table: ${((f && f.craftLine) || 'unknown craft failure')} — checking the table next leg`
+behaviours/castlefetch.js	`smelt-${String(out).replace(/^failed:/, '')}`
+behaviours/castlerecovery.js	'You unstick a Minecraft bot that failed to place one castle block. Answer with JSON only: '
+behaviours/craftany.js	"can't reach the crafting table"
+behaviours/craftany.js	`can't make ${names[0] || 'item'}: no recipe`
+behaviours/craftany.js	`can't make ${plan.target}: crafting failed`
+behaviours/craftany.js	`can't make ${target}: need ${gaps}`
+behaviours/deep.js	'cannot get back to the shaft'
+behaviours/deep.js	'no safe ground for the shaft'
+behaviours/deep.js	'no safe way down here'
+behaviours/deep.js	`failed:${reason || 'unknown'}`
+behaviours/deforest.js	'no room or materials to make storage; keeping the inventory'
+behaviours/deforest.js	'no room to craft storage; keeping the inventory'
+behaviours/deforest.js	'no safe reachable chest spot; keeping the planks'
+behaviours/deforest.js	'no safe reachable crafting table'
+behaviours/deliver.js	`I can't see you — I'm at ${atPos(bot)} with your ${what}; come closer`
+behaviours/deliver.js	`can't reach ${ps.name} — holding your ${what}`
+behaviours/flat.js	'cannot reach the square'
+behaviours/flat.js	'nothing to steal'
+behaviours/food-recovery.js	'inventory unavailable'
+behaviours/forage.js	`failed:${reason || 'no-known'}`
+behaviours/fun.js	'time is day, the house stands finished, nothing known nearby, and the pack holds junk or cheap mats (beds owed weighs against the joke, as does other owed work — gear, table, light, haul — while any of it can run; when every work step is held, parked, latched or failed the joke runs on the idle pins alone): play a tiny rare joke'
+behaviours/gather.js	'cannot reach the trees'
+behaviours/gear.js	`failed:leg-threw:${err && err.message ? err.message : err}`
+behaviours/gocastle.js	'cannot reach the castle'
+behaviours/home.js	"I can't reach my bed"
+behaviours/home.js	"can't sleep yet (eating first), holding"
+behaviours/home.js	"can't sleep yet (healing first), holding"
+behaviours/home.js	"can't sleep yet (hostiles roaming close), holding"
+behaviours/home.js	"can't sleep yet (monsters too close), holding"
+behaviours/home.js	'cannot dig'
+behaviours/home.js	'cannot get out: door stuck'
+behaviours/home.js	'cannot reach the common room'
+behaviours/home.js	'cannot wake'
+behaviours/home.js	'hungry with nothing to eat, trying anyway'
+behaviours/home.js	`can't sleep tonight (${why}), holding till dawn`
+behaviours/home.js	`cannot reach home${why}`
+behaviours/lead.js	`cannot reach ${order.name} at ${order.pos.x} ${order.pos.y} ${order.pos.z}`
+behaviours/lead.js	`giving up on ${order.name}`
+behaviours/recover.js	'do not repeat a failed action unless the world changed.'
+behaviours/recover.js	'primitives already tried this episode with outcomes, failed_here the kinds that failed at this spot '
+behaviours/reforest.js	'cannot reach the leaves'
+behaviours/retreat.js	'cover: shot by a hostile you cannot reach — dig into the ground and cap the hole, out of its line of fire'
+behaviours/retreat.js	`digin-${String(r).replace(/^failed:/, '')}`
+behaviours/retreat.js	`pillar-${st.replace(/^failed:/, '')}`
+behaviours/stockpile.js	'no room for a chest — bringing the surplus to you'
+behaviours/stockpile.js	'no room for a site chest — bringing the surplus to you'
+behaviours/stockpile.js	'no room to craft a chest — bringing the surplus to you'
+behaviours/unstick.js	'You unstick a Minecraft bot whose pathfinder cannot reach its goal. Answer with JSON only: '
+bridge/index.js	`bridge: console connect ${host} ${port} failed (3 tries)`
+bridge/interact.js	'guarded dig unavailable or invalid'
+bridge/inventory.js	`Can't find ${name} in slots [${bot.inventory.inventoryStart} - ${bot.inventory.inventoryEnd}], (item id: ${itemType})`
+bridge/windows.js	'Unable to withdraw, Bot inventory is full.'
+bridge/windows.js	'bridge windows: prismarine-windows unavailable'
+bridge/windows.js	'furnace: nothing to take'
+bridge/windows.js	`Can't find ${entry ? entry.name : itemType} in slots [${sourceStart} - ${sourceEnd}], (item id: ${itemType})`
+chat.js	"I can't see the ground there yet — say build here again in a moment"
+chat.js	"I can't see you, come closer"
+chat.js	"ground I can't see (not loaded)"
+chat.js	'fleet castle storage or world unavailable; repeat build castle to retry'
+chat.js	'fleet castle storage unavailable; repeat build castle to retry'
+chat.js	'my fleet castle is unavailable here; say castle forget to leave it'
+chat.js	`I can't see you — I'm at ${at}${dist}; come closer or /tp ${bot.username} ${playerName}`
+chat.js	`can't bring ${p.name} — ores and logs only`
+chat.js	`can't bring ${res.name} — ores and logs only`
+chat.js	`castle at ${at(st.site)} is intact — nothing to repair`
+chat.js	`castle at ${at(st.site)}: ${dmg.line} — all on protected ground, nothing to repair`
+dirt-shelter.js	'shelter footing, stock or interaction face unavailable'
+fleet-access-record.js	'fleet access world unavailable'
+fleet-cap-permit.js	'cap permit unavailable or revoked'
+fleet-cap-permit.js	'fleet location unavailable'
+fleet-castle.js	'fleet castle publication unavailable'
+goal-options.js	`${criterion} — retry now although it failed (${reason})`
+goal-options.js	`${last.choice} failed ${reason} ${n} rounds`
+goal-options.js	`${last.choice} failed ${reason}`
+goal.js	'Select the next executable action that advances the current work. Prefer measured progress and use block success estimates and recent outcomes to avoid repeating an approach that just failed in similar circumstances.'
+goal.js	'craft: nothing to craft'
+goal.js	'gohome: failed at the same spot tonight'
+goal.js	'stockpile: no chest to adopt, nothing to place it with'
+goal.js	'stockpile: no site chest to adopt, nothing to place it with'
+goal.js	'stockpile: nothing to bank'
+index.js	`giving up on ${ctx.lead.name}; following you again`
+llm-orders.js	'Choose only listed actions. When a prerequisite is missing, answer with a single need step; that pushes it onto the goal stack and you will be asked again. For a prerequisite goal use acquire to keep it; the parent resumes afterwards. If a prerequisite cannot be obtained, use abandon to reconsider its parent. For the root goal use bring with the requested item and remaining count. '
+llm-orders.js	'You turn a Minecraft bring order the bot cannot otherwise fill into an acquisition recipe its order ladder can run. '
+llm-orders.js	'failed:episode llm budget'
+llm-orders.js	'failed:jev need unresolved'
+llm-orders.js	'failed:no further plan'
+llm-orders.js	'failed:no progress'
+llm-orders.js	'failed:not possible now'
+llm-orders.js	'failed:replan limit'
+llm-orders.js	'model unavailable'
+llm-orders.js	'not possible'
+llm-orders.js	`I can't plan that (${r.error}) — try: help`
+llm-orders.js	`cannot add ${s.item}: cycle (already on the goal stack)`
+llm-orders.js	`cannot add ${s.item}: depth limit ${BRING_DEPTH}`
+llm-orders.js	`cannot add ${s.item}: it is already the current goal; need one missing input of it, or ${playerRoot ? 'bring' : 'acquire'} it`
+llm-orders.js	`cannot start ${label(r.steps[0])}`
+llm-orders.js	`failed:partial ${cs.ran}/${cs.total} ${cs.step}, then ${failReason(result) || 'failed'}`
+metrics.js	'Recovery menu (ef3 stuck episodes) by primitive, choice source and outcome (chosen|done|failed|gave-up)'
+metrics.js	'Sandboxed skill runs by skill and outcome (done|failed|skill-timeout|skill-error)'
+orders.js	"Can't find a way to my target"
+orders.js	"I can't see the whole clearing — come closer"
+orders.js	"I can't see you — come closer"
+orders.js	'nothing to share'
+orders.js	`can't bring ${name} — ores and logs only`
+orders.js	`can't craft ${name} now`
+orders.js	`can't see you — come within 48 or /tp ${bot.username} ${by || 'you'}`
+plan-consts.js	'The goal is stalled: pick the step most likely to move its progress metric now; park only if no step can help. Read world (voxel slice), attempts, inventory and target: do not repeat a step that just failed the same way from the same spot'
+shaft-egress.js	'cannot center above the verified shaft footing'
+shaft-egress.js	'complete climb or exact cap replacement stock unavailable'
+shaft-egress.js	'exact cap repair material or reference unavailable'
+shaft-egress.js	'journal unavailable'
+shaft-egress.js	'outside stance or walk unavailable'
+shaft-egress.js	'support material, footing or jump clearance unavailable'
+shaft-egress.js	'verified climbing stance unavailable'
+shaft-egress.js	'world, protected estate, peer occupancy or shaft unavailable'
+skills.js	`denied:dig-in-${typeof out === 'string' && out.startsWith('failed:') ? out.slice(7) : 'maneuver-error'}`
+stall-status.js	"I can't find a safe way back to the surface."
+stall-status.js	"I can't find a way to my current target."
+stall-status.js	"My pack is full and I can't unload it right now."
+task.js	'deadlock plan failed'
+task.js	'strategic plan failed'
+task.js	`${step} failed (${reason})`
+task.js	`failed: ${fails.join(', ')}`
+temporary-egress.js	'checked dig unavailable'
+temporary-egress.js	'entry route unavailable'
+temporary-egress.js	'repair cell or stance unavailable'
+temporary-egress.js	'repair route unavailable'

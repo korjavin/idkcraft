@@ -425,18 +425,20 @@ describe('bring me torch/shears/bucket (idkcraft-did.2)', () => {
     assert.ok(!bot._tickerCtx.bring, 'order completed')
     assert.deepEqual(bot.tossCalls, [[ITEMS.bucket, null, 1]])
 
-    // ipn.20: no iron and no pickaxe for the ore: the smelt rung's tier line.
+    // h0lo.72: no iron and no pickaxe for the ore: the pickaxe is acquired first, the bucket parked.
     const poor = mockBot({ playerPos: pos(30, 64, 0) })
     handleChat(poor, tickerFor(poor), 'P', 'bring me bucket')
-    assert.deepEqual(poor.lines, ['need a stone pickaxe for iron_ore'])
-    assert.ok(!poor._tickerCtx.bring, 'no order created')
+    assert.deepEqual(poor.lines, ['getting a stone_pickaxe for iron_ore first'])
+    const o = poor._tickerCtx.bring
+    assert.equal(o.toolName, 'stone_pickaxe')
+    assert.equal(o.toolStack[0].name, 'bucket')
   })
 
   it('a smelting gap resolves before any ladder gap gathers (body-4, ipn.20)', () => {
     const bot = mockBot({ playerPos: pos(30, 64, 0) })
     handleChat(bot, tickerFor(bot), 'P', 'bring me iron axe')
-    assert.deepEqual(bot.lines, ['need a stone pickaxe for iron_ore'])
-    assert.ok(!bot._tickerCtx.bring, 'no stick sub opened for an unsmeltable axe')
+    assert.deepEqual(bot.lines, ['getting a stone_pickaxe for iron_ore first'])
+    assert.equal(bot._tickerCtx.bring.subFor, undefined, 'no stick sub opened before the iron')
   })
 
   it('an off-ladder gap refuses with the plan line, no wasted sub (body-4)', () => {
@@ -447,14 +449,17 @@ describe('bring me torch/shears/bucket (idkcraft-did.2)', () => {
     assert.deepEqual(bot.calls.craft, [])
   })
 
-  it('no table and fewer than 4 planks is one line, nothing crafted', () => {
+  it('no table and fewer than 4 planks digs the table wood instead of refusing (h0lo.72)', () => {
     const bot = mockBot({
       items: [{ name: 'iron_ingot', count: 3 }],
       playerPos: pos(30, 64, 0),
     })
     handleChat(bot, tickerFor(bot), 'P', 'bring me bucket')
-    assert.deepEqual(bot.lines, ['need a crafting table'])
-    assert.ok(!bot._tickerCtx.bring, 'no order created')
+    assert.equal(bot.lines.length, 1)
+    assert.match(bot.lines[0], /^making you a bucket: need 4 planks, going for logs/)
+    const o = bot._tickerCtx.bring
+    assert.equal(o.kind, 'block')
+    assert.equal(o.subFor, 'bucket')
     assert.deepEqual(bot.calls.craft, [])
   })
 

@@ -8,11 +8,11 @@
   },
   "scripts": {
     "start": "node src/index.js",
-    "test": "node --test \"test/*.test.js\"",
+    "test": "node --test --test-concurrency=4 \"test/*.test.js\"",
     "lint": "eslint .",
     "pretest": "npm run lint",
-    "test:slow": "node --test \"test/slow/*.test.js\"",
-    "golden:update": "GOLDEN_UPDATE=1 node --test \"test/*.test.js\""
+    "test:slow": "node --test --test-concurrency=4 \"test/slow/*.test.js\"",
+    "golden:update": "GOLDEN_UPDATE=1 node --test --test-concurrency=4 \"test/*.test.js\""
   },
   "dependencies": {
     "minecraft-data": "3.117.0",

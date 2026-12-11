@@ -2,8 +2,9 @@
 
 const { goals } = require('mineflayer-pathfinder')
 const Vec3 = require('vec3')
-const { clearGoal, issueGoal, denyReason, isOwnPlaced, isTreeLog, say } = require('./util')
+const { clearGoal, issueGoal, denyReason, isOwnPlaced, isTreeLog, say, structureOwner, inHouseFootprint, BUILT_ONLY } = require('./util')
 const { withChest, INTERACT_REACH } = require('./packroom')
+const reach = require('../reach')
 const { carried, requirement } = require('./toolprep')
 const {
   WOOD, OFF_HAND_SLOT, plankFor, storageChests, findChestSpot, placeStorageBlock,
@@ -13,6 +14,10 @@ const {
 const BATCH_LOGS = 8
 const WALK_MS = 20000
 const PICKUP_MS = 12000
+const STANCE_MS = 8000
+const SWEEP_MS = 8000
+const PROGRESS_MS = 60000
+const PILLAR_PLANKS = 8
 const PLACE_ATTEMPTS = 4
 const NEW_CHESTS_PER_BATCH = 2
 const ROOM_TARGET = 4
@@ -24,13 +29,82 @@ function count(bot, name) {
   return bot.inventory.items().reduce((n, item) => n + (item.name === name ? item.count : 0), 0)
 }
 
-function targets(bot, wood, point, maxDistance, { minX, maxX, minZ, maxZ, minY, maxY }) {
-  return bot.findBlocks({ point, matching: wood, maxDistance, count: 65536 })
-    .filter(p => p.x >= minX && p.x <= maxX && p.z >= minZ && p.z <= maxZ && p.y >= minY && p.y <= maxY)
-    .flatMap(p => {
+const key = p => `${p.x},${p.y},${p.z}`
+const N26 = []
+for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) if (dx || dy || dz) N26.push([dx, dy, dz])
+
+// Tree membership (h0lo.68): isTreeLog trunk seeds, then every log connected
+// (26-neighbour) to an accepted log that touches leaves. That catches branch
+// and sideways logs (fancy oak, acacia, dark oak, jungle) isTreeLog refuses,
+// and follows a tall tree past the survey's y bounds. A bare log wall next to
+// a tree touches no leaves and stays out.
+const wild = b => {
+  let props = null
+  try { props = b.getProperties?.() } catch (_) { props = null }
+  return String(props?.persistent) !== 'true' // placed leaves are decor
+}
+
+function targets(bot, wood, point, maxDistance, { minX, maxX, minZ, maxZ, minY, maxY }, flood = { minX, maxX, minZ, maxZ }) {
+  const out = []
+  const seen = new Set()
+  const queue = []
+  const inSeed = p => p.x >= minX && p.x <= maxX && p.z >= minZ && p.z <= maxZ
+  const inXZ = p => p.x >= flood.minX && p.x <= flood.maxX && p.z >= flood.minZ && p.z <= flood.maxZ
+  const accept = (p, block) => {
+    seen.add(key(p))
+    out.push({ pos: p, name: block.name })
+    queue.push(p)
+  }
+  for (const p of bot.findBlocks({ point, matching: wood, maxDistance, count: 65536 })) {
+    if (!inSeed(p) || p.y < minY || p.y > maxY || seen.has(key(p))) continue
+    const block = bot.blockAt(p)
+    if (block && isTreeLog(bot, block)) accept(p, block)
+  }
+  const leafy = p => N26.some(([dx, dy, dz]) => {
+    const b = bot.blockAt(p.offset(dx, dy, dz))
+    return b?.name?.endsWith('_leaves') && wild(b)
+  })
+  // A branch hangs in the crown; a log resting on ground, planks or stone is a build.
+  const floating = p => {
+    const below = bot.blockAt(p.offset(0, -1, 0))
+    return !below || below.boundingBox === 'empty' || WOOD.test(below.name) || below.name.endsWith('_leaves')
+  }
+  // A log touching player-craft blocks (planks, glass, doors, fences...) is a
+  // build (beam, lintel, eave): never a branch, and the flood stops there.
+  const crafted = p => [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]
+    .some(([dx, dy, dz]) => BUILT_ONLY.test(bot.blockAt(p.offset(dx, dy, dz))?.name || ''))
+  while (queue.length && out.length < 8192) {
+    const at = queue.shift()
+    for (const [dx, dy, dz] of N26) {
+      const p = at.offset(dx, dy, dz)
+      if (seen.has(key(p)) || !inXZ(p) || p.y < minY - 16 || p.y > maxY + 48) continue
+      seen.add(key(p))
       const block = bot.blockAt(p)
-      return block && isTreeLog(bot, block) ? [{ pos: p, name: block.name }] : []
-    })
+      if (block && WOOD.test(block.name) && leafy(p) && floating(p) && !crafted(p)) accept(p, block)
+    }
+  }
+  // Taint the beam: from each log touching craft blocks, along horizontal
+  // log runs that are no trunk (no log right above or below), seeds included.
+  const trunk = p => [1, -1].some(dy => WOOD.test(bot.blockAt(p.offset(0, dy, 0))?.name || ''))
+  const built = new Set()
+  const done = new Set()
+  for (const t of out) {
+    if (done.has(key(t.pos)) || trunk(t.pos)) continue
+    const run = [t.pos]
+    done.add(key(t.pos))
+    let isBuilt = false
+    for (let i = 0; i < run.length && run.length < 512; i++) {
+      if (crafted(run[i])) isBuilt = true
+      for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const p = run[i].offset(dx, 0, dz)
+        if (done.has(key(p)) || !WOOD.test(bot.blockAt(p)?.name || '') || trunk(p)) continue
+        done.add(key(p))
+        run.push(p)
+      }
+    }
+    if (isBuilt) for (const p of run) built.add(key(p))
+  }
+  return built.size ? out.filter(t => !built.has(key(t.pos))) : out
 }
 
 function surveyChunks(bounds) {
@@ -59,35 +133,76 @@ function prepare(bot, center, radius) {
   const storage = storageChests(bot, center, 32, 32)
   const base = new Map()
   for (const item of bot.inventory.items()) base.set(item.name, (base.get(item.name) || 0) + item.count)
-  return { logs, survey, logTypes: wood, unseen: 0, storage, base, wood: new Set(), cut: 0, stored: 0, used: 0, missed: 0, skipped: 0, batch: 0, chestIndex: 0 }
+  console.log(`deforest start r=${radius} logs=${logs.length} chunks=${survey.length}`)
+  return { logs, survey, logTypes: wood, unseen: 0, storage, base, wood: new Set(), cut: 0, stored: 0, used: 0, missed: 0, batch: 0, chestIndex: 0,
+    bounds, center, radius, members: new Set(logs.map(t => key(t.pos))), felled: [], deferred: [], pass: 1, passCut: 0, emptyPasses: 0,
+    leaves: 0, errors: 0, scaffold: [], scaffoldSets: [], surveyed: new Set() }
+}
+
+function remember(job, logs) {
+  for (const t of logs) job.members.add(key(t.pos))
+  return logs
+}
+
+// Pillar rung: harvested planks join the pathfinder scaffold set (on v2 the
+// bridge pushes it as Baritone acceptableThrowawayItems) only for this walk;
+// litter.js ledgers the placed planks and tidy digs them back.
+// The reach window (reach.js) also lets v2 swap the planks into the hotbar
+// (body.js allowInventory) and lifts the place vetoes around the column.
+function scaffold(bot, ctx, job, on, pos) {
+  if (!on) {
+    for (const [m, id] of job.scaffold) { const i = m.scafoldingBlocks.indexOf(id); if (i >= 0) m.scafoldingBlocks.splice(i, 1) }
+    job.scaffold = []
+    if (job.reachAt) { reach.done(ctx, job.reachAt, job.reachResult || 'fail:deforest-left'); job.reachAt = null; job.reachResult = null }
+    return
+  }
+  const sets = [...new Set([ctx.movements, bot.pathfinder?.movements].filter(m => Array.isArray(m?.scafoldingBlocks)))]
+  for (const item of bot.inventory.items()) {
+    const id = item.name.endsWith('_planks') && bot.registry.itemsByName[item.name]?.id
+    if (id == null || id === false) continue
+    for (const m of sets) if (!m.scafoldingBlocks.includes(id)) { m.scafoldingBlocks.push(id); job.scaffold.push([m, id]) }
+  }
+  if (pos && !job.reachAt) { job.reachAt = pos; reach.arm(ctx, pos) }
 }
 
 function cancel(bot, ctx) {
   if (!ctx?.deforest) return
+  scaffold(bot, ctx, ctx.deforest, false)
   ctx.deforest = null
   if (ctx.lastGoalKey?.startsWith('deforest:')) clearGoal(bot, ctx)
   if (ctx.deforestFlight === 'dig' && bot.targetDigBlock) bot.stopDigging?.()
 }
 
 function pause(ctx) {
-  if (ctx.deforest) ctx.deforest.paused = true
+  if (!ctx.deforest) return
+  ctx.deforest.paused = true
+  // The preempting step must not spend the pillar planks; the rung re-arms on resume.
+  scaffold(null, ctx, ctx.deforest, false)
 }
 
 function finish(bot, ctx, job, why = '') {
   cancel(bot, ctx)
-  const remaining = job.logs.length + job.skipped
+  const left = [...job.logs, ...job.deferred, ...(job.left || [])]
+  const remaining = left.length
   const used = job.used ? `, used ${job.used} planks for storage` : ''
   const raw = job.storedLogs ? ` and ${job.storedLogs} logs` : ''
   const unseen = job.unseen + job.survey.length
-  say(bot, `deforest ${why ? 'stopped: ' + why : remaining || job.missed || unseen ? 'partly complete' : 'done'} — cut ${job.cut}, stored ${job.stored} planks${raw}${used}${remaining ? `, ${remaining} targets left` : ''}${job.missed ? `, ${job.missed} drops missed` : ''}${unseen ? `, ${unseen} chunks not surveyed` : ''}`)
+  const saplings = bot.inventory.items().filter(i => i.name.endsWith('_sapling'))
+    .reduce((n, i) => n + i.count, 0) - [...job.base].reduce((n, [name, c]) => n + (name.endsWith('_sapling') ? c : 0), 0)
+  console.log(`deforest end cut=${job.cut} left=${remaining} leaves=${job.leaves} saplings=${Math.max(0, saplings)}${remaining ? ' at ' + left.map(t => key(t.pos)).join(' ') : ''}${why ? ' why=' + why : ''}`)
+  say(bot, `deforest ${why ? 'stopped: ' + why : remaining || unseen ? 'partly complete' : 'done'} — cut ${job.cut}, stored ${job.stored} planks${raw}${used}${remaining ? `, ${remaining} logs left (positions in the log)` : ''}${job.missed ? `, ${job.missed} drops missed` : ''}${unseen ? `, ${unseen} chunks not surveyed` : ''}`)
 }
 
-function walk(bot, ctx, job, p, range, key, now, goal = new goals.GoalNear(p.x, p.y, p.z, range)) {
+function logLine(t, rung, result) {
+  console.log(`deforest log ${t.pos.x} ${t.pos.y} ${t.pos.z} rung=${rung} result=${result}`)
+}
+
+function walk(bot, ctx, job, p, range, key, now, goal = new goals.GoalNear(p.x, p.y, p.z, range), ms = WALK_MS) {
   const pos = bot.entity.position
   const dist = pos.distanceTo(p.offset(0.5, 0, 0.5))
   if (job.walk?.key !== key) job.walk = { key, dist, at: now }
   if (dist < job.walk.dist - 0.5) job.walk = { key, dist, at: now }
-  if (now - job.walk.at >= WALK_MS) return false
+  if (now - job.walk.at >= ms) return false
   if (ctx.lastGoalKey !== key || !bot.pathfinder.goal) {
     issueGoal(bot, ctx, goal, key, false)
   }
@@ -97,8 +212,11 @@ function walk(bot, ctx, job, p, range, key, now, goal = new goals.GoalNear(p.x, 
 function run(bot, ctx, job, kind, action) {
   ctx.deforestFlight = kind
   const active = () => ctx.deforest === job
-  void action(active).catch(() => {
-    if (active()) finish(bot, ctx, job, `${kind} failed`)
+  void action(active).catch((error) => {
+    if (!active()) return
+    // Never end on one error: retry on the next tick, bounded.
+    console.log(`deforest ${kind} error ${error?.message || error} n=${++job.errors}`)
+    if (job.errors >= 6) finish(bot, ctx, job, `${kind} kept erroring`)
   }).finally(() => { ctx.deforestFlight = null })
 }
 
@@ -119,7 +237,9 @@ function surveyTick(bot, ctx, job, now) {
     // At most eight blocks horizontally and 22 vertically in any direction.
     // A small search per chunk also avoids missing distant diagonal sections
     // in the octahedral findBlocks iterator.
-    job.logs = targets(bot, job.logTypes, point, 25, area)
+    // Seeds from this tile, branches followed across the whole clearing.
+    job.logs = remember(job, targets(bot, job.logTypes, point, 25, area, job.bounds)
+      .filter(t => !job.surveyed.has(String(t.pos)) && job.surveyed.add(String(t.pos))))
   } else {
     const approach = new Vec3(point.x, bot.entity.position.y, point.z)
     if (walk(bot, ctx, job, approach, 2, key, now, new goals.GoalNearXZ(point.x, point.z, 2))) return
@@ -431,8 +551,10 @@ function bankTick(bot, ctx, job, now) {
     })
     return
   }
+  // Mid-job banks keep a few harvested planks: the pillar rung climbs on them.
+  const keep = !job.final && (job.logs.length || job.survey.length || job.deferred.length) ? PILLAR_PLANKS : 0
   const planks = [...new Set([...job.wood].map(plankFor))]
-    .filter(name => count(bot, name) > (job.base.get(name) || 0))
+    .filter(name => count(bot, name) > (job.base.get(name) || 0) + keep)
   if (!planks.length && job.chestNeeded && count(bot, 'chest') > 0) {
     provision(bot, ctx, job, planks, now) // the final chest recipe may have spent the whole batch
     return
@@ -440,9 +562,9 @@ function bankTick(bot, ctx, job, now) {
   if (!planks.length) {
     job.batch = 0
     job.newChests = 0
-    job.wood.clear()
+    if (!keep) job.wood.clear()
     job.chestIndex = 0
-    if (!job.logs.length && !job.survey.length) finish(bot, ctx, job)
+    if (!job.logs.length && !job.survey.length) endPass(bot, ctx, job, now)
     return
   }
 
@@ -464,7 +586,7 @@ function bankTick(bot, ctx, job, now) {
           if (!stack) return n + item.stackSize
           return n + (stack.type === item.id ? item.stackSize - stack.count : 0)
         }, 0)
-        const amount = Math.min(before - (job.base.get(name) || 0), capacity)
+        const amount = Math.min(before - (job.base.get(name) || 0) - keep, capacity)
         if (amount <= 0) continue
         attempts.push({ name, before, amount })
         await window.deposit(item.id, null, amount)
@@ -491,17 +613,24 @@ function tick(bot, ctx, now) {
   }
   if (bot.inventory.emptySlotCount() < 2) { capacityTick(bot, ctx, job, now); return }
   if (!job.logs.length) { surveyTick(bot, ctx, job, now); return }
+  if (now - (job.progressAt ??= now) >= PROGRESS_MS) {
+    job.progressAt = now
+    say(bot, `deforest: ${job.cut}/${job.cut + job.logs.length + job.deferred.length} logs`)
+  }
   if (!job.target) selectLog(bot, job)
-  const { pos, name } = job.target
+  const t = job.target
+  const { pos, name } = t
   const advance = () => {
     job.logs.shift()
     job.target = null
+    scaffold(bot, ctx, job, false)
     clearGoal(bot, ctx)
   }
   const block = bot.blockAt(pos)
   if (block && block.name !== name) { advance(); return }
-  if (block && !isOwnPlaced(ctx, block) && isTreeLog(bot, block) &&
-      !denyReason(bot, block, ctx) && bot.canDigBlock(block)) {
+  if (block && (isOwnPlaced(ctx, block) || !member(bot, job, block))) { advance(); return }
+  const deny = block && logDeny(bot, ctx, job, block)
+  if (block && !deny && !t.hold && bot.canDigBlock(block)) {
     clearGoal(bot, ctx)
     run(bot, ctx, job, 'dig', async (active) => {
       const req = requirement(block)
@@ -511,23 +640,191 @@ function tick(bot, ctx, now) {
       }
       if (!active()) return
       const current = bot.blockAt(pos)
-      if (current?.name !== name || isOwnPlaced(ctx, current) || !isTreeLog(bot, current) ||
-          denyReason(bot, current, ctx) || !bot.canDigBlock(current)) return
+      if (current?.name !== name || logDeny(bot, ctx, job, current) || !bot.canDigBlock(current)) return
       const before = count(bot, name)
       try { await bot.dig(current) } catch (_) { /* verify below */ }
       if (!active()) return
       const after = bot.blockAt(pos)
       if (after && after.name !== name) {
         job.cut++
+        job.passCut++
+        job.felled.push(pos)
+        logLine(t, t.rung || 'a', 'cut')
+        if (job.reachAt) job.reachResult = 'ok'
         job.pickup = { name, pos, before, until: Date.now() + PICKUP_MS }
-      } else job.skipped++
-      advance()
+        advance()
+      } else {
+        nextRung(job, t, 'dig-refused')
+        t.hold = true // one ladder action before the next dig attempt
+      }
     })
-  } else if ((block && (isOwnPlaced(ctx, block) || !isTreeLog(bot, block))) ||
-      !walk(bot, ctx, job, pos, 2, `deforest:log:${pos}`, now)) {
-    job.skipped++
-    advance()
+    return
   }
+  t.hold = false
+  ladder(bot, ctx, job, t, block, deny, now, advance)
+}
+
+function member(bot, job, block) {
+  return job.members.has(key(block.position)) || isTreeLog(bot, block)
+}
+
+// denyReason's woody rule reads isTreeLog; a flood-filled branch log is a
+// tree member, so only real structure protection (castle, farm, house) stays.
+function logDeny(bot, ctx, job, block) {
+  if (!block || isOwnPlaced(ctx, block) || !member(bot, job, block)) return 'protected'
+  const deny = denyReason(bot, block, ctx)
+  if (deny !== 'protected' || isTreeLog(bot, block)) return deny
+  let props = null
+  try { props = block.getProperties?.() } catch (_) { props = null }
+  return structureOwner(ctx, block.position, block.name, props) || inHouseFootprint(ctx.home, block.position) ? deny : null
+}
+
+const RUNGS = ['a', 'b', 'c', 'd', 'e']
+function nextRung(job, t, why) {
+  const at = RUNGS.indexOf(t.rung || 'a')
+  logLine(t, t.rung || 'a', why)
+  t.rung = RUNGS[Math.min(at + 1, RUNGS.length - 1)]
+  t.stance = 0
+}
+
+function standable(bot, p) {
+  const feet = bot.blockAt(p), head = bot.blockAt(p.offset(0, 1, 0)), floor = bot.blockAt(p.offset(0, -1, 0))
+  return feet?.boundingBox === 'empty' && head?.boundingBox === 'empty' && floor?.boundingBox === 'block'
+}
+
+// Reach ladder (h0lo.68): every rung is bounded and falls through to the
+// next; the last one defers the log to the next pass, never a drop.
+function ladder(bot, ctx, job, t, block, deny, now, advance) {
+  const { pos } = t
+  const rung = t.rung || 'a'
+  if (rung === 'a') {
+    // A refusal at this stance (below-feet trap, submerged) needs another stance, not a longer walk.
+    if (deny || !walk(bot, ctx, job, pos, 2, `deforest:log:${pos}`, now)) nextRung(job, t, deny || 'no-reach')
+    return
+  }
+  if (rung === 'b') {
+    t.stances ||= [0, 1, -1].flatMap(dy => [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([dx, dz]) => pos.offset(dx, dy, dz)))
+    while (t.stance < t.stances.length && !standable(bot, t.stances[t.stance])) t.stance++
+    const s = t.stances[t.stance]
+    if (!s) { nextRung(job, t, 'no-stance'); return }
+    const here = bot.entity.position.floored()
+    if (here.equals(s) || !walk(bot, ctx, job, s, 0, `deforest:stance:${s}`, now, new goals.GoalNear(s.x, s.y, s.z, 0), STANCE_MS)) t.stance++
+    return
+  }
+  if (rung === 'c') {
+    const leaf = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]
+      .map(([dx, dy, dz]) => bot.blockAt(pos.offset(dx, dy, dz)))
+      .find(b => b?.name?.endsWith('_leaves') && wild(b) && !denyReason(bot, b, ctx) && bot.canDigBlock(b) && !t.leafTried?.has(key(b.position)))
+    if (!leaf) {
+      if (t.leafDug && !t.retried) { t.retried = true; t.rung = 'a'; logLine(t, 'c', 'leaves-cleared') } else nextRung(job, t, 'no-leaves')
+      return
+    }
+    clearGoal(bot, ctx)
+    run(bot, ctx, job, 'dig', async (active) => {
+      ;(t.leafTried ||= new Set()).add(key(leaf.position))
+      try { await bot.dig(leaf) } catch (_) { /* next leaf or rung */ }
+      if (active() && bot.blockAt(leaf.position)?.name !== leaf.name) t.leafDug = true
+    })
+    return
+  }
+  if (rung === 'd') {
+    const planks = bot.inventory.items().some(i => i.name.endsWith('_planks') && i.count >= 2)
+    const log = !planks && !t.crafted && bot.inventory.items().find(i => WOOD.test(i.name) && plankRecipe(bot, i.name))
+    if (log) {
+      t.crafted = true
+      clearGoal(bot, ctx)
+      run(bot, ctx, job, 'craft', async () => { await bot.craft(plankRecipe(bot, log.name), 1, null) })
+      return
+    }
+    if (!job.scaffold.length) scaffold(bot, ctx, job, true, pos)
+    if (!walk(bot, ctx, job, pos, 2, `deforest:pillar:${pos}`, now)) { scaffold(bot, ctx, job, false); nextRung(job, t, 'no-pillar') }
+    return
+  }
+  logLine(t, 'e', 'deferred')
+  job.deferred.push({ pos, name: t.name })
+  advance()
+}
+
+function leafList(bot, ctx, job) {
+  const { minX, maxX, minZ, maxZ } = job.bounds
+  const seen = new Set()
+  const out = []
+  for (const p of job.felled) {
+    for (let dx = -3; dx <= 3; dx++) for (let dy = -3; dy <= 3; dy++) for (let dz = -3; dz <= 3; dz++) {
+      const q = p.offset(dx, dy, dz)
+      if (q.x < minX || q.x > maxX || q.z < minZ || q.z > maxZ || seen.has(key(q))) continue
+      seen.add(key(q))
+      const b = bot.blockAt(q)
+      if (b?.name?.endsWith('_leaves') && wild(b)) out.push(q)
+    }
+  }
+  return out
+}
+
+// Leaves of the felled trees, then the dropped saplings/apples/sticks/logs.
+// shortcut: no decay wait, leaves are dug at once (same drops, bounded by
+// SWEEP_MS each); add a decay wait if the dig time shows up in prod.
+function sweepTick(bot, ctx, job, now) {
+  if (!job.leafQueue) job.leafQueue = leafList(bot, ctx, job)
+  while (job.leafQueue.length) {
+    const p = job.leafQueue[0]
+    const b = bot.blockAt(p)
+    if (!b?.name?.endsWith('_leaves') || !wild(b) || denyReason(bot, b, ctx)) { job.leafQueue.shift(); continue }
+    if (bot.canDigBlock(b)) {
+      clearGoal(bot, ctx)
+      run(bot, ctx, job, 'dig', async (active) => {
+        try { await bot.dig(b) } catch (_) { /* counted below */ }
+        if (!active()) return
+        if (bot.blockAt(p)?.name !== b.name) job.leaves++
+        job.leafQueue.shift()
+      })
+      return true
+    }
+    if (!walk(bot, ctx, job, p, 2, `deforest:leaf:${p}`, now, undefined, SWEEP_MS)) job.leafQueue.shift()
+    return true
+  }
+  const { minX, maxX, minZ, maxZ } = job.bounds
+  const tried = job.itemTried || (job.itemTried = new Set())
+  const drop = Object.values(bot.entities || {}).find(e => e.position && !tried.has(e.id) &&
+    e.position.x >= minX && e.position.x <= maxX + 1 && e.position.z >= minZ && e.position.z <= maxZ + 1 &&
+    /(_sapling|^apple|^stick|_log)$/.test(e.getDroppedItem?.()?.name?.replace(/^minecraft:/, '') || ''))
+  if (!drop) return false
+  const p = drop.position.floored()
+  if (!walk(bot, ctx, job, p, 0, `deforest:item:${drop.id}`, now, undefined, SWEEP_MS)) tried.add(drop.id)
+  return true
+}
+
+// Passes (h0lo.68): rescan the area and go again while a pass cut a log;
+// stop when a rescan finds no tree log, or two passes in a row cut nothing.
+function endPass(bot, ctx, job, now) {
+  if (sweepTick(bot, ctx, job, now)) return
+  // An unloaded deferred log (null read) is still there until seen gone.
+  const still = job.deferred.filter(t => { const b = bot.blockAt(t.pos); return !b || b.name === t.name })
+  let found = []
+  if (job.radius > LOCAL_RADIUS) {
+    if (job.passCut) { job.survey = surveyChunks(job.bounds); job.unseen = 0; job.surveyed.clear() }
+  } else found = remember(job, targets(bot, job.logTypes, job.center, 48, job.bounds))
+  const seen = new Set(still.map(t => key(t.pos)))
+  const left = [...still, ...found.filter(t => !seen.has(key(t.pos)) && !isOwnPlaced(ctx, bot.blockAt(t.pos)))]
+  job.emptyPasses = job.passCut ? 0 : job.emptyPasses + 1
+  console.log(`deforest pass ${job.pass} cut=${job.passCut} left=${left.length}`)
+  job.deferred = []
+  job.leafQueue = null
+  job.itemTried = null
+  if ((!left.length && !job.survey.length) || job.emptyPasses >= 2) {
+    if (!job.final && left.length) {
+      // Last round: bank the pillar plank reserve before the end line.
+      job.final = true
+      job.deferred = left
+      return
+    }
+    job.left = left
+    finish(bot, ctx, job)
+    return
+  }
+  job.pass++
+  job.passCut = 0
+  job.logs = left
 }
 
 module.exports = { MAX_RADIUS, LOCAL_RADIUS, RADIUS_USAGE, prepare, cancel, pause, tick }
