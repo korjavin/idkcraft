@@ -524,6 +524,7 @@ async function primitive(bot, ctx, ep, o, hooks) {
     if (ep.generic && !standable(bot, o, at)) {
       const near = nearestStandable(bot, o, at)
       if (near) o = { ...o, ...near }
+      if (Math.max(Math.abs(o.x - c.x), Math.abs(o.y - c.y), Math.abs(o.z - c.z)) > ESC_RANGE) return 'refused:too-far-from-target'
     }
     if (!standable(bot, o, ep.generic ? new Map() : at)) return 'refused:not-standable'
     ep.goal = new goals.GoalBlock(o.x, o.y, o.z)

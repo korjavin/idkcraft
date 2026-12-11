@@ -218,7 +218,8 @@ function modelTick(bot, ctx, s, ep, now) {
 
 function rungsFor(bot, ep) {
   const b = floor(bot.entity.position), t = ep.target
-  const dx = t.x - b.x, dz = t.z - b.z, len = Math.hypot(dx, dz) || 1
+  const flat = t.x === b.x && t.z === b.z // straight up/down: detour along +x
+  const dx = flat ? 1 : t.x - b.x, dz = flat ? 0 : t.z - b.z, len = Math.hypot(dx, dz)
   const out = [{ name: 'edit', ms: EDIT_MS, goal: () => ep.originalGoal || new goals.GoalBlock(t.x, t.y, t.z) }]
   for (const r of DETOURS) {
     const x = Math.round(b.x - (dz / len) * r), z = Math.round(b.z + (dx / len) * r)
@@ -303,7 +304,14 @@ function run(bot, ctx, s, ep, now) {
       if (ep.cancelled) return
       ep.pending = false
       if (r !== 'walking') note(ep, o, r)
+      if (r === 'dug' || r === 'placed') ep.edited = true
     })
+    return true
+  }
+  // A plan that changed the terrain gets one more editing walk on the changed route.
+  if (ep.edited && !ep.retried) {
+    ep.retried = true
+    ep.rungs = rungsFor(bot, ep).slice(0, 1)
     return true
   }
   if (ep.calls >= MAX_CALLS || !modelEnabled(ctx)) {
@@ -326,8 +334,10 @@ function run(bot, ctx, s, ep, now) {
     ep.queue = esc.parsePlan(ans)
     ep.plan = `[${ep.queue.map(esc.primText).join(' ')}]`
     if (!ep.queue.length) giveUp(bot, ctx, s, ep, 'empty-plan')
-  }, () => { if (!ep.cancelled) giveUp(bot, ctx, s, ep, 'planner-unavailable') })
+  }, () => { if (live(bot, ctx, ep)) giveUp(bot, ctx, s, ep, 'planner-unavailable') })
   return true
 }
 
-module.exports = { tick, localTrial, noteUnreachable, suspend, quarryBusy, MAX_CALLS, NOPATH_TICKS, COOLDOWN_MS }
+function active(ctx) { return sessions.get(ctx)?.episode?.phase === 'model' }
+
+module.exports = { tick, active, localTrial, noteUnreachable, suspend, quarryBusy, MAX_CALLS, NOPATH_TICKS, COOLDOWN_MS }
