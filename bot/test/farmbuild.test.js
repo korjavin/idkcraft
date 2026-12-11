@@ -448,6 +448,41 @@ describe('farmbuild step (qphv.1)', () => {
     assert.ok(!(ctx.farmBuild.state.buildSkip || []).length)
   })
 
+  it('h0lo.63: a planted rim stand is skipped (no trample)', async () => {
+    const w = world()
+    const bot = mockBot(w)
+    const block = { planks: 'oak_planks', door: 'oak_door', chest: 'chest', fence: 'oak_fence', gate: 'oak_fence_gate', farmland: 'farmland' }
+    for (const cell of fp.PLAN) if (block[cell.kind]) w.set(cell.dx, 64 + cell.dy, cell.dz, block[cell.kind])
+    const pit = new Vec3(fp.WATER.dx, 63, fp.WATER.dz)
+    w.set(pit.x, pit.y, pit.z, 'air')
+    w.set(pit.x + 1, pit.y + 1, pit.z, 'wheat') // rim stand 1 holds a crop
+    bot.entity.position = pit.offset(-0.5, 1, 0.5)
+    bot.entity.eyeHeight = 20
+    bot.pathfinder.setGoal = () => {}
+    const ctx = { step: 'farmbuild', stepStatus: 'running', farmBuild: { site: { x: 0, y: 64, z: 0, prep: [] } } }
+    const logs = await quiet(async () => { for (let i = 0; i < 3; i++) { farmbuild(bot, ctx); await tick() } })
+    assert.ok(logs.some((l) => l.includes('rim stand 2/8')), logs.join('\n'))
+    assert.ok(!logs.some((l) => l.includes('rim stand 1/8')))
+  })
+
+  it('h0lo.63: a built farm sweeps a stray dirt by the fence once, never a plan cell', async () => {
+    const w = world()
+    const bot = mockBot(w)
+    const block = { planks: 'oak_planks', door: 'oak_door', chest: 'chest', fence: 'oak_fence', gate: 'oak_fence_gate', farmland: 'farmland', water: 'water' }
+    for (const cell of fp.PLAN) if (block[cell.kind]) w.set(cell.dx, 64 + cell.dy, cell.dz, block[cell.kind])
+    const ring = fp.PLAN.find((c) => c.kind === 'fence')
+    w.set(ring.dx, 64, ring.dz - 1, 'dirt') // scaffold beside the fence, outside the box
+    const dug = []
+    bot.dig = async (b) => { dug.push(String(b.position)); w.set(b.position.x, b.position.y, b.position.z, 'air') }
+    bot.entity.position = new Vec3(ring.dx + 0.5, 64, ring.dz - 2.5)
+    bot.pathfinder.setGoal = () => {}
+    const fb = { site: { x: 0, y: 64, z: 0, prep: [] }, built: true }
+    const ctx = { step: 'farmbuild', stepStatus: 'running', farmBuild: fb }
+    await quiet(async () => { for (let i = 0; i < 4; i++) { require('../src/behaviours/farmbuild').fenceSweep(bot, ctx, fb); await tick() } })
+    assert.deepEqual(dug, [String(new Vec3(ring.dx, 64, ring.dz - 1))])
+    assert.equal(fb.fenceSwept, true)
+  })
+
   it('a restored site re-plans its prep; a self-picked site with no progress for 30 min of work is re-picked', () => {
     const w = world()
     const bot = mockBot(w)

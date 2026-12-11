@@ -370,8 +370,11 @@ function nearAnyCastle(bot, ctx) {
     // Complete-phase own castle: only a builder batch in flight keeps it
     // (repair re-issues the schematic). Decor, dig/air cells and the litter
     // sweep walk guarded like v1's placeFn veto (5g43 core-1).
+    // h0lo.63: an incomplete castle's approach stepped over the yard fence on
+    // scaffold: outside the footprint it walks guarded (the gate); inside, the
+    // lay keeps allowPlace.
     if (ctx && ctx.step === 'castle' && ctx.castle && ctx.castle.site &&
-      (ctx.castle.phase !== 'complete' || ctx.castleBuildFlight)) return false
+      (ctx.castleBuildFlight || (ctx.castle.phase !== 'complete' && castle.inFootprint(ctx.castle, p)))) return false
     // The house builder needs allowPlace for its batch whoever owns the
     // castle in range; approach walks between batches stay guarded (5g43
     // core-2: a peer-castle build ran the builder starved and stalled).

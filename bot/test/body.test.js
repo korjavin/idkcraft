@@ -552,7 +552,10 @@ describe('castle break guard (g0z.55)', () => {
       assert.equal(pushes, 2)
       ctx.step = 'castle' // the own lay keeps its approaches
       ctx.knownCastles = [{ ...ctx.castle }] // memory's refresh-time copy of the own castle, since replaced (rig lay 8.0)
-      assert.equal(sync(), 'true', 'own castle step, stale own copy in knownCastles')
+      assert.equal(sync(), 'false', 'h0lo.63: own castle step outside the footprint walks guarded (the yard gate)')
+      assert.equal(pushes, 2)
+      bot.entity.position = { x: cx, y: 65, z: cz }
+      assert.equal(sync(), 'true', 'own castle step inside the footprint, stale own copy in knownCastles')
       assert.equal(pushes, 3)
       ctx.knownCastles = [{ ...peer, site: { x: SITE.x, y: SITE.y, z: SITE.z + 10 } }] // a peer castle 10 off the own site
       assert.equal(sync(), 'true', 'own castle step: Baritone builder lays even with a peer castle in range')
