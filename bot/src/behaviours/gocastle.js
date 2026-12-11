@@ -231,7 +231,7 @@ function gocastle(bot, ctx, target, state, walkToSurface) {
     if (order) {
       ctx.gocastle = null
       holdStill(bot, ctx)
-      try { bot.chat('castle route blocked') } catch (_) { /* chat best-effort */ }
+      try { bot.chat(require('../castle').say(bot._tickerCtx?.castle?.blueprintVersion, 'castle route blocked')) } catch (_) { /* chat best-effort */ }
     } else {
       ctx.gosite = null
       holdStill(bot, ctx)
@@ -317,7 +317,7 @@ function gocastle(bot, ctx, target, state, walkToSurface) {
       holdStill(bot, ctx)
       if (!od.said) {
         od.said = true
-        try { bot.chat('at the castle') } catch (_) { /* chat best-effort */ }
+        try { bot.chat(require('../castle').say(bot._tickerCtx?.castle?.blueprintVersion, 'at the castle')) } catch (_) { /* chat best-effort */ }
       }
     } else {
       // Step mode: arrival ends the leg — decide() re-picks the castle
@@ -419,7 +419,7 @@ function gocastle(bot, ctx, target, state, walkToSurface) {
       if (order) {
         ctx.gocastle = null
         holdStill(bot, ctx)
-        try { bot.chat('castle route blocked') } catch (_) { /* chat best-effort */ }
+        try { bot.chat(require('../castle').say(bot._tickerCtx?.castle?.blueprintVersion, 'castle route blocked')) } catch (_) { /* chat best-effort */ }
       } else {
         ctx.gosite = null
         holdStill(bot, ctx)

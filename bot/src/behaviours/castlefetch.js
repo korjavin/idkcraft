@@ -3142,7 +3142,7 @@ function digTick(bot, ctx, f, d) {
       const key = `${st.site.x},${st.site.y},${st.site.z}`
       if (ctx.castleStoneAsked !== key) {
         ctx.castleStoneAsked = key
-        try { bot.chat(`no stone near the castle at ${st.site.x} ${st.site.z}: quarrying it; drop cobblestone into a chest on the castle site to speed it up`) } catch (_) { /* chat best-effort */ }
+        try { bot.chat(require('../castle').say(st.blueprintVersion, `no stone near the castle at ${st.site.x} ${st.site.z}: quarrying it; drop cobblestone into a chest on the castle site to speed it up`)) } catch (_) { /* chat best-effort */ }
       }
       t = pickQuarry(bot, ctx, f)
       // vmzq.46 STARVED GATE: pickQuarry null means every side died or dug

@@ -217,6 +217,13 @@ function createOrders(box) {
     // Castle project (g0z.3): a new order or 'castle forget' (null). The
     // executor's per-site scratch resets with it; null persists as a drop.
     setCastle: (st) => {
+      // h0lo.74: a lighthouse order shelves a complete castle (data untouched);
+      // dropping the lighthouse (forget/done) brings the castle back.
+      const bp = require('./castle')
+      const cur = ctx.castle
+      let swap = false
+      if (st && cur && cur !== st && bp.isLighthouse(st.blueprintVersion) && bp.shelvable(cur) && !ctx.castleShelf) { ctx.castleShelf = cur; swap = true }
+      else if (!st && ctx.castleShelf && cur && bp.isLighthouse(cur.blueprintVersion)) { st = ctx.castleShelf; ctx.castleShelf = null; swap = true }
       if (st?.fleetId && st.fleetId !== ctx.castle?.fleetId && ctx.farmBuild) {
         ctx.farmBuild.deferredForCastle = st.fleetId
       }
@@ -224,6 +231,7 @@ function createOrders(box) {
       stopDeferredFarmBuilder(bot, ctx)
       ctx.gocastle = null
       ctx.castleCursor = 0; ctx.castleNearIdx = null; ctx.castleScanKey = null; ctx.castleScanAt = 0; ctx.castleFails = null; ctx.castleCell = null; ctx.castleFar = null; ctx.castleGoalIdx = -1; ctx.castleSelfOcc = null; ctx.castleRedig = null; ctx.castleWord = null; ctx.castlePrepSaid = false; ctx.castlePrep = null
+      if (swap) { ctx.castleTouched = null; ctx.castleLaidSince = 0; ctx.castleNotBuiltSince = 0; ctx.castleHandBack = false } // h0lo.74: idx-keyed completion state is per project
       try { if (ctx.stepFail && typeof ctx.stepFail === 'object') delete ctx.stepFail.castle } catch (_) { /* hold best-effort */ }
       try { memory.save(bot, ctx) } catch (_) { /* memory best-effort */ }
       try { taskMod.resetTask(ctx) } catch (_) { /* task reset best-effort */ }
@@ -748,19 +756,22 @@ function createOrders(box) {
     setDeforest: ({ radius, by }) => {
       if (box.swarmHelper) return flatMod.SWARM_HELPER_LINE
       if (!Number.isInteger(radius) || radius < 1 || radius > deforest.MAX_RADIUS) return deforest.RADIUS_USAGE
-      if (!bot.registry?.blocksByName || !bot.inventory || ctx.deforestFlight) return 'deforest: bot is busy, try again in a moment'
-      const pos = worker.players(bot)[by]?.entity?.position
-      if (!pos) return "I can't see you — come closer"
+      if (!bot.registry?.blocksByName || !bot.inventory || !bot.entity) return 'deforest: still joining, say it again in a moment'
+      // h0lo.69: always accept. An in-flight action lands on its own (the old
+      // job's active() goes false); an unseen speaker means the bot's own spot;
+      // an unloaded square is walked by the chunk survey.
+      const seen = worker.players(bot)[by]?.entity?.position
+      const pos = seen || bot.entity.position
       const center = new Vec3(Math.floor(pos.x), Math.floor(pos.y), Math.floor(pos.z))
-      if (radius <= deforest.LOCAL_RADIUS && !flatMod.squareLoaded(bot, center.x, center.z, radius, center.y)) return "I can't see the whole clearing — come closer"
-      const job = deforest.prepare(bot, center, radius)
+      const unloaded = radius <= deforest.LOCAL_RADIUS && !flatMod.squareLoaded(bot, center.x, center.z, radius, center.y)
+      const job = deforest.prepare(bot, center, radius, unloaded)
       if (typeof job === 'string') return job
       startWork()
       ctx.comehome = null
       ctx.unseenTicks = 0
       clearGoal(bot, ctx)
       ctx.deforest = job
-      return `clearing trees in a ${2 * radius + 1}x${2 * radius + 1} square around ${center.x},${center.z}`
+      return `clearing trees in a ${2 * radius + 1}x${2 * radius + 1} square around ${seen ? '' : 'my spot '}${center.x},${center.z}`
     },
     setFlat: ({ radius, by, explicit, cx: atX, cz: atZ, relay, feet: relayFeet, level: relayLevel }) => {
       // tpd1: flat <r> <x> <z> — the given column IS the anchor, so every

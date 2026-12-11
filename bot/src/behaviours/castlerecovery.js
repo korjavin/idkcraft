@@ -512,7 +512,7 @@ async function primitive(bot, ctx, ep, o, hooks) {
   // u04q: a generic stuck episode (ep.generic) brings its own live() and no castle target
   const live = () => !ep.cancelled && (ep.live ? ep.live() : control(bot, ctx, ep))
   if (o.op === 'wait') { ep.waitUntil = Date.now() + Math.min(10, Math.max(1, Number(o.s) || 1)) * 1000; return 'waited' }
-  if (o.op === 'ask_owner') { try { bot.chat(`${ep.generic ? 'stuck' : 'castle'} ${key(c)}: ${String(o.text).slice(0, 120)}`) } catch (_) { /* chat best-effort */ } return 'asked' }
+  if (o.op === 'ask_owner') { try { bot.chat(require('../castle').say(bot._tickerCtx?.castle?.blueprintVersion, `${ep.generic ? 'stuck' : 'castle'} ${key(c)}: ${String(o.text).slice(0, 120)}`)) } catch (_) { /* chat best-effort */ } return 'asked' }
   if (Math.max(Math.abs(o.x - c.x), Math.abs(o.y - c.y), Math.abs(o.z - c.z)) > ESC_RANGE) return 'refused:too-far-from-target'
   const { at } = ep.castle && ep.castle.site ? blueprint.absPlan(ep.castle.site, ep.castle.rot, ep.castle.blueprintVersion) : { at: new Map() }
   const isTarget = !ep.generic && key(o) === key(c)
@@ -575,6 +575,10 @@ async function primitive(bot, ctx, ep, o, hooks) {
   if (flat.cellOccupiedSelf(bot, o.x, o.y, o.z) || flat.cellOccupiedByPlayer(bot, o.x, o.y, o.z)) return 'refused:occupied-by-entity'
   await bot.equip(item, 'hand')
   if (!live()) return 'preempted'
+  // h0lo.73: the world may change during the equip await
+  const now = block(bot, o)
+  if (now && !AIR.has(now.name) && !flat.isLiquidName(now.name)) return 'refused:occupied'
+  if (flat.cellOccupiedSelf(bot, o.x, o.y, o.z) || flat.cellOccupiedByPlayer(bot, o.x, o.y, o.z)) return 'refused:occupied-by-entity'
   await bot.placeBlock(ref.ref, ref.face)
   if (isTarget) return hooks.done(bot, c) ? 'placed' : 'unchanged'
   if (name(bot, o) !== item.name) return 'unchanged'
@@ -611,7 +615,7 @@ function escTick(bot, ctx, s, ep, now, hooks) {
   }
   if (ep.plan) logEscalation(ep, 'unfinished')
   if (ep.paid) {
-    try { bot.chat(`castle ${key(ep.cell)}: stuck on this ${ep.cell.kind} after ${ep.actions} tries, please help`) } catch (_) { /* chat best-effort */ }
+    try { bot.chat(require('../castle').say(bot._tickerCtx?.castle?.blueprintVersion, `castle ${key(ep.cell)}: stuck on this ${ep.cell.kind} after ${ep.actions} tries, please help`)) } catch (_) { /* chat best-effort */ }
     ep.plan = null
     end(s, ep, now, 'ask-owner')
     return true

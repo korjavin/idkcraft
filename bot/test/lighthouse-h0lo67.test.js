@@ -32,9 +32,9 @@ function makeWorld(planAt) {
   }
 }
 
-function mockBot(world) {
+function mockBot(world, extra = []) {
   const calls = { places: [] }
-  const items = Object.values(NAME).map((name) => ({ name, count: 64 }))
+  const items = [...extra, ...Object.values(NAME)].map((name) => ({ name, count: 64 }))
   const bot = {
     calls,
     chats: [],
@@ -138,6 +138,11 @@ describe('h0lo.67 lighthouse chat', () => {
     assert.match(bot.chats[bot.chats.length - 1], /^lighthouse at .*%/)
     handleChat(bot, ticker, 'Steve', 'lighthouse forget')
     assert.equal(bot._tickerCtx.castle, null)
+    assert.deepEqual(bot.chats.filter((m) => /\bcastle\b/.test(m)), [], 'a lighthouse order never says castle')
+    // the fleet/search/prep lines all go through say()
+    assert.equal(bp.say(bp.lighthouseVersion(48), 'joining fleet castle at 1 2 3'), 'joining fleet lighthouse at 1 2 3')
+    assert.equal(bp.say(bp.lighthouseVersion(48), 'preparing the castle site: 1 logs'), 'preparing the lighthouse site: 1 logs')
+    assert.equal(bp.say(3, 'joining fleet castle at 1 2 3'), 'joining fleet castle at 1 2 3')
   })
 
   it('a height outside 24..96 is refused', () => {
@@ -162,5 +167,56 @@ describe('h0lo.67 lighthouse build', () => {
     assert.deepEqual(missing.slice(0, 5), [], `${missing.length} missing`)
     assert.equal(ctx.stepStatus, 'done')
     assert.ok(bot.chats.includes(`lighthouse done at ${SITE.x} ${SITE.y} ${SITE.z}`), bot.chats.join('|'))
+  })
+
+  it('h0lo.74: white/red stripes when held', async () => {
+    const v = bp.lighthouseVersion(24)
+    const world = makeWorld(bp.absPlan(SITE, 0, v).at)
+    const bot = mockBot(world, ['diorite', 'mangrove_planks'])
+    const ctx = { castle: { site: SITE, rot: 0, blueprintVersion: v }, castleShelf: { site: { x: 0, y: 64, z: 0 } } }
+    const cells = bp.absPlan(SITE, 0, v).cells
+    for (let i = 0; i < cells.length * 3 + 40 && ctx.stepStatus !== 'done'; i++) {
+      castle(bot, ctx)
+      await settle()
+    }
+    assert.equal(ctx.stepStatus, 'done')
+    assert.equal(ctx.castleHandBack, true, 'a finished lighthouse asks for the hand-back')
+    assert.deepEqual(bot.chats.filter((m) => /\bcastle\b/.test(m)), [], 'a lighthouse build never says castle')
+    const shell = (kind) => cells.filter((c) => c.kind === kind && c.dy > 0 && c.dy < 8).map((c) => world.get(c.x, c.y, c.z))
+    assert.ok(shell('stone').every((n) => n === 'diorite'), shell('stone').join(','))
+    assert.ok(shell('planks').every((n) => n === 'mangrove_planks'), shell('planks').join(','))
+  })
+})
+
+describe('h0lo.74 lighthouse next to a castle', () => {
+  it('shelves a complete castle untouched and brings it back on lighthouse forget', () => {
+    const bot = {
+      username: 'IdkBot', chats: [], chat(m) { this.chats.push(String(m)) },
+      entity: { position: { x: 0.5, y: 64, z: 0.5 } },
+      inventory: { items: () => [] },
+      time: { timeOfDay: 6000, day: 1 },
+      players: { Steve: { username: 'Steve', entity: { position: { x: 0.5, y: 64, z: 0.5 }, yaw: Math.PI } } },
+      blockAt: (p) => { const name = Math.floor(p.y) <= 63 ? 'dirt' : 'air'; return { name, position: p, boundingBox: name === 'air' ? 'empty' : 'block' } },
+      pathfinder: { isMoving: () => false, setGoal() {}, stop() {}, goal: null, movements: null, setMovements() {} },
+      clearControlStates() {}, on() {}, once() {},
+    }
+    const ticker = createTicker({ bot, brain: null, tickMs: 10, idleTickMs: 10 })
+    const home = { site: { x: 500, y: 64, z: 500 }, rot: 0, blueprintVersion: 3, phase: 'complete', blocked: {}, parked: false, residence: true }
+    const snap = JSON.stringify(home)
+    bot._tickerCtx.castle = home
+    handleChat(bot, ticker, 'Steve', 'build lighthouse 24')
+    const ctx = bot._tickerCtx
+    assert.equal(ctx.castle.blueprintVersion, bp.lighthouseVersion(24), bot.chats.join('|'))
+    assert.equal(ctx.castleShelf, home)
+    handleChat(bot, ticker, 'Steve', 'build lighthouse 30')
+    assert.match(bot.chats[bot.chats.length - 1], /already have a lighthouse/)
+    handleChat(bot, ticker, 'Steve', 'lighthouse forget')
+    assert.equal(ctx.castle, home)
+    assert.equal(ctx.castleShelf, null)
+    assert.equal(JSON.stringify(home), snap)
+    assert.match(bot.chats[bot.chats.length - 1], /back to my castle/)
+    handleChat(bot, ticker, 'Steve', 'lighthouse forget')
+    assert.equal(ctx.castle, home, 'a repeated lighthouse forget never drops the castle')
+    assert.match(bot.chats[bot.chats.length - 1], /no lighthouse/)
   })
 })

@@ -395,6 +395,14 @@ describe('unstick: owner orders get the same ladder (h0lo.73)', () => {
     }
   })
 
+  it('an open own-break window skips the editing walk (detours only)', async () => {
+    delete process.env.LLM_ESCALATION
+    const f = fixture(() => ({ plan: [] }))
+    f.ctx.ownBreakUntil = Date.now() + 3600000
+    await ticks(f, 15 + R)
+    assert.deepEqual(f.calls.rungs.map((r) => r.goal), ['GoalNearXZ', 'GoalNearXZ', 'GoalNearXZ'])
+  })
+
   it('an XZ-only order goal (flat travel, unloaded castle entrance) also starts the ladder', async () => {
     const xz = new goals.GoalNearXZ(4, 0, 1)
     const f = fixture(() => { throw Error('no model') }, 'dirt', null, (g, m) => g === xz && m.canDig)

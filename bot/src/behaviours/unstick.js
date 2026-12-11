@@ -246,6 +246,11 @@ function rungsFor(bot, ep) {
 // One rung tick: true while it runs, 'arrived' at a detour point, false when spent.
 function rungTick(bot, ctx, ep, now) {
   const r = ep.rung
+  // An open own-break window softens Baritone's hard bans to costs: no editing walk under it.
+  if (!r.at && r.name === 'edit' && ctx.ownBreakUntil > Date.now()) {
+    console.log(`escalation rung=edit result=skipped-own-break target=${key(ep.target)}`)
+    return false
+  }
   if (!r.at) {
     r.at = now
     ep.goal = r.goal()
@@ -294,7 +299,8 @@ function refillItem(bot, name) {
 }
 function restore(bot, ctx, s, ep, now) {
   const c = ep.dug.sort((a, b) => a.y - b.y).shift() // bottom-up: each refill rests on the one below
-  if (!c) { ctx.unstickRestore = false; end(bot, ctx, s, ep, ep.done); return false }
+  // Only a real arrival refills; a reposition may need the opening again.
+  if (!c || ep.done !== 'reached') { ctx.unstickRestore = false; end(bot, ctx, s, ep, ep.done); return false }
   const item = refillItem(bot, c.name)
   const o = { op: 'place', item: item || c.name, x: c.x, y: c.y, z: c.z }
   if (!item) { note(ep, o, 'refused:no-item'); return true }
