@@ -2874,7 +2874,33 @@ function menuNames(facts, bot, ctx, text) {
     if (names.length === 1 && names[0] === 'rest' && facts && facts.time === 'day' && facts.home !== 'built' &&
       (facts.player === 'none' || houseSiteActive(ctx)) && !nightHurt(facts) && registered('explore') && !failHolds(ctx, 'explore', text, bot)) names.unshift('explore')
   } catch (_) { /* fallback best-effort */ }
+  // h0lo.40: a daytime rest-only menu while the castle waits on material
+  // (castlefetch held/failed, prod ~2000 bot-s resting) takes a material leg.
+  try {
+    if (names.length === 1 && names[0] === 'rest' && materialStarved(facts, ctx) && !nightHurt(facts)) {
+      // Stone: re-offer the held castlefetch (it mines from anywhere since h0lo.39), at most
+      // once per MATERIAL_RETRY_MS. (Wood already has gather + the explore wood expedition.)
+      const lastFetch = ctx.stepFail?.castlefetch?.at || 0
+      // The 5-min fetch hold is what left rest alone; read feasibility past it (a day park still wins).
+      const unheld = { ...ctx, stepFail: { ...ctx.stepFail, castlefetch: undefined } }
+      if (process.env.BOT_BODY === 'baritone' && ctx.castleWord?.kind === 'stone' && registered('castlefetch') &&
+        Date.now() - lastFetch >= MATERIAL_RETRY_MS && !require('./behaviours/castlefetch').isParked(ctx, 'stone') &&
+        MENU.castlefetch.feasible(facts, bot, unheld)) {
+        // Lift the stone hold itself, so the dispatched leg runs the stone fetch (not the held acquire route).
+        const sf = ctx.stepFail.castlefetch
+        if (sf?.kinds && typeof sf.kinds === 'object') delete sf.kinds.stone
+        else if (sf) delete ctx.stepFail.castlefetch
+        names.unshift('castlefetch')
+      }
+    }
+  } catch (_) { /* fallback best-effort */ }
   return names
+}
+const MATERIAL_RETRY_MS = 30000
+function materialStarved(facts, ctx) {
+  if (!facts || facts.time !== 'day' || !ctx?.castle || ctx.castle.parked || ctx.castle.phase === 'complete') return false
+  const w = String(facts.castle || '')
+  return w === 'blocked' || /-none$/.test(w) || !!ctx.castleWord?.kind
 }
 
 // The executive revoked this work choice. Recheck its normal menu even

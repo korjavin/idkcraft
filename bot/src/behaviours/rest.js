@@ -4,7 +4,7 @@ const Vec3 = require('vec3')
 const { goals } = require('mineflayer-pathfinder')
 const body = require('../body')
 const roam = require('./roam')
-const { stepGen } = require('../step')
+const { stepGen, stepFailed, stepDone, isFinished } = require('../step')
 
 // Castle anchor (g0z.23): with nobody visible and an open castle, wait at
 // its entrance (the gocastle stance) instead of the home site, so a
@@ -175,15 +175,43 @@ function rest(bot, ctx, target, state) {
   // new points past the executor wedge — no new logic here.
   if (target && target.position) {
     cancelInventoryWalk(bot, ctx)
+    ctx.restAnchorWalk = null
     roam(bot, ctx, target, state)
     return
   }
   if (chestInventory(bot, ctx, process.env.BOT_BODY === 'baritone' && ctx?.work)) return
   const site = castleAnchor(ctx) || (ctx.home && ctx.home.site) || (bot && bot.spawnPoint)
   if (!site) return
+  // h0lo.40: a rest walk that answered noPath (deck above the anchor, prod
+  // 415x unreachable + 90 wedges) fails the rest step so the arbiter re-picks
+  // (material work by day), and stands at most ANCHOR_HOLD_MS meanwhile.
+  // v2 only (v1 body out of scope); the hold binds to the anchor whose walk failed.
+  const now = Date.now()
+  const v2 = process.env.BOT_BODY === 'baritone'
+  const sameAnchor = (a) => a && a.x === site.x && a.y === site.y && a.z === site.z
+  // A daytime rest while the castle waits on material ends every ANCHOR_HOLD_MS so
+  // the arbiter re-reads the menu (the held fetch is re-offered there, goal.js menuNames).
+  if (v2 && ctx.step === 'rest' && !isFinished(ctx.stepStatus) && ctx.castleWord?.kind && ctx.castle && !ctx.castle.parked) {
+    if (!ctx.restMaterialAt) ctx.restMaterialAt = now
+    else if (now - ctx.restMaterialAt >= ANCHOR_HOLD_MS) { ctx.restMaterialAt = 0; stepDone(ctx); return }
+  } else ctx.restMaterialAt = 0
+  // The anchor moved (castle parked -> home): drop a walk aimed at the old one.
+  if (v2 && ctx.restAnchorWalk && !sameAnchor(ctx.restAnchorWalk) && /^roam/.test(String(ctx.lastGoalKey || ''))) require('./util').clearGoal(bot, ctx)
+  if (v2 && ctx.lastPathStatus === 'noPath' && sameAnchor(ctx.restAnchorWalk) &&
+      /^roam-back:/.test(String(ctx.lastGoalKey || ''))) {
+    ctx.restAnchorFail = { x: site.x, y: site.y, z: site.z, until: now + ANCHOR_HOLD_MS }
+    console.log(`rest anchor unreachable: re-pick, standing <=${ANCHOR_HOLD_MS / 1000}s`)
+    if (ctx.step === 'rest' && !isFinished(ctx.stepStatus)) stepFailed(ctx, 'unreachable')
+  }
+  if (v2 && sameAnchor(ctx.restAnchorFail) && now < ctx.restAnchorFail.until) {
+    require('./util').clearGoal(bot, ctx) // also drops lastGoalKey, so the noPath above latches once
+    return
+  }
   const p = site && typeof site.floored === 'function' ? site : new Vec3(site.x, site.y, site.z)
+  ctx.restAnchorWalk = { x: site.x, y: site.y, z: site.z }
   roam(bot, ctx, { position: p }, state)
 }
+const ANCHOR_HOLD_MS = 30 * 1000
 
 module.exports = rest
 module.exports.castleInventory = chestInventory

@@ -417,7 +417,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
       applyDecision(food, target, state)
       return { decision: food, calledBrain }
     }
-    if (!enclosed.tick(bot, ctx, now(), castleQuarry.resume, true)) return holdShaft(calledBrain)
+    if (!enclosed.tick(bot, ctx, now(), castleQuarry.resume, true, castleQuarry.retireSaved)) return holdShaft(calledBrain)
     console.log(`decision source=escalation action=enclosed sprint=false dist=none ${pathSuffix()}`)
     return { decision: { action: 'enclosed', sprint: false, source: 'escalation' }, calledBrain }
   }
@@ -641,7 +641,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
       const stallPick = !surfaceReturn && !shaftReturn && !!(ctx.stallPreempt && ctx.stallPreempt.until > Date.now()) &&
         !(goal.timeWord(bot) === 'day' && ctx.castle?.fleetProject && castleQuarry.savedReturn(bot, ctx))
       if (shaftHeld || storageWalk || ctx.deforest || urgentFight(state) || stallPick) enclosed.suspendTemporaryEgress(bot, ctx)
-      else if (enclosed.tick(bot, ctx, now(), castleQuarry.resume, surfaceReturn)) {
+      else if (enclosed.tick(bot, ctx, now(), castleQuarry.resume, surfaceReturn, castleQuarry.retireSaved)) {
         cancelCapacityBank(bot, ctx)
         unstick.suspend(bot, ctx)
         console.log(`decision source=escalation action=enclosed sprint=false dist=none ${pathSuffix()}`)
