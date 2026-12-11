@@ -3307,6 +3307,7 @@ function reopenRepairs(bot, ctx, st, transientOnly) {
       if (e.why === 'lava' && lavaNear(bot, c)) continue // still beside lava: stays a reported gap
       // Automatic tidy must not mint a fresh paid recovery budget every
       // hour. Keep history/counter; only an explicit owner repair resets it.
+      if (transientOnly && e.requeues > 0) continue // h0lo.47: its escalating requeue rest stands
       if (transientOnly && e.recoveries > 0) {
         if (cellRecovery.spent(e, Date.now())) continue // refreshes a day after the last episode
         e.retired = false
@@ -3509,7 +3510,7 @@ function menuFact(bot, ctx, now = Date.now(), measure = readUntimed) {
   const st = ctx && ctx.castle
   // A complete castle's loaded read is the upkeep verdict: 'clear' (sweep,
   // fill) keeps the trip owed until a read finds nothing workable.
-  if (st && st.phase === 'complete' && word !== 'tidy' && measure('menu_site', () => siteLoaded(bot, st))) {
+  if (st && st.phase === 'complete' && word !== 'tidy' && !(now < (ctx.castleRepairYieldUntil || 0)) && measure('menu_site', () => siteLoaded(bot, st))) {
     const was = st.upkeepOwed
     st.upkeepOwed = word === 'clear'
     if (was && !st.upkeepOwed && nearSite(bot, st)) tidyNote(bot, ctx, st, now) // the owed upkeep just ended: say done
@@ -3524,13 +3525,17 @@ const REPAIR_YIELD_MS = 15 * 60 * 1000
 function repairYield(ctx, st, now) {
   if (st.phase !== 'complete') { ctx.castleRepairIdle = null; return false }
   if (now < (ctx.castleRepairYieldUntil || 0)) return true
-  const done = st.progress ? st.progress.done : 0
+  // Any placement (counter or session total, panes/sweeps' places too) resets the clock.
+  const done = (st.progress ? st.progress.done : 0) + (ctx.placedTotal || 0)
   const r = ctx.castleRepairIdle
-  if (!r || r.done !== done || ctx.step !== 'castle') { ctx.castleRepairIdle = { since: now, done }; return false }
-  if (now - r.since < REPAIR_IDLE_MS) return false
+  if (!r || r.done !== done) { ctx.castleRepairIdle = { ms: 0, at: now, done }; return false }
+  // Castle-step time only, ticks capped at 5 s (a fight or another step in between never counts).
+  if (ctx.step === 'castle') r.ms += Math.max(0, Math.min(now - r.at, 5000))
+  r.at = now
+  if (r.ms < REPAIR_IDLE_MS) return false
   ctx.castleRepairIdle = null
   ctx.castleRepairYieldUntil = now + REPAIR_YIELD_MS
-  try { console.log(`castle repair yield: no placement in ${Math.round((now - r.since) / 1000)}s, next goal for ${REPAIR_YIELD_MS / 60000} min`) } catch (_) { /* log best-effort */ }
+  try { console.log(`castle repair yield: no placement in ${Math.round(r.ms / 1000)}s of castle work, next goal for ${REPAIR_YIELD_MS / 60000} min`) } catch (_) { /* log best-effort */ }
   return true
 }
 function menuWord(bot, ctx, now, measure) {

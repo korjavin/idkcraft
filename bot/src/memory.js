@@ -338,6 +338,7 @@ function castleOf(c) {
         // a rejoin re-waits retired holes up to the clamped backoff.
         if (e.retired === true) out.blocked[k].retired = true
         if (ever) out.blocked[k].ever = ever
+        if (Number.isInteger(e.requeues) && e.requeues > 0) out.blocked[k].requeues = Math.min(e.requeues, 4) // h0lo.47 backoff step
         // qxql.19: keep the optional lifetime recovery budget across
         // restarts; legacy entries without it still start at zero.
         if (Number.isInteger(e.recoveries) && e.recoveries > 0) out.blocked[k].recoveries = Math.min(e.recoveries, 2)

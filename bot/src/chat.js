@@ -1185,6 +1185,8 @@ function castleChat(bot, ticker, playerName, cmd, broadcast) {
     // ladder now.
     let reopened = 0
     try { reopened = castleMod.reopenRepairs(bot, ctx, st, false) || 0 } catch (_) { /* best-effort */ }
+    ctx.castleRepairYieldUntil = 0 // h0lo.47: the owner's order overrides the repair yield
+    ctx.castleRepairIdle = null
     try { taskMod.clearTaskParks(ctx) } catch (_) { /* resume best-effort */ }
     // The owner may just have filled the chest: the fetch retries now, not
     // after the CASTLEFETCH_RETRY_MS hold.

@@ -104,11 +104,15 @@ describe('castle bounded retirement', () => {
     try {
       castle.menuFact(bot, ctx, now - 1) // first read stamps progress
       assert.notEqual(castle.menuFact(bot, ctx, now), 'done')
-      ctx.castle.visitedAt = now + 2 * 60 * 1000
-      assert.notEqual(castle.menuFact(bot, ctx, now + 2 * 60 * 1000), 'done')
-      ctx.castle.visitedAt = now + 5 * 60 * 1000 + 1
-      assert.equal(castle.menuFact(bot, ctx, now + 5 * 60 * 1000 + 1), 'done', 'yields to the next goal')
-      assert.equal(castle.menuFact(bot, ctx, now + 10 * 60 * 1000), 'done', 'and stays yielded')
+      assert.notEqual(castle.menuFact(bot, ctx, now + 10 * 60 * 1000), 'done', 'a long gap (fight, night) is not castle time')
+      let t = now + 10 * 60 * 1000
+      for (let i = 0; i < 58; i++) { t += 5000; ctx.castle.visitedAt = t; castle.menuFact(bot, ctx, t); assert.ok(!ctx.castleRepairYieldUntil, `no yield at tick ${i}`) }
+      t += 5000
+      ctx.castle.visitedAt = t
+      assert.equal(castle.menuFact(bot, ctx, t), 'done', '5 min of castle ticks with no placement: yields')
+      assert.equal(castle.menuFact(bot, ctx, t + 10 * 60 * 1000), 'done', 'and stays yielded')
+      ctx.castleRepairYieldUntil = 0 // what 'castle repair' does
+      assert.notEqual(castle.menuFact(bot, ctx, t + 10 * 60 * 1000 + 1), 'done')
     } finally { console.log = orig }
   })
   it('skipped upkeep entries (litter/fill) stay skipped past the bound; only castle repair reopens them', () => {
