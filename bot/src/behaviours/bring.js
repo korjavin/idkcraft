@@ -2023,7 +2023,9 @@ function guidedTick(bot, ctx, o, bp) {
 // goods in hand go to the player first; otherwise a chat line and work.
 const BRING_NO_PROGRESS_MS = 180000
 function noProgressBound(bot, ctx, o, now = Date.now()) {
-  const key = `${o.phase === 'return'}:${o.have | 0}` // dig/walk retries cycle phases: only goods or the delivery leg count
+  let pack = 0
+  if (o.phase === 'acquire') try { for (const it of bot.inventory.items()) pack += it.count || 0 } catch (_) { /* empty */ }
+  const key = o.phase === 'acquire' ? `acq:${pack}` : `${o.phase === 'return'}:${o.have | 0}` // h0lo.75: acquire progress = pack moves; dig/walk retries cycle phases: only goods or the delivery leg count
   if (o.progKey !== key || typeof o.progAt !== 'number') { o.progKey = key; o.progAt = now; o.progBest = null; return false }
   // a long walk to the player or the dig target is progress while it sets a new best distance (>=2 blocks)
   let tp = null
@@ -2093,6 +2095,8 @@ async function bring(bot, ctx, target, state) {
   if (o.phase === 'craft') { itemMod.craftTick(bot, ctx, o); return }
 
   if (o.phase === 'smelt') { itemMod.smeltTick(bot, ctx, o); return }
+
+  if (o.phase === 'acquire') { itemMod.acquireTick(bot, ctx, o); return } // h0lo.75
 
   // Recipe wait (idkcraft-6ci5.2): the model call is in flight — the tick
   // holds the order on its timeout backstop, nothing else.
@@ -2756,6 +2760,7 @@ module.exports.done = done
 module.exports.refuseItemOrHunt = itemMod.refuseItemOrHunt
 module.exports.enterCraftOrRefuse = itemMod.enterCraftOrRefuse
 module.exports.craftTick = itemMod.craftTick
+module.exports.openAcquireOrder = itemMod.openAcquireOrder
 module.exports.fetchItem = itemMod.fetchItem
 module.exports.shareToss = itemMod.shareToss
 module.exports.openSubOrder = itemMod.openSubOrder

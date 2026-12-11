@@ -135,15 +135,15 @@ describe('obsidian data module (idkcraft-6ci5.1)', () => {
     assert.equal(obsidian.isObsidianFamily(bring.resolveItem(bot, 'obsidian')), true)
   })
 
-  it('the item rung still refuses obsidian with the untouched stub line (6ci5.2 seam)', () => {
+  it('the item rung hands obsidian to the acquire resolver (h0lo.75)', () => {
     const bot = mockBot({})
     tickerFor(bot)
     const ctx = bot._tickerCtx
     const o = { kind: 'item', name: 'obsidian', names: ['obsidian'], want: 3, phase: 'find', have: 0 }
     ctx.bring = o
     bring.refuseItemOrHunt(bot, ctx, o)
-    assert.equal(ctx.bring, null)
-    assert.deepEqual(bot.lines, ["can't get obsidian: no recipe, no source"])
+    assert.equal(ctx.bring.phase, 'acquire')
+    assert.deepEqual(bot.lines, ['getting 3 obsidian myself'])
   })
 })
 

@@ -274,15 +274,15 @@ describe('bring me <item> from the pack (idkcraft-did.1)', () => {
   it("a single axe is kept and refused honestly when there is no chest", () => {
     const bot = mockBot({ items: [{ name: 'stone_axe', count: 1 }], playerPos: pos(30, 64, 0) })
     handleChat(bot, tickerFor(bot), 'P', 'bring me axe')
-    assert.deepEqual(bot.lines, ["my only axe, can't make another yet"])
-    assert.ok(!bot._tickerCtx.bring, 'no order created')
+    assert.deepEqual(bot.lines, ['getting 1 wooden_axe myself']) // h0lo.75: the kept one stays, a second is acquired
+    assert.equal(bot._tickerCtx.bring.phase, 'acquire')
   })
 
   it("single shears are kept too ('bring me shears')", () => {
     const bot = mockBot({ items: [{ name: 'shears', count: 1 }], playerPos: pos(30, 64, 0) })
     handleChat(bot, tickerFor(bot), 'P', 'bring me shears')
-    assert.deepEqual(bot.lines, ["my only shears, can't make another yet"])
-    assert.ok(!bot._tickerCtx.bring, 'no order created')
+    assert.deepEqual(bot.lines, ['getting 1 shears myself'])
+    assert.equal(bot._tickerCtx.bring.phase, 'acquire')
   })
 
   it("'bring me a white bed' gives the exact bed from the pack", async () => {
@@ -363,7 +363,7 @@ describe('bring me <item> from the chest (idkcraft-did.1)', () => {
     handleChat(bot, ticker, 'P', 'bring me bed 3')
     await drive(bot, bot._tickerCtx)
     assert.ok(!bot._tickerCtx.bring, 'no order created')
-    assert.ok(bot.lines.includes("can't get bed: no recipe, no source"), `lines: ${bot.lines}`)
+    assert.ok(bot.lines.some((l) => l.includes('white_bed, still short')), `lines: ${bot.lines}`) // h0lo.75: acquired first, then the bounded line
     assert.equal(bot.tossCalls.length, 0)
   })
 
@@ -456,7 +456,7 @@ describe('bring me <item> from the chest (idkcraft-did.1)', () => {
     assert.equal(bring.plainPick(bot).name, 'stone_pickaxe', 'a plain pick is preferred when held')
   })
 
-  it('a chest lost mid-order refuses with the item reason', async () => {
+  it('a chest lost mid-order acquires the item instead (h0lo.75)', async () => {
     const bot = mockBot({ chest: [{ name: 'white_wool', count: 5 }], playerPos: pos(30, 64, 0) })
     const ticker = tickerFor(bot)
     const ctx = bot._tickerCtx
@@ -465,8 +465,8 @@ describe('bring me <item> from the chest (idkcraft-did.1)', () => {
     ctx.home.chest = null // mined before the bot arrived
     await bring(bot, ctx, null, {})
     await flush()
-    assert.equal(ctx.bring, null)
-    assert.ok(bot.lines.includes("can't get bed: no recipe, no source"), `lines: ${bot.lines}`)
+    assert.equal(ctx.bring.phase, 'acquire')
+    assert.ok(bot.lines.includes('getting 1 white_bed myself'), `lines: ${bot.lines}`)
   })
 
   it("exact block names check the chest too ('bring me white wool')", async () => {
@@ -532,15 +532,15 @@ describe('bring me <item> refusals (idkcraft-did.1)', () => {
   it("'bring me bed' with no bed anywhere is one honest line", () => {
     const bot = mockBot({ playerPos: pos(30, 64, 0) })
     handleChat(bot, tickerFor(bot), 'P', 'bring me bed')
-    assert.deepEqual(bot.lines, ["can't get bed: no recipe, no source"])
-    assert.ok(!bot._tickerCtx.bring, 'no order created')
+    assert.deepEqual(bot.lines, ['getting 1 white_bed myself'])
+    assert.equal(bot._tickerCtx.bring.phase, 'acquire')
   })
 
   it("'bring me a bed' and 'bring me beds' refuse identically", () => {
     for (const cmd of ['bring me a bed', 'bring me beds']) {
       const bot = mockBot({ playerPos: pos(30, 64, 0) })
       handleChat(bot, tickerFor(bot), 'P', cmd)
-      assert.deepEqual(bot.lines, ["can't get bed: no recipe, no source"], cmd)
+      assert.deepEqual(bot.lines, ['getting 1 white_bed myself'], cmd)
     }
   })
 
@@ -562,16 +562,16 @@ describe('bring me <item> refusals (idkcraft-did.1)', () => {
     const bot = mockBot({ playerPos: pos(30, 64, 0) })
     bot.recipesAll = (id) => (id === ITEMS.stone_axe ? [{}] : [])
     handleChat(bot, tickerFor(bot), 'P', 'bring me axe')
-    assert.deepEqual(bot.lines, ["can't make axe yet (crafting comes next)"])
-    assert.ok(!bot._tickerCtx.bring, 'no order created')
+    assert.deepEqual(bot.lines, ['getting 1 wooden_axe myself'])
+    assert.equal(bot._tickerCtx.bring.phase, 'acquire')
   })
 
   it('the kept last tool wins over the recipe line', () => {
     const bot = mockBot({ items: [{ name: 'stone_axe', count: 1 }], playerPos: pos(30, 64, 0) })
     bot.recipesAll = (id) => (id === ITEMS.stone_axe ? [{}] : [])
     handleChat(bot, tickerFor(bot), 'P', 'bring me axe')
-    assert.deepEqual(bot.lines, ["my only axe, can't make another yet"])
-    assert.ok(!bot._tickerCtx.bring, 'no order created')
+    assert.deepEqual(bot.lines, ['getting 1 wooden_axe myself']) // h0lo.75: the kept one stays, a second is acquired
+    assert.equal(bot._tickerCtx.bring.phase, 'acquire')
   })
 })
 

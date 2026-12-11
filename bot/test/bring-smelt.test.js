@@ -336,7 +336,7 @@ describe('bring smelt rung (idkcraft-ipn.20)', () => {
     } finally { itemMod.deps.craftItem = realCraft }
     assert.deepEqual(crafted, [[['oak_planks'], 2]])
     assert.equal(f.jobs.length, 2, 'smelt retried once')
-    assert.equal(bot.lines.at(-1), 'could not smelt raw_iron: no-fuel')
+    assert.match(bot.lines.at(-1), /still short/) // h0lo.75: the acquire resolver had its turn first
     assert.equal(ctx.bring, null)
   })
 
@@ -373,7 +373,7 @@ describe('bring smelt rung (idkcraft-ipn.20)', () => {
     })
     assert.ok(seen.some((s) => s.kind === 'block' && s.drop === 'cobblestone'), 'stone sub ran')
     assert.ok((bot._items.find((i) => i.name === 'cobblestone') || {}).count >= 8)
-    assert.equal(bot.lines.at(-1), `need a furnace: 8 cobblestone (have ${bot._items.find((i) => i.name === 'cobblestone').count})`)
+    assert.match(bot.lines.at(-1), /still short/) // h0lo.75
     assert.equal(ctx.bring, null)
     assert.equal(ctx.furnaceJob, null)
   })
@@ -411,12 +411,12 @@ describe('bring smelt rung (idkcraft-ipn.20)', () => {
     assert.ok(!bot._tickerCtx.bring)
   })
 
-  it('brick and cooked beef refuse with one honest line, no order', () => {
-    for (const [ask, line] of [['bring me brick', "can't make brick: clay not part of bring"], ['bring me cooked beef', "can't make cooked_beef: cooking not part of bring"]]) {
+  it('brick and cooked beef go to the acquire resolver (h0lo.75)', () => {
+    for (const [ask, line] of [['bring me brick', 'getting 3 brick myself'], ['bring me cooked beef', 'getting 3 cooked_beef myself']]) {
       const bot = mockBot()
       handleChat(bot, tickerFor(bot), 'P', ask)
       assert.deepEqual(bot.lines, [line])
-      assert.ok(!bot._tickerCtx.bring)
+      assert.equal(bot._tickerCtx.bring.phase, 'acquire')
     }
   })
 
@@ -501,7 +501,7 @@ describe('aq17 furnace-unreachable field fallback', () => {
       await drive(bot, ctx)
     }))
     assert.deepEqual(crafted, [['furnace']], 'crafted once only')
-    assert.equal(bot.lines.at(-1), 'could not smelt raw_iron: furnace-unreachable')
+    assert.match(bot.lines.at(-1), /still short/) // h0lo.75
     assert.equal(ctx.bring, null, 'order refused')
     assert.deepEqual(ctx.home.furnace, FAR, 'home claim restored on refuse')
   })

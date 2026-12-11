@@ -99,7 +99,13 @@ function sayHarvestDeficit(bot, o) {
   } catch (_) { /* deficit best-effort */ }
 }
 
+// h0lo.75: bringitem installs the acquire fallback (no require cycle): an item
+// order that would refuse hands its root item to the generic resolver once.
+let acquireHook = null
+function setAcquireHook(fn) { acquireHook = fn }
+
 function refuse(bot, ctx, line, clearMovement = true) {
+  try { if (acquireHook && acquireHook(bot, ctx, line)) return } catch (_) { /* fall through to the line */ }
   // A recipe order that already gathered or held part of its target delivers
   // partial on sub-failure or budget exhaustion instead of keeping the stock.
   const o = ctx && ctx.bring
@@ -348,5 +354,5 @@ module.exports = {
   WANT_ORE, WANT_MAX, countDrop, bringKind, refuse, done, releaseSmelt, stopGuidedWork,
   dropFor, PICKAXE_RANK, requiredTier, bestPickRank, hasPickaxe, tierArticle, tierRefusal,
   PREY_NAMES, PREY_DROPS, animalDist, findAnimal, entityById, progressed,
-  hasEmptyBucket, toWaterFill,
+  hasEmptyBucket, toWaterFill, setAcquireHook,
 }

@@ -131,11 +131,11 @@ describe('bring water_bucket fill (idkcraft-k2ze)', () => {
     assert.ok(bot.lines.includes('here is 1 water_bucket'), `lines: ${bot.lines}`)
   })
 
-  it('without an empty bucket the honest refusal is unchanged', () => {
+  it('without an empty bucket the acquire resolver takes it (h0lo.75)', () => {
     const bot = mockBot({ items: [], playerPos: pos(30, 64, 0), water: [[2, 64, 0]], levels: { '2,64,0': '0' } })
     handleChat(bot, tickerFor(bot), 'P', 'bring me water_bucket 1')
-    assert.deepEqual(bot.lines, ["can't get water_bucket: no recipe, no source"])
-    assert.ok(!bot._tickerCtx.bring, 'no order created')
+    assert.deepEqual(bot.lines, ['getting 1 water_bucket myself'])
+    assert.equal(bot._tickerCtx.bring.phase, 'acquire')
   })
 
   it('with a bucket but no water the order refuses honestly', async () => {

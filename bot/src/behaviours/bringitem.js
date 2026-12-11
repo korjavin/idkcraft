@@ -22,7 +22,7 @@ const toolPrep = require('./toolprep')
 const { Vec3 } = require('vec3')
 const { countItems } = require('../perception')
 const { say, clearGoal } = require('./util')
-const { WANT_ORE, WANT_MAX, refuse, done, countDrop, hasPickaxe, tierRefusal, requiredTier, hasEmptyBucket, toWaterFill } = require('./bringbase')
+const { WANT_ORE, WANT_MAX, refuse, done, countDrop, hasPickaxe, tierRefusal, requiredTier, hasEmptyBucket, toWaterFill, setAcquireHook } = require('./bringbase')
 const shareRetreat = require('./share-retreat')
 
 // Deferred require, same cycle as bring.js had: craftany->craft->goal
@@ -94,7 +94,7 @@ const recipeCaps = {
   },
   smelt: (bot, ctx, name) => {
     const m = SMELT[name]
-    if (!m) return { impossible: SMELT_OFF[name] || 'not smeltable' }
+    if (!m) return { impossible: 'not smeltable' }
     // The input rides free when held; else the ore must be diggable (the
     // smeltRung tier gate) — a pick-less pack fails here, not mid-recipe.
     if (m.raw) {
@@ -443,15 +443,14 @@ function hasRecipe(bot, resolved) {
 // the kept last tool, a future craft, or nothing at all. Wool never
 // reaches it: the mob rung hunts sheep first (refuseItemOrHunt).
 function itemRefusal(bot, name, resolved, keptName) {
-  if (keptName) return `my only ${keptName}, can't make another yet`
   if (resolved && resolved.isTrim) {
     if (resolved.trimType && TRIM_STRUCTURES[resolved.trimType]) {
       return `no ${name} in chests (found in ${TRIM_STRUCTURES[resolved.trimType]})`
     }
     return `no armor trim in chests (found in structure chests like outposts, pyramids, ruins)`
   }
-  if (hasRecipe(bot, resolved)) return `can't make ${name} yet (crafting comes next)`
-  return `can't get ${name}: no recipe, no source`
+  // h0lo.75: reached only after the acquire resolver had its turn (or found no item at all).
+  return `${name}: no source I know`
 }
 
 // Acquisition-recipe fallback (idkcraft-6ci5.2): the refusal branch below no
@@ -487,7 +486,7 @@ function startRecipeFallback(bot, ctx, o) {
   if (!ctx || !canRecipeFallback(bot, o)) return false
   const target = o.name
   let original = null
-  try { original = itemRefusal(bot, target, { names: o.names || [] }, o.keptName) } catch (_) { original = `can't get ${target}: no recipe, no source` }
+  try { original = itemRefusal(bot, target, { names: o.names || [] }, o.keptName) } catch (_) { original = `${target}: no source I know` }
   o.phase = 'recipe'
   o.recipe = { target, pending: true, at: Date.now(), original, i: 0, queue: null, executing: false, done: false, active: null, activeHave: 0, want: o.want }
   const alive = () => { try { return ctx.bring === o && !!o.recipe } catch (_) { return false } }
@@ -787,22 +786,13 @@ function recipeTick(bot, ctx, o) {
 // Furnace-gated ingredients (did.4). ipn.20: the SMELT ones ride a smelt
 // rung (ore sub -> furnace job -> craft); raw is the furnace input, ore the
 // block the sub digs (charcoal: any log — raw null means the pack's wood).
-// The rest stay off the ladder with a cheap reason: clay is not bringable
-// (clay drops clay_ball), raw meat needs a named-species hunt.
+// Other furnace outputs (brick, cooked meat) go to the acquire resolver (h0lo.75).
 const SMELT = require('../sources').SMELT
-const SMELT_OFF = {
-  brick: 'clay not part of bring',
-  cooked_beef: 'cooking not part of bring',
-  cooked_porkchop: 'cooking not part of bring',
-  cooked_chicken: 'cooking not part of bring',
-  cooked_mutton: 'cooking not part of bring',
-  cooked_rabbit: 'cooking not part of bring',
-}
 const SMELT_RUNS = 2 // furnace runs per order before a short smelt refuses
 function smeltingGap(missing) {
   const list = Array.isArray(missing) ? missing : []
   for (const e of list) {
-    if (e && typeof e.name === 'string' && (SMELT[e.name] || SMELT_OFF[e.name])) return e.name
+    if (e && typeof e.name === 'string' && (SMELT[e.name])) return e.name
   }
   return null
 }
@@ -811,7 +801,7 @@ function smeltingGap(missing) {
 // resolved name, else null. Families never are (no *_iron_ingot).
 function smeltDirect(o) {
   const names = (o && Array.isArray(o.names)) ? o.names : []
-  return names.length === 1 && (SMELT[names[0]] || SMELT_OFF[names[0]]) ? names[0] : null
+  return names.length === 1 && (SMELT[names[0]]) ? names[0] : null
 }
 
 // The most-held log in the pack (charcoal's input), null when woodless.
@@ -879,8 +869,6 @@ function smeltRung(bot, ctx, o, sg, target) {
 // else line is the refusal. Null when the plan is neither missing nor a
 // furnace output (the caller keeps its own line).
 function planGap(bot, ctx, o, plan) {
-  const direct = smeltDirect(o)
-  if (direct && SMELT_OFF[direct]) return { open: false, line: `can't make ${direct}: ${SMELT_OFF[direct]}` }
   const sg = smeltGapOf(bot, o, plan)
   if (sg) return smeltRung(bot, ctx, o, sg, (plan && plan.fail === 'missing' && plan.target) || sg.out)
   if (!plan || plan.fail !== 'missing') return null
@@ -1468,6 +1456,64 @@ function popTool(bot, ctx, o) {
   return true
 }
 
+// h0lo.75: never refuse — acquire. An item order (or a sub/tool frame of
+// one) that would refuse or give short re-targets its ROOT item at the
+// generic resolver (acquire.js: chest/craft/recurse/mine/smelt), once per
+// order, bounded by ACQ_MS; only then the numbers line. The recipe queue
+// owns its own terminals; wool roots keep their hunt.
+const ACQ_MS = 30 * 60 * 1000
+function acquireRoot(bot, o) {
+  const base = (Array.isArray(o.toolStack) && o.toolStack[0]) || o.parent || o
+  if (!base || (base.kind || 'block') !== 'item') return null
+  const names = Array.isArray(base.names) && base.names.length ? base.names : [base.name]
+  const byName = require('../sources').regOf(bot).itemsByName
+  const tier = (n) => { const i = ACQ_TIERS.findIndex((t) => n.startsWith(t)); return i < 0 ? 0 : i } // a family takes its cheapest tier
+  const item = names.filter((n) => typeof n === 'string' && byName[n]).sort((a, b) => tier(a) - tier(b))[0]
+  if (!item || woolMod.isWoolFamily(base)) return null
+  return { base, item, names, single: ((require('../sources').DEFAULT_REG.itemsByName[item] || byName[item]).stackSize) === 1 }
+}
+const ACQ_TIERS = ['wooden_', 'stone_', 'golden_', 'iron_', 'diamond_', 'netherite_']
+function startAcquire(bot, ctx, o, quiet = false) {
+  // self/internal orders belong to work steps that run their own acquire and fallback
+  if (!o || typeof o !== 'object' || o.acqTried || o.self || o.internalTool || o.phase === 'fill' || (o.recipe && o.recipe.executing)) return false
+  const r = acquireRoot(bot, o)
+  if (!r) return false
+  const { base, item, names, single } = r
+  const want = single ? 1 : base.want > 0 ? base.want : 1 // one tool/bed, not the default stack want
+  const toolName = base === o ? o.toolName || null : base.toolName || null
+  const pb = o.packBase && typeof o.packBase === 'object' ? o.packBase : packCounts(bot)
+  o.acqTried = true
+  Object.assign(o, { kind: 'item', name: base.name || item, names, want, toolName, toolReturn: null, toolStack: null, parent: null,
+    subFor: null, subWant: null, subWord: null, cobbleReturn: null, cobbleFetched: null, block: null, pos: null, search: null,
+    searchLegs: null, items: [], have: 0, drop: null, smelt: null, craftTarget: null, packBase: pb, phase: 'acquire',
+    acq: { item, n: (pb[item] || 0) + want, until: Date.now() + ACQ_MS } })
+  try { ctx.acquire = null; ctx.craftany = null } catch (_) { /* state best-effort */ }
+  o.acqLine = `getting ${want} ${item} myself`
+  if (!quiet) say(bot, o.acqLine)
+  return true
+}
+setAcquireHook((bot, ctx, line) => startAcquire(bot, ctx, ctx && ctx.bring))
+
+function acquireTick(bot, ctx, o) {
+  const a = o.acq
+  const r = Date.now() > a.until ? 'failed:time' : require('./acquire').acquire(bot, ctx, a.item, a.n)
+  if (ctx.bring !== o) return // shortcut: a mob source replaces ctx.bring with its hunt; the order ends there
+  if (r === 'running') return
+  ctx.acquire = null
+  const got = countDrop(bot, a.item) - ((o.packBase && o.packBase[a.item]) || 0)
+  const short = `${Math.max(0, got)}/${o.want} ${a.item}, still short: ${require('../step').failReason(r) || r}` // the one bounded terminal line
+  giveOrRefuse(bot, ctx, o, short)
+}
+
+// Chat-time entry (chat.js/orders.js): a name the dig/craft rungs do not
+// serve opens straight onto the resolver. Returns the order (not
+// installed) or null when the name is no item at all.
+function openAcquireOrder(bot, ctx, { name, names, want, by, self }) {
+  const o = { kind: 'item', name, names: Array.isArray(names) && names.length ? names : [name], want: want > 0 ? want : 1, by, items: [], drop: null, have: 0, announced: true,
+    packBase: packCounts(bot), ...(self ? { self: true } : {}) }
+  return startAcquire(bot, ctx, o, true) ? o : null
+}
+
 // Pack plan after a craft or a direct smelt: full or partial give, else
 // the honest line.
 function giveOrRefuse(bot, ctx, o, failLine) {
@@ -1502,6 +1548,7 @@ function giveOrRefuse(bot, ctx, o, failLine) {
     o.phase = 'return'
     o.saidWaiting = false
   } else if (plan.have > 0) {
+    if (startAcquire(bot, ctx, o)) return // h0lo.75: keep going for the rest
     say(bot, `only ${plan.items.map((i) => `${i.count} ${i.name}`).join(', ')}, coming`)
     o.phase = 'return'
     o.saidWaiting = false
@@ -2177,6 +2224,9 @@ module.exports.tossToRecipient = tossToRecipient
 module.exports.parseToolRequest = parseToolRequest
 module.exports.isToolName = isToolName
 module.exports.ensureTool = ensureTool
+module.exports.startAcquire = startAcquire
+module.exports.acquireTick = acquireTick
+module.exports.openAcquireOrder = openAcquireOrder
 module.exports.sharePlan = sharePlan
 module.exports.isFoodRequest = isFoodRequest
 module.exports.findEdible = findEdible

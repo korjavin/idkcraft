@@ -598,6 +598,18 @@ function createOrders(box) {
           }
           if (ctx.bring === ro) ctx.bring = null // gate closed late: no half order left behind
         }
+        // h0lo.75: no recipe/chest/dig rung answered — the generic resolver acquires it.
+        const ao = bringMod.openAcquireOrder(bot, ctx, { name: resolved.family, names: resolved.names, want: need, by })
+        if (ao) {
+          if (ctx.lead) { ctx.lead = null; ctx.leadTargetGone = 0 }
+          ctx.unseenTicks = 0
+          ctx.resumeWork = false
+          clearStuck()
+          homeMod.releaseMeet(bot, ctx)
+          ctx.bring = ao
+          ctx.paused = false
+          return ao.acqLine
+        }
         return bringMod.itemRefusal(bot, resolved.family, resolved, keptName)
       }
       if (!res) {
@@ -612,12 +624,15 @@ function createOrders(box) {
             if (plan && plan.have > 0) return openPackOrder()
             return `no ${name} within ${loadedSearchRadius(bot)} blocks (loaded area)`
           }
-          if (!bringMod.canBringName(bot, name)) return `can't bring ${name} — ores and logs only`
+          const ao = bringMod.canBringName(bot, name) ? null : bringMod.openAcquireOrder(bot, ctx, { name, want, by })
+          if (!ao && !bringMod.canBringName(bot, name)) return `${name}: no source I know`
           if (ctx.lead) { ctx.lead = null; ctx.leadTargetGone = 0 }
           ctx.unseenTicks = 0
           ctx.resumeWork = false
           clearStuck()
           homeMod.releaseMeet(bot, ctx)
+          ctx.paused = false
+          if (ao) { ctx.bring = ao; return ao.acqLine } // h0lo.75: no 'ores and logs only' gate
           ctx.bring = {
             kind: 'block', name, want, by, phase: bringMod.openPhase(ctx),
             have: 0, announced: false, searchSkipFar: true,
