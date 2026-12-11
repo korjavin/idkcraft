@@ -5103,7 +5103,7 @@ function stow(bot, ctx, st, now) {
   const giveUp = (why) => {
     if (ctx.castleCarry === cr) ctx.castleCarry = null
     ledger(cr.placedAt || '-', cr.short ? 'partial' : 'no', why)
-    try { bot.chat(`castle: ${why} the ${cr.name}, keeping its contents in my pack`) } catch (_) { /* chat best-effort */ }
+    try { bot.chat(blueprint.say(bot._tickerCtx?.castle?.blueprintVersion, `castle: ${why} the ${cr.name}, keeping its contents in my pack`)) } catch (_) { /* chat best-effort */ }
   }
   // h0lo.23: every moved box ends in one auditable line (where from, where to, what went back).
   const ledger = (to, refilled, why = '') => {
@@ -5166,7 +5166,7 @@ function stow(bot, ctx, st, now) {
       }
       if (ctx.castleCarry === cr) ctx.castleCarry = null
       ledger(`${c.x},${c.y},${c.z}`, cr.short ? `partial short=${cr.short}` : 'yes')
-      try { bot.chat(`castle: moved the ${cr.name} out of the castle to ${c.x} ${c.y} ${c.z}, contents kept`) } catch (_) { /* chat best-effort */ }
+      try { bot.chat(blueprint.say(bot._tickerCtx?.castle?.blueprintVersion, `castle: moved the ${cr.name} out of the castle to ${c.x} ${c.y} ${c.z}, contents kept`)) } catch (_) { /* chat best-effort */ }
     } catch (_) {
       fail()
     } finally {
@@ -6271,7 +6271,7 @@ function arrive(bot, st) {
   if (!bp || Math.hypot(bp.x - (st.site.x + w / 2), bp.z - (st.site.z + d / 2)) > Math.max(w, d) / 2) return
   st.announce = false
   const n = blueprint.blueprintOf(st.blueprintVersion).PLAN.filter((c) => blueprint.isPlaceTarget(c.kind)).length
-  try { bot.chat(`building the castle here at ${st.site.x} ${st.site.y} ${st.site.z} (~${n} blocks)`) } catch (_) { /* chat best-effort */ }
+  try { bot.chat(blueprint.say(st.blueprintVersion, `building the castle here at ${st.site.x} ${st.site.y} ${st.site.z} (~${n} blocks)`)) } catch (_) { /* chat best-effort */ }
 }
 
 const RECOVERY_HOOKS = {
@@ -6412,7 +6412,7 @@ function castle(bot, ctx, _target, _state, measure = readUntimed) {
       if (!ctx.castlePrepSaid) {
         ctx.castlePrepSaid = true
         const n = (p) => list.filter((o) => o.prep === p).length
-        try { bot.chat(`preparing the castle site: ${n('log')} logs to chop, ${n('cut')} blocks to cut, ${n('fill')} holes to fill`) } catch (_) { /* chat best-effort */ }
+        try { bot.chat(blueprint.say(st.blueprintVersion, `preparing the castle site: ${n('log')} logs to chop, ${n('cut')} blocks to cut, ${n('fill')} holes to fill`)) } catch (_) { /* chat best-effort */ }
       }
       if (choice) prepWorkNote(ctx, c, now)
       work(bot, ctx, st, c, now, 'preparing the site')
@@ -6424,7 +6424,7 @@ function castle(bot, ctx, _target, _state, measure = readUntimed) {
       st.phase = 'body'
       if (ctx.castlePrepSaid) {
         ctx.castlePrepSaid = false
-        try { bot.chat('castle site ready, starting to build') } catch (_) { /* chat best-effort */ }
+        try { bot.chat(blueprint.say(st.blueprintVersion, 'castle site ready, starting to build')) } catch (_) { /* chat best-effort */ }
       }
     }
   }

@@ -138,6 +138,11 @@ describe('h0lo.67 lighthouse chat', () => {
     assert.match(bot.chats[bot.chats.length - 1], /^lighthouse at .*%/)
     handleChat(bot, ticker, 'Steve', 'lighthouse forget')
     assert.equal(bot._tickerCtx.castle, null)
+    assert.deepEqual(bot.chats.filter((m) => /\bcastle\b/.test(m)), [], 'a lighthouse order never says castle')
+    // the fleet/search/prep lines all go through say()
+    assert.equal(bp.say(bp.lighthouseVersion(48), 'joining fleet castle at 1 2 3'), 'joining fleet lighthouse at 1 2 3')
+    assert.equal(bp.say(bp.lighthouseVersion(48), 'preparing the castle site: 1 logs'), 'preparing the lighthouse site: 1 logs')
+    assert.equal(bp.say(3, 'joining fleet castle at 1 2 3'), 'joining fleet castle at 1 2 3')
   })
 
   it('a height outside 24..96 is refused', () => {
@@ -177,6 +182,7 @@ describe('h0lo.67 lighthouse build', () => {
     }
     assert.equal(ctx.stepStatus, 'done')
     assert.deepEqual(handed, [null], 'a finished lighthouse hands the slot back once')
+    assert.deepEqual(bot.chats.filter((m) => /\bcastle\b/.test(m)), [], 'a lighthouse build never says castle')
     const shell = (kind) => cells.filter((c) => c.kind === kind && c.dy > 0 && c.dy < 8).map((c) => world.get(c.x, c.y, c.z))
     assert.ok(shell('stone').every((n) => n === 'diorite'), shell('stone').join(','))
     assert.ok(shell('planks').every((n) => n === 'mangrove_planks'), shell('planks').join(','))
