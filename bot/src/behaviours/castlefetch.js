@@ -2299,6 +2299,15 @@ function guardExit(guard, bp) {
   return { x: Math.floor(bp.x), y: Math.floor(bp.y), z: guard.z1 + 1 }
 }
 
+// All four guard sides, two blocks out, nearest first (h0lo.39 fallback).
+function guardExits(guard, bp) {
+  const x = Math.floor(bp.x), z = Math.floor(bp.z)
+  return [
+    { x: guard.x0 - 2, z, d: bp.x - guard.x0 }, { x: guard.x1 + 2, z, d: guard.x1 + 1 - bp.x },
+    { x, z: guard.z0 - 2, d: bp.z - guard.z0 }, { x, z: guard.z1 + 2, d: guard.z1 + 1 - bp.z },
+  ].sort((a, b) => a.d - b.d)
+}
+
 // Point pad blocks past the guard edge nearest the body, on the body's
 // side of the site (dead-quarry arm spot).
 const DEAD_AWAY = 12
@@ -3361,7 +3370,33 @@ function beginPrepSupply(bot, ctx, supply) {
   ctx.castleFetch = { kind: 'stone', t0: Date.now(), blocks0: blocksOnHand(bot), haul: supply.need, nearOnly: true, prepSupply: supply, prepSupplyGen: stepGen(ctx) }
 }
 
+// h0lo.39 (prod diag6: bots on the castle deck failed quarry-no-entrance x7,
+// dug=0, then rested): the verified quarry needs an outdoor walking entrance.
+// A body that has none from here mines anyway: digTick walks off the site
+// (pathfinder drops/ladders) and mines from wherever it stands.
+const NO_START = new Set(['failed:quarry-no-entrance', 'failed:quarry-no-stance'])
+const FALLBACK_EXIT_MS = 60 * 1000
 function verifiedQuarryTick(bot, ctx, f, short) {
+  if (f.quarryFallback) {
+    // Never arm the mine on the castle itself: a body that could not walk off the site in time releases the leg.
+    const guard = siteGuardBox(ctx.castle), bp = bodyPos(bot)
+    if (guard && bp && insideGuard(guard, bp)) {
+      if (Date.now() - f.quarryFallback >= FALLBACK_EXIT_MS) { finish(bot, ctx, 'failed:quarry-no-entrance'); return }
+      // Deck height is air past the edge (prod: noPath from the deck): an XZ goal lets the
+      // pathfinder pick the ground height and drop; a noPath side rotates to the next one.
+      const exits = f.fallbackExits || (f.fallbackExits = guardExits(guard, bp))
+      if (ctx.lastPathStatus === 'noPath' && ctx.lastGoalKey?.startsWith('castlefetch-fallback:')) {
+        f.fallbackSide = ((f.fallbackSide | 0) + 1) % exits.length
+        ctx.lastPathStatus = null
+      }
+      const exit = exits[f.fallbackSide | 0]
+      walkTo(bot, ctx, `castlefetch-fallback:${exit.x},${exit.z}`, exit, 1, true)
+      spend(f, 'walk')
+      return
+    }
+    digTick(bot, ctx, f, { kind: 'stone', short })
+    return
+  }
   if (!f.quarryTrip) {
     if (ctx.castle?.quarryEntrance) {
       if (require('../castle-quarry').resume(bot, ctx, Date.now())) { spend(f, 'walk'); return }
@@ -3378,6 +3413,14 @@ function verifiedQuarryTick(bot, ctx, f, short) {
     return
   }
   if (status === 'failed:castlefetch-pack-full') { quarryPackFull(bot, ctx, f); return }
+  // The prep phase keeps its entrance hold + approach scout (prepEntranceHold).
+  if (NO_START.has(status) && !(f.dug > 0) && !f.prepSupply && ctx.castle?.phase !== 'prep' && !ctx.castle?.quarryEntrance) {
+    try { console.log(`castlefetch stone: quarry ${status.slice(7)} from here, mining from anywhere`) } catch (_) { /* log best-effort */ }
+    f.quarryTrip = null
+    f.quarryFallback = Date.now()
+    spend(f, 'other')
+    return
+  }
   if (status !== 'done' && f.acquire) ctx.acquireHeld = { ...ctx.acquireHeld, stone: Date.now() }
   finish(bot, ctx, status)
 }

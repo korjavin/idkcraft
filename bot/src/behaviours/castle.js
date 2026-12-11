@@ -371,6 +371,12 @@ function lavaNear(bot, c) {
   return false
 }
 
+// The live access window (reach.js) was armed for this cell; litter reports its own outcome in upkeepLog.
+function reachArmedFor(ctx, c) {
+  const r = ctx.reachBuild
+  return !!(r && c && r.x === c.x && r.y === c.y && r.z === c.z && upkeepKind(ctx.castle, c) !== 'litter')
+}
+
 function blockCell(ctx, st, c, why, now) {
   const k = bkey(st, c.idx)
   const e = st.blocked[k] || { tries: 0, until: 0 }
@@ -412,6 +418,7 @@ function blockCell(ctx, st, c, why, now) {
   // and the cell lays once the lava is gone.
   if ((n >= limit || e.tries >= MAX_HOLE_TRIES) && !e.retired) { e.retired = true; e.retiredAt = now }
   if (upkeepKind(st, c)) upkeepLog(ctx, st, c, `fail:${why}${e.retired ? ',retired' : ''}`)
+  if (reachArmedFor(ctx, c)) access.done(ctx, c, `fail:${why}`, now) // h0lo.39: every cell kind closes its access window
   st.blocked[k] = e
   ctx.castleFails = null
   ctx.castleCell = null
@@ -4040,6 +4047,10 @@ function far(bot, ctx, st, c, reach, now) {
   if (!bp) return false
   const dist = Math.hypot(bp.x - (c.x + 0.5), (bp.y + 1.6) - (c.y + 0.5), bp.z - (c.z + 0.5))
   if (dist <= reach) {
+    if (reachArmedFor(ctx, c)) {
+      access.done(ctx, c, 'ok', now) // the access build put the cell in reach
+      if (ctx.castleFar && ctx.castleFar.idx === c.idx) ctx.castleFar.build = false // losing reach again may rebuild access
+    }
     if (ctx.castleFar && ctx.castleFar.idx === c.idx) {
       ctx.castleFar.n = 0
       ctx.castleFar.minDist = Infinity
