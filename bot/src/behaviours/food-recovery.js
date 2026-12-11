@@ -49,7 +49,25 @@ const DRY_MS = require('../cheststock').REMEMBERED_DRY_MS
 const chestsDry = (ctx) => !!(ctx && ctx.foodChestDryUntil && Date.now() < ctx.foodChestDryUntil)
 const HARVEST_CAP = 8
 const HARVEST_WALK_TICKS = 40
-const ripeCrop = (bot, ctx) => { try { return require('./farm').ripeCrop(bot, ctx) } catch (_) { return null } }
+// h0lo.59: a crop/plant cell the body could not reach stays out of every pick
+// this long, whatever lifts the cooldown (prod: one leaf 157x in 30 min).
+const UNREACHABLE_MS = 600000
+const cellKey = (p) => `${Math.floor(p.x)},${Math.floor(p.y)},${Math.floor(p.z)}`
+const unreachable = (ctx, p) => !!(ctx && ctx.foodUnreachable && ctx.foodUnreachable[cellKey(p)] > Date.now())
+function markUnreachable(ctx, p) {
+  if (!ctx || !p) return
+  const now = Date.now()
+  const m = {}
+  for (const [k, t] of Object.entries(ctx.foodUnreachable || {})) if (t > now) m[k] = t
+  m[cellKey(p)] = now + UNREACHABLE_MS
+  ctx.foodUnreachable = m
+  console.log(`food recovery unreachable at=${cellKey(p)} retry_in=${UNREACHABLE_MS / 1000}s`)
+}
+// Seen as the foodRecovery step whatever step asks (available() runs under another
+// step): the dig guard opens ripe crops to that step, so offer and dig agree.
+const ripeCrop = (bot, ctx) => {
+  try { return require('./farm').ripeCrop(bot, Object.create(ctx, { step: { value: 'foodRecovery' } }), (b) => !unreachable(ctx, b.position)) } catch (_) { return null }
+}
 const source = (kind, result, extra = '') => console.log(`food source=${kind} result=${result}${extra}`)
 
 function noMeal(bot, ctx) {
@@ -192,7 +210,10 @@ function plantTarget(bot, ctx, dug = {}) {
     const names = s.blocks.filter((n) => (dug[n] || 0) < s.cap && s.want(bot, n))
     if (names.length === 0 || !s.worth(bot, ctx)) continue
     let p = null
-    try { p = require('./farm').nearestBlock(bot, ctx, names, wildBlock) } catch (_) { p = null }
+    // shortcut: "from the ground" = at most 3 above the feet (dig reach from a standing eye), no pillar or tree climb.
+    const feet = bot?.entity?.position ? Math.floor(bot.entity.position.y) : Infinity
+    const ok = (b) => wildBlock(b) && !unreachable(ctx, b.position) && b.position.y <= feet + 3
+    try { p = require('./farm').nearestBlock(bot, ctx, names, ok) } catch (_) { p = null }
     if (p) return { ...p, kind: s.kind, names }
   }
   return null
@@ -215,7 +236,8 @@ function foodSources(bot, ctx, order = null) {
   const hunt = huntSource(bot, ctx)
   if (hunt) sources.push(`hunt:${hunt.id}`)
   const crop = ripeCrop(bot, ctx)
-  if (crop) sources.push(`crop:${crop.x},${crop.y},${crop.z}`)
+  // kind only: the field ripening cell after cell is no new source (prod h0lo.59: 57 lifts/30 min)
+  if (crop) sources.push('crop')
   else {
     const plant = plantTarget(bot, ctx)
     // kind only: another leaf nearby is no new source to lift a cooldown
@@ -284,6 +306,7 @@ function failed(ctx) {
   const r = ctx && ctx.foodRecovery
   if (!r || !r.valid) return
   if (r.phase === 'bread') { ctx.foodBreadRetryAt = Date.now() + LOW_HP_GATE_MS; r.noStrike = true }
+  if (r.phase === 'harvest' && r.harvest && r.harvest.w) markUnreachable(ctx, r.harvest.w)
   console.log(`food recovery result=failed phase=${r.phase} status=${ctx.stepStatus}`)
   cancel(ctx, r)
 }
@@ -357,8 +380,10 @@ function run(bot, ctx) {
     const sources = foodSources(bot, ctx, chest)
     ctx.foodRecoveryChestSeen = chest.chestSeen
     const hasChest = sources.some((key) => key.startsWith('chest:'))
-    const phase = sources.includes('bread') || sources.includes('stew') ? 'bread' : chestsDry(ctx) && !hasChest ? 'hunt' : 'chest'
-    r = ctx.foodRecovery = { valid: true, hungry: hungryRun, sources, chest, phase, startFood: bot.food, at: Date.now() }
+    // h0lo.59 ladder: craft from the pack > ripe farm crops > chests > animals > plants
+    const cropFirst = sources.includes('crop')
+    const phase = sources.includes('bread') || sources.includes('stew') ? 'bread' : cropFirst ? 'harvest' : chestsDry(ctx) && !hasChest ? 'hunt' : 'chest'
+    r = ctx.foodRecovery = { valid: true, hungry: hungryRun, sources, chest, phase, cropFirst, startFood: bot.food, at: Date.now() }
     r.onNoPath = (goal, now) => noteChestNoPath(bot, ctx, goal, now)
     Object.defineProperty(r, 'bot', { value: bot }) // for cancel()'s ate-check; kept out of JSON logs
     ctx.lastPathStatus = 'none'
@@ -496,6 +521,25 @@ function safeHunt(bot, target) {
   return target
 }
 
+const SEED_OF = { wheat: 'wheat_seeds', carrots: 'carrot', potatoes: 'potato', beetroots: 'beetroot_seeds' }
+
+// One try, then the harvest goes on: the farm step's own plant leg covers a miss.
+function replant(bot, hv) {
+  const r = hv.replant
+  hv.replant = null
+  let soil = null
+  let item = null
+  try {
+    soil = bot.blockAt(new Vec3(r.x, r.y, r.z))
+    item = bot.inventory.items().find((i) => i && i.name === r.seed)
+  } catch (_) { return }
+  if (!item || !soil || soil.name !== 'farmland') return
+  hv.busy = true
+  Promise.resolve().then(() => bot.equip(item, 'hand')).then(() => bot.activateBlock(soil)).then(() => {
+    console.log(`food recovery plant ${r.seed} at ${r.x},${r.y},${r.z}`)
+  }, () => {}).finally(() => { hv.busy = false })
+}
+
 // Harvest rung: dig ripe wheat/carrots nearby (the farm step replants the
 // farmland). Carrots are eaten by the eat reflex (food rises: the run ends);
 // 3 wheat flips the run to bread.
@@ -504,12 +548,25 @@ function harvestTick(bot, ctx, r, done) {
   if (!r.harvest) r.harvest = { f: {}, digs: 0, dug: {}, ticks: 0, busy: false }
   const hv = r.harvest
   if (hv.busy) return
+  if (hv.replant) { replant(bot, hv); return }
   if (craftFood(bot, ctx)) { source('harvest', 'craft'); r.phase = 'bread'; r.bread = null; ctx.lastGoalKey = ''; return }
   // ripe crops first, then the plant sources (leaves, mushrooms), each with its own cap
-  const w = (hv.digs < HARVEST_CAP && ripeCrop(bot, ctx)) || plantTarget(bot, ctx, hv.dug)
+  const crop = hv.digs < HARVEST_CAP && ripeCrop(bot, ctx)
+  if (!crop && r.cropFirst) {
+    // crops done or gone: the rest of the ladder (chest, hunt, then plants)
+    r.cropFirst = false
+    r.phase = chestsDry(ctx) && !bring.pickChest(bot, ctx, r.chest) ? 'hunt' : 'chest'; ctx.lastGoalKey = ''
+    return
+  }
+  const w = crop || plantTarget(bot, ctx, hv.dug)
   if (!w) { source('harvest', hv.digs > 0 ? 'short' : 'none'); done(true); return }
+  hv.w = w
   if (farm.walkTo(bot, ctx, hv.f, 'food-harvest', w)) {
-    if (++hv.ticks > HARVEST_WALK_TICKS) { source(w.kind || 'harvest', 'unreachable'); done(true) }
+    if (++hv.ticks > HARVEST_WALK_TICKS) {
+      source(w.kind || 'harvest', 'unreachable'); markUnreachable(ctx, w)
+      if (r.cropFirst) { hv.ticks = 0; hv.w = null; return } // next ripe cell, else the chest/hunt rungs
+      done(true)
+    }
     return
   }
   hv.ticks = 0
@@ -519,10 +576,14 @@ function harvestTick(bot, ctx, r, done) {
   hv.busy = true
   const fail = () => { if (w.kind) hv.dug[b.name] = Infinity; else hv.digs = HARVEST_CAP }
   Promise.resolve().then(() => bot.dig(b)).then(() => {
-    if (w.kind) {
-      hv.dug[b.name] = (hv.dug[b.name] || 0) + 1
-      require('../loot').noteDig(bot, ctx, w) // walk onto the drop: pickup range is ~1 block, dig reach is 4.5
-    } else hv.digs++
+    hv.w = null // reached and dug: a later loot-walk noPath is not this cell's fault
+    if (w.kind) hv.dug[b.name] = (hv.dug[b.name] || 0) + 1
+    else {
+      hv.digs++
+      // the field stays a field (any owner's): replant once the loot walk has the drop
+      if (SEED_OF[b.name]) hv.replant = { x: w.x, y: w.y - 1, z: w.z, seed: SEED_OF[b.name] }
+    }
+    require('../loot').noteDig(bot, ctx, w) // walk onto the drop: pickup range is ~1 block, dig reach is 4.5
     console.log(`food recovery harvest ${b.name} at ${w.x},${w.y},${w.z}`)
   }, fail).finally(() => { hv.busy = false })
 }

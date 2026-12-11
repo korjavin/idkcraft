@@ -88,4 +88,50 @@ it('mushrooms are picked up by walking onto the drop, then bowl -> stew', async 
   assert.deepEqual(ctx.foodRecovery.harvest.dug, { brown_mushroom: 1, red_mushroom: 1 }, 'cap per mushroom kind')
 })
 
+it('h0lo.59: an unreachable leaf is blacklisted; leaves above ground reach are no source', () => {
+  blocks = [blk('oak_leaves', 20), { ...blk('oak_leaves', 3), position: { x: 3, y: 70, z: 1 } }]
+  const bot = mkBot(); const ctx = { work: true, step: 'foodRecovery' }
+  bot.pathfinder.setGoal = () => {} // never arrives
+  assert.equal(fr.available(bot, ctx, facts), true)
+  fr.run(bot, ctx)
+  ctx.foodRecovery.phase = 'harvest'
+  for (let i = 0; i < 45 && ctx.foodRecovery.valid; i++) fr.run(bot, ctx)
+  assert.ok(ctx.foodUnreachable['20,64,1'] > Date.now(), 'walk timeout marks the cell')
+  ctx.foodRecoveryRetryAt = 0
+  assert.equal(fr.available(bot, ctx, facts), false, 'the high leaf (y+6) and the marked leaf are no source')
+})
+
+it('h0lo.59: a ripe crop goes before chests; another ripe cell does not lift the cooldown', () => {
+  const crop = (x) => ({ name: 'wheat', position: { x, y: 64, z: 1 }, getProperties: () => ({ age: 7 }) })
+  blocks = [crop(2)]
+  const bot = mkBot(); bot.registry.blocksByName.wheat = { id: 9 }
+  const ctx = { work: true, step: 'foodRecovery' }
+  assert.equal(fr.available(bot, ctx, facts), true)
+  fr.run(bot, ctx)
+  assert.equal(ctx.foodRecovery.phase, 'harvest')
+  ctx.foodRecoveryRetryAt = Date.now() + 60000; ctx.foodRecoverySig = ['crop']
+  blocks = [crop(3)]
+  assert.equal(fr.available(bot, ctx, facts), false)
+})
+
+it('h0lo.59: a crop dug by food recovery is replanted on its farmland', async () => {
+  const soil = { name: 'farmland', position: { x: 2, y: 63, z: 1 } }
+  blocks = [{ name: 'wheat', position: { x: 2, y: 64, z: 1 }, getProperties: () => ({ age: 7 }) }, soil]
+  const bot = mkBot(); bot.registry.blocksByName.wheat = { id: 9 }
+  bot.findBlocks = () => blocks.filter((b) => b.name === 'wheat').map((b) => b.position)
+  const planted = []
+  bot.equip = async () => {}
+  bot.activateBlock = async (b) => { planted.push(b) }
+  const ctx = { work: true, step: 'foodRecovery' }
+  assert.equal(fr.available(bot, ctx, facts), true)
+  fr.run(bot, ctx)
+  bot.entity.position = new Vec3(2.5, 64, -1.5)
+  fr.run(bot, ctx)
+  await tick()
+  inv.push({ name: 'wheat_seeds', count: 1 }) // the loot walk picked the drop up
+  fr.run(bot, ctx)
+  await tick()
+  assert.deepEqual(planted, [soil])
+})
+
 it('farm.nearestBlock is exported', () => assert.equal(typeof farm.nearestBlock, 'function'))
