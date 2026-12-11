@@ -537,6 +537,15 @@ const MENU = {
     chat: () => 'on my own: foraging resources',
     verb: 'foraging',
   },
+  tidy: {
+    // h0lo.64: dig back own temporary blocks (src/litter.js ledger) the bot
+    // walked away from, or any older than 10 min, within 64 blocks. Day only.
+    feasible: (facts, bot, ctx) => {
+      try { return require('./behaviours/tidy').tidyFeasible(facts, bot, ctx) } catch (_) { return false }
+    },
+    chat: () => 'on my own: digging back my scaffold blocks',
+    verb: 'tidying scaffold',
+  },
   reforest: {
     // Idle sapling farming (idkcraft-6p4l): beat nearby leaves and bank
     // the saplings. Day only, never under an active castle order (it
@@ -2154,6 +2163,7 @@ const STEP_CRITERIA = {
   stockpile: 'chest is no, surplus is yes, or handover is waiting: place the home chest (or a site chest) and bank the surplus',
   gear: 'gear is ready, want, or wait: forge better tools',
   forage: 'known is near: walk to the remembered find and dig it',
+  tidy: 'time is day and own temporary blocks were left behind nearby: dig them back',
   reforest: 'leaves are near, or banked saplings with a vetted spot, and the pack has room and time is day and no castle order runs: beat nearby leaves, bank the dropped saplings, then plant them',
   farmbuild: 'time is day and the castle is complete or a farm is ordered, and the farm is not built, or the farm is built and its field has a missing cell, a ripe crop or empty farmland with seeds (or 10 min passed): lay the barn, the pen fence and the watered field; then re-lay missing cells, harvest, replant, keep bread and store hay in the barn chest',
   farm: 'wheat is ripe, or seeds with tilled soil, or tillable soil near water, or wheat carried to sheep, and time is day and no castle order runs: till soil, water, plant seeds, harvest wheat and feed sheep',

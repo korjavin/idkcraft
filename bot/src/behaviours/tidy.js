@@ -1,0 +1,144 @@
+'use strict'
+
+// Tidy step (idkcraft-h0lo.64): dig back the due temporary-block ledger
+// entries (src/litter.js) top-down. Per column only the highest entry is a
+// target, so a pillar never leaves a floating top. A short column is dug
+// from a stance beside it; a tall one is climbed and dug down from the top,
+// one block underfoot at a time (only with solid support right below, so
+// every drop is 1 block). An unreachable column strikes; MAX_FAILS strikes
+// retire it (logged).
+
+const { goals } = require('mineflayer-pathfinder')
+const { Vec3 } = require('vec3')
+const litter = require('../litter')
+const { stepDone, stepGen } = require('../step')
+const { issueGoal, clearGoal, canBreak } = require('./util')
+
+const REACH = 4.5
+const WALK_STALL_TICKS = 20
+const KEY = 'tidy'
+
+function column(ctx, e) {
+  return (ctx.litter || []).filter((o) => o.x === e.x && o.z === e.z && o.dim === e.dim)
+}
+
+function strike(ctx, e, why) {
+  for (const o of column(ctx, e)) {
+    o.fails = (o.fails || 0) + 1
+    if (o.fails >= litter.MAX_FAILS) console.log(`tidy retire ${o.x},${o.y},${o.z} ${o.name} why=${why}`)
+  }
+}
+
+function drop(ctx, e, why) {
+  const list = litter.ledger(ctx)
+  const i = list.indexOf(e)
+  if (i >= 0) list.splice(i, 1)
+  console.log(`tidy drop ${e.x},${e.y},${e.z} ${e.name} why=${why}`)
+}
+
+// The highest due entry of the nearest due column.
+// Column tops only. The highest top in reach (not underfoot) first, so a climb
+// helper beside a pillar goes down level by level with it; then the column
+// underfoot; else the nearest due column.
+function pick(bot, ctx) {
+  const f = bot.entity.position
+  const eye = f.offset(0, 1.62, 0)
+  const tops = []
+  for (const o of litter.due(bot, ctx)) {
+    const top = column(ctx, o).filter((c) => (c.fails || 0) < litter.MAX_FAILS).sort((a, b) => b.y - a.y)[0]
+    if (top && !tops.includes(top)) tops.push(top)
+  }
+  const isUnder = (o) => o.x === Math.floor(f.x) && o.z === Math.floor(f.z) && o.y < f.y
+  const near = tops.filter((o) => !isUnder(o) && eye.distanceTo(new Vec3(o.x + 0.5, o.y + 0.5, o.z + 0.5)) <= REACH)
+  if (near.length) return near.sort((a, b) => b.y - a.y)[0]
+  return tops.find(isUnder) || tops[0] || null
+}
+
+function tidy(bot, ctx) {
+  const gen = stepGen(ctx)
+  const t = ctx.tidy && ctx.tidy.gen === gen ? ctx.tidy : (ctx.tidy = { gen, target: null, ticks: 0, digging: false })
+  if (t.digging) return
+  if (!t.target || !litter.ledger(ctx).includes(t.target)) { t.target = pick(bot, ctx); t.ticks = 0 }
+  const e = t.target
+  if (!e) {
+    clearGoal(bot, ctx)
+    stepDone(ctx, gen)
+    return
+  }
+  const pos = new Vec3(e.x, e.y, e.z)
+  const block = bot.blockAt(pos)
+  // Unloaded: the walk below loads it (and strikes it when it never does).
+  if (block && block.name !== e.name) { drop(ctx, e, `now-${block.name}`); t.target = null; return }
+  if (block) litter.markOwn(ctx, key(e), e.name) // a restored entry is ours too (dig guard exemption)
+  if (block && (litter.planned(ctx, pos, e.name) || !canBreak(bot, block, ctx))) { drop(ctx, e, 'protected'); t.target = null; return }
+  const feet = bot.entity.position
+  const under = Math.floor(feet.x) === e.x && Math.floor(feet.z) === e.z && Math.floor(feet.y) > e.y
+  // Standing on the top with solid support right below it: dig it underfoot,
+  // a 1-block drop, and repeat down the column.
+  const onTop = under && Math.floor(feet.y) === e.y + 1 && bot.entity.onGround !== false && solidAt(bot, e.x, e.y - 1, e.z)
+  const eye = feet.offset(0, 1.62, 0)
+  if (block && (onTop || (!under && eye.distanceTo(pos.offset(0.5, 0.5, 0.5)) <= REACH))) {
+    clearGoal(bot, ctx)
+    t.digging = true
+    bot.dig(block).then(() => {
+      console.log(`tidy dug ${e.x},${e.y},${e.z} ${e.name} reason=${e.reason}${onTop ? ' from=top' : ''}`)
+      ctx.progressMarks = (ctx.progressMarks || 0) + 1
+      // Column cleared: the shared bounded pickup walk over its drops.
+      if (!column(ctx, e).some((o) => o !== e)) require('../loot').noteDig(bot, ctx, { x: e.x, y: e.y, z: e.z })
+    }, (err) => {
+      strike(ctx, e, `dig-${(err && err.message) || 'error'}`)
+    }).finally(() => { t.digging = false; t.target = null })
+    return
+  }
+  // Walk to a stance beside the column base; a top out of reach from there
+  // (tree-climb pillars) is climbed instead: the goal on the top lets the body
+  // tower up (its helper blocks land in the ledger, reason tidy) and the top
+  // is then dug down from above.
+  if (ctx.lastGoalKey !== KEY + key(e)) {
+    let goal = under ? stance(bot, ctx, e) : null
+    if (!goal) {
+      const side = stance(bot, ctx, e)
+      const reach = side instanceof goals.GoalBlock && e.y + 0.5 - (side.y + 1.62) <= REACH - 0.5
+      goal = reach ? side : new goals.GoalBlock(e.x, e.y + 1, e.z)
+      // No edits on the way to a side stance (ledger-only cleanup).
+      if (reach) goal.tidyWalk = true
+    }
+    issueGoal(bot, ctx, goal, KEY + key(e), false)
+    t.ticks = 0
+    return
+  }
+  if (++t.ticks >= WALK_STALL_TICKS && !(bot.pathfinder && bot.pathfinder.isMoving && bot.pathfinder.isMoving())) {
+    strike(ctx, e, 'unreachable')
+    clearGoal(bot, ctx)
+    t.target = null
+  }
+}
+
+function key(e) { return `${e.x},${e.y},${e.z}` }
+
+function solidAt(bot, x, y, z) {
+  const b = bot.blockAt(new Vec3(x, y, z))
+  return !!b && b.boundingBox === 'block'
+}
+
+// A standable cell beside the column, at or just below its base; else near the base.
+function stance(bot, ctx, e) {
+  const base = Math.min(...column(ctx, e).map((o) => o.y))
+  const free = (x, y, z) => { const b = bot.blockAt(new Vec3(x, y, z)); return !!b && b.boundingBox === 'empty' && !/water|lava/.test(b.name) }
+  const solid = (x, y, z) => { const b = bot.blockAt(new Vec3(x, y, z)); return !!b && b.boundingBox === 'block' }
+  for (let y = base; y >= base - 3; y--) {
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const x = e.x + dx
+      const z = e.z + dz
+      if (free(x, y, z) && free(x, y + 1, z) && solid(x, y - 1, z)) return new goals.GoalBlock(x, y, z)
+    }
+  }
+  return new goals.GoalNear(e.x, base, e.z, 2)
+}
+
+function tidyFeasible(facts, bot, ctx) {
+  return !!facts && facts.time === 'day' && litter.due(bot, ctx).length > 0
+}
+
+module.exports = tidy
+module.exports.tidyFeasible = tidyFeasible

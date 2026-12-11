@@ -541,7 +541,8 @@ function snapshot(bot, ctx, now) {
   // Farm (qphv.1): undefined for a ctx without one — save keeps the file's record.
   const farm = farmOf(ctx.farmBuild) || undefined
   const funProject = savedProject(ctx.funProject) || undefined
-  return { v: VERSION, world, savedAt: t, homes, resources: items, visited, danger: spots, follow, gear, castle, fleetCastle, sheep, flat, chests, foodChestRoutes, episodes, farm, funProject }
+  const litter = Array.isArray(ctx.litter) ? require('./litter').entriesOf(ctx.litter) : undefined
+  return { v: VERSION, world, savedAt: t, homes, resources: items, visited, danger: spots, follow, gear, castle, fleetCastle, sheep, flat, chests, foodChestRoutes, episodes, farm, funProject, litter }
 }
 
 // Gear ledger maps, sanitized both ways (own write, but a hand-edited
@@ -599,7 +600,7 @@ function save(bot, ctx, file, now) {
     // An empty snapshot carries no information (revmux 01-review): writing
     // it would clobber a real file with nothing — e.g. an 'end' before the
     // spawn handler ever restored. Skip the write entirely.
-    const empty = !doc.homes.length && !doc.resources.length && !doc.visited.length && !doc.danger.length && !doc.follow && !doc.gear && !doc.castle && !doc.fleetCastle && !doc.sheep && !doc.flat && !(doc.chests && doc.chests.length) && !doc.foodChestRoutes?.length && !(doc.episodes && doc.episodes.length) && !doc.farm && !doc.funProject
+    const empty = !doc.homes.length && !doc.resources.length && !doc.visited.length && !doc.danger.length && !doc.follow && !doc.gear && !doc.castle && !doc.fleetCastle && !doc.sheep && !doc.flat && !(doc.chests && doc.chests.length) && !doc.foodChestRoutes?.length && !(doc.episodes && doc.episodes.length) && !doc.farm && !doc.funProject && !doc.litter?.length
     f = file || fileFor(process.env, bot && bot.username)
     let prev = null
     try {
@@ -633,11 +634,13 @@ function save(bot, ctx, file, now) {
     if (doc.foodChestRoutes === undefined && prevRoutes.length) doc.foodChestRoutes = prevRoutes
     if (doc.farm === undefined && prev && prev.v === VERSION && prev.world === doc.world && farmOf(prev.farm)) doc.farm = farmOf(prev.farm)
     if (doc.funProject === undefined && prev && prev.v === VERSION && prev.world === doc.world) doc.funProject = savedProject(prev.funProject) || undefined
+    if (doc.litter === undefined && prev && prev.v === VERSION && prev.world === doc.world && Array.isArray(prev.litter)) doc.litter = prev.litter
     if (doc.episodes === undefined && prev && prev.v === VERSION && prev.world === doc.world && Array.isArray(prev.episodes)) doc.episodes = prev.episodes
     // Another world's flat would make main() rejoin an empty server forever
     // (hasFlat cannot check the world before login): replace that file.
     const staleFlat = !!(prev && prev.flat && !prevFlat)
-    if (empty && !clearedRoutes && !staleFlat && !(prevFollow && doc.follow === null) && !(prevCastle && doc.castle === null) && !(prevFleet && doc.fleetCastle === null) && !(prevFlat && doc.flat === null)) return false
+    const clearedLitter = !!(prev?.litter?.length && doc.litter?.length === 0)
+    if (empty && !clearedRoutes && !clearedLitter && !staleFlat && !(prevFollow && doc.follow === null) && !(prevCastle && doc.castle === null) && !(prevFleet && doc.fleetCastle === null) && !(prevFlat && doc.flat === null)) return false
     tmp = `${f}.tmp-${process.pid}`
     fs.writeFileSync(tmp, JSON.stringify(doc))
     fs.renameSync(tmp, f)
@@ -700,6 +703,9 @@ function restore(bot, ctx, file, now) {
     // (the visited/danger pattern) — an empty list leaves ctx.chests
     // untouched, so nothing ever invents an empty array over one.
     ctx.foodChestRoutes = foodRoutes.fromDocument(doc, t)
+    // h0lo.64: the temporary-block ledger, merged under any fresh entries.
+    const litter = require('./litter').entriesOf(doc.litter)
+    if (litter.length) ctx.litter = litter.concat(Array.isArray(ctx.litter) ? ctx.litter : [])
     const chests = chestSpotsOf(doc.chests)
     if (chests.length) {
       // Older observations have no dimension provenance. They can supply
