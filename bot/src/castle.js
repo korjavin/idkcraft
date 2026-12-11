@@ -415,6 +415,15 @@ const BLUEPRINTS = {
 // ordered before g0z.11 is v1). A scaled version (scaledVersion) builds its
 // plan on first use.
 function blueprintOf(version) {
+  if (!BLUEPRINTS[version] && isLighthouse(version)) {
+    const h = Math.floor(version / SCALE_BASE)
+    if (h >= LIGHTHOUSE_MIN && h <= LIGHTHOUSE_MAX) {
+      const bp = buildLighthouse(h)
+      bp.version = version
+      DECOR[version] = bp.DECOR
+      BLUEPRINTS[version] = bp
+    }
+  }
   if (!BLUEPRINTS[version] && Number.isInteger(version) && version > SCALE_BASE && version % SCALE_BASE === FULL_VERSION) {
     const pct = Math.floor(version / SCALE_BASE)
     if (pct > 0 && pct <= MAX_SCALE_PCT) {
@@ -446,6 +455,8 @@ function scaleOf(version) {
 // fetch and litter box reads: 16 unscaled.
 const SITE_TOP_BASE = 16
 function siteTop(version) {
+  const bp = blueprintOf(version)
+  if (bp.TOP) return bp.TOP + 2 // a lighthouse: beacon + headroom
   return Math.round(SITE_TOP_BASE * scaleOf(version))
 }
 // The XZ rings around the box (night band, apron) grow with the castle too.
@@ -711,6 +722,124 @@ function buildScaledBlueprint(f) {
   return {
     scale: f, W, D, PLAN: plan, DECOR: decor, LEVELS: { floors: floorAt.slice(0, n), attic: A, cap, towerLanding: S },
     ENTRANCE: { dx: doorX, dy: 0, dz: X(5) }, DOOR: { dx: doorX, dy: 0, dz: bz0 },
+  }
+}
+
+// Lighthouse (idkcraft-h0lo.67, `build lighthouse [h]`): another structure
+// on the castle pipeline — version h * SCALE_BASE + LIGHTHOUSE_KIND, built,
+// fetched, protected and relayed to the fleet like any castle. h is the
+// height of the beacon torch over the ground. Layout (rot 0, door north):
+// an 11x11 site, a round-ish 7-wide tower (7x7 ring, corners cut) centred
+// at (5,5), shell in 4-high stripes of stone and planks, windows every 6
+// layers, a stair spiral on the 5x5 inner ring (one step per cell, 16 per
+// lap) up to a deck at S = h - 9, a round balcony with a railing and a walk, a
+// lantern room (8 posts, 4 doorways, glass panes as decor, torches round a stone core),
+// a stone roof and a stepped plank spire topped by the beacon torch.
+// Kinds stay the castle's (stone/planks/stairs/fence/torch/door/pane), so
+// every gather/craft/smelt path and their substitutes apply unchanged.
+const LIGHTHOUSE_KIND = 4
+const LIGHTHOUSE_MIN = 24
+const LIGHTHOUSE_MAX = 96
+const LIGHTHOUSE_DEFAULT = 48
+function lighthouseVersion(h) { return h * SCALE_BASE + LIGHTHOUSE_KIND }
+function isLighthouse(version) { return Number.isInteger(version) && version > SCALE_BASE && version % SCALE_BASE === LIGHTHOUSE_KIND }
+function nounOf(version) { return isLighthouse(version) ? 'lighthouse' : 'castle' }
+function buildLighthouse(h) {
+  const C = 5
+  const S = h - 9 // deck
+  const plan = []
+  const air = []
+  const decor = []
+  const solid = new Set()
+  const lay = (cells) => {
+    const left = []
+    for (const o of cells) {
+      if (o.kind === 'air') { air.push({ dx: o.x, dy: o.y, dz: o.z, kind: 'air' }); if (o.pane) decor.push({ dx: o.x, dy: o.y, dz: o.z, kind: 'pane' }) } else left.push(o)
+    }
+    while (left.length > 0) {
+      const i = left.findIndex((o) => o.y <= 0 || NEIGH6.some(([a, b, d]) => solid.has(k3(o.x + a, o.y + b, o.z + d))))
+      if (i < 0) throw new Error(`lighthouse ${h}: unsupported cell ${JSON.stringify(left[0])}`)
+      const o = left.splice(i, 1)[0]
+      plan.push(o.face ? { dx: o.x, dy: o.y, dz: o.z, kind: o.kind, face: { ...o.face } } : { dx: o.x, dy: o.y, dz: o.z, kind: o.kind })
+      if (COLLIDES.has(o.kind)) solid.add(k3(o.x, o.y, o.z))
+    }
+  }
+  const ring = (r) => { // Chebyshev ring r, corners cut, clockwise from north-west
+    const out = []
+    for (let a = -r + 1; a < r; a++) out.push([a, -r])
+    for (let b = -r + 1; b < r; b++) out.push([r, b])
+    for (let a = r - 1; a > -r; a--) out.push([a, r])
+    for (let b = r - 1; b > -r; b--) out.push([-r, b])
+    return out
+  }
+  const shell = ring(3)
+  // Balcony floor at the deck: a round ring outside the shell (the cut corners included).
+  const balcony = []
+  for (let a = -5; a <= 5; a++) for (let b = -5; b <= 5; b++) if (a * a + b * b <= 29 && (Math.max(Math.abs(a), Math.abs(b)) > 3 || (Math.abs(a) === 3 && Math.abs(b) === 3))) balcony.push([a, b])
+  const inner = [] // full 5x5 border, clockwise, corners kept (stairs turn there)
+  for (let a = -2; a < 2; a++) inner.push([a, -2])
+  for (let b = -2; b < 2; b++) inner.push([2, b])
+  for (let a = 2; a > -2; a--) inner.push([a, 2])
+  for (let b = 2; b > -2; b--) inner.push([-2, b])
+  const r0 = inner.findIndex(([a, b]) => a === 0 && b === -2) // inside the door
+  const stepAt = (i) => inner[(r0 + 1 + i) % inner.length]
+  const lastStep = new Map()
+  for (let i = 0; i < S; i++) lastStep.set(stepAt(i).join(','), i)
+  const cell = (a, y, b, kind, extra) => ({ x: C + a, y, z: C + b, kind, ...extra })
+  for (let y = 0; y <= S; y++) {
+    const [sa, sb] = y < S ? stepAt(y) : [NaN, NaN]
+    const layer = shell.map(([a, b]) => {
+      if (a === 0 && b === -3 && y <= 1) return y === 0 ? null : cell(a, y, b, 'air') // door cell: laid last
+      const mid = a === 0 || b === 0
+      const leans = Math.abs(sa - a) + Math.abs(sb - b) === 1
+      if (mid && !leans && !(a === 0 && b === -3) && y >= 4 && y < S - 1 && (y - 4) % 6 === 0) return cell(a, y, b, 'air', { pane: true })
+      return cell(a, y, b, Math.floor(y / 4) % 2 === 0 ? 'stone' : 'planks')
+    }).filter(Boolean)
+    if (y < S) {
+      const [na, nb] = stepAt(y + 1)
+      layer.push(cell(sa, y, sb, 'stairs', { face: { dx: na - sa, dz: nb - sb } }))
+    }
+    if (y === S) {
+      for (let a = -2; a <= 2; a++) {
+        for (let b = -2; b <= 2; b++) {
+          const st = lastStep.get(a + ',' + b)
+          layer.push(cell(a, y, b, st !== undefined && st >= S - 3 ? 'air' : 'planks'))
+        }
+      }
+      for (const [a, b] of balcony) layer.push(cell(a, y, b, 'planks'))
+    }
+    lay(layer)
+  }
+  lay([cell(0, 0, 0, 'torch')]) // the well floor
+  // Railing on the balcony's outer edge (a walk stays inside it), then the
+  // lantern room: posts by the cut corners, a doorway out to the balcony on
+  // each side, glass elsewhere, a stone core ringed by torches.
+  lay(balcony.filter(([a, b]) => a * a + b * b > 20).map(([a, b]) => cell(a, S + 1, b, 'fence')))
+  for (let y = S + 1; y <= S + 3; y++) {
+    lay(shell.map(([a, b]) => {
+      if ((Math.abs(a) === 3 && Math.abs(b) === 2) || (Math.abs(a) === 2 && Math.abs(b) === 3)) return cell(a, y, b, 'stone')
+      return cell(a, y, b, 'air', { pane: !((a === 0 || b === 0) && y <= S + 2) })
+    }))
+  }
+  lay([cell(0, S + 1, 0, 'stone'), cell(0, S + 2, 0, 'stone')])
+  lay([[1, 0], [-1, 0], [0, 1], [0, -1]].filter(([a, b]) => !(lastStep.get(a + ',' + b) >= S - 3)).map(([a, b]) => cell(a, S + 1, b, 'torch')))
+  lay([cell(0, S + 3, 0, 'torch')])
+  // Roof: the octagon cap, then the spire stepping in to the beacon.
+  const disc = (r) => {
+    const out = []
+    for (let a = -r; a <= r; a++) for (let b = -r; b <= r; b++) if (!(r >= 2 && Math.abs(a) === r && Math.abs(b) === r)) out.push([a, b])
+    return out
+  }
+  lay(disc(3).map(([a, b]) => cell(a, S + 4, b, 'stone')))
+  lay(disc(2).map(([a, b]) => cell(a, S + 5, b, 'planks')))
+  lay(disc(1).map(([a, b]) => cell(a, S + 6, b, 'planks')))
+  lay([cell(0, S + 7, 0, 'stone'), cell(0, S + 8, 0, 'stone')])
+  lay([cell(0, S + 9, 0, 'torch')]) // the beacon
+  plan.push({ dx: C, dy: 0, dz: C - 3, kind: 'door' })
+  for (const o of air) plan.push(o)
+  return {
+    lighthouse: true, height: h, TOP: S + 9, W: 11, D: 11, PLAN: plan, DECOR: decor,
+    ENTRANCE: { dx: C, dy: 0, dz: 0 }, DOOR: { dx: C, dy: 0, dz: C - 3 },
   }
 }
 
@@ -1128,6 +1257,12 @@ module.exports = {
   nightR,
   apronR,
   MAX_SCALE_PCT,
+  LIGHTHOUSE_MIN,
+  LIGHTHOUSE_MAX,
+  LIGHTHOUSE_DEFAULT,
+  lighthouseVersion,
+  isLighthouse,
+  nounOf,
   buildPlan,
   buildFullPlan,
   rotatePlan,
