@@ -783,4 +783,36 @@ test('a sealed log ends the job within the pass bound and the log line says wher
   assert.match(bot.chats.at(-1), /partly complete.*2 logs left/)
   assert.ok(lines.some(l => /^deforest end .*left=2 .*at 1,64,0 1,65,0/.test(l)), lines.join('\n'))
   assert.ok(lines.some(l => /deforest log 1 64 0 rung=e result=deferred/.test(l)))
+  assert.equal(game.pack.oak_planks, 12) // no harvest, the starting planks stay
+})
+
+test('a dig the server keeps refusing climbs the ladder and defers instead of stalling', async () => {
+  const game = fixture({ logs: 2 })
+  const { bot } = game
+  mover(game)
+  const dig = bot.dig
+  bot.dig = async block => { if (!block.name.endsWith('_log')) return dig(block); throw new Error('refused') }
+  await drive(game)
+  assert.match(bot.chats.at(-1), /partly complete.*2 logs left/)
+})
+
+test('a log standing on the ground beside a crown is not taken for a branch', async () => {
+  const game = fixture({ logs: 3 })
+  const { bot, place } = game
+  mover(game)
+  const wall = new Vec3(2, 64, 1)
+  place(wall, 'oak_log')
+  place(new Vec3(3, 65, 1), 'oak_leaves')
+  await drive(game)
+  assert.equal(bot.blockAt(wall).name, 'oak_log')
+  for (const p of game.natural) assert.equal(bot.blockAt(p).name, 'air')
+})
+
+test('a partial clearing banks the pillar plank reserve before the end line', async () => {
+  const game = fixture({ logs: 3 })
+  const { bot, natural } = game
+  mover(game)
+  bot.canDigBlock = b => !b.position.equals(natural[2])
+  await drive(game)
+  assert.match(bot.chats.at(-1), /partly complete.*cut 2, stored 8 planks.*1 logs left/)
 })
