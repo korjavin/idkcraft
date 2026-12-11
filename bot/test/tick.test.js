@@ -3368,7 +3368,8 @@ describe('nobody-online leave', () => {
       assert.equal(bot.listenerCount('playerLeft'), 1, 'playerLeft wired')
       // +3: trackPlaced, installPlaceTiming and installDigGuard defer their wraps to the first
       // spawn (idkcraft-dahd, idkcraft-6x7.11)
-      assert.equal(bot.listeners('spawn').length, 5, 'spawn kit tap wired')
+      // +1: the h0lo.64 litter ledger defers after trackPlaced
+      assert.equal(bot.listeners('spawn').length, 6, 'spawn kit tap wired')
       const raw = bot.placeBlock
       bot.placeBlock = async () => {}
       bot.emit('spawn')

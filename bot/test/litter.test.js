@@ -18,6 +18,7 @@ function world() {
   const bot = {
     entity: { position: new Vec3(0.5, 64, 0.5) },
     game: { dimension: 'overworld' },
+    inventory: { items: () => [{ name: 'dirt', count: 5 }, { name: 'cobblestone', count: 5 }] },
     blockAt: at,
     pathfinder: { setGoal: (g) => goals.push(g), isMoving: () => false, goal: null },
     dig: async (b) => { blocks.set(k(b.position), 'air') },
@@ -38,6 +39,7 @@ test('a pillar under the feet is ledgered; a build step or a far block is not', 
   w.bot.entity.position = new Vec3(0.5, 65, 0.5)
   place(w, ctx, new Vec3(0, 65, 0), 'dirt')
   place(w, ctx, new Vec3(5, 64, 0), 'dirt') // far: someone else
+  place(w, ctx, new Vec3(1, 65, 0), 'oak_planks') // not carried: a player's block
   ctx.step = 'castle'
   place(w, ctx, new Vec3(1, 64, 0), 'cobblestone') // blueprint work
   assert.deepEqual(ctx.litter.map((e) => e.y), [64, 65])

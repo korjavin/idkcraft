@@ -45,6 +45,11 @@ function planned(ctx, pos, name) {
   return false
 }
 
+function carries(bot, name) {
+  if (bot.heldItem && bot.heldItem.name === name) return true
+  try { return bot.inventory.items().some((s) => s.name === name) } catch (_) { return false }
+}
+
 function tempReason(ctx) {
   if (ctx.recovery) return ctx.recovery.action || 'recover'
   if (ctx.retreat) return 'retreat'
@@ -58,7 +63,8 @@ function onBlockUpdate(bot, ctx, oldB, newB, now = Date.now()) {
   const pos = { x: Math.floor(p.x), y: Math.floor(p.y), z: Math.floor(p.z) }
   const list = Array.isArray(ctx.litter) ? ctx.litter : [] // created on the first record only (a pre-restore save must not wipe the file)
   const k = key(pos)
-  const at = list.findIndex((e) => key(e) === k)
+  const dim = (bot.game && bot.game.dimension) || null
+  const at = list.findIndex((e) => key(e) === k && (!e.dim || !dim || e.dim === dim))
   if (at >= 0) {
     if (newB && newB.name === list[at].name) return
     list.splice(at, 1) // dug or swapped: no longer ours
@@ -69,11 +75,14 @@ function onBlockUpdate(bot, ctx, oldB, newB, now = Date.now()) {
   if (!feet) return
   const dy = pos.y - Math.floor(feet.y)
   if (Math.abs(pos.x - Math.floor(feet.x)) > 1 || Math.abs(pos.z - Math.floor(feet.z)) > 1 || dy < -2 || dy > 0) return
+  // Placement proof: the bot holds (or still carries) that material. The
+  // feet-adjacency above plus this leaves a player's own block alone.
+  if (!carries(bot, newB.name)) return
   const reason = tempReason(ctx)
   if (!reason || planned(ctx, pos, newB.name)) return
   if (list.length >= MAX) list.shift()
   if (list !== ctx.litter) ctx.litter = list
-  list.push({ ...pos, name: newB.name, dim: (bot.game && bot.game.dimension) || null, reason, t: now })
+  list.push({ ...pos, name: newB.name, dim, reason, t: now })
   markOwn(ctx, k, newB.name)
 }
 

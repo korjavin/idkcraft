@@ -600,7 +600,7 @@ function save(bot, ctx, file, now) {
     // An empty snapshot carries no information (revmux 01-review): writing
     // it would clobber a real file with nothing — e.g. an 'end' before the
     // spawn handler ever restored. Skip the write entirely.
-    const empty = !doc.homes.length && !doc.resources.length && !doc.visited.length && !doc.danger.length && !doc.follow && !doc.gear && !doc.castle && !doc.fleetCastle && !doc.sheep && !doc.flat && !(doc.chests && doc.chests.length) && !doc.foodChestRoutes?.length && !(doc.episodes && doc.episodes.length) && !doc.farm && !doc.funProject
+    const empty = !doc.homes.length && !doc.resources.length && !doc.visited.length && !doc.danger.length && !doc.follow && !doc.gear && !doc.castle && !doc.fleetCastle && !doc.sheep && !doc.flat && !(doc.chests && doc.chests.length) && !doc.foodChestRoutes?.length && !(doc.episodes && doc.episodes.length) && !doc.farm && !doc.funProject && !doc.litter?.length
     f = file || fileFor(process.env, bot && bot.username)
     let prev = null
     try {
@@ -639,7 +639,8 @@ function save(bot, ctx, file, now) {
     // Another world's flat would make main() rejoin an empty server forever
     // (hasFlat cannot check the world before login): replace that file.
     const staleFlat = !!(prev && prev.flat && !prevFlat)
-    if (empty && !clearedRoutes && !staleFlat && !(prevFollow && doc.follow === null) && !(prevCastle && doc.castle === null) && !(prevFleet && doc.fleetCastle === null) && !(prevFlat && doc.flat === null)) return false
+    const clearedLitter = !!(prev?.litter?.length && doc.litter?.length === 0)
+    if (empty && !clearedRoutes && !clearedLitter && !staleFlat && !(prevFollow && doc.follow === null) && !(prevCastle && doc.castle === null) && !(prevFleet && doc.fleetCastle === null) && !(prevFlat && doc.flat === null)) return false
     tmp = `${f}.tmp-${process.pid}`
     fs.writeFileSync(tmp, JSON.stringify(doc))
     fs.renameSync(tmp, f)

@@ -398,7 +398,7 @@ function movementsFor(owner, bot, ctx, extra) {
   const pickup = ctx?.gather?.pickup?.goal
   const bankWalk = ctx?.capacityBank?.approachWalk?.goal
   const noEditWalk = extra?.noEditWalk || (pickup && pickup === bot.pathfinder?.goal) ||
-    bot.pathfinder?.goal?.shareRetreat ||
+    bot.pathfinder?.goal?.shareRetreat || bot.pathfinder?.goal?.tidyWalk || // h0lo.64: tidy walks never edit the world
     (bankWalk && bankWalk === bot.pathfinder?.goal) || fleeWalk ||
     ((pitWalk?.dawnExit || pitWalk?.noEdit) && pitWalk.goal === bot.pathfinder?.goal) || stoneWalk ||
     (extra?.fleetSiteWalk && route?.stone != null) || extra?.egressWalk ||
