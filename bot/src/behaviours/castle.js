@@ -419,7 +419,7 @@ function blockCell(ctx, st, c, why, now) {
   // Lava (owner 2026-11-12) is a world condition, not a failed lay: nothing is
   // placed while it waits, so it never retires — the capped backoff re-checks
   // and the cell lays once the lava is gone.
-  if ((n >= limit || e.tries >= MAX_HOLE_TRIES) && !e.retired) { e.retired = true; e.retiredAt = now }
+  if ((n >= limit || e.tries >= MAX_HOLE_TRIES) && !e.retired) { e.retired = true; e.retiredAt = now; if (!e.gapAt) e.gapAt = now } // gapAt survives requeue (h0lo.45)
   if (upkeepKind(st, c)) upkeepLog(ctx, st, c, `fail:${why}${e.retired ? ',retired' : ''}`)
   if (reachArmedFor(ctx, c)) access.done(ctx, c, `fail:${why}`, now) // h0lo.39: every cell kind closes its access window
   st.blocked[k] = e
@@ -3416,9 +3416,10 @@ function builtWhy(bot, st, cells, touched, dug, now = Date.now()) {
     if (c.prep || !gauged(c) || done(bot, c)) continue
     // Another body can finish a held cell. A private strike, touch or past
     // moat dig cannot declare the shared structure complete — until the cell
-    // has stayed retired FLEET_GAP_MS (h0lo.45): then it is a gap, reported once.
+    // was first retired FLEET_GAP_MS ago (h0lo.45, gapAt outlives the requeue
+    // rearm, so the LAID_GRACE_MS clock keeps running): then it is a gap.
     const e = bl[bkey(st, c.idx)]
-    if (st.fleetProject && !(e && e.retired && e.retiredAt && now - e.retiredAt >= FLEET_GAP_MS)) return `${c.kind}@${c.x},${c.y},${c.z} missing`
+    if (st.fleetProject && !(e && e.gapAt && now - e.gapAt >= FLEET_GAP_MS)) return `${c.kind}@${c.x},${c.y},${c.z} missing`
     // The moat is cosmetic (refilled by water or walkers, #898 bot3
     // dig@-175,70,392): it never holds the flip back.
     if (c.kind === 'dig') continue
@@ -4778,7 +4779,8 @@ function digCell(bot, ctx, st, c, now, approved = null) {
   if ((!st.fleetProject || c.clearance) && name != null && RELOCATE.test(name) && castleClears({ ...ctx, castleClear: c.clearance ? 'clearance' : 'emptied' }, c, name)) { relocate(bot, ctx, st, c, name, now); return }
   // A cleared foreign block is carried and stowed nearby (stow); one at a time.
   // Ground soil/stone is spoil; anything else (a building log too) goes back.
-  const restore = c.clearance && name != null && !ours && !NATURAL_SOLID.has(name)
+  // h0lo.45: a fleet body cell's foreign blocker is restored the same way (best effort: a drop unlike the block is given up).
+  const restore = (c.clearance || (st.fleetProject && !c.prep && !natural)) && name != null && !ours && !NATURAL_SOLID.has(name)
   if (restore && ctx.castleCarry) { blockCell(ctx, st, c, 'carrying', now); return }
   // A slot for the drop, or it lies on the ground (same check as relocate).
   if (restore && typeof bot.inventory.emptySlotCount === 'function' && bot.inventory.emptySlotCount() < 1 &&
