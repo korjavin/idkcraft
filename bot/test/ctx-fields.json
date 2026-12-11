@@ -2734,6 +2734,7 @@
   "stuckResets": {
     "writers": [
       "src/behaviours/recover.js",
+      "src/stranded.js",
       "src/stuck.js"
     ],
     "owner": "src/stuck.js"
@@ -2749,6 +2750,7 @@
     "writers": [
       "src/behaviours/recover.js",
       "src/index.js",
+      "src/stranded.js",
       "src/stuck.js"
     ],
     "owner": "src/stuck.js"

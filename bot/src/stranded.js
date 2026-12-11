@@ -6,7 +6,7 @@
 // dying is fine, it respawns and keeps going). Afterwards pillar_up stays
 // off the menus for BACKOFF_MS so recover does not climb straight back up.
 const { Vec3 } = require('vec3')
-const { stepFailed } = require('./step')
+const { stepFailed, stepGen, isFinished } = require('./step')
 
 const STILL_MS = 5 * 60 * 1000
 const BACKOFF_MS = 10 * 60 * 1000
@@ -116,12 +116,18 @@ function tick(bot, ctx, now = Date.now()) {
 function staleRecovery(bot, ctx, p, now) {
   const rec = ctx.recovery
   if (!rec || typeof rec !== 'object') return false
-  if (typeof rec.watchSince !== 'number') { rec.watchSince = now; return false }
+  if (typeof rec.watchSince !== 'number') { rec.watchSince = now; rec.watchGen = stepGen(ctx); return false }
   if (now - rec.watchSince < STILL_MS || elevated(bot, p)) return false
   console.log(`recover watchdog action=${rec.action} source=${rec.source || '-'} step=${ctx.step || '-'} secs=${Math.round((now - rec.watchSince) / 1000)} outcome=released`)
   ctx.recovery = null
   ctx.stuck = null
-  if (ctx.step) stepFailed(ctx, 'recover-no-progress')
+  ctx.stuckTicks = 0 // no instant re-raise before the arbiter reads the failure
+  ctx.stuckResets = 0
+  try { if (bot.pathfinder && typeof bot.pathfinder.setGoal === 'function') bot.pathfinder.setGoal(null) } catch (_) { /* body best-effort */ }
+  try { if (typeof bot.clearControlStates === 'function') bot.clearControlStates() } catch (_) { /* body best-effort */ }
+  ctx.lastGoalKey = ''
+  // Only the step instance that owned the episode, and only if still unfinished.
+  if (ctx.step && !isFinished(ctx.stepStatus)) stepFailed(ctx, 'recover-no-progress', rec.watchGen)
   return true
 }
 
