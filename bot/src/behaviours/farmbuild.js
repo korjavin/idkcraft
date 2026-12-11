@@ -419,11 +419,11 @@ function cropTick(bot, ctx, fb) {
     const r = acquire(bot, ctx, 'hay_block', n('hay_block') + Math.floor(wheat / HAY))
     if (r === 'running') return
   }
-  if (n('hay_block') > 0 && !fb.storeFull) {
+  if (n('hay_block') > 0 && !fb.storeFull && now >= (fb.storeRetryAt || 0)) {
     const at = abs(fb, 5, 0, 4) // the barn chest cell
     if (fb.storing) return
     const wb = walk(bot, fb, 'farm-barn', at, CHEST_REACH)
-    if (wb === 'stuck') { fb.storeFull = true; return } // hay waits for the next build pass, crops go on
+    if (wb === 'stuck') { fb.storeRetryAt = now + CROP_EVERY_MS; return } // crops go on; the chest is retried later
     if (wb) return
     fb.storing = true
     const stock = require('./stockpile')
@@ -444,7 +444,14 @@ function cropTick(bot, ctx, fb) {
   const away = (ctx.farm?.walkKey || require('../loot').active(ctx)) && now - (fb.cropAt || 0) < 60000
   const wf = away ? false : walk(bot, fb, 'farm-field', center, FIELD_NEAR, st ? 1 : 2)
   if (wf === true) return
-  // 'stuck': the farm step plants/harvests from where the walk ended (its own legs walk per cell)
+  // 'stuck' close by: the farm step works the field from where the walk ended (its legs walk per
+  // cell); far off it would farm elsewhere, so the step fails and the stall chooser re-picks
+  const bp = bot.entity.position
+  if (wf === 'stuck' && Math.hypot(bp.x - center.x, bp.z - center.z) > 2 * FIELD_NEAR) {
+    console.log(`farm crop walk stuck dist=${Math.round(Math.hypot(bp.x - center.x, bp.z - center.z))}`)
+    stepFailed(ctx, 'cannot-reach-field')
+    return
+  }
   fb.walkKey = null
   fb.cropAt = now
   return require('./farm')(bot, ctx)

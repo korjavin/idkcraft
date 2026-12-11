@@ -1462,7 +1462,7 @@ function build(bot, ctx, target, state, acquireMaterial) {
     try {
       // h0lo.56: farmland is tilled from outside the field ring, never from tilled ground;
       // h0lo.58: the field's fence/gate ring is set from the stand one out (fieldStance d=1)
-      const st = cell.kind === 'farmland' || (cell.phase === 'field' && (cell.kind === 'fence' || cell.kind === 'gate')) ?require('../farm-plan').fieldStance(ctx.home, p, (s) => require('../farm-plan').standable(bot, s)) : null
+      const st = cell.kind === 'farmland' || (cell.phase === 'field' && (cell.kind === 'fence' || cell.kind === 'gate')) ? require('../farm-plan').fieldStance(ctx.home, p, (s) => require('../farm-plan').standable(bot, s)) : null
       const goal = st ? new goals.GoalBlock(st.x, st.y, st.z)
         : cell.kind === 'door' && ctx.home.v === 2
         ? new goals.GoalNearXZ(p.x, p.z - 2, 1)
@@ -1479,6 +1479,12 @@ function build(bot, ctx, target, state, acquireMaterial) {
     return
   }
   if (moving) return
+  // h0lo.58: a field ring cell is never set from inside the field (it would fence the body in):
+  // re-approach; the cell budget above skips it if the body cannot get out.
+  if (cell.phase === 'field' && (cell.kind === 'fence' || cell.kind === 'gate') && require('../farm-plan').inFieldAt(ctx.home, bot.entity?.position)) {
+    ctx.buildGoalIdx = -1
+    return
+  }
 
   // At the cell (or the walk never started): place — but only in reach.
   // A preemption that carried the body away (fight, flee, lead, follow me)

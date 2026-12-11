@@ -893,18 +893,27 @@ it('h0lo.58: a built farm whose field walk never arrives still tends the field',
   const fb = ctx.farmBuild
   assert.equal(fb.built, true)
   bot.pathfinder.setGoal = () => {} // the walk never moves the body
-  bot.entity.position = new Vec3(fb.site.x - 30, 64, fb.site.z)
-  fb.cropAt = 0
-  fb.walkKey = null
-  ctx.farm = null
-  ctx.stepStatus = 'running'
-  const now = Date.now
-  try {
-    await quiet(async () => { farmbuild(bot, ctx); await tick() })
-    assert.equal(fb.walkKey, 'farm-field')
-    assert.ok(!fb.cropAt)
-    Date.now = () => now() + 61000
-    await quiet(async () => { farmbuild(bot, ctx); await tick() })
-  } finally { Date.now = now }
+  const stuckAt = async (x, z) => {
+    bot.entity.position = new Vec3(fb.site.x + x, 64, fb.site.z + z)
+    fb.cropAt = 0
+    fb.walkKey = null
+    ctx.farm = null
+    ctx.stepStatus = 'running'
+    const now = Date.now
+    try {
+      await quiet(async () => { farmbuild(bot, ctx); await tick() })
+      assert.equal(fb.walkKey, 'farm-field')
+      assert.ok(!fb.cropAt)
+      Date.now = () => now() + 61000
+      return await quiet(async () => { farmbuild(bot, ctx); await tick() })
+    } finally { Date.now = now }
+  }
+  // ended a few blocks short (goal reached, outside FIELD_NEAR): the farm step runs
+  await stuckAt(22, -8)
   assert.ok(fb.cropAt > 0, 'the farm step ran')
+  // stuck far away: the step fails instead of farming wherever the body is
+  const logs = await stuckAt(-30, 0)
+  assert.equal(ctx.stepStatus, 'failed:cannot-reach-field')
+  assert.ok(!fb.cropAt)
+  assert.ok(logs.some((l) => /^farm crop walk stuck dist=\d+$/.test(l)), logs.join('\n'))
 })
