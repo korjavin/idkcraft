@@ -83,6 +83,7 @@ function trialFor(bot, ctx, s, goal, now) {
 function end(bot, ctx, s, ep, outcome) {
   if (s.episode !== ep) return
   ep.cancelled = true
+  ctx.unstickLadder = false
   s.episode = null
   s.nopath = 0
   ctx.unstickNoEdit = false
@@ -206,6 +207,7 @@ function modelTick(bot, ctx, s, ep, now) {
   ctx.unstickNoEdit = false
   if (ep.local.sent) return false
   ep.phase = 'model'
+  ctx.unstickLadder = true // read by litter.js: ladder scaffold is temporary even in a build step
   ep.started = now
   ep.modelStart = floor(bot.entity.position)
   ep.rungs = rungsFor(bot, ep)
@@ -338,6 +340,4 @@ function run(bot, ctx, s, ep, now) {
   return true
 }
 
-function active(ctx) { return sessions.get(ctx)?.episode?.phase === 'model' }
-
-module.exports = { tick, active, localTrial, noteUnreachable, suspend, quarryBusy, MAX_CALLS, NOPATH_TICKS, COOLDOWN_MS }
+module.exports = { tick, localTrial, noteUnreachable, suspend, quarryBusy, MAX_CALLS, NOPATH_TICKS, COOLDOWN_MS }
