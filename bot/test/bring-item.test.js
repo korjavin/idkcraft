@@ -405,10 +405,14 @@ describe('bring me <item> from the chest (idkcraft-did.1)', () => {
     const ctx = { bring: null }
     const o = { kind: 'item', name: 'cobblestone', names: ['cobblestone'], want: 5, by: 'P' }
     ctx.bring = o
-    assert.ok(bring.openCobbleMine(bot, ctx, o, 3))
+    assert.ok(bring.openCobbleMine(bot, ctx, o, [{ name: 'cobblestone', count: 3 }]))
     assert.equal(o.kind, 'block')
     assert.equal(o.want, 5, 'the 3 fetched plus 2 mined')
     assert.equal(o.giveWant, 5)
+    assert.equal(o.chestTried, true, 'the drained chests are not walked again')
+    const s = { kind: 'item', name: 'cobblestone', names: ['cobblestone', 'stone'], want: 5, by: 'P' }
+    bring.openCobbleMine(bot, ctx, s, [{ name: 'stone', count: 3 }])
+    assert.equal(s.want, 8, 'fetched stone is no cobble: the whole want is mined')
   })
 
   it('h0lo.37: no pickaxe crafts a wooden one first, then mines', () => {

@@ -583,23 +583,27 @@ function plainPick(bot) {
 // ever asked; no pickaxe crafts a wooden one first (the shared tool rung,
 // o.cobbleReturn resumes here). Player orders mine on top of the pack, so
 // the pillar reserve stays out of the toss. A silk-only kit takes stone.
-// h0lo.38: `have` = order stock already in the pack (a partial chest yield):
+// h0lo.38: `fetched` = the partial chest yield's items ({name,count}):
 // only the rest is mined, the whole want is given.
-function openCobbleMine(bot, ctx, o, have = 0) {
+function openCobbleMine(bot, ctx, o, fetched = []) {
   if (!o || !Array.isArray(o.names) || o.recipe || o.subFor || o.toolName) return false
   if (!o.names.some((n) => n === 'cobblestone' || n === 'stone')) return false
   const want = o.want > 0 ? o.want : 1
   if (!hasPickaxe(bot, 'stone')) {
     if (o.cobbleTried) return false // the pickaxe rung already ran: honest line
-    o.cobbleReturn = { name: o.name, names: o.names, want, have, self: !!o.self }
+    o.cobbleReturn = { name: o.name, names: o.names, want, fetched, self: !!o.self }
     o.cobbleTried = true
     // 'refused': the tool rung already said why and closed the order
     return ensureTool(bot, ctx, o, 'wooden_pickaxe') === 'refused' ? 'refused' : true
   }
   const drop = plainPick(bot) ? 'cobblestone' : 'stone' // what the held pick actually drops
   const base = o.self ? 0 : countDrop(bot, drop)
-  const rest = Math.max(1, want - Math.min(have, want))
+  // only fetched stock of the mined drop counts (chest stone is no cobble)
+  const got = (Array.isArray(fetched) ? fetched : []).reduce((s, i) => s + (i && i.name === drop ? i.count || 0 : 0), 0)
+  const rest = Math.max(1, want - Math.min(got, want))
+  const seen = o.chestSeen
   toBlockSub(bot, o, 'stone', drop, o.self ? want : base + rest, null, null, null)
+  if (got > 0) { o.chestTried = true; o.chestSeen = seen } // the chests are already drained
   o.parent = null
   o.giveWant = want
   o.fixedDrop = drop === 'stone' ? 'stone' : null
@@ -607,8 +611,8 @@ function openCobbleMine(bot, ctx, o, have = 0) {
 }
 
 // Open the mine and chat its line; truthy when the order took the mine.
-function openCobbleMineLine(bot, ctx, o, have = 0) {
-  const line = openCobbleMine(bot, ctx, o, have)
+function openCobbleMineLine(bot, ctx, o, fetched = []) {
+  const line = openCobbleMine(bot, ctx, o, fetched)
   if (typeof line === 'string' && line !== 'refused') say(bot, line)
   return !!line
 }
@@ -625,7 +629,7 @@ function resumeCobble(bot, ctx, o) {
   o.craftTarget = null
   o.items = []
   o.have = 0
-  const line = openCobbleMine(bot, ctx, o, r.have || 0)
+  const line = openCobbleMine(bot, ctx, o, r.fetched)
   if (!line) refuse(bot, ctx, `can't get ${r.name}: no pickaxe`)
   else if (typeof line === 'string' && line !== 'refused') say(bot, line)
 }
@@ -1942,7 +1946,7 @@ async function fetchItem(bot, ctx, o, at = null) {
     } else if (woolMod.isWoolFamily(o)) {
       o.chestInFlight = false
       toWoolHunt(bot, o, ctx) // short or empty chest: the mob rung hunts the rest
-    } else if (plan.have > 0 && !o.toolName && openCobbleMineLine(bot, ctx, o, plan.have)) {
+    } else if (plan.have > 0 && !o.toolName && openCobbleMineLine(bot, ctx, o, plan.items)) {
       o.chestInFlight = false // h0lo.38: a short cobble chest mines the rest
     } else if (plan.have > 0 && !o.toolName) {
       o.chestInFlight = false
