@@ -28,7 +28,7 @@ const OWNER_LINE_MS = 3600000
 const ownerLines = new Map()
 const SYSTEM = 'You unstick a Minecraft bot whose pathfinder cannot reach its goal. Answer with JSON only: ' +
   '{"plan":[{"op":"walk_to","x":0,"y":0,"z":0},{"op":"dig","x":0,"y":0,"z":0},{"op":"place","item":"name","x":0,"y":0,"z":0},{"op":"wait","s":3}]} ' +
-  `with at most ${esc.ESC_MAX_STEPS} steps, all within ${esc.ESC_RANGE} blocks of the bot. An editing walk and detours already failed: ` +
+  `with at most ${esc.ESC_MAX_STEPS} steps, all within ${esc.ESC_RANGE} blocks of the bot. An editing walk and detours already ran: ` +
   'dig through, or place carried blocks to bridge or pillar, toward the target. Coordinates are block coordinates; walk_to targets the feet cell.'
 const NOOP = Object.freeze({ done: () => false, findItem: () => null, own: () => {} })
 const sessions = new WeakMap()
@@ -262,7 +262,7 @@ function giveUp(bot, ctx, s, ep, outcome) {
   if (now - (ownerLines.get(t) || 0) >= OWNER_LINE_MS) {
     if (ownerLines.size >= 64) ownerLines.delete(ownerLines.keys().next().value)
     ownerLines.set(t, now)
-    try { bot.chat(`cannot reach ${t} for ${ep.step}, doing other work`) } catch (_) { /* chat best-effort */ }
+    try { bot.chat(`${ep.step}: switching to other work, back to ${t} later`) } catch (_) { /* chat best-effort */ }
   }
   return false
 }

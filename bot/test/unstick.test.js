@@ -107,7 +107,7 @@ describe('unstick: LLM escalation for a stuck v2 step (u04q)', () => {
     assert.deepEqual(f.calls.rungs.map(r => r.goal), ['GoalNear', 'GoalNearXZ', 'GoalNearXZ', 'GoalNearXZ'])
     assert.ok(f.calls.rungs.every(r => r.canDig === true && !r.strict), 'rungs walk with editing on')
     assert.equal(f.ctx.stepStatus, 'failed:unreachable')
-    assert.equal(f.calls.chat.filter(t => /cannot reach 4,64,0/.test(t)).length, 1, f.calls.chat.join('|'))
+    assert.equal(f.calls.chat.filter(t => /back to 4,64,0 later/.test(t)).length, 1, f.calls.chat.join('|'))
   })
 
   it('(h0lo.70) the editing walk reaches the goal without a model call', async () => {
@@ -210,7 +210,7 @@ describe('unstick: LLM escalation for a stuck v2 step (u04q)', () => {
       for (let i = 0; i < 40; i++) { await ticks(f, 1); now += 1500 }
     } finally { Date.now = clock }
     assert.equal(f.calls.esc.length, unstick.MAX_CALLS)
-    assert.equal(f.calls.chat.filter((t) => /cannot reach/.test(t)).length, 1, f.calls.chat.join('|')); assert.equal(f.ctx.stepStatus, 'failed:unreachable')
+    assert.equal(f.calls.chat.filter((t) => /back to .* later/.test(t)).length, 1, f.calls.chat.join('|')); assert.equal(f.ctx.stepStatus, 'failed:unreachable')
   })
 
   it('lets the first unreachable target retarget and remembers failed local execution across a passive retry', async () => {
