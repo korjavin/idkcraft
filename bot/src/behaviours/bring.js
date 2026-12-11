@@ -2037,6 +2037,7 @@ function noProgressBound(bot, ctx, o, now = Date.now()) {
   }
   if (now - o.progAt < BRING_NO_PROGRESS_MS) return false
   if (o.chestInFlight || o.tossInFlight) return false // an in-flight op settles the phase first
+  if (o.phase === 'acquire' && o.acq) { o.acq.until = 0; return false } // h0lo.75: acquireTick ends it and delivers what landed
   const kind = o.kind || 'block'
   if (kind === 'block' && !o.giveWant && (o.have | 0) > 0 && o.drop && o.phase !== 'return') {
     o.giveWant = o.have
@@ -2761,6 +2762,7 @@ module.exports.refuseItemOrHunt = itemMod.refuseItemOrHunt
 module.exports.enterCraftOrRefuse = itemMod.enterCraftOrRefuse
 module.exports.craftTick = itemMod.craftTick
 module.exports.openAcquireOrder = itemMod.openAcquireOrder
+module.exports.startAcquire = itemMod.startAcquire
 module.exports.fetchItem = itemMod.fetchItem
 module.exports.shareToss = itemMod.shareToss
 module.exports.openSubOrder = itemMod.openSubOrder

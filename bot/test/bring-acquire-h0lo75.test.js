@@ -26,6 +26,7 @@ function mockBot(items = []) {
 }
 
 const realAcquire = acquireMod.acquire
+bringitem.setAcquireSource(acquireMod)
 afterEach(() => { acquireMod.acquire = realAcquire })
 
 describe('bring acquire fallback (h0lo.75)', () => {

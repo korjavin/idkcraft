@@ -1468,14 +1468,16 @@ function acquireRoot(bot, o) {
   const names = Array.isArray(base.names) && base.names.length ? base.names : [base.name]
   const byName = require('../sources').regOf(bot).itemsByName
   const tier = (n) => { const i = ACQ_TIERS.findIndex((t) => n.startsWith(t)); return i < 0 ? 0 : i } // a family takes its cheapest tier
-  const item = names.filter((n) => typeof n === 'string' && byName[n]).sort((a, b) => tier(a) - tier(b))[0]
-  if (!item || woolMod.isWoolFamily(base)) return null
+  const pref = [o.subFor, o.craftTarget, base.craftTarget].find((n) => names.includes(n) && byName[n]) // the variant already being made
+  const item = pref || names.filter((n) => typeof n === 'string' && byName[n]).sort((a, b) => tier(a) - tier(b))[0]
+  if (!item || woolMod.isWoolFamily(base) || base.isTrim) return null // trims keep their structure hint
   return { base, item, names, single: ((require('../sources').DEFAULT_REG.itemsByName[item] || byName[item]).stackSize) === 1 }
 }
 const ACQ_TIERS = ['wooden_', 'stone_', 'golden_', 'iron_', 'diamond_', 'netherite_']
 function startAcquire(bot, ctx, o, quiet = false) {
   // self/internal orders belong to work steps that run their own acquire and fallback
-  if (!o || typeof o !== 'object' || o.acqTried || o.self || o.internalTool || o.phase === 'fill' || (o.recipe && o.recipe.executing)) return false
+  if (!o || typeof o !== 'object' || o.acqTried || o.self || o.internalTool || o.phase === 'fill' || o.cobbleReturn || (o.recipe && o.recipe.executing)) return false
+  if (o.kind === 'wool' || (ctx && ctx.llmOrder)) return false // the sheep hunt was the source; the plan runner replans its own refusals
   const r = acquireRoot(bot, o)
   if (!r) return false
   const { base, item, names, single } = r
@@ -1493,10 +1495,13 @@ function startAcquire(bot, ctx, o, quiet = false) {
   return true
 }
 setAcquireHook((bot, ctx, line) => startAcquire(bot, ctx, ctx && ctx.bring))
+// acquire.js reaches back into bring, so behaviours/index.js injects it (no require cycle).
+let acquireSource = null
+function setAcquireSource(mod) { acquireSource = mod }
 
 function acquireTick(bot, ctx, o) {
   const a = o.acq
-  const r = Date.now() > a.until ? 'failed:time' : require('./acquire').acquire(bot, ctx, a.item, a.n)
+  const r = Date.now() > a.until ? 'failed:time' : (acquireSource ? acquireSource.acquire(bot, ctx, a.item, a.n) : 'failed:no-resolver')
   if (ctx.bring !== o) return // shortcut: a mob source replaces ctx.bring with its hunt; the order ends there
   if (r === 'running') return
   ctx.acquire = null
@@ -1548,7 +1553,8 @@ function giveOrRefuse(bot, ctx, o, failLine) {
     o.phase = 'return'
     o.saidWaiting = false
   } else if (plan.have > 0) {
-    if (startAcquire(bot, ctx, o)) return // h0lo.75: keep going for the rest
+    const root = acquireRoot(bot, o)
+    if (!(root && root.single) && startAcquire(bot, ctx, o)) return // h0lo.75: keep going for the rest; one tool/bed in hand is enough
     say(bot, `only ${plan.items.map((i) => `${i.count} ${i.name}`).join(', ')}, coming`)
     o.phase = 'return'
     o.saidWaiting = false
@@ -2226,6 +2232,7 @@ module.exports.isToolName = isToolName
 module.exports.ensureTool = ensureTool
 module.exports.startAcquire = startAcquire
 module.exports.acquireTick = acquireTick
+module.exports.setAcquireSource = setAcquireSource
 module.exports.openAcquireOrder = openAcquireOrder
 module.exports.sharePlan = sharePlan
 module.exports.isFoodRequest = isFoodRequest

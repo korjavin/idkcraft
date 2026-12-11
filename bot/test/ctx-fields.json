@@ -7,7 +7,8 @@
   },
   "acquire": {
     "writers": [
-      "src/behaviours/acquire.js"
+      "src/behaviours/acquire.js",
+      "src/behaviours/bringitem.js"
     ],
     "owner": "src/behaviours/acquire.js"
   },

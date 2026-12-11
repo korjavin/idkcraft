@@ -544,7 +544,17 @@ function createOrders(box) {
             ctx.paused = false
             return g.line
           }
-          if (g) return g.line
+          if (g) o.craftTarget = cPlan.target
+          if (g && !bringMod.startAcquire(bot, ctx, o, true)) return g.line
+          if (g) { // h0lo.75: a gap the ladder rejects goes to the resolver too
+            if (ctx.lead) { ctx.lead = null; ctx.leadTargetGone = 0 }
+            ctx.unseenTicks = 0
+            ctx.resumeWork = false
+            clearStuck()
+            ctx.bring = o
+            ctx.paused = false
+            return o.acqLine
+          }
         }
         if (cPlan.fail === 'no-table') return cPlan.line
       }
