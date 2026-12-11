@@ -22,7 +22,7 @@ const toolPrep = require('./toolprep')
 const { Vec3 } = require('vec3')
 const { countItems } = require('../perception')
 const { say, clearGoal } = require('./util')
-const { WANT_ORE, WANT_MAX, refuse, done, countDrop, hasPickaxe, tierRefusal, hasEmptyBucket, toWaterFill } = require('./bringbase')
+const { WANT_ORE, WANT_MAX, refuse, done, countDrop, hasPickaxe, tierRefusal, requiredTier, hasEmptyBucket, toWaterFill } = require('./bringbase')
 const shareRetreat = require('./share-retreat')
 
 // Deferred require, same cycle as bring.js had: craftany->craft->goal
@@ -858,8 +858,11 @@ function smeltRung(bot, ctx, o, sg, target) {
     return { open: true, line: `smelting ${n} ${raw} for your ${target}` }
   }
   if (o.subFor) return { open: false, line: `need ${n} ${sg.out}` }
-  if (m.ore.endsWith('_ore')) {
-    if (!hasPickaxe(bot, m.ore)) return { open: false, line: tierRefusal(bot, m.ore) }
+  if (m.ore.endsWith('_ore') && !hasPickaxe(bot, m.ore)) {
+    const tool = `${requiredTier(m.ore)}_pickaxe`
+    // wool hunts keep the kill fallback (h1nl) instead of a pickaxe detour
+    if (woolMod.isWoolFamily(o) || !needTool(o, tool)) return { open: false, line: tierRefusal(bot, m.ore) }
+    return { open: true, line: `getting a ${tool} for ${m.ore} first` }
   }
   // Charcoal digs the pack wood, or any log when woodless (the find
   // re-points the drop at the concrete species).
@@ -1294,6 +1297,9 @@ function enterCraftOrRefuse(bot, ctx, o) {
     return
   }
   if (plan.fail === 'no-table' && !direct) {
+    // h0lo.72: the mats cover the item but not its table — get the table's wood (ensureTool's shape).
+    const tline = openTableSub(bot, ctx, o, plan.target)
+    if (tline) { say(bot, tline); return }
     refuse(bot, ctx, plan.line)
     return
   }
@@ -1366,6 +1372,7 @@ function ensureTool(bot, ctx, o, toolName) {
     }
     if (o.cobbleReturn) { resumeCobble(bot, ctx, o); return 'done' }
     equipTool(bot, tool)
+    if (popTool(bot, ctx, o)) return 'done'
     say(bot, `equipped ${tool}`)
     done(bot, ctx)
     return 'done'
@@ -1408,6 +1415,7 @@ function ensureTool(bot, ctx, o, toolName) {
           o.toolReturn = tool
           return ensureTool(bot, ctx, o, 'wooden_pickaxe')
         }
+        if (needTool(o, 'wooden_pickaxe')) return ensureTool(bot, ctx, o, 'wooden_pickaxe') // h0lo.72
         refuse(bot, ctx, `need a pickaxe to dig stone for the ${tool}`)
         return 'refused'
       }
@@ -1420,6 +1428,44 @@ function ensureTool(bot, ctx, o, toolName) {
   if (g) { refuse(bot, ctx, g.line); return 'refused' }
   refuse(bot, ctx, itemRefusal(bot, tool, { names: [tool] }, null))
   return 'refused'
+}
+
+// h0lo.72: a missing tool is acquired, not refused. The order parks on
+// o.toolStack and morphs into the tool order; phase 'smelt' with no smelt
+// re-enters enterCraftOrRefuse on the next tick (the ensureTool rung), so
+// this is safe off-ctx (the orders.js preflight). The tool terminals pop
+// the parent back. Depth-bounded: false = too deep, the caller refuses.
+const TOOL_DEPTH = 4
+const FRAME_FLAGS = ['smeltRuns', 'fuelTried', 'cobbleTried', 'fuelSub', 'needFuel', 'needCobble', 'tableSubs']
+function needTool(o, tool) {
+  if (!o || typeof o !== 'object' || (o.recipe && o.recipe.executing)) return false // the recipe queue owns its terminals
+  const stack = Array.isArray(o.toolStack) ? o.toolStack : []
+  if (stack.length >= TOOL_DEPTH || stack.some((p) => p.toolName === tool) || o.toolName === tool) return false
+  const frame = { kind: o.kind, name: o.name, names: o.names, want: o.want, toolName: o.toolName || null, toolReturn: o.toolReturn || null }
+  for (const k of FRAME_FLAGS) frame[k] = o[k]
+  stack.push(frame)
+  for (const k of FRAME_FLAGS) o[k] = undefined // the tool's smelt/fuel/cobble runs are its own
+  Object.assign(o, { toolStack: stack, kind: 'item', name: tool, names: [tool], want: 1, toolName: tool, toolReturn: null,
+    items: [], have: 0, drop: null, craftTarget: null, smelt: null, phase: 'smelt', chestTried: false, chestSeen: null })
+  return true
+}
+// h0lo.72: no reachable crafting table — dig the wood for a fresh one
+// (openSubOrder inflates the want by the table's planks). Two tries per order.
+function openTableSub(bot, ctx, o, target) {
+  if (!o || (o.tableSubs || 0) >= 2) return null
+  const line = openSubOrder(bot, ctx, o, { name: `${topPlankWood(packCounts(bot))}_planks`, need: 4 }, target, null)
+  if (line) o.tableSubs = (o.tableSubs || 0) + 1
+  return line
+}
+// The tool landed (held): restore the parked order and re-plan it.
+function popTool(bot, ctx, o) {
+  const p = o && Array.isArray(o.toolStack) && o.toolStack.pop()
+  if (!p) return false
+  for (const k of FRAME_FLAGS) o[k] = p[k]
+  Object.assign(o, { kind: p.kind, name: p.name, names: p.names, want: p.want, toolName: p.toolName, toolReturn: p.toolReturn,
+    items: [], have: 0, drop: null, craftTarget: null, smelt: null })
+  enterCraftOrRefuse(bot, ctx, o)
+  return true
 }
 
 // Pack plan after a craft or a direct smelt: full or partial give, else
@@ -1441,6 +1487,7 @@ function giveOrRefuse(bot, ctx, o, failLine) {
       if (o.cobbleReturn) { resumeCobble(bot, ctx, o); return }
       const got = plan.items.length > 0 ? plan.items[0].name : o.toolName
       equipTool(bot, got)
+      if (popTool(bot, ctx, o)) return
       say(bot, `equipped ${got}`)
       done(bot, ctx)
     } else {
@@ -1588,6 +1635,8 @@ function materialTick(bot, ctx, o, s) {
     let r = null
     try { r = deps.craftItem(bot, ctx, ['wooden_pickaxe'], 1) } catch (_) { r = { done: false } }
     if (r === 'running' || (r && r.done)) return // done: next tick sees the pick
+    // h0lo.72: no mats for the pick — get them (planks/sticks subs), then re-plan the smelt.
+    if (needTool(o, 'wooden_pickaxe')) { say(bot, `getting a wooden_pickaxe for the furnace cobblestone first`); return }
     refuse(bot, ctx, `need a furnace: 8 cobblestone (have ${cobble})`)
     return
   }
@@ -2157,6 +2206,7 @@ module.exports.isSapling = isSapling
 module.exports.leavesForSapling = leavesForSapling
 module.exports.smeltingGap = smeltingGap
 module.exports.planGap = planGap
+module.exports.openTableSub = openTableSub
 module.exports.smeltTick = smeltTick
 module.exports.deps = deps
 module.exports.recipeCaps = recipeCaps
