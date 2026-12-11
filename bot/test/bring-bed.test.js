@@ -632,8 +632,8 @@ describe("'bring me bed' (idkcraft-did.4)", () => {
     assert.deepEqual(bot.lines, ['making you a white_bed: need 3 planks, going for logs'])
     assert.deepEqual(bot.calls.craft, [], 'no craft promised on an unfunded table')
     await drive(bot, bot._tickerCtx, null) // the mock world holds no logs: one honest line
-    assert.equal(bot._tickerCtx.bring, null)
-    assert.ok(bot.lines.includes('could not get 3 planks for the white_bed in time'), `lines: ${bot.lines}`)
+    assert.equal(bot._tickerCtx.bring, null) // h0lo.75: the resolver had its turn, then the bounded line
+    assert.ok(bot.lines.includes('getting 1 white_bed myself') && bot.lines.some((l) => l.includes('white_bed, still short')), `lines: ${bot.lines}`)
   })
 
   it('a mixed chest argmaxes colour: red 3 beats white 2 in front (core-2)', async () => {

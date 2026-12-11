@@ -14,7 +14,7 @@ const { Vec3 } = require('vec3')
 const { goals } = require('mineflayer-pathfinder')
 const S = require('../sources')
 const unreachable = require('../unreachable')
-const { BUILT_ONLY } = require('./util')
+const { BUILT_ONLY, structureOwner, protectedReason, NATURAL_SOLID } = require('./util')
 
 const MINE_RADIUS = 64
 const DIG_REACH = 4.5
@@ -53,6 +53,18 @@ function nearestSource(bot, ctx, blocks, p) {
     if (d < bd) { bd = d; best = { x: c.x, y: c.y, z: c.z } }
   }
   return best
+}
+
+// Bulk-mine target guard (h0lo.75): a laid castle/peer/farm cell, or natural
+// ground the house footprint rules keep, is never a source cell.
+function guarded(bot, ctx, p) {
+  try {
+    const blk = bot.blockAt && bot.blockAt(p)
+    if (!blk) return false
+    const pos = blk.position || p
+    if (structureOwner(ctx, pos, blk.name)) return true
+    return NATURAL_SOLID.has(blk.name) && !!protectedReason(bot, blk, ctx)
+  } catch (_) { return true }
 }
 
 // Walk-and-dig fallback after a pathless mine. True while it owns the tick.
@@ -259,7 +271,7 @@ function acquire(bot, ctx, item, n, path = [], alts = [item], construction = fal
     const p0 = bot.entity && bot.entity.position
     a.rate = { item, alts, t0: Date.now(), at: Date.now(), have0: held, p0: p0 ? { x: p0.x, y: p0.y, z: p0.z } : null }
     console.log(`acquire ${item}: mining ${count} from ${blocks.slice(0, 4).join(',')}`)
-    bot.mine(blocks, count, { radius: MINE_RADIUS, forbid: (p) => unreachable.near(ctx, p) })
+    bot.mine(blocks, count, { radius: MINE_RADIUS, forbid: (p) => unreachable.near(ctx, p) || guarded(bot, ctx, p) })
       .catch((e) => {
         // An outside stop (fight, owner stop, step change) is no failure of
         // the source: the next tick re-arms the mine, not a walk-and-dig.
@@ -270,7 +282,7 @@ function acquire(bot, ctx, item, n, path = [], alts = [item], construction = fal
     return 'running'
   }
   if (S.mobsOf(item).includes('sheep')) { // the hunt bring runs (toWoolHunt)
-    if (ctx.bring) return 'running' // a foreign order owns the body first
+    if (ctx.bring) return ctx.bring.phase === 'acquire' ? `failed:no-hunt-${item}` : 'running' // a foreign order owns the body first; a bring acquire run cannot host the hunt (h0lo.75)
     if (a.hunted === item) { a.hunted = null; return `failed:no-${item}` } // one hunt per need, its result read above
     const bring = require('./bring')
     const o = bring.toWoolHunt(bot, { kind: 'item', name: 'wool', names: [item], want: n, by: null, drop: null, have: 0 }, ctx)
@@ -494,4 +506,4 @@ function smeltPrep(bot, ctx, fur, spot, want, up) {
   return null
 }
 
-module.exports = { acquire, buildMaterial, acquireCellMaterial, fromChest, FILL, deps }
+module.exports = { guarded, acquire, buildMaterial, acquireCellMaterial, fromChest, FILL, deps }

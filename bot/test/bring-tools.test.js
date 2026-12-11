@@ -557,13 +557,13 @@ describe('ensureTool rung (idkcraft-0jvh)', () => {
     assert.deepEqual(bot.lines, ['smelting 3 raw_iron for your iron_axe'])
   })
 
-  it('no recipe refuses honestly', () => {
+  it('no recipe hands the tool to the acquire resolver (h0lo.75)', () => {
     const bot = mockBot({ recipes: {} })
     const o = {}
     const ctx = rungCtx(o)
     assert.equal(bring.ensureTool(bot, ctx, o, 'stone_hoe'), 'refused')
-    assert.deepEqual(bot.lines, ["can't get stone_hoe: no recipe, no source"])
-    assert.equal(ctx.bring, null)
+    assert.deepEqual(bot.lines, ['getting 1 stone_hoe myself'])
+    assert.equal(ctx.bring.phase, 'acquire')
   })
 })
 
@@ -623,10 +623,10 @@ describe("'make me a stone hoe' (idkcraft-0jvh)", () => {
     assert.equal(bot._tickerCtx.bring.phase, 'smelt')
   })
 
-  it('an unobtainable tool refuses honestly', () => {
+  it('an unobtainable-looking tool goes to the acquire resolver (h0lo.75)', () => {
     const bot = mockBot({ playerPos: pos(30, 64, 0), recipes: {} })
     handleChat(bot, tickerFor(bot), 'P', 'make me a stone hoe')
-    assert.deepEqual(bot.lines, ["can't get stone_hoe: no recipe, no source"])
-    assert.ok(!bot._tickerCtx.bring, 'no order created')
+    assert.deepEqual(bot.lines, ['getting 1 stone_hoe myself'])
+    assert.equal(bot._tickerCtx.bring.phase, 'acquire')
   })
 })
