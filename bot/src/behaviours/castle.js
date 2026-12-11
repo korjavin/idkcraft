@@ -3336,6 +3336,8 @@ const REQUEUE_SCAN_MS = 60 * 1000
 function requeueRetired(bot, ctx, st, now) {
   if (!st || !st.blocked || now - (ctx.castleRequeueAt || 0) < REQUEUE_SCAN_MS) return 0
   ctx.castleRequeueAt = now
+  const firstScan = !ctx.castleKeptScanned
+  ctx.castleKeptScanned = true
   const { cells } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
   const why = {}
   let n = 0
@@ -3352,10 +3354,8 @@ function requeueRetired(bot, ctx, st, now) {
     const fleetLitter = st.fleetProject && e.why === 'unreachable' && upkeepKind(st, { idx: Number(i) }) === 'litter'
     if (Number(v) !== ver(st) || (c && done(bot, c)) || (!c && upkeepKind(st, { idx: Number(i) }) && !fleetLitter)) continue
     const bound = RETIRED_PERMANENT_RE.test(String(e.why || '')) ? RETIRE_PERMANENT_MS : RETIRE_MS
-    // h0lo.46: a kept-<block> cell re-arms once per restart (the clear rules may have changed since it retired).
-    const kept = /^kept-/.test(String(e.why || '')) && !(ctx.castleKeptRearmed ||= new Set()).has(k)
-    if (kept) ctx.castleKeptRearmed.add(k)
-    else if (typeof e.retiredAt !== 'number') { e.retiredAt = now; continue } // legacy/restored entry: the bound starts now
+    // h0lo.46: a restored kept-<block> retirement re-arms on the first scan after a restart (the clear rules may have changed).
+    if (firstScan && /^kept-/.test(String(e.why || ''))) { /* re-arm below */ } else if (typeof e.retiredAt !== 'number') { e.retiredAt = now; continue } // legacy/restored entry: the bound starts now
     else if (now - e.retiredAt < bound) continue
     e.retired = false
     e.until = 0
@@ -3423,7 +3423,8 @@ function builtWhy(bot, st, cells, touched, dug, now = Date.now()) {
     // was first retired FLEET_GAP_MS ago (h0lo.45, gapAt outlives the requeue
     // rearm, so the LAID_GRACE_MS clock keeps running): then it is a gap.
     const e = bl[bkey(st, c.idx)]
-    if (st.fleetProject && !(e && e.gapAt && now - e.gapAt >= FLEET_GAP_MS)) return `${c.kind}@${c.x},${c.y},${c.z} missing`
+    if (e && e.retired && !e.gapAt) e.gapAt = typeof e.retiredAt === 'number' ? e.retiredAt : now // h0lo.46: restored retirement
+    if (st.fleetProject &&!(e && e.gapAt && now - e.gapAt >= FLEET_GAP_MS)) return `${c.kind}@${c.x},${c.y},${c.z} missing`
     // The moat is cosmetic (refilled by water or walkers, #898 bot3
     // dig@-175,70,392): it never holds the flip back.
     if (c.kind === 'dig') continue
