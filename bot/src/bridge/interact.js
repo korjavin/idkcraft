@@ -75,7 +75,9 @@ function installInteract(bot) {
   // mineflayer dig(block, forceLook, digFace): resolves when the block is
   // gone (the mod's dig.done = the client saw air), rejects 'Digging
   // aborted' on stopDigging and on the mod's dig.abort (reason appended).
-  bot.dig = async (block, forceLook, digFace, canDig, guard) => {
+  // h0lo.38: opts.noSilk = keep the plain pick the caller equipped (cobble, not stone).
+  bot.dig = async (block, forceLook, digFace, canDig, guard, opts) => {
+    const noSilk = !!(opts && opts.noSilk)
     if (guard !== undefined && (!guard || bot.supportsGuardedDig !== true ||
         !Number.isSafeInteger(guard.expectedStateId) || guard.expectedStateId < 0 ||
         typeof guard.dimension !== 'string' || !guard.dimension || typeof guard.consume !== 'function' ||
@@ -86,7 +88,7 @@ function installInteract(bot) {
     if (!guard && bot.targetDigBlock) bot.stopDigging()
     // The mod's tool pick sees the hotbar only: a best tool in the main pack
     // (slot < 36) is equipped first, else stone is hit with whatever is held.
-    try {
+    if (!noSilk) try {
       const tool = bot.pathfinder && typeof bot.pathfinder.bestHarvestTool === 'function' && bot.pathfinder.bestHarvestTool(block)
       if (tool && typeof tool.slot === 'number' && (tool.slot < 36 || tool.slot > 44) && typeof bot.equip === 'function') await bot.equip(tool, 'hand')
     } catch (_) { /* best-effort: the dig still runs with the hotbar pick */ }
@@ -113,6 +115,7 @@ function installInteract(bot) {
       }
       const d = { id: (bot._digSeq = (bot._digSeq | 0) + 1), pos, block, resolve, reject, guard: null, t0: Date.now(), expect: digTimeOf(bot, block) }
       const params = { ...pos, face, look, id: d.id }
+      if (noSilk) params.noSilk = true
       if (guard) {
         params.expectedStateId = guard.expectedStateId
         params.dimension = guard.dimension

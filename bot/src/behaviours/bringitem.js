@@ -583,24 +583,40 @@ function plainPick(bot) {
 // ever asked; no pickaxe crafts a wooden one first (the shared tool rung,
 // o.cobbleReturn resumes here). Player orders mine on top of the pack, so
 // the pillar reserve stays out of the toss. A silk-only kit takes stone.
-function openCobbleMine(bot, ctx, o) {
+// h0lo.38: `fetched` = the partial chest yield's items ({name,count}):
+// only the rest is mined, the whole want is given.
+function openCobbleMine(bot, ctx, o, fetched = []) {
   if (!o || !Array.isArray(o.names) || o.recipe || o.subFor || o.toolName) return false
   if (!o.names.some((n) => n === 'cobblestone' || n === 'stone')) return false
   const want = o.want > 0 ? o.want : 1
+  // a failed mine still hands this haul over (bringbase.refuse)
+  if (Array.isArray(fetched) && fetched.length > 0) o.cobbleFetched = { name: o.name, names: o.names, want, items: fetched.map((i) => ({ name: i.name, count: i.count })) }
   if (!hasPickaxe(bot, 'stone')) {
     if (o.cobbleTried) return false // the pickaxe rung already ran: honest line
-    o.cobbleReturn = { name: o.name, names: o.names, want, self: !!o.self }
+    o.cobbleReturn = { name: o.name, names: o.names, want, fetched, self: !!o.self }
     o.cobbleTried = true
     // 'refused': the tool rung already said why and closed the order
     return ensureTool(bot, ctx, o, 'wooden_pickaxe') === 'refused' ? 'refused' : true
   }
   const drop = plainPick(bot) ? 'cobblestone' : 'stone' // what the held pick actually drops
   const base = o.self ? 0 : countDrop(bot, drop)
-  toBlockSub(bot, o, 'stone', drop, base + want, null, null, null)
+  // only fetched stock of the mined drop counts (chest stone is no cobble)
+  const got = (Array.isArray(fetched) ? fetched : []).reduce((s, i) => s + (i && i.name === drop ? i.count || 0 : 0), 0)
+  const rest = Math.max(1, want - Math.min(got, want))
+  const seen = o.chestSeen
+  toBlockSub(bot, o, 'stone', drop, o.self ? want : base + rest, null, null, null)
+  if (got > 0) { o.chestTried = true; o.chestSeen = seen } // the chests are already drained
   o.parent = null
   o.giveWant = want
   o.fixedDrop = drop === 'stone' ? 'stone' : null
-  return `mining stone for ${want} ${drop}`
+  return `mining stone for ${rest} ${drop}`
+}
+
+// Open the mine and chat its line; truthy when the order took the mine.
+function openCobbleMineLine(bot, ctx, o, fetched = []) {
+  const line = openCobbleMine(bot, ctx, o, fetched)
+  if (typeof line === 'string' && line !== 'refused') say(bot, line)
+  return !!line
 }
 
 // The wooden pickaxe landed: restore the cobble order and mine.
@@ -615,7 +631,7 @@ function resumeCobble(bot, ctx, o) {
   o.craftTarget = null
   o.items = []
   o.have = 0
-  const line = openCobbleMine(bot, ctx, o)
+  const line = openCobbleMine(bot, ctx, o, r.fetched)
   if (!line) refuse(bot, ctx, `can't get ${r.name}: no pickaxe`)
   else if (typeof line === 'string' && line !== 'refused') say(bot, line)
 }
@@ -1286,8 +1302,7 @@ function enterCraftOrRefuse(bot, ctx, o) {
   if (g) { refuse(bot, ctx, g.line); return }
   // h0lo.37: cobblestone has no recipe but is mined — any stone dug with a
   // pickaxe drops it. The block rung mines before the model is ever asked.
-  const cobble = openCobbleMine(bot, ctx, o)
-  if (cobble) { if (typeof cobble === 'string' && cobble !== 'refused') say(bot, cobble); return }
+  if (openCobbleMineLine(bot, ctx, o)) return
   // Recipe fallback (idkcraft-6ci5.2): one model call for a ladder-runnable
   // acquisition recipe instead of the instant refusal; gated (flag/key, no
   // kept tool, no known recipe), so tool and sub orders read unchanged.
@@ -1933,6 +1948,8 @@ async function fetchItem(bot, ctx, o, at = null) {
     } else if (woolMod.isWoolFamily(o)) {
       o.chestInFlight = false
       toWoolHunt(bot, o, ctx) // short or empty chest: the mob rung hunts the rest
+    } else if (plan.have > 0 && !o.toolName && openCobbleMineLine(bot, ctx, o, plan.items)) {
+      o.chestInFlight = false // h0lo.38: a short cobble chest mines the rest
     } else if (plan.have > 0 && !o.toolName) {
       o.chestInFlight = false
       say(bot, `only ${plan.items.map((i) => `${i.count} ${i.name}`).join(', ')}, coming`)

@@ -2446,7 +2446,8 @@ async function bring(bot, ctx, target, state) {
           try { if (typeof bot.unequip === 'function') await bot.unequip('hand') } catch (_) {}
         }
         if (ctx.internalTool && ctx.bring !== o) return
-        await bot.dig(block)
+        if (plain) await bot.dig(block, undefined, undefined, undefined, undefined, { noSilk: true }) // h0lo.38: the v2 mod keeps the plain pick
+        else await bot.dig(block)
       } catch (_) { /* gone or interrupted: pickup anyway */ }
       ctx.digInFlight = false
       o.denyStrikes = 0 // a completed dig is progress: fresh strike budget

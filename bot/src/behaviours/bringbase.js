@@ -133,6 +133,24 @@ function refuse(bot, ctx, line, clearMovement = true) {
       return
     }
   }
+  // h0lo.38: a cobble top-up mine that fails hands over the partial chest haul it holds.
+  const cf = o && o.cobbleFetched
+  if (cf && o.phase !== 'return') {
+    o.cobbleFetched = null
+    const items = cf.items.map((i) => ({ name: i.name, count: Math.min(i.count || 0, countDrop(bot, i.name)) })).filter((i) => i.count > 0)
+    const have = items.reduce((s, i) => s + i.count, 0)
+    if (have > 0) {
+      stopGuidedWork(ctx)
+      clearGoal(bot, ctx)
+      Object.assign(o, {
+        kind: 'item', name: cf.name, names: cf.names, want: cf.want, items, have, drop: items[0].name,
+        giveWant: null, fixedDrop: null, cobbleReturn: null, toolName: null, subFor: null, subWant: null, subWord: null,
+        parent: null, search: null, block: null, pos: null, phase: 'return', saidWaiting: false,
+      })
+      say(bot, `only ${items.map((i) => `${i.count} ${i.name}`).join(', ')}, coming (${Math.max(0, cf.want - have)} short)`)
+      return
+    }
+  }
   // A failed sub-order (did.4) reads as the parent's honest line: the gap
   // that never filled, not the leg that failed it.
   const sub = o && o.subFor && o.subWant && o.subWord
