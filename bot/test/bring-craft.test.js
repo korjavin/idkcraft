@@ -449,14 +449,17 @@ describe('bring me torch/shears/bucket (idkcraft-did.2)', () => {
     assert.deepEqual(bot.calls.craft, [])
   })
 
-  it('no table and fewer than 4 planks is one line, nothing crafted', () => {
+  it('no table and fewer than 4 planks digs the table wood instead of refusing (h0lo.72)', () => {
     const bot = mockBot({
       items: [{ name: 'iron_ingot', count: 3 }],
       playerPos: pos(30, 64, 0),
     })
     handleChat(bot, tickerFor(bot), 'P', 'bring me bucket')
-    assert.deepEqual(bot.lines, ['need a crafting table'])
-    assert.ok(!bot._tickerCtx.bring, 'no order created')
+    assert.equal(bot.lines.length, 1)
+    assert.match(bot.lines[0], /^making you a bucket: need 4 planks, going for logs/)
+    const o = bot._tickerCtx.bring
+    assert.equal(o.kind, 'block')
+    assert.equal(o.subFor, 'bucket')
     assert.deepEqual(bot.calls.craft, [])
   })
 

@@ -1436,11 +1436,15 @@ function ensureTool(bot, ctx, o, toolName) {
 // this is safe off-ctx (the orders.js preflight). The tool terminals pop
 // the parent back. Depth-bounded: false = too deep, the caller refuses.
 const TOOL_DEPTH = 4
+const FRAME_FLAGS = ['smeltRuns', 'fuelTried', 'cobbleTried', 'fuelSub', 'needFuel', 'needCobble', 'tableSubs']
 function needTool(o, tool) {
-  if (!o || typeof o !== 'object') return false
+  if (!o || typeof o !== 'object' || (o.recipe && o.recipe.executing)) return false // the recipe queue owns its terminals
   const stack = Array.isArray(o.toolStack) ? o.toolStack : []
   if (stack.length >= TOOL_DEPTH || stack.some((p) => p.toolName === tool) || o.toolName === tool) return false
-  stack.push({ kind: o.kind, name: o.name, names: o.names, want: o.want, toolName: o.toolName || null, toolReturn: o.toolReturn || null })
+  const frame = { kind: o.kind, name: o.name, names: o.names, want: o.want, toolName: o.toolName || null, toolReturn: o.toolReturn || null }
+  for (const k of FRAME_FLAGS) frame[k] = o[k]
+  stack.push(frame)
+  for (const k of FRAME_FLAGS) o[k] = undefined // the tool's smelt/fuel/cobble runs are its own
   Object.assign(o, { toolStack: stack, kind: 'item', name: tool, names: [tool], want: 1, toolName: tool, toolReturn: null,
     items: [], have: 0, drop: null, craftTarget: null, smelt: null, phase: 'smelt', chestTried: false, chestSeen: null })
   return true
@@ -1457,6 +1461,7 @@ function openTableSub(bot, ctx, o, target) {
 function popTool(bot, ctx, o) {
   const p = o && Array.isArray(o.toolStack) && o.toolStack.pop()
   if (!p) return false
+  for (const k of FRAME_FLAGS) o[k] = p[k]
   Object.assign(o, { kind: p.kind, name: p.name, names: p.names, want: p.want, toolName: p.toolName, toolReturn: p.toolReturn,
     items: [], have: 0, drop: null, craftTarget: null, smelt: null })
   enterCraftOrRefuse(bot, ctx, o)
@@ -1584,12 +1589,7 @@ function smeltTick(bot, ctx, o) {
     refuse(bot, ctx, `need a furnace: 8 cobblestone (have ${countDrop(bot, 'cobblestone')})`)
     return
   }
-  if (out === 'failed:no-table') {
-    o.smelt = null // the sub resumes through enterCraftOrRefuse, which re-plans the smelt
-    const tline = openTableSub(bot, ctx, o, 'furnace')
-    if (tline) { say(bot, tline); return }
-    refuse(bot, ctx, 'need a crafting table'); return
-  }
+  if (out === 'failed:no-table') { refuse(bot, ctx, 'need a crafting table'); return }
   // idkcraft-aq17: the home furnace stands but its walk stalled (a field
   // smelt far from home) — craft a furnace (8 cobble) and place it nearby
   // instead of refusing. One attempt: the fallback's own failure, or a
@@ -1636,7 +1636,7 @@ function materialTick(bot, ctx, o, s) {
     try { r = deps.craftItem(bot, ctx, ['wooden_pickaxe'], 1) } catch (_) { r = { done: false } }
     if (r === 'running' || (r && r.done)) return // done: next tick sees the pick
     // h0lo.72: no mats for the pick — get them (planks/sticks subs), then re-plan the smelt.
-    if (needTool(o, 'wooden_pickaxe')) { o.needCobble = false; o.cobbleTried = false; say(bot, `getting a wooden_pickaxe for the furnace cobblestone first`); return }
+    if (needTool(o, 'wooden_pickaxe')) { say(bot, `getting a wooden_pickaxe for the furnace cobblestone first`); return }
     refuse(bot, ctx, `need a furnace: 8 cobblestone (have ${cobble})`)
     return
   }
@@ -2206,6 +2206,7 @@ module.exports.isSapling = isSapling
 module.exports.leavesForSapling = leavesForSapling
 module.exports.smeltingGap = smeltingGap
 module.exports.planGap = planGap
+module.exports.openTableSub = openTableSub
 module.exports.smeltTick = smeltTick
 module.exports.deps = deps
 module.exports.recipeCaps = recipeCaps

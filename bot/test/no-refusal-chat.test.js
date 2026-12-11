@@ -27,9 +27,10 @@ function hits() {
     for (const line of fs.readFileSync(f, 'utf8').split('\n')) {
       const t = line.trim()
       if (t.startsWith('//') || t.startsWith('*') || /console\.(log|warn|error)\(/.test(t)) continue
+      const refusing = /\b(?:giveOr)?[rR]efuse\(/.test(t) // every line handed to the refusal seam counts, whatever its wording
       for (const m of t.match(LIT) || []) {
         // a refusal phrase, but not a bare status token ('failed:no-table')
-        if (RX.test(m) && /\s/.test(m)) out.add(`${rel}\t${m.replace(/\s+/g, ' ')}`)
+        if ((refusing || RX.test(m)) && /\s/.test(m)) out.add(`${rel}\t${m.replace(/\s+/g, ' ')}`)
       }
     }
   }

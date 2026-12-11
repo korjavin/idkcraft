@@ -1,8 +1,22 @@
 behaviours/acquire.js	`failed:smelt-${item}-${out.replace(/^failed:/, '')}`
 behaviours/bring.js	'I cannot safely step away here to share'
+behaviours/bring.js	'could not fill the bucket in time'
+behaviours/bring.js	'could not fill the bucket'
+behaviours/bring.js	'lost the bucket before it filled'
+behaviours/bring.js	'no water nearby to fill the bucket'
 behaviours/bring.js	`I can't see you — I'm at ${atPos(bot)} with your ${o.have} ${o.drop}; come closer`
 behaviours/bring.js	`I can't see you — I'm at ${atPos(bot)}; come closer`
+behaviours/bring.js	`could not break ${o.block}`
+behaviours/bring.js	`could not bring ${o.block || o.name}`
+behaviours/bring.js	`could not pick up ${o.drop}`
+behaviours/bring.js	`could not prepare a suitable tool for ${o.name}`
+behaviours/bring.js	`could not reach ${o.animal.name}`
+behaviours/bring.js	`could not toss ${o.drop}`
+behaviours/bring.js	`no progress on ${kind === 'share' ? 'the share' : (o.drop || o.name)} for 3 min, back to work`
+behaviours/bring.js	`searched ${n} areas, ${base}${deep}`
+behaviours/bring.js	`unknown block: ${o.name}`
 behaviours/bringbase.js	`${base} (my ${held} can't break it)`
+behaviours/bringitem.js	'need a crafting table'
 behaviours/bringitem.js	'nothing to gather'
 behaviours/bringitem.js	'nothing to share'
 behaviours/bringitem.js	'toss recipient unavailable'
@@ -18,8 +32,22 @@ behaviours/bringitem.js	`can't get ${target}: no recipe, no source`
 behaviours/bringitem.js	`can't make ${direct}: ${SMELT_OFF[direct]}`
 behaviours/bringitem.js	`can't make ${name} yet (crafting comes next)`
 behaviours/bringitem.js	`can't make ${o.name}: crafting failed`
+behaviours/bringitem.js	`could not craft ${res.target || o.name}`
+behaviours/bringitem.js	`could not get ${R.target} with the recipe`
+behaviours/bringitem.js	`could not mine ${step.item} for the ${R.target}`
+behaviours/bringitem.js	`could not smelt ${direct}`
 behaviours/bringitem.js	`could not smelt ${s.input}: ${String(out).replace(/^failed:/, '')}`
+behaviours/bringitem.js	`could not smelt ${s.input}: furnace-unreachable`
+behaviours/bringitem.js	`could not smelt ${s.input}: no fuel`
+behaviours/bringitem.js	`could not smelt ${step.item} for the ${R.target}`
+behaviours/bringitem.js	`could not start gather ${step.item} for the ${R.target}`
+behaviours/bringitem.js	`could not toss ${(items[0] && items[0].name) || 'items'}`
+behaviours/bringitem.js	`could not toss ${(o.items[0] && o.items[0].name) || o.name || 'items'}`
+behaviours/bringitem.js	`lost ${prev.item} before the ${R.target} was done`
 behaviours/bringitem.js	`my only ${keptName}, can't make another yet`
+behaviours/bringitem.js	`need a furnace: 8 cobblestone (have ${cobble})`
+behaviours/bringitem.js	`need a furnace: 8 cobblestone (have ${countDrop(bot, 'cobblestone')})`
+behaviours/bringitem.js	`need a pickaxe to dig stone for the ${tool}`
 behaviours/castle.js	'guarded soil dig unavailable'
 behaviours/castle.js	'no safe route'
 behaviours/castle.js	'prep blocked: bed edge departure unavailable'
