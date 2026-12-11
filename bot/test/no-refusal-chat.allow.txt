@@ -154,7 +154,6 @@ llm-orders.js	`cannot add ${s.item}: depth limit ${BRING_DEPTH}`
 llm-orders.js	`cannot add ${s.item}: it is already the current goal; need one missing input of it, or ${playerRoot ? 'bring' : 'acquire'} it`
 llm-orders.js	`cannot start ${label(r.steps[0])}`
 llm-orders.js	`failed:partial ${cs.ran}/${cs.total} ${cs.step}, then ${failReason(result) || 'failed'}`
-llm-orders.js	`plan stopped at ${label(o.steps[o.i])}: ${why || 'failed'}`
 metrics.js	'Recovery menu (ef3 stuck episodes) by primitive, choice source and outcome (chosen|done|failed|gave-up)'
 metrics.js	'Sandboxed skill runs by skill and outcome (done|failed|skill-timeout|skill-error)'
 orders.js	"Can't find a way to my target"
