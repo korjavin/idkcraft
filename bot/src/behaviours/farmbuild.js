@@ -352,21 +352,23 @@ function feasible(facts, bot, ctx) {
       return SEED_NAMES.some((i) => countItems(bot, (x) => x === i) > 0) || !!require('./farm').seedTuft(bot, ctx)
     } catch (_) { return false }
   }
-  return !!((fb && fb.ordered) || (ctx.castle && ctx.castle.phase === 'complete')) && !woodless(facts)
+  return !!((fb && fb.ordered) || (ctx.castle && ctx.castle.phase === 'complete'))
 }
 
-// h0lo.52: the unbuilt farm's cells all need planks; with no logs or planks
-// in the pack it only fails no-planks, so gather (woodShort) runs first.
-function woodless(facts) {
-  return facts.planks === 0 && facts.logs === 0
-}
-
-// The farm is next in line but the pack has no wood: gather's chain entry.
+const WOOD_KINDS = new Set(['planks', 'door', 'fence', 'gate', 'chest', 'table'])
+// h0lo.52: the unbuilt farm's next cell needs planks and the pack has no
+// logs or planks: it would only fail no-planks, so gather runs first
+// (goal.js: farmbuild yields unless a held gather leaves the chest fallback).
 function woodShort(facts, bot, ctx) {
   const fb = ctx && ctx.farmBuild
-  return !!facts && !(fb && fb.built) && woodless(facts) &&
-    !!((fb && fb.ordered) || (ctx.castle && ctx.castle.phase === 'complete')) &&
-    facts.time === 'day' && !farmDeferred(ctx)
+  if (!facts || facts.planks !== 0 || facts.logs !== 0 || (fb && fb.built) || !feasible(facts, bot, ctx)) return false
+  try {
+    const plan = build.blueprintFor(fb)
+    const i = build.nextCellIdx(bot, fb, (fb.state && fb.state.buildSkip) || [], viewOf(ctx, fb))
+    if (i < 0) return false
+    const want = build.wantItem(plan[i])
+    returnWOOD_KINDS.has(plan[i].kind) && !bot.inventory.items().some((it) => want(it.name))
+  } catch (_) { return true } // no site yet: the barn is planks
 }
 
 // Gauge for the goal rate line: placed farm cells, or null with no farm.

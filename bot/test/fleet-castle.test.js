@@ -448,6 +448,8 @@ test('a later explicit farm survives duplicate broadcasts and a restart before i
   c.say(order)
   assert.equal(c.ctx.farmBuild.deferredForCastle, undefined)
   const resumed = client(names[0])
+  const rItems = resumed.bot.inventory.items()
+  resumed.bot.inventory.items = () => [...rItems, { name: 'oak_planks', count: 12 }] // h0lo.52
   assert.equal(resumed.restore().castle, 1)
   assert.equal(resumed.ctx.castle.fleetId, project)
   assert.deepEqual(resumed.ctx.farmBuild.at, { x: 0, y: 64, z: 0 })
@@ -488,6 +490,8 @@ test('the castle waits for the farm builder final and ignores its stale verdict'
 test('stop, park and forget retain the farm, and an addressed private castle leaves its priority alone', async t => {
   const { client } = setup(t)
   const c = client(names[0])
+  const items = c.bot.inventory.items()
+  c.bot.inventory.items = () => [...items, { name: 'oak_planks', count: 12 }] // h0lo.52: a woodless farmbuild yields to gather
   c.say('build farm')
   c.ctx.farmBuild.site = { x: 180, y: 64, z: 75 }
   c.say(order)

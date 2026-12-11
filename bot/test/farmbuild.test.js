@@ -502,14 +502,24 @@ describe('farmbuild step (qphv.1)', () => {
   })
 
   it('h0lo.52: no logs and no planks -> farmbuild infeasible, gather feasible; wood in pack restores it', () => {
-    const ctx = { castle: { phase: 'complete' }, home: { site: { x: 0, y: 64, z: 0 } } }
-    const dry = { time: 'day', planks: 0, logs: 0 }
-    assert.equal(farmbuild.feasible(dry, null, ctx), false)
-    assert.equal(farmbuild.woodShort(dry, null, ctx), true)
-    assert.equal(MENU.gather.feasible({ ...dry, home: 'built', maxPlanks: 0, sticks: 0, table: 1, door: 1 }, null, ctx), true)
-    const wet = { time: 'day', planks: 0, logs: 3 }
-    assert.equal(farmbuild.feasible(wet, null, ctx), true)
-    assert.equal(farmbuild.woodShort(wet, null, ctx), false)
+    const bot = mockBot(world())
+    bot.inventory.items = () => [] // empty pack: the next barn cell's item is missing
+    const ctx = {
+      farmBuild: { kind: 'farm', ordered: true, site: { x: 0, y: 64, z: 0, prep: [] } },
+      home: { site: { x: 0, y: 64, z: 0 }, chest: { x: 1, y: 64, z: 1 } },
+      chestLast: { home: { at: Date.now(), contents: { oak_planks: 200 } } }, // stocked chest: the stock cap alone would refuse gather
+    }
+    const dry = { time: 'day', planks: 0, logs: 0, home: 'built', maxPlanks: 0, sticks: 0, table: 1, door: 1 }
+    assert.equal(farmbuild.woodShort(dry, bot, ctx), true)
+    assert.equal(MENU.farmbuild.feasible(dry, bot, ctx), false)
+    assert.equal(MENU.gather.feasible(dry, bot, ctx), true)
+    const wet = { ...dry, logs: 3 }
+    assert.equal(farmbuild.woodShort(wet, bot, ctx), false)
+    assert.equal(MENU.farmbuild.feasible(wet, bot, ctx), true)
+    // a held gather failure leaves farmbuild feasible (chest fallback)
+    ctx.gather = { final: 'failed:no-trees', atLogs: 0 }
+    assert.equal(MENU.gather.feasible(dry, bot, ctx), false)
+    assert.equal(MENU.farmbuild.feasible(dry, bot, ctx), true)
   })
 
   it('is feasible by day for an ordered farm or a complete castle, never once built', () => {
