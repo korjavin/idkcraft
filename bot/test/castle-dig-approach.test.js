@@ -67,6 +67,39 @@ describe('castle dig-approach for unreachable cells', () => {
     } finally { console.log = orig }
   })
 
+  it('h0lo.42: repeated noPath in the access hold pillars up with carried scaffold, then ends the hold when it cannot', () => {
+    const st = { site: { ...SITE }, rot: 0, blueprintVersion: V, blocked: {} }
+    const cell = { x: SITE.x + 1, y: SITE.y + 10, z: SITE.z, kind: 'stone', idx: 9 }
+    const { bot } = stepBot()
+    let scaffold = 32
+    bot.inventory.items = () => scaffold ? [{ name: 'cobblestone', count: scaffold, type: 1 }] : []
+    const ctx = { castle: st, reachBuild: null }
+    const orig = console.log
+    const lines = []
+    console.log = (m) => lines.push(String(m))
+    try {
+      const now = Date.now()
+      ctx.castleFar = { idx: 9, dist: 10, minDist: 10, n: 0, build: true }
+      require('../src/reach').arm(ctx, cell, now)
+      for (let i = 0; i < 2; i++) { ctx.lastPathStatus = 'noPath'; castle.far(bot, ctx, st, cell, 4.5, now) }
+      assert.ok(!ctx.castleFar.pillar, 'two noPath still hold')
+      ctx.lastPathStatus = 'noPath'
+      assert.equal(castle.far(bot, ctx, st, cell, 4.5, now), true)
+      assert.ok(ctx.castleFar.pillar && ctx.recovery === ctx.castleFar.pillar, 'own pillar armed on the third noPath')
+      assert.match(lines.filter((l) => l.startsWith('approach ')).pop(), /action=access-pillar/)
+      // Out of scaffold: the pillar fails, the hold ends early (no 45 s wait), the ladder advances.
+      scaffold = 0
+      castle.far(bot, ctx, st, cell, 4.5, now)
+      assert.equal(ctx.recovery, null)
+      assert.ok(ctx.castleFar.pillarFail && !ctx.castleFar.pillar)
+      assert.ok(lines.some((l) => l.startsWith('castle access hold end')), lines.join('\n'))
+      assert.ok(ctx.castleFar.dig, 'dig-approach next, well inside the hold window')
+      ctx.lastPathStatus = 'success'
+      castle.far(bot, ctx, st, cell, 4.5, now)
+      assert.ok(!ctx.castleFar.step, 'spent hold stays closed: the dig ladder keeps its own retries')
+    } finally { console.log = orig }
+  })
+
   it('prep cut reached but out of reach: logs approach, escalates to the dig-approach (never an access build: own scaffold in the site is a new cut) (bot2 2026-11-18)', () => {
     const st = { site: { ...SITE }, rot: 0, blueprintVersion: V, blocked: {}, phase: 'prep' }
     const ctx = { castle: st }
