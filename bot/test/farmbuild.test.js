@@ -513,9 +513,15 @@ describe('farmbuild step (qphv.1)', () => {
     assert.equal(farmbuild.woodShort(dry, bot, ctx), true)
     assert.equal(MENU.farmbuild.feasible(dry, bot, ctx), false)
     assert.equal(MENU.gather.feasible(dry, bot, ctx), true)
-    const wet = { ...dry, logs: 3 }
+    // h0lo.57: a few planks short of the next cells is still short
+    bot.inventory.items = () => [{ name: 'oak_planks', count: 2 }]
+    const few = { ...dry, planks: 2 }
+    assert.equal(farmbuild.woodShort(few, bot, ctx), true)
+    bot.inventory.items = () => [{ name: 'oak_log', count: 8 }]
+    const wet = { ...dry, logs: 8 }
     assert.equal(farmbuild.woodShort(wet, bot, ctx), false)
     assert.equal(MENU.farmbuild.feasible(wet, bot, ctx), true)
+    bot.inventory.items = () => []
     // a held gather failure leaves farmbuild feasible (chest fallback)
     ctx.gather = { final: 'failed:no-trees', atLogs: 0 }
     assert.equal(MENU.gather.feasible(dry, bot, ctx), false)
@@ -637,6 +643,16 @@ describe('farm crop cycle and building blocks (qphv.2)', () => {
     w.set(tr.x, tr.y, tr.z, 'dirt')
     const after = await quiet(async () => { for (let t = 0; t < 20; t++) { farmbuild(bot, ctx); ctx.stepStatus = 'running'; await tick() } })
     assert.ok(!after.some((l) => l.startsWith('farm own-dug')), after.join('\n'))
+    assert.equal(ctx.farmBuild.built, true)
+    // h0lo.57: far away the site reads unloaded: never requeued, never feasible for that
+    const read = bot.blockAt
+    bot.blockAt = () => null
+    bot.entity.position = new Vec3(s.x + 300, 64, s.z)
+    ctx.farmBuild.cropAt = Date.now()
+    assert.equal(farmbuild.feasible({ time: 'day' }, bot, ctx), false)
+    const far = await quiet(async () => { for (let t = 0; t < 5; t++) { farmbuild(bot, ctx); ctx.stepStatus = 'running'; await tick() } })
+    bot.blockAt = read
+    assert.ok(!far.some((l) => l.startsWith('farm own-dug') || l.startsWith('farm progress')), far.join('\n'))
     assert.equal(ctx.farmBuild.built, true)
   })
 
