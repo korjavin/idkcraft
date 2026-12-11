@@ -840,11 +840,17 @@ it('h0lo.56: every field cell is worked from a stand outside the fence ring with
   const fb = { site: { x: 100, y: 64, z: 200 } }
   for (const c of PLAN.filter((c) => c.kind === 'farmland' || c.kind === 'water')) {
     const p = { x: 100 + c.dx, y: 64 + c.dy, z: 200 + c.dz }
-    const st = fieldStance(fb, p)
+    const st = fieldStance(fb, p, null, c.kind === 'water' ? 5 : 4)
     const dx = st.x - 100, dz = st.z - 200
     assert.ok(dx < FIELD.x0 || dx > FIELD.x1 || dz < FIELD.z0 || dz > FIELD.z1, `stance ${dx},${dz} for ${c.dx},${c.dz} is off the field`)
     assert.equal(st.y, 64)
     if (c.kind === 'farmland') assert.ok(Math.hypot(p.x + 0.5 - st.x - 0.5, p.y - st.y, p.z + 0.5 - st.z - 0.5) <= 4.5, `${c.dx},${c.dz} in reach`)
   }
   assert.equal(fieldStance(fb, { x: 100, y: 64, z: 200 }), null)
+  // a blocked nearest side falls to the next in-reach one, never back onto the field
+  const near = fieldStance(fb, { x: 125, y: 63, z: 204 })
+  const alt = fieldStance(fb, { x: 125, y: 63, z: 204 }, (s) => s.x !== near.x || s.z !== near.z)
+  assert.equal(near.x - 100, 27)
+  assert.equal(alt, null) // other sides are >4 away: the caller keeps its old goal
+  assert.ok(fieldStance(fb, { x: 121, y: 63, z: 203 }, (s) => s.z - 200 !== -1)) // (21,3): z side blocked -> x side at 4
 })

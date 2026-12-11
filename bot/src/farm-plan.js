@@ -82,8 +82,10 @@ function inFieldAt(fb, pos) {
 
 // h0lo.56: the stand just outside the fence ring, straight out from a field cell
 // on its nearest side (<=4 from any farmland cell, in reach), so farm work never
-// stands on tilled ground. Feet level; null off the field.
-function fieldStance(fb, pos) {
+// stands on tilled ground. Feet level; `ok(stand)` (footing check) tries the
+// next in-reach side; null off the field or with no standable side (callers
+// fall back to their old goal).
+function fieldStance(fb, pos, ok, maxD = 4) {
   const s = fb && fb.site
   if (!s || !pos) return null
   const dx = Math.floor(pos.x) - s.x, dz = Math.floor(pos.z) - s.z
@@ -91,9 +93,21 @@ function fieldStance(fb, pos) {
   const sides = [
     [FIELD.x0 - 1, dz, dx - FIELD.x0 + 1], [FIELD.x1 + 1, dz, FIELD.x1 + 1 - dx],
     [dx, FIELD.z0 - 1, dz - FIELD.z0 + 1], [dx, FIELD.z1 + 1, FIELD.z1 + 1 - dz],
-  ]
-  const [x, z] = sides.reduce((a, b) => (b[2] < a[2] ? b : a))
-  return { x: s.x + x, y: s.y, z: s.z + z }
+  ].sort((a, b) => a[2] - b[2])
+  for (const [x, z, d] of sides) {
+    if (d > maxD) break // farther is out of reach
+    const st = { x: s.x + x, y: s.y, z: s.z + z }
+    if (!ok || ok(st)) return st
+  }
+  return null
 }
 
-module.exports = { PLAN, W, D, DOOR, GATE, FIELD_GATE, WATER, BARN, PEN, FIELD, inField, protects, inFieldAt, fieldStance }
+// Footing for a stand: solid ground under, two free cells for the body.
+function standable(bot, st) {
+  const at = (dy) => { try { return bot.blockAt({ x: st.x, y: st.y + dy, z: st.z }) } catch (_) { return null } }
+  const below = at(-1), feet = at(0), head = at(1)
+  const free = (b) => b && b.boundingBox === 'empty'
+  return !!(below && below.boundingBox === 'block' && free(feet) && free(head))
+}
+
+module.exports = { PLAN, W, D, DOOR, GATE, FIELD_GATE, WATER, BARN, PEN, FIELD, inField, protects, inFieldAt, fieldStance, standable }

@@ -420,7 +420,8 @@ function cropTick(bot, ctx, fb) {
   }
   if (!SEED_NAMES.some((s) => n(s) > 0) && fromChest(bot, ctx, SEED_NAMES, 16) === 'running') return
   const w = abs(fb, blueprint.WATER.dx, 0, blueprint.WATER.dz)
-  const st = require('../farm-plan').fieldStance(fb, w) // h0lo.56: pull to the ring outside the field, not onto it
+  const fpl = require('../farm-plan')
+  const st = fpl.fieldStance(fb, w, (s) => fpl.standable(bot, s), 5) // h0lo.56: pull to the ring outside the field, not onto it
   const center = st ? new Vec3(st.x, st.y, st.z) : w
   // h0lo.33: a farm leg mid-walk (a tuft off the field) or a drop pickup finishes before the field pull
   const away = (ctx.farm?.walkKey || require('../loot').active(ctx)) && now - (fb.cropAt || 0) < 60000

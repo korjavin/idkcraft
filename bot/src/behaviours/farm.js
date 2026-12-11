@@ -30,6 +30,7 @@ function farmRadius(ctx) {
   try { return require('../vetoes').orderOwnsStep(ctx, 'farm') ? ORDER_RADIUS : FARM_RADIUS } catch (_) { return FARM_RADIUS }
 }
 const WALK_RANGE = 3 // GoalNear arrival range for till/plant/water/harvest/feed
+const SOIL_LEGS = new Set(['farm-harvest', 'farm-replant', 'farm-plant', 'farm-till']) // h0lo.56: crop/soil work only
 const REACH = 4.5 // interact reach: arrival this close works the block without another goal
 const WALK_STALL_TICKS = 10 // no-displacement ticks before a target is struck
 const UNREACHABLE_STRIKES = 3 // struck targets before failed:unreachable
@@ -323,7 +324,8 @@ function walkTo(bot, ctx, f, leg, p, range, goalRange) {
   if (!ctx || ctx.lastGoalKey !== gk) {
     // h0lo.56: a farm-field cell is worked from outside its fence ring, never from tilled ground
     // (exact stand: <=4 from the cell, so the REACH arrival above holds; the pour keeps its own goal)
-    const st = ctx && leg !== 'farm-water' && require('../farm-plan').fieldStance(ctx.farmBuild, cell)
+    const fpl = require('../farm-plan')
+    const st = ctx && SOIL_LEGS.has(leg) && fpl.fieldStance(ctx.farmBuild, cell, (s) => fpl.standable(bot, s))
     issueGoal(bot, ctx, st ? new goals.GoalBlock(st.x, st.y, st.z) : new goals.GoalNear(cell.x, cell.y, cell.z, gr), gk, false)
     f.walkKey = keyOf(cell)
     // Stall patience survives nearby re-targets within one leg (a strolling

@@ -1461,7 +1461,7 @@ function build(bot, ctx, target, state, acquireMaterial) {
     // outside is -z.
     try {
       // h0lo.56: farmland is tilled from outside the field ring, never from tilled ground
-      const st = cell.kind === 'farmland' ? require('../farm-plan').fieldStance(ctx.home, p) : null
+      const st = cell.kind === 'farmland' ? require('../farm-plan').fieldStance(ctx.home, p, (s) => require('../farm-plan').standable(bot, s)) : null
       const goal = st ? new goals.GoalBlock(st.x, st.y, st.z)
         : cell.kind === 'door' && ctx.home.v === 2
         ? new goals.GoalNearXZ(p.x, p.z - 2, 1)
