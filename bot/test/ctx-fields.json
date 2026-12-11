@@ -2221,8 +2221,16 @@
     ],
     "owner": "src/chat.js"
   },
+  "litter": {
+    "writers": [
+      "src/litter.js",
+      "src/memory.js"
+    ],
+    "owner": "src/litter.js"
+  },
   "placedByBot": {
     "writers": [
+      "src/litter.js",
       "src/behaviours/castle.js",
       "src/behaviours/util.js"
     ],
@@ -2230,6 +2238,7 @@
   },
   "placedNames": {
     "writers": [
+      "src/litter.js",
       "src/behaviours/util.js"
     ],
     "owner": "src/behaviours/util.js"
@@ -2260,6 +2269,7 @@
   },
   "progressMarks": {
     "writers": [
+      "src/behaviours/tidy.js",
       "src/behaviours/castle.js",
       "src/task.js"
     ],

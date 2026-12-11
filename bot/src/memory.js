@@ -541,7 +541,8 @@ function snapshot(bot, ctx, now) {
   // Farm (qphv.1): undefined for a ctx without one — save keeps the file's record.
   const farm = farmOf(ctx.farmBuild) || undefined
   const funProject = savedProject(ctx.funProject) || undefined
-  return { v: VERSION, world, savedAt: t, homes, resources: items, visited, danger: spots, follow, gear, castle, fleetCastle, sheep, flat, chests, foodChestRoutes, episodes, farm, funProject }
+  const litter = Array.isArray(ctx.litter) ? require('./litter').entriesOf(ctx.litter) : undefined
+  return { v: VERSION, world, savedAt: t, homes, resources: items, visited, danger: spots, follow, gear, castle, fleetCastle, sheep, flat, chests, foodChestRoutes, episodes, farm, funProject, litter }
 }
 
 // Gear ledger maps, sanitized both ways (own write, but a hand-edited
@@ -633,6 +634,7 @@ function save(bot, ctx, file, now) {
     if (doc.foodChestRoutes === undefined && prevRoutes.length) doc.foodChestRoutes = prevRoutes
     if (doc.farm === undefined && prev && prev.v === VERSION && prev.world === doc.world && farmOf(prev.farm)) doc.farm = farmOf(prev.farm)
     if (doc.funProject === undefined && prev && prev.v === VERSION && prev.world === doc.world) doc.funProject = savedProject(prev.funProject) || undefined
+    if (doc.litter === undefined && prev && prev.v === VERSION && prev.world === doc.world && Array.isArray(prev.litter)) doc.litter = prev.litter
     if (doc.episodes === undefined && prev && prev.v === VERSION && prev.world === doc.world && Array.isArray(prev.episodes)) doc.episodes = prev.episodes
     // Another world's flat would make main() rejoin an empty server forever
     // (hasFlat cannot check the world before login): replace that file.
@@ -700,6 +702,9 @@ function restore(bot, ctx, file, now) {
     // (the visited/danger pattern) — an empty list leaves ctx.chests
     // untouched, so nothing ever invents an empty array over one.
     ctx.foodChestRoutes = foodRoutes.fromDocument(doc, t)
+    // h0lo.64: the temporary-block ledger, merged under any fresh entries.
+    const litter = require('./litter').entriesOf(doc.litter)
+    if (litter.length) ctx.litter = litter.concat(Array.isArray(ctx.litter) ? ctx.litter : [])
     const chests = chestSpotsOf(doc.chests)
     if (chests.length) {
       // Older observations have no dimension provenance. They can supply

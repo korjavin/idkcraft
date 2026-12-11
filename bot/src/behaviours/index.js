@@ -43,6 +43,7 @@ const BEHAVIOURS = {
   foodRecovery: require('./food-recovery').run,
   chestSearch: require('./chestsearch'),
   reforest: require('./reforest'),
+  tidy: require('./tidy'),
   farm: require('./farm'),
   farmbuild: require('./farmbuild'),
   deliver: require('./deliver'),
