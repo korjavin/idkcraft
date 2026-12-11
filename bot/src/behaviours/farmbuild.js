@@ -367,7 +367,7 @@ function woodShort(facts, bot, ctx) {
     const i = build.nextCellIdx(bot, fb, (fb.state && fb.state.buildSkip) || [], viewOf(ctx, fb))
     if (i < 0) return false
     const want = build.wantItem(plan[i])
-    returnWOOD_KINDS.has(plan[i].kind) && !bot.inventory.items().some((it) => want(it.name))
+    return WOOD_KINDS.has(plan[i].kind) && !bot.inventory.items().some((it) => want(it.name))
   } catch (_) { return true } // no site yet: the barn is planks
 }
 
