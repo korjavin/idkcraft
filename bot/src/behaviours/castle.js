@@ -3538,6 +3538,7 @@ function repairYield(ctx, st, now) {
   try { console.log(`castle repair yield: no placement in ${Math.round(r.ms / 1000)}s of castle work, next goal for ${REPAIR_YIELD_MS / 60000} min`) } catch (_) { /* log best-effort */ }
   return true
 }
+function clearRepairYield(ctx) { ctx.castleRepairYieldUntil = 0; ctx.castleRepairIdle = null }
 function menuWord(bot, ctx, now, measure) {
   const st = ctx && ctx.castle
   if (!st || !st.site || typeof st.site.x !== 'number') return 'none'
@@ -6643,6 +6644,7 @@ module.exports.stowSpot = stowSpot
 module.exports.onDoorPath = onDoorPath
 module.exports.RECOVERY_HOOKS = RECOVERY_HOOKS
 module.exports.requeueRetired = requeueRetired
+module.exports.clearRepairYield = clearRepairYield
 module.exports.upkeepStats = upkeepStats
 module.exports.stepMove = stepMove
 module.exports.peek = peek // test seam: the arbiter's next cell (castle-scale resume)
