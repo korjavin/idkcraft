@@ -210,14 +210,20 @@ const RESUME_STALL_MS = 60000
 function resumeStalled(bot, ctx, now) {
   const s = st(ctx)
   const p = bot.entity.position
-  if (!s.rq || bot.targetDigBlock || Math.hypot(p.x - s.rq.x, p.z - s.rq.z) + Math.abs(p.y - s.rq.y) > MOVED) {
-    s.rq = { x: p.x, y: p.y, z: p.z, since: now }
+  const entry = ctx.castle.quarryEntrance
+  const r = s.rq
+  // Any gap (pause, repair, another owner) or a new entrance restarts the clock.
+  if (!r || r.entry !== entry || now - r.seen > 5000 || bot.targetDigBlock ||
+      Math.hypot(p.x - r.x, p.z - r.z) + Math.abs(p.y - r.y) > MOVED) {
+    s.rq = { x: p.x, y: p.y, z: p.z, entry, since: now, seen: now }
     return false
   }
-  if (now - s.rq.since < RESUME_STALL_MS) return false
-  log(`enclosed quarry return stalled ${Math.round((now - s.rq.since) / 1000)}s: retiring saved return`)
+  r.seen = now
+  if (now - r.since < RESUME_STALL_MS) return false
+  log(`enclosed quarry return stalled ${Math.round((now - r.since) / 1000)}s: retiring saved return`)
   s.rq = null
   require('./castle-quarry').retireSaved(bot, ctx)
+  temporaryEgress.terrain.clearWalk(bot, ctx)
   return true
 }
 
@@ -228,7 +234,6 @@ function tick(bot, ctx, now = Date.now(), resumeQuarry, skipLegacy = false) {
   if (repair !== null) return repair
   if (ctx.castle?.quarryEntrance && !shaftEgress.restoringAtFooting(bot, ctx) &&
       resumeQuarry?.(bot, ctx, now, () => !shaftEgress.reserved(bot, ctx))) return !resumeStalled(bot, ctx, now)
-  st(ctx).rq = null
   const quarry = temporaryEgress.retry(bot, ctx, now)
   if (quarry !== null) return quarry
   const shaft = shaftEgress.tick(bot, ctx, now, skipLegacy)

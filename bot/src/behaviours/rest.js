@@ -175,6 +175,7 @@ function rest(bot, ctx, target, state) {
   // new points past the executor wedge — no new logic here.
   if (target && target.position) {
     cancelInventoryWalk(bot, ctx)
+    ctx.restAnchorWalk = null
     roam(bot, ctx, target, state)
     return
   }
@@ -184,19 +185,24 @@ function rest(bot, ctx, target, state) {
   // h0lo.40: a rest walk that answered noPath (deck above the anchor, prod
   // 415x unreachable + 90 wedges) stands still here for a while instead of
   // re-issuing the same failing goal every tick.
+  // v2 only (v1 body out of scope); the hold binds to the anchor whose walk failed.
   const now = Date.now()
-  if (ctx.lastPathStatus === 'noPath' && /^roam(-back)?:/.test(String(ctx.lastGoalKey || ''))) {
-    ctx.restAnchorFail = { until: now + ANCHOR_HOLD_MS }
+  const v2 = process.env.BOT_BODY === 'baritone'
+  const sameAnchor = (a) => a && a.x === site.x && a.y === site.y && a.z === site.z
+  if (v2 && ctx.lastPathStatus === 'noPath' && sameAnchor(ctx.restAnchorWalk) &&
+      /^roam(-back)?:/.test(String(ctx.lastGoalKey || ''))) {
+    ctx.restAnchorFail = { x: site.x, y: site.y, z: site.z, until: now + ANCHOR_HOLD_MS }
     console.log(`rest anchor unreachable: standing ${ANCHOR_HOLD_MS / 1000}s`)
     ctx.lastPathStatus = 'none'
     ctx.lastGoalKey = null
   }
-  if (ctx.restAnchorFail && now < ctx.restAnchorFail.until) {
+  if (v2 && sameAnchor(ctx.restAnchorFail) && now < ctx.restAnchorFail.until) {
     if (bot.pathfinder.goal) require('./util').clearGoal(bot, ctx)
     ctx.idleWhy = 'rest:anchor-unreachable'
     return
   }
   const p = site && typeof site.floored === 'function' ? site : new Vec3(site.x, site.y, site.z)
+  ctx.restAnchorWalk = { x: site.x, y: site.y, z: site.z }
   roam(bot, ctx, { position: p }, state)
 }
 const ANCHOR_HOLD_MS = 5 * 60 * 1000

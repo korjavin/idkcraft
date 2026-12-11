@@ -477,7 +477,9 @@ describe('rest anchor noPath (h0lo.40)', () => {
     const bot = mockBot()
     const ctx = { lastGoalKey: '', home: { site: pos(100, 64, 100) } }
     const orig = console.log
+    const body = process.env.BOT_BODY
     console.log = () => {}
+    process.env.BOT_BODY = 'baritone'
     try {
       rest(bot, ctx, null, {})
       assert.equal(bot.calls.setGoal, 1)
@@ -489,6 +491,18 @@ describe('rest anchor noPath (h0lo.40)', () => {
       ctx.restAnchorFail.until = 0
       rest(bot, ctx, null, {})
       assert.equal(bot.calls.setGoal, 3, 'hold is bounded: walks again after it')
-    } finally { console.log = orig }
+      // a player-relative stroll failing is not the anchor's failure
+      ctx.restAnchorFail = null
+      rest(bot, ctx, { id: 7, username: 'P', position: pos(102, 64, 100) }, {})
+      ctx.lastPathStatus = 'noPath'
+      const n = bot.calls.setGoal
+      rest(bot, ctx, null, {})
+      assert.equal(ctx.restAnchorFail, null)
+      assert.ok(bot.calls.setGoal > n, 'anchor walk issued')
+    } finally {
+      console.log = orig
+      if (body === undefined) delete process.env.BOT_BODY
+      else process.env.BOT_BODY = body
+    }
   })
 })
