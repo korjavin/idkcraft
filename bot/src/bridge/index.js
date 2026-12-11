@@ -292,11 +292,13 @@ function nameForId(registry, kind, id) {
 // through) and break-banned (else Baritone just breaks the instabreak crop).
 // Baritone 1.18 has no walk-on avoid: bare farmland stays walkable.
 const FIELD_CROPS = ['wheat', 'carrots', 'potatoes', 'beetroots']
+// null = not a real Movements (no step list): emit nothing; else the baseline
+// is sent too, so a reconnect clears a stale crop avoid.
 const fieldGuardOn = (m) => {
   if (!Array.isArray(m.exclusionAreasStep)) return null
-  const fns = m.exclusionAreasStep.filter((fn) => fn && typeof fn.fieldGuard === 'function')
-  if (fns.length === 0) return null
-  return fns.some((fn) => { try { return !!fn.fieldGuard() } catch (_) { return false } })
+  return m.exclusionAreasStep.some((fn) => {
+    try { return !!(fn && typeof fn.fieldGuard === 'function' && fn.fieldGuard()) } catch (_) { return false }
+  })
 }
 
 function movementsToSettings(m, registry) {

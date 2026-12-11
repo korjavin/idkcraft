@@ -655,7 +655,8 @@ describe('Movements -> #set map', () => {
     on = false
     assert.deepEqual(movementsToSettings(m, REGISTRY), { blocksToAvoid: 'tripwire', blocksToDisallowBreaking: 'stone_bricks' })
     assert.deepEqual(movementsToSettings({ exclusionAreasStep: [step] }, REGISTRY), { blocksToAvoid: 'tripwire', blocksToDisallowBreaking: 'air' })
-    assert.deepEqual(movementsToSettings({ exclusionAreasStep: [() => 0] }, REGISTRY), {})
+    assert.deepEqual(movementsToSettings({ exclusionAreasStep: [() => 0] }, REGISTRY), { blocksToAvoid: 'tripwire', blocksToDisallowBreaking: 'air' })
+    assert.deepEqual(movementsToSettings({}, REGISTRY), {})
   })
 
   it('pushes on setMovements, diffs on setGoal, never storms', async () => {

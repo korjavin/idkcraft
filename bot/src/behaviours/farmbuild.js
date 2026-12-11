@@ -332,7 +332,9 @@ function run(bot, ctx) {
 // Pathfinder step cost over the field (qphv.2): walks go round the crops
 // where a path exists. One closure per movements object.
 // v2 (h0lo.56): the bridge reads fieldGuard() per goal and keeps Baritone off
-// the crops while the body is outside the field (inside, it must walk out).
+// the crops while the body is outside the field (inside, it must walk out)
+// and another step drives (crop tending walks to the water in the middle).
+// shortcut: farm work's own walks may still cross crops; route via the gate if prod still shows tramples.
 function guardField(bot, ctx) {
   const mov = bot && bot.pathfinder && bot.pathfinder.movements
   if (!mov || !Array.isArray(mov.exclusionAreasStep) || guarded.has(mov)) return
@@ -343,7 +345,7 @@ function guardField(bot, ctx) {
   fn.fieldGuard = () => {
     const fb = ctx.farmBuild
     const p = bot.entity && bot.entity.position
-    return !!(fb && fb.site && p && !blueprint.inFieldAt(fb, p))
+    return !!(fb && fb.site && p && ctx.step !== 'farmbuild' && !blueprint.inFieldAt(fb, p))
   }
   mov.exclusionAreasStep.push(fn)
 }
