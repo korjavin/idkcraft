@@ -3353,7 +3353,8 @@ function requeueRetired(bot, ctx, st, now) {
     // h0lo.44: fleet litter retired on one unreachable fail comes back after RETIRE_MS (never forever).
     const fleetLitter = st.fleetProject && e.why === 'unreachable' && upkeepKind(st, { idx: Number(i) }) === 'litter'
     if (Number(v) !== ver(st) || (c && done(bot, c)) || (!c && upkeepKind(st, { idx: Number(i) }) && !fleetLitter)) continue
-    const bound = RETIRED_PERMANENT_RE.test(String(e.why || '')) ? RETIRE_PERMANENT_MS : RETIRE_MS
+    // h0lo.47: each requeue of the same cell doubles its rest (10 min .. 160 min), never a 10-min churn forever.
+    const bound = (RETIRED_PERMANENT_RE.test(String(e.why || '')) ? RETIRE_PERMANENT_MS : RETIRE_MS) * 2 ** Math.min(e.requeues || 0, 4)
     // h0lo.46: a restored fleet kept-<block> retirement re-arms on the first scan after a restart (h0lo.45 fleet cells now clear it).
     if (firstScan && st.fleetProject && /^kept-/.test(String(e.why || ''))) { /* re-arm below */ } else if (typeof e.retiredAt !== 'number') { e.retiredAt = now; continue } // legacy/restored entry: the bound starts now
     else if (now - e.retiredAt < bound) continue
@@ -3362,6 +3363,7 @@ function requeueRetired(bot, ctx, st, now) {
     e.tries = 0
     delete e.prot
     delete e.retiredAt
+    e.requeues = (e.requeues || 0) + 1
     why[e.why] = (why[e.why] || 0) + 1
     n++
   }
@@ -3514,6 +3516,23 @@ function menuFact(bot, ctx, now = Date.now(), measure = readUntimed) {
   }
   return word
 }
+// h0lo.47: a complete castle's repair that lays nothing for REPAIR_IDLE_MS
+// of castle-step time yields ('done') for REPAIR_YIELD_MS, so the bot moves
+// on to house/farm/light instead of churning unreachable cells.
+const REPAIR_IDLE_MS = 5 * 60 * 1000
+const REPAIR_YIELD_MS = 15 * 60 * 1000
+function repairYield(ctx, st, now) {
+  if (st.phase !== 'complete') { ctx.castleRepairIdle = null; return false }
+  if (now < (ctx.castleRepairYieldUntil || 0)) return true
+  const done = st.progress ? st.progress.done : 0
+  const r = ctx.castleRepairIdle
+  if (!r || r.done !== done || ctx.step !== 'castle') { ctx.castleRepairIdle = { since: now, done }; return false }
+  if (now - r.since < REPAIR_IDLE_MS) return false
+  ctx.castleRepairIdle = null
+  ctx.castleRepairYieldUntil = now + REPAIR_YIELD_MS
+  try { console.log(`castle repair yield: no placement in ${Math.round((now - r.since) / 1000)}s, next goal for ${REPAIR_YIELD_MS / 60000} min`) } catch (_) { /* log best-effort */ }
+  return true
+}
 function menuWord(bot, ctx, now, measure) {
   const st = ctx && ctx.castle
   if (!st || !st.site || typeof st.site.x !== 'number') return 'none'
@@ -3555,6 +3574,7 @@ function menuWord(bot, ctx, now, measure) {
   // re-latch the same repair and re-run the failed fetch; a visit (a new
   // visitedAt) opens the next window.
   if (st.phase === 'complete' && ctx.tidyFetchSpent === (st.visitedAt || 0) && !nearSite(bot, st)) return tidyDue(st, now) ? 'tidy' : 'done'
+  if (repairYield(ctx, st, now)) return 'done'
   try {
     const loaded = measure('menu_site', () => {
       if (!siteLoaded(bot, st)) return false

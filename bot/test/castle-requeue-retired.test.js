@@ -77,6 +77,40 @@ describe('castle bounded retirement', () => {
       assert.equal(st.blocked[k].gapAt, now)
     } finally { console.log = orig }
   })
+  it('h0lo.47: a cell that re-fails unreachable after each requeue rests twice as long each time', () => {
+    const { bot, cells } = world()
+    const k = `2:${cells[0].idx}`
+    let now = Date.now()
+    const st = { site: { ...SITE }, rot: 0, blueprintVersion: V, blocked: { [k]: { tries: 1, why: 'unreachable', retired: true, retiredAt: now } } }
+    const ctx = {}
+    const orig = console.log
+    console.log = () => {}
+    try {
+      for (const mins of [10, 20, 40]) {
+        assert.equal(castle.requeueRetired(bot, ctx, st, now + (mins - 1) * 60 * 1000), 0, `still resting before ${mins} min`)
+        assert.equal(castle.requeueRetired(bot, ctx, st, now + mins * 60 * 1000 + 1), 1, `back after ${mins} min`)
+        now += mins * 60 * 1000 + 1
+        Object.assign(st.blocked[k], { retired: true, retiredAt: now }) // re-fails at once
+      }
+    } finally { console.log = orig }
+  })
+  it('h0lo.47: complete-castle repair with no placement for 5 min of castle step yields done', () => {
+    const { bot, cells } = world()
+    const now = Date.now()
+    const blocked = Object.fromEntries(cells.map((c) => [`2:${c.idx}`, { tries: 1, until: 0, why: 'unreachable', retired: false }]))
+    const ctx = { step: 'castle', castle: { site: { ...SITE }, rot: 0, blueprintVersion: V, phase: 'complete', visitedAt: now, blocked } }
+    const orig = console.log
+    console.log = () => {}
+    try {
+      castle.menuFact(bot, ctx, now - 1) // first read stamps progress
+      assert.notEqual(castle.menuFact(bot, ctx, now), 'done')
+      ctx.castle.visitedAt = now + 2 * 60 * 1000
+      assert.notEqual(castle.menuFact(bot, ctx, now + 2 * 60 * 1000), 'done')
+      ctx.castle.visitedAt = now + 5 * 60 * 1000 + 1
+      assert.equal(castle.menuFact(bot, ctx, now + 5 * 60 * 1000 + 1), 'done', 'yields to the next goal')
+      assert.equal(castle.menuFact(bot, ctx, now + 10 * 60 * 1000), 'done', 'and stays yielded')
+    } finally { console.log = orig }
+  })
   it('skipped upkeep entries (litter/fill) stay skipped past the bound; only castle repair reopens them', () => {
     const { bot } = world()
     const now = Date.now()
