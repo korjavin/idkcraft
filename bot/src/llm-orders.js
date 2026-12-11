@@ -61,6 +61,12 @@ function missWhy(bot, ctx, o, s) {
     return null
   }
 }
+// h0lo.71: stepWhy answers that mean the step's goal is already true.
+const SATISFIED = /^(both beds are in|kit complete|stock full|no material owed|already inside|already at the site)$/
+function satisfied(result) {
+  const why = failReason(result)
+  return typeof why === 'string' && SATISFIED.test(why)
+}
 
 // LLM activity chooser (idkcraft-qxql.10): at a nothing-useful FSM pick the
 // bot asks the model for 1-3 steps of useful work over the work whitelist.
@@ -804,10 +810,14 @@ function installPlan(bot, ctx, req, steps, say) {
   // chooser (by 'self') and peer chatter (never installed) are not
   // player-issued, and llmAsk never fires for peer bots (chat.js).
   const playerIssued = typeof req.by === 'string' && req.by !== '' && req.by !== 'self'
-  ctx.llmOrder = { text: String(req.text).slice(0, 200), by: req.by, ticker: req.ticker, feed: req.feed, steps, i: 0, cur: null, at: Date.now(), feeding: false, explicit: !!req.explicit || playerIssued, choose: !!req.choose }
-  if (req.bringGoal) ctx.llmOrder.bringGoal = { ...req.bringGoal, history: [], rounds: 1, stack: [{ item: req.bringGoal.item, count: req.bringGoal.remaining }] }
+  ctx.llmOrder = { text: String(req.text).slice(0, 200), by: req.by, ticker: req.ticker, feed: req.feed, steps, i: 0, cur: null, at: Date.now(), feeding: false, explicit: !!req.explicit || playerIssued, choose: !!req.choose, n0: steps.length, doneN: 0, failN: 0 }
+  if (req.bringGoal) {
+    ctx.llmOrder.bringGoal = { ...req.bringGoal, history: [], rounds: 1, stack: [{ item: req.bringGoal.item, count: req.bringGoal.remaining }], total: req.bringGoal.remaining }
+    ctx.llmOrder.bringRoot = ctx.llmOrder.bringGoal // outlives the bringGoal drop, for the final count line
+  }
   const line = `plan: ${steps.map(label).join(', then ')}`.slice(0, 250)
-  if (typeof say === 'function') say(line)
+  if (req.choose) console.log(`llm order chooser ${line}`) // h0lo.71: chooser plans never chat
+  else if (typeof say === 'function') say(line)
   else { try { bot.chat(line) } catch (_) { /* chat best-effort */ } }
   return true
 }
@@ -975,9 +985,63 @@ function end(bot, ctx, o, result) {
   if (ctx.llmOrder === o) ctx.llmOrder = null
   const why = failReason(result)
   if (result === 'done' && o.bringGoal && o.bringGoal.self) unparkTask(ctx, o)
+  // h0lo.71: a chooser plan that failed puts its candidates on the episode's
+  // tried list, so the stall round picks the next row; it never chats.
+  if (o.choose) {
+    const ep = why !== null && ctx.llmChooseEp
+    if (ep && Array.isArray(ep.tried)) {
+      for (const st of o.steps || []) {
+        const id = st.step === 'acquire' ? `need_${st.item}` : st.step
+        if (!ep.tried.includes(id)) ep.tried.push(id)
+      }
+    }
+    return
+  }
   if (result === 'done' && o.bringGoal && !o.bringGoal.self) chatStep(bot, ctx, `attempted to toss ${o.bringGoal.item} near ${o.by}; pickup not verified`)
-  else if (result === 'done') chatStep(bot, ctx, `done: ${o.text}`.slice(0, 250))
-  else if (why !== null) chatStep(bot, ctx, `plan stopped at ${label(o.steps[o.i])}: ${why || 'failed'}`.slice(0, 250))
+  else if (result === 'done' && !(o.failN > 0)) chatStep(bot, ctx, `done: ${o.text}`.slice(0, 250))
+  else if (result === 'done' || why !== null) chatStep(bot, ctx, countLine(o).slice(0, 250))
+}
+
+// h0lo.71: the owner hears what was achieved, in numbers, not why it stopped.
+function countLine(o) {
+  const r = o.bringRoot
+  if (r && r.total > 0) return `${o.text}: got ${Math.max(0, r.total - Math.max(0, r.remaining))}/${r.total} ${r.item}`
+  const cs = o.steps && o.steps[o.i]
+  const part = cs && cs.ran > 0 ? `, ${cs.step} ${cs.ran}/${cs.total}` : o.partial ? `, ${o.partial}` : ''
+  return `${o.text}: ${o.doneN | 0}/${Math.max(o.n0 | 0, (o.doneN | 0) + 1)} steps done${part}`
+}
+
+// h0lo.71: a failed or unstartable step never ends the plan by itself. A
+// satisfied one counts done; an owner work step gets one more try; then it
+// is skipped and re-checked once after the last step. A bring goal keeps
+// its replan path (end -> replanBring).
+function skipStep(bot, ctx, o, s, result) {
+  if (o.bringGoal) return end(bot, ctx, o, result)
+  release(ctx, o)
+  if (satisfied(result)) {
+    console.log(`llm order step satisfied ${label(s)} why=${failReason(result)}`)
+    o.doneN = (o.doneN | 0) + 1
+  } else if (!o.choose && !s.retried && !s.recheck && !ORDER_STEPS[s.step] && !(s.fails > 0)) {
+    s.retried = true
+    ctx.taskPlanStep = s.step
+    pinArgs(ctx, o, s)
+    o.cur = { at: Date.now(), gen: stepGen(ctx), seen: false, status: null, miss: 0, led: false }
+    console.log(`llm order step retry ${s.step} why=${result}`)
+    return
+  } else {
+    o.lastFail = result
+    if (s.ran > 0) o.partial = `${s.step} ${s.ran}/${s.total}`
+    // An order step's refusal already chatted its reply, a counted step spent
+    // its retries: no re-check.
+    if (s.recheck || ORDER_STEPS[s.step] || s.fails > 0) o.failN = (o.failN | 0) + 1
+    else (o.skipped = o.skipped || []).push({ ...s, recheck: true, doneAt: o.doneN | 0 })
+    console.log(`llm order step skip ${label(s)} why=${result}${s.recheck ? ' final' : ''}`)
+  }
+  o.i++
+  o.cur = null
+  // The next step (or the plan's end) this tick, so a chooser hands the body
+  // back at once. Bounded: every skip advances o.i, re-checks never re-queue.
+  if (ctx.llmOrder === o) tick(bot, ctx, Date.now())
 }
 
 // a5xy: a self need solved = the stall's blocker is gone; clear the
@@ -1059,7 +1123,7 @@ function replanBring(bot, ctx, o, observation, { currentGoalSelfNeed = false } =
     }
     o.steps = r.steps
     o.i = 0
-    try { bot.chat(`trying: ${r.steps.map(label).join(', then ')}`.slice(0, 250)) } catch (_) { /* best effort */ }
+    if (!o.choose) try { bot.chat(`trying:${r.steps.map(label).join(', then ')}`.slice(0, 250)) } catch (_) { /* best effort */ }
   })()
 }
 
@@ -1123,7 +1187,7 @@ function startStep(bot, ctx, o, s, now) {
     return
   }
   o.waitAt = null
-  if (o.choose && !order && !candidateFeasible(bot, ctx, s)) return end(bot, ctx, o, missWhy(bot, ctx, o, s) || 'failed:not possible now')
+  if (o.choose && !order && !candidateFeasible(bot, ctx, s)) return skipStep(bot, ctx, o, s, missWhy(bot, ctx, o, s) || 'failed:not possible now')
   o.cur = { at: now, gen: stepGen(ctx), seen: false, status: null, miss: 0, led: false }
   if (order) {
     if (o.bringGoal && s.step === 'bring') o.bringGoal.rootAttempted = true
@@ -1163,7 +1227,7 @@ function startStep(bot, ctx, o, s, now) {
       // deep, nothing to share). o.cur dropped first: end() must not
       // release the unrelated order that may be running.
       o.cur = null
-      return end(bot, ctx, o, 'failed:refused')
+      return skipStep(bot, ctx, o, s, 'failed:refused')
     }
     if (ctx.pendingSearch && ctx.pendingSearch !== before.ps) o.cur.search = ctx.pendingSearch
     if (ctx.lead) o.cur.led = true
@@ -1197,7 +1261,18 @@ function tick(bot, ctx, now = Date.now()) {
   }
   if (o.replanning) return
   const s = o.steps[o.i]
-  if (!s) return o.bringGoal ? replanBring(bot, ctx, o, 'steps ended without a confirmed toss') : end(bot, ctx, o, 'done')
+  if (!s) {
+    if (o.bringGoal) return replanBring(bot, ctx, o, 'steps ended without a confirmed toss')
+    // h0lo.71: a skipped step gets one re-check, once a later step got done
+    // (that work may have unblocked it); nothing done since = nothing changed.
+    const again = (o.skipped || []).filter((x) => (o.doneN | 0) > x.doneAt)
+    o.skipped = null
+    if (again.length) {
+      o.steps.push(...again)
+      return tick(bot, ctx, now)
+    }
+    return end(bot, ctx, o, o.doneN > 0 || !o.lastFail ? 'done' : o.lastFail)
+  }
   if (!o.cur) return startStep(bot, ctx, o, s, now)
   const c = o.cur
   if (ctx.paused) return end(bot, ctx, o, 'stop')
@@ -1215,7 +1290,7 @@ function tick(bot, ctx, now = Date.now()) {
     return
   }
   if (!c.held && now - c.at > STEP_MS) return end(bot, ctx, o, 'failed:timeout')
-  const next = () => { o.i++; o.cur = null; dropArgs(ctx) }
+  const next = () => { o.doneN = (o.doneN | 0) + 1; o.i++; o.cur = null; dropArgs(ctx) }
   // 5v4f-general: a work-step count N runs the step N times (owner prod:
   // "reforest 10" did one cycle and stopped; "counter should work for
   // almost any command"). Order steps (bring/find/flat) own their count
@@ -1247,7 +1322,7 @@ function tick(bot, ctx, now = Date.now()) {
         return
       }
     } catch (_) { /* fall through to end */ }
-    end(bot, ctx, o, why)
+    skipStep(bot, ctx, o, s, why)
   }
   const doneStep = () => {
     try { if (s) s.fails = 0 } catch (_) { /* best-effort */ }
@@ -1291,7 +1366,7 @@ function tick(bot, ctx, now = Date.now()) {
       if (o.bringGoal.remaining <= 0) return end(bot, ctx, o, 'done')
       return replanBring(bot, ctx, o, `inventory decreased by ${tossed}; ${o.bringGoal.remaining} still needed, pickup unverified`)
     }
-    return r === 'done' ? next() : end(bot, ctx, o, r)
+    return r === 'done' ? next() : r === 'failed:refused' ? skipStep(bot, ctx, o, s, r) : end(bot, ctx, o, r)
   }
   if (!ctx.work) return end(bot, ctx, o, 'mode')
   const ours = ctx.step === s.step && (stepGen(ctx) !== c.gen || !isFinished(ctx.stepStatus))
@@ -1313,7 +1388,7 @@ function tick(bot, ctx, now = Date.now()) {
     return
   }
   if (c.held) {
-    if (o.choose && !candidateFeasible(bot, ctx, s)) return end(bot, ctx, o, missWhy(bot, ctx, o, s) || 'failed:not possible now')
+    if (o.choose && !candidateFeasible(bot, ctx, s)) return skipStep(bot, ctx, o, s, missWhy(bot, ctx, o, s) || 'failed:not possible now')
     c.held = false
     c.at = now
     c.gen = stepGen(ctx)

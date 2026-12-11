@@ -471,7 +471,7 @@ describe('llm orders: flag on', () => {
       assert.equal(ctx.llmOrder, null)
       assert.ok(!ctx.bring)
       assert.equal(calls.length, 5)
-      assert.ok(bot.lines.some((line) => line.includes('no progress')))
+      assert.ok(bot.lines.includes('bring me torch 1: got 0/1 torch'), String(bot.lines)) // h0lo.71: counts, not the reason
     } finally {
       if (prev === undefined) delete process.env.BOT_BODY
       else process.env.BOT_BODY = prev
@@ -496,7 +496,7 @@ describe('llm orders: flag on', () => {
       }
       assert.equal(ctx.llmOrder, null)
       assert.equal(calls.length, 3)
-      assert.ok(bot.lines.some((line) => line.includes('no progress')))
+      assert.ok(bot.lines.includes('bring me coal 1: got 0/1 coal'), String(bot.lines))
     } finally {
       if (prev === undefined) delete process.env.BOT_BODY
       else process.env.BOT_BODY = prev
@@ -517,7 +517,7 @@ describe('llm orders: flag on', () => {
       for (let i = 0; i < 12; i++) { items[1].count++; llmOrders.tick(bot, ctx); await flush() }
       assert.equal(ctx.llmOrder, null)
       assert.equal(calls.length, 12)
-      assert.ok(bot.lines.some((line) => line.includes('replan limit')))
+      assert.ok(bot.lines.includes('bring me torch 1: got 0/1 torch'), String(bot.lines))
     } finally {
       if (prev === undefined) delete process.env.BOT_BODY
       else process.env.BOT_BODY = prev
@@ -765,7 +765,7 @@ describe('llm orders: flag on', () => {
     assert.ok(ctx.llmOrder, 'second failure retries')
     fail()
     assert.equal(ctx.llmOrder, null, 'count spent: honest stop')
-    assert.ok(bot.lines.some((l) => l.startsWith('plan stopped at light')), String(bot.lines))
+    assert.ok(bot.lines.includes('light it three times: 0/1 steps done'), String(bot.lines))
     assert.ok(!bot.lines.some((l) => l.startsWith('done:')), 'never claims done')
   })
 
@@ -793,11 +793,11 @@ describe('llm orders: flag on', () => {
     assert.ok(ctx.llmOrder, 'a failure with count left retries')
     run('failed:not possible now')
     assert.equal(ctx.llmOrder, null, 'count spent')
-    assert.ok(bot.lines.some((l) => l.includes('partial 1/3 light')), String(bot.lines))
+    assert.ok(bot.lines.includes('light it three times: 0/1 steps done, light 1/3'), String(bot.lines))
     assert.ok(!bot.lines.some((l) => l.startsWith('done:')), 'never claims done')
   })
 
-  it('an order step that fails or is cancelled stops the plan, never counts as done', async () => {
+  it('a refused order step is skipped and the plan goes on; a cancelled one stops it; neither counts done (h0lo.71)', async () => {
     for (const [endIt, why] of [[(bot, ctx) => bringbase.refuse(bot, ctx, 'could not find torch'), 'refused'], [(bot, ctx) => { ctx.bring = null }, 'cancelled']]) {
       const bot = mockBot([{ name: 'torch', count: 8 }])
       const ticker = tickerFor(bot)
@@ -809,8 +809,14 @@ describe('llm orders: flag on', () => {
       assert.ok(ctx.bring)
       endIt(bot, ctx)
       llmOrders.tick(bot, ctx)
+      if (why === 'refused') {
+        assert.ok(ctx.llmOrder, 'refused: the next step runs')
+        assert.equal(ctx.taskPlanStep, 'light')
+        assert.equal(ctx.llmOrder.doneN, 0, 'the refused bring never counts done')
+        continue
+      }
       assert.equal(ctx.llmOrder, null, why)
-      assert.ok(bot.lines.includes(`plan stopped at bring torch 8: ${why}`), String(bot.lines))
+      assert.ok(bot.lines.includes('torches then light the house: 0/2 steps done'), String(bot.lines))
       assert.notEqual(ctx.taskPlanStep, 'light')
     }
   })
@@ -831,7 +837,7 @@ describe('llm orders: flag on', () => {
       assert.ok(!ctx.taskPlanStep, 'no pin while sheltering at night')
       assert.equal(ctx.llmOrder.cur, null)
       llmOrders.tick(bot, ctx, Date.now() + llmOrders.STEP_MS + 1000)
-      assert.ok(bot.lines.includes('plan stopped at light: timeout'), 'the unpinned wait is bounded too')
+      assert.ok(bot.lines.includes('light up the house: 0/1 steps done'), 'the unpinned wait is bounded too')
     } finally {
       goal.goalFacts = origFacts
     }
@@ -879,7 +885,7 @@ describe('llm orders: flag on', () => {
       llmOrders.tick(bot, c)
       llmOrders.tick(bot, c)
       assert.equal(c.llmOrder, null)
-      assert.ok(bot.lines.includes(arrive ? 'done: where is iron' : 'plan stopped at find iron_ore: refused'), String(bot.lines))
+      assert.ok(bot.lines.includes(arrive ? 'done: where is iron' : 'where is iron: 0/1 steps done'), String(bot.lines))
     }
   })
 
@@ -976,7 +982,7 @@ describe('llm orders: flag on', () => {
     await flush()
     llmOrders.tick(bot, ctx)
     assert.equal(ctx.llmOrder, null)
-    assert.ok(bot.lines.includes('plan stopped at bring zzz_thing 1: refused'), String(bot.lines))
+    assert.ok(bot.lines.some((l) => l.endsWith(': 0/1 steps done')), String(bot.lines))
     assert.equal(ctx.bring, own, 'the unrelated bring keeps running')
   })
 
@@ -1060,13 +1066,13 @@ describe('llm orders: flag on', () => {
     answer = '{"plan":[{"step":"light"}]}'
     handleChat(bot, ticker, 'P', 'light up the house')
     await flush()
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 12; i++) { // h0lo.71: one retry and one re-check before the end
       llmOrders.tick(bot, ctx)
       ctx.taskPlanStep = null // consumed, step infeasible: the menu picked something else
     }
     assert.equal(ctx.llmOrder, null)
     // m06g: the miss chats the step's own why, not the generic line.
-    assert.ok(bot.lines.includes('plan stopped at light: no home site'), String(bot.lines))
+    assert.ok(bot.lines.includes('light up the house: 0/1 steps done'), String(bot.lines)) // h0lo.71: counts, not the why
   })
 
   it('a reforest miss names the real cause, never the generic line (idkcraft-m06g)', async () => {
@@ -1077,13 +1083,13 @@ describe('llm orders: flag on', () => {
     // refuses synchronously), so the executive miss rides `do reforest`.
     handleChat(bot, ticker, 'P', 'do reforest')
     await flush()
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 12; i++) {
       llmOrders.tick(bot, ctx)
       ctx.taskPlanStep = null // the arbiter never picks it: no leaves near
     }
     assert.equal(ctx.llmOrder, null)
-    const stopped = bot.lines.find((l) => l.startsWith('plan stopped at reforest'))
-    assert.ok(stopped && !stopped.includes('not possible now'), String(bot.lines))
+    assert.ok(bot.lines.includes('do reforest: 0/1 steps done'), String(bot.lines))
+    assert.ok(!bot.lines.some((l) => l.includes('not possible now')), String(bot.lines))
   })
 
   it('chatter answered with an empty plan stays silent', async () => {
@@ -1122,7 +1128,7 @@ describe('llm orders: flag on', () => {
     await flush()
     assert.equal(calls.length, 1)
     assert.ok(bot.lines.includes('unknown item: zzz_thing'), String(bot.lines))
-    assert.ok(bot.lines.includes('plan stopped at bring zzz_thing 1: refused'), String(bot.lines))
+    assert.ok(bot.lines.some((l) => l.endsWith(': 0/1 steps done')), String(bot.lines))
     assert.equal(bot._tickerCtx.llmOrder, null)
   })
 
@@ -1688,7 +1694,7 @@ describe('llm orders: real-model bring reply shapes (vf8e.25.5)', () => {
       assert.equal(ctx.llmOrder, null)
       assert.equal(ctx.bring, null)
       assert.equal(calls.length, 9)
-      assert.ok(bot.lines.some((line) => line.includes('no progress')))
+      assert.ok(bot.lines.some((line) => line.endsWith(': got 0/4 torch')), String(bot.lines))
       assert.ok(!bot.lines.some((line) => line.includes('pickup not verified')))
     }))
   }
@@ -1928,5 +1934,75 @@ describe('llm orders: current-goal context (vf8e.25.6)', () => {
       if (prev === undefined) delete process.env.BOT_BODY
       else process.env.BOT_BODY = prev
     }
+  })
+})
+
+// h0lo.71 (owner 2026-12-11: "I don't want to hear why they can't do
+// something"): a satisfied step counts done, an infeasible one is skipped and
+// re-checked, chooser plans never chat, owner lines report counts.
+describe('llm orders: satisfied/infeasible steps never stop the plan (h0lo.71)', () => {
+  const goal = require('../src/goal')
+  let kept
+  beforeEach(() => { kept = { why: goal.stepWhy, light: goal.MENU.light.feasible, gather: goal.MENU.gather.feasible } })
+  afterEach(() => { goal.stepWhy = kept.why; goal.MENU.light.feasible = kept.light; goal.MENU.gather.feasible = kept.gather })
+  const owner = (bot, ctx, steps, text) => llmOrders.installPlan(bot, ctx, { text, by: 'P', ticker: null, feed: null, explicit: true }, steps, () => {})
+  const chooser = (bot, ctx, steps) => llmOrders.installPlan(bot, ctx, { text: 'choose work: no-order', by: 'self', ticker: null, feed: null, explicit: false, choose: true }, steps, (l) => bot.chat(l))
+  const runDone = (bot, ctx, step) => {
+    ctx.taskPlanStep = null
+    ctx.step = step
+    ctx.stepStatus = 'running'
+    ctx.stepGen = (ctx.stepGen | 0) + 1
+    llmOrders.tick(bot, ctx)
+    ctx.stepStatus = 'done'
+    llmOrders.tick(bot, ctx)
+  }
+
+  it('[beds, light] with both beds placed: beds counts done, light runs, no plan-stopped chat', () => {
+    const bot = mockBot()
+    const ctx = { work: true }
+    goal.stepWhy = (step) => step === 'beds' ? 'beds: both beds are in' : `${step}: not feasible`
+    owner(bot, ctx, [{ step: 'beds' }, { step: 'light' }], 'beds and light')
+    for (let i = 0; i < 4 && ctx.llmOrder.i === 0; i++) {
+      llmOrders.tick(bot, ctx)
+      ctx.taskPlanStep = null // the arbiter has nothing to do for beds
+    }
+    llmOrders.tick(bot, ctx)
+    assert.equal(ctx.taskPlanStep, 'light')
+    assert.equal(ctx.llmOrder.doneN, 1, 'satisfied beds counted done')
+    runDone(bot, ctx, 'light')
+    llmOrders.tick(bot, ctx)
+    assert.equal(ctx.llmOrder, null)
+    assert.ok(!bot.lines.some((l) => l.startsWith('plan stopped')), String(bot.lines))
+    assert.ok(bot.lines.includes('done: beds and light'), String(bot.lines))
+  })
+
+  it('chooser [light infeasible, gather feasible]: gather runs, light re-checked after, zero chat', () => {
+    const bot = mockBot()
+    const ctx = { work: true }
+    let lightAsked = 0
+    goal.MENU.light.feasible = () => { lightAsked++; return false }
+    goal.MENU.gather.feasible = () => true
+    chooser(bot, ctx, [{ step: 'light' }, { step: 'gather' }])
+    llmOrders.tick(bot, ctx)
+    assert.equal(ctx.taskPlanStep, 'gather', 'the infeasible light is skipped the same tick')
+    const before = lightAsked
+    runDone(bot, ctx, 'gather')
+    llmOrders.tick(bot, ctx) // steps exhausted -> the skipped light gets its re-check
+    assert.ok(lightAsked > before, 'light re-checked after gather')
+    assert.equal(ctx.llmOrder, null)
+    assert.deepEqual(bot.lines, [])
+  })
+
+  it('a chooser plan ending in failure: zero chat, body back the same tick, candidates tried', () => {
+    const bot = mockBot()
+    const ctx = { work: true, llmChooseEp: { tried: [] } }
+    goal.MENU.light.feasible = () => false
+    goal.MENU.gather.feasible = () => false
+    chooser(bot, ctx, [{ step: 'light' }, { step: 'gather' }])
+    llmOrders.tick(bot, ctx)
+    assert.equal(ctx.llmOrder, null, 'ended in one tick')
+    assert.ok(!ctx.taskPlanStep, 'no pin: the arbiter owns the body')
+    assert.deepEqual(bot.lines, [])
+    assert.deepEqual(ctx.llmChooseEp.tried, ['light', 'gather'])
   })
 })
