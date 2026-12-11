@@ -8,6 +8,8 @@ const stuck = require('../stuck')
 const { goals } = require('mineflayer-pathfinder')
 const { failReason, stepFailed, stepGen } = require('../step')
 const { voxelSlice, LEGEND } = require('../stall-state')
+const litter = require('../litter')
+const { natural } = require('./util')
 
 const MAX_CALLS = 1
 const NOPATH_TICKS = 10
@@ -46,19 +48,27 @@ function state(ctx) {
   if (!s) { s = { trials: new Map(), nopath: 0, goal: null, episode: null }; sessions.set(ctx, s) }
   return s
 }
-function goalPos(g) {
-  return g && !g.mine && [g.x, g.y, g.z].every(Number.isFinite) ? floor(g) : null
+// An XZ-only goal (flat travel, an unloaded castle entrance) takes the feet height.
+function goalPos(g, bot) {
+  const y = Number.isFinite(g?.y) ? g.y : bot?.entity?.position?.y
+  return g && !g.mine && [g.x, y, g.z].every(Number.isFinite) ? floor({ x: g.x, y, z: g.z }) : null
 }
 function dimension(bot) { return bot.game?.dimension }
+// h0lo.73: owner orders run the same ladder; the order name stands in for the step.
+function orderStep(ctx) {
+  return ctx.comehome ? 'comehome' : ctx.gocastle ? 'gocastle' : ctx.lead ? 'lead' : ctx.bring ? 'bring'
+    : ctx.flat && !ctx.flat.parked ? 'flat' : null
+}
+function stepOf(ctx) { return orderStep(ctx) || ctx.step }
 function blocked(ctx) {
-  return !ctx.work || ctx.paused || ctx.lead || ctx.bring || ctx.comehome || ctx.gocastle || (ctx.flat && !ctx.flat.parked) ||
+  return (!ctx.work && !orderStep(ctx)) || ctx.paused ||
     ctx.inShelter || ctx.breath || quarryBusy(ctx) || ctx.lastDecision?.action === 'fight'
 }
 function quarryBusy(ctx) {
   return !!(ctx.castleFetchMine || ctx.castleFetch?.quarryTrip?.mode || require('../castle-quarry').supplyApproachActive(ctx))
 }
 function sameStep(bot, ctx, ep) {
-  return !ep.cancelled && !blocked(ctx) && ctx.step === ep.step && stepGen(ctx) === ep.gen && dimension(bot) === ep.dimension
+  return !ep.cancelled && !blocked(ctx) && stepOf(ctx) === ep.step && stepGen(ctx) === ep.gen && dimension(bot) === ep.dimension
 }
 function live(bot, ctx, ep) {
   return sameStep(bot, ctx, ep) && (!bot.pathfinder.goal || bot.pathfinder.goal === ep.goal)
@@ -71,11 +81,12 @@ function trialFor(bot, ctx, s, goal, now) {
     s.dimension = dimension(bot)
     s.trials.clear()
   }
-  const id = `${ctx.step}:${key(goal)}`
+  const id = `${stepOf(ctx)}:${key(goal)}`
   let t = s.trials.get(id)
-  if (!t || (!t.sent && now - t.at >= COOLDOWN_MS)) {
+  const order = orderStep(ctx) ? ctx[orderStep(ctx)] : null // a reissued order gets a fresh budget
+  if (!t || t.order !== order || (!t.sent && now - t.at >= COOLDOWN_MS)) {
     if (s.trials.size >= 24) s.trials.delete(s.trials.keys().next().value)
-    t = { attempts: new Map(), at: now }
+    t = { attempts: new Map(), at: now, order }
     s.trials.set(id, t)
   }
   return t
@@ -84,6 +95,7 @@ function end(bot, ctx, s, ep, outcome) {
   if (s.episode !== ep) return
   ep.cancelled = true
   ctx.unstickLadder = false
+  ctx.unstickRestore = false
   s.episode = null
   s.nopath = 0
   ctx.unstickNoEdit = false
@@ -112,7 +124,7 @@ function suspend(bot, ctx) {
 // Called only when the normal noPath reaction actually drops this goal.
 // The first such verdict goes back to ordinary work to try a different path.
 function noteUnreachable(bot, ctx, goal) {
-  const target = goalPos(goal)
+  const target = goalPos(goal, bot)
   if (!on() || !target || !bot.entity || blocked(ctx)) return
   const s = state(ctx)
   trialFor(bot, ctx, s, target, Date.now()).pathFailed = true
@@ -161,7 +173,7 @@ function tick(bot, ctx, preempt = false) {
   }
   if (bot.pathfinder.goal?.mine || ctx.recovery) return false
   const activeGoal = bot.pathfinder.goal
-  const g = goalPos(activeGoal)
+  const g = goalPos(activeGoal, bot)
   s.nopath = g && ctx.lastPathStatus === 'noPath'
     ? (s.goal?.gen === stepGen(ctx) && key(s.goal.pos) === key(g) ? s.nopath : 0) + 1
     : 0
@@ -174,7 +186,8 @@ function tick(bot, ctx, preempt = false) {
   const p = bot.entity.position
   if (!s.moved || Math.hypot(p.x - s.moved.x, p.y - s.moved.y, p.z - s.moved.z) >= 1) s.moved = { x: p.x, y: p.y, z: p.z, at: now }
   const boxed = now - s.moved.at >= BOXED_MS
-  if (!target || !ctx.step || (ctx.step === 'castle' && !boxed) || esc.busy(ctx)) return false
+  const step = stepOf(ctx)
+  if (!target || !step || (step === 'castle' && !boxed) || esc.busy(ctx)) return false
   if (!ctx.stuck && !isUnreachable(ctx) && s.nopath === 0) return false
   const local = trialFor(bot, ctx, s, target, now)
   const why = ctx.stuck ? 'stuck' : isUnreachable(ctx) ? 'unreachable' : s.nopath >= NOPATH_TICKS || local.pathFailed ? 'nopath' : null
@@ -183,7 +196,7 @@ function tick(bot, ctx, preempt = false) {
     if (goalPos(ctx.stuck?.goal)) stuck.clearStuck(ctx)
     return false
   }
-  ep = { generic: true, trigger: why, target, step: ctx.step, cell: floor(bot.entity.position), castle: ctx.castle || null,
+  ep = { generic: true, trigger: why, target, step, order: !!orderStep(ctx), dug: [], cell: floor(bot.entity.position), castle: ctx.castle || null,
     originalGoal: remembered && key(remembered.pos) === key(target) ? remembered.goal : null,
     dimension: dimension(bot), gen: stepGen(ctx), calls: 0, history: [], pending: false, goal: null, local }
   ep.live = () => live(bot, ctx, ep)
@@ -233,6 +246,11 @@ function rungsFor(bot, ep) {
 // One rung tick: true while it runs, 'arrived' at a detour point, false when spent.
 function rungTick(bot, ctx, ep, now) {
   const r = ep.rung
+  // An open own-break window softens Baritone's hard bans to costs: no editing walk under it.
+  if (!r.at && r.name === 'edit' && ctx.ownBreakUntil > Date.now()) {
+    console.log(`escalation rung=edit result=skipped-own-break target=${key(ep.target)}`)
+    return false
+  }
   if (!r.at) {
     r.at = now
     ep.goal = r.goal()
@@ -258,6 +276,8 @@ function giveUp(bot, ctx, s, ep, outcome) {
   ep.local.sent = true
   const t = key(ep.target), now = Date.now()
   end(bot, ctx, s, ep, outcome)
+  // An order keeps its own stall/finish path and line; failing the work step would hit a stale step.
+  if (ep.order) return false
   stepFailed(ctx, 'unreachable', ep.gen)
   if (now - (ownerLines.get(t) || 0) >= OWNER_LINE_MS) {
     if (ownerLines.size >= 64) ownerLines.delete(ownerLines.keys().next().value)
@@ -265,6 +285,33 @@ function giveUp(bot, ctx, s, ep, outcome) {
     try { bot.chat(`${ep.step}: switching to other work, back to ${t} later`) } catch (_) { /* chat best-effort */ }
   }
   return false
+}
+
+// h0lo.73: after arrival, refill each cell the episode dug, bottom-up, with the
+// same block from the pack or the nearest natural equivalent; best-effort.
+const EQUIV = { stone: 'cobblestone', grass_block: 'dirt', podzol: 'dirt', mycelium: 'dirt', rooted_dirt: 'dirt', deepslate: 'cobbled_deepslate' }
+function refillItem(bot, name) {
+  const items = bot.inventory.items() || []
+  const has = (n) => n && items.some((it) => it.name === n)
+  if (has(name)) return name
+  if (has(EQUIV[name])) return EQUIV[name]
+  return items.find((it) => natural(it.name) && litter.SCAFFOLD.test(it.name))?.name || null
+}
+function restore(bot, ctx, s, ep, now) {
+  const c = ep.dug.sort((a, b) => a.y - b.y).shift() // bottom-up: each refill rests on the one below
+  // Only a real arrival refills; a reposition may need the opening again.
+  if (!c || ep.done !== 'reached') { ctx.unstickRestore = false; end(bot, ctx, s, ep, ep.done); return false }
+  const item = refillItem(bot, c.name)
+  const o = { op: 'place', item: item || c.name, x: c.x, y: c.y, z: c.z }
+  if (!item) { note(ep, o, 'refused:no-item'); return true }
+  ctx.unstickRestore = true // read by litter.js: a refill is not scaffold for tidy to dig
+  ep.pending = true; ep.waitAt = now
+  esc.primitive(bot, ctx, ep, o, NOOP).then((r) => r, () => 'error').then((r) => {
+    if (ep.cancelled) return
+    ep.pending = false
+    note(ep, o, `restore:${r}`)
+  })
+  return true
 }
 
 function run(bot, ctx, s, ep, now) {
@@ -282,13 +329,14 @@ function run(bot, ctx, s, ep, now) {
   const b = bot.entity.position, t = ep.target
   const feet = floor(b)
   const satisfied = typeof ep.originalGoal?.isEnd === 'function' ? ep.originalGoal.isEnd(feet) : key(feet) === key(t)
-  if (bot.entity.onGround && satisfied) { end(bot, ctx, s, ep, 'reached'); return false }
+  if (ep.done) return restore(bot, ctx, s, ep, now)
+  if (bot.entity.onGround && satisfied) { ep.done = 'reached'; return restore(bot, ctx, s, ep, now) }
   if (!ep.rung && ep.rungs?.length) ep.rung = ep.rungs.shift()
   if (ep.rung) {
     const r = rungTick(bot, ctx, ep, now)
     if (r === true) return true
     ep.rung = null
-    if (r === 'arrived') { end(bot, ctx, s, ep, 'repositioned'); return false }
+    if (r === 'arrived') { ep.done = 'repositioned'; return restore(bot, ctx, s, ep, now) }
     return true
   }
   if (ep.queue && ep.queue.length) {
@@ -301,12 +349,16 @@ function run(bot, ctx, s, ep, now) {
       note(ep, o, 'refused:unsafe-floor')
       return true
     }
+    // h0lo.73: remember what a dig removes (not own ledgered scaffold) so arrival refills it.
+    const was = o.op === 'dig' ? bot.blockAt(new Vec3(o.x, o.y, o.z))?.name : null
+    const own = was && Array.isArray(ctx.litter) && ctx.litter.some((e) => key(e) === key(o) && e.name === was)
     ep.pending = true; ep.waitAt = now
     esc.primitive(bot, ctx, ep, o, NOOP).then((r) => r, (err) => (err && err.message === 'build-preempted' ? 'preempted' : 'error')).then((r) => {
       if (ep.cancelled) return
       ep.pending = false
       if (r !== 'walking') note(ep, o, r)
       if (r === 'dug' || r === 'placed') ep.edited = true
+      if (r === 'dug' && !own) ep.dug.push({ x: o.x, y: o.y, z: o.z, name: was })
     })
     return true
   }
@@ -317,9 +369,8 @@ function run(bot, ctx, s, ep, now) {
     return true
   }
   if (ep.calls >= MAX_CALLS || !modelEnabled(ctx)) {
-    if (ep.arrived && bot.entity.onGround && key(feet) !== key(ep.modelStart)) end(bot, ctx, s, ep, 'repositioned')
-    else return giveUp(bot, ctx, s, ep, 'unreachable')
-    return false
+    if (ep.arrived && bot.entity.onGround && key(feet) !== key(ep.modelStart)) { ep.done = 'repositioned'; return restore(bot, ctx, s, ep, now) }
+    return giveUp(bot, ctx, s, ep, 'unreachable')
   }
   const ask = (ctx.brain && ctx.brain.escalate) || ((obs) => esc.llmEscalate(obs, SYSTEM))
   const obs = observe(bot, ctx, ep)

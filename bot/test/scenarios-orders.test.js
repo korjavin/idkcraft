@@ -139,8 +139,8 @@ describe('gk6: lead gives up by displacement while isMoving lies', () => {
       assert.ok(cap.lines.some((l) => l.includes('stuck reason=nudge')), 'first strike nudges')
       assert.ok(cap.lines.some((l) => /recover action=sidestep .* outcome=done/.test(l)), 'episode walks free')
       assert.deepEqual(
-        bot.chats.filter((c) => c.startsWith('cannot reach diamond_ore')),
-        ['cannot reach diamond_ore at 10 64 0; following you again'],
+        bot.chats.filter((c) => c.startsWith('route blocked to diamond_ore')),
+        ['route blocked to diamond_ore at 10 64 0; following you again'],
         `one give-up out loud: ${bot.chats.join(' | ')}`)
       assert.equal(bot._moving, true, 'isMoving lied the whole time')
     } finally {

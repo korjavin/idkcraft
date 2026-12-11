@@ -374,13 +374,13 @@ describe('order spots (idkcraft-6x7.7)', () => {
 describe('order markers (idkcraft-6x7.8)', () => {
   it('exact markers match the full line only', () => {
     const EXP = ['=home']
-    const FAIL = ['cannot reach home', 'cannot reach the common room', 'no home yet', 'home not built yet']
+    const FAIL = ['home route blocked', 'common room route blocked', 'no home yet', 'home not built yet']
     assert.equal(matchOrderLine('home', EXP, FAIL), 'expect')
     for (const line of [
-      'cannot reach home',
-      'cannot reach home: no door',
-      'cannot reach home: no home',
-      'cannot reach the common room',
+      'home route blocked',
+      'home route blocked: no door',
+      'home route blocked: no home',
+      'common room route blocked',
       'no home yet — say build here',
       'home not built yet — say go work',
     ]) {
@@ -390,7 +390,7 @@ describe('order markers (idkcraft-6x7.8)', () => {
 
   it('exact markers do not fire on longer lines containing them', () => {
     const EXP = ['=home']
-    const FAIL = ['cannot reach home']
+    const FAIL = ['home route blocked']
     for (const line of [
       'coming home',
       'my home is at -14 65 -217',
@@ -408,7 +408,7 @@ describe('order markers (idkcraft-6x7.8)', () => {
     const saved = process.argv[2]
     try {
       const f = path.join(dir, 'bare.json')
-      fs.writeFileSync(f, JSON.stringify([{ name: 'X', spawn: [0, 64, 0], goal: [1, 64, 0], mode: 'order', order: 'come home', expect: ['='], fail: ['cannot reach home'] }]))
+      fs.writeFileSync(f, JSON.stringify([{ name: 'X', spawn: [0, 64, 0], goal: [1, 64, 0], mode: 'order', order: 'come home', expect: ['='], fail: ['home route blocked'] }]))
       process.argv[2] = f
       assert.throws(() => loadSpots(), /bad expect marker/)
     } finally {
@@ -463,16 +463,16 @@ describe('order corpus (idkcraft-6x7.8)', () => {
     assert.equal(q0h.mode, 'order')
     assert.equal(q0h.order, 'come home')
     assert.deepEqual(q0h.expect, ['=home'])
-    assert.deepEqual(q0h.fail, ['cannot reach home', 'cannot reach the common room', 'no home yet', 'home not built yet'])
+    assert.deepEqual(q0h.fail, ['home route blocked', 'common room route blocked', 'no home yet', 'home not built yet'])
     assert.deepEqual(q0h.house, [-25, 65, -210])
   })
 
   it('come-home lines judge against the committed markers', () => {
     assert.equal(matchOrderLine('home', q0h.expect, q0h.fail), 'expect')
     for (const line of [
-      'cannot reach home',
-      'cannot reach home: no door',
-      'cannot reach the common room',
+      'home route blocked',
+      'home route blocked: no door',
+      'common room route blocked',
       'no home yet — say build here',
       'home not built yet — say go work',
     ]) {
@@ -821,7 +821,7 @@ describe('night spots (idkcraft-6x7.17)', () => {
   it('the sleep line is expect, door/reach refusals are fail', () => {
     const s = nights[0]
     assert.equal(matchOrderLine('sleeping in my bed', s.expect, s.fail), 'expect')
-    assert.equal(matchOrderLine('cannot reach home: door blocked', s.expect, s.fail), 'fail')
+    assert.equal(matchOrderLine('home route blocked: door blocked', s.expect, s.fail), 'fail')
     assert.equal(matchOrderLine('home for the night', s.expect, s.fail), null) // arrival is not the sleep
   })
 
@@ -840,7 +840,7 @@ describe('night spots (idkcraft-6x7.17)', () => {
       process.argv[2] = f
       return loadSpots()
     }
-    const base = { name: 'N', mode: 'night', spawn: [0, 64, -13], goal: [0, 90, 200], home: [0, 64, 0], house: [0, 64, 0], after: ['setblock 1 64 4 red_bed[facing=east,part=foot]'], expect: ['sleeping in my bed'], fail: ['cannot reach home'] }
+    const base = { name: 'N', mode: 'night', spawn: [0, 64, -13], goal: [0, 90, 200], home: [0, 64, 0], house: [0, 64, 0], after: ['setblock 1 64 4 red_bed[facing=east,part=foot]'], expect: ['sleeping in my bed'], fail: ['home route blocked'] }
     try {
       const n = load([base])[0]
       assert.deepEqual(n.home, n.house)
@@ -1107,7 +1107,7 @@ describe('recover-budget order carrier (idkcraft-au4j)', () => {
     assert.equal(matchOrderLine(said[0], lead.expect, lead.fail), 'expect', said[0])
     assert.equal(matchOrderLine(said[1], lead.expect, lead.fail), 'fail', said[1])
     for (const line of [
-      'cannot reach emerald_block at -47 63 -231; following you again',
+      'route blocked to emerald_block at -47 63 -231; following you again',
       'no emerald_block within 48 blocks (loaded area)',
       'unknown block: emerald_block',
       'emerald_block is 9 blocks down, dig carefully',
