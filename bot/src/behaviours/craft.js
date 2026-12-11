@@ -1012,7 +1012,7 @@ function chestCandidates(bot, ctx, packroom) {
 
 async function ensureRoom(bot, recipe, count, opts) {
   const res = resultOf(bot, recipe, opts && opts.item)
-  if (roomFor(bot, res, count, recipe) !== false) return
+  if (!opts?.forceBank && roomFor(bot, res, count, recipe) !== false) return
   if (opts?.keepInventory) throw new Error('inventory-full')
   // No room with a foreign cursor item held: removal clicks would swap
   // onto it and post-bank room reads would lie — fail honestly instead.
@@ -1030,6 +1030,11 @@ async function ensureRoom(bot, recipe, count, opts) {
     const spares = spareStacks(bot, ctx)
     let wood = []
     try { wood = (packroom && packroom.surplusWood(bot, ctx)) || [] } catch (_) { wood = [] }
+    // Forced (reserved-slot) banking has room already: never bank this craft's own ingredients.
+    if (opts.forceBank) {
+      const own = ingredientNames(bot, recipe)
+      wood = wood.filter((w) => !own.has(w.name))
+    }
     if ((spares.length > 0 || wood.length > 0) && packroom && typeof packroom.withChest === 'function') {
       for (const at of chestCandidates(bot, ctx, packroom)) {
         if (cursorOccupied(bot)) break // never swap-misdrop onto a live cursor
@@ -1107,7 +1112,7 @@ async function ensureRoom(bot, recipe, count, opts) {
           if (put > 0) {
             try { console.log(`craft banked ${put} surplus to a chest to make room`) } catch (_) { /* logging best-effort */ }
           }
-          if (roomFor(bot, res, count, recipe) !== false) return
+          if (opts.forceBank ? !reserveBlocks(bot, recipe, count, opts) : roomFor(bot, res, count, recipe) !== false) return
         } catch (_) { /* this chest failed: try the next, else inventory-full */ }
       }
     }
@@ -1185,6 +1190,10 @@ async function safeCraft(bot, recipe, count, table, opts) {
   const room = { ...opts, recipe } // the free slot never takes an ingredient
   // The reserved last slot frees a junk slot too (vmzq.38): otherwise the
   // table -> sticks -> pickaxe chain stalls one op after the first shed.
+  // Chest first, drop last (h0lo.51): bank toward the reserved slot before freeSlot sheds.
+  if (reserveBlocks(bot, recipe, count, opts)) {
+    try { await ensureRoom(bot, recipe, count, { ...opts, forceBank: true }) } catch (_) { /* no chest: shed below */ }
+  }
   if (reserveBlocks(bot, recipe, count, opts) &&
     (opts?.keepInventory || !(await freeSlot(bot, room)) || reserveBlocks(bot, recipe, count, opts))) throw new Error('inventory-full')
   await paceWindowOp(bot)

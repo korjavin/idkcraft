@@ -444,6 +444,27 @@ describe('safeCraft room guarantee (idkcraft-rwuu)', () => {
     assert.equal(bot._items.length, 35)
   })
 
+  it('reserved slot: a chest in reach banks the junk before any drop (h0lo.51)', async () => {
+    const stacks = [stack('cobblestone', 41), stack('stick', 5), stack('gravel', 20)]
+    for (let i = 0; i < 32; i++) stacks.push(stack('raw_iron', 64))
+    assert.equal(stacks.length, 35)
+    const bot = roomBot({
+      stacks,
+      blockAtImpl: () => ({ name: 'chest' }),
+      findBlocksImpl: () => [{ x: 1, y: 64, z: 0 }],
+    })
+    bot.putSelectedItemRange = putBackFake(bot)
+    bot.tossStack = tossStackFake(bot)
+    chestBot(bot)
+    const ctx = { home: { site: { x: 0, y: 64, z: 0 }, built: true, chest: null } }
+    await craft.safeCraft(bot, PICK(), 1, null, { ctx, item: 'stone_pickaxe' })
+    assert.equal(bot.calls.craft.length, 1)
+    assert.equal(bot.calls.openChest, 1)
+    assert.ok(bot.calls.deposit.length > 0, 'junk banked')
+    assert.deepEqual(bot.calls.toss, [])
+    assert.deepEqual(bot.calls.tossStack, [])
+  })
+
   it('reserved slot: the chest and table crafts are exempt (R2)', async () => {
     const chestIng = Array.from({ length: 8 }, () => ({ id: IDS.oak_planks }))
     const tableIng = Array.from({ length: 4 }, () => ({ id: IDS.oak_planks }))
