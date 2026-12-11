@@ -26,7 +26,7 @@ function mkBot(w, pos) {
 
 test('h0lo.53: still 5 min on a pillar digs down, logs mode, backs off pillar_up', () => {
   const { bot } = mkBot(world(), { x: 0.5, y: 70, z: 0.5 })
-  const ctx = { recovery: { action: 'pillar_up' } }
+  const ctx = { recovery: { action: 'pillar_up' }, placedByBot: new Set(['0,69,0']), retreat: { action: 'pillar' } }
   assert.strictEqual(stranded.tick(bot, ctx, 0), false)
   assert.strictEqual(stranded.tick(bot, ctx, stranded.STILL_MS - 1), false)
   assert.strictEqual(stranded.tick(bot, ctx, stranded.STILL_MS + 1), true)
@@ -36,6 +36,7 @@ test('h0lo.53: still 5 min on a pillar digs down, logs mode, backs off pillar_up
   bot.entity.position.y = 60
   assert.strictEqual(stranded.tick(bot, ctx, stranded.STILL_MS + 2000), false)
   assert.strictEqual(ctx.stranded, null)
+  assert.strictEqual(ctx.retreat, null)
   assert.ok(ctx.strandedBackoffUntil > stranded.STILL_MS)
 })
 
@@ -46,15 +47,17 @@ test('h0lo.53: standing still on flat ground never triggers', () => {
   assert.strictEqual(stranded.tick(bot, ctx, stranded.STILL_MS * 3), false)
 })
 
-test('h0lo.53: undiggable column falls back to drop toward water, then fall', () => {
+test('h0lo.53: undiggable column falls back to drop toward water, then fall', async () => {
   const extra = { '0,69,0': 'bedrock', '1,62,0': 'water' }
   const { bot, calls } = mkBot(world(extra), { x: 0.5, y: 70, z: 0.5 })
-  // the dig guard refuses the bedrock under the feet: straight to drop
+  // not our own scaffold (a player's column): never dug, straight to drop
   const ctx = {}
   stranded.tick(bot, ctx, 0)
   assert.strictEqual(stranded.tick(bot, ctx, stranded.STILL_MS + 1), true)
   assert.strictEqual(ctx.stranded.mode, 'drop')
+  await new Promise((r) => setImmediate(r)) // forward only after the turn
   assert.strictEqual(calls.forward, true)
+  assert.strictEqual(calls.dig, 0)
   assert.strictEqual(stranded.bestSide(bot, bot.entity.position).water, true)
   stranded.tick(bot, ctx, stranded.STILL_MS + 2 + stranded.MODE_MS)
   assert.strictEqual(ctx.stranded.mode, 'fall')

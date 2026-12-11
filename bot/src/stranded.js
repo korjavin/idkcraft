@@ -21,17 +21,21 @@ function cell(bot, x, y, z) {
 const solid = (b) => !!b && b.boundingBox === 'block'
 const wet = (b) => !!b && (b.name === 'water' || b.name === 'bubble_column')
 
+const DROP = 3 // a meaningful height: a 1-2 block rise is walked off by any path
 // Elevated on a narrow column: solid under the feet, and at least 3 of the 4
-// sides open for the two cells below the feet level.
+// sides open for DROP cells below the feet level.
 function elevated(bot, p) {
   const x = Math.floor(p.x); const y = Math.floor(p.y); const z = Math.floor(p.z)
   if (!solid(cell(bot, x, y - 1, z))) return false
   let open = 0
   for (const [dx, dz] of SIDES) {
-    if (!solid(cell(bot, x + dx, y - 1, z + dz)) && !solid(cell(bot, x + dx, y - 2, z + dz))) open++
+    let clear = true
+    for (let d = 1; d <= DROP && clear; d++) clear = !solid(cell(bot, x + dx, y - d, z + dz))
+    if (clear) open++
   }
   return open >= 3
 }
+const supported = (bot, p) => solid(cell(bot, Math.floor(p.x), Math.floor(p.y) - 1, Math.floor(p.z)))
 
 // Best side to step off: water first, then the shortest drop; null when no
 // side is walkable at feet+head level. `safe` = water or a drop <= SAFE_DROP.
@@ -73,6 +77,7 @@ function finish(bot, ctx, outcome, now) {
   ctx.recovery = null
   ctx.stuck = null
   ctx.recoverLatch = null
+  ctx.retreat = null // a held retreat pillar must not resume on the same column
 }
 
 // Per tick. Returns true while the escape owns the body.
@@ -81,8 +86,9 @@ function tick(bot, ctx, now = Date.now()) {
   if (!ctx || !p || typeof bot.blockAt !== 'function') return false
   const st = ctx.stranded
   if (st && st.mode) {
-    // Down (or respawned elsewhere): done.
-    if (!elevated(bot, p) || Math.hypot(p.x - st.x, p.z - st.z) > 4) { finish(bot, ctx, 'done', now); return false }
+    // Respawned elsewhere, or landed (support under the feet: a dug block
+    // with the body not yet dropped is still mid-descent): done.
+    if (Math.hypot(p.x - st.x, p.z - st.z) > 4 || (supported(bot, p) && !elevated(bot, p))) { finish(bot, ctx, 'done', now); return false }
     st.y = p.y
     if (now - st.modeAt > MODE_MS) {
       if (st.mode === 'fall') { finish(bot, ctx, 'gave-up', now); return false }
@@ -106,9 +112,14 @@ function drive(bot, ctx, st, p, now) {
   if (st.mode === 'dig') {
     if (st.digging) return
     const b = cell(bot, Math.floor(p.x), Math.floor(p.y) - 1, Math.floor(p.z))
+    if (!solid(b)) return // dug, body still dropping
+    // Only our own scaffold is dug (never a player's column); anything else drops.
     let deny = null
-    try { deny = require('./behaviours/util').protectedReason(bot, b, ctx) } catch (_) { deny = 'protected' }
-    if (!solid(b) || deny || typeof bot.dig !== 'function') { enter(bot, ctx, st, 'drop', now); return drive(bot, ctx, st, p, now) }
+    try {
+      const util = require('./behaviours/util')
+      deny = !util.isOwnPlaced(ctx, b) ? 'not-own' : util.protectedReason(bot, b, ctx)
+    } catch (_) { deny = 'protected' }
+    if (deny || typeof bot.dig !== 'function') { enter(bot, ctx, st, 'drop', now); return drive(bot, ctx, st, p, now) }
     st.digging = true
     Promise.resolve().then(() => bot.dig(b, true)).catch(() => { st.digFails = (st.digFails || 0) + 1; if (st.digFails >= 3 && st.mode === 'dig') enter(bot, ctx, st, 'drop', now) }).finally(() => { st.digging = false })
     return
@@ -116,8 +127,10 @@ function drive(bot, ctx, st, p, now) {
   const side = bestSide(bot, p)
   if (st.mode === 'drop' && (!side || !side.safe)) { enter(bot, ctx, st, 'fall', now) }
   if (!side) return // walled in at feet level: nothing to step onto; the mode budget ends it
-  Promise.resolve().then(() => bot.lookAt(new Vec3(side.sx + 0.5, Math.floor(p.y), side.sz + 0.5), true)).catch(() => { /* body best-effort */ })
-  controls(bot, true)
+  // Walk only once facing the chosen side (the v2 turn is an async bridge call).
+  Promise.resolve().then(() => bot.lookAt(new Vec3(side.sx + 0.5, Math.floor(p.y), side.sz + 0.5), true))
+    .then(() => { if (ctx.stranded === st && st.mode !== 'dig') controls(bot, true) })
+    .catch(() => { /* body best-effort */ })
 }
 
 module.exports = { tick, elevated, bestSide, STILL_MS, BACKOFF_MS, MODE_MS }
