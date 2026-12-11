@@ -3481,7 +3481,7 @@ function markComplete(bot, st) {
   if (st.phase === 'complete') return
   st.phase = 'complete'
   delete st.upgrade // the relay (g0z.48) ends where the build does
-  try { bot.chat(`${blueprint.nounOf(st.blueprintVersion)} done at ${st.site.x} ${st.site.y} ${st.site.z}`) } catch (_) { /* chat best-effort */ }
+  try { bot.chat(blueprint.isLighthouse(st.blueprintVersion) ? `lighthouse done at ${st.site.x} ${st.site.y} ${st.site.z}` : `castle done at ${st.site.x} ${st.site.y} ${st.site.z}`) } catch (_) { /* chat best-effort */ }
 }
 // Maintenance counts (tidy log / repair reply): floor holes, interior
 // clutter, missing plan cells.

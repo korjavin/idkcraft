@@ -1111,7 +1111,8 @@ function castleChat(bot, ticker, playerName, cmd, broadcast) {
     if (!tower && n > blueprint.MAX_SCALE_PCT) return `castle scale is 0..${blueprint.MAX_SCALE_PCT} percent`
     const v = tower ? blueprint.lighthouseVersion(n) : blueprint.scaledVersion(blueprint.BLUEPRINT_VERSION, n)
     if (ctx.fleetCastleAway) return 'my fleet castle is unavailable here; say castle forget to leave it'
-    if (st) return `I already have a ${blueprint.nounOf(st.blueprintVersion)} at ${at(st.site)} — say ${blueprint.nounOf(st.blueprintVersion)} forget first`
+    if (st && blueprint.isLighthouse(st.blueprintVersion)) return `I already have a lighthouse at ${at(st.site)} — say lighthouse forget first`
+    if (st) return `I already have a castle at ${at(st.site)} — say castle forget first`
     if (broadcast && fleet.role(bot) === 'member') return orderFleetCastle(bot, ctx, ticker, playerName, v)
     clearPendingSearch(ctx)
     const speakerEntry = worker.players(bot)[playerName]
