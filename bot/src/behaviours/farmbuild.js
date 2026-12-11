@@ -31,6 +31,7 @@ const BREAD_KEEP = 4 // food recovery eats from the pack
 const HAY = 9 // wheat per hay_block
 const FIELD_NEAR = 10
 const CHEST_REACH = 3.5
+const WALK_MS = 60000 // h0lo.58: crop walk bound
 const FIELD_STEP_COST = 10 // dearer, never banned: a path over the field stays possible
 const CROP_NAMES = new Set(['wheat', 'carrots', 'potatoes', 'beetroots'])
 const SEED_NAMES = ['wheat_seeds', 'carrot', 'potato', 'beetroot_seeds']
@@ -300,7 +301,8 @@ function run(bot, ctx) {
       }
     }
   }
-  build(bot, view)
+  // h0lo.58: a cell reached after a skip mid-tick fetches/crafts its item (logs in pack), not no-planks
+  build(bot, view, null, null, (body, _view, home, cell) => acquireCellMaterial(body, ctx, home, cell))
   // h0lo.55: the builder retried its skips and still holds holes: they become gaps
   if (failReason(ctx.stepStatus) === 'skipped-cells') {
     for (const i of [...(view.buildSkip || [])]) {
@@ -390,7 +392,12 @@ function walk(bot, fb, key, p, range, near = 2) {
   if (Math.hypot(bp.x - (p.x + 0.5), bp.y - p.y, bp.z - (p.z + 0.5)) <= range) { fb.walkKey = null; return false }
   if (fb.walkKey !== key) {
     fb.walkKey = key
+    fb.walkSince = Date.now()
     try { bot.pathfinder.setGoal(new goals.GoalNear(p.x, p.y, p.z, near)) } catch (_) { /* next tick retries */ }
+  } else if (Date.now() - (fb.walkSince || 0) > WALK_MS) {
+    // h0lo.58: a walk that ended short of range (goal "reached" off by a step) never idles the step
+    fb.walkKey = null
+    return 'stuck'
   }
   return true
 }
@@ -415,7 +422,9 @@ function cropTick(bot, ctx, fb) {
   if (n('hay_block') > 0 && !fb.storeFull) {
     const at = abs(fb, 5, 0, 4) // the barn chest cell
     if (fb.storing) return
-    if (walk(bot, fb, 'farm-barn', at, CHEST_REACH)) return
+    const wb = walk(bot, fb, 'farm-barn', at, CHEST_REACH)
+    if (wb === 'stuck') { fb.storeFull = true; return } // hay waits for the next build pass, crops go on
+    if (wb) return
     fb.storing = true
     const stock = require('./stockpile')
     stock.rememberChests(ctx, [at])
@@ -433,7 +442,9 @@ function cropTick(bot, ctx, fb) {
   const center = st ? new Vec3(st.x, st.y, st.z) : w
   // h0lo.33: a farm leg mid-walk (a tuft off the field) or a drop pickup finishes before the field pull
   const away = (ctx.farm?.walkKey || require('../loot').active(ctx)) && now - (fb.cropAt || 0) < 60000
-  if (!away && walk(bot, fb, 'farm-field', center, FIELD_NEAR, st ? 1 : 2)) return
+  const wf = away ? false : walk(bot, fb, 'farm-field', center, FIELD_NEAR, st ? 1 : 2)
+  if (wf === true) return
+  // 'stuck': the farm step plants/harvests from where the walk ended (its own legs walk per cell)
   fb.walkKey = null
   fb.cropAt = now
   return require('./farm')(bot, ctx)

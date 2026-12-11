@@ -1460,8 +1460,9 @@ function build(bot, ctx, target, state, acquireMaterial) {
     // pathfinder never opens doors). The north wall holds the door, so
     // outside is -z.
     try {
-      // h0lo.56: farmland is tilled from outside the field ring, never from tilled ground
-      const st = cell.kind === 'farmland' ? require('../farm-plan').fieldStance(ctx.home, p, (s) => require('../farm-plan').standable(bot, s)) : null
+      // h0lo.56: farmland is tilled from outside the field ring, never from tilled ground;
+      // h0lo.58: the field's fence/gate ring is set from the stand one out (fieldStance d=1)
+      const st = cell.kind === 'farmland' || (cell.phase === 'field' && (cell.kind === 'fence' || cell.kind === 'gate')) ?require('../farm-plan').fieldStance(ctx.home, p, (s) => require('../farm-plan').standable(bot, s)) : null
       const goal = st ? new goals.GoalBlock(st.x, st.y, st.z)
         : cell.kind === 'door' && ctx.home.v === 2
         ? new goals.GoalNearXZ(p.x, p.z - 2, 1)

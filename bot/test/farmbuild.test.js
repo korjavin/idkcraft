@@ -60,6 +60,13 @@ function mockBot(w) {
 }
 
 const tick = () => new Promise((r) => setImmediate(r))
+const quiet = async (fn) => {
+  const logs = []
+  const orig = console.log
+  console.log = (m) => { logs.push(String(m)) }
+  try { await fn() } finally { console.log = orig }
+  return logs
+}
 
 describe('farm blueprint (qphv.1)', () => {
   it('has a barn with door and chest, a fenced pen with one gate, and a 9x9 field around water', () => {
@@ -550,14 +557,6 @@ describe('farmbuild step (qphv.1)', () => {
 describe('farm crop cycle and building blocks (qphv.2)', () => {
   const { acquire, fromChest } = require('../src/behaviours/acquire')
   const { denyReason } = require('../src/behaviours/util')
-  const quiet = async (fn) => {
-    const logs = []
-    const orig = console.log
-    console.log = (m) => { logs.push(String(m)) }
-    try { await fn() } finally { console.log = orig }
-    return logs
-  }
-
   it('fills an empty bucket at the nearest still water (acquire resolver)', async () => {
     const w = world()
     w.set(3, 63, 0, 'water')
@@ -869,4 +868,43 @@ it('h0lo.56: every field cell is worked from a stand outside the fence ring with
   assert.equal(near.x - 100, 27)
   assert.equal(alt, null) // other sides are >4 away: the caller keeps its old goal
   assert.ok(fieldStance(fb, { x: 121, y: 63, z: 203 }, (s) => s.z - 200 !== -1)) // (21,3): z side blocked -> x side at 4
+})
+
+// h0lo.58: the field's fence/gate ring is set from the stand one out, never from inside the field.
+it('h0lo.58: every field ring cell has a stand just outside the field', () => {
+  const { fieldStance, PLAN, FIELD } = require('../src/farm-plan')
+  const fb = { site: { x: 100, y: 64, z: 200 } }
+  const ring = PLAN.filter((c) => c.phase === 'field' && (c.kind === 'fence' || c.kind === 'gate'))
+  assert.equal(ring.length, 32)
+  for (const c of ring) {
+    const st = fieldStance(fb, { x: 100 + c.dx, y: 64 + c.dy, z: 200 + c.dz })
+    const dx = st.x - 100, dz = st.z - 200
+    assert.ok(dx < FIELD.x0 || dx > FIELD.x1 || dz < FIELD.z0 || dz > FIELD.z1, `stand ${dx},${dz} off the field`)
+    assert.equal(Math.abs(dx - c.dx) + Math.abs(dz - c.dz), 1)
+  }
+})
+
+// h0lo.58: a crop walk that ends short of range (goal reached, still far) runs the farm step within 60 s.
+it('h0lo.58: a built farm whose field walk never arrives still tends the field', async () => {
+  const w = world()
+  const bot = mockBot(w)
+  const ctx = { step: 'farmbuild', stepStatus: 'running', home: null, castle: null }
+  await quiet(async () => { for (let t = 0; t < 4000 && ctx.stepStatus === 'running'; t++) { farmbuild(bot, ctx); await tick() } })
+  const fb = ctx.farmBuild
+  assert.equal(fb.built, true)
+  bot.pathfinder.setGoal = () => {} // the walk never moves the body
+  bot.entity.position = new Vec3(fb.site.x - 30, 64, fb.site.z)
+  fb.cropAt = 0
+  fb.walkKey = null
+  ctx.farm = null
+  ctx.stepStatus = 'running'
+  const now = Date.now
+  try {
+    await quiet(async () => { farmbuild(bot, ctx); await tick() })
+    assert.equal(fb.walkKey, 'farm-field')
+    assert.ok(!fb.cropAt)
+    Date.now = () => now() + 61000
+    await quiet(async () => { farmbuild(bot, ctx); await tick() })
+  } finally { Date.now = now }
+  assert.ok(fb.cropAt > 0, 'the farm step ran')
 })
