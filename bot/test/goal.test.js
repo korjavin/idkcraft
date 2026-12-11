@@ -1323,8 +1323,10 @@ describe('stockpile menu (idkcraft-atl.14)', () => {
     assert.equal(STEP_ORDER.indexOf('stockpile'), STEP_ORDER.indexOf('deliver') + 1)
   })
   it('feasible to place the chest, then only with surplus', () => {
-    assert.equal(MENU.stockpile.feasible({ ...built }), true)
-    assert.equal(MENU.stockpile.feasible({ ...built, chestTodo: 'adopt' }), true)
+    // h0lo.50: nothing to bank is never feasible (first-tick done, failed:idle loop).
+    assert.equal(MENU.stockpile.feasible({ ...built }), false)
+    assert.equal(MENU.stockpile.feasible({ ...built, surplus: 'yes' }), true)
+    assert.equal(MENU.stockpile.feasible({ ...built, chestTodo: 'adopt', surplus: 'yes' }), true)
     assert.equal(MENU.stockpile.feasible({ ...built, chestTodo: 'none' }), false)
     assert.equal(MENU.stockpile.feasible({ ...built, chest: 'yes' }), false)
     assert.equal(MENU.stockpile.feasible({ ...built, chest: 'yes', surplus: 'yes' }), true)

@@ -751,7 +751,29 @@ function dropRank(name) {
   if (name === 'rotten_flesh') return 3
   if (name === 'stick') return 4
   if (DROP_DIRT.has(name)) return 5
+  if (name === 'bowl' || name.startsWith('music_disc_')) return 6
   return -1
+}
+// h0lo.50: a full pack of tools (prod bot5: 4 bows, 3 stone pickaxes, 2
+// diamond shovels) had no policy junk and failed every gear craft. A plain
+// unstackable copy of a tool/weapon the pack already holds is a spare: rank 7.
+const SPARE_RE = /_(sword|pickaxe|axe|shovel|hoe)$|^(bow|crossbow|shears|fishing_rod)$/
+function spareCopies(items) {
+  const kept = new Map() // name -> holds a special copy (it is the keeper)
+  const plain = []
+  for (const s of items) {
+    if (!s || typeof s.name !== 'string' || !SPARE_RE.test(s.name)) continue
+    let special = false // enchanted or named: never a spare (damage nbt is fine)
+    try { special = (Array.isArray(s.enchants) && s.enchants.length > 0) || !!s.customName } catch (_) { special = true }
+    if (special) kept.set(s.name, true)
+    else plain.push(s)
+  }
+  const out = new Set()
+  for (const s of plain) {
+    if (kept.has(s.name)) out.add(s)
+    else kept.set(s.name, false) // the first plain copy is the keeper
+  }
+  return out
 }
 // Pure victim pick: lowest rank, then smallest stack; never a recipe
 // ingredient (skip), never dirt that would cut the scaffold reserve.
@@ -761,10 +783,11 @@ function dropVictim(items, skip) {
   for (const s of items) {
     if (s && (DROP_DIRT.has(s.name) || isStone(s.name))) scaffold += stackCount(s)
   }
+  const spares = spareCopies(items)
   let best = null
   for (const s of items) {
     if (!s || (skip && skip.has(s.name))) continue
-    const rank = dropRank(s.name)
+    const rank = spares.has(s) ? 7 : dropRank(s.name)
     if (rank < 0) continue
     if (rank === 5 && scaffold - stackCount(s) < SCAFFOLD_KEEP) continue
     if (!best || rank < best.rank || (rank === best.rank && stackCount(s) < stackCount(best.s))) best = { s, rank }

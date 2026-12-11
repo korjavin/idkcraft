@@ -257,19 +257,14 @@ describe('safeCraft room guarantee (idkcraft-rwuu)', () => {
     assert.deepEqual(bot.calls.toss, [])
   })
 
-  it('spare bow with no chest: fails inventory-full, both bows stay (g0z.26)', async () => {
+  it('spare bow with no chest: the plain copy is dropped and the craft retries (h0lo.50)', async () => {
     const stacks = [stack('bow', 1), stack('bow', 1)]
     for (let i = 0; i < 34; i++) stacks.push(stack('raw_iron', 64)) // never-drop filler (vmzq.38)
     const bot = roomBot({ stacks })
     bot.tossStack = tossStackFake(bot)
-    await assert.rejects(
-      craft.safeCraft(bot, PICK(), 1, null, { item: 'stone_pickaxe' }),
-      /inventory-full/,
-    )
-    assert.equal(bot.calls.craft.length, 0)
-    assert.deepEqual(bot.calls.toss, [])
-    assert.deepEqual(bot.calls.tossStack, [])
-    assert.equal(bot._items.filter((i) => i.name === 'bow').length, 2)
+    await craft.safeCraft(bot, PICK(), 1, null, { item: 'stone_pickaxe' })
+    assert.equal(bot.calls.craft.length, 1)
+    assert.equal(bot._items.filter((i) => i.name === 'bow').length, 1)
   })
 
   it('bow without an exact slot is kept, never type-tossed', async () => {
@@ -286,19 +281,14 @@ describe('safeCraft room guarantee (idkcraft-rwuu)', () => {
     assert.equal(bot._items.filter((i) => i.name === 'bow').length, 2)
   })
 
-  it('enchanted bow with no chest: fails inventory-full, nothing tossed (g0z.26)', async () => {
-    const stacks = [stack('bow', 1, { nbt: { Enchantments: [1] } }), stack('bow', 1)]
+  it('enchanted bow with no chest: only the enchanted one is kept (h0lo.50)', async () => {
+    const stacks = [stack('bow', 1), Object.assign(stack('bow', 1), { enchants: [{ name: 'power', lvl: 1 }] })]
     for (let i = 0; i < 34; i++) stacks.push(stack('raw_iron', 64)) // never-drop filler (vmzq.38)
     const bot = roomBot({ stacks })
     bot.tossStack = tossStackFake(bot)
-    await assert.rejects(
-      craft.safeCraft(bot, PICK(), 1, null, { item: 'stone_pickaxe' }),
-      /inventory-full/,
-    )
-    assert.equal(bot.calls.craft.length, 0)
-    assert.deepEqual(bot.calls.toss, [])
-    assert.deepEqual(bot.calls.tossStack, [])
-    assert.equal(bot._items.filter((i) => i.name === 'bow').length, 2)
+    await craft.safeCraft(bot, PICK(), 1, null, { item: 'stone_pickaxe' })
+    assert.equal(bot.calls.craft.length, 1)
+    assert.deepEqual(bot._items.filter((i) => i.name === 'bow').map((b) => !!b.enchants), [true])
   })
 
   it('chest near home banks first: crafts with no toss', async () => {
@@ -752,6 +742,15 @@ describe('craft shed at the shared root (vmzq.38)', () => {
     assert.equal(craft.dropVictim([stack('dirt', 64)]), null, 'the last scaffold stack stays')
     assert.equal(craft.dropVictim([stack('dirt', 30), stack('cobblestone', 64)]).name, 'dirt')
     assert.equal(craft.dropVictim([stack('stick', 5), stack('sand', 2)], new Set(['sand'])).name, 'stick', 'ingredients skip')
+    // h0lo.50: a pack of spare tools frees a slot — a plain second copy, never the only one.
+    assert.equal(craft.dropVictim([stack('bow', 1), stack('stone_pickaxe', 1)]), null, 'single tools stay')
+    const pack = [stack('stone_pickaxe', 1), stack('bow', 1), stack('stone_pickaxe', 1), stack('bowl', 2)]
+    assert.equal(craft.dropVictim(pack).name, 'bowl', 'bowl before a spare tool')
+    assert.equal(craft.dropVictim(pack.slice(0, 3)), pack[2], 'the second pickaxe is the spare')
+    const ench = Object.assign(stack('bow', 1), { enchants: [{ name: 'power', lvl: 1 }] })
+    const plainBow = stack('bow', 1)
+    assert.equal(craft.dropVictim([plainBow, ench]), plainBow, 'the enchanted copy is the keeper')
+    assert.equal(craft.dropVictim([ench, Object.assign(stack('bow', 1), { customName: 'x' })]), null, 'special copies are never spares')
   })
 
   it('nothing placeable and no chest: honest inventory-full, nothing placed or tossed', async () => {
