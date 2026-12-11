@@ -606,7 +606,9 @@ const MENU = {
     verb: 'exploring',
   },
   rest: {
-    feasible: () => true,
+    // h0lo.49: by day, healthy, a rest whose anchor just failed is no option: other work wins the menu.
+    feasible: (facts, bot, ctx) => !(ctx?.restAnchorFail && Date.now() < ctx.restAnchorFail.until &&
+      facts?.time === 'day' && facts.health === 'ok' && facts.food === 'ok'),
     chat: (facts) => (facts.home === 'none' ? 'on my own: resting near spawn' : 'on my own: resting at the home site'),
     verb: 'resting',
   },
