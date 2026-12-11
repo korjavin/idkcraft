@@ -3361,7 +3361,13 @@ function beginPrepSupply(bot, ctx, supply) {
   ctx.castleFetch = { kind: 'stone', t0: Date.now(), blocks0: blocksOnHand(bot), haul: supply.need, nearOnly: true, prepSupply: supply, prepSupplyGen: stepGen(ctx) }
 }
 
+// h0lo.39 (prod diag6: bots on the castle deck failed quarry-no-entrance x7,
+// dug=0, then rested): the verified quarry needs an outdoor walking entrance.
+// A body that has none from here mines anyway: digTick walks off the site
+// (pathfinder drops/ladders) and mines from wherever it stands.
+const NO_START = new Set(['failed:quarry-no-entrance', 'failed:quarry-no-stance'])
 function verifiedQuarryTick(bot, ctx, f, short) {
+  if (f.quarryFallback) { digTick(bot, ctx, f, { kind: 'stone', short }); return }
   if (!f.quarryTrip) {
     if (ctx.castle?.quarryEntrance) {
       if (require('../castle-quarry').resume(bot, ctx, Date.now())) { spend(f, 'walk'); return }
@@ -3378,6 +3384,14 @@ function verifiedQuarryTick(bot, ctx, f, short) {
     return
   }
   if (status === 'failed:castlefetch-pack-full') { quarryPackFull(bot, ctx, f); return }
+  // The prep phase keeps its entrance hold + approach scout (prepEntranceHold).
+  if (NO_START.has(status) && !(f.dug > 0) && !f.prepSupply && ctx.castle?.phase !== 'prep') {
+    try { console.log(`castlefetch stone: quarry ${status.slice(7)} from here, mining from anywhere`) } catch (_) { /* log best-effort */ }
+    f.quarryTrip = null
+    f.quarryFallback = true
+    spend(f, 'other')
+    return
+  }
   if (status !== 'done' && f.acquire) ctx.acquireHeld = { ...ctx.acquireHeld, stone: Date.now() }
   finish(bot, ctx, status)
 }

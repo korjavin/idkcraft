@@ -899,15 +899,25 @@ test('no safe quarry stamps the site so a known castle chest can supply the next
   assert.equal(castlefetch.demand(f.bot, f.ctx)?.hop, true)
 })
 
-test('a roofed start with no reachable outdoor stance releases the fetch without digging', async t => {
+test('h0lo.39: a roofed deck start with no stone in the pack mines from anywhere instead of failing no-entrance', async t => {
   const f = game(t)
   f.put(f.entry.offset(0, 3, 0), 'bedrock')
   f.put(f.entry.offset(0, 3, -1), 'bedrock')
   f.put(f.entry.offset(1, 0, 0), 'andesite')
+  t.mock.method(Date, 'now', (() => { let now = 1e12; return () => (now += 1000) })())
+  assert.equal(await f.run(200), 'running')
+  assert.equal(f.ctx.castleFetch?.quarryFallback, true)
+  assert.equal(f.native.length, 1, 'the fallback mine armed from the roofed stance')
+})
+
+test('h0lo.39: the prep phase keeps the roofed no-entrance release', async t => {
+  const f = game(t)
+  f.ctx.castle.phase = 'prep'
+  f.put(f.entry.offset(0, 3, 0), 'bedrock')
+  f.put(f.entry.offset(0, 3, -1), 'bedrock')
+  f.put(f.entry.offset(1, 0, 0), 'andesite')
   assert.equal(await f.run(), 'failed:quarry-no-entrance')
-  assert.equal(f.ctx.castleFetch, null)
   assert.deepEqual(f.cuts, [])
-  assert.deepEqual(f.goals, [])
 })
 
 test('a peer who cuts the selected face first cannot create a phantom pickup or a second dispatch', async t => {
