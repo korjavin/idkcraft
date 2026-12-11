@@ -1498,6 +1498,7 @@ function isDaytime(bot) {
   }
 }
 
+const BLOCK_CHEST_CAP = 3
 function chestFetch(bot, ctx, o, bp, valid = null, settled = null) {
   // All-chests (0jvh follow-up): the home chest first, then remembered
   // sightings nearest-first. An order with no untried chest left falls back
@@ -1506,8 +1507,16 @@ function chestFetch(bot, ctx, o, bp, valid = null, settled = null) {
   // selection: an in-flight fetch marks its chest tried, and a concurrent
   // tick must not read that as an exhausted rung and refuse (body-1).
   if (o.chestInFlight) return
-  const tgt = pickChest(bot, ctx, o)
   const food = (o.kind || 'block') === 'food'
+  // h0lo.60: a diggable block order opens at most a few chests, then mines (prod: 18 chests in 2 min, no ore dug)
+  const blockCapped = (o.kind || 'block') === 'block' && (o.chestSeen || []).length >= BLOCK_CHEST_CAP
+  let tgt = null
+  if (!blockCapped) tgt = pickChest(bot, ctx, o)
+  else if (o.drop) { // past the cap only a chest a fresh read shows stocked still earns the walk
+    const wants = (n) => n === o.drop
+    const t = pickChest(bot, ctx, { ...o, wants })
+    if (t && stockpileMod.chestHope(ctx, t.pos, wants) === 2) tgt = t
+  }
 
   const survivalFood = food && o.survivalFood
   const item = (o.kind || 'block') === 'item'
@@ -2009,6 +2018,36 @@ function guidedTick(bot, ctx, o, bp) {
   }
 }
 
+// h0lo.60: an owner order whose have/phase has not moved for 3 min ends
+// (prod: a share or an iron bring held four bots idle ~20 min). Block
+// goods in hand go to the player first; otherwise a chat line and work.
+const BRING_NO_PROGRESS_MS = 180000
+function noProgressBound(bot, ctx, o, now = Date.now()) {
+  const key = `${o.phase === 'return'}:${o.have | 0}` // dig/walk retries cycle phases: only goods or the delivery leg count
+  if (o.progKey !== key || typeof o.progAt !== 'number') { o.progKey = key; o.progAt = now; o.progBest = null; return false }
+  // a long walk to the player or the dig target is progress while it sets a new best distance (>=2 blocks)
+  let tp = null
+  try { tp = o.phase === 'return' ? worker.players(bot)[o.by]?.entity?.position : o.pos } catch (_) { tp = null }
+  const bp = bot.entity && bot.entity.position
+  if (tp && bp) {
+    const d = Math.hypot(bp.x - tp.x, bp.y - tp.y, bp.z - tp.z)
+    if (typeof o.progBest !== 'number' || d <= o.progBest - 2) { o.progBest = d; o.progAt = now; return false }
+  }
+  if (now - o.progAt < BRING_NO_PROGRESS_MS) return false
+  if (o.chestInFlight || o.tossInFlight) return false // an in-flight op settles the phase first
+  const kind = o.kind || 'block'
+  if (kind === 'block' && !o.giveWant && (o.have | 0) > 0 && o.drop && o.phase !== 'return') {
+    o.giveWant = o.have
+    o.phase = 'return'
+    o.saidWaiting = false
+    o.progAt = now
+    say(bot, `only ${o.have} ${o.drop} after 3 min, bringing what I have`)
+    return true
+  }
+  refuse(bot, ctx, `no progress on ${kind === 'share' ? 'the share' : (o.drop || o.name)} for 3 min, back to work`)
+  return true
+}
+
 async function bring(bot, ctx, target, state) {
   const o = ctx.bring
   if (!o) return
@@ -2032,6 +2071,7 @@ async function bring(bot, ctx, target, state) {
   }
   const bp = bot.entity && bot.entity.position
   if (!bp) return
+  if (!o.self && !o.subFor && noProgressBound(bot, ctx, o)) return
   const grounded = !bot.entity || bot.entity.onGround !== false
   const food = (o.kind || 'block') === 'food'
 
@@ -2552,6 +2592,11 @@ async function bring(bot, ctx, target, state) {
     if (o.kind === 'share' && process.env.BOT_BODY === 'baritone') {
       // A repeated share replaces the order mid-approach: adopt the walk it left.
       if (!o.shareApproach && bot.pathfinder.goal && ctx.lastGoalKey?.startsWith('bring-return:')) o.shareApproach = bot.pathfinder.goal
+      // h0lo.60: any other walk left by the replaced order (an ore dig) is not ours — drop it once, or it blocks the approach forever
+      if (!o.shareGoalChecked) {
+        o.shareGoalChecked = true
+        if (!o.shareApproach && bot.pathfinder.goal) clearGoal(bot, ctx)
+      }
       if (o.tossInFlight || (bot.pathfinder.goal && bot.pathfinder.goal !== o.shareApproach)) return
       if (bp.distanceTo(pp) > RETURN_RANGE + 0.5) {
         if (key !== ctx.lastGoalKey || !bot.pathfinder.goal) {
@@ -2641,6 +2686,7 @@ module.exports.bestPickRank = bestPickRank
 module.exports.findEdible = itemMod.findEdible
 module.exports.findAnimal = findAnimal
 module.exports.sharePlan = itemMod.sharePlan
+module.exports.noProgressBound = noProgressBound
 module.exports.progressed = progressed
 module.exports.countDrop = countDrop
 module.exports.atPos = atPos
