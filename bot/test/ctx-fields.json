@@ -1842,6 +1842,7 @@
       "src/orders.js",
       "src/reflexes.js",
       "src/step.js",
+      "src/stranded.js",
       "src/temporary-egress.js"
     ],
     "owner": "src/behaviours/home.js",
@@ -2292,6 +2293,7 @@
     "writers": [
       "src/behaviours/recover.js",
       "src/index.js",
+      "src/stranded.js",
       "src/stuck.js"
     ],
     "owner": "src/behaviours/recover.js"
@@ -2316,6 +2318,7 @@
       "src/behaviours/retreat.js",
       "src/enclosed.js",
       "src/index.js",
+      "src/stranded.js",
       "src/stuck.js"
     ],
     "owner": "src/behaviours/home.js"
@@ -2424,6 +2427,7 @@
     "writers": [
       "src/behaviours/retreat.js",
       "src/index.js",
+      "src/stranded.js",
       "src/stuck.js"
     ],
     "owner": "src/behaviours/retreat.js"
@@ -2721,6 +2725,7 @@
     "writers": [
       "src/behaviours/recover.js",
       "src/index.js",
+      "src/stranded.js",
       "src/stuck.js"
     ],
     "owner": "src/behaviours/recover.js"

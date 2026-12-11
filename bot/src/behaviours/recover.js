@@ -2149,7 +2149,7 @@ const RECOVER_MENU = {
     // day) — after a place-error in this episode pillar_up leaves the menu.
     // 5vv: jumping to the apex in water is pointless — swim exits and
     // sidestep own the escape, not the scaffold.
-    feasible: (facts, ctx) => (facts.goalDy >= 1 || pitClimb(facts)) && facts.scaffold > 0 && !facts.headBlocked && !facts.placeError && !facts.water && !facts.feetSolid && !facts.pillarDeny && !recoverBanned(ctx, 'pillar_up'),
+    feasible: (facts, ctx) => (facts.goalDy >= 1 || pitClimb(facts)) && facts.scaffold > 0 && !facts.headBlocked && !facts.placeError && !facts.water && !facts.feetSolid && !facts.pillarDeny && !recoverBanned(ctx, 'pillar_up') && !(ctx && ctx.strandedBackoffUntil > Date.now()), // h0lo.53: no climb right after a stranded escape
     run: pillarUpRun,
     repeatable: (facts) => (facts.goalDy >= 1 || pitChain(facts)) && facts.scaffold > 0 && !facts.placeError && !facts.water && !facts.feetSolid,
     verb: 'pillaring up',
