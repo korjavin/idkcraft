@@ -356,10 +356,10 @@ describe('unstick: owner orders get the same ladder (h0lo.73)', () => {
     f.ctx[name] = val()
   }
 
-  it('the editing walk reaches the order target without a model call, digging allowed', async () => {
+  it('the ladder walk reaches the order target without a model call', async () => {
     for (const [name, val] of ORDERS) {
       const f = fixture(() => { throw Error(`${name}: rung arrival must not prompt the model`) }, 'dirt', null,
-        (g, m) => g.constructor.name === 'GoalNear' && m.canDig)
+        (g) => g.constructor.name === 'GoalNear')
       order(f, name, val)
       await ticks(f, unstick.NOPATH_TICKS + 4)
       assert.equal(f.calls.esc.length, 0, name)
@@ -370,16 +370,28 @@ describe('unstick: owner orders get the same ladder (h0lo.73)', () => {
 
   it('pit, gap and cliff targets: the editing walk gets there and the episode ends reached', async () => {
     for (const [shape, goal] of [['pit', [4, 61, 0]], ['gap', [4, 64, 0]], ['cliff', [4, 70, 0]]]) {
-      for (const name of ['farm', 'gocastle']) {
+      for (const name of ['farm', 'lead']) {
         const f = fixture(() => { throw Error('no model') }, 'dirt', null, (g, m) => g.constructor.name === 'GoalNear' && m.canDig && !m.strictNoBreak)
         if (shape === 'gap') for (let x = 1; x <= 3; x++) for (let y = 55; y < 64; y++) f.set({ x, y, z: 0 }, 'air')
         f.bot.pathfinder.goal = new goals.GoalNear(goal[0], goal[1], goal[2], 1)
-        if (name !== 'farm') order(f, name, () => ({ phase: 'walk' }))
+        if (name !== 'farm') order(f, name, () => ({ name: 'iron_ore', pos: { x: goal[0], y: goal[1], z: goal[2] } }))
         await ticks(f, unstick.NOPATH_TICKS + 4)
         assert.equal(f.calls.esc.length, 0, `${shape}/${name}`)
         assert.deepEqual([Math.floor(f.bot.entity.position.x), Math.floor(f.bot.entity.position.y)], [goal[0], goal[1]], `${shape}/${name}`)
         assert.equal(unstick.tick(f.bot, f.ctx), false, `${shape}/${name}: episode ended`)
       }
+    }
+  })
+
+  it('come home / go castle ladder walks keep Baritone breaks off (player fence, bed, door survive)', async () => {
+    for (const name of ['comehome', 'gocastle']) {
+      const f = fixture(() => ({ plan: [] }), 'oak_fence')
+      f.set({ x: 2, y: 65, z: 0 }, 'red_bed')
+      order(f, name, () => ({ phase: 'walk' }))
+      await ticks(f, unstick.NOPATH_TICKS + 4)
+      assert.ok(f.calls.rungs.length >= 1, name)
+      assert.ok(f.calls.rungs.every((r) => r.canDig === false), `${name}: ${JSON.stringify(f.calls.rungs)}`)
+      assert.deepEqual(f.calls.digs, [], name)
     }
   })
 
