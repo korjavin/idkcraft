@@ -524,7 +524,7 @@ describe('bring me torch/shears/bucket (idkcraft-did.2)', () => {
     assert.deepEqual(bot.calls.craft, [], 'no stray table burned')
     await drive(bot, bot._tickerCtx) // the mock world holds no logs: one honest line
     assert.ok(!bot._tickerCtx.bring, 'order refused')
-    assert.ok(bot.lines.includes('0/1 stone_axe, still short: no-mine-oak_log'), `lines: ${bot.lines}`) // h0lo.75
+    assert.ok(bot.lines.includes('0/3 stone_axe, still short: no-mine-oak_log'), `lines: ${bot.lines}`) // h0lo.75
   })
 
   it('mixed woods: the table burns the spare wood, not the recipe wood', async () => {
