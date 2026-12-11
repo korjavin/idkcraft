@@ -82,7 +82,7 @@ function rememberRoadsideTable(ctx, at) {
 
 // Use a standing station or place one from the pack. A null result means
 // the bot is walking into reach. Failures reject so callers can retry or yield.
-function tableFor(bot, ctx, { local = false, active = null, allowDig = true } = {}) {
+function tableFor(bot, ctx, { local = false, active = null, allowDig = true, skipTables = null } = {}) {
   const nope = (why) => Promise.reject(new Error(why))
   const bp = bot.entity && bot.entity.position
   // Named sites (idkcraft-u07s): the log says which leg failed — pos (no
@@ -97,6 +97,7 @@ function tableFor(bot, ctx, { local = false, active = null, allowDig = true } = 
     far: !tableItem,
     retryUnreachable: true,
     retractClaim: true,
+    skipTables,
   })
   const { pos: tablePos, block: tableBlock } = station || {}
   if (tablePos) {
@@ -380,7 +381,7 @@ function nearbyTablePositions(bot, bp, range) {
 // Shared by planning and execution so a table found in the world can
 // satisfy a recipe even when there is no table item or remembered claim.
 function tableStation(bot, ctx, {
-  local = false, far = true, retryUnreachable = false, retractClaim = false, holedFallback = false,
+  local = false, far = true, retryUnreachable = false, retractClaim = false, holedFallback = false, skipTables = null,
 } = {}) {
   const bp = bot.entity?.position
   const build = require('./build')
@@ -407,7 +408,7 @@ function tableStation(bot, ctx, {
     }
     const station = { block, pos }
     if (tableUsable(bot, block, pos)) return station
-    if (local) return null
+    if (local || (skipTables && (skipTables.has(key) || unreachableToday(bot, ctx, pos)))) return null
     if (build.entranceHoled(bot, ctx, pos)) {
       if (holedFallback) holed ||= station
       return null

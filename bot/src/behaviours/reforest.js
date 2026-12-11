@@ -589,7 +589,7 @@ function finish(bot, ctx, r, reason) {
     }
   } catch (_) { /* grove best-effort: the step verdict above still stands */ }
   // An explicit plan already reports its completed iterations on exit.
-  if (reason === 'unreachable' && ctx.taskPlanStep !== 'reforest') {
+  if (reason === 'unreachable' && !(ctx.llmOrder?.explicit && ctx.taskPlanStep === 'reforest')) {
     say(bot, `reforest: ${leaves} leaves, ${gain} saplings, ${r.streak} blocked approaches`)
   }
   if (!reason) stepDone(ctx)

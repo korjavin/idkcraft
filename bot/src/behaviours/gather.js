@@ -696,8 +696,8 @@ function gather(bot, ctx, target, state) {
     let found = []
     try {
       found = bot.findBlocks({
-        matching: logIds(bot), maxDistance: FIND_RADIUS, count: FIND_COUNT,
-        ...(!castleFetch && g.skip.size ? { useExtraInfo: (block) => !block.position || !g.skip.has(keyOf(block.position)) } : {}),
+        matching: logIds(bot), maxDistance: FIND_RADIUS,
+        count: FIND_COUNT + (castleFetch ? 0 : Math.min(FIND_COUNT, g.skip.size)),
       }) || []
     } catch (_) { found = [] }
     // (vmzq.66) near logs seen but unusable ride the give-up line.
@@ -882,7 +882,7 @@ function gather(bot, ctx, target, state) {
         g.skip.add(keyOf(g.pos))
         g.streak = (g.streak || 0) + 1
         // A cliff strike is no wedge: the bot is free and the tree is up.
-        g.blockedWalk = cliff ? null : { pos: g.pos, key }
+        g.blockedWalk = !cliff && !unloadedFar && dist(g.pos, bp) <= FIND_RADIUS ? { pos: g.pos, key } : null
         g.pos = null
         clearGoal(bot, ctx)
         if (g.streak >= (castleFetch ? CASTLE_FETCH_WALK_FAILS : UNREACHABLE_FAILS)) {
