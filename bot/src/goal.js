@@ -2874,7 +2874,21 @@ function menuNames(facts, bot, ctx, text) {
     if (names.length === 1 && names[0] === 'rest' && facts && facts.time === 'day' && facts.home !== 'built' &&
       (facts.player === 'none' || houseSiteActive(ctx)) && !nightHurt(facts) && registered('explore') && !failHolds(ctx, 'explore', text, bot)) names.unshift('explore')
   } catch (_) { /* fallback best-effort */ }
+  // h0lo.40: a daytime rest-only menu while the castle waits on material
+  // (castlefetch held/failed, prod ~2000 bot-s resting) takes a material leg.
+  try {
+    if (names.length === 1 && names[0] === 'rest' && materialStarved(facts, ctx) && !nightHurt(facts)) {
+      const leg = MATERIAL_LEGS.find((n) => registered(n) && !failHolds(ctx, n, text, bot))
+      if (leg) names.unshift(leg)
+    }
+  } catch (_) { /* fallback best-effort */ }
   return names
+}
+const MATERIAL_LEGS = ['explore', 'gather']
+function materialStarved(facts, ctx) {
+  if (!facts || facts.time !== 'day' || !ctx?.castle || ctx.castle.parked || ctx.castle.phase === 'complete') return false
+  const w = String(facts.castle || '')
+  return w === 'blocked' || /-none$/.test(w) || !!ctx.castleWord?.kind
 }
 
 // The executive revoked this work choice. Recheck its normal menu even

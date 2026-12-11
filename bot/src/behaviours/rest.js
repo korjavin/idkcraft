@@ -4,7 +4,7 @@ const Vec3 = require('vec3')
 const { goals } = require('mineflayer-pathfinder')
 const body = require('../body')
 const roam = require('./roam')
-const { stepGen } = require('../step')
+const { stepGen, stepFailed, isFinished } = require('../step')
 
 // Castle anchor (g0z.23): with nobody visible and an open castle, wait at
 // its entrance (the gocastle stance) instead of the home site, so a
@@ -183,8 +183,8 @@ function rest(bot, ctx, target, state) {
   const site = castleAnchor(ctx) || (ctx.home && ctx.home.site) || (bot && bot.spawnPoint)
   if (!site) return
   // h0lo.40: a rest walk that answered noPath (deck above the anchor, prod
-  // 415x unreachable + 90 wedges) stands still here for a while instead of
-  // re-issuing the same failing goal every tick.
+  // 415x unreachable + 90 wedges) fails the rest step so the arbiter re-picks
+  // (material work by day), and stands at most ANCHOR_HOLD_MS meanwhile.
   // v2 only (v1 body out of scope); the hold binds to the anchor whose walk failed.
   const now = Date.now()
   const v2 = process.env.BOT_BODY === 'baritone'
@@ -192,7 +192,8 @@ function rest(bot, ctx, target, state) {
   if (v2 && ctx.lastPathStatus === 'noPath' && sameAnchor(ctx.restAnchorWalk) &&
       /^roam-back:/.test(String(ctx.lastGoalKey || ''))) {
     ctx.restAnchorFail = { x: site.x, y: site.y, z: site.z, until: now + ANCHOR_HOLD_MS }
-    console.log(`rest anchor unreachable: standing ${ANCHOR_HOLD_MS / 1000}s`)
+    console.log(`rest anchor unreachable: re-pick, standing <=${ANCHOR_HOLD_MS / 1000}s`)
+    if (ctx.step === 'rest' && !isFinished(ctx.stepStatus)) stepFailed(ctx, 'unreachable')
   }
   if (v2 && sameAnchor(ctx.restAnchorFail) && now < ctx.restAnchorFail.until) {
     require('./util').clearGoal(bot, ctx) // also drops lastGoalKey, so the noPath above latches once
@@ -202,7 +203,7 @@ function rest(bot, ctx, target, state) {
   ctx.restAnchorWalk = { x: site.x, y: site.y, z: site.z }
   roam(bot, ctx, { position: p }, state)
 }
-const ANCHOR_HOLD_MS = 5 * 60 * 1000
+const ANCHOR_HOLD_MS = 30 * 1000
 
 module.exports = rest
 module.exports.castleInventory = chestInventory
