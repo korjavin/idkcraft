@@ -1094,7 +1094,7 @@ function houseChainVetoed(ctx) {
 function castleChopKind(facts) {
   try {
     if (typeof facts.castle !== 'string') return null
-    const m = /^(stone|planks|frame|door|fence|chest)-(none|some)$/.exec(facts.castle)
+    const m = /^(stone|planks|frame|door|fence|chest|white_stripe|red_stripe)-(none|some)$/.exec(facts.castle)
     if (!m || (facts.logs || 0) >= NEED_LOGS) return null
     return m[1]
   } catch (_) {
@@ -3679,7 +3679,7 @@ function activityChat(bot, ctx, verb, now = Date.now()) {
   if (typeof ctx.activitySaidAt === 'number' && now - ctx.activitySaidAt < ACTIVITY_CHAT_MS) return false
   ctx.activitySaid = verb
   ctx.activitySaidAt = now
-  try { bot.chat(`now ${verb}`) } catch (_) { /* chat best-effort */ }
+  try { bot.chat(require('./castle').say(ctx.castle?.blueprintVersion, `now ${verb}`)) } catch (_) { /* chat best-effort */ }
   return true
 }
 

@@ -751,7 +751,11 @@ function nounOf(version) { return isLighthouse(version) ? 'lighthouse' : 'castle
 // h0lo.74: a complete own (non-fleet) castle steps aside onto ctx.castleShelf
 // while a lighthouse is the active project, and comes back when it ends.
 // h0lo.74: owner-visible lines of a lighthouse project say lighthouse.
-function say(version, line) { return isLighthouse(version) ? String(line).replace(/\bcastle\b/g, 'lighthouse') : line }
+function say(version, line) {
+  if (!isLighthouse(version)) return line
+  return String(line).replace(/\bcastle\b/g, 'lighthouse').replace(/\bCastle\b/g, 'Lighthouse')
+    .replace(/\b(white|red)_stripe\b/g, '$1 stripe')
+}
 function shelvable(st) { return !!st && !!st.site && st.phase === 'complete' && !st.fleetProject && !isLighthouse(st.blueprintVersion) }
 const LIGHTHOUSE_MATERIALS = Object.freeze({
   white_stripe: { preferred: ['quartz_block', 'smooth_quartz', 'white_terracotta', 'white_wool', 'white_concrete', 'diorite', 'polished_diorite', 'calcite'], fallback: 'stone' },

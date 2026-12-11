@@ -15,6 +15,8 @@ const litter = require('../src/litter')
 const reach = require('../src/reach')
 const { movementsToSettings } = require('../src/bridge')
 const { createTicker, handleChat } = require('../src/index')
+const { activityChat } = require('../src/goal')
+const { statusLines } = require('../src/orders')
 
 const SITE = { x: 100, y: 64, z: 200 }
 const EMPTY = new Set(['air', 'torch', 'wall_torch'])
@@ -166,6 +168,18 @@ describe('h0lo.67 lighthouse chat', () => {
     assert.ok(!bot._tickerCtx.castle)
     assert.match(bot.chats[0], /lighthouse height is 24\.\.96/)
   })
+
+  it('uses the lighthouse name and readable material labels in activity and status', () => {
+    const world = makeWorld()
+    const bot = mockBot(world)
+    const ctx = { work: true, step: 'castlefetch', castleFetch: { kind: 'red_stripe' },
+      castle: { site: SITE, blueprintVersion: bp.lighthouseVersion(24) } }
+    activityChat(bot, ctx, 'fetching castle material')
+    assert.deepEqual(bot.chats, ['now fetching lighthouse material'])
+    const status = statusLines(bot, ctx)
+    assert.equal(status[0], 'Fetching lighthouse material')
+    assert.ok(status.some((line) => /Short on red stripe/.test(line)), status.join('|'))
+  })
 })
 
 describe('h0lo.67 lighthouse build', () => {
@@ -238,6 +252,23 @@ describe('h0lo.67 lighthouse build', () => {
     assert.equal(ctx.stepStatus, 'done')
     assert.deepEqual(pack, [{ name: 'glowstone', count: 1 }])
     assert.deepEqual(bot.chats, [])
+  })
+
+  it('lets the v2 builder lay fireproof stripes near lava and holds wool', () => {
+    const v = bp.lighthouseVersion(24)
+    const { at, cells } = bp.absPlan(SITE, 0, v)
+    const stripe = cells.find((c) => c.kind === 'white_stripe')
+    const world = makeWorld(at)
+    for (const c of cells) {
+      if (c !== stripe && bp.isPlaceTarget(c.kind)) world.set(c.x, c.y, c.z, fallbackName(c.kind))
+    }
+    world.set(stripe.x, stripe.y, stripe.z - 1, 'lava')
+    const st = { site: SITE, rot: 0, blueprintVersion: v, phase: 'body' }
+    const ctx = { castle: st }
+    const quartz = castle.castleBuilderCells(mockBot(world, ['quartz_block']), ctx, st)
+    assert.equal(quartz?.cells.find((c) => c.idx === stripe.idx)?.block, 'quartz_block')
+    const wool = castle.castleBuilderCells(mockBot(world, ['white_wool']), ctx, st)
+    assert.ok(!wool?.cells.some((c) => c.idx === stripe.idx))
   })
 
   it('v2 opens scaffold access to the beacon and tidies the ledger top-down', async (t) => {

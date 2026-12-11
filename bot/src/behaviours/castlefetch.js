@@ -527,13 +527,15 @@ function lighthouseFetch(bot, ctx, f, d, material) {
     return false
   }
   if (ladder.climb(f, [
-    ['inventory', () => preferred(false)],
+    ['inventory', () => preferred(false) || (!f.preferred && packFunds(bot, ctx, fallback) && craftTick(bot, ctx, f, fallback))],
     ['nearChest', () => chestTick(bot, ctx, f, d)],
-    ['obtain', () => preferred(true)],
+    ['obtain', () => !d.hop && preferred(true)],
     ['craft', () => craftTick(bot, ctx, f, fallback)],
   ], `lighthouse ${d.kind}`)) return
-  if (material.fallback === 'stone') { digTick(bot, ctx, f, d); return }
+  if (d.hop && f.drewAny) { f.hopDry = true; finish(bot, ctx, 'done'); return }
+  if (!d.hop && material.fallback === 'stone') { digTick(bot, ctx, f, fallback); return }
   if (acquireTick(bot, ctx, f, d)) return
+  if (d.hop && !f.acquireDone) ctx.acquireHeld = { ...(ctx.acquireHeld || {}), [d.kind]: Date.now() }
   finish(bot, ctx, f.acquireDone ? 'done' : `failed:castlefetch-no-${d.kind}`)
 }
 
@@ -3672,7 +3674,8 @@ function castlefetch(bot, ctx, target, state) {
       finish(bot, ctx, `failed:castlefetch-no-${d.kind}`)
       return
     }
-    ctx.castleNeed = { kind: d.kind, item: craftNames(bot, d.kind)[0] || (chestNames(bot, d.kind)[0] || [])[0] || null } // sources.needSources
+    const sourceKind = blueprint.LIGHTHOUSE_MATERIALS[d.kind]?.fallback || d.kind
+    ctx.castleNeed = { kind: d.kind, item: craftNames(bot, sourceKind)[0] || (chestNames(bot, sourceKind)[0] || [])[0] || null } // sources.needSources
     try { console.log(`castlefetch ${d.kind}: need ${d.short} more`) } catch (_) { /* log best-effort */ }
     // klh2: the prod signal — a hop leg names its strategy, so a
     // failed:* line is followed within seconds by the next fetch line.
@@ -3717,9 +3720,9 @@ function castlefetch(bot, ctx, target, state) {
   // obtain rung, far chests wait for the hold's hop leg (owner 2026-11-13:
   // prod bot3 held 402 cobble, planks and a table, yet walked to far empty
   // chests and failed no-stairs).
-  f.nearOnly = !d.hop && OBTAIN.has(d.kind)
   const tower = blueprint.LIGHTHOUSE_MATERIALS[d.kind]
-  if (tower) { lighthouseFetch(bot, ctx, f, d, tower); return }
+  f.nearOnly = !d.hop && OBTAIN.has(tower?.fallback || d.kind)
+  if (tower && !d.acquire) { lighthouseFetch(bot, ctx, f, d, tower); return }
   // Held/loop-blocked kind with no known chest: acquire() owns the leg.
   if (d.acquire) {
     if (acquireTick(bot, ctx, f, d)) return

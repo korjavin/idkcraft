@@ -127,11 +127,11 @@ function carried(ctx, kind) {
 // cells: when the stock covers them, up to need of it is spendable.
 function usable(bot, kind, ctx, need = 0) {
   const base = held(bot, kind) - carried(ctx, kind)
+  const fallback = blueprint.LIGHTHOUSE_MATERIALS[kind]?.fallback
   // h0lo.37: a failing castlefetch cannot refill the walk buffer, so the
   // castle lays carried stone down to the shelter pillar instead of idling no-stone.
-  const sf = kind === 'stone' && ctx && ctx.stepFail && ctx.stepFail.castlefetch
-  const fetchDown = !!sf && !!(sf.kinds && sf.kinds.stone) && /unreachable|no-stance/.test(failReason(sf.status) || '')
-  const fallback = blueprint.LIGHTHOUSE_MATERIALS[kind]?.fallback
+  const sf = (kind === 'stone' || fallback === 'stone') && ctx?.stepFail?.castlefetch
+  const fetchDown = !!sf?.kinds?.[kind] && /unreachable|no-stance/.test(failReason(sf.status) || '')
   const reserve = fetchDown ? SHELTER_RESERVE : reserveOf(kind)
   const shared = fallback && reserve > 0 ? Math.max(0, held(bot, fallback) - carried(ctx, fallback)) : base
   const spare = Math.max(0, base - Math.min(reserve, shared))
@@ -370,12 +370,14 @@ function bodyPos(bot) {
 }
 
 // Kinds that burn (wood); stone/cobble/glass/stairs (cobble) do not.
-const FLAMMABLE = new Set(['planks', 'fence', 'frame', 'door', 'gate', 'bookshelf', 'banner', 'red_stripe', 'white_stripe'])
+const FLAMMABLE = new Set(['planks', 'fence', 'frame', 'door', 'gate', 'bookshelf', 'banner'])
+function stripeKind(kind) { return kind === 'white_stripe' || kind === 'red_stripe' }
 // Lava within 3 blocks sideways, 3 below to 1 above a flammable cell: lava's
 // random tick puts fire up to 2 sideways/2 up, and that fire lights its
 // side neighbour, 3 sideways (vanilla LavaFluid.randomTick, b63u review).
-function lavaNear(bot, c) {
-  if (!c || !FLAMMABLE.has(c.kind) || typeof bot.blockAt !== 'function') return false
+function lavaNear(bot, c, material) {
+  const stripeBurns = stripeKind(c?.kind) && /(?:_wool|_planks)$/.test(material || '') && !/^(?:warped|crimson)_/.test(material)
+  if (!c || !(FLAMMABLE.has(c.kind) || stripeBurns) || typeof bot.blockAt !== 'function') return false
   for (let dy = -3; dy <= 1; dy++) {
     for (let dx = -3; dx <= 3; dx++) {
       for (let dz = -3; dz <= 3; dz++) {
@@ -3328,7 +3330,7 @@ function reopenRepairs(bot, ctx, st, transientOnly) {
       // Off-plan entries are someone else's; the explicit repair also reopens skipped upkeep (litter/fill).
       if (!c) { if (!transientOnly && upkeepKind(st, { idx })) { delete st.blocked[k]; n++ } continue }
       if (done(bot, c)) continue // healed: pick's prune drops the entry
-      if (e.why === 'lava' && lavaNear(bot, c)) continue // still beside lava: stays a reported gap
+      if (e.why === 'lava' && lavaNear(bot, c, stripeKind(c.kind) ? findItem(bot, c.kind, ctx)?.name : undefined)) continue
       // Automatic tidy must not mint a fresh paid recovery budget every
       // hour. Keep history/counter; only an explicit owner repair resets it.
       if (transientOnly && e.requeues > 0) continue // h0lo.47: its escalating requeue rest stands
@@ -5361,7 +5363,7 @@ function guardCastle(bot, ctx) {
 // all of them, so sfmk's "repair on return" needs no cadence code.
 const CASTLE_BUILDER_KINDS = new Set(['stone', 'planks', 'frame', 'torch'])
 function builderKind(kind) {
-  return CASTLE_BUILDER_KINDS.has(kind) || kind === 'white_stripe' || kind === 'red_stripe'
+  return CASTLE_BUILDER_KINDS.has(kind) || stripeKind(kind)
 }
 const CASTLE_BUILDER_BATCH = 256
 const FLEET_CANDIDATES = 12
@@ -5453,6 +5455,7 @@ function castleBuilderCells(bot, ctx, st, fleetRank) {
       if (held[c.kind] === undefined) held[c.kind] = heldStacks(bot, c.kind, usable(bot, c.kind, ctx), ctx)
       const block = takeName(held[c.kind], used, c.kind)
       if (!block) continue
+      if (stripeKind(c.kind) && lavaNear(bot, c, block)) continue
       batched.add(c.idx)
       out.push({ x: c.x, y: c.y, z: c.z, kind: c.kind, idx: c.idx, block })
     }
@@ -6223,6 +6226,7 @@ function work(bot, ctx, st, c, now, status) {
       stepFailed(ctx, `no-${c.kind}`)
       return
     }
+    if (stripeKind(c.kind) && lavaNear(bot, c, item.name)) { st.status = `${c.kind} near lava`; blockCell(ctx, st, c, 'lava', now); return }
   }
   st.status = status
   const over = overBudget(bot, ctx, c.idx)

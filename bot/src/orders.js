@@ -115,7 +115,7 @@ function statusLines(bot, ctx, followName, now = Date.now()) {
     }
   } catch (_) { /* place best-effort */ }
   if (notes.length) lines.push(cap(notes.join(', ')))
-  return lines
+  return lines.map((line) => require('./castle').say(c?.blueprintVersion, line))
 }
 
 function createOrders(box) {
