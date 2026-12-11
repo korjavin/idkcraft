@@ -277,6 +277,34 @@ test('a delayed forget from a detached listener cannot retire the next fleet cas
   assert.ok(fleet.isCurrent(fast.bot, fast.ctx.castle))
 })
 
+test('h0lo.65: forget that left the project open, then build castle N at a new place starts a new fleet castle', async t => {
+  const { client } = setup(t)
+  const members = names.map(client)
+  members.forEach(c => c.say(order))
+  const old = fleet.ticketOf(members[0].ctx.castle)
+  // Prod: the residence castle was forgotten locally but its generation stayed open.
+  members.forEach(c => { c.ticker.setCastle(null); c.say('castle forget') })
+  assert.ok(fleet.read(members[0].bot, old)?.fleetId, 'old project still open')
+  const moved = new Vec3(200, 64, 200)
+  const log = t.mock.method(console, 'log', () => {})
+  for (const c of members) {
+    c.bot.entity.position = moved.offset(2, 0, 2)
+    c.bot.players[owner].entity = { position: moved, yaw: Math.PI / 2 }
+    c.say('build castle 80')
+  }
+  for (const c of members) for (let n = 0; n < 160 && !c.ctx.castle; n++) await c.tickSearch()
+  const anchor = members[0].ctx.castle
+  assert.ok(anchor?.fleetProject > old.generation)
+  assert.equal(fleet.read(members[0].bot, old).closed, true)
+  for (const c of members) {
+    assert.equal(c.ctx.castle.fleetId, anchor.fleetId)
+    assert.equal(c.ctx.castle.blueprintVersion, blueprint.scaledVersion(blueprint.BLUEPRINT_VERSION, 80))
+  }
+  assert.ok(Math.hypot(anchor.site.x - moved.x, anchor.site.z - moved.z) < 80)
+  const lines = log.mock.calls.map(c => String(c.arguments[0]))
+  assert.ok(lines.some(l => l.startsWith('castle order cmd="build castle 80"')))
+})
+
 for (const change of ['peer places', 'project retired']) {
   test(`V2 sends no place.once after ${change} while the selected slot is pending`, async t => {
     const { client } = setup(t)
