@@ -165,6 +165,12 @@ function walkToUnloaded(bot, fb, r) {
   return true
 }
 
+// h0lo.57: the first owed cell that is loaded (unread cells may be laid), or -1.
+function loadedOwed(bot, fb) {
+  const skip = (fb.state && fb.state.buildSkip) || []
+  return blueprint.planFor(fb).findIndex((c, i) => !skip.includes(i) && build.cellLoaded(bot, fb, c) && !build.cellDone(bot, fb, c))
+}
+
 function progressLine(bot, ctx, fb, idx, now) {
   if (now - (fb.loggedAt || 0) < PROGRESS_LOG_MS) return
   fb.loggedAt = now
@@ -268,10 +274,12 @@ function run(bot, ctx) {
     return
   }
   if (fb.built) {
-    if (idx < 0) return cropTick(bot, ctx, fb)
+    // h0lo.57: an unloaded cell is unread, not dug (prod: a far bot requeued its done farm at 0/199)
+    const dug = loadedOwed(bot, fb, view)
+    if (dug < 0) return cropTick(bot, ctx, fb)
     // Own-dug (castle shape): a laid cell went missing (a trampled field
     // cell reads dirt) — back to the builder, which lays it again.
-    const c = blueprint.planFor(fb)[idx]
+    const c = plan0[dug]
     console.log(`farm own-dug cell=${fb.site.x + c.dx},${fb.site.y + c.dy},${fb.site.z + c.dz} kind=${c.kind} requeued`)
     fb.built = false
   }
@@ -446,7 +454,7 @@ function feasible(facts, bot, ctx) {
     guardField(bot, ctx)
     if (Date.now() - (fb.cropAt || 0) >= CROP_EVERY_MS) return true
     try {
-      if (build.nextCellIdx(bot, fb, (fb.state && fb.state.buildSkip) || [], viewOf(ctx, fb)) >= 0) return true
+      if (loadedOwed(bot, fb, viewOf(ctx, fb)) >= 0) return true
       const s = fieldScan(bot, fb)
       if (s.mature > 0) return true
       if (s.empty <= 0) return false
@@ -457,20 +465,35 @@ function feasible(facts, bot, ctx) {
   return !!((fb && fb.ordered) || (ctx.castle && ctx.castle.phase === 'complete'))
 }
 
-const WOOD_KINDS = new Set(['planks', 'door', 'fence', 'gate', 'chest', 'table'])
-// h0lo.52: the unbuilt farm's next cell needs planks and the pack has no
-// logs or planks: it would only fail no-planks, so gather runs first
-// (goal.js: farmbuild yields unless a held gather leaves the chest fallback).
+// Planks per wood cell, sticks included (fence 4+1 per 3 -> 2, gate 2+2 -> 4, door 6 per 3 -> 2).
+const WOOD_COST = { planks: 1, fence: 2, gate: 4, door: 2, chest: 8, table: 4 }
+const WOOD_LOOK = 8 // h0lo.57: the next cells, not the whole farm
+// h0lo.52/57: the unbuilt farm's next cells need more planks than the pack
+// holds (planks + 4 per log, ready-made items first): it would only fail
+// no-planks, so gather runs first (goal.js: farmbuild yields unless a held
+// gather leaves the chest fallback).
 function woodShort(facts, bot, ctx) {
   const fb = ctx && ctx.farmBuild
-  if (!facts || facts.planks !== 0 || facts.logs !== 0 || (fb && fb.built) || !feasible(facts, bot, ctx)) return false
+  if (!facts || (fb && fb.built) || !feasible(facts, bot, ctx)) return false
   try {
     const plan = build.blueprintFor(fb)
-    const i = build.nextCellIdx(bot, fb, (fb.state && fb.state.buildSkip) || [], viewOf(ctx, fb))
-    if (i < 0) return false
-    const want = build.wantItem(plan[i])
-    return WOOD_KINDS.has(plan[i].kind) && !bot.inventory.items().some((it) => want(it.name))
-  } catch (_) { return true } // no site yet: the barn is planks
+    const view = viewOf(ctx, fb)
+    const seen = [...((fb.state && fb.state.buildSkip) || [])]
+    const used = new Map()
+    let need = 0
+    for (let k = 0, i; k < WOOD_LOOK && (i = build.nextCellIdx(bot, fb, seen, view)) >= 0; k++) {
+      seen.push(i)
+      const c = plan[i]
+      if (!build.cellLoaded(bot, fb, c)) break // unread may be laid: the builder walks there first
+      if (!WOOD_COST[c.kind]) continue
+      const u = used.get(c.kind) || 0
+      if (c.kind !== 'planks' && countItems(bot, build.wantItem(c)) > u) used.set(c.kind, u + 1)
+      else need += WOOD_COST[c.kind]
+    }
+    // sticks in the pack stand in for half a plank each (the stick share of fence/gate)
+    const have = countItems(bot, (n) => n.endsWith('_planks')) + 4 * countItems(bot, (n) => /_(log|stem)$/.test(n)) + Math.floor(countItems(bot, (n) => n === 'stick') / 2)
+    return need > have
+  } catch (_) { return facts.planks === 0 && facts.logs === 0 } // no site yet: the barn is planks
 }
 
 // Gauge for the goal rate line: placed farm cells, or null with no farm.

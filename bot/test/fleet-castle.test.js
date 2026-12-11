@@ -491,7 +491,7 @@ test('stop, park and forget retain the farm, and an addressed private castle lea
   const { client } = setup(t)
   const c = client(names[0])
   const items = c.bot.inventory.items()
-  c.bot.inventory.items = () => [...items, { name: 'oak_planks', count: 12 }] // h0lo.52: a woodless farmbuild yields to gather
+  c.bot.inventory.items = () => [...items, { name: 'oak_planks', count: 64 }] // h0lo.52/57: a farmbuild short of the next cells' planks yields to gather
   c.say('build farm')
   c.ctx.farmBuild.site = { x: 180, y: 64, z: 75 }
   c.say(order)
