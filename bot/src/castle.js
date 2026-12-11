@@ -732,8 +732,8 @@ function buildScaledBlueprint(f) {
 // an 11x11 site, a round-ish 7-wide tower (7x7 ring, corners cut) centred
 // at (5,5), shell in 4-high stripes of stone and planks, windows every 6
 // layers, a stair spiral on the 5x5 inner ring (one step per cell, 16 per
-// lap) up to a deck at S = h - 9, a balcony ring with a fence railing, a
-// lantern room (8 posts, glass panes as decor, torches round a stone core),
+// lap) up to a deck at S = h - 9, a round balcony with a railing and a walk, a
+// lantern room (8 posts, 4 doorways, glass panes as decor, torches round a stone core),
 // a stone roof and a stepped plank spire topped by the beacon torch.
 // Kinds stay the castle's (stone/planks/stairs/fence/torch/door/pane), so
 // every gather/craft/smelt path and their substitutes apply unchanged.
@@ -773,6 +773,9 @@ function buildLighthouse(h) {
     return out
   }
   const shell = ring(3)
+  // Balcony floor at the deck: a round ring outside the shell (the cut corners included).
+  const balcony = []
+  for (let a = -5; a <= 5; a++) for (let b = -5; b <= 5; b++) if (a * a + b * b <= 29 && (Math.max(Math.abs(a), Math.abs(b)) > 3 || (Math.abs(a) === 3 && Math.abs(b) === 3))) balcony.push([a, b])
   const inner = [] // full 5x5 border, clockwise, corners kept (stairs turn there)
   for (let a = -2; a < 2; a++) inner.push([a, -2])
   for (let b = -2; b < 2; b++) inner.push([2, b])
@@ -803,20 +806,20 @@ function buildLighthouse(h) {
           layer.push(cell(a, y, b, st !== undefined && st >= S - 3 ? 'air' : 'planks'))
         }
       }
-      for (const [a, b] of ring(4)) if (Math.abs(a) <= 2 || Math.abs(b) <= 2) layer.push(cell(a, y, b, 'planks'))
-      for (const [a, b] of [[3, 3], [3, -3], [-3, 3], [-3, -3]]) layer.push(cell(a, y, b, 'planks'))
+      for (const [a, b] of balcony) layer.push(cell(a, y, b, 'planks'))
     }
     lay(layer)
   }
   lay([cell(0, 0, 0, 'torch')]) // the well floor
-  // Balcony railing, then the lantern room: posts at the cut corners'
-  // neighbours, glass between, a stone core ringed by torches.
-  const rail = ring(4).filter(([a, b]) => Math.abs(a) <= 2 || Math.abs(b) <= 2).concat([[3, 3], [3, -3], [-3, 3], [-3, -3]])
-  lay(rail.map(([a, b]) => cell(a, S + 1, b, 'fence')))
+  // Railing on the balcony's outer edge (a walk stays inside it), then the
+  // lantern room: posts by the cut corners, a doorway out to the balcony on
+  // each side, glass elsewhere, a stone core ringed by torches.
+  lay(balcony.filter(([a, b]) => a * a + b * b > 20).map(([a, b]) => cell(a, S + 1, b, 'fence')))
   for (let y = S + 1; y <= S + 3; y++) {
-    lay(shell.map(([a, b]) => (Math.abs(a) === 3 && Math.abs(b) === 2) || (Math.abs(a) === 2 && Math.abs(b) === 3)
-      ? cell(a, y, b, 'stone')
-      : cell(a, y, b, 'air', { pane: true })))
+    lay(shell.map(([a, b]) => {
+      if ((Math.abs(a) === 3 && Math.abs(b) === 2) || (Math.abs(a) === 2 && Math.abs(b) === 3)) return cell(a, y, b, 'stone')
+      return cell(a, y, b, 'air', { pane: !((a === 0 || b === 0) && y <= S + 2) })
+    }))
   }
   lay([cell(0, S + 1, 0, 'stone'), cell(0, S + 2, 0, 'stone')])
   lay([[1, 0], [-1, 0], [0, 1], [0, -1]].filter(([a, b]) => !(lastStep.get(a + ',' + b) >= S - 3)).map(([a, b]) => cell(a, S + 1, b, 'torch')))

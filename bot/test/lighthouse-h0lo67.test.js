@@ -91,6 +91,24 @@ describe('h0lo.67 lighthouse blueprint', () => {
     assert.equal(at(5).kind, 'planks')
     assert.equal(at(9).kind, 'stone')
   })
+
+  it('the balcony has a walk inside its railing and doorways from the lantern room', () => {
+    const b = bp.blueprintOf(bp.lighthouseVersion(24))
+    const S = 24 - 9
+    const kind = (x, y, z) => (b.PLAN.find((c) => c.dx === x && c.dy === y && c.dz === z) || {}).kind
+    assert.equal(kind(9, S, 5), 'planks')
+    assert.equal(kind(9, S + 1, 5), undefined, 'walk')
+    assert.equal(kind(10, S + 1, 5), 'fence')
+    assert.equal(kind(8, S + 1, 5), 'air', 'doorway')
+    assert.ok(!b.DECOR.some((c) => c.dx === 8 && c.dy === S + 1 && c.dz === 5), 'no glass in the doorway')
+  })
+
+  it('a site whose top would pass the build limit is refused', () => {
+    const v = bp.lighthouseVersion(96)
+    const r = castle.siteEval({}, { x: 0, y: 260, z: 0 }, 0, v, { scan: () => ({ top: 259 }) })
+    assert.match(r.bad, /build limit/)
+    assert.equal(castle.siteEval({}, { x: 0, y: 64, z: 0 }, 0, v, { scan: () => ({ top: 63 }) }).bad, null)
+  })
 })
 
 describe('h0lo.67 lighthouse chat', () => {
