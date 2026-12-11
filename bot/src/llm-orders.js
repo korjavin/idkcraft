@@ -576,9 +576,14 @@ function ask(bot, ctx, req, fetchFn) {
       // h0lo.43 (prod bot3 463 s chasing cobblestone with castleWord=clear): a
       // castle-stalled need the castle does not owe is refused; the stall is
       // reach, so the castle's timed holds expire and it re-scans for a new stand.
-      if (nd && regime === 'castle-stalled' && facts0 && facts0.castle === 'clear' && nd.item !== 'food' && !cands.some((c) => c.step === 'need' && c.item === nd.item)) {
+      let unowed = false
+      if (nd && regime === 'castle-stalled' && !isSelfFood(nd.item)) {
+        // Fresh read: the pack and the castle word moved during the await.
+        try { const f = goal.goalFacts(bot, ctx); unowed = f.castle === 'clear' && !chooseCandidates(bot, ctx, f).some((c) => c.step === 'need' && c.item === nd.item) } catch (_) { unowed = false }
+      }
+      if (unowed) {
         const bl = ctx.castle && ctx.castle.blocked
-        if (bl) for (const e of Object.values(bl)) if (e && !e.retired && e.until > Date.now()) e.until = Date.now()
+        if (bl) for (const e of Object.values(bl)) if (e && !e.retired && e.why === 'unreachable' && e.until > Date.now()) e.until = Date.now()
         ctx.castleScanAt = 0
         const cur = typeof ctx.llmChooseWait === 'number' && ctx.llmChooseWait >= 0 ? ctx.llmChooseWait : chooseMinMs()
         ctx.llmChooseWait = Math.min(cur * 2, CHOOSE_WAIT_MAX_MS)

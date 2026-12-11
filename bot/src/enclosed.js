@@ -261,7 +261,9 @@ function tick(bot, ctx, now = Date.now(), resumeQuarry, skipLegacy = false, reti
   if (!again) {
     if (ctx.lastPathStatus !== 'noPath') return false
     // h0lo.43: an access build's noPath cycles castle targets by design (prod bot5 62x false enclosed).
-    if (reach.live(ctx, now)) return false
+    // v2 only, and only for a goal at the access target (another step's noPath still counts).
+    const g = bot.pathfinder && bot.pathfinder.goal
+    if (ctx.reachBuild?.how === 'baritone' && g && [g.x, g.y, g.z].every(Number.isFinite) && reach.nearTarget(ctx, { x: Math.floor(g.x), y: Math.floor(g.y), z: Math.floor(g.z) }, now)) return false
     if (!s.seen.size) s.anchor = { x: p.x, y: p.y, z: p.z }
     s.seen.set(targetKey(bot, ctx), now)
     for (const [k, t] of s.seen) if (now - t > WINDOW_MS) s.seen.delete(k)

@@ -659,7 +659,7 @@ describe('chooser need step', () => {
   it('h0lo.43: castle word clear refuses an unowed need and expires the castle holds', async () => {
     const { bot, ctx, fake } = world({ at: 1, auto: true, diag: 'x' })
     const now = Date.now()
-    ctx.castle.blocked = { '1:2': { tries: 1, until: now + 60000 }, '1:3': { tries: 3, until: now + 60000, retired: true } }
+    ctx.castle.blocked = { '1:2': { tries: 1, until: now + 60000, why: 'unreachable' }, '1:3': { tries: 3, until: now + 60000, retired: true, why: 'unreachable' }, '1:4': { tries: 1, until: now + 60000, why: 'lava' } }
     const real = goal.goalFacts
     goal.goalFacts = (...a) => ({ ...real(...a), castle: 'clear' })
     try {
@@ -671,6 +671,7 @@ describe('chooser need step', () => {
     assert.ok(logs.some((l) => l.includes('err="need not owed cobblestone"')), JSON.stringify(logs))
     assert.ok(ctx.castle.blocked['1:2'].until <= Date.now())
     assert.ok(ctx.castle.blocked['1:3'].until > Date.now(), 'retired cells stay')
+    assert.ok(ctx.castle.blocked['1:4'].until > Date.now(), 'non-reach holds stay')
     assert.equal(ctx.castleScanAt, 0)
   })
 
