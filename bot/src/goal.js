@@ -2878,13 +2878,18 @@ function menuNames(facts, bot, ctx, text) {
   // (castlefetch held/failed, prod ~2000 bot-s resting) takes a material leg.
   try {
     if (names.length === 1 && names[0] === 'rest' && materialStarved(facts, ctx) && !nightHurt(facts)) {
-      const leg = MATERIAL_LEGS.find((n) => registered(n) && !failHolds(ctx, n, text, bot))
-      if (leg) names.unshift(leg)
+      // Stone: re-offer the held castlefetch (it mines from anywhere since h0lo.39), at most
+      // once per MATERIAL_RETRY_MS. (Wood already has gather + the explore wood expedition.)
+      const lastFetch = ctx.stepFail?.castlefetch?.at || 0
+      // The 5-min fetch hold is what left rest alone; read feasibility past it (a day park still wins).
+      const unheld = { ...ctx, stepFail: { ...ctx.stepFail, castlefetch: undefined } }
+      if (ctx.castleWord?.kind === 'stone' && registered('castlefetch') && Date.now() - lastFetch >= MATERIAL_RETRY_MS &&
+        !require('./behaviours/castlefetch').isParked(ctx, 'stone') && MENU.castlefetch.feasible(facts, bot, unheld)) names.unshift('castlefetch')
     }
   } catch (_) { /* fallback best-effort */ }
   return names
 }
-const MATERIAL_LEGS = ['explore', 'gather']
+const MATERIAL_RETRY_MS = 30000
 function materialStarved(facts, ctx) {
   if (!facts || facts.time !== 'day' || !ctx?.castle || ctx.castle.parked || ctx.castle.phase === 'complete') return false
   const w = String(facts.castle || '')
