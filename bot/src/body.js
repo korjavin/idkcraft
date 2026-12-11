@@ -342,11 +342,12 @@ function nearCastle(bot, ctx) {
 // ponytail: a radius, not the apron (Baritone takes a boolean); a mod-side
 // place-box hook if v2 must tower near a castle for anything.
 let placeNear
-// Farm box (farm-plan W x D from the site corner) plus a margin; the farm
-// build step keeps allowPlace.
+// Farm box (farm-plan W x D from the site corner) plus a margin; only a farm
+// builder batch in flight keeps allowPlace (like buildCellsInFlight below):
+// crop-cycle and approach walks run under step farmbuild too.
 const FARM_MARGIN = 8
 function nearFarm(p, ctx) {
-  const s = ctx && ctx.step !== 'farmbuild' && ctx.farmBuild && ctx.farmBuild.site
+  const s = ctx && !ctx.farmBuilderFlight && ctx.farmBuild && ctx.farmBuild.site
   if (!s || !p) return false
   const { W, D } = require('./farm-plan')
   return p.x >= s.x - FARM_MARGIN && p.x <= s.x + W + FARM_MARGIN &&

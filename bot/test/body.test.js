@@ -596,7 +596,10 @@ describe('castle break guard (g0z.55)', () => {
       bot.entity = { position: { x: 1030, y: 64, z: 1004 } }
       assert.equal(sync(), 'false', 'just outside the field fence')
       ctx.step = 'farmbuild'
-      assert.equal(sync(), 'true', 'the farm build step keeps allowPlace')
+      assert.equal(sync(), 'false', 'farmbuild crop-cycle/approach walks stay guarded')
+      ctx.farmBuilderFlight = { stopping: false }
+      assert.equal(sync(), 'true', 'a farm builder batch in flight keeps allowPlace')
+      ctx.farmBuilderFlight = null
       delete ctx.step
       bot.entity.position = { x: 1060, y: 64, z: 1004 }
       assert.equal(sync(), 'true', 'far from the farm')
