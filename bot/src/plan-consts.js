@@ -4,7 +4,7 @@
 // (idkcraft-oqul.5): moved here so goal-options needs no task.js and the
 // task loop needs no goal.js for them. Re-exported from the old modules.
 
-const STEP_ORDER = ['stay', 'gohome', 'shelter', 'gocastle', 'castlefetch', 'castle', 'bank', 'sitebed', 'craft', 'equip', 'build', 'beds', 'light', 'farmbuild', 'gather', 'deliver', 'stockpile', 'gear', 'forage', 'tidy', 'reforest', 'farm', 'explore', 'rest']
+const STEP_ORDER = ['stay', 'gohome', 'shelter', 'gocastle', 'castlefetch', 'castle', 'bank', 'sitebed', 'craft', 'equip', 'build', 'beds', 'light', 'farmbuild', 'gather', 'deliver', 'stockpile', 'gear', 'forage', 'reforest', 'farm', 'tidy', 'explore', 'rest']
 // Watchdog question language (NOT the tick path: ASK_INSTRUCTIONS and
 // goalText() stay untouched — the facts-text diff IS the decision
 // cadence). Short clauses in the STEP_CRITERIA style.

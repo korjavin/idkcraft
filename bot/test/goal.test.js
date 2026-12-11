@@ -55,7 +55,7 @@ describe('goal constants and menu shape', () => {
       assert.equal(typeof MENU[name].feasible, 'function', `${name}.feasible`)
       assert.equal(typeof MENU[name].chat, 'function', `${name}.chat`)
     }
-    assert.deepEqual(STEP_ORDER, ['stay', 'gohome', 'shelter', 'gocastle', 'castlefetch', 'castle', 'bank', 'sitebed', 'craft', 'equip', 'build', 'beds', 'light', 'farmbuild', 'gather', 'deliver', 'stockpile', 'gear', 'forage', 'tidy', 'reforest', 'farm', 'explore', 'rest'])
+    assert.deepEqual(STEP_ORDER, ['stay', 'gohome', 'shelter', 'gocastle', 'castlefetch', 'castle', 'bank', 'sitebed', 'craft', 'equip', 'build', 'beds', 'light', 'farmbuild', 'gather', 'deliver', 'stockpile', 'gear', 'forage', 'reforest', 'farm', 'tidy', 'explore', 'rest'])
   })
 })
 
