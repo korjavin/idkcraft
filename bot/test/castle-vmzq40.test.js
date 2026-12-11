@@ -135,6 +135,18 @@ describe('vmzq.40 castle footprint is ours', () => {
     assert.deepEqual(ctx.castle.blocked, {})
   })
 
+  it('h0lo.45: a fleet body cell digs a foreign sweet_berry_bush instead of retiring kept-', async (t) => {
+    t.mock.method(require('../src/fleet-castle'), 'isCurrent', () => true)
+    const world = makeWorld()
+    world.set(c0.x, c0.y, c0.z, 'sweet_berry_bush')
+    const bot = mockBot(world, [{ name: 'cobblestone', type: 1, count: 64 }])
+    const ctx = { castle: { site: SITE, rot: 0, fleetProject: true } }
+    ctx.castle.blocked = {}
+    for (let i = 0; i < 4; i++) { castle.digCell(bot, ctx, ctx.castle, c0, Date.now()); await settle() }
+    assert.notEqual(world.get(c0.x, c0.y, c0.z), 'sweet_berry_bush', JSON.stringify(ctx.castle.blocked))
+    assert.ok(!Object.values(ctx.castle.blocked || {}).some((e) => /^kept-/.test(e.why)), JSON.stringify(ctx.castle.blocked))
+  })
+
   it('a filled chest in a place cell moves outside the footprint with its contents intact', async () => {
     const world = makeWorld()
     world.set(c0.x, c0.y, c0.z, 'chest')
