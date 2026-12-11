@@ -7,6 +7,7 @@ const { makeBrain, stubBrain, jevBrain, hybridBrain, JEV_ENDPOINT, isHard, brain
 const { findTarget, resolvePlayer, buildState, stateKey, isFightTarget, snapHostiles, countItems } = require('./perception')
 const { makeScout } = require('./behaviours/scout')
 const stuck = require('./stuck')
+const stranded = require('./stranded')
 const { limitChat } = require('./chat-limit')
 const { UNSEEN_HOME_TICKS } = stuck
 const body = require('./body')
@@ -1067,6 +1068,11 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
       const breathPlayerDist = typeof state.distance_to_player === 'number' ? state.distance_to_player.toFixed(1) : 'none'
       console.log(`decision source=reflex action=breath dist=${breathPlayerDist} ${pathSuffix()}`)
       return { decision: { action: 'breath', sprint: false, source: 'reflex' }, calledBrain }
+    }
+    // Stranded on its own pillar for 5 min (h0lo.53): get down by any means.
+    if (stranded.tick(bot, ctx)) {
+      console.log(`decision source=reflex action=stranded dist=none ${pathSuffix()}`)
+      return { decision: { action: 'stranded', sprint: false, source: 'reflex' }, calledBrain }
     }
     // Hard-case stuck (ef3) detection lives in stuck.js; routing stays below.
     if (shaftHeld) return

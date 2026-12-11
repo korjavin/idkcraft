@@ -129,7 +129,7 @@ function feasibleRetreat(bot, ctx, state) {
   if (hd !== null && hd <= FLEE_RANGE && (f.walls || 0) < 4) out.push('retreat')
   // Cave ceiling (prod 2026-11-20: bots died retreating underground): dig
   // the head and pillar into it — the shaft walls seal the sides.
-  if ((f.scaffold || 0) > 0 && (!f.headBlocked || (f.digPillar && !f.headDeny && !f.lavaNear && !f.water))) out.push('pillar')
+  if ((f.scaffold || 0) > 0 && !(ctx && ctx.strandedBackoffUntil > Date.now()) && (!f.headBlocked || (f.digPillar && !f.headDeny && !f.lavaNear && !f.water))) out.push('pillar')
   const home = ctx && ctx.home
   if (home && home.built && home.site && typeof home.site.x === 'number') {
     let d = null

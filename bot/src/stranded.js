@@ -1,0 +1,123 @@
+'use strict'
+// Stranded escape (idkcraft-h0lo.53): a bot that stood still for 5 min on a
+// narrow column high above the ground (a recover/retreat pillar nothing
+// brings down) gets down by any means — dig the column under itself, walk
+// off toward water / a short drop, else step off and accept the fall (owner:
+// dying is fine, it respawns and keeps going). Afterwards pillar_up stays
+// off the menus for BACKOFF_MS so recover does not climb straight back up.
+const { Vec3 } = require('vec3')
+
+const STILL_MS = 5 * 60 * 1000
+const BACKOFF_MS = 10 * 60 * 1000
+const MODE_MS = 30 * 1000 // per-mode budget before the next rung
+const MOVE_EPS = 1.0
+const SAFE_DROP = 3
+const SCAN = 48
+const SIDES = [[1, 0], [-1, 0], [0, 1], [0, -1]]
+
+function cell(bot, x, y, z) {
+  try { return bot.blockAt(new Vec3(x, y, z)) } catch (_) { return null }
+}
+const solid = (b) => !!b && b.boundingBox === 'block'
+const wet = (b) => !!b && (b.name === 'water' || b.name === 'bubble_column')
+
+// Elevated on a narrow column: solid under the feet, and at least 3 of the 4
+// sides open for the two cells below the feet level.
+function elevated(bot, p) {
+  const x = Math.floor(p.x); const y = Math.floor(p.y); const z = Math.floor(p.z)
+  if (!solid(cell(bot, x, y - 1, z))) return false
+  let open = 0
+  for (const [dx, dz] of SIDES) {
+    if (!solid(cell(bot, x + dx, y - 1, z + dz)) && !solid(cell(bot, x + dx, y - 2, z + dz))) open++
+  }
+  return open >= 3
+}
+
+// Best side to step off: water first, then the shortest drop; null when no
+// side is walkable at feet+head level. `safe` = water or a drop <= SAFE_DROP.
+function bestSide(bot, p) {
+  const x = Math.floor(p.x); const y = Math.floor(p.y); const z = Math.floor(p.z)
+  let best = null
+  for (const [dx, dz] of SIDES) {
+    const sx = x + dx; const sz = z + dz
+    if (solid(cell(bot, sx, y, sz)) || solid(cell(bot, sx, y + 1, sz))) continue
+    let depth = SCAN; let water = false
+    for (let d = 1; d <= SCAN; d++) {
+      const b = cell(bot, sx, y - d, sz)
+      if (wet(b)) { depth = d; water = true; break }
+      if (solid(b)) { depth = d - 1; break }
+    }
+    const score = water ? -1 : depth
+    if (!best || score < best.score) best = { sx, sz, depth, water, score }
+  }
+  if (best) best.safe = best.water || best.depth <= SAFE_DROP
+  return best
+}
+
+function controls(bot, on) {
+  try { bot.setControlState('forward', on) } catch (_) { /* body best-effort */ }
+}
+
+function enter(bot, ctx, st, mode, now) {
+  st.mode = mode
+  st.modeAt = now
+  console.log(`stranded escape mode=${mode} y=${Math.floor(st.y)}`)
+}
+
+function finish(bot, ctx, outcome, now) {
+  const st = ctx.stranded
+  controls(bot, false)
+  console.log(`stranded escape mode=${st.mode} outcome=${outcome}`)
+  ctx.strandedBackoffUntil = now + BACKOFF_MS
+  ctx.stranded = null
+  ctx.recovery = null
+  ctx.stuck = null
+  ctx.recoverLatch = null
+}
+
+// Per tick. Returns true while the escape owns the body.
+function tick(bot, ctx, now = Date.now()) {
+  const p = bot && bot.entity && bot.entity.position
+  if (!ctx || !p || typeof bot.blockAt !== 'function') return false
+  const st = ctx.stranded
+  if (st && st.mode) {
+    // Down (or respawned elsewhere): done.
+    if (!elevated(bot, p) || Math.hypot(p.x - st.x, p.z - st.z) > 4) { finish(bot, ctx, 'done', now); return false }
+    st.y = p.y
+    if (now - st.modeAt > MODE_MS) {
+      if (st.mode === 'fall') { finish(bot, ctx, 'gave-up', now); return false }
+      enter(bot, ctx, st, st.mode === 'dig' ? 'drop' : 'fall', now)
+    }
+    drive(bot, ctx, st, p, now)
+    return true
+  }
+  const moved = !st || Math.abs(p.x - st.x) + Math.abs(p.y - st.y) + Math.abs(p.z - st.z) > MOVE_EPS
+  if (moved) { ctx.stranded = { x: p.x, y: p.y, z: p.z, since: now, mode: null }; return false }
+  if (now - st.since < STILL_MS || !elevated(bot, p)) return false
+  try { if (bot.pathfinder && typeof bot.pathfinder.setGoal === 'function') bot.pathfinder.setGoal(null) } catch (_) { /* body best-effort */ }
+  ctx.lastGoalKey = ''
+  ctx.recovery = null // the pillar episode that put it here is over
+  enter(bot, ctx, st, 'dig', now)
+  drive(bot, ctx, st, p, now)
+  return true
+}
+
+function drive(bot, ctx, st, p, now) {
+  if (st.mode === 'dig') {
+    if (st.digging) return
+    const b = cell(bot, Math.floor(p.x), Math.floor(p.y) - 1, Math.floor(p.z))
+    let deny = null
+    try { deny = require('./behaviours/util').protectedReason(bot, b, ctx) } catch (_) { deny = 'protected' }
+    if (!solid(b) || deny || typeof bot.dig !== 'function') { enter(bot, ctx, st, 'drop', now); return drive(bot, ctx, st, p, now) }
+    st.digging = true
+    Promise.resolve().then(() => bot.dig(b, true)).catch(() => { st.digFails = (st.digFails || 0) + 1; if (st.digFails >= 3 && st.mode === 'dig') enter(bot, ctx, st, 'drop', now) }).finally(() => { st.digging = false })
+    return
+  }
+  const side = bestSide(bot, p)
+  if (st.mode === 'drop' && (!side || !side.safe)) { enter(bot, ctx, st, 'fall', now) }
+  if (!side) return // walled in at feet level: nothing to step onto; the mode budget ends it
+  Promise.resolve().then(() => bot.lookAt(new Vec3(side.sx + 0.5, Math.floor(p.y), side.sz + 0.5), true)).catch(() => { /* body best-effort */ })
+  controls(bot, true)
+}
+
+module.exports = { tick, elevated, bestSide, STILL_MS, BACKOFF_MS, MODE_MS }
