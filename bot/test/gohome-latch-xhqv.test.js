@@ -128,6 +128,11 @@ describe('xhqv per-night gohome latch', () => {
     }
     await quiet(async () => {
       assert.equal((await failStay()).action, 'gohome', 'the first not-inside walks home again')
+      // gohome then ends 'done' (its arrival check passed): the count survives.
+      ctx.stepStatus = 'done'
+      ctx.gohome = { phase: 'done' }
+      await goal.decide(bot, ctx)
+      assert.equal(ctx.gohomeLatch.fails, 1, 'a done gohome keeps tonight\'s count')
       assert.equal((await failStay()).action, 'shelter', 'the second latches gohome for the night')
     })
   })

@@ -3169,7 +3169,7 @@ function recordOutcome(bot, ctx, facts, prev, status, finished, text) {
       }
       // h0lo.48: gohome 'done' then stay 'not-inside' (the arrival checks
       // disagree) looped all night; it counts as a gohome failure for the latch.
-      if (prev === 'gohome' || (prev === 'stay' && status === 'failed:not-inside')) noteGohomeFail(ctx, bot, status)
+      if (prev === 'gohome' || (prev === 'stay' && failReason(status) === 'not-inside')) noteGohomeFail(ctx, bot, status)
     } catch (_) { /* guard best-effort */ }
   } else if (finished && prev && status === 'done') {
     if (ctx.goalText === text && doneHoldable(prev)) {
