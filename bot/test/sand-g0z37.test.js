@@ -144,10 +144,10 @@ describe('sand rung (g0z.37)', () => {
     assert.ok(!bot.lines.some((l) => /ores and logs only/.test(l)))
   })
 
-  it("'bring me gravel' still refuses", () => {
+  it("'bring me gravel' is acquired, never refused (h0lo.75)", () => {
     const bot = mockBot({ names: { '5,63,0': 'gravel' }, playerPos: pos(30, 64, 0) })
     handleChat(bot, tickerFor(bot), 'P', 'bring me gravel')
-    assert.equal(bot._tickerCtx.bring || null, null)
+    assert.equal(bot._tickerCtx.bring.phase, 'acquire')
   })
 
   it('sand under water is skipped at find and the refusal is honest', async () => {

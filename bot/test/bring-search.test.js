@@ -319,7 +319,7 @@ describe('bring-me search legs (idkcraft-atl.8)', () => {
     assert.equal(order.searchLegs.timedOut, true, 'time-expiry marks the order exhausted')
   })
 
-  it('setBring with an anchor opens legs when far has no shell; stone is refused', async () => {
+  it('setBring with an anchor opens legs when far has no shell; stone is acquired (h0lo.75)', async () => {
     const bot = mockBot({ items: [{ name: 'stone_pickaxe', count: 1 }], playerPos: pos(30, 64, 0) })
     const ticker = tickerFor(bot)
     anchor(bot._tickerCtx)
@@ -337,8 +337,8 @@ describe('bring-me search legs (idkcraft-atl.8)', () => {
     const stoneTicker = tickerFor(stoneBot)
     anchor(stoneBot._tickerCtx)
     handleChat(stoneBot, stoneTicker, 'P', 'bring me stone')
-    assert.deepEqual(stoneBot.lines, ["can't bring stone — ores and logs only"])
-    assert.ok(!stoneBot._tickerCtx.bring, 'no order created')
+    assert.deepEqual(stoneBot.lines, ['getting 3 stone myself'])
+    assert.equal(stoneBot._tickerCtx.bring.phase, 'acquire')
   })
 
   it('empty far completion opens legs through the ticker', async () => {

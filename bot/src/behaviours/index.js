@@ -12,7 +12,9 @@ const homeMod = require('./home')
 const castleMod = require('./castle')
 const recover = require('./recover')
 const build = require('./build')
-const { acquireCellMaterial } = require('./acquire')
+const acquireMod = require('./acquire')
+const { acquireCellMaterial } = acquireMod
+require('./bringitem').setAcquireSource(acquireMod) // h0lo.75: bring's acquire fallback
 const BEHAVIOURS = {
   fight: fightMod,
   follow: require('./follow'),
