@@ -2024,7 +2024,15 @@ function guidedTick(bot, ctx, o, bp) {
 const BRING_NO_PROGRESS_MS = 180000
 function noProgressBound(bot, ctx, o, now = Date.now()) {
   const key = `${o.phase === 'return'}:${o.have | 0}` // dig/walk retries cycle phases: only goods or the delivery leg count
-  if (o.progKey !== key || typeof o.progAt !== 'number') { o.progKey = key; o.progAt = now; return false }
+  if (o.progKey !== key || typeof o.progAt !== 'number') { o.progKey = key; o.progAt = now; o.progBest = null; return false }
+  // a long walk to the player or the dig target is progress while it sets a new best distance (>=2 blocks)
+  let tp = null
+  try { tp = o.phase === 'return' ? worker.players(bot)[o.by]?.entity?.position : o.pos } catch (_) { tp = null }
+  const bp = bot.entity && bot.entity.position
+  if (tp && bp) {
+    const d = Math.hypot(bp.x - tp.x, bp.y - tp.y, bp.z - tp.z)
+    if (typeof o.progBest !== 'number' || d <= o.progBest - 2) { o.progBest = d; o.progAt = now; return false }
+  }
   if (now - o.progAt < BRING_NO_PROGRESS_MS) return false
   if (o.chestInFlight || o.tossInFlight) return false // an in-flight op settles the phase first
   const kind = o.kind || 'block'

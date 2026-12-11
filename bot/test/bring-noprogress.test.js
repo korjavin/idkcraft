@@ -41,6 +41,25 @@ test('progress (have changes) restarts the clock', () => {
   assert.strictEqual(bring.noProgressBound(bot, ctx, o, 300000), false)
 })
 
+test('a 5-min delivery walk that keeps closing in is not cut; a stuck one is cut at 3 min', () => {
+  const walk = (closing) => {
+    const bot = fakeBot()
+    bot.entity = { position: { x: 0, y: 64, z: 0 } }
+    bot.players = { P: { username: 'P', entity: { position: { x: 400, y: 64, z: 0 } } } }
+    const o = { kind: 'block', name: 'coal_ore', drop: 'coal', want: 3, have: 3, by: 'P', phase: 'return' }
+    const ctx = { bring: o }
+    for (let t = 0; t <= 300000; t += 1000) {
+      if (closing) bot.entity.position.x = t / 1000
+      else bot.entity.position.x = (t / 1000) % 2 // circling in place
+      if (bring.noProgressBound(bot, ctx, o, t)) return t
+    }
+    return null
+  }
+  assert.strictEqual(walk(true), null)
+  const cut = walk(false)
+  assert.ok(cut !== null && cut >= 180000 && cut <= 182000, String(cut))
+})
+
 test('a block order with 3 chests tried stops chest-hopping and goes to find', () => {
   const bot = fakeBot()
   bot.entity = { position: { x: 0, y: 64, z: 0 } }
