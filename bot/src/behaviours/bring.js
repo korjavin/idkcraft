@@ -1510,7 +1510,13 @@ function chestFetch(bot, ctx, o, bp, valid = null, settled = null) {
   const food = (o.kind || 'block') === 'food'
   // h0lo.60: a diggable block order opens at most a few chests, then mines (prod: 18 chests in 2 min, no ore dug)
   const blockCapped = (o.kind || 'block') === 'block' && (o.chestSeen || []).length >= BLOCK_CHEST_CAP
-  const tgt = blockCapped ? null : pickChest(bot, ctx, o)
+  let tgt = null
+  if (!blockCapped) tgt = pickChest(bot, ctx, o)
+  else if (o.drop) { // past the cap only a chest a fresh read shows stocked still earns the walk
+    const wants = (n) => n === o.drop
+    const t = pickChest(bot, ctx, { ...o, wants })
+    if (t && stockpileMod.chestHope(ctx, t.pos, wants) === 2) tgt = t
+  }
 
   const survivalFood = food && o.survivalFood
   const item = (o.kind || 'block') === 'item'
@@ -2017,11 +2023,12 @@ function guidedTick(bot, ctx, o, bp) {
 // goods in hand go to the player first; otherwise a chat line and work.
 const BRING_NO_PROGRESS_MS = 180000
 function noProgressBound(bot, ctx, o, now = Date.now()) {
-  const key = `${o.phase}:${o.have | 0}`
+  const key = `${o.phase === 'return'}:${o.have | 0}` // dig/walk retries cycle phases: only goods or the delivery leg count
   if (o.progKey !== key || typeof o.progAt !== 'number') { o.progKey = key; o.progAt = now; return false }
   if (now - o.progAt < BRING_NO_PROGRESS_MS) return false
+  if (o.chestInFlight || o.tossInFlight) return false // an in-flight op settles the phase first
   const kind = o.kind || 'block'
-  if (kind === 'block' && (o.have | 0) > 0 && o.drop && o.phase !== 'return') {
+  if (kind === 'block' && !o.giveWant && (o.have | 0) > 0 && o.drop && o.phase !== 'return') {
     o.giveWant = o.have
     o.phase = 'return'
     o.saidWaiting = false
