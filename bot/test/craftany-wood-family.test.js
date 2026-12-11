@@ -74,6 +74,6 @@ describe('craftany wood family (any wood, any planks mix)', () => {
   it('honest gap when the pool is short', () => {
     const p = plan({ oak_planks: 2, birch_planks: 3, crafting_table: 1 }, 'chest')
     assert.equal(p.ok, false)
-    assert.match(p.line, /need 8 \w+_planks \(have 5\)/)
+    assert.match(p.line, /5\/8 \w+_planks/)
   })
 })

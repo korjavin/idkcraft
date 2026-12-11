@@ -125,10 +125,10 @@ async function main() {
   lines.length = 0
   handleChat(bot, ticker, 'P', 'bring me shears')
   if (ctx.bring) throw new Error('leg 2: order opened without mats')
-  if (lines.length !== 1 || lines[0] !== "can't make shears: need 2 iron_ingot (have 0)") {
-    throw new Error(`leg 2: wrong refusal, got ${JSON.stringify(lines)}`)
+  if (lines.length !== 1 || lines[0] !== 'shears materials: 0/2 iron_ingot') {
+    throw new Error(`leg 2: wrong material count, got ${JSON.stringify(lines)}`)
   }
-  console.log('leg 2 ok: honest shears refusal')
+  console.log('leg 2 ok: shears material count')
 
   // Leg 3: torch crafts 2x2 with no table claim.
   ctx.home.table = null

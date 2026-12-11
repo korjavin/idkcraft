@@ -169,7 +169,7 @@ describe('explicit reforest order (idkcraft-rd6q)', () => {
     bot.players = { LoptiFriend: livePlayer('LoptiFriend') }
     const ticker = createTicker({ bot, brain: mockBrain(), tickMs: 10, idleTickMs: 10 })
     handleChat(bot, ticker, 'LoptiFriend', 'reforest 3')
-    assert.ok(bot.chats.some((m) => m.includes('no leaves nearby and no saplings to plant')), `chats: ${bot.chats}`)
+    assert.ok(bot.chats.includes('reforest: 0 leaves, 0 saplings'), `chats: ${bot.chats}`)
     assert.ok(bot._tickerCtx.llmOrder == null)
   })
 

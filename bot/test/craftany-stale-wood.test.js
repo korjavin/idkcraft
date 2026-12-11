@@ -40,5 +40,5 @@ it('no wood at all still fails with the gap line', () => {
   const names = castlefetch.craftNames(mkBot({}), 'planks')
   staleRun(ctx, names)
   const r = craftItem(mkBot({}), ctx, names, 4)
-  assert.match(r.line, /^can't make spruce_planks/)
+  assert.match(r.line, /^spruce_planks materials:/)
 })

@@ -226,7 +226,7 @@ describe('craftany planner (idkcraft-did.2)', () => {
     const p = craftany.planCraft(bot, {}, ['iron_axe'], 1)
     assert.equal(p.ok, false)
     assert.equal(p.fail, 'missing')
-    assert.equal(p.line, "can't make iron_axe: need 3 iron_ingot (have 0)")
+    assert.equal(p.line, 'iron_axe materials: 0/3 iron_ingot')
   })
 
   it('one log and nothing else refuses with the stone gap', () => {
@@ -234,7 +234,7 @@ describe('craftany planner (idkcraft-did.2)', () => {
     const p = craftany.planCraft(bot, {}, bring.orderCraftNames(['iron_axe', 'stone_axe', 'wooden_axe']), 1)
     assert.equal(p.ok, false)
     assert.equal(p.fail, 'missing')
-    assert.equal(p.line, "can't make stone_axe: need 3 cobblestone (have 0), 2 stick (have 0)")
+    assert.equal(p.line, 'stone_axe materials: 0/3 cobblestone, 0/2 stick')
   })
 
   it('sticks close through planks, planks through logs', () => {
@@ -249,7 +249,7 @@ describe('craftany planner (idkcraft-did.2)', () => {
     const p = craftany.planCraft(bot, {}, ['stone_axe'], 1)
     assert.equal(p.ok, false)
     assert.equal(p.fail, 'no-table')
-    assert.equal(p.line, 'need a crafting table')
+    assert.equal(p.line, 'crafting table: 0/1 ready')
   })
 
   it('malformed recipes and missing recipesAll read as no-recipe', () => {
@@ -318,7 +318,7 @@ describe('bring me axe crafted (idkcraft-did.2)', () => {
   it('one log and nothing else is one honest line, nothing crafted', () => {
     const bot = mockBot({ items: [{ name: 'oak_log', count: 1 }], playerPos: pos(30, 64, 0) })
     handleChat(bot, tickerFor(bot), 'P', 'bring me axe')
-    assert.deepEqual(bot.lines, ["can't make stone_axe: need 3 cobblestone (have 0), 2 stick (have 0)"])
+    assert.deepEqual(bot.lines, ['stone_axe materials: 0/3 cobblestone, 0/2 stick'])
     assert.ok(!bot._tickerCtx.bring, 'no order created')
     assert.deepEqual(bot.calls.craft, [])
   })
@@ -444,7 +444,7 @@ describe('bring me torch/shears/bucket (idkcraft-did.2)', () => {
   it('an off-ladder gap refuses with the plan line, no wasted sub (body-4)', () => {
     const bot = mockBot({ playerPos: pos(30, 64, 0) })
     handleChat(bot, tickerFor(bot), 'P', 'bring me axe')
-    assert.deepEqual(bot.lines, ["can't make stone_axe: need 3 cobblestone (have 0), 2 stick (have 0)"])
+    assert.deepEqual(bot.lines, ['stone_axe materials: 0/3 cobblestone, 0/2 stick'])
     assert.ok(!bot._tickerCtx.bring, 'no stick sub opened without cobble')
     assert.deepEqual(bot.calls.craft, [])
   })
@@ -619,13 +619,13 @@ describe('bring craft handover and give-ups (idkcraft-did.2 revmux 01)', () => {
       at = i
     }
     assert.equal(at, 20, 'gives up on the 21st frozen tick')
-    assert.deepEqual(res, { done: false, line: "can't reach the crafting table" })
+    assert.deepEqual(res, { done: false, fail: 'table-unreachable', line: 'crafting table: 0/1 within reach' })
     assert.equal(fctx.craftany, null)
     // neuc.50 review 02: the dead walk latches for the day; the next run
     // skips that table (no walk) and falls to the own-table branch.
     assert.deepEqual(fctx.equipTableUnreachable, { day: 0, x: 100, y: 64, z: 0 })
     const again = craftany(frozen, fctx, ['stone_axe'], 1)
-    assert.deepEqual(again, { done: false, line: 'need a crafting table' }, 'no planks for a table here: honest line, no re-walk')
+    assert.deepEqual(again, { done: false, fail: 'no-table', line: 'crafting table: 0/1 ready' }, 'no planks for a table here: no re-walk')
 
     const moving = mockBot({
       items: [{ name: 'cobblestone', count: 3 }, { name: 'stick', count: 2 }],
@@ -637,6 +637,23 @@ describe('bring craft handover and give-ups (idkcraft-did.2 revmux 01)', () => {
       assert.equal(res, 'running', `tick ${i} still walking while closing in`)
       if (i % 3 === 2) moving.entity.position = pos(moving.entity.position.x + 5, 64, 0)
     }
+  })
+
+  it('a blocked owner craft table walk opens the wood rung without revisiting the table', () => {
+    const bot = mockBot({
+      items: [{ name: 'cobblestone', count: 3 }, { name: 'stick', count: 2 }],
+      cells: { '100,64,0': 'crafting_table' },
+    })
+    const order = { kind: 'item', phase: 'craft', name: 'stone_axe', names: ['stone_axe'], want: 1 }
+    const ctx = { home: { table: { x: 100, y: 64, z: 0 } }, bring: order }
+    for (let i = 0; i < 22; i++) assert.equal(craftany(bot, ctx, order.names, 1), 'running')
+    assert.equal(order.phase, 'find')
+    assert.equal(order.kind, 'block')
+    assert.equal(order.subFor, 'stone_axe')
+    assert.equal(ctx.lastGoalKey, '')
+    assert.equal(bot.calls.goals.filter(Boolean).length, 1)
+    assert.equal(bot.lines.length, 1)
+    assert.match(bot.lines[0], /going for logs/)
   })
 
   it('g0z.40: a table in reach but behind a wall walks to a seen cell, never crafts', () => {
@@ -687,7 +704,7 @@ describe('bring craft handover and give-ups (idkcraft-did.2 revmux 01)', () => {
       res = craftany(bot, ctx, ['stone_axe'], 1)
       await flush()
     }
-    assert.deepEqual(res, { done: false, line: 'need a crafting table' })
+    assert.deepEqual(res, { done: false, fail: 'no-table', line: 'crafting table: 0/1 ready' })
     assert.equal(bot.calls.place, 3, 'exactly three place attempts')
     assert.equal(ctx.craftany, null)
   })

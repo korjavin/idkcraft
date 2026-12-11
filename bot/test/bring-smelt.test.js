@@ -407,7 +407,7 @@ describe('bring smelt rung (idkcraft-ipn.20)', () => {
   it('a smelt gap beside an off-ladder gap refuses up front (body-4: compass needs redstone)', () => {
     const bot = mockBot({ items: [{ name: 'stone_pickaxe', count: 1 }], cells: IRON_CELLS() })
     handleChat(bot, tickerFor(bot), 'P', 'bring me compass')
-    assert.deepEqual(bot.lines, ["can't make compass: need 4 iron_ingot (have 0), 1 redstone (have 0)"])
+    assert.deepEqual(bot.lines, ['compass materials: 0/4 iron_ingot, 0/1 redstone'])
     assert.ok(!bot._tickerCtx.bring)
   })
 

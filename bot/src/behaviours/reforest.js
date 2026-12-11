@@ -26,7 +26,7 @@ const { Vec3 } = require('vec3')
 const bring = require('./bringbase') //oqul.14: progressed() displacement check lives in the leaf
 const harvest = require('./harvest') // qfus: shared harvest predicates live in the leaf
 const { capacitySlots, ordinaryStorageWork, slotReserved } = require('./packroom')
-const { stepDone, stepFailed } = require('../step') // oqul.6: status writes go through step.js
+const { stepDone, stepFailed, isFinished } = require('../step')
 const { say, clearGoal, issueGoal, botPos, denyReason, protectedReason, inHouseFootprint } = require('./util')
 const { countItems } = require('../perception')
 
@@ -37,7 +37,8 @@ const WALK_STALL_TICKS = 10 // no-displacement walk ticks before a leaf is struc
 const PICKUP_TICKS = 4 // settle ticks on the dug column while drops vacuum in
 const BEAT_REACH = 4.5 // xgcf: in-reach beat radius — a cached leaf this close digs without a fresh walk goal (continuous beating inside the cluster)
 const CLUSTER_STALE = 8 // xgcf: rescan radius 32 only once the body drifted this far from the scan origin (one scan per cluster, not per leaf)
-const UNREACHABLE_STRIKES = 3 // struck leaves before failed:unreachable
+const UNREACHABLE_STRIKES = 6 // enough attempts to move on from the first blocked clusters
+const BLOCKED_CLUSTER_RADIUS = 3
 const WALK_RANGE = 4 // walk goal range: a 3D sphere, so feet-level leaves satisfy it without climbing
 const PICKUP_RANGE = 1 // pickup goal range on the dug column (XZ only: drops fall to the ground)
 const PICKUP_CLOSE = 1.2 // column-centre distance that vacuums the drops (item pickup is ~1.4)
@@ -401,7 +402,7 @@ function leavesNear(bot, radius, skip) {
     notPlaced = (b) => {
       if (!b || typeof b.name !== 'string' || !isLeafName(b.name)) return false
       const props = typeof b.getProperties === 'function' && b.getProperties()
-      return !(props && props.persistent === true)
+      return props?.persistent !== true && (!b.position || !skip?.has(keyOf(b.position)))
     }
   } catch (_) {
     notPlaced = null
@@ -587,6 +588,10 @@ function finish(bot, ctx, r, reason) {
       say(bot, `planted ${planted} ${kind} around ${cx},${cy},${cz}`)
     }
   } catch (_) { /* grove best-effort: the step verdict above still stands */ }
+  // An explicit plan already reports its completed iterations on exit.
+  if (reason === 'unreachable' && ctx.taskPlanStep !== 'reforest') {
+    say(bot, `reforest: ${leaves} leaves, ${gain} saplings, ${r.streak} blocked approaches`)
+  }
   if (!reason) stepDone(ctx)
   else stepFailed(ctx, reason)
 }
@@ -599,6 +604,16 @@ function strike(ctx, r, p) {
   r.streak = (r.streak || 0) + 1
   r.pos = null
   r.phase = 'find'
+}
+
+function strikeWalk(bot, ctx, r) {
+  const p = r.pos
+  for (const q of r.beatCache?.cells || []) {
+    if (Math.hypot(p.x - q.x, p.z - q.z) < BLOCKED_CLUSTER_RADIUS) r.skip.add(keyOf(q))
+  }
+  strike(ctx, r, p)
+  clearGoal(bot, ctx)
+  if (r.streak >= UNREACHABLE_STRIKES && !enterPlantTail(bot, ctx, r)) finish(bot, ctx, r, 'unreachable')
 }
 
 // Skip without a strike: a property of the cell (placed, denied), not of
@@ -614,7 +629,7 @@ function skipNoStrike(ctx, r, p) {
 
 function reforest(bot, ctx, target, state) {
   try {
-    if (ctx && ctx.stepStatus && ctx.stepStatus !== 'running') return
+    if (isFinished(ctx?.stepStatus)) return
   } catch (_) { /* status unreadable: run */ }
   if (!ctx.reforest) {
     let saplings0 = 0
@@ -646,7 +661,7 @@ function reforest(bot, ctx, target, state) {
       }
     } else if (r.leaves >= REFOREST_MAX_LEAVES || Date.now() - r.startedAt >= REFOREST_MAX_MS) {
       if (!enterPlantTail(bot, ctx, r)) {
-        finish(bot, ctx, r, null)
+        finish(bot, ctx, r, r.leaves === 0 && r.streak > 0 ? 'unreachable' : null)
         return
       }
       return
@@ -743,13 +758,7 @@ function reforest(bot, ctx, target, state) {
       try {
         ctx.lastPathStatus = 'none'
       } catch (_) { /* verdict best-effort */ }
-      strike(ctx, r, r.pos)
-      if (r.streak >= UNREACHABLE_STRIKES) {
-        say(bot, 'cannot reach the leaves')
-        // Banked saplings still plant (core-1): the tail keeps the
-        // unreachable verdict when it plants nothing.
-        if (!enterPlantTail(bot, ctx, r)) finish(bot, ctx, r, 'unreachable')
-      }
+      strikeWalk(bot, ctx, r)
       return
     }
     let progressed = false
@@ -762,13 +771,7 @@ function reforest(bot, ctx, target, state) {
       r.stalls = 0
       r.lastPos = { x: bp.x, y: bp.y, z: bp.z }
     } else if (++r.stalls >= WALK_STALL_TICKS) {
-      strike(ctx, r, r.pos)
-      if (r.streak >= UNREACHABLE_STRIKES) {
-        say(bot, 'cannot reach the leaves')
-        // Banked saplings still plant (core-1): the tail keeps the
-        // unreachable verdict when it plants nothing.
-        if (!enterPlantTail(bot, ctx, r)) finish(bot, ctx, r, 'unreachable')
-      }
+      strikeWalk(bot, ctx, r)
       return
     }
     let block = null

@@ -53,7 +53,7 @@ function workBrain() {
 }
 
 describe('atl.4: failed gather holds instead of livelocking the arbiter', () => {
-  // Prod atl.4: after 'cannot reach the trees' with 0<logs<14 the arbiter
+  // Prod atl.4: after a blocked wood search with 0<logs<14 the arbiter
   // re-picked gather forever and the bot stood still. Fixed twice: the
   // menu-wide stepFail hold (same facts + same spot) and gather's own
   // final replay. E2E: fail through real ticks, watch the escape episode,
@@ -142,8 +142,8 @@ describe('atl.4: failed gather holds instead of livelocking the arbiter', () => 
         actions.push(r.decision && r.decision.action)
       }
       assert.ok(t < 24, 'gather fails through ticks (place_error fast path)')
-      assert.deepEqual(bot.lines.filter((l) => l === 'cannot reach the trees'),
-        ['cannot reach the trees'], 'one chat at the final')
+      assert.deepEqual(bot.lines.filter((l) => l.startsWith('wood: ')),
+        ['wood: 0/14 logs, 3 blocked trees'], 'one chat at the final')
       assert.equal(ctx.stuck && ctx.stuck.by, 'gather', 'detector raises, menu gets one shot')
       assert.equal(bot.pathfinder.goal, null, 'dead goal dropped at the final (yvi)')
       assert.equal(ctx.lastGoalKey, '', 'goal key cleared with it')
@@ -187,8 +187,8 @@ describe('atl.4: failed gather holds instead of livelocking the arbiter', () => 
       assert.ok(!actions.slice(holdStart).includes('gather'),
         `no gather re-pick after the final: ${actions.slice(holdStart).join(',')}`)
       assert.equal(actions[actions.length - 1], 'rest')
-      assert.deepEqual(bot.lines.filter((l) => l === 'cannot reach the trees'),
-        ['cannot reach the trees'], 'still exactly one chat')
+      assert.deepEqual(bot.lines.filter((l) => l.startsWith('wood: ')),
+        ['wood: 0/14 logs, 3 blocked trees'], 'still exactly one chat')
 
       // 4. New facts release the step: one picked-up log re-arms gather.
       bot._items.push({ name: 'oak_log', count: 1 })
@@ -1095,7 +1095,7 @@ describe('vmzq.65: stranded-wood walk-out for a build order', () => {
       // failed:unreachable never surfaces — on the status channel the
       // behaviours report through, and in chat (revmux 01 minor).
       assert.ok(!statuses.includes('failed:unreachable'), `statuses: ${[...new Set(statuses)].join(',')}`)
-      assert.ok(!bot.lines.some((l) => l === 'cannot reach the trees'), `chat: ${bot.lines.join(' | ')}`)
+      assert.ok(!bot.lines.some((l) => l.startsWith('wood: ')), `chat: ${bot.lines.join(' | ')}`)
       // Bot-own evidence per transition, not the mark lines themselves.
       assert.ok(bot.lines.includes('no trees within 160 of here'), `give-up chat: ${bot.lines.join(' | ')}`)
       assert.ok(cap.lines.some((l) => l.includes('choice=explore-far') && l.includes('source=fallback')), 'fallback watchdog line')

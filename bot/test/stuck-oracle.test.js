@@ -550,7 +550,7 @@ describe('order corpus (idkcraft-6x7.8)', () => {
     assert.equal(g.order, 'build here')
     assert.equal(g.scaffold, 0)
     assert.equal(matchOrderLine(`got ${require('../src/goal').NEED_LOGS} logs`, g.expect, g.fail), 'expect')
-    assert.equal(matchOrderLine('cannot reach the trees', g.expect, g.fail), 'fail')
+    assert.equal(matchOrderLine('wood: 4/14 logs, 3 blocked trees', g.expect, g.fail), 'fail')
     assert.equal(matchOrderLine('no trees within 48 blocks', g.expect, g.fail), 'fail')
     for (const line of ['building a home at -19 64 -248', 'chopping acacia_log 4/14', 'going for acacia_log, 20 blocks away']) {
       assert.equal(matchOrderLine(line, g.expect, g.fail), null, line)
@@ -1587,7 +1587,7 @@ describe('AUTO order spots (idkcraft-vf8e.11)', () => {
       const find = (reason) => out.find((o) => o.reason === reason).spot
       const gather = find('gather:no-trees')
       assert.equal(matchOrderLine(`got ${NEED} logs`, gather.expect, gather.fail), 'expect')
-      assert.equal(matchOrderLine('cannot reach the trees', gather.expect, gather.fail), 'fail')
+      assert.equal(matchOrderLine('wood: 4/14 logs, 3 blocked trees', gather.expect, gather.fail), 'fail')
       assert.equal(matchOrderLine('chopping acacia_log 4/14', gather.expect, gather.fail), null)
       const build = find('build:no-planks')
       assert.equal(matchOrderLine('home done at -144 72 -77', build.expect, build.fail), 'expect')

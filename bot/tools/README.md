@@ -809,7 +809,7 @@ node bot/tools/curriculum.js propose <sig>                     # AUTO-<sig>/spot
     > bot2-7d.txt
   node bot/tools/curriculum.js harvest bot2-7d.txt
   ```
-  The mc dump is `container_name:idkcraft-mc ("can't make" or "can't get")`. A raw shipped mc
+  The mc dump includes craft material counts and earlier `can't make` or `can't get` lines. A raw shipped mc
   line works as is, because the bot name is read from `<Name>`. Strip IPs as session-review
   does. Credentials: see "Deaths per day".
 - A night with 0 signatures says why (vf8e.16): the harvest line carries `parsed=<k>/<n>`
@@ -823,8 +823,8 @@ node bot/tools/curriculum.js propose <sig>                     # AUTO-<sig>/spot
 - Families (owner 2026-10-19: the simplest first):
   - `page`: a recover episode that chose `call_player` or ended `gave-up`. The reason is the
     last failed hand primitive plus its outcome. The position is the end pos in an 8-block cell.
-  - `bring`: a bring order refused for a recipe gap: the bot's own chat line
-    `can't get <item>: no recipe, no source` or `can't make <item>: need …|no recipe|crafting failed`.
+  - `bring`: a recipe or material shortage. The harvester reads `<item> materials: <have>/<needed> <ingredient>`,
+    incomplete craft counts, zero-recipe reports, and the earlier recipe failure lines.
     The bot never logs its own chat, so these come from the mc log.
   - `step-fail` (vf8e.11): a goal step that ended `failed:<reason>` (`goal ... why=step-failed
     fail=failed:<reason> ... facts=...`). Signature = step + reason. Only steps with a corpus

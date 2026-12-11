@@ -8,17 +8,17 @@
 // jr2.2 beds reuse craftItem directly from their step.
 //
 // Data, not a tree: candidates (bring passes tool families best-tier-first),
-// recipe variants (cobble/deepslate/blackstone stone_axe), and the missing
-// report ("need 3 cobblestone (have 0)") all come from recipesAll deltas.
-// What it never does: recursive gathering of missing mats (did.4's sub-
-// orders own that) — only the pack plus one planks/sticks layer.
+// recipe variants (cobble/deepslate/blackstone stone_axe), and the material
+// counts all come from recipesAll deltas. An active bring craft can hand
+// newly missing materials back to bring's existing acquisition ladder.
 
 const { goals } = require('mineflayer-pathfinder')
 const craftMod = require('./craft')
 const gearMod = require('./gear')
 const { tableFor, tableStation, dayOf } = require('./tablespot') // oqul.14: the pack-table placement lives in the leaf, not equip
 const { countItems } = require('../perception')
-const { clearGoal } = require('./util')
+const { clearGoal, say } = require('./util')
+const { failReason } = require('../step')
 const WALK_GIVE_UP = 20 // table-walk ticks before the honest no-table line
 const TABLE_TRIES = 3 // place attempts before a crafted table gives up
 
@@ -235,9 +235,11 @@ function poolsPlanks(bot, name) {
 }
 
 function missingLine(target, missing) {
-  const gaps = missing.map((e) => `${e.need} ${e.name} (have ${e.have})`).join(', ')
-  return `can't make ${target}: need ${gaps}`
+  return `${target} materials: ${missing.map((e) => `${e.have}/${e.need} ${e.name}`).join(', ')}`
 }
+
+const TABLE_LINE = 'crafting table: 0/1 ready'
+const TABLE_WALK_LINE = 'crafting table: 0/1 within reach'
 
 // Table path for a table recipe: the verified standing claim, the pack, or
 // 4 planks-worth to make one (any wood, logs count quadruple — the recipe
@@ -464,7 +466,7 @@ function planCraft(bot, ctx, names, count, { recoverTable = false } = {}) {
       const missing = gapOf(needs, requiresTable ? fund : pack, times, poolsPlanks(bot, target))
       if (missing.length === 0) {
         if (requiresTable && !reach) {
-          return { ok: false, fail: 'no-table', target, line: 'need a crafting table' }
+          return { ok: false, fail: 'no-table', target, line: TABLE_LINE }
         }
         return { ok: true, target, recipe: r, needs, times, requiresTable, tableRecipe: trec }
       }
@@ -473,7 +475,7 @@ function planCraft(bot, ctx, names, count, { recoverTable = false } = {}) {
       if (!refusal || gapCmp(cand, refusal) <= 0) refusal = cand
     }
   }
-  if (tableBlocked) return { ok: false, fail: 'no-table', target: tableBlocked, line: 'need a crafting table' }
+  if (tableBlocked) return { ok: false, fail: 'no-table', target: tableBlocked, line: TABLE_LINE }
   // The structured gaps ride along for did.4 sub-orders (the winning
   // variant's [{name, need, have}]); existing callers read ok/fail/target/
   // line only and are unaffected.
@@ -519,6 +521,31 @@ function clearRun(ctx) {
   } catch (_) { /* cleanup best-effort */ }
 }
 
+function ownerCraft(ctx, names) {
+  const o = ctx?.bring
+  if (o?.phase !== 'craft' || o.self || o.internalTool || o.subFor || o.recipe?.executing) return null
+  return o.names?.some((name) => names.includes(name)) ? o : null
+}
+
+// Wired at dispatch: bring already depends on the craft planner.
+let orderRungs = null
+function setOrderRungs(rungs) { orderRungs = rungs }
+
+function openCraftRung(bot, ctx, order, plan) {
+  if (!order || !orderRungs) return false
+  const line = plan.fail === 'no-table' ? orderRungs.openTableSub(bot, ctx, order, plan.target) : null
+  const gap = plan.fail === 'missing' ? orderRungs.planGap(bot, ctx, order, plan) : null
+  if (!line && !gap?.open) return false
+  if (ctx.lastGoalKey?.startsWith('craftany-table:')) clearGoal(bot, ctx)
+  say(bot, line || gap.line)
+  return true
+}
+
+function craftProgress(bot, st) {
+  const { target } = st.plan
+  return `${target}: ${Math.max(0, have(bot, target) - st.have0)}/${st.finalNeed} crafted`
+}
+
 // Stateful tick primitive for bring phase 'craft' and jr2.2 beds: plan on
 // a new key, then walk/table/make/ops legs to completion. 'running' while
 // busy; terminal { done } clears the run. gear.runOp reports its loud
@@ -527,25 +554,30 @@ function clearRun(ctx) {
 function craftItem(bot, ctx, name, count, { recoverTable = false } = {}) {
   const names = Array.isArray(name) ? name : [name]
   const key = `${names.join(',')}x${count || 1}`
+  const order = ownerCraft(ctx, names)
+  const retryTable = recoverTable || !!order
   let st = null
   try {
     st = ctx.craftany
   } catch (_) { st = null }
   if (!st || st.key !== key || !!st.recoverTable !== recoverTable) {
-    const plan = planCraft(bot, ctx, names, count || 1, { recoverTable })
-    if (!plan.ok) return { done: false, line: plan.line || `can't make ${names[0] || 'item'}: no recipe` }
+    const plan = planCraft(bot, ctx, names, count || 1, { recoverTable: retryTable })
+    if (!plan.ok) {
+      if (openCraftRung(bot, ctx, order, plan)) return 'running'
+      return { done: false, fail: plan.fail, line: plan.line || `${names[0] || 'item'}: 0 known recipes` }
+    }
     st = { key, plan, recoverTable, have0: have(bot, plan.target), finalNeed: plan.times * resultCount(plan.recipe), table: null, tableTries: 0, tableP: false, walkTicks: 0, lastDist: null }
     try {
-      if (typeof ctx.stepStatus === 'string' && ctx.stepStatus.startsWith('failed:gear-')) ctx.stepStatus = null
+      if (failReason(ctx.stepStatus)?.startsWith('gear-')) ctx.stepStatus = null
       ctx.craftany = st
     } catch (_) { /* state best-effort */ }
   }
   const plan = st.plan
   try {
-    if (typeof ctx.stepStatus === 'string' && ctx.stepStatus.startsWith('failed:gear-')) {
+    if (failReason(ctx.stepStatus)?.startsWith('gear-')) {
       ctx.stepStatus = null
       clearRun(ctx)
-      return { done: false, line: `can't make ${plan.target}: crafting failed` }
+      return { done: false, fail: 'craft', line: craftProgress(bot, st) }
     }
   } catch (_) { /* status best-effort */ }
   try {
@@ -567,7 +599,7 @@ function craftItem(bot, ctx, name, count, { recoverTable = false } = {}) {
   if (plan.requiresTable && !st.table) {
     let tb = null
     try {
-      tb = standingTable(bot, ctx, recoverTable)
+      tb = standingTable(bot, ctx, retryTable)
     } catch (_) { tb = null }
     if (tb) {
       if (!craftMod.tableUsable(bot, tb.block, tb.pos)) { // g0z.40: reach + sight
@@ -586,12 +618,20 @@ function craftItem(bot, ctx, name, count, { recoverTable = false } = {}) {
         st.lastDist = d
         if (st.walkTicks > WALK_GIVE_UP) {
           try { ctx.equipTableUnreachable = { day: dayOf(bot), x: tb.pos.x, y: tb.pos.y, z: tb.pos.z } } catch (_) { /* latch best-effort */ }
+          if (order) {
+            // Keep the baseline for batches already crafted. The latch
+            // makes the next tick use a table in reach or start the wood rung.
+            st.walkTicks = 0
+            st.lastDist = null
+            clearGoal(bot, ctx)
+            return 'running'
+          }
           clearRun(ctx)
           if (recoverTable) {
             clearGoal(bot, ctx)
             return 'running'
           }
-          return { done: false, line: "can't reach the crafting table" }
+          return { done: false, fail: 'table-unreachable', line: TABLE_WALK_LINE }
         }
         return 'running'
       }
@@ -604,7 +644,7 @@ function craftItem(bot, ctx, name, count, { recoverTable = false } = {}) {
         if ((pack.crafting_table || 0) > 0 || totalPlanks(pack) >= 4 || totalLogs(pack) >= 1) {
           if (st.tableTries >= TABLE_TRIES) {
             clearRun(ctx)
-            return { done: false, line: 'need a crafting table' }
+            return { done: false, fail: 'no-table', line: TABLE_LINE }
           }
           // A pack table places via the h9z tableFor contract; with planks
           // but no table the make-op lands one first, then we retry. The
@@ -614,7 +654,7 @@ function craftItem(bot, ctx, name, count, { recoverTable = false } = {}) {
           if ((pack.crafting_table || 0) > 0) {
             st.tableP = true
             st.tableTries += 1
-            void tableFor(bot, ctx, { local: recoveringTable(bot, ctx, recoverTable) }).then(
+            void tableFor(bot, ctx, { local: recoveringTable(bot, ctx, retryTable) }).then(
               (t) => {
                 st.tableP = false
                 if (t) st.table = t.block
@@ -639,7 +679,7 @@ function craftItem(bot, ctx, name, count, { recoverTable = false } = {}) {
             const op = gearMod.opPlanks(bot)
             if (!op || op.fail) {
               clearRun(ctx)
-              return { done: false, line: 'need a crafting table' }
+              return { done: false, fail: 'no-table', line: TABLE_LINE }
             }
             gearMod.runOp(bot, ctx, op)
             return 'running'
@@ -650,7 +690,9 @@ function craftItem(bot, ctx, name, count, { recoverTable = false } = {}) {
           }
         }
         clearRun(ctx)
-        return { done: false, line: 'need a crafting table' }
+        const noTable = { fail: 'no-table', target: plan.target }
+        if (openCraftRung(bot, ctx, order, noTable)) return 'running'
+        return { done: false, fail: 'no-table', line: TABLE_LINE }
       }
       return 'running'
     }
@@ -664,11 +706,13 @@ function craftItem(bot, ctx, name, count, { recoverTable = false } = {}) {
     // A run planned on a wood the pack no longer holds (spruce_planks after
     // the spruce logs went, birch held) re-plans next tick instead of failing.
     if (missing.length > 0) {
-      const again = planCraft(bot, ctx, names, count || 1, { recoverTable })
+      const again = planCraft(bot, ctx, names, count || 1, { recoverTable: retryTable })
       if (again.ok && again.target !== plan.target) return 'running'
-      return { done: false, line: missingLine(plan.target, missing) }
+      const gap = { fail: 'missing', target: plan.target, missing, line: missingLine(plan.target, missing) }
+      if (openCraftRung(bot, ctx, order, gap)) return 'running'
+      return { done: false, fail: gap.fail, line: gap.line }
     }
-    return { done: false, line: `can't make ${plan.target}: crafting failed` }
+    return { done: false, fail: 'craft', line: craftProgress(bot, st) }
   }
   // The builder resumes as soon as the first batch lands.
   const onDone = recoverTable && op.item === plan.target ? () => {
@@ -685,3 +729,4 @@ module.exports.tableWood = tableWood
 module.exports.packCounts = packCounts
 module.exports.mixPlanks = mixPlanks
 module.exports.poolsPlanks = poolsPlanks
+module.exports.setOrderRungs = setOrderRungs

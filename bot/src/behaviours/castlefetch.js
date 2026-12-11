@@ -1456,8 +1456,10 @@ function craftTick(bot, ctx, f, d) {
     // g0z.56: with no wood at all craftany names its last tie-break variant
     // (warped_fence) — name the real gap instead.
     const woodless = WOOD.has(d.kind) && countItems(bot, (n) => n.endsWith('_planks') || n.endsWith('_log')) === 0
-    const line = woodless ? `can't craft ${d.kind}: no planks or logs` : WOOD.has(d.kind) ? r.line.replace(/need (\d+) \w+_(log|planks)\b/, 'need $1 any $2') : r.line // any wood serves, never one variant
-    f.craftLine = line // szr1 core-3: the bankFull gate reads the latest failure
+    const line = woodless ? `can't craft ${d.kind}: no planks or logs` : WOOD.has(d.kind) ? r.line.replace(/(\d+\/\d+) \w+_(log|planks)\b/, '$1 any $2') : r.line // any wood serves, never one variant
+    f.craftLine = line
+    // Keep the bank gate keyed to the craft result instead of its wording.
+    f.craftCanRedraw = !woodless && ['missing', 'craft', 'no-recipe'].includes(r.fail)
     try { console.log(`castlefetch ${d.kind}: craft failed: ${line}`) } catch (_) { /* log best-effort */ }
     // idkcraft-8njf: a table failure gets one fresh craft run per leg. The
     // walk give-up latched that table dead for the day (craftany deadToday)
@@ -3679,11 +3681,11 @@ function castlefetch(bot, ctx, target, state) {
   // (no table, no wood at all) must not read 'done' — the next leg would
   // re-pick and drain the chest every few seconds. Fail so the hold parks
   // it instead (the same hole the g0z.60 logs shape had; plank-stocked
-  // chests reach it). A fund shortfall ('can't make ... need ...') keeps
+  // chests reach it). A fund shortfall keeps
   // 'done': the next draw heals it (the door's 4-plank first draw crafts
   // on the second).
   if (f.bankFull && d.kind !== 'torch' && d.kind !== 'stairs') {
-    if (f.craftOut && !/^can't make /.test(f.craftLine || '')) {
+    if (f.craftOut && !f.craftCanRedraw) {
       if (d.kind === 'fence' || d.kind === 'gate') castleMod.noteDry(ctx, d.kind)
       finish(bot, ctx, `failed:castlefetch-craft-${d.kind}`)
       return

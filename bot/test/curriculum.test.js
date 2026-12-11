@@ -293,7 +293,7 @@ describe('curriculum step-fail + park harvest (idkcraft-vf8e.11)', () => {
     assert.equal(spot.expect[0], `got ${require('../src/budget').NEED_LOGS} logs`)
     // Terminal markers only: delivery lines judge, chatter does not.
     assert.equal(matchOrderLine(`got ${require('../src/budget').NEED_LOGS} logs`, spot.expect, spot.fail), 'expect')
-    assert.equal(matchOrderLine('cannot reach the trees', spot.expect, spot.fail), 'fail')
+    assert.equal(matchOrderLine('wood: 4/14 logs, 3 blocked trees', spot.expect, spot.fail), 'fail')
     assert.equal(matchOrderLine('no trees within 48 blocks (loaded area)', spot.expect, spot.fail), 'fail')
     assert.equal(matchOrderLine('chopping acacia_log 4/14', spot.expect, spot.fail), null)
     assert.deepEqual(Object.keys(scenario).sort(), Object.keys(JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'tools', 'skill-scenarios.json'), 'utf8'))[0]).sort())

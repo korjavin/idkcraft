@@ -213,7 +213,7 @@ describe('castlefetch chest planks fund the fence leg (szr1)', () => {
     castleMod.menuFact = (bot, ctx) => { ctx.castleWord = { kind: 'fence', left: 6 }; return 'fence-none' }
     // Short of planks but structurally fine: 'done' re-picks and the next
     // draw tops up (the door's 4-plank first draw crafts on the second).
-    fetch.deps.craftItem = () => ({ done: false, line: "can't make oak_fence: need 4 oak_planks (have 1)" })
+    fetch.deps.craftItem = () => ({ done: false, fail: 'missing', line: 'oak_fence materials: 1/4 oak_planks' })
     fetch.deps.gather = (bot, ctx) => { ctx.stepStatus = 'running' }
     const homeChest = pos(SITE.x + 1.5, 64, SITE.z - 0.5)
     const set = new Map([[`${SITE.x + 1},${SITE.y},${SITE.z - 1}`, 'chest']])
