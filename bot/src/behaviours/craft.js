@@ -997,6 +997,11 @@ async function ensureRoom(bot, recipe, count, opts) {
     const spares = spareStacks(bot, ctx)
     let wood = []
     try { wood = (packroom && packroom.surplusWood(bot, ctx)) || [] } catch (_) { wood = [] }
+    // Forced (reserved-slot) banking has room already: never bank this craft's own ingredients.
+    if (opts.forceBank) {
+      const own = ingredientNames(bot, recipe)
+      wood = wood.filter((w) => !own.has(w.name))
+    }
     if ((spares.length > 0 || wood.length > 0) && packroom && typeof packroom.withChest === 'function') {
       for (const at of chestCandidates(bot, ctx, packroom)) {
         if (cursorOccupied(bot)) break // never swap-misdrop onto a live cursor
@@ -1074,7 +1079,7 @@ async function ensureRoom(bot, recipe, count, opts) {
           if (put > 0) {
             try { console.log(`craft banked ${put} surplus to a chest to make room`) } catch (_) { /* logging best-effort */ }
           }
-          if (roomFor(bot, res, count, recipe) !== false) return
+          if (opts.forceBank ? !reserveBlocks(bot, recipe, count, opts) : roomFor(bot, res, count, recipe) !== false) return
         } catch (_) { /* this chest failed: try the next, else inventory-full */ }
       }
     }
