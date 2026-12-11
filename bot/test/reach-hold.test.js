@@ -20,17 +20,19 @@ describe('reach access build hold', () => {
     let t = 1000
     quiet(() => { for (let i = 0; i < 4 && !(ctx.castleFar && ctx.castleFar.build); i++) castle.far(bot, ctx, st, cell, 4.5, t += 1000) })
     assert.ok(ctx.castleFar.build, 'armed')
-    for (let i = 0; i < 10; i++) {
-      ctx.castleGoalIdx = cell.idx
-      ctx.lastPathStatus = 'noPath'
-      assert.equal(quiet(() => castle.far(bot, ctx, st, cell, 4.5, t += 1000)), true)
-    }
-    assert.equal(ctx.castleFar.dig, undefined, 'still the access build')
-    assert.deepEqual(st.blocked, {}, 'no strike')
-    t += reach.REACH_HOLD_MS
+    // One noPath right after arming still holds (h0lo.42: the hold ends only on repeated noPath).
     ctx.castleGoalIdx = cell.idx
     ctx.lastPathStatus = 'noPath'
-    quiet(() => castle.far(bot, ctx, st, cell, 4.5, t))
+    assert.equal(quiet(() => castle.far(bot, ctx, st, cell, 4.5, t += 1000)), true)
+    assert.equal(ctx.castleFar.dig, undefined, 'still the access build')
+    assert.deepEqual(st.blocked, {}, 'no strike')
+    // h0lo.42: repeated noPath with no scaffold to pillar ends the hold early, well inside REACH_HOLD_MS.
+    for (let i = 0; i < 2; i++) {
+      ctx.castleGoalIdx = cell.idx
+      ctx.lastPathStatus = 'noPath'
+      quiet(() => castle.far(bot, ctx, st, cell, 4.5, t += 2000))
+    }
+    assert.ok(t - 1000 < reach.REACH_HOLD_MS)
     assert.ok(ctx.castleFar.dig, 'ladder moves on after the hold')
   })
 
