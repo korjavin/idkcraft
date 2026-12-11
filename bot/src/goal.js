@@ -2872,10 +2872,7 @@ function menuNames(facts, bot, ctx, text) {
   // parked house, gather held, 1038/3460 ticks resting): explore for new
   // ground/resources instead, as the stranded branch does.
   try {
-    // h0lo.49: a built home with no castle in progress too (rest-only after held failures idled bot5);
-    // a castle still building keeps rest for the material branch below.
-    if (names.length === 1 && names[0] === 'rest' && facts && facts.time === 'day' &&
-      (facts.home !== 'built' || !ctx?.castle || ctx.castle.phase === 'complete') &&
+    if (names.length === 1 && names[0] === 'rest' && facts && facts.time === 'day' && facts.home !== 'built' &&
       (facts.player === 'none' || houseSiteActive(ctx)) && !nightHurt(facts) && registered('explore') && !failHolds(ctx, 'explore', text, bot)) names.unshift('explore')
   } catch (_) { /* fallback best-effort */ }
   // h0lo.40: a daytime rest-only menu while the castle waits on material
@@ -3156,6 +3153,8 @@ function recordOutcome(bot, ctx, facts, prev, status, finished, text) {
       }
       // h0lo.49: a repeating owner-order failure counts too, so its retry clock escalates.
       if (rec.n == null && (rec.ownerOrder || String(status).startsWith('failed:no-effect-'))) rec.n = old && old.status === status ? (old.n || 1) + 1 : 1
+      // The arbiter wakes on workRetryAt: keep it on the escalated deadline failHolds uses.
+      if (rec.ownerOrder && rec.n > 1) rec.workRetryAt = Math.max(rec.workRetryAt || 0, rec.at + WORK_DWELL_MS * 2 ** Math.min(rec.n - 1, 3))
       ctx.stepFail[prev] = rec
       // dlpo: same-day park — N fails of one kind park it for the day
       // (counts, not time). Unstamped failures stay time-held only. Only

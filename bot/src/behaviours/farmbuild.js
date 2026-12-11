@@ -163,7 +163,11 @@ function run(bot, ctx) {
     fb.stallTick = now
     // a far bot reads an unloaded site as 0 done: only time spent with the site loaded counts
     const loaded = !!bot.blockAt(new Vec3(fb.site.x, fb.site.y, fb.site.z))
-    if (fb.stallDone == null || done > fb.stallDone) { fb.stallDone = done; fb.stallRun = 0; fb.unreachN = 0 }
+    if (fb.stallDone == null || done > fb.stallDone) {
+      fb.stallDone = done; fb.stallRun = 0; fb.unreachN = 0
+      // h0lo.49: real (non-clear) cells, kept for the unloaded half-raised check below
+      if (loaded) fb.ownDone = Math.max(fb.ownDone || 0, build.houseProgress(bot, fb).done)
+    }
     else if (loaded && (fb.stallRun = (fb.stallRun || 0) + dt) > STALL_MS) {
       // a farm at least half raised is kept (its last stuck cells are left), never
       // relocated (prod bot2 2026-11-20: 198/199 dropped for a new 0/279 plot)
@@ -220,14 +224,17 @@ function run(bot, ctx) {
   if (!fb.at && failReason(ctx.stepStatus) === 'cannot-reach-site' && fb.stallDone > 0) {
     fb.unreachN = (fb.unreachN || 0) + 1
     const total = build.houseProgress(bot, fb).total
-    if (fb.unreachN < UNREACH_KEEP || (total > 0 && fb.stallDone >= total * 0.5)) {
+    if (fb.unreachN < UNREACH_KEEP || (total > 0 && (fb.ownDone || 0) >= total * 0.5)) {
       console.log(`farm site unreachable ${fb.site.x},${fb.site.y},${fb.site.z} started=${fb.stallDone} n=${fb.unreachN} -> keeping it for the next try`)
       return
     }
   }
   if (!fb.at && failReason(ctx.stepStatus) === 'cannot-reach-site') {
     console.log(`farm site unreachable ${fb.site.x},${fb.site.y},${fb.site.z} -> re-picking`)
-    ctx.farmBuild = { ordered: fb.ordered, deferredForCastle: fb.deferredForCastle, avoid: [...(fb.avoid || []), { x0: fb.site.x, z0: fb.site.z, x1: fb.site.x + blueprint.W - 1, z1: fb.site.z + blueprint.D - 1 }] }
+    const avoid = [...(fb.avoid || []), { x0: fb.site.x, z0: fb.site.z, x1: fb.site.x + blueprint.W - 1, z1: fb.site.z + blueprint.D - 1 }]
+    // Same object: the owner order is keyed on it, so its failure backoff carries over (h0lo.49).
+    for (const k of Object.keys(fb)) if (k !== 'ordered' && k !== 'deferredForCastle') delete fb[k]
+    fb.avoid = avoid
     return
   }
   if (fb.built && ctx.stepStatus === 'done') console.log(`farm done site=${fb.site.x},${fb.site.y},${fb.site.z}`)
