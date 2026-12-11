@@ -69,3 +69,22 @@ test('h0lo.53: pillar_up and retreat pillar stay off during the backoff', () => 
   assert.strictEqual(RECOVER_MENU.pillar_up.feasible(facts, {}), true)
   assert.strictEqual(RECOVER_MENU.pillar_up.feasible(facts, { strandedBackoffUntil: Date.now() + 60000 }), false)
 })
+
+test('h0lo.54: a recover episode alive 5 min on flat ground is released and fails the step', () => {
+  const { bot } = mkBot(world(), { x: 5.5, y: 60, z: 5.5 })
+  const ctx = { step: 'farmbuild', stepStatus: 'running', recovery: { action: 'pillar_up', source: 'shelter' } }
+  stranded.tick(bot, ctx, 0)
+  bot.entity.position.x = 9.5 // moving does not reset it: the record's age counts
+  stranded.tick(bot, ctx, stranded.STILL_MS - 1)
+  assert.ok(ctx.recovery)
+  assert.strictEqual(stranded.tick(bot, ctx, stranded.STILL_MS + 1), false)
+  assert.strictEqual(ctx.recovery, null)
+  assert.strictEqual(ctx.stepStatus, 'failed:recover-no-progress')
+})
+
+test('h0lo.54: leaving shelter drops the shelter pillar episode', () => {
+  const goal = require('../src/goal')
+  const ctx = { step: 'shelter', recovery: { action: 'pillar_up', source: 'shelter' } }
+  goal._applyChoice({}, ctx, {}, { step: 'farmbuild', source: 'order-rule' }, 'shelter', false, 'facts-changed', '')
+  assert.strictEqual(ctx.recovery, null)
+})

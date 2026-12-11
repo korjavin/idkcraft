@@ -3578,6 +3578,12 @@ function applyChoice(bot, ctx, facts, choice, prev, finished, why, text) {
     ctx.shelter = {}
     ctx.gohome = null
   }
+  // h0lo.54: a shelter pillar episode left live by the morning switch froze
+  // stuck detection (ctx.recovery = RECOVERING) under the next step for 20 min.
+  if (prev === 'shelter' && choice.step !== prev && ctx.recovery && ctx.recovery.source === 'shelter') {
+    ctx.recovery = null
+    try { bot.setControlState('jump', false) } catch (_) { /* a mid-jump pillar's held key */ }
+  }
   ctx.stepStatus = 'running'
   ctx.stepDecides = 0
   ctx.stepPickText = text
@@ -4278,3 +4284,4 @@ module.exports = { castleSiteCentre, releaseWorkDwell, fleetPrepWaiting, fleetPr
 module.exports.observedFleetPrep = observedFleetPrep
 module.exports.castlePlanningEvidence = castlePlanningEvidence
 module.exports.waitPickLive = waitPickLive
+module.exports._applyChoice = applyChoice
