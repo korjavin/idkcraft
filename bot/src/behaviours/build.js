@@ -1464,7 +1464,9 @@ function build(bot, ctx, target, state, acquireMaterial) {
       // h0lo.58: the field's fence/gate ring is set from the stand one out (fieldStance d=1)
       const st = cell.kind === 'farmland' || (cell.phase === 'field' && (cell.kind === 'fence' || cell.kind === 'gate')) ? require('../farm-plan').fieldStance(ctx.home, p, (s) => require('../farm-plan').standable(bot, s)) : null
       // h0lo.61: after an occluded pour the next rim cell is the stand (see useCell)
-      const ws = cell.kind === 'water' && ctx.buildWaterStand ? POUR_RIM[(ctx.buildWaterStand - 1) % POUR_RIM.length] : null
+      // h0lo.63: with a crop on a side rim cell the first approach is a free rim stand too (GoalNear 1 could stand on the crop)
+      const ws = cell.kind === 'water' && ctx.buildWaterStand ? POUR_RIM[(ctx.buildWaterStand - 1) % POUR_RIM.length]
+        : cell.kind === 'water' && POUR_RIM.slice(0, 4).some((r) => !rimFree(bot, p, r)) ? POUR_RIM.find((r) => rimFree(bot, p, r)) || null : null
       const goal = ws ? new goals.GoalBlock(p.x + ws[0], p.y + 1, p.z + ws[1])
         : st ? new goals.GoalBlock(st.x, st.y, st.z)
         : cell.kind === 'door' && ctx.home.v === 2

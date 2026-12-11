@@ -477,7 +477,9 @@ function fenceStrays(bot, fb) {
   return [...out.values()]
 }
 function fenceSweep(bot, ctx, fb) {
-  if (fb.fenceSwept || !bot.blockAt(abs(fb, 0, 0, 0))) return false
+  // the whole ring (box +2) must be read: a partial scan would mark unread strays swept
+  const corners = [[-2, -2], [blueprint.W + 1, -2], [-2, blueprint.D + 1], [blueprint.W + 1, blueprint.D + 1]]
+  if (fb.fenceSwept || corners.some(([x, z]) => !blockAt(bot, abs(fb, x, 0, z)))) return false
   if (fb.sweepDig) return true
   if (!fb.sweepList) {
     fb.sweepList = fenceStrays(bot, fb)
@@ -487,7 +489,8 @@ function fenceSweep(bot, ctx, fb) {
   if (!c) { fb.fenceSwept = true; fb.sweepList = null; return false }
   const p = abs(fb, c.x, c.y, c.z)
   const b = blockAt(bot, p)
-  if (!b || b.name !== c.name) { fb.sweepList.shift(); return true }
+  // a player's cobble path is default-denied (only natural dirt or our own placements pass)
+  if (!b || b.name !== c.name || require('./util').denyReason(bot, b, ctx)) { fb.sweepList.shift(); return true }
   const w = walk(bot, fb, `farm-sweep-${c.x},${c.y},${c.z}`, p, 4)
   if (w === 'stuck') { console.log(`farm fence sweep skip ${p.x},${p.y},${p.z} unreachable`); fb.sweepList.shift(); return true }
   if (w) return true
