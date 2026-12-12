@@ -9,6 +9,10 @@ const HOLD = 30000
 const LIMIT = 1024
 const key = (bot, p) => `${bot.game?.dimension}:${p.x},${p.y},${p.z}`
 
+function tracked(bot, p) {
+  return records.get(bot)?.has(key(bot, p))
+}
+
 function record(bot, p, create) {
   let map = records.get(bot)
   if (!map && !create) return
@@ -59,7 +63,8 @@ function deferred(bot, p, item, name) {
     wet.set(bot, { pos: { x, y, z }, dimension: bot.game?.dimension, expires: Date.now() + HOLD })
     return true
   }
-  return record(bot, p)?.until > Date.now()
+  const until = record(bot, p)?.until
+  return !!until && until > Date.now()
 }
 
 // Hint only. Recovery must re-read the obstacle and check source protection.
@@ -68,4 +73,4 @@ function wetTarget(bot) {
   return w && w.dimension === bot.game?.dimension && w.expires > Date.now() ? w.pos : null
 }
 
-module.exports = { deferred, observe, landed, failed, forget, wetTarget }
+module.exports = { tracked, deferred, observe, landed, failed, forget, wetTarget }

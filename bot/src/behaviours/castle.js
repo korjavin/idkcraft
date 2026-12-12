@@ -256,7 +256,7 @@ function sillFirst(bot, ctx, st, next, now) {
   if (process.env.BOT_BODY !== 'baritone' || st.phase === 'prep') return null
   const c = sillOf(st)
   const n = nameAt(bot, c)
-  if (n == null || done(bot, c)) return null // unreadable: never owed off site
+  if (n == null || done(bot, c) || placementDeferred(bot, c)) return null // unreadable: never owed off site
   const b = (st.blocked || {})[bkey(st, c.idx)]
   if (b && (b.retired || b.until > now)) return null
   return st.phase === 'complete' || !next || next.kind === 'door' || usable(bot, 'planks', ctx) > 0 ? c : null
@@ -305,6 +305,7 @@ function activeFlight(bot, ctx, st, token) {
 
 function placementDeferred(bot, c) {
   if ((typeof bot.buildCells !== 'function' && process.env.BOT_BODY !== 'baritone') || clearing(c)) return false
+  if (c.kind !== 'torch' && c.kind !== 'lamp' && !retry.tracked(bot, c)) return false
   const name = nameAt(bot, c)
   const item = c.kind === 'lamp' && name === 'water' ? findItem(bot, c.kind)?.name : c.kind
   return retry.deferred(bot, c, item, name)
@@ -2037,7 +2038,7 @@ function sideStoneChoice(bot, ctx, st, prepColumns, now, access, policy, estates
     const index = (start + i) % targets.length
     const { cell, faces } = targets[index]
     const hold = st.blocked?.[bkey(st, cell.idx)]
-    if (prepColumns.has(`${cell.x},${cell.z}`) || hold?.retired || hold?.until > now) continue
+    if (prepColumns.has(`${cell.x},${cell.z}`) || hold?.retired || hold?.until > now || placementDeferred(bot, cell)) continue
     const targetState = blockAtXYZ(bot, cell.x, cell.y, cell.z)
     if (!AIR.has(targetState?.name) || !Number.isSafeInteger(targetState.stateId)) continue
     const floorState = blockAtXYZ(bot, cell.x, cell.y - 1, cell.z)
@@ -2161,7 +2162,7 @@ function chooseDeckStand(bot, ctx, st, prepColumns, reserved, plankSpace, now, a
   const standOk = (c, p) => deckWalkOpen(reserved, p) && clean(p) && independentStoneStand(bot, st, c, p, prepColumns)
   for (const { cell, side } of options) {
     const hold = st.blocked?.[bkey(st, cell.idx)]
-    if (hold?.retired || hold?.until > now || !clean(cell) || !clean(side.support)) continue
+    if (hold?.retired || hold?.until > now || placementDeferred(bot, cell) || !clean(cell) || !clean(side.support)) continue
     const local = { cell, side, woodSpace: plankSpace, prepColumns, reserved, funded: true, left: options.length }
     const entry = ctx.fleetBuildOptions?.targets.get(cell.idx)
     if (entry) local.standAllowed = p => buildOptions.allowed(entry, side.support.idx, p)
@@ -2402,6 +2403,7 @@ function naturalConstructionStand(bot, ctx, st, p, access, policy, estates, maso
 }
 
 function independentStoneGate(bot, st, c, verifySupport = null, target = blockAtXYZ(bot, c.x, c.y, c.z)) {
+  if (placementDeferred(bot, c)) return 'cell cooling down'
   // The direct top-face click can replace short grass at walking grade.
   const grass = c.dy === 0 && target?.name === 'short_grass' && target.boundingBox === 'empty'
   if ((!AIR.has(target?.name) && !grass) || flat.cellOccupied(bot, c.x, c.y, c.z) || flat.cellOccupiedByMob(bot, c.x, c.y, c.z)) return 'target unreadable or occupied'
@@ -4089,8 +4091,9 @@ function progress(bot, st, cells, ctx) {
       n++
       now.add(c.idx)
       if (typeof bot.buildCells === 'function' && !clearing(c)) {
-        if (ctx.castleDug.was.has(c.idx)) retry.observe(bot, c, nameAt(bot, c))
-        else if (ctx.castleDug.lastScan != null) retry.landed(bot, c, nameAt(bot, c))
+        if (ctx.castleDug.was.has(c.idx)) {
+          if (retry.tracked(bot, c)) retry.observe(bot, c, nameAt(bot, c))
+        } else if (ctx.castleDug.lastScan != null) retry.landed(bot, c, nameAt(bot, c))
       }
     } else if (ctx.castleDug.was.has(c.idx)) lost.push(c)
   }
