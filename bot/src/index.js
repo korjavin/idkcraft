@@ -517,6 +517,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
     return dispatchDecision(decision, target, state)
   }
 
+  let workWalk = null
   function dispatchDecision(decision, target, state) {
     tickTiming?.enter('executor')
     if (decision.action === 'fight') require('./behaviours/share-retreat').pause(bot, ctx)
@@ -530,7 +531,15 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
     if (decision.action !== 'foodRecovery') {
       const interrupted = COMBAT_ACTIONS.has(decision.action) ? bot.pathfinder?.goal : null
       require('./behaviours/food-recovery').invalidate(ctx, SAFETY_ACTIONS.has(decision.action), interrupted)
+      // Bridge jump only suspends travel. After food accounting, release
+      // the work handler's own route before the retreat pillar first runs.
+      if (decision.action === 'pillar' && workWalk && bot.pathfinder?.goal === workWalk &&
+          ctx.retreat && ctx.recovery?.retreatOwner === ctx.retreat && !ctx.recovery.st) {
+        bot.pathfinder.setGoal(null)
+        ctx.lastGoalKey = ''
+      }
     }
+    const beforeWalk = bot.pathfinder?.goal
     const handler = BEHAVIOURS[decision.action]
     if (decision.action === 'gocastle') {
       handler(bot, ctx, target, state, castleQuarry.walkToSurface)
@@ -541,6 +550,8 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
     } else {
       stopOnce()
     }
+    if (!ctx.work || ctx.recovery || SAFETY_ACTIONS.has(decision.action)) workWalk = null
+    else if (process.env.BOT_BODY === 'baritone' && bot.pathfinder?.goal !== beforeWalk) workWalk = bot.pathfinder.goal
     if (decision.source === 'goal-fsm' && decision.action === ctx.step) stepMod.idleRunGuard(bot, ctx, now(), castleQuarry.yieldIdle)
     // Lease refresh with the dispatch's own target/state and fresh keys —
     // the only sprint application (see body.js). Same owner, no cleanup.
