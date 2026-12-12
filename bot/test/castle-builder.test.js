@@ -126,6 +126,68 @@ function capture() {
 }
 
 describe('castle builder branch (idkcraft-neuc.54)', () => {
+  it('uses the solid lamp when the first stack is a torch, including during water checks', () => {
+    const bot = mockBot(makeWorld(), { items: [{ name: 'torch', count: 1 }, { name: 'glowstone', count: 1 }] })
+    assert.equal(castle.findItem(bot, 'lamp').name, 'glowstone')
+  })
+
+  it('skips flooded torches in both selectors, builds the dry torch and solid fill, then retries after drainage', async () => {
+    const world = makeWorld()
+    paintAll(world)
+    const plan = blueprint.absPlan(SITE, 0, 3).cells
+    const [wet, dry] = plan.filter(c => c.kind === 'torch')
+    const solid = plan.find(c => c.kind === 'stone')
+    for (const c of [wet, solid]) world.set(c.x, c.y, c.z, 'water')
+    world.set(dry.x, dry.y, dry.z, 'air')
+    const bot = mockBot(world)
+    const st = { site: SITE, rot: 0, blueprintVersion: 3, blocked: {} }
+    const ctx = { castle: st, castleDangerAt: Date.now() }
+    // bridge/build.js accepts relative cells and returns placed/missing.
+    await run(bot, ctx, 1)
+    assert.equal(world.blockAt(wet).name, 'water')
+    assert.equal(world.blockAt(dry).name, 'torch')
+    assert.equal(world.blockAt(solid).name, 'cobblestone')
+    assert.deepEqual(require('../src/bridge/placement-retry').wetTarget(bot), { x: wet.x, y: wet.y, z: wet.z })
+    assert.equal(castle.castleBuilderCells(bot, ctx, st), null)
+    ctx.castleBatchOff = Infinity
+    await run(bot, ctx, 2)
+    assert.equal(bot.calls.builds.length, 1)
+    assert.equal(world.blockAt(wet).name, 'water')
+    assert.ok([...bot.calls.places, ...bot.calls.digs].every(p => p.x !== wet.x || p.y !== wet.y || p.z !== wet.z))
+    world.set(wet.x, wet.y, wet.z, 'air')
+    ctx.castleBatchOff = 0
+    await run(bot, ctx, 1)
+    assert.equal(world.blockAt(wet).name, 'torch')
+  })
+
+  it('bounds successive batch washouts across loaded repair scans and works a different cell', async t => {
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+    const world = makeWorld()
+    paintAll(world)
+    const cells = blueprint.absPlan(SITE, 0, 3).cells
+    const [c, other] = cells.filter(o => o.kind === 'torch')
+    const bot = mockBot(world)
+    const st = { site: SITE, rot: 0, blueprintVersion: 3, blocked: {} }
+    const ctx = { castle: st }
+    for (let i = 0; i < 3; i++) {
+      world.set(c.x, c.y, c.z, 'air')
+      assert.ok(castle.castleBuilderBatch(bot, ctx, st, c))
+      await settle()
+      castle.progress(bot, st, cells, ctx)
+      t.mock.timers.tick(10000)
+      world.set(c.x, c.y, c.z, 'water')
+      castle.progress(bot, st, cells, ctx)
+      assert.equal(castle.castleBuilderCells(bot, ctx, st), null)
+    }
+    world.set(c.x, c.y, c.z, 'air')
+    world.set(other.x, other.y, other.z, 'air')
+    await run(bot, ctx, 1)
+    assert.equal(world.blockAt(c).name, 'air')
+    assert.equal(world.blockAt(other).name, 'torch')
+    t.mock.timers.tick(31000)
+    assert.ok(castle.castleBuilderCells(bot, ctx, st).cells.some(o => o.idx === c.idx))
+  })
+
   it('the fire line names the batch composition (r185 stall diagnosis)', async () => {
     const world = makeWorld()
     paintAll(world)
