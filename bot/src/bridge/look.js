@@ -208,9 +208,10 @@ function installLook(bot) {
   const handName = (off) => (off ? bot.inventory?.slots?.[45] : bot.heldItem)?.name
   function itemUse(off, expectedItem, canActivate) {
     const observed = handName(off)
-    if (observed !== expectedItem || (canActivate && !canActivate())) {
+    if (observed !== expectedItem) {
       throw new Error(`item use cancelled expected=${expectedItem || 'empty'} observed=${observed || 'empty'}`)
     }
+    if (canActivate && !canActivate()) throw new Error(`item use superseded expected=${expectedItem}`)
     const request = { hand: off ? 'off' : 'main' }
     if (expectedItem) request.expectedItem = expectedItem
     return bot.transport.call('interact.item', request)
