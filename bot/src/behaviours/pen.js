@@ -287,6 +287,7 @@ const BREED_WAIT_MS = 20000
 const BREED_MAX_MS = 180000
 const BREED_REACH = 3 // over the fence: interior cell next to the ring to the cell outside it
 const FEED_REACH = 2.5
+const { FEED_SETTLE_MS } = require('./farm')
 const countOf = (bot, name) => items(bot).reduce((s, i) => s + (i && i.name === name ? i.count : 0), 0)
 
 // A species to breed now, or null. Pure (ready() uses it).
@@ -295,11 +296,11 @@ function breedPick(bot, fb, c, now) {
   const at = (fb.pen && fb.pen.breedAt) || {}
   for (const [name, n] of Object.entries(c.by)) {
     if (n < 2 || now < (at[name] || 0)) continue
-    const f = foodFor(bot, name)
-    if (!f || countOf(bot, f.name) < 2) continue
-    // cropTick's bread for food recovery comes first (no new reserve system)
-    if (f.name === 'wheat' && countOf(bot, 'bread') < BREAD_KEEP) continue
-    return { name, food: f.name }
+    // a food variant with two in the pack; cropTick's bread comes first for wheat (no new reserve system)
+    const food = [...new Set(items(bot).map((i) => i && i.name))].find((f) => f && countOf(bot, f) >= 2 &&
+      (FOODS[name].includes(f) || (name === 'chicken' && /_seeds$/.test(f))) &&
+      !(f === 'wheat' && countOf(bot, 'bread') < BREAD_KEEP))
+    if (food) return { name, food }
   }
   return null
 }
@@ -363,7 +364,24 @@ function breedStep(bot, ctx, fb, p, now) {
     if (r === 'wait') return true
     const id = b.pending.id
     b.pending = null
-    if (r === 'consumed') { b.fed.push(id); b.waitAt = now } else { b.struck.push(id); b.misses++ }
+    if (r === 'consumed') { b.fed.push(id); b.waitAt = now } else {
+      b.struck.push(id)
+      b.misses++
+      // a late inventory update must not confirm the next animal: quiet window before the next use
+      b.late = { id, count: countOf(bot, b.food), until: now + FEED_SETTLE_MS }
+      return true
+    }
+  }
+  if (b.late) {
+    const l = b.late
+    if (countOf(bot, b.food) < l.count) { // it was eaten after all
+      b.late = null
+      b.struck = b.struck.filter((x) => x !== l.id)
+      b.misses--
+      b.fed.push(l.id)
+      b.waitAt = now
+    } else if (now < l.until) return true
+    else b.late = null
   }
   if (b.fed.length >= 2) return breedEnd(bot, ctx, fb, p)
   if (countOf(bot, b.food) < 1) return breedEnd(bot, ctx, fb, p, 'no-food')
@@ -384,12 +402,12 @@ function breedStep(bot, ctx, fb, p, now) {
     if (!b.stand) b.stand = fenceStand(bot, fb, t.position)
     if (!b.stand) { b.waitAt = -Infinity; return true } // no cell outside: go inside
     const w = walk(bot, fb, 'pen-breed-fence', b.stand, 1, 0)
-    if (w === 'stuck') return breedEnd(bot, ctx, fb, p, 'stuck')
+    if (w === 'stuck') { b.waitAt = -Infinity; return true } // no way to the fence stand: try the gate
     if (w) { b.waitAt = now; return true }
     if (me.distanceTo(t.position) > BREED_REACH) return true // the animals come to a holder
   } else {
     // range 1, not reach: a reach check alone would pass from the fence stand outside
-    const w = inside(fb, me) && me.distanceTo(t.position) <= FEED_REACH ? false : walk(bot, fb, `pen-breed-in-${t.id}`, t.position.floored(), 1, 1)
+    const w = inside(fb, me) && me.distanceTo(t.position) <= FEED_REACH ? false : walk(bot, fb, `pen-breed-in-${t.id}-${t.position.floored()}`, t.position.floored(), 1, 1)
     if (w === 'stuck') return breedEnd(bot, ctx, fb, p, 'stuck')
     if (w) return true
   }
@@ -408,12 +426,14 @@ function breedStep(bot, ctx, fb, p, now) {
 function breedFetch(bot, ctx, fb, p, c, now) {
   if (c.in >= PEN_CAP || now < (p.breedChestAt || 0)) return false
   const at = p.breedAt || {}
-  const want = new Set()
-  for (const [name, n] of Object.entries(c.by)) if (n >= 2 && now >= (at[name] || 0)) FOODS[name].forEach((f) => want.add(f))
-  if (!want.size) return false
-  const r = require('./acquire').fromChest(bot, ctx, [...want], 2)
-  if (r === 'running') return true
-  p.breedChestAt = now + CHEST_RETRY_MS
+  let asked = false
+  for (const [name, n] of Object.entries(c.by)) {
+    if (n < 2 || now < (at[name] || 0)) continue
+    asked = true
+    // two of ONE variant per pair (a carrot + a potato feeds no pair)
+    if (require('./acquire').fromChest(bot, ctx, FOODS[name], 2, { singleVariant: true }) === 'running') return true
+  }
+  if (asked) p.breedChestAt = now + CHEST_RETRY_MS
   return false
 }
 

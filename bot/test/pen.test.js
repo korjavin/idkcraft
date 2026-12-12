@@ -310,6 +310,41 @@ describe('pen breeding (qphv.9)', () => {
     animal(cows, 1, 'cow', 10.5, 2.5)
     animal(cows, 2, 'cow', 13.5, 2.5)
     assert.equal(pen.ready(cows, fb0()), false)
+    const mixed = mk({ items: [['carrot', 1], ['potato', 5]] }) // Codex: the variant with two wins
+    animal(mixed, 1, 'pig', 10.5, 2.5)
+    animal(mixed, 2, 'pig', 13.5, 2.5)
+    const fb3 = fb0()
+    quiet(() => pen.tick(mixed, {}, fb3))
+    assert.equal(fb3.pen.breed.food, 'potato')
+  })
+
+  it('a late inventory update credits the animal it came from, not the next one (Codex)', async () => {
+    const inv = [['wheat', 4], ['bread', 4]]
+    const bot = mk({ items: inv })
+    bot.fedIds = []
+    let first = true
+    bot.activateEntity = async (e) => {
+      if (first) { first = false; setTimeout(() => { inv[0][1]--; bot.fedIds.push(e.id) }, 0); return }
+      inv[0][1]--
+      bot.fedIds.push(e.id)
+    }
+    const ctx = {}
+    const fb = fb0()
+    animal(bot, 1, 'cow', 10.5, 1.5)
+    animal(bot, 2, 'cow', 11.5, 1.5)
+    // hold the first update back past the settle window
+    const realSet = global.setTimeout
+    const held = []
+    global.setTimeout = (fn) => { held.push(fn); return 0 }
+    let logs
+    try {
+      logs = await run(bot, ctx, fb, 6)
+      held.forEach((fn) => fn())
+      logs.push(...await run(bot, ctx, fb, 30))
+    } finally { global.setTimeout = realSet }
+    assert.equal(ctx.stepStatus, 'done')
+    assert.ok(logs.some((l) => /^pen breed species=cow fed=2 /.test(l)), logs.join('\n'))
+    assert.deepEqual(fb.pen.breed, null)
   })
 
   it('unconfirmed over the fence: goes in through the gate, feeds, comes out, gate shut (via=inside)', async () => {
