@@ -2005,7 +2005,7 @@ function walkOffSpot(bot, ctx, keep, r = SHELTER_CASTLE_R, preferExit = false, e
     return nearest[0]?.spot || null
   } catch (_) { return null }
 }
-function alternateShelterSpot(bot, ctx, failed) {
+function alternateShelterSpot(bot, ctx, failed, radius = failed ? 6 : SHELTER_CASTLE_R) {
   try {
     const y = Math.floor(botPos(bot)?.y)
     // walkOffSpot's feet band is dy -4..+1: clear of the night band at every candidate height.
@@ -2013,7 +2013,7 @@ function alternateShelterSpot(bot, ctx, failed) {
     return walkOffSpot(bot, ctx, (ax, az) =>
       (!failed || ax !== Math.floor(failed.x) || az !== Math.floor(failed.z)) &&
       !castleData.inCastleApron(ctx, { x: ax, z: az }) && !band(ax, az),
-    failed ? 6 : SHELTER_CASTLE_R, false, true)
+    radius, false, true)
   } catch (_) { return null }
 }
 // h0lo.15: a refused walk-off (no verified dawn exit) used to stand till
@@ -2023,13 +2023,39 @@ function alternateShelterSpot(bot, ctx, failed) {
 // declared bounded wait. A pillar that fails re-enters the dig gate, which
 // still refuses an unverified pit, so the exit invariant holds.
 const SHELTER_REFUSAL_COVER_MS = 15_000
+// Reuse the recovery gates (including jump lip and reserved scaffold).
+// A jump also needs a placement face at the grounded start, as in recover.
+function shelterPillarReady(bot, ctx) {
+  const p = botPos(bot)
+  if (!p || !bot.entity.onGround || typeof bot.placeBlock !== 'function') return false
+  const feet = new Vec3(Math.floor(p.x), Math.floor(p.y), Math.floor(p.z))
+  const support = [[0, -1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]]
+  if (!support.some(d => bot.blockAt(feet.offset(...d))?.boundingBox === 'block')) return false
+  const facts = recover.recoverFacts(bot, ctx)
+  return facts.scaffold > 0 && !facts.headBlocked && !facts.pillarDeny && !facts.feetSolid
+}
+
 function refusalFallback(bot, ctx, st, now = Date.now()) {
   if (typeof st.refusedAt !== 'number') st.refusedAt = now
-  if (!st.exitRetry) {
+  // A walk can outlast the exit scan interval. Check the pillar first so
+  // two unreachable exits cannot alternate after the obstruction clears.
+  if (st.failedPillar && now >= (st.nextPillarCheck || 0)) {
+    // recoverFacts also scans other recovery options. Keep it off the tick path.
+    st.nextPillarCheck = now + 5000
+    if (shelterPillarReady(bot, ctx)) {
+      st.failedPillar = null
+      st.refusedAt = null
+      return true
+    }
+  }
+  // One wide search. After a pillar refusal, refresh only nearby exits,
+  // excluding the last failed walk. Roof and dirt checks still run first.
+  if (!st.exitRetry || (st.pillarFallback && now >= st.nextExitCheck)) {
+    const spot = st.exitRetry ? alternateShelterSpot(bot, ctx, st.failedWalk, 6) : alternateShelterSpot(bot, ctx)
     st.exitRetry = true
-    const spot = alternateShelterSpot(bot, ctx)
+    st.nextExitCheck = now + SHELTER_REFUSAL_COVER_MS
     if (spot) {
-      // refailWalk: a walk or first break that fails on the surface pillars next tick.
+      // refailWalk returns a surface failure to the pillar decision.
       st.refailWalk = true
       st.dig = { walk: spot, walkTicks: 0, walked: true, extra: 0, walkOff: true }
       st.refusedAt = null
@@ -2043,11 +2069,9 @@ function refusalFallback(bot, ctx, st, now = Date.now()) {
     try { console.log('shelter refused walk-off, no cover, pillaring here') } catch (_) { /* log best-effort */ }
     return true
   }
-  // Every option spent (pillar failed too): only surface cover is left, still
-  // retried each tick above; a distinct reason so prod sees the dead end.
   if (st.pillarFallback && !st.exhaustedLogged) {
     st.exhaustedLogged = true
-    try { console.log('shelter fallback exhausted, exposed until cover or dawn') } catch (_) { /* log best-effort */ }
+    try { console.log('shelter fallback exhausted, rechecking cover and exit options') } catch (_) { /* log best-effort */ }
   }
   require('../wait').wait(ctx, st.pillarFallback ? 'shelter-exhausted' : 'shelter-fallback', SHELTER_REFUSAL_COVER_MS, now)
   return false
@@ -2595,6 +2619,11 @@ function shelter(bot, ctx, target, state) {
           if (se) err = ` err=${se}`
         } catch (_) { /* token best-effort */ }
         try { console.log(`shelter pillar ${rec}${err}, digging in`) } catch (_) { /* log best-effort */ }
+        if (['failed:no-scaffold', 'failed:head-blocked', 'failed:no-reference', 'failed:place-protected'].includes(rec) &&
+            calmFleetShelter(bot, ctx, state)) {
+          st.failedPillar = rec
+          st.pillarFallback = true
+        }
         // A refused shelter pillar bans the recover pillar at this spot too
         // (vmzq.47): the dig-in below inherits the same refusal, and the
         // morning episodes must dig out instead of re-pillaring.
@@ -2715,9 +2744,15 @@ function shelter(bot, ctx, target, state) {
           return
         }
         // neuc.65.3: the walk-off (or its dig) failed on the surface —
-        // pillar where it stands next tick (refailTried: never again).
+        // return to the pillar decision, respecting a known refusal.
         st.refailWalk = false
         st.pillarAt = null
+        if (st.failedPillar && calmFleetShelter(bot, ctx, state)) {
+          st.failedWalk = lastDig.walk || bp0
+          st.openShaftRefused = true
+          ctx.inShelter = false
+          return
+        }
         try { console.log(`shelter walk-off ${r}, pillaring here`) } catch (_) { /* log best-effort */ }
         return
       }
