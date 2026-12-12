@@ -11,7 +11,7 @@ const fs = require('../src/behaviours/field-storage')
 const packroom = require('../src/behaviours/packroom')
 
 const saved = {}
-const STUBS = ['storageChests', 'fieldChestUsable', 'findChestSpot', 'placeStorageBlock', 'carriedFieldChest', 'restoreStorageCursor']
+const STUBS = ['storageChests', 'fieldChestUsable', 'findChestSpot', 'placeStorageBlock', 'carriedFieldChest', 'restoreStorageCursor', 'provisionFieldChest', 'restoreFieldBuffer']
 
 function fullPack(extra = []) {
   const items = [{ name: 'dirt', count: 64, stackSize: 64, type: 1 }, ...extra]
@@ -52,6 +52,8 @@ describe('1b1a.2.3 flat field bank', () => {
     fs.placeStorageBlock = async () => false
     fs.carriedFieldChest = () => null
     fs.findChestSpot = () => null
+    fs.provisionFieldChest = async () => false
+    fs.restoreFieldBuffer = async () => true
     lines = []
     log = console.log
     console.log = (l) => lines.push(String(l))
@@ -131,6 +133,51 @@ describe('1b1a.2.3 flat field bank', () => {
     assert.deepEqual(opened, [1, 2])
     assert.ok(f.dig)
     assert.ok(lines.some((l) => l.includes('room=true')), lines.join('\n'))
+  })
+
+  it('no chest anywhere: crafts one from carried wood outside the square, remembers it and resumes', async () => {
+    const items = fullPack()
+    const bot = mockBot(items)
+    bot._take = (type) => { const i = items.findIndex((s) => s.type === type); if (i >= 0) items.splice(i, 1) }
+    chestAt(new Vec3(2, 64, 0)) // inside the square: ignored
+    fs.findChestSpot = (b, c, tried, ok) => [new Vec3(5, 64, 0), new Vec3(19, 64, 2)].find(ok)
+    let allow = null
+    fs.provisionFieldChest = async (b, c, pos, supplies, active, storage) => {
+      allow = storage.allow
+      assert.equal(pos.x, 19)
+      return true
+    }
+    const f = episode()
+    const ctx = { flat: f }
+    flat.bankTick(bot, ctx, f)
+    await land(ctx)
+    assert.equal(allow({ x: 3, z: 3 }), false, 'table spots inside the square are refused')
+    assert.equal(allow({ x: 19, z: 3 }), true)
+    assert.deepEqual(ctx.chests, [{ x: 19, y: 64, z: 2 }])
+    assert.ok(f.dig)
+    assert.ok(lines.some((l) => l.includes('room=true')), lines.join('\n'))
+  })
+
+  it('provisionFieldChest never uses or places a table where storage.allow refuses', async () => {
+    const real = saved.provisionFieldChest
+    const placed = []
+    const table = { name: 'crafting_table', count: 1, type: 9 }
+    const at = new Vec3(12, 64, 0)
+    const bot = {
+      entity: { position: new Vec3(10.5, 64, 0.5) },
+      registry: { itemsByName: {}, blocksByName: {} },
+      inventory: { items: () => [table], emptySlotCount: () => 5 },
+      craft: async () => {},
+      equip: async () => {},
+      placeBlock: async (below) => { placed.push(below.position.offset(0, 1, 0)) },
+      findBlock: () => ({ name: 'crafting_table', position: new Vec3(9, 64, 0) }),
+      findBlocks: () => [],
+      blockAt: (p) => p.y < 64 ? { name: 'stone', boundingBox: 'block', position: p } : { name: 'air', boundingBox: 'empty', position: p },
+    }
+    const allow = (p) => p.x >= 11
+    await real(bot, {}, at, () => [{ name: 'oak_planks', count: 8 }], () => true, { allow }, () => {})
+    assert.ok(placed.length > 0, 'a table spot was tried')
+    assert.ok(placed.every((p) => allow(p)), `placed ${placed.map(String)}`)
   })
 
   it('a stop (parked episode) during banking stops deposits and keeps the parked job', async () => {

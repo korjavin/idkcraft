@@ -1807,9 +1807,9 @@ function bankTick(bot, ctx, f) {
     try {
       chests = fs.storageChests(bot, p, packroom().INTERACT_REACH + 1, 8).map((v) => new Vec3(v.x, v.y, v.z))
         .filter((at) => outside(at) && fs.fieldChestUsable(bot, ctx, at))
-      // Bootstrap is a carried chest only: a crafted one would need a table spot we cannot keep off the square.
+      // Bootstrap: a carried chest, else one crafted from carried wood (table kept off the square too).
       carried = fs.carriedFieldChest(bot) || null
-      if (carried) spot = fs.findChestSpot(bot, ctx, new Set(), (at) => outside(at) && reach(at)) || null
+      spot = fs.findChestSpot(bot, ctx, new Set(), (at) => outside(at) && reach(at)) || null
     } catch (_) { chests = []; spot = null }
     if (!chests.length && !spot) why = 'no storage outside the square'
   }
@@ -1843,8 +1843,18 @@ function bankTick(bot, ctx, f) {
       try { await deposit(at) } catch (_) { /* full or unopenable: next chest */ }
     }
     if (!active() || fillRoom(bot, f) || !spot) return
-    if (await fs.placeStorageBlock(bot, ctx, spot, carried, active) && active()) await deposit(spot)
-  })().catch(() => { /* placement or window refused: the room check decides */ }).then(() => {
+    const storage = { allow: outside }
+    const supplies = () => packroom().invItems(bot).filter((i) => i && !isFillBlock(i.name) &&
+      (/_(planks|log)$/.test(i.name) || bankSurplus(bot).includes(i)))
+    try {
+      const ok = carried ? await fs.placeStorageBlock(bot, ctx, spot, carried, active)
+        : await fs.provisionFieldChest(bot, ctx, spot, supplies, active, storage, () => {})
+      if (ok) rememberFieldChest(ctx, spot)
+      if (ok && active()) await deposit(spot)
+    } finally {
+      if (!await fs.restoreFieldBuffer(bot, storage.buffered)) console.log('flat bank: off-hand buffer left')
+    }
+  })().catch(() => { /* placement, craft or window refused: the room check decides */ }).then(() => {
     ctx.digInFlight = false
     if (!active()) {
       console.log('flat bank stale landing dropped')
@@ -1860,6 +1870,13 @@ function bankTick(bot, ctx, f) {
   })
 }
 const packroom = () => require('./packroom')
+// stockpile.rememberChests (same 32 cap) would be a require cycle.
+function rememberFieldChest(ctx, p) {
+  if (!Array.isArray(ctx.chests)) ctx.chests = []
+  if (ctx.chests.some((e) => e && e.x === p.x && e.y === p.y && e.z === p.z)) return
+  ctx.chests.push({ x: p.x, y: p.y, z: p.z })
+  while (ctx.chests.length > 32) ctx.chests.shift()
+}
 // field-storage reaches flat through castle/craft: stockpile injects it (oqul.14 acyclic graph).
 let fieldStorage = null
 function setFieldStorage(mod) { fieldStorage = mod }

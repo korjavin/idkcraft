@@ -314,9 +314,11 @@ async function provisionFieldChest(bot, ctx, pos, supplies, active, storage, rem
     if (guarded && !storage.funding) return false
     if (typeof bot.craft !== 'function') return false
     const table = storageStation(bot, ctx, storage.table, storage.funding)
-    const station = table && craft.tableUsable(bot, table.block, table.pos) ? table : null
+    // storage.allow (flat bank, 1b1a.2.3): a table spot it rejects is neither used nor placed.
+    const allow = at => !storage.allow || storage.allow(at)
+    const station = table && allow(table.pos) && craft.tableUsable(bot, table.block, table.pos) ? table : null
     const carryTable = bot.inventory.items().find(item => item.name === 'crafting_table' && (!storage.funding || plain(item)))
-    const tableSpot = !station && (storage.funding ? storage.tableSpot : findChestSpot(bot, ctx, new Set([String(pos)]), at => inReach(bot, at)))
+    const tableSpot = !station && (storage.funding ? storage.tableSpot : findChestSpot(bot, ctx, new Set([String(pos)]), at => inReach(bot, at) && allow(at)))
     if (!station && !tableSpot) return false
     const spare = supplies()
     const needed = station || carryTable ? 8 : 12
