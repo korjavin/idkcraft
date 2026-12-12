@@ -94,7 +94,7 @@ function terrainOf(bot, ctx) {
 // the castle's open kind word, or the order's have/want.
 function needOf(bot, ctx, kind, done, total, chests) {
   const left = typeof done === 'number' && typeof total === 'number' ? total - done : null
-  const out = { progress: `${done}/${total}`, cells_left: left }
+  const out = { progress: left === null ? '0/0' : `${done}/${total}`, cells_left: left }
   if (kind === 'house' || kind === 'castle') {
     const pack = countItems(bot, (n) => n.endsWith('_planks')) + 4 * countItems(bot, (n) => /_log$|_stem$/.test(n))
     const stored = chests.reduce((s, c) => s + c.wood, 0)
@@ -216,8 +216,23 @@ function planContext(bot, ctx, kind, done, total, goalText, criteria) {
 
 // Adds state.context to a built plan request and logs the full request once
 // per stall episode (stallMs resets on progress).
+// h0lo.84: the stall context always carries a numeric progress pair — the
+// clock reading, else the goal state, else the castle's own cell count,
+// else null: the text shows a 0/0 mark (complete castle, lighthouse before
+// its first count) while cells_left/wood_short stay unknown, never zero.
+function numericProgress(ctx, kind, done, total, state) {
+  const ok = (p) => p && typeof p.done === 'number' && typeof p.total === 'number'
+  for (const p of [{ done, total }, state, kind === 'castle' && ctx && ctx.castle && ctx.castle.progress]) {
+    if (ok(p)) return { done: p.done, total: p.total }
+  }
+  return null
+}
+
 function withContext(bot, ctx, kind, done, total, state, req) {
   try {
+    const p = numericProgress(ctx, kind, done, total, state)
+    if (p) ({ done, total } = p)
+    if ('progress' in req.state) req.state.progress = p ? `${done}/${total}` : '0/0'
     req.state.context = planContext(bot, ctx, kind, done, total, req.state.goal, req.criteria)
     // 8hpy: outcome feedback — the last picks with their result, and the
     // steps held for empty runs, so the chooser never repeats a no-op blindly.
@@ -337,4 +352,4 @@ function escalateOption(loop) {
   }
 }
 
-module.exports = { planContext, withContext, sourceOptions, applySource, loopOf, escalateOption, ESCALATE_ID, MAX_BYTES }
+module.exports = { planContext, withContext, numericProgress,sourceOptions, applySource, loopOf, escalateOption, ESCALATE_ID, MAX_BYTES }
