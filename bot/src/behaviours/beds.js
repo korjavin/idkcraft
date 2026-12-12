@@ -252,7 +252,7 @@ function noteNoWool(st, now) {
 
 function sheepInSight(bot) {
   try {
-    return !!bringMod.findAnimal(bot, null, { prey: ['sheep'], skipSheared: true })
+    return !!bringMod.findAnimal(bot, null, { prey: ['sheep'], skipSheared: true, radius: woolMod.WOOL_FIND_RADIUS })
   } catch (_) { return false }
 }
 
