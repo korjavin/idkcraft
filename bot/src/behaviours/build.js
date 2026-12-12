@@ -1,4 +1,5 @@
 'use strict'
+const useBucket = require('./use-bucket')
 
 // build: lay the house plank by plank (bead rw4.4, two blueprints since jr2.1).
 //
@@ -43,7 +44,7 @@ const { clearGoal, denyReason, structureOwner, logDeny, isInteractRef, NATURAL_S
 const { goals } = require('mineflayer-pathfinder')
 const stuck = require('../stuck')
 const reach = require('../reach')
-const { stepFailed, stepGen, failReason } = require('../step')
+const { stepDone, stepFailed, stepGen, failReason } = require('../step')
 const { countItems } = require('../perception')
 const { aimFace, faceVisible, USE_REACH } = require('./waterup')
 
@@ -894,8 +895,7 @@ function guardExitWalls(bot, ctx, home) {
 // build<->rest oscillation with no line naming the cause. Once per episode
 // (the holes-line precedent): repeated ticks on a failed step stay silent.
 function failBuild(ctx, reason, gen) {
-  const status = `failed:${reason}`
-  const fresh = ctx.stepStatus !== status
+  const fresh = failReason(ctx.stepStatus) !== reason
   stepFailed(ctx, reason, gen)
   if (fresh) console.log(`build failed:${reason}`)
 }
@@ -1279,14 +1279,14 @@ function build(bot, ctx, target, state, acquireMaterial) {
     if (!isComplete(bot, ctx.home)) {
       if (retrySkipsOnce(ctx)) return
       const n = Array.isArray(ctx.buildSkip) ? ctx.buildSkip.length : 0
-      if (ctx.stepStatus !== 'failed:skipped-cells') {
+      if (failReason(ctx.stepStatus) !== 'skipped-cells') {
         console.log(`build holes remain: ${n} skipped cells still missing`)
       }
       failBuild(ctx, 'skipped-cells')
       return
     }
     ctx.home.built = true; delete ctx.home.ownerRequestedBuild // qxql.92: a later reopen is not the old order
-    ctx.stepStatus = 'done'
+    stepDone(ctx)
     const s = ctx.home.site
     try { if (ctx.home.kind !== 'project') bot.chat(ctx.home.kind === 'farm' ? `farm done at ${s.x} ${s.y} ${s.z}` : `home done at ${s.x} ${s.y} ${s.z}`) } catch (_) { /* chat best-effort */ }
     return
@@ -1702,7 +1702,7 @@ function useCell(bot, ctx, idx, p, item, cell) {
         }
         if (!aim) throw new Error('water-pit-occluded')
         await bot.lookAt(aim, true)
-        await bot.activateItem()
+        await useBucket(bot, 'water_bucket')
         if (!waterSourceAt(bot, p)) {
           await new Promise((resolve) => setTimeout(resolve, 500)) // wait for the block update
           if (!waterSourceAt(bot, p)) throw new Error('water-placement-missed')

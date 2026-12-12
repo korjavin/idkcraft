@@ -1,4 +1,5 @@
 'use strict'
+const useBucket = require('./use-bucket')
 
 // gear: the blacksmith step (idkcraft-ipn.3). Climbs the vanilla gear ladder
 // and hands finished goods to the owner: one MENU step with an internal rung
@@ -793,7 +794,7 @@ function runFillOp(bot, ctx, next, t, aim) {
         ctx.gearInFlight = false
         return
       }
-      bot.activateItem()
+      useBucket(bot, 'bucket', t)
     } catch (_) {
       ctx.gearInFlight = false
       return // transient window race: re-plan retries the same cell
