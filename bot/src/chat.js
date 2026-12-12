@@ -18,7 +18,7 @@ const stepMod = require('./step')
 const worker = require('./worker')
 const castleMod = require('./behaviours/castle')
 const fleet = require('./fleet-castle')
-const { starterProbe } = require('./fleet-starter')
+const fleetStarter = require('./fleet-starter')
 const memory = require('./memory')
 const taskMod = require('./task')
 const llmOrders = require('./llm-orders')
@@ -985,13 +985,15 @@ function advanceFleetCastle(bot, ctx, p) {
       }
       // qxql.120: prefer a site with reachable first work; a measured no-work site is kept as a fallback.
       const site = { ...result.site, y: live.y }
-      const probe = starterProbe(bot, site, result.rot, p.version)
+      const probe = fleetStarter.starterProbe(bot, site, result.rot, p.version)
       console.log(`fleet starter ${probe.kind} at=${site.x},${site.y},${site.z} face=${probe.face || '-'} reads=${probe.reads}`)
       if (probe.kind !== 'ready') {
         const why = probe.kind === 'none' ? 'nostarter' : 'unloaded'
         p.cursor.why[why] = (p.cursor.why[why] || 0) + 1
         for (const m of probe.missing) p.cursor.missingChunks.set(`${m.x >> 4},${m.z >> 4}`, new Vec3(m.x, m.y, m.z))
-        if (probe.kind === 'none' && (p.dry ||= []).length < 3) p.dry.push({ site, rot: result.rot })
+        // Unknown sites fall back too: today's search would publish them (edge of the loaded area).
+        p.dry ||= []
+        if (p.dry.length < 3 && !p.dry.some(c => c.site.x === site.x && c.site.z === site.z && c.rot === result.rot)) p.dry.push({ site, rot: result.rot })
         return
       }
       anchor = fleet.publish(bot, p.ticket, { site, rot: result.rot, blueprintVersion: p.version })
