@@ -1926,9 +1926,11 @@ function genericTick(bot, ctx, now = Date.now(), waitOnly = false) {
       return true
     }
     if (waitOnly) return false
-    // h0lo.94: a night hold (stay/shelter/rest after dark) is a declared reason, not a stall.
+    // h0lo.94: a night hold (stay/shelter/rest after dark) is a declared reason, not a stall;
+    // a stuck reflex (recovery/enclosed) under it still is.
+    const gen = genericLabel(ctx, now)
     const nightHold = NIGHT_HOLDS.has(ctx.step) && !timeDay(bot)
-    const label = !nightHold && (genericLabel(ctx, now) || idleLabel(bot, ctx))
+    const label = gen?.startsWith('reflex:') ? gen : !nightHold && (gen || idleLabel(bot, ctx))
     if (!label) { g.since = now; return false }
     const W = goalWatchdogMs()
     if (now - g.since < W || now < (g.cooldownUntil || 0)) return false
