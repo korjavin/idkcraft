@@ -43,6 +43,23 @@ test('h0lo.79: standing in a reached goal yields on the next tick; an unreached 
   assert.equal(idleRunGuard(bot, ctx, 3000), true)
   assert.equal(ctx.stepStatus, 'failed:goal-reached-idle')
   assert.equal(cleared, true)
+  // farm repro: one op per tick from a reached stance (busy, inventory or a near block change) holds
+  const f = rig()
+  f.ctx.step = 'farm'
+  f.ctx.farm = { busy: true }
+  f.bot.pathfinder.goal = { isEnd: () => true }
+  f.bot.pathfinder.setGoal = () => {}
+  const items = []
+  f.bot.inventory = { items: () => items }
+  const handlers = []
+  f.bot.on = (ev, h) => { if (ev === 'blockUpdate') handlers.push(h) }
+  for (let t = 0; t <= 12000; t += 1000) {
+    f.ctx.farm.busy = t % 2000 === 0
+    if (t % 4000 === 1000) items.push({ type: 1, count: 1 })
+    else handlers.forEach((h) => h(null, { position: { x: 1, y: 64, z: 0 } }))
+    idleRunGuard(f.bot, f.ctx, t)
+  }
+  assert.equal(f.ctx.stepStatus, 'running')
   const b = rig()
   b.bot.pathfinder.goal = { isEnd: () => false }
   for (let t = 0; t < IDLE_RUN_MS; t += 1000) idleRunGuard(b.bot, b.ctx, t)

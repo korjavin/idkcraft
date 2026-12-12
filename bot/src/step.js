@@ -124,6 +124,34 @@ function anyInFlight(ctx) {
   for (const k in ctx) if (k.endsWith('InFlight') && ctx[k]) return true
   return false
 }
+// Progress signal for stand-in-place work (farm tills/plants/harvests from one
+// stance): an inventory change or a change of the step's phase restarts the
+// window; a step state marked busy (ctx[step].busy) holds outright.
+function workSig(bot, ctx) {
+  let s = ''
+  try { for (const it of bot.inventory.items()) s += `${it.type}:${it.count},` } catch (_) { /* no inventory */ }
+  const st = ctx[ctx.step]
+  return `${s}|${st && typeof st === 'object' ? st.phase || '' : ''}|${nearUpdates(bot)}`
+}
+// Block changes within reach of the bot (till, place, break, harvest), counted
+// by a listener installed once per bot.
+function nearUpdates(bot) {
+  try {
+    if (!bot._nearUpdates && typeof bot.on === 'function') {
+      bot._nearUpdates = { n: 0 }
+      bot.on('blockUpdate', (_old, nb) => {
+        const p = bot.entity && bot.entity.position
+        const q = nb && nb.position
+        if (p && q && Math.abs(p.x - q.x) <= 6 && Math.abs(p.y - q.y) <= 6 && Math.abs(p.z - q.z) <= 6) bot._nearUpdates.n++
+      })
+    }
+    return bot._nearUpdates ? bot._nearUpdates.n : 0
+  } catch (_) { return 0 }
+}
+function stepBusy(ctx) {
+  const st = ctx[ctx.step]
+  return !!(st && typeof st === 'object' && st.busy)
+}
 function reachedGoal(bot, pf, p) {
   try {
     const g = pf.goal
@@ -141,10 +169,11 @@ function idleRunGuard(bot, ctx, now = Date.now(), onIdle) {
     // castle: its prep/place ops run between ticks in the reached stance (matrix prep rows; h0lo.78 owns it).
     if (still && ctx.step !== 'castle' && reachedGoal(bot, pf, p)) {
       resetIdleRun(ctx)
-      if (anyInFlight(ctx)) return false
+      if (anyInFlight(ctx) || stepBusy(ctx)) return false
       const q = ctx.reachedIdle
-      if (!q || q.step !== ctx.step || q.gen !== stepGen(ctx) || q.goal !== pf.goal) {
-        ctx.reachedIdle = { step: ctx.step, gen: stepGen(ctx), goal: pf.goal, since: now }
+      const sig = workSig(bot, ctx)
+      if (!q || q.step !== ctx.step || q.gen !== stepGen(ctx) || q.goal !== pf.goal || q.sig !== sig) {
+        ctx.reachedIdle = { step: ctx.step, gen: stepGen(ctx), goal: pf.goal, since: now, sig }
         return false
       }
       if (now - q.since < REACHED_IDLE_MS) return false
