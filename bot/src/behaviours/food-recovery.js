@@ -68,6 +68,11 @@ function markUnreachable(ctx, p) {
 const ripeCrop = (bot, ctx) => {
   try { return require('./farm').ripeCrop(bot, Object.create(ctx, { step: { value: 'foodRecovery' } }), (b) => !unreachable(ctx, b.position)) } catch (_) { return null }
 }
+// h0lo.83 shared predicate: the running farm step will feed the body from a ripe crop.
+// Hungry only: an emergency (needsFood: low food/hp) never waits on pen work or the walk to the field.
+const farmFeeds = (bot, ctx, crop) => {
+  try { return !needsFood({ health: bot.health, food: bot.food }) && require('./farm').worksField(ctx) && !!(crop || ripeCrop(bot, ctx)) } catch (_) { return false }
+}
 const source = (kind, result, extra = '') => console.log(`food source=${kind} result=${result}${extra}`)
 
 function noMeal(bot, ctx) {
@@ -236,6 +241,9 @@ function foodSources(bot, ctx, order = null) {
   const hunt = huntSource(bot, ctx)
   if (hunt) sources.push(`hunt:${hunt.id}`)
   const crop = ripeCrop(bot, ctx)
+  // h0lo.83 (prod bot5: 334 farmbuild->foodRecovery pairs <5 s): the running farm step harvests
+  // these crops into bread itself; offering them preempted it every time a cell ripened.
+  if (crop && farmFeeds(bot, ctx, crop)) return sources
   // kind only: the field ripening cell after cell is no new source (prod h0lo.59: 57 lifts/30 min)
   if (crop) sources.push('crop')
   else {
@@ -596,4 +604,4 @@ require('../reflexes').setFoodChestProbe(normalFoodChest, (ctx) => {
   ctx.foodRecoveryRetryAt = 0
 })
 
-module.exports = { run, needed, available, invalidate, failed, normalFoodChest, safeHunt, chestState, RETRY_MS, RUN_MS, EPISODE_MS, HUNGRY_FOOD, HUNGRY_WANT }
+module.exports = { run, needed, available, invalidate, failed, normalFoodChest, farmFeeds, safeHunt, chestState, RETRY_MS, RUN_MS, EPISODE_MS, HUNGRY_FOOD, HUNGRY_WANT }
