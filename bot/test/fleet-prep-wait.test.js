@@ -277,8 +277,11 @@ test('a late solo house answer cannot redirect funded shared work on the normal 
   bot.players[owner] = player
   say('build here')
   assert.equal(ctx.home.ownerRequestedBuild, true)
-  task.taskTick(bot, ctx)
-  assert.equal(task.applyCommit(bot, ctx, 'castle', 'house-build', 'build', Date.now(), { houseStep: 'build' }), true)
+  // qxql.92: the explicit house order itself takes the body; the watchdog now tracks the house.
+  assert.equal(task.taskKind(ctx), 'house')
+  ctx.stepPick.workUntil = 0
+  assert.equal(await step(), 'build')
+  assert.equal(ctx.castle, st, 'the shared binding stays')
 })
 
 test('exhausted shared work reports its hold and retries without switching projects', t => {
