@@ -135,6 +135,19 @@ function homeChestWood(ctx, ms = 30 * 60 * 1000) {
   return n
 }
 
+// Routine gathering after construction counts the same shared stores that
+// stockpile can fill. Include the legacy home read once, even if mirrored.
+function sharedChestWood(ctx, ms = 30 * 60 * 1000) {
+  const now = Date.now()
+  const fresh = c => Number.isFinite(c?.at) && now - c.at < ms
+  const chests = Array.isArray(ctx?.chests) ? ctx.chests.filter(fresh) : []
+  const peerChests = Array.isArray(ctx?.peerChests) ? ctx.peerChests.filter(fresh) : []
+  const home = ctx?.chestLast?.home
+  if (ctx?.home?.chest && fresh(home)) chests.unshift({ ...ctx.home.chest, contents: home.contents })
+  const wood = needFor('oak_log')
+  return stockOf(null, { chests, peerChests }, wood.test, name => wood.per(name) * 4)
+}
+
 // Any remembered chest, own or a peer bot's (all chests are shared, owner
 // 2026-11-18; not the home chest, which homeStockOf reads)
 // whose last read holds >= min of names, most stocked first. distrust maps
@@ -209,4 +222,4 @@ function needOf(bot, ctx, item) {
 }
 const needMet = (bot, ctx, item) => { const r = needOf(bot, ctx, item); return !!(r && r.met) }
 
-module.exports = { NEED, needOf, needMet, anyChestWith, REMEMBERED_RADIUS, REMEMBERED_DRY_MS, homeChestWood, homeChestStale, SLOTS, slotContents, stockInSlots, homeStockOf, fetchStockOf, stockOf }
+module.exports = { NEED, needOf, needMet, anyChestWith, REMEMBERED_RADIUS, REMEMBERED_DRY_MS, homeChestWood, sharedChestWood, homeChestStale, SLOTS, slotContents, stockInSlots, homeStockOf, fetchStockOf, stockOf }
