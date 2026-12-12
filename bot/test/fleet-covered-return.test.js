@@ -162,6 +162,69 @@ test('a sealed covered pocket reports bounded no route without guessing an edit 
   ])
 })
 
+function litterTunnel(t, x = 9) {
+  const f = cave(t)
+  const { bot } = f
+  bot.entity.position = bot.entity.position.offset(6, 6, 0)
+  const read = bot.blockAt
+  // The bridge decodes blockAt from prismarine-block state IDs (bridge/chunks.js).
+  const registry = require('minecraft-data')('26.1.2')
+  const Block = require('prismarine-block')(registry)
+  const contact = new Vec3(x, 49 + x, -2)
+  const litter = Block.fromStateId(registry.blocksByName.leaf_litter.defaultState, 0)
+  litter.position = contact
+  bot.blockAt = p => terrain.same(p, contact) ? litter : read(p)
+  return { ...f, litter }
+}
+
+for (const x of [6, 9, 12]) test('covered return crosses dry litter at tread ' + x + ' and resumes prep', async t => {
+  const { bot, ctx, ticker, targets } = litterTunnel(t, x)
+  // The first outdoor tread is transit only if its feet still contain litter.
+  for (let step = 7; step <= (x === 12 ? 13 : 12); step++) {
+    const { goal } = await surfaceWaypoint(bot, ctx, ticker, step)
+    bot.entity.position = new Vec3(goal.x + 0.5, goal.y, goal.z + 0.5)
+  }
+  await ticker.tick()
+  assert.equal(ctx.stepStatus, 'done')
+  assert.equal(bot.pathfinder.goal ?? null, null)
+  assert.ok(targets.every(x => x.strict && !x.canDig && !x.place))
+  assert.equal((await goal.decide(bot, ctx)).action, 'castle')
+})
+
+test('a nearby dry log cannot extend a litter crossing on a covered return', async t => {
+  const { bot, ctx, ticker, targets, litter } = litterTunnel(t)
+  const read = bot.blockAt
+  const floor = litter.position.offset(1, 0, 0)
+  const registry = require('minecraft-data')('26.1.2')
+  const log = require('prismarine-block')(registry).fromStateId(registry.blocksByName.oak_log.defaultState, 0)
+  log.position = floor
+  bot.blockAt = p => terrain.same(p, floor) ? log : read(p)
+  t.mock.method(performance, 'now', () => 0)
+  await ticker.tick()
+  assert.equal(ctx.stepStatus, 'failed:castle-surface-route')
+  assert.deepEqual(targets, [])
+})
+
+for (const change of ['wet', 'grass', 'unknown', 'occupied', 'protected', 'state', 'cover', 'timeout']) {
+  test('covered litter return stops on ' + change, async t => {
+    const { bot, ctx, ticker, targets, litter } = litterTunnel(t)
+    await surfaceWaypoint(bot, ctx, ticker, 7)
+    const read = bot.blockAt
+    if (change === 'wet') litter.getProperties = () => ({ waterlogged: true })
+    if (change === 'grass') litter.name = 'short_grass'
+    if (change === 'unknown') bot.blockAt = p => terrain.same(p, litter.position) ? null : read(p)
+    if (change === 'occupied') bot.players.peer = { entity: { position: litter.position.offset(0.5, 0, 0.5) } }
+    if (change === 'protected') t.mock.method(castle, 'savedEstateDeny', (_, ctx, cell) => terrain.same(cell, litter.position))
+    if (change === 'state') litter.stateId++
+    if (change === 'cover') bot.blockAt = p => p.y === 70 ? { position: p, name: 'stone', stateId: 1, boundingBox: 'block' } : read(p)
+    if (change === 'timeout') ctx.gosite.surface.walkUntil = 0
+    await ticker.tick()
+    assert.equal(ctx.stepStatus, 'failed:castle-surface-route')
+    assert.equal(bot.pathfinder.goal ?? null, null)
+    assert.equal(targets.length, 1)
+  })
+}
+
 test('invalid starting floor fails before searching', async t => {
   const { bot, ctx, ticker, targets } = cave(t)
   const read = bot.blockAt

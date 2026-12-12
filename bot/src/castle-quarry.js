@@ -379,9 +379,13 @@ function approachPathOpen(bot, ctx, path, start = 0, logTransit = false) {
 // A nearby known bank can be reached without admitting a quarry or editing
 // terrain. Only this transit may use a dry log as a temporary floor.
 function stockApproach(bot, ctx, usable, maxSteps = 8, maxNodes = 96, allowHere = false) {
+  return transitApproach(bot, ctx, usable, { maxSteps, maxNodes, allowHere, logTransit: true })
+}
+
+function transitApproach(bot, ctx, usable, { maxSteps, maxNodes, allowHere = false, logTransit = false }) {
   const pos = T.feet(bot), world = T.identity(bot)
   if (!pos || !world || bot.entity.onGround !== true || Math.abs(bot.entity.position.y - pos.y) > 0.02) return null
-  const here = approachStance(bot, pos, true), allowed = approachAllowed(bot, ctx)
+  const here = approachStance(bot, pos, logTransit), allowed = approachAllowed(bot, ctx)
   if (!here || !allowed(here)) return null
   const { queue, seen } = search(here)
   for (let i = 0; i < queue.length; i++) {
@@ -391,7 +395,7 @@ function stockApproach(bot, ctx, usable, maxSteps = 8, maxNodes = 96, allowHere 
     for (const [dx, dz] of DIR) for (const dy of [0, -1, 1]) {
       const next = T.shift(p, dx, dy, dz), key = T.key(next)
       if (seen.has(key) || queue.length >= maxNodes) continue
-      const stand = approachStance(bot, next, true)
+      const stand = approachStance(bot, next, logTransit)
       if (!stand || !T.stepClear(bot, p, stand) || !allowed(stand, p)) continue
       seen.add(key)
       queue.push({ p: stand, parent: node, depth: depth + 1 })
@@ -697,13 +701,20 @@ function arrived(bot, ctx) {
 
 function walking(bot, ctx, q, now) {
   const path = q.plan.path
+  // Verify surface transit, including contact states and occupancy, before
+  // discarding crossed treads. Ordinary quarry routes remain air-only.
+  const transit = q.plan.transitWorld
+  if (transit && (transit !== T.identity(bot) || !approachPathOpen(bot, ctx, path) || !outdoor(bot, path.at(-1)))) {
+    q.surfaceCause = 'recheck-failed'
+    return 'blocked'
+  }
   const from = T.feet(bot)
   // The headless body can coast past one waypoint on a downward stair.
   // Both adjacent edges were planned; recheck every crossed tread before
   // advancing. A position off the verified path never supplies a shortcut.
   if (path.length > 1 && bot.entity.onGround) {
     const index = path.findIndex((p, i) => i <= 2 && T.same(from, p))
-    if (index > 0 && !T.routeObstruction(bot, path.slice(0, index + 1))) {
+    if (index > 0 && (transit || !T.routeObstruction(bot, path.slice(0, index + 1)))) {
       if (q.entry && q.mode !== 'return') for (const p of path.slice(1, index + 1)) track(bot, q, p)
       path.splice(0, index)
       T.clearWalk(bot, ctx)
@@ -721,14 +732,14 @@ function walking(bot, ctx, q, now) {
       }
     }
   }
-  const obstruction = T.routeObstruction(bot, path)
+  const obstruction = !transit && T.routeObstruction(bot, path)
   if (obstruction || !T.same(from, path[0])) {
     const moving = ctx.temporaryEgressGoal && ctx.temporaryEgressGoal === bot.pathfinder.goal && path.length > 1 &&
       Math.abs(from.x - path[1].x) + Math.abs(from.z - path[1].z) <= 1 && Math.abs(from.y - path[1].y) <= 2
     if (!obstruction && moving && now < q.walkUntil) return 'walking'
     T.clearWalk(bot, ctx)
     if (obstruction === 'occupied' && now < (q.waitUntil ||= now + STALL_MS)) return 'walking'
-    if (q.surfaceStats) q.surfaceCause = obstruction ? `walk-${obstruction}` : 'walk-off-path'
+    if (q.surfaceStats || transit) q.surfaceCause = obstruction ? `walk-${obstruction}` : 'walk-off-path'
     return 'blocked'
   }
   q.waitUntil = 0
@@ -738,11 +749,34 @@ function walking(bot, ctx, q, now) {
     if (!memory.save(bot, ctx)) { delete ctx.castle.quarryEntrance; return 'unsaved' }
   }
   if (!T.waypoint(bot, ctx, q, path[1], now, q.walkKey || 'castle-quarry-walk')) {
-    if (q.surfaceStats) q.surfaceCause = 'walk-timeout'
+    if (q.surfaceStats || transit) q.surfaceCause = 'walk-timeout'
     return 'blocked'
   }
   q.walkGoal = ctx.temporaryEgressGoal
   return 'walking'
+}
+
+function surfacePlan(bot, ctx, q, pos) {
+  const start = T.stance(bot, pos)
+  if (start) {
+    if (!q.search || !T.same(q.search.queue[0].p, start)) {
+      q.search = search(start)
+      q.surfaceStats = { rise: 0, skyOnly: 0, noStance: 0, clearance: 0, changed: 0, occupied: 0 }
+    }
+    const result = scan(bot, ctx, q, 'exit')
+    // Keep only counts through the walk. A full queue needn't mean a viable edge was skipped.
+    const queued = q.search.queue.length
+    Object.assign(q.surfaceStats, { visited: q.search.index, queued, atCap: Number(queued >= MAX_NODES) })
+    if (result === null) return null
+    q.search = null
+    if (result) return result
+    if (q.surfaceStats.changed) return false
+  } else if (!stoneStance.dryLeafLitter(T.at(bot, pos))) return false
+
+  // Only after the strict route fails, try a short protected walk across
+  // litter. Neither the destination nor its open edge can use that exception.
+  const route = transitApproach(bot, ctx, p => outdoor(bot, p), { maxSteps: 8, maxNodes: 96 })
+  return route?.approach.some(p => p.foliage) && { path: route.approach, transitWorld: route.world }
 }
 
 // Reuse the quarry's verified outdoor search without arming a supply trip.
@@ -755,26 +789,12 @@ function walkToSurface(bot, ctx, q, now) {
   }
   if (!q.plan) {
     if (!bot.entity.onGround) return 'walking'
-    const start = T.stance(bot, pos)
-    if (!start) {
-      q.surfaceCause = 'invalid-start'
+    q.plan = surfacePlan(bot, ctx, q, pos)
+    if (q.plan === null) return 'walking'
+    if (!q.plan) {
+      q.surfaceCause = q.surfaceStats ? 'search-exhausted' : 'invalid-start'
       return 'blocked'
     }
-    if (!q.search || !T.same(q.search.queue[0].p, start)) {
-      q.search = search(start)
-      q.surfaceStats = { rise: 0, skyOnly: 0, noStance: 0, clearance: 0, changed: 0, occupied: 0 }
-    }
-    const result = scan(bot, ctx, q, 'exit')
-    // Keep only counts through the walk. A full queue needn't mean a viable edge was skipped.
-    const queued = q.search.queue.length
-    Object.assign(q.surfaceStats, { visited: q.search.index, queued, atCap: Number(queued >= MAX_NODES) })
-    if (result === null) return 'walking'
-    q.search = null
-    if (!result) {
-      q.surfaceCause = 'search-exhausted'
-      return 'blocked'
-    }
-    q.plan = result
   }
   const result = walking(bot, ctx, q, now)
   if (result !== 'arrived') return result
