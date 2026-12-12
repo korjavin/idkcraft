@@ -662,6 +662,60 @@ describe('farm crop cycle and building blocks (qphv.2)', () => {
     assert.equal(fromChest(bot, ctx, ['oak_door'], 1), 'none')
   })
 
+  it('any step acquire draws from a shared chest, empty chest falls through (92rs)', async () => {
+    const w = world()
+    w.set(2, 64, 0, 'chest')
+    const bot = mockBot(w)
+    const items = []
+    bot.inventory.items = () => items
+    const stock = [{ name: 'sugar_cane', count: 5, type: 7 }]
+    let opens = 0
+    bot.openChest = async () => {
+      opens++
+      return {
+        containerItems: () => stock.filter((s) => s.count > 0),
+        withdraw: async (type, meta, n) => { items.push({ name: 'sugar_cane', count: n }); stock[0].count -= n },
+        close: async () => {},
+      }
+    }
+    const ctx = { chests: [{ x: 2, y: 64, z: 0 }] }
+    let r
+    await quiet(async () => { for (let t = 0; t < 10 && r !== 'done'; t++) { r = acquire(bot, ctx, 'sugar_cane', 3); await tick() } })
+    assert.equal(r, 'done')
+    assert.equal(items[0].count, 3)
+    // A bigger need for the same item: the already-read chest is not reopened, acquire goes on.
+    r = null
+    await quiet(async () => { for (let t = 0; t < 10; t++) { r = acquire(bot, ctx, 'sugar_cane', 10); await tick() } })
+    assert.equal(opens, 1)
+    assert.notEqual(r, 'done')
+  })
+
+  it('the reserved bootstrap slot blocks ordinary chest draws, never construction (92rs)', async (t) => {
+    const packroom = require('../src/behaviours/packroom')
+    t.mock.method(packroom, 'slotReserved', () => true)
+    const mk = () => {
+      const w = world()
+      w.set(2, 64, 0, 'chest')
+      const bot = mockBot(w)
+      const items = []
+      bot.inventory.items = () => items
+      const stock = [{ name: 'cobblestone', count: 10, type: 9 }]
+      bot.openChest = async () => ({
+        containerItems: () => stock,
+        withdraw: async (type, meta, n) => { items.push({ name: 'cobblestone', count: n }); stock[0].count -= n },
+        close: async () => {},
+      })
+      return { bot, items, ctx: { chests: [{ x: 2, y: 64, z: 0 }] } }
+    }
+    const ord = mk()
+    await quiet(async () => { for (let t = 0; t < 5; t++) { acquire(ord.bot, ord.ctx, 'cobblestone', 3); await tick() } })
+    assert.equal(ord.items.length, 0, 'ordinary step keeps the reserved slot free')
+    const b = mk()
+    let r
+    await quiet(async () => { for (let t = 0; t < 10 && r !== 'done'; t++) { r = acquire(b.bot, b.ctx, 'cobblestone', 3, [], ['cobblestone'], true); await tick() } })
+    assert.equal(r, 'done', 'construction still draws its materials')
+  })
+
   it('guards laid farm cells from other steps, not the empty ones', () => {
     const fb = { site: { x: 0, y: 64, z: 0 } }
     const ctx = { farmBuild: fb }

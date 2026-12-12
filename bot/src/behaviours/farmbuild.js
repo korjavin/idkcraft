@@ -569,7 +569,7 @@ function cropTick(bot, ctx, fb) {
     const r = acquire(bot, ctx, 'bread', bread + Math.min(BREAD_KEEP - bread, Math.floor(wheat / 3)))
     if (r === 'running') return
   } else if (wheat >= HAY) {
-    const r = acquire(bot, ctx, 'hay_block', n('hay_block') + Math.floor(wheat / HAY))
+    const r = acquire(bot, ctx, 'hay_block', n('hay_block') + Math.floor(wheat / HAY), [], ['hay_block'], false, false)
     if (r === 'running') return
   }
   if (n('hay_block') > 0 && !fb.storeFull && now >= (fb.storeRetryAt || 0)) {
