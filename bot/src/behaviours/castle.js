@@ -639,19 +639,34 @@ function supported(bot, c) {
   })
 }
 // h0lo.123: a local cache miss is pending work, including keep-clear cells.
-// Far picks still drive the XZ site walk. Only the executor requests chunks,
-// once per column per scan (the bridge coalesces overlapping requests).
-function missingColumn(bot, st, fetch) {
+// Far picks still drive the XZ site walk. Bound the executor's requests even
+// on a large, entirely absent footprint. A new read always wins immediately.
+const columnRequests = new WeakMap()
+const COLUMN_BURST = 4
+const COLUMN_RETRY_MS = 5000
+function missingColumn(bot, st, now) {
   const distance = st.fleetProject ? siteDist(bot, st) : null
   if (distance == null || distance > SITE_WALK_DIST) return () => false
-  const requested = new Set()
+  let budget = COLUMN_BURST
+  let requests
+  if (now != null && typeof bot.prefetch === 'function') {
+    requests = columnRequests.get(bot) || { pending: 0, retry: new Map() }
+    columnRequests.set(bot, requests)
+    for (const [key, until] of requests.retry) if (until <= now) requests.retry.delete(key)
+  }
   return c => {
     if (nameAt(bot, c) != null) return false
-    if (fetch && typeof bot.prefetch === 'function') {
+    if (requests && budget && requests.pending < COLUMN_BURST) {
       const key = `${Math.floor(c.x / 16)},${Math.floor(c.z / 16)}`
-      if (!requested.has(key)) {
-        requested.add(key)
-        try { bot.prefetch([c]).catch(() => {}) } catch (_) { /* best effort */ }
+      if (!requests.retry.has(key)) {
+        budget--
+        requests.retry.set(key, Infinity)
+        requests.pending++
+        const finish = () => {
+          requests.pending--
+          requests.retry.set(key, now + COLUMN_RETRY_MS)
+        }
+        try { Promise.resolve(bot.prefetch([c])).then(finish, finish) } catch (_) { finish() }
       }
     }
     return true
@@ -739,7 +754,7 @@ function shortPick(ctx, short, owed, now) {
 // Next cell to work in work order, or why there is none.
 function pick(bot, ctx, st, cells, key, now) {
   const order = workOrder(cells, key)
-  const missing = missingColumn(bot, st, true)
+  const missing = missingColumn(bot, st, now)
   const complete = st.phase === 'complete'
   // Prune landed cells and stale-version entries. Blocked-active cells are
   // skipped below (vmzq.27 skip-and-continue) — no layer gate: the rest
@@ -838,7 +853,7 @@ function peekPlan(bot, st, now, ctx, measure) {
   let short = null
   const order = workOrder(cells, key)
   const gate = stairGateY(bot, ctx, st, cells) // pick()'s flight gate: the word names the short stairs, not a gated planks cell
-  const missing = missingColumn(bot, st, false)
+  const missing = missingColumn(bot, st)
   for (let i = 0; i < order.length; i++) {
     const c = cells[order[i]]
     // Same relay skip as pick(): the arbiter's word never reads 'clear'
@@ -4733,7 +4748,7 @@ function reachable(bot, c, bp = bodyPos(bot)) {
 }
 
 function placeCell(bot, ctx, st, c, item, now, independent = null, choice = {}) {
-  if (st.fleetProject && !c.prep && missingColumn(bot, st, true)(c)) {
+  if (st.fleetProject && !c.prep && missingColumn(bot, st, now)(c)) {
     stepFailed(ctx, 'blocked')
     return
   }

@@ -79,6 +79,27 @@ test('a blind fleet scan waits without completion or strikes, then immediately r
   assert.ok(bot.blockAt(plan.cells[pick().idx]))
 })
 
+test('a large missing footprint bounds requests across scans and moves on to other columns', async t => {
+  const { bot, ctx, state } = stripeSite(t)
+  const targets = Array.from({ length: 12 }, (_, idx) => ({
+    idx, kind: 'stone', x: idx * 16, y: state.site.y, z: 0,
+  }))
+  const requests = []
+  let release
+  const pending = new Promise(resolve => { release = resolve })
+  bot.prefetch = async coords => { requests.push(...coords.map(p => p.x)); await pending }
+  const scan = now => castle.pick(bot, ctx, state, targets, 'blind-fleet', now)
+  const now = Date.now()
+  scan(now)
+  scan(now + 1000)
+  assert.equal(requests.length, 4)
+  release()
+  await new Promise(resolve => setImmediate(resolve))
+  scan(now + 2000)
+  assert.equal(new Set(requests).size, 8)
+  assert.equal(requests.length, 8)
+})
+
 test('an unloaded distant fleet site still gets a travel goal without local prefetch', t => {
   const { bot, ctx, requests, peek } = stripeSite(t)
   bot.entity.position = bot.entity.position.offset(100, 0, 0)
