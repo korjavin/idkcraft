@@ -35,6 +35,9 @@ it('the farm step on a built farm keeps its ripe crops: no foodRecovery preempt,
     blocks.push(wheat(2 + i)) // the field ripens cell after cell
     assert.equal(fr.available(bot, ctx, facts), false, `tick ${i}: farmbuild keeps the step`)
   }
+  bot.food = 4
+  assert.equal(fr.available(bot, ctx, facts), true, 'an emergency does not wait on the farm step')
+  bot.food = 10
   ctx.step = 'castle'
   assert.equal(fr.available(bot, ctx, facts), true, 'off the farm step the ripe crop is a food source')
   ctx.step = 'farmbuild'; ctx.farmBuild.built = false
@@ -49,7 +52,7 @@ it('decide across ticks: a hungry body on its running farm stays on farmbuild (n
   const { BaritoneBot } = require('../src/bridge')
   const { FakeTransport } = require('../src/bridge/transport')
   const goal = require('../src/goal')
-  const transport = new FakeTransport({ health: 20, food: 4, inventory: [{ slot: 11, name: 'dirt', count: 32 }], entities: [] })
+  const transport = new FakeTransport({ health: 20, food: 10, inventory: [{ slot: 11, name: 'dirt', count: 32 }], entities: [] })
   const registry = { blocksByName: { air: { id: 0 }, chest: { id: 54 }, wheat: { id: 1 } }, entitiesByName: {} }
   const bot = new BaritoneBot(transport, { Vec3, registry, username: 'IdkBody' })
   await bot.start({ pollMs: 0 })

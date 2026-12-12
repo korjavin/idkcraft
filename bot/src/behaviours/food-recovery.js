@@ -69,7 +69,10 @@ const ripeCrop = (bot, ctx) => {
   try { return require('./farm').ripeCrop(bot, Object.create(ctx, { step: { value: 'foodRecovery' } }), (b) => !unreachable(ctx, b.position)) } catch (_) { return null }
 }
 // h0lo.83 shared predicate: the running farm step will feed the body from a ripe crop.
-const farmFeeds = (bot, ctx, crop) => { try { return require('./farm').worksField(ctx) && !!(crop || ripeCrop(bot, ctx)) } catch (_) { return false } }
+// Hungry only: an emergency (needsFood: low food/hp) never waits on pen work or the walk to the field.
+const farmFeeds = (bot, ctx, crop) => {
+  try { return !needsFood({ health: bot.health, food: bot.food }) && require('./farm').worksField(ctx) && !!(crop || ripeCrop(bot, ctx)) } catch (_) { return false }
+}
 const source = (kind, result, extra = '') => console.log(`food source=${kind} result=${result}${extra}`)
 
 function noMeal(bot, ctx) {
