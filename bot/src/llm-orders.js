@@ -131,7 +131,7 @@ const CHOOSE_SYSTEM = 'You pick useful work for a Minecraft companion bot for th
   'Answer JSON only, no prose: {"plan":[{"step":"<id>","count":<n>,"done":"<what is true when this step is done>"}],"why":"<one-line reason>","need":"<capability the bot lacks>"}. ' +
   'Leave out count when the step takes none. At most ' + CHOOSE_MAX_STEPS + ' steps; use the fewest. ' +
   'Prefer what the castle is missing when a castle order exists. ' +
-  'When a material or food the work needs is missing, answer one step {"step":"need","item":"<registry id>","count":<n>} (n at most ' + WANT_MAX + ', one stack; a bigger total is clamped, ask for the rest after): the bot gets it (craft, gather, prerequisites first; any food item hunts animals and is met by any edible) and then resumes its work. ' +
+  'When a material or food the work needs is missing, answer one step {"step":"need","item":"<registry id>","count":<n>} (n at most ' + WANT_MAX + ', one stack; a bigger total is clamped, ask for the rest after): the bot gets it (craft, gather, prerequisites first; any food item hunts animals and is met by any edible) and then resumes its work. For a castle wood need, use the family name planks, log, door, fence or fence_gate. ' +
   'Do not strip the area bare — gather only what a named need consumes. ' +
   'Answer {"plan":[],"need":"<capability the bot lacks>"} when no listed step helps.'
 
@@ -424,11 +424,27 @@ function shouldChoose(pick, ctx, facts, now = Date.now()) {
 // confident pick or the list is empty, and at most once per stall episode.
 const CHOOSE_EP_LLM_MAX = 2 // LLM calls per stall episode: choose + 1 replan
 const CHOOSE_JEV_MIN_CONF = 0.5 // = task.TASK_PLAN_MIN_CONF (task requires this module)
-// A castle kind's need item: what castlefetch crafts for it (craftNames),
-// else the finished items its chest draw accepts (chestNames[0]), preferring
-// the wood family the pack already holds. No generic name (an unknown kind):
-// the kind itself, so the acquire resolvers / LLM resolve it.
+const CASTLE_WOOD_NEEDS = new Map([
+  ['planks', 'planks'], ['frame', 'log'], ['door', 'door'], ['fence', 'fence'], ['gate', 'fence_gate'],
+])
+
+// Use castlefetch's finished items for each family. Restrict its door list
+// to plank-based variants so a copper recipe cannot win the wood search.
+function woodNeedNames(bot, item) {
+  const wood = [...CASTLE_WOOD_NEEDS].find(([, alias]) => alias === item)
+  if (!wood) return null
+  const [kind] = wood
+  const cf = require('./behaviours/castlefetch')
+  const names = kind === 'frame' ? cf.chestNames(bot, kind)[0] : cf.craftNames(bot, kind)
+  const variants = kind === 'door' ? names.filter((n) => bot.registry?.itemsByName?.[n.replace(/_door$/, '_planks')]) : names
+  return variants?.length ? variants : null
+}
+
+// Wood needs keep the same identity as the available wood changes. Other
+// kinds use the existing craft or chest selection.
 function kindNeedItem(bot, kind) {
+  const wood = CASTLE_WOOD_NEEDS.get(kind)
+  if (wood) return wood
   let names = []
   try {
     const cf = require('./behaviours/castlefetch')
@@ -1142,9 +1158,16 @@ function isSelfFood(item) {
   return isFoodRequest(item) || FOOD_NAMES.has(item)
 }
 function heldFor(bot, item, self) {
-  if (!self || !isSelfFood(item)) return heldItem(bot, item)
-  const { FOOD_NAMES } = require('./behaviours/bringitem')
-  try { return countItems(bot, (name) => FOOD_NAMES.has(name)) } catch (_) { return 0 }
+  if (!self) return heldItem(bot, item)
+  try {
+    const names = woodNeedNames(bot, item)
+    if (names) return countItems(bot, (name) => names.includes(name))
+    if (isSelfFood(item)) {
+      const { FOOD_NAMES } = require('./behaviours/bringitem')
+      return countItems(bot, (name) => FOOD_NAMES.has(name))
+    }
+  } catch (_) { return 0 }
+  return heldItem(bot, item)
 }
 
 function inventoryFingerprint(bot) {
@@ -1201,6 +1224,7 @@ function startStep(bot, ctx, o, s, now) {
       if (s.step === 'acquire' && o.bringGoal) {
         // a5xy: a self food need (cooked_* included) runs the hunt ladder; heldFor counts any edible
         const foodNeed = o.bringGoal.self && isSelfFood(s.item)
+        const itemVariants = o.bringGoal.self ? woodNeedNames(bot, s.item) : null
         // 8hpy.1: deterministic resolvers first, each once per acquire step
         // (any chest that may hold it, craft when a recipe plan exists, then the
         // gather/hunt/mine ladder);
@@ -1211,8 +1235,15 @@ function startStep(bot, ctx, o, s, now) {
           if (tried.includes(r)) continue
           tried.push(r)
           const short = Math.max(1, s.count - heldFor(bot, s.item, o.bringGoal.self)) // craft only the missing part
-          if (r === 'craft' && !craftanyMod().planCraft(bot, ctx, [s.item], short).ok) continue
-          reply = o.ticker && o.ticker.setBring(r === 'ladder' ? { name: foodNeed ? 'food' : s.item, want: s.count, by: o.by } : { name: s.item, want: r === 'craft' ? short : s.count, by: o.by, craftFirst: r === 'craft', chestFirst: r === 'chest' })
+          if (r === 'craft' && !craftanyMod().planCraft(bot, ctx, itemVariants || [s.item], short).ok) continue
+          reply = o.ticker && o.ticker.setBring({
+            name: r === 'ladder' && foodNeed ? 'food' : s.item,
+            want: r === 'craft' ? short : s.count,
+            by: o.by,
+            craftFirst: r === 'craft',
+            chestFirst: r === 'chest',
+            ...(itemVariants ? { itemVariants } : {}),
+          })
           if ((ctx.bring && ctx.bring !== before.bring) || (ctx.pendingSearch && ctx.pendingSearch !== before.ps)) break
         }
         if (o.ticker) console.log(`llm order acquire ${s.item} resolver=${tried[tried.length - 1]} tried=${tried.join(',')}`)

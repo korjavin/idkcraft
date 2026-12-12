@@ -367,7 +367,7 @@ function createOrders(box) {
       ctx.paused = false
       return null
     },
-    setBring: ({ name, want, by, craftFirst, chestFirst }) => {
+    setBring: ({ name, want, by, craftFirst, chestFirst, itemVariants }) => {
       clearPendingSearch(ctx)
       resetNightStep()
       ctx.gocastle = null
@@ -401,7 +401,8 @@ function createOrders(box) {
       // the player wants, even when the world holds no such block. A short
       // pack still falls through for diggable names: the block path tops up
       // from the chest and mines the rest, as before.
-      const resolved = bringMod.resolveItem(bot, name)
+      // Self acquisition can supply the variants usable by the castle.
+      const resolved = itemVariants ? { family: name, names: itemVariants } : bringMod.resolveItem(bot, name)
       const need = want || bringMod.WANT_ORE
       const plan = resolved ? bringMod.planItemGive(bot, resolved, need) : null
       const worldFallback = resolved ? bringMod.canBringName(bot, name) : false
@@ -521,6 +522,7 @@ function createOrders(box) {
       // Uncraftable names fall through to the block path / honest stub.
       // did.4: a ladder-bringable gap opens a sub-order instead of refusing.
       if (resolved && !worldFallback) {
+        const familyPlanks = itemVariants && name === 'planks'
         const cPlan = craftanyMod.planCraft(bot, ctx, bringMod.orderCraftNames(resolved.names), 1)
         // ipn.20: a furnace output ('bring me iron ingot') never crafts
         // (nugget/block recipes): the smelt rung or its honest line.
@@ -550,9 +552,15 @@ function createOrders(box) {
             items: [], drop: null, have: 0, packBase: bringMod.packCounts(bot),
             phase: 'craft', announced: true, keptName,
           }
+          // A planks recipe reports one exact log as its gap. With no wood
+          // in the pack, a planks gap opens the shared any-log hunt instead.
+          const woodless = familyPlanks && !Object.keys(o.packBase).some((n) => /_(log|planks)$/.test(n))
+          const planksLine = woodless && cPlan.fail === 'missing' && bringMod.openSubOrder(bot, ctx, o, { name: cPlan.target, need }, cPlan.target)
+          if (planksLine) o.craftCount = need
           // h0lo.72: mats but no table — dig the table's wood (the tick's rung), never refuse.
           const tline = noTable && bringMod.openTableSub(bot, ctx, o, cPlan.target)
-          const g = noTable ? (tline ? { open: true, line: tline } : null) : bringMod.planGap(bot, ctx, o, cPlan)
+          const line = planksLine || tline
+          const g = line ? { open: true, line } : noTable ? null : bringMod.planGap(bot, ctx, o, cPlan)
           if (g && g.open) {
             if (ctx.lead) { ctx.lead = null; ctx.leadTargetGone = 0 }
             ctx.unseenTicks = 0

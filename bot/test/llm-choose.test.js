@@ -810,17 +810,118 @@ describe('chooser JEV-first tier', () => {
     assert.equal(llmCalls, 2)
   })
 
-  it('castle stuck on planks with spruce logs only: a spruce need, accepted', async () => {
-    const { bot, ctx } = torchCastle()
-    const items = [{ name: 'spruce_log', count: 3 }]
+  it('keeps the castle planks need generic and crafts with wood acquired after choosing', async () => {
+    const { bot, ctx, ticker } = torchCastle()
+    bot.registry = require('minecraft-data')('26.1.2')
+    const { Recipe } = require('prismarine-recipe')(bot.registry)
+    bot.recipesAll = (id, metadata) => Recipe.find(id, metadata)
+    const items = []
     bot.inventory.items = () => items
-    for (const n of ['oak_planks', 'birch_planks', 'spruce_planks', 'oak_log', 'spruce_log']) bot.registry.itemsByName[n] = { id: n }
-    ctx.castleWord = { kind: 'planks', left: 20 }
-    jevAns = () => ({ choice: 'need_spruce_planks', confidence: 0.8 })
-    ask(bot, ctx)
+    ctx.castleWord = { kind: 'planks', left: 8 }
+    bot.health = 4 // a second candidate makes JEV choose
+    jevAns = () => ({ choice: 'need_planks', confidence: 0.8 })
+    llmOrders.ask(bot, ctx, { text: 'choose work: castle-stalled', by: 'self', ticker, explicit: false, choose: { regime: 'castle-stalled', trigger: 'idle' } })
     await flush()
     assert.equal(llmCalls, 0)
-    assert.equal(ctx.llmOrder && ctx.llmOrder.bringGoal.item, 'spruce_planks', JSON.stringify(logs))
+    assert.equal(ctx.llmOrder?.bringGoal.item, 'planks', JSON.stringify(logs))
+    items.push({ name: 'spruce_log', count: 2 })
+    llmOrders.tick(bot, ctx, Date.now())
+    assert.equal(ctx.bring?.craftTarget, 'spruce_planks')
+    assert.equal(ctx.bring?.craftCount, 8)
+  })
+
+  it('offers family needs for logs, doors, fences and gates with an empty pack', () => {
+    const { bot, ctx } = torchCastle()
+    bot.registry = require('minecraft-data')('26.1.2')
+    for (const [kind, item] of [['frame', 'log'], ['door', 'door'], ['fence', 'fence'], ['gate', 'fence_gate']]) {
+      ctx.castleWord = { kind, left: 3 }
+      const needs = llmOrders.chooseCandidates(bot, ctx, goal.goalFacts(bot, ctx)).filter((c) => c.step === 'need')
+      assert.deepEqual(needs.map((c) => [c.item, c.count]), [[item, 3]])
+    }
+  })
+
+  it('accepts wooden fittings from the LLM fallback and looks for any logs', async () => {
+    for (const [kind, item] of [['door', 'door'], ['fence', 'fence'], ['gate', 'fence_gate']]) {
+      const { bot, ctx, ticker } = torchCastle()
+      bot.registry = require('minecraft-data')('26.1.2')
+      const { Recipe } = require('prismarine-recipe')(bot.registry)
+      bot.recipesAll = (id, metadata) => Recipe.find(id, metadata)
+      ctx.castleWord = { kind, left: 1 }
+      bot.health = 4
+      jevAns = () => ({ choice: `need_${item}`, confidence: 0.1 })
+      answer = JSON.stringify({ plan: [{ step: 'need', item, count: 1 }] })
+      llmOrders.ask(bot, ctx, { text: 'choose work: castle-stalled', by: 'self', ticker, explicit: false, choose: { regime: 'castle-stalled', trigger: 'idle' } })
+      await flush()
+      assert.equal(ctx.llmOrder?.bringGoal.item, item)
+      llmOrders.tick(bot, ctx, Date.now())
+      assert.equal(ctx.bring?.name, 'logs', JSON.stringify(logs))
+      assert.equal(ctx.bring?.parent.name, item)
+      const gathered = ctx.bring.want
+      bot.inventory.items = () => [{ name: 'spruce_log', count: gathered }]
+      require('../src/behaviours/bringitem').resumeSub(bot, ctx, ctx.bring)
+      assert.equal(ctx.bring?.craftTarget, `spruce_${item}`)
+    }
+  })
+
+  it('hunts any logs when the pack has no wood for the planks need', async () => {
+    const { bot, ctx, ticker } = torchCastle()
+    bot.registry = require('minecraft-data')('26.1.2')
+    const { Recipe } = require('prismarine-recipe')(bot.registry)
+    bot.recipesAll = (id, metadata) => Recipe.find(id, metadata)
+    ctx.castleWord = { kind: 'planks', left: 16 }
+    bot.health = 4
+    jevAns = () => ({ choice: 'need_planks', confidence: 0.8 })
+    llmOrders.ask(bot, ctx, { text: 'choose work: castle-stalled', by: 'self', ticker, explicit: false, choose: { regime: 'castle-stalled', trigger: 'idle' } })
+    await flush()
+    llmOrders.tick(bot, ctx, Date.now())
+    assert.equal(ctx.bring?.name, 'logs')
+    assert.equal(ctx.bring?.parent.name, 'planks')
+    assert.equal(ctx.bring?.craftCount, 16)
+    assert.ok(ctx.bring?.want >= 4)
+    bot.inventory.items = () => [{ name: 'spruce_log', count: ctx.bring.want }]
+    require('../src/behaviours/bringitem').resumeSub(bot, ctx, ctx.bring)
+    assert.equal(ctx.bring?.phase, 'craft')
+    assert.equal(ctx.bring?.name, 'planks')
+    assert.equal(ctx.bring?.craftTarget, 'spruce_planks')
+  })
+
+  it('finds a non-birch log for a frame need through the real bring order', async () => {
+    const { bot, ctx, ticker } = torchCastle()
+    const Vec3 = require('vec3').Vec3
+    const tree = new Vec3(3, 64, 0)
+    bot.registry = require('minecraft-data')('26.1.2')
+    const log = bot.registry.blocksByName.spruce_log
+    bot.findBlocks = ({ matching }) => matching.includes(log.id) ? [tree] : []
+    bot.blockAt = (p) => {
+      const d = Math.hypot(p.x - tree.x, p.y - tree.y, p.z - tree.z)
+      if (d === 0) return { name: log.name, type: log.id, position: tree }
+      return d <= 1 ? { name: 'air', position: p } : null
+    }
+    ctx.castleWord = { kind: 'frame', left: 3 }
+    bot.health = 4
+    jevAns = () => ({ choice: 'need_log', confidence: 0.8 })
+    llmOrders.ask(bot, ctx, { text: 'choose work: castle-stalled', by: 'self', ticker, explicit: false, choose: { regime: 'castle-stalled', trigger: 'idle' } })
+    await flush()
+    llmOrders.tick(bot, ctx, Date.now())
+    assert.equal(ctx.bring?.kind, 'block', JSON.stringify(logs))
+    assert.equal(ctx.bring?.name, 'log')
+    assert.equal(ctx.bring?.drop, 'spruce_log')
+    assert.equal(ctx.bring?.self, true)
+  })
+
+  it('counts mixed wood toward a need and excludes iron doors', () => {
+    const { bot, ctx } = torchCastle()
+    bot.registry = require('minecraft-data')('26.1.2')
+    const items = [{ name: 'spruce_planks', count: 1 }, { name: 'birch_planks', count: 1 }]
+    bot.inventory.items = () => items
+    ctx.castleWord = { kind: 'planks', left: 2 } // at the castle's planks reserve, so addNeed checks the aggregate
+    const candidate = () => llmOrders.chooseCandidates(bot, ctx, goal.goalFacts(bot, ctx)).find((c) => c.step === 'need')?.item
+    assert.equal(candidate(), undefined)
+    ctx.castleWord = { kind: 'door', left: 1 }
+    items.push({ name: 'iron_door', count: 1 })
+    assert.equal(candidate(), 'door')
+    items.push({ name: 'spruce_door', count: 1 })
+    assert.equal(candidate(), undefined)
   })
 
   it('need_food picked: acquire on the generic food route', async () => {
