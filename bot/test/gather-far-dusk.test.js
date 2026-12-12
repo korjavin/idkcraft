@@ -249,6 +249,14 @@ describe('gather far walk-out dusk guard (idkcraft-p9lx)', () => {
     assert.ok(!bot.lines.some((l) => /^going for /.test(l)), `walk-out line: ${bot.lines}`)
   })
 
+  it('late-day dusk refusal holds even after relocating past REFAIL_DIST (idkcraft-7lpj)', () => {
+    const { gatherFailedHolds } = require('../src/holds')
+    const g = { final: 'failed:dusk', atLogs: 0, failPos: { x: 0, z: 0 } }
+    const far = (t) => ({ time: { timeOfDay: t }, entity: { position: { x: 100, z: 0 } } })
+    assert.equal(gatherFailedHolds(g, 0, far(11000)), true, 'late day: held')
+    assert.equal(gatherFailedHolds(g, 0, far(5000)), false, 'morning: released')
+  })
+
   it('far stand at 09:59 commits: pins the late-day threshold from below', () => {
     // Mutating LATE_DAY_TICKS 10000 -> 9000 must fail this test.
     const bot = mockBot({ timeOfDay: 9999 })
