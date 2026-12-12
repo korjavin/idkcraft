@@ -345,6 +345,15 @@ async function chooseRetreat(brain, bot, ctx, state, now = Date.now()) {
   return null
 }
 
+// Baritone retains terminal goals (including noPath), blocking cluster
+// egress. Release only this run's goal and latch, never a successor's.
+function releaseRun(bot, ctx) {
+  if (process.env.BOT_BODY !== 'baritone') return
+  const goal = ctx.retreatTurn?.goal
+  if (goal && bot.pathfinder?.goal === goal) clearGoal(bot, ctx)
+  if (ctx.retreatLatch?.action === 'retreat') ctx.retreatLatch = null
+}
+
 // BEHAVIOURS entry: run from the hostile, same away-goal math as the
 // creeper fleeReflex. Done when nothing chases (far or gone); the stuck
 // watch downstream owns a blocked run.
@@ -361,15 +370,9 @@ function retreat(bot, ctx) {
   if (!hostile || d === null || d > FLEE_DONE_DIST) {
     // Both chooseRetreat and goal.stickyHold read this latch. A cluster
     // sighting alone must never keep refreshing a completed run.
-    if (process.env.BOT_BODY === 'baritone') {
-      // Baritone can retain a reached goal, blocking cluster egress.
-      const goal = ctx.retreatTurn?.goal
-      if (goal && bot.pathfinder?.goal === goal) {
-        if (bot.pathfinder.isMoving?.()) return // finish the active escape
-        clearGoal(bot, ctx)
-      }
-      if (ctx.retreatLatch?.action === 'retreat') ctx.retreatLatch = null
-    }
+    const goal = ctx.retreatTurn?.goal
+    if (goal && bot.pathfinder?.goal === goal && bot.pathfinder.isMoving?.()) return
+    releaseRun(bot, ctx)
     ctx.retreatTurn = null
     stepDone(ctx)
     return
@@ -388,6 +391,7 @@ function retreat(bot, ctx) {
   // Scoped to our key: lastPathStatus is shared with every other behaviour's goals.
   if (key === ctx.lastGoalKey && ctx.lastPathStatus === 'noPath') {
     if (++t.i >= RETREAT_TURNS.length) {
+      releaseRun(bot, ctx)
       ctx.retreatTurn = null
       stepFailed(ctx, 'retreat-no-path')
       ctx.retreatFailed = 'retreat'
@@ -404,6 +408,7 @@ function retreat(bot, ctx) {
     cell = fleeCell(bot, bp, dx / len, dz / len, t.i)
   }
   if (!cell) {
+    releaseRun(bot, ctx)
     ctx.retreatTurn = null
     stepFailed(ctx, 'retreat-no-cell')
     ctx.retreatFailed = 'retreat'

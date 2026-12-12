@@ -68,8 +68,23 @@ test('no safe pit in the outer fight band starts a real flee, exhausting three b
   ctx.lastPathStatus = 'noPath'
   for (let i = 0; i < 3; i++) retreat(bot, ctx)
   assert.equal(ctx.stepStatus, 'failed:retreat-no-path')
+  assert.equal(bot.pathfinder.goal, null)
   assert.equal((await choose()).action, 'pillar')
   assert.equal(ctx.recovery.status, 'running')
+})
+
+test('lost footing releases the failed flee goal before another escape', async t => {
+  const { bot, ctx, choose } = field(t, () => 'diorite')
+  bot.entities[1].position = bot.entity.position.offset(4, 0, 0)
+  assert.equal((await choose()).action, 'retreat')
+  retreat(bot, ctx)
+  assert.ok(bot.pathfinder.goal)
+  const fieldBlock = bot.blockAt
+  bot.blockAt = p => Math.max(Math.abs(p.x), Math.abs(p.z)) >= 3 ? null : fieldBlock(p)
+  retreat(bot, ctx)
+  assert.equal(ctx.stepStatus, 'failed:retreat-no-cell')
+  assert.equal(bot.pathfinder.goal, null)
+  assert.equal((await choose()).action, 'pillar')
 })
 
 test('a cluster snapshot without a chase target starts a pillar instead of an empty flee', async t => {
