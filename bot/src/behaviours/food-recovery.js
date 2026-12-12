@@ -27,7 +27,9 @@ const stockpile = require('./stockpile')
 // the fetch began only once fights had already worn it down. Fetch at the
 // regen line, while healthy, and carry a reserve.
 const HUNGRY_FOOD = 18
-const HUNGRY_WANT = 8 // bounded draw: a reserve, the rest stays for others
+const HUNGRY_FULL_HP = 19
+const HUNGRY_FULL_FOOD = 14
+const HUNGRY_WANT = 8// bounded draw: a reserve, the rest stays for others
 // Owner 2026-11-12: food anywhere, castle or not. Remembered chests up to the
 // explore spiral cap when critical (food<=2 or health<6), else a shorter walk;
 // failAt TTL (markChestFailed) bounds the retries.
@@ -86,6 +88,8 @@ function hasMeal(bot, ctx) {
 function hungry(bot, ctx, facts, sources = () => foodSources(bot, ctx)) {
   if (!bot || !facts || process.env.BOT_BODY !== 'baritone' || !foodTime(bot, facts) || !(bot.food < HUNGRY_FOOD) || facts.health < LOW_HP_FOOD) return false
   if (ctx && (ctx.llmOrder || ctx.taskPlanArgs)) return false
+  // h0lo.90 (prod bot3: 9 runs at health 19 food 16-17): a full-health body with food to spare keeps working
+  if (facts.health >= HUNGRY_FULL_HP && bot.food >= HUNGRY_FULL_FOOD) { if (ctx) ctx.foodNoSource = false; return false }
   // Source ladder (src/source-ladder.js): pack bread, a near chest, then a
   // hunt; chestSearch (the long-trip rung) only once none of these serves.
   if (!noMeal(bot, ctx)) return false
@@ -259,7 +263,7 @@ function available(bot, ctx, facts) {
   let cachedSources
   const currentSources = () => (cachedSources ??= foodSources(bot, ctx))
   if (!needed(bot, ctx, facts, currentSources)) {
-    if (!(bot && bot.food < HUNGRY_FOOD) || hasMeal(bot, ctx)) ctx.foodEpisodeAt = 0 // hunger over, not a source gap
+    if (!(bot && bot.food < HUNGRY_FOOD) || hasMeal(bot, ctx)) { ctx.foodEpisodeAt = 0; ctx.foodRecoverySig = null } // hunger over, not a source gap
     return false
   }
   const sources = currentSources()
@@ -345,7 +349,10 @@ function strike(ctx, r) {
   const current = r.bot ? foodSources(r.bot, ctx) : []
   const tried = (r.chest?.chestSeen || []).map(chestSourceKey)
   if (r.hunt?.target) tried.push(`hunt:${r.hunt.target.id}`)
-  ctx.foodRecoverySig = [...(r.sources || []), ...current, ...tried]
+  // h0lo.90: union with the earlier strikes' sources, else crop<->plant alternate and lift every cooldown (prod bot3 9x)
+  // (field kinds only: bread/chest/hunt keep their own gates and may reopen)
+  const fieldKinds = (ctx.foodRecoverySig || []).filter((s) => s === 'crop' || s.startsWith('plant:'))
+  ctx.foodRecoverySig = [...new Set([...fieldKinds, ...(r.sources || []), ...current, ...tried])]
   // An external path failure can end chestFetch before its usual stall marks
   // the chest tried. Keep the actual endpoint across changes of nearest chest.
   const key = r.phase === 'chest' && r.chest?.phase === 'chestfetch' && r.chest.foodChestTarget
@@ -369,7 +376,7 @@ function cancel(ctx, r) {
   if (r.valid) r.endedAt = Date.now()
   if (r.valid && !r.noStrike) {
     const b = r.bot
-    if (b && (b.food > r.startFood || hasMeal(b, ctx))) { ctx.foodRecoveryFails = 0; ctx.foodEpisodeAt = 0 }
+    if (b && (b.food > r.startFood || hasMeal(b, ctx))) { ctx.foodRecoveryFails = 0; ctx.foodEpisodeAt = 0; ctx.foodRecoverySig = null }
     else strike(ctx, r)
   }
   r.valid = false
