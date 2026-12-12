@@ -3421,11 +3421,13 @@ function dryKinds(ctx, now = Date.now()) {
   if (v instanceof Set) return v
   return new Set(typeof v === 'string' && v ? [v] : [])
 }
-function noteDry(ctx, kind) {
+function noteDry(ctx, kind, ttlMs = 0) {
   if (!ctx || typeof kind !== 'string' || !kind) return
   const s = dryKinds(ctx)
   s.add(kind)
-  ctx.castleFetchDry = s}
+  ctx.castleFetchDry = s
+  if (ttlMs > 0 && !ctx.castleFetchDryUntil) ctx.castleFetchDryUntil = Date.now() + ttlMs
+}
 
 // Built (owner 2026-11-17, bot4 2040/2048 answered 'not complete' to
 // repair): the phase flipped only once every plan cell was laid or retired

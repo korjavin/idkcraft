@@ -153,6 +153,17 @@ describe('complete castle fetch needs a castle chest target (h0lo.85)', () => {
     const ctx3 = { castle: castleState({ phase: 'complete' }), home: { chest: pos(0, 64, 0) } }
     assert.doesNotMatch(String(goal.stepWhy('castlefetch', goal.goalFacts(bot, ctx3), bot, ctx3, '')), /no fetch target/, 'a home chest is a target')
   })
+  it('h0lo.87: a targetless kind is marked dry so the word moves on; pack sand is a pane target', () => {
+    castleMod.menuFact = (bot, ctx) => { ctx.castleWord = { kind: 'pane', left: 16, repair: true }; return 'pane-none' }
+    const ctx = { castle: castleState({ phase: 'complete' }) }
+    const bot = makeBot({ items: TOOLS() })
+    goal.stepWhy('castlefetch', goal.goalFacts(bot, ctx), bot, ctx, '')
+    assert.ok(castleMod.dryKinds(ctx).has('pane'), 'targetless pane marked dry')
+    const sandy = makeBot({ items: [...TOOLS(), { name: 'sand', count: 18 }] })
+    const ctx2 = { castle: castleState({ phase: 'complete' }), castleWord: { kind: 'pane', left: 16, repair: true } }
+    assert.equal(fetch.repairTarget(sandy, ctx2, 'pane'), true, '18 sand smelts the 6 glass')
+    assert.equal(fetch.repairTarget(makeBot({ items: [...TOOLS(), { name: 'sand', count: 3 }] }), ctx2, 'pane'), false, 'too little sand')
+  })
 })
 
 describe('castlefetch stairs without a pickaxe (g0z.47 revmux 02)', () => {
