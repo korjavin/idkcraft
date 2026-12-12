@@ -200,7 +200,10 @@ function homeOf(h) {
   if (!site) return null
   const out = { site, interior: null, door: v3(h.door), table: v3(h.table), built: h.built === true, v: h && h.v === 2 ? 2 : 1 }
   if (ref) { out.kind = 'castle'; out.rot = ref.rot; out.castle = ref }
-  if (!ref && !out.built && h.ownerRequestedBuild === true) out.ownerRequestedBuild = true
+  if (!ref && !out.built) {
+    if (Number.isSafeInteger(h.ownerBuildRetryAt) && h.ownerBuildRetryAt > 0) out.ownerBuildRetryAt = h.ownerBuildRetryAt
+    else if (h.ownerRequestedBuild === true) out.ownerRequestedBuild = true
+  }
   // Task park (vmzq.3): a restart mid-park keeps the house veto, the
   // episode timer and the day count instead of wandering or freezing.
   try {
@@ -759,6 +762,7 @@ function restore(bot, ctx, file, now) {
         const hh = homeOf(doc.homes[i])
         if (hh && hh.kind !== 'castle') {
           delete hh.ownerRequestedBuild // a fallback residence is not an active order
+          delete hh.ownerBuildRetryAt
           ctx.hutHome = hh
           break
         }
