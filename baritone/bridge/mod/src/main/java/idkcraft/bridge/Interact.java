@@ -478,7 +478,7 @@ public final class Interact {
     // Baritone 1.18.0 InputOverrideHandler.onTick (baritone.fj) drives
     // both controller calls only while CLICK_LEFT is forced. Manual clicks
     // and ordinary mining keep their existing selection.
-    static boolean allowNativeBreak(BlockPos pos) {
+    static boolean allowNativeBreak(BridgeServer server, BlockPos pos) {
         Minecraft client = Minecraft.getInstance();
         if (client.level == null || client.player == null) return true;
         BlockState state = client.level.getBlockState(pos);
@@ -486,6 +486,9 @@ public final class Interact {
         var baritone = BaritoneAPI.getProvider().getPrimaryBaritone();
         if (!baritone.getInputOverrideHandler().isInputForcedDown(Input.CLICK_LEFT)) return true;
         if (!selectLeafHand(client.player, state)) {
+            // CANCELED alone can be swallowed as an old segment or look
+            // like a voluntary stop. Let the caller choose another target.
+            server.finishPath("noPath");
             baritone.getPathingBehavior().cancelEverything();
             return false;
         }

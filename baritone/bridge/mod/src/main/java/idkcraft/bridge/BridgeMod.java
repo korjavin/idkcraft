@@ -35,7 +35,7 @@ public class BridgeMod implements ClientModInitializer {
             Build.install(server); // idkcraft-neuc.54: baritone.build (BuilderProcess)
             Stats.install(server); // idkcraft-neuc.67: body.stats once a minute
             server.start();
-            allowBreak = Interact::allowNativeBreak;
+            allowBreak = pos -> Interact.allowNativeBreak(server, pos);
         } catch (NoClassDefFoundError e) {
             // The worker runs the API-less standalone Baritone: without
             // baritone/api/** there is nothing to bridge (and nothing ever
