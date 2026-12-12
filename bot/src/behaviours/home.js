@@ -11,7 +11,7 @@ const { timeWord } = require('../site')
 const factsTime = (bot) => timeWord(bot) || 'day'
 const detour = require('../detour')
 const stuck = require('../stuck')
-const { botPos, isInside, doorOpen, doorLaneDX: blockLaneDX, issueGoal } = require('./util')
+const { botPos, clearGoal, isInside, doorOpen, doorLaneDX: blockLaneDX, issueGoal } = require('./util')
 const body = require('../body')
 const retreatMod = require('./retreat')
 const recover = require('./recover')
@@ -243,7 +243,7 @@ function failNoDoor(ctx, st, where) {
 // so the reflex stands down instead of double-toggling on its own cooldown.
 // Returns whether the toggle was sent (false on the cooldown skip): the
 // rw4.18 exit gate commits only on a send (verifier P2b).
-function tryToggle(bot, ctx, st, block) {
+function tryToggle(bot, ctx, st, block, activate) {
   try {
     const p = block && block.position
     if (ctx && ctx.doorOpened instanceof Map && p && typeof p.x === 'number') {
@@ -254,10 +254,52 @@ function tryToggle(bot, ctx, st, block) {
   if (st.lastToggle && now - st.lastToggle < TOGGLE_COOLDOWN_MS) return false
   st.lastToggle = now
   try {
-    const r = bot.activateBlock(block)
+    const r = activate ? activate() : bot.activateBlock(block)
     if (r && typeof r.catch === 'function') r.catch(() => {})
   } catch (_) { /* retry next window */ }
   return true
+}
+
+const DOOR_INPUTS = ['forward', 'back', 'left', 'right', 'jump', 'sneak', 'sprint']
+
+function prepareGohomeDoor(bot, ctx) {
+  // The door phase owns the body. A completed walk may still have a goal,
+  // and a borrowed body can return with sneak or a movement key held.
+  if (bot.pathfinder?.goal) clearGoal(bot, ctx)
+  if (DOOR_INPUTS.some(key => bot.controlState?.[key])) {
+    bot.clearControlStates()
+    return false // give the body's input release a tick before interacting
+  }
+  return true
+}
+
+function tryGohomeToggle(bot, ctx, st, door, out) {
+  if (st.doorClick || !door.position) return
+
+  const phase = st.phase
+  const step = ctx.step
+  const status = ctx.stepStatus
+  const gen = stepGen(ctx)
+  const owner = ctx.body?.owner
+  const dimension = bot.game?.dimension
+  const { x, y, z } = door.position
+  const canActivate = () => {
+    if (ctx.gohome !== st || st.phase !== phase || ctx.step !== step || ctx.stepStatus !== status || stepGen(ctx) !== gen || ctx.paused ||
+        ctx.body?.owner !== owner || bot.game?.dimension !== dimension || bot.controlState?.sneak) return false
+    const home = nightHome(bot, ctx)
+    if (!home?.built) return false
+    const bp = botPos(bot)
+    if (!bp || (!isInside(bot, home) && (phase === 'close' || !nearOut(out, 1, false)(bp)))) return false
+    const current = doorBlock(bot, home)
+    return current?.name === door.name && current.position?.x === x && current.position.y === y && current.position.z === z &&
+      current.stateId === door.stateId && doorOpen(current) === (phase === 'close')
+  }
+  tryToggle(bot, ctx, st, door, async () => {
+    st.doorClick = true
+    try {
+      if (canActivate()) await bot.activateBlock(door, undefined, undefined, { requirePrimaryUse: true, canActivate })
+    } finally { st.doorClick = false }
+  })
 }
 
 function setGoal(bot, ctx, key, goal) {
@@ -719,13 +761,14 @@ function gohomeTick(bot, ctx, target, state) {
       return
     }
     const door = doorBlock(bot, home)
+    const ready = prepareGohomeDoor(bot, ctx)
     if (!door || doorOpen(door)) st.phase = 'enter'
-    else if ((st.openTicks = (st.openTicks || 0) + 1) > OPEN_TICKS) {
+    else if (door.name === 'iron_door' || (st.openTicks = (st.openTicks || 0) + 1) > OPEN_TICKS) {
       st.phase = 'failed'
       stepFailed(ctx, 'door-stuck')
       return
     } else {
-      tryToggle(bot, ctx, st, door)
+      if (ready) tryGohomeToggle(bot, ctx, st, door, out)
       return
     }
   }
@@ -742,6 +785,7 @@ function gohomeTick(bot, ctx, target, state) {
   if (st.phase === 'close') {
     const door = doorBlock(bot, home)
     if (!door) { failGoneDoor(bot, ctx, st, home, 'gohome-close'); return }
+    const ready = prepareGohomeDoor(bot, ctx)
     if (!doorOpen(door)) {
       st.phase = 'done'
       stepDone(ctx)
@@ -768,7 +812,7 @@ function gohomeTick(bot, ctx, target, state) {
       stepFailed(ctx, 'door-stuck')
       return
     }
-    tryToggle(bot, ctx, st, door)
+    if (ready) tryGohomeToggle(bot, ctx, st, door, out)
   }
 
 }
