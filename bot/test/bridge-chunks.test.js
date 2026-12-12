@@ -10,7 +10,7 @@ const { describe, it, beforeEach, afterEach } = require('node:test')
 const assert = require('node:assert/strict')
 
 const { BaritoneBot } = require('../src/bridge/index')
-const { FakeTransport } = require('../src/bridge/transport')
+const { FakeTransport, NOT_IN_WORLD } = require('../src/bridge/transport')
 const Vec3 = require('vec3')
 const registry = require('minecraft-data')('26.1.2')
 const Block = require('prismarine-block')(registry)
@@ -91,7 +91,7 @@ describe('bridge body column recovery', () => {
         if (method === 'chunks.list' && ++lists === 1 && omitted) return { columns: [{ cx: -1, cz: 0 }] }
         if (method === 'chunk.get' && !p.cx && !p.cz) {
           reads++
-          if (lists === 1) throw Object.assign(Error('chunk not loaded'), { code: -32002 })
+          if (lists === 1) throw Object.assign(Error('chunk not loaded'), { code: NOT_IN_WORLD })
         }
         return call(method, p)
       }
@@ -116,6 +116,36 @@ describe('bridge body column recovery', () => {
       assert.deepEqual([lists, reads], [2, omitted ? 1 : 3])
     })
   }
+
+  it('keeps recovery and prefetch enabled when a column number matches METHOD_NOT_FOUND', async t => {
+    t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: 10000 })
+    const { transport, bot } = await rigBot()
+    t.after(() => bot.stop())
+    const cx = -32601
+    const pos = new Vec3(cx * 16, 64, 0)
+    transport.state.pos.x = pos.x
+    transport.state.blocks[`${pos.x},64,0`] = 'oak_log'
+    const call = transport.call.bind(transport)
+    let reads = 0
+    transport.call = (method, p) => {
+      if (method === 'chunk.get' && p.cx === cx && ++reads <= 2) {
+        // Chunks.java chunkGet includes both coordinates in NOT_IN_WORLD.
+        throw Object.assign(Error(`bridge: chunk not loaded: ${p.cx},${p.cz}`), { code: NOT_IN_WORLD })
+      }
+      return call(method, p)
+    }
+    await bot.refresh()
+    transport.inject('chunk.loaded', { cx, cz: 0 })
+    t.mock.timers.tick(100)
+    assert.equal(reads, 2)
+    const neighbor = pos.offset(16, 0, 0)
+    transport.state.blocks[`${neighbor.x},64,0`] = 'stone'
+    await bot.prefetch([neighbor])
+    assert.equal(bot.blockAt(neighbor)?.name, 'stone')
+    t.mock.timers.tick(5000)
+    await bot.refresh()
+    assert.equal(bot.blockAt(pos)?.name, 'oak_log')
+  })
 
   it('discards a relist raced by unload and disables unsupported relists', async t => {
     t.mock.timers.enable({ apis: ['Date'], now: 10000 })

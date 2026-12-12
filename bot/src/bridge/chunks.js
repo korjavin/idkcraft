@@ -150,7 +150,9 @@ function queueColumn(bot, transport, cx, cz, front = false) {
 }
 
 function unknownMethod(e) {
-  return e?.code === -32601 || /unknown method|-32601/.test(String(e?.message || e))
+  // NOT_IN_WORLD includes coordinates that can look like RPC error codes.
+  if (e?.code != null) return e.code === -32601
+  return /^(?:bridge: )?(?:unknown method\b|-32601$)/i.test(String(e?.message || e))
 }
 
 async function fetchColumn(bot, transport, cx, cz, retryOnce = true) {
