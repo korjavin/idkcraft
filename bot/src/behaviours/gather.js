@@ -458,7 +458,7 @@ async function drawWood(bot, ctx, g, at) {
   const target = haulNeed(bot, ctx) * (stock ? 4 : 1)
   const held = () => stock ? carriedWood(bot) : countItems(bot, n => n.endsWith('_log'))
   const start = held()
-  await pack.withChest(bot, ctx, async window => {
+  const result = await pack.withChest(bot, ctx, async window => {
     // bridge/windows.js applies each click to bot.inventory and requires
     // an empty slot even when a partial stack could take the item.
     for (const stack of window.containerItems()) {
@@ -471,7 +471,7 @@ async function drawWood(bot, ctx, g, at) {
     }
   }, at)
   console.log(`gather: chest gain=${held() - start} unit=${stock ? 'planks' : 'logs'}`)
-  return held() >= target
+  return result.status !== 'unknown' && held() < target && pack.capacitySlots(bot) !== 0
 }
 
 function chestLogsTick(bot, ctx, g, logs, bp) {
@@ -501,17 +501,17 @@ function chestLogsTick(bot, ctx, g, logs, bp) {
     g.chestLogs = null
     g.chestTried = true
   }
-  let want = NEED_LOGS - logs
   let busy = false
   try {
     busy = require('./beds').chestTick(bot, ctx, g, `gather-chest:${pick.k}`, async () => {
       if (process.env.BOT_BODY === 'baritone') {
-        const enough = await drawWood(bot, ctx, g, pick.c)
+        const dry = await drawWood(bot, ctx, g, pick.c)
         g.chestLogs = null
         g.chestTried = true
-        if (!enough && require('./packroom').capacitySlots(bot) !== 0) markDry()
+        if (dry) markDry()
         return
       }
+      const want = NEED_LOGS - logs
       let got = 0
       try {
         const r = await require('./stockpile').withdrawAnyFromChest(bot, ctx, [...logNames(bot), ...Object.keys((bot.registry && bot.registry.itemsByName) || {}).filter((n) => n.endsWith('_planks'))], want, pick.c)
@@ -610,7 +610,10 @@ function gather(bot, ctx, target, state) {
     clearGoal(bot, ctx)
   }
   if (toolPrep.hold(bot, ctx, g)) return
-  if (ctx.stepPick?.why === 'inventory-banked' && failReason(g.final) === 'pack-full') g.final = null
+  if (ctx.stepPick?.why === 'inventory-banked' && failReason(g.final) === 'pack-full') {
+    g.final = null
+    g.chestTried = false
+  }
   // (vmzq.66) the stranded record holds only at the log count that
   // produced it — wood landing (a retry's chop, a walk-out gain) clears
   // it even with no final on the books (the gyw release keeps none).
@@ -671,6 +674,10 @@ function gather(bot, ctx, target, state) {
   if (g.chestLogs && ctx.bedsWithdrawInFlight && process.env.BOT_BODY === 'baritone') return
   const need = haulNeed(bot, ctx)
   if (stockWood(ctx, g) && logs < need && carriedWood(bot) >= need * 4) {
+    // Planks can be spent without a log-count change. Reset the attempt
+    // on the next gather instead of latching done against unchanged logs.
+    g.final = 'done'
+    g.atLogs = -1
     releaseTarget(bot, ctx, g)
     clearGoal(bot, ctx)
     stepDone(ctx)

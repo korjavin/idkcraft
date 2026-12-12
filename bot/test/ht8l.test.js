@@ -102,6 +102,10 @@ describe('v2 task-plan gather (h0lo.103)', () => {
     assert.deepEqual(stacks.map(s => s.count), [0, 23, 32])
     assert.equal(bot.calls.opens.length, 1)
     assert.equal(treeGoal(bot), false)
+    bot.inventory.items().find(i => i.name === 'oak_planks').count -= 5
+    ctx.stepStatus = 'running'
+    await tick()
+    assert.equal(stacks[1].count, 18, 'spending planks alone reopens the chest on the next gather')
   })
 
   it('keeps the raw log target for castle frames even with plentiful planks', async t => {
@@ -137,6 +141,12 @@ describe('v2 task-plan gather (h0lo.103)', () => {
     ctx.home.chest = pos(1, 64, 1)
     bot.health = bot.food = 20
     assert.equal((await require('../src/goal').decide(bot, ctx)).action, 'stockpile')
+    bot.inventory.items().splice(0, 2)
+    ctx.step = 'gather'
+    ctx.stepStatus = 'running'
+    ctx.stepPick = { why: 'inventory-banked' }
+    await tick()
+    assert.equal(logs(bot), NEED_LOGS - 1, 'banking frees room for the rest of the chest load')
   })
 })
 
