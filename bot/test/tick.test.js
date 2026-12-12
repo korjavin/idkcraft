@@ -212,6 +212,58 @@ describe('hostile cluster work hold', () => {
     assert.equal(result.decision.source, 'player-defense')
     assert.equal(bot.pathfinder.goal, escape)
   })
+
+  it('walks out of a clear cluster and keeps the original danger area guarded', async (t) => {
+    const bodyMode = process.env.BOT_BODY
+    process.env.BOT_BODY = 'baritone'
+    t.after(() => {
+      if (bodyMode === undefined) delete process.env.BOT_BODY
+      else process.env.BOT_BODY = bodyMode
+    })
+    const bot = mockBot()
+    bot.blockAt = (p) => p.y < 64
+      ? { name: 'grass_block', boundingBox: 'block', stateId: 1 }
+      : { name: 'air', boundingBox: 'empty', stateId: 0 }
+    bot.time = { timeOfDay: 6000 }
+    const ticker = createTicker({ bot, brain: mockBrain({ action: 'idle', source: 'test' }), autonomous: true })
+    t.after(() => ticker.destroy())
+    ticker.work()
+    const ctx = bot._tickerCtx
+    ctx.adoptDone = true
+    ctx.movements = { canDig: true }
+    bot.health = 4
+    const origin = bot.entity.position
+    assert.ok(danger.noteCluster(bot, ctx, 4, Date.now()))
+
+    const first = await ticker.tick()
+    assert.equal(first.decision.action, 'hostile-cluster-egress')
+    const initial = bot.pathfinder.goal
+    assert.equal(ctx.movements.canDig, false)
+    assert.equal(danger.clusterAt(ctx, pos(initial.x + 0.5, initial.y, initial.z + 0.5)), null)
+    assert.equal((await ticker.tick()).decision.action, 'hostile-cluster-egress')
+    assert.equal(bot.pathfinder.goal, initial, 'a pending route keeps its goal')
+    assert.equal(ctx.movements.canDig, false, 'the no-dig policy survives lease refresh')
+    assert.equal(ctx.movements.strictNoBreak, true)
+    assert.equal(ctx.movements.allow1by1towers, false)
+
+    const enemy = pos(Math.sign(initial.x) * 12, 64, Math.sign(initial.z) * 12)
+    bot.entities[8] = { id: 8, name: 'skeleton', position: enemy, isValid: true }
+    assert.equal((await ticker.tick()).decision.action, 'hostile-cluster-egress')
+    const diverted = bot.pathfinder.goal
+    assert.notEqual(diverted, initial, 'the original route no longer has a safe endpoint')
+    assert.ok(enemy.distanceTo(pos(diverted.x + 0.5, diverted.y, diverted.z + 0.5)) > 8)
+
+    bot.entities = {}
+    ticker.setPathStatus('noPath')
+    assert.equal((await ticker.tick()).decision.action, 'hostile-cluster-egress')
+    const exit = bot.pathfinder.goal
+    assert.notDeepEqual([exit.x, exit.y, exit.z], [diverted.x, diverted.y, diverted.z], 'noPath tries a different verified exit')
+    bot.entity.position = pos(exit.x + 0.5, exit.y, exit.z + 0.5)
+    assert.notEqual((await ticker.tick()).decision.action, 'hostile-cluster-egress')
+    assert.notEqual(bot.pathfinder.goal, exit, 'the completed escape releases the body')
+    bot.pathfinder.setGoal(new goals.GoalXZ(origin.x, origin.z))
+    assert.equal(bot.pathfinder.goal, null, 'work still cannot route back into the area')
+  })
 })
 
 describe('ticker with no target', () => {

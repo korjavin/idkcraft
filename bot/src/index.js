@@ -26,6 +26,7 @@ const { trackPlaced, installPlaceTiming, installDigGuard } = require('./behaviou
 const unpin = require('./unpin')
 const decontact = require('./decontact')
 const dangerMod = require('./danger')
+const clusterEgress = require('./cluster-egress')
 const exploreMod = require('./behaviours/explore')
 const metrics = require('./metrics')
 const stepMod = require('./step')
@@ -613,15 +614,26 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
     let workTickFast = false
     try {
       castleQuarry.cancelStaleSupplyApproach(bot, ctx)
-      if (ctx.paused) { unstick.suspend(bot, ctx); enclosed.suspendTemporaryEgress(bot, ctx); return parkedTick() }
+      if (ctx.paused) {
+        clusterEgress.release(bot, ctx)
+        unstick.suspend(bot, ctx)
+        enclosed.suspendTemporaryEgress(bot, ctx)
+        return parkedTick()
+      }
       const { target, workAlone } = presence()
       if (workAlone) workTickFast = true
       const playerDefense = standalone && ctx.playerDefense && bot.entity?.position
-      if (!target && !workAlone && !playerDefense) { unstick.suspend(bot, ctx); enclosed.suspendTemporaryEgress(bot, ctx); return await aloneTick() }
+      if (!target && !workAlone && !playerDefense) {
+        clusterEgress.release(bot, ctx)
+        unstick.suspend(bot, ctx)
+        enclosed.suspendTemporaryEgress(bot, ctx)
+        return await aloneTick()
+      }
       const state = tickState(target)
       const observedAt = Date.now()
       const newCluster = dangerMod.noteCluster(bot, ctx, state.nearby_hostiles, observedAt)
       const cluster = dangerMod.clusterTick(bot, ctx, observedAt)
+      if (!cluster || shaftHeld) clusterEgress.release(bot, ctx)
       if (newCluster) {
         if (cluster && !dangerMod.safetyGoal(bot)) stepMod.nextStepGen(ctx)
         console.log('danger: hostile cluster hold armed at low health')
@@ -652,16 +664,17 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
         castleQuarry.stopSupplyApproach(bot, ctx)
         unstick.suspend(bot, ctx)
         enclosed.suspendTemporaryEgress(bot, ctx)
+        const distance = state._snap?.dist
+        const underFire = !ctx.inShelter && typeof distance === 'number' &&
+          (distance <= 8 || observedAt - ctx.lastHurtAt < HURT_FRESH_MS)
+        if (underFire) clusterEgress.release(bot, ctx)
         const cornered = state.hostile_distance <= (state.bot_health < 6 ? 2 : fightMod.SWING_RANGE)
         if (!ctx.inShelter && cornered && urgentFight(state) && countItems(bot, (n) => n.endsWith('_sword')) > 0) {
           const decision = { action: 'fight', sprint: false, source: 'hostile-cluster' }
           applyDecision(decision, target, state)
           return { decision, calledBrain }
         }
-        if (!ctx.work) return holdCluster(cluster, calledBrain)
-        const distance = state._snap?.dist
-        const underFire = !ctx.inShelter && typeof distance === 'number' &&
-          (distance <= 8 || observedAt - ctx.lastHurtAt < HURT_FRESH_MS)
+        if (!ctx.work) return holdCluster(cluster, calledBrain, goal.timeWord(bot) === 'day' && !underFire && !ctx.inShelter ? state : null)
         return await workTick(target, state, { source: 'hostile-cluster' }, calledBrain, underFire, false, false, cluster)
       }
       if (!shaftHeld && !storageWalk && !ctx.deforest && !urgentFight(state) &&
@@ -1529,7 +1542,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
     if (bankWindowInFlight() && !ctx.capacityBank) {
       return { decision: waits.idle(ctx, 'bank-window', undefined, 'bank-window'), calledBrain }
     }
-    if (cluster && goal.timeWord(bot) === 'day' && !ctx.inShelter) return holdCluster(cluster, calledBrain)
+    if (cluster && goal.timeWord(bot) === 'day' && !ctx.inShelter) return holdCluster(cluster, calledBrain, underFire ? null : state)
     decision = await goal.decide(bot, ctx, tickTiming)
     if (ctx.paused || !ctx.work) {
       // 'stop' (or a mode change) landed during the goal await: same
@@ -1637,17 +1650,20 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
     return { decision, calledBrain }
   }
 
-  function holdCluster(cluster, calledBrain) {
+  function holdCluster(cluster, calledBrain, exit = null) {
     require('./behaviours/food-recovery').invalidate(ctx, true)
-    if (!dangerMod.safetyGoal(bot)) {
-      if (bot.pathfinder?.goal) bot.pathfinder.setGoal(null)
-      stopOnce()
-    }
     const t = Date.now()
     if (!cluster.gearedAt || t - cluster.gearedAt >= IDLE_LOG_MS) {
       cluster.gearedAt = t
       fightMod.equipGear(bot)
       console.log('danger: holding work inside a hostile cluster')
+    }
+    if (exit && clusterEgress.tick(bot, ctx, cluster, t, exit.nearby_hostiles > 0)) {
+      return { decision: { action: clusterEgress.KEY, sprint: false, source: 'hostile-cluster' }, calledBrain }
+    }
+    if (!dangerMod.safetyGoal(bot)) {
+      if (bot.pathfinder?.goal) bot.pathfinder.setGoal(null)
+      stopOnce()
     }
     return { decision: waits.idle(ctx, 'hostile-cluster', cluster.until - t, 'hostile-cluster'), calledBrain }
   }

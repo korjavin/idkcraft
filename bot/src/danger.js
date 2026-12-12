@@ -535,7 +535,7 @@ function wideSpots(ctx, t, feet, goal) {
     out.push({ x: s.x, z: s.z, lim: Math.min(r, ring(s, feet), ring(s, goal)) })
   }
   const state = clusters.get(ctx)
-  if (state?.areas.length && !state.safety && autonomousWork(ctx)) {
+  if (state?.areas.length && (!state.safety || state.bot.pathfinder?.goal?.hostileClusterExit) && autonomousWork(ctx)) {
     for (const s of state.areas) {
       if (s.dimension === state.bot.game?.dimension && s.until > t) out.push({ x: s.x, z: s.z, lim: Math.min(MOB_RADIUS, ring(s, feet), ring(s, goal)) })
     }

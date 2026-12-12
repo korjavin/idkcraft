@@ -1930,6 +1930,7 @@
       "src/behaviours/reforest.js",
       "src/behaviours/unstick.js",
       "src/castle-quarry.js",
+      "src/cluster-egress.js",
       "src/index.js",
       "src/reflexes.js",
       "src/standalone.js"
