@@ -82,17 +82,19 @@ function onBlockUpdate(bot, ctx, oldB, newB, now = Date.now()) {
   }
   if (!newB || !isAir(oldB)) return
   const lighthouse = !ctx.unstickRestore && ctx.step === 'castle' && castle.isLighthouse(ctx.castle?.blueprintVersion)
-  const attempt = ctx.recovery?.st?.access
-  const ownTowerPlace = lighthouse && attempt?.pending && attempt.name === newB.name && key(attempt.pos) === k
-  const towerAccess = lighthouse && (ownTowerPlace || reach.nearTarget(ctx, pos, now))
-  if (!SCAFFOLD.test(newB.name) && !(towerAccess && castle.isStone(newB.name))) return
+  const attempt = ctx.towerPlacement
+  const ownTowerPlace = !ctx.unstickRestore && attempt && attempt.dimension === bot.game?.dimension &&
+    attempt.name === newB.name && key(attempt.pos) === k
+  const towerAccess = ownTowerPlace || (lighthouse && reach.nearTarget(ctx, pos, now))
+  if (!SCAFFOLD.test(newB.name) && !ownTowerPlace) return
   const feet = bot.entity && bot.entity.position
-  if (!feet) return
-  const dy = pos.y - Math.floor(feet.y)
-  if (Math.abs(pos.x - Math.floor(feet.x)) > 1 || Math.abs(pos.z - Math.floor(feet.z)) > 1 || dy < -2 || dy > 0) return
-  // The exact in-flight tower click still identifies its block when the
-  // final stack disappears from inventory before the block update.
-  if (!ownTowerPlace && !carries(bot, newB.name)) return
+  // An exact outstanding click also covers late updates after the bot
+  // moves away or the final stack disappears from inventory.
+  if (!ownTowerPlace) {
+    if (!feet || !carries(bot, newB.name)) return
+    const dy = pos.y - Math.floor(feet.y)
+    if (Math.abs(pos.x - Math.floor(feet.x)) > 1 || Math.abs(pos.z - Math.floor(feet.z)) > 1 || dy < -2 || dy > 0) return
+  }
   const reason = towerAccess ? 'lighthouse-access' : tempReason(ctx)
   if (!reason || planned(ctx, pos, newB.name, reason)) return
   if (list.length >= MAX) list.shift()

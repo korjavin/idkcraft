@@ -70,6 +70,7 @@ function world({ count = 82, side = 'stone', grounded = false, version = castle.
   bot.world = { getBlock: (p) => bot.blockAt(p) }
   ctx.castleGoal = new goals.GoalPlaceBlock(target, bot.world, {})
   bot.pathfinder.setGoal(ctx.castleGoal)
+  if (!grounded) reach.arm(ctx, target)
   return { bot, ctx, item, controls, placements, setBlock }
 }
 
@@ -79,7 +80,8 @@ test('retains the high placement target and catches a stationary v2 body with on
   ctx.lastPos = bot.entity.position.clone()
   ctx.stuckTicks = recover.STUCK_TICKS_ENTRY - 1
   stuck.update(bot, ctx)
-  assert.deepEqual(ctx.stuck.goal, { x: target.x, y: target.y, z: target.z })
+  assert.equal(ctx.stuck.goal, null, 'the placement target is not a walking goal')
+  assert.deepEqual(ctx.stuck.towerGoal, { x: target.x, y: target.y, z: target.z })
   assert.equal(recover.recoverFacts(bot, ctx).scaffold, 82)
   assert.equal((await recover.decide(bot, ctx)).action, 'pillar_up')
   assert.equal(bot.pathfinder.goal, null)
@@ -103,7 +105,7 @@ test('retains the high placement target and catches a stationary v2 body with on
 })
 
 test('the access-build hold can jump with the last eligible block and waits for verified landing', async () => {
-  const { bot, ctx, item, placements } = world({ count: 1, grounded: true })
+  const { bot, ctx, item, placements, setBlock } = world({ count: 1, grounded: true })
   const cell = { ...target, kind: 'lighthouse_red', idx: 10 }
   const now = Date.now()
   reach.arm(ctx, cell, now)
@@ -128,6 +130,12 @@ test('the access-build hold can jump with the last eligible block and waits for 
   assert.equal(recover.pillarUpRun(bot, ctx), 'running')
   bot.entity.position.y = 75
   bot.entity.onGround = true
+  bot.entity.position.x += 1
+  assert.equal(recover.pillarUpRun(bot, ctx), 'failed:no-progress')
+  bot.entity.position.x -= 1
+  setBlock(floor.offset(0, 1, 0), 'stone')
+  assert.equal(recover.pillarUpRun(bot, ctx), 'failed:no-place')
+  setBlock(floor.offset(0, 1, 0), scaffold)
   assert.equal(recover.pillarUpRun(bot, ctx), 'done')
 })
 
@@ -165,10 +173,54 @@ test('a late equip cannot place a foothold after a new body owner takes over', a
   assert.deepEqual(placements, [])
 })
 
+test('grounded tower placement never overwrites a cell filled during equip', async () => {
+  const { bot, ctx, placements, setBlock } = world({ grounded: true })
+  reach.arm(ctx, target)
+  ctx.recovery = { st: null }
+  recover.pillarUpRun(bot, ctx)
+  ctx.recovery.st.phase = 'place'
+  bot.entity.position.y = 74.75
+  bot.entity.onGround = false
+  bot.entity.velocity.y = 0.1
+  bot.equip = async (item) => {
+    setBlock(floor.offset(0, 1, 0), 'chest')
+    bot.heldItem = item
+  }
+  assert.equal(recover.pillarUpRun(bot, ctx), 'running')
+  await flush()
+  assert.equal(recover.pillarUpRun(bot, ctx), 'failed:preempted')
+  assert.deepEqual(placements, [])
+})
+
+test('a late exact block update remains tidyable after recovery releases and the hand empties', async () => {
+  const { bot, ctx, setBlock } = world({ count: 1 })
+  let settle
+  bot.placeBlock = (_ref, _face, { canPlace }) => new Promise((resolve) => {
+    assert.ok(canPlace())
+    settle = resolve
+  })
+  assert.equal((await recover.decide(bot, ctx)).action, 'pillar_up')
+  recover.run(bot, ctx)
+  recover.run(bot, ctx)
+  await flush()
+  assert.equal(typeof settle, 'function')
+  stuck.clearStuck(ctx)
+  bot.entity.position.y -= 3
+  bot.heldItem = null
+  for (const pos of [floor.offset(0, 0, 1), floor]) {
+    const old = bot.blockAt(pos)
+    setBlock(pos, scaffold)
+    litter.onBlockUpdate(bot, ctx, old, bot.blockAt(pos))
+  }
+  settle()
+  await flush()
+  assert.deepEqual(ctx.litter.map(({ x, y, z }) => new Vec3(x, y, z)), [floor])
+})
+
 test('an unconfirmed foothold is attempted once and recovery has a bounded wait even if the body never lands', async () => {
   const { bot, ctx } = world()
   let placements = 0
-  bot.placeBlock = async () => { placements++ }
+  bot.placeBlock = async (_ref, _face, { canPlace }) => { if (canPlace()) placements++ }
   let decision
   for (let i = 0; i < 40; i++) {
     decision = await recover.decide(bot, ctx)
@@ -184,6 +236,7 @@ test('an unconfirmed foothold is attempted once and recovery has a bounded wait 
 test('the actual no-edit unstick trial promptly exhausts without trying a tower placement', async (t) => {
   const { bot, ctx, placements } = world()
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  bot.pathfinder.setGoal(new goals.GoalBlock(1, 80, 5))
   assert.equal(unstick.tick(bot, ctx), false)
   ctx.lastPos = bot.entity.position.clone()
   ctx.stuckTicks = recover.STUCK_TICKS_ENTRY - 1
@@ -205,4 +258,9 @@ test('ordinary castles and disallowed stone retain the old scaffold and goal lim
   const lighthouse = world()
   lighthouse.bot.pathfinder.movements.scafoldingBlocks = []
   assert.equal(recover.recoverFacts(lighthouse.bot, lighthouse.ctx).scaffold, 0)
+  lighthouse.bot.pathfinder.movements.scafoldingBlocks = [1, 2]
+  lighthouse.bot.registry.itemsByName.calcite = { id: 2 }
+  lighthouse.bot.inventory.items = () => [lighthouse.item, { name: 'calcite', count: 40 }]
+  lighthouse.ctx.castleCarry = { items: [{ name: scaffold, count: 10 }] }
+  assert.equal(recover.recoverFacts(lighthouse.bot, lighthouse.ctx).scaffold, 72)
 })

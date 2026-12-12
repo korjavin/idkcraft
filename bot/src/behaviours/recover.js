@@ -26,7 +26,7 @@ const reach = require('../reach')
 const litter = require('../litter')
 const worker = require('../worker')
 const { waterUpRun, countBuckets, wall2At, findCombo, findComboStand, findWaterfall, waterfallUpRun } = require('./waterup')
-const { stepFailed, isFinished } = require('../step')
+const { stepFailed, isFinished, stepGen } = require('../step')
 const castle = require('../castle') // yardRing only (pure, no requires of its own)
 const shaftRecord = require('../shaft-egress-record')
 const { worldDimensionKey } = require('../memory-location')
@@ -667,12 +667,24 @@ function isBasicScaffold(n) {
 function isScaffoldName(n, bot, ctx) {
   if (isBasicScaffold(n)) return true
   if (!castle.isStone(n) || !lighthouseWork(bot, ctx)) return false
+  if (castle.LIGHTHOUSE_MATERIALS.white_stripe.preferred.includes(n)) return false
   const ids = bot.pathfinder?.movements?.scafoldingBlocks
   return !Array.isArray(ids) || ids.includes(bot.registry?.itemsByName?.[n]?.id)
 }
 
+function availableScaffold(bot, ctx, name) {
+  if (!isScaffoldName(name, bot, ctx)) return 0
+  const count = countItems(bot, (n) => n === name)
+  const carried = isBasicScaffold(name) ? 0 : (ctx.castleCarry?.items || []).reduce((n, it) => n + (it.name === name ? it.count : 0), 0)
+  return Math.max(0, count - carried)
+}
+
 function scaffoldCount(bot, ctx) {
-  return countItems(bot, (n) => isScaffoldName(n, bot, ctx))
+  let count = countItems(bot, isBasicScaffold)
+  if (lighthouseWork(bot, ctx)) {
+    for (const name of castle.STONE_ITEMS) if (!isBasicScaffold(name)) count += availableScaffold(bot, ctx, name)
+  }
+  return count
 }
 
 // Scaffold already in hand: the apply path skips the equip wait (and the
@@ -685,7 +697,7 @@ function heldScaffold(bot, ctx) {
     const h = bot && bot.heldItem
     if (!h || typeof h.name !== 'string' || (typeof h.count === 'number' && h.count <= 0)) return false
     // Keep the fast trigger consistent with the stack we actually equip.
-    return isBasicScaffold(h.name) || (isScaffoldName(h.name, bot, ctx) && countItems(bot, isBasicScaffold) === 0)
+    return isBasicScaffold(h.name) || (availableScaffold(bot, ctx, h.name) > 0 && countItems(bot, isBasicScaffold) === 0)
   } catch (_) { return false }
 }
 
@@ -705,11 +717,12 @@ function findScaffoldItem(bot, ctx) {
   } catch (_) { return null }
   if (!Array.isArray(items)) return null
   const available = items.filter((i) => i && typeof i.name === 'string' && (typeof i.count !== 'number' || i.count > 0))
-  return available.find((i) => isBasicScaffold(i.name)) || available.find((i) => isScaffoldName(i.name, bot, ctx)) || null
+  return available.find((i) => isBasicScaffold(i.name)) || available.find((i) => availableScaffold(bot, ctx, i.name) > 0) || null
 }
 
 const TOWER_AIR_TICKS = 5
 const TOWER_HOVER_SPEED = 0.08
+const TOWER_FOOTHOLD_COOLDOWN_MS = 30000
 
 // Feet are air when standing normally. For this fallback both the live
 // grounded flag and the loaded block immediately below must show no floor.
@@ -728,7 +741,7 @@ function towerFoothold(bot, ctx) {
   const bp = botPos(bot)
   const pos = new Vec3(Math.floor(bp.x), Math.floor(bp.y) - 1, Math.floor(bp.z))
   const flat = require('./flat')
-  if (litter.planned(ctx, pos, null, 'lighthouse-access') || flat.cellOccupied(bot, pos.x, pos.y, pos.z) ||
+  if (pillarProtected(ctx, pos) || litter.planned(ctx, pos, null, 'lighthouse-access') || flat.cellOccupied(bot, pos.x, pos.y, pos.z) ||
       flat.cellOccupiedByMob(bot, pos.x, pos.y, pos.z)) return null
   for (const [dx, dy, dz] of [[0, -1, 0], ...SIDES.map(([x, z]) => [x, 0, z])]) {
     const ref = cellAt(bot, dx, dy - 1, dz)
@@ -739,6 +752,15 @@ function towerFoothold(bot, ctx) {
     return { pos, ref, face: new Vec3(-dx, -dy, -dz) }
   }
   return null
+}
+
+function towerPlaceGuard(bot, ctx, rec, st, project, item) {
+  const owner = ctx.body?.owner
+  const gen = stepGen(ctx)
+  const dimension = bot.game?.dimension
+  return () => ctx.recovery === rec && rec.st === st && ctx.body?.owner === owner && stepGen(ctx) === gen &&
+    bot.game?.dimension === dimension && lighthouseWork(bot, ctx) === project && !ctx.paused &&
+    !ctx.unstickNoEdit && bot.heldItem?.name === item.name
 }
 
 function towerAirRun(bot, ctx, rec, st, bp) {
@@ -755,6 +777,9 @@ function towerAirRun(bot, ctx, rec, st, bp) {
   if (air.pos) return 'running'
   const target = towerFoothold(bot, ctx)
   if (!target) { air.hover = null; return 'running' }
+  const last = ctx.towerFoothold
+  if (ctx.towerPlacement || (last?.dimension === bot.game?.dimension && last?.pos.equals(target.pos) &&
+      Date.now() - last.at < TOWER_FOOTHOLD_COOLDOWN_MS)) return 'failed:no-progress'
   if (!air.hover || air.hover.distanceTo(bp) > 0.1) {
     air.hover = new Vec3(bp.x, bp.y, bp.z)
     return 'running' // two still samples, not a jump apex
@@ -764,12 +789,10 @@ function towerAirRun(bot, ctx, rec, st, bp) {
   if (typeof bot.placeBlock !== 'function') return 'failed:no-reference'
   air.pos = target.pos
   air.item = item.name
-  const lease = ctx.body
-  const dimension = bot.game?.dimension
+  const ownsClick = towerPlaceGuard(bot, ctx, rec, st, project, item)
+  const attempt = { pos: target.pos, name: item.name, dimension: bot.game?.dimension }
   const current = () => {
-    if (ctx.recovery !== rec || rec.st !== st || ctx.body?.owner !== lease?.owner || ctx.paused ||
-        ctx.unstickNoEdit || bot.game?.dimension !== dimension ||
-        lighthouseWork(bot, ctx) !== project || air.ticks > TOWER_AIR_TICKS || bot.heldItem?.name !== item.name) return false
+    if (!ownsClick() || air.ticks > TOWER_AIR_TICKS || (ctx.towerPlacement && ctx.towerPlacement !== attempt)) return false
     const next = towerFoothold(bot, ctx)
     return !!next && next.pos.equals(target.pos) && next.face.equals(target.face)
   }
@@ -777,9 +800,15 @@ function towerAirRun(bot, ctx, rec, st, bp) {
     try {
       if (typeof bot.equip === 'function') await bot.equip(item, 'hand')
       if (!current()) { air.error = true; return }
-      st.access = { pos: target.pos, name: item.name, pending: true }
-      await bot.placeBlock(target.ref, target.face, { canPlace: current })
-    } catch (e) { air.error = true; st.placeErr = shortErr(e) } finally { if (st.access) st.access.pending = false }
+      await bot.placeBlock(target.ref, target.face, { canPlace: () => {
+        if (!current()) return false
+        ctx.towerPlacement = attempt
+        ctx.towerFoothold = { pos: attempt.pos, dimension: attempt.dimension, at: Date.now() }
+        return true
+      } })
+    } catch (e) { air.error = true; st.placeErr = shortErr(e) } finally {
+      if (ctx.towerPlacement === attempt) ctx.towerPlacement = null
+    }
   })()
   return 'running'
 }
@@ -855,7 +884,7 @@ function setBack(bot, on) {
 function recoverFacts(bot, ctx, state, target) {
   const bp = botPos(bot)
   const stuck = (ctx && ctx.stuck) || {}
-  const gp = stuck.goal || ctx?.recovery?.towerGoal || lighthousePlacementGoal(bot, ctx) || (target && target.position) || null
+  const gp = stuck.goal || (lighthouseWork(bot, ctx) && (stuck.towerGoal || ctx?.recovery?.towerGoal || lighthousePlacementGoal(bot, ctx))) || (target && target.position) || null
   let goalDy = 0
   let goalDist = null
   if (gp && typeof gp.x === 'number' && typeof gp.y === 'number' && typeof gp.z === 'number' && bp) {
@@ -899,7 +928,7 @@ function recoverFacts(bot, ctx, state, target) {
     // offers an action the run would refuse (prod bot3/bot4 2026-11-19).
     throughDeny: ctx ? deny(bot, ctx, throughCell(bot, stuck.goal)) : null,
     headDeny: ctx ? deny(bot, ctx, solid(cellAt(bot, 0, 1, 0)) ? cellAt(bot, 0, 1, 0) : cellAt(bot, 0, 2, 0)) : null,
-    pillarDeny: bp ? pillarProtected(ctx, { x: Math.floor(bp.x), y: Math.floor(bp.y), z: Math.floor(bp.z) }) : null,
+    pillarDeny: bp ? pillarProtected(ctx, { x: Math.floor(bp.x), y: Math.floor(bp.y) - (towerAir ? 1 : 0), z: Math.floor(bp.z) }) : null,
     digStep: findDigStepDir(bot, ctx),
     hopStep: findHopStepDir(bot, gp),
     digPillar: findDigPillarHead(bot) != null,
@@ -1311,17 +1340,35 @@ function issuePillarPlace(bot, ctx, st) {
   // covers an inventory that changed mid-jump.
   const item = heldScaffold(bot, ctx) ? bot.heldItem : findScaffoldItem(bot, ctx)
   if (!item) { setJump(bot, false); return 'no-scaffold' }
+  const attempt = tower ? { pos: cell, name: item.name, dimension: bot.game?.dimension } : null
+  const ownsClick = tower && towerPlaceGuard(bot, ctx, ctx.recovery, st, tower, item)
+  const valid = () => {
+    if (!ownsClick() || (ctx.towerPlacement && ctx.towerPlacement !== attempt)) return false
+    const p = botPos(bot)
+    const support = bot.blockAt(ref.position)
+    return p && Math.floor(p.x) === fx && Math.floor(p.z) === fz && p.y >= fy + PILLAR_ISSUE_DY - 0.01 &&
+      p.y <= fy + 1.5 && (p.y >= fy + 1 || risingWindow(bot)) &&
+      solid(support) && !isInteractRef(support.name) &&
+      /^((cave|void)_)?air$/.test(cellAt(bot, 0, fy - Math.floor(p.y), 0)?.name || '') &&
+      !pillarProtected(ctx, cell) && !litter.planned(ctx, cell, item.name, 'lighthouse-access')
+  }
   st.placeInFlight = true
   void (async () => {
     try {
       if (typeof bot.equip === 'function') await bot.equip(item, 'hand')
-      if (tower) st.access = { pos: cell, name: item.name, pending: true }
-      await bot.placeBlock(ref, face)
+      if (tower) {
+        if (!valid()) { st.syncFail = 'preempted'; return }
+        await bot.placeBlock(ref, face, { canPlace: () => {
+          if (!valid()) return false
+          ctx.towerPlacement = st.access = attempt
+          return true
+        } })
+      } else await bot.placeBlock(ref, face)
       st.placed = true
       recoverNote(ctx, 'pillar')
     } catch (e) { st.placeError = true; st.placeErr = shortErr(e) } finally {
       st.placeInFlight = false
-      if (st.access) st.access.pending = false
+      if (attempt && ctx.towerPlacement === attempt) ctx.towerPlacement = null
     }
   })()
   return null
@@ -3045,7 +3092,7 @@ async function decide(bot, ctx, state, target, local = null) {
   }
   if (!rec) {
     rec = ctx.recovery = { action: null, source: null, model: null, status: 'starting', st: null, attempts: 0, fails: 0, repeats: 0, last: null, calledPlayer: false, endEpisode: false, lastDy: null, lastY: null, flats: 0, placeError: (ctx.placeErrors || 0) > 0, local }
-    rec.towerGoal = lighthousePlacementGoal(bot, ctx)
+    rec.towerGoal = ctx.stuck?.towerGoal || lighthousePlacementGoal(bot, ctx)
     // A new episode elsewhere is a new situation: anchored streaks from a
     // far pit must not shape this menu (vmzq.47).
     try { resetRecoverStreaksIfMoved(ctx, botPos(bot)) } catch (_) { /* bans best-effort */ }
