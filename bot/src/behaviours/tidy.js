@@ -46,7 +46,7 @@ function pick(bot, ctx) {
   const tops = []
   for (const o of litter.due(bot, ctx)) {
     const top = column(ctx, o).filter((c) => (c.fails || 0) < litter.MAX_FAILS).sort((a, b) => b.y - a.y)[0]
-    if (top && !tops.includes(top)) tops.push(top)
+    if (top && !tops.includes(top) && !soleEdge(bot, top)) tops.push(top)
   }
   const isUnder = (o) => o.x === Math.floor(f.x) && o.z === Math.floor(f.z) && o.y < f.y
   const near = tops.filter((o) => !isUnder(o) && eye.distanceTo(new Vec3(o.x + 0.5, o.y + 0.5, o.z + 0.5)) <= REACH)
@@ -54,11 +54,52 @@ function pick(bot, ctx) {
   return tops.find(isUnder) || tops[0] || null
 }
 
+// A V2 player's 0.6-wide footprint can rest on a side column even when
+// the centre is over air. Only a loaded collision face at foot height
+// counts as independent support. Centre-column descent is guarded below.
+const CONTACT_EPS = 1e-3 // match unpin.js at collision faces
+function soleEdge(bot, e) {
+  const f = bot.entity.position
+  if (process.env.BOT_BODY !== 'baritone' || e.y !== Math.ceil(f.y - CONTACT_EPS) - 1 ||
+      (Math.floor(f.x) === e.x && Math.floor(f.z) === e.z)) return false
+  const minX = f.x - 0.3, maxX = f.x + 0.3
+  const minZ = f.z - 0.3, maxZ = f.z + 0.3
+  if (e.x >= maxX || e.x + 1 <= minX || e.z >= maxZ || e.z + 1 <= minZ) return false
+  // Let the usual unloaded/changed-cell handling run for stale entries.
+  if (bot.blockAt(new Vec3(e.x, e.y, e.z))?.name !== e.name) return false
+  for (let x = Math.floor(minX); x < maxX; x++) {
+    for (let z = Math.floor(minZ); z < maxZ; z++) {
+      if (x === e.x && z === e.z) continue
+      const b = bot.blockAt(new Vec3(x, e.y, z))
+      if (b?.boundingBox !== 'block') continue
+      const shapes = b.shapes || [[0, 0, 0, 1, 1, 1]]
+      if (shapes.some(([x0, , z0, x1, y1, z1]) => Math.abs(e.y + y1 - f.y) <= CONTACT_EPS &&
+          x + x0 < maxX - CONTACT_EPS && x + x1 > minX + CONTACT_EPS &&
+          z + z0 < maxZ - CONTACT_EPS && z + z1 > minZ + CONTACT_EPS)) return false
+    }
+  }
+  return true
+}
+
+function digStance(bot, e, pos) {
+  const feet = bot.entity.position
+  const y = Math.floor(feet.y + (process.env.BOT_BODY === 'baritone' ? CONTACT_EPS : 0))
+  const under = Math.floor(feet.x) === e.x && Math.floor(feet.z) === e.z && y > e.y
+  // Only descend the column one supported block at a time.
+  const onTop = under && y === e.y + 1 && bot.entity.onGround !== false && solidAt(bot, e.x, e.y - 1, e.z)
+  const side = !under && feet.offset(0, 1.62, 0).distanceTo(pos.offset(0.5, 0.5, 0.5)) <= REACH
+  return { under, onTop, side }
+}
+
 function tidy(bot, ctx) {
   const gen = stepGen(ctx)
   const t = ctx.tidy && ctx.tidy.gen === gen ? ctx.tidy : (ctx.tidy = { gen, target: null, ticks: 0, digging: false })
   if (t.digging) return
-  if (!t.target || !litter.ledger(ctx).includes(t.target)) { t.target = pick(bot, ctx); t.ticks = 0 }
+  // Recheck even a cached walk target. Try another column this tick.
+  if (!t.target || !litter.ledger(ctx).includes(t.target) || soleEdge(bot, t.target)) {
+    t.target = pick(bot, ctx)
+    t.ticks = 0
+  }
   const e = t.target
   if (!e) {
     clearGoal(bot, ctx)
@@ -72,22 +113,26 @@ function tidy(bot, ctx) {
   if (block) litter.markOwn(ctx, key(e), e.name) // a restored entry is ours too (dig guard exemption)
   const accessCell = e.reason === 'lighthouse-access' ? e : null
   if (block && (litter.planned(ctx, pos, e.name, e.reason) || denyReason(bot, block, ctx, accessCell))) { drop(ctx, e, 'protected'); t.target = null; return }
-  const feet = bot.entity.position
-  const under = Math.floor(feet.x) === e.x && Math.floor(feet.z) === e.z && Math.floor(feet.y) > e.y
-  // Standing on the top with solid support right below it: dig it underfoot,
-  // a 1-block drop, and repeat down the column.
-  const onTop = under && Math.floor(feet.y) === e.y + 1 && bot.entity.onGround !== false && solidAt(bot, e.x, e.y - 1, e.z)
-  const eye = feet.offset(0, 1.62, 0)
-  if (block && (onTop || (!under && eye.distanceTo(pos.offset(0.5, 0.5, 0.5)) <= REACH))) {
+  const { under, onTop, side } = digStance(bot, e, pos)
+  if (block && (onTop || side)) {
     clearGoal(bot, ctx)
     t.digging = true
-    bot.dig(block).then(() => {
+    // The bridge may await equip and pause before sending dig.start.
+    const canDig = () => {
+      const live = bot.blockAt(pos)
+      if (stepGen(ctx) !== gen || !ctx.litter?.includes(e) || live?.name !== e.name ||
+          litter.planned(ctx, pos, e.name, e.reason) || denyReason(bot, live, ctx, accessCell)) return false
+      const stance = digStance(bot, e, pos)
+      return onTop ? stance.onTop : stance.side && !soleEdge(bot, e)
+    }
+    const dig = process.env.BOT_BODY === 'baritone' ? bot.dig(block, undefined, undefined, canDig) : bot.dig(block)
+    dig.then(() => {
       console.log(`tidy dug ${e.x},${e.y},${e.z} ${e.name} reason=${e.reason}${onTop ? ' from=top' : ''}`)
       ctx.progressMarks = (ctx.progressMarks || 0) + 1
       // Column cleared: the shared bounded pickup walk over its drops.
       if (!column(ctx, e).some((o) => o !== e)) require('../loot').noteDig(bot, ctx, { x: e.x, y: e.y, z: e.z })
     }, (err) => {
-      strike(ctx, e, `dig-${(err && err.message) || 'error'}`)
+      if (err?.code !== 'STALE_INTERACTION') strike(ctx, e, `dig-${(err && err.message) || 'error'}`)
     }).finally(() => { t.digging = false; t.target = null })
     return
   }
@@ -138,7 +183,9 @@ function stance(bot, ctx, e) {
 }
 
 function tidyFeasible(facts, bot, ctx) {
-  return !!facts && facts.time === 'day' && litter.due(bot, ctx).length > 0
+  if (!facts || facts.time !== 'day') return false
+  // Yield to other work until footing changes, without retiring the column.
+  return process.env.BOT_BODY === 'baritone' ? !!pick(bot, ctx) : litter.due(bot, ctx).length > 0
 }
 
 module.exports = tidy
