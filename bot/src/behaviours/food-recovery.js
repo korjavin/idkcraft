@@ -208,8 +208,9 @@ const PLANT_SOURCES = [
   // Both mushrooms + a bowl make a stew; only worth it if a bowl is in reach.
   { kind: 'mushroom', blocks: ['brown_mushroom', 'red_mushroom'], cap: 1, // caps count per block name
     worth: (bot, ctx) => countOf(bot, 'bowl') > 0 || planOk(bot, ctx, 'bowl'), want: (bot, n) => countOf(bot, n) === 0 },
-  // shortcut: an apple drops from ~1 in 200 hand-broken leaves; cap bounds the try, shears/fortune would be the upgrade.
-  { kind: 'apple', blocks: ['oak_leaves', 'dark_oak_leaves'], cap: 24, worth: () => true, want: () => true },
+  // Apples are rare. Share three attempts across both trees and interrupted runs.
+  { kind: 'apple', blocks: ['oak_leaves', 'dark_oak_leaves'], cap: 3,
+    worth: (bot, ctx) => !(ctx.foodLeaves?.until > Date.now() && ctx.foodLeaves.tries >= 3), want: () => true },
 ]
 // Player-placed leaves are persistent: a build, never food.
 const wildBlock = (b) => { try { const p = b.getProperties ? b.getProperties() : null; return !p || String(p.persistent) !== 'true' } catch (_) { return true } }
@@ -221,7 +222,14 @@ function plantTarget(bot, ctx, dug = {}) {
     let p = null
     // shortcut: "from the ground" = at most 3 above the feet (dig reach from a standing eye), no pillar or tree climb.
     const feet = bot?.entity?.position ? Math.floor(bot.entity.position.y) : Infinity
-    const ok = (b) => wildBlock(b) && !unreachable(ctx, b.position) && b.position.y <= feet + 3
+    const nearLeaf = (p) => {
+      const bp = bot.entity.position
+      const home = ctx.home?.site
+      return Math.hypot(p.x + 0.5 - bp.x, p.y - bp.y, p.z + 0.5 - bp.z) <= 6 &&
+        (!home || Math.hypot(p.x - home.x, p.z - home.z) <= HUNGRY_CHEST_RADIUS)
+    }
+    const ok = (b) => wildBlock(b) && !unreachable(ctx, b.position) && b.position.y <= feet + 3 &&
+      (s.kind !== 'apple' || nearLeaf(b.position))
     try { p = require('./farm').nearestBlock(bot, ctx, names, ok) } catch (_) { p = null }
     if (p) return { ...p, kind: s.kind, names }
   }
@@ -589,6 +597,10 @@ function harvestTick(bot, ctx, r, done) {
   try { b = bot.blockAt(new Vec3(w.x, w.y, w.z)) } catch (_) { b = null }
   if (!b || !(w.kind ? w.names.includes(b.name) : farm.isMatureCrop(b))) return
   hv.busy = true
+  if (w.kind === 'apple') {
+    if (!(ctx.foodLeaves?.until > Date.now())) ctx.foodLeaves = { tries: 0, until: Date.now() + EPISODE_MS }
+    ctx.foodLeaves.tries++
+  }
   const fail = () => { if (w.kind) hv.dug[b.name] = Infinity; else hv.digs = HARVEST_CAP }
   Promise.resolve().then(() => bot.dig(b)).then(() => {
     hv.w = null // reached and dug: a later loot-walk noPath is not this cell's fault
