@@ -598,7 +598,7 @@ function handleChat(bot, ticker, username, message, senderUuid) {
         site.ownerRequestedBuild = true
         // Farm batches live on the farm's own builder state. A new house
         // still uses the work lease, so the bridge needs an explicit stop.
-        if (lctx?.farmBuild?.state?.buildCellsInFlight) stopBuilder(bot)
+        if (lctx?.farmBuild?.state?.buildCellsInFlight || lctx?.castleBuildFlight) stopBuilder(bot)
       }
       ticker.setHome(site, { fresh: true })
     }

@@ -1060,7 +1060,7 @@ function castleBedOwed(bot, ctx) {
 function castleParkLeash(ctx) {
   try {
     const st = ctx && ctx.castle
-    if (!st || !st.taskPark || st.taskPark.auto !== true || !st.site || typeof st.site.x !== 'number') return false
+    if (houseOrderPending(ctx) || !st || !st.taskPark || st.taskPark.auto !== true || !st.site || typeof st.site.x !== 'number') return false
     const h = ctx && ctx.home && ctx.home.site
     if (!h || typeof h.x !== 'number') return false
     return Math.hypot(h.x - st.site.x, h.z - st.site.z) > require('./behaviours/explore').TASK_SEARCH_RADIUS

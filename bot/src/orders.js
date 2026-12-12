@@ -954,7 +954,7 @@ function createOrders(box) {
           complete = buildMod.isComplete(bot, home)
         } catch (_) { complete = false }
         if (!complete) return 'home not built yet — say go work'
-        home.built = true
+        home.built = true; delete home.ownerRequestedBuild
         try { memory.save(bot, ctx) } catch (_) { /* memory best-effort */ }
       }
       clearPendingSearch(ctx)
