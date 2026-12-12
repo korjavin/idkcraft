@@ -235,6 +235,18 @@ describe('hostile cluster work hold', () => {
     const origin = bot.entity.position
     assert.ok(danger.noteCluster(bot, ctx, 4, Date.now()))
 
+    // A completed flee must yield to the verified exit even at low HP.
+    bot.entities[1] = { id: 1, name: 'zombie', position: pos(5, 64, 0), isValid: true }
+    assert.equal((await ticker.tick()).decision.action, 'retreat')
+    assert.ok(bot.pathfinder.goal.x < 0)
+    bot.entities = {}
+    // bridge/index.js _completeTerminal clears motion but retains the goal.
+    bot.pathfinder.isMoving = () => true
+    assert.equal((await ticker.tick()).decision.action, 'retreat')
+    assert.equal(ctx.stepStatus, 'running')
+    bot.pathfinder.isMoving = () => false
+    assert.equal((await ticker.tick()).decision.action, 'retreat')
+    assert.equal(ctx.stepStatus, 'done')
     const first = await ticker.tick()
     assert.equal(first.decision.action, 'hostile-cluster-egress')
     const initial = bot.pathfinder.goal
