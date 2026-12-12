@@ -63,7 +63,7 @@ function castleSection(bot, ctx) {
     } catch (_) { /* word best-effort */ }
     let prog = '?/?'
     try {
-      const p = st.progress
+      const p = st.progress || require('./castle').completeProgress(st)
       if (p && typeof p.done === 'number' && typeof p.total === 'number') prog = `${p.done}/${p.total}`
     } catch (_) { /* progress best-effort */ }
     let phase = 'unknown'
