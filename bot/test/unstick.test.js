@@ -110,6 +110,17 @@ describe('unstick: LLM escalation for a stuck v2 step (u04q)', () => {
     assert.equal(f.calls.chat.filter(t => /back to 4,64,0 later/.test(t)).length, 1, f.calls.chat.join('|'))
   })
 
+  it('(h0lo.82) perched far above a target every rung refuses: descends instead of failing unreachable', async () => {
+    delete process.env.LLM_ESCALATION
+    const f = fixture(() => ({ plan: [] }))
+    f.bot.pathfinder.goal = new goals.GoalNear(4, 54, 0, 1)
+    await ticks(f, 15 + R)
+    assert.equal(f.ctx.stranded?.forced, true)
+    assert.equal(f.ctx.stranded.groundY, 54)
+    assert.equal(f.ctx.stepStatus, 'running')
+    assert.equal(f.calls.chat.length, 0)
+  })
+
   it('(h0lo.70) the editing walk reaches the goal without a model call', async () => {
     const f = fixture(() => { throw Error('rung arrival must not prompt the model') }, 'dirt', null, (g, m) => g.constructor.name === 'GoalNear' && m.canDig)
     await ticks(f, unstick.NOPATH_TICKS + 4)
