@@ -2876,6 +2876,26 @@ describe('tableFor sight (neuc.50)', () => {
 describe('equip v2 mine branch (idkcraft-neuc.53)', () => {
   const KIT = [{ name: 'stone_pickaxe', count: 1 }, { name: 'stone_sword', count: 1 }]
 
+  it('fleet prep still crafts the missing tool before yielding with zero scaffold', async t => {
+    const body = process.env.BOT_BODY
+    process.env.BOT_BODY = 'baritone'
+    t.after(() => body === undefined ? delete process.env.BOT_BODY : process.env.BOT_BODY = body)
+    const bot = mockBot({
+      items: [KIT[1], { name: 'oak_planks', count: 3 }, { name: 'stick', count: 2 }],
+      ids: IDS, recipes: { wooden_pickaxe: recipeFor('wooden_pickaxe') }, blockAtImpl: () => TABLE,
+    })
+    t.after(bot.restoreError)
+    bot.craft = landingCraft(bot)
+    bot.mine = t.mock.fn(async () => {}) // bridge/mine.js returns a promise
+    const ctx = { ...freshCtx({ table: { x: 1, y: 64, z: 0 } }), work: true, castle: { fleetProject: true, phase: 'prep' } }
+    equip(bot, ctx)
+    await untilCrafts(bot, 1)
+    assert.ok(bot._items.some(i => i.name === 'wooden_pickaxe'))
+    equip(bot, ctx)
+    assert.equal(bot.mine.mock.callCount(), 0)
+    assert.equal(ctx.stepStatus, 'done')
+  })
+
   it('one bot.mine call for the shortfall, no bot.dig', async () => {
     const bot = mockBot({ items: [...KIT, { name: 'dirt', count: 10 }], ids: IDS, recipes: {} })
     const mines = []

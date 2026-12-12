@@ -507,6 +507,14 @@ function quarryPick(bot, ctx, job) {
   }).finally(() => { ctx.equipInFlight = false })
 }
 
+// A raw scaffold mine has no return trail. Leave fleet prep stone demand
+// to castlefetch even outside the site wait, including stale equip pins.
+function deferScaffold(ctx) {
+  const st = ctx?.castle
+  return st?.fleetProject && st.phase === 'prep' && !st.parked &&
+    !(ctx.home?.ownerRequestedBuild && !ctx.home.built) && require('./packroom').ordinaryStorageWork(ctx)
+}
+
 function equip(bot, ctx) {
   if (ctx.equipInFlight) return // exactly one op at a time
   if (ctx.stepPick?.source === 'fleet-prep-pick' && ctx.equip?.quarryPick) { quarryPick(bot, ctx, ctx.equip.quarryPick); return }
@@ -532,7 +540,7 @@ function equip(bot, ctx) {
       issueToolOp(bot, ctx, { item: armor, tabled: true })
       return
     }
-    if (scaffoldCount(bot) >= SCAFFOLD_FULL) {
+    if (deferScaffold(ctx) || scaffoldCount(bot) >= SCAFFOLD_FULL) {
       stepDone(ctx)
       resetRunCounters(ctx)
       return
@@ -1042,6 +1050,7 @@ function digTick(bot, ctx, st, bp) {
 module.exports = equip
 module.exports.SCAFFOLD_LOW = SCAFFOLD_LOW
 module.exports.SCAFFOLD_FULL = SCAFFOLD_FULL
+module.exports.deferScaffold = deferScaffold
 module.exports.equipGuardBox = equipGuardBox
 module.exports.insideGuardBox = insideGuardBox
 module.exports.guardExitBox = guardExitBox
