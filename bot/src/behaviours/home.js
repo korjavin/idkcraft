@@ -421,6 +421,7 @@ function stepThrough(bot, ctx, st, legs, arrived, laneDX) {
     st.legPos = null
     st.legStall = 0
     st.backing = 0
+    st.legUnsticks = 0
     try { bot.clearControlStates() } catch (_) { /* body best-effort */ }
     return true
   }
@@ -442,6 +443,7 @@ function stepThrough(bot, ctx, st, legs, arrived, laneDX) {
     st.legPos = null
     st.legStall = 0
     st.backing = 0
+    st.legUnsticks = 0
     try { bot.clearControlStates() } catch (_) { /* body best-effort */ }
     st.phase = 'failed'
     stepFailed(ctx, 'cannot-reach-home')
@@ -454,6 +456,7 @@ function stepThrough(bot, ctx, st, legs, arrived, laneDX) {
   } else if (++st.legStall >= UNSTICK_TICKS && !(st.backing > 0)) {
     st.backing = UNSTICK_TICKS
     st.legStall = 0
+    st.legUnsticks = (st.legUnsticks || 0) + 1
   }
   const leg = aims[Math.min(idx, aims.length - 1)]
   // Kill any live path so the executor doesn't fight manual control (the
@@ -779,8 +782,24 @@ function gohomeTick(bot, ctx, target, state) {
     // One-sided: the whole 0.6-wide body past the door plane, so 'close'
     // cannot shut the panel into the bot (revmux 03-review).
     const door = doorPos(home)
-    const through = stepThrough(bot, ctx, st, [out, door, inn],
-      (bp) => isInside(bot, home) && inPast(home, bp, inn), doorLaneDX(bot, home))
+    const inDone = (bp) => isInside(bot, home) && inPast(home, bp, inn)
+    // h0lo.96: a leg that backed off twice without progress (body wedged off
+    // the lane at the doorstep, prod v2) hands the last metres to the
+    // pathfinder through the open door instead of pushing till the cap.
+    // v2 only: baritone walks open doors, v1 A* cannot cross the door cell.
+    if (!st.enterPath && (st.legUnsticks || 0) >= 2 && process.env.BOT_BODY === 'baritone') {
+      st.enterPath = true
+      st.stalls = 0
+      st.fails = 0
+      st.lastPos = null
+      ctx.lastGoalKey = ''
+      try { bot.clearControlStates() } catch (_) { /* body best-effort */ }
+      try { body.claimBody(bot, ctx, (ctx.body && ctx.body.owner) || 'work', { walk: true }) } catch (_) { /* lease best-effort */ }
+    }
+    const through = st.enterPath
+      ? walkTo(bot, ctx, st, 'gohome-enter', new goals.GoalBlock(inn.x, inn.y, inn.z), inDone)
+      : stepThrough(bot, ctx, st, [out, door, inn], inDone, doorLaneDX(bot, home))
+    if (through) { st.enterPath = false; st.legUnsticks = 0 }
     if (st.phase === 'failed') {    return } // stepThrough failed the step
     if (through) st.phase = 'close'
     else {    return }
@@ -2608,6 +2627,7 @@ function shelter(bot, ctx, target, state) {
       const bp0 = botPos(bot)
       const dugDown = (!st.dig.walk && (st.dig.digs | 0) > 0 && st.dig.floor0 != null && bp0)
         ? Math.max(0, st.dig.floor0 - Math.floor(bp0.y)) : 0
+      const lastDig = st.dig
       st.dig = null
       st.pillarAt = null // re-anchored below, at the pit
       if (r === 'done') {
@@ -2638,6 +2658,17 @@ function shelter(bot, ctx, target, state) {
       // still a committed descent — the fight release never climbs out.
       st.pit = dugDown > 0
       if (r !== 'done' && st.refailWalk && dugDown === 0) {
+        // h0lo.96: a thrown break (body/bridge hiccup) at the arrived
+        // walk-off spot re-digs it once in place (arrival re-verifies the
+        // dawn exit) instead of pillaring next to an unbuilt pit.
+        const bpR = botPos(bot)
+        if (r === 'failed:dig-error' && !st.digErrorRetry && lastDig && lastDig.walkOff && !lastDig.walk && bpR) {
+          st.digErrorRetry = true
+          const here = { x: Math.floor(bpR.x), y: Math.floor(bpR.y), z: Math.floor(bpR.z), dawnExit: !!lastDig.dawnCap }
+          st.dig = { walk: here, walkTicks: 0, walked: true, extra: 0, walkOff: true }
+          try { console.log('shelter walk-off failed:dig-error, re-digging once here') } catch (_) { /* log best-effort */ }
+          return
+        }
         // neuc.65.3: the walk-off (or its dig) failed on the surface —
         // pillar where it stands next tick (refailTried: never again).
         st.refailWalk = false
