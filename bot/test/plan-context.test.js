@@ -119,6 +119,7 @@ describe('plan context', () => {
         const req = withContext(bot, { ...ctx, ...extra }, kind, undefined, undefined, state, { state: { progress: 'undefined/undefined' }, criteria: {} })
         assert.equal(req.state.progress, want, kind)
         assert.doesNotMatch(JSON.stringify(req), /undefined/, kind)
+        if (want === '0/0') assert.equal(req.state.context.goal.cells_left, null, `${kind}: unread count stays unknown`)
       }
     } finally {
       console.log = orig
