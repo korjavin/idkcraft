@@ -31,7 +31,6 @@ const BREAD_KEEP = 4 // food recovery eats from the pack
 const HAY = 9 // wheat per hay_block
 const FIELD_NEAR = 10
 const CHEST_REACH = 3.5
-const WALK_MS = 60000 // h0lo.58: crop walk bound
 const FIELD_STEP_COST = 10 // dearer, never banned: a path over the field stays possible
 const CROP_NAMES = new Set(['wheat', 'carrots', 'potatoes', 'beetroots'])
 const SEED_NAMES = ['wheat_seeds', 'carrot', 'potato', 'beetroot_seeds']
@@ -441,21 +440,7 @@ function cropLine(bot, fb, now) {
   console.log(`farm crop planted=${s.planted} mature=${s.mature} harvested=${fb.harvested | 0} hay=${fb.hay | 0}`)
 }
 
-function walk(bot, fb, key, p, range, near = 2) {
-  const bp = bot.entity && bot.entity.position
-  if (!bp) return true
-  if (Math.hypot(bp.x - (p.x + 0.5), bp.y - p.y, bp.z - (p.z + 0.5)) <= range) { fb.walkKey = null; return false }
-  if (fb.walkKey !== key) {
-    fb.walkKey = key
-    fb.walkSince = Date.now()
-    try { bot.pathfinder.setGoal(new goals.GoalNear(p.x, p.y, p.z, near)) } catch (_) { /* next tick retries */ }
-  } else if (Date.now() - (fb.walkSince || 0) > WALK_MS) {
-    // h0lo.58: a walk that ended short of range (goal "reached" off by a step) never idles the step
-    fb.walkKey = null
-    return 'stuck'
-  }
-  return true
-}
+const walk = pen.walk // lives in pen.js (no require cycle)
 
 // h0lo.63: one sweep per built farm (per process) of stray throwaway blocks
 // within 2 of the fence ring — v2 scaffold left from stepping over the fence

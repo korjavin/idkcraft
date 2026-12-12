@@ -12,6 +12,7 @@
 // v2: no entity metadata over the bridge — name, position, isValid only.
 
 const Vec3 = require('vec3')
+const { goals } = require('mineflayer-pathfinder')
 const { PEN, GATE, PLAN } = require('../farm-plan')
 const { stepDone, chatStep } = require('../step')
 const { doorOpen, clearGoal } = require('./util')
@@ -154,7 +155,23 @@ function enclosed(bot, fb) {
   })
 }
 
-const walk = (...a) => require('./farmbuild').walk(...a)
+// Farm walk (moved from farmbuild.js): false in range, true walking, 'stuck' past WALK_MS.
+const WALK_MS = 60000 // h0lo.58: crop walk bound
+function walk(bot, fb, key, p, range, near = 2) {
+  const bp = bot.entity && bot.entity.position
+  if (!bp) return true
+  if (Math.hypot(bp.x - (p.x + 0.5), bp.y - p.y, bp.z - (p.z + 0.5)) <= range) { fb.walkKey = null; return false }
+  if (fb.walkKey !== key) {
+    fb.walkKey = key
+    fb.walkSince = Date.now()
+    try { bot.pathfinder.setGoal(new goals.GoalNear(p.x, p.y, p.z, near)) } catch (_) { /* next tick retries */ }
+  } else if (Date.now() - (fb.walkSince || 0) > WALK_MS) {
+    // h0lo.58: a walk that ended short of range (goal "reached" off by a step) never idles the step
+    fb.walkKey = null
+    return 'stuck'
+  }
+  return true
+}
 
 // Shut the pen gate: only while the pathfinder is idle, re-read each try,
 // SHUT_TRIES spaced by the doors toggle cooldown. True while it works.
@@ -302,4 +319,4 @@ function tick(bot, ctx, fb) {
   return episode(bot, ctx, fb, p, now)
 }
 
-module.exports = { tick, ready, census, foodFor, FOODS, LURE_RADIUS, PEN_LURE_TARGET, LURE_MAX_MS, LURE_WAIT_MS }
+module.exports = { tick, ready, walk, census, foodFor, FOODS, LURE_RADIUS, PEN_LURE_TARGET, LURE_MAX_MS, LURE_WAIT_MS }
