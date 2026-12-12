@@ -2,6 +2,7 @@ package idkcraft.bridge;
 
 import baritone.api.BaritoneAPI;
 import baritone.api.utils.IPlayerController;
+import baritone.api.utils.input.Input;
 import com.google.gson.JsonObject;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -13,12 +14,15 @@ import net.minecraft.network.protocol.game.ClientboundSectionBlocksUpdatePacket;
 import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.FluidTags;
+import net.minecraft.tags.ItemTags;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
@@ -305,7 +309,11 @@ public final class Interact {
         if (state.getDestroySpeed(level, pos) < 0) {
             throw new Rpc.RpcException(Rpc.INVALID_PARAMS, "not diggable at " + pos.toShortString());
         }
-        selectBestTool(player, state, noSilk);
+        if (state.is(BlockTags.LEAVES)) {
+            if (!selectLeafHand(player, state)) throw new Rpc.RpcException(Rpc.INVALID_PARAMS, "unsafe leaf dig");
+        } else {
+            selectBestTool(player, state, noSilk);
+        }
         if (look) {
             Vec3 eye = player.getEyePosition();
             double px = pos.getX() + 0.5 + dir.getStepX() * 0.5;
@@ -360,6 +368,14 @@ public final class Interact {
             return;
         }
         IPlayerController pc = controller();
+        BlockState state = level.getBlockState(d.pos);
+        if (state.is(BlockTags.LEAVES)) {
+            if (!selectLeafHand(player, state)) {
+                abort("changed");
+                return;
+            }
+            pc.syncHeldItem();
+        }
         if (pc.onPlayerDamageBlock(d.pos, d.dir)) {
             player.swing(InteractionHand.MAIN_HAND);
         }
@@ -457,6 +473,45 @@ public final class Interact {
         if (bestSlot != cur) {
             inv.setSelectedSlot(bestSlot); // syncHeldItem in start() sends the carried-item packet
         }
+    }
+
+    // Baritone 1.18.0 InputOverrideHandler.onTick (baritone.fj) drives
+    // both controller calls only while CLICK_LEFT is forced. Manual clicks
+    // and ordinary mining keep their existing selection.
+    static boolean allowNativeBreak(BlockPos pos) {
+        Minecraft client = Minecraft.getInstance();
+        if (client.level == null || client.player == null) return true;
+        BlockState state = client.level.getBlockState(pos);
+        if (!state.is(BlockTags.LEAVES)) return true;
+        var baritone = BaritoneAPI.getProvider().getPrimaryBaritone();
+        if (!baritone.getInputOverrideHandler().isInputForcedDown(Input.CLICK_LEFT)) return true;
+        if (!selectLeafHand(client.player, state)) {
+            baritone.getPathingBehavior().cancelEverything();
+            return false;
+        }
+        controller().syncHeldItem();
+        return true;
+    }
+
+    private static boolean selectLeafHand(LocalPlayer player, BlockState state) {
+        Inventory inv = player.getInventory();
+        int slot = leafSlot(state, inv.getSelectedSlot(), inv::getItem);
+        if (slot < 0) return false;
+        inv.setSelectedSlot(slot);
+        return true;
+    }
+
+    static int leafSlot(BlockState state, int current, java.util.function.IntFunction<ItemStack> items) {
+        if (state.getValueOrElse(BlockStateProperties.PERSISTENT, true)) return -1;
+        int fallback = -1;
+        for (int i = 0; i < 9; i++) {
+            int slot = (current + i) % 9;
+            ItemStack stack = items.apply(slot);
+            if (stack.isEmpty() || (stack.is(ItemTags.AXES) && !isSilk(stack))) return slot;
+            // A full hotbar can still punch with a plain stack.
+            if (fallback < 0 && !stack.is(Items.SHEARS) && !isSilk(stack)) fallback = slot;
+        }
+        return fallback;
     }
 
     private static boolean isSilk(ItemStack stack) {

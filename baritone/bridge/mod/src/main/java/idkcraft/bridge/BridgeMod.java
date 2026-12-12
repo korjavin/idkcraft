@@ -1,6 +1,8 @@
 package idkcraft.bridge;
 
 import net.fabricmc.api.ClientModInitializer;
+import net.minecraft.core.BlockPos;
+import java.util.function.Predicate;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -12,6 +14,8 @@ import org.slf4j.LoggerFactory;
  */
 public class BridgeMod implements ClientModInitializer {
     public static final String MOD_ID = "idkcraft-bridge";
+    // Standalone worker has no Baritone API and keeps vanilla handling.
+    public static Predicate<BlockPos> allowBreak = pos -> true;
 
     private static final Logger LOG = LoggerFactory.getLogger(MOD_ID);
 
@@ -31,6 +35,7 @@ public class BridgeMod implements ClientModInitializer {
             Build.install(server); // idkcraft-neuc.54: baritone.build (BuilderProcess)
             Stats.install(server); // idkcraft-neuc.67: body.stats once a minute
             server.start();
+            allowBreak = Interact::allowNativeBreak;
         } catch (NoClassDefFoundError e) {
             // The worker runs the API-less standalone Baritone: without
             // baritone/api/** there is nothing to bridge (and nothing ever

@@ -175,6 +175,24 @@ describe('bridge inventory fold (idkcraft-neuc.8)', () => {
     assert.equal(bot.heldItem.name, 'iron_pickaxe')
   })
 
+  it('leaf pre-equip skips shears and silk touch, even when fastest', () => {
+    // Inventory.java serializes registry keys and levels. Exercise the
+    // 26.1.2 prismarine-item enchantments getter through the wire adapter.
+    const { applyInventory } = require('../src/bridge/inventory')
+    const slots = [
+      { slot: 9, name: 'shears', count: 1 },
+      { slot: 10, name: 'iron_axe', count: 1, enchantments: [{ name: 'minecraft:silk_touch', level: 1 }] },
+    ]
+    applyInventory(bot, { selected: 0, slots })
+    const digTime = type => type === id('shears') ? 1 : 50
+    const tool = name => bot.pathfinder.bestHarvestTool({ name, digTime })
+    assert.equal(tool('oak_leaves'), null)
+    slots.push({ slot: 11, name: 'stone_axe', count: 1 })
+    applyInventory(bot, { selected: 0, slots })
+    assert.equal(tool('dark_oak_leaves').slot, 11)
+    assert.equal(tool('white_wool').slot, 9)
+  })
+
   it('prismarine-item fields: durability + enchants + custom name survive the wire', async () => {
     const { applyInventory } = require('../src/bridge/inventory')
     applyInventory(bot, {

@@ -48,6 +48,8 @@ dependencies {
     compileOnly 'com.mojang:authlib:7.0.63'
     compileOnly 'baritone:baritone-api-fabric:1.18.0@jar'
     testImplementation 'org.junit.jupiter:junit-jupiter:5.11.4'
+    // LeafHandTest exercises the pinned client's real ItemStack components.
+    testImplementation files(sourceSets.main.compileClasspath)
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.11.4'
     testImplementation 'com.google.code.gson:gson:2.13.2'
     testImplementation 'org.slf4j:slf4j-api:2.0.17'
@@ -93,6 +95,7 @@ java {
 }
 
 test {
+    workingDir layout.buildDirectory.get().asFile // client bootstrap logs
     useJUnitPlatform()
     // No HTML report: its .js assets sit under a `test/` dir, which
     // `node --test baritone/bridge/` would discover and run as tests.
