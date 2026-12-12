@@ -49,6 +49,15 @@ function tick(bot, ctx, now = Date.now()) {
   if (w.goal !== g) { w.goal = g; w.n = 0 }
   w.n++
   if (!ctx.work || !ctx.step || isFinished(ctx.stepStatus)) return false
+  // digInRun owns this walk's 15-tick bound. On a persistent noPath,
+  // use shelter's surface pillar fallback instead of holding exposed.
+  const dig = ctx.shelter?.dig
+  if (ctx.step === 'shelter' && dig?.walkOff && dig.walk?.goal === g &&
+      process.env.BOT_BODY === 'baritone' && bot.supportsGuardedDig === true &&
+      ctx.castle?.fleetProject && !ctx.castle.parked) {
+    if (w.n === GRACE_TICKS) ctx.shelter.refailWalk = true
+    return false
+  }
   const cell = goalCell(g)
   if (OWN_LADDER.has(ctx.step)) {
     // own per-target ladder keeps the step: mark the cell once per goal only
