@@ -79,6 +79,21 @@ it('flower field counts wild flowers nearby; plantings skip danger memory', (t) 
   assert.equal(c.funProject.id, 'flowers')
   assert.equal(plants(c.funProject).length, 7)
 
+  // A garden: poppies beside a fence are neither counted nor picked.
+  const unreachable = require('../src/unreachable')
+  const garden = [1, 2, 3].map((i) => new Vec3(-20 + i, 64, -20))
+  const fence = new Vec3(-18, 64, -19)
+  const all = [...flowers, ...garden]
+  wild.findBlocks = ({ matching }) => (matching.includes(7) ? all : [])
+  wild.blockAt = (p) => (all.some((f) => f.equals(p)) ? { name: 'poppy', position: p } : fence.equals(p) ? { name: 'oak_fence', position: p } : at(p))
+  const g = { step: 'fun', stepStatus: 'running' }
+  projects.run(wild, g, 'idle', () => 0)
+  assert.equal(plants(g.funProject).length, 7)
+  assert.ok(garden.every((p) => unreachable.near(g, p)))
+  assert.ok(flowers.every((p) => !unreachable.near(g, p)))
+  wild.findBlocks = ({ matching }) => (matching.includes(7) ? garden : [])
+  assert.equal(projects.available(wild, {}), false)
+
   const danger = require('../src/danger')
   const s = pickWith([{ name: 'oak_sapling', count: 9 }], 0).site
   const d = { danger: { spots: [] } }

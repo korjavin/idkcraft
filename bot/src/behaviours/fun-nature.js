@@ -8,6 +8,8 @@ const { stockOf } = require('../cheststock')
 const { Vec3 } = require('vec3')
 const danger = require('../danger')
 const castle = require('../castle')
+const unreachable = require('../unreachable')
+const { isStructureMarker } = require('./flat')
 const { protectedReason } = require('./util')
 
 // Single-block flowers only: two-tall flowers need a second cell.
@@ -49,15 +51,40 @@ function dangerAvoid(ctx) {
   return danger.spots(ctx).map((s) => ({ x0: Math.floor(s.x - r), z0: Math.floor(s.z - r), x1: Math.ceil(s.x + r), z1: Math.ceil(s.z + r) }))
 }
 
-// Wild flowers nearby by name: the acquirer picks them like any block drop.
+// A wild flower is natural when it grows on plain soil with no built block
+// (flat's structure markers, farmland, paths) within 2 and outside a
+// recorded flower field: a player's garden is never counted or picked.
 const WILD_RADIUS = 32
-function wildFlowers(bot) {
+const WILD_SOIL = new Set(['grass_block', 'dirt', 'podzol'])
+const MARGIN = 2
+const isBuilt = (n) => !isFlower(n) && (isStructureMarker(n) || n === 'farmland' || n === 'dirt_path')
+function naturalFlower(bot, ctx, p) {
+  if (!WILD_SOIL.has(bot.blockAt(p.offset(0, -1, 0))?.name)) return false
+  const f = ctx.funProject
+  if (f?.id === 'flowers' && f.site && p.x >= f.site.x - MARGIN && p.x < f.site.x + f.site.w + MARGIN &&
+    p.z >= f.site.z - MARGIN && p.z < f.site.z + f.site.d + MARGIN) return false
+  for (let dx = -MARGIN; dx <= MARGIN; dx++) {
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dz = -MARGIN; dz <= MARGIN; dz++) if (isBuilt(bot.blockAt(p.offset(dx, dy, dz))?.name)) return false
+    }
+  }
+  return true
+}
+
+// Natural wild flowers nearby by name: the acquirer picks them like any block
+// drop. fence: true blacklists the unnatural ones for the acquirer.
+// shortcut: the blacklist is unreachable marks stamped an hour ahead (10-min
+// TTL); give acquire a real source veto if fields outlast it.
+const FENCE_MS = 60 * 60 * 1000
+function wildFlowers(bot, ctx, fence = false) {
   const out = {}
   try {
     const ids = [...FLOWERS].map((n) => bot.registry.blocksByName[n]?.id).filter(Number.isInteger)
     for (const p of bot.findBlocks({ matching: ids, maxDistance: WILD_RADIUS, count: 64 })) {
       const n = bot.blockAt(p)?.name
-      if (isFlower(n)) out[n] = (out[n] || 0) + 1
+      if (!isFlower(n)) continue
+      if (naturalFlower(bot, ctx, p)) out[n] = (out[n] || 0) + 1
+      else if (fence && !unreachable.near(ctx, p)) unreachable.mark(ctx, p, 0.5, Date.now() + FENCE_MS)
     }
   } catch (_) { /* world unreadable: stock only */ }
   return out
@@ -110,14 +137,14 @@ for (let dz = 0; dz < FIELD_D; dz++) for (let dx = 0; dx < FIELD_W; dx++) if ((d
 // Stocked plus wild flowers count.
 // shortcut: bone meal is not counted (no bonemeal-grass acquire route yet); add it with that route.
 function fieldFeasible(bot, ctx) {
-  return stockList(bot, ctx, isFlower, wildFlowers(bot)).reduce((n, s) => n + s.count, 0) >= MIN_FLOWERS
+  return stockList(bot, ctx, isFlower, wildFlowers(bot, ctx)).reduce((n, s) => n + s.count, 0) >= MIN_FLOWERS
 }
 
 function fieldSite(bot, ctx) {
   const site = projects.gradedSite(bot, ctx, { w: FIELD_W, d: FIELD_D, needsSoil: () => true, avoid: dangerAvoid(ctx) })
   if (!site) return null
   const spots = FIELD_SPOTS.filter(([dx, dz]) => spotSafe(bot, ctx, site, dx, dz))
-  const flowers = allot(stockList(bot, ctx, isFlower, wildFlowers(bot)), spots.length)
+  const flowers = allot(stockList(bot, ctx, isFlower, wildFlowers(bot, ctx, true)), spots.length)
   if (flowers.length < MIN_FLOWERS) return null
   return { ...site, plants: flowers.map((block, i) => ({ dx: spots[i][0], dz: spots[i][1], block })) }
 }
