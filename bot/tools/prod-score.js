@@ -36,6 +36,7 @@ function scoreBlock(label, rows, carryN, lastN, prepLast = {}) {
   const a = { placed: [], ticks: [], share: {}, active: false, legs: 0, stone: 0, blocks: 0, wall: 0, dead: 0, fin: 0, skillRun: 0, skillBan: 0, dig: 0, walk: 0, stall: 0, miss: 0, slow: 0, deaths: 0, tier: { jev: 0, llm: 0, none: 0 }, esc: 0, tokens: {}, choose: { calls: 0, regime: {}, outcome: {}, steps: {}, needs: {}, errs: {}, done: 0, failed: 0, replaced: 0, durs: [] } }
   if (carryN != null) a.placed.push({ at: rows[0].at, n: carryN }) // a day without a change prints no castle line
   const idle = Object.create(null) // bot names as keys
+  let finishedRetreatHoldTicks = 0 // unnamed decisions, independent of the standing clock
   const prep = { bots: {}, tuples: {}, last: prepLast, marks: Object.fromEntries(Object.keys(PREP_MARKS).map(k => [k, 0])) }
   for (const { at, msg } of rows) {
     // qxql.127.14: a ledger line holds until the bot's next one, capped past the heartbeat.
@@ -77,6 +78,8 @@ function scoreBlock(label, rows, carryN, lastN, prepLast = {}) {
     const d = /^decision source=\S+ action=(\S+)/.exec(msg)
     if (d) {
       a.ticks.push({ at, step: d[1] })
+      if (d[1] === 'retreat' && msg.startsWith('decision source=retreat-hold ') &&
+          / moving=false(?:\s|$)/.test(msg) && / why=nogoal:retreat:done(?:\s|$)/.test(msg)) finishedRetreatHoldTicks++
       if (a.active) {
         const s = d[1] === 'castle' || d[1] === 'castlefetch' ? d[1] : HOUSE.has(d[1]) ? 'house' : d[1] === 'idle' || d[1] === 'stay' ? 'idle+stay' : 'other'
         a.share[s] = (a.share[s] || 0) + 1
@@ -183,7 +186,7 @@ function scoreBlock(label, rows, carryN, lastN, prepLast = {}) {
     `share=${sh('castle')},${sh('castlefetch')},${sh('house')},${sh('idle+stay')},${sh('other')}`,
     `fetch: legs=${a.legs} finished=${fin} cut-by=${top(cuts, 4)} stone=+${a.blocks} ${per} s/stone`,
     `walk/dig=${a.dig ? (a.walk / a.dig).toFixed(2) : '-'} dead=${a.dead} top-fail=${top(seen.fails, 3)} flat=${flat} longest=${lstr}`,
-    `holes: build-stall=${a.stall} build-miss=${a.miss} dig-slow/h=${t ? (a.slow / (t / 3600000)).toFixed(1) : '-'} skills=${a.skillRun}/${a.skillBan}`,
+    `holes: build-stall=${a.stall} build-miss=${a.miss} dig-slow/h=${t ? (a.slow / (t / 3600000)).toFixed(1) : '-'} skills=${a.skillRun}/${a.skillBan} finished-retreat-hold-ticks=${finishedRetreatHoldTicks}`,
     `deaths=${a.deaths}`,
     `prep: top=${secs(prep.tuples, 3)} marks=${Object.entries(prep.marks).map(([k, v]) => `${k}:${v}`).join(',')}`,
     ...Object.entries(prep.bots).map(([b, o]) => `prep ${b}: ${secs(o, 5)}`),

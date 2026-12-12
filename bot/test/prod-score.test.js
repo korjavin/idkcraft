@@ -160,6 +160,27 @@ test('prod-score: idle seconds per reason per bot (h0lo.1)', () => {
   assert.match(out, /idle B: total=40s allowed=40s top=sleeping:40s/)
 })
 
+test('prod-score: count only stationary finished retreat holds per block, independent of allowed idle', () => {
+  // Decision and pathSuffix fields from src/index.js.
+  const done = 'decision source=retreat-hold action=retreat sprint=false dist=none moving=false path=none reset=none why=nogoal:retreat:done'
+  const log = [
+    L('23:58:00', 'idle bot=A reason=undeclared-retreat-hold secs=60 source=retreat-hold action=retreat step=retreat allowed=1'),
+    L('23:58:01', done),
+    L('23:59:59', done),
+    L('00:00:00', done.replace('done', 'running'), '2026-10-20'),
+    L('00:00:01', done.replace('moving=false', 'moving=true'), '2026-10-20'),
+    L('00:00:02', done.replace('action=retreat', 'action=fight'), '2026-10-20'),
+    L('00:00:03', done.replace('action=retreat', 'action=shelter'), '2026-10-20'),
+    L('00:00:04', done.replace('nogoal:retreat:done', 'goal-idle:reached'), '2026-10-20'),
+    L('00:00:05', done.replace('source=retreat-hold', 'source=fsm'), '2026-10-20'),
+    L('00:00:06', done + '-other', '2026-10-20'),
+  ].join('\n')
+  const daily = score(log, { day: true })
+  assert.deepEqual(daily.match(/finished-retreat-hold-ticks=\d+/g), ['finished-retreat-hold-ticks=2', 'finished-retreat-hold-ticks=0'])
+  assert.match(daily, /^idle A: total=60s allowed=60s top=undeclared-retreat-hold:60s$/m)
+  assert.match(score(log), /^holes: .* finished-retreat-hold-ticks=2$/m)
+})
+
 test('prod-score: ISO-stamped per-bot log prints the prep section (qxql.127.21)', () => {
   // Sanitized from a real pulled per-bot log.
   const line = t => `2026-12-10T${t}Z fleet prep ledger bot=Bot2 state=exhausted reason=stone-reserve-met prep=protected gate=no-connected-stance wall=no-route root=valid alts=supply:no:stone-reserve-met component=10 stone=64/24 planks=2 pack=24/36`
