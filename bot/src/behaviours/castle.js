@@ -1146,10 +1146,17 @@ function prepTargets(bot, ctx, st, now, refresh = false) {
   const logs = []
   const cuts = []
   const fills = []
+  // h0lo.107: late fleet members can still be grading while peers build
+  // the tower. Once the lower courses are laid, scan through elevated
+  // off-plan blocks to the ground. The body re-reads the plan and uses
+  // its access ladder for actual holes, independent of shared progress.
+  const towerBuiltUp = st.fleetProject && blueprint.isLighthouse(st.blueprintVersion) &&
+    cells.every(c => c.dy > MAX_DIP ? nameAt(bot, c) != null : !gauged(c) || done(bot, c))
   // A protected yard contour may stay only outside every blueprint column
   // (including the below-grade moat/deck) and the entrance access lane.
   const laid = st.fleetProject && ((x, y, z, name) => {
     const p = at.get(`${x},${y},${z}`)
+    if (towerBuiltUp && !p && y > sy + MAX_DIP && !flat.isLiquidName(name) && !isLogName(name)) return true
     return p && blueprint.matches(p.kind, name) && done(bot, p)
   })
   const columns = st.fleetProject && new Set(cells.map(c => `${c.x},${c.z}`))
