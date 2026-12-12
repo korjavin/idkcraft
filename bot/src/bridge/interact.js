@@ -18,6 +18,7 @@
 'use strict'
 
 const chunks = require('./chunks')
+const retry = require('./placement-retry')
 const { withBaritonePaused, yawPitchFor, faceName } = require('./look')
 
 const DIG_GUARD_MS = 35000 // mod aborts at 30 s; a lost notification must not hang the dig
@@ -158,7 +159,7 @@ function installInteract(bot) {
   // look — the stair/faced-block callers looked first, and the mod gets
   // bot.entity's yaw/pitch so a sub-degree look.set skip cannot leave a
   // stale rotation. Click, then settle on the server's block.update for
-  // the target — a type change places; an unchanged answer (or none within
+  // the target — the requested block places; an unchanged answer (or none within
   // 1 s) rejects with mineflayer's strings.
   bot._placeBlockWithOptions = async (referenceBlock, faceVector, options = {}) => {
     if (!referenceBlock || !referenceBlock.position || !faceVector) throw new Error('placeBlock: want (referenceBlock, faceVector)')
@@ -179,9 +180,10 @@ function installInteract(bot) {
       : yawPitchFor(eyeOf(bot), { x: rp.x + cursor.x, y: rp.y + cursor.y, z: rp.z + cursor.z })
     const sneak = !!(bot.controlState && bot.controlState.sneak)
     const heldName = bot.heldItem.name
-    let oldBlock = null
-    try { oldBlock = bot.blockAt(new bot.Vec3(dest.x, dest.y, dest.z)) } catch (_) { oldBlock = null }
+    const dimension = bot.game?.dimension
     await withBaritonePaused(bot, async () => {
+      let oldBlock = null
+      let sent = false
       // Listen before the click: the update can beat the reply.
       let seen = null
       let onUpdate = null
@@ -189,26 +191,40 @@ function installInteract(bot) {
       let done = null
       const settled = new Promise((resolve) => { done = resolve })
       onUpdate = (_o, n) => {
-        if (!n || !n.position || !same(cell(n.position), dest)) return
-        if (!oldBlock || n.type !== oldBlock.type) done({ placed: n })
+        if (!sent || !n || !n.position || !same(cell(n.position), dest)) return
+        const wall = heldName.replace(/(torch|banner|hanging_sign|sign|head|skull)$/, 'wall_$1')
+        const matches = n.name === heldName || n.name === wall || (heldName === 'bamboo' && n.name === 'bamboo_sapling') ||
+          !bot.registry.blocksByName[heldName]
+        if (matches && (!oldBlock || n.type !== oldBlock.type)) done({ placed: n })
         else seen = n
       }
       bot.on('blockUpdate', onUpdate)
       try {
         if (bot._selectPending) { try { await bot._selectPending } catch (_) { /* logged by select */ } }
-        if (options.canPlace && !options.canPlace()) throw Object.assign(new Error('placement superseded'), { code: 'STALE_INTERACTION' })
+        if (bot.game?.dimension !== dimension || bot.heldItem?.name !== heldName || (options.canPlace && !options.canPlace())) {
+          throw Object.assign(new Error('placement superseded'), { code: 'STALE_INTERACTION' })
+        }
+        oldBlock = bot.blockAt(new bot.Vec3(dest.x, dest.y, dest.z))
+        if (retry.deferred(bot, dest, heldName, oldBlock?.name)) {
+          throw Object.assign(new Error('placement deferred'), { code: 'PLACE_DEFERRED' })
+        }
+        sent = true
         await bot.transport.call('place.once', { ...dest, face: faceName(faceVector), yaw, pitch, cursor, sneak })
         bot.entity.yaw = yaw
         bot.entity.pitch = pitch
         timer = setTimeout(() => done({ timeout: true }), PLACE_WAIT_MS)
         const r = await settled
         if (r.placed) {
+          if (bot.game?.dimension === dimension) retry.landed(bot, dest, r.placed.name)
           bot.emit('blockPlaced', oldBlock, r.placed)
           return
         }
         const why = seen ? `Server refused to place ${heldName} at ${fmt(dest)}: the block is still ${seen.name}` :
           `Server did not answer the placement at ${fmt(dest)}: timeout`
         throw Object.assign(new Error(why), { code: 'PLACE_UNCONFIRMED' })
+      } catch (e) {
+        if (sent && bot.game?.dimension === dimension && e.code === 'PLACE_UNCONFIRMED') retry.failed(bot, dest)
+        throw e
       } finally {
         clearTimeout(timer)
         bot.removeListener('blockUpdate', onUpdate)
@@ -230,6 +246,7 @@ function handleInteractEvent(bot, method, params) {
   const d = bot._dig
   if (!d || p.id !== d.id || !same(d.pos, cell(p))) return true // a stale dig's outcome (ids echo dig.start)
   if (method === 'dig.done') {
+    retry.forget(bot, d.pos) // intentional removal for a planned replacement
     digTiming(bot, d, p)
     const stateId = typeof p.stateId === 'number' ? p.stateId : 0
     const [oldBlock, newBlock] = chunks.applyBlockUpdate(bot, { ...d.pos, stateId })
