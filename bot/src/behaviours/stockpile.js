@@ -33,8 +33,8 @@ const {
   chestPlanks, carriedFieldChest, fieldChestFunding, fieldSpace, fundedFieldStation, fundedStationOpen, fundedStandOpen,
 } = require('./field-storage')
 require('./flat').setFieldStorage(require('./field-storage')) // 1b1a.2.3: flat's full-pack field bank
-const { prepareComposting, plain, EXTRA_SEEDS } = require('./compost')
-const { prepareSharedCompost } = require('./compost-station')
+const { prepareComposting, compostReserve, plain, EXTRA_SEEDS } = require('./compost')
+const { prepareSharedCompost, bankWithLeaves } = require('./compost-station')
 
 // Candidate chest cells, site-relative. v1 (frozen): table is BLUEPRINT[0]
 // at (4,0,1), so (5,0,1) is table+1 east; all sit beside the east wall,
@@ -614,7 +614,8 @@ function depositPlan(bot, ctx, keepKit = !!currentCapacityBank(ctx)) {
     }
     if (n > 0) plan.push({ name: i.name, count: n })
   }
-  return plan
+  const reserve = !keepKit && compostReserve(ctx)
+  return reserve ? plan.filter(item => item.name !== reserve) : plan
 }
 
 function surplusCount(bot, ctx) {
@@ -1510,8 +1511,8 @@ function capacityRoom(bot, ctx, trip, spare = 0) {
     !(reserve && packStacks(bot) + spare >= PACK_RESERVE)
 }
 
-async function withBankChest(bot, ctx, fn, at, valid) {
-  if (!valid) return withChest(bot, ctx, fn, at)
+async function withBankChest(bot, ctx, fn, at, valid, planOf) {
+  if (!valid) return bankWithLeaves(bot, ctx, fn, at, planOf)
   ctx.capacityBankWindow = true
   try {
     return await withChest(bot, ctx, fn, at, valid)
@@ -2148,11 +2149,11 @@ function stockpileSite(bot, ctx, bp) {
   void (async () => {
     try {
       let before = 0
-      for (const p of planOf(bot, ctx)) before += p.count
       const names = []
       let banked = 0
       const res = await withBankChest(bot, ctx, async (window) => {
         for (const p of planOf(bot, ctx)) {
+          before += p.count
           if (valid && !valid()) break
           const entry = bot.registry && bot.registry.itemsByName && bot.registry.itemsByName[p.name]
           const type = entry && typeof entry.id === 'number' ? entry.id : null
@@ -2167,10 +2168,10 @@ function stockpileSite(bot, ctx, bp) {
           }
         }
         return true
-      }, c, valid)
+      }, c, valid, planOf)
       if (valid && valid() && banked > 0) await require('./craft').syncInventory(bot)
       ctx.stockpileInFlight = false
-      if (valid && !valid()) return
+      if (res?.status === 'cancelled' || (valid && !valid())) return
       if (!res || res.status === 'gone') {
         if (!bankAt) st.siteChest = null // a gone castle chest: castleBankAt reads null next tick
         ctx.siteDouble = null
@@ -2511,12 +2512,13 @@ function stockpileStep(bot, ctx) {
   ctx.stockpileInFlight = true
   void (async () => {
     try {
-      const before = surplusCount(bot, ctx)
+      let before = 0
       const names = []
       const bankedByName = {}
       let banked = 0
       const res = await withBankChest(bot, ctx, async (window) => {
         for (const p of depositPlan(bot, ctx)) {
+          before += p.count
           if (valid && !valid()) break
           const entry = bot.registry && bot.registry.itemsByName && bot.registry.itemsByName[p.name]
           const type = entry && typeof entry.id === 'number' ? entry.id : null
@@ -2535,10 +2537,10 @@ function stockpileStep(bot, ctx) {
           }
         }
         return true
-      }, alt ? c : null, valid)
+      }, alt ? c : null, valid, depositPlan)
       if (valid && valid() && banked > 0) await require('./craft').syncInventory(bot)
       ctx.stockpileInFlight = false
-      if (valid && !valid()) return
+      if (res?.status === 'cancelled' || (valid && !valid())) return
       if (alt && (!res || res.status === 'gone' || res.status === 'error')) { altFailed('failAt'); return }
       if (!res || res.status === 'gone') {
         home.chest = null // vanished mid-step: re-place, same step
