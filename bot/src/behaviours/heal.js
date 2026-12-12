@@ -66,7 +66,9 @@ const RIM_R = 6
 function topBlock(bot, e, s) {
   const tally = {}
   // mhv0.5: rings outward at the top y until one sees ground, so interior columns of a wide basin read the rim
-  for (let r = 1; r <= RIM_R && !Object.keys(tally).length; r++) {
+  // (digs/blasts keep the 1-ring + ledgered name: their name is the removed block itself)
+  const maxR = e.cause === 'basin' ? RIM_R : 1
+  for (let r = 1; r <= maxR && !Object.keys(tally).length; r++) {
     for (let dx = -r; dx <= r; dx++) {
       for (let dz = -r; dz <= r; dz++) {
         if (Math.max(Math.abs(dx), Math.abs(dz)) !== r) continue

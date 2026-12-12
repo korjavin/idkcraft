@@ -34,7 +34,8 @@ function world() {
 }
 beforeEach(() => heal._reset())
 const age = (ctx) => ctx.scars.forEach((e) => { e.t -= 10 * 60 * 1000 })
-const run = async (w) => { for (let i = 0; i < 12 && w.ctx.stepStatus !== 'done'; i++) { heal(w.bot, w.ctx); await new Promise((r) => setImmediate(r)) } }
+const { isFinished, failReason } = require('../src/step')
+const run = async (w) => { for (let i = 0; i < 12 && !isFinished(w.ctx.stepStatus); i++) { heal(w.bot, w.ctx); await new Promise((r) => setImmediate(r)) } }
 
 test('heal is on the goal menu after tidy, before explore', () => {
   const o = goal.STEP_ORDER
@@ -54,7 +55,7 @@ test('own dug pit + creeper crater are ledgered, then filled bottom-up, grass to
   assert.equal(heal.healFeasible({ time: 'night' }, w.bot, w.ctx), false)
   assert.equal(heal.healFeasible({ time: 'day' }, w.bot, w.ctx), true)
   await run(w)
-  assert.equal(w.ctx.stepStatus, 'done')
+  assert.ok(isFinished(w.ctx.stepStatus) && !failReason(w.ctx.stepStatus))
   assert.equal(w.ctx.scars.length, 0)
   for (const [x, y, z] of [[2, 62, 0], [3, 62, 1], [20, 61, 20], [21, 62, 21]]) assert.equal(w.name(x, y, z), 'cobblestone')
   for (const [x, y, z] of [[2, 63, 0], [3, 63, 1], [20, 63, 20], [21, 63, 21]]) assert.equal(w.name(x, y, z), 'dirt')
@@ -77,13 +78,31 @@ test('old pit (no ledger) found by basins.feed lands in the ledger as basin and 
   assert.equal(w.name(31, 61, 31), 'cobblestone')
 })
 
-test('never touches player blocks, v1 body, or no stock', async () => {
+test('a grass dig next to distant gravel still heals with dirt (rim search is basin-only)', async () => {
+  const w = world()
+  w.set(2, 63, 0, 'air')
+  for (const [x, z] of [[1, -1], [1, 0], [1, 1], [2, -1], [2, 1], [3, -1], [3, 0], [3, 1]]) w.blocks.set(k(x, 63, z), 'air')
+  w.blocks.set(k(4, 63, 0), 'gravel')
+  w.ctx.scars = w.ctx.scars.filter((e) => e.y === 63 && e.x === 2 && e.z === 0)
+  age(w.ctx); w.bot.entity.position = new Vec3(10.5, 64, 10.5)
+  await run(w)
+  assert.equal(w.name(2, 63, 0), 'dirt')
+})
+
+test('v1 body with a due scar is infeasible', () => {
+  const w = world()
+  for (const y of [63, 62]) w.set(2, y, 0, 'air')
+  age(w.ctx); w.bot.entity.position = new Vec3(15.5, 64, 15.5)
+  assert.equal(heal.healFeasible({ time: 'day' }, w.bot, w.ctx), true)
+  delete w.bot.buildCells
+  assert.equal(heal.healFeasible({ time: 'day' }, w.bot, w.ctx), false)
+})
+
+test('never touches player blocks', async () => {
   const w = world()
   for (const y of [63, 62]) for (const x of [2, 3]) w.set(x, y, 0, 'air')
   age(w.ctx); w.bot.entity.position = new Vec3(15.5, 64, 15.5)
   w.blocks.set(k(2, 63, 0), 'oak_planks') // a player built into the hole
   await run(w)
   assert.equal(w.name(2, 63, 0), 'oak_planks')
-  const v1 = world(); delete v1.bot.buildCells
-  assert.equal(heal.healFeasible({ time: 'day' }, v1.bot, v1.ctx), false)
 })
