@@ -10,7 +10,7 @@ const Vec3 = require('vec3')
 const { goals } = require('mineflayer-pathfinder')
 const { BaritoneBot } = require('../src/bridge/index')
 const { FakeTransport } = require('../src/bridge/transport')
-const { eatReflex } = require('../src/reflexes')
+const { eatReflex, meleeReflex } = require('../src/reflexes')
 
 const REGISTRY = { blocksByName: { air: { id: 0 } }, entitiesByName: {} }
 const tick = (ms = 30) => new Promise((r) => setTimeout(r, ms))
@@ -73,6 +73,38 @@ describe('bridge look/lookAt (idkcraft-neuc.9)', () => {
     assert.deepEqual(transport.state.baritonePauses, ['#pause', '#resume'])
     assert.equal(bot.pathfinder.isMoving(), true) // goal survived the pause
     assert.equal(transport.state.baritoneSeq, seqBefore) // and was NOT re-issued (fresh post-resume status)
+  })
+
+  it('keeps swinging after a transient aim rejection in the melee reflex', async (t) => {
+    let transport
+    ;({ transport, bot } = await lookBot())
+    const hostile = { id: 42, name: 'zombie', height: 1.95, position: new Vec3(2, 64, 0) }
+    const ctx = {}
+    const state = { hostile }
+    const log = t.mock.method(console, 'log', () => {})
+    const call = transport.call.bind(transport)
+    let rejectAim = true
+    t.mock.method(transport, 'call', async (method, params) => {
+      if (method === 'look.at' && rejectAim) {
+        rejectAim = false
+        throw new Error('bridge: not in world')
+      }
+      return call(method, params)
+    })
+
+    assert.equal(meleeReflex(bot, ctx, state), true)
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.deepEqual(transport.state.attacks, [hostile.id])
+    assert.ok(log.mock.calls.some(({ arguments: args }) =>
+      args[0] === 'fight aim failed: bridge: not in world'))
+
+    hostile.position = new Vec3(0, 64, 2)
+    assert.equal(meleeReflex(bot, ctx, state), true)
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.deepEqual(transport.state.attacks, [hostile.id, hostile.id])
+    const aim = transport.state.lookLog.at(-1)
+    assert.equal(aim.method, 'look.at')
+    assert.deepEqual([aim.x, aim.y, aim.z], [hostile.position.x, hostile.position.y + hostile.height * 0.8, hostile.position.z])
   })
 
   it('a refresh during a pause does not verdict the live goal', async () => {
