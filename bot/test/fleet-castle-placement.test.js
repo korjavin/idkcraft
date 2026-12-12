@@ -79,6 +79,33 @@ test('a blind fleet scan waits without completion or strikes, then immediately r
   assert.ok(bot.blockAt(plan.cells[pick().idx]))
 })
 
+test('the live menu requests a missing interior column even while the castle goal is blocked', async t => {
+  const { castleGo } = require('../src/goal')
+  const { bot, ctx, requests, loaded } = stripeSite(t)
+  const state = ctx.castle = { ...st, site: { ...st.site, x: 8, z: 8 }, blocked: {} }
+  const plan = blueprint.absPlan(state.site, 0, state.blueprintVersion)
+  // Keep the remaining stone cell between two readable corner columns.
+  const target = { ...plan.cells.find(c => c.kind === 'stone' && c.x >> 4 === 1 && c.y === state.site.y), idx: 0 }
+  t.mock.method(blueprint, 'absPlan', () => ({ ...plan, key: 'interior', cells: [target] }))
+  loaded.add(0)
+  loaded.add(2)
+  const now = Date.now()
+  const canBuild = at => castleGo({ time: 'day', castle: castle.menuFact(bot, ctx, at) }, ctx, bot)
+  assert.ok(castle.peek(bot, state, now, ctx).waiting)
+  assert.deepEqual(requests, [], 'a standalone peek stays read-only')
+  assert.equal(canBuild(now), false)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(canBuild(now + 1000), false)
+  assert.deepEqual(requests, [1])
+  assert.equal(canBuild(now + 6000), false)
+  assert.deepEqual(requests, [1, 1])
+  loaded.add(1)
+  assert.equal(canBuild(now + 7000), true)
+  castle(bot, ctx)
+  assert.equal(ctx.castleGoalIdx, target.idx)
+  assert.deepEqual(state.blocked, {})
+})
+
 test('a large missing footprint bounds requests across scans and moves on to other columns', async t => {
   const { bot, ctx, state } = stripeSite(t)
   const targets = Array.from({ length: 12 }, (_, idx) => ({

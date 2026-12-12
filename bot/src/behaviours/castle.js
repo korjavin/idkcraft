@@ -832,12 +832,12 @@ const readUntimed = (_stage, read) => read()
 // and backoff, no cursor/scan/blocked-map writes. Full scan from 0.
 // ponytail: O(plan) blockAt per decide; cache per tick if g0z.11's ~2000
 // cells ever show in the tick timer.
-function peek(bot, st, now, ctx, measure = readUntimed) {
-  const r = peekPlan(bot, st, now, ctx, measure)
+function peek(bot, st, now, ctx, measure = readUntimed, missing = missingColumn(bot, st)) {
+  const r = peekPlan(bot, st, now, ctx, measure, missing)
   const s = sillFirst(bot, ctx, st, r.cell, now)
   return s ? { cell: s, waiting: null, cells: r.cells } : r
 }
-function peekPlan(bot, st, now, ctx, measure) {
+function peekPlan(bot, st, now, ctx, measure, missing) {
   if (st.phase === 'prep') {
     const list = measure('prep_targets', () => prepTargets(bot, ctx, st, now))
     if (st.fleetProject) return measure('fleet_prep_choice', () => fleetPrepChoice(bot, ctx, st, list, now, measure))
@@ -853,7 +853,6 @@ function peekPlan(bot, st, now, ctx, measure) {
   let short = null
   const order = workOrder(cells, key)
   const gate = stairGateY(bot, ctx, st, cells) // pick()'s flight gate: the word names the short stairs, not a gated planks cell
-  const missing = missingColumn(bot, st)
   for (let i = 0; i < order.length; i++) {
     const c = cells[order[i]]
     // Same relay skip as pick(): the arbiter's word never reads 'clear'
@@ -3725,7 +3724,11 @@ function menuWord(bot, ctx, now, measure) {
       const { cells, key } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
       return stockWord(bot, cells[workOrder(cells, key)[0]].kind, BATCH, ctx)
     }
-    let r = peek(bot, st, now, ctx, measure)
+    // A blocked word prevents the executor from running. Request missing
+    // interior columns during the live read, sharing one budget across rescans.
+    const missing = missingColumn(bot, st, now)
+    const livePeek = project => peek(bot, project, now, ctx, measure, missing)
+    let r = livePeek(st)
     if (ctx.fleetCastleWalk?.departure && !ctx.fleetCastleWalk.supply && continuingDeparture(bot, ctx, st, r, now)) return 'clear'
     if (r.bedEdge) {
       ctx.castleWord = { word: r.departure ? 'clear' : 'blocked', prepWait: true }
@@ -3771,7 +3774,7 @@ function menuWord(bot, ctx, now, measure) {
     }
     // Prep with nothing left to prep (g0z.15): the next castle tick starts
     // the body, so the word is the body's — never 'finish' at 0/240.
-    if (st.phase === 'prep' && !r.cell && !r.waiting) r = peek(bot, { ...st, phase: 'body' }, now, ctx, measure)
+    if (st.phase === 'prep' && !r.cell && !r.waiting) r = livePeek({ ...st, phase: 'body' })
     // Task progress (vmzq.2): refresh st.progress while loaded so the stall
     // clock sees growth even when the castle step never runs (fight/shelter
     // ticks never reach the work block). Throttled to FULL_RESCAN_MS — no
@@ -3803,7 +3806,7 @@ function menuWord(bot, ctx, now, measure) {
     // the castle then failed no-fence: a refetch loop).
     // Nothing workable in sight yet cells are missing: re-queue the stale
     // retired ones and re-read, so the word names them (todo or demand).
-    if (!r.cell && !r.waiting && st.progress && st.progress.done < st.progress.total && requeueRetired(bot, ctx, st, now) > 0) r = peek(bot, st, now, ctx, measure)
+    if (!r.cell && !r.waiting && st.progress && st.progress.done < st.progress.total && requeueRetired(bot, ctx, st, now) > 0) r = livePeek(st)
     const fetching = ctx.step === 'castlefetch' && ctx.stepStatus === 'running'
     if (!st.fleetProject && !fetching && cellRecovery.startable(bot, ctx, st, r.cells, now, RECOVERY_HOOKS)) {
       ctx.castleWord = { word: 'clear' }
