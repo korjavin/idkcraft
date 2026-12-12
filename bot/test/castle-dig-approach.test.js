@@ -67,6 +67,69 @@ describe('castle dig-approach for unreachable cells', () => {
     } finally { console.log = orig }
   })
 
+  it('h0lo.143: two slow Baritone failures leave time to climb to a fleet stripe', async t => {
+    const old = process.env.BOT_BODY
+    process.env.BOT_BODY = 'baritone'
+    t.after(() => { if (old == null) delete process.env.BOT_BODY; else process.env.BOT_BODY = old })
+    const { REACH_HOLD_MS } = require('../src/reach')
+    const { PLACE_REACH } = require('../src/behaviours/build')
+    const now = Date.now()
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    function run(kind, interval, rise = 0, offset = 4, roof = false) {
+      const site = { ...SITE, x: SITE.x - 1, z: SITE.z - 1 }
+      const st = { site, rot: 0, blueprintVersion: kind === 'stone' ? V : blueprint.lighthouseVersion(90), blocked: {}, fleetProject: true, phase: 'body' }
+      const cell = { x: SITE.x + offset, y: SITE.y + 6, z: SITE.z + 1, kind, idx: 9 }
+      const { bot, controls, dug, world } = stepBot(null, p => p.y < SITE.y || (roof && p.y === SITE.y + 3 && p.x === SITE.x && p.z === SITE.z))
+      bot.entity.onGround = true
+      bot.inventory.items = () => [{ name: 'oak_planks', count: 32 }, { name: 'cobblestone', count: 32 }]
+      const ctx = { castle: st, step: 'castle' }
+      function miss(at) {
+        ctx.castleGoalIdx = cell.idx
+        ctx.lastPathStatus = 'noPath'
+        castle.far(bot, ctx, st, cell, PLACE_REACH, at)
+      }
+      miss(now - REACH_HOLD_MS) // first fleet failure yields
+      miss(now) // retry arms access
+      assert.equal(ctx.reachBuild.since, now)
+      miss(now + interval)
+      assert.ok(!controls.jump)
+      bot.entity.position.y += rise
+      miss(now + 2 * interval)
+      assert.deepEqual(dug, [])
+      assert.ok(!ctx.ownBreakUntil)
+      return { bot, ctx, cell, world, controls, dug }
+    }
+    const slow = REACH_HOLD_MS / 2 - 1000
+    assert.ok(!run('stone', slow).controls.jump)
+    assert.ok(!run('red_stripe', 2000).controls.jump)
+    assert.ok(!run('red_stripe', slow, 1).controls.jump)
+    assert.ok(!run('red_stripe', slow, 0, 7).controls.jump)
+    const covered = run('red_stripe', slow, 0, 4, true)
+    assert.ok(!covered.controls.jump && !covered.ctx.castleFar.col, 'a roof keeps the original retry schedule')
+    const { bot, ctx, cell, controls, world, dug } = run('red_stripe', slow)
+    assert.ok(controls.jump, 'jump before a third slow verdict would outlast the hold')
+    // bridge/interact.js verifies canPlace at dispatch after equipping the item.
+    bot.equip = async item => { bot.heldItem = item }
+    bot.placeBlock = async (ref, face, { canPlace }) => {
+      if (!canPlace()) throw new Error('placement denied')
+      const p = ref.position.plus(face)
+      world.set([p.x, p.y, p.z].join(','), bot.heldItem.name)
+    }
+    ctx.lastPathStatus = null
+    for (let i = 0; i < 2; i++) {
+      const at = now + 2 * slow + i * 2000
+      bot.entity.position.y++
+      t.mock.timers.tick(150)
+      await new Promise(resolve => setImmediate(resolve))
+      assert.equal(world.size, i + 1)
+      const far = castle.far(bot, ctx, ctx.castle, cell, PLACE_REACH, at + 1000)
+      assert.equal(far, i === 0)
+      if (far) castle.far(bot, ctx, ctx.castle, cell, PLACE_REACH, at + 2000)
+    }
+    assert.equal(ctx.reachBuild, null, 'stripe in reach after two scaffold placements')
+    assert.deepEqual(dug, [])
+  })
+
   it('h0lo.42: repeated noPath in the access hold pillars up with carried scaffold, then ends the hold when it cannot', () => {
     const st = { site: { ...SITE }, rot: 0, blueprintVersion: V, blocked: {} }
     const cell = { x: SITE.x + 1, y: SITE.y + 10, z: SITE.z, kind: 'stone', idx: 9 }
@@ -210,7 +273,7 @@ describe('castle dig-approach for unreachable cells', () => {
       blockAt(p) {
         const k = `${p.x},${p.y},${p.z}`
         const name = world.get(k) || (lava && lava(p) ? 'lava' : (solidAt ? solidAt(p) : p.y < SITE.y) ? 'stone' : 'air')
-        return { name, position: new Vec3(p.x, p.y, p.z), boundingBox: name === 'stone' ? 'block' : 'empty', hardness: 1.5 }
+        return { name, position: new Vec3(p.x, p.y, p.z), boundingBox: name === 'stone' || name === 'cobblestone' ? 'block' : 'empty', hardness: 1.5 }
       },
       async dig(b) { dug.push(b.position); world.set(`${b.position.x},${b.position.y},${b.position.z}`, 'air') },
       async equip() {},

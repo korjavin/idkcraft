@@ -4287,12 +4287,19 @@ function far(bot, ctx, st, c, reach, now) {
     const y = Math.floor(bp.y)
     if (f.holdY == null || y > f.holdY) { f.holdY = y; f.holdNoPath = 0 }
     if (ctx.lastPathStatus === 'noPath') f.holdNoPath = (f.holdNoPath | 0) + 1
+    // Two stalled Baritone routes can consume almost the entire access hold.
+    // At that pace a third verdict arrives too late to climb to the stripe.
+    const slowStripe = st.fleetProject && stripeKind(c.kind) && ctx.reachBuild.how === 'baritone' &&
+      ctx.castleGoalIdx === c.idx && ctx.lastPathStatus === 'noPath' && f.holdNoPath >= 2 &&
+      now - ctx.reachBuild.since >= 2 * access.REACH_HOLD_MS / 3 && bp.y + 1.6 < c.y &&
+      Math.hypot(bp.x - c.x - 0.5, bp.z - c.z - 0.5) < reach &&
+      columnClear(bot, Math.floor(bp.x), y, Math.floor(bp.z), c.y)
     if (f.pillar && bp.y + 1.6 >= c.y) { // at height: a fresh hold for Baritone from here
       dropPillar(bot, ctx, f)
       f.holdNoPath = 0
       ctx.reachBuild.since = now
     }
-    else if (f.pillar || f.col || f.holdNoPath >= HOLD_NOPATH) {
+    else if (f.pillar || f.col || f.holdNoPath >= HOLD_NOPATH || slowStripe) {
       if (!f.pillar && !f.pillarFail && bp.y + 1.6 < c.y && toOpenColumn(bot, ctx, f, c, bp)) return true
       if (!f.pillar && !f.pillarFail && bp.y + 1.6 < c.y) {
         f.pillar = { st: null }
