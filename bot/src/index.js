@@ -150,6 +150,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
     // after createTicker); call order is wrap order: timing(track(raw)).
     trackPlaced(bot, ctx) // idkcraft-drq/dahd: record own placements for the dig guard
     require('./litter').install(bot, ctx) // h0lo.64: temporary-block ledger (after trackPlaced)
+    require('./scars').install(bot, ctx) // mhv0.1: dug-terrain ledger (prepended before trackPlaced)
     installDigGuard(bot, ctx) // laid castle/farm cells are never dug, whoever calls
     installPlaceTiming(bot) // idkcraft-6x7.11: jump-place waits for the feet to clear
   }

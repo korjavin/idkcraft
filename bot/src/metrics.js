@@ -299,4 +299,9 @@ const llmCalls = new client.Counter({
   help: 'Anthropic Messages API calls by use and outcome (budget = skipped, LLM_TOKENS_PER_HOUR spent)',
   labelNames: ['use', 'outcome']
 })
-module.exports = { client, llmTokens, llmCalls, online, autonomous, searchDuration, routes, brainRequests, brainDuration, disagreements, decisions, tickDuration, events, bring, workerJobs, goalSteps, stepStaleCompletions, idleSeconds, goalStep, goalDisagreements, goalChoiceDuration, escalation, recover, skillRuns, light, gearForged, gearGiven, taskProgress, taskTotal, taskStallSeconds, taskStallTotal, taskPlanTotal, goalWatchdogTotal, setVitals, serve, startTickTiming, timeChunkApply }
+const scars = new client.Counter({
+  name: 'idkcraft_bot_scars_total',
+  help: 'Terrain-scar cells ledgered (mhv0.1) by cause: dig | blast',
+  labelNames: ['cause']
+})
+module.exports = { client, llmTokens, llmCalls, scars, online, autonomous, searchDuration, routes, brainRequests, brainDuration, disagreements, decisions, tickDuration, events, bring, workerJobs, goalSteps, stepStaleCompletions, idleSeconds, goalStep, goalDisagreements, goalChoiceDuration, escalation, recover, skillRuns, light, gearForged, gearGiven, taskProgress, taskTotal, taskStallSeconds, taskStallTotal, taskPlanTotal, goalWatchdogTotal, setVitals, serve, startTickTiming, timeChunkApply }
