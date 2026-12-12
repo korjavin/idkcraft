@@ -275,6 +275,56 @@ describe('bridge dig/place (idkcraft-neuc.7)', () => {
     await assert.rejects(bot.placeBlock(ref, new Vec3(0, 1, 0)), /^Error: must be holding an item to place$/)
   })
 
+  it('re-reads water after pending selection and never dispatches a wet torch', async () => {
+    const ref = bot.blockAt(new Vec3(5, 64, 5))
+    bot.heldItem = { name: 'torch' }
+    // PROTOCOL.md block.update carries the state id of the changed cell.
+    bot._selectPending = Promise.resolve().then(() => transport.inject('block.update', {
+      ...ref.position, y: ref.position.y + 1, stateId: REGISTRY.blocksByName.water.defaultState,
+    }))
+    await assert.rejects(bot.placeBlock(ref, new Vec3(0, 1, 0)), { code: 'PLACE_DEFERRED' })
+    assert.equal(transport.state.placeLog?.length || 0, 0)
+  })
+
+  it('bounds incorrect non-torch replacements, skips cancelled calls and permits another target', async () => {
+    const ref = bot.blockAt(new Vec3(5, 64, 5))
+    const up = new Vec3(0, 1, 0)
+    await assert.rejects(bot.placeBlock(ref, up, { canPlace: () => false }), { code: 'STALE_INTERACTION' })
+    // FakeTransport answers place.once with block.update per PROTOCOL.md.
+    const target = ref.position.plus(up)
+    transport.state.blocks[transport.key(target.x, target.y, target.z)] = 'water'
+    for (let i = 0; i < 3; i++) {
+      await assert.rejects(bot.placeBlock(ref, up), { code: 'PLACE_UNCONFIRMED' })
+    }
+    await assert.rejects(bot.placeBlock(ref, up), { code: 'PLACE_DEFERRED' })
+    assert.equal(transport.state.placeLog.length, 3)
+    await bot.placeBlock(bot.blockAt(new Vec3(6, 64, 5)), up)
+    assert.equal(transport.state.placeLog.length, 4)
+  })
+
+  it('retains a cell budget across material changes and clears it after stable placement', t => {
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+    const retry = require('../src/bridge/placement-retry')
+    const p = bot.entity.position.floored()
+    const dimension = bot.game.dimension
+    for (const material of ['cobblestone', 'spruce_planks', 'dirt']) {
+      retry.landed(bot, p, material)
+      t.mock.timers.tick(5000)
+      retry.observe(bot, p, 'air')
+    }
+    assert.ok(retry.deferred(bot, p, 'oak_planks', 'water'))
+    bot.game.dimension = 'another'
+    assert.equal(retry.deferred(bot, p, 'oak_planks', 'water'), false)
+    bot.game.dimension = dimension
+    t.mock.timers.tick(31000)
+    assert.equal(retry.deferred(bot, p, 'oak_planks', 'air'), false)
+    retry.landed(bot, p, 'oak_planks')
+    t.mock.timers.tick(31000)
+    retry.observe(bot, p, 'oak_planks')
+    retry.failed(bot, p)
+    assert.equal(retry.deferred(bot, p, 'oak_planks', 'air'), false)
+  })
+
   it('REAL util.js trackPlaced + installPlaceTiming wrap the adapter placeBlock before spawn; a dig un-owns the cell', async () => {
     const ctx = {}
     trackPlaced(bot, ctx)
