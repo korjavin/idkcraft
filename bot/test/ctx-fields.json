@@ -2250,6 +2250,13 @@
     ],
     "owner": "src/litter.js"
   },
+  "scars": {
+    "writers": [
+      "src/memory.js",
+      "src/scars.js"
+    ],
+    "owner": "src/scars.js"
+  },
   "placedByBot": {
     "writers": [
       "src/litter.js",

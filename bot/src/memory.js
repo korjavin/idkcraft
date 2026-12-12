@@ -545,7 +545,8 @@ function snapshot(bot, ctx, now) {
   const farm = farmOf(ctx.farmBuild) || undefined
   const funProject = savedProject(ctx.funProject) || undefined
   const litter = Array.isArray(ctx.litter) ? require('./litter').entriesOf(ctx.litter) : undefined
-  return { v: VERSION, world, savedAt: t, homes, resources: items, visited, danger: spots, follow, gear, castle, castleShelf, fleetCastle, sheep, flat, chests, foodChestRoutes, episodes, farm, funProject, litter }
+  const scars = Array.isArray(ctx.scars) ? require('./scars').entriesOf(ctx.scars) : undefined
+  return { v: VERSION, world, savedAt: t, homes, resources: items, visited, danger: spots, follow, gear, castle, castleShelf, fleetCastle, sheep, flat, chests, foodChestRoutes, episodes, farm, funProject, litter, scars }
 }
 
 // Gear ledger maps, sanitized both ways (own write, but a hand-edited
@@ -603,7 +604,7 @@ function save(bot, ctx, file, now) {
     // An empty snapshot carries no information (revmux 01-review): writing
     // it would clobber a real file with nothing — e.g. an 'end' before the
     // spawn handler ever restored. Skip the write entirely.
-    const empty = !doc.homes.length && !doc.resources.length && !doc.visited.length && !doc.danger.length && !doc.follow && !doc.gear && !doc.castle && !doc.castleShelf &&!doc.fleetCastle && !doc.sheep && !doc.flat && !(doc.chests && doc.chests.length) && !doc.foodChestRoutes?.length && !(doc.episodes && doc.episodes.length) && !doc.farm && !doc.funProject && !doc.litter?.length
+    const empty = !doc.homes.length && !doc.resources.length && !doc.visited.length && !doc.danger.length && !doc.follow && !doc.gear && !doc.castle && !doc.castleShelf &&!doc.fleetCastle && !doc.sheep && !doc.flat && !(doc.chests && doc.chests.length) && !doc.foodChestRoutes?.length && !(doc.episodes && doc.episodes.length) && !doc.farm && !doc.funProject && !doc.litter?.length && !doc.scars?.length
     f = file || fileFor(process.env, bot && bot.username)
     let prev = null
     try {
@@ -640,6 +641,7 @@ function save(bot, ctx, file, now) {
     if (doc.farm === undefined && prev && prev.v === VERSION && prev.world === doc.world && farmOf(prev.farm)) doc.farm = farmOf(prev.farm)
     if (doc.funProject === undefined && prev && prev.v === VERSION && prev.world === doc.world) doc.funProject = savedProject(prev.funProject) || undefined
     if (doc.litter === undefined && prev && prev.v === VERSION && prev.world === doc.world && Array.isArray(prev.litter)) doc.litter = prev.litter
+    if (doc.scars === undefined && prev && prev.v === VERSION && prev.world === doc.world && Array.isArray(prev.scars)) doc.scars = prev.scars
     if (doc.episodes === undefined && prev && prev.v === VERSION && prev.world === doc.world && Array.isArray(prev.episodes)) doc.episodes = prev.episodes
     // Another world's flat would make main() rejoin an empty server forever
     // (hasFlat cannot check the world before login): replace that file.
@@ -717,6 +719,8 @@ function restore(bot, ctx, file, now) {
     // h0lo.64: the temporary-block ledger, merged under any fresh entries.
     const litter = require('./litter').entriesOf(doc.litter)
     if (litter.length) ctx.litter = litter.concat(Array.isArray(ctx.litter) ? ctx.litter : [])
+    const scars = require('./scars').entriesOf(doc.scars) // mhv0.1: dug-terrain ledger, same merge
+    if (scars.length) ctx.scars = scars.concat(Array.isArray(ctx.scars) ? ctx.scars : [])
     const chests = chestSpotsOf(doc.chests)
     if (chests.length) {
       // Older observations have no dimension provenance. They can supply
