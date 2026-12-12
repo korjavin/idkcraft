@@ -32,6 +32,8 @@
 const { Vec3 } = require('vec3')
 const { countItems } = require('../perception')
 const { botPos, clearGoal } = require('./util')
+const temporary = require('./temporary-water')
+const { stepGen } = require('../step')
 
 
 // Reach for the server use-raycast (survival 4.5). Scans budget 4.0: the
@@ -466,7 +468,47 @@ function tapToward(bot, bp, x, z, maxDist) {
 // pour phases pack for the same reason; TCP keeps packet order so the
 // server raycasts with the fresh look). Best-effort — the verify/retry
 // re-aims.
-function fireScoop(bot, cell) {
+function liveUse(bot, ctx, st) {
+  const gen = stepGen(ctx)
+  const attempt = st.attempt = (st.attempt || 0) + 1
+  const owner = ctx.body?.owner
+  const world = bot.game?.dimension
+  return () => ctx.recovery?.st === st && !ctx.paused && !ctx.unstickNoEdit &&
+    ctx.body?.owner === owner && stepGen(ctx) === gen && world === bot.game?.dimension &&
+    st.attempt === attempt && st.used
+}
+
+function firePour(bot, ctx, st, site) {
+  const aim = aimFace(site.ref.position, site.face)
+  if (process.env.BOT_BODY !== 'baritone') {
+    bot.lookAt(aim)
+    bot.activateItem()
+    return
+  }
+  const live = liveUse(bot, ctx, st)
+  void (async () => {
+    await bot.lookAt(aim, true)
+    const canActivate = () => {
+      const eye = eyeOf(bot)
+      return live() && temporary.canPour(bot, ctx, site.dest) && eye &&
+        dist(eye, cellCenter(site.dest)) <= USE_REACH && faceVisible(bot, eye, site.ref.position, site.face)
+    }
+    if (canActivate() && temporary.beginPour(bot, ctx, site.dest, st)) {
+      bot.activateItem(false, { expectedItem: 'water_bucket', canActivate })
+    }
+  })().catch(() => {}) // the verify phase handles rejected aims and uses
+}
+
+function fireScoop(bot, ctx, st, cell) {
+  if (process.env.BOT_BODY === 'baritone') {
+    if (!st.stripTries) {
+      st.fullBefore = countBuckets(bot)
+      st.emptyBefore = countItems(bot, n => n === 'bucket')
+    }
+    st.used = true
+    void temporary.scoop(bot, cell, liveUse(bot, ctx, st)).catch(() => {})
+    return
+  }
   try {
     bot.lookAt(cellCenter(cell))
     bot.activateItem()
@@ -560,6 +602,7 @@ function clearEquipFlags(st) {
 }
 
 function waterUpRun(bot, ctx) {
+  const v2 = process.env.BOT_BODY === 'baritone'
   const rec = ctx.recovery
   const fresh = !rec.st
   const st = rec.st || (rec.st = { phase: 'scan', waited: 0 })
@@ -584,6 +627,7 @@ function waterUpRun(bot, ctx) {
   const grounded = !bot.entity || !!bot.entity.onGround
 
   if (st.phase === 'scan') {
+    if (v2 && temporary.observe(bot).length) return 'failed:strip'
     if (countBuckets(bot) < BUCKETS_NEEDED) { setJump(bot, false); setSneak(bot, false); return 'failed:no-bucket' }
     // Center in the own cell FIRST: a stance touching a wall (0.1 gaps at
     // off-center spawns) pins the swim on tick 1 (h04: bbox starts
@@ -691,20 +735,16 @@ function waterUpRun(bot, ctx) {
         if (++st.waited > POUR_TIMEOUT_TICKS) return toStripFail(st, failReason)
         return 'running'
       }
-      // Aim and activate in the SAME tick (both sync): a 1 s aim gap lets
-      // the hover heave ±1 and the ray arrives stale — replay rim-pours
-      // died exactly this way while 350 ms probe gaps held. Packets keep
-      // TCP order, so the server raycasts with the fresh look.
+      // Start both in this tick. V2 waits for the aim acknowledgement.
       try {
-        bot.lookAt(aimFace(site.ref.position, site.face))
-        bot.activateItem()
+        firePour(bot, ctx, st, site)
       } catch (_) { return toStripFail(st, failReason) }
       st.used = true
       st.waited = 0
       return 'running'
     }
     if (++st.waited < POUR_VERIFY_TICKS) return 'running'
-    if (!isWater(readCell(bot, site.dest))) {
+    if (v2 ? !temporary.owns(bot, site.dest) : !isWater(readCell(bot, site.dest))) {
       st.used = false
       return toStripFail(st, failReason)
     }
@@ -766,8 +806,7 @@ function waterUpRun(bot, ctx) {
       if (st.equipDone && eye && dist(eye, cellCenter(liveB.dest)) <= USE_REACH &&
           faceVisible(bot, eye, liveB.ref.position, liveB.face) && isAirish(readCell(bot, liveB.dest))) {
         try {
-          bot.lookAt(aimFace(liveB.ref.position, liveB.face))
-          bot.activateItem()
+          firePour(bot, ctx, st, liveB)
         } catch (_) { return toStripFail(st, 'failed:rim-pour') }
         st.phase = 'pourB'
         st.used = true
@@ -822,12 +861,13 @@ function waterUpRun(bot, ctx) {
       // Scoop or coast, never brake-and-float: releasing forward floats the
       // hover back north on the B current during the 1 s gap to the first
       // strip tick (replay: 0.32 in, 0.97 out, the stance never re-won).
+      if (v2 && st.equipDone && bot.heldItem?.name !== 'bucket') clearEquipFlags(st)
       if (st.equipDone && horiz < STRIP_SCOOP_XZ) {
         // Arrival scoop: B goes back the SAME tick the ring closes — firing
         // from the arrival stance drops the body straight onto the stand.
         // The strip verifies and retries like any scoop.
         setForward(bot, false)
-        fireScoop(bot, B.dest)
+        fireScoop(bot, ctx, st, B.dest)
         st.used = true
         st.waited = 0
       } else {
@@ -888,7 +928,12 @@ function waterUpRun(bot, ctx) {
       st.waited = 0
       return 'running'
     }
-    if (!isWater(readCell(bot, cell))) {
+    if (v2 ? !temporary.owns(bot, cell) : !isWater(readCell(bot, cell))) {
+      if (v2 && !failPhase && (!st.used || countBuckets(bot) !== st.fullBefore + 1 ||
+          countItems(bot, n => n === 'bucket') !== st.emptyBefore - 1)) {
+        if (st.used && ++st.waited < SCOOP_WAIT_TICKS) return 'running'
+        return toStripFail(st, 'failed:strip')
+      }
       st.stripLeft.shift()
       st.used = false
       st.stripTries = 0
@@ -918,6 +963,7 @@ function waterUpRun(bot, ctx) {
       if (eq !== true) {
         if (eq === 'running') return 'running'
         // No empty bucket: nothing more to scoop — strip what we can.
+        if (v2 && !failPhase) return toStripFail(st, 'failed:strip')
         st.stripLeft.shift()
         st.used = false
         st.stripTries = 0
@@ -941,7 +987,7 @@ function waterUpRun(bot, ctx) {
         st.stanceWaited = (st.stanceWaited || 0) + 1
         if (st.stanceWaited <= STRIP_STANCE_TICKS) return 'running'
       }
-      fireScoop(bot, cell)
+      fireScoop(bot, ctx, st, cell)
       st.used = true
       st.waited = 0
       return 'running'

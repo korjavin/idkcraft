@@ -1220,7 +1220,8 @@
   },
   "equipInFlight": {
     "writers": [
-      "src/behaviours/equip.js"
+      "src/behaviours/equip.js",
+      "src/behaviours/temporary-water.js"
     ],
     "owner": "src/behaviours/equip.js"
   },

@@ -76,6 +76,8 @@ function worldBot(solids, items, opts = {}) {
       const name = water ? 'water' : solidCell ? 'stone' : 'air'
       return {
         name,
+        // The V2 bridge returns prismarine blocks with water level state.
+        getProperties: () => water ? { level: columns.has(k) ? 0 : 8 } : {},
         position: new Vec3(Math.floor(p.x), Math.floor(p.y), Math.floor(p.z)),
         boundingBox: water || !solidCell ? 'empty' : 'block',
       }
