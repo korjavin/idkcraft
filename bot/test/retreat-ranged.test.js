@@ -68,8 +68,24 @@ test('no safe pit in the outer fight band starts a real flee, exhausting three b
   ctx.lastPathStatus = 'noPath'
   for (let i = 0; i < 3; i++) retreat(bot, ctx)
   assert.equal(ctx.stepStatus, 'failed:retreat-no-path')
+  assert.equal(bot.pathfinder.goal, null)
   assert.equal((await choose()).action, 'pillar')
   assert.equal(ctx.recovery.status, 'running')
+})
+
+test('lost footing after a target switch releases the old flee goal before another escape', async t => {
+  const { bot, ctx, choose } = field(t, () => 'diorite')
+  bot.entities[1].position = bot.entity.position.offset(4, 0, 0)
+  assert.equal((await choose()).action, 'retreat')
+  retreat(bot, ctx)
+  assert.ok(bot.pathfinder.goal)
+  bot.entities[2] = { ...bot.entities[1], id: 2, position: bot.entity.position.offset(0, 0, 3) }
+  const fieldBlock = bot.blockAt
+  bot.blockAt = p => Math.max(Math.abs(p.x), Math.abs(p.z)) >= 3 ? null : fieldBlock(p)
+  retreat(bot, ctx)
+  assert.equal(ctx.stepStatus, 'failed:retreat-no-cell')
+  assert.equal(bot.pathfinder.goal, null)
+  assert.equal((await choose()).action, 'pillar')
 })
 
 test('a cluster snapshot without a chase target starts a pillar instead of an empty flee', async t => {
@@ -85,6 +101,33 @@ test('a cluster snapshot without a chase target starts a pillar instead of an em
   assert.equal((await chooseRetreat(null, bot, ctx, cluster, 10000)).action, 'pillar')
   pillar(bot, ctx)
   assert.deepEqual(jump.mock.calls.at(-1).arguments, ['jump', true])
+})
+
+test('a finished run gives a persistent cluster a fresh escape even after damage ages out', async t => {
+  const { bot, ctx } = field(t, () => 'diorite')
+  const now = Date.now()
+  ctx.lastHurtAt = now - 20000
+  const mob = bot.entities[1]
+  mob.position = bot.entity.position.offset(5, 0, 0)
+  assert.equal((await chooseRetreat(null, bot, ctx, buildState(bot), now)).action, 'retreat')
+  retreat(bot, ctx)
+  assert.ok(bot.pathfinder.goal.x < 0)
+  mob.name = 'enderman'
+  bot.pathfinder.goal = null
+  retreat(bot, ctx)
+  assert.equal(ctx.stepStatus, 'done')
+  // index.js workTick keeps reporting the cluster even without a fight target.
+  const state = buildState(bot)
+  const cluster = { ...state, hostile_distance: state._snap.dist, hostile_reachable: false }
+  const jump = t.mock.fn()
+  bot.setControlState = jump
+  assert.equal((await chooseRetreat(null, bot, ctx, cluster, now + 1000)).action, 'pillar')
+  pillar(bot, ctx)
+  assert.deepEqual(jump.mock.calls.at(-1).arguments, ['jump', true])
+  const rec = ctx.recovery
+  assert.equal((await chooseRetreat(null, bot, ctx, cluster, now + 2000)).action, 'pillar')
+  assert.equal(ctx.recovery, rec)
+  assert.equal(bot.dug, undefined)
 })
 
 test('stale damage and v1 keep the original menu', async t => {
