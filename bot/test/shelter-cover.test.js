@@ -202,6 +202,101 @@ test('an active field bed releases the roof walk without replacing the bed actio
   assert.equal(ctx.shelter.cover, null)
 })
 
+function repillar(t) {
+  const f = fixture(t)
+  const { bot, ctx, blocks } = f
+  blocks.set('0,63,0', 'dirt')
+  bot.entity.position = new Vec3(-0.5, 66, -0.5)
+  blocks.set('-1,64,-1', 'dirt')
+  blocks.set('-1,65,-1', 'dirt')
+  ctx.shelter = { descendTried: true, pillarAt: { x: -0.5, z: -0.5 } }
+  ctx.recovery = { action: 'pillar_up', status: 'done' }
+  home.shelter(bot, ctx, null, {})
+  assert.equal(ctx.shelter.perched, true)
+  return f
+}
+
+test('a grounded drop inside the pillar radius starts a dry roof walk and releases at dawn', t => {
+  const { bot, ctx } = repillar(t)
+  bot.entity.position = new Vec3(0.5, 64, 0.5)
+  bot.entity.onGround = false
+  home.shelter(bot, ctx, null, {})
+  assert.equal(ctx.shelter.perched, true)
+  bot.entity.onGround = true
+  home.shelter(bot, ctx, null, {})
+  assert.equal(ctx.lastGoalKey, 'shelter-roof')
+  assert.equal(bot.pathfinder.goal.x, 1)
+  assert.equal(ctx.inShelter, false)
+  assert.equal(ctx.shelter.perched, false)
+  bot.time.timeOfDay = 1000
+  home.shelter(bot, ctx, null, {})
+  assert.equal(bot.pathfinder.goal, null)
+  assert.equal(ctx.stepStatus, 'done')
+})
+
+test('a drop into a shallow depression can step up toward a verified roof', t => {
+  const { bot, ctx, blocks } = repillar(t)
+  bot.entity.position = new Vec3(0.5, 64, 0.5)
+  for (const cell of ['1,64,0', '-1,64,0', '0,64,1', '0,64,-1']) blocks.set(cell, 'dirt')
+  home.shelter(bot, ctx, null, {})
+  assert.equal(ctx.shelter.perched, false)
+  assert.equal(ctx.inShelter, false)
+  const goal = bot.pathfinder.goal
+  assert.deepEqual([goal.x, goal.y, goal.z], [1, 65, 0])
+  assert.deepEqual(bot.placed, [])
+})
+
+test('damage on a level dirt landing rechecks cover even above the emergency threshold', t => {
+  const { bot, ctx, blocks } = fixture(t)
+  blocks.set('0,63,0', 'dirt')
+  bot.health = 20
+  home.shelter(bot, ctx, null, {})
+  assert.equal(ctx.shelter.perched, true)
+  bot.health = 17
+  home.shelter(bot, ctx, null, {})
+  assert.equal(ctx.lastGoalKey, 'shelter-roof')
+})
+
+test('damage alone preserves an isolated pillar and owned footing, a confirmed drop to a built floor does not', t => {
+  const { bot, ctx } = repillar(t)
+  bot.health--
+  home.shelter(bot, ctx, null, {})
+  assert.equal(ctx.shelter.perched, true)
+  ctx.placedByBot = new Set(['-1,65,-1', '0,63,0'])
+  bot.health--
+  home.shelter(bot, ctx, null, {})
+  assert.equal(ctx.shelter.perched, true)
+  assert.equal(ctx.inShelter, true)
+  assert.ok(!bot.pathfinder.goal)
+  bot.entity.position = new Vec3(0.5, 64, 0.5)
+  home.shelter(bot, ctx, null, {})
+  assert.equal(ctx.lastGoalKey, 'shelter-roof')
+})
+
+test('a lost perch without a complete roof stays open to combat and retries cover without digging', t => {
+  const { bot, ctx, blocks } = repillar(t)
+  bot.entity.position = new Vec3(0.5, 64, 0.5)
+  blocks.delete('5,67,1')
+  for (let i = 0; i < 92; i++) home.shelter(bot, ctx, null, {})
+  assert.equal(ctx.inShelter, false)
+  assert.equal(home.shelterOpen(ctx), true)
+  assert.ok(ctx.shelter.coverRetryAt > Date.now())
+  assert.ok(!ctx.shelter.dig && !ctx.recovery && !bot.pathfinder.goal)
+  assert.deepEqual(bot.placed, [])
+  blocks.set('5,67,1', 'oak_planks')
+  ctx.shelter.coverRetryAt = 0
+  home.shelter(bot, ctx, null, { hostile: true, hostile_distance: 2 })
+  assert.ok(!bot.pathfinder.goal)
+  home.shelter(bot, ctx, null, {})
+  assert.equal(ctx.lastGoalKey, 'shelter-roof')
+  assert.deepEqual(ctx.shelter.pillarAt, { x: 0.5, z: 0.5 })
+  blocks.delete('5,67,1')
+  home.shelter(bot, ctx, null, {})
+  assert.equal(bot.pathfinder.goal, null)
+  assert.equal(ctx.inShelter, false)
+  assert.ok(!ctx.shelter.dig && !ctx.recovery)
+})
+
 test('true perches, owned shelters, close combat and explicit orders retain their priority', t => {
   const { bot, ctx, blocks } = fixture(t)
   blocks.set('0,63,0', 'cobblestone')

@@ -86,8 +86,34 @@ function sheltered(bot, ctx) {
     !T.routeObstruction(bot, [end]) && returnVerified(bot, c)
 }
 
+function recheckPerch(bot, ctx, st) {
+  const feet = T.feet(bot)
+  if (!feet || !bot.entity.onGround || bot.entity.isInWater || !T.stance(bot, feet)) return
+  const hurt = bot.health < st.perchHp
+  st.perchHp = bot.health
+  if (!Number.isFinite(st.perchY)) st.perchY = feet.y
+  const dropped = feet.y < st.perchY
+  if (!hurt && !dropped) return
+  const floor = T.at(bot, T.shift(feet, 0, -1))
+  if (!fullBlock(floor) || (!dropped && isOwnPlaced(ctx, floor))) return
+  // A shallow landing can have only uphill exits. Never infer a lost
+  // perch from a step down off a real pillar.
+  if (!DIRECTIONS.some(([dx, dz]) => {
+    const next = T.stance(bot, T.shift(feet, dx, 0, dz)) ||
+      (dropped && T.stance(bot, T.shift(feet, dx, 1, dz)))
+    return next && T.stepClear(bot, feet, next)
+  })) return
+  // Keep the spent pillar attempt, but release the fight hold immediately.
+  st.perched = false
+  st.exposed = st.lostPerch = true
+  st.coverRetryAt = 0
+}
+
 function tick(bot, ctx, vulnerable, state) {
   const st = ctx.shelter
+  if (st.perched && !st.dig && !st.dugIn && !st.pit && !ctx.recovery && ctx.step === 'shelter' &&
+      ctx.castle?.fleetProject && ordinaryStorageWork(ctx) && fleet.isCurrent(bot, ctx.castle)) recheckPerch(bot, ctx, st)
+  if (st.lostPerch) vulnerable = true
   if (!st.cover && !vulnerable && (ctx.step !== 'shelter' || st.pillared || st.perched || ctx.digInFlight ||
       ctx.sleepInFlight || st.fieldSpot || st.fieldBed || bot.isSleeping)) return false
   if (!ctx.castle?.fleetProject || !ordinaryStorageWork(ctx) || ctx.breath || ctx.stuck || ctx.retreat || ctx.followName || ctx.castle.parked ||
@@ -121,8 +147,9 @@ function tick(bot, ctx, vulnerable, state) {
     const back = vulnerable ? null : returnPath(bot, route)
     if (!vulnerable && !back) return st.openShaftRefused ? cancel() : false
     c = st.cover = { route, returnPath: back, project: ctx.castle.fleetId }
-    st.perched = st.pillared = false
-    st.pillarAt = null
+    st.perched = false
+    st.pillared = !!st.lostPerch
+    if (!st.lostPerch) st.pillarAt = null
   }
   const index = c.route.findIndex(p => T.same(p, feet))
   if (!roof(bot, c.route.at(-1))) return cancel()
@@ -137,6 +164,9 @@ function tick(bot, ctx, vulnerable, state) {
     return cancel()
   }
   c.settleUntil = null
+  // Follow verified steps, so a cancelled walk retains a displacement
+  // anchor without mistaking the walk itself for a knockback.
+  if (st.lostPerch) st.pillarAt = { x: bot.entity.position.x, z: bot.entity.position.z }
   const rest = c.route = c.route.slice(index)
   if (T.routeObstruction(bot, rest) || rest.some((p, i) => i && !T.stepClear(bot, rest[i - 1], p))) return cancel()
   if (rest.length === 1) {
@@ -152,4 +182,4 @@ function tick(bot, ctx, vulnerable, state) {
   return 'roof-walk'
 }
 
-module.exports = { tick, release, sheltered }
+module.exports = { tick, release, sheltered, RETRY_MS }
