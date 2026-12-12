@@ -144,7 +144,7 @@ function planDown(bot, ctx, feet) {
 
 function fleetCastleWork(ctx) {
   return !!(ctx?.castle?.fleetProject && ctx.castle.site && !ctx.castle.parked && ctx.castle.phase !== 'complete' &&
-    require('./behaviours/packroom').ordinaryStorageWork(ctx) && !(ctx.home?.ownerRequestedBuild && !ctx.home.built))
+    require('./behaviours/packroom').ordinaryStorageWork(ctx, true) && !(ctx.home?.ownerRequestedBuild && !ctx.home.built))
 }
 function cage(bot, f) {
   const rows = []
