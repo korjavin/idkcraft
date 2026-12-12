@@ -17,7 +17,7 @@ const reach = require('./reach')
 
 const SCAFFOLD = /^(dirt|coarse_dirt|cobblestone|cobbled_deepslate|netherrack|stone|andesite|diorite|granite|tuff|deepslate|[a-z_]+_planks)$/
 // Steps whose placements are the work itself (blueprints, fills, torches, chests).
-const BUILD_STEPS = new Set(['castle', 'build', 'farmbuild', 'flat', 'fun', 'light', 'beds', 'sitebed', 'stockpile', 'heal'])
+const BUILD_STEPS = new Set(['castle', 'build', 'farmbuild', 'flat', 'fun', 'light', 'beds', 'sitebed', 'stockpile'])
 const MAX = 500
 const LEFT_MS = 30 * 1000 // left behind: due once this old and the bot walked off
 const LEFT_DIST = 5
@@ -97,6 +97,7 @@ function onBlockUpdate(bot, ctx, oldB, newB, now = Date.now()) {
   }
   const reason = towerAccess ? 'lighthouse-access' : tempReason(ctx)
   if (!reason || planned(ctx, pos, newB.name, reason)) return
+  if (ctx.step === 'heal' && ctx.heal && ctx.heal.fill && ctx.heal.fill.has(k)) return // mhv0.2: a scar fill, not scaffold
   if (list.length >= MAX) list.shift()
   if (list !== ctx.litter) ctx.litter = list
   list.push({ ...pos, name: newB.name, dim, reason, t: now })

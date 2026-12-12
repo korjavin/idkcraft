@@ -240,7 +240,8 @@
   },
   "buildCellsInFlight": {
     "writers": [
-      "src/behaviours/build.js"
+      "src/behaviours/build.js",
+      "src/behaviours/heal.js"
     ],
     "owner": "src/behaviours/build.js"
   },
@@ -2301,7 +2302,8 @@
     "writers": [
       "src/behaviours/tidy.js",
       "src/behaviours/castle.js",
-      "src/task.js"
+      "src/task.js",
+      "src/behaviours/heal.js"
     ],
     "owner": "src/behaviours/castle.js"
   },

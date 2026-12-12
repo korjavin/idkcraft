@@ -118,6 +118,22 @@ test('top cells wait when no dirt; lower cells still filled', async () => {
   assert.ok(w.ctx.scars.every((e) => e.y === 63))
 })
 
+test('a batch never exceeds the remaining budget; a blocked group yields to the next', async () => {
+  const w = world()
+  w.ctx.heal = { gen: 1, t0: Date.now(), placed: heal.MAX_PLACED - 5, why: null, ended: false }
+  await tick(w)
+  assert.equal(w.batches[0].length, 5)
+  const v = world()
+  v.ctx.scars.push({ x: 30, y: 63, z: 30, dim: 'overworld', name: 'grass_block', cause: 'dig', t: Date.now() + OLD })
+  v.blocks.set(v.k(30, 63, 30), 'air')
+  v.bot.entity.position = new Vec3(1.5, 64, 7.5) // pit nearest
+  v.bot.players.P = { username: 'P', entity: { position: new Vec3(1.5, 62, 1.5) } } // stands in the pit
+  for (const y of [62, 63]) for (let x = 0; x < 3; x++) for (let z = 0; z < 3; z++) v.blocks.set(v.k(x, y, z), 'air')
+  v.ctx.scars = v.ctx.scars.filter((e) => e.y === 63 || e.x === 30) // pit top layer has no floor now
+  await tick(v)
+  assert.equal(v.blocks.get(v.k(30, 63, 30)), 'dirt')
+})
+
 test('the placement budget ends the step', async () => {
   const w = world()
   w.ctx.heal = { gen: 1, t0: Date.now(), placed: heal.MAX_PLACED, why: null, ended: false }

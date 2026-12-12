@@ -66,7 +66,7 @@ function topBlock(bot, e, s) {
   }
   const own = DIRTY.has(e.name) ? 'dirt' : STONE.has(e.name) ? 'stone' : e.name
   const fam = Object.keys(tally).sort((a, b) => tally[b] - tally[a])[0] || own
-  const want = fam === 'dirt' ? ['grass_block', 'dirt'] : fam === 'stone' ? ['stone', 'cobblestone'] : [fam]
+  const want = fam === 'dirt' ? ['grass_block', 'dirt'] : fam === 'stone' ? ['stone', 'cobblestone', 'deepslate', 'cobbled_deepslate'] : [fam]
   const n = want.find((w) => can(s, w))
   return n ? take(s, n) : null
 }
@@ -89,12 +89,21 @@ function strike(ctx, e, why) {
   drop(ctx, e, 'retired')
 }
 
-// Re-verified cells of the nearest due group, bottom-up, each with a block.
-function plan(bot, ctx, h) {
+// Re-verified cells of the nearest fillable due group, bottom-up, each with a block.
+function plan(bot, ctx, h, cap) {
   const due = scars.due(bot, ctx).filter((e) => (e.fails || 0) < MAX_FAILS)
-  if (!due.length) return null
-  const c0 = due[0]
-  const group = due.filter((e) => Math.hypot(e.x - c0.x, e.y - c0.y, e.z - c0.z) <= BATCH_R).sort((a, b) => a.y - b.y)
+  const seen = new Set()
+  for (const c0 of due) {
+    if (seen.has(c0)) continue
+    const group = due.filter((e) => !seen.has(e) && Math.hypot(e.x - c0.x, e.y - c0.y, e.z - c0.z) <= BATCH_R).sort((a, b) => a.y - b.y)
+    for (const e of group) seen.add(e)
+    const cells = planGroup(bot, ctx, h, group)
+    if (cells.length) return cells.slice(0, cap) // bottom-up prefix keeps every floor
+  }
+  return null
+}
+
+function planGroup(bot, ctx, h, group) {
   const flat = require('./flat')
   const occ = require('../cell-occupancy')
   const litter = require('../litter')
@@ -120,7 +129,7 @@ function plan(bot, ctx, h) {
     ok.add(k(e.x, e.y, e.z))
     cells.push({ e, block })
   }
-  return cells.length ? cells : null
+  return cells
 }
 
 function finish(bot, ctx, h, gen, why) {
@@ -135,9 +144,10 @@ function heal(bot, ctx) {
   const now = Date.now()
   const h = ctx.heal && ctx.heal.gen === gen ? ctx.heal : (ctx.heal = { gen, t0: now, placed: 0, why: null, ended: false })
   if (h.ended || ctx.buildCellsInFlight) return
-  if (h.placed >= MAX_PLACED || now - h.t0 >= MAX_MS) { h.ended = true; return finish(bot, ctx, h, gen, 'budget') }
-  const cells = plan(bot, ctx, h)
+  if (h.stop || h.placed >= MAX_PLACED || now - h.t0 >= MAX_MS) { h.ended = true; return finish(bot, ctx, h, gen, h.stop ? h.why : 'budget') }
+  const cells = plan(bot, ctx, h, MAX_PLACED - h.placed)
   if (!cells) { h.ended = true; return finish(bot, ctx, h, gen, h.why || '-') }
+  h.fill = new Set(cells.map(({ e }) => `${e.x},${e.y},${e.z}`)) // litter.js: fills are not scaffold
   if (!said) {
     said = true
     try { bot.chat('on my own: filling holes near the castle') } catch (_) { /* chat best-effort */ }
@@ -157,12 +167,20 @@ function heal(bot, ctx) {
   }
   ctx.buildCellsInFlight = true
   try {
+    // Only an attempted batch strikes (refused on resolve, or the stall
+    // watchdog); busy/bridge errors end the step without a strike.
     bot.buildCells('heal', origin, wire).then(() => settle(null), (err) => {
-      if (err && err.message === 'build-preempted') { ctx.buildCellsInFlight = false; return }
-      settle((err && err.message) || 'build-failed')
+      const why = (err && err.message) || 'build-failed'
+      if (why === 'build-preempted') { ctx.buildCellsInFlight = false; return }
+      if (why === 'build-stall') return settle(why)
+      ctx.buildCellsInFlight = false
+      h.why = why
+      h.stop = true // end the step next tick
     })
   } catch (err) {
-    settle('build-failed')
+    ctx.buildCellsInFlight = false
+    h.why = 'build-failed'
+    h.stop = true
   }
 }
 
