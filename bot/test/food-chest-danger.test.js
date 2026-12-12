@@ -6,6 +6,7 @@ const Vec3 = require('vec3')
 const { BaritoneBot } = require('../src/bridge')
 const { FakeTransport } = require('../src/bridge/transport')
 const { createTicker } = require('../src/index')
+const { stepDone } = require('../src/step')
 const food = require('../src/behaviours/food-recovery')
 
 async function world(t) {
@@ -45,6 +46,39 @@ it('combat then flee replace a repeated walk with a different chest on the next 
   assert.equal((await ticker.tick()).decision.action, 'foodRecovery')
   assert.equal(bot.pathfinder.goal.x, far.x)
   assert.ok(!ctx.foodRecoveryFails && !ctx.foodRecoveryRetryAt && !near.failAt)
+})
+
+it('two hostile daytime returns divert the food walk without a stock strike', async t => {
+  const { bot, ctx, ticker, near, far, advance } = await world(t)
+  bot.health = 13.5
+  bot.food = 15
+  ctx.home = { built: true, site: bot.entity.position.offset(-40, 0, 0) }
+  for (let i = 0; i < 2; i++) {
+    assert.equal((await ticker.tick()).decision.action, 'foodRecovery')
+    assert.equal(bot.pathfinder.goal.x, near.x)
+    // Baritone mob snapshots (src/bridge/entities.js), beyond immediate combat.
+    for (const id of [14, 15]) {
+      bot.entities[id] = { id, name: 'zombie', type: 'mob', position: bot.entity.position.offset(0, 0, id), height: 1.8 }
+    }
+    assert.equal((await ticker.tick()).decision.action, 'gohome')
+    bot.entities = {}
+    advance(15000)
+    stepDone(ctx)
+  }
+  assert.equal((await ticker.tick()).decision.action, 'foodRecovery')
+  assert.equal(bot.pathfinder.goal.x, far.x)
+  assert.ok(!ctx.foodRecoveryFails && !ctx.foodRecoveryRetryAt && !near.failAt)
+})
+
+it('early dusk sends the bot home without counting an interrupted food walk', async t => {
+  const { bot, ctx, ticker, near } = await world(t)
+  ctx.home = { built: true, site: bot.entity.position.offset(-120, 0, 0) }
+  assert.equal((await ticker.tick()).decision.action, 'foodRecovery')
+  assert.equal(bot.pathfinder.goal.x, near.x)
+  bot.time.timeOfDay = 10800
+  assert.equal((await ticker.tick()).decision.action, 'gohome')
+  assert.equal(ctx.foodRecovery.valid, false)
+  assert.ok(!ctx.foodChestDanger?.size)
 })
 
 it('a contested sole chest yields to a hunt without marking all chests dry', async t => {
