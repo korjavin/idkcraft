@@ -148,7 +148,9 @@ function acquire(bot, ctx, item, n, path = [], alts = [item], construction = fal
   if (held >= n) return 'done'
   if (path.length > S.DEPTH) return `failed:deep-${item}`
   // Owner rule: any step may draw from shared chests (the bootstrap chest slot stays free).
-  if (chests && typeof bot.openChest === 'function' && !require('./packroom').slotReserved(bot, ctx)) {
+  // A bring's acquire phase already ran its own chest rung (pickChest/bankForBring).
+  // A full pack goes to capacity banking first (non-construction keeps its pack-full path).
+  if (chests && !(ctx.bring && ctx.bring.phase === 'acquire') && (construction || room(bot) > 0) && typeof bot.openChest === 'function' && (construction || !require('./packroom').slotReserved(bot, ctx))) {
     const chest = fromChest(bot, ctx, alts, n, { construction, singleVariant: one })
     if (chest !== 'none') return chest
   }

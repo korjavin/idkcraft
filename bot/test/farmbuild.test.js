@@ -690,6 +690,32 @@ describe('farm crop cycle and building blocks (qphv.2)', () => {
     assert.notEqual(r, 'done')
   })
 
+  it('the reserved bootstrap slot blocks ordinary chest draws, never construction (92rs)', async (t) => {
+    const packroom = require('../src/behaviours/packroom')
+    t.mock.method(packroom, 'slotReserved', () => true)
+    const mk = () => {
+      const w = world()
+      w.set(2, 64, 0, 'chest')
+      const bot = mockBot(w)
+      const items = []
+      bot.inventory.items = () => items
+      const stock = [{ name: 'cobblestone', count: 10, type: 9 }]
+      bot.openChest = async () => ({
+        containerItems: () => stock,
+        withdraw: async (type, meta, n) => { items.push({ name: 'cobblestone', count: n }); stock[0].count -= n },
+        close: async () => {},
+      })
+      return { bot, items, ctx: { chests: [{ x: 2, y: 64, z: 0 }] } }
+    }
+    const ord = mk()
+    await quiet(async () => { for (let t = 0; t < 5; t++) { acquire(ord.bot, ord.ctx, 'cobblestone', 3); await tick() } })
+    assert.equal(ord.items.length, 0, 'ordinary step keeps the reserved slot free')
+    const b = mk()
+    let r
+    await quiet(async () => { for (let t = 0; t < 10 && r !== 'done'; t++) { r = acquire(b.bot, b.ctx, 'cobblestone', 3, [], ['cobblestone'], true); await tick() } })
+    assert.equal(r, 'done', 'construction still draws its materials')
+  })
+
   it('guards laid farm cells from other steps, not the empty ones', () => {
     const fb = { site: { x: 0, y: 64, z: 0 } }
     const ctx = { farmBuild: fb }
