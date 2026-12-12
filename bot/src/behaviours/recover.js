@@ -18,6 +18,7 @@
 const { Vec3 } = require('vec3')
 const { goals } = require('mineflayer-pathfinder')
 const { countItems } = require('../perception')
+const { cellOccupied, cellOccupiedByMob } = require('../cell-occupancy')
 const metrics = require('../metrics')
 const danger = require('../danger')
 const doors = require('../doors')
@@ -740,9 +741,8 @@ function towerFoothold(bot, ctx) {
       Math.hypot(v.x, v.y, v.z) > TOWER_HOVER_SPEED || lavaNearAt(bot)) return null
   const bp = botPos(bot)
   const pos = new Vec3(Math.floor(bp.x), Math.floor(bp.y) - 1, Math.floor(bp.z))
-  const flat = require('./flat')
-  if (pillarProtected(ctx, pos) || litter.planned(ctx, pos, null, 'lighthouse-access') || flat.cellOccupied(bot, pos.x, pos.y, pos.z) ||
-      flat.cellOccupiedByMob(bot, pos.x, pos.y, pos.z)) return null
+  if (pillarProtected(ctx, pos) || litter.planned(ctx, pos, null, 'lighthouse-access') || cellOccupied(bot, pos.x, pos.y, pos.z) ||
+      cellOccupiedByMob(bot, pos.x, pos.y, pos.z)) return null
   for (const [dx, dy, dz] of [[0, -1, 0], ...SIDES.map(([x, z]) => [x, 0, z])]) {
     const ref = cellAt(bot, dx, dy - 1, dz)
     if (!ref || ref.boundingBox !== 'block' || isInteractRef(ref.name)) continue
