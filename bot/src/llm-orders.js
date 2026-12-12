@@ -1417,6 +1417,12 @@ function tick(bot, ctx, now = Date.now()) {
   // Left the step and it had finished between two reads.
   if (c.seen && isFinished(c.status)) return c.status === 'done' ? doneStep() : retryStep(c.status)
   if (nightHold(bot, ctx)) {
+    // dayReturn emits survival/hostiles only by day. Count each interrupted
+    // run once, before the hold clears seen, and let the whole retreat finish.
+    if (c.seen && o.choose && !o.explicit && s.step === 'stockpile' && process.env.BOT_BODY === 'baritone' &&
+        ctx.step === 'gohome' && ctx.stepPick?.source === 'survival' && ctx.stepPick.why === 'hostiles') {
+      c.hostileReturns = (c.hostileReturns || 0) + 1
+    }
     // Held: no pin (a pending one is withdrawn so the night step wins), no
     // miss, no deadline; the step re-pins when the night ends.
     if (ctx.taskPlanStep === s.step) ctx.taskPlanStep = null
@@ -1426,6 +1432,9 @@ function tick(bot, ctx, now = Date.now()) {
     return
   }
   if (c.held) {
+    // One retry. Treat a second retreat as final for this plan so finishing
+    // the next step cannot immediately re-queue the same trip.
+    if (c.hostileReturns >= 2) return skipStep(bot, ctx, o, { ...s, recheck: true }, 'failed:hostile-returns')
     if (o.choose && !candidateFeasible(bot, ctx, s)) return skipStep(bot, ctx, o, s, missWhy(bot, ctx, o, s) || 'failed:not possible now')
     c.held = false
     c.at = now
