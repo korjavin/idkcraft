@@ -134,4 +134,28 @@ it('h0lo.59: a crop dug by food recovery is replanted on its farmland', async ()
   assert.deepEqual(planted, [soil])
 })
 
-it('farm.nearestBlock is exported', () => assert.equal(typeof farm.nearestBlock, 'function'))
+it('h0lo.90: full health with food to spare does not start a hungry run', () => {
+  blocks = [blk('oak_leaves', 2)]
+  const bot = mkBot(); bot.food = 16
+  assert.equal(fr.available(bot, { work: true }, facts), false)
+  bot.food = 13
+  assert.equal(fr.available(bot, { work: true }, facts), true)
+})
+
+it('h0lo.90: crop and plant alternating do not lift the cooldown after both struck', () => {
+  const crop = { name: 'wheat', position: { x: 2, y: 64, z: 1 }, getProperties: () => ({ age: 7 }) }
+  blocks = [crop]
+  const bot = mkBot(); bot.registry.blocksByName.wheat = { id: 9 }
+  const ctx = { work: true, step: 'foodRecovery' }
+  assert.equal(fr.available(bot, ctx, facts), true)
+  fr.run(bot, ctx); fr.invalidate(ctx) // struck with sig [crop]
+  blocks = [blk('oak_leaves', 3)]
+  assert.equal(fr.available(bot, ctx, facts), true, 'a new kind lifts once')
+  fr.run(bot, ctx); fr.invalidate(ctx) // struck with plant
+  blocks = [crop]
+  assert.equal(fr.available(bot, ctx, facts), false, 'crop again is no new source')
+  blocks = [blk('oak_leaves', 3)]
+  assert.equal(fr.available(bot, ctx, facts), false, 'plant again is no new source')
+})
+
+it('farm.nearestBlock is exported',() => assert.equal(typeof farm.nearestBlock, 'function'))
