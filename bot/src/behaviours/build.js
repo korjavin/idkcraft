@@ -967,7 +967,7 @@ function noteBatchMisses(bot, ctx, home, batch) {
 }
 function builderBatch(bot, ctx) {
   if (ctx.buildCellsInFlight) return true
-  if (ctx.houseBatchOff > Date.now()) return false
+  if (ctx.buildBatchOff > Date.now()) return false
   const batch = builderCells(bot, ctx.home, ctx.buildSkip)
   if (!batch) return false
   ctx.buildCellsInFlight = true
@@ -993,7 +993,7 @@ function builderBatch(bot, ctx) {
         // planks, builder nopath, 14 timeouts/h): like castle's BATCH_OFF,
         // the per-cell path places from where it stands for a spell.
         if (err && err.message === 'build-stall' && err.nopath && gen === stepGen(ctx)) {
-          ctx.houseBatchOff = Date.now() + HOUSE_BATCH_OFF_MS
+          ctx.buildBatchOff = Date.now() + HOUSE_BATCH_OFF_MS
           try { console.log(`build builder house: nopath, per-cell for ${HOUSE_BATCH_OFF_MS / 60000} min`) } catch (_) { /* log best-effort */ }
           return
         }
@@ -1234,6 +1234,7 @@ function build(bot, ctx, target, state, acquireMaterial) {
     ctx.buildSkipAt = {}
     ctx.buildSkipRetry = null
     ctx.buildBatchStrikes = {} // a new site re-arms strike-back (round-2 core-2)
+    ctx.buildBatchOff = 0 // ...and the builder batch (rw4.21)
     ctx.buildFails = 0
     ctx.buildFailIdx = -1
     ctx.buildFarIdx = -1

@@ -189,7 +189,7 @@ describe('house builder branch (idkcraft-neuc.54)', () => {
     const ctx = freshCtx()
     await run(bot, ctx, 200)
     assert.equal(bot.calls.builds.length, 1, 'no re-batch inside the per-cell spell')
-    assert.ok(ctx.houseBatchOff > Date.now())
+    assert.ok(ctx.buildBatchOff > Date.now())
     assert.ok(bot.calls.places.includes('oak_planks'), 'per-cell path lays planks')
     assert.equal(ctx.stepStatus, 'done')
   })

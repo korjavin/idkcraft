@@ -437,9 +437,10 @@
     ],
     "owner": "src/behaviours/stockpile.js"
   },
-  "houseBatchOff": {
+  "buildBatchOff": {
     "writers": [
-      "src/behaviours/build.js"
+      "src/behaviours/build.js",
+      "src/orders.js"
     ],
     "owner": "src/behaviours/build.js"
   },
