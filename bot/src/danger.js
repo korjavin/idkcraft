@@ -196,6 +196,7 @@ const CLUSTER_HOSTILES = 4
 const CLUSTER_MS = 3 * 60 * 1000
 const CLUSTER_SIGHT_MS = 10_000
 const clusters = new WeakMap()
+const safetyGoals = new WeakSet()
 
 // Owner navigation can take a different route deliberately. Self-bring
 // orders belong to the same guard as the work step that opened them.
@@ -206,35 +207,38 @@ function autonomousWork(ctx) {
 
 function clusterAt(ctx, p, now = Date.now()) {
   if (!p) return null
-  return clusters.get(ctx)?.areas.find((s) => s.until > now && Math.hypot(s.x - p.x, s.z - p.z) <= MOB_RADIUS) || null
+  const state = clusters.get(ctx)
+  return state?.areas.find((s) => s.dimension === state.bot.game?.dimension &&
+    s.until > now && Math.hypot(s.x - p.x, s.z - p.z) <= MOB_RADIUS) || null
 }
 
 function noteCluster(bot, ctx, hostiles, now, death = false) {
   const p = feetOf(bot)
   if (!ctx || !p) return null
   let state = clusters.get(ctx)
+  const dimension = bot.game?.dimension
   if (hostiles >= CLUSTER_HOSTILES) {
-    if (!state) clusters.set(ctx, state = { areas: [], safetyGoals: new WeakSet() })
-    state.sighting = { x: p.x, y: p.y, z: p.z, at: now }
+    if (!state) clusters.set(ctx, state = { bot, areas: [] })
+    state.sighting = { x: p.x, y: p.y, z: p.z, at: now, dimension }
   } else {
     // At death the server may have removed some or all of the mob entities.
     const seen = state?.sighting
-    if (!death || !seen || now - seen.at > CLUSTER_SIGHT_MS ||
+    if (!death || !seen || seen.dimension !== dimension || now - seen.at > CLUSTER_SIGHT_MS ||
         Math.hypot(p.x - seen.x, p.y - seen.y, p.z - seen.z) > LOOP_RADIUS) return null
   }
   if (death) state.sighting = null
   else if (ctx.paused || !(bot.health > 0 && bot.health < 6)) return null
   const active = clusterAt(ctx, p, now)
   if (active && !death) return null
-  state.areas = state.areas.filter((s) => s.until > now && Math.hypot(s.x - p.x, s.z - p.z) >= 1).slice(-3)
-  const area = { x: p.x, z: p.z, until: now + CLUSTER_MS }
+  state.areas = state.areas.filter((s) => s.until > now && (s.dimension !== dimension || Math.hypot(s.x - p.x, s.z - p.z) >= 1)).slice(-3)
+  const area = { x: p.x, z: p.z, dimension, until: now + CLUSTER_MS }
   state.areas.push(area)
   guardGoals(bot, ctx)
   if (!state.guardsNative) {
     guardNativeWork(bot, ctx)
     state.guardsNative = true
   }
-  if (autonomousWork(ctx)) {
+  if (autonomousWork(ctx) && (death || !safetyGoal(bot))) {
     if (bot.pathfinder?.goal) bot.pathfinder.setGoal(null)
     bot.clearControlStates?.()
     stopNativeWork(bot)
@@ -274,11 +278,18 @@ function guardNativeWork(bot, ctx) {
   }
 }
 
-function safetyWalk(ctx, fn) {
+function safetyGoal(bot) { return safetyGoals.has(bot.pathfinder?.goal) }
+
+function safetyWalk(bot, ctx, fn) {
   const state = clusters.get(ctx)
-  if (!state || state.safety) return fn()
-  state.safety = true
-  try { return fn() } finally { state.safety = false }
+  if (state?.safety) return fn()
+  const before = bot.pathfinder?.goal
+  if (state) state.safety = true
+  try { return fn() } finally {
+    if (state) state.safety = false
+    const goal = bot.pathfinder?.goal
+    if (goal && typeof goal === 'object' && goal !== before) safetyGoals.add(goal)
+  }
 }
 
 function clusterGoal(ctx, goal, now) {
@@ -300,16 +311,16 @@ function clusterTick(bot, ctx, now) {
   const state = clusters.get(ctx)
   if (!state) return null
   const pf = bot.pathfinder
-  if (state.retryAt && state.retryAt <= now) {
+  if (state.retry && (state.retry.until <= now || state.retry.dimension !== bot.game?.dimension)) {
     if (!pf?.goal && autonomousWork(ctx)) ctx.lastGoalKey = ''
-    state.retryAt = 0
+    state.retry = null
   }
   if (!autonomousWork(ctx)) return null
   const here = clusterAt(ctx, feetOf(bot), now)
   const goal = pf?.goal
-  const stopped = goal && !state.safetyGoals.has(goal) && clusterGoal(ctx, goal, now)
+  const stopped = goal && !safetyGoal(bot) && clusterGoal(ctx, goal, now)
   if (stopped) {
-    state.retryAt = stopped.until
+    state.retry = stopped
     pf.setGoal(null)
     ctx.lastGoalKey = ''
   }
@@ -390,7 +401,6 @@ function guardGoals(bot, ctx) {
   let said = 0
   pf.setGoal = (goal, ...rest) => {
     const state = clusters.get(ctx)
-    if (goal && typeof goal === 'object' && state?.safety) state.safetyGoals.add(goal)
     if (goal && state && !state.safety && autonomousWork(ctx)) {
       const held = clusterGoal(ctx, goal)
       if (held) {
@@ -399,7 +409,7 @@ function guardGoals(bot, ctx) {
           const safe = goal.goals.filter((member) => !clusterGoal(ctx, member))
           if (safe.length) return orig(new goal.constructor(safe), ...rest)
         }
-        state.retryAt = held.until
+        state.retry = held
         return pf.goal ? orig(null) : undefined
       }
     }
@@ -528,10 +538,10 @@ function wideSpots(ctx, t, feet, goal) {
   const state = clusters.get(ctx)
   if (state?.areas.length && !state.safety && autonomousWork(ctx)) {
     for (const s of state.areas) {
-      if (s.until > t) out.push({ x: s.x, z: s.z, lim: Math.min(MOB_RADIUS, ring(s, feet), ring(s, goal)) })
+      if (s.dimension === state.bot.game?.dimension && s.until > t) out.push({ x: s.x, z: s.z, lim: Math.min(MOB_RADIUS, ring(s, feet), ring(s, goal)) })
     }
   }
   return out
 }
 
-module.exports = { addPathCost, PATH_COST, WATER_BLOCKS, mark, near, covers, spots, prune, count, clear, markWaterDeath, markFallDeath, markMobDeath, noteDeath, loopAt, deathZone, ZONE_RADIUS, spotRadius, MAX_SPOTS, TTL_MS, AVOID_RADIUS, WATER_RADIUS, FALL_RADIUS, MOB_RADIUS, MAX_RADIUS, noteCluster, clusterAt, clusterTick, safetyWalk }
+module.exports = { addPathCost, PATH_COST, WATER_BLOCKS, mark, near, covers, spots, prune, count, clear, markWaterDeath, markFallDeath, markMobDeath, noteDeath, loopAt, deathZone, ZONE_RADIUS, spotRadius, MAX_SPOTS, TTL_MS, AVOID_RADIUS, WATER_RADIUS, FALL_RADIUS, MOB_RADIUS, MAX_RADIUS, noteCluster, clusterAt, clusterTick, safetyGoal, safetyWalk }

@@ -86,6 +86,7 @@ describe('hostile cluster work hold', () => {
     const ctx = bot._tickerCtx
     ctx.adoptDone = true
     bot.time = { timeOfDay: 6000 }
+    bot.game = { dimension: 'the_nether' }
     bot.entity.position = pos(40, 64, 0)
     bot.entities = cluster(40)
     await ticker.tick() // last live sighting has four hostiles
@@ -102,6 +103,10 @@ describe('hostile cluster work hold', () => {
     handleRespawn(bot, ticker)
     bot.pathfinder.setGoal(dangerousGoal)
     assert.equal(bot.pathfinder.goal, null, 'a stale work target in the unseen death area is held')
+    bot.game.dimension = 'overworld'
+    bot.pathfinder.setGoal(dangerousGoal)
+    assert.equal(bot.pathfinder.goal, dangerousGoal, 'matching positions in another dimension stay available')
+    bot.game.dimension = 'the_nether'
     const safeGoal = new goals.GoalXZ(12, 0)
     const choices = new goals.GoalCompositeAny([dangerousGoal, safeGoal])
     bot.pathfinder.setGoal(choices)
@@ -169,9 +174,20 @@ describe('hostile cluster work hold', () => {
     target.position = dangerPos
     danger.clusterTick(bot, ctx, Date.now())
     assert.equal(bot.pathfinder.goal, null)
-    danger.safetyWalk(ctx, () => bot.pathfinder.setGoal(dynamic, true))
+    danger.safetyWalk(bot, ctx, () => bot.pathfinder.setGoal(dynamic, true))
     danger.clusterTick(bot, ctx, Date.now())
     assert.equal(bot.pathfinder.goal, dynamic, 'the survival executor retains its goal')
+  })
+
+  it('arming at low HP preserves an already dispatched escape', () => {
+    const bot = mockBot()
+    const ctx = { work: true }
+    const escape = new goals.GoalXZ(25, 0)
+    danger.safetyWalk(bot, ctx, () => bot.pathfinder.setGoal(escape))
+    bot.health = 4
+    assert.ok(danger.noteCluster(bot, ctx, 4, Date.now()))
+    assert.equal(bot.pathfinder.goal, escape)
+    assert.ok(danger.safetyGoal(bot))
   })
 })
 
