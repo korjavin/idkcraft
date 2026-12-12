@@ -114,14 +114,39 @@ const IDLE_RUN_MS = 30000
 const IDLE_RUN_MOVE = 4 // blocks: water drift is not progress
 const IDLE_RUN_EXEMPT = new Set(['rest', 'stay', 'shelter'])
 function resetIdleRun(ctx) { ctx.idleRun = null }
+// h0lo.79: standing inside a reached goal (prod: castlefetch/gohome 'goal-idle:reached'
+// for minutes). The behaviour gets one tick after arrival to act; still standing
+// in the same reached goal on the next dispatch fails the step so decide re-picks.
+function reachedGoal(bot, pf, p) {
+  try {
+    const g = pf.goal
+    return !!g && !g.entity && typeof g.isEnd === 'function' && !!g.isEnd({ x: Math.floor(p.x), y: Math.floor(p.y), z: Math.floor(p.z) })
+  } catch (_) { return false }
+}
 function idleRunGuard(bot, ctx, now = Date.now(), onIdle) {
   try {
     const p = bot.entity && bot.entity.position
     const pf = bot.pathfinder
-    const idle = ctx.work && ctx.stepStatus === 'running' && ctx.step && !IDLE_RUN_EXEMPT.has(ctx.step) && p &&
-      pf && pf.goal == null && !(typeof pf.isMoving === 'function' && pf.isMoving()) &&
+    const still = ctx.work && ctx.stepStatus === 'running' && ctx.step && !IDLE_RUN_EXEMPT.has(ctx.step) && p &&
+      pf && !(typeof pf.isMoving === 'function' && pf.isMoving()) &&
       !ctx.idleWhy && !(ctx.step === 'castle' && ctx.castleFlight) && !bot.targetDigBlock && !bot.currentWindow && !bot._build && !bot._mine &&
       !(ctx.recovery && ctx.recovery.action)
+    // castle: its prep/place ops run between ticks in the reached stance (matrix prep rows; h0lo.78 owns it).
+    if (still && ctx.step !== 'castle' && !ctx.castleFetchInFlight && reachedGoal(bot, pf, p)) {
+      const q = ctx.reachedIdle
+      if (!q || q.step !== ctx.step || q.gen !== stepGen(ctx) || q.goal !== pf.goal) {
+        ctx.reachedIdle = { step: ctx.step, gen: stepGen(ctx), goal: pf.goal }
+        return false
+      }
+      ctx.reachedIdle = null
+      console.log(`idle running step=${ctx.step} in reached goal -> failed:goal-reached-idle`)
+      try { pf.setGoal(null) } catch (_) { /* goal clear best-effort */ }
+      ctx.lastGoalKey = ''
+      stepFailed(ctx, 'goal-reached-idle')
+      return true
+    }
+    ctx.reachedIdle = null
+    const idle = still && pf.goal == null
     const r = ctx.idleRun
     if (!idle) { resetIdleRun(ctx); return false }
     if (!r || r.step !== ctx.step || r.gen !== stepGen(ctx) || Math.hypot(p.x - r.x, p.y - r.y, p.z - r.z) > IDLE_RUN_MOVE) {

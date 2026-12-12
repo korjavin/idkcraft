@@ -29,3 +29,23 @@ test('a goal, motion, an own wait reason or an exempt step keep the step running
     assert.equal(b.ctx.stepStatus, 'running')
   }
 })
+
+test('h0lo.79: standing in a reached goal yields on the next tick; an unreached goal does not', () => {
+  const { bot, ctx } = rig()
+  let cleared = false
+  bot.pathfinder.goal = { isEnd: (p) => p.x === 0 && p.z === 0 }
+  bot.pathfinder.setGoal = (g) => { if (g == null) cleared = true; bot.pathfinder.goal = g }
+  assert.equal(idleRunGuard(bot, ctx, 0), false) // arrival tick: the behaviour acts
+  assert.equal(idleRunGuard(bot, ctx, 1000), true)
+  assert.equal(ctx.stepStatus, 'failed:goal-reached-idle')
+  assert.equal(cleared, true)
+  const b = rig()
+  b.bot.pathfinder.goal = { isEnd: () => false }
+  for (let t = 0; t < IDLE_RUN_MS; t += 1000) idleRunGuard(b.bot, b.ctx, t)
+  assert.equal(b.ctx.stepStatus, 'running')
+  const w = rig()
+  w.bot.pathfinder.goal = { isEnd: () => true }
+  w.bot.targetDigBlock = { name: 'stone' } // a reasoned wait in the goal keeps it
+  for (let t = 0; t < 5000; t += 1000) idleRunGuard(w.bot, w.ctx, t)
+  assert.equal(w.ctx.stepStatus, 'running')
+})
