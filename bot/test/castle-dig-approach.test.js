@@ -75,11 +75,11 @@ describe('castle dig-approach for unreachable cells', () => {
     const { PLACE_REACH } = require('../src/behaviours/build')
     const now = Date.now()
     t.mock.timers.enable({ apis: ['setTimeout'] })
-    function run(kind, interval, rise = 0, offset = 4) {
+    function run(kind, interval, rise = 0, offset = 4, roof = false) {
       const site = { ...SITE, x: SITE.x - 1, z: SITE.z - 1 }
       const st = { site, rot: 0, blueprintVersion: kind === 'stone' ? V : blueprint.lighthouseVersion(90), blocked: {}, fleetProject: true, phase: 'body' }
       const cell = { x: SITE.x + offset, y: SITE.y + 6, z: SITE.z + 1, kind, idx: 9 }
-      const { bot, controls, dug, world } = stepBot()
+      const { bot, controls, dug, world } = stepBot(null, p => p.y < SITE.y || (roof && p.y === SITE.y + 3 && p.x === SITE.x && p.z === SITE.z))
       bot.entity.onGround = true
       bot.inventory.items = () => [{ name: 'oak_planks', count: 32 }, { name: 'cobblestone', count: 32 }]
       const ctx = { castle: st, step: 'castle' }
@@ -104,6 +104,8 @@ describe('castle dig-approach for unreachable cells', () => {
     assert.ok(!run('red_stripe', 2000).controls.jump)
     assert.ok(!run('red_stripe', slow, 1).controls.jump)
     assert.ok(!run('red_stripe', slow, 0, 7).controls.jump)
+    const covered = run('red_stripe', slow, 0, 4, true)
+    assert.ok(!covered.controls.jump && !covered.ctx.castleFar.col, 'a roof keeps the original retry schedule')
     const { bot, ctx, cell, controls, world, dug } = run('red_stripe', slow)
     assert.ok(controls.jump, 'jump before a third slow verdict would outlast the hold')
     // bridge/interact.js verifies canPlace at dispatch after equipping the item.
