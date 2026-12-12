@@ -485,6 +485,7 @@ function clearStuck(ctx) {
     if (rec && rec.action === 'water_up' && rec.st && rec.st.sources && rec.st.sources.length > 0) {
       console.log(`recover action=water_up outcome=dropped phase=${rec.st.phase || '?'} sources=${rec.st.sources.length} reason=order`)
     }
+    if (rec?.action === 'bank_step') rec.st?.stop?.()
   } catch (_) { /* log best-effort */ }
   ctx.stuck = null
   ctx.recovery = null

@@ -3129,6 +3129,7 @@ async function decide(bot, ctx, state, target, local = null) {
     const outcome = rec.status
     const source = rec.source || 'fsm'
     rec.last = { action: prev, outcome }
+    if (prev === 'bank_step' && rec.st?.edited) rec.bankEdited = true
     if (rec.st?.air) rec.towerFootholdTried = true
     // vhlb.4: the episode's attempts ring for plan() (bounded by MAX_FAILS + REPEATS chains).
     if (!Array.isArray(rec.tries)) rec.tries = []
@@ -3274,6 +3275,7 @@ async function decide(bot, ctx, state, target, local = null) {
   const names = RECOVER_ORDER.filter((n) => {
     if (airAction && n !== airAction) return false
     if (local && (!NO_EDIT_RECOVER.has(n) || local.attempts.has(n))) return false
+    if (rec.bankEdited && n !== 'wait' && n !== 'call_player' && !NO_EDIT_RECOVER.has(n)) return false
     try { return RECOVER_MENU[n].feasible(facts, ctx) } catch (_) { return false }
   })
   try { logMenuDeadEnds(ctx, facts) } catch (_) { /* log best-effort */ }

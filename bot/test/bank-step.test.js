@@ -19,6 +19,7 @@ function fixture(native = false) {
     const position = new Vec3(x, y, z)
     cells.set(String(position), { position, name, stateId: cells.size + 1, boundingBox: name === 'water' || name === 'air' ? 'empty' : 'block' })
   }
+  block(-1, 64, 0, 'water')
   block(0, 64, 0, 'water')
   block(1, 64, 0, 'stone')
   if (native) {
@@ -72,6 +73,7 @@ it('raises a stalled water approach, backs off and places one owned ladder', asy
   process.env.BOT_BODY = 'mineflayer'
   t.after(() => { if (old == null) delete process.env.BOT_BODY; else process.env.BOT_BODY = old })
   const { bot, ctx, edits, inputs } = fixture()
+  assert.equal(findBankStep(bot, ctx, new goals.GoalXZ(5, 0)), null)
   trackPlaced(bot, ctx)
   for (let tick = 0; tick < 5; tick++) stuck.update(bot, ctx)
   assert.equal(ctx.stuck, undefined)
@@ -94,15 +96,31 @@ it('offers a guarded native dig only for the upper soil lip of a two-block bank'
   process.env.BOT_BODY = 'baritone'
   t.after(() => { if (old == null) delete process.env.BOT_BODY; else process.env.BOT_BODY = old })
   const { bot, ctx, goal, block, edits } = fixture(true)
+  ctx.unstickNoEdit = true
+  assert.equal(findBankStep(bot, ctx, goal), null)
+  ctx.unstickNoEdit = false
+  bot.oxygenLevel = 10
+  assert.equal(findBankStep(bot, ctx, goal), null)
+  bot.oxygenLevel = 20
   block(1, 65, 0, 'chest')
   assert.equal(findBankStep(bot, ctx, goal), null)
   block(1, 65, 0, 'air')
   assert.equal(findBankStep(bot, ctx, goal), null)
   block(1, 65, 0, 'dirt')
+  block(1, 65, 1, 'lava')
+  assert.equal(findBankStep(bot, ctx, goal), null)
+  block(1, 65, 1, 'air')
   ctx.home = { site: { x: 1, y: 64, z: 0 }, interior: { min: new Vec3(1, 64, 0), max: new Vec3(3, 67, 2) } }
   assert.equal(findBankStep(bot, ctx, goal), null)
   delete ctx.home
+  ctx.farmBuild = { site: new Vec3(-17, 64, 0) }
+  assert.equal(findBankStep(bot, ctx, goal), null)
+  delete ctx.farmBuild
   assert.equal(findBankStep(bot, ctx, goal)?.kind, 'dig')
+  block(0, 63, 0, 'water')
+  bot.entity.position.y = 63.8
+  bot.entity.isInWater = false // the loaded water column still anchors the surface
+  assert.equal(findBankStep(bot, ctx, goal)?.bank.y, 64)
   ctx.stuck = { goal }
   ctx.recovery = { action: 'bank_step' }
   assert.equal(bankStepRun(bot, ctx), 'running')
@@ -149,4 +167,57 @@ it('aborts only its own in-flight native dig when the body changes owner', async
   await flush()
   assert.equal(aborted, 1)
   assert.equal(inputs.size, 0)
+})
+
+it('releases the back-off key when the order clears recovery', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const old = process.env.BOT_BODY
+  process.env.BOT_BODY = 'mineflayer'
+  t.after(() => { if (old == null) delete process.env.BOT_BODY; else process.env.BOT_BODY = old })
+  const { bot, ctx, goal, inputs, edits } = fixture()
+  bot.setControlState = (key, enabled) => inputs.set(key, enabled)
+  ctx.stuck = { goal }
+  ctx.recovery = { action: 'bank_step' }
+  assert.equal(bankStepRun(bot, ctx), 'running')
+  await flush()
+  assert.equal(inputs.get('back'), true)
+  stuck.clearStuck(ctx)
+  assert.equal(inputs.get('back'), false)
+  t.mock.timers.tick(100)
+  await flush()
+  assert.deepEqual(edits, [])
+})
+
+it('releases the bank drive when the same owner changes step generation', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const old = process.env.BOT_BODY
+  process.env.BOT_BODY = 'baritone'
+  t.after(() => { if (old == null) delete process.env.BOT_BODY; else process.env.BOT_BODY = old })
+  const { bot, ctx, goal, inputs } = fixture(true)
+  bot.setControlState = (key, enabled) => inputs.set(key, enabled)
+  ctx.stuck = { goal }
+  ctx.recovery = { action: 'bank_step' }
+  assert.equal(bankStepRun(bot, ctx), 'running')
+  await flush()
+  t.mock.timers.tick(100)
+  await flush()
+  assert.equal(inputs.get('jump'), true)
+  assert.equal(inputs.get('forward'), true)
+  require('../src/step').nextStepGen(ctx)
+  t.mock.timers.tick(100)
+  await flush()
+  assert.equal(inputs.get('jump'), false)
+  assert.equal(inputs.get('forward'), false)
+})
+
+it('keeps the rest of the recovery episode edit-free after a bank click', async t => {
+  const old = process.env.BOT_BODY
+  process.env.BOT_BODY = 'baritone'
+  t.after(() => { if (old == null) delete process.env.BOT_BODY; else process.env.BOT_BODY = old })
+  const { bot, ctx, goal } = fixture(true)
+  ctx.stuck = { goal }
+  ctx.recovery = { action: 'bank_step', status: 'failed:no-progress', st: { edited: true } }
+  const decision = await recover.decide(bot, ctx, null, null)
+  assert.equal(decision.action, 'sidestep')
+  assert.equal(ctx.recovery.bankEdited, true)
 })
