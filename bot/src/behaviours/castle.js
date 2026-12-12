@@ -3562,6 +3562,15 @@ const REPAIR_YIELD_MS = 15 * 60 * 1000
 function repairYield(ctx, st, now) {
   if (st.phase !== 'complete') { ctx.castleRepairIdle = null; return false }
   if (now < (ctx.castleRepairYieldUntil || 0)) return true
+  // h0lo.88 (prod bot5: complete castle step stood 31 s then failed:no-target,
+  // castle-rule re-picked it -> light/gocastle/castle ping-pong): an upkeep
+  // pass that ends standing yields at once, like a pass that laid nothing.
+  if (ctx.step === 'castle' && failReason(ctx.stepStatus) === 'no-target') {
+    ctx.castleRepairIdle = null
+    ctx.castleRepairYieldUntil = now + REPAIR_YIELD_MS
+    try { console.log(`castle repair yield: castle step stood idle (no-target), next goal for ${REPAIR_YIELD_MS / 60000} min`) } catch (_) { /* log best-effort */ }
+    return true
+  }
   // Any placement (counter or session total, panes/sweeps' places too) resets the clock.
   const done = (st.progress ? st.progress.done : 0) + (ctx.placedTotal || 0)
   const r = ctx.castleRepairIdle
