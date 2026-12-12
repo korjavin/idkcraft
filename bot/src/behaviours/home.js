@@ -787,19 +787,28 @@ function gohomeTick(bot, ctx, target, state) {
     // the lane at the doorstep, prod v2) hands the last metres to the
     // pathfinder through the open door instead of pushing till the cap.
     // v2 only: baritone walks open doors, v1 A* cannot cross the door cell.
-    if (!st.enterPath && (st.legUnsticks || 0) >= 2 && process.env.BOT_BODY === 'baritone') {
+    // Switch after the second back-off ran out; the path stops on the inside
+    // cell and the manual far leg finishes the door-clearance (once).
+    if (!st.enterPath && !st.enterPathDone && (st.legUnsticks || 0) >= 2 && !(st.backing > 0) &&
+        process.env.BOT_BODY === 'baritone') {
       st.enterPath = true
       st.stalls = 0
       st.fails = 0
       st.lastPos = null
       ctx.lastGoalKey = ''
       try { bot.clearControlStates() } catch (_) { /* body best-effort */ }
-      try { body.claimBody(bot, ctx, (ctx.body && ctx.body.owner) || 'work', { walk: true }) } catch (_) { /* lease best-effort */ }
     }
-    const through = st.enterPath
-      ? walkTo(bot, ctx, st, 'gohome-enter', new goals.GoalBlock(inn.x, inn.y, inn.z), inDone)
-      : stepThrough(bot, ctx, st, [out, door, inn], inDone, doorLaneDX(bot, home))
-    if (through) { st.enterPath = false; st.legUnsticks = 0 }
+    if (st.enterPath) {
+      // No-dig on every (re)issue: the walk borrow is phase-scoped (player builds).
+      try { body.claimBody(bot, ctx, (ctx.body && ctx.body.owner) || 'work', { walk: true }) } catch (_) { /* lease best-effort */ }
+      if (!walkTo(bot, ctx, st, 'gohome-enter', new goals.GoalBlock(inn.x, inn.y, inn.z), () => isInside(bot, home))) return
+      st.enterPath = false
+      st.enterPathDone = true
+      st.legIdx = 2
+      st.legTicks = 0
+      try { body.claimBody(bot, ctx, (ctx.body && ctx.body.owner) || 'work') } catch (_) { /* lease best-effort */ }
+    }
+    const through = stepThrough(bot, ctx, st, [out, door, inn], inDone, doorLaneDX(bot, home))
     if (st.phase === 'failed') {    return } // stepThrough failed the step
     if (through) st.phase = 'close'
     else {    return }
@@ -2417,6 +2426,7 @@ function shelter(bot, ctx, target, state) {
       st.wetSince = null
       st.pit = false
       st.refailTried = false // neuc.65.3: ... and its one gohome-failure walk-off
+      st.digErrorRetry = false // h0lo.96: and its one dig-error re-dig
       st.refailWalk = false
       if (ctx.recovery && ctx.recovery.action === 'pillar_up') {
         try { ctx.recovery = null } catch (_) { /* release best-effort */ }

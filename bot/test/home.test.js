@@ -251,8 +251,14 @@ describe('rw4.5 gohome', () => {
     assert.equal(ctx.gohome.enterPath, true)
     assert.equal(ctx.gohome.phase, 'enter')
     assert.equal(ctx.gohome.fails, 0, 'walk fails reset for the doorway leg')
+    assert.equal(ctx.gohome.backing, 0, 'second back-off ran out first')
     const g = bot.calls.goals[bot.calls.goals.length - 1]
     assert.ok(g && g.x === INSIDE.x && g.z === INSIDE.z, `pathfinder goal at the inside cell: ${JSON.stringify(g)}`)
+    assert.equal(bot.pathfinder.movements.canDig, false, 'doorway path never digs')
+    bot.entity.position = { x: INSIDE.x + 0.5, y: INSIDE.y, z: INSIDE.z + 0.1 } // stopped just inside
+    home.gohome(bot, ctx)
+    assert.equal(ctx.gohome.enterPath, false, 'arrival hands the clearance back to the manual leg')
+    assert.equal(ctx.gohome.enterPathDone, true)
   })
 
   it('enter stages through the door centre', () => {
