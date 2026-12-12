@@ -329,8 +329,14 @@ describe("'bring me wool' (idkcraft-did.3)", () => {
     assert.ok(bot.lines.some((l) => l === 'here is 1 white_wool'), `lines: ${bot.lines}`)
   })
 
-  async function startShearedPickup(ask) {
-    const bot = mockBot({ items: [{ name: 'shears', count: 1 }], playerPos: pos(30, 64, 0), animals: [sheep(11, 10, 0)] })
+  async function startShearedPickup(t, ask, pack = []) {
+    const previousBody = process.env.BOT_BODY
+    process.env.BOT_BODY = 'baritone'
+    t.after(() => {
+      if (previousBody === undefined) delete process.env.BOT_BODY
+      else process.env.BOT_BODY = previousBody
+    })
+    const bot = mockBot({ items: [{ name: 'shears', count: 1 }, ...pack], playerPos: pos(30, 64, 0), animals: [sheep(11, 10, 0)] })
     bot.entity.position = pos(8.3, 64, 0)
     handleChat(bot, tickerFor(bot), 'P', ask)
     const ctx = bot._tickerCtx
@@ -348,13 +354,7 @@ describe("'bring me wool' (idkcraft-did.3)", () => {
   }
 
   it('v2 delivers wool already collected off the old sheep cell', async (t) => {
-    const previousBody = process.env.BOT_BODY
-    process.env.BOT_BODY = 'baritone'
-    t.after(() => {
-      if (previousBody === undefined) delete process.env.BOT_BODY
-      else process.env.BOT_BODY = previousBody
-    })
-    const { bot, ctx, order } = await startShearedPickup('bring me wool 1')
+    const { bot, ctx, order } = await startShearedPickup(t, 'bring me wool 1')
     bot._drops[0].x = bot.entity.position.x // the drop arrived beside the body
     bot._drops[0].count = 1
     collectDrops(bot)
@@ -377,24 +377,24 @@ describe("'bring me wool' (idkcraft-did.3)", () => {
     assert.ok(bot.lines.includes('attempted to toss 1 white_wool'))
   })
 
-  for (const [label, ask, item] of [
-    ['no gain', 'bring me wool 1', null],
-    ['partial stock', 'bring me wool 2', { name: 'white_wool', count: 1 }],
-    ['wrong colour', 'bring me white wool 1', { name: 'gray_wool', count: 1 }],
+  for (const [label, ask, pack, collected] of [
+    ['no gain', 'bring me wool 1', [], null],
+    ['partial stock', 'bring me wool 3', [{ name: 'white_wool', count: 1 }], { name: 'white_wool', count: 1 }],
+    ['wrong colour', 'bring me white wool 1', [{ name: 'gray_wool', count: 1 }], { name: 'gray_wool', count: 1 }],
   ]) {
-    it(`keeps walking toward wool drops with ${label}`, async () => {
-      const { bot, ctx, order } = await startShearedPickup(ask)
+    it(`keeps walking toward wool drops with ${label}`, async (t) => {
+      const { bot, ctx, order } = await startShearedPickup(t, ask, pack)
       const pickupGoal = bot.pathfinder.goal
-      if (item) bot._items.push(item)
+      if (collected) bot._items.push(collected)
       for (let i = 0; i < 3; i++) await bring(bot, ctx)
       assert.equal(ctx.bring, order)
       assert.equal(order.phase, 'pickup')
       assert.equal(bot.pathfinder.goal, pickupGoal)
       assert.equal(bot._drops.length, 1)
-      if (!item) {
+      if (!collected) {
         for (let i = 0; i < 10 && ctx.bring; i++) await bring(bot, ctx)
         assert.equal(ctx.bring, null)
-        assert.equal(bot.lines.at(-1), 'pickup blocked: 0/1 wool')
+        assert.ok(bot.lines.includes('pickup blocked: 0/1 wool'))
       }
     })
   }

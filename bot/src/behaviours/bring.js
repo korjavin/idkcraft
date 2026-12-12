@@ -1110,10 +1110,11 @@ function killFood(bot, ctx, o, bp) {
 
 function pickupFood(bot, ctx, o, bp, grounded) {
   const wool = o.kind === 'wool'
-  const best = wool && !o.color ? woolMod.topWoolColor(bot, o.deadColors) : null
-  const drop = wool && o.color ? `${o.color}_wool` : (best?.name || o.drop)
-  const woolHave = wool && o.color ? countDrop(bot, drop) : (best?.count || 0)
-  const woolReady = wool && woolHave >= o.want
+  const v2Wool = wool && process.env.BOT_BODY === 'baritone'
+  const best = v2Wool && !o.color ? woolMod.topWoolColor(bot, o.deadColors) : null
+  const drop = v2Wool && o.color ? `${o.color}_wool` : (best?.name || o.drop)
+  const woolHave = v2Wool && o.color ? countDrop(bot, drop) : (best?.count || 0)
+  const woolReady = v2Wool && woolHave >= o.want
   if (woolReady) {
     // Wool can land away from the sheep's old cell. The live pack already
     // satisfies the order, so release the walk and hand it back.
@@ -1134,7 +1135,7 @@ function pickupFood(bot, ctx, o, bp, grounded) {
         o.stalls = 0
         o.lastBotPos = { x: bp.x, y: bp.y, z: bp.z }
       } else if (++o.stalls >= WALK_STALL_TICKS) {
-        if (wool) {
+        if (v2Wool) {
           const line = `pickup blocked: ${woolHave}/${o.want} ${o.name || 'wool'}`
           refuse(bot, ctx, line)
         } else refuse(bot, ctx, `could not pick up ${o.drop}`)
@@ -1144,9 +1145,13 @@ function pickupFood(bot, ctx, o, bp, grounded) {
   }
   // Generic wool tosses the best available colour. A bed suborder locks
   // its pickup to one colour and keeps that lock while collecting more.
-  o.drop = drop
+  if (v2Wool) o.drop = drop
+  else if (wool && !o.color) {
+    const top = woolMod.topWoolColor(bot, o.deadColors)
+    if (top) o.drop = top.name
+  }
   if (o.lockColor && !o.color && o.drop) o.color = woolMod.dropColor(o.drop)
-  o.have = wool ? woolHave : countDrop(bot, drop)
+  o.have = v2Wool ? woolHave : countDrop(bot, o.drop)
   if (o.have >= o.want) {
     if (o.subFor) {
       itemMod.resumeSub(bot, ctx, o)
