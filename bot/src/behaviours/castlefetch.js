@@ -741,9 +741,17 @@ function repairTarget(bot, ctx, kind) {
 
 // h0lo.87 (prod: 18 sand held, the pane leg toured chests): the pack's sand
 // covers the glass need, so the leg smelts it (paneTick) before any chest.
+// A sand smelt already in the furnace resumes the same way (codex P2).
 function paneFromPack(bot, ctx, d) {
+  const fr = ctx && ctx.furnace
+  if (fr && !fr.settled && fr.job && fr.job.input === 'sand') return true
   const n = paneNeed(bot, ctx, d)
   return n.glass < 6 && n.sand > 0 && n.sandNeed === 0
+}
+// Fuel on hand (fuelTick's coal/planks, or logs it planks): only then does
+// the pack smelt skip the chest rung — a fuelless bot checks chests first.
+function paneFuelHeld(bot) {
+  return countItems(bot, (n) => n === 'coal' || n === 'charcoal' || n.endsWith('_planks') || n.endsWith('_log')) > 0
 }
 
 function finish(bot, ctx, status) {
@@ -3747,7 +3755,7 @@ function castlefetch(bot, ctx, target, state) {
     finish(bot, ctx, f.acquireDone ? 'done' : `failed:castlefetch-no-${d.kind}`)
     return
   }
-  if (d.kind === 'pane' && (f.smelting || paneFromPack(bot, ctx, d))) { paneTick(bot, ctx, f, d, target, state); return }
+  if (d.kind === 'pane' && (f.smelting || (paneFromPack(bot, ctx, d) && paneFuelHeld(bot)))) { paneTick(bot, ctx, f, d, target, state); return }
   if (ladder.climb(f, [
     ['inventory', () => packFunds(bot, ctx, d) && craftTick(bot, ctx, f, d)],
     ['drops', () => d.kind === 'stone' && sweepTick(bot, ctx, f)],
