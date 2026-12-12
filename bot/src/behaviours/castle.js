@@ -638,7 +638,26 @@ function supported(bot, c) {
     } catch (_) { return false }
   })
 }
-function nearest(bot, ctx, st, cells, order, i, now) {
+// h0lo.123: a local cache miss is pending work, including keep-clear cells.
+// Far picks still drive the XZ site walk. Only the executor requests chunks,
+// once per column per scan (the bridge coalesces overlapping requests).
+function missingColumn(bot, st, fetch) {
+  const distance = st.fleetProject ? siteDist(bot, st) : null
+  if (distance == null || distance > SITE_WALK_DIST) return () => false
+  const requested = new Set()
+  return c => {
+    if (nameAt(bot, c) != null) return false
+    if (fetch && typeof bot.prefetch === 'function') {
+      const key = `${Math.floor(c.x / 16)},${Math.floor(c.z / 16)}`
+      if (!requested.has(key)) {
+        requested.add(key)
+        try { bot.prefetch([c]).catch(() => {}) } catch (_) { /* best effort */ }
+      }
+    }
+    return true
+  }
+}
+function nearest(bot, ctx, st, cells, order, i, now, missing) {
   const c0 = cells[order[i]]
   const p = bodyPos(bot)
   const keepIdx = ctx && ctx.castleNearIdx
@@ -653,6 +672,7 @@ function nearest(bot, ctx, st, cells, order, i, now) {
     if (c.y !== c0.y || rank(c) !== rank(c0)) break
     if (done(bot, c)) continue
     seen++
+    if (missing(c)) continue
     const b = blocked[bkey(st, c.idx)]
     if (b && (b.retired || b.until > now)) continue
     if (torchOwed(bot, c, null) || !held(c)) continue
@@ -719,6 +739,7 @@ function shortPick(ctx, short, owed, now) {
 // Next cell to work in work order, or why there is none.
 function pick(bot, ctx, st, cells, key, now) {
   const order = workOrder(cells, key)
+  const missing = missingColumn(bot, st, true)
   const complete = st.phase === 'complete'
   // Prune landed cells and stale-version entries. Blocked-active cells are
   // skipped below (vmzq.27 skip-and-continue) — no layer gate: the rest
@@ -735,7 +756,7 @@ function pick(bot, ctx, st, cells, key, now) {
   // Light the site first while it is dangerous: dark interior spawns mobs.
   if (typeof ctx.castleDangerAt === 'number' && now - ctx.castleDangerAt < DANGER_MS && usable(bot, 'torch', ctx) > 0) {
     for (const c of cells) {
-      if (c.kind !== 'torch' || done(bot, c)) continue
+      if (c.kind !== 'torch' || done(bot, c) || missing(c)) continue
       const b = st.blocked[bkey(st, c.idx)]
       if (b && (b.retired || b.until > now)) continue
       if (!waitsForFloor(bot, st, c) && supported(bot, c)) return { idx: c.idx }
@@ -758,6 +779,7 @@ function pick(bot, ctx, st, cells, key, now) {
       if (clearing(c) && (complete || st.upgrade)) continue
       if (done(bot, c)) continue
       if (first < 0) first = i
+      if (missing(c)) { waiting = waiting || c; continue }
       if (waitsForFloor(bot, st, c)) continue
       if (torchOwed(bot, c, owed)) {
         const bo = st.blocked[bkey(st, c.idx)]
@@ -776,7 +798,7 @@ function pick(bot, ctx, st, cells, key, now) {
       if (stairGated(c, gate)) continue
       if (stairWaits(bot, cells, c)) { waiting = waiting || c; continue }
       ctx.castleCursor = first
-      const n = nearest(bot, ctx, st, cells, order, i, now)
+      const n = nearest(bot, ctx, st, cells, order, i, now, missing)
       ctx.castleNearIdx = n.idx
       return { idx: n.idx }
     }
@@ -816,12 +838,14 @@ function peekPlan(bot, st, now, ctx, measure) {
   let short = null
   const order = workOrder(cells, key)
   const gate = stairGateY(bot, ctx, st, cells) // pick()'s flight gate: the word names the short stairs, not a gated planks cell
+  const missing = missingColumn(bot, st, false)
   for (let i = 0; i < order.length; i++) {
     const c = cells[order[i]]
     // Same relay skip as pick(): the arbiter's word never reads 'clear'
     // for a glazed window mid-upgrade.
     if (clearing(c) && (complete || st.upgrade)) continue
     if (done(bot, c)) continue
+    if (missing(c)) { waiting = waiting || c; continue }
     if (waitsForFloor(bot, st, c)) continue
     if (torchOwed(bot, c, owed)) {
       const bo = blocked[bkey(st, c.idx)]
@@ -836,7 +860,7 @@ function peekPlan(bot, st, now, ctx, measure) {
     if (shortOf(bot, ctx, c)) { short = keepShort(ctx, short, c, now); continue }
     if (short && !clearing(c) && !supported(bot, c)) continue
     if (stairGated(c, gate)) continue
-    return { cell: nearest(bot, ctx, st, cells, order, i, now), waiting: null, cells }
+    return { cell: nearest(bot, ctx, st, cells, order, i, now, missing), waiting: null, cells }
   }
   const sp = shortPick(ctx, short, owed, now)
   return { cell: sp, waiting: sp ? null : waiting, cells }
@@ -4709,6 +4733,10 @@ function reachable(bot, c, bp = bodyPos(bot)) {
 }
 
 function placeCell(bot, ctx, st, c, item, now, independent = null, choice = {}) {
+  if (st.fleetProject && !c.prep && missingColumn(bot, st, true)(c)) {
+    stepFailed(ctx, 'blocked')
+    return
+  }
   const { side, topCursor } = choice
   const p = new Vec3(c.x, c.y, c.z)
   // The door is placed from the entrance apron, so the bot ends OUTSIDE
