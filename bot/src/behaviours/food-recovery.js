@@ -596,4 +596,4 @@ require('../reflexes').setFoodChestProbe(normalFoodChest, (ctx) => {
   ctx.foodRecoveryRetryAt = 0
 })
 
-module.exports = { run, needed, available, invalidate, failed, normalFoodChest, safeHunt, RETRY_MS, RUN_MS, EPISODE_MS, HUNGRY_FOOD, HUNGRY_WANT }
+module.exports = { run, needed, available, invalidate, failed, normalFoodChest, safeHunt, chestState, RETRY_MS, RUN_MS, EPISODE_MS, HUNGRY_FOOD, HUNGRY_WANT }
