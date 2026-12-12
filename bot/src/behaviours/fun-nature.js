@@ -8,7 +8,6 @@ const { stockOf } = require('../cheststock')
 const { Vec3 } = require('vec3')
 const danger = require('../danger')
 const castle = require('../castle')
-const unreachable = require('../unreachable')
 const { isStructureMarker } = require('./flat')
 const { protectedReason } = require('./util')
 
@@ -71,23 +70,28 @@ function naturalFlower(bot, ctx, p) {
   return true
 }
 
-// Natural wild flowers nearby by name: the acquirer picks them like any block
-// drop. fence: true blacklists the unnatural ones for the acquirer.
-// shortcut: the blacklist is unreachable marks stamped an hour ahead (10-min
-// TTL); give acquire a real source veto if fields outlast it.
-const FENCE_MS = 60 * 60 * 1000
-function wildFlowers(bot, ctx, fence = false) {
+// Natural wild flowers nearby by name: the acquirer picks them like any block drop.
+function wildFlowers(bot, ctx) {
   const out = {}
   try {
     const ids = [...FLOWERS].map((n) => bot.registry.blocksByName[n]?.id).filter(Number.isInteger)
     for (const p of bot.findBlocks({ matching: ids, maxDistance: WILD_RADIUS, count: 64 })) {
       const n = bot.blockAt(p)?.name
-      if (!isFlower(n)) continue
-      if (naturalFlower(bot, ctx, p)) out[n] = (out[n] || 0) + 1
-      else if (fence && !unreachable.near(ctx, p)) unreachable.mark(ctx, p, 0.5, Date.now() + FENCE_MS)
+      if (isFlower(n) && naturalFlower(bot, ctx, p)) out[n] = (out[n] || 0) + 1
     }
   } catch (_) { /* world unreadable: stock only */ }
   return out
+}
+
+// Acquire source veto for the field: a flower source must be natural; an
+// unloaded remembered flower cannot be checked, so it is skipped.
+function acceptSource(bot, ctx, pos) {
+  try {
+    const p = new Vec3(pos.x, pos.y, pos.z)
+    const b = bot.blockAt(p)
+    if (!isFlower(b ? b.name : pos.name)) return true
+    return !!b && naturalFlower(bot, ctx, p)
+  } catch (_) { return false }
 }
 
 // Up to n items, round-robin over the stocked kinds so a mix shows.
@@ -144,7 +148,7 @@ function fieldSite(bot, ctx) {
   const site = projects.gradedSite(bot, ctx, { w: FIELD_W, d: FIELD_D, needsSoil: () => true, avoid: dangerAvoid(ctx) })
   if (!site) return null
   const spots = FIELD_SPOTS.filter(([dx, dz]) => spotSafe(bot, ctx, site, dx, dz))
-  const flowers = allot(stockList(bot, ctx, isFlower, wildFlowers(bot, ctx, true)), spots.length)
+  const flowers = allot(stockList(bot, ctx, isFlower, wildFlowers(bot, ctx)), spots.length)
   if (flowers.length < MIN_FLOWERS) return null
   return { ...site, plants: flowers.map((block, i) => ({ dx: spots[i][0], dz: spots[i][1], block })) }
 }
@@ -154,6 +158,6 @@ function fieldPlan(site) {
 }
 
 projects.register({ id: 'oasis', weight: 1, feasible: oasisFeasible, pickSite: oasisSite, plan: oasisPlan })
-projects.register({ id: 'flowers', weight: 1, feasible: fieldFeasible, pickSite: fieldSite, plan: fieldPlan })
+projects.register({ id: 'flowers', weight: 1, feasible: fieldFeasible, pickSite: fieldSite, plan: fieldPlan, accept: acceptSource })
 
-module.exports = { isFlower, isSapling, oasisPlan, fieldPlan }
+module.exports = { isFlower, isSapling, oasisPlan, fieldPlan, acceptSource }

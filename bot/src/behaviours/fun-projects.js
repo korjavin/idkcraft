@@ -88,7 +88,10 @@ function run(bot, ctx, why, rand = Math.random) {
   const view = viewOf(ctx, project)
   // The builder sees the project site. Chest and station lookups use the
   // real context, including the adopted home and shared stores.
-  build(bot, view, null, null, (body, _view, home, cell) => acquireCellMaterial(body, ctx, home, cell))
+  // A project's optional accept(bot, ctx, pos) vetoes world sources (fun-nature: no garden flowers).
+  const def = registry.get(project.id)
+  const accept = def?.accept ? (p) => def.accept(bot, ctx, p) : null
+  build(bot, view, null, null, (body, _view, home, cell) => acquireCellMaterial(body, ctx, home, cell, accept))
   const { done, total } = build.houseProgress(bot, project)
   if (done !== project.placed) {
     project.placed = done
