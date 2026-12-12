@@ -42,7 +42,7 @@ function tower(t) {
         getProperties: () => c?.face ? { facing: bp.faceName(c.face), half: 'bottom' } : {} }
     },
   }
-  return { bot, ctx, st, missing, unknown, cells, total }
+  return { bot, ctx, st, missing, unknown, cells, total, extra }
 }
 
 test('a loaded shared lighthouse reconciles stale progress despite unrelated high prep obstructions', t => {
@@ -84,6 +84,14 @@ test('a stale count cannot bypass grading on a missing lower course', t => {
   missing.add(cells.find(c => c.kind === 'white_stripe'))
   castle(bot, ctx)
   assert.equal(st.phase, 'prep')
+})
+
+test('the elevated block does not hide a ground obstruction in the same column', t => {
+  const { bot, ctx, st, extra } = tower(t)
+  extra.add('6,64,0')
+  castle(bot, ctx)
+  assert.equal(st.phase, 'prep')
+  assert.deepEqual(ctx.castlePrep.list.map(c => c.y), [st.site.y])
 })
 
 test('a paused member never starts an approach during reconciliation', t => {
