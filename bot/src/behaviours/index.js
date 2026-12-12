@@ -56,6 +56,7 @@ const BEHAVIOURS = {
   pillar: retreatMod.pillar,
   digin: retreatMod.digin,
   // Recovery primitives (ef3): one BEHAVIOURS line each, like goal steps.
+  bank_step: (bot, ctx) => recover.run(bot, ctx),
   pillar_up: (bot, ctx) => recover.run(bot, ctx),
   dig_up: (bot, ctx) => recover.run(bot, ctx),
   water_up: (bot, ctx) => recover.run(bot, ctx),

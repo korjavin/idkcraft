@@ -192,9 +192,11 @@ describe('vmzq.47 cross-episode bans', () => {
     // recorded trigger every kind reads unbanned and decide() opens with
     // the legacy first pick. One pair of noisy laid/h runs cannot prove
     // that; this battery does (orchestrator rule, #353).
-    assert.deepEqual(recover.RECOVER_ORDER, ['pillar_up', 'dig_up', 'water_up', 'waterfall_up', 'dig_pillar', 'dig_step', 'hop_step', 'sidestep', 'dig_through', 'wait', 'call_player'])
     const bot = pitBot()
     const ctx = pitCtx()
+    assert.deepEqual(recover.RECOVER_ORDER.filter(kind => kind !== 'bank_step'),
+      ['pillar_up', 'dig_up', 'water_up', 'waterfall_up', 'dig_pillar', 'dig_step', 'hop_step', 'sidestep', 'dig_through', 'wait', 'call_player'])
+    assert.equal(recover.recoverFacts(bot, ctx).bankStep, false)
     for (const kind of recover.RECOVER_ORDER) {
       assert.equal(recover.recoverBanned(ctx, kind), false, `${kind} unbanned on a fresh ctx`)
     }

@@ -27,6 +27,7 @@ const reach = require('../reach')
 const litter = require('../litter')
 const worker = require('../worker')
 const { waterUpRun, countBuckets, wall2At, findCombo, findComboStand, findWaterfall, waterfallUpRun } = require('./waterup')
+const { findBankStep, bankStepRun } = require('./bank-step')
 const { stepFailed, isFinished, stepGen } = require('../step')
 const castle = require('../castle') // yardRing only (pure, no requires of its own)
 const shaftRecord = require('../shaft-egress-record')
@@ -78,7 +79,7 @@ const NEAR_PLAYER = 8
 // probe dist=12; tune inside [16,32] without asking.
 const PIT_GOAL_INSIDE = 24
 
-const RECOVER_ORDER = ['pillar_up', 'dig_up', 'water_up', 'waterfall_up', 'dig_pillar', 'dig_step', 'hop_step', 'sidestep', 'dig_through', 'wait', 'call_player']
+const RECOVER_ORDER = ['bank_step', 'pillar_up', 'dig_up', 'water_up', 'waterfall_up', 'dig_pillar', 'dig_step', 'hop_step', 'sidestep', 'dig_through', 'wait', 'call_player']
 // Generated skills (vf8e.2, src/skills.js): appended to RECOVER_ORDER/MENU/
 // CRITERIA only under BOT_SKILLS=1; empty otherwise, so every line reading
 // it is a no-op with the flag off.
@@ -921,6 +922,8 @@ function recoverFacts(bot, ctx, state, target) {
     pickaxe: hasPickaxe(bot),
     bucket: countBuckets(bot),
     water: inWater(bot),
+    bankStep: !!stuck.goal && rec?.action !== 'bank_step' && !rec?.tries?.some(attempt => attempt.action === 'bank_step') &&
+      !!findBankStep(bot, ctx, stuck.goal),
     headBlocked: headBlockedAt(bot),
     ownHeadBlocked: ownHeadBlockedAt(bot),
     throughBlocked: throughBlockedAt(bot, stuck.goal),
@@ -995,9 +998,10 @@ function recoverText(facts) {
 function recoverFsm(facts, names) {
   const ok = new Set(Array.isArray(names) ? names : [])
   let failed = null
-  const m = /^(pillar_up|dig_up|waterfall_up|water_up|dig_pillar|dig_step|hop_step|sidestep|dig_through|wait|call_player):failed/.exec((facts && facts.last) || '')
+  const m = /^(bank_step|pillar_up|dig_up|waterfall_up|water_up|dig_pillar|dig_step|hop_step|sidestep|dig_through|wait|call_player):failed/.exec((facts && facts.last) || '')
   if (m && ok.size > 1) failed = m[1]
   const pick = (n) => n !== failed && ok.has(n)
+  if (pick('bank_step')) return 'bank_step'
   if ((facts.towerFoothold || facts.goalDy >= 2 || pitClimb(facts)) && pick('pillar_up')) return 'pillar_up'
   if ((facts.goalDy >= 2 || pitClimb(facts)) && pick('dig_up')) return 'dig_up'
   // jsf.2: buckets climb water after the scaffold/pickaxe climbers (a pillar
@@ -1060,6 +1064,7 @@ function recoverFsm(facts, names) {
 // 7/7 valid labels, disagreements are all safe (wait / call_player).
 const RECOVER_INSTRUCTIONS = 'The bot is stuck. Pick one recovery action'
 const RECOVER_CRITERIA = {
+  bank_step: 'escape: make one usable step at a verified bank while swimming',
   pillar_up: 'climb: goal is high, or in a pit with the goal far away, scaffold on hand, headroom free — jump and place one block under your feet',
   dig_up: 'climb: goal is high, or in a pit with the goal far away, pickaxe on hand — dig above your head and climb',
   water_up: 'climb: goal is high, or in a pit with the goal far away, water bucket on hand — pour water on the wall, swim up the fall, scoop it back',
@@ -1087,7 +1092,7 @@ async function chooseRecovery(brain, facts, feasible) {
   // Kept when it is the only option; the FSM fallback below still sees it.
   // Decided on askNames, not names (round-2 minors): a menu shrunk to one
   // answer must not cost a brain call on the tick path.
-  const failedM = /^(pillar_up|dig_up|waterfall_up|water_up|dig_pillar|dig_step|hop_step|sidestep|dig_through|wait|call_player):failed/.exec((facts && facts.last) || '')
+  const failedM = /^(bank_step|pillar_up|dig_up|waterfall_up|water_up|dig_pillar|dig_step|hop_step|sidestep|dig_through|wait|call_player):failed/.exec((facts && facts.last) || '')
   const unshaped = (failedM && names.length > 1) ? names.filter((n) => n !== failedM[1]) : names
   // y34/duc shaping after the 4jr exclusion: a failed hop/sidestep is
   // already out, so shaping never hides the dig it escalates to. Before
@@ -2315,6 +2320,11 @@ function callPlayerRun(bot, ctx) {
 }
 
 const RECOVER_MENU = {
+  bank_step: {
+    feasible: (facts, ctx) => facts.bankStep && !recoverBanned(ctx, 'bank_step'),
+    run: bankStepRun,
+    verb: 'climbing the bank',
+  },
   pillar_up: {
     // 4jr: a pillar to a level goal is pointless — laya took the first menu
     // item anyway, 29 times in 16 min. Climb prims need the goal above —
@@ -2447,7 +2457,7 @@ const RECOVER_MENU = {
 // new situation and clears; a done episode re-anchors and clears the kind
 // that worked; bans expire after RECOVER_BAN_MS so a one-off race retries
 // instead of wedging a pillar-only pocket forever.
-const RECOVER_BANNABLE = new Set(['pillar_up', 'water_up', 'waterfall_up', 'hop_step', 'sidestep'])
+const RECOVER_BANNABLE = new Set(['bank_step', 'pillar_up', 'water_up', 'waterfall_up', 'hop_step', 'sidestep'])
 // Shuffle kinds (idkcraft-i4wm): sidestep/hop_step dones while boxed in at
 // the same floor prove nothing — the c698 loop shuffled 1 block inside a
 // level-goal pit and called it done, so no fail-streak ever accrued and the
@@ -2995,7 +3005,7 @@ function wantsPlan(ctx, rec, facts, names) {
 // regression vs the strict maxCalls gate): call_player stays on the plan
 // menu only when it is the FSM pick; MAX_FAILS still pages as before.
 function askMenu(facts, names) {
-  const failedM = /^(pillar_up|dig_up|waterfall_up|water_up|dig_pillar|dig_step|hop_step|sidestep|dig_through|wait|call_player):failed/.exec((facts && facts.last) || '')
+  const failedM = /^(bank_step|pillar_up|dig_up|waterfall_up|water_up|dig_pillar|dig_step|hop_step|sidestep|dig_through|wait|call_player):failed/.exec((facts && facts.last) || '')
   const unshaped = (failedM && names.length > 1) ? names.filter((n) => n !== failedM[1]) : names
   const fsm = recoverFsm(facts, names)
   return shapeRecoverMenu(unshaped, facts).filter((n) => n !== 'call_player' || fsm === 'call_player')
@@ -3119,6 +3129,7 @@ async function decide(bot, ctx, state, target, local = null) {
     const outcome = rec.status
     const source = rec.source || 'fsm'
     rec.last = { action: prev, outcome }
+    if (prev === 'bank_step' && rec.st?.edited) rec.bankEdited = true
     if (rec.st?.air) rec.towerFootholdTried = true
     // vhlb.4: the episode's attempts ring for plan() (bounded by MAX_FAILS + REPEATS chains).
     if (!Array.isArray(rec.tries)) rec.tries = []
@@ -3264,6 +3275,7 @@ async function decide(bot, ctx, state, target, local = null) {
   const names = RECOVER_ORDER.filter((n) => {
     if (airAction && n !== airAction) return false
     if (local && (!NO_EDIT_RECOVER.has(n) || local.attempts.has(n))) return false
+    if (rec.bankEdited && n !== 'wait' && n !== 'call_player' && !NO_EDIT_RECOVER.has(n)) return false
     try { return RECOVER_MENU[n].feasible(facts, ctx) } catch (_) { return false }
   })
   try { logMenuDeadEnds(ctx, facts) } catch (_) { /* log best-effort */ }
@@ -3275,6 +3287,8 @@ async function decide(bot, ctx, state, target, local = null) {
       return release(bot, ctx, 'exhausted')
     }
     choice = { action, source: 'fsm', model: null }
+  } else if (names.includes('bank_step') && !rec.planHold) {
+    choice = { action: 'bank_step', source: 'fsm', model: null }
   } else if (rec.planHold) {
     choice = await consumeRecoverPlan(ctx, rec, facts, names)
   } else {

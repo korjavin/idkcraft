@@ -20,11 +20,12 @@ function cellOccupiedSelf(bot, x, y, z) {
   }
 }
 
-function cellOccupiedByPlayer(bot, x, y, z) {
+function cellOccupiedByPlayer(bot, x, y, z, ignoreSelf = false) {
   try {
     // Raw roster, worker included on purpose (revmux 02 core-1): this is a
     // collision check, not a presence count, and the worker has a hitbox.
     for (const player of Object.values((bot && bot.players) || {})) {
+      if (ignoreSelf && player?.entity === bot.entity) continue
       if (player && player.entity && covers(player.entity, x, y, z)) return true
     }
   } catch (_) { /* unverifiable: treat as free, the place may refuse */ }
