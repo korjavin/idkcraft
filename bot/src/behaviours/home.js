@@ -2003,6 +2003,17 @@ function walkOffSpot(bot, ctx, keep, r = SHELTER_CASTLE_R, preferExit = false, e
     return nearest[0]?.spot || null
   } catch (_) { return null }
 }
+function alternateShelterSpot(bot, ctx, failed) {
+  try {
+    const y = Math.floor(botPos(bot)?.y)
+    // walkOffSpot's feet band is dy -4..+1: clear of the night band at every candidate height.
+    const band = (ax, az) => [-4, -3, -2, -1, 0, 1].some(dy => castleData.nightBand(ctx.castle, { x: ax, y: y + dy, z: az }))
+    return walkOffSpot(bot, ctx, (ax, az) =>
+      (!failed || ax !== Math.floor(failed.x) || az !== Math.floor(failed.z)) &&
+      !castleData.inCastleApron(ctx, { x: ax, z: az }) && !band(ax, az),
+    failed ? 6 : SHELTER_CASTLE_R, false, true)
+  } catch (_) { return null }
+}
 // h0lo.15: a refused walk-off (no verified dawn exit) used to stand till
 // dawn unless a roof turned up. Next options, in order: one wider walk-off
 // search that keeps only verified-exit spots, then (after a bounded wait for
@@ -2014,14 +2025,7 @@ function refusalFallback(bot, ctx, st, now = Date.now()) {
   if (typeof st.refusedAt !== 'number') st.refusedAt = now
   if (!st.exitRetry) {
     st.exitRetry = true
-    let spot = null
-    try {
-      const y = Math.floor(botPos(bot)?.y)
-      // walkOffSpot's feet band is dy -4..+1: clear of the night band at every candidate height.
-      const band = (ax, az) => [-4, -3, -2, -1, 0, 1].some(dy => castleData.nightBand(ctx.castle, { x: ax, y: y + dy, z: az }))
-      spot = walkOffSpot(bot, ctx, (ax, az) => !castleData.inCastleApron(ctx, { x: ax, z: az }) && !band(ax, az),
-        SHELTER_CASTLE_R, false, true)
-    } catch (_) { spot = null }
+    const spot = alternateShelterSpot(bot, ctx)
     if (spot) {
       // refailWalk: a walk or first break that fails on the surface pillars next tick.
       st.refailWalk = true
@@ -2438,7 +2442,7 @@ function shelter(bot, ctx, target, state) {
       st.wetSince = null
       st.pit = false
       st.refailTried = false // neuc.65.3: ... and its one gohome-failure walk-off
-      st.digErrorRetry = false // h0lo.96: and its one dig-error re-dig
+      if (process.env.BOT_BODY !== 'baritone') st.digErrorRetry = false // h0lo.96: and its one dig-error re-dig
       st.refailWalk = false
       if (ctx.recovery && ctx.recovery.action === 'pillar_up') {
         try { ctx.recovery = null } catch (_) { /* release best-effort */ }
@@ -2652,6 +2656,23 @@ function shelter(bot, ctx, target, state) {
       const lastDig = st.dig
       st.dig = null
       st.pillarAt = null // re-anchored below, at the pit
+      // A refused first break on the surface often fails again in place.
+      // Try one other verified column across all three dig paths. Never
+      // abandon a partial descent, or let a displacement renew this retry.
+      if (process.env.BOT_BODY === 'baritone' && r === 'failed:dig-error' && !dugDown && bp0 &&
+          lastDig.floor0 === Math.floor(bp0.y) && lastDig.digs === 1 && !st.digErrorRetry) {
+        st.digErrorRetry = true
+        ctx.inShelter = false
+        const spot = alternateShelterSpot(bot, ctx, bp0)
+        if (spot) {
+          st.descended = false
+          st.refailWalk = true
+          st.dig = { walk: spot, walkTicks: 0, walked: true, extra: 0, walkOff: true }
+          console.log('shelter dig-error, walking to another verified exit')
+          return
+        }
+        st.refailWalk = true // no safe alternate: take the pillar fallback below
+      }
       if (r === 'done') {
         st.dugIn = true // closed pit: covered from phantoms and walkers alike
         st.descended = false
