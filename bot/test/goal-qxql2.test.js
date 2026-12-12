@@ -137,7 +137,7 @@ describe('qxql.2 house chain veto while a castle order is active', () => {
 })
 
 describe('h0lo.141 castle material failures', () => {
-  function shortage(t) {
+  function shortage(t, kind = 'white_stripe') {
     const old = process.env.BOT_BODY
     process.env.BOT_BODY = 'baritone'
     t.after(() => {
@@ -146,8 +146,8 @@ describe('h0lo.141 castle material failures', () => {
     })
     // behaviours/castle.menuFact publishes castleWord for castlefetch.demand.
     castleMod.menuFact = (bot, ctx) => {
-      ctx.castleWord = { kind: 'white_stripe', left: 48 }
-      return 'white_stripe-none'
+      ctx.castleWord = { kind, left: 48 }
+      return `${kind}-none`
     }
     const items = []
     const bot = makeBot({ items })
@@ -193,6 +193,16 @@ describe('h0lo.141 castle material failures', () => {
     }
     assert.ok(fetch.demand(bot, ctx).short > 0)
     assert.equal(goal.castleFetchWhy(facts, bot, ctx), 'castle idle')
+  })
+
+  it('respects a failed wood search until a craft has a supply route', t => {
+    const { bot, ctx, facts } = shortage(t, 'fence')
+    ctx.stepFail = { castle: { status: 'failed:no-fence', text: goal.goalText(facts, ctx.home), at: Date.now() } }
+    assert.equal(goal.castleFetchWhy(facts, bot, ctx), null)
+    ctx.gather = { final: 'failed:no-trees', atLogs: 0 }
+    assert.equal(goal.castleFetchWhy(facts, bot, ctx), 'castle idle')
+    ctx.castle.siteChest = { ...SITE }
+    assert.equal(goal.castleFetchWhy(facts, bot, ctx), null)
   })
 })
 

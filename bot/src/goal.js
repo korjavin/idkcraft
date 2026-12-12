@@ -887,9 +887,19 @@ function castleFetchWhy(facts, bot, ctx) {
     require('./behaviours/castle').noteDry(ctx, kind, 5 * 60 * 1000)
     return 'complete castle, no fetch target' }
   try {
-    const d = require('./behaviours/castlefetch').demand(bot, ctx)
+    const fetch = require('./behaviours/castlefetch')
+    const d = fetch.demand(bot, ctx)
     if (held && d?.kind !== kind) return 'castle idle'
-    return d && d.short > 0 ? null : 'batch on hand'
+    if (!(d?.short > 0)) return 'batch on hand'
+    // Respect a failed tree search for wood crafts. A chest, a funded
+    // recipe or a separate acquisition route still makes the fetch useful.
+    if (held && !d.hop && !d.acquire && ['door', 'fence', 'gate', 'chest', 'torch'].includes(kind) &&
+        facts.logs === 0 && facts.known === 'none' && ctx.gather?.final === 'failed:no-trees' && gatherOut(ctx, facts, bot)) {
+      if (fetch.pickChest(bot, ctx, {}, kind)) return null
+      const names = fetch.craftNames(bot, kind)
+      if (!require('./behaviours/craftany').planCraft(bot, ctx, names, 1).ok) return 'castle idle'
+    }
+    return null
   } catch (_) {
     return 'demand unreadable'
   }
