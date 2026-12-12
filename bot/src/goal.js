@@ -546,6 +546,14 @@ const MENU = {
     chat: () => 'on my own: digging back my scaffold blocks',
     verb: 'tidying scaffold',
   },
+  heal: {
+    // mhv0.2: refill own dig pits and blast craters (src/scars.js ledger), v2 body, day.
+    feasible: (facts, bot, ctx) => {
+      try { return require('./behaviours/heal').healFeasible(facts, bot, ctx) } catch (_) { return false }
+    },
+    chat: () => 'on my own: filling holes near the castle',
+    verb: 'filling holes',
+  },
   reforest: {
     // Idle sapling farming (idkcraft-6p4l): beat nearby leaves and bank
     // the saplings. Day only, never under an active castle order (it
@@ -2166,6 +2174,7 @@ const STEP_CRITERIA = {
   gear: 'gear is ready, want, or wait: forge better tools',
   forage: 'known is near: walk to the remembered find and dig it',
   tidy: 'time is day and own temporary blocks were left behind nearby: dig them back',
+  heal: 'time is day, no castle order runs, own pits or blast craters are nearby and the pack holds spare fill blocks: fill them bottom-up',
   reforest: 'leaves are near, or banked saplings with a vetted spot, and the pack has room and time is day and no castle order runs: beat nearby leaves, bank the dropped saplings, then plant them',
   farmbuild: 'time is day and the castle is complete or a farm is ordered, and the farm is not built, or the farm is built and its field has a missing cell, a ripe crop or empty farmland with seeds (or 10 min passed), or the pen holds under 4 animals and one is in range with its food in the pack, or the pen gate is open: lay the barn, the pen fence and the watered field; then re-lay missing cells, lure animals into the pen with held food and shut its gate, harvest, replant, keep bread and store hay in the barn chest',
   farm: 'wheat is ripe, or seeds with tilled soil, or tillable soil near water, or wheat carried to sheep, and time is day and no castle order runs: till soil, water, plant seeds, harvest wheat and feed sheep',
@@ -2639,6 +2648,8 @@ function stepWhy(name, facts, bot, ctx, text) {
       if (full) return 'reforest: pack is full'
       return 'reforest: no leaves nearby'
     }
+    case 'heal':
+      try { return require('./behaviours/heal').healWhy(facts, bot, ctx) || 'heal: not feasible' } catch (_) { return 'heal: not feasible' }
     case 'explore':
       if (facts.home === 'built' && taskParked(ctx)) return 'explore: parked, staying near home'
       if (facts.home !== 'built') return 'explore: gather not out yet'

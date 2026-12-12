@@ -49,13 +49,13 @@ describe('goal constants and menu shape', () => {
     assert.equal(needPlanks({ site: pos(1, 2, 3), v: 2 }), 107)
   })
 
-  it('menu has all twenty-four steps with feasible and chat functions', () => {
-    assert.deepEqual(Object.keys(MENU).sort(), ['bank', 'beds', 'build', 'castle', 'castlefetch', 'craft', 'deliver', 'equip', 'explore', 'farm', 'farmbuild', 'forage', 'gather', 'gear', 'gocastle', 'gohome', 'light', 'reforest', 'rest', 'shelter', 'sitebed', 'stay', 'stockpile', 'tidy'])
+  it('menu has all twenty-five steps with feasible and chat functions', () => {
+    assert.deepEqual(Object.keys(MENU).sort(), ['bank', 'beds', 'build', 'castle', 'castlefetch', 'craft', 'deliver', 'equip', 'explore', 'farm', 'farmbuild', 'forage', 'gather', 'gear', 'gocastle', 'gohome', 'heal', 'light', 'reforest', 'rest', 'shelter', 'sitebed', 'stay', 'stockpile', 'tidy'])
     for (const name of Object.keys(MENU)) {
       assert.equal(typeof MENU[name].feasible, 'function', `${name}.feasible`)
       assert.equal(typeof MENU[name].chat, 'function', `${name}.chat`)
     }
-    assert.deepEqual(STEP_ORDER, ['stay', 'gohome', 'shelter', 'gocastle', 'castlefetch', 'castle', 'bank', 'sitebed', 'craft', 'equip', 'build', 'beds', 'light', 'farmbuild', 'gather', 'deliver', 'stockpile', 'gear', 'forage', 'reforest', 'farm', 'tidy', 'explore', 'rest'])
+    assert.deepEqual(STEP_ORDER, ['stay', 'gohome', 'shelter', 'gocastle', 'castlefetch', 'castle', 'bank', 'sitebed', 'craft', 'equip', 'build', 'beds', 'light', 'farmbuild', 'gather', 'deliver', 'stockpile', 'gear', 'forage', 'reforest', 'farm', 'tidy', 'heal', 'explore', 'rest'])
   })
 })
 

@@ -97,6 +97,7 @@ function onBlockUpdate(bot, ctx, oldB, newB, now = Date.now()) {
   }
   const reason = towerAccess ? 'lighthouse-access' : tempReason(ctx)
   if (!reason || planned(ctx, pos, newB.name, reason)) return
+  if (ctx.step === 'heal' && ctx.heal && ctx.heal.fill && ctx.heal.fill.has(k)) return // mhv0.2: a scar fill, not scaffold
   if (list.length >= MAX) list.shift()
   if (list !== ctx.litter) ctx.litter = list
   list.push({ ...pos, name: newB.name, dim, reason, t: now })
