@@ -165,7 +165,8 @@ describe('h0lo.67 lighthouse chat', () => {
     assert.equal(bp.say(3, 'joining fleet castle at 1 2 3'), 'joining fleet castle at 1 2 3')
   })
 
-  it('h0lo.120: each forwarded V2 order gets one reply, including a deliberate repeat', () => {
+  // EventRegistrationTest covers duplicate registration upstream of this adapter.
+  it('V2 chat replies once per forwarded lighthouse order, including a deliberate repeat', () => {
     const { BaritoneBot } = require('../src/bridge')
     const bridge = new (require('node:events').EventEmitter)()
     const { bot, ticker } = order('build lighthouse')
