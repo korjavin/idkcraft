@@ -32,6 +32,7 @@ const {
   chestCapacity, restoreStorageCursor, fieldOptions, fieldChestUsable, provisionFieldChest, restoreFieldBuffer,
   chestPlanks, carriedFieldChest, fieldChestFunding, fieldSpace, fundedFieldStation, fundedStationOpen, fundedStandOpen,
 } = require('./field-storage')
+require('./flat').setFieldStorage(require('./field-storage')) // 1b1a.2.3: flat's full-pack field bank
 const { prepareComposting } = require('./compost')
 const { prepareSharedCompost } = require('./compost-station')
 
