@@ -37,7 +37,10 @@ it('reports the five slowest individual decision calls and pauses collection for
   clock += 140
   assert.equal(startDecisionCall(bot, 'findBlocks'), null)
   endWait()
-  measureDecision(bot, 'optionProbe', () => { clock += 55 })
+  const endProbe = startDecisionCall(bot, 'optionProbe')
+  assert.equal(typeof endProbe, 'function')
+  clock += 55
+  endProbe()
   slow.finish()
   assert.equal(startDecisionCall(bot, 'findBlocks'), null)
   assert.deepEqual(lines, [
