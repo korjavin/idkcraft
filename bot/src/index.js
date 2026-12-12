@@ -634,7 +634,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
       if (ctx.fleetCastleWalk?.bedDeparture && (guarded || shaftHeld || urgentFight(state))) castleMod.stopStoneWalk(bot, ctx)
       if (guarded) { cancelCapacityBank(bot, ctx); deforest.pause(ctx); unstick.suspend(bot, ctx); enclosed.suspendTemporaryEgress(bot, ctx); return guarded }
       if (playerDefense) {
-        const action = standaloneMode.defend(bot, ctx, now())
+        const action = dangerMod.safetyWalk(bot, ctx, () => standaloneMode.defend(bot, ctx, now()))
         if (action) {
           cancelCapacityBank(bot, ctx)
           deforest.pause(ctx)

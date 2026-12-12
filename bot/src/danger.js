@@ -252,16 +252,15 @@ function stopNativeWork(bot) {
   if (bot._build && !bot._build.preempted) bot.stopBuild?.()?.catch(() => {})
 }
 
-// Native Baritone jobs bypass setGoal. Mine already has a position leash;
-// builders receive all of their target cells up front.
+// Native Baritone jobs bypass setGoal. The ticker cancels a mine on entry
+// with mine-stopped so callers do not mark the resource as exhausted.
+// Builders receive all of their target cells up front.
 function guardNativeWork(bot, ctx) {
   if (typeof bot.mine === 'function') {
     const mine = bot.mine.bind(bot)
     bot.mine = (names, count, opts) => {
-      if (!autonomousWork(ctx)) return mine(names, count, opts)
-      if (clusterAt(ctx, feetOf(bot))) return Promise.reject(new Error('mine-stopped'))
-      const forbid = typeof opts?.forbid === 'function' ? opts.forbid : null
-      return mine(names, count, { ...opts, forbid: (p) => !!clusterAt(ctx, p) || !!forbid?.(p) })
+      if (autonomousWork(ctx) && clusterAt(ctx, feetOf(bot))) return Promise.reject(new Error('mine-stopped'))
+      return mine(names, count, opts)
     }
   }
   if (typeof bot.buildCells === 'function') {

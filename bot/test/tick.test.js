@@ -151,6 +151,8 @@ describe('hostile cluster work hold', () => {
     const ctx = { work: true }
     let forbid
     bot.mine = async (names, count, opts) => { forbid = opts.forbid }
+    let mineStops = 0
+    bot.cancelMine = () => { mineStops++ }
     let builds = 0
     bot.buildCells = async () => { builds++ }
     const dangerPos = pos(0, 64, 0)
@@ -159,14 +161,17 @@ describe('hostile cluster work hold', () => {
     assert.ok(danger.noteCluster(bot, ctx, 4, Date.now(), true))
     await assert.rejects(bot.mine(['stone'], 1), /mine-stopped/)
     bot.entity.position = safePos
-    await bot.mine(['stone'], 1, { forbid: (p) => p.x === 80 })
-    assert.equal(forbid(dangerPos), true)
-    assert.equal(forbid(safePos), false)
-    assert.equal(forbid(pos(80, 64, 0)), true, 'the caller’s own mine leash still applies')
+    const ownLeash = (p) => p.x === 80
+    await bot.mine(['stone'], 1, { forbid: ownLeash })
+    assert.equal(forbid, ownLeash, 'danger uses safety cancellation rather than a resource-leash failure')
     const cells = [{ dx: 0, dy: 0, dz: 0, block: 'stone' }]
     await assert.rejects(bot.buildCells('work', dangerPos, cells), /build-preempted/)
     await bot.buildCells('work', safePos, cells)
     assert.equal(builds, 1)
+    bot.entity.position = dangerPos
+    danger.clusterTick(bot, ctx, Date.now())
+    assert.equal(mineStops, 2, 'arming and entry both stop native mining')
+    bot.entity.position = safePos
 
     const target = { position: safePos }
     const dynamic = new goals.GoalFollow(target, 2)
@@ -188,6 +193,24 @@ describe('hostile cluster work hold', () => {
     assert.ok(danger.noteCluster(bot, ctx, 4, Date.now()))
     assert.equal(bot.pathfinder.goal, escape)
     assert.ok(danger.safetyGoal(bot))
+  })
+
+  it('lets standalone defense dispatch a survival goal inside the hold', async (t) => {
+    const bot = mockBot()
+    const ticker = createTicker({ bot, brain: mockBrain(), autonomous: true, standalone: true })
+    t.after(() => ticker.destroy())
+    ticker.work()
+    const ctx = bot._tickerCtx
+    ctx.playerDefense = {}
+    assert.ok(danger.noteCluster(bot, ctx, 4, Date.now(), true))
+    const escape = new goals.GoalXZ(10, 0)
+    t.mock.method(require('../src/standalone'), 'defend', () => {
+      bot.pathfinder.setGoal(escape)
+      return 'flee'
+    })
+    const result = await ticker.tick()
+    assert.equal(result.decision.source, 'player-defense')
+    assert.equal(bot.pathfinder.goal, escape)
   })
 })
 
