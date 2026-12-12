@@ -1833,6 +1833,7 @@ function deadlockPoll(bot, ctx, brain, facts, home, names, text, fsm, dl, model,
 // runnable steps; the pick pins ctx.taskPlanStep and ctx.stallPreempt holds
 // the reflex (enclosed/recover) off for the window.
 const GEN_MOVED = 12
+const NIGHT_HOLDS = new Set(['stay', 'shelter', 'rest'])
 function genericLabel(ctx, now) {
   if (ctx.recovery && ctx.recovery.action) return `reflex:${ctx.recovery.action}`
   if ((ctx.enclosedUntil || 0) > now) return 'reflex:enclosed'
@@ -1925,7 +1926,9 @@ function genericTick(bot, ctx, now = Date.now(), waitOnly = false) {
       return true
     }
     if (waitOnly) return false
-    const label = genericLabel(ctx, now) || idleLabel(bot, ctx)
+    // h0lo.94: a night hold (stay/shelter/rest after dark) is a declared reason, not a stall.
+    const nightHold = NIGHT_HOLDS.has(ctx.step) && !timeDay(bot)
+    const label = !nightHold && (genericLabel(ctx, now) || idleLabel(bot, ctx))
     if (!label) { g.since = now; return false }
     const W = goalWatchdogMs()
     if (now - g.since < W || now < (g.cooldownUntil || 0)) return false

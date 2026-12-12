@@ -129,6 +129,30 @@ it('a wait pick outranks the bounded waits only with no owner order and no progr
   assert.equal(goal.waitPickLive(bot, ctx), false, 'only wait rounds')
 })
 
+it('h0lo.94: a night stay at a complete castle opens no round past the watchdog window', () => {
+  const bot = body()
+  bot.time.timeOfDay = 18000
+  const ctx = { work: true, step: 'stay', stepStatus: 'running', brain: {}, castle: { site: { x: 0, y: 64, z: 0 }, phase: 'complete', upkeepOwed: true } }
+  const lines = []
+  const log = console.log
+  console.log = (s) => { if (String(s).startsWith('stall decide')) lines.push(String(s)) }
+  try {
+    const t0 = Date.now()
+    for (let i = 0; i <= 3; i++) task.genericTick(bot, ctx, t0 + i * task.goalWatchdogMs())
+  } finally { console.log = log }
+  assert.deepEqual(lines, [])
+  // By day the same upkeep stall still fires.
+  bot.time.timeOfDay = 6000
+  ctx.step = 'castle'
+  delete ctx.stallGen
+  const t1 = Date.now()
+  console.log = (s) => { if (String(s).startsWith('stall decide')) lines.push(String(s)) }
+  try {
+    for (let i = 0; i <= 2; i++) task.genericTick(bot, ctx, t1 + i * task.goalWatchdogMs())
+  } finally { console.log = log }
+  assert.match(lines[0] || '', /stall decide goal=castle /)
+})
+
 it('STALL_DECIDE=0 keeps today\'s decisions', async () => {
   process.env.STALL_DECIDE = '0'
   const ctx = ctxOf({})
