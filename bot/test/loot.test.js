@@ -12,7 +12,8 @@ function mkBot() {
     goals,
     entity: { position: new Vec3(8, 64, 10) },
     entities: { 1: sheep },
-    pathfinder: { setGoal: (g) => goals.push(g) },
+    // bridge/index.js _setGoal stores the exact goal, including null on stop.
+    pathfinder: { setGoal(g) { this.goal = g; goals.push(g) } },
     sheep,
   }
 }
@@ -24,6 +25,8 @@ function fullPack(t) {
   process.env.BOT_BODY = 'baritone'
   t.after(() => { if (body === undefined) delete process.env.BOT_BODY; else process.env.BOT_BODY = body })
   const bot = mkBot()
+  // bridge/chunks.js supplies prismarine boundingBox or null for unloaded cells.
+  bot.blockAt = p => ({ boundingBox: p.y < bot.entity.position.y ? 'block' : 'empty' })
   const ctx = {}
   // bridge/inventory.js makeItem and tossStack use window slots and update the
   // inventory before resolving. Entities.java sends itemId.getPath() as item.
@@ -43,6 +46,93 @@ function fullPack(t) {
 }
 
 const settle = () => new Promise(resolve => setImmediate(resolve))
+
+test('V2 dig yields to work over a cleared column, then walks to the landed drop', async t => {
+  const { bot, ctx, drop, pack } = fullPack(t)
+  const dig = bot.entity.position.offset(1, 0, 0)
+  bot.entity.position = dig.offset(-1, 1, 0)
+  loot.noteDig(bot, ctx, dig)
+  drop(2, 'stone', 1)
+  const item = bot.entities[2]
+  item.position = dig.offset(0.5, 0.2, 0.5)
+  bot.blockAt = p => ({ boundingBox: p.y <= (p.x === dig.x ? dig.y - 2 : dig.y) ? 'block' : 'empty' })
+  bot.onToss = t.mock.fn()
+  if (!loot.tick(bot, ctx, false)) bot.pathfinder.setGoal({ work: true })
+  await settle()
+  assert.deepEqual(bot.goals, [{ work: true }])
+  assert.equal(bot.onToss.mock.callCount(), 0)
+  pack.pop()
+  item.position = item.position.offset(0, -1, 0)
+  assert.ok(loot.tick(bot, ctx, false))
+  assert.equal(bot.goals.at(-1).y, dig.y - 1)
+})
+
+test('V2 dig skips an unknown nearer floor and cancels only its own walk on support loss', t => {
+  const { bot, ctx, drop, pack } = fullPack(t)
+  pack.pop()
+  drop(2, 'stone', 1)
+  drop(3, 'stone', 3)
+  const far = bot.entities[3].position
+  bot.blockAt = p => p.x === far.x ? { boundingBox: p.y < far.y ? 'block' : 'empty' } : null
+  assert.ok(loot.tick(bot, ctx, false))
+  assert.equal(bot.goals.at(-1).x, far.x)
+  bot.blockAt = () => null
+  assert.equal(loot.tick(bot, ctx, false), false)
+  assert.equal(bot.pathfinder.goal, null)
+  assert.equal(ctx.lastGoalKey, '')
+  bot.pathfinder.setGoal({ work: true })
+  ctx.lastGoalKey = 'work'
+  const expired = ctx.loot.at + loot.LOOT_MS + 1
+  t.mock.method(Date, 'now', () => expired)
+  assert.equal(loot.tick(bot, ctx, false), false)
+  assert.equal(loot.active(ctx), false)
+  assert.equal(bot.pathfinder.goal.work, true)
+  assert.equal(ctx.lastGoalKey, 'work')
+})
+
+test('V2 dig can walk over a closed top trapdoor but not its vertical open panel', t => {
+  const { bot, ctx, drop, pack } = fullPack(t)
+  pack.pop()
+  drop(2, 'stone', 2)
+  const Block = require('prismarine-block')(require('minecraft-data')('26.1.2'))
+  let open = true
+  bot.blockAt = () => Block.fromProperties('oak_trapdoor', { half: 'top', open, waterlogged: false }, 0)
+  assert.equal(loot.tick(bot, ctx, false), false)
+  assert.deepEqual(bot.goals, [])
+  open = false
+  assert.ok(loot.tick(bot, ctx, false))
+  assert.equal(bot.pathfinder.goal.x, bot.entities[2].position.x)
+})
+
+test('V2 dig above a deep shaft expires without walking or making room', async t => {
+  const { bot, ctx, drop } = fullPack(t)
+  drop(2, 'stone', 2)
+  const dig = bot.entities[2].position
+  bot.blockAt = p => ({ boundingBox: p.y < dig.y - (p.x === dig.x ? 20 : 0) ? 'block' : 'empty' })
+  bot.onToss = t.mock.fn()
+  const start = ctx.loot.at
+  let elapsed = 0
+  t.mock.method(Date, 'now', () => start + elapsed)
+  for (; elapsed <= loot.LOOT_MS + 1000; elapsed += 1000) {
+    assert.equal(loot.tick(bot, ctx, false), false)
+    await settle()
+  }
+  assert.equal(loot.active(ctx), false)
+  assert.deepEqual(bot.goals, [])
+  assert.equal(bot.onToss.mock.callCount(), 0)
+})
+
+test('V2 dig rechecks support after looking and before tossing', async t => {
+  const { bot, ctx, drop } = fullPack(t)
+  drop(2, 'bone', 3)
+  bot.look = async () => { bot.blockAt = () => null }
+  bot.onToss = t.mock.fn()
+  assert.ok(loot.tick(bot, ctx, false))
+  await settle()
+  assert.equal(bot.onToss.mock.callCount(), 0)
+  assert.equal(loot.tick(bot, ctx, false), false)
+  assert.equal(bot.pathfinder.goal, null)
+})
 
 test('V2 reclaimed toss releases to work once settled, even with closer discarded leaves', async t => {
   const { bot, ctx, drop } = fullPack(t)

@@ -75,6 +75,9 @@ it('wild leaves are an apple source; player leaves are not', async () => {
 it('mushrooms are picked up by walking onto the drop, then bowl -> stew', async () => {
   blocks = [blk('brown_mushroom', 1), blk('red_mushroom', 4)]
   const bot = mkBot(); const ctx = { work: true, step: 'foodRecovery' }
+  // bridge/chunks.js exposes the solid floor under the mushroom drops.
+  const blockAt = bot.blockAt
+  bot.blockAt = p => p.y === 63 ? { name: 'dirt', boundingBox: 'block' } : blockAt(p)
   assert.equal(fr.available(bot, ctx, facts), true)
   fr.run(bot, ctx)
   ctx.foodRecovery.phase = 'harvest'
