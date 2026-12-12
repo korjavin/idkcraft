@@ -4,6 +4,7 @@ const { test } = require('node:test')
 const assert = require('node:assert/strict')
 const { Vec3 } = require('vec3')
 const { buildState } = require('../src/perception')
+const danger = require('../src/danger')
 const escape = require('../src/behaviours/retreat')
 
 function field(t) {
@@ -67,6 +68,58 @@ test('a blocked run with two alternatives acts without a model round trip', asyn
   assert.equal(await tick({ ask }), 'pillar')
   assert.equal(ask.mock.callCount(), 0)
   assert.deepEqual(bot.setControlState.mock.calls.at(-1).arguments, ['jump', true])
+})
+
+test('a moving run keeps a safe destination but turns immediately when the same mob crosses', async t => {
+  const { bot, ctx, tick } = field(t)
+  assert.equal(await tick(), 'retreat')
+  const first = bot.pathfinder.goal
+  assert.ok(first.x < 0)
+  bot.entity.position.x--
+  bot.entities[1].position.z++
+  assert.equal(await tick(), 'retreat')
+  assert.equal(bot.pathfinder.goal, first)
+  bot.entities[1].position = bot.entity.position.offset(-4, 0, 0)
+  assert.equal(await tick(), 'retreat')
+  const next = bot.pathfinder.goal
+  assert.ok(next.x > bot.entity.position.x)
+  assert.equal(ctx.retreatTurn.goal, next)
+  assert.equal(await tick(), 'retreat')
+  assert.equal(bot.pathfinder.goal, next)
+})
+
+test('a lost landing or a new danger mark redirects a moving run on the same turn', async t => {
+  const { bot, ctx, tick } = field(t)
+  assert.equal(await tick(), 'retreat')
+  const first = bot.pathfinder.goal
+  bot.floor = p => p.x !== first.x
+  assert.equal(await tick(), 'retreat')
+  const nearer = bot.pathfinder.goal
+  assert.ok(nearer.x > first.x && nearer.x < 0)
+  danger.mark(ctx, nearer, Date.now(), 3)
+  assert.equal(await tick(), 'retreat')
+  assert.ok(bot.pathfinder.goal.z)
+  assert.ok(!danger.covers(ctx, bot.pathfinder.goal))
+})
+
+test('a crossing with only the old landing left starts a pillar immediately', async t => {
+  const { bot, tick } = field(t)
+  assert.equal(await tick(), 'retreat')
+  bot.entities[1].position = bot.entity.position.offset(-4, 0, 0)
+  bot.floor = p => p.x < 0
+  assert.equal(await tick(), 'pillar')
+  assert.equal(bot.pathfinder.goal, null)
+  assert.deepEqual(bot.setControlState.mock.calls.at(-1).arguments, ['jump', true])
+})
+
+test('revalidation cannot overwrite a replacement walk even if the old key remains', async t => {
+  const { bot, tick } = field(t)
+  assert.equal(await tick(), 'retreat')
+  const other = {}
+  bot.pathfinder.setGoal(other)
+  bot.entities[1].position = bot.entity.position.offset(-4, 0, 0)
+  await tick()
+  assert.equal(bot.pathfinder.goal, other)
 })
 
 test('a moving run can finish when the threat is gone', async t => {
