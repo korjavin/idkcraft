@@ -56,17 +56,17 @@ function release(bot, ctx) {
   walks.delete(ctx)
 }
 
-function tick(bot, ctx, area, now, hasHostiles) {
+function tick(bot, ctx, area, now) {
   const feet = terrain.feet(bot)
   if (!feet || !bot.pathfinder) return false
-  const hostiles = hasHostiles ? Object.values(bot.entities || {}).filter((e) => e?.isValid !== false &&
-    e?.type !== 'player' && e?.position && HOSTILE_NAMES.has(e.name) &&
-    Math.hypot(feet.x - e.position.x, feet.y - e.position.y, feet.z - e.position.z) <= SCAN + THREAT_REACH + 1) : []
-  const stand = (b, p) => standable(b, p) && !hostiles.some(({ position }) =>
-    Math.hypot(p.x + 0.5 - position.x, p.y - position.y, p.z + 0.5 - position.z) <= THREAT_REACH)
   let walk = walks.get(ctx)
   const active = bot.pathfinder.goal
   if (danger.safetyGoal(bot) && active !== walk?.goal) return false
+  const hostiles = Object.values(bot.entities || {}).filter((e) => e?.isValid !== false &&
+    e?.type !== 'player' && e?.position && HOSTILE_NAMES.has(e.name) &&
+    Math.hypot(feet.x - e.position.x, feet.y - e.position.y, feet.z - e.position.z) <= SCAN + THREAT_REACH + 1)
+  const stand = (b, p) => standable(b, p) && !hostiles.some(({ position }) =>
+    Math.hypot(p.x + 0.5 - position.x, p.y - position.y, p.z + 0.5 - position.z) <= THREAT_REACH)
   if (!walk) walks.set(ctx, walk = { tried: new Set(), retryAt: 0 })
   if (walk.goal) {
     const arrived = terrain.same(feet, walk.goal)

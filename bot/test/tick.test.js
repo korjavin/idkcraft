@@ -246,7 +246,7 @@ describe('hostile cluster work hold', () => {
     assert.equal(ctx.movements.strictNoBreak, true)
     assert.equal(ctx.movements.allow1by1towers, false)
 
-    const enemy = pos(Math.sign(initial.x) * 12, 64, Math.sign(initial.z) * 12)
+    const enemy = pos(Math.sign(initial.x) * 18, 64, Math.sign(initial.z) * 18)
     bot.entities[8] = { id: 8, name: 'skeleton', position: enemy, isValid: true }
     assert.equal((await ticker.tick()).decision.action, 'hostile-cluster-egress')
     const diverted = bot.pathfinder.goal

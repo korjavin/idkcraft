@@ -674,7 +674,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
           applyDecision(decision, target, state)
           return { decision, calledBrain }
         }
-        if (!ctx.work) return holdCluster(cluster, calledBrain, goal.timeWord(bot) === 'day' && !underFire && !ctx.inShelter ? state : null)
+        if (!ctx.work) return holdCluster(cluster, calledBrain, goal.timeWord(bot) === 'day' && !underFire && !ctx.inShelter)
         return await workTick(target, state, { source: 'hostile-cluster' }, calledBrain, underFire, false, false, cluster)
       }
       if (!shaftHeld && !storageWalk && !ctx.deforest && !urgentFight(state) &&
@@ -1542,7 +1542,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
     if (bankWindowInFlight() && !ctx.capacityBank) {
       return { decision: waits.idle(ctx, 'bank-window', undefined, 'bank-window'), calledBrain }
     }
-    if (cluster && goal.timeWord(bot) === 'day' && !ctx.inShelter) return holdCluster(cluster, calledBrain, underFire ? null : state)
+    if (cluster && goal.timeWord(bot) === 'day' && !ctx.inShelter) return holdCluster(cluster, calledBrain, !underFire)
     decision = await goal.decide(bot, ctx, tickTiming)
     if (ctx.paused || !ctx.work) {
       // 'stop' (or a mode change) landed during the goal await: same
@@ -1650,7 +1650,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
     return { decision, calledBrain }
   }
 
-  function holdCluster(cluster, calledBrain, exit = null) {
+  function holdCluster(cluster, calledBrain, exit = false) {
     require('./behaviours/food-recovery').invalidate(ctx, true)
     const t = Date.now()
     if (!cluster.gearedAt || t - cluster.gearedAt >= IDLE_LOG_MS) {
@@ -1658,7 +1658,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
       fightMod.equipGear(bot)
       console.log('danger: holding work inside a hostile cluster')
     }
-    if (exit && clusterEgress.tick(bot, ctx, cluster, t, exit.nearby_hostiles > 0)) {
+    if (exit && clusterEgress.tick(bot, ctx, cluster, t)) {
       return { decision: { action: clusterEgress.KEY, sprint: false, source: 'hostile-cluster' }, calledBrain }
     }
     if (!exit) clusterEgress.release(bot, ctx)
