@@ -35,6 +35,7 @@ const HUNGRY_WANT = 8// bounded draw: a reserve, the rest stays for others
 // failAt TTL (markChestFailed) bounds the retries.
 const FOOD_CHEST_RADIUS = 256 // = explore MAX_RADIUS
 const HUNGRY_CHEST_RADIUS = 64
+const CHEST_DANGER_MS = 60000 // two interrupted walks within a minute, then try elsewhere for a minute
 
 // Night is shelter time, except a starving body (health<LOW_HP_FOOD or food 0) eats first.
 const foodTime = (bot, facts) => facts.time === 'day' || facts.health < LOW_HP_FOOD || bot.food === 0
@@ -162,11 +163,19 @@ function chestState(ctx, want, bot, normalOnly = false) {
   const dryExpired = !ctx.foodRecovery?.valid && ctx.foodChestDryUntil > 0 && ctx.foodChestDryUntil <= now
   const seen = dryExpired ? [] : ctx.foodRecoveryChestSeen
   const chestSeen = freshStock.size || reachable.size ? seen.filter((k) => !reopened(k)) : seen
+  let skippedDanger = false
   return {
     kind: 'food', survivalFood: true, phase: 'chestfetch', want, wants, drawWants: w(!normalOnly && require('../reflexes').starving(bot) ? orRotten : isEdible),
     have: 0, drop: null, chestSeen, freshStock,
+    skippedDanger: () => skippedDanger,
     chestAllowed: (p) => {
       const key = chestKeyOf(p)
+      const danger = ctx.foodChestDanger?.get(key)
+      if (danger?.repeated && danger.until > Date.now() && process.env.BOT_BODY === 'baritone' &&
+          !needsFood(bot) && !directChest(bot, p)) {
+        skippedDanger = true
+        return false
+      }
       return reopened(key) || (!failedRoutes.has(key) && !held?.has(key) && (normalOnly || !chestsDry(ctx)))
     },
     maxChestDistance: !normalOnly && require('../reflexes').starving(bot) ? FOOD_CHEST_RADIUS : HUNGRY_CHEST_RADIUS,
@@ -310,11 +319,20 @@ function available(bot, ctx, facts) {
 
 // safety = preempted by a fight/retreat/flee: not the source's fault, no strike
 // (prod 2026-11-20: every retreat tick struck a bread run, strikes=11, 15 min idle).
-function invalidate(ctx, safety = false) {
-  if (ctx && ctx.foodRecovery) {
-    if (safety) ctx.foodRecovery.noStrike = true
-    cancel(ctx, ctx.foodRecovery)
+function invalidate(ctx, safety = false, interruptedGoal = null) {
+  const r = ctx?.foodRecovery
+  if (!r) return
+  const key = safety && interruptedGoal && process.env.BOT_BODY === 'baritone' && activeChestKey(ctx, interruptedGoal)
+  if (key && !ctx.foodRecoveryFlight && !directChest(r.bot, interruptedGoal)) {
+    const danger = ctx.foodChestDanger ??= new Map()
+    const now = Date.now()
+    const repeated = danger.get(key)?.until > now
+    danger.delete(key)
+    danger.set(key, { repeated, until: now + CHEST_DANGER_MS })
+    if (danger.size > CHEST_SIGHT_MAX + 1) danger.delete(danger.keys().next().value)
   }
+  if (safety) r.noStrike = true
+  cancel(ctx, r)
 }
 
 // prod 2026-11-19 bot4: the shared noPath reaction (unreachable.js) failed the
@@ -331,13 +349,17 @@ function failed(ctx) {
   cancel(ctx, r)
 }
 
-// The shared no-path terminal still has the actual native goal here. A safety
-// interruption or a different goal that happened to run during recovery is no evidence.
-function noteChestNoPath(bot, ctx, goal, now) {
+// The native goal must belong to this walk, even if a replacement has the same endpoint.
+function activeChestKey(ctx, goal) {
   const r = ctx.foodRecovery
   if (!r?.valid || r.phase !== 'chest' || r.chest?.phase !== 'chestfetch' || ctx.foodChestGoal !== goal) return
   const key = chestKeyOf(goal)
-  if (key === null || key !== r.chest.foodChestTarget) return
+  if (key === r.chest.foodChestTarget) return key
+}
+
+function noteChestNoPath(bot, ctx, goal, now) {
+  const key = activeChestKey(ctx, goal)
+  if (!key) return
   const others = (ctx.foodChestRoutes || []).filter((p) => chestKeyOf(p) !== key)
   // A failed attempt already in open range uses the usual episode backoff.
   if (!directChest(bot, goal)) {
@@ -405,7 +427,8 @@ function run(bot, ctx) {
     const hasChest = sources.some((key) => key.startsWith('chest:'))
     // h0lo.59 ladder: craft from the pack > ripe farm crops > chests > animals > plants
     const cropFirst = sources.includes('crop')
-    const phase = sources.includes('bread') || sources.includes('stew') ? 'bread' : cropFirst ? 'harvest' : chestsDry(ctx) && !hasChest ? 'hunt' : 'chest'
+    const skipChest = !hasChest && (chestsDry(ctx) || chest.skippedDanger())
+    const phase = sources.includes('bread') || sources.includes('stew') ? 'bread' : cropFirst ? 'harvest' : skipChest ? 'hunt' : 'chest'
     r = ctx.foodRecovery = { valid: true, hungry: hungryRun, sources, chest, phase, cropFirst, startFood: bot.food, at: Date.now() }
     r.onNoPath = (goal, now) => noteChestNoPath(bot, ctx, goal, now)
     Object.defineProperty(r, 'bot', { value: bot }) // for cancel()'s ate-check; kept out of JSON logs
@@ -485,12 +508,15 @@ function run(bot, ctx) {
     }
     // near chests out: the obtain rung (hunt) in the same leg, never a fail
     if (r.chest.phase === 'find') {
-      ctx.foodChestDryUntil = Date.now() + DRY_MS
-      source('chest', 'dry', ` retry_in=${Math.round(DRY_MS / 1000)}s`)
+      // Skipping a contested route says nothing about the stock behind it.
+      if (!r.chest.skippedDanger()) {
+        ctx.foodChestDryUntil = Date.now() + DRY_MS
+        source('chest', 'dry', ` retry_in=${Math.round(DRY_MS / 1000)}s`)
+      }
       r.phase = 'hunt'; ctx.lastGoalKey = ''; return
     }
-    const { wants, drawWants, chestAllowed, chestSeen, freshStock } = chestState(ctx, r.chest.want, bot)
-    Object.assign(r.chest, { wants, drawWants, chestAllowed, chestSeen, freshStock })
+    const { wants, drawWants, chestAllowed, chestSeen, freshStock, skippedDanger } = chestState(ctx, r.chest.want, bot)
+    Object.assign(r.chest, { wants, drawWants, chestAllowed, chestSeen, freshStock, skippedDanger })
     ctx.foodRecoveryChestSeen = chestSeen
     const flight = { owner: r, at: Date.now() }
     ctx.foodRecoveryFlight = flight
