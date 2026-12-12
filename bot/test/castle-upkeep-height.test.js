@@ -89,4 +89,20 @@ describe('castle upkeep on a tall castle', () => {
     assert.ok(logs.some((l) => l.startsWith(`castle upkeep kind=litter cell=${high.x},${high.y},${high.z} result=fail:unreachable`)))
     assert.equal(castle.nextLitter(st, list, now, bot, ctx).idx, next.idx, 'next target picked right away')
   }))
+
+  it('h0lo.92: an in-reach target that is not cut yields before the 30 s idle guard, even on the access ladder', quiet(async (logs) => {
+    const st = own()
+    const cell = { x: SITE.x + 2, y: SITE.y + 20, z: SITE.z + 2, kind: 'air', idx: castle.LITTER_BOX_BASE + 7 }
+    const next = { x: SITE.x + 9, y: SITE.y, z: SITE.z + 9, kind: 'air', idx: castle.LITTER_BOX_BASE + 8 }
+    const bot = worldBot(new Map([[key(cell.x, cell.y, cell.z), 'dirt'], [key(next.x, next.y, next.z), 'dirt']]), { x: cell.x + 0.5, y: cell.y - 2, z: cell.z + 0.5 })
+    // the access build reached its goal: castleFar carries the ladder flag
+    const ctx = { castle: st, castleUpkeep: cell, castleGoalIdx: cell.idx, castleFar: { idx: cell.idx, build: true } }
+    let now = 1000000
+    assert.equal(castle.upkeepDone(bot, ctx, st, now, cell), false, 'arms the watch')
+    now += 16000
+    assert.equal(castle.upkeepDone(bot, ctx, st, now, cell), true, 'struck well inside the idle window')
+    assert.equal(st.blocked[`2:${cell.idx}`].why, 'in-reach-stall')
+    assert.ok(logs.some((l) => l.includes('stage=stall-in-reach')))
+    assert.equal(castle.nextLitter(st, [cell, next], now, bot, ctx).idx, next.idx, 'the sweep moves on, no re-open')
+  }))
 })

@@ -5837,12 +5837,17 @@ function upkeepDone(bot, ctx, st, now = Date.now(), c = null) {
   // The far() dig/step ladder is slow on purpose: give it room before the stall strike.
   const ladder = ctx.castleFar && ctx.castleFar.idx === u.idx && (ctx.castleFar.dig || ctx.castleFar.step || ctx.castleFar.build)
   // Another workable cell open: a dead target yields in UPKEEP_YIELD_MS, not 45 s+.
-  const stall = otherUpkeepOpen(ctx, st, u, now) && !ladder && !lastTry(st, u) ? UPKEEP_YIELD_MS : (ladder ? 3 : 1) * UPKEEP_STALL_MS
+  // h0lo.92 (prod bot5: the access build reached its goal, the cell in reach, then
+  // 30 s with no dig and no goal until the idle guard failed the step no-target):
+  // in reach needs no ladder, so a cell that is not cut yields fast under its own why
+  // ('unreachable' in reach re-opens at once, h0lo.44) and the sweep moves on.
+  const near = inReach(bot, u)
+  const stall = near || (otherUpkeepOpen(ctx, st, u, now) && !ladder && !lastTry(st, u)) ? UPKEEP_YIELD_MS : (ladder ? 3 : 1) * UPKEEP_STALL_MS
   if (now - w.since < stall) return false
   ctx.castleUpkeepWatch = null
-  strikeNote(u, ladder ? 'stall-ladder' : 'stall', d)
+  strikeNote(u, near ? 'stall-in-reach' : ladder ? 'stall-ladder' : 'stall', d)
   try { bot.pathfinder.setGoal(null) } catch (_) { /* goal best-effort */ }
-  blockCell(ctx, st, u, 'unreachable', now)
+  blockCell(ctx, st, u, near ? 'in-reach-stall' : 'unreachable', now)
   return true
 }
 // Top-down column (owner 2026-11-17): standing on a litter pillar, dig the
