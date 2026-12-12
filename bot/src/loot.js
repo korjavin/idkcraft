@@ -42,7 +42,7 @@ function makeRoom(bot, ctx) {
     if (ctx.loot !== episode || freeSlots(bot) !== 0) return
     return craft.freeSlot(bot, { item: 'loot', ctx, beforeLootToss(victim) {
       // look() awaited a bridge reply. Never toss a replacement in the same slot.
-      if (ctx.loot !== episode || Date.now() - episode.at > LOOT_MS || freeSlots(bot) !== 0 ||
+      if (ctx.loot !== episode || Date.now() - episode.at > LOOT_MS - TOSS_SPAWN_MS || freeSlots(bot) !== 0 ||
         !dropsNear(bot, episode.c).some(d => episode.seen.has(d.id)) ||
         craft.dropRank(victim.name) < 0 || victim.name.startsWith('music_disc_') ||
         !bot.inventory.items().some(s => s.slot === victim.slot && s.name === victim.name && s.count === victim.count)) return false
@@ -59,15 +59,14 @@ function makeRoom(bot, ctx) {
 
 // Bridge entities have a stable identity and item name, but no thrower.
 // Match only one new stack near the throw, even across consecutive digs.
-function eligibleDrops(bot, drops, now) {
+function observeDiscard(bot, now) {
   const toss = bot._lootToss
   if (toss) {
-    const discarded = now - toss.at <= TOSS_SPAWN_MS && drops.find(d => !toss.existing.has(d.id) &&
+    const discarded = now - toss.at <= TOSS_SPAWN_MS && dropsNear(bot, toss.from).find(d => !toss.existing.has(d.id) &&
       d.item === toss.name && d.position.distanceTo(toss.from) <= LOOT_R)
     if (discarded) (bot._lootDiscards ??= new WeakSet()).add(discarded)
     if (discarded || now - toss.at > TOSS_SPAWN_MS) bot._lootToss = null
   }
-  return drops.filter(d => !bot._lootDiscards?.has(d))
 }
 
 function end(ctx, left, bot) {
@@ -89,11 +88,12 @@ function tick(bot, ctx, danger, defer) {
       ctx.loot = { c: s.pos, at: now, seen: new Set(), picked: new Set() }
     }
   }
+  const v2 = process.env.BOT_BODY === 'baritone'
+  if (v2) observeDiscard(bot, now)
   const L = ctx.loot
   if (!L) return false
-  const v2 = process.env.BOT_BODY === 'baritone'
   let drops = dropsNear(bot, L.c)
-  if (v2) drops = eligibleDrops(bot, drops, now)
+  if (v2 && bot._lootDiscards) drops = drops.filter(d => !bot._lootDiscards.has(d))
   const ids = new Set(drops.map((d) => d.id))
   for (const id of L.seen) if (!ids.has(id)) L.picked.add(id)
   for (const id of ids) L.seen.add(id)
@@ -109,7 +109,8 @@ function tick(bot, ctx, danger, defer) {
     const partial = new Set(bot.inventory.items().filter(s => s.count < s.stackSize).map(s => s.name))
     const stacking = drops.filter(d => partial.has(d.item))
     if (stacking.length) drops = stacking
-    else if (L.room === 'spent' || (!L.room && !makeRoom(bot, ctx))) return end(ctx, drops.length, bot)
+    else if (L.room === 'spent') return end(ctx, drops.length, bot)
+    else if (!L.room && !makeRoom(bot, ctx)) return false // previous toss in flight, let work run
   }
   const bp = bot.entity.position
   drops.sort((a, b) => a.position.distanceTo(bp) - b.position.distanceTo(bp))

@@ -104,14 +104,35 @@ test('V2 danger during look cancels stale toss and fresh episode rechecks slot c
   assert.ok(loot.tick(bot, ctx, false))
   await settle()
   assert.equal(loot.tick(bot, ctx, true), false)
+  loot.noteDig(bot, ctx, bot.sheep.position)
+  assert.equal(loot.tick(bot, ctx, false), false)
+  assert.ok(loot.active(ctx), 'previous look yields to work without losing this dig')
   pending.resolve()
   await settle()
-  loot.noteDig(bot, ctx, bot.sheep.position)
   bot.look = async () => { pack[0] = { ...pack[0], name: 'diamond' } }
   assert.ok(loot.tick(bot, ctx, false))
   await settle()
   assert.equal(attempts, 0)
+  assert.equal(pack[0].name, 'diamond')
   assert.equal(loot.tick(bot, ctx, false), false)
+})
+
+test('V2 identifies a discard arriving after danger ended pickup', async t => {
+  const { bot, ctx, drop, pack } = fullPack(t)
+  bot.tossStack = async item => { pack.splice(pack.indexOf(item), 1) }
+  drop(2, 'bone', 3)
+  assert.ok(loot.tick(bot, ctx, false))
+  await settle()
+  assert.equal(loot.tick(bot, ctx, true), false)
+  drop(3, 'oak_leaves', 1)
+  assert.equal(loot.tick(bot, ctx, false), false)
+  t.mock.timers.tick(1000)
+  await settle()
+  const now = Date.now()
+  t.mock.method(Date, 'now', () => now + loot.LOOT_MS)
+  loot.noteDig(bot, ctx, bot.sheep.position)
+  assert.ok(loot.tick(bot, ctx, false))
+  assert.equal(bot.goals.at(-1).x, bot.entity.position.x + 3)
 })
 
 test('kill -> walks onto each drop, logs picked/left, then releases the body', () => {
