@@ -765,7 +765,7 @@ function needsClimb(bot) {
 // Threatened (vmzq.49 R1): a hostile within the retreat release band.
 // The gocastle threat gate keys off it: a low, foodless walk through
 // mobs is the run8 death, while quiet travel stays legal.
-function threatNear(bot) {
+function threatNear(bot, range = 10, count = 1) {
   try {
     const bp = bot && bot.entity && bot.entity.position
     if (!bp || typeof bp.x !== 'number') return false
@@ -777,7 +777,7 @@ function threatNear(bot) {
       if (e.isValid === false) continue
       let d = null
       try { d = bp.distanceTo(e.position) } catch (_) { continue }
-      if (typeof d === 'number' && d <= 10) return true
+      if (typeof d === 'number' && d <= range && --count === 0) return true
     }
     return false
   } catch (_) {
@@ -1294,6 +1294,21 @@ function nightFarFromHome(bot, ctx) {
 // ctx.home (where gohome walks), not the nightHome covering (which may be
 // the castle itself).
 const DUSK_WALK_BLOCKS = 150
+// A long walk started at dusk can still be outside the night ring at
+// nightfall. Allow another minute of daylight. Fight and immediate retreat
+// already had first refusal in the ticker. Keep the remote castle's shelter.
+function dayReturn(bot, ctx, facts) {
+  if (process.env.BOT_BODY !== 'baritone' || facts.time !== 'day' || facts.inside === 'yes' ||
+      ctx.eatInFlight || ctx.bring?.chestInFlight || Date.now() - ctx.stepFail?.gohome?.at < 30_000) return null
+  const bp = bot.entity?.position
+  const home = residence.nightHome(ctx, bp)
+  if (!bp || !home?.built || !home.site || castleNight(bot, ctx) || castleSiteNight(bot, ctx)) return null
+  const distance = Math.hypot(bp.x - home.site.x, bp.z - home.site.z)
+  if (bot.time?.timeOfDay >= 10800 && distance > require('./behaviours/retreat').HOME_WALK_RANGE) return 'early-dusk'
+  if (distance >= 32 && threatNear(bot, 16, facts.health < 12 ? 1 : 2)) return 'hostiles'
+  return null
+}
+
 function duskKnockoff(bot, ctx) {
   try {
     const range = (require('./behaviours/retreat').HOME_WALK_RANGE || 96) + DUSK_WALK_BLOCKS
@@ -3244,7 +3259,10 @@ function recordOutcome(bot, ctx, facts, prev, status, finished, text) {
       // h0lo.48: gohome 'done' then stay 'not-inside' (the arrival checks
       // disagree) looped all night; it counts as a gohome failure for the latch.
       // h0lo.79: the reached-goal idle yield is a re-pick nudge, not a failed march.
-      if ((prev === 'gohome' && failReason(status) !== 'goal-reached-idle') || (prev === 'stay' && failReason(status) === 'not-inside')) noteGohomeFail(ctx, bot, status)
+      // The daytime return has its own retry clock. Even a failure on the
+      // last tick of daylight must leave the coming night's attempts intact.
+      const dayWalk = facts.time === 'day' && pick?.step === 'gohome' && pick.source === 'survival'
+      if ((prev === 'gohome' && !dayWalk && failReason(status) !== 'goal-reached-idle') || (prev === 'stay' && failReason(status) === 'not-inside')) noteGohomeFail(ctx, bot, status)
     } catch (_) { /* guard best-effort */ }
   } else if (finished && prev && status === 'done') {
     if (ctx.goalText === text && doneHoldable(prev)) {
@@ -4077,6 +4095,14 @@ async function decide(bot, ctx, timing) {
   try { nightNearShelter = fires('night-near') } catch (_) { nightNearShelter = false }
   const held = stickyHold(bot, ctx, facts, prev, status, finished, nightFarWalk)
   if (held) return held
+  const returning = dayReturn(bot, ctx, facts)
+  if (returning) {
+    if (prev === 'foodRecovery') require('./behaviours/food-recovery').invalidate(ctx, true)
+    if (ctx.chestSearch) ctx.chestSearch = null
+    applyChoice(bot, ctx, facts, { step: 'gohome', source: 'survival', fsm: 'gohome' }, prev, finished, returning, text)
+    console.log(`goal step=gohome source=survival why=${returning}`)
+    return { action: 'gohome', sprint: false, source: 'goal-fsm' }
+  }
   const { food, foodExit } = foodRecoveryDecision(bot, ctx, facts, prev, status, finished, text)
   if (food) return food
   // Chest search (owner 2026-11-12): hungry, no meal, no chest with hope -> a
