@@ -148,7 +148,7 @@ function hostileDist(state) {
 // Honest gates (1tj notes): room to run, scaffold + headroom, home built
 // and close. recoverFacts is the single source for the world half, shared
 // with the stuck prims.
-function feasibleRetreat(bot, ctx, state, ranged = false) {
+function feasibleRetreat(bot, ctx, state, ranged = false, run) {
   let f = null
   try { f = facts(bot, ctx) } catch (_) { return [] }
   if (!f) return []
@@ -158,7 +158,7 @@ function feasibleRetreat(bot, ctx, state, ranged = false) {
   // out. Match retreat() and digInRun() before offering either V2 escape.
   const checkEscape = ranged || process.env.BOT_BODY === 'baritone'
   if (hd !== null && hd <= (ranged ? FLEE_DONE_DIST : FLEE_RANGE) && (f.walls || 0) < 4 &&
-      (!checkEscape || nearestHostile(bot, botPos(bot)))) out.push('retreat')
+      (!checkEscape || (run ?? fleeTurn(bot, ctx))?.cell)) out.push('retreat')
   // Cave ceiling (prod 2026-11-20: bots died retreating underground): dig
   // the head and pillar into it — the shaft walls seal the sides.
   // Keep a live shelter or stuck primitive under its current owner. An
@@ -257,6 +257,18 @@ async function chooseRetreat(brain, bot, ctx, state, now = Date.now()) {
     ctx.retreat = null
     ctx.retreatLatch = null // vmzq.49: a failed leg re-asks, never holds
   }
+  // Probe before either early return. A missing target still belongs to
+  // retreat()'s completion path. Keep the verdict across releaseRun so a
+  // failed final turn cannot start over at the away turn in this menu.
+  const active = ctx?.retreat?.action
+  const run = process.env.BOT_BODY === 'baritone' && (!active || active === 'retreat')
+    ? fleeTurn(bot, ctx) : null
+  if (run?.reason && (active === 'retreat' || ctx?.retreatLatch?.action === 'retreat' || ctx?.retreatTurn)) {
+    releaseRun(bot, ctx)
+    ctx.retreatTurn = null
+    if (active === 'retreat') ctx.retreat = null
+    if (ctx.step === 'retreat') stepFailed(ctx, run.reason)
+  }
   if (ctx?.retreat?.action && (ctx.stepStatus === 'running' || livePillar(ctx))) {
     // Low-hp only (vmzq.49, the pick gate above): a healed leg drains.
     const runHp = state && typeof state.bot_health === 'number' ? state.bot_health : NaN
@@ -292,7 +304,7 @@ async function chooseRetreat(brain, bot, ctx, state, now = Date.now()) {
     try { if (ctx) ctx.retreatAskedKey = null } catch (_) { /* stamp best-effort */ }
     return { action: held, source: 'retreat-hold', model: null }
   }
-  const names = feasibleRetreat(bot, ctx, state, ranged)
+  const names = feasibleRetreat(bot, ctx, state, ranged, run)
   if (names.length === 0) {
     if (ctx) ctx.retreat = null
     return null
@@ -307,7 +319,8 @@ async function chooseRetreat(brain, bot, ctx, state, now = Date.now()) {
   }
   if (askNames.length === 1) return pick(bot, ctx, askNames[0], 'only-option', null)
   const model = (brain && (brain.source || brain.name || 'model')) || 'model'
-  if (!brain || typeof brain.ask !== 'function') return pick(bot, ctx, askNames[0], 'fsm', null)
+  // A blocked run needs an immediate escape even if the model would decline.
+  if (run?.reason || !brain || typeof brain.ask !== 'function') return pick(bot, ctx, askNames[0], 'fsm', null)
   const hd = hostileDist(state)
   const hp = state && typeof state.bot_health === 'number' ? Math.round(state.bot_health) : '?'
   const n = state && typeof state.nearby_hostiles === 'number' ? state.nearby_hostiles : '?'
@@ -364,10 +377,8 @@ function retreat(bot, ctx) {
     ctx.retreatFailed = 'retreat'
     return
   }
-  const hostile = nearestHostile(bot, bp)
-  let d = null
-  try { d = hostile ? bp.distanceTo(hostile.position) : null } catch (_) { d = null }
-  if (!hostile || d === null || d > FLEE_DONE_DIST) {
+  const run = fleeTurn(bot, ctx)
+  if (!run) {
     // Both chooseRetreat and goal.stickyHold read this latch. A cluster
     // sighting alone must never keep refreshing a completed run.
     const goal = ctx.retreatTurn?.goal
@@ -377,59 +388,57 @@ function retreat(bot, ctx) {
     stepDone(ctx)
     return
   }
-  let dx = bp.x - hostile.position.x
-  let dz = bp.z - hostile.position.z
-  if (dx === 0 && dz === 0) dx = 1
-  const len = Math.hypot(dx, dz) || 1
-  // A noPath away goal (a cave dead end) turns the run sideways before it
-  // gives up; turning back toward the mob is never an escape.
-  if (!ctx.retreatTurn || ctx.retreatTurn.id !== hostile.id) {
-    // Reset direction, but the prior goal remains ours until replaced.
-    const goal = ctx.retreatTurn?.goal
-    ctx.retreatTurn = { id: hostile.id, i: 0 }
-    if (goal) ctx.retreatTurn.goal = goal
-  }
-  const t = ctx.retreatTurn
-  const keyOf = (i) => i ? `retreat:${hostile.id}:${i}` : `retreat:${hostile.id}`
-  let key = keyOf(t.i)
-  // No path for our own away goal: next direction, then fail loudly so the
-  // chain offers pillar / gohome instead of holding a run that stands still.
-  // Scoped to our key: lastPathStatus is shared with every other behaviour's goals.
-  if (key === ctx.lastGoalKey && ctx.lastPathStatus === 'noPath') {
-    if (++t.i >= RETREAT_TURNS.length) {
-      releaseRun(bot, ctx)
-      ctx.retreatTurn = null
-      stepFailed(ctx, 'retreat-no-path')
-      ctx.retreatFailed = 'retreat'
-      return
-    }
-    key = keyOf(t.i)
-  }
-  // A direction with no standable cell is skipped at once (prod 2026-11-20:
-  // GoalNear on solid stone, noPath twice, died standing).
-  let cell = fleeCell(bot, bp, dx / len, dz / len, t.i)
-  while (!cell && t.i + 1 < RETREAT_TURNS.length) {
-    t.i++
-    key = keyOf(t.i)
-    cell = fleeCell(bot, bp, dx / len, dz / len, t.i)
-  }
-  if (!cell) {
+  if (run.reason) {
     releaseRun(bot, ctx)
     ctx.retreatTurn = null
-    stepFailed(ctx, 'retreat-no-cell')
+    stepFailed(ctx, run.reason)
     ctx.retreatFailed = 'retreat'
     return
   }
+  const { id, i, key, cell } = run
+  // A target change resets direction, but the goal is ours until replaced.
+  const turn = ctx.retreatTurn || (ctx.retreatTurn = {})
+  turn.id = id
+  turn.i = i
   let moving = false
   try { moving = !!(bot.pathfinder && typeof bot.pathfinder.isMoving === 'function' && bot.pathfinder.isMoving()) } catch (_) { /* stationary default */ }
   if (key !== ctx.lastGoalKey || !moving) {
     try {
       const goal = new goals.GoalBlock(cell.x, cell.y, cell.z)
       issueGoal(bot, ctx, goal, key, false)
-      if (process.env.BOT_BODY === 'baritone') t.goal = goal
+      if (process.env.BOT_BODY === 'baritone') turn.goal = goal
     } catch (_) { /* goal best-effort */ }
   }
   ctx.stepStatus = 'running'
+}
+
+// Read-only so checking the menu never consumes a turn before dispatch.
+function fleeTurn(bot, ctx) {
+  const bp = botPos(bot)
+  const hostile = bp && nearestHostile(bot, bp)
+  if (!hostile || bp.distanceTo(hostile.position) > FLEE_DONE_DIST) return null
+  let dx = bp.x - hostile.position.x
+  let dz = bp.z - hostile.position.z
+  if (dx === 0 && dz === 0) dx = 1
+  const len = Math.hypot(dx, dz) || 1
+  // A noPath away goal (a cave dead end) turns the run sideways before it
+  // gives up; turning back toward the mob is never an escape.
+  const turn = ctx?.retreatTurn
+  let i = turn && turn.id === hostile.id ? turn.i : 0
+  const keyOf = (i) => i ? `retreat:${hostile.id}:${i}` : `retreat:${hostile.id}`
+  // No path for our own away goal: next direction, then fail loudly so the
+  // chain offers pillar / gohome instead of holding a run that stands still.
+  // Scoped to our key: lastPathStatus is shared with every other behaviour's goals.
+  if (keyOf(i) === ctx?.lastGoalKey && ctx.lastPathStatus === 'noPath') {
+    if (++i >= RETREAT_TURNS.length) return { reason: 'retreat-no-path' }
+  }
+  // A direction with no standable cell is skipped at once (prod 2026-11-20:
+  // GoalNear on solid stone, noPath twice, died standing).
+  for (; i < RETREAT_TURNS.length; i++) {
+    const cell = fleeCell(bot, bp, dx / len, dz / len, i)
+    if (cell) return { id: hostile.id, i, key: keyOf(i), cell }
+  }
+  return { reason: 'retreat-no-cell' }
 }
 
 // Standable flee cell along turn i: solid floor, free feet and head (no
