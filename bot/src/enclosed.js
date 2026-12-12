@@ -15,7 +15,9 @@
 const Vec3 = require('vec3')
 const { goals } = require('mineflayer-pathfinder')
 const castle = require('./castle')
-const { breakable, COST, OK, stuckDeny, stuckCost, relay, KEEP, recoverNote } = require('./behaviours/util')
+const { breakable, COST, OK, stuckDeny, stuckCost, relay, KEEP, recoverNote, isInside } = require('./behaviours/util')
+const { timeWord } = require('./site')
+const { nightHome } = require('./residence')
 const { countItems } = require('./perception')
 const temporaryEgress = require('./temporary-egress')
 const shaftEgress = require('./shaft-egress')
@@ -230,6 +232,15 @@ function resumeStalled(bot, ctx, now, retireQuarry) {
   return true
 }
 
+// The five-minute dig allowance can follow a successful escape all the way home.
+function safeStay(bot, ctx) {
+  if (process.env.BOT_BODY !== 'baritone' || ctx.step !== 'stay' || ctx.stepStatus !== 'running') return false
+  const time = timeWord(bot)
+  if (time !== 'night' && time !== 'dusk') return false
+  const home = nightHome(ctx, bot.entity?.position)
+  return !!home?.built && isInside(bot, home)
+}
+
 // Record noPath targets; true = the escape owns this tick.
 // retireQuarry: castleQuarry.retireSaved, passed in (castle-quarry -> castle -> enclosed cycle).
 function tick(bot, ctx, now = Date.now(), resumeQuarry, skipLegacy = false, retireQuarry) {
@@ -246,6 +257,12 @@ function tick(bot, ctx, now = Date.now(), resumeQuarry, skipLegacy = false, reti
   const s = st(ctx)
   const p = bot.entity.position
   const feet = { x: Math.floor(p.x), y: Math.floor(p.y), z: Math.floor(p.z) }
+  if (safeStay(bot, ctx)) {
+    skipLegacy = true
+    s.seen.clear()
+    s.trapped = false
+    ctx.enclosedUntil = 0
+  }
   if (s.ep) {
     if (!skipLegacy) return run(bot, ctx, s, feet, now)
     if (s.ep.digging) return true // let an already dispatched operation settle
@@ -441,7 +458,7 @@ function suspendTemporaryEgress(bot, ctx) {
   shaftEgress.suspend(bot, ctx)
   temporaryEgress.suspend(bot, ctx)
 }
-module.exports = { tick, reset, suspendTemporaryEgress, quarryHeld: temporaryEgress.held, shaftPriority: shaftEgress.priority,
+module.exports = { tick, reset, safeStay, suspendTemporaryEgress, quarryHeld: temporaryEgress.held, shaftPriority: shaftEgress.priority,
   stuckDeny, stuckCost, pickExit, pickExits, trapsSelf, WINDOW_MS, DISTINCT, LAYERS, MAX_OWN }
 // Late require: recover pulls in much of the behaviour tree.
 module.exports.pillar = (bot, ctx) => require('./behaviours/recover').pillarUpRun(bot, ctx)

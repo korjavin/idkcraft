@@ -429,8 +429,7 @@ const MENU = {
       try { if (require('./behaviours/farmbuild').woodShort(facts, bot, ctx)) return true } catch (_) { /* facts below */ }
       // h0lo.18 stock-ahead window: one capped load of logs near the site.
       if (require('./goal-unlock').goalUnlock(ctx, 'stock')) return (facts.logs || 0) < NEED_LOGS
-      // Chests are shared (owner 2026-11-18): stocked chests never drop the
-      // step; gather's chestLogsTick withdraws before any chop.
+      // Explicit material needs still draw shared wood before chopping.
       // Post-build bed top-up (jr2.2) and the castle kit chop (qxql.2) keep
       // their own bounds.
       if (facts.home === 'built' && (facts.beds === 'none' || facts.beds === 'one') && (facts.maxPlanks || 0) < 6 && (facts.logs || 0) < NEED_LOGS) return true
@@ -440,9 +439,13 @@ const MENU = {
       if ((facts.logs || 0) >= NEED_LOGS) return false
       const total = facts.planks + facts.logs * 4
       // Built home: a modest stock (NEED_LOGS logs' worth) caps the chop,
-      // counting the remembered home-chest wood too, or stockpile's bank
-      // (it keeps only a few planks packed) would re-arm gather forever.
-      if (facts.home === 'built') return total + require('./cheststock').homeChestWood(ctx) < NEED_LOGS * 4
+      // including shared deposits even without an adopted home chest, or
+      // stockpile would re-arm gather to withdraw its own deposit (h0lo.101).
+      if (facts.home === 'built') {
+        const stock = require('./cheststock')
+        const banked = process.env.BOT_BODY === 'baritone' ? stock.sharedChestWood(ctx) : stock.homeChestWood(ctx)
+        return total + banked < NEED_LOGS * 4
+      }
       const need = needPlanks(ctx && ctx.home) + (facts.table > 0 ? 0 : 4) + (facts.door > 0 ? 0 : 6)
       // 8cx: the started load finishes only while loose planks alone are
       // short — with the budget covered a sub-batch remainder is no reason
