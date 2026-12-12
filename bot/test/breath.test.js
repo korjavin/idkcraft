@@ -7,7 +7,7 @@
 
 const { describe, it } = require('node:test')
 const assert = require('node:assert/strict')
-const { createTicker, breathReflex } = require('../src/index')
+const { createTicker, breathReflex, BEHAVIOURS } = require('../src/index')
 const { denyReason, submergedAt } = require('../src/behaviours/util')
 const bring = require('../src/behaviours/bring')
 const { liveExposed, buriedCand, decideBringSource, sourceText, SOURCE_COST } = require('../src/behaviours/bring')
@@ -389,6 +389,66 @@ describe('breath ticker preempt', () => {
     bot.targetDigBlock = { name: 'iron_ore' }
     delete bot.blockAt // no head backstop: pure oxygen behaviour
     return bot
+  }
+
+  function startup(t, { oxygen, inWater = true, health = 20, body = 'baritone' }) {
+    const previous = process.env.BOT_BODY
+    process.env.BOT_BODY = body
+    t.after(() => {
+      if (previous === undefined) delete process.env.BOT_BODY
+      else process.env.BOT_BODY = previous
+    })
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    // bridge/index.js _refreshOnce applies state.get before emitting spawn.
+    // bridge/input.js mirrors setControlState synchronously.
+    const bot = tickBot()
+    bot.entity.isInWater = inWater
+    bot.oxygenLevel = oxygen
+    bot.health = health
+    const controls = t.mock.method(bot, 'setControlState')
+    const follow = t.mock.method(BEHAVIOURS, 'follow')
+    const brain = { async decide() { return { action: 'follow', sprint: false, source: 'jev' } } }
+    const ticker = createTicker({ bot, brain, tickMs: 1000 })
+    t.after(ticker.destroy)
+    ticker.start()
+    return { bot, controls, follow }
+  }
+
+  for (const oxygen of [-1, 10]) {
+    it(`starts swimming before the first tick at oxygen ${oxygen}, then resumes follow`, async t => {
+      const { bot, controls, follow } = startup(t, { oxygen })
+      assert.equal(bot._tickerCtx.body.owner, 'breath')
+      assert.equal(bot.getControlState('jump'), true)
+      const jumps = () => controls.mock.calls.filter(({ arguments: [key, on] }) => key === 'jump' && on).length
+      assert.equal(jumps(), 1)
+      t.mock.timers.tick(999)
+      await new Promise(resolve => setImmediate(resolve))
+      assert.equal(jumps(), 1)
+      assert.equal(follow.mock.callCount(), 0)
+      bot.entity.isInWater = false
+      bot.oxygenLevel = 20
+      t.mock.timers.tick(1)
+      await new Promise(resolve => setImmediate(resolve))
+      assert.equal(bot.getControlState('jump'), false)
+      assert.equal(bot._tickerCtx.breath, false)
+      assert.ok(bot.pathfinder.goal)
+      assert.equal(follow.mock.callCount(), 1)
+      t.mock.timers.tick(1000)
+      await new Promise(resolve => setImmediate(resolve))
+      assert.notEqual(bot._tickerCtx.body.owner, 'breath')
+      assert.equal(follow.mock.callCount(), 2)
+    })
+  }
+
+  for (const [label, opts] of [
+    ['dry', { inWater: false }], ['high air', { oxygen: 11 }],
+    ['dead', { health: 0 }], ['V1', { body: 'mineflayer' }],
+  ]) {
+    it(`leaves ${label} startup untouched`, t => {
+      const { bot, controls } = startup(t, { oxygen: 5, ...opts })
+      assert.equal(controls.mock.callCount(), 0)
+      assert.equal(bot.calls.stopDigging, 0)
+    })
   }
 
   it('one tick: low oxygen mid-dig preempts the order and the brain', async () => {
