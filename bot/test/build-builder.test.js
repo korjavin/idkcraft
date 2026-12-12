@@ -59,6 +59,7 @@ function mockBot(world, { items = KIT, withBuilder = true, buildScript = 'ok' } 
     bot.buildCells = async (name, origin, cells, opts) => {
       calls.builds.push({ name, origin, cells: cells.map((c) => ({ ...c })), forbid: opts && opts.forbid })
       if (buildScript === 'stall') throw new Error('build-stall')
+      if (buildScript === 'nopath') throw Object.assign(new Error('build-stall'), { nopath: true })
       if (buildScript === 'preempted') throw new Error('build-preempted')
       if (buildScript === 'starve') return { placed: 0, missing: cells.length }
       for (const c of cells) world.set(origin.x + c.dx, origin.y + c.dy, origin.z + c.dz, c.block)
@@ -180,6 +181,17 @@ describe('house builder branch (idkcraft-neuc.54)', () => {
     const ctx = freshCtx()
     await run(bot, ctx, 4)
     assert.equal(ctx.stepStatus, 'failed:build-stall')
+  })
+
+  it('a pathless stall hands the house to the per-cell path instead of re-batching (rw4.21)', async () => {
+    const world = makeWorld()
+    const bot = mockBot(world, { buildScript: 'nopath' })
+    const ctx = freshCtx()
+    await run(bot, ctx, 200)
+    assert.equal(bot.calls.builds.length, 1, 'no re-batch inside the per-cell spell')
+    assert.ok(ctx.houseBatchOff > Date.now())
+    assert.ok(bot.calls.places.includes('oak_planks'), 'per-cell path lays planks')
+    assert.equal(ctx.stepStatus, 'done')
   })
 
   it('a starved batch fails no-planks so the FSM fetches', async () => {

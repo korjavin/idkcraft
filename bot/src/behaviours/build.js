@@ -910,6 +910,7 @@ function failBuild(ctx, reason, gen) {
 // today, a wedged builder fails build-stall loud.
 const BUILDER_KINDS = new Set(['planks', 'fill'])
 const BUILDER_BATCH = 256
+const HOUSE_BATCH_OFF_MS = 10 * 60 * 1000 // per-cell spell after a pathless builder stall
 function builderCells(bot, home, skipped) {
   try {
     if (!home || !home.site) return null
@@ -966,6 +967,7 @@ function noteBatchMisses(bot, ctx, home, batch) {
 }
 function builderBatch(bot, ctx) {
   if (ctx.buildCellsInFlight) return true
+  if (ctx.houseBatchOff > Date.now()) return false
   const batch = builderCells(bot, ctx.home, ctx.buildSkip)
   if (!batch) return false
   ctx.buildCellsInFlight = true
@@ -987,6 +989,14 @@ function builderBatch(bot, ctx) {
         // neither a strike nor a failure — the step keeps running and
         // re-batches next tick.
         if (err && err.message === 'build-preempted') return
+        // Pathless stall (rw4.21 prod: the last 2 house planks air over
+        // planks, builder nopath, 14 timeouts/h): like castle's BATCH_OFF,
+        // the per-cell path places from where it stands for a spell.
+        if (err && err.message === 'build-stall' && err.nopath && gen === stepGen(ctx)) {
+          ctx.houseBatchOff = Date.now() + HOUSE_BATCH_OFF_MS
+          try { console.log(`build builder house: nopath, per-cell for ${HOUSE_BATCH_OFF_MS / 60000} min`) } catch (_) { /* log best-effort */ }
+          return
+        }
         if (err && err.message === 'build-stall' && gen === stepGen(ctx)) {
           noteBatchMisses(bot, ctx, batch.home, batch)
         }
