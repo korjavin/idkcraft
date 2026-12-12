@@ -6,6 +6,7 @@ const { Vec3 } = require('vec3')
 const { BaritoneBot } = require('../src/bridge')
 const { buildState } = require('../src/perception')
 const { digInVeto } = require('../src/behaviours/recover')
+const { nextStepGen } = require('../src/step')
 const { chooseRetreat, digin, pillar, retreat } = require('../src/behaviours/retreat')
 
 function field(t, ground) {
@@ -92,8 +93,32 @@ test('a drop in another column cannot count as completed cover', async t => {
   assert.equal(ctx.retreatDig, null)
 })
 
-test('a queued break respects displacement and episode replacement', async t => {
+// index.js resetNightStep and workTick can leave the retreatDig object
+// intact across a stop and a new dispatch of the same step.
+function checkPreemption(ctx, live) {
+  const episode = ctx.retreatDig
+  ctx.body = { owner: 'fight' }
+  assert.equal(live(), false)
+  delete ctx.body
+  ctx.step = 'shelter'
+  assert.equal(live(), false)
+  ctx.step = 'digin'
+  assert.ok(live())
+  ctx.paused = true
+  assert.equal(live(), false)
+  ctx.step = null
+  ctx.stepStatus = null
+  nextStepGen(ctx)
+  ctx.paused = false
+  ctx.step = 'digin'
+  ctx.stepStatus = 'running'
+  assert.equal(ctx.retreatDig, episode)
+  assert.equal(live(), false)
+}
+
+test('a queued break respects displacement and step preemption', async t => {
   const { bot, ctx } = field(t, () => 'dirt')
+  ctx.step = 'digin'
   // bridge/interact.js checks canDig after tool selection and path pause.
   let live, finish
   bot.dig = (block, look, face, canDig) => new Promise(resolve => {
@@ -107,6 +132,8 @@ test('a queued break respects displacement and episode replacement', async t => 
   assert.equal(ctx.retreatDig.digs, 1)
   assert.equal(live(), false)
   bot.entity.position.x--
+  assert.ok(live())
+  checkPreemption(ctx, live)
   ctx.retreatDig = {}
   assert.equal(live(), false)
   finish()
@@ -116,6 +143,7 @@ test('a queued break respects displacement and episode replacement', async t => 
 
 test('descending the checked shaft reaches the cap and guards its dispatch', async t => {
   const { bot, ctx } = field(t, () => 'dirt')
+  ctx.step = 'digin'
   const p = bot.entity.position
   for (let i = 0; i < 3; i++) {
     digin(bot, ctx)
@@ -132,6 +160,10 @@ test('descending the checked shaft reaches the cap and guards its dispatch', asy
   assert.ok(live())
   p.z++
   assert.equal(live(), false)
+  p.z--
+  assert.ok(live())
+  checkPreemption(ctx, live)
+  p.z++
   await Promise.resolve()
   digin(bot, ctx)
   assert.equal(ctx.stepStatus, 'failed:digin-displaced')

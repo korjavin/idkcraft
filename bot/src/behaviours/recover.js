@@ -1553,9 +1553,12 @@ function digInRun(bot, ctx, st, alive, shelterPolicy) {
   if (cover && !st.digs) st.floor0 = feet.y
   if (st.coverStart && (feet.x !== st.coverStart.x || feet.z !== st.coverStart.z)) return 'failed:displaced'
   // The bridge may await tool selection or a path pause before dispatch.
+  // resetNightStep can invalidate the step without replacing retreatDig.
+  const gen = stepGen(ctx), owner = ctx?.body?.owner
   const stillHere = cover && (() => {
     const p = botPos(bot)
-    return !!p && (!alive || alive()) &&
+    return !!p && !ctx.paused && ctx.step === 'digin' && stepGen(ctx) === gen &&
+      ctx.body?.owner === owner && (!alive || alive()) &&
       Math.floor(p.x) === feet.x && Math.floor(p.y) === feet.y && Math.floor(p.z) === feet.z
   })
   const below = cellAt(bot, 0, -1, 0)
