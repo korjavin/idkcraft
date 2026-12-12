@@ -3386,5 +3386,6 @@ module.exports = {
   pillarUpRun,
   digInRun,
   digInVeto,
+  digInSpot,
   DIG_IN_DEPTH,
 }

@@ -148,13 +148,13 @@ function hostileDist(state) {
 // Honest gates (1tj notes): room to run, scaffold + headroom, home built
 // and close. recoverFacts is the single source for the world half, shared
 // with the stuck prims.
-function feasibleRetreat(bot, ctx, state) {
+function feasibleRetreat(bot, ctx, state, ranged = false) {
   let f = null
   try { f = facts(bot, ctx) } catch (_) { return [] }
   if (!f) return []
   const out = []
   const hd = hostileDist(state)
-  if (hd !== null && hd <= FLEE_RANGE && (f.walls || 0) < 4) out.push('retreat')
+  if (hd !== null && hd <= (ranged ? FLEE_DONE_DIST : FLEE_RANGE) && (f.walls || 0) < 4) out.push('retreat')
   // Cave ceiling (prod 2026-11-20: bots died retreating underground): dig
   // the head and pillar into it — the shaft walls seal the sides.
   // Keep a live shelter or stuck primitive under its current owner. An
@@ -174,7 +174,10 @@ function feasibleRetreat(bot, ctx, state) {
   const menu = RETREAT_ORDER.filter((n) => out.includes(n))
   // Unreachable attacker (archer, across a gap): running and pillaring stay
   // in its line of fire; a capped pit breaks it, so cover comes first.
-  if (state && state.hostile_reachable === false && !f.water && !f.lavaNear) menu.unshift('digin')
+  if ((ranged || state?.hostile_reachable === false) && !f.water && !f.lavaNear) {
+    // Match digInRun: a stone stance needs a safe walk destination.
+    if (!ranged || !recover.digInVeto(bot, ctx, 0, 0, 0, true) || recover.digInSpot(bot, ctx)) menu.unshift('digin')
+  }
   return menu
 }
 
@@ -269,6 +272,13 @@ async function chooseRetreat(brain, bot, ctx, state, now = Date.now()) {
   // until it is gone); without one the latch drains. The hold is the
   // answer, so the decline stamp clears — expiry re-asks fresh instead
   // of inheriting a stale decline into the castle flip.
+  // Reachable means pursuit hasn't given up yet, even for an archer.
+  // Reconsider cover at the next leg boundary, never mid-primitive.
+  const age = now - ctx?.lastHurtAt
+  const ranged = process.env.BOT_BODY === 'baritone' && age >= 0 && age < 5000 && // index.js HURT_FRESH_MS
+    hostileDist(state) !== null && state.hostile_distance <= FLEE_DONE_DIST &&
+    (state.hostile_reachable === false || ['skeleton', 'stray', 'bogged', 'pillager'].includes(state.hostile?.name))
+  if (ranged) ctx.retreatLatch = null
   const held = latchedAction(ctx, now)
   if (held) {
     // Low-hp only (vmzq.49, the pick gate above): a healed sighting
@@ -278,7 +288,7 @@ async function chooseRetreat(brain, bot, ctx, state, now = Date.now()) {
     try { if (ctx) ctx.retreatAskedKey = null } catch (_) { /* stamp best-effort */ }
     return { action: held, source: 'retreat-hold', model: null }
   }
-  const names = feasibleRetreat(bot, ctx, state)
+  const names = feasibleRetreat(bot, ctx, state, ranged)
   if (names.length === 0) {
     if (ctx) ctx.retreat = null
     return null
@@ -287,6 +297,10 @@ async function chooseRetreat(brain, bot, ctx, state, now = Date.now()) {
   // With only pillar available, pick() starts a new primitive.
   const alternatives = names.filter((n) => n !== ctx?.retreatFailed && !(endedPillar && n === 'pillar'))
   const askNames = alternatives.length ? alternatives : names
+  if (ranged) {
+    const escape = ['digin', 'retreat', 'gohome', 'pillar'].find(n => askNames.includes(n))
+    return pick(bot, ctx, escape, 'ranged', null)
+  }
   if (askNames.length === 1) return pick(bot, ctx, askNames[0], 'only-option', null)
   const model = (brain && (brain.source || brain.name || 'model')) || 'model'
   if (!brain || typeof brain.ask !== 'function') return pick(bot, ctx, askNames[0], 'fsm', null)
