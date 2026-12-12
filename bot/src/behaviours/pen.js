@@ -174,32 +174,35 @@ function walk(bot, fb, key, p, range, near = 2) {
   return true
 }
 
-// Shut the pen gate: only while the pathfinder is idle, re-read each try,
-// SHUT_TRIES spaced by the doors toggle cooldown. True while it works.
-function shutStep(bot, ctx, fb, p, now) {
+// Shut a farm gate (the pen's by default; qphv.4 passes the field gate): only
+// while the pathfinder is idle, re-read each try, SHUT_TRIES spaced by the
+// doors toggle cooldown, never a held gate. State p.shut/p.shutRetryAt. True while it works.
+const penGate = (fb) => ({ pos: gatePos(fb), out: outsidePos(fb), name: 'pen' })
+function shutStep(bot, ctx, fb, p, now, gate = penGate(fb)) {
   const s = p.shut
-  const b = blockAt(bot, gatePos(fb))
-  if (!b || !doors.isHandGate(b.name) || !doorOpen(b)) {
-    if (s.tries) console.log('pen gate shut')
+  const g = gate.pos
+  const key = `${g.x},${g.y},${g.z}`
+  const b = blockAt(bot, g)
+  if (!b || !doors.isHandGate(b.name) || !doorOpen(b) || doors.held(key)) {
+    if (s.tries) console.log(`${gate.name} gate shut`)
     p.shut = null
     return false
   }
   if (s.tries >= SHUT_TRIES) {
     if (now - s.at < doors.DOOR_TOGGLE_COOLDOWN_MS) return true // the last click's echo
-    console.log(`pen gate shut failed tries=${s.tries}`)
+    console.log(`${gate.name} gate shut failed tries=${s.tries}`)
     p.shut = null
     p.shutRetryAt = now + SHUT_RETRY_MS // the crop cycle goes on; the doors closer may still shut it
     return false
   }
   const me = bot.entity && bot.entity.position
-  const g = gatePos(fb)
   const hd = me ? Math.hypot(g.x + 0.5 - me.x, g.z + 0.5 - me.z) : 0
   // out of reach, or in the doorway (never shut the gate into the body)
   if (me && (hd <= doors.DOOR_CLOSE_DIST || Math.hypot(g.x + 0.5 - me.x, g.y + 0.5 - me.y, g.z + 0.5 - me.z) > doors.DOOR_REACH)) {
-    const w = walk(bot, fb, 'pen-gate', outsidePos(fb), OUT_RANGE, 0)
+    const w = walk(bot, fb, `${gate.name}-gate`, gate.out, OUT_RANGE, 0)
     if (w === true) return true
     if (w === 'stuck') {
-      console.log(`pen gate shut failed tries=${s.tries} why=no-path`)
+      console.log(`${gate.name} gate shut failed tries=${s.tries} why=no-path`)
       p.shut = null
       p.shutRetryAt = now + SHUT_RETRY_MS
       return false
@@ -211,7 +214,7 @@ function shutStep(bot, ctx, fb, p, now) {
   if (moving) { clearGoal(bot, ctx); return true }
   if (s.at && now - s.at < doors.DOOR_TOGGLE_COOLDOWN_MS) return true
   // the doors closer shares this stamp: the two never double-click the gate
-  if (!doors.stampReady(ctx, 'doorShutAt', gateKey(fb), now)) return true
+  if (!doors.stampReady(ctx, 'doorShutAt', key, now)) return true
   s.tries++
   s.at = now
   try { Promise.resolve(bot.activateBlock(b)).catch(() => {}) } catch (_) { /* counted as a try */ }
@@ -336,6 +339,12 @@ function breedEnd(bot, ctx, fb, p, why) {
   if (b.fed.length) {
     const c = census(bot, fb)
     console.log(`pen breed species=${b.name} fed=${b.fed.length} in=${c ? c.in : '?'} via=${b.via}`)
+    // chat only a real pair fed, once per species per hour (verifier: chat noise)
+    if (!p.breedChatAt) p.breedChatAt = {}
+    if (b.fed.length >= 2 && Date.now() >= (p.breedChatAt[b.name] || 0)) {
+      p.breedChatAt[b.name] = Date.now() + 60 * 60 * 1000
+      chatStep(bot, ctx, `on my own: fed the ${b.name}s`)
+    }
   } else console.log(`pen breed skip species=${b.name} why=${why}`)
   fb.walkKey = null
   clearGoal(bot, ctx)
@@ -463,7 +472,7 @@ function tick(bot, ctx, fb) {
     const bp = breedPick(bot, fb, c, now)
     if (bp) {
       p.breed = { name: bp.name, food: bp.food, start: now, via: 'fence', fed: [], struck: [], misses: 0, waitAt: now, stand: null, pending: null }
-      chatStep(bot, ctx, `on my own: feeding the ${bp.name}s`)
+      console.log(`pen breed start species=${bp.name} food=${bp.food}`)
       return breedStep(bot, ctx, fb, p, now)
     }
     if (breedFetch(bot, ctx, fb, p, c, now)) return true
@@ -490,4 +499,4 @@ function tick(bot, ctx, fb) {
   return episode(bot, ctx, fb, p, now)
 }
 
-module.exports = { tick, ready, walk, census, foodFor, FOODS, LURE_RADIUS, PEN_LURE_TARGET, LURE_MAX_MS, LURE_WAIT_MS, PEN_CAP, BREAD_KEEP, BREED_COOLDOWN_MS, BREED_MAX_MS }
+module.exports = { tick, ready, walk, census, shutStep, foodFor, FOODS, LURE_RADIUS, PEN_LURE_TARGET, LURE_MAX_MS, LURE_WAIT_MS, PEN_CAP, BREAD_KEEP, BREED_COOLDOWN_MS, BREED_MAX_MS }

@@ -97,6 +97,7 @@ const REVERT_GAP = 3
 const DWELL_GAP_MS = 2 * 60 * 1000
 const DWELL_NEAR = 6
 const DRY_RETRY_MS = 60 * 60 * 1000 // h0lo.61: a given-up water cell is retried hourly
+const RING_RETRY_MS = 60 * 60 * 1000 // qphv.4: ring gaps and a full barn chest, hourly
 
 const cellAt = (fb, c) => `${fb.site.x + c.dx},${fb.site.y + c.dy},${fb.site.z + c.dz}`
 // with the kind: the pit's clear and water entries share one block
@@ -314,6 +315,7 @@ function run(bot, ctx) {
     return
   }
   if (fb.built) {
+    ringRetry(view, fb, plan0, Date.now())
     if (dry(fb) && Date.now() >= (fb.dryRetryAt || 0)) {
       // h0lo.61: the water cell goes back to the builder (it was skipped; built farms never retry skips)
       fb.dryRetryAt = Date.now() + DRY_RETRY_MS
@@ -327,7 +329,10 @@ function run(bot, ctx) {
     // h0lo.57: an unloaded cell is unread, not dug (prod: a far bot requeued its done farm at 0/199)
     const dug = loadedOwed(bot, fb, view)
     // qphv.3: pen animals work on a dry field too; h0lo.61: no crop cycle on a dry field
-    if (dug < 0) return fenceSweep(bot, ctx, fb) || pen.tick(bot, ctx, fb) || (dry(fb) ? stepDone(ctx) : cropTick(bot, ctx, fb))
+    if (dug < 0) {
+      upkeepLine(bot, fb, Date.now())
+      return fenceSweep(bot, ctx, fb) || pen.tick(bot, ctx, fb) || fieldGate(bot, ctx, fb) || (dry(fb) ? stepDone(ctx) : cropTick(bot, ctx, fb))
+    }
     // Own-dug (castle shape): a laid cell went missing (a trampled field
     // cell reads dirt) — back to the builder, which lays it again.
     const c = plan0[dug]
@@ -441,6 +446,67 @@ function cropLine(bot, fb, now) {
 }
 
 const walk = pen.walk // lives in pen.js (no require cycle)
+
+// qphv.4 upkeep. Gate state: 'open' | 'shut' | '?' (unloaded / not a gate).
+const { GATE, FIELD_GATE } = require('../farm-plan')
+function gateState(bot, fb, g) {
+  const b = blockAt(bot, abs(fb, g.dx, 0, g.dz))
+  if (!b || !require('../doors').isHandGate(b.name)) return '?'
+  return require('./util').doorOpen(b) ? 'open' : 'shut'
+}
+const CENSUS_NEAR = 32 // within animal tracking range of the whole pen
+const ringDue = (fb) => !!fb.ringRetryAt && Date.now() >= fb.ringRetryAt && (fb.gapKeys || []).some((k) => /\/(fence|gate)$/.test(k))
+const fieldGateDue =(bot, fb) => gateState(bot, fb, FIELD_GATE) === 'open' && Date.now() >= ((fb.fieldGate && fb.fieldGate.shutRetryAt) || 0)
+
+// The field gate left open (a player, a preempted step): shut it with pen.js's routine.
+function fieldGate(bot, ctx, fb) {
+  const s = fb.fieldGate || (fb.fieldGate = {})
+  const now = Date.now()
+  if (!s.shut && fieldGateDue(bot, fb)) s.shut = { tries: 0, at: 0 }
+  if (!s.shut) return false
+  const gate = { pos: abs(fb, FIELD_GATE.dx, 0, FIELD_GATE.dz), out: abs(fb, FIELD_GATE.dx, 0, FIELD_GATE.dz - 2), name: 'field' }
+  return pen.shutStep(bot, ctx, fb, s, now, gate) // a failed pass holds the gate SHUT_RETRY_MS (pen.js)
+}
+
+// Fence/gate gaps go back to the builder hourly (the h0lo.61 water mechanism: drop the
+// key and the skip, loadedOwed requeues it); a full barn chest is tried again too.
+function ringRetry(view, fb, plan, now) {
+  if (!fb.ringRetryAt) { fb.ringRetryAt = now + RING_RETRY_MS; return }
+  if (now < fb.ringRetryAt) return
+  fb.ringRetryAt = now + RING_RETRY_MS
+  fb.storeFull = false
+  const ring = new Set()
+  plan.forEach((c, i) => { if ((c.kind === 'fence' || c.kind === 'gate') && (fb.gapKeys || []).includes(cellKey(fb, c))) ring.add(i) })
+  if (!ring.size) return
+  const keys = new Set([...ring].map((i) => cellKey(fb, plan[i])))
+  fb.gapKeys = fb.gapKeys.filter((k) => !keys.has(k))
+  view.buildSkip = (view.buildSkip || []).filter((i) => !ring.has(i))
+  console.log(`farm upkeep ring retry cells=${ring.size} gaps=${fb.gapKeys.length}`)
+}
+
+// One upkeep line on the crop-line cadence; a census drop behind a shut pen gate is logged once.
+function upkeepLine(bot, fb, now) {
+  if (now - (fb.upkeepLoggedAt || 0) < CROP_LOG_MS) return
+  fb.upkeepLoggedAt = now
+  // animals far off are untracked while the pen blocks still read: only a near census counts
+  const me = bot.entity && bot.entity.position
+  const near = me && Math.hypot(me.x - fb.site.x - GATE.dx, me.z - fb.site.z - 4) <= CENSUS_NEAR
+  const c = near ? pen.census(bot, fb) : null
+  const gp = gateState(bot, fb, GATE)
+  const gaps = (fb.gapKeys || []).length
+  const by = c ? Object.entries(c.by).map(([k, v]) => ` ${k}=${v}`).join('') : ''
+  console.log(`farm upkeep animals=${c ? c.in : '?'}${by} gatePen=${gp} gateField=${gateState(bot, fb, FIELD_GATE)} gaps=${gaps} hay=${fb.hay | 0}`)
+  if (!c) return
+  if (fb.animals != null && c.in < fb.animals && gp === 'shut') console.log(`farm upkeep animals lost was=${fb.animals} now=${c.in} gaps=${gaps}`)
+  fb.animals = c.in
+}
+
+// Owner view (chat 'build farm' on a built farm): last census, open gates, gaps.
+function upkeepStatus(bot, fb) {
+  const st = [GATE, FIELD_GATE].map((g) => gateState(bot, fb, g))
+  const open = st.includes('?') ? '?' : st.filter((x) => x === 'open').length
+  return `${fb.animals != null ? `, animals ${fb.animals}` : ''}, open gates ${open}, gaps ${(fb.gapKeys || []).length}`
+}
 
 // h0lo.63: one sweep per built farm (per process) of stray throwaway blocks
 // within 2 of the fence ring — v2 scaffold left from stepping over the fence
@@ -558,6 +624,7 @@ function feasible(facts, bot, ctx) {
     if (!bot || !fb.site) return false
     guardField(bot, ctx)
     if (pen.ready(bot, fb)) return true // qphv.3: an animal to bring in, or the pen gate to shut
+    try { if ((fb.fieldGate && fb.fieldGate.shut) || fieldGateDue(bot, fb) || ringDue(fb)) return true } catch (_) { /* unread */ }
     // h0lo.61: an unhydrated field has no crop cycle: only repairs and the hourly water retry
     if (dry(fb)) { try { return Date.now() >= (fb.dryRetryAt || 0) || loadedOwed(bot, fb) >= 0 } catch (_) { return false } }
     if (Date.now() - (fb.cropAt || 0) >= CROP_EVERY_MS) return true
@@ -620,3 +687,5 @@ module.exports.viewOf = viewOf
 module.exports.anchorOf = anchorOf
 module.exports.fenceSweep = fenceSweep
 module.exports.walk = walk
+module.exports.upkeepStatus = upkeepStatus
+module.exports.RING_RETRY_MS = RING_RETRY_MS

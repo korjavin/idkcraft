@@ -285,7 +285,7 @@ describe('pen breeding (qphv.9)', () => {
     assert.equal(bot.clicks, 0)
     assert.ok(logs.some((l) => /^pen breed species=cow fed=2 in=2 via=fence$/.test(l)), logs.join('\n'))
     assert.ok(fb.pen.breedAt.cow > now)
-    assert.ok(bot.chats.includes('on my own: feeding the cows'), bot.chats.join('|'))
+    assert.deepEqual(bot.chats, ['on my own: fed the cows'])
     inv[0][1] = 16
     assert.equal(pen.ready(bot, fb), false)
     ctx.stepStatus = null
