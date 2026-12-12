@@ -112,7 +112,8 @@ function ready(bot, fb) {
     if (gateOpen(bot, fb) && now >= ((p && p.shutRetryAt) || 0)) return true
     const c = census(bot, fb)
     if (!c || !enclosed(bot, fb)) return false
-    return (c.in < PEN_LURE_TARGET && !!pick(bot, fb, now)) || !!breedPick(bot, fb, c, now)
+    return (c.in < PEN_LURE_TARGET && (!!pick(bot, fb, now) || (countOf(bot, 'lead') > 0 && !!leadPick(bot, fb, now)))) ||
+      !!breedPick(bot, fb, c, now)
   } catch (_) { return false }
 }
 
@@ -246,6 +247,7 @@ function episode(bot, ctx, fb, p, now) {
     p.done = ep
     return true
   }
+  if (ep.lead) return leadStep(bot, ctx, fb, p, now)
   const t = bot.entities && bot.entities[ep.id]
   if (!t || t.isValid === false || !t.position) { finish(bot, ctx, fb, p, 'lost'); return true }
   if (now - ep.start > LURE_MAX_MS) { finish(bot, ctx, fb, p, 'timeout'); return true }
@@ -446,6 +448,156 @@ function breedFetch(bot, ctx, fb, p, c, now) {
   return false
 }
 
+// --- lead fallback (qphv.10): an animal food cannot bring in (lure-struck, or
+// no food for it) walks to the pen on a lead. Same p.ep episode (ep.lead), so
+// the exit, gate hold, gate shut and done log are the lure's. v2 cannot read
+// the leashed flag: truth is the lead count and the animal's distance.
+const LEAD_REACH = 2.5
+const LEAD_KEEP = 6 // pacing: wait for the animal past this
+const LEAD_SNAP = 12 // a leash snaps past this (Java 26)
+const LEAD_TRIES = 2
+const LEAD_RECOVER_MS = 20000
+const LEAD_NO_MS = 60 * 60 * 1000 // no lead to be had: the crop cycle runs, ask again in an hour
+
+// Nearest table animal outside the pen that food cannot bring in. Pure.
+function leadPick(bot, fb, now) {
+  const p = fb.pen || {}
+  const g = gatePos(fb)
+  let best = null
+  let bestD = Infinity
+  const all = Object.values(bot.entities || {})
+  // never take an animal off a player's fence tether (v2 sees no leash flag: a knot nearby is the sign)
+  const knots = all.filter((e) => e && e.position && (e.name === 'leash_knot' || e.name === 'lead_knot'))
+  for (const e of all) {
+    if (!e || !e.position || e.isValid === false || !FOODS[e.name] || inside(fb, e.position)) continue
+    if (p.leadStruck && p.leadStruck[e.id] > now) continue
+    if (knots.some((k) => k.position.distanceTo(e.position) <= LEAD_SNAP)) continue
+    if (!(p.struck && p.struck[e.id] > now) && foodFor(bot, e.name)) continue
+    const d = Math.hypot(e.position.x - g.x - 0.5, e.position.z - g.z - 0.5)
+    if (d <= LURE_RADIUS && d < bestD) { best = e; bestD = d }
+  }
+  return best
+}
+
+// Start a lead episode, asking acquire for a lead first. True while it holds the body.
+function leadTry(bot, ctx, fb, p, now) {
+  const t = leadPick(bot, fb, now)
+  if (!t) return false
+  if (countOf(bot, 'lead') < 1) {
+    if (now < (p.leadNoAt || 0)) return false
+    const acq = require('./acquire')
+    // a ready lead, else its materials, from a known chest; acquire only crafts (slime/string hunts are long and often impossible)
+    for (const [names, n] of [[['lead'], 1], [['string'], 4], [['slime_ball'], 1]]) {
+      if (acq.fromChest(bot, ctx, names, n) === 'running') return true
+    }
+    const r = countOf(bot, 'lead') > 0 ? 'done'
+      : countOf(bot, 'string') >= 4 && countOf(bot, 'slime_ball') >= 1 ? acq.acquire(bot, ctx, 'lead', 1) : 'failed:no-materials'
+    if (r === 'running') return true
+    if (r !== 'done') {
+      p.leadNoAt = now + LEAD_NO_MS
+      console.log(`pen lead skip species=${t.name} why=${r}`)
+      return false
+    }
+  }
+  p.ep = { id: t.id, name: t.name, lead: true, start: now, phase: 'approach', tries: 0, leads0: countOf(bot, 'lead'), pending: null, pos: t.position }
+  doors.holdGate(gateKey(fb), LURE_MAX_MS + LEAD_RECOVER_MS + 60000)
+  console.log(`pen lead start species=${t.name}`)
+  return episode(bot, ctx, fb, p, now)
+}
+
+function use(bot, t, pending) {
+  try {
+    Promise.resolve(bot.activateEntity(t)).then(() => { if (pending) pending.done = true }, () => { if (pending) pending.done = true })
+  } catch (_) { if (pending) pending.done = true }
+}
+
+// Drop the animal: release it if attached and near, then recover the lead (or exit).
+function leadDrop(bot, ctx, fb, ep, why, t, now) {
+  console.log(`pen lead drop species=${ep.name} why=${why}`)
+  const p = fb.pen
+  if (!p.leadStruck) p.leadStruck = {}
+  p.leadStruck[ep.id] = now + STRUCK_TTL_MS
+  fb.walkKey = null
+  clearGoal(bot, ctx)
+  if (!ep.attached) { ep.phase = 'exit'; return true }
+  if (t && why !== 'snapped') use(bot, t, null)
+  leadRecover(bot, ctx, ep, (t && t.position) || ep.pos, now)
+  return true
+}
+
+function leadRecover(bot, ctx, ep, pos, now) {
+  ep.phase = 'recover'
+  ep.recoverAt = now
+  // the lead lands as an item at the animal: the loot reflex walks onto it
+  if (pos) require('../loot').noteDig(bot, ctx, pos.floored ? pos.floored() : pos)
+}
+
+function leadStep(bot, ctx, fb, p, now) {
+  const ep = p.ep
+  const leads = countOf(bot, 'lead')
+  if (ep.phase === 'recover') {
+    if (leads < ep.leads0 && now - ep.recoverAt <= LEAD_RECOVER_MS) return true
+    if (leads < ep.leads0) { // the release may not have landed either: no success chat
+      console.log(`pen lead lost species=${ep.name}`)
+      ep.in = false
+    }
+    ep.phase = 'exit'
+    return true
+  }
+  if (ep.pending) {
+    const r = feedSettled(bot, ep.pending)
+    // a miss with the RPC still open is no verdict: wait for it (bounded) before a retry could detach
+    if (r === 'wait' || (r === 'miss' && !ep.pending.done && now - ep.pending.at < 2 * FEED_SETTLE_MS)) return true
+    ep.pending = null
+    if (r === 'consumed') {
+      ep.attached = true
+      ep.phase = 'walk'
+      console.log(`pen lead attach species=${ep.name}`)
+    } else if (++ep.tries >= LEAD_TRIES) return leadDrop(bot, ctx, fb, ep, 'unconfirmed', null, now)
+    return true
+  }
+  const t = bot.entities && bot.entities[ep.id]
+  if (!t || t.isValid === false || !t.position) return leadDrop(bot, ctx, fb, ep, ep.attached ? 'snapped' : 'lost', null, now)
+  ep.pos = t.position
+  if (now - ep.start > LURE_MAX_MS) return leadDrop(bot, ctx, fb, ep, 'timeout', t, now)
+  const me = bot.entity.position
+  const far = me.distanceTo(t.position)
+  if (ep.phase === 'approach') {
+    if (ep.tries && leads < ep.leads0) { // a late attach: the count dropped after the miss
+      ep.attached = true
+      ep.phase = 'walk'
+      console.log(`pen lead attach species=${ep.name}`)
+      return true
+    }
+    if (leads < 1) { ep.phase = 'exit'; return true }
+    const w = far <= LEAD_REACH ? false : walk(bot, fb, `pen-lead-approach-${ep.id}-${t.position.floored()}`, t.position.floored(), LEAD_REACH, 1)
+    if (w === 'stuck') return leadDrop(bot, ctx, fb, ep, 'no-path', t, now)
+    if (w) return true
+    fb.walkKey = null
+    clearGoal(bot, ctx) // Baritone stops before the entity use
+    hold(bot, 'lead')
+    if (!(bot.heldItem && bot.heldItem.name === 'lead') || typeof bot.activateEntity !== 'function') return true
+    ep.pending = { id: t.id, food: 'lead', before: leads, at: now, ticks: 0 }
+    use(bot, t, ep.pending)
+    return true
+  }
+  // walk: paced, a leashed animal is pulled after the body
+  if (far > LEAD_SNAP) return leadDrop(bot, ctx, fb, ep, 'snapped', null, now)
+  const stand = standPos(fb)
+  const onStand = Math.hypot(stand.x + 0.5 - me.x, stand.z + 0.5 - me.z) <= 2
+  if (onStand && inside(fb, t.position) && far <= LEAD_REACH + 1) {
+    fb.walkKey = null
+    clearGoal(bot, ctx)
+    use(bot, t, null) // a use on the held animal releases it; the lead drops
+    ep.in = true
+    leadRecover(bot, ctx, ep, t.position, now)
+    return true
+  }
+  if (far > LEAD_KEEP) { fb.walkKey = null; clearGoal(bot, ctx); return true }
+  if (walk(bot, fb, 'pen-lead-walk', stand, 1, 0) === 'stuck') return leadDrop(bot, ctx, fb, ep, 'no-path', t, now)
+  return true
+}
+
 // One pen tick. True while pen work holds the body (the crop cycle waits).
 function tick(bot, ctx, fb) {
   if (!fb || !fb.site) return false
@@ -460,7 +612,11 @@ function tick(bot, ctx, fb) {
     const ep = p.done
     p.done = null
     const c = censusLog(bot, fb, p, now)
-    console.log(`pen lure done species=${ep.name} in=${c ? c.in : '?'} ms=${now - ep.start}`)
+    console.log(`pen ${ep.lead ? 'lead' : 'lure'} done species=${ep.name} in=${c ? c.in : '?'} ms=${now - ep.start}`)
+    if (ep.lead && ep.in && now >= (p.leadChatAt || 0)) {
+      p.leadChatAt = now + 60 * 60 * 1000
+      chatStep(bot, ctx, `on my own: led a ${ep.name} to the pen`)
+    }
     stepDone(ctx)
     return true
   }
@@ -478,18 +634,20 @@ function tick(bot, ctx, fb) {
     if (breedFetch(bot, ctx, fb, p, c, now)) return true
     if (c.in >= PEN_LURE_TARGET) return false
     // food from a chest when an animal is around; none anywhere: the field grows it
-    if (now < (p.chestAt || 0)) return false
-    const g = gatePos(fb)
-    const want = new Set()
-    for (const e of Object.values(bot.entities || {})) {
-      if (!e || !e.position || e.isValid === false || !FOODS[e.name] || (p.struck && p.struck[e.id] > now) || inside(fb, e.position)) continue
-      if (Math.hypot(e.position.x - g.x, e.position.z - g.z) <= LURE_RADIUS) FOODS[e.name].forEach((f) => want.add(f))
+    if (now >= (p.chestAt || 0)) {
+      const g = gatePos(fb)
+      const want = new Set()
+      for (const e of Object.values(bot.entities || {})) {
+        if (!e || !e.position || e.isValid === false || !FOODS[e.name] || (p.struck && p.struck[e.id] > now) || inside(fb, e.position)) continue
+        if (Math.hypot(e.position.x - g.x, e.position.z - g.z) <= LURE_RADIUS) FOODS[e.name].forEach((f) => want.add(f))
+      }
+      if (want.size) {
+        const r = require('./acquire').fromChest(bot, ctx, [...want], 1)
+        if (r === 'running') return true
+        p.chestAt = now + CHEST_RETRY_MS
+      }
     }
-    if (!want.size) return false
-    const r = require('./acquire').fromChest(bot, ctx, [...want], 1)
-    if (r === 'running') return true
-    p.chestAt = now + CHEST_RETRY_MS
-    return false
+    return leadTry(bot, ctx, fb, p, now)
   }
   const d = Math.round(bot.entity.position.distanceTo(got.e.position))
   p.ep = { id: got.e.id, name: got.e.name, food: got.food, start: now, phase: 'approach', returns: 0, leadAt: 0, waitAt: null }
