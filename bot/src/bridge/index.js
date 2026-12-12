@@ -732,8 +732,8 @@ class BaritoneBot extends EventEmitter {
     }
   }
 
-  // Load the columns holding coords the logic is about to read
-  // (chunk.get snapshots, neuc.6 — the spike's N+1 block.get is gone).
+  // Best effort only. Queued or in-flight columns can still read null
+  // when this resolves, as can the body column awaiting reconciliation.
   async prefetch(coords) {
     if (this._settingsWorld !== null) await chunks.prefetch(this, this.transport, coords)
     return this
