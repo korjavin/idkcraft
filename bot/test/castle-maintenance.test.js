@@ -251,6 +251,40 @@ describe('castle maintenance (owner 2026-11-17)', () => {
     assert.match(scan || '', /^castle scaffold scan cand=\d+ litter=\d+ hits=\{.*\} mats=\{.*cobblestone:\d+.*\} rejected=\{.*\}( sample=.*)?$/, logs.join('\n'))
   })
 
+  it('a tall lighthouse skips full reads for empty space without changing sweep actions or tally', () => {
+    const { BaritoneBot } = require('../src/bridge')
+    const { FakeTransport } = require('../src/bridge/transport')
+    const { applyChunk } = require('../src/bridge/chunks')
+    const registry = require('minecraft-data')('26.1.2')
+    const bot = new BaritoneBot(new FakeTransport(), { Vec3, registry })
+    const st = state({ blueprintVersion: blueprint.lighthouseVersion(90) })
+    // Load only the tower column. The apron also crosses unloaded chunks.
+    const dirt = new Vec3(SITE.x + 5, SITE.y + 6, SITE.z + 5)
+    applyChunk(bot, { cx: dirt.x >> 4, cz: dirt.z >> 4, sections: [] })
+    bot.world.setBlockStateId(dirt, registry.blocksByName.dirt.defaultState)
+    bot.world.setBlockStateId(dirt.offset(0, 1, 0), registry.blocksByName.oak_leaves.defaultState)
+    const read = bot.blockAt.bind(bot)
+    let reads = 0
+    bot.blockAt = (p) => { reads++; return read(p) }
+    const replay = () => {
+      reads = 0
+      const ctx = {}
+      const actions = []
+      for (let i = 0; i < 50 && !ctx.castleLitter?.sig; i++) {
+        const list = castle.litterTargets(bot, ctx, st, 100)
+        actions.push(castle.nextLitter(st, list, 100, bot))
+      }
+      return { actions, sig: ctx.castleLitter.sig }
+    }
+    const fast = replay()
+    const fastReads = reads
+    bot.blockDefinitionAt = undefined
+    assert.deepEqual(fast, replay())
+    assert.equal(fast.actions[0].y, dirt.y)
+    assert.match(fast.sig, /oak_leaves:1/)
+    assert.ok(fastReads < reads / 10, `full reads: ${fastReads} vs ${reads}`)
+  })
+
   it('an unchanged scaffold scan backs off instead of repeating every 30s; a change resets it (h0lo.95)', () => {
     const { set } = towerSet()
     const bot = worldBot(set)

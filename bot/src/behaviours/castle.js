@@ -2761,6 +2761,13 @@ function litterSlice(bot, ctx, st, s, w, d) {
     for (let dy = blueprint.siteTop(st.blueprintVersion); dy >= -LITTER_BELOW; dy--) {
       if (inBand && dy >= 0 && dy <= 3) continue
       const y = st.site.y + dy
+      // A tall lighthouse can scan 175k cells in one decision. Neither
+      // litter nor the tally includes air or unloaded cells. Check their
+      // live state before constructing blocks and looking up plan keys.
+      if (typeof bot.blockDefinitionAt === 'function') {
+        const def = bot.blockDefinitionAt(new Vec3(x, y, z))
+        if (!def || AIR.has(def.name)) continue
+      }
       const hit = isLitter(bot, ctx, st, x, y, z, w, d)
       scanNote(bot, ctx, st, x, y, z, hit)
       if (hit) out.push(litterCell(st, d, x, y, z))
