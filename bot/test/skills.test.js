@@ -829,6 +829,59 @@ describe('skills: digIn + use ray check (krup)', () => {
     assert.deepEqual(bot.used, [], 'no pour on a refused aim')
   })
 
+  it('V2 never converts a delayed scoop into a pour when the hand changes during aim', async (t) => {
+    const saved = process.env.BOT_BODY
+    t.after(() => { if (saved == null) delete process.env.BOT_BODY; else process.env.BOT_BODY = saved })
+    process.env.BOT_BODY = 'baritone'
+    const bot = fakeBot(new Map([[key(1, 61, 0), 'water']]))
+    bot.heldItem = { name: 'bucket' }
+    bot.lookAt = async () => { bot.heldItem = { name: 'water_bucket' } }
+    const st = fresh()
+    const sk = compiled('scoop_swap', 'bot.use(1, 61, 0); return "running"')
+    assert.equal(sk.tick(bot, {}, st), 'running')
+    await flush()
+    assert.deepEqual(bot.used, [])
+    assert.match(st.hs.err || '', /bucket changed/)
+  })
+
+  it('V2 registers an intentional skill pour at dispatch and scoops its confirmed source', async (t) => {
+    const saved = process.env.BOT_BODY
+    t.after(() => { if (saved == null) delete process.env.BOT_BODY; else process.env.BOT_BODY = saved })
+    process.env.BOT_BODY = 'baritone'
+    const cells = new Map()
+    const bot = fakeBot(cells)
+    bot.game = { dimension: 'overworld' }
+    const column = {}
+    bot.world = { getColumnAt: () => column }
+    const { yawPitchFor } = require('../src/bridge/look')
+    bot.lookAt = async p => Object.assign(bot.entity, yawPitchFor(bot.entity.position.offset(0, 1.62, 0), p))
+    const blockAt = bot.blockAt
+    bot.blockAt = p => ({ ...blockAt(p), getProperties: () => ({ level: 0 }) })
+    const intents = []
+    const stale = []
+    // bridge/look.js calls canActivate after the pathing pause, just before sending.
+    bot.activateItem = (off, options) => {
+      const yaw = bot.entity.yaw
+      bot.entity.yaw += 0.1
+      stale.push(options.canActivate())
+      bot.entity.yaw = yaw
+      if (!off && options.canActivate()) intents.push([options.expectedItem, options.expectedSource])
+    }
+    const sk = compiled('use_water', 'bot.use(1, 61, 0); return "running"')
+    const st = fresh()
+    const ctx = {}
+    for (const name of ['water_bucket', 'bucket']) {
+      bot.heldItem = { name, count: 1 }
+      bot.items = [bot.heldItem]
+      assert.equal(sk.tick(bot, ctx, st), 'running')
+      await flush()
+      assert.equal(st.hs.err, null)
+      cells.set(key(1, 61, 0), 'water')
+    }
+    assert.deepEqual(stale, [false, false])
+    assert.deepEqual(intents, [['water_bucket', undefined], ['bucket', { x: 1, y: 61, z: 0 }]])
+  })
+
   it('a scoop reaches a clear target but refuses past a wall', async () => {
     const open = fakeBot(new Map([[key(1, 61, 0), 'water']]))
     open.heldItem = { name: 'bucket' }

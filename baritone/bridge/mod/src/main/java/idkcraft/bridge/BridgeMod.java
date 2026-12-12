@@ -16,6 +16,7 @@ public class BridgeMod implements ClientModInitializer {
     public static final String MOD_ID = "idkcraft-bridge";
     // Standalone worker has no Baritone API and keeps vanilla handling.
     public static Predicate<BlockPos> allowBreak = pos -> true;
+    public static java.util.function.BooleanSupplier holdingUse = () -> false;
 
     private static final Logger LOG = LoggerFactory.getLogger(MOD_ID);
 

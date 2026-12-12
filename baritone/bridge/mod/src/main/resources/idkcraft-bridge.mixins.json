@@ -1,6 +1,6 @@
 {
   "required": true,
   "package": "idkcraft.bridge.mixin",
-  "client": ["LeafBreakMixin"],
+  "client": ["LeafBreakMixin", "HeldUseMixin"],
   "injectors": { "defaultRequire": 2 }
 }
