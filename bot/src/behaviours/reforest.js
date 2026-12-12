@@ -258,7 +258,11 @@ function pickPlantSpot(bot, ctx, tried, rnd, anchor) {
     for (let t = 0; t < PLANT_PICK_TRIES; t++) {
       const a = rand() * Math.PI * 2
       const rr = rad * Math.sqrt(rand())
-      const spot = surfaceSpotAt(bot, ctx, Math.floor(gx + Math.cos(a) * rr), Math.floor(gz + Math.sin(a) * rr), tried)
+      const x = Math.floor(gx + Math.cos(a) * rr)
+      const z = Math.floor(gz + Math.sin(a) * rr)
+      // Flooring can move a sample past the grove boundary on the block grid.
+      if (anchor && Math.hypot(x - gx, z - gz) > GROVE_RADIUS) continue
+      const spot = surfaceSpotAt(bot, ctx, x, z, tried)
       if (spot) return spot
     }
     // Fallback over fixed probe columns around the same centre: what the
