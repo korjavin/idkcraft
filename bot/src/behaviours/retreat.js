@@ -319,7 +319,8 @@ async function chooseRetreat(brain, bot, ctx, state, now = Date.now()) {
   }
   if (askNames.length === 1) return pick(bot, ctx, askNames[0], 'only-option', null)
   const model = (brain && (brain.source || brain.name || 'model')) || 'model'
-  // A blocked run needs an immediate escape even if the model would decline.
+  // Even a fresh V2 menu with no flee cell needs an immediate escape.
+  // Don't wait for the model or reuse a previous decline in that case.
   if (run?.reason || !brain || typeof brain.ask !== 'function') return pick(bot, ctx, askNames[0], 'fsm', null)
   const hd = hostileDist(state)
   const hp = state && typeof state.bot_health === 'number' ? Math.round(state.bot_health) : '?'
