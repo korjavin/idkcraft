@@ -28,6 +28,7 @@ const ARRIVE = 4
 const STALL_TICKS = 10
 const CONTAINERS = ['chest', 'trapped_chest', 'barrel']
 
+const isEdible = (n) => require('../reflexes').EDIBLE_FOODS.has(n)
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z)
 
 // Remember every container block within r over loaded chunks; returns the count seen.
@@ -45,7 +46,8 @@ function scanWide(bot, ctx, r = WIDE_RADIUS) {
 // (toured, dry, held, failed route) apply, else a chest it refuses ends every leg
 // as found=0 and the body ping-pongs search <-> work at the reach edge.
 function foodChest(bot, ctx, r) {
-  const o = { ...require('./food-recovery').chestState(ctx, 1, bot), maxChestDistance: r }
+  // edible only: a wheat-only hope is no meal when foodRecovery's episode gate wants food seen
+  const o = { ...require('./food-recovery').chestState(ctx, 1, bot), wants: isEdible, maxChestDistance: r }
   return bring.pickChest(bot, ctx, o)
 }
 
