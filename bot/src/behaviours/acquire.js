@@ -36,8 +36,9 @@ function room(bot) {
 }
 
 // Nearest source cell of these blocks not blacklisted: loaded world first
-// pass, remembered finds too. Null when none.
-function nearestSource(bot, ctx, blocks, p) {
+// pass, remembered finds too. Null when none. accept(pos): optional
+// per-call source filter (a caller's own veto, e.g. no garden flowers).
+function nearestSource(bot, ctx, blocks, p, accept = null) {
   const cand = []
   try {
     const ids = blocks.map((n) => bot.registry.blocksByName[n]).filter(Boolean).map((b) => b.id)
@@ -47,6 +48,7 @@ function nearestSource(bot, ctx, blocks, p) {
   let best = null, bd = Infinity
   for (const c of cand) {
     if (unreachable.near(ctx, c)) continue
+    if (accept && !accept(c)) continue
     try { if (ctx.castle && require('../castle').protects(ctx.castle, c, c.name || blocks[0])) continue } catch (_) { /* unguarded */ }
     try { if (ctx.farmBuild && require('../farm-blueprint').protects(ctx.farmBuild, c, c.name || blocks[0])) continue } catch (_) { /* unguarded */ }
     const d = Math.hypot(c.x - p.x, c.y - p.y, c.z - p.z)
@@ -68,12 +70,12 @@ function guarded(bot, ctx, p) {
 }
 
 // Walk-and-dig fallback after a pathless mine. True while it owns the tick.
-function handTick(bot, ctx, a, item, blocks) {
+function handTick(bot, ctx, a, item, blocks, accept) {
   const p = bot.entity && bot.entity.position
   if (!p) return false
   let h = a.hand
   if (!h) {
-    const t = nearestSource(bot, ctx, blocks, p)
+    const t = nearestSource(bot, ctx, blocks, p, accept)
     if (!t) return false
     h = a.hand = { t, best: Infinity, waits: 0 }
     console.log(`acquire ${item}: walk-and-dig ${t.x},${t.y},${t.z}`)
@@ -135,7 +137,8 @@ function mineRate(bot, a, end) {
 // alts: interchangeable variants (sources.family) that count and craft as
 // the item — birch planks serve an oak_planks need, any log a log gap.
 // chests=false: a conversion (wheat -> hay to store) must not draw the product from a chest.
-function acquire(bot, ctx, item, n, path = [], alts = [item], construction = false, chests = true) {
+// accept(pos): optional veto on this item's own world sources (not its gaps').
+function acquire(bot, ctx, item, n, path = [], alts = [item], construction = false, chests = true, accept = null) {
   const a = ctx.acquire || (ctx.acquire = {})
   if (a.mining) { mineRate(bot, a, false); return 'running' }
   if (construction && (ctx.gearInFlight || ctx.craftany?.tableP || a.buildChestBusy)) return 'running'
@@ -243,12 +246,13 @@ function acquire(bot, ctx, item, n, path = [], alts = [item], construction = fal
     const fresh = !!nm && Date.now() - nm.at <= NOMINE_MS
     if (nm && !fresh) delete a.noMine[item]
     if (fresh && nm.gaveUp) return `failed:unreachable-${item}`
-    if ((a.mineFail && a.mineFail.item === item) || fresh) {
+    // A filtered acquire always hand-digs: bot.mine picks its own targets.
+    if (accept || (a.mineFail && a.mineFail.item === item) || fresh) {
       // The mine found no path (prod 2026-11-15 bot3: the same pathless
       // birch x133/h): walk to and hand-dig the nearest source not
       // blacklisted (loaded or remembered), blacklisting each one the walk
       // cannot reach; a hand dig re-arms the mine from the new spot.
-      if (handTick(bot, ctx, a, item, blocks)) return 'running'
+      if (handTick(bot, ctx, a, item, blocks, accept)) return 'running'
       // Nothing left here: the explore ray expedition (to 400, driven by the
       // castle need) walks out until resources.scan remembers a new one.
       // Explore's own done/failed is not this leg's.
@@ -304,8 +308,8 @@ function craftBuildMaterial(craftany, bot, ctx, item, count) {
   return r === 'running' || r.done ? 'running' : `failed:craft-${item}`
 }
 
-function buildMaterial(bot, ctx, item, n, alts) {
-  return acquire(bot, ctx, item, n, [], alts, true)
+function buildMaterial(bot, ctx, item, n, alts, accept = null) {
+  return acquire(bot, ctx, item, n, [], alts, true, true, accept)
 }
 
 const BUILD_ITEM = {
@@ -314,7 +318,7 @@ const BUILD_ITEM = {
   table: 'crafting_table', farmland: 'wooden_hoe', water: 'water_bucket',
 }
 
-function acquireCellMaterial(bot, ctx, home, cell) {
+function acquireCellMaterial(bot, ctx, home, cell, accept = null) {
   const { wantItem, FILLERS, blueprintFor, cellDone } = require('./build')
   const item = cell.kind === 'block' ? cell.block : BUILD_ITEM[cell.kind]
   const want = wantItem(cell)
@@ -323,7 +327,7 @@ function acquireCellMaterial(bot, ctx, home, cell) {
   if (cell.kind !== 'farmland' && cell.kind !== 'water') {
     n = Math.max(1, Math.min(64, blueprintFor(home).filter((c) => c.kind === cell.kind && c.block === cell.block && !cellDone(bot, home, c)).length))
   }
-  return buildMaterial(bot, ctx, item, n, alts)
+  return buildMaterial(bot, ctx, item, n, alts, accept)
 }
 
 // Filled buckets (qphv.2): no recipe, no drop — an empty bucket (acquired

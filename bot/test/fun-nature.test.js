@@ -63,3 +63,41 @@ it('flower field: any single flower on a walkable checkerboard inside 9x5', (t) 
   assert.equal(fl.filter((c) => c.block === 'poppy').length, 4)
   assert.ok(!isFlower('sunflower') && !isSapling('dark_oak_sapling'))
 })
+
+it('flower field counts wild flowers nearby; plantings skip danger memory', (t) => {
+  t0 = t
+  const wild = body([])
+  const flowers = [1, 2, 3, 4, 5, 6, 7].map((i) => new Vec3(20 + i, 64, 20))
+  wild.registry = { blocksByName: { poppy: { id: 7 } } }
+  wild.findBlocks = ({ matching }) => (matching.includes(7) ? flowers : [])
+  const at = wild.blockAt
+  wild.blockAt = (p) => (flowers.some((f) => f.equals(p)) ? { name: 'poppy', position: p } : at(p))
+  assert.equal(projects.available(body([]), {}), false)
+  assert.equal(projects.available(wild, {}), true)
+  const c = { step: 'fun', stepStatus: 'running' }
+  projects.run(wild, c, 'idle', () => 0)
+  assert.equal(c.funProject.id, 'flowers')
+  assert.equal(plants(c.funProject).length, 7)
+
+  // A garden: poppies beside a fence are not counted.
+  const garden = [1, 2, 3].map((i) => new Vec3(-20 + i, 64, -20))
+  const fence = new Vec3(-18, 64, -19)
+  const all = [...flowers, ...garden]
+  wild.findBlocks = ({ matching }) => (matching.includes(7) ? all : [])
+  wild.blockAt = (p) => (all.some((f) => f.equals(p)) ? { name: 'poppy', position: p } : fence.equals(p) ? { name: 'oak_fence', position: p } : at(p))
+  const g = { step: 'fun', stepStatus: 'running' }
+  projects.run(wild, g, 'idle', () => 0)
+  assert.equal(plants(g.funProject).length, 7)
+  assert.equal(g.unreachable, undefined)
+  wild.findBlocks = ({ matching }) => (matching.includes(7) ? garden : [])
+  assert.equal(projects.available(wild, {}), false)
+
+  const danger = require('../src/danger')
+  const s = pickWith([{ name: 'oak_sapling', count: 9 }], 0).site
+  const d = { danger: { spots: [] } }
+  danger.mark(d, { x: s.x - 4, y: s.y, z: s.z - 2 }) // reaches the (1,1) tree
+  const p = pickWith([{ name: 'oak_sapling', count: 9 }], 0, d)
+  assert.notDeepEqual([p.site.x, p.site.z], [s.x, s.z]) // the survey moved past the mark
+  assert.equal(plants(p).length, 5)
+  assert.ok(plants(p).every((c) => !danger.near(d, { x: p.site.x + c.dx, y: p.site.y, z: p.site.z + c.dz })))
+})
