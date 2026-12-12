@@ -1020,6 +1020,24 @@ function idleQuarry(t, wide = true) {
   } }
 }
 
+test('stale fleet prep equip yields to a guarded supply trip and returns with stone', async t => {
+  const f = idleQuarry(t)
+  const { bot, ctx } = f
+  f.items.push({ name: 'stone_sword', count: 1 })
+  Object.assign(ctx, { step: 'equip', stepStatus: 'running', stepPick: { step: 'equip', source: 'task-plan' } })
+  require('../src/behaviours/equip')(bot, ctx)
+  assert.equal(f.native.length, 0)
+  assert.equal(ctx.stepStatus, 'done')
+  assert.equal((await f.dispatch()).action, 'castlefetch')
+  assert.equal(ctx.stepPick.source, 'fleet-prep-supply')
+  for (let i = 0; i < 250 && !isFinished(ctx.stepStatus); i++) await f.dispatch(50)
+  assert.equal(ctx.stepStatus, 'done')
+  assert.equal(f.items[1].count, 1)
+  assert.deepEqual(bot.entity.position.floored(), f.entry)
+  assert.equal(ctx.castle.quarryEntrance, undefined)
+  assert.equal(f.native.length, 0)
+})
+
 async function failedPrepRoute(f) {
   for (let i = 0; i < 80 && !f.ctx.castleFetch?.quarryTrip?.walkGoal; i++) await f.dispatch()
   const q = f.ctx.castleFetch?.quarryTrip
