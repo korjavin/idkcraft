@@ -1184,6 +1184,11 @@ class BaritoneBot extends EventEmitter {
       if (!block || typeof block.digTime !== 'function') return null
       const items = this.inventory.items()
       if (!Array.isArray(items) || items.length === 0) return null
+      // Leaf drops require a plain tool. Let the client choose an empty
+      // hand if there is no plain axe, even if a faster tool is in the pack.
+      if (block.name?.endsWith('_leaves')) {
+        return items.find(it => it.name?.endsWith('_axe') && !it.enchants?.some(e => e.name === 'silk_touch')) || null
+      }
       const effects = this.entity && this.entity.effects
       let fastest = Number.MAX_VALUE
       let best = null

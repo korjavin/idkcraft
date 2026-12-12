@@ -7,6 +7,7 @@
   "authors": ["idkcraft"],
   "license": "UNLICENSED",
   "environment": "client",
+  "mixins": ["idkcraft-bridge.mixins.json"],
   "entrypoints": {
     "client": ["idkcraft.bridge.BridgeMod"]
   },
