@@ -11,7 +11,7 @@ const fs = require('../src/behaviours/field-storage')
 const packroom = require('../src/behaviours/packroom')
 
 const saved = {}
-const STUBS = ['storageChests', 'fieldChestUsable', 'findChestSpot', 'provisionFieldChest', 'restoreStorageCursor']
+const STUBS = ['storageChests', 'fieldChestUsable', 'findChestSpot', 'placeStorageBlock', 'carriedFieldChest', 'restoreStorageCursor']
 
 function fullPack(extra = []) {
   const items = [{ name: 'dirt', count: 64, stackSize: 64, type: 1 }, ...extra]
@@ -49,7 +49,8 @@ describe('1b1a.2.3 flat field bank', () => {
     for (const k of STUBS) saved[k] = fs[k]
     saved.withChest = packroom.withChest
     fs.restoreStorageCursor = async () => {}
-    fs.provisionFieldChest = async () => false
+    fs.placeStorageBlock = async () => false
+    fs.carriedFieldChest = () => null
     fs.findChestSpot = () => null
     lines = []
     log = console.log
@@ -96,6 +97,55 @@ describe('1b1a.2.3 flat field bank', () => {
     const items = fullPack()
     items[0].count = 30
     assert.equal(flat.bankWanted(mockBot(items), episode()), false)
+  })
+
+  it('a partial cobblestone stack does not take the near round dirt: banks', () => {
+    const items = fullPack()
+    items[1] = { name: 'cobblestone', count: 10, stackSize: 64, type: 4 }
+    assert.equal(flat.bankWanted(mockBot(items), episode()), true)
+  })
+
+  it('waits until the body is outside the square', () => {
+    assert.equal(flat.bankWanted(mockBot(fullPack(), new Vec3(3, 64, 3)), episode()), false)
+  })
+
+  it('a carried chest is placed outside the square and filled; a full first chest falls through', async () => {
+    const items = fullPack()
+    const bot = mockBot(items)
+    const opened = []
+    chestAt(new Vec3(19, 64, 1), (at) => opened.push(at.z))
+    bot._take = (type) => {
+      if (opened.at(-1) === 1) throw new Error('chest full')
+      const i = items.findIndex((s) => s.type === type)
+      if (i >= 0) items.splice(i, 1)
+    }
+    fs.carriedFieldChest = () => ({ name: 'chest' })
+    fs.findChestSpot = (b, c, tried, ok) => [new Vec3(5, 64, 0), new Vec3(19, 64, 2)].find(ok)
+    let placed = null
+    fs.placeStorageBlock = async (b, c, pos) => { placed = pos; return true }
+    const f = episode()
+    const ctx = { flat: f }
+    flat.bankTick(bot, ctx, f)
+    await land(ctx)
+    assert.equal(placed.x, 19)
+    assert.deepEqual(opened, [1, 2])
+    assert.ok(f.dig)
+    assert.ok(lines.some((l) => l.includes('room=true')), lines.join('\n'))
+  })
+
+  it('a stop (parked episode) during banking stops deposits and keeps the parked job', async () => {
+    const items = fullPack()
+    const bot = mockBot(items)
+    const f = episode()
+    const ctx = { flat: f }
+    let n = 0
+    bot._take = (type) => { n++; f.parked = true; const i = items.findIndex((s) => s.type === type); if (i >= 0) items.splice(i, 1) }
+    chestAt(new Vec3(19, 64, 0))
+    flat.bankTick(bot, ctx, f)
+    await land(ctx)
+    assert.equal(n, 1)
+    assert.ok(f.dig, 'parked job untouched for a later flat resume')
+    assert.ok(lines.some((l) => l.includes('stale landing dropped')))
   })
 
   it('V1 never banks', () => {
@@ -146,7 +196,8 @@ describe('1b1a.2.3 flat field bank', () => {
   it('impossible bootstrap backs off and the retry cap holds', async () => {
     fs.storageChests = () => []
     fs.findChestSpot = () => new Vec3(19, 64, 0)
-    fs.provisionFieldChest = async () => false
+    fs.carriedFieldChest = () => ({ name: 'chest' })
+    fs.placeStorageBlock = async () => false
     const f = episode()
     f.banks = 2
     const ctx = { flat: f }
