@@ -54,9 +54,12 @@ function shaftWorld() {
 }
 
 function worldBot(solids, items, opts = {}) {
+  const column = {}
   const waters = new Set() // poured water cells
   const columns = new Map() // source key -> [column cell keys] (drain on scoop)
   const bot = {
+    game: { dimension: 'overworld' },
+    world: { getColumnAt: () => column },
     username: 'IdkBot',
     players: {},
     entity: { position: pos(0.5, 61, 0.5), onGround: true },
@@ -86,7 +89,12 @@ function worldBot(solids, items, opts = {}) {
       await Promise.resolve()
       bot.heldItem = item
     },
-    lookAt(pt) { bot.aims.push({ x: pt.x, y: pt.y, z: pt.z }) },
+    lookAt(pt) {
+      bot.aims.push({ x: pt.x, y: pt.y, z: pt.z })
+      // V2 look.at updates the adapter entity with this rotation.
+      const { x, y, z } = bot.entity.position
+      Object.assign(bot.entity, require('../src/bridge/look').yawPitchFor(new Vec3(x, y + 1.62, z), pt))
+    },
     activateItem() {
       bot.uses++
       if (bot.opts.refuseUse) return // spawn protection: use silently refused

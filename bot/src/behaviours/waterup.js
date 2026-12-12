@@ -490,11 +490,12 @@ function firePour(bot, ctx, st, site) {
     await bot.lookAt(aim, true)
     const canActivate = () => {
       const eye = eyeOf(bot)
-      return live() && temporary.canPour(bot, ctx, site.dest) && eye &&
+      return live() && temporary.aimedAt(bot, aim) && temporary.canPour(bot, ctx, site.dest) && eye &&
         dist(eye, cellCenter(site.dest)) <= USE_REACH && faceVisible(bot, eye, site.ref.position, site.face)
     }
     if (canActivate() && temporary.beginPour(bot, ctx, site.dest, st)) {
-      bot.activateItem(false, { expectedItem: 'water_bucket', canActivate })
+      bot.activateItem(false, { expectedItem: 'water_bucket',
+        canActivate: () => canActivate() && temporary.reserved(bot, site.dest) })
     }
   })().catch(() => {}) // the verify phase handles rejected aims and uses
 }

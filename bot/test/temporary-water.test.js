@@ -6,6 +6,8 @@ const { EventEmitter } = require('node:events')
 const { Vec3 } = require('vec3')
 const temporary = require('../src/behaviours/temporary-water')
 const { waterUpRun } = require('../src/behaviours/waterup')
+const { handleChunkEvent } = require('../src/bridge/chunks')
+const { installLook, yawPitchFor } = require('../src/bridge/look')
 
 process.env.BOT_BODY = 'baritone'
 const drain = () => new Promise(resolve => setImmediate(resolve))
@@ -21,14 +23,17 @@ function fixture() {
   const full = { name: 'water_bucket', count: 2 }
   const empty = { name: 'bucket', count: 0 }
   const uses = []
+  const column = {}
   Object.assign(bot, {
+    world: { getColumnAt: () => column },
+    pathfinder: { isMoving: () => false },
     game: { dimension: 'overworld' },
     entity: { position: new Vec3(0.5, 0, 0.5), onGround: true },
     inventory: { items: () => [full, empty].filter(i => i.count) },
     heldItem: full,
     blockAt: p => blocks.get(p.toString()) || { name: 'air', position: p },
     equip: async i => { bot.heldItem = i },
-    lookAt: async () => {},
+    lookAt: async point => Object.assign(bot.entity, yawPitchFor(bot.entity.position.offset(0, 1.62, 0), point)),
     activateItem: (off, options) => {
       assert.equal(off, false)
       assert.equal(options.canActivate(), true)
@@ -192,4 +197,70 @@ test('a late successful scoop keeps the original bucket baseline across retries'
   waterUpRun(bot, ctx)
   assert.deepEqual(st.stripLeft, [])
   assert.equal(st.phase, 'strip')
+})
+
+test('a reload between observations invalidates both pending and verified sources', async () => {
+  for (const verified of [false, true]) {
+    for (const change of ['generation', 'column', 'world']) {
+      const { bot, cell, ctx, st, confirm, uses } = fixture()
+      assert.ok(temporary.beginPour(bot, ctx, cell, st))
+      confirm()
+      if (verified) assert.ok(temporary.owns(bot, cell))
+      // bridge/chunks.js bumps gens on unload. A fresh snapshot can also
+      // replace just the column or reset the whole world between ticks.
+      if (change === 'generation') handleChunkEvent(bot, null, 'chunk.unloaded', { cx: 0, cz: 0 })
+      if (change === 'column') {
+        const replacement = {}
+        bot.world.getColumnAt = () => replacement
+      }
+      if (change === 'world') bot.world = { ...bot.world }
+      ctx.recovery = null
+      assert.equal(temporary.owns(bot, cell), false, change)
+      assert.equal(temporary.cleanup(bot, ctx), false)
+      await drain()
+      assert.deepEqual(uses, [])
+    }
+  }
+})
+
+test('yield to pathfinding before aim and reject resumed steering after aim or at dispatch', async () => {
+  for (const when of ['before', 'after', 'dispatch']) {
+    const { bot, cell, ctx, st, confirm, uses } = fixture()
+    temporary.beginPour(bot, ctx, cell, st)
+    confirm()
+    ctx.recovery = null
+    let queued
+    bot.activateItem = (_, opts) => { queued = opts }
+    if (when === 'before') bot.pathfinder.isMoving = () => true
+    assert.equal(temporary.cleanup(bot, ctx), when !== 'before')
+    if (when === 'after') bot.pathfinder.isMoving = () => true
+    await drain()
+    if (when === 'dispatch') {
+      assert.ok(queued.canActivate())
+      assert.deepEqual(queued.expectedSource, { x: cell.x, y: cell.y, z: cell.z })
+      bot.entity.pitch = 0
+      assert.equal(queued.canActivate(), false)
+    } else assert.equal(queued, undefined)
+    assert.deepEqual(uses, [])
+  }
+})
+
+test('real bridge dispatches stationary scoops without a pause queue and skips resumed paths', async () => {
+  for (const resume of [true, false]) {
+    const { bot, cell, ctx, st, confirm } = fixture()
+    temporary.beginPour(bot, ctx, cell, st)
+    confirm()
+    ctx.recovery = null
+    const calls = []
+    // bridge/look.js withBaritonePaused takes its synchronous branch
+    // when stationary. The old bridge ignores extra activation arguments.
+    bot.transport = { call: async method => {
+      calls.push(method)
+      if (method === 'look.at' && resume) bot.pathfinder.isMoving = () => true
+    } }
+    installLook(bot)
+    assert.ok(temporary.cleanup(bot, ctx))
+    await drain()
+    assert.deepEqual(calls, resume ? ['look.at'] : ['look.at', 'interact.item'])
+  }
 })

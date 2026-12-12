@@ -6,6 +6,7 @@ const { protects } = require('../farm-plan')
 const castle = require('../castle')
 const { countItems } = require('../perception')
 const { stepGen } = require('../step')
+const { yawPitchFor, yawDiff } = require('../bridge/look')
 
 // At most one climb (two pours) per body. This outlives ctx.recovery, but
 // never a reconnect, dimension change or observed replacement of a source.
@@ -25,6 +26,13 @@ function protectedCell(ctx, p) {
     castle.anyCastle(ctx, c => castle.yardRing(c, p) || castle.apronOf(c, p))
 }
 
+// bridge/chunks.js replaces the column on snapshot refresh and bumps
+// gens on unload, even if a replacement arrives before our next tick.
+function generation(bot, p) {
+  const key = Math.floor(p.x / 16) + ',' + Math.floor(p.z / 16)
+  return bot._chunks?.gens?.get(key) || 0
+}
+
 function observe(bot, now = Date.now()) {
   const list = records.get(bot)
   if (!list) return []
@@ -32,7 +40,10 @@ function observe(bot, now = Date.now()) {
     const b = bot.blockAt(r.cell)
     // A confirmed source stays reserved across long interruptions while
     // continuity is observable. Never reacquire an unloaded or protected cell.
-    if (r.dimension !== bot.game?.dimension || !b || protectedCell(r.ctx, r.cell)) {
+    const column = r.column.deref()
+    if (r.dimension !== bot.game?.dimension || r.world.deref() !== bot.world ||
+        !column || column !== bot.world?.getColumnAt?.(r.cell) || generation(bot, r.cell) !== r.gen ||
+        !b || protectedCell(r.ctx, r.cell)) {
       list.splice(list.indexOf(r), 1)
     } else if (r.owned) {
       if (level(b) !== 0) list.splice(list.indexOf(r), 1)
@@ -54,7 +65,8 @@ function canPour(bot, ctx, cell) {
 function beginPour(bot, ctx, cell, owner) {
   const list = observe(bot)
   const p = new Vec3(cell.x, cell.y, cell.z)
-  if (!canPour(bot, ctx, cell) ||
+  const column = bot.world?.getColumnAt?.(p)
+  if (!column || !bot.game?.dimension || !canPour(bot, ctx, cell) ||
       list.length >= 2 || list.some(r => r.owner !== owner || !r.owned || same(r.cell, p))) return false
   if (!records.has(bot)) {
     records.set(bot, list)
@@ -67,6 +79,7 @@ function beginPour(bot, ctx, cell, owner) {
     })
   }
   list.push({ ctx, owner, cell: p, dimension: bot.game?.dimension, at: Date.now(),
+    world: new WeakRef(bot.world), column: new WeakRef(column), gen: generation(bot, p),
     full: count(bot, 'water_bucket'), empty: count(bot, 'bucket'), tries: 0, retry: 0 })
   return true
 }
@@ -96,15 +109,25 @@ function visible(bot, cell) {
   return false
 }
 
+function aimedAt(bot, point) {
+  const p = bot.entity?.position
+  if (!p || bot.pathfinder?.isMoving?.()) return false
+  const eye = new Vec3(p.x, p.y + (bot.entity.eyeHeight ?? 1.62), p.z)
+  const { yaw, pitch } = yawPitchFor(eye, point)
+  return Math.abs(yawDiff(yaw, bot.entity.yaw)) < 0.001 && Math.abs(pitch - bot.entity.pitch) < 0.001
+}
+
 function canScoop(bot, cell) {
-  return bot.heldItem?.name === 'bucket' && owns(bot, cell) && visible(bot, cell)
+  return !bot.pathfinder?.isMoving?.() && bot.heldItem?.name === 'bucket' && owns(bot, cell) && visible(bot, cell)
 }
 
 async function scoop(bot, cell, live) {
   if (!live() || !canScoop(bot, cell)) return
-  await bot.lookAt(new Vec3(cell.x + 0.5, cell.y + 0.5, cell.z + 0.5), true)
-  const canActivate = () => live() && canScoop(bot, cell)
-  if (canActivate()) bot.activateItem(false, { expectedItem: 'bucket', canActivate })
+  const aim = new Vec3(cell.x + 0.5, cell.y + 0.5, cell.z + 0.5)
+  await bot.lookAt(aim, true)
+  const canActivate = () => live() && canScoop(bot, cell) && aimedAt(bot, aim)
+  const expectedSource = { x: cell.x, y: cell.y, z: cell.z }
+  if (canActivate()) bot.activateItem(false, { expectedItem: 'bucket', expectedSource, canActivate })
 }
 
 // Only consume a tick for actual work. Inaccessible sources and retry
@@ -114,7 +137,7 @@ function cleanup(bot, ctx, now = Date.now()) {
     !ctx.inShelter && !ctx.fleeTargetId && !ctx.lead && !ctx.comehome && !ctx.gocastle &&
     !ctx.eatInFlight && !ctx.digInFlight && !ctx.placeInFlight && !ctx.castleBuildFlight &&
     !ctx.equipInFlight && !ctx.craftInFlight && !ctx.gearInFlight && !ctx.reclaimInFlight &&
-    !ctx.farmBuilderFlight && !bot.currentWindow && bot.entity?.onGround
+    !ctx.farmBuilderFlight && !bot.currentWindow && bot.entity?.onGround && !bot.pathfinder?.isMoving?.()
   const list = observe(bot, now)
   if (!list.length || !safe()) return false
   const r = list.slice().sort((a, b) => b.cell.y - a.cell.y).find(r =>
@@ -139,4 +162,4 @@ function cleanup(bot, ctx, now = Date.now()) {
   return true
 }
 
-module.exports = { beginPour, canPour, reserved, owns, canScoop, scoop, observe, cleanup }
+module.exports = { beginPour, canPour, reserved, owns, canScoop, scoop, observe, cleanup, level, visible, aimedAt }
