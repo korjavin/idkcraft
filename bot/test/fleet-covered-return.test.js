@@ -9,6 +9,7 @@ const castle = require('../src/behaviours/castle')
 const goal = require('../src/goal')
 const task = require('../src/task')
 const { terrain } = require('../src/temporary-egress')
+const { walkToSurface } = require('../src/castle-quarry')
 
 function failures() {
   return console.log.mock.calls.map(call => call.arguments[0]).filter(line => /^fleet castle surface return failed:/.test(line))
@@ -206,6 +207,59 @@ test('cover added above the last waypoint fails the outdoor recheck', async t =>
   assert.equal(ctx.stepStatus, 'failed:castle-surface-route')
   assert.equal(failures().length, 1)
   assert.match(failures()[0], /cause=recheck-failed /)
+})
+
+test('surface failures separate position loss, deadline and walk interruptions', t => {
+  const { bot, ctx } = cave(t)
+  const start = bot.entity.position
+  const read = bot.blockAt
+  t.mock.method(performance, 'now', () => 0)
+  for (const cause of ['missing-feet', 'deadline', 'walk-timeout', 'walk-off-path', 'walk-changed']) {
+    const leg = { deadline: 120000 }
+    if (cause.startsWith('walk-')) assert.equal(walkToSurface(bot, ctx, leg, 0), 'walking')
+    if (cause === 'missing-feet') bot.entity.position = null
+    if (cause === 'walk-off-path') bot.entity.position = start.offset(0, 0, 4)
+    if (cause === 'walk-changed') bot.blockAt = () => null
+    const now = cause === 'deadline' ? leg.deadline : leg.walkUntil || 0
+    assert.equal(walkToSurface(bot, ctx, leg, now), 'blocked')
+    assert.equal(leg.surfaceCause, cause)
+    bot.entity.position = start
+    bot.blockAt = read
+    terrain.clearWalk(bot, ctx)
+  }
+})
+
+test('a broad low ceiling reaches the queue cap and separates sky holes from low steps', t => {
+  const { bot, ctx } = cave(t)
+  t.mock.method(performance, 'now', () => 0)
+  bot.blockAt = p => {
+    const step = p.x === 1 && p.z === -2
+    const hole = p.x === -1 && p.z === -2
+    const floor = step ? 50 : 49
+    const air = p.y >= floor && (hole || p.y < floor + 2)
+    return { position: p, name: air ? 'air' : 'stone', stateId: air ? 0 : 1, boundingBox: air ? 'empty' : 'block' }
+  }
+  const leg = { deadline: 120000 }
+  assert.equal(walkToSurface(bot, ctx, leg, 0), 'blocked')
+  assert.equal(leg.surfaceCause, 'search-exhausted')
+  assert.equal(leg.surfaceStats.atCap, 1)
+  assert.equal(leg.surfaceStats.skyOnly, 1)
+  assert.equal(leg.surfaceStats.clearance, 4)
+})
+
+test('a floor state change between stance and route checks counts once', t => {
+  const { bot, ctx } = cave(t)
+  const read = bot.blockAt
+  let floorReads = 0
+  bot.blockAt = p => {
+    const block = read(p)
+    if (p.x === 1 && p.z === -2 && p.y === 49) block.stateId = ++floorReads
+    return block
+  }
+  const leg = { deadline: 120000 }
+  assert.equal(walkToSurface(bot, ctx, leg, 0), 'blocked')
+  assert.equal(leg.surfaceStats.changed, 1)
+  assert.equal(floorReads, 3) // level feet, step-up floor, route recheck
 })
 
 test('a surfaced body leaves a sealed retry immediately even before its clock opens', async t => {
