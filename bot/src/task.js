@@ -1846,9 +1846,9 @@ function nightSafe(bot, ctx) {
     return !!(bp && home && residence.of(home).interior(home, bp))
   } catch (_) { return false }
 }
-function genericLabel(ctx, now) {
+function genericLabel(bot, ctx, now) {
   if (ctx.recovery && ctx.recovery.action) return `reflex:${ctx.recovery.action}`
-  if ((ctx.enclosedUntil || 0) > now) return 'reflex:enclosed'
+  if ((ctx.enclosedUntil || 0) > now && !require('./enclosed').safeStay(bot, ctx)) return 'reflex:enclosed'
   if (ctx.step === 'castlefetch') return 'castlefetch'
   const st = ctx.castle
   if (st && st.site && st.phase === 'complete' && (ctx.step === 'castle' || st.upkeepOwed)) return 'castle'
@@ -1948,7 +1948,7 @@ function genericTick(bot, ctx, now = Date.now(), waitOnly = false) {
     if (waitOnly) return false
     // h0lo.94: a night hold (stay/shelter/rest after dark) is a declared reason, not a stall;
     // a stuck reflex (recovery/enclosed) under it still is.
-    const gen = genericLabel(ctx, now)
+    const gen = genericLabel(bot, ctx, now)
     const nightHold = NIGHT_HOLDS.has(ctx.step) && !timeDay(bot) && nightSafe(bot, ctx)
     const label = gen?.startsWith('reflex:') ? gen : !nightHold && (gen || idleLabel(bot, ctx))
     if (!label) { g.since = now; return false }
