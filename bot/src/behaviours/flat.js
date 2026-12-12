@@ -1843,6 +1843,8 @@ function bankTick(bot, ctx, f) {
       try { await deposit(at) } catch (_) { /* full or unopenable: next chest */ }
     }
     if (!active() || fillRoom(bot, f) || !spot) return
+    // provisionFieldChest places any chest by name: never a renamed/custom one.
+    if (!carried && packroom().invItems(bot).some((i) => i && i.name === 'chest')) return
     const storage = { allow: outside }
     const supplies = () => packroom().invItems(bot).filter((i) => i && !isFillBlock(i.name) &&
       (/_(planks|log)$/.test(i.name) || bankSurplus(bot).includes(i)))
@@ -1850,6 +1852,8 @@ function bankTick(bot, ctx, f) {
       const ok = carried ? await fs.placeStorageBlock(bot, ctx, spot, carried, active)
         : await fs.provisionFieldChest(bot, ctx, spot, supplies, active, storage, () => {})
       if (ok) rememberFieldChest(ctx, spot)
+      // The craft may have parked a surplus stack off-hand: bring it back so the deposit sees it.
+      if (ok && await fs.restoreFieldBuffer(bot, storage.buffered)) storage.buffered = null
       if (ok && active()) await deposit(spot)
     } finally {
       if (!await fs.restoreFieldBuffer(bot, storage.buffered)) console.log('flat bank: off-hand buffer left')
