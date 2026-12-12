@@ -734,7 +734,7 @@ function castleChest(bot, st) {
 // home chest, the pack funding the craft, or a world obtain rung (dig/chop) —
 // else it would tour remembered chests drawing nothing, leg after leg.
 function repairTarget(bot, ctx, kind) {
-  if (OBTAIN.has(kind) || (ctx && ctx.home && ctx.home.chest)) return true
+  if (OBTAIN.has(kind) || (ctx && ctx.home && ctx.home.chest) || (ctx && ctx.castle && ctx.castle.siteChest)) return true
   if (castleChest(bot, ctx && ctx.castle)) return true
   return packFunds(bot, ctx, { kind })
 }
