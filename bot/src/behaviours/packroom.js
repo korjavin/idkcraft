@@ -188,7 +188,7 @@ const INTERACT_REACH = 4
 // closer and retries instead of dropping the adoption. An open throw on a
 // LOADED chest (blocked lid, cat, lag) is an error, never unknown: the
 // caller fails loud so failHolds parks the step (revmux 02-review).
-async function withChest(bot, ctx, fn, at = null, valid = null) {
+async function withChest(bot, ctx, fn, at = null, valid = null, canOpen = null) {
   const c = at || (ctx && ctx.home && ctx.home.chest)
   if (!c || typeof bot.openChest !== 'function') return { status: 'gone' }
   let block = null
@@ -204,7 +204,7 @@ async function withChest(bot, ctx, fn, at = null, valid = null) {
     return { status: 'gone' }
   }
   try {
-    const window = await bot.openChest(block)
+    const window = canOpen ? await bot.openChest(block, canOpen) : await bot.openChest(block)
     try {
       if (valid && !valid()) return { status: 'cancelled' }
       const value = await fn(window)

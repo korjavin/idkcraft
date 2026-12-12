@@ -218,13 +218,14 @@ function installWindows(bot) {
 
   // mineflayer openBlock: one window.open (the mod clicks the block and
   // waits for the server's window), adopted + extended like chest.js.
-  async function openBlock(block) {
+  async function openBlock(block, canOpen) {
     if (!block || !block.position) throw new Error('containerToOpen is neither a block nor an entity')
     if (bot.currentWindow) await bot.closeWindow(bot.currentWindow)
     const p = block.position
-    const r = await withBaritonePaused(bot, () => call('window.open', {
-      x: Math.floor(p.x), y: Math.floor(p.y), z: Math.floor(p.z),
-    }))
+    const r = await withBaritonePaused(bot, () => {
+      if (canOpen && !canOpen()) throw new Error('container open superseded')
+      return call('window.open', { x: Math.floor(p.x), y: Math.floor(p.y), z: Math.floor(p.z) })
+    })
     const win = adoptWindow(bot, r)
     win.close = () => bot.closeWindow(win)
     win.withdraw = async (itemType, metadata, count, nbt) => {
@@ -245,8 +246,8 @@ function installWindows(bot) {
 
   // ponytail: blocks only — no logic site opens an entity (villager /
   // minecart chest); add {entityId} to window.open when one does.
-  bot.openContainer = async (block) => {
-    const win = await openBlock(block)
+  bot.openContainer = async (block, canOpen) => {
+    const win = await openBlock(block, canOpen)
     if (!typeIn(win, CONTAINER_TYPES)) {
       await bot.closeWindow(win)
       throw new Error('Non-container window used as a container: ' + win.type)
