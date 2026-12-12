@@ -16,7 +16,7 @@ const torch = p.offset(-1, 0, 0)
 const table = p.offset(-2, 0, 2)
 const key = q => [q.x, q.y, q.z].join(',')
 
-async function setup(t, item = 'bucket', { own = true, craft = false, batch = false } = {}) {
+async function setup(t, item = 'bucket', { own = true, craft = false, batch = false, spill = !batch && item !== 'water_bucket', outlet = false } = {}) {
   const prior = process.env.BOT_BODY
   process.env.BOT_BODY = 'baritone'
   const transport = new FakeTransport({
@@ -25,6 +25,7 @@ async function setup(t, item = 'bucket', { own = true, craft = false, batch = fa
     inventory: [{ slot: 36, name: item === 'dirt' ? 'cobblestone' : 'oak_planks', count: 2 },
       { slot: 37, name: item, count: item === 'iron_ingot' ? 3 : 1 },
       { slot: 38, name: 'torch', count: 2 },
+      ...(spill ? [{ slot: 40, name: 'water_bucket', count: 1 }] : []),
       ...(item === 'water_bucket' ? [{ slot: 39, name: 'bucket', count: 1 }] : [])],
     recipes: [{ grid: { iron_ingot: 3 }, result: { name: 'bucket', count: 1 } }],
     containers: { [key(table)]: { type: 'minecraft:crafting', size: 10, title: 'Crafting', slots: [] } },
@@ -51,15 +52,28 @@ async function setup(t, item = 'bucket', { own = true, craft = false, batch = fa
   // consume the mod's block.update and inventory.update notifications.
   const update = (q, name, n = 0) => transport.inject('block.update', { ...q, stateId: registry.blocksByName[name].minStateId + n })
   const flow = (q, n) => update(q, 'water', n)
-  flow(p, 0)
-  flow(torch, 1)
-  if (!batch) assert.equal(retry.deferred(bot, torch, 'torch', 'water'), true)
   // Inventory.java publishes selected plus slot diffs, independently of
   // block.update. Keep FakeTransport's subsequent equip snapshots coherent.
   const change = (slot, name) => {
     const stack = transport.state.inventory.find(i => i.slot === slot)
     stack.name = name
     transport.inject('inventory.update', { slot, item: { ...stack }, selected: bot.quickBarSlot })
+  }
+  if (spill) await bot.equip(bot.inventory.items().find(i => i.name === 'water_bucket'), 'hand')
+  if (outlet) update(p.offset(1, 0, 0), 'dispenser', 6)
+  flow(p, 0)
+  flow(torch, 1)
+  if (spill) change(bot.heldItem.slot, 'bucket')
+  if (!batch) {
+    const settled = Date.now() + 1500
+    t.mock.method(Date, 'now', () => settled)
+    if (spill && (item === 'iron_ingot' || item === 'dirt')) {
+      // The confirmed spill outlives the empty bucket being put in storage.
+      assert.equal(water.clear(bot, ctx), false)
+      transport.state.inventory = transport.state.inventory.filter(i => i.slot !== 40)
+      transport.inject('inventory.update', { slot: 40, item: null, selected: bot.quickBarSlot })
+    }
+    if (!outlet) assert.equal(retry.deferred(bot, torch, 'torch', 'water'), true)
   }
   const collect = () => {
     const slot = bot.heldItem.slot
@@ -127,6 +141,23 @@ it('recovery fills only the source and next tick runs the normal primitive', asy
   assert.equal(ctx.recovery.st.n, 1)
 })
 
+for (const item of ['bucket', 'dirt']) {
+  for (const [cause, spill, outlet] of [['unrelated water', false, false], ['dispenser', false, true], ['dispenser with coincident hand change', true, true]]) {
+    it(`leaves ${cause} over owned support untouched with ${item} and runs the next recovery action`, async t => {
+      const { bot, ctx, flow, state } = await setup(t, item, { spill, outlet })
+      if (outlet) assert.equal(bot.blockAt(p.offset(1, 0, 0)).getProperties().facing, 'west')
+      ctx.recovery = { action: 'wait', status: 'running' }
+      flow(bot.entity.position.floored(), 2)
+      BEHAVIOURS.wait(bot, ctx)
+      await sleep(20)
+      assert.equal(state.placeLog.length, 1)
+      assert.equal(state.itemUses, undefined)
+      assert.equal(bot.blockAt(p).name, 'water')
+      assert.equal(ctx.recovery.st.n, 1)
+    })
+  }
+}
+
 it('no usable table yields the recovery tick', async t => {
   const { bot, ctx, flow, state } = await setup(t, 'iron_ingot')
   ctx.recovery = { action: 'wait', status: 'running' }
@@ -134,6 +165,19 @@ it('no usable table yields the recovery tick', async t => {
   BEHAVIOURS.wait(bot, ctx)
   assert.equal(ctx.recovery.st.n, 1)
   assert.equal(state.itemUses, undefined)
+})
+
+it('rechecks for a dispenser between aim and use on a confirmed spill', async t => {
+  const { bot, ctx, update, state } = await setup(t)
+  const look = bot.lookAt.bind(bot)
+  bot.lookAt = async (...args) => {
+    await look(...args)
+    update(p.offset(1, 0, 0), 'dispenser', 7)
+  }
+  assert.equal(water.clear(bot, ctx), true)
+  await until(() => bot.blockAt(p.offset(1, 0, 0)).name === 'dispenser')
+  assert.equal(state.itemUses, undefined)
+  assert.equal(bot.blockAt(p).name, 'water')
 })
 
 it('never adopts an unowned spill', async t => {
