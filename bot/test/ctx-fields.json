@@ -961,6 +961,7 @@
   },
   "chests": {
     "writers": [
+      "src/behaviours/flat.js",
       "src/behaviours/packroom.js",
       "src/behaviours/stockpile.js",
       "src/memory.js"
