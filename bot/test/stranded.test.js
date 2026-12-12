@@ -88,3 +88,77 @@ test('h0lo.54: leaving shelter drops the shelter pillar episode', () => {
   goal._applyChoice({}, ctx, {}, { step: 'farmbuild', source: 'order-rule' }, 'shelter', false, 'facts-changed', '')
   assert.strictEqual(ctx.recovery, null)
 })
+
+// h0lo.82: a 5x5 tower top (a player's stone, never dug) at y=80, ground y<60.
+function tower(extra = {}) {
+  return (x, y, z) => {
+    const k = `${x},${y},${z}`
+    if (k in extra) return extra[k]
+    if (Math.abs(x) <= 2 && Math.abs(z) <= 2 && y >= 60 && y < 80) return 'stone'
+    return y < 60 ? 'stone' : 'air'
+  }
+}
+
+test('h0lo.82: forced descent on a wide roof walks to the edge and ends when the drop lands', async () => {
+  const { bot, calls } = mkBot(tower(), { x: 0.5, y: 80, z: 0.5 })
+  const ctx = {}
+  assert.strictEqual(stranded.elevated(bot, bot.entity.position), false) // the 5-min column check never fires here
+  assert.strictEqual(stranded.force(bot, ctx, 60, 0), true)
+  assert.strictEqual(stranded.tick(bot, ctx, 1), true)
+  assert.strictEqual(ctx.stranded.mode, 'fall') // not own: never dug; the only edge is a long drop
+  assert.strictEqual(calls.dig, 0)
+  const side = stranded.bestSide(bot, bot.entity.position, 8)
+  assert.strictEqual(Math.abs(side.sx) + Math.abs(side.sz), 3)
+  await new Promise((r) => setImmediate(r))
+  assert.strictEqual(calls.forward, true)
+  // Walking across the roof does not end it.
+  bot.entity.position.x = 2.5
+  assert.strictEqual(stranded.tick(bot, ctx, 2), true)
+  bot.entity.position = { x: 3.5, y: 70, z: 0.5 } // in the air
+  assert.strictEqual(stranded.tick(bot, ctx, 3), true)
+  bot.entity.position = { x: 3.5, y: 60, z: 0.5 } // landed
+  assert.strictEqual(stranded.tick(bot, ctx, 4), false)
+  assert.strictEqual(ctx.stranded, null)
+  assert.strictEqual(ctx.strandedForceFailUntil, undefined)
+})
+
+test('h0lo.82: forced descent digs own blocks under the feet down to the target level', async () => {
+  const placed = new Set()
+  for (let y = 60; y < 80; y++) placed.add(`0,${y},0`)
+  const { bot, calls } = mkBot(tower(), { x: 0.5, y: 80, z: 0.5 })
+  const ctx = { placedByBot: placed }
+  stranded.force(bot, ctx, 60, 0)
+  assert.strictEqual(stranded.tick(bot, ctx, 1), true)
+  assert.strictEqual(ctx.stranded.mode, 'dig')
+  await new Promise((r) => setImmediate(r))
+  assert.strictEqual(calls.dig, 1)
+  bot.entity.position.y = 70 // halfway down the own shaft: keeps digging
+  assert.strictEqual(stranded.tick(bot, ctx, stranded.MODE_MS * 0.5), true)
+  assert.strictEqual(ctx.stranded.mode, 'dig')
+  bot.entity.position.y = 61
+  assert.strictEqual(stranded.tick(bot, ctx, stranded.MODE_MS * 0.6), false)
+  assert.strictEqual(ctx.stranded, null)
+})
+
+test('h0lo.82: a forced descent that gave up is not re-forced during the backoff', () => {
+  const { bot } = mkBot(tower({ '1,80,0': 'stone', '-1,80,0': 'stone', '0,80,1': 'stone', '0,80,-1': 'stone' }), { x: 0.5, y: 80, z: 0.5 })
+  const ctx = {}
+  stranded.force(bot, ctx, 60, 0)
+  stranded.tick(bot, ctx, 1)
+  assert.strictEqual(ctx.stranded.mode, 'fall') // walled in at feet level
+  stranded.tick(bot, ctx, 2 + stranded.MODE_MS)
+  assert.strictEqual(ctx.stranded, null)
+  assert.strictEqual(stranded.force(bot, ctx, 60, 3 + stranded.MODE_MS), false)
+})
+
+test('h0lo.82: a forced step-off that lands in deep water is done', () => {
+  const { bot } = mkBot(tower({ '3,59,0': 'water', '3,58,0': 'water' }), { x: 0.5, y: 80, z: 0.5 })
+  const ctx = {}
+  stranded.force(bot, ctx, 50, 0)
+  stranded.tick(bot, ctx, 1)
+  bot.entity.position = { x: 3.5, y: 70, z: 0.5 }
+  assert.strictEqual(stranded.tick(bot, ctx, 2), true)
+  bot.entity.position = { x: 3.5, y: 59.2, z: 0.5 } // afloat, nothing solid under the feet
+  assert.strictEqual(stranded.tick(bot, ctx, 3), false)
+  assert.strictEqual(ctx.strandedForceFailUntil, undefined)
+})

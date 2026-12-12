@@ -365,18 +365,23 @@ describe('vmzq.47r2 revmux 01 findings', () => {
 
   it('core-2: a refused retreat pillar bans; a working one clears', () => {
     const bot = { entity: { position: pos(56.5, 59, -26.5) } }
-    const ctx = { recovery: { action: 'pillar_up', status: 'failed:place-error', st: {} }, retreat: {} }
+    function ownedPillar(status) {
+      const owner = { action: 'pillar' }
+      return { recovery: { action: 'pillar_up', status, retreatOwner: owner }, retreat: owner }
+    }
+    const ctx = ownedPillar('failed:place-error')
     retreat.pillar(bot, ctx)
     assert.equal(recover.recoverBanned(ctx, 'pillar_up'), true, 'refused retreat pillar bans')
     assert.equal(ctx.stepStatus, 'failed:pillar-place-error')
     assert.equal(ctx.recovery, null, 'terminal verdict releases the episode')
     // Same spot, pillar works again: the streak clears.
-    const ctx2 = { recovery: { action: 'pillar_up', status: 'done' }, retreat: {} }
+    const ctx2 = ownedPillar('done')
     recover.noteRecoverFail(ctx2, pos(56.5, 59, -26.5), 'pillar_up', 'failed:place-error')
     assert.equal(recover.recoverBanned(ctx2, 'pillar_up'), true, 'pre-seeded ban')
     retreat.pillar(bot, ctx2)
     assert.equal(recover.recoverBanned(ctx2, 'pillar_up'), false, 'working pillar clears')
     assert.equal(ctx2.stepStatus, 'done')
+    assert.equal(ctx2.recovery, null, 'the completed pillar also releases its episode')
   })
 
   // Flat night world for the shelter drive (ed88 shape, trimmed): ground

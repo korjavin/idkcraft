@@ -8,6 +8,7 @@
 const { describe, it } = require('node:test')
 const assert = require('node:assert/strict')
 const reforest = require('../src/behaviours/reforest')
+const { seeded } = require('./characterize-util')
 
 function plantWorld() {
   const names = {}
@@ -102,7 +103,11 @@ function spread(cells) {
 }
 
 describe('reforest grove planting (44rl)', () => {
-  it('clusters one run into a patch and chats one line naming it', async () => {
+  it('clusters one run into a patch and chats one line naming it', async t => {
+    // These first two samples exposed the floored column outside the grove.
+    const draws = [0.068, 0.99, 0.55, 0.99]
+    const random = seeded(1)
+    t.mock.method(Math, 'random', () => draws.shift() ?? random())
     const bot = groveBot({ items: [{ name: 'oak_sapling', count: 20 }] })
     const ctx = groveCtx()
     await driveGrove(bot, ctx)
@@ -200,13 +205,24 @@ describe('reforest grove planting (44rl)', () => {
 
   it('sampled grove spots stay inside the patch', () => {
     const bot = groveBot()
+    const random = seeded(44)
     for (let i = 0; i < 100; i++) {
-      const spot = reforest.pickPlantSpot(bot, groveCtx(), new Set(), undefined, { x: 0, z: 0 })
+      const spot = reforest.pickPlantSpot(bot, groveCtx(), new Set(), random, { x: 0, z: 0 })
       assert.ok(spot, `sample ${i} finds a spot on open dirt`)
-      // +2 slack: a continuous sample inside the radius floors to a cell
-      // up to one diagonal out (e.g. radius 8 -> cell hypot 8.5).
-      assert.ok(Math.hypot(spot.x - 0, spot.z - 0) <= reforest.GROVE_RADIUS + 2,
+      assert.ok(Math.hypot(spot.x, spot.z) <= reforest.GROVE_RADIUS,
         `sample ${i} inside the patch: ${spot.x},${spot.z}`)
     }
+  })
+
+  it('uses the exact-radius fallback after the random column falls outside the grove', () => {
+    const anchor = { x: 6, z: -5 }
+    const edge = reforest.GROVE_RADIUS
+    const boundary = { x: anchor.x + edge, y: 64, z: anchor.z }
+    const names = { [`${anchor.x - 8},63,${anchor.z - 3}`]: 'dirt', [`${boundary.x},63,${boundary.z}`]: 'dirt' }
+    const bot = groveBot({ names })
+    const draws = [0.55, 0.99]
+    let next = 0
+    const spot = reforest.pickPlantSpot(bot, groveCtx(), new Set(), () => draws[next++ % draws.length], anchor)
+    assert.deepEqual(spot, boundary)
   })
 })
