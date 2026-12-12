@@ -7,6 +7,7 @@ const { isSaplingName } = require('./harvest')
 const { stockOf } = require('../cheststock')
 const { Vec3 } = require('vec3')
 const danger = require('../danger')
+const castle = require('../castle')
 const { protectedReason } = require('./util')
 
 // Single-block flowers only: two-tall flowers need a second cell.
@@ -28,15 +29,24 @@ function stockList(bot, ctx, test, extra = {}) {
     .filter((s) => s.count > 0).sort((a, b) => b.count - a.count)
 }
 
-// A plant cell is safe as in reforest's plantSpotOk: no danger memory and
-// no protected soil (a planting must never root in someone's build).
+// A plant cell is safe as in reforest's plantSpotOk: no danger memory, no
+// known castle footprint/yard, no protected soil (a planting must never root
+// in someone's build). Soil the site prep lays is checked by the builder.
 function spotSafe(bot, ctx, site, dx, dz) {
   const p = { x: site.x + dx, y: site.y, z: site.z + dz }
   try {
     if (danger.near(ctx, p)) return false
+    if (castle.anyCastle(ctx, (c) => castle.inFootprint(c, p) || castle.yardRing(c, p))) return false
+    if ((site.prep || []).some((c) => c.kind === 'soil' && c.dx === dx && c.dz === dz)) return true
     const soil = bot.blockAt(new Vec3(p.x, p.y - 1, p.z))
     return !(soil && protectedReason(bot, soil, ctx))
   } catch (_) { return false }
+}
+
+// Danger memory as survey avoid boxes, so the site search skips past a mark.
+function dangerAvoid(ctx) {
+  const r = danger.AVOID_RADIUS
+  return danger.spots(ctx).map((s) => ({ x0: Math.floor(s.x - r), z0: Math.floor(s.z - r), x1: Math.ceil(s.x + r), z1: Math.ceil(s.z + r) }))
 }
 
 // Wild flowers nearby by name: the acquirer picks them like any block drop.
@@ -76,7 +86,7 @@ function oasisFeasible(bot, ctx) {
 function oasisSite(bot, ctx) {
   const pool = stockOf(bot, ctx, (n) => n === 'water_bucket' || n === 'bucket') > 0
   const isPit = (dx, dz) => pool && dx === MID && dz === MID
-  const site = projects.gradedSite(bot, ctx, { w: OASIS, d: OASIS, needsSoil: () => true, omitSoil: isPit })
+  const site = projects.gradedSite(bot, ctx, { w: OASIS, d: OASIS, needsSoil: () => true, omitSoil: isPit, avoid: dangerAvoid(ctx) })
   if (!site) return null
   const spots = (pool ? TREES : [...TREES, [MID, MID]]).filter(([dx, dz]) => spotSafe(bot, ctx, site, dx, dz))
   const saplings = allot(stockList(bot, ctx, isSapling), spots.length)
@@ -104,7 +114,7 @@ function fieldFeasible(bot, ctx) {
 }
 
 function fieldSite(bot, ctx) {
-  const site = projects.gradedSite(bot, ctx, { w: FIELD_W, d: FIELD_D, needsSoil: () => true })
+  const site = projects.gradedSite(bot, ctx, { w: FIELD_W, d: FIELD_D, needsSoil: () => true, avoid: dangerAvoid(ctx) })
   if (!site) return null
   const spots = FIELD_SPOTS.filter(([dx, dz]) => spotSafe(bot, ctx, site, dx, dz))
   const flowers = allot(stockList(bot, ctx, isFlower, wildFlowers(bot)), spots.length)

@@ -82,8 +82,9 @@ it('flower field counts wild flowers nearby; plantings skip danger memory', (t) 
   const danger = require('../src/danger')
   const s = pickWith([{ name: 'oak_sapling', count: 9 }], 0).site
   const d = { danger: { spots: [] } }
-  danger.mark(d, { x: s.x - 4, y: s.y, z: s.z - 2 }) // covers the (1,1) tree only
+  danger.mark(d, { x: s.x - 4, y: s.y, z: s.z - 2 }) // reaches the (1,1) tree
   const p = pickWith([{ name: 'oak_sapling', count: 9 }], 0, d)
-  assert.deepEqual([p.site.x, p.site.z], [s.x, s.z])
-  assert.deepEqual(plants(p).map((c) => [c.dx, c.dz]), [[5, 1], [1, 5], [5, 5], [3, 3]])
+  assert.notDeepEqual([p.site.x, p.site.z], [s.x, s.z]) // the survey moved past the mark
+  assert.equal(plants(p).length, 5)
+  assert.ok(plants(p).every((c) => !danger.near(d, { x: p.site.x + c.dx, y: p.site.y, z: p.site.z + c.dz })))
 })
