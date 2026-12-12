@@ -1395,6 +1395,13 @@ function tableInReach(bot, home) {
   }
 }
 
+function retireBed(st, foot, head) {
+  st.badBeds ??= new Set()
+  st.badBeds.add(bedKey(foot)).add(bedKey(head))
+  st.sleepStalls = 0
+  st.sleepAnchor = null
+}
+
 // Walk into click reach of the head, then click it. `open` is the GoalNear
 // cell (the residence sleep stance when there is one, else the head).
 // Returns true while owning the tick.
@@ -1403,7 +1410,21 @@ function sleepInBed(bot, ctx, home, st, bed, head, open, chatLine) {
   if (!bp) return false
   if (headGap(bp, head) > SLEEP_REACH) {
     const o = open || head
-    setGoal(bot, ctx, 'stay-bed', new goals.GoalNear(o.x, o.y, o.z, 1))
+    const goal = new goals.GoalNear(o.x, o.y, o.z, 1)
+    setGoal(bot, ctx, 'stay-bed', goal)
+    if (st === ctx.shelter && ctx.castle?.fleetProject && bot.pathfinder?.goal === goal) {
+      const fieldBed = st.fieldBed
+      st.fieldWalk = {
+        bed: fieldBed, head,
+        active: g => g === goal && ctx.step === 'shelter' && st.fieldBed === fieldBed && !st.fieldOff &&
+          ctx.lastGoalKey === 'stay-bed' && ctx.castle?.fleetProject && !ctx.castle.parked &&
+          bot.supportsGuardedDig === true && !ctx.followName && require('./packroom').ordinaryStorageWork(ctx),
+        fail() {
+          this.failed = true
+          try { bot.pathfinder.setGoal(null) } catch (_) { /* best-effort */ }
+        }
+      }
+    }
     const last = st.sleepAnchor
     if (!last || Math.hypot(bp.x - last.x, bp.z - last.z) > MOVE_TOLERANCE) {
       st.sleepStalls = 0
@@ -1411,9 +1432,8 @@ function sleepInBed(bot, ctx, home, st, bed, head, open, chatLine) {
     } else if (++st.sleepStalls >= SLEEP_STALL_TICKS) {
       // Unreachable: ban this bed for the night; the next tick picks the next candidate.
       const bpos = (bed && bed.position) || head
-      ;(st.badBeds = st.badBeds || new Set()).add(bedKey(bpos)).add(bedKey(head))
-      st.sleepStalls = 0
-      st.sleepAnchor = null
+      if (st.fieldWalk?.active(bot.pathfinder.goal)) st.fieldWalk.fail()
+      else retireBed(st, bpos, head)
       try { console.log(`sleep bed=${bedKey(bpos)} result=unreachable reason=stalled ${SLEEP_STALL_TICKS} ticks`) } catch (_) { /* logging best-effort */ }
       return false
     }
@@ -2212,6 +2232,23 @@ function fieldBedTick(bot, ctx, home, st, time) {
     }
     if (hostileNear(bot)) return off('hostiles near')
     if (st.sleepGiveUp) return off('sleep refused')
+    // A failed fleet approach spends one bed, never the whole shelter step.
+    // Try one verified alternative immediately, then give cover this tick.
+    const walk = st.fieldWalk
+    if (walk?.failed && walk.bed === st.fieldBed) {
+      st.fieldWalk = null
+      if (ctx.lastGoalKey === 'stay-bed') ctx.lastGoalKey = '' // allow the alternate to reuse this key
+      retireBed(st, walk.bed.foot, walk.head)
+      st.fieldBed = null
+      st.fieldKnown = false
+      if (st.triedAlternate) return off('alternate unreachable')
+      const alternate = knownBed(bot, ctx, st)
+      if (!alternate) return off('no reachable bed')
+      st.triedAlternate = true
+      st.fieldBed = alternate
+      st.fieldKnown = true
+      st.fieldHolds = 0
+    }
     const fb = st.fieldBed
     if (fb) {
       const bed = bedsMod.bedAt(bot, fb.foot, fb.facing)
