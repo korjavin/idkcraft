@@ -2114,7 +2114,8 @@ function genericFallback(ctx, g, opts) {
   const tried = new Set(g.tried || [])
   const untried = opts.filter((o) => o.id !== pc.ESCALATE_ID && !tried.has(o.id) && o.id !== 'park')
   if (opts[0]?.row) return untried[0] || null // probe rows: registry order
-  return fallbackRank(genericKind(ctx), untried, g.history, ctx.step, null) || null
+  // h0lo.91: a step whose last run failed (ctx.stepFail) ranks last, as on the goal path
+  return fallbackRank(genericKind(ctx), untried, g.history, ctx.step, heldSteps(ctx)) || null
 }
 function genericConsume(bot, ctx, g, now) {
   const ans = g.answer

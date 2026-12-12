@@ -178,6 +178,31 @@ describe('generic stall clock (8hpy)', () => {
     assert.deepEqual(ctx.stallGen.tried, [pick])
   })
 
+  it('h0lo.91: by=fallback skips the step whose last run just failed', async () => {
+    const pickWith = async (stepFail) => {
+      lines = []
+      const bot = makeBot()
+      const ctx = workCtx(bot)
+      ctx.step = 'castle'
+      if (stepFail) ctx.stepFail = stepFail
+      ctx.brain = { plan: async () => ({ step: 'nonsense', confidence: 0.1, source: 'jev' }) }
+      let t = 1000000000000
+      taskMod.taskTick(bot, ctx, t)
+      t = await round(bot, ctx, t)
+      return /choice=(\S+)/.exec(decides()[0] || '')[1]
+    }
+    const first = await pickWith(null)
+    const next = await pickWith({ [first]: { status: `failed:${first}-blocks`, at: Date.now() } })
+    assert.notEqual(next, first, lines.join('\n'))
+  })
+
+  it('h0lo.91: a restored complete castle reports N/N progress, not 0/0', () => {
+    const pc = require('../src/plan-context')
+    const ctx = { castle: { site: { x: 0, y: 64, z: 0 }, rot: 0, phase: 'complete' } }
+    const p = pc.numericProgress(ctx, 'castle', undefined, undefined, {})
+    assert.ok(p && p.total > 0 && p.done === p.total, JSON.stringify(p))
+  })
+
   it('no long silence after max rounds: rotation over untried, brief backoff only once all were tried', async () => {
     process.env.GOAL_WATCHDOG_MS = '60000'
     process.env.GOAL_WATCHDOG_MAX_ROUNDS = '1'
