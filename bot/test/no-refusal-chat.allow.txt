@@ -52,10 +52,6 @@ behaviours/castlefetch.js	`can't craft ${d.kind}: no planks or logs`
 behaviours/castlefetch.js	`can't craft the table: ${((f && f.craftLine) || 'unknown craft failure')} — checking the table next leg`
 behaviours/castlefetch.js	`smelt-${String(out).replace(/^failed:/, '')}`
 behaviours/castlerecovery.js	'You unstick a Minecraft bot that failed to place one castle block. Answer with JSON only: '
-behaviours/craftany.js	"can't reach the crafting table"
-behaviours/craftany.js	`can't make ${names[0] || 'item'}: no recipe`
-behaviours/craftany.js	`can't make ${plan.target}: crafting failed`
-behaviours/craftany.js	`can't make ${target}: need ${gaps}`
 behaviours/deep.js	'cannot get back to the shaft'
 behaviours/deep.js	'no safe ground for the shaft'
 behaviours/deep.js	'no safe way down here'
@@ -65,7 +61,6 @@ behaviours/flat.js	'nothing to steal'
 behaviours/food-recovery.js	'inventory unavailable'
 behaviours/forage.js	`failed:${reason || 'no-known'}`
 behaviours/fun.js	'time is day, the house stands finished, nothing known nearby, and the pack holds junk or cheap mats (beds owed weighs against the joke, as does other owed work — gear, table, light, haul — while any of it can run; when every work step is held, parked, latched or failed the joke runs on the idle pins alone): play a tiny rare joke'
-behaviours/gather.js	'cannot reach the trees'
 behaviours/gear.js	`failed:leg-threw:${err && err.message ? err.message : err}`
 behaviours/home.js	"I can't reach my bed"
 behaviours/home.js	"can't sleep yet (eating first), holding"
@@ -78,7 +73,6 @@ behaviours/home.js	'hungry with nothing to eat, trying anyway'
 behaviours/home.js	`can't sleep tonight (${why}), holding till dawn`
 behaviours/recover.js	'do not repeat a failed action unless the world changed.'
 behaviours/recover.js	'primitives already tried this episode with outcomes, failed_here the kinds that failed at this spot '
-behaviours/reforest.js	'cannot reach the leaves'
 behaviours/retreat.js	'cover: shot by a hostile you cannot reach — dig into the ground and cap the hole, out of its line of fire'
 behaviours/retreat.js	`digin-${String(r).replace(/^failed:/, '')}`
 behaviours/retreat.js	`pillar-${st.replace(/^failed:/, '')}`
@@ -136,7 +130,6 @@ metrics.js	'Recovery menu (ef3 stuck episodes) by primitive, choice source and o
 metrics.js	'Sandboxed skill runs by skill and outcome (done|failed|skill-timeout|skill-error)'
 orders.js	"Can't find a way to my target"
 orders.js	'nothing to share'
-orders.js	`can't craft ${name} now`
 orders.js	`can't see you — come within 48 or /tp ${bot.username} ${by || 'you'}`
 plan-consts.js	'The goal is stalled: pick the step most likely to move its progress metric now; park only if no step can help. Read world (voxel slice), attempts, inventory and target: do not repeat a step that just failed the same way from the same spot'
 shaft-egress.js	'cannot center above the verified shaft footing'

@@ -624,7 +624,7 @@ describe('gather step', () => {
     // walked-and-struck trunks (vmzq.65), not no-trees.
     for (let i = 0; i < 40 && !String(ctx.stepStatus).startsWith('failed'); i++) gather(bot, ctx, null, {})
     assert.equal(ctx.stepStatus, 'failed:unreachable')
-    assert.equal(bot.lines[bot.lines.length - 1], 'cannot reach the trees')
+    assert.equal(bot.lines.at(-1), 'wood: 0/14 logs, 2 blocked trees')
   })
 
   it('(e) no trees: failed:no-trees with one chat line', () => {
@@ -753,7 +753,7 @@ describe('gather step', () => {
     assert.match(ctx.lastGoalKey, /^gather:8,64,0$/)
   })
 
-  it('three skipped trees in a row: failed:unreachable, chat once', () => {
+  it('three skipped trees with no alternatives: failed:unreachable, chat once', () => {
     const bot = mockBot({
       spots: [pos(2, 64, 0), pos(6, 64, 0), pos(9, 64, 0)],
       names: { '2,64,0': 'oak_log', '6,64,0': 'oak_log', '9,64,0': 'oak_log' },
@@ -762,7 +762,20 @@ describe('gather step', () => {
     const ctx = freshCtx()
     for (let i = 0; i < 40; i++) gather(bot, ctx, null, {})
     assert.equal(ctx.stepStatus, 'failed:unreachable')
-    assert.deepEqual(bot.lines, ['cannot reach the trees'])
+    assert.deepEqual(bot.lines, ['wood: 0/14 logs, 3 blocked trees'])
+  })
+
+  it('tries another tree after the first three blocked trees', () => {
+    const spots = [2, 6, 9, 15].map((x) => pos(x, 64, 0))
+    const names = Object.fromEntries(spots.map((p) => [`${p.x},64,0`, 'oak_log']))
+    const bot = mockBot({ spots, names })
+    bot._moving = true
+    const ctx = freshCtx()
+    for (let i = 0; i < 40 && ctx.lastGoalKey !== 'gather:15,64,0'; i++) gather(bot, ctx, null, {})
+    assert.equal(ctx.lastGoalKey, 'gather:15,64,0')
+    assert.equal(ctx.stepStatus, 'running')
+    assert.equal(ctx.gather.streak, 3)
+    assert.deepEqual(bot.lines, [])
   })
 
   it('a vanished block (chopped by someone else) triggers a new search', () => {
@@ -887,7 +900,7 @@ describe('gather step', () => {
       'first column skipped within STALL_TICKS+2 despite jumps')
     for (let i = 0; i < 24; i++) tick()
     assert.equal(ctx.stepStatus, 'failed:unreachable')
-    assert.deepEqual(bot.lines, ['cannot reach the trees'])
+    assert.deepEqual(bot.lines, ['wood: 0/14 logs, 3 blocked trees'])
     assert.equal(bot.pathfinder.goal, null)
     const n = bot.calls.setGoal
     for (let i = 0; i < 5; i++) tick()
@@ -937,7 +950,7 @@ describe('gather step', () => {
     assert.equal(ctx.stuck, null, 'no backstop episode while gather owns the streak')
     for (let i = 0; i < 32 && ctx.stepStatus !== 'failed:unreachable'; i++) await tick()
     assert.equal(ctx.stepStatus, 'failed:unreachable')
-    assert.ok(bot.lines.includes('cannot reach the trees'))
+    assert.ok(bot.lines.includes('wood: 0/14 logs, 3 blocked trees'))
     // Asserted on the final tick, not N ticks later: the episode this fact
     // opens ends (gave-up) and clears it, so a later read pins how long the
     // escape takes — not who raised the fact. What matters here is the
@@ -1249,7 +1262,7 @@ describe('gather walk re-issue (idkcraft-6x7.14)', () => {
     // the 68p pin (skip lands on tick 10) holds through it.
     const { bot, ctx } = stalledWalk()
     for (let i = 0; i < 10; i++) gather(bot, ctx, null, {})
-    assert.equal(bot.calls.setGoal, 2, 'one refresh, then the legacy budget runs')
+    assert.equal(bot.calls.goals.filter(Boolean).length, 2, 'one refresh, then clear the blocked goal')
     assert.ok(ctx.gather.skip.has('2,64,0'), 'skipped on the 10th stall tick')
     assert.equal(ctx.gather.streak, 1)
     assert.equal(ctx.stepStatus, 'running')

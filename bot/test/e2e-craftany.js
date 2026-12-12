@@ -6,8 +6,8 @@
 // bring path in-process against REAL recipesAll/bot.craft, and assert.
 // Leg 1 (axe): cobble x3 + stick x2 + home table -> 'making you a
 // stone_axe' -> craft -> return -> toss, 'here is 1 stone_axe'.
-// Leg 2 (shears): empty pack -> one honest 'can't make shears: need 2
-// iron_ingot (have 0)', no order opened.
+// Leg 2 (shears): empty pack -> ingredient counts, then acquisition and
+// an order shortfall on this body with no mine executor.
 // Leg 3 (torch): coal + stick, no table -> 2x2 craft -> 'here are 3 torch'.
 // Exit 0/1; prints CRAFTANY E2E PASS/FAIL.
 const mineflayer = require('mineflayer')
@@ -16,6 +16,7 @@ const { execFile } = require('node:child_process')
 const { promisify } = require('node:util')
 const { waitFor, sleep } = require('./e2e-util')
 const bring = require('../src/behaviours/bring')
+const { planCraft } = require('../src/behaviours/craftany')
 const { handleChat, createTicker } = require('../src/index')
 
 const execFileAsync = promisify(execFile)
@@ -120,15 +121,18 @@ async function main() {
   if (count(bot, 'stone_axe') !== 0) throw new Error('leg 1: axe still in pack after toss')
   console.log('leg 1 ok: axe crafted and tossed')
 
-  // Leg 2: shears with no iron is one honest line.
+  // Leg 2: shears with no iron goes to acquisition.
   await clearPack()
   lines.length = 0
-  handleChat(bot, ticker, 'P', 'bring me shears')
-  if (ctx.bring) throw new Error('leg 2: order opened without mats')
-  if (lines.length !== 1 || lines[0] !== "can't make shears: need 2 iron_ingot (have 0)") {
-    throw new Error(`leg 2: wrong refusal, got ${JSON.stringify(lines)}`)
+  const plan = planCraft(bot, ctx, ['shears'], 1)
+  if (plan.line !== 'shears materials: 0/2 iron_ingot') throw new Error(`leg 2: wrong material count: ${plan.line}`)
+  handleChat(bot, ticker, 'P', 'bring me shears 1')
+  if (ctx.bring?.phase !== 'acquire') throw new Error('leg 2: shears did not reach acquisition')
+  await tickUntilDone('leg 2')
+  if (!lines.some((line) => /^0\/1 shears, still short/.test(line))) {
+    throw new Error(`leg 2: missing shortfall count, got ${JSON.stringify(lines)}`)
   }
-  console.log('leg 2 ok: honest shears refusal')
+  console.log('leg 2 ok: shears material count and acquisition shortfall')
 
   // Leg 3: torch crafts 2x2 with no table claim.
   ctx.home.table = null

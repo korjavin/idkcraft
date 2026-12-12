@@ -592,6 +592,9 @@ const OPS = {
     c.act.craftLive = false
     ep.any = null
     if (out && out.done) return 'done'
+    if (out?.fail === 'table-unreachable') return 'denied:table-unreachable'
+    if (out?.fail === 'no-table') return 'denied:no-table'
+    if (out?.fail === 'missing') return 'denied:no-mats'
     const line = (out && typeof out.line === 'string' && out.line) || ''
     if (/can't reach/i.test(line)) return 'denied:table-unreachable'
     if (/crafting table/i.test(line)) return 'denied:no-table'

@@ -28,11 +28,13 @@ function mockBot({ leaves = [{ x: 5, y: 64, z: 0 }], items = [], castle = null }
   const inv = items.slice()
   const goals = []
   const drops = []
+  const chats = []
   const bot = {
     inv,
     world,
     goals,
     drops,
+    chats,
     entity: { position: { x: 0, y: 64, z: 0 }, onGround: true },
     time: { timeOfDay: 6000 },
     spawnPoint: { x: 0, y: 64, z: 0 },
@@ -60,7 +62,7 @@ function mockBot({ leaves = [{ x: 5, y: 64, z: 0 }], items = [], castle = null }
         if (Math.hypot(x - bp.x, y - bp.y, z - bp.z) > maxDistance) continue
         if (typeof useExtraInfo === 'function') {
           const persistent = !!cell && typeof cell === 'object' && cell.persistent === true
-          if (!useExtraInfo({ name, getProperties: () => ({ persistent }) })) continue
+          if (!useExtraInfo({ name, position: { x, y, z }, getProperties: () => ({ persistent }) })) continue
         }
         cands.push({ x, y, z })
       }
@@ -101,7 +103,7 @@ function mockBot({ leaves = [{ x: 5, y: 64, z: 0 }], items = [], castle = null }
       // every call, so the closure array would orphan later digs (xgcf).
       bot.drops.push({ x: x + 0.5, y, z: z + 0.5, name: 'oak_sapling', count: 1 })
     },
-    chat: () => {},
+    chat: (line) => chats.push(line),
   }
   return bot
 }
@@ -443,7 +445,7 @@ describe('reforest execution', () => {
     })
   })
 
-  it('failed:unreachable comes from the strike cap, not the empty scan', () => {
+  it('an exhausted search after blocked approaches reports one count line', () => {
     const lines = []
     const orig = console.log
     console.log = (...a) => { lines.push(a.join(' ')) }
@@ -456,15 +458,33 @@ describe('reforest execution', () => {
         reforest(bot, ctx) // walk: issues the goal
         ctx.lastPathStatus = 'noPath'
         reforest(bot, ctx) // noPath: one strike on this leaf
-        if (s < 2) assert.equal(ctx.stepStatus, 'running', `strike ${s + 1} must not finish the step`)
+        assert.equal(ctx.stepStatus, 'running', `strike ${s + 1} keeps looking for alternatives`)
       }
+      reforest(bot, ctx)
       assert.equal(ctx.stepStatus, 'failed:unreachable')
       assert.equal(ctx.reforest, null)
+      assert.deepEqual(bot.chats, ['reforest: 0 leaves, 0 saplings, 3 blocked approaches'])
     } finally {
       console.log = orig
     }
     assert.match(lines.find((l) => l.startsWith('reforest leaves=')),
       /^reforest leaves=0 saplings=\+0 fail=unreachable planted=0$/)
+  })
+
+  it('skips the blocked cluster and keeps looking past three obstructed approaches', () => {
+    const bot = mockBot({ leaves: [5, 6, 8, 11, 17].map((x) => ({ x, y: 64, z: 0 })) })
+    const ctx = ctxOf()
+    for (const x of [5, 8, 11]) {
+      reforest(bot, ctx)
+      assert.equal(ctx.reforest.pos.x, x)
+      reforest(bot, ctx)
+      ctx.lastPathStatus = 'noPath'
+      reforest(bot, ctx)
+    }
+    reforest(bot, ctx)
+    assert.equal(ctx.reforest.pos.x, 17)
+    assert.equal(ctx.stepStatus, 'running')
+    assert.deepEqual(bot.chats, [])
   })
 
   it('a wedged walk stalls out on displacement, striking at the tick bound', () => {

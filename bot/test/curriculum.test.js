@@ -40,6 +40,18 @@ function withDir(fn) {
 }
 
 describe('curriculum harvest (idkcraft-vf8e.9)', () => {
+  it('harvests new craft counts without treating successful crafting as a shortage', () => {
+    const lines = [
+      'stone_axe materials: 1/3 cobblestone, 0/2 stick',
+      'torch: 2/4 crafted',
+      'unknown_item: 0 known recipes',
+      'crafted 4 sticks',
+    ].map((line) => `2026-10-18 16:10:00 mc [Not Secure] <IdkBotV2> ${line}`).join('\n')
+    assert.deepEqual(parse(lines, ENV).map(({ family, item }) => [family, item]), [
+      ['bring', 'stone_axe'], ['bring', 'torch'], ['bring', 'unknown_item'],
+    ])
+  })
+
   it('ranks by count x weight: page outranks bring at equal count', () => {
     assert.deepEqual(list.map((c) => [c.family, c.reason, c.count, c.score]), [
       ['page', 'pillar_up:failed:place-error', 2, 6],
@@ -293,7 +305,7 @@ describe('curriculum step-fail + park harvest (idkcraft-vf8e.11)', () => {
     assert.equal(spot.expect[0], `got ${require('../src/budget').NEED_LOGS} logs`)
     // Terminal markers only: delivery lines judge, chatter does not.
     assert.equal(matchOrderLine(`got ${require('../src/budget').NEED_LOGS} logs`, spot.expect, spot.fail), 'expect')
-    assert.equal(matchOrderLine('cannot reach the trees', spot.expect, spot.fail), 'fail')
+    assert.equal(matchOrderLine('wood: 4/14 logs, 3 blocked trees', spot.expect, spot.fail), 'fail')
     assert.equal(matchOrderLine('no trees within 48 blocks (loaded area)', spot.expect, spot.fail), 'fail')
     assert.equal(matchOrderLine('chopping acacia_log 4/14', spot.expect, spot.fail), null)
     assert.deepEqual(Object.keys(scenario).sort(), Object.keys(JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'tools', 'skill-scenarios.json'), 'utf8'))[0]).sort())

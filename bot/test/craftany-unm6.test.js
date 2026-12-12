@@ -49,7 +49,7 @@ describe('craftany table tries (unm6)', () => {
       res = craftany(b, ctx, ['stone_axe'], 1)
       await tick()
     }
-    assert.deepEqual(res, { done: false, line: 'need a crafting table' })
+    assert.deepEqual(res, { done: false, fail: 'no-table', line: 'crafting table: 0/1 ready' })
   })
 })
 

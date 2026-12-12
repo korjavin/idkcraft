@@ -19,7 +19,8 @@
 //           primitive + its outcome + the end pos in an 8-block cell.
 //   bring — a bring order refused for a recipe gap: the bot's own chat
 //           "<Bot> can't get <item>: no recipe, no source" / "<Bot> can't
-//           make <item>: need …|no recipe|crafting failed" from the mc log
+//           make <item>: need …|no recipe|crafting failed", or the current
+//           material and craft counts, from the mc log
 //           (the bot never logs its chat). Signature = item + reason words.
 //   step-fail (vf8e.11) — a goal step that ended failed:<reason> (goal.js
 //           `goal ... why=step-failed fail=failed:<reason> ... facts=...`).
@@ -75,6 +76,14 @@ const MAX_DIST = 16 // ponytail: a 123-block page goal is not a 90 s micro-run; 
 const TS = /^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d)\S* (\S+) (.*)$/
 const RECOVER = /recover action=(\S+) source=\S+ outcome=(\S+) pos=(\S+)(.*)$/
 const REFUSAL = /<([A-Za-z0-9_]+)> can't (get|make) ([a-z0-9_]+)(?::| yet) ?(.*)$/
+const CRAFT_SHORTAGE = /<([A-Za-z0-9_]+)> ([a-z0-9_]+)(?: materials: (\d+\/\d+ .+)|: (\d+\/\d+ crafted|0 known recipes))$/
+
+function bringShortage(msg) {
+  const craft = CRAFT_SHORTAGE.exec(msg)
+  if (craft) return { bot: craft[1], item: craft[2], detail: craft[3] || craft[4] }
+  const old = REFUSAL.exec(msg)
+  return old ? { bot: old[1], item: old[3], detail: old[4] || (old[2] === 'make' ? 'not yet' : 'refused') } : null
+}
 // A goal step that ended failed:<reason> (goal.js noteChoice): the NEW step
 // first, then the failed one. facts= is always last on that line.
 const STEPFAIL = /^goal step=(\S+) prev=(\S+) .*why=step-failed fail=(failed:\S+) .*facts=(.*)$/
@@ -199,10 +208,10 @@ function parse(text, env = process.env) {
     if (!c) continue
     const [day, time, name, msg] = c
     const at = Date.parse(`${day}T${time}Z`)
-    const r = REFUSAL.exec(msg)
+    const r = bringShortage(msg)
     if (r) {
-      if (!keep(r[1])) continue
-      out.push({ family: 'bring', reason: `${r[3]}:${words(r[4] || (r[2] === 'make' ? 'not yet' : 'refused'))}`, item: r[3], bot: who(r[1]), at, day })
+      if (!keep(r.bot)) continue
+      out.push({ family: 'bring', reason: `${r.item}:${words(r.detail)}`, item: r.item, bot: who(r.bot), at, day })
       continue
     }
     // A failed goal step (vf8e.11): step-fail. A castlefetch step-fail
@@ -347,9 +356,9 @@ function survey(text, env = process.env) {
     const c = classify(line, bare)
     if (!c) continue
     const [, , name, msg] = c
-    const r = REFUSAL.exec(msg)
+    const r = bringShortage(msg)
     if (r) {
-      if (keep(r[1])) { parsed++; refusals++ }
+      if (keep(r.bot)) { parsed++; refusals++ }
       continue
     }
     if (!keep(name)) continue
@@ -467,7 +476,7 @@ const beforeHint = (step) => {
 const STEP_VEHICLES = {
   // the gather step of a build-here (GATHER-CLIFF, idkcraft-m7ke)
   gather: () => ({
-    order: 'build here', expect: [`got ${needLogs()} logs`], fail: ['cannot reach the trees', 'no trees within 48'],
+    order: 'build here', expect: [`got ${needLogs()} logs`], fail: ['blocked trees', 'no trees within 48'],
     arena: { spawn: [-20.5, 64, -247.5], goal: [-18.5, 64, -247.5], secs: 300, scaffold: 0, pickaxe: true },
   }),
   // a failed build, rebuilt (JR-BUILD, idkcraft-d7i)
@@ -645,7 +654,7 @@ function proposal(c) {
     return {
       spot: {
         name, mode: 'order', spawn: BRING_SPAWN, goal: BRING_GOAL, order,
-        expect: ['here is ', 'here are '], fail: ["can't get ", "can't make ", 'could not ', 'unknown item', "can't bring "],
+        expect: ['here is ', 'here are '], fail: ["can't get ", "can't make ", 'could not ', 'unknown item', "can't bring ", 'materials: ', ' crafted', '0 known recipes', 'crafting table: 0/1'],
         secs: 300, scaffold: 64, pickaxe: true, bead: BEAD,
       },
       scenario: {

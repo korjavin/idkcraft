@@ -16,6 +16,7 @@ const shareRetreat = require('./share-retreat')
 const toolPrep = require('./toolprep')
 const { protects: protectsFarm } = require('../farm-plan')
 const { stepFailed } = require('../step')
+const { withOrderRungs } = require('./craftany')
 const {
   WANT_ORE, WANT_MAX, countDrop, refuse, done, releaseSmelt, stopGuidedWork, dropFor, requiredTier,
   PICKAXE_RANK, bestPickRank, hasPickaxe, tierArticle, tierRefusal, PREY_NAMES, PREY_DROPS,
@@ -2093,7 +2094,10 @@ async function bring(bot, ctx, target, state) {
 
   if (o.phase === 'fill') { fillBucket(bot, ctx, o, bp); return }
 
-  if (o.phase === 'craft') { itemMod.craftTick(bot, ctx, o); return }
+  if (o.phase === 'craft') {
+    withOrderRungs(ctx, itemMod, () => itemMod.craftTick(bot, ctx, o))
+    return
+  }
 
   if (o.phase === 'smelt') { itemMod.smeltTick(bot, ctx, o); return }
 

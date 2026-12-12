@@ -415,7 +415,7 @@ function createOrders(box) {
       }
       if (craftFirst) {
         const cPlan = resolved ? craftanyMod.planCraft(bot, ctx, bringMod.orderCraftNames(resolved.names), need) : { ok: false }
-        if (!cPlan.ok) return `can't craft ${name} now`
+        if (!cPlan.ok) return cPlan.line || `${name}: 0 known recipes`
         if (ctx.lead) { ctx.lead = null; ctx.leadTargetGone = 0 }
         ctx.unseenTicks = 0
         ctx.resumeWork = false
@@ -886,7 +886,7 @@ function createOrders(box) {
       let saps = 0
       try { leaves = reforestMod.beatablesNear(bot, reforestMod.REFOREST_RADIUS, null).length } catch (_) { leaves = 0 }
       try { saps = reforestMod.countSaplings(bot) } catch (_) { saps = 0 }
-      if (leaves <= 0 && saps <= 0) return 'no leaves nearby and no saplings to plant'
+      if (leaves <= 0 && saps <= 0) return 'reforest: 0 leaves, 0 saplings'
       clearPendingSearch(ctx)
       clearStuck()
       resetNightStep()

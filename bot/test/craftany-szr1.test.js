@@ -70,19 +70,19 @@ describe('craftany refusal names the fetchable gap (szr1)', () => {
     const r = craftany(mockBot([{ name: 'oak_planks', count: 5 }]), {}, plankNames(), 4)
     assert.equal(r.done, false)
     assert.ok(!/(warped|crimson)/.test(r.line), `nether gap unobtainable: ${r.line}`)
-    assert.match(r.line, /_log \(have 0\)/, `gather-suppliable gap: ${r.line}`)
+    assert.match(r.line, /0\/1 \w+_log/, `gather-suppliable gap: ${r.line}`)
   })
 
   it('v1 prod pack (1 log + 1 planks, no table): names an overworld fence gap', () => {
     const r = craftany(mockBot([{ name: 'oak_log', count: 1 }, { name: 'oak_planks', count: 1 }]), {}, fenceNames(), 3)
     assert.equal(r.done, false)
     assert.ok(!/(warped|crimson)/.test(r.line), `nether gap unobtainable: ${r.line}`)
-    assert.match(r.line, /_fence: need 6 \w+_planks/, `real gap (4 + 2 for the sticks): ${r.line}`)
+    assert.match(r.line, /_fence materials: \d+\/6 \w+_planks/, `real gap (4 + 2 for the sticks): ${r.line}`)
   })
 
   it('a genuinely closest variant still wins (tie-break never overrules)', () => {
     const r = craftany(mockBot([{ name: 'crafting_table', count: 1 }, { name: 'oak_planks', count: 3 }]), {}, fenceNames(), 3)
     assert.equal(r.done, false)
-    assert.match(r.line, /can't make oak_fence/, `closest fund wins: ${r.line}`)
+    assert.match(r.line, /^oak_fence materials:/, `closest fund wins: ${r.line}`)
   })
 })

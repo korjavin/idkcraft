@@ -85,7 +85,8 @@ const REISSUE_TICKS = 2 // idle-executor no-displacement ticks before the walk
 // tree can wedge twice. A true wedge still grinds into the legacy budget
 // below (fewer counted resets, same skip); a hobble gets replans that may
 // fix it.
-const UNREACHABLE_FAILS = 3 // consecutive skips before failed:unreachable
+const UNREACHABLE_FAILS = 6 // enough retries to try another stand after three blocked trees
+const CASTLE_FETCH_WALK_FAILS = 3 // keep the castle material leg's existing bound
 const CROWN_SKIP_RADIUS = 3 // horizontal blocks, strict: one strike per tree,
 // not per column — acacia crowns branch into neighbouring x,z-columns, while
 // trunks a full 3 blocks apart still count as different trees
@@ -362,9 +363,14 @@ function failFinal(bot, ctx, g, logs, final, search = null) {
   if (final === 'failed:no-trees') g.farRadius = searchRadius(search)
   g.failPos = bodyPos(bot)
   stepFailed(ctx, failReason(g.final)) // same string, via step.js (house convention)
-  say(bot, finalLine(g, final, search))
+  say(bot, finalLine(g, final, search, logs, haulNeed(bot, ctx)))
   sayDeficit(bot, g) // qfus: the felled-but-bare count rides the terminal line
   clearGoal(bot, ctx)
+  // Give the remaining nearby, remembered and far trees their turn before
+  // asking recovery to get the body out of a wedge.
+  if (final === 'failed:unreachable' && g.blockedWalk) {
+    stuck.request(bot, ctx, 'gather', g.blockedWalk.pos, g.blockedWalk.key)
+  }
 }
 
 // Radius actually searched by a completed far cursor: ring 70 covers
@@ -382,7 +388,7 @@ function searchRadius(search) {
 // Give-up wording (vmzq.66): the radius actually searched — the far
 // shells reached, or the sync 48 when no far search ran — plus the near
 // logs seen but unusable (banned, protected, skipped).
-function finalLine(g, final, search) {
+function finalLine(g, final, search, logs, need) {
   if (final === 'failed:pack-full') return 'pack full, banking first'
   // Revmux 02 core-3: the time guard fails out as dusk, not no-trees —
   // castlefetch marks NO_WOOD on an exact no-trees and the owner would be
@@ -390,7 +396,7 @@ function finalLine(g, final, search) {
   // reason generically, so the distinct reason changes nothing but the
   // wording and the NO_WOOD mark.
   if (final === 'failed:dusk') return 'too late to walk out for wood'
-  if (final !== 'failed:no-trees') return 'cannot reach the trees'
+  if (final !== 'failed:no-trees') return `wood: ${logs}/${need} logs, ${g.streak} blocked trees`
   const radius = searchRadius(search)
   if (radius === 48) return 'no trees within 48 blocks'
   const n = g && g.nearMiss ? g.nearMiss.size : 0
@@ -621,6 +627,7 @@ function gather(bot, ctx, target, state) {
     // ground still needs the lifted leash until wood actually lands.
     if (!keepSkip) g.farEmpty = false
     g.streak = 0
+    g.blockedWalk = null
   }
   // qfus R1: a planting flight in the air holds the step — no new dig on
   // the stale block, no pickup past it, no terminal summary before its
@@ -639,6 +646,7 @@ function gather(bot, ctx, target, state) {
   }
   const bp = bot.entity && bot.entity.position
   if (!bp) return
+  const castleFetch = ctx.step === 'castlefetch'
   if (g.phase === 'pickup') { gatherPickup(bot, ctx, g, bp); return }
   if (!g.pos && homeReadTick(bot, ctx, g)) return
   if (!g.pos && chestLogsTick(bot, ctx, g, logs, bp)) return
@@ -687,7 +695,10 @@ function gather(bot, ctx, target, state) {
     }
     let found = []
     try {
-      found = bot.findBlocks({ matching: logIds(bot), maxDistance: FIND_RADIUS, count: FIND_COUNT }) || []
+      found = bot.findBlocks({
+        matching: logIds(bot), maxDistance: FIND_RADIUS,
+        count: FIND_COUNT + (castleFetch ? 0 : Math.min(FIND_COUNT, g.skip.size)),
+      }) || []
     } catch (_) { found = [] }
     // (vmzq.66) near logs seen but unusable ride the give-up line.
     const open = found.filter((p) => {
@@ -760,6 +771,7 @@ function gather(bot, ctx, target, state) {
     // Drops landed: the world changed, old skips may be stale.
     g.skip.clear()
     g.streak = 0
+    g.blockedWalk = null
   }
   g.seenLogs = logs
   // Progress line only when the count grew (68p): repeating 'chopping
@@ -869,23 +881,12 @@ function gather(bot, ctx, target, state) {
         }
         g.skip.add(keyOf(g.pos))
         g.streak = (g.streak || 0) + 1
+        // A cliff strike is no wedge: the bot is free and the tree is up.
+        g.blockedWalk = !cliff && !unloadedFar && dist(g.pos, bp) <= FIND_RADIUS ? { pos: g.pos, key } : null
         g.pos = null
-        if (g.streak >= UNREACHABLE_FAILS) {
-          g.final = 'failed:unreachable'
-          g.atLogs = logs
-          g.failPos = bodyPos(bot)
-          stepFailed(ctx, failReason(g.final)) // same string, via step.js (house convention)
-          say(bot, 'cannot reach the trees')
-          sayDeficit(bot, g) // qfus: the felled-but-bare count rides the terminal line
-          clearGoal(bot, ctx)
-          // One escape at the final through stuck.request (core-1: skips
-          // reset the central stills, so a trunk wedge got no episode).
-          // Per-tree key: the release latch scopes per situation. A cliff
-          // strike is no wedge (m7ke): the body is free, the trees are up —
-          // no episode, no danger mark on open ground.
-          if (!cliff) stuck.request(bot, ctx, 'gather',
-            g.lastFound && g.lastFound[0] ? { x: g.lastFound[0].x, y: g.lastFound[0].y, z: g.lastFound[0].z } : null,
-            key)
+        clearGoal(bot, ctx)
+        if (g.streak >= (castleFetch ? CASTLE_FETCH_WALK_FAILS : UNREACHABLE_FAILS)) {
+          failFinal(bot, ctx, g, logs, 'failed:unreachable')
         }
       } else if (!unloadedFar && !execBusy(bot) && !g.reissued && stuck.verdict(ctx).placeErrors === 0 &&
           (g.restalls = (g.restalls | 0) + 1) >= REISSUE_TICKS) {

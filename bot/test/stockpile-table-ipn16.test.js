@@ -160,7 +160,7 @@ describe('stockpile chest without a standing table (idkcraft-ipn.16)', () => {
     } finally { console.log = orig }
     assert.equal(ctx.stepStatus, 'failed:no-chest')
     assert.deepEqual(bot.calls.craft, [])
-    assert.ok(logs.some((l) => l.startsWith('stockpile failed no-chest no-table: ') && l.includes("can't make chest")), `logs: ${logs}`)
+    assert.ok(logs.includes('stockpile failed no-chest no-table: chest materials: 0/8 oak_planks'), `logs: ${logs}`)
   })
 
   it('a standing home table keeps the old path: no table placed, chest crafted there', async () => {
