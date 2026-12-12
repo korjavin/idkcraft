@@ -61,7 +61,7 @@ const RETREAT_TURNS = [[1, 0], [0, 1], [0, -1]]
 const RETREAT_HOLD_MS = 5000
 function ownsPillar(ctx) {
   const rec = ctx?.recovery
-  return ctx?.retreat?.action === 'pillar' && rec?.retreat === ctx.retreat &&
+  return ctx?.retreat?.action === 'pillar' && rec?.retreatOwner === ctx.retreat &&
     (rec.action === 'pillar_up' || rec.action === 'dig_pillar')
 }
 function livePillar(ctx) {
@@ -141,9 +141,10 @@ function feasibleRetreat(bot, ctx, state) {
   if (hd !== null && hd <= FLEE_RANGE && (f.walls || 0) < 4) out.push('retreat')
   // Cave ceiling (prod 2026-11-20: bots died retreating underground): dig
   // the head and pillar into it — the shaft walls seal the sides.
-  // Only a previous retreat's own record can be replaced here. Shelter
-  // and a stuck flow that adopted the old pillar keep their primitive.
-  const pillarAvailable = !ctx?.recovery || (ctx.recovery.retreat && !ctx.stuck)
+  // Keep a live shelter or stuck primitive under its current owner. An
+  // abandoned retreat or a terminal record outside a stuck flow can yield.
+  const rec = ctx?.recovery
+  const pillarAvailable = !rec || (!ctx.stuck && (rec.retreatOwner || isFinished(rec.status)))
   if (pillarAvailable && (f.scaffold || 0) > 0 && !(ctx && ctx.strandedBackoffUntil > Date.now()) && (!f.headBlocked || (f.digPillar && !f.headDeny && !f.lavaNear && !f.water))) out.push('pillar')
   const home = ctx && ctx.home
   if (home && home.built && home.site && typeof home.site.x === 'number') {
@@ -207,7 +208,7 @@ function pick(bot, ctx, action, source, model) {
     let head = false
     try { head = !!facts(bot, ctx).headBlocked } catch (_) { head = false }
     beginPillar(ctx, source, model, head ? 'dig_pillar' : 'pillar_up')
-    ctx.recovery.retreat = ctx.retreat
+    ctx.recovery.retreatOwner = ctx.retreat
   }
   try { bot.chat(`retreating: ${RETREAT_VERBS[action]} (${source})`) } catch (_) { /* chat best-effort */ }
   return { action, source, model }
@@ -219,15 +220,14 @@ function pick(bot, ctx, action, source, model) {
 // retreatAskedKey, and an ongoing pick (step still running) holds without
 // re-asking — model calls cost, and every answer already stands.
 async function chooseRetreat(brain, bot, ctx, state, now = Date.now()) {
-  // A just-ended pick that failed excludes itself from the next menu: the
-  // verdict is already on stepStatus (set by the behaviour), so stamp it
-  // before the hold check (which needs 'running', never reached here).
-  const prev = ctx && ctx.retreat
-  const endedPillar = (prev?.action === 'pillar' || ctx?.retreatLatch?.action === 'pillar') && !livePillar(ctx)
+  const endedPillar = (ctx?.retreat?.action === 'pillar' || ctx?.retreatLatch?.action === 'pillar') && !livePillar(ctx)
   if (endedPillar) {
-    if (prev?.action === 'pillar') { pillar(bot, ctx); ctx.retreat = null }
+    if (ctx.retreat?.action === 'pillar') { pillar(bot, ctx); ctx.retreat = null }
     clearPillarLatch(ctx)
-  } else if (prev && prev.action && ctx && failReason(ctx.stepStatus) !== null) {
+  }
+  // A just-failed leg leaves the next menu while an alternative stands.
+  const prev = ctx?.retreat
+  if (prev?.action && failReason(ctx.stepStatus) !== null) {
     ctx.retreatFailed = prev.action
     ctx.retreat = null
     ctx.retreatLatch = null // vmzq.49: a failed leg re-asks, never holds
@@ -267,8 +267,8 @@ async function chooseRetreat(brain, bot, ctx, state, now = Date.now()) {
   }
   // Try a different live escape after a failed leg or a finished pillar.
   // With only pillar available, pick() starts a new primitive.
-  const previous = endedPillar ? 'pillar' : ctx?.retreatFailed
-  const askNames = (previous && names.length > 1) ? names.filter((n) => n !== previous) : names
+  const alternatives = names.filter((n) => n !== ctx?.retreatFailed && !(endedPillar && n === 'pillar'))
+  const askNames = alternatives.length ? alternatives : names
   if (askNames.length === 1) return pick(bot, ctx, askNames[0], 'only-option', null)
   const model = (brain && (brain.source || brain.name || 'model')) || 'model'
   if (!brain || typeof brain.ask !== 'function') return pick(bot, ctx, askNames[0], 'fsm', null)

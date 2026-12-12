@@ -320,6 +320,16 @@ describe('retreat chain', () => {
       }
     }
   })
+
+  it('lets an urgent pillar replace a terminal recovery outside a stuck flow', async () => {
+    const bot = fieldBot({ items: [{ name: 'dirt', count: 5 }] })
+    const ctx = freshCtx()
+    const old = { action: 'pillar_up', source: 'shelter', status: 'done' }
+    ctx.recovery = old
+    assert.equal((await chooseRetreat(null, bot, ctx, { ...STATE, hostile_distance: 6.7 })).action, 'pillar')
+    assert.notEqual(ctx.recovery, old)
+    assert.equal(ctx.recovery.status, 'running')
+  })
 })
 
 describe('retreat behaviours', () => {
@@ -372,7 +382,7 @@ describe('retreat behaviours', () => {
     const bot = fieldBot({ items: [{ name: 'dirt', count: 5 }] })
     const own = (status, st) => {
       const retreat = { action: 'pillar', source: 'laya', model: 'laya' }
-      return { recovery: { action: 'pillar_up', status, st, retreat }, stepStatus: 'running', retreat }
+      return { recovery: { action: 'pillar_up', status, st, retreatOwner: retreat }, stepStatus: 'running', retreat }
     }
     // A placed prim already verified: the wrapper maps, not recomputes.
     const done = own('running', { phase: 'place', placed: true, startFloor: 63 })
