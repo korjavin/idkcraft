@@ -2439,8 +2439,10 @@ for (const [elevated, dropName] of [[false, 'andesite'], [true, 'andesite'], [tr
         position: f.seam.offset(0.82, 0.1, 0.5), getDroppedItem() { return { name: dropName } } }
       bot.entities[drop.id] = drop
     }
+    let reachedWrong = false
     for (let n = 0; n < 180 && !isFinished(f.ctx.stepStatus); n++) {
       await f.dispatch(500)
+      if (drop && dropName !== 'andesite' && bot.entity.position.distanceTo(drop.position) <= 0.9) reachedWrong = true
       if (drop && dropName === 'andesite' && bot.entity.position.distanceTo(drop.position) <= 0.9) {
         delete bot.entities[drop.id]
         drop = null
@@ -2452,6 +2454,9 @@ for (const [elevated, dropName] of [[false, 'andesite'], [true, 'andesite'], [tr
     if (dropName === 'andesite') {
       assert.equal(itemCount.count, 1)
       assert.equal(f.ctx.stepStatus, 'done')
-    } else assert.notEqual(f.ctx.stepStatus, 'done', 'a non-matching drop is no gain')
+    } else {
+      assert.notEqual(f.ctx.stepStatus, 'done', 'a non-matching drop is no gain')
+      assert.equal(reachedWrong, false, 'no pickup waypoint toward a non-matching drop')
+    }
   })
 }

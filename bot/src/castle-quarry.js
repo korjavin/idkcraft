@@ -871,7 +871,7 @@ function cut(bot, ctx, f, q, face) {
       f.dug = (f.dug || 0) + 1
       if (!plan.steps) q.plan = null
       if (plan.witness && T.same(plan.witness.pos, face.pos)) plan.witnessHit = true
-      if (stone) q.pickup = { pos: face.pos, drop: quarryDrop(b, tool), before, until: Date.now() + PICKUP_MS }
+      if (stone) q.pickup = { pos: face.pos, drops: [quarryDrop(b, tool), b.name], before, until: Date.now() + PICKUP_MS }
     } catch (_) { skip() }
     finally { q.busy = false }
   })()
@@ -880,17 +880,18 @@ function cut(bot, ctx, f, q, face) {
 
 // An overhead cut drops its item onto a lower tread, not into the mined voxel.
 // Only a settled drop of the expected name directly at or below the cut counts.
-function settledDropStance(bot, pick) {
+// The bridge may switch to a silk pick mid-dig, so either drop name counts.
+function settledDropStance(bot, pick, step) {
   for (const e of Object.values(bot.entities || {})) {
     if (!e?.position || e.isValid === false || e.onGround !== true) continue
     let name = null
     try { name = e.getDroppedItem?.()?.name } catch (_) {}
-    if (typeof name !== 'string' || name.replace(/^minecraft:/, '') !== pick.drop) continue
+    if (typeof name !== 'string' || !pick.drops.includes(name.replace(/^minecraft:/, ''))) continue
     const cell = e.position.floored()
     const dy = pick.pos.y - cell.y
     if (Math.abs(cell.x - pick.pos.x) > 1 || Math.abs(cell.z - pick.pos.z) > 1 || dy < 0 || dy > 2) continue
     const stand = T.stance(bot, cell)
-    if (stand) return stand
+    if (step(stand)) return stand
   }
   return null
 }
@@ -958,8 +959,10 @@ function tick(bot, ctx, f, need, batchReady, now = Date.now()) {
     if (stock(bot) <= pick.before && now < pick.until) return 'running'
     if (stock(bot) <= pick.before) {
       const from = T.stance(bot, pos)
-      const p = T.stance(bot, pick.pos) || settledDropStance(bot, pick)
-      if (from && p && T.stepClear(bot, from, p) && !T.routeObstruction(bot, [from, p])) {
+      const step = p => from && p && T.stepClear(bot, from, p) && !T.routeObstruction(bot, [from, p])
+      let p = T.stance(bot, pick.pos)
+      if (!step(p)) p = settledDropStance(bot, pick, step)
+      if (step(p)) {
         q.plan = { path: [from, p] }
       }
       q.attempts++
