@@ -146,7 +146,7 @@ function acquire(bot, ctx, item, n, path = [], alts = [item], construction = fal
   const held = one ? Math.max(0, ...alts.map((i) => have(bot, i))) : alts.reduce((t, i) => t + have(bot, i), 0)
   if (held >= n) return 'done'
   if (path.length > S.DEPTH) return `failed:deep-${item}`
-  if (construction && typeof bot.openChest === 'function') {
+  if (typeof bot.openChest === 'function') { // owner rule: any step may draw from shared chests
     const chest = fromChest(bot, ctx, alts, n, { construction, singleVariant: one })
     if (chest !== 'none') return chest
   }
@@ -391,22 +391,16 @@ function fromChest(bot, ctx, names, n, { construction = false, singleVariant = f
   if (held >= n) return 'done'
   const a = ctx.acquire || (ctx.acquire = {})
   const key = names.join(',')
-  let c
-  if (construction) {
-    // Keep each ingredient's chest search while its parent is replanned.
-    const searches = a.buildChests || (a.buildChests = new Map())
-    c = searches.get(key)
-    if (!c || (!c.pos && Date.now() - c.at >= BUILD_CHEST_RETRY_MS)) {
-      c = { seen: [], pos: null, at: Date.now() }
-      searches.set(key, c)
-      if (!a.buildChestScanAt || c.at - a.buildChestScanAt >= BUILD_CHEST_RETRY_MS) {
-        require('./chestsearch').scanWide(bot, ctx, BUILD_CHEST_RADIUS)
-        a.buildChestScanAt = c.at
-      }
+  // Keep each ingredient's chest search while its parent is replanned (any step).
+  const searches = a.buildChests || (a.buildChests = new Map())
+  let c = searches.get(key)
+  if (!c || (!c.pos && Date.now() - c.at >= BUILD_CHEST_RETRY_MS)) {
+    c = { seen: [], pos: null, at: Date.now() }
+    searches.set(key, c)
+    if (construction && (!a.buildChestScanAt || c.at - a.buildChestScanAt >= BUILD_CHEST_RETRY_MS)) {
+      require('./chestsearch').scanWide(bot, ctx, BUILD_CHEST_RADIUS)
+      a.buildChestScanAt = c.at
     }
-  } else {
-    if (!a.chest || a.chest.key !== key) a.chest = { key, seen: [], pos: null }
-    c = a.chest
   }
   if (c.busy) return 'running'
   const stock = require('./stockpile')
