@@ -36,7 +36,10 @@ function farStartOk(bot) {
 function gatherFailedHolds(g, logs, bot) {
   try {
     if (!g || failReason(g.final) === null) return false
-    if (g.final === 'failed:dusk' && g.atLogs === logs && farStartOk(bot)) return false
+    if (g.final === 'failed:dusk' && g.atLogs === logs) {
+      if (farStartOk(bot)) return false
+      return true // late day/night: relocating never lifts it, only dawn or a new log
+    }
     if (g.atLogs !== logs) return false
     const fp = g.failPos
     if (!fp || typeof fp.x !== 'number') return true
