@@ -3385,7 +3385,7 @@ function requeueRetired(bot, ctx, st, now) {
     // 9 holes and the clutter re-queued every 10 min, the tidy never ended);
     // only 'castle repair' reopens them. Dark cells keep the bound.
     // h0lo.44: fleet litter retired on one unreachable fail comes back after RETIRE_MS (never forever).
-    const fleetLitter = st.fleetProject && e.why === 'unreachable' && upkeepKind(st, { idx: Number(i) }) === 'litter'
+    const fleetLitter = st.fleetProject && (e.why === 'unreachable' || e.why === 'in-reach-stall') && upkeepKind(st, { idx: Number(i) }) === 'litter'
     if (Number(v) !== ver(st) || (c && done(bot, c)) || (!c && upkeepKind(st, { idx: Number(i) }) && !fleetLitter)) continue
     // h0lo.47: each requeue of the same cell doubles its rest (10 min .. 160 min), never a 10-min churn forever.
     const bound = (RETIRED_PERMANENT_RE.test(String(e.why || '')) ? RETIRE_PERMANENT_MS : RETIRE_MS) * 2 ** Math.min(e.requeues || 0, 4)
@@ -3591,7 +3591,7 @@ function menuWord(bot, ctx, now, measure) {
   if (st.fleetProject && !measure('menu_site', () => fleetCastle.isCurrent(bot, st))) return 'none'
   if (!ctx.castlePhaseSaid) { // once per process: the restored phase (complete castles skip checkBuilt silently)
     ctx.castlePhaseSaid = true
-    console.log(`castle phase=${st.phase} at ${st.site.x},${st.site.y},${st.site.z} progress=${st.progress ? `${st.progress.done}/${st.progress.total}` : '?'}`)
+    console.log(`castle phase=${st.phase} at ${st.site.x},${st.site.y},${st.site.z} progress=${(() => { const p = st.progress || blueprint.completeProgress(st); return p ? `${p.done}/${p.total}` : '?' })()}`)
   }
   if (st.parked) { ctx.tidyLegMs = 0; return 'parked' }
   if (st.phase !== 'complete') woodAhead(bot, ctx, st, now) // before any blocked/prep return
@@ -4872,12 +4872,23 @@ function jumpFill(bot, ctx, st, c, item) {
 // count lives here and is carried into the entry: the MAX_HOLE_TRIES-th
 // refill retires the cell (revmux 01). Session-only; rebuild resets it.
 const REDIG_MAX = 3
+// h0lo.93: a silent digCell return for a fleet/upkeep cell logs its reason, once
+// per cell+reason per DIG_WHY_MS (a stall-in-reach with no line named no blocker).
+const DIG_WHY_MS = 30000
+function digWhy(ctx, c, why) {
+  const k = `${c.x},${c.y},${c.z}:${why}`, now = Date.now()
+  const m = ctx.castleDigWhy || (ctx.castleDigWhy = new Map())
+  if (now - (m.get(k) || 0) < DIG_WHY_MS) return
+  if (m.size > 200) for (const [key, at] of m) if (now - at >= DIG_WHY_MS) m.delete(key)
+  m.set(k, now)
+  try { console.log(`castle dig skipped idx=${c.idx} kind=${c.kind} reason=${why}`) } catch (_) { /* log best-effort */ }
+}
 function digCell(bot, ctx, st, c, now, approved = null) {
   const governed = st.fleetProject && capPermit.inspect(capPermit.read(bot, st), c, blockAtXYZ(bot, c.x, c.y, c.z))
   if (governed && !approved) { blockCell(ctx, st, c, governed.reason || 'guarded dispatch required', now); return }
   if (approved && !governed?.receipt) return
   const name = nameAt(bot, c)
-  if (st.fleetProject && (name == null || done(bot, c))) return
+  if (st.fleetProject && (name == null || done(bot, c))) { digWhy(ctx, c, name == null ? 'unreadable' : 'done'); return }
   const rk = c.kind === 'dig' ? bkey(st, c.idx) : null
   const r = rk && ctx.castleRedig ? ctx.castleRedig[rk] : null
   if (r && !AIR.has(name) && r.digs >= REDIG_MAX + r.blocks) {
@@ -4972,7 +4983,7 @@ function digCell(bot, ctx, st, c, now, approved = null) {
   // to be had blocked every cut and placed nothing); the spoil is lost, the site clears.
   let bare = false
   const handOk = upkeepKind(st, c) === 'litter' || (c.prep && !footprintOnly && !restore)
-  if (!toolPrep.ready(bot, ctx, st, b, () => { if (handOk) bare = true; else blockCell(ctx, st, c, `no-tool-${name}`, now) }) && !bare) return
+  if (!toolPrep.ready(bot, ctx, st, b, () => { if (handOk) bare = true; else blockCell(ctx, st, c, `no-tool-${name}`, now) }) && !bare) { digWhy(ctx, c, 'tool-not-ready'); return }
   const tool = bare ? null : process.env.BOT_BODY === 'baritone' && toolPrep.requirement(b) ? bot.heldItem : harvestTool(bot, b)
   // Someone's block (vmzq.40) is never destroyed by hand: it waits for the tool.
   if (footprintOnly && !canHarvest(b, tool)) { blockCell(ctx, st, c, `no-tool-${name}`, now); return }
@@ -4997,12 +5008,16 @@ function digCell(bot, ctx, st, c, now, approved = null) {
         return cap.receipt
       }
       const canDig = st.fleetProject && (() => {
-        if (approved) return !!approvedReceipt()
-        if (!activeFlight(bot, ctx, st, token) || accessRecord.protects(bot, st, c, !!c.prep && c.prep !== 'fill') || nameAt(bot, c) !== name || done(bot, c) ||
-            capPermit.inspect(capPermit.read(bot, st), c, blockAtXYZ(bot, c.x, c.y, c.z))) return false
-        if (c.clearance) return !flat.threatenedByPlayer(othersOnly(bot), c.x, c.y, c.z)
-        if (c.prep) return !fleetPrepDeny(bot, { ...clear, recovery: false }, c, blockAtXYZ(bot, c.x, c.y, c.z))
-        return !flat.threatenedByPlayer(othersOnly(bot), c.x, c.y, c.z)
+        if (approved) return !!approvedReceipt() || (activeFlight(bot, ctx, st, token) && (digWhy(ctx, c, 'approved-rejected'), false))
+        const no = (why) => { digWhy(ctx, c, why); return false }
+        if (!activeFlight(bot, ctx, st, token)) return false // superseded, not a blocker
+        if (accessRecord.protects(bot, st, c, !!c.prep && c.prep !== 'fill')) return no('access-protects')
+        if (nameAt(bot, c) !== name) return no('changed')
+        if (done(bot, c)) return no('done')
+        if (capPermit.inspect(capPermit.read(bot, st), c, blockAtXYZ(bot, c.x, c.y, c.z))) return no('cap-permit')
+        if (c.clearance) return !flat.threatenedByPlayer(othersOnly(bot), c.x, c.y, c.z) || no('player-near')
+        if (c.prep) return !fleetPrepDeny(bot, { ...clear, recovery: false }, c, blockAtXYZ(bot, c.x, c.y, c.z)) || no('prep-deny')
+        return !flat.threatenedByPlayer(othersOnly(bot), c.x, c.y, c.z) || no('player-near')
       })
       if (canDig && !canDig()) return
       if (approved) {
@@ -5837,12 +5852,18 @@ function upkeepDone(bot, ctx, st, now = Date.now(), c = null) {
   // The far() dig/step ladder is slow on purpose: give it room before the stall strike.
   const ladder = ctx.castleFar && ctx.castleFar.idx === u.idx && (ctx.castleFar.dig || ctx.castleFar.step || ctx.castleFar.build)
   // Another workable cell open: a dead target yields in UPKEEP_YIELD_MS, not 45 s+.
-  const stall = otherUpkeepOpen(ctx, st, u, now) && !ladder && !lastTry(st, u) ? UPKEEP_YIELD_MS : (ladder ? 3 : 1) * UPKEEP_STALL_MS
-  if (now - w.since < stall) return false
+  // h0lo.92 (prod bot5: the access build reached its goal, the cell in reach, then
+  // 30 s with no dig and no goal until the idle guard failed the step no-target):
+  // in reach needs no ladder, so a cell that is not cut yields fast under its own why
+  // ('unreachable' in reach re-opens at once, h0lo.44) and the sweep moves on.
+  const near = inReach(bot, u)
+  w.nearAt = near ? (w.nearAt ?? now) : null // the short clock starts on entering reach
+  const stall = near || (otherUpkeepOpen(ctx, st, u, now) && !ladder && !lastTry(st, u)) ? UPKEEP_YIELD_MS : (ladder ? 3 : 1) * UPKEEP_STALL_MS
+  if (now - (near ? w.nearAt : w.since) < stall) return false
   ctx.castleUpkeepWatch = null
-  strikeNote(u, ladder ? 'stall-ladder' : 'stall', d)
+  strikeNote(u, near ? 'stall-in-reach' : ladder ? 'stall-ladder' : 'stall', d)
   try { bot.pathfinder.setGoal(null) } catch (_) { /* goal best-effort */ }
-  blockCell(ctx, st, u, 'unreachable', now)
+  blockCell(ctx, st, u, near ? 'in-reach-stall' : 'unreachable', now)
   return true
 }
 // Top-down column (owner 2026-11-17): standing on a litter pillar, dig the
