@@ -7,7 +7,7 @@ const { describe, it, beforeEach, afterEach } = require('node:test')
 const assert = require('node:assert/strict')
 
 const { BaritoneBot, goalToBaritone, movementsToSettings } = require('../src/bridge/index')
-const { FakeTransport } = require('../src/bridge/transport')
+const { BridgeTransport, FakeTransport, NOT_IN_WORLD } = require('../src/bridge/transport')
 const { goals } = require('mineflayer-pathfinder')
 const Vec3 = require('vec3')
 // The REAL behaviour, required unchanged.
@@ -686,6 +686,161 @@ describe('Movements -> #set map', () => {
     } finally {
       await bot.stop()
     }
+  })
+
+  it('defers settings until the first usable world and replays them across world changes', async (t) => {
+    const { transport, bot } = pathBot()
+    const log = t.mock.method(console, 'log', () => {})
+    const countSyncs = () => log.mock.calls.filter(({ arguments: args }) => args[0] === 'bridge settings synced').length
+    const pos = transport.state.pos
+    transport.state.pos = null
+    bot.pathfinder.setMovements({ canDig: false })
+    await bot.start({ pollMs: 0 })
+    t.after(() => bot.stop())
+    assert.equal(transport.state.baritoneSets, undefined)
+    assert.equal(countSyncs(), 0)
+
+    transport.state.pos = pos
+    transport.state.dimension = 'minecraft:overworld'
+    await bot.refresh()
+    assert.deepEqual(transport.state.baritoneSets, ['#set allowBreak false'])
+    assert.equal(countSyncs(), 1)
+
+    transport.state.dimension = 'minecraft:the_nether'
+    await bot.refresh()
+    assert.equal(transport.state.baritoneSets.length, 2)
+    transport.state.pos = null
+    await bot.refresh()
+    bot.pathfinder.setMovements({ canDig: true })
+    assert.equal(transport.state.baritoneSets.length, 2)
+    transport.state.pos = pos
+    await bot.refresh()
+    assert.equal(transport.state.baritoneSets.at(-1), '#set allowBreak true')
+    assert.equal(transport.state.baritoneSets.length, 3)
+
+    await bot.stop()
+    await bot.start({ pollMs: 0 })
+    await bot.refresh()
+    assert.equal(transport.state.baritoneSets.length, 4)
+    assert.equal(countSyncs(), 1)
+  })
+
+  it('retries a join race on the poll with current movements and logs after the final acknowledgement', async (t) => {
+    const { transport, bot } = pathBot()
+    const log = t.mock.method(console, 'log', () => {})
+    const countSyncs = () => log.mock.calls.filter(({ arguments: args }) => args[0] === 'bridge settings synced').length
+    let now = Date.now()
+    t.mock.method(Date, 'now', () => now)
+    const call = transport.call.bind(transport)
+    const commands = []
+    let rejectSettings = true
+    const lastAck = Promise.withResolvers()
+    t.mock.method(transport, 'call', async (method, params) => {
+      if (method === 'baritone.cmd' && params.command.startsWith('#set ')) {
+        commands.push(params.command)
+        if (rejectSettings) throw Object.assign(new Error('bridge: not in world'), { code: NOT_IN_WORLD })
+        if (params.command === '#set allowSprint true') return lastAck.promise
+      }
+      return call(method, params)
+    })
+    await bot.start({ pollMs: 0 })
+    t.after(() => bot.stop())
+    bot.pathfinder.setMovements({ canDig: true, allowSprinting: true })
+    await bot.refresh()
+    assert.deepEqual(commands, ['#set allowBreak true', '#set allowSprint true'])
+    assert.equal(countSyncs(), 0)
+
+    rejectSettings = false
+    bot.pathfinder.setMovements({ canDig: false, allowSprinting: true, allowInventory: true })
+    await bot.refresh()
+    assert.equal(commands.length, 2)
+    bot._build = {} // the native job owns allowInventory during replay
+    now += 1000
+    await bot.refresh()
+    assert.deepEqual(commands.slice(2), ['#set allowBreak false', '#set allowSprint true'])
+    assert.equal(countSyncs(), 0)
+    lastAck.resolve({ id: 2 })
+    await bot.refresh()
+    assert.equal(countSyncs(), 0)
+    bot._build = null
+    await bot.refresh()
+    assert.deepEqual(commands.slice(4), ['#set allowInventory true'])
+    assert.equal(countSyncs(), 1)
+    assert.ok(!log.mock.calls.some(({ arguments: args }) => args[0]?.includes('#set')))
+  })
+
+  it('discards late replies from superseded setting writes, including the same value', async (t) => {
+    const { transport, bot } = pathBot()
+    const log = t.mock.method(console, 'log', () => {})
+    const countSyncs = () => log.mock.calls.filter(({ arguments: args }) => args[0] === 'bridge settings synced').length
+    const call = transport.call.bind(transport)
+    const commands = []
+    t.mock.method(transport, 'call', (method, params) => {
+      if (method !== 'baritone.cmd' || !params.command.startsWith('#set ')) return call(method, params)
+      const request = Promise.withResolvers()
+      commands.push(request)
+      return request.promise
+    })
+    await bot.start({ pollMs: 0 })
+    t.after(() => bot.stop())
+    const m = { canDig: false }
+    bot.pathfinder.setMovements(m)
+    m.canDig = true
+    bot.pathfinder.setMovements(m)
+    m.canDig = false
+    bot.pathfinder.setMovements(m)
+    assert.equal(commands.length, 3)
+    commands[0].reject(Object.assign(new Error('bridge: not in world'), { code: NOT_IN_WORLD }))
+    commands[1].resolve({ id: 2 })
+    await bot.refresh()
+    assert.equal(countSyncs(), 0)
+    commands[2].resolve({ id: 3 })
+    await bot.refresh()
+    bot.pathfinder.setMovements(m)
+    assert.equal(commands.length, 3)
+    assert.equal(countSyncs(), 1)
+    m.canDig = true
+    bot.pathfinder.setMovements(m)
+    assert.equal(commands.length, 4)
+    commands[3].resolve({ id: 4 })
+  })
+
+  it('sends an explicit goal’s latest safety settings ahead of its walk during recovery backoff', async (t) => {
+    const { transport, bot } = pathBot()
+    t.mock.method(Date, 'now', () => 1000)
+    const call = transport.call.bind(transport)
+    const commands = []
+    t.mock.method(transport, 'call', async (method, params) => {
+      if (method === 'baritone.cmd') {
+        commands.push(params.command)
+        if (commands.length === 1) throw Object.assign(new Error('bridge: not in world'), { code: NOT_IN_WORLD })
+      }
+      return call(method, params)
+    })
+    await bot.start({ pollMs: 0 })
+    t.after(() => bot.stop())
+    const m = { canDig: true }
+    bot.pathfinder.setMovements(m)
+    await bot.refresh()
+    m.canDig = false
+    bot.pathfinder.setMovements(m)
+    assert.deepEqual(commands, ['#set allowBreak true'])
+    bot.pathfinder.setGoal(new goals.GoalY(65))
+    await bot.refresh()
+    assert.deepEqual(commands, ['#set allowBreak true', '#set allowBreak false', '#goto 65'])
+  })
+
+  it('retains the numeric world-readiness code from the bridge reply', async () => {
+    const transport = new BridgeTransport()
+    let request
+    transport.ws = { send: (msg) => { request = JSON.parse(msg) } }
+    const result = transport.call('baritone.cmd', { command: '#set allowBreak false' })
+    transport._onMessage(JSON.stringify({
+      jsonrpc: '2.0',
+      id: request.id,
+      error: { code: -32002, message: 'not in world' },
+    }))
+    await assert.rejects(result, { code: NOT_IN_WORLD, message: 'bridge: not in world' })
   })
 
   it('a #set mid-walk never clobbers the goal status', async () => {
