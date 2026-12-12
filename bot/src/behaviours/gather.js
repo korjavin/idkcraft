@@ -691,12 +691,18 @@ function gather(bot, ctx, target, state) {
   const castleFetch = ctx.step === 'castlefetch'
   if (g.phase === 'pickup') { gatherPickup(bot, ctx, g, bp); return }
   const pack = require('./packroom')
-  if (!g.pos && pack.ordinaryStorageWork(ctx) && pack.capacitySlots(bot) === 0) {
-    failFinal(bot, ctx, g, logs, 'failed:pack-full')
-    return
+  if (!g.pos) {
+    if (pack.workCapacityBlocked(bot, ctx, name => name.endsWith('_log'))) {
+      failFinal(bot, ctx, g, logs, 'failed:pack-full')
+      return
+    }
+    // A partial log stack can accept a tree drop even when the bridge
+    // cannot withdraw. Leave the exact species check to the dig below.
+    if (process.env.BOT_BODY !== 'baritone' || pack.capacitySlots(bot) !== 0) {
+      if (homeReadTick(bot, ctx, g)) return
+      if (chestLogsTick(bot, ctx, g, logs, bp)) return
+    }
   }
-  if (!g.pos && homeReadTick(bot, ctx, g)) return
-  if (!g.pos && chestLogsTick(bot, ctx, g, logs, bp)) return
   // mnx pit memory: no target within a gave-up spot's radius.
   // g0z.12: laid castle beams (v2 frame cells) are logs the castle owns —
   // never a tree target (dig-time protection would refuse them only after
