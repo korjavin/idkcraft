@@ -1834,6 +1834,18 @@ function deadlockPoll(bot, ctx, brain, facts, home, names, text, fsm, dl, model,
 // the reflex (enclosed/recover) off for the window.
 const GEN_MOVED = 12
 const STALL_FAILED_RETRY_MS = 60_000
+const NIGHT_HOLDS = new Set(['stay', 'shelter', 'rest'])
+// A genuinely safe hold: the step not failed, and a running shelter or the body inside the night home.
+function nightSafe(bot, ctx) {
+  if (typeof ctx.stepStatus === 'string' && failReason(ctx.stepStatus) !== null) return false
+  if (ctx.step === 'shelter') return true
+  try {
+    const residence = require('./residence')
+    const bp = bot.entity && bot.entity.position
+    const home = residence.nightHome(ctx, bp)
+    return !!(bp && home && residence.of(home).interior(home, bp))
+  } catch (_) { return false }
+}
 function genericLabel(ctx, now) {
   if (ctx.recovery && ctx.recovery.action) return `reflex:${ctx.recovery.action}`
   if ((ctx.enclosedUntil || 0) > now) return 'reflex:enclosed'
@@ -1934,7 +1946,11 @@ function genericTick(bot, ctx, now = Date.now(), waitOnly = false) {
       return true
     }
     if (waitOnly) return false
-    const label = genericLabel(ctx, now) || idleLabel(bot, ctx)
+    // h0lo.94: a night hold (stay/shelter/rest after dark) is a declared reason, not a stall;
+    // a stuck reflex (recovery/enclosed) under it still is.
+    const gen = genericLabel(ctx, now)
+    const nightHold = NIGHT_HOLDS.has(ctx.step) && !timeDay(bot) && nightSafe(bot, ctx)
+    const label = gen?.startsWith('reflex:') ? gen : !nightHold && (gen || idleLabel(bot, ctx))
     if (!label) { g.since = now; return false }
     const W = goalWatchdogMs()
     if (now - g.since < W || now < (g.cooldownUntil || 0)) return false
