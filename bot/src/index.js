@@ -662,7 +662,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
         const distance = state._snap?.dist
         const underFire = !ctx.inShelter && typeof distance === 'number' &&
           (distance <= 8 || observedAt - ctx.lastHurtAt < HURT_FRESH_MS)
-        return await workTick(target, state, { action: 'idle', source: 'hostile-cluster' }, calledBrain, underFire, false, false, cluster)
+        return await workTick(target, state, { source: 'hostile-cluster' }, calledBrain, underFire, false, false, cluster)
       }
       if (!shaftHeld && !storageWalk && !ctx.deforest && !urgentFight(state) &&
           require('./behaviours/tablespot').reclaimTable(bot, ctx)) {
