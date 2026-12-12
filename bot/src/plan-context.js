@@ -216,8 +216,21 @@ function planContext(bot, ctx, kind, done, total, goalText, criteria) {
 
 // Adds state.context to a built plan request and logs the full request once
 // per stall episode (stallMs resets on progress).
+// h0lo.84: the stall context always carries a numeric progress pair — the
+// clock reading, else the goal state, else the castle's own cell count,
+// else a 0/0 mark (complete castle, lighthouse before its first count).
+function numericProgress(ctx, kind, done, total, state) {
+  const ok = (p) => p && typeof p.done === 'number' && typeof p.total === 'number'
+  for (const p of [{ done, total }, state, kind === 'castle' && ctx && ctx.castle && ctx.castle.progress]) {
+    if (ok(p)) return { done: p.done, total: p.total }
+  }
+  return { done: 0, total: 0 }
+}
+
 function withContext(bot, ctx, kind, done, total, state, req) {
   try {
+    ({ done, total } = numericProgress(ctx, kind, done, total, state))
+    if ('progress' in req.state) req.state.progress = `${done}/${total}`
     req.state.context = planContext(bot, ctx, kind, done, total, req.state.goal, req.criteria)
     // 8hpy: outcome feedback — the last picks with their result, and the
     // steps held for empty runs, so the chooser never repeats a no-op blindly.
@@ -337,4 +350,4 @@ function escalateOption(loop) {
   }
 }
 
-module.exports = { planContext, withContext, sourceOptions, applySource, loopOf, escalateOption, ESCALATE_ID, MAX_BYTES }
+module.exports = { planContext, withContext, numericProgress,sourceOptions, applySource, loopOf, escalateOption, ESCALATE_ID, MAX_BYTES }

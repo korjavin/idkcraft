@@ -102,4 +102,26 @@ describe('plan context', () => {
     assert.equal(ctxLogs.length, 1, 'logged once per episode')
     assert.ok(ctxLogs[0].length < 2200)
   })
+
+  it('h0lo.84: stall context progress is numeric for every goal kind', () => {
+    const { bot, ctx } = bot5()
+    const cases = [
+      ['castle', { castle: { progress: { done: 40, total: 90 } } }, {}, '40/90'], // shared/fleet castle, clock unread
+      ['castle', { castle: { complete: true } }, {}, '0/0'], // complete castle, no count
+      ['castle', {}, { done: 7, total: 9 }, '7/9'], // goal state fallback
+      ['lighthouse', {}, {}, '0/0'],
+      ['house', {}, {}, '0/0'],
+    ]
+    const orig = console.log
+    console.log = () => {}
+    try {
+      for (const [kind, extra, state, want] of cases) {
+        const req = withContext(bot, { ...ctx, ...extra }, kind, undefined, undefined, state, { state: { progress: 'undefined/undefined' }, criteria: {} })
+        assert.equal(req.state.progress, want, kind)
+        assert.doesNotMatch(JSON.stringify(req), /undefined/, kind)
+      }
+    } finally {
+      console.log = orig
+    }
+  })
 })
