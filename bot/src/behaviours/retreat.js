@@ -20,6 +20,7 @@
 
 const { goals } = require('mineflayer-pathfinder')
 const { Vec3 } = require('vec3')
+const danger = require('../danger')
 const { isFightTarget, HOSTILE_NAMES } = require('../perception')
 const { botPos, clearGoal, issueGoal } = require('./util')
 const recover = require('./recover')
@@ -261,6 +262,9 @@ async function chooseRetreat(brain, bot, ctx, state, now = Date.now()) {
   // retreat()'s completion path. Keep the verdict across releaseRun so a
   // failed final turn cannot start over at the away turn in this menu.
   const active = ctx?.retreat?.action
+  // Yield before considering another escape, including a stationary
+  // pillar. A replacement walk already owns the body.
+  if ((!active || active === 'retreat') && yieldReplacedRun(bot, ctx)) return null
   const run = process.env.BOT_BODY === 'baritone' && (!active || active === 'retreat')
     ? fleeTurn(bot, ctx) : null
   if (run?.reason && (active === 'retreat' || ctx?.retreatLatch?.action === 'retreat' || ctx?.retreatTurn)) {
@@ -368,10 +372,22 @@ function releaseRun(bot, ctx) {
   if (ctx.retreatLatch?.action === 'retreat') ctx.retreatLatch = null
 }
 
+function yieldReplacedRun(bot, ctx) {
+  const goal = ctx?.retreatTurn?.goal
+  if (process.env.BOT_BODY !== 'baritone' || !goal || !bot.pathfinder?.goal ||
+      goal === bot.pathfinder.goal || !bot.pathfinder.isMoving?.()) return false
+  releaseRun(bot, ctx)
+  ctx.retreatTurn = null
+  ctx.retreat = null
+  if (ctx.step === 'retreat') stepDone(ctx)
+  return true
+}
+
 // BEHAVIOURS entry: run from the hostile, same away-goal math as the
 // creeper fleeReflex. Done when nothing chases (far or gone); the stuck
 // watch downstream owns a blocked run.
 function retreat(bot, ctx) {
+  if (yieldReplacedRun(bot, ctx)) return
   const bp = bot.entity && bot.entity.position
   if (!bp) {
     stepFailed(ctx, 'retreat-no-pos')
@@ -403,7 +419,7 @@ function retreat(bot, ctx) {
   turn.i = i
   let moving = false
   try { moving = !!(bot.pathfinder && typeof bot.pathfinder.isMoving === 'function' && bot.pathfinder.isMoving()) } catch (_) { /* stationary default */ }
-  if (key !== ctx.lastGoalKey || !moving) {
+  if (key !== ctx.lastGoalKey || !moving || (turn.goal && turn.goal !== cell)) {
     try {
       const goal = new goals.GoalBlock(cell.x, cell.y, cell.z)
       issueGoal(bot, ctx, goal, key, false)
@@ -433,10 +449,28 @@ function fleeTurn(bot, ctx) {
   if (keyOf(i) === ctx?.lastGoalKey && ctx.lastPathStatus === 'noPath') {
     if (++i >= RETREAT_TURNS.length) return { reason: 'retreat-no-path' }
   }
+  const v2 = process.env.BOT_BODY === 'baritone'
+  // Don't enter another danger disc. A mark already underfoot can be
+  // wider than a whole run, so it must still be possible to walk out.
+  const avoid = v2 ? danger.spots(ctx).filter(s => Math.hypot(s.x - bp.x, s.z - bp.z) > danger.spotRadius(s)) : []
+  const safe = (x, y, z) => !avoid.some(s => Math.hypot(s.x - x, s.z - z) <= danger.spotRadius(s)) &&
+    fleeLanding(bot, x, y, z)
+  // Keep the actual walk while it still leads away or sideways. Allow
+  // half a cell diagonal for rounding a sideways ray to a block centre.
+  const goal = turn?.goal
+  if (v2 && goal && goal === bot.pathfinder?.goal && keyOf(i) === ctx.lastGoalKey && bot.pathfinder.isMoving?.()) {
+    if (safe(goal.x, goal.y, goal.z) &&
+        (goal.x + 0.5 - bp.x) * dx + (goal.z + 0.5 - bp.z) * dz >= -Math.SQRT1_2 * len) {
+      return { id: hostile.id, i, key: keyOf(i), cell: goal }
+    }
+    // The old sideways turn no longer describes the available exits.
+    // noPath advanced the key above, so exhausted turns stay exhausted.
+    i = 0
+  }
   // A direction with no standable cell is skipped at once (prod 2026-11-20:
   // GoalNear on solid stone, noPath twice, died standing).
   for (; i < RETREAT_TURNS.length; i++) {
-    const cell = fleeCell(bot, bp, dx / len, dz / len, i)
+    const cell = fleeCell(bp, dx / len, dz / len, i, safe)
     if (cell) return { id: hostile.id, i, key: keyOf(i), cell }
   }
   return { reason: 'retreat-no-cell' }
@@ -445,19 +479,22 @@ function fleeTurn(bot, ctx) {
 // Standable flee cell along turn i: solid floor, free feet and head (no
 // fluid), searched FLEE_DIST..3 blocks out and +-2 in height. null = none.
 const FLEE_DYS = [0, 1, -1, 2, -2]
-function fleeCell(bot, bp, ux0, uz0, i) {
+function fleeLanding(bot, x, y, z) {
+  const at = (x, y, z) => { try { return bot.blockAt(new Vec3(x, y, z)) } catch (_) { return null } }
+  const open = (b) => !!b && b.boundingBox === 'empty' && !/water|lava/.test(b.name || '')
+  const floor = at(x, y - 1, z)
+  return floor && floor.boundingBox === 'block' && open(at(x, y, z)) && open(at(x, y + 1, z))
+}
+function fleeCell(bp, ux0, uz0, i, safe) {
   const [c, s] = RETREAT_TURNS[i]
   const ux = ux0 * c - uz0 * s
   const uz = ux0 * s + uz0 * c
-  const at = (x, y, z) => { try { return bot.blockAt(new Vec3(x, y, z)) } catch (_) { return null } }
-  const open = (b) => !!b && b.boundingBox === 'empty' && !/water|lava/.test(b.name || '')
   for (let d = FLEE_DIST; d >= 3; d--) {
     const x = Math.floor(bp.x + ux * d)
     const z = Math.floor(bp.z + uz * d)
     for (const dy of FLEE_DYS) {
       const y = Math.floor(bp.y) + dy
-      const floor = at(x, y - 1, z)
-      if (floor && floor.boundingBox === 'block' && open(at(x, y, z)) && open(at(x, y + 1, z))) return { x, y, z }
+      if (safe(x, y, z)) return { x, y, z }
     }
   }
   return null
