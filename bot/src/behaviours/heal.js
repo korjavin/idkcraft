@@ -62,14 +62,19 @@ function anyStock(bot) {
 }
 
 // Top cell: the rim's surface family; null = wait for that block.
+const RIM_R = 6
 function topBlock(bot, e, s) {
   const tally = {}
-  for (let dx = -1; dx <= 1; dx++) {
-    for (let dz = -1; dz <= 1; dz++) {
-      const b = (dx || dz) && bot.blockAt(new Vec3(e.x + dx, e.y, e.z + dz))
-      if (!b || isAir(b)) continue
-      const f = DIRTY.has(b.name) ? 'dirt' : STONE.has(b.name) ? 'stone' : /^(sand|red_sand|gravel)$/.test(b.name) ? b.name : null
-      if (f) tally[f] = (tally[f] || 0) + 1
+  // mhv0.5: rings outward at the top y until one sees ground, so interior columns of a wide basin read the rim
+  for (let r = 1; r <= RIM_R && !Object.keys(tally).length; r++) {
+    for (let dx = -r; dx <= r; dx++) {
+      for (let dz = -r; dz <= r; dz++) {
+        if (Math.max(Math.abs(dx), Math.abs(dz)) !== r) continue
+        const b = bot.blockAt(new Vec3(e.x + dx, e.y, e.z + dz))
+        if (!b || isAir(b)) continue
+        const f = DIRTY.has(b.name) ? 'dirt' : STONE.has(b.name) ? 'stone' : /^(sand|red_sand|gravel)$/.test(b.name) ? b.name : null
+        if (f) tally[f] = (tally[f] || 0) + 1
+      }
     }
   }
   const own = DIRTY.has(e.name) ? 'dirt' : STONE.has(e.name) ? 'stone' : e.name
