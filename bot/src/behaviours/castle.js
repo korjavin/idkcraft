@@ -2779,7 +2779,9 @@ function litterTargets(bot, ctx, st, now) {
     const last = w + 2 * blueprint.apronR(st.blueprintVersion)
     let c = ctx.castleLitter
     if (!c || c.key !== key || !Array.isArray(c.acc)) c = ctx.castleLitter = { key, at: now, list: [], acc: [], next: 0 }
-    if (c.next > last && now - c.at >= FULL_RESCAN_MS) { c.at = now; c.next = 0; c.acc = [] }
+    // h0lo.95: an unchanged pass doubles the wait (up to 8x) — prod repeated an
+    // identical 2200-cell scan every 30s while holding, heap near the cap.
+    if (c.next > last && now - c.at >= (c.wait || FULL_RESCAN_MS)) { c.at = now; c.next = 0; c.acc = [] }
     // Slices run until one workable cell is pending (or the pass ends): an
     // empty first strip must not word the menu past the sweep into a long
     // castlefetch leg (rig CASTLE_LITTER: 0/30 swept).
@@ -2797,7 +2799,11 @@ function litterTargets(bot, ctx, st, now) {
       if (c.next === 0) ctx.castleScan = { cand: 0, litter: 0, mats: {}, rejected: {} }
       for (const o of litterSlice(bot, ctx, st, c.next, w, d)) { o.slice = c.next; c.acc.push(o) }
       c.next++
-      if (c.next > last) { litterRate(c, c.acc, now); c.list = c.acc; c.acc = []; if (c.list.length) console.log(`castle sweep scaffold=${c.list.length}`)
+      if (c.next > last) { litterRate(c, c.acc, now)
+        const sig = c.acc.map((o) => `${o.x},${o.y},${o.z}`).join(';')
+        c.wait = sig === c.sig ? Math.min((c.wait || FULL_RESCAN_MS) * 2, 8 * FULL_RESCAN_MS) : FULL_RESCAN_MS
+        c.sig = sig
+        c.list = c.acc; c.acc = []; if (c.list.length) console.log(`castle sweep scaffold=${c.list.length}`)
         const t = ctx.castleScan
         if (t) console.log(`castle scaffold scan cand=${t.cand} litter=${t.litter} hits=${fmtCounts(t.hits || {})} mats=${fmtCounts(t.mats)} rejected=${fmtCounts(t.rejected)} sample=${(t.sample || []).join(' ')}`)
         ctx.castleScan = null

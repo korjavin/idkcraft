@@ -251,6 +251,25 @@ describe('castle maintenance (owner 2026-11-17)', () => {
     assert.match(scan || '', /^castle scaffold scan cand=\d+ litter=\d+ hits=\{.*\} mats=\{.*cobblestone:\d+.*\} rejected=\{.*\}( sample=.*)?$/, logs.join('\n'))
   })
 
+  it('an unchanged scaffold scan backs off instead of repeating every 30s; a change resets it (h0lo.95)', () => {
+    const { set } = towerSet()
+    const bot = worldBot(set)
+    const ctx = {}
+    const st = state({ visitedAt: Date.now() })
+    let lines = 0
+    const log = console.log
+    console.log = (s) => { if (String(s).startsWith('castle scaffold scan ')) lines++ }
+    const tickFor = (t0, ms) => { for (let t = t0; t < t0 + ms; t += 1000) castle.litterTargets(bot, ctx, st, t) }
+    try {
+      tickFor(0, 9 * 60 * 1000)
+      assert.ok(lines <= 4, `9 min held: ${lines} scans (was ~18)`)
+      set.set(key(SITE.x - 20, SITE.y, SITE.z + 5), 'cobblestone') // world changed
+      lines = 0
+      tickFor(9 * 60 * 1000, 5 * 60 * 1000)
+      assert.ok(ctx.castleLitter.wait > 0 && lines >= 1, 'still rescans after backoff')
+    } finally { console.log = log }
+  })
+
   it('a grass-topped 2-wide mound against the wall stays', () => {
     const { set, cells } = towerSet()
     for (const c of cells) set.set(key(c.x, c.y, c.z), c.y === SITE.y + 3 ? 'grass_block' : 'dirt')
