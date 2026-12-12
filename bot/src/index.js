@@ -617,6 +617,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
     tickTiming = timing
     ctx.temporaryEgressHeld = enclosed.quarryHeld(bot, ctx)
     const shaftHeld = await tickPrelude()
+    if (process.env.BOT_BODY === 'baritone') require('./behaviours/temporary-water').observe(bot)
     timing.enter('decision')
     let calledBrain = false
     // Fast cadence while the reflex swings with nobody online: those ticks
@@ -691,7 +692,8 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
         return await workTick(target, state, { source: 'hostile-cluster' }, calledBrain, underFire, false, false, cluster)
       }
       if (process.env.BOT_BODY === 'baritone' && !shaftHeld && !storageWalk && !ctx.deforest &&
-          !urgentFight(state) && require('./behaviours/water-obstacle').clear(bot, ctx)) {
+          !urgentFight(state) && (require('./behaviours/temporary-water').cleanup(bot, ctx) ||
+            require('./behaviours/water-obstacle').clear(bot, ctx))) {
         workTickFast = true
         return { decision: { action: 'recover-water', sprint: false, source: 'reflex' }, calledBrain }
       }
