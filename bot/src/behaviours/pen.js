@@ -457,6 +457,7 @@ const LEAD_KEEP = 6 // pacing: wait for the animal past this
 const LEAD_SNAP = 12 // a leash snaps past this (Java 26)
 const LEAD_TRIES = 2
 const LEAD_RECOVER_MS = 20000
+const LEAD_NO_MS = 60 * 60 * 1000 // no lead to be had: the crop cycle runs, ask again in an hour
 
 // Nearest table animal outside the pen that food cannot bring in. Pure.
 function leadPick(bot, fb, now) {
@@ -484,10 +485,16 @@ function leadTry(bot, ctx, fb, p, now) {
   if (!t) return false
   if (countOf(bot, 'lead') < 1) {
     if (now < (p.leadNoAt || 0)) return false
-    const r = require('./acquire').acquire(bot, ctx, 'lead', 1)
+    const acq = require('./acquire')
+    // a ready lead, else its materials, from a known chest; acquire only crafts (slime/string hunts are long and often impossible)
+    for (const [names, n] of [[['lead'], 1], [['string'], 4], [['slime_ball'], 1]]) {
+      if (acq.fromChest(bot, ctx, names, n) === 'running') return true
+    }
+    const r = countOf(bot, 'lead') > 0 ? 'done'
+      : countOf(bot, 'string') >= 4 && countOf(bot, 'slime_ball') >= 1 ? acq.acquire(bot, ctx, 'lead', 1) : 'failed:no-materials'
     if (r === 'running') return true
     if (r !== 'done') {
-      p.leadNoAt = now + STRUCK_TTL_MS // no lead route until a strike would expire
+      p.leadNoAt = now + LEAD_NO_MS
       console.log(`pen lead skip species=${t.name} why=${r}`)
       return false
     }

@@ -319,17 +319,25 @@ describe('pen lead fallback (qphv.10)', () => {
 
   it('no lead and acquire cannot make one: no attempt, no chat, the crop cycle runs', () => {
     const bot = mk({ items: [] })
-    acquire.acquire = () => 'failed:no-source-string'
+    let asked = 0
+    acquire.acquire = () => { asked++; return 'running' }
     const realChest = acquire.fromChest
     acquire.fromChest = () => 'none'
     try {
       animal(bot, 3, 'cow', 12.5, -10.5)
       const fb = fb0()
       const logs = quiet(() => assert.equal(pen.tick(bot, {}, fb), false))
+      assert.equal(asked, 0) // no string/slime: no acquire hunt holding the body
       assert.equal(fb.pen.ep, undefined)
       assert.deepEqual(bot.chats, [])
-      assert.ok(logs.some((l) => l.startsWith('pen lead skip species=cow')), logs.join('\n'))
-      assert.equal(pen.tick(bot, {}, fb), false) // backed off, no second ask
+      assert.ok(logs.some((l) => l === 'pen lead skip species=cow why=failed:no-materials'), logs.join('\n'))
+      now += 30 * 60 * 1000
+      assert.equal(pen.tick(bot, {}, fb), false) // backed off for the hour
+      // materials in the pack: acquire crafts
+      const rich = mk({ items: [['string', 4], ['slime_ball', 1]] })
+      animal(rich, 3, 'cow', 12.5, -10.5)
+      quiet(() => assert.equal(pen.tick(rich, {}, fb0()), true))
+      assert.equal(asked, 1)
     } finally { acquire.fromChest = realChest }
   })
 
