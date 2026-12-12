@@ -599,7 +599,7 @@ function handleChat(bot, ticker, username, message, senderUuid) {
         site.ownerRequestedBuild = true
         // Farm batches live on the farm's own builder state. A new house
         // still uses the work lease, so the bridge needs an explicit stop.
-        if (lctx?.farmBuild?.state?.buildCellsInFlight) stopBuilder(bot)
+        if (lctx?.farmBuild?.state?.buildCellsInFlight || lctx?.castleBuildFlight) stopBuilder(bot)
       }
       ticker.setHome(site, { fresh: true })
     }
@@ -904,7 +904,7 @@ const at = (p) => `${p.x} ${p.y} ${p.z}`
 
 function startCastle(ticker, site, rot, announce, v = blueprint.BLUEPRINT_VERSION) {
   ticker.setCastle({ site, rot, blueprintVersion: v, phase: 'prep', blocked: {}, parked: false, announce })
-  ticker.work()
+  ticker.work('castle')
   const n = blueprint.blueprintOf(v).PLAN.filter((c) => blueprint.isPlaceTarget(c.kind)).length
   return `${blueprint.nounOf(v)} at ${at(site)}, ~${n} blocks, this will take many hours; I work while someone is online (or autonomous on)`
 }
@@ -927,7 +927,7 @@ function joinFleetCastle(bot, ctx, p, anchor) {
   if (overlapsHome(ctx.home, anchor.site, anchor.rot, anchor.blueprintVersion) && ctx.home?.kind !== 'castle') return 'the fleet castle overlaps my house'
   if (!fleet.isCurrent(bot, anchor)) return 'fleet castle order ended'
   p.ticker.setCastle({ ...anchor, phase: 'prep', blocked: {}, parked: false })
-  p.ticker.work()
+  p.ticker.work('castle')
   return `joining fleet castle at ${at(anchor.site)}`
 }
 
@@ -1253,7 +1253,7 @@ function castleChat(bot, ticker, playerName, cmd, broadcast) {
     if (ctx.stepFail && typeof ctx.stepFail === 'object') delete ctx.stepFail.castlefetch
     st.parked = false
     ticker.saveMemory()
-    ticker.work()
+    ticker.work('castle')
     const wood = dmg && dmg.kinds.some((k) => WOOD_KINDS.has(k)) ? ' — drop logs in the castle chest to speed it up' : ''
     // idkcraft-v0vy revmux 01 minor: when the only damage left sits on
     // protected-retired cells (never reopened), 'repairing' is a lie —
@@ -1283,7 +1283,7 @@ function castleChat(bot, ticker, playerName, cmd, broadcast) {
     try { taskMod.clearTaskParks(ctx) } catch (_) { /* resume best-effort */ }
     st.parked = false
     ticker.saveMemory()
-    ticker.work()
+    ticker.work('castle')
     return 'castle resumed'
   }
   if (cmd === 'castle tidy') {
@@ -1297,7 +1297,7 @@ function castleChat(bot, ticker, playerName, cmd, broadcast) {
     st.visitedAt = 0
     ctx.tidyLegMs = 0 // revmux 03: a forced trip gets the full TIDY_TRIP_MS
     ticker.saveMemory()
-    ticker.work()
+    ticker.work('castle')
     return 'castle: going to tidy it'
   }
   if (cmd === 'castle forget') {
@@ -1324,7 +1324,7 @@ function castleChat(bot, ticker, playerName, cmd, broadcast) {
     // The setCastle seam on the same object: scratch reset + save + a
     // fresh task clock; residence and site stay.
     ticker.setCastle(st)
-    ticker.work()
+    ticker.work('castle')
     return `upgrading the castle to stair blocks: ~${stairsTotal(st)} steps, I keep sleeping inside`
   }
   return 'try: castle, castle stop, castle go, castle repair, castle tidy, castle forget, castle upgrade'

@@ -128,7 +128,7 @@ function taskKind(ctx) {
     // Task-parked (an L2 episode on the record) stays active — the clock
     // runs through the park so side work is still watched; owner-parked
     // (castle stop, no episode) pauses.
-    if (st && st.site && typeof st.site.x === 'number' && (!st.parked || st.taskPark) && st.phase !== 'complete') return 'castle'
+    if (!require('./vetoes').houseOrderPending(ctx) && st && st.site && typeof st.site.x === 'number' && (!st.parked || st.taskPark) && st.phase !== 'complete') return 'castle'
   } catch (_) { /* fall through to house */ }
   try {
     const home = ctx && ctx.home

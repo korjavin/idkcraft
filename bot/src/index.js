@@ -1563,7 +1563,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
             ctx.home.table = new Vec3(ctx.home.site.x + t.dx, ctx.home.site.y + t.dy, ctx.home.site.z + t.dz)
           }
         } catch (_) { /* claim best-effort */ }
-        ctx.home.built = true
+        ctx.home.built = true; delete ctx.home.ownerRequestedBuild
         try { memory.save(bot, ctx) } catch (_) { /* memory best-effort */ }
         const s = ctx.home.site
         try { bot.chat(`home done at ${s.x} ${s.y} ${s.z}`) } catch (_) { /* chat best-effort */ }

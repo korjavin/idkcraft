@@ -1230,7 +1230,7 @@ function build(bot, ctx, target, state, acquireMaterial) {
   }
   // A stop request is acknowledged before the bridge settles its old
   // farm batch. Wait for that settlement before using the house builder.
-  if (ctx.home.ownerRequestedBuild && ctx.farmBuild?.state?.buildCellsInFlight) return
+  if (ctx.home.ownerRequestedBuild && (ctx.farmBuild?.state?.buildCellsInFlight || ctx.castleBuildFlight)) return
   // Hung own flight (ipn.10): drop the flag so the cell re-attempts; the
   // strike counts like a refusal, so three hangs skip the cell. A late
   // settlement lands through the flightIdx guard in the flight below.
@@ -1274,7 +1274,7 @@ function build(bot, ctx, target, state, acquireMaterial) {
       failBuild(ctx, 'skipped-cells')
       return
     }
-    ctx.home.built = true
+    ctx.home.built = true; delete ctx.home.ownerRequestedBuild // qxql.92: a later reopen is not the old order
     ctx.stepStatus = 'done'
     const s = ctx.home.site
     try { if (ctx.home.kind !== 'project') bot.chat(ctx.home.kind === 'farm' ? `farm done at ${s.x} ${s.y} ${s.z}` : `home done at ${s.x} ${s.y} ${s.z}`) } catch (_) { /* chat best-effort */ }

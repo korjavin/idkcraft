@@ -266,6 +266,41 @@ describe('b2o: build here starts work in ticks, not just in the reply', () => {
     }
   })
 
+  it('qxql.92: a newer house order outranks an active shared castle until a castle order', async () => {
+    const prevBody = process.env.BOT_BODY
+    process.env.BOT_BODY = 'baritone'
+    const bot = orderBot({}, {})
+    bot.players = { Steve: visiblePlayer('Steve', 100) }
+    bot._items = [
+      { name: 'oak_planks', count: 32 }, { name: 'crafting_table', count: 1 },
+      { name: 'oak_door', count: 1 }, { name: 'stone_sword', count: 1 },
+      { name: 'stone_pickaxe', count: 1 }, { name: 'cobblestone', count: 64 },
+    ]
+    const ticker = createTicker({ bot, brain: { decide: async () => ({ action: 'idle' }) } })
+    const ctx = bot._tickerCtx
+    const { castleFirst } = require('../src/vetoes')
+    const castle = { site: { x: 200, y: 64, z: 200 }, rot: 0, phase: 'body', blocked: {}, parked: false }
+    ctx.castle = castle
+    try {
+      handleChat(bot, ticker, 'Steve', 'build here')
+      assert.equal(ctx.home?.ownerRequestedBuild, undefined, 'a rejected order leaves the castle first')
+      assert.equal(castleFirst(ctx, 'build'), true)
+      bot.players.Steve = visiblePlayer('Steve', 10)
+      handleChat(bot, ticker, 'Steve', 'build here')
+      assert.equal(ctx.home.ownerRequestedBuild, true)
+      assert.equal(castleFirst(ctx, 'build'), false, 'the house order lifts the castle veto')
+      assert.equal((await ticker.tick()).decision.action, 'build')
+      assert.equal(ctx.castle, castle, 'the shared binding stays')
+      handleChat(bot, ticker, 'Steve', 'castle go')
+      assert.equal(ctx.home.ownerRequestedBuild, undefined, 'a later castle order returns priority')
+      assert.equal(castleFirst(ctx, 'build'), true)
+    } finally {
+      ticker.destroy()
+      if (prevBody === undefined) delete process.env.BOT_BODY
+      else process.env.BOT_BODY = prevBody
+    }
+  })
+
   it('follow -> build here -> work steps dispatch through ticks', async () => {
     // Bead b2o wired the chat transition (follow clears, site sets, coords
     // answered) and checked goal.decide directly. E2E: the ticks after the
