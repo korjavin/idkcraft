@@ -1354,10 +1354,12 @@ describe('9qt0 sheep hunting: persistent latch, banked partials, string rung, ne
       assert.equal(out.sheep, 1)
       assert.equal(F(bot, fresh), false, 'restart keeps it')
       // A sheep in sight right after the latch: still latched (unreachable-sheep loop cap).
-      bot.entities[7] = { id: 7, name: 'sheep', position: pos(6, 65, 0) }
+      bot.entities[7] = { id: 7, name: 'sheep', position: pos(60, 65, 0) }
       assert.equal(F(bot, fresh), false, 'fresh latch ignores a sighting')
       fresh.beds.noWool.at -= beds.SIGHT_MIN_MS
-      assert.equal(F(bot, fresh), true, 'sighting past the min age reopens')
+      assert.equal(F(bot, fresh), true, 'sighting inside the wool search radius reopens after the cooldown')
+      bot.entities[7].position = pos(70, 65, 0)
+      assert.equal(F(bot, fresh), false, 'a sighting beyond the wool search radius keeps the latch')
       delete bot.entities[7]
       assert.equal(F(bot, fresh), false, 'no sheep: still latched')
       fresh.beds.noWool.at -= beds.LATCH_MS
