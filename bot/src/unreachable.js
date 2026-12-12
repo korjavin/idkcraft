@@ -58,6 +58,18 @@ function tick(bot, ctx, now = Date.now()) {
     if (w.n === GRACE_TICKS) ctx.shelter.refailWalk = true
     return false
   }
+  const walk = ctx.shelter?.fieldWalk
+  if (ctx.step === 'shelter' && walk?.goal === g && walk.bed === ctx.shelter.fieldBed && !ctx.shelter.fieldOff &&
+      ctx.lastGoalKey === 'stay-bed' && ctx.castle?.fleetProject && !ctx.castle.parked &&
+      bot.supportsGuardedDig === true && !ctx.followName && require('./behaviours/packroom').ordinaryStorageWork(ctx)) {
+    if (w.n >= GRACE_TICKS) {
+      walk.failed = true
+      // The next bed uses the same key. Release only this approach.
+      try { bot.pathfinder.setGoal(null) } catch (_) { /* best-effort */ }
+      ctx.lastGoalKey = ''
+    }
+    return false
+  }
   const cell = goalCell(g)
   if (OWN_LADDER.has(ctx.step)) {
     // own per-target ladder keeps the step: mark the cell once per goal only
