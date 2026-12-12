@@ -22,7 +22,7 @@ function world({ pack = {}, chest = null } = {}) {
     return { name, position: new Vec3(x, y, z), boundingBox: /air|torch|water/.test(name) ? 'empty' : 'block' }
   }
   const inv = { ...pack }
-  const ctx = { scars: [], stepGen: 1, chests: [] }
+  const ctx = { scars: [], stepGen: 1, step: 'heal', chests: [] }
   const set = (x, y, z, name) => {
     const old = at({ x, y, z })
     blocks.set(k(x, y, z), name)
@@ -125,6 +125,15 @@ test('interrupted borrow leaves the open cells in the scar ledger', async () => 
   const open = w.ctx.scars.filter((e) => e.x || e.z)
   assert.equal(open.length, 2)
   assert.ok(open.every((e) => e.cause === 'dig'))
+})
+
+test('a preempted borrow digs no further', async () => {
+  const w = world({ pack: { cobblestone: 40 } })
+  let digs = 0
+  const dig = w.bot.dig
+  w.bot.dig = async (b) => { digs++; await dig(b); w.ctx.step = 'fight' } // another owner takes the body
+  for (let i = 0; i < 4; i++) { heal(w.bot, w.ctx); await settle() }
+  assert.equal(digs, 1)
 })
 
 test('no cobble and no dirt anywhere -> infeasible, no stall', () => {
