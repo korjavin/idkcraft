@@ -141,6 +141,9 @@ describe('rw4.5 gohome', () => {
     }
     home.gohome(bot, ctx)
     assert.equal(guard(), true)
+    bot.controlState = Object.defineProperty({}, 'sneak', { value: true, writable: true })
+    assert.equal(guard(), false)
+    bot.controlState.sneak = false
     ctx.gohome.lastToggle = 0
     home.gohome(bot, ctx)
     assert.equal(bot.calls.activates, 1, 'a pending click suppresses a retry')
@@ -607,6 +610,26 @@ describe('idkcraft-1l9 gohome fails fast at a broken door', () => {
       assert.equal(bot.calls.activates, 0)
       assert.equal(ctx.stepStatus, 'failed:door-stuck')
       assert.equal(ctx.home.built, true)
+    })
+  })
+
+  it('lets an open iron door close through redstone without clicking it', () => {
+    quiet(() => {
+      const bot = mockBot({ at: { ...INSIDE } })
+      const blockAt = bot.blockAt
+      let powered = true
+      bot.blockAt = (p) => {
+        const block = blockAt(p)
+        return block.name === 'oak_door' ? { ...block, name: 'iron_door', getProperties: () => ({ open: powered }) } : block
+      }
+      const ctx = { home: ctxHome(), step: 'gohome', stepStatus: 'running' }
+      home.gohome(bot, ctx)
+      assert.equal(ctx.gohome.phase, 'close')
+      assert.equal(bot.calls.activates, 0)
+      powered = false
+      home.gohome(bot, ctx)
+      assert.equal(ctx.stepStatus, 'done')
+      assert.equal(ctx.inShelter, true)
     })
   })
 

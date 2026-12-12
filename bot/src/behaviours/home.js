@@ -294,10 +294,13 @@ function tryGohomeToggle(bot, ctx, st, door, out) {
     return current?.name === door.name && current.position?.x === x && current.position.y === y && current.position.z === z &&
       current.stateId === door.stateId && doorOpen(current) === (phase === 'close')
   }
+  // Mineflayer checks the lease at dispatch here. The native body also
+  // rechecks it after aiming and refuses secondary use on the game thread.
+  if (!canActivate()) return
   tryToggle(bot, ctx, st, door, async () => {
     st.doorClick = true
     try {
-      if (canActivate()) await bot.activateBlock(door, undefined, undefined, { requirePrimaryUse: true, canActivate })
+      await bot.activateBlock(door, undefined, undefined, { requirePrimaryUse: true, canActivate })
     } finally { st.doorClick = false }
   })
 }
@@ -812,7 +815,7 @@ function gohomeTick(bot, ctx, target, state) {
       stepFailed(ctx, 'door-stuck')
       return
     }
-    if (ready) tryGohomeToggle(bot, ctx, st, door, out)
+    if (ready && door.name !== 'iron_door') tryGohomeToggle(bot, ctx, st, door, out)
   }
 
 }
