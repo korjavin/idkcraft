@@ -100,6 +100,81 @@ describe('castle dig-approach for unreachable cells', () => {
     } finally { console.log = orig }
   })
 
+  it('h0lo.81: a roof of own upper courses over the stand walks to an open column, then pillars there', () => {
+    const st = { site: { ...SITE }, rot: 0, blueprintVersion: V, blocked: {} }
+    const cell = { x: SITE.x + 1, y: SITE.y + 10, z: SITE.z, kind: 'stone', idx: 9 }
+    // Tower overhang: a roof slab 5 up over the bot's and the -x/-z columns.
+    const roof = (p) => p.y === SITE.y + 5 && p.x <= SITE.x && p.z <= SITE.z + 1
+    const { bot, goals } = stepBot(null, (p) => p.y < SITE.y || roof(p))
+    bot.inventory.items = () => [{ name: 'cobblestone', count: 32, type: 1 }]
+    const ctx = { castle: st, reachBuild: null }
+    const orig = console.log
+    const lines = []
+    console.log = (m) => lines.push(String(m))
+    try {
+      const now = Date.now()
+      ctx.castleFar = { idx: 9, dist: 10, minDist: 10, n: 0, build: true }
+      require('../src/reach').arm(ctx, cell, now)
+      for (let i = 0; i < 3; i++) { ctx.lastPathStatus = 'noPath'; castle.far(bot, ctx, st, cell, 4.5, now) }
+      assert.ok(!ctx.castleFar.pillar, 'no pillar under the roof')
+      const g = goals.pop()
+      assert.ok(g && !roof({ x: g.x, y: SITE.y + 5, z: g.z }) && !(g.x === cell.x && g.z === cell.z), `open column goal ${JSON.stringify(g)}`)
+      assert.ok(lines.some((l) => l.startsWith('castle access column')), lines.join('\n'))
+      bot.entity.position = new Vec3(g.x + 0.5, g.y, g.z + 0.5)
+      ctx.lastPathStatus = 'success' // the walk itself succeeded: the column maneuver still pillars
+      castle.far(bot, ctx, st, cell, 4.5, now)
+      assert.ok(ctx.castleFar.pillar && ctx.recovery === ctx.castleFar.pillar, 'pillar armed on the open column')
+    } finally { console.log = orig }
+  })
+
+  function roofRun(roofed, onTick) {
+    const st = { site: { ...SITE }, rot: 0, blueprintVersion: V, blocked: {} }
+    const cell = { x: SITE.x + 1, y: SITE.y + 10, z: SITE.z, kind: 'stone', idx: 9 }
+    const roof = (p) => roofed && p.y === SITE.y + 5 && p.x <= SITE.x && p.z <= SITE.z + 1
+    const sb = stepBot(null, (p) => p.y < SITE.y || roof(p))
+    sb.bot.inventory.items = () => [{ name: 'cobblestone', count: 32, type: 1 }]
+    const ctx = { castle: st, reachBuild: null }
+    const lines = []
+    const orig = console.log
+    console.log = (m) => lines.push(String(m))
+    let ticks = 0
+    try {
+      const now = Date.now()
+      ctx.castleFar = { idx: 9, dist: 10, minDist: 10, n: 0, build: true }
+      require('../src/reach').arm(ctx, cell, now)
+      for (; ticks < 200 && !lines.some((l) => l.startsWith('castle access hold end')); ticks++) {
+        ctx.lastPathStatus = 'noPath'
+        castle.far(sb.bot, ctx, st, cell, 4.5, now)
+        if (onTick) onTick(sb, ctx)
+      }
+    } finally { console.log = orig }
+    return { lines, ticks, ctx }
+  }
+
+  it('h0lo.81: unreached columns count toward the cap: at most 4 columns, then the old hold end', () => {
+    let walking = 0
+    const { lines, ctx } = roofRun(true, (_, c) => { if (c.castleFar.col) walking++ }) // the bot never moves: every column times out
+    assert.equal(lines.filter((l) => l.startsWith('castle access column')).length, 4)
+    assert.ok(walking <= 4 * 16, `column search bounded at 4 x COL_TICKS, ${walking} ticks`)
+    assert.ok(ctx.castleFar.pillarFail, 'old path: the pillar fails and the hold ends')
+  })
+
+  it('h0lo.81: head-blocked pillars switch column at most 4 times, then the old hold end', () => {
+    const recover = require('../src/behaviours/recover')
+    const real = recover.pillarUpRun
+    let calls = 0
+    recover.pillarUpRun = () => { calls++; return 'failed:head-blocked' } // a lip the column scan cannot see
+    try {
+      const { lines, ctx } = roofRun(false, ({ bot, goals }) => {
+        const g = goals[goals.length - 1]
+        if (g) bot.entity.position = new Vec3(g.x + 0.5, g.y, g.z + 0.5) // arrive at once
+      })
+      assert.equal(calls, 5, 'four switches, the fifth head-blocked ends the hold')
+      assert.equal(lines.filter((l) => l.startsWith('castle access column')).length, 3, 'own column + 3 switched-to = 4 bad')
+      assert.equal(ctx.castleFar.pillarFail, 'failed:head-blocked')
+    } finally { recover.pillarUpRun = real }
+  })
+
   it('prep cut reached but out of reach: logs approach, escalates to the dig-approach (never an access build: own scaffold in the site is a new cut) (bot2 2026-11-18)', () => {
     const st = { site: { ...SITE }, rot: 0, blueprintVersion: V, blocked: {}, phase: 'prep' }
     const ctx = { castle: st }
