@@ -9,6 +9,51 @@ const HURT_KEEP = 5
 const DEATH_CAUSE_MS = 5000
 const FALL_MIN = 3.5
 const FALL_VY = -0.9 // blocks/tick: ~5+ blocks of free fall
+const traces = new WeakMap()
+
+function fleetBuild(ctx) {
+  return ctx?.work && !ctx.paused && ctx.step === 'castle' && ctx.castle?.fleetProject
+}
+
+// Bridge polls normally arrive every 100ms. Snapshot scalar values, since
+// the bridge mutates position in place. Never serialize a goal or its target.
+function sample(bot, trace, at) {
+  const pf = bot.pathfinder
+  const goal = pf?.goal
+  if (goal && goal !== trace.goal) trace.serial++
+  trace.goal = goal
+  let moving
+  try { moving = pf?.isMoving?.() } catch (_) { /* unknown */ }
+  const flag = v => typeof v === 'boolean' ? Number(v) : '?'
+  trace.rows.push({ at, y: bot.entity?.position?.y, ground: flag(bot.entity?.onGround),
+    path: flag(moving), goal: goal ? trace.serial : goal === null ? 0 : '?' })
+  while (trace.rows.length > 51 || at - trace.rows[0].at > 5000) trace.rows.shift()
+}
+
+function recordBuild(bot, ctx) {
+  const project = fleetBuild(ctx)
+  if (!project || bot.isAlive === false) return traces.delete(bot)
+  let trace = traces.get(bot)
+  if (trace?.project !== project) {
+    trace = { project, rows: [], serial: 0 }
+    traces.set(bot, trace)
+  }
+  sample(bot, trace, Date.now())
+}
+
+function reportFall(bot, ctx, cause, now) {
+  const trace = traces.get(bot)
+  traces.delete(bot)
+  if (!trace || cause !== 'fall' || trace.project !== fleetBuild(ctx)) return
+  // _refreshOnce updates position and emits death BEFORE physicsTick.
+  sample(bot, trace, now)
+  const end = trace.rows.at(-1).y
+  const rows = trace.rows.map(({ at, y, ground, path, goal }) => {
+    const dy = Number.isFinite(y) && Number.isFinite(end) ? (y - end).toFixed(1) : '?'
+    return `${now - at}/${dy}/${ground}/${path}/${goal}`
+  })
+  console.log(`fleet fall trace ageMs/dy/ground/path/goal=${rows.join(',')}`)
+}
 // Server death messages (vanilla wording) -> cause; first match wins.
 const DEATH_MSG = [
   [/lava/, 'lava'], [/burn|flames|fire/, 'fire'], [/drown/, 'drowning'], [/suffocat|squash|in a wall/, 'suffocation'],
@@ -73,7 +118,10 @@ function install(bot, ctx) {
   bot._hurtInstalled = true
   let lastHp = typeof bot.health === 'number' ? bot.health : 20
   let airPeak = null
+  const bridge = process.env.BOT_BODY === 'baritone'
+  if (bridge) bot.on('respawn', () => traces.delete(bot))
   bot.on('physicsTick', () => {
+    if (bridge) recordBuild(bot, ctx)
     const e = bot.entity
     if (!e || !e.position) return
     if (e.onGround === false) { airPeak = airPeak == null ? e.position.y : Math.max(airPeak, e.position.y); return }
@@ -143,6 +191,7 @@ function deathCause(bot, ctx, now = Date.now()) {
   if (!cause) { try { cause = classify(bot, ctx || {}, 20, now) } catch (_) { cause = 'unknown' } }
   if (cause === 'unknown') cause += `/${evidence(bot, ctx || {}, now).replace(/ /g, ',')}`
   if (ctx) { ctx.hurtLog = []; ctx.deathMsg = null }
+  if (traces.has(bot)) reportFall(bot, ctx, cause, now)
   try { metrics.events.inc({ event: `death_cause:${cause.split('/')[0]}` }) } catch (_) { /* metrics best-effort */ }
   return cause
 }
