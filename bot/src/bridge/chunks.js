@@ -119,6 +119,7 @@ function applyBlockUpdate(bot, p) {
 const NEAR_CHUNKS = 4
 const BG_PER_TICK = 4
 const BG_MS = 100
+const RECONCILE_MS = 5000
 
 // neuc.33: the ring an order waits for (48 blocks: the sync find radius).
 const HOLD_CHUNKS = 3
@@ -128,7 +129,8 @@ const MAX_INFLIGHT = 4 // chunk.get replies are 100 KB+ and the mod serves one c
 function chunkState(bot) {
   if (!bot._chunks) {
     bot._chunks = {
-      listed: false, unsupported: false, loading: new Set(), retried: new Set(), reload: new Set(),
+      listed: false, listing: null, reconcileAt: 0, unsupported: false,
+      loading: new Set(), retried: new Set(), reload: new Set(),
       queue: [], queued: new Set(), gens: new Map(), inflight: 0, timer: null,
       held: new Map(), // neuc.33: block.update cells that landed while their column was in flight
     }
@@ -147,10 +149,16 @@ function queueColumn(bot, transport, cx, cz, front = false) {
   scheduleBackground(bot, transport)
 }
 
-async function fetchColumn(bot, transport, cx, cz) {
+function unknownMethod(e) {
+  // NOT_IN_WORLD includes coordinates that can look like RPC error codes.
+  if (e?.code != null) return e.code === -32601
+  return /^(?:bridge: )?(?:unknown method\b|-32601$)/i.test(String(e?.message || e))
+}
+
+async function fetchColumn(bot, transport, cx, cz, retryOnce = true) {
   const st = chunkState(bot)
   const key = `${cx},${cz}`
-  if (st.loading.has(key)) return
+  if (st.stopped || st.unsupported || st.loading.has(key)) return
   if (bot._chunkCols && bot._chunkCols.has(key)) return
   if (st.inflight >= MAX_INFLIGHT) { queueColumn(bot, transport, cx, cz, true); return } // near-first: front, not behind the far queue
   st.loading.add(key)
@@ -161,7 +169,7 @@ async function fetchColumn(bot, transport, cx, cz) {
     const payload = await transport.call('chunk.get', { cx, cz })
     // An unload during the await wins: the reply is stale (or the empty
     // placeholder column) and must not resurrect the column (revmux 01 core-2).
-    if (payload && (st.gens.get(key) || 0) === gen) {
+    if (payload && !st.stopped && (st.gens.get(key) || 0) === gen) {
       let done
       try { done = bot._timeChunkApply?.() } catch (_) { /* optional observer */ }
       try { applyChunk(bot, payload) } finally {
@@ -172,11 +180,11 @@ async function fetchColumn(bot, transport, cx, cz) {
       // mod pushes on receipt, applies on the client thread): replay them.
       for (const u of st.held.get(key) || []) applyBlockUpdate(bot, u)
     }
-  } catch (_) {
+  } catch (e) {
+    if (unknownMethod(e)) { st.unsupported = true; return }
     // A column that raced an unload (or a busy client thread) retries
-    // once in the background; after that it stays unloaded until the
-    // next chunk.loaded for it.
-    if (!bot._quitting && (st.gens.get(key) || 0) === gen && !st.retried.has(key)) {
+    // once in the background. The body column can also recover via a relist.
+    if (retryOnce && !bot._quitting && (st.gens.get(key) || 0) === gen && !st.retried.has(key)) {
       st.retried.add(key)
       retry = true // queued in finally: queueColumn skips keys still in st.loading
     }
@@ -184,10 +192,10 @@ async function fetchColumn(bot, transport, cx, cz) {
     st.inflight--
     st.loading.delete(key)
     st.held.delete(key)
-    if (retry && !bot._quitting) queueColumn(bot, transport, cx, cz)
+    if (retry && !bot._quitting && !st.stopped) queueColumn(bot, transport, cx, cz)
     // A chunk.loaded that arrived mid-fetch asked for a refetch of the
     // (possibly reloaded) column; the reply above may predate it.
-    if (st.reload.delete(key) && !bot._quitting) {
+    if (st.reload.delete(key) && !bot._quitting && !st.stopped) {
       if (bot._chunkCols) bot._chunkCols.delete(key) // force the refetch past the dedup
       queueColumn(bot, transport, cx, cz)
     }
@@ -250,37 +258,70 @@ function scheduleBackground(bot, transport) {
 
 async function refreshChunks(bot, transport) {
   const st = chunkState(bot)
-  if (st.listed || st.unsupported) return
+  if (st.listing || st.unsupported || st.stopped || bot._quitting) return
+  const [bcx, bcz] = bodyChunk(bot)
+  const key = `${bcx},${bcz}`
+  // Chunks.java checks its packet-fed set before chunk.get. Only chunks.list
+  // reconciles that set against the live client. Repair just the body column.
+  if (st.listed && (!bot._hasPos || bot._chunkCols?.has(key) || st.queued.has(key) ||
+    st.loading.has(key) || Date.now() < st.reconcileAt)) return
   if (!ensureWorld(bot)) return // no real registry yet: retry next round
+  const unloaded = new Set()
+  st.listing = unloaded
+  st.reconcileAt = Date.now() + RECONCILE_MS
   let list
   try {
     list = await transport.call('chunks.list', {})
   } catch (e) {
     // Only a method-not-found means an old mod (unsupported for good);
     // a transient timeout retries on the next round (revmux 01 core-3).
-    if (/unknown method|-32601/.test(String((e && e.message) || e))) st.unsupported = true
+    if (unknownMethod(e)) st.unsupported = true
+    return
+  } finally {
+    st.listing = null
+  }
+  if (st.stopped || bot._quitting) return
+  const cols = list && Array.isArray(list.columns) ? list.columns : []
+  if (st.listed) {
+    if (!unloaded.has(key) && !st.queued.has(key) && cols.some(c => c?.cx === bcx && c.cz === bcz)) {
+      await fetchColumn(bot, transport, bcx, bcz, false)
+    }
     return
   }
-  const cols = list && Array.isArray(list.columns) ? list.columns : []
   // An empty list while in world means the mod's packet-fed set has not
   // caught up (it reconciles per call): keep retrying on later rounds.
   if (cols.length === 0 && bot._hasPos) return
   st.listed = true
-  const bp = (bot.entity && bot.entity.position) || { x: 0, z: 0 }
-  const bcx = Math.floor(bp.x / 16)
-  const bcz = Math.floor(bp.z / 16)
   const near = []
   const far = []
   for (const c of cols) {
     if (!c || typeof c.cx !== 'number' || typeof c.cz !== 'number') continue
+    if (unloaded.has(`${c.cx},${c.cz}`)) continue
     const d = Math.max(Math.abs(c.cx - bcx), Math.abs(c.cz - bcz))
     if (d <= NEAR_CHUNKS) near.push([c.cx, c.cz])
     else far.push([c.cx, c.cz])
   }
   // Near first, far queued only after (revmux 02 core-2).
   await Promise.all(near.map(([cx, cz]) => fetchColumn(bot, transport, cx, cz)))
+  if (st.stopped || bot._quitting) return
   for (const [cx, cz] of far) queueColumn(bot, transport, cx, cz)
   scheduleBackground(bot, transport)
+}
+
+async function prefetch(bot, transport, coords) {
+  const st = chunkState(bot)
+  const seen = new Set()
+  for (const c of coords || []) {
+    if (st.stopped || st.unsupported || bot._quitting) return
+    const cx = Math.floor(c.x / 16)
+    const cz = Math.floor(c.z / 16)
+    const key = `${cx},${cz}`
+    if (seen.has(key) || st.queued.has(key) || bot._chunkCols?.has(key)) continue
+    seen.add(key)
+    // Share the poll's retry limit for the body, even across batches.
+    if (st.listed && key === bodyChunk(bot).join(',')) await refreshChunks(bot, transport)
+    else await fetchColumn(bot, transport, cx, cz, false)
+  }
 }
 
 // Notification half: chunk.loaded / chunk.unloaded / block.update.
@@ -312,6 +353,8 @@ function handleChunkEvent(bot, transport, method, params) {
       const st = chunkState(bot)
       const key = `${p.cx},${p.cz}`
       st.gens.set(key, (st.gens.get(key) || 0) + 1) // in-flight fetches drop their reply
+      st.listing?.add(key)
+      st.reload.delete(key)
       st.retried.delete(key)
       // neuc.33: a queued fetch of a gone column is a wasted (failing) call.
       if (st.queued.delete(key)) st.queue = st.queue.filter(([cx, cz]) => cx !== p.cx || cz !== p.cz)
@@ -340,7 +383,15 @@ function handleChunkEvent(bot, transport, method, params) {
 
 function stopChunks(bot) {
   const st = bot._chunks
+  if (st) st.stopped = true
   if (st && st.timer) { clearInterval(st.timer); st.timer = null }
+}
+
+function resetWorld(bot) {
+  stopChunks(bot)
+  bot._chunks = null
+  bot._chunkCols?.clear()
+  bot.world = null
 }
 
 // --- mineflayer sync surface (blocks.js semantics, cited) -------------
@@ -498,6 +549,6 @@ function canSeeBlock(bot, block) {
 
 module.exports = {
   ensureWorld, applyChunk, unloadChunk, applyBlockUpdate,
-  refreshChunks, handleChunkEvent, stopChunks, nearPending,
+  refreshChunks, prefetch, handleChunkEvent, stopChunks, resetWorld, nearPending,
   findBlocks, findBlock, canSeeBlock, registryUsable,
 }

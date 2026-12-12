@@ -10,7 +10,7 @@ const { describe, it, beforeEach, afterEach } = require('node:test')
 const assert = require('node:assert/strict')
 
 const { BaritoneBot } = require('../src/bridge/index')
-const { FakeTransport } = require('../src/bridge/transport')
+const { FakeTransport, NOT_IN_WORLD } = require('../src/bridge/transport')
 const Vec3 = require('vec3')
 const registry = require('minecraft-data')('26.1.2')
 const Block = require('prismarine-block')(registry)
@@ -71,6 +71,130 @@ it('uses blockAt for block definitions when the adapter has no native world', ()
     return block
   }
   assert.equal(bot.blockDefinitionAt(pos), block)
+})
+
+describe('bridge body column recovery', () => {
+  for (const omitted of [true, false]) {
+    it(`reconciles an ${omitted ? 'omitted' : 'exhausted'} body column without a push and resumes gathering`, async t => {
+      t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: 10000 })
+      const blocks = tinyWorld()
+      delete blocks['160,64,0']
+      const transport = new FakeTransport({ pos: { x: 0, y: 64, z: 0 }, blocks })
+      const bot = new BaritoneBot(transport, { Vec3, registry })
+      t.after(() => bot.stop())
+      const call = transport.call.bind(transport)
+      let lists = 0
+      let reads = 0
+      // Chunks.java reconcileLoaded runs on chunks.list. chunkGet rejects
+      // absent entries before asking the client for a snapshot.
+      transport.call = async (method, p) => {
+        if (method === 'chunks.list' && ++lists === 1 && omitted) return { columns: [{ cx: -1, cz: 0 }] }
+        if (method === 'chunk.get' && !p.cx && !p.cz) {
+          reads++
+          if (lists === 1) throw Object.assign(Error('chunk not loaded'), { code: NOT_IN_WORLD })
+        }
+        return call(method, p)
+      }
+      await bot.start({ pollMs: 0 })
+      const log = new Vec3(3, 64, 0)
+      t.mock.timers.tick(100)
+      for (let i = 0; i < 40; i++) {
+        await bot.prefetch([log, log.offset(1, 0, 0)])
+        await bot.refresh()
+        t.mock.timers.tick(100)
+      }
+      assert.equal(bot.blockAt(log), null)
+      assert.deepEqual([lists, reads], [1, omitted ? 0 : 2])
+      t.mock.timers.tick(1000)
+      await bot.refresh()
+      assert.equal(bot.blockAt(log)?.name, 'oak_log')
+      const ctx = { lastGoalKey: '', stepStatus: 'running' }
+      gather(bot, ctx, null, {})
+      assert.ok(ctx.lastGoalKey.startsWith('gather:') || ctx.gather?.pos?.x === log.x)
+      t.mock.timers.tick(10000)
+      await bot.refresh()
+      assert.deepEqual([lists, reads], [2, omitted ? 1 : 3])
+    })
+  }
+
+  it('keeps recovery and prefetch enabled when a column number matches METHOD_NOT_FOUND', async t => {
+    t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: 10000 })
+    const { transport, bot } = await rigBot()
+    t.after(() => bot.stop())
+    const cx = -32601
+    const pos = new Vec3(cx * 16, 64, 0)
+    transport.state.pos.x = pos.x
+    transport.state.blocks[`${pos.x},64,0`] = 'oak_log'
+    const call = transport.call.bind(transport)
+    let reads = 0
+    transport.call = (method, p) => {
+      if (method === 'chunk.get' && p.cx === cx && ++reads <= 2) {
+        // Chunks.java chunkGet includes both coordinates in NOT_IN_WORLD.
+        throw Object.assign(Error(`bridge: chunk not loaded: ${p.cx},${p.cz}`), { code: NOT_IN_WORLD })
+      }
+      return call(method, p)
+    }
+    await bot.refresh()
+    transport.inject('chunk.loaded', { cx, cz: 0 })
+    t.mock.timers.tick(100)
+    assert.equal(reads, 2)
+    const neighbor = pos.offset(16, 0, 0)
+    transport.state.blocks[`${neighbor.x},64,0`] = 'stone'
+    await bot.prefetch([neighbor])
+    assert.equal(bot.blockAt(neighbor)?.name, 'stone')
+    t.mock.timers.tick(5000)
+    await bot.refresh()
+    assert.equal(bot.blockAt(pos)?.name, 'oak_log')
+  })
+
+  it('discards a relist raced by unload and disables unsupported relists', async t => {
+    t.mock.timers.enable({ apis: ['Date'], now: 10000 })
+    const { transport, bot } = await rigBot()
+    t.after(() => bot.stop())
+    const call = transport.call.bind(transport)
+    let lists = 0
+    let reads = 0
+    transport.call = async (method, p) => {
+      if (method === 'chunks.list') {
+        if (++lists > 1) throw Error('unknown method')
+        transport.inject('chunk.unloaded', { cx: 0, cz: 0 })
+      }
+      if (method === 'chunk.get' && !p.cx && !p.cz) reads++
+      return call(method, p)
+    }
+    transport.inject('chunk.unloaded', { cx: 0, cz: 0 })
+    for (let i = 0; i < 4; i++) {
+      t.mock.timers.tick(5000)
+      await bot.refresh()
+    }
+    assert.deepEqual([lists, reads], [2, 0])
+    assert.equal(bot.blockAt(bot.entity.position), null)
+  })
+
+  it('drops old snapshots across a dimension change and skips a missing world', async t => {
+    const { transport, bot } = await rigBot()
+    t.after(() => bot.stop())
+    const call = transport.call.bind(transport)
+    const pending = Promise.withResolvers()
+    let lists = 0
+    transport.call = (method, p) => {
+      if (method === 'chunks.list') lists++
+      if (method === 'chunk.get' && p.cx === 2) return pending.promise
+      return call(method, p)
+    }
+    const pos = new Vec3(32, 64, 0)
+    const fetch = bot.prefetch([pos])
+    transport.state.dimension = 'minecraft:the_nether'
+    transport.state.blocks = { '3,64,0': 'stone' }
+    await bot.refresh()
+    pending.resolve(await call('chunk.get', { cx: 2, cz: 0 }))
+    await fetch
+    assert.equal(bot.blockAt(pos), null)
+    assert.equal(bot.blockAt(new Vec3(3, 64, 0))?.name, 'stone')
+    transport.state.pos = null
+    await bot.refresh()
+    assert.equal(lists, 1)
+  })
 })
 
 describe('bridge chunk cache (neuc.6)', () => {
