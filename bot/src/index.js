@@ -684,7 +684,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
       if (lastDecision && key === lastStateKey) {
         decision = lastDecision
       } else {
-        const end = metrics.startDecisionCall(bot, 'brain.decide')
+        const end = metrics.startDecisionWait(bot, 'brain.decide')
         try { decision = await brain.decide(state) } finally { end?.() }
         calledBrain = true
         // A stub-fallback means JEV failed; don't cache it or JEV would

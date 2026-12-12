@@ -647,9 +647,9 @@ const MENU = {
 for (const [name, entry] of Object.entries(MENU)) {
   const feasible = entry.feasible
   const label = `feasible.${name}`
-  entry.feasible = function (facts, bot, ctx) {
-    const end = metrics.startDecisionCall(bot, label)
-    try { return feasible.call(this, facts, bot, ctx) } finally { end?.() }
+  entry.feasible = function (...args) {
+    const end = metrics.startDecisionCall(args[1], label)
+    try { return feasible.apply(this, args) } finally { end?.() }
   }
 }
 
@@ -2380,9 +2380,12 @@ async function chooseStep(brain, facts, feasible, home, extra, ctx = null, bot =
     return { step: fsm, source: 'fsm-fallback', fsm, model }
   }
   const askFn = typeof brain.menuAsk === 'function' ? brain.menuAsk : brain.ask
-  const endAsk = metrics.startDecisionCall(bot, 'goal.ask')
   try {
-    const label = await askFn.call(brain, { state: text, instructions: ASK_INSTRUCTIONS, criteria, situation: text })
+    let label
+    const endAsk = metrics.startDecisionWait(bot, 'goal.ask')
+    try {
+      label = await askFn.call(brain, { state: text, instructions: ASK_INSTRUCTIONS, criteria, situation: text })
+    } finally { endAsk?.() }
     if (!askNames.includes(label)) return fail('invalid')
     if (label !== fsm) {
       metrics.goalDisagreements.inc({ model: label, fsm })
@@ -2395,7 +2398,7 @@ async function chooseStep(brain, facts, feasible, home, extra, ctx = null, bot =
       : msg.startsWith('jev missing') ? 'invalid'
       : 'error'
     return fail(reason)
-  } finally { endAsk?.() }
+  }
 }
 
 // Rest reasons (idkcraft-atl.7): words only, no new logic. When rest is

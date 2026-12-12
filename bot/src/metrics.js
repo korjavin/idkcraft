@@ -80,12 +80,15 @@ const CASTLE_STAGES = new Set([
   'independent_structure', 'side_masonry', 'wall_access'
 ])
 
-function startDecisionCall(bot, name) {
-  const calls = decisionCalls.get(bot)
-  if (!calls) return null
+function startDecisionCall(bot, name, awaiting = false) {
+  const scope = decisionCalls.get(bot)
+  if (!scope || scope.awaiting) return null
+  const { calls } = scope
   const start = performance.now()
+  if (awaiting) scope.awaiting = true
   return () => {
     const ms = performance.now() - start
+    if (awaiting) scope.awaiting = false
     if (calls.length < DECISION_CALL_LIMIT) {
       calls.push({ name, ms })
       return
@@ -98,6 +101,12 @@ function startDecisionCall(bot, name) {
   }
 }
 
+// Attribute model waits to the decision without collecting unrelated
+// scans from callbacks that run on the same bot while the request is pending.
+function startDecisionWait(bot, name) {
+  return startDecisionCall(bot, name, true)
+}
+
 function measureDecision(bot, name, read) {
   const end = startDecisionCall(bot, name)
   try { return read() } finally { end?.() }
@@ -107,9 +116,9 @@ function startTickTiming(lateMs, bot) {
   const start = performance.now()
   let at = start, cpu = cpuMillis(), stage = 'prelude'
   const totals = new Map()
-  const calls = bot && start >= nextSlowDecisionLog ? [] : null
+  const scope = bot && start >= nextSlowDecisionLog ? { calls: [], awaiting: false } : null
   function releaseDecision() {
-    if (calls && decisionCalls.get(bot) === calls) decisionCalls.delete(bot)
+    if (scope && decisionCalls.get(bot) === scope) decisionCalls.delete(bot)
   }
   function accumulate(name, wallMs, cpuMs) {
     const sum = totals.get(name) || { wall: 0, cpu: 0 }
@@ -129,8 +138,8 @@ function startTickTiming(lateMs, bot) {
     accumulate(stage, wallMs, cpuMs)
     at = end
     cpu = used
-    if (calls) {
-      if (next === 'decision') decisionCalls.set(bot, calls)
+    if (scope) {
+      if (next === 'decision') decisionCalls.set(bot, scope)
       else if (stage === 'decision') releaseDecision()
     }
     stage = next
@@ -151,10 +160,10 @@ function startTickTiming(lateMs, bot) {
     finish() {
       enter(null)
       const decision = totals.get('decision')
-      if (calls && decision?.wall >= SLOW_DECISION_MS && at >= nextSlowDecisionLog) {
+      if (scope && decision?.wall >= SLOW_DECISION_MS && at >= nextSlowDecisionLog) {
         nextSlowDecisionLog = at + SLOW_DECISION_INTERVAL_MS
         // Inclusive wall times can overlap, for example a scan within a feasibility probe.
-        const top = calls.sort((a, b) => b.ms - a.ms).map(({ name, ms }) => `${name}=${Math.round(ms)}`)
+        const top = scope.calls.sort((a, b) => b.ms - a.ms).map(({ name, ms }) => `${name}=${Math.round(ms)}`)
         console.log(`slow decision wallMs=${Math.round(decision.wall)} callsMs=[${top.join(' ')}]`)
       }
       if (lateMs != null) runtimeStage.inc({ stage: 'timer_late', clock: 'wall' }, lateMs / 1000)
@@ -348,4 +357,4 @@ const scars = new client.Counter({
   help: 'Terrain-scar cells ledgered (mhv0.1) by cause: dig | blast',
   labelNames: ['cause']
 })
-module.exports = { client, llmTokens, llmCalls, scars, online, autonomous, searchDuration, routes, brainRequests, brainDuration, disagreements, decisions, tickDuration, events, bring, workerJobs, goalSteps, stepStaleCompletions, idleSeconds, goalStep, goalDisagreements, goalChoiceDuration, escalation, recover, skillRuns, light, gearForged, gearGiven, taskProgress, taskTotal, taskStallSeconds, taskStallTotal, taskPlanTotal, goalWatchdogTotal, setVitals, serve, startTickTiming, timeChunkApply, startDecisionCall, measureDecision }
+module.exports = { client, llmTokens, llmCalls, scars, online, autonomous, searchDuration, routes, brainRequests, brainDuration, disagreements, decisions, tickDuration, events, bring, workerJobs, goalSteps, stepStaleCompletions, idleSeconds, goalStep, goalDisagreements, goalChoiceDuration, escalation, recover, skillRuns, light, gearForged, gearGiven, taskProgress, taskTotal, taskStallSeconds, taskStallTotal, taskPlanTotal, goalWatchdogTotal, setVitals, serve, startTickTiming, timeChunkApply, startDecisionCall, startDecisionWait, measureDecision }
