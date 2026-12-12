@@ -96,10 +96,12 @@ test('a lost landing or a new danger mark redirects a moving run on the same tur
   assert.equal(await tick(), 'retreat')
   const nearer = bot.pathfinder.goal
   assert.ok(nearer.x > first.x && nearer.x < 0)
+  // An overlapping, wider mark at our feet must still allow egress.
+  danger.mark(ctx, bot.entity.position, Date.now(), danger.MOB_RADIUS)
   danger.mark(ctx, nearer, Date.now(), 3)
   assert.equal(await tick(), 'retreat')
   assert.ok(bot.pathfinder.goal.z)
-  assert.ok(!danger.covers(ctx, bot.pathfinder.goal))
+  assert.ok(Math.hypot(bot.pathfinder.goal.x - nearer.x, bot.pathfinder.goal.z - nearer.z) > 3)
 })
 
 test('a crossing with only the old landing left starts a pillar immediately', async t => {
@@ -112,14 +114,18 @@ test('a crossing with only the old landing left starts a pillar immediately', as
   assert.deepEqual(bot.setControlState.mock.calls.at(-1).arguments, ['jump', true])
 })
 
-test('revalidation cannot overwrite a replacement walk even if the old key remains', async t => {
-  const { bot, tick } = field(t)
+test('revalidation yields to a replacement walk without losing its key', async t => {
+  const { bot, ctx, tick } = field(t)
   assert.equal(await tick(), 'retreat')
   const other = {}
   bot.pathfinder.setGoal(other)
+  ctx.lastGoalKey = 'other'
   bot.entities[1].position = bot.entity.position.offset(-4, 0, 0)
   await tick()
   assert.equal(bot.pathfinder.goal, other)
+  assert.equal(ctx.lastGoalKey, 'other')
+  assert.equal(ctx.retreatTurn, null)
+  assert.equal(ctx.retreatLatch, null)
 })
 
 test('a moving run can finish when the threat is gone', async t => {
