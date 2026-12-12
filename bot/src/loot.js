@@ -41,7 +41,7 @@ function makeRoom(bot, ctx) {
     if (!episode) return craft.freeSlot(bot, { item: 'loot' })
     if (ctx.loot !== episode || freeSlots(bot) !== 0) return
     return craft.freeSlot(bot, { item: 'loot', ctx, beforeLootToss(victim) {
-      // look() awaited a bridge reply. Never toss a replacement in the same slot.
+      // Recheck after look and any queued equip, immediately before dispatch.
       if (ctx.loot !== episode || Date.now() - episode.at > LOOT_MS - TOSS_SPAWN_MS || freeSlots(bot) !== 0 ||
         !dropsNear(bot, episode.c).some(d => episode.seen.has(d.id)) ||
         craft.dropRank(victim.name) < 0 || victim.name.startsWith('music_disc_') ||
@@ -110,7 +110,7 @@ function tick(bot, ctx, danger, defer) {
     const stacking = drops.filter(d => partial.has(d.item))
     if (stacking.length) drops = stacking
     else if (L.room === 'spent') return end(ctx, drops.length, bot)
-    else if (!L.room && !makeRoom(bot, ctx)) return false // previous toss in flight, let work run
+    else if (!L.room && (bot._lootToss || !makeRoom(bot, ctx))) return false // previous toss in flight, let work run
   }
   const bp = bot.entity.position
   drops.sort((a, b) => a.position.distanceTo(bp) - b.position.distanceTo(bp))

@@ -3,6 +3,7 @@ const test = require('node:test')
 const assert = require('node:assert')
 const { Vec3 } = require('vec3')
 const loot = require('../src/loot')
+const { installInventory, applyInventory } = require('../src/bridge/inventory')
 
 function mkBot() {
   const goals = []
@@ -29,6 +30,10 @@ function fullPack(t) {
   const pack = Array.from({ length: 36 }, (_, i) => ({
     slot: i + 9, name: i ? 'cobblestone' : 'oak_leaves', count: 64, stackSize: 64,
   }))
+  bot.transport = { call: async (method, { slot }) => {
+    if (method === 'inventory.toss') await bot.onToss(pack.find(s => s.slot === slot))
+  } }
+  installInventory(bot)
   bot.inventory = { items: () => pack.slice(), slots: [] }
   function drop(id, item, offset) {
     bot.entities[id] = { id, name: 'item', item, position: bot.entity.position.offset(offset, 0, 0) }
@@ -43,7 +48,7 @@ test('V2 reclaimed toss releases to work once settled, even with closer discarde
   const { bot, ctx, drop } = fullPack(t)
   let attempts = 0
   const pending = Promise.withResolvers()
-  bot.tossStack = async () => { attempts++; drop(3, 'oak_leaves', 1); await pending.promise }
+  bot.onToss = async () => { attempts++; drop(3, 'oak_leaves', 1); await pending.promise }
   drop(2, 'bone', 3)
   assert.ok(loot.tick(bot, ctx, false))
   await settle()
@@ -68,7 +73,7 @@ test('V2 reclaimed toss releases to work once settled, even with closer discarde
 test('V2 keeps delayed, original and unrelated drops eligible, then stacks after refill', async t => {
   const { bot, ctx, drop, pack } = fullPack(t)
   let attempts = 0
-  bot.tossStack = async item => {
+  bot.onToss = async item => {
     attempts++
     pack.splice(pack.indexOf(item), 1)
     drop(3, item.name, 1)
@@ -97,7 +102,7 @@ test('V2 keeps delayed, original and unrelated drops eligible, then stacks after
 test('V2 danger during look cancels stale toss and fresh episode rechecks slot contents', async t => {
   const { bot, ctx, drop, pack } = fullPack(t)
   let attempts = 0
-  bot.tossStack = async () => { attempts++ }
+  bot.onToss = async () => { attempts++ }
   const pending = Promise.withResolvers()
   bot.look = () => pending.promise
   drop(2, 'bone', 3)
@@ -119,7 +124,7 @@ test('V2 danger during look cancels stale toss and fresh episode rechecks slot c
 
 test('V2 identifies a discard arriving after danger ended pickup', async t => {
   const { bot, ctx, drop, pack } = fullPack(t)
-  bot.tossStack = async item => { pack.splice(pack.indexOf(item), 1) }
+  bot.onToss = async item => { pack.splice(pack.indexOf(item), 1) }
   drop(2, 'bone', 3)
   assert.ok(loot.tick(bot, ctx, false))
   await settle()
@@ -133,6 +138,30 @@ test('V2 identifies a discard arriving after danger ended pickup', async t => {
   loot.noteDig(bot, ctx, bot.sheep.position)
   assert.ok(loot.tick(bot, ctx, false))
   assert.equal(bot.goals.at(-1).x, bot.entity.position.x + 3)
+})
+
+test('V2 delayed equip swaps a diamond into the queued toss slot', async t => {
+  const { bot, ctx, drop, pack } = fullPack(t)
+  const pending = Promise.withResolvers()
+  const calls = []
+  // bridge/inventory.js equip applies the returned slots before the next RPC.
+  bot.transport.call = async method => {
+    calls.push(method)
+    if (method === 'inventory.equip') return pending.promise
+  }
+  installInventory(bot)
+  pack.find(s => s.slot === 36).name = 'diamond'
+  applyInventory(bot, { slots: pack })
+  const equipped = bot.equip(bot.inventory.slots[9], 'hand')
+  drop(2, 'bone', 3)
+  assert.ok(loot.tick(bot, ctx, false))
+  await settle()
+  pending.resolve({ slots: pack.map(s => ({ ...s, slot: s.slot === 9 ? 36 : s.slot === 36 ? 9 : s.slot })) })
+  await equipped
+  await settle()
+  assert.equal(bot.inventory.slots[9].name, 'diamond')
+  assert.deepEqual(calls, ['inventory.equip'])
+  assert.equal(loot.tick(bot, ctx, false), false)
 })
 
 test('kill -> walks onto each drop, logs picked/left, then releases the body', () => {
