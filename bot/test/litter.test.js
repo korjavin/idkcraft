@@ -185,20 +185,26 @@ test('V2 tidy skips sole edge footing and digs another due column immediately', 
   assert.equal(blocks.get(k(other)), 'air')
 })
 
-test('V2 tidy bounds diagonal retries with unknown or lower footing', (t) => {
+test('V2 tidy yields on a diagonal with unknown or lower footing, then resumes after moving', (t) => {
   const { bot, ctx, e, blocks, k, at } = ledge(t, 0.1, 0.1)
+  bot.entity.position.y += 1e-8
+  ctx.tidy = { gen: ctx.stepGen, target: e }
   bot.blockAt = (p) => {
     if (k(p) === '0,69,0') return null
     if (k(p) === '0,69,-1') return { ...at(p), name: 'stone_slab', boundingBox: 'block', shapes: [[0, 0, 0, 1, 0.5, 1]] }
     return at(p)
   }
-  for (let i = 0; i < litter.MAX_FAILS; i++) {
-    ctx.stepGen++
-    tidy(bot, ctx)
-    assert.equal(ctx.stepStatus, 'done')
-  }
+  tidy(bot, ctx)
+  assert.equal(ctx.stepStatus, 'done')
   assert.equal(blocks.get(k(e)), 'stone')
-  assert.equal(litter.due(bot, ctx).length, 0)
+  const day = { time: 'day' }
+  assert.equal(tidy.tidyFeasible(day, bot, ctx), false)
+  bot.entity.position = new Vec3(-1.5, 70, -0.5)
+  blocks.set('-2,69,-1', 'stone')
+  assert.equal(tidy.tidyFeasible(day, bot, ctx), true)
+  ctx.stepGen++
+  tidy(bot, ctx)
+  assert.equal(blocks.get(k(e)), 'air')
 })
 
 test('V2 tidy accepts independent corner support', (t) => {

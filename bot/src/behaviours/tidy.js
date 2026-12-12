@@ -40,13 +40,13 @@ function drop(ctx, e, why) {
 // Column tops only. The highest top in reach (not underfoot) first, so a climb
 // helper beside a pillar goes down level by level with it; then the column
 // underfoot; else the nearest due column.
-function pick(bot, ctx, skipped) {
+function pick(bot, ctx) {
   const f = bot.entity.position
   const eye = f.offset(0, 1.62, 0)
   const tops = []
   for (const o of litter.due(bot, ctx)) {
     const top = column(ctx, o).filter((c) => (c.fails || 0) < litter.MAX_FAILS).sort((a, b) => b.y - a.y)[0]
-    if (top && !skipped?.has(top) && !tops.includes(top)) tops.push(top)
+    if (top && !tops.includes(top) && !soleEdge(bot, top)) tops.push(top)
   }
   const isUnder = (o) => o.x === Math.floor(f.x) && o.z === Math.floor(f.z) && o.y < f.y
   const near = tops.filter((o) => !isUnder(o) && eye.distanceTo(new Vec3(o.x + 0.5, o.y + 0.5, o.z + 0.5)) <= REACH)
@@ -57,9 +57,10 @@ function pick(bot, ctx, skipped) {
 // A V2 player's 0.6-wide footprint can rest on a side column even when
 // the centre is over air. Only a loaded collision face at foot height
 // counts as independent support. Centre-column descent is guarded below.
+const CONTACT_EPS = 1e-3 // match unpin.js at collision faces
 function soleEdge(bot, e) {
   const f = bot.entity.position
-  if (process.env.BOT_BODY !== 'baritone' || e.y !== Math.ceil(f.y) - 1 ||
+  if (process.env.BOT_BODY !== 'baritone' || e.y !== Math.ceil(f.y - CONTACT_EPS) - 1 ||
       (Math.floor(f.x) === e.x && Math.floor(f.z) === e.z)) return false
   const minX = f.x - 0.3, maxX = f.x + 0.3
   const minZ = f.z - 0.3, maxZ = f.z + 0.3
@@ -72,8 +73,9 @@ function soleEdge(bot, e) {
       const b = bot.blockAt(new Vec3(x, e.y, z))
       if (b?.boundingBox !== 'block') continue
       const shapes = b.shapes || [[0, 0, 0, 1, 1, 1]]
-      if (shapes.some(([x0, , z0, x1, y1, z1]) => e.y + y1 === f.y &&
-          x + x0 < maxX && x + x1 > minX && z + z0 < maxZ && z + z1 > minZ)) return false
+      if (shapes.some(([x0, , z0, x1, y1, z1]) => Math.abs(e.y + y1 - f.y) <= CONTACT_EPS &&
+          x + x0 < maxX - CONTACT_EPS && x + x1 > minX + CONTACT_EPS &&
+          z + z0 < maxZ - CONTACT_EPS && z + z1 > minZ + CONTACT_EPS)) return false
     }
   }
   return true
@@ -83,13 +85,9 @@ function tidy(bot, ctx) {
   const gen = stepGen(ctx)
   const t = ctx.tidy && ctx.tidy.gen === gen ? ctx.tidy : (ctx.tidy = { gen, target: null, ticks: 0, digging: false })
   if (t.digging) return
-  if (!t.target || !litter.ledger(ctx).includes(t.target)) { t.target = pick(bot, ctx); t.ticks = 0 }
   // Recheck even a cached walk target. Try another column this tick.
-  const skipped = new Set()
-  while (t.target && soleEdge(bot, t.target)) {
-    skipped.add(t.target)
-    strike(ctx, t.target, 'sole-edge')
-    t.target = pick(bot, ctx, skipped)
+  if (!t.target || !litter.ledger(ctx).includes(t.target) || soleEdge(bot, t.target)) {
+    t.target = pick(bot, ctx)
     t.ticks = 0
   }
   const e = t.target
@@ -171,7 +169,9 @@ function stance(bot, ctx, e) {
 }
 
 function tidyFeasible(facts, bot, ctx) {
-  return !!facts && facts.time === 'day' && litter.due(bot, ctx).length > 0
+  if (!facts || facts.time !== 'day') return false
+  // Yield to other work until footing changes, without retiring the column.
+  return process.env.BOT_BODY === 'baritone' ? !!pick(bot, ctx) : litter.due(bot, ctx).length > 0
 }
 
 module.exports = tidy
