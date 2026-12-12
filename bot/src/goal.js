@@ -34,7 +34,7 @@ const { NEED_LOGS, NEED_PLANKS, NEED_PLANKS_V1, CASTLEFETCH_RETRY_MS, CASTLEFETC
 // and holds.js (oqul.4); the exported names are re-exported here.
 const { needPlanks, makeHome, siteFor, skySiteNear, isV2House, timeWord } = require('./site')
 const { REFAIL_DIST, gatherFailedHolds } = require('./holds')
-const { PARK_FORAGE_RADIUS, castleFirst, homeLegVetoed, taskParked } = require('./vetoes') // oqul.11: moved out for forage/stockpile
+const { PARK_FORAGE_RADIUS, castleFirst, homeLegVetoed, taskParked, houseOrderPending } = require('./vetoes') // oqul.11: moved out for forage/stockpile
 const packFull = (bot, ctx) => stockpileMod.packFull(bot, ctx) // oqul.12: lives with roomForDrop in stockpile
 
 // Night-hurt hold (ck3): low health (the goalText 'health=low' bucket) at
@@ -781,7 +781,7 @@ function tidyDue(st) {
 }
 function gocastleGo(facts, bot, ctx) {
   try {
-    if (!displacedFromCastle(bot, ctx)) return false
+    if (houseOrderPending(ctx) || !displacedFromCastle(bot, ctx)) return false
     if (!registered('gocastle')) return false
     // Owed repair first (fqkn): a complete castle's latched repair (castle.js)
     // is funded where the bot is — while that fetch can run, the tidy walk
@@ -1795,6 +1795,8 @@ function readGoalFacts(bot, ctx, timing) {
   try {
     if (ctx && ctx.castle) castle = require('./behaviours/castle').menuFact(bot, ctx, undefined, timing?.measureCastle)
   } catch (_) { /* no castle word */ }
+  // qxql.92: an accepted house order yields the castle menu (binding kept) until built or a castle order.
+  if (houseOrderPending(ctx)) castle = 'none'
   // The watchdog runs before decide. Reuse the last project-specific verdict
   // instead of rescanning every placement and access route for its menu.
   if (ctx?.castle?.fleetProject || ctx?.fleetPrepBlocked) {

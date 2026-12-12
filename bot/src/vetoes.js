@@ -23,12 +23,16 @@ const PARK_FORAGE_RADIUS = 64
 // (.22) a house-<step> unlock lifts the veto for that step only — never
 // wholesale (peer Q3). Pass the step name; omitted keeps the veto.
 // The castle fetch named the wood ceiling (castlefetch NO_WOOD status).
+function houseOrderPending(ctx) {
+  return !!(ctx && ctx.home && ctx.home.ownerRequestedBuild && !ctx.home.built)
+}
 function woodStarved(ctx) {
   const st = ctx && ctx.castle && ctx.castle.status
   return typeof st === 'string' && st.startsWith('no wood within')
 }
 function castleFirst(ctx, step = null) {
   try {
+    if (houseOrderPending(ctx)) return false // qxql.92: a newer explicit house order outranks the castle
     if (step) {
       try {
         const { goalUnlock } = require('./goal-unlock')
@@ -98,4 +102,4 @@ function orderOwnsStep(ctx, step) {
   }
 }
 
-module.exports = { PARK_FORAGE_RADIUS, castleFirst, woodStarved, homeLegVetoed, taskParked, orderOwnsStep }
+module.exports = { PARK_FORAGE_RADIUS, houseOrderPending, castleFirst, woodStarved, homeLegVetoed, taskParked, orderOwnsStep }

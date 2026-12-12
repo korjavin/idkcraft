@@ -164,14 +164,15 @@ function createOrders(box) {
     },
     // Work mode (epic rw4): autonomous goal steps until follow me / stop.
     work: (next) => {
-      if (next === 'farm') {
+      // qxql.92: a later farm or castle order ends the house order's priority.
+      if (next === 'farm' || next === 'castle') {
         if (ctx.home?.ownerRequestedBuild) {
           if (ctx.buildCellsInFlight && typeof bot.stopBuild === 'function') {
             try { bot.stopBuild().catch(() => { /* builder's deadline still applies */ }) } catch (_) { /* best-effort stop */ }
           }
           delete ctx.home.ownerRequestedBuild
         }
-        if (ctx.farmBuild) delete ctx.farmBuild.deferredForCastle
+        if (next === 'farm' && ctx.farmBuild) delete ctx.farmBuild.deferredForCastle
         try { memory.save(bot, ctx) } catch (_) { /* memory best-effort */ }
       }
       return startWork(next) // a swarm helper's refusal line, else undefined
