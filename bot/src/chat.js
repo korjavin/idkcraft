@@ -18,6 +18,7 @@ const stepMod = require('./step')
 const worker = require('./worker')
 const castleMod = require('./behaviours/castle')
 const fleet = require('./fleet-castle')
+const { starterProbe } = require('./fleet-starter')
 const memory = require('./memory')
 const taskMod = require('./task')
 const llmOrders = require('./llm-orders')
@@ -982,7 +983,22 @@ function advanceFleetCastle(bot, ctx, p) {
         p.cursor.cache.clear()
         return
       }
-      anchor = fleet.publish(bot, p.ticket, { site: { ...result.site, y: live.y }, rot: result.rot, blueprintVersion: p.version })
+      // qxql.120: prefer a site with reachable first work; a measured no-work site is kept as a fallback.
+      const site = { ...result.site, y: live.y }
+      const probe = starterProbe(bot, site, result.rot, p.version)
+      console.log(`fleet starter ${probe.kind} at=${site.x},${site.y},${site.z} face=${probe.face || '-'} reads=${probe.reads}`)
+      if (probe.kind !== 'ready') {
+        const why = probe.kind === 'none' ? 'nostarter' : 'unloaded'
+        p.cursor.why[why] = (p.cursor.why[why] || 0) + 1
+        if (probe.kind === 'none' && !p.dry) p.dry = { site, rot: result.rot }
+        return
+      }
+      anchor = fleet.publish(bot, p.ticket, { site, rot: result.rot, blueprintVersion: p.version })
+    } else if (p.dry && !fleetSiteGuard(ctx, memory.personalSites(bot), p.dry.site, p.dry.rot, p.version) &&
+        !(p.dry.r = castleMod.siteEval(bot, p.dry.site, p.dry.rot, p.version, { strict: true })).why) {
+      const { site, rot, r } = p.dry
+      p.dry = null
+      anchor = fleet.publish(bot, p.ticket, { site: { ...site, y: r.y }, rot, blueprintVersion: p.version })
     } else if (p.front && !fleetSiteGuard(ctx, memory.personalSites(bot), p.front.site, p.front.rot, p.version) &&
         !(p.front.r = castleMod.siteEval(bot, p.front.site, p.front.rot, p.version, { strict: true })).why) {
       const { site, rot, r } = p.front
@@ -1057,6 +1073,7 @@ function startStandaloneCastleSearch(bot, ctx, now) {
 const SEARCH_WHY = {
   water: 'water', uneven: 'ground too uneven', built: "somebody's buildings",
   house: 'my house in the way', unloaded: "ground I can't see (not loaded)",
+  nostarter: 'no dry way in to start work',
 }
 
 // One tick of a castle site search (g0z.19): the found site becomes the
