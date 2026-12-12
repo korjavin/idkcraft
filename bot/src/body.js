@@ -378,7 +378,7 @@ function nearAnyCastle(bot, ctx) {
     // The house builder needs allowPlace for its batch whoever owns the
     // castle in range; approach walks between batches stay guarded (5g43
     // core-2: a peer-castle build ran the builder starved and stalled).
-    if (ctx && ctx.step === 'build' && ctx.buildCellsInFlight) return false
+    if (ctx && (ctx.step === 'build' || ctx.step === 'heal') && ctx.buildCellsInFlight) return false
     // h0lo.62: by the farm Baritone stepped over the fence on throwaway blocks
     // and left them; with no place it walks the gate (it opens gates itself).
     if (nearFarm(p, ctx)) return true

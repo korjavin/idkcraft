@@ -17,7 +17,7 @@ const reach = require('./reach')
 
 const SCAFFOLD = /^(dirt|coarse_dirt|cobblestone|cobbled_deepslate|netherrack|stone|andesite|diorite|granite|tuff|deepslate|[a-z_]+_planks)$/
 // Steps whose placements are the work itself (blueprints, fills, torches, chests).
-const BUILD_STEPS = new Set(['castle', 'build', 'farmbuild', 'flat', 'fun', 'light', 'beds', 'sitebed', 'stockpile'])
+const BUILD_STEPS = new Set(['castle', 'build', 'farmbuild', 'flat', 'fun', 'light', 'beds', 'sitebed', 'stockpile', 'heal'])
 const MAX = 500
 const LEFT_MS = 30 * 1000 // left behind: due once this old and the bot walked off
 const LEFT_DIST = 5

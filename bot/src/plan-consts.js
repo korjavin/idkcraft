@@ -4,7 +4,7 @@
 // (idkcraft-oqul.5): moved here so goal-options needs no task.js and the
 // task loop needs no goal.js for them. Re-exported from the old modules.
 
-const STEP_ORDER = ['stay', 'gohome', 'shelter', 'gocastle', 'castlefetch', 'castle', 'bank', 'sitebed', 'craft', 'equip', 'build', 'beds', 'light', 'farmbuild', 'gather', 'deliver', 'stockpile', 'gear', 'forage', 'reforest', 'farm', 'tidy', 'explore', 'rest']
+const STEP_ORDER = ['stay', 'gohome', 'shelter', 'gocastle', 'castlefetch', 'castle', 'bank', 'sitebed', 'craft', 'equip', 'build', 'beds', 'light', 'farmbuild', 'gather', 'deliver', 'stockpile', 'gear', 'forage', 'reforest', 'farm', 'tidy', 'heal', 'explore', 'rest']
 // Watchdog question language (NOT the tick path: ASK_INSTRUCTIONS and
 // goalText() stay untouched — the facts-text diff IS the decision
 // cadence). Short clauses in the STEP_CRITERIA style.
@@ -30,6 +30,7 @@ const STEP_EFFECT_TEXT = {
   stockpile: 'places a chest and banks the surplus items',
   gear: 'forges better tools',
   tidy: 'digs back the temporary blocks this bot left (pillars, bridges, step blocks) — tidies the map, items to the pack',
+  heal: 'fills own dig pits and creeper craters nearby with spare pack blocks, top layer matching the ground — mends the map',
   forage: 'walks to a remembered find and digs it',
   reforest: 'beats nearby leaves and banks the dropped saplings for later planting',
   farmbuild: 'builds the farm — barn, fenced pen and a watered field — near the castle or home, then lures animals into the pen with their food',

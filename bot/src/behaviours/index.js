@@ -46,6 +46,7 @@ const BEHAVIOURS = {
   chestSearch: require('./chestsearch'),
   reforest: require('./reforest'),
   tidy: require('./tidy'),
+  heal: require('./heal'),
   farm: require('./farm'),
   farmbuild: require('./farmbuild'),
   deliver: require('./deliver'),

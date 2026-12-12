@@ -1,0 +1,127 @@
+'use strict'
+
+// idkcraft-mhv0.2: heal step fills due scar-ledger cells via bot.buildCells.
+const { test, beforeEach } = require('node:test')
+const assert = require('node:assert/strict')
+const Vec3 = require('vec3')
+const heal = require('../src/behaviours/heal')
+
+const OLD = -10 * 60 * 1000 // ledgered long ago: due
+
+function world({ pack = { dirt: 20, cobblestone: 40 } } = {}) {
+  const blocks = new Map()
+  const k = (x, y, z) => `${x},${y},${z}`
+  const at = (p) => {
+    const x = Math.floor(p.x); const y = Math.floor(p.y); const z = Math.floor(p.z)
+    const name = blocks.get(k(x, y, z)) || (y < 63 ? 'stone' : y === 63 ? 'grass_block' : 'air')
+    return { name, position: new Vec3(x, y, z), boundingBox: /air|torch|water/.test(name) ? 'empty' : 'block' }
+  }
+  const inv = { ...pack }
+  const chats = []
+  const batches = []
+  const bot = {
+    username: 'HealBot',
+    entity: { position: new Vec3(20.5, 64, 20.5) },
+    game: { dimension: 'overworld' },
+    players: {},
+    entities: {},
+    blockAt: at,
+    chat: (m) => chats.push(m),
+    inventory: { items: () => Object.entries(inv).filter(([, c]) => c > 0).map(([name, count]) => ({ name, count })) },
+    buildCells: (name, o, cells) => {
+      batches.push(cells.map((c) => ({ y: o.y + c.dy, block: c.block })))
+      for (const c of cells) {
+        if (!(inv[c.block] > 0)) continue
+        inv[c.block]--
+        blocks.set(k(o.x + c.dx, o.y + c.dy, o.z + c.dz), c.block)
+      }
+      return Promise.resolve({ placed: cells.length, missing: 0 })
+    },
+  }
+  // 3x3x2 pit at x,z 0..2, y 62..63, ledgered.
+  const scars = []
+  for (let x = 0; x < 3; x++) for (let z = 0; z < 3; z++) for (const y of [62, 63]) {
+    blocks.set(k(x, y, z), 'air')
+    scars.push({ x, y, z, dim: 'overworld', name: y === 63 ? 'grass_block' : 'stone', cause: 'dig', t: Date.now() + OLD })
+  }
+  const ctx = { scars, stepGen: 1 }
+  return { bot, ctx, blocks, inv, chats, batches, k }
+}
+
+const day = { time: 'day' }
+const tick = async (w) => { heal(w.bot, w.ctx); await new Promise((r) => setImmediate(r)) }
+
+beforeEach(() => heal._reset())
+
+test('a ledgered 3x3x2 pit is filled bottom-up, top layer dirt, entries dropped, one chat, step done', async () => {
+  const w = world()
+  assert.equal(heal.healFeasible(day, w.bot, w.ctx), true)
+  for (let i = 0; i < 5 && w.ctx.stepStatus !== 'done'; i++) await tick(w)
+  assert.equal(w.ctx.stepStatus, 'done')
+  assert.equal(w.ctx.scars.length, 0)
+  for (let x = 0; x < 3; x++) for (let z = 0; z < 3; z++) {
+    assert.equal(w.blocks.get(w.k(x, 62, z)), 'cobblestone')
+    assert.equal(w.blocks.get(w.k(x, 63, z)), 'dirt')
+  }
+  const ys = w.batches[0].map((c) => c.y)
+  assert.deepEqual(ys, [...ys].sort((a, b) => a - b))
+  assert.deepEqual(w.chats, ['on my own: filling holes near the castle'])
+  heal(w.bot, w.ctx) // further heal steps never chat again
+  assert.equal(w.chats.length, 1)
+})
+
+test('no spare stock -> infeasible', () => {
+  const w = world({ pack: { dirt: 8, cobblestone: 10 } }) // under the reserves
+  assert.equal(heal.healWhy(day, w.bot, w.ctx), 'heal: no fill blocks')
+})
+
+test('v1 body and night are infeasible', () => {
+  const w = world()
+  assert.equal(heal.healFeasible({ time: 'night' }, w.bot, w.ctx), false)
+  delete w.bot.buildCells
+  assert.equal(heal.healFeasible(day, w.bot, w.ctx), false)
+})
+
+test('castle order active -> infeasible', () => {
+  const w = world()
+  const explore = require('../src/behaviours/explore')
+  const orig = explore.castleActive
+  explore.castleActive = () => true
+  try {
+    assert.equal(heal.healWhy(day, w.bot, w.ctx), 'heal: castle comes first')
+  } finally {
+    explore.castleActive = orig
+  }
+})
+
+test('cells turned into a chest, torch or water drop out, never filled', async () => {
+  const w = world()
+  w.blocks.set(w.k(0, 62, 0), 'torch')
+  w.blocks.set(w.k(1, 62, 0), 'water')
+  w.blocks.set(w.k(2, 62, 2), 'chest')
+  await tick(w)
+  const left = new Set(w.ctx.scars.map((e) => `${e.x},${e.y},${e.z}`))
+  for (const c of ['0,62,0', '1,62,0', '2,62,2']) assert.equal(left.has(c), false)
+  assert.equal(w.blocks.get(w.k(0, 62, 0)), 'torch')
+  assert.equal(w.blocks.get(w.k(2, 62, 2)), 'chest')
+  // the chest is a structure marker: its neighbours drop out too, unfilled
+  assert.equal(w.blocks.get(w.k(1, 63, 1)), 'air')
+})
+
+test('top cells wait when no dirt; lower cells still filled', async () => {
+  const w = world({ pack: { cobblestone: 40 } })
+  for (let i = 0; i < 5 && w.ctx.stepStatus !== 'done'; i++) await tick(w)
+  assert.equal(w.ctx.stepStatus, 'done')
+  assert.equal(w.blocks.get(w.k(1, 62, 1)), 'cobblestone')
+  assert.equal(w.blocks.get(w.k(1, 63, 1)), 'air')
+  assert.equal(w.ctx.scars.length, 9)
+  assert.ok(w.ctx.scars.every((e) => e.y === 63))
+})
+
+test('the placement budget ends the step', async () => {
+  const w = world()
+  w.ctx.heal = { gen: 1, t0: Date.now(), placed: heal.MAX_PLACED, why: null, ended: false }
+  await tick(w)
+  assert.equal(w.ctx.stepStatus, 'done')
+  assert.equal(w.batches.length, 0)
+})
