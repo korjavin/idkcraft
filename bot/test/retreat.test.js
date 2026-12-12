@@ -330,6 +330,22 @@ describe('retreat chain', () => {
     assert.notEqual(ctx.recovery, old)
     assert.equal(ctx.recovery.status, 'running')
   })
+
+  it('releases an abandoned retreat pillar while retaining a pillar adopted by stuck recovery', async () => {
+    const bot = fieldBot({ items: [{ name: 'dirt', count: 5 }] })
+    const state = { ...STATE, hostile_distance: 6.7 }
+    for (const stuck of [null, { cause: 'test-adoption' }]) {
+      const ctx = freshCtx()
+      assert.equal((await chooseRetreat(null, bot, ctx, state)).action, 'pillar')
+      const rec = ctx.recovery
+      ctx.retreat = null // another dispatch takes ownership
+      ctx.stuck = stuck
+      assert.equal(latchedAction(ctx), null)
+      assert.equal(ctx.recovery, stuck ? rec : null)
+      if (stuck) assert.equal(await chooseRetreat(null, bot, ctx, state), null)
+      assert.equal(ctx.recovery, stuck ? rec : null)
+    }
+  })
 })
 
 describe('retreat behaviours', () => {

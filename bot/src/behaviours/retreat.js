@@ -59,16 +59,28 @@ const RETREAT_TURNS = [[1, 0], [0, 1], [0, -1]]
 // and in goal.decide alike. 5 ticks at the 1 s reflex rate. A failed
 // leg clears it (re-ask pillar/gohome, never hold a dead leg).
 const RETREAT_HOLD_MS = 5000
+function pillarRecovery(rec) {
+  return rec?.action === 'pillar_up' || rec?.action === 'dig_pillar'
+}
 function ownsPillar(ctx) {
   const rec = ctx?.recovery
-  return ctx?.retreat?.action === 'pillar' && rec?.retreatOwner === ctx.retreat &&
-    (rec.action === 'pillar_up' || rec.action === 'dig_pillar')
+  return ctx?.retreat?.action === 'pillar' && pillarRecovery(rec) && rec.retreatOwner === ctx.retreat
 }
 function livePillar(ctx) {
   return ownsPillar(ctx) && (ctx.recovery.status === 'running' || ctx.recovery.status === 'starting')
 }
 function clearPillarLatch(ctx) {
   if (ctx.retreatLatch?.action === 'pillar') ctx.retreatLatch = null
+}
+function releaseAbandonedPillar(ctx) {
+  const rec = ctx?.recovery
+  // The ticker drops retreat ownership when another leg takes the body.
+  // A stuck flow can adopt that pillar, but an abandoned record would
+  // otherwise leave stuck detection suspended while nobody drives it.
+  if (pillarRecovery(rec) && rec.retreatOwner && rec.retreatOwner !== ctx.retreat && !ctx.stuck) {
+    ctx.recovery = null
+    clearPillarLatch(ctx)
+  }
 }
 function latchRetreat(ctx, action, now = Date.now()) {
   try {
@@ -77,6 +89,7 @@ function latchRetreat(ctx, action, now = Date.now()) {
 }
 function latchedAction(ctx, now = Date.now()) {
   try {
+    releaseAbandonedPillar(ctx)
     const l = ctx && ctx.retreatLatch
     if (l && typeof l.action === 'string' && typeof l.until === 'number' && now < l.until &&
         (l.action !== 'pillar' || livePillar(ctx))) return l.action
@@ -194,6 +207,7 @@ function beginPillar(ctx, source, model, action = 'pillar_up') {
 
 function pick(bot, ctx, action, source, model) {
   ctx.retreat = { action, source, model }
+  releaseAbandonedPillar(ctx)
   ctx.retreatFailed = null
   // Hysteresis latches low-hp picks only (vmzq.49): the healthy
   // under-fire leg (0ay) keys off fresh hurt, never a hold — latching
@@ -221,6 +235,7 @@ function pick(bot, ctx, action, source, model) {
 // re-asking — model calls cost, and every answer already stands.
 async function chooseRetreat(brain, bot, ctx, state, now = Date.now()) {
   const endedPillar = (ctx?.retreat?.action === 'pillar' || ctx?.retreatLatch?.action === 'pillar') && !livePillar(ctx)
+  releaseAbandonedPillar(ctx)
   if (endedPillar) {
     if (ctx.retreat?.action === 'pillar') { pillar(bot, ctx); ctx.retreat = null }
     clearPillarLatch(ctx)
@@ -425,7 +440,10 @@ function digin(bot, ctx) {
 // restart the prim and overwrite the verdict with a fresh 'running'.
 function pillar(bot, ctx) {
   if ((ctx.retreat?.action === 'pillar' || ctx.retreatLatch?.action === 'pillar') && !ownsPillar(ctx)) {
-    if ((!ctx.step || ctx.step === 'pillar') && !isFinished(ctx.stepStatus)) stepFailed(ctx, 'pillar-no-recovery')
+    if ((!ctx.step || ctx.step === 'pillar') && !isFinished(ctx.stepStatus)) {
+      stepFailed(ctx, 'pillar-no-recovery')
+      ctx.retreatFailed = 'pillar'
+    }
     clearPillarLatch(ctx)
     return
   }
