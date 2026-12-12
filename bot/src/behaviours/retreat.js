@@ -62,6 +62,9 @@ const RETREAT_HOLD_MS = 5000
 function pillarRecovery(rec) {
   return rec?.action === 'pillar_up' || rec?.action === 'dig_pillar'
 }
+function pillarInFlight(rec) {
+  return rec.st?.placeInFlight || rec.st?.digInFlight
+}
 function ownsPillar(ctx) {
   const rec = ctx?.recovery
   return ctx?.retreat?.action === 'pillar' && pillarRecovery(rec) && rec.retreatOwner === ctx.retreat
@@ -77,7 +80,7 @@ function releaseAbandonedPillar(ctx) {
   // The ticker drops retreat ownership when another leg takes the body.
   // A stuck flow can adopt that pillar, but an abandoned record would
   // otherwise leave stuck detection suspended while nobody drives it.
-  if (pillarRecovery(rec) && rec.retreatOwner && rec.retreatOwner !== ctx.retreat && !ctx.stuck) {
+  if (pillarRecovery(rec) && rec.retreatOwner && rec.retreatOwner !== ctx.retreat && !ctx.stuck && !pillarInFlight(rec)) {
     ctx.recovery = null
     clearPillarLatch(ctx)
   }
@@ -157,7 +160,7 @@ function feasibleRetreat(bot, ctx, state) {
   // Keep a live shelter or stuck primitive under its current owner. An
   // abandoned retreat or a terminal record outside a stuck flow can yield.
   const rec = ctx?.recovery
-  const pillarAvailable = !rec || (!ctx.stuck && (rec.retreatOwner || isFinished(rec.status)))
+  const pillarAvailable = !rec || (!ctx.stuck && !pillarInFlight(rec) && (rec.retreatOwner || isFinished(rec.status)))
   if (pillarAvailable && (f.scaffold || 0) > 0 && !(ctx && ctx.strandedBackoffUntil > Date.now()) && (!f.headBlocked || (f.digPillar && !f.headDeny && !f.lavaNear && !f.water))) out.push('pillar')
   const home = ctx && ctx.home
   if (home && home.built && home.site && typeof home.site.x === 'number') {
@@ -247,7 +250,7 @@ async function chooseRetreat(brain, bot, ctx, state, now = Date.now()) {
     ctx.retreat = null
     ctx.retreatLatch = null // vmzq.49: a failed leg re-asks, never holds
   }
-  if (ctx && ctx.retreat && ctx.retreat.action && ctx.stepStatus === 'running') {
+  if (ctx?.retreat?.action && (ctx.stepStatus === 'running' || livePillar(ctx))) {
     // Low-hp only (vmzq.49, the pick gate above): a healed leg drains.
     const runHp = state && typeof state.bot_health === 'number' ? state.bot_health : NaN
     if (Number.isNaN(runHp) || runHp < 6) latchRetreat(ctx, ctx.retreat.action, now) // danger persists: hold past this sighting

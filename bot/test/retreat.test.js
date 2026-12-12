@@ -292,6 +292,9 @@ describe('retreat chain', () => {
       assert.equal((await chooseRetreat(null, bot, ctx, state)).action, 'pillar')
       assert.equal(ctx.recovery, first)
     }
+    ctx.stepStatus = 'done' // the live owned primitive is the source of truth
+    assert.equal((await chooseRetreat(null, bot, ctx, state)).action, 'pillar')
+    assert.equal(ctx.recovery, first)
     first.status = 'done' // the chooser can see completion before the wrapper
     assert.equal(latchedAction(ctx), null)
     assert.equal((await chooseRetreat(null, bot, ctx, state)).source, 'only-option')
@@ -344,6 +347,24 @@ describe('retreat chain', () => {
       assert.equal(ctx.recovery, stuck ? rec : null)
       if (stuck) assert.equal(await chooseRetreat(null, bot, ctx, state), null)
       assert.equal(ctx.recovery, stuck ? rec : null)
+    }
+  })
+
+  it('lets an abandoned pillar interaction settle before a replacement starts', async () => {
+    const bot = fieldBot({ items: [{ name: 'dirt', count: 5 }] })
+    const state = { ...STATE, hostile_distance: 6.7 }
+    for (const inFlight of ['digInFlight', 'placeInFlight']) {
+      const ctx = freshCtx()
+      assert.equal((await chooseRetreat(null, bot, ctx, state)).action, 'pillar')
+      const rec = ctx.recovery
+      ctx.retreat = null
+      rec.st = { [inFlight]: true }
+      assert.equal(latchedAction(ctx), null)
+      assert.equal(await chooseRetreat(null, bot, ctx, state), null)
+      assert.equal(ctx.recovery, rec)
+      rec.st[inFlight] = false
+      assert.equal((await chooseRetreat(null, bot, ctx, state)).action, 'pillar')
+      assert.notEqual(ctx.recovery, rec)
     }
   })
 })
