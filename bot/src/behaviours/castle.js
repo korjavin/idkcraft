@@ -2800,7 +2800,10 @@ function litterTargets(bot, ctx, st, now) {
       for (const o of litterSlice(bot, ctx, st, c.next, w, d)) { o.slice = c.next; c.acc.push(o) }
       c.next++
       if (c.next > last) { litterRate(c, c.acc, now)
-        const sig = c.acc.map((o) => `${o.x},${o.y},${o.z}`).join(';')
+        // The scan tally is in the key: a chunk loading in the apron changes it
+        // (unreadable cells are skipped, so the list alone reads as clear).
+        const t0 = ctx.castleScan
+        const sig = (t0 ? `${t0.cand}:${fmtCounts(t0.mats)}|` : '') + c.acc.map((o) => `${o.x},${o.y},${o.z}`).join(';')
         c.wait = sig === c.sig ? Math.min((c.wait || FULL_RESCAN_MS) * 2, 8 * FULL_RESCAN_MS) : FULL_RESCAN_MS
         c.sig = sig
         c.list = c.acc; c.acc = []; if (c.list.length) console.log(`castle sweep scaffold=${c.list.length}`)

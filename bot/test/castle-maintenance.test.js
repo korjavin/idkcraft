@@ -263,10 +263,14 @@ describe('castle maintenance (owner 2026-11-17)', () => {
     try {
       tickFor(0, 9 * 60 * 1000)
       assert.ok(lines <= 4, `9 min held: ${lines} scans (was ~18)`)
-      set.set(key(SITE.x - 20, SITE.y, SITE.z + 5), 'cobblestone') // world changed
+      assert.ok(ctx.castleLitter.wait > castle.FULL_RESCAN_MS, 'backed off')
+      set.set(key(SITE.x - 5, SITE.y + 8, SITE.z - 5), 'cobblestone') // world changed inside the apron
+      const sig = ctx.castleLitter.sig
       lines = 0
-      tickFor(9 * 60 * 1000, 5 * 60 * 1000)
-      assert.ok(ctx.castleLitter.wait > 0 && lines >= 1, 'still rescans after backoff')
+      let t = 9 * 60 * 1000
+      while (ctx.castleLitter.sig === sig && t < 20 * 60 * 1000) { castle.litterTargets(bot, ctx, st, t); t += 1000 }
+      assert.ok(lines >= 1, 'rescans after backoff')
+      assert.equal(ctx.castleLitter.wait, castle.FULL_RESCAN_MS, 'a changed pass resets the wait')
     } finally { console.log = log }
   })
 
