@@ -15,6 +15,7 @@ const air = new Set(['air', 'cave_air', 'void_air'])
 const key = p => `${p.x},${p.y},${p.z}`
 const count = (bot, name) => countItems(bot, n => n === name)
 const sides = [[1, 0], [-1, 0], [0, 1], [0, -1]]
+const adjacent = [...sides.map(([x, z]) => [x, 0, z]), [0, 1, 0], [0, -1, 0]]
 
 function floor(bot, p) {
   const b = bot.blockAt(p.offset(0, -1, 0))
@@ -22,6 +23,12 @@ function floor(bot, p) {
 }
 
 function safeSite(bot, ctx, p) {
+  // An outlet may stop firing before the obstruction is investigated.
+  // Exclude dispensers both at source appearance and at dispatch.
+  for (const offset of adjacent) {
+    const b = bot.blockAt(p.offset(...offset))
+    if (!b || b.name === 'dispenser') return false
+  }
   return !['farm', 'farmbuild', 'build'].includes(ctx.step) &&
     !farm.inFieldAt(ctx.farmBuild, p) && !farm.protects(ctx.farmBuild, p, 'water') &&
     !inHouseFootprint(ctx.home, p) && !reserved(bot, p) &&
@@ -83,17 +90,22 @@ function install(bot, ctx) {
   })
 }
 
-// Batch floors: only scoop a uniquely paired new source and selected-hand
-// transition. Let the whole multi-slot diff settle so swaps fail closed.
+// The floor never proves who poured. Pair a unique new source and selected
+// hand transition, letting the whole multi-slot diff settle to rule out swaps.
 function spilled(bot, ctx, r) {
-  if (stepGen(ctx) !== r.gen || ctx.recovery || Date.now() - r.at < 1000) return false
+  if (stepGen(ctx) !== r.gen || (!r.support && ctx.recovery) || Date.now() - r.at <= 1000) return false
+  if (r.confirmed) return true
   const state = spills.get(bot)
   if (state.droppedAt >= r.at - 1000) return false
   const events = state.recent.filter(e => Math.abs(e.at - r.at) <= 1000)
   const hand = events.find(e => e.poured)
-  return events.length === 2 && events.some(e => e.source === r) && hand &&
+  const confirmed = events.length === 2 && events.some(e => e.source === r) && hand &&
     Math.abs(hand.at - r.at) <= 500 && hand.gen === r.gen && hand.dimension === r.dimension &&
     count(bot, 'water_bucket') === hand.full && count(bot, 'bucket') === hand.empty
+  // Once confirmed on our own support, the empty bucket can be stored
+  // before recovery. Never relax the stricter batch-floor inventory guard.
+  if (confirmed && r.support) r.confirmed = true
+  return confirmed
 }
 
 // Falling water needs an upstream cell directly above. Horizontal flow
@@ -142,7 +154,8 @@ function allowed(bot, ctx, r, target, fill) {
     if (spills.get(bot).supports.get(key(support.position)) !== r.support ||
         r.support.column.deref() !== r.column.deref() || r.support.dimension !== r.dimension ||
         !isOwnPlaced(ctx, support) || ctx.placedNames?.get(key(support.position)) !== support.name) return false
-  } else if (fill || !ctx.castle?.site || !castle.yardRing(ctx.castle, p) || !spilled(bot, ctx, r)) return false
+  } else if (fill || !ctx.castle?.site || !castle.yardRing(ctx.castle, p)) return false
+  if (!spilled(bot, ctx, r)) return false
   if (fill && (bot.entity.position.distanceTo(p.offset(0.5, 0, 0.5)) < 1.5 ||
       !['dirt', 'cobblestone', 'cobbled_deepslate'].includes(support.name))) return false
   return !castle.anyCastle(ctx, (c, own) => {
@@ -176,6 +189,10 @@ function bucketRecipe(bot, ctx) {
 function clear(bot, ctx, rec = null) {
   const list = spills.get(bot)?.list
   if (!list?.size || ctx.placeInFlight || ctx.craftInFlight || !ready(bot, ctx, rec)) return false
+  for (const r of list.values()) {
+    if (r.until <= Date.now()) list.delete(key(r.p))
+    else if (r.support && !r.confirmed && r.dimension === bot.game?.dimension) spilled(bot, ctx, r)
+  }
   const obstacle = () => rec ? bot.entity.position.floored() : wetTarget(bot)
   const target = obstacle()
   const p = target && source(bot, target)
