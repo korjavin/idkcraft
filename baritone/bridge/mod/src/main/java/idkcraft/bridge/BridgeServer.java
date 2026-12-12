@@ -460,6 +460,18 @@ public final class BridgeServer {
 
     // ---- Baritone events (client thread for ticks, any thread for path) ----
 
+    void finishPath(String status) {
+        if (status == null || currentId <= 0 || terminalReceived) {
+            return;
+        }
+        terminalReceived = true;
+        last = status;
+        JsonObject p = new JsonObject();
+        p.addProperty("id", currentId);
+        p.addProperty("status", status);
+        push("baritone.event", p);
+    }
+
     private final class Events implements AbstractGameEventListener {
         @Override
         public void onPostTick(TickEvent event) {
@@ -502,15 +514,7 @@ public final class BridgeServer {
                 case CANCELED -> canceledStatus();
                 default -> null;
             };
-            if (status == null || currentId <= 0 || terminalReceived) {
-                return;
-            }
-            terminalReceived = true;
-            last = status;
-            JsonObject p = new JsonObject();
-            p.addProperty("id", currentId);
-            p.addProperty("status", status);
-            push("baritone.event", p);
+            finishPath(status);
         }
 
         @Override

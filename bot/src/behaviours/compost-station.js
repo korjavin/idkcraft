@@ -9,7 +9,8 @@ const stance = require('../fleet-stone-stance')
 const { stepGen } = require('../step')
 const { storageSupport } = require('./field-storage')
 const { INTERACT_REACH, invItems } = require('./packroom')
-const { CLEAR_FLORA, isOwnComposter, isOwnStoragePlacement } = require('./util')
+const { CLEAR_FLORA, NATURAL_SOLID, inHouseFootprint, isOwnComposter, isOwnStoragePlacement } = require('./util')
+const { blocksAccess } = require('./placesafe')
 const { active, hasOrganicSurplus, plain, prepareComposting } = require('./compost')
 
 const AIR = new Set(['air', 'cave_air', 'void_air'])
@@ -30,13 +31,14 @@ function bankBlock(bot, p) {
 
 function stationSpace(bot, ctx, st, at) {
   const castle = require('./castle')
-  if (castle.onDoorPath(st, at.x, at.z)) return false
+  if (st && castle.onDoorPath(st, at.x, at.z)) return false
   const p = bot.entity.position.floored()
   const feet = bot.blockAt(p)
   const covered = CLEAR_FLORA.has(feet?.name) && feet.boundingBox === 'empty' && feet.shapes?.length === 0 &&
     String(feet.getProperties?.()?.waterlogged) !== 'true'
   if (!dry(bot.blockAt(p.minus(UP))) || (!AIR.has(feet?.name) && !covered) ||
       !AIR.has(bot.blockAt(p.plus(UP))?.name)) return false
+  if (!st) return true
   const access = walls.snapshot(bot, st), permit = caps.read(bot, st)
   if (access.error || permit?.error) return false
   const reserved = q => access.reserved.has(xyz(q)) || permit?.columns.has(`${q.x},${q.z}`)
@@ -44,9 +46,24 @@ function stationSpace(bot, ctx, st, at) {
     !castle.savedEstateDeny(bot, ctx, at, {})
 }
 
+// Only use spare utility cells in the residence plan. Field storage
+// deliberately excludes the entire house, including its utility cells.
+function homeSupport(bot, ctx, at) {
+  const home = ctx.home
+  if (!home?.built || !home.site || home.kind === 'castle' || !inHouseFootprint(home, at) ||
+      blueprint.anyCastle(ctx, c => blueprint.inFootprint(c, at))) return null
+  const r = require('../residence').of(home)
+  const matches = s => vec(home.site).offset(s.dx, s.dy ?? 0, s.dz).equals(at)
+  if (!r.chest(home).some(matches) || r.lights(home).some(matches) ||
+      blocksAccess(bot, at.x, at.y, at.z) || !AIR.has(bot.blockAt(at)?.name) ||
+      !AIR.has(bot.blockAt(at.plus(UP))?.name)) return null
+  const floor = bot.blockAt(at.minus(UP))
+  return NATURAL_SOLID.has(floor?.name) ? floor : null
+}
+
 function placement(bot, ctx, st, at) {
   if (!near(bot, at)) return null
-  const floor = storageSupport(bot, ctx, at)
+  const floor = st ? storageSupport(bot, ctx, at) : homeSupport(bot, ctx, at)
   if (!dry(floor) || !stance.seesFace(bot, bot.entity.position, at.minus(UP), UP) || !stationSpace(bot, ctx, st, at)) return null
   const flat = require('./flat')
   if ([at, at.plus(UP)].some(q => flat.threatenedSelf(bot, q.x, q.y, q.z) ||
@@ -86,16 +103,21 @@ function funding(bot, ctx, planOf) {
 
 async function provision(bot, ctx, st, bank, at, floor, previous, planOf, plan, gen) {
   attempted.set(ctx, gen)
-  const record = records.claim(bot, st, previous, {
-    bank: bank.position, bankState: bank.stateId, at, floorState: floor.stateId,
-  })
+  const proposal = { bank: bank.position, bankState: bank.stateId, at, floorState: floor.stateId }
+  const shared = !!st?.fleetId
+  const record = shared ? records.claim(bot, st, previous, proposal) : proposal
   if (!record) return
   const pose = bot.entity.position.clone()
+  const home = ctx.home
   let sent = false
-  const allowed = () => ctx.stockpileInFlight && active(bot, ctx, gen) && ctx.castle === st &&
+  const allowed = () => ctx.stockpileInFlight && active(bot, ctx, gen) &&
+    (st ? ctx.castle === st && !st.parked && (shared || records.same(st.siteChest, bank.position))
+      : ctx.home === home && records.same(home.chest, bank.position)) &&
     bot.entity.position.distanceTo(pose) < 0.1 && hasOrganicSurplus(bot, planOf(bot, ctx)) &&
     bankBlock(bot, bank.position)?.stateId === record.bankState &&
-    placement(bot, ctx, st, at)?.stateId === record.floorState && !!records.pending(bot, st, record)
+    isOwnStoragePlacement(bot, ctx, bot.blockAt(bank.position)) &&
+    placement(bot, ctx, st, at)?.stateId === record.floorState &&
+    (shared ? !!records.pending(bot, st, record) : localSpace(bot, ctx, st, bank.position))
   const carried = () => invItems(bot).find(item => item.name === 'composter' && plain(item))
   const available = name => Math.min(materials(bot, name),
     planOf(bot, ctx).filter(item => item.name === name).reduce((sum, item) => sum + item.count, 0))
@@ -127,21 +149,45 @@ async function provision(bot, ctx, st, bank, at, floor, previous, planOf, plan, 
       sent = true
       return true
     } })
-    if (sent && isOwnComposter(bot, ctx, bot.blockAt(at)) && records.finish(bot, st, record, 'placed')) {
+    if (sent && isOwnComposter(bot, ctx, bot.blockAt(at)) && (!shared || records.finish(bot, st, record, 'placed'))) {
       console.log('compost station confirmed')
     }
   } catch (_) { /* release only an unsent click; ambiguous placement stays pending */ } finally {
-    if (!sent) records.finish(bot, st, record, 'cancelled')
+    if (shared && !sent) records.finish(bot, st, record, 'cancelled')
   }
 }
 
+function candidates(ctx, st, bank) {
+  if (st) return OFFSETS.map(([x, z]) => bank.offset(x, 0, z))
+  const home = ctx.home
+  return require('../residence').of(home).chest(home).map(s => vec(home.site).offset(s.dx, s.dy, s.dz))
+}
+
+function localSpace(bot, ctx, st, bank) {
+  return candidates(ctx, st, bank).every(p => {
+    const b = bot.blockAt(p)
+    return b && b.name !== 'composter'
+  })
+}
+
 function prepareSharedCompost(bot, ctx, bankAt, planOf) {
-  const gen = stepGen(ctx), st = ctx.castle
-  if (!st?.fleetId || !active(bot, ctx, gen) || typeof bot.canSeeBlock !== 'function') return null
+  const gen = stepGen(ctx)
+  if (!active(bot, ctx, gen) || typeof bot.canSeeBlock !== 'function') return null
   const bank = vec(bankAt)
-  if (!blueprint.onSite(st, bank, 16, 8)) return null
-  const b = bankBlock(bot, bank), state = records.snapshot(bot, st)
+  const homeBank = ctx.home?.built && ctx.home.site && ctx.home.kind !== 'castle' && records.same(ctx.home.chest, bank)
+  const st = homeBank ? null : ctx.castle
+  if (!homeBank && (!st?.site || st.parked || !blueprint.onSite(st, bank, 16, 8))) return null
+  if (st && !st.fleetId && !records.same(st.siteChest, bank)) return null
+  const b = bankBlock(bot, bank), state = st?.fleetId ? records.snapshot(bot, st) : {}
   if (!b || state.error) return null
+  if (!st?.fleetId && !localSpace(bot, ctx, st, bank)) {
+    if (!st) return null // home reuse already ran at stockpile entry
+    const at = candidates(ctx, st, bank).find(p => isOwnComposter(bot, ctx, bot.blockAt(p)))
+    const allowed = p => ctx.castle === st && !st.parked && records.same(st.siteChest, bank) &&
+      isOwnStoragePlacement(bot, ctx, bankBlock(bot, bank)) && isOwnComposter(bot, ctx, bot.blockAt(p)) &&
+      stationSpace(bot, ctx, st, p)
+    return at && prepareComposting(bot, ctx, planOf, { at, allowed })
+  }
   let last = state.last
   if (last?.status === 'pending') {
     records.expire(bot, st, last)
@@ -168,7 +214,7 @@ function prepareSharedCompost(bot, ctx, bankAt, planOf) {
   }
   if (attempted.get(ctx) === gen || !isOwnStoragePlacement(bot, ctx, b) || !hasOrganicSurplus(bot, planOf(bot, ctx)) ||
       typeof bot.placeBlock !== 'function' || typeof bot.equip !== 'function') return null
-  const target = OFFSETS.map(([x, z]) => bank.offset(x, 0, z)).find(p => placement(bot, ctx, st, p))
+  const target = candidates(ctx, st, bank).find(p => placement(bot, ctx, st, p))
   if (!target) return null
   const carried = invItems(bot).some(item => item.name === 'composter' && plain(item))
   const plan = carried ? null : funding(bot, ctx, planOf)
