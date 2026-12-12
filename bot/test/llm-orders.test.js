@@ -2072,6 +2072,67 @@ describe('llm orders: satisfied/infeasible steps never stop the plan (h0lo.71)',
     assert.deepEqual(bot.lines, [])
   })
 
+  it('a second hostile return releases autonomous stockpile to productive work (h0lo.134)', (t) => {
+    const body = process.env.BOT_BODY
+    t.after(() => { if (body === undefined) delete process.env.BOT_BODY; else process.env.BOT_BODY = body })
+    process.env.BOT_BODY = 'baritone'
+    const facts = goal.goalFacts
+    t.mock.method(goal, 'goalFacts', (b, c) => ({ ...facts(b, c), home: 'built', chest: 'yes', surplus: 'yes' }))
+    goal.MENU.light.feasible = () => true
+    const bot = mockBot()
+    // Mineflayer Bot.time.timeOfDay (docs/api.md), as read by site.timeWord.
+    bot.time = { timeOfDay: 1000 }
+    const ctx = { work: true, llmChooseEp: { tried: [] } }
+    const interrupt = (why, seen = true) => {
+      assert.equal(ctx.taskPlanStep, 'stockpile')
+      if (seen) {
+        ctx.taskPlanStep = null
+        ctx.step = 'stockpile'
+        ctx.stepStatus = 'running'
+        nextStepGen(ctx)
+        llmOrders.tick(bot, ctx)
+        assert.ok(ctx.llmOrder.cur.seen)
+      }
+      ctx.step = 'gohome'
+      ctx.stepStatus = 'running'
+      ctx.stepPick = { step: ctx.step, source: 'survival', why }
+      nextStepGen(ctx)
+      for (let i = 0; i < 4; i++) {
+        llmOrders.tick(bot, ctx)
+        assert.equal(ctx.taskPlanStep, null)
+        assert.equal(ctx.taskPlanArgs, null)
+        assert.equal(ctx.llmOrder.i, 0)
+      }
+      stepDone(ctx)
+      llmOrders.tick(bot, ctx)
+    }
+    chooser(bot, ctx, [{ step: 'stockpile' }, { step: 'light' }])
+    llmOrders.tick(bot, ctx)
+    interrupt('hostiles', false)
+    interrupt('early-dusk')
+    interrupt('hostiles')
+    interrupt('hostiles')
+    assert.equal(ctx.taskPlanStep, 'light')
+    assert.equal(ctx.taskPlanArgs.step, 'light')
+    assert.equal(ctx.llmOrder.doneN, 0)
+    assert.equal(ctx.llmOrder.failN, 1)
+    runDone(bot, ctx, 'light')
+    llmOrders.tick(bot, ctx)
+    assert.equal(ctx.llmOrder, null, 'no end-of-plan stockpile recheck')
+    assert.ok(ctx.llmChooseEp.tried.includes('stockpile'))
+    assert.deepEqual(bot.lines, [])
+
+    chooser(bot, ctx, [{ step: 'stockpile' }])
+    llmOrders.tick(bot, ctx)
+    assert.equal(ctx.taskPlanStep, 'stockpile', 'a later plan can try again')
+    llmOrders.cancel(ctx)
+    owner(bot, ctx, [{ step: 'stockpile' }], 'bank surplus')
+    llmOrders.tick(bot, ctx)
+    interrupt('hostiles')
+    interrupt('hostiles')
+    assert.equal(ctx.taskPlanStep, 'stockpile', 'owner order resumes')
+  })
+
   it('a chooser plan ending in failure: zero chat, body back the same tick, candidates tried', () => {
     const bot = mockBot()
     const ctx = { work: true, llmChooseEp: { tried: [] } }
