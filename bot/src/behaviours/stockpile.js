@@ -29,7 +29,7 @@ const {
   ordinaryStorageWork, capacitySlots, roomForDrop,
 } = require('./packroom')
 const {
-  chestCapacity, restoreStorageCursor, fieldOptions, fieldChestUsable, provisionFieldChest, restoreFieldBuffer,
+  chestCapacity, restoreStorageCursor, fieldOptions, fieldChestUsable, provisionFieldChest, pendingFieldBuffer, restoreBankBuffer,
   chestPlanks, carriedFieldChest, fieldChestFunding, fieldSpace, fundedFieldStation, fundedStationOpen, fundedStandOpen,
 } = require('./field-storage')
 require('./flat').setFieldStorage(require('./field-storage')) // 1b1a.2.3: flat's full-pack field bank
@@ -1501,7 +1501,7 @@ function observeCapacityDeposit(bot, ctx, trip, banked) {
   }
 }
 
-function capacityRoom(bot, ctx, trip, spare = 0) {
+function capacityRoom(bot, ctx, trip, spare = Number(!!pendingFieldBuffer(bot))) {
   const slots = capacitySlots(bot)
   // The pane/blast fetch rungs leave two empty slots for their next craft.
   const reserve = reserveCorner(bot, ctx)
@@ -1556,6 +1556,7 @@ function fieldBank(bot, ctx, trip) {
   if (ctx.stockpileInFlight) return
   if (bot.currentWindow) { stepFailed(ctx, 'capacity-field-window', trip.gen); return }
   const field = trip.field
+  field.buffered = pendingFieldBuffer(bot)
   const guarded = Number.isSafeInteger(field.floor)
   const owned = () => currentCapacityBank(ctx) === trip && Date.now() < trip.until
   const active = () => owned() && (!guarded || (ctx.body?.owner === 'work' && fundedStandOpen(bot, ctx, field)))
@@ -1576,7 +1577,7 @@ function fieldBank(bot, ctx, trip) {
         for (const item of supplies()) {
           if (!usable() || (banked && capacityRoom(bot, ctx, trip, Number(!!field.buffered)))) break
           const type = bot.registry.itemsByName?.[item.name]?.id
-          if (Number.isInteger(type)) banked += await capacityDeposit(bot, window, type, item.count, trip.hold?.prepFull)
+          if (Number.isInteger(type)) banked += await capacityDeposit(bot, window, type, item.count, true)
         }
       } finally {
         unresolved = !!window.selectedItem
@@ -1596,10 +1597,12 @@ function fieldBank(bot, ctx, trip) {
       if (active() && !capacityRoom(bot, ctx, trip) && field.spot &&
           await provisionFieldChest(bot, ctx, field.spot, supplies, active, field, rememberChest)) {
         if (!guarded) rememberChest(field.spot)
+        // The buffered stack may be the only depositable surplus.
+        if (active() && field.buffered && await restoreBankBuffer(bot, field.buffered)) field.buffered = null
         if (active()) await deposit(field.spot)
       }
     } finally {
-      if (!await restoreFieldBuffer(bot, field.buffered)) throw new Error('field storage buffer remains in off-hand')
+      if (!await restoreBankBuffer(bot, field.buffered)) throw new Error('field storage buffer remains in off-hand')
     }
   })().then(() => {
     if (!owned()) return
@@ -2170,6 +2173,7 @@ function stockpileSite(bot, ctx, bp) {
         return true
       }, c, valid, planOf)
       if (valid && valid() && banked > 0) await require('./craft').syncInventory(bot)
+      if (banked && pendingFieldBuffer(bot)) await restoreBankBuffer(bot)
       ctx.stockpileInFlight = false
       if (res?.status === 'cancelled' || (valid && !valid())) return
       if (!res || res.status === 'gone') {
@@ -2539,6 +2543,7 @@ function stockpileStep(bot, ctx) {
         return true
       }, alt ? c : null, valid, depositPlan)
       if (valid && valid() && banked > 0) await require('./craft').syncInventory(bot)
+      if (banked && pendingFieldBuffer(bot)) await restoreBankBuffer(bot)
       ctx.stockpileInFlight = false
       if (res?.status === 'cancelled' || (valid && !valid())) return
       if (alt && (!res || res.status === 'gone' || res.status === 'error')) { altFailed('failAt'); return }

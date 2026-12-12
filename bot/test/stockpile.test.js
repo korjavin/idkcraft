@@ -1106,6 +1106,8 @@ describe('V2 capacity banking', () => {
     assert.equal(ctx.capacityBank, undefined)
   })
 
+  // bridge/inventory.js items() excludes slot 45. Off-hand unequip needs
+  // an empty player slot and applies the returned inventory snapshot.
   function fullFieldBootstrapBot(t, occupied = false, pack = null) {
     const inv = pack || [{ name: 'stone_axe', count: 1 }, { name: 'oak_planks', count: 16, stackSize: 64 },
       ...Array.from({ length: 34 }, () => ({ name: 'bone', count: 64 }))]
@@ -1126,7 +1128,12 @@ describe('V2 capacity banking', () => {
       assert.equal(buffered, null)
       buffered = bot.inv.splice(bot.inv.indexOf(item), 1)[0]
     }
-    bot.unequip = async dest => { assert.equal(dest, 'off-hand'); bot.inv.push(buffered); buffered = null }
+    bot.unequip = async dest => {
+      assert.equal(dest, 'off-hand')
+      if (!bot.inventory.emptySlotCount()) throw new Error('destination full')
+      bot.inv.push(buffered)
+      buffered = null
+    }
     const plankId = bot.registry.itemsByName.oak_planks.id
     const stationRecipes = Object.fromEntries([['crafting_table', 4], ['chest', 8]].map(([name, n]) => {
       const type = bot.registry.itemsByName[name].id
@@ -1178,6 +1185,66 @@ describe('V2 capacity banking', () => {
       assert.equal((await decide(bot, ctx)).action, 'gather')
     })
   }
+
+  it('recovers the exact buffer across failed castlefetch provisioning before digging again', async t => {
+    const { ctx, fetch } = directStone(t)
+    ctx.home.site = pos(100, 64, 0)
+    const pack = [{ name: 'stone_pickaxe', count: 1 }, { name: 'stone_sword', count: 1 },
+      { name: 'oak_planks', count: 64 }, { name: 'oak_planks', count: 24 },
+      ...Array.from({ length: 32 }, () => ({ name: 'bone', count: 64 }))]
+    const { bot, offHand } = fullFieldBootstrapBot(t, false, pack)
+    bot.heldItem = pack[0]
+    bot.mine = t.mock.fn()
+    const place = bot.placeBlock
+    bot.placeBlock = async () => {}
+    fetch(bot, ctx)
+    assert.equal(ctx.stepStatus, 'failed:castlefetch-pack-full')
+    assert.equal((await decide(bot, ctx)).action, 'stockpile')
+    stockpile(bot, ctx)
+    for (let i = 0; i < 250 && ctx.stockpileInFlight; i++) await new Promise(resolve => setTimeout(resolve, 5))
+    assert.equal(ctx.stepStatus, 'failed:capacity-field-storage')
+    assert.equal(bot.inventory.emptySlotCount(), 0)
+    const stored = offHand()
+    assert.equal(stored?.name, 'bone')
+    assert.equal(pack.find(i => i.name === 'crafting_table')?.count, 1)
+    assert.equal((await decide(bot, ctx)).action, 'equip')
+    assert.equal(ctx.capacityBank, null)
+    ctx.capacityBankRetryAt = 0
+    bot.placeBlock = place
+    assert.equal((await decide(bot, ctx)).action, 'stockpile')
+    assert.ok(ctx.capacityBank.field)
+    stockpile(bot, ctx)
+    for (let i = 0; i < 250 && ctx.stockpileInFlight; i++) await new Promise(resolve => setTimeout(resolve, 5))
+    assert.equal(offHand(), null)
+    assert.ok(bot.inventory.emptySlotCount() > 0)
+    const total = name => [...pack, ...bot.chest].reduce((n, i) => n + (i.name === name ? i.count : 0), 0)
+    assert.equal(total('bone'), 32 * 64)
+    assert.equal(total('oak_planks'), 88 - 12)
+    assert.ok(ctx.capacityBank.ready)
+    assert.equal((await decide(bot, ctx)).action, 'castlefetch')
+    expectQuarryAfterRoom(bot, ctx, fetch)
+  })
+
+  it('drops the deferred claim when a different stack takes over the off-hand', async t => {
+    const { restoreBankBuffer, pendingFieldBuffer } = require('../src/behaviours/field-storage')
+    const { bot, offHand } = fullFieldBootstrapBot(t)
+    const saved = { name: 'bone', count: 64, hasCustomComponents: false }
+    const stack = bot.inv.find(i => i.name === saved.name)
+    stack.hasCustomComponents = false
+    await bot.equip(stack, 'off-hand')
+    const unequip = bot.unequip
+    bot.unequip = async () => { throw new Error('destination full') }
+    await assert.rejects(restoreBankBuffer(bot, saved), /destination full/)
+    assert.equal(pendingFieldBuffer(bot), saved)
+    bot.unequip = unequip
+    await bot.unequip('off-hand')
+    const replacement = bot.inv.find(i => i.name === saved.name && i !== stack)
+    replacement.hasCustomComponents = true
+    await bot.equip(replacement, 'off-hand')
+    await restoreBankBuffer(bot)
+    assert.equal(pendingFieldBuffer(bot), null)
+    assert.equal(offHand(), replacement)
+  })
 
   it('backs off from impossible full-pack bootstrap when the off-hand is already occupied', async t => {
     const { bot, placed, offHand, heldOffHand } = fullFieldBootstrapBot(t, true)

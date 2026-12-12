@@ -271,6 +271,28 @@ function itemCount(bot, name) {
   return bot.inventory.items().reduce((sum, item) => sum + (item.name === name ? item.count : 0), 0)
 }
 
+// A crafted block can fill the last slot and then fail placement. The
+// stockpile trip ends, but the next bank still owes that slot to the hand.
+const deferred = new WeakMap()
+
+function pendingFieldBuffer(bot) {
+  const saved = deferred.get(bot)
+  if (!saved) return null
+  const hand = bot.inventory.slots?.[OFF_HAND_SLOT]
+  if (hand?.name === saved.name && hand.count === saved.count && hand.hasCustomComponents === saved.hasCustomComponents) return saved
+  deferred.delete(bot)
+  return null
+}
+
+async function restoreBankBuffer(bot, buffered = pendingFieldBuffer(bot)) {
+  if (!buffered) return true
+  deferred.set(bot, buffered)
+  if (!pendingFieldBuffer(bot) || bot.currentWindow || bot.inventory.selectedItem) return false
+  if (!await restoreFieldBuffer(bot, buffered)) return false
+  deferred.delete(bot)
+  return true
+}
+
 async function restoreFieldBuffer(bot, buffered) {
   if (!buffered) return true
   const hand = bot.inventory.slots?.[OFF_HAND_SLOT]
@@ -293,7 +315,7 @@ async function provisionFieldChest(bot, ctx, pos, supplies, active, storage, rem
       if (error?.message !== 'inventory-full' || capacitySlots(bot) !== 0 || storage.buffered || !valid()) throw error
       const item = fieldBuffer(bot, supplies(), recipe.delta, storage.funding)
       if (!item || item.name === 'chest') throw error
-      const expected = { name: item.name, count: item.count }
+      const expected = { name: item.name, count: item.count, hasCustomComponents: item.hasCustomComponents }
       try { await bot.equip(item, 'off-hand') } catch (_) { /* verify the observed slot */ }
       const hand = bot.inventory.slots?.[OFF_HAND_SLOT]
       if (hand?.name === expected.name && hand.count === expected.count && (!storage.funding || plain(hand))) storage.buffered = expected
@@ -389,5 +411,5 @@ module.exports = {
   storageSupport,
   chestPlanks, carriedFieldChest, fieldChestFunding, fieldSpace, fundedFieldStation, fundedStationOpen, fundedStandOpen,
   plankRecipe, storageBufferItem, storageStation, storageRecipe, chestCapacity, restoreStorageCursor,
-  fieldOptions, fieldChestUsable, provisionFieldChest, restoreFieldBuffer,
+  fieldOptions, fieldChestUsable, provisionFieldChest, restoreFieldBuffer, pendingFieldBuffer, restoreBankBuffer,
 }
