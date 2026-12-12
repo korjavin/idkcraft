@@ -63,3 +63,27 @@ it('flower field: any single flower on a walkable checkerboard inside 9x5', (t) 
   assert.equal(fl.filter((c) => c.block === 'poppy').length, 4)
   assert.ok(!isFlower('sunflower') && !isSapling('dark_oak_sapling'))
 })
+
+it('flower field counts wild flowers nearby; plantings skip danger memory', (t) => {
+  t0 = t
+  const wild = body([])
+  const flowers = [1, 2, 3, 4, 5, 6, 7].map((i) => new Vec3(20 + i, 64, 20))
+  wild.registry = { blocksByName: { poppy: { id: 7 } } }
+  wild.findBlocks = ({ matching }) => (matching.includes(7) ? flowers : [])
+  const at = wild.blockAt
+  wild.blockAt = (p) => (flowers.some((f) => f.equals(p)) ? { name: 'poppy', position: p } : at(p))
+  assert.equal(projects.available(body([]), {}), false)
+  assert.equal(projects.available(wild, {}), true)
+  const c = { step: 'fun', stepStatus: 'running' }
+  projects.run(wild, c, 'idle', () => 0)
+  assert.equal(c.funProject.id, 'flowers')
+  assert.equal(plants(c.funProject).length, 7)
+
+  const danger = require('../src/danger')
+  const s = pickWith([{ name: 'oak_sapling', count: 9 }], 0).site
+  const d = { danger: { spots: [] } }
+  danger.mark(d, { x: s.x - 4, y: s.y, z: s.z - 2 }) // covers the (1,1) tree only
+  const p = pickWith([{ name: 'oak_sapling', count: 9 }], 0, d)
+  assert.deepEqual([p.site.x, p.site.z], [s.x, s.z])
+  assert.deepEqual(plants(p).map((c) => [c.dx, c.dz]), [[5, 1], [1, 5], [5, 5], [3, 3]])
+})
