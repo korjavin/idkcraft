@@ -27,10 +27,16 @@ repositories {
     // the API jar resolves straight from the v1.18.0 release. Immutable tag
     // + the sha256 gate in verifyBaritoneApi = the same pinning the
     // Dockerfile's ADD --checksum gives the runtime jar.
-    ivy {
+    def baritoneRelease = ivy {
         url = 'https://github.com/cabaletta/baritone/releases/download/'
         patternLayout { artifact 'v[revision]/[module]-[revision].[ext]' }
         metadataSources { artifact() }
+    }
+    // A cold build otherwise probes unrelated loader mirrors first. A 500
+    // there aborts dependency resolution before reaching the pinned release.
+    exclusiveContent {
+        forRepositories(baritoneRelease)
+        filter { includeModule 'baritone', 'baritone-api-fabric' }
     }
 }
 
