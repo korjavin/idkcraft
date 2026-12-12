@@ -174,7 +174,7 @@ function fillChest(bot, ctx, names) {
   let best = null
   for (const c of [ctx.chests, ctx.peerChests].flatMap((l) => (Array.isArray(l) ? l : []))) {
     if (!c || !c.contents || !Number.isFinite(c.at) || d[key3(c)] === c.at || !near(c)) continue
-    if (home && key3(c) === key3(home)) continue
+    if (home && hl && key3(c) === key3(home)) continue // the live home read above wins; after a restart the registry copy counts
     if (!names.some((n) => (c.contents[n] || 0) > 0)) continue
     const dist = bp ? Math.hypot(c.x - bp.x, c.y - bp.y, c.z - bp.z) : 0
     if (!best || dist < best.dist) best = { c, dist }
@@ -201,13 +201,17 @@ function walk(bot, ctx, h, k, goal, arrived) {
   }
   try {
     goal.tidyWalk = true // body.js: a no-edit walk, sourcing never digs or scaffolds on the way
-    if (ctx.lastGoalKey !== `heal-src:${k}` || !bot.pathfinder.goal) require('./util').issueGoal(bot, ctx, goal, `heal-src:${k}`, false)
+    if (ctx.lastGoalKey !== `heal-src:${k}` || !bot.pathfinder.goal) {
+      require('../body').claimBody(bot, ctx, (ctx.body && ctx.body.owner) || 'work', { noEditWalk: true }) // settings before the first path (gather pickup shape)
+      require('./util').issueGoal(bot, ctx, goal, `heal-src:${k}`, false)
+    }
   } catch (_) { /* retry next tick */ }
   return false
 }
 
 // The flight still owns the body: same step generation, heal still running, same leg.
-const alive = (ctx, h, src, gen) => h.src === src && ctx.heal === h && ctx.step === 'heal' && stepGen(ctx) === gen
+const alive = (ctx, h, src, gen) => h.src === src && ctx.heal === h && ctx.step === 'heal' && stepGen(ctx) === gen &&
+  (!ctx.body || !ctx.body.owner || ctx.body.owner === 'work') // fight/follow took the body without a step change
 
 // True while a source leg owns the tick.
 function source(bot, ctx, h) {
@@ -239,10 +243,20 @@ function chestLeg(bot, ctx, h) {
   void (async () => {
     const pr = require('./packroom')
     let got = 0
-    for (const n of names) {
-      if (got >= WITHDRAW || !alive(ctx, h, src, gen)) break
-      try { got += (await pr.withdrawFromChest(bot, ctx, n, WITHDRAW - got, new Vec3(c.x, c.y, c.z))).got || 0 } catch (_) { /* counted as none */ }
-    }
+    const ok = () => alive(ctx, h, src, gen)
+    try {
+      // One open, ownership re-checked once the window is up and before each draw.
+      await pr.withChest(bot, ctx, async (window) => {
+        const stacks = typeof window.containerItems === 'function' ? window.containerItems() : []
+        for (const s of Array.isArray(stacks) ? stacks : []) {
+          if (got >= WITHDRAW || !ok()) break
+          if (!s || !names.includes(s.name)) continue
+          const n = Math.min(typeof s.count === 'number' ? s.count : 1, WITHDRAW - got)
+          await window.withdraw(s.type, s.metadata, n)
+          got += n
+        }
+      }, new Vec3(c.x, c.y, c.z), ok)
+    } catch (_) { /* counted as none */ }
     console.log(`heal chest got=${got} at=${key3(c)}`)
     if (!got && alive(ctx, h, src, gen)) distrust(ctx, c) // that read proved wrong: not again until a newer one
     h.chests = (h.chests || 0) + 1
@@ -274,7 +288,15 @@ function borrowColumn(bot, ctx, h) {
   return null
 }
 
-const roomForDirt = (bot, ctx) => { try { return require('./packroom').roomForDrop(bot, ctx) } catch (_) { return false } }
+// A free slot or a dirt stack with room (the drop must land in the pack).
+function roomForDirt(bot, ctx) {
+  try {
+    const pr = require('./packroom')
+    if (pr.slotReserved(bot, ctx)) return false
+    const items = bot.inventory.items() || []
+    return items.length < 36 || items.some((s) => s && s.name === 'dirt' && s.count < (s.stackSize || 64))
+  } catch (_) { return false }
+}
 
 // Column x,y,z still borrowable with its top `dug` cells already air (the
 // flight re-checks before every dig: a marker or water may arrive meanwhile).
@@ -312,7 +334,10 @@ function borrowLeg(bot, ctx, h) {
         if (!alive(ctx, h, src, gen)) throw new Error('preempted')
         if (!columnOk(bot, ctx, c.x, c.y, c.z, i) || !roomForDirt(bot, ctx)) throw new Error('changed')
         const had = packCount(bot).dirt || 0
-        await bot.dig(bot.blockAt(new Vec3(shaft[i].x, shaft[i].y, shaft[i].z)))
+        const b = bot.blockAt(new Vec3(shaft[i].x, shaft[i].y, shaft[i].z))
+        // Ledger the cut up front: scars.js only infers sky-open digs, an overhang would hide it. The refill drops it.
+        scars.add(ctx, shaft[i], b.name, (bot.game && bot.game.dimension) || null, 'dig', Date.now())
+        await bot.dig(b, undefined, undefined, undefined, undefined, { noSilk: true }) // grass must drop dirt
         await new Promise((r) => setTimeout(r, module.exports.PICKUP_MS))
         if ((packCount(bot).dirt || 0) <= had) throw new Error('no-pickup')
       }
@@ -337,7 +362,8 @@ function borrowLeg(bot, ctx, h) {
 function finish(bot, ctx, h, gen, why) {
   const left = scars.due(bot, ctx).length
   console.log(`heal filled=${h.placed} left=${left} why=${why}`)
-  if (!h.placed) ctx.healHoldUntil = Date.now() + HOLD_MS
+  // A source trip can end inside scars.due's LEFT_DIST of its target: no hold, the menu re-picks heal from elsewhere.
+  if (!h.placed && !h.chests && !h.borrows) ctx.healHoldUntil = Date.now() + HOLD_MS
   stepDone(ctx, gen)
 }
 

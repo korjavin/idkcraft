@@ -9,6 +9,7 @@ const assert = require('node:assert/strict')
 const Vec3 = require('vec3')
 const heal = require('../src/behaviours/heal')
 const scars = require('../src/scars')
+const { isFinished } = require('../src/step')
 
 const OLD = -10 * 60 * 1000
 const day = { time: 'day' }
@@ -85,7 +86,7 @@ function world({ pack = {}, chest = null } = {}) {
 
 const settle = () => new Promise((r) => setTimeout(r, 5))
 async function run(w, n = 40) {
-  for (let i = 0; i < n && w.ctx.stepStatus !== 'done'; i++) { heal(w.bot, w.ctx); await settle() }
+  for (let i = 0; i < n && !isFinished(w.ctx.stepStatus); i++) { heal(w.bot, w.ctx); await settle() }
 }
 
 beforeEach(() => { heal._reset(); heal.PICKUP_MS = 0 })
