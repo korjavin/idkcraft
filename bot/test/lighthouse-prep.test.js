@@ -6,6 +6,7 @@ const { Vec3 } = require('vec3')
 const bp = require('../src/castle')
 const castle = require('../src/behaviours/castle')
 const fleet = require('../src/fleet-castle')
+const { failReason } = require('../src/step')
 
 function tower(t) {
   t.mock.method(fleet, 'isCurrent', () => true)
@@ -44,6 +45,54 @@ function tower(t) {
   }
   return { bot, ctx, st, missing, unknown, cells, total, extra }
 }
+
+function stacked(t) {
+  const scene = tower(t)
+  const { st, cells, missing, extra } = scene
+  extra.clear()
+  st.phase = 'body'
+  const base = cells.find(c => c.kind === 'white_stripe' && c.dy === 3)
+  const above = dy => cells.find(c => c.x === base.x && c.z === base.z && c.dy === dy)
+  const lower = above(4), upper = above(5)
+  for (const c of [base, lower, upper]) missing.add(c)
+  return { ...scene, base, lower, upper }
+}
+
+test('stacked fleet stripes fetch the missing support, then aim at the lowest funded cell', t => {
+  const { bot, ctx, st, base, lower, missing } = stacked(t)
+  bot.inventory.items = () => [{ name: 'oak_planks', count: 64 }]
+  assert.equal(castle.peek(bot, st, Date.now(), ctx).cell, base)
+  castle(bot, ctx)
+  assert.equal(failReason(ctx.stepStatus), 'no-white_stripe')
+  assert.deepEqual(st.blocked, {})
+  missing.delete(base)
+  assert.equal(castle.peek(bot, st, Date.now(), ctx).cell, lower)
+  castle(bot, ctx)
+  assert.equal(ctx.castleGoalIdx, lower.idx)
+})
+
+test('blocked fleet supports yield without strikes and a peer placement immediately unlocks work', t => {
+  const { bot, ctx, st, base, lower, missing, cells } = stacked(t)
+  const key = `${st.blueprintVersion}:${base.idx}`
+  st.blocked[key] = { until: Infinity, tries: 1, why: 'unreachable' }
+  assert.equal(castle.menuFact(bot, ctx), 'blocked')
+  castle(bot, ctx)
+  assert.equal(failReason(ctx.stepStatus), 'blocked')
+  assert.deepEqual(Object.keys(st.blocked), [key])
+  assert.equal(st.phase, 'body')
+  const ready = cells.find(c => c.kind === lower.kind && c.y === lower.y && c !== lower)
+  missing.add(ready)
+  ctx.castleNearIdx = lower.idx
+  bot.entity.position = new Vec3(lower.x + 1.5, lower.y, lower.z + 0.5)
+  assert.equal(castle.peek(bot, st, Date.now(), ctx).cell, ready)
+  missing.delete(ready)
+  missing.delete(base)
+  bot.entity.position = new Vec3(5, st.site.y, 1)
+  castle(bot, ctx)
+  assert.equal(ctx.castleGoalIdx, lower.idx)
+  assert.deepEqual(st.blocked, {})
+  assert.equal(bot.dig.mock.callCount(), 0)
+})
 
 test('a loaded shared lighthouse reconciles stale progress despite unrelated high prep obstructions', t => {
   const { bot, ctx, st, total } = tower(t)
