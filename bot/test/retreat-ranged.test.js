@@ -5,6 +5,7 @@ const assert = require('node:assert/strict')
 const { Vec3 } = require('vec3')
 const { BaritoneBot } = require('../src/bridge')
 const { buildState } = require('../src/perception')
+const { digInVeto } = require('../src/behaviours/recover')
 const { chooseRetreat, digin, pillar, retreat } = require('../src/behaviours/retreat')
 
 function field(t, ground) {
@@ -56,6 +57,101 @@ test('on diorite the bot walks to a validated nearby column', async t => {
   digin(bot, ctx)
   assert.equal(bot.pathfinder.goal.x, -2)
   assert.equal(ctx.lastGoalKey, 'dig-in-walk')
+  bot.entity.position.x = -1.5
+  digin(bot, ctx)
+  digin(bot, ctx)
+  assert.deepEqual(bot.dug, new Vec3(-2, 63, 0))
+})
+
+test('a knock into an open-sided column abandons the dig and starts a flee', async t => {
+  const { bot, ctx, choose } = field(t, p => p.x === -1 && p.z === 3 && p.y === 60 ? 'air' : 'dirt')
+  ctx.lastHurtAt = 9900
+  assert.equal((await choose()).action, 'digin')
+  digin(bot, ctx)
+  await Promise.resolve()
+  bot.entity.position.set(-0.5, 63, 2.5)
+  bot.entities[1].position = bot.entity.position.offset(4, 0, 0)
+  assert.equal(digInVeto(bot, ctx, 0, 0, 0, true), 'open-side')
+  digin(bot, ctx)
+  assert.deepEqual(bot.dug, new Vec3(0, 63, 0))
+  assert.equal(ctx.retreatDig, null)
+  assert.equal((await choose()).action, 'retreat')
+  retreat(bot, ctx)
+  assert.ok(bot.pathfinder.goal.x < -1)
+})
+
+test('a drop in another column cannot count as completed cover', async t => {
+  const { bot, ctx } = field(t, () => 'dirt')
+  digin(bot, ctx)
+  await Promise.resolve()
+  bot.entity.position.set(0.5, 61, -0.5)
+  const blockAt = bot.blockAt
+  bot.blockAt = p => p.y === 63 ? { name: 'dirt', boundingBox: 'block', position: p } : blockAt(p)
+  digin(bot, ctx)
+  assert.equal(ctx.stepStatus, 'failed:digin-displaced')
+  assert.equal(ctx.retreatDig, null)
+})
+
+test('a queued break respects displacement and episode replacement', async t => {
+  const { bot, ctx } = field(t, () => 'dirt')
+  // bridge/interact.js checks canDig after tool selection and path pause.
+  let live, finish
+  bot.dig = (block, look, face, canDig) => new Promise(resolve => {
+    live = canDig
+    finish = resolve
+  })
+  digin(bot, ctx)
+  assert.ok(live())
+  bot.entity.position.x++
+  digin(bot, ctx)
+  assert.equal(ctx.retreatDig.digs, 1)
+  assert.equal(live(), false)
+  bot.entity.position.x--
+  ctx.retreatDig = {}
+  assert.equal(live(), false)
+  finish()
+  await Promise.resolve()
+  assert.deepEqual(ctx.retreatDig, {})
+})
+
+test('descending the checked shaft reaches the cap and guards its dispatch', async t => {
+  const { bot, ctx } = field(t, () => 'dirt')
+  const p = bot.entity.position
+  for (let i = 0; i < 3; i++) {
+    digin(bot, ctx)
+    await Promise.resolve()
+    assert.deepEqual(bot.dug, p.floored().offset(0, -1, 0))
+    p.y--
+  }
+  const blockAt = bot.blockAt
+  bot.blockAt = q => q.y === 63 && (q.x || q.z) ? { position: q, name: 'dirt', boundingBox: 'block' } : blockAt(q)
+  // bridge/interact.js checks options.canPlace after pending selection.
+  let live
+  bot.placeBlock = async (ref, face, options) => { live = options.canPlace }
+  digin(bot, ctx)
+  assert.ok(live())
+  p.z++
+  assert.equal(live(), false)
+  await Promise.resolve()
+  digin(bot, ctx)
+  assert.equal(ctx.stepStatus, 'failed:digin-displaced')
+})
+
+test('a protected castle yard cannot be chosen for the initial break', t => {
+  const { bot, ctx } = field(t, () => 'dirt')
+  ctx.castle = { site: { x: -1, y: 63, z: -1 }, rot: 2, blueprintVersion: 2, phase: 'complete' }
+  assert.equal(digInVeto(bot, ctx, 0, 0, 0, true), 'protected')
+  digin(bot, ctx)
+  assert.equal(bot.dug, undefined)
+})
+
+test('V1 keeps the original unguarded dig API', t => {
+  const { bot, ctx } = field(t, () => 'dirt')
+  process.env.BOT_BODY = 'mineflayer'
+  const dig = t.mock.method(bot, 'dig')
+  digin(bot, ctx)
+  assert.equal(dig.mock.calls[0].arguments.length, 1)
+  assert.equal(ctx.retreatDig.coverStart, undefined)
 })
 
 test('no safe pit in the outer fight band starts a real flee, exhausting three blocked turns hands off to pillar', async t => {

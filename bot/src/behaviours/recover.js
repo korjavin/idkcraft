@@ -1547,6 +1547,17 @@ function digInRun(bot, ctx, st, alive, shelterPolicy) {
     } catch (_) { /* goal best-effort */ }
     return 'running'
   }
+  // Only the first break checks the whole shaft. A knock into another
+  // column must re-open the retreat menu before another break or cap.
+  const cover = ctx?.retreatDig === st && process.env.BOT_BODY === 'baritone'
+  if (cover && !st.digs) st.floor0 = feet.y
+  if (st.coverStart && (feet.x !== st.coverStart.x || feet.z !== st.coverStart.z)) return 'failed:displaced'
+  // The bridge may await tool selection or a path pause before dispatch.
+  const stillHere = cover && (() => {
+    const p = botPos(bot)
+    return !!p && (!alive || alive()) &&
+      Math.floor(p.x) === feet.x && Math.floor(p.y) === feet.y && Math.floor(p.z) === feet.z
+  })
   const below = cellAt(bot, 0, -1, 0)
   if (!st.capping && st.floor0 - Math.floor(bp.y) < DIG_IN_DEPTH + (st.extra | 0)) {
     if (!solid(below)) {
@@ -1604,6 +1615,9 @@ function digInRun(bot, ctx, st, alive, shelterPolicy) {
             await bot.dig(below, undefined, new Vec3(0, 1, 0), safe, {
               expectedStateId: below.stateId, dimension: bot.game.dimension, consume: safe,
             })
+          } else if (cover) {
+            st.coverStart ??= feet
+            await bot.dig(below, undefined, undefined, stillHere)
           } else await bot.dig(below)
         } catch (error) {
           st.digError = estate && error?.code === 'STALE_INTERACTION' ? 'protected' : true
@@ -1684,6 +1698,9 @@ function digInRun(bot, ctx, st, alive, shelterPolicy) {
           dispatchedShelterCap = ctx.step === 'shelter' && ctx.shelter?.dig === st
           return true
         } })
+      } else if (cover) {
+        if (!stillHere()) { st.capError = true; return }
+        await bot.placeBlock(ref, face, { canPlace: stillHere })
       } else await bot.placeBlock(ref, face)
       const shelterCap = guarded ? dispatchedShelterCap : ctx.step === 'shelter' && ctx.shelter?.dig === st
       if (bot.supportsGuardedDig === true && shelterCap && ctx.castle?.fleetId === projectId &&
