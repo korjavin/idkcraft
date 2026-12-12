@@ -72,6 +72,21 @@ test('no safe pit in the outer fight band starts a real flee, exhausting three b
   assert.equal(ctx.recovery.status, 'running')
 })
 
+test('a cluster snapshot without a chase target starts a pillar instead of an empty flee', async t => {
+  const { bot, ctx } = field(t, () => 'diorite')
+  bot.entities[1].name = 'enderman'
+  const state = buildState(bot)
+  assert.equal(state.hostile, null)
+  // index.js workTick supplies the snapshot distance even for NO_CHASE mobs.
+  const cluster = { ...state, hostile_distance: state._snap.dist, hostile_reachable: false }
+  ctx.lastHurtAt = 9900
+  const jump = t.mock.fn()
+  bot.setControlState = jump
+  assert.equal((await chooseRetreat(null, bot, ctx, cluster, 10000)).action, 'pillar')
+  pillar(bot, ctx)
+  assert.deepEqual(jump.mock.calls.at(-1).arguments, ['jump', true])
+})
+
 test('stale damage and v1 keep the original menu', async t => {
   const { bot, ctx, choose } = field(t, () => 'dirt')
   ctx.lastHurtAt = 5000

@@ -154,7 +154,10 @@ function feasibleRetreat(bot, ctx, state, ranged = false) {
   if (!f) return []
   const out = []
   const hd = hostileDist(state)
-  if (hd !== null && hd <= (ranged ? FLEE_DONE_DIST : FLEE_RANGE) && (f.walls || 0) < 4) out.push('retreat')
+  // Cluster distance includes NO_CHASE mobs. Only offer ranged flight
+  // when retreat() can actually find a direction away from a live target.
+  if (hd !== null && hd <= (ranged ? FLEE_DONE_DIST : FLEE_RANGE) && (f.walls || 0) < 4 &&
+      (!ranged || nearestHostile(bot, botPos(bot)))) out.push('retreat')
   // Cave ceiling (prod 2026-11-20: bots died retreating underground): dig
   // the head and pillar into it — the shaft walls seal the sides.
   // Keep a live shelter or stuck primitive under its current owner. An
