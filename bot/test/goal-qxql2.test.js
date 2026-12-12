@@ -136,6 +136,66 @@ describe('qxql.2 house chain veto while a castle order is active', () => {
   })
 })
 
+describe('h0lo.141 castle material failures', () => {
+  function shortage(t) {
+    const old = process.env.BOT_BODY
+    process.env.BOT_BODY = 'baritone'
+    t.after(() => {
+      if (old === undefined) delete process.env.BOT_BODY
+      else process.env.BOT_BODY = old
+    })
+    // behaviours/castle.menuFact publishes castleWord for castlefetch.demand.
+    castleMod.menuFact = (bot, ctx) => {
+      ctx.castleWord = { kind: 'white_stripe', left: 48 }
+      return 'white_stripe-none'
+    }
+    const items = []
+    const bot = makeBot({ items })
+    const ctx = { home: builtHome(), castle: castleState(), work: true, brain: null }
+    const facts = goal.goalFacts(bot, ctx)
+    return { bot, ctx, facts, items }
+  }
+
+  it('V2 immediately fetches the material the castle failed to place', async t => {
+    const { bot, ctx } = shortage(t)
+    assert.ok(fetch.demand(bot, ctx).short > 0)
+    ctx.step = 'castle'
+    require('../src/step').stepFailed(ctx, 'no-white_stripe')
+    const decision = await quiet(() => goal.decide(bot, ctx))
+    assert.equal(decision.action, 'castlefetch')
+    assert.equal(ctx.stepFail.castle.status, 'failed:no-white_stripe')
+  })
+
+  it('keeps other castle holds and checks live stock and daylight', t => {
+    const { bot, ctx, facts, items } = shortage(t)
+    const failure = { text: goal.goalText(facts, ctx.home), at: Date.now() }
+    ctx.stepFail = { castle: failure }
+    for (const status of ['failed:idle', 'failed:no-red_stripe', 'failed:build-stall']) {
+      failure.status = status
+      assert.equal(goal.castleFetchWhy(facts, bot, ctx), 'castle idle', status)
+    }
+    failure.status = 'failed:no-white_stripe'
+    assert.equal(goal.castleFetchWhy(facts, bot, ctx), null)
+    assert.equal(goal.castleFetchWhy({ ...facts, time: 'night' }, bot, ctx), 'night')
+    items.push({ name: 'quartz_block', count: 64 })
+    assert.equal(goal.castleFetchWhy(facts, bot, ctx), 'batch on hand')
+    items.length = 0
+    process.env.BOT_BODY = 'mineflayer'
+    assert.equal(goal.castleFetchWhy(facts, bot, ctx), 'castle idle')
+  })
+
+  it('keeps the hold if demand has moved on to another material', t => {
+    const { bot, ctx, facts } = shortage(t)
+    ctx.stepFail = { castle: { status: 'failed:no-white_stripe', text: goal.goalText(facts, ctx.home), at: Date.now() } }
+    castleMod.menuFact = (bot, ctx) => {
+      ctx.castleWord = { kind: 'red_stripe', left: 32 }
+      return 'red_stripe-none'
+    }
+    assert.ok(fetch.demand(bot, ctx).short > 0)
+    assert.equal(goal.castleFetchWhy(facts, bot, ctx), 'castle idle')
+  })
+})
+
 describe('qxql.2 castle order + both holds yields no house step', () => {
   it('stone held on both legs, unbuilt home: decide chops, never crafts for the home', async () => {
     await quiet(async () => {
