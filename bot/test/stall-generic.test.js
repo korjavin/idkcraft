@@ -196,11 +196,84 @@ describe('generic stall clock (8hpy)', () => {
     assert.notEqual(next, first, lines.join('\n'))
   })
 
-  it('h0lo.91: a restored complete castle reports N/N progress, not 0/0', () => {
-    const pc = require('../src/plan-context')
-    const ctx = { castle: { site: { x: 0, y: 64, z: 0 }, rot: 0, blueprintVersion: 2, phase: 'complete' } }
-    const p = pc.numericProgress(ctx, 'castle', undefined, undefined, {})
-    assert.deepEqual(p, { done: 2048, total: 2048 }) // the v2 gauge total, keep-clear air excluded
+  it('h0lo.91: the complete-castle stall request and startup log agree on the restored gauge', async () => {
+    const bot = makeBot()
+    bot.blockAt = () => null
+    const ctx = workCtx(bot)
+    ctx.step = 'castle'
+    ctx.castle.blueprintVersion = 2
+    let asked
+    ctx.brain = { plan: async (req) => { asked = req; return { step: Object.keys(req.criteria)[0], confidence: 0.9, source: 'jev' } } }
+    const start = 1000000000000
+    taskMod.taskTick(bot, ctx, start)
+    await round(bot, ctx, start)
+    assert.equal(asked.state.progress, '2048/2048') // v2 gauge excludes keep-clear air
+    assert.equal(asked.state.context.goal.progress, '2048/2048')
+    assert.equal(asked.state.progressPct, 100)
+    assert.match(asked.state.situation, /2048\/2048 phase=complete/)
+    assert.ok(lines.some((line) => /castle phase=complete .*progress=2048\/2048/.test(line)))
+  })
+
+  it('h0lo.91: a recent scaffold failure is absent from the model table and cannot be pinned', async () => {
+    const bot = makeBot()
+    bot.blockAt = () => null
+    bot.inventory.items = () => [{ name: 'stone_pickaxe', count: 1 }, { name: 'stone_sword', count: 1 }]
+    const ctx = workCtx(bot)
+    ctx.step = 'castle'
+    ctx.stepFail = { equip: { status: 'failed:equip-blocks', at: Date.now() } }
+    let criteria
+    ctx.brain = { plan: async (req) => { criteria = req.criteria; return { step: 'equip', confidence: 0.9, source: 'jev' } } }
+    const start = 1000000000000
+    taskMod.taskTick(bot, ctx, start)
+    await round(bot, ctx, start)
+    assert.ok(!Object.hasOwn(criteria, 'equip'))
+    assert.match(decides()[0] || '', /by=fallback choice=\S+.*stale:equip/)
+    assert.notEqual(ctx.taskPlanStep, 'equip')
+  })
+
+  it('h0lo.91: a scaffold failure while the model answers invalidates the pick before outcome bookkeeping', async () => {
+    const bot = makeBot()
+    bot.blockAt = () => null
+    bot.inventory.items = () => [{ name: 'stone_pickaxe', count: 1 }, { name: 'stone_sword', count: 1 }]
+    const ctx = workCtx(bot)
+    ctx.step = 'castle'
+    ctx.brain = { plan: async (req) => {
+      assert.ok(Object.hasOwn(req.criteria, 'equip'))
+      ctx.step = 'equip'
+      ctx.stepStatus = 'failed:equip-blocks'
+      return { step: 'equip', confidence: 0.9, source: 'jev' }
+    } }
+    const start = 1000000000000
+    taskMod.taskTick(bot, ctx, start)
+    await round(bot, ctx, start)
+    assert.match(decides()[0] || '', /by=fallback choice=\S+.*stale:equip/)
+    assert.notEqual(ctx.taskPlanStep, 'equip')
+  })
+
+  it('h0lo.91: only-option equip waits out the retry window and can then run', async (t) => {
+    let wall = Date.now()
+    t.mock.method(Date, 'now', () => wall)
+    t.mock.method(require('../src/goal'), 'registered', (name) => name === 'equip')
+    t.mock.method(require('../src/behaviours/fun'), 'stallProjectFeasible', () => false)
+    process.env.GOAL_WATCHDOG_MS = '1000'
+    const bot = makeBot()
+    bot.blockAt = () => null
+    bot.inventory.items = () => [{ name: 'stone_pickaxe', count: 1 }, { name: 'stone_sword', count: 1 }]
+    const ctx = workCtx(bot)
+    ctx.step = 'castle'
+    ctx.stepFail = { equip: { status: 'failed:equip-blocks', at: wall } }
+    let asked = 0
+    ctx.brain = { plan: async () => { asked++; return { step: 'nonsense', confidence: 0.1, source: 'jev' } } }
+    taskMod.taskTick(bot, ctx, wall)
+    taskMod.taskTick(bot, ctx, wall + 1000)
+    await flush()
+    assert.match(decides()[0] || '', /by=none choice=none.*no-option/)
+    assert.equal(asked, 0)
+    assert.notEqual(ctx.taskPlanStep, 'equip')
+    wall += 60_001
+    await round(bot, ctx, wall)
+    assert.equal(asked, 1)
+    assert.equal(ctx.taskPlanStep, 'equip')
   })
 
   it('no long silence after max rounds: rotation over untried, brief backoff only once all were tried', async () => {

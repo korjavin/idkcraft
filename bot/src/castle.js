@@ -966,6 +966,14 @@ function absPlan(site, rot, version) {
   return rememberLayout(absCache, { key, cells, at })
 }
 
+// Restored complete projects can lack a live gauge until their site loads.
+// Count the same cells as the live gauge without reading the world.
+function completedProgress(st) {
+  if (st?.phase !== 'complete' || !st.site) return null
+  const total = blueprintOf(st.blueprintVersion).PLAN.filter((c) => isPlaceTarget(c.kind) || c.kind === 'dig').length
+  return total > 0 ? { done: total, total } : null
+}
+
 // Decor layer (idkcraft-g0z.31): cosmetics laid after phase 'complete',
 // never counted in progress, never blocking completion — the PLAN stays
 // frozen (a prod castle reads 1722/1722). Rot-0 local cells like PLAN;
@@ -1271,6 +1279,7 @@ module.exports = {
   PLAN,
   BLUEPRINTS,
   blueprintOf,
+  completedProgress,
   scaledVersion,
   scaleOf,
   siteTop,

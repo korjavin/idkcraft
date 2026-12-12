@@ -3591,7 +3591,8 @@ function menuWord(bot, ctx, now, measure) {
   if (st.fleetProject && !measure('menu_site', () => fleetCastle.isCurrent(bot, st))) return 'none'
   if (!ctx.castlePhaseSaid) { // once per process: the restored phase (complete castles skip checkBuilt silently)
     ctx.castlePhaseSaid = true
-    console.log(`castle phase=${st.phase} at ${st.site.x},${st.site.y},${st.site.z} progress=${st.progress ? `${st.progress.done}/${st.progress.total}` : '?'}`)
+    const p = st.progress || blueprint.completedProgress(st)
+    console.log(`castle phase=${st.phase} at ${st.site.x},${st.site.y},${st.site.z} progress=${p ? `${p.done}/${p.total}` : '?'}`)
   }
   if (st.parked) { ctx.tidyLegMs = 0; return 'parked' }
   if (st.phase !== 'complete') woodAhead(bot, ctx, st, now) // before any blocked/prep return
