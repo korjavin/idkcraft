@@ -75,6 +75,10 @@ it('raises a stalled water approach, backs off and places one owned ladder', asy
   const { bot, ctx, edits, inputs } = fixture()
   assert.equal(findBankStep(bot, ctx, new goals.GoalXZ(5, 0)), null)
   trackPlaced(bot, ctx)
+  await assert.rejects(bot.placeBlock(bot.blockAt(new Vec3(1, 64, 0)), new Vec3(-1, 0, 0), {
+    guardedPlacement: true, canPlace: () => false,
+  }), { code: 'STALE_INTERACTION' })
+  assert.equal(ctx.placedByBot, undefined)
   for (let tick = 0; tick < 5; tick++) stuck.update(bot, ctx)
   assert.equal(ctx.stuck, undefined)
   stuck.update(bot, ctx)
@@ -174,18 +178,20 @@ it('releases the back-off key when the order clears recovery', async t => {
   const old = process.env.BOT_BODY
   process.env.BOT_BODY = 'mineflayer'
   t.after(() => { if (old == null) delete process.env.BOT_BODY; else process.env.BOT_BODY = old })
-  const { bot, ctx, goal, inputs, edits } = fixture()
-  bot.setControlState = (key, enabled) => inputs.set(key, enabled)
-  ctx.stuck = { goal }
-  ctx.recovery = { action: 'bank_step' }
-  assert.equal(bankStepRun(bot, ctx), 'running')
-  await flush()
-  assert.equal(inputs.get('back'), true)
-  stuck.clearStuck(ctx)
-  assert.equal(inputs.get('back'), false)
-  t.mock.timers.tick(100)
-  await flush()
-  assert.deepEqual(edits, [])
+  for (const clear of [stuck.clearStuck, ctx => { ctx.recovery = null }]) {
+    const { bot, ctx, goal, inputs, edits } = fixture()
+    bot.setControlState = (key, enabled) => inputs.set(key, enabled)
+    ctx.stuck = { goal }
+    ctx.recovery = { action: 'bank_step' }
+    assert.equal(bankStepRun(bot, ctx), 'running')
+    await flush()
+    assert.equal(inputs.get('back'), true)
+    clear(ctx)
+    t.mock.timers.tick(100)
+    await flush()
+    assert.equal(inputs.get('back'), false)
+    assert.deepEqual(edits, [])
+  }
 })
 
 it('releases the bank drive when the same owner changes step generation', async t => {

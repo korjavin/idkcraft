@@ -20,7 +20,7 @@ const air = block => /^(air|cave_air|void_air)$/.test(block?.name)
 const enoughAir = bot => bot.oxygenLevel == null || bot.oxygenLevel > 10
 const safeToAct = (bot, ctx) => !ctx.paused && !ctx.breath && !ctx.retreat && !ctx.unstickNoEdit && enoughAir(bot)
 
-function waterSurface(bot) {
+function waterSurface(bot, native) {
   const ent = bot.entity
   const p = ent?.position
   if (![p?.x, p?.y, p?.z].every(Number.isFinite)) return null
@@ -29,6 +29,7 @@ function waterSurface(bot) {
   if (wetFeet && air(bot.blockAt(feet.offset(0, 1, 0)))) return feet
   // Dropping the executor's jump can sink the native body a block, while
   // its last jump can briefly lift the feet above the same surface.
+  if (!native) return null
   const next = feet.offset(0, wetFeet ? 1 : -1, 0)
   if ((!wetFeet && (ent.onGround || p.y - feet.y > 0.25)) || bot.blockAt(next)?.name !== 'water') return null
   return air(bot.blockAt(next.offset(0, 1, 0))) ? next : null
@@ -43,7 +44,7 @@ function lavaAtSurface(bot, surface) {
 }
 
 function onSurface(bot, plan) {
-  const surface = waterSurface(bot)
+  const surface = waterSurface(bot, plan.kind === 'dig')
   if (!surface) return false
   const start = plan.bank.minus(plan.dir)
   return (surface.equals(start) || (plan.kind === 'ladder' && surface.equals(start.minus(plan.dir)))) &&
@@ -92,10 +93,10 @@ function readEdit(bot, ctx, plan, offering = false) {
 function findBankStep(bot, ctx, goal) {
   if (!safeToAct(bot, ctx) || typeof bot.blockAt !== 'function' || typeof bot.lookAt !== 'function' ||
       typeof bot.setControlState !== 'function' || ![goal?.x, goal?.y, goal?.z].every(Number.isFinite)) return null
-  const feet = waterSurface(bot)
+  const native = process.env.BOT_BODY === 'baritone'
+  const feet = waterSurface(bot, native)
   if (!feet || goal.y < feet.y + 1 || goal.y > feet.y + 3) return null
   if (lavaAtSurface(bot, feet)) return null
-  const native = process.env.BOT_BODY === 'baritone'
   if (native && (!bot.supportsGuardedDig || !bot.game?.dimension || typeof bot.dig !== 'function' ||
       typeof bot.canDigBlock !== 'function')) return null
   const item = native ? null : bot.inventory?.items?.().find(item => item.name === 'ladder' && item.count > 0)
@@ -193,7 +194,10 @@ function bankStepRun(bot, ctx) {
     st.stop = () => {
       // Body hand-offs already clear controls. With the same driver, an
       // order, timeout or generation change still needs to release ours.
-      if (sameDriver()) for (const key of keys) bot.setControlState(key, false)
+      // A watchdog can also clear the episode without replacing its driver.
+      if (sameDriver() || (!ctx.recovery && ctx.body?.owner === owner)) {
+        for (const key of keys) bot.setControlState(key, false)
+      }
       keys.clear()
       // The bridge retains the exact block object for this dig. A late
       // cancel must leave a successor's dig alone.
