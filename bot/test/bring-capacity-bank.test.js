@@ -41,7 +41,7 @@ function mockBot({ items, chest, slots, chestRefuses = false, onDeposit = null }
     players: { P: { username: 'P', entity: { position: pos(30, 64, 0) } } },
     _items: items,
     pathfinder: { goal: null, setGoal: (g) => { bot.pathfinder.goal = g }, isMoving: () => false },
-    inventory: { items: () => bot._items.map((i) => ({ ...i, type: ITEMS[i.name] })) },
+    inventory: { items: () => bot._items.map((i) => ({ ...i, type: ITEMS[i.name] })), emptySlotCount: () => Math.max(0, slots - bot._items.length) },
     findBlocks: () => [],
     blockAt(p) {
       return (p && Math.floor(p.x) === 5 && Math.floor(p.y) === 64 && Math.floor(p.z) === 1) ? { name: 'chest', position: pos(5, 64, 1) } : null
@@ -61,12 +61,17 @@ function mockBot({ items, chest, slots, chestRefuses = false, onDeposit = null }
         const name = nameOf(type)
         if (onDeposit) onDeposit(name)
         if (chestRefuses) throw new Error('destination full')
-        const s = bot._items.find((i) => i.name === name)
-        const n = Math.min(count, s ? s.count : 0)
-        s.count -= n
-        if (s.count <= 0) bot._items.splice(bot._items.indexOf(s), 1)
-        add(chest, name, n)
-        deposits.push([name, n])
+        let left = count
+        for (let k = bot._items.length - 1; k >= 0 && left > 0; k--) {
+          const s = bot._items[k]
+          if (s.name !== name) continue
+          const n = Math.min(left, s.count)
+          s.count -= n
+          left -= n
+          if (s.count <= 0) bot._items.splice(k, 1)
+        }
+        add(chest, name, count - left)
+        deposits.push([name, count - left])
       },
       close: () => {},
     }),
@@ -102,10 +107,11 @@ describe('bring capacity bank (1b1a.2.2)', () => {
   after(() => { if (body === undefined) delete process.env.BOT_BODY; else process.env.BOT_BODY = body })
 
   it('full pack: banks the surplus in the source chest, retries it, delivers the original count', async () => {
-    const bot = mockBot({ items: [{ name: 'dirt', count: 40 }], chest: [{ name: 'white_bed', count: 5 }], slots: 1 })
+    const bot = mockBot({ items: [{ name: 'dirt', count: 64 }, { name: 'dirt', count: 36 }], chest: [{ name: 'white_bed', count: 5 }], slots: 2 })
     start(bot)
     await drive(bot, bot._tickerCtx)
-    assert.deepEqual(bot.deposits, [['dirt', 40]])
+    assert.equal(bot.deposits.reduce((n, [name, c]) => n + (name === 'dirt' ? c : 0), 0), 68, 'only the surplus past the scaffold keep')
+    assert.equal(bot._items.find((i) => i.name === 'dirt').count, 32)
     assert.deepEqual(bot.tossCalls, [['white_bed', 2]], 'one delivery, no incidental disposal')
     assert.ok(bot.lines.includes('attempted to toss 2 white_bed'), `lines: ${bot.lines}`) // V2 delivery wording
     assert.equal(bot.withdraws.filter(([n]) => n === 'white_bed').length, 2, 'the blocked rung retried once')
@@ -126,6 +132,15 @@ describe('bring capacity bank (1b1a.2.2)', () => {
     assert.ok(!bot.tossCalls.some(([n]) => n === 'dirt'), `tosses: ${JSON.stringify(bot.tossCalls)}`)
     assert.equal(bot._items.find((i) => i.name === 'dirt').count, 40)
     assert.equal(bot.withdraws.filter(([n]) => n === 'white_bed').length, 1, 'no retry without room')
+  })
+
+  it('a bank that frees no slot keeps the reserve and does not retry', async () => {
+    const bot = mockBot({ items: [{ name: 'dirt', count: 40 }], chest: [{ name: 'white_bed', count: 5 }], slots: 1 })
+    start(bot)
+    await drive(bot, bot._tickerCtx)
+    assert.equal(bot._items.find((i) => i.name === 'dirt').count, 32)
+    assert.equal(bot.withdraws.filter(([n]) => n === 'white_bed').length, 1)
+    assert.deepEqual(bot.tossCalls, [])
   })
 
   it('a stop during the deposit retries nothing and delivers nothing', async () => {

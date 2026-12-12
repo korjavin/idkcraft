@@ -2082,12 +2082,15 @@ async function fetchItem(bot, ctx, o, at = null) {
   }
 }
 
-// Pack-full withdraw on V2 (1b1a.2.2): bank the incidental surplus names (the
-// stockpile deposit plan with the kit kept) into the source chest, never
-// the order's own names or its craft inputs, so the caller retries once.
-// True when something went in; an impossible bank keeps today's partial/refuse.
+// Pack-full withdraw on V2 (1b1a.2.2): bank the incidental surplus (the
+// stockpile deposit plan, keeps and kit intact) into the source chest when it
+// is the adopted home chest (peer/remembered chests are withdraw-only), never
+// the order's own names or its craft inputs. True only when a pack slot is
+// verified free, so the caller retries once; else today's partial/refuse.
 async function bankForBring(bot, ctx, o, at) {
   if (process.env.BOT_BODY !== 'baritone') return false
+  const home = ctx.home && ctx.home.chest
+  if (!home || (at && stockpileMod.chestKeyOf(at) !== stockpileMod.chestKeyOf(home))) return false
   const keep = new Set([...(o.names || []), o.toolName].filter(Boolean))
   const craftInput = (n) => (o.toolName || o.internalTool) &&
     (n.endsWith('_planks') || n.endsWith('_log') || n.endsWith('_wool') || n === 'stick' || n === 'cobblestone')
@@ -2098,27 +2101,27 @@ async function bankForBring(bot, ctx, o, at) {
   if (!plan.length) return false
   let put = 0
   try {
-    // A surplus name banks its whole stack so a slot actually frees (a
-    // partial keep still holds the slot); food banks only past its keep.
-    const edible = stockpileMod.edibles()
     await stockpileMod.withChest(bot, ctx, async (window) => {
       for (const i of plan) {
         if (ctx.bring !== o) break // stop or replacement mid-deposit
         const type = bot.registry && bot.registry.itemsByName && bot.registry.itemsByName[i.name] && bot.registry.itemsByName[i.name].id
         if (!Number.isInteger(type)) continue
-        const held = packCounts(bot)[i.name] || 0
-        const n = edible.has(i.name) ? Math.min(i.count, held) : held
-        if (n <= 0) continue
         try {
-          await window.deposit(type, null, n)
-          put += n
-        } catch (_) { /* chest full for this one: try the next */ }
+          await window.deposit(type, null, i.count)
+          put += i.count
+        } catch (_) {
+          // A refused partial deposit can leave the rest on the cursor: put it back, never drop it.
+          await fieldStorage().restoreStorageCursor(bot, window, -1)
+          if (window.selectedItem) break
+        }
       }
     }, at)
   } catch (_) { /* unopenable: nothing banked */ }
-  try { console.log(`bring capacity bank put=${put} items=${plan.map((i) => i.name).join(',')}`) } catch (_) { /* logging only */ }
-  return put > 0
+  const free = require('./packroom').capacitySlots(bot)
+  try { console.log(`bring capacity bank put=${put} free=${free} items=${plan.map((i) => i.name).join(',')}`) } catch (_) { /* logging only */ }
+  return put > 0 && free !== 0
 }
+const fieldStorage = () => require('./field-storage')
 
 // Satisfied without another chest: a full pack (non-tools), or a tool in
 // hand — a fetched tool equips via the rung below, never chains on.
