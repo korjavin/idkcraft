@@ -6,10 +6,151 @@ const Vec3 = require('vec3')
 const fleet = require('../src/fleet-castle')
 const castle = require('../src/behaviours/castle')
 const blueprint = require('../src/castle')
+const { failReason } = require('../src/step')
 
 const st = { site: { x: 0, y: 64, z: 0 }, rot: 0, blueprintVersion: 3, phase: 'body', fleetProject: 1 }
 const cells = blueprint.absPlan(st.site, st.rot, st.blueprintVersion).cells
 const key = c => `${c.x},${c.y},${c.z}`
+
+// src/bridge/index.js BaritoneBot.blockAt returns null on a cache miss.
+// prefetch takes block positions, while chunk.get loads a whole XZ column.
+function stripeSite(t) {
+  t.mock.method(fleet, 'isCurrent', () => true)
+  const state = { ...st, site: { ...st.site, x: 12 }, blueprintVersion: blueprint.lighthouseVersion(24), blocked: {} }
+  const plan = blueprint.absPlan(state.site, 0, state.blueprintVersion)
+  const ctx = { castle: state }
+  const loaded = new Set(), requests = [], placed = new Set()
+  const item = { name: 'diorite', count: 64 }
+  const bot = {
+    entity: { position: new Vec3(16.5, state.site.y, 3.5) }, players: {},
+    inventory: { items: () => [item] },
+    pathfinder: { isMoving: () => false, setGoal(goal) { this.goal = goal } },
+    async prefetch(coords) { requests.push(...coords.map(p => Math.floor(p.x / 16))) },
+    blockAt(p) {
+      if (!loaded.has(Math.floor(p.x / 16))) return null
+      const name = placed.has(key(p)) ? item.name : p.y < state.site.y ? 'dirt' : 'air'
+      return { position: p, name, boundingBox: name === 'air' ? 'empty' : 'block' }
+    },
+    async equip() {},
+    async placeBlock(ref, face) { placed.add(key(ref.position.plus(face))) },
+  }
+  const pick = () => castle.pick(bot, ctx, state, plan.cells, plan.key, Date.now())
+  const peek = () => castle.peek(bot, state, Date.now(), ctx)
+  return { bot, ctx, state, plan, loaded, requests, placed, item, pick, peek }
+}
+
+test('a missing first or retained stripe yields to a supported stripe in the same layer', async t => {
+  const { bot, ctx, state, plan, loaded, requests, placed, pick, peek } = stripeSite(t)
+  const [first, second] = plan.cells
+  for (const [missing, alternative] of [[second, first], [first, second]]) {
+    loaded.clear()
+    loaded.add(Math.floor(alternative.x / 16))
+    state.fleetCell = ctx.castleNearIdx = missing.idx
+    assert.equal(peek().cell.x >> 4, alternative.x >> 4)
+    assert.equal(plan.cells[pick().idx].x >> 4, alternative.x >> 4)
+  }
+  assert.deepEqual(requests, [1, 0])
+  t.mock.method(Math, 'random', () => 0)
+  castle(bot, ctx)
+  const selected = plan.cells[state.fleetCell]
+  assert.equal(selected.kind, 'white_stripe')
+  assert.equal(selected.y, first.y)
+  assert.ok(bot.blockAt(selected))
+  bot.entity.position = new Vec3(selected.x + 1.5, selected.y, selected.z + 0.5)
+  castle(bot, ctx)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.ok(placed.has(key(selected)))
+  assert.deepEqual(state.blocked, {})
+})
+
+test('a blind fleet scan waits without completion or strikes, then immediately retries after reload', t => {
+  const { bot, ctx, state, plan, loaded, requests, pick, peek } = stripeSite(t)
+  const r = peek()
+  assert.ok(!r.cell && r.waiting)
+  castle(bot, ctx)
+  assert.deepEqual(requests.sort(), [0, 1])
+  assert.equal(state.phase, 'body')
+  assert.deepEqual(state.blocked, {})
+  assert.equal(failReason(ctx.stepStatus), 'blocked')
+  assert.equal(ctx.castleFails, undefined)
+  assert.ok(!bot.pathfinder.goal)
+  loaded.add(0)
+  assert.ok(peek().cell)
+  assert.ok(bot.blockAt(plan.cells[pick().idx]))
+})
+
+test('the live menu requests a missing interior column even while the castle goal is blocked', async t => {
+  const { castleGo } = require('../src/goal')
+  const { bot, ctx, requests, loaded } = stripeSite(t)
+  const state = ctx.castle = { ...st, site: { ...st.site, x: 8, z: 8 }, blocked: {} }
+  const plan = blueprint.absPlan(state.site, 0, state.blueprintVersion)
+  // Keep the remaining stone cell between two readable corner columns.
+  const target = { ...plan.cells.find(c => c.kind === 'stone' && c.x >> 4 === 1 && c.y === state.site.y), idx: 0 }
+  t.mock.method(blueprint, 'absPlan', () => ({ ...plan, key: 'interior', cells: [target] }))
+  loaded.add(0)
+  loaded.add(2)
+  const now = Date.now()
+  const canBuild = at => castleGo({ time: 'day', castle: castle.menuFact(bot, ctx, at) }, ctx, bot)
+  assert.ok(castle.peek(bot, state, now, ctx).waiting)
+  assert.deepEqual(requests, [], 'a standalone peek stays read-only')
+  assert.equal(canBuild(now), false)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(canBuild(now + 1000), false)
+  assert.deepEqual(requests, [1])
+  assert.equal(canBuild(now + 6000), false)
+  assert.deepEqual(requests, [1, 1])
+  loaded.add(1)
+  assert.equal(canBuild(now + 7000), true)
+  castle(bot, ctx)
+  assert.equal(ctx.castleGoalIdx, target.idx)
+  assert.deepEqual(state.blocked, {})
+})
+
+test('a large missing footprint bounds requests across scans and moves on to other columns', async t => {
+  const { bot, ctx, state } = stripeSite(t)
+  const targets = Array.from({ length: 12 }, (_, idx) => ({
+    idx, kind: 'stone', x: idx * 16, y: state.site.y, z: 0,
+  }))
+  const requests = []
+  let release
+  const pending = new Promise(resolve => { release = resolve })
+  bot.prefetch = async coords => { requests.push(...coords.map(p => p.x)); await pending }
+  const scan = now => castle.pick(bot, ctx, state, targets, 'blind-fleet', now)
+  const now = Date.now()
+  scan(now)
+  scan(now + 1000)
+  assert.equal(requests.length, 4)
+  release()
+  await new Promise(resolve => setImmediate(resolve))
+  scan(now + 2000)
+  assert.equal(new Set(requests).size, 8)
+  assert.equal(requests.length, 8)
+})
+
+test('an unloaded distant fleet site still gets a travel goal without local prefetch', t => {
+  const { bot, ctx, requests, peek } = stripeSite(t)
+  bot.entity.position = bot.entity.position.offset(100, 0, 0)
+  assert.ok(peek().cell)
+  castle(bot, ctx)
+  assert.ok(ctx.fleetCastleWalk?.goal)
+  assert.deepEqual(requests, [])
+})
+
+test('a stripe losing its column before dispatch avoids a strike, loaded unsupported air still strikes', t => {
+  const { bot, ctx, state, plan, item, requests } = stripeSite(t)
+  const c = plan.cells[0]
+  ctx.castleGoalIdx = c.idx
+  castle.placeCell(bot, ctx, state, c, item, Date.now())
+  assert.deepEqual(requests, [0])
+  assert.deepEqual(state.blocked, {})
+  assert.equal(ctx.castleFails, undefined)
+  bot.blockAt = position => ({ position, name: 'air', boundingBox: 'empty' })
+  for (let n = 0; n < 3; n++) {
+    ctx.castleGoalIdx = c.idx
+    castle.placeCell(bot, ctx, state, c, item, Date.now())
+  }
+  assert.equal(Object.values(state.blocked)[0]?.why, 'no-ref')
+})
 
 test('two placements race the equip await; only the winning stone or plank variant is spent', async t => {
   t.mock.method(fleet, 'isCurrent', () => true) // disk generation checked in the four-listener test

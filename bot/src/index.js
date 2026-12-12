@@ -1703,7 +1703,13 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
     // Fast door shut (idkcraft-6xno revmux 01 major-1): the physicsTick tap,
     // throttled inside doors.js — a walk-past outruns the 1 s tick closer.
     doorShutFast: () => { try { doors.doorShutFast(bot, ctx) } catch (_) { /* doors best-effort */ } },
-    start: () => scheduleNext(true),
+    start: () => {
+      // The bridge already has a water and oxygen sample at spawn. Use it
+      // before the first tick delay without advancing ordinary decisions.
+      if (!destroyed && !timer && !inFlight && process.env.BOT_BODY === 'baritone' &&
+          bot.health > 0 && bot.isAlive !== false && !ctx.breath) breathReflex(bot, ctx)
+      scheduleNext(true)
+    },
     // ponytail: sprint-jump wedges the bot flush against a 1-block step
     // (sprint speed reaches the face before the queued jump lifts off, so
     // physics resolves vel.y=0 with onGround=false and no later jump can

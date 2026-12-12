@@ -638,7 +638,41 @@ function supported(bot, c) {
     } catch (_) { return false }
   })
 }
-function nearest(bot, ctx, st, cells, order, i, now) {
+// h0lo.123: a local cache miss is pending work, including keep-clear cells.
+// Far picks still drive the XZ site walk. Bound the executor's requests even
+// on a large, entirely absent footprint. A new read always wins immediately.
+const columnRequests = new WeakMap()
+const COLUMN_BURST = 4
+const COLUMN_RETRY_MS = 5000
+function missingColumn(bot, st, now) {
+  const distance = st.fleetProject ? siteDist(bot, st) : null
+  if (distance == null || distance > SITE_WALK_DIST) return () => false
+  let budget = COLUMN_BURST
+  let requests
+  if (now != null && typeof bot.prefetch === 'function') {
+    requests = columnRequests.get(bot) || { pending: 0, retry: new Map() }
+    columnRequests.set(bot, requests)
+    for (const [key, until] of requests.retry) if (until <= now) requests.retry.delete(key)
+  }
+  return c => {
+    if (nameAt(bot, c) != null) return false
+    if (requests && budget && requests.pending < COLUMN_BURST) {
+      const key = `${Math.floor(c.x / 16)},${Math.floor(c.z / 16)}`
+      if (!requests.retry.has(key)) {
+        budget--
+        requests.retry.set(key, Infinity)
+        requests.pending++
+        const finish = () => {
+          requests.pending--
+          requests.retry.set(key, now + COLUMN_RETRY_MS)
+        }
+        try { Promise.resolve(bot.prefetch([c])).then(finish, finish) } catch (_) { finish() }
+      }
+    }
+    return true
+  }
+}
+function nearest(bot, ctx, st, cells, order, i, now, missing) {
   const c0 = cells[order[i]]
   const p = bodyPos(bot)
   const keepIdx = ctx && ctx.castleNearIdx
@@ -653,6 +687,7 @@ function nearest(bot, ctx, st, cells, order, i, now) {
     if (c.y !== c0.y || rank(c) !== rank(c0)) break
     if (done(bot, c)) continue
     seen++
+    if (missing(c)) continue
     const b = blocked[bkey(st, c.idx)]
     if (b && (b.retired || b.until > now)) continue
     if (torchOwed(bot, c, null) || !held(c)) continue
@@ -719,6 +754,7 @@ function shortPick(ctx, short, owed, now) {
 // Next cell to work in work order, or why there is none.
 function pick(bot, ctx, st, cells, key, now) {
   const order = workOrder(cells, key)
+  const missing = missingColumn(bot, st, now)
   const complete = st.phase === 'complete'
   // Prune landed cells and stale-version entries. Blocked-active cells are
   // skipped below (vmzq.27 skip-and-continue) — no layer gate: the rest
@@ -735,7 +771,7 @@ function pick(bot, ctx, st, cells, key, now) {
   // Light the site first while it is dangerous: dark interior spawns mobs.
   if (typeof ctx.castleDangerAt === 'number' && now - ctx.castleDangerAt < DANGER_MS && usable(bot, 'torch', ctx) > 0) {
     for (const c of cells) {
-      if (c.kind !== 'torch' || done(bot, c)) continue
+      if (c.kind !== 'torch' || done(bot, c) || missing(c)) continue
       const b = st.blocked[bkey(st, c.idx)]
       if (b && (b.retired || b.until > now)) continue
       if (!waitsForFloor(bot, st, c) && supported(bot, c)) return { idx: c.idx }
@@ -758,6 +794,7 @@ function pick(bot, ctx, st, cells, key, now) {
       if (clearing(c) && (complete || st.upgrade)) continue
       if (done(bot, c)) continue
       if (first < 0) first = i
+      if (missing(c)) { waiting = waiting || c; continue }
       if (waitsForFloor(bot, st, c)) continue
       if (torchOwed(bot, c, owed)) {
         const bo = st.blocked[bkey(st, c.idx)]
@@ -776,7 +813,7 @@ function pick(bot, ctx, st, cells, key, now) {
       if (stairGated(c, gate)) continue
       if (stairWaits(bot, cells, c)) { waiting = waiting || c; continue }
       ctx.castleCursor = first
-      const n = nearest(bot, ctx, st, cells, order, i, now)
+      const n = nearest(bot, ctx, st, cells, order, i, now, missing)
       ctx.castleNearIdx = n.idx
       return { idx: n.idx }
     }
@@ -795,12 +832,12 @@ const readUntimed = (_stage, read) => read()
 // and backoff, no cursor/scan/blocked-map writes. Full scan from 0.
 // ponytail: O(plan) blockAt per decide; cache per tick if g0z.11's ~2000
 // cells ever show in the tick timer.
-function peek(bot, st, now, ctx, measure = readUntimed) {
-  const r = peekPlan(bot, st, now, ctx, measure)
+function peek(bot, st, now, ctx, measure = readUntimed, missing = missingColumn(bot, st)) {
+  const r = peekPlan(bot, st, now, ctx, measure, missing)
   const s = sillFirst(bot, ctx, st, r.cell, now)
   return s ? { cell: s, waiting: null, cells: r.cells } : r
 }
-function peekPlan(bot, st, now, ctx, measure) {
+function peekPlan(bot, st, now, ctx, measure, missing) {
   if (st.phase === 'prep') {
     const list = measure('prep_targets', () => prepTargets(bot, ctx, st, now))
     if (st.fleetProject) return measure('fleet_prep_choice', () => fleetPrepChoice(bot, ctx, st, list, now, measure))
@@ -822,6 +859,7 @@ function peekPlan(bot, st, now, ctx, measure) {
     // for a glazed window mid-upgrade.
     if (clearing(c) && (complete || st.upgrade)) continue
     if (done(bot, c)) continue
+    if (missing(c)) { waiting = waiting || c; continue }
     if (waitsForFloor(bot, st, c)) continue
     if (torchOwed(bot, c, owed)) {
       const bo = blocked[bkey(st, c.idx)]
@@ -836,7 +874,7 @@ function peekPlan(bot, st, now, ctx, measure) {
     if (shortOf(bot, ctx, c)) { short = keepShort(ctx, short, c, now); continue }
     if (short && !clearing(c) && !supported(bot, c)) continue
     if (stairGated(c, gate)) continue
-    return { cell: nearest(bot, ctx, st, cells, order, i, now), waiting: null, cells }
+    return { cell: nearest(bot, ctx, st, cells, order, i, now, missing), waiting: null, cells }
   }
   const sp = shortPick(ctx, short, owed, now)
   return { cell: sp, waiting: sp ? null : waiting, cells }
@@ -3686,7 +3724,11 @@ function menuWord(bot, ctx, now, measure) {
       const { cells, key } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
       return stockWord(bot, cells[workOrder(cells, key)[0]].kind, BATCH, ctx)
     }
-    let r = peek(bot, st, now, ctx, measure)
+    // A blocked word prevents the executor from running. Request missing
+    // interior columns during the live read, sharing one budget across rescans.
+    const missing = missingColumn(bot, st, now)
+    const livePeek = project => peek(bot, project, now, ctx, measure, missing)
+    let r = livePeek(st)
     if (ctx.fleetCastleWalk?.departure && !ctx.fleetCastleWalk.supply && continuingDeparture(bot, ctx, st, r, now)) return 'clear'
     if (r.bedEdge) {
       ctx.castleWord = { word: r.departure ? 'clear' : 'blocked', prepWait: true }
@@ -3732,7 +3774,7 @@ function menuWord(bot, ctx, now, measure) {
     }
     // Prep with nothing left to prep (g0z.15): the next castle tick starts
     // the body, so the word is the body's — never 'finish' at 0/240.
-    if (st.phase === 'prep' && !r.cell && !r.waiting) r = peek(bot, { ...st, phase: 'body' }, now, ctx, measure)
+    if (st.phase === 'prep' && !r.cell && !r.waiting) r = livePeek({ ...st, phase: 'body' })
     // Task progress (vmzq.2): refresh st.progress while loaded so the stall
     // clock sees growth even when the castle step never runs (fight/shelter
     // ticks never reach the work block). Throttled to FULL_RESCAN_MS — no
@@ -3764,7 +3806,7 @@ function menuWord(bot, ctx, now, measure) {
     // the castle then failed no-fence: a refetch loop).
     // Nothing workable in sight yet cells are missing: re-queue the stale
     // retired ones and re-read, so the word names them (todo or demand).
-    if (!r.cell && !r.waiting && st.progress && st.progress.done < st.progress.total && requeueRetired(bot, ctx, st, now) > 0) r = peek(bot, st, now, ctx, measure)
+    if (!r.cell && !r.waiting && st.progress && st.progress.done < st.progress.total && requeueRetired(bot, ctx, st, now) > 0) r = livePeek(st)
     const fetching = ctx.step === 'castlefetch' && ctx.stepStatus === 'running'
     if (!st.fleetProject && !fetching && cellRecovery.startable(bot, ctx, st, r.cells, now, RECOVERY_HOOKS)) {
       ctx.castleWord = { word: 'clear' }
@@ -4709,6 +4751,10 @@ function reachable(bot, c, bp = bodyPos(bot)) {
 }
 
 function placeCell(bot, ctx, st, c, item, now, independent = null, choice = {}) {
+  if (st.fleetProject && !c.prep && missingColumn(bot, st, now)(c)) {
+    stepFailed(ctx, 'blocked')
+    return
+  }
   const { side, topCursor } = choice
   const p = new Vec3(c.x, c.y, c.z)
   // The door is placed from the entrance apron, so the bot ends OUTSIDE
