@@ -228,13 +228,7 @@ function numericProgress(ctx, kind, done, total, state) {
   // h0lo.91: a restored complete castle never rescans, so st.progress stays
   // unset — report it as built (plan cells / plan cells), not 0/0.
   try {
-    const st = kind === 'castle' && ctx && ctx.castle
-    if (st && st.phase === 'complete' && st.site) {
-      const b = require('./castle')
-      // the castle.js progress() gauge: placement cells plus moat digs (no keep-clear air)
-      const n = b.absPlan(st.site, st.rot, st.blueprintVersion).cells.filter((c) => b.isPlaceTarget(c.kind) || c.kind === 'dig').length
-      if (n > 0) return { done: n, total: n }
-    }
+    if (kind === 'castle' && ctx) return require('./castle').completeProgress(ctx.castle)
   } catch (_) { /* no plan: unknown */ }
   return null
 }

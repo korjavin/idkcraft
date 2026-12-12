@@ -1259,7 +1259,16 @@ function billOfMaterials(plan) {
   return bom
 }
 
+// h0lo.91/93: a restored complete castle never rescans; its progress is the plan's
+// placement cells plus moat digs (the castle.js progress() gauge, no keep-clear air).
+function completeProgress(st) {
+  if (!st || st.phase !== 'complete' || !st.site) return null
+  const n = absPlan(st.site, st.rot, st.blueprintVersion).cells.filter((c) => isPlaceTarget(c.kind) || c.kind === 'dig').length
+  return n > 0 ? { done: n, total: n } : null
+}
+
 module.exports = {
+  completeProgress,
   BLUEPRINT_VERSION,
   FULL_VERSION,
   SITE_W,

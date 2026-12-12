@@ -270,3 +270,26 @@ test('collision-empty short grass can only be the source of a downhill rejoin', 
   assert.deepEqual(recovery.goal, first.goal)
   assert.equal(a.bot.blockAt(grass).name, 'short_grass')
 })
+
+test('h0lo.93: a restored complete castle reports N/N, not unknown', async t => {
+  const st = { ...site(t).st, phase: 'complete' }
+  const p = blueprint.completeProgress(st)
+  assert.ok(p.total > 0 && p.done === p.total)
+  assert.equal(blueprint.completeProgress({ ...st, phase: 'prep' }), null)
+})
+
+test('h0lo.93: a silent digCell return logs its reason once per window', async t => {
+  const f = site(t)
+  const a = f.members[0]
+  a.activate()
+  f.unknown.add(key(f.other))
+  const cell = { x: f.other.x, y: f.other.y, z: f.other.z, idx: 1, kind: 'dig', prep: 'cut' }
+  const lines = []
+  const log = console.log
+  console.log = (...m) => { lines.push(m.join(' ')) }
+  try {
+    castle.digCell(a.bot, a.ctx, a.ctx.castle, cell, Date.now())
+    castle.digCell(a.bot, a.ctx, a.ctx.castle, cell, Date.now())
+  } finally { console.log = log }
+  assert.equal(lines.filter(l => /castle dig skipped .*reason=unreadable/.test(l)).length, 1, lines.join('\n'))
+})
