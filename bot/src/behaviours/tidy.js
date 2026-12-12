@@ -12,7 +12,7 @@ const { goals } = require('mineflayer-pathfinder')
 const { Vec3 } = require('vec3')
 const litter = require('../litter')
 const { stepDone, stepGen } = require('../step')
-const { issueGoal, clearGoal, canBreak } = require('./util')
+const { issueGoal, clearGoal, denyReason } = require('./util')
 
 const REACH = 4.5
 const WALK_STALL_TICKS = 20
@@ -70,7 +70,8 @@ function tidy(bot, ctx) {
   // Unloaded: the walk below loads it (and strikes it when it never does).
   if (block && block.name !== e.name) { drop(ctx, e, `now-${block.name}`); t.target = null; return }
   if (block) litter.markOwn(ctx, key(e), e.name) // a restored entry is ours too (dig guard exemption)
-  if (block && (litter.planned(ctx, pos, e.name) || !canBreak(bot, block, ctx))) { drop(ctx, e, 'protected'); t.target = null; return }
+  const accessCell = e.reason === 'lighthouse-access' ? e : null
+  if (block && (litter.planned(ctx, pos, e.name, e.reason) || denyReason(bot, block, ctx, accessCell))) { drop(ctx, e, 'protected'); t.target = null; return }
   const feet = bot.entity.position
   const under = Math.floor(feet.x) === e.x && Math.floor(feet.z) === e.z && Math.floor(feet.y) > e.y
   // Standing on the top with solid support right below it: dig it underfoot,

@@ -115,7 +115,7 @@ function statusLines(bot, ctx, followName, now = Date.now()) {
     }
   } catch (_) { /* place best-effort */ }
   if (notes.length) lines.push(cap(notes.join(', ')))
-  return lines
+  return lines.map((line) => require('./castle').say(c?.blueprintVersion, line))
 }
 
 function createOrders(box) {
@@ -1035,7 +1035,7 @@ function createOrders(box) {
         fails: 0,
         lastPos: null,
       }
-      return 'going to castle'
+      return require('./castle').say(st.blueprintVersion, 'going to castle')
     },
     status: () => {
       // The old internal dump stays in the log for debugging.

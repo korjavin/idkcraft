@@ -410,18 +410,24 @@ const BLUEPRINTS = {
   2: { version: 2, W: FULL_W, D: FULL_D, ENTRANCE: FULL_ENTRANCE, DOOR: FULL_DOOR, PLAN: buildFullPlan() },
   3: { version: 3, W: FULL_W, D: FULL_D, ENTRANCE: FULL_ENTRANCE, DOOR: FULL_DOOR, PLAN: buildFullPlan({ stairs: true }) },
 }
+// The v2 movement bridge enumerates BLUEPRINTS for the global castle break
+// list, so loading a lighthouse must not add its palette to that list.
+const LIGHTHOUSES = new Map()
 
 // The blueprint of a castle version; unknown/missing -> v1 (every castle
 // ordered before g0z.11 is v1). A scaled version (scaledVersion) builds its
 // plan on first use.
 function blueprintOf(version) {
-  if (!BLUEPRINTS[version] && isLighthouse(version)) {
+  if (isLighthouse(version)) {
+    const cached = LIGHTHOUSES.get(version)
+    if (cached) return cached
     const h = Math.floor(version / SCALE_BASE)
     if (h >= LIGHTHOUSE_MIN && h <= LIGHTHOUSE_MAX) {
       const bp = buildLighthouse(h)
       bp.version = version
       DECOR[version] = bp.DECOR
-      BLUEPRINTS[version] = bp
+      LIGHTHOUSES.set(version, bp)
+      return bp
     }
   }
   if (!BLUEPRINTS[version] && Number.isInteger(version) && version > SCALE_BASE && version % SCALE_BASE === FULL_VERSION) {
@@ -728,15 +734,13 @@ function buildScaledBlueprint(f) {
 // Lighthouse (idkcraft-h0lo.67, `build lighthouse [h]`): another structure
 // on the castle pipeline — version h * SCALE_BASE + LIGHTHOUSE_KIND, built,
 // fetched, protected and relayed to the fleet like any castle. h is the
-// height of the beacon torch over the ground. Layout (rot 0, door north):
+// height of the beacon lamp over the ground. Layout (rot 0, door north):
 // an 11x11 site, a round-ish 7-wide tower (7x7 ring, corners cut) centred
-// at (5,5), shell in 4-high stripes of stone and planks, windows every 6
+// at (5,5), shell in 4-high white and red stripes, windows every 6
 // layers, a stair spiral on the 5x5 inner ring (one step per cell, 16 per
 // lap) up to a deck at S = h - 9, a round balcony with a railing and a walk, a
 // lantern room (8 posts, 4 doorways, glass panes as decor, torches round a stone core),
-// a stone roof and a stepped plank spire topped by the beacon torch.
-// Kinds stay the castle's (stone/planks/stairs/fence/torch/door/pane), so
-// every gather/craft/smelt path and their substitutes apply unchanged.
+// a stone roof and a stepped plank spire topped by the beacon lamp.
 const LIGHTHOUSE_KIND = 4
 const LIGHTHOUSE_MIN = 24
 const LIGHTHOUSE_MAX = 96
@@ -747,11 +751,17 @@ function nounOf(version) { return isLighthouse(version) ? 'lighthouse' : 'castle
 // h0lo.74: a complete own (non-fleet) castle steps aside onto ctx.castleShelf
 // while a lighthouse is the active project, and comes back when it ends.
 // h0lo.74: owner-visible lines of a lighthouse project say lighthouse.
-function say(version, line) { return isLighthouse(version) ? String(line).replace(/\bcastle\b/g, 'lighthouse') : line }
+function say(version, line) {
+  if (!isLighthouse(version)) return line
+  return String(line).replace(/\bcastle\b/g, 'lighthouse').replace(/\bCastle\b/g, 'Lighthouse')
+    .replace(/\b(white|red)_stripe\b/g, '$1 stripe')
+}
 function shelvable(st) { return !!st && !!st.site && st.phase === 'complete' && !st.fleetProject && !isLighthouse(st.blueprintVersion) }
-// Stripe colours: white stone and red planks first when held, any otherwise.
-const LIGHT_STONE = Object.freeze(['diorite', 'polished_diorite', 'calcite'])
-const RED_PLANKS = Object.freeze(['mangrove_planks', 'crimson_planks', 'acacia_planks', 'cherry_planks'])
+const LIGHTHOUSE_MATERIALS = Object.freeze({
+  white_stripe: { preferred: ['quartz_block', 'smooth_quartz', 'white_terracotta', 'white_wool', 'white_concrete', 'diorite', 'polished_diorite', 'calcite'], fallback: 'stone' },
+  red_stripe: { preferred: ['red_terracotta', 'red_wool', 'red_concrete', 'mangrove_planks', 'crimson_planks', 'acacia_planks', 'cherry_planks'], fallback: 'planks' },
+  lamp: { preferred: ['glowstone', 'sea_lantern', 'lantern'], fallback: 'torch' },
+})
 function buildLighthouse(h) {
   const C = 5
   const S = h - 9 // deck
@@ -769,7 +779,7 @@ function buildLighthouse(h) {
       if (i < 0) throw new Error(`lighthouse ${h}: unsupported cell ${JSON.stringify(left[0])}`)
       const o = left.splice(i, 1)[0]
       plan.push(o.face ? { dx: o.x, dy: o.y, dz: o.z, kind: o.kind, face: { ...o.face } } : { dx: o.x, dy: o.y, dz: o.z, kind: o.kind })
-      if (COLLIDES.has(o.kind)) solid.add(k3(o.x, o.y, o.z))
+      if (COLLIDES.has(o.kind) || COLLIDES.has(LIGHTHOUSE_MATERIALS[o.kind]?.fallback)) solid.add(k3(o.x, o.y, o.z))
     }
   }
   const ring = (r) => { // Chebyshev ring r, corners cut, clockwise from north-west
@@ -801,7 +811,7 @@ function buildLighthouse(h) {
       const mid = a === 0 || b === 0
       const leans = Math.abs(sa - a) + Math.abs(sb - b) === 1
       if (mid && !leans && !(a === 0 && b === -3) && y >= 4 && y < S - 1 && (y - 4) % 6 === 0) return cell(a, y, b, 'air', { pane: true })
-      return cell(a, y, b, Math.floor(y / 4) % 2 === 0 ? 'stone' : 'planks')
+      return cell(a, y, b, Math.floor(y / 4) % 2 === 0 ? 'white_stripe' : 'red_stripe')
     }).filter(Boolean)
     if (y < S) {
       const [na, nb] = stepAt(y + 1)
@@ -842,7 +852,7 @@ function buildLighthouse(h) {
   lay(disc(2).map(([a, b]) => cell(a, S + 5, b, 'planks')))
   lay(disc(1).map(([a, b]) => cell(a, S + 6, b, 'planks')))
   lay([cell(0, S + 7, 0, 'stone'), cell(0, S + 8, 0, 'stone')])
-  lay([cell(0, S + 9, 0, 'torch')]) // the beacon
+  lay([cell(0, S + 9, 0, 'lamp')]) // the beacon
   plan.push({ dx: C, dy: 0, dz: C - 3, kind: 'door' })
   for (const o of air) plan.push(o)
   return {
@@ -905,6 +915,8 @@ function isStone(name) {
 }
 function matches(kind, name) {
   if (typeof name !== 'string') return false
+  const tower = LIGHTHOUSE_MATERIALS[kind]
+  if (tower?.preferred) return tower.preferred.includes(name) || matches(tower.fallback, name)
   if (kind === 'stone') return isStone(name)
   if (kind === 'planks') return name.endsWith('_planks')
   if (kind === 'frame') return name.endsWith('_log')
@@ -1273,8 +1285,7 @@ module.exports = {
   nounOf,
   shelvable,
   say,
-  LIGHT_STONE,
-  RED_PLANKS,
+  LIGHTHOUSE_MATERIALS,
   buildPlan,
   buildFullPlan,
   rotatePlan,

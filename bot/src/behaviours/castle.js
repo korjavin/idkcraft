@@ -82,6 +82,8 @@ const ITEM = {
   enchanting_table: (n) => blueprint.matches('enchanting_table', n), // 0dbg decor: attic table (finished or chest mats + table craft)
   blast_furnace: (n) => blueprint.matches('blast_furnace', n), // g0z.50 decor: kitchen blast furnace (chest, else crafted)
   gate: (n) => blueprint.matches('gate', n), // g0z.46 decor: the fence-ring gate (chest, else crafted from wood)
+  ...Object.fromEntries(Object.keys(blueprint.LIGHTHOUSE_MATERIALS).map((kind) =>
+    [kind, (name) => blueprint.matches(kind, name) && name !== 'wall_torch'])),
 }
 
 // Project-material reservation (g0z.3 design): the castle never lays the
@@ -94,6 +96,7 @@ const ITEM = {
 // (SHELTER_RESERVE below is module-local, read at call
 // time, so the forward reference is safe).
 function reserveOf(kind) {
+  kind = blueprint.LIGHTHOUSE_MATERIALS[kind]?.fallback || kind
   if (kind === 'stone') {
     try { return SCAFFOLD_LOW + SHELTER_RESERVE } catch (_) { return 24 }
   }
@@ -124,11 +127,14 @@ function carried(ctx, kind) {
 // cells: when the stock covers them, up to need of it is spendable.
 function usable(bot, kind, ctx, need = 0) {
   const base = held(bot, kind) - carried(ctx, kind)
+  const fallback = blueprint.LIGHTHOUSE_MATERIALS[kind]?.fallback
   // h0lo.37: a failing castlefetch cannot refill the walk buffer, so the
   // castle lays carried stone down to the shelter pillar instead of idling no-stone.
-  const sf = kind === 'stone' && ctx && ctx.stepFail && ctx.stepFail.castlefetch
-  const fetchDown = !!sf && !!(sf.kinds && sf.kinds.stone) && /unreachable|no-stance/.test(failReason(sf.status) || '')
-  const spare = Math.max(0, base - (fetchDown ? SHELTER_RESERVE : reserveOf(kind)))
+  const sf = (kind === 'stone' || fallback === 'stone') && ctx?.stepFail?.castlefetch
+  const fetchDown = !!sf?.kinds?.[kind] && /unreachable|no-stance/.test(failReason(sf.status) || '')
+  const reserve = fetchDown ? SHELTER_RESERVE : reserveOf(kind)
+  const shared = fallback && reserve > 0 ? Math.max(0, held(bot, fallback) - carried(ctx, fallback)) : base
+  const spare = Math.max(0, base - Math.min(reserve, shared))
   return need > 0 && base >= need ? Math.max(spare, need) : spare
 }
 
@@ -137,26 +143,34 @@ function usable(bot, kind, ctx, need = 0) {
 function kindOf(name) {
   if (typeof name !== 'string') return null
   for (const kind of Object.keys(ITEM)) {
+    if (blueprint.LIGHTHOUSE_MATERIALS[kind]) continue
     try { if (ITEM[kind](name)) return kind } catch (_) { /* next */ }
   }
   return null
 }
 
 // Birch first (g0z.4: the Fachwerk infill prefers light wood), else any.
-// h0lo.74: a lighthouse prefers white stone / red planks (the stripes), any matching item otherwise.
+function materialPreference(kind, name) {
+  const choices = blueprint.LIGHTHOUSE_MATERIALS[kind]?.preferred ||
+    (kind === 'stone' ? blueprint.LIGHTHOUSE_MATERIALS.white_stripe.preferred : blueprint.LIGHTHOUSE_MATERIALS.red_stripe.preferred)
+  const i = choices.indexOf(name)
+  return i < 0 ? 0 : choices.length - i
+}
+
 function findItem(bot, kind, ctx) {
   const want = ITEM[kind]
   const tower = !!ctx?.castle && blueprint.isLighthouse(ctx.castle.blueprintVersion)
   const cw = ctx && ctx.castleWord
   const need = cw && cw.kind === kind && typeof cw.left === 'number' ? cw.left : 0
   if (!want || usable(bot, kind, ctx, need) <= 0) return null
-  const first = (name) => (tower ? (kind === 'stone' ? blueprint.LIGHT_STONE.includes(name) : blueprint.RED_PLANKS.includes(name)) : name.startsWith('birch_'))
   let any = null
+  let best = -1
   try {
     for (const it of bot.inventory.items() || []) {
       if (!it || typeof it.name !== 'string' || !want(it.name)) continue
-      if (first(it.name)) return it
-      any = any || it
+      if (!tower && it.name.startsWith('birch_')) return it
+      const score = tower ? materialPreference(kind, it.name) : 0
+      if (score > best) { any = it; best = score }
     }
   } catch (_) { /* no inventory: no item */ }
   return any
@@ -304,7 +318,7 @@ function fleetCanPlace(bot, ctx, st, c, ref, token, independent) {
   if (!(independent ? independent() : openForPlace(bot, c))) return false
   if (nameAt(bot, ref.position) !== ref.name) return false
   const { at } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
-  return c.prep || !CASTLE_BUILDER_KINDS.has(c.kind) || !missingPlanFloor(bot, at, c)
+  return c.prep || !builderKind(c.kind) || !missingPlanFloor(bot, at, c)
 }
 function clearing(c) { return !blueprint.isPlaceTarget(c.kind) }
 // Gauge cells (vmzq.55): place cells plus the moat 'dig' cells, so the
@@ -357,11 +371,13 @@ function bodyPos(bot) {
 
 // Kinds that burn (wood); stone/cobble/glass/stairs (cobble) do not.
 const FLAMMABLE = new Set(['planks', 'fence', 'frame', 'door', 'gate', 'bookshelf', 'banner'])
+function stripeKind(kind) { return kind === 'white_stripe' || kind === 'red_stripe' }
+function stripeBurns(name) { return /(?:_wool|_planks)$/.test(name) && !/^(?:warped|crimson)_/.test(name) }
 // Lava within 3 blocks sideways, 3 below to 1 above a flammable cell: lava's
 // random tick puts fire up to 2 sideways/2 up, and that fire lights its
 // side neighbour, 3 sideways (vanilla LavaFluid.randomTick, b63u review).
-function lavaNear(bot, c) {
-  if (!c || !FLAMMABLE.has(c.kind) || typeof bot.blockAt !== 'function') return false
+function fireRiskNear(bot, c) {
+  if (typeof bot.blockAt !== 'function') return false
   for (let dy = -3; dy <= 1; dy++) {
     for (let dx = -3; dx <= 3; dx++) {
       for (let dz = -3; dz <= 3; dz++) {
@@ -373,6 +389,7 @@ function lavaNear(bot, c) {
   }
   return false
 }
+function lavaNear(bot, c) { return !!c && FLAMMABLE.has(c.kind) && fireRiskNear(bot, c) }
 
 // The live access window (reach.js) was armed for this cell; litter reports its own outcome in upkeepLog.
 function reachArmedFor(ctx, c) {
@@ -558,7 +575,7 @@ function sayHoles(bot, ctx, st, holes, now) {
 // Torches (g0z.17) go after every other place cell, before the door: no
 // cell leans on a torch, and a torch-none word (no coal for the craft)
 // must never hold the stone and planks behind it.
-const RANK = { torch: 0.5, door: 1, air: 2, dig: 3, fence: 4 }
+const RANK = { torch: 0.5, lamp: 0.5, door: 1, air: 2, dig: 3, fence: 4 }
 function rank(c) { return RANK[c.kind] || 0 }
 // Interior work (g0z.6): an undone cell ranked before the moat. While one
 // is left, no moat cell is dug, so the bot never has to cross a dug moat
@@ -581,7 +598,7 @@ function workOrder(cells, key) {
 // Only when nothing else is workable does the torch cell come back, so the
 // word reads torch-none and castlefetch retries.
 function torchOwed(bot, c, owed) {
-  if (c.kind === 'torch') return usable(bot, 'torch') <= 0
+  if (c.kind === 'torch' || c.kind === 'lamp') return usable(bot, c.kind) <= 0
   return c.kind === 'door' && !!owed
 }
 
@@ -3176,7 +3193,7 @@ const BATCH = 16
 // sand ladder, g0z.38). banner (g0z.32): same. bookshelf and
 // enchanting_table (g0z.49): same — chest-supplied attic decor.
 // blast_furnace (g0z.50): same — one kitchen cell.
-const BATCH_OF = { frame: 14, torch: 1, pane: 1, banner: 1, bookshelf: 1, enchanting_table: 1, blast_furnace: 1 }
+const BATCH_OF = { frame: 14, torch: 1, lamp: 1, pane: 1, banner: 1, bookshelf: 1, enchanting_table: 1, blast_furnace: 1 }
 function batchOf(kind) { return BATCH_OF[kind] || BATCH }
 
 // The castle word for the goal facts text (g0z.3): 'none' | 'parked' |
@@ -3314,7 +3331,13 @@ function reopenRepairs(bot, ctx, st, transientOnly) {
       // Off-plan entries are someone else's; the explicit repair also reopens skipped upkeep (litter/fill).
       if (!c) { if (!transientOnly && upkeepKind(st, { idx })) { delete st.blocked[k]; n++ } continue }
       if (done(bot, c)) continue // healed: pick's prune drops the entry
-      if (e.why === 'lava' && lavaNear(bot, c)) continue // still beside lava: stays a reported gap
+      if (e.why === 'lava') {
+        if (lavaNear(bot, c)) continue
+        if (stripeKind(c.kind)) {
+          const item = findItem(bot, c.kind, ctx)
+          if ((!item || stripeBurns(item.name)) && fireRiskNear(bot, c)) continue
+        }
+      }
       // Automatic tidy must not mint a fresh paid recovery budget every
       // hour. Keep history/counter; only an explicit owner repair resets it.
       if (transientOnly && e.requeues > 0) continue // h0lo.47: its escalating requeue rest stands
@@ -5346,6 +5369,9 @@ function guardCastle(bot, ctx) {
 // after 'complete', and the first eligible one re-issues the schematic for
 // all of them, so sfmk's "repair on return" needs no cadence code.
 const CASTLE_BUILDER_KINDS = new Set(['stone', 'planks', 'frame', 'torch'])
+function builderKind(kind) {
+  return CASTLE_BUILDER_KINDS.has(kind) || stripeKind(kind)
+}
 const CASTLE_BUILDER_BATCH = 256
 const FLEET_CANDIDATES = 12
 // Fences stay on the per-cell path (core-6): Baritone compares full block
@@ -5371,16 +5397,19 @@ function heldStacks(bot, kind, budget, ctx) {
   } catch (_) { /* no inventory: no item */ }
   // h0lo.74: a lighthouse lays its stripe colours (white stone, red planks) first.
   const tower = !!ctx?.castle && blueprint.isLighthouse(ctx.castle.blueprintVersion)
-  const pref = (n) => (tower && (blueprint.LIGHT_STONE.includes(n) || blueprint.RED_PLANKS.includes(n)) ? 1 : 0)
+  const pref = (n) => tower ? materialPreference(kind, n) : 0
   const q = Object.entries(by).map(([name, left]) => ({ name, left })).sort((a, b) => pref(b.name) - pref(a.name) || b.left - a.left)
   return { q, budget }
 }
-function takeName(h) {
-  while (h.q.length && h.q[0].left <= 0) h.q.shift()
-  if (h.budget <= 0 || !h.q.length) return null
-  h.budget--
-  h.q[0].left--
-  return h.q[0].name
+function takeName(h, used, kind, permitted) {
+  const spent = Object.entries(used).reduce((n, [name, count]) => n + (ITEM[kind](name) ? count : 0), 0)
+  if (spent >= h.budget) return null
+  while (h.q.length && h.q[0].left <= (used[h.q[0].name] || 0)) h.q.shift()
+  if (!h.q.length) return null
+  const name = h.q[0].name
+  if (permitted && !permitted(name)) return null
+  used[name] = (used[name] || 0) + 1
+  return name
 }
 function castleBuilderCells(bot, ctx, st, fleetRank) {
   try {
@@ -5389,6 +5418,7 @@ function castleBuilderCells(bot, ctx, st, fleetRank) {
     const blocked = st.blocked || {}
     const now = Date.now()
     const held = {}
+    const used = {}
     const fleet = fleetRank !== undefined
     const batched = new Set()
     const out = []
@@ -5405,7 +5435,7 @@ function castleBuilderCells(bot, ctx, st, fleetRank) {
       const c = cells[i]
       if (out.length >= (fleet ? FLEET_CANDIDATES : CASTLE_BUILDER_BATCH)) break
       if (fleet && out.length && c.y !== out[0].y) break
-      if (!CASTLE_BUILDER_KINDS.has(c.kind) || c.prep) continue
+      if (!builderKind(c.kind) || c.prep) continue
       if (fleet && (rank(c) !== fleetRank || !openForPlace(bot, c) || !supported(bot, c))) continue
       if (done(bot, c)) continue
       const b = blocked[bkey(st, c.idx)]
@@ -5431,7 +5461,8 @@ function castleBuilderCells(bot, ctx, st, fleetRank) {
       // Held kinds only: an unheld kind falls through to work()'s material
       // path (failed:no-<kind>) so castlefetch fetches it as today.
       if (held[c.kind] === undefined) held[c.kind] = heldStacks(bot, c.kind, usable(bot, c.kind, ctx), ctx)
-      const block = takeName(held[c.kind])
+      const permitted = stripeKind(c.kind) ? (name) => !stripeBurns(name) || !fireRiskNear(bot, c) : null
+      const block = takeName(held[c.kind], used, c.kind, permitted)
       if (!block) continue
       batched.add(c.idx)
       out.push({ x: c.x, y: c.y, z: c.z, kind: c.kind, idx: c.idx, block })
@@ -5459,7 +5490,7 @@ function castleBuilderBatch(bot, ctx, st, c) {
   if (st.fleetProject) return false
   if (ctx.castleBuildFlight) return true
   if (typeof ctx.castleBatchOff === 'number' && Date.now() < ctx.castleBatchOff) return false
-  if (!c || clearing(c) || c.prep || c.sill || !CASTLE_BUILDER_KINDS.has(c.kind)) return false
+  if (!c || clearing(c) || c.prep || c.sill || !builderKind(c.kind)) return false
   const batch = castleBuilderCells(bot, ctx, st)
   if (!batch) return false
   ctx.castleBuildFlight = true
@@ -6203,13 +6234,14 @@ function work(bot, ctx, st, c, now, status) {
       stepFailed(ctx, `no-${c.kind}`)
       return
     }
+    if (stripeKind(c.kind) && stripeBurns(item.name) && fireRiskNear(bot, c)) { st.status = `${c.kind} near lava`; blockCell(ctx, st, c, 'lava', now); return }
   }
   st.status = status
   const over = overBudget(bot, ctx, c.idx)
   if (over) { blockCell(ctx, st, c, over, now); return }
   const occ = nameAt(bot, c)
   const open = occ == null || AIR.has(occ) || occ === 'water'
-  if (st.fleetProject && item && open && !c.prep && CASTLE_BUILDER_KINDS.has(c.kind) &&
+  if (st.fleetProject && item && open && !c.prep && builderKind(c.kind) &&
       missingPlanFloor(bot, blueprint.absPlan(st.site, st.rot, st.blueprintVersion).at, c)) {
     blockCell(ctx, st, c, 'missing-floor', now)
     return
@@ -6517,7 +6549,7 @@ function castle(bot, ctx, _target, _state, measure = readUntimed) {
     return
   }
   let c = cells[r.idx]
-  if (st.fleetProject && CASTLE_BUILDER_KINDS.has(c.kind)) {
+  if (st.fleetProject && builderKind(c.kind)) {
     // Stick to this body's choice while walking. Re-sample when a world
     // read removes it, including when another body has placed it.
     const batch = castleBuilderCells(bot, ctx, st, rank(c))

@@ -30,7 +30,7 @@ const ladder = require('../source-ladder')
 const danger = require('../danger')
 const unreachable = require('../unreachable')
 const { countItems } = require('../perception')
-const { canBreak, clearGoal, denyReason, logDeny, protectedReason } = require('./util')
+const { canBreak, clearGoal, denyReason, logDeny, protectedReason, CLEAR_FLORA } = require('./util')
 const { cacheReady } = require('../bridge/mine')
 const { stepDone, stepFailed, failReason, isFinished, stepGen, stale } = require('../step')
 
@@ -65,7 +65,7 @@ const { stepDone, stepFailed, failReason, isFinished, stepGen, stale } = require
 // (6 cobble -> 4 at a table, one material for all 72).
 // gate (g0z.46) — a wood kind like the door: any *_fence_gate from the
 // chest, else chest logs / chopped logs crafted (4 sticks + 2 planks).
-const FETCH = { stone: 64, planks: 32, door: 1, torch: 16, fence: 16, frame: castleMod.BATCH_OF.frame, chest: 1, pane: 16, banner: 2, bookshelf: 5, enchanting_table: 1, blast_furnace: 1, stairs: 16, gate: 1 }
+const FETCH = { stone: 64, planks: 32, door: 1, torch: 16, fence: 16, frame: castleMod.BATCH_OF.frame, chest: 1, pane: 16, banner: 2, bookshelf: 5, enchanting_table: 1, blast_furnace: 1, stairs: 16, gate: 1, white_stripe: 16, red_stripe: 16, lamp: 1 }
 // Batch yield (idkcraft-vmzq.20): a fetch leg hands a layable batch to the
 // castle after this long instead of running to its full target. Five
 // minutes ≈ one stone batch at the measured quarry rate, and bounds the
@@ -226,6 +226,8 @@ const isGate = (n) => n.endsWith('_fence_gate')
 // What the chest yields for a kind, finished items first; planks also
 // take logs (converted by the craft source next tick).
 function chestNames(bot, kind) {
+  const tower = blueprint.LIGHTHOUSE_MATERIALS[kind]
+  if (tower) return [tower.preferred, ...chestNames(bot, tower.fallback)]
   if (kind === 'stone') return [[...blueprint.STONE_ITEMS]]
   if (kind === 'planks') return [itemNames(bot, (n) => n.endsWith('_planks')), itemNames(bot, (n) => n.endsWith('_log'))]
   // g0z.56: logs dropped in the chest fund the wood kinds too (the
@@ -447,6 +449,7 @@ function deadRestart(bot, ctx, d) {
 // else the item sources.kindItem derives from the blueprint (every kind).
 const ACQUIRE_DEFAULT = { frame: 'oak_log', planks: 'oak_planks', stone: 'cobblestone', fence: 'oak_fence', door: 'oak_door', gate: 'oak_fence_gate', chest: 'chest', torch: 'torch', pane: 'glass_pane', bookshelf: 'bookshelf' }
 function acquireItem(bot, kind) {
+  if (blueprint.LIGHTHOUSE_MATERIALS[kind]) return acquireItem(bot, blueprint.LIGHTHOUSE_MATERIALS[kind].fallback)
   return craftNames(bot, kind)[0] || (chestNames(bot, kind)[0] || [])[0] || ACQUIRE_DEFAULT[kind] || require('../sources').kindItem(kind)
 }
 
@@ -478,6 +481,62 @@ function acquireTick(bot, ctx, f, d) {
   try { console.log(`castlefetch ${d.kind}: acquire ${r}`) } catch (_) { /* log best-effort */ }
   if (d.acquire && r !== 'done') ctx.acquireHeld = { ...(ctx.acquireHeld || {}), [d.kind]: Date.now() }
   return false
+}
+
+// Only launch an optional trip for a visible ingredient. Finished lamps
+// and dyed building blocks come from chests or recipes, never from a dig.
+function nearbyLighthouseIngredient(bot, ctx, plan) {
+  const missing = plan.fail === 'missing' && plan.missing?.[0]
+  if (!missing || typeof bot.findBlocks !== 'function') return false
+  const { blocks } = require('../sources').sources(bot, missing.name)
+  const ids = [...blocks].filter((n) => n.endsWith('_ore') || CLEAR_FLORA.has(n))
+    .map((n) => bot.registry?.blocksByName?.[n]?.id).filter(Number.isInteger)
+  if (!ids.length) return false
+  return bot.findBlocks({ matching: ids, maxDistance: 24, count: 8 })
+    .some((p) => !unreachable.near(ctx, p) && canBreak(bot, bot.blockAt(p), ctx))
+}
+
+const LIGHTHOUSE_ACQUIRE_MS = 45000
+function lighthouseFetch(bot, ctx, f, d, material) {
+  const fallback = { ...d, kind: material.fallback }
+  const preferred = (world) => {
+    if (f.preferred && f.preferred.world !== world) return false
+    const craftany = require('./craftany')
+    if (!f.preferred) {
+      if (world ? f.preferredWorldTried : f.preferredOut) return false
+      const item = material.preferred.find((n) => {
+        const plan = craftany.planCraft(bot, ctx, [n], 1)
+        return world ? nearbyLighthouseIngredient(bot, ctx, plan) : plan.ok
+      })
+      if (!item) return false
+      if (world) f.preferredWorldTried = true
+      f.preferred = { item, n: countItems(bot, (x) => x === item) + 1, world, since: Date.now() }
+    }
+    const { item, n, since } = f.preferred
+    const expired = Date.now() - since >= LIGHTHOUSE_ACQUIRE_MS || (world && ctx.acquire?.expedition)
+    if (expired) {
+      if (world && ctx.acquire?.mining && typeof bot.cancelMine === 'function') bot.cancelMine(new Error('mine-stopped'))
+      if (world && ctx.acquire) { ctx.acquire.expedition = null; ctx.acquire.hand = null }
+      clearGoal(bot, ctx)
+    }
+    const r = expired ? 'timeout' : acquireMod.acquire(bot, ctx, item, n)
+    if (r === 'running') return true
+    f.preferred = null
+    if (r === 'done') return true
+    if (!world) f.preferredOut = true
+    return false
+  }
+  if (ladder.climb(f, [
+    ['inventory', () => preferred(false) || (!f.preferred && packFunds(bot, ctx, fallback) && craftTick(bot, ctx, f, fallback))],
+    ['nearChest', () => chestTick(bot, ctx, f, d)],
+    ['obtain', () => !d.hop && preferred(true)],
+    ['craft', () => craftTick(bot, ctx, f, fallback)],
+  ], `lighthouse ${d.kind}`)) return
+  if (d.hop && f.drewAny) { f.hopDry = true; finish(bot, ctx, 'done'); return }
+  if (!d.hop && material.fallback === 'stone') { digTick(bot, ctx, f, fallback); return }
+  if (acquireTick(bot, ctx, f, d)) return
+  if (d.hop && !f.acquireDone) ctx.acquireHeld = { ...(ctx.acquireHeld || {}), [d.kind]: Date.now() }
+  finish(bot, ctx, f.acquireDone ? 'done' : `failed:castlefetch-no-${d.kind}`)
 }
 
 function gatherBlockedByCapacity(bot, ctx) {
@@ -1295,11 +1354,12 @@ async function drawChest(bot, ctx, d, at, need) {
     // Planks' second list is logs: one log is four planks; panes' is
     // glass: six glass are sixteen panes (one craft).
     // g0z.56: a log also makes 2 fences or doors, half a chest.
-    const logs = names.some((n) => n.endsWith('_log')) ? (LOG_YIELD[d.kind] || 0) : 0
+    const baseKind = blueprint.LIGHTHOUSE_MATERIALS[d.kind]?.fallback || d.kind
+    const logs = names.some((n) => n.endsWith('_log')) ? (LOG_YIELD[baseKind] || 0) : 0
     // szr1: a planks list for a log-yield kind (door/fence/gate chest
     // stock) draws one log's planks per log the kind would have drawn —
     // same fund, direct stock. The planks kind itself keeps its 1:1 list.
-    const plankLogs = !logs && d.kind !== 'planks' && names.length > 0 && names.every((n) => n.endsWith('_planks')) && (LOG_YIELD[d.kind] || 0) > 0
+    const plankLogs = !logs && baseKind !== 'planks' && names.length > 0 && names.every((n) => n.endsWith('_planks')) && (LOG_YIELD[baseKind] || 0) > 0
     const glass = d.kind === 'pane' && names[0] === 'glass'
     // Banners' is wool (g0z.35): six per banner, only once the beds stand.
     const wool = d.kind === 'banner' && names[0].endsWith('_wool')
@@ -3614,7 +3674,8 @@ function castlefetch(bot, ctx, target, state) {
       finish(bot, ctx, `failed:castlefetch-no-${d.kind}`)
       return
     }
-    ctx.castleNeed = { kind: d.kind, item: craftNames(bot, d.kind)[0] || (chestNames(bot, d.kind)[0] || [])[0] || null } // sources.needSources
+    const sourceKind = blueprint.LIGHTHOUSE_MATERIALS[d.kind]?.fallback || d.kind
+    ctx.castleNeed = { kind: d.kind, item: craftNames(bot, sourceKind)[0] || (chestNames(bot, sourceKind)[0] || [])[0] || null } // sources.needSources
     try { console.log(`castlefetch ${d.kind}: need ${d.short} more`) } catch (_) { /* log best-effort */ }
     // klh2: the prod signal — a hop leg names its strategy, so a
     // failed:* line is followed within seconds by the next fetch line.
@@ -3659,7 +3720,9 @@ function castlefetch(bot, ctx, target, state) {
   // obtain rung, far chests wait for the hold's hop leg (owner 2026-11-13:
   // prod bot3 held 402 cobble, planks and a table, yet walked to far empty
   // chests and failed no-stairs).
-  f.nearOnly = !d.hop && OBTAIN.has(d.kind)
+  const tower = blueprint.LIGHTHOUSE_MATERIALS[d.kind]
+  f.nearOnly = !d.hop && OBTAIN.has(tower?.fallback || d.kind)
+  if (tower && !d.acquire) { lighthouseFetch(bot, ctx, f, d, tower); return }
   // Held/loop-blocked kind with no known chest: acquire() owns the leg.
   if (d.acquire) {
     if (acquireTick(bot, ctx, f, d)) return

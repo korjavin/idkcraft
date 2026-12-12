@@ -13,6 +13,7 @@
 // bot while it walks would be ledgered; add a mod-side place event if seen.
 
 const castle = require('./castle')
+const reach = require('./reach')
 
 const SCAFFOLD = /^(dirt|coarse_dirt|cobblestone|cobbled_deepslate|netherrack|stone|andesite|diorite|granite|tuff|deepslate|[a-z_]+_planks)$/
 // Steps whose placements are the work itself (blueprints, fills, torches, chests).
@@ -36,9 +37,16 @@ function isAir(b) {
 }
 
 // Planned structures are never ledgered (and never dug by tidy).
-function planned(ctx, pos, name) {
+function planned(ctx, pos, name, reason) {
   try {
-    if (castle.anyCastle(ctx, (c) => castle.inFootprint(c, pos))) return true
+    const towerAccess = reason === 'lighthouse-access'
+    if (towerAccess && castle.inFootprint(ctx.castleShelf, pos)) return true
+    if (castle.anyCastle(ctx, (c) => {
+      if (!castle.inFootprint(c, pos)) return false
+      if (!towerAccess || !castle.isLighthouse(c.blueprintVersion)) return true
+      const k = key(pos)
+      return castle.absPlan(c.site, c.rot, c.blueprintVersion).at.has(k) || castle.decorPlan(c.site, c.rot, c.blueprintVersion).at.has(k)
+    })) return true
     if (ctx.farmBuild && require('./farm-plan').protects(ctx.farmBuild, pos, name)) return true
     if (require('./behaviours/util').inHouseFootprint(ctx.home, pos)) return true
   } catch (_) { return true }
@@ -80,8 +88,9 @@ function onBlockUpdate(bot, ctx, oldB, newB, now = Date.now()) {
   // Placement proof: the bot holds (or still carries) that material. The
   // feet-adjacency above plus this leaves a player's own block alone.
   if (!carries(bot, newB.name)) return
-  const reason = tempReason(ctx)
-  if (!reason || planned(ctx, pos, newB.name)) return
+  const towerAccess = !ctx.unstickRestore && ctx.step === 'castle' && castle.isLighthouse(ctx.castle?.blueprintVersion) && reach.nearTarget(ctx, pos, now)
+  const reason = towerAccess ? 'lighthouse-access' : tempReason(ctx)
+  if (!reason || planned(ctx, pos, newB.name, reason)) return
   if (list.length >= MAX) list.shift()
   if (list !== ctx.litter) ctx.litter = list
   list.push({ ...pos, name: newB.name, dim, reason, t: now })
