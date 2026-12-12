@@ -1446,6 +1446,10 @@ function digTick(bot, ctx, f, bp) {
     nextRound(bot, ctx, f)
     return
   }
+  if (bankWanted(bot, f)) {
+    bankTick(bot, ctx, f)
+    return
+  }
   if (d.round === 0) {
     packTick(bot, ctx, f, bp, have)
     return
@@ -1754,6 +1758,95 @@ function bringTick(bot, ctx, f, bp) {
     nextRound(bot, ctx, f)
   }
 }
+
+// 1b1a.2.3 (V2): a full pack with no open fill stack cannot take the drop
+// the holes need — bank the incidental surplus into a field chest outside
+// the square, then resume the same restock (square, level, strip and
+// progress live on f, untouched). Only restock reaches here: shaving never
+// banks. A stop or a new flat during the flight owns ctx: the landing drops.
+const BANK_MAX = 2 // banks per episode before an honest end
+const BANK_KEEP = /(_pickaxe|_shovel|_axe|_sword|_hoe|_helmet|_chestplate|_leggings|_boots|_planks|_log|_bed)$|^(shears|torch|chest|crafting_table|stick|bucket|water_bucket|lava_bucket|shield|bow|arrow|flint_and_steel)$/
+
+function fillRoom(bot) {
+  if (packroom().capacitySlots(bot) !== 0) return true // a free slot, or unreadable: dig as before
+  return packroom().invItems(bot).some((i) => i && isFillBlock(i.name) && i.count < (i.stackSize || 64))
+}
+
+function bankWanted(bot, f) {
+  return process.env.BOT_BODY === 'baritone' && Array.isArray(f.holes) && f.holes.length > 0 && !fillRoom(bot)
+}
+
+function bankSurplus(bot) {
+  const foods = (bot.registry && bot.registry.foodsByName) || {}
+  return packroom().invItems(bot).filter((i) => i && !isFillBlock(i.name) && !BANK_KEEP.test(i.name) && !foods[i.name])
+}
+
+function bankTick(bot, ctx, f) {
+  const fs = fieldStorage
+  const outside = (p) => Math.max(Math.abs(p.x - f.cx), Math.abs(p.z - f.cz)) > f.r
+  const p = bot.entity && bot.entity.position
+  const reach = (at) => !!p && Math.hypot(p.x - at.x - 0.5, p.y - at.y - 0.5, p.z - at.z - 0.5) <= packroom().INTERACT_REACH
+  let why = null
+  let chest = null
+  let spot = null
+  if (!fs) why = 'no field storage'
+  else if ((f.banks || 0) >= BANK_MAX) why = 'retries spent'
+  else if (!p || bankSurplus(bot).length === 0) why = 'pack holds only fill and kit'
+  else {
+    try {
+      chest = fs.storageChests(bot, p, packroom().INTERACT_REACH + 1, 8).map((v) => new Vec3(v.x, v.y, v.z))
+        .find((at) => outside(at) && fs.fieldChestUsable(bot, ctx, at)) || null
+      if (!chest) spot = fs.findChestSpot(bot, ctx, new Set(), (at) => outside(at) && reach(at)) || null
+    } catch (_) { chest = spot = null }
+    if (!chest && !spot) why = 'no storage outside the square'
+  }
+  if (why) {
+    console.log(`flat bank skipped: ${why}`)
+    endDig(bot, ctx, f, countFill(bot) > 0)
+    return
+  }
+  f.banks = (f.banks || 0) + 1
+  const active = () => ctx.flat === f
+  // Bootstrap may spend carried wood on a table/chest; fill and kit never.
+  const supplies = () => packroom().invItems(bot).filter((i) => i && !isFillBlock(i.name))
+  ctx.digInFlight = true
+  let put = 0
+  ;(async () => {
+    let at = chest
+    if (!at && await fs.provisionFieldChest(bot, ctx, spot, supplies, active, {}, () => {})) at = spot
+    if (!at || !active()) return
+    await packroom().withChest(bot, ctx, async (window) => {
+      for (const i of bankSurplus(bot)) {
+        if (!active()) break
+        try {
+          await window.deposit(i.type, i.metadata, i.count)
+          put += i.count
+        } catch (_) {
+          // A refused deposit can leave the stack on the cursor: put it back, never drop it.
+          await fs.restoreStorageCursor(bot, window, -1)
+          if (window.selectedItem) break
+        }
+      }
+    }, at)
+  })().catch(() => { /* unopenable or bootstrap refused: the room check decides */ }).then(() => {
+    ctx.digInFlight = false
+    if (ctx.flat !== f) {
+      console.log('flat bank stale landing dropped')
+      return
+    }
+    const room = fillRoom(bot)
+    console.log(`flat bank put=${put} room=${room}`)
+    if (room) {
+      f.lastProgressTick = f.ticks
+      return // the same restock round digs on next tick
+    }
+    endDig(bot, ctx, f, countFill(bot) > 0)
+  })
+}
+const packroom = () => require('./packroom')
+// field-storage reaches flat through castle/craft: stockpile injects it (oqul.14 acyclic graph).
+let fieldStorage = null
+function setFieldStorage(mod) { fieldStorage = mod }
 
 function resolvedCount(f) {
   let n = (f.filled || 0) + (f.shaved || 0)
@@ -2590,6 +2683,9 @@ module.exports.chooseLevel = chooseLevel
 module.exports.detectHoles = detectHoles
 module.exports.findFillItem = findFillItem
 module.exports.countFill = countFill
+module.exports.bankWanted = bankWanted
+module.exports.bankTick = bankTick
+module.exports.setFieldStorage = setFieldStorage
 module.exports.dirtIds = dirtIds
 module.exports.fillIds = fillIds
 module.exports.DIG_ROUNDS = DIG_ROUNDS
