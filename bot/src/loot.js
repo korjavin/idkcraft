@@ -5,7 +5,7 @@
 // Every kill path (fight, reflex, forage, bring) swings through fight.swing.
 
 const { goals } = require('mineflayer-pathfinder')
-const { issueGoal } = require('./behaviours/util')
+const { clearGoal, issueGoal } = require('./behaviours/util')
 
 const LOOT_R = 5 // drops within this of the death spot
 const LOOT_MS = 8000 // whole pickup budget
@@ -23,6 +23,19 @@ function dropsNear(bot, c) {
 }
 
 const REISSUE_MS = 2000 // a "reached" goal with the drop still out of pickup range walks again
+
+// Dig drops can still be falling. The bridge sends GoalBlock to the exact
+// floored item cell, so check the block underneath it on every snapshot.
+function supported(bot, episode, drop) {
+  if (!episode.wait) return true // kill
+  try { return bot.blockAt(drop.position.floored().offset(0, -1, 0))?.boundingBox === 'block' }
+  catch (_) { return false }
+}
+
+function releaseDig(bot, ctx) {
+  if (ctx.loot?.goal && bot.pathfinder?.goal === ctx.loot.goal) clearGoal(bot, ctx)
+  return false
+}
 
 function freeSlots(bot) {
   try { const it = bot.inventory.items(); return Array.isArray(it) ? 36 - it.length : -1 } catch (_) { return -1 }
@@ -43,7 +56,7 @@ function makeRoom(bot, ctx) {
     return craft.freeSlot(bot, { item: 'loot', ctx, beforeLootToss(victim) {
       // Recheck after look and any queued equip, immediately before dispatch.
       if (ctx.loot !== episode || Date.now() - episode.at > LOOT_MS - TOSS_SPAWN_MS || freeSlots(bot) !== 0 ||
-        !dropsNear(bot, episode.c).some(d => episode.seen.has(d.id)) ||
+        !dropsNear(bot, episode.c).some(d => episode.seen.has(d.id) && supported(bot, episode, d)) ||
         craft.dropRank(victim.name) < 0 || victim.name.startsWith('music_disc_') ||
         !bot.inventory.items().some(s => s.slot === victim.slot && s.name === victim.name && s.count === victim.count)) return false
       bot._lootToss = { name: victim.name, from: bot.entity.position.clone(), at: Date.now(),
@@ -71,6 +84,7 @@ function observeDiscard(bot, now) {
 
 function end(ctx, left, bot) {
   const L = ctx.loot
+  releaseDig(bot, ctx)
   ctx.loot = null
   console.log(`loot picked n=${L.picked.size} left=${left} free=${freeSlots(bot)}`)
   return false
@@ -85,6 +99,7 @@ function tick(bot, ctx, danger, defer) {
     const e = bot.entities ? bot.entities[s.id] : null
     if (!e || e.isValid === false) {
       bot._lootSwung = null
+      releaseDig(bot, ctx)
       ctx.loot = { c: s.pos, at: now, seen: new Set(), picked: new Set() }
     }
   }
@@ -104,13 +119,17 @@ function tick(bot, ctx, danger, defer) {
     if (!L.seen.size) { ctx.loot = null; return false }
     return end(ctx, 0, bot)
   }
-  if (defer?.()) return false
+  if (v2 && L.wait) {
+    drops = drops.filter(d => supported(bot, L, d))
+    if (!drops.length) return releaseDig(bot, ctx) // work runs while the drop settles
+  }
+  if (defer?.()) return releaseDig(bot, ctx)
   if (v2 && freeSlots(bot) === 0) {
     const partial = new Set(bot.inventory.items().filter(s => s.count < s.stackSize).map(s => s.name))
     const stacking = drops.filter(d => partial.has(d.item))
     if (stacking.length) drops = stacking
     else if (L.room === 'spent') return end(ctx, drops.length, bot)
-    else if (!L.room && (bot._lootToss || !makeRoom(bot, ctx))) return false // previous toss in flight, let work run
+    else if (!L.room && (bot._lootToss || !makeRoom(bot, ctx))) return releaseDig(bot, ctx) // previous toss in flight
   }
   const bp = bot.entity.position
   drops.sort((a, b) => a.position.distanceTo(bp) - b.position.distanceTo(bp))
@@ -122,7 +141,11 @@ function tick(bot, ctx, danger, defer) {
   // beside a hole/water cell): walk onto the drop's current cell again.
   if (key !== ctx.lastGoalKey || (bp.distanceTo(d) > 1.2 && now - (L.goalAt || 0) > REISSUE_MS)) {
     L.goalAt = now
-    try { issueGoal(bot, ctx, new goals.GoalBlock(x, y, z), key, false) } catch (_) { /* walk best-effort */ }
+    try {
+      const goal = new goals.GoalBlock(x, y, z)
+      issueGoal(bot, ctx, goal, key, false)
+      if (v2 && L.wait) L.goal = goal
+    } catch (_) { /* walk best-effort */ }
   }
   return true
 }
@@ -131,6 +154,7 @@ function active(ctx) { return !!(ctx && ctx.loot) }
 
 // A broken block's drop (food recovery plant digs, h0lo.32): the same bounded walk-onto-drops as a kill.
 function noteDig(bot, ctx, pos) {
+  if (ctx) releaseDig(bot, ctx)
   // y at the feet: a leaf drop falls to the ground the body stands on
   const y = Math.min(pos.y, bot?.entity?.position?.y ?? pos.y)
   if (ctx) ctx.loot = { c: { x: pos.x + 0.5, y, z: pos.z + 0.5 }, at: Date.now(), wait: 1500, seen: new Set(), picked: new Set() }
