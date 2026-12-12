@@ -875,7 +875,8 @@ function castleFetchWhy(facts, bot, ctx) {
   if (castleGo(facts, ctx, bot) && !(ctx && ctx.step === 'castlefetch' && ctx.stepStatus === 'running')) return 'castle can lay now'
   // h0lo.85 (prod: stockpile<->castlefetch loop touring empty chests for a complete castle's repair):
   // a complete castle's repair fetch needs a known target (castlefetch.repairTarget).
-  if (ctx && ctx.castle && ctx.castle.phase === 'complete' && !require('./behaviours/castlefetch').repairTarget(bot, ctx, kind)) return 'complete castle, no fetch target'
+  // h0lo.87: mark it dry so the castle word moves on to the next ready kind (no leg runs to mark it).
+  if (ctx && ctx.castle && ctx.castle.phase === 'complete' && !require('./behaviours/castlefetch').repairTarget(bot, ctx, kind)) { require('./behaviours/castle').noteDry(ctx, kind); return 'complete castle, no fetch target' }
   try {
     const d = require('./behaviours/castlefetch').demand(bot, ctx)
     return d && d.short > 0 ? null : 'batch on hand'
