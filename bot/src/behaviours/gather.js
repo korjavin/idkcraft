@@ -408,16 +408,13 @@ function finalLine(g, final, search, logs, need) {
 // the home chest (or the castle site chest), nearest within the task
 // radius, before any tree. One try per need: a draw short of the ask, or an
 // unreachable chest, marks that chest dry for CHEST_DRY_MS and the chop runs
-// as before — an empty chest never loops. Only while nothing banks the logs
-// straight back (no ping-pong): an unbuilt home (stockpile is built-only) or
-// an open castle (its wood keep, LOG_KEEP, covers a full NEED_LOGS load).
-// ponytail: logs only — banked planks feed beds (beds.js) and the castle
-// chest (castlefetch chestTick); add planks here if a plank-only bank shows.
+// as before — an empty chest never loops.
 // Woodstarve: a built home's chop cap counts the remembered home-chest wood.
 // A stale read is re-opened READ-ONLY (withChest snapshots it, nothing is
 // drawn) once per attempt; when the refreshed stock reaches the cap the step
 // ends before any chop. True while the read is walking/in flight.
 function homeReadTick(bot, ctx, g) {
+  if (process.env.BOT_BODY === 'baritone' && !stockWood(ctx, g)) return false
   if (g.homeRead || scoutFar(ctx, ctx.home && ctx.home.chest)) return false
   const stock = require('../cheststock')
   try {
@@ -446,6 +443,37 @@ function carriedWood(bot) {
 
 const CHEST_DRY_MS = 10 * 60 * 1000
 const isWood = (n) => n.endsWith('_log') || n.endsWith('_stem') || n.endsWith('_planks')
+
+// Only routine built-home stock uses plank equivalents. House craft needs
+// a full log batch, and castle frames and explicit orders may need raw logs.
+function stockWood(ctx, g) {
+  const pack = require('./packroom')
+  return ctx.step === 'gather' && ctx.home?.built && !g.stockLeg &&
+    pack.ordinaryStorageWork(ctx) && !pack.castleWoodOpen(ctx) && !ctx.castleWord?.kind
+}
+
+async function drawWood(bot, ctx, g, at) {
+  const pack = require('./packroom')
+  const stock = stockWood(ctx, g)
+  const target = haulNeed(bot, ctx) * (stock ? 4 : 1)
+  const held = () => stock ? carriedWood(bot) : countItems(bot, n => n.endsWith('_log'))
+  const start = held()
+  await pack.withChest(bot, ctx, async window => {
+    // bridge/windows.js applies each click to bot.inventory and requires
+    // an empty slot even when a partial stack could take the item.
+    for (const stack of window.containerItems()) {
+      const before = held()
+      if (before >= target || pack.capacitySlots(bot) === 0) break
+      if (!(stock ? isWood(stack.name) : stack.name.endsWith('_log'))) continue
+      const units = stock && !stack.name.endsWith('_planks') ? 4 : 1
+      await window.withdraw(stack.type, stack.metadata, Math.min(stack.count, Math.ceil((target - before) / units)))
+      if (held() <= before) break
+    }
+  }, at)
+  console.log(`gather: chest gain=${held() - start} unit=${stock ? 'planks' : 'logs'}`)
+  return held() >= target
+}
+
 function chestLogsTick(bot, ctx, g, logs, bp) {
   let pick = g.chestLogs
   if (!pick) {
@@ -477,6 +505,13 @@ function chestLogsTick(bot, ctx, g, logs, bp) {
   let busy = false
   try {
     busy = require('./beds').chestTick(bot, ctx, g, `gather-chest:${pick.k}`, async () => {
+      if (process.env.BOT_BODY === 'baritone') {
+        const enough = await drawWood(bot, ctx, g, pick.c)
+        g.chestLogs = null
+        g.chestTried = true
+        if (!enough && require('./packroom').capacitySlots(bot) !== 0) markDry()
+        return
+      }
       let got = 0
       try {
         const r = await require('./stockpile').withdrawAnyFromChest(bot, ctx, [...logNames(bot), ...Object.keys((bot.registry && bot.registry.itemsByName) || {}).filter((n) => n.endsWith('_planks'))], want, pick.c)
@@ -633,7 +668,14 @@ function gather(bot, ctx, target, state) {
   // the stale block, no pickup past it, no terminal summary before its
   // counts settle. Flights always settle (promise-bound, never retried).
   if (g.plantInFlight) return
+  if (g.chestLogs && ctx.bedsWithdrawInFlight && process.env.BOT_BODY === 'baritone') return
   const need = haulNeed(bot, ctx)
+  if (stockWood(ctx, g) && logs < need && carriedWood(bot) >= need * 4) {
+    releaseTarget(bot, ctx, g)
+    clearGoal(bot, ctx)
+    stepDone(ctx)
+    return
+  }
   if (logs >= need) {
     if (g.phase === 'pickup') releaseTarget(bot, ctx, g)
     g.final = 'done'
@@ -648,6 +690,11 @@ function gather(bot, ctx, target, state) {
   if (!bp) return
   const castleFetch = ctx.step === 'castlefetch'
   if (g.phase === 'pickup') { gatherPickup(bot, ctx, g, bp); return }
+  const pack = require('./packroom')
+  if (!g.pos && pack.ordinaryStorageWork(ctx) && pack.capacitySlots(bot) === 0) {
+    failFinal(bot, ctx, g, logs, 'failed:pack-full')
+    return
+  }
   if (!g.pos && homeReadTick(bot, ctx, g)) return
   if (!g.pos && chestLogsTick(bot, ctx, g, logs, bp)) return
   // mnx pit memory: no target within a gave-up spot's radius.

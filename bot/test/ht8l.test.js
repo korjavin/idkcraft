@@ -77,6 +77,69 @@ const castleCtx = (chest, extra = {}) => ({
   ...extra,
 })
 
+describe('v2 task-plan gather (h0lo.103)', () => {
+  function plan(t, stacks, items = []) {
+    const previous = process.env.BOT_BODY
+    process.env.BOT_BODY = 'baritone'
+    t.after(() => { if (previous === undefined) delete process.env.BOT_BODY; else process.env.BOT_BODY = previous })
+    const bot = makeBot({ items, chests: { '1,64,1': stacks } })
+    // bridge/windows.js: applyMenu mirrors player slots into inventory on
+    // each click, and win.withdraw requires a free slot at call time.
+    bot.inventory.emptySlotCount = () => 36 - items.length
+    const ctx = castleCtx(null, {
+      work: true, step: 'gather', stepStatus: 'running', taskPlanArgs: { step: 'gather', by: 'self', count: 1 },
+      castle: { phase: 'complete' }, chests: [{ ...pos(1, 64, 1), contents: { oak_planks: 64 } }],
+    })
+    return { bot, ctx, tick: async () => { gather(bot, ctx); await settle() } }
+  }
+
+  it('draws only the remaining plank equivalents across multiple stacks', async t => {
+    const stacks = [{ name: 'birch_planks', count: 8 }, { name: 'oak_planks', count: 64 }, { name: 'oak_log', count: 32 }]
+    const { bot, ctx, tick } = plan(t, stacks, [{ name: 'oak_log', count: 1 }, { name: 'oak_planks', count: 3 }])
+    await tick()
+    await tick()
+    assert.equal(ctx.stepStatus, 'done')
+    assert.deepEqual(stacks.map(s => s.count), [0, 23, 32])
+    assert.equal(bot.calls.opens.length, 1)
+    assert.equal(treeGoal(bot), false)
+  })
+
+  it('keeps the raw log target for castle frames even with plentiful planks', async t => {
+    const stacks = [{ name: 'oak_planks', count: 64 }, { name: 'oak_log', count: 32 }]
+    const { bot, ctx, tick } = plan(t, stacks, [{ name: 'oak_planks', count: 64 }])
+    ctx.castleWord = { kind: 'frame' }
+    await tick()
+    await tick()
+    assert.equal(ctx.stepStatus, 'done')
+    assert.equal(logs(bot), NEED_LOGS)
+    assert.equal(stacks[0].count, 64)
+  })
+
+  it('walks to a tree after a resolved transfer with no inventory gain', async t => {
+    const { bot, tick } = plan(t, [{ name: 'oak_planks', count: 64 }, { name: 'oak_log', count: 32 }])
+    const open = bot.openChest
+    const withdraw = t.mock.fn(async () => {})
+    bot.openChest = async block => ({ ...await open(block), withdraw })
+    await tick()
+    await tick()
+    assert.equal(withdraw.mock.callCount(), 1)
+    assert.equal(bot.calls.opens.length, 1)
+    assert.ok(treeGoal(bot))
+  })
+
+  it('stops mid-window at the last slot and switches to banking', async t => {
+    const stacks = [{ name: 'oak_planks', count: 4 }, { name: 'oak_log', count: 32 }]
+    const { bot, ctx, tick } = plan(t, stacks, Array.from({ length: 35 }, () => ({ name: 'bone', count: 64 })))
+    await tick()
+    await tick()
+    assert.equal(stacks[1].count, 32)
+    assert.equal(ctx.stepStatus, 'failed:pack-full')
+    ctx.home.chest = pos(1, 64, 1)
+    bot.health = bot.food = 20
+    assert.equal((await require('../src/goal').decide(bot, ctx)).action, 'stockpile')
+  })
+})
+
 describe('gather draws banked logs first (ht8l)', () => {
   it('home chest with logs in reach: withdraws a load, no tree walk, done', async () => {
     const chests = { '1,64,1': [{ name: 'oak_log', count: 40 }] }
