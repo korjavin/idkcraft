@@ -174,14 +174,27 @@ test('h0lo.131: grounded over air steps down promptly and releases the body on l
   assert.strictEqual(ctx.stranded, null)
 })
 
-test('h0lo.131: losing footing during the turn cancels forward', async () => {
+test('h0lo.131: a slow turn remains valid only while grounded', async () => {
+  for (const grounded of [true, false]) {
+    const { bot, calls, ctx } = ledge()
+    const turn = Promise.withResolvers()
+    bot.lookAt = () => turn.promise
+    stranded.tick(bot, ctx, 1000)
+    stranded.tick(bot, ctx, 2000)
+    stranded.tick(bot, ctx, 3000)
+    bot.entity.onGround = grounded
+    turn.resolve()
+    await new Promise(resolve => setImmediate(resolve))
+    assert.strictEqual(calls.forward, grounded ? true : null)
+  }
+})
+
+test('h0lo.131: a deep centre cannot be crossed to reach a safe side', async () => {
   const { bot, calls, ctx } = ledge()
-  const turn = Promise.withResolvers()
-  bot.lookAt = () => turn.promise
+  const read = bot.blockAt
+  bot.blockAt = v => v.x === 0 && v.y < 69 ? { name: 'air', boundingBox: 'empty' } : read(v)
   stranded.tick(bot, ctx, 1000)
   stranded.tick(bot, ctx, 2000)
-  bot.entity.onGround = false
-  turn.resolve()
   await new Promise(resolve => setImmediate(resolve))
   assert.strictEqual(calls.forward, null)
 })

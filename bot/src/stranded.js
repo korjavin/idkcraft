@@ -75,10 +75,12 @@ function controls(bot, on) {
 // h0lo.131: the 0.6-wide body can still overlap a lip after its centre
 // crosses the edge. Only advance early to a loaded, clear one-block step.
 const air = b => /^(air|cave_air|void_air)$/.test(b?.name)
+const safeFloor = b => fullBlock(b) && !/^(magma_block|cactus|campfire|soul_campfire)$/.test(b.name)
 function ledgeStep(bot, p) {
   if (!bot.entity.onGround || !Number.isInteger(p.y)) return null
   const x = Math.floor(p.x), y = p.y, z = Math.floor(p.z)
-  if (!air(cell(bot, x, y - 1, z))) return null
+  // The body can leave the lip before it reaches the adjacent cell.
+  if (!air(cell(bot, x, y - 1, z)) || !safeFloor(cell(bot, x, y - 2, z))) return null
   let grounded = false
   for (const sx of [Math.floor(p.x - 0.299), Math.floor(p.x + 0.299)]) {
     for (const sz of [Math.floor(p.z - 0.299), Math.floor(p.z + 0.299)]) {
@@ -88,14 +90,14 @@ function ledgeStep(bot, p) {
   if (!grounded) return null
   for (const [dx, dz] of SIDES) {
     const sx = x + dx, sz = z + dz
-    const floor = cell(bot, sx, y - 2, sz)
-    if (!fullBlock(floor) || /^(magma_block|cactus|campfire|soul_campfire)$/.test(floor.name)) continue
+    if (!safeFloor(cell(bot, sx, y - 2, sz))) continue
     if ([-1, 0, 1].every(d => air(cell(bot, sx, y + d, sz)))) return new Vec3(sx + 0.5, y, sz + 0.5)
   }
   return null
 }
 
 async function stepOff(bot, ctx, st, target) {
+  st.turning = true
   try {
     await bot.lookAt(target, true)
     if (ctx.stranded !== st || st.mode !== 'dig' || st.digging || st.ledge !== target ||
@@ -105,7 +107,7 @@ async function stepOff(bot, ctx, st, target) {
     // At walking speed a full brain tick can overshoot the verified cell.
     clearTimeout(st.pulse)
     st.pulse = setTimeout(() => controls(bot, false), 250)
-  } catch (_) { /* body best-effort */ }
+  } catch (_) { /* body best-effort */ } finally { st.turning = false }
 }
 
 function enter(bot, ctx, st, mode, now) {
@@ -208,7 +210,10 @@ function drive(bot, ctx, st, p, now) {
     if (!solid(b)) {
       if (st.forced && air(b)) {
         st.ledge = ledgeStep(bot, p)
-        if (previous && st.ledge?.equals(previous)) void stepOff(bot, ctx, st, st.ledge)
+        if (previous && st.ledge?.equals(previous)) {
+          st.ledge = previous // keep a pending bridge turn valid across ticks
+          if (!st.turning) void stepOff(bot, ctx, st, previous)
+        }
       }
       return
     }
