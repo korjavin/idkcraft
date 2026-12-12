@@ -2226,6 +2226,7 @@ function fieldBedTick(bot, ctx, home, st, time) {
     const walk = st.fieldWalk
     if (walk?.failed && walk.bed === st.fieldBed) {
       st.fieldWalk = null
+      if (ctx.lastGoalKey === 'stay-bed') ctx.lastGoalKey = '' // allow the alternate to reuse this key
       retireBed(st, walk.bed.foot, walk.head)
       st.fieldBed = null
       st.fieldKnown = false

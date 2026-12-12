@@ -64,9 +64,7 @@ function tick(bot, ctx, now = Date.now()) {
       bot.supportsGuardedDig === true && !ctx.followName && require('./behaviours/packroom').ordinaryStorageWork(ctx)) {
     if (w.n >= GRACE_TICKS) {
       walk.failed = true
-      // The next bed uses the same key. Release only this approach.
       try { bot.pathfinder.setGoal(null) } catch (_) { /* best-effort */ }
-      ctx.lastGoalKey = ''
     }
     return false
   }
