@@ -90,6 +90,20 @@ test('V2 dig skips an unknown nearer floor and cancels only its own walk on supp
   assert.equal(ctx.lastGoalKey, 'work')
 })
 
+test('V2 dig can walk over a closed top trapdoor but not its vertical open panel', t => {
+  const { bot, ctx, drop, pack } = fullPack(t)
+  pack.pop()
+  drop(2, 'stone', 2)
+  const Block = require('prismarine-block')(require('minecraft-data')('26.1.2'))
+  let open = true
+  bot.blockAt = () => Block.fromProperties('oak_trapdoor', { half: 'top', open, waterlogged: false }, 0)
+  assert.equal(loot.tick(bot, ctx, false), false)
+  assert.deepEqual(bot.goals, [])
+  open = false
+  assert.ok(loot.tick(bot, ctx, false))
+  assert.equal(bot.pathfinder.goal.x, bot.entities[2].position.x)
+})
+
 test('V2 dig above a deep shaft expires without walking or making room', async t => {
   const { bot, ctx, drop } = fullPack(t)
   drop(2, 'stone', 2)

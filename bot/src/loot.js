@@ -28,8 +28,12 @@ const REISSUE_MS = 2000 // a "reached" goal with the drop still out of pickup ra
 // floored item cell, so check the block underneath it on every snapshot.
 function supported(bot, episode, drop) {
   if (!episode.wait) return true // kill
-  try { return bot.blockAt(drop.position.floored().offset(0, -1, 0))?.boundingBox === 'block' }
-  catch (_) { return false }
+  try {
+    const floor = bot.blockAt(drop.position.floored().offset(0, -1, 0))
+    // An open trapdoor is a block, but misses the centered player's 0.6-wide footprint.
+    return floor?.boundingBox === 'block' && (!floor.shapes ||
+      floor.shapes.some(s => s[0] < 0.8 && s[3] > 0.2 && s[2] < 0.8 && s[5] > 0.2))
+  } catch (_) { return false }
 }
 
 function releaseDig(bot, ctx) {
