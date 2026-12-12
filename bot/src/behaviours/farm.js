@@ -841,7 +841,13 @@ module.exports = run
 module.exports.run = run
 module.exports.farmFeasible = farmFeasible
 // Food recovery's harvest rung: the nearest ripe crop that turns into a meal (carrot eaten, wheat -> bread).
-module.exports.ripeCrop = (bot, ctx, ok = null) => nearestCell(bot, ctx, Object.keys(CROPS), farmRadius(ctx), { forDig: true, ripe: true, ok })
+// h0lo.83: a running farmbuild step on a built, watered farm owns its ripe crops (its cropTick
+// makes bread), so food recovery/chest search do not preempt it. Dry field: no cropTick (farmbuild.dry).
+module.exports.worksField = (ctx) => {
+  const fb = ctx && ctx.farmBuild
+  return !!(fb && fb.built && ctx.step === 'farmbuild' && !isFinished(ctx.stepStatus) && !(Array.isArray(fb.dryKeys) && fb.dryKeys.length))
+}
+module.exports.ripeCrop =(bot, ctx, ok = null) => nearestCell(bot, ctx, Object.keys(CROPS), farmRadius(ctx), { forDig: true, ripe: true, ok })
 // Food recovery's plant rung (h0lo.32): the nearest diggable block of these names (leaves, mushrooms).
 module.exports.nearestBlock = (bot, ctx, names, ok) => nearestCell(bot, ctx, names, farmRadius(ctx), { forDig: true, ok })
 // h0lo.33: a grass tuft to break for first seeds (the castle farm's empty field).

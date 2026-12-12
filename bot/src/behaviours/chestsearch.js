@@ -61,6 +61,7 @@ function available(bot, ctx, facts) {
   if (ctx.llmOrder || ctx.taskPlanArgs || ctx.bring || ctx.lead || ctx.followName) return false
   if (ctx.chestSearchRetryAt && Date.now() < ctx.chestSearchRetryAt) return false
   if (!hungryNoMeal(bot)) return false
+  if (require('./food-recovery').farmFeeds(bot, ctx)) return false // h0lo.83: the farm step harvests a meal
   scanWide(bot, ctx)
   return !foodChest(bot, ctx, foodReach(bot))
 }

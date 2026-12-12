@@ -134,7 +134,8 @@ function mineRate(bot, a, end) {
 // One tick toward n of item in the pack: 'done' | 'running' | 'failed:<why>'.
 // alts: interchangeable variants (sources.family) that count and craft as
 // the item — birch planks serve an oak_planks need, any log a log gap.
-function acquire(bot, ctx, item, n, path = [], alts = [item], construction = false) {
+// chests=false: a conversion (wheat -> hay to store) must not draw the product from a chest.
+function acquire(bot, ctx, item, n, path = [], alts = [item], construction = false, chests = true) {
   const a = ctx.acquire || (ctx.acquire = {})
   if (a.mining) { mineRate(bot, a, false); return 'running' }
   if (construction && (ctx.gearInFlight || ctx.craftany?.tableP || a.buildChestBusy)) return 'running'
@@ -146,7 +147,10 @@ function acquire(bot, ctx, item, n, path = [], alts = [item], construction = fal
   const held = one ? Math.max(0, ...alts.map((i) => have(bot, i))) : alts.reduce((t, i) => t + have(bot, i), 0)
   if (held >= n) return 'done'
   if (path.length > S.DEPTH) return `failed:deep-${item}`
-  if (construction && typeof bot.openChest === 'function') {
+  // Owner rule: any step may draw from shared chests (the bootstrap chest slot stays free).
+  // A bring's acquire phase already ran its own chest rung (pickChest/bankForBring).
+  // A full pack goes to capacity banking first (non-construction keeps its pack-full path).
+  if (chests && !(ctx.bring && ctx.bring.phase === 'acquire') && (construction || room(bot) > 0) && typeof bot.openChest === 'function' && (construction || !require('./packroom').slotReserved(bot, ctx))) {
     const chest = fromChest(bot, ctx, alts, n, { construction, singleVariant: one })
     if (chest !== 'none') return chest
   }
@@ -390,23 +394,17 @@ function fromChest(bot, ctx, names, n, { construction = false, singleVariant = f
   const held = singleVariant ? Math.max(0, ...counts) : counts.reduce((t, v) => t + v, 0)
   if (held >= n) return 'done'
   const a = ctx.acquire || (ctx.acquire = {})
-  const key = names.join(',')
-  let c
-  if (construction) {
-    // Keep each ingredient's chest search while its parent is replanned.
-    const searches = a.buildChests || (a.buildChests = new Map())
-    c = searches.get(key)
-    if (!c || (!c.pos && Date.now() - c.at >= BUILD_CHEST_RETRY_MS)) {
-      c = { seen: [], pos: null, at: Date.now() }
-      searches.set(key, c)
-      if (!a.buildChestScanAt || c.at - a.buildChestScanAt >= BUILD_CHEST_RETRY_MS) {
-        require('./chestsearch').scanWide(bot, ctx, BUILD_CHEST_RADIUS)
-        a.buildChestScanAt = c.at
-      }
+  const key = (construction ? 'build:' : '') + names.join(',') // construction keeps its own wide scan
+  // Keep each ingredient's chest search while its parent is replanned (any step).
+  const searches = a.buildChests || (a.buildChests = new Map())
+  let c = searches.get(key)
+  if (!c || (!c.pos && Date.now() - c.at >= BUILD_CHEST_RETRY_MS)) {
+    c = { seen: [], pos: null, at: Date.now() }
+    searches.set(key, c)
+    if (construction && (!a.buildChestScanAt || c.at - a.buildChestScanAt >= BUILD_CHEST_RETRY_MS)) {
+      require('./chestsearch').scanWide(bot, ctx, BUILD_CHEST_RADIUS)
+      a.buildChestScanAt = c.at
     }
-  } else {
-    if (!a.chest || a.chest.key !== key) a.chest = { key, seen: [], pos: null }
-    c = a.chest
   }
   if (c.busy) return 'running'
   const stock = require('./stockpile')

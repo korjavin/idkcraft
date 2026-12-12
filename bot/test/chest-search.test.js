@@ -141,6 +141,21 @@ it('a chest foodRecovery already toured does not end the search as found', async
   } finally { await bot.stop() }
 })
 
+// h0lo.83: chestsearch hopes on edible food only; a read showing just wheat is no meal.
+it('a chest read holding only wheat is no hope: the search runs; bread is', async () => {
+  const chests = []
+  const { bot, ctx } = await world(chests)
+  try {
+    const p = bot.entity.position
+    const c = { x: Math.floor(p.x) + 10, y: Math.floor(p.y), z: Math.floor(p.z) }
+    chests.push(c)
+    ctx.chests = [{ ...c, contents: { wheat: 5 }, at: Date.now() }]
+    assert.equal(chestsearch.available(bot, ctx, { time: 'day', health: 20 }), true, 'wheat-only chest: search')
+    ctx.chests[0].contents = { bread: 2 }
+    assert.equal(chestsearch.available(bot, ctx, { time: 'day', health: 20 }), false, 'bread chest: no search')
+  } finally { await bot.stop() }
+})
+
 it('a remembered barrel opens through withChest (not dropped as gone)', async () => {
   const { withChest } = require('../src/behaviours/packroom')
   const ctx = { chests: [{ x: 1, y: 64, z: 0 }] }

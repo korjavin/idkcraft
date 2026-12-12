@@ -120,6 +120,13 @@ function statusLines(bot, ctx, followName, now = Date.now()) {
 
 function createOrders(box) {
   const { bot, ctx, greet, clearStuck, resetNightStep, startWork, stopOnce, doSetBrain } = box
+  function cancelHouseOrder() {
+    const home = ctx.home
+    if (!home?.ownerRequestedBuild && !home?.ownerBuildRetryAt) return false
+    delete home.ownerRequestedBuild
+    delete home.ownerBuildRetryAt
+    return true
+  }
   // tpd1: feet height over column (x,z) for an explicit flat anchor — the
   // highest solid block walking down from our own y + SCAN_UP; nothing
   // solid within 64 below falls back to our own feet. null = unloaded.
@@ -166,11 +173,10 @@ function createOrders(box) {
     work: (next) => {
       // qxql.92: a later farm or castle order ends the house order's priority.
       if (next === 'farm' || next === 'castle') {
-        if (ctx.home?.ownerRequestedBuild) {
+        if (cancelHouseOrder()) {
           if (ctx.buildCellsInFlight && typeof bot.stopBuild === 'function') {
             try { bot.stopBuild().catch(() => { /* builder's deadline still applies */ }) } catch (_) { /* best-effort stop */ }
           }
-          delete ctx.home.ownerRequestedBuild
         }
         if (next === 'farm' && ctx.farmBuild) delete ctx.farmBuild.deferredForCastle
         try { memory.save(bot, ctx) } catch (_) { /* memory best-effort */ }
@@ -267,6 +273,10 @@ function createOrders(box) {
       return line
     },
     stop: () => {
+      if (cancelHouseOrder()) {
+        taskMod.resetTask(ctx, 'stop')
+        try { memory.save(bot, ctx) } catch (_) { /* memory best-effort */ }
+      }
       deforest.cancel(bot, ctx)
       require('./behaviours/food-recovery').invalidate(ctx)
       clearPendingSearch(ctx)
@@ -357,7 +367,7 @@ function createOrders(box) {
       ctx.paused = false
       return null
     },
-    setBring: ({ name, want, by, craftFirst, chestFirst }) => {
+    setBring: ({ name, want, by, craftFirst, chestFirst, itemVariants }) => {
       clearPendingSearch(ctx)
       resetNightStep()
       ctx.gocastle = null
@@ -391,7 +401,8 @@ function createOrders(box) {
       // the player wants, even when the world holds no such block. A short
       // pack still falls through for diggable names: the block path tops up
       // from the chest and mines the rest, as before.
-      const resolved = bringMod.resolveItem(bot, name)
+      // Self acquisition can supply the variants usable by the castle.
+      const resolved = itemVariants ? { family: name, names: itemVariants } : bringMod.resolveItem(bot, name)
       const need = want || bringMod.WANT_ORE
       const plan = resolved ? bringMod.planItemGive(bot, resolved, need) : null
       const worldFallback = resolved ? bringMod.canBringName(bot, name) : false
@@ -511,6 +522,7 @@ function createOrders(box) {
       // Uncraftable names fall through to the block path / honest stub.
       // did.4: a ladder-bringable gap opens a sub-order instead of refusing.
       if (resolved && !worldFallback) {
+        const familyPlanks = itemVariants && name === 'planks'
         const cPlan = craftanyMod.planCraft(bot, ctx, bringMod.orderCraftNames(resolved.names), 1)
         // ipn.20: a furnace output ('bring me iron ingot') never crafts
         // (nugget/block recipes): the smelt rung or its honest line.
@@ -540,9 +552,15 @@ function createOrders(box) {
             items: [], drop: null, have: 0, packBase: bringMod.packCounts(bot),
             phase: 'craft', announced: true, keptName,
           }
+          // A planks recipe reports one exact log as its gap. With no wood
+          // in the pack, a planks gap opens the shared any-log hunt instead.
+          const woodless = familyPlanks && !Object.keys(o.packBase).some((n) => /_(log|planks)$/.test(n))
+          const planksLine = woodless && cPlan.fail === 'missing' && bringMod.openSubOrder(bot, ctx, o, { name: cPlan.target, need }, cPlan.target)
+          if (planksLine) o.craftCount = need
           // h0lo.72: mats but no table — dig the table's wood (the tick's rung), never refuse.
           const tline = noTable && bringMod.openTableSub(bot, ctx, o, cPlan.target)
-          const g = noTable ? (tline ? { open: true, line: tline } : null) : bringMod.planGap(bot, ctx, o, cPlan)
+          const line = planksLine || tline
+          const g = line ? { open: true, line } : noTable ? null : bringMod.planGap(bot, ctx, o, cPlan)
           if (g && g.open) {
             if (ctx.lead) { ctx.lead = null; ctx.leadTargetGone = 0 }
             ctx.unseenTicks = 0
@@ -961,7 +979,7 @@ function createOrders(box) {
       clearStuck()
       resetNightStep()
       if (home !== ctx.home) {
-        ctx.home = home; ctx.buildSkip = []; ctx.buildSkipAt = {}; ctx.buildSkipRetry = null; ctx.buildBatchStrikes = {}; ctx.buildFails = 0; ctx.buildFailIdx = -1; ctx.buildGoalIdx = -1; ctx.buildFarIdx = -1
+        ctx.home = home; ctx.buildSkip = []; ctx.buildSkipAt = {}; ctx.buildSkipRetry = null; ctx.buildBatchStrikes = {}; ctx.buildBatchOff = 0; ctx.buildFails = 0; ctx.buildFailIdx = -1; ctx.buildGoalIdx = -1; ctx.buildFarIdx = -1
         try { memory.save(bot, ctx) } catch (_) { /* memory best-effort */ }
       }
       if (ctx.bring) { metrics.bring.inc({ outcome: 'cancelled', kind: (ctx.bring && ctx.bring.kind) || 'block' }); ctx.bring = null; bringMod.clearSearchLeg(ctx) }
