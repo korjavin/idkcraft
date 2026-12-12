@@ -236,6 +236,9 @@ function foodSources(bot, ctx, order = null) {
   const hunt = huntSource(bot, ctx)
   if (hunt) sources.push(`hunt:${hunt.id}`)
   const crop = ripeCrop(bot, ctx)
+  // h0lo.83 (prod bot5: 334 farmbuild->foodRecovery pairs <5 s): the running farm step harvests
+  // these crops into bread itself; offering them preempted it every time a cell ripened.
+  if (crop && require('./farm').worksField(ctx)) return sources
   // kind only: the field ripening cell after cell is no new source (prod h0lo.59: 57 lifts/30 min)
   if (crop) sources.push('crop')
   else {
