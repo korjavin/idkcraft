@@ -3385,7 +3385,7 @@ function requeueRetired(bot, ctx, st, now) {
     // 9 holes and the clutter re-queued every 10 min, the tidy never ended);
     // only 'castle repair' reopens them. Dark cells keep the bound.
     // h0lo.44: fleet litter retired on one unreachable fail comes back after RETIRE_MS (never forever).
-    const fleetLitter = st.fleetProject && e.why === 'unreachable' && upkeepKind(st, { idx: Number(i) }) === 'litter'
+    const fleetLitter = st.fleetProject && (e.why === 'unreachable' || e.why === 'in-reach-stall') && upkeepKind(st, { idx: Number(i) }) === 'litter'
     if (Number(v) !== ver(st) || (c && done(bot, c)) || (!c && upkeepKind(st, { idx: Number(i) }) && !fleetLitter)) continue
     // h0lo.47: each requeue of the same cell doubles its rest (10 min .. 160 min), never a 10-min churn forever.
     const bound = (RETIRED_PERMANENT_RE.test(String(e.why || '')) ? RETIRE_PERMANENT_MS : RETIRE_MS) * 2 ** Math.min(e.requeues || 0, 4)
@@ -5842,8 +5842,9 @@ function upkeepDone(bot, ctx, st, now = Date.now(), c = null) {
   // in reach needs no ladder, so a cell that is not cut yields fast under its own why
   // ('unreachable' in reach re-opens at once, h0lo.44) and the sweep moves on.
   const near = inReach(bot, u)
+  w.nearAt = near ? (w.nearAt ?? now) : null // the short clock starts on entering reach
   const stall = near || (otherUpkeepOpen(ctx, st, u, now) && !ladder && !lastTry(st, u)) ? UPKEEP_YIELD_MS : (ladder ? 3 : 1) * UPKEEP_STALL_MS
-  if (now - w.since < stall) return false
+  if (now - (near ? w.nearAt : w.since) < stall) return false
   ctx.castleUpkeepWatch = null
   strikeNote(u, near ? 'stall-in-reach' : ladder ? 'stall-ladder' : 'stall', d)
   try { bot.pathfinder.setGoal(null) } catch (_) { /* goal best-effort */ }

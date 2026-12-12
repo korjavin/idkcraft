@@ -98,7 +98,12 @@ describe('castle upkeep on a tall castle', () => {
     // the access build reached its goal: castleFar carries the ladder flag
     const ctx = { castle: st, castleUpkeep: cell, castleGoalIdx: cell.idx, castleFar: { idx: cell.idx, build: true } }
     let now = 1000000
+    const p = bot.entity.position
+    p.x += 4.2 // just out of reach (4.0) while the watch arms
     assert.equal(castle.upkeepDone(bot, ctx, st, now, cell), false, 'arms the watch')
+    now += 20000
+    p.x -= 0.6 // a step under the 1-block progress reset crosses into reach: the short clock starts now
+    assert.equal(castle.upkeepDone(bot, ctx, st, now, cell), false, 'entering reach is not struck at once')
     now += 16000
     assert.equal(castle.upkeepDone(bot, ctx, st, now, cell), true, 'struck well inside the idle window')
     assert.equal(st.blocked[`2:${cell.idx}`].why, 'in-reach-stall')
