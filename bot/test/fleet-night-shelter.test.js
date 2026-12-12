@@ -118,6 +118,93 @@ function emergencyFixture(t, start) {
   return { bot, ctx, ticker, blocks, actions }
 }
 
+function refusedPillar(t, reason) {
+  const scene = emergencyFixture(t, new Vec3(55.5, 64, 22.5))
+  const { bot, ctx, blocks } = scene
+  const feet = bot.entity.position.floored()
+  ctx.shelter.dig = null
+  bot.inventory.items = () => [{ name: 'cobblestone', count: 8 }]
+  if (reason === 'no-scaffold') bot.inventory.items = () => []
+  if (reason === 'head-blocked') blocks.set(key(feet.offset(0, 2, 0)), 'stone')
+  if (reason === 'no-reference') {
+    blocks.set(key(feet.offset(0, -1, 0)), 'air')
+    // The jump timer has already reported its terminal verdict (recover.pillarUpRun).
+    ctx.recovery = { action: 'pillar_up', status: 'failed:no-reference' }
+  }
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  const tick = (ms = 1000) => {
+    now += ms
+    require('../src/wait').begin(ctx)
+    home.shelter(bot, ctx, null, {})
+  }
+  const exit = t.mock.method(shaft, 'futureShelterExit', () => false)
+  tick()
+  assert.equal(ctx.shelter.failedPillar, 'failed:' + reason)
+  tick()
+  assert.equal(ctx.wait?.reason, 'shelter-exhausted')
+  return { ...scene, tick, exit, feet }
+}
+
+test('exhausted fleet shelter retries a pillar only after its prerequisites recover', async t => {
+  for (const reason of ['head-blocked', 'no-reference', 'no-scaffold']) await t.test(reason, t => {
+    const { bot, ctx, blocks, tick, exit, actions, feet } = refusedPillar(t, reason)
+    const run = t.mock.method(recover, 'run')
+    const facts = t.mock.method(recover, 'recoverFacts')
+    const first = exit.mock.callCount()
+    assert.ok(first > 0 && first <= 64)
+    for (let i = 0; i < 20; i++) tick()
+    assert.equal(run.mock.callCount(), 0)
+    assert.ok(facts.mock.callCount() <= 4)
+    assert.ok(exit.mock.callCount() > first && exit.mock.callCount() <= first + 64)
+    assert.equal(ctx.inShelter, false)
+    assert.equal(ctx.wait.reason, 'shelter-exhausted')
+    assert.deepEqual(actions, [])
+
+    blocks.delete(key(feet.offset(0, 2, 0)))
+    blocks.delete(key(feet.offset(0, -1, 0)))
+    bot.inventory.items = () => [{ name: 'cobblestone', count: 8 }]
+    bot.setControlState = t.mock.fn()
+    tick(5000)
+    assert.equal(ctx.recovery?.action, 'pillar_up')
+    assert.ok(bot.setControlState.mock.calls.some(({ arguments: [control, on] }) => control === 'jump' && on))
+    ctx.recovery = null // release the recovery timer
+  })
+})
+
+test('exhausted fleet shelter refuses an exit lost during the walk', t => {
+  const { bot, ctx, tick, exit, actions } = refusedPillar(t, 'head-blocked')
+  exit.mock.restore()
+  tick(15000)
+  const goal = bot.pathfinder.goal
+  assert.ok(goal)
+  bot.entity.position = new Vec3(goal.x + 0.5, goal.y, goal.z + 0.5)
+  t.mock.method(shaft, 'futureShelterExit', () => false)
+  tick()
+  tick()
+  assert.equal(ctx.shelter.openShaftRefused, true)
+  assert.equal(ctx.inShelter, false)
+  assert.deepEqual(actions, [])
+})
+
+test('a later verified exit leads exhausted fleet shelter to a guarded, capped pit', async t => {
+  const { bot, ctx, tick, exit, actions } = refusedPillar(t, 'head-blocked')
+  exit.mock.restore()
+  tick(15000)
+  const goal = bot.pathfinder.goal
+  assert.equal(ctx.shelter.dig?.walk?.goal, goal)
+  assert.ok(ctx.shelter.dig?.walk?.dawnExit)
+  assert.deepEqual(actions, [])
+  bot.entity.position = new Vec3(goal.x + 0.5, goal.y, goal.z + 0.5)
+  for (let i = 0; i < 12 && !ctx.shelter.dugIn; i++) {
+    tick()
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  assert.equal(ctx.shelter.dugIn, true)
+  assert.deepEqual(actions.map(([action]) => action), ['dig', 'dig', 'dig', 'cap'])
+  assert.ok(shaft.plan(bot, ctx, bot.entity.position.floored())?.exit)
+})
+
 test('emergency descent walks past the fleet estate before editing and seals an approved alternate', async t => {
   const { bot, ctx, actions } = emergencyFixture(t, new Vec3(-0.5, 64, 22.5))
   const original = bot.entity.position.floored()
