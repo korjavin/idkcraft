@@ -1413,7 +1413,17 @@ function sleepInBed(bot, ctx, home, st, bed, head, open, chatLine) {
     const goal = new goals.GoalNear(o.x, o.y, o.z, 1)
     setGoal(bot, ctx, 'stay-bed', goal)
     if (st === ctx.shelter && ctx.castle?.fleetProject && bot.pathfinder?.goal === goal) {
-      st.fieldWalk = { goal, bed: st.fieldBed, head }
+      const fieldBed = st.fieldBed
+      st.fieldWalk = {
+        bed: fieldBed, head,
+        active: g => g === goal && ctx.step === 'shelter' && st.fieldBed === fieldBed && !st.fieldOff &&
+          ctx.lastGoalKey === 'stay-bed' && ctx.castle?.fleetProject && !ctx.castle.parked &&
+          bot.supportsGuardedDig === true && !ctx.followName && require('./packroom').ordinaryStorageWork(ctx),
+        fail() {
+          this.failed = true
+          try { bot.pathfinder.setGoal(null) } catch (_) { /* best-effort */ }
+        }
+      }
     }
     const last = st.sleepAnchor
     if (!last || Math.hypot(bp.x - last.x, bp.z - last.z) > MOVE_TOLERANCE) {
@@ -1422,7 +1432,8 @@ function sleepInBed(bot, ctx, home, st, bed, head, open, chatLine) {
     } else if (++st.sleepStalls >= SLEEP_STALL_TICKS) {
       // Unreachable: ban this bed for the night; the next tick picks the next candidate.
       const bpos = (bed && bed.position) || head
-      retireBed(st, bpos, head)
+      if (st.fieldWalk?.active(bot.pathfinder.goal)) st.fieldWalk.fail()
+      else retireBed(st, bpos, head)
       try { console.log(`sleep bed=${bedKey(bpos)} result=unreachable reason=stalled ${SLEEP_STALL_TICKS} ticks`) } catch (_) { /* logging best-effort */ }
       return false
     }

@@ -63,6 +63,17 @@ test('fleet shelter walks to a different verified bed then starts cover even wit
   assert.equal(bot.pathfinder.goal, ctx.shelter.dig.walk.goal)
 })
 
+test('a local movement stall releases the old walk before the alternate reports noPath', t => {
+  const f = field(t, 2)
+  f.ctx.lastPathStatus = 'partial'
+  for (let i = 0; i < 30; i++) f.shelter()
+  f.shelter()
+  assert.equal(f.bot.pathfinder.goal.x, f.feet[1].x + 1)
+  rejectWalk(f)
+  assert.equal(f.ctx.shelter.badBeds.size, 4)
+  assert.ok(f.ctx.shelter.dig?.walk?.goal)
+})
+
 test('a missing alternate half sends shelter directly to a walk-off', t => {
   const f = field(t, 2)
   f.blocks.delete(key(f.feet[1]))

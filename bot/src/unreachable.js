@@ -59,13 +59,8 @@ function tick(bot, ctx, now = Date.now()) {
     return false
   }
   const walk = ctx.shelter?.fieldWalk
-  if (ctx.step === 'shelter' && walk?.goal === g && walk.bed === ctx.shelter.fieldBed && !ctx.shelter.fieldOff &&
-      ctx.lastGoalKey === 'stay-bed' && ctx.castle?.fleetProject && !ctx.castle.parked &&
-      bot.supportsGuardedDig === true && !ctx.followName && require('./behaviours/packroom').ordinaryStorageWork(ctx)) {
-    if (w.n >= GRACE_TICKS) {
-      walk.failed = true
-      try { bot.pathfinder.setGoal(null) } catch (_) { /* best-effort */ }
-    }
+  if (walk?.active(g)) {
+    if (w.n >= GRACE_TICKS) walk.fail()
     return false
   }
   const cell = goalCell(g)
