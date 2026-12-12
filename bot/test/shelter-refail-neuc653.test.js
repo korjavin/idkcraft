@@ -126,6 +126,22 @@ describe('neuc.65.3 shelter walks off tonight\'s gohome failure spot', () => {
     assert.ok(!next.some((l) => l.includes('gohome failure spot')), 'no second walk-off')
   })
 
+  it('h0lo.96: a dig-error at the arrived walk-off spot re-digs once, then pillars', () => {
+    const bot = flatBot({ x: 10.5, y: 64, z: 0.5 })
+    const ctx = { step: 'shelter', gohomeLatch: { fails: 1, pos: { x: 0.5, y: 64, z: 0.5 }, day: 5 } }
+    quiet(() => home.shelter(bot, ctx, null, {}))
+    const arrivedFailed = () => ({ walkOff: true, walked: true, dawnCap: { x: 10, y: 63, z: 0 }, digError: true, digs: 1, floor0: 64, extra: 0 })
+    ctx.shelter.refailWalk = true
+    ctx.shelter.pillared = false
+    ctx.shelter.dig = arrivedFailed()
+    const logs = quiet(() => home.shelter(bot, ctx, null, {}))
+    assert.ok(logs.some((l) => l.includes('re-digging once here')), logs.join(' | '))
+    assert.deepEqual(ctx.shelter.dig.walk, { x: 10, y: 64, z: 0, dawnExit: true })
+    ctx.shelter.dig = arrivedFailed()
+    const again = quiet(() => home.shelter(bot, ctx, null, {}))
+    assert.ok(again.some((l) => l.includes('shelter walk-off failed:dig-error, pillaring here')), again.join(' | '))
+  })
+
   it('dawn ends the step', () => {
     const bot = flatBot({ x: 0.5, y: 64, z: 0.5 })
     const ctx = { step: 'shelter', gohomeLatch: { fails: 1, pos: { x: 0.5, y: 64, z: 0.5 }, day: 5 } }
