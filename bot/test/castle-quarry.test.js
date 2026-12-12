@@ -2419,3 +2419,39 @@ for (const why of ['changed floor', 'foreign goal', 'new recovery goal', 'timeou
     if (why === 'new recovery goal') assert.equal(f.ctx.temporaryEgressGoal, foreign)
   })
 }
+
+// qxql.118: an overhead cut's drop rests on the lower tread, not the mined voxel.
+for (const [elevated, dropName] of [[false, 'andesite'], [true, 'andesite'], [true, 'granite']]) {
+  test(`guarded quarry picks up a settled drop below the cut elevated=${elevated} drop=${dropName}`, async t => {
+    const f = idleQuarry(t)
+    const { bot } = f
+    let drop
+    const source = f.seam.offset(0, Number(elevated), 0)
+    f.put(f.seam, 'air')
+    f.put(source, 'andesite')
+    const dig = bot.dig.bind(bot)
+    const itemCount = f.items[1]
+    bot.dig = async (block, ...args) => {
+      await dig(block, ...args)
+      if (block.name !== 'andesite') return
+      itemCount.count--
+      drop = { id: 2201, name: 'item', isValid: true, onGround: true,
+        position: f.seam.offset(0.82, 0.1, 0.5), getDroppedItem() { return { name: dropName } } }
+      bot.entities[drop.id] = drop
+    }
+    for (let n = 0; n < 180 && !isFinished(f.ctx.stepStatus); n++) {
+      await f.dispatch(500)
+      if (drop && dropName === 'andesite' && bot.entity.position.distanceTo(drop.position) <= 0.9) {
+        delete bot.entities[drop.id]
+        drop = null
+        itemCount.count++
+      }
+    }
+    assert.equal(f.cuts.length, 1)
+    assert.equal(f.ctx.castle.quarryEntrance, undefined, 'the trip gets home safely')
+    if (dropName === 'andesite') {
+      assert.equal(itemCount.count, 1)
+      assert.equal(f.ctx.stepStatus, 'done')
+    } else assert.notEqual(f.ctx.stepStatus, 'done', 'a non-matching drop is no gain')
+  })
+}
