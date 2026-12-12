@@ -18,7 +18,7 @@ const realNow = Date.now
 beforeEach(() => { now = 1e9; Date.now = () => now })
 afterEach(() => { Date.now = realNow; doors.releaseGate(`${GATE.x},${GATE.y},${GATE.z}`) })
 
-function mk({ items = [['wheat', 16]], unloaded = null } = {}) {
+function mk({ items = [['wheat', 16]], unloaded = null, gap = null } = {}) {
   let gateOpen = false
   const bot = {
     entity: { position: new Vec3(12.5, 64, -3.5) },
@@ -33,6 +33,8 @@ function mk({ items = [['wheat', 16]], unloaded = null } = {}) {
       if (x === GATE.x && y === GATE.y && z === GATE.z) {
         return { name: 'oak_fence_gate', position: new Vec3(x, y, z), getProperties: () => ({ open: gateOpen }) }
       }
+      const ring = y === 64 && x >= 8 && x <= 16 && z >= 0 && z <= 8 && (x === 8 || x === 16 || z === 0 || z === 8)
+      if (ring && !(gap && gap(x, z))) return { name: 'oak_fence', position: new Vec3(x, y, z), boundingBox: 'block' }
       return { name: y < 64 ? 'grass_block' : 'air', position: new Vec3(x, y, z), boundingBox: y < 64 ? 'block' : 'empty' }
     },
     pathfinder: {
@@ -179,6 +181,33 @@ describe('pen lure (qphv.3)', () => {
     logs.push(...quiet(() => pen.tick(bot, ctx, fb)))
     assert.ok(logs.includes('pen gate shut'))
     assert.equal(fb.pen.shut, null)
+  })
+
+  it('never shuts the gate on a body standing in the doorway (Codex)', async () => {
+    const bot = mk({ items: [] })
+    const fb = { site: SITE, built: true }
+    bot.entity.position = new Vec3(12.5, 64, 0.5)
+    bot.pathfinder.setGoal = (g) => { bot.pathfinder.goal = g } // goal set, body not moved yet
+    bot.setGate(true)
+    quiet(() => pen.tick(bot, {}, fb))
+    await flush()
+    assert.equal(bot.gateOpen(), true)
+    assert.equal(bot.pathfinder.goal.z, -2)
+  })
+
+  it('a pen ring with a hole lures nothing; a gate that will not shut backs off (Codex)', () => {
+    const holed = mk({ gap: (x, z) => x === 16 && z === 4 })
+    animal(holed, 1, 'cow', 12.5, -10.5)
+    assert.equal(pen.ready(holed, { site: SITE, built: true }), false)
+    const stuck = mk({ items: [] })
+    stuck.activateBlock = async () => {}
+    stuck.entity.position = new Vec3(12.5, 64, -2.5)
+    stuck.setGate(true)
+    const fb = { site: SITE, built: true }
+    quiet(() => { for (let i = 0; i < 12; i++) { pen.tick(stuck, {}, fb); now += 2500 } })
+    assert.ok(fb.pen.shutRetryAt > now)
+    assert.equal(pen.ready(stuck, fb), false)
+    assert.equal(pen.tick(stuck, {}, fb), false)
   })
 })
 

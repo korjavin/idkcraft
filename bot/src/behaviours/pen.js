@@ -12,7 +12,7 @@
 // v2: no entity metadata over the bridge — name, position, isValid only.
 
 const Vec3 = require('vec3')
-const { PEN, GATE } = require('../farm-plan')
+const { PEN, GATE, PLAN } = require('../farm-plan')
 const { stepDone, chatStep } = require('../step')
 const { doorOpen, clearGoal } = require('./util')
 const doors = require('../doors')
@@ -27,6 +27,7 @@ const LURE_RETURNS = 3
 const LURE_ENTER_MS = 20000
 const LURE_MAX_MS = 180000
 const SHUT_TRIES = 3
+const SHUT_RETRY_MS = 5 * 60 * 1000
 const CENSUS_LOG_MS = 10 * 60 * 1000
 const CHEST_RETRY_MS = 10 * 60 * 1000
 
@@ -50,7 +51,9 @@ function foodFor(bot, name) {
 
 const at = (fb, dx, dz) => new Vec3(fb.site.x + dx, fb.site.y, fb.site.z + dz)
 const gatePos = (fb) => at(fb, GATE.dx, GATE.dz)
-const outsidePos = (fb) => at(fb, GATE.dx, GATE.dz - 1) // the gate is on the z0 side
+// two out from the gate (z0 side): arrival within OUT_RANGE leaves the body clear of the doorway
+const outsidePos = (fb) => at(fb, GATE.dx, GATE.dz - 2)
+const OUT_RANGE = 0.8
 const standPos = (fb) => at(fb, GATE.dx, PEN.z1 - 1) // interior cell farthest from the gate
 const gateKey = (fb) => { const g = gatePos(fb); return `${g.x},${g.y},${g.z}` }
 const blockAt = (bot, p) => { try { return bot.blockAt(p) } catch (_) { return null } }
@@ -104,9 +107,10 @@ function ready(bot, fb) {
   try {
     const p = fb.pen
     if (p && (p.ep || p.shut)) return true
-    if (gateOpen(bot, fb)) return true
+    const now = Date.now()
+    if (gateOpen(bot, fb) && now >= ((p && p.shutRetryAt) || 0)) return true
     const c = census(bot, fb)
-    return !!c && c.in < PEN_LURE_TARGET && !!pick(bot, fb, Date.now())
+    return !!c && c.in < PEN_LURE_TARGET && enclosed(bot, fb) && !!pick(bot, fb, now)
   } catch (_) { return false }
 }
 
@@ -129,15 +133,25 @@ function hold(bot, name) {
   try { Promise.resolve(bot.equip(it, 'hand')).catch(() => {}) } catch (_) { /* next tick retries */ }
 }
 
+// Another item in hand, else an empty hand only with a free slot (unequip on a
+// full pack tosses the stack).
 function putAway(bot) {
   if (!(bot.heldItem && isFood(bot.heldItem.name))) return
   try {
-    if (typeof bot.unequip === 'function') Promise.resolve(bot.unequip('hand')).catch(() => {})
-    else {
-      const other = items(bot).find((i) => i && !isFood(i.name))
-      if (other) Promise.resolve(bot.equip(other, 'hand')).catch(() => {})
-    }
+    const all = items(bot)
+    const other = all.find((i) => i && !isFood(i.name))
+    if (other) Promise.resolve(bot.equip(other, 'hand')).catch(() => {})
+    else if (typeof bot.unequip === 'function' && all.length < 36) Promise.resolve(bot.unequip('hand')).catch(() => {})
   } catch (_) { /* best-effort: a follower walks out with the body at worst */ }
+}
+
+// The pen ring stands whole (fence + gate): a built farm may carry gap cells.
+const RING = PLAN.filter((c) => c.phase === 'pen')
+function enclosed(bot, fb) {
+  return RING.every((c) => {
+    const b = blockAt(bot, at(fb, c.dx, c.dz))
+    return !!b && (c.kind === 'gate' ? doors.isHandGate(b.name) : b.name.endsWith('_fence'))
+  })
 }
 
 const walk = (...a) => require('./farmbuild').walk(...a)
@@ -156,16 +170,22 @@ function shutStep(bot, ctx, fb, p, now) {
     if (now - s.at < doors.DOOR_TOGGLE_COOLDOWN_MS) return true // the last click's echo
     console.log(`pen gate shut failed tries=${s.tries}`)
     p.shut = null
+    p.shutRetryAt = now + SHUT_RETRY_MS // the crop cycle goes on; the doors closer may still shut it
     return false
   }
   const me = bot.entity && bot.entity.position
   const g = gatePos(fb)
-  if (me && Math.hypot(g.x + 0.5 - me.x, g.y + 0.5 - me.y, g.z + 0.5 - me.z) > doors.DOOR_REACH) {
-    const w = walk(bot, fb, 'pen-gate', outsidePos(fb), 1.5, 0)
-    if (w !== 'stuck') return true
-    console.log(`pen gate shut failed tries=${s.tries} why=no-path`)
-    p.shut = null
-    return false
+  const hd = me ? Math.hypot(g.x + 0.5 - me.x, g.z + 0.5 - me.z) : 0
+  // out of reach, or in the doorway (never shut the gate into the body)
+  if (me && (hd <= doors.DOOR_CLOSE_DIST || Math.hypot(g.x + 0.5 - me.x, g.y + 0.5 - me.y, g.z + 0.5 - me.z) > doors.DOOR_REACH)) {
+    const w = walk(bot, fb, 'pen-gate', outsidePos(fb), OUT_RANGE, 0)
+    if (w === true) return true
+    if (w === 'stuck') {
+      console.log(`pen gate shut failed tries=${s.tries} why=no-path`)
+      p.shut = null
+      p.shutRetryAt = now + SHUT_RETRY_MS
+      return false
+    }
   }
   fb.walkKey = null
   let moving = false
@@ -194,7 +214,7 @@ function episode(bot, ctx, fb, p, now) {
   const ep = p.ep
   if (ep.phase === 'exit') {
     putAway(bot)
-    const w = walk(bot, fb, 'pen-exit', outsidePos(fb), 1.2, 0)
+    const w = walk(bot, fb, 'pen-exit', outsidePos(fb), OUT_RANGE, 0)
     if (w === true && now - ep.start <= LURE_MAX_MS + 60000) return true
     // out, or no path out (shutting from inside is fine), or past the cap
     fb.walkKey = null
@@ -246,7 +266,7 @@ function tick(bot, ctx, fb) {
   const now = Date.now()
   if (p.ep) return episode(bot, ctx, fb, p, now)
   // no episode and the gate open (preempted or crashed episode, or ours just ended): shut it first
-  if (!p.shut && gateOpen(bot, fb)) p.shut = { tries: 0, at: 0 }
+  if (!p.shut && now >= (p.shutRetryAt || 0) && gateOpen(bot, fb)) p.shut = { tries: 0, at: 0 }
   if (p.shut && shutStep(bot, ctx, fb, p, now)) return true
   if (p.done) {
     const ep = p.done
@@ -257,7 +277,7 @@ function tick(bot, ctx, fb) {
     return true
   }
   const c = censusLog(bot, fb, p, now)
-  if (!c || c.in >= PEN_LURE_TARGET) return false
+  if (!c || c.in >= PEN_LURE_TARGET || !enclosed(bot, fb)) return false
   const got = pick(bot, fb, now)
   if (!got) {
     // food from a chest when an animal is around; none anywhere: the field grows it
