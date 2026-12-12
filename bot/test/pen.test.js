@@ -252,6 +252,137 @@ describe('farmbuild.feasible with the pen (qphv.3)', () => {
   })
 })
 
+describe('pen lead fallback (qphv.10)', () => {
+  const acquire = require('../src/behaviours/acquire')
+  const realAcquire = acquire.acquire
+  afterEach(() => { acquire.acquire = realAcquire })
+  const fb0 = () => ({ site: SITE, built: true })
+  // a lead use attaches (lead -1) or releases (lead back: an instant pickup); a leashed animal is pulled after the body
+  const leash = (bot, inv, ok = () => true) => {
+    bot.uses = 0
+    bot.activateEntity = async (e) => {
+      bot.uses++
+      if (e.leashed) { e.leashed = false; inv.find((i) => i[0] === 'lead')[1]++; return }
+      const s = inv.find((i) => i[0] === 'lead')
+      if (ok() && bot.heldItem && bot.heldItem.name === 'lead' && s[1] > 0) { s[1]--; e.leashed = true }
+    }
+  }
+  const pull = (bot, e) => {
+    if (!e.leashed) return
+    const d = bot.entity.position.minus(e.position)
+    const len = Math.hypot(d.x, d.z)
+    if (len > 2) e.position = new Vec3(e.position.x + d.x * (1 - 2 / len), 64, e.position.z + d.z * (1 - 2 / len))
+  }
+
+  it('a lure-struck cow + a lead: attach, into the pen, released, lead back, gate shut, lead done', async () => {
+    const inv = [['wheat', 16], ['lead', 1]]
+    const bot = mk({ items: inv })
+    leash(bot, inv)
+    const ctx = {}
+    const fb = fb0()
+    const cow = animal(bot, 7, 'cow', 20.5, -10.5)
+    fb.pen = { struck: { 7: now + 600000 } }
+    assert.equal(pen.ready(bot, fb), true)
+    const logs = await run(bot, ctx, fb, 200, () => { pull(bot, cow); if (fb.pen.ep && fb.pen.ep.phase === 'walk') bot.setGate(true) })
+    assert.equal(ctx.stepStatus, 'done')
+    assert.ok(logs.includes('pen lead attach species=cow'), logs.join('\n'))
+    assert.ok(logs.some((l) => /^pen lead done species=cow in=1/.test(l)), logs.join('\n'))
+    assert.equal(cow.leashed, false)
+    assert.equal(inv[1][1], 1)
+    assert.equal(bot.gateOpen(), false)
+    assert.deepEqual(bot.chats, ['on my own: led a cow to the pen'])
+  })
+
+  it('no food for the animal at all + a lead: the same route', async () => {
+    const inv = [['lead', 1]]
+    const bot = mk({ items: inv })
+    leash(bot, inv)
+    const realChest = acquire.fromChest
+    acquire.fromChest = () => 'none'
+    const ctx = {}
+    const fb = fb0()
+    const pig = animal(bot, 3, 'pig', 4.5, -12.5)
+    try {
+      const logs = await run(bot, ctx, fb, 200, () => pull(bot, pig))
+      assert.equal(ctx.stepStatus, 'done')
+      assert.ok(logs.some((l) => /^pen lead done species=pig in=1/.test(l)), logs.join('\n'))
+      assert.equal(inv[0][1], 1)
+    } finally { acquire.fromChest = realChest }
+  })
+
+  it('no lead and acquire cannot make one: no attempt, no chat, the crop cycle runs', () => {
+    const bot = mk({ items: [] })
+    acquire.acquire = () => 'failed:no-source-string'
+    const realChest = acquire.fromChest
+    acquire.fromChest = () => 'none'
+    try {
+      animal(bot, 3, 'cow', 12.5, -10.5)
+      const fb = fb0()
+      const logs = quiet(() => assert.equal(pen.tick(bot, {}, fb), false))
+      assert.equal(fb.pen.ep, undefined)
+      assert.deepEqual(bot.chats, [])
+      assert.ok(logs.some((l) => l.startsWith('pen lead skip species=cow')), logs.join('\n'))
+      assert.equal(pen.tick(bot, {}, fb), false) // backed off, no second ask
+    } finally { acquire.fromChest = realChest }
+  })
+
+  it('attach never confirms: two tries, animal struck, step done', async () => {
+    const inv = [['wheat', 16], ['lead', 1]]
+    const bot = mk({ items: inv })
+    leash(bot, inv, () => false)
+    const ctx = {}
+    const fb = fb0()
+    animal(bot, 7, 'cow', 12.5, -10.5)
+    fb.pen = { struck: { 7: now + 600000 } }
+    const logs = await run(bot, ctx, fb, 60)
+    assert.equal(ctx.stepStatus, 'done')
+    assert.equal(bot.uses, 2)
+    assert.ok(logs.includes('pen lead drop species=cow why=unconfirmed'), logs.join('\n'))
+    assert.ok(fb.pen.leadStruck[7] > now)
+    assert.equal(pen.ready(bot, fb), false)
+  })
+
+  it('leash snaps mid-walk: the lead is picked up, animal dropped, gate shut', async () => {
+    const inv = [['wheat', 16], ['lead', 1]]
+    const bot = mk({ items: inv })
+    leash(bot, inv)
+    const ctx = {}
+    const fb = fb0()
+    const cow = animal(bot, 7, 'cow', 12.5, -10.5)
+    fb.pen = { struck: { 7: now + 600000 } }
+    const logs = await run(bot, ctx, fb, 120, () => {
+      const ep = fb.pen.ep
+      if (ep && ep.phase === 'walk') { bot.setGate(true); cow.leashed = false; cow.position = new Vec3(12.5, 64, -30.5) }
+      if (ctx.loot && inv[1][1] === 0) inv[1][1] = 1 // the loot reflex walks onto the dropped lead
+    })
+    assert.equal(ctx.stepStatus, 'done')
+    assert.ok(logs.includes('pen lead drop species=cow why=snapped'), logs.join('\n'))
+    assert.equal(inv[1][1], 1)
+    assert.equal(bot.gateOpen(), false)
+    assert.deepEqual(bot.chats, [])
+  })
+
+  it('episode cap while attached: one release use, exit, gate shut, inside the bounds', async () => {
+    const inv = [['wheat', 16], ['lead', 1]]
+    const bot = mk({ items: inv })
+    leash(bot, inv)
+    const set = bot.pathfinder.setGoal
+    bot.pathfinder.setGoal = (g) => { if (g && g.z > 0) bot.pathfinder.goal = g; else set(g) } // never reaches the stand
+    const ctx = {}
+    const fb = fb0()
+    const cow = animal(bot, 7, 'cow', 12.5, -10.5)
+    fb.pen = { struck: { 7: now + 600000 } }
+    const t0 = now
+    const logs = await run(bot, ctx, fb, 400, () => { pull(bot, cow); if (fb.pen.ep && fb.pen.ep.phase === 'walk') bot.setGate(true) })
+    assert.equal(ctx.stepStatus, 'done')
+    assert.ok(now - t0 <= pen.LURE_MAX_MS + 60000, `took ${now - t0}`)
+    assert.ok(logs.some((l) => /^pen lead drop species=cow why=(timeout|no-path)$/.test(l)), logs.join('\n'))
+    assert.equal(bot.uses, 2) // attach + one release
+    assert.equal(cow.leashed, false)
+    assert.equal(bot.gateOpen(), false)
+  })
+})
+
 describe('pen breeding (qphv.9)', () => {
   const fb0 = () => ({ site: SITE, built: true })
   // feeding lowers the stack only while ok(bot) says the server accepts it
