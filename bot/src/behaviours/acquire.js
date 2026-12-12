@@ -134,7 +134,8 @@ function mineRate(bot, a, end) {
 // One tick toward n of item in the pack: 'done' | 'running' | 'failed:<why>'.
 // alts: interchangeable variants (sources.family) that count and craft as
 // the item — birch planks serve an oak_planks need, any log a log gap.
-function acquire(bot, ctx, item, n, path = [], alts = [item], construction = false) {
+// chests=false: a conversion (wheat -> hay to store) must not draw the product from a chest.
+function acquire(bot, ctx, item, n, path = [], alts = [item], construction = false, chests = true) {
   const a = ctx.acquire || (ctx.acquire = {})
   if (a.mining) { mineRate(bot, a, false); return 'running' }
   if (construction && (ctx.gearInFlight || ctx.craftany?.tableP || a.buildChestBusy)) return 'running'
@@ -146,7 +147,8 @@ function acquire(bot, ctx, item, n, path = [], alts = [item], construction = fal
   const held = one ? Math.max(0, ...alts.map((i) => have(bot, i))) : alts.reduce((t, i) => t + have(bot, i), 0)
   if (held >= n) return 'done'
   if (path.length > S.DEPTH) return `failed:deep-${item}`
-  if (typeof bot.openChest === 'function') { // owner rule: any step may draw from shared chests
+  // Owner rule: any step may draw from shared chests (the bootstrap chest slot stays free).
+  if (chests && typeof bot.openChest === 'function' && !require('./packroom').slotReserved(bot, ctx)) {
     const chest = fromChest(bot, ctx, alts, n, { construction, singleVariant: one })
     if (chest !== 'none') return chest
   }
@@ -390,7 +392,7 @@ function fromChest(bot, ctx, names, n, { construction = false, singleVariant = f
   const held = singleVariant ? Math.max(0, ...counts) : counts.reduce((t, v) => t + v, 0)
   if (held >= n) return 'done'
   const a = ctx.acquire || (ctx.acquire = {})
-  const key = names.join(',')
+  const key = (construction ? 'build:' : '') + names.join(',') // construction keeps its own wide scan
   // Keep each ingredient's chest search while its parent is replanned (any step).
   const searches = a.buildChests || (a.buildChests = new Map())
   let c = searches.get(key)
