@@ -119,6 +119,11 @@ const TARGET_GONE_TICKS = 10
 const ADOPT_GRACE = 5
 const FAR_FROM_SPAWN = 64
 
+// Memory only restores a current, same-world fleet project for a V2 member.
+function unfinishedFleet(ctx) {
+  return ctx.castle?.fleetProject && ctx.castle.phase !== 'complete'
+}
+
 function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, followName = '', leaveAfterMs = 0, onLeave = null, now = () => Date.now(), brainEngine = '', greeter = null, autonomous = false, standalone = false }) {
   bot.setFindBlocksTimer?.(metrics.startDecisionCall)
   // Hybrid worker (idkcraft-jlda.2): env read once here; empty WORKER_NAME
@@ -271,6 +276,9 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
     // zchb: a running flat outlives its speaker — no leave streak while it works.
     if (ctx.deforest || (ctx.flat && !ctx.flat.parked)) noteSeen()
     else if (ctx.autonomous) {
+      // Out of sight is not offline. Keep the fleet worker's explicit
+      // follow until the player actually leaves the roster.
+      if (followName && unfinishedFleet(ctx) && worker.players(bot)[resolvePlayer(bot, followName)]) return
       noteStay()
       // prod 2026-11-19: 'follow me'/'flat' outlived the owner and 3 bots idled an hour alone.
       if (!ctx.work && !swarmHelper && (followName || (ctx.flat && ctx.flat.parked))) { console.log('nobody online: autonomous, back to work'); startWork('resume') }
@@ -1949,6 +1957,7 @@ function runOnce({ host, port, username, tickMs, brain, leaveAfterMs, followName
       // empty server (9ldm): spawn is where players show up, and with none
       // online the walk only throws away the work — start working here.
       const tickCtx = bot._tickerCtx
+      const unordered = tickCtx && !tickCtx.paused && !tickCtx.lead && !tickCtx.pendingSearch && tickCtx.resumeWork !== false
       try {
         const bp = bot.entity && bot.entity.position
         const sp = bot.spawnPoint
@@ -1981,6 +1990,11 @@ function runOnce({ host, port, username, tickMs, brain, leaveAfterMs, followName
       const found = (!tickCtx || !tickCtx.home) ? goal.adoptHome(bot) : null
       if (found && ticker && typeof ticker.setHome === 'function') ticker.setHome(found)
       const followedNow = ticker && typeof ticker.getFollowName === 'function' && ticker.getFollowName()
+      // An unseen roster entry alone doesn't justify abandoning a saved
+      // build. Drop only the automatic spawn walk after follow adoption.
+      if (unordered && tickCtx.resumeWork && tickCtx.autonomous && !followName && !followedNow && unfinishedFleet(tickCtx)) {
+        tickCtx.unseenTicks = 0
+      }
       // tpd1: a swarm helper parks until a flat order (stand still, no homing walk).
       if (flatMod.swarmHelper()) ticker.stop()
       else if ((!tickCtx || (tickCtx.unseenTicks || 0) < UNSEEN_HOME_TICKS) && !followName && !followedNow) ticker.work('resume')

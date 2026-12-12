@@ -136,8 +136,7 @@ test('automatic work still clears the private castle search', async t => {
   assert.ok(!scout.ctx.castle)
 })
 
-test('initial work adoption preserves a broadcast received before the spawn callback', t => {
-  const { scout } = searchWorld(t)
+function connect(scout, options = {}) {
   scout.activate()
   const { EventEmitter } = require('node:events')
   const bot = Object.assign(new EventEmitter(), scout.bot)
@@ -148,8 +147,56 @@ test('initial work adoption preserves a broadcast received before the spawn call
   bot.pathfinder.setMovements = () => {}
   require('../src/index').runOnce({
     createBot: () => bot, username: bot.username, brain: require('../src/brain').stubBrain,
-    followName: '', leaveAfterMs: 0, tickMs: 60000,
+    followName: '', leaveAfterMs: 0, tickMs: 60000, ...options,
   })
+  return bot
+}
+
+for (const mode of ['work', 'saved follow', 'configured follow', 'stop', 'manual']) {
+  test(`distant fleet restart with roster-only owner respects ${mode}`, async t => {
+    const { client } = setup(t)
+    const first = client(names[0])
+    first.bot.spawnPoint = first.bot.spawnPoint.offset(128, 0, 0)
+    first.say('build castle 10')
+    if (mode === 'saved follow') first.say('follow me')
+    const { site, fleetId } = first.ctx.castle
+    const fresh = client(names[0])
+    fresh.bot.spawnPoint = first.bot.spawnPoint
+    fresh.bot.entity.position = new Vec3(site.x + 2, site.y, site.z + 2)
+    // bridge/entities.js keeps the roster entry with entity=null out of range.
+    fresh.bot.players[owner].entity = null
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    const bot = connect(fresh, {
+      autonomous: mode !== 'manual', followName: mode === 'configured follow' ? owner : '',
+      tickMs: 100, idleTickMs: 100,
+    })
+    if (mode === 'stop') bot.emit('chat', owner, 'stop')
+    bot.emit('spawn')
+    const ctx = bot._tickerCtx
+    assert.equal(ctx.castle?.fleetId, fleetId)
+    assert.equal(ctx.work, mode === 'work')
+    async function advance() {
+      t.mock.timers.tick(100)
+      await new Promise(resolve => setImmediate(resolve))
+    }
+    if (mode !== 'work') {
+      await advance()
+      if (mode === 'stop') assert.equal(ctx.paused, true)
+      else assert.match(ctx.lastGoalKey, /^return-spawn:/)
+      if (!mode.endsWith('follow')) return
+      delete bot.players[owner]
+    }
+    for (let i = 0; i < 8 && !bot.placed.length; i++) {
+      await advance()
+      assert.doesNotMatch(ctx.lastGoalKey, /^return-spawn:/)
+    }
+    assert.ok(bot.placed.length, ctx.castle.status)
+  })
+}
+
+test('initial work adoption preserves a broadcast received before the spawn callback', t => {
+  const { scout } = searchWorld(t)
+  const bot = connect(scout)
   bot.emit('chat', owner, order)
   const ctx = bot._tickerCtx
   const pending = ctx.pendingSearch
