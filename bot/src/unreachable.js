@@ -58,6 +58,11 @@ function tick(bot, ctx, now = Date.now()) {
     if (w.n === GRACE_TICKS) ctx.shelter.refailWalk = true
     return false
   }
+  const walk = ctx.shelter?.fieldWalk
+  if (walk?.active(g)) {
+    if (w.n >= GRACE_TICKS) walk.fail()
+    return false
+  }
   const cell = goalCell(g)
   if (OWN_LADDER.has(ctx.step)) {
     // own per-target ladder keeps the step: mark the cell once per goal only
