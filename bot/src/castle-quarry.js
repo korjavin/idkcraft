@@ -48,14 +48,16 @@ function clearSky(bot, p) {
   return true
 }
 
-function outdoor(bot, p) {
+function outdoor(bot, p, stats) {
   // A shaft floor can see the sky. Require an open surface edge that
   // the body can cross both ways, beyond its own vertical column.
   if (!clearSky(bot, p)) return false
-  return DIR.some(([dx, dz]) => [0, -1, 1].some(dy => {
+  const open = DIR.some(([dx, dz]) => [0, -1, 1].some(dy => {
     const next = T.stance(bot, T.shift(p, dx, dy, dz))
     return next && T.stepClear(bot, p, next) && clearSky(bot, next)
   }))
+  if (stats && !open) stats.skyOnly++
+  return open
 }
 
 function entranceReady(bot, p) {
@@ -191,6 +193,7 @@ function pathTo(node) {
 
 function scan(bot, ctx, q, mode, admit, stop = performance.now() + 8) {
   const scan = q.search
+  const stats = q.surfaceStats
   if (admit && scan.bench && !admit(scan.bench)) {
     // A formerly usable bench can go stale between slices. Check the
     // visited prefix again, since keeping it skipped other benches there.
@@ -200,7 +203,8 @@ function scan(bot, ctx, q, mode, admit, stop = performance.now() + 8) {
   do {
     const node = scan.queue[scan.index++]
     const p = node.p
-    if (mode === 'exit' ? outdoor(bot, p) : mode === 'return' && T.same(p, q.entry)) return { path: pathTo(node) }
+    if (stats) stats.rise = Math.max(stats.rise, p.y - scan.queue[0].p.y)
+    if (mode === 'exit' ? outdoor(bot, p, stats) : mode === 'return' && T.same(p, q.entry)) return { path: pathTo(node) }
     if (mode === 'face') {
       const path = pathTo(node)
       const guarded = q.trail.concat(path)
@@ -218,13 +222,18 @@ function scan(bot, ctx, q, mode, admit, stop = performance.now() + 8) {
       if (scan.seen.has(k) || scan.queue.length >= MAX_NODES) continue
       const n = T.stance(bot, v)
       if (!n) {
+        if (stats) stats.noStance++
         // A strict outdoor entrance still wins. Only check alternate walking
         // entrances after its source scan actually meets this terrain seam.
         if (q.direct && !q.approach && !q.leafSeen &&
             Math.abs(v.x - q.pos.x) + Math.abs(v.z - q.pos.z) <= APPROACH_DISTANCE && stoneStance.dryLeafLitter(T.at(bot, v))) q.leafSeen = true
         continue
       }
-      if (!T.stepClear(bot, p, n) || T.routeObstruction(bot, [p, n])) continue
+      const refusal = !T.stepClear(bot, p, n) ? 'clearance' : T.routeObstruction(bot, [p, n])
+      if (refusal) {
+        if (stats) stats[refusal]++
+        continue
+      }
       scan.seen.add(k)
       scan.queue.push({ p: n, parent: node })
     }
@@ -719,6 +728,7 @@ function walking(bot, ctx, q, now) {
     if (!obstruction && moving && now < q.walkUntil) return 'walking'
     T.clearWalk(bot, ctx)
     if (obstruction === 'occupied' && now < (q.waitUntil ||= now + STALL_MS)) return 'walking'
+    if (q.surfaceStats) q.surfaceCause = obstruction ? `walk-${obstruction}` : 'walk-off-path'
     return 'blocked'
   }
   q.waitUntil = 0
@@ -727,7 +737,10 @@ function walking(bot, ctx, q, now) {
     ctx.castle.quarryEntrance = { ...q.entry, world: q.world }
     if (!memory.save(bot, ctx)) { delete ctx.castle.quarryEntrance; return 'unsaved' }
   }
-  if (!T.waypoint(bot, ctx, q, path[1], now, q.walkKey || 'castle-quarry-walk')) return 'blocked'
+  if (!T.waypoint(bot, ctx, q, path[1], now, q.walkKey || 'castle-quarry-walk')) {
+    if (q.surfaceStats) q.surfaceCause = 'walk-timeout'
+    return 'blocked'
+  }
   q.walkGoal = ctx.temporaryEgressGoal
   return 'walking'
 }
@@ -736,22 +749,39 @@ function walking(bot, ctx, q, now) {
 // A covered body gets the same dry, checked waypoints and no edit authority.
 function walkToSurface(bot, ctx, q, now) {
   const pos = T.feet(bot)
-  if (!pos || now >= q.deadline) return 'blocked'
+  if (!pos || now >= q.deadline) {
+    q.surfaceCause = !pos ? 'missing-feet' : 'deadline'
+    return 'blocked'
+  }
   if (!q.plan) {
     if (!bot.entity.onGround) return 'walking'
     const start = T.stance(bot, pos)
-    if (!start) return 'blocked'
-    if (!q.search || !T.same(q.search.queue[0].p, start)) q.search = search(start)
+    if (!start) {
+      q.surfaceCause = 'invalid-start'
+      return 'blocked'
+    }
+    if (!q.search || !T.same(q.search.queue[0].p, start)) {
+      q.search = search(start)
+      q.surfaceStats = { rise: 0, skyOnly: 0, noStance: 0, clearance: 0, changed: 0, occupied: 0 }
+    }
     const result = scan(bot, ctx, q, 'exit')
+    // Keep only counts through the walk. A full queue needn't mean a viable edge was skipped.
+    const queued = q.search.queue.length
+    Object.assign(q.surfaceStats, { visited: q.search.index, queued, atCap: Number(queued >= MAX_NODES) })
     if (result === null) return 'walking'
     q.search = null
-    if (!result) return 'blocked'
+    if (!result) {
+      q.surfaceCause = 'search-exhausted'
+      return 'blocked'
+    }
     q.plan = result
   }
   const result = walking(bot, ctx, q, now)
   if (result !== 'arrived') return result
   const stand = T.stance(bot, pos)
-  return bot.entity.onGround && stand && outdoor(bot, stand) ? 'arrived' : 'blocked'
+  if (bot.entity.onGround && stand && outdoor(bot, stand)) return 'arrived'
+  q.surfaceCause = 'recheck-failed'
+  return 'blocked'
 }
 
 function returnTrip(bot, ctx, q, status) {
