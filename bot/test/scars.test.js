@@ -14,6 +14,7 @@ function world() {
   const blocks = new Map()
   const k = (p) => `${Math.floor(p.x)},${Math.floor(p.y)},${Math.floor(p.z)}`
   const at = (p) => {
+    p = p.floored() // the real bodies need a Vec3
     if (p.y > 200) return null
     const name = blocks.get(k(p)) || (p.y < 64 ? 'stone' : 'air')
     return { name, position: new Vec3(Math.floor(p.x), Math.floor(p.y), Math.floor(p.z)), boundingBox: name === 'air' ? 'empty' : 'block' }
@@ -55,6 +56,9 @@ test('an own sky-open dig is recorded; under a roof it is not', () => {
 test('flat, tidy, own scaffold and planned cells are not scars', () => {
   const w = world()
   w.dig({ flat: { r: 4 } }, 1, 63, 0)
+  const parked = { flat: { r: 4, parked: true } }
+  w.dig(parked, 2, 63, 0, 500)
+  assert.equal(parked.scars.length, 1) // a parked flat job no longer owns the digs
   w.dig({ step: 'tidy' }, 1, 63, 1, 1000)
   const own = { placedByBot: new Set(['1,63,2']) }
   w.dig(own, 1, 63, 2, 2000)
@@ -96,6 +100,19 @@ test('a refilled cell is dropped', () => {
   w.dig(ctx, 1, 63, 0)
   w.set(ctx, 1, 63, 0, 'dirt')
   assert.equal(ctx.scars.length, 0)
+  w.dig(ctx, 1, 63, 0, 1000)
+  w.set(ctx, 1, 63, 0, 'water') // non-colliding, still occupied
+  assert.equal(ctx.scars.length, 0)
+})
+
+test('a cell refilled inside the burst window never comes back as blast', () => {
+  const w = world()
+  w.bot.entity.position = new Vec3(40.5, 64, 0.5)
+  const ctx = {}
+  w.dig(ctx, 0, 63, 0, 0)
+  w.set(ctx, 0, 63, 0, 'dirt')
+  for (let i = 1; i <= 5; i++) w.dig(ctx, i, 63, 0, i * 10)
+  assert.equal(ctx.scars, undefined)
 })
 
 test('due: left behind 30 s, within range, quarry entrance reserved', () => {
@@ -124,5 +141,10 @@ test('the ledger survives a memory save/restore', () => {
     const back = {}
     memory.restore(w.bot, back, file, 30)
     assert.deepEqual(back.scars, [{ x: 1, y: 63, z: 0, dim: 'overworld', name: 'stone', cause: 'dig', t: 5 }])
+    back.scars = [] // refilled: the clear itself must persist
+    assert.equal(memory.save(w.bot, back, file, 40), true)
+    const again = {}
+    memory.restore(w.bot, again, file, 50)
+    assert.equal(again.scars, undefined)
   } finally { fs.rmSync(dir, { recursive: true, force: true }) }
 })

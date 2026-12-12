@@ -11,6 +11,8 @@
 // so a player farther from the cell than the bot (or out of entity range)
 // would be ledgered as the bot; add a bridge dig event if that shows up.
 
+const Vec3 = require('vec3')
+
 const MAX = 2000
 const LEFT_MS = 30 * 1000
 const LEFT_DIST = 5
@@ -23,7 +25,7 @@ const BLAST_MS = 250
 const RESERVE_R = 2 // around the saved quarry entrance column
 
 const key = (p) => `${p.x},${p.y},${p.z}`
-const isAir = (b) => !b || b.boundingBox === 'empty'
+const isAir = (b) => !b || /^(air|cave_air|void_air)$/.test(b.name) // water/torches occupy the cell
 
 function natural(name) {
   if (typeof name !== 'string') return false
@@ -32,9 +34,9 @@ function natural(name) {
 
 function skyOpen(bot, pos) {
   for (let y = pos.y + 1; y <= pos.y + SKY_SCAN; y++) {
-    const b = bot.blockAt({ x: pos.x, y, z: pos.z })
+    const b = bot.blockAt(new Vec3(pos.x, y, pos.z))
     if (!b) return true // past loaded/build height
-    if (!isAir(b)) return false
+    if (b.boundingBox !== 'empty') return false
   }
   return true
 }
@@ -85,13 +87,14 @@ function onBlockUpdate(bot, ctx, oldB, newB, now = Date.now()) {
   const k = key(pos)
   const dim = (bot.game && bot.game.dimension) || null
   const list = Array.isArray(ctx.scars) ? ctx.scars : []
+  if (!isAir(newB) && ctx._scarBurst) ctx._scarBurst = ctx._scarBurst.filter((c) => key(c.pos) !== k)
   const at = list.findIndex((e) => key(e) === k && (!e.dim || !dim || e.dim === dim))
-  if (at >= 0 && (!isAir(newB) || require('./litter').planned(ctx, pos, list[at].name))) {
+  if (at >= 0 &&(!isAir(newB) || require('./litter').planned(ctx, pos, list[at].name))) {
     list.splice(at, 1) // refilled, or a plan now covers it
     return
   }
   if (!oldB || !natural(oldB.name) || !isAir(newB)) return
-  if (ctx.flat || ctx.step === 'tidy' || excluded(ctx, pos, oldB.name, k)) return
+  if ((ctx.flat && !ctx.flat.parked) || ctx.step === 'tidy' || excluded(ctx, pos, oldB.name, k)) return
   // Burst window: a blast shows up as many cells in a few ticks.
   const burst = (ctx._scarBurst || []).filter((c) => now - c.t <= BLAST_MS)
   burst.push({ pos, name: oldB.name, t: now })

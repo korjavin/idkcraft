@@ -647,7 +647,8 @@ function save(bot, ctx, file, now) {
     // (hasFlat cannot check the world before login): replace that file.
     const staleFlat = !!(prev && prev.flat && !prevFlat)
     const clearedLitter = !!(prev?.litter?.length && doc.litter?.length === 0)
-    if (empty && !clearedRoutes && !clearedLitter && !staleFlat && !(prevFollow && doc.follow === null) && !(prevCastle && doc.castle === null) && !(prevShelf && doc.castleShelf === null) &&!(prevFleet && doc.fleetCastle === null) && !(prevFlat && doc.flat === null)) return false
+    const clearedScars = !!(prev?.scars?.length && doc.scars?.length === 0)
+    if (empty && !clearedRoutes && !clearedLitter && !clearedScars &&!staleFlat && !(prevFollow && doc.follow === null) && !(prevCastle && doc.castle === null) && !(prevShelf && doc.castleShelf === null) &&!(prevFleet && doc.fleetCastle === null) && !(prevFlat && doc.flat === null)) return false
     tmp = `${f}.tmp-${process.pid}`
     fs.writeFileSync(tmp, JSON.stringify(doc))
     fs.renameSync(tmp, f)
