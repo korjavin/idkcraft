@@ -1,4 +1,5 @@
 'use strict'
+const useBucket = require('./use-bucket')
 
 // Wheat autonomy (idkcraft-1z1m): grow wheat and carry it to sheep on the
 // V2 Baritone body, closing the loop to wool (aoql) from the field side.
@@ -693,7 +694,7 @@ async function run(bot, ctx) {
         // count the watering only when the water reads back.
         if (await equipHeld(bot, 'water_bucket')) {
           try { await bot.lookAt(new Vec3(t.x + 0.5, t.y + 0.5, t.z + 0.5)) } catch (_) { /* aim best-effort */ }
-          try { await bot.activateItem() } catch (_) { strike(ctx, t); f.trench = null; return }
+          try { await useBucket(bot, 'water_bucket') } catch (_) { strike(ctx, t); f.trench = null; return }
           f.pourWait = POUR_SETTLE_TICKS
           f.walkKey = null
         } else {
