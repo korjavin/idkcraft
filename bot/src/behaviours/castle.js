@@ -28,6 +28,7 @@
 const Vec3 = require('vec3')
 const { goals } = require('mineflayer-pathfinder')
 const blueprint = require('../castle')
+const retry = require('../bridge/placement-retry')
 const fleetCastle = require('../fleet-castle')
 const capPermit = require('../fleet-cap-permit')
 const buildOptions = require('../fleet-build-options')
@@ -169,7 +170,7 @@ function findItem(bot, kind, ctx) {
     for (const it of bot.inventory.items() || []) {
       if (!it || typeof it.name !== 'string' || !want(it.name)) continue
       if (!tower && it.name.startsWith('birch_')) return it
-      const score = tower ? materialPreference(kind, it.name) : 0
+      const score = tower || (kind === 'lamp' && typeof bot.buildCells === 'function') ? materialPreference(kind, it.name) : 0
       if (score > best) { any = it; best = score }
     }
   } catch (_) { /* no inventory: no item */ }
@@ -255,7 +256,7 @@ function sillFirst(bot, ctx, st, next, now) {
   if (process.env.BOT_BODY !== 'baritone' || st.phase === 'prep') return null
   const c = sillOf(st)
   const n = nameAt(bot, c)
-  if (n == null || done(bot, c)) return null // unreadable: never owed off site
+  if (n == null || done(bot, c) || placementDeferred(bot, c)) return null // unreadable: never owed off site
   const b = (st.blocked || {})[bkey(st, c.idx)]
   if (b && (b.retired || b.until > now)) return null
   return st.phase === 'complete' || !next || next.kind === 'door' || usable(bot, 'planks', ctx) > 0 ? c : null
@@ -302,9 +303,17 @@ function activeFlight(bot, ctx, st, token) {
   return live(ctx, token) && (!st.fleetProject || fleetWorking(bot, ctx, st))
 }
 
+function placementDeferred(bot, c) {
+  if ((typeof bot.buildCells !== 'function' && process.env.BOT_BODY !== 'baritone') || clearing(c)) return false
+  if (c.kind !== 'torch' && c.kind !== 'lamp' && !retry.tracked(bot, c)) return false
+  const name = nameAt(bot, c)
+  const item = c.kind === 'lamp' && name === 'water' ? findItem(bot, c.kind)?.name : c.kind
+  return retry.deferred(bot, c, item, name)
+}
+
 function openForPlace(bot, c) {
   const name = nameAt(bot, c)
-  return (AIR.has(name) || name === 'water') && !flat.cellOccupied(bot, c.x, c.y, c.z)
+  return (AIR.has(name) || name === 'water') && !placementDeferred(bot, c) && !flat.cellOccupied(bot, c.x, c.y, c.z)
 }
 
 function missingPlanFloor(bot, at, c) {
@@ -687,7 +696,7 @@ function nearest(bot, ctx, st, cells, order, i, now, missing) {
     if (c.y !== c0.y || rank(c) !== rank(c0)) break
     if (done(bot, c)) continue
     seen++
-    if (missing(c)) continue
+    if (missing(c) || placementDeferred(bot, c)) continue
     const b = blocked[bkey(st, c.idx)]
     if (b && (b.retired || b.until > now)) continue
     if (torchOwed(bot, c, null) || !held(c)) continue
@@ -771,7 +780,7 @@ function pick(bot, ctx, st, cells, key, now) {
   // Light the site first while it is dangerous: dark interior spawns mobs.
   if (typeof ctx.castleDangerAt === 'number' && now - ctx.castleDangerAt < DANGER_MS && usable(bot, 'torch', ctx) > 0) {
     for (const c of cells) {
-      if (c.kind !== 'torch' || done(bot, c) || missing(c)) continue
+      if (c.kind !== 'torch' || done(bot, c) || missing(c) || placementDeferred(bot, c)) continue
       const b = st.blocked[bkey(st, c.idx)]
       if (b && (b.retired || b.until > now)) continue
       if (!waitsForFloor(bot, st, c) && supported(bot, c)) return { idx: c.idx }
@@ -794,7 +803,7 @@ function pick(bot, ctx, st, cells, key, now) {
       if (clearing(c) && (complete || st.upgrade)) continue
       if (done(bot, c)) continue
       if (first < 0) first = i
-      if (missing(c)) { waiting = waiting || c; continue }
+      if (missing(c) || placementDeferred(bot, c)) { waiting = waiting || c; continue }
       if (waitsForFloor(bot, st, c)) continue
       if (torchOwed(bot, c, owed)) {
         const bo = st.blocked[bkey(st, c.idx)]
@@ -859,7 +868,7 @@ function peekPlan(bot, st, now, ctx, measure, missing) {
     // for a glazed window mid-upgrade.
     if (clearing(c) && (complete || st.upgrade)) continue
     if (done(bot, c)) continue
-    if (missing(c)) { waiting = waiting || c; continue }
+    if (missing(c) || placementDeferred(bot, c)) { waiting = waiting || c; continue }
     if (waitsForFloor(bot, st, c)) continue
     if (torchOwed(bot, c, owed)) {
       const bo = blocked[bkey(st, c.idx)]
@@ -2029,7 +2038,7 @@ function sideStoneChoice(bot, ctx, st, prepColumns, now, access, policy, estates
     const index = (start + i) % targets.length
     const { cell, faces } = targets[index]
     const hold = st.blocked?.[bkey(st, cell.idx)]
-    if (prepColumns.has(`${cell.x},${cell.z}`) || hold?.retired || hold?.until > now) continue
+    if (prepColumns.has(`${cell.x},${cell.z}`) || hold?.retired || hold?.until > now || placementDeferred(bot, cell)) continue
     const targetState = blockAtXYZ(bot, cell.x, cell.y, cell.z)
     if (!AIR.has(targetState?.name) || !Number.isSafeInteger(targetState.stateId)) continue
     const floorState = blockAtXYZ(bot, cell.x, cell.y - 1, cell.z)
@@ -2153,7 +2162,7 @@ function chooseDeckStand(bot, ctx, st, prepColumns, reserved, plankSpace, now, a
   const standOk = (c, p) => deckWalkOpen(reserved, p) && clean(p) && independentStoneStand(bot, st, c, p, prepColumns)
   for (const { cell, side } of options) {
     const hold = st.blocked?.[bkey(st, cell.idx)]
-    if (hold?.retired || hold?.until > now || !clean(cell) || !clean(side.support)) continue
+    if (hold?.retired || hold?.until > now || placementDeferred(bot, cell) || !clean(cell) || !clean(side.support)) continue
     const local = { cell, side, woodSpace: plankSpace, prepColumns, reserved, funded: true, left: options.length }
     const entry = ctx.fleetBuildOptions?.targets.get(cell.idx)
     if (entry) local.standAllowed = p => buildOptions.allowed(entry, side.support.idx, p)
@@ -2394,6 +2403,7 @@ function naturalConstructionStand(bot, ctx, st, p, access, policy, estates, maso
 }
 
 function independentStoneGate(bot, st, c, verifySupport = null, target = blockAtXYZ(bot, c.x, c.y, c.z)) {
+  if (placementDeferred(bot, c)) return 'cell cooling down'
   // The direct top-face click can replace short grass at walking grade.
   const grass = c.dy === 0 && target?.name === 'short_grass' && target.boundingBox === 'empty'
   if ((!AIR.has(target?.name) && !grass) || flat.cellOccupied(bot, c.x, c.y, c.z) || flat.cellOccupiedByMob(bot, c.x, c.y, c.z)) return 'target unreadable or occupied'
@@ -3207,7 +3217,7 @@ function darkTargets(bot, ctx, st, now) {
   const site = st && st.site
   const key = site && typeof site.x === 'number' ? `${site.x},${site.y},${site.z},${st.rot | 0},v${ver(st)}` : null
   const c0 = ctx && ctx.castleDark
-  if (c0 && c0.key === key && now - c0.at < DARK_RESCAN_MS) return c0.list.filter((c) => !done(bot, c))
+  if (c0 && c0.key === key && now - c0.at < DARK_RESCAN_MS) return c0.list.filter((c) => !done(bot, c) && !placementDeferred(bot, c))
   let list = []
   if (key) {
     const { w, d } = blueprint.siteDimensions(st.rot | 0, st.blueprintVersion)
@@ -3237,7 +3247,7 @@ function darkTargets(bot, ctx, st, now) {
     if (list.length) console.log(`castle light floors=${scanned.floors} dark=${scanned.dark} placed=${list.length}`)
   }
   if (ctx) ctx.castleDark = { key, at: now, list }
-  return list
+  return list.filter(c => !placementDeferred(bot, c))
 }
 // Torch ask budget for dark cells: open unless DARK_ASK_MS of asking
 // brought no torch, then shut DARK_REST_MS.
@@ -3872,7 +3882,7 @@ function menuWord(bot, ctx, now, measure) {
         // core-3: only a material kind latches — a blocked keep-clear
         // ('air') or moat ('dig') cell keeps { word: 'blocked' }, so a far
         // site reads 'blocked', never a meaningless 'air-none'.
-        const kind = ITEM[r.waiting.kind] ? r.waiting.kind : null
+        const kind = ITEM[r.waiting.kind] && !placementDeferred(bot, r.waiting) ? r.waiting.kind : null
         if (kind) {
           let left = 0
           // Infill run (g0z.15), like the material branch: planks up to the
@@ -4077,7 +4087,15 @@ function progress(bot, st, cells, ctx) {
     if (c.kind === 'dig' && !st.fleetProject) {
       if (done(bot, c)) ctx.castleDug.idx.add(c.idx)
       if (ctx.castleDug.idx.has(c.idx)) n++
-    } else if (done(bot, c)) { n++; now.add(c.idx) } else if (ctx.castleDug.was.has(c.idx)) lost.push(c)
+    } else if (done(bot, c)) {
+      n++
+      now.add(c.idx)
+      if (typeof bot.buildCells === 'function' && !clearing(c)) {
+        if (ctx.castleDug.was.has(c.idx)) {
+          if (retry.tracked(bot, c)) retry.observe(bot, c, nameAt(bot, c))
+        } else if (ctx.castleDug.lastScan != null) retry.landed(bot, c, nameAt(bot, c))
+      }
+    } else if (ctx.castleDug.was.has(c.idx)) lost.push(c)
   }
   st.progress = { done: n, total }
   castleMilestone(bot, ctx, n, total)
@@ -4104,6 +4122,11 @@ function progress(bot, st, cells, ctx) {
   const esc = new Set((ctx.enclosedEscapes || []).map((c) => `${c.x},${c.y},${c.z}`))
   // In the stuck window the pathfinder may break laid cells too (guardCastle): re-lay, not damage.
   const mine = ctx.ownBreakUntil > Date.now() ? lost : lost.filter((c) => esc.has(`${c.x},${c.y},${c.z}`))
+  if (!gapAway && typeof bot.buildCells === 'function') {
+    for (const c of lost) {
+      if (retry.tracked(bot, c)) retry.observe(bot, c, nameAt(bot, c))
+    }
+  }
   ownDugRequeue(ctx, st, gapAway ? [] : lost, esc, cells)
   if (mine.length) {
     const k = new Set(mine.map((c) => `${c.x},${c.y},${c.z}`))
@@ -4864,6 +4887,7 @@ function placeCell(bot, ctx, st, c, item, now, independent = null, choice = {}) 
     }
     try {
       await bot.equip(item, 'hand')
+      if (placementDeferred(bot, c)) return
       // The adapter runs this again after slot selection, immediately before sending.
       const canPlace = st.fleetProject && (() => {
         if (!optionCurrent() || ((topCursor || side?.masonry) && !ITEM[c.kind](bot.heldItem?.name || '')) ||
@@ -4904,7 +4928,7 @@ function placeCell(bot, ctx, st, c, item, now, independent = null, choice = {}) 
         else ctx.castleFails = null
       }
     } catch (err) {
-      if (err?.code === 'STALE_INTERACTION' || !optionCurrent() || !activeFlight(bot, ctx, st, token)) return
+      if (err?.code === 'STALE_INTERACTION' || err?.code === 'PLACE_DEFERRED' || !optionCurrent() || !activeFlight(bot, ctx, st, token)) return
       if (attempt && err?.code === 'PLACE_UNCONFIRMED' && observeResult() === 'unchanged') return
       const occ = nameAt(bot, c)
       if (occ != null && done(bot, c)) { ctx.castleFails = null; return } // landed anyway (a prep fill: any filler)
@@ -5605,6 +5629,7 @@ function castleBuilderCells(bot, ctx, st, fleetRank) {
       if (out.length >= (fleet ? FLEET_CANDIDATES : CASTLE_BUILDER_BATCH)) break
       if (fleet && out.length && c.y !== out[0].y) break
       if (!builderKind(c.kind) || c.prep) continue
+      if (placementDeferred(bot, c)) continue
       if (fleet && (rank(c) !== fleetRank || !openForPlace(bot, c) || !supported(bot, c))) continue
       if (done(bot, c)) continue
       const b = blocked[bkey(st, c.idx)]
@@ -5667,6 +5692,9 @@ function castleBuilderBatch(bot, ctx, st, c) {
   const forbid = [...new Set(batch.cells.map((o) => o.block))]
   const name = `castle@${st.site.x},${st.site.z}`
   const flightCells = batch.cells
+  const observeBatch = () => {
+    for (const o of flightCells) if (done(bot, o)) retry.landed(bot, o, nameAt(bot, o))
+  }
   // Fire line (r185): batch composition the stall watchdog cannot see —
   // the next failed:build-stall reads back what this batch held.
   try {
@@ -5739,6 +5767,7 @@ function castleBuilderBatch(bot, ctx, st, c) {
         return true
       }
       for (const o of set) {
+        retry.failed(bot, o)
         const k = bkey(st, o.idx)
         const n = (st.batchStrikes[k] = (st.batchStrikes[k] | 0) + 1)
         if (n >= STRIKES) {
@@ -5767,6 +5796,7 @@ function castleBuilderBatch(bot, ctx, st, c) {
         // attempted, and a stale preemption must not poison live cells.
         // Only a fresh-gen watchdog stall (attempted, refused) strikes.
         if (gen !== stepGen(ctx)) return
+        observeBatch()
         // Missing kinds re-read from the world: whatever is still not
         // done names the fetch word, like work()'s material path.
         let miss = null
@@ -5796,6 +5826,7 @@ function castleBuilderBatch(bot, ctx, st, c) {
           return
         }
         if (err && err.message === 'build-stall' && gen === stepGen(ctx)) {
+          observeBatch()
           // Growth reset (codex P2 on PR #631): the watchdog fires 90 s
           // after the LAST placement, so a rejected batch may still have
           // laid cells. Strikes count consecutive no-progress refusals —
@@ -6352,6 +6383,7 @@ function workIndependentStructure(bot, ctx, st, local, now) {
 }
 
 function work(bot, ctx, st, c, now, status) {
+  if (placementDeferred(bot, c)) { stepFailed(ctx, 'blocked'); return }
   if (st.fleetProject && done(bot, c)) return
   if (upkeepDone(bot, ctx, st, now, c)) return
   if (upkeepKind(st, c)) ctx.castleUpkeep = c
