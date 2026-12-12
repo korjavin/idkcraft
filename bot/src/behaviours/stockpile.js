@@ -33,7 +33,7 @@ const {
   chestPlanks, carriedFieldChest, fieldChestFunding, fieldSpace, fundedFieldStation, fundedStationOpen, fundedStandOpen,
 } = require('./field-storage')
 require('./flat').setFieldStorage(require('./field-storage')) // 1b1a.2.3: flat's full-pack field bank
-const { prepareComposting } = require('./compost')
+const { prepareComposting, plain, EXTRA_SEEDS } = require('./compost')
 const { prepareSharedCompost } = require('./compost-station')
 
 // Candidate chest cells, site-relative. v1 (frozen): table is BLUEPRINT[0]
@@ -425,6 +425,7 @@ function depositPlan(bot, ctx, keepKit = !!currentCapacityBank(ctx)) {
   let saplingKeep = SAPLING_KEEP // gc3j: unconditional, no castle read
   let wheatKeep = WHEAT_KEEP // 1z1m / 8ytm: keep 2 wheat to feed/breed sheep
   let seedKeep = SEED_KEEP // 1z1m: keep 8 seeds for farm replanting
+  const plantKeep = process.env.BOT_BODY === 'baritone' ? new Map([['bone_meal', 8]]) : null
   let decorKeep = null // g0z.45: open decor demand per kind (pane/banner/fence), the pack keep bound
   try {
     const far = { blockAt: (p) => bot.blockAt(p) || { name: 'air' } }
@@ -522,6 +523,13 @@ function depositPlan(bot, ctx, keepKit = !!currentCapacityBank(ctx)) {
     if (tableKeep && tableKeep[i.name] > 0) {
       const k = Math.min(tableKeep[i.name], n)
       tableKeep[i.name] -= k
+      n -= k
+      if (n <= 0) continue
+    }
+    if (plantKeep && (EXTRA_SEEDS.has(i.name) || (i.name === 'bone_meal' && plain(i)))) {
+      const keep = plantKeep.get(i.name) ?? SEED_KEEP
+      const k = Math.min(keep, n)
+      plantKeep.set(i.name, keep - k)
       n -= k
       if (n <= 0) continue
     }
@@ -800,7 +808,7 @@ function questShed(bot, ctx, bp) {
       } catch (_) { /* last-site best-effort */ }
       ctx.lastGoalKey = null
       ctx.stockpileHomeLatch = null // trip over
-      ctx.stepStatus = 'done'
+      stepDone(ctx)
     } else {
       fail(ctx, 'shed')
     }
@@ -849,7 +857,7 @@ function offerHaul(bot, ctx) {
 }
 
 function fail(ctx, reason) {
-  ctx.stepStatus = `failed:${reason}`
+  stepFailed(ctx, reason)
   try { ctx.stockpileHomeLatch = null } catch (_) { /* trip over */ }
 }
 
@@ -2096,7 +2104,7 @@ function stockpileSite(bot, ctx, bp) {
   if (plan.length === 0) {
     ctx.siteDouble = null
     ctx.stockpileHomeLatch = null // trip over
-    ctx.stepStatus = 'done'
+    stepDone(ctx)
     return
   }
   // Pending double first: resume the multi-tick place, never the deposit
@@ -2221,7 +2229,7 @@ function stockpileSite(bot, ctx, bp) {
         if (offerHaul(bot, ctx)) say(bot, 'bringing the surplus to you instead')
       }
       ctx.stockpileHomeLatch = null // trip over
-      ctx.stepStatus = 'done'
+      stepDone(ctx)
     } catch (_) {
       ctx.stockpileInFlight = false
       if (!valid || valid()) fail(ctx, 'deposit')
@@ -2233,7 +2241,7 @@ function stockpileSite(bot, ctx, bp) {
 // 'running' and must never fall through to home mid-window.
 function failedSync(ctx) {
   try {
-    return typeof ctx.stepStatus === 'string' && ctx.stepStatus.startsWith('failed:')
+    return failReason(ctx.stepStatus) !== null
   } catch (_) {
     return false
   }
@@ -2456,7 +2464,7 @@ function stockpileStep(bot, ctx) {
   if (plan.length === 0) {
     ctx.homeDouble = null
     ctx.stockpileHomeLatch = null // trip over
-    ctx.stepStatus = 'done'
+    stepDone(ctx)
     return
   }
   // Pending double first: resume the multi-tick place, never the deposit
@@ -2619,7 +2627,7 @@ function stockpileStep(bot, ctx) {
         if (offerHaul(bot, ctx)) say(bot, 'bringing the surplus to you instead')
       }
       ctx.stockpileHomeLatch = null // trip over
-      ctx.stepStatus = 'done'
+      stepDone(ctx)
     } catch (_) {
       ctx.stockpileInFlight = false
       if (!valid || valid()) fail(ctx, 'deposit')

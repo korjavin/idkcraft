@@ -286,6 +286,63 @@ describe('ordinary V2 stockpile composting', () => {
     assert.deepEqual(f.bot.calls.deposits, ['4 leaf_litter'])
   })
 
+  it('feeds leaves before surplus plants, retaining the pooled saplings and each seed reserve', async t => {
+    const f = await fixture(t, { count: 1 })
+    const stack = (name, count, slot) => ({ name, count, slot, type: registry.itemsByName[name].id, hasCustomComponents: false })
+    f.bot.inv.splice(0, 2, stack('birch_sapling', 4, 36), stack('oak_sapling', 5, 37),
+      stack('wheat_seeds', 9, 38), stack('pumpkin_seeds', 9, 39), stack('oak_leaves', 1, 40),
+      { ...stack('birch_leaves', 3, 41), hasCustomComponents: true })
+    const clicks = []
+    // bridge/look.js calls canActivate at dispatch and returns the raw interact reply.
+    f.bot.activateBlock = async (_b, _face, _cursor, opts) => {
+      if (!opts.canActivate()) return
+      clicks.push(f.bot.heldItem.name)
+      f.bot.heldItem.count--
+      f.state.level++
+      return { ok: true, result: 'SUCCESS' }
+    }
+    stockpile(f.bot, f.ctx)
+    await f.waitForPass()
+    assert.deepEqual(clicks, ['oak_leaves', 'oak_sapling', 'wheat_seeds', 'pumpkin_seeds'])
+    assert.deepEqual(f.bot.inv.slice(0, 6).map(i => i.count), [4, 4, 8, 8, 0, 3])
+  })
+
+  it('rechecks the pooled reserve after equipping a sapling', async t => {
+    const f = await fixture(t, { count: 5 })
+    f.item.name = 'oak_sapling'
+    f.bot.inv.unshift({ name: 'birch_sapling', count: 4, hasCustomComponents: false })
+    f.bot.equip = async item => { f.bot.heldItem = item; f.bot.inv[0].count-- }
+    stockpile(f.bot, f.ctx)
+    await f.waitForPass()
+    assert.equal(f.state.calls, 0)
+    assert.equal(f.item.count, 5)
+  })
+
+  it('collects after the final leaf matures on a later pass and retains plain meal for planting', async t => {
+    const f = await fixture(t, { level: 6, count: 1 })
+    f.item.name = 'oak_leaves'
+    stockpile(f.bot, f.ctx)
+    await f.waitForPass()
+    assert.equal(f.state.level, 7)
+    f.ctx.stepGen = 1
+    f.state.level = 8
+    f.bot.heldItem = null
+    f.bot.activateBlock = async (_b, _face, _cursor, opts) => {
+      if (!opts.canActivate()) return
+      f.state.level = 0
+      f.bot.inv.push({ name: 'bone_meal', count: 1, hasCustomComponents: false })
+      return { ok: true, result: 'SUCCESS' }
+    }
+    stockpile(f.bot, f.ctx)
+    await f.waitForPass()
+    assert.equal(f.state.level, 0)
+    assert.deepEqual(stockpile.depositPlan(f.bot, f.ctx), [])
+    f.bot.inv.at(-1).count = 9
+    assert.deepEqual(stockpile.depositPlan(f.bot, f.ctx), [{ name: 'bone_meal', count: 1 }])
+    await f.bank()
+    assert.deepEqual(f.bot.calls.deposits, ['1 bone_meal'])
+  })
+
   it('stops feeding when the composter reaches level seven', async t => {
     const f = await fixture(t, { level: 6 })
     stockpile(f.bot, f.ctx)

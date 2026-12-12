@@ -7,8 +7,12 @@ const { isFinished, stepGen } = require('../step')
 const { INTERACT_REACH, capacitySlots, invItems, ordinaryStorageWork } = require('./packroom')
 const { inHouseFootprint, isOwnComposter } = require('./util')
 
-// Vanilla compost inputs with no ordinary provisioning role in this pass.
+// Only feed the share released by stockpile's replant reserves.
+const EXTRA_SEEDS = new Set(['beetroot_seeds', 'melon_seeds', 'pumpkin_seeds', 'torchflower_seeds'])
 const ORGANIC = new Set([
+  ...EXTRA_SEEDS, 'wheat_seeds', 'mangrove_propagule',
+  'oak_sapling', 'spruce_sapling', 'birch_sapling', 'jungle_sapling', 'dark_oak_sapling',
+  'pale_oak_sapling', 'cherry_sapling', 'acacia_sapling',
   'leaf_litter', 'wildflowers', 'oak_leaves', 'spruce_leaves', 'birch_leaves',
   'jungle_leaves', 'acacia_leaves', 'cherry_leaves', 'dark_oak_leaves', 'pale_oak_leaves',
   'mangrove_leaves', 'azalea_leaves', 'flowering_azalea_leaves',
@@ -110,13 +114,18 @@ async function observe(bot, at, name, before, level, collecting, alive) {
   return confirmed
 }
 
-async function compost(bot, ctx, at, allowance, attempt, alive, shared) {
+function nextInput(bot, plan) {
+  const items = invItems(bot).filter(item => eligible(item) && plan.some(p => p.name === item.name && p.count > 0))
+  return items.find(item => item.name.endsWith('_leaves')) || items[0]
+}
+
+async function compost(bot, ctx, at, depositPlan, attempt, alive, shared) {
   for (let clicks = 0; clicks < MAX_CLICKS && alive(); clicks++) {
     const state = usable(bot, ctx, at, shared)
     if (!state || state.level === 7) return
     const stateId = state.block.stateId
     const collecting = state.level === 8
-    const input = invItems(bot).find(item => eligible(item) && allowance.get(item.name) > 0)
+    const input = !collecting && nextInput(bot, depositPlan(bot, ctx))
     if (collecting ? !canCollect(bot, at) : !input) return
     const { x, y, z } = bot.entity.position
     if (!collecting) await bot.equip(input, 'hand')
@@ -132,7 +141,8 @@ async function compost(bot, ctx, at, allowance, attempt, alive, shared) {
         const p = bot.entity?.position
         if (!p || !alive() || Math.hypot(p.x - x, p.y - y, p.z - z) >= 0.1 ||
             !sameHand(bot.heldItem, hand) ||
-            (!collecting && !eligible(bot.heldItem)) || total(bot, name) !== before ||
+            (!collecting && (!eligible(bot.heldItem) || !depositPlan(bot, ctx).some(p => p.name === name && p.count > 0))) ||
+            total(bot, name) !== before ||
             usable(bot, ctx, at, shared)?.block.stateId !== stateId || (collecting && !canCollect(bot, at))) return false
         sent = true
         return true
@@ -145,7 +155,6 @@ async function compost(bot, ctx, at, allowance, attempt, alive, shared) {
       if (!confirmed) attempt.unconfirmed = { name, before, stateId }
       return
     }
-    if (!collecting) allowance.set(name, allowance.get(name) - 1)
   }
 }
 
@@ -154,35 +163,34 @@ function prepareComposting(bot, ctx, depositPlan, shared) {
   const last = attempts.get(ctx)
   if (!active(bot, ctx, gen) || last?.gen === gen || last?.retryAt > Date.now() ||
       (!shared && typeof bot.findBlocks !== 'function') || typeof bot.canSeeBlock !== 'function' ||
-      typeof bot.activateBlock !== 'function' || typeof bot.equip !== 'function' ||
-      !invItems(bot).some(eligible)) return false
+      typeof bot.activateBlock !== 'function' || typeof bot.equip !== 'function') return false
   const type = bot.registry?.blocksByName?.composter?.id
   if (!Number.isInteger(type)) return false
   const positions = shared ? [shared.at] : bot.findBlocks({ matching: type, maxDistance: INTERACT_REACH + 1, count: 8 })
+  let surplus
   const at = positions.find(p => {
     const state = usable(bot, ctx, p, shared)
     const uncertain = last?.unconfirmed
     if (uncertain && p.equals(last.at) && state?.block.stateId === uncertain.stateId &&
         total(bot, uncertain.name) === uncertain.before) return false
-    return state && (state.level < 7 || (state.level === 8 && canCollect(bot, p)))
+    if (!state || state.level === 7) return false
+    if (state.level === 8) return canCollect(bot, p)
+    return surplus ??= hasOrganicSurplus(bot, depositPlan(bot, ctx))
   })
   if (!at) return false
-  const allowance = new Map()
-  for (const { name, count } of depositPlan(bot, ctx)) if (ORGANIC.has(name)) allowance.set(name, (allowance.get(name) || 0) + count)
-  if (!invItems(bot).some(item => eligible(item) && allowance.get(item.name) > 0)) return false
   const attempt = { gen, at }
   const dimension = bot.game?.dimension
   const alive = () => ctx.stockpileInFlight && bot.game?.dimension === dimension && active(bot, ctx, gen)
   return async () => {
     attempts.set(ctx, attempt)
-    try { await compost(bot, ctx, at, allowance, attempt, alive, shared) } catch (_) {
+    try { await compost(bot, ctx, at, depositPlan, attempt, alive, shared) } catch (_) {
       attempt.retryAt = Date.now() + UNCONFIRMED_RETRY_MS
     }
   }
 }
 
 function hasOrganicSurplus(bot, plan) {
-  return invItems(bot).some(item => eligible(item) && plan.some(p => p.name === item.name && p.count > 0))
+  return !!nextInput(bot, plan)
 }
 
-module.exports = { prepareComposting, hasOrganicSurplus, active, plain }
+module.exports = { prepareComposting, hasOrganicSurplus, active, plain, EXTRA_SEEDS }

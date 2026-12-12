@@ -18,6 +18,7 @@ const records = require('../src/fleet-composter-record')
 const bank = new Vec3(5, 64, 10)
 const table = new Vec3(4, 64, 12)
 const key = p => [p.x, p.y, p.z].join(',')
+// Inventory.java describe(slot, stack) reports an empty component patch as false.
 const wire = (slot, name, count = 1) => ({ slot, name, count, hasCustomComponents: false })
 const floor = () => {
   const blocks = {}
@@ -90,6 +91,64 @@ function simulateFeed(worker) {
     return reply
   }
 }
+
+function atHome(a) {
+  const site = bank.offset(-5, 0, -2)
+  a.bot.entity.position = bank.offset(-0.5, 0, 0.5)
+  a.ctx.home = { built: true, v: 2, site, chest: bank,
+    interior: { min: site.offset(1, 0, 1), max: site.offset(5, 1, 4) } }
+  delete a.ctx.castle
+  a.ctx.lastGoalKey = `stockpile:${key(bank)}`
+}
+
+for (const reason of ['safe', 'order', 'foreign station', 'blocked top', 'lost bank proof']) {
+  test(`home bank provisions only in a spare utility cell and resumes banking: ${reason}`, async t => {
+    const f = project(t)
+    const spot = bank.offset(-1, 0, -1)
+    const blocks = floor()
+    blocks[key(bank.offset(-4, 0, 0))] = 'furnace'
+    blocks[key(bank.offset(-3, 0, -1))] = 'chest'
+    if (reason === 'foreign station') blocks[key(spot)] = 'composter'
+    if (reason === 'blocked top') blocks[key(spot.offset(0, 1, 0))] = 'stone'
+    const a = await f.worker({ blocks, inventory: [wire(36, 'chest'), wire(37, 'composter'), wire(38, 'oak_leaves')] })
+    atHome(a)
+    await buildBank(a)
+    const equip = a.bot.equip.bind(a.bot)
+    a.bot.equip = async (...args) => {
+      await equip(...args)
+      if (reason === 'order') a.ctx.bring = { by: 'owner' }
+      if (reason === 'lost bank proof') a.ctx.placedByBot.clear()
+    }
+    await a.tick()
+    if (reason === 'order') assert.ok(a.ctx.bring)
+    if (reason === 'lost bank proof') assert.equal(a.ctx.placedByBot.size, 0)
+    if (reason === 'safe') {
+      assert.equal(a.bot.blockAt(spot).name, 'composter')
+      assert.equal(a.transport.state.placeLog.length, 2)
+      await a.tick()
+      assert.equal(a.transport.state.blockInteracts.filter(i => i.requirePrimaryUse).length, 1)
+    } else {
+      assert.equal(a.transport.state.placeLog.length, 1)
+      assert.equal(a.transport.state.blockInteracts?.some(i => i.requirePrimaryUse) ?? false, false)
+      delete a.ctx.bring
+    }
+    if (a.ctx.stepStatus === 'running') await a.tick()
+    assert.equal(a.ctx.stepStatus, 'done')
+    assert.equal(a.bot.inventory.items().some(i => i.name === 'oak_leaves'), false)
+  })
+}
+
+test('a solo castle with a proven site bank reuses its own station', async t => {
+  const a = await project(t).worker({ inventory: [wire(36, 'chest'), wire(37, 'composter'), wire(38, 'oak_leaves')] })
+  delete a.ctx.castle.fleetId
+  await buildBank(a)
+  await a.tick()
+  assert.equal(a.transport.state.placeLog.length, 2)
+  await a.tick()
+  assert.equal(a.transport.state.blockInteracts.filter(i => i.requirePrimaryUse).length, 1)
+  await a.tick()
+  assert.equal(a.ctx.stepStatus, 'done')
+})
 
 test('ordinary stockpile places once beside a proven bank and a rebooted peer uses the receipt', async t => {
   const f = project(t)
