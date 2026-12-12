@@ -89,7 +89,7 @@ function hungry(bot, ctx, facts, sources = () => foodSources(bot, ctx)) {
   if (!bot || !facts || process.env.BOT_BODY !== 'baritone' || !foodTime(bot, facts) || !(bot.food < HUNGRY_FOOD) || facts.health < LOW_HP_FOOD) return false
   if (ctx && (ctx.llmOrder || ctx.taskPlanArgs)) return false
   // h0lo.90 (prod bot3: 9 runs at health 19 food 16-17): a full-health body with food to spare keeps working
-  if (facts.health >= HUNGRY_FULL_HP && bot.food >= HUNGRY_FULL_FOOD) return false
+  if (facts.health >= HUNGRY_FULL_HP && bot.food >= HUNGRY_FULL_FOOD) { if (ctx) ctx.foodNoSource = false; return false }
   // Source ladder (src/source-ladder.js): pack bread, a near chest, then a
   // hunt; chestSearch (the long-trip rung) only once none of these serves.
   if (!noMeal(bot, ctx)) return false
@@ -350,7 +350,9 @@ function strike(ctx, r) {
   const tried = (r.chest?.chestSeen || []).map(chestSourceKey)
   if (r.hunt?.target) tried.push(`hunt:${r.hunt.target.id}`)
   // h0lo.90: union with the earlier strikes' sources, else crop<->plant alternate and lift every cooldown (prod bot3 9x)
-  ctx.foodRecoverySig = [...new Set([...(ctx.foodRecoverySig || []), ...(r.sources || []), ...current, ...tried])]
+  // (field kinds only: bread/chest/hunt keep their own gates and may reopen)
+  const fieldKinds = (ctx.foodRecoverySig || []).filter((s) => s === 'crop' || s.startsWith('plant:'))
+  ctx.foodRecoverySig = [...new Set([...fieldKinds, ...(r.sources || []), ...current, ...tried])]
   // An external path failure can end chestFetch before its usual stall marks
   // the chest tried. Keep the actual endpoint across changes of nearest chest.
   const key = r.phase === 'chest' && r.chest?.phase === 'chestfetch' && r.chest.foodChestTarget
