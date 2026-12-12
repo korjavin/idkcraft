@@ -1873,6 +1873,7 @@
       "src/behaviours/stockpile.js",
       "src/behaviours/util.js",
       "src/castle-quarry.js",
+      "src/danger.js",
       "src/goal.js",
       "src/index.js",
       "src/orders.js",
@@ -1929,6 +1930,7 @@
       "src/behaviours/reforest.js",
       "src/behaviours/unstick.js",
       "src/castle-quarry.js",
+      "src/cluster-egress.js",
       "src/index.js",
       "src/reflexes.js",
       "src/standalone.js"
