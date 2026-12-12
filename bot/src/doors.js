@@ -467,6 +467,20 @@ function openGateUnderFeet(bot, ctx, bp) {
   try { console.log(`door open under feet at ${at.x} ${at.y} ${at.z}`) } catch (_) { /* log best-effort */ }
 }
 
+// Bounded gate holds (qphv.3): one gate cell the closer leaves open until the
+// hold expires or is released (the expiry hands it back to the closer).
+const GATE_HOLD_MAX_MS = 5 * 60 * 1000
+const holds = new Map()
+function holdGate(key, ms) { holds.set(key, Date.now() + Math.min(ms, GATE_HOLD_MAX_MS)) }
+function releaseGate(key) { holds.delete(key) }
+function held(key) {
+  const until = holds.get(key)
+  if (until === undefined) return false
+  if (Date.now() < until) return true
+  holds.delete(key)
+  return false
+}
+
 function closeOwnDoors(bot, ctx) {
   const bp = botPos(bot)
   if (!bp) return
@@ -491,6 +505,7 @@ function closeOwnDoors(bot, ctx) {
       continue
     }
     door.seen = true
+    if (held(key)) continue // pen lure (qphv.3): animals still to come through
     if (key === feetKey) continue // standing in the doorway
     if (nodes) {
       const at = windowIndexOf(nodes, door.x, door.y, door.z)
@@ -532,6 +547,9 @@ module.exports = {
   addHandDoorsOpenable,
   doorReflex,
   doorShutFast,
+  holdGate,
+  releaseGate,
+  stampReady,
   isDoorName,
   isHandDoor,
   isHandGate,

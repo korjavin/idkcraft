@@ -36,6 +36,7 @@ const FIELD_STEP_COST = 10 // dearer, never banned: a path over the field stays 
 const CROP_NAMES = new Set(['wheat', 'carrots', 'potatoes', 'beetroots'])
 const SEED_NAMES = ['wheat_seeds', 'carrot', 'potato', 'beetroot_seeds']
 const guarded = new WeakSet()
+const pen = require('./pen')
 
 function viewOf(ctx, fb) {
   if (!fb.state) fb.state = {}
@@ -326,7 +327,8 @@ function run(bot, ctx) {
     }
     // h0lo.57: an unloaded cell is unread, not dug (prod: a far bot requeued its done farm at 0/199)
     const dug = loadedOwed(bot, fb, view)
-    if (dug < 0) return fenceSweep(bot, ctx, fb) || (dry(fb) ? stepDone(ctx) : cropTick(bot, ctx, fb)) // h0lo.61: no crop cycle on a dry field
+    // qphv.3: pen animals work on a dry field too; h0lo.61: no crop cycle on a dry field
+    if (dug < 0) return fenceSweep(bot, ctx, fb) || pen.tick(bot, ctx, fb) || (dry(fb) ? stepDone(ctx) : cropTick(bot, ctx, fb))
     // Own-dug (castle shape): a laid cell went missing (a trampled field
     // cell reads dirt) — back to the builder, which lays it again.
     const c = plan0[dug]
@@ -570,6 +572,7 @@ function feasible(facts, bot, ctx) {
   if (fb && fb.built) {
     if (!bot || !fb.site) return false
     guardField(bot, ctx)
+    if (pen.ready(bot, fb)) return true // qphv.3: an animal to bring in, or the pen gate to shut
     // h0lo.61: an unhydrated field has no crop cycle: only repairs and the hourly water retry
     if (dry(fb)) { try { return Date.now() >= (fb.dryRetryAt || 0) || loadedOwed(bot, fb) >= 0 } catch (_) { return false } }
     if (Date.now() - (fb.cropAt || 0) >= CROP_EVERY_MS) return true
@@ -631,3 +634,4 @@ module.exports.progressDone = progressDone
 module.exports.viewOf = viewOf
 module.exports.anchorOf = anchorOf
 module.exports.fenceSweep = fenceSweep
+module.exports.walk = walk
