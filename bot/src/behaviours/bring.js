@@ -15,7 +15,7 @@ const itemMod = require('./bringitem')
 const shareRetreat = require('./share-retreat')
 const toolPrep = require('./toolprep')
 const { protects: protectsFarm } = require('../farm-plan')
-const { stepFailed } = require('../step')
+const { stepFailed, isFinished, failReason } = require('../step')
 const { withOrderRungs } = require('./craftany')
 const {
   WANT_ORE, WANT_MAX, countDrop, refuse, done, releaseSmelt, stopGuidedWork, dropFor, requiredTier,
@@ -940,7 +940,8 @@ function walkSearch(bot, ctx, o) {
     stepFailed(ctx, 'bring-search')
   }
   const st = ctx.stepStatus
-  if (st === 'done' && !hadTarget && !(ctx.explore && ctx.explore.target)) {
+  const completed = isFinished(st) && failReason(st) === null
+  if (completed && !hadTarget && !(ctx.explore && ctx.explore.target)) {
     // Spiral exhausted (no leg was or is in progress): no new ground
     // exists, so no further leg could walk either — end honestly now
     // instead of burning K instant legs.
@@ -948,11 +949,11 @@ function walkSearch(bot, ctx, o) {
     refuseExhausted(bot, ctx, o)
     return
   }
-  if (st === 'done' || (typeof st === 'string' && st.indexOf('failed') === 0)) {
+  if (isFinished(st)) {
     ctx.stepStatus = null
     if (o.searchLegs) {
       o.searchLegs.legs += 1
-      o.searchLegs.last = st === 'done' ? 'empty' : 'failed'
+      o.searchLegs.last = completed ? 'empty' : 'failed'
     }
     o.farCache = null // a leg relocates for fresh coverage: the next find rescans (revmux 02)
     o.phase = 'find'
@@ -1450,7 +1451,7 @@ function pickChest(bot, ctx, o) {
       const rank = hope(h)
       if (hk !== null && !o.chestSeen.includes(hk) && rank > 0) {
         home = { pos: h, home: true }
-        if (!sharedFood || rank === 2) return home
+        if (!sharedFood) return home
       }
     }
     let rest = (sharedFood ? sharedFood.nearby(o.chestSeen, o.maxChestDistance) :
@@ -1467,7 +1468,12 @@ function pickChest(bot, ctx, o) {
       if (b && (ctx.chests || []).some((c) => c && typeof c.x === 'number' && atSite(c))) rest = rest.filter((c) => atSite(c) || Math.hypot(b.x - c.x, b.y - c.y, b.z - c.z) <= SITE_CHEST_TRIP)
       rest = rest.map((c) => [c, hope(c) + (atSite(c) ? 0.5 : 0)]).filter((e) => e[1] >= 1).sort((a, b) => b[1] - a[1]).map((e) => e[0])
     }
-    if (home && (!rest.length || hope(rest[0]) < 2)) return home
+    if (home) {
+      const b = bot.entity.position
+      const distance = p => Math.hypot(b.x - p.x, b.y - p.y, b.z - p.z)
+      if (!rest.length || hope(h) > hope(rest[0]) ||
+          (hope(h) === hope(rest[0]) && distance(h) <= distance(rest[0]))) return home
+    }
     if (rest.length > 0) return { pos: rest[0], home: false }
     // Armor trim chest scan (idkcraft-3dkc): when searching for armor trims,
     // scan the loaded area for chests before giving up.
@@ -1579,7 +1585,7 @@ function chestFetch(bot, ctx, o, bp, valid = null, settled = null) {
   if (food && valid) o.foodChestTarget = stockpileMod.chestKeyOf(c)
   if (key !== ctx.lastGoalKey) {
     try {
-      const goal = new goals.GoalNear(c.x, c.y, c.z, 2)
+      const goal = new goals.GoalNear(c.x, c.y, c.z, survivalFood && o.openRetries?.has(key) ? 1 : 2)
       bot.pathfinder.setGoal(goal, false)
       if (food && valid) ctx.foodChestGoal = goal
     } catch (_) { /* retry next tick */ }
@@ -1643,6 +1649,14 @@ function chestFetch(bot, ctx, o, bp, valid = null, settled = null) {
         : await stockpileMod.withdrawFromChest(bot, ctx, o.drop, need, at)
       if (valid && !valid()) return
       if (valid && res && res.outcome) console.log(`food recovery chest=${res.outcome} item=${res.name || 'none'} count=${res.got || 0}${res.why ? ` why=${JSON.stringify(res.why)}` : ''} at=${c && typeof c.x === 'number' ? `${c.x},${c.y},${c.z}` : 'home'}`)
+      // The bridge may reach the walk goal without opening a window. Try
+      // adjacent once before failing this endpoint and selecting another.
+      if (survivalFood && res?.outcome === 'error' && /no window opened/i.test(res.why) && !o.openRetries?.has(key)) {
+        (o.openRetries ??= new Set()).add(key)
+        o.chestInFlight = false
+        ctx.lastGoalKey = null
+        return
+      }
       if (res && res.outcome && res.outcome !== 'withdrawn' && res.outcome !== 'empty') stockpileMod.markChestFailed(ctx, c)
       if (food && res && res.dry) stockpileMod.markFoodDry(ctx, c)
       o.chestInFlight = false

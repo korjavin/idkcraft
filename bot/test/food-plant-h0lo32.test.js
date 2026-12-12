@@ -89,14 +89,14 @@ it('mushrooms are picked up by walking onto the drop, then bowl -> stew', async 
 })
 
 it('h0lo.59: an unreachable leaf is blacklisted; leaves above ground reach are no source', () => {
-  blocks = [blk('oak_leaves', 20), { ...blk('oak_leaves', 3), position: { x: 3, y: 70, z: 1 } }]
+  blocks = [blk('oak_leaves', 4), { ...blk('oak_leaves', 3), position: { x: 3, y: 70, z: 1 } }]
   const bot = mkBot(); const ctx = { work: true, step: 'foodRecovery' }
   bot.pathfinder.setGoal = () => {} // never arrives
   assert.equal(fr.available(bot, ctx, facts), true)
   fr.run(bot, ctx)
   ctx.foodRecovery.phase = 'harvest'
   for (let i = 0; i < 45 && ctx.foodRecovery.valid; i++) fr.run(bot, ctx)
-  assert.ok(ctx.foodUnreachable['20,64,1'] > Date.now(), 'walk timeout marks the cell')
+  assert.ok(ctx.foodUnreachable['4,64,1'] > Date.now(), 'walk timeout marks the cell')
   ctx.foodRecoveryRetryAt = 0
   assert.equal(fr.available(bot, ctx, facts), false, 'the high leaf (y+6) and the marked leaf are no source')
 })
