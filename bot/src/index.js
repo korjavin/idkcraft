@@ -75,7 +75,8 @@ const IDLE_LOG_MS = 60000
 const HURT_FRESH_MS = 5000
 // Body-for-survival actions: preempting food recovery with one is no strike.
 const { stopDeferredFarmBuilder } = require('./farm-order')
-const SAFETY_ACTIONS = new Set(['fight', 'retreat', 'pillar', 'digin', 'gohome', 'shelter'])
+const COMBAT_ACTIONS = new Set(['fight', 'retreat', 'pillar', 'digin'])
+const SAFETY_ACTIONS = new Set([...COMBAT_ACTIONS, 'gohome', 'shelter'])
 const SHELTER_RELEASE_R = 3 // vmzq.58: melee range that releases an open shelter hold to fight
 const SHELTER_HURT_MS = 2000 // vmzq.58: ... or a hit this fresh with a hostile in the fight radius
 // Server-ping cadence while off the server (owner: rejoin ~5 s after the
@@ -526,7 +527,10 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
     if (decision.action !== 'gocastle') suspendSurface(bot, ctx)
     if (decision.action !== 'rest') cancelInventoryWalk(bot, ctx)
     if (decision.action !== 'stockpile') cancelCapacityBank(bot, ctx)
-    if (decision.action !== 'foodRecovery') require('./behaviours/food-recovery').invalidate(ctx, SAFETY_ACTIONS.has(decision.action))
+    if (decision.action !== 'foodRecovery') {
+      const interrupted = COMBAT_ACTIONS.has(decision.action) ? bot.pathfinder?.goal : null
+      require('./behaviours/food-recovery').invalidate(ctx, SAFETY_ACTIONS.has(decision.action), interrupted)
+    }
     const handler = BEHAVIOURS[decision.action]
     if (decision.action === 'gocastle') {
       handler(bot, ctx, target, state, castleQuarry.walkToSurface)
@@ -1126,9 +1130,10 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
     try { fightMod.wearArmor(bot) } catch (_) { /* armor best-effort */ }
     // Safety preempts arbitration (and the lead order below): the brain
     // never sees creepers, so nothing else would move the body.
+    const beforeFlee = bot.pathfinder?.goal // fleeReflex can already replace the chest walk
     const fleeDist = dangerMod.safetyWalk(bot, ctx, () => fleeReflex(bot, ctx, state))
     if (fleeDist !== false) {
-      require('./behaviours/food-recovery').invalidate(ctx, true)
+      require('./behaviours/food-recovery').invalidate(ctx, true, beforeFlee)
       const fleePlayerDist = typeof state.distance_to_player === 'number' ? state.distance_to_player.toFixed(1) : 'none'
       console.log(`decision source=reflex action=flee dist=${fleePlayerDist} ${pathSuffix()} ${ctx.reflexTrigger || ''}`)
       return { decision: { action: 'flee', sprint: false, source: 'reflex' }, calledBrain }
@@ -1659,7 +1664,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
   }
 
   function holdCluster(cluster, calledBrain, exit = false) {
-    require('./behaviours/food-recovery').invalidate(ctx, true)
+    require('./behaviours/food-recovery').invalidate(ctx, true, bot.pathfinder?.goal)
     const t = Date.now()
     if (!cluster.gearedAt || t - cluster.gearedAt >= IDLE_LOG_MS) {
       cluster.gearedAt = t

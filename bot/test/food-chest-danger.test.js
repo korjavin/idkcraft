@@ -1,0 +1,107 @@
+'use strict'
+
+const { it } = require('node:test')
+const assert = require('node:assert/strict')
+const Vec3 = require('vec3')
+const { BaritoneBot } = require('../src/bridge')
+const { FakeTransport } = require('../src/bridge/transport')
+const { createTicker } = require('../src/index')
+const food = require('../src/behaviours/food-recovery')
+
+async function world(t) {
+  const prev = process.env.BOT_BODY
+  process.env.BOT_BODY = 'baritone'
+  t.after(() => {
+    if (prev === undefined) delete process.env.BOT_BODY
+    else process.env.BOT_BODY = prev
+  })
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  const transport = new FakeTransport({ health: 13, food: 10 })
+  const bot = new BaritoneBot(transport, { Vec3, registry: require('minecraft-data')('26.1.2') })
+  await bot.start({ pollMs: 0 })
+  const ticker = createTicker({ bot, brain: { decide: async state => ({ action: state.hostile ? 'fight' : 'idle', source: 'stub' }) }, autonomous: true })
+  t.after(async () => { ticker.destroy(); await bot.stop() })
+  const ctx = bot._tickerCtx
+  ctx.work = true
+  ctx.adoptDone = true
+  const near = bot.entity.position.offset(12, 0, 0)
+  const far = bot.entity.position.offset(24, 0, 0)
+  ctx.chests = [near, far]
+  return { bot, ctx, ticker, near, far, advance: ms => { now += ms } }
+}
+
+it('combat then flee replace a repeated walk with a different chest on the next work tick', async t => {
+  const { bot, ctx, ticker, near, far } = await world(t)
+  for (const [name, action] of [['zombie', 'fight'], ['creeper', 'flee']]) {
+    bot.entities = {}
+    assert.equal((await ticker.tick()).decision.action, 'foodRecovery')
+    assert.equal(bot.pathfinder.goal.x, near.x)
+    bot.entities = { 7: { id: 7, name, type: 'mob', position: bot.entity.position.offset(3, 0, 0), height: 1.8 } }
+    assert.equal((await ticker.tick()).decision.action, action)
+    assert.equal(ctx.foodRecovery.valid, false)
+  }
+  bot.entities = {}
+  assert.equal((await ticker.tick()).decision.action, 'foodRecovery')
+  assert.equal(bot.pathfinder.goal.x, far.x)
+  assert.ok(!ctx.foodRecoveryFails && !ctx.foodRecoveryRetryAt && !near.failAt)
+})
+
+it('a contested sole chest yields to a hunt without marking all chests dry', async t => {
+  const { bot, ctx, ticker, near } = await world(t)
+  ctx.chests = [near]
+  for (let i = 0; i < 2; i++) {
+    ctx.lastGoalKey = ''
+    await ticker.tick()
+    food.invalidate(ctx, true, bot.pathfinder.goal)
+  }
+  const position = bot.entity.position.offset(-8, 0, 0)
+  bot.entities = { 8: { id: 8, name: 'cow', type: 'mob', position, height: 1.4 } }
+  await ticker.tick()
+  assert.equal(bot.pathfinder.goal.x, position.x)
+  assert.equal(ctx.foodChestDryUntil, undefined)
+})
+
+it('only repeated hostile interruptions of a live owned walk count, with bounded expiry', async t => {
+  const { bot, ctx, ticker, near, advance } = await world(t)
+  ctx.chests = [near]
+  await ticker.tick()
+  const available = () => food.available(bot, ctx, { time: 'day', health: bot.health, food: bot.food })
+  function interrupt(kind) {
+    ctx.lastGoalKey = ''
+    food.run(bot, ctx)
+    const goal = bot.pathfinder.goal
+    assert.equal(goal.x, near.x)
+    food.invalidate(ctx, true, kind === 'foreign' ? { ...goal } : kind === 'breath' ? null : goal)
+    food.invalidate(ctx, true, goal) // more danger ticks in the same encounter
+  }
+  interrupt('hostile')
+  interrupt('breath')
+  interrupt('foreign')
+  assert.ok(available())
+  advance(61000)
+  interrupt('hostile')
+  assert.ok(available())
+  interrupt('hostile')
+  assert.equal(available(), false)
+  assert.equal(food.needed(bot, ctx, { time: 'day', health: bot.health, food: bot.food }), false)
+  bot.food = 4
+  assert.ok(available())
+  bot.food = 10
+  bot.health = 5
+  assert.ok(available())
+  bot.health = 13
+  process.env.BOT_BODY = 'mineflayer'
+  assert.ok(food.normalFoodChest(bot, ctx))
+  process.env.BOT_BODY = 'baritone'
+  bot.entity.position = near.offset(1, 0, 0)
+  assert.equal(available(), false)
+  // BaritoneBot.blockAt and canSeeBlock (src/bridge/index.js) expose visible containers.
+  t.mock.method(bot, 'blockAt', () => ({ name: 'chest', position: near }))
+  t.mock.method(bot, 'canSeeBlock', () => true)
+  assert.ok(available())
+  bot.entity.position = near.offset(-12, 0, 0)
+  assert.equal(available(), false)
+  advance(61000)
+  assert.ok(available())
+})
