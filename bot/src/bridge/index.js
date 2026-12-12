@@ -679,7 +679,9 @@ class BaritoneBot extends EventEmitter {
     if (st && st.input && st.input.states) this._syncInputFromState(st.input.states) // neuc.13: mod-reported held states
     if (st && typeof st.dimension === 'string' && st.dimension) this.game.dimension = stripMcPrefix(st.dimension)
     if (settingsPoll === this._settingsPoll && !this._quitting) {
-      this._refreshSettingsWorld(st?.pos ? (this.game.dimension ?? '') : null)
+      const world = st?.pos ? (this.game.dimension ?? '') : null
+      if (this._settingsWorld !== null && world !== this._settingsWorld) chunks.resetWorld(this)
+      this._refreshSettingsWorld(world)
     }
     if (st && st.gameMode !== undefined && st.gameMode !== null) this.game.gameMode = gameModeName(st.gameMode)
     try {
@@ -690,7 +692,7 @@ class BaritoneBot extends EventEmitter {
       await refreshEntities(this, this.transport) // idkcraft-neuc.3: one entities.list+roster.get per round
     } catch (_) { /* entities best-effort per round */ }
     try {
-      await chunks.refreshChunks(this, this.transport) // idkcraft-neuc.6: initial chunk fill (near first, rest background)
+      if (st?.pos && settingsPoll === this._settingsPoll) await chunks.refreshChunks(this, this.transport)
     } catch (_) { /* chunks best-effort per round */ }
     try {
       // Goal-id attribution (idkcraft-neuc.4): a status is ours only when
@@ -733,16 +735,7 @@ class BaritoneBot extends EventEmitter {
   // Load the columns holding coords the logic is about to read
   // (chunk.get snapshots, neuc.6 — the spike's N+1 block.get is gone).
   async prefetch(coords) {
-    for (const c of coords || []) {
-      const cx = Math.floor(c.x / 16)
-      const cz = Math.floor(c.z / 16)
-      const key = `${cx},${cz}`
-      if (this._chunkCols && this._chunkCols.has(key)) continue
-      try {
-        const payload = await this.transport.call('chunk.get', { cx, cz })
-        if (payload) chunks.applyChunk(this, payload)
-      } catch (_) { /* unloaded stays unloaded: blockAt reads null */ }
-    }
+    if (this._settingsWorld !== null) await chunks.prefetch(this, this.transport, coords)
     return this
   }
 
