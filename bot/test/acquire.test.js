@@ -400,3 +400,39 @@ describe('acquire: mining a poor route falls back and ends bounded', () => {
     assert.strictEqual(calls.length, 1)
   })
 })
+
+describe('acquire: per-call source filter (idkcraft-l6o2.5)', () => {
+  const Vec3 = require('vec3')
+  const { acceptSource } = require('../src/behaviours/fun-nature')
+  const mkb = (mined) => ({
+    registry: acq.DEFAULT_REG,
+    inventory: { items: () => [], emptySlotCount: () => 10 },
+    recipesAll: () => [],
+    mine: (names) => { mined.push(names); return new Promise(() => {}) },
+    entity: { position: new Vec3(0, 64, 0) },
+    findBlocks: () => [new Vec3(40, 64, 0), new Vec3(50, 64, 0)], // garden 40 away, wild 50 away
+    blockAt: (v) => {
+      if (v.y < 64) return { name: 'grass_block', position: v }
+      if (v.y === 64 && v.z === 0 && (v.x === 40 || v.x === 50)) return { name: 'poppy', position: v }
+      if (v.y === 64 && v.z === 0 && v.x === 41) return { name: 'oak_fence', position: v }
+      return { name: 'air', position: v }
+    },
+    pathfinder: { setGoal() {} },
+  })
+  it('a garden flower 40 blocks away is skipped for the wild one; the unreachable list is untouched', () => {
+    const mined = []
+    const b = mkb(mined)
+    const ctx = { resources: { items: new Map() } }
+    tick.acquire(b, ctx, 'poppy', 1, [], ['poppy'], true, true, (p) => acceptSource(b, ctx, p))
+    assert.strictEqual(ctx.acquire.hand.t.x, 50)
+    assert.deepStrictEqual(mined, [], 'no free-target mine')
+    assert.strictEqual(ctx.unreachable, undefined)
+  })
+  it('without a filter the acquire mines as before', () => {
+    const mined = []
+    const ctx = { resources: { items: new Map() } }
+    tick.acquire(mkb(mined), ctx, 'poppy', 1, [], ['poppy'], true)
+    assert.strictEqual(mined.length, 1)
+    assert.ok(!ctx.acquire.hand)
+  })
+})
