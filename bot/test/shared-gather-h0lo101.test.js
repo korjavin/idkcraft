@@ -17,7 +17,8 @@ test('after banking in a shared chest the next pick explores instead of withdraw
   const menu = ['gather', 'stockpile', 'explore', 'rest'].filter(name => goal.MENU[name].feasible(facts, bot, ctx))
   assert.deepEqual(menu, ['explore', 'rest'])
   const brain = { workChoice: () => assert.fail('only one productive choice') }
-  assert.equal((await goal.chooseStep(brain, facts, menu, ctx.home, {}, ctx)).step, 'explore')
+  const extra = { workBoundary: '1:stockpile:done' }
+  assert.equal((await goal.chooseStep(brain, facts, menu, ctx.home, extra, ctx)).step, 'explore')
 })
 
 test('shared stock expires, counts each chest once and leaves concrete wood needs eligible', () => {
