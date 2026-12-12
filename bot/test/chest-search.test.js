@@ -117,6 +117,30 @@ it('a found chest whose walk then fails (failAt) is not found again: the next se
   } finally { await bot.stop() }
 })
 
+// 8hpy.12 (prod bot5: 233 chest-search exits found=0 why=chest, each followed by work
+// within 5 s): a chest foodRecovery already toured ended the leg as found, foodRecovery
+// refused it, work took the step, and the search came back once the body drifted.
+it('a chest foodRecovery already toured does not end the search as found', async () => {
+  const chests = []
+  const { bot, ctx } = await world(chests)
+  try {
+    const p = bot.entity.position
+    const c = { x: Math.floor(p.x) + 10, y: Math.floor(p.y), z: Math.floor(p.z) }
+    chests.push(c)
+    ctx.foodRecoveryChestSeen = [`${c.x},${c.y},${c.z}`]
+    assert.equal(foodRecovery.available(bot, ctx, { time: 'day', health: 20, food: 4 }), false, 'foodRecovery refuses the toured chest')
+    assert.equal(chestsearch.available(bot, ctx, { time: 'day', health: 20 }), true, 'the toured chest is no hope')
+    ctx.step = 'chestSearch'; ctx.stepStatus = 'running'; ctx.chestSearch = null
+    for (let i = 0; i < 3; i++) BEHAVIOURS.chestSearch(bot, ctx)
+    assert.equal(ctx.stepStatus, 'running', 'no found=0 exit on the refused chest')
+    // a genuinely new chest still ends the leg and foodRecovery takes it
+    chests.push({ x: c.x, y: c.y, z: c.z + 6 })
+    BEHAVIOURS.chestSearch(bot, ctx)
+    assert.equal(ctx.stepStatus, 'done')
+    assert.equal(foodRecovery.available(bot, ctx, { time: 'day', health: 20, food: 4 }), true)
+  } finally { await bot.stop() }
+})
+
 it('a remembered barrel opens through withChest (not dropped as gone)', async () => {
   const { withChest } = require('../src/behaviours/packroom')
   const ctx = { chests: [{ x: 1, y: 64, z: 0 }] }
