@@ -27,15 +27,22 @@ let said = false
 
 // Spendable pack blocks: per-name counts plus the reserve pools (castle
 // stone reserve SCAFFOLD_LOW + shelter pillar, shelter dirt reserve).
-function stock(bot) {
+// mhv0.4: the dirt floor is never above the step's starting dirt, so dirt a
+// borrow column brought in is spendable (the pack never ends below its start).
+function stock(bot, h = null) {
+  const count = packCount(bot)
+  const shelter = require('./castle').SHELTER_RESERVE
+  let stone = -(SCAFFOLD_LOW + shelter)
+  for (const n of STONE) stone += count[n] || 0
+  const floor = h && Number.isFinite(h.dirt0) ? Math.min(shelter, h.dirt0) : shelter
+  return { count, pool: { stone, dirt: (count.dirt || 0) - floor } }
+}
+function packCount(bot) {
   const count = {}
   try {
     for (const it of bot.inventory.items() || []) if (it && it.count > 0) count[it.name] = (count[it.name] || 0) + it.count
   } catch (_) { /* no inventory: none */ }
-  const shelter = require('./castle').SHELTER_RESERVE
-  let stone = -(SCAFFOLD_LOW + shelter)
-  for (const n of STONE) stone += count[n] || 0
-  return { count, pool: { stone, dirt: (count.dirt || 0) - shelter } }
+  return count
 }
 const poolOf = (n) => (STONE.has(n) ? 'stone' : n === 'dirt' ? 'dirt' : null)
 function can(s, n) {
@@ -68,11 +75,13 @@ function topBlock(bot, e, s) {
   const fam = Object.keys(tally).sort((a, b) => tally[b] - tally[a])[0] || own
   const want = fam === 'dirt' ? ['grass_block', 'dirt'] : fam === 'stone' ? ['stone', 'cobblestone', 'deepslate', 'cobbled_deepslate'] : [fam]
   const n = want.find((w) => can(s, w))
+  if (!n) for (const w of want) s.need.add(w === 'grass_block' ? 'dirt' : w) // mhv0.4: what a source leg should bring
   return n ? take(s, n) : null
 }
 
 function lowerBlock(e, s) {
   const n = [e.name, LOWER[e.name]].find((w) => w && FILL.has(w) && can(s, w)) || [...FILL].find((w) => can(s, w))
+  if (!n) for (const w of FILL) s.need.add(w)
   return n ? take(s, n) : null
 }
 
@@ -91,6 +100,7 @@ function strike(ctx, e, why) {
 
 // Re-verified cells of the nearest fillable due group, bottom-up, each with a block.
 function plan(bot, ctx, h, cap) {
+  h.need = new Set()
   const due = scars.due(bot, ctx).filter((e) => (e.fails || 0) < MAX_FAILS)
   const seen = new Set()
   for (const c0 of due) {
@@ -110,7 +120,8 @@ function planGroup(bot, ctx, h, group) {
   const k = (x, y, z) => `${x},${y},${z}`
   const inGroup = new Set(group.map((e) => k(e.x, e.y, e.z)))
   const ok = new Set()
-  const s = stock(bot)
+  const s = stock(bot, h)
+  s.need = h.need || (h.need = new Set())
   const cells = []
   for (const e of group) {
     const pos = new Vec3(e.x, e.y, e.z)
@@ -132,6 +143,172 @@ function planGroup(bot, ctx, h, group) {
   return cells
 }
 
+// --- mhv0.4: fill material without new scars -------------------------------
+// The plan wants blocks the pack lacks (h.need): first a remembered chest that
+// holds them (withdraw, packroom path), else for dirt a borrow column: stand on
+// grass/dirt with dirt at depth 2 and 3, dig down 3 (the drops land on the
+// body), refill cobble, cobble, dirt in one batch: net +2 dirt, surface kept.
+// A dug cell left open (flight died) is ledgered cause=dig by scars.js and
+// healed later; that is the only safety net. Never the equip scoop.
+const key3 = (p) => `${p.x},${p.y},${p.z}`
+const REACH = 4
+const WALK_TICKS = 90
+const SRC_MS = 60 * 1000
+const WITHDRAW = 64
+const MAX_CHESTS = 2
+const MAX_BORROWS = 8
+const BORROW_R = 6
+const PICKUP_MS = 800
+const isLiquid = (b) => !!b && /water|lava|bubble_column/.test(b.name)
+
+// The nearest remembered chest (home first) whose last read holds any of names.
+function fillChest(bot, ctx, names) {
+  const cs = require('../cheststock')
+  const d = ctx.healChestDistrust || {}
+  const bp = bot && bot.entity && bot.entity.position
+  const near = (c) => !bp || Math.hypot(c.x - bp.x, c.y - bp.y, c.z - bp.z) <= scars.RANGE
+  const home = ctx.home && ctx.home.chest
+  const hl = ctx.chestLast && ctx.chestLast.home
+  if (home && hl && d[key3(home)] !== hl.at && near(home) && cs.homeStockOf(ctx, names) > 0) return { x: home.x, y: home.y, z: home.z, at: hl.at, contents: cs.slotContents(ctx, 'home') }
+  const c = cs.anyChestWith(ctx, names, 1, d)
+  return c && near(c) ? { x: c.x, y: c.y, z: c.z, at: c.at, contents: c.contents } : null
+}
+
+function distrust(ctx, c) {
+  (ctx.healChestDistrust || (ctx.healChestDistrust = {}))[key3(c)] = c.at
+}
+
+const stopGoal = (bot, ctx) => require('./util').clearGoal(bot, ctx)
+
+// Walk toward goal; true = arrived. Gives up (src dropped) after WALK_TICKS.
+function walk(bot, ctx, h, k, goal, arrived) {
+  if (arrived) { stopGoal(bot, ctx); return true }
+  if (++h.src.ticks > WALK_TICKS) {
+    console.log(`heal source far kind=${h.src.kind} at=${k}`)
+    if (h.src.kind === 'chest') distrust(ctx, h.src.c)
+    else (h.borrowSkip || (h.borrowSkip = new Set())).add(k)
+    stopGoal(bot, ctx)
+    h.src = null
+    return false
+  }
+  try {
+    if (ctx.lastGoalKey !== `heal-src:${k}` || !bot.pathfinder.goal) require('./util').issueGoal(bot, ctx, goal, `heal-src:${k}`, false)
+  } catch (_) { /* retry next tick */ }
+  return false
+}
+
+// True while a source leg owns the tick.
+function source(bot, ctx, h) {
+  if (!h.src) {
+    if (!h.need || !h.need.size) return false
+    const c = (h.chests || 0) < MAX_CHESTS && fillChest(bot, ctx, [...h.need])
+    if (c) h.src = { kind: 'chest', c, ticks: 0 }
+    else if ((h.borrows || 0) < MAX_BORROWS && h.need.has('dirt')) {
+      const col = borrowColumn(bot, ctx, h)
+      if (col) h.src = { kind: 'borrow', col, ticks: 0 }
+    }
+    if (!h.src) return false
+  }
+  if (h.src.kind === 'chest') chestLeg(bot, ctx, h)
+  else borrowLeg(bot, ctx, h)
+  return true
+}
+
+function chestLeg(bot, ctx, h) {
+  const src = h.src
+  const c = src.c
+  const bp = bot.entity.position
+  const { goals } = require('mineflayer-pathfinder')
+  if (!walk(bot, ctx, h, key3(c), new goals.GoalNear(c.x, c.y, c.z, 2), Math.hypot(c.x + 0.5 - bp.x, c.y + 0.5 - bp.y, c.z + 0.5 - bp.z) <= REACH)) return
+  src.busy = Date.now()
+  const names = [...h.need].filter((n) => !c.contents || (c.contents[n] || 0) > 0)
+  void (async () => {
+    const pr = require('./packroom')
+    let got = 0
+    for (const n of names) {
+      if (got >= WITHDRAW) break
+      try { got += (await pr.withdrawFromChest(bot, ctx, n, WITHDRAW - got, new Vec3(c.x, c.y, c.z))).got || 0 } catch (_) { /* counted as none */ }
+    }
+    console.log(`heal chest got=${got} at=${key3(c)}`)
+    if (!got) distrust(ctx, c) // that read proved wrong: not again until a newer one
+    h.chests = (h.chests || 0) + 1
+    if (h.src === src) h.src = null
+  })()
+}
+
+// A borrow column near the body: surface grass/dirt with air above, dirt at
+// depth 2 and 3, a solid floor under them, no liquid beside the shaft, no
+// structure, plan or ledger entry. Nearest first.
+function borrowColumn(bot, ctx, h) {
+  if (typeof bot.dig !== 'function' || stock(bot, h).pool.stone < 2) return null
+  const flat = require('./flat')
+  const litter = require('../litter')
+  const f = bot.entity.position
+  const fx = Math.floor(f.x); const fy = Math.floor(f.y); const fz = Math.floor(f.z)
+  const at = (x, y, z) => bot.blockAt(new Vec3(x, y, z))
+  const ledger = new Set((ctx.scars || []).map(key3))
+  const offs = []
+  for (let dx = -BORROW_R; dx <= BORROW_R; dx++) for (let dz = -BORROW_R; dz <= BORROW_R; dz++) offs.push([dx, dz])
+  offs.sort((a, b) => Math.hypot(...a) - Math.hypot(...b))
+  for (const [dx, dz] of offs) {
+    const x = fx + dx; const z = fz + dz
+    let y = null
+    for (let yy = fy + 3; yy >= fy - 4; yy--) {
+      const b = at(x, yy, z); const up = at(x, yy + 1, z)
+      if (!b || !up) break
+      if (!isAir(b) && isAir(up)) { y = yy; break }
+    }
+    if (y === null || (h.borrowSkip && h.borrowSkip.has(`${x},${y},${z}`))) continue
+    const top = at(x, y, z); const head = at(x, y + 2, z); const floor = at(x, y - 3, z)
+    if (!/^(grass_block|dirt)$/.test(top.name) || !head || !isAir(head) || !floor || floor.boundingBox !== 'block' || isLiquid(floor)) continue
+    const shaft = [y, y - 1, y - 2]
+    if (shaft.slice(1).some((yy) => { const b = at(x, yy, z); return !b || b.name !== 'dirt' })) continue
+    if (shaft.some((yy) => [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([ax, az]) => { const b = at(x + ax, yy, z + az); return !b || isLiquid(b) }))) continue
+    const cells = shaft.map((yy) => ({ x, y: yy, z }))
+    if (cells.some((p) => ledger.has(key3(p)) || scars.reserved(ctx, p) || litter.planned(ctx, new Vec3(p.x, p.y, p.z), 'dirt'))) continue
+    if (flat.structureNear(bot, x, y, z)) continue
+    return { x, y, z }
+  }
+  return null
+}
+
+function borrowLeg(bot, ctx, h) {
+  const src = h.src
+  const c = src.col
+  const bp = bot.entity.position
+  const { goals } = require('mineflayer-pathfinder')
+  const on = Math.floor(bp.x) === c.x && Math.floor(bp.z) === c.z && Math.abs(bp.y - (c.y + 1)) < 0.6
+  if (!walk(bot, ctx, h, key3(c), new goals.GoalBlock(c.x, c.y + 1, c.z), on)) return
+  src.busy = Date.now()
+  const shaft = [0, 1, 2].map((d) => ({ x: c.x, y: c.y - d, z: c.z }))
+  const before = packCount(bot).dirt || 0
+  void (async () => {
+    let why = null
+    try {
+      // shortcut: drops are picked up by standing in the shaft (dig below the feet); a body that does not fall in leaves them, ledger heals the open cells.
+      for (const p of shaft) {
+        const b = bot.blockAt(new Vec3(p.x, p.y, p.z))
+        if (!b || !/^(grass_block|dirt)$/.test(b.name)) throw new Error(`changed-${b ? b.name : 'unloaded'}`)
+        await bot.dig(b)
+        await new Promise((r) => setTimeout(r, module.exports.PICKUP_MS))
+      }
+      const s = stock(bot, h)
+      const stone = () => { const n = ['cobblestone', ...STONE].find((w) => can(s, w)); if (!n) throw new Error('no-stone'); return take(s, n) }
+      const wire = [stone(), stone(), 'dirt'].map((block, dy) => ({ dx: 0, dy, dz: 0, block }))
+      h.fill = new Set(shaft.map(key3)) // litter.js: fills are not scaffold
+      ctx.buildCellsInFlight = true
+      try { await bot.buildCells('heal', shaft[2], wire) } finally { ctx.buildCellsInFlight = false }
+      const open = shaft.filter((p) => { const b = bot.blockAt(new Vec3(p.x, p.y, p.z)); return !b || isAir(b) })
+      if (open.length) why = `open=${open.length}`
+    } catch (err) { why = (err && err.message) || 'failed' }
+    const net = (packCount(bot).dirt || 0) - before
+    console.log(`heal borrow dirt=${net >= 0 ? '+' : ''}${net} at=${key3(c)}${why ? ` why=${why}` : ''}`)
+    h.borrows = (h.borrows || 0) + 1
+    if (why) (h.borrowSkip || (h.borrowSkip = new Set())).add(key3(c))
+    if (h.src === src) h.src = null
+  })()
+}
+
 function finish(bot, ctx, h, gen, why) {
   const left = scars.due(bot, ctx).length
   console.log(`heal filled=${h.placed} left=${left} why=${why}`)
@@ -143,9 +320,16 @@ function heal(bot, ctx) {
   const gen = stepGen(ctx)
   const now = Date.now()
   const h = ctx.heal && ctx.heal.gen === gen ? ctx.heal : (ctx.heal = { gen, t0: now, placed: 0, why: null, ended: false })
+  if (!Number.isFinite(h.dirt0)) h.dirt0 = packCount(bot).dirt || 0
   if (h.ended || ctx.buildCellsInFlight) return
+  if (h.src && h.src.busy) {
+    if (now - h.src.busy < SRC_MS) return
+    h.src = null // a hung window/dig never wedges the step
+  }
   if (h.stop || h.placed >= MAX_PLACED || now - h.t0 >= MAX_MS) { h.ended = true; return finish(bot, ctx, h, gen, h.stop ? h.why : 'budget') }
   const cells = plan(bot, ctx, h, MAX_PLACED - h.placed)
+  if (!cells && source(bot, ctx, h)) return
+  if (h.src) { stopGoal(bot, ctx); h.src = null }
   if (!cells) { h.ended = true; return finish(bot, ctx, h, gen, h.why || '-') }
   h.fill = new Set(cells.map(({ e }) => `${e.x},${e.y},${e.z}`)) // litter.js: fills are not scaffold
   if (!said) {
@@ -160,7 +344,7 @@ function heal(bot, ctx) {
     let n = 0
     for (const c of cells) {
       if (landed(c)) { n++; const i = (ctx.scars || []).indexOf(c.e); if (i >= 0) ctx.scars.splice(i, 1) } // blockUpdate may lag
-      else if (failed || (stock(bot).count[c.block] || 0) > 0) strike(ctx, c.e, failed || 'refused')
+      else if (failed || (packCount(bot)[c.block] || 0) > 0) strike(ctx, c.e, failed || 'refused')
     }
     h.placed += n
     if (n) ctx.progressMarks = (ctx.progressMarks || 0) + n
@@ -195,7 +379,7 @@ function healWhy(facts, bot, ctx, now = Date.now()) {
   if (require('../vetoes').castleFirst(ctx, 'heal')) return 'heal: castle comes first'
   if (ctx.healHoldUntil && now < ctx.healHoldUntil) return 'heal: nothing fillable right now'
   if (!scars.due(bot, ctx).length) return 'heal: no holes to fill'
-  if (!anyStock(bot)) return 'heal: no fill blocks'
+  if (!anyStock(bot) && !fillChest(bot, ctx, [...FILL])) return 'heal: no fill blocks'
   return null
 }
 
@@ -205,3 +389,4 @@ module.exports.healWhy = healWhy
 module.exports._reset = () => { said = false }
 module.exports.MAX_PLACED = MAX_PLACED
 module.exports.MAX_MS = MAX_MS
+module.exports.PICKUP_MS = PICKUP_MS // tests set 0
