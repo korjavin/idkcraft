@@ -207,6 +207,28 @@ test('V2 tidy yields on a diagonal with unknown or lower footing, then resumes a
   assert.equal(blocks.get(k(e)), 'air')
 })
 
+test('V2 tidy rechecks side and centre footing after bridge equip without a strike', async (t) => {
+  const { bot, ctx, e, blocks, k } = ledge(t, 0.1, -0.25)
+  blocks.set('0,69,0', 'stone')
+  // bridge/interact.js equips a main-pack tool before checking canDig
+  // and sending dig.start. Exercise that real handoff with a moving body.
+  const calls = []
+  bot.transport = { call: async (method) => { calls.push(method) } }
+  bot.pathfinder.bestHarvestTool = () => ({ slot: 10 })
+  require('../src/bridge/interact').installInteract(bot)
+  for (const x of [0.1, -0.5]) {
+    bot.entity.position = new Vec3(0.1, 70, -0.25)
+    bot.equip = async () => { bot.entity.position = new Vec3(x, 70 - 1e-8, -0.4) }
+    tidy(bot, ctx)
+    assert.equal(ctx.tidy.digging, true)
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.equal(calls.includes('dig.start'), false)
+    assert.equal(ctx.tidy.digging, false)
+    assert.equal(e.fails, undefined)
+    assert.equal(blocks.get(k(e)), 'stone')
+  }
+})
+
 test('V2 tidy accepts independent corner support', (t) => {
   const { bot, ctx, e, blocks, k } = ledge(t, 0.1, 0.1)
   blocks.set('0,69,-1', 'stone')

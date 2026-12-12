@@ -81,6 +81,16 @@ function soleEdge(bot, e) {
   return true
 }
 
+function digStance(bot, e, pos) {
+  const feet = bot.entity.position
+  const y = Math.floor(feet.y + (process.env.BOT_BODY === 'baritone' ? CONTACT_EPS : 0))
+  const under = Math.floor(feet.x) === e.x && Math.floor(feet.z) === e.z && y > e.y
+  // Only descend the column one supported block at a time.
+  const onTop = under && y === e.y + 1 && bot.entity.onGround !== false && solidAt(bot, e.x, e.y - 1, e.z)
+  const side = !under && feet.offset(0, 1.62, 0).distanceTo(pos.offset(0.5, 0.5, 0.5)) <= REACH
+  return { under, onTop, side }
+}
+
 function tidy(bot, ctx) {
   const gen = stepGen(ctx)
   const t = ctx.tidy && ctx.tidy.gen === gen ? ctx.tidy : (ctx.tidy = { gen, target: null, ticks: 0, digging: false })
@@ -103,22 +113,26 @@ function tidy(bot, ctx) {
   if (block) litter.markOwn(ctx, key(e), e.name) // a restored entry is ours too (dig guard exemption)
   const accessCell = e.reason === 'lighthouse-access' ? e : null
   if (block && (litter.planned(ctx, pos, e.name, e.reason) || denyReason(bot, block, ctx, accessCell))) { drop(ctx, e, 'protected'); t.target = null; return }
-  const feet = bot.entity.position
-  const under = Math.floor(feet.x) === e.x && Math.floor(feet.z) === e.z && Math.floor(feet.y) > e.y
-  // Standing on the top with solid support right below it: dig it underfoot,
-  // a 1-block drop, and repeat down the column.
-  const onTop = under && Math.floor(feet.y) === e.y + 1 && bot.entity.onGround !== false && solidAt(bot, e.x, e.y - 1, e.z)
-  const eye = feet.offset(0, 1.62, 0)
-  if (block && (onTop || (!under && eye.distanceTo(pos.offset(0.5, 0.5, 0.5)) <= REACH))) {
+  const { under, onTop, side } = digStance(bot, e, pos)
+  if (block && (onTop || side)) {
     clearGoal(bot, ctx)
     t.digging = true
-    bot.dig(block).then(() => {
+    // The bridge may await equip and pause before sending dig.start.
+    const canDig = () => {
+      const live = bot.blockAt(pos)
+      if (stepGen(ctx) !== gen || !ctx.litter?.includes(e) || live?.name !== e.name ||
+          litter.planned(ctx, pos, e.name, e.reason) || denyReason(bot, live, ctx, accessCell)) return false
+      const stance = digStance(bot, e, pos)
+      return onTop ? stance.onTop : stance.side && !soleEdge(bot, e)
+    }
+    const dig = process.env.BOT_BODY === 'baritone' ? bot.dig(block, undefined, undefined, canDig) : bot.dig(block)
+    dig.then(() => {
       console.log(`tidy dug ${e.x},${e.y},${e.z} ${e.name} reason=${e.reason}${onTop ? ' from=top' : ''}`)
       ctx.progressMarks = (ctx.progressMarks || 0) + 1
       // Column cleared: the shared bounded pickup walk over its drops.
       if (!column(ctx, e).some((o) => o !== e)) require('../loot').noteDig(bot, ctx, { x: e.x, y: e.y, z: e.z })
     }, (err) => {
-      strike(ctx, e, `dig-${(err && err.message) || 'error'}`)
+      if (err?.code !== 'STALE_INTERACTION') strike(ctx, e, `dig-${(err && err.message) || 'error'}`)
     }).finally(() => { t.digging = false; t.target = null })
     return
   }
