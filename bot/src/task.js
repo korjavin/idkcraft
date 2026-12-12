@@ -340,12 +340,16 @@ function orderCurrent(bot, ctx, kind) {
     if (kind === 'bring') {
       const o = ctx && ctx.bring
       if (!o) return out
-      if (typeof o.have === 'number') out.done = o.have
-      else {
+      // Recovery can collect drops while the bring tick that updates have is preempted.
+      // Deliveries and other kinds keep their own accounting.
+      const live = process.env.BOT_BODY === 'baritone' && o.self && o.kind === 'block'
+      out.done = typeof o.have === 'number' ? o.have : 0
+      if (o.drop && (live || typeof o.have !== 'number')) {
         try {
-          const { countItems } = require('./perception')
-          out.done = o.drop ? countItems(bot, (n) => n === o.drop) : 0
-        } catch (_) { out.done = 0 }
+          const items = bot?.inventory?.items?.()
+          if (Array.isArray(items)) out.done = items.reduce((n, i) =>
+            i?.name === o.drop ? n + (typeof i.count === 'number' ? i.count : 1) : n, 0)
+        } catch (_) { /* keep the cached count until inventory is readable */ }
       }
       out.total = typeof o.want === 'number' ? o.want : out.done
       // Delivery-leg distance (return phase): the travel grace input.

@@ -158,6 +158,52 @@ describe('goalKind + order identity (vmzq.22)', () => {
 })
 
 describe('bring watchdog (acceptance 1, finding 8)', () => {
+  it('V2 self supply credits exact drops during recovery, then detects a real stall', async (t) => {
+    t.mock.property(process, 'env', { ...process.env, BOT_BODY: 'baritone' })
+    // bridge/inventory.js items() returns one entry per occupied inventory stack.
+    const items = [{ name: 'cobblestone', count: 2 }, { name: 'stone', count: 9 }]
+    const bot = makeBot({ items })
+    const { ctx } = bringCtx(bot, { self: true, by: 'self', name: 'stone', have: 2 })
+    ctx.bring.drop = 'cobblestone'
+    ctx.step = null
+    const { calls, brain } = answerBrain('explore-far')
+    ctx.brain = brain
+    ctx.home = { site: bot.entity.position, built: true, v: 2 }
+    const start = Date.now()
+    taskMod.taskTick(bot, ctx, start)
+    const beforeGain = advance(bot, ctx, start, 50)
+    items.push({ name: 'cobblestone', count: 3 })
+    const afterGain = advance(bot, ctx, beforeGain, 20)
+    await flush()
+    assert.equal(ctx.task.bring.done, 5)
+    assert.equal(ctx.bring.have, 2)
+    assert.equal(calls.length, 0)
+    advance(bot, ctx, afterGain, 60)
+    await flush()
+    assert.equal(calls.length, 1)
+    taskMod.taskTick(bot, ctx, afterGain + 70000)
+    assert.equal(goalUnlock(ctx, 'radius', afterGain + 70000), 256)
+  })
+
+  it('keeps cached delivery and other bring counts, and falls back when inventory is unavailable', (t) => {
+    t.mock.property(process, 'env', { ...process.env, BOT_BODY: 'baritone' })
+    const bot = makeBot()
+    const { ctx } = bringCtx(bot, { name: 'cobblestone', have: 4, phase: 'return' })
+    const progress = () => taskMod.orderCurrent(bot, ctx, 'bring').done
+    assert.equal(progress(), 4)
+    ctx.bring.self = true
+    ctx.bring.kind = 'food'
+    assert.equal(progress(), 4)
+    ctx.bring.kind = 'block'
+    process.env.BOT_BODY = 'mineflayer'
+    assert.equal(progress(), 4)
+    process.env.BOT_BODY = 'baritone'
+    bot.inventory.items = () => []
+    assert.equal(progress(), 0)
+    bot.inventory = null
+    assert.equal(progress(), 4)
+  })
+
   it('self bring, have flat: kind=bring with explore-far/gather-far; unlock sets and snaps back', async () => {
     const bot = makeBot({ registry: { blocksByName: { oak_log: { id: 17 } } } })
     const { ctx } = bringCtx(bot, { self: 'beds' })
