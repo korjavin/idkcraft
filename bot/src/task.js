@@ -25,9 +25,10 @@
 
 const metrics = require('./metrics')
 const { CHAT_LIMIT } = require('./commands')
-const { orderStamp, carryOrderStamp, chatStep, failReason, isFinished, stepGen } = require('./step') // oqul.11: moved for home.js
+const { orderStamp, carryOrderStamp, chatStep, failReason, isFinished, stepGen, nextStepGen } = require('./step') // oqul.11: moved for home.js
 const worker = require('./worker')
 const { sharedCastleFirst } = require('./goal-unlock')
+const { houseOrderPending } = require('./vetoes')
 
 const TASK_STALL_L1_MS = 15 * 60 * 1000
 const TASK_STALL_L2_MS = 45 * 60 * 1000
@@ -38,6 +39,8 @@ const TASK_PARKS_PER_DAY = 3
 const TASK_PARK_LATCH_MS = 3 * 60 * 60 * 1000
 const TASK_PARK_DIAG_MAX = 200
 const TASK_HOUSE_CACHE_MS = 60 * 1000
+const HOUSE_ORDER_STALL_MS = 30 * 60 * 1000
+const ownerHouseClocks = new WeakMap()
 const TASK_FAILS_KEPT = 3
 // Stall-point planner gate (idkcraft-vmzq.5): below this confidence no
 // option holds a majority of the model's belief, so the rule-based park
@@ -123,12 +126,13 @@ function stallDecideLog(kind, wd, by, choice, conf, why, options) {
 const { PLAN_INSTRUCTIONS, PLAN_PARK_CRITERION, STEP_ORDER, STEP_EFFECT_TEXT } = require('./plan-consts') // oqul.5: leaf
 
 function taskKind(ctx) {
+  if (houseOrderPending(ctx)) return 'house'
   try {
     const st = ctx && ctx.castle
     // Task-parked (an L2 episode on the record) stays active — the clock
     // runs through the park so side work is still watched; owner-parked
     // (castle stop, no episode) pauses.
-    if (!require('./vetoes').houseOrderPending(ctx) && st && st.site && typeof st.site.x === 'number' && (!st.parked || st.taskPark) && st.phase !== 'complete') return 'castle'
+    if (st && st.site && typeof st.site.x === 'number' && (!st.parked || st.taskPark) && st.phase !== 'complete') return 'castle'
   } catch (_) { /* fall through to house */ }
   try {
     const home = ctx && ctx.home
@@ -643,6 +647,88 @@ function addStall(state, now) {
   return billed
 }
 
+function castleCanTakeHouseYield(ctx) {
+  return !ctx.castle?.taskPark && require('./behaviours/explore').castleActive(ctx)
+}
+
+function houseOrderEligible(bot, ctx) {
+  return eligible(bot, ctx) && !ctx.inShelter && !ctx.deforest && !ctx.llmOrder?.explicit &&
+    (!ctx.taskPlanArgs?.by || ctx.taskPlanArgs.by === 'self') && ctx.step !== 'stay' && ctx.step !== 'gohome'
+}
+
+function houseOrderCanSwitch(bot, ctx) {
+  return !ctx.buildCellsInFlight && !ctx.castleBuildFlight && !ctx.castleFlight && !ctx.placeInFlight &&
+    !ctx.digInFlight && !bot.targetDigBlock && !require('./goal').opInFlight(ctx)
+}
+
+function switchHouseOrder(bot, ctx, reason) {
+  const home = ctx.home
+  if (home.taskPark || home.planb) {
+    delete home.taskPark
+    delete home.planb
+    home.parked = false
+  }
+  ownerHouseClocks.delete(home)
+  resetTask(ctx, reason)
+  require('./goal').releaseWorkDwell(ctx, ctx.step)
+  ctx.step = null
+  ctx.stepStatus = null
+  nextStepGen(ctx)
+  savePark(bot, ctx)
+}
+
+function retryHouseOrder(bot, ctx, now) {
+  const home = ctx.home
+  if (!home?.ownerBuildRetryAt) return
+  if (home.built) {
+    delete home.ownerBuildRetryAt
+    savePark(bot, ctx)
+    return
+  }
+  if ((now < home.ownerBuildRetryAt && castleCanTakeHouseYield(ctx)) ||
+      !houseOrderEligible(bot, ctx) || !houseOrderCanSwitch(bot, ctx)) return
+  delete home.ownerBuildRetryAt
+  home.ownerRequestedBuild = true
+  if (ctx.stepFail) delete ctx.stepFail.build
+  switchHouseOrder(bot, ctx, 'house-order-retry')
+}
+
+function houseOrderYield(bot, ctx, cur, now) {
+  if (!houseOrderPending(ctx)) return false
+  const home = ctx.home
+  let clock = ownerHouseClocks.get(home)
+  if (!clock) {
+    clock = { done: cur?.done, stallMs: 0, lastAt: now }
+    ownerHouseClocks.set(home, clock)
+  }
+  // Only measured cells beyond the previous high-water mark reset this
+  // bound. Travel, material cycles and watchdog resets keep their own clocks.
+  if (typeof cur?.done === 'number' && cur.done > clock.done) {
+    clock.done = cur.done
+    clock.stallMs = 0
+    clock.lastAt = now
+    return false
+  }
+  if (clock.done == null) clock.done = cur?.done
+  if (!houseOrderEligible(bot, ctx)) { clock.lastAt = now; return false }
+  addStall(clock, now)
+  if (clock.stallMs < HOUSE_ORDER_STALL_MS || !castleCanTakeHouseYield(ctx) || !houseOrderCanSwitch(bot, ctx)) return false
+  // A placement near the deadline may not be reflected in the minute cache.
+  if (home.site && houseLoaded(bot, home)) {
+    const fresh = houseProgress(bot, home)
+    if (fresh.done > clock.done) {
+      clock.done = fresh.done
+      clock.stallMs = 0
+      return false
+    }
+  }
+  delete home.ownerRequestedBuild
+  home.ownerBuildRetryAt = now + (goalPlanbMs() || GOAL_PLANB_SWITCH_MS_DEFAULT)
+  switchHouseOrder(bot, ctx, 'house-order-yield')
+  try { bot.chat('house progress stalled. I’ll work on the castle and retry the house later.') } catch (_) { /* chat best-effort */ }
+  return true
+}
+
 // Placed-clock advance (vmzq.20): its own lastAt, so material-only ticks
 // accrue it while the any-clock resets.
 function addPlacedStall(state, now) {
@@ -722,6 +808,7 @@ function parkTask(bot, ctx, kind, done, total, now) {
   try {
     const rec = kind === 'castle' ? (ctx && ctx.castle) : (ctx && ctx.home)
     if (!rec || typeof rec !== 'object' || rec.taskPark) return undefined
+    if (kind === 'house' && houseOrderPending(ctx) && castleCanTakeHouseYield(ctx)) return undefined
     if (kind === 'castle' && sharedCastleFirst(ctx)) return holdSharedCastle(bot, ctx, done, total, ctx.task?.castle, now)
     // A park voids any forced step decide() has not consumed yet (vmzq.5):
     // the retry window is over, the vetoes own the menu now.
@@ -3581,6 +3668,10 @@ function maxRounds(bot, ctx, kind, state, wd, now) {
     parkOrder(bot, ctx, kind, done, total, now)
     return
   }
+  if (kind === 'house' && houseOrderPending(ctx) && castleCanTakeHouseYield(ctx)) {
+    wd.backoffUntil = now + GOAL_BACKOFF_MIN_MS
+    return
+  }
   if (!bot || (kind === 'castle' && sharedCastleFirst(ctx)) || ownerOnline(bot)) {
     parkTask(bot, ctx, kind, done, total, now)
     return
@@ -4222,6 +4313,7 @@ function taskTick(bot, ctx, now = Date.now()) {
     // this tick below, and delivers through ctx.taskPlanStep.)
     // Park timers first (vmzq.3): wall-clock, independent of the stall
     // eligibility below. May resetTask, so before the state init.
+    retryHouseOrder(bot, ctx, now)
     maybeResume(bot, ctx, now)
     if (!ctx.task || typeof ctx.task !== 'object') ctx.task = { active: null }
     // Order identity (finding 4, R2 core-1): compare only while the kind
@@ -4315,6 +4407,7 @@ function taskTick(bot, ctx, now = Date.now()) {
         }
       }
     } catch (_) { /* house gauges best-effort */ }
+    if (houseOrderYield(bot, ctx, houseCur, now)) return
     try {
       const cs = ctx.castle
       const d = kind === 'house' ? (houseCur && houseCur.done) : (cs && cs.site && cs.progress ? cs.progress.done : null)

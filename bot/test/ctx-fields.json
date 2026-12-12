@@ -2648,7 +2648,8 @@
     "writers": [
       "src/chat.js",
       "src/goal.js",
-      "src/index.js"
+      "src/index.js",
+      "src/task.js"
     ],
     "owner": "src/chat.js"
   },
@@ -2671,7 +2672,8 @@
       "src/chat.js",
       "src/goal.js",
       "src/index.js",
-      "src/orders.js"
+      "src/orders.js",
+      "src/task.js"
     ],
     "owner": "src/goal.js"
   },
@@ -2725,7 +2727,8 @@
       "src/index.js",
       "src/orders.js",
       "src/skills.js",
-      "src/step.js"
+      "src/step.js",
+      "src/task.js"
     ],
     "owner": "src/behaviours/home.js"
   },
