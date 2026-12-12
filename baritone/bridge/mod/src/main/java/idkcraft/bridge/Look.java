@@ -9,7 +9,11 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.protocol.game.ServerboundPlayerCommandPacket;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.Vec3;
 
@@ -19,7 +23,7 @@ import net.minecraft.world.phys.Vec3;
  * <p>Methods: {@code look.set {yaw,pitch,force}}, {@code look.at {x,y,z}},
  * {@code attack {entityId}}, {@code interact.entity {entityId}},
  * {@code interact.block {x,y,z,face,cursor,sneak}},
- * {@code interact.item {hand,expectedItem,holdMs}}, {@code interact.stop {}},
+ * {@code interact.item {hand,expectedItem,expectedSource,holdMs}}, {@code interact.stop {}},
  * {@code sleep {x,y,z}}, {@code wake {}}, {@code respawn {}}. Notifications: {@code sleep {}} /
  * {@code wake {}} on the player's sleeping-state edge (per-tick hook).
  *
@@ -164,6 +168,7 @@ public final class Look {
         server.register("interact.item", params -> {
             String hand = optString(params, "hand", "main");
             String expected = optString(params, "expectedItem", null);
+            BlockPos source = expectedSource(params, expected);
             long holdMs = optLong(params, "holdMs", 0);
             return look.onPlayer(player -> {
                 Minecraft client = Minecraft.getInstance();
@@ -176,6 +181,19 @@ public final class Look {
                 if (!allowsUse(expected, actual)) {
                     throw new Rpc.RpcException(Rpc.INVALID_PARAMS,
                             "item use refused expected=" + expected + " observed=" + actual);
+                }
+                if (source != null) {
+                    // BucketItem.use -> Item.getPlayerPOVHitResult (26.1.2).
+                    // The ordinary crosshair ignores water. Clip the live
+                    // rotation and reach, including any intervening source.
+                    Vec3 eye = player.getEyePosition();
+                    Vec3 view = player.calculateViewVector(player.getXRot(), player.getYRot());
+                    Vec3 end = eye.add(view.scale(player.blockInteractionRange()));
+                    BlockHitResult hit = player.level().clip(new ClipContext(eye, end,
+                            ClipContext.Block.OUTLINE, ClipContext.Fluid.SOURCE_ONLY, player));
+                    if (!matchesSource(source, hit, player.level().getBlockState(hit.getBlockPos()))) {
+                        throw new Rpc.RpcException(Rpc.INVALID_PARAMS, "bucket source changed or out of aim");
+                    }
                 }
                 client.gameMode.useItem(player, h);
                 // Continuous uses (eat/drink/bow: a use animation) are
@@ -236,6 +254,26 @@ public final class Look {
             }
             return ok();
         }));
+    }
+
+    static BlockPos expectedSource(JsonObject params, String expected) throws Rpc.RpcException {
+        if (!params.has("expectedSource")) return null;
+        if (!"bucket".equals(expected) || !params.get("expectedSource").isJsonObject()) {
+            throw new Rpc.RpcException(Rpc.INVALID_PARAMS, "expectedSource requires an empty bucket");
+        }
+        JsonObject p = params.getAsJsonObject("expectedSource");
+        return new BlockPos(coordinate(p, "x"), coordinate(p, "y"), coordinate(p, "z"));
+    }
+
+    private static int coordinate(JsonObject p, String key) throws Rpc.RpcException {
+        double n = requiredDouble(p, key);
+        if (n != (int) n) throw new Rpc.RpcException(Rpc.INVALID_PARAMS, "expected integer " + key);
+        return (int) n;
+    }
+
+    static boolean matchesSource(BlockPos expected, BlockHitResult hit, BlockState state) {
+        return hit.getType() == HitResult.Type.BLOCK && expected.equals(hit.getBlockPos())
+                && state.is(Blocks.WATER) && state.getFluidState().isSource();
     }
 
     private static String itemName(LocalPlayer player, InteractionHand hand) {

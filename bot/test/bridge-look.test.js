@@ -248,6 +248,21 @@ describe('bridge look/lookAt (idkcraft-neuc.9)', () => {
     ])
   })
 
+  it('pins only the intended water source coordinates before the pathing pause', async () => {
+    let transport
+    ;({ transport, bot } = await lookBot({ inventory: [{ slot: 36, name: 'bucket', count: 1 }] }))
+    bot.pathfinder.setGoal(new goals.GoalNear(10, 64, 10, 1))
+    await tick()
+    const target = { x: -1, y: 2, z: 3, key: 'other metadata' }
+    bot.activateItem(false, { expectedItem: 'bucket', expectedSource: target })
+    target.x++
+    await tick(120)
+    assert.deepEqual(transport.state.itemUses, [
+      { hand: 'main', expectedItem: 'bucket', expectedSource: { x: -1, y: 2, z: 3 } },
+    ])
+    assert.equal(bot.pathfinder.isMoving(), true)
+  })
+
   it('rechecks scoop, ordinary use and consumption after queued pauses', async () => {
     let transport
     ;({ transport, bot } = await lookBot({ food: 10, inventory: [{ slot: 36, name: 'bucket', count: 1 }] }))

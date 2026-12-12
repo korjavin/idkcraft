@@ -1392,7 +1392,7 @@ function fillBucket(bot, ctx, o, bp) {
         o.fillInFlight = false
         return
       }
-      useBucket(bot, 'bucket')
+      useBucket(bot, 'bucket', t)
     } catch (_) {
       o.fillInFlight = false
       return // transient race: the next tick retries the same cell

@@ -794,7 +794,7 @@ function runFillOp(bot, ctx, next, t, aim) {
         ctx.gearInFlight = false
         return
       }
-      useBucket(bot, 'bucket')
+      useBucket(bot, 'bucket', t)
     } catch (_) {
       ctx.gearInFlight = false
       return // transient window race: re-plan retries the same cell

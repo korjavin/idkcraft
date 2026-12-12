@@ -370,7 +370,10 @@ function fillTick(bot, ctx, a, item, up) {
     ;(async () => {
       await bot.equip(bot.inventory.items().find((i) => i.name === 'bucket'), 'hand')
       if (ent) await bot.activateEntity(ent)
-      else { await bot.lookAt(new Vec3(t.x + 0.5, t.y + 0.5, t.z + 0.5), true); await useBucket(bot, 'bucket') }
+      else {
+        await bot.lookAt(new Vec3(t.x + 0.5, t.y + 0.5, t.z + 0.5), true)
+        await useBucket(bot, 'bucket', spec.block === 'water' ? t : undefined)
+      }
       await new Promise((r) => setTimeout(r, FILL_SETTLE_MS))
     })().catch(() => {}).finally(() => {
       a.filling = false

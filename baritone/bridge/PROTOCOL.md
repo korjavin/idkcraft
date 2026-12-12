@@ -565,7 +565,7 @@ constructor, `handleLookEvent` in the adapter's event router).
 | `attack` | `{entityId}` | `{ok}` | `bot.attack(entity)` |
 | `interact.entity` | `{entityId}` | `{ok,result}` | `bot.useOn(entity)` / `bot.activateEntity(entity)` (aims first, like mineflayer) |
 | `interact.block` | `{x,y,z,face,cursor{x,y,z},sneak,requirePrimaryUse?}` | `{ok,result,attempted?}` | `bot.activateBlock(block,direction,cursorPos)` |
-| `interact.item` | `{hand:'main'\|'off',expectedItem?,holdMs?}` | `{ok}` | `bot.activateItem(offHand, {expectedItem})` |
+| `interact.item` | `{hand:'main'\|'off',expectedItem?,expectedSource?,holdMs?}` | `{ok}` | `bot.activateItem(offHand, {expectedItem, expectedSource})` |
 | `interact.stop` | — | `{ok}` | `bot.deactivateItem()` |
 | `sleep` | `{x,y,z}` (bed block) | `{ok,accepted}` | `bot.sleep(bedBlock)` |
 | `wake` | — | `{ok}` | `bot.wake()` |
@@ -598,7 +598,10 @@ never crosses the wire for a sub-degree change (force always sends).
 An empty bucket requires explicit `bucket` and a pour requires explicit
 `water_bucket`. Legacy requests remain valid for other items. Mismatches
 return INVALID_PARAMS. A continuous use ends on hand or slot change and
-cannot initiate a fresh click.
+cannot initiate a fresh click. Water scoops can additionally supply
+`expectedSource: {x,y,z}` (integer block position, requires `bucket`).
+The client repeats the bucket's source-only fluid ray immediately before
+use and rejects misses, other hits and cells without a plain water source.
 
 `consume()` = `interact.item` held until the held count drops or 2 s
 pass, then `interact.stop`; no drop in the window rejects

@@ -206,7 +206,7 @@ function installLook(bot) {
   // An ordinary use may pin its current item, but must never infer bucket
   // intent from a hand another operation may already have changed.
   const handName = (off) => (off ? bot.inventory?.slots?.[45] : bot.heldItem)?.name
-  function itemUse(off, expectedItem, canActivate) {
+  function itemUse(off, expectedItem, canActivate, source) {
     const observed = handName(off)
     if (observed !== expectedItem) {
       throw new Error(`item use cancelled expected=${expectedItem || 'empty'} observed=${observed || 'empty'}`)
@@ -214,19 +214,21 @@ function installLook(bot) {
     if (canActivate && !canActivate()) throw new Error(`item use superseded expected=${expectedItem}`)
     const request = { hand: off ? 'off' : 'main' }
     if (expectedItem) request.expectedItem = expectedItem
+    if (source) request.expectedSource = source
     return bot.transport.call('interact.item', request)
   }
   const bucket = name => name === 'water_bucket' || name === 'bucket'
 
   // mineflayer activateItem/deactivateItem are synchronous use start/stop.
-  bot.activateItem = (offHand = false, { expectedItem, canActivate } = {}) => {
+  bot.activateItem = (offHand = false, { expectedItem, canActivate, expectedSource } = {}) => {
     const held = handName(offHand)
     if ((bucket(held) || expectedItem) && held !== expectedItem) {
       failLog('interact.item', new Error(`item use refused expected=${expectedItem || 'ordinary'} observed=${held || 'empty'}`))
       return
     }
     bot.usingHeldItem = true
-    void withBaritonePaused(bot, () => itemUse(offHand, held, canActivate))
+    const source = expectedSource == null ? undefined : { x: expectedSource.x, y: expectedSource.y, z: expectedSource.z }
+    void withBaritonePaused(bot, () => itemUse(offHand, held, canActivate, source))
       .catch((e) => { bot.usingHeldItem = false; failLog('interact.item', e) })
   }
 

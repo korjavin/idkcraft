@@ -851,12 +851,21 @@ describe('skills: digIn + use ray check (krup)', () => {
     const cells = new Map()
     const bot = fakeBot(cells)
     bot.game = { dimension: 'overworld' }
+    const column = {}
+    bot.world = { getColumnAt: () => column }
+    const { yawPitchFor } = require('../src/bridge/look')
+    bot.lookAt = async p => Object.assign(bot.entity, yawPitchFor(bot.entity.position.offset(0, 1.62, 0), p))
     const blockAt = bot.blockAt
     bot.blockAt = p => ({ ...blockAt(p), getProperties: () => ({ level: 0 }) })
     const intents = []
+    const stale = []
     // bridge/look.js calls canActivate after the pathing pause, just before sending.
     bot.activateItem = (off, options) => {
-      if (!off && options.canActivate()) intents.push(options.expectedItem)
+      const yaw = bot.entity.yaw
+      bot.entity.yaw += 0.1
+      stale.push(options.canActivate())
+      bot.entity.yaw = yaw
+      if (!off && options.canActivate()) intents.push([options.expectedItem, options.expectedSource])
     }
     const sk = compiled('use_water', 'bot.use(1, 61, 0); return "running"')
     const st = fresh()
@@ -869,7 +878,8 @@ describe('skills: digIn + use ray check (krup)', () => {
       assert.equal(st.hs.err, null)
       cells.set(key(1, 61, 0), 'water')
     }
-    assert.deepEqual(intents, ['water_bucket', 'bucket'])
+    assert.deepEqual(stale, [false, false])
+    assert.deepEqual(intents, [['water_bucket', undefined], ['bucket', { x: 1, y: 61, z: 0 }]])
   })
 
   it('a scoop reaches a clear target but refuses past a wall', async () => {

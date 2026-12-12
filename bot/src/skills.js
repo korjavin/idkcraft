@@ -505,15 +505,22 @@ const OPS = {
         live()
         const eye2 = eyePos(c.bot)
         if (!eye2 || !faceVisible(c.bot, eye2, picked.ref, picked.face)) throw new Error('ray-miss')
-        useBucket(c.bot, held, () => c.alive() && require('./behaviours/temporary-water').beginPour(c.bot, c.ctx, cell, c))
+        useBucket(c.bot, held, undefined, () => {
+          const water = require('./behaviours/temporary-water')
+          return c.alive() && water.aimedAt(c.bot, aim) && water.beginPour(c.bot, c.ctx, cell, c)
+        })
       })
     }
     if (rayWalk(c.bot, eye, { x: cell.x + 0.5, y: cell.y + 0.5, z: cell.z + 0.5 }, cell)) return 'denied:ray-miss'
     return fire(c, 'use', async (live) => {
       live()
-      await c.bot.lookAt(new Vec3(cell.x + 0.5, cell.y + 0.5, cell.z + 0.5), true)
+      const aim = new Vec3(cell.x + 0.5, cell.y + 0.5, cell.z + 0.5)
+      await c.bot.lookAt(aim, true)
       live()
-      useBucket(c.bot, held, () => c.alive() && require('./behaviours/temporary-water').canScoop(c.bot, cell))
+      useBucket(c.bot, held, cell, () => {
+        const water = require('./behaviours/temporary-water')
+        return c.alive() && water.canScoop(c.bot, cell) && water.aimedAt(c.bot, aim)
+      })
     })
   },
   equip(c, item, dest = 'hand') {
