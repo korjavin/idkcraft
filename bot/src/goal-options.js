@@ -13,6 +13,7 @@ const { OUTER_DISK, SCOUT_RADIUS, sharedCastleFirst } = require('./goal-unlock')
 const { failReason } = require('./step')
 const { PLAN_INSTRUCTIONS, PLAN_PARK_CRITERION, STEP_EFFECT_TEXT } = require('./plan-consts') // oqul.5: was a lazy task.js require
 const worker = require('./worker')
+const { measureDecision } = require('./metrics')
 
 function taskActive(ctx) {
   try {
@@ -218,6 +219,10 @@ function registered(name) {
 // decide() would refuse is never offered, so a chosen round can't burn
 // on an infeasible step.
 function probeFeasible(bot, ctx, step, unlock) {
+  return measureDecision(bot, 'goalOptions.feasibility', () => readUnlockedFeasibility(bot, ctx, step, unlock))
+}
+
+function readUnlockedFeasibility(bot, ctx, step, unlock) {
   try {
     const goal = require('./goal')
     const facts = goal.goalFacts(bot, ctx)
@@ -387,6 +392,10 @@ function boundedRows(bot, ctx, projectRows, skip) {
 // Full option list for a goal kind. `logSkip` collects unavailable reasons
 // (the caller logs them). Returns [{ id, step, unlock, criterion }].
 function goalOptions(bot, ctx, kind, logSkip = null) {
+  return measureDecision(bot, 'goalOptions', () => readGoalOptions(bot, ctx, kind, logSkip))
+}
+
+function readGoalOptions(bot, ctx, kind, logSkip) {
   const prep = kind === 'castle' && require('./goal').fleetPrepResult(bot, ctx)
   if (prep) {
     const action = prep.state === 'searching' ? 'continue the bounded local work search' : 'recheck local prep and structural access'

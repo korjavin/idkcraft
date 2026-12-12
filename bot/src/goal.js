@@ -642,6 +642,17 @@ const MENU = {
   },
 }
 
+// Only built-in step ids become diagnostic labels. Loaded skills can add
+// menu entries later without putting their ids into the timing log.
+for (const [name, entry] of Object.entries(MENU)) {
+  const feasible = entry.feasible
+  const label = `feasible.${name}`
+  entry.feasible = function (...args) {
+    const end = metrics.startDecisionCall(args[1], label)
+    try { return feasible.apply(this, args) } finally { end?.() }
+  }
+}
+
 // Castle leg can progress now (g0z.3): day only, an unparked castle whose
 // next cell is a keep-clear dig or has its material batch on hand; a
 // running castle leg finishes a partial batch. Shared by MENU.castle and
@@ -2255,7 +2266,8 @@ function workChoice(brain, ctx, bot, boundary, names, text, fsm, preferred) {
     if (now < (ctx.workChoiceRetryAt || 0) || (request?.pending && now < request.until)) return fallback
     request = ctx.workChoice = { boundary, brain, options, until: now + 3000, pending: true }
     const ranked = history ? options.slice().sort((a, b) => history[b].successRate - history[a].successRate) : options
-    const criteria = Object.fromEntries(ranked.map((name) => [name, catalogue?.get(name)?.why || STEP_CRITERIA[name] || name]))
+    const criteria = metrics.measureDecision(bot, 'goal.criteria', () =>
+      Object.fromEntries(ranked.map((name) => [name, catalogue?.get(name)?.why || STEP_CRITERIA[name] || name])))
     const inventory = {}
     try {
       for (const item of bot.inventory.items()) {
@@ -2298,7 +2310,7 @@ function workChoice(brain, ctx, bot, boundary, names, text, fsm, preferred) {
   return fallback
 }
 
-async function chooseStep(brain, facts, feasible, home, extra, ctx = null) {
+async function chooseStep(brain, facts, feasible, home, extra, ctx = null, bot = extra?.bot) {
   const names = STEP_ORDER.filter((n) => feasible.includes(n))
   const text = goalText(facts, home)
   const fsm = goalFsm(facts, names)
@@ -2356,17 +2368,24 @@ async function chooseStep(brain, facts, feasible, home, extra, ctx = null) {
   }
   if (!brain || (typeof brain.menuAsk !== 'function' && typeof brain.ask !== 'function')) return { step: fsm, source: 'goal-fsm', fsm, model: null }
   const model = (brain.source || brain.name || 'model')
-  const askNames = shapeGoalMenu(names, model)
+  const askNames = metrics.measureDecision(bot, 'goal.candidates', () => shapeGoalMenu(names, model))
   if (askNames.length <= 1) return { step: askNames[0] || 'rest', source: 'only-option', fsm, model: null }
-  const criteria = {}
-  for (const n of askNames) criteria[n] = STEP_CRITERIA[n]
+  const criteria = metrics.measureDecision(bot, 'goal.criteria', () => {
+    const entries = {}
+    for (const n of askNames) entries[n] = STEP_CRITERIA[n]
+    return entries
+  })
   const fail = (reason) => {
     metrics.escalation.inc({ from: model, to: 'fsm', reason })
     return { step: fsm, source: 'fsm-fallback', fsm, model }
   }
   const askFn = typeof brain.menuAsk === 'function' ? brain.menuAsk : brain.ask
   try {
-    const label = await askFn.call(brain, { state: text, instructions: ASK_INSTRUCTIONS, criteria, situation: text })
+    let label
+    const endAsk = metrics.startDecisionWait(bot, 'goal.ask')
+    try {
+      label = await askFn.call(brain, { state: text, instructions: ASK_INSTRUCTIONS, criteria, situation: text })
+    } finally { endAsk?.() }
     if (!askNames.includes(label)) return fail('invalid')
     if (label !== fsm) {
       metrics.goalDisagreements.inc({ model: label, fsm })
@@ -2896,6 +2915,10 @@ const FORCE = Object.fromEntries(FORCES.map((f) => [f.name, f]))
 
 // The step menu: feasible, registered and not held on this text.
 function menuNames(facts, bot, ctx, text) {
+  return metrics.measureDecision(bot, 'goal.candidates', () => readMenuNames(facts, bot, ctx, text))
+}
+
+function readMenuNames(facts, bot, ctx, text) {
   const names = Object.keys(MENU).filter((n) => {
     try {
       if (!MENU[n].feasible(facts, bot, ctx) || !registered(n)) return false
@@ -4212,7 +4235,8 @@ async function decide(bot, ctx, timing) {
   // h0lo.4: a wait-round pick breaks the shared-work dwell only while nothing progressed
   // since the round (a castle that found work again keeps the body).
   const waitPick = prev === 'castle' && waitPickLive(bot, ctx) && pins.planStep === ctx.stallPreempt.step
-  const fleetMenu = !pins.commitActive && ctx.yieldChooserExplore?.(bot, ctx, facts)
+  const fleetMenu = !pins.commitActive && ctx.yieldChooserExplore &&
+    metrics.measureDecision(bot, 'goal.fleetCandidates', () => ctx.yieldChooserExplore(bot, ctx, facts))
   if (fleetMenu) { facts.pinned = 'none'; facts.pinCount = 0 }
   if (!finished && !retryCastle && !fleetMenu && !waitPick && (sharedDwell || (sameOrder && !recoveryExpired)) && facts.time === 'day' &&
       !explicitPlan && !threatNear(bot)) return { action: prev, sprint: false, source: 'goal-fsm' }
@@ -4261,7 +4285,8 @@ async function decide(bot, ctx, timing) {
     const preferred = workBrain && !waitPick && facts.time === 'day' && !commitActive && !ctx.taskPlanArgs && !ctx.llmOrder &&
       planStep && ordinary.includes(planStep) && !picklessCastle(facts, ordinary) ? planStep : null
     const { names, planApplied, commitApplied } = retryCastle ? { names: ordinary } :
-      pinMenu(bot, ctx, facts, ordinary, preferred ? null : planStep, commitActive, commitStep)
+      metrics.measureDecision(bot, 'goal.pinCandidates', () =>
+        pinMenu(bot, ctx, facts, ordinary, preferred ? null : planStep, commitActive, commitStep))
     const why = retryCastle ? 'route-retry' : planApplied || commitApplied ? 'task-plan' : !prev ? 'start' : finished ? (status === 'done' ? 'step-done' : 'step-failed') : nightFarWalk ? 'night-far' : nightNearShelter ? 'night-near' : siteFarWalk ? 'site-far' : prepRelease ? 'prep-wait-bounded' : 'facts-changed'
     const gateFired = { chain: chainOwns, 'fetch-retry': fetchRetry, 'gate-opened': gateOpened, 'build-retry': buildRetry, 'site-retry': siteRetry, 'night-far': nightFarWalk, 'night-near': nightNearShelter }
     const force = forceName(bot, ctx, facts, prev, status, text, gateFired)
@@ -4282,7 +4307,7 @@ async function decide(bot, ctx, timing) {
     }
     if (workBrain && (planApplied || commitApplied)) stratExtra = { ...stratExtra, hardPin: 'task-plan' }
     const choice = retryCastle ? { step: 'castle', source: 'castle-route-retry', fsm: 'castle' } :
-      await chooseStep(ctx && ctx.brain, facts, names, ctx && ctx.home, stratExtra, ctx)
+      await chooseStep(ctx && ctx.brain, facts, names, ctx && ctx.home, stratExtra, ctx, bot)
     if (choice.source === 'jev-work-pending') return waits.idle(ctx, 'jev-work-pending', waits.DEFAULT_MS, 'jev-work-pending')
     if (preferred && ctx.taskPlanStep === preferred && choice.source !== 'night-rule') ctx.taskPlanStep = null
     if (planApplied || commitApplied) choice.source = 'task-plan'

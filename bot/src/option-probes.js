@@ -4,8 +4,13 @@
 // from "start it": probe(bot, ctx, facts, env) -> { feasible, why, cost, gain }
 // is pure (no applyChoice, no pathfinder call, no ctx writes, no new terrain
 // scans); start(bot, ctx, facts, env) is the executor with its own fresh
-// guard. goal.js fills the registry at load, so this leaf requires nothing.
+// guard. goal.js and castle fill the registry at load.
+const { startDecisionCall } = require('./metrics')
 const ROWS = []
+const TIMING_LABELS = new Map([
+  'supply-bank', 'supply-quarry', 'pick-craft', 'full-pack-bank',
+  'wall-access', 'departure', 'clear-blocker', 'relocate-stance',
+].map(id => [id, `optionProbe.${id}`]))
 
 function register(row) {
   const i = ROWS.findIndex(r => r.id === row.id)
@@ -17,7 +22,10 @@ function rows(tier) { return ROWS.filter(r => !tier || r.tier === tier) }
 
 function probeAll(bot, ctx, facts, env, tier) {
   return rows(tier).map(r => {
-    try { return { id: r.id, ...r.probe(bot, ctx, facts, env) } } catch (_) { return { id: r.id, feasible: false, why: 'probe-error' } }
+    const end = startDecisionCall(bot, TIMING_LABELS.get(r.id) ?? 'optionProbe')
+    try { return { id: r.id, ...r.probe(bot, ctx, facts, env) } } catch (_) {
+      return { id: r.id, feasible: false, why: 'probe-error' }
+    } finally { end?.() }
   })
 }
 
