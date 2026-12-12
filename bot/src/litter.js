@@ -80,15 +80,19 @@ function onBlockUpdate(bot, ctx, oldB, newB, now = Date.now()) {
     list.splice(at, 1) // dug or swapped: no longer ours
     return
   }
-  if (!newB || !SCAFFOLD.test(newB.name) || !isAir(oldB)) return
+  if (!newB || !isAir(oldB)) return
+  const lighthouse = !ctx.unstickRestore && ctx.step === 'castle' && castle.isLighthouse(ctx.castle?.blueprintVersion)
+  const attempt = ctx.recovery?.st?.access
+  const ownTowerPlace = lighthouse && attempt?.pending && attempt.name === newB.name && key(attempt.pos) === k
+  const towerAccess = lighthouse && (ownTowerPlace || reach.nearTarget(ctx, pos, now))
+  if (!SCAFFOLD.test(newB.name) && !(towerAccess && castle.isStone(newB.name))) return
   const feet = bot.entity && bot.entity.position
   if (!feet) return
   const dy = pos.y - Math.floor(feet.y)
   if (Math.abs(pos.x - Math.floor(feet.x)) > 1 || Math.abs(pos.z - Math.floor(feet.z)) > 1 || dy < -2 || dy > 0) return
-  // Placement proof: the bot holds (or still carries) that material. The
-  // feet-adjacency above plus this leaves a player's own block alone.
-  if (!carries(bot, newB.name)) return
-  const towerAccess = !ctx.unstickRestore && ctx.step === 'castle' && castle.isLighthouse(ctx.castle?.blueprintVersion) && reach.nearTarget(ctx, pos, now)
+  // The exact in-flight tower click still identifies its block when the
+  // final stack disappears from inventory before the block update.
+  if (!ownTowerPlace && !carries(bot, newB.name)) return
   const reason = towerAccess ? 'lighthouse-access' : tempReason(ctx)
   if (!reason || planned(ctx, pos, newB.name, reason)) return
   if (list.length >= MAX) list.shift()

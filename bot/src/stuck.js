@@ -279,7 +279,7 @@ function fire(bot, ctx, bp, by, goal, key) {
 function raise(bot, ctx, bp) {
   const by = ownerOf(ctx)
   const key = by !== 'no-displacement' && ctx.lastGoalKey ? ctx.lastGoalKey : 'ticker'
-  return fire(bot, ctx, bp, by, backstopGoal(bot) || keyCoords(ctx, bp), key)
+  return fire(bot, ctx, bp, by, backstopGoal(bot) || recover.lighthousePlacementGoal(bot, ctx) || keyCoords(ctx, bp), key)
 }
 
 // One-shot escape request: the ONLY way a behaviour give-up reaches the
