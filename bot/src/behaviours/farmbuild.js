@@ -27,7 +27,6 @@ const PROGRESS_LOG_MS = 30000
 // Crop cycle (qphv.2) on the built field.
 const CROP_EVERY_MS = 10 * 60 * 1000 // a far bot still revisits the field
 const CROP_LOG_MS = 10 * 60 * 1000
-const BREAD_KEEP = 4 // food recovery eats from the pack
 const HAY = 9 // wheat per hay_block
 const FIELD_NEAR = 10
 const CHEST_REACH = 3.5
@@ -36,6 +35,7 @@ const CROP_NAMES = new Set(['wheat', 'carrots', 'potatoes', 'beetroots'])
 const SEED_NAMES = ['wheat_seeds', 'carrot', 'potato', 'beetroot_seeds']
 const guarded = new WeakSet()
 const pen = require('./pen')
+const { BREAD_KEEP } = pen // food recovery eats from the pack (pen breeding reads it too)
 
 function viewOf(ctx, fb) {
   if (!fb.state) fb.state = {}
