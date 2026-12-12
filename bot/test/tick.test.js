@@ -68,6 +68,113 @@ function playerEntity(x) {
   return { id: 7, position: pos(x, 64, 0) }
 }
 
+describe('hostile cluster work hold', () => {
+  const { handleDeath, handleRespawn } = require('../src/index')
+  const danger = require('../src/danger')
+  const { goals } = require('mineflayer-pathfinder')
+  const cluster = (x) => Object.fromEntries([1, 2, 3, 4].map((id) => [id, {
+    id, name: 'skeleton', position: pos(x + 7, 64, id), isValid: true,
+  }]))
+
+  it('first clustered death cancels work and prevents a return even with no mobs visible after respawn', async (t) => {
+    let clock = Date.now()
+    t.mock.method(Date, 'now', () => clock)
+    const bot = mockBot()
+    const ticker = createTicker({ bot, brain: mockBrain({ action: 'idle', source: 'test' }), autonomous: true })
+    t.after(() => ticker.destroy())
+    ticker.work()
+    const ctx = bot._tickerCtx
+    ctx.adoptDone = true
+    bot.time = { timeOfDay: 6000 }
+    bot.entity.position = pos(40, 64, 0)
+    bot.entities = cluster(40)
+    await ticker.tick() // last live sighting has four hostiles
+    bot.entities = { 1: bot.entities[1] } // the others went away before the death packet
+    const dangerousGoal = new goals.GoalNear(41, 64, 0, 3)
+    bot.pathfinder.setGoal(dangerousGoal)
+    bot.health = 0
+    handleDeath(bot, ticker)
+    assert.equal(bot.pathfinder.goal, null, 'the old work goal cannot survive the first death')
+    assert.ok(danger.clusterAt(ctx, bot.entity.position))
+    bot.entity.position = pos(0, 64, 0)
+    bot.health = 20
+    bot.entities = {}
+    handleRespawn(bot, ticker)
+    bot.pathfinder.setGoal(dangerousGoal)
+    assert.equal(bot.pathfinder.goal, null, 'a stale work target in the unseen death area is held')
+    const safeGoal = new goals.GoalXZ(12, 0)
+    const choices = new goals.GoalCompositeAny([dangerousGoal, safeGoal])
+    bot.pathfinder.setGoal(choices)
+    assert.deepEqual(bot.pathfinder.goal.goals, [safeGoal], 'an unaffected work target remains available')
+    ctx.lead = { by: 'owner' }
+    bot.pathfinder.setGoal(dangerousGoal)
+    assert.equal(bot.pathfinder.goal, dangerousGoal, 'an explicit owner route retains control')
+    ctx.lead = null
+    bot.pathfinder.setGoal(dangerousGoal)
+    assert.equal(bot.pathfinder.goal, null)
+    ctx.lastGoalKey = 'held-work'
+    clock += 181_000
+    danger.clusterTick(bot, ctx, clock)
+    assert.equal(ctx.lastGoalKey, '', 'the work goal can be reissued after expiry')
+    bot.pathfinder.setGoal(dangerousGoal)
+    assert.equal(bot.pathfinder.goal, dangerousGoal)
+  })
+
+  it('low HP holds new work in a cluster and stop remains in control', async (t) => {
+    const bot = mockBot()
+    const ticker = createTicker({ bot, brain: mockBrain({ action: 'idle', source: 'test' }), autonomous: true })
+    t.after(() => ticker.destroy())
+    ticker.work()
+    bot._tickerCtx.adoptDone = true
+    bot.time = { timeOfDay: 6000 }
+    bot.entities = cluster(0)
+    for (const entity of Object.values(bot.entities)) entity.position.x += 3
+    bot.health = 4
+    const tick = await ticker.tick()
+    assert.equal(tick.decision.source, 'hostile-cluster')
+    assert.equal(tick.decision.action, 'idle')
+    assert.equal(bot._tickerCtx.wait.reason, 'hostile-cluster')
+    assert.ok(danger.clusterAt(bot._tickerCtx, bot.entity.position))
+    ticker.stop()
+    const stopped = await ticker.tick()
+    assert.notEqual(stopped.decision.source, 'hostile-cluster')
+    assert.equal(bot._tickerCtx.paused, true)
+  })
+
+  it('halts a moving autonomous target and guards native work without blocking survival movement', async () => {
+    const bot = mockBot()
+    const ctx = { work: true }
+    let forbid
+    bot.mine = async (names, count, opts) => { forbid = opts.forbid }
+    let builds = 0
+    bot.buildCells = async () => { builds++ }
+    const dangerPos = pos(0, 64, 0)
+    const safePos = pos(40, 64, 0)
+    bot.entity.position = dangerPos
+    assert.ok(danger.noteCluster(bot, ctx, 4, Date.now(), true))
+    await assert.rejects(bot.mine(['stone'], 1), /mine-stopped/)
+    bot.entity.position = safePos
+    await bot.mine(['stone'], 1, { forbid: (p) => p.x === 80 })
+    assert.equal(forbid(dangerPos), true)
+    assert.equal(forbid(safePos), false)
+    assert.equal(forbid(pos(80, 64, 0)), true, 'the caller’s own mine leash still applies')
+    const cells = [{ dx: 0, dy: 0, dz: 0, block: 'stone' }]
+    await assert.rejects(bot.buildCells('work', dangerPos, cells), /build-preempted/)
+    await bot.buildCells('work', safePos, cells)
+    assert.equal(builds, 1)
+
+    const target = { position: safePos }
+    const dynamic = new goals.GoalFollow(target, 2)
+    bot.pathfinder.setGoal(dynamic, true)
+    target.position = dangerPos
+    danger.clusterTick(bot, ctx, Date.now())
+    assert.equal(bot.pathfinder.goal, null)
+    danger.safetyWalk(ctx, () => bot.pathfinder.setGoal(dynamic, true))
+    danger.clusterTick(bot, ctx, Date.now())
+    assert.equal(bot.pathfinder.goal, dynamic, 'the survival executor retains its goal')
+  })
+})
+
 describe('ticker with no target', () => {
   it('never calls the brain, decides local-idle, stops once', async () => {
     const bot = mockBot()

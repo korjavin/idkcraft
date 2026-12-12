@@ -501,6 +501,13 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
   }
 
   function applyDecision(decision, target, state) {
+    if (SAFETY_ACTIONS.has(decision.action) || decision.action === 'stay') {
+      return dangerMod.safetyWalk(ctx, () => dispatchDecision(decision, target, state))
+    }
+    return dispatchDecision(decision, target, state)
+  }
+
+  function dispatchDecision(decision, target, state) {
     tickTiming?.enter('executor')
     if (decision.action === 'fight') require('./behaviours/share-retreat').pause(bot, ctx)
     const walk = ctx.fleetCastleWalk
@@ -612,10 +619,17 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
       const playerDefense = standalone && ctx.playerDefense && bot.entity?.position
       if (!target && !workAlone && !playerDefense) { unstick.suspend(bot, ctx); enclosed.suspendTemporaryEgress(bot, ctx); return await aloneTick() }
       const state = tickState(target)
-      const inventoryWalk = !shaftHeld && ctx.restPeekWalk && tickInventoryWalk(bot, ctx)
+      const observedAt = Date.now()
+      const newCluster = dangerMod.noteCluster(bot, ctx, state.nearby_hostiles, observedAt)
+      const cluster = dangerMod.clusterTick(bot, ctx, observedAt)
+      if (newCluster) {
+        if (cluster) stepMod.nextStepGen(ctx)
+        console.log('danger: hostile cluster hold armed at low health')
+      }
+      const inventoryWalk = !cluster && !shaftHeld && ctx.restPeekWalk && tickInventoryWalk(bot, ctx)
       if (inventoryWalk && !ctx.restPeekWalk) ctx.lastPathStatus = 'none'
-      const storageWalk = inventoryWalk || (!shaftHeld && capacityBankWalk(bot, ctx))
-      const guarded = reflexGuards(state, calledBrain, storageWalk, shaftHeld)
+      const storageWalk = inventoryWalk || (!cluster && !shaftHeld && capacityBankWalk(bot, ctx))
+      const guarded = reflexGuards(state, calledBrain, storageWalk, shaftHeld || !!cluster)
       if (guarded || shaftHeld || urgentFight(state)) castleQuarry.stopSupplyApproach(bot, ctx)
       if (ctx.fleetCastleWalk?.bedDeparture && (guarded || shaftHeld || urgentFight(state))) castleMod.stopStoneWalk(bot, ctx)
       if (guarded) { cancelCapacityBank(bot, ctx); deforest.pause(ctx); unstick.suspend(bot, ctx); enclosed.suspendTemporaryEgress(bot, ctx); return guarded }
@@ -632,6 +646,22 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
         if (!target && !workAlone) return await aloneTick()
       }
       if (shaftHeld && !shaftCombat(state)) return shaftTick(target, state, calledBrain)
+      if (cluster && !shaftHeld) {
+        cancelInventoryWalk(bot, ctx)
+        cancelCapacityBank(bot, ctx)
+        castleQuarry.stopSupplyApproach(bot, ctx)
+        unstick.suspend(bot, ctx)
+        enclosed.suspendTemporaryEgress(bot, ctx)
+        const cornered = state.hostile_distance <= (state.bot_health < 6 ? 2 : fightMod.SWING_RANGE)
+        if (!ctx.inShelter && cornered && urgentFight(state) && countItems(bot, (n) => n.endsWith('_sword')) > 0) {
+          const decision = { action: 'fight', sprint: false, source: 'hostile-cluster' }
+          applyDecision(decision, target, state)
+          return { decision, calledBrain }
+        }
+        if (!ctx.work) return holdCluster(cluster, calledBrain)
+        const threatened = !ctx.inShelter && state.hostile && state.hostile_distance <= 8
+        return await workTick(target, state, { action: 'idle', source: 'hostile-cluster' }, calledBrain, threatened, false, false, cluster)
+      }
       if (!shaftHeld && !storageWalk && !ctx.deforest && !urgentFight(state) &&
           require('./behaviours/tablespot').reclaimTable(bot, ctx)) {
         workTickFast = true
@@ -865,6 +895,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
       lastDecision = null
       lastStateKey = null
     }
+    if (state) dangerMod.noteCluster(bot, ctx, state.nearby_hostiles, Date.now())
     // Parked but not dead: a hissing creeper still moves the body
     // (fast ticks while fleeing, same as the nobody-online path).
     const fledParked = fleeReflex(bot, ctx, state)
@@ -976,6 +1007,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
     let idleState = null
     try {
       idleState = buildState(bot, null)
+      dangerMod.noteCluster(bot, ctx, idleState.nearby_hostiles, Date.now())
       if (meleeReflex(bot, ctx, idleState)) reflexFast = true
       eatReflex(bot, ctx, idleState)
     } catch (_) { /* facts best-effort */ }
@@ -1071,7 +1103,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
     try { fightMod.wearArmor(bot) } catch (_) { /* armor best-effort */ }
     // Safety preempts arbitration (and the lead order below): the brain
     // never sees creepers, so nothing else would move the body.
-    const fleeDist = fleeReflex(bot, ctx, state)
+    const fleeDist = dangerMod.safetyWalk(ctx, () => fleeReflex(bot, ctx, state))
     if (fleeDist !== false) {
       require('./behaviours/food-recovery').invalidate(ctx, true)
       const fleePlayerDist = typeof state.distance_to_player === 'number' ? state.distance_to_player.toFixed(1) : 'none'
@@ -1080,14 +1112,14 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
     }
     // Drowning owns the body over every order (0u9): a dig 3 blocks down
     // still kills when the vein sits under a lake.
-    if (breathReflex(bot, ctx)) {
+    if (dangerMod.safetyWalk(ctx, () => breathReflex(bot, ctx))) {
       require('./behaviours/food-recovery').invalidate(ctx, true)
       const breathPlayerDist = typeof state.distance_to_player === 'number' ? state.distance_to_player.toFixed(1) : 'none'
       console.log(`decision source=reflex action=breath dist=${breathPlayerDist} ${pathSuffix()}`)
       return { decision: { action: 'breath', sprint: false, source: 'reflex' }, calledBrain }
     }
     // Stranded on its own pillar for 5 min (h0lo.53): get down by any means.
-    if (stranded.tick(bot, ctx)) {
+    if (dangerMod.safetyWalk(ctx, () => stranded.tick(bot, ctx))) {
       console.log(`decision source=reflex action=stranded dist=none ${pathSuffix()}`)
       return { decision: { action: 'stranded', sprint: false, source: 'reflex' }, calledBrain }
     }
@@ -1425,7 +1457,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
     }
   }
 
-  async function workTick(target, state, decision, calledBrain, underFire, nightGraceHold, shaftHeld) {
+  async function workTick(target, state, decision, calledBrain, underFire, nightGraceHold, shaftHeld, cluster = null) {
     // Retreat chain (1tj): a vetoed follow at low health with a hostile
     // on the bot means the FSM idles and the bot dies standing (gat).
     // 0ay extends it to taking fire from an unreachable hostile (the
@@ -1489,6 +1521,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
     if (bankWindowInFlight() && !ctx.capacityBank) {
       return { decision: waits.idle(ctx, 'bank-window', undefined, 'bank-window'), calledBrain }
     }
+    if (cluster && goal.timeWord(bot) === 'day' && !ctx.inShelter) return holdCluster(cluster, calledBrain)
     decision = await goal.decide(bot, ctx, tickTiming)
     if (ctx.paused || !ctx.work) {
       // 'stop' (or a mode change) landed during the goal await: same
@@ -1496,6 +1529,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
       stopOnce()
       return { decision: waits.idle(ctx, ctx.paused ? 'paused' : 'mode-change', undefined, 'local-idle'), calledBrain }
     }
+    if (cluster && !SAFETY_ACTIONS.has(decision.action) && decision.action !== 'stay') return holdCluster(cluster, calledBrain)
     // Night grace holds only for night steps (lph3 revmux 01): with no
     // home (and no castle) the work block picks a day step — working
     // the dark with fight suppressed for 60 s. Fall back to the
@@ -1593,6 +1627,19 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
     // survived into rest, then held and pillar was never asked).
     if (!ctx.paused && ctx.work) ctx.retreat = null
     return { decision, calledBrain }
+  }
+
+  function holdCluster(cluster, calledBrain) {
+    require('./behaviours/food-recovery').invalidate(ctx, true)
+    if (bot.pathfinder?.goal) bot.pathfinder.setGoal(null)
+    stopOnce()
+    const t = Date.now()
+    if (!cluster.gearedAt || t - cluster.gearedAt >= IDLE_LOG_MS) {
+      cluster.gearedAt = t
+      fightMod.equipGear(bot)
+      console.log('danger: holding work inside a hostile cluster')
+    }
+    return { decision: waits.idle(ctx, 'hostile-cluster', cluster.until - t, 'hostile-cluster'), calledBrain }
   }
 
   // Order methods (setFollow/setBring/...) live in orders.js; the box shares
@@ -2190,6 +2237,7 @@ function handleDeath(bot, ticker) {
   // stale GoalXZ re-paths the same swim.
   try {
     const ctx = bot && bot._tickerCtx
+    if (dangerMod.noteCluster(bot, ctx, snapHostiles(bot).count, Date.now(), true)) console.log('danger: hostile cluster hold armed at death')
     if (dangerMod.markWaterDeath(bot, ctx)) { console.log('danger: water death marked'); exploreMod.dropDeadLeg(ctx) }
     // neuc.65.6: a dry, hostile-free death is a fall — the small disc keeps
     // the next life's paths off the drop (prod v2: ten at one doorstep).

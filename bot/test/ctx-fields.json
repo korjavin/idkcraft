@@ -1873,6 +1873,7 @@
       "src/behaviours/stockpile.js",
       "src/behaviours/util.js",
       "src/castle-quarry.js",
+      "src/danger.js",
       "src/goal.js",
       "src/index.js",
       "src/orders.js",
