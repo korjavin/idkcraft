@@ -454,7 +454,7 @@ function breedFetch(bot, ctx, fb, p, c, now) {
 // the leashed flag: truth is the lead count and the animal's distance.
 const LEAD_REACH = 2.5
 const LEAD_KEEP = 6 // pacing: wait for the animal past this
-const LEAD_SNAP = 10 // a leash snaps past this
+const LEAD_SNAP = 12 // a leash snaps past this (Java 26)
 const LEAD_TRIES = 2
 const LEAD_RECOVER_MS = 20000
 
@@ -464,9 +464,13 @@ function leadPick(bot, fb, now) {
   const g = gatePos(fb)
   let best = null
   let bestD = Infinity
-  for (const e of Object.values(bot.entities || {})) {
+  const all = Object.values(bot.entities || {})
+  // never take an animal off a player's fence tether (v2 sees no leash flag: a knot nearby is the sign)
+  const knots = all.filter((e) => e && e.position && (e.name === 'leash_knot' || e.name === 'lead_knot'))
+  for (const e of all) {
     if (!e || !e.position || e.isValid === false || !FOODS[e.name] || inside(fb, e.position)) continue
     if (p.leadStruck && p.leadStruck[e.id] > now) continue
+    if (knots.some((k) => k.position.distanceTo(e.position) <= LEAD_SNAP)) continue
     if (!(p.struck && p.struck[e.id] > now) && foodFor(bot, e.name)) continue
     const d = Math.hypot(e.position.x - g.x - 0.5, e.position.z - g.z - 0.5)
     if (d <= LURE_RADIUS && d < bestD) { best = e; bestD = d }
@@ -526,13 +530,17 @@ function leadStep(bot, ctx, fb, p, now) {
   const leads = countOf(bot, 'lead')
   if (ep.phase === 'recover') {
     if (leads < ep.leads0 && now - ep.recoverAt <= LEAD_RECOVER_MS) return true
-    if (leads < ep.leads0) console.log(`pen lead lost species=${ep.name}`)
+    if (leads < ep.leads0) { // the release may not have landed either: no success chat
+      console.log(`pen lead lost species=${ep.name}`)
+      ep.in = false
+    }
     ep.phase = 'exit'
     return true
   }
   if (ep.pending) {
     const r = feedSettled(bot, ep.pending)
-    if (r === 'wait') return true
+    // a miss with the RPC still open is no verdict: wait for it (bounded) before a retry could detach
+    if (r === 'wait' || (r === 'miss' && !ep.pending.done && now - ep.pending.at < 2 * FEED_SETTLE_MS)) return true
     ep.pending = null
     if (r === 'consumed') {
       ep.attached = true
@@ -548,6 +556,12 @@ function leadStep(bot, ctx, fb, p, now) {
   const me = bot.entity.position
   const far = me.distanceTo(t.position)
   if (ep.phase === 'approach') {
+    if (ep.tries && leads < ep.leads0) { // a late attach: the count dropped after the miss
+      ep.attached = true
+      ep.phase = 'walk'
+      console.log(`pen lead attach species=${ep.name}`)
+      return true
+    }
     if (leads < 1) { ep.phase = 'exit'; return true }
     const w = far <= LEAD_REACH ? false : walk(bot, fb, `pen-lead-approach-${ep.id}-${t.position.floored()}`, t.position.floored(), LEAD_REACH, 1)
     if (w === 'stuck') return leadDrop(bot, ctx, fb, ep, 'no-path', t, now)

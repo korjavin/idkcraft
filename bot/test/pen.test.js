@@ -293,6 +293,13 @@ describe('pen lead fallback (qphv.10)', () => {
     assert.deepEqual(bot.chats, ['on my own: led a cow to the pen'])
   })
 
+  it('an animal tied to a fence knot is never led off (Codex)', () => {
+    const bot = mk({ items: [['lead', 1]] })
+    animal(bot, 3, 'cow', 12.5, -10.5)
+    bot.entities[9] = { id: 9, name: 'leash_knot', position: new Vec3(13.5, 64, -9.5) }
+    assert.equal(pen.ready(bot, fb0()), false)
+  })
+
   it('no food for the animal at all + a lead: the same route', async () => {
     const inv = [['lead', 1]]
     const bot = mk({ items: inv })
