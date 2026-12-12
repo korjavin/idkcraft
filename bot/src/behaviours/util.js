@@ -797,7 +797,13 @@ function trackPlaced(bot, ctx) {
   bot.placeBlock = async (ref, face, opts) => {
     const name = bot.heldItem?.name
     const dimension = process.env.BOT_BODY === 'baritone' && (name === 'composter' || name === 'chest') && bot.game?.dimension
-    const out = await orig(ref, face, opts)
+    let out
+    if (opts?.forceLook === 'ignore' && typeof opts.canPlace === 'function' && process.env.BOT_BODY !== 'baritone') {
+      // An already aimed Mineflayer placement can check its lease and
+      // target immediately before the click without another await for look.
+      if (!opts.canPlace()) throw Object.assign(new Error('placement superseded'), { code: 'STALE_INTERACTION' })
+      out = await bot._placeBlockWithOptions(ref, face, { forceLook: 'ignore', swingArm: 'right' })
+    } else out = await orig(ref, face, opts)
     try {
       const rp = ref && ref.position
       if (rp && face && typeof face.x === 'number' && ctx) {

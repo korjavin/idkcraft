@@ -10,10 +10,12 @@
 // (by/key) derives from the live goal key.
 const { goals } = require('mineflayer-pathfinder')
 const recover = require('./behaviours/recover')
+const { findBankStep } = require('./behaviours/bank-step')
 const { issueGoal } = require('./behaviours/util')
 
 const MOVE_TOLERANCE = 0.5 // the single displacement tolerance, every stall budget
 const STUCK_RESETS_ENTRY = 2 // fast entry: 'stuck' resets with no displacement
+const BANK_STILLS_ENTRY = 5 // a known bank escape does not need the full slow-stall window
 const PLACE_ERRORS_ENTRY = 3 // fast entry: consecutive place_error resets
 // Sustained tower spam (vmzq.47): consecutive place_error resets with no
 // progress are active failing, not parked idleness — a parked executor
@@ -460,7 +462,9 @@ function update(bot, ctx) {
         const fast = (moving && fastKey(ctx) && (ctx.jumpCooldown || 0) <= 0 &&
           ((ctx.stuckResets || 0) >= STUCK_RESETS_ENTRY || (ctx.placeErrors || 0) >= PLACE_ERRORS_ENTRY)) || spam ||
           (ctx.buriedStills || 0) >= BURIED_STILLS_ENTRY
-        if (fast || ctx.stuckTicks >= recover.STUCK_TICKS_ENTRY) {
+        const bankStep = ctx.stuckTicks >= BANK_STILLS_ENTRY && bot.entity?.isInWater === true && !recover.recoverBanned(ctx, 'bank_step') &&
+          findBankStep(bot, ctx, backstopGoal(bot))
+        if (fast || bankStep || ctx.stuckTicks >= recover.STUCK_TICKS_ENTRY) {
           ctx.stuckState = raise(bot, ctx, bp) ? 'STUCK' : 'SUSPECT'
         }
       }
