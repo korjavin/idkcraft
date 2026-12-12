@@ -230,7 +230,9 @@ function numericProgress(ctx, kind, done, total, state) {
   try {
     const st = kind === 'castle' && ctx && ctx.castle
     if (st && st.phase === 'complete' && st.site) {
-      const n = require('./castle').absPlan(st.site, st.rot, st.blueprintVersion).cells.length
+      const b = require('./castle')
+      // the castle.js progress() gauge: placement cells plus moat digs (no keep-clear air)
+      const n = b.absPlan(st.site, st.rot, st.blueprintVersion).cells.filter((c) => b.isPlaceTarget(c.kind) || c.kind === 'dig').length
       if (n > 0) return { done: n, total: n }
     }
   } catch (_) { /* no plan: unknown */ }

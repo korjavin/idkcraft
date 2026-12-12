@@ -198,9 +198,9 @@ describe('generic stall clock (8hpy)', () => {
 
   it('h0lo.91: a restored complete castle reports N/N progress, not 0/0', () => {
     const pc = require('../src/plan-context')
-    const ctx = { castle: { site: { x: 0, y: 64, z: 0 }, rot: 0, phase: 'complete' } }
+    const ctx = { castle: { site: { x: 0, y: 64, z: 0 }, rot: 0, blueprintVersion: 2, phase: 'complete' } }
     const p = pc.numericProgress(ctx, 'castle', undefined, undefined, {})
-    assert.ok(p && p.total > 0 && p.done === p.total, JSON.stringify(p))
+    assert.deepEqual(p, { done: 2048, total: 2048 }) // the v2 gauge total, keep-clear air excluded
   })
 
   it('no long silence after max rounds: rotation over untried, brief backoff only once all were tried', async () => {
