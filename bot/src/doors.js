@@ -549,6 +549,7 @@ module.exports = {
   doorShutFast,
   holdGate,
   releaseGate,
+  held,
   stampReady,
   isDoorName,
   isHandDoor,

@@ -627,7 +627,7 @@ function handleChat(bot, ticker, username, message, senderUuid) {
     const fb = ctx.farmBuild
     if (fb && fb.site) {
       const p = require('./behaviours/build').houseProgress(bot, { ...fb, kind: 'farm' })
-      bot.chat(`farm at ${fb.site.x} ${fb.site.y} ${fb.site.z}: ${fb.built ? 'built' : `${p.done}/${p.total}`}`)
+      bot.chat(`farm at ${fb.site.x} ${fb.site.y} ${fb.site.z}: ${fb.built ? `built${require('./behaviours/farmbuild').upkeepStatus(bot, fb)}` : `${p.done}/${p.total}`}`)
       if (fb.built) return
     } else bot.chat('building a farm')
     ctx.farmBuild = { ...(fb || {}), ordered: true }
