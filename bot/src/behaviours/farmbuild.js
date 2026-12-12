@@ -170,6 +170,11 @@ function dwellGap(bot, view, fb, plan, idx) {
   const now = Date.now()
   const dt = fb.dwellTick ? Math.max(0, Math.min(now - fb.dwellTick, 5000)) : 0
   fb.dwellTick = now
+  // A later repair of a placed fence gets its own budget. A skipped
+  // fence still accumulates dwell across attempts.
+  const prev = fb.dwellFence
+  if (prev && build.cellDone(bot, fb, prev)) delete fb.dwell[cellKey(fb, prev)]
+  if (prev) delete fb.dwellFence
   if (idx < 0) return idx
   const c = plan[idx]
   const me = bot.entity && bot.entity.position
@@ -181,7 +186,8 @@ function dwellGap(bot, view, fb, plan, idx) {
   const key = cellKey(fb, c)
   // Baritone can report a reached goal every tick while the same fence stays
   // unplaced. Move to the next cell sooner; ringRetry revisits these gaps.
-  const limit = process.env.BOT_BODY === 'baritone' && c.kind === 'fence' ? 20000 : DWELL_GAP_MS
+  if (process.env.BOT_BODY === 'baritone' && c.kind === 'fence') fb.dwellFence = c
+  const limit = fb.dwellFence ? 20000 : DWELL_GAP_MS
   if ((dwell[key] = (dwell[key] || 0) + dt) <= limit) return idx
   delete dwell[key]
   gapCell(view, fb, idx, 'dwell')
@@ -621,7 +627,10 @@ function cropTick(bot, ctx, fb) {
     console.log(`farm crop walk stuck dist=${Math.round(Math.hypot(bp.x - center.x, bp.z - center.z))}`)
     if (process.env.BOT_BODY === 'baritone') {
       const stands = st ? [...missed.filter((s) => s !== st), st] : missed
-      fb.fieldMiss = { stands, until: now + CROP_EVERY_MS }
+      // Four failed trips (one per side, or unread terrain): retry on
+      // the hourly upkeep cadence unless another job brings us close.
+      const trips = (fb.fieldMiss?.trips || 0) + 1
+      fb.fieldMiss = { stands, trips, until: now + (trips >= 4 ? RING_RETRY_MS : CROP_EVERY_MS) }
     }
     stepFailed(ctx, 'cannot-reach-field')
     return
@@ -650,10 +659,11 @@ function feasible(facts, bot, ctx) {
     // h0lo.61: an unhydrated field has no crop cycle: only repairs and the hourly water retry
     if (dry(fb)) { try { return Date.now() >= (fb.dryRetryAt || 0) || loadedOwed(bot, fb) >= 0 } catch (_) { return false } }
     const now = Date.now()
-    if (fieldHeld(bot, fb, now)) return loadedOwed(bot, fb) >= 0
-    if (now - (fb.cropAt || 0) >= CROP_EVERY_MS) return true
+    const held = fieldHeld(bot, fb, now)
+    if (!held && now - (fb.cropAt || 0) >= CROP_EVERY_MS) return true
     try {
-      if (loadedOwed(bot, fb, viewOf(ctx, fb)) >= 0) return true
+      if (loadedOwed(bot, fb) >= 0) return true
+      if (held) return false
       const s = fieldScan(bot, fb)
       if (s.mature > 0) return true
       if (s.empty <= 0) return false

@@ -21,9 +21,11 @@ function fixture(t) {
     entity: { position: new Vec3(-50, site.y, 0) },
     inventory: { items: () => [{ name: 'wheat_seeds', count: 1 }, { name: 'oak_fence', count: 4 }] },
     pathfinder: { setGoal: (g) => goals.push(g), isMoving: () => false },
-    // Only the two approaches beside the field are loaded.
+    // Only the four approaches beside the field are loaded.
     blockAt(p) {
-      if (p.z !== WATER.dz || ![FIELD.x0 - 1, FIELD.x1 + 1].includes(p.x)) return null
+      const side = p.z === WATER.dz && [FIELD.x0 - 1, FIELD.x1 + 1].includes(p.x)
+      const end = p.x === WATER.dx && [FIELD.z0 - 1, FIELD.z1 + 1].includes(p.z)
+      if (!side && !end) return null
       return p.y < site.y ? { name: 'grass_block', boundingBox: 'block' } : { name: 'air', boundingBox: 'empty' }
     },
   }
@@ -49,6 +51,23 @@ it('h0lo.100: a failed approach yields to gathering, then retries from another s
   ctx.stepStatus = 'running'
   farmbuild(bot, ctx)
   assert.deepEqual(goals.map((g) => g.x), [FIELD.x0 - 1, FIELD.x1 + 1])
+  for (let trip = 2; trip <= 4; trip++) {
+    t.mock.timers.tick(61000)
+    farmbuild(bot, ctx)
+    assert.equal(failReason(ctx.stepStatus), 'cannot-reach-field')
+    t.mock.timers.tick(600000)
+    if (trip === 4) {
+      assert.equal(MENU.farmbuild.feasible(facts, bot, ctx), false)
+      t.mock.timers.tick(3000000)
+    }
+    assert.equal(MENU.farmbuild.feasible(facts, bot, ctx), true)
+    ctx.stepStatus = 'running'
+    farmbuild(bot, ctx)
+  }
+  assert.deepEqual(goals.map((g) => [g.x, g.z]), [
+    [FIELD.x0 - 1, WATER.dz], [FIELD.x1 + 1, WATER.dz],
+    [WATER.dx, FIELD.z0 - 1], [WATER.dx, FIELD.z1 + 1], [FIELD.x0 - 1, WATER.dz],
+  ])
 })
 
 it('h0lo.100: a stalled fence gives way to the next loaded repair', (t) => {
