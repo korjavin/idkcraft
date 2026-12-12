@@ -7,6 +7,8 @@ const { Vec3 } = require('vec3')
 const { installLook } = require('../src/bridge/look')
 const farm = require('../src/behaviours/farm')
 const reforest = require('../src/behaviours/reforest')
+const { depositPlan } = require('../src/behaviours/stockpile')
+const { MENU } = require('../src/goal')
 
 // Use the real bridge/look.js dispatch guard. Inventory slots mirror
 // bridge/inventory.js makeItem and blockUpdate follows bridge/chunks.js.
@@ -18,7 +20,7 @@ function fixture(t, step = 'farm') {
   const ctx = { step, work: true, stepGen: 1, stepStatus: 'running', body: { owner: 'work' }, lastGoalKey: 'plant', gather: {} }
   const seed = { name: tree ? 'oak_sapling' : 'wheat_seeds', count: 4, slot: 36 }
   const meal = { name: 'bone_meal', count: 8, slot: 37, hasCustomComponents: false }
-  const at = new Vec3(2, 1, 0)
+  const at = new Vec3(step === 'reforest' ? 10 : 2, 1, 0)
   const soil = at.offset(0, -1, 0)
   const cells = new Map()
   const bot = new EventEmitter()
@@ -36,7 +38,8 @@ function fixture(t, step = 'farm') {
   Object.assign(bot, {
     Vec3, blockAt, canSeeBlock: () => true, world: { getColumnAt: () => column },
     entity: { position: new Vec3(0, 1, 0), onGround: true }, game: { dimension: 'overworld' },
-    pathfinder: { isMoving: () => false }, inventory: { items: () => [seed, meal], emptySlotCount: () => 10 },
+    pathfinder: { isMoving: () => false, setGoal(goal) { this.goal = goal } },
+    inventory: { items: () => [seed, meal], emptySlotCount: () => 10 },
     registry: { blocksByName: { farmland: { id: 1 } } },
     findBlocks: ({ matching }) => matching.includes(1) ? [soil, soil.offset(0, 0, 1)] : [],
     equip: async item => { bot.heldItem = item; if (item === meal) bot.onMealEquip?.() },
@@ -63,6 +66,11 @@ function fixture(t, step = 'farm') {
 
 test('one boost across consecutive plantings, even when the first reply arrives before the seed update', async t => {
   const { bot, ctx, at, set, seed, meal, calls } = fixture(t)
+  meal.count = 9
+  const plan = depositPlan(bot, ctx)
+  assert.deepEqual(plan, [{ name: 'bone_meal', count: 1 }])
+  meal.count -= plan[0].count
+  assert.equal(MENU.farm.feasible({ time: 'day' }, bot, ctx), true)
   bot.onPlant = () => { set(at, 'wheat'); setImmediate(() => seed.count--) }
   await farm(bot, ctx)
   assert.equal(bot.blockAt(at).getProperties().age, 3)
@@ -95,15 +103,41 @@ test('stump planting consumes a single meal even with no visible growth', async 
   assert.ok(logs.mock.calls.some(c => /consumed=true growth=false/.test(c.arguments[0])))
 })
 
-test('grove flight releases placement and continues picking', async t => {
-  const { bot, ctx, at, meal } = fixture(t, 'reforest')
-  ctx.reforest = { phase: 'plant-place', spot: at, plantKey: ctx.lastGoalKey }
+test('ordinary reforest picks a bare grove spot, spends retained meal and resumes planting', async t => {
+  const { bot, ctx, at, meal, seed } = fixture(t, 'reforest')
+  assert.deepEqual(depositPlan(bot, ctx), [])
+  ctx.grove = { center: at, spots: [at] }
+  assert.equal(MENU.reforest.feasible({ time: 'day' }, bot, ctx), true)
+  reforest(bot, ctx) // no leaves, switch to planting
+  reforest(bot, ctx) // pick the bare spot
+  reforest(bot, ctx) // issue the walk
+  assert.ok(bot.pathfinder.goal)
+  bot.entity.position = at.offset(-2, 0, 0)
+  reforest(bot, ctx) // arrive
   reforest(bot, ctx)
   await new Promise(resolve => setImmediate(resolve))
   assert.equal(meal.count, 7)
+  assert.equal(seed.count, 3)
   assert.equal(ctx.reforest.phase, 'plant-pick')
   assert.equal(ctx.reforest.planted, 1)
   assert.equal(ctx.placeInFlight, false)
+  reforest(bot, ctx)
+  assert.equal(ctx.stepStatus, 'done')
+})
+
+test('retained meal alone cannot start a job on existing crops or saplings', t => {
+  for (const step of ['farm', 'reforest']) {
+    const { bot, ctx, at, set, calls } = fixture(t, step)
+    if (step === 'farm') {
+      set(at, 'wheat')
+      set(at.offset(0, 0, 1), 'wheat')
+    } else {
+      ctx.grove = { center: at, spots: [at] }
+      set(at, 'oak_sapling')
+    }
+    assert.equal(MENU[step].feasible({ time: 'day' }, bot, ctx), false)
+    assert.deepEqual(calls, [])
+  }
 })
 
 test('skip blocked tree growth without failing placement', async t => {
