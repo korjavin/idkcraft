@@ -428,15 +428,16 @@ const CASTLE_WOOD_NEEDS = new Map([
   ['planks', 'planks'], ['frame', 'log'], ['door', 'door'], ['fence', 'fence'], ['gate', 'fence_gate'],
 ])
 
-// Match the finished items castlefetch accepts, including its exclusions for
-// iron doors and nether brick fences. Get the live variants from the registry.
+// Use castlefetch's finished items for each family. Restrict its door list
+// to plank-based variants so a copper recipe cannot win the wood search.
 function woodNeedNames(bot, item) {
   const wood = [...CASTLE_WOOD_NEEDS].find(([, alias]) => alias === item)
   if (!wood) return null
   const [kind] = wood
   const cf = require('./behaviours/castlefetch')
   const names = kind === 'frame' ? cf.chestNames(bot, kind)[0] : cf.craftNames(bot, kind)
-  return names?.length ? names : null
+  const variants = kind === 'door' ? names.filter((n) => bot.registry?.itemsByName?.[n.replace(/_door$/, '_planks')]) : names
+  return variants?.length ? variants : null
 }
 
 // Wood needs keep the same identity as the available wood changes. Other

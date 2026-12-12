@@ -840,6 +840,29 @@ describe('chooser JEV-first tier', () => {
     }
   })
 
+  it('accepts wooden fittings from the LLM fallback and looks for any logs', async () => {
+    for (const [kind, item] of [['door', 'door'], ['fence', 'fence'], ['gate', 'fence_gate']]) {
+      const { bot, ctx, ticker } = torchCastle()
+      bot.registry = require('minecraft-data')('26.1.2')
+      const { Recipe } = require('prismarine-recipe')(bot.registry)
+      bot.recipesAll = (id, metadata) => Recipe.find(id, metadata)
+      ctx.castleWord = { kind, left: 1 }
+      bot.health = 4
+      jevAns = () => ({ choice: `need_${item}`, confidence: 0.1 })
+      answer = JSON.stringify({ plan: [{ step: 'need', item, count: 1 }] })
+      llmOrders.ask(bot, ctx, { text: 'choose work: castle-stalled', by: 'self', ticker, explicit: false, choose: { regime: 'castle-stalled', trigger: 'idle' } })
+      await flush()
+      assert.equal(ctx.llmOrder?.bringGoal.item, item)
+      llmOrders.tick(bot, ctx, Date.now())
+      assert.equal(ctx.bring?.name, 'logs', JSON.stringify(logs))
+      assert.equal(ctx.bring?.parent.name, item)
+      const gathered = ctx.bring.want
+      bot.inventory.items = () => [{ name: 'spruce_log', count: gathered }]
+      require('../src/behaviours/bringitem').resumeSub(bot, ctx, ctx.bring)
+      assert.equal(ctx.bring?.craftTarget, `spruce_${item}`)
+    }
+  })
+
   it('hunts any logs when the pack has no wood for the planks need', async () => {
     const { bot, ctx, ticker } = torchCastle()
     bot.registry = require('minecraft-data')('26.1.2')
