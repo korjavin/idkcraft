@@ -23,6 +23,7 @@ const { countItems } = require('../perception')
 const { stepDone, stepFailed, stepGen, isFinished, chatStep } = require('../step')
 const { say, clearGoal, issueGoal, botPos, denyReason } = require('./util')
 const bring = require('./bringbase')
+const { plantAndFeed } = require('./fertilize')
 
 const FARM_RADIUS = 24 // body-anchored work radius, like reforest's 32
 const ORDER_RADIUS = 64 // an owner's farm order looks as far as workReady does
@@ -599,7 +600,8 @@ async function run(bot, ctx) {
                 }
               }
               if (soil && isFarmland(soil)) {
-                await bot.activateBlock(soil)
+                if (process.env.BOT_BODY === 'baritone' && !await equipHeld(bot, seed)) return
+                await plantAndFeed(bot, ctx, gen, soil, seed, () => bot.activateBlock(soil))
                 f.planted = (f.planted | 0) + 1
                 try { console.log(`farm plant ${seed} at ${r.x},${r.y},${r.z}`) } catch (_) { /* log best-effort */ }
               }
@@ -626,7 +628,7 @@ async function run(bot, ctx) {
             let soil = null
             try { soil = bot.blockAt(new Vec3(fl.x, fl.y, fl.z)) } catch (_) { soil = null }
             if (soil && isFarmland(soil)) {
-              await bot.activateBlock(soil)
+              await plantAndFeed(bot, ctx, gen, soil, seed, () => bot.activateBlock(soil))
               f.planted = (f.planted | 0) + 1
               try { console.log(`farm plant ${seed} at ${fl.x},${fl.y},${fl.z}`) } catch (_) { /* log best-effort */ }
               return

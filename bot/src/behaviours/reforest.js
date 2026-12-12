@@ -26,7 +26,8 @@ const { Vec3 } = require('vec3')
 const bring = require('./bringbase') //oqul.14: progressed() displacement check lives in the leaf
 const harvest = require('./harvest') // qfus: shared harvest predicates live in the leaf
 const { capacitySlots, ordinaryStorageWork, slotReserved } = require('./packroom')
-const { stepDone, stepFailed } = require('../step')
+const { stepDone, stepFailed, stepGen, isFinished } = require('../step')
+const { plantAndFeed } = require('./fertilize')
 const { say, clearGoal, issueGoal, botPos, denyReason, protectedReason, inHouseFootprint } = require('./util')
 const { countItems } = require('../perception')
 
@@ -145,6 +146,7 @@ function cellNameAt(bot, x, y, z) {
 // cell reads back as the planted sapling.
 const STUMP_OFFS = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]
 async function replantStump(bot, ctx, stump, ownerKey) {
+  const gen = stepGen(ctx)
   try {
     if (!stump || typeof stump.x !== 'number' || typeof stump.y !== 'number' || typeof stump.z !== 'number') return false
     if (!isDayBot(bot)) return false
@@ -167,7 +169,7 @@ async function replantStump(bot, ctx, stump, ownerKey) {
         let soil = null
         try { soil = bot.blockAt && bot.blockAt(new Vec3(x, by - 1, z)) } catch (_) { soil = null }
         if (!soil || !soil.position) continue
-        await bot.placeBlock(soil, new Vec3(0, 1, 0))
+        await plantAndFeed(bot, ctx, gen, soil, sapling.name, () => bot.placeBlock(soil, new Vec3(0, 1, 0)))
         let landed = null
         try { landed = bot.blockAt && bot.blockAt(new Vec3(x, by, z)) } catch (_) { landed = null }
         return !!(landed && landed.name === sapling.name)
@@ -633,7 +635,7 @@ function skipNoStrike(ctx, r, p) {
 
 function reforest(bot, ctx, target, state) {
   try {
-    if (ctx?.stepStatus && ctx.stepStatus !== 'running') return
+    if (isFinished(ctx?.stepStatus)) return
   } catch (_) { /* status unreadable: run */ }
   if (!ctx.reforest) {
     let saplings0 = 0
@@ -1033,6 +1035,7 @@ function reforest(bot, ctx, target, state) {
     r.plantInFlight = true
     ctx.placeInFlight = true
     const had = r.planted || 0
+    const gen = stepGen(ctx)
     const run = async () => {
       try {
         await bot.equip(sapling, 'hand')
@@ -1042,7 +1045,7 @@ function reforest(bot, ctx, target, state) {
         // feetClear wrapper (util.js installPlaceTiming).
         if ((ctx && ctx.lastGoalKey) !== key) return
         if (!plantSpotOk(bot, ctx, s.x, s.y, s.z)) return
-        await bot.placeBlock(soilRef, new Vec3(0, 1, 0))
+        await plantAndFeed(bot, ctx, gen, soilRef, sapling.name, () => bot.placeBlock(soilRef, new Vec3(0, 1, 0)))
         // Honest accounting: the cell must read back as the sapling, or
         // the attempt counts as a refusal, never a planting.
         let landed = null
