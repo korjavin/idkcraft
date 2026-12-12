@@ -5,7 +5,7 @@
 const { describe, it, beforeEach, afterEach } = require('node:test')
 const assert = require('node:assert/strict')
 const { Vec3 } = require('vec3')
-const { RETREAT_ORDER, feasibleRetreat, chooseRetreat, retreat, pillar } = require('../src/behaviours/retreat')
+const { RETREAT_ORDER, feasibleRetreat, chooseRetreat, retreat, pillar, latchedAction } = require('../src/behaviours/retreat')
 const { hybridBrain } = require('../src/brain')
 const { createTicker, BEHAVIOURS } = require('../src/index')
 
@@ -259,6 +259,67 @@ describe('retreat chain', () => {
     assert.equal(r.action, 'retreat') // pillar excluded, retreat the only option: no ask
     assert.equal(brain.calls.length, 0)
   })
+
+  it('dispatches the home alternative after a pillar finishes under the same threat', async () => {
+    const bot = fieldBot({ items: [{ name: 'dirt', count: 5 }], entities: { 1: zombie(1, 7.2, 64, 0.5) } })
+    const ctx = freshCtx({ site: { x: -7, y: 64, z: 0 }, built: true })
+    const state = { ...STATE, hostile_distance: 6.7 }
+    const brain = askBrain(['pillar'])
+    assert.equal((await chooseRetreat(brain, bot, ctx, state)).action, 'pillar')
+    ctx.recovery.st = { phase: 'place', placed: true, startFloor: 63 }
+    BEHAVIOURS.pillar(bot, ctx)
+    assert.equal(ctx.stepStatus, 'done')
+    assert.equal(ctx.recovery, null)
+    assert.equal(latchedAction(ctx), null)
+
+    for (let tick = 0; tick < 20; tick++) {
+      const decision = await chooseRetreat(brain, bot, ctx, state)
+      assert.equal(decision?.action, 'gohome')
+      BEHAVIOURS[decision.action](bot, ctx, null, state)
+    }
+    assert.ok(bot.calls.goals.some(Boolean), 'the next leg actually issues a walk')
+  })
+
+  it('holds a starting or running owned pillar and starts a fresh one if it is still the only escape', async () => {
+    const bot = fieldBot({ items: [{ name: 'dirt', count: 5 }] })
+    const ctx = freshCtx()
+    const state = { ...STATE, hostile_distance: 6.7 }
+    assert.equal((await chooseRetreat(null, bot, ctx, state)).action, 'pillar')
+    const first = ctx.recovery
+    for (const status of ['starting', 'running']) {
+      first.status = status
+      assert.equal(latchedAction(ctx), 'pillar')
+      assert.equal((await chooseRetreat(null, bot, ctx, state)).action, 'pillar')
+      assert.equal(ctx.recovery, first)
+    }
+    first.status = 'done' // the chooser can see completion before the wrapper
+    assert.equal(latchedAction(ctx), null)
+    assert.equal((await chooseRetreat(null, bot, ctx, state)).source, 'only-option')
+    assert.notEqual(ctx.recovery, first)
+    assert.equal(ctx.recovery.action, 'pillar_up')
+    assert.equal(ctx.recovery.status, 'running')
+  })
+
+  it('expires a missing pillar with an accurate reason and preserves shelter or adopted recovery', async () => {
+    for (const foreign of [null, { action: 'pillar_up', source: 'shelter', status: 'running' },
+      { action: 'dig_step', source: 'fsm', status: 'running' }]) {
+      const items = [{ name: 'dirt', count: 5 }]
+      const bot = fieldBot({ items })
+      const ctx = freshCtx()
+      const state = { ...STATE, hostile_distance: 6.7 }
+      assert.equal((await chooseRetreat(null, bot, ctx, state)).action, 'pillar')
+      if (!foreign) items.length = 0
+      ctx.recovery = foreign
+      assert.equal(latchedAction(ctx), null)
+      BEHAVIOURS.pillar(bot, ctx)
+      assert.equal(ctx.stepStatus, 'failed:pillar-no-recovery')
+      for (let tick = 0; tick < 3; tick++) {
+        assert.equal(await chooseRetreat(null, bot, ctx, state), null)
+        assert.equal(ctx.retreatLatch, null)
+        assert.equal(ctx.recovery, foreign)
+      }
+    }
+  })
 })
 
 describe('retreat behaviours', () => {
@@ -309,21 +370,21 @@ describe('retreat behaviours', () => {
   })
   it('pillar wrapper mirrors rec.status to the step', () => {
     const bot = fieldBot({ items: [{ name: 'dirt', count: 5 }] })
-    const own = () => ({ action: 'pillar', source: 'laya', model: 'laya' })
-    // A placed prim already verified: the wrapper maps, not recomputes.
-    const done = {
-      recovery: { action: 'pillar_up', status: 'running', st: { phase: 'place', placed: true, startFloor: 63 } },
-      stepStatus: 'running', retreat: own(),
+    const own = (status, st) => {
+      const retreat = { action: 'pillar', source: 'laya', model: 'laya' }
+      return { recovery: { action: 'pillar_up', status, st, retreat }, stepStatus: 'running', retreat }
     }
+    // A placed prim already verified: the wrapper maps, not recomputes.
+    const done = own('running', { phase: 'place', placed: true, startFloor: 63 })
     pillar(bot, done)
     assert.equal(done.stepStatus, 'done')
     assert.equal(done.recovery, null) // terminal: stuck detectors back on
-    const failed = { recovery: { action: 'pillar_up', status: 'failed:no-scaffold' }, stepStatus: 'running', retreat: own() }
+    const failed = own('failed:no-scaffold')
     pillar(bot, failed)
     assert.equal(failed.stepStatus, 'failed:pillar-no-scaffold')
     assert.equal(failed.retreatFailed, 'pillar')
     assert.equal(failed.recovery, null) // terminal: later stuck episodes start clean
-    const running = { recovery: { action: 'pillar_up', status: 'running' }, stepStatus: 'running', retreat: own() }
+    const running = own('running', null)
     pillar(bot, running)
     assert.equal(running.stepStatus, 'running')
     assert.ok(running.recovery) // live episode keeps owning it

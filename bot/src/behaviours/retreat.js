@@ -23,7 +23,7 @@ const { Vec3 } = require('vec3')
 const { isFightTarget, HOSTILE_NAMES } = require('../perception')
 const { botPos, issueGoal } = require('./util')
 const recover = require('./recover')
-const { stepDone, stepFailed, failReason } = require('../step')
+const { stepDone, stepFailed, failReason, isFinished } = require('../step')
 
 // Question order = owner list (1tj notes). Feasibility, not priority:
 // the model answers each question, the code never skips one for it.
@@ -59,6 +59,17 @@ const RETREAT_TURNS = [[1, 0], [0, 1], [0, -1]]
 // and in goal.decide alike. 5 ticks at the 1 s reflex rate. A failed
 // leg clears it (re-ask pillar/gohome, never hold a dead leg).
 const RETREAT_HOLD_MS = 5000
+function ownsPillar(ctx) {
+  const rec = ctx?.recovery
+  return ctx?.retreat?.action === 'pillar' && rec?.retreat === ctx.retreat &&
+    (rec.action === 'pillar_up' || rec.action === 'dig_pillar')
+}
+function livePillar(ctx) {
+  return ownsPillar(ctx) && (ctx.recovery.status === 'running' || ctx.recovery.status === 'starting')
+}
+function clearPillarLatch(ctx) {
+  if (ctx.retreatLatch?.action === 'pillar') ctx.retreatLatch = null
+}
 function latchRetreat(ctx, action, now = Date.now()) {
   try {
     if (ctx && typeof action === 'string') ctx.retreatLatch = { action, until: now + RETREAT_HOLD_MS }
@@ -67,7 +78,8 @@ function latchRetreat(ctx, action, now = Date.now()) {
 function latchedAction(ctx, now = Date.now()) {
   try {
     const l = ctx && ctx.retreatLatch
-    if (l && typeof l.action === 'string' && typeof l.until === 'number' && now < l.until) return l.action
+    if (l && typeof l.action === 'string' && typeof l.until === 'number' && now < l.until &&
+        (l.action !== 'pillar' || livePillar(ctx))) return l.action
   } catch (_) { /* unlatchable */ }
   return null
 }
@@ -129,7 +141,10 @@ function feasibleRetreat(bot, ctx, state) {
   if (hd !== null && hd <= FLEE_RANGE && (f.walls || 0) < 4) out.push('retreat')
   // Cave ceiling (prod 2026-11-20: bots died retreating underground): dig
   // the head and pillar into it — the shaft walls seal the sides.
-  if ((f.scaffold || 0) > 0 && !(ctx && ctx.strandedBackoffUntil > Date.now()) && (!f.headBlocked || (f.digPillar && !f.headDeny && !f.lavaNear && !f.water))) out.push('pillar')
+  // Only a previous retreat's own record can be replaced here. Shelter
+  // and a stuck flow that adopted the old pillar keep their primitive.
+  const pillarAvailable = !ctx?.recovery || (ctx.recovery.retreat && !ctx.stuck)
+  if (pillarAvailable && (f.scaffold || 0) > 0 && !(ctx && ctx.strandedBackoffUntil > Date.now()) && (!f.headBlocked || (f.digPillar && !f.headDeny && !f.lavaNear && !f.water))) out.push('pillar')
   const home = ctx && ctx.home
   if (home && home.built && home.site && typeof home.site.x === 'number') {
     let d = null
@@ -192,6 +207,7 @@ function pick(bot, ctx, action, source, model) {
     let head = false
     try { head = !!facts(bot, ctx).headBlocked } catch (_) { head = false }
     beginPillar(ctx, source, model, head ? 'dig_pillar' : 'pillar_up')
+    ctx.recovery.retreat = ctx.retreat
   }
   try { bot.chat(`retreating: ${RETREAT_VERBS[action]} (${source})`) } catch (_) { /* chat best-effort */ }
   return { action, source, model }
@@ -207,7 +223,11 @@ async function chooseRetreat(brain, bot, ctx, state, now = Date.now()) {
   // verdict is already on stepStatus (set by the behaviour), so stamp it
   // before the hold check (which needs 'running', never reached here).
   const prev = ctx && ctx.retreat
-  if (prev && prev.action && ctx && failReason(ctx.stepStatus) !== null) {
+  const endedPillar = (prev?.action === 'pillar' || ctx?.retreatLatch?.action === 'pillar') && !livePillar(ctx)
+  if (endedPillar) {
+    if (prev?.action === 'pillar') { pillar(bot, ctx); ctx.retreat = null }
+    clearPillarLatch(ctx)
+  } else if (prev && prev.action && ctx && failReason(ctx.stepStatus) !== null) {
     ctx.retreatFailed = prev.action
     ctx.retreat = null
     ctx.retreatLatch = null // vmzq.49: a failed leg re-asks, never holds
@@ -245,11 +265,10 @@ async function chooseRetreat(brain, bot, ctx, state, now = Date.now()) {
     if (ctx) ctx.retreat = null
     return null
   }
-  // A just-failed option is out of the MODEL menu while an alternative
-  // stands (4jr: the model repeated pillar_up to MAX_FAILS). With a single
-  // option there is nothing else to ask.
-  const failed = ctx && ctx.retreatFailed
-  const askNames = (failed && names.length > 1) ? names.filter((n) => n !== failed) : names
+  // Try a different live escape after a failed leg or a finished pillar.
+  // With only pillar available, pick() starts a new primitive.
+  const previous = endedPillar ? 'pillar' : ctx?.retreatFailed
+  const askNames = (previous && names.length > 1) ? names.filter((n) => n !== previous) : names
   if (askNames.length === 1) return pick(bot, ctx, askNames[0], 'only-option', null)
   const model = (brain && (brain.source || brain.name || 'model')) || 'model'
   if (!brain || typeof brain.ask !== 'function') return pick(bot, ctx, askNames[0], 'fsm', null)
@@ -405,6 +424,11 @@ function digin(bot, ctx) {
 // A terminal prim status is mirrored, never re-driven: recover.run would
 // restart the prim and overwrite the verdict with a fresh 'running'.
 function pillar(bot, ctx) {
+  if ((ctx.retreat?.action === 'pillar' || ctx.retreatLatch?.action === 'pillar') && !ownsPillar(ctx)) {
+    if ((!ctx.step || ctx.step === 'pillar') && !isFinished(ctx.stepStatus)) stepFailed(ctx, 'pillar-no-recovery')
+    clearPillarLatch(ctx)
+    return
+  }
   const before = ctx && ctx.recovery && ctx.recovery.status
   if (before === 'running' || before === 'starting' || before == null) {
     recover.run(bot, ctx)
@@ -430,7 +454,8 @@ function pillar(bot, ctx) {
   // the stuck detectors stay off and a later stuck episode would release
   // instantly off this stale record (revmux 1tj round-1). Only our episode:
   // if a stuck flow adopted the prim meanwhile it cleared ctx.retreat first.
-  if (ctx && ctx.retreat) ctx.recovery = null
+  if (ownsPillar(ctx)) ctx.recovery = null
+  clearPillarLatch(ctx)
 }
 
 module.exports = { RETREAT_ORDER, RETREAT_INSTRUCTIONS, RETREAT_CRITERIA, HOME_WALK_RANGE, RETREAT_HOLD_MS, RETREAT_RELEASE_HP, RETREAT_RELEASE_DIST, feasibleRetreat, chooseRetreat, retreat, pillar, digin, beginPillar, latchRetreat, latchedAction, retreatLatched, retreatClear }
