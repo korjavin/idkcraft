@@ -86,6 +86,7 @@ public final class BridgeServer {
 
     private volatile Minecraft client;
     private volatile IBaritone baritone;
+    private final EventRegistration events = new EventRegistration();
     private final WsServer ws;
     private final Rpc rpc = new Rpc();
     private final Gson gson = new GsonBuilder().serializeNulls().create();
@@ -173,10 +174,23 @@ public final class BridgeServer {
         return true;
     }
 
-    /** Client thread only (called under ensureClient's lock). */
+    // A timeout in ensureClient leaves the submitted task queued. The original
+    // and a retry can both run before the waiting thread publishes baritone.
+    // Only the client thread touches this guard, even after a timeout.
+    static final class EventRegistration {
+        private boolean installed;
+
+        void install(Runnable register) {
+            if (installed) return;
+            register.run();
+            installed = true;
+        }
+    }
+
+    /** Client thread only. */
     private IBaritone initBaritone() {
         IBaritone b = BaritoneAPI.getProvider().getPrimaryBaritone();
-        b.getGameEventHandler().registerEventListener(new Events());
+        events.install(() -> b.getGameEventHandler().registerEventListener(new Events()));
         return b;
     }
 

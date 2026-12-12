@@ -165,6 +165,27 @@ describe('h0lo.67 lighthouse chat', () => {
     assert.equal(bp.say(3, 'joining fleet castle at 1 2 3'), 'joining fleet castle at 1 2 3')
   })
 
+  it('h0lo.120: each forwarded V2 order gets one reply, including a deliberate repeat', () => {
+    const { BaritoneBot } = require('../src/bridge')
+    const bridge = new (require('node:events').EventEmitter)()
+    const { bot, ticker } = order('build lighthouse')
+    const username = Object.keys(bot.players)[0]
+    bridge.on('chat', (from, text) => handleChat(bot, ticker, from, text))
+    function send(message) {
+      bot.chats.length = 0
+      BaritoneBot.prototype._holdChat.call(bridge, { username, message })
+      assert.equal(bot.chats.length, 1)
+      return bot.chats[0]
+    }
+    assert.match(send('lighthouse forget'), /forgotten/)
+    assert.equal(bot._tickerCtx.castle, null)
+    assert.match(send('build lighthouse 42'), /^lighthouse at /)
+    const project = bot._tickerCtx.castle
+    assert.equal(project.blueprintVersion, bp.lighthouseVersion(42))
+    assert.match(send('build lighthouse 42'), /already have a lighthouse/)
+    assert.equal(bot._tickerCtx.castle, project)
+  })
+
   it('a height outside 24..96 is refused', () => {
     const { bot } = order('build lighthouse 200')
     assert.ok(!bot._tickerCtx.castle)
