@@ -12,7 +12,7 @@ const { handleChat, createTicker } = require('../src/index')
 const llmOrders = require('../src/llm-orders')
 const bringbase = require('../src/behaviours/bringbase')
 const { resetLlmBudget, LLM_MODEL } = require('../src/brain')
-const { nextStepGen, stepFailed } = require('../src/step')
+const { nextStepGen, stepDone, stepFailed } = require('../src/step')
 
 function pos(x, y, z) {
   const p = { x, y, z, distanceTo: (q) => Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z), clone() { return pos(p.x, p.y, p.z) } }
@@ -548,7 +548,7 @@ describe('llm orders: flag on', () => {
       ctx.stepStatus = 'running'
       ctx.stepGen = (ctx.stepGen | 0) + 1
       llmOrders.tick(bot, ctx)
-      ctx.stepStatus = 'done'
+      stepDone(ctx)
       llmOrders.tick(bot, ctx)
       answer = '{"plan":[{"step":"bring","item":"coal","count":1}]}'
       llmOrders.tick(bot, ctx)
@@ -727,7 +727,7 @@ describe('llm orders: flag on', () => {
       ctx.stepStatus = 'running'
       ctx.stepGen = (ctx.stepGen | 0) + 1
       llmOrders.tick(bot, ctx) // seen
-      ctx.stepStatus = 'done'
+      stepDone(ctx)
       llmOrders.tick(bot, ctx) // done -> repeat (re-pinned+tracked) or advance
       if (run > 1) {
         assert.ok(ctx.llmOrder, `run ${4 - run}: plan continues`)
@@ -755,7 +755,7 @@ describe('llm orders: flag on', () => {
       ctx.stepStatus = 'running'
       ctx.stepGen = (ctx.stepGen | 0) + 1
       llmOrders.tick(bot, ctx)
-      ctx.stepStatus = 'failed:need-torch'
+      stepFailed(ctx, 'need-torch')
       llmOrders.tick(bot, ctx)
       if (ctx.llmOrder && ctx.llmOrder.aside) llmOrders.tick(bot, ctx, ctx.llmOrder.aside.until + 1)
     }
@@ -777,21 +777,22 @@ describe('llm orders: flag on', () => {
     handleChat(bot, ticker, 'P', 'light it three times')
     await flush()
     llmOrders.tick(bot, ctx)
-    const run = (status) => {
+    const run = (failure) => {
       ctx.taskPlanStep = null
       ctx.step = 'light'
       ctx.stepStatus = 'running'
       ctx.stepGen = (ctx.stepGen | 0) + 1
       llmOrders.tick(bot, ctx)
-      ctx.stepStatus = status
+      if (failure) stepFailed(ctx, failure)
+      else stepDone(ctx)
       llmOrders.tick(bot, ctx)
       if (ctx.llmOrder && ctx.llmOrder.aside) llmOrders.tick(bot, ctx, ctx.llmOrder.aside.until + 1)
     }
-    run('done')
+    run()
     assert.ok(ctx.llmOrder, 'repeats after one run')
-    run('failed:not possible now')
+    run('not possible now')
     assert.ok(ctx.llmOrder, 'a failure with count left retries')
-    run('failed:not possible now')
+    run('not possible now')
     assert.equal(ctx.llmOrder, null, 'count spent')
     assert.ok(bot.lines.includes('light it three times: 0/1 steps done, light 1/3'), String(bot.lines))
     assert.ok(!bot.lines.some((l) => l.startsWith('done:')), 'never claims done')
@@ -858,7 +859,7 @@ describe('llm orders: flag on', () => {
     for (let i = 0; i < 5; i++) llmOrders.tick(bot, ctx, Date.now() + llmOrders.STEP_MS + 1000)
     assert.ok(ctx.llmOrder, 'held: no miss, no timeout')
     assert.equal(ctx.taskPlanStep, null, 'no pin over the night step')
-    ctx.stepStatus = 'done'
+    stepDone(ctx)
     llmOrders.tick(bot, ctx)
     assert.equal(ctx.taskPlanStep, 'light', 're-pinned once the night step ended')
   })
@@ -1052,7 +1053,7 @@ describe('llm orders: flag on', () => {
     ctx.stepGen = (ctx.stepGen | 0) + 1
     llmOrders.tick(bot, ctx)
     assert.ok(ctx.llmOrder)
-    ctx.stepStatus = 'done'
+    stepDone(ctx)
     llmOrders.tick(bot, ctx)
     llmOrders.tick(bot, ctx)
     assert.equal(ctx.llmOrder, null)
@@ -1200,7 +1201,7 @@ describe('llm orders: deterministic do <step> (vf8e.17)', () => {
     ctx.stepGen = (ctx.stepGen | 0) + 1
     llmOrders.tick(bot, ctx)
     assert.ok(ctx.llmOrder)
-    ctx.stepStatus = 'done'
+    stepDone(ctx)
     llmOrders.tick(bot, ctx)
     llmOrders.tick(bot, ctx)
     assert.equal(ctx.llmOrder, null)
@@ -1341,7 +1342,7 @@ describe('llm orders: deterministic do <step> (vf8e.17)', () => {
       ctx.stepStatus = 'running'
       ctx.stepGen = (ctx.stepGen | 0) + 1
       llmOrders.tick(bot, ctx) // seen
-      ctx.stepStatus = 'done'
+      stepDone(ctx)
       llmOrders.tick(bot, ctx) // done -> repeat once, then advance
     }
     assert.equal(ctx.taskPlanArgs, null, "the previous step's args never reach the next step")
@@ -1639,6 +1640,37 @@ describe('llm orders: real-model bring reply shapes (vf8e.25.5)', () => {
   const bring = { bring: true }
 
   const needBucket = '{"plan":[{"step":"need","item":"bucket","count":1}]}'
+
+  it('v2 remembers exhausted work plans and stops on the third identical attempt', async () => v2(async () => {
+    const bot = mockBot()
+    const ticker = tickerFor(bot)
+    const ctx = bot._tickerCtx
+    const explore = { step: 'explore', count: 3 }
+    const plans = [[{ step: 'explore', count: 2 }], [{ step: 'forage' }, explore], [explore], [explore], [explore]]
+    queue(bot, plans.map(plan => JSON.stringify({ plan })))
+    handleChat(bot, ticker, 'P', 'bring me coal 1')
+    await flush()
+    for (const [i, plan] of plans.entries()) {
+      for (const { step, count = 1 } of plan) {
+        llmOrders.tick(bot, ctx)
+        for (let n = 0; n < count; n++) {
+          assert.equal(ctx.taskPlanStep, step)
+          ctx.step = step
+          nextStepGen(ctx)
+          stepDone(ctx)
+          llmOrders.tick(bot, ctx)
+        }
+      }
+      assert.equal(calls.length, i + 1)
+      llmOrders.tick(bot, ctx)
+      llmOrders.tick(bot, ctx) // pending reply cannot trigger another call
+      await flush()
+    }
+    assert.match(calls[3].messages[0].content, /Observed prior actions: explore 2: steps ended.*forage, then explore 3: steps ended.*explore 3: steps ended/)
+    assert.equal(calls.length, plans.length)
+    assert.equal(ctx.llmOrder, null)
+    assert.ok(bot.lines.includes('bring me coal 1: tossed 0/1 coal'), String(bot.lines))
+  }))
 
   it('v2 replans a stalled buried walk onto another vein and stop clears the exclusion', async () => v2(async () => {
     const runBring = require('../src/behaviours/bring')
@@ -1987,7 +2019,7 @@ describe('llm orders: satisfied/infeasible steps never stop the plan (h0lo.71)',
     ctx.stepStatus = 'running'
     ctx.stepGen = (ctx.stepGen | 0) + 1
     llmOrders.tick(bot, ctx)
-    ctx.stepStatus = 'done'
+    stepDone(ctx)
     llmOrders.tick(bot, ctx)
   }
 

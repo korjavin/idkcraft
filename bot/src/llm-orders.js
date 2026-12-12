@@ -1073,7 +1073,7 @@ function unparkTask(ctx, o) {
 
 // Called only at a step boundary, never once per tick. A cancelled or
 // replaced order cannot install a late response into the new order.
-function replanBring(bot, ctx, o, observation, { currentGoalSelfNeed = false } = {}) {
+function replanBring(bot, ctx, o, observation, { currentGoalSelfNeed = false, action = label(o.steps[o.i]) } = {}) {
   const g = o.bringGoal
   if (!g || o.replanning || ctx.llmOrder !== o) return
   // 8hpy.2: a JEV-picked need never asks the LLM; it fails (tried in the episode).
@@ -1092,8 +1092,8 @@ function replanBring(bot, ctx, o, observation, { currentGoalSelfNeed = false } =
   release(ctx, o)
   const detail = o.cur && ['bring', 'acquire'].includes(o.steps[o.i]?.step) && ctx.bringEnd && ctx.bringEnd.at >= o.cur.at ? ctx.bringEnd.reason : o.acquireRefusal
   o.acquireRefusal = null
-  g.history.push(`${o.steps[o.i] ? label(o.steps[o.i]) : 'plan'}: ${observation}${detail ? ` (${detail})` : ''}`.slice(0, 160))
-  const signature = `${g.stack.map((x) => `${x.item}:${x.count}`).join('>')}|${label(o.steps[o.i])}|${observation}|${inventoryFingerprint(bot)}`
+  g.history.push(`${action}: ${observation}${detail ? ` (${detail})` : ''}`.slice(0, 160))
+  const signature = `${g.stack.map((x) => `${x.item}:${x.count}`).join('>')}|${action}|${observation}|${inventoryFingerprint(bot)}`
   g.repeats = g.repeats || {}
   g.repeats[signature] = (g.repeats[signature] || 0) + 1
   if (g.repeats[signature] >= 3) {
@@ -1295,7 +1295,11 @@ function tick(bot, ctx, now = Date.now()) {
   if (o.replanning) return
   const s = o.steps[o.i]
   if (!s) {
-    if (o.bringGoal) return replanBring(bot, ctx, o, 'steps ended without a confirmed toss')
+    if (o.bringGoal) {
+      // next() advanced past the plan. Counted work spent its count but kept the request in total.
+      const action = o.steps.map(step => label({ ...step, count: step.total ?? step.count })).join(', then ')
+      return replanBring(bot, ctx, o, 'steps ended without a confirmed toss', { action })
+    }
     // h0lo.71: a skipped step gets one re-check, once a later step got done
     // (that work may have unblocked it); nothing done since = nothing changed.
     const again = (o.skipped || []).filter((x) => (o.doneN | 0) > x.doneAt)
