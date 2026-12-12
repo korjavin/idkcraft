@@ -140,6 +140,77 @@ test('h0lo.82: forced descent digs own blocks under the feet down to the target 
   assert.strictEqual(ctx.stranded, null)
 })
 
+// bridge/index.js supplies a 0.6-wide entity, onGround and world.getBlock
+// (null when unloaded). bridge/look.js turns asynchronously before input.js
+// holds forward until explicitly released.
+function ledge() {
+  const { bot, calls } = mkBot(world({ '0,69,0': 'air', '-1,69,0': 'stone', '1,68,0': 'stone' }), { x: 0.1, y: 70, z: 0.5 })
+  bot.entity.onGround = true
+  const read = bot.blockAt
+  bot.blockAt = v => {
+    const b = read(v)
+    if (b.boundingBox === 'block') b.shapes = [[0, 0, 0, 1, 1, 1]]
+    return b
+  }
+  bot.lookAt = async target => { calls.target = target }
+  const ctx = {}
+  stranded.force(bot, ctx, 60, 0)
+  return { bot, calls, ctx }
+}
+
+test('h0lo.131: grounded over air steps down promptly and releases the body on landing', async () => {
+  const { bot, calls, ctx } = ledge()
+  stranded.tick(bot, ctx, 1000)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.strictEqual(calls.forward, null)
+  stranded.tick(bot, ctx, 2000)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.strictEqual(calls.forward, true)
+  assert.strictEqual(calls.target.x, 1.5)
+  assert.strictEqual(calls.dig, 0)
+  bot.entity.position = { x: 1.3, y: 69, z: 0.5 }
+  assert.strictEqual(stranded.tick(bot, ctx, 3000), false)
+  assert.strictEqual(calls.forward, false)
+  assert.strictEqual(ctx.stranded, null)
+})
+
+test('h0lo.131: losing footing during the turn cancels forward', async () => {
+  const { bot, calls, ctx } = ledge()
+  const turn = Promise.withResolvers()
+  bot.lookAt = () => turn.promise
+  stranded.tick(bot, ctx, 1000)
+  stranded.tick(bot, ctx, 2000)
+  bot.entity.onGround = false
+  turn.resolve()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.strictEqual(calls.forward, null)
+})
+
+test('h0lo.131: no early step during a dig, in flight, off support or over unverified terrain', async () => {
+  for (const reason of ['pending', 'airborne', 'unsupported', 'center', 'head', 'deep', 'hazard']) {
+    const { bot, calls, ctx } = ledge()
+    if (reason === 'pending') ctx.stranded.digging = true
+    if (reason === 'airborne') bot.entity.onGround = false
+    if (reason === 'unsupported') bot.entity.position.x = 0.5
+    const read = bot.blockAt
+    bot.blockAt = v => {
+      if (reason === 'center' && v.x === 0 && v.y === 69) return null
+      if (reason === 'head' && v.x === 1 && v.y === 71) return null
+      if (v.x === 1 && v.y === 68) {
+        if (reason === 'deep') return { name: 'air', boundingBox: 'empty' }
+        if (reason === 'hazard') return { ...read(v), name: 'magma_block' }
+      }
+      return read(v)
+    }
+    stranded.tick(bot, ctx, 1000)
+    stranded.tick(bot, ctx, 2000)
+    await new Promise(resolve => setImmediate(resolve))
+    assert.strictEqual(calls.forward, null, reason)
+    assert.strictEqual(calls.dig, 0, reason)
+    assert.strictEqual(ctx.stranded.modeAt, 0, reason)
+  }
+})
+
 test('h0lo.82: a forced descent that gave up is not re-forced during the backoff', () => {
   const { bot } = mkBot(tower({ '1,80,0': 'stone', '-1,80,0': 'stone', '0,80,1': 'stone', '0,80,-1': 'stone' }), { x: 0.5, y: 80, z: 0.5 })
   const ctx = {}
