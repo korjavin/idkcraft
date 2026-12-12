@@ -383,7 +383,13 @@ function retreat(bot, ctx) {
   const len = Math.hypot(dx, dz) || 1
   // A noPath away goal (a cave dead end) turns the run sideways before it
   // gives up; turning back toward the mob is never an escape.
-  const t = ctx.retreatTurn && ctx.retreatTurn.id === hostile.id ? ctx.retreatTurn : (ctx.retreatTurn = { id: hostile.id, i: 0 })
+  if (!ctx.retreatTurn || ctx.retreatTurn.id !== hostile.id) {
+    // Reset direction, but the prior goal remains ours until replaced.
+    const goal = ctx.retreatTurn?.goal
+    ctx.retreatTurn = { id: hostile.id, i: 0 }
+    if (goal) ctx.retreatTurn.goal = goal
+  }
+  const t = ctx.retreatTurn
   const keyOf = (i) => i ? `retreat:${hostile.id}:${i}` : `retreat:${hostile.id}`
   let key = keyOf(t.i)
   // No path for our own away goal: next direction, then fail loudly so the

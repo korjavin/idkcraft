@@ -73,12 +73,13 @@ test('no safe pit in the outer fight band starts a real flee, exhausting three b
   assert.equal(ctx.recovery.status, 'running')
 })
 
-test('lost footing releases the failed flee goal before another escape', async t => {
+test('lost footing after a target switch releases the old flee goal before another escape', async t => {
   const { bot, ctx, choose } = field(t, () => 'diorite')
   bot.entities[1].position = bot.entity.position.offset(4, 0, 0)
   assert.equal((await choose()).action, 'retreat')
   retreat(bot, ctx)
   assert.ok(bot.pathfinder.goal)
+  bot.entities[2] = { ...bot.entities[1], id: 2, position: bot.entity.position.offset(0, 0, 3) }
   const fieldBlock = bot.blockAt
   bot.blockAt = p => Math.max(Math.abs(p.x), Math.abs(p.z)) >= 3 ? null : fieldBlock(p)
   retreat(bot, ctx)
