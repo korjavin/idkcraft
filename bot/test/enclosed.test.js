@@ -341,9 +341,15 @@ describe('enclosed escape (prod 2026-11-15 bot3 trapped in its castle)', () => {
     const before = process.env.BOT_BODY
     process.env.BOT_BODY = 'baritone'
     t.after(() => { if (before == null) delete process.env.BOT_BODY; else process.env.BOT_BODY = before })
-    for (const fleet of [true, false]) {
+    const self = { by: 'self', self: true }
+    for (const [fleet, bring, guarded] of [
+      [true, null, true], [false, null, false],
+      [true, self, true], [false, self, false],
+      [true, { by: 'owner', self: true }, false], [true, { by: 'owner' }, false],
+    ]) {
       const { bot, ctx, blocks } = world()
       ctx.work = true
+      ctx.bring = bring
       ctx.castle = { site: { x: 100, y: 64, z: 90 }, phase: 'prep', fleetProject: fleet ? 'generation-1' : null }
       bot.entity.position = { x: 3.5, y: 71, z: 8.5 }
       for (let y = 63; y <= 70; y++) blocks.set(`3,${y},8`, 'stone')
@@ -354,8 +360,48 @@ describe('enclosed escape (prod 2026-11-15 bot3 trapped in its castle)', () => {
         enclosed.tick(bot, ctx, 1000 + g)
       }
       await new Promise(resolve => setImmediate(resolve))
-      assert.deepEqual(dug, fleet ? [] : [70])
+      assert.deepEqual(dug, guarded ? [] : [70])
     }
+  })
+  it('fleet self-resupply resumes pickup after exhausting a roofed doorway without digging down', async t => {
+    const before = process.env.BOT_BODY
+    process.env.BOT_BODY = 'baritone'
+    t.after(() => { if (before == null) delete process.env.BOT_BODY; else process.env.BOT_BODY = before })
+    const bring = require('../src/behaviours/bring')
+    const { bot, ctx, blocks } = world()
+    ctx.work = true
+    ctx.castle = { site: { x: 100, y: 64, z: 90 }, phase: 'prep', fleetProject: 'generation-1' }
+    // llm-orders.js autonomous acquire and bring.js pickup phase.
+    ctx.bring = { kind: 'block', name: 'stone', drop: 'cobblestone', want: 4, have: 2,
+      by: 'self', self: true, phase: 'pickup', pos: { x: 3, y: 64, z: 8 } }
+    blocks.set('3,62,8', 'stone') // a safe first descent if the guard is missing
+    for (const z of [6, 7, 8]) blocks.set(`3,66,${z}`, 'bedrock')
+    for (const y of [64, 65]) blocks.set(`3,${y},6`, 'stone')
+    // bridge/inventory.js items() exposes the latest stack counts.
+    let count = 2
+    bot.inventory = { items: () => [{ name: 'cobblestone', count }] }
+    const dig = bot.dig
+    bot.dig = async block => {
+      await dig(block)
+      if (block.name === 'stone' && block.position.z === 7) count++ // collect adjacent drops
+    }
+    for (let g = 1; g <= 3; g++) {
+      bot.pathfinder.setGoal({ x: g * 10, y: 64, z: 0 })
+      enclosed.tick(bot, ctx, 1000 + g)
+    }
+    await flush()
+    let now = 1004
+    while (now < 1020 && enclosed.tick(bot, ctx, now++)) await flush()
+    assert.ok(now < 1020, 'enclosed yielded the body')
+    assert.ok(!blocks.has('3,65,6'), 'tried the second doorway layer')
+    assert.equal(blocks.get('3,63,8'), 'stone')
+    await bring(bot, ctx)
+    assert.equal(ctx.lastGoalKey, 'bring-pickup:3,64,8')
+    for (let i = 0; i < 2; i++) {
+      assert.equal(enclosed.tick(bot, ctx, now++), false)
+      await bring(bot, ctx)
+    }
+    assert.equal(ctx.bringEnd?.outcome, 'done')
   })
   it('never descends into lava or a lethal fall; logs the 3x3x3 cage after repeated refusals', () => {
     const { bot, ctx, blocks } = world('bedrock')
