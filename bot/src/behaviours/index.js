@@ -15,6 +15,14 @@ const build = require('./build')
 const acquireMod = require('./acquire')
 const { acquireCellMaterial } = acquireMod
 require('./bringitem').setAcquireSource(acquireMod) // h0lo.75: bring's acquire fallback
+
+function runRecovery(bot, ctx) {
+  const rec = ctx.recovery
+  if (process.env.BOT_BODY === 'baritone' && rec?.action && !rec.planHold && !rec.st &&
+      !['waterfall_up', 'water_up'].includes(rec.action) && require('./water-obstacle').clear(bot, ctx, rec)) return
+  return recover.run(bot, ctx)
+}
+
 const BEHAVIOURS = {
   fight: fightMod,
   follow: require('./follow'),
@@ -56,18 +64,18 @@ const BEHAVIOURS = {
   pillar: retreatMod.pillar,
   digin: retreatMod.digin,
   // Recovery primitives (ef3): one BEHAVIOURS line each, like goal steps.
-  bank_step: (bot, ctx) => recover.run(bot, ctx),
-  pillar_up: (bot, ctx) => recover.run(bot, ctx),
-  dig_up: (bot, ctx) => recover.run(bot, ctx),
-  water_up: (bot, ctx) => recover.run(bot, ctx),
-  waterfall_up: (bot, ctx) => recover.run(bot, ctx),
-  dig_pillar: (bot, ctx) => recover.run(bot, ctx),
-  dig_step: (bot, ctx) => recover.run(bot, ctx),
-  hop_step: (bot, ctx) => recover.run(bot, ctx),
-  sidestep: (bot, ctx) => recover.run(bot, ctx),
-  dig_through: (bot, ctx) => recover.run(bot, ctx),
-  wait: (bot, ctx) => recover.run(bot, ctx),
-  call_player: (bot, ctx) => recover.run(bot, ctx),
+  bank_step: runRecovery,
+  pillar_up: runRecovery,
+  dig_up: runRecovery,
+  water_up: runRecovery,
+  waterfall_up: runRecovery,
+  dig_pillar: runRecovery,
+  dig_step: runRecovery,
+  hop_step: runRecovery,
+  sidestep: runRecovery,
+  dig_through: runRecovery,
+  wait: runRecovery,
+  call_player: runRecovery,
 }
 
 module.exports = { BEHAVIOURS }

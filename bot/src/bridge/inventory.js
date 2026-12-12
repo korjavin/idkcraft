@@ -269,10 +269,19 @@ function applyInventoryUpdate(bot, params) {
   if (typeof p.slot !== 'number') return bot
   const win = ensureWindow(bot)
   const wire = p.item !== undefined ? p.item : (p.name ? p : null)
+  const before = win.slots[p.slot]
+  const selected = p.selected === bot.quickBarSlot && p.slot === HOTBAR_START + p.selected
   win.updateSlot(p.slot, wire ? makeItem(bot, { ...wire, slot: p.slot }) : null)
   if (typeof p.selected === 'number') bot.quickBarSlot = p.selected
   syncHeld(bot)
   bot._inventory = win.items()
+  // Inventory.java pushes one diff per changed slot. A snapshot (including
+  // equip replies) is not evidence that the player used a bucket.
+  const after = win.slots[p.slot]
+  if ([before?.name, after?.name].some(n => n === 'water_bucket' || n === 'bucket')) {
+    bot.emit?.('bucketSlotChange', selected && before?.name === 'water_bucket' && before.count === 1 &&
+      after?.name === 'bucket' && after.count === 1)
+  }
   return bot
 }
 
