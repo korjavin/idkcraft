@@ -31,11 +31,11 @@ const BREAD_KEEP = 4 // food recovery eats from the pack
 const HAY = 9 // wheat per hay_block
 const FIELD_NEAR = 10
 const CHEST_REACH = 3.5
-const WALK_MS = 60000 // h0lo.58: crop walk bound
 const FIELD_STEP_COST = 10 // dearer, never banned: a path over the field stays possible
 const CROP_NAMES = new Set(['wheat', 'carrots', 'potatoes', 'beetroots'])
 const SEED_NAMES = ['wheat_seeds', 'carrot', 'potato', 'beetroot_seeds']
 const guarded = new WeakSet()
+const pen = require('./pen')
 
 function viewOf(ctx, fb) {
   if (!fb.state) fb.state = {}
@@ -326,7 +326,8 @@ function run(bot, ctx) {
     }
     // h0lo.57: an unloaded cell is unread, not dug (prod: a far bot requeued its done farm at 0/199)
     const dug = loadedOwed(bot, fb, view)
-    if (dug < 0) return fenceSweep(bot, ctx, fb) || (dry(fb) ? stepDone(ctx) : cropTick(bot, ctx, fb)) // h0lo.61: no crop cycle on a dry field
+    // qphv.3: pen animals work on a dry field too; h0lo.61: no crop cycle on a dry field
+    if (dug < 0) return fenceSweep(bot, ctx, fb) || pen.tick(bot, ctx, fb) || (dry(fb) ? stepDone(ctx) : cropTick(bot, ctx, fb))
     // Own-dug (castle shape): a laid cell went missing (a trampled field
     // cell reads dirt) — back to the builder, which lays it again.
     const c = plan0[dug]
@@ -439,21 +440,7 @@ function cropLine(bot, fb, now) {
   console.log(`farm crop planted=${s.planted} mature=${s.mature} harvested=${fb.harvested | 0} hay=${fb.hay | 0}`)
 }
 
-function walk(bot, fb, key, p, range, near = 2) {
-  const bp = bot.entity && bot.entity.position
-  if (!bp) return true
-  if (Math.hypot(bp.x - (p.x + 0.5), bp.y - p.y, bp.z - (p.z + 0.5)) <= range) { fb.walkKey = null; return false }
-  if (fb.walkKey !== key) {
-    fb.walkKey = key
-    fb.walkSince = Date.now()
-    try { bot.pathfinder.setGoal(new goals.GoalNear(p.x, p.y, p.z, near)) } catch (_) { /* next tick retries */ }
-  } else if (Date.now() - (fb.walkSince || 0) > WALK_MS) {
-    // h0lo.58: a walk that ended short of range (goal "reached" off by a step) never idles the step
-    fb.walkKey = null
-    return 'stuck'
-  }
-  return true
-}
+const walk = pen.walk // lives in pen.js (no require cycle)
 
 // h0lo.63: one sweep per built farm (per process) of stray throwaway blocks
 // within 2 of the fence ring — v2 scaffold left from stepping over the fence
@@ -570,6 +557,7 @@ function feasible(facts, bot, ctx) {
   if (fb && fb.built) {
     if (!bot || !fb.site) return false
     guardField(bot, ctx)
+    if (pen.ready(bot, fb)) return true // qphv.3: an animal to bring in, or the pen gate to shut
     // h0lo.61: an unhydrated field has no crop cycle: only repairs and the hourly water retry
     if (dry(fb)) { try { return Date.now() >= (fb.dryRetryAt || 0) || loadedOwed(bot, fb) >= 0 } catch (_) { return false } }
     if (Date.now() - (fb.cropAt || 0) >= CROP_EVERY_MS) return true
@@ -631,3 +619,4 @@ module.exports.progressDone = progressDone
 module.exports.viewOf = viewOf
 module.exports.anchorOf = anchorOf
 module.exports.fenceSweep = fenceSweep
+module.exports.walk = walk

@@ -32,7 +32,7 @@ const STEP_EFFECT_TEXT = {
   tidy: 'digs back the temporary blocks this bot left (pillars, bridges, step blocks) — tidies the map, items to the pack',
   forage: 'walks to a remembered find and digs it',
   reforest: 'beats nearby leaves and banks the dropped saplings for later planting',
-  farmbuild: 'builds the farm — barn, fenced pen and a watered field — near the castle or home',
+  farmbuild: 'builds the farm — barn, fenced pen and a watered field — near the castle or home, then lures animals into the pen with their food',
   farm: 'tills soil, plants seeds, harvests wheat and carries it to sheep',
   explore: 'walks the visited boundary to new ground to find resources',
   stay: 'waits inside',
