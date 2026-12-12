@@ -529,6 +529,10 @@ class BaritoneBot extends EventEmitter {
     this._timeChunkApply = start
   }
 
+  setFindBlocksTimer(start) {
+    this._timeFindBlocks = start
+  }
+
   async start({ pollMs = 100, connect = true } = {}) {
     if (connect && this.transport && typeof this.transport.connect === 'function') await this.transport.connect()
     if (this.transport && typeof this.transport.on === 'function') this.transport.on('event', this._onTransportEvent)

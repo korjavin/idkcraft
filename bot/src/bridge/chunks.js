@@ -371,6 +371,11 @@ function stateIdTable(registry) {
 // world columns): OctahedronIterator over sections, palette pre-check,
 // nearest-first sort, count slice. useExtraInfo semantics identical.
 function findBlocks(bot, options = {}) {
+  const end = bot._timeFindBlocks?.(bot, 'findBlocks')
+  try { return scanBlocks(bot, options) } finally { end?.() }
+}
+
+function scanBlocks(bot, options) {
   const world = ensureWorld(bot)
   if (!world) return []
   const { Block, OctahedronIterator } = prismarine(bot.registry)

@@ -119,6 +119,7 @@ const ADOPT_GRACE = 5
 const FAR_FROM_SPAWN = 64
 
 function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, followName = '', leaveAfterMs = 0, onLeave = null, now = () => Date.now(), brainEngine = '', greeter = null, autonomous = false, standalone = false }) {
+  bot.setFindBlocksTimer?.(metrics.startDecisionCall)
   // Hybrid worker (idkcraft-jlda.2): env read once here; empty WORKER_NAME
   // leaves every worker export a no-op (zero behaviour diff).
   try { worker.configure(process.env) } catch (_) { /* worker best-effort */ }
@@ -562,9 +563,10 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
   // stepBody, which flaked the 9sh/pillar climb acceptances (8e9).
   async function tick(scheduled = false, lateMs = null) {
     const endTimer = metrics.tickDuration.startTimer()
-    const timing = inFlight ? null : metrics.startTickTiming(lateMs)
+    const timing = inFlight ? null : metrics.startTickTiming(lateMs, bot)
     if (!inFlight) waits.begin(ctx) // h0lo.3: a tick that declares no wait ends the last one
-    const r = await runTick(scheduled, timing)
+    let r
+    try { r = await runTick(scheduled, timing) } finally { timing?.releaseDecision() }
     timing?.enter('post')
     // Disk memory (idkcraft-hlk): one throttled write per window covers
     // every in-place store mutation (table claim, build done, arrival
@@ -682,7 +684,8 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
       if (lastDecision && key === lastStateKey) {
         decision = lastDecision
       } else {
-        decision = await brain.decide(state)
+        const end = metrics.startDecisionCall(bot, 'brain.decide')
+        try { decision = await brain.decide(state) } finally { end?.() }
         calledBrain = true
         // A stub-fallback means JEV failed; don't cache it or JEV would
         // never be retried while the player stands still.

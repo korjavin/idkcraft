@@ -70,15 +70,47 @@ function timeChunkApply() {
 }
 
 let nextSlowTickLog = 0
+let nextSlowDecisionLog = 0
+const decisionCalls = new WeakMap()
+const SLOW_DECISION_MS = 500
+const SLOW_DECISION_INTERVAL_MS = 60_000
+const DECISION_CALL_LIMIT = 5
 const CASTLE_STAGES = new Set([
   'menu_site', 'progress_read', 'prep_targets', 'fleet_prep_choice',
   'independent_structure', 'side_masonry', 'wall_access'
 ])
 
-function startTickTiming(lateMs) {
+function startDecisionCall(bot, name) {
+  const calls = decisionCalls.get(bot)
+  if (!calls) return null
+  const start = performance.now()
+  return () => {
+    const ms = performance.now() - start
+    if (calls.length < DECISION_CALL_LIMIT) {
+      calls.push({ name, ms })
+      return
+    }
+    let shortest = 0
+    for (let i = 1; i < calls.length; i++) {
+      if (calls[i].ms < calls[shortest].ms) shortest = i
+    }
+    if (ms > calls[shortest].ms) calls[shortest] = { name, ms }
+  }
+}
+
+function measureDecision(bot, name, read) {
+  const end = startDecisionCall(bot, name)
+  try { return read() } finally { end?.() }
+}
+
+function startTickTiming(lateMs, bot) {
   const start = performance.now()
   let at = start, cpu = cpuMillis(), stage = 'prelude'
   const totals = new Map()
+  const calls = bot && start >= nextSlowDecisionLog ? [] : null
+  function releaseDecision() {
+    if (calls && decisionCalls.get(bot) === calls) decisionCalls.delete(bot)
+  }
   function accumulate(name, wallMs, cpuMs) {
     const sum = totals.get(name) || { wall: 0, cpu: 0 }
     sum.wall += wallMs
@@ -97,10 +129,15 @@ function startTickTiming(lateMs) {
     accumulate(stage, wallMs, cpuMs)
     at = end
     cpu = used
+    if (calls) {
+      if (next === 'decision') decisionCalls.set(bot, calls)
+      else if (stage === 'decision') releaseDecision()
+    }
     stage = next
   }
   return {
     enter,
+    releaseDecision,
     measureCastle(name, read) {
       if ((stage !== 'facts:castle' && stage !== 'executor') || !CASTLE_STAGES.has(name)) return read()
       const outer = stage === 'executor' ? 'executor:castle' : stage
@@ -113,6 +150,13 @@ function startTickTiming(lateMs) {
     },
     finish() {
       enter(null)
+      const decision = totals.get('decision')
+      if (calls && decision?.wall >= SLOW_DECISION_MS && at >= nextSlowDecisionLog) {
+        nextSlowDecisionLog = at + SLOW_DECISION_INTERVAL_MS
+        // Inclusive wall times can overlap, for example a scan within a feasibility probe.
+        const top = calls.sort((a, b) => b.ms - a.ms).map(({ name, ms }) => `${name}=${Math.round(ms)}`)
+        console.log(`slow decision wallMs=${Math.round(decision.wall)} callsMs=[${top.join(' ')}]`)
+      }
       if (lateMs != null) runtimeStage.inc({ stage: 'timer_late', clock: 'wall' }, lateMs / 1000)
       if (totals.has('facts')) {
         workTickDuration.observe({ stage: 'tick' }, (at - start) / 1000)
@@ -304,4 +348,4 @@ const scars = new client.Counter({
   help: 'Terrain-scar cells ledgered (mhv0.1) by cause: dig | blast',
   labelNames: ['cause']
 })
-module.exports = { client, llmTokens, llmCalls, scars, online, autonomous, searchDuration, routes, brainRequests, brainDuration, disagreements, decisions, tickDuration, events, bring, workerJobs, goalSteps, stepStaleCompletions, idleSeconds, goalStep, goalDisagreements, goalChoiceDuration, escalation, recover, skillRuns, light, gearForged, gearGiven, taskProgress, taskTotal, taskStallSeconds, taskStallTotal, taskPlanTotal, goalWatchdogTotal, setVitals, serve, startTickTiming, timeChunkApply }
+module.exports = { client, llmTokens, llmCalls, scars, online, autonomous, searchDuration, routes, brainRequests, brainDuration, disagreements, decisions, tickDuration, events, bring, workerJobs, goalSteps, stepStaleCompletions, idleSeconds, goalStep, goalDisagreements, goalChoiceDuration, escalation, recover, skillRuns, light, gearForged, gearGiven, taskProgress, taskTotal, taskStallSeconds, taskStallTotal, taskPlanTotal, goalWatchdogTotal, setVitals, serve, startTickTiming, timeChunkApply, startDecisionCall, measureDecision }

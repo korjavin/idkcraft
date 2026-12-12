@@ -194,6 +194,64 @@ describe('ticker stage timing', () => {
     assert.ok(Math.abs((await late()) - before - 3) < 1e-8)
   })
 
+  it('reports the five slowest individual decision calls and pauses collection for a minute', t => {
+    const { startTickTiming, startDecisionCall, measureDecision } = require('../src/metrics')
+    const bot = {}
+    let clock = performance.now() + 120000
+    t.mock.method(performance, 'now', () => clock)
+    const lines = []
+    t.mock.method(console, 'log', line => { if (line.startsWith('slow decision ')) lines.push(line) })
+
+    const fast = startTickTiming(null, bot)
+    fast.enter('decision')
+    measureDecision(bot, 'findBlocks', () => { clock += 499 })
+    fast.finish()
+    assert.deepEqual(lines, [])
+
+    const slow = startTickTiming(null, bot)
+    slow.enter('decision')
+    for (const [label, ms] of [['goal.candidates', 90], ['findBlocks', 20], ['findBlocks', 130]]) {
+      measureDecision(bot, label, () => { clock += ms })
+    }
+    slow.enter('facts:castle')
+    assert.equal(startDecisionCall(bot, 'findBlocks'), null)
+    clock += 190
+    slow.enter('decision')
+    assert.throws(() => measureDecision(bot, 'feasible.castle', () => {
+      clock += 70
+      throw new Error('test failure')
+    }), /test failure/)
+    for (const [label, ms] of [['goalOptions', 100], ['goal.criteria', 60], ['optionProbe', 55], ['findBlocks', 80]]) {
+      measureDecision(bot, label, () => { clock += ms })
+    }
+    slow.finish()
+    assert.equal(startDecisionCall(bot, 'findBlocks'), null)
+    assert.deepEqual(lines, [
+      'slow decision wallMs=605 callsMs=[findBlocks=130 goalOptions=100 goal.candidates=90 findBlocks=80 feasible.castle=70]'
+    ])
+
+    const throttled = startTickTiming(null, bot)
+    throttled.enter('decision')
+    assert.equal(startDecisionCall(bot, 'findBlocks'), null)
+    clock += 600
+    throttled.finish()
+    assert.equal(lines.length, 1)
+
+    clock += 60000
+    const unmeasured = startTickTiming(null, bot)
+    unmeasured.enter('decision')
+    clock += 510
+    unmeasured.finish()
+    assert.equal(lines[1], 'slow decision wallMs=510 callsMs=[]')
+
+    clock += 60000
+    const aborted = startTickTiming(null, bot)
+    aborted.enter('decision')
+    assert.equal(typeof startDecisionCall(bot, 'findBlocks'), 'function')
+    aborted.releaseDecision()
+    assert.equal(startDecisionCall(bot, 'findBlocks'), null)
+  })
+
 })
 
 describe('stop guard', () => {

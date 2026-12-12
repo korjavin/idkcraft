@@ -158,6 +158,30 @@ describe('bridge chunk cache (neuc.6)', () => {
       byFn.slice(0, 1).map(String))
   })
 
+  it('times both native scan entry points with a fixed decision label', t => {
+    const { startTickTiming, startDecisionCall } = require('../src/metrics')
+    let clock = performance.now()
+    t.mock.method(performance, 'now', () => clock)
+    const log = t.mock.method(console, 'log', () => {})
+    bot.setFindBlocksTimer(startDecisionCall)
+    const timing = startTickTiming(null, bot)
+    timing.enter('decision')
+
+    let span = 300
+    const options = { matching: block => {
+      clock += span
+      span = 0
+      return block?.name === 'oak_log'
+    } }
+    assert.ok(bot.findBlocks(options).length)
+    span = 220
+    assert.equal(bot.findBlock(options).name, 'oak_log')
+    timing.finish()
+    assert.deepEqual(log.mock.calls.map(call => call.arguments[0]), [
+      'slow decision wallMs=520 callsMs=[findBlocks=300 findBlocks=220]'
+    ])
+  })
+
   it('numeric matching agrees with the closure outside chunk (0,0) (nn2s)', async () => {
     const ext = tinyWorld()
     ext['-13,64,-11'] = 'oak_log' // column (-1,-1)
