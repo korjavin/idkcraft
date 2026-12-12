@@ -225,7 +225,12 @@ function numericProgress(ctx, kind, done, total, state) {
   for (const p of [{ done, total }, state, kind === 'castle' && ctx && ctx.castle && ctx.castle.progress]) {
     if (ok(p)) return { done: p.done, total: p.total }
   }
-  try { return kind === 'castle' ? require('./castle').completedProgress(ctx?.castle) : null } catch (_) { return null }
+  // h0lo.91: a restored complete castle never rescans, so st.progress stays
+  // unset — report it as built (plan cells / plan cells), not 0/0.
+  try {
+    if (kind === 'castle' && ctx) return require('./castle').completeProgress(ctx.castle)
+  } catch (_) { /* no plan: unknown */ }
+  return null
 }
 
 function withContext(bot, ctx, kind, done, total, state, req) {
