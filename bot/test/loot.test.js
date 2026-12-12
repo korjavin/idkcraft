@@ -16,6 +16,104 @@ function mkBot() {
   }
 }
 
+function fullPack(t) {
+  // bridge/windows.js omits _syncWindow, so craft.syncInventory waits a timer.
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const body = process.env.BOT_BODY
+  process.env.BOT_BODY = 'baritone'
+  t.after(() => { if (body === undefined) delete process.env.BOT_BODY; else process.env.BOT_BODY = body })
+  const bot = mkBot()
+  const ctx = {}
+  // bridge/inventory.js makeItem and tossStack use window slots and update the
+  // inventory before resolving. Entities.java sends itemId.getPath() as item.
+  const pack = Array.from({ length: 36 }, (_, i) => ({
+    slot: i + 9, name: i ? 'cobblestone' : 'oak_leaves', count: 64, stackSize: 64,
+  }))
+  bot.inventory = { items: () => pack.slice(), slots: [] }
+  function drop(id, item, offset) {
+    bot.entities[id] = { id, name: 'item', item, position: bot.entity.position.offset(offset, 0, 0) }
+  }
+  loot.noteDig(bot, ctx, bot.sheep.position)
+  return { bot, ctx, drop, pack }
+}
+
+const settle = () => new Promise(resolve => setImmediate(resolve))
+
+test('V2 reclaimed toss releases to work once settled, even with closer discarded leaves', async t => {
+  const { bot, ctx, drop } = fullPack(t)
+  let attempts = 0
+  const pending = Promise.withResolvers()
+  bot.tossStack = async () => { attempts++; drop(3, 'oak_leaves', 1); await pending.promise }
+  drop(2, 'bone', 3)
+  assert.ok(loot.tick(bot, ctx, false))
+  await settle()
+  assert.ok(loot.tick(bot, ctx, false))
+  assert.equal(bot.goals.length, 1)
+  pending.resolve()
+  await settle()
+  t.mock.timers.tick(1000)
+  await settle()
+  for (let i = 0; i < 6; i++) assert.equal(loot.tick(bot, ctx, false), false)
+  assert.equal(loot.active(ctx), false)
+  assert.equal(attempts, 1)
+  loot.noteDig(bot, ctx, bot.sheep.position)
+  assert.ok(loot.tick(bot, ctx, false))
+  await settle()
+  assert.equal(attempts, 2)
+  assert.equal(bot.goals.at(-1).x, bot.entity.position.x + 3, 'same original target across digs')
+  t.mock.timers.tick(1000)
+  await settle()
+})
+
+test('V2 keeps delayed, original and unrelated drops eligible, then stacks after refill', async t => {
+  const { bot, ctx, drop, pack } = fullPack(t)
+  let attempts = 0
+  bot.tossStack = async item => {
+    attempts++
+    pack.splice(pack.indexOf(item), 1)
+    drop(3, item.name, 1)
+  }
+  assert.equal(loot.tick(bot, ctx, false), false)
+  drop(2, 'oak_leaves', 3)
+  assert.ok(loot.tick(bot, ctx, false))
+  await settle()
+  t.mock.timers.tick(1000)
+  await settle()
+  assert.ok(loot.tick(bot, ctx, false))
+  assert.equal(bot.goals.length, 1)
+  drop(4, 'bone', 2)
+  assert.ok(loot.tick(bot, ctx, false))
+  assert.equal(bot.goals.at(-1).x, bot.entity.position.x + 2)
+  pack.push({ slot: 9, name: 'apple', count: 1, stackSize: 64 })
+  drop(5, 'apple', 4)
+  assert.ok(loot.tick(bot, ctx, false))
+  assert.equal(bot.goals.at(-1).x, bot.entity.position.x + 4)
+  delete bot.entities[5]
+  assert.equal(loot.tick(bot, ctx, false), false)
+  await settle()
+  assert.equal(attempts, 1)
+})
+
+test('V2 danger during look cancels stale toss and fresh episode rechecks slot contents', async t => {
+  const { bot, ctx, drop, pack } = fullPack(t)
+  let attempts = 0
+  bot.tossStack = async () => { attempts++ }
+  const pending = Promise.withResolvers()
+  bot.look = () => pending.promise
+  drop(2, 'bone', 3)
+  assert.ok(loot.tick(bot, ctx, false))
+  await settle()
+  assert.equal(loot.tick(bot, ctx, true), false)
+  pending.resolve()
+  await settle()
+  loot.noteDig(bot, ctx, bot.sheep.position)
+  bot.look = async () => { pack[0] = { ...pack[0], name: 'diamond' } }
+  assert.ok(loot.tick(bot, ctx, false))
+  await settle()
+  assert.equal(attempts, 0)
+  assert.equal(loot.tick(bot, ctx, false), false)
+})
+
 test('kill -> walks onto each drop, logs picked/left, then releases the body', () => {
   const bot = mkBot()
   const ctx = {}
