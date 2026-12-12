@@ -4191,7 +4191,7 @@ function far(bot, ctx, st, c, reach, now) {
         ctx.recovery = f.pillar
         const r = require('./recover').pillarUpRun(bot, ctx) // late: recover pulls in much of the tree
         if (r === 'done') f.pillar = { st: null }
-        else if (r === 'failed:head-blocked' && (f.hb = (f.hb | 0) + 1) <= COL_SWITCHES) {
+        else if (r === 'failed:head-blocked' && (f.badCols || []).length < COL_SWITCHES) {
           // h0lo.81: a roof over this column (own upper courses): mark it, the next tick walks to an open one
           dropPillar(bot, ctx, f)
           ;(f.badCols || (f.badCols = [])).push(`${Math.floor(bp.x)},${Math.floor(bp.z)}`)
@@ -4297,7 +4297,7 @@ function lastTry(st, c) {
 }
 const DIG_WINDOW_MS = 5 * 60 * 1000
 const HOLD_NOPATH = 3 // noPath verdicts (~2 s apart) before the access hold climbs itself or ends
-const COL_SWITCHES = 4 // head-blocked pillar results per cell that move to another column
+const COL_SWITCHES = 4 // bad columns per cell (head-blocked or not reached) before the old path
 const COL_TICKS = 15 // ticks to walk onto a chosen open column before it is marked bad
 // h0lo.81 (prod: lighthouse top course, 98 pillar=failed:head-blocked under the
 // builder's own upper courses): a pillar column needs air from the feet up to
@@ -4339,6 +4339,7 @@ function toOpenColumn(bot, ctx, f, c, bp) {
   if (!bad.includes(`${F.x},${F.z}`) && columnClear(bot, F.x, F.y, F.z, c.y)) { f.col = null; return false }
   if (f.col && ++f.col.ticks > COL_TICKS) { bad.push(`${f.col.x},${f.col.z}`); f.col = null }
   if (!f.col) {
+    if (bad.length >= COL_SWITCHES) return false // total cap (<= COL_SWITCHES x COL_TICKS): the old path from here
     const o = openColumn(bot, bp, c, bad)
     if (!o) return false // none in reach: the old pillar try (and its hold end)
     f.col = { x: o.x, y: o.y, z: o.z, ticks: 0 }
