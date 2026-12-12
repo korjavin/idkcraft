@@ -3591,7 +3591,7 @@ function menuWord(bot, ctx, now, measure) {
   if (st.fleetProject && !measure('menu_site', () => fleetCastle.isCurrent(bot, st))) return 'none'
   if (!ctx.castlePhaseSaid) { // once per process: the restored phase (complete castles skip checkBuilt silently)
     ctx.castlePhaseSaid = true
-    console.log(`castle phase=${st.phase} at ${st.site.x},${st.site.y},${st.site.z} progress=${st.progress ? `${st.progress.done}/${st.progress.total}` : '?'}`)
+    console.log(`castle phase=${st.phase} at ${st.site.x},${st.site.y},${st.site.z} progress=${(() => { const p = st.progress || blueprint.completeProgress(st); return p ? `${p.done}/${p.total}` : '?' })()}`)
   }
   if (st.parked) { ctx.tidyLegMs = 0; return 'parked' }
   if (st.phase !== 'complete') woodAhead(bot, ctx, st, now) // before any blocked/prep return
@@ -4872,12 +4872,23 @@ function jumpFill(bot, ctx, st, c, item) {
 // count lives here and is carried into the entry: the MAX_HOLE_TRIES-th
 // refill retires the cell (revmux 01). Session-only; rebuild resets it.
 const REDIG_MAX = 3
+// h0lo.93: a silent digCell return for a fleet/upkeep cell logs its reason, once
+// per cell+reason per DIG_WHY_MS (a stall-in-reach with no line named no blocker).
+const DIG_WHY_MS = 30000
+function digWhy(ctx, c, why) {
+  const k = `${c.x},${c.y},${c.z}:${why}`, now = Date.now()
+  const m = ctx.castleDigWhy || (ctx.castleDigWhy = new Map())
+  if (now - (m.get(k) || 0) < DIG_WHY_MS) return
+  if (m.size > 200) m.clear()
+  m.set(k, now)
+  try { console.log(`castle dig skipped idx=${c.idx} kind=${c.kind} reason=${why}`) } catch (_) { /* log best-effort */ }
+}
 function digCell(bot, ctx, st, c, now, approved = null) {
   const governed = st.fleetProject && capPermit.inspect(capPermit.read(bot, st), c, blockAtXYZ(bot, c.x, c.y, c.z))
   if (governed && !approved) { blockCell(ctx, st, c, governed.reason || 'guarded dispatch required', now); return }
   if (approved && !governed?.receipt) return
   const name = nameAt(bot, c)
-  if (st.fleetProject && (name == null || done(bot, c))) return
+  if (st.fleetProject && (name == null || done(bot, c))) { digWhy(ctx, c, name == null ? 'unreadable' : 'done'); return }
   const rk = c.kind === 'dig' ? bkey(st, c.idx) : null
   const r = rk && ctx.castleRedig ? ctx.castleRedig[rk] : null
   if (r && !AIR.has(name) && r.digs >= REDIG_MAX + r.blocks) {
@@ -4972,7 +4983,7 @@ function digCell(bot, ctx, st, c, now, approved = null) {
   // to be had blocked every cut and placed nothing); the spoil is lost, the site clears.
   let bare = false
   const handOk = upkeepKind(st, c) === 'litter' || (c.prep && !footprintOnly && !restore)
-  if (!toolPrep.ready(bot, ctx, st, b, () => { if (handOk) bare = true; else blockCell(ctx, st, c, `no-tool-${name}`, now) }) && !bare) return
+  if (!toolPrep.ready(bot, ctx, st, b, () => { if (handOk) bare = true; else blockCell(ctx, st, c, `no-tool-${name}`, now) }) && !bare) { digWhy(ctx, c, 'tool-not-ready'); return }
   const tool = bare ? null : process.env.BOT_BODY === 'baritone' && toolPrep.requirement(b) ? bot.heldItem : harvestTool(bot, b)
   // Someone's block (vmzq.40) is never destroyed by hand: it waits for the tool.
   if (footprintOnly && !canHarvest(b, tool)) { blockCell(ctx, st, c, `no-tool-${name}`, now); return }
@@ -4998,11 +5009,15 @@ function digCell(bot, ctx, st, c, now, approved = null) {
       }
       const canDig = st.fleetProject && (() => {
         if (approved) return !!approvedReceipt()
-        if (!activeFlight(bot, ctx, st, token) || accessRecord.protects(bot, st, c, !!c.prep && c.prep !== 'fill') || nameAt(bot, c) !== name || done(bot, c) ||
-            capPermit.inspect(capPermit.read(bot, st), c, blockAtXYZ(bot, c.x, c.y, c.z))) return false
-        if (c.clearance) return !flat.threatenedByPlayer(othersOnly(bot), c.x, c.y, c.z)
-        if (c.prep) return !fleetPrepDeny(bot, { ...clear, recovery: false }, c, blockAtXYZ(bot, c.x, c.y, c.z))
-        return !flat.threatenedByPlayer(othersOnly(bot), c.x, c.y, c.z)
+        const no = (why) => { digWhy(ctx, c, why); return false }
+        if (!activeFlight(bot, ctx, st, token)) return false // superseded, not a blocker
+        if (accessRecord.protects(bot, st, c, !!c.prep && c.prep !== 'fill')) return no('access-protects')
+        if (nameAt(bot, c) !== name) return no('changed')
+        if (done(bot, c)) return no('done')
+        if (capPermit.inspect(capPermit.read(bot, st), c, blockAtXYZ(bot, c.x, c.y, c.z))) return no('cap-permit')
+        if (c.clearance) return !flat.threatenedByPlayer(othersOnly(bot), c.x, c.y, c.z) || no('player-near')
+        if (c.prep) return !fleetPrepDeny(bot, { ...clear, recovery: false }, c, blockAtXYZ(bot, c.x, c.y, c.z)) || no('prep-deny')
+        return !flat.threatenedByPlayer(othersOnly(bot), c.x, c.y, c.z) || no('player-near')
       })
       if (canDig && !canDig()) return
       if (approved) {
