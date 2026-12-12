@@ -4879,7 +4879,7 @@ function digWhy(ctx, c, why) {
   const k = `${c.x},${c.y},${c.z}:${why}`, now = Date.now()
   const m = ctx.castleDigWhy || (ctx.castleDigWhy = new Map())
   if (now - (m.get(k) || 0) < DIG_WHY_MS) return
-  if (m.size > 200) m.clear()
+  if (m.size > 200) for (const [key, at] of m) if (now - at >= DIG_WHY_MS) m.delete(key)
   m.set(k, now)
   try { console.log(`castle dig skipped idx=${c.idx} kind=${c.kind} reason=${why}`) } catch (_) { /* log best-effort */ }
 }
@@ -5008,7 +5008,7 @@ function digCell(bot, ctx, st, c, now, approved = null) {
         return cap.receipt
       }
       const canDig = st.fleetProject && (() => {
-        if (approved) return !!approvedReceipt()
+        if (approved) return !!approvedReceipt() || (activeFlight(bot, ctx, st, token) && (digWhy(ctx, c, 'approved-rejected'), false))
         const no = (why) => { digWhy(ctx, c, why); return false }
         if (!activeFlight(bot, ctx, st, token)) return false // superseded, not a blocker
         if (accessRecord.protects(bot, st, c, !!c.prep && c.prep !== 'fill')) return no('access-protects')
