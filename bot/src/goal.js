@@ -4097,7 +4097,10 @@ async function decide(bot, ctx, timing) {
   if (held) return held
   const returning = dayReturn(bot, ctx, facts)
   if (returning) {
-    if (prev === 'foodRecovery') require('./behaviours/food-recovery').invalidate(ctx, true)
+    if (prev === 'foodRecovery') {
+      const interruptedGoal = returning === 'hostiles' ? bot.pathfinder?.goal : null
+      require('./behaviours/food-recovery').invalidate(ctx, true, interruptedGoal)
+    }
     if (ctx.chestSearch) ctx.chestSearch = null
     applyChoice(bot, ctx, facts, { step: 'gohome', source: 'survival', fsm: 'gohome' }, prev, finished, returning, text)
     console.log(`goal step=gohome source=survival why=${returning}`)
