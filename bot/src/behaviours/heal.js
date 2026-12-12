@@ -102,7 +102,11 @@ function strike(ctx, e, why) {
 // Re-verified cells of the nearest fillable due group, bottom-up, each with a block.
 function plan(bot, ctx, h, cap) {
   h.need = new Set()
-  const due = scars.due(bot, ctx).filter((e) => (e.fails || 0) < MAX_FAILS)
+  h.wait = new Set()
+  // Cells a source trip fetched for stay due even once the trip ends inside LEFT_DIST of them.
+  const due0 = scars.due(bot, ctx)
+  const own = (ctx.scars || []).filter((e) => h.target && h.target.has(key3(e)) && !due0.includes(e))
+  const due = [...own, ...due0].filter((e) => (e.fails || 0) < MAX_FAILS)
   const seen = new Set()
   for (const c0 of due) {
     if (seen.has(c0)) continue
@@ -137,7 +141,7 @@ function planGroup(bot, ctx, h, group) {
     if (!floored) { h.why = 'no-floor'; continue }
     const top = !inGroup.has(k(e.x, e.y + 1, e.z))
     const block = top ? topBlock(bot, e, s) : lowerBlock(e, s)
-    if (!block) { h.why = top ? 'top-waits' : 'no-fill'; continue }
+    if (!block) { h.why = top ? 'top-waits' : 'no-fill'; h.wait.add(key3(e)); continue }
     ok.add(k(e.x, e.y, e.z))
     cells.push({ e, block })
   }
@@ -210,8 +214,11 @@ function walk(bot, ctx, h, k, goal, arrived) {
 }
 
 // The flight still owns the body: same step generation, heal still running, same leg.
+// Fight/retreat preempt inside work mode without a step or owner change: fight.js
+// stamps ctx.fightId with the hostile it engages, index.js sets ctx.retreat.
 const alive = (ctx, h, src, gen) => h.src === src && ctx.heal === h && ctx.step === 'heal' && stepGen(ctx) === gen &&
-  (!ctx.body || !ctx.body.owner || ctx.body.owner === 'work') // fight/follow took the body without a step change
+  (!ctx.body || !ctx.body.owner || ctx.body.owner === 'work') &&
+  (ctx.fightId || null) === src.fight0 && !ctx.retreat
 
 // True while a source leg owns the tick.
 function source(bot, ctx, h) {
@@ -225,6 +232,7 @@ function source(bot, ctx, h) {
       if (col) h.src = { kind: 'borrow', col, ticks: 0 }
     }
     if (!h.src) return false
+    h.target = new Set([...(h.target || []), ...h.wait])
   }
   if (h.src.kind === 'chest') chestLeg(bot, ctx, h)
   else borrowLeg(bot, ctx, h)
@@ -238,6 +246,7 @@ function chestLeg(bot, ctx, h) {
   const { goals } = require('mineflayer-pathfinder')
   if (!walk(bot, ctx, h, key3(c), new goals.GoalNear(c.x, c.y, c.z, 2), Math.hypot(c.x + 0.5 - bp.x, c.y + 0.5 - bp.y, c.z + 0.5 - bp.z) <= REACH)) return
   src.busy = Date.now()
+  src.fight0 = ctx.fightId || null
   const gen = stepGen(ctx)
   const names = src.names.filter((n) => !c.contents || (c.contents[n] || 0) > 0)
   void (async () => {
@@ -323,6 +332,7 @@ function borrowLeg(bot, ctx, h) {
   const on = Math.floor(bp.x) === c.x && Math.floor(bp.z) === c.z && Math.abs(bp.y - (c.y + 1)) < 0.6
   if (!walk(bot, ctx, h, key3(c), new goals.GoalBlock(c.x, c.y + 1, c.z), on)) return
   src.busy = Date.now()
+  src.fight0 = ctx.fightId || null
   const gen = stepGen(ctx)
   const shaft = [0, 1, 2].map((d) => ({ x: c.x, y: c.y - d, z: c.z }))
   const before = packCount(bot).dirt || 0

@@ -132,9 +132,30 @@ test('a preempted borrow digs no further', async () => {
   const w = world({ pack: { cobblestone: 40 } })
   let digs = 0
   const dig = w.bot.dig
-  w.bot.dig = async (b) => { digs++; await dig(b); w.ctx.step = 'fight' } // another owner takes the body
+  // fight engages inside work mode: step, generation and body owner stay put, only fightId changes
+  w.bot.dig = async (b) => { digs++; await dig(b); w.ctx.fightId = 7 }
   for (let i = 0; i < 4; i++) { heal(w.bot, w.ctx); await settle() }
   assert.equal(digs, 1)
+  assert.equal(w.ctx.step, 'heal')
+})
+
+test('a chest trip ending next to its own hole still fills it', async () => {
+  const w = world({ chest: { cobblestone: 40, dirt: 20 } })
+  w.ctx.chests[0].x = 2; w.ctx.chests[0].z = 0 // chest 2 blocks from the pit
+  w.blocks.delete(w.k(12, 64, 12)); w.blocks.set(w.k(2, 64, 0), 'chest')
+  w.ctx.scars = w.ctx.scars.filter((e) => e.y === 62)
+  await run(w)
+  assert.ok(Math.hypot(w.bot.entity.position.x - 0.5, w.bot.entity.position.z - 0.5) < scars.LEFT_DIST) // trip ended inside LEFT_DIST
+  assert.notEqual(w.at({ x: 0, y: 62, z: 0 }).name, 'air')
+})
+
+test('a borrow column never sits next to a structure block', async () => {
+  const w = world({ pack: { cobblestone: 40 } })
+  w.blocks.set(w.k(11, 64, 10), 'chest') // player chest beside the bot's own column
+  await run(w)
+  const col = [...w.blocks.entries()].filter(([, n]) => n === 'cobblestone').map(([key]) => key.split(',').map(Number)).filter(([x, , z]) => x || z)
+  assert.ok(col.length > 0)
+  for (const [x, , z] of col) assert.ok(Math.max(Math.abs(x - 11), Math.abs(z - 10)) > 1, `column ${x},${z} beside the chest`)
 })
 
 test('no cobble and no dirt anywhere -> infeasible, no stall', () => {
