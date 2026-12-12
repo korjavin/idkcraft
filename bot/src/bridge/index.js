@@ -10,7 +10,7 @@
 
 const { EventEmitter } = require('node:events')
 const net = require('node:net')
-const { BridgeTransport } = require('./transport')
+const { BridgeTransport, NOT_IN_WORLD } = require('./transport')
 const { refreshEntities, handleBridgeEvent } = require('./entities') // idkcraft-neuc.3: entities+roster fold
 const chunks = require('./chunks') // idkcraft-neuc.6: chunk cache -> sync blockAt/findBlocks/raycast
 const { installInventory, applyInventory, handleInventoryEvent } = require('./inventory') // idkcraft-neuc.8: inventory/equip/toss fold
@@ -69,6 +69,7 @@ function chatParts(message) {
 const STALL_MS = 10000 // still-while-pathing budget before a re-plan (_stallReplan)
 const STALL_MOVE = 0.5 // displacement that counts as moving (stuck.js MOVE_TOLERANCE)
 const CHAT_HOLD_MS = 10000 // neuc.33: max wait for the near columns before an order is delivered anyway (~8 columns/s)
+const SETTINGS_RETRY_MS = 500 // the state snapshot can lead the client thread during join
 
 function stripMcPrefix(s) {
   return typeof s === 'string' ? s.replace(/^minecraft:/, '') : s
@@ -425,6 +426,12 @@ class BaritoneBot extends EventEmitter {
     this._pathing = false // Baritone pathing for the CURRENT id (the setGoal latch)
     this._follow = null // dynamic GoalFollow re-issue arm { entity, x, y, z, at }
     this._settings = {} // last `#set` values pushed (name -> string)
+    this._settingsRequests = new Map()
+    this._settingsWorld = null
+    this._settingsRetryAt = 0
+    this._settingsPoll = 0
+    this._settingsLogged = false
+    this._settingsLogDeferred = false
     this._refreshing = false
     this._pathStatus = 'none'
     this._hasPos = false // first state.get with a non-null pos (createBot emits spawn on it)
@@ -549,6 +556,10 @@ class BaritoneBot extends EventEmitter {
   }
 
   async stop() {
+    this._settingsPoll++
+    this._settingsWorld = null
+    this._clearSettingsCache()
+    this._settingsRetryAt = 0
     chunks.stopChunks(this)
     if (this._poll) clearInterval(this._poll)
     this._poll = null
@@ -613,6 +624,7 @@ class BaritoneBot extends EventEmitter {
   async _refreshOnce() {
     const prevPos = this._hasPos && this.entity && this.entity.position
       ? { x: this.entity.position.x, y: this.entity.position.y, z: this.entity.position.z } : null
+    const settingsPoll = ++this._settingsPoll
     const st = await this.transport.call('state.get', {})
     if (!st || !st.pos) this._noteOutOfWorld()
     if (st && st.pos) {
@@ -666,6 +678,9 @@ class BaritoneBot extends EventEmitter {
     if (st && typeof st.isSleeping === 'boolean') this.isSleeping = st.isSleeping
     if (st && st.input && st.input.states) this._syncInputFromState(st.input.states) // neuc.13: mod-reported held states
     if (st && typeof st.dimension === 'string' && st.dimension) this.game.dimension = stripMcPrefix(st.dimension)
+    if (settingsPoll === this._settingsPoll && !this._quitting) {
+      this._refreshSettingsWorld(st?.pos ? (this.game.dimension ?? '') : null)
+    }
     if (st && st.gameMode !== undefined && st.gameMode !== null) this.game.gameMode = gameModeName(st.gameMode)
     try {
       const inv = await this.transport.call('inventory.get', {})
@@ -848,7 +863,7 @@ class BaritoneBot extends EventEmitter {
     // The lease mutates the Movements object between goals (body.js
     // movementsFor), so flags re-push on every goal; the diff keeps the
     // cmd stream quiet.
-    this._pushSettings()
+    this._pushSettings({ beforeGoal: true })
     this._boundSeq = this._cmdSeq // older in-flight binds drop on reply
     this._goalId = null // awaiting the echo; foreign ids drop meanwhile
     this._pathing = true // optimistic latch: follow.js re-issues on !isMoving
@@ -1011,7 +1026,7 @@ class BaritoneBot extends EventEmitter {
     f.y = p.y
     f.z = p.z
     f.at = now
-    this._pushSettings()
+    this._pushSettings({ beforeGoal: true })
     // The re-issue supersedes the live goal exactly like a setGoal: drop
     // the old id now, so a late terminal for it cannot clear the arm or
     // verdict a goal Baritone no longer runs. The arm (_follow) and the
@@ -1070,15 +1085,52 @@ class BaritoneBot extends EventEmitter {
     this.emit('path_reset', 'stuck')
   }
 
+  _clearSettingsCache() {
+    this._settings = {}
+    this._settingsRequests.clear()
+    this._settingsLogDeferred = false
+  }
+
+  _refreshSettingsWorld(world) {
+    const changed = world !== this._settingsWorld
+    if (changed) {
+      this._clearSettingsCache()
+      this._settingsWorld = world
+    }
+    if (world === null || (this._settingsRetryAt && Date.now() < this._settingsRetryAt)) return
+    if (changed || this._settingsRetryAt) {
+      this._settingsRetryAt = 0
+      this._pushSettings()
+    } else if (this._settingsLogDeferred) {
+      this._noteSettingsSynced()
+    }
+  }
+
+  _noteSettingsSynced() {
+    if (this._settingsLogged) return
+    this._settingsLogDeferred = Boolean(this._build || (this._mine && !this._mine.settled))
+    if (this._settingsLogDeferred) return
+    const desired = Object.entries(movementsToSettings(this.pathfinder.movements, this.registry))
+    if (!desired.length || !desired.every(([key, value]) => {
+      const request = this._settingsRequests.get(key)
+      return this._settings[key] === value && request?.value === value && request.accepted
+    })) return
+    this._settingsLogged = true
+    console.log('bridge settings synced')
+  }
+
   // Diffed Movements -> `#set` push (idkcraft-neuc.4): installed flags on
   // setMovements, lease-mutated flags on every setGoal. First push sends
   // every mapped setting absolutely (the image settings.txt is the
   // baseline only until then); afterwards only changes cross, so the cmd
   // stream stays quiet. A failed send unmarks for retry on the next push.
-  _pushSettings() {
-    if (!this.transport) return
+  _pushSettings({ beforeGoal = false } = {}) {
+    if (!this.transport || this._settingsWorld === null || this._quitting) return
+    // Keep an explicit goal's lease settings ahead of its command even
+    // while ordinary refresh retries are backing off.
+    if (this._settingsRetryAt && !beforeGoal) return
     const desired = movementsToSettings(this.pathfinder.movements, this.registry)
-    for (const k of Object.keys(desired)) {
+    for (const [k, value] of Object.entries(desired)) {
       // A live mine owns break-policy for the call (neuc.53 rig evidence):
       // the mod suspends the ban/avoid for the mine's blocks at begin and
       // restores at end; a lease re-push mid-mine would re-ban targets and
@@ -1090,10 +1142,27 @@ class BaritoneBot extends EventEmitter {
       }
       // A live build/mine holds allowInventory itself (mod AllowInventory refcount).
       if (k === 'allowInventory' && (this._build || (this._mine && !this._mine.settled))) continue
-      if (this._settings[k] === desired[k]) continue
-      this._settings[k] = desired[k]
-      this.transport.call('baritone.cmd', { command: `#set ${k} ${desired[k]}` }).catch((e) => {
-        if (this._settings[k] === desired[k]) delete this._settings[k]
+      if (this._settings[k] === value) continue
+      const request = { value, accepted: false }
+      this._settings[k] = value
+      this._settingsRequests.set(k, request)
+      // Match the request as well as the value, including A -> B -> A and
+      // completions from a previous world. Mine/build can invalidate the cache too.
+      const current = () => this._settingsRequests.get(k) === request && this._settings[k] === value
+      this.transport.call('baritone.cmd', { command: `#set ${k} ${value}` }).then((reply) => {
+        if (!current()) return
+        if (!Number.isSafeInteger(reply?.id) || reply.id <= 0) throw new Error('missing command acknowledgement')
+        request.accepted = true
+        this._noteSettingsSynced()
+      }).catch((e) => {
+        if (!current()) return
+        if (e?.code === NOT_IN_WORLD) {
+          this._clearSettingsCache()
+          this._settingsRetryAt = Date.now() + SETTINGS_RETRY_MS
+          return
+        }
+        delete this._settings[k]
+        this._settingsRequests.delete(k)
         console.log(`bridge #set ${k} failed: ${(e && e.message) || e}`) // never 'error': see chat()
       })
     }

@@ -5,6 +5,7 @@
 'use strict'
 
 const { EventEmitter } = require('node:events')
+const NOT_IN_WORLD = -32002 // Rpc.NOT_IN_WORLD in the bridge mod
 
 // One JSON-RPC 2.0 call: {jsonrpc:'2.0',id,method,params}. Replies:
 // {jsonrpc:'2.0',id,result|error}. Events (no id): {jsonrpc:'2.0',method,params}.
@@ -79,8 +80,11 @@ class BridgeTransport extends EventEmitter {
       this.pending.delete(msg.id)
       clearTimeout(timer)
       this._noteRtt(method, Date.now() - t0)
-      if (msg.error) reject(new Error(`bridge: ${msg.error.message || msg.error.code || 'error'}`))
-      else resolve(msg.result)
+      if (msg.error) {
+        const error = new Error(`bridge: ${msg.error.message || msg.error.code || 'error'}`)
+        error.code = msg.error.code
+        reject(error)
+      } else resolve(msg.result)
       return
     }
     if (msg.method) this.emit('event', msg.method, msg.params || {})
@@ -386,13 +390,14 @@ class FakeTransport extends EventEmitter {
       }
       case 'baritone.cmd': {
         // Goal-id echo (.1 wire contract): every #goto takes an id the
-        // status and events carry back. #set is not a goal (no id, no
-        // status touch — a settings push mid-walk must not clobber it).
+        // status and events carry back. #set acknowledges the command
+        // separately without touching the active goal status.
         const cmd = params.command || ''
         s.baritone = cmd
         if (/^#set(\s|$)/.test(cmd)) {
           (s.baritoneSets = s.baritoneSets || []).push(cmd)
-          return { id: null }
+          s.baritoneSettingSeq = (s.baritoneSettingSeq | 0) + 1
+          return { id: s.baritoneSettingSeq }
         }
         if (/^#(pause|resume)(\s|$)/.test(cmd)) { // idkcraft-neuc.9: goal stays armed, no status touch
           (s.baritonePauses = s.baritonePauses || []).push(cmd)
@@ -680,4 +685,4 @@ class FakeTransport extends EventEmitter {
   inject(method, params = {}) { this.emit('event', method, params) }
 }
 
-module.exports = { BridgeTransport, FakeTransport }
+module.exports = { BridgeTransport, FakeTransport, NOT_IN_WORLD }
