@@ -228,6 +228,48 @@ describe('bridge look/lookAt (idkcraft-neuc.9)', () => {
     assert.equal(bot.usingHeldItem, false)
   })
 
+  it('requires explicit bucket intent in either hand and allows the next matching action', async () => {
+    let transport
+    ;({ transport, bot } = await lookBot({ inventory: [
+      { slot: 36, name: 'bucket', count: 1 }, { slot: 45, name: 'water_bucket', count: 1 },
+    ] }))
+    bot.activateItem()
+    bot.activateItem(true)
+    bot.activateItem(false, { expectedItem: 'water_bucket' })
+    bot.activateItem(true, { expectedItem: 'bucket' })
+    bot.activateItem(true, { expectedItem: 'water_bucket', canActivate: () => false })
+    await tick()
+    assert.equal(transport.state.itemUses, undefined)
+    assert.equal(bot.activateItem(false, { expectedItem: 'bucket' }), undefined)
+    bot.activateItem(true, { expectedItem: 'water_bucket' })
+    await tick()
+    assert.deepEqual(transport.state.itemUses, [
+      { hand: 'main', expectedItem: 'bucket' }, { hand: 'off', expectedItem: 'water_bucket' },
+    ])
+  })
+
+  it('rechecks scoop, ordinary use and consumption after queued pauses', async () => {
+    let transport
+    ;({ transport, bot } = await lookBot({ food: 10, inventory: [{ slot: 36, name: 'bucket', count: 1 }] }))
+    bot.pathfinder.setGoal(new goals.GoalNear(10, 64, 10, 1))
+    await tick()
+    await assert.rejects(bot.consume(), /bucket/)
+    for (const name of ['bucket', 'bread']) {
+      bot.heldItem = { name }
+      bot.activateItem(false, name === 'bucket' ? { expectedItem: name } : {})
+      bot.heldItem = { name: 'water_bucket' }
+      await tick(120)
+      assert.equal(bot.usingHeldItem, false)
+      assert.equal(bot.pathfinder.isMoving(), true)
+    }
+    bot.heldItem = { name: 'bread' }
+    const eating = bot.consume()
+    bot.heldItem = { name: 'water_bucket' }
+    await assert.rejects(eating, /item use cancelled/)
+    assert.equal(transport.state.itemUses, undefined)
+    await assert.rejects(bot.consume(), /bucket/)
+  })
+
   it('waitForTicks waits n*50 ms', async () => {
     ;({ bot } = await lookBot())
     const t0 = Date.now()
@@ -254,7 +296,7 @@ describe('bridge consume/sleep (idkcraft-neuc.9)', () => {
     for (let i = 0; i < 40 && ctx.eatInFlight; i++) await tick(25)
     assert.equal(ctx.eatInFlight, false)
     assert.equal(transport.state.inventory[0].count, 1) // one bread consumed
-    assert.equal(transport.state.itemUses.length, 1)
+    assert.deepEqual(transport.state.itemUses, [{ hand: 'main', expectedItem: 'bread' }])
   })
 
   it('consume rejects with mineflayer\'s message at full food', async () => {

@@ -48,6 +48,7 @@ const castle = require('./castle')
 const body = require('./body')
 const { botPos, denyReason, logDeny, isInteractRef, issueGoal, clearGoal } = require('./behaviours/util')
 const { stepDone, stepFailed, failReason, stepGen } = require('./step')
+const useBucket = require('./behaviours/use-bucket')
 
 const PROMOTED_DIR = path.join(__dirname, '..', 'skills')
 const CALL_MS = 50 // vm timeout per feasible/run call
@@ -238,7 +239,7 @@ function fire(c, kind, fn) {
 function prevEpisodeGearFail(c, name, kind) {
   try {
     const s = c.ctx.stepStatus
-    if (typeof s !== 'string' || !s.startsWith('failed:gear-')) return
+    if (!failReason(s)?.startsWith('gear-')) return
     if (c.hs.craft && c.hs.craft.any) return
     if (!c.act.craftLive) return
     c.act.craftLive = false
@@ -504,7 +505,7 @@ const OPS = {
         live()
         const eye2 = eyePos(c.bot)
         if (!eye2 || !faceVisible(c.bot, eye2, picked.ref, picked.face)) throw new Error('ray-miss')
-        c.bot.activateItem()
+        useBucket(c.bot, held, () => c.alive() && require('./behaviours/temporary-water').beginPour(c.bot, c.ctx, cell, c))
       })
     }
     if (rayWalk(c.bot, eye, { x: cell.x + 0.5, y: cell.y + 0.5, z: cell.z + 0.5 }, cell)) return 'denied:ray-miss'
@@ -512,7 +513,7 @@ const OPS = {
       live()
       await c.bot.lookAt(new Vec3(cell.x + 0.5, cell.y + 0.5, cell.z + 0.5), true)
       live()
-      c.bot.activateItem()
+      useBucket(c.bot, held, () => c.alive() && require('./behaviours/temporary-water').canScoop(c.bot, cell))
     })
   },
   equip(c, item, dest = 'hand') {
@@ -555,7 +556,7 @@ const OPS = {
     let failedGear = false
     try {
       liveRun = !!(c.hs.craft && c.hs.craft.any)
-      failedGear = typeof c.ctx.stepStatus === 'string' && c.ctx.stepStatus.startsWith('failed:gear-')
+      failedGear = !!failReason(c.ctx.stepStatus)?.startsWith('gear-')
     } catch (_) { liveRun = false; failedGear = false }
     if (!liveRun && !failedGear) c.act.craftLive = false // the old run ended clean: nothing of ours can still fail
     if (liveRun && failedGear) {

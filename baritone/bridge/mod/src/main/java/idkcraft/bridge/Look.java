@@ -5,6 +5,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.protocol.game.ServerboundPlayerCommandPacket;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
@@ -18,7 +19,7 @@ import net.minecraft.world.phys.Vec3;
  * <p>Methods: {@code look.set {yaw,pitch,force}}, {@code look.at {x,y,z}},
  * {@code attack {entityId}}, {@code interact.entity {entityId}},
  * {@code interact.block {x,y,z,face,cursor,sneak}},
- * {@code interact.item {hand,holdMs}}, {@code interact.stop {}},
+ * {@code interact.item {hand,expectedItem,holdMs}}, {@code interact.stop {}},
  * {@code sleep {x,y,z}}, {@code wake {}}, {@code respawn {}}. Notifications: {@code sleep {}} /
  * {@code wake {}} on the player's sleeping-state edge (per-tick hook).
  *
@@ -40,6 +41,9 @@ public final class Look {
     private final BridgeServer server;
     private volatile boolean wasSleeping;
     private volatile long stopUsingAtMs;
+    private InteractionHand heldHand;
+    private String heldName;
+    private int heldSlot;
 
     private Look(BridgeServer server) {
         this.server = server;
@@ -47,6 +51,7 @@ public final class Look {
 
     public static void install(BridgeServer server) {
         Look look = new Look(server);
+        BridgeMod.holdingUse = () -> look.heldHand != null;
         server.onClientTick(look::tick);
         server.register("look.set", params -> {
             double yaw = requiredDouble(params, "yaw");
@@ -158,6 +163,7 @@ public final class Look {
         });
         server.register("interact.item", params -> {
             String hand = optString(params, "hand", "main");
+            String expected = optString(params, "expectedItem", null);
             long holdMs = optLong(params, "holdMs", 0);
             return look.onPlayer(player -> {
                 Minecraft client = Minecraft.getInstance();
@@ -165,13 +171,23 @@ public final class Look {
                     throw new Rpc.RpcException(Rpc.NOT_IN_WORLD, "not in world");
                 }
                 InteractionHand h = "off".equals(hand) ? InteractionHand.OFF_HAND : InteractionHand.MAIN_HAND;
+                if (look.heldHand != null) look.stopUsing(player);
+                String actual = itemName(player, h);
+                if (!allowsUse(expected, actual)) {
+                    throw new Rpc.RpcException(Rpc.INVALID_PARAMS,
+                            "item use refused expected=" + expected + " observed=" + actual);
+                }
                 client.gameMode.useItem(player, h);
                 // Continuous uses (eat/drink/bow: a use animation) are
                 // cancelled by vanilla next tick unless the use key stays
                 // down — hold it until interact.stop / the holdMs deadline.
                 // Instant uses (buckets, blocks: animation NONE) must NOT
                 // hold: a held key would re-fire the use (fill then pour).
-                if (player.getItemInHand(h).getUseAnimation() != net.minecraft.world.item.ItemUseAnimation.NONE) {
+                if (player.isUsingItem() && player.getUsedItemHand() == h
+                        && player.getItemInHand(h).getUseAnimation() != net.minecraft.world.item.ItemUseAnimation.NONE) {
+                    look.heldHand = h;
+                    look.heldName = actual;
+                    look.heldSlot = player.getInventory().getSelectedSlot();
                     client.options.keyUse.setDown(true);
                     look.stopUsingAtMs = holdMs > 0 ? System.currentTimeMillis() + holdMs : 0;
                 }
@@ -222,6 +238,15 @@ public final class Look {
         }));
     }
 
+    private static String itemName(LocalPlayer player, InteractionHand hand) {
+        return BuiltInRegistries.ITEM.getKey(player.getItemInHand(hand).getItem()).getPath();
+    }
+
+    static boolean allowsUse(String expected, String actual) {
+        return expected == null ? !"bucket".equals(actual) && !"water_bucket".equals(actual)
+                : expected.equals(actual);
+    }
+
     /** One client-thread interaction; NOT_IN_WORLD when there is no player. */
     private JsonObject onPlayer(PlayerAction action) throws Rpc.RpcException {
         // RpcException crosses the client-thread submit in a holder: submit()
@@ -259,6 +284,7 @@ public final class Look {
         Minecraft client = Minecraft.getInstance();
         LocalPlayer player = client != null ? client.player : null;
         if (player == null) {
+            if (heldHand != null) stopUsing(null);
             wasSleeping = false;
             return;
         }
@@ -268,19 +294,23 @@ public final class Look {
             server.push(sleeping ? "sleep" : "wake", new JsonObject());
         }
         long stopAt = stopUsingAtMs;
-        if (stopAt > 0 && System.currentTimeMillis() >= stopAt) {
+        if (heldHand != null && (!player.isUsingItem() || player.getUsedItemHand() != heldHand
+                || heldSlot != player.getInventory().getSelectedSlot()
+                || !heldName.equals(itemName(player, heldHand))
+                || (stopAt > 0 && System.currentTimeMillis() >= stopAt))) {
             stopUsing(player);
         }
     }
 
     /** Release a held use: key up first, then the game-mode release. */
     private void stopUsing(LocalPlayer player) {
+        heldHand = null;
         stopUsingAtMs = 0;
         Minecraft client = Minecraft.getInstance();
         if (client != null && client.options != null) {
             client.options.keyUse.setDown(false);
         }
-        if (player.isUsingItem() && client != null && client.gameMode != null) {
+        if (player != null && player.isUsingItem() && client != null && client.gameMode != null) {
             client.gameMode.releaseUsingItem(player);
         }
     }

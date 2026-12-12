@@ -1,4 +1,5 @@
 'use strict'
+const useBucket = require('./use-bucket')
 
 const { goals } = require('mineflayer-pathfinder')
 const { findNearest, loadedSearchRadius, startFarSearch, stepFarSearch, resolveFindIds, ORE_NAMES, MAX_DIG_DEPTH, MAX_DIG_DISTH } = require('./scout')
@@ -1391,7 +1392,7 @@ function fillBucket(bot, ctx, o, bp) {
         o.fillInFlight = false
         return
       }
-      bot.activateItem()
+      useBucket(bot, 'bucket')
     } catch (_) {
       o.fillInFlight = false
       return // transient race: the next tick retries the same cell

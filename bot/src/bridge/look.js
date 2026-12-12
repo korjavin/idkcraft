@@ -203,10 +203,29 @@ function installLook(bot) {
     if (options?.canActivate) return result
   }
 
+  // An ordinary use may pin its current item, but must never infer bucket
+  // intent from a hand another operation may already have changed.
+  const handName = (off) => (off ? bot.inventory?.slots?.[45] : bot.heldItem)?.name
+  function itemUse(off, expectedItem, canActivate) {
+    const observed = handName(off)
+    if (observed !== expectedItem || (canActivate && !canActivate())) {
+      throw new Error(`item use cancelled expected=${expectedItem || 'empty'} observed=${observed || 'empty'}`)
+    }
+    const request = { hand: off ? 'off' : 'main' }
+    if (expectedItem) request.expectedItem = expectedItem
+    return bot.transport.call('interact.item', request)
+  }
+  const bucket = name => name === 'water_bucket' || name === 'bucket'
+
   // mineflayer activateItem/deactivateItem are synchronous use start/stop.
-  bot.activateItem = (offHand = false) => {
+  bot.activateItem = (offHand = false, { expectedItem, canActivate } = {}) => {
+    const held = handName(offHand)
+    if ((bucket(held) || expectedItem) && held !== expectedItem) {
+      failLog('interact.item', new Error(`item use refused expected=${expectedItem || 'ordinary'} observed=${held || 'empty'}`))
+      return
+    }
     bot.usingHeldItem = true
-    void withBaritonePaused(bot, () => bot.transport.call('interact.item', { hand: offHand ? 'off' : 'main' }))
+    void withBaritonePaused(bot, () => itemUse(offHand, held, canActivate))
       .catch((e) => { bot.usingHeldItem = false; failLog('interact.item', e) })
   }
 
@@ -221,6 +240,7 @@ function installLook(bot) {
   bot.consume = async () => {
     const held = bot.heldItem
     if (!held) throw new Error('not holding any item')
+    if (bucket(held.name)) throw new Error('consume: unexpected bucket')
     if (bot.game && bot.game.gameMode !== 'creative' && !ALWAYS_CONSUMABLES.includes(held.name) && bot.food === 20) {
       throw new Error('Food is full')
     }
@@ -237,7 +257,7 @@ function installLook(bot) {
     const beforeTotal = total()
     const beforeFood = bot.food
     await withBaritonePaused(bot, async () => {
-      await bot.transport.call('interact.item', { hand: 'main' })
+      await itemUse(false, beforeName)
       bot.usingHeldItem = true
       let dropped = false
       try {
