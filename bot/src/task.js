@@ -2003,7 +2003,7 @@ function genericOptions(bot, ctx, g, loop) {
   if (!ctx.stepFail && !g?.lastFailure) return offered
   const now = Date.now()
   const completed = isFinished(ctx.stepStatus) && failReason(ctx.stepStatus) === null ? ctx.step : null
-  return offered.filter((o) => {
+  const cooled = offered.filter((o) => {
     if (o.id === completed) return true
     const fail = ctx.stepFail?.[o.id]
     const recorded = failReason(fail?.status) !== null ? fail.at : undefined
@@ -2011,6 +2011,12 @@ function genericOptions(bot, ctx, g, loop) {
     const age = now - Math.max(recorded ?? -Infinity, observed ?? -Infinity)
     return !(age >= 0 && age < STALL_FAILED_RETRY_MS)
   })
+  if (cooled.length === offered.length) return offered
+  const { ESCALATE_ID } = require('./plan-context')
+  // A cooldown can steer the chooser to other work, but must leave it work to do.
+  if (cooled.some((o) => o.id !== ESCALATE_ID && fallbackProductive(o, ctx.step))) return cooled
+  const current = failReason(ctx.stepStatus) === null ? ctx.step : null
+  return offered.filter((o) => o.id !== current)
 }
 // Behaviour-block catalogue for the external brain (north star, 8hpy):
 // every work step as {id, feasible, held, why, progress}. One source for JEV
@@ -2130,14 +2136,16 @@ function genericAsk(bot, ctx, g, label, now, llm) {
     .then((ans) => genericAnswer(ctx, g, seq, ans, null), (err) => genericAnswer(ctx, g, seq, null, err))
 }
 // The deterministic pick: the top-ranked option not yet tried this episode
-// (never the stalling step, never escalate_llm), or null when all were tried.
+// (excluding escalate_llm), or null when all were tried.
 function genericFallback(ctx, g, opts) {
   const pc = require('./plan-context')
   const tried = new Set(g.tried || [])
   const untried = opts.filter((o) => o.id !== pc.ESCALATE_ID && !tried.has(o.id) && o.id !== 'park')
   if (opts[0]?.row) return untried[0] || null // probe rows: registry order
   // h0lo.91: a step whose last run failed (ctx.stepFail) ranks last, as on the goal path
-  return fallbackRank(genericKind(ctx), untried, g.history, ctx.step, heldSteps(ctx)) || null
+  const pick = fallbackRank(genericKind(ctx), untried, g.history, ctx.step, heldSteps(ctx))
+  if (pick || failReason(ctx.stepStatus) === null) return pick
+  return untried.find((o) => o.step === ctx.step) || null
 }
 function genericConsume(bot, ctx, g, now) {
   const ans = g.answer
@@ -2678,10 +2686,13 @@ const FALLBACK_CHAIN = {
   castle: new Set(['gocastle', 'castlefetch', 'castle', 'craft', 'equip', 'gather', 'stay', 'gohome', 'shelter']),
   house: new Set(['build', 'beds', 'craft', 'equip', 'light', 'gather', 'stay', 'gohome', 'shelter']),
 }
+function fallbackProductive(o, currentStep) {
+  return o && o.id !== 'park' && o.id !== 'ask-owner' && o.id !== currentStep
+}
 function fallbackRank(kind, offered, history = null, currentStep = null, held = null) {
   try {
     const list = Array.isArray(offered) ? offered.slice() : []
-    const progress = list.filter((o) => o && o.id !== 'park' && o.id !== 'ask-owner' && !(currentStep && o.id === currentStep))
+    const progress = list.filter((o) => fallbackProductive(o, currentStep))
     if (progress.length === 0) return null
     let stepOrder = []
     try {

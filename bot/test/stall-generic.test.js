@@ -250,29 +250,55 @@ describe('generic stall clock (8hpy)', () => {
     assert.notEqual(ctx.taskPlanStep, 'equip')
   })
 
-  it('h0lo.91: only-option equip waits out the retry window and can then run', async (t) => {
-    let wall = Date.now()
+  it('h0lo.91: retries sole runnable equip immediately, including when it just finished failing', async (t) => {
+    const wall = Date.now()
     t.mock.method(Date, 'now', () => wall)
     t.mock.method(require('../src/goal'), 'registered', (name) => name === 'equip')
     t.mock.method(require('../src/behaviours/fun'), 'stallProjectFeasible', () => false)
     process.env.GOAL_WATCHDOG_MS = '1000'
+    for (const step of ['castle', 'equip']) {
+      lines = []
+      const bot = makeBot()
+      bot.blockAt = () => null
+      bot.inventory.items = () => [{ name: 'stone_pickaxe', count: 1 }, { name: 'stone_sword', count: 1 }]
+      const ctx = workCtx(bot)
+      ctx.step = step
+      if (step === 'equip') ctx.stepStatus = 'failed:equip-blocks'
+      ctx.stepFail = { equip: { status: 'failed:equip-blocks', at: wall } }
+      let criteria
+      ctx.brain = { plan: async (req) => { criteria = req.criteria; return { step: 'nonsense', confidence: 0.1, source: 'jev' } } }
+      taskMod.taskTick(bot, ctx, wall)
+      taskMod.taskTick(bot, ctx, wall + 1000)
+      await flush()
+      taskMod.taskTick(bot, ctx, wall + 2000)
+      assert.deepEqual(Object.keys(criteria || {}), ['equip'], lines.join('\n'))
+      assert.match(decides()[0] || '', /by=fallback choice=equip/)
+      assert.equal(ctx.taskPlanStep, 'equip')
+    }
+  })
+
+  it('h0lo.91: an escalation option does not displace sole runnable work during cooldown', async (t) => {
+    const wall = Date.now()
+    t.mock.method(Date, 'now', () => wall)
+    t.mock.method(require('../src/goal'), 'registered', (name) => name === 'equip')
+    t.mock.method(require('../src/behaviours/fun'), 'stallProjectFeasible', () => false)
+    process.env.LLM_ESCALATION = '1'
     const bot = makeBot()
     bot.blockAt = () => null
     bot.inventory.items = () => [{ name: 'stone_pickaxe', count: 1 }, { name: 'stone_sword', count: 1 }]
     const ctx = workCtx(bot)
-    ctx.step = 'castle'
-    ctx.stepFail = { equip: { status: 'failed:equip-blocks', at: wall } }
-    let asked = 0
-    ctx.brain = { plan: async () => { asked++; return { step: 'nonsense', confidence: 0.1, source: 'jev' } } }
+    ctx.step = 'equip'
+    ctx.stepStatus = 'failed:equip-blocks'
+    ctx.brain = {
+      plan: async (req) => {
+        assert.deepEqual(Object.keys(req.criteria).sort(), ['equip', 'escalate_llm'])
+        return { step: 'equip', confidence: 0.9, source: 'jev' }
+      },
+      stallPlan: async () => assert.fail('sole runnable work should stay on the menu'),
+    }
     taskMod.taskTick(bot, ctx, wall)
-    taskMod.taskTick(bot, ctx, wall + 1000)
-    await flush()
-    assert.match(decides()[0] || '', /by=none choice=none.*no-option/)
-    assert.equal(asked, 0)
-    assert.notEqual(ctx.taskPlanStep, 'equip')
-    wall += 60_001
     await round(bot, ctx, wall)
-    assert.equal(asked, 1)
+    assert.match(decides()[0] || '', /by=jev choice=equip/)
     assert.equal(ctx.taskPlanStep, 'equip')
   })
 
