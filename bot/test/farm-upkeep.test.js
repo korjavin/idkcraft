@@ -191,8 +191,8 @@ describe('farm upkeep ring retry and barn chest (qphv.4)', () => {
   })
 
   it('a fence gap waits RING_RETRY_MS, then is retried and laid; no second retry inside the hour', async () => {
-    const { w, ctx, fb, s, clock, ticks } = await built()
-    const i = fp.PLAN.findIndex((x) => x.kind === 'fence' && x.phase === 'pen')
+    const { w, bot, ctx, fb, s, clock, ticks } = await built()
+    const i =fp.PLAN.findIndex((x) => x.kind === 'fence' && x.phase === 'pen')
     const c = fp.PLAN[i]
     const cell = `${s.x + c.dx},${s.y + c.dy},${s.z + c.dz}`
     w.set(s.x + c.dx, s.y + c.dy, s.z + c.dz, 'air')
@@ -201,7 +201,11 @@ describe('farm upkeep ring retry and barn chest (qphv.4)', () => {
     let logs = await ticks(5)
     assert.ok(!logs.some((l) => l.startsWith('farm own-dug')), logs.join('\n'))
     assert.ok(fb.gapKeys.includes(`${cell}/fence`))
+    fb.cropAt = Date.now()
+    assert.equal(farmbuild.feasible({ time: 'day' }, bot, ctx), false)
     clock.now = fb.ringRetryAt
+    fb.cropAt = Date.now()
+    assert.equal(farmbuild.feasible({ time: 'day' }, bot, ctx), true) // a due ring retry schedules the step on its own
     logs = await ticks(200, () => w.cells.get(cell) === 'oak_fence' && fb.built)
     assert.ok(logs.some((l) => l.startsWith('farm upkeep ring retry cells=1')), logs.slice(-5).join('\n'))
     assert.equal(w.cells.get(cell), 'oak_fence')
@@ -255,6 +259,6 @@ describe('farm upkeep line and owner view (qphv.4)', () => {
   it('owner view without a census omits the count', () => {
     const fb = { site: { x: 0, y: 64, z: 0 }, built: true }
     const bot = { blockAt: () => null }
-    assert.equal(farmbuild.upkeepStatus(bot, fb), ', open gates 0, gaps 0')
+    assert.equal(farmbuild.upkeepStatus(bot, fb), ', open gates ?, gaps 0') // unread gates are not "shut"
   })
 })

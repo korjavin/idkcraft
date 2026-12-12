@@ -454,7 +454,9 @@ function gateState(bot, fb, g) {
   if (!b || !require('../doors').isHandGate(b.name)) return '?'
   return require('./util').doorOpen(b) ? 'open' : 'shut'
 }
-const fieldGateDue = (bot, fb) => gateState(bot, fb, FIELD_GATE) === 'open' && Date.now() >= ((fb.fieldGate && fb.fieldGate.shutRetryAt) || 0)
+const CENSUS_NEAR = 32 // within animal tracking range of the whole pen
+const ringDue = (fb) => !!fb.ringRetryAt && Date.now() >= fb.ringRetryAt && (fb.gapKeys || []).some((k) => /\/(fence|gate)$/.test(k))
+const fieldGateDue =(bot, fb) => gateState(bot, fb, FIELD_GATE) === 'open' && Date.now() >= ((fb.fieldGate && fb.fieldGate.shutRetryAt) || 0)
 
 // The field gate left open (a player, a preempted step): shut it with pen.js's routine.
 function fieldGate(bot, ctx, fb) {
@@ -486,7 +488,10 @@ function ringRetry(view, fb, plan, now) {
 function upkeepLine(bot, fb, now) {
   if (now - (fb.upkeepLoggedAt || 0) < CROP_LOG_MS) return
   fb.upkeepLoggedAt = now
-  const c = pen.census(bot, fb)
+  // animals far off are untracked while the pen blocks still read: only a near census counts
+  const me = bot.entity && bot.entity.position
+  const near = me && Math.hypot(me.x - fb.site.x - GATE.dx, me.z - fb.site.z - 4) <= CENSUS_NEAR
+  const c = near ? pen.census(bot, fb) : null
   const gp = gateState(bot, fb, GATE)
   const gaps = (fb.gapKeys || []).length
   const by = c ? Object.entries(c.by).map(([k, v]) => ` ${k}=${v}`).join('') : ''
@@ -498,7 +503,8 @@ function upkeepLine(bot, fb, now) {
 
 // Owner view (chat 'build farm' on a built farm): last census, open gates, gaps.
 function upkeepStatus(bot, fb) {
-  const open = [GATE, FIELD_GATE].filter((g) => gateState(bot, fb, g) === 'open').length
+  const st = [GATE, FIELD_GATE].map((g) => gateState(bot, fb, g))
+  const open = st.includes('?') ? '?' : st.filter((x) => x === 'open').length
   return `${fb.animals != null ? `, animals ${fb.animals}` : ''}, open gates ${open}, gaps ${(fb.gapKeys || []).length}`
 }
 
@@ -618,7 +624,7 @@ function feasible(facts, bot, ctx) {
     if (!bot || !fb.site) return false
     guardField(bot, ctx)
     if (pen.ready(bot, fb)) return true // qphv.3: an animal to bring in, or the pen gate to shut
-    try { if ((fb.fieldGate && fb.fieldGate.shut) || fieldGateDue(bot, fb)) return true } catch (_) { /* unread */ }
+    try { if ((fb.fieldGate && fb.fieldGate.shut) || fieldGateDue(bot, fb) || ringDue(fb)) return true } catch (_) { /* unread */ }
     // h0lo.61: an unhydrated field has no crop cycle: only repairs and the hourly water retry
     if (dry(fb)) { try { return Date.now() >= (fb.dryRetryAt || 0) || loadedOwed(bot, fb) >= 0 } catch (_) { return false } }
     if (Date.now() - (fb.cropAt || 0) >= CROP_EVERY_MS) return true
