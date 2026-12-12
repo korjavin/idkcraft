@@ -108,7 +108,10 @@ function surfaceReturn(bot, ctx, od, walkToSurface) {
     stepDone(ctx)
     ctx.gosite = null
   } else {
-    console.log('fleet castle surface return failed: no verified walkable outlet')
+    const s = od.surface.surfaceStats
+    const counts = s ? ` visited=${s.visited} queued=${s.queued} atCap=${s.atCap} rise=${s.rise} skyOnly=${s.skyOnly}` +
+      ` noStance=${s.noStance} clearance=${s.clearance} changed=${s.changed} occupied=${s.occupied}` : ''
+    console.log(`fleet castle surface return failed: no verified walkable outlet cause=${od.surface.surfaceCause}${counts}`)
     od.surface = { project: ctx.castle, at: terrain.feet(bot), retryAt: now + SURFACE_RETRY_MS }
     stepFailed(ctx, 'castle-surface-route')
   }
@@ -150,7 +153,7 @@ function gocastle(bot, ctx, target, state, walkToSurface) {
   if (!st || !st.site) {
     if (order) ctx.gocastle = null
     else {
-      ctx.stepStatus = 'failed:gocastle-no-site'
+      stepFailed(ctx, 'gocastle-no-site')
       ctx.gosite = null
     }
     return
@@ -160,7 +163,7 @@ function gocastle(bot, ctx, target, state, walkToSurface) {
   if (!ent) {
     if (order) ctx.gocastle = null
     else {
-      ctx.stepStatus = 'failed:gocastle-no-site'
+      stepFailed(ctx, 'gocastle-no-site')
       ctx.gosite = null
     }
     return
@@ -313,7 +316,7 @@ function gocastle(bot, ctx, target, state, walkToSurface) {
   if (atEntrance(bp, ent)) {
     if (order) {
       od.phase = 'hold'
-      ctx.stepStatus = 'done'
+      stepDone(ctx)
       holdStill(bot, ctx)
       if (!od.said) {
         od.said = true
@@ -322,7 +325,7 @@ function gocastle(bot, ctx, target, state, walkToSurface) {
     } else {
       // Step mode: arrival ends the leg — decide() re-picks the castle
       // work (the step-change chat announces it, no arrival line here).
-      ctx.stepStatus = 'done'
+      stepDone(ctx)
       ctx.gosite = null
       holdStill(bot, ctx)
     }
@@ -340,7 +343,7 @@ function gocastle(bot, ctx, target, state, walkToSurface) {
       // tunnel this climb exits. Fail it — the menu falls back instead
       // of oscillating (the castle far leg, then the watchdog).
       od.phase = 'failed'
-      ctx.stepStatus = 'failed:cannot-reach-castle'
+      stepFailed(ctx, 'cannot-reach-castle')
       ctx.gosite = null
       holdStill(bot, ctx)
       return
@@ -375,7 +378,7 @@ function gocastle(bot, ctx, target, state, walkToSurface) {
     if (idle) ctx.lastGoalKey = ''
     if (od.fails >= MAX_REISSUES) {
       od.phase = 'failed'
-      ctx.stepStatus = 'failed:cannot-reach-castle'
+      stepFailed(ctx, 'cannot-reach-castle')
       ctx.gosite = null
       holdStill(bot, ctx)
     }
@@ -415,7 +418,7 @@ function gocastle(bot, ctx, target, state, walkToSurface) {
         return
       }
       od.phase = 'failed'
-      ctx.stepStatus = 'failed:cannot-reach-castle'
+      stepFailed(ctx, 'cannot-reach-castle')
       if (order) {
         ctx.gocastle = null
         holdStill(bot, ctx)
