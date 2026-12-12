@@ -36,7 +36,11 @@ test('h0lo.79: standing in a reached goal yields on the next tick; an unreached 
   bot.pathfinder.goal = { isEnd: (p) => p.x === 0 && p.z === 0 }
   bot.pathfinder.setGoal = (g) => { if (g == null) cleared = true; bot.pathfinder.goal = g }
   assert.equal(idleRunGuard(bot, ctx, 0), false) // arrival tick: the behaviour acts
-  assert.equal(idleRunGuard(bot, ctx, 1000), true)
+  assert.equal(idleRunGuard(bot, ctx, 1000), false) // async arrival op floor
+  ctx.stockpileInFlight = true
+  assert.equal(idleRunGuard(bot, ctx, 3000), false)
+  ctx.stockpileInFlight = false
+  assert.equal(idleRunGuard(bot, ctx, 3000), true)
   assert.equal(ctx.stepStatus, 'failed:goal-reached-idle')
   assert.equal(cleared, true)
   const b = rig()

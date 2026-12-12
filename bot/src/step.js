@@ -116,7 +116,14 @@ const IDLE_RUN_EXEMPT = new Set(['rest', 'stay', 'shelter'])
 function resetIdleRun(ctx) { ctx.idleRun = null }
 // h0lo.79: standing inside a reached goal (prod: castlefetch/gohome 'goal-idle:reached'
 // for minutes). The behaviour gets one tick after arrival to act; still standing
-// in the same reached goal on the next dispatch fails the step so decide re-picks.
+// in the same reached goal on a later dispatch fails the step so decide re-picks.
+// The short floor covers async arrival ops (door toggle cooldown 2 s, chest open);
+// any ctx.*InFlight op holds the step.
+const REACHED_IDLE_MS = 3000
+function anyInFlight(ctx) {
+  for (const k in ctx) if (k.endsWith('InFlight') && ctx[k]) return true
+  return false
+}
 function reachedGoal(bot, pf, p) {
   try {
     const g = pf.goal
@@ -132,12 +139,15 @@ function idleRunGuard(bot, ctx, now = Date.now(), onIdle) {
       !ctx.idleWhy && !(ctx.step === 'castle' && ctx.castleFlight) && !bot.targetDigBlock && !bot.currentWindow && !bot._build && !bot._mine &&
       !(ctx.recovery && ctx.recovery.action)
     // castle: its prep/place ops run between ticks in the reached stance (matrix prep rows; h0lo.78 owns it).
-    if (still && ctx.step !== 'castle' && !ctx.castleFetchInFlight && reachedGoal(bot, pf, p)) {
+    if (still && ctx.step !== 'castle' && reachedGoal(bot, pf, p)) {
+      resetIdleRun(ctx)
+      if (anyInFlight(ctx)) return false
       const q = ctx.reachedIdle
       if (!q || q.step !== ctx.step || q.gen !== stepGen(ctx) || q.goal !== pf.goal) {
-        ctx.reachedIdle = { step: ctx.step, gen: stepGen(ctx), goal: pf.goal }
+        ctx.reachedIdle = { step: ctx.step, gen: stepGen(ctx), goal: pf.goal, since: now }
         return false
       }
+      if (now - q.since < REACHED_IDLE_MS) return false
       ctx.reachedIdle = null
       console.log(`idle running step=${ctx.step} in reached goal -> failed:goal-reached-idle`)
       try { pf.setGoal(null) } catch (_) { /* goal clear best-effort */ }
