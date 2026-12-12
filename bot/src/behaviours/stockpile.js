@@ -33,7 +33,7 @@ const {
   chestPlanks, carriedFieldChest, fieldChestFunding, fieldSpace, fundedFieldStation, fundedStationOpen, fundedStandOpen,
 } = require('./field-storage')
 require('./flat').setFieldStorage(require('./field-storage')) // 1b1a.2.3: flat's full-pack field bank
-const { prepareComposting, plain, EXTRA_SEEDS } = require('./compost')
+const { prepareComposting, compostReserve, plain, EXTRA_SEEDS } = require('./compost')
 const { prepareSharedCompost, bankWithLeaves } = require('./compost-station')
 
 // Candidate chest cells, site-relative. v1 (frozen): table is BLUEPRINT[0]
@@ -614,7 +614,8 @@ function depositPlan(bot, ctx, keepKit = !!currentCapacityBank(ctx)) {
     }
     if (n > 0) plan.push({ name: i.name, count: n })
   }
-  return plan
+  const reserve = !keepKit && compostReserve(ctx)
+  return reserve ? plan.filter(item => item.name !== reserve) : plan
 }
 
 function surplusCount(bot, ctx) {

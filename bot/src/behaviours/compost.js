@@ -183,14 +183,25 @@ function prepareComposting(bot, ctx, depositPlan, shared, chest) {
   const dimension = bot.game?.dimension
   const alive = () => ctx.stockpileInFlight && bot.game?.dimension === dimension && active(bot, ctx, gen)
   const feed = async () => {
+    const drawn = chest?.name || last?.keep
+    const before = drawn && total(bot, drawn)
     attempts.set(ctx, attempt)
     try { await compost(bot, ctx, at, depositPlan, attempt, alive, shared) } catch (_) {
       attempt.retryAt = Date.now() + UNCONFIRMED_RETRY_MS
     }
+    // Keep a partly consumed draw out of this visit's deposits. A failed
+    // feed, missing station or capacity trip always releases it for banking.
+    const left = drawn && total(bot, drawn)
+    if (!attempt.retryAt && left > 0 && left < before) attempt.keep = drawn
   }
   if (!chest) return feed
   const stateId = usable(bot, ctx, at, shared).block.stateId
   return { feed, canFeed: () => usable(bot, ctx, at, shared)?.block.stateId === stateId }
+}
+
+function compostReserve(ctx) {
+  const attempt = attempts.get(ctx)
+  if (attempt?.keep && ctx.step === 'stockpile' && stepGen(ctx) === attempt.gen && !isFinished(ctx.stepStatus)) return attempt.keep
 }
 
 function hasOrganicSurplus(bot, plan) {
@@ -198,4 +209,4 @@ function hasOrganicSurplus(bot, plan) {
 }
 
 const plainLeaves = item => eligible(item) && item.name.endsWith('_leaves')
-module.exports = { prepareComposting, hasOrganicSurplus, active, plain, plainLeaves, EXTRA_SEEDS }
+module.exports = { prepareComposting, compostReserve, hasOrganicSurplus, active, plain, plainLeaves, EXTRA_SEEDS }

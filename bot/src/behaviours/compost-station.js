@@ -6,9 +6,9 @@ const records = require('../fleet-composter-record')
 const walls = require('../fleet-access-record')
 const caps = require('../fleet-cap-permit')
 const stance = require('../fleet-stone-stance')
-const { stepGen } = require('../step')
+const { stepGen, isFinished } = require('../step')
 const { storageSupport } = require('./field-storage')
-const { INTERACT_REACH, invItems, capacitySlots, withChest } = require('./packroom')
+const { INTERACT_REACH, invItems, capacitySlots, withChest, ordinaryStorageWork } = require('./packroom')
 const { CLEAR_FLORA, NATURAL_SOLID, inHouseFootprint, isOwnComposter, isOwnStoragePlacement } = require('./util')
 const { blocksAccess } = require('./placesafe')
 const { active, hasOrganicSurplus, plain, plainLeaves, prepareComposting } = require('./compost')
@@ -285,7 +285,10 @@ async function bankWithLeaves(bot, ctx, deposit, at, planOf) {
     result = await open()
   }
   if (feed && result.status === 'ok' && live()) await feed()
-  return active(bot, ctx, gen) ? result : { status: 'cancelled' }
+  // Feeding needs a steady pose. Recording the completed bank only needs
+  // the same work step to still own the body.
+  return ctx.step === 'stockpile' && stepGen(ctx) === gen && !isFinished(ctx.stepStatus) &&
+    ctx.body?.owner === 'work' && ordinaryStorageWork(ctx) ? result : { status: 'cancelled' }
 }
 
 module.exports = { prepareSharedCompost, bankWithLeaves }

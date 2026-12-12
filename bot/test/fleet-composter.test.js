@@ -118,7 +118,7 @@ for (const scenario of ['fleet', 'home', 'solo', 'foreign', 'double', 'merged wi
       transport.inject('block.update', { x: bank.x, y: bank.y, z: bank.z, stateId })
     }
     if (scenario === 'merged window') Object.assign(chest, { size: 54, type: 'minecraft:generic_9x6' })
-    chest.slots = [{ ...wire(0, 'oak_leaves'), hasCustomComponents: true }, wire(2, 'oak_leaves', 12)]
+    chest.slots = [{ ...wire(0, 'oak_leaves'), hasCustomComponents: true }, wire(2, 'oak_leaves', 64)]
     // FakeTransport._click strips metadata. Windows.java sends Inventory.describe
     // for every slot after a click, including the component patch flag.
     const click = transport._click.bind(transport)
@@ -147,6 +147,7 @@ for (const scenario of ['fleet', 'home', 'solo', 'foreign', 'double', 'merged wi
       const item = s.inventory.find(i => i.name === 'oak_leaves')
       item.count--
       transport.inject('inventory.update', { slot: item.slot, item, selected: s.selected })
+      if (scenario === 'home' && feeds.length === 6) bot.entity.onGround = false
       return reply
     }
     await tick()
@@ -154,14 +155,18 @@ for (const scenario of ['fleet', 'home', 'solo', 'foreign', 'double', 'merged wi
     assert.ok(chest.slots.some(i => i.name === 'gravel'), 'ordinary deposit ran')
     assert.deepEqual(draws, success ? [2] : [])
     assert.deepEqual(feeds, success ? Array(6).fill([null, 'oak_leaves']) : [])
-    assert.equal(ctx.chests[0].contents.oak_leaves, success ? 1 : 13)
-    assert.equal(bot.inventory.items().find(i => i.name === 'oak_leaves')?.count ?? 0, success ? 6 : 0)
+    assert.equal(ctx.chests[0].contents.oak_leaves, success ? 1 : 65)
+    assert.equal(bot.inventory.items().find(i => i.name === 'oak_leaves')?.count ?? 0, success ? 58 : 0)
     if (scenario !== 'order') assert.equal(ctx.stepStatus, 'done')
-    if (success) {
+    if (success && scenario !== 'home') {
       ctx.stepGen = 1
       ctx.stepStatus = 'running'
       await tick()
-      assert.equal(feeds.length, 12, 'next visit finishes carried leaves first')
+      await tick()
+      assert.equal(feeds.length, 12, 'next visit uses carried leaves first')
+      assert.equal(bot.inventory.items().find(i => i.name === 'oak_leaves')?.count, 52)
+      assert.equal(ctx.stepStatus, 'done')
+      assert.equal(s.windowSeq, 2, 'no repeat open for a partial stack')
       assert.deepEqual(draws, [2])
     }
   })
