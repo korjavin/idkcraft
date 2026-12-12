@@ -2014,8 +2014,14 @@ async function withdrawCraftMats(bot, ctx, o, at = null) {
 async function fetchItem(bot, ctx, o, at = null) {
   try {
     const need = Math.max(o.want - o.have, 0)
-    if (need > 0) await stockpileMod.withdrawAnyFromChest(bot, ctx, o.names || [], need, at)
+    const res = need > 0 ? await stockpileMod.withdrawAnyFromChest(bot, ctx, o.names || [], need, at) : null
     if (!ctx || ctx.bring !== o) return // stop or a new order landed mid-fetch: touch nothing
+    if (res && res.why === 'pack-full' && await bankForBring(bot, ctx, o, at)) {
+      if (!ctx || ctx.bring !== o) return // stop or replacement during the deposit
+      const left = Math.max(o.want - planItemGive(bot, { names: o.names || [] }, o.want, o.packBase).have, 0)
+      if (left > 0) await stockpileMod.withdrawAnyFromChest(bot, ctx, o.names || [], left, at)
+      if (!ctx || ctx.bring !== o) return
+    }
     markChestSeen(o, at || (ctx.home && ctx.home.chest))
     ctx.chestFull = false // a fetch may have made room: re-arm the step
     const plan = planItemGive(bot, { names: o.names || [] }, o.want, o.packBase) // inventory count is the truth
@@ -2074,6 +2080,44 @@ async function fetchItem(bot, ctx, o, at = null) {
     if (!ctx || ctx.bring !== o) return
     refuseItemOrHunt(bot, ctx, o)
   }
+}
+
+// Pack-full withdraw on V2 (1b1a.2.2): bank the incidental surplus names (the
+// stockpile deposit plan with the kit kept) into the source chest, never
+// the order's own names or its craft inputs, so the caller retries once.
+// True when something went in; an impossible bank keeps today's partial/refuse.
+async function bankForBring(bot, ctx, o, at) {
+  if (process.env.BOT_BODY !== 'baritone') return false
+  const keep = new Set([...(o.names || []), o.toolName].filter(Boolean))
+  const craftInput = (n) => (o.toolName || o.internalTool) &&
+    (n.endsWith('_planks') || n.endsWith('_log') || n.endsWith('_wool') || n === 'stick' || n === 'cobblestone')
+  let plan = []
+  try {
+    plan = stockpileMod.depositPlan(bot, ctx, true).filter((i) => i && !keep.has(i.name) && !craftInput(i.name) && i.count > 0)
+  } catch (_) { plan = [] }
+  if (!plan.length) return false
+  let put = 0
+  try {
+    // A surplus name banks its whole stack so a slot actually frees (a
+    // partial keep still holds the slot); food banks only past its keep.
+    const edible = stockpileMod.edibles()
+    await stockpileMod.withChest(bot, ctx, async (window) => {
+      for (const i of plan) {
+        if (ctx.bring !== o) break // stop or replacement mid-deposit
+        const type = bot.registry && bot.registry.itemsByName && bot.registry.itemsByName[i.name] && bot.registry.itemsByName[i.name].id
+        if (!Number.isInteger(type)) continue
+        const held = packCounts(bot)[i.name] || 0
+        const n = edible.has(i.name) ? Math.min(i.count, held) : held
+        if (n <= 0) continue
+        try {
+          await window.deposit(type, null, n)
+          put += n
+        } catch (_) { /* chest full for this one: try the next */ }
+      }
+    }, at)
+  } catch (_) { /* unopenable: nothing banked */ }
+  try { console.log(`bring capacity bank put=${put} items=${plan.map((i) => i.name).join(',')}`) } catch (_) { /* logging only */ }
+  return put > 0
 }
 
 // Satisfied without another chest: a full pack (non-tools), or a tool in
