@@ -4181,6 +4181,7 @@ function far(bot, ctx, st, c, reach, now) {
       ctx.reachBuild.since = now
     }
     else if (f.pillar || f.holdNoPath >= HOLD_NOPATH) {
+      if (!f.pillar && !f.pillarFail && bp.y + 1.6 < c.y && toOpenColumn(bot, ctx, f, c, bp)) return true
       if (!f.pillar && !f.pillarFail && bp.y + 1.6 < c.y) {
         f.pillar = { st: null }
         // Before the first jump: a path reset clears every control state.
@@ -4190,6 +4191,12 @@ function far(bot, ctx, st, c, reach, now) {
         ctx.recovery = f.pillar
         const r = require('./recover').pillarUpRun(bot, ctx) // late: recover pulls in much of the tree
         if (r === 'done') f.pillar = { st: null }
+        else if (r === 'failed:head-blocked' && (f.hb = (f.hb | 0) + 1) <= COL_SWITCHES) {
+          // h0lo.81: a roof over this column (own upper courses): mark it, the next tick walks to an open one
+          dropPillar(bot, ctx, f)
+          ;(f.badCols || (f.badCols = [])).push(`${Math.floor(bp.x)},${Math.floor(bp.z)}`)
+          return true
+        }
         else if (r !== 'running') { dropPillar(bot, ctx, f); f.pillarFail = r }
         if (f.pillar) {
           ctx.recovery = f.pillar
@@ -4290,6 +4297,59 @@ function lastTry(st, c) {
 }
 const DIG_WINDOW_MS = 5 * 60 * 1000
 const HOLD_NOPATH = 3 // noPath verdicts (~2 s apart) before the access hold climbs itself or ends
+const COL_SWITCHES = 4 // head-blocked pillar results per cell that move to another column
+const COL_TICKS = 15 // ticks to walk onto a chosen open column before it is marked bad
+// h0lo.81 (prod: lighthouse top course, 98 pillar=failed:head-blocked under the
+// builder's own upper courses): a pillar column needs air from the feet up to
+// the target's height (the head at the top). Column clear -> pillar here.
+// Else walk to the nearest open column within reach of the target (outside
+// face or open shaft); true while walking there.
+function columnClear(bot, x, y0, z, top) {
+  for (let y = y0; y <= top; y++) {
+    let b = null
+    try { b = bot.blockAt(new Vec3(x, y, z)) } catch (_) { /* unloaded */ }
+    if (!b || b.boundingBox !== 'empty' || /lava/.test(b.name)) return false
+  }
+  return true
+}
+function solidAt(bot, x, y, z) {
+  try { const b = bot.blockAt(new Vec3(x, y, z)); return !!b && b.boundingBox === 'block' } catch (_) { return false }
+}
+function openColumn(bot, bp, c, bad) {
+  const fy = Math.floor(bp.y)
+  const out = []
+  for (let dx = -3; dx <= 3; dx++) {
+    for (let dz = -3; dz <= 3; dz++) {
+      if (!dx && !dz) continue // the target's own column: the head would take the target cell
+      const x = c.x + dx, z = c.z + dz
+      if (bad.includes(`${x},${z}`)) continue
+      for (let y = fy + 2; y >= fy - 6; y--) {
+        if (!solidAt(bot, x, y - 1, z) || !columnClear(bot, x, y, z, c.y)) continue
+        out.push({ x, y, z, d: Math.abs(x - bp.x) + Math.abs(z - bp.z) + Math.abs(y - fy) })
+        break
+      }
+    }
+  }
+  out.sort((a, b) => a.d - b.d)
+  return out[0] || null
+}
+function toOpenColumn(bot, ctx, f, c, bp) {
+  const F = { x: Math.floor(bp.x), y: Math.floor(bp.y), z: Math.floor(bp.z) }
+  if (columnClear(bot, F.x, F.y, F.z, c.y)) { f.col = null; return false }
+  const bad = f.badCols || (f.badCols = [])
+  if (f.col && ++f.col.ticks > COL_TICKS) { bad.push(`${f.col.x},${f.col.z}`); f.col = null }
+  if (!f.col) {
+    const o = openColumn(bot, bp, c, bad)
+    if (!o) return false // none in reach: the old pillar try (and its hold end)
+    f.col = { x: o.x, y: o.y, z: o.z, ticks: 0 }
+    try { console.log(`castle access column ${c.x} ${c.y} ${c.z}: roof over ${F.x},${F.y},${F.z} -> open column ${o.x},${o.y},${o.z}`) } catch (_) { /* log best-effort */ }
+  }
+  ctx.castleGoalIdx = c.idx // keep approach() off while we walk
+  const g = ctx.castleGoal
+  if (f.col.ticks && g && g.x === f.col.x && g.y === f.col.y && g.z === f.col.z && bot.pathfinder && bot.pathfinder.goal === g) return true // already walking there
+  try { if (bot.pathfinder) bot.pathfinder.setGoal(ctx.castleGoal = new goals.GoalBlock(f.col.x, f.col.y, f.col.z)) } catch (_) { /* retry next tick */ }
+  return true
+}
 // Abandon the access hold's own pillar: free the recovery slot, release jump.
 function dropPillar(bot, ctx, f) {
   if (!f || !f.pillar) return
