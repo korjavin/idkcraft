@@ -4180,7 +4180,7 @@ function far(bot, ctx, st, c, reach, now) {
       f.holdNoPath = 0
       ctx.reachBuild.since = now
     }
-    else if (f.pillar || f.holdNoPath >= HOLD_NOPATH) {
+    else if (f.pillar || f.col || f.holdNoPath >= HOLD_NOPATH) {
       if (!f.pillar && !f.pillarFail && bp.y + 1.6 < c.y && toOpenColumn(bot, ctx, f, c, bp)) return true
       if (!f.pillar && !f.pillarFail && bp.y + 1.6 < c.y) {
         f.pillar = { st: null }
@@ -4335,8 +4335,8 @@ function openColumn(bot, bp, c, bad) {
 }
 function toOpenColumn(bot, ctx, f, c, bp) {
   const F = { x: Math.floor(bp.x), y: Math.floor(bp.y), z: Math.floor(bp.z) }
-  if (columnClear(bot, F.x, F.y, F.z, c.y)) { f.col = null; return false }
   const bad = f.badCols || (f.badCols = [])
+  if (!bad.includes(`${F.x},${F.z}`) && columnClear(bot, F.x, F.y, F.z, c.y)) { f.col = null; return false }
   if (f.col && ++f.col.ticks > COL_TICKS) { bad.push(`${f.col.x},${f.col.z}`); f.col = null }
   if (!f.col) {
     const o = openColumn(bot, bp, c, bad)

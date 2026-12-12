@@ -121,7 +121,7 @@ describe('castle dig-approach for unreachable cells', () => {
       assert.ok(g && !roof({ x: g.x, y: SITE.y + 5, z: g.z }) && !(g.x === cell.x && g.z === cell.z), `open column goal ${JSON.stringify(g)}`)
       assert.ok(lines.some((l) => l.startsWith('castle access column')), lines.join('\n'))
       bot.entity.position = new Vec3(g.x + 0.5, g.y, g.z + 0.5)
-      ctx.lastPathStatus = 'noPath'
+      ctx.lastPathStatus = 'success' // the walk itself succeeded: the column maneuver still pillars
       castle.far(bot, ctx, st, cell, 4.5, now)
       assert.ok(ctx.castleFar.pillar && ctx.recovery === ctx.castleFar.pillar, 'pillar armed on the open column')
     } finally { console.log = orig }
