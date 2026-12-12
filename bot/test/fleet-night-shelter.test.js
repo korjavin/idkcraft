@@ -172,6 +172,24 @@ test('exhausted fleet shelter retries a pillar only after its prerequisites reco
   })
 })
 
+test('a timed-out walk checks restored headroom before taking another unreachable exit', t => {
+  const { bot, ctx, tick, exit, blocks, feet, actions } = refusedPillar(t, 'head-blocked')
+  exit.mock.restore()
+  const verified = shaft.futureShelterExit
+  t.mock.method(shaft, 'futureShelterExit', (bot, ctx, spot, depth) =>
+    Math.abs(spot.x - feet.x) >= 4 && verified(bot, ctx, spot, depth))
+  const goals = t.mock.method(bot.pathfinder, 'setGoal')
+  tick(15000)
+  assert.ok(ctx.shelter.dig?.walk?.dawnExit)
+  blocks.delete(key(feet.offset(0, 2, 0)))
+  // Neither side is reachable. The walk outlasts the exit scan interval.
+  for (let i = 0; i < 16; i++) tick()
+  assert.equal(goals.mock.calls.filter(call => call.arguments[0]).length, 1)
+  assert.equal(ctx.recovery?.action, 'pillar_up')
+  ctx.recovery = null
+  assert.deepEqual(actions, [])
+})
+
 test('exhausted fleet shelter refuses an exit lost during the walk', t => {
   const { bot, ctx, tick, exit, actions } = refusedPillar(t, 'head-blocked')
   exit.mock.restore()

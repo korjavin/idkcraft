@@ -2037,6 +2037,17 @@ function shelterPillarReady(bot, ctx) {
 
 function refusalFallback(bot, ctx, st, now = Date.now()) {
   if (typeof st.refusedAt !== 'number') st.refusedAt = now
+  // A walk can outlast the exit scan interval. Check the pillar first so
+  // two unreachable exits cannot alternate after the obstruction clears.
+  if (st.failedPillar && now >= (st.nextPillarCheck || 0)) {
+    // recoverFacts also scans other recovery options. Keep it off the tick path.
+    st.nextPillarCheck = now + 5000
+    if (shelterPillarReady(bot, ctx)) {
+      st.failedPillar = null
+      st.refusedAt = null
+      return true
+    }
+  }
   // One wide search. After a pillar refusal, refresh only nearby exits,
   // excluding the last failed walk. Roof and dirt checks still run first.
   if (!st.exitRetry || (st.pillarFallback && now >= st.nextExitCheck)) {
@@ -2049,15 +2060,6 @@ function refusalFallback(bot, ctx, st, now = Date.now()) {
       st.dig = { walk: spot, walkTicks: 0, walked: true, extra: 0, walkOff: true }
       st.refusedAt = null
       try { console.log(`shelter refused walk-off, next spot with a dawn exit at ${spot.x} ${spot.y} ${spot.z}`) } catch (_) { /* log best-effort */ }
-      return true
-    }
-  }
-  if (st.failedPillar && now >= (st.nextPillarCheck || 0)) {
-    // recoverFacts also scans other recovery options. Keep it off the tick path.
-    st.nextPillarCheck = now + 5000
-    if (shelterPillarReady(bot, ctx)) {
-      st.failedPillar = null
-      st.refusedAt = null
       return true
     }
   }
