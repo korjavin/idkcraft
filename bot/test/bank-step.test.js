@@ -72,8 +72,18 @@ it('raises a stalled water approach, backs off and places one owned ladder', asy
   const old = process.env.BOT_BODY
   process.env.BOT_BODY = 'mineflayer'
   t.after(() => { if (old == null) delete process.env.BOT_BODY; else process.env.BOT_BODY = old })
-  const { bot, ctx, edits, inputs } = fixture()
+  const { bot, ctx, goal, block, edits, inputs } = fixture()
   assert.equal(findBankStep(bot, ctx, new goals.GoalXZ(5, 0)), null)
+  block(0, 63, 0, 'water')
+  block(-1, 63, 0, 'water')
+  bot.entity.position.y = 63.8
+  assert.equal(findBankStep(bot, ctx, goal), null, 'an underwater start does not offer a ladder')
+  bot.entity.position.y = 64.3
+  const drive = bot.setControlState.bind(bot)
+  bot.setControlState = (key, enabled) => {
+    drive(key, enabled)
+    if (enabled && key === 'back') bot.entity.position.y = 63.8
+  }
   trackPlaced(bot, ctx)
   await assert.rejects(bot.placeBlock(bot.blockAt(new Vec3(1, 64, 0)), new Vec3(-1, 0, 0), {
     guardedPlacement: true, canPlace: () => false,

@@ -20,16 +20,16 @@ const air = block => /^(air|cave_air|void_air)$/.test(block?.name)
 const enoughAir = bot => bot.oxygenLevel == null || bot.oxygenLevel > 10
 const safeToAct = (bot, ctx) => !ctx.paused && !ctx.breath && !ctx.retreat && !ctx.unstickNoEdit && enoughAir(bot)
 
-function waterSurface(bot, native) {
+function waterSurface(bot, allowBob) {
   const ent = bot.entity
   const p = ent?.position
   if (![p?.x, p?.y, p?.z].every(Number.isFinite)) return null
   const feet = new Vec3(Math.floor(p.x), Math.floor(p.y), Math.floor(p.z))
   const wetFeet = bot.blockAt(feet)?.name === 'water'
   if (wetFeet && air(bot.blockAt(feet.offset(0, 1, 0)))) return feet
-  // Dropping the executor's jump can sink the native body a block, while
-  // its last jump can briefly lift the feet above the same surface.
-  if (!native) return null
+  // Dropping pathfinder's jump can sink the body a block. Its last jump
+  // can also briefly lift the feet above the same surface.
+  if (!allowBob) return null
   const next = feet.offset(0, wetFeet ? 1 : -1, 0)
   if ((!wetFeet && (ent.onGround || p.y - feet.y > 0.25)) || bot.blockAt(next)?.name !== 'water') return null
   return air(bot.blockAt(next.offset(0, 1, 0))) ? next : null
@@ -44,7 +44,9 @@ function lavaAtSurface(bot, surface) {
 }
 
 function onSurface(bot, plan) {
-  const surface = waterSurface(bot, plan.kind === 'dig')
+  // A ladder attempt starts with exposed water at its feet. Once under
+  // way, keep the same surface anchor when the back-off briefly dips.
+  const surface = waterSurface(bot, true)
   if (!surface) return false
   const start = plan.bank.minus(plan.dir)
   return (surface.equals(start) || (plan.kind === 'ladder' && surface.equals(start.minus(plan.dir)))) &&
