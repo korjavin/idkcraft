@@ -138,6 +138,23 @@ describe('castlefetch arbiter step (g0z.4)', () => {
   })
 })
 
+describe('complete castle fetch needs a castle chest target (h0lo.85)', () => {
+  const realFact = castleMod.menuFact
+  afterEach(() => { castleMod.menuFact = realFact })
+  it('complete castle with no chest in sight: castlefetch is not offered; a site chest re-opens it', async () => {
+    castleMod.menuFact = (bot, ctx) => { ctx.castleWord = { kind: 'pane', left: 16, repair: true }; return 'pane-none' }
+    const ctx = { castle: castleState({ phase: 'complete' }) }
+    const bot = makeBot({ items: TOOLS() })
+    assert.match(goal.stepWhy('castlefetch', goal.goalFacts(bot, ctx), bot, ctx, ''), /no fetch target/)
+    assert.notEqual((await goal.decide(bot, ctx)).action, 'castlefetch')
+    const withChest = makeBot({ items: TOOLS(), set: new Map([[`${SITE.x + 2},${SITE.y},${SITE.z + 2}`, 'chest']]) })
+    const ctx2 = { castle: castleState({ phase: 'complete' }) }
+    assert.doesNotMatch(String(goal.stepWhy('castlefetch', goal.goalFacts(withChest, ctx2), withChest, ctx2, '')), /no fetch target/)
+    const ctx3 = { castle: castleState({ phase: 'complete' }), home: { chest: pos(0, 64, 0) } }
+    assert.doesNotMatch(String(goal.stepWhy('castlefetch', goal.goalFacts(bot, ctx3), bot, ctx3, '')), /no fetch target/, 'a home chest is a target')
+  })
+})
+
 describe('castlefetch stairs without a pickaxe (g0z.47 revmux 02)', () => {
   const realFact = castleMod.menuFact
   afterEach(() => { castleMod.menuFact = realFact })

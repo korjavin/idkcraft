@@ -130,7 +130,8 @@ describe('castle tidy (g0z.62)', () => {
   it('fqkn: an owed repair is not displacement — gocastle (and the siteFar force) never pre-empts the home fetch', () => {
     const now = Date.now()
     const bot = makeBot({ loaded: false, at: FAR() })
-    const ctx = { castle: castleState({ visitedAt: now - 2 * H }), castleWord: { kind: 'torch', left: 3, repair: true } }
+    // h0lo.85: the home fetch has a target (the home chest)
+    const ctx = { castle: castleState({ visitedAt: now - 2 * H }), castleWord: { kind: 'torch', left: 3, repair: true }, home: { chest: pos(SITE.x - 90, 64, SITE.z) } }
     const facts = { castle: 'torch-none', time: 'day', health: 20, pickaxe: 1 }
     assert.equal(goal.MENU.castlefetch.feasible(facts, bot, ctx), true)
     assert.equal(goal.MENU.gocastle.feasible(facts, bot, ctx), false)

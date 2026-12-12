@@ -730,6 +730,15 @@ function castleChest(bot, st) {
   } catch (_) { return null }
 }
 
+// h0lo.85: a complete castle's repair fetch has a known target — the castle or
+// home chest, the pack funding the craft, or a world obtain rung (dig/chop) —
+// else it would tour remembered chests drawing nothing, leg after leg.
+function repairTarget(bot, ctx, kind) {
+  if (OBTAIN.has(kind) || (ctx && ctx.home && ctx.home.chest) || (ctx && ctx.castle && ctx.castle.siteChest)) return true
+  if (castleChest(bot, ctx && ctx.castle)) return true
+  return packFunds(bot, ctx, { kind })
+}
+
 function finish(bot, ctx, status) {
   const f = ctx.castleFetch
   const departing = f?.prepSupply && (f.prepSupply.offer.departure || f.prepSupply.offer.approach)
@@ -4004,6 +4013,7 @@ module.exports.TABLE_DIAMOND = TABLE_DIAMOND
 module.exports.TABLE_BOOK = TABLE_BOOK
 module.exports.roomForDrop = roomForDrop
 module.exports.castleChest = castleChest
+module.exports.repairTarget = repairTarget
 module.exports.chestVia = chestVia
 module.exports.CHEST_RETRIES = CHEST_RETRIES
 module.exports.onSite = onSite

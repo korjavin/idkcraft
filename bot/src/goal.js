@@ -873,6 +873,9 @@ function castleFetchWhy(facts, bot, ctx) {
   // V2 prepares its tool as a resumable prerequisite inside the fetch leg.
   if (needsDigNoPick(kind, facts, bot) && process.env.BOT_BODY !== 'baritone') return 'no pickaxe'
   if (castleGo(facts, ctx, bot) && !(ctx && ctx.step === 'castlefetch' && ctx.stepStatus === 'running')) return 'castle can lay now'
+  // h0lo.85 (prod: stockpile<->castlefetch loop touring empty chests for a complete castle's repair):
+  // a complete castle's repair fetch needs a known target (castlefetch.repairTarget).
+  if (ctx && ctx.castle && ctx.castle.phase === 'complete' && !require('./behaviours/castlefetch').repairTarget(bot, ctx, kind)) return 'complete castle, no fetch target'
   try {
     const d = require('./behaviours/castlefetch').demand(bot, ctx)
     return d && d.short > 0 ? null : 'batch on hand'
@@ -2588,6 +2591,7 @@ function stepWhy(name, facts, bot, ctx, text) {
         }
       } catch (_) { /* hold unreadable: the lines below decide */ }
       if (needsDigNoPick(kind, facts, bot)) return 'castlefetch: no pickaxe'
+      if (castleFetchWhy(facts, bot, ctx) === 'complete castle, no fetch target') return 'castlefetch: complete castle, no fetch target'
       return 'castlefetch: batch on hand'
     }
     case 'bank': {
