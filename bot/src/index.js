@@ -796,6 +796,8 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
       if (ctx.castleShelf && require('./castle').isLighthouse(ctx.castle?.blueprintVersion)) try { ctx.ordersTicker?.setCastle(null) } catch (_) { /* hand-back best-effort */ }
     }
     if (standalone && ctx.work && !ctx.playerDefense && goal.timeWord(bot) === 'day') startStandaloneCastleSearch(bot, ctx, now())
+    // mhv0.3: old pits/craters near own anchors -> scar ledger; one 8 ms slice, 30-min cadence.
+    if (ctx.work && !ctx.playerDefense && !ctx.retreat && !(ctx.flat && !ctx.flat.parked) && goal.timeWord(bot) === 'day') try { require('./basins').feed(bot, ctx, now()) } catch (_) { /* basin scan best-effort */ }
     // Far-search slices (amb): at most ~120ms CPU here, completion chats.
     if (!ctx.pendingSearch?.self || !shaftEgress.reserved(bot, ctx)) {
       try { await advancePendingSearch(bot, { setLead: (order) => { clearStuck(); ctx.lead = order; ctx.leadTargetGone = 0; ctx.paused = false; ctx.gocastle = null; if (ctx.bring) { metrics.bring.inc({ outcome: 'cancelled', kind: (ctx.bring && ctx.bring.kind) || 'block' }); ctx.bring = null; bringMod.clearSearchLeg(ctx) } resetNightStep(); homeMod.releaseMeet(bot, ctx) }, clearStuck: () => { clearStuck() } }, ctx) } catch (_) { /* search never breaks the tick */ }

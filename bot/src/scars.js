@@ -148,7 +148,7 @@ function entriesOf(v) {
   if (!Array.isArray(v)) return []
   return v.filter((e) => e && [e.x, e.y, e.z, e.t].every(Number.isFinite) && typeof e.name === 'string')
     .slice(-MAX)
-    .map((e) => ({ x: e.x, y: e.y, z: e.z, dim: typeof e.dim === 'string' ? e.dim : null, name: e.name, cause: e.cause === 'blast' ? 'blast' : 'dig', t: e.t }))
+    .map((e) => ({ x: e.x, y: e.y, z: e.z, dim: typeof e.dim === 'string' ? e.dim : null, name: e.name, cause: ['blast', 'basin'].includes(e.cause) ? e.cause : 'dig', t: e.t }))
 }
 
-module.exports = { install, onBlockUpdate, due, entriesOf, natural, MAX, LEFT_MS, LEFT_DIST, RANGE, BLAST_N, BLAST_R, BLAST_MS }
+module.exports = { install, onBlockUpdate, due, add, reserved, entriesOf, natural, MAX, LEFT_MS, LEFT_DIST, RANGE, BLAST_N, BLAST_R, BLAST_MS }
