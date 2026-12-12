@@ -27,6 +27,8 @@ const EDIT_MS = 30000
 const DETOUR_MS = 25000
 const DETOURS = [16, -16, 32]
 const OWNER_LINE_MS = 3600000
+const DESCEND_DY = 6
+const stranded = require('../stranded')
 const ownerLines = new Map()
 const SYSTEM = 'You unstick a Minecraft bot whose pathfinder cannot reach its goal. Answer with JSON only: ' +
   '{"plan":[{"op":"walk_to","x":0,"y":0,"z":0},{"op":"dig","x":0,"y":0,"z":0},{"op":"place","item":"name","x":0,"y":0,"z":0},{"op":"wait","s":3}]} ' +
@@ -273,6 +275,12 @@ function rungTick(bot, ctx, ep, now) {
 // R5: the step fails unreachable (the arbiter picks other work this tick);
 // the owner hears one short line per target per hour.
 function giveUp(bot, ctx, s, ep, outcome) {
+  // h0lo.82: perched high above a target every route refuses: get down first
+  // (own scaffold dug, else the roof edge, else the fall); the step retries after.
+  if (bot.entity.position.y - ep.target.y >= DESCEND_DY && stranded.force(bot, ctx, ep.target.y)) {
+    end(bot, ctx, s, ep, 'descend')
+    return false
+  }
   ep.local.sent = true
   const t = key(ep.target), now = Date.now()
   end(bot, ctx, s, ep, outcome)

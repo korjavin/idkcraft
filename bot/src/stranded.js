@@ -15,6 +15,8 @@ const MOVE_EPS = 1.0
 const SAFE_DROP = 3
 const SCAN = 48
 const SIDES = [[1, 0], [-1, 0], [0, 1], [0, -1]]
+const REACH = 8 // forced descent: walk a roof this far to its edge
+const FORCE_RESPAWN = 16 // a forced descent walks up to REACH; farther = respawned
 
 function cell(bot, x, y, z) {
   try { return bot.blockAt(new Vec3(x, y, z)) } catch (_) { return null }
@@ -40,12 +42,18 @@ const supported = (bot, p) => solid(cell(bot, Math.floor(p.x), Math.floor(p.y) -
 
 // Best side to step off: water first, then the shortest drop; null when no
 // side is walkable at feet+head level. `safe` = water or a drop <= SAFE_DROP.
-function bestSide(bot, p) {
+// `reach` > 1 walks a flat roof up to that far to its first open edge (h0lo.82).
+function bestSide(bot, p, reach = 1) {
   const x = Math.floor(p.x); const y = Math.floor(p.y); const z = Math.floor(p.z)
   let best = null
   for (const [dx, dz] of SIDES) {
-    const sx = x + dx; const sz = z + dz
-    if (solid(cell(bot, sx, y, sz)) || solid(cell(bot, sx, y + 1, sz))) continue
+    let sx = null; let sz = null
+    for (let k = 1; k <= reach; k++) {
+      const cx = x + dx * k; const cz = z + dz * k
+      if (solid(cell(bot, cx, y, cz)) || solid(cell(bot, cx, y + 1, cz))) break
+      if (reach === 1 || !solid(cell(bot, cx, y - 1, cz))) { sx = cx; sz = cz; break }
+    }
+    if (sx === null) continue
     let depth = SCAN; let water = false
     for (let d = 1; d <= SCAN; d++) {
       const b = cell(bot, sx, y - d, sz)
@@ -74,6 +82,7 @@ function finish(bot, ctx, outcome, now) {
   controls(bot, false)
   console.log(`stranded escape mode=${st.mode} outcome=${outcome}`)
   ctx.strandedBackoffUntil = now + BACKOFF_MS
+  if (st.forced && outcome !== 'done') ctx.strandedForceFailUntil = now + BACKOFF_MS
   ctx.stranded = null
   ctx.recovery = null
   ctx.stuck = null
@@ -89,7 +98,11 @@ function tick(bot, ctx, now = Date.now()) {
   if (st && st.mode) {
     // Respawned elsewhere, or landed (support under the feet: a dug block
     // with the body not yet dropped is still mid-descent): done.
-    if (Math.hypot(p.x - st.x, p.z - st.z) > 4 || (supported(bot, p) && !elevated(bot, p))) { finish(bot, ctx, 'done', now); return false }
+    if (st.forced) {
+      // h0lo.82: a forced descent ends on a respawn, near the target's level, or after a step-off lands.
+      if (st.mode !== 'dig' && !supported(bot, p)) st.fell = true
+      if (Math.hypot(p.x - st.x, p.z - st.z) > FORCE_RESPAWN || (supported(bot, p) && (p.y <= st.groundY + 2 || st.fell))) { finish(bot, ctx, 'done', now); return false }
+    } else if (Math.hypot(p.x - st.x, p.z - st.z) > 4 || (supported(bot, p) && !elevated(bot, p))) { finish(bot, ctx, 'done', now); return false }
     st.y = p.y
     if (now - st.modeAt > MODE_MS) {
       if (st.mode === 'fall') { finish(bot, ctx, 'gave-up', now); return false }
@@ -107,6 +120,20 @@ function tick(bot, ctx, now = Date.now()) {
   ctx.recovery = null // the pillar episode that put it here is over
   enter(bot, ctx, st, 'dig', now)
   drive(bot, ctx, st, p, now)
+  return true
+}
+
+// h0lo.82: the unstick ladder found every route to a target far below noPath
+// (perched on a roof or tower top): descend now — dig own blocks under the
+// feet, else walk to the roof edge and drop (water / short drop first, else
+// accept the fall). False when one is running or a forced one just failed here.
+function force(bot, ctx, groundY, now = Date.now()) {
+  const p = bot && bot.entity && bot.entity.position
+  if (!ctx || !p || typeof bot.blockAt !== 'function' || (ctx.stranded && ctx.stranded.mode) || ctx.strandedForceFailUntil > now) return false
+  try { if (bot.pathfinder && typeof bot.pathfinder.setGoal === 'function') bot.pathfinder.setGoal(null) } catch (_) { /* body best-effort */ }
+  ctx.lastGoalKey = ''
+  ctx.stranded = { x: p.x, y: p.y, z: p.z, since: now, mode: null, forced: true, groundY }
+  enter(bot, ctx, ctx.stranded, 'dig', now)
   return true
 }
 
@@ -134,7 +161,8 @@ function staleRecovery(bot, ctx, p, now) {
 function drive(bot, ctx, st, p, now) {
   if (st.mode === 'dig') {
     if (st.digging) return
-    const b = cell(bot, Math.floor(p.x), Math.floor(p.y) - 1, Math.floor(p.z))
+    if (st.forced && st.dugOk) { st.dugOk = false; st.modeAt = now } // a long own shaft keeps digging
+    const b =cell(bot, Math.floor(p.x), Math.floor(p.y) - 1, Math.floor(p.z))
     if (!solid(b)) return // dug, body still dropping
     // Only our own scaffold is dug (never a player's column); anything else drops.
     let deny = null
@@ -144,10 +172,10 @@ function drive(bot, ctx, st, p, now) {
     } catch (_) { deny = 'protected' }
     if (deny || typeof bot.dig !== 'function') { enter(bot, ctx, st, 'drop', now); return drive(bot, ctx, st, p, now) }
     st.digging = true
-    Promise.resolve().then(() => bot.dig(b, true)).catch(() => { st.digFails = (st.digFails || 0) + 1; if (st.digFails >= 3 && st.mode === 'dig') enter(bot, ctx, st, 'drop', now) }).finally(() => { st.digging = false })
+    Promise.resolve().then(() => bot.dig(b, true)).then(() => { st.dugOk = true }).catch(() => { st.digFails = (st.digFails || 0) + 1; if (st.digFails >= 3 && st.mode === 'dig') enter(bot, ctx, st, 'drop', now) }).finally(() => { st.digging = false })
     return
   }
-  const side = bestSide(bot, p)
+  const side = bestSide(bot, p, st.forced ? REACH : 1)
   if (st.mode === 'drop' && (!side || !side.safe)) { enter(bot, ctx, st, 'fall', now) }
   if (!side) return // walled in at feet level: nothing to step onto; the mode budget ends it
   // Walk only once facing the chosen side (the v2 turn is an async bridge call).
@@ -156,4 +184,4 @@ function drive(bot, ctx, st, p, now) {
     .catch(() => { /* body best-effort */ })
 }
 
-module.exports = { tick, elevated, bestSide, STILL_MS, BACKOFF_MS, MODE_MS }
+module.exports = { tick, force, elevated, bestSide, STILL_MS, BACKOFF_MS, MODE_MS }
