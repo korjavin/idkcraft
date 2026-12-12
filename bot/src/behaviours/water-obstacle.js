@@ -16,10 +16,9 @@ const key = p => `${p.x},${p.y},${p.z}`
 const count = (bot, name) => countItems(bot, n => n === name)
 const sides = [[1, 0], [-1, 0], [0, 1], [0, -1]]
 
-function floor(bot, ctx, p) {
+function floor(bot, p) {
   const b = bot.blockAt(p.offset(0, -1, 0))
-  return b && isOwnPlaced(ctx, b) && ctx.placedNames?.get(key(b.position)) === b.name &&
-    /^(dirt|cobblestone|stone|stone_bricks|cobbled_deepslate|\w+_planks)$/.test(b.name) ? b : null
+  return b && /^(dirt|cobblestone|stone|stone_bricks|cobbled_deepslate|\w+_planks)$/.test(b.name) ? b : null
 }
 
 function safeSite(bot, ctx, p) {
@@ -30,23 +29,71 @@ function safeSite(bot, ctx, p) {
       (!e.position || p.distanceTo(e.position) < 8))
 }
 
-// No inference from a chunk snapshot. Only remember a new spill over a
-// verified placement of ours while we were in reach and no peer was.
+// Direct placements carry a blockPlaced event from bridge/interact. The
+// builder's aggregate progress never establishes ownership of a floor.
 function install(bot, ctx) {
   if (spills.has(bot) || !bot.on) return
   const list = new Map()
-  spills.set(bot, list)
+  const supports = new Map()
+  const recent = []
+  const state = { list, supports, recent }
+  spills.set(bot, state)
+  const note = event => {
+    if (recent.length >= 12) state.droppedAt = recent.shift().at
+    recent.push({ ...event, at: Date.now() })
+  }
+  bot.on('bucketSlotChange', poured => {
+    note({
+      poured: poured && ctx.step === 'castle' && !ctx.recovery && !bot.currentWindow &&
+        !ctx.farm?.trench && !ctx.farmBuilderFlight && !ctx.equipInFlight,
+      dimension: bot.game?.dimension, gen: stepGen(ctx),
+      full: count(bot, 'water_bucket'), empty: count(bot, 'bucket'),
+    })
+  })
+  bot.on('blockPlaced', (_, b) => {
+    const column = b?.position && bot.world?.getColumnAt?.(b.position)
+    if (!column) return
+    if (supports.size >= 256) supports.delete(supports.keys().next().value)
+    supports.set(key(b.position), { column: new WeakRef(column), dimension: bot.game.dimension })
+  })
   bot.on('blockUpdate', (old, next) => {
-    const p = next?.position
-    if (!p || (next.name !== 'water' && old?.name !== 'water')) return
+    const pos = next?.position
+    if (!pos) return
+    if (old?.type !== next.type) {
+      if (supports.size) supports.delete(key(pos))
+      if (list.size) list.delete(`${pos.x},${pos.y + 1},${pos.z}`)
+    }
+    if (next.name !== 'water' && old?.name !== 'water') return
+    const p = new Vec3(pos.x, pos.y, pos.z)
     if (level(next) !== 0) return list.delete(key(p))
-    if (!air.has(old?.name) || !floor(bot, ctx, p) || !safeSite(bot, ctx, p) || !visible(bot, p)) return
+    if (level(old) === 0 || !bot.entity?.position || p.distanceTo(bot.entity.position) > 7) return
+    const support = floor(bot, p)
+    const r = { p, gen: stepGen(ctx), at: Date.now(), retry: 0, tries: 0 }
+    note({ source: r })
+    if (!air.has(old?.name) || !support || !safeSite(bot, ctx, p) || !visible(bot, p)) return
     const column = bot.world?.getColumnAt?.(p)
     if (!column || !bot.game?.dimension) return
+    r.column = new WeakRef(column)
+    r.dimension = bot.game.dimension
+    r.support = supports.get(key(support.position))
+    r.until = r.at + 120000
+    if (!r.support && (ctx.step !== 'castle' || ctx.recovery || !ctx.castle?.site)) return
     if (list.size >= 8) list.delete(list.keys().next().value)
-    list.set(key(p), { p, column: new WeakRef(column), dimension: bot.game.dimension,
-      until: Date.now() + 120000, retry: 0, tries: 0 })
+    list.set(key(p), r)
   })
+}
+
+// Batch floors: only scoop a uniquely paired new source and selected-hand
+// transition. Let the whole multi-slot diff settle so swaps fail closed.
+function spilled(bot, ctx, r) {
+  if (stepGen(ctx) !== r.gen || ctx.recovery || Date.now() - r.at < 1000) return false
+  const state = spills.get(bot)
+  if (state.droppedAt >= r.at - 1000) return false
+  const events = state.recent.filter(e => Math.abs(e.at - r.at) <= 1000)
+  const hand = events.find(e => e.poured)
+  return events.length === 2 && events.some(e => e.source === r) && hand &&
+    Math.abs(hand.at - r.at) <= 500 && hand.gen === r.gen && hand.dimension === r.dimension &&
+    count(bot, 'water_bucket') === hand.full && count(bot, 'bucket') === hand.empty
 }
 
 // Falling water needs an upstream cell directly above. Horizontal flow
@@ -88,9 +135,14 @@ function source(bot, start) {
 // obstructing an actual blueprint torch. Never fill inside a castle.
 function allowed(bot, ctx, r, target, fill) {
   const p = r.p
-  const support = floor(bot, ctx, p)
+  const support = floor(bot, p)
   if (!support || bot.game?.dimension !== r.dimension || !r.column.deref() ||
       bot.world?.getColumnAt?.(p) !== r.column.deref() || !safeSite(bot, ctx, p) || !visible(bot, p)) return false
+  if (r.support) {
+    if (spills.get(bot).supports.get(key(support.position)) !== r.support ||
+        r.support.column.deref() !== r.column.deref() || r.support.dimension !== r.dimension ||
+        !isOwnPlaced(ctx, support) || ctx.placedNames?.get(key(support.position)) !== support.name) return false
+  } else if (fill || !ctx.castle?.site || !castle.yardRing(ctx.castle, p) || !spilled(bot, ctx, r)) return false
   if (fill && (bot.entity.position.distanceTo(p.offset(0.5, 0, 0.5)) < 1.5 ||
       !['dirt', 'cobblestone', 'cobbled_deepslate'].includes(support.name))) return false
   return !castle.anyCastle(ctx, (c, own) => {
@@ -122,7 +174,7 @@ function bucketRecipe(bot, ctx) {
 }
 
 function clear(bot, ctx, rec = null) {
-  const list = spills.get(bot)
+  const list = spills.get(bot)?.list
   if (!list?.size || ctx.placeInFlight || ctx.craftInFlight || !ready(bot, ctx, rec)) return false
   const obstacle = () => rec ? bot.entity.position.floored() : wetTarget(bot)
   const target = obstacle()
@@ -168,7 +220,7 @@ function clear(bot, ctx, rec = null) {
     if (fill) {
       ctx.placeInFlight = true
       try {
-        await bot.placeBlock(floor(bot, ctx, p), new Vec3(0, 1, 0), { canPlace: valid })
+        await bot.placeBlock(floor(bot, p), new Vec3(0, 1, 0), { canPlace: valid })
       } finally { ctx.placeInFlight = false }
     } else {
       const aim = p.offset(0.5, 0.5, 0.5)

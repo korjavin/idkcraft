@@ -16,12 +16,12 @@ const torch = p.offset(-1, 0, 0)
 const table = p.offset(-2, 0, 2)
 const key = q => [q.x, q.y, q.z].join(',')
 
-async function setup(t, item = 'bucket', { own = true, craft = false } = {}) {
+async function setup(t, item = 'bucket', { own = true, craft = false, batch = false } = {}) {
   const prior = process.env.BOT_BODY
   process.env.BOT_BODY = 'baritone'
   const transport = new FakeTransport({
     pos: { x: 4.5, y: 64, z: 5.5, yaw: 0, pitch: 0, onGround: true },
-    blocks: { '6,62,5': 'stone', '5,63,5': 'oak_planks', ...(craft && { [key(table)]: 'crafting_table' }) },
+    blocks: { '6,62,5': 'stone', '5,63,5': 'oak_planks', '4,63,4': 'stone', ...(craft && { [key(table)]: 'crafting_table' }) },
     inventory: [{ slot: 36, name: item === 'dirt' ? 'cobblestone' : 'oak_planks', count: 2 },
       { slot: 37, name: item, count: item === 'iron_ingot' ? 3 : 1 },
       { slot: 38, name: 'torch', count: 2 },
@@ -36,10 +36,16 @@ async function setup(t, item = 'bucket', { own = true, craft = false } = {}) {
     await bot.stop()
   })
   await bot.start({ pollMs: 0 })
-  const ctx = { step: 'castle', home: craft ? { table } : null }
+  const ticker = batch && require('../src').createTicker({ bot, brain: null, autonomous: true })
+  const ctx = batch ? bot._tickerCtx : { step: 'castle', home: craft ? { table } : null }
   if (own) trackPlaced(bot, ctx)
   water.install(bot, ctx)
-  await bot.placeBlock(bot.blockAt(p.offset(0, -2, 0)), new Vec3(0, 1, 0))
+  if (batch) {
+    Object.assign(ctx, { work: true, step: 'castle', castle: { site: new Vec3(0, 60, 0), blueprintVersion: 1, phase: 'lay' } })
+    await bot.buildCells('castle', p.offset(0, -1, 0), [{ dx: 0, dy: 0, dz: 0, block: 'oak_planks' }])
+    assert.ok(!ctx.placedByBot?.has(key(p.offset(0, -1, 0))))
+    await bot.equip(bot.inventory.items().find(i => i.name === 'water_bucket'), 'hand')
+  } else await bot.placeBlock(bot.blockAt(p.offset(0, -2, 0)), new Vec3(0, 1, 0))
 
   // bridge/chunks.handleChunkEvent and bridge/inventory.handleInventoryEvent
   // consume the mod's block.update and inventory.update notifications.
@@ -47,14 +53,21 @@ async function setup(t, item = 'bucket', { own = true, craft = false } = {}) {
   const flow = (q, n) => update(q, 'water', n)
   flow(p, 0)
   flow(torch, 1)
-  assert.equal(retry.deferred(bot, torch, 'torch', 'water'), true)
+  if (!batch) assert.equal(retry.deferred(bot, torch, 'torch', 'water'), true)
+  // Inventory.java publishes selected plus slot diffs, independently of
+  // block.update. Keep FakeTransport's subsequent equip snapshots coherent.
+  const change = (slot, name) => {
+    const stack = transport.state.inventory.find(i => i.slot === slot)
+    stack.name = name
+    transport.inject('inventory.update', { slot, item: { ...stack }, selected: bot.quickBarSlot })
+  }
   const collect = () => {
     const slot = bot.heldItem.slot
     transport.inject('inventory.update', { slot, item: { slot, name: 'water_bucket', count: 1 } })
     update(p, 'air')
     update(torch, 'air')
   }
-  return { bot, ctx, flow, update, collect, state: transport.state }
+  return { bot, ctx, flow, update, collect, change, ticker, state: transport.state }
 }
 
 async function until(test) {
@@ -83,11 +96,13 @@ it('a real wet torch signal traces to an observed spill on our adjacent planned 
 
 it('crafts a missing bucket with three ingots at a usable table, then scoops', async t => {
   const { bot, ctx, collect, state } = await setup(t, 'iron_ingot', { craft: true })
+  const log = t.mock.method(console, 'log')
   assert.equal(water.clear(bot, ctx), true)
   await until(() => state.itemUses?.length)
   assert.equal(bot.heldItem.name, 'bucket')
   assert.equal(bot.inventory.items().some(i => i.name === 'iron_ingot'), false)
   collect()
+  await until(() => log.mock.calls.some(c => c.arguments[0] === 'water obstacle method=bucket verified=true'))
 })
 
 it('follows falling then horizontal flow and rejects a second upstream source or unknown cell', async t => {
@@ -174,6 +189,63 @@ it('drops ownership on a column replacement even if the identical water returns'
   assert.ok(water.source(bot, torch).equals(p))
   assert.equal(water.clear(bot, ctx), false)
 })
+
+it('drops support proof when a same-name floor reloads before a fresh spill', async t => {
+  const { bot, ctx, flow } = await setup(t)
+  const { applyChunk, unloadChunk } = require('../src/bridge/chunks')
+  const support = p.offset(0, -1, 0)
+  const name = bot.blockAt(support).name
+  unloadChunk(bot, 0, 0)
+  applyChunk(bot, { cx: 0, cz: 0, sections: [] })
+  bot.world.setBlockStateId(support, registry.blocksByName[name].defaultState)
+  flow(p, 0)
+  flow(torch, 1)
+  assert.ok(ctx.placedByBot.has(key(support)))
+  assert.equal(water.clear(bot, ctx), false)
+})
+
+async function wetBatch(t, mode) {
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  const fixture = await setup(t, 'water_bucket', { batch: true })
+  const { bot, change, flow, ctx } = fixture
+  if (mode === 'late') now += 750
+  if (mode === 'irrigation') ctx.step = 'farm'
+  if (mode !== 'missing') change(bot.heldItem.slot, 'bucket')
+  ctx.step = 'castle'
+  if (mode === 'swap') change(39, 'water_bucket')
+  if (mode === 'ambiguous') flow(p.offset(2, 0, 0), 0)
+  await bot.equip(bot.inventory.items().find(i => i.name === 'torch'), 'hand')
+  assert.equal(retry.wetTarget(bot), null)
+  await assert.rejects(bot.placeBlock(bot.blockAt(torch.offset(0, -1, 0)), new Vec3(0, 1, 0)), { code: 'PLACE_DEFERRED' })
+  assert.deepEqual(retry.wetTarget(bot), { ...torch })
+  now += 1500
+  return fixture
+}
+
+it('ticker reclaims a unique spill on a batch-built floor after productive dry work and allows the dry retry', async t => {
+  const { bot, ctx, state, ticker, collect } = await wetBatch(t)
+  const log = t.mock.method(console, 'log')
+  const dry = p.offset(-2, -1, -1)
+  await bot.placeBlock(bot.blockAt(dry), new Vec3(0, 1, 0))
+  assert.equal(bot.blockAt(dry.offset(0, 1, 0)).name, 'torch')
+  assert.equal((await ticker.tick()).decision.action, 'recover-water')
+  await until(() => state.itemUses?.length)
+  assert.deepEqual(state.itemUses, [{ hand: 'main', expectedItem: 'bucket', expectedSource: { ...p } }])
+  collect()
+  await until(() => log.mock.calls.some(c => c.arguments[0] === 'water obstacle method=bucket verified=true'))
+  assert.equal(water.clear(bot, ctx), false)
+  await bot.equip(bot.inventory.items().find(i => i.name === 'torch'), 'hand')
+  await bot.placeBlock(bot.blockAt(torch.offset(0, -1, 0)), new Vec3(0, 1, 0))
+  assert.equal(bot.blockAt(torch).name, 'torch')
+})
+
+for (const mode of ['late', 'missing', 'swap', 'ambiguous', 'irrigation']) {
+  it(`rejects batch spill ownership for bucket transition ${mode}`, async t => {
+    const { bot, ctx } = await wetBatch(t, mode)
+    assert.equal(water.clear(bot, ctx), false)
+  })
+}
 
 it('does not adopt pending ascent water even when the protection later expires', async t => {
   const { bot, ctx, update, flow } = await setup(t, 'water_bucket')
