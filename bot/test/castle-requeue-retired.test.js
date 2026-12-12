@@ -115,6 +115,23 @@ describe('castle bounded retirement', () => {
       assert.notEqual(castle.menuFact(bot, ctx, t + 10 * 60 * 1000 + 1), 'done')
     } finally { console.log = orig }
   })
+  it('h0lo.88: a complete-castle step that ends failed:no-target yields done at once', () => {
+    const { bot, cells } = world()
+    const now = Date.now()
+    const blocked = Object.fromEntries(cells.map((c) => [`2:${c.idx}`, { tries: 1, until: 0, why: 'unreachable', retired: false }]))
+    const ctx = { step: 'castle', stepStatus: 'running', castle: { site: { ...SITE }, rot: 0, blueprintVersion: V, phase: 'complete', visitedAt: now, blocked } }
+    const orig = console.log
+    console.log = () => {}
+    try {
+      assert.notEqual(castle.menuFact(bot, ctx, now), 'done', 'owed upkeep: castle stays pickable')
+      ctx.stepStatus = 'failed:no-target'
+      assert.equal(castle.menuFact(bot, ctx, now + 1000), 'done', 'stood idle: castle not re-picked')
+      ctx.step = 'light'; ctx.stepStatus = 'running'
+      assert.equal(castle.menuFact(bot, ctx, now + 5 * 60 * 1000), 'done', 'stays yielded: no ping-pong back')
+      ctx.castle.phase = 'build'; ctx.castleRepairYieldUntil = 0; ctx.step = 'castle'; ctx.stepStatus = 'failed:no-target'
+      assert.notEqual(castle.menuFact(bot, ctx, now + 6 * 60 * 1000), 'done', 'a castle under construction never yields')
+    } finally { console.log = orig }
+  })
   it('skipped upkeep entries (litter/fill) stay skipped past the bound; only castle repair reopens them', () => {
     const { bot } = world()
     const now = Date.now()

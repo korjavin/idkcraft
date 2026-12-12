@@ -1296,6 +1296,7 @@ function castleChat(bot, ticker, playerName, cmd, broadcast) {
     st.parked = false
     st.visitedAt = 0
     ctx.tidyLegMs = 0 // revmux 03: a forced trip gets the full TIDY_TRIP_MS
+    castleMod.clearRepairYield(ctx) // h0lo.88: the order overrides the repair yield, as castle repair does
     ticker.saveMemory()
     ticker.work('castle')
     return 'castle: going to tidy it'
