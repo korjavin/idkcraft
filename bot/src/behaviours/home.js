@@ -11,7 +11,7 @@ const { timeWord } = require('../site')
 const factsTime = (bot) => timeWord(bot) || 'day'
 const detour = require('../detour')
 const stuck = require('../stuck')
-const { botPos, isInside, doorOpen, doorLaneDX: blockLaneDX, issueGoal } = require('./util')
+const { botPos, clearGoal, isInside, doorOpen, doorLaneDX: blockLaneDX, issueGoal } = require('./util')
 const body = require('../body')
 const retreatMod = require('./retreat')
 const recover = require('./recover')
@@ -243,7 +243,7 @@ function failNoDoor(ctx, st, where) {
 // so the reflex stands down instead of double-toggling on its own cooldown.
 // Returns whether the toggle was sent (false on the cooldown skip): the
 // rw4.18 exit gate commits only on a send (verifier P2b).
-function tryToggle(bot, ctx, st, block) {
+function tryToggle(bot, ctx, st, block, activate) {
   try {
     const p = block && block.position
     if (ctx && ctx.doorOpened instanceof Map && p && typeof p.x === 'number') {
@@ -254,10 +254,55 @@ function tryToggle(bot, ctx, st, block) {
   if (st.lastToggle && now - st.lastToggle < TOGGLE_COOLDOWN_MS) return false
   st.lastToggle = now
   try {
-    const r = bot.activateBlock(block)
+    const r = activate ? activate() : bot.activateBlock(block)
     if (r && typeof r.catch === 'function') r.catch(() => {})
   } catch (_) { /* retry next window */ }
   return true
+}
+
+const DOOR_INPUTS = ['forward', 'back', 'left', 'right', 'jump', 'sneak', 'sprint']
+
+function prepareGohomeDoor(bot, ctx) {
+  // The door phase owns the body. A completed walk may still have a goal,
+  // and a borrowed body can return with sneak or a movement key held.
+  if (bot.pathfinder?.goal) clearGoal(bot, ctx)
+  if (DOOR_INPUTS.some(key => bot.controlState?.[key])) {
+    bot.clearControlStates()
+    return false // give the body's input release a tick before interacting
+  }
+  return true
+}
+
+function tryGohomeToggle(bot, ctx, st, door, out) {
+  if (st.doorClick || !door.position) return
+
+  const phase = st.phase
+  const step = ctx.step
+  const status = ctx.stepStatus
+  const gen = stepGen(ctx)
+  const owner = ctx.body?.owner
+  const dimension = bot.game?.dimension
+  const { x, y, z } = door.position
+  const canActivate = () => {
+    if (ctx.gohome !== st || st.phase !== phase || ctx.step !== step || ctx.stepStatus !== status || stepGen(ctx) !== gen || ctx.paused ||
+        ctx.body?.owner !== owner || bot.game?.dimension !== dimension || bot.controlState?.sneak) return false
+    const home = nightHome(bot, ctx)
+    if (!home?.built) return false
+    const bp = botPos(bot)
+    if (!bp || (!isInside(bot, home) && (phase === 'close' || !nearOut(out, 1, false)(bp)))) return false
+    const current = doorBlock(bot, home)
+    return current?.name === door.name && current.position?.x === x && current.position.y === y && current.position.z === z &&
+      current.stateId === door.stateId && doorOpen(current) === (phase === 'close')
+  }
+  // Mineflayer checks the lease at dispatch here. The native body also
+  // rechecks it after aiming and refuses secondary use on the game thread.
+  if (!canActivate()) return
+  tryToggle(bot, ctx, st, door, async () => {
+    st.doorClick = true
+    try {
+      await bot.activateBlock(door, undefined, undefined, { requirePrimaryUse: true, canActivate })
+    } finally { st.doorClick = false }
+  })
 }
 
 function setGoal(bot, ctx, key, goal) {
@@ -376,6 +421,7 @@ function stepThrough(bot, ctx, st, legs, arrived, laneDX) {
     st.legPos = null
     st.legStall = 0
     st.backing = 0
+    st.legUnsticks = 0
     try { bot.clearControlStates() } catch (_) { /* body best-effort */ }
     return true
   }
@@ -397,6 +443,7 @@ function stepThrough(bot, ctx, st, legs, arrived, laneDX) {
     st.legPos = null
     st.legStall = 0
     st.backing = 0
+    st.legUnsticks = 0
     try { bot.clearControlStates() } catch (_) { /* body best-effort */ }
     st.phase = 'failed'
     stepFailed(ctx, 'cannot-reach-home')
@@ -409,6 +456,7 @@ function stepThrough(bot, ctx, st, legs, arrived, laneDX) {
   } else if (++st.legStall >= UNSTICK_TICKS && !(st.backing > 0)) {
     st.backing = UNSTICK_TICKS
     st.legStall = 0
+    st.legUnsticks = (st.legUnsticks || 0) + 1
   }
   const leg = aims[Math.min(idx, aims.length - 1)]
   // Kill any live path so the executor doesn't fight manual control (the
@@ -719,13 +767,14 @@ function gohomeTick(bot, ctx, target, state) {
       return
     }
     const door = doorBlock(bot, home)
+    const ready = prepareGohomeDoor(bot, ctx)
     if (!door || doorOpen(door)) st.phase = 'enter'
-    else if ((st.openTicks = (st.openTicks || 0) + 1) > OPEN_TICKS) {
+    else if (door.name === 'iron_door' || (st.openTicks = (st.openTicks || 0) + 1) > OPEN_TICKS) {
       st.phase = 'failed'
       stepFailed(ctx, 'door-stuck')
       return
     } else {
-      tryToggle(bot, ctx, st, door)
+      if (ready) tryGohomeToggle(bot, ctx, st, door, out)
       return
     }
   }
@@ -733,8 +782,33 @@ function gohomeTick(bot, ctx, target, state) {
     // One-sided: the whole 0.6-wide body past the door plane, so 'close'
     // cannot shut the panel into the bot (revmux 03-review).
     const door = doorPos(home)
-    const through = stepThrough(bot, ctx, st, [out, door, inn],
-      (bp) => isInside(bot, home) && inPast(home, bp, inn), doorLaneDX(bot, home))
+    const inDone = (bp) => isInside(bot, home) && inPast(home, bp, inn)
+    // h0lo.96: a leg that backed off twice without progress (body wedged off
+    // the lane at the doorstep, prod v2) hands the last metres to the
+    // pathfinder through the open door instead of pushing till the cap.
+    // v2 only: baritone walks open doors, v1 A* cannot cross the door cell.
+    // Switch after the second back-off ran out; the path stops on the inside
+    // cell and the manual far leg finishes the door-clearance (once).
+    if (!st.enterPath && !st.enterPathDone && (st.legUnsticks || 0) >= 2 && !(st.backing > 0) &&
+        process.env.BOT_BODY === 'baritone') {
+      st.enterPath = true
+      st.stalls = 0
+      st.fails = 0
+      st.lastPos = null
+      ctx.lastGoalKey = ''
+      try { bot.clearControlStates() } catch (_) { /* body best-effort */ }
+    }
+    if (st.enterPath) {
+      // No-dig on every (re)issue: the walk borrow is phase-scoped (player builds).
+      try { body.claimBody(bot, ctx, (ctx.body && ctx.body.owner) || 'work', { walk: true }) } catch (_) { /* lease best-effort */ }
+      if (!walkTo(bot, ctx, st, 'gohome-enter', new goals.GoalBlock(inn.x, inn.y, inn.z), () => isInside(bot, home))) return
+      st.enterPath = false
+      st.enterPathDone = true
+      st.legIdx = 2
+      st.legTicks = 0
+      try { body.claimBody(bot, ctx, (ctx.body && ctx.body.owner) || 'work') } catch (_) { /* lease best-effort */ }
+    }
+    const through = stepThrough(bot, ctx, st, [out, door, inn], inDone, doorLaneDX(bot, home))
     if (st.phase === 'failed') {    return } // stepThrough failed the step
     if (through) st.phase = 'close'
     else {    return }
@@ -742,6 +816,7 @@ function gohomeTick(bot, ctx, target, state) {
   if (st.phase === 'close') {
     const door = doorBlock(bot, home)
     if (!door) { failGoneDoor(bot, ctx, st, home, 'gohome-close'); return }
+    const ready = prepareGohomeDoor(bot, ctx)
     if (!doorOpen(door)) {
       st.phase = 'done'
       stepDone(ctx)
@@ -768,7 +843,7 @@ function gohomeTick(bot, ctx, target, state) {
       stepFailed(ctx, 'door-stuck')
       return
     }
-    tryToggle(bot, ctx, st, door)
+    if (ready && door.name !== 'iron_door') tryGohomeToggle(bot, ctx, st, door, out)
   }
 
 }
@@ -2351,6 +2426,7 @@ function shelter(bot, ctx, target, state) {
       st.wetSince = null
       st.pit = false
       st.refailTried = false // neuc.65.3: ... and its one gohome-failure walk-off
+      st.digErrorRetry = false // h0lo.96: and its one dig-error re-dig
       st.refailWalk = false
       if (ctx.recovery && ctx.recovery.action === 'pillar_up') {
         try { ctx.recovery = null } catch (_) { /* release best-effort */ }
@@ -2561,6 +2637,7 @@ function shelter(bot, ctx, target, state) {
       const bp0 = botPos(bot)
       const dugDown = (!st.dig.walk && (st.dig.digs | 0) > 0 && st.dig.floor0 != null && bp0)
         ? Math.max(0, st.dig.floor0 - Math.floor(bp0.y)) : 0
+      const lastDig = st.dig
       st.dig = null
       st.pillarAt = null // re-anchored below, at the pit
       if (r === 'done') {
@@ -2591,6 +2668,17 @@ function shelter(bot, ctx, target, state) {
       // still a committed descent — the fight release never climbs out.
       st.pit = dugDown > 0
       if (r !== 'done' && st.refailWalk && dugDown === 0) {
+        // h0lo.96: a thrown break (body/bridge hiccup) at the arrived
+        // walk-off spot re-digs it once in place (arrival re-verifies the
+        // dawn exit) instead of pillaring next to an unbuilt pit.
+        const bpR = botPos(bot)
+        if (r === 'failed:dig-error' && !st.digErrorRetry && lastDig && lastDig.walkOff && !lastDig.walk && bpR) {
+          st.digErrorRetry = true
+          const here = { x: Math.floor(bpR.x), y: Math.floor(bpR.y), z: Math.floor(bpR.z), dawnExit: !!lastDig.dawnCap }
+          st.dig = { walk: here, walkTicks: 0, walked: true, extra: 0, walkOff: true }
+          try { console.log('shelter walk-off failed:dig-error, re-digging once here') } catch (_) { /* log best-effort */ }
+          return
+        }
         // neuc.65.3: the walk-off (or its dig) failed on the surface —
         // pillar where it stands next tick (refailTried: never again).
         st.refailWalk = false

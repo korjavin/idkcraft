@@ -105,6 +105,60 @@ describe('rw4.5 gohome', () => {
     assert.deepEqual(bot.calls.goals, [])
   })
 
+  it('drops the old goal and held sneak before clicking the home door', async () => {
+    const bot = mockBot({ at: { ...OUTSIDE } })
+    const ctx = { home: ctxHome(), step: 'gohome', body: { owner: 'work' } }
+    bot.pathfinder.goal = OUTSIDE
+    bot.controlState = Object.defineProperty({}, 'sneak', { value: true, writable: true })
+    bot.clearControlStates = () => { bot.controlState.sneak = false }
+    const toggle = bot.activateBlock
+    bot.activateBlock = (_door, _face, _cursor, opts) => {
+      assert.equal(opts.requirePrimaryUse, true)
+      assert.equal(opts.canActivate(), true)
+      return toggle()
+    }
+
+    home.gohome(bot, ctx)
+    assert.equal(bot.pathfinder.goal, null)
+    assert.equal(bot.controlState.sneak, false)
+    assert.equal(bot.calls.activates, 0)
+    home.gohome(bot, ctx)
+    await settle()
+    assert.equal(bot.calls.activates, 1)
+    home.gohome(bot, ctx)
+    assert.equal(ctx.gohome.phase, 'enter')
+  })
+
+  it('does not send a delayed click after the door opens or gohome loses the lease', async () => {
+    const bot = mockBot({ at: { ...OUTSIDE } })
+    const ctx = { home: ctxHome(), step: 'gohome', body: { owner: 'work' } }
+    let guard
+    let acknowledge
+    bot.activateBlock = (_door, _face, _cursor, opts) => {
+      guard = opts.canActivate
+      bot.calls.activates++
+      return new Promise(resolve => { acknowledge = resolve })
+    }
+    home.gohome(bot, ctx)
+    assert.equal(guard(), true)
+    bot.controlState = Object.defineProperty({}, 'sneak', { value: true, writable: true })
+    assert.equal(guard(), false)
+    bot.controlState.sneak = false
+    ctx.gohome.lastToggle = 0
+    home.gohome(bot, ctx)
+    assert.equal(bot.calls.activates, 1, 'a pending click suppresses a retry')
+
+    const blockAt = bot.blockAt
+    bot.blockAt = (p) => p.x === DOOR.x && p.y === DOOR.y && p.z === DOOR.z
+      ? { ...blockAt(p), getProperties: () => ({ open: true }) } : blockAt(p)
+    assert.equal(guard(), false)
+    bot.blockAt = blockAt
+    ctx.body.owner = 'fight'
+    assert.equal(guard(), false)
+    acknowledge()
+    await settle()
+  })
+
   it('walk does not arrive on the roof above or in a pit below the door (rgsi/i2bi)', () => {
     for (const dy of [2.8, -2]) {
       const bot = mockBot({ at: { x: OUTSIDE.x + 0.5, y: OUTSIDE.y + dy, z: OUTSIDE.z + 0.5 } })
@@ -181,6 +235,30 @@ describe('rw4.5 gohome', () => {
     const backs = bot.calls.controls.filter(([n]) => n === 'back')
     assert.deepEqual(backs[backs.length - 1], ['back', false], 'back released when driving resumes')
     assert.equal(ctx.gohome.phase, 'enter')
+  })
+
+  it('h0lo.96: a leg wedged through two back-ups hands the doorway to the pathfinder', () => {
+    const bot = mockBot({ at: { ...OUTSIDE }, doorOpen: true })
+    const ctx = {
+      home: ctxHome(), step: 'gohome', stepStatus: 'running',
+      gohome: { phase: 'enter', stalls: 0, fails: 2, lastPos: null, lastToggle: 0, legIdx: 1, legTicks: 0, legPos: null, legStall: 0, backing: 0 },
+    }
+    const prev = process.env.BOT_BODY
+    process.env.BOT_BODY = 'baritone'
+    try {
+      for (let i = 0; i < 40 && !ctx.gohome.enterPath; i++) home.gohome(bot, ctx) // mock never moves
+    } finally { if (prev === undefined) delete process.env.BOT_BODY; else process.env.BOT_BODY = prev }
+    assert.equal(ctx.gohome.enterPath, true)
+    assert.equal(ctx.gohome.phase, 'enter')
+    assert.equal(ctx.gohome.fails, 0, 'walk fails reset for the doorway leg')
+    assert.equal(ctx.gohome.backing, 0, 'second back-off ran out first')
+    const g = bot.calls.goals[bot.calls.goals.length - 1]
+    assert.ok(g && g.x === INSIDE.x && g.z === INSIDE.z, `pathfinder goal at the inside cell: ${JSON.stringify(g)}`)
+    assert.equal(bot.pathfinder.movements.canDig, false, 'doorway path never digs')
+    bot.entity.position = { x: INSIDE.x + 0.5, y: INSIDE.y, z: INSIDE.z + 0.1 } // stopped just inside
+    home.gohome(bot, ctx)
+    assert.equal(ctx.gohome.enterPath, false, 'arrival hands the clearance back to the manual leg')
+    assert.equal(ctx.gohome.enterPathDone, true)
   })
 
   it('enter stages through the door centre', () => {
@@ -540,6 +618,42 @@ describe('idkcraft-1l9 gohome fails fast at a broken door', () => {
       assert.equal(ctx.stepStatus, 'failed:door-stuck')
       assert.ok(ticks <= 12, `failed after ${ticks} ticks`)
       assert.equal(ctx.home.built, true, 'a standing door keeps the house built')
+    })
+  })
+
+  it('a closed iron door fails promptly without touching the built home', () => {
+    quiet(() => {
+      const bot = mockBot({ at: { ...OUTSIDE }, timeOfDay: 15000 })
+      const blockAt = bot.blockAt
+      bot.blockAt = (p) => {
+        const block = blockAt(p)
+        return block.name === 'oak_door' ? { ...block, name: 'iron_door' } : block
+      }
+      const ctx = { home: ctxHome(), step: 'gohome', stepStatus: 'running' }
+      home.gohome(bot, ctx)
+      assert.equal(bot.calls.activates, 0)
+      assert.equal(ctx.stepStatus, 'failed:door-stuck')
+      assert.equal(ctx.home.built, true)
+    })
+  })
+
+  it('lets an open iron door close through redstone without clicking it', () => {
+    quiet(() => {
+      const bot = mockBot({ at: { ...INSIDE } })
+      const blockAt = bot.blockAt
+      let powered = true
+      bot.blockAt = (p) => {
+        const block = blockAt(p)
+        return block.name === 'oak_door' ? { ...block, name: 'iron_door', getProperties: () => ({ open: powered }) } : block
+      }
+      const ctx = { home: ctxHome(), step: 'gohome', stepStatus: 'running' }
+      home.gohome(bot, ctx)
+      assert.equal(ctx.gohome.phase, 'close')
+      assert.equal(bot.calls.activates, 0)
+      powered = false
+      home.gohome(bot, ctx)
+      assert.equal(ctx.stepStatus, 'done')
+      assert.equal(ctx.inShelter, true)
     })
   })
 

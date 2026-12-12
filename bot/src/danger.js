@@ -192,6 +192,141 @@ const LOOP_RADIUS = 8
 const LOOP_WINDOW_MS = 10 * 60 * 1000
 const LOOP_MS = 20 * 60 * 1000
 
+const CLUSTER_HOSTILES = 4
+const CLUSTER_MS = 3 * 60 * 1000
+const CLUSTER_SIGHT_MS = 10_000
+const clusters = new WeakMap()
+const safetyGoals = new WeakSet()
+
+// Owner navigation can take a different route deliberately. Self-bring
+// orders belong to the same guard as the work step that opened them.
+function autonomousWork(ctx) {
+  return ctx && !ctx.paused && (ctx.work || ctx.bring?.self) && !ctx.comehome && !ctx.gocastle && !ctx.lead &&
+    !(ctx.bring && !ctx.bring.self) && !(ctx.flat && !ctx.flat.parked) && !ctx.deforest
+}
+
+function clusterAt(ctx, p, now = Date.now()) {
+  if (!p) return null
+  const state = clusters.get(ctx)
+  return state?.areas.find((s) => s.dimension === state.bot.game?.dimension &&
+    s.until > now && Math.hypot(s.x - p.x, s.z - p.z) <= MOB_RADIUS) || null
+}
+
+function noteCluster(bot, ctx, hostiles, now, death = false) {
+  const p = feetOf(bot)
+  if (!ctx || !p) return null
+  let state = clusters.get(ctx)
+  const dimension = bot.game?.dimension
+  if (hostiles >= CLUSTER_HOSTILES) {
+    if (!state) clusters.set(ctx, state = { bot, areas: [] })
+    state.sighting = { x: p.x, y: p.y, z: p.z, at: now, dimension }
+  } else {
+    // At death the server may have removed some or all of the mob entities.
+    const seen = state?.sighting
+    if (!death || !seen || seen.dimension !== dimension || now - seen.at > CLUSTER_SIGHT_MS ||
+        Math.hypot(p.x - seen.x, p.y - seen.y, p.z - seen.z) > LOOP_RADIUS) return null
+  }
+  if (death) state.sighting = null
+  else if (ctx.paused || !(bot.health > 0 && bot.health < 6)) return null
+  const active = clusterAt(ctx, p, now)
+  if (active && !death) return null
+  state.areas = state.areas.filter((s) => s.until > now && (s.dimension !== dimension || Math.hypot(s.x - p.x, s.z - p.z) >= 1)).slice(-3)
+  const area = { x: p.x, z: p.z, dimension, until: now + CLUSTER_MS }
+  state.areas.push(area)
+  guardGoals(bot, ctx)
+  if (!state.guardsNative) {
+    guardNativeWork(bot, ctx)
+    state.guardsNative = true
+  }
+  if (autonomousWork(ctx) && (death || !safetyGoal(bot))) {
+    if (bot.pathfinder?.goal) bot.pathfinder.setGoal(null)
+    bot.clearControlStates?.()
+    stopNativeWork(bot)
+    ctx.lastGoalKey = ''
+  }
+  return area
+}
+
+function stopNativeWork(bot) {
+  bot.cancelMine?.()
+  if (bot._build && !bot._build.preempted) bot.stopBuild?.()?.catch(() => {})
+}
+
+// Native Baritone jobs bypass setGoal. The ticker cancels a mine on entry
+// with mine-stopped so callers do not mark the resource as exhausted.
+// Builders receive all of their target cells up front.
+function guardNativeWork(bot, ctx) {
+  if (typeof bot.mine === 'function') {
+    const mine = bot.mine.bind(bot)
+    bot.mine = (names, count, opts) => {
+      if (autonomousWork(ctx) && clusterAt(ctx, feetOf(bot))) return Promise.reject(new Error('mine-stopped'))
+      return mine(names, count, opts)
+    }
+  }
+  if (typeof bot.buildCells === 'function') {
+    const build = bot.buildCells.bind(bot)
+    bot.buildCells = (name, origin, cells, opts) => {
+      if (autonomousWork(ctx)) {
+        const now = Date.now()
+        const danger = origin && Array.isArray(cells) && cells.some((cell) => cell &&
+          clusterAt(ctx, { x: origin.x + cell.dx, z: origin.z + cell.dz }, now))
+        if (danger || clusterAt(ctx, feetOf(bot), now)) return Promise.reject(new Error('build-preempted'))
+      }
+      return build(name, origin, cells, opts)
+    }
+  }
+}
+
+function safetyGoal(bot) { return safetyGoals.has(bot.pathfinder?.goal) }
+
+function safetyWalk(bot, ctx, fn) {
+  const state = clusters.get(ctx)
+  if (state?.safety) return fn()
+  const before = bot.pathfinder?.goal
+  if (state) state.safety = true
+  try { return fn() } finally {
+    if (state) state.safety = false
+    const goal = bot.pathfinder?.goal
+    if (goal && typeof goal === 'object' && goal !== before) safetyGoals.add(goal)
+  }
+}
+
+function clusterGoal(ctx, goal, now) {
+  if (!goal || goal.constructor?.name === 'GoalInvert') return null
+  const target = goal.entity?.position || goal.pos || goal
+  const direct = clusterAt(ctx, target, now)
+  if (direct) return direct
+  if (goal.goal) return clusterGoal(ctx, goal.goal, now)
+  if (Array.isArray(goal.goals)) {
+    for (const member of goal.goals) {
+      const blocked = clusterGoal(ctx, member, now)
+      if (blocked) return blocked
+    }
+  }
+  return null
+}
+
+function clusterTick(bot, ctx, now) {
+  const state = clusters.get(ctx)
+  if (!state) return null
+  const pf = bot.pathfinder
+  if (state.retry && (state.retry.until <= now || state.retry.dimension !== bot.game?.dimension)) {
+    if (!pf?.goal && autonomousWork(ctx)) ctx.lastGoalKey = ''
+    state.retry = null
+  }
+  if (!autonomousWork(ctx)) return null
+  const here = clusterAt(ctx, feetOf(bot), now)
+  const goal = pf?.goal
+  const stopped = goal && !safetyGoal(bot) && clusterGoal(ctx, goal, now)
+  if (stopped) {
+    state.retry = stopped
+    pf.setGoal(null)
+    ctx.lastGoalKey = ''
+  }
+  if (here) stopNativeWork(bot)
+  return here
+}
+
 function noteDeath(bot, ctx, now) {
   try {
     const pos = bot && bot.entity && bot.entity.position
@@ -264,6 +399,19 @@ function guardGoals(bot, ctx) {
   const orig = pf.setGoal.bind(pf)
   let said = 0
   pf.setGoal = (goal, ...rest) => {
+    const state = clusters.get(ctx)
+    if (goal && state && !state.safety && autonomousWork(ctx)) {
+      const held = clusterGoal(ctx, goal)
+      if (held) {
+        // Keep usable members of a search's alternatives available.
+        if (goal.constructor?.name === 'GoalCompositeAny') {
+          const safe = goal.goals.filter((member) => !clusterGoal(ctx, member))
+          if (safe.length) return orig(new goal.constructor(safe), ...rest)
+        }
+        state.retry = held
+        return pf.goal ? orig(null) : undefined
+      }
+    }
     const g = goal && typeof goal.x === 'number' && typeof goal.z === 'number' ? goal : null
     const s = g && loopAt(ctx, g)
     if (s && !loopAt(ctx, feetOf(bot))) {
@@ -375,9 +523,8 @@ function goalXZ(bot) {
 function wideSpots(ctx, t, feet, goal) {
   const ring = (s, p) => (p ? Math.floor(Math.hypot(s.x - p.x, s.z - p.z)) : Infinity)
   const mem = ctx && ctx.danger
-  if (!mem || !Array.isArray(mem.spots) || mem.spots.length === 0) return []
   const out = []
-  for (const s of mem.spots) {
+  for (const s of mem?.spots || []) {
     if (!s || typeof s.x !== 'number' || typeof s.z !== 'number' || t - s.at > TTL_MS) continue
     const r = spotRadius(s)
     if (r < MOB_RADIUS && !s.fall && !s.loop) continue // pit marks (6) stay recover/detour's
@@ -387,7 +534,13 @@ function wideSpots(ctx, t, feet, goal) {
     // cannot-reach-home all night; shrunk, a doorstep goal reads lim 0.
     out.push({ x: s.x, z: s.z, lim: Math.min(r, ring(s, feet), ring(s, goal)) })
   }
+  const state = clusters.get(ctx)
+  if (state?.areas.length && (!state.safety || state.bot.pathfinder?.goal?.hostileClusterExit) && autonomousWork(ctx)) {
+    for (const s of state.areas) {
+      if (s.dimension === state.bot.game?.dimension && s.until > t) out.push({ x: s.x, z: s.z, lim: Math.min(MOB_RADIUS, ring(s, feet), ring(s, goal)) })
+    }
+  }
   return out
 }
 
-module.exports = { addPathCost, PATH_COST, WATER_BLOCKS, mark, near, covers, spots, prune, count, clear, markWaterDeath, markFallDeath, markMobDeath, noteDeath, loopAt, deathZone, ZONE_RADIUS, spotRadius, MAX_SPOTS, TTL_MS, AVOID_RADIUS, WATER_RADIUS, FALL_RADIUS, MOB_RADIUS, MAX_RADIUS }
+module.exports = { addPathCost, PATH_COST, WATER_BLOCKS, mark, near, covers, spots, prune, count, clear, markWaterDeath, markFallDeath, markMobDeath, noteDeath, loopAt, deathZone, ZONE_RADIUS, spotRadius, MAX_SPOTS, TTL_MS, AVOID_RADIUS, WATER_RADIUS, FALL_RADIUS, MOB_RADIUS, MAX_RADIUS, noteCluster, clusterAt, clusterTick, safetyGoal, safetyWalk }
