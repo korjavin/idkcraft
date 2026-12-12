@@ -312,6 +312,17 @@ function missingPlanFloor(bot, at, c) {
   return below && blueprint.isPlaceTarget(below.kind) && !done(bot, below) ? below : null
 }
 
+// Fleet candidates are individual placements. Leave an open dependent out
+// of the scan so its floor's own fetch, backoff or retirement drives work.
+// Keep obstructions on the guarded dig path and unloaded sites walkable.
+function waitsForFloor(bot, st, c) {
+  if (!st.fleetProject || c.prep || !builderKind(c.kind)) return false
+  const { at } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
+  if (!missingPlanFloor(bot, at, c)) return false
+  const name = nameAt(bot, c)
+  return AIR.has(name) || name === 'water'
+}
+
 function fleetCanPlace(bot, ctx, st, c, ref, token, independent) {
   if (!activeFlight(bot, ctx, st, token) || accessRecord.protects(bot, st, c)) return false
   if (independent && (c.kind === 'planks' || c.kind === 'fence') && !ITEM[c.kind](bot.heldItem?.name || '')) return false
@@ -648,7 +659,7 @@ function nearest(bot, ctx, st, cells, order, i, now) {
     // The cell the body stands in is the nearest by construction, and
     // every lay into it starts with a sidestep (revmux 01).
     if (flat.cellOccupiedSelf(bot, c.x, c.y, c.z)) continue
-    if (!clearing(c) && !supported(bot, c)) continue
+    if (waitsForFloor(bot, st, c) || (!clearing(c) && !supported(bot, c))) continue
     if (c.idx === keepIdx) return c
     const d = d2(c)
     if (d < bd) { best = c; bd = d }
@@ -727,7 +738,7 @@ function pick(bot, ctx, st, cells, key, now) {
       if (c.kind !== 'torch' || done(bot, c)) continue
       const b = st.blocked[bkey(st, c.idx)]
       if (b && (b.retired || b.until > now)) continue
-      if (supported(bot, c)) return { idx: c.idx }
+      if (!waitsForFloor(bot, st, c) && supported(bot, c)) return { idx: c.idx }
     }
   }
   let full = ctx.castleScanKey !== key || now - (ctx.castleScanAt || 0) >= FULL_RESCAN_MS
@@ -747,6 +758,7 @@ function pick(bot, ctx, st, cells, key, now) {
       if (clearing(c) && (complete || st.upgrade)) continue
       if (done(bot, c)) continue
       if (first < 0) first = i
+      if (waitsForFloor(bot, st, c)) continue
       if (torchOwed(bot, c, owed)) {
         const bo = st.blocked[bkey(st, c.idx)]
         if (!bo || !bo.retired) owed = owed || c
@@ -810,6 +822,7 @@ function peekPlan(bot, st, now, ctx, measure) {
     // for a glazed window mid-upgrade.
     if (clearing(c) && (complete || st.upgrade)) continue
     if (done(bot, c)) continue
+    if (waitsForFloor(bot, st, c)) continue
     if (torchOwed(bot, c, owed)) {
       const bo = blocked[bkey(st, c.idx)]
       if (!bo || !bo.retired) owed = owed || c
@@ -6359,7 +6372,7 @@ function work(bot, ctx, st, c, now, status) {
   const open = occ == null || AIR.has(occ) || occ === 'water'
   if (st.fleetProject && item && open && !c.prep && builderKind(c.kind) &&
       missingPlanFloor(bot, blueprint.absPlan(st.site, st.rot, st.blueprintVersion).at, c)) {
-    blockCell(ctx, st, c, 'missing-floor', now)
+    stepFailed(ctx, 'blocked')
     return
   }
   if (item && open) placeCell(bot, ctx, st, c, item, now)
