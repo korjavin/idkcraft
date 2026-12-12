@@ -109,6 +109,32 @@ const PICK = [{ name: 'stone_pickaxe', count: 1 }]
 const tick2 = () => new Promise((r) => setImmediate(() => setImmediate(r)))
 
 describe('bring source choice (idkcraft-atl.15)', () => {
+  it('an excluded buried hit cannot return from memory and an empty retry releases the body', async () => {
+    const ore = pos(5, 64, 0)
+    const bot = mockBot({ spots: [ore], names: { '5,64,0': 'iron_ore' }, items: PICK })
+    const ticker = tickerFor(bot)
+    const ctx = bot._tickerCtx
+    seedMemory(ctx, ore.x, ore.y, ore.z, 'iron_ore')
+    const failed = { name: 'iron', key: bring.skipKey(ore), until: Date.now() + 60000 }
+    ctx.llmOrder = { feeding: true, by: 'P', bringGoal: { unreachable: [failed] } }
+    ticker.setBring({ name: 'iron', want: 3, by: 'P' })
+    await bring(bot, ctx)
+    assert.equal(ctx.bring, null)
+    assert.match(bot.lines.at(-1), /could not reach iron safely/)
+    assert.equal(bot.digCalls, 0)
+    ctx.home = { site: pos(0, 64, 0) }
+    ticker.setBring({ name: 'iron', want: 3, by: 'P' })
+    await bring(bot, ctx)
+    assert.equal(ctx.bring.phase, 'searchwalk')
+    await bring(bot, ctx)
+    assert.ok(bot.pathfinder.goal, 'an anchored retry starts walking new ground')
+    assert.ok(!ctx.bring.pos)
+    ctx.bring = null
+    failed.until = Date.now() - 1
+    ticker.setBring({ name: 'iron', want: 3, by: 'P' })
+    assert.equal(ctx.bring.pos.x, ore.x)
+  })
+
   it('(1) remembered exposed ore at 40 beats buried ore 5 down, no model ask', async () => {
     const names = { '0,59,0': 'iron_ore', '40,64,0': 'iron_ore', '41,64,0': 'air' }
     const bot = mockBot({ spots: [pos(0, 59, 0)], names, items: PICK, playerPos: pos(30, 64, 0) })

@@ -1640,6 +1640,40 @@ describe('llm orders: real-model bring reply shapes (vf8e.25.5)', () => {
 
   const needBucket = '{"plan":[{"step":"need","item":"bucket","count":1}]}'
 
+  it('v2 replans a stalled buried walk onto another vein and stop clears the exclusion', async () => v2(async () => {
+    const runBring = require('../src/behaviours/bring')
+    const bot = mockBot([{ name: 'stone_pickaxe', count: 1 }])
+    bot.registry = require('minecraft-data')('26.1.2')
+    // Mineflayer docs/api.md findBlocks returns Vec3 positions, blockAt returns a Block.
+    const spots = [pos(5, 64, 0), pos(12, 64, 0)]
+    bot.findBlocks = ({ matching }) => matching.includes(bot.registry.blocksByName.iron_ore.id) ? spots : []
+    bot.blockAt = (p) => spots.some((q) => !q.distanceTo(p)) ? { name: 'iron_ore', position: p } : null
+    bot.canDigBlock = () => false
+    const ticker = tickerFor(bot)
+    const ctx = bot._tickerCtx
+    answer = '{"plan":[{"step":"bring","item":"iron","count":3}]}'
+    const start = async () => {
+      handleChat(bot, ticker, 'P', 'bring me iron 3')
+      await flush()
+      llmOrders.tick(bot, ctx)
+      assert.equal(ctx.bring.pos.x, spots[0].x)
+    }
+    await start()
+    for (let i = 0; i < 12 && ctx.bring; i++) await runBring(bot, ctx)
+    assert.match(ctx.bringEnd.reason, /buried, no path in/)
+    llmOrders.tick(bot, ctx)
+    await flush()
+    llmOrders.tick(bot, ctx)
+    await runBring(bot, ctx)
+    await runBring(bot, ctx)
+    assert.equal(ctx.bring.pos.x, spots[1].x)
+    assert.equal(bot.pathfinder.goal.x, spots[1].x)
+    handleChat(bot, ticker, 'P', 'stop')
+    assert.equal(ctx.bring, null)
+    assert.equal(ctx.llmOrder, null)
+    await start()
+  }))
+
   for (const outcome of ['craft', 'refused', 'stopped']) {
     it(`gives a repeated nested self-need one normal root attempt (${outcome})`, async () => v2(async () => {
       const bot = mockBot([{ name: 'coal', count: 2 }, { name: 'oak_log', count: 2 }])

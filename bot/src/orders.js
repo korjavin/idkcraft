@@ -606,6 +606,21 @@ function createOrders(box) {
         }
         ctx.bring = prev
       }
+      // Replans with failed ore use the guarded find phase from the start.
+      // It applies one skip set to live hits, memory, far shells and search legs.
+      const order = ctx.llmOrder
+      const failed = order?.feeding && order.by === by && order.bringGoal?.unreachable
+      const skip = failed && new Set(failed.filter((f) => f.name === name && f.until > Date.now()).map((f) => f.key))
+      if (skip?.size) {
+        if (ctx.lead) { ctx.lead = null; ctx.leadTargetGone = 0 }
+        ctx.unseenTicks = 0
+        ctx.resumeWork = false
+        clearStuck()
+        homeMod.releaseMeet(bot, ctx)
+        ctx.paused = false
+        ctx.bring = { kind: 'block', name, want, by, phase: 'find', have: 0, announced: false, skip, skippedBuried: true }
+        return `looking for another source of ${name}…`
+      }
       const res = findNearest(bot, name)
       if (res === 'unknown' || (resolved && !worldFallback)) {
         if (!resolved) return `unknown item: ${name}`

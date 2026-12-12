@@ -785,7 +785,7 @@ function refuseExhausted(bot, ctx, o) {
   const n = o.searchLegs ? o.searchLegs.legs : 0
   const kind = o.kind || 'block'
   const woolNone = o.color ? `no ${o.color} sheep` : 'no sheep'
-  const skippedKnown = o.bfSkip && o.bfSkip.size > 0 // x16j r1: excluded-known ore reads unsafe, never absent
+  const skippedKnown = o.skippedBuried || o.bfSkip?.size > 0 // excluded-known ore reads unsafe, never absent
   const base = o.have > 0 ? `only got ${o.have} ${o.drop}`
     : ((o.sawSubmerged || skippedKnown) && kind !== 'food' && kind !== 'wool') ? `could not reach ${o.name} safely`
     : (kind === 'food' ? 'no animals' : kind === 'wool' ? woolNone : `no ${o.name}`)
@@ -857,7 +857,7 @@ function canBringName(bot, name) {
 // same holds for below-feet skips (x16j r1): excluded-known ore must read
 // as unsafe, never as absent.
 function emptyRefusal(o, edge) {
-  if (o && !(o.have > 0) && (o.sawSubmerged || (o.bfSkip && o.bfSkip.size > 0))) return `could not reach ${o.name} safely`
+  if (o && !(o.have > 0) && (o.sawSubmerged || o.skippedBuried || o.bfSkip?.size > 0)) return `could not reach ${o.name} safely`
   return `no ${o.name} within ${edge} blocks (loaded area)`
 }
 
@@ -922,6 +922,7 @@ async function enterSearch(bot, ctx, o, legacy) {
     const kind = o.kind || 'block'
     say(bot, kind === 'food' ? 'no animals nearby, searching…'
       : kind === 'wool' ? (o.color ? `no ${o.color} sheep nearby, searching…` : 'no sheep nearby, searching…')
+      : o.skippedBuried ? `searching farther for reachable ${o.name}…`
       : `no ${o.name} nearby, searching…`)
   }
   o.phase = 'searchwalk'
@@ -1900,10 +1901,22 @@ function guidedDelegate(bot, ctx, o, bp) {
   return true
 }
 
+function refuseUnreachable(bot, ctx, o) {
+  // Keep the failed cells on this request only. A fresh order gets a fresh goal.
+  const order = ctx.llmOrder
+  const goal = order?.bringGoal
+  if (process.env.BOT_BODY === 'baritone' && goal && order.by === o.by && order.cur &&
+      ['bring', 'acquire'].includes(order.steps[order.i]?.step) && o.exposed === false && o.pos && o.block?.endsWith('_ore')) {
+    const failed = { name: o.name, key: skipKey(o.pos), until: Date.now() + 60000 }
+    goal.unreachable = [...(goal.unreachable || []), failed].slice(-4)
+  }
+  refuse(bot, ctx, unreachLine(o))
+}
+
 function guidedCancel(bot, ctx, o) {
   stopGuidedWork(ctx)
   metrics.workerJobs.inc({ kind: 'bore', outcome: 'fallback' })
-  refuse(bot, ctx, unreachLine(o))
+  refuseUnreachable(bot, ctx, o)
 }
 
 function guidedToDig(bot, ctx, o) {
@@ -2381,7 +2394,7 @@ async function bring(bot, ctx, target, state) {
         // block stall with a worker online delegates the bore instead
         // (guided dig-in); every guided deadline falls back to this line.
         if ((o.kind || 'block') === 'block' && o.exposed === false && o.pos && guidedAvailable(bot) && guidedDelegate(bot, ctx, o, bp)) return
-        refuse(bot, ctx, unreachLine(o))
+        refuseUnreachable(bot, ctx, o)
       }
       return
     }
