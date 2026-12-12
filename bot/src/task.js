@@ -725,7 +725,7 @@ function houseOrderYield(bot, ctx, cur, now) {
   delete home.ownerRequestedBuild
   home.ownerBuildRetryAt = now + (goalPlanbMs() || GOAL_PLANB_SWITCH_MS_DEFAULT)
   switchHouseOrder(bot, ctx, 'house-order-yield')
-  try { bot.chat('house progress stalled. I’ll work on the castle and retry the house later.') } catch (_) { /* chat best-effort */ }
+  try { bot.chat("house progress stalled. I'll work on the castle and retry the house later.") } catch (_) { /* chat best-effort */ }
   return true
 }
 

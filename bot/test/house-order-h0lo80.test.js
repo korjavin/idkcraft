@@ -130,6 +130,25 @@ test('safety and explicit errands pause the order, and a parked castle cannot re
   assert.equal(task.taskKind(ctx), 'castle')
 })
 
+test('a saved house retry keeps the deadline across restart and resumes at expiry', async t => {
+  const { ctx, fixture, ticker, advance } = ordered(t)
+  await ticker.tick()
+  advance(HALF_HOUR)
+  const retryAt = ctx.home.ownerBuildRetryAt
+  assert.ok(retryAt > Date.now())
+  const restored = fixture.client(names[0])
+  restored.restore()
+  restored.ticker.work('resume')
+  task.taskTick(restored.bot, restored.ctx)
+  assert.equal(task.taskKind(restored.ctx), 'castle')
+  assert.equal(restored.ctx.home.ownerBuildRetryAt, retryAt)
+  t.mock.timers.tick(retryAt - Date.now())
+  task.taskTick(restored.bot, restored.ctx)
+  assert.equal(restored.ctx.home.ownerBuildRetryAt, undefined)
+  assert.equal(restored.ctx.home.ownerRequestedBuild, true)
+  assert.equal(task.taskKind(restored.ctx), 'house')
+})
+
 for (const replacement of ['stop', 'castle', 'farm']) {
   test(`a saved house retry is cancelled by ${replacement}`, async t => {
     const { ctx, fixture, ticker, advance } = ordered(t)
