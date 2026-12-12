@@ -120,6 +120,13 @@ function statusLines(bot, ctx, followName, now = Date.now()) {
 
 function createOrders(box) {
   const { bot, ctx, greet, clearStuck, resetNightStep, startWork, stopOnce, doSetBrain } = box
+  function cancelHouseOrder() {
+    const home = ctx.home
+    if (!home?.ownerRequestedBuild && !home?.ownerBuildRetryAt) return false
+    delete home.ownerRequestedBuild
+    delete home.ownerBuildRetryAt
+    return true
+  }
   // tpd1: feet height over column (x,z) for an explicit flat anchor — the
   // highest solid block walking down from our own y + SCAN_UP; nothing
   // solid within 64 below falls back to our own feet. null = unloaded.
@@ -166,11 +173,10 @@ function createOrders(box) {
     work: (next) => {
       // qxql.92: a later farm or castle order ends the house order's priority.
       if (next === 'farm' || next === 'castle') {
-        if (ctx.home?.ownerRequestedBuild) {
+        if (cancelHouseOrder()) {
           if (ctx.buildCellsInFlight && typeof bot.stopBuild === 'function') {
             try { bot.stopBuild().catch(() => { /* builder's deadline still applies */ }) } catch (_) { /* best-effort stop */ }
           }
-          delete ctx.home.ownerRequestedBuild
         }
         if (next === 'farm' && ctx.farmBuild) delete ctx.farmBuild.deferredForCastle
         try { memory.save(bot, ctx) } catch (_) { /* memory best-effort */ }
@@ -267,6 +273,10 @@ function createOrders(box) {
       return line
     },
     stop: () => {
+      if (cancelHouseOrder()) {
+        taskMod.resetTask(ctx, 'stop')
+        try { memory.save(bot, ctx) } catch (_) { /* memory best-effort */ }
+      }
       deforest.cancel(bot, ctx)
       require('./behaviours/food-recovery').invalidate(ctx)
       clearPendingSearch(ctx)
