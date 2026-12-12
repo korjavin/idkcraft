@@ -101,6 +101,72 @@ function atHome(a) {
   a.ctx.lastGoalKey = `stockpile:${key(bank)}`
 }
 
+for (const scenario of ['fleet', 'home', 'solo', 'foreign', 'double', 'merged window', 'lost proof', 'order', 'stalled', 'no station', 'full']) {
+  test(`chest leaves during ordinary banking: ${scenario}`, async t => {
+    const inventory = [wire(36, 'chest'), wire(38, 'gravel', 3)]
+    if (scenario !== 'no station') inventory.push(wire(37, 'composter'))
+    const a = await project(t).worker({ inventory })
+    const { bot, ctx, transport, tick } = a
+    const s = transport.state
+    const chest = s.containers[key(bank)]
+    if (scenario === 'home') atHome(a)
+    if (scenario === 'solo') delete ctx.castle.fleetId
+    await buildBank(a)
+    if (scenario === 'foreign') ctx.placedByBot.clear()
+    if (scenario === 'double') {
+      const stateId = Block.fromProperties(registry.blocksByName.chest.id, { type: 'left' }, 0).stateId
+      transport.inject('block.update', { x: bank.x, y: bank.y, z: bank.z, stateId })
+    }
+    if (scenario === 'merged window') Object.assign(chest, { size: 54, type: 'minecraft:generic_9x6' })
+    chest.slots = [{ ...wire(0, 'oak_leaves'), hasCustomComponents: true }, wire(2, 'oak_leaves', 12)]
+    // FakeTransport._click strips metadata. Windows.java sends Inventory.describe
+    // for every slot after a click, including the component patch flag.
+    const click = transport._click.bind(transport)
+    const draws = []
+    transport._click = (slot, button, mode) => {
+      if (mode === 1) draws.push(slot)
+      click(slot, button, mode)
+      for (const i of chest.slots) i.hasCustomComponents = i.slot === 0
+      for (const i of s.inventory) i.hasCustomComponents = false
+    }
+    const dispatch = bot.clickWindow.bind(bot)
+    bot.clickWindow = async (...args) => {
+      if (args[2] === 1) {
+        if (scenario === 'lost proof') ctx.placedByBot.clear()
+        if (scenario === 'order') ctx.bring = { by: 'owner' }
+        if (scenario === 'stalled') return
+      }
+      return dispatch(...args)
+    }
+    if (scenario === 'full') bot.inventory.emptySlotCount = () => 0
+    const interact = bot.activateBlock.bind(bot)
+    const feeds = []
+    bot.activateBlock = async (...args) => {
+      feeds.push([s.window, bot.heldItem?.name])
+      const reply = await interact(...args)
+      const item = s.inventory.find(i => i.name === 'oak_leaves')
+      item.count--
+      transport.inject('inventory.update', { slot: item.slot, item, selected: s.selected })
+      return reply
+    }
+    await tick()
+    const success = ['home', 'fleet', 'solo'].includes(scenario)
+    assert.ok(chest.slots.some(i => i.name === 'gravel'), 'ordinary deposit ran')
+    assert.deepEqual(draws, success ? [2] : [])
+    assert.deepEqual(feeds, success ? Array(6).fill([null, 'oak_leaves']) : [])
+    assert.equal(ctx.chests[0].contents.oak_leaves, success ? 1 : 13)
+    assert.equal(bot.inventory.items().find(i => i.name === 'oak_leaves')?.count ?? 0, success ? 6 : 0)
+    if (scenario !== 'order') assert.equal(ctx.stepStatus, 'done')
+    if (success) {
+      ctx.stepGen = 1
+      ctx.stepStatus = 'running'
+      await tick()
+      assert.equal(feeds.length, 12, 'next visit finishes carried leaves first')
+      assert.deepEqual(draws, [2])
+    }
+  })
+}
+
 for (const reason of ['safe', 'order', 'foreign station', 'blocked top', 'lost bank proof']) {
   test(`home bank provisions only in a spare utility cell and resumes banking: ${reason}`, async t => {
     const f = project(t)

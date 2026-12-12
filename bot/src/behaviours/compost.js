@@ -47,11 +47,11 @@ function total(bot, name) {
   return Array.isArray(items) ? items.reduce((n, item) => n + (item?.name === name ? item.count : 0), 0) : null
 }
 
-function active(bot, ctx, gen) {
+function active(bot, ctx, gen, window = null) {
   return ordinaryStorageWork(ctx) && ctx.step === 'stockpile' && stepGen(ctx) === gen &&
     !isFinished(ctx.stepStatus) && ctx.body?.owner === 'work' && !ctx.capacityBank &&
     !ctx.retreat && !ctx.breath && !ctx.eatInFlight && !ctx.placeInFlight && !ctx.digInFlight &&
-    !bot.currentWindow && !bot.inventory?.selectedItem && !bot.isSleeping && !bot.usingHeldItem &&
+    (bot.currentWindow ?? null) === window && !window?.selectedItem && !bot.inventory?.selectedItem && !bot.isSleeping && !bot.usingHeldItem &&
     bot.game?.gameMode !== 'creative' && bot.entity?.onGround === true && bot.pathfinder?.isMoving() === false
 }
 
@@ -158,10 +158,10 @@ async function compost(bot, ctx, at, depositPlan, attempt, alive, shared) {
   }
 }
 
-function prepareComposting(bot, ctx, depositPlan, shared) {
+function prepareComposting(bot, ctx, depositPlan, shared, chest) {
   const gen = stepGen(ctx)
   const last = attempts.get(ctx)
-  if (!active(bot, ctx, gen) || last?.gen === gen || last?.retryAt > Date.now() ||
+  if (!active(bot, ctx, gen, chest?.window) || last?.gen === gen || last?.retryAt > Date.now() ||
       (!shared && typeof bot.findBlocks !== 'function') || typeof bot.canSeeBlock !== 'function' ||
       typeof bot.activateBlock !== 'function' || typeof bot.equip !== 'function') return false
   const type = bot.registry?.blocksByName?.composter?.id
@@ -174,6 +174,7 @@ function prepareComposting(bot, ctx, depositPlan, shared) {
     if (uncertain && p.equals(last.at) && state?.block.stateId === uncertain.stateId &&
         total(bot, uncertain.name) === uncertain.before) return false
     if (!state || state.level === 7) return false
+    if (chest) return state.level < 7
     if (state.level === 8) return canCollect(bot, p)
     return surplus ??= hasOrganicSurplus(bot, depositPlan(bot, ctx))
   })
@@ -181,16 +182,20 @@ function prepareComposting(bot, ctx, depositPlan, shared) {
   const attempt = { gen, at }
   const dimension = bot.game?.dimension
   const alive = () => ctx.stockpileInFlight && bot.game?.dimension === dimension && active(bot, ctx, gen)
-  return async () => {
+  const feed = async () => {
     attempts.set(ctx, attempt)
     try { await compost(bot, ctx, at, depositPlan, attempt, alive, shared) } catch (_) {
       attempt.retryAt = Date.now() + UNCONFIRMED_RETRY_MS
     }
   }
+  if (!chest) return feed
+  const stateId = usable(bot, ctx, at, shared).block.stateId
+  return { feed, canFeed: () => usable(bot, ctx, at, shared)?.block.stateId === stateId }
 }
 
 function hasOrganicSurplus(bot, plan) {
   return !!nextInput(bot, plan)
 }
 
-module.exports = { prepareComposting, hasOrganicSurplus, active, plain, EXTRA_SEEDS }
+const plainLeaves = item => eligible(item) && item.name.endsWith('_leaves')
+module.exports = { prepareComposting, hasOrganicSurplus, active, plain, plainLeaves, EXTRA_SEEDS }

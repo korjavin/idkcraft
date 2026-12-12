@@ -8,10 +8,10 @@ const caps = require('../fleet-cap-permit')
 const stance = require('../fleet-stone-stance')
 const { stepGen } = require('../step')
 const { storageSupport } = require('./field-storage')
-const { INTERACT_REACH, invItems } = require('./packroom')
+const { INTERACT_REACH, invItems, capacitySlots, withChest } = require('./packroom')
 const { CLEAR_FLORA, NATURAL_SOLID, inHouseFootprint, isOwnComposter, isOwnStoragePlacement } = require('./util')
 const { blocksAccess } = require('./placesafe')
-const { active, hasOrganicSurplus, plain, prepareComposting } = require('./compost')
+const { active, hasOrganicSurplus, plain, plainLeaves, prepareComposting } = require('./compost')
 
 const AIR = new Set(['air', 'cave_air', 'void_air'])
 const HAZARDS = new Set(['magma_block', 'cactus', 'campfire', 'soul_campfire', 'powder_snow'])
@@ -101,7 +101,7 @@ function funding(bot, ctx, planOf) {
   return null
 }
 
-async function provision(bot, ctx, st, bank, at, floor, previous, planOf, plan, gen) {
+async function provision(bot, ctx, st, bank, at, floor, previous, planOf, plan, gen, hasInput) {
   attempted.set(ctx, gen)
   const proposal = { bank: bank.position, bankState: bank.stateId, at, floorState: floor.stateId }
   const shared = !!st?.fleetId
@@ -113,7 +113,7 @@ async function provision(bot, ctx, st, bank, at, floor, previous, planOf, plan, 
   const allowed = () => ctx.stockpileInFlight && active(bot, ctx, gen) &&
     (st ? ctx.castle === st && !st.parked && (shared || records.same(st.siteChest, bank.position))
       : ctx.home === home && records.same(home.chest, bank.position)) &&
-    bot.entity.position.distanceTo(pose) < 0.1 && hasOrganicSurplus(bot, planOf(bot, ctx)) &&
+    bot.entity.position.distanceTo(pose) < 0.1 && hasInput() &&
     bankBlock(bot, bank.position)?.stateId === record.bankState &&
     isOwnStoragePlacement(bot, ctx, bot.blockAt(bank.position)) &&
     placement(bot, ctx, st, at)?.stateId === record.floorState &&
@@ -170,9 +170,9 @@ function localSpace(bot, ctx, st, bank) {
   })
 }
 
-function prepareSharedCompost(bot, ctx, bankAt, planOf) {
+function prepareSharedCompost(bot, ctx, bankAt, planOf, chest) {
   const gen = stepGen(ctx)
-  if (!active(bot, ctx, gen) || typeof bot.canSeeBlock !== 'function') return null
+  if (!active(bot, ctx, gen, chest?.window) || typeof bot.canSeeBlock !== 'function') return null
   const bank = vec(bankAt)
   const homeBank = ctx.home?.built && ctx.home.site && ctx.home.kind !== 'castle' && records.same(ctx.home.chest, bank)
   const st = homeBank ? null : ctx.castle
@@ -186,7 +186,7 @@ function prepareSharedCompost(bot, ctx, bankAt, planOf) {
     const allowed = p => ctx.castle === st && !st.parked && records.same(st.siteChest, bank) &&
       isOwnStoragePlacement(bot, ctx, bankBlock(bot, bank)) && isOwnComposter(bot, ctx, bot.blockAt(p)) &&
       stationSpace(bot, ctx, st, p)
-    return at && prepareComposting(bot, ctx, planOf, { at, allowed })
+    return at && prepareComposting(bot, ctx, planOf, { at, allowed }, chest)
   }
   let last = state.last
   if (last?.status === 'pending') {
@@ -205,14 +205,15 @@ function prepareSharedCompost(bot, ctx, bankAt, planOf) {
         return records.same(bank, now.claim.bank) && bankBlock(bot, bank)?.stateId === now.claim.bankState &&
           bot.blockAt(at.minus(UP))?.stateId === now.claim.floorState && stationSpace(bot, ctx, st, at)
       }
-      return prepareComposting(bot, ctx, planOf, { at, allowed })
+      return prepareComposting(bot, ctx, planOf, { at, allowed }, chest)
     }
     records.retire(bot, st, last)
     const current = records.snapshot(bot, st)
     if (current.last?.claim.id !== last.claim.id || current.last.status !== 'retired') return null
     last = current.last
   }
-  if (attempted.get(ctx) === gen || !isOwnStoragePlacement(bot, ctx, b) || !hasOrganicSurplus(bot, planOf(bot, ctx)) ||
+  const hasInput = chest?.valid || (() => hasOrganicSurplus(bot, planOf(bot, ctx)))
+  if (attempted.get(ctx) === gen || !isOwnStoragePlacement(bot, ctx, b) || !hasInput() ||
       typeof bot.placeBlock !== 'function' || typeof bot.equip !== 'function') return null
   const target = candidates(ctx, st, bank).find(p => placement(bot, ctx, st, p))
   if (!target) return null
@@ -220,7 +221,71 @@ function prepareSharedCompost(bot, ctx, bankAt, planOf) {
   const plan = carried ? null : funding(bot, ctx, planOf)
   if (!carried && !plan) return null
   const floor = placement(bot, ctx, st, target)
-  return floor && (() => provision(bot, ctx, st, b, target, floor, last, planOf, plan, gen))
+  return floor && (() => provision(bot, ctx, st, b, target, floor, last, planOf, plan, gen, hasInput))
 }
 
-module.exports = { prepareSharedCompost }
+// Piggyback on an ordinary deposit. Capture ownership before opening and
+// recheck it at the bridge click, including after any Baritone pause.
+async function bankWithLeaves(bot, ctx, deposit, at, planOf) {
+  const gen = stepGen(ctx)
+  let bank, stateId
+  const noLeaves = () => !invItems(bot).some(item => item.name.endsWith('_leaves'))
+  const owned = () => {
+    const b = bankBlock(bot, bank)
+    return b?.stateId === stateId && b.getProperties?.()?.type === 'single' && isOwnStoragePlacement(bot, ctx, b)
+  }
+  try {
+    if (!active(bot, ctx, gen) || !noLeaves()) return withChest(bot, ctx, deposit, at)
+    bank = vec(at || ctx.home.chest)
+    stateId = bankBlock(bot, bank)?.stateId
+    if (stateId == null || !owned()) return withChest(bot, ctx, deposit, at)
+  } catch (_) { return withChest(bot, ctx, deposit, at) }
+  const live = (window = null) => ctx.stockpileInFlight && active(bot, ctx, gen, window) && owned()
+  let provision, feed
+  const visit = async window => {
+    let source, station
+    try {
+      if (live(window) && window.inventoryStart === 27 && noLeaves()) {
+        const item = window.slots.slice(0, 27).find(plainLeaves)
+        if (item) {
+          const { slot, count, name } = item
+          const valid = () => {
+            const stack = window.slots[slot]
+            return owned() && noLeaves() && plainLeaves(stack) && stack.name === name && stack.count === count
+          }
+          source = { slot, count, name, valid, window }
+          station = prepareComposting(bot, ctx, planOf, null, source) || prepareSharedCompost(bot, ctx, bank, planOf, source)
+          // Keep the funding in hand. Only provisioning needs a second open.
+          if (typeof station === 'function' && !provision) {
+            provision = station
+            return
+          }
+        }
+      }
+    } catch (_) { station = null }
+    const result = await deposit(window)
+    if (station?.canFeed) {
+      const { slot, name, count, valid } = source
+      const canClick = () => live(window) && valid() && capacitySlots(bot) > 0 && station.canFeed()
+      try {
+        if (canClick()) {
+          await bot.clickWindow(slot, 0, 1, window, canClick)
+          if (live(window) && !window.slots[slot] &&
+              invItems(bot).some(item => plainLeaves(item) && item.name === name && item.count === count)) feed = station.feed
+        }
+      } catch (_) { /* no retry on ambiguous transfer */ }
+    }
+    return result
+  }
+  const open = () => withChest(bot, ctx, visit, bank, () => live(bot.currentWindow), () => live())
+  let result = await open()
+  if (provision && result.status === 'ok') {
+    try { await provision() } catch (_) { /* resume banking */ }
+    if (!live()) return { status: 'cancelled' }
+    result = await open()
+  }
+  if (feed && result.status === 'ok' && live()) await feed()
+  return active(bot, ctx, gen) ? result : { status: 'cancelled' }
+}
+
+module.exports = { prepareSharedCompost, bankWithLeaves }
