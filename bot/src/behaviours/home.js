@@ -641,8 +641,10 @@ function gohomeTick(bot, ctx, target, state) {
     ctx.gohome.phase = isInside(bot, home) ? 'close' : 'walk'
     ctx.stepStatus = 'running'
     ctx.lastGoalKey = '' // fresh walk must replan, not latch-skip (live 8kc)
-    ensureNight(bot, ctx) // the night begins when the bot heads home
+    if (process.env.BOT_BODY !== 'baritone') ensureNight(bot, ctx)
   }
+  // A daytime return can cross dusk mid-walk. Open the tally at dusk.
+  if (process.env.BOT_BODY === 'baritone' && factsTime(bot) !== 'day') ensureNight(bot, ctx)
   stampShelterRun(bot, ctx) // every dusk/night entry tick holds fight, whatever the phase
   const st = ctx.gohome
   const out = outsidePos(home)

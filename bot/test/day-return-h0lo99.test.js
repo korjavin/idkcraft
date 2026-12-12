@@ -35,11 +35,17 @@ test('a late day far from home starts a real walk before dusk and a failed walk 
   assert.equal((await goal.decide(bot, ctx)).action, 'gohome')
   home.gohome(bot, ctx, null, {})
   assert.ok(bot.pathfinder.goal.x > 100)
+  assert.equal(ctx.night, undefined)
   assert.equal((await goal.decide(bot, ctx)).action, 'gohome')
   ctx.gohome.phase = 'failed'
   stepFailed(ctx, 'cannot-reach-home')
   const next = await goal.decide(bot, ctx)
   assert.equal(next.action, 'beds')
+  assert.equal(ctx.gohomeLatch, null)
+  bot.time.timeOfDay = 12000
+  assert.equal((await goal.decide(bot, ctx)).action, 'gohome')
+  home.gohome(bot, ctx, null, {})
+  assert.equal(ctx.night.day, bot.time.day)
 })
 
 test('no verified alternate goes directly to pillar without a second break', t => {
