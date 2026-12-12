@@ -751,20 +751,20 @@ describe('Movements -> #set map', () => {
     assert.equal(countSyncs(), 0)
 
     rejectSettings = false
-    bot.pathfinder.setMovements({ canDig: false, allowSprinting: true })
+    bot.pathfinder.setMovements({ canDig: false, allowSprinting: true, allowInventory: true })
     await bot.refresh()
     assert.equal(commands.length, 2)
+    bot._build = {} // the native job owns allowInventory during replay
     now += 1000
     await bot.refresh()
     assert.deepEqual(commands.slice(2), ['#set allowBreak false', '#set allowSprint true'])
     assert.equal(countSyncs(), 0)
-    bot._build = {} // a native job can own related settings as the ack arrives
     lastAck.resolve({ id: 2 })
     await bot.refresh()
     assert.equal(countSyncs(), 0)
     bot._build = null
     await bot.refresh()
-    assert.equal(commands.length, 4)
+    assert.deepEqual(commands.slice(4), ['#set allowInventory true'])
     assert.equal(countSyncs(), 1)
     assert.ok(!log.mock.calls.some(({ arguments: args }) => args[0]?.includes('#set')))
   })

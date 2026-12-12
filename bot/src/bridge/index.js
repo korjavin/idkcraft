@@ -431,7 +431,7 @@ class BaritoneBot extends EventEmitter {
     this._settingsRetryAt = 0
     this._settingsPoll = 0
     this._settingsLogged = false
-    this._settingsLogDeferred = false
+    this._settingsDeferred = false
     this._refreshing = false
     this._pathStatus = 'none'
     this._hasPos = false // first state.get with a non-null pos (createBot emits spawn on it)
@@ -1088,7 +1088,7 @@ class BaritoneBot extends EventEmitter {
   _clearSettingsCache() {
     this._settings = {}
     this._settingsRequests.clear()
-    this._settingsLogDeferred = false
+    this._settingsDeferred = false
   }
 
   _refreshSettingsWorld(world) {
@@ -1098,18 +1098,21 @@ class BaritoneBot extends EventEmitter {
       this._settingsWorld = world
     }
     if (world === null || (this._settingsRetryAt && Date.now() < this._settingsRetryAt)) return
-    if (changed || this._settingsRetryAt) {
+    const deferred = this._settingsDeferred && !this._build && (!this._mine || this._mine.settled)
+    if (changed || this._settingsRetryAt || deferred) {
       this._settingsRetryAt = 0
-      this._pushSettings()
-    } else if (this._settingsLogDeferred) {
-      this._noteSettingsSynced()
+      this._settingsDeferred = false
+      this._pushSettings({ replay: true })
+      if (deferred) this._noteSettingsSynced()
     }
   }
 
   _noteSettingsSynced() {
     if (this._settingsLogged) return
-    this._settingsLogDeferred = Boolean(this._build || (this._mine && !this._mine.settled))
-    if (this._settingsLogDeferred) return
+    if (this._build || (this._mine && !this._mine.settled)) {
+      this._settingsDeferred = true
+      return
+    }
     const desired = Object.entries(movementsToSettings(this.pathfinder.movements, this.registry))
     if (!desired.length || !desired.every(([key, value]) => {
       const request = this._settingsRequests.get(key)
@@ -1124,24 +1127,27 @@ class BaritoneBot extends EventEmitter {
   // every mapped setting absolutely (the image settings.txt is the
   // baseline only until then); afterwards only changes cross, so the cmd
   // stream stays quiet. A failed send unmarks for retry on the next push.
-  _pushSettings({ beforeGoal = false } = {}) {
+  _pushSettings({ beforeGoal = false, replay = false } = {}) {
     if (!this.transport || this._settingsWorld === null || this._quitting) return
     // Keep an explicit goal's lease settings ahead of its command even
     // while ordinary refresh retries are backing off.
     if (this._settingsRetryAt && !beforeGoal) return
     const desired = movementsToSettings(this.pathfinder.movements, this.registry)
+    const mining = this._mine && !this._mine.settled
     for (const [k, value] of Object.entries(desired)) {
       // A live mine owns break-policy for the call (neuc.53 rig evidence):
       // the mod suspends the ban/avoid for the mine's blocks at begin and
       // restores at end; a lease re-push mid-mine would re-ban targets and
-      // starve it back into 60 s stalls. Skipped keys wait for the next
-      // push after settle (a mid-mine lease flip heals on the next goal).
-      if (k === 'allowBreak' || k === 'blocksToAvoidBreaking' || k === 'blocksToDisallowBreaking') {
-        const m = this._mine
-        if (m && !m.settled) continue
-      }
+      // starve it back into 60 s stalls.
+      const minePolicy = mining && (k === 'allowBreak' || k === 'blocksToAvoidBreaking' || k === 'blocksToDisallowBreaking')
       // A live build/mine holds allowInventory itself (mod AllowInventory refcount).
-      if (k === 'allowInventory' && (this._build || (this._mine && !this._mine.settled))) continue
+      const jobInventory = k === 'allowInventory' && (this._build || mining)
+      if (minePolicy || jobInventory) {
+        // Finish a world replay after the native job releases its settings.
+        // Routine lease changes still wait for the next goal.
+        if (replay || !this._settingsLogged) this._settingsDeferred = true
+        continue
+      }
       if (this._settings[k] === value) continue
       const request = { value, accepted: false }
       this._settings[k] = value
