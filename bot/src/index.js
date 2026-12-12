@@ -157,6 +157,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
     // Both wrap bot.placeBlock on the first spawn (mineflayer injects it
     // after createTicker); call order is wrap order: timing(track(raw)).
     trackPlaced(bot, ctx) // idkcraft-drq/dahd: record own placements for the dig guard
+    if (process.env.BOT_BODY === 'baritone') require('./behaviours/water-obstacle').install(bot, ctx)
     require('./litter').install(bot, ctx) // h0lo.64: temporary-block ledger (after trackPlaced)
     require('./scars').install(bot, ctx) // mhv0.1: dug-terrain ledger (prepended before trackPlaced)
     installDigGuard(bot, ctx) // laid castle/farm cells are never dug, whoever calls
@@ -688,6 +689,11 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
         }
         if (!ctx.work) return holdCluster(cluster, calledBrain, goal.timeWord(bot) === 'day' && !underFire && !ctx.inShelter)
         return await workTick(target, state, { source: 'hostile-cluster' }, calledBrain, underFire, false, false, cluster)
+      }
+      if (process.env.BOT_BODY === 'baritone' && !shaftHeld && !storageWalk && !ctx.deforest &&
+          !urgentFight(state) && require('./behaviours/water-obstacle').clear(bot, ctx)) {
+        workTickFast = true
+        return { decision: { action: 'recover-water', sprint: false, source: 'reflex' }, calledBrain }
       }
       if (!shaftHeld && !storageWalk && !ctx.deforest && !urgentFight(state) &&
           require('./behaviours/tablespot').reclaimTable(bot, ctx)) {

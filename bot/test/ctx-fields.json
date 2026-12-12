@@ -1032,7 +1032,8 @@
   },
   "craftInFlight": {
     "writers": [
-      "src/behaviours/craft.js"
+      "src/behaviours/craft.js",
+      "src/behaviours/water-obstacle.js"
     ],
     "owner": "src/behaviours/craft.js"
   },
@@ -1220,7 +1221,9 @@
   },
   "equipInFlight": {
     "writers": [
-      "src/behaviours/equip.js"
+      "src/behaviours/equip.js",
+      "src/behaviours/temporary-water.js",
+      "src/behaviours/water-obstacle.js"
     ],
     "owner": "src/behaviours/equip.js"
   },
@@ -2303,7 +2306,8 @@
       "src/behaviours/flat.js",
       "src/behaviours/light.js",
       "src/behaviours/reforest.js",
-      "src/behaviours/sitebed.js"
+      "src/behaviours/sitebed.js",
+      "src/behaviours/water-obstacle.js"
     ],
     "owner": "src/behaviours/build.js"
   },
