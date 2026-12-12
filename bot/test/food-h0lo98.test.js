@@ -57,6 +57,8 @@ it('a closer chest gets one adjacent retry before the next pantry supplies bread
   add('chest', 2)
   add('chest', 12)
   const opens = []
+  // baritone/bridge/PROTOCOL.md:694 (window.open) specifies the missing-window error.
+  // bot/src/bridge/transport.js:451 supplies the bridge prefix in the fake transport.
   bot.openChest = async b => {
     opens.push(b.position.x)
     if (b.position.x === 2) throw Error('bridge: window.open: no window opened')
@@ -69,6 +71,8 @@ it('a closer chest gets one adjacent retry before the next pantry supplies bread
   for (let i = 0; i < 8 && !inventory.length; i++) {
     food.run(bot, ctx)
     await tick()
+    // Both test radii are integers. See baritone/bridge/PROTOCOL.md:299 (GoalNear)
+    // and bot/src/bridge/index.js:191 for the conversion from rangeSq to #near radius.
     if (goals.length) bot.entity.position = pos(goals.at(-1).x - Math.sqrt(goals.at(-1).rangeSq))
   }
   assert.deepEqual(goals.map(g => [g.x, g.rangeSq]), [[2, 4], [2, 1], [12, 4]])
