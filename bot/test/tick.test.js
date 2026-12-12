@@ -68,6 +68,66 @@ function playerEntity(x) {
   return { id: 7, position: pos(x, 64, 0) }
 }
 
+describe('V2 work walk to retreat pillar', () => {
+  const { goals } = require('mineflayer-pathfinder')
+
+  async function approach(t) {
+    const { BaritoneBot } = require('../src/bridge')
+    const { FakeTransport } = require('../src/bridge/transport')
+    const prev = process.env.BOT_BODY
+    process.env.BOT_BODY = 'baritone'
+    t.after(() => {
+      if (prev === undefined) delete process.env.BOT_BODY
+      else process.env.BOT_BODY = prev
+    })
+    const bot = new BaritoneBot(new FakeTransport({ health: 4, food: 10 }), {
+      Vec3: require('vec3'), registry: require('minecraft-data')('26.1.2'),
+    })
+    await bot.start({ pollMs: 0 })
+    const ticker = createTicker({ bot, brain: mockBrain({ action: 'idle', source: 'test' }), autonomous: true })
+    t.after(async () => { ticker.destroy(); await bot.stop() })
+    const ctx = bot._tickerCtx
+    ctx.work = true
+    ctx.adoptDone = true
+    const p = bot.entity.position
+    ctx.chests = [p.offset(12, 0, 0)]
+    assert.equal((await ticker.tick()).decision.action, 'foodRecovery')
+    assert.ok(bot.pathfinder.isMoving())
+    assert.equal(bot.pathfinder.goal, ctx.foodChestGoal)
+    // bridge/inventory.js installInventory exposes stacks via inventory.items().
+    t.mock.method(bot.inventory, 'items', () => [{ name: 'dirt', count: 8 }])
+    bot.entities = { 7: { id: 7, name: 'zombie', type: 'mob', position: p.offset(7, 0, 0) } }
+    return { bot, ctx, ticker }
+  }
+
+  it('records chest danger, releases travel and starts the jump on the same tick', async t => {
+    const { bot, ctx, ticker } = await approach(t)
+    assert.equal((await ticker.tick()).decision.action, 'pillar')
+    assert.equal(ctx.foodChestDanger.size, 1)
+    assert.ok(bot.getControlState('jump'))
+    bot.setControlState('jump', false)
+    assert.equal(bot.pathfinder.goal, null)
+    assert.equal(bot.pathfinder.isMoving(), false)
+    const rec = ctx.recovery
+    const goal = new goals.GoalXZ(8, 0)
+    bot.pathfinder.setGoal(goal)
+    assert.equal((await ticker.tick()).decision.action, 'pillar')
+    assert.equal(ctx.recovery, rec)
+    assert.equal(bot.pathfinder.goal, goal)
+    assert.equal([...ctx.foodChestDanger.values()][0].repeated, false)
+  })
+
+  it('leaves a replacement at the same endpoint alone', async t => {
+    const { bot, ctx, ticker } = await approach(t)
+    const goal = ctx.foodChestGoal
+    const replacement = new goals.GoalNear(goal.x, goal.y, goal.z, 2)
+    bot.pathfinder.setGoal(replacement)
+    assert.equal((await ticker.tick()).decision.action, 'pillar')
+    assert.equal(bot.pathfinder.goal, replacement)
+    assert.ok(!ctx.foodChestDanger)
+  })
+})
+
 describe('hostile cluster work hold', () => {
   const { handleDeath, handleRespawn } = require('../src/index')
   const danger = require('../src/danger')
