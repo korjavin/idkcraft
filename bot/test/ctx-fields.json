@@ -662,9 +662,11 @@
   "castleGoalIdx": {
     "writers": [
       "src/behaviours/castle.js",
+      "src/behaviours/recover.js",
       "src/orders.js"
     ],
-    "owner": "src/behaviours/castle.js"
+    "owner": "src/behaviours/castle.js",
+    "note": "Recovery clears the lighthouse approach index after dropping its placement goal so the same cell can reissue it."
   },
   "castleGuardFn": {
     "writers": [
