@@ -160,18 +160,23 @@ function doorLaneDX(bot, home) {
 // counts (revmux jr2.3-03): past the door plane they are in, so the hold
 // shuts the door behind them instead of standing it open all night.
 const DOOR_GRACE_BLOCKS = 2.5
-function playerAtDoor(bot, home) {
+const PEER_CROSS_TICKS = 5
+function playerAtDoor(bot, home, fleetOnly = false) {
   try {
     const door = doorPos(home)
     const cx = door.x + 0.5
     const cz = door.z + 0.5
     const inn = insidePos(home)
     const inward = (facingOf(home) + 2) % 4
-    const roster = worker.players(bot)
+    // The order roster filters out fleet peers. They still need a clear
+    // doorway between their open click and the next observed enter tick.
+    const roster = fleetOnly ? bot.players || {} : worker.players(bot)
     for (const key of Object.keys(roster)) {
+      if (fleetOnly && (key === bot.username || !worker.isSwarmBot(key))) continue
       const ent = roster[key] && roster[key].entity
       const p = ent && ent.position
       if (!p || typeof p.x !== 'number' || typeof p.z !== 'number') continue
+      if (fleetOnly && !(Math.abs(p.y - door.y) <= 1.5)) continue
       if (!beyond(p, inn, inward, 0) && Math.hypot(p.x - cx, p.z - cz) <= DOOR_GRACE_BLOCKS) return true
     }
   } catch (_) { /* unreadable roster: the old rule stands */ }
@@ -843,7 +848,10 @@ function gohomeTick(bot, ctx, target, state) {
       stepFailed(ctx, 'door-stuck')
       return
     }
-    if (ready && door.name !== 'iron_door') tryGohomeToggle(bot, ctx, st, door, out)
+    if (ready && door.name !== 'iron_door' &&
+        !(process.env.BOT_BODY === 'baritone' && st.closeTicks <= PEER_CROSS_TICKS && playerAtDoor(bot, home, true))) {
+      tryGohomeToggle(bot, ctx, st, door, out)
+    }
   }
 
 }
@@ -1749,8 +1757,12 @@ function stay(bot, ctx, target, state) {
       ctx.inShelter = false
       if (!st.doorLogged) { st.doorLogged = true; console.log('door missing at stay-hold') }
     } else if (doorOpen(door) && !playerAtDoor(bot, home)) {
-      // g0z.59: never shut it on a player coming in (the peer bot shares the castle).
-      tryToggle(bot, ctx, st, door)
+      // A stranded fleet peer cannot leave the house open all night.
+      const peer = process.env.BOT_BODY === 'baritone' && playerAtDoor(bot, home, true)
+      st.peerTicks = peer ? (st.peerTicks || 0) + 1 : 0
+      if (!peer || st.peerTicks > PEER_CROSS_TICKS) tryToggle(bot, ctx, st, door)
+    } else {
+      st.peerTicks = 0
     }
     holdStill(bot, ctx)
     return
