@@ -34,6 +34,23 @@ function fleet(t) {
   return { bot, ctx, items, read, setWord: w => { word = w } }
 }
 
+test('optional scaffold cannot displace clear prep by pin or fallback', async t => {
+  const { bot, ctx, items, setWord } = fleet(t)
+  items.splice(0, 1, { name: 'stone_pickaxe', count: 1 }, { name: 'stone_sword', count: 1 })
+  setWord('clear')
+  const feasible = () => goal.MENU.equip.feasible(goal.goalFacts(bot, ctx), bot, ctx)
+  assert.equal(feasible(), false)
+  ctx.taskPlanStep = 'equip'
+  assert.equal((await goal.decide(bot, ctx)).action, 'castle')
+  assert.equal(ctx.taskPlanStep, null)
+  assert.equal((await goal.decide(bot, ctx)).action, 'castle')
+  ctx.llmOrder = { explicit: true }
+  assert.equal(feasible(), true)
+  ctx.llmOrder = null
+  ctx.castle.fleetProject = false
+  assert.equal(feasible(), true)
+})
+
 test('funded member leaves an exploration walk and waits in the castle executor through an autonomous house pin', async t => {
   const { bot, ctx, setWord } = fleet(t)
   ctx.step = 'explore'; ctx.stepStatus = 'running'; ctx.taskPlanStep = 'build'
