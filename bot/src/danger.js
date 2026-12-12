@@ -10,6 +10,7 @@ const MAX_SPOTS = 64
 const TTL_MS = 2 * 60 * 60 * 1000 // a filled pit goes stale within a session
 const AVOID_RADIUS = 6 // pit + body + approach margin
 const WATER_RADIUS = 32 // a water death bans the swim around it, not one cell
+const LOW_AIR = 10 // half a tank, as in breathReflex
 const FALL_RADIUS = 3 // neuc.65.6: a fall death costs the drop cell, not the house beside it
 const MAX_RADIUS = 64 // widest mark: an ocean monument
 const MOB_RADIUS = 16 // prod 2026-11-15 bot3: 3 mob deaths within 35 blocks of one cave on a chest route
@@ -140,6 +141,15 @@ function markWaterDeath(bot, ctx, now) {
     if (WATER_BLOCKS.has(blockName(bot, head))) {
       mark(ctx, pos, now, WATER_RADIUS)
       return true
+    }
+    // Bridge only. Match hurt.classify's eye height on fractional Y.
+    // When the block cache misses, require wet + low air in the same poll.
+    // The death label alone can also mean a Drowned attacker on dry land.
+    if (bot.waterSampleCurrent !== undefined) {
+      const wet = bot.waterSampleCurrent && bot.entity.isInWater === true && bot.oxygenLevel <= LOW_AIR
+      if (wet || WATER_BLOCKS.has(blockName(bot, pos.offset(0, 1.6, 0)))) {
+        return mark(ctx, pos, now, WATER_RADIUS) > 0
+      }
     }
     return false
   } catch (_) { return false }

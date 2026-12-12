@@ -647,13 +647,16 @@ class BaritoneBot extends EventEmitter {
         this.entity.velocity.z = vel.z
       }
     }
+    // _noteLife emits death synchronously. Read air first and distinguish
+    // this poll's pair from values retained for older mods missing a field.
+    this.waterSampleCurrent = typeof st?.pos?.inWater === 'boolean' && Number.isFinite(st.oxygen)
+    if (st && typeof st.oxygen === 'number') this.oxygenLevel = st.oxygen
     if (st && typeof st.health === 'number') {
       this.health = st.health
       this._noteLife(st.health)
     }
     if (st && typeof st.food === 'number') this.food = st.food
     if (st && typeof st.saturation === 'number') this.foodSaturation = st.saturation
-    if (st && typeof st.oxygen === 'number') this.oxygenLevel = st.oxygen
     if (st && st.time && typeof st.time === 'object') {
       const t = st.time
       if (typeof t.age === 'number') {
