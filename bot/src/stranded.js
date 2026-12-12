@@ -6,6 +6,7 @@
 // dying is fine, it respawns and keeps going). Afterwards pillar_up stays
 // off the menus for BACKOFF_MS so recover does not climb straight back up.
 const { Vec3 } = require('vec3')
+const { fullBlock } = require('./block-shape')
 const { stepFailed, stepGen, isFinished } = require('./step')
 
 const STILL_MS = 5 * 60 * 1000
@@ -71,6 +72,44 @@ function controls(bot, on) {
   try { bot.setControlState('forward', on) } catch (_) { /* body best-effort */ }
 }
 
+// h0lo.131: the 0.6-wide body can still overlap a lip after its centre
+// crosses the edge. Only advance early to a loaded, clear one-block step.
+const air = b => /^(air|cave_air|void_air)$/.test(b?.name)
+const safeFloor = b => fullBlock(b) && !/^(magma_block|cactus|campfire|soul_campfire)$/.test(b.name)
+function ledgeStep(bot, p) {
+  if (!bot.entity.onGround || !Number.isInteger(p.y)) return null
+  const x = Math.floor(p.x), y = p.y, z = Math.floor(p.z)
+  // The body can leave the lip before it reaches the adjacent cell.
+  if (!air(cell(bot, x, y - 1, z)) || !safeFloor(cell(bot, x, y - 2, z))) return null
+  let grounded = false
+  for (const sx of [Math.floor(p.x - 0.299), Math.floor(p.x + 0.299)]) {
+    for (const sz of [Math.floor(p.z - 0.299), Math.floor(p.z + 0.299)]) {
+      if (fullBlock(cell(bot, sx, y - 1, sz))) grounded = true
+    }
+  }
+  if (!grounded) return null
+  for (const [dx, dz] of SIDES) {
+    const sx = x + dx, sz = z + dz
+    if (!safeFloor(cell(bot, sx, y - 2, sz))) continue
+    if ([-1, 0, 1].every(d => air(cell(bot, sx, y + d, sz)))) return new Vec3(sx + 0.5, y, sz + 0.5)
+  }
+  return null
+}
+
+async function stepOff(bot, ctx, st, target) {
+  st.turning = true
+  try {
+    await bot.lookAt(target, true)
+    if (ctx.stranded !== st || st.mode !== 'dig' || st.digging || st.ledge !== target ||
+      !ledgeStep(bot, bot.entity.position)?.equals(target)) return
+    st.ledgeY = target.y
+    controls(bot, true)
+    // At walking speed a full brain tick can overshoot the verified cell.
+    clearTimeout(st.pulse)
+    st.pulse = setTimeout(() => controls(bot, false), 250)
+  } catch (_) { /* body best-effort */ } finally { st.turning = false }
+}
+
 function enter(bot, ctx, st, mode, now) {
   st.mode = mode
   st.modeAt = now
@@ -79,6 +118,7 @@ function enter(bot, ctx, st, mode, now) {
 
 function finish(bot, ctx, outcome, now) {
   const st = ctx.stranded
+  clearTimeout(st.pulse)
   controls(bot, false)
   console.log(`stranded escape mode=${st.mode} outcome=${outcome}`)
   ctx.strandedBackoffUntil = now + BACKOFF_MS
@@ -101,6 +141,7 @@ function tick(bot, ctx, now = Date.now()) {
     if (st.forced) {
       // h0lo.82: a forced descent ends on a respawn, near the target's level, or after a step-off lands.
       if (st.mode !== 'dig' && !supported(bot, p)) st.fell = true
+      if (st.ledgeY != null && p.y < st.ledgeY && bot.entity.onGround) st.fell = true
       if (Math.hypot(p.x - st.x, p.z - st.z) > FORCE_RESPAWN || (supported(bot, p) && (p.y <= st.groundY + 2 || st.fell)) ||
         (st.fell && wet(cell(bot, Math.floor(p.x), Math.floor(p.y), Math.floor(p.z))))) { finish(bot, ctx, 'done', now); return false }
     } else if (Math.hypot(p.x - st.x, p.z - st.z) > 4 || (supported(bot, p) && !elevated(bot, p))) { finish(bot, ctx, 'done', now); return false }
@@ -161,10 +202,21 @@ function staleRecovery(bot, ctx, p, now) {
 
 function drive(bot, ctx, st, p, now) {
   if (st.mode === 'dig') {
+    const previous = st.ledge
+    st.ledge = null
     if (st.digging) return
     if (st.forced && st.dugOk) { st.dugOk = false; st.modeAt = now } // a long own shaft keeps digging
-    const b =cell(bot, Math.floor(p.x), Math.floor(p.y) - 1, Math.floor(p.z))
-    if (!solid(b)) return // dug, body still dropping
+    const b = cell(bot, Math.floor(p.x), Math.floor(p.y) - 1, Math.floor(p.z))
+    if (!solid(b)) {
+      if (st.forced && air(b)) {
+        st.ledge = ledgeStep(bot, p)
+        if (previous && st.ledge?.equals(previous)) {
+          st.ledge = previous // keep a pending bridge turn valid across ticks
+          if (!st.turning) void stepOff(bot, ctx, st, previous)
+        }
+      }
+      return
+    }
     // Only our own scaffold is dug (never a player's column); anything else drops.
     let deny = null
     try {
