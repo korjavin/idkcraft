@@ -234,6 +234,18 @@ test('a grounded drop inside the pillar radius starts a dry roof walk and releas
   assert.equal(ctx.stepStatus, 'done')
 })
 
+test('a drop into a shallow depression can step up toward a verified roof', t => {
+  const { bot, ctx, blocks } = repillar(t)
+  bot.entity.position = new Vec3(0.5, 64, 0.5)
+  for (const cell of ['1,64,0', '-1,64,0', '0,64,1', '0,64,-1']) blocks.set(cell, 'dirt')
+  home.shelter(bot, ctx, null, {})
+  assert.equal(ctx.shelter.perched, false)
+  assert.equal(ctx.inShelter, false)
+  const goal = bot.pathfinder.goal
+  assert.deepEqual([goal.x, goal.y, goal.z], [1, 65, 0])
+  assert.deepEqual(bot.placed, [])
+})
+
 test('damage on a level dirt landing rechecks cover even above the emergency threshold', t => {
   const { bot, ctx, blocks } = fixture(t)
   blocks.set('0,63,0', 'dirt')

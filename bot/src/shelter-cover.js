@@ -95,8 +95,14 @@ function recheckPerch(bot, ctx, st) {
   const dropped = feet.y < st.perchY
   if (!hurt && !dropped) return
   const floor = T.at(bot, T.shift(feet, 0, -1))
-  if (!fullBlock(floor) || (!dropped && isOwnPlaced(ctx, floor)) ||
-      !DIRECTIONS.some(([dx, dz]) => T.stance(bot, T.shift(feet, dx, 0, dz)))) return
+  if (!fullBlock(floor) || (!dropped && isOwnPlaced(ctx, floor))) return
+  // A shallow landing can have only uphill exits. Never infer a lost
+  // perch from a step down off a real pillar.
+  if (!DIRECTIONS.some(([dx, dz]) => {
+    const next = T.stance(bot, T.shift(feet, dx, 0, dz)) ||
+      (dropped && T.stance(bot, T.shift(feet, dx, 1, dz)))
+    return next && T.stepClear(bot, feet, next)
+  })) return
   // Keep the spent pillar attempt, but release the fight hold immediately.
   st.perched = false
   st.exposed = st.lostPerch = true
@@ -176,4 +182,4 @@ function tick(bot, ctx, vulnerable, state) {
   return 'roof-walk'
 }
 
-module.exports = { tick, release, sheltered }
+module.exports = { tick, release, sheltered, RETRY_MS }

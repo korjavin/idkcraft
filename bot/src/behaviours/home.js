@@ -2836,7 +2836,7 @@ function shelter(bot, ctx, target, state) {
   // (st.exposed above) so fight preempts; every other hold arms as before.
   ctx.inShelter = !st.exposed
   if (st.lostPerch && st.coverRetryAt > Date.now()) {
-    require('../wait').wait(ctx, 'shelter-exhausted', st.coverRetryAt - Date.now())
+    require('../wait').wait(ctx, 'shelter-exhausted', require('../shelter-cover').RETRY_MS)
   }
   // h0lo.15 (prod bot3 perched 60 s undeclared): a sheltered hold is the plan till dawn.
   if (ctx.inShelter && (st.perched || st.dugIn)) require('../wait').wait(ctx, 'shelter-hold', Infinity)
