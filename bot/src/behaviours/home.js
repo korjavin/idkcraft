@@ -2458,6 +2458,7 @@ function shelter(bot, ctx, target, state) {
       st.pillarAt = null
       st.dig = null
       st.perched = false
+      delete st.lostPerch
       st.dugIn = false
       st.descendTried = false
       st.descended = false
@@ -2602,6 +2603,10 @@ function shelter(bot, ctx, target, state) {
       // so a later stuck flow never adopts this stale record.
       if (rec === 'done') {
         st.perched = true // atop the pillar: walkers cannot reach, phantoms can (descent below)
+        if (process.env.BOT_BODY === 'baritone') {
+          st.perchY = Math.floor(botPos(bot)?.y)
+          st.perchHp = bot.health
+        }
         // Placement works again: clear the pillar streak (vmzq.47).
         try { recover.noteRecoverDone(ctx, botPos(bot), 'pillar_up') } catch (_) { /* bans best-effort */ }
       } else {
@@ -2830,6 +2835,9 @@ function shelter(bot, ctx, target, state) {
   // vmzq.48: a shelter that never enclosed on castle ground holds exposed
   // (st.exposed above) so fight preempts; every other hold arms as before.
   ctx.inShelter = !st.exposed
+  if (st.lostPerch && st.coverRetryAt > Date.now()) {
+    require('../wait').wait(ctx, 'shelter-exhausted', st.coverRetryAt - Date.now())
+  }
   // h0lo.15 (prod bot3 perched 60 s undeclared): a sheltered hold is the plan till dawn.
   if (ctx.inShelter && (st.perched || st.dugIn)) require('../wait').wait(ctx, 'shelter-hold', Infinity)
   logShelterPhase(bot, ctx, st, st.exposed ? 'exposed' : st.dugIn ? 'dug-in' : st.perched ? 'perched' : 'hold', state)
