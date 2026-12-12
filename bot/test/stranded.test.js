@@ -150,3 +150,15 @@ test('h0lo.82: a forced descent that gave up is not re-forced during the backoff
   assert.strictEqual(ctx.stranded, null)
   assert.strictEqual(stranded.force(bot, ctx, 60, 3 + stranded.MODE_MS), false)
 })
+
+test('h0lo.82: a forced step-off that lands in deep water is done', () => {
+  const { bot } = mkBot(tower({ '3,59,0': 'water', '3,58,0': 'water' }), { x: 0.5, y: 80, z: 0.5 })
+  const ctx = {}
+  stranded.force(bot, ctx, 50, 0)
+  stranded.tick(bot, ctx, 1)
+  bot.entity.position = { x: 3.5, y: 70, z: 0.5 }
+  assert.strictEqual(stranded.tick(bot, ctx, 2), true)
+  bot.entity.position = { x: 3.5, y: 59.2, z: 0.5 } // afloat, nothing solid under the feet
+  assert.strictEqual(stranded.tick(bot, ctx, 3), false)
+  assert.strictEqual(ctx.strandedForceFailUntil, undefined)
+})

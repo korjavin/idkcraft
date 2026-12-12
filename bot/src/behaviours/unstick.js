@@ -102,7 +102,7 @@ function end(bot, ctx, s, ep, outcome) {
   s.nopath = 0
   ctx.unstickNoEdit = false
   if (ep.goal && bot.pathfinder.goal === ep.goal) bot.pathfinder.setGoal(null)
-  if ((outcome === 'reached' || outcome === 'repositioned') && isUnreachable(ctx)) ctx.stepStatus = 'running'
+  if ((outcome === 'reached' || outcome === 'repositioned' || outcome === 'descend') && isUnreachable(ctx)) ctx.stepStatus = 'running'
   console.log(`escalation target=${key(ep.target)} step=${ep.step} trigger=${ep.trigger} call=${ep.calls} plan=${ep.plan || '[]'} outcome=${outcome}`)
 }
 
@@ -279,7 +279,7 @@ function giveUp(bot, ctx, s, ep, outcome) {
   // (own scaffold dug, else the roof edge, else the fall); the step retries after.
   if (bot.entity.position.y - ep.target.y >= DESCEND_DY && stranded.force(bot, ctx, ep.target.y)) {
     end(bot, ctx, s, ep, 'descend')
-    return false
+    return true // hold the body this tick; stranded.tick owns it from the next
   }
   ep.local.sent = true
   const t = key(ep.target), now = Date.now()

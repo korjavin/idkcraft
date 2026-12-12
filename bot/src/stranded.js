@@ -101,7 +101,8 @@ function tick(bot, ctx, now = Date.now()) {
     if (st.forced) {
       // h0lo.82: a forced descent ends on a respawn, near the target's level, or after a step-off lands.
       if (st.mode !== 'dig' && !supported(bot, p)) st.fell = true
-      if (Math.hypot(p.x - st.x, p.z - st.z) > FORCE_RESPAWN || (supported(bot, p) && (p.y <= st.groundY + 2 || st.fell))) { finish(bot, ctx, 'done', now); return false }
+      if (Math.hypot(p.x - st.x, p.z - st.z) > FORCE_RESPAWN || (supported(bot, p) && (p.y <= st.groundY + 2 || st.fell)) ||
+        (st.fell && wet(cell(bot, Math.floor(p.x), Math.floor(p.y), Math.floor(p.z))))) { finish(bot, ctx, 'done', now); return false }
     } else if (Math.hypot(p.x - st.x, p.z - st.z) > 4 || (supported(bot, p) && !elevated(bot, p))) { finish(bot, ctx, 'done', now); return false }
     st.y = p.y
     if (now - st.modeAt > MODE_MS) {
