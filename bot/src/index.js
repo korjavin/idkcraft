@@ -633,7 +633,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
       const observedAt = Date.now()
       const newCluster = dangerMod.noteCluster(bot, ctx, state.nearby_hostiles, observedAt)
       const cluster = dangerMod.clusterTick(bot, ctx, observedAt)
-      if (!cluster || shaftHeld) clusterEgress.release(bot, ctx)
+      if (!cluster || shaftHeld || ctx.inShelter || goal.timeWord(bot) !== 'day') clusterEgress.release(bot, ctx)
       if (newCluster) {
         if (cluster && !dangerMod.safetyGoal(bot)) stepMod.nextStepGen(ctx)
         console.log('danger: hostile cluster hold armed at low health')
@@ -1661,6 +1661,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
     if (exit && clusterEgress.tick(bot, ctx, cluster, t, exit.nearby_hostiles > 0)) {
       return { decision: { action: clusterEgress.KEY, sprint: false, source: 'hostile-cluster' }, calledBrain }
     }
+    if (!exit) clusterEgress.release(bot, ctx)
     if (!dangerMod.safetyGoal(bot)) {
       if (bot.pathfinder?.goal) bot.pathfinder.setGoal(null)
       stopOnce()
@@ -2263,6 +2264,7 @@ function handleDeath(bot, ticker) {
   // stale GoalXZ re-paths the same swim.
   try {
     const ctx = bot && bot._tickerCtx
+    if (ctx) clusterEgress.release(bot, ctx)
     if (dangerMod.noteCluster(bot, ctx, snapHostiles(bot).count, Date.now(), true)) console.log('danger: hostile cluster hold armed at death')
     if (dangerMod.markWaterDeath(bot, ctx)) { console.log('danger: water death marked'); exploreMod.dropDeadLeg(ctx) }
     // neuc.65.6: a dry, hostile-free death is a fall — the small disc keeps

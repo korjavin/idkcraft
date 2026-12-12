@@ -206,7 +206,7 @@ function walkable(bot, p) {
 
 // Search steps with full headroom and firm floor, same-level by default. Each
 // edge can become a real adjacent no-dig waypoint. Unknown reads add no edge.
-function routes(bot, start, radius, ignore = null, steps = [0], { stand = walkable, limit = Infinity } = {}) {
+function routes(bot, start, radius, ignore = null, steps = [0], { stand = walkable, clear = air, limit = Infinity } = {}) {
   const parents = new Map()
   if (!stand(bot, start)) return parents
   const pending = [start]
@@ -217,7 +217,7 @@ function routes(bot, start, radius, ignore = null, steps = [0], { stand = walkab
         const n = shift(p, dx, dy, dz)
         const k = key(n)
         if (distance(start, n) > radius || parents.has(k) || (n.x === ignore?.x && n.z === ignore?.z) || !stand(bot, n)) continue
-        if (dy && !air(at(bot, shift(dy > 0 ? p : n, 0, 2)))) continue
+        if (dy && !clear(at(bot, shift(dy > 0 ? p : n, 0, 2)))) continue
         parents.set(k, { p: n, parent: p })
         if (parents.size >= limit) return parents
         pending.push(n)

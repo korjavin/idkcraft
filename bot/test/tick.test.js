@@ -222,8 +222,8 @@ describe('hostile cluster work hold', () => {
     })
     const bot = mockBot()
     bot.blockAt = (p) => p.y < 64
-      ? { name: 'grass_block', boundingBox: 'block', stateId: 1 }
-      : { name: 'air', boundingBox: 'empty', stateId: 0 }
+      ? { name: 'sand', boundingBox: 'block', shapes: [[0, 0, 0, 1, 1, 1]], stateId: 1 }
+      : { name: p.y === 64 ? 'short_grass' : 'air', boundingBox: 'empty', shapes: [], stateId: 0 }
     bot.time = { timeOfDay: 6000 }
     const ticker = createTicker({ bot, brain: mockBrain({ action: 'idle', source: 'test' }), autonomous: true })
     t.after(() => ticker.destroy())
@@ -263,6 +263,32 @@ describe('hostile cluster work hold', () => {
     assert.notEqual(bot.pathfinder.goal, exit, 'the completed escape releases the body')
     bot.pathfinder.setGoal(new goals.GoalXZ(origin.x, origin.z))
     assert.equal(bot.pathfinder.goal, null, 'work still cannot route back into the area')
+  })
+
+  it('releases its own exit at dusk before dispatching shelter', async (t) => {
+    const bot = mockBot()
+    const floor = { name: 'dirt', boundingBox: 'block', shapes: [[0, 0, 0, 1, 1, 1]] }
+    const air = { name: 'air', boundingBox: 'empty', shapes: [] }
+    bot.blockAt = (p) => p.y < 64 ? floor : air
+    bot.time = { timeOfDay: 6000 }
+    const ticker = createTicker({ bot, brain: mockBrain(), autonomous: true })
+    t.after(() => ticker.destroy())
+    ticker.work()
+    const ctx = bot._tickerCtx
+    ctx.adoptDone = true
+    assert.ok(danger.noteCluster(bot, ctx, 4, Date.now(), true))
+    assert.equal((await ticker.tick()).decision.action, 'hostile-cluster-egress')
+    const escape = bot.pathfinder.goal
+
+    bot.time.timeOfDay = 12500
+    const shelter = new goals.GoalXZ(2, 0)
+    t.mock.method(require('../src/goal'), 'decide', async () => ({ action: 'shelter', sprint: false, source: 'test' }))
+    t.mock.method(BEHAVIOURS, 'shelter', () => {
+      assert.notEqual(bot.pathfinder.goal, escape)
+      bot.pathfinder.setGoal(shelter)
+    })
+    assert.equal((await ticker.tick()).decision.action, 'shelter')
+    assert.equal(bot.pathfinder.goal, shelter)
   })
 })
 
