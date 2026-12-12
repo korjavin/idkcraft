@@ -823,7 +823,9 @@ async function freeSlot(bot, opts) {
         try {
           if (typeof bot.look === 'function' && bot.entity) await bot.look((bot.entity.yaw || 0) + Math.PI, 0.6, true)
         } catch (_) { /* toss anyway */ }
-        await bot.tossStack(victim)
+        if (opts?.beforeLootToss) {
+          if (await bot.tossStack(victim, opts.beforeLootToss) === false) return false
+        } else await bot.tossStack(victim)
         try { await syncInventory(bot) } catch (_) { /* the re-read below decides */ }
         const after = bot.inventory.items()
         const free = Array.isArray(after) ? 36 - after.length : -1
@@ -833,7 +835,8 @@ async function freeSlot(bot, opts) {
       } catch (err) { why = `toss: ${err && err.message}` }
     }
   } catch (_) { /* unreadable pack: the shed decides */ }
-  if (await bootstrapShed(bot, opts)) return true
+  // Optional loot yields to work after one attempt, without building a shed.
+  if (!opts?.beforeLootToss && await bootstrapShed(bot, opts)) return true
   try { console.log(`pack full free=0 need=1 action=${why} item=${item}: ${slotSummary(bot)}`) } catch (_) { /* logging best-effort */ }
   return false
 }

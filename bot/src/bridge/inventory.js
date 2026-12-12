@@ -405,8 +405,10 @@ function installInventory(bot) {
     }
   })
 
-  bot.tossStack = (item) => enqueue(bot, async () => {
+  bot.tossStack = (item, beforeDispatch) => enqueue(bot, async () => {
     if (!item || typeof item.slot !== 'number') throw new Error('tossStack: want an item with a slot')
+    // Earlier queued equips can replace the selected stack before this RPC.
+    if (beforeDispatch && !beforeDispatch(item)) return false
     const r = await transport.call('inventory.toss', { slot: item.slot, count: item.count })
     if (r) applyInventory(bot, r)
   })

@@ -9,6 +9,7 @@ const { issueGoal } = require('./behaviours/util')
 
 const LOOT_R = 5 // drops within this of the death spot
 const LOOT_MS = 8000 // whole pickup budget
+const TOSS_SPAWN_MS = 2500 // allow two bridge snapshots to identify the thrown item
 const SWING_FRESH_MS = 3000 // a target gone this long after the swing died, not walked off
 
 function noteSwing(bot, ent) {
@@ -30,13 +31,42 @@ function freeSlots(bot) {
 // A full pack picks up nothing that does not stack (prod bot4: n=0 x12, pigs
 // hunted again and again): toss one junk stack via craft's junk policy.
 // Fire-and-forget; one in flight per bot.
-function makeRoom(bot) {
+function makeRoom(bot, ctx) {
   if (freeSlots(bot) !== 0 || bot._lootRoomInFlight) return false
   bot._lootRoomInFlight = true
   const craft = require('./behaviours/craft') // lazy: craft loads half the tree
-  Promise.resolve().then(() => craft.freeSlot(bot, { item: 'loot' }))
-    .catch(() => {}).then(() => { bot._lootRoomInFlight = false })
+  const episode = ctx?.loot
+  if (episode) episode.room = 'pending'
+  Promise.resolve().then(() => {
+    if (!episode) return craft.freeSlot(bot, { item: 'loot' })
+    if (ctx.loot !== episode || freeSlots(bot) !== 0) return
+    return craft.freeSlot(bot, { item: 'loot', ctx, beforeLootToss(victim) {
+      // Recheck after look and any queued equip, immediately before dispatch.
+      if (ctx.loot !== episode || Date.now() - episode.at > LOOT_MS - TOSS_SPAWN_MS || freeSlots(bot) !== 0 ||
+        !dropsNear(bot, episode.c).some(d => episode.seen.has(d.id)) ||
+        craft.dropRank(victim.name) < 0 || victim.name.startsWith('music_disc_') ||
+        !bot.inventory.items().some(s => s.slot === victim.slot && s.name === victim.name && s.count === victim.count)) return false
+      bot._lootToss = { name: victim.name, from: bot.entity.position.clone(), at: Date.now(),
+        existing: new Set(Object.values(bot.entities).map(e => e.id)) }
+      return true
+    } })
+  }).catch(() => {}).finally(() => {
+    if (episode) episode.room = 'spent'
+    bot._lootRoomInFlight = false
+  })
   return true
+}
+
+// Bridge entities have a stable identity and item name, but no thrower.
+// Match only one new stack near the throw, even across consecutive digs.
+function observeDiscard(bot, now) {
+  const toss = bot._lootToss
+  if (toss) {
+    const discarded = now - toss.at <= TOSS_SPAWN_MS && dropsNear(bot, toss.from).find(d => !toss.existing.has(d.id) &&
+      d.item === toss.name && d.position.distanceTo(toss.from) <= LOOT_R)
+    if (discarded) (bot._lootDiscards ??= new WeakSet()).add(discarded)
+    if (discarded || now - toss.at > TOSS_SPAWN_MS) bot._lootToss = null
+  }
 }
 
 function end(ctx, left, bot) {
@@ -58,9 +88,12 @@ function tick(bot, ctx, danger, defer) {
       ctx.loot = { c: s.pos, at: now, seen: new Set(), picked: new Set() }
     }
   }
+  const v2 = process.env.BOT_BODY === 'baritone'
+  if (v2) observeDiscard(bot, now)
   const L = ctx.loot
   if (!L) return false
-  const drops = dropsNear(bot, L.c)
+  let drops = dropsNear(bot, L.c)
+  if (v2 && bot._lootDiscards) drops = drops.filter(d => !bot._lootDiscards.has(d))
   const ids = new Set(drops.map((d) => d.id))
   for (const id of L.seen) if (!ids.has(id)) L.picked.add(id)
   for (const id of ids) L.seen.add(id)
@@ -72,12 +105,19 @@ function tick(bot, ctx, danger, defer) {
     return end(ctx, 0, bot)
   }
   if (defer?.()) return false
+  if (v2 && freeSlots(bot) === 0) {
+    const partial = new Set(bot.inventory.items().filter(s => s.count < s.stackSize).map(s => s.name))
+    const stacking = drops.filter(d => partial.has(d.item))
+    if (stacking.length) drops = stacking
+    else if (L.room === 'spent') return end(ctx, drops.length, bot)
+    else if (!L.room && (bot._lootToss || !makeRoom(bot, ctx))) return false // previous toss in flight, let work run
+  }
   const bp = bot.entity.position
   drops.sort((a, b) => a.position.distanceTo(bp) - b.position.distanceTo(bp))
   const d = drops[0].position
   const x = Math.floor(d.x), y = Math.floor(d.y), z = Math.floor(d.z)
   const key = `loot:${x},${y},${z}`
-  makeRoom(bot)
+  if (!v2) makeRoom(bot)
   // Same key but still out of pickup range after a "reached" (v2 Baritone stops
   // beside a hole/water cell): walk onto the drop's current cell again.
   if (key !== ctx.lastGoalKey || (bp.distanceTo(d) > 1.2 && now - (L.goalAt || 0) > REISSUE_MS)) {
