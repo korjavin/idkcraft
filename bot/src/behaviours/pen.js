@@ -17,7 +17,7 @@ const { PEN, GATE, PLAN } = require('../farm-plan')
 const { stepDone, chatStep } = require('../step')
 const { doorOpen, clearGoal } = require('./util')
 const doors = require('../doors')
-const { STRUCK_TTL_MS } = require('./farm')
+const { STRUCK_TTL_MS, feedSettled } = require('./farm')
 
 const LURE_RADIUS = 48
 const PEN_LURE_TARGET = 4
@@ -107,11 +107,12 @@ function ready(bot, fb) {
   if (!fb || !fb.site) return false
   try {
     const p = fb.pen
-    if (p && (p.ep || p.shut)) return true
+    if (p && (p.ep || p.shut || p.breed || p.breedShut)) return true
     const now = Date.now()
     if (gateOpen(bot, fb) && now >= ((p && p.shutRetryAt) || 0)) return true
     const c = census(bot, fb)
-    return !!c && c.in < PEN_LURE_TARGET && enclosed(bot, fb) && !!pick(bot, fb, now)
+    if (!c || !enclosed(bot, fb)) return false
+    return (c.in < PEN_LURE_TARGET && !!pick(bot, fb, now)) || !!breedPick(bot, fb, c, now)
   } catch (_) { return false }
 }
 
@@ -276,12 +277,153 @@ function episode(bot, ctx, fb, p, now) {
   return true
 }
 
+// --- breeding (qphv.9): feed two animals of one species in the pen, over the
+// fence first (no gate opens), inside as fallback. Truth = the food count
+// after the use (farm.feedSettled); v2 sees no babies or love mode.
+const PEN_CAP = 12
+const BREAD_KEEP = 4 // farmbuild cropTick's bread target, owned here (no require cycle)
+const BREED_COOLDOWN_MS = 6 * 60 * 1000
+const BREED_WAIT_MS = 20000
+const BREED_MAX_MS = 180000
+const BREED_REACH = 3 // over the fence: interior cell next to the ring to the cell outside it
+const FEED_REACH = 2.5
+const countOf = (bot, name) => items(bot).reduce((s, i) => s + (i && i.name === name ? i.count : 0), 0)
+
+// A species to breed now, or null. Pure (ready() uses it).
+function breedPick(bot, fb, c, now) {
+  if (!c || c.in >= PEN_CAP) return null
+  const at = (fb.pen && fb.pen.breedAt) || {}
+  for (const [name, n] of Object.entries(c.by)) {
+    if (n < 2 || now < (at[name] || 0)) continue
+    const f = foodFor(bot, name)
+    if (!f || countOf(bot, f.name) < 2) continue
+    // cropTick's bread for food recovery comes first (no new reserve system)
+    if (f.name === 'wheat' && countOf(bot, 'bread') < BREAD_KEEP) continue
+    return { name, food: f.name }
+  }
+  return null
+}
+
+// Pen animals of the species not yet fed or struck this attempt, nearest first.
+function breedTargets(bot, fb, b) {
+  const me = bot.entity.position
+  return Object.values(bot.entities || {})
+    .filter((e) => e && e.isValid !== false && e.name === b.name && inside(fb, e.position) && !b.fed.includes(e.id) && !b.struck.includes(e.id))
+    .sort((x, y) => me.distanceTo(x.position) - me.distanceTo(y.position))
+}
+
+// The standable cell just outside the ring nearest to pos.
+function fenceStand(bot, fb, pos) {
+  const fpl = require('../farm-plan')
+  let best = null
+  let bestD = Infinity
+  for (const c of RING) {
+    if (c.kind === 'gate') continue
+    const dx = c.dx + (c.dx === PEN.x0 ? -1 : c.dx === PEN.x1 ? 1 : 0)
+    const dz = c.dz + (c.dz === PEN.z0 ? -1 : c.dz === PEN.z1 ? 1 : 0)
+    const s = at(fb, dx, dz)
+    const d = Math.hypot(s.x + 0.5 - pos.x, s.z + 0.5 - pos.z)
+    if (d < bestD && fpl.standable(bot, s)) { best = s; bestD = d }
+  }
+  return best
+}
+
+function breedEnd(bot, ctx, fb, p, why) {
+  const b = p.breed
+  if (!p.breedAt) p.breedAt = {}
+  p.breedAt[b.name] = Date.now() + BREED_COOLDOWN_MS
+  if (b.fed.length) {
+    const c = census(bot, fb)
+    console.log(`pen breed species=${b.name} fed=${b.fed.length} in=${c ? c.in : '?'} via=${b.via}`)
+  } else console.log(`pen breed skip species=${b.name} why=${why}`)
+  fb.walkKey = null
+  clearGoal(bot, ctx)
+  if (b.via === 'inside') { b.phase = 'exit'; return true }
+  p.breed = null
+  stepDone(ctx)
+  return true
+}
+
+function breedStep(bot, ctx, fb, p, now) {
+  const b = p.breed
+  if (b.phase === 'exit') {
+    putAway(bot)
+    const w = walk(bot, fb, 'pen-breed-exit', outsidePos(fb), OUT_RANGE, 0)
+    if (w === true && now - b.start <= BREED_MAX_MS + 60000) return true
+    fb.walkKey = null
+    clearGoal(bot, ctx)
+    doors.releaseGate(gateKey(fb))
+    p.breed = null
+    p.shut = { tries: 0, at: 0 }
+    p.breedShut = true // step done once the gate reads shut
+    return true
+  }
+  if (b.pending) {
+    const r = feedSettled(bot, b.pending)
+    if (r === 'wait') return true
+    const id = b.pending.id
+    b.pending = null
+    if (r === 'consumed') { b.fed.push(id); b.waitAt = now } else { b.struck.push(id); b.misses++ }
+  }
+  if (b.fed.length >= 2) return breedEnd(bot, ctx, fb, p)
+  if (countOf(bot, b.food) < 1) return breedEnd(bot, ctx, fb, p, 'no-food')
+  if (now - b.start > BREED_MAX_MS) return breedEnd(bot, ctx, fb, p, 'stuck')
+  if (b.via === 'fence' && (b.misses >= 2 || now - b.waitAt > BREED_WAIT_MS)) {
+    b.via = 'inside'
+    b.misses = 0
+    b.struck = [] // fence misses are mostly reach: try those animals once more up close
+    fb.walkKey = null
+    doors.holdGate(gateKey(fb), BREED_MAX_MS + 60000)
+  }
+  if (b.via === 'inside' && b.misses >= 2) return breedEnd(bot, ctx, fb, p, 'unconfirmed')
+  const t = breedTargets(bot, fb, b)[0]
+  if (!t) return breedEnd(bot, ctx, fb, p, b.struck.length ? 'unconfirmed' : 'no-animal')
+  hold(bot, b.food) // Baritone swaps the hotbar when it digs or places
+  const me = bot.entity.position
+  if (b.via === 'fence') {
+    if (!b.stand) b.stand = fenceStand(bot, fb, t.position)
+    if (!b.stand) { b.waitAt = -Infinity; return true } // no cell outside: go inside
+    const w = walk(bot, fb, 'pen-breed-fence', b.stand, 1, 0)
+    if (w === 'stuck') return breedEnd(bot, ctx, fb, p, 'stuck')
+    if (w) { b.waitAt = now; return true }
+    if (me.distanceTo(t.position) > BREED_REACH) return true // the animals come to a holder
+  } else {
+    // range 1, not reach: a reach check alone would pass from the fence stand outside
+    const w = inside(fb, me) && me.distanceTo(t.position) <= FEED_REACH ? false : walk(bot, fb, `pen-breed-in-${t.id}`, t.position.floored(), 1, 1)
+    if (w === 'stuck') return breedEnd(bot, ctx, fb, p, 'stuck')
+    if (w) return true
+  }
+  if (!(bot.heldItem && bot.heldItem.name === b.food) || typeof bot.activateEntity !== 'function') return true
+  fb.walkKey = null
+  clearGoal(bot, ctx) // Baritone stops before the entity use
+  const pending = { id: t.id, food: b.food, before: countOf(bot, b.food), at: now, ticks: 0 }
+  b.pending = pending
+  try {
+    Promise.resolve(bot.activateEntity(t)).then(() => { pending.done = true }, () => { pending.done = true; pending.error = true })
+  } catch (_) { pending.done = true; pending.error = true }
+  return true
+}
+
+// Food for a breedable pair from a chest (rate-limited). True while fetching.
+function breedFetch(bot, ctx, fb, p, c, now) {
+  if (c.in >= PEN_CAP || now < (p.breedChestAt || 0)) return false
+  const at = p.breedAt || {}
+  const want = new Set()
+  for (const [name, n] of Object.entries(c.by)) if (n >= 2 && now >= (at[name] || 0)) FOODS[name].forEach((f) => want.add(f))
+  if (!want.size) return false
+  const r = require('./acquire').fromChest(bot, ctx, [...want], 2)
+  if (r === 'running') return true
+  p.breedChestAt = now + CHEST_RETRY_MS
+  return false
+}
+
 // One pen tick. True while pen work holds the body (the crop cycle waits).
 function tick(bot, ctx, fb) {
   if (!fb || !fb.site) return false
   const p = fb.pen || (fb.pen = {})
   const now = Date.now()
   if (p.ep) return episode(bot, ctx, fb, p, now)
+  if (p.breed) return breedStep(bot, ctx, fb, p, now)
   // no episode and the gate open (preempted or crashed episode, or ours just ended): shut it first
   if (!p.shut && now >= (p.shutRetryAt || 0) && gateOpen(bot, fb)) p.shut = { tries: 0, at: 0 }
   if (p.shut && shutStep(bot, ctx, fb, p, now)) return true
@@ -293,10 +435,19 @@ function tick(bot, ctx, fb) {
     stepDone(ctx)
     return true
   }
+  if (p.breedShut) { p.breedShut = false; stepDone(ctx); return true }
   const c = censusLog(bot, fb, p, now)
-  if (!c || c.in >= PEN_LURE_TARGET || !enclosed(bot, fb)) return false
-  const got = pick(bot, fb, now)
+  if (!c || !enclosed(bot, fb)) return false
+  const got = c.in < PEN_LURE_TARGET ? pick(bot, fb, now) : null
   if (!got) {
+    const bp = breedPick(bot, fb, c, now)
+    if (bp) {
+      p.breed = { name: bp.name, food: bp.food, start: now, via: 'fence', fed: [], struck: [], misses: 0, waitAt: now, stand: null, pending: null }
+      chatStep(bot, ctx, `on my own: feeding the ${bp.name}s`)
+      return breedStep(bot, ctx, fb, p, now)
+    }
+    if (breedFetch(bot, ctx, fb, p, c, now)) return true
+    if (c.in >= PEN_LURE_TARGET) return false
     // food from a chest when an animal is around; none anywhere: the field grows it
     if (now < (p.chestAt || 0)) return false
     const g = gatePos(fb)
@@ -319,4 +470,4 @@ function tick(bot, ctx, fb) {
   return episode(bot, ctx, fb, p, now)
 }
 
-module.exports = { tick, ready, walk, census, foodFor, FOODS, LURE_RADIUS, PEN_LURE_TARGET, LURE_MAX_MS, LURE_WAIT_MS }
+module.exports = { tick, ready, walk, census, foodFor, FOODS, LURE_RADIUS, PEN_LURE_TARGET, LURE_MAX_MS, LURE_WAIT_MS, PEN_CAP, BREAD_KEEP, BREED_COOLDOWN_MS, BREED_MAX_MS }

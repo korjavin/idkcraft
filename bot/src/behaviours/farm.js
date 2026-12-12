@@ -480,12 +480,22 @@ function deferFeed(ctx, f, id, uncertain = false) {
 // count only the later inventory snapshot, without doing other farm work
 // between the before/after reads. Rejected sheep stay skipped across picks
 // using the same finite TTL as other ineffective farm targets.
+// Shared feed confirmation (qphv.9, pen breeding too): p = { food, before,
+// at, ticks, done }. 'consumed' once the use resolved and the food count
+// dropped, 'miss' past FEED_SETTLE bounds, else 'wait'.
+function feedSettled(bot, p) {
+  if (p.done && countItems(bot, (n) => n === (p.food || 'wheat')) < p.before) return 'consumed'
+  p.ticks++
+  return p.ticks >= FEED_SETTLE_TICKS || Date.now() - p.at >= FEED_SETTLE_MS ? 'miss' : 'wait'
+}
+
 function settleFeed(bot, ctx, f) {
   const p = f.feedPending
   if (!p) return false
   if (!feedControl(ctx, f, p.gen)) { f.feedPending = null; return true }
+  const r = feedSettled(bot, p)
   const after = countWheat(bot)
-  if (p.done && after < p.before) {
+  if (r === 'consumed') {
     if (!(f.bredIds instanceof Set)) f.bredIds = new Set()
     f.bredIds.add(p.id)
     f.fedSheep = (f.fedSheep | 0) + 1
@@ -494,8 +504,7 @@ function settleFeed(bot, ctx, f) {
     console.log(`farm feed sheep=${p.id} outcome=consumed wheat=${p.before}->${after} fed=${f.fedSheep}`)
     return true
   }
-  p.ticks++
-  if (p.ticks >= FEED_SETTLE_TICKS || Date.now() - p.at >= FEED_SETTLE_MS) {
+  if (r === 'miss') {
     // The first RPC or its inventory update may still arrive late. End
     // this sequence and fence subsequent picks with the existing TTL,
     // rather than attributing that update to a second sheep. Bridge RPCs
@@ -843,6 +852,7 @@ module.exports.feedReady = feedReady
 module.exports.farmState = farmState
 module.exports.FEED_RADIUS = FEED_RADIUS
 module.exports.FEED_COOLDOWN_MS = FEED_COOLDOWN_MS
+module.exports.feedSettled = feedSettled
 module.exports.FEED_SETTLE_TICKS = FEED_SETTLE_TICKS
 module.exports.FEED_SETTLE_MS = FEED_SETTLE_MS
 module.exports.POUR_SETTLE_TICKS = POUR_SETTLE_TICKS

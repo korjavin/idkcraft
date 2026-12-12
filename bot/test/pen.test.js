@@ -251,3 +251,115 @@ describe('farmbuild.feasible with the pen (qphv.3)', () => {
     assert.equal(pen.ready(full, built()), false)
   })
 })
+
+describe('pen breeding (qphv.9)', () => {
+  const fb0 = () => ({ site: SITE, built: true })
+  // feeding lowers the stack only while ok(bot) says the server accepts it
+  const feeder = (bot, inv, ok = () => true) => {
+    bot.fedIds = []
+    bot.activateEntity = async (e) => {
+      if (!ok(bot)) return
+      const s = inv.find((i) => bot.heldItem && i[0] === bot.heldItem.name)
+      if (s && s[1] > 0) { s[1]--; bot.fedIds.push(e.id) }
+    }
+  }
+  const countClicks = (bot) => {
+    const orig = bot.activateBlock
+    bot.clicks = 0
+    bot.activateBlock = async (b) => { bot.clicks++; return orig(b) }
+  }
+
+  it('two cows + wheat with bread met: fed over the fence, no gate toggles, cooldown holds', async () => {
+    const inv = [['wheat', 2], ['bread', 4]]
+    const bot = mk({ items: inv })
+    feeder(bot, inv)
+    countClicks(bot)
+    const ctx = {}
+    const fb = fb0()
+    animal(bot, 1, 'cow', 10.5, 1.5)
+    animal(bot, 2, 'cow', 11.5, 1.5)
+    assert.equal(pen.ready(bot, fb), true)
+    const logs = await run(bot, ctx, fb, 40)
+    assert.equal(ctx.stepStatus, 'done')
+    assert.deepEqual(bot.fedIds.sort(), [1, 2])
+    assert.equal(bot.clicks, 0)
+    assert.ok(logs.some((l) => /^pen breed species=cow fed=2 in=2 via=fence$/.test(l)), logs.join('\n'))
+    assert.ok(fb.pen.breedAt.cow > now)
+    assert.ok(bot.chats.includes('on my own: feeding the cows'), bot.chats.join('|'))
+    inv[0][1] = 16
+    assert.equal(pen.ready(bot, fb), false)
+    ctx.stepStatus = null
+    assert.equal(quiet(() => assert.equal(pen.tick(bot, ctx, fb), false)).some((l) => l.startsWith('pen breed')), false)
+  })
+
+  it('food table: pigs with carrots and chickens with seeds breed, cows with carrots do not', () => {
+    const pigs = mk({ items: [['carrot', 4]] })
+    animal(pigs, 1, 'pig', 10.5, 2.5)
+    animal(pigs, 2, 'pig', 13.5, 2.5)
+    const fb = fb0()
+    assert.equal(pen.ready(pigs, fb), true)
+    quiet(() => pen.tick(pigs, {}, fb))
+    assert.equal(fb.pen.breed.name, 'pig')
+    const hens = mk({ items: [['wheat_seeds', 4]] })
+    animal(hens, 1, 'chicken', 10.5, 2.5)
+    animal(hens, 2, 'chicken', 13.5, 2.5)
+    const fb2 = fb0()
+    quiet(() => pen.tick(hens, {}, fb2))
+    assert.equal(fb2.pen.breed.food, 'wheat_seeds')
+    const cows = mk({ items: [['carrot', 4]] })
+    animal(cows, 1, 'cow', 10.5, 2.5)
+    animal(cows, 2, 'cow', 13.5, 2.5)
+    assert.equal(pen.ready(cows, fb0()), false)
+  })
+
+  it('unconfirmed over the fence: goes in through the gate, feeds, comes out, gate shut (via=inside)', async () => {
+    const inv = [['wheat', 8], ['bread', 4]]
+    const bot = mk({ items: inv })
+    const fb = fb0()
+    feeder(bot, inv, (b) => { const p = b.entity.position; return p.z > 0.9 && p.z < 8 && p.x > 8.9 && p.x < 16 })
+    const ctx = {}
+    animal(bot, 1, 'cow', 10.5, 1.5)
+    animal(bot, 2, 'cow', 11.5, 1.5)
+    // the body walking in leaves the gate open (Baritone through a gate)
+    const logs = await run(bot, ctx, fb, 120, () => { if (fb.pen.breed && fb.pen.breed.via === 'inside') bot.setGate(true) })
+    assert.equal(ctx.stepStatus, 'done')
+    assert.ok(logs.some((l) => /^pen breed species=cow fed=2 in=2 via=inside$/.test(l)), logs.join('\n'))
+    assert.equal(bot.gateOpen(), false)
+  })
+
+  it('animals never come and the inside walk is stuck: bounded, step done, why=stuck', async () => {
+    const inv = [['wheat', 8], ['bread', 4]]
+    const bot = mk({ items: inv })
+    feeder(bot, inv)
+    const set = bot.pathfinder.setGoal
+    bot.pathfinder.setGoal = (g) => { if (g && g.z > 0 && g.z < 8 && g.x > 8 && g.x < 16) bot.pathfinder.goal = g; else set(g) }
+    const fb = fb0()
+    const ctx = {}
+    animal(bot, 1, 'cow', 12.5, 4.5)
+    animal(bot, 2, 'cow', 12.5, 5.5)
+    const t0 = now
+    const logs = await run(bot, ctx, fb, 400)
+    assert.equal(ctx.stepStatus, 'done')
+    assert.ok(now - t0 <= pen.BREED_MAX_MS + 60000, `took ${now - t0}`)
+    assert.ok(logs.includes('pen breed skip species=cow why=stuck'), logs.join('\n'))
+    assert.equal(bot.fedIds.length, 0)
+  })
+
+  it('no breed at PEN_CAP or with one animal of a species', () => {
+    const full = mk({ items: [['wheat', 16], ['bread', 4]] })
+    for (let i = 0; i < pen.PEN_CAP; i++) animal(full, i, 'cow', 9.5 + (i % 6), 1.5 + Math.floor(i / 6))
+    assert.equal(pen.ready(full, fb0()), false)
+    const one = mk({ items: [['wheat', 16], ['bread', 4]] })
+    animal(one, 1, 'cow', 10.5, 2.5)
+    animal(one, 2, 'pig', 12.5, 2.5)
+    assert.equal(pen.ready(one, fb0()), false)
+  })
+
+  it('bread below BREAD_KEEP with only wheat: no breed (cropTick bread first)', () => {
+    const bot = mk({ items: [['wheat', 16], ['bread', 1]] })
+    animal(bot, 1, 'cow', 10.5, 2.5)
+    animal(bot, 2, 'cow', 12.5, 2.5)
+    assert.equal(pen.ready(bot, fb0()), false)
+    assert.equal(quiet(() => assert.equal(pen.tick(bot, {}, fb0()), false)).some((l) => l.startsWith('pen breed')), false)
+  })
+})
