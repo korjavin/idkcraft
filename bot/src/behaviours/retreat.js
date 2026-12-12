@@ -262,6 +262,9 @@ async function chooseRetreat(brain, bot, ctx, state, now = Date.now()) {
   // retreat()'s completion path. Keep the verdict across releaseRun so a
   // failed final turn cannot start over at the away turn in this menu.
   const active = ctx?.retreat?.action
+  // Yield before considering another escape, including a stationary
+  // pillar. A replacement walk already owns the body.
+  if ((!active || active === 'retreat') && yieldReplacedRun(bot, ctx)) return null
   const run = process.env.BOT_BODY === 'baritone' && (!active || active === 'retreat')
     ? fleeTurn(bot, ctx) : null
   if (run?.reason && (active === 'retreat' || ctx?.retreatLatch?.action === 'retreat' || ctx?.retreatTurn)) {
@@ -369,10 +372,22 @@ function releaseRun(bot, ctx) {
   if (ctx.retreatLatch?.action === 'retreat') ctx.retreatLatch = null
 }
 
+function yieldReplacedRun(bot, ctx) {
+  const goal = ctx?.retreatTurn?.goal
+  if (process.env.BOT_BODY !== 'baritone' || !goal || !bot.pathfinder?.goal ||
+      goal === bot.pathfinder.goal || !bot.pathfinder.isMoving?.()) return false
+  releaseRun(bot, ctx)
+  ctx.retreatTurn = null
+  ctx.retreat = null
+  if (ctx.step === 'retreat') stepDone(ctx)
+  return true
+}
+
 // BEHAVIOURS entry: run from the hostile, same away-goal math as the
 // creeper fleeReflex. Done when nothing chases (far or gone); the stuck
 // watch downstream owns a blocked run.
 function retreat(bot, ctx) {
+  if (yieldReplacedRun(bot, ctx)) return
   const bp = bot.entity && bot.entity.position
   if (!bp) {
     stepFailed(ctx, 'retreat-no-pos')
@@ -404,13 +419,6 @@ function retreat(bot, ctx) {
   turn.i = i
   let moving = false
   try { moving = !!(bot.pathfinder && typeof bot.pathfinder.isMoving === 'function' && bot.pathfinder.isMoving()) } catch (_) { /* stationary default */ }
-  if (process.env.BOT_BODY === 'baritone' && moving && turn.goal && bot.pathfinder.goal !== turn.goal) {
-    // Another walk has taken over. Retire our turn without changing it.
-    releaseRun(bot, ctx)
-    ctx.retreatTurn = null
-    stepDone(ctx)
-    return
-  }
   if (key !== ctx.lastGoalKey || !moving || (turn.goal && turn.goal !== cell)) {
     try {
       const goal = new goals.GoalBlock(cell.x, cell.y, cell.z)
@@ -450,10 +458,14 @@ function fleeTurn(bot, ctx) {
   // Keep the actual walk while it still leads away or sideways. Allow
   // half a cell diagonal for rounding a sideways ray to a block centre.
   const goal = turn?.goal
-  if (v2 && goal && goal === bot.pathfinder?.goal && keyOf(i) === ctx.lastGoalKey &&
-      bot.pathfinder.isMoving?.() && safe(goal.x, goal.y, goal.z) &&
-      (goal.x + 0.5 - bp.x) * dx + (goal.z + 0.5 - bp.z) * dz >= -Math.SQRT1_2 * len) {
-    return { id: hostile.id, i, key: keyOf(i), cell: goal }
+  if (v2 && goal && goal === bot.pathfinder?.goal && keyOf(i) === ctx.lastGoalKey && bot.pathfinder.isMoving?.()) {
+    if (safe(goal.x, goal.y, goal.z) &&
+        (goal.x + 0.5 - bp.x) * dx + (goal.z + 0.5 - bp.z) * dz >= -Math.SQRT1_2 * len) {
+      return { id: hostile.id, i, key: keyOf(i), cell: goal }
+    }
+    // The old sideways turn no longer describes the available exits.
+    // noPath advanced the key above, so exhausted turns stay exhausted.
+    i = 0
   }
   // A direction with no standable cell is skipped at once (prod 2026-11-20:
   // GoalNear on solid stone, noPath twice, died standing).

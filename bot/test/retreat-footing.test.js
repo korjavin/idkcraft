@@ -88,6 +88,18 @@ test('a moving run keeps a safe destination but turns immediately when the same 
   assert.equal(bot.pathfinder.goal, next)
 })
 
+test('a crossing reopens the away turn after a sideways escape', async t => {
+  const { bot, ctx, tick } = field(t)
+  bot.floor = p => p.z < 0
+  assert.equal(await tick(), 'retreat')
+  assert.ok(bot.pathfinder.goal.z < 0)
+  bot.entities[1].position = bot.entity.position.offset(0, 0, -4)
+  bot.floor = p => p.z > 0
+  assert.equal(await tick(), 'retreat')
+  assert.ok(bot.pathfinder.goal.z > 0)
+  assert.equal(ctx.retreatTurn.i, 0)
+})
+
 test('a lost landing or a new danger mark redirects a moving run on the same turn', async t => {
   const { bot, ctx, tick } = field(t)
   assert.equal(await tick(), 'retreat')
@@ -112,6 +124,20 @@ test('a crossing with only the old landing left starts a pillar immediately', as
   assert.equal(await tick(), 'pillar')
   assert.equal(bot.pathfinder.goal, null)
   assert.deepEqual(bot.setControlState.mock.calls.at(-1).arguments, ['jump', true])
+})
+
+test('lost footing cannot start a pillar during a replacement walk', async t => {
+  const { bot, ctx, tick } = field(t)
+  assert.equal(await tick(), 'retreat')
+  const other = {}
+  bot.pathfinder.setGoal(other)
+  ctx.lastGoalKey = 'other'
+  bot.floor = () => false
+  assert.equal(await tick(), undefined)
+  assert.equal(bot.setControlState.mock.callCount(), 0)
+  assert.equal(bot.pathfinder.goal, other)
+  assert.equal(ctx.retreatTurn, null)
+  assert.equal(ctx.retreatLatch, null)
 })
 
 test('revalidation yields to a replacement walk without losing its key', async t => {
