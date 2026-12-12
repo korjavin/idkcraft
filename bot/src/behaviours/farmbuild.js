@@ -18,7 +18,7 @@ const { farmDeferred } = require('../farm-order')
 const blueprint = require('../farm-blueprint')
 const build = require('./build')
 const { acquire, acquireCellMaterial, fromChest } = require('./acquire')
-const { stepDone, stepFailed, failReason } = require('../step')
+const { stepDone, stepFailed, failReason, isFinished } = require('../step')
 const { countItems } = require('../perception')
 const { goals } = require('mineflayer-pathfinder')
 const Vec3 = require('vec3')
@@ -170,6 +170,11 @@ function dwellGap(bot, view, fb, plan, idx) {
   const now = Date.now()
   const dt = fb.dwellTick ? Math.max(0, Math.min(now - fb.dwellTick, 5000)) : 0
   fb.dwellTick = now
+  // A later repair of a placed fence gets its own budget. A skipped
+  // fence still accumulates dwell across attempts.
+  const prev = fb.dwellFence
+  if (prev && build.cellDone(bot, fb, prev)) delete fb.dwell[cellKey(fb, prev)]
+  if (prev) delete fb.dwellFence
   if (idx < 0) return idx
   const c = plan[idx]
   const me = bot.entity && bot.entity.position
@@ -179,7 +184,11 @@ function dwellGap(bot, view, fb, plan, idx) {
   if (!me || me.distanceTo(new Vec3(fb.site.x + c.dx, fb.site.y + c.dy, fb.site.z + c.dz)) > DWELL_NEAR) return idx
   const dwell = fb.dwell || (fb.dwell = {})
   const key = cellKey(fb, c)
-  if ((dwell[key] = (dwell[key] || 0) + dt) <= DWELL_GAP_MS) return idx
+  // Baritone can report a reached goal every tick while the same fence stays
+  // unplaced. Move to the next cell sooner; ringRetry revisits these gaps.
+  if (process.env.BOT_BODY === 'baritone' && c.kind === 'fence') fb.dwellFence = c
+  const limit = fb.dwellFence ? 20000 : DWELL_GAP_MS
+  if ((dwell[key] = (dwell[key] || 0) + dt) <= limit) return idx
   delete dwell[key]
   gapCell(view, fb, idx, 'dwell')
   return build.nextCellIdx(bot, fb, view.buildSkip, view)
@@ -391,7 +400,7 @@ function run(bot, ctx) {
     fb.avoid = avoid
     return
   }
-  if (fb.built && ctx.stepStatus === 'done') console.log(`farm done site=${fb.site.x},${fb.site.y},${fb.site.z}`)
+  if (fb.built && isFinished(ctx.stepStatus) && failReason(ctx.stepStatus) == null) console.log(`farm done site=${fb.site.x},${fb.site.y},${fb.site.z}`)
 }
 
 // Pathfinder step cost over the field (qphv.2): walks go round the crops
@@ -555,12 +564,23 @@ function fenceSweep(bot, ctx, fb) {
   return true
 }
 
+// Keep the built farm. After a failed approach, let other work run until
+// the next crop cycle or until another trip brings us back to the field.
+function fieldHeld(bot, fb, now) {
+  const miss = fb.fieldMiss
+  if (!miss || now >= miss.until) return false
+  const p = bot.entity?.position
+  const w = abs(fb, blueprint.WATER.dx, 0, blueprint.WATER.dz)
+  return !p || Math.hypot(p.x - w.x, p.y - w.y, p.z - w.z) > FIELD_NEAR
+}
+
 // One crop tick on the built farm: bread for food recovery, the wheat
 // surplus as hay_block into the barn chest, seeds (chest, else farm's tuft
 // leg), then the wheat 'farm' step on the field — harvest ripe crops,
 // replant, plant empty farmland (trampled cells came back via own-dug).
 function cropTick(bot, ctx, fb) {
   const now = Date.now()
+  if (fieldHeld(bot, fb, now)) return stepDone(ctx) // an upkeep leg just finished
   cropLine(bot, fb, now)
   const n = (i) => countItems(bot, (x) => x === i)
   const wheat = n('wheat')
@@ -591,7 +611,10 @@ function cropTick(bot, ctx, fb) {
   if (!SEED_NAMES.some((s) => n(s) > 0) && fromChest(bot, ctx, SEED_NAMES, 16) === 'running') return
   const w = abs(fb, blueprint.WATER.dx, 0, blueprint.WATER.dz)
   const fpl = require('../farm-plan')
-  const st = fpl.fieldStance(fb, w, (s) => fpl.standable(bot, s), 5) // h0lo.56: pull to the ring outside the field, not onto it
+  // Try each stand outside the fence before revisiting the oldest miss.
+  const missed = fb.fieldMiss?.stands || []
+  const fresh = (s) => !missed.some((m) => m.x === s.x && m.z === s.z) && fpl.standable(bot, s)
+  const st = fpl.fieldStance(fb, w, fresh, 5) || missed.find((s) => fpl.standable(bot, s))
   const center = st ? new Vec3(st.x, st.y, st.z) : w
   // h0lo.33: a farm leg mid-walk (a tuft off the field) or a drop pickup finishes before the field pull
   const away = (ctx.farm?.walkKey || require('../loot').active(ctx)) && now - (fb.cropAt || 0) < 60000
@@ -602,10 +625,18 @@ function cropTick(bot, ctx, fb) {
   const bp = bot.entity.position
   if (wf === 'stuck' && Math.hypot(bp.x - center.x, bp.z - center.z) > 2 * FIELD_NEAR) {
     console.log(`farm crop walk stuck dist=${Math.round(Math.hypot(bp.x - center.x, bp.z - center.z))}`)
+    if (process.env.BOT_BODY === 'baritone') {
+      const stands = st ? [...missed.filter((s) => s !== st), st] : missed
+      // Four failed trips (one per side, or unread terrain): retry on
+      // the hourly upkeep cadence unless another job brings us close.
+      const trips = (fb.fieldMiss?.trips || 0) + 1
+      fb.fieldMiss = { stands, trips, until: now + (trips >= 4 ? RING_RETRY_MS : CROP_EVERY_MS) }
+    }
     stepFailed(ctx, 'cannot-reach-field')
     return
   }
   fb.walkKey = null
+  if (!away) delete fb.fieldMiss
   fb.cropAt = now
   return require('./farm')(bot, ctx)
 }
@@ -627,9 +658,12 @@ function feasible(facts, bot, ctx) {
     try { if ((fb.fieldGate && fb.fieldGate.shut) || fieldGateDue(bot, fb) || ringDue(fb)) return true } catch (_) { /* unread */ }
     // h0lo.61: an unhydrated field has no crop cycle: only repairs and the hourly water retry
     if (dry(fb)) { try { return Date.now() >= (fb.dryRetryAt || 0) || loadedOwed(bot, fb) >= 0 } catch (_) { return false } }
-    if (Date.now() - (fb.cropAt || 0) >= CROP_EVERY_MS) return true
+    const now = Date.now()
+    const held = fieldHeld(bot, fb, now)
+    if (!held && now - (fb.cropAt || 0) >= CROP_EVERY_MS) return true
     try {
-      if (loadedOwed(bot, fb, viewOf(ctx, fb)) >= 0) return true
+      if (loadedOwed(bot, fb) >= 0) return true
+      if (held) return false
       const s = fieldScan(bot, fb)
       if (s.mature > 0) return true
       if (s.empty <= 0) return false
