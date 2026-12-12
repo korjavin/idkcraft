@@ -14,7 +14,7 @@ function world({ ground = () => 64, wet = () => false } = {}) {
     blockAt(p) {
       const g = ground(p.x, p.z)
       if (g == null) return null
-      if (p.y <= g) return { name: 'grass_block' }
+      if (p.y <= g) return { name: 'grass_block', boundingBox: 'block' }
       if (p.y === g + 1 && wet(p.x, p.z)) return { name: 'water' }
       return { name: 'air' }
     },

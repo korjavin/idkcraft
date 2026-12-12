@@ -16,27 +16,33 @@ const OPEN = (n) => n === 'air' || n === 'cave_air' || isReplaceable(n)
 
 function starterProbe(bot, site, rot, version) {
   const { w, d } = blueprint.siteDimensions(rot | 0, version)
+  const planned = new Set(blueprint.rotatePlan(blueprint.blueprintOf(version).PLAN, rot | 0, version).map((c) => `${c.dx},${c.dz}`))
   let reads = 0
-  let unknown = false
-  const name = (x, y, z) => {
+  const missing = []
+  const block = (x, y, z) => {
     reads++
     let b = null
     try { b = bot.blockAt(new Vec3(x, y, z)) } catch (_) {}
-    if (!b || !b.name) { unknown = true; return null }
-    return b.name
+    if (!b || !b.name) { missing.push({ x, y, z }); return null }
+    return b
   }
-  // Firm, dry stance with head room and no lava beside the feet.
+  const name = (x, y, z) => { const b = block(x, y, z); return b && b.name }
+  // Firm (collision box), dry stance with head room and no lava beside the feet; any unreadable cell disqualifies.
   const stance = (x, y, z) => {
-    const below = name(x, y - 1, z)
+    const below = block(x, y - 1, z)
     const feet = name(x, y, z)
     const head = name(x, y + 1, z)
-    if (below == null || feet == null || head == null) return false
-    if (OPEN(below) || isLiquidName(below) || !OPEN(feet) || !OPEN(head) || isLiquidName(feet) || isLiquidName(head)) return false
-    for (const [ax, az] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) if (name(x + ax, y, z + az) === 'lava') return false
+    if (!below || feet == null || head == null) return false
+    if (below.boundingBox !== 'block' || isLiquidName(below.name) || !OPEN(feet) || !OPEN(head) || isLiquidName(feet) || isLiquidName(head)) return false
+    for (const [ax, az] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const n = name(x + ax, y, z + az)
+      if (n == null || n === 'lava') return false
+    }
     return true
   }
-  // The first cell at build level: open (a placement) or natural ground (a prep cut); never a player block or liquid.
+  // The first cell: a planned column whose build-level cell is open (a placement) or natural ground (a prep cut).
   const workable = (x, z) => {
+    if (!planned.has(`${x - site.x},${z - site.z}`)) return false
     const n = name(x, site.y, z)
     return n != null && !isLiquidName(n) && n !== 'lava' && !BUILT_GROUND.test(n)
   }
@@ -54,7 +60,7 @@ function starterProbe(bot, site, rot, version) {
       }
     }
   }
-  return { kind: unknown ? 'unknown' : 'none', reads }
+  return { kind: missing.length ? 'unknown' : 'none', reads, missing }
 }
 
 module.exports = { starterProbe }

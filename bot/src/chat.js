@@ -990,14 +990,14 @@ function advanceFleetCastle(bot, ctx, p) {
       if (probe.kind !== 'ready') {
         const why = probe.kind === 'none' ? 'nostarter' : 'unloaded'
         p.cursor.why[why] = (p.cursor.why[why] || 0) + 1
-        if (probe.kind === 'none' && !p.dry) p.dry = { site, rot: result.rot }
+        for (const m of probe.missing) p.cursor.missingChunks.set(`${m.x >> 4},${m.z >> 4}`, new Vec3(m.x, m.y, m.z))
+        if (probe.kind === 'none' && (p.dry ||= []).length < 3) p.dry.push({ site, rot: result.rot })
         return
       }
       anchor = fleet.publish(bot, p.ticket, { site, rot: result.rot, blueprintVersion: p.version })
-    } else if (p.dry && !fleetSiteGuard(ctx, memory.personalSites(bot), p.dry.site, p.dry.rot, p.version) &&
-        !(p.dry.r = castleMod.siteEval(bot, p.dry.site, p.dry.rot, p.version, { strict: true })).why) {
-      const { site, rot, r } = p.dry
-      p.dry = null
+    } else if (p.dry && (p.dry = p.dry.filter(c => !fleetSiteGuard(ctx, memory.personalSites(bot), c.site, c.rot, p.version) &&
+        !(c.r = castleMod.siteEval(bot, c.site, c.rot, p.version, { strict: true })).why)).length) {
+      const { site, rot, r } = p.dry.shift()
       anchor = fleet.publish(bot, p.ticket, { site: { ...site, y: r.y }, rot, blueprintVersion: p.version })
     } else if (p.front && !fleetSiteGuard(ctx, memory.personalSites(bot), p.front.site, p.front.rot, p.version) &&
         !(p.front.r = castleMod.siteEval(bot, p.front.site, p.front.rot, p.version, { strict: true })).why) {
