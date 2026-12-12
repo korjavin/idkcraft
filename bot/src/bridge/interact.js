@@ -192,8 +192,9 @@ function installInteract(bot) {
       const settled = new Promise((resolve) => { done = resolve })
       onUpdate = (_o, n) => {
         if (!sent || !n || !n.position || !same(cell(n.position), dest)) return
-        const wall = heldName.replace(/(torch|banner|sign|head|skull)$/, 'wall_$1')
-        const matches = n.name === heldName || n.name === wall || !bot.registry.blocksByName[heldName]
+        const wall = heldName.replace(/(torch|banner|hanging_sign|sign|head|skull)$/, 'wall_$1')
+        const matches = n.name === heldName || n.name === wall || (heldName === 'bamboo' && n.name === 'bamboo_sapling') ||
+          !bot.registry.blocksByName[heldName]
         if (matches && (!oldBlock || n.type !== oldBlock.type)) done({ placed: n })
         else seen = n
       }
@@ -222,7 +223,7 @@ function installInteract(bot) {
           `Server did not answer the placement at ${fmt(dest)}: timeout`
         throw Object.assign(new Error(why), { code: 'PLACE_UNCONFIRMED' })
       } catch (e) {
-        if (sent && bot.game?.dimension === dimension && e.code !== 'STALE_INTERACTION' && e.name !== 'AbortError') retry.failed(bot, dest)
+        if (sent && bot.game?.dimension === dimension && e.code === 'PLACE_UNCONFIRMED') retry.failed(bot, dest)
         throw e
       } finally {
         clearTimeout(timer)

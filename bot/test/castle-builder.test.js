@@ -126,6 +126,11 @@ function capture() {
 }
 
 describe('castle builder branch (idkcraft-neuc.54)', () => {
+  it('uses the solid lamp when the first stack is a torch, including during water checks', () => {
+    const bot = mockBot(makeWorld(), { items: [{ name: 'torch', count: 1 }, { name: 'glowstone', count: 1 }] })
+    assert.equal(castle.findItem(bot, 'lamp').name, 'glowstone')
+  })
+
   it('skips flooded torches in both selectors, builds the dry torch and solid fill, then retries after drainage', async () => {
     const world = makeWorld()
     paintAll(world)

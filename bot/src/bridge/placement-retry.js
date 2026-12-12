@@ -36,7 +36,11 @@ function record(bot, p, create) {
 function failed(bot, p) {
   const r = record(bot, p, true)
   r.landed = null
-  if (++r.strikes >= 3) r.until = Date.now() + HOLD
+  r.strikes = Math.min(7, r.strikes + 1)
+  if (r.strikes >= 3) {
+    r.until = Date.now() + HOLD * 2 ** (r.strikes - 3)
+    r.expires = r.until + WINDOW
+  }
 }
 
 function landed(bot, p, name) {

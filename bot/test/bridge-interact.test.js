@@ -318,6 +318,10 @@ describe('bridge dig/place (idkcraft-neuc.7)', () => {
     bot.game.dimension = dimension
     t.mock.timers.tick(31000)
     assert.equal(retry.deferred(bot, p, 'oak_planks', 'air'), false)
+    retry.failed(bot, p)
+    t.mock.timers.tick(31000)
+    assert.ok(retry.deferred(bot, p, 'oak_planks', 'air'))
+    t.mock.timers.tick(30000)
     retry.landed(bot, p, 'oak_planks')
     t.mock.timers.tick(31000)
     retry.observe(bot, p, 'oak_planks')

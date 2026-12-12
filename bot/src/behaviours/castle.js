@@ -170,7 +170,7 @@ function findItem(bot, kind, ctx) {
     for (const it of bot.inventory.items() || []) {
       if (!it || typeof it.name !== 'string' || !want(it.name)) continue
       if (!tower && it.name.startsWith('birch_')) return it
-      const score = tower ? materialPreference(kind, it.name) : 0
+      const score = tower || (kind === 'lamp' && typeof bot.buildCells === 'function') ? materialPreference(kind, it.name) : 0
       if (score > best) { any = it; best = score }
     }
   } catch (_) { /* no inventory: no item */ }
@@ -3882,7 +3882,7 @@ function menuWord(bot, ctx, now, measure) {
         // core-3: only a material kind latches — a blocked keep-clear
         // ('air') or moat ('dig') cell keeps { word: 'blocked' }, so a far
         // site reads 'blocked', never a meaningless 'air-none'.
-        const kind = ITEM[r.waiting.kind] ? r.waiting.kind : null
+        const kind = ITEM[r.waiting.kind] && !placementDeferred(bot, r.waiting) ? r.waiting.kind : null
         if (kind) {
           let left = 0
           // Infill run (g0z.15), like the material branch: planks up to the
@@ -4122,6 +4122,11 @@ function progress(bot, st, cells, ctx) {
   const esc = new Set((ctx.enclosedEscapes || []).map((c) => `${c.x},${c.y},${c.z}`))
   // In the stuck window the pathfinder may break laid cells too (guardCastle): re-lay, not damage.
   const mine = ctx.ownBreakUntil > Date.now() ? lost : lost.filter((c) => esc.has(`${c.x},${c.y},${c.z}`))
+  if (!gapAway && typeof bot.buildCells === 'function') {
+    for (const c of lost) {
+      if (retry.tracked(bot, c)) retry.observe(bot, c, nameAt(bot, c))
+    }
+  }
   ownDugRequeue(ctx, st, gapAway ? [] : lost, esc, cells)
   if (mine.length) {
     const k = new Set(mine.map((c) => `${c.x},${c.y},${c.z}`))
