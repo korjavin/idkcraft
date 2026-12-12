@@ -220,7 +220,10 @@ function swing(bot, hostile) {
   // Steps leave food/blocks/pickaxe in hand: a swing is only worth it with the sword.
   const held = bot.heldItem && bot.heldItem.name
   if (!gearPending && !(typeof held === 'string' && held.endsWith('_sword'))) equipGear(bot)
-  bot.lookAt(hostile.position.offset(0, hostile.height * 0.8, 0), true)
+  // The bridge aims asynchronously. Report a failed aim without blocking
+  // this swing or letting the rejected request end the fight reflex.
+  void Promise.resolve(bot.lookAt(hostile.position.offset(0, hostile.height * 0.8, 0), true))
+    .catch((e) => console.log(`fight aim failed: ${(e && e.message) || e}`))
   bot.attack(hostile)
   loot.noteSwing(bot, hostile)
 }
