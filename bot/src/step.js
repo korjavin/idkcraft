@@ -114,14 +114,78 @@ const IDLE_RUN_MS = 30000
 const IDLE_RUN_MOVE = 4 // blocks: water drift is not progress
 const IDLE_RUN_EXEMPT = new Set(['rest', 'stay', 'shelter'])
 function resetIdleRun(ctx) { ctx.idleRun = null }
+// h0lo.79: standing inside a reached goal (prod: castlefetch/gohome 'goal-idle:reached'
+// for minutes). The behaviour gets one tick after arrival to act; still standing
+// in the same reached goal on a later dispatch fails the step so decide re-picks.
+// The short floor covers async arrival ops (door toggle cooldown 2 s, chest open);
+// any ctx.*InFlight op holds the step.
+const REACHED_IDLE_MS = 3000
+function anyInFlight(ctx) {
+  for (const k in ctx) if (k.endsWith('InFlight') && ctx[k]) return true
+  return false
+}
+// Progress signal for stand-in-place work (farm tills/plants/harvests from one
+// stance): an inventory change or a change of the step's phase restarts the
+// window; a step state marked busy (ctx[step].busy) holds outright.
+function workSig(bot, ctx) {
+  let s = ''
+  try { for (const it of bot.inventory.items()) s += `${it.type}:${it.count},` } catch (_) { /* no inventory */ }
+  const st = ctx[ctx.step]
+  return `${s}|${st && typeof st === 'object' ? st.phase || '' : ''}|${nearUpdates(bot)}`
+}
+// Block changes within reach of the bot (till, place, break, harvest), counted
+// by a listener installed once per bot.
+function nearUpdates(bot) {
+  try {
+    if (!bot._nearUpdates && typeof bot.on === 'function') {
+      bot._nearUpdates = { n: 0 }
+      bot.on('blockUpdate', (_old, nb) => {
+        const p = bot.entity && bot.entity.position
+        const q = nb && nb.position
+        if (p && q && Math.abs(p.x - q.x) <= 6 && Math.abs(p.y - q.y) <= 6 && Math.abs(p.z - q.z) <= 6) bot._nearUpdates.n++
+      })
+    }
+    return bot._nearUpdates ? bot._nearUpdates.n : 0
+  } catch (_) { return 0 }
+}
+function stepBusy(ctx) {
+  const st = ctx[ctx.step]
+  return !!(st && typeof st === 'object' && st.busy)
+}
+function reachedGoal(bot, pf, p) {
+  try {
+    const g = pf.goal
+    return !!g && !g.entity && typeof g.isEnd === 'function' && !!g.isEnd({ x: Math.floor(p.x), y: Math.floor(p.y), z: Math.floor(p.z) })
+  } catch (_) { return false }
+}
 function idleRunGuard(bot, ctx, now = Date.now(), onIdle) {
   try {
     const p = bot.entity && bot.entity.position
     const pf = bot.pathfinder
-    const idle = ctx.work && ctx.stepStatus === 'running' && ctx.step && !IDLE_RUN_EXEMPT.has(ctx.step) && p &&
-      pf && pf.goal == null && !(typeof pf.isMoving === 'function' && pf.isMoving()) &&
+    const still = ctx.work && ctx.stepStatus === 'running' && ctx.step && !IDLE_RUN_EXEMPT.has(ctx.step) && p &&
+      pf && !(typeof pf.isMoving === 'function' && pf.isMoving()) &&
       !ctx.idleWhy && !(ctx.step === 'castle' && ctx.castleFlight) && !bot.targetDigBlock && !bot.currentWindow && !bot._build && !bot._mine &&
       !(ctx.recovery && ctx.recovery.action)
+    // castle: its prep/place ops run between ticks in the reached stance (matrix prep rows; h0lo.78 owns it).
+    if (still && ctx.step !== 'castle' && reachedGoal(bot, pf, p)) {
+      resetIdleRun(ctx)
+      if (anyInFlight(ctx) || stepBusy(ctx)) return false
+      const q = ctx.reachedIdle
+      const sig = workSig(bot, ctx)
+      if (!q || q.step !== ctx.step || q.gen !== stepGen(ctx) || q.goal !== pf.goal || q.sig !== sig) {
+        ctx.reachedIdle = { step: ctx.step, gen: stepGen(ctx), goal: pf.goal, since: now, sig }
+        return false
+      }
+      if (now - q.since < REACHED_IDLE_MS) return false
+      ctx.reachedIdle = null
+      console.log(`idle running step=${ctx.step} in reached goal -> failed:goal-reached-idle`)
+      try { pf.setGoal(null) } catch (_) { /* goal clear best-effort */ }
+      ctx.lastGoalKey = ''
+      stepFailed(ctx, 'goal-reached-idle')
+      return true
+    }
+    ctx.reachedIdle = null
+    const idle = still && pf.goal == null
     const r = ctx.idleRun
     if (!idle) { resetIdleRun(ctx); return false }
     if (!r || r.step !== ctx.step || r.gen !== stepGen(ctx) || Math.hypot(p.x - r.x, p.y - r.y, p.z - r.z) > IDLE_RUN_MOVE) {
