@@ -233,7 +233,7 @@ function withContext(bot, ctx, kind, done, total, state, req) {
     const p = numericProgress(ctx, kind, done, total, state)
     if (p) ({ done, total } = p)
     if ('progress' in req.state) req.state.progress = p ? `${done}/${total}` : '0/0'
-    if ('progressPct' in req.state && p?.total > 0) req.state.progressPct = Math.max(0, Math.min(100, Math.round(done / total * 100)))
+    if ('progressPct' in req.state) req.state.progressPct = p?.total > 0 ? Math.max(0, Math.min(100, Math.round(done / total * 100))) : null
     req.state.context = planContext(bot, ctx, kind, done, total, req.state.goal, req.criteria)
     // 8hpy: outcome feedback — the last picks with their result, and the
     // steps held for empty runs, so the chooser never repeats a no-op blindly.

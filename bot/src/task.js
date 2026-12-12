@@ -1895,10 +1895,17 @@ function genericTick(bot, ctx, now = Date.now(), waitOnly = false) {
     // Step-done edge: a finished step (a castlefetch delivery included) is progress.
     const sk = `${ctx.step}|${ctx.stepStatus}`
     if (sk !== g.lastStepKey) {
+      const recorded = ctx.stepFail?.[ctx.step]
+      if (ctx.step && failReason(ctx.stepStatus) !== null) {
+        const at = !g.lastStepKey && recorded?.status === ctx.stepStatus && Number.isFinite(recorded.at) ? recorded.at : Date.now()
+        g.lastFailure = { step: ctx.step, at }
+      }
       g.lastStepKey = sk
-      if (ctx.step && failReason(ctx.stepStatus) !== null) g.lastFailure = { step: ctx.step, at: Date.now() }
       // A done that left the facts text as picked (empty run) is no progress.
-      if (typeof ctx.stepStatus === 'string' && isFinished(ctx.stepStatus) && failReason(ctx.stepStatus) === null && !doneFlat(bot, ctx)) ctx.progressMarks = (ctx.progressMarks || 0) + 1
+      if (isFinished(ctx.stepStatus) && failReason(ctx.stepStatus) === null) {
+        if (g.lastFailure?.step === ctx.step) g.lastFailure = null
+        if (!doneFlat(bot, ctx)) ctx.progressMarks = (ctx.progressMarks || 0) + 1
+      }
     }
     const p = bot.entity && bot.entity.position
     const moved = !!(p && g.anchor && Math.hypot(p.x - g.anchor.x, p.z - g.anchor.z) + Math.abs(p.y - g.anchor.y) > GEN_MOVED)
@@ -1992,9 +1999,12 @@ function genericOptions(bot, ctx, g, loop) {
   const extra = stallExtras(bot, ctx, genericKind(ctx), undefined, undefined, g, loop)
   // Both the offer and consume-time validation use this table. Keep source
   // and alternate work options available while a failed step cools down.
-  const now = Date.now()
   const offered = loop ? extra.concat(opts) : opts.concat(extra)
+  if (!ctx.stepFail && !g?.lastFailure) return offered
+  const now = Date.now()
+  const completed = isFinished(ctx.stepStatus) && failReason(ctx.stepStatus) === null ? ctx.step : null
   return offered.filter((o) => {
+    if (o.id === completed) return true
     const fail = ctx.stepFail?.[o.id]
     const recorded = failReason(fail?.status) !== null ? fail.at : undefined
     const observed = g?.lastFailure?.step === o.id ? g.lastFailure.at : undefined
