@@ -213,11 +213,9 @@ function bringDeny(bot, block, ctx, name) {
   return d
 }
 
-// Same-block test (8gc): the pickup counts only once the body stands in
-// the death-spot block — the GoalBlock arrival cell (the pathfinder
-// floors both sides). A 3D sphere would count drops a block below from
-// the rim (revmux 01 core-1): the server picks up ±1 across but only
-// ~0.5 down.
+// Same-block test (8gc): walk onto uncollected drops before finishing
+// the pickup attempt. A 3D sphere would accept the rim above the drops,
+// where the server's pickup box extends only about half a block down.
 function sameCell(bp, dp) {
   try {
     return Math.floor(bp.x) === Math.floor(dp.x) &&
@@ -1111,39 +1109,44 @@ function killFood(bot, ctx, o, bp) {
 }
 
 function pickupFood(bot, ctx, o, bp, grounded) {
-  const dp = o.dropPos
-  if (!dp) { o.animal = null; o.phase = 'find'; return }
-  const key = `bring-food-pickup:${Math.round(dp.x)},${Math.round(dp.y)},${Math.round(dp.z)}`
-  if (key !== ctx.lastGoalKey) {
-    // GoalBlock, not GoalNear (8gc): Near(1) stops satisfied at the node
-    // boundary, up to ~2 from the drops, and the old d<=2 gate then
-    // counted a pack the bot never walked onto — wool stayed behind.
-    issueGoal(bot, ctx, new goals.GoalBlock(dp.x, dp.y, dp.z), key, false)
-    o.stalls = 0
-    o.lastBotPos = { x: bp.x, y: bp.y, z: bp.z }
-    return
-  }
-  if (!sameCell(bp, dp)) {
-    if (progressed(bp, o.lastBotPos, grounded)) {
+  const wool = o.kind === 'wool'
+  const best = wool && !o.color ? woolMod.topWoolColor(bot, o.deadColors) : null
+  const drop = wool && o.color ? `${o.color}_wool` : (best?.name || o.drop)
+  const woolHave = wool && o.color ? countDrop(bot, drop) : (best?.count || 0)
+  const woolReady = wool && woolHave >= o.want
+  if (woolReady) {
+    // Wool can land away from the sheep's old cell. The live pack already
+    // satisfies the order, so release the walk and hand it back.
+    clearGoal(bot, ctx)
+  } else {
+    const dp = o.dropPos
+    if (!dp) { o.animal = null; o.phase = 'find'; return }
+    const key = `bring-food-pickup:${Math.round(dp.x)},${Math.round(dp.y)},${Math.round(dp.z)}`
+    if (key !== ctx.lastGoalKey) {
+      // GoalBlock reaches the drop cell itself (8gc).
+      issueGoal(bot, ctx, new goals.GoalBlock(dp.x, dp.y, dp.z), key, false)
       o.stalls = 0
       o.lastBotPos = { x: bp.x, y: bp.y, z: bp.z }
-    } else if (++o.stalls >= WALK_STALL_TICKS) {
-      refuse(bot, ctx, `could not pick up ${o.drop}`)
+      return
     }
-    return
+    if (!sameCell(bp, dp)) {
+      if (progressed(bp, o.lastBotPos, grounded)) {
+        o.stalls = 0
+        o.lastBotPos = { x: bp.x, y: bp.y, z: bp.z }
+      } else if (++o.stalls >= WALK_STALL_TICKS) {
+        if (wool) {
+          const line = `pickup blocked: ${woolHave}/${o.want} ${o.name || 'wool'}`
+          refuse(bot, ctx, line)
+        } else refuse(bot, ctx, `could not pick up ${o.drop}`)
+      }
+      return
+    }
   }
-  // Walked over the drops: the inventory count is the truth. Wool with
-  // no ordered color tosses the best color in the pack (re-derived each
-  // pickup, so a gray first sheep never locks out white ones later). A bed
-  // sub-order (did.4) locks the first pickup instead: the bed needs three
-  // of one colour, so the hunt narrows from here on. After a lock release
-  // the argmax hides stranded colours, so the re-lock lands live.
-  if ((o.kind || 'block') === 'wool' && !o.color) {
-    const t = woolMod.topWoolColor(bot, o.deadColors)
-    if (t) o.drop = t.name
-  }
+  // Generic wool tosses the best available colour. A bed suborder locks
+  // its pickup to one colour and keeps that lock while collecting more.
+  o.drop = drop
   if (o.lockColor && !o.color && o.drop) o.color = woolMod.dropColor(o.drop)
-  o.have = countDrop(bot, o.drop)
+  o.have = wool ? woolHave : countDrop(bot, drop)
   if (o.have >= o.want) {
     if (o.subFor) {
       itemMod.resumeSub(bot, ctx, o)

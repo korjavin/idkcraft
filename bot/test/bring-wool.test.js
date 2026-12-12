@@ -329,6 +329,76 @@ describe("'bring me wool' (idkcraft-did.3)", () => {
     assert.ok(bot.lines.some((l) => l === 'here is 1 white_wool'), `lines: ${bot.lines}`)
   })
 
+  async function startShearedPickup(ask) {
+    const bot = mockBot({ items: [{ name: 'shears', count: 1 }], playerPos: pos(30, 64, 0), animals: [sheep(11, 10, 0)] })
+    bot.entity.position = pos(8.3, 64, 0)
+    handleChat(bot, tickerFor(bot), 'P', ask)
+    const ctx = bot._tickerCtx
+    const order = ctx.bring
+    for (let i = 0; i < 6 && order.phase !== 'pickup'; i++) {
+      await bring(bot, ctx)
+      await flush()
+    }
+    assert.equal(order.phase, 'pickup')
+    assert.deepEqual(bot.useOnCalls, [11])
+    assert.equal(bot.entities[11].isValid, true)
+    await bring(bot, ctx) // still short: issue the walk to the old sheep cell
+    assert.equal(bot.pathfinder.goal.constructor.name, 'GoalBlock')
+    return { bot, ctx, order }
+  }
+
+  it('v2 delivers wool already collected off the old sheep cell', async (t) => {
+    const previousBody = process.env.BOT_BODY
+    process.env.BOT_BODY = 'baritone'
+    t.after(() => {
+      if (previousBody === undefined) delete process.env.BOT_BODY
+      else process.env.BOT_BODY = previousBody
+    })
+    const { bot, ctx, order } = await startShearedPickup('bring me wool 1')
+    bot._drops[0].x = bot.entity.position.x // the drop arrived beside the body
+    bot._drops[0].count = 1
+    collectDrops(bot)
+    for (let i = 0; i < 12; i++) await bring(bot, ctx)
+    assert.equal(ctx.bring, order)
+    assert.equal(order.phase, 'return')
+    assert.equal(order.drop, 'white_wool')
+    assert.match(ctx.lastGoalKey, /^bring-return:/)
+    const received = []
+    bot.toss = async (id, _meta, count) => {
+      const item = bot._items.find((it) => ITEMS[it.name] === id)
+      item.count -= count
+      received.push({ name: item.name, count })
+    }
+    bot.entity.position = bot.players.P.entity.position
+    await bring(bot, ctx)
+    await flush()
+    assert.equal(ctx.bring, null)
+    assert.deepEqual(received, [{ name: 'white_wool', count: 1 }])
+    assert.ok(bot.lines.includes('attempted to toss 1 white_wool'))
+  })
+
+  for (const [label, ask, item] of [
+    ['no gain', 'bring me wool 1', null],
+    ['partial stock', 'bring me wool 2', { name: 'white_wool', count: 1 }],
+    ['wrong colour', 'bring me white wool 1', { name: 'gray_wool', count: 1 }],
+  ]) {
+    it(`keeps walking toward wool drops with ${label}`, async () => {
+      const { bot, ctx, order } = await startShearedPickup(ask)
+      const pickupGoal = bot.pathfinder.goal
+      if (item) bot._items.push(item)
+      for (let i = 0; i < 3; i++) await bring(bot, ctx)
+      assert.equal(ctx.bring, order)
+      assert.equal(order.phase, 'pickup')
+      assert.equal(bot.pathfinder.goal, pickupGoal)
+      assert.equal(bot._drops.length, 1)
+      if (!item) {
+        for (let i = 0; i < 10 && ctx.bring; i++) await bring(bot, ctx)
+        assert.equal(ctx.bring, null)
+        assert.equal(bot.lines.at(-1), 'pickup blocked: 0/1 wool')
+      }
+    })
+  }
+
   it('a sheared sheep is skipped for the next one', async () => {
     const bot = mockBot({ playerPos: pos(30, 64, 0), animals: [sheep(11, 5, 0x10), sheep(12, 10, 0x00)] })
     handleChat(bot, tickerFor(bot), 'P', 'bring me wool 1')
