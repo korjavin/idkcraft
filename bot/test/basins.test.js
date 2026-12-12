@@ -79,13 +79,26 @@ test('unloaded column next to a pit skips it', () => {
 function bot(read) {
   return { game: { dimension: 'overworld' }, blockAt: (p) => { const n = read(p.x, p.y, p.z); return n == null ? null : { name: n } } }
 }
+// One full scan: the slices of a job, as the tick would run them.
+function run(b, ctx, now) {
+  basins.feed(b, ctx, now, Infinity)
+  for (let i = 0; i < 10 && ctx._basins && ctx._basins.job; i++) basins.feed(b, ctx, now, Infinity)
+}
+
+test('loaded centre with an unloaded perimeter terminates and adds nothing', () => {
+  const ctx = { home: { site: { x: 0, y: 64, z: 0 } } }
+  const orig = console.log
+  console.log = () => {}
+  try { run(bot(world(pit(1, 3), new Map(), (x, z) => Math.max(Math.abs(x), Math.abs(z)) > 10)), ctx, 0) } finally { console.log = orig }
+  assert.equal((ctx.scars || []).length, 0)
+})
 
 test('feeder: castle moat cells are skipped (plan)', () => {
   const ctx = { castle: { site: { x: 2, y: 64, z: 2 }, rot: 0 } }
   const logs = []
   const orig = console.log
   console.log = (s) => logs.push(s)
-  try { basins.feed(bot(world(pit(1, 3))), ctx, 0, Infinity) } finally { console.log = orig }
+  try { run(bot(world(pit(1, 3))), ctx, 0) } finally { console.log = orig }
   assert.equal((ctx.scars || []).length, 0)
   assert.ok(logs.some((l) => /basin skip why=plan/.test(l)))
 })
@@ -96,15 +109,15 @@ test('feeder: home pit enters the ledger once, cadence and unloaded respected', 
   const orig = console.log
   console.log = () => {}
   try {
-    basins.feed(bot(read), ctx, 0, Infinity)
+    run(bot(read), ctx, 0)
     assert.equal(ctx.scars.length, 27)
     assert.ok(ctx.scars.every((e) => e.cause === 'basin' && e.name === 'grass_block'))
-    basins.feed(bot(read), ctx, 1000, Infinity) // inside the 30-min window: no scan
+    run(bot(read), ctx, 1000) // inside the 30-min window: no scan
     ctx._basins.last = {}
-    basins.feed(bot(read), ctx, basins.EVERY_MS + 1, Infinity) // rescan: no duplicates
+    run(bot(read), ctx, basins.EVERY_MS + 1) // rescan: no duplicates
     assert.equal(ctx.scars.length, 27)
     const dark = { home: ctx.home } // the same pit beside an unloaded strip
-    basins.feed(bot((x, y, z) => (x === 42 ? null : read(x, y, z))), dark, 0, Infinity)
+    run(bot((x, y, z) => (x === 42 ? null : read(x, y, z))), dark, 0)
     assert.equal((dark.scars || []).length, 0)
   } finally { console.log = orig }
 })
