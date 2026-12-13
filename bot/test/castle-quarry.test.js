@@ -1020,7 +1020,8 @@ function idleQuarry(t, wide = true) {
   } }
 }
 
-test('stale fleet prep equip yields to a guarded supply trip and returns with stone', async t => {
+for (const sliced of [false, true]) test('stale fleet prep equip yields to a guarded supply trip and returns with stone' +
+  (sliced ? ' (multiple scout slices)' : ' (single scout slice)'), async t => {
   const f = idleQuarry(t)
   const { bot, ctx } = f
   f.items.push({ name: 'stone_sword', count: 1 })
@@ -1028,7 +1029,21 @@ test('stale fleet prep equip yields to a guarded supply trip and returns with st
   require('../src/behaviours/equip')(bot, ctx)
   assert.equal(f.native.length, 0)
   assert.equal(ctx.stepStatus, 'done')
-  assert.equal((await f.dispatch()).action, 'castlefetch')
+  // The scout has 8 ms per tick. Exercise both schedules independently of host load.
+  let ms = 0
+  const clock = t.mock.method(performance, 'now', () => (ms += sliced ? 2 : 0.1))
+  let decision = await f.dispatch()
+  if (sliced) {
+    assert.equal(decision.action, 'castle')
+    for (let i = 0; i < 15 && decision.action === 'castle'; i++) {
+      assert.equal(ctx.stepPick.why, 'prep-blocked')
+      assert.equal(f.goals.length, 0)
+      assert.equal(f.cuts.length, 0)
+      decision = await f.dispatch(1000)
+    }
+  }
+  clock.mock.restore()
+  assert.equal(decision.action, 'castlefetch')
   assert.equal(ctx.stepPick.source, 'fleet-prep-supply')
   for (let i = 0; i < 250 && !isFinished(ctx.stepStatus); i++) await f.dispatch(50)
   assert.equal(ctx.stepStatus, 'done')
