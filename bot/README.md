@@ -243,15 +243,13 @@ see the full table and verdicts in the idkcraft-872.3 PR body.
 
 #### Demolishing ruins
 
-Stand where you want the center and tell the main Mineflayer bot `demolish 4` while it can see you. Set `OWNER_USERNAME` to restrict destructive orders. Radius must be an integer from 4 to 64. **Everything in the square from your feet level through the world ceiling is a target**, including unrelated builds, trees and terrain. Radius 4 covers 9×9 blocks and 64 covers 129×129. The bot freezes the square when it accepts the order, even if you leave. The supporting layer, holes and trenches below your feet stay untouched. Demolition never runs `flat`.
+Stand where you want the center and tell the Baritone bot (`bot2`) `demolish 4` while it can see you. Set `OWNER_USERNAME` to restrict destructive orders. Radius must be an integer from 4 to 64. **Everything in the square from your feet level through the world ceiling is a target**, including unrelated builds, trees and terrain. Radius 4 covers 9×9 blocks and 64 covers 129×129. The bot freezes the square when it accepts the order, even if you leave. The supporting layer, holes and trenches below your feet stay untouched. Demolition never runs `flat`.
 
 The bot evacuates containers and collects drops. It reuses accessible chests within 10 blocks outside the whole square and can place or craft more. Supply tools, inventory space and spare plain chests or wood. Use `status` for current counts and storage coordinates and `stop` to cancel. Check the final removal and deposit counts and any blocker before leaving. Missing supplies, inaccessible drops or unloaded blocks can leave work unfinished. Resolve the cause and issue a new order from the original center and height.
 
 For optional repairs, stand at the intended surface and say `patch 4` (radius 1–64). This separate solo order uses dirt for small, dry, enclosed holes up to 3×3 and two blocks deep. It skips trenches and holes touching the survey boundary.
 
-**Swarm setup.** The root Compose file currently comments out the main `bot` service. Enable that Mineflayer service for demolition. Baritone `bot2` cannot lead it. Leave `BOT_SWARM_N` empty for solo work or set it to the total including the main bot. All helpers need the same `bot-memory` volume as the main bot and must recognize its username. Only the main bot reports the combined result after all strips have been checked again.
-
-A missing helper or a 30-second heartbeat gap during combat or safety pauses can end the job as incomplete. A crash or stalled chest or dig operation can leave `/app/memory/.demolish-<main>.lock` behind and cause repeated coordination failures. **Shut down the main bot and every helper first** and confirm no process still holds the lock. Only then remove that empty lock directory from the shared volume with `rmdir`, restart the bots and reissue the order.
+Production `bot2` works solo (`BOT_SWARM_I=-1`) even when swarm settings are present. Leave the retired Mineflayer service disabled. Both commands work without helpers.
 
 ### Autonomy & chat commands
 
