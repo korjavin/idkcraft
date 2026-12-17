@@ -29,7 +29,7 @@ function start(bot, ctx, site, tile = swarmTile()) {
   const edge = k => site.minX + Math.ceil(k * width / size)
   const job = start(bot, Object.freeze({ ...site, minX: edge(i), maxX: edge(i + 1) - 1 }))
   const line = ['swarm demolish', site.id, site.cx, site.minY, site.cz, site.radius, site.dimension, site.maxY, n].join(' ')
-  job.team = { base, i, size, site, line, since: Date.now(), phase: -1 }
+  job.team = { current, stop, acquire, base, i, size, site, line, since: Date.now(), phase: -1 }
   if (!i) {
     fs.mkdirSync(path.dirname(base), { recursive: true })
     publish(job)

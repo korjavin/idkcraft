@@ -1106,6 +1106,15 @@
     ],
     "owner": "src/behaviours/deliver.js"
   },
+  "demolish": {
+    "writers": [
+      "src/behaviours/demolish.js",
+      "src/demolition-swarm.js",
+      "src/index.js",
+      "src/orders.js"
+    ],
+    "owner": "src/behaviours/demolish.js"
+  },
   "digInFlight": {
     "writers": [
       "src/behaviours/bring.js",
@@ -1347,6 +1356,7 @@
   "flat": {
     "writers": [
       "src/behaviours/flat.js",
+      "src/demolition-swarm.js",
       "src/index.js",
       "src/orders.js"
     ],
@@ -2223,10 +2233,19 @@
     ],
     "owner": "src/behaviours/util.js"
   },
+  "patch": {
+    "writers": [
+      "src/behaviours/patch.js",
+      "src/orders.js"
+    ],
+    "owner": "src/behaviours/patch.js"
+  },
   "paused": {
     "writers": [
       "src/behaviours/flat.js",
+      "src/behaviours/patch.js",
       "src/chat.js",
+      "src/demolition-swarm.js",
       "src/index.js",
       "src/orders.js"
     ],
@@ -2480,6 +2499,7 @@
   "resumeWork": {
     "writers": [
       "src/chat.js",
+      "src/demolition-swarm.js",
       "src/index.js",
       "src/orders.js"
     ],
@@ -2899,6 +2919,7 @@
   "unseenTicks": {
     "writers": [
       "src/chat.js",
+      "src/demolition-swarm.js",
       "src/index.js",
       "src/orders.js"
     ],
@@ -2906,6 +2927,7 @@
   },
   "work": {
     "writers": [
+      "src/behaviours/patch.js",
       "src/index.js",
       "src/orders.js"
     ],

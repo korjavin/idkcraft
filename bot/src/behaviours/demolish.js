@@ -4,7 +4,6 @@ const Vec3 = require('vec3')
 const { goals } = require('mineflayer-pathfinder')
 const { claimBody } = require('../body')
 const { scanBatch } = require('../demolition')
-const swarm = require('../demolition-swarm')
 const { evacuate, isContainer } = require('../demolition-evacuation')
 const { unload } = require('../demolition-storage')
 const { freeSlots } = require('../loot')
@@ -41,7 +40,7 @@ function pause(bot, ctx) {
 function cancel(bot, ctx) {
   const job = ctx.demolish
   if (!job) return
-  swarm.stop(job, bot)
+  job.team?.stop(job, bot)
   ctx.demolish = null
   release(bot, ctx, job)
   if (job.digging) bot.stopDigging?.()
@@ -53,7 +52,7 @@ async function tick(bot, ctx) {
   if (!job) return
   const area = job.area
   const site = job.team?.site || area
-  const active = () => ctx.demolish === job && bot.game.dimension === area.dimension && swarm.current(job)
+  const active = () => ctx.demolish === job && bot.game.dimension === area.dimension && (!job.team || job.team.current(job))
   const finish = reason => {
     if (ctx.demolish !== job) return
     release(bot, ctx, job)
@@ -102,14 +101,14 @@ async function tick(bot, ctx) {
     const recovered = items.find(i => total.get(key(i)) > (job.initial.get(key(i)) || 0))
     const full = freeSlots(bot) < 2 || bot.inventory.emptySlotCount() < 2
     if (job.evacuation.cargo) {
-      if (!swarm.acquire(job)) return
+      if (job.team && !job.team.acquire(job)) return
       return record(await evacuate(bot, ctx, site, job.queue[0].position, job.evacuation, controls))
     }
     if (full || (job.sweep && recovered)) {
       const item = recovered || items.find(i => i.stackSize > 1 && !['chest', 'crafting_table'].includes(i.name))
       if (!item) return finish('inventory-full')
       const count = recovered ? Math.min(item.count, total.get(key(item)) - (job.initial.get(key(item)) || 0)) : item.count
-      if (!swarm.acquire(job)) return
+      if (job.team && !job.team.acquire(job)) return
       const result = await unload(bot, ctx, site, { ...item, count }, controls)
       return record(result)
     }
@@ -205,7 +204,7 @@ async function tick(bot, ctx) {
     if (!valid()) return finish('target-changed')
     const harvest = () => !block.harvestTools || !!block.harvestTools[bot.heldItem?.type]
     if (!harvest()) return finish('need-tool')
-    if (isContainer(block.name) && !swarm.acquire(job)) return
+    if (isContainer(block.name) && job.team && !job.team.acquire(job)) return
     const result = await evacuate(bot, ctx, site, p, job.evacuation, controls)
     if (!result.ready) return record(result)
     if (!valid() || !harvest()) return finish('target-changed')

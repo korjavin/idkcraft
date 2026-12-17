@@ -752,12 +752,12 @@ function handleChat(bot, ticker, username, message, senderUuid) {
       if (!ownerOk) return
       bot.chat('try: find me iron')
     } else if (msg === 'demolish' || msg.startsWith('demolish ')) {
-      if (!ownerOk || peerBot || process.env.BOT_BODY === 'baritone') return
+      if (!ownerOk || peerBot) return
       const m = msg.match(/^demolish (\d+)$/)
       if (!m) bot.chat('try: demolish 8')
       else if (ticker?.setDemolish) bot.chat(ticker.setDemolish({ radius: Number(m[1]), by: playerName }))
     } else if (msg === 'patch' || msg.startsWith('patch ')) {
-      if (!ownerOk) return
+      if (!ownerOk || peerBot) return
       const m = msg.match(/^patch (\d+)$/)
       if (!m) bot.chat('try: patch 8')
       else if (ticker?.setPatch) bot.chat(ticker.setPatch({ radius: Number(m[1]), by: playerName }))
