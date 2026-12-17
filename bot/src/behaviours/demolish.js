@@ -19,6 +19,7 @@ function counts(bot) {
 
 function start(bot, area) {
   return { area, initial: counts(bot), removed: 0, deposited: 0, chests: [], evacuation: {},
+    oldDrops: new Set(Object.keys(bot.entities || {}).filter(id => bot.entities[id]?.name === 'item')),
     queue: [], next: 0, scaffolds: new Map(), steps: new Set() }
 }
 
@@ -46,6 +47,7 @@ async function tick(bot, ctx) {
   const finish = reason => {
     if (ctx.demolish !== job) return
     release(bot, ctx, job)
+    if (job.steps.size && !reason.includes('step-remains')) reason = (reason === 'done' ? 'incomplete' : reason) + '-step-remains'
     return { reason, removed: job.removed, deposited: job.deposited, chests: job.chests }
   }
   if (!active()) return finish('dimension-changed')
@@ -90,16 +92,20 @@ async function tick(bot, ctx) {
       const item = recovered || items.find(i => i.stackSize > 1 && !['chest', 'crafting_table'].includes(i.name))
       if (!item) return finish('inventory-full')
       const count = recovered ? Math.min(item.count, total.get(key(item)) - (job.initial.get(key(item)) || 0)) : item.count
-      return record(await unload(bot, ctx, area, { ...item, count }, controls))
+      const result = await unload(bot, ctx, area, { ...item, count }, controls)
+      // Stock banked to free a slot no longer masks subsequent pickups of the same type.
+      if (!recovered && result.deposited) job.initial.set(key(item), total.get(key(item)) - result.deposited)
+      return record(result)
     }
-    const drop = Object.values(bot.entities || {}).find(e => {
+    const drop = Object.entries(bot.entities || {}).find(([id, e]) => {
       if (e?.name !== 'item' || e.isValid === false || !e.position) return false
       const p = e.position.floored()
       return p.x >= area.minX && p.x <= area.maxX && p.z >= area.minZ && p.z <= area.maxZ &&
-        p.y >= area.minY && p.y <= area.maxY
-    })
+        (p.y >= area.minY || !job.oldDrops.has(id)) && p.y <= area.maxY
+    })?.[1]
     if (drop) {
       const p = drop.position.floored()
+      if (p.y < area.minY) return finish('drop-in-trench')
       if (bot.blockAt(p.offset(0, -1, 0))?.boundingBox === 'block') {
         if (!move(p, true)) return finish('pickup-unreachable')
       } else if (job.sweep) return finish('unsupported-drop')
