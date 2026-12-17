@@ -258,7 +258,7 @@ for (const solo of [true, false]) test('stop and blocked restart via chat: ' + (
     if (!solo) await helper.tick()
     await main.tick()
   }
-  assert.match(main.lines.at(-1), solo ? /demolition unbreakable:/ : /demolition incomplete-unbreakable:/)
+  assert.match(main.lines.at(-1), solo ? /demolition partial: .*1 left .*blocked at \(2, 64, 0\)/ : /demolition incomplete-partial: .*1 left/)
   assert.equal(blocks.size, 1)
   assert.deepEqual(helper.lines, [])
 })

@@ -113,6 +113,7 @@ function summary(entries, reason) {
     blocker: failed?.blocker && new Vec3(failed.blocker.x, failed.blocker.y, failed.blocker.z),
     removed: results.reduce((n, r) => n + r.removed, 0),
     deposited: results.reduce((n, r) => n + r.deposited, 0),
+    left: results.reduce((n, r) => n + (r.left || 0), 0),
     chests: [...new Set(results.flatMap(r => r.chests))],
   }
 }
