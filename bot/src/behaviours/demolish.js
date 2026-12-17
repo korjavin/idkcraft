@@ -82,6 +82,12 @@ async function tick(bot, ctx) {
   }
   const controls = { active, move }
   function record(result) {
+    const total = counts(bot)
+    // A spare chest or crafting supplies spent expanding storage must not
+    // mask a later pickup of the same item from the ruins.
+    for (const [id, count] of job.initial) {
+      if ((total.get(id) || 0) < count) job.initial.set(id, total.get(id) || 0)
+    }
     if (result.deposited) {
       job.deposited += result.deposited
       if (!job.chests.includes(String(result.position))) job.chests.push(String(result.position))
@@ -105,8 +111,6 @@ async function tick(bot, ctx) {
       const count = recovered ? Math.min(item.count, total.get(key(item)) - (job.initial.get(key(item)) || 0)) : item.count
       if (!swarm.acquire(job)) return
       const result = await unload(bot, ctx, site, { ...item, count }, controls)
-      // Stock banked to free a slot no longer masks subsequent pickups of the same type.
-      if (!recovered && result.deposited) job.initial.set(key(item), total.get(key(item)) - result.deposited)
       return record(result)
     }
     const drop = Object.entries(bot.entities || {}).find(([id, e]) => {

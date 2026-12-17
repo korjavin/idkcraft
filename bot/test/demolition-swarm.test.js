@@ -10,7 +10,7 @@ const { createTicker, handleChat } = require('../src/index')
 const swarm = require('../src/demolition-swarm')
 const { createJob, scanBatch } = require('../src/demolition')
 
-function pair(t) {
+function pair(t, solo = false, setup) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'demo-'))
   const prev = { ...process.env }
   t.after(() => {
@@ -18,7 +18,7 @@ function pair(t) {
     for (const key of Object.keys(process.env)) if (!(key in prev)) delete process.env[key]
     Object.assign(process.env, prev)
   })
-  Object.assign(process.env, { BOT_SWARM_N: '2', BOT_PEER_USERNAME: 'Main', BOT_MEMORY_FILE: path.join(dir, 'bot.json') })
+  Object.assign(process.env, { BOT_SWARM_N: solo ? '' : '2', BOT_PEER_USERNAME: 'Main', BOT_MEMORY_FILE: path.join(dir, 'bot.json') })
   const blocks = new Map()
   function player(i) {
     const select = () => { process.env.BOT_SWARM_I = String(i) }
@@ -38,9 +38,10 @@ function pair(t) {
     return { say, bot, lines, ctx: bot._tickerCtx, tick: () => { select(); return ticker.tick() } }
   }
   const main = player(0), helper = player(1)
+  setup?.(main, helper, blocks)
   main.say('demolish 4')
   const line = main.lines.find(l => l.startsWith('swarm demolish '))
-  assert.ok(line && line.length < 230)
+  if (!solo) assert.ok(line && line.length < 230)
   return { main, helper, line, blocks }
 }
 
@@ -157,4 +158,107 @@ test('a seam double chest has one opener at a time, two disjoint digs, one verif
   assert.deepEqual(digs.sort(), [[0, 0], [1, 1]])
   assert.deepEqual(helper.lines, [])
   assert.equal(main.lines.filter(l => l.startsWith('demolition done: 2 removed')).length, 1)
+})
+
+for (const solo of [true, false]) test('ruined castle via chat with overflow and trench: ' + (solo ? 'solo' : 'swarm'), async t => {
+  const full = new Vec3(5, 64, 0)
+  const source = new Vec3(3, 64, 0)
+  const outside = new Vec3(-5, 64, 0)
+  const item = (name, count = 1) => ({ name, count, type: ['chest', 'diamond', 'stone_bricks', 'scaffolding'].indexOf(name), stackSize: 64 })
+  const cargo = [item('diamond', 13), ...Array(26).fill(null)]
+  const storage = new Map([[full, Array.from({ length: 27 }, () => item('diamond', 64))]])
+  const { main, helper, line, blocks } = pair(t, solo, (main, helper, blocks) => {
+    function put(position, name) {
+      blocks.set(String(position), { position, name, boundingBox: 'block' })
+    }
+    put(source, 'chest')
+    put(full, 'chest')
+    put(outside, 'glass')
+    put(new Vec3(-1, 64, 0), 'stone_bricks')
+    put(new Vec3(-1, 65, 0), 'scaffolding')
+    for (const { bot } of [main, helper]) {
+      const pack = [item('chest')]
+      bot.inventory.items = () => pack.filter(i => i.count)
+      bot.registry.blocksByName.chest = { id: 1 }
+      bot.findBlocks = () => [source, ...storage.keys()]
+      bot.entities = {}
+      const lookup = bot.blockAt
+      bot.blockAt = p => p.y === 63 && p.z !== 3 ? { position: p, name: 'dirt', boundingBox: 'block' } : lookup(p)
+      bot.equip = async i => { bot.heldItem = i }
+      bot.placeBlock = async (block, face) => {
+        const p = block.position.plus(face)
+        bot.heldItem.count--
+        put(p, 'chest')
+        storage.set(p, Array(27).fill(null))
+      }
+      bot.openChest = async ({ position }) => {
+        const slots = position.equals(source) ? cargo : storage.get(position)
+        return { slots, inventoryStart: 27, close() {},
+          withdraw() { pack.push(slots[0]); slots[0] = null },
+          deposit(type, meta, count) {
+            const stack = pack.find(i => i.type === type && i.count >= count)
+            const slot = slots.indexOf(null)
+            assert.ok(slot >= 0)
+            slots[slot] = { ...stack, count }
+            stack.count -= count
+          } }
+      }
+      bot.dig = async ({ position, name }) => {
+        if (position.equals(source)) assert.equal(cargo[0], null)
+        assert.ok(blocks.delete(String(position)))
+        bot.entities.drop = { name: 'item', position: new Vec3(position.x, 64, position.z), stack: item(name) }
+      }
+      bot.advance = () => {
+        const goal = bot.pathfinder.goal
+        if (!goal) return
+        bot.entity.position = new Vec3(goal.x, goal.y, goal.z)
+        const drop = bot.entities.drop
+        if (drop?.position.equals(bot.entity.position)) {
+          pack.push(drop.stack)
+          delete bot.entities.drop
+        }
+      }
+    }
+  })
+  if (!solo) helper.say(line, 'Main')
+  for (let n = 0; n < 80 && main.ctx.demolish; n++) {
+    for (const p of solo ? [main] : [helper, main]) {
+      if (!p.ctx.demolish) continue
+      p.ctx.demolish.settle = 0
+      await p.tick()
+      p.bot.advance()
+    }
+  }
+  assert.match(main.lines.at(-1), /demolition done: 3 removed, 16 deposited/)
+  assert.deepEqual(helper.lines, [])
+  assert.equal(storage.size, 2)
+  const [spot, contents] = [...storage][1]
+  assert.ok(Math.max(Math.abs(spot.x), Math.abs(spot.z)) > 4 && Math.max(Math.abs(spot.x), Math.abs(spot.z)) <= 14)
+  assert.ok(main.lines.at(-1).includes(String(spot)))
+  assert.deepEqual(Object.fromEntries(contents.filter(Boolean).map(i => [i.name, i.count])),
+    { diamond: 13, chest: 1, stone_bricks: 1, scaffolding: 1 })
+  assert.equal(blocks.size, 3)
+  assert.equal(main.bot.blockAt(outside).name, 'glass')
+  assert.equal(main.bot.blockAt(new Vec3(0, 63, 3)).name, 'air')
+  assert.equal(main.bot.blockAt(new Vec3(0, 63, 0)).name, 'dirt')
+})
+
+for (const solo of [true, false]) test('stop and blocked restart via chat: ' + (solo ? 'solo' : 'swarm'), async t => {
+  const { main, helper, line, blocks } = pair(t, solo)
+  const position = new Vec3(2, 64, 0)
+  blocks.set(String(position), { position, name: 'bedrock', diggable: false })
+  if (!solo) helper.say(line, 'Main')
+  main.say('stop')
+  if (!solo) await helper.tick()
+  assert.ok(!main.ctx.demolish && !helper.ctx.demolish)
+  assert.ok(!main.lines.some(l => l.startsWith('demolition done')))
+  main.say('demolish 4')
+  if (!solo) helper.say(main.lines.filter(l => l.startsWith('swarm demolish ')).at(-1), 'Main')
+  for (let n = 0; n < 10 && main.ctx.demolish; n++) {
+    if (!solo) await helper.tick()
+    await main.tick()
+  }
+  assert.match(main.lines.at(-1), solo ? /demolition unbreakable:/ : /demolition incomplete-unbreakable:/)
+  assert.equal(blocks.size, 1)
+  assert.deepEqual(helper.lines, [])
 })
