@@ -49,7 +49,7 @@ Because Nintendo Switch restricts direct IP entry and disables LAN broadcast dis
 
 ## Bots
 
-- **Baritone fleet (`bot2`..`bot5` + `body2`..`body5`, `BOT_BODY=baritone`):** Node brain driving a Baritone pilot over an internal bridge. Off unless `BOT2_USERNAME` (or `BOT3_USERNAME`..`BOT5_USERNAME`) is set. A separate `baritone` worker container is optional (`WORKER_NAME`). Legacy Mineflayer `bot` and `swarm1`..`swarm32` Compose services have been removed (`idkcraft-4s5f.1`).
+- **Baritone fleet (`bot2`..`bot5` + `body2`..`body5`, `BOT_BODY=baritone`):** Node brain driving a Baritone pilot over an internal bridge. Off unless `BOT2_USERNAME` (or `BOT3_USERNAME`..`BOT5_USERNAME`) is set. A separate `baritone` worker container is optional (`WORKER_NAME`). Legacy Mineflayer `bot` and `swarm1`..`swarm32` Compose services have been removed (`idkcraft-4s5f.1`; on an existing stack, run `docker compose up -d --remove-orphans` or enable Portainer's **Prune services** once to stop any leftover `unless-stopped` helper containers while preserving named volumes).
 - **Work-mode goals** (nobody followed): night shelter, craft, equip, build the house, gather wood, deliver, forage, explore, rest, plus the castle project, `flat` (level ground), and stockpile. `fight` always preempts.
 - **Chat commands:** plain text, no leading slash (T on Java, D-pad Right on Switch). Common ones: `follow me`, `stop`, `go work`, `come home`, `build here`, `build castle`, `go castle`, `castle`, `find me <block>`, `bring me <item>`, `flat [radius]`, `status`, `share`. Say `help` in game for the list; see [bot/README.md](bot/README.md#chat-commands) for full docs. Prefix `<BotName>: ` to address one bot.
 
