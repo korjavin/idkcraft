@@ -1278,7 +1278,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
     if (ctx.demolish && decision.action !== 'fight') {
       const demolition = require('./behaviours/demolish')
       const job = ctx.demolish
-      const result = await demolition.tick(bot, ctx)
+      const result = await require('./demolition-swarm').tick(bot, ctx, demolition.tick)
       if (result && ctx.demolish === job) {
         ctx.demolish = null
         demolition.report(bot, result)
