@@ -90,3 +90,31 @@ test('patch finishes the last row of a three by three crater', async () => {
   for (let i = 0; i < 9; i++) await ticker.tick()
   assert.match(chats.at(-1), /done: 9 dirt placed/)
 })
+
+test('Mineflayer patch walks cannot bridge trenches and restore scaffolds on stop or arrival', async () => {
+  const { Movements } = require('mineflayer-pathfinder')
+  for (const stop of [true, false]) {
+    const { bot, ticker, order, set } = fixture()
+    bot.registry = require('minecraft-data')('1.21.4')
+    const dirt = bot.registry.itemsByName.dirt.id
+    bot.inventory.items = () => [{ name: 'dirt', count: 9, type: dirt }]
+    const mov = bot.pathfinder.movements = new Movements(bot)
+    const original = mov.scafoldingBlocks
+    assert.equal(mov.countScaffoldingItems(), 9)
+    set(4, 63, 0)
+    order('patch 5')
+    for (let i = 0; i < 2; i++) {
+      await ticker.tick()
+      assert.ok(bot.pathfinder.goal)
+      assert.equal(mov.countScaffoldingItems(), 0)
+      assert.equal(mov.getScaffoldingItem(), null)
+    }
+    if (stop) order('stop')
+    else {
+      bot.entity.position = new Vec3(3, 64, 0)
+      await ticker.tick()
+    }
+    assert.equal(mov.scafoldingBlocks, original)
+    assert.equal(mov.countScaffoldingItems(), 9)
+  }
+})

@@ -443,7 +443,7 @@ function movementsFor(owner, bot, ctx, extra) {
   for (const mov of movs) {
     try {
       if (v2Guard && Array.isArray(mov.exclusionAreasBreak) && !mov.exclusionAreasBreak.includes(v2Guard)) mov.exclusionAreasBreak.push(v2Guard)
-      scaffoldCobble(bot, mov, !(keepStone && otherScaffold(bot, mov)))
+      if (!ctx?.patch?.scaffolds?.has(mov)) scaffoldCobble(bot, mov, !(keepStone && otherScaffold(bot, mov)))
       if (typeof mov.canDig === 'boolean') mov.canDig = canDig
       if (v2) mov.strictNoBreak = !!noEditWalk
       if (typeof mov.allowSprinting === 'boolean') mov.allowSprinting = sprint

@@ -54,12 +54,27 @@ function survey(bot, job, approved) {
   return targets
 }
 
+// Mineflayer can bridge gaps even with canDig=false. Remove all scaffold
+// choices before the first path calculation and keep the original lists.
+function restore(job) {
+  for (const [mov, items] of job.scaffolds || []) mov.scafoldingBlocks = items
+  job.scaffolds = null
+  job.goal = null
+}
+
+function cancel(bot, ctx) {
+  if (!ctx.patch) return
+  if (ctx.patch.goal && bot.pathfinder?.goal === ctx.patch.goal) clearGoal(bot, ctx)
+  restore(ctx.patch)
+  ctx.patch = null
+}
+
 async function tick(bot, ctx) {
   const job = ctx.patch
   const finish = reason => {
     if (ctx.patch !== job) return
     clearGoal(bot, ctx)
-    ctx.patch = null
+    cancel(bot, ctx)
     ctx.paused = true
     ctx.work = false
     bot.chat(`patch ${reason}: ${job.placed} dirt placed, ${job.targets.length - job.placed} blocks remaining`)
@@ -72,6 +87,14 @@ async function tick(bot, ctx) {
   if (bot.entity.position.distanceTo(p.offset(0.5, 1, 0.5)) > 3) {
     job.deadline ??= Date.now() + 30000
     if (Date.now() > job.deadline) return finish('out of reach')
+    if (process.env.BOT_BODY !== 'baritone') {
+      job.scaffolds ??= new Map()
+      for (const mov of [ctx.movements, bot.pathfinder?.movements]) {
+        if (!Array.isArray(mov?.scafoldingBlocks) || job.scaffolds.has(mov)) continue
+        job.scaffolds.set(mov, mov.scafoldingBlocks)
+        mov.scafoldingBlocks = []
+      }
+    }
     claimBody(bot, ctx, 'work', { noEditWalk: true })
     const key = 'patch:' + p
     if (ctx.lastGoalKey !== key || !bot.pathfinder.goal) {
@@ -81,6 +104,7 @@ async function tick(bot, ctx) {
     return
   }
   clearGoal(bot, ctx)
+  restore(job)
   job.deadline = null
   try {
     await bot.equip(dirt, 'hand')
@@ -99,4 +123,4 @@ async function tick(bot, ctx) {
   } catch (_) { finish('placement failed') }
 }
 
-module.exports = { survey, tick }
+module.exports = { survey, tick, cancel }

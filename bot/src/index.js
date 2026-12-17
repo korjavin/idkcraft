@@ -345,7 +345,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
     homeMod.releaseMeet(bot, ctx) // inside: the exit legs run before the first work path (jr2.3)
     ctx.gocastle = null
     if (ctx.bring) { metrics.bring.inc({ outcome: 'cancelled', kind: (ctx.bring && ctx.bring.kind) || 'block' }); ctx.bring = null; bringMod.clearSearchLeg(ctx) }
-    ctx.patch = null
+    require('./behaviours/patch').cancel(bot, ctx)
     deforest.cancel(bot, ctx)
     ctx.flat = null
     ctx.work = true
@@ -2334,7 +2334,7 @@ function handleDeath(bot, ticker) {
     const ctx = bot && bot._tickerCtx
     if (ctx) {
       require('./behaviours/food-recovery').invalidate(ctx)
-      ctx.patch = null
+      require('./behaviours/patch').cancel(bot, ctx)
       deforest.cancel(bot, ctx)
       stepMod.nextStepGen(ctx) // oqul.7: an op cut by the death drops its late completion
       ctx.gohome = null

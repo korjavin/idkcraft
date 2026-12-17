@@ -153,7 +153,7 @@ function createOrders(box) {
       clearStuck()
       resetNightStep()
       if (ctx.bring) { metrics.bring.inc({ outcome: 'cancelled', kind: (ctx.bring && ctx.bring.kind) || 'block' }); ctx.bring = null; bringMod.clearSearchLeg(ctx) }
-      ctx.patch = null
+      require('./behaviours/patch').cancel(bot, ctx)
       deforest.cancel(bot, ctx)
       ctx.flat = null
       ctx.inShelter = false
@@ -279,7 +279,7 @@ function createOrders(box) {
         taskMod.resetTask(ctx, 'stop')
         try { memory.save(bot, ctx) } catch (_) { /* memory best-effort */ }
       }
-      ctx.patch = null
+      require('./behaviours/patch').cancel(bot, ctx)
       deforest.cancel(bot, ctx)
       require('./behaviours/food-recovery').invalidate(ctx)
       clearPendingSearch(ctx)
@@ -876,7 +876,7 @@ function createOrders(box) {
       homeMod.releaseMeet(bot, ctx) // inside: the exit legs run before the first flat walk (jr2.3)
       if (ctx.lead) { ctx.lead = null; ctx.leadTargetGone = 0 }
       if (ctx.bring) { metrics.bring.inc({ outcome: 'cancelled', kind: (ctx.bring && ctx.bring.kind) || 'block' }); ctx.bring = null; bringMod.clearSearchLeg(ctx) }
-      ctx.patch = null
+      require('./behaviours/patch').cancel(bot, ctx)
       // Center: explicit coordinates, the speaker who gave the command, or the
       // bot itself when resuming from inside the square.
       // zchb: level = the speaker's feet level at command time (explicit x z:
