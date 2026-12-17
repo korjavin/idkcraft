@@ -16,7 +16,7 @@ function createJob(bot, feet, radius) {
       ![cx - radius, cx + radius, cz - radius, cz + radius, floorY].every(Number.isSafeInteger) ||
       typeof dimension !== 'string' || !dimension ||
       !Number.isSafeInteger(minY) || !Number.isSafeInteger(height) || height < 1 ||
-      !Number.isSafeInteger(maxY) || floorY < minY) return null
+      !Number.isSafeInteger(maxY) || floorY < minY || floorY > maxY) return null
 
   return Object.freeze({
     id: randomUUID(), dimension, cx, cz, radius,

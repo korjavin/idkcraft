@@ -85,6 +85,12 @@ test('reports liquid and unbreakable blocks with their positions', () => {
   ])
 })
 
+test('rejects feet outside the build height', () => {
+  const { bot } = world()
+  assert.equal(createJob(bot, { x: 0, y: 320, z: 0 }, 1), null)
+  assert.equal(createJob(bot, { x: 0, y: -64.1, z: 0 }, 1), null)
+})
+
 test('pauses outside the captured dimension or world height and caps oversized batches', () => {
   const { bot, reads } = world()
   const job = createJob(bot, { x: 0, y: 319, z: 0 }, 64)
