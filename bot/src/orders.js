@@ -71,6 +71,7 @@ function statusLines(bot, ctx, followName, now = Date.now()) {
   else if (ctx.gocastle) doing = 'Going to the castle'
   else if (ctx.comehome) doing = 'Coming home'
   else if (ctx.bring) doing = `Bringing ${ctx.bring.want || ''} ${ctx.bring.name || ctx.bring.drop || 'items'}`.replace('  ', ' ')
+  else if (ctx.patch) doing = `Patching holes — ${ctx.patch.placed}/${ctx.patch.targets.length} dirt placed`
   else if (ctx.deforest) doing = `Deforesting — cut ${ctx.deforest.cut}, stored ${ctx.deforest.stored} planks`
   else if (ctx.flat) doing = 'Flattening the ground'
   else if (!ctx.work) doing = `Following ${followName || 'you'}`
@@ -152,6 +153,7 @@ function createOrders(box) {
       clearStuck()
       resetNightStep()
       if (ctx.bring) { metrics.bring.inc({ outcome: 'cancelled', kind: (ctx.bring && ctx.bring.kind) || 'block' }); ctx.bring = null; bringMod.clearSearchLeg(ctx) }
+      ctx.patch = null
       deforest.cancel(bot, ctx)
       ctx.flat = null
       ctx.inShelter = false
@@ -277,6 +279,7 @@ function createOrders(box) {
         taskMod.resetTask(ctx, 'stop')
         try { memory.save(bot, ctx) } catch (_) { /* memory best-effort */ }
       }
+      ctx.patch = null
       deforest.cancel(bot, ctx)
       require('./behaviours/food-recovery').invalidate(ctx)
       clearPendingSearch(ctx)
@@ -812,6 +815,20 @@ function createOrders(box) {
       bringMod.ensureTool(bot, ctx, o, tool)
       return null
     },
+    setPatch: ({ radius, by }) => {
+      if (box.swarmHelper) return flatMod.SWARM_HELPER_LINE
+      const pos = worker.players(bot)[by]?.entity?.position
+      if (!pos) return "patch: can't see you"
+      const area = require('./demolition').createJob(bot, pos, radius)
+      if (!area) return `patch: need a loaded world and radius 1–${flatMod.FLAT_MAX_RADIUS}`
+      const targets = require('./behaviours/patch').survey(bot, area)
+      if (!targets.length) return 'patch: no safe holes found'
+      startWork()
+      ctx.comehome = null
+      clearGoal(bot, ctx)
+      ctx.patch = { area, targets, approved: new Set(targets.map(String)), placed: 0 }
+      return `patch: filling ${targets.length} blocks with dirt`
+    },
     setDeforest: ({ radius, by }) => {
       if (box.swarmHelper) return flatMod.SWARM_HELPER_LINE
       if (!Number.isInteger(radius) || radius < 1 || radius > deforest.MAX_RADIUS) return deforest.RADIUS_USAGE
@@ -859,6 +876,7 @@ function createOrders(box) {
       homeMod.releaseMeet(bot, ctx) // inside: the exit legs run before the first flat walk (jr2.3)
       if (ctx.lead) { ctx.lead = null; ctx.leadTargetGone = 0 }
       if (ctx.bring) { metrics.bring.inc({ outcome: 'cancelled', kind: (ctx.bring && ctx.bring.kind) || 'block' }); ctx.bring = null; bringMod.clearSearchLeg(ctx) }
+      ctx.patch = null
       // Center: explicit coordinates, the speaker who gave the command, or the
       // bot itself when resuming from inside the square.
       // zchb: level = the speaker's feet level at command time (explicit x z:
