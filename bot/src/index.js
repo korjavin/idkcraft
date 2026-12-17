@@ -674,7 +674,14 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
       const guarded = reflexGuards(state, calledBrain, storageWalk, shaftHeld || !!cluster)
       if (guarded || shaftHeld || urgentFight(state)) castleQuarry.stopSupplyApproach(bot, ctx)
       if (ctx.fleetCastleWalk?.bedDeparture && (guarded || shaftHeld || urgentFight(state))) castleMod.stopStoneWalk(bot, ctx)
-      if (guarded) { cancelCapacityBank(bot, ctx); deforest.pause(ctx); unstick.suspend(bot, ctx); enclosed.suspendTemporaryEgress(bot, ctx); return guarded }
+      if (guarded) {
+        cancelCapacityBank(bot, ctx)
+        deforest.pause(ctx)
+        if (ctx.demolish) require('./behaviours/demolish').pause(bot, ctx)
+        unstick.suspend(bot, ctx)
+        enclosed.suspendTemporaryEgress(bot, ctx)
+        return guarded
+      }
       if (playerDefense) {
         const action = dangerMod.safetyWalk(bot, ctx, () => standaloneMode.defend(bot, ctx, now()))
         if (action) {
@@ -1212,7 +1219,11 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
       require('./behaviours/share-retreat').pause(bot, ctx)
       if (ctx.demolish) require('./behaviours/demolish').pause(bot, ctx)
     }
-    if (decision.action === 'fight' || ctx.comehome || ctx.gocastle || ctx.lead || ctx.bring) deforest.pause(ctx)
+    // Delayed searches can install a lead or bring directly, bypassing the
+    // synchronous order setters. Release the walk before dispatching either.
+    const errand = ctx.comehome || ctx.gocastle || ctx.lead || ctx.bring
+    if (errand && ctx.demolish) require('./behaviours/demolish').cancel(bot, ctx)
+    if (decision.action === 'fight' || errand) deforest.pause(ctx)
     // Come-home is an explicit player order like lead: it owns the body
     // above follow/work, except fight which still preempts. Placed before
     // lead so an armed doorway exit runs ahead of any new order's path.

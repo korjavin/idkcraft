@@ -107,3 +107,22 @@ test('accepted errands release a demolition walk immediately, refused orders pre
     assert.equal(job.goal, null)
   }
 })
+
+test('a delayed block search takes over a demolition walk before bring dispatch', async t => {
+  const { bot, ticker, ctx, order } = fixture()
+  bot.pathfinder.movements = { scafoldingBlocks: [9] }
+  bot.blockAt = position => ({ position, name: position.equals(new Vec3(5, 64, 0)) ? 'stone' : 'air' })
+  order('demolish 4')
+  for (let i = 0; i < 3; i++) await ticker.tick()
+  assert.ok(ctx.demolish.goal)
+  assert.deepEqual(bot.pathfinder.movements.scafoldingBlocks, [])
+  require('../src/chat').startBlockOrder(bot, ctx, { name: 'oak_log', want: 1, by: 'Owner' },
+    { name: 'oak_log', position: new Vec3(9, 64, 0) })
+  const bring = t.mock.method(require('../src/index').BEHAVIOURS, 'bring', () => {
+    assert.equal(ctx.demolish, null)
+    assert.equal(bot.pathfinder.goal, null)
+    assert.deepEqual(bot.pathfinder.movements.scafoldingBlocks, [9])
+  })
+  assert.equal((await ticker.tick()).decision.action, 'bring')
+  assert.equal(bring.mock.callCount(), 1)
+})
