@@ -394,7 +394,7 @@ function fixTypo(msg) {
   console.log(`chat typo "${msg}" -> "${hits[0]}"`)
   return hits[0]
 }
-const OWNER_ORDER = /^(?:stop|follow me|go work|free|lead anyway|come home|go home|go castle|build here|build farm|build castle(?: \d+)?|build lighthouse(?: \d+)?|castle(?: .*)?|lighthouse(?: (?:stop|go|forget|repair|tidy))?|find me(?: .*)?|patch(?: .*)?|flat(?: .*)?|make flat(?: .*)?|flatten(?: .*)?|deforest(?: \d+)?|reforest(?: \d+)?|share|bring me(?: .*)?|make(?: .*)?|craft(?: .*)?)$/
+const OWNER_ORDER = /^(?:stop|follow me|go work|free|lead anyway|come home|go home|go castle|build here|build farm|build castle(?: \d+)?|build lighthouse(?: \d+)?|castle(?: .*)?|lighthouse(?: (?:stop|go|forget|repair|tidy))?|find me(?: .*)?|demolish(?: .*)?|patch(?: .*)?|flat(?: .*)?|make flat(?: .*)?|flatten(?: .*)?|deforest(?: \d+)?|reforest(?: \d+)?|share|bring me(?: .*)?|make(?: .*)?|craft(?: .*)?)$/
 // vf8e.17: the `do <step> [count]` grammar. Only grammar-shaped lines take
 // the deterministic verb (a valid one replaces the running plan through
 // installPlan); anything else starting with `do ` (`do you have coal`)
@@ -750,6 +750,11 @@ function handleChat(bot, ticker, username, message, senderUuid) {
     } else if (msg === 'find me' || msg.startsWith('find me ')) {
       if (!ownerOk) return
       bot.chat('try: find me iron')
+    } else if (msg === 'demolish' || msg.startsWith('demolish ')) {
+      if (!ownerOk || peerBot || process.env.BOT_BODY === 'baritone') return
+      const m = msg.match(/^demolish (\d+)$/)
+      if (!m) bot.chat('try: demolish 8')
+      else if (ticker?.setDemolish) bot.chat(ticker.setDemolish({ radius: Number(m[1]), by: playerName }))
     } else if (msg === 'patch' || msg.startsWith('patch ')) {
       if (!ownerOk) return
       const m = msg.match(/^patch (\d+)$/)

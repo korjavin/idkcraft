@@ -276,7 +276,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
   }
   function noteGone() {
     // zchb: a running flat outlives its speaker — no leave streak while it works.
-    if (ctx.deforest || (ctx.flat && !ctx.flat.parked)) noteSeen()
+    if (ctx.demolish || ctx.deforest || (ctx.flat && !ctx.flat.parked)) noteSeen()
     else if (ctx.autonomous) {
       // Out of sight is not offline. Keep the fleet worker's explicit
       // follow until the player actually leaves the roster.
@@ -346,6 +346,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
     ctx.gocastle = null
     if (ctx.bring) { metrics.bring.inc({ outcome: 'cancelled', kind: (ctx.bring && ctx.bring.kind) || 'block' }); ctx.bring = null; bringMod.clearSearchLeg(ctx) }
     require('./behaviours/patch').cancel(bot, ctx)
+    require('./behaviours/demolish').cancel(bot, ctx)
     deforest.cancel(bot, ctx)
     ctx.flat = null
     ctx.work = true
@@ -444,7 +445,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
   // restore clears the latch on every join.
   function autoBrain(rosterOnline) {
     // zchb: a running flat works alone too; a pending restore still needs the join edge.
-    if (!ctx.autonomous && !ctx.deforest && !(ctx.flat && !ctx.flat.parked) && !ctx.brainRestore) return
+    if (!ctx.autonomous && !ctx.demolish && !ctx.deforest && !(ctx.flat && !ctx.flat.parked) && !ctx.brainRestore) return
     // 82zl: any paid asker steps down alone (jev or llm tick menus); the
     // local laya engine never steps down, as before.
     if (!rosterOnline && (brainEngine === 'jev' || brainEngine === 'llm') && !ctx.brainRestore) {
@@ -703,13 +704,13 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
         if (!ctx.work) return holdCluster(cluster, calledBrain, goal.timeWord(bot) === 'day' && !underFire && !ctx.inShelter)
         return await workTick(target, state, { source: 'hostile-cluster' }, calledBrain, underFire, false, false, cluster)
       }
-      if (process.env.BOT_BODY === 'baritone' && !shaftHeld && !storageWalk && !ctx.deforest &&
+      if (process.env.BOT_BODY === 'baritone' && !shaftHeld && !storageWalk && !ctx.demolish && !ctx.deforest &&
           !urgentFight(state) && (require('./behaviours/temporary-water').cleanup(bot, ctx) ||
             require('./behaviours/water-obstacle').clear(bot, ctx))) {
         workTickFast = true
         return { decision: { action: 'recover-water', sprint: false, source: 'reflex' }, calledBrain }
       }
-      if (!shaftHeld && !storageWalk && !ctx.deforest && !urgentFight(state) &&
+      if (!shaftHeld && !storageWalk && !ctx.demolish && !ctx.deforest && !urgentFight(state) &&
           require('./behaviours/tablespot').reclaimTable(bot, ctx)) {
         workTickFast = true
         return { decision: { action: 'reclaim-table', sprint: false, source: 'reflex' }, calledBrain }
@@ -722,7 +723,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
       if (!surfaceReturn) suspendSurface(bot, ctx)
       const stallPick = !surfaceReturn && !shaftReturn && !!(ctx.stallPreempt && ctx.stallPreempt.until > Date.now()) &&
         !(goal.timeWord(bot) === 'day' && ctx.castle?.fleetProject && castleQuarry.savedReturn(bot, ctx))
-      if (shaftHeld || storageWalk || ctx.deforest || urgentFight(state) || stallPick) enclosed.suspendTemporaryEgress(bot, ctx)
+      if (shaftHeld || storageWalk || ctx.demolish || ctx.deforest || urgentFight(state) || stallPick) enclosed.suspendTemporaryEgress(bot, ctx)
       else if (enclosed.tick(bot, ctx, now(), castleQuarry.resume, surfaceReturn, castleQuarry.retireSaved)) {
         cancelCapacityBank(bot, ctx)
         unstick.suspend(bot, ctx)
@@ -733,7 +734,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
       // or a different no-dig route, without entering the legacy shaft.
       const quarryHeld = ctx.temporaryEgressHeld = !urgentFight(state) && enclosed.quarryHeld(bot, ctx)
       if (quarryHeld) body.claimBody(bot, ctx, ctx.body?.owner || 'work')
-      const recoveryBlocked = surfaceReturn || shaftReturn || quarryHeld || storageWalk || ctx.deforest || stallPick || urgentFight(state) || !!(state.hostile && state.hostile_distance < 10)
+      const recoveryBlocked = surfaceReturn || shaftReturn || quarryHeld || storageWalk || ctx.demolish || ctx.deforest || stallPick || urgentFight(state) || !!(state.hostile && state.hostile_distance < 10)
       const unstickAction = unstick.tick(bot, ctx, recoveryBlocked)
       if (unstickAction === 'recover') return await recoverTick(target, state, calledBrain, unstick.localTrial(ctx))
       if (unstickAction) {
@@ -752,11 +753,11 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
         console.log(`decision source=reflex action=loot sprint=false dist=none ${pathSuffix()}`)
         return { decision: { action: 'loot', sprint: false, source: 'reflex' }, calledBrain }
       }
-      if (!surfaceReturn && !shaftReturn && !storageWalk && !ctx.deforest) {
+      if (!surfaceReturn && !shaftReturn && !storageWalk && !ctx.demolish && !ctx.deforest) {
         const goal = bot.pathfinder.goal
         if (unreachable.tick(bot, ctx) && !recoveryBlocked) unstick.noteUnreachable(bot, ctx, goal)
       }
-      if (!surfaceReturn && !shaftReturn && !quarryHeld && !unstick.quarryBusy(ctx) && !ctx.deforest && ctx.stuck && !urgentFight(state) && !stallPick) return await recoverTick(target, state, calledBrain)
+      if (!surfaceReturn && !shaftReturn && !quarryHeld && !unstick.quarryBusy(ctx) && !ctx.demolish && !ctx.deforest && ctx.stuck && !urgentFight(state) && !stallPick) return await recoverTick(target, state, calledBrain)
       const key = stateKey(state)
       if (lastDecision && key === lastStateKey) {
         decision = lastDecision
@@ -1010,7 +1011,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
         if (ctx.resumeWork && !followName) startWork('resume')
         ctx.unseenTicks = 0
       }
-    } else if (!target && (rosterOnline || ctx.autonomous) && (!ctx.work || followWaiting) && !ctx.bring && !ctx.deforest && !(ctx.flat && !ctx.flat.parked) && !ctx.comehome && !ctx.gocastle) {
+    } else if (!target && (rosterOnline || ctx.autonomous) && (!ctx.work || followWaiting) && !ctx.bring && !ctx.demolish && !ctx.deforest && !(ctx.flat && !ctx.flat.parked) && !ctx.comehome && !ctx.gocastle) {
       ctx.unseenTicks = (ctx.unseenTicks || 0) + 1
     } else ctx.unseenTicks = 0
     const homing = (ctx.unseenTicks || 0) >= UNSEEN_HOME_TICKS
@@ -1021,7 +1022,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
     // out of tracking range while the bot walks.
     // zchb: flat needs nobody online — the owner may disconnect after the order.
     const flatOn = !!(ctx.flat && !ctx.flat.parked)
-    const workAlone = (ctx.work || ctx.bring || flatOn || ctx.deforest || ctx.comehome || ctx.gocastle) && !target && (rosterOnline || ctx.autonomous || flatOn || ctx.deforest) && !homing
+    const workAlone = (ctx.work || ctx.bring || flatOn || ctx.demolish || ctx.deforest || ctx.comehome || ctx.gocastle) && !target && (rosterOnline || ctx.autonomous || flatOn || ctx.demolish || ctx.deforest) && !homing
     return { target, workAlone }
   }
 
@@ -1173,7 +1174,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
     }
     // Hard-case stuck (ef3) detection lives in stuck.js; routing stays below.
     if (shaftHeld) return
-    if (!inventoryWalk && !ctx.deforest) stuck.update(bot, ctx)
+    if (!inventoryWalk && !ctx.demolish && !ctx.deforest) stuck.update(bot, ctx)
     // Task stall clock (idkcraft-vmzq.2): before recover and the
     // inShelter/fight short-circuits so recover, fight and shelter time
     // counts toward the stall at tick cadence (verify 02 body-1).
@@ -1236,7 +1237,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
       return { decision: { ...decision, action: 'lead' }, calledBrain }
     }
     if (decision.action !== 'fight' && bankWindowInFlight() &&
-        (ctx.bring || (ctx.flat && !ctx.flat.parked) || (ctx.deforest && ctx.capacityBankWindow))) {
+        (ctx.bring || ctx.demolish || (ctx.flat && !ctx.flat.parked) || (ctx.deforest && ctx.capacityBankWindow))) {
       // An order can replace the logical step immediately. Its chest or
       // craft clicks must wait until the old source cursor is back or banked.
       cancelCapacityBank(bot, ctx)
@@ -1256,6 +1257,16 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
       const bringDist = typeof state.distance_to_player === 'number' ? state.distance_to_player.toFixed(1) : 'none'
       console.log(`decision source=${decision.source} action=bring sprint=${decision.sprint} dist=${bringDist} ${pathSuffix()}`)
       return { decision: { ...decision, action: 'bring' }, calledBrain }
+    }
+    if (ctx.demolish && decision.action !== 'fight') {
+      const demolition = require('./behaviours/demolish')
+      const job = ctx.demolish
+      const result = await demolition.tick(bot, ctx)
+      if (result && ctx.demolish === job) {
+        ctx.demolish = null
+        demolition.report(bot, result)
+      }
+      return { decision: { ...decision, action: 'demolish' }, calledBrain }
     }
     if (ctx.patch && decision.action !== 'fight') {
       await require('./behaviours/patch').tick(bot, ctx)
@@ -2335,6 +2346,7 @@ function handleDeath(bot, ticker) {
     if (ctx) {
       require('./behaviours/food-recovery').invalidate(ctx)
       require('./behaviours/patch').cancel(bot, ctx)
+      require('./behaviours/demolish').cancel(bot, ctx)
       deforest.cancel(bot, ctx)
       stepMod.nextStepGen(ctx) // oqul.7: an op cut by the death drops its late completion
       ctx.gohome = null

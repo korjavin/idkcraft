@@ -216,4 +216,16 @@ async function tick(bot, ctx) {
   }
 }
 
-module.exports = { start, tick, cancel }
+function report(bot, { reason = 'active', removed, deposited, chests }) {
+  let line = `demolition ${reason}: ${removed} removed, ${deposited} deposited`
+  for (const chest of chests) {
+    if (line.length + chest.length > 230) {
+      bot.chat(line)
+      line = 'demolition storage'
+    }
+    line += ' ' + chest
+  }
+  bot.chat(line)
+}
+
+module.exports = { start, tick, cancel, report }
