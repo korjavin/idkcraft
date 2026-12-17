@@ -47,6 +47,17 @@ import net.minecraft.world.level.chunk.LevelChunkSection;
  * when the world goes away.
  */
 public final class Chunks {
+    // Native Baritone clicks bypass the Node placeBlock wrapper. Match the
+    // client's prediction to the first authoritative update at that cell.
+    private record Prediction(int stateId, long at) {}
+    private static final ConcurrentHashMap<BlockPos, Prediction> predictions = new ConcurrentHashMap<>();
+
+    public static void predictedPlacement(BlockPos pos, BlockState state) {
+        long now = System.nanoTime();
+        predictions.values().removeIf(p -> now - p.at() > 2_000_000_000L);
+        predictions.put(pos.immutable(), new Prediction(Block.getId(state), now));
+    }
+
     private final BridgeServer server;
     private final Set<Long> loaded = ConcurrentHashMap.newKeySet();
 
@@ -133,6 +144,11 @@ public final class Chunks {
         note.addProperty("y", pos.getY());
         note.addProperty("z", pos.getZ());
         note.addProperty("stateId", Block.getId(state));
+        Prediction predicted = predictions.remove(pos);
+        if (predicted != null && predicted.stateId() == Block.getId(state)
+                && System.nanoTime() - predicted.at() <= 2_000_000_000L) {
+            note.addProperty("placedByClient", true);
+        }
         server.push("block.update", note);
     }
 

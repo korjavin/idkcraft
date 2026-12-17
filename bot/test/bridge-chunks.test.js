@@ -384,6 +384,16 @@ describe('bridge chunk cache (neuc.6)', () => {
     assert.equal(seen.length, 1)
   })
 
+  it('only a server-confirmed native placement signals ownership after the cache update', () => {
+    const seen = []
+    bot.on('nativeBlockPlaced', (old, block) => seen.push([old.name, bot.blockAt(block.position).name]))
+    const stateId = registry.blocksByName.stone.defaultState
+    transport.inject('block.update', { x: 2, y: 64, z: 0, stateId })
+    assert.deepEqual(seen, [])
+    transport.inject('block.update', { x: 2, y: 65, z: 0, stateId, placedByClient: true })
+    assert.deepEqual(seen, [['air', 'stone']])
+  })
+
   it('canDigBlock: diggable+reach, liquids and bedrock refused', () => {
     bot.entity.position = new Vec3(0, 64, 0)
     assert.equal(bot.canDigBlock(bot.blockAt(new Vec3(0, 63, 0))), true) // stone underfoot

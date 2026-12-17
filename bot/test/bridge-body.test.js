@@ -184,6 +184,7 @@ describe('createBot lifecycle on FakeTransport', () => {
       assert.equal(bot.username, 'IdkBody')
       assert.equal(bot.version, '26.1.2')
       assert.equal(bot.protocolVersion, 775)
+      assert.equal(bot.supportsNativePlacement, false)
       assert.equal(bot.supportsGuardedDig, false) // older hello lacks the capability
       assert.equal(bot.registry && bot.registry.version && bot.registry.version.minecraftVersion, '26.1')
       assert.deepEqual([bot.entity.position.x, bot.entity.position.y, bot.entity.position.z], [0, 64, 0])
@@ -219,11 +220,12 @@ describe('createBot lifecycle on FakeTransport', () => {
     const call = transport.call.bind(transport)
     transport.call = async (method, params) => {
       const response = await call(method, params)
-      return method === 'hello' ? { ...response, guardedDig: true } : response
+      return method === 'hello' ? { ...response, guardedDig: true, nativePlacement: true } : response
     }
     await quiet(async () => {
       const bot = createBot({ host: 'x', port: 1, username: 'IdkBody' }, inj)
       await once(bot, 'spawn')
+      assert.equal(bot.supportsNativePlacement, true)
       assert.equal(bot.supportsGuardedDig, true)
       const end = once(bot, 'end')
       bot.quit('test done')

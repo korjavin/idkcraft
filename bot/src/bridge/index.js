@@ -1402,6 +1402,7 @@ async function handshake(bot, { host, port, consoleSend, posTimeoutMs }) {
   }
   const mc = (hello && hello.mc) || null
   bot.supportsGuardedDig = hello?.guardedDig === true
+  bot.supportsNativePlacement = hello?.nativePlacement === true
   let registry = null
   try {
     registry = mc ? require('minecraft-data')(mc) : null

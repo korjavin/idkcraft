@@ -204,6 +204,67 @@ async function complete(bot) {
   assert.equal(ctx.deforest, null)
 }
 
+for (const radius of [16, 64]) {
+  test(`deforest ${radius} tracks dense tall crowns through bare branch interiors across chunks`, async () => {
+    const { bot, place, natural, outside } = fixture({ logs: 2 })
+    const inventory = [...natural, ...outside]
+    for (const z of [4, 6]) {
+      for (let y = 64; y <= 98; y++) inventory.push(new Vec3(12, y, z))
+      place(new Vec3(12, 99, z), 'oak_leaves')
+      for (let x = 13; x <= 16; x++) inventory.push(new Vec3(x, 98, z))
+      place(new Vec3(16, 99, z), 'oak_leaves')
+    }
+    for (const p of inventory) place(p, 'oak_log')
+    const bare = new Vec3(12, 95, 3)
+    place(bare, 'oak_log')
+    const find = bot.findBlocks
+    bot.findBlocks = opts => find(opts).filter(p => !opts.point || p.distanceTo(opts.point) <= opts.maxDistance)
+    const ticker = createTicker({ bot, brain: {} })
+    handleChat(bot, ticker, 'Owner', `deforest ${radius}`)
+    const ctx = bot._tickerCtx
+    const job = ctx.deforest
+    const coords = inventory.map(p => p.toArray().join(','))
+    if (radius === 16) assert.deepEqual([...job.members].sort(), coords.sort())
+    else {
+      // A confirmed climbing plank beneath the bare span must not taint
+      // the branch as a player beam when the next survey tile loads.
+      const pos = new Vec3(14, 97, 4)
+      bot.registry.blocksByName.oak_planks = { name: 'oak_planks', id: 4 }
+      place(pos, 'oak_planks')
+      const id = pos.toArray().join(',')
+      ctx.placedByBot = new Set([id])
+      ctx.placedNames = new Map([[id, 'oak_planks']])
+      job.supports = new Map([[id, { pos, name: 'oak_planks' }]])
+    }
+    for (let i = 0; i < 1200 && ctx.deforest; i++) {
+      deforest.tick(bot, ctx, Date.now() + i * 3000)
+      await new Promise(resolve => setImmediate(resolve))
+    }
+    assert.equal(ctx.deforest, null)
+    assert.deepEqual([...job.members].sort(), coords.sort())
+    assert.deepEqual(inventory.filter(p => bot.blockAt(p).name === 'oak_log'), [])
+    assert.equal(bot.blockAt(bare).name, 'oak_log')
+    assert.match(bot.chats.at(-1), /done.*cut 82,/)
+  })
+}
+
+test('a known crown tip stays deferred after its branch and leaves are gone', async t => {
+  const game = fixture({ logs: 4 })
+  const { bot, place } = game
+  const tip = new Vec3(6, 68, 0)
+  for (let x = 2; x <= tip.x; x++) place(new Vec3(x, 68, 0), 'oak_log')
+  place(tip.offset(0, 1, 0), 'oak_leaves')
+  mover(game, { moves: false })
+  bot.canDigBlock = block => !block.position.equals(tip)
+  const lines = []
+  t.mock.method(console, 'log', line => lines.push(String(line)))
+  await drive(game)
+  assert.equal(bot.blockAt(tip).name, 'oak_log')
+  assert.equal(bot.blockAt(tip.offset(0, 1, 0)).name, 'air')
+  assert.match(bot.chats.at(-1), /partly complete.*cut 8,.*1 logs left/)
+  assert.ok(lines.some(line => /deforest end .*left=1 .*at 6,68,0$/.test(line)))
+})
+
 test('deforest chat order clears the bounded trees and banks only the job planks', async () => {
   const { bot, pack, built, outside, natural, opened, stored } = fixture()
   const ticker = createTicker({ bot, brain: { decide: async () => ({ action: 'follow', source: 'stub' }) } })
@@ -883,4 +944,225 @@ test('a partial clearing banks the pillar plank reserve before the end line', as
   bot.canDigBlock = b => !b.position.equals(natural[2])
   await drive(game)
   assert.match(bot.chats.at(-1), /partly complete.*cut 2, stored 8 planks.*1 logs left/)
+})
+
+// A real inventory-backed tower. The movement engine emits its placement
+// acknowledgement after setGoal, then gravity follows every successful dig.
+function climbingMover(game, material, abandon = false) {
+  const { bot, pack, place } = game
+  const events = new (require('node:events').EventEmitter)()
+  for (const method of ['on', 'emit', 'once', 'removeListener']) bot[method] = events[method].bind(events)
+  bot.players.Owner.entity.position = new Vec3(-1, 64, 0)
+  bot.registry.blocksByName[material] = { name: material, id: 8 }
+  bot.registry.itemsByName[material] ||= { id: 8 }
+  pack[material] = 32
+  bot.pathfinder.movements = { scafoldingBlocks: material === 'dirt' ? [8] : [] }
+  const tower = []
+  const removed = []
+  bot.canDigBlock = b => !(abandon && b.name === 'oak_log' && b.position.y > 69) && reach(bot)(b)
+  bot.pathfinder.setGoal = function (goal) {
+    this.goal = goal
+    if (!goal || goal.y < 69 || !this.movements.scafoldingBlocks.includes(bot.registry.itemsByName[material].id)) return
+    queueMicrotask(() => {
+      while (bot.entity.position.y < goal.y - 3 && pack[material]) {
+        const pos = bot.entity.position.floored()
+        const old = bot.blockAt(pos)
+        assert.equal(old.name, 'air')
+        place(pos, material)
+        pack[material]--
+        tower.push(pos)
+        bot.entity.position = pos.offset(0.5, 1, 0.5)
+        bot.emit('blockUpdate', old, bot.blockAt(pos))
+        // The last placement can arrive after the next cut clears the goal.
+        bot._tickerCtx.lastGoalKey = ''
+        bot.emit('blockPlaced', old, bot.blockAt(pos))
+      }
+    })
+  }
+  const dig = bot.dig
+  bot.dig = async b => {
+    await dig(b)
+    if (b.name !== material) return
+    removed.push(b.position)
+    assert.equal(b.position.y, bot.entity.position.y - 1)
+    assert.equal(bot.blockAt(b.position.offset(0, -1, 0)).boundingBox, 'block')
+    bot.entity.position = b.position.offset(0.5, 0, 0.5)
+    bot.emit('blockUpdate', b, bot.blockAt(b.position))
+  }
+  return { tower, removed }
+}
+
+for (const abandon of [false, true]) {
+  test('confirmed tower descends one cell at a time after ' + (abandon ? 'abandonment' : 'cutting'), async () => {
+    const game = fixture({ logs: 9 })
+    const { bot } = game
+    const { tower, removed } = climbingMover(game, abandon ? 'dirt' : 'oak_planks', abandon)
+    await drive(game)
+    assert.ok(tower.length >= 3)
+    assert.equal(removed.length, tower.length)
+    for (const p of tower) assert.equal(bot.blockAt(p).name, 'air')
+    assert.equal(bot.entity.position.y, 64)
+    assert.match(bot.chats.at(-1), abandon ? /partly complete/ : /done.*cut 9/)
+  })
+}
+
+test('pause retains placements, player replacements and occupied supports survive, stop releases tracking', async () => {
+  const game = fixture({ logs: 9 })
+  const { bot, place } = game
+  const { tower, removed } = climbingMover(game, 'dirt')
+  const ticker = createTicker({ bot, brain: {} })
+  handleChat(bot, ticker, 'Owner', 'deforest 8')
+  const ctx = bot._tickerCtx
+  const job = ctx.deforest
+  let now = Date.now()
+  for (let i = 0; i < 80 && !tower.length; i++) {
+    deforest.tick(bot, ctx, now += 3000)
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  assert.ok(tower.length >= 3)
+  deforest.pause(ctx)
+  assert.equal(job.supports.size, tower.length)
+  const base = tower[0]
+  bot.emit('blockUpdate', bot.blockAt(base), { name: 'air', position: base })
+  place(base, 'dirt')
+  assert.equal(job.supports.size, tower.length - 1)
+  const nearby = base.offset(1, 0, 1)
+  place(nearby, 'dirt')
+  bot.emit('blockUpdate', { name: 'air', position: nearby }, bot.blockAt(nearby))
+  bot.players.Owner.entity.position = bot.entity.position
+  for (let i = 0; i < 10; i++) {
+    deforest.tick(bot, ctx, now += 3000)
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  assert.equal(removed.length, 0)
+  bot.players.Owner.entity.position = new Vec3(-1, 64, 0)
+  deforest.tick(bot, ctx, now += 3000)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(removed.length, 1)
+  deforest.cancel(bot, ctx)
+  deforest.tick(bot, ctx, now += 3000)
+  assert.equal(removed.length, 1)
+  assert.equal(bot.blockAt(base).name, 'dirt')
+  assert.equal(bot.blockAt(nearby).name, 'dirt')
+})
+
+test('stop while aiming at a support prevents the dig from starting', async () => {
+  const game = fixture({ logs: 9 })
+  const { bot } = game
+  const { tower, removed } = climbingMover(game, 'dirt')
+  const ticker = createTicker({ bot, brain: {} })
+  handleChat(bot, ticker, 'Owner', 'deforest 8')
+  const ctx = bot._tickerCtx
+  bot.lookAt = async () => deforest.cancel(bot, ctx)
+  for (let i = 0; i < 80 && ctx.deforest; i++) {
+    deforest.tick(bot, ctx, Date.now() + i * 3000)
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  assert.equal(ctx.deforest, null)
+  assert.ok(tower.length)
+  assert.equal(removed.length, 0)
+})
+
+test('three refused support digs retire the column and report unfinished cleanup', async () => {
+  const game = fixture({ logs: 7 })
+  const { bot } = game
+  const { tower } = climbingMover(game, 'dirt')
+  const dig = bot.dig
+  let refused = 0
+  bot.dig = async b => {
+    if (b.name !== 'dirt') return dig(b)
+    refused++
+    throw new Error('refused')
+  }
+  await drive(game)
+  assert.ok(tower.length)
+  assert.equal(refused, 3)
+  assert.match(bot.chats.at(-1), /partly complete.*supports? left/)
+})
+
+test('one continuous tower across the batch threshold, no second climb for high leaves', async () => {
+  const game = fixture({ logs: 15 })
+  const { bot } = game
+  const { tower, removed } = climbingMover(game, 'dirt')
+  const dig = bot.dig
+  let landing
+  bot.dig = async b => {
+    const feet = bot.entity.position
+    await dig(b)
+    if (b.name !== 'dirt') return
+    landing = bot.entity.position
+    bot.entity.position = feet
+    bot.entity.onGround = false
+  }
+  const ticker = createTicker({ bot, brain: {} })
+  handleChat(bot, ticker, 'Owner', 'deforest 8')
+  const ctx = bot._tickerCtx
+  for (let i = 0; i < 250 && ctx.deforest; i++) {
+    const settling = landing
+    deforest.tick(bot, ctx, Date.now() + i * 3000)
+    await new Promise(resolve => setImmediate(resolve))
+    if (settling) {
+      bot.entity.position = settling
+      bot.entity.onGround = true
+      landing = null
+    }
+  }
+  assert.equal(ctx.deforest, null)
+  assert.ok(tower.length >= 8)
+  assert.equal(new Set(tower.map(String)).size, tower.length)
+  assert.deepEqual(removed, tower.slice().reverse())
+  assert.equal(bot.blockAt(new Vec3(1, 79, 0)).name, 'oak_leaves')
+  assert.match(bot.chats.at(-1), /done.*cut 15/)
+})
+
+test('replacement and stop release scaffold settings and retain only unchanged in-area placements', async () => {
+  const game = fixture({ logs: 9 })
+  const { bot } = game
+  const { tower, removed } = climbingMover(game, 'oak_planks')
+  const ticker = createTicker({ bot, brain: {} })
+  const order = () => handleChat(bot, ticker, 'Owner', 'deforest 8')
+  order()
+  const ctx = bot._tickerCtx
+  const first = ctx.deforest
+  let now = Date.now()
+  for (let i = 0; i < 80 && !tower.length; i++) {
+    deforest.tick(bot, ctx, now += 3000)
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  assert.ok(tower.length >= 3)
+  assert.deepEqual(bot.pathfinder.movements.scafoldingBlocks, [4])
+  order()
+  assert.notEqual(ctx.deforest, first)
+  assert.deepEqual(bot.pathfinder.movements.scafoldingBlocks, [])
+  assert.equal(first.reachAt, null)
+  assert.equal(ctx.deforest.supports.size, tower.length)
+  handleChat(bot, ticker, 'Owner', 'stop')
+  assert.equal(ctx.deforest, null)
+  assert.equal(removed.length, 0)
+  const base = tower[0]
+  bot.emit('blockUpdate', bot.blockAt(base), { name: 'air', position: base })
+  bot.emit('blockUpdate', { name: 'air', position: base }, bot.blockAt(base))
+  order()
+  assert.equal(ctx.deforest.supports.size, tower.length - 1)
+  for (let i = 0; i < 100 && ctx.deforest; i++) {
+    deforest.tick(bot, ctx, now += 3000)
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  assert.equal(ctx.deforest, null)
+  assert.equal(bot.blockAt(base).name, 'oak_planks')
+  assert.ok(removed.length >= 2)
+  assert.ok(!removed.some(p => p.equals(base)))
+})
+
+test('older bridge reports unverified cleanup instead of adopting nearby dirt', async () => {
+  const game = fixture({ logs: 9 })
+  const { bot } = game
+  bot.supportsNativePlacement = false
+  const { tower, removed } = climbingMover(game, 'dirt')
+  const emit = bot.emit
+  bot.emit = (event, ...args) => event !== 'blockPlaced' && emit(event, ...args)
+  await drive(game)
+  assert.ok(tower.length)
+  assert.equal(removed.length, 0)
+  assert.match(bot.chats.at(-1), /partly complete.*old bridge: support cleanup unverified/)
 })

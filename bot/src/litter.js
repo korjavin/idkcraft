@@ -81,6 +81,7 @@ function onBlockUpdate(bot, ctx, oldB, newB, now = Date.now()) {
     return
   }
   if (!newB || !isAir(oldB)) return
+  if (ctx.deforest?.walk && !ctx.deforest.paused && !ctx.recovery && !ctx.retreat) return // requires confirmed placements, never proximity guesses
   const lighthouse = !ctx.unstickRestore && ctx.step === 'castle' && castle.isLighthouse(ctx.castle?.blueprintVersion)
   const attempt = ctx.towerPlacement
   const ownTowerPlace = !ctx.unstickRestore && attempt && attempt.dimension === bot.game?.dimension &&
