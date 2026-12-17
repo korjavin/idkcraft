@@ -44,7 +44,7 @@ async function unload(bot, ctx, job, item, { active, move }) {
       } finally {
         await field.restoreStorageCursor(bot, window, -1)
       }
-    }, position, valid, valid)
+    }, position, valid)
     if (!requested) return null
     const deposited = before - count()
     return deposited > 0 && deposited <= requested ? { deposited, position } : failed('deposit-failed')

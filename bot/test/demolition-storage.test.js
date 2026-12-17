@@ -16,7 +16,8 @@ function fixture() {
     inventory: { items: () => items },
     findBlocks: () => [...blocks.values()].filter(b => b.name === 'chest').map(b => b.position),
     blockAt: p => blocks.get(String(p)) || { position: p, name: p.y === 0 ? 'stone' : 'air', boundingBox: p.y === 0 ? 'block' : 'empty' },
-    async openChest(b) {
+    async openChest(b, direction) {
+      assert.equal(direction, undefined)
       opened.push(b.position)
       return { slots: [b.slots || null], inventoryStart: 1, close() {},
         deposit(type, meta, n) { if (!b.fail) item.count -= n } }
