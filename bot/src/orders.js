@@ -1144,6 +1144,20 @@ function createOrders(box) {
       return true
     },
   }
+  // Some bring requests try several sources before refusing. Only an
+  // installed order supersedes demolition, including during an awaited dig.
+  for (const [method, slot] of Object.entries({
+    setComehome: 'comehome', setGocastle: 'gocastle', setLead: 'lead',
+    setShare: 'bring', setBring: 'bring', setTool: 'bring',
+  })) {
+    const set = orders[method]
+    orders[method] = arg => {
+      const previous = ctx[slot]
+      const reply = set(arg)
+      if (ctx.demolish && ctx[slot] && ctx[slot] !== previous) require('./behaviours/demolish').cancel(bot, ctx)
+      return reply
+    }
+  }
   return orders
 }
 

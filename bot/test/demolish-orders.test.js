@@ -75,6 +75,35 @@ test('stop and replacement revoke a pending tool equip without a stale dig or su
 test('fight preempts demolition', async () => {
   const { ticker, ctx, order } = fixture('fight')
   order('demolish 4')
+  const mov = { scafoldingBlocks: [] }
+  ctx.demolish.scaffolds.set(mov, [9])
+  ctx.demolish.deadline = 1
   assert.equal((await ticker.tick()).decision.action, 'fight')
+  assert.deepEqual(mov.scafoldingBlocks, [9])
+  assert.equal(ctx.demolish.deadline, null)
   assert.equal(ctx.demolish.next, 0)
+})
+
+test('accepted errands release a demolition walk immediately, refused orders preserve it', async () => {
+  for (const method of ['setComehome', 'setGocastle', 'setLead', 'setShare', 'setBring']) {
+    const { bot, ticker, ctx, order } = fixture()
+    bot.pathfinder.movements = { scafoldingBlocks: [9] }
+    bot.blockAt = position => ({ position, name: position.equals(new Vec3(5, 64, 0)) ? 'stone' : 'air' })
+    order('demolish 4')
+    const job = ctx.demolish
+    for (let i = 0; i < 3; i++) await ticker.tick()
+    assert.ok(job.goal)
+    assert.deepEqual(bot.pathfinder.movements.scafoldingBlocks, [])
+    order('status')
+    order('share')
+    order('go castle')
+    assert.equal(ctx.demolish, job)
+    ctx.home = { built: true, site: new Vec3(42, 64, 42) }
+    ctx.castle = { site: new Vec3(42, 64, 42) }
+    bot.inventory.items = () => [{ name: 'diamond', count: 10 }]
+    ticker[method]({ by: 'Owner', name: 'food', want: 1 })
+    assert.equal(ctx.demolish, null, method)
+    assert.deepEqual(bot.pathfinder.movements.scafoldingBlocks, [9])
+    assert.equal(job.goal, null)
+  }
 })

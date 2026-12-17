@@ -30,6 +30,13 @@ function release(bot, ctx, job) {
   job.goal = null
 }
 
+function pause(bot, ctx) {
+  const job = ctx.demolish
+  if (!job) return
+  release(bot, ctx, job)
+  job.deadline = null
+}
+
 function cancel(bot, ctx) {
   const job = ctx.demolish
   if (!job) return
@@ -140,7 +147,7 @@ async function tick(bot, ctx) {
     }
     const target = job.queue[0]
     const p = target.position
-    if (target.blocker) return finish(target.blocker)
+    if (target.blocker) return { ...finish(target.blocker), blocker: p }
     // A single temporary stair can put the top of a low tower in reach.
     // Only build on solid ground inside the demolition volume. The next
     // complete scan removes the stair before completion.
@@ -216,8 +223,9 @@ async function tick(bot, ctx) {
   }
 }
 
-function report(bot, { reason = 'active', removed, deposited, chests }) {
+function report(bot, { reason = 'active', removed, deposited, chests, blocker }) {
   let line = `demolition ${reason}: ${removed} removed, ${deposited} deposited`
+  if (blocker) line += ` blocked at ${blocker}`
   for (const chest of chests) {
     if (line.length + chest.length > 230) {
       bot.chat(line)
@@ -228,4 +236,4 @@ function report(bot, { reason = 'active', removed, deposited, chests }) {
   bot.chat(line)
 }
 
-module.exports = { start, tick, cancel, report }
+module.exports = { start, tick, cancel, pause, report }

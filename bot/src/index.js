@@ -523,7 +523,10 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
   let workWalk = null
   function dispatchDecision(decision, target, state) {
     tickTiming?.enter('executor')
-    if (decision.action === 'fight') require('./behaviours/share-retreat').pause(bot, ctx)
+    if (decision.action === 'fight') {
+      require('./behaviours/share-retreat').pause(bot, ctx)
+      if (ctx.demolish) require('./behaviours/demolish').pause(bot, ctx)
+    }
     const walk = ctx.fleetCastleWalk
     if (walk?.stone != null && (walk.supply
       ? decision.action !== 'castlefetch' || walk.supply !== ctx.castleFetch?.prepSupply
@@ -1205,7 +1208,10 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
     if ((castleWalk?.sideStone || castleWalk?.bedDeparture) && (castleWalk.project !== ctx.castle || castleWalk.gen !== stepMod.stepGen(ctx) ||
         ctx.castle?.phase !== 'prep' || ctx.step !== 'castle' || castleWalk.goal !== bot.pathfinder.goal ||
         !require('./behaviours/packroom').ordinaryStorageWork(ctx))) castleMod.stopStoneWalk(bot, ctx)
-    if (decision.action === 'fight') require('./behaviours/share-retreat').pause(bot, ctx)
+    if (decision.action === 'fight') {
+      require('./behaviours/share-retreat').pause(bot, ctx)
+      if (ctx.demolish) require('./behaviours/demolish').pause(bot, ctx)
+    }
     if (decision.action === 'fight' || ctx.comehome || ctx.gocastle || ctx.lead || ctx.bring) deforest.pause(ctx)
     // Come-home is an explicit player order like lead: it owns the body
     // above follow/work, except fight which still preempts. Placed before
