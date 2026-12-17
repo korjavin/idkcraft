@@ -154,6 +154,7 @@ function createOrders(box) {
       resetNightStep()
       if (ctx.bring) { metrics.bring.inc({ outcome: 'cancelled', kind: (ctx.bring && ctx.bring.kind) || 'block' }); ctx.bring = null; bringMod.clearSearchLeg(ctx) }
       require('./behaviours/patch').cancel(bot, ctx)
+      require('./behaviours/demolish').cancel(bot, ctx)
       deforest.cancel(bot, ctx)
       ctx.flat = null
       ctx.inShelter = false
@@ -280,6 +281,7 @@ function createOrders(box) {
         try { memory.save(bot, ctx) } catch (_) { /* memory best-effort */ }
       }
       require('./behaviours/patch').cancel(bot, ctx)
+      require('./behaviours/demolish').cancel(bot, ctx)
       deforest.cancel(bot, ctx)
       require('./behaviours/food-recovery').invalidate(ctx)
       clearPendingSearch(ctx)
@@ -815,6 +817,20 @@ function createOrders(box) {
       bringMod.ensureTool(bot, ctx, o, tool)
       return null
     },
+    setDemolish: ({ radius, by }) => {
+      if (box.swarmHelper) return flatMod.SWARM_HELPER_LINE
+      const pos = worker.players(bot)[by]?.entity?.position
+      if (!pos) return "demolish: can't see you"
+      // Never silently enlarge a destructive order to flat's minimum.
+      if (flatMod.parseRadius(radius) !== radius) return `demolish: radius must be ${flatMod.FLAT_MIN_RADIUS}–${flatMod.FLAT_MAX_RADIUS}`
+      const area = require('./demolition').createJob(bot, pos, radius)
+      if (!area || !bot.inventory || !bot.entity) return 'demolish: waiting for loaded world'
+      startWork()
+      ctx.comehome = null
+      clearGoal(bot, ctx)
+      ctx.demolish = require('./behaviours/demolish').start(bot, area)
+      return `demolishing radius ${radius} at ${area.cx},${area.minY},${area.cz} and above`
+    },
     setPatch: ({ radius, by }) => {
       if (box.swarmHelper) return flatMod.SWARM_HELPER_LINE
       const pos = worker.players(bot)[by]?.entity?.position
@@ -877,6 +893,7 @@ function createOrders(box) {
       if (ctx.lead) { ctx.lead = null; ctx.leadTargetGone = 0 }
       if (ctx.bring) { metrics.bring.inc({ outcome: 'cancelled', kind: (ctx.bring && ctx.bring.kind) || 'block' }); ctx.bring = null; bringMod.clearSearchLeg(ctx) }
       require('./behaviours/patch').cancel(bot, ctx)
+      require('./behaviours/demolish').cancel(bot, ctx)
       // Center: explicit coordinates, the speaker who gave the command, or the
       // bot itself when resuming from inside the square.
       // zchb: level = the speaker's feet level at command time (explicit x z:
@@ -1092,6 +1109,7 @@ function createOrders(box) {
     status: () => {
       // The old internal dump stays in the log for debugging.
       try { console.log(`status diag: ${taskMod.diagnose(bot, ctx)}`) } catch (_) { /* log best-effort */ }
+      if (ctx.demolish) return require('./behaviours/demolish').report(bot, ctx.demolish)
       for (const l of statusLines(bot, ctx, box.followName)) bot.chat(clipStatus(l))
     },
     // Residence switch (g0z.29): every tick (and once after the memory
@@ -1125,6 +1143,20 @@ function createOrders(box) {
       orders.setHome(want, { fresh: true })
       return true
     },
+  }
+  // Some bring requests try several sources before refusing. Only an
+  // installed order supersedes demolition, including during an awaited dig.
+  for (const [method, slot] of Object.entries({
+    setComehome: 'comehome', setGocastle: 'gocastle', setLead: 'lead',
+    setShare: 'bring', setBring: 'bring', setTool: 'bring',
+  })) {
+    const set = orders[method]
+    orders[method] = arg => {
+      const previous = ctx[slot]
+      const reply = set(arg)
+      if (ctx.demolish && ctx[slot] && ctx[slot] !== previous) require('./behaviours/demolish').cancel(bot, ctx)
+      return reply
+    }
   }
   return orders
 }
