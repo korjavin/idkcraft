@@ -89,24 +89,28 @@ test('full pack banks before digging and final sweep banks picked up drops', asy
   assert.equal(items[0].count, 1)
 })
 
-test('unreachable remnant stays intact', async () => {
+test('unreachable block is left and the rest is still demolished', async () => {
   const { ctx, put, dug, run } = fixture()
-  put(0, 16, 'stone')
+  put(0, 16, 'stone'); put(1, 2, 'stone')
   await run()
   ctx.demolish.deadline = 1
-  assert.equal((await run()).reason, 'unreachable')
-  assert.deepEqual(dug, [])
+  await run()
+  assert.equal(ctx.demolish.skip.size, 1)
+  for (let i = 0; i < 4; i++) await run()
+  assert.deepEqual(dug.map(String), ['(1, 2, 0)'])
+  ctx.demolish.settle = 0
+  await run()
+  const result = await run()
+  assert.equal(result.reason, 'partial')
+  assert.equal(result.left, 1)
 })
 
-test('drop falling below the floor reports incomplete without entering or filling trench', async () => {
+test('drops below the floor are ignored and do not end the job', async () => {
   const { bot, ctx, put, dug, run } = fixture()
   put(0, 2, 'stone')
-  put(0, 0, 'air', { boundingBox: 'empty' })
+  bot.entities = { 7: { name: 'item', position: new Vec3(0, -1, 0) } }
   await run()
-  bot.entities = { 7: { name: 'item', position: new Vec3(0, 1, 0) } }
   await run()
-  bot.entities[7].position.y = -1
-  assert.equal((await run()).reason, 'drop-in-trench')
   assert.equal(dug.length, 1)
   assert.equal(ctx.demolish.removed, 1)
   assert.equal(bot.pathfinder.goal, undefined)
@@ -116,5 +120,8 @@ test('incomplete cleanup is visible in the final reason', async () => {
   const { ctx, put, run } = fixture()
   ctx.demolish.steps.add('(1, 1, 0)')
   put(0, 2, 'water')
-  assert.equal((await run()).reason, 'liquid-step-remains')
+  let result
+  for (let i = 0; i < 5 && !result; i++) { ctx.demolish.settle = 0; result = await run() }
+  assert.equal(result.reason, 'partial-step-remains')
+  assert.equal(String(result.blocker), '(0, 2, 0)')
 })

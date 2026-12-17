@@ -19,8 +19,7 @@ function counts(bot) {
 
 function start(bot, area) {
   return { area, initial: counts(bot), removed: 0, deposited: 0, chests: [], evacuation: {},
-    oldDrops: new Set(Object.keys(bot.entities || {}).filter(id => bot.entities[id]?.name === 'item')),
-    queue: [], next: 0, scaffolds: new Map(), steps: new Set() }
+    queue: [], next: 0, scaffolds: new Map(), steps: new Set(), skip: new Set(), skipDrops: new Set() }
 }
 
 function release(bot, ctx, job) {
@@ -56,8 +55,9 @@ async function tick(bot, ctx) {
   const finish = reason => {
     if (ctx.demolish !== job) return
     release(bot, ctx, job)
+    if (reason === 'done' && job.skip.size) reason = 'partial'
     if (job.steps.size && !reason.includes('step-remains')) reason = (reason === 'done' ? 'incomplete' : reason) + '-step-remains'
-    return { reason, removed: job.removed, deposited: job.deposited, chests: job.chests }
+    return { reason, removed: job.removed, deposited: job.deposited, chests: job.chests, left: job.skip.size, blocker: job.blocker }
   }
   if (!active()) return finish('dimension-changed')
   const near = p => bot.entity.position.distanceTo(p.offset(0.5, 0.5, 0.5)) <= 4
@@ -80,6 +80,21 @@ async function tick(bot, ctx) {
     throw walking
   }
   const controls = { active, move }
+  // One unreachable or liquid/unbreakable spot must not end the whole job:
+  // leave it (and, for a blocker, everything under it) and dig the rest.
+  function pick(column) {
+    const top = column.blocks.find(b => !job.skip.has(String(b.position)))
+    if (!top?.blocker) return top
+    for (const b of column.blocks) if (b.position.y <= top.position.y) job.skip.add(String(b.position))
+    job.blocker = top.position
+  }
+  function skip(p) {
+    job.skip.add(String(p))
+    job.queue.shift()
+    job.stair = null
+    job.deadline = null
+    release(bot, ctx, job)
+  }
   function record(result) {
     const total = counts(bot)
     // A spare chest or crafting supplies spent expanding storage must not
@@ -115,15 +130,20 @@ async function tick(bot, ctx) {
     const drop = Object.entries(bot.entities || {}).find(([id, e]) => {
       if (e?.name !== 'item' || e.isValid === false || !e.position) return false
       const p = e.position.floored()
-      return p.x >= area.minX && p.x <= area.maxX && p.z >= area.minZ && p.z <= area.maxZ &&
-        (p.y >= area.minY || !job.oldDrops.has(id)) && p.y <= area.maxY
-    })?.[1]
+      // Items below the floor are outside the job (farms, mobs, other bots).
+      return !job.skipDrops.has(id) && p.x >= area.minX && p.x <= area.maxX && p.z >= area.minZ && p.z <= area.maxZ &&
+        p.y >= area.minY && p.y <= area.maxY
+    })
     if (drop) {
-      const p = drop.position.floored()
-      if (p.y < area.minY) return finish('drop-in-trench')
+      const p = drop[1].position.floored()
       if (bot.blockAt(p.offset(0, -1, 0))?.boundingBox === 'block') {
-        if (!move(p, true)) return finish('pickup-unreachable')
-      } else if (job.sweep) return finish('unsupported-drop')
+        if (!move(p, true)) {
+          job.skipDrops.add(drop[0])
+          job.deadline = null
+          release(bot, ctx, job)
+          return
+        }
+      } else if (job.sweep) job.skipDrops.add(drop[0])
     }
     if (job.goal && !job.stair && ctx.lastGoalKey?.startsWith('demolish:true')) {
       release(bot, ctx, job)
@@ -136,7 +156,8 @@ async function tick(bot, ctx) {
       const batch = scanBatch(bot, area, job.next)
       for (const column of batch.columns) {
         if (!column.blocks) return finish(column.reason)
-        if (column.blocks.length) job.queue.push(column.blocks[0])
+        const top = pick(column)
+        if (top) job.queue.push(top)
       }
       job.next = batch.next
       if (job.next !== null) {
@@ -155,7 +176,6 @@ async function tick(bot, ctx) {
     }
     const target = job.queue[0]
     const p = target.position
-    if (target.blocker) return { ...finish(target.blocker), blocker: p }
     // A single temporary stair can put the top of a low tower in reach.
     // Only build on solid ground inside the demolition volume. The next
     // complete scan removes the stair before completion.
@@ -186,11 +206,12 @@ async function tick(bot, ctx) {
           await bot.dig(dirt, undefined, undefined, active)
           if (air(bot.blockAt(step))) job.steps.delete(String(step))
         }
-        return finish(job.steps.size ? 'unreachable-step-remains' : 'unreachable')
+        if (job.steps.size) return finish('unreachable-step-remains')
+        return skip(p)
       }
     }
     if (!near(p)) {
-      if (!move(p)) return finish('unreachable')
+      if (!move(p)) return skip(p)
     }
     release(bot, ctx, job)
     const block = bot.blockAt(p)
@@ -223,8 +244,9 @@ async function tick(bot, ctx) {
     const index = (p.x - area.minX) * width + p.z - area.minZ
     const next = scanBatch(bot, area, index, 1).columns[0]
     if (!next.blocks) return finish(next.reason)
-    if (next.blocks.length) {
-      job.queue.push(next.blocks[0])
+    const top = pick(next)
+    if (top) {
+      job.queue.push(top)
       job.queue.sort((a, b) => b.position.y - a.position.y)
     }
   } catch (error) {
@@ -232,8 +254,10 @@ async function tick(bot, ctx) {
   }
 }
 
-function report(bot, { reason = 'active', removed, deposited, chests, blocker }) {
+function report(bot, { reason = 'active', removed, deposited, chests, blocker, left, skip }) {
+  left ??= skip?.size
   let line = `demolition ${reason}: ${removed} removed, ${deposited} deposited`
+  if (left) line += `, ${left} left (unreachable or water)`
   if (blocker) line += ` blocked at ${blocker}`
   for (const chest of chests) {
     if (line.length + chest.length > 230) {
