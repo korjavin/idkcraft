@@ -71,6 +71,7 @@ behaviours/home.js	'cannot dig'
 behaviours/home.js	'cannot wake'
 behaviours/home.js	'hungry with nothing to eat, trying anyway'
 behaviours/home.js	`can't sleep tonight (${why}), holding till dawn`
+behaviours/patch.js	'placement failed'
 behaviours/recover.js	'do not repeat a failed action unless the world changed.'
 behaviours/recover.js	'primitives already tried this episode with outcomes, failed_here the kinds that failed at this spot '
 behaviours/retreat.js	'cover: shot by a hostile you cannot reach — dig into the ground and cap the hole, out of its line of fire'
@@ -129,7 +130,11 @@ llm-orders.js	`failed:partial ${cs.ran}/${cs.total} ${cs.step}, then ${failReaso
 metrics.js	'Recovery menu (ef3 stuck episodes) by primitive, choice source and outcome (chosen|done|failed|gave-up)'
 metrics.js	'Sandboxed skill runs by skill and outcome (done|failed|skill-timeout|skill-error)'
 orders.js	"Can't find a way to my target"
+orders.js	"demolish: can't see you"
+orders.js	"patch: can't see you"
+orders.js	'demolition incomplete: coordination unavailable'
 orders.js	'nothing to share'
+orders.js	'patch: no safe holes found'
 orders.js	`can't see you — come within 48 or /tp ${bot.username} ${by || 'you'}`
 plan-consts.js	'The goal is stalled: pick the step most likely to move its progress metric now; park only if no step can help. Read world (voxel slice), attempts, inventory and target: do not repeat a step that just failed the same way from the same spot'
 shaft-egress.js	'cannot center above the verified shaft footing'

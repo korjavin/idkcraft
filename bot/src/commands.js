@@ -29,6 +29,8 @@ const COMMANDS = [
   { names: ['autonomous'], usage: 'autonomous on|off', what: 'stay and work with nobody online (free brain only)', example: 'autonomous on' },
   { names: ['share'], usage: 'share', what: 'hands over everything carried except tools, weapons, armour and 32 support blocks', example: 'share' },
   { names: ['deforest'], usage: 'deforest [radius]', what: 'cuts trees in a square with radius 1–64 and stores the crafted planks in chests', example: 'deforest 8' },
+  { names: ['demolish'], usage: 'demolish <radius>', what: 'clears everything in a square from your feet upward, including builds (radius 4–64), and stores drops', example: 'demolish 4' },
+  { names: ['patch'], usage: 'patch <radius>', what: 'fills small surface holes with dirt and leaves trenches open (radius 1–64)', example: 'patch 4' },
   { names: ['flat', 'make flat', 'flatten'], usage: 'flat [radius] [x z]', what: 'fills holes and shaves bumps around you (or around column x z) to level ground', example: 'flat 16' },
   { names: ['reforest'], usage: 'reforest [count]', what: 'beats nearby leaves and plants the saplings, count times (deterministic, no LLM call)', example: 'reforest 3' },
   { names: ['farm'], usage: 'farm [count]', what: 'tills soil, plants seeds, harvests wheat and carries it to sheep, count times (deterministic, no LLM call)', example: 'farm 3' },
