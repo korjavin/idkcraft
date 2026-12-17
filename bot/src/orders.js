@@ -859,6 +859,7 @@ function createOrders(box) {
       const unloaded = radius <= deforest.LOCAL_RADIUS && !flatMod.squareLoaded(bot, center.x, center.z, radius, center.y)
       const job = deforest.prepare(bot, center, radius, unloaded)
       if (typeof job === 'string') return job
+      deforest.cancel(bot, ctx)
       startWork()
       ctx.comehome = null
       ctx.unseenTicks = 0

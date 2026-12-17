@@ -376,6 +376,7 @@ function handleChunkEvent(bot, transport, method, params) {
     }
     const [oldBlock, newBlock] = applyBlockUpdate(bot, p)
     if (newBlock) bot.emit('blockUpdate', oldBlock, newBlock)
+    if (newBlock && p.placedByClient === true) bot.emit('nativeBlockPlaced', oldBlock, newBlock)
     return true
   }
   return false
