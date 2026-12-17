@@ -49,9 +49,7 @@ Because Nintendo Switch restricts direct IP entry and disables LAN broadcast dis
 
 ## Bots
 
-- **v1 (`bot`, default `IdkBot`):** Mineflayer body. Joins automatically; with no `BOT_FOLLOW` target it works on its own goal, and `follow me` switches it to following you.
-- **v2 (`bot2` + `body2`, `BOT_BODY=baritone`):** same brain driving a Baritone pilot over an internal bridge. Off unless `BOT2_USERNAME` is set. A separate `baritone` worker container is optional (`WORKER_NAME`).
-- **Swarm (`swarm1`..`swarm32`):** extra helper bots, idle unless `BOT_SWARM_N` is set; they split a `flat` job into strips.
+- **Baritone fleet (`bot2`..`bot5` + `body2`..`body5`, `BOT_BODY=baritone`):** Node brain driving a Baritone pilot over an internal bridge. Off unless `BOT2_USERNAME` (or `BOT3_USERNAME`..`BOT5_USERNAME`) is set. A separate `baritone` worker container is optional (`WORKER_NAME`). Legacy Mineflayer `bot` and `swarm1`..`swarm32` Compose services have been removed (`idkcraft-4s5f.1`; on an existing stack, run `docker compose up -d --remove-orphans` or enable Portainer's **Prune services** once to stop any leftover `unless-stopped` helper containers while preserving named volumes).
 - **Work-mode goals** (nobody followed): night shelter, craft, equip, build the house, gather wood, deliver, forage, explore, rest, plus the castle project, `flat` (level ground), and stockpile. `fight` always preempts.
 - **Chat commands:** plain text, no leading slash (T on Java, D-pad Right on Switch). Common ones: `follow me`, `stop`, `go work`, `come home`, `build here`, `build castle`, `go castle`, `castle`, `find me <block>`, `bring me <item>`, `flat [radius]`, `status`, `share`. Say `help` in game for the list; see [bot/README.md](bot/README.md#chat-commands) for full docs. Prefix `<BotName>: ` to address one bot.
 
@@ -59,7 +57,7 @@ Because Nintendo Switch restricts direct IP entry and disables LAN broadcast dis
 
 ## Repository Layout
 
-- `docker-compose.yml`: the stack: `mc` (Paper + Geyser), `bot`, `baritone`, `bot2`, `body2`, `swarm1`..`swarm32`.
+- `docker-compose.yml`: the stack: `mc` (Paper + Geyser), `baritone`, `bot2`..`bot5`, `body2`..`body5`.
 - `bot/`: bot runtime (`bot/src`), tests, and rigs/tools (see [bot/tools/README.md](bot/tools/README.md)).
 - `baritone/`: Baritone worker/pilot image.
 - `docs/voyager.html`: explainer page for the Voyager-style skill-learning loop (epic vf8e), in Russian; open in a browser.
