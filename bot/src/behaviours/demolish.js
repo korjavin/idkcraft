@@ -1,0 +1,219 @@
+'use strict'
+
+const Vec3 = require('vec3')
+const { goals } = require('mineflayer-pathfinder')
+const { claimBody } = require('../body')
+const { scanBatch } = require('../demolition')
+const { evacuate } = require('../demolition-evacuation')
+const { unload } = require('../demolition-storage')
+const { freeSlots } = require('../loot')
+const { clearGoal, issueGoal } = require('./util')
+
+const air = b => ['air', 'cave_air', 'void_air'].includes(b?.name)
+const key = item => item.type + ':' + item.metadata
+function counts(bot) {
+  const result = new Map()
+  for (const i of bot.inventory.items()) result.set(key(i), (result.get(key(i)) || 0) + i.count)
+  return result
+}
+
+function start(bot, area) {
+  return { area, initial: counts(bot), removed: 0, deposited: 0, chests: [], evacuation: {},
+    oldDrops: new Set(Object.keys(bot.entities || {}).filter(id => bot.entities[id]?.name === 'item')),
+    queue: [], next: 0, scaffolds: new Map(), steps: new Set() }
+}
+
+function release(bot, ctx, job) {
+  if (job.goal && bot.pathfinder.goal === job.goal) clearGoal(bot, ctx)
+  for (const [mov, items] of job.scaffolds) mov.scafoldingBlocks = items
+  job.scaffolds.clear()
+  job.goal = null
+}
+
+function cancel(bot, ctx) {
+  const job = ctx.demolish
+  if (!job) return
+  ctx.demolish = null
+  release(bot, ctx, job)
+  if (job.digging) bot.stopDigging?.()
+}
+
+const walking = Symbol('walking')
+async function tick(bot, ctx) {
+  const job = ctx.demolish
+  if (!job) return
+  const area = job.area
+  const active = () => ctx.demolish === job && bot.game.dimension === area.dimension
+  const finish = reason => {
+    if (ctx.demolish !== job) return
+    release(bot, ctx, job)
+    if (job.steps.size && !reason.includes('step-remains')) reason = (reason === 'done' ? 'incomplete' : reason) + '-step-remains'
+    return { reason, removed: job.removed, deposited: job.deposited, chests: job.chests }
+  }
+  if (!active()) return finish('dimension-changed')
+  const near = p => bot.entity.position.distanceTo(p.offset(0.5, 0.5, 0.5)) <= 4
+  // Yield instead of awaiting goto so combat and stop can interrupt travel.
+  function move(p, exact = false) {
+    if (!active()) return false
+    job.deadline ??= Date.now() + 30000
+    if (Date.now() >= job.deadline) return false
+    for (const mov of [ctx.movements, bot.pathfinder.movements]) {
+      if (!Array.isArray(mov?.scafoldingBlocks) || job.scaffolds.has(mov)) continue
+      job.scaffolds.set(mov, mov.scafoldingBlocks)
+      mov.scafoldingBlocks = []
+    }
+    claimBody(bot, ctx, 'work', { noEditWalk: true })
+    const id = 'demolish:' + exact + p
+    if (ctx.lastGoalKey !== id || !job.goal || bot.pathfinder.goal !== job.goal) {
+      job.goal = exact ? new goals.GoalBlock(p.x, p.y, p.z) : new goals.GoalNear(p.x, p.y, p.z, 3)
+      issueGoal(bot, ctx, job.goal, id, false)
+    }
+    throw walking
+  }
+  const controls = { active, move }
+  function record(result) {
+    if (result.deposited) {
+      job.deposited += result.deposited
+      if (!job.chests.includes(String(result.position))) job.chests.push(String(result.position))
+      job.deadline = null
+    }
+    if (result.reason && !['progress', 'used-for-storage'].includes(result.reason)) return finish(result.reason)
+  }
+
+  try {
+    const items = bot.inventory.items()
+    const total = counts(bot)
+    const recovered = items.find(i => total.get(key(i)) > (job.initial.get(key(i)) || 0))
+    const full = freeSlots(bot) < 2 || bot.inventory.emptySlotCount() < 2
+    if (job.evacuation.cargo) {
+      return record(await evacuate(bot, ctx, area, job.queue[0].position, job.evacuation, controls))
+    }
+    if (full || (job.sweep && recovered)) {
+      const item = recovered || items.find(i => i.stackSize > 1 && !['chest', 'crafting_table'].includes(i.name))
+      if (!item) return finish('inventory-full')
+      const count = recovered ? Math.min(item.count, total.get(key(item)) - (job.initial.get(key(item)) || 0)) : item.count
+      const result = await unload(bot, ctx, area, { ...item, count }, controls)
+      // Stock banked to free a slot no longer masks subsequent pickups of the same type.
+      if (!recovered && result.deposited) job.initial.set(key(item), total.get(key(item)) - result.deposited)
+      return record(result)
+    }
+    const drop = Object.entries(bot.entities || {}).find(([id, e]) => {
+      if (e?.name !== 'item' || e.isValid === false || !e.position) return false
+      const p = e.position.floored()
+      return p.x >= area.minX && p.x <= area.maxX && p.z >= area.minZ && p.z <= area.maxZ &&
+        (p.y >= area.minY || !job.oldDrops.has(id)) && p.y <= area.maxY
+    })?.[1]
+    if (drop) {
+      const p = drop.position.floored()
+      if (p.y < area.minY) return finish('drop-in-trench')
+      if (bot.blockAt(p.offset(0, -1, 0))?.boundingBox === 'block') {
+        if (!move(p, true)) return finish('pickup-unreachable')
+      } else if (job.sweep) return finish('unsupported-drop')
+    }
+    if (job.goal && !job.stair && ctx.lastGoalKey?.startsWith('demolish:true')) {
+      release(bot, ctx, job)
+      job.deadline = null
+    }
+    if (job.sweep) return finish('done')
+    if (!job.queue.length) {
+      job.queue = job.pending || []
+      job.pending = null
+      const batch = scanBatch(bot, area, job.next)
+      for (const column of batch.columns) {
+        if (!column.blocks) return finish(column.reason)
+        if (column.blocks.length) job.queue.push(column.blocks[0])
+      }
+      job.next = batch.next
+      if (job.next !== null) {
+        // Accumulate just the highest block in each column before choosing a dig.
+        job.pending = job.queue
+        job.queue = []
+        return
+      }
+      job.next = 0
+      if (!job.queue.length) {
+        if (Date.now() < (job.settle || 0)) return
+        job.sweep = true
+        return
+      }
+      job.queue.sort((a, b) => b.position.y - a.position.y)
+    }
+    const target = job.queue[0]
+    const p = target.position
+    if (target.blocker) return finish(target.blocker)
+    // A single temporary stair can put the top of a low tower in reach.
+    // Only build on solid ground inside the demolition volume. The next
+    // complete scan removes the stair before completion.
+    if (!near(p) && p.y === area.minY + 4 && !job.steps.size) {
+      const dirt = items.find(i => i.name === 'dirt')
+      const up = new Vec3(0, 1, 0)
+      const safe = q => q.x >= area.minX && q.x <= area.maxX && q.z >= area.minZ && q.z <= area.maxZ &&
+        near(q) && !bot.entity.position.floored().equals(q) &&
+        ['stone', 'grass_block', 'dirt', 'cobblestone'].includes(bot.blockAt(q.minus(up))?.name) &&
+        [0, 1, 2].every(y => air(bot.blockAt(q.offset(0, y, 0))))
+      const q = dirt && [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([x, z]) => p.offset(x, -4, z)).find(safe)
+      if (q) {
+        release(bot, ctx, job)
+        await bot.equip(dirt, 'hand')
+        if (!active() || !safe(q) || bot.heldItem?.name !== 'dirt') return finish('step-changed')
+        await bot.placeBlock(bot.blockAt(q.minus(up)), up)
+        if (!active()) return
+        if (bot.blockAt(q)?.name !== 'dirt') return finish('step-unverified')
+        job.steps.add(String(q))
+        job.stair = q.plus(up)
+      }
+    }
+    if (!near(p) && job.stair) {
+      if (!move(job.stair, true)) {
+        const step = job.stair.offset(0, -1, 0)
+        const dirt = bot.blockAt(step)
+        if (near(step) && dirt?.name === 'dirt' && air(bot.blockAt(job.stair)) && active()) {
+          await bot.dig(dirt, undefined, undefined, active)
+          if (air(bot.blockAt(step))) job.steps.delete(String(step))
+        }
+        return finish(job.steps.size ? 'unreachable-step-remains' : 'unreachable')
+      }
+    }
+    if (!near(p)) {
+      if (!move(p)) return finish('unreachable')
+    }
+    release(bot, ctx, job)
+    const block = bot.blockAt(p)
+    const valid = () => {
+      const current = bot.blockAt(p)
+      return active() && near(p) && current?.name === target.name && current.stateId === target.stateId
+    }
+    if (!valid()) { job.queue.shift(); return }
+    const tool = bot.pathfinder.bestHarvestTool?.(block)
+    if (tool) await bot.equip(tool, 'hand')
+    if (!valid()) return finish('target-changed')
+    const harvest = () => !block.harvestTools || !!block.harvestTools[bot.heldItem?.type]
+    if (!harvest()) return finish('need-tool')
+    const result = await evacuate(bot, ctx, area, p, job.evacuation, controls)
+    if (!result.ready) return record(result)
+    if (!valid() || !harvest()) return finish('target-changed')
+    if (bot.entity.position.floored().equals(p.offset(0, 1, 0)) &&
+        bot.blockAt(p.offset(0, -1, 0))?.boundingBox !== 'block') return finish('unsafe-footing')
+    job.digging = true
+    try { await bot.dig(block, undefined, undefined, valid) } finally { job.digging = false }
+    if (!active()) return
+    if (!air(bot.blockAt(p))) return finish('dig-unverified')
+    if (!job.steps.delete(String(p))) job.removed++
+    job.stair = null
+    job.deadline = null
+    job.settle = Date.now() + 1500
+    job.queue.shift()
+    const width = area.radius * 2 + 1
+    const index = (p.x - area.minX) * width + p.z - area.minZ
+    const next = scanBatch(bot, area, index, 1).columns[0]
+    if (!next.blocks) return finish(next.reason)
+    if (next.blocks.length) {
+      job.queue.push(next.blocks[0])
+      job.queue.sort((a, b) => b.position.y - a.position.y)
+    }
+  } catch (error) {
+    if (error !== walking) return finish('interaction-failed')
+  }
+}
+
+module.exports = { start, tick, cancel }
