@@ -58,7 +58,7 @@ function scanColumn(bot, job, index, width) {
 // Executors must re-read a target before acting on a snapshot.
 function scanBatch(bot, job, start = 0, limit = MAX_BATCH_COLUMNS) {
   const width = 2 * job.radius + 1
-  const count = width * width
+  const count = width * (job.maxX - job.minX + 1)
   if (!Number.isInteger(start) || start < 0 || start > count ||
       !Number.isInteger(limit) || limit < 1) throw new RangeError('Invalid demolition scan batch')
 

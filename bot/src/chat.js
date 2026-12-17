@@ -436,6 +436,7 @@ function handleChat(bot, ticker, username, message, senderUuid) {
   // zchb: the one exception — a helper adopts the main bot's flat relay
   // (the square and level it resolved from the speaker at command time).
   if (worker.isSwarmBot(username)) {
+    if (ticker?.swarmHelper) ticker.demolitionRelay?.(username, message)
     const relay = ticker && ticker.swarmHelper && username === process.env.BOT_PEER_USERNAME && typeof ticker.setFlat === 'function'
       ? flatMod.parseRelay(message) : null
     if (relay) console.log(`flat relay from=${username} reply=${ticker.setFlat({ ...relay, explicit: true, relay: true })}`)

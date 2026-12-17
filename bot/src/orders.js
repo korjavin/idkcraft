@@ -817,6 +817,7 @@ function createOrders(box) {
       bringMod.ensureTool(bot, ctx, o, tool)
       return null
     },
+    demolitionRelay: (username, line) => require('./demolition-swarm').accept(bot, ctx, username, line),
     setDemolish: ({ radius, by }) => {
       if (box.swarmHelper) return flatMod.SWARM_HELPER_LINE
       const pos = worker.players(bot)[by]?.entity?.position
@@ -828,7 +829,7 @@ function createOrders(box) {
       startWork()
       ctx.comehome = null
       clearGoal(bot, ctx)
-      ctx.demolish = require('./behaviours/demolish').start(bot, area)
+      try { ctx.demolish = require('./demolition-swarm').start(bot, ctx, area) } catch { return 'demolition incomplete: coordination unavailable' }
       return `demolishing radius ${radius} at ${area.cx},${area.minY},${area.cz} and above`
     },
     setPatch: ({ radius, by }) => {
