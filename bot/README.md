@@ -241,6 +241,18 @@ see the full table and verdicts in the idkcraft-872.3 PR body.
 
 `find me <block>` also orders the bot to LEAD: it walks to the nearest match (`GoalNear` range 2), pauses when the player falls more than 12 blocks behind (`waiting for you, come to me (<N> blocks)`) and resumes once within 8 (`going on, <N> blocks left`), announces `here: <block> at <x> <y> <z>` on arrival, ends with `route blocked to <block> at ...` when the vein stays unreachable or `stopped leading to <name>` when you never come back. The order overrides the brain like `stop` does, `fight` still preempts it, and `stop` / `follow me` cancel it. A successful `find me` unparks a stopped bot. Safety: ore more than 8 blocks below you is never led to blindly — the bot warns (`<name> is <N> blocks down, dig carefully`) and waits for `lead anyway`.
 
+#### Demolishing ruins
+
+Stand where you want the center and tell the main Mineflayer bot `demolish 4` while it can see you. Set `OWNER_USERNAME` to restrict destructive orders. Radius must be an integer from 4 to 64. **Everything in the square from your feet level through the world ceiling is a target**, including unrelated builds, trees and terrain. Radius 4 covers 9×9 blocks and 64 covers 129×129. The bot freezes the square when it accepts the order, even if you leave. The supporting layer, holes and trenches below your feet stay untouched. Demolition never runs `flat`.
+
+The bot evacuates containers and collects drops. It reuses accessible chests within 10 blocks outside the whole square and can place or craft more. Supply tools, inventory space and spare plain chests or wood. Use `status` for current counts and storage coordinates and `stop` to cancel. Check the final removal and deposit counts and any blocker before leaving. Missing supplies, inaccessible drops or unloaded blocks can leave work unfinished. Resolve the cause and issue a new order from the original center and height.
+
+For optional repairs, stand at the intended surface and say `patch 4` (radius 1–64). This separate solo order uses dirt for small, dry, enclosed holes up to 3×3 and two blocks deep. It skips trenches and holes touching the survey boundary.
+
+**Swarm setup.** The root Compose file currently comments out the main `bot` service. Enable that Mineflayer service for demolition. Baritone `bot2` cannot lead it. Leave `BOT_SWARM_N` empty for solo work or set it to the total including the main bot. All helpers need the same `bot-memory` volume as the main bot and must recognize its username. Only the main bot reports the combined result after all strips have been checked again.
+
+A missing helper or a 30-second heartbeat gap during combat or safety pauses can end the job as incomplete. A crash or stalled chest or dig operation can leave `/app/memory/.demolish-<main>.lock` behind and cause repeated coordination failures. **Shut down the main bot and every helper first** and confirm no process still holds the lock. Only then remove that empty lock directory from the shared volume with `rmdir`, restart the bots and reissue the order.
+
 ### Autonomy & chat commands
 
 With no `BOT_FOLLOW` target the bot spawns into work mode and pursues its own
