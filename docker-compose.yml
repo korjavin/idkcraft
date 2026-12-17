@@ -1,7 +1,7 @@
-# idkcraft — Paper+Geyser server (mc) + follow bot (bot) + Baritone worker (baritone).
+# idkcraft — Paper+Geyser server (mc) + Baritone worker (baritone) + Baritone bot fleet (bot2..bot5, body2..body5).
 # No Traefik: Minecraft is raw TCP/UDP, host ports are published directly.
-# Service names (mc, bot, baritone, bot2, body2) and bot env names are the
-# shared contract with the bot bead (bot/**) — do not rename.
+# Service names (mc, baritone, bot2..bot5, body2..body5) and bot env names are
+# the shared contract with the bot runtime (bot/**) — do not rename.
 # (The laya System-1 sidecar left the stack in idkcraft-jlda.6; its code
 # stays in laya/ as the rollback.)
 #
@@ -49,7 +49,7 @@ services:
       # python3 -c 'import uuid,hashlib;print(uuid.UUID(bytes=hashlib.md5(b"OfflinePlayer:IdkBot").digest(),version=3))'
       WHITELIST: ${WHITELIST:-3d1f4b94-9298-3ba3-af2d-3f73ce56138f}
       OPS: ${OPS:-}
-      # vewo.5: swarm (bot + bot2 + 32 helpers + worker + owners) exceeds itzg's 20.
+      # vewo.5: fleet + worker + owners headroom above itzg's default 20.
       MAX_PLAYERS: ${MC_MAX_PLAYERS:-40}
       DIFFICULTY: ${MC_DIFFICULTY:-easy}
       MOTD: idkcraft
@@ -60,52 +60,9 @@ services:
       # keepInventory preserves it across deaths) so bodies can eat to regenerate low health
       # (H2 deaths lead at 34.3% when food=0).
       # Idempotent: gives bread only when the bot holds no bread.
-      # x3y6.5 (owner 2026-10-17): swarm helpers get an unbreakable stone
-      # pickaxe from the server (hand-dug stone is 10 s/block, drops nothing).
-      # File-free on purpose: Portainer git stacks did not apply inline
-      # `configs:` (datapack never landed). itzg runs one RCON command per line
-      # on every client connect (it cannot say who), so each line gives only
-      # to that online helper when it holds no pickaxe - idempotent, no flood.
-      # Helper names follow BOT_SWARM_PREFIX. Not periodic: the pickaxe is
-      # unbreakable (no wear), but one lost on death is replaced only at the
-      # next connect by any client unless keepInventory is on in the world.
-      # The bot's own spawn kit line can read pickaxe=no on first connect (the
-      # give lands seconds after spawn); check by dig intervals instead.
       RCON_CMDS_ON_CONNECT: |
         execute if entity @a[name=${BOT_USERNAME:-IdkBot}] unless items entity @a[name=${BOT_USERNAME:-IdkBot}] container.* minecraft:bread run give ${BOT_USERNAME:-IdkBot} minecraft:bread 16
         execute if entity @a[name=${BOT2_USERNAME:-IdkBotV2}] unless items entity @a[name=${BOT2_USERNAME:-IdkBotV2}] container.* minecraft:bread run give ${BOT2_USERNAME:-IdkBotV2} minecraft:bread 16
-        execute if entity @a[name=${BOT_SWARM_PREFIX:-IdkSwarm}1] unless items entity @a[name=${BOT_SWARM_PREFIX:-IdkSwarm}1] container.* minecraft:stone_pickaxe run give ${BOT_SWARM_PREFIX:-IdkSwarm}1 minecraft:stone_pickaxe[unbreakable={}]
-        execute if entity @a[name=${BOT_SWARM_PREFIX:-IdkSwarm}2] unless items entity @a[name=${BOT_SWARM_PREFIX:-IdkSwarm}2] container.* minecraft:stone_pickaxe run give ${BOT_SWARM_PREFIX:-IdkSwarm}2 minecraft:stone_pickaxe[unbreakable={}]
-        execute if entity @a[name=${BOT_SWARM_PREFIX:-IdkSwarm}3] unless items entity @a[name=${BOT_SWARM_PREFIX:-IdkSwarm}3] container.* minecraft:stone_pickaxe run give ${BOT_SWARM_PREFIX:-IdkSwarm}3 minecraft:stone_pickaxe[unbreakable={}]
-        execute if entity @a[name=${BOT_SWARM_PREFIX:-IdkSwarm}4] unless items entity @a[name=${BOT_SWARM_PREFIX:-IdkSwarm}4] container.* minecraft:stone_pickaxe run give ${BOT_SWARM_PREFIX:-IdkSwarm}4 minecraft:stone_pickaxe[unbreakable={}]
-        execute if entity @a[name=${BOT_SWARM_PREFIX:-IdkSwarm}5] unless items entity @a[name=${BOT_SWARM_PREFIX:-IdkSwarm}5] container.* minecraft:stone_pickaxe run give ${BOT_SWARM_PREFIX:-IdkSwarm}5 minecraft:stone_pickaxe[unbreakable={}]
-        execute if entity @a[name=${BOT_SWARM_PREFIX:-IdkSwarm}6] unless items entity @a[name=${BOT_SWARM_PREFIX:-IdkSwarm}6] container.* minecraft:stone_pickaxe run give ${BOT_SWARM_PREFIX:-IdkSwarm}6 minecraft:stone_pickaxe[unbreakable={}]
-        execute if entity @a[name=${BOT_SWARM_PREFIX:-IdkSwarm}7] unless items entity @a[name=${BOT_SWARM_PREFIX:-IdkSwarm}7] container.* minecraft:stone_pickaxe run give ${BOT_SWARM_PREFIX:-IdkSwarm}7 minecraft:stone_pickaxe[unbreakable={}]
-        execute if entity @a[name=${BOT_SWARM_PREFIX:-IdkSwarm}8] unless items entity @a[name=${BOT_SWARM_PREFIX:-IdkSwarm}8] container.* minecraft:stone_pickaxe run give ${BOT_SWARM_PREFIX:-IdkSwarm}8 minecraft:stone_pickaxe[unbreakable={}]
-        execute if entity @a[name=${BOT_SWARM_PREFIX:-IdkSwarm}9] unless items entity @a[name=${BOT_SWARM_PREFIX:-IdkSwarm}9] container.* minecraft:stone_pickaxe run give ${BOT_SWARM_PREFIX:-IdkSwarm}9 minecraft:stone_pickaxe[unbreakable={}]
-        execute if entity @a[name=${BOT_SWARM_PREFIX:-IdkSwarm}10] unless items entity @a[name=${BOT_SWARM_PREFIX:-IdkSwarm}10] container.* minecraft:stone_pickaxe run give ${BOT_SWARM_PREFIX:-IdkSwarm}10 minecraft:stone_pickaxe[unbreakable={}]
-        execute if entity @a[name=${BOT_SWARM_PREFIX:-IdkSwarm}11] unless items entity @a[name=${BOT_SWARM_PREFIX:-IdkSwarm}11] container.* minecraft:stone_pickaxe run give ${BOT_SWARM_PREFIX:-IdkSwarm}11 minecraft:stone_pickaxe[unbreakable={}]
-        execute if entity @a[name=${BOT_SWARM_PREFIX:-IdkSwarm}12] unless items entity @a[name=${BOT_SWARM_PREFIX:-IdkSwarm}12] container.* minecraft:stone_pickaxe run give ${BOT_SWARM_PREFIX:-IdkSwarm}12 minecraft:stone_pickaxe[unbreakable={}]
-        execute if entity @a[name=${BOT_SWARM_PREFIX:-IdkSwarm}13] unless items entity @a[name=${BOT_SWARM_PREFIX:-IdkSwarm}13] container.* minecraft:stone_pickaxe run give ${BOT_SWARM_PREFIX:-IdkSwarm}13 minecraft:stone_pickaxe[unbreakable={}]
-        execute if entity @a[name=${BOT_SWARM_PREFIX:-IdkSwarm}14] unless items entity @a[name=${BOT_SWARM_PREFIX:-IdkSwarm}14] container.* minecraft:stone_pickaxe run give ${BOT_SWARM_PREFIX:-IdkSwarm}14 minecraft:stone_pickaxe[unbreakable={}]
-        execute if entity @a[name=${BOT_SWARM_PREFIX:-IdkSwarm}15] unless items entity @a[name=${BOT_SWARM_PREFIX:-IdkSwarm}15] container.* minecraft:stone_pickaxe run give ${BOT_SWARM_PREFIX:-IdkSwarm}15 minecraft:stone_pickaxe[unbreakable={}]
-        execute if entity @a[name=${BOT_SWARM_PREFIX:-IdkSwarm}16] unless items entity @a[name=${BOT_SWARM_PREFIX:-IdkSwarm}16] container.* minecraft:stone_pickaxe run give ${BOT_SWARM_PREFIX:-IdkSwarm}16 minecraft:stone_pickaxe[unbreakable={}]
-        execute if entity @a[name=${BOT_SWARM_PREFIX:-IdkSwarm}17] unless items entity @a[name=${BOT_SWARM_PREFIX:-IdkSwarm}17] container.* minecraft:stone_pickaxe run give ${BOT_SWARM_PREFIX:-IdkSwarm}17 minecraft:stone_pickaxe[unbreakable={}]
-        execute if entity @a[name=${BOT_SWARM_PREFIX:-IdkSwarm}18] unless items entity @a[name=${BOT_SWARM_PREFIX:-IdkSwarm}18] container.* minecraft:stone_pickaxe run give ${BOT_SWARM_PREFIX:-IdkSwarm}18 minecraft:stone_pickaxe[unbreakable={}]
-        execute if entity @a[name=${BOT_SWARM_PREFIX:-IdkSwarm}19] unless items entity @a[name=${BOT_SWARM_PREFIX:-IdkSwarm}19] container.* minecraft:stone_pickaxe run give ${BOT_SWARM_PREFIX:-IdkSwarm}19 minecraft:stone_pickaxe[unbreakable={}]
-        execute if entity @a[name=${BOT_SWARM_PREFIX:-IdkSwarm}20] unless items entity @a[name=${BOT_SWARM_PREFIX:-IdkSwarm}20] container.* minecraft:stone_pickaxe run give ${BOT_SWARM_PREFIX:-IdkSwarm}20 minecraft:stone_pickaxe[unbreakable={}]
-        execute if entity @a[name=${BOT_SWARM_PREFIX:-IdkSwarm}21] unless items entity @a[name=${BOT_SWARM_PREFIX:-IdkSwarm}21] container.* minecraft:stone_pickaxe run give ${BOT_SWARM_PREFIX:-IdkSwarm}21 minecraft:stone_pickaxe[unbreakable={}]
-        execute if entity @a[name=${BOT_SWARM_PREFIX:-IdkSwarm}22] unless items entity @a[name=${BOT_SWARM_PREFIX:-IdkSwarm}22] container.* minecraft:stone_pickaxe run give ${BOT_SWARM_PREFIX:-IdkSwarm}22 minecraft:stone_pickaxe[unbreakable={}]
-        execute if entity @a[name=${BOT_SWARM_PREFIX:-IdkSwarm}23] unless items entity @a[name=${BOT_SWARM_PREFIX:-IdkSwarm}23] container.* minecraft:stone_pickaxe run give ${BOT_SWARM_PREFIX:-IdkSwarm}23 minecraft:stone_pickaxe[unbreakable={}]
-        execute if entity @a[name=${BOT_SWARM_PREFIX:-IdkSwarm}24] unless items entity @a[name=${BOT_SWARM_PREFIX:-IdkSwarm}24] container.* minecraft:stone_pickaxe run give ${BOT_SWARM_PREFIX:-IdkSwarm}24 minecraft:stone_pickaxe[unbreakable={}]
-        execute if entity @a[name=${BOT_SWARM_PREFIX:-IdkSwarm}25] unless items entity @a[name=${BOT_SWARM_PREFIX:-IdkSwarm}25] container.* minecraft:stone_pickaxe run give ${BOT_SWARM_PREFIX:-IdkSwarm}25 minecraft:stone_pickaxe[unbreakable={}]
-        execute if entity @a[name=${BOT_SWARM_PREFIX:-IdkSwarm}26] unless items entity @a[name=${BOT_SWARM_PREFIX:-IdkSwarm}26] container.* minecraft:stone_pickaxe run give ${BOT_SWARM_PREFIX:-IdkSwarm}26 minecraft:stone_pickaxe[unbreakable={}]
-        execute if entity @a[name=${BOT_SWARM_PREFIX:-IdkSwarm}27] unless items entity @a[name=${BOT_SWARM_PREFIX:-IdkSwarm}27] container.* minecraft:stone_pickaxe run give ${BOT_SWARM_PREFIX:-IdkSwarm}27 minecraft:stone_pickaxe[unbreakable={}]
-        execute if entity @a[name=${BOT_SWARM_PREFIX:-IdkSwarm}28] unless items entity @a[name=${BOT_SWARM_PREFIX:-IdkSwarm}28] container.* minecraft:stone_pickaxe run give ${BOT_SWARM_PREFIX:-IdkSwarm}28 minecraft:stone_pickaxe[unbreakable={}]
-        execute if entity @a[name=${BOT_SWARM_PREFIX:-IdkSwarm}29] unless items entity @a[name=${BOT_SWARM_PREFIX:-IdkSwarm}29] container.* minecraft:stone_pickaxe run give ${BOT_SWARM_PREFIX:-IdkSwarm}29 minecraft:stone_pickaxe[unbreakable={}]
-        execute if entity @a[name=${BOT_SWARM_PREFIX:-IdkSwarm}30] unless items entity @a[name=${BOT_SWARM_PREFIX:-IdkSwarm}30] container.* minecraft:stone_pickaxe run give ${BOT_SWARM_PREFIX:-IdkSwarm}30 minecraft:stone_pickaxe[unbreakable={}]
-        execute if entity @a[name=${BOT_SWARM_PREFIX:-IdkSwarm}31] unless items entity @a[name=${BOT_SWARM_PREFIX:-IdkSwarm}31] container.* minecraft:stone_pickaxe run give ${BOT_SWARM_PREFIX:-IdkSwarm}31 minecraft:stone_pickaxe[unbreakable={}]
-        execute if entity @a[name=${BOT_SWARM_PREFIX:-IdkSwarm}32] unless items entity @a[name=${BOT_SWARM_PREFIX:-IdkSwarm}32] container.* minecraft:stone_pickaxe run give ${BOT_SWARM_PREFIX:-IdkSwarm}32 minecraft:stone_pickaxe[unbreakable={}]
       PATCH_DEFINITIONS: /patches
       # Geyser/Floodgate/ViaVersion track "latest" — drift risk accepted for
       # iteration 1. ViaVersion is needed because Geyser emulates a 26.2 Java
@@ -137,64 +94,6 @@ services:
       - source: geyser-floodgate
         target: /patches/geyser-floodgate.json
 
-  # bot: V1 (mineflayer body) DEPRECATED 2026-10-25, zero investment —
-  # the whole service stays commented out (container already stopped in
-  # prod). bot2 (Baritone body) is the only player bot. Uncomment to
-  # resurrect, but do not invest: V1 beads are parked wontfix.
-  #bot:
-  #  # Built by CI from ./bot (sibling bead owns bot/**) and pushed to GHCR.
-  #  # :latest is a placeholder — CI rewrites it to the commit sha on deploy.
-  #  image: ghcr.io/korjavin/idkcraft:latest
-  #  container_name: ${BOT_CONTAINER_NAME:-idkcraft-bot}
-  #  restart: unless-stopped
-  #  depends_on:
-  #    mc:
-  #      condition: service_healthy # itzg image ships an mc-health healthcheck
-  #  environment:
-  #    MC_HOST: mc
-  #    MC_PORT: 25565
-  #    BOT_USERNAME: ${BOT_USERNAME:-IdkBot}
-  #    BOT2_USERNAME: ${BOT2_USERNAME:-} # peer name only: ownerOnline excludes it (neuc.45)
-  #    BOT_FLEET: ${BOT2_USERNAME:-},${BOT3_USERNAME:-},${BOT4_USERNAME:-},${BOT5_USERNAME:-}
-  #    BOT_FOLLOW: ${BOT_FOLLOW:-}
-  #    BOT_LEAVE_AFTER_MS: ${BOT_LEAVE_AFTER_MS:-60000}
-  #    BOT_AUTONOMOUS: ${BOT_AUTONOMOUS:-}
-  #    BOT_SKILLS: ${BOT_SKILLS:-} # vf8e.2: promoted skills, off by default
-  #    BRAIN_TICK_MS: ${BRAIN_TICK_MS:-1000}
-  #    BRAIN_URL: ${BRAIN_URL:-}
-  #    BRAIN_TIMEOUT_MS: ${BRAIN_TIMEOUT_MS:-3000}
-  #    TYPESAFE_API_KEY: ${TYPESAFE_API_KEY:-}
-  #    ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
-  #    PLANNER: ${PLANNER:-}
-  #    LLM_MODEL: ${LLM_MODEL:-}
-  #    LLM_TOKENS_PER_HOUR: ${LLM_TOKENS_PER_HOUR:-}
-  #    BOT_LLM_ORDERS: ${BOT_LLM_ORDERS:-} # vf8e.6: free-form orders -> one LLM plan (needs ANTHROPIC_API_KEY)
-  #    GOAL_WATCHDOG_MS: ${GOAL_WATCHDOG_MS:-60000}
-  #    GOAL_COMMIT_MS: ${GOAL_COMMIT_MS:-120000}
-  #    GOAL_WATCHDOG_MAX_ROUNDS: ${GOAL_WATCHDOG_MAX_ROUNDS:-6}
-  #    GOAL_TRAVEL_GRACE_MS: ${GOAL_TRAVEL_GRACE_MS:-90000}
-  #    GOAL_PLANB_SWITCH_MS: ${GOAL_PLANB_SWITCH_MS:-450000}
-  #    CASTLE_TIDY_MS: ${CASTLE_TIDY_MS:-3600000}
-  #    WORKER_NAME: ${WORKER_NAME:-}
-  #    WORKER_HOST: ${WORKER_HOST:-baritone}
-  #    WORKER_PORT: ${WORKER_PORT:-7777}
-  #    # Flat swarm (lhg2): bot is strip 0 of BOT_SWARM_N (empty = whole square).
-  #    BOT_SWARM_N: ${BOT_SWARM_N:-}
-  #    BOT_SWARM_PREFIX: ${BOT_SWARM_PREFIX:-IdkSwarm} # helpers never count as players
-  #  labels:
-  #    prometheus.scrape: "true"
-  #    prometheus.port: "9464"
-  #  networks: [default, monitoring]
-  #  volumes:
-  #    # Bot disk memory (idkcraft-hlk): one JSON file per BOT_USERNAME at
-  #    # /app/memory, surviving restarts and redeploys. Named volume — no
-  #    # host path, so Portainer git stacks resolve it anywhere.
-  #    - bot-memory:/app/memory
-  #  logging:
-  #    driver: json-file
-  #    options:
-  #      max-size: "20m"
-
   baritone:
     # Built by CI from ./baritone and pushed to GHCR.
     # :latest is a placeholder — CI rewrites it to the commit sha on deploy.
@@ -224,12 +123,11 @@ services:
       options:
         max-size: "20m"
 
-  # v2 (idkcraft-neuc): the SAME Node logic on the Baritone body — a second
-  # bot under its own name, off until BOT2_USERNAME is set (bot2 idles,
-  # body2 sleeps at ~0 RAM, prod is untouched). Turning v2 on costs ~2.5g
-  # RAM (the client dominates; node adds ~150m).
+  # v2 (idkcraft-neuc): Node brain driving the Baritone body under its own
+  # name, off until BOT2_USERNAME is set (bot2 idles, body2 sleeps at ~0 RAM).
+  # Turning a bot on costs ~2.5g RAM (the client dominates; node adds ~150m).
   bot2: &v2bot
-    # Same image as bot (CI rewrites :latest to the commit sha on deploy).
+    # Built by CI from ./bot and pushed to GHCR (:latest is rewritten to the commit sha on deploy).
     image: ghcr.io/korjavin/idkcraft:latest
     container_name: ${BOT2_CONTAINER_NAME:-idkcraft-bot2}
     restart: unless-stopped
@@ -249,10 +147,7 @@ services:
       BOT_CASTLE_PEER: ${BOT_USERNAME:-IdkBot}
       # v1's name for ownerOnline (neuc.45); bot2's BOT_USERNAME is its own
       BOT_PEER_USERNAME: ${BOT_USERNAME:-IdkBot}
-      # vewo.2: swarm chat sieve (swarm lines are never orders). BOT_SWARM_I -1
-      # = no strip: bot2 does not split a flat (unset would mean strip 0).
-      BOT_SWARM_N: ${BOT_SWARM_N:-}
-      BOT_SWARM_PREFIX: ${BOT_SWARM_PREFIX:-IdkSwarm}
+      # -1 sentinel disables flat strip splitting until strip logic is removed (idkcraft-4s5f.3).
       BOT_SWARM_I: "-1"
       BOT_FOLLOW: ${BOT_FOLLOW:-}
       # idkcraft-rd6q: when set, only this player's chat lines become orders.
@@ -295,8 +190,8 @@ services:
       prometheus.port: "9464"
     networks: [default, monitoring]
     volumes:
-      # Same named volume as bot: one JSON file per BOT_USERNAME, so the
-      # two bots never collide.
+      # Bot disk memory (idkcraft-hlk): one JSON file per BOT_USERNAME at
+      # /app/memory on the shared named volume, surviving restarts/redeploys.
       - bot-memory:/app/memory
     logging:
       driver: json-file
@@ -378,268 +273,6 @@ services:
       <<: *v2bodyenv
       BOT: ${BOT5_USERNAME:-}
 
-  # Flat swarm (idkcraft-lhg2): 32 extra v1 (mineflayer) bots named
-  # <BOT_SWARM_PREFIX>1..32 (default IdkSwarm1..32) that split one `flat` square into BOT_SWARM_N strips
-  # (bot = strip 0, swarmK = strip K). Off by default: swarm K idles (no
-  # join, ~40m RAM) unless K < BOT_SWARM_N — BOT_SWARM_N=33 turns all 32 on.
-  # Each needs its OFFLINE uuid in WHITELIST (same as BOT_USERNAME). Own
-  # memory file /app/memory/<name>.json on the shared volume. No planner
-  # keys (stub brain), no worker, no follow.
-  swarm1: &swarm
-    image: ghcr.io/korjavin/idkcraft:latest
-    container_name: ${SWARM_CONTAINER_PREFIX:-idkcraft-swarm}1
-    restart: unless-stopped
-    depends_on:
-      mc:
-        condition: service_healthy
-    mem_limit: ${BOT_SWARM_MEM_LIMIT:-400m}
-    # Idle slot (I >= N or N empty): sleep instead of starting node (~1 MiB vs ~30).
-    command:
-      - sh
-      - -c
-      - 'if [ "$${BOT_SWARM_N:-0}" -le "$$BOT_SWARM_I" ] 2>/dev/null; then echo "swarm idle: BOT_SWARM_I >= BOT_SWARM_N"; exec sleep infinity; fi; exec node src/index.js'
-    environment: &swarm-env
-      MC_HOST: mc
-      MC_PORT: 25565
-      BOT_USERNAME: ${BOT_SWARM_PREFIX:-IdkSwarm}1
-      BOT_SWARM_I: "1"
-      BOT_SWARM_N: ${BOT_SWARM_N:-}
-      BOT_SWARM_PREFIX: ${BOT_SWARM_PREFIX:-IdkSwarm}
-      BOT_PEER_USERNAME: ${BOT_USERNAME:-IdkBot}
-      BOT2_USERNAME: ${BOT2_USERNAME:-}
-      BOT_FOLLOW: ""
-      # idkcraft-rd6q: helpers obey only this player's lines when set.
-      OWNER_USERNAME: ${OWNER_USERNAME:-}
-      WORKER_NAME: ""
-      BOT_LEAVE_AFTER_MS: ${BOT_LEAVE_AFTER_MS:-60000}
-      BOT_AUTONOMOUS: ${BOT_AUTONOMOUS:-}
-      BRAIN_TICK_MS: ${BRAIN_TICK_MS:-1000}
-      # idkcraft-e4p4: the image default (Dockerfile, 1536m for bot2) does
-      # not fit the 400m helper cap — pin the swarm heap inside it.
-      NODE_OPTIONS: --max-old-space-size=256
-    volumes:
-      - bot-memory:/app/memory
-    logging:
-      driver: json-file
-      options:
-        max-size: "5m"
-  swarm2:
-    <<: *swarm
-    container_name: ${SWARM_CONTAINER_PREFIX:-idkcraft-swarm}2
-    environment:
-      <<: *swarm-env
-      BOT_USERNAME: ${BOT_SWARM_PREFIX:-IdkSwarm}2
-      BOT_SWARM_I: "2"
-  swarm3:
-    <<: *swarm
-    container_name: ${SWARM_CONTAINER_PREFIX:-idkcraft-swarm}3
-    environment:
-      <<: *swarm-env
-      BOT_USERNAME: ${BOT_SWARM_PREFIX:-IdkSwarm}3
-      BOT_SWARM_I: "3"
-  swarm4:
-    <<: *swarm
-    container_name: ${SWARM_CONTAINER_PREFIX:-idkcraft-swarm}4
-    environment:
-      <<: *swarm-env
-      BOT_USERNAME: ${BOT_SWARM_PREFIX:-IdkSwarm}4
-      BOT_SWARM_I: "4"
-  swarm5:
-    <<: *swarm
-    container_name: ${SWARM_CONTAINER_PREFIX:-idkcraft-swarm}5
-    environment:
-      <<: *swarm-env
-      BOT_USERNAME: ${BOT_SWARM_PREFIX:-IdkSwarm}5
-      BOT_SWARM_I: "5"
-  swarm6:
-    <<: *swarm
-    container_name: ${SWARM_CONTAINER_PREFIX:-idkcraft-swarm}6
-    environment:
-      <<: *swarm-env
-      BOT_USERNAME: ${BOT_SWARM_PREFIX:-IdkSwarm}6
-      BOT_SWARM_I: "6"
-  swarm7:
-    <<: *swarm
-    container_name: ${SWARM_CONTAINER_PREFIX:-idkcraft-swarm}7
-    environment:
-      <<: *swarm-env
-      BOT_USERNAME: ${BOT_SWARM_PREFIX:-IdkSwarm}7
-      BOT_SWARM_I: "7"
-  swarm8:
-    <<: *swarm
-    container_name: ${SWARM_CONTAINER_PREFIX:-idkcraft-swarm}8
-    environment:
-      <<: *swarm-env
-      BOT_USERNAME: ${BOT_SWARM_PREFIX:-IdkSwarm}8
-      BOT_SWARM_I: "8"
-  swarm9:
-    <<: *swarm
-    container_name: ${SWARM_CONTAINER_PREFIX:-idkcraft-swarm}9
-    environment:
-      <<: *swarm-env
-      BOT_USERNAME: ${BOT_SWARM_PREFIX:-IdkSwarm}9
-      BOT_SWARM_I: "9"
-  swarm10:
-    <<: *swarm
-    container_name: ${SWARM_CONTAINER_PREFIX:-idkcraft-swarm}10
-    environment:
-      <<: *swarm-env
-      BOT_USERNAME: ${BOT_SWARM_PREFIX:-IdkSwarm}10
-      BOT_SWARM_I: "10"
-  swarm11:
-    <<: *swarm
-    container_name: ${SWARM_CONTAINER_PREFIX:-idkcraft-swarm}11
-    environment:
-      <<: *swarm-env
-      BOT_USERNAME: ${BOT_SWARM_PREFIX:-IdkSwarm}11
-      BOT_SWARM_I: "11"
-  swarm12:
-    <<: *swarm
-    container_name: ${SWARM_CONTAINER_PREFIX:-idkcraft-swarm}12
-    environment:
-      <<: *swarm-env
-      BOT_USERNAME: ${BOT_SWARM_PREFIX:-IdkSwarm}12
-      BOT_SWARM_I: "12"
-  swarm13:
-    <<: *swarm
-    container_name: ${SWARM_CONTAINER_PREFIX:-idkcraft-swarm}13
-    environment:
-      <<: *swarm-env
-      BOT_USERNAME: ${BOT_SWARM_PREFIX:-IdkSwarm}13
-      BOT_SWARM_I: "13"
-  swarm14:
-    <<: *swarm
-    container_name: ${SWARM_CONTAINER_PREFIX:-idkcraft-swarm}14
-    environment:
-      <<: *swarm-env
-      BOT_USERNAME: ${BOT_SWARM_PREFIX:-IdkSwarm}14
-      BOT_SWARM_I: "14"
-  swarm15:
-    <<: *swarm
-    container_name: ${SWARM_CONTAINER_PREFIX:-idkcraft-swarm}15
-    environment:
-      <<: *swarm-env
-      BOT_USERNAME: ${BOT_SWARM_PREFIX:-IdkSwarm}15
-      BOT_SWARM_I: "15"
-  swarm16:
-    <<: *swarm
-    container_name: ${SWARM_CONTAINER_PREFIX:-idkcraft-swarm}16
-    environment:
-      <<: *swarm-env
-      BOT_USERNAME: ${BOT_SWARM_PREFIX:-IdkSwarm}16
-      BOT_SWARM_I: "16"
-  swarm17:
-    <<: *swarm
-    container_name: ${SWARM_CONTAINER_PREFIX:-idkcraft-swarm}17
-    environment:
-      <<: *swarm-env
-      BOT_USERNAME: ${BOT_SWARM_PREFIX:-IdkSwarm}17
-      BOT_SWARM_I: "17"
-  swarm18:
-    <<: *swarm
-    container_name: ${SWARM_CONTAINER_PREFIX:-idkcraft-swarm}18
-    environment:
-      <<: *swarm-env
-      BOT_USERNAME: ${BOT_SWARM_PREFIX:-IdkSwarm}18
-      BOT_SWARM_I: "18"
-  swarm19:
-    <<: *swarm
-    container_name: ${SWARM_CONTAINER_PREFIX:-idkcraft-swarm}19
-    environment:
-      <<: *swarm-env
-      BOT_USERNAME: ${BOT_SWARM_PREFIX:-IdkSwarm}19
-      BOT_SWARM_I: "19"
-  swarm20:
-    <<: *swarm
-    container_name: ${SWARM_CONTAINER_PREFIX:-idkcraft-swarm}20
-    environment:
-      <<: *swarm-env
-      BOT_USERNAME: ${BOT_SWARM_PREFIX:-IdkSwarm}20
-      BOT_SWARM_I: "20"
-  swarm21:
-    <<: *swarm
-    container_name: ${SWARM_CONTAINER_PREFIX:-idkcraft-swarm}21
-    environment:
-      <<: *swarm-env
-      BOT_USERNAME: ${BOT_SWARM_PREFIX:-IdkSwarm}21
-      BOT_SWARM_I: "21"
-  swarm22:
-    <<: *swarm
-    container_name: ${SWARM_CONTAINER_PREFIX:-idkcraft-swarm}22
-    environment:
-      <<: *swarm-env
-      BOT_USERNAME: ${BOT_SWARM_PREFIX:-IdkSwarm}22
-      BOT_SWARM_I: "22"
-  swarm23:
-    <<: *swarm
-    container_name: ${SWARM_CONTAINER_PREFIX:-idkcraft-swarm}23
-    environment:
-      <<: *swarm-env
-      BOT_USERNAME: ${BOT_SWARM_PREFIX:-IdkSwarm}23
-      BOT_SWARM_I: "23"
-  swarm24:
-    <<: *swarm
-    container_name: ${SWARM_CONTAINER_PREFIX:-idkcraft-swarm}24
-    environment:
-      <<: *swarm-env
-      BOT_USERNAME: ${BOT_SWARM_PREFIX:-IdkSwarm}24
-      BOT_SWARM_I: "24"
-  swarm25:
-    <<: *swarm
-    container_name: ${SWARM_CONTAINER_PREFIX:-idkcraft-swarm}25
-    environment:
-      <<: *swarm-env
-      BOT_USERNAME: ${BOT_SWARM_PREFIX:-IdkSwarm}25
-      BOT_SWARM_I: "25"
-  swarm26:
-    <<: *swarm
-    container_name: ${SWARM_CONTAINER_PREFIX:-idkcraft-swarm}26
-    environment:
-      <<: *swarm-env
-      BOT_USERNAME: ${BOT_SWARM_PREFIX:-IdkSwarm}26
-      BOT_SWARM_I: "26"
-  swarm27:
-    <<: *swarm
-    container_name: ${SWARM_CONTAINER_PREFIX:-idkcraft-swarm}27
-    environment:
-      <<: *swarm-env
-      BOT_USERNAME: ${BOT_SWARM_PREFIX:-IdkSwarm}27
-      BOT_SWARM_I: "27"
-  swarm28:
-    <<: *swarm
-    container_name: ${SWARM_CONTAINER_PREFIX:-idkcraft-swarm}28
-    environment:
-      <<: *swarm-env
-      BOT_USERNAME: ${BOT_SWARM_PREFIX:-IdkSwarm}28
-      BOT_SWARM_I: "28"
-  swarm29:
-    <<: *swarm
-    container_name: ${SWARM_CONTAINER_PREFIX:-idkcraft-swarm}29
-    environment:
-      <<: *swarm-env
-      BOT_USERNAME: ${BOT_SWARM_PREFIX:-IdkSwarm}29
-      BOT_SWARM_I: "29"
-  swarm30:
-    <<: *swarm
-    container_name: ${SWARM_CONTAINER_PREFIX:-idkcraft-swarm}30
-    environment:
-      <<: *swarm-env
-      BOT_USERNAME: ${BOT_SWARM_PREFIX:-IdkSwarm}30
-      BOT_SWARM_I: "30"
-  swarm31:
-    <<: *swarm
-    container_name: ${SWARM_CONTAINER_PREFIX:-idkcraft-swarm}31
-    environment:
-      <<: *swarm-env
-      BOT_USERNAME: ${BOT_SWARM_PREFIX:-IdkSwarm}31
-      BOT_SWARM_I: "31"
-  swarm32:
-    <<: *swarm
-    container_name: ${SWARM_CONTAINER_PREFIX:-idkcraft-swarm}32
-    environment:
-      <<: *swarm-env
-      BOT_USERNAME: ${BOT_SWARM_PREFIX:-IdkSwarm}32
-      BOT_SWARM_I: "32"
 # Host monitoring stack (korjavin/monitoring-compose): its vmagent
 # discovers containers labelled prometheus.scrape=true, but can only reach
 # them on a network it is attached to. Locally without that stack:
