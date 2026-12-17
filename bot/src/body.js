@@ -400,7 +400,7 @@ function movementsFor(owner, bot, ctx, extra) {
   const fleeWalk = ctx?.fleetFleeWalk && ctx.fleetFleeWalk === bot.pathfinder?.goal
   const pickup = ctx?.gather?.pickup?.goal
   const bankWalk = ctx?.capacityBank?.approachWalk?.goal
-  const noEditWalk = extra?.noEditWalk || (ctx?.patch?.goal && ctx.patch.goal === bot.pathfinder?.goal) ||
+  const noEditWalk = extra?.noEditWalk || (ctx?.demolish?.goal && ctx.demolish.goal === bot.pathfinder?.goal) || (ctx?.patch?.goal && ctx.patch.goal === bot.pathfinder?.goal) ||
     (pickup && pickup === bot.pathfinder?.goal) ||
     bot.pathfinder?.goal?.shareRetreat || bot.pathfinder?.goal?.tidyWalk || // h0lo.64: tidy walks never edit the world
     bot.pathfinder?.goal?.hostileClusterExit ||
@@ -443,7 +443,7 @@ function movementsFor(owner, bot, ctx, extra) {
   for (const mov of movs) {
     try {
       if (v2Guard && Array.isArray(mov.exclusionAreasBreak) && !mov.exclusionAreasBreak.includes(v2Guard)) mov.exclusionAreasBreak.push(v2Guard)
-      if (!ctx?.patch?.scaffolds?.has(mov)) scaffoldCobble(bot, mov, !(keepStone && otherScaffold(bot, mov)))
+      if (!ctx?.patch?.scaffolds?.has(mov) && !ctx?.demolish?.scaffolds?.has(mov)) scaffoldCobble(bot, mov, !(keepStone && otherScaffold(bot, mov)))
       if (typeof mov.canDig === 'boolean') mov.canDig = canDig
       if (v2) mov.strictNoBreak = !!noEditWalk
       if (typeof mov.allowSprinting === 'boolean') mov.allowSprinting = sprint
