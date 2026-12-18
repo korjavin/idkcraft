@@ -132,7 +132,7 @@ async function tick(bot, ctx) {
     const full = freeSlots(bot) < 2 || bot.inventory.emptySlotCount() < 2
     if (job.evacuation.cargo) {
       if (job.team && !job.team.acquire(job)) return
-      return record(await evacuate(bot, ctx, site, job.queue[0].position, job.evacuation, controls))
+      return record(await evacuate(bot, ctx, site, job.evacuation.at, job.evacuation, controls))
     }
     if (full && job.noStorage) return finish(job.noStorage)
     if (full || (job.sweep && recovered && !job.noStorage)) {
@@ -165,7 +165,7 @@ async function tick(bot, ctx) {
       release(bot, ctx, job)
       job.deadline = null
     }
-    if (job.sweep) return finish('done')
+    if (job.sweep) return finish(job.noStorage && recovered ? job.noStorage : 'done')
     if (!job.queue.length) {
       job.queue = job.pending || []
       job.pending = null
@@ -248,6 +248,8 @@ async function tick(bot, ctx) {
       if (job.noStorage) return skip(p)
       if (job.team && !job.team.acquire(job)) return
     }
+    // Pending cargo outlives a skipped source block.
+    job.evacuation.at = p
     const result = await evacuate(bot, ctx, site, p, job.evacuation, controls)
     if (!result.ready) return record(result, p)
     if (!valid() || !harvest()) { job.queue.shift(); return }
