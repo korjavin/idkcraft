@@ -48,7 +48,7 @@ function start(bot, ctx, site, tile = tileFor(bot)) {
   const job = start(bot, strip(i))
   const line = ['swarm demolish', site.id, site.cx, site.minY, site.cz, site.radius, site.dimension, site.maxY, n, ...(names ? [names.join(',')] : [])].join(' ')
   job.team = { current, stop, acquire, base, i, size, site, line, main, fleet: !!names, since: Date.now(), phase: -1,
-    strip, dropped: new Set(), taken: new Set() }
+    strip, dropped: new Set(), taken: new Set(), todo: [] }
   if (!i) {
     fs.mkdirSync(path.dirname(base), { recursive: true })
     publish(job)
@@ -97,8 +97,11 @@ function live(entry, job) {
   return entry?.line === job.team.line && Date.now() - entry.at < timeout
 }
 
+// A helper whose strip the leader took is revoked mid-interaction too.
 function current(job) {
-  return !job.team || live(read(job.team.base + '.0'), job)
+  if (!job.team) return true
+  const leader = read(job.team.base + '.0')
+  return live(leader, job) && !(job.team.i && leader.taken?.includes(job.team.i))
 }
 
 function stop(job, bot) {
@@ -174,9 +177,14 @@ async function tick(bot, ctx, run) {
       }
       const k = [...team.dropped].find(k => !team.taken.has(k) && !(live(entries[k], job) && entries[k].phase === team.phase && entries[k].result))
       const ok = ['done', 'partial'].includes(job.result?.reason)
-      if (k && team.phase === 0 && ok && ctx.demolish === job) {
+      if (k && team.phase === 0) {
+        team.todo.push(k)
         team.taken.add(k)
-        Object.assign(job, { area: team.strip(k), result: null, sweep: false, queue: [], next: 0 })
+      }
+      // The leader works its strips one by one: taken ones in phase 0, all of
+      // its own again in the pickup pass.
+      if (team.todo.length && ok && ctx.demolish === job) {
+        Object.assign(job, { area: team.strip(team.todo.shift()), result: null, sweep: false, queue: [], next: 0 })
         publish(job)
         return // entries[0] still holds the finished strip's result
       }
@@ -192,8 +200,8 @@ async function tick(bot, ctx, run) {
         // Repeat the scan and pickup pass after all strips have stopped
         // digging. Drops can travel across a seam into a finished strip.
         team.phase = 1
-        job.result = null
-        job.sweep = false
+        team.todo = [...team.taken]
+        Object.assign(job, { area: team.strip(0), result: null, sweep: false, queue: [], next: 0 })
         publish(job)
       }
     }

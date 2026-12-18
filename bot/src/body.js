@@ -401,7 +401,7 @@ function movementsFor(owner, bot, ctx, extra) {
   const pickup = ctx?.gather?.pickup?.goal
   const bankWalk = ctx?.capacityBank?.approachWalk?.goal
   // yurx: a demolition build approach places scaffold but never breaks.
-  const demolishBuild = !!(ctx?.demolish?.goal?.build && ctx.demolish.goal === bot.pathfinder?.goal)
+  const demolishBuild = !!(extra?.demolishBuild || (ctx?.demolish?.goal?.build && ctx.demolish.goal === bot.pathfinder?.goal))
   const noEditWalk = extra?.noEditWalk || (ctx?.demolish?.goal && ctx.demolish.goal === bot.pathfinder?.goal && !demolishBuild) || (ctx?.patch?.goal && ctx.patch.goal === bot.pathfinder?.goal) ||
     (pickup && pickup === bot.pathfinder?.goal) ||
     bot.pathfinder?.goal?.shareRetreat || bot.pathfinder?.goal?.tidyWalk || // h0lo.64: tidy walks never edit the world

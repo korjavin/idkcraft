@@ -132,7 +132,7 @@ async function tick(bot, ctx) {
       ctx.lastPathStatus = 'none' // the next verdict belongs to this goal
       job.noPath = 0
     }
-    claimBody(bot, ctx, 'work', build ? { walk: true } : { noEditWalk: true })
+    claimBody(bot, ctx, 'work', build ? { walk: true, demolishBuild: true } : { noEditWalk: true })
     if (ctx.lastGoalKey !== id || bot.pathfinder.goal !== job.goal) issueGoal(bot, ctx, job.goal, id, false)
     throw walking
   }
@@ -281,9 +281,11 @@ async function tick(bot, ctx) {
       if (job.next === null && !job.queue.length) {
         // Own scaffold outside the strip (or left in it) goes before completion.
         for (const s of [...job.steps].map(at).sort((a, b) => b.y - a.y)) {
-          const b = bot.blockAt(s)
-          if (air(b)) job.steps.delete(String(s))
-          else if (!job.skip.has(String(s)) && !job.queue.some(q => q.position.x === s.x && q.position.z === s.z)) {
+          const b = bot.blockAt(s), name = job.stepNames.get(String(s))
+          if (air(b) || (name && b.name !== name)) { // gone or replaced: not ours
+            job.steps.delete(String(s))
+            job.stepNames.delete(String(s))
+          } else if (!job.skip.has(String(s)) && !job.queue.some(q => q.position.x === s.x && q.position.z === s.z)) {
             job.queue.push({ position: s, name: b.name, stateId: b.stateId })
           }
         }
@@ -333,6 +335,7 @@ async function tick(bot, ctx) {
     if (!valid() || !harvest()) return forget()
     if (bot.entity.position.floored().equals(p.offset(0, 1, 0)) &&
         bot.blockAt(p.offset(0, -1, 0))?.boundingBox !== 'block') return finish('unsafe-footing')
+    const own = job.steps.has(String(p)) // the air update may drop it before dig resolves
     job.digging = true
     try { await bot.dig(block, undefined, undefined, valid) } finally { job.digging = false }
     if (!active()) return
@@ -340,7 +343,9 @@ async function tick(bot, ctx) {
     target = null
     if (job.build === String(p)) endBuild(ctx, job, 'ok')
     job.dug++
-    if (!job.steps.delete(String(p))) job.removed++
+    job.steps.delete(String(p))
+    job.stepNames.delete(String(p))
+    if (!own) job.removed++
     job.deadline = null
     job.settle = Date.now() + 1500
     job.queue = job.queue.filter(q => !q.position.equals(p))
