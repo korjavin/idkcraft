@@ -124,3 +124,22 @@ test('no wood and no ring chest: a farther chest (or a fleet mate\'s known one) 
   })
   assert.deepEqual(await run(), { deposited: 10, position: far })
 })
+
+// fyak: helpers walked to one unreachable chest every retry for 10+ minutes.
+test('a chest the walk cannot reach is dropped for a while after one failed walk', async () => {
+  const { bot, items, put } = fixture()
+  const p = new Vec3(9, 1, 0)
+  put(p, 'chest')
+  bot.entity.position = new Vec3(-3, 1, -9) // no ring cell in reach, no wood
+  bot.blockAt = (lookup => q => q.y === 0 && q.x < 0 ? { position: q, name: 'air', boundingBox: 'empty' } : lookup(q))(bot.blockAt)
+  const walks = [], avoid = new Map()
+  const run = () => unload(bot, {}, bot.game, items[0], { active: () => true, avoid, move: async at => { walks.push(String(at)); return false } })
+  await run()
+  assert.equal(walks.filter(w => w === String(p)).length, 1)
+  walks.length = 0
+  await run()
+  assert.ok(!walks.includes(String(p)), walks.join(' '))
+  avoid.set(String(p), Date.now() - 1) // the hold expires
+  await run()
+  assert.ok(walks.includes(String(p)))
+})
