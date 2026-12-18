@@ -59,7 +59,8 @@ function findChestSpot(bot, ctx, tried, reachable = () => true) {
   return spots.find(p => !tried.has(String(p)) && reachable(p) && chestSupport(bot, ctx, p))
 }
 
-async function placeStorageBlock(bot, ctx, pos, item, active, evidence) {
+// support: chestSupport unless a caller pairs a chest on purpose (storageSupport, 4fup).
+async function placeStorageBlock(bot, ctx, pos, item, active, evidence, support = chestSupport) {
   if (evidence) {
     const allowed = () => active() && fundedFieldSupport(bot, ctx, pos)?.stateId === evidence.floor
     if (!allowed()) return false
@@ -80,8 +81,8 @@ async function placeStorageBlock(bot, ctx, pos, item, active, evidence) {
   try {
     await bot.equip(item, 'hand')
     if (!active()) return false
-    const support = chestSupport(bot, ctx, pos)
-    if (support) await bot.placeBlock(support, new Vec3(0, 1, 0))
+    const below = support(bot, ctx, pos)
+    if (below) await bot.placeBlock(below, new Vec3(0, 1, 0))
   } catch (_) { /* use the observed block to decide */ }
   return bot.blockAt(pos)?.name === item.name
 }
@@ -326,20 +327,24 @@ async function provisionFieldChest(bot, ctx, pos, supplies, active, storage, rem
     return itemCount(bot, name) > before
   }
 
+  // storage.usable: items the caller lets this place (demolition skips custom ones);
+  // storage.pair: pos sits beside the caller's own chest on purpose (a double chest).
+  const usable = item => !storage.usable || storage.usable(item)
+  const support = storage.pair ? storageSupport : chestSupport
   for (let attempts = 0; attempts < 8 && active(); attempts++) {
-    if (!inReach(bot, pos) || !chestSupport(bot, ctx, pos)) return false
+    if (!inReach(bot, pos) || !support(bot, ctx, pos)) return false
     const guarded = Number.isSafeInteger(storage.floor)
-    const chest = guarded ? carriedFieldChest(bot) : bot.inventory.items().find(item => item.name === 'chest')
+    const chest = guarded ? carriedFieldChest(bot) : bot.inventory.items().find(item => item.name === 'chest' && usable(item))
     if (chest) return placeStorageBlock(bot, ctx, pos, chest, active, guarded && {
       floor: storage.floor, confirmed: () => rememberChest(pos),
-    })
+    }, support)
     if (guarded && !storage.funding) return false
     if (typeof bot.craft !== 'function') return false
     const table = storageStation(bot, ctx, storage.table, storage.funding)
     // storage.allow (flat bank, 1b1a.2.3): a table spot it rejects is neither used nor placed.
     const allow = at => !storage.allow || storage.allow(at)
     const station = table && allow(table.pos) && craft.tableUsable(bot, table.block, table.pos) ? table : null
-    const carryTable = bot.inventory.items().find(item => item.name === 'crafting_table' && (!storage.funding || plain(item)))
+    const carryTable = bot.inventory.items().find(item => item.name === 'crafting_table' && (!storage.funding || plain(item)) && usable(item))
     const tableSpot = !station && (storage.funding ? storage.tableSpot : findChestSpot(bot, ctx, new Set([String(pos)]), at => inReach(bot, at) && allow(at)))
     if (!station && !tableSpot) return false
     const spare = supplies()

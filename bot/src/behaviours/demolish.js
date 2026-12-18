@@ -14,6 +14,8 @@ const { clearGoal, issueGoal } = require('./util')
 const air = b => ['air', 'cave_air', 'void_air'].includes(b?.name)
 const storageFailures = new Set(['need-chest-or-wood', 'no-storage-site', 'deposit-failed',
   'storage-unavailable', 'custom-storage-item'])
+// 4fup: a storage failure never ends the strip; storage is retried this often.
+const STORAGE_RETRY_MS = 60000
 const key = item => item.type + ':' + item.metadata
 function counts(bot) {
   const result = new Map()
@@ -136,7 +138,13 @@ async function tick(bot, ctx) {
     if (ctx.lastGoalKey !== id || bot.pathfinder.goal !== job.goal) issueGoal(bot, ctx, job.goal, id, false)
     throw walking
   }
-  const controls = { active, move }
+  // Chests this job or its fleet already filled are storage for everyone.
+  const known = () => [...job.chests, ...(job.team?.chests?.() || [])].map(at)
+  const controls = { active, move, known }
+  const noStore = reason => {
+    job.noStorage = reason
+    job.storageRetry = Date.now() + STORAGE_RETRY_MS
+  }
   // One unreachable or liquid/unbreakable spot must not end the whole job:
   // leave it (and, for a blocker, everything under it) and dig the rest.
   // rest: the column under its top down to a blocker, dug when in reach.
@@ -204,7 +212,7 @@ async function tick(bot, ctx) {
     const reason = result.reason
     if (!reason || ['progress', 'used-for-storage', 'inventory-full'].includes(reason)) return
     if (storageFailures.has(reason)) {
-      job.noStorage = reason
+      noStore(reason)
       delete job.evacuation.cargo
       job.deadline = null
       release(bot, ctx, job)
@@ -224,19 +232,22 @@ async function tick(bot, ctx) {
     const total = counts(bot)
     const recovered = items.find(i => total.get(key(i)) > (job.initial.get(key(i)) || 0))
     const full = freeSlots(bot) < 2 || bot.inventory.emptySlotCount() < 2
+    if (job.noStorage && !job.sweep && Date.now() >= job.storageRetry) job.noStorage = null
     if (job.evacuation.cargo) {
       if (job.team && !job.team.acquire(job)) return
       return record(await evacuate(bot, ctx, site, job.evacuation.at, job.evacuation, controls))
     }
-    if (full && job.noStorage) return finish(job.noStorage)
-    if (full || (job.sweep && recovered && !job.noStorage)) {
-      const item = recovered || items.find(i => i.stackSize > 1 && !['chest', 'crafting_table'].includes(i.name))
-      if (!item) return finish('inventory-full')
+    // A full pack with no storage keeps digging: drops stay on the floor and
+    // storage is retried after STORAGE_RETRY_MS (and once more at the sweep).
+    const item = (full || (job.sweep && recovered)) && !job.noStorage &&
+      (recovered || items.find(i => i.stackSize > 1 && !['chest', 'crafting_table'].includes(i.name)))
+    if (item) {
       const count = recovered ? Math.min(item.count, total.get(key(item)) - (job.initial.get(key(item)) || 0)) : item.count
       if (job.team && !job.team.acquire(job)) return
       const result = await unload(bot, ctx, site, { ...item, count }, controls)
       return record(result)
     }
+    if (full && !job.noStorage) noStore('inventory-full')
     const drop = Object.entries(bot.entities || {}).find(([id, e]) => {
       if (e?.name !== 'item' || e.isValid === false || !e.position) return false
       const p = e.position.floored()
@@ -244,7 +255,7 @@ async function tick(bot, ctx) {
       return !job.skipDrops.has(id) && p.x >= area.minX && p.x <= area.maxX && p.z >= area.minZ && p.z <= area.maxZ &&
         p.y >= area.minY && p.y <= area.maxY
     })
-    if (drop) {
+    if (drop && !full) {
       const p = drop[1].position.floored()
       if (bot.blockAt(p.offset(0, -1, 0))?.boundingBox === 'block') {
         if (!move(p, true)) {
@@ -261,8 +272,8 @@ async function tick(bot, ctx) {
     }
     if (job.sweep) return finish(job.noStorage && recovered ? job.noStorage : 'done')
     // job.next: the scan pass in progress (null = none). A pass runs one
-    // batch per tick; what is in reach is dug at once, a walk waits for the
-    // whole pass so the highest top goes first.
+    // batch per tick; what is in reach is dug at once, else the bot walks to
+    // the highest top scanned so far (d6gd: no standing through a big pass).
     if (job.next === null && !job.queue.length) job.next = 0
     if (job.next !== null) {
       const batch = scanBatch(bot, area, job.next)
@@ -292,6 +303,7 @@ async function tick(bot, ctx) {
         if (!job.queue.length) {
           if (Date.now() < (job.settle || 0)) return
           job.sweep = true
+          job.noStorage = null // one last storage try for what the strip yielded
           return
         }
       }
@@ -304,7 +316,7 @@ async function tick(bot, ctx) {
     const rest = job.queue.flatMap(q => q.rest || []).filter(b => near(b.position) && !b.position.equals(under)).sort((a, b) => b.position.y - a.position.y)
     target = job.queue.find(q => near(q.position)) || rest[0] ||
       (!job.build && job.steps.has(String(under)) && !job.skip.has(String(under)) && !air(foot) && { position: under, name: foot.name, stateId: foot.stateId }) ||
-      (job.next === null ? job.queue[0] : null)
+      job.queue[0]
     if (!target) return
     const p = target.position
     if (!near(p)) {
@@ -325,7 +337,7 @@ async function tick(bot, ctx) {
     const harvest = () => !block.harvestTools || !!block.harvestTools[bot.heldItem?.type]
     if (!harvest()) return skip(p)
     if (isContainer(block.name)) {
-      if (job.noStorage) return skip(p)
+      if (job.noStorage) { job.later.add(String(p)); return skip(p) }
       if (job.team && !job.team.acquire(job)) return
     }
     // Pending cargo outlives a skipped source block.
@@ -334,7 +346,10 @@ async function tick(bot, ctx) {
     if (!result.ready) return record(result, p)
     if (!valid() || !harvest()) return forget()
     if (bot.entity.position.floored().equals(p.offset(0, 1, 0)) &&
-        bot.blockAt(p.offset(0, -1, 0))?.boundingBox !== 'block') return finish('unsafe-footing')
+        bot.blockAt(p.offset(0, -1, 0))?.boundingBox !== 'block') {
+      job.later.add(String(p)) // its own block, not the strip's: retried once the bot stands elsewhere
+      return skip(p)
+    }
     const own = job.steps.has(String(p)) // the air update may drop it before dig resolves
     job.digging = true
     try { await bot.dig(block, undefined, undefined, valid) } finally { job.digging = false }

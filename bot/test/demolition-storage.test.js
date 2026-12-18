@@ -62,7 +62,7 @@ test('no supported site leaves inventory alone', async () => {
   assert.equal((await run()).reason, 'no-storage-site')
   assert.equal(items[0].count, 10)
 })
-test('reach storage ten blocks from the perimeter and skip more distant chests', async () => {
+test('storage ten blocks from the perimeter goes before farther chests', async () => {
   const { bot, put, items } = fixture()
   const p = new Vec3(12, 1, 0)
   put(new Vec3(-13, 1, 0), 'chest')
@@ -76,4 +76,51 @@ test('reach storage ten blocks from the perimeter and skip more distant chests',
   assert.equal(items[0].count, 10)
   live = true
   assert.deepEqual(await run(), { deposited: 10, position: p })
+})
+
+// 4fup: the bot's own storage beside the area is a double chest when it
+// carries (or can craft) two; a custom chest is never spent and fails nothing.
+test('own storage: two plain chests make a double chest outside the area, a custom chest stays', async () => {
+  const { bot, items, run, opened } = fixture()
+  const custom = { name: 'chest', count: 1, type: 2, customName: 'Loot' }
+  const chests = { name: 'chest', count: 2, type: 2 }
+  items.unshift(custom)
+  items.push(chests)
+  const place = bot.placeBlock
+  bot.placeBlock = async function (b, face) {
+    assert.equal(this.heldItem, chests)
+    chests.count--
+    return place.call(this, b, face)
+  }
+  const result = await run()
+  assert.equal(result.deposited, 10, result.reason)
+  assert.equal(chests.count, 0)
+  assert.equal(custom.count, 1)
+  const placed = bot.findBlocks()
+  assert.equal(placed.length, 2)
+  assert.equal(placed[0].distanceTo(placed[1]), 1) // side by side
+  for (const p of placed) assert.ok(Math.max(Math.abs(p.x), Math.abs(p.z)) > 2)
+  assert.equal(opened.length, 1)
+})
+
+test('one chest and no wood: a single chest, no failure for the pair', async () => {
+  const { items, run, bot } = fixture()
+  items.push({ name: 'chest', count: 1, type: 2 })
+  const place = bot.placeBlock
+  bot.placeBlock = async function (b, face) { items.at(-1).count--; return place.call(this, b, face) }
+  bot.inventory.items = () => items.filter(i => i.count)
+  assert.equal((await run()).deposited, 10)
+  assert.equal(bot.findBlocks().length, 1)
+})
+
+test('no wood and no ring chest: a farther chest (or a fleet mate\'s known one) is used', async () => {
+  const { bot, items, put } = fixture()
+  const far = new Vec3(30, 1, 0)
+  put(far, 'chest')
+  bot.findBlocks = () => []
+  const run = () => unload(bot, {}, bot.game, items[0], {
+    active: () => true, known: () => [far],
+    move: async at => { assert.deepEqual(at, far); bot.entity.position = at },
+  })
+  assert.deepEqual(await run(), { deposited: 10, position: far })
 })

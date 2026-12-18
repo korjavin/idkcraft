@@ -91,27 +91,59 @@ test('a block without a tool, an unreachable block and a stuck drop are skipped;
   assert.match(lines[0], /2 removed, 0 deposited, 2 left/)
 })
 
-test('no storage: digs into the pack and stops only when it is full', async () => {
+// 4fup: no storage never ends the strip: a full pack digs on (drops stay on
+// the floor), storage is retried later and once more at the end.
+test('no storage: a full pack keeps digging, retries storage and reports it at the end', async () => {
   const { bot, ctx, items, put, dug, run } = fixture()
   put(0, 2, 'stone'); put(1, 2, 'stone')
   bot.registry = { blocksByName: { chest: { id: 2 } } }
-  bot.findBlocks = () => []
+  let searches = 0
+  bot.findBlocks = () => { searches++; return [] }
   for (let i = 0; i < 35; i++) items.push({ name: 'stone', type: i + 1, count: 1, stackSize: 64 })
-  // A full pack with nowhere to bank: storage fails once, and the job goes on.
   let result
-  for (let i = 0; i < 10 && !ctx.demolish.noStorage && !result; i++) {
+  for (let i = 0; i < 10 && !ctx.demolish.noStorage; i++) {
     if (ctx.demolish.deadline) ctx.demolish.deadline = 1
     result = await run()
   }
   assert.equal(result, undefined)
   assert.ok(ctx.demolish.noStorage)
-  items.splice(0, 2)
-  await run()
-  assert.equal(dug.length, 1)
-  items.push({ name: 'dirt', type: 98, count: 1, stackSize: 64 }, { name: 'dirt', type: 99, count: 1, stackSize: 64 })
-  result = await run()
+  const tried = searches
+  for (let i = 0; i < 4; i++) await run()
+  assert.equal(dug.length, 2) // still full, still digging
+  assert.equal(searches, tried) // no storage walk before the retry time
+  ctx.demolish.storageRetry = 0
+  for (let i = 0; i < 10 && !result; i++) {
+    ctx.demolish.settle = 0
+    if (ctx.demolish.deadline) ctx.demolish.deadline = 1
+    result = await run()
+  }
+  assert.ok(searches > tried)
   assert.ok(['need-chest-or-wood', 'no-storage-site'].includes(result.reason), result.reason)
-  assert.equal(result.removed, 1)
+  assert.equal(result.removed, 2)
+})
+
+test('a block under the feet over a drop is left for later, not the end of the strip', async () => {
+  const { bot, ctx, put, dug, run } = fixture()
+  put(0, 2, 'stone'); put(1, 3, 'stone')
+  bot.entity.position = new Vec3(0.5, 3, 0.5) // standing on (0, 2, 0), air under it
+  bot.blockAt = (lookup => p => p.y === 0 && p.x === 0 ? { position: p, name: 'air', boundingBox: 'empty' } : lookup(p))(bot.blockAt)
+  let result
+  for (let i = 0; i < 6 && !result; i++) { ctx.demolish.settle = 0; result = await run() }
+  assert.ok(dug.some(p => String(p) === '(1, 3, 0)'))
+  assert.ok(!result || result.reason !== 'unsafe-footing')
+  assert.ok(ctx.demolish === null || ctx.demolish.later.has('(0, 2, 0)') || dug.some(p => String(p) === '(0, 2, 0)'))
+})
+
+// d6gd: a big radius digs from the first scan batch on.
+test('demolish 25: the bot walks to a top before the scan pass ends', async () => {
+  const { bot, ctx, put, run } = fixture()
+  ctx.demolish = start(bot, createJob(bot, bot.entity.position, 25))
+  put(-25, 5, 'stone') // the first scan batch
+  bot.pathfinder.isMoving = () => true
+  for (let i = 0; i < 3; i++) await run()
+  assert.notEqual(ctx.demolish.next, null) // the pass is still running
+  assert.ok(bot.pathfinder.goal)
+  assert.equal(bot.pathfinder.goal.x, -25)
 })
 
 test('full pack banks before digging and final sweep banks picked up drops', async () => {
