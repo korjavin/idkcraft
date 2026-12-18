@@ -25,9 +25,13 @@ function fleetTile(names, self) {
   return i < 0 || names.length < 2 ? null : { i, n: names.length, main: names[0], names }
 }
 
+// The first member in the tab list leads (every member agrees on that); the
+// leader gives strips only to members whose entity it sees (near the site).
 function tileFor(bot) {
   if (fleet.role(bot) !== 'member') return swarmTile()
-  return fleetTile(fleet.roster().filter(n => n === bot.username || bot.players?.[n]), bot.username)
+  const online = fleet.roster().filter(n => n === bot.username || bot.players?.[n])
+  if (online[0] !== bot.username) return fleetTile(online, bot.username)
+  return fleetTile(online.filter(n => n === bot.username || bot.players[n].entity), bot.username)
 }
 
 function start(bot, ctx, site, tile = tileFor(bot)) {

@@ -112,6 +112,17 @@ for (const online of [['B2', 'B3', 'B4', 'B5'], ['B3', 'B4', 'B5']]) test(`v2 fl
   }
 })
 
+test('v2 fleet: a member the leader cannot see gets no strip and keeps its work', t => {
+  const fleet = fleetOf(t, ['B2', 'B3', 'B4', 'B5'])
+  delete fleet[0].bot.players.B5.entity // shared tab list: B5 is online but far away
+  for (const b of fleet) b.say('demolish 8')
+  const relay = fleet[0].lines.find(l => l.startsWith('swarm demolish '))
+  assert.ok(relay.endsWith(' 3 B2,B3,B4'))
+  for (const b of fleet.slice(1)) b.say(relay, 'B2')
+  assert.ok(fleet.slice(0, 3).every(b => b.ctx.demolish))
+  assert.ok(!fleet[3].ctx.demolish && !fleet[3].lines.length)
+})
+
 test('v2 fleet: an addressed demolish order is that bot alone, over the whole square', t => {
   const fleet = fleetOf(t, ['B2', 'B3', 'B4', 'B5'])
   for (const b of fleet) b.say('B3: demolish 8')
