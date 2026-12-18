@@ -45,6 +45,94 @@ function pair(t, solo = false, setup) {
   return { main, helper, line, blocks }
 }
 
+// gq49: bot2..bot5 as compose runs them (*v2env: BOT_SWARM_I=-1, BOT_FLEET).
+function fleetOf(t, online) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'demo-'))
+  const prev = { ...process.env }
+  t.after(() => {
+    fs.rmSync(dir, { recursive: true, force: true })
+    for (const key of Object.keys(process.env)) if (!(key in prev)) delete process.env[key]
+    Object.assign(process.env, prev)
+  })
+  const names = ['B2', 'B3', 'B4', 'B5']
+  Object.assign(process.env, { BOT_BODY: 'baritone', BOT_FLEET: names.join(','), BOT_SWARM_I: '-1', BOT_SWARM_N: '',
+    BOT_PEER_USERNAME: 'IdkBot', BOT_MEMORY_FILE: path.join(dir, 'bot.json') })
+  const players = { Owner: { entity: { position: new Vec3(0, 64, 0) } } }
+  for (const n of online) players[n] = { entity: { position: new Vec3(1, 64, 1) } }
+  return online.map(name => {
+    const lines = []
+    const bot = {
+      username: name, game: { dimension: 'overworld', minY: 0, height: 66 },
+      entity: { position: new Vec3(0, 64, 0) }, players,
+      chat: line => lines.push(line), registry: { blocksByName: {}, itemsByName: {} },
+      pathfinder: { setGoal(goal) { this.goal = goal }, isMoving: () => false },
+      inventory: { items: () => [], emptySlotCount: () => 36 },
+      blockAt: position => ({ position, name: 'air', boundingBox: 'empty' }),
+    }
+    const ticker = createTicker({ bot, brain: { decide: async () => ({ action: 'follow', source: 'stub' }) } })
+    const select = () => { process.env.BOT_USERNAME = name }
+    return { name, bot, lines, ctx: bot._tickerCtx,
+      say: (line, from = 'Owner') => { select(); handleChat(bot, ticker, from, line) },
+      tick: () => { select(); return ticker.tick() } }
+  })
+}
+
+for (const online of [['B2', 'B3', 'B4', 'B5'], ['B3', 'B4', 'B5']]) test(`v2 fleet ${online.join(',')}: one demolish order = one strip per online bot, disjoint`, async t => {
+  const fleet = fleetOf(t, online)
+  for (const b of fleet) b.say('demolish 8')
+  const [leader, ...helpers] = fleet
+  const relay = leader.lines.filter(l => l.startsWith('swarm demolish '))
+  assert.equal(relay.length, 1)
+  assert.ok(relay[0].length < 230)
+  for (const h of helpers) {
+    assert.deepEqual(h.lines, [])
+    assert.ok(!h.ctx.demolish)
+    h.say(relay[0], 'B5') // only the leader's relay counts
+    assert.ok(!h.ctx.demolish)
+  }
+  for (const h of helpers) h.say(relay[0], leader.name)
+  const cols = fleet.flatMap(b => {
+    const { minX, maxX } = b.ctx.demolish.area
+    return Array.from({ length: maxX - minX + 1 }, (_, k) => minX + k)
+  })
+  assert.equal(cols.length, 17)
+  assert.equal(new Set(cols).size, 17)
+  for (let n = 0; n < 40 && leader.ctx.demolish; n++) {
+    for (const b of fleet) {
+      if (b.ctx.demolish) b.ctx.demolish.settle = 0
+      await b.tick()
+    }
+  }
+  assert.ok(!leader.ctx.demolish)
+  assert.match(leader.lines.at(-1), /^demolition done: 0 removed/)
+  for (const h of helpers) await h.tick()
+  for (const h of helpers) {
+    assert.ok(!h.lines.some(l => /demoli/.test(l))) // silent; back to its own work
+    assert.ok(!h.ctx.demolish && !h.ctx.paused)
+  }
+})
+
+test('v2 fleet: a member the leader cannot see gets no strip and keeps its work', t => {
+  const fleet = fleetOf(t, ['B2', 'B3', 'B4', 'B5'])
+  delete fleet[0].bot.players.B5.entity // shared tab list: B5 is online but far away
+  for (const b of fleet) b.say('demolish 8')
+  const relay = fleet[0].lines.find(l => l.startsWith('swarm demolish '))
+  assert.ok(relay.endsWith(' 3 B2,B3,B4'))
+  for (const b of fleet.slice(1)) b.say(relay, 'B2')
+  assert.ok(fleet.slice(0, 3).every(b => b.ctx.demolish))
+  assert.ok(!fleet[3].ctx.demolish && !fleet[3].lines.length)
+})
+
+test('v2 fleet: an addressed demolish order is that bot alone, over the whole square', t => {
+  const fleet = fleetOf(t, ['B2', 'B3', 'B4', 'B5'])
+  for (const b of fleet) b.say('B3: demolish 8')
+  const [b2, b3, ...rest] = fleet
+  assert.match(b3.lines.join('\n'), /^demolishing radius 8/)
+  assert.ok(!b3.lines.some(l => l.startsWith('swarm demolish ')))
+  assert.equal(b3.ctx.demolish.area.maxX - b3.ctx.demolish.area.minX, 16)
+  for (const b of [b2, ...rest]) assert.ok(!b.ctx.demolish && !b.lines.length)
+})
+
 test('solo keeps full square, surplus helpers get no columns and every x,z is scanned once', t => {
   const { main: { bot } } = pair(t)
   const site = createJob(bot, bot.entity.position, 4)

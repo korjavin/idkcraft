@@ -436,7 +436,7 @@ function handleChat(bot, ticker, username, message, senderUuid) {
   // zchb: the one exception — a helper adopts the main bot's flat relay
   // (the square and level it resolved from the speaker at command time).
   if (worker.isSwarmBot(username)) {
-    if (ticker?.swarmHelper) ticker.demolitionRelay?.(username, message)
+    ticker?.demolitionRelay?.(username, message) // accept() admits only the job's leader
     const relay = ticker && ticker.swarmHelper && username === process.env.BOT_PEER_USERNAME && typeof ticker.setFlat === 'function'
       ? flatMod.parseRelay(message) : null
     if (relay) console.log(`flat relay from=${username} reply=${ticker.setFlat({ ...relay, explicit: true, relay: true })}`)
@@ -755,7 +755,10 @@ function handleChat(bot, ticker, username, message, senderUuid) {
       if (!ownerOk || peerBot) return
       const m = msg.match(/^demolish (\d+)$/)
       if (!m) bot.chat('try: demolish 8')
-      else if (ticker?.setDemolish) bot.chat(ticker.setDemolish({ radius: Number(m[1]), by: playerName }))
+      else if (ticker?.setDemolish) {
+        const reply = ticker.setDemolish({ radius: Number(m[1]), by: playerName, solo: !!addr })
+        if (reply) bot.chat(reply) // gq49: a fleet strip helper answers nothing
+      }
     } else if (msg === 'patch' || msg.startsWith('patch ')) {
       if (!ownerOk || peerBot) return
       const m = msg.match(/^patch (\d+)$/)
