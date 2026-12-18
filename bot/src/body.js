@@ -400,7 +400,7 @@ function movementsFor(owner, bot, ctx, extra) {
   const fleeWalk = ctx?.fleetFleeWalk && ctx.fleetFleeWalk === bot.pathfinder?.goal
   const pickup = ctx?.gather?.pickup?.goal
   const bankWalk = ctx?.capacityBank?.approachWalk?.goal
-  const noEditWalk = extra?.noEditWalk || (ctx?.demolish?.goal && ctx.demolish.goal === bot.pathfinder?.goal) || (ctx?.patch?.goal && ctx.patch.goal === bot.pathfinder?.goal) ||
+  const noEditWalk = extra?.noEditWalk || (ctx?.demolish?.goal && ctx.demolish.goal === bot.pathfinder?.goal && !ctx.demolish.goal.build) || (ctx?.patch?.goal && ctx.patch.goal === bot.pathfinder?.goal) ||
     (pickup && pickup === bot.pathfinder?.goal) ||
     bot.pathfinder?.goal?.shareRetreat || bot.pathfinder?.goal?.tidyWalk || // h0lo.64: tidy walks never edit the world
     bot.pathfinder?.goal?.hostileClusterExit ||

@@ -112,6 +112,46 @@ for (const online of [['B2', 'B3', 'B4', 'B5'], ['B3', 'B4', 'B5']]) test(`v2 fl
   }
 })
 
+// yurx: a helper that goes silent (fight, night) mid-order costs its strip
+// nobody's work: the others go on and the leader digs the silent strip.
+test('v2 fleet: a helper silent for 40 s stops nobody; the leader digs its strip', async t => {
+  const fleet = fleetOf(t, ['B2', 'B3', 'B4', 'B5'])
+  const blocks = new Map()
+  for (let x = -8; x <= 8; x++) {
+    const position = new Vec3(x, 64, 0)
+    blocks.set(String(position), { position, name: 'stone', boundingBox: 'block' })
+  }
+  const air = position => ({ position, name: 'air', boundingBox: 'empty' })
+  const digs = {}
+  for (const [k, b] of fleet.entries()) {
+    b.bot.entity.position = new Vec3([-6, -1, 3, 7][k] + 0.5, 64, 1.5)
+    b.bot.blockAt = p => blocks.get(String(p)) || (p.y < 64 ? { position: p, name: 'stone', boundingBox: 'block' } : air(p))
+    b.bot.dig = async block => { blocks.delete(String(block.position)); digs[b.name] = (digs[b.name] || 0) + 1 }
+  }
+  for (const b of fleet) b.say('demolish 8')
+  const [leader, b3, b4, b5] = fleet
+  const relay = leader.lines.find(l => l.startsWith('swarm demolish '))
+  for (const h of [b3, b4, b5]) h.say(relay, leader.name)
+  for (const b of fleet) await b.tick()
+  const beat = b5.ctx.demolish.team.base + '.3'
+  const entry = JSON.parse(fs.readFileSync(beat, 'utf8'))
+  fs.writeFileSync(beat, JSON.stringify({ ...entry, at: Date.now() - 40000 })) // B5 silent since
+  leader.ctx.demolish.team.since -= 40000 // the order is that old too
+  for (let n = 0; n < 80 && leader.ctx.demolish; n++) {
+    for (const b of [leader, b3, b4]) {
+      if (b.ctx.demolish) b.ctx.demolish.settle = 0
+      await b.tick()
+    }
+    const g = leader.bot.pathfinder.goal
+    if (g) leader.bot.entity.position = new Vec3(g.x + 0.5, 64, 1.5) // the walk arrives
+  }
+  assert.ok(!leader.ctx.demolish)
+  assert.ok(digs.B3 > 0 && digs.B4 > 0)
+  assert.equal(digs.B5, undefined)
+  assert.equal(blocks.size, 0)
+  assert.match(leader.lines.at(-1), /^demolition done: 17 removed/)
+})
+
 test('v2 fleet: a member the leader cannot see gets no strip and keeps its work', t => {
   const fleet = fleetOf(t, ['B2', 'B3', 'B4', 'B5'])
   delete fleet[0].bot.players.B5.entity // shared tab list: B5 is online but far away
@@ -170,14 +210,24 @@ test('only live main relay starts helpers, replacement and stop invalidate prior
   assert.deepEqual(helper.lines, [])
 })
 
-test('missing helper prevents digging and yields one incomplete summary', async t => {
-  const { main } = pair(t)
+// yurx: a helper that never comes (or goes silent) holds the start only for
+// the grace; then the leader digs its own strip and takes the helper's.
+test('missing helper holds the start, then the leader digs its strip too', async t => {
+  const { main, blocks } = pair(t)
+  const stone = new Vec3(3, 64, 0) // the helper's strip (x 1..4)
+  blocks.set(String(stone), { position: stone, name: 'stone', boundingBox: 'block' })
+  main.bot.dig = async b => { blocks.delete(String(b.position)) }
   await main.tick()
   assert.equal(main.ctx.demolish.next, 0)
+  assert.ok(blocks.has(String(stone)))
   main.ctx.demolish.team.since -= 31000
-  await main.tick()
-  assert.match(main.lines.at(-1), /incomplete-missing-helper/)
+  for (let n = 0; n < 30 && main.ctx.demolish; n++) {
+    main.ctx.demolish.settle = 0
+    await main.tick()
+  }
   assert.ok(!main.ctx.demolish)
+  assert.ok(!blocks.has(String(stone)))
+  assert.match(main.lines.at(-1), /^demolition done: 1 removed/)
 })
 
 test('simultaneous full inventories serialize access to the same external storage', async t => {

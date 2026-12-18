@@ -25,20 +25,28 @@ function fixture() {
   return { bot, ctx, items, put, dug, run: () => tick(bot, ctx) }
 }
 
-test('temporary stair reaches high debris, clears top-down, cleans up and preserves boundaries', async () => {
+// yurx: a walk edits nothing; after its noPath one build approach may place
+// scaffold (the old one-block stair, any height), then the walk rules return.
+test('a far block: no-edit walk, fast noPath, one build approach, flags restored', async () => {
   const { bot, ctx, items, put, dug, run } = fixture()
-  items.push({ name: 'dirt', count: 1, type: 1 })
-  ctx.demolish.initial.set('1:undefined', 1)
-  put(0, 5, 'stone'); put(0, 3, 'stone'); put(2, 4, 'stone')
+  items.push({ name: 'dirt', count: 8, type: 1 })
+  put(0, 9, 'stone')
+  bot.pathfinder.isMoving = () => false
   await run()
   assert.equal(bot.pathfinder.movements.canDig, false)
   assert.deepEqual(bot.pathfinder.movements.scafoldingBlocks, [])
-  bot.entity.position = new Vec3(1.5, 2, 0.5)
-  for (let i = 0; i < 3; i++) await run()
-  assert.deepEqual(dug.map(p => p.y), [5, 3, 1])
-  ctx.demolish.settle = 0
+  assert.equal(bot.pathfinder.goal.build, false)
+  ctx.lastPathStatus = 'noPath'
   await run()
-  assert.equal((await run()).removed, 2)
+  assert.ok(ctx.reachBuild)
+  await run()
+  assert.equal(bot.pathfinder.goal.build, true)
+  assert.equal(bot.pathfinder.movements.canDig, false)
+  assert.deepEqual(bot.pathfinder.movements.scafoldingBlocks, [1])
+  bot.entity.position = new Vec3(0.5, 6, 0.5) // the body towered up
+  await run()
+  assert.deepEqual(dug.map(String), ['(0, 9, 0)'])
+  assert.equal(ctx.reachBuild, null)
   assert.deepEqual(bot.pathfinder.movements.scafoldingBlocks, [1])
 })
 
@@ -149,9 +157,13 @@ test('unreachable block is left and the rest is still demolished', async () => {
   assert.equal(ctx.demolish.skip.size, 1)
   for (let i = 0; i < 4; i++) await run()
   assert.deepEqual(dug.map(String), ['(1, 2, 0)'])
-  ctx.demolish.settle = 0
-  await run()
-  const result = await run()
+  // After that dig the way may have changed: one more try, then it is left.
+  let result
+  for (let i = 0; i < 10 && !result; i++) {
+    ctx.demolish.settle = 0
+    if (ctx.demolish.deadline) ctx.demolish.deadline = 1
+    result = await run()
+  }
   assert.equal(result.reason, 'partial')
   assert.equal(result.left, 1)
 })
@@ -169,7 +181,9 @@ test('drops below the floor are ignored and do not end the job', async () => {
 
 test('incomplete cleanup is visible in the final reason', async () => {
   const { ctx, put, run } = fixture()
+  // A step the job cannot dig back (an air entry is already gone, yurx).
   ctx.demolish.steps.add('(1, 1, 0)')
+  put(1, 1, 'dirt', { harvestTools: { 3: true } })
   put(0, 2, 'water')
   let result
   for (let i = 0; i < 5 && !result; i++) { ctx.demolish.settle = 0; result = await run() }
