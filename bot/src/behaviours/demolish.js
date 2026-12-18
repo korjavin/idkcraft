@@ -24,18 +24,33 @@ function counts(bot) {
 const at = s => new Vec3(...s.slice(1, -1).split(', ').map(Number))
 
 // yurx: a build approach (pillar/bridge) records what the body places under
-// or beside itself, so the job digs it back before finishing.
+// or beside itself, so the job digs it back before finishing; a recorded
+// cell that changes kind is no longer ours.
+// shortcut: placement is inferred like litter.js (no bridge place event), so
+// a player placing the same scaffold item at the bot's feet during the
+// approach would be dug back; add a mod-side place event if seen.
 function placed(bot, ctx, old, b) {
   const job = ctx.demolish
-  if (!job?.build || !b?.position || (old && !air(old)) || air(b) || !SCAFFOLD.test(b.name)) return
-  const f = bot.entity.position.floored(), q = b.position
-  if (Math.abs(q.x - f.x) <= 1 && Math.abs(q.z - f.z) <= 1 && q.y <= f.y && q.y >= f.y - 2) job.steps.add(String(q))
+  const q = b?.position || old?.position
+  if (!job || !q) return
+  const k = String(q)
+  if (job.stepNames.has(k)) {
+    if (b?.name !== job.stepNames.get(k)) { job.steps.delete(k); job.stepNames.delete(k) }
+    return
+  }
+  if (!job.build || !b || (old && !air(old)) || air(b) || !SCAFFOLD.test(b.name)) return
+  if (!bot.inventory.items().some(i => i.name === b.name) && bot.heldItem?.name !== b.name) return
+  const f = bot.entity.position.floored()
+  if (Math.abs(q.x - f.x) <= 1 && Math.abs(q.z - f.z) <= 1 && q.y <= f.y && q.y >= f.y - 2) {
+    job.steps.add(k)
+    job.stepNames.set(k, b.name)
+  }
 }
 
 function start(bot, area) {
   return { area, initial: counts(bot), removed: 0, deposited: 0, chests: [], evacuation: {},
     queue: [], next: 0, scaffolds: new Map(), steps: new Set(), skip: new Set(), skipDrops: new Set(),
-    later: new Set(), dug: 0 }
+    later: new Set(), dug: 0, stepNames: new Map() }
 }
 
 function endBuild(ctx, job, result) {

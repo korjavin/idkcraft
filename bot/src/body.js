@@ -400,7 +400,9 @@ function movementsFor(owner, bot, ctx, extra) {
   const fleeWalk = ctx?.fleetFleeWalk && ctx.fleetFleeWalk === bot.pathfinder?.goal
   const pickup = ctx?.gather?.pickup?.goal
   const bankWalk = ctx?.capacityBank?.approachWalk?.goal
-  const noEditWalk = extra?.noEditWalk || (ctx?.demolish?.goal && ctx.demolish.goal === bot.pathfinder?.goal && !ctx.demolish.goal.build) || (ctx?.patch?.goal && ctx.patch.goal === bot.pathfinder?.goal) ||
+  // yurx: a demolition build approach places scaffold but never breaks.
+  const demolishBuild = !!(ctx?.demolish?.goal?.build && ctx.demolish.goal === bot.pathfinder?.goal)
+  const noEditWalk = extra?.noEditWalk || (ctx?.demolish?.goal && ctx.demolish.goal === bot.pathfinder?.goal && !demolishBuild) || (ctx?.patch?.goal && ctx.patch.goal === bot.pathfinder?.goal) ||
     (pickup && pickup === bot.pathfinder?.goal) ||
     bot.pathfinder?.goal?.shareRetreat || bot.pathfinder?.goal?.tidyWalk || // h0lo.64: tidy walks never edit the world
     bot.pathfinder?.goal?.hostileClusterExit ||
@@ -416,7 +418,7 @@ function movementsFor(owner, bot, ctx, extra) {
     const chestWalk = owner === 'work' && ctx.step === 'rest' &&
       ctx.restPeekWalk && bot.pathfinder.goal === ctx.restPeekWalk.goal
     if (owner === 'deforest' || (extra && extra.walk) || ctx.deepRan || ctx.intruderFight ||
-      gohomeWalk(ctx) || meetDig(ctx) || castleWalk(ctx) || chestWalk || fleetSiteWalk || noEditWalk) canDig = false
+      gohomeWalk(ctx) || meetDig(ctx) || castleWalk(ctx) || chestWalk || fleetSiteWalk || noEditWalk || demolishBuild) canDig = false
     if (extra && extra.sprint) {
       const bp = bodyPos(bot)
       const nodes = ctx.lastPathNodes
@@ -432,12 +434,12 @@ function movementsFor(owner, bot, ctx, extra) {
       if (followGate || shelterGate) { sprint = true; parkour = false }
     }
   } catch (_) { /* policy best-effort: defaults stand */ }
-  if (noEditWalk) { sprint = false; parkour = false }
+  if (noEditWalk || demolishBuild) { sprint = false; parkour = false }
   const keepStone = castleStone(bot, ctx)
   const v2 = process.env.BOT_BODY === 'baritone'
   const v2Guard = v2 ? castleNamesGuard(bot, nearCastle(bot, ctx), !!(ctx && ctx.ownBreakUntil > Date.now())) : null
   const noPlace = v2 && (noEditWalk || fleetSiteWalk || nearAnyCastle(bot, ctx))
-  const strictFlip = movs.some((mov) => !!mov.strictNoBreak !== !!noEditWalk)
+  const strictFlip = movs.some((mov) => !!mov.strictNoBreak !== (noEditWalk || demolishBuild))
   const flip = v2 && (strictFlip || (placeNear !== undefined && placeNear !== noPlace) || !!(v2Guard && castleNames.flipped))
   if (v2) placeNear = noPlace
   for (const mov of movs) {
@@ -445,7 +447,7 @@ function movementsFor(owner, bot, ctx, extra) {
       if (v2Guard && Array.isArray(mov.exclusionAreasBreak) && !mov.exclusionAreasBreak.includes(v2Guard)) mov.exclusionAreasBreak.push(v2Guard)
       if (!ctx?.patch?.scaffolds?.has(mov) && !ctx?.demolish?.scaffolds?.has(mov)) scaffoldCobble(bot, mov, !(keepStone && otherScaffold(bot, mov)))
       if (typeof mov.canDig === 'boolean') mov.canDig = canDig
-      if (v2) mov.strictNoBreak = !!noEditWalk
+      if (v2) mov.strictNoBreak = !!(noEditWalk || demolishBuild)
       if (typeof mov.allowSprinting === 'boolean') mov.allowSprinting = sprint
       if (typeof mov.allowParkour === 'boolean') mov.allowParkour = parkour
       if (v2) mov.allow1by1towers = !noPlace

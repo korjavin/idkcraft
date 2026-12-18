@@ -59,7 +59,7 @@ function start(bot, ctx, site, tile = tileFor(bot)) {
 
 function publish(job) {
   const { base, line, phase, i } = job.team
-  write(base + '.' + i, { line, phase, at: Date.now(), result: job.result,
+  write(base + '.' + i, { line, phase, at: Date.now(), result: job.result, taken: [...job.team.taken],
     progress: { removed: job.removed, deposited: job.deposited, chests: job.chests } })
 }
 
@@ -154,6 +154,7 @@ async function tick(bot, ctx, run) {
   try {
     const leader = read(base + '.0')
     if (!live(leader, job)) return quit('incomplete-relay')
+    if (i && leader.taken?.includes(i)) return quit('incomplete-taken') // the leader digs this strip now
     if (team.phase !== leader.phase) {
       team.phase = leader.phase
       job.result = null
@@ -177,8 +178,10 @@ async function tick(bot, ctx, run) {
         team.taken.add(k)
         Object.assign(job, { area: team.strip(k), result: null, sweep: false, queue: [], next: 0 })
         publish(job)
+        return // entries[0] still holds the finished strip's result
       }
-      const settled = (e, k) => (team.dropped.has(k) && (team.taken.has(k) || (job.result && !ok))) ||
+      // Phase 1 is only the pickup pass: a helper lost there leaves no strip.
+      const settled = (e, k) => (team.dropped.has(k) && (team.taken.has(k) || team.phase === 1 || (job.result && !ok))) ||
         (e?.phase === team.phase && e.result)
       if (entries.every(settled)) {
         const result = summary(entries.filter(e => e?.line === team.line))

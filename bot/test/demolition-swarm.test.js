@@ -152,6 +152,31 @@ test('v2 fleet: a helper silent for 40 s stops nobody; the leader digs its strip
   assert.match(leader.lines.at(-1), /^demolition done: 17 removed/)
 })
 
+test('v2 fleet: a helper lost in the pickup pass does not hold the order open', async t => {
+  const fleet = fleetOf(t, ['B2', 'B3', 'B4', 'B5'])
+  for (const b of fleet) b.say('demolish 8')
+  const [leader, ...helpers] = fleet
+  const relay = leader.lines.find(l => l.startsWith('swarm demolish '))
+  for (const h of helpers) h.say(relay, leader.name)
+  const b5 = helpers[2]
+  const beat = b5.ctx.demolish.team.base + '.3'
+  let silent = false
+  for (let n = 0; n < 60 && leader.ctx.demolish; n++) {
+    for (const b of silent ? fleet.slice(0, 3) : fleet) {
+      if (b.ctx.demolish) b.ctx.demolish.settle = 0
+      await b.tick()
+    }
+    if (!silent && leader.ctx.demolish?.team.phase === 1) {
+      silent = true
+      const entry = JSON.parse(fs.readFileSync(beat, 'utf8'))
+      fs.writeFileSync(beat, JSON.stringify({ ...entry, result: null, at: Date.now() - 40000 }))
+    }
+  }
+  assert.ok(silent)
+  assert.ok(!leader.ctx.demolish)
+  assert.match(leader.lines.at(-1), /^demolition done: 0 removed/)
+})
+
 test('v2 fleet: a member the leader cannot see gets no strip and keeps its work', t => {
   const fleet = fleetOf(t, ['B2', 'B3', 'B4', 'B5'])
   delete fleet[0].bot.players.B5.entity // shared tab list: B5 is online but far away
