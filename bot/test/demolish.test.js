@@ -184,6 +184,7 @@ test('unreachable block is left and the rest is still demolished', async () => {
   const { ctx, put, dug, run } = fixture()
   put(0, 16, 'stone'); put(1, 2, 'stone')
   await run()
+  await run() // the walk to the far block starts on its own budget (fyak)
   ctx.demolish.deadline = 1
   await run()
   assert.equal(ctx.demolish.skip.size, 1)
@@ -221,6 +222,28 @@ test('incomplete cleanup is visible in the final reason', async () => {
   for (let i = 0; i < 5 && !result; i++) { ctx.demolish.settle = 0; result = await run() }
   assert.equal(result.reason, 'partial-step-remains')
   assert.equal(String(result.blocker), '(0, 2, 0)')
+})
+
+// fyak: own scaffold skipped once (a failed dig) gets one more try at the
+// end; a step that still cannot go is named with its reason in the log.
+test('a skipped own step is retried once at the end, a lasting one is logged with its reason', async () => {
+  for (const lasting of [false, true]) {
+    const { bot, ctx, put, dug, run } = fixture()
+    ctx.demolish.steps.add('(1, 1, 0)')
+    put(1, 1, 'dirt')
+    const dig = bot.dig
+    let fails = lasting ? Infinity : 1
+    bot.dig = async b => { if (fails-- > 0) return; return dig(b) }
+    const logs = [], log = console.log
+    console.log = line => logs.push(line)
+    let result
+    try {
+      for (let i = 0; i < 8 && !result; i++) { ctx.demolish.settle = 0; result = await run() }
+    } finally { console.log = log }
+    assert.equal(result.reason, lasting ? 'partial-step-remains' : 'done', String(lasting))
+    assert.deepEqual(dug.map(String), lasting ? [] : ['(1, 1, 0)'])
+    if (lasting) assert.ok(logs.includes('demolish steps left 1,1,0:dig-failed'), logs.join('\n'))
+  }
 })
 
 // g7kc: prod fell 15 blocks while demolishing at height. A block under the

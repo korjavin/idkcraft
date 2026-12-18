@@ -345,7 +345,9 @@ async function provisionFieldChest(bot, ctx, pos, supplies, active, storage, rem
     const allow = at => !storage.allow || storage.allow(at)
     const station = table && allow(table.pos) && craft.tableUsable(bot, table.block, table.pos) ? table : null
     const carryTable = bot.inventory.items().find(item => item.name === 'crafting_table' && (!storage.funding || plain(item)) && usable(item))
-    const tableSpot = !station && (storage.funding ? storage.tableSpot : findChestSpot(bot, ctx, new Set([String(pos)]), at => inReach(bot, at) && allow(at)))
+    // fyak: the same feet-to-corner reach tableUsable reads after placing, or the placed table is never used.
+    const tableReach = at => inReach(bot, at) && bot.entity.position.distanceTo(at) <= require('../budget').TABLE_REACH
+    const tableSpot = !station && (storage.funding ? storage.tableSpot : findChestSpot(bot, ctx, new Set([String(pos)]), at => tableReach(at) && allow(at)))
     if (!station && !tableSpot) return false
     const spare = supplies()
     const needed = station || carryTable ? 8 : 12

@@ -30,10 +30,20 @@ const SIDES = [[1, 0], [-1, 0], [0, 1], [0, -1]]
 
 // One stack per call. The caller owns navigation (no path digs) and cancellation.
 // known(): extra chest positions (home, castle, remembered, the fleet's own).
-async function unload(bot, ctx, job, item, { active, move, known = () => [] }) {
+// avoid: key -> until (ms), shared across calls (fyak: one failed walk to a
+// chest or an edge drops it for AVOID_MS instead of a walk every retry).
+const AVOID_MS = 300000
+async function unload(bot, ctx, job, item, { active, move, known = () => [], avoid = new Map() }) {
   const live = () => active() && bot.game.dimension === job.dimension
   const near = p => bot.entity.position.distanceTo(p.offset(0.5, 0.5, 0.5)) <= INTERACT_REACH
-  const reach = async p => live() && (near(p) || (await move(p) !== false && live() && near(p)))
+  const avoided = p => avoid.get(String(p)) > Date.now()
+  async function reach(p) {
+    if (!live() || near(p)) return live()
+    if (avoided(p)) return false
+    if (await move(p) !== false && live() && near(p)) return true
+    if (live()) avoid.set(String(p), Date.now() + AVOID_MS)
+    return false
+  }
   const count = () => bot.inventory.items().reduce((n, i) => n + (i.type === item.type &&
     (i.metadata ?? null) === (item.metadata ?? null) ? i.count : 0), 0)
   async function deposit(position) {
@@ -83,7 +93,9 @@ async function unload(bot, ctx, job, item, { active, move, known = () => [] }) {
   const plain = i => !i.nbt && !i.hasCustomComponents && !i.customName && !i.enchants?.length
   const supplies = () => bot.inventory.items().filter(plain)
   async function place(p) {
-    const storage = { allow, usable: plain }
+    // fyak: only the chest needs the ring; the table goes on any cell in reach
+    // (prod: one ring cell in reach left no table spot -> need-chest-or-wood).
+    const storage = { usable: plain }
     let placed = false
     try {
       placed = await field.provisionFieldChest(bot, ctx, p, supplies, live, storage, () => {})

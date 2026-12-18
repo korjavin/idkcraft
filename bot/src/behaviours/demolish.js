@@ -55,7 +55,7 @@ function placed(bot, ctx, old, b) {
 function start(bot, area) {
   return { area, initial: counts(bot), removed: 0, deposited: 0, chests: [], evacuation: {},
     queue: [], next: 0, scaffolds: new Map(), steps: new Set(), skip: new Set(), skipDrops: new Set(),
-    later: new Set(), dug: 0, stepNames: new Map() }
+    later: new Set(), dug: 0, stepNames: new Map(), avoid: new Map(), why: new Map(), stepRetry: new Set() }
 }
 
 function endBuild(ctx, job, result) {
@@ -106,7 +106,11 @@ async function tick(bot, ctx) {
     endBuild(ctx, job, 'fail:' + reason)
     release(bot, ctx, job)
     if (reason === 'done' && job.skip.size) reason = 'partial'
-    if (job.steps.size && !reason.includes('step-remains')) reason = (reason === 'done' ? 'incomplete' : reason) + '-step-remains'
+    if (job.steps.size && !reason.includes('step-remains')) {
+      reason = (reason === 'done' ? 'incomplete' : reason) + '-step-remains'
+      // fyak: name each own scaffold block left and why it was not dug back.
+      console.log(`demolish steps left ${[...job.steps].map(k => k.replace(/[() ]/g, '') + ':' + (job.why.get(k) || 'not-reached')).join(' ')}`)
+    }
     return { reason, removed: job.removed, deposited: job.deposited, chests: job.chests, left: job.skip.size, blocker: job.blocker }
   }
   if (!active()) return finish('dimension-changed')
@@ -133,9 +137,11 @@ async function tick(bot, ctx) {
   function move(p, exact = false) {
     if (!active()) return false
     const build = !exact && job.build === String(p)
+    const id = 'demolish:' + exact + build + p
+    // fyak: each target walks on its own budget (a storage fallback after a noPath must not inherit a spent one).
+    if (job.moveId !== id) { job.moveId = id; job.deadline = null }
     job.deadline ??= Date.now() + (build ? 90000 : 30000)
     if (Date.now() >= job.deadline) return false
-    const id = 'demolish:' + exact + build + p
     // The status is reset on issue, so noPath is this goal's verdict; a build
     // gets three ticks (a bridge may report one before towering starts).
     if (ctx.lastGoalKey === id && job.goal && bot.pathfinder.goal === job.goal && !bot.pathfinder.isMoving?.() &&
@@ -164,7 +170,7 @@ async function tick(bot, ctx) {
   }
   // Chests this job or its fleet already filled are storage for everyone.
   const known = () => [...job.chests, ...(job.team?.chests?.() || [])].map(at)
-  const controls = { active, move, known }
+  const controls = { active, move, known, avoid: job.avoid }
   const noStore = reason => {
     job.noStorage = reason
     job.storageRetry = Date.now() + STORAGE_RETRY_MS
@@ -180,7 +186,9 @@ async function tick(bot, ctx) {
       if (top) top.rest = left.slice(1, stop < 0 ? undefined : stop)
       return top
     }
-    for (const b of column.blocks) if (b.position.y <= top.position.y) job.skip.add(String(b.position))
+    for (const b of column.blocks) {
+      if (b.position.y <= top.position.y) { job.skip.add(String(b.position)); job.why.set(String(b.position), 'under-blocker') }
+    }
     job.blocker = top.position
   }
   const width = area.radius * 2 + 1
@@ -198,9 +206,10 @@ async function tick(bot, ctx) {
     enqueue(column)
     return true
   }
-  function skip(p) {
+  function skip(p, why = 'skipped') {
     if (job.build === String(p)) endBuild(ctx, job, 'fail:unreachable')
     job.skip.add(String(p))
+    job.why.set(String(p), why)
     job.queue = job.queue.filter(b => !b.position.equals(p))
     job.deadline = null
     release(bot, ctx, job)
@@ -211,7 +220,7 @@ async function tick(bot, ctx) {
   function unreachable(p, items) {
     if (job.build === String(p) || !items.some(i => SCAFFOLD.test(i.name))) {
       job.later.add(String(p))
-      return skip(p)
+      return skip(p, 'unreachable')
     }
     endBuild(ctx, job, 'fail:superseded')
     release(bot, ctx, job)
@@ -236,13 +245,14 @@ async function tick(bot, ctx) {
     const reason = result.reason
     if (!reason || ['progress', 'used-for-storage', 'inventory-full'].includes(reason)) return
     if (storageFailures.has(reason)) {
+      console.log(`demolish storage fail reason=${reason} at=${bot.entity.position.floored()}`)
       noStore(reason)
       delete job.evacuation.cargo
       job.deadline = null
       release(bot, ctx, job)
       return
     }
-    if (p && !['cancelled', 'storage-buffer'].includes(reason)) return skip(p)
+    if (p && !['cancelled', 'storage-buffer'].includes(reason)) return skip(p, reason)
     return finish(reason)
   }
   let target = null
@@ -320,8 +330,11 @@ async function tick(bot, ctx) {
           if (air(b) || (name && b.name !== name)) { // gone or replaced: not ours
             job.steps.delete(String(s))
             job.stepNames.delete(String(s))
-          } else if (!job.skip.has(String(s)) && !job.queue.some(q => q.position.x === s.x && q.position.z === s.z)) {
-            job.queue.push({ position: s, name: b.name, stateId: b.stateId })
+          } else if (!job.queue.some(q => q.position.x === s.x && q.position.z === s.z)) {
+            const k = String(s)
+            // fyak: a skipped own step gets one more try once the strip is done (never under a liquid).
+            if (job.skip.has(k) && !job.stepRetry.has(k) && job.why.get(k) !== 'under-blocker') { job.stepRetry.add(k); job.skip.delete(k) }
+            if (!job.skip.has(k)) job.queue.push({ position: s, name: b.name, stateId: b.stateId })
           }
         }
         if (!job.queue.length) {
@@ -359,9 +372,9 @@ async function tick(bot, ctx) {
     // Per-block problems skip that block; a changed block is rescanned.
     if (!valid()) return forget()
     const harvest = () => !block.harvestTools || !!block.harvestTools[bot.heldItem?.type]
-    if (!harvest()) return skip(p)
+    if (!harvest()) return skip(p, 'no-tool')
     if (isContainer(block.name)) {
-      if (job.noStorage) { job.later.add(String(p)); return skip(p) }
+      if (job.noStorage) { job.later.add(String(p)); return skip(p, 'no-storage') }
       if (job.team && !job.team.acquire(job)) return
     }
     // Pending cargo outlives a skipped source block.
@@ -375,7 +388,7 @@ async function tick(bot, ctx) {
     const support = p.y === Math.floor(feet.y) - 1 && Math.abs(p.x + 0.5 - feet.x) < 0.8 && Math.abs(p.z + 0.5 - feet.z) < 0.8
     if (support && [1, 2, 3].every(k => bot.blockAt(p.offset(0, -k, 0))?.boundingBox !== 'block')) {
       job.later.add(String(p))
-      return skip(p)
+      return skip(p, 'over-drop')
     }
     // A dig in mid-air runs 5x slower (prod: 67 ticks for planks) and can drop
     // the body; wait a few ticks for footing.
@@ -385,7 +398,7 @@ async function tick(bot, ctx) {
     job.digging = true
     try { await bot.dig(block, undefined, undefined, valid) } finally { job.digging = false }
     if (!active()) return
-    if (!air(bot.blockAt(p))) return skip(p)
+    if (!air(bot.blockAt(p))) return skip(p, 'dig-failed')
     target = null
     if (job.build === String(p)) endBuild(ctx, job, 'ok')
     job.dug++
@@ -398,7 +411,7 @@ async function tick(bot, ctx) {
     if (!rescan(p)) return finish('unknown-block')
   } catch (error) {
     if (error === walking) return
-    if (target && active()) return skip(target.position)
+    if (target && active()) return skip(target.position, 'error')
     return finish('interaction-failed')
   }
 }
