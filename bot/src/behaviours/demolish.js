@@ -16,6 +16,9 @@ const storageFailures = new Set(['need-chest-or-wood', 'no-storage-site', 'depos
   'storage-unavailable', 'custom-storage-item'])
 // 4fup: a storage failure never ends the strip; storage is retried this often.
 const STORAGE_RETRY_MS = 60000
+// g7kc: the order outlives a death or a long detour: farther than TRAVEL_FAR
+// from the site the bot walks back first; no closer for TRAVEL_STALL_MS ends it.
+const TRAVEL_FAR = 40, TRAVEL_STALL_MS = 120000
 const key = item => item.type + ':' + item.metadata
 function counts(bot) {
   const result = new Map()
@@ -68,9 +71,15 @@ function release(bot, ctx, job) {
   job.goal = null
 }
 
-function pause(bot, ctx) {
+// why (g7kc: 'death'): the body is gone, so its build approach and the
+// cargo it carried go too.
+function pause(bot, ctx, why) {
   const job = ctx.demolish
   if (!job) return
+  if (why) {
+    endBuild(ctx, job, 'fail:' + why)
+    delete job.evacuation.cargo
+  }
   release(bot, ctx, job)
   job.deadline = null
 }
@@ -101,6 +110,21 @@ async function tick(bot, ctx) {
     return { reason, removed: job.removed, deposited: job.deposited, chests: job.chests, left: job.skip.size, blocker: job.blocker }
   }
   if (!active()) return finish('dimension-changed')
+  const here = bot.entity.position
+  if (Math.max(site.minX - here.x, here.x - site.maxX, site.minZ - here.z, here.z - site.maxZ) > TRAVEL_FAR) {
+    const cx = Math.floor((area.minX + area.maxX) / 2), cz = Math.floor((area.minZ + area.maxZ) / 2)
+    const d = Math.round(Math.hypot(here.x - cx, here.z - cz))
+    if (job.travelBest == null || d < job.travelBest) { job.travelBest = d; job.travelAt = Date.now() }
+    if (Date.now() - job.travelAt > TRAVEL_STALL_MS) return finish('site-unreachable')
+    claimBody(bot, ctx, 'work')
+    if (ctx.lastGoalKey !== 'demolish:travel' || !job.goal || bot.pathfinder.goal !== job.goal) {
+      job.goal = new goals.GoalNearXZ(cx, cz, 3)
+      issueGoal(bot, ctx, job.goal, 'demolish:travel', false)
+    }
+    return
+  }
+  job.travelBest = null
+  if (ctx.lastGoalKey === 'demolish:travel') release(bot, ctx, job)
   // Survival reach: 4.5 from the eyes to the block centre.
   const near = p => bot.entity.position.offset(0, 1.62, 0).distanceTo(p.offset(0.5, 0.5, 0.5)) <= 4.5
   // Yield instead of awaiting goto so combat and stop can interrupt travel.
@@ -345,11 +369,18 @@ async function tick(bot, ctx) {
     const result = await evacuate(bot, ctx, site, p, job.evacuation, controls)
     if (!result.ready) return record(result, p)
     if (!valid() || !harvest()) return forget()
-    if (bot.entity.position.floored().equals(p.offset(0, 1, 0)) &&
-        bot.blockAt(p.offset(0, -1, 0))?.boundingBox !== 'block') {
-      job.later.add(String(p)) // its own block, not the strip's: retried once the bot stands elsewhere
+    // g7kc: never dig a block the body stands on (its footprint, not only the
+    // floored cell) over 3 empty cells (a fall of 4+ hurts); retried once the bot stands elsewhere.
+    const feet = bot.entity.position
+    const support = p.y === Math.floor(feet.y) - 1 && Math.abs(p.x + 0.5 - feet.x) < 0.8 && Math.abs(p.z + 0.5 - feet.z) < 0.8
+    if (support && [1, 2, 3].every(k => bot.blockAt(p.offset(0, -k, 0))?.boundingBox !== 'block')) {
+      job.later.add(String(p))
       return skip(p)
     }
+    // A dig in mid-air runs 5x slower (prod: 67 ticks for planks) and can drop
+    // the body; wait a few ticks for footing.
+    if (bot.entity.onGround === false && !bot.entity.isInWater && (job.airborne = (job.airborne || 0) + 1) < 5) return
+    job.airborne = 0
     const own = job.steps.has(String(p)) // the air update may drop it before dig resolves
     job.digging = true
     try { await bot.dig(block, undefined, undefined, valid) } finally { job.digging = false }

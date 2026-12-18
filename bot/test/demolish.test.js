@@ -222,3 +222,51 @@ test('incomplete cleanup is visible in the final reason', async () => {
   assert.equal(result.reason, 'partial-step-remains')
   assert.equal(String(result.blocker), '(0, 2, 0)')
 })
+
+// g7kc: prod fell 15 blocks while demolishing at height. A block under the
+// body's footprint (not only its floored cell) over a deep drop waits; a
+// short step down (no fall damage) is still dug.
+test('a support under the footprint over a deep drop is left; a short drop is dug', async () => {
+  for (const deep of [true, false]) {
+    const { bot, ctx, put, dug, run } = fixture()
+    put(1, 2, 'stone')
+    bot.entity.position = new Vec3(0.9, 3, 0.5) // floored (0, 3, 0), the box rests on (1, 2, 0)
+    bot.blockAt = (lookup => p => deep && p.x === 1 && p.y < 2 ? { position: p, name: 'air', boundingBox: 'empty' } : lookup(p))(bot.blockAt)
+    await run()
+    assert.equal(dug.length, deep ? 0 : 1, String(deep))
+    if (deep) assert.ok(ctx.demolish.later.has('(1, 2, 0)'))
+  }
+})
+
+test('no dig in mid-air for a few ticks', async () => {
+  const { bot, put, dug, run } = fixture()
+  put(0, 2, 'stone')
+  bot.entity.onGround = false
+  await run()
+  assert.equal(dug.length, 0)
+  bot.entity.onGround = true
+  await run()
+  assert.equal(dug.length, 1)
+})
+
+// g7kc: the order outlives a death: a respawn far away walks back to the
+// strip, then digs; a walk that gets no closer for 2 min ends the strip.
+test('far from the site (respawn) the bot walks back, then digs; a stalled walk ends it', async () => {
+  const { bot, ctx, put, dug, run } = fixture()
+  put(0, 2, 'stone')
+  bot.entity.position = new Vec3(500, 1, 0)
+  await run()
+  assert.equal(dug.length, 0)
+  assert.equal(ctx.lastGoalKey, 'demolish:travel')
+  assert.equal(bot.pathfinder.goal.x, 0)
+  bot.entity.position = new Vec3(0, 1, 0)
+  await run()
+  assert.equal(dug.length, 1)
+  assert.notEqual(ctx.lastGoalKey, 'demolish:travel')
+  put(1, 2, 'stone')
+  bot.entity.position = new Vec3(500, 1, 0)
+  await run()
+  ctx.demolish.travelAt -= 121000
+  const result = await run()
+  assert.equal(result.reason, 'site-unreachable')
+})

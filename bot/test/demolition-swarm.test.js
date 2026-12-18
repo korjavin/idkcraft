@@ -441,3 +441,66 @@ for (const solo of [true, false]) test('stop and blocked restart via chat: ' + (
   assert.equal(blocks.size, 1)
   assert.deepEqual(helper.lines, [])
 })
+
+// g7kc: prod 2026-12-18 — helpers whose strip ended short were released at
+// once and the leader dug three strips alone; a fall death dropped the order.
+test('v2 fleet: a strip that ends short is dug again by its own member before the leader takes it', async t => {
+  const fleet = fleetOf(t, ['B2', 'B3'])
+  const blocks = new Map()
+  for (let x = -8; x <= 8; x++) {
+    const position = new Vec3(x, 64, 0)
+    blocks.set(String(position), { position, name: 'stone', boundingBox: 'block' })
+  }
+  const air = position => ({ position, name: 'air', boundingBox: 'empty' })
+  const digs = {}
+  let flaky = 2 // B3's first digs fail (lag, a mob hit): the strip ends partial
+  for (const [k, b] of fleet.entries()) {
+    b.bot.entity.position = new Vec3([-4, 4][k] + 0.5, 64, 1.5)
+    b.bot.blockAt = p => blocks.get(String(p)) || (p.y < 64 ? { position: p, name: 'stone', boundingBox: 'block' } : air(p))
+    b.bot.dig = async block => {
+      if (b.name === 'B3' && flaky-- > 0) return
+      blocks.delete(String(block.position)); digs[b.name] = (digs[b.name] || 0) + 1
+    }
+  }
+  for (const b of fleet) b.say('demolish 8')
+  const [leader, b3] = fleet
+  b3.say(leader.lines.find(l => l.startsWith('swarm demolish ')), leader.name)
+  for (let n = 0; n < 80 && leader.ctx.demolish; n++) {
+    for (const b of fleet) {
+      if (b.ctx.demolish) b.ctx.demolish.settle = 0
+      await b.tick()
+      const g = b.bot.pathfinder.goal
+      if (g && b.ctx.demolish) b.bot.entity.position = new Vec3(g.x + 0.5, 64, 1.5) // the walk arrives
+    }
+  }
+  assert.ok(!leader.ctx.demolish)
+  assert.equal(blocks.size, 0)
+  assert.equal(digs.B3, 8) // its whole strip, nothing left to the leader
+  assert.equal(digs.B2, 9)
+  assert.match(leader.lines.at(-1), /^demolition done: 17 removed/)
+})
+
+test('a death pauses the strip (no cancel) and a paused member keeps its heartbeat', async t => {
+  const { main, helper, line } = pair(t)
+  helper.say(line, 'Main')
+  await helper.tick()
+  const job = helper.ctx.demolish
+  const { handleDeath } = require('../src/index')
+  const log = console.log
+  console.log = () => {}
+  try { handleDeath(helper.bot, null) } finally { console.log = log }
+  assert.equal(helper.ctx.demolish, job)
+  const beat = job.team.base + '.1'
+  const stale = () => {
+    const entry = JSON.parse(fs.readFileSync(beat, 'utf8'))
+    fs.writeFileSync(beat, JSON.stringify({ ...entry, at: Date.now() - 40000 }))
+  }
+  stale()
+  swarm.heartbeat(job) // a tick that fight or flee owned
+  assert.ok(Date.now() - JSON.parse(fs.readFileSync(beat, 'utf8')).at < 1000)
+  job.team.ran -= 181000 // held elsewhere too long: the strip is given up as silent
+  stale()
+  swarm.heartbeat(job)
+  assert.ok(Date.now() - JSON.parse(fs.readFileSync(beat, 'utf8')).at > 30000)
+  assert.ok(main.ctx.demolish)
+})
