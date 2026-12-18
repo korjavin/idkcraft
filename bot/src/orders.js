@@ -829,7 +829,14 @@ function createOrders(box) {
       startWork()
       ctx.comehome = null
       clearGoal(bot, ctx)
-      try { ctx.demolish = require('./demolition-swarm').start(bot, ctx, area) } catch { return 'demolition incomplete: coordination unavailable' }
+      const swarm = require('./demolition-swarm')
+      const tile = swarm.tileFor(bot)
+      // gq49: a fleet member other than the leader stays silent and takes its strip from the relay.
+      if (tile?.names && tile.i) {
+        console.log(`demolish: fleet strip ${tile.i}/${tile.n}, waiting for ${tile.main}`)
+        return null
+      }
+      try { ctx.demolish = swarm.start(bot, ctx, area, tile) } catch { return 'demolition incomplete: coordination unavailable' }
       return `demolishing radius ${radius} at ${area.cx},${area.minY},${area.cz} and above`
     },
     setPatch: ({ radius, by }) => {

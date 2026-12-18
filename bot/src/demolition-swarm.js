@@ -7,6 +7,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const { fileFor, safeName } = require('./memory-location')
 const { swarmTile } = require('./behaviours/flat')
+const fleet = require('./fleet-castle')
 
 const timeout = 30000
 function read(file) {
@@ -17,19 +18,31 @@ function write(file, value) {
   fs.renameSync(file + '.tmp', file)
 }
 
-function start(bot, ctx, site, tile = swarmTile()) {
+// gq49: the V2 fleet (BOT_FLEET, BOT_SWARM_I=-1) splits one order into
+// strips over its online members in roster order; names[0] leads and relays.
+function fleetTile(names, self) {
+  const i = names.indexOf(self)
+  return i < 0 || names.length < 2 ? null : { i, n: names.length, main: names[0], names }
+}
+
+function tileFor(bot) {
+  if (fleet.role(bot) !== 'member') return swarmTile()
+  return fleetTile(fleet.roster().filter(n => n === bot.username || bot.players?.[n]), bot.username)
+}
+
+function start(bot, ctx, site, tile = tileFor(bot)) {
   const { start } = require('./behaviours/demolish')
   if (!tile) return start(bot, site)
-  const { i, n } = tile
+  const { i, n, names } = tile
   const width = site.radius * 2 + 1
   const size = Math.min(n, width)
   if (i >= size) return null
-  const main = i ? process.env.BOT_PEER_USERNAME : bot.username
+  const main = tile.main || (i ? process.env.BOT_PEER_USERNAME : bot.username)
   const base = path.join(path.dirname(fileFor(process.env, main)), '.demolish-' + safeName(main))
   const edge = k => site.minX + Math.ceil(k * width / size)
   const job = start(bot, Object.freeze({ ...site, minX: edge(i), maxX: edge(i + 1) - 1 }))
-  const line = ['swarm demolish', site.id, site.cx, site.minY, site.cz, site.radius, site.dimension, site.maxY, n].join(' ')
-  job.team = { current, stop, acquire, base, i, size, site, line, since: Date.now(), phase: -1 }
+  const line = ['swarm demolish', site.id, site.cx, site.minY, site.cz, site.radius, site.dimension, site.maxY, n, ...(names ? [names.join(',')] : [])].join(' ')
+  job.team = { current, stop, acquire, base, i, size, site, line, main, fleet: !!names, since: Date.now(), phase: -1 }
   if (!i) {
     fs.mkdirSync(path.dirname(base), { recursive: true })
     publish(job)
@@ -45,15 +58,17 @@ function publish(job) {
 }
 
 function accept(bot, ctx, username, line) {
-  const tile = swarmTile()
-  if (!tile?.i || username !== process.env.BOT_PEER_USERNAME || typeof line !== 'string') return
-  if (ctx.demolish?.team && line === 'swarm halt ' + ctx.demolish.area.id) {
+  if (typeof line !== 'string') return
+  const team = ctx.demolish?.team
+  if (team?.i && username === team.main && line === 'swarm halt ' + ctx.demolish.area.id) {
     require('./behaviours/demolish').cancel(bot, ctx)
-    ctx.paused = true
+    if (!team.fleet) ctx.paused = true
     return
   }
   if (!line.startsWith('swarm demolish ')) return
-  const [, , id, x, y, z, r] = line.split(' ')
+  const [, , id, x, y, z, r, , , , names] = line.split(' ')
+  const tile = names ? fleetTile(names.split(','), bot.username) : swarmTile()
+  if (!tile?.i || username !== (tile.main || process.env.BOT_PEER_USERNAME)) return
   const area = require('./demolition').createJob(bot, { x: +x, y: +y, z: +z }, +r)
   if (!area || ctx.lastDemolition === id || !bot.inventory || !bot.entity) return
   const job = start(bot, ctx, Object.freeze({ ...area, id }), tile)
@@ -125,7 +140,7 @@ async function tick(bot, ctx, run) {
   const { base, i, size } = team
   const quit = reason => {
     require('./behaviours/demolish').cancel(bot, ctx)
-    if (i) ctx.paused = true
+    if (i && !team.fleet) ctx.paused = true // a fleet member goes back to its own work
     else require('./behaviours/demolish').report(bot, { ...job, reason })
   }
   try {
@@ -180,4 +195,4 @@ async function tick(bot, ctx, run) {
   }
 }
 
-module.exports = { start, accept, tick, current, stop, acquire }
+module.exports = { start, accept, tick, current, stop, acquire, tileFor }
