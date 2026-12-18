@@ -10,6 +10,8 @@ const { freeSlots } = require('../loot')
 const { clearGoal, issueGoal } = require('./util')
 
 const air = b => ['air', 'cave_air', 'void_air'].includes(b?.name)
+const storageFailures = new Set(['need-chest-or-wood', 'no-storage-site', 'deposit-failed',
+  'storage-unavailable', 'custom-storage-item'])
 const key = item => item.type + ':' + item.metadata
 function counts(bot) {
   const result = new Map()
@@ -90,12 +92,14 @@ async function tick(bot, ctx) {
   }
   function skip(p) {
     job.skip.add(String(p))
-    job.queue.shift()
+    job.queue = job.queue.filter(b => !b.position.equals(p))
     job.stair = null
     job.deadline = null
     release(bot, ctx, job)
   }
-  function record(result) {
+  // A container that cannot be emptied is one block, not the job; no storage
+  // means digging on into the pack until it is full.
+  function record(result, p) {
     const total = counts(bot)
     // A spare chest or crafting supplies spent expanding storage must not
     // mask a later pickup of the same item from the ruins.
@@ -107,8 +111,19 @@ async function tick(bot, ctx) {
       if (!job.chests.includes(String(result.position))) job.chests.push(String(result.position))
       job.deadline = null
     }
-    if (result.reason && !['progress', 'used-for-storage'].includes(result.reason)) return finish(result.reason)
+    const reason = result.reason
+    if (!reason || ['progress', 'used-for-storage', 'inventory-full'].includes(reason)) return
+    if (storageFailures.has(reason)) {
+      job.noStorage = reason
+      delete job.evacuation.cargo
+      job.deadline = null
+      release(bot, ctx, job)
+      return
+    }
+    if (p && !['cancelled', 'storage-buffer'].includes(reason)) return skip(p)
+    return finish(reason)
   }
+  let at = null
 
   try {
     const items = bot.inventory.items()
@@ -119,7 +134,8 @@ async function tick(bot, ctx) {
       if (job.team && !job.team.acquire(job)) return
       return record(await evacuate(bot, ctx, site, job.queue[0].position, job.evacuation, controls))
     }
-    if (full || (job.sweep && recovered)) {
+    if (full && job.noStorage) return finish(job.noStorage)
+    if (full || (job.sweep && recovered && !job.noStorage)) {
       const item = recovered || items.find(i => i.stackSize > 1 && !['chest', 'crafting_table'].includes(i.name))
       if (!item) return finish('inventory-full')
       const count = recovered ? Math.min(item.count, total.get(key(item)) - (job.initial.get(key(item)) || 0)) : item.count
@@ -176,6 +192,7 @@ async function tick(bot, ctx) {
     }
     const target = job.queue[0]
     const p = target.position
+    at = p
     // A single temporary stair can put the top of a low tower in reach.
     // Only build on solid ground inside the demolition volume. The next
     // complete scan removes the stair before completion.
@@ -190,10 +207,11 @@ async function tick(bot, ctx) {
       if (q) {
         release(bot, ctx, job)
         await bot.equip(dirt, 'hand')
-        if (!active() || !safe(q) || bot.heldItem?.name !== 'dirt') return finish('step-changed')
+        if (!active()) return
+        if (!safe(q) || bot.heldItem?.name !== 'dirt') return skip(p)
         await bot.placeBlock(bot.blockAt(q.minus(up)), up)
         if (!active()) return
-        if (bot.blockAt(q)?.name !== 'dirt') return finish('step-unverified')
+        if (bot.blockAt(q)?.name !== 'dirt') return skip(p)
         job.steps.add(String(q))
         job.stair = q.plus(up)
       }
@@ -222,19 +240,24 @@ async function tick(bot, ctx) {
     if (!valid()) { job.queue.shift(); return }
     const tool = bot.pathfinder.bestHarvestTool?.(block)
     if (tool) await bot.equip(tool, 'hand')
-    if (!valid()) return finish('target-changed')
+    // Per-block problems skip that block; a changed block is rescanned.
+    if (!valid()) { job.queue.shift(); return }
     const harvest = () => !block.harvestTools || !!block.harvestTools[bot.heldItem?.type]
-    if (!harvest()) return finish('need-tool')
-    if (isContainer(block.name) && job.team && !job.team.acquire(job)) return
+    if (!harvest()) return skip(p)
+    if (isContainer(block.name)) {
+      if (job.noStorage) return skip(p)
+      if (job.team && !job.team.acquire(job)) return
+    }
     const result = await evacuate(bot, ctx, site, p, job.evacuation, controls)
-    if (!result.ready) return record(result)
-    if (!valid() || !harvest()) return finish('target-changed')
+    if (!result.ready) return record(result, p)
+    if (!valid() || !harvest()) { job.queue.shift(); return }
     if (bot.entity.position.floored().equals(p.offset(0, 1, 0)) &&
         bot.blockAt(p.offset(0, -1, 0))?.boundingBox !== 'block') return finish('unsafe-footing')
     job.digging = true
     try { await bot.dig(block, undefined, undefined, valid) } finally { job.digging = false }
     if (!active()) return
-    if (!air(bot.blockAt(p))) return finish('dig-unverified')
+    if (!air(bot.blockAt(p))) return skip(p)
+    at = null
     if (!job.steps.delete(String(p))) job.removed++
     job.stair = null
     job.deadline = null
@@ -250,14 +273,16 @@ async function tick(bot, ctx) {
       job.queue.sort((a, b) => b.position.y - a.position.y)
     }
   } catch (error) {
-    if (error !== walking) return finish('interaction-failed')
+    if (error === walking) return
+    if (at && active()) return skip(at)
+    return finish('interaction-failed')
   }
 }
 
 function report(bot, { reason = 'active', removed, deposited, chests, blocker, left, skip }) {
   left ??= skip?.size
   let line = `demolition ${reason}: ${removed} removed, ${deposited} deposited`
-  if (left) line += `, ${left} left (unreachable or water)`
+  if (left) line += `, ${left} left (skipped)`
   if (blocker) line += ` blocked at ${blocker}`
   for (const chest of chests) {
     if (line.length + chest.length > 230) {

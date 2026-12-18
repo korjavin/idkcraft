@@ -43,16 +43,67 @@ test('temporary stair reaches high debris, clears top-down, cleans up and preser
 })
 
 test('tool loss, failure to dig and cancellation cannot advance counts', async () => {
+  for (const stage of ['need-tool', 'dig-unverified', 'cancel']) {
+    const { bot, ctx, put, dug, run } = fixture()
+    put(0, 2, 'stone', { harvestTools: { 3: true } })
+    if (stage !== 'need-tool') bot.heldItem = { type: 3 }
+    bot.dig = async () => {}
+    if (stage === 'cancel') {
+      bot.pathfinder.bestHarvestTool = () => bot.heldItem
+      bot.equip = async () => cancel(bot, ctx)
+      assert.equal(await run(), undefined)
+      assert.equal(ctx.demolish, null)
+    } else {
+      await run()
+      assert.equal(ctx.demolish.skip.size, 1, stage)
+      assert.equal(ctx.demolish.removed, 0)
+    }
+    assert.deepEqual(dug, [])
+  }
+})
+
+// idkcraft-olfc: one bad block or drop must not end the job.
+test('a block without a tool, an unreachable block and a stuck drop are skipped; the rest is removed', async () => {
   const { bot, ctx, put, dug, run } = fixture()
-  put(0, 2, 'stone', { harvestTools: { 3: true } })
-  assert.equal((await run()).reason, 'need-tool')
-  bot.heldItem = { type: 3 }
-  bot.dig = async () => {}
-  assert.equal((await run()).reason, 'dig-unverified')
-  bot.pathfinder.bestHarvestTool = () => bot.heldItem
-  bot.equip = async () => cancel(bot, ctx)
-  assert.equal(await run(), undefined)
-  assert.deepEqual(dug, [])
+  put(0, 16, 'stone'); put(-1, 2, 'stone', { harvestTools: { 3: true } })
+  put(1, 2, 'stone'); put(1, 3, 'stone')
+  bot.entities = { 9: { name: 'item', position: new Vec3(1, 1, 0) } }
+  let result
+  for (let i = 0; i < 30 && !result; i++) {
+    ctx.demolish.settle = 0
+    if (ctx.demolish.deadline) ctx.demolish.deadline = 1
+    result = await run()
+  }
+  assert.deepEqual(dug.map(String), ['(1, 3, 0)', '(1, 2, 0)'])
+  assert.equal(result.reason, 'partial')
+  assert.equal(result.removed, 2)
+  assert.equal(result.left, 2)
+  const lines = []
+  require('../src/behaviours/demolish').report({ chat: l => lines.push(l) }, result)
+  assert.match(lines[0], /2 removed, 0 deposited, 2 left/)
+})
+
+test('no storage: digs into the pack and stops only when it is full', async () => {
+  const { bot, ctx, items, put, dug, run } = fixture()
+  put(0, 2, 'stone'); put(1, 2, 'stone')
+  bot.registry = { blocksByName: { chest: { id: 2 } } }
+  bot.findBlocks = () => []
+  for (let i = 0; i < 35; i++) items.push({ name: 'stone', type: i + 1, count: 1, stackSize: 64 })
+  // A full pack with nowhere to bank: storage fails once, and the job goes on.
+  let result
+  for (let i = 0; i < 10 && !ctx.demolish.noStorage && !result; i++) {
+    if (ctx.demolish.deadline) ctx.demolish.deadline = 1
+    result = await run()
+  }
+  assert.equal(result, undefined)
+  assert.ok(ctx.demolish.noStorage)
+  items.splice(0, 2)
+  await run()
+  assert.equal(dug.length, 1)
+  items.push({ name: 'dirt', type: 98, count: 1, stackSize: 64 }, { name: 'dirt', type: 99, count: 1, stackSize: 64 })
+  result = await run()
+  assert.ok(['need-chest-or-wood', 'no-storage-site'].includes(result.reason), result.reason)
+  assert.equal(result.removed, 1)
 })
 
 test('full pack banks before digging and final sweep banks picked up drops', async () => {
