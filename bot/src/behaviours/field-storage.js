@@ -34,7 +34,9 @@ function insideWorkSite(ctx, p) {
 
 function storageSupport(bot, ctx, p) {
   const { x, y, z } = bot.entity.position
-  if (p.x === Math.floor(x) && p.y === Math.floor(y) && p.z === Math.floor(z)) return null
+  // leh4: any cell the bot's own 0.6x1.8 box touches, not only the floored feet:
+  // an off-centre stand (Baritone stops anywhere) made the server refuse the chest/table.
+  if (Math.abs(x - p.x - 0.5) < 0.8 && Math.abs(z - p.z - 0.5) < 0.8 && p.y < y + 1.8 && p.y + 1 > y) return null
   if (insideWorkSite(ctx, p) || blocksAccess(bot, p.x, p.y, p.z)) return null
   if (!AIR.has(bot.blockAt(p)?.name) || !AIR.has(bot.blockAt(p.offset(0, 1, 0))?.name)) return null
   const below = bot.blockAt(p.offset(0, -1, 0))
@@ -307,6 +309,18 @@ async function restoreFieldBuffer(bot, buffered) {
 // only the caller's unreserved wood. A bounded number of verified crafts
 // funds a table and chest; no clearing dig or discard can make room.
 async function provisionFieldChest(bot, ctx, pos, supplies, active, storage, rememberChest) {
+  // leh4: every failed exit names its reason in one line (prod failed silently).
+  try {
+    const placed = await provisionOnce(bot, ctx, pos, supplies, active, storage, rememberChest)
+    if (placed !== true) console.log(`field chest fail why=${placed || 'unknown'} at=${pos}`)
+    return placed === true
+  } catch (error) {
+    console.log(`field chest fail why=error:${error?.message || error} at=${pos}`)
+    throw error
+  }
+}
+
+async function provisionOnce(bot, ctx, pos, supplies, active, storage, rememberChest) {
   const craft = require('./craft')
   const craftOne = async (recipe, name, table, valid = active) => {
     const before = itemCount(bot, name)
@@ -332,14 +346,17 @@ async function provisionFieldChest(bot, ctx, pos, supplies, active, storage, rem
   const usable = item => !storage.usable || storage.usable(item)
   const support = storage.pair ? storageSupport : chestSupport
   for (let attempts = 0; attempts < 8 && active(); attempts++) {
-    if (!inReach(bot, pos) || !support(bot, ctx, pos)) return false
+    if (!inReach(bot, pos)) return 'not-in-reach'
+    if (!support(bot, ctx, pos)) return 'no-support'
     const guarded = Number.isSafeInteger(storage.floor)
     const chest = guarded ? carriedFieldChest(bot) : bot.inventory.items().find(item => item.name === 'chest' && usable(item))
-    if (chest) return placeStorageBlock(bot, ctx, pos, chest, active, guarded && {
-      floor: storage.floor, confirmed: () => rememberChest(pos),
-    }, support)
-    if (guarded && !storage.funding) return false
-    if (typeof bot.craft !== 'function') return false
+    if (chest) {
+      return await placeStorageBlock(bot, ctx, pos, chest, active, guarded && {
+        floor: storage.floor, confirmed: () => rememberChest(pos),
+      }, support) || `chest-place-failed:${bot.blockAt(pos)?.name}`
+    }
+    if (guarded && !storage.funding) return 'guarded-no-chest'
+    if (typeof bot.craft !== 'function') return 'no-craft'
     const table = storageStation(bot, ctx, storage.table, storage.funding)
     // storage.allow (flat bank, 1b1a.2.3): a table spot it rejects is neither used nor placed.
     const allow = at => !storage.allow || storage.allow(at)
@@ -348,10 +365,11 @@ async function provisionFieldChest(bot, ctx, pos, supplies, active, storage, rem
     // fyak: the same feet-to-corner reach tableUsable reads after placing, or the placed table is never used.
     const tableReach = at => inReach(bot, at) && bot.entity.position.distanceTo(at) <= require('../budget').TABLE_REACH
     const tableSpot = !station && (storage.funding ? storage.tableSpot : findChestSpot(bot, ctx, new Set([String(pos)]), at => tableReach(at) && allow(at)))
-    if (!station && !tableSpot) return false
+    if (!station && !tableSpot) return 'no-table-spot'
     const spare = supplies()
     const needed = station || carryTable ? 8 : 12
-    if (!storage.funding && spare.reduce((sum, item) => sum + woodValue(item), 0) < needed) return false
+    const wood = spare.reduce((sum, item) => sum + woodValue(item), 0)
+    if (!storage.funding && wood < needed) return `wood=${wood}<${needed}`
     if (!station && carryTable) {
       const rememberTable = block => {
         storage.table = { block, pos: tableSpot }
@@ -359,7 +377,8 @@ async function provisionFieldChest(bot, ctx, pos, supplies, active, storage, rem
       }
       if (!await placeStorageBlock(bot, ctx, tableSpot, carryTable, active, storage.funding && {
         floor: storage.tableFloor, confirmed: rememberTable,
-      }) || !active()) return false
+      })) return `table-place-failed:${bot.blockAt(tableSpot)?.name}@${tableSpot}`
+      if (!active()) return 'inactive'
       if (!storage.funding) rememberTable(bot.blockAt(tableSpot))
       continue
     }
@@ -369,14 +388,14 @@ async function provisionFieldChest(bot, ctx, pos, supplies, active, storage, rem
       const valid = () => active() && !!storage.tableSpot && !storage.tableSpot.equals(pos) &&
         fundedFieldSupport(bot, ctx, storage.tableSpot)?.stateId === storage.tableFloor &&
         fundedFieldSupport(bot, ctx, pos)?.stateId === storage.floor && fieldWoodAvailable(bot, storage.funding, 12)
-      if (!valid()) return false
+      if (!valid()) return 'funded-table-invalid'
       const recipe = storageRecipe(bot, 'crafting_table', null, { [storage.funding]: 4 })
       const input = recipe?.delta?.filter(ingredient => ingredient.count < 0)
       const before = itemCount(bot, storage.funding)
       if (input?.length !== 1 || input[0].count !== -4 || input[0].id !== bot.registry.itemsByName[storage.funding]?.id ||
-          !await craftOne(recipe, 'crafting_table', null, valid)) return false
+          !await craftOne(recipe, 'crafting_table', null, valid)) return 'craft-failed:crafting_table'
       if (active() && itemCount(bot, storage.funding) === before) await craft.syncInventory(bot)
-      if (itemCount(bot, storage.funding) !== before - 4) return false
+      if (itemCount(bot, storage.funding) !== before - 4) return 'craft-unverified:crafting_table'
       continue
     }
     if (storage.funding) {
@@ -388,14 +407,14 @@ async function provisionFieldChest(bot, ctx, pos, supplies, active, storage, rem
           table.stateId === station.block.stateId && fieldSpace(bot, ctx)(bot, station.pos, [-1, 0, 1]) &&
           craft.tableUsable(bot, table, station.pos)
       }
-      if (!valid()) return false
+      if (!valid()) return 'funded-chest-invalid'
       const recipe = storageRecipe(bot, 'chest', station.block, { [storage.funding]: 8 })
       const input = recipe?.delta?.filter(ingredient => ingredient.count < 0)
       const before = itemCount(bot, storage.funding)
       if (input?.length !== 1 || input[0].count !== -8 || input[0].id !== bot.registry.itemsByName[storage.funding]?.id ||
-          !await craftOne(recipe, 'chest', station.block, valid)) return false
+          !await craftOne(recipe, 'chest', station.block, valid)) return 'craft-failed:chest'
       if (active() && itemCount(bot, storage.funding) === before) await craft.syncInventory(bot)
-      if (itemCount(bot, storage.funding) !== before - 8) return false
+      if (itemCount(bot, storage.funding) !== before - 8) return 'craft-unverified:chest'
       continue
     }
     const pack = {}
@@ -404,13 +423,14 @@ async function provisionFieldChest(bot, ctx, pos, supplies, active, storage, rem
     }
     const recipe = storageRecipe(bot, name, station?.block, pack)
     if (recipe) {
-      if (!await craftOne(recipe, name, station?.block || null)) return false
+      if (!await craftOne(recipe, name, station?.block || null)) return `craft-failed:${name}`
       continue
     }
     const log = spare.find(item => WOOD.test(item.name) && plankRecipe(bot, item.name))
-    if (!log || !await craftOne(plankRecipe(bot, log.name), plankFor(log.name), null)) return false
+    if (!log) return `no-recipe:${name}`
+    if (!await craftOne(plankRecipe(bot, log.name), plankFor(log.name), null)) return `craft-failed:${plankFor(log.name)}`
   }
-  return false
+  return active() ? 'attempts' : 'inactive'
 }
 
 module.exports = {
