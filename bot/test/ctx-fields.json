@@ -1937,6 +1937,7 @@
       "src/behaviours/build.js",
       "src/behaviours/castle.js",
       "src/behaviours/castlefetch.js",
+      "src/behaviours/demolish.js",
       "src/behaviours/food-recovery.js",
       "src/behaviours/forage.js",
       "src/behaviours/gather.js",

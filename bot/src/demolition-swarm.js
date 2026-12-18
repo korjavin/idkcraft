@@ -44,9 +44,11 @@ function start(bot, ctx, site, tile = tileFor(bot)) {
   const main = tile.main || (i ? process.env.BOT_PEER_USERNAME : bot.username)
   const base = path.join(path.dirname(fileFor(process.env, main)), '.demolish-' + safeName(main))
   const edge = k => site.minX + Math.ceil(k * width / size)
-  const job = start(bot, Object.freeze({ ...site, minX: edge(i), maxX: edge(i + 1) - 1 }))
+  const strip = k => Object.freeze({ ...site, minX: edge(k), maxX: edge(k + 1) - 1 })
+  const job = start(bot, strip(i))
   const line = ['swarm demolish', site.id, site.cx, site.minY, site.cz, site.radius, site.dimension, site.maxY, n, ...(names ? [names.join(',')] : [])].join(' ')
-  job.team = { current, stop, acquire, base, i, size, site, line, main, fleet: !!names, since: Date.now(), phase: -1 }
+  job.team = { current, stop, acquire, base, i, size, site, line, main, fleet: !!names, since: Date.now(), phase: -1,
+    strip, dropped: new Set(), taken: new Set(), todo: [] }
   if (!i) {
     fs.mkdirSync(path.dirname(base), { recursive: true })
     publish(job)
@@ -57,7 +59,7 @@ function start(bot, ctx, site, tile = tileFor(bot)) {
 
 function publish(job) {
   const { base, line, phase, i } = job.team
-  write(base + '.' + i, { line, phase, at: Date.now(), result: job.result,
+  write(base + '.' + i, { line, phase, at: Date.now(), result: job.result, taken: [...job.team.taken],
     progress: { removed: job.removed, deposited: job.deposited, chests: job.chests } })
 }
 
@@ -95,8 +97,11 @@ function live(entry, job) {
   return entry?.line === job.team.line && Date.now() - entry.at < timeout
 }
 
+// A helper whose strip the leader took is revoked mid-interaction too.
 function current(job) {
-  return !job.team || live(read(job.team.base + '.0'), job)
+  if (!job.team) return true
+  const leader = read(job.team.base + '.0')
+  return live(leader, job) && !(job.team.i && leader.taken?.includes(job.team.i))
 }
 
 function stop(job, bot) {
@@ -128,7 +133,7 @@ function acquire(job) {
 
 function summary(entries, reason) {
   const results = entries.map(e => e?.result || e?.progress).filter(Boolean)
-  const failed = results.find(r => r.reason !== 'done')
+  const failed = results.find(r => r.reason && r.reason !== 'done') // progress alone: a dropped helper
   return {
     reason: reason || (failed ? 'incomplete-' + failed.reason : 'done'),
     blocker: failed?.blocker && new Vec3(failed.blocker.x, failed.blocker.y, failed.blocker.z),
@@ -152,6 +157,7 @@ async function tick(bot, ctx, run) {
   try {
     const leader = read(base + '.0')
     if (!live(leader, job)) return quit('incomplete-relay')
+    if (i && leader.taken?.includes(i)) return quit('incomplete-taken') // the leader digs this strip now
     if (team.phase !== leader.phase) {
       team.phase = leader.phase
       job.result = null
@@ -160,18 +166,33 @@ async function tick(bot, ctx, run) {
     publish(job)
     if (!i) {
       const entries = Array.from({ length: size }, (_, k) => read(base + '.' + k))
-      if (entries.some(e => !live(e, job))) {
-        if (Date.now() - team.since < timeout) return
-        require('./behaviours/demolish').pause(bot, ctx)
-        stop(job, bot)
-        return summary(entries.filter(e => e?.line === team.line), 'incomplete-missing-helper')
-      }
+      // yurx: a helper silent past the grace (fight, night, never came)
+      // drops out; its strip is the leader's after its own, nobody halts.
+      const stale = entries.flatMap((e, k) => k && !live(e, job) ? [k] : [])
+      if (stale.length && Date.now() - team.since < timeout && team.phase === -1) return
+      for (const k of stale) team.dropped.add(k)
       if (team.phase === -1) {
         team.phase = 0
         publish(job)
       }
-      if (entries.every(e => e.phase === team.phase && e.result)) {
-        const result = summary(entries)
+      const k = [...team.dropped].find(k => !team.taken.has(k) && !(live(entries[k], job) && entries[k].phase === team.phase && entries[k].result))
+      const ok = ['done', 'partial'].includes(job.result?.reason)
+      if (k && team.phase === 0) {
+        team.todo.push(k)
+        team.taken.add(k)
+      }
+      // The leader works its strips one by one: taken ones in phase 0, all of
+      // its own again in the pickup pass.
+      if (team.todo.length && ok && ctx.demolish === job) {
+        Object.assign(job, { area: team.strip(team.todo.shift()), result: null, sweep: false, queue: [], next: 0 })
+        publish(job)
+        return // entries[0] still holds the finished strip's result
+      }
+      // Phase 1 is only the pickup pass: a helper lost there leaves no strip.
+      const settled = (e, k) => (team.dropped.has(k) && (team.taken.has(k) || team.phase === 1 || (job.result && !ok))) ||
+        (e?.phase === team.phase && e.result)
+      if (entries.every(settled)) {
+        const result = summary(entries.filter(e => e?.line === team.line))
         if (team.phase === 1 || result.reason !== 'done') {
           stop(job)
           return result
@@ -179,8 +200,8 @@ async function tick(bot, ctx, run) {
         // Repeat the scan and pickup pass after all strips have stopped
         // digging. Drops can travel across a seam into a finished strip.
         team.phase = 1
-        job.result = null
-        job.sweep = false
+        team.todo = [...team.taken]
+        Object.assign(job, { area: team.strip(0), result: null, sweep: false, queue: [], next: 0 })
         publish(job)
       }
     }

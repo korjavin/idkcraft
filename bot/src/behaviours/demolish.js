@@ -7,6 +7,8 @@ const { scanBatch } = require('../demolition')
 const { evacuate, isContainer } = require('../demolition-evacuation')
 const { unload } = require('../demolition-storage')
 const { freeSlots } = require('../loot')
+const { SCAFFOLD } = require('../litter')
+const reach = require('../reach')
 const { clearGoal, issueGoal } = require('./util')
 
 const air = b => ['air', 'cave_air', 'void_air'].includes(b?.name)
@@ -19,9 +21,42 @@ function counts(bot) {
   return result
 }
 
+const at = s => new Vec3(...s.slice(1, -1).split(', ').map(Number))
+
+// yurx: a build approach (pillar/bridge) records what the body places under
+// or beside itself, so the job digs it back before finishing; a recorded
+// cell that changes kind is no longer ours.
+// shortcut: placement is inferred like litter.js (no bridge place event), so
+// a player placing the same scaffold item at the bot's feet during the
+// approach would be dug back; add a mod-side place event if seen.
+function placed(bot, ctx, old, b) {
+  const job = ctx.demolish
+  const q = b?.position || old?.position
+  if (!job || !q) return
+  const k = String(q)
+  if (job.stepNames.has(k)) {
+    if (b?.name !== job.stepNames.get(k)) { job.steps.delete(k); job.stepNames.delete(k) }
+    return
+  }
+  if (!job.build || !b || (old && !air(old)) || air(b) || !SCAFFOLD.test(b.name)) return
+  if (!bot.inventory.items().some(i => i.name === b.name) && bot.heldItem?.name !== b.name) return
+  const f = bot.entity.position.floored()
+  if (Math.abs(q.x - f.x) <= 1 && Math.abs(q.z - f.z) <= 1 && q.y <= f.y && q.y >= f.y - 2) {
+    job.steps.add(k)
+    job.stepNames.set(k, b.name)
+  }
+}
+
 function start(bot, area) {
   return { area, initial: counts(bot), removed: 0, deposited: 0, chests: [], evacuation: {},
-    queue: [], next: 0, scaffolds: new Map(), steps: new Set(), skip: new Set(), skipDrops: new Set() }
+    queue: [], next: 0, scaffolds: new Map(), steps: new Set(), skip: new Set(), skipDrops: new Set(),
+    later: new Set(), dug: 0, stepNames: new Map() }
+}
+
+function endBuild(ctx, job, result) {
+  if (!job.build) return
+  reach.done(ctx, at(job.build), result)
+  job.build = null
 }
 
 function release(bot, ctx, job) {
@@ -43,6 +78,7 @@ function cancel(bot, ctx) {
   if (!job) return
   job.team?.stop(job, bot)
   ctx.demolish = null
+  endBuild(ctx, job, 'fail:cancelled')
   release(bot, ctx, job)
   if (job.digging) bot.stopDigging?.()
 }
@@ -56,46 +92,100 @@ async function tick(bot, ctx) {
   const active = () => ctx.demolish === job && bot.game.dimension === area.dimension && (!job.team || job.team.current(job))
   const finish = reason => {
     if (ctx.demolish !== job) return
+    endBuild(ctx, job, 'fail:' + reason)
     release(bot, ctx, job)
     if (reason === 'done' && job.skip.size) reason = 'partial'
     if (job.steps.size && !reason.includes('step-remains')) reason = (reason === 'done' ? 'incomplete' : reason) + '-step-remains'
     return { reason, removed: job.removed, deposited: job.deposited, chests: job.chests, left: job.skip.size, blocker: job.blocker }
   }
   if (!active()) return finish('dimension-changed')
-  const near = p => bot.entity.position.distanceTo(p.offset(0.5, 0.5, 0.5)) <= 4
+  // Survival reach: 4.5 from the eyes to the block centre.
+  const near = p => bot.entity.position.offset(0, 1.62, 0).distanceTo(p.offset(0.5, 0.5, 0.5)) <= 4.5
   // Yield instead of awaiting goto so combat and stop can interrupt travel.
+  // A build approach (job.build) may pillar or bridge with scaffold; any
+  // other walk edits nothing. noPath fails fast instead of waiting it out.
   function move(p, exact = false) {
     if (!active()) return false
-    job.deadline ??= Date.now() + 30000
+    const build = !exact && job.build === String(p)
+    job.deadline ??= Date.now() + (build ? 90000 : 30000)
     if (Date.now() >= job.deadline) return false
-    for (const mov of [ctx.movements, bot.pathfinder.movements]) {
-      if (!Array.isArray(mov?.scafoldingBlocks) || job.scaffolds.has(mov)) continue
-      job.scaffolds.set(mov, mov.scafoldingBlocks)
-      mov.scafoldingBlocks = []
+    const id = 'demolish:' + exact + build + p
+    // The status is reset on issue, so noPath is this goal's verdict; a build
+    // gets three ticks (a bridge may report one before towering starts).
+    if (ctx.lastGoalKey === id && job.goal && bot.pathfinder.goal === job.goal && !bot.pathfinder.isMoving?.() &&
+        ctx.lastPathStatus === 'noPath') {
+      if (++job.noPath >= (build ? 3 : 1)) return false
+    } else job.noPath = 0
+    if (build) {
+      for (const [mov, items] of job.scaffolds) mov.scafoldingBlocks = items
+      job.scaffolds.clear()
+    } else {
+      for (const mov of [ctx.movements, bot.pathfinder.movements]) {
+        if (!Array.isArray(mov?.scafoldingBlocks) || job.scaffolds.has(mov)) continue
+        job.scaffolds.set(mov, mov.scafoldingBlocks)
+        mov.scafoldingBlocks = []
+      }
     }
-    claimBody(bot, ctx, 'work', { noEditWalk: true })
-    const id = 'demolish:' + exact + p
     if (ctx.lastGoalKey !== id || !job.goal || bot.pathfinder.goal !== job.goal) {
       job.goal = exact ? new goals.GoalBlock(p.x, p.y, p.z) : new goals.GoalNear(p.x, p.y, p.z, 3)
-      issueGoal(bot, ctx, job.goal, id, false)
+      job.goal.build = build
+      ctx.lastPathStatus = 'none' // the next verdict belongs to this goal
+      job.noPath = 0
     }
+    claimBody(bot, ctx, 'work', build ? { walk: true, demolishBuild: true } : { noEditWalk: true })
+    if (ctx.lastGoalKey !== id || bot.pathfinder.goal !== job.goal) issueGoal(bot, ctx, job.goal, id, false)
     throw walking
   }
   const controls = { active, move }
   // One unreachable or liquid/unbreakable spot must not end the whole job:
   // leave it (and, for a blocker, everything under it) and dig the rest.
+  // rest: the column under its top down to a blocker, dug when in reach.
   function pick(column) {
-    const top = column.blocks.find(b => !job.skip.has(String(b.position)))
-    if (!top?.blocker) return top
+    const left = column.blocks.filter(b => !job.skip.has(String(b.position)))
+    const top = left[0]
+    if (!top?.blocker) {
+      const stop = left.findIndex(b => b.blocker)
+      if (top) top.rest = left.slice(1, stop < 0 ? undefined : stop)
+      return top
+    }
     for (const b of column.blocks) if (b.position.y <= top.position.y) job.skip.add(String(b.position))
     job.blocker = top.position
   }
+  const width = area.radius * 2 + 1
+  // The column's next top replaces whatever the queue held for it.
+  function enqueue(column) {
+    job.queue = job.queue.filter(b => b.position.x !== column.x || b.position.z !== column.z)
+    const top = pick(column)
+    if (top) job.queue.push(top)
+    job.queue.sort((a, b) => b.position.y - a.position.y)
+  }
+  function rescan(p) {
+    if (p.x < area.minX || p.x > area.maxX || p.z < area.minZ || p.z > area.maxZ) return true
+    const column = scanBatch(bot, area, (p.x - area.minX) * width + p.z - area.minZ, 1).columns[0]
+    if (!column.blocks) return false
+    enqueue(column)
+    return true
+  }
   function skip(p) {
+    if (job.build === String(p)) endBuild(ctx, job, 'fail:unreachable')
     job.skip.add(String(p))
     job.queue = job.queue.filter(b => !b.position.equals(p))
-    job.stair = null
     job.deadline = null
     release(bot, ctx, job)
+    rescan(p) // a lost top must not hide the reachable rest of its column
+  }
+  // Out of reach on foot: one build approach with scaffold, then left until
+  // other digs change the way there (walls of the house around the bot).
+  function unreachable(p, items) {
+    if (job.build === String(p) || !items.some(i => SCAFFOLD.test(i.name))) {
+      job.later.add(String(p))
+      return skip(p)
+    }
+    endBuild(ctx, job, 'fail:superseded')
+    release(bot, ctx, job)
+    job.deadline = null
+    job.build = String(p)
+    reach.arm(ctx, p)
   }
   // A container that cannot be emptied is one block, not the job; no storage
   // means digging on into the pack until it is full.
@@ -123,7 +213,11 @@ async function tick(bot, ctx) {
     if (p && !['cancelled', 'storage-buffer'].includes(reason)) return skip(p)
     return finish(reason)
   }
-  let at = null
+  let target = null
+  if (!bot._demolishSteps && typeof bot.on === 'function') {
+    bot._demolishSteps = true
+    bot.on('blockUpdate', (old, b) => { try { placed(bot, ctx, old, b) } catch { /* tracking best-effort */ } })
+  }
 
   try {
     const items = bot.inventory.items()
@@ -161,75 +255,60 @@ async function tick(bot, ctx) {
         }
       } else if (job.sweep) job.skipDrops.add(drop[0])
     }
-    if (job.goal && !job.stair && ctx.lastGoalKey?.startsWith('demolish:true')) {
+    if (job.goal && ctx.lastGoalKey?.startsWith('demolish:true')) {
       release(bot, ctx, job)
       job.deadline = null
     }
     if (job.sweep) return finish(job.noStorage && recovered ? job.noStorage : 'done')
-    if (!job.queue.length) {
-      job.queue = job.pending || []
-      job.pending = null
+    // job.next: the scan pass in progress (null = none). A pass runs one
+    // batch per tick; what is in reach is dug at once, a walk waits for the
+    // whole pass so the highest top goes first.
+    if (job.next === null && !job.queue.length) job.next = 0
+    if (job.next !== null) {
       const batch = scanBatch(bot, area, job.next)
       for (const column of batch.columns) {
         if (!column.blocks) return finish(column.reason)
-        const top = pick(column)
-        if (top) job.queue.push(top)
+        enqueue(column)
       }
       job.next = batch.next
-      if (job.next !== null) {
-        // Accumulate just the highest block in each column before choosing a dig.
-        job.pending = job.queue
-        job.queue = []
+      if (job.next === null && !job.queue.length && job.later.size && job.dug !== job.laterAt) {
+        job.laterAt = job.dug
+        for (const s of job.later) job.skip.delete(s)
+        job.later.clear()
+        job.next = 0
         return
       }
-      job.next = 0
-      if (!job.queue.length) {
-        if (Date.now() < (job.settle || 0)) return
-        job.sweep = true
-        return
-      }
-      job.queue.sort((a, b) => b.position.y - a.position.y)
-    }
-    const target = job.queue[0]
-    const p = target.position
-    at = p
-    // A single temporary stair can put the top of a low tower in reach.
-    // Only build on solid ground inside the demolition volume. The next
-    // complete scan removes the stair before completion.
-    if (!near(p) && p.y === area.minY + 4 && !job.steps.size) {
-      const dirt = items.find(i => i.name === 'dirt')
-      const up = new Vec3(0, 1, 0)
-      const safe = q => q.x >= area.minX && q.x <= area.maxX && q.z >= area.minZ && q.z <= area.maxZ &&
-        near(q) && !bot.entity.position.floored().equals(q) &&
-        ['stone', 'grass_block', 'dirt', 'cobblestone'].includes(bot.blockAt(q.minus(up))?.name) &&
-        [0, 1, 2].every(y => air(bot.blockAt(q.offset(0, y, 0))))
-      const q = dirt && [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([x, z]) => p.offset(x, -4, z)).find(safe)
-      if (q) {
-        release(bot, ctx, job)
-        await bot.equip(dirt, 'hand')
-        if (!active()) return
-        if (!safe(q) || bot.heldItem?.name !== 'dirt') return skip(p)
-        await bot.placeBlock(bot.blockAt(q.minus(up)), up)
-        if (!active()) return
-        if (bot.blockAt(q)?.name !== 'dirt') return skip(p)
-        job.steps.add(String(q))
-        job.stair = q.plus(up)
-      }
-    }
-    if (!near(p) && job.stair) {
-      if (!move(job.stair, true)) {
-        const step = job.stair.offset(0, -1, 0)
-        const dirt = bot.blockAt(step)
-        if (near(step) && dirt?.name === 'dirt' && air(bot.blockAt(job.stair)) && active()) {
-          await bot.dig(dirt, undefined, undefined, active)
-          if (air(bot.blockAt(step))) job.steps.delete(String(step))
+      if (job.next === null && !job.queue.length) {
+        // Own scaffold outside the strip (or left in it) goes before completion.
+        for (const s of [...job.steps].map(at).sort((a, b) => b.y - a.y)) {
+          const b = bot.blockAt(s), name = job.stepNames.get(String(s))
+          if (air(b) || (name && b.name !== name)) { // gone or replaced: not ours
+            job.steps.delete(String(s))
+            job.stepNames.delete(String(s))
+          } else if (!job.skip.has(String(s)) && !job.queue.some(q => q.position.x === s.x && q.position.z === s.z)) {
+            job.queue.push({ position: s, name: b.name, stateId: b.stateId })
+          }
         }
-        if (job.steps.size) return finish('unreachable-step-remains')
-        return skip(p)
+        if (!job.queue.length) {
+          if (Date.now() < (job.settle || 0)) return
+          job.sweep = true
+          return
+        }
       }
     }
+    if (job.build && air(bot.blockAt(at(job.build)))) endBuild(ctx, job, 'ok') // dug by a peer or a fall
+    const under = bot.entity.position.floored().offset(0, -1, 0)
+    const foot = bot.blockAt(under)
+    // In reach first, highest first: a top, else the highest block under a
+    // far top (the top is not its support), else step down own scaffold.
+    const rest = job.queue.flatMap(q => q.rest || []).filter(b => near(b.position) && !b.position.equals(under)).sort((a, b) => b.position.y - a.position.y)
+    target = job.queue.find(q => near(q.position)) || rest[0] ||
+      (!job.build && job.steps.has(String(under)) && !job.skip.has(String(under)) && !air(foot) && { position: under, name: foot.name, stateId: foot.stateId }) ||
+      (job.next === null ? job.queue[0] : null)
+    if (!target) return
+    const p = target.position
     if (!near(p)) {
-      if (!move(p)) return skip(p)
+      if (!move(p)) return unreachable(p, items)
     }
     release(bot, ctx, job)
     const block = bot.blockAt(p)
@@ -237,11 +316,12 @@ async function tick(bot, ctx) {
       const current = bot.blockAt(p)
       return active() && near(p) && current?.name === target.name && current.stateId === target.stateId
     }
-    if (!valid()) { job.queue.shift(); return }
+    const forget = () => { job.queue = job.queue.filter(q => q !== target); if (!rescan(p)) return finish('unknown-block') }
+    if (!valid()) return forget()
     const tool = bot.pathfinder.bestHarvestTool?.(block)
     if (tool) await bot.equip(tool, 'hand')
     // Per-block problems skip that block; a changed block is rescanned.
-    if (!valid()) { job.queue.shift(); return }
+    if (!valid()) return forget()
     const harvest = () => !block.harvestTools || !!block.harvestTools[bot.heldItem?.type]
     if (!harvest()) return skip(p)
     if (isContainer(block.name)) {
@@ -252,31 +332,27 @@ async function tick(bot, ctx) {
     job.evacuation.at = p
     const result = await evacuate(bot, ctx, site, p, job.evacuation, controls)
     if (!result.ready) return record(result, p)
-    if (!valid() || !harvest()) { job.queue.shift(); return }
+    if (!valid() || !harvest()) return forget()
     if (bot.entity.position.floored().equals(p.offset(0, 1, 0)) &&
         bot.blockAt(p.offset(0, -1, 0))?.boundingBox !== 'block') return finish('unsafe-footing')
+    const own = job.steps.has(String(p)) // the air update may drop it before dig resolves
     job.digging = true
     try { await bot.dig(block, undefined, undefined, valid) } finally { job.digging = false }
     if (!active()) return
     if (!air(bot.blockAt(p))) return skip(p)
-    at = null
-    if (!job.steps.delete(String(p))) job.removed++
-    job.stair = null
+    target = null
+    if (job.build === String(p)) endBuild(ctx, job, 'ok')
+    job.dug++
+    job.steps.delete(String(p))
+    job.stepNames.delete(String(p))
+    if (!own) job.removed++
     job.deadline = null
     job.settle = Date.now() + 1500
-    job.queue.shift()
-    const width = area.radius * 2 + 1
-    const index = (p.x - area.minX) * width + p.z - area.minZ
-    const next = scanBatch(bot, area, index, 1).columns[0]
-    if (!next.blocks) return finish(next.reason)
-    const top = pick(next)
-    if (top) {
-      job.queue.push(top)
-      job.queue.sort((a, b) => b.position.y - a.position.y)
-    }
+    job.queue = job.queue.filter(q => !q.position.equals(p))
+    if (!rescan(p)) return finish('unknown-block')
   } catch (error) {
     if (error === walking) return
-    if (at && active()) return skip(at)
+    if (target && active()) return skip(target.position)
     return finish('interaction-failed')
   }
 }
