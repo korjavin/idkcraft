@@ -881,6 +881,8 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
     // shut our own openings behind us. Reads only + activateBlock, so it
     // runs ahead of every branch (paused, alone, normal) like unpin.
     try { doors.doorReflex(bot, ctx) } catch (_) { /* doors best-effort */ }
+    // g7kc: a demolish member whose body fight/flee/a detour holds keeps its strip.
+    if (ctx.demolish?.team) require('./demolition-swarm').heartbeat(ctx.demolish)
     // h0lo.74: a finished lighthouse hands the slot back to the shelved castle, between ticks.
     if (ctx.castleHandBack && !ctx.placeInFlight && !ctx.digInFlight) {
       ctx.castleHandBack = false
@@ -2363,7 +2365,8 @@ function handleDeath(bot, ticker) {
     if (ctx) {
       require('./behaviours/food-recovery').invalidate(ctx)
       require('./behaviours/patch').cancel(bot, ctx)
-      require('./behaviours/demolish').cancel(bot, ctx)
+      // g7kc: an owner's demolish outlives the death like flat: the next life walks back.
+      require('./behaviours/demolish').pause(bot, ctx, 'death')
       deforest.cancel(bot, ctx)
       stepMod.nextStepGen(ctx) // oqul.7: an op cut by the death drops its late completion
       ctx.gohome = null

@@ -10,6 +10,10 @@ const { swarmTile } = require('./behaviours/flat')
 const fleet = require('./fleet-castle')
 
 const timeout = 30000
+// g7kc: a strip that ends short is dug again before it is given up, and a
+// member whose body another behaviour holds (fight, flee, a death walk-back)
+// keeps its strip this long without a demolish tick.
+const RETRIES = 2, PAUSE_MS = 180000
 function read(file) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')) } catch { return null }
 }
@@ -60,8 +64,18 @@ function start(bot, ctx, site, tile = tileFor(bot)) {
 
 function publish(job) {
   const { base, line, phase, i } = job.team
+  job.team.ran = Date.now()
   write(base + '.' + i, { line, phase, at: Date.now(), result: job.result, taken: [...job.team.taken], ended: [...job.team.ended.keys()],
     progress: { removed: job.removed, deposited: job.deposited, chests: job.chests } })
+}
+
+// Every tick, demolish dispatched or not: a paused member is not a silent one.
+function heartbeat(job) {
+  const team = job?.team
+  if (!team || Date.now() - (team.ran || 0) > PAUSE_MS) return
+  const { ran } = team
+  try { publish(job) } catch { /* the next demolish tick publishes */ }
+  team.ran = ran
 }
 
 // prepare: a fleet member's work-mode switch, run only once a live relay is adopted.
@@ -153,6 +167,7 @@ async function tick(bot, ctx, run) {
   const team = job.team
   const { base, i, size } = team
   const quit = reason => {
+    if (i) console.log(`demolish strip=${i} quit=${reason}`)
     require('./behaviours/demolish').cancel(bot, ctx)
     if (!i) require('./behaviours/demolish').report(bot, { ...job, reason })
     else if (!team.fleet) ctx.paused = true // a fleet member goes back to its own work
@@ -224,6 +239,16 @@ async function tick(bot, ctx, run) {
     if (team.phase >= 0 && !job.result) {
       const result = await run(bot, ctx)
       if (ctx.demolish === job && result) {
+        console.log(`demolish strip=${i} result=${result.reason} removed=${result.removed} left=${result.left || 0}`)
+        if (result.reason !== 'done' && (job.retries || 0) < RETRIES && current(job)) {
+          // g7kc: dig the strip again (skipped blocks, own scaffold, a lost
+          // walk) before it counts: a short strip is released or taken.
+          job.retries = (job.retries || 0) + 1
+          Object.assign(job, { sweep: false, queue: [], next: 0, blocker: null, deadline: null, travelBest: null })
+          job.skip.clear()
+          job.later.clear()
+          return
+        }
         job.result = result
         publish(job)
       }
@@ -238,4 +263,4 @@ async function tick(bot, ctx, run) {
   }
 }
 
-module.exports = { start, accept, tick, current, stop, acquire, tileFor }
+module.exports = { start, accept, tick, current, stop, acquire, tileFor, heartbeat }
