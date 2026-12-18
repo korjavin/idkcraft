@@ -19,6 +19,19 @@ const STORAGE_RETRY_MS = 60000
 // g7kc: the order outlives a death or a long detour: farther than TRAVEL_FAR
 // from the site the bot walks back first; no closer for TRAVEL_STALL_MS ends it.
 const TRAVEL_FAR = 40, TRAVEL_STALL_MS = 120000
+// c4o4: a block that needs a tool the bot lacks sends it for one (pack
+// materials, any known chest incl. the fleet's loot chests, craft, a tree)
+// through the generic acquire for at most TOOL_MS before it gives up.
+const TOOL_MS = 180000
+const TIERS = ['stone_', 'wooden_', 'iron_', 'golden_', 'diamond_', 'netherite_']
+const tier = n => { const i = TIERS.findIndex(t => n.startsWith(t)); return i < 0 ? TIERS.length : i }
+function toolFor(bot, block) {
+  const names = Object.keys(block.harvestTools || {}).map(id => bot.registry?.items?.[id]?.name).filter(Boolean)
+  if (!names.length) return null
+  names.sort((a, b) => tier(a) - tier(b))
+  // Craft stone when the pack covers it; the gap chain walks the cheapest one (wood, never stone dug by hand).
+  return { item: names.find(n => n.startsWith('wooden_')) || names[0], names, until: Date.now() + TOOL_MS }
+}
 const key = item => item.type + ':' + item.metadata
 function counts(bot) {
   const result = new Map()
@@ -282,6 +295,15 @@ async function tick(bot, ctx) {
       return record(result)
     }
     if (full && !job.noStorage) noStore('inventory-full')
+    if (job.tool) {
+      claimBody(bot, ctx, 'work')
+      const r = Date.now() < job.tool.until ? require('./acquire').acquire(bot, ctx, job.tool.item, 1, [], job.tool.names) : 'failed:timeout'
+      if (r === 'running') return
+      console.log(`demolish tool ${job.tool.item} ${r}`)
+      if (r !== 'done') { job.noTool = true; bot.cancelMine?.() }
+      job.tool = null
+      return
+    }
     const drop = Object.entries(bot.entities || {}).find(([id, e]) => {
       if (e?.name !== 'item' || e.isValid === false || !e.position) return false
       const p = e.position.floored()
@@ -372,7 +394,16 @@ async function tick(bot, ctx) {
     // Per-block problems skip that block; a changed block is rescanned.
     if (!valid()) return forget()
     const harvest = () => !block.harvestTools || !!block.harvestTools[bot.heldItem?.type]
-    if (!harvest()) return skip(p, 'no-tool')
+    if (!harvest()) {
+      if (!job.noTool && (job.tool = toolFor(bot, block))) {
+        require('./stockpile').rememberChests(ctx, known()) // the fleet's loot chests are material too
+        console.log(`demolish needs ${job.tool.item} for ${block.name} at ${p}`)
+        return
+      }
+      // A helper hands its strip back at once (the leader or a later pass has the tool), not block by block.
+      if (job.team?.i) return finish('no-tool')
+      return skip(p, 'no-tool')
+    }
     if (isContainer(block.name)) {
       if (job.noStorage) { job.later.add(String(p)); return skip(p, 'no-storage') }
       if (job.team && !job.team.acquire(job)) return

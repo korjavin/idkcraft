@@ -41,10 +41,13 @@ function slots(bot, job, p, block) {
 async function evacuate(bot, ctx, job, p, state, controls) {
   const active = () => controls.active() && bot.game.dimension === job.dimension
   if (!active()) return blocked('cancelled')
-  if (!inside(job, p)) return blocked('outside')
   if (!state.cargo) {
     const block = bot.blockAt(p)
     if (!block?.name) return blocked('unknown-block')
+    // c4o4: only a container must lie in the area; the job's own scaffold
+    // outside it (a bridge or pillar approach) is dug back like any step.
+    if (!inside(job, p) && !isContainer(block.name)) return { ready: true }
+    if (!inside(job, p)) return blocked('outside')
     const supported = () => {
       if (p.y === job.maxY) return true
       const above = bot.blockAt(p.offset(0, 1, 0))

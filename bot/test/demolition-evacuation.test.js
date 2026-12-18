@@ -91,3 +91,13 @@ test('unresolved containers and supports stay protected', async () => {
   assert.equal((await run()).reason, 'container-support')
   assert.equal(source[0].count, 8)
 })
+
+// c4o4: own scaffold outside the area digs back; a container there stays out.
+test('outside the area: a plain block is ready, a container is refused', async () => {
+  const { put, run } = fixture()
+  const out = new Vec3(9, 1, 0)
+  put(out, 'cobblestone')
+  assert.equal((await run(out)).ready, true)
+  put(out, 'chest')
+  assert.equal((await run(out)).reason, 'outside')
+})

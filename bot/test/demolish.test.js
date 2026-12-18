@@ -293,3 +293,39 @@ test('far from the site (respawn) the bot walks back, then digs; a stalled walk 
   const result = await run()
   assert.equal(result.reason, 'site-unreachable')
 })
+
+// c4o4: a block that needs a tool the bot lacks sends it to the generic
+// acquire (pack, chests incl. the fleet's loot chests, craft) before any skip;
+// a helper that still has none hands its strip back at once.
+test('a missing tool is acquired before the block is skipped; a helper without one ends its strip', async () => {
+  const acquireMod = require('../src/behaviours/acquire')
+  const real = acquireMod.acquire
+  try {
+    for (const outcome of ['done', 'failed:no-materials']) {
+      const { bot, ctx, items, put, dug, run } = fixture()
+      bot.registry = { items: { 3: { name: 'wooden_pickaxe' }, 4: { name: 'stone_pickaxe' }, 5: { name: 'golden_pickaxe' } } }
+      bot.pathfinder.bestHarvestTool = () => items.find(i => i.type === 3)
+      put(0, 2, 'stone', { harvestTools: { 3: true, 4: true, 5: true } })
+      ctx.demolish.chests.push('(7, 1, 0)')
+      ctx.demolish.team = { i: 1, current: () => true, chests: () => [], stop() {} }
+      const calls = []
+      acquireMod.acquire = (b, c, item, n, path, alts) => {
+        calls.push([item, alts.join(',')])
+        if (calls.length < 2) return 'running'
+        if (outcome === 'done') items.push({ name: 'wooden_pickaxe', type: 3, count: 1 })
+        return outcome
+      }
+      let result
+      for (let i = 0; i < 8 && !result; i++) { ctx.demolish && (ctx.demolish.settle = 0); result = await run() }
+      assert.deepEqual(calls[0], ['wooden_pickaxe', 'stone_pickaxe,wooden_pickaxe,golden_pickaxe'])
+      assert.ok(ctx.chests.some(c => c.x === 7), 'fleet chests known to the chest rung')
+      if (outcome === 'done') {
+        assert.deepEqual(dug.map(String), ['(0, 2, 0)'])
+        assert.equal(calls.length, 2)
+      } else {
+        assert.deepEqual(dug, [])
+        assert.equal(result.reason, 'no-tool')
+      }
+    }
+  } finally { acquireMod.acquire = real }
+})
