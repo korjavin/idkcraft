@@ -57,7 +57,8 @@ function publish(job) {
     progress: { removed: job.removed, deposited: job.deposited, chests: job.chests } })
 }
 
-function accept(bot, ctx, username, line) {
+// prepare: a fleet member's work-mode switch, run only once a live relay is adopted.
+function accept(bot, ctx, username, line, prepare) {
   if (typeof line !== 'string') return
   const team = ctx.demolish?.team
   if (team?.i && username === team.main && line === 'swarm halt ' + ctx.demolish.area.id) {
@@ -75,6 +76,7 @@ function accept(bot, ctx, username, line) {
   if (!job || job.team.line !== line) return
   const leader = read(job.team.base + '.0')
   if (!live(leader, job) || leader.phase !== -1) return
+  if (job.team.fleet) prepare?.()
   require('./behaviours/demolish').cancel(bot, ctx)
   ctx.lastDemolition = id
   ctx.demolish = job
@@ -140,8 +142,8 @@ async function tick(bot, ctx, run) {
   const { base, i, size } = team
   const quit = reason => {
     require('./behaviours/demolish').cancel(bot, ctx)
-    if (i && !team.fleet) ctx.paused = true // a fleet member goes back to its own work
-    else require('./behaviours/demolish').report(bot, { ...job, reason })
+    if (!i) require('./behaviours/demolish').report(bot, { ...job, reason })
+    else if (!team.fleet) ctx.paused = true // a fleet member goes back to its own work
   }
   try {
     const leader = read(base + '.0')

@@ -817,9 +817,21 @@ function createOrders(box) {
       bringMod.ensureTool(bot, ctx, o, tool)
       return null
     },
-    demolitionRelay: (username, line) => require('./demolition-swarm').accept(bot, ctx, username, line),
-    setDemolish: ({ radius, by }) => {
+    demolitionRelay: (username, line) => require('./demolition-swarm').accept(bot, ctx, username, line, () => {
+      startWork()
+      ctx.comehome = null
+      clearGoal(bot, ctx)
+    }),
+    setDemolish: ({ radius, by, solo }) => {
       if (box.swarmHelper) return flatMod.SWARM_HELPER_LINE
+      const swarm = require('./demolition-swarm')
+      // gq49: a broadcast order splits over the online V2 fleet; members other
+      // than the leader stay silent and keep working until its relay arrives.
+      const tile = solo ? null : swarm.tileFor(bot)
+      if (tile?.names && tile.i) {
+        console.log(`demolish: fleet strip ${tile.i}/${tile.n}, waiting for ${tile.main}`)
+        return null
+      }
       const pos = worker.players(bot)[by]?.entity?.position
       if (!pos) return "demolish: can't see you"
       // Never silently enlarge a destructive order to flat's minimum.
@@ -829,13 +841,6 @@ function createOrders(box) {
       startWork()
       ctx.comehome = null
       clearGoal(bot, ctx)
-      const swarm = require('./demolition-swarm')
-      const tile = swarm.tileFor(bot)
-      // gq49: a fleet member other than the leader stays silent and takes its strip from the relay.
-      if (tile?.names && tile.i) {
-        console.log(`demolish: fleet strip ${tile.i}/${tile.n}, waiting for ${tile.main}`)
-        return null
-      }
       try { ctx.demolish = swarm.start(bot, ctx, area, tile) } catch { return 'demolition incomplete: coordination unavailable' }
       return `demolishing radius ${radius} at ${area.cx},${area.minY},${area.cz} and above`
     },

@@ -756,7 +756,7 @@ function handleChat(bot, ticker, username, message, senderUuid) {
       const m = msg.match(/^demolish (\d+)$/)
       if (!m) bot.chat('try: demolish 8')
       else if (ticker?.setDemolish) {
-        const reply = ticker.setDemolish({ radius: Number(m[1]), by: playerName })
+        const reply = ticker.setDemolish({ radius: Number(m[1]), by: playerName, solo: !!addr })
         if (reply) bot.chat(reply) // gq49: a fleet strip helper answers nothing
       }
     } else if (msg === 'patch' || msg.startsWith('patch ')) {

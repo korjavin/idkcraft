@@ -97,10 +97,29 @@ for (const online of [['B2', 'B3', 'B4', 'B5'], ['B3', 'B4', 'B5']]) test(`v2 fl
   })
   assert.equal(cols.length, 17)
   assert.equal(new Set(cols).size, 17)
-  for (const b of fleet) await b.tick()
-  await leader.tick()
-  assert.ok(fleet.every(b => b.ctx.demolish))
-  for (const h of helpers) assert.deepEqual(h.lines, [])
+  for (let n = 0; n < 40 && leader.ctx.demolish; n++) {
+    for (const b of fleet) {
+      if (b.ctx.demolish) b.ctx.demolish.settle = 0
+      await b.tick()
+    }
+  }
+  assert.ok(!leader.ctx.demolish)
+  assert.match(leader.lines.at(-1), /^demolition done: 0 removed/)
+  for (const h of helpers) await h.tick()
+  for (const h of helpers) {
+    assert.ok(!h.lines.some(l => /demoli/.test(l))) // silent; back to its own work
+    assert.ok(!h.ctx.demolish && !h.ctx.paused)
+  }
+})
+
+test('v2 fleet: an addressed demolish order is that bot alone, over the whole square', t => {
+  const fleet = fleetOf(t, ['B2', 'B3', 'B4', 'B5'])
+  for (const b of fleet) b.say('B3: demolish 8')
+  const [b2, b3, ...rest] = fleet
+  assert.match(b3.lines.join('\n'), /^demolishing radius 8/)
+  assert.ok(!b3.lines.some(l => l.startsWith('swarm demolish ')))
+  assert.equal(b3.ctx.demolish.area.maxX - b3.ctx.demolish.area.minX, 16)
+  for (const b of [b2, ...rest]) assert.ok(!b.ctx.demolish && !b.lines.length)
 })
 
 test('solo keeps full square, surplus helpers get no columns and every x,z is scanned once', t => {
