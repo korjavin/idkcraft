@@ -77,7 +77,9 @@ function makeItem(bot, wire) {
     }
   }
   item.slot = wire.slot
-  if (typeof wire.damage === 'number') item.durabilityUsed = wire.damage
+  // Only real wear: the prismarine-item setter writes nbt {Damage}, and every
+  // plain-item check (!item.nbt) then rejects ordinary planks/chests/tables.
+  if (typeof wire.damage === 'number' && wire.damage > 0) item.durabilityUsed = wire.damage
   if (typeof wire.maxDamage === 'number' && wire.maxDamage > 0) item.maxDurability = wire.maxDamage
   if (Array.isArray(wire.enchantments)) {
     // prismarine-item's enchants setter/getter speak {name: bare, lvl}.

@@ -208,6 +208,17 @@ describe('bridge inventory fold (idkcraft-neuc.8)', () => {
     assert.equal(typeof held.type, 'number')
   })
 
+  it('undamaged items carry no nbt, so plain-item checks accept them', () => {
+    const { applyInventory } = require('../src/bridge/inventory')
+    applyInventory(bot, { selected: 0, slots: [
+      { slot: 9, name: 'pale_oak_planks', count: 64, damage: 0, maxDamage: 0, hasCustomComponents: false, enchantments: [], customName: null },
+      { slot: 10, name: 'crafting_table', count: 1, damage: 0, maxDamage: 0, hasCustomComponents: false, enchantments: [] },
+      { slot: 11, name: 'iron_pickaxe', count: 1, damage: 0, maxDamage: 250, hasCustomComponents: false, enchantments: [] },
+    ] })
+    for (const item of bot.inventory.items().filter(i => i.name !== 'iron_pickaxe')) assert.equal(item.nbt, null, item.name)
+    assert.equal(bot.inventory.items().find(i => i.name === 'iron_pickaxe').durabilityUsed, 0)
+  })
+
   it('two bots on one registry never share a window (revmux 01 core-3)', async () => {
     const other = invBot([{ slot: 36, name: 'stone', count: 9 }])
     await other.bot.start({ pollMs: 0 })
