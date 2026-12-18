@@ -152,29 +152,44 @@ test('v2 fleet: a helper silent for 40 s stops nobody; the leader digs its strip
   assert.match(leader.lines.at(-1), /^demolition done: 17 removed/)
 })
 
-test('v2 fleet: a helper lost in the pickup pass does not hold the order open', async t => {
+// 4fup: a helper whose strip ended goes back to its work at once (no idling
+// under demolish); a failed strip is the leader's like a silent one.
+test('v2 fleet: ended helpers are released, a failed strip goes to the leader', async t => {
   const fleet = fleetOf(t, ['B2', 'B3', 'B4', 'B5'])
+  const blocks = new Map()
+  for (let x = -8; x <= 8; x++) {
+    const position = new Vec3(x, 64, 0)
+    blocks.set(String(position), { position, name: 'stone', boundingBox: 'block' })
+  }
+  const air = position => ({ position, name: 'air', boundingBox: 'empty' })
+  const digs = {}
+  for (const [k, b] of fleet.entries()) {
+    b.bot.entity.position = new Vec3([-6, -1, 3, 7][k] + 0.5, 64, 1.5)
+    b.bot.blockAt = p => blocks.get(String(p)) || (p.y < 64 ? { position: p, name: 'stone', boundingBox: 'block' } : air(p))
+    b.bot.dig = async block => { blocks.delete(String(block.position)); digs[b.name] = (digs[b.name] || 0) + 1 }
+  }
   for (const b of fleet) b.say('demolish 8')
-  const [leader, ...helpers] = fleet
+  const [leader, b3, b4, b5] = fleet
   const relay = leader.lines.find(l => l.startsWith('swarm demolish '))
-  for (const h of helpers) h.say(relay, leader.name)
-  const b5 = helpers[2]
-  const beat = b5.ctx.demolish.team.base + '.3'
-  let silent = false
-  for (let n = 0; n < 60 && leader.ctx.demolish; n++) {
-    for (const b of silent ? fleet.slice(0, 3) : fleet) {
+  for (const h of [b3, b4, b5]) h.say(relay, leader.name)
+  b3.bot.game.dimension = 'the_nether' // B3's strip ends failed on its first tick
+  let released = false
+  for (let n = 0; n < 80 && leader.ctx.demolish; n++) {
+    for (const b of fleet) {
       if (b.ctx.demolish) b.ctx.demolish.settle = 0
       await b.tick()
     }
-    if (!silent && leader.ctx.demolish?.team.phase === 1) {
-      silent = true
-      const entry = JSON.parse(fs.readFileSync(beat, 'utf8'))
-      fs.writeFileSync(beat, JSON.stringify({ ...entry, result: null, at: Date.now() - 40000 }))
-    }
+    if (leader.ctx.demolish && !b4.ctx.demolish && !b5.ctx.demolish) released = true
+    const g = leader.bot.pathfinder.goal
+    if (g) leader.bot.entity.position = new Vec3(g.x + 0.5, 64, 1.5) // the walk arrives
   }
-  assert.ok(silent)
+  assert.ok(released) // B4 and B5 left while the leader still worked
   assert.ok(!leader.ctx.demolish)
-  assert.match(leader.lines.at(-1), /^demolition done: 0 removed/)
+  assert.ok(fleet.slice(1).every(h => !h.ctx.demolish && !h.ctx.paused))
+  assert.equal(digs.B3, undefined)
+  assert.ok(digs.B2 >= 9 && digs.B4 > 0 && digs.B5 > 0) // B2 dug its own strip and B3's
+  assert.equal(blocks.size, 0)
+  assert.match(leader.lines.at(-1), /^demolition done: 17 removed/)
 })
 
 test('v2 fleet: a member the leader cannot see gets no strip and keeps its work', t => {
@@ -268,13 +283,14 @@ test('simultaneous full inventories serialize access to the same external storag
   for (const { bot } of [main, helper]) {
     const item = { type: 1, name: 'stone', count: 10, stackSize: 64 }
     bot.entity.position = new Vec3(5, 64, 1)
-    bot.inventory = { items: () => [item, { type: 2, name: 'chest', count: 1 }], emptySlotCount: () => 1 }
+    const chest = { type: 2, name: 'chest', count: 1 }
+    bot.inventory = { items: () => [item, chest].filter(i => i.count), emptySlotCount: () => 1 }
     bot.registry.blocksByName.chest = { id: 2 }
     bot.findBlocks = () => storage
     bot.blockAt = p => ({ position: p, name: storage.some(q => q.equals(p)) ? 'chest' : p.y === 63 ? 'stone' : 'air',
       boundingBox: p.y === 63 ? 'block' : 'empty' })
     bot.equip = async i => { bot.heldItem = i }
-    bot.placeBlock = async (block, face) => { placed++; storage.push(block.position.plus(face)) }
+    bot.placeBlock = async (block, face) => { placed++; bot.heldItem.count--; storage.push(block.position.plus(face)) }
     bot.openChest = async block => {
       opened++
       return { slots: [block.position.equals(full) ? { type: 1, count: 64 } : null], inventoryStart: 1,

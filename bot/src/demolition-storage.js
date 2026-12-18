@@ -4,27 +4,33 @@ const Vec3 = require('vec3')
 const field = require('./behaviours/field-storage')
 const { INTERACT_REACH, withChest } = require('./behaviours/packroom')
 
-function external(job, p) {
+// 4fup: chests in the ring right outside the area go first, then the bot's
+// own new chest there (a double one when the wood allows), then any plain
+// chest farther out (castle, home, a fleet mate's) before giving up.
+const RING = 10, FAR = 32
+function external(job, p, range = RING) {
   const d = Math.max(Math.abs(p.x - job.cx), Math.abs(p.z - job.cz)) - job.radius
-  return d > 0 && d <= 10
+  return d > 0 && d <= range
 }
 
-function clearChest(bot, job, p) {
-  if (!external(job, p) || bot.blockAt(p)?.name !== 'chest') return false
+function clearChest(bot, job, p, range = FAR) {
+  if (!external(job, p, range) || bot.blockAt(p)?.name !== 'chest') return false
   // Check both lids and reject unknown neighbours even on bodies without pair metadata.
   for (const q of [p, p.offset(1, 0, 0), p.offset(-1, 0, 0), p.offset(0, 0, 1), p.offset(0, 0, -1)]) {
     const block = bot.blockAt(q)
     if (!block?.name) return false
-    if (block.name === 'chest' && (!external(job, q) ||
+    if (block.name === 'chest' && (!external(job, q, FAR) ||
       !['air', 'cave_air', 'void_air'].includes(bot.blockAt(q.offset(0, 1, 0))?.name))) return false
   }
   return true
 }
 
 const failed = reason => ({ deposited: 0, reason })
+const SIDES = [[1, 0], [-1, 0], [0, 1], [0, -1]]
 
 // One stack per call. The caller owns navigation (no path digs) and cancellation.
-async function unload(bot, ctx, job, item, { active, move }) {
+// known(): extra chest positions (home, castle, remembered, the fleet's own).
+async function unload(bot, ctx, job, item, { active, move, known = () => [] }) {
   const live = () => active() && bot.game.dimension === job.dimension
   const near = p => bot.entity.position.distanceTo(p.offset(0.5, 0.5, 0.5)) <= INTERACT_REACH
   const reach = async p => live() && (near(p) || (await move(p) !== false && live() && near(p)))
@@ -53,46 +59,65 @@ async function unload(bot, ctx, job, item, { active, move }) {
   if (!live()) return failed('cancelled')
   const center = new Vec3(job.cx, job.minY, job.cz)
   const distance = p => bot.entity.position.distanceTo(p)
-  const chests = field.storageChests(bot, center, Math.ceil(Math.SQRT2 * (job.radius + 10)) + 1, 4096)
-    .map(p => new Vec3(p.x, p.y, p.z)).filter(p => clearChest(bot, job, p))
-    .sort((a, b) => distance(a) - distance(b))
-  for (const p of chests) {
-    if (!live()) return failed('cancelled')
-    if (!await reach(p)) continue
-    const result = await deposit(p)
-    if (result) return result
+  const found = field.storageChests(bot, center, Math.ceil(Math.SQRT2 * (job.radius + FAR)) + 1, 4096)
+  const remembered = [ctx.home?.chest, ctx.castle?.siteChest, ...(Array.isArray(ctx.chests) ? ctx.chests : []), ...known()]
+  const all = [...new Map([...found, ...remembered]
+    .filter(p => Number.isFinite(p?.x) && Number.isFinite(p?.y) && Number.isFinite(p?.z))
+    .map(p => new Vec3(Math.floor(p.x), Math.floor(p.y), Math.floor(p.z)))
+    .map(p => [String(p), p])).values()].sort((a, b) => distance(a) - distance(b))
+  async function chests(lo, hi) {
+    for (const p of all.filter(p => !external(job, p, lo) && clearChest(bot, job, p, hi))) {
+      if (!live()) return failed('cancelled')
+      if (!await reach(p)) continue
+      const result = await deposit(p)
+      if (result) return result
+    }
+    return null
   }
+  let result = await chests(0, RING)
+  if (result) return result
 
-  if (!live()) return failed('cancelled')
   const allow = p => external(job, p)
   const spot = () => field.findChestSpot(bot, ctx, new Set(), p => allow(p) && near(p))
+  // Custom (renamed, enchanted) items are never spent: they stay in the pack.
+  const plain = i => !i.nbt && !i.hasCustomComponents && !i.customName && !i.enchants?.length
+  const supplies = () => bot.inventory.items().filter(plain)
+  async function place(p) {
+    const storage = { allow, usable: plain }
+    let placed = false
+    try {
+      placed = await field.provisionFieldChest(bot, ctx, p, supplies, live, storage, () => {})
+      // A second chest beside it makes a double chest: fewer trips, one spot for the fleet.
+      const pair = placed && live() && SIDES.map(([x, z]) => p.offset(x, 0, z))
+        .find(q => allow(q) && near(q) && field.storageSupport(bot, ctx, q) &&
+          !SIDES.some(([x, z]) => !q.offset(x, 0, z).equals(p) && bot.blockAt(q.offset(x, 0, z))?.name === 'chest'))
+      if (pair) {
+        storage.pair = true
+        await field.provisionFieldChest(bot, ctx, pair, supplies, live, storage, () => {})
+      }
+    } catch (_) { /* inspect buffer and report failure */ }
+    if (!await field.restoreFieldBuffer(bot, storage.buffered)) return failed('storage-buffer')
+    if (!live()) return failed('cancelled')
+    if (!placed) return failed('need-chest-or-wood')
+    if (!count()) return failed('used-for-storage')
+    return await deposit(p) || failed('storage-unavailable')
+  }
   let p = spot()
-  if (!p) {
-    const x = Math.max(job.minX, Math.min(job.maxX, Math.floor(bot.entity.position.x)))
-    const z = Math.max(job.minZ, Math.min(job.maxZ, Math.floor(bot.entity.position.z)))
-    const edges = [[job.minX - 1, z], [job.maxX + 1, z], [x, job.minZ - 1], [x, job.maxZ + 1]]
-      .map(([x, z]) => new Vec3(x, job.minY, z)).sort((a, b) => distance(a) - distance(b))
-    for (const edge of edges) {
-      if (await reach(edge) && (p = spot())) break
-    }
+  const own = p && await place(p)
+  if (own && !['need-chest-or-wood', 'storage-unavailable'].includes(own.reason)) return own
+  if ((result = await chests(RING, FAR))) return result
+  if (own) return own
+  if (!live()) return failed('cancelled')
+  const x = Math.max(job.minX, Math.min(job.maxX, Math.floor(bot.entity.position.x)))
+  const z = Math.max(job.minZ, Math.min(job.maxZ, Math.floor(bot.entity.position.z)))
+  const edges = [[job.minX - 1, z], [job.maxX + 1, z], [x, job.minZ - 1], [x, job.maxZ + 1]]
+    .map(([x, z]) => new Vec3(x, job.minY, z)).sort((a, b) => distance(a) - distance(b))
+  for (const edge of edges) {
+    if (await reach(edge) && (p = spot())) break
   }
   if (!live()) return failed('cancelled')
   if (!p) return failed('no-storage-site')
-  const plain = i => !i.nbt && !i.hasCustomComponents && !i.customName && !i.enchants?.length
-  const supplies = () => bot.inventory.items().filter(plain)
-  if (bot.inventory.items().some(i => ['chest', 'crafting_table'].includes(i.name) && !plain(i))) {
-    return failed('custom-storage-item')
-  }
-  const storage = { allow }
-  let placed = false
-  try {
-    placed = await field.provisionFieldChest(bot, ctx, p, supplies, live, storage, () => {})
-  } catch (_) { /* inspect buffer and report failure */ }
-  if (!await field.restoreFieldBuffer(bot, storage.buffered)) return failed('storage-buffer')
-  if (!live()) return failed('cancelled')
-  if (!placed) return failed('need-chest-or-wood')
-  if (!count()) return failed('used-for-storage')
-  return await deposit(p) || failed('storage-unavailable')
+  return place(p)
 }
 
 module.exports = { unload }
