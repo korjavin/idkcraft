@@ -329,3 +329,66 @@ test('a missing tool is acquired before the block is skipped; a helper without o
     }
   } finally { acquireMod.acquire = real }
 })
+
+// 1oks: a worn harvest tool is replaced from the pack before it breaks, and
+// every tool craft runs in place (ctx.craftanyLocal: own table from the
+// pack), never a walk to a far table or chest the perched bot cannot reach.
+function withCraftany(fake, fn) {
+  const path = require.resolve('../src/behaviours/craftany')
+  const real = require(path)
+  require.cache[path].exports = fake
+  return fn().finally(() => { require.cache[path].exports = real })
+}
+
+test('a worn pick is swapped for a crafted stone one in place; a spare or no materials skips the swap', async () => {
+  for (const kase of ['swap', 'spare', 'no-mats']) {
+    const { bot, ctx, items, put, dug, run } = fixture()
+    bot.registry = { items: { 3: { name: 'wooden_pickaxe' }, 4: { name: 'stone_pickaxe' } } }
+    const worn = { name: 'wooden_pickaxe', type: 3, count: 1, slot: 36, maxDurability: 59, durabilityUsed: 55 }
+    items.push(worn)
+    if (kase === 'spare') items.push({ name: 'wooden_pickaxe', type: 3, count: 1, slot: 37 })
+    bot.pathfinder.bestHarvestTool = () => worn
+    put(0, 2, 'stone', { harvestTools: { 3: true, 4: true } })
+    const calls = [], plans = []
+    const fake = (b, c, names, n) => {
+      calls.push([names.join(','), n, c.craftanyLocal])
+      if (calls.length < 2) return 'running'
+      items.push({ name: 'stone_pickaxe', type: 4, count: 1, slot: 38 })
+      return { done: true, target: 'stone_pickaxe' }
+    }
+    fake.planCraft = (b, c, names) => { plans.push(c.craftanyLocal); return kase === 'no-mats' ? { ok: false, fail: 'missing' } : { ok: true, target: names[0] } }
+    await withCraftany(fake, async () => {
+      for (let i = 0; i < 6 && ctx.demolish && !dug.length; i++) { ctx.demolish.settle = 0; await run() }
+    })
+    assert.deepEqual(dug.map(String), ['(0, 2, 0)'], kase)
+    assert.equal(ctx.craftanyLocal, undefined, 'local flag restored')
+    if (kase === 'swap') {
+      assert.deepEqual(calls, [['stone_pickaxe,wooden_pickaxe', 1, true], ['stone_pickaxe,wooden_pickaxe', 1, true]])
+      assert.ok(plans.every(Boolean), 'planned with the local table only')
+    } else assert.deepEqual(calls, [], kase)
+  }
+})
+
+test('a missing tool the pack covers is crafted in place, not through the chest rung', async () => {
+  const acquireMod = require('../src/behaviours/acquire')
+  const realAcquire = acquireMod.acquire
+  acquireMod.acquire = () => { throw new Error('acquire must not run') }
+  try {
+    const { bot, ctx, items, put, dug, run } = fixture()
+    bot.registry = { items: { 3: { name: 'wooden_pickaxe' }, 4: { name: 'stone_pickaxe' } } }
+    bot.pathfinder.bestHarvestTool = () => items.find(i => i.type === 3 || i.type === 4)
+    put(0, 2, 'stone', { harvestTools: { 3: true, 4: true } })
+    const calls = []
+    const fake = (b, c, names) => {
+      calls.push([names.join(','), c.craftanyLocal])
+      items.push({ name: 'stone_pickaxe', type: 4, count: 1 })
+      return { done: true }
+    }
+    fake.planCraft = () => ({ ok: true, target: 'stone_pickaxe' })
+    await withCraftany(fake, async () => {
+      for (let i = 0; i < 6 && ctx.demolish && !dug.length; i++) { ctx.demolish.settle = 0; await run() }
+    })
+    assert.deepEqual(calls, [['stone_pickaxe,wooden_pickaxe', true]])
+    assert.deepEqual(dug.map(String), ['(0, 2, 0)'])
+  } finally { acquireMod.acquire = realAcquire }
+})

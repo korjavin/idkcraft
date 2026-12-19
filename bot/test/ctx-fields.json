@@ -1020,6 +1020,7 @@
     "writers": [
       "src/behaviours/bringbase.js",
       "src/behaviours/bringitem.js",
+      "src/behaviours/demolish.js",
       "src/behaviours/equip.js"
     ],
     "owner": "src/behaviours/equip.js"

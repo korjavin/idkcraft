@@ -32,6 +32,27 @@ function toolFor(bot, block) {
   // Craft stone when the pack covers it; the gap chain walks the cheapest one (wood, never stone dug by hand).
   return { item: names.find(n => n.startsWith('wooden_')) || names[0], names, until: Date.now() + TOOL_MS }
 }
+// 1oks: craft where the bot stands (a perched body has noPath to a far table
+// or chest): ctx.craftanyLocal makes craftany place its own table from the pack.
+function local(ctx, fn) {
+  const prev = ctx.craftanyLocal
+  ctx.craftanyLocal = true
+  try { return fn() } finally { ctx.craftanyLocal = prev }
+}
+// 1oks: a harvest tool this close to breaking is replaced while the pack can
+// still craft one (stone first), unless the pack already holds a spare.
+const WORN = 10
+function wornSwap(bot, ctx, block) {
+  const held = bot.heldItem
+  const max = held?.maxDurability || bot.registry?.itemsByName?.[held?.name]?.maxDurability
+  if (!block.harvestTools || !max || max - (held.durabilityUsed || 0) > WORN) return null
+  if (bot.inventory.items().some(i => i !== held && (i.slot == null || i.slot !== held.slot) && block.harvestTools[i.type])) return null
+  const t = toolFor(bot, block)
+  const plan = t && local(ctx, () => require('./craftany').planCraft(bot, ctx, t.names, 1))
+  if (!plan?.ok) return null
+  console.log(`demolish tool ${held.name} worn (${max - (held.durabilityUsed || 0)} left), crafting ${plan.target}`)
+  return { ...t, item: plan.target, own: true, worn: true }
+}
 const key = item => item.type + ':' + item.metadata
 function counts(bot) {
   const result = new Map()
@@ -297,10 +318,19 @@ async function tick(bot, ctx) {
     if (full && !job.noStorage) noStore('inventory-full')
     if (job.tool) {
       claimBody(bot, ctx, 'work')
-      const r = Date.now() < job.tool.until ? require('./acquire').acquire(bot, ctx, job.tool.item, 1, [], job.tool.names) : 'failed:timeout'
+      const t = job.tool
+      // A pack that covers the tool crafts it in place; else the generic acquire (chests, a tree), still crafting locally.
+      const r = Date.now() >= t.until ? 'failed:timeout' : local(ctx, () => {
+        t.own ??= require('./craftany').planCraft(bot, ctx, t.names, 1).ok
+        if (!t.own) return require('./acquire').acquire(bot, ctx, t.item, 1, [], t.names)
+        const c = require('./craftany')(bot, ctx, t.names, 1)
+        return c === 'running' ? c : c?.done ? 'done' : 'failed:craft-' + (c?.fail || 'craft')
+      })
       if (r === 'running') return
-      console.log(`demolish tool ${job.tool.item} ${r}`)
-      if (r !== 'done') { job.noTool = true; bot.cancelMine?.() }
+      console.log(`demolish tool ${t.item} ${r}${t.worn ? ' (worn swap)' : ''}`)
+      // A failed swap leaves the worn tool in hand: dig on, the break takes the missing-tool path.
+      if (r !== 'done' && t.worn) job.noSwap = true
+      else if (r !== 'done') { job.noTool = true; bot.cancelMine?.() }
       job.tool = null
       return
     }
@@ -404,6 +434,7 @@ async function tick(bot, ctx) {
       if (job.team?.i) return finish('no-tool')
       return skip(p, 'no-tool')
     }
+    if (!job.noSwap && !job.noTool && (job.tool = wornSwap(bot, ctx, block))) return
     if (isContainer(block.name)) {
       if (job.noStorage) { job.later.add(String(p)); return skip(p, 'no-storage') }
       if (job.team && !job.team.acquire(job)) return
