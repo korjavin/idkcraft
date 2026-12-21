@@ -1014,7 +1014,7 @@ function end(bot, ctx, o, result) {
     }
     return
   }
-  if (result === 'done' && o.bringGoal && !o.bringGoal.self) chatStep(bot, ctx, `attempted to toss ${o.bringGoal.item} near ${o.by}; pickup not verified`)
+  if (result === 'done' && o.bringGoal && !o.bringGoal.self && !require('./bridge/receipt').enabled()) chatStep(bot, ctx, `attempted to toss ${o.bringGoal.item} near ${o.by}; pickup not verified`)
   else if (result === 'done' && !(o.failN > 0)) chatStep(bot, ctx, `done: ${o.text}`.slice(0, 250))
   else if (result === 'done' || why !== null) chatStep(bot, ctx, countLine(o).slice(0, 250))
 }
@@ -1385,6 +1385,9 @@ function tick(bot, ctx, now = Date.now()) {
   if (ORDER_STEPS[s.step]) {
     if (orderBusy(ctx)) { if (ctx.lead) c.led = true; return }
     const r = orderResult(ctx, s, c)
+    if (s.step === 'bring' && ctx.bringEnd?.at >= c.at && ctx.bringEnd.outcome === 'unverified') {
+      return end(bot, ctx, o, 'pickup-unverified')
+    }
     if (o.bringGoal && s.step === 'acquire') {
       const have = heldFor(bot, s.item, o.bringGoal.self)
       if (r === 'done' && have >= s.count) {
@@ -1398,6 +1401,11 @@ function tick(bot, ctx, now = Date.now()) {
     }
     if (o.bringGoal && s.step === 'bring' && r === 'done') {
       const e = ctx.bringEnd
+      if (require('./bridge/receipt').enabled()) {
+        if (e?.by !== o.by || e.received !== o.bringGoal.remaining) return end(bot, ctx, o, 'pickup-unverified')
+        o.bringGoal.remaining = 0
+        return end(bot, ctx, o, 'done')
+      }
       const tossed = e && e.by === o.by ? Math.min(o.bringGoal.remaining, Math.max(0, Number(e.tossed) || 0)) : 0
       o.bringGoal.remaining -= tossed
       o.bringGoal.stack[0].count = o.bringGoal.remaining

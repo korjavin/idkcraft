@@ -378,6 +378,35 @@ describe('llm orders: flag on', () => {
     }
   })
 
+  for (const received of [0, 1, 2, null]) {
+    it('V2 receipt ends once without a duplicate toss, received=' + received, async t => {
+      for (const [k, v] of Object.entries({ BOT_BODY: 'baritone', BOT_DELIVERY_RECEIPTS: '1' })) {
+        const old = process.env[k]
+        t.after(() => { if (old === undefined) delete process.env[k]; else process.env[k] = old })
+        process.env[k] = v
+      }
+      const bot = mockBot([{ name: 'torch', count: 2 }])
+      bot.players.P.entity.id = 42
+      let throws = 0
+      bot.toss = async () => { throws++; return { receipt: Promise.resolve(received) } }
+      const ticker = tickerFor(bot)
+      const ctx = bot._tickerCtx
+      answer = '{"plan":[{"step":"bring","item":"torch","count":2}]}'
+      handleChat(bot, ticker, 'P', 'bring me torch 2')
+      await flush()
+      llmOrders.tick(bot, ctx)
+      require('../src/behaviours/bringitem').shareToss(bot, ctx, ctx.bring)
+      await flush()
+      llmOrders.tick(bot, ctx)
+      await flush()
+      assert.equal(ctx.bringEnd.received, received ?? 0)
+      assert.equal(ctx.bringEnd.outcome, received === 2 ? 'done' : 'unverified')
+      assert.equal(ctx.llmOrder, null)
+      assert.equal(calls.length, 1)
+      assert.equal(throws, 1)
+    })
+  }
+
   it('v2 does not claim success when toss reports success without an inventory decrease', async () => {
     const prev = process.env.BOT_BODY
     process.env.BOT_BODY = 'baritone'

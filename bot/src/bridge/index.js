@@ -1275,6 +1275,10 @@ class BaritoneBot extends EventEmitter {
     if (handleBuildEvent(this, method, params)) return // idkcraft-neuc.54: build progress/end
     const p = params || {}
     switch (method) {
+      case 'message':
+        if (p.position === 'system' && !p.uuid && typeof p.message === 'string' && p.message.startsWith('idkreceipt ')) this.emit('deliveryReceipt', p.message)
+        else this.emit(method, p)
+        break
       case 'chat':
         this._holdChat(p)
         break

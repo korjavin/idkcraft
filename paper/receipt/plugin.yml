@@ -1,0 +1,11 @@
+name: IdkReceipt
+version: '1.0'
+main: idkcraft.IdkReceipt
+api-version: '1.21'
+commands:
+  idkdrop:
+    description: Observe a player's own bounded delivery
+    permission: idkreceipt.observe
+permissions:
+  idkreceipt.observe:
+    default: false
