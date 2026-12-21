@@ -118,3 +118,95 @@ test('Mineflayer patch walks cannot bridge trenches and restore scaffolds on sto
     assert.equal(mov.countScaffoldingItems(), 9)
   }
 })
+
+test('patch completes an enclosed 6x6 crater two deep, bottom first', async () => {
+  const { bot, ticker, order, set, chats } = fixture(72)
+  for (let x = -3; x < 3; x++) for (let z = -3; z < 3; z++) {
+    set(x, 63, z); set(x, 62, z)
+  }
+  order('patch 5')
+  assert.equal(bot._tickerCtx.patch.targets.length, 72)
+  for (let i = 0; i < 72; i++) {
+    const p = bot._tickerCtx.patch.targets[i]
+    assert.equal(p.y, 62 + i % 2)
+    bot.entity.position = p.offset(0, 64 - p.y, 0)
+    await ticker.tick()
+  }
+  assert.match(chats.at(-1), /done: 72 dirt placed, 0 blocks remaining/)
+})
+
+test('patch rejects long channels, oversized holes and sparse winding cuts', () => {
+  for (const [width, height] of [[6, 2], [7, 5], [6, 6]]) {
+    const { bot, set, order, chats } = fixture()
+    for (let x = 0; x < width; x++) for (let z = 0; z < height; z++) {
+      if (width !== height || Math.abs(x - z) <= 1) set(x, 63, z)
+    }
+    order('patch 8')
+    assert.match(chats.at(-1), /no safe holes.*6x6/)
+    assert.ok(!bot._tickerCtx.patch)
+  }
+})
+
+test('fleet starts on distinct columns without splitting two-deep fills', () => {
+  const { bot, set } = fixture()
+  for (let x = 0; x < 2; x++) for (let z = 0; z < 2; z++) {
+    set(x, 63, z); set(x, 62, z)
+  }
+  const area = createJob(bot, bot.entity.position, 5)
+  const prev = process.env.BOT_FLEET
+  try {
+    process.env.BOT_FLEET = 'A,B,C,D'
+    const starts = new Set()
+    for (const name of ['A', 'B', 'C', 'D']) {
+      bot.username = name
+      const targets = survey(bot, area)
+      starts.add(String(targets[0]))
+      assert.equal(targets.length, 8)
+      for (let i = 0; i < targets.length; i += 2) assert.ok(targets[i].offset(0, 1, 0).equals(targets[i + 1]))
+    }
+    assert.equal(starts.size, 4)
+  } finally {
+    if (prev === undefined) delete process.env.BOT_FLEET
+    else process.env.BOT_FLEET = prev
+  }
+})
+
+test('peer fills before and during equip earn no placement credit and other repairs continue', async () => {
+  const { bot, ticker, order, set, chats } = fixture(1)
+  set(-2, 63, 0); set(0, 63, 0); set(2, 63, 0)
+  order('patch 5')
+  set(-2, 63, 0, 'dirt')
+  bot.equip = async item => { bot.heldItem = item; set(0, 63, 0, 'dirt') }
+  for (let i = 0; i < 3; i++) await ticker.tick()
+  assert.match(chats.at(-1), /done: 1 dirt placed, 0 blocks remaining, 2 already filled/)
+})
+
+test('two bots finish opposite halves and skip all peer dirt in one tick', async () => {
+  const a = fixture(2), b = fixture(2)
+  b.bot.username = 'IdkBot3'
+  b.bot.blockAt = a.bot.blockAt
+  b.bot.placeBlock = async (ref, face) => {
+    const p = ref.position.plus(face)
+    a.set(p.x, p.y, p.z, 'dirt')
+  }
+  for (let x = 0; x < 2; x++) for (let z = 0; z < 2; z++) a.set(x, 63, z)
+  const prev = process.env.BOT_FLEET
+  try {
+    process.env.BOT_FLEET = 'IdkBot2,IdkBot3'
+    a.order('patch 5'); b.order('patch 5')
+    for (let i = 0; i < 3; i++) await Promise.all([a.ticker.tick(), b.ticker.tick()])
+    for (const f of [a, b]) assert.match(f.chats.at(-1), /done: 2 dirt placed, 0 blocks remaining, 2 already filled/)
+  } finally {
+    if (prev === undefined) delete process.env.BOT_FLEET
+    else process.env.BOT_FLEET = prev
+  }
+})
+
+test('dimension change during equip cannot count a peer fill or place', async () => {
+  const { bot, ticker, order, set, chats } = fixture()
+  set(1, 63, 0)
+  order('patch 5')
+  bot.equip = async item => { bot.heldItem = item; bot.game.dimension = 'other'; set(1, 63, 0, 'dirt') }
+  await ticker.tick()
+  assert.match(chats.at(-1), /0 dirt placed, 1 blocks remaining/)
+})
