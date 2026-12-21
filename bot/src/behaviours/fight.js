@@ -52,6 +52,27 @@ function fight(bot, ctx, target, state) {
   trackFight(bot, ctx, hostile)
   const key = `fight:${hostile.id}`
   const inRange = bot.entity.position.distanceTo(hostile.position) <= SWING_RANGE
+  // A reached GoalFollow and repeated swing requests do not prove a hit.
+  // Only release a stationary work bot when BOTH positions have stayed put.
+  if (!target && ctx.work && inRange) {
+    const rec = ctx.fightRec
+    const now = Date.now()
+    const m = rec.melee
+    if (!m || now - m.last > 5000 || now - ctx.lastHurtAt < 5000 ||
+        m.bot.distanceTo(bot.entity.position) >= PROGRESS_BLOCKS ||
+        m.mob.distanceTo(hostile.position) >= PROGRESS_BLOCKS) {
+      rec.melee = { bot: bot.entity.position.clone(), mob: hostile.position.clone(), at: now, last: now }
+    } else {
+      m.last = now
+      if (now - m.at >= 20000) {
+        m.until = now + 30000
+        ctx.fightId = null
+        console.log(`fight pursuit=give-up branch=stationary-melee target=${hostile.id}:${hostile.name} hp=${bot.health} food=${bot.food} distance=${bot.entity.position.distanceTo(hostile.position).toFixed(2)}`)
+        if (ctx.lastGoalKey === key) clearGoal(bot, ctx)
+        return
+      }
+    }
+  } else ctx.fightRec.melee = null
   const wet = inWater(bot, hostile)
   if (wet || airborne(bot, hostile)) {
     // idkcraft-2pkm: never pursue a flying mob (phantom, bat, a rising
@@ -146,6 +167,23 @@ function fight(bot, ctx, target, state) {
   if (inRange && !ctx.reflexSwung) {
     swing(bot, hostile)
   }
+}
+
+// Keep the hostile in the danger snapshot. Only its fight candidacy
+// cools down, and a fresh hit or movement immediately restores it.
+function spentMelee(bot, ctx) {
+  const rec = ctx.fightRec
+  const m = rec?.melee
+  if (!m?.until) return null
+  const mob = bot.entities?.[rec.id]
+  const now = Date.now()
+  if (now >= m.until || now - ctx.lastHurtAt < 5000 || !mob?.position ||
+      m.bot.distanceTo(bot.entity.position) >= PROGRESS_BLOCKS ||
+      m.mob.distanceTo(mob.position) >= PROGRESS_BLOCKS) {
+    rec.melee = null
+    return null
+  }
+  return rec.id
 }
 
 // One attribution per terminal transition, never per tick while latched.
@@ -391,6 +429,7 @@ function endFight(bot, ctx, result) {
 }
 
 module.exports = fight
+module.exports.spentMelee = spentMelee
 module.exports.engageNow = engageNow
 module.exports.ENGAGE_RANGE = ENGAGE_RANGE
 module.exports.trackFight = trackFight

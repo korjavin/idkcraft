@@ -1014,3 +1014,38 @@ describe('equipGear', () => {
     assert.deepEqual(order, ['start:hand', 'end:hand', 'start:torso', 'end:torso', 'start:hand', 'end:hand', 'start:torso', 'end:torso'])
   })
 })
+
+describe('stationary melee (h0lo.145)', () => {
+  for (const reason of ['hurt', 'movement', 'timeout', 'new threat']) {
+    it('releases work and re-engages on ' + reason, async t => {
+      let now = 100000
+      t.mock.method(Date, 'now', () => now)
+      const bot = mockBot()
+      bot.entities[1] = mobEntity(1, 'spider', 2)
+      bot._items = [{ name: 'stone_sword', count: 1 }]
+      const ticker = createTicker({ bot, brain: stubBrain, autonomous: true })
+      bot._tickerCtx.work = true
+      t.after(() => ticker.destroy())
+      const tick = async () => {
+        now += 1000
+        return (await ticker.tick()).decision?.action
+      }
+      for (let i = 0; i <= 20; i++) assert.equal(await tick(), 'fight')
+      assert.notEqual(await tick(), 'fight')
+      assert.equal(bot._tickerCtx.lastHostileSnap.count, 1)
+      if (reason === 'hurt') bot.health -= 2
+      if (reason === 'movement') bot.entities[1].position.x = 1
+      if (reason === 'timeout') now += 30000
+      if (reason === 'new threat') bot.entities[2] = mobEntity(2, 'zombie', 2.5)
+      assert.equal(await tick(), 'fight')
+      assert.equal(bot._tickerCtx.fightId, reason === 'new threat' ? 2 : 1)
+    })
+  }
+  it('attributes standing combat to fight even over a prior survival wait', t => {
+    const log = t.mock.method(console, 'log', () => {})
+    const bot = mockBot()
+    const ctx = { step: 'heal', wait: { reason: 'heal' } }
+    for (const now of [1, 60001]) require('../src/stall-status').observe(bot, ctx, { action: 'fight', source: 'stub' }, now)
+    assert.match(log.mock.calls.at(-1).arguments[0], /reason=fight secs=60 .*action=fight step=heal/)
+  })
+})

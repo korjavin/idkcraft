@@ -1119,7 +1119,8 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
       if (ctx.lead) bot.chat('following you again')
       ctx.lead = null
     }
-    const state = buildState(bot, target, lastTargetPos, ctx.fightGivenUpId)
+    const spent = !target && ctx.work ? fightMod.spentMelee(bot, ctx) : null
+    const state = buildState(bot, target, lastTargetPos, ctx.fightGivenUpId, spent)
     lastTargetPos = state._lastTargetPos
     // Feed fight's give-up latch back to the brain as hostile_reachable.
     // Keyed on the latched mob itself, not state.hostile: fight pursues the
