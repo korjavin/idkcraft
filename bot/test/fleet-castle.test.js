@@ -3152,6 +3152,8 @@ test('broadcast adoption shares a verified parked castle, survives restart and n
     assert.match(c.bot.chats.at(-1), /structural mismatches 1/)
     const st = c.ctx.castle
     assert.ok(st.parked && st.fleetId)
+    assert.equal(c.ctx.home.kind, 'castle')
+    assert.equal(c.ctx.home.memberIndex, names.indexOf(c.bot.username))
     assert.equal(st.phase, 'complete')
     c.say('castle adopt 10')
     assert.equal(c.ctx.castle, st)
@@ -3164,7 +3166,12 @@ test('broadcast adoption shares a verified parked castle, survives restart and n
   assert.equal(resumed.restore().castle, 1)
   assert.equal(resumed.ctx.castle.parked, true)
   assert.equal(resumed.ctx.castle.adopted, true)
+  assert.equal(resumed.ctx.home.kind, 'castle')
+  resumed.ctx.home.bedA = require('../src/residence').CASTLE.beds(resumed.ctx.home)[1].foot
+  resumed.ctx.home.sleptA = true
   assert.equal(resumed.ticker.selectResidence(), false)
+  assert.equal(resumed.ctx.home.bedA, undefined)
+  assert.equal(resumed.ctx.home.sleptA, undefined)
   await resumed.tickCastle()
   assert.deepEqual(resumed.bot.placed, [])
   resumed.say('castle')
@@ -3217,7 +3224,8 @@ test('castle adopt 100 checks real blocks despite overlapping home records', t =
   gateFixture(a, v)
   a.say('castle adopt 100')
   assert.ok(a.ctx.castle?.parked && a.ctx.castle.fleetId)
-  assert.equal(a.ctx.home, home)
+  assert.equal(a.ctx.home.kind, 'castle')
+  assert.equal(a.ctx.hutHome, home)
   assert.deepEqual(a.bot.placed, [])
 })
 
@@ -3254,7 +3262,7 @@ test('Baritone listeners outside the roster ignore broadcast adoption but accept
   assert.ok(listener.ctx.castle?.parked && !listener.ctx.castle.fleetId)
 })
 
-test('solo adoption stays out of residence work after restart until castle go', t => {
+test('solo adoption becomes home while parked and survives restart', t => {
   const { client } = setup(t)
   process.env.BOT_FLEET = ''
   const residence = require('../src/residence')
@@ -3265,22 +3273,13 @@ test('solo adoption stays out of residence work after restart until castle go', 
   assert.equal(resumed.restore().castle, 1)
   const st = resumed.ctx.castle
   assert.ok(st.parked && st.adopted)
-  const farm = require('../src/behaviours/farmbuild')
-  const day = { time: 'day' }
-  assert.equal(farm.feasible(day, resumed.bot, resumed.ctx), false)
-  assert.equal(farm.feasible(day, resumed.bot, { castle: st, farmBuild: { ordered: true } }), true)
-  assert.equal(farm.feasible(day, resumed.bot, { castle: { ...st, adopted: false } }), true)
+  assert.equal(a.ctx.home.kind, 'castle')
   assert.equal(resumed.ticker.selectResidence(), false)
-  assert.ok(!resumed.ctx.home)
-  assert.ok(!residence.nightHome(resumed.ctx, st.site))
-  assert.ok(!residence.nightHome({ peerCastle: st }, st.site))
-  assert.ok(!residence.nightHome({ castle: st, peerCastle: { ...st, parked: false } }, st.site))
-  assert.equal(residence.wanted({ castle: { ...st, adopted: false } }).kind, 'castle')
-  resumed.say('castle go')
-  assert.equal(farm.feasible(day, resumed.bot, resumed.ctx), true)
-  assert.equal(resumed.ticker.selectResidence(), true)
   assert.equal(resumed.ctx.home.kind, 'castle')
+  assert.equal(residence.nightHome(resumed.ctx, st.site), resumed.ctx.home)
   assert.equal(residence.nightHome({ peerCastle: st }, st.site).kind, 'castle')
+  resumed.say('castle go')
+  assert.equal(st.parked, false)
   resumed.say('castle stop')
   assert.equal(resumed.ticker.selectResidence(), false)
   assert.equal(resumed.ctx.home.kind, 'castle')

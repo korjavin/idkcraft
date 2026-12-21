@@ -79,6 +79,7 @@ it('h0lo.100: a stalled fence gives way to the next loaded repair', (t) => {
   assert.equal(MENU.farmbuild.feasible({ time: 'day' }, bot, ctx), true)
   bot.entity.position = new Vec3(first.dx - 1, fb.site.y, first.dz)
   fb.built = false
+  fb.repairing = true
   fb.state = { buildSkip: [...PLAN.keys()].filter((i) => PLAN[i] !== first && PLAN[i] !== next) }
   fb.dwellTick = Date.now() - 5000
   fb.dwell = { [`${first.dx},${fb.site.y},${first.dz}/fence`]: 18000 }

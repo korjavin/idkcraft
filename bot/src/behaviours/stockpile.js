@@ -887,6 +887,22 @@ function adopted(ctx, spot) {
   ctx.homeDouble = null
 }
 
+// A castle's storeroom is usable before the first surplus deposit. Home
+// chest coordinates are transient, so retry after restore or chunk load.
+function bindCastleChest(bot, ctx) {
+  const home = ctx.home
+  if (home?.kind !== 'castle') return
+  if (home.chest) {
+    const { x, y, z } = home.chest
+    const name = blockNameAt(bot, x, y, z)
+    if (name === null || name === 'chest') return
+    home.chest = null
+    ctx.homeDouble = null
+  }
+  const spot = chestSpotFor(bot, ctx)
+  if (spot?.adopt) adopted(ctx, spot)
+}
+
 // Site adoption (vmzq.39): the home adopted() mirror for ctx.castle.siteChest.
 function siteAdopted(ctx, spot) {
   ctx.castle.siteChest = new Vec3(spot.x, spot.y, spot.z)
@@ -2883,6 +2899,7 @@ module.exports.keepFor = keepFor
 module.exports.TABLE_KEEP = TABLE_KEEP // 0dbg: the test pins it to castlefetch's recipe trio
 module.exports.PACK_RESERVE = PACK_RESERVE
 module.exports.chestSpotFor = chestSpotFor
+module.exports.bindCastleChest = bindCastleChest
 module.exports.withdrawFromChest = withdrawFromChest
 module.exports.withdrawAnyFromChest = withdrawAnyFromChest
 module.exports.chestCounts = chestCounts

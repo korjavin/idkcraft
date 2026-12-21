@@ -80,7 +80,7 @@ describe('residence castle: all 4 rotations', () => {
       assert.deepEqual(xyz(e.outside), toWorld(home, bp.ENTRANCE))
       assert.equal(e.facing, rot)
       const beds = d.beds(home)
-      assert.equal(beds.length, 2)
+      assert.equal(beds.length, 4)
       for (const b of beds) {
         assert.equal(Math.abs(b.head.x - b.foot.x) + Math.abs(b.head.z - b.foot.z), 1)
         assert.equal(b.facing, (2 + rot) % 4) // south at rot 0
@@ -132,5 +132,27 @@ describe('residence castle: all 4 rotations', () => {
       const box = d.box(home)
       for (const c of plan.cells) assert.ok(c.x >= box.min.x && c.x <= box.max.x && c.y >= box.min.y && c.y <= box.max.y && c.z >= box.min.z && c.z <= box.max.z)
     })
+  }
+})
+
+it('four castle beds have clear, supported positions at every growth percentage', () => {
+  for (let pct = 0; pct <= castle.MAX_SCALE_PCT; pct++) {
+    const blueprintVersion = castle.scaledVersion(castle.BLUEPRINT_VERSION, pct)
+    const home = residence.castleHome({ site, rot: pct % 4, blueprintVersion })
+    const plan = castle.absPlan(site, home.rot, blueprintVersion)
+    const slots = residence.of(home).beds(home)
+    const occupied = new Set()
+    assert.equal(slots.length, 4)
+    for (const { foot, head, stage, sleep } of slots) {
+      assert.equal(foot.distanceTo(head), 1)
+      assert.equal(head.distanceTo(sleep), 1)
+      for (const p of [foot, head, stage, sleep]) {
+        const key = dy => [p.x, p.y + dy, p.z].join(',')
+        assert.equal(plan.at.get(key(-1))?.kind, 'planks')
+        assert.ok(!plan.at.has(key(0)) && !plan.at.has(key(1)))
+        if (p !== sleep) occupied.add(key(0))
+      }
+    }
+    assert.equal(occupied.size, 12)
   }
 })

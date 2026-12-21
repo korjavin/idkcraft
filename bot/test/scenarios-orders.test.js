@@ -246,9 +246,11 @@ describe('b2o: build here starts work in ticks, not just in the reply', () => {
 
       ctx.farmBuild = { ...farm, ordered: false }
       ctx.castle = { phase: 'complete' }
-      assert.equal(farmbuild.feasible(day, bot, ctx), false, 'an automatic farm also waits')
+      assert.equal(farmbuild.feasible(day, bot, ctx), false, 'an unordered farm stays idle')
       ctx.home.built = true
-      assert.equal(farmbuild.feasible(day, bot, ctx), true, 'farm work may resume once the house stands')
+      assert.equal(farmbuild.feasible(day, bot, ctx), false, 'a completed house or castle does not order construction')
+      ctx.farmBuild = farm
+      assert.equal(farmbuild.feasible(day, bot, ctx), true, 'ordered farm work may resume once the house stands')
 
       handleChat(bot, ticker, 'Steve', 'build here')
       assert.equal(farmbuild.feasible(day, bot, ctx), false)

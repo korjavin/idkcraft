@@ -16,6 +16,7 @@
 // and the step remakes it.
 
 const Vec3 = require('vec3')
+const { stepDone, stepFailed } = require('../step')
 const { goals } = require('mineflayer-pathfinder')
 const woolMod = require('./wool')
 const bedMod = require('./bed')
@@ -114,6 +115,7 @@ function adoptBeds(bot, home) {
     if (!bedded(home)) return out
     const cells = cellsOf(home)
     for (const k of ['a', 'b']) {
+      if (!cells[k]) { out[k] = true; continue }
       const key = k === 'a' ? 'bedA' : 'bedB'
       const claim = home[key]
       if (claim && typeof claim.x === 'number') {
@@ -366,7 +368,7 @@ function woolTick(bot, ctx, st, pack, craftsOwed) {
     if (totalWool(pack) > 0 && bankWoolTick(bot, ctx, st)) return
     st.failing = 0
     st.woolBanked = false
-    ctx.stepStatus = 'failed:no-wool'
+    stepFailed(ctx, 'no-wool')
     return
   }
   const last = st.hunt
@@ -438,7 +440,7 @@ function woolTick(bot, ctx, st, pack, craftsOwed) {
     const far = !direct && knownWoolChest(bot, ctx) ? { phase: 'chestfetch', peerChests: true, wants: isWool, maxChestDistance: WOOL_CHEST_RADIUS } : null
     o = direct ? bringMod.toWoolHunt(bot, base) : { ...base, phase: bringMod.openPhase(ctx), ...far, announced: false }
   } catch (_) { o = null }
-  if (!o) { ctx.stepStatus = 'failed:no-wool'; return }
+  if (!o) { stepFailed(ctx, 'no-wool'); return }
   o.self = 'beds'
   st.hunt = o
   try { st.huntWool = totalWool(pack) } catch (_) { /* latch best-effort */ }
@@ -469,10 +471,10 @@ function craftTick(bot, ctx, st, pack, placed, craftsOwed) {
   // Same-wood, not summed: bed variants bind one wood (mixed 2+2+2 is short).
   if (maxWoodPlanks(pack) < bedMod.BED_PLANKS) {
     if (plankWithdrawTick(bot, ctx, st)) return // recovering or walking
-    ctx.stepStatus = 'failed:no-planks'
+    stepFailed(ctx, 'no-planks')
     return
   }
-  ctx.stepStatus = 'failed:cant-craft-bed'
+  stepFailed(ctx, 'cant-craft-bed')
 }
 
 // Pull banked planks back from the home chest (through-wall reach, no entry).
@@ -581,7 +583,7 @@ function placeTick(bot, ctx, st, placed) {
     needsFillGround(blockNameAt(bot, new Vec3(end.x, end.y - 1, end.z)))).length
   if (fillsOwed > 0 && totalPlanks(bedMod.packCounts(bot)) < fillsOwed) {
     if (plankWithdrawTick(bot, ctx, st)) return // recovering or walking
-    ctx.stepStatus = 'failed:no-planks'
+    stepFailed(ctx, 'no-planks')
     return
   }
   if (st.failKey !== which) { st.failKey = which; st.fails = 0; st.stalls = 0; st.anchor = null }
@@ -599,7 +601,7 @@ function placeTick(bot, ctx, st, placed) {
       st.stalls = 0
       st.anchor = { x: bp.x, z: bp.z }
     } else if (++st.stalls >= STALL_TICKS) {
-      ctx.stepStatus = 'failed:cant-reach-bed'
+      stepFailed(ctx, 'cant-reach-bed')
       notePlaceHold(bot, ctx, st)
       return
     }
@@ -683,7 +685,7 @@ function placeTick(bot, ctx, st, placed) {
       ctx.placeInFlight = false
     }
     if (fails() >= PLACE_REFUSALS) {
-      ctx.stepStatus = 'failed:cant-place-bed'
+      stepFailed(ctx, 'cant-place-bed')
       notePlaceHold(bot, ctx, st)
     }
   })().catch(() => { ctx.placeInFlight = false })
@@ -692,7 +694,7 @@ function placeTick(bot, ctx, st, placed) {
 function beds(bot, ctx, target, state) {
   const home = ctx && ctx.home
   if (!bedded(home)) {
-    ctx.stepStatus = 'failed:no-house'
+    stepFailed(ctx, 'no-house')
     return
   }
   if (ctx.placeInFlight) return // one async place flight (build/light shape)
@@ -702,14 +704,14 @@ function beds(bot, ctx, target, state) {
   try { placed = adoptBeds(bot, home) } catch (_) { /* unscannable: phases verify */ }
   if (placed.a && placed.b) {
     delete st.placeHold
-    ctx.stepStatus = 'done'
-    try { bot.chat('both beds are in') } catch (_) { /* chat best-effort */ }
+    stepDone(ctx)
+    try { bot.chat(home.kind === 'castle' ? 'castle bedroom ready' : 'both beds are in') } catch (_) { /* chat best-effort */ }
     return
   }
   const pack = bedMod.packCounts(bot)
   // owner 2026-11-13: under a castle the bed is carried (p5hk field bed), never walked home to place
   if (require('../vetoes').castleFirst(ctx)) {
-    if (bedItemsInPack(pack) > 0) { ctx.stepStatus = 'done'; return }
+    if (bedItemsInPack(pack) > 0) { stepDone(ctx); return }
     if (st.phase === 'place') st.phase = 'craft'
   }
   const missing = (placed.a ? 0 : 1) + (placed.b ? 0 : 1)

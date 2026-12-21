@@ -229,9 +229,16 @@ function progressLine(bot, ctx, fb, idx, now) {
   console.log(`farm progress built=${p.done}/${p.total} phase=${c ? c.phase : 'complete'}${at}`)
 }
 
+// Only an explicit order starts construction. Existing farms may requeue
+// damaged cells for upkeep, but that permission stays with the same site.
+function authorized(fb) {
+  return fb?.ordered === true || !!(fb?.site && (fb.built || fb.repairing))
+}
+
 function run(bot, ctx) {
   if (farmDeferred(ctx) || ctx.buildCellsInFlight || ctx.farmBuilderFlight) return
-  const fb = ctx.farmBuild || (ctx.farmBuild = {})
+  const fb = ctx.farmBuild
+  if (!authorized(fb)) return stepDone(ctx)
   fb.kind = 'farm'
   if (!fb.site) {
     if (Date.now() < (fb.noSiteUntil || 0)) { stepFailed(ctx, 'no-site'); return }
@@ -264,7 +271,7 @@ function run(bot, ctx) {
   }
   // A self-picked site (not the owner's spot) with no new cell for STALL_MS is
   // dropped and re-picked (owner 2026-11-19: bot2's farm stalled over a lake).
-  if (!fb.built && !fb.at) {
+  if (!fb.built && !fb.at && !fb.repairing) {
     const done = build.houseProgress(bot, fb, { includeClear: true }).done
     const now = Date.now()
     // Cap elapsed time so a long interruption contributes at most five seconds.
@@ -346,6 +353,7 @@ function run(bot, ctx) {
     // cell reads dirt) — back to the builder, which lays it again.
     const c = plan0[dug]
     console.log(`farm own-dug cell=${fb.site.x + c.dx},${fb.site.y + c.dy},${fb.site.z + c.dz} kind=${c.kind} requeued`)
+    if (!fb.ordered) fb.repairing = true
     fb.built = false
   }
   progressLine(bot, ctx, fb, idx, Date.now())
@@ -392,7 +400,7 @@ function run(bot, ctx) {
       return
     }
   }
-  if (!fb.at && failReason(ctx.stepStatus) === 'cannot-reach-site') {
+  if (!fb.at && !fb.repairing && failReason(ctx.stepStatus) === 'cannot-reach-site') {
     console.log(`farm site unreachable ${fb.site.x},${fb.site.y},${fb.site.z} -> re-picking`)
     const avoid = [...(fb.avoid || []), { x0: fb.site.x, z0: fb.site.z, x1: fb.site.x + blueprint.W - 1, z1: fb.site.z + blueprint.D - 1 }]
     // Same object: the owner order is keyed on it, so its failure backoff carries over (h0lo.49).
@@ -641,8 +649,7 @@ function cropTick(bot, ctx, fb) {
   return require('./farm')(bot, ctx)
 }
 
-// Feasible for any bot: an owner 'build farm' order, or a complete castle
-// (the next project); day only. Once built: the crop cycle when the field
+// Construction follows a 'build farm' order by day. Once built: the crop cycle when the field
 // has work in sight (a missing cell, a ripe crop, empty farmland and
 // seeds) or every CROP_EVERY_MS.
 function feasible(facts, bot, ctx) {
@@ -671,8 +678,7 @@ function feasible(facts, bot, ctx) {
       return SEED_NAMES.some((i) => countItems(bot, (x) => x === i) > 0) || !!require('./farm').seedTuft(bot, ctx)
     } catch (_) { return false }
   }
-  if (fb?.ordered) return true
-  return ctx.castle?.phase === 'complete' && !require('../residence').pausedAdoption(ctx.castle)
+  return authorized(fb)
 }
 
 // Planks per wood cell, sticks included (fence 4+1 per 3 -> 2, gate 2+2 -> 4, door 6 per 3 -> 2).

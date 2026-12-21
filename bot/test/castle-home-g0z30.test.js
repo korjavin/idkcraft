@@ -21,7 +21,7 @@ const equip = require('../src/behaviours/equip')
 const castleMod = require('../src/behaviours/castle')
 
 const SITE = { x: 100, y: 64, z: 200 }
-const PAINT = { stone: 'cobblestone', planks: 'oak_planks', frame: 'spruce_log', fence: 'oak_fence', door: 'oak_door', chest: 'chest', torch: 'torch', air: 'air', dig: 'air' }
+const PAINT = { stairs: 'oak_stairs', stone: 'cobblestone', planks: 'oak_planks', frame: 'spruce_log', fence: 'oak_fence', door: 'oak_door', chest: 'chest', torch: 'torch', air: 'air', dig: 'air' }
 const k3 = (x, y, z) => `${Math.floor(x)},${Math.floor(y)},${Math.floor(z)}`
 const DIRS = [[0, -1], [1, 0], [0, 1], [-1, 0]]
 
@@ -29,7 +29,7 @@ const DIRS = [[0, -1], [1, 0], [0, 1], [-1, 0]]
 // terrain below the site floor, air above.
 function castleWorld(st) {
   const cells = new Map()
-  for (const c of castle.absPlan(st.site, st.rot, 2).cells) {
+  for (const c of castle.absPlan(st.site, st.rot, st.blueprintVersion).cells) {
     cells.set(k3(c.x, c.y, c.z), PAINT[c.kind])
     if (c.kind === 'door') cells.set(k3(c.x, c.y + 1, c.z), 'oak_door')
   }
@@ -243,7 +243,7 @@ describe('g0z.30 live in the castle (4 rotations)', () => {
       const total = Object.values(prog).reduce((n, v) => n + v.total, 0)
       assert.equal(done, total) // place cells + the moat gauge
       let laid = 0
-      for (const c of castle.absPlan(st.site, st.rot, 2).cells) {
+      for (const c of castle.absPlan(st.site, st.rot, st.blueprintVersion).cells) {
         assert.ok(castle.matches(c.kind, world.name(c.x, c.y, c.z)), `plan cell ${c.kind}@${c.x},${c.y},${c.z}`)
         if (castle.isPlaceTarget(c.kind)) laid++
       }
@@ -267,3 +267,42 @@ describe('g0z.30 live in the castle (4 rotations)', () => {
     }))
   }
 })
+
+it('6fue: parked adopted fleet members furnish separate beds, sleep there and use the plan chest', () => quiet(async () => {
+  const st = { site: SITE, rot: 1, blueprintVersion: castle.scaledVersion(castle.BLUEPRINT_VERSION, 50),
+    phase: 'complete', parked: true, adopted: true, siteBed: { x: 99, y: 64, z: 201 } }
+  const world = castleWorld(st)
+  world.cells.set(k3(99, 64, 201), 'red_bed')
+  world.cells.set(k3(99, 64, 202), 'red_bed')
+  const claimed = new Set()
+  const chest = castle.absPlan(SITE, st.rot, st.blueprintVersion).cells.find(c => c.kind === 'chest')
+  for (let memberIndex = 0; memberIndex < 4; memberIndex++) {
+    const home = residence.wanted({ castle: st })
+    home.memberIndex = memberIndex
+    const a = beds.cellsOf(home).a
+    const bot = mockBot(world, a.stage, [{ name: 'white_bed', count: 1 }])
+    const ctx = { home, castle: st }
+    bot.time.timeOfDay = 6000
+    assert.ok(feasibleNames(bot, ctx).includes('beds'))
+    for (let i = 0; i < 8 && !home.bedA; i++) {
+      beds(bot, ctx)
+      await settle(ctx.placeInFlight ? 550 : 0)
+    }
+    assert.deepEqual(xyz(home.bedA), xyz(a.foot))
+    claimed.add(k3(a.foot.x, a.foot.y, a.foot.z))
+    assert.equal(beds.bedsFact(bot, home), 'both')
+    assert.ok(!feasibleNames(bot, ctx).includes('beds'))
+    bot.time.timeOfDay = 18000
+    assert.ok(feasibleNames(bot, ctx).includes('stay'))
+    for (let i = 0; i < 5 && !bot.calls.sleeps.length; i++) {
+      homeMod.stay(bot, ctx)
+      await settle()
+    }
+    assert.deepEqual(xyz(bot.calls.sleeps[0]), xyz(a.foot))
+    bot.isSleeping = false
+    bot.time.timeOfDay = 6000
+    require('../src/behaviours/stockpile')(bot, ctx)
+    assert.deepEqual(xyz(home.chest), xyz(chest))
+  }
+  assert.equal(claimed.size, 4)
+}))

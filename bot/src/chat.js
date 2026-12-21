@@ -973,6 +973,7 @@ function adoptCastle(bot, ticker, ctx, playerName, cmd, shared) {
       if (!anchor.adopted || !same(anchor) || !fleet.isCurrent(bot, anchor)) return 'fleet project changed or conflicts — check castle first'
     }
     const savedCastle = ticker.setCastle({ ...anchor, phase: 'complete', parked: true, blocked: {} })
+    ticker.selectResidence?.()
     if (savedCastle === false) return 'castle parked in memory only — check storage before restarting'
     return `adopted castle at ${at(site)}, growth ${n}%, structural mismatches ${result.total - result.matched}. Parked — say castle repair or castle go`
   } catch (_) {
