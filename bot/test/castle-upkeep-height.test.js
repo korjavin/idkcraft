@@ -218,7 +218,7 @@ describe('explicit maintenance before lighting', () => {
   }
 
   it('only a verified sweep extends the priority window, stop cancels it', async t => {
-    const { cells, bot, ctx, advance, chat } = order(t, 'castle repair')
+    const { cells, bot, ctx, advance, chat, chats } = order(t, 'castle repair')
     const k = key(SITE.x + 6, SITE.y, SITE.z + 10)
     cells.set(k, 'dirt')
     bot.dig = async b => cells.set(key(b.position.x, b.position.y, b.position.z), 'air')
@@ -231,6 +231,10 @@ describe('explicit maintenance before lighting', () => {
     advance(2)
     cells.set(k, 'dirt')
     assert.equal(castle.menuFact(bot, ctx), 'clear')
+    const notes = chats.filter(s => s.startsWith('castle remaining'))
+    assert.match(notes[0], /1 clutter \(partial\)/)
+    assert.doesNotMatch(notes[0], /targets verified/)
+    assert.match(notes[1], /targets verified 1$/)
     for (const query of ['castle status', 'castle where', 'castle', 'lighthouse']) {
       chat(query)
       assert.equal(castle.menuFact(bot, ctx), 'clear', query)
@@ -248,7 +252,8 @@ describe('explicit maintenance before lighting', () => {
     castle.menuFact(bot, ctx)
     const notes = () => chats.filter(s => s.startsWith('castle remaining'))
     assert.equal(notes().length, 1)
-    assert.match(notes()[0], /1 missing, 0 floor cells, 1 clutter.*1 blocked \(protected\)/)
+    assert.match(notes()[0], /structural gaps 1, 0 floor cells, 1 clutter.*1 blocked \(protected\)/)
+    assert.doesNotMatch(notes()[0], /partial|targets verified/)
     ctx.step = 'castle'
     require('../src/step').stepFailed(ctx, 'no-target')
     castle.menuFact(bot, ctx)

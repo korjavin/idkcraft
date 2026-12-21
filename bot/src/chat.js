@@ -1306,7 +1306,7 @@ function castleChat(bot, ticker, playerName, cmd, broadcast) {
     let yard = ''
     if (loaded && st.phase === 'complete') {
       try {
-        yard = `; yard litter ${castleMod.litterTargets(bot, ctx, st, now).length}`
+        yard = `; yard litter ${castleMod.litterTargets(bot, ctx, st, now).length}${ctx.castleLitter?.partial ? ' (partial)' : ''}`
       } catch (_) { /* count best-effort */ }
     }
     const upgrading = upgradeLine(bot, st, loaded)
@@ -1347,7 +1347,7 @@ function castleChat(bot, ticker, playerName, cmd, broadcast) {
     const dmg = damageOf(by)
     const ring = st.phase === 'complete' ? castleMod.fenceStatus(bot, st, by) : null
     const u = castleMod.upkeep(bot, ctx, st, Date.now(), true)
-    const extra = u.holes || u.clutter ? `; floor cells ${u.holes}, clutter ${u.clutter}` : ''
+    const extra = u.holes || u.clutter ? `; floor cells ${u.holes}, clutter ${u.clutter}${ctx.castleLitter?.partial ? ' (partial)' : ''}` : ''
     if (!dmg && !extra && !ring?.missing) return `castle at ${at(st.site)} is intact — nothing to repair`
     const dry = typeof st.status === 'string' && st.status.startsWith('no wood') ? `; ${st.status}` : ''
     // idkcraft-fuja: the owner's explicit repair order reopens every
