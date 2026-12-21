@@ -201,6 +201,22 @@ describe('explicit maintenance before lighting', () => {
     })
   }
 
+  for (const kind of ['litter', 'fill']) {
+    it('tidy handles nearby ' + kind + ' before a funded distant upper post, repair still chooses the post', t => {
+      const { cells, bot, ctx, chat } = order(t, 'castle tidy')
+      const post = blueprint.decorPlan(SITE, 0, V).cells.find(c => c.kind === 'fence' && c.dy === 1 && c.x >= SITE.x + 20)
+      cells.set(key(post.x, post.y, post.z), 'air')
+      const y = SITE.y - (kind === 'fill' ? 1 : 0)
+      cells.set(key(SITE.x + 6, y, SITE.z + 10), kind === 'fill' ? 'air' : 'dirt')
+      bot.inventory.items = () => [{ name: 'dirt', count: 16 }, { name: 'oak_fence', count: 16 }]
+      assert.equal(castle.menuFact(bot, ctx), 'clear')
+      castle(bot, ctx)
+      assert.equal(ctx.castleUpkeep.y, y)
+      chat('castle repair')
+      assert.equal(castle.menuFact(bot, ctx), 'fence-batch')
+    })
+  }
+
   it('only a verified sweep extends the priority window, stop cancels it', async t => {
     const { cells, bot, ctx, advance, chat } = order(t, 'castle repair')
     const k = key(SITE.x + 6, SITE.y, SITE.z + 10)

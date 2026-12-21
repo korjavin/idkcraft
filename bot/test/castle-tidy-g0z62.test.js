@@ -306,3 +306,29 @@ describe('castle tidy (g0z.62)', () => {
     }
   })
 })
+
+for (const [command, time] of [['castle tidy', 12000], ['castle repair', 18000]]) {
+  it(command + ' waits safely through the night and keeps its priority for the morning only', t => {
+    const set = completeSet()
+    const torch = blueprint.absPlan(SITE, 0, 2).cells.find(c => c.kind === 'torch')
+    set.set([torch.x, torch.y, torch.z].join(','), 'air')
+    set.set('106,64,210', 'dirt')
+    const bot = makeBot({ set, items: [{ name: 'torch', count: 16 }] })
+    bot.time.timeOfDay = time
+    const ticker = createTicker({ bot, brain: null })
+    t.after(() => ticker.destroy())
+    const ctx = bot._tickerCtx
+    ctx.castle = castleState()
+    let now = Date.now()
+    t.mock.method(Date, 'now', () => now)
+    handleChat(bot, ticker, 'Steve', command)
+    if (command === 'castle tidy') assert.match(bot.chats.at(-1), /waiting for daylight/)
+    assert.equal(goal.MENU.castle.feasible({ castle: 'clear', time: time === 12000 ? 'dusk' : 'night', health: 20 }, bot, ctx), false)
+    castleMod.menuFact(bot, ctx) // a night read cannot consume the repair's supply attempt
+    bot.time.timeOfDay = 2000
+    now += 11 * 60000
+    assert.equal(castleMod.menuFact(bot, ctx), command === 'castle tidy' ? 'clear' : 'fence-none')
+    now += 10 * 60000
+    assert.equal(castleMod.menuFact(bot, ctx), 'torch-batch')
+  })
+}

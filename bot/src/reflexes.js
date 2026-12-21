@@ -9,7 +9,8 @@ const { findCreeper, snapHostiles } = require('./perception')
 const body = require('./body')
 const metrics = require('./metrics')
 const fightMod = require('./behaviours/fight')
-const { issueGoal, isInside } = require('./behaviours/util')
+const { fullBlock } = require('./block-shape')
+const { issueGoal, clearGoal, isInside } = require('./behaviours/util')
 
 const origEquipGear = fightMod.equipGear
 fightMod.equipGear = function(bot) {
@@ -630,6 +631,36 @@ function endFleetFlee(ctx) {
   ctx.fleetFlee = null
 }
 
+// Only relax the expanded castle guard band for a verified sealed pocket.
+// A two-block ceiling prevents stepping onto a one-block wall. Any higher
+// ceiling, open shaft, partial block or unloaded boundary keeps the escape.
+function sealedBelow(bot, creeper, distance) {
+  const feet = bot.entity.position
+  const p = creeper.position
+  if (!(distance > CREEPER_FLEE_RANGE && distance <= CASTLE_CREEPER_RANGE &&
+        feet.y - p.y >= 6 && bot.entity.onGround === true) || entityVisible(bot, creeper) !== false) return false
+  try {
+    const start = p.floored()
+    const air = b => b?.name === 'air' || b?.name === 'cave_air'
+    const solid = b => b?.boundingBox === 'block' && fullBlock(b) && String(b.getProperties?.()?.waterlogged) !== 'true'
+    if (!solid(bot.blockAt(feet.floored().offset(0, -1, 0)))) return false
+    const queue = [start]
+    for (const q of queue) {
+      if (!solid(bot.blockAt(q.offset(0, -1, 0))) || !air(bot.blockAt(q)) ||
+          !air(bot.blockAt(q.offset(0, 1, 0))) || !solid(bot.blockAt(q.offset(0, 2, 0)))) return false
+      for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const next = q.offset(dx, 0, dz)
+        if (queue.some(cell => cell.equals(next))) continue
+        const wall = bot.blockAt(next)
+        if (solid(wall)) continue
+        if (!air(wall) || queue.length >= 8) return false
+        queue.push(next)
+      }
+    }
+    return true
+  } catch (_) { return false }
+}
+
 function fleeReflex(bot, ctx, state) {
   // rqdj: a creeper outside a closed house cannot reach us; running out is the danger.
   // inShelter alone is not enough (home.js sets it on the open-air night pillar
@@ -663,6 +694,15 @@ function fleeReflex(bot, ctx, state) {
   try { creeper = (state && state._snap) ? state._creeper : findCreeper(bot, range) } catch (_) { return false }
   let d
   try { d = creeper && bp.distanceTo(creeper.position) } catch (_) { return false }
+  const fleet = cc && ctx.work && !ctx.paused && !ctx.castle.parked && ctx.castle.fleetProject && process.env.BOT_BODY === 'baritone'
+  if (fleet && ctx.castle.phase === 'complete' && creeper && sealedBelow(bot, creeper, d)) {
+    // The snapshot only carries the nearest creeper. A second one in the
+    // widened guard band can still be on the surface.
+    const buried = creeper
+    creeper = findCreeper(bot, range, (e, dist) => e !== buried && !sealedBelow(bot, e, dist))
+    if (creeper) d = bp.distanceTo(creeper.position)
+    else if (ctx.fleetFlee?.goal && ctx.fleetFlee.goal === bot.pathfinder?.goal) clearGoal(bot, ctx)
+  }
   if (!creeper || d > range) {
     if (ctx.fleetFlee) endFleetFlee(ctx)
     ctx.fleeTargetId = null
@@ -693,7 +733,6 @@ function fleeReflex(bot, ctx, state) {
   const key = `flee:${creeper.id}`
   const p = creeper.position
   ctx.reflexTrigger = `threat=creeper tpos=${Math.round(p.x)},${Math.round(p.y)},${Math.round(p.z)} tdist=${d.toFixed(1)} visible=${entityVisible(bot, creeper)}`
-  const fleet = cc && ctx.work && !ctx.paused && !ctx.castle.parked && ctx.castle.fleetProject && process.env.BOT_BODY === 'baritone'
   if (ctx.fleetFlee && (!fleet || ctx.fleetFlee.key !== key)) endFleetFlee(ctx)
   const episode = fleet && (ctx.fleetFlee ||= { key })
   const owns = !!episode?.goal && episode.goal === bot.pathfinder?.goal
