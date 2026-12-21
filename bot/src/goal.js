@@ -2087,6 +2087,8 @@ function orderedWork(ctx) {
   return orderedFarmPending(ctx) ? { id: 'farmbuild', order: ctx.farmBuild } : null
 }
 
+function castleFactsKey(text) { return String(text).replace(/(^| )player=\S+/, '') }
+
 function failHolds(ctx, name, text, bot) {
   try {
     const sf = ctx && ctx.stepFail && ctx.stepFail[name]
@@ -2158,7 +2160,7 @@ function failHolds(ctx, name, text, bot) {
     // qxql.31b: player near/far flips every few seconds and never changes a
     // castle failure; keyed on it, the hold released/rearmed and flapped
     // castle<->rest (prod 21:46, castle=planks-batch both ways).
-    const same = (t) => (name === 'castle' ? String(t).replace(/(^| )player=\S+/, '') : t)
+    const same = (t) => (name === 'castle' ? castleFactsKey(t) : t)
     if (!sf || same(sf.text) !== same(text)) return false
     // qxql.31: a build-stall retires its cells and the word turns 'clear' (a
     // cell recovery is startable) in the very text the stall failed on; holding
@@ -3040,7 +3042,12 @@ function textForce(prev, facts, bot, ctx, status, text) {
     const k = textWord(ctx.goalText, 'known')
     if (k) seen = goalText({ ...facts, known: k }, ctx.home)
   }
-  if (seen === (typeof ctx.heldText === 'string' ? ctx.heldText : ctx.goalText)) return false
+  const held = typeof ctx.heldText === 'string' ? ctx.heldText : ctx.goalText
+  if (seen === held) return false
+  // A forced retry can still have a prior castle failure on file. A player
+  // crossing the visibility boundary alone must not reapply that hold.
+  if (prev === 'castle' && require('./behaviours/castle').batchPending(bot, ctx) &&
+      castleFactsKey(seen) === castleFactsKey(held)) return false
   const ownsPlan = ctx.stepPick?.step === prev && ctx.stepPick.source === 'task-plan' && facts.pinned === prev
   if (FORCES.some((f) => f.kind === 'word' && !(ownsPlan && ctx.llmOrder?.choose && f.name === 'castle-word') &&
       f.fires(prev, facts, ctx, status, bot, text))) return true

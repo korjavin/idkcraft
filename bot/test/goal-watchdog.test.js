@@ -1506,3 +1506,50 @@ describe('watchdog commit narration (vmzq.66, log-only)', () => {
     assert.match(parks[0], /^house parked at .*; say go work to resume — drop me some logs or say stop$/)
   })
 })
+
+describe('castle builder owns its bounded stall verdict (ekdm)', () => {
+  for (const release of ['settled', 'overdue']) {
+    it(`defers the 60s goal round without losing stall time: ${release}`, async () => {
+      const bot = makeBot()
+      const { ticker, ctx } = castleCtx(bot)
+      const { brain, calls } = answerBrain('castlefetch')
+      const start = 1_000_000_000_000
+      ctx.brain = brain
+      ctx.step = 'castle'
+      ctx.castleBuildFlight = true
+      bot._build = { name: 'castle@100,200', grownAt: start }
+      taskMod.taskTick(bot, ctx, start)
+      const t = advance(bot, ctx, start, 90)
+      await flush()
+      assert.equal(calls.length, 0, 'allow the bridge to report its 90s timeout')
+      if (release === 'settled') {
+        ctx.castleBuildFlight = false
+        bot._build = null
+      }
+      taskMod.taskTick(bot, ctx, t + (release === 'settled' ? 1000 : 6000))
+      await flush()
+      assert.equal(calls.length, 1, 'resume immediately on settlement or after one extra poll')
+      ticker.destroy()
+    })
+  }
+})
+
+it('a player flip alone cannot interrupt a live castle retry after a held stall', () => {
+  const bot = makeBot()
+  const { ticker, ctx } = castleCtx(bot)
+  ctx.step = 'castle'
+  ctx.castleBuildFlight = true
+  bot._build = { name: 'castle@100,200', grownAt: Date.now() }
+  const near = 'time=day castle=planks-batch player=near health=ok'
+  ctx.goalText = near
+  ctx.stepFail = { castle: { status: 'failed:build-stall', text: near } }
+  ctx.stepPick = { step: 'castle', source: 'task-plan', fsm: 'castle' }
+  const facts = { time: 'day', castle: 'planks-batch', health: 20, player: 'far' }
+  const far = near.replace('near', 'far')
+  const force = text => goal.textForce('castle', facts, bot, ctx, 'running', text)
+  assert.equal(force(far), false)
+  assert.equal(force(far.replace('health=ok', 'health=low')), true)
+  bot._build.preempted = true
+  assert.equal(force(far), true)
+  ticker.destroy()
+})

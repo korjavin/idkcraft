@@ -3070,6 +3070,7 @@ function maybeWatchdog(bot, ctx, kind, done, total, state, now) {
       // the bot keeps doing chosen work instead of resting.
       if (!rec || (rec.taskPark && !stallDecideOn())) return
     }
+    if (kind === 'castle' && require('./behaviours/castle').batchPending(bot, ctx, now)) return
     const wd = wdOf(state)
     if (wd.answer) {
       consumeWatchdog(bot, ctx, kind, done, total, state, wd, now)
