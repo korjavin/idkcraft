@@ -189,7 +189,7 @@ function findTarget(bot, followName) {
 // the current hostile, the mob beat pursuit (cave, glass, ravine) and the
 // brain must yield fight -> follow. Missing/older callers pass nothing and
 // every hostile reads reachable.
-function buildState(bot, target, lastTargetPos, fightGivenUpId = null) {
+function buildState(bot, target, lastTargetPos, fightGivenUpId = null, spent = null) {
   let distanceToPlayer = null
   let playerMoving = false
   let nextPos = null
@@ -230,7 +230,7 @@ function buildState(bot, target, lastTargetPos, fightGivenUpId = null) {
       if (snapDist === null || d < snapDist) { snapDist = d; snapName = name || 'mob' }
     }
     if (name === 'creeper' && entity.isValid !== false && d < creeperDist) { creeperDist = d; creeper = entity }
-    if (NO_CHASE.has(name)) continue
+    if (NO_CHASE.has(name) || entity.isValid === false || (spent != null && entity.id === spent)) continue
     const dPlayer = playerPos ? entity.position.distanceTo(playerPos) : Infinity
     if (!(d <= FIGHT_RANGE_BOT) && !(typeof dPlayer === 'number' && dPlayer <= FIGHT_RANGE_PLAYER)) continue
     if (hostileDistance === null || d < hostileDistance) {

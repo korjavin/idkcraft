@@ -125,7 +125,7 @@ function clock(bot, ctx, decision, now, prep, sample) {
   let idle = sample.idle
   const marks = progress(ctx)
   const standing = p && !liveOperation(bot, ctx)
-  const reason = standing && reasonClass(ctx.wait?.reason || prep?.reason ||
+  const reason = standing && reasonClass(decision.action === 'fight' ? 'fight' : ctx.wait?.reason || prep?.reason ||
     reasonFor(bot, ctx, decision, prep, now, orderOf(ctx)) || `undeclared-${decision.source}`)
   // h0lo.13: an owner come-home / go-castle order holding on arrival is a stay order.
   const ownerStay = ctx.comehome?.phase === 'hold' || ctx.gocastle?.phase === 'hold'

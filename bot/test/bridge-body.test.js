@@ -35,18 +35,34 @@ async function quiet(fn) {
 }
 
 describe('selectBody (BOT_BODY switch)', () => {
-  it('unset means mineflayer with no createBot override', () => {
-    const sel = selectBody({})
-    assert.equal(sel.name, 'mineflayer')
-    assert.ok(!('createBot' in sel), 'v1 keeps runOnce default factory')
-    assert.ok(!('bodyTag' in sel), 'v1 log line untouched')
-    assert.ok(!sel.fatal && !sel.idle)
+  it('defaults to the same bridge and idle rules as explicit baritone', () => {
+    for (const BOT_USERNAME of ['IdkBody', '', undefined]) {
+      assert.deepEqual(selectBody({ BOT_USERNAME }), selectBody({ BOT_USERNAME, BOT_BODY: 'baritone' }))
+    }
   })
 
-  it("'mineflayer' is explicit v1", () => {
-    const sel = selectBody({ BOT_BODY: 'mineflayer' })
-    assert.equal(sel.name, 'mineflayer')
-    assert.ok(!('createBot' in sel))
+  it('normalizes tick guards before bridge creation on every connection', async (t) => {
+    const prev = process.env.BOT_BODY
+    const seen = []
+    t.mock.method(bridge, 'createBot', () => {
+      seen.push(process.env.BOT_BODY)
+      throw new Error('test disconnect')
+    })
+    try {
+      delete process.env.BOT_BODY
+      await assert.rejects(runOnce({ username: 'IdkBody' }), /test disconnect/)
+      await assert.rejects(runOnce({ username: 'IdkBody' }), /test disconnect/)
+      process.env.BOT_BODY = 'mineflayer'
+      assert.throws(() => runOnce({ username: 'IdkBody' }), /BOT_BODY/)
+      assert.deepEqual(seen, ['baritone', 'baritone'])
+    } finally {
+      if (prev === undefined) delete process.env.BOT_BODY
+      else process.env.BOT_BODY = prev
+    }
+  })
+
+  it('rejects the obsolete mineflayer body before joining or idling', () => {
+    assert.match(selectBody({ BOT_BODY: 'mineflayer' }).fatal, /mineflayer/)
   })
 
   it('baritone with a name hands runOnce the bridge factory + tag', () => {
@@ -68,11 +84,8 @@ describe('selectBody (BOT_BODY switch)', () => {
     assert.equal(sel.fatal.includes('\n'), false)
   })
 
-  it('runArgsFor passes neither key for v1, both for v2 (revmux 01 core-3)', () => {
-    const v1 = runArgsFor(selectBody({}), { host: 'mc' })
-    assert.deepEqual(v1, { host: 'mc' })
-    assert.ok(!('createBot' in v1) && !('bodyTag' in v1))
-    const v2 = runArgsFor(selectBody({ BOT_BODY: 'baritone', BOT_USERNAME: 'IdkBody' }), { host: 'mc' })
+  it('runArgsFor passes the bridge and tag by default', () => {
+    const v2 = runArgsFor(selectBody({ BOT_USERNAME: 'IdkBody' }), { host: 'mc' })
     assert.equal(v2.host, 'mc')
     assert.equal(v2.createBot, bridge.createBot)
     assert.equal(v2.bodyTag, ' body=baritone')
@@ -91,7 +104,7 @@ describe('runOnce bodyTag (spawned-as line)', () => {
     bot.spawnPoint = { x: 0, y: 64, z: 0 }
     bot.registry = require('minecraft-data')('1.21.1')
     bot.pathfinder = { isMoving: () => false, stop: () => {}, setGoal: () => {}, setMovements: () => {} }
-    bot.loadPlugin = () => {}
+
     bot.quit = () => {}
     bot.chat = () => {}
     return bot
@@ -189,7 +202,7 @@ describe('createBot lifecycle on FakeTransport', () => {
       assert.equal(bot.registry && bot.registry.version && bot.registry.version.minecraftVersion, '26.1')
       assert.deepEqual([bot.entity.position.x, bot.entity.position.y, bot.entity.position.z], [0, 64, 0])
       assert.equal(typeof bot.loadPlugin, 'function')
-      bot.loadPlugin() // runOnce calls this on every body: must not throw
+      bot.loadPlugin() // adapter compatibility
       const endP = once(bot, 'end')
       bot.quit('test done')
       const [reason] = await endP
@@ -503,6 +516,22 @@ describe('main() wiring (child process)', () => {
     })
     assert.equal(code, 1)
     assert.ok(stderr.includes('unknown BOT_BODY=bogus'), `stderr was: ${stderr.slice(0, 200)}`)
+  })
+
+  it('unset BOT_BODY enables keyed work choices before the first connection', async () => {
+    const child = spawn(process.execPath, [INDEX], {
+      env: { BOT_USERNAME: 'IdkBody', TYPESAFE_API_KEY: 'test', MC_HOST: 'localhost', MC_PORT: '1', METRICS_PORT: '0' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    try {
+      let out = ''
+      child.stdout.on('data', (d) => { out += String(d) })
+      const deadline = Date.now() + 15000
+      while (!out.includes('workChoice=') && child.exitCode === null && Date.now() < deadline) await sleep(100)
+      assert.match(out, /workChoice=jev/)
+    } finally {
+      child.kill('SIGKILL')
+    }
   })
 
   it('baritone with an empty name logs v2 idle once and stays up', async () => {

@@ -106,3 +106,17 @@ test('pauses outside the captured dimension or world height and caps oversized b
   assert.equal(batch.next, 32)
   assert.equal(reads.length, 32)
 })
+
+test('skip only live empty sections and see new high blocks on rescan', () => {
+  const { bot, cells, reads } = world()
+  const chunk = new (require('prismarine-chunk')('1.21.4'))({ minY: -64, worldHeight: 384 })
+  bot.world = { getColumn: () => chunk }
+  const job = createJob(bot, { x: 1, y: 64, z: 1 }, 1)
+  chunk.setBlockStateId({ x: 0, y: 70, z: 0 }, 1)
+  cells.set('0,70,0', { name: 'stone' })
+  assert.equal(scanBatch(bot, job, 0, 1).columns[0].blocks.length, 1)
+  assert.equal(reads[0][1], 79)
+  chunk.setBlockStateId({ x: 0, y: 319, z: 0 }, 1)
+  cells.set('0,319,0', { name: 'stone' })
+  assert.equal(scanBatch(bot, job, 0, 1).columns[0].blocks.length, 2)
+})
