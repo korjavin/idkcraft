@@ -5691,6 +5691,17 @@ function castleSame(want, have) {
   return false
 }
 const BATCH_OFF_MS = 10 * 60 * 1000 // per-cell spell after a builder stall
+// A competing step invalidates the batch generation and loses the bridge's
+// stall verdict. Leave one poll after the last growth deadline, even when
+// the bridge sends no path diagnostics. A stale flight cannot hold forever.
+function batchPending(bot, ctx, now = Date.now()) {
+  const build = bot._build
+  if (ctx.step !== 'castle' || !ctx.castleBuildFlight || !build || build.preempted) return false
+  const { STALL_MS, WATCH_MS } = require('../bridge/build')
+  const age = now - build.grownAt
+  return age >= 0 && age <= STALL_MS + WATCH_MS
+}
+
 function castleBuilderBatch(bot, ctx, st, c) {
   if (st.fleetProject) return false
   if (ctx.castleBuildFlight) return true
@@ -6878,6 +6889,7 @@ module.exports.noteDecorSource = noteDecorSource
 module.exports.placeFaced = placeFaced // g0z.50: the g0z.47 stairs reuse the faced placement
 module.exports.placeStairs = placeStairs
 module.exports.done = done
+module.exports.batchPending = batchPending
 module.exports.castleBuilderCells = castleBuilderCells
 module.exports.castleBuilderBatch = castleBuilderBatch
 module.exports.CASTLE_BUILDER_KINDS = CASTLE_BUILDER_KINDS
