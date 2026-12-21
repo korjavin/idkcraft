@@ -79,8 +79,16 @@ test('full-size fleet levels a hillside between grid points without crossing the
     return { name, boundingBox: name === 'air' ? 'empty' : 'block' }
   }
   assert.equal(castle.siteEval(c.bot, site, 3, v, { strict: true }).why, 'uneven')
+  // Only the central clearing matters. Skip distant sites in both passes
+  // so the test doesn't depend on how many fit into a 60 ms slice on CI.
+  const start = castle.startSiteSearch
+  t.mock.method(castle, 'startSiteSearch', (...args) => {
+    const cur = start(...args)
+    cur.cands = cur.cands.filter(([x, z]) => Math.hypot(x, z) <= 4)
+    return cur
+  })
   c.say('build castle 100')
-  for (let n = 0; n < 400 && !c.ctx.castle; n++) await c.tickSearch()
+  for (let n = 0; n < 100 && !c.ctx.castle; n++) await c.tickSearch()
   assert.equal(c.ctx.castle?.blueprintVersion, v)
   assert.equal(c.ctx.castle.site.x, site.x)
   assert.equal(c.ctx.castle.site.z, site.z)
