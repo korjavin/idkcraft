@@ -952,11 +952,11 @@ function adoptCastle(bot, ticker, ctx, playerName, cmd, shared) {
   const speaker = worker.players(bot)[playerName]?.entity
   const pos = speaker?.position
   const hint = 'stand two blocks outside the entrance facing the gate at entrance level'
-  if (![pos?.x, pos?.y, pos?.z, speaker?.yaw].every(Number.isFinite)) return `I can't see your position and direction — ${hint}`
+  if (![pos?.x, pos?.y, pos?.z, speaker?.yaw].every(Number.isFinite)) return `bring me within sight, then ${hint}`
   const { site, rot } = castleSite(pos, speaker.yaw, v)
   const same = a => a?.site && a.blueprintVersion === v && a.rot === rot &&
     a.site.x === site.x && a.site.y === site.y && a.site.z === site.z
-  if (ctx.pendingSearch || ctx.fleetCastleAway || ctx.castleShelf) return 'another castle order is pending or unavailable'
+  if (ctx.pendingSearch || ctx.fleetCastleAway || ctx.castleShelf) return 'another project is reserved — say castle to check its status before adopting'
   if (ctx.castle) {
     if (same(ctx.castle) && ctx.castle.phase === 'complete' && (!ctx.castle.fleetProject || fleet.isCurrent(bot, ctx.castle))) return `already tracking castle at ${at(site)}`
     return 'already tracking another project — check castle first'
@@ -968,16 +968,16 @@ function adoptCastle(bot, ticker, ctx, playerName, cmd, shared) {
     const ticket = shared && fleet.begin(bot)
     if (ticket && Date.now() - (fleet.lastSearch(bot, ticket) || 0) < FLEET_WAIT_MS) return 'fleet castle search in progress'
     const result = require('./castle-adopt').matchCastle(bot, anchor)
-    if (!result.ok) return `castle check failed (${result.reason}) — ${hint}, check scale and load the whole site`
+    if (!result.ok) return `castle check: ${result.reason} — ${hint}, check scale and load the whole site`
     if (ticket) {
       anchor = fleet.publish(bot, ticket, anchor)
       if (!anchor.adopted || !same(anchor) || !fleet.isCurrent(bot, anchor)) return 'fleet project changed or conflicts — check castle first'
     }
     const savedCastle = ticker.setCastle({ ...anchor, phase: 'complete', parked: true, blocked: {} })
-    if (savedCastle === false) return 'castle parked in memory only — save failed, check storage'
+    if (savedCastle === false) return 'castle parked in memory only — check storage before restarting'
     return `adopted castle at ${at(site)}, growth ${n}%, structural mismatches ${result.total - result.matched}. Parked — say castle repair or castle go`
   } catch (_) {
-    return 'castle storage or world unavailable — retry castle adopt'
+    return 'check the current world and castle storage, then retry castle adopt'
   }
 }
 
