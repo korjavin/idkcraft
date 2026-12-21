@@ -3177,7 +3177,7 @@ test('broadcast adoption shares a verified parked castle, survives restart and n
   assert.equal(fleet.isCurrent(b.bot, b.ctx.castle), false)
 })
 
-test('adoption respects owner and address, visibility, scale, home and search guards', t => {
+test('adoption respects owner and address, visibility, scale and search guards', t => {
   const { client, dir } = setup(t)
   const a = client(names[0])
   a.say('castle adopt')
@@ -3195,14 +3195,30 @@ test('adoption respects owner and address, visibility, scale, home and search gu
   a.say('castle adopt')
   assert.ok(a.ctx.pendingSearch)
   delete a.ctx.pendingSearch
-  a.ctx.home = { site: { x: -5, y: 64, z: 0 } }
-  a.say('castle adopt')
-  delete a.ctx.home
   assert.ok(!a.ctx.castle)
   assert.deepEqual(fs.readdirSync(dir), [])
   a.say(names[0] + ': castle adopt')
   assert.ok(a.ctx.castle?.parked && !a.ctx.castle.fleetId)
   assert.equal(fleet.read(a.bot, fleet.begin(a.bot)), null)
+})
+
+test('castle adopt 100 checks real blocks despite overlapping home records', t => {
+  const { client } = setup(t)
+  const a = client(names[0])
+  const v = blueprint.scaledVersion(blueprint.BLUEPRINT_VERSION, 100)
+  const speaker = a.bot.players[owner].entity
+  const { site } = require('../src/chat').castleSite(speaker.position, speaker.yaw, v)
+  const home = { site }
+  a.ctx.home = home
+  t.mock.method(require('../src/memory'), 'personalSites', () => ({ homes: [home] }))
+  a.say('castle adopt 100')
+  assert.match(a.bot.chats.at(-1), /castle check: landmarks/)
+  assert.ok(!a.ctx.castle)
+  gateFixture(a, v)
+  a.say('castle adopt 100')
+  assert.ok(a.ctx.castle?.parked && a.ctx.castle.fleetId)
+  assert.equal(a.ctx.home, home)
+  assert.deepEqual(a.bot.placed, [])
 })
 
 test('a different winning proposal or a retired ticket prevents adoption', t => {
