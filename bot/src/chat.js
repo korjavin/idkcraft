@@ -1370,6 +1370,7 @@ function castleChat(bot, ticker, playerName, cmd, broadcast) {
     return `castle: ${dmg ? dmg.line : 'walls intact'}${extra}; repairing${wood}${dry}`
   }
   if (cmd === 'castle stop') {
+    castleMod.manualTidy(st, false)
     st.parked = true
     // Owner takes over (vmzq.3): drop any L2 episode with it, or the
     // auto-resume timer would unpark an owner-stopped castle.
@@ -1381,6 +1382,7 @@ function castleChat(bot, ticker, playerName, cmd, broadcast) {
     return 'castle parked — say castle go to resume'
   }
   if (cmd === 'castle go') {
+    castleMod.manualTidy(st, false)
     // Owner resume (vmzq.3): clears the L2 episode (plus any house one —
     // the owner spoke) with the parked flag; the clock resets via work().
     try { taskMod.clearTaskParks(ctx) } catch (_) { /* resume best-effort */ }
@@ -1398,6 +1400,7 @@ function castleChat(bot, ticker, playerName, cmd, broadcast) {
     try { taskMod.clearTaskParks(ctx) } catch (_) { /* resume best-effort */ }
     st.parked = false
     st.visitedAt = 0
+    castleMod.manualTidy(st, true)
     ctx.tidyLegMs = 0 // revmux 03: a forced trip gets the full TIDY_TRIP_MS
     castleMod.clearRepairYield(ctx) // h0lo.88: the order overrides the repair yield, as castle repair does
     ticker.saveMemory()

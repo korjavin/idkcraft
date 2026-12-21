@@ -111,3 +111,57 @@ describe('castle upkeep on a tall castle', () => {
     assert.equal(castle.nextLitter(st, [cell, next], now, bot, ctx).idx, next.idx, 'the sweep moves on, no re-open')
   }))
 })
+
+describe('explicit castle tidy with a distant torch repair (2pg9)', () => {
+  for (const mode of ['local', 'walk', 'floor', 'player', 'automatic', 'expired', 'stopped']) {
+    it(`keeps the existing dig protections and trip limit: ${mode}`, async t => {
+      const { createTicker, handleChat } = require('../src/index')
+      const cells = painted()
+      const x = SITE.x + 6, y = SITE.y, z = SITE.z + 10
+      const torch = blueprint.absPlan(SITE, 0, V).cells.find(c =>
+        c.kind === 'torch' && Math.hypot(c.x - x, c.z - z) > 10)
+      cells.set(key(torch.x, torch.y, torch.z), 'air')
+      if (mode === 'floor') cells.set(key(x, y - 1, z), 'air')
+      else cells.set(key(x, y, z), 'dirt')
+      const bot = worldBot(cells, { x: x - (mode === 'walk' ? 5.5 : 0.5), y, z: z + 0.5 })
+      bot.inventory.items = () => [{ name: 'torch', count: 64 }, { name: 'dirt', count: 64 }]
+      bot.placeBlock = async (ref, face) => {
+        const p = ref.position.plus(face)
+        cells.set(key(p.x, p.y, p.z), 'dirt')
+      }
+      const dug = []
+      bot.dig = async b => {
+        dug.push(b.position)
+        cells.set(key(b.position.x, b.position.y, b.position.z), 'air')
+      }
+      const ticker = createTicker({ bot, brain: null })
+      t.after(() => ticker.destroy())
+      const ctx = bot._tickerCtx
+      ctx.castle = own({ visitedAt: 1 })
+      let now = Date.now()
+      t.mock.method(Date, 'now', () => now)
+      if (mode !== 'automatic') handleChat(bot, ticker, 'Steve', 'castle tidy')
+      if (mode === 'stopped') {
+        handleChat(bot, ticker, 'Steve', 'castle stop')
+        handleChat(bot, ticker, 'Steve', 'castle go')
+      }
+      if (mode === 'expired') now += 11 * 60000
+      if (mode === 'player') bot.players.Steve = { username: 'Steve', entity: { position: new Vec3(x, y, z) } }
+      assert.equal(castle.menuFact(bot, ctx), 'torch-batch')
+      castle(bot, ctx)
+      await tick()
+      assert.deepEqual(dug, mode === 'local' ? [new Vec3(x, y, z)] : [])
+      if (mode === 'walk') {
+        assert.equal(ctx.castleGoalIdx, ctx.castleUpkeep.idx)
+        assert.deepEqual([ctx.castleUpkeep.x, ctx.castleUpkeep.z], [x, z])
+        return
+      }
+      if (mode === 'floor') assert.equal(cells.get(key(x, y - 1, z)), 'dirt')
+      if (mode === 'local' || mode === 'floor') {
+        castle(bot, ctx)
+        await tick()
+      }
+      assert.equal(ctx.castleGoalIdx, torch.idx, 'torch repair resumes once no local sweep is available')
+    })
+  }
+})

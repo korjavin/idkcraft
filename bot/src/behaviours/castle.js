@@ -3337,6 +3337,14 @@ const TIDY_VISIT_DIST = 64
 // ponytail: a flat 10-min cap on the walk back (230 blocks walk in ~2);
 // make it distance-scaled if a castle ever sits a far-leg away.
 const TIDY_TRIP_MS = 10 * 60 * 1000
+// Manual tidy is a local scheduling preference for this visit only.
+// Never persist the request or carry it over to another project.
+const manualTidyUntil = new WeakMap()
+function manualTidy(st, active) {
+  if (active) manualTidyUntil.set(st, Date.now() + TIDY_TRIP_MS)
+  else manualTidyUntil.delete(st)
+}
+
 function tidyMs() {
   const raw = process.env.CASTLE_TIDY_MS
   const v = raw ? Number(raw) : NaN
@@ -6404,7 +6412,31 @@ function workIndependentStructure(bot, ctx, st, local, now) {
   placeCell(bot, ctx, st, c, item, now, allowed, local)
 }
 
+// Keep short approaches local. A torch already nearby yields only to
+// work from this stance. Recheck cached cells before redirecting the walk.
+const TIDY_LOCAL_RADIUS = 8
+function localTidy(bot, ctx, st, torch, now) {
+  const bp = bodyPos(bot)
+  if (!bp || inReach(bot, torch) || !siteLoaded(bot, st)) return null
+  const nearby = c => Math.hypot(bp.x - c.x - 0.5, bp.y + 1.6 - c.y - 0.5, bp.z - c.z - 0.5) <= TIDY_LOCAL_RADIUS
+  const local = nearby(torch) ? c => inReach(bot, c) : nearby
+  const lit = nextLitter(st, litterTargets(bot, ctx, st, now).filter(local), now, bot, ctx)
+  // Select bottom-up before applying the radius so a deep column stays intact.
+  const fill = fillItem(bot, ctx) && nextFill(st, fillTargets(bot, ctx, st, now), now, bot, ctx)
+  const { w, d } = blueprint.siteDimensions(st.rot | 0, st.blueprintVersion)
+  return pickUpkeep(bot, ctx,
+    lit && isLitter(bot, ctx, st, lit.x, lit.y, lit.z, w, d) ? lit : null,
+    fill && local(fill) && AIR.has(nameAt(bot, fill)) ? fill : null)
+}
+
 function work(bot, ctx, st, c, now, status) {
+  if (c.kind === 'torch' && st.phase === 'complete' && now < manualTidyUntil.get(st)) {
+    const local = localTidy(bot, ctx, st, c, now)
+    if (local) {
+      upkeepRate(ctx, inReach(bot, local) ? 'work' : 'walk', now)
+      return work(bot, ctx, st, local, now, local.prep === 'fill' ? 'filling a floor hole' : 'clearing scaffold')
+    }
+  }
   if (placementDeferred(bot, c)) { stepFailed(ctx, 'blocked'); return }
   if (st.fleetProject && done(bot, c)) return
   if (upkeepDone(bot, ctx, st, now, c)) return
@@ -6906,6 +6938,7 @@ module.exports.batchOf = batchOf
 module.exports.entrance = entrance
 module.exports.SITE_WALK_DIST = SITE_WALK_DIST
 module.exports.siteLoaded = siteLoaded
+module.exports.manualTidy = manualTidy
 module.exports.tidyDue = tidyDue
 module.exports.nearSite = nearSite
 module.exports.tidyMs = tidyMs
