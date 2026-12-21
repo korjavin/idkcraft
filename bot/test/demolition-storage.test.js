@@ -143,3 +143,54 @@ test('a chest the walk cannot reach is dropped for a while after one failed walk
   await run()
   assert.ok(walks.includes(String(p)))
 })
+
+test('a rejected transfer preserves cargo and the next retry avoids both lids', async () => {
+  const { bot, items, p, put, opened } = fixture()
+  const pair = p.offset(1, 0, 0), other = p.offset(0, 0, -3)
+  for (const q of [p, pair, other]) put(q, 'chest')
+  bot.blockAt(p).fail = true
+  const avoid = new Map()
+  const retry = () => unload(bot, {}, bot.game, items[0], { active: () => true, avoid, move: async () => false })
+  assert.equal((await retry()).reason, 'deposit-failed')
+  assert.equal(items[0].count, 10)
+  assert.deepEqual(opened, [p])
+  assert.deepEqual(await retry(), { deposited: 10, position: other })
+  assert.deepEqual(opened, [p, other])
+})
+
+test('an elevated strip uses a supported ring ledge when the original floor is unreachable', async () => {
+  const { bot, items } = fixture()
+  bot.entity.position = new Vec3(-2, 16, 0)
+  items.push({ name: 'chest', count: 1, type: 2 })
+  const lookup = bot.blockAt
+  bot.blockAt = p => p.y === 15 && p.x >= 3
+    ? { position: p, name: 'stone', boundingBox: 'block' } : lookup(p)
+  const walks = []
+  const result = await unload(bot, {}, bot.game, items[0], {
+    active: () => true,
+    move: async p => {
+      walks.push(p)
+      if (p.y !== 16) return false
+      bot.entity.position = p
+      return true
+    },
+  })
+  assert.deepEqual(walks, [new Vec3(3, 16, 0)])
+  assert.equal(result.deposited, 10)
+  assert.equal(result.position.y, 16)
+})
+
+test('after a yielded walk the bot does not turn back to the full chest', async () => {
+  const { bot, items, p, put, opened } = fixture()
+  const next = new Vec3(12, 1, 0)
+  put(p, 'chest')
+  put(next, 'chest')
+  bot.blockAt(p).slots = { type: 1, count: 64 }
+  const avoid = new Map()
+  const run = move => unload(bot, {}, bot.game, items[0], { active: () => true, avoid, move })
+  await assert.rejects(run(async () => { throw Error('walking') }), /walking/)
+  bot.entity.position = new Vec3(7, 1, 0)
+  const result = await run(async q => { assert.deepEqual(q, next); bot.entity.position = q })
+  assert.equal(result.deposited, 10)
+  assert.deepEqual(opened, [p, next])
+})

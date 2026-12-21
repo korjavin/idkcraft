@@ -46,6 +46,10 @@ async function unload(bot, ctx, job, item, { active, move, known = () => [], avo
   }
   const count = () => bot.inventory.items().reduce((n, i) => n + (i.type === item.type &&
     (i.metadata ?? null) === (item.metadata ?? null) ? i.count : 0), 0)
+  // A walk failure can be ignored once close. A rejected transfer cannot:
+  // let the next retry choose another chest even when still standing here.
+  const depositKey = p => 'deposit:' + p
+  const capacityKey = p => 'capacity:' + item.type + ':' + p
   async function deposit(position) {
     const valid = () => live() && near(position) && clearChest(bot, job, position)
     if (!valid()) return null
@@ -61,9 +65,20 @@ async function unload(bot, ctx, job, item, { active, move, known = () => [], avo
         await field.restoreStorageCursor(bot, window, -1)
       }
     }, position, valid)
-    if (!requested) return null
+    if (!requested) {
+      // Navigation can yield between candidates. Don't turn back to the
+      // same full or unavailable window on every tick of the next walk.
+      if (live()) avoid.set(capacityKey(position), Date.now() + AVOID_MS)
+      return null
+    }
     const deposited = before - count()
-    return deposited > 0 && deposited <= requested ? { deposited, position } : failed('deposit-failed')
+    if (deposited > 0 && deposited <= requested) return { deposited, position }
+    // Never replay an ambiguous transfer in this call. Include a possible
+    // second half so the same window isn't retried through the other lid.
+    for (const q of [position, ...SIDES.map(([x, z]) => position.offset(x, 0, z))]) {
+      if (bot.blockAt(q)?.name === 'chest') avoid.set(depositKey(q), Date.now() + AVOID_MS)
+    }
+    return failed('deposit-failed')
   }
 
   if (!live()) return failed('cancelled')
@@ -78,7 +93,7 @@ async function unload(bot, ctx, job, item, { active, move, known = () => [], avo
   async function chests(lo, hi) {
     for (const p of all.filter(p => !external(job, p, lo) && clearChest(bot, job, p, hi))) {
       if (!live()) return failed('cancelled')
-      if (!await reach(p)) continue
+      if (avoided(depositKey(p)) || avoided(capacityKey(p)) || !await reach(p)) continue
       const result = await deposit(p)
       if (result) return result
     }
@@ -122,8 +137,19 @@ async function unload(bot, ctx, job, item, { active, move, known = () => [], avo
   if (!live()) return failed('cancelled')
   const x = Math.max(job.minX, Math.min(job.maxX, Math.floor(bot.entity.position.x)))
   const z = Math.max(job.minZ, Math.min(job.maxZ, Math.floor(bot.entity.position.z)))
+  // The cut floor can be buried or over a void outside the site. Keep
+  // one walk per side, preferring confirmed support close to our elevation.
+  function edgeTarget(x, z) {
+    const floor = new Vec3(x, job.minY, z)
+    const here = Math.floor(bot.entity.position.y)
+    for (const y of [here, here - 1, here + 1, job.minY]) {
+      const p = new Vec3(x, y, z)
+      if (field.storageSupport(bot, ctx, p)) return p
+    }
+    return floor
+  }
   const edges = [[job.minX - 1, z], [job.maxX + 1, z], [x, job.minZ - 1], [x, job.maxZ + 1]]
-    .map(([x, z]) => new Vec3(x, job.minY, z)).sort((a, b) => distance(a) - distance(b))
+    .map(([x, z]) => edgeTarget(x, z)).sort((a, b) => distance(a) - distance(b))
   for (const edge of edges) {
     if (await reach(edge) && (p = spot())) break
   }

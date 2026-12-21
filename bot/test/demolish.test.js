@@ -401,3 +401,32 @@ test('demolish 25 digs a reachable block within three ticks while scanning conti
   assert.deepEqual(dug.map(String), ['(1, 2, 0)'])
   assert.notEqual(ctx.demolish.next, null)
 })
+
+test('sweep retries a rejected deposit once with fresh surplus and a different chest', async () => {
+  for (const mode of ['failed', 'late', 'partial']) {
+    const { bot, ctx, items, put, run } = fixture()
+    bot.registry = { blocksByName: { chest: { id: 2 } } }
+    const chests = [2, -2, 3].map(x => new Vec3(x, 1, 0))
+    for (const p of chests) put(p.x, p.y, 'chest')
+    bot.findBlocks = () => chests
+    const cargo = { name: 'stone', type: 1, count: 2, stackSize: 64 }
+    items.push(cargo)
+    ctx.demolish = start(bot, ctx.demolish.area)
+    ctx.demolish.sweep = true
+    cargo.count += 5
+    const attempts = []
+    bot.openChest = async b => ({ inventoryStart: 1, slots: [null], close() {},
+      deposit(type, meta, n) {
+        attempts.push([b.position.x, n])
+        if (attempts.length > 1 && mode === 'partial') cargo.count -= n
+      } })
+    await run()
+    if (mode === 'late') cargo.count -= 5
+    if (mode === 'partial') cargo.count -= 3
+    let result
+    for (let i = 0; i < 4 && !result; i++) result = await run()
+    assert.equal(result.reason, mode === 'failed' ? 'deposit-failed' : 'done')
+    assert.deepEqual(attempts, mode === 'late' ? [[2, 5]] : [[2, 5], [-2, mode === 'failed' ? 5 : 2]])
+    assert.equal(cargo.count, mode === 'failed' ? 7 : 2)
+  }
+})
