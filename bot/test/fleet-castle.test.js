@@ -3181,7 +3181,7 @@ test('adoption respects owner and address, visibility, scale, home and search gu
   const { client, dir } = setup(t)
   const a = client(names[0])
   a.say('castle adopt')
-  assert.match(a.bot.chats.at(-1), /check failed/)
+  assert.match(a.bot.chats.at(-1), /castle check: landmarks.*stand two blocks outside/)
   gateFixture(a, blueprint.BLUEPRINT_VERSION)
   a.say('castle adopt', 'Visitor')
   a.say(names[1] + ': castle adopt')
