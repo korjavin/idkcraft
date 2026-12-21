@@ -138,7 +138,7 @@ test('a block under the feet over a drop is left for later, not the end of the s
 test('demolish 25: the bot walks to a top before the scan pass ends', async () => {
   const { bot, ctx, put, run } = fixture()
   ctx.demolish = start(bot, createJob(bot, bot.entity.position, 25))
-  put(-25, 5, 'stone') // the first scan batch
+  put(-25, 5, 'stone') // the strip sweep after nearby columns
   bot.pathfinder.isMoving = () => true
   for (let i = 0; i < 3; i++) await run()
   assert.notEqual(ctx.demolish.next, null) // the pass is still running
@@ -391,4 +391,13 @@ test('a missing tool the pack covers is crafted in place, not through the chest 
     assert.deepEqual(calls, [['stone_pickaxe,wooden_pickaxe', true]])
     assert.deepEqual(dug.map(String), ['(0, 2, 0)'])
   } finally { acquireMod.acquire = realAcquire }
+})
+
+test('demolish 25 digs a reachable block within three ticks while scanning continues', async () => {
+  const { bot, ctx, put, dug, run } = fixture()
+  ctx.demolish = start(bot, createJob(bot, bot.entity.position, 25))
+  put(1, 2, 'stone')
+  for (let i = 0; i < 3 && !dug.length; i++) await run()
+  assert.deepEqual(dug.map(String), ['(1, 2, 0)'])
+  assert.notEqual(ctx.demolish.next, null)
 })

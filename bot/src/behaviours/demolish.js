@@ -3,7 +3,7 @@
 const Vec3 = require('vec3')
 const { goals } = require('mineflayer-pathfinder')
 const { claimBody } = require('../body')
-const { scanBatch } = require('../demolition')
+const { scanBatch, scanOrder } = require('../demolition')
 const { evacuate, isContainer } = require('../demolition-evacuation')
 const { unload } = require('../demolition-storage')
 const { freeSlots } = require('../loot')
@@ -362,7 +362,9 @@ async function tick(bot, ctx) {
     // the highest top scanned so far (d6gd: no standing through a big pass).
     if (job.next === null && !job.queue.length) job.next = 0
     if (job.next !== null) {
-      const batch = scanBatch(bot, area, job.next)
+      // Swarm reassignment can replace the strip between passes.
+      if (job.next === 0) job.order = scanOrder(area, bot.entity.position)
+      const batch = scanBatch(bot, area, job.next, undefined, job.order)
       for (const column of batch.columns) {
         if (!column.blocks) return finish(column.reason)
         enqueue(column)

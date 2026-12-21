@@ -41,7 +41,14 @@ function scanColumn(bot, job, index, width) {
   }
 
   const blocks = []
-  for (let y = job.maxY; y >= job.minY; y--) {
+  // The bridge updates prismarine sections on every block change. Only
+  // skip confirmed empty sections, never infer a ceiling from nearby builds.
+  const chunk = bot.world?.getColumn?.(x >> 4, z >> 4)
+  let top = job.maxY
+  if (chunk?.minY === bot.game.minY && chunk.worldHeight === bot.game.height) {
+    while (top >= job.minY && chunk.sections?.[(top - chunk.minY) >> 4]?.isEmpty?.()) top -= 16
+  }
+  for (let y = top; y >= job.minY; y--) {
     const position = new Vec3(x, y, z)
     const block = bot.blockAt(position, false)
     if (!block?.name) return { ...column, status: 'pending', reason: 'unknown-block' }
@@ -56,7 +63,7 @@ function scanColumn(bot, job, index, width) {
 // Each column is a live snapshot, ordered from highest to lowest. A pending
 // column has no usable snapshot. Retry its index with a one-column batch.
 // Executors must re-read a target before acting on a snapshot.
-function scanBatch(bot, job, start = 0, limit = MAX_BATCH_COLUMNS) {
+function scanBatch(bot, job, start = 0, limit = MAX_BATCH_COLUMNS, order) {
   const width = 2 * job.radius + 1
   const count = width * (job.maxX - job.minX + 1)
   if (!Number.isInteger(start) || start < 0 || start > count ||
@@ -64,8 +71,25 @@ function scanBatch(bot, job, start = 0, limit = MAX_BATCH_COLUMNS) {
 
   const end = Math.min(count, start + Math.min(limit, MAX_BATCH_COLUMNS))
   const columns = []
-  for (let index = start; index < end; index++) columns.push(scanColumn(bot, job, index, width))
+  for (let index = start; index < end; index++) columns.push(scanColumn(bot, job, order?.[index] ?? index, width))
   return { jobId: job.id, columns, next: end < count ? end : null }
 }
 
-module.exports = { createJob, scanBatch }
+// Start with reachable columns, then resume the strip sweep. Keep physical
+// indices unchanged for single-column rescans after a dig.
+function scanOrder(area, position) {
+  const width = 2 * area.radius + 1
+  const count = width * (area.maxX - area.minX + 1)
+  if (count <= 3 * MAX_BATCH_COLUMNS) return
+  const dx = Math.floor(position.x) - area.minX
+  const dz = Math.floor(position.z) - area.minZ
+  const distance = i => (Math.floor(i / width) - dx) ** 2 + (i % width - dz) ** 2
+  const near = [], rest = []
+  for (let i = 0; i < count; i++) {
+    if (distance(i) <= 16) near.push(i)
+    else rest.push(i)
+  }
+  return near.sort((a, b) => distance(a) - distance(b)).concat(rest)
+}
+
+module.exports = { createJob, scanBatch, scanOrder }
