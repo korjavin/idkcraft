@@ -963,8 +963,7 @@ function adoptCastle(bot, ticker, ctx, playerName, cmd, shared) {
   }
   let anchor = { site, rot, blueprintVersion: v, adopted: true }
   try {
-    const saved = memory.personalSites(bot, true)
-    if ([ctx.home, ...saved.homes].some(h => !same(h?.castle) && overlapsHome(h, site, rot, v))) return 'castle overlaps a house'
+    // Adoption verifies existing blocks. Only new construction needs a clear house footprint.
     const ticket = shared && fleet.begin(bot)
     if (ticket && Date.now() - (fleet.lastSearch(bot, ticket) || 0) < FLEET_WAIT_MS) return 'fleet castle search in progress'
     const result = require('./castle-adopt').matchCastle(bot, anchor)
