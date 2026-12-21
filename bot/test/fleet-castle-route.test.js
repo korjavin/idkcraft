@@ -521,3 +521,57 @@ test('fleet splits a single damaged fence side, keeps a dry route and releases i
   world.set('9,65,26', 'oak_fence')
   assert.equal(pick(), null)
 })
+
+test('a silent hostile cluster veto yields the repair walk without reissuing or blaming the fence', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 100000 })
+  const { bot, ctx, st, tick, world, dig, place } = await repairFixture(t)
+  const danger = require('../src/danger')
+  world.set('4,62,4', 'air')
+  bot.entity.isInWater = false
+  bot.entity.position = new Vec3(4.5, 64, 26.5)
+  const area = danger.noteCluster(bot, ctx, 4, Date.now(), true)
+  bot.entity.position = new Vec3(4.5, 64, 4.5)
+  const submit = t.mock.method(bot.pathfinder, 'setGoal')
+  tick()
+  await settle()
+  assert.equal(bot.pathfinder.goal, null)
+  assert.equal(ctx.lastPathStatus, 'none')
+  assert.equal(bot.pathfinder.isMoving(), false)
+  assert.equal(castle.menuFact(bot, ctx), 'done')
+  for (let i = 0; i < 10; i++) { t.mock.timers.tick(1000); tick() }
+  assert.equal(submit.mock.calls.filter(call => call.arguments[0]).length, 1)
+  assert.deepEqual(st.blocked, {})
+  assert.equal(dig.mock.callCount(), 0)
+  assert.equal(place.mock.callCount(), 0)
+  t.mock.timers.tick(area.until - Date.now() + 1)
+  tick()
+  await settle()
+  assert.equal(bot.pathfinder.goal.tidyWalk, true)
+})
+
+test('manual repair walks to a safe post while a closer gap is under a hostile cluster hold', async t => {
+  const { bot, ctx, st, tick, world } = await repairFixture(t)
+  const danger = require('../src/danger')
+  bot.entity.isInWater = false
+  world.set('4,62,4', 'air')
+  world.set('4,64,26', 'oak_fence')
+  for (const c of blueprint.decorPlan(st.site, 0, 2).cells) {
+    if (c.kind === 'fence' || c.kind === 'gate') world.set([c.x, c.y, c.z].join(','), c.kind === 'gate' ? 'oak_fence_gate' : 'oak_fence')
+  }
+  world.set('4,65,26', 'air')
+  world.set('24,65,26', 'air')
+  bot.entity.position = new Vec3(4.5, 64, 26.5)
+  const hold = danger.noteCluster(bot, ctx, 4, Date.now(), true)
+  bot.entity.position = new Vec3(4.5, 64, 4.5)
+  castle.manualTidy(st, true, true)
+  assert.equal(castle.maintenanceFence(bot, ctx, st).x, 24)
+  tick()
+  await settle()
+  const walk = bot.pathfinder.goal
+  assert.ok(walk?.tidyWalk)
+  assert.ok(walk.x >= 21)
+  assert.equal(danger.clusterAt(ctx, walk), null)
+  assert.equal(castle.maintenanceFence(bot, ctx, st, hold.until + 1)?.x, 24, 'accepted walk stays latched')
+  bot.pathfinder.setGoal(null)
+  assert.equal(castle.maintenanceFence(bot, ctx, st, hold.until + 1).x, 4)
+})

@@ -26,6 +26,7 @@
 // protected for every executor (util.protectedReason + guardCastle below).
 
 const Vec3 = require('vec3')
+const danger = require('../danger')
 const { goals } = require('mineflayer-pathfinder')
 const blueprint = require('../castle')
 const retry = require('../bridge/placement-retry')
@@ -2900,6 +2901,7 @@ function litterTargets(bot, ctx, st, now) {
     }
     c.pend = pending
     c.pendNext = c.next
+    c.partial = c.next <= last
     return pending
   }
   const c0 = ctx.castleLitter
@@ -3252,7 +3254,7 @@ function darkTargets(bot, ctx, st, now) {
     const boxes = [{ x0: site.x - FILL_RING, x1: site.x + w - 1 + FILL_RING, z0: site.z - FILL_RING, z1: site.z + d - 1 + FILL_RING, y0: site.y - DARK_BELOW, y1: site.y + DARK_ABOVE }]
     for (const s of (ctx && ctx.danger && ctx.danger.spots) || []) {
       // Mob deaths only (danger.markMobDeath's wide mark), near the site box.
-      if (!(s && s.r === require('../danger').MOB_RADIUS)) continue
+      if (!(s && s.r === danger.MOB_RADIUS)) continue
       if (s.x < site.x - DARK_NEAR || s.x > site.x + w + DARK_NEAR || s.z < site.z - DARK_NEAR || s.z > site.z + d + DARK_NEAR) continue
       const x = Math.floor(s.x), y = Math.floor(s.y), z = Math.floor(s.z)
       boxes.unshift({ x0: x - DARK_HOT, x1: x + DARK_HOT, z0: z - DARK_HOT, z1: z + DARK_HOT, y0: y - 4, y1: y + 4, hot: true })
@@ -3373,7 +3375,7 @@ function manualTidy(st, active, repair = false, report = true, timeOfDay) {
   else repairSupply.delete(st)
   if (active) manualTidyUntil.set(st, Date.now() + TIDY_TRIP_MS + wait)
   else manualTidyUntil.delete(st)
-  if (active && !report) manualReport.set(st, { silent: true })
+  if (active) manualReport.set(st, report ? { verified: new Set() } : { silent: true })
   else manualReport.delete(st)
   return wait > 0
 }
@@ -3381,8 +3383,11 @@ const manualReport = new WeakMap()
 function manualActive(st, now) {
   return st?.phase === 'complete' && !st.parked && now < manualTidyUntil.get(st)
 }
-function maintenanceProgress(ctx, st, now) {
+function maintenanceProgress(ctx, st, now, c) {
   if (!manualActive(st, now)) return
+  // Count observed resolutions once per position, even when both placement
+  // and upkeep verify a fill. A peer can have finished the same target.
+  manualReport.get(st)?.verified?.add(`${c.x},${c.y},${c.z}`)
   manualTidyUntil.set(st, now + TIDY_TRIP_MS)
   ctx.castleRepairIdle = null
 }
@@ -3428,10 +3433,12 @@ function reportMaintenance(bot, ctx, st, now, word) {
   const blocked = Object.values(st.blocked || {}).filter(b => b && (b.retired || b.until > now))
   const reason = paused ? 'paused, no progress' : word === 'blocked' ? 'blocked' :
     word.endsWith('-none') ? 'need ' + word.slice(0, -5) : ''
-  const line = `castle remaining: ${missing} missing, ${holes} floor cells, ${clutter} clutter` +
+  const line = `castle remaining: structural gaps ${missing}, ${holes} floor cells, ${clutter} clutter` +
+    (ctx.castleLitter?.partial ? ' (partial)' : '') +
     (gaps ? `, ${gaps} upper fence/gate gaps` : '') + (moat ? `, ${moat} moat cells` : '') + `, ${blocked.length} blocked` +
-    (blocked[0]?.why ? ` (${blocked[0].why})` : '') + (reason ? '; ' + reason : '')
-  manualReport.set(st, { line, paused, next: now + 120000 })
+    (blocked[0]?.why ? ` (${blocked[0].why})` : '') + (reason ? '; ' + reason : '') +
+    (prior?.verified?.size ? `; targets verified ${prior.verified.size}` : '')
+  manualReport.set(st, { ...prior, line, paused, next: now + 120000 })
   if (line !== prior?.line) {
     try { bot.chat?.(line) } catch (_) { /* reporting cannot interrupt the order */ }
   }
@@ -5049,7 +5056,7 @@ function placeCell(bot, ctx, st, c, item, now, independent = null, choice = {}) 
       if (activeFlight(bot, ctx, st, token)) {
         if (attempt && observeResult() !== 'confirmed') return // retain cell strikes until the plan matches
         if (manualActive(st, Date.now()) && c.kind !== 'torch' && done(bot, c)) {
-          maintenanceProgress(ctx, st, Date.now())
+          maintenanceProgress(ctx, st, Date.now(), c)
           if (fenceDecor(c) && repairSupply.has(st)) repairSupply.set(st, null)
         }
         if (side?.masonry) {
@@ -6070,7 +6077,7 @@ function upkeepLog(ctx, st, c, result) {
   // Flip-flop guard: a cell upkeep "fixes" UPKEEP_OK_MAX times is being
   // undone by something (its own other rule, a player, a mob): retire it.
   if (kind && result === 'ok') {
-    maintenanceProgress(ctx, st, Date.now())
+    maintenanceProgress(ctx, st, Date.now(), c)
     const oks = ctx.castleUpkeepOks || (ctx.castleUpkeepOks = {})
     const k = `${c.x},${c.y},${c.z}`
     if ((oks[k] = (oks[k] || 0) + 1) >= UPKEEP_OK_MAX) {
@@ -6677,6 +6684,15 @@ function repairApproach(bot, ctx, st, c, now) {
   ctx.castleGoalIdx = c.idx
   ctx.lastPathStatus = 'none'
   pf.setGoal(goal)
+  // The danger guard can decline a walk synchronously without a path
+  // event. Leave the repair intact for a peer or a later safe attempt.
+  if (pf.goal !== goal) {
+    ctx.castleGoal = null
+    ctx.castleGoalIdx = -1
+    ctx.castleRepairYieldUntil = now + BACKOFF_BASE_MS
+    console.log(`castle repair route ${target} result=refused shore=${!!wet} to=${to.x},${to.y},${to.z} cluster=${!!danger.clusterAt(ctx, to, now)}`)
+    return true
+  }
   console.log(`castle repair route ${target} result=walk shore=${!!wet} to=${to.x},${to.y},${to.z}`)
   return true
 }
@@ -6793,7 +6809,7 @@ function maintenanceFence(bot, ctx, st, now = Date.now()) {
   const dry = dryKinds(ctx, now)
   const open = []
   for (const c of blueprint.decorPlan(st.site, st.rot, st.blueprintVersion).cells) {
-    if (!fenceDecor(c)) continue
+    if (!fenceDecor(c) || danger.clusterAt(ctx, c, now)) continue
     const b = st.blocked?.[bkey(st, c.idx)]
     if (b?.retired || b?.until > now || !AIR.has(nameAt(bot, c))) continue
     const have = usable(bot, c.kind, ctx) > 0
