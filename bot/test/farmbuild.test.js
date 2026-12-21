@@ -192,7 +192,7 @@ describe('farm blueprint (qphv.1)', () => {
     const w = bumpy()
     const bot = mockBot(w)
     bot.inventory.items().push({ name: 'dirt', count: 64 * 9 })
-    const ctx = { step: 'farmbuild', stepStatus: 'running', home: null, buildSkip: [], castle: null }
+    const ctx = { step: 'farmbuild', stepStatus: 'running', home: null, buildSkip: [], castle: null, farmBuild: { ordered: true } }
     const logs = []
     const orig = console.log
     console.log = (m) => { logs.push(String(m)) }
@@ -219,7 +219,7 @@ describe('farm blueprint (qphv.1)', () => {
     const bot = mockBot(w)
     bot.blockAt = () => null // nothing loaded
     bot.pathfinder.setGoal = () => {}
-    const ctx = { step: 'farmbuild', stepStatus: 'running', home: null, castle: null }
+    const ctx = { step: 'farmbuild', stepStatus: 'running', home: null, castle: null, farmBuild: { ordered: true } }
     const logs = []
     const orig = console.log
     console.log = (m) => { logs.push(String(m)) }
@@ -234,7 +234,7 @@ describe('farm blueprint (qphv.1)', () => {
     const bot = mockBot(w)
     bot.blockAt = () => null
     bot.pathfinder.setGoal = () => {}
-    const ctx = { step: 'farmbuild', stepStatus: 'running', home: null, castle: null }
+    const ctx = { step: 'farmbuild', stepStatus: 'running', home: null, castle: null, farmBuild: { ordered: true } }
     const logs = []
     const orig = console.log
     console.log = (m) => { logs.push(String(m)) }
@@ -269,7 +269,7 @@ describe('farm blueprint (qphv.1)', () => {
     assert.equal(r.site, null)
     assert.ok(r.why.unloaded > 0 && r.why.built > 0, JSON.stringify(r.why))
     assert.ok(r.walk)
-    const ctx = { step: 'farmbuild', stepStatus: 'running', home: null, castle: null }
+    const ctx = { step: 'farmbuild', stepStatus: 'running', home: null, castle: null, farmBuild: { ordered: true } }
     const orig = console.log
     console.log = () => {}
     try { farmbuild(bot, ctx) } finally { console.log = orig }
@@ -323,7 +323,7 @@ describe('farmbuild step (qphv.1)', () => {
     const w = world()
     const bot = mockBot(w)
     const house = { site: { x: 100, y: 64, z: 100 }, v: 2, built: true }
-    const ctx = { step: 'farmbuild', stepStatus: 'running', home: house, buildSkip: [7], castle: null }
+    const ctx = { step: 'farmbuild', stepStatus: 'running', home: house, buildSkip: [7], castle: null, farmBuild: { ordered: true } }
     const logs = []
     const orig = console.log
     console.log = (m) => { logs.push(String(m)) }
@@ -356,7 +356,7 @@ describe('farmbuild step (qphv.1)', () => {
     bot.inventory.items().push({ name: 'dirt', count: 64 })
     // A 3x3 pit: the cell (y=63) has no floor and no side ground, 3 open blocks below it.
     for (let y = 60; y <= 63; y++) for (let x = 201; x <= 203; x++) for (let z = 201; z <= 203; z++) w.set(x, y, z, 'air')
-    const fb = { site: { x: 200, y: 64, z: 200, prep: [{ dx: 2, dy: -1, dz: 2, kind: 'ground', phase: 'prep' }] } }
+    const fb = { ordered: true, site: { x: 200, y: 64, z: 200, prep: [{ dx: 2, dy: -1, dz: 2, kind: 'ground', phase: 'prep' }] } }
     const ctx = { step: 'farmbuild', stepStatus: 'running', home: null, buildSkip: [], castle: null, farmBuild: fb }
     const logs = []
     const orig = console.log
@@ -395,7 +395,7 @@ describe('farmbuild step (qphv.1)', () => {
       pours.push({ dest: String(dest), face: hit.face })
       w.set(dest.x, dest.y, dest.z, 'water')
     }
-    const ctx = { step: 'farmbuild', stepStatus: 'running', farmBuild: { site: { x: 0, y: 64, z: 0, prep: [] } } }
+    const ctx = { step: 'farmbuild', stepStatus: 'running', farmBuild: { ordered: true, site: { x: 0, y: 64, z: 0, prep: [] } } }
     for (let i = 0; i < 4 && ctx.stepStatus === 'running'; i++) {
       farmbuild(bot, ctx)
       await tick()
@@ -440,7 +440,7 @@ describe('farmbuild step (qphv.1)', () => {
       pours.push(String(dest))
       w.set(dest.x, dest.y, dest.z, 'water')
     }
-    const ctx = { step: 'farmbuild', stepStatus: 'running', farmBuild: { site: { x: 0, y: 64, z: 0, prep: [] } } }
+    const ctx = { step: 'farmbuild', stepStatus: 'running', farmBuild: { ordered: true, site: { x: 0, y: 64, z: 0, prep: [] } } }
     const logs = await quiet(async () => { for (let i = 0; i < 10 && ctx.stepStatus === 'running'; i++) { farmbuild(bot, ctx); await tick() } })
     assert.ok(logs.some((l) => l.includes('rim stand 1/8')), logs.join('\n'))
     assert.deepEqual(pours, [String(pit)])
@@ -459,7 +459,7 @@ describe('farmbuild step (qphv.1)', () => {
     bot.entity.position = pit.offset(-0.5, 1, 0.5)
     bot.entity.eyeHeight = 20
     bot.pathfinder.setGoal = () => {}
-    const ctx = { step: 'farmbuild', stepStatus: 'running', farmBuild: { site: { x: 0, y: 64, z: 0, prep: [] } } }
+    const ctx = { step: 'farmbuild', stepStatus: 'running', farmBuild: { ordered: true, site: { x: 0, y: 64, z: 0, prep: [] } } }
     const logs = await quiet(async () => { for (let i = 0; i < 3; i++) { farmbuild(bot, ctx); await tick() } })
     assert.ok(logs.some((l) => l.includes('rim stand 2/8')), logs.join('\n'))
     assert.ok(!logs.some((l) => l.includes('rim stand 1/8')))
@@ -544,7 +544,7 @@ describe('farmbuild step (qphv.1)', () => {
     w.set(2, 67, 2, 'dirt')
     const bot = mockBot(w)
     const site = { x: 0, y: 64, z: 0, prep: [{ dx: 2, dy: 3, dz: 2, kind: 'clear', phase: 'prep' }] }
-    const fb = { site, loggedAt: Date.now() }
+    const fb = { ordered: true, site, loggedAt: Date.now() }
     const ctx = { step: 'farmbuild', stepStatus: 'running', farmBuild: fb, placeInFlight: true }
     const run = () => {
       t.mock.timers.tick(1000)
@@ -605,10 +605,16 @@ describe('farmbuild step (qphv.1)', () => {
     assert.equal(MENU.farmbuild.feasible(dry, bot, ctx), true)
   })
 
-  it('is feasible by day for an ordered farm or a complete castle, never once built', () => {
+  it('requires an explicit daytime farm order for new construction', () => {
     const day = { time: 'day' }
     assert.equal(farmbuild.feasible(day, null, {}), false)
-    assert.equal(farmbuild.feasible(day, null, { castle: { phase: 'complete' } }), true) // e.g. bot5's complete castle
+    for (const farmBuild of [undefined, { site: { x: 0, y: 64, z: 0 }, ordered: false }]) {
+      const ctx = { castle: { phase: 'complete' }, farmBuild }
+      assert.equal(farmbuild.feasible(day, null, ctx), false)
+      farmbuild(null, ctx)
+      assert.equal(ctx.farmBuild, farmBuild)
+      assert.equal(ctx.stepStatus, 'done')
+    }
     assert.equal(farmbuild.feasible({ time: 'night' }, null, { farmBuild: { ordered: true } }), false)
     assert.equal(farmbuild.feasible(day, null, { farmBuild: { ordered: true } }), true)
     assert.equal(farmbuild.feasible(day, null, { farmBuild: { ordered: true, built: true } }), false)
@@ -732,7 +738,7 @@ describe('farm crop cycle and building blocks (qphv.2)', () => {
   it('h0lo.55: a cell that will not till is a gap after 2 min at it; one reverting 3 times too', async () => {
     const w = world()
     const bot = mockBot(w)
-    const ctx = { step: 'farmbuild', stepStatus: 'running', home: null, castle: null }
+    const ctx = { step: 'farmbuild', stepStatus: 'running', home: null, castle: null, farmBuild: { ordered: true } }
     await quiet(async () => { for (let t = 0; t < 4000 && ctx.stepStatus === 'running'; t++) { farmbuild(bot, ctx); await tick() } })
     const fb = ctx.farmBuild
     assert.equal(fb.built, true)
@@ -782,7 +788,7 @@ describe('farm crop cycle and building blocks (qphv.2)', () => {
   it('h0lo.61: a given-up water cell gaps the unhydrated farmland once and ends the crop cycle', async () => {
     const w = world()
     const bot = mockBot(w)
-    const ctx = { step: 'farmbuild', stepStatus: 'running', home: null, castle: null }
+    const ctx = { step: 'farmbuild', stepStatus: 'running', home: null, castle: null, farmBuild: { ordered: true } }
     await quiet(async () => { for (let t = 0; t < 4000 && ctx.stepStatus === 'running'; t++) { farmbuild(bot, ctx); await tick() } })
     const fb = ctx.farmBuild
     assert.equal(fb.built, true)
@@ -822,7 +828,7 @@ describe('farm crop cycle and building blocks (qphv.2)', () => {
   it('requeues a trampled cell, then harvests ripe wheat and stores hay', async () => {
     const w = world()
     const bot = mockBot(w)
-    const ctx = { step: 'farmbuild', stepStatus: 'running', home: null, castle: null }
+    const ctx = { step: 'farmbuild', stepStatus: 'running', home: null, castle: null, farmBuild: { ordered: true } }
     await quiet(async () => {
       for (let t = 0; t < 4000 && ctx.stepStatus === 'running'; t++) { farmbuild(bot, ctx); await tick() }
     })
@@ -894,7 +900,7 @@ describe('farm site walk that never gets closer (bot5)', () => {
     bot.pathfinder.isMoving = () => true
     bot.pathfinder.setGoal = () => {}
     const site = { x: 200, y: 64, z: 200, prep: [] }
-    const ctx = { step: 'farmbuild', stepStatus: 'running', farmBuild: { site, built: false } }
+    const ctx = { step: 'farmbuild', stepStatus: 'running', farmBuild: { ordered: true, site, built: false } }
     const logs = []
     const orig = console.log
     console.log = (m) => { logs.push(String(m)) }
@@ -923,7 +929,7 @@ describe('farm site walk that never gets closer (bot5)', () => {
     bot.pathfinder.isMoving = () => true
     bot.pathfinder.setGoal = () => {}
     const site = { x: 200, y: 64, z: 200, prep: [] }
-    const ctx = { step: 'farmbuild', stepStatus: 'running', farmBuild: { site, built: false, stallDone: 125 } }
+    const ctx = { step: 'farmbuild', stepStatus: 'running', farmBuild: { ordered: true, site, built: false, stallDone: 125 } }
     const orig = console.log
     console.log = () => {}
     try {
@@ -943,7 +949,7 @@ describe('farm site walk that never gets closer (bot5)', () => {
     bot.pathfinder.isMoving = () => true
     bot.pathfinder.setGoal = () => {}
     const site = { x: 200, y: 64, z: 200, prep: [] }
-    const ctx = { step: 'farmbuild', stepStatus: 'running', farmBuild: { site, built: false, stallDone: 10 } }
+    const ctx = { step: 'farmbuild', stepStatus: 'running', farmBuild: { ordered: true, site, built: false, stallDone: 10 } }
     const orig = console.log
     console.log = () => {}
     try {
@@ -973,7 +979,7 @@ describe('derived cells with no base (farmland over air)', () => {
     const w = world()
     const bot = mockBot(w)
     bot.inventory.items().push({ name: 'dirt', count: 64 })
-    const ctx = { step: 'farmbuild', stepStatus: 'running', home: null, buildSkip: [], castle: null }
+    const ctx = { step: 'farmbuild', stepStatus: 'running', home: null, buildSkip: [], castle: null, farmBuild: { ordered: true } }
     const logs = []
     const orig = console.log
     console.log = (m) => { logs.push(String(m)) }
@@ -1001,7 +1007,7 @@ it('clears a table blocking the farm before looking for the next material', asyn
   w.set(5, 64, 4, 'chest') // barn storage already built
   const bot = mockBot(w)
   bot.inventory.items = () => []
-  const ctx = { farmBuild: { kind: 'farm', site: { x: 0, y: 64, z: 0, prep: [] } } }
+  const ctx = { farmBuild: { kind: 'farm', ordered: true, site: { x: 0, y: 64, z: 0, prep: [] } } }
   farmbuild(bot, ctx)
   await tick()
   assert.equal(w.blockAt(new Vec3(1, 64, 1)).name, 'air')
@@ -1050,7 +1056,7 @@ it('h0lo.58: every field ring cell has a stand just outside the field', () => {
 it('h0lo.58: a built farm whose field walk never arrives still tends the field', async () => {
   const w = world()
   const bot = mockBot(w)
-  const ctx = { step: 'farmbuild', stepStatus: 'running', home: null, castle: null }
+  const ctx = { step: 'farmbuild', stepStatus: 'running', home: null, castle: null, farmBuild: { ordered: true } }
   await quiet(async () => { for (let t = 0; t < 4000 && ctx.stepStatus === 'running'; t++) { farmbuild(bot, ctx); await tick() } })
   const fb = ctx.farmBuild
   assert.equal(fb.built, true)

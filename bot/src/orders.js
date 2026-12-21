@@ -121,6 +121,20 @@ function statusLines(bot, ctx, followName, now = Date.now()) {
 
 function createOrders(box) {
   const { bot, ctx, greet, clearStuck, resetNightStep, startWork, stopOnce, doSetBrain } = box
+  function bindCastleHome() {
+    if (ctx.home?.kind !== 'castle') return
+    const home = ctx.home
+    const index = require('./fleet-castle').memberIndex(bot)
+    if (home.memberIndex !== index) {
+      home.memberIndex = index
+      // Saved bed coordinates can belong to a prior fleet slot.
+      if (home.bedA && !bedsMod.cellsOf(home).a.foot.equals(home.bedA)) {
+        delete home.bedA
+        delete home.sleptA
+      }
+    }
+    require('./behaviours/stockpile').bindCastleChest(bot, ctx)
+  }
   function cancelHouseOrder() {
     const home = ctx.home
     if (!home?.ownerRequestedBuild && !home?.ownerBuildRetryAt) return false
@@ -1135,10 +1149,11 @@ function createOrders(box) {
     // tick switches. Returns true when it switched.
     selectResidence: () => {
       const want = residence.wanted(ctx)
-      if (want === undefined) return false
+      if (want === undefined && ctx.home?.kind !== 'castle') return false
       const busy = goal.opInFlight(ctx) || ctx.placeInFlight || ctx.sleepInFlight || ctx.bedsWithdrawInFlight ||
         (ctx.bring && ctx.bring.chestInFlight) || bot.isSleeping
       if (busy) return false
+      if (want === undefined) { bindCastleHome(); return false }
       const label = (h) => (h && h.site ? `${h.kind || (h.v === 2 ? 'house' : 'hut')}@${h.site.x},${h.site.y},${h.site.z}` : 'none')
       console.log(`residence ${label(ctx.home)} -> ${label(want)}`)
       if (ctx.home && ctx.home.kind !== 'castle') ctx.hutHome = ctx.home
@@ -1157,6 +1172,7 @@ function createOrders(box) {
         }
       } catch (_) { /* holds best-effort */ }
       orders.setHome(want, { fresh: true })
+      bindCastleHome()
       return true
     },
   }

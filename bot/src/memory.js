@@ -256,6 +256,7 @@ function farmOf(f) {
   const s = f && f.site
   if (s ? ![s.x, s.y, s.z].every(Number.isFinite) : f?.ordered !== true) return null
   const out = { built: !!s && f.built === true, ordered: f.ordered === true }
+  if (s && !out.built && f.repairing === true) out.repairing = true
   if (s) out.site = { x: s.x | 0, y: s.y | 0, z: s.z | 0 }
   // h0lo.55: accepted farm gaps, by world cell (not plan index: the prep prefix can change)
   const keys = (a) => a.filter((k) => typeof k === 'string' && /^-?\d+,-?\d+,-?\d+\/[a-z]+$/.test(k)).slice(0, 400)

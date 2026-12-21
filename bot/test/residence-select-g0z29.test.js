@@ -156,7 +156,7 @@ describe('g0z.29 selection', () => {
     const r = residence.of(ctx.home)
     const bp = require('../src/castle').blueprintOf(100003)
     assert.deepEqual([r.entrance(ctx.home).door.x, r.entrance(ctx.home).door.z], [CASTLE_SITE.x + bp.DOOR.dx, CASTLE_SITE.z + bp.DOOR.dz])
-    assert.deepEqual(r.beds(ctx.home), [], 'no plan bedrooms: sleep scans placed beds')
+    assert.equal(r.beds(ctx.home).length, 4)
     assert.equal(r.interior(ctx.home, { x: CASTLE_SITE.x + 30, y: 64, z: CASTLE_SITE.z + 30 }), true)
     assert.equal(r.interior(ctx.home, { x: CASTLE_SITE.x - 5, y: 64, z: CASTLE_SITE.z }), false)
     assert.equal(residence.nightHome({ home: null, castle: castleSt({ blueprintVersion: 100003 }) }, CASTLE_SITE).kind, 'castle')

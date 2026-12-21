@@ -15,7 +15,12 @@ const DIRS = [[0, -1], [1, 0], [0, 1], [-1, 0]]
 // (sleep sets the respawn), B the owner's. The geometry lives in
 // residence.js (g0z.28); home.js sleep reads it through a deferred require.
 function cellsOf(home) {
-  const [a, b] = residence.of(home).beds(home)
+  const slots = residence.of(home).beds(home)
+  // Fleet residents furnish and sleep in their own slot only.
+  if (home.kind === 'castle' && Number.isInteger(home.memberIndex) && slots.length) {
+    return { a: slots[home.memberIndex % slots.length] }
+  }
+  const [a, b] = slots
   return { a, b }
 }
 
@@ -68,6 +73,7 @@ function bedAt(bot, foot, facing = 1) {
 // shows stands; a dark chunk trusts its claim; otherwise the canonical
 // cells scan.
 function bedStands(bot, home, cells, k, key) {
+  if (!cells[k]) return true // no second bed owed by a fleet resident
   const claim = home[key]
   if (claim && typeof claim.x === 'number') {
     let f = null

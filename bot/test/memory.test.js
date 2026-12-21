@@ -732,3 +732,21 @@ it('restores the fun project footprint and cells without transient build state',
   assert.equal(restored.funProject.why, 'stall')
   assert.equal(restored.funProject.state, undefined)
 })
+
+it('farm orders and same-site repairs survive restart, unordered partial builds stay idle', () => {
+  const bot = botAt(SPAWN_A)
+  const farm = require('../src/behaviours/farmbuild')
+  const site = { x: 30, y: 64, z: 20 }
+  for (const [farmBuild, allowed] of [
+    [{ ordered: true, at: site }, true],
+    [{ site, repairing: true }, true],
+    [{ site, ordered: false }, false],
+  ]) {
+    assert.equal(memory.save(bot, { farmBuild }, file), true)
+    const ctx = {}
+    memory.restore(bot, ctx, file)
+    assert.deepEqual(ctx.farmBuild.site || ctx.farmBuild.at, site)
+    ctx.castle = { phase: 'complete' }
+    assert.equal(farm.feasible({ time: 'day' }, bot, ctx), allowed)
+  }
+})

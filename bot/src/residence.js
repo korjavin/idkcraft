@@ -145,14 +145,22 @@ const CV = 2
 const BP = castle.blueprintOf(CV)
 const COLLIDES = new Set(['stone', 'planks', 'frame', 'fence', 'chest', 'stairs'])
 
-// rot-0 local cells (all checked against the plan in residence.test.js:
-// no plan cell, no keep-clear cell). Bedrooms are the upper-storey rooms
-// behind the partition (x12..14 / x16..18, z15..18, feet dy 4); each bed
-// runs south along a wall, staged from the cell beside its foot.
-const C_BEDS = [
-  { foot: [12, 4, 17], head: [12, 4, 18], stage: [13, 4, 16], sleep: [13, 4, 18] },
-  { foot: [18, 4, 17], head: [18, 4, 18], stage: [17, 4, 16], sleep: [17, 4, 18] },
-]
+// Two beds per upper bedroom, flanking the aisle with its floor torch.
+// Scale room coordinates only. Beds always occupy two adjacent blocks.
+// The first two keep the original castle's bed positions and claims.
+function castleBeds(home) {
+  const bp = castle.blueprintOf(verOf(home))
+  const x = i => Math.round(i * (bp.scale || 1))
+  const y = bp.LEVELS?.floors[1] ?? 4
+  const z = x(17)
+  const slots = [[x(13) - 1, x(13)], [x(17) + 1, x(17)], [x(13) + 1, x(13)], [x(17) - 1, x(17)]]
+  return slots.map(([column, aisle]) => {
+    const [foot, head, stage, sleep] = world(home, [
+      [column, y, z], [column, y, z + 1], [column, y, z - 1], [aisle, y, z + 1],
+    ])
+    return { foot, head, stage, facing: dirOf(foot, head), sleep }
+  })
+}
 const C_TABLE = [16, 0, 18] // ground storeroom, beside the plan chest (18,0,18)
 // Kitchen corner (g0z.36): (12,0,18) sits against the SW tower wall x=11
 // and the south wall z=19, off the kitchen doorway (13,0,14) and the hall.
@@ -185,9 +193,7 @@ function castleFloors() {
 const C_FLOORS = castleFloors()
 
 const rot = (home) => (home.rot | 0)
-// The home castle's blueprint version; a scaled castle (build castle N) has
-// no room plan, so its geometry reads from its own blueprint (door, chest,
-// torches, box) and its placed beds are found inside the box (sleep scan).
+// A scaled castle reads its geometry from its own blueprint.
 const verOf = (home) => (home && home.castle && Number.isInteger(home.castle.blueprintVersion) ? home.castle.blueprintVersion : CV)
 const scaled = (home) => castle.scaleOf(verOf(home)) !== 1
 // rot-0 local [x,y,z] -> site-relative {dx,dy,dz} for the castle's rot.
@@ -231,10 +237,7 @@ const CASTLE = {
     ])
     return { door, outside, inside, facing: rot(home) % 4 }
   },
-  beds: (home) => scaled(home) ? [] : C_BEDS.map((b) => {
-    const [foot, head, stage, sleep] = world(home, [b.foot, b.head, b.stage, b.sleep])
-    return { foot, head, stage, facing: dirOf(foot, head), sleep }
-  }),
+  beds: castleBeds,
   lights: (home) => local(home, castle.blueprintOf(scaled(home) ? verOf(home) : CV).PLAN.filter((c) => c.kind === 'torch').map((c) => [c.dx, c.dy, c.dz])),
   chest: (home) => local(home, castle.blueprintOf(scaled(home) ? verOf(home) : CV).PLAN.filter((c) => c.kind === 'chest').map((c) => [c.dx, c.dy, c.dz])),
   furnace: (home) => scaled(home) ? [] : local(home, C_FURNACE),
@@ -308,12 +311,6 @@ function sameCastle(home, st) {
   return !!a && !!b && a.x === b.x && a.y === b.y && a.z === b.z && (home.castle.rot | 0) === (st.rot | 0)
 }
 
-// A newly recovered site stays read-only until resumed. Selecting it as a home
-// would let beds, lighting and storage work bypass the castle work guard.
-function pausedAdoption(st) {
-  return st?.adopted && st.parked && !st.residence
-}
-
 // The home the bot should live in: undefined = no change (idempotent), else
 // the home to switch to (null = none). Only a complete v2+ castle is a
 // residence, adopted once per castle; a park, an unloaded site or a demolished entrance never
@@ -328,7 +325,6 @@ function wanted(ctx) {
   const st = ctx.castleShelf || ctx.castle // h0lo.74: a shelved castle stays the residence
   const on = module.exports.RESIDENCE_CASTLE === true
   const isCastle = !!h && h.kind === 'castle'
-  if (pausedAdoption(st)) return isCastle && sameCastle(h, st) ? ctx.hutHome || null : undefined
   if (on && st && st.site && st.phase === 'complete' && st.blueprintVersion >= 2 && !castle.isLighthouse(st.blueprintVersion)) {
     // Edge, not level (01-review): adopted once (st.residence, persisted),
     // a later 'build here' stands until a new castle completes.
@@ -350,11 +346,9 @@ const NIGHT_CASTLE_RANGE = 96 // retreat.HOME_WALK_RANGE: a walkable night
 function nightHome(ctx, pos) {
   try {
     const own = ctx.castleShelf || ctx.castle
-    const paused = pausedAdoption(own)
-    const h = paused && sameCastle(ctx.home, own) ? ctx.hutHome : ctx.home
+    const h = ctx.home
     if (h && h.built === true) return h
-    const st = !paused && own?.phase === 'complete' ? own : ctx.peerCastle
-    if (pausedAdoption(st) || (paused && sameCastle({ castle: own }, st))) return h
+    const st = own?.phase === 'complete' ? own : ctx.peerCastle
     if (!st || !st.site || st.phase !== 'complete' || !(st.blueprintVersion >= 2) || castle.isLighthouse(st.blueprintVersion)) return h // h0lo.67: no residence layout
     const a = h && h.site ? h.site : pos
     if (!a || typeof a.x !== 'number' || Math.hypot(a.x - st.site.x, a.z - st.site.z) > NIGHT_CASTLE_RANGE) return h
@@ -365,4 +359,4 @@ function nightHome(ctx, pos) {
   }
 }
 
-module.exports = { of, HUT, HOUSE, CASTLE, LIGHT_SPOTS, LIGHT_SPOTS_V2, CHEST_SPOTS, CHEST_SPOTS_V2, FURNACE_SPOTS, RESIDENCE_CASTLE, castleHome, pausedAdoption, wanted, nightHome, NIGHT_CASTLE_RANGE }
+module.exports = { of, HUT, HOUSE, CASTLE, LIGHT_SPOTS, LIGHT_SPOTS_V2, CHEST_SPOTS, CHEST_SPOTS_V2, FURNACE_SPOTS, RESIDENCE_CASTLE, castleHome, wanted, nightHome, NIGHT_CASTLE_RANGE }

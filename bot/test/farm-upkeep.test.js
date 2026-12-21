@@ -85,7 +85,7 @@ afterEach(() => { Date.now = realNow })
 async function built() {
   const w = world()
   const bot = mockBot(w)
-  const ctx = { step: 'farmbuild', stepStatus: 'running', home: null, castle: null }
+  const ctx = { step: 'farmbuild', stepStatus: 'running', home: null, castle: null, farmBuild: { ordered: true } }
   await quiet(async () => { for (let t = 0; t < 4000 && ctx.stepStatus === 'running'; t++) { farmbuild(bot, ctx); await flush() } })
   const fb = ctx.farmBuild
   assert.equal(fb.built, true)

@@ -575,8 +575,7 @@ const MENU = {
   },
   farmbuild: {
     // The farm structure (idkcraft-qphv.1): barn, pen, field through the
-    // house builder. Ordered ('build farm') or the next project of a bot
-    // whose castle is complete; day only, off once built.
+    // house builder. Explicit 'build farm' orders and daytime upkeep only.
     feasible: (facts, bot, ctx) => {
       if (nightHurt(facts)) return false
       try {
@@ -2230,7 +2229,7 @@ const STEP_CRITERIA = {
   tidy: 'time is day and own temporary blocks were left behind nearby: dig them back',
   heal: 'time is day, no castle order runs, own pits or blast craters are nearby and the pack holds spare fill blocks: fill them bottom-up',
   reforest: 'leaves are near, or banked saplings with a vetted spot, and the pack has room and time is day and no castle order runs: beat nearby leaves, bank the dropped saplings, then plant them',
-  farmbuild: 'time is day and the castle is complete or a farm is ordered, and the farm is not built, or the farm is built and its field has a missing cell, a ripe crop or empty farmland with seeds (or 10 min passed), or the pen holds under 4 animals and one is in range with its food in the pack, or the pen gate is open: lay the barn, the pen fence and the watered field; then re-lay missing cells, lure animals into the pen with held food and shut its gate, harvest, replant, keep bread and store hay in the barn chest',
+  farmbuild: 'time is day and the farm is ordered or undergoing repairs, or the farm is built and its field has a missing cell, a ripe crop or empty farmland with seeds (or 10 min passed), or the pen holds under 4 animals and one is in range with its food in the pack, or the pen gate is open: lay the barn, the pen fence and the watered field; then re-lay missing cells, lure animals into the pen with held food and shut its gate, harvest, replant, keep bread and store hay in the barn chest',
   farm: 'wheat is ripe, or seeds with tilled soil, or tillable soil near water, or wheat carried to sheep, and time is day and no castle order runs: till soil, water, plant seeds, harvest wheat and feed sheep',
   explore: 'known is none: walk the visited boundary',
   stay: 'inside is yes and time is dusk or night: wait inside',
