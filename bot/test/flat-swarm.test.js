@@ -90,14 +90,14 @@ describe('flat swarm: helpers are never players', () => {
 
 describe('flat swarm: selectBody idles swarm bots past BOT_SWARM_N', () => {
   it('swarm bot idles when the swarm is off or its index is out of range', () => {
-    assert.ok(selectBody({ BOT_SWARM_I: '1' }).idle)
-    assert.ok(selectBody({ BOT_SWARM_I: '5', BOT_SWARM_N: '5' }).idle)
-    assert.ok(!selectBody({ BOT_SWARM_I: '4', BOT_SWARM_N: '5' }).idle)
-    assert.ok(!selectBody({ BOT_SWARM_I: '8', BOT_SWARM_N: '9' }).idle)
+    assert.ok(selectBody({ BOT_USERNAME: 'Helper', BOT_SWARM_I: '1' }).idle)
+    assert.ok(selectBody({ BOT_USERNAME: 'Helper', BOT_SWARM_I: '5', BOT_SWARM_N: '5' }).idle)
+    assert.ok(!selectBody({ BOT_USERNAME: 'Helper', BOT_SWARM_I: '4', BOT_SWARM_N: '5' }).idle)
+    assert.ok(!selectBody({ BOT_USERNAME: 'Helper', BOT_SWARM_I: '8', BOT_SWARM_N: '9' }).idle)
   })
   it('the main bot (index 0/unset) never idles', () => {
-    assert.ok(!selectBody({}).idle)
-    assert.ok(!selectBody({ BOT_SWARM_N: '' }).idle)
-    assert.ok(!selectBody({ BOT_SWARM_I: '0' }).idle)
+    assert.ok(!selectBody({ BOT_USERNAME: 'Helper' }).idle)
+    assert.ok(!selectBody({ BOT_USERNAME: 'Helper', BOT_SWARM_N: '' }).idle)
+    assert.ok(!selectBody({ BOT_USERNAME: 'Helper', BOT_SWARM_I: '0' }).idle)
   })
 })

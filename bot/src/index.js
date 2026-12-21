@@ -1,8 +1,8 @@
 'use strict'
 
-const mineflayer = require('mineflayer')
+const bridge = require('./bridge/index')
 const Vec3 = require('vec3')
-const { pathfinder, Movements } = require('mineflayer-pathfinder')
+const { Movements } = require('mineflayer-pathfinder')
 const { makeBrain, stubBrain, jevBrain, hybridBrain, JEV_ENDPOINT, isHard, brainTimeoutMs, planner, withPlanner } = require('./brain')
 const { findTarget, resolvePlayer, buildState, stateKey, isFightTarget, snapHostiles, countItems } = require('./perception')
 const { makeScout } = require('./behaviours/scout')
@@ -1959,7 +1959,12 @@ async function waitForWorkerLeave(bot, { waitMs = WORKER_LEAVE_WAIT_MS, pollMs =
 }
 
 const SESSION_BARREN = {} // castlefetch barren-chest marks per bot name, kept for the process
-function runOnce({ host, port, username, tickMs, brain, leaveAfterMs, followName, idleTickMs = IDLE_TICK_MS, brainEngine = '', autonomous = false, standalone = false, auth = 'offline', createBot = (opts) => mineflayer.createBot(opts), pingFn = require('minecraft-protocol').ping, bodyTag = '' }) {
+function runOnce({ host, port, username, tickMs, brain, leaveAfterMs, followName, idleTickMs = IDLE_TICK_MS, brainEngine = '', autonomous = false, standalone = false, auth = 'offline', createBot = bridge.createBot, pingFn = require('minecraft-protocol').ping, bodyTag = '' }) {
+  // Tick guards across behaviours read the environment on every connection.
+  if (createBot === bridge.createBot) {
+    if (process.env.BOT_BODY && process.env.BOT_BODY !== 'baritone') throw new Error('Expected BOT_BODY=baritone')
+    process.env.BOT_BODY = 'baritone'
+  }
   if (standalone) {
     followName = ''
     leaveAfterMs = 0
@@ -1973,7 +1978,6 @@ function runOnce({ host, port, username, tickMs, brain, leaveAfterMs, followName
       auth
     })
     bot.setChunkApplyTimer?.(metrics.timeChunkApply)
-    bot.loadPlugin(pathfinder)
     // idkcraft-vewo.3: on login, not here — mineflayer installs bot.chat when its plugins inject.
     if (standalone) standaloneMode.installChat(bot, username)
     else bot.once('login', () => limitChat(bot))
@@ -2138,29 +2142,18 @@ function runOnce({ host, port, username, tickMs, brain, leaveAfterMs, followName
   })
 }
 
-// idkcraft-neuc.2: which physical body the unchanged ticker drives.
-// mineflayer (default) passes no createBot override, so runOnce keeps its
-// default factory and the v1 log lines stay byte-identical; baritone runs
-// the same ticker on the bridge adapter. A baritone body with no name
-// idles instead of joining as IdkBot (a v1 name collision would kick the
-// real bot). Exported for the body-switch test — main() itself is an
-// infinite join loop and cannot run under test.
+// Empty names disable the service instead of connecting with a fallback name.
 function selectBody(env = process.env) {
-  const name = (env && env.BOT_BODY) || 'mineflayer'
-  if (name !== 'mineflayer' && name !== 'baritone') return { name, fatal: `unknown BOT_BODY=${name} (want mineflayer|baritone)` }
-  if (name === 'baritone' && !(env && env.BOT_USERNAME)) return { name, idle: true }
+  const name = env?.BOT_BODY || 'baritone'
+  if (name !== 'baritone') return { name, fatal: `unknown BOT_BODY=${name} (want baritone)` }
+  if (!env?.BOT_USERNAME) return { name, idle: true }
   // Flat swarm (lhg2): swarm bot I>=1 idles unless I < BOT_SWARM_N, so the
   // 8 compose services cost ~0 until the owner sets BOT_SWARM_N.
   const si = parseInt((env && env.BOT_SWARM_I) || '0', 10)
   if (si >= 1 && !(si < parseInt((env && env.BOT_SWARM_N) || '0', 10))) return { name, idle: true }
-  if (name === 'baritone') return { name, createBot: require('./bridge/index').createBot, bodyTag: ' body=baritone' }
-  return { name }
+  return { name, createBot: bridge.createBot, bodyTag: ' body=baritone' }
 }
 
-// idkcraft-neuc.2: runOnce args for the selected body. v1 passes NEITHER
-// key, so runOnce keeps its default factory and empty tag (byte-identical
-// v1); v2 passes both. Split out of main() so the wiring itself is pinned
-// by the body-switch test (revmux 01 core-3).
 function runArgsFor(sel, base) {
   const args = { ...base }
   if (sel.createBot) args.createBot = sel.createBot
@@ -2172,6 +2165,7 @@ async function main() {
   const standalone = process.env.BOT_STANDALONE === '1'
   const sel = selectBody(process.env)
   if (sel.fatal) fatal('body', sel.fatal)
+  process.env.BOT_BODY = sel.name // makeBrain and tick guards must see the same body
   if (standalone && Number(process.env.BOT_SWARM_I || 0) > 0) {
     fatal('body', 'BOT_STANDALONE=1 requires a single bot')
   }
@@ -2185,7 +2179,7 @@ async function main() {
   const leaveAfterMs = parseLeaveAfterMs(process.env)
   const host = process.env.MC_HOST || 'mc'
   const port = parseInt(process.env.MC_PORT || '25565', 10)
-  const username = process.env.BOT_USERNAME || 'IdkBot'
+  const username = process.env.BOT_USERNAME
   const followName = process.env.BOT_FOLLOW || ''
   const auth = standalone ? (process.env.MC_AUTH || 'offline') : 'offline'
   const brain = makeBrain(process.env)
