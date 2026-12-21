@@ -210,3 +210,104 @@ test('dimension change during equip cannot count a peer fill or place', async ()
   await ticker.tick()
   assert.match(chats.at(-1), /0 dirt placed, 1 blocks remaining/)
 })
+
+function pit(width = 1, depth = 5) {
+  const f = fixture(36)
+  for (let x = 0; x < width; x++) for (let z = 0; z < width; z++) {
+    for (let y = 63; y > 63 - depth; y--) f.set(x, y, z)
+  }
+  return f
+}
+
+test('rotated fleet cover works from the rim inward on horizontal faces only', async () => {
+  const { bot, ticker, order, chats } = pit(6, 16)
+  const place = bot.placeBlock.bind(bot)
+  bot.placeBlock = async (ref, face, options) => {
+    assert.equal(face.y, 0)
+    assert.equal(ref.position.y, 63)
+    assert.equal(ref.boundingBox, 'block')
+    assert.ok(options.canPlace())
+    await place(ref, face)
+  }
+  const prev = process.env.BOT_FLEET
+  try {
+    process.env.BOT_FLEET = 'A,B,IdkBot2,D'
+    order('patch 8')
+  } finally {
+    if (prev === undefined) delete process.env.BOT_FLEET
+    else process.env.BOT_FLEET = prev
+  }
+  assert.match(chats.at(-1), /covering deep pits/)
+  for (let i = 0; i < 36; i++) {
+    const p = bot._tickerCtx.patch.targets[i]
+    const stance = [p.offset(1, 0, 0), p.offset(-1, 0, 0), p.offset(0, 0, 1), p.offset(0, 0, -1)]
+      .find(q => bot.blockAt(q).boundingBox === 'block')
+    assert.ok(stance)
+    bot.entity.position = stance.offset(0.5, 1, 0.5)
+    await ticker.tick()
+    assert.equal(bot.blockAt(p).name, 'dirt')
+    assert.equal(bot.blockAt(p.offset(0, -1, 0)).name, 'air')
+  }
+  assert.match(chats.at(-1), /done: 36 dirt placed/)
+})
+
+test('deep covers require a dry known floor, sealed walls, safe supports and no occupants', () => {
+  for (const kind of ['wet', 'unknown', 'passage', 'player', 'self', 'deep', 'interactive']) {
+    const { bot, order, set } = pit(1, kind === 'deep' ? 17 : 5)
+    if (kind === 'wet') set(0, 59, 0, 'water')
+    if (kind === 'unknown') set(0, 58, 0, 'unknown')
+    if (kind === 'passage') set(1, 60, 0)
+    if (kind === 'player') bot.players.Guest = { entity: { position: new Vec3(0, 59, 0) } }
+    if (kind === 'self') bot.entity.position = new Vec3(0, 59, 0)
+    if (kind === 'interactive') {
+      const read = bot.blockAt
+      bot.blockAt = p => { const b = read(p); if (b.name === 'stone') b.name = 'chest'; return b }
+    }
+    order('patch 8')
+    assert.ok(!bot._tickerCtx.patch, kind)
+  }
+})
+
+test('peer-covered cells stay in deep safety checks and stop cancels before placement', async () => {
+  for (const stop of [false, true]) {
+    const { bot, order, ticker, set } = pit(2)
+    order('patch 5')
+    set(0, 63, 0, 'dirt')
+    bot.equip = async item => {
+      bot.heldItem = item
+      if (stop) order('stop')
+      else set(0, 60, 0, 'water')
+    }
+    bot.placeBlock = async () => { throw new Error('unexpected placement') }
+    await ticker.tick()
+    if (stop) assert.equal(bot._tickerCtx.patch, null)
+    else assert.equal(bot._tickerCtx.patch.next, 2)
+  }
+})
+
+test('deep safety rejects undercuts below a neighboring floor and visible creatures', () => {
+  for (const type of ['undercut', 'animal', 'mob', 'passive', 'hostile']) {
+    const { bot, set, order } = pit(2, 8)
+    if (type === 'undercut') set(1, 60, 0, 'stone')
+    else bot.entities = { 1: { type, position: new Vec3(1, 56, 1) } }
+    order('patch 5')
+    assert.ok(!bot._tickerCtx.patch, type)
+  }
+})
+
+test('resume includes only dirt-covered columns in deep pit safety checks', async () => {
+  for (const kind of ['dirt', 'stone', 'water']) {
+    const { bot, order, set, ticker, chats } = pit(3, 5)
+    for (let x = 0; x < 3; x++) for (let z = 0; z < 3; z++) {
+      if (x !== 1 || z !== 1) set(x, 63, z, kind === 'stone' ? 'stone' : 'dirt')
+    }
+    if (kind === 'water') set(0, 60, 0, 'water')
+    order('patch 5')
+    if (kind !== 'dirt') assert.ok(!bot._tickerCtx.patch, kind)
+    else {
+      assert.equal(bot._tickerCtx.patch.targets.length, 1)
+      await ticker.tick()
+      assert.match(chats.at(-1), /done: 1 dirt placed/)
+    }
+  }
+})

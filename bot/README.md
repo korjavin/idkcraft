@@ -249,7 +249,7 @@ Stand where you want the center and tell the Baritone bot (`bot2`) `demolish 4` 
 
 The bot evacuates containers and collects drops. It reuses accessible chests within 10 blocks outside the whole square and can place or craft more. Supply tools, inventory space and spare plain chests or wood. Use `status` for current counts and storage coordinates and `stop` to cancel. Check the final removal and deposit counts and any blocker before leaving. Missing supplies, inaccessible drops or unloaded blocks can leave work unfinished. Resolve the cause and issue a new order from the original center and height.
 
-For optional repairs, stand at the intended surface and say `patch 4` (radius 1–64). This separate solo order uses dirt for small, dry, enclosed holes up to 3×3 and two blocks deep. It skips trenches and holes touching the survey boundary.
+For optional repairs, stand at the intended surface and say `patch 4` (radius 1–64). Bring plain dirt. Bots spread their starting columns across compact, dry holes up to 6×6. They fill shallow holes bottom-up. For pits 3–16 blocks deep they cover only the opening, working inward from a solid rim. The dirt roof leaves an empty space below it. Bots skip trenches, holes touching the survey boundary, and deep pits with visible occupants, side passages or unknown floors. Say `stop` to cancel.
 
 Production `bot2` works solo (`BOT_SWARM_I=-1`) even when swarm settings are present. Leave the retired Mineflayer service disabled. Both commands work without helpers.
 
