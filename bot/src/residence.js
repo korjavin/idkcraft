@@ -365,4 +365,4 @@ function nightHome(ctx, pos) {
   }
 }
 
-module.exports = { of, HUT, HOUSE, CASTLE, LIGHT_SPOTS, LIGHT_SPOTS_V2, CHEST_SPOTS, CHEST_SPOTS_V2, FURNACE_SPOTS, RESIDENCE_CASTLE, castleHome, wanted, nightHome, NIGHT_CASTLE_RANGE }
+module.exports = { of, HUT, HOUSE, CASTLE, LIGHT_SPOTS, LIGHT_SPOTS_V2, CHEST_SPOTS, CHEST_SPOTS_V2, FURNACE_SPOTS, RESIDENCE_CASTLE, castleHome, pausedAdoption, wanted, nightHome, NIGHT_CASTLE_RANGE }

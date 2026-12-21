@@ -671,7 +671,8 @@ function feasible(facts, bot, ctx) {
       return SEED_NAMES.some((i) => countItems(bot, (x) => x === i) > 0) || !!require('./farm').seedTuft(bot, ctx)
     } catch (_) { return false }
   }
-  return !!((fb && fb.ordered) || (ctx.castle && ctx.castle.phase === 'complete'))
+  if (fb?.ordered) return true
+  return ctx.castle?.phase === 'complete' && !require('../residence').pausedAdoption(ctx.castle)
 }
 
 // Planks per wood cell, sticks included (fence 4+1 per 3 -> 2, gate 2+2 -> 4, door 6 per 3 -> 2).

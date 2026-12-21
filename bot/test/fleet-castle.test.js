@@ -3249,6 +3249,11 @@ test('solo adoption stays out of residence work after restart until castle go', 
   assert.equal(resumed.restore().castle, 1)
   const st = resumed.ctx.castle
   assert.ok(st.parked && st.adopted)
+  const farm = require('../src/behaviours/farmbuild')
+  const day = { time: 'day' }
+  assert.equal(farm.feasible(day, resumed.bot, resumed.ctx), false)
+  assert.equal(farm.feasible(day, resumed.bot, { castle: st, farmBuild: { ordered: true } }), true)
+  assert.equal(farm.feasible(day, resumed.bot, { castle: { ...st, adopted: false } }), true)
   assert.equal(resumed.ticker.selectResidence(), false)
   assert.ok(!resumed.ctx.home)
   assert.ok(!residence.nightHome(resumed.ctx, st.site))
@@ -3256,6 +3261,7 @@ test('solo adoption stays out of residence work after restart until castle go', 
   assert.ok(!residence.nightHome({ castle: st, peerCastle: { ...st, parked: false } }, st.site))
   assert.equal(residence.wanted({ castle: { ...st, adopted: false } }).kind, 'castle')
   resumed.say('castle go')
+  assert.equal(farm.feasible(day, resumed.bot, resumed.ctx), true)
   assert.equal(resumed.ticker.selectResidence(), true)
   assert.equal(resumed.ctx.home.kind, 'castle')
   assert.equal(residence.nightHome({ peerCastle: st }, st.site).kind, 'castle')
