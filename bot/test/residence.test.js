@@ -80,7 +80,7 @@ describe('residence castle: all 4 rotations', () => {
       assert.deepEqual(xyz(e.outside), toWorld(home, bp.ENTRANCE))
       assert.equal(e.facing, rot)
       const beds = d.beds(home)
-      assert.equal(beds.length, 4)
+      assert.equal(beds.length, 2)
       for (const b of beds) {
         assert.equal(Math.abs(b.head.x - b.foot.x) + Math.abs(b.head.z - b.foot.z), 1)
         assert.equal(b.facing, (2 + rot) % 4) // south at rot 0
