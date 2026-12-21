@@ -967,7 +967,8 @@ function advanceFleetCastle(bot, ctx, p) {
   if (ctx.castle) { clearPendingSearch(ctx); return }
   let anchor = fleet.read(bot, p.ticket)
   if (anchor?.closed) { clearPendingSearch(ctx); return }
-  if (ctx.lastHostileSnap?.count > 0) return
+  // The scan only reads terrain. Combat still owns movement via the normal
+  // arbiter, and a parked bot may have a stale hostile snapshot indefinitely.
   const now = Date.now()
   if (!anchor && !p.origin) {
     const speaker = worker.players(bot)[p.playerName]?.entity
@@ -984,11 +985,19 @@ function advanceFleetCastle(bot, ctx, p) {
   if (!anchor && p.cursor) {
     if (!p.lastPulse || now - p.lastPulse >= FLEET_WAIT_MS / 3) {
       fleet.noteSearch(bot, p.ticket)
+      if (p.lastPulse) {
+        const cur = p.cursor
+        const progress = `fleet castle search: checked ${cur.i}/${cur.cands.length} spots (${cur.loose ? 'slopes' : 'level ground'}), ${cur.cache.size} columns scanned`
+        console.log(progress)
+        bot.chat(blueprint.say(p.version, progress))
+      }
       p.lastPulse = now
     }
-    const result = castleMod.stepSiteSearch(bot, p.cursor)
-    if (!result.done) return
-    if (result.site) {
+    // Once the fallback shortlist is full, recheck it now instead of
+    // probing hundreds more sites at one per tick. Resume if all went stale.
+    const result = p.dry?.length >= 3 ? null : castleMod.stepSiteSearch(bot, p.cursor)
+    if (result && !result.done) return
+    if (result?.site) {
       // Slices may span a player edit, a chunk unload or a new personal save.
       const guarded = fleetSiteGuard(ctx, memory.personalSites(bot), result.site, result.rot, p.version)
       const live = guarded ? { why: 'house' } : castleMod.siteEval(bot, { ...result.site, y: p.origin.y }, result.rot, p.version, { strict: true })
@@ -1015,6 +1024,8 @@ function advanceFleetCastle(bot, ctx, p) {
         !(c.r = castleMod.siteEval(bot, c.site, c.rot, p.version, { strict: true })).why)).length) {
       const { site, rot, r } = p.dry.shift()
       anchor = fleet.publish(bot, p.ticket, { site: { ...site, y: r.y }, rot, blueprintVersion: p.version })
+    } else if (!result) {
+      return
     } else if (p.front && !fleetSiteGuard(ctx, memory.personalSites(bot), p.front.site, p.front.rot, p.version) &&
         !(p.front.r = castleMod.siteEval(bot, p.front.site, p.front.rot, p.version, { strict: true })).why) {
       const { site, rot, r } = p.front

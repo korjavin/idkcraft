@@ -66,6 +66,28 @@ test('four broadcast listeners converge across different visibility, build separ
   assert.ok(next && !blocks.has(key(next)), 'rejoin targets a world-observed gap')
 })
 
+test('a parked fleet scans at work cadence and joins despite a persistent hostile snapshot', async t => {
+  const { client } = setup(t)
+  const c = client(names[0])
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  t.after(() => c.ticker.destroy())
+  c.ctx.paused = true
+  c.bot.unloaded = true
+  c.say('build castle')
+  c.bot.unloaded = false
+  c.ticker.start()
+  for (let n = 0; n < 30 && !c.ctx.castle; n++) {
+    c.ctx.lastHostileSnap = { count: 1 }
+    t.mock.timers.tick(1000)
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  assert.ok(c.ctx.castle?.fleetId)
+  assert.ok(c.ctx.work && !c.ctx.paused)
+  c.ctx.lastHostileSnap = null
+  for (let n = 0; n < 8 && !c.bot.placed.length; n++) await c.tickCastle()
+  assert.ok(c.bot.placed.length)
+})
+
 for (const kind of ['none', 'unknown']) {
   test(`qxql.120: every searched site probing ${kind} still publishes a fallback`, async t => {
     const { client } = setup(t)
@@ -75,7 +97,7 @@ for (const kind of ['none', 'unknown']) {
     assert.ok(c.ctx.pendingSearch.cursor, 'preferred site refused, search started')
     c.bot.unloaded = false
     const probe = t.mock.method(require('../src/fleet-starter'), 'starterProbe', () => ({ kind, reads: 1, missing: [] }))
-    for (let n = 0; n < 3000 && !c.ctx.castle; n++) await c.tickSearch()
+    for (let n = 0; n < 40 && !c.ctx.castle; n++) await c.tickSearch()
     assert.ok(probe.mock.callCount() > 0)
     assert.ok(c.ctx.castle?.fleetId, 'a fallback site was published')
   })
@@ -115,6 +137,7 @@ test('forget, move and repeated +80% orders keep a later viewer scanning until f
     members.forEach(c => c.say(command))
     assert.equal(viewer.ctx.pendingSearch.cursor, cursor)
   }
+  assert.equal(viewer.bot.chats.filter(line => line.includes('columns scanned')).length, 1)
   // The order remains at its accepted origin after the owner logs out.
   clock.mock.mockImplementation(() => start + 82000)
   delete viewer.bot.players[owner].entity

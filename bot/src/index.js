@@ -855,7 +855,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
       // (revmux 01 core-2). Dry parked ticks stay slow.
       let wetFast = false
       try { wetFast = !!(bot && bot.entity && bot.entity.isInWater === true) } catch (_) { wetFast = false }
-      if (scheduled) scheduleNext(lastVisible || reflexFast || workTickFast || wetFast)
+      if (scheduled) scheduleNext(lastVisible || reflexFast || workTickFast || wetFast || !!ctx.pendingSearch?.ticket)
     }
   }
 
