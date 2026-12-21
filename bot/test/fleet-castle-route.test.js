@@ -260,3 +260,155 @@ test('solo castle keeps its existing far-cell behavior', async t => {
   assert.equal(ctx.fleetCastleWalk, undefined)
   assert.deepEqual(st.blocked, {})
 })
+
+async function repairFixture(t) {
+  const f = await fixture(t)
+  const { bot, st, world } = f
+  st.phase = 'complete'
+  t.mock.method(require('../src/fleet-access-record'), 'snapshot', () => ({ jobs: [], reserved: new Set(), tail: null }))
+  st.blueprintVersion = 2
+  world.clear()
+  const plan = blueprint.absPlan(st.site, 0, 2).cells
+  const laid = { stone: 'cobblestone', frame: 'oak_log', planks: 'oak_planks', door: 'oak_door', torch: 'torch', chest: 'chest', fence: 'oak_fence' }
+  for (const c of plan) world.set(`${c.x},${c.y},${c.z}`, laid[c.kind] || 'air')
+  const sill = plan.find(c => c.kind === 'door')
+  world.set(`${sill.x},${sill.y - 1},${sill.z}`, 'oak_planks')
+  world.set('4,64,26', 'air')
+  const read = bot.blockAt
+  bot.blockAt = p => {
+    const b = read(p)
+    if (b.name === 'dirt') b.shapes = [[0, 0, 0, 1, 1, 1]]
+    return b
+  }
+  bot.inventory.items = () => [{ name: 'oak_fence', count: 32 }]
+  t.mock.method(bot, 'equip', async () => {})
+  bot.entity.position = new Vec3(4.5, 64, 4.5)
+  bot.entity.isInWater = true
+  world.set('4,64,4', 'water')
+  return f
+}
+
+test('complete fleet castle leaves water for a dry stance before a distant fence repair', async t => {
+  const { bot, ctx, st, movements, transport, tick, noPath, dig, place } = await repairFixture(t)
+  tick()
+  await settle()
+  const bank = bot.pathfinder.goal
+  assert.ok(bank instanceof goals.GoalBlock)
+  assert.equal(bank.tidyWalk, true)
+  assert.equal(movements.canDig, false)
+  assert.equal(movements.strictNoBreak, true)
+  assert.equal(movements.allow1by1towers, false)
+  const old = bot._goalId
+  assert.ok(Math.hypot(bank.x - 4, bank.z - 4) <= 5)
+  bot.entity.position = new Vec3(bank.x + 0.5, bank.y, bank.z + 0.5)
+  bot.entity.isInWater = false
+  tick()
+  await settle()
+  tick()
+  await settle()
+  const yard = bot.pathfinder.goal
+  assert.ok(yard instanceof goals.GoalBlock)
+  assert.equal(yard.tidyWalk, true)
+  assert.ok(yard.z < 26 && yard.z >= 23)
+  assert.equal(yard.y, 64)
+  noPath(old)
+  tick()
+  assert.equal(bot.pathfinder.goal, yard)
+  assert.deepEqual(st.blocked, {})
+  assert.equal(dig.mock.callCount(), 0)
+  assert.equal(place.mock.callCount(), 0)
+  assert.ok(transport.state.baritoneSets.includes('#set allowBreak false'))
+  assert.ok(transport.state.baritoneSets.includes('#set allowPlace false'))
+  bot.entity.position = new Vec3(yard.x + 0.5, yard.y, yard.z + 0.5)
+  tick()
+  await settle()
+  assert.equal(place.mock.callCount(), 1)
+  const [ref, face] = place.mock.calls[0].arguments
+  assert.deepEqual(ref.position.plus(face), new Vec3(4, 64, 26))
+  assert.equal(ctx.stepStatus, 'running')
+})
+
+test('two failed shore approaches yield without burning through repair targets', async t => {
+  const { bot, ctx, st, tick, noPath, dig, place } = await repairFixture(t)
+  tick()
+  await settle()
+  const bank = bot.pathfinder.goal
+  noPath()
+  tick()
+  await settle()
+  assert.notEqual(bot.pathfinder.goal, bank)
+  noPath()
+  tick()
+  assert.equal(bot.pathfinder.goal, null)
+  assert.equal(castle.menuFact(bot, ctx), 'done')
+  assert.ok(ctx.castleRepairYieldUntil > Date.now())
+  assert.deepEqual(st.blocked, {})
+  assert.equal(dig.mock.callCount(), 0)
+  assert.equal(place.mock.callCount(), 0)
+})
+
+test('a failed dry upkeep route gets a no-edit alternative, then yields rather than retiring litter', async t => {
+  const { bot, ctx, st, tick, world, noPath, dig, place } = await repairFixture(t)
+  world.set('4,64,26', 'oak_fence')
+  world.set('4,64,4', 'air')
+  world.set('6,64,10', 'dirt')
+  bot.entity.position = new Vec3(6.5, 64, 20.5)
+  bot.entity.isInWater = false
+  tick()
+  await settle()
+  const original = bot.pathfinder.goal
+  assert.ok(original instanceof goals.GoalNear)
+  noPath()
+  tick()
+  await settle()
+  assert.ok(bot.pathfinder.goal instanceof goals.GoalBlock)
+  assert.equal(bot.pathfinder.goal.tidyWalk, true)
+  assert.deepEqual(st.blocked, {})
+  noPath()
+  tick()
+  assert.equal(ctx.castleRepairYieldUntil > Date.now(), true)
+  assert.equal(Object.values(st.blocked)[0].why, 'stance')
+  assert.ok(!Object.values(st.blocked)[0].retired)
+  assert.equal(dig.mock.callCount(), 0)
+  assert.equal(place.mock.callCount(), 0)
+})
+
+test('stalled shore walk times out twice, yields and can resume', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 100000 })
+  const { bot, ctx, st, tick } = await repairFixture(t)
+  tick()
+  await settle()
+  const first = bot.pathfinder.goal
+  t.mock.timers.tick(13000)
+  tick()
+  await settle()
+  assert.notEqual(bot.pathfinder.goal, first)
+  t.mock.timers.tick(13000)
+  tick()
+  assert.equal(castle.menuFact(bot, ctx), 'done')
+  t.mock.timers.tick(31000)
+  tick()
+  await settle()
+  assert.equal(bot.pathfinder.goal.tidyWalk, true)
+  assert.deepEqual(st.blocked, {})
+})
+
+test('a fight replaces the shore walk and its late path event cannot spend the next attempt', async t => {
+  const { bot, ctx, st, tick, noPath, movements } = await repairFixture(t)
+  tick()
+  await settle()
+  const old = bot._goalId
+  body.claimBody(bot, ctx, 'fight')
+  const fight = new goals.GoalBlock(11, 64, 10)
+  bot.pathfinder.setGoal(fight)
+  await settle()
+  noPath(old)
+  assert.equal(bot.pathfinder.goal, fight)
+  nextStepGen(ctx)
+  body.claimBody(bot, ctx, 'work')
+  tick()
+  await settle()
+  assert.equal(bot.pathfinder.goal.tidyWalk, true)
+  assert.equal(movements.strictNoBreak, true)
+  assert.deepEqual(st.blocked, {})
+})

@@ -394,3 +394,15 @@ describe('castle dig-approach for unreachable cells', () => {
     } finally { console.log = orig }
   })
 })
+
+it('completed fleet retries yield without arming a scaffold or own-break window', () => {
+  const st = { site: SITE, rot: 0, blueprintVersion: V, blocked: {}, fleetProject: true, phase: 'complete' }
+  const cell = { x: SITE.x, y: SITE.y + 10, z: SITE.z, kind: 'stone', idx: 7 }
+  const bot = { entity: { position: new Vec3(SITE.x, SITE.y, SITE.z) } }
+  for (let i = 1; i <= 2; i++) {
+    const ctx = { castle: st, castleGoalIdx: 7, lastPathStatus: 'noPath' }
+    castle.far(bot, ctx, st, cell, 4.5, Date.now())
+    assert.equal(st.blocked['2:7'].tries, i)
+    assert.ok(!ctx.ownBreakUntil && !ctx.reachBuild)
+  }
+})

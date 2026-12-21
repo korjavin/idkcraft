@@ -497,3 +497,26 @@ describe('enclosed quarry-return release (h0lo.40: 216 ticks enclosed, no action
     } finally { console.log = origLog }
   })
 })
+
+it('completed fleet castle keeps its door and wall after four failed hops, but an actual cage still opens', async () => {
+  const { bot, ctx, blocks } = world('andesite')
+  const recover = require('../src/behaviours/recover')
+  Object.assign(ctx.castle, { phase: 'complete', fleetProject: true })
+  ctx.step = 'castle'
+  ctx.ownBreakUntil = Date.now() + 60000
+  ctx.recovery = { action: 'dig_through' }
+  const wall = bot.blockAt({ x: 3, y: 65, z: 7 })
+  for (let i = 0; i < recover.DEAD_END_FAILS; i++) recover.noteDeadEnd(ctx, bot.entity.position, 'hop_step', 'failed:head-blocked')
+  assert.ok(!ctx.enclosedUntil)
+  for (const b of [wall, { ...wall, name: 'oak_door' }]) {
+    assert.equal(enclosed.stuckCost(bot, ctx, b), Infinity)
+    assert.equal(enclosed.stuckDeny(bot, ctx, b, true), 'protected')
+  }
+  for (let i = 1; i <= 3; i++) {
+    bot.pathfinder.setGoal({ x: i * 50, y: 64, z: 0 })
+    enclosed.tick(bot, ctx, i * 1000)
+  }
+  assert.ok(ctx.enclosedUntil > Date.now())
+  for (let i = 0; i < 4; i++) { enclosed.tick(bot, ctx, 5000 + i); await flush() }
+  assert.ok(!blocks.has('3,65,7'))
+})

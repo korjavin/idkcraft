@@ -1274,7 +1274,8 @@ function firePillarTimer(bot, ctx, st) {
 // recover dead-end escalation) or the live reach window's access build; the
 // placement is tracked (trackPlaced) and the castle sweep removes it.
 function pillarProtected(ctx, cell) {
-  if (!ctx || ctx.enclosedUntil > Date.now() || reach.nearTarget(ctx, cell)) return null
+  if (!ctx || ctx.enclosedUntil > Date.now()) return null
+  if (!(ctx.step === 'castle' && ctx.castle?.phase === 'complete') && reach.nearTarget(ctx, cell)) return null
   return ((ctx.castle && castle.yardRing(ctx.castle, cell)) || castle.inCastleApron(ctx, cell)) ? 'place-protected' : null
 }
 
@@ -2635,6 +2636,9 @@ function noteDeadEnd(ctx, bp, action, outcome) {
   const n = same ? d.n + 1 : 1
   ctx.recoverDeadEnd = same ? { ...d, n } : { x: bp.x, y: bp.y, z: bp.z, n }
   if (n !== DEAD_END_FAILS || ctx.enclosedUntil > Date.now()) return
+  // Failed hops in a finished castle are not proof of entrapment.
+  // Leave the emergency override to enclosed.js's walkable-exit check.
+  if (ctx.castle?.phase === 'complete' && castle.yardRing(ctx.castle, bp)) return
   ctx.enclosedUntil = Date.now() + DEAD_END_MS
   console.log(`recover dead-end action=${action} why=${String(outcome).replace(/^failed:/, '')} fails=${n} pos=${fmtPos(bp)} -> enclosed`)
 }

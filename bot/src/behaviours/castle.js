@@ -4349,7 +4349,11 @@ function far(bot, ctx, st, c, reach, now) {
   // h0lo.36 (prod 2026-12-10: every bot yielded every upper-level cell from the
   // ground until the owner teleported them up): a fleet cell yields once; one
   // already yielded unreachable builds its own access (pillar/scaffold) first.
-  const fleetYield = st.fleetProject && (f.build || c.prep || ((st.blocked || {})[bkey(st, c.idx)] || {}).why !== 'unreachable')
+  // Maintenance retires unreachable approaches instead of creating
+  // another scaffold or tunnelling through the structure being repaired.
+  // Solo litter keeps its bounded last try, without opening laid cells.
+  const yieldOnly = st.phase === 'complete' && (st.fleetProject || upkeepKind(st, c) !== 'litter')
+  const fleetYield = yieldOnly || st.fleetProject && (f.build || c.prep || ((st.blocked || {})[bkey(st, c.idx)] || {}).why !== 'unreachable')
   try {
     const act = hold ? 'access-build' : f.n < STRIKES ? `reapproach#${f.n}` : fleetYield ? 'yield' : !f.build && !c.prep ? 'access-build' : !f.dig ? 'dig-approach' : !f.step ? 'step-approach' : 'strike'
     console.log(`approach target=${c.x},${c.y},${c.z} stand=${bp.x.toFixed(1)},${bp.y.toFixed(1)},${bp.z.toFixed(1)} path=${ctx.lastPathStatus || 'none'} inReach=false dist=${dist.toFixed(1)} -> action=${act}`)
@@ -4390,7 +4394,7 @@ function far(bot, ctx, st, c, reach, now) {
       f.minDist = Infinity
       access.arm(ctx, c, now)
       ctx.lastPathStatus = null // the old no-place verdict is stale: the next goal plans with placing on
-      if (clearing(c)) ctx.ownBreakUntil = Math.max(ctx.ownBreakUntil || 0, now + DIG_WINDOW_MS)
+      if (st.phase !== 'complete' && clearing(c)) ctx.ownBreakUntil = Math.max(ctx.ownBreakUntil || 0, now + DIG_WINDOW_MS)
       return true
     }
     // Net progress (prod bot3 2026-11-19: litter removed=61 added=48, 35 plan
@@ -4623,7 +4627,7 @@ function stepMove(bot, ctx, c, s) {
 // Only a failed stage strikes, logged with the body and stance positions.
 const STANCE_PATH_TICKS = 3
 function stanceRemedy(bot, ctx, st, c, s, now) {
-  if (st.fleetProject) {
+  if (st.fleetProject || st.phase === 'complete') {
     ctx.castleGoalIdx = -1
     strike(ctx, st, c, 'off-apron', now)
     return
@@ -6429,6 +6433,94 @@ function localTidy(bot, ctx, st, torch, now) {
     fill && local(fill) && AIR.has(nameAt(bot, fill)) ? fill : null)
 }
 
+// A noPath from the moat is evidence about the starting stance, not
+// every missing block around the yard. Keep the route on the actual goal:
+// a fight, stop or replacement goal immediately takes the walk away.
+const repairWalks = new WeakMap()
+
+function repairStand(bot, st, c, bp, shore, skip) {
+  const { w, d } = blueprint.siteDimensions(st.rot, st.blueprintVersion)
+  const origin = shore ? bp : c
+  const radius = shore ? 5 : 3
+  const fence = !shore && c.kind === 'fence'
+  let best = null, cost = Infinity
+  for (let dx = -radius; dx <= radius; dx++) for (let dz = -radius; dz <= radius; dz++) {
+    if (!dx && !dz) continue
+    for (let dy = shore || fence ? 0 : -1; dy <= (shore ? 4 : fence ? 0 : 1); dy++) {
+      const p = new Vec3(Math.floor(origin.x) + dx, Math.floor(origin.y) + dy, Math.floor(origin.z) + dz)
+      if (skip && p.x === skip.x && p.z === skip.z) continue
+      const feet = p.offset(0.5, 0, 0.5)
+      const dist = feet.distanceTo(bp)
+      if (!shore && !reachable(bot, c, feet)) continue
+      const outside = p.x < st.site.x || p.z < st.site.z || p.x >= st.site.x + w || p.z >= st.site.z + d
+      const score = dist + (outside && !shore ? 8 : 0)
+      if (score >= cost || !safeStoneStand(bot, p)) continue
+      const floor = bot.blockAt(p.offset(0, -1, 0))
+      if (!stoneStance.fullBlock(floor) || HAZARDOUS_FOOTING.has(floor.name) ||
+          floor.isWaterlogged || String(floor.getProperties?.()?.waterlogged) === 'true') continue
+      if (fence && !stoneStance.seesTop(bot, feet, c)) continue
+      best = p
+      cost = score
+    }
+  }
+  return best
+}
+
+function repairApproach(bot, ctx, st, c, now) {
+  const pf = bot.pathfinder, bp = bodyPos(bot)
+  if (!bp || !pf || ctx.paused || st.parked || siteDist(bot, st) > SITE_WALK_DIST) return false
+  if (now < ctx.castleRepairYieldUntil) return true
+  const owns = pf.goal && pf.goal === ctx.castleGoal
+  const walk = owns && repairWalks.get(pf.goal)
+  const wet = bot.entity.isInWater || blockAtXYZ(bot, Math.floor(bp.x), Math.floor(bp.y), Math.floor(bp.z))?.name === 'water'
+  const failed = owns && ctx.lastPathStatus === 'noPath' && !pf.isMoving()
+  const target = 'target=' + [c.x, c.y, c.z].join(',')
+  let skip = null
+  if (walk && walk.project === st && walk.gen === stepGen(ctx) && (walk.shore || walk.idx === c.idx)) {
+    const arrived = !wet && Math.floor(bp.x) === walk.to.x && Math.floor(bp.z) === walk.to.z && Math.abs(bp.y - walk.to.y) < 0.2
+    if (!arrived && !failed && now < walk.until) return true
+    pf.setGoal(null)
+    ctx.castleGoalIdx = -1
+    ctx.castleUpkeepWatch = null
+    if (arrived) {
+      console.log(`castle repair route ${target} result=arrived shore=${walk.shore}`)
+      if (!walk.shore) { ctx.castleGoalIdx = c.idx; return false }
+    } else if (wet) {
+      skip = walk.to
+    } else if (!walk.shore) {
+      // A walk that never left its start cannot condemn a run of distant
+      // targets. Cool down this route and let other work move the body.
+      const stationary = walk.from.distanceTo(bp) < 1
+      if (stationary) ctx.castleRepairYieldUntil = now + BACKOFF_BASE_MS
+      blockCell(ctx, st, c, stationary ? 'stance' : 'unreachable', now)
+      return true
+    }
+  }
+  if (inReach(bot, c)) return false
+  const fence = c.kind === 'fence' && openForPlace(bot, c) && findItem(bot, 'fence', ctx)
+  if (!wet && !fence && !(failed && ctx.castleGoalIdx === c.idx && upkeepKind(st, c))) return false
+  const to = skip && walk.second ? null : repairStand(bot, st, c, bp, wet, skip)
+  if (!to) {
+    if (!wet) return false
+    if (owns && pf.goal) pf.setGoal(null)
+    ctx.castleGoalIdx = -1
+    ctx.castleRepairYieldUntil = now + BACKOFF_BASE_MS
+    console.log(`castle repair route ${target} result=yield shore=true`)
+    return true
+  }
+  const goal = new goals.GoalBlock(to.x, to.y, to.z)
+  goal.tidyWalk = true
+  repairWalks.set(goal, { project: st, gen: stepGen(ctx), idx: c.idx, to, shore: !!wet, second: !!skip,
+    from: new Vec3(bp.x, bp.y, bp.z), until: now + (wet ? 12000 : UPKEEP_STALL_MS) })
+  body.claimBody(bot, ctx, ctx.body?.owner || 'work', { noEditWalk: true })
+  ctx.castleGoal = goal
+  ctx.castleGoalIdx = c.idx
+  ctx.lastPathStatus = 'none'
+  pf.setGoal(goal)
+  console.log(`castle repair route ${target} result=walk shore=${!!wet} to=${to.x},${to.y},${to.z}`)
+  return true
+}
+
 function work(bot, ctx, st, c, now, status) {
   if (c.kind === 'torch' && st.phase === 'complete' && now < manualTidyUntil.get(st)) {
     const local = localTidy(bot, ctx, st, c, now)
@@ -6439,6 +6531,7 @@ function work(bot, ctx, st, c, now, status) {
   }
   if (placementDeferred(bot, c)) { stepFailed(ctx, 'blocked'); return }
   if (st.fleetProject && done(bot, c)) return
+  if (st.fleetProject && st.phase === 'complete' && repairApproach(bot, ctx, st, c, now)) return
   if (upkeepDone(bot, ctx, st, now, c)) return
   if (upkeepKind(st, c)) ctx.castleUpkeep = c
   if (c && !c.prep && Number.isInteger(c.idx) && c.idx < LITTER_BOX_BASE) (ctx.castleTouched || (ctx.castleTouched = new Set())).add(c.idx)

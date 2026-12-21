@@ -402,7 +402,11 @@ function movementsFor(owner, bot, ctx, extra) {
   const bankWalk = ctx?.capacityBank?.approachWalk?.goal
   // yurx: a demolition build approach places scaffold but never breaks.
   const demolishBuild = !!(extra?.demolishBuild || (ctx?.demolish?.goal?.build && ctx.demolish.goal === bot.pathfinder?.goal))
-  const noEditWalk = extra?.noEditWalk || (ctx?.demolish?.goal && ctx.demolish.goal === bot.pathfinder?.goal && !demolishBuild) || (ctx?.patch?.goal && ctx.patch.goal === bot.pathfinder?.goal) ||
+  // Completed-site walks must not inherit a recovery's own-break grace
+  // or a reach window. Intentional builder batches still place their cells.
+  const maintenance = ctx?.castle?.phase === 'complete' && !ctx.castleBuildFlight &&
+    (ctx.step === 'castle' || ((ctx.step === 'castlefetch' || ctx.step === 'gocastle') && nearCastle(bot, ctx)))
+  const noEditWalk = maintenance || extra?.noEditWalk || (ctx?.demolish?.goal && ctx.demolish.goal === bot.pathfinder?.goal && !demolishBuild) || (ctx?.patch?.goal && ctx.patch.goal === bot.pathfinder?.goal) ||
     (pickup && pickup === bot.pathfinder?.goal) ||
     bot.pathfinder?.goal?.shareRetreat || bot.pathfinder?.goal?.tidyWalk || // h0lo.64: tidy walks never edit the world
     bot.pathfinder?.goal?.hostileClusterExit ||
@@ -437,7 +441,7 @@ function movementsFor(owner, bot, ctx, extra) {
   if (noEditWalk || demolishBuild) { sprint = false; parkour = false }
   const keepStone = castleStone(bot, ctx)
   const v2 = process.env.BOT_BODY === 'baritone'
-  const v2Guard = v2 ? castleNamesGuard(bot, nearCastle(bot, ctx), !!(ctx && ctx.ownBreakUntil > Date.now())) : null
+  const v2Guard = v2 ? castleNamesGuard(bot, nearCastle(bot, ctx), !!(!maintenance && ctx && ctx.ownBreakUntil > Date.now())) : null
   const noPlace = v2 && (noEditWalk || fleetSiteWalk || nearAnyCastle(bot, ctx))
   const strictFlip = movs.some((mov) => !!mov.strictNoBreak !== (noEditWalk || demolishBuild))
   const flip = v2 && (strictFlip || (placeNear !== undefined && placeNear !== noPlace) || !!(v2Guard && castleNames.flipped))
