@@ -289,6 +289,7 @@ function castleOf(c) {
     // Adopted as the residence once (g0z.29): never re-selected over a home
     // the owner chose later.
     if (c.residence === true) out.residence = true
+    if (c.adopted === true) out.adopted = true
     // Tidy visit stamp (g0z.62), clamped to now: a future stamp would
     // silence the tidy trip.
     if (Number.isInteger(c.visitedAt) && c.visitedAt >= 0) out.visitedAt = Math.min(c.visitedAt, Date.now())
