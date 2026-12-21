@@ -349,3 +349,57 @@ describe('castle second fence row behaviour (g0z.45)', () => {
     assert.equal(castleMod.menuFact(bot, ctx), 'fence-batch')
   })
 })
+
+describe('explicit supply for a broken upper row', () => {
+  function broken() {
+    const items = [{ name: 'torch', count: 16 }]
+    const bot = castleBot({ items, chest: [{ name: 'oak_fence', count: 40 }] })
+    closeDecor(bot, 0)
+    for (const c of blueprint.decorPlan(SITE, 0, 2).cells) {
+      if (c.kind === 'fence' && c.dy === 1) bot.set.delete(k3(c.x, c.y, c.z))
+      if (c.kind === 'gate') bot.set.set(k3(c.x, c.y, c.z), 'oak_fence_gate')
+    }
+    const yard = k3(SITE.x + 6, SITE.y, SITE.z + 10)
+    bot.set.set(yard, 'dirt')
+    const torch = blueprint.absPlan(SITE, 0, 2).cells.find(c => c.kind === 'torch')
+    bot.set.set(k3(torch.x, torch.y, torch.z), 'air')
+    const ctx = { castle: completeState(), castleDangerAt: Date.now() }
+    return { bot, ctx, items, yard }
+  }
+
+  it('tidy clears the yard before fetching a fence but repair prioritizes one bounded offer', () => {
+    const { bot, ctx, yard } = broken()
+    const now = Date.now()
+    castleMod.manualTidy(ctx.castle, true)
+    assert.equal(castleMod.menuFact(bot, ctx, now), 'clear')
+    bot.set.delete(yard)
+    assert.equal(castleMod.menuFact(bot, ctx, now + 1000), 'fence-none')
+    bot.set.set(yard, 'dirt')
+    ctx.castleLitter = null
+    castleMod.manualTidy(ctx.castle, true, true)
+    assert.equal(castleMod.menuFact(bot, ctx, now), 'fence-none')
+    assert.equal(castleMod.menuFact(bot, ctx, now + 61000), 'clear')
+  })
+
+  it('repair fetches from the chest, lays before lighting and rearms supply after the verified batch', async () => {
+    const { bot, ctx, items } = broken()
+    castleMod.manualTidy(ctx.castle, true, true)
+    assert.equal(castleMod.menuFact(bot, ctx), 'fence-none')
+    assert.equal(fetch.demand(bot, ctx).short, 16)
+    assert.equal(fetch.repairTarget(bot, ctx, 'fence'), true)
+    ctx.step = 'castlefetch'
+    ctx.stepStatus = 'running'
+    for (let i = 0; i < 40 && !bot.calls.withdraw.length; i++) { fetch(bot, ctx); await settle(); await settle() }
+    assert.deepEqual(bot.calls.withdraw, [['oak_fence', 16]])
+    assert.equal(castleMod.menuFact(bot, ctx), 'fence-batch')
+    ctx.step = 'castle'
+    for (let i = 0; i < 100 && items.some(i => i.name === 'oak_fence'); i++) {
+      castleMod(bot, ctx)
+      await settle()
+    }
+    assert.equal(bot.calls.places.length, 16)
+    for (const k of bot.calls.places) assert.equal(blueprint.decorPlan(SITE, 0, 2).at.get(k)?.kind, 'fence')
+    assert.equal(castleMod.menuFact(bot, ctx), 'fence-none')
+    assert.equal(fetch.demand(bot, ctx).short, 16)
+  })
+})

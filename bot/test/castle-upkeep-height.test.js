@@ -147,7 +147,7 @@ describe('explicit castle tidy with a distant torch repair (2pg9)', () => {
       }
       if (mode === 'expired') now += 11 * 60000
       if (mode === 'player') bot.players.Steve = { username: 'Steve', entity: { position: new Vec3(x, y, z) } }
-      assert.equal(castle.menuFact(bot, ctx), 'torch-batch')
+      assert.equal(castle.menuFact(bot, ctx), ['local', 'walk', 'floor'].includes(mode) ? 'clear' : 'torch-batch')
       castle(bot, ctx)
       await tick()
       assert.deepEqual(dug, mode === 'local' ? [new Vec3(x, y, z)] : [])
@@ -164,4 +164,82 @@ describe('explicit castle tidy with a distant torch repair (2pg9)', () => {
       assert.equal(ctx.castleGoalIdx, torch.idx, 'torch repair resumes once no local sweep is available')
     })
   }
+})
+
+describe('explicit maintenance before lighting', () => {
+  function order(t, command) {
+    const { createTicker, handleChat } = require('../src/index')
+    const cells = painted()
+    const plan = blueprint.absPlan(SITE, 0, V).cells
+    const torch = plan.find(c => c.kind === 'torch')
+    cells.set(key(torch.x, torch.y, torch.z), 'air')
+    const bot = worldBot(cells, { x: SITE.x + 5.5, y: SITE.y, z: SITE.z + 10.5 })
+    const chats = []
+    bot.chat = s => chats.push(s)
+    bot.inventory.items = () => [{ name: 'torch', count: 64 }, { name: 'dirt', count: 64 }]
+    const ticker = createTicker({ bot, brain: null })
+    t.after(() => ticker.destroy())
+    const ctx = bot._tickerCtx
+    ctx.castle = own({ visitedAt: 1 })
+    let now = Date.now()
+    t.mock.method(Date, 'now', () => now)
+    const chat = cmd => handleChat(bot, ticker, 'Steve', cmd)
+    chat(command)
+    return { cells, plan, bot, ctx, chats, chat, advance: minutes => { now += minutes * 60000 } }
+  }
+
+  for (const command of ['castle tidy', 'castle repair']) {
+    it(command + ' keeps funded fence repair ahead of even a held danger torch', t => {
+      const { cells, plan, bot, ctx } = order(t, command)
+      const fence = plan.find(c => c.kind === 'fence')
+      cells.set(key(fence.x, fence.y, fence.z), 'air')
+      bot.inventory.items = () => [{ name: 'torch', count: 64 }, { name: 'oak_fence', count: 64 }]
+      ctx.castleDangerAt = Date.now()
+      assert.equal(castle.menuFact(bot, ctx), 'fence-batch')
+      castle(bot, ctx)
+      assert.equal(ctx.castleGoalIdx, fence.idx)
+    })
+  }
+
+  it('only a verified sweep extends the priority window, stop cancels it', async t => {
+    const { cells, bot, ctx, advance, chat } = order(t, 'castle repair')
+    const k = key(SITE.x + 6, SITE.y, SITE.z + 10)
+    cells.set(k, 'dirt')
+    bot.dig = async b => cells.set(key(b.position.x, b.position.y, b.position.z), 'air')
+    advance(9)
+    assert.equal(castle.menuFact(bot, ctx), 'clear')
+    castle(bot, ctx)
+    await tick()
+    assert.equal(cells.get(k), 'air')
+    assert.equal(castle.menuFact(bot, ctx), 'torch-batch')
+    advance(2)
+    cells.set(k, 'dirt')
+    assert.equal(castle.menuFact(bot, ctx), 'clear')
+    for (const query of ['castle status', 'castle where', 'castle', 'lighthouse']) {
+      chat(query)
+      assert.equal(castle.menuFact(bot, ctx), 'clear', query)
+    }
+    chat('stop')
+    assert.equal(castle.menuFact(bot, ctx), 'torch-batch')
+  })
+
+  it('reports real remaining work, throttles repeats and names a stalled pass without claiming completion', t => {
+    const { cells, ctx, bot, chats, advance } = order(t, 'castle tidy')
+    cells.set(key(SITE.x + 6, SITE.y, SITE.z + 10), 'dirt')
+    const lit = castle.litterTargets(bot, ctx, ctx.castle, Date.now())[0]
+    ctx.castle.blocked[V + ':' + lit.idx] = { retired: true, why: 'protected' }
+    castle.menuFact(bot, ctx)
+    castle.menuFact(bot, ctx)
+    const notes = () => chats.filter(s => s.startsWith('castle remaining'))
+    assert.equal(notes().length, 1)
+    assert.match(notes()[0], /1 missing, 0 floor cells, 1 clutter.*1 blocked \(protected\)/)
+    ctx.step = 'castle'
+    require('../src/step').stepFailed(ctx, 'no-target')
+    castle.menuFact(bot, ctx)
+    assert.match(notes()[1], /paused, no progress/)
+    assert.doesNotMatch(ctx.castleTidyLine, /done/)
+    advance(11)
+    castle.menuFact(bot, ctx)
+    assert.equal(notes().length, 2)
+  })
 })

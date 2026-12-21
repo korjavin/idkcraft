@@ -778,7 +778,7 @@ function pick(bot, ctx, st, cells, key, now) {
     if (Number(v) !== ver(st) || (c ? done(bot, c) : st.blocked[k].until <= now)) { delete st.blocked[k]; continue }
   }
   // Light the site first while it is dangerous: dark interior spawns mobs.
-  if (typeof ctx.castleDangerAt === 'number' && now - ctx.castleDangerAt < DANGER_MS && usable(bot, 'torch', ctx) > 0) {
+  if (!manualActive(st, now) && typeof ctx.castleDangerAt === 'number' && now - ctx.castleDangerAt < DANGER_MS && usable(bot, 'torch', ctx) > 0) {
     for (const c of cells) {
       if (c.kind !== 'torch' || done(bot, c) || missing(c) || placementDeferred(bot, c)) continue
       const b = st.blocked[bkey(st, c.idx)]
@@ -794,6 +794,7 @@ function pick(bot, ctx, st, cells, key, now) {
     let inside = false
     let owed = null
     let short = null
+    let lighting = null
     const gate = stairGateY(bot, ctx, st, cells)
     for (let i = full ? 0 : (ctx.castleCursor | 0); i < order.length; i++) {
       const c = cells[order[i]]
@@ -821,6 +822,7 @@ function pick(bot, ctx, st, cells, key, now) {
       if (short && !clearing(c) && !supported(bot, c)) continue
       if (stairGated(c, gate)) continue
       if (stairWaits(bot, cells, c)) { waiting = waiting || c; continue }
+      if (c.kind === 'torch' && manualActive(st, now)) { lighting ??= c; continue }
       ctx.castleCursor = first
       const n = nearest(bot, ctx, st, cells, order, i, now, missing)
       ctx.castleNearIdx = n.idx
@@ -828,7 +830,7 @@ function pick(bot, ctx, st, cells, key, now) {
     }
     ctx.castleCursor = first < 0 ? order.length : first
     if (first < 0 && !full) { full = true; continue } // confirm "all done" from 0
-    const sp = shortPick(ctx, short, owed, now)
+    const sp = lighting || shortPick(ctx, short, owed, now)
     if (sp) return { idx: sp.idx }
     return { idx: -1, waiting }
   }
@@ -860,6 +862,7 @@ function peekPlan(bot, st, now, ctx, measure, missing) {
   let inside = false
   let owed = null
   let short = null
+  let lighting = null
   const order = workOrder(cells, key)
   const gate = stairGateY(bot, ctx, st, cells) // pick()'s flight gate: the word names the short stairs, not a gated planks cell
   for (let i = 0; i < order.length; i++) {
@@ -883,9 +886,10 @@ function peekPlan(bot, st, now, ctx, measure, missing) {
     if (shortOf(bot, ctx, c)) { short = keepShort(ctx, short, c, now); continue }
     if (short && !clearing(c) && !supported(bot, c)) continue
     if (stairGated(c, gate)) continue
+    if (c.kind === 'torch' && manualActive(st, now)) { lighting ??= c; continue }
     return { cell: nearest(bot, ctx, st, cells, order, i, now, missing), waiting: null, cells }
   }
-  const sp = shortPick(ctx, short, owed, now)
+  const sp = lighting || shortPick(ctx, short, owed, now)
   return { cell: sp, waiting: sp ? null : waiting, cells }
 }
 
@@ -2944,6 +2948,26 @@ function litterRate(c, list, now) {
   }
 }
 
+// Spread only fresh maintenance walks. Nearby candidates share a stable
+// order even if two workers approach from opposite directions. No cell is
+// reserved: once its neighbors disappear every worker can take it.
+function spreadUpkeep(st, bot, ctx, open, best, fill) {
+  if (st?.phase !== 'complete' || !st.fleetProject || open.length < 2 || fleetCastle.role(bot) !== 'member') return best
+  const latched = ctx.castleUpkeep && open.find(o => o.idx === ctx.castleUpkeep.idx)
+  if (latched) return latched
+  const nearby = open.filter(o => (o.x - best.x) ** 2 + (o.z - best.z) ** 2 <= 4 && (fill || Math.abs(o.y - best.y) <= 1))
+  const columns = new Map()
+  for (const o of nearby) {
+    const key = o.x + ',' + o.z
+    const prev = columns.get(key)
+    if (!prev || (fill ? o.y < prev.y : o === best)) columns.set(key, o)
+  }
+  if (columns.size < 2) return best
+  const choices = [...columns.values()].filter(o => !fill || Math.abs(o.y - best.y) <= 1)
+  choices.sort((a, b) => a.idx - b.idx)
+  return choices[fleetCastle.memberIndex(bot) % choices.length]
+}
+
 // Next workable litter cell (not backing off, never retired, no player —
 // worker.players, bots excluded — within LITTER_PLAYER_R: g0z.61, retried
 // next call, no strike): the menu and the tail share it. Retired band cells
@@ -2993,7 +3017,7 @@ function nextLitter(st, list, now, bot = null, ctx = null) {
       bestD2 = d2
     }
   }
-  return best
+  return ctx ? spreadUpkeep(st, bot, ctx, open, best, false) : best
 }
 
 // Spatial batch (prod bot3: 33 upkeep oks in 784 castle ticks): a cell
@@ -3181,7 +3205,7 @@ function nextFill(st, list, now, bot = null, ctx = null) {
     const d = (o.x + 0.5 - bp.x) ** 2 + (o.z + 0.5 - bp.z) ** 2
     if (d < bd || (d === bd && o.y < best.y)) { best = o; bd = d }
   }
-  return best
+  return ctx ? spreadUpkeep(st, bot, ctx, open, best, true) : best
 }
 
 // Dark cells (prod 2026-11-16 bot3: six hostiles by day at the site, a
@@ -3340,9 +3364,69 @@ const TIDY_TRIP_MS = 10 * 60 * 1000
 // Manual tidy is a local scheduling preference for this visit only.
 // Never persist the request or carry it over to another project.
 const manualTidyUntil = new WeakMap()
-function manualTidy(st, active) {
+const repairSupply = new WeakMap()
+function manualTidy(st, active, repair = false, report = true) {
+  if (active && repair) repairSupply.set(st, null)
+  else repairSupply.delete(st)
   if (active) manualTidyUntil.set(st, Date.now() + TIDY_TRIP_MS)
   else manualTidyUntil.delete(st)
+  if (active && !report) manualReport.set(st, { silent: true })
+  else manualReport.delete(st)
+}
+const manualReport = new WeakMap()
+function manualActive(st, now) {
+  return st?.phase === 'complete' && !st.parked && now < manualTidyUntil.get(st)
+}
+function maintenanceProgress(ctx, st, now) {
+  if (!manualActive(st, now)) return
+  manualTidyUntil.set(st, now + TIDY_TRIP_MS)
+  ctx.castleRepairIdle = null
+}
+
+// Both the menu and executor use the ordinary guarded sweep and bottom-up
+// fill selectors. A funded structural repair keeps its normal plan path.
+function maintenanceChoice(bot, ctx, st, cell, now) {
+  if (!manualActive(st, now) || !siteLoaded(bot, st)) return null
+  if (cell && cell.kind !== 'torch' && !shortOf(bot, ctx, cell)) return cell
+  const ring = maintenanceFence(bot, ctx, st, now)
+  if (ring && !shortOf(bot, ctx, ring)) return ring
+  const lit = nextLitter(st, litterTargets(bot, ctx, st, now), now, bot, ctx)
+  const fill = fillItem(bot, ctx) && nextFill(st, fillTargets(bot, ctx, st, now), now, bot, ctx)
+  const yard = pickUpkeep(bot, ctx, lit, fill)
+  const supply = fenceDecor(cell) ? cell : ring
+  if (!supply || fetchHeld(ctx, supply.kind, now)) return yard
+  if (!yard) return supply
+  // Tidy sweeps first. Repair offers one supply leg before the yard,
+  // bounded even if the arbiter never dispatches it. A real lay rearms it.
+  if (!repairSupply.has(st)) return yard
+  if (repairSupply.get(st) === null) repairSupply.set(st, now + 60000)
+  if (ctx.castleFetch?.kind === supply.kind && ctx.step === 'castlefetch') repairSupply.set(st, 0)
+  else if (now >= repairSupply.get(st)) return yard
+  return supply
+}
+
+function reportMaintenance(bot, ctx, st, now, word) {
+  const prior = manualReport.get(st)
+  if (prior?.silent) return
+  const paused = ctx.castleRepairYieldUntil > now
+  if (prior && prior.paused === paused && now < prior.next) return
+  if (!siteLoaded(bot, st)) return
+  const by = progressByKind(bot, st)
+  const missing = Object.entries(by).reduce((n, [k, e]) => k === 'moat' ? n : n + e.total - e.done, 0)
+  const gaps = fenceGaps(bot, st)
+  const moat = by.moat ? by.moat.total - by.moat.done : 0
+  const holes = fillTargets(bot, ctx, st, now).length
+  const clutter = litterTargets(bot, ctx, st, now).length
+  const blocked = Object.values(st.blocked || {}).filter(b => b && (b.retired || b.until > now))
+  const reason = paused ? 'paused, no progress' : word === 'blocked' ? 'blocked' :
+    word.endsWith('-none') ? 'need ' + word.slice(0, -5) : ''
+  const line = `castle remaining: ${missing} missing, ${holes} floor cells, ${clutter} clutter` +
+    (gaps ? `, ${gaps} upper fence/gate gaps` : '') + (moat ? `, ${moat} moat cells` : '') + `, ${blocked.length} blocked` +
+    (blocked[0]?.why ? ` (${blocked[0].why})` : '') + (reason ? '; ' + reason : '')
+  manualReport.set(st, { line, paused, next: now + 120000 })
+  if (line !== prior?.line) {
+    try { bot.chat?.(line) } catch (_) { /* reporting cannot interrupt the order */ }
+  }
 }
 
 function tidyMs() {
@@ -3377,15 +3461,14 @@ function noteVisit(bot, ctx, st, now) {
 }
 // One tidy line per change (prod bot3 2026-11-21: thousands of identical
 // lines while upkeepOwed held wasDue true every tick). skipped = upkeep
-// cells retired with a logged reason (castle blocked ... retired); they no
-// longer count as open, so the loop ends on 'castle tidy done'.
+// cells retired with a logged reason. Unresolved cells still count as damage.
 function tidyNote(bot, ctx, st, now) {
   const u = upkeep(bot, ctx, st, now)
   const skipped = Object.keys(st.blocked || {}).filter((k) => {
     const [v, i] = k.split(':')
     return Number(v) === ver(st) && st.blocked[k] && st.blocked[k].retired && upkeepKind(st, { idx: Number(i) })
   }).length
-  const line = u.holes || u.clutter
+  const line = u.holes || u.clutter || u.missing || skipped || fenceGaps(bot, st) || Object.values(st.blocked || {}).some(b => b?.retired || b?.until > now)
     ? `castle tidy holes=${u.holes} clutter=${u.clutter} missing=${u.missing} skipped=${skipped}`
     : `castle tidy done holes=0 skipped=${skipped} clutter=0 missing=${u.missing}`
   if (ctx.castleTidyLine !== line) console.log(line)
@@ -3412,7 +3495,7 @@ function reopenRepairs(bot, ctx, st, transientOnly) {
     let n = 0
     for (const k of Object.keys(st.blocked)) {
       const e = st.blocked[k]
-      if (!e || !e.retired) continue
+      if (!e) continue
       // A protected retirement never re-arms (idkcraft-v0vy): the denying
       // block is the owner's choice and a fresh ladder would only burn
       // three more strikes to retire it again — neither on a tidy return
@@ -3422,8 +3505,12 @@ function reopenRepairs(bot, ctx, st, transientOnly) {
       const parts = String(k).split(':')
       if (Number(parts[0]) !== ver(st)) continue // stale version: pick's prune drops it
       const idx = Number(parts[1])
-      // A lava-retired decor cell is re-armed too: the lava may have gone.
-      const c = cells[idx] || (e.why === 'lava' ? decorOf(st, idx) : null)
+      // A repair order also retries fence decor in backoff. Only a
+      // confirmed air gap can rearm; occupied posts remain untouched.
+      const decor = decorOf(st, idx)
+      const ring = fenceDecor(decor) && AIR.has(nameAt(bot, decor))
+      if (!e.retired && (transientOnly || !ring)) continue
+      const c = cells[idx] || (ring || e.why === 'lava' ? decor : null)
       // Off-plan entries are someone else's; the explicit repair also reopens skipped upkeep (litter/fill).
       if (!c) { if (!transientOnly && upkeepKind(st, { idx })) { delete st.blocked[k]; n++ } continue }
       if (done(bot, c)) continue // healed: pick's prune drops the entry
@@ -3611,12 +3698,12 @@ function markComplete(bot, st, ctx) {
 }
 // Maintenance counts (tidy log / repair reply): floor holes, interior
 // clutter, missing plan cells.
-function upkeep(bot, ctx, st, now = Date.now()) {
+function upkeep(bot, ctx, st, now = Date.now(), includeBlocked = false) {
   const cells = blueprint.absPlan(st.site, st.rot, st.blueprintVersion).cells
   const missing = cells.filter((c) => blueprint.isPlaceTarget(c.kind) && !done(bot, c)).length
   let clutter = 0
-  // Only cells upkeep can work now: retired or backing-off ones are not owed.
-  const live = (o) => { const b = st.blocked && st.blocked[bkey(st, o.idx)]; return !(b && (b.retired || b.until > now)) }
+  // The explicit repair command can reopen retired upkeep even when no active work remains.
+  const live = (o) => { const b = st.blocked && st.blocked[bkey(st, o.idx)]; return includeBlocked || !(b && (b.retired || b.until > now)) }
   try { clutter = litterTargets(bot, ctx, st, now).filter(live).length } catch (_) { /* count best-effort */ }
   let holes = 0
   try { holes = fillTargets(bot, ctx, st, now).filter(live).length } catch (_) { /* count best-effort */ }
@@ -3639,8 +3726,9 @@ function upkeepStats(bot, ctx, st, now = Date.now()) {
 }
 
 function menuFact(bot, ctx, now = Date.now(), measure = readUntimed) {
-  const word = menuWord(bot, ctx, now, measure)
   const st = ctx && ctx.castle
+  if (manualActive(st, now)) upkeepDone(bot, ctx, st, now)
+  const word = menuWord(bot, ctx, now, measure)
   // A complete castle's loaded read is the upkeep verdict: 'clear' (sweep,
   // fill) keeps the trip owed until a read finds nothing workable.
   if (st && st.phase === 'complete' && word !== 'tidy' && !(now < (ctx.castleRepairYieldUntil || 0)) && measure('menu_site', () => siteLoaded(bot, st))) {
@@ -3648,6 +3736,7 @@ function menuFact(bot, ctx, now = Date.now(), measure = readUntimed) {
     st.upkeepOwed = word === 'clear'
     if (was && !st.upkeepOwed && nearSite(bot, st)) tidyNote(bot, ctx, st, now) // the owed upkeep just ended: say done
   }
+  if (manualActive(st, now)) reportMaintenance(bot, ctx, st, now, word)
   return word
 }
 // h0lo.47: a complete castle's repair that lays nothing for REPAIR_IDLE_MS
@@ -3834,6 +3923,18 @@ function menuWord(bot, ctx, now, measure) {
       ctx.castleWord = { word: 'clear' }
       return 'clear'
     }
+    const priority = maintenanceChoice(bot, ctx, st, r.cell, now)
+    if (fenceDecor(priority) && priority.idx >= blueprint.DECOR_BASE) {
+      const kind = priority.kind
+      const left = decorOpen(bot, st, now).filter(c => c.kind === kind).length
+      ctx.castleWord = { kind, left, repair: true }
+      const sw = stockWord(bot, kind, left, ctx)
+      return sw.endsWith('-some') && !fetching ? 'clear' : sw
+    }
+    if (priority && priority !== r.cell) {
+      ctx.castleWord = { word: 'clear' }
+      return 'clear'
+    }
     // Dark cells (lighting): held torches word torch-batch so the castle
     // step runs and lays them first; none held asks castlefetch for torches
     // (coal, else charcoal from logs) unless the torch kind is dry or parked.
@@ -3848,7 +3949,7 @@ function menuWord(bot, ctx, now, measure) {
     const lightingFetch = ctx.castleWord?.lightingProject === st && (!ctx.castleFetch || ctx.castleFetch.kind === 'torch')
     // Not in prep (h0lo.30, prod: torch-none/torch-batch held prep bots in
     // castlefetch/gocastle loops): castle() runs prep before any dark cell.
-    if ((!fetching || lightingFetch) && hot && st.phase !== 'prep') {
+    if (!priority && (!fetching || lightingFetch) && hot && st.phase !== 'prep') {
       const dark = darkTargets(bot, ctx, st, now).filter((c) => nextDark(st, [c], now))
       const torchOut = dryKinds(ctx).has('torch') || (() => { try { return park.isParked(ctx, 'torch') } catch (_) { return false } })()
       // Lighting never blocks the build (prod 2026-11-16 bot3: castle +606
@@ -4034,6 +4135,7 @@ function menuWord(bot, ctx, now, measure) {
     // it back. Decor and sweep words never latch.
     ctx.castleWord = st.phase === 'complete' ? { kind, left, repair: true } : { kind, left }
     const sw = stockWord(bot, kind, left, ctx)
+    if (priority && sw.endsWith('-some')) return 'clear'
     if (sw.endsWith('-none') && siteSource(bot, ctx, st, kind, now)) { ctx.castleWord = { word: 'clear' }; return 'clear' }
     return sw
   } catch (_) {
@@ -4938,6 +5040,10 @@ function placeCell(bot, ctx, st, c, item, now, independent = null, choice = {}) 
       if (topCursor && done(bot, c)) console.log(`castle ${c.kind} top-face placement at ${c.x} ${c.y} ${c.z}`)
       if (activeFlight(bot, ctx, st, token)) {
         if (attempt && observeResult() !== 'confirmed') return // retain cell strikes until the plan matches
+        if (manualActive(st, Date.now()) && c.kind !== 'torch' && done(bot, c)) {
+          maintenanceProgress(ctx, st, Date.now())
+          if (fenceDecor(c) && repairSupply.has(st)) repairSupply.set(st, null)
+        }
         if (side?.masonry) {
           if (ctx.castlePrep?.sideStoneTerrain) ctx.castlePrep.sideStoneTerrain.stoneWalkArea = null
           if (attempt) console.log('castle side masonry placement confirmed')
@@ -5956,6 +6062,7 @@ function upkeepLog(ctx, st, c, result) {
   // Flip-flop guard: a cell upkeep "fixes" UPKEEP_OK_MAX times is being
   // undone by something (its own other rule, a player, a mob): retire it.
   if (kind && result === 'ok') {
+    maintenanceProgress(ctx, st, Date.now())
     const oks = ctx.castleUpkeepOks || (ctx.castleUpkeepOks = {})
     const k = `${c.x},${c.y},${c.z}`
     if ((oks[k] = (oks[k] || 0) + 1) >= UPKEEP_OK_MAX) {
@@ -6442,12 +6549,13 @@ function repairStand(bot, st, c, bp, shore, skip) {
   const { w, d } = blueprint.siteDimensions(st.rot, st.blueprintVersion)
   const origin = shore ? bp : c
   const radius = shore ? 5 : 3
-  const fence = !shore && c.kind === 'fence'
+  const fence = !shore && (c.kind === 'fence' || c.kind === 'gate')
   let best = null, cost = Infinity
   for (let dx = -radius; dx <= radius; dx++) for (let dz = -radius; dz <= radius; dz++) {
     if (!dx && !dz) continue
     for (let dy = shore || fence ? 0 : -1; dy <= (shore ? 4 : fence ? 0 : 1); dy++) {
-      const p = new Vec3(Math.floor(origin.x) + dx, Math.floor(origin.y) + dy, Math.floor(origin.z) + dz)
+      // Upper posts are clicked from the yard floor, one below the target.
+      const p = new Vec3(Math.floor(origin.x) + dx, fence ? st.site.y : Math.floor(origin.y) + dy, Math.floor(origin.z) + dz)
       if (skip && p.x === skip.x && p.z === skip.z) continue
       const feet = p.offset(0.5, 0, 0.5)
       const dist = feet.distanceTo(bp)
@@ -6497,7 +6605,7 @@ function repairApproach(bot, ctx, st, c, now) {
     }
   }
   if (inReach(bot, c)) return false
-  const fence = c.kind === 'fence' && openForPlace(bot, c) && findItem(bot, 'fence', ctx)
+  const fence = (c.kind === 'fence' || c.kind === 'gate') && openForPlace(bot, c) && findItem(bot, c.kind, ctx)
   if (!wet && !fence && !(failed && ctx.castleGoalIdx === c.idx && upkeepKind(st, c))) return false
   const to = skip && walk.second ? null : repairStand(bot, st, c, bp, wet, skip)
   if (!to) {
@@ -6610,6 +6718,46 @@ function decorOf(st, idx) {
   if (!(idx >= blueprint.DECOR_BASE)) return null
   return blueprint.decorPlan(st.site, st.rot, st.blueprintVersion).byIdx.get(idx) || null
 }
+function fenceDecor(c) { return c?.kind === 'fence' || c?.kind === 'gate' }
+
+// The base course is already in plan progress. Count only the additional
+// fence cells and the gate here, including blocked gaps, for honest status.
+function fenceStatus(bot, st, by) {
+  let posts = 0, laid = 0, gates = 0, closed = 0
+  for (const c of blueprint.decorPlan(st.site, st.rot, st.blueprintVersion).cells) {
+    if (c.kind === 'fence') { posts++; if (done(bot, c)) laid++ }
+    if (c.kind === 'gate') { gates++; if (done(bot, c)) closed++ }
+  }
+  const base = by?.fence
+  const line = base && posts ? `fence base ${base.done}/${base.total}, upper+posts ${laid}/${posts}, gate ${closed}/${gates}` : ''
+  return { line, missing: posts - laid + gates - closed }
+}
+
+function fenceGaps(bot, st) { return fenceStatus(bot, st).missing }
+
+function maintenanceFence(bot, ctx, st, now = Date.now()) {
+  const pos = bodyPos(bot)
+  if (!pos) return null
+  const dry = dryKinds(ctx, now)
+  let best = null, distance = Infinity, funded = false
+  for (const c of blueprint.decorPlan(st.site, st.rot, st.blueprintVersion).cells) {
+    if (!fenceDecor(c)) continue
+    const b = st.blocked?.[bkey(st, c.idx)]
+    if (b?.retired || b?.until > now || !AIR.has(nameAt(bot, c))) continue
+    const have = usable(bot, c.kind, ctx) > 0
+    if (!have && (funded || dry.has(c.kind) || park.isParked(ctx, c.kind))) continue
+    const d = Math.hypot(pos.x - c.x - 0.5, pos.y + 1.6 - c.y - 0.5, pos.z - c.z - 0.5)
+    if (have === funded && d >= distance) continue
+    // Do not hang an upper post from its neighbour across a broken base.
+    if (c.dy > 0 && !blueprint.matches('fence', nameAt(bot, { ...c, y: c.y - 1 }))) continue
+    if (!openForPlace(bot, c) || !build.findRef(bot, c) || lavaNear(bot, c)) continue
+    best = c
+    funded = have
+    distance = d
+  }
+  return best
+}
+
 function decorOpen(bot, st, now) {
   const bl = st.blocked || {}
   return blueprint.decorPlan(st.site, st.rot, st.blueprintVersion).cells.filter((c) => {
@@ -6828,7 +6976,18 @@ function castle(bot, ctx, _target, _state, measure = readUntimed) {
   if (ctx.castleScanAt !== fullBefore && siteLoaded(bot, st)) { progress(bot, st, cells, ctx); checkBuilt(bot, st, cells, ctx) }
   // Dark cells first while a torch is on hand (prod 2026-11-16: mobs spawn
   // in the dark site by day); none on hand, menuFact words torch-none.
-  if (usable(bot, 'torch', ctx) > 0 && siteLoaded(bot, st)) {
+  const priority = maintenanceChoice(bot, ctx, st, cells[r.idx], now)
+  if (priority && priority !== cells[r.idx]) {
+    if (fenceDecor(priority)) {
+      if (shortOf(bot, ctx, priority)) stepDone(ctx)
+      else work(bot, ctx, st, priority, now, 'repairing the fence')
+      return
+    }
+    upkeepRate(ctx, inReach(bot, priority) ? 'work' : 'walk', now)
+    work(bot, ctx, st, priority, now, priority.prep === 'fill' ? 'filling a floor hole' : 'clearing scaffold')
+    return
+  }
+  if (!priority && usable(bot, 'torch', ctx) > 0 && siteLoaded(bot, st)) {
     const dk = nextDark(st, darkTargets(bot, ctx, st, now), now)
     if (dk) { work(bot, ctx, st, dk, now, 'lighting a dark spot'); return }
   }
@@ -6986,6 +7145,9 @@ module.exports.litterCell = litterCell
 module.exports.bandOf = bandOf
 module.exports.boxOf = boxOf
 module.exports.LITTER_MAX_TRIES = LITTER_MAX_TRIES
+module.exports.fenceGaps = fenceGaps
+module.exports.fenceStatus = fenceStatus
+module.exports.maintenanceFence = maintenanceFence
 module.exports.decorOpen = decorOpen
 module.exports.reopenRepairs = reopenRepairs
 module.exports.builtOut = builtOut
