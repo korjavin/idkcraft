@@ -243,8 +243,10 @@ function createOrders(box) {
       ctx.castleCursor = 0; ctx.castleNearIdx = null; ctx.castleScanKey = null; ctx.castleScanAt = 0; ctx.castleFails = null; ctx.castleCell = null; ctx.castleFar = null; ctx.castleGoalIdx = -1; ctx.castleSelfOcc = null; ctx.castleRedig = null; ctx.castleWord = null; ctx.castlePrepSaid = false; ctx.castlePrep = null
       if (swap) { ctx.castleTouched = null; ctx.castleLaidSince = 0; ctx.castleNotBuiltSince = 0; ctx.castleHandBack = false } // h0lo.74: idx-keyed completion state is per project
       try { if (ctx.stepFail && typeof ctx.stepFail === 'object') delete ctx.stepFail.castle } catch (_) { /* hold best-effort */ }
-      try { memory.save(bot, ctx) } catch (_) { /* memory best-effort */ }
+      let saved = false
+      try { saved = memory.save(bot, ctx) } catch (_) { /* memory best-effort */ }
       try { taskMod.resetTask(ctx) } catch (_) { /* task reset best-effort */ }
+      return saved
     },
     // Disk memory (idkcraft-hlk): explicit seams for load-before-adopt and
     // save-on-exit; the periodic tick save covers the rest.

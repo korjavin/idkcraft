@@ -20,6 +20,7 @@ const COMMANDS = [
   { names: ['find me'], usage: 'find me <block>', what: 'finds the nearest block within 48 blocks and leads you there', example: 'find me iron' },
   { names: ['build here'], usage: 'build here', what: 'moves the house site next to you and builds there', example: 'build here' },
   { names: ['build farm'], usage: 'build farm', what: 'builds a farm near the castle or house: a barn with a chest, a fenced pen with a gate, and a watered field, then brings animals into the pen with their food; says progress when one exists', example: 'build farm' },
+  { names: ['castle adopt'], usage: 'castle adopt [N]', what: 'V2 remembers a castle and parks it. Face the gate two blocks outside the entrance. Use the original growth percent', example: 'castle adopt 10' },
   { names: ['build castle', 'castle'], usage: 'build castle [N] | castle [stop|go|repair|tidy|forget|upgrade]', what: 'builds a stone castle over hours; castle reports progress, stop/go park and resume, repair fixes damage, tidy revisits, forget drops it, upgrade adds stairs', example: 'build castle' },
   { names: ['build lighthouse', 'lighthouse'], usage: 'build lighthouse [24..96] | lighthouse [stop|go|forget]', what: 'builds a tall striped lighthouse with a lantern room and a beacon on top (my castle waits aside until it is done)', example: 'build lighthouse 48' },
   { names: ['repair'], usage: 'repair', what: 'castle repair: restores missing cells, fills floor holes, clears interior clutter (any castle, finished or not)', example: 'repair' },

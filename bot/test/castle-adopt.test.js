@@ -1,0 +1,68 @@
+'use strict'
+
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const blueprint = require('../src/castle')
+const { matchCastle } = require('../src/castle-adopt')
+
+function fixture(rot = 0, pct = 0) {
+  const site = { x: 0, y: 64, z: 0 }
+  const blueprintVersion = blueprint.scaledVersion(blueprint.BLUEPRINT_VERSION, pct)
+  const st = { site, rot, blueprintVersion }
+  const { cells } = blueprint.absPlan(site, rot, blueprintVersion)
+  const names = { stone: 'cobblestone', stairs: 'oak_stairs', frame: 'oak_log', planks: 'oak_planks' }
+  const key = c => `${c.x},${c.y},${c.z}`
+  const blocks = new Map()
+  for (const c of cells) {
+    if (!names[c.kind]) continue
+    blocks.set(key(c), { name: names[c.kind], getProperties: () => ({ facing: blueprint.faceName(c.face), half: 'bottom' }) })
+  }
+  const bot = { blockAt: pos => blocks.get(key(pos)) || { name: 'air' } }
+  return { bot, st, cells, blocks, key }
+}
+
+test('rotated and scaled structures match without furnishings or yard', () => {
+  for (const pct of [0, 25, 50, 100]) for (let rot = 0; rot < 4; rot++) {
+    const { bot, st, blocks } = fixture(rot, pct)
+    assert.deepEqual(matchCastle(bot, st), { ok: true, reason: 'ok', matched: blocks.size, total: blocks.size })
+  }
+})
+
+test('accept at most five percent missing, counting incorrect stairs as damage', () => {
+  const { bot, st, blocks, cells, key } = fixture()
+  const holes = Math.floor(blocks.size / 20)
+  const stairs = cells.find(c => c.kind === 'stairs')
+  blocks.get(key(stairs)).getProperties = () => ({ facing: blueprint.faceName(stairs.face), half: 'top' })
+  const planks = cells.filter(c => c.kind === 'planks')
+  for (const c of planks.slice(0, holes - 1)) blocks.delete(key(c))
+  const result = matchCastle(bot, st)
+  assert.ok(result.ok)
+  assert.equal(result.total - result.matched, holes)
+  blocks.delete(key(planks[holes - 1]))
+  assert.equal(matchCastle(bot, st).reason, 'mismatch')
+})
+
+test('reject missing doorpost or distant corner even above threshold', () => {
+  for (const [x, z] of [[14, 7], [23, 19]]) {
+    const { bot, st, blocks, cells, key } = fixture()
+    for (const c of cells) if (c.x === x && c.z === z) blocks.delete(key(c))
+    assert.equal(matchCastle(bot, st).reason, 'landmarks')
+  }
+})
+
+test('reject empty ground, generic wall, shifted or incompatible plan', () => {
+  const { bot, st } = fixture()
+  assert.equal(matchCastle({ blockAt: () => ({ name: 'air' }) }, st).ok, false)
+  assert.equal(matchCastle({ blockAt: p => ({ name: p.z === 7 ? 'stone' : 'air' }) }, st).ok, false)
+  for (const change of [{ rot: 1 }, { site: { ...st.site, x: 1 } },
+    { blueprintVersion: blueprint.scaledVersion(st.blueprintVersion, 50) }]) {
+    assert.equal(matchCastle(bot, { ...st, ...change }).ok, false)
+  }
+  assert.equal(matchCastle(bot, { ...st, blueprintVersion: 1 }).reason, 'unsupported')
+})
+
+test('unknown interior chunk invalidates a match despite loaded corners', () => {
+  const { bot, st } = fixture(0, 100)
+  const world = { blockAt: p => (p.x >> 4) === 1 && (p.z >> 4) === 1 ? null : bot.blockAt(p) }
+  assert.equal(matchCastle(world, st).reason, 'unloaded')
+})

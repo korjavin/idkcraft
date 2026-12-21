@@ -3128,3 +3128,110 @@ test('covered origin without useful work keeps the bot in place', async t => {
   assert.ok(!ctx.fleetCastleWalk?.departure)
   assert.deepEqual(bot.placed, [])
 })
+
+function gateFixture(c, v = version) {
+  const speaker = c.bot.players[owner].entity
+  const { site, rot } = require('../src/chat').castleSite(speaker.position, speaker.yaw, v)
+  const { cells } = blueprint.absPlan(site, rot, v)
+  const materials = { stone: 'cobblestone', stairs: 'oak_stairs', frame: 'oak_log', planks: 'oak_planks', fence: 'oak_fence', torch: 'torch', chest: 'chest', door: 'oak_door' }
+  const blocks = new Map()
+  for (const cell of cells) {
+    if (!materials[cell.kind]) continue
+    blocks.set(key(cell), { name: materials[cell.kind], getProperties: () => ({ facing: blueprint.faceName(cell.face), half: 'bottom' }) })
+  }
+  blocks.delete(key(cells.find(o => o.kind === 'planks')))
+  c.bot.blockAt = p => blocks.get(key(p)) || { name: 'air' }
+}
+
+test('broadcast adoption shares a verified parked castle, survives restart and needs explicit repair', async t => {
+  const { client } = setup(t)
+  const [a, b, late] = names.map(client)
+  for (const c of [a, b]) {
+    gateFixture(c)
+    c.say('castle adopt 10')
+    assert.match(c.bot.chats.at(-1), /structural mismatches 1/)
+    const st = c.ctx.castle
+    assert.ok(st.parked && st.fleetId)
+    assert.equal(st.phase, 'complete')
+    c.say('castle adopt 10')
+    assert.equal(c.ctx.castle, st)
+  }
+  assert.equal(a.ctx.castle.fleetId, b.ctx.castle.fleetId)
+  late.say(order)
+  assert.equal(late.ctx.castle, undefined)
+  const resumed = client(a.bot.username)
+  gateFixture(resumed)
+  assert.equal(resumed.restore().castle, 1)
+  assert.equal(resumed.ctx.castle.parked, true)
+  await resumed.tickCastle()
+  assert.deepEqual(resumed.bot.placed, [])
+  resumed.say('castle')
+  assert.match(resumed.bot.chats.at(-1), /castle/)
+  resumed.say('castle repair')
+  assert.match(resumed.bot.chats.at(-1), /planks 1.*repairing/)
+  assert.equal(resumed.ctx.castle.parked, false)
+  resumed.say('castle forget')
+  assert.ok(!resumed.ctx.castle)
+  assert.equal(fleet.isCurrent(b.bot, b.ctx.castle), false)
+})
+
+test('adoption respects owner and address, visibility, scale, home and search guards', t => {
+  const { client, dir } = setup(t)
+  const a = client(names[0])
+  a.say('castle adopt')
+  assert.match(a.bot.chats.at(-1), /check failed/)
+  gateFixture(a, blueprint.BLUEPRINT_VERSION)
+  a.say('castle adopt', 'Visitor')
+  a.say(names[1] + ': castle adopt')
+  a.say('castle adopt 101')
+  a.say('castle adopt -1')
+  const speaker = a.bot.players[owner].entity
+  delete a.bot.players[owner].entity
+  a.say('castle adopt')
+  a.bot.players[owner].entity = speaker
+  a.ctx.pendingSearch = { kind: 'castle' }
+  a.say('castle adopt')
+  assert.ok(a.ctx.pendingSearch)
+  delete a.ctx.pendingSearch
+  a.ctx.home = { site: { x: -5, y: 64, z: 0 } }
+  a.say('castle adopt')
+  delete a.ctx.home
+  assert.ok(!a.ctx.castle)
+  assert.deepEqual(fs.readdirSync(dir), [])
+  a.say(names[0] + ': castle adopt')
+  assert.ok(a.ctx.castle?.parked && !a.ctx.castle.fleetId)
+  assert.equal(fleet.read(a.bot, fleet.begin(a.bot)), null)
+})
+
+test('a different winning proposal or a retired ticket prevents adoption', t => {
+  const { client } = setup(t)
+  const a = client(names[0])
+  gateFixture(a)
+  const publish = fleet.publish
+  t.mock.method(fleet, 'publish', (bot, ticket, proposal) => {
+    const winner = publish(bot, ticket, { ...proposal, rot: 3 })
+    return winner
+  })
+  a.say('castle adopt 10')
+  assert.ok(!a.ctx.castle)
+  fleet.retire(a.bot, fleet.begin(a.bot))
+  fleet.publish.mock.mockImplementation((bot, ticket, proposal) => {
+    const winner = publish(bot, ticket, proposal)
+    fleet.retire(bot, ticket)
+    return winner
+  })
+  a.say('castle adopt 10')
+  assert.ok(!a.ctx.castle)
+})
+
+test('Baritone listeners outside the roster ignore broadcast adoption but accept private orders', t => {
+  const { client, dir } = setup(t)
+  const listener = client('Observer')
+  gateFixture(listener)
+  listener.say('castle adopt 10')
+  assert.ok(!listener.ctx.castle)
+  assert.deepEqual(listener.bot.chats, [])
+  assert.deepEqual(fs.readdirSync(dir), [])
+  listener.say('Observer: castle adopt 10')
+  assert.ok(listener.ctx.castle?.parked && !listener.ctx.castle.fleetId)
+})
