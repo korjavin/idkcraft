@@ -485,7 +485,7 @@ function handleChat(bot, ticker, username, message, senderUuid) {
     return !!fired
   }
   // A failed adoption must leave even an unrelated pending order untouched.
-  if (/^castle adopt(?: |$)/.test(msg)) {
+  if (/^castle ad[ao]pt(?: |$)/.test(msg)) {
     if (!ownerOk || peerBot || process.env.BOT_BODY !== 'baritone' || !lctx || !ticker?.setCastle) return
     const role = fleet.role(bot)
     if (!addr && role === 'listener') return
@@ -944,38 +944,51 @@ function fleetSiteGuard(ctx, saved, site, rot, version) {
   })
 }
 
+function adoptionGuidance(result) {
+  const best = result.total && result.site
+    ? ` Best match at ${at(result.site)}, growth ${result.pct}%, ${result.matched}/${result.total} structural blocks.` : ''
+  const advice = {
+    unloaded: 'Bring me closer so the whole castle loads, then retry.',
+    mismatch: 'Check the walls and towers against the castle plan, then retry.',
+  }
+  return `castle check: ${result.reason}.${best} ${advice[result.reason] || 'Bring me near the castle door or storage chest and retry castle adopt.'}`
+}
+
 function adoptCastle(bot, ticker, ctx, playerName, cmd, shared) {
-  const scale = /^castle adopt(?: (\d+))?$/.exec(cmd)
+  const scale = /^castle ad[ao]pt(?: (\d+))?$/.exec(cmd)
   if (!scale || Number(scale[1]) > blueprint.MAX_SCALE_PCT) return `try castle adopt [0..${blueprint.MAX_SCALE_PCT}]`
-  const n = Number(scale[1] || 0)
-  const v = blueprint.scaledVersion(blueprint.BLUEPRINT_VERSION, n)
-  const speaker = worker.players(bot)[playerName]?.entity
-  const pos = speaker?.position
-  const hint = 'stand two blocks outside the entrance facing the gate at entrance level'
-  if (![pos?.x, pos?.y, pos?.z, speaker?.yaw].every(Number.isFinite)) return `bring me within sight, then ${hint}`
-  const { site, rot } = castleSite(pos, speaker.yaw, v)
-  const same = a => a?.site && a.blueprintVersion === v && a.rot === rot &&
-    a.site.x === site.x && a.site.y === site.y && a.site.z === site.z
+  const hint = scale[1] === undefined ? undefined : Number(scale[1])
+  const pos = worker.players(bot)[playerName]?.entity?.position
+  if (![pos?.x, pos?.y, pos?.z].every(Number.isFinite)) return 'bring me within sight near the castle and retry castle adopt'
   if (ctx.pendingSearch || ctx.fleetCastleAway || ctx.castleShelf) return 'another project is reserved — say castle to check its status before adopting'
   if (ctx.castle) {
-    if (same(ctx.castle) && ctx.castle.phase === 'complete' && (!ctx.castle.fleetProject || fleet.isCurrent(bot, ctx.castle))) return `already tracking castle at ${at(site)}`
+    if (ctx.castle.adopted && ctx.castle.phase === 'complete' && (!ctx.castle.fleetProject || fleet.isCurrent(bot, ctx.castle))) return `already tracking castle at ${at(ctx.castle.site)}`
     return 'already tracking another project — check castle first'
   }
-  let anchor = { site, rot, blueprintVersion: v, adopted: true }
+  const matcher = require('./castle-adopt')
   try {
-    // Adoption verifies existing blocks. Only new construction needs a clear house footprint.
     const ticket = shared && fleet.begin(bot)
     if (ticket && Date.now() - (fleet.lastSearch(bot, ticket) || 0) < FLEET_WAIT_MS) return 'fleet castle search in progress'
-    const result = require('./castle-adopt').matchCastle(bot, anchor)
-    if (!result.ok) return `castle check: ${result.reason} — ${hint}, check scale and load the whole site`
+    let result = matcher.locateCastle(bot, pos, hint)
+    if (!result.ok) return adoptionGuidance(result)
+    const { site, rot, blueprintVersion } = result
+    let anchor = { site, rot, blueprintVersion, adopted: true }
     if (ticket) {
       anchor = fleet.publish(bot, ticket, anchor)
-      if (!anchor.adopted || !same(anchor) || !fleet.isCurrent(bot, anchor)) return 'fleet project changed or conflicts — check castle first'
+      if (!anchor.adopted || anchor.rot !== rot || anchor.site.x !== site.x || anchor.site.y !== site.y || anchor.site.z !== site.z) return 'fleet project changed or conflicts — check castle first'
+      // Neighboring percentages can round to the same structure. Every
+      // member verifies the published version before accepting a tie.
+      if (anchor.blueprintVersion !== blueprintVersion) {
+        result = matcher.matchCastle(bot, anchor)
+        if (!result.ok) return 'fleet castle differs from the nearby structure — check castle first'
+      }
+      if (!fleet.isCurrent(bot, anchor)) return 'fleet project changed — check castle first'
     }
     const savedCastle = ticker.setCastle({ ...anchor, phase: 'complete', parked: true, blocked: {} })
     ticker.selectResidence?.()
     if (savedCastle === false) return 'castle parked in memory only — check storage before restarting'
-    return `adopted castle at ${at(site)}, growth ${n}%, structural mismatches ${result.total - result.matched}. Parked — say castle repair or castle go`
+    const growth = Math.round((blueprint.scaleOf(anchor.blueprintVersion) - 1) * 100)
+    return `adopted castle at ${at(site)}, growth ${growth}%, structural mismatches ${result.total - result.matched}. Parked — say castle repair or castle go`
   } catch (_) {
     return 'check the current world and castle storage, then retry castle adopt'
   }
@@ -984,7 +997,7 @@ function adoptCastle(bot, ticker, ctx, playerName, cmd, shared) {
 function joinFleetCastle(bot, ctx, p, anchor) {
   clearPendingSearch(ctx)
   if (anchor.closed || ctx.castle) return 'fleet castle order ended'
-  if (anchor.adopted) return 'fleet castle already adopted — say castle adopt with its scale'
+  if (anchor.adopted) return 'fleet castle already adopted — say castle adopt nearby'
   if (anchor.blueprintVersion !== p.version) return 'a fleet castle at another scale is active; say castle forget first'
   if (overlapsHome(ctx.home, anchor.site, anchor.rot, anchor.blueprintVersion) && ctx.home?.kind !== 'castle') return 'the fleet castle overlaps my house'
   if (!fleet.isCurrent(bot, anchor)) return 'fleet castle order ended'

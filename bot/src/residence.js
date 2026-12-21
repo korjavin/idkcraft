@@ -153,7 +153,9 @@ function castleBeds(home) {
   const x = i => Math.round(i * (bp.scale || 1))
   const y = bp.LEVELS?.floors[1] ?? 4
   const z = x(17)
-  const slots = [[x(13) - 1, x(13)], [x(17) + 1, x(17)], [x(13) + 1, x(13)], [x(17) - 1, x(17)]]
+  const slots = [[x(13) - 1, x(13)], [x(17) + 1, x(17)]]
+  // Legacy v2 residences have one bed per room.
+  if (verOf(home) >= 3) slots.push([x(13) + 1, x(13)], [x(17) - 1, x(17)])
   return slots.map(([column, aisle]) => {
     const [foot, head, stage, sleep] = world(home, [
       [column, y, z], [column, y, z + 1], [column, y, z - 1], [aisle, y, z + 1],

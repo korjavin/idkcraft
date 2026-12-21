@@ -307,6 +307,7 @@ describe('generic stall clock (8hpy)', () => {
     process.env.GOAL_WATCHDOG_MAX_ROUNDS = '1'
     const bot = makeBot()
     const ctx = workCtx(bot)
+    ctx.farmBuild = { ordered: true } // Keep a third feasible option for rotation.
     ctx.step = 'castle'
     ctx.brain = { plan: async () => ({ step: 'nonsense', confidence: 0.1, source: 'jev' }) }
     let t = 1000000000000

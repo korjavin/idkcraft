@@ -7,7 +7,7 @@ const structural = new Set(['stone', 'planks', 'frame', 'stairs'])
 const versions = new Set(Array.from({ length: blueprint.MAX_SCALE_PCT + 1 },
   (_, pct) => blueprint.scaledVersion(blueprint.BLUEPRINT_VERSION, pct)))
 
-// Require evidence on both doorposts and all four tower corners. Use the
+// Check both doorposts and all four tower corners, allowing one loss. Use the
 // unrotated plan because scaled walls round independently of the yard.
 function landmarks(bp) {
   const stone = bp.PLAN.filter(c => c.kind === 'stone')
@@ -50,8 +50,113 @@ function matchCastle(bot, { site, rot, blueprintVersion }) {
       pending.delete(`${dx},${dz}`)
     }
   }
-  if (pending.size) return result('landmarks')
+  if (pending.size > 1) return result('landmarks')
   return result(matched * 20 >= total * 19 ? 'ok' : 'mismatch')
 }
 
-module.exports = { matchCastle }
+// Mirror buildScaledBlueprint's rounded extents without constructing its plan.
+// Each anchor fixes the ground level and one point in the rotated footprint.
+const shapes = Array.from(versions, (blueprintVersion, pct) => {
+  const scale = i => Math.round(i * (1 + pct / 100))
+  return {
+    pct, blueprintVersion, w: scale(31), d: scale(27),
+    door: [scale(15), scale(7)], chest: [scale(19) - 1, scale(20) - 2], gate: [scale(15), 0],
+    left: scale(7), right: scale(24) - 1, rear: scale(20) - 1, top: scale(15) - 2,
+  }
+})
+
+function anchorKind(name) {
+  if (name === 'chest') return 'chest'
+  if (name?.endsWith('_door')) return 'door'
+  if (name?.endsWith('_fence_gate')) return 'gate'
+}
+
+function locateCastle(bot, position, hint) {
+  const failure = reason => ({ ok: false, reason, matched: 0, total: 0 })
+  const point = new Vec3(position.x, position.y, position.z).floored()
+  const ids = Object.values(bot.registry?.blocksByName || {}).filter(b => anchorKind(b.name)).map(b => b.id)
+  const matching = ids.length ? ids : b => !!anchorKind(b?.name)
+  let anchors
+  try { anchors = bot.findBlocks({ point, matching, maxDistance: 48, count: 32 }) } catch (_) { return failure('unloaded') }
+
+  const cache = new Map()
+  function name(x, y, z) {
+    const key = `${x},${y},${z}`
+    if (!cache.has(key)) {
+      let n
+      try { n = bot.blockAt(new Vec3(x, y, z))?.name } catch (_) { /* unknown */ }
+      cache.set(key, n)
+    }
+    return cache.get(key)
+  }
+
+  const candidates = new Map()
+  for (const p of anchors.slice(0, 32)) {
+    const kind = anchorKind(name(p.x, p.y, p.z))
+    if (!kind || (kind === 'door' && anchorKind(name(p.x, p.y - 1, p.z)) === 'door')) continue
+    for (const [rot, [cos, sin]] of [[1, 0], [0, 1], [-1, 0], [0, -1]].entries()) {
+      for (const s of shapes) {
+        const [ax, az] = s[kind]
+        const x = p.x - ax * cos + az * sin
+        const z = p.z - ax * sin - az * cos
+        const at = (u, v, h) => name(x + u * cos - v * sin, p.y + h, z + u * sin + v * cos)
+        let score = 0
+        for (const u of [s.left, s.right]) for (const v of [s.left, s.rear]) {
+          if (blueprint.isStone(at(u, v, 2))) score++
+          if (blueprint.isStone(at(u, v, s.top))) score++
+        }
+        if (score < 4) continue
+        for (const k of ['door', 'chest', 'gate']) if (anchorKind(at(...s[k], 0)) === k) score += 3
+        for (const [u, v] of [[0, 0], [0, s.d - 1], [s.w - 1, 0], [s.w - 1, s.d - 1],
+          [0, 3], [s.w - 1, 3], [3, 0], [3, s.d - 1]]) {
+          if (at(u, v, 0)?.endsWith('_fence')) score++
+        }
+        const site = { x: x - (rot === 1 ? s.d - 1 : rot === 2 ? s.w - 1 : 0), y: p.y,
+          z: z - (rot === 2 ? s.d - 1 : rot === 3 ? s.w - 1 : 0) }
+        const key = `${site.x},${site.y},${site.z},${rot},${s.pct}`
+        const distance = Math.hypot(p.x - point.x, p.y - point.y, p.z - point.z)
+        if (!candidates.has(key) || distance < candidates.get(key).distance) {
+          candidates.set(key, { site, rot, pct: s.pct, blueprintVersion: s.blueprintVersion, score, distance, anchor: p })
+        }
+      }
+    }
+  }
+
+  // Nearby scales can round to identical landmarks. Compare the best few
+  // against the full plan, using the requested size only to break ties.
+  const ranked = [...candidates.values()].sort((a, b) => b.score - a.score || a.distance - b.distance ||
+    Number(b.pct === hint) - Number(a.pct === hint) || (a.pct % 10) - (b.pct % 10) || a.pct - b.pct)
+  // Reserve one probe for each of the three closest plausible anchors.
+  // Keep the remaining budget for the strongest geometry across the scan,
+  // so nearby unrelated chests cannot consume all eight full-plan checks.
+  const nearest = [...ranked].sort((a, b) => a.distance - b.distance)
+  const anchorsSeen = new Set()
+  const probes = new Set()
+  for (const c of nearest) {
+    if (anchorsSeen.has(c.anchor)) continue
+    anchorsSeen.add(c.anchor)
+    probes.add(c)
+    if (probes.size === 3) break
+  }
+  for (const c of ranked) {
+    probes.add(c)
+    if (probes.size === 8) break
+  }
+  let best
+  let unloaded = false
+  for (const c of nearest) {
+    if (!probes.has(c)) continue
+    if (best?.ok && c.distance > best.distance) break
+    const result = matchCastle(bot, c)
+    if (result.reason === 'unloaded') { unloaded = true; continue }
+    if (!best || (result.ok && !best.ok) || (result.ok === best.ok && result.matched * best.total > best.matched * result.total)) {
+      best = { site: c.site, rot: c.rot, pct: c.pct, blueprintVersion: c.blueprintVersion, distance: c.distance, ...result }
+    }
+    if (best.ok && best.matched === best.total) break
+  }
+  if (best?.ok) return best
+  if (unloaded) return failure('unloaded')
+  return best ? { ...best, reason: 'mismatch' } : failure('not-found')
+}
+
+module.exports = { matchCastle, locateCastle }
