@@ -906,6 +906,11 @@ function breakable(bot, ctx, b) {
   if (air(b)) return null
   if (!b || /lava|water/.test(b.name)) return 'liquid'
   if (UNBREAKABLE.test(b.name) || (typeof b.hardness === 'number' && b.hardness < 0)) return 'unbreakable'
+  // A finished castle's doors count as KEEP before denyReason is read.
+  // Protect them and laid cells even for an ownOk route, except when trapped.
+  if (ctx?.castle?.phase === 'complete' && !(ctx.enclosedUntil > Date.now()) &&
+      (castleProtects(ctx.castle, b.position, b.name) ||
+       (KEEP.test(b.name) && castle.inFootprint(ctx.castle, b.position)))) return 'protected'
   if (KEEP.test(b.name)) return 'keep'
   const d = denyReason(bot, b, ctx)
   // The enclosed window lifts the castle guard (denyReason enclosedOwn): a plan

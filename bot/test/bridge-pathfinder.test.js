@@ -600,6 +600,36 @@ describe('Movements -> #set map', () => {
     }
   }
 
+  it('completed fleet maintenance pushes strict no-edit settings through a live recovery window', async t => {
+    const prev = process.env.BOT_BODY
+    process.env.BOT_BODY = 'baritone'
+    t.after(() => { if (prev == null) delete process.env.BOT_BODY; else process.env.BOT_BODY = prev })
+    const { claimBody } = require('../src/body')
+    const { transport, bot } = pathBot()
+    await bot.start({ pollMs: 0 })
+    try {
+      const m = movs()
+      m.canDig = true
+      bot.pathfinder.setMovements(m)
+      const castle = { site: { x: 0, y: 64, z: 0 }, rot: 0, fleetProject: true, phase: 'complete' }
+      const until = Date.now() + 60000
+      const ctx = { step: 'castle', castle, ownBreakUntil: until, reachBuild: { until } }
+      claimBody(bot, ctx, 'work')
+      bot.pathfinder.setGoal(new goals.GoalNear(5, 64, 5, 1))
+      await sleep(10)
+      const last = k => transport.state.baritoneSets.filter(s => s.startsWith('#set ' + k + ' ')).at(-1)
+      assert.equal(last('allowBreak'), '#set allowBreak false')
+      assert.equal(last('allowBreakAnyway'), '#set allowBreakAnyway air')
+      assert.equal(last('allowPlace'), '#set allowPlace false')
+      assert.match(last('blocksToDisallowBreaking'), /dirt/)
+      castle.phase = 'body'
+      claimBody(bot, ctx, 'work')
+      await sleep(10)
+      assert.equal(last('allowBreak'), '#set allowBreak true')
+      assert.equal(last('allowPlace'), '#set allowPlace true')
+    } finally { await bot.stop() }
+  })
+
   it('maps flags and id lists to Baritone setting values', () => {
     assert.deepEqual(movementsToSettings(movs(), REGISTRY), {
       allowBreak: 'false',

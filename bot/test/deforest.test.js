@@ -507,17 +507,17 @@ function tosser(game) {
   return tossed
 }
 
-test('full pack, no planks, no table: the clearing finishes via the pile rung and keeps owner stacks', async () => {
+test('full pack, no planks, no table: stop before creating drops and keep owner stacks', async () => {
   const game = fixture({ storage: 'none', emptyPack: true })
   fillPack(game, 0)
   const tossed = tosser(game)
   const before = { ...game.pack }
   await complete(game.bot)
   assert.equal(game.bot.inventory.slots[45], null)
-  assert.ok(game.natural.every(p => game.bot.blockAt(p).name === 'air'))
-  assert.deepEqual(tossed, { oak_log: 2 })
+  assert.ok(game.natural.every(p => game.bot.blockAt(p).name === 'oak_log'))
+  assert.deepEqual(tossed, {})
   assert.deepEqual(game.pack, before)
-  assert.match(game.bot.chats.at(-1), /^deforest done — cut 2, .*2 wood piled at 0,0/)
+  assert.match(game.bot.chats.at(-1), /^deforest partly complete — cut 0, .*inventory full.*2 logs left/)
 })
 
 test('stop while opening a full-pack storage window prevents its late deposit', async () => {
@@ -684,7 +684,7 @@ test('bounds replacement chests when freshly placed chests cannot be opened', as
   assert.match(bot.chats.at(-1), /^deforest done — cut 2/)
 })
 
-test('the pile rung tosses only the harvest, never the starting logs and planks of the same wood', async () => {
+test('full slots still allow stacking harvest without tossing wood', async () => {
   const game = fixture({ storage: 'none' })
   game.pack.oak_log = 20
   game.bot.recipesFor = () => []
@@ -693,8 +693,8 @@ test('the pile rung tosses only the harvest, never the starting logs and planks 
   const tossed = tosser(game)
   await complete(game.bot)
   assert.ok(game.natural.every(p => game.bot.blockAt(p).name === 'air'))
-  assert.deepEqual(tossed, { oak_log: 2 })
-  assert.equal(game.pack.oak_log, 20)
+  assert.deepEqual(tossed, {})
+  assert.equal(game.pack.oak_log, 22)
   assert.equal(game.pack.oak_planks, 12)
 })
 
@@ -1165,4 +1165,84 @@ test('older bridge reports unverified cleanup instead of adopting nearby dirt', 
   assert.ok(tower.length)
   assert.equal(removed.length, 0)
   assert.match(bot.chats.at(-1), /partly complete.*old bridge: support cleanup unverified/)
+})
+
+test('a detached floating tip needs two natural matching side leaves and no build contact', async () => {
+  const game = fixture()
+  const { bot, place } = game
+  const tips = [-6, -3, 0, 3].map(x => new Vec3(x, 69, 5))
+  for (const p of tips) {
+    place(p, 'oak_log')
+    for (const dz of [-1, 1]) {
+      const q = p.offset(0, 0, dz)
+      place(q, 'oak_leaves')
+      bot.blockAt(q).getProperties = () => ({ persistent: p === tips[1], distance: p === tips[2] ? 2 : 1 })
+    }
+  }
+  place(tips[3].offset(1, 0, 0), 'chest')
+  await drive(game)
+  assert.deepEqual(tips.map(p => bot.blockAt(p).name), ['air', 'oak_log', 'oak_log', 'oak_log'])
+})
+
+test('elevated harvest drops get a bounded no-edit sweep, unrelated objects stay put', async () => {
+  const game = fixture()
+  const { bot } = game
+  const item = (id, x, name) => ({ id, position: new Vec3(x, 66, 0), getDroppedItem: () => ({ name }) })
+  const walks = []
+  const dig = bot.dig
+  bot.dig = async b => {
+    await dig(b)
+    if (b.name === 'oak_leaves') bot.entities = [item(1, 2, 'diamond'), item(2, 8, 'stick'), item(3, 3, 'minecraft:oak_sapling')]
+  }
+  bot.pathfinder.setGoal = function (goal) {
+    this.goal = goal
+    if (goal) walks.push([goal.x, goal.tidyWalk])
+  }
+  await drive(game, { ticks: 50 })
+  assert.deepEqual(walks, [[3, true]])
+  assert.match(bot.chats.at(-1), /partly complete.*1 visible drops left/)
+})
+
+test('one cleanup return recovers a confirmed distant support and its drop without another tower', async () => {
+  const game = fixture()
+  const { bot, place } = game
+  const events = new (require('node:events').EventEmitter)()
+  for (const method of ['on', 'emit', 'once', 'removeListener']) bot[method] = events[method].bind(events)
+  bot.registry.blocksByName.dirt = { name: 'dirt', id: 8 }
+  bot.canDigBlock = reach(bot)
+  const pos = new Vec3(7, 64, 0)
+  const ticker = createTicker({ bot, brain: {} })
+  handleChat(bot, ticker, 'Owner', 'deforest 8')
+  const ctx = bot._tickerCtx
+  deforest.tick(bot, ctx, Date.now())
+  await new Promise(resolve => setImmediate(resolve))
+  ctx.deforest.walk = { key: 'deforest:test' }
+  const old = bot.blockAt(pos)
+  place(pos, 'dirt')
+  bot.emit('blockPlaced', old, bot.blockAt(pos))
+  assert.equal(ctx.deforest.supports.size, 1)
+  const digs = bot.dig
+  bot.dig = async b => {
+    await digs(b)
+    if (b.name === 'dirt') {
+      bot.emit('blockUpdate', b, bot.blockAt(pos))
+      bot.entities = [{ id: 22, position: pos, getDroppedItem: () => ({ name: 'dirt' }) }]
+    }
+  }
+  const goals = []
+  bot.pathfinder.setGoal = function (goal) {
+    this.goal = goal
+    if (!goal) return
+    goals.push(goal.tidyWalk)
+    bot.entity.position = pos.offset(-1, 0, 0)
+    bot.entities = []
+  }
+  for (let i = 0; i < 60 && ctx.deforest; i++) {
+    deforest.tick(bot, ctx, Date.now() + i * 3000)
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  assert.equal(ctx.deforest, null)
+  assert.equal(bot.blockAt(pos).name, 'air')
+  assert.deepEqual(goals, [true, true])
+  assert.match(bot.chats.at(-1), /deforest done/)
 })
