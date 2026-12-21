@@ -138,6 +138,7 @@ services:
       MC_HOST: mc
       MC_PORT: 25565
       BOT_BODY: baritone
+      BOT_DELIVERY_RECEIPTS: ${BOT_DELIVERY_RECEIPTS:-0} # requires paper/receipt and idkreceipt.observe
       LEVEL: ${LEVEL:-world}
       BOT_USERNAME: ${BOT2_USERNAME:-}
       # j3af: every v2 name, so siblings are bots (never owners/orders) to each other

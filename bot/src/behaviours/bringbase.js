@@ -175,7 +175,7 @@ function refuse(bot, ctx, line, clearMovement = true) {
 
 function done(bot, ctx, evidence, clearMovement = true) {
   sayHarvestDeficit(bot, ctx && ctx.bring)
-  metrics.bring.inc({ outcome: 'done', kind: bringKind(ctx) })
+  metrics.bring.inc({ outcome: evidence?.outcome || 'done', kind: bringKind(ctx) })
   stopGuidedWork(ctx)
   ctx.bringEnd = { outcome: 'done', at: Date.now(), ...(evidence || {}) }
   ctx.bring = null

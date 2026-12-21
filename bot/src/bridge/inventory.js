@@ -391,7 +391,7 @@ function installInventory(bot) {
     if (r) applyInventory(bot, r)
   })
 
-  bot.toss = (itemType, metadata, count, resolveRecipient) => enqueue(bot, async () => {
+  bot.toss = (itemType, metadata, count, resolveRecipient, deliveryItem) => enqueue(bot, async () => {
     let remaining = typeof count === 'number' && count > 0 ? Math.floor(count) : Infinity
     const stacks = bot.inventory.items().filter((it) => it &&
       (typeof itemType === 'string' ? it.name === itemType : it.type === itemType) &&
@@ -400,19 +400,35 @@ function installInventory(bot) {
       const name = typeof itemType === 'string' ? itemType : itemType
       throw new Error(`Can't find ${name} in slots [${bot.inventory.inventoryStart} - ${bot.inventory.inventoryEnd}], (item id: ${itemType})`)
     }
-    for (const stack of stacks) {
-      if (remaining <= 0) break
-      const n = Math.min(remaining, stack.count)
-      const params = { slot: stack.slot, count: n }
-      if (resolveRecipient) {
-        // The bring order can be cancelled while queued or between stacks.
-        const recipientId = resolveRecipient()
-        if (recipientId === null) return
-        params.recipientId = recipientId
+    if (deliveryItem && stacks.reduce((sum, it) => sum + it.count, 0) < count) {
+      throw new Error('delivery inventory short')
+    }
+    const target = deliveryItem && resolveRecipient()
+    const watch = deliveryItem && require('./receipt').observe(bot, target, deliveryItem, count, 6500, () => resolveRecipient() === target)
+    try {
+      if (watch) await watch.start()
+      for (const stack of stacks) {
+        if (remaining <= 0) break
+        const n = Math.min(remaining, stack.count)
+        const params = { slot: stack.slot, count: n }
+        if (resolveRecipient) {
+          // The bring order can be cancelled while queued or between stacks.
+          const recipientId = resolveRecipient()
+          if (recipientId === null || (watch && recipientId !== target)) { watch?.cancel(); return }
+          params.recipientId = recipientId
+        }
+        const r = await transport.call('inventory.toss', params)
+        if (r) applyInventory(bot, r)
+        remaining -= n
       }
-      const r = await transport.call('inventory.toss', params)
-      if (r) applyInventory(bot, r)
-      remaining -= n
+      if (watch) {
+        if (remaining > 0) { watch.cancel(); return }
+        await watch.seal()
+        return { receipt: watch.receipt }
+      }
+    } catch (error) {
+      watch?.cancel()
+      throw error
     }
   })
 

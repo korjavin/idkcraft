@@ -47,6 +47,114 @@ describe('bridge inventory fold (idkcraft-neuc.8)', () => {
   })
   afterEach(async () => { await bot.stop() })
 
+  it('forwards ordinary bridge messages unchanged and isolates receipt lines', () => {
+    const seen = []
+    const receipts = []
+    bot.on('message', p => seen.push(p))
+    bot.on('deliveryReceipt', line => receipts.push(line))
+    const ordinary = [
+      { position: 'system', message: 'server notice' },
+      { position: 'game_info', message: 'action bar' },
+      { position: 'chat', message: 'idkreceipt fake ready' }
+    ]
+    for (const p of ordinary) transport.inject('message', p)
+    transport.inject('message', { position: 'system', message: 'idkreceipt nonce ready' })
+    assert.deepEqual(seen, ordinary)
+    assert.deepEqual(receipts, ['idkreceipt nonce ready'])
+  })
+
+  it('captures fast receipts for the exact order only, across two slots', async () => {
+    transport.state.inventory.push({ slot: 20, name: 'cobblestone', count: 4 })
+    await bot.refresh()
+    const original = transport.call.bind(transport)
+    let nonce
+    let throws = 0
+    transport.call = async (method, params) => {
+      if (method === 'chat.send' && !nonce) {
+        nonce = params.message.split(' ')[1]
+        transport.inject('message', { position: 'system', message: 'idkreceipt ' + nonce + ' ready' })
+      } else if (method === 'inventory.toss') {
+        throws++
+        if (throws === 2) transport.inject('message', { position: 'system', message: 'idkreceipt ' + nonce + ' dropped' })
+      } else if (method === 'chat.send') {
+        assert.equal(params.message, '/idkdrop ' + nonce + ' end')
+        const message = 'idkreceipt ' + nonce + ' 8 '
+        transport.inject('message', { position: 'chat', message: message + '8' })
+        transport.inject('message', { position: 'system', message: message + '9' })
+        transport.inject('message', { position: 'system', message: 'idkreceipt other 8 8' })
+        transport.inject('message', { position: 'system', message: message + '3' })
+      }
+      return original(method, params)
+    }
+    const result = await bot.toss(id('cobblestone'), null, 8, () => 42, 'cobblestone')
+    assert.equal(await result.receipt, 3)
+    assert.equal(throws, 2)
+    assert.equal(bot.listenerCount('deliveryReceipt'), 0)
+  })
+
+  it('preflights the full delivery before any command or throw', async () => {
+    const calls = []
+    transport.call = async method => { calls.push(method) }
+    await assert.rejects(bot.toss(id('bread'), null, 4, () => 42, 'bread'), /inventory short/)
+    assert.deepEqual(calls, [])
+  })
+
+  it('cancels a stale nonce before its immediate replacement and on timeout', async () => {
+    const { observe } = require('../src/bridge/receipt')
+    const messages = []
+    let live = true
+    transport.call = async (method, { message }) => {
+      messages.push(message)
+      if (!message.endsWith(' cancel')) {
+        transport.inject('message', { position: 'system', message: 'idkreceipt ' + message.split(' ')[1] + ' ready' })
+      }
+    }
+    const first = observe(bot, 42, 'bread', 1, 1000, () => live)
+    await first.start()
+    live = false
+    const next = observe(bot, 42, 'bread', 1, 10)
+    await next.start()
+    assert.equal(await first.receipt, null)
+    assert.equal(await next.receipt, null)
+    assert.equal(messages.length, 4)
+    for (const i of [0, 2]) assert.equal(messages[i + 1], '/idkdrop ' + messages[i].split(' ')[1] + ' cancel')
+    assert.equal(bot.listenerCount('deliveryReceipt'), 0)
+  })
+
+  it('no ready marker means no throw, even if a premature receipt arrives', async () => {
+    const original = transport.call.bind(transport)
+    transport.call = async (method, params) => {
+      if (method === 'chat.send') {
+        transport.inject('message', { position: 'system', message: 'idkreceipt ' + params.message.split(' ')[1] + ' 1 1' })
+      }
+      return original(method, params)
+    }
+    await assert.rejects(bot.toss(id('bread'), null, 1, () => 42, 'bread'), /marker missing/)
+    assert.equal(countItems(bot, n => n === 'bread'), 3)
+    assert.equal(bot.listenerCount('deliveryReceipt'), 0)
+  })
+
+  it('receipt timeout and cancelled dispatch release observers', async () => {
+    const watch = require('../src/bridge/receipt').observe(bot, 42, 'bread', 1, 5)
+    assert.equal(await watch.receipt, null)
+    const original = transport.call.bind(transport)
+    transport.call = async (method, params) => {
+      if (method === 'chat.send') {
+        transport.inject('message', { position: 'system', message: 'idkreceipt ' + params.message.split(' ')[1] + ' ready' })
+      }
+      return original(method, params)
+    }
+    let live = true
+    const result = await bot.toss(id('bread'), null, 1, () => {
+      if (!live) return null
+      live = false
+      return 42
+    }, 'bread')
+    assert.equal(result, undefined)
+    assert.equal(countItems(bot, n => n === 'bread'), 3)
+    assert.equal(bot.listenerCount('deliveryReceipt'), 0)
+  })
+
   it('window shape: slots 5-45, items() 9-44, count/empty/find like v1', () => {
     assert.equal(bot.inventory.inventoryStart, 9)
     assert.equal(bot.inventory.inventoryEnd, 45)

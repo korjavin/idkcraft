@@ -69,3 +69,28 @@ test('a block order with 3 chests tried stops chest-hopping and goes to find', (
   assert.strictEqual(o.phase, 'find')
   assert.strictEqual(o.chestTried, true)
 })
+
+test('a confirmed stalled return of two out of ten stays partial', async t => {
+  for (const [k, v] of Object.entries({ BOT_BODY: 'baritone', BOT_DELIVERY_RECEIPTS: '1' })) {
+    const old = process.env[k]
+    t.after(() => { if (old === undefined) delete process.env[k]; else process.env[k] = old })
+    process.env[k] = v
+  }
+  const bot = fakeBot()
+  const position = { x: 0, y: 64, z: 0 }
+  bot.entity = { position }
+  bot.players = { P: { entity: { id: 42, position } } }
+  bot.registry = { itemsByName: { raw_iron: { id: 1 } } }
+  bot.inventory.items = () => [{ name: 'raw_iron', count: 2 }]
+  bot.toss = async (id, meta, n) => ({ receipt: Promise.resolve(n) })
+  const o = { kind: 'block', name: 'iron_ore', drop: 'raw_iron', want: 10, have: 2, by: 'P', phase: 'find' }
+  const ctx = { bring: o }
+  bring.noProgressBound(bot, ctx, o, 0)
+  assert.strictEqual(bring.noProgressBound(bot, ctx, o, 181000), true)
+  await bring(bot, ctx)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.strictEqual(ctx.bringEnd.received, 2)
+  assert.strictEqual(ctx.bringEnd.requested, 10)
+  assert.strictEqual(ctx.bringEnd.outcome, 'unverified')
+  assert.ok(bot.said.some(m => m.includes('2/10')))
+})

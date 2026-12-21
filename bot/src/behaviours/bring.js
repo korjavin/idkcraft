@@ -2077,6 +2077,7 @@ function noProgressBound(bot, ctx, o, now = Date.now()) {
   if (o.phase === 'acquire' && o.acq) { o.acq.until = 0; return false } // h0lo.75: acquireTick ends it and delivers what landed
   const kind = o.kind || 'block'
   if (kind === 'block' && !o.giveWant && (o.have | 0) > 0 && o.drop && o.phase !== 'return') {
+    o.partialRequested = o.want // giveWant now caps the throw, not the requested quantity
     o.giveWant = o.have
     o.phase = 'return'
     o.saidWaiting = false
@@ -2681,6 +2682,9 @@ async function bring(bot, ctx, target, state) {
         try {
           await itemMod.faceRecipient(bot, o)
           if (v2 && ctx.bring !== o) return
+          if (require('../bridge/receipt').enabled()) {
+            return await itemMod.deliver(bot, ctx, o, [{ name: o.drop, count: n }], o.partialRequested || o.giveWant || o.want)
+          }
           const before = v2 ? countDrop(bot, o.drop) : 0
           let attempted = false
           try {

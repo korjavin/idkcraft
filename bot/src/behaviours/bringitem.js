@@ -2177,7 +2177,7 @@ async function faceRecipient(bot, o) {
   } catch (_) { /* aim best-effort */ }
 }
 
-function tossToRecipient(bot, ctx, o, id, count, allow) {
+function tossToRecipient(bot, ctx, o, id, count, allow, deliveryItem) {
   if (process.env.BOT_BODY !== 'baritone') return bot.toss(id, null, count)
   return bot.toss(id, null, count, () => {
     if (ctx.bring !== o) return null
@@ -2185,7 +2185,39 @@ function tossToRecipient(bot, ctx, o, id, count, allow) {
     if (!Number.isInteger(recipient?.id)) throw new Error('toss recipient unavailable')
     if (allow && !allow(recipient)) return null
     return recipient.id
-  })
+  }, deliveryItem)
+}
+
+// A failed RPC may already have thrown the items. Never retry that order.
+async function deliver(bot, ctx, o, items, requested) {
+  let received = 0
+  let tossed = 0
+  let unknown = false
+  const until = Date.now() + 7000
+  for (const item of items) {
+    if (ctx.bring !== o) return
+    const name = item.name
+    const count = Math.min(item.count, requested - tossed)
+    if (count <= 0) break
+    if (Date.now() >= until) { unknown = true; break }
+    let timer
+    try {
+      const id = bot.registry.itemsByName[name].id
+      const sent = tossToRecipient(bot, ctx, o, id, count, () => Date.now() < until, name)
+      const n = await Promise.race([
+        sent.then(batch => batch?.receipt),
+        new Promise(resolve => { timer = setTimeout(() => resolve(null), Math.max(0, until - Date.now())) })
+      ])
+      if (!Number.isInteger(n) || n < 0 || n > count) { unknown = true; break }
+      tossed += count
+      received += n
+      if (n !== count) break
+    } catch (_) { unknown = true; break } finally { clearTimeout(timer) }
+  }
+  if (ctx.bring !== o) return
+  const outcome = !unknown && received === requested ? 'done' : 'unverified'
+  say(bot, 'confirmed pickup ' + received + '/' + requested + ' by ' + o.by + (unknown ? ' (remaining unverified)' : ''))
+  done(bot, ctx, { outcome, received, tossed, by: o.by, requested })
 }
 
 function shareToss(bot, ctx, o, retreat) {
@@ -2209,6 +2241,9 @@ function shareToss(bot, ctx, o, retreat) {
     const v2 = process.env.BOT_BODY === 'baritone'
     try {
       await faceRecipient(bot, o)
+      if (isItem && require('../bridge/receipt').enabled()) {
+        return await deliver(bot, ctx, o, items, o.want || o.items.reduce((n, it) => n + it.count, 0))
+      }
       for (const item of items) {
         if ((v2 && ctx.bring !== o) || Date.now() >= batchUntil) break
         let id = null
@@ -2322,3 +2357,5 @@ module.exports.expandRecipeQueue = expandRecipeQueue
 module.exports.abortRecipe = abortRecipe
 module.exports.recipeNext = recipeNext
 module.exports.recipeTick = recipeTick
+
+module.exports.deliver = deliver
