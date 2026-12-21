@@ -3365,13 +3365,17 @@ const TIDY_TRIP_MS = 10 * 60 * 1000
 // Never persist the request or carry it over to another project.
 const manualTidyUntil = new WeakMap()
 const repairSupply = new WeakMap()
-function manualTidy(st, active, repair = false, report = true) {
+function manualTidy(st, active, repair = false, report = true, timeOfDay) {
+  // One allowance at order time, capped at half a Minecraft day. A
+  // stopped clock cannot keep maintenance active indefinitely.
+  const wait = active && timeOfDay >= 12000 && timeOfDay < 24000 ? (24000 - timeOfDay) * 50 : 0
   if (active && repair) repairSupply.set(st, null)
   else repairSupply.delete(st)
-  if (active) manualTidyUntil.set(st, Date.now() + TIDY_TRIP_MS)
+  if (active) manualTidyUntil.set(st, Date.now() + TIDY_TRIP_MS + wait)
   else manualTidyUntil.delete(st)
   if (active && !report) manualReport.set(st, { silent: true })
   else manualReport.delete(st)
+  return wait > 0
 }
 const manualReport = new WeakMap()
 function manualActive(st, now) {
@@ -3387,9 +3391,13 @@ function maintenanceProgress(ctx, st, now) {
 // fill selectors. A funded structural repair keeps its normal plan path.
 function maintenanceChoice(bot, ctx, st, cell, now) {
   if (!manualActive(st, now) || !siteLoaded(bot, st)) return null
-  if (cell && cell.kind !== 'torch' && !shortOf(bot, ctx, cell)) return cell
-  const ring = maintenanceFence(bot, ctx, st, now)
-  if (ring && !shortOf(bot, ctx, ring)) return ring
+  const funded = cell && cell.kind !== 'torch' && !shortOf(bot, ctx, cell)
+  if (funded && !fenceDecor(cell)) return cell
+  const ring = funded ? cell : maintenanceFence(bot, ctx, st, now)
+  if (ring && !shortOf(bot, ctx, ring)) {
+    if (!repairSupply.has(st)) return localTidy(bot, ctx, st, ring, now) || ring
+    return ring
+  }
   const lit = nextLitter(st, litterTargets(bot, ctx, st, now), now, bot, ctx)
   const fill = fillItem(bot, ctx) && nextFill(st, fillTargets(bot, ctx, st, now), now, bot, ctx)
   const yard = pickUpkeep(bot, ctx, lit, fill)
@@ -3398,7 +3406,7 @@ function maintenanceChoice(bot, ctx, st, cell, now) {
   if (!yard) return supply
   // Tidy sweeps first. Repair offers one supply leg before the yard,
   // bounded even if the arbiter never dispatches it. A real lay rearms it.
-  if (!repairSupply.has(st)) return yard
+  if (!repairSupply.has(st) || bot.time?.timeOfDay >= 12000) return yard
   if (repairSupply.get(st) === null) repairSupply.set(st, now + 60000)
   if (ctx.castleFetch?.kind === supply.kind && ctx.step === 'castlefetch') repairSupply.set(st, 0)
   else if (now >= repairSupply.get(st)) return yard
@@ -6523,14 +6531,14 @@ function workIndependentStructure(bot, ctx, st, local, now) {
   placeCell(bot, ctx, st, c, item, now, allowed, local)
 }
 
-// Keep short approaches local. A torch already nearby yields only to
+// Keep short approaches local. A target already nearby yields only to
 // work from this stance. Recheck cached cells before redirecting the walk.
 const TIDY_LOCAL_RADIUS = 8
-function localTidy(bot, ctx, st, torch, now) {
+function localTidy(bot, ctx, st, target, now) {
   const bp = bodyPos(bot)
-  if (!bp || inReach(bot, torch) || !siteLoaded(bot, st)) return null
+  if (!bp || inReach(bot, target) || !siteLoaded(bot, st)) return null
   const nearby = c => Math.hypot(bp.x - c.x - 0.5, bp.y + 1.6 - c.y - 0.5, bp.z - c.z - 0.5) <= TIDY_LOCAL_RADIUS
-  const local = nearby(torch) ? c => inReach(bot, c) : nearby
+  const local = nearby(target) ? c => inReach(bot, c) : nearby
   const lit = nextLitter(st, litterTargets(bot, ctx, st, now).filter(local), now, bot, ctx)
   // Select bottom-up before applying the radius so a deep column stays intact.
   const fill = fillItem(bot, ctx) && nextFill(st, fillTargets(bot, ctx, st, now), now, bot, ctx)
@@ -6545,27 +6553,71 @@ function localTidy(bot, ctx, st, torch, now) {
 // a fight, stop or replacement goal immediately takes the walk away.
 const repairWalks = new WeakMap()
 
-function repairStand(bot, st, c, bp, shore, skip) {
+const failedBanks = new WeakMap()
+
+function repairLanding(bot, p) {
+  if (!safeStoneStand(bot, p)) return false
+  const floor = bot.blockAt(p.offset(0, -1, 0))
+  return stoneStance.fullBlock(floor) && !HAZARDOUS_FOOTING.has(floor.name) &&
+    !floor.isWaterlogged && String(floor.getProperties?.()?.waterlogged) !== 'true'
+}
+
+// Follow connected water to a walkable lip. The closest dry column can
+// be four blocks overhead, or a recess with no way up to the yard.
+function repairShore(bot, st, bp, failedWalk, now) {
+  const banks = failedBanks.get(st) || new Map()
+  failedBanks.set(st, banks)
+  for (const [k, until] of banks) if (until <= now) banks.delete(k)
+  if (failedWalk) {
+    banks.set(failedWalk.to.toString(), now + 4 * BACKOFF_BASE_MS)
+    if (failedWalk.second) return null
+  }
+
+  let start = new Vec3(Math.floor(bp.x), Math.floor(bp.y), Math.floor(bp.z))
+  const water = p => nameAt(bot, p) === 'water'
+  if (!water(start) && water(start.offset(0, -1, 0))) start = start.offset(0, -1, 0)
+  for (let i = 0; i < 4 && water(start.offset(0, 1, 0)); i++) start = start.offset(0, 1, 0)
+  const queue = [start]
+  const seen = new Set([start.toString()])
+  let fallback = null
+  for (let i = 0; i < queue.length; i++) {
+    const p = queue[i]
+    const head = p.offset(0, 1, 0)
+    if (!AIR.has(nameAt(bot, head)) && !water(head)) continue
+    for (const [dx, dz] of SIDESTEPS) {
+      const q = p.offset(dx, 0, dz)
+      if (Math.abs(q.x - start.x) + Math.abs(q.z - start.z) > 24 || seen.has(q.toString())) continue
+      seen.add(q.toString())
+      if (water(q)) { queue.push(q); continue }
+      const above = nameAt(bot, p.offset(0, 2, 0))
+      const landings = AIR.has(above) || above === 'water' ? [q, q.offset(0, 1, 0)] : [q]
+      for (const landing of landings) {
+        if (banks.has(landing.toString()) || !repairLanding(bot, landing)) continue
+        if (AIR.has(nameAt(bot, landing.offset(0, 2, 0))) &&
+            SIDESTEPS.some(([x, z]) => repairLanding(bot, landing.offset(x, 1, z)))) return landing
+        if (!fallback && SIDESTEPS.some(([x, z]) => repairLanding(bot, landing.offset(x, 0, z)))) fallback = landing
+      }
+    }
+  }
+  return fallback
+}
+
+function repairStand(bot, st, c, bp) {
   const { w, d } = blueprint.siteDimensions(st.rot, st.blueprintVersion)
-  const origin = shore ? bp : c
-  const radius = shore ? 5 : 3
-  const fence = !shore && (c.kind === 'fence' || c.kind === 'gate')
+  const radius = 3
+  const fence = c.kind === 'fence' || c.kind === 'gate'
   let best = null, cost = Infinity
   for (let dx = -radius; dx <= radius; dx++) for (let dz = -radius; dz <= radius; dz++) {
     if (!dx && !dz) continue
-    for (let dy = shore || fence ? 0 : -1; dy <= (shore ? 4 : fence ? 0 : 1); dy++) {
+    for (let dy = fence ? 0 : -1; dy <= (fence ? 0 : 1); dy++) {
       // Upper posts are clicked from the yard floor, one below the target.
-      const p = new Vec3(Math.floor(origin.x) + dx, fence ? st.site.y : Math.floor(origin.y) + dy, Math.floor(origin.z) + dz)
-      if (skip && p.x === skip.x && p.z === skip.z) continue
+      const p = new Vec3(c.x + dx, fence ? st.site.y : c.y + dy, c.z + dz)
       const feet = p.offset(0.5, 0, 0.5)
       const dist = feet.distanceTo(bp)
-      if (!shore && !reachable(bot, c, feet)) continue
+      if (!reachable(bot, c, feet)) continue
       const outside = p.x < st.site.x || p.z < st.site.z || p.x >= st.site.x + w || p.z >= st.site.z + d
-      const score = dist + (outside && !shore ? 8 : 0)
-      if (score >= cost || !safeStoneStand(bot, p)) continue
-      const floor = bot.blockAt(p.offset(0, -1, 0))
-      if (!stoneStance.fullBlock(floor) || HAZARDOUS_FOOTING.has(floor.name) ||
-          floor.isWaterlogged || String(floor.getProperties?.()?.waterlogged) === 'true') continue
+      const score = dist + (outside ? 8 : 0)
+      if (score >= cost || !repairLanding(bot, p)) continue
       if (fence && !stoneStance.seesTop(bot, feet, c)) continue
       best = p
       cost = score
@@ -6583,7 +6635,7 @@ function repairApproach(bot, ctx, st, c, now) {
   const wet = bot.entity.isInWater || blockAtXYZ(bot, Math.floor(bp.x), Math.floor(bp.y), Math.floor(bp.z))?.name === 'water'
   const failed = owns && ctx.lastPathStatus === 'noPath' && !pf.isMoving()
   const target = 'target=' + [c.x, c.y, c.z].join(',')
-  let skip = null
+  let failedWalk = null
   if (walk && walk.project === st && walk.gen === stepGen(ctx) && (walk.shore || walk.idx === c.idx)) {
     const arrived = !wet && Math.floor(bp.x) === walk.to.x && Math.floor(bp.z) === walk.to.z && Math.abs(bp.y - walk.to.y) < 0.2
     if (!arrived && !failed && now < walk.until) return true
@@ -6594,7 +6646,7 @@ function repairApproach(bot, ctx, st, c, now) {
       console.log(`castle repair route ${target} result=arrived shore=${walk.shore}`)
       if (!walk.shore) { ctx.castleGoalIdx = c.idx; return false }
     } else if (wet) {
-      skip = walk.to
+      failedWalk = walk
     } else if (!walk.shore) {
       // A walk that never left its start cannot condemn a run of distant
       // targets. Cool down this route and let other work move the body.
@@ -6607,7 +6659,7 @@ function repairApproach(bot, ctx, st, c, now) {
   if (inReach(bot, c)) return false
   const fence = (c.kind === 'fence' || c.kind === 'gate') && openForPlace(bot, c) && findItem(bot, c.kind, ctx)
   if (!wet && !fence && !(failed && ctx.castleGoalIdx === c.idx && upkeepKind(st, c))) return false
-  const to = skip && walk.second ? null : repairStand(bot, st, c, bp, wet, skip)
+  const to = wet ? repairShore(bot, st, bp, failedWalk, now) : repairStand(bot, st, c, bp)
   if (!to) {
     if (!wet) return false
     if (owns && pf.goal) pf.setGoal(null)
@@ -6618,7 +6670,7 @@ function repairApproach(bot, ctx, st, c, now) {
   }
   const goal = new goals.GoalBlock(to.x, to.y, to.z)
   goal.tidyWalk = true
-  repairWalks.set(goal, { project: st, gen: stepGen(ctx), idx: c.idx, to, shore: !!wet, second: !!skip,
+  repairWalks.set(goal, { project: st, gen: stepGen(ctx), idx: c.idx, to, shore: !!wet, second: !!failedWalk,
     from: new Vec3(bp.x, bp.y, bp.z), until: now + (wet ? 12000 : UPKEEP_STALL_MS) })
   body.claimBody(bot, ctx, ctx.body?.owner || 'work', { noEditWalk: true })
   ctx.castleGoal = goal
@@ -6739,23 +6791,38 @@ function maintenanceFence(bot, ctx, st, now = Date.now()) {
   const pos = bodyPos(bot)
   if (!pos) return null
   const dry = dryKinds(ctx, now)
-  let best = null, distance = Infinity, funded = false
+  const open = []
   for (const c of blueprint.decorPlan(st.site, st.rot, st.blueprintVersion).cells) {
     if (!fenceDecor(c)) continue
     const b = st.blocked?.[bkey(st, c.idx)]
     if (b?.retired || b?.until > now || !AIR.has(nameAt(bot, c))) continue
     const have = usable(bot, c.kind, ctx) > 0
-    if (!have && (funded || dry.has(c.kind) || park.isParked(ctx, c.kind))) continue
-    const d = Math.hypot(pos.x - c.x - 0.5, pos.y + 1.6 - c.y - 0.5, pos.z - c.z - 0.5)
-    if (have === funded && d >= distance) continue
+    if (!have && (dry.has(c.kind) || park.isParked(ctx, c.kind))) continue
     // Do not hang an upper post from its neighbour across a broken base.
     if (c.dy > 0 && !blueprint.matches('fence', nameAt(bot, { ...c, y: c.y - 1 }))) continue
-    if (!openForPlace(bot, c) || !build.findRef(bot, c) || lavaNear(bot, c)) continue
-    best = c
-    funded = have
-    distance = d
+    const distance = Math.hypot(pos.x - c.x - 0.5, pos.y + 1.6 - c.y - 0.5, pos.z - c.z - 0.5)
+    open.push({ c, have, distance, sector: false })
   }
-  return best
+  // Divide remaining posts around the perimeter, even if all gaps are on
+  // one wall. Sectors are preferences only. Every usable cell is a fallback.
+  if (open.length > 1 && st.fleetProject && fleetCastle.role(bot) === 'member') {
+    const { w, d } = blueprint.siteDimensions(st.rot, st.blueprintVersion)
+    const angle = ({ c }) => Math.atan2(c.z + 0.5 - st.site.z - d / 2, c.x + 0.5 - st.site.x - w / 2)
+    const posts = open.filter(o => o.have).sort((a, b) => angle(a) - angle(b))
+    const n = Math.min(fleetCastle.roster().length, posts.length)
+    if (n > 1) {
+      const sector = fleetCastle.memberIndex(bot) % n
+      for (let i = 0; i < posts.length; i++) posts[i].sector = Math.floor(i * n / posts.length) === sector
+    }
+  }
+  const walk = bot.pathfinder?.goal === ctx.castleGoal && repairWalks.get(ctx.castleGoal)
+  const latch = walk && !walk.shore && walk.project === st && walk.gen === stepGen(ctx) && walk.idx
+  const priority = o => !o.have ? 4 : o.distance <= flat.REACH_DIG - 0.5 ? 0 : o.c.idx === latch ? 1 : o.sector ? 2 : 3
+  open.sort((a, b) => priority(a) - priority(b) || a.distance - b.distance)
+  for (const { c } of open) {
+    if (openForPlace(bot, c) && build.findRef(bot, c) && !lavaNear(bot, c)) return c
+  }
+  return null
 }
 
 function decorOpen(bot, st, now) {

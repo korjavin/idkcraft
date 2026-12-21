@@ -282,9 +282,10 @@ async function repairFixture(t) {
   }
   bot.inventory.items = () => [{ name: 'oak_fence', count: 32 }]
   t.mock.method(bot, 'equip', async () => {})
-  bot.entity.position = new Vec3(4.5, 64, 4.5)
+  // A puddle on the dug floor, with dry neighbours at the same grade.
+  bot.entity.position = new Vec3(4.5, 62, 4.5)
   bot.entity.isInWater = true
-  world.set('4,64,4', 'water')
+  world.set('4,62,4', 'water')
   return f
 }
 
@@ -328,7 +329,36 @@ test('complete fleet castle leaves water for a dry stance before a distant fence
   assert.equal(ctx.stepStatus, 'running')
 })
 
-test('two failed shore approaches yield without burning through repair targets', async t => {
+test('deep moat follows water to the first stair past a vertical bank and a low recess', async t => {
+  const { bot, world, tick, dig, place, movements } = await repairFixture(t)
+  bot.entity.position = new Vec3(4.5, 60, 4.5)
+  for (let x = 3; x <= 17; x++) for (let z = 3; z <= 8; z++) {
+    for (let y = 60; y <= 63; y++) world.set([x, y, z].join(','), 'dirt')
+  }
+  for (let x = 4; x <= 16; x++) {
+    for (let y = 60; y <= 63; y++) world.set([x, y, 4].join(','), y === 60 ? 'water' : 'air')
+  }
+  world.set('7,61,5', 'air')
+  world.set('7,62,5', 'air')
+  for (let z = 5; z <= 7; z++) {
+    for (let y = 56 + z; y <= 65; y++) world.set([16, y, z].join(','), 'air')
+  }
+  tick()
+  await settle()
+  const bank = bot.pathfinder.goal
+  assert.deepEqual([bank.x, bank.y, bank.z], [16, 61, 5])
+  assert.equal(bank.tidyWalk, true)
+  assert.equal(movements.strictNoBreak, true)
+  bot.entity.position = new Vec3(15.5, 60, 4.5)
+  bot.entity.isInWater = false
+  tick()
+  assert.equal(bot.pathfinder.goal, bank)
+  assert.equal(dig.mock.callCount(), 0)
+  assert.equal(place.mock.callCount(), 0)
+})
+
+test('two failed shore approaches stay on cooldown across a yield without burning repair targets', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 100000 })
   const { bot, ctx, st, tick, noPath, dig, place } = await repairFixture(t)
   tick()
   await settle()
@@ -336,12 +366,18 @@ test('two failed shore approaches yield without burning through repair targets',
   noPath()
   tick()
   await settle()
-  assert.notEqual(bot.pathfinder.goal, bank)
+  const second = bot.pathfinder.goal
+  const key = g => [g.x, g.y, g.z].join(',')
+  assert.notEqual(key(second), key(bank))
   noPath()
   tick()
   assert.equal(bot.pathfinder.goal, null)
   assert.equal(castle.menuFact(bot, ctx), 'done')
   assert.ok(ctx.castleRepairYieldUntil > Date.now())
+  t.mock.timers.tick(31000)
+  tick()
+  await settle()
+  assert.ok(![key(bank), key(second)].includes(key(bot.pathfinder.goal)))
   assert.deepEqual(st.blocked, {})
   assert.equal(dig.mock.callCount(), 0)
   assert.equal(place.mock.callCount(), 0)
@@ -350,7 +386,7 @@ test('two failed shore approaches yield without burning through repair targets',
 test('a failed dry upkeep route gets a no-edit alternative, then yields rather than retiring litter', async t => {
   const { bot, ctx, st, tick, world, noPath, dig, place } = await repairFixture(t)
   world.set('4,64,26', 'oak_fence')
-  world.set('4,64,4', 'air')
+  world.set('4,62,4', 'air')
   world.set('6,64,10', 'dirt')
   bot.entity.position = new Vec3(6.5, 64, 20.5)
   bot.entity.isInWater = false
@@ -416,7 +452,7 @@ test('a fight replaces the shore walk and its late path event cannot spend the n
 test('upper fence repair clicks the base fence from dry yard grade without changing the route terrain', async t => {
   const { bot, st, tick, world, place, dig } = await repairFixture(t)
   world.set('4,64,26', 'oak_fence')
-  world.set('4,64,4', 'air')
+  world.set('4,62,4', 'air')
   bot.entity.isInWater = false
   for (const c of blueprint.decorPlan(st.site, 0, 2).cells) {
     if (c.kind === 'fence' || c.kind === 'gate') world.set([c.x, c.y, c.z].join(','), c.kind === 'gate' ? 'oak_fence_gate' : 'oak_fence')
@@ -443,4 +479,45 @@ test('upper fence repair clicks the base fence from dry yard grade without chang
   const [ref, face] = place.mock.calls[0].arguments
   assert.equal(ref.name, 'oak_fence')
   assert.deepEqual(ref.position.plus(face), new Vec3(4, 65, 26))
+})
+
+test('fleet splits a single damaged fence side, keeps a dry route and releases it on reach, replacement or repair', async t => {
+  const { bot, ctx, st, tick, world } = await repairFixture(t)
+  const names = [bot.username, 'B3', 'B4', 'B5']
+  t.mock.method(fleet, 'role', () => 'member')
+  t.mock.method(fleet, 'roster', () => names)
+  let index = 0
+  t.mock.method(fleet, 'memberIndex', () => index)
+  bot.entity.isInWater = false
+  bot.entity.position = new Vec3(4.5, 62, 4.5)
+  world.set('4,62,4', 'air')
+  world.set('4,64,26', 'oak_fence')
+  for (const c of blueprint.decorPlan(st.site, 0, 2).cells) {
+    if (c.kind === 'fence' || c.kind === 'gate') world.set([c.x, c.y, c.z].join(','), c.kind === 'gate' ? 'oak_fence_gate' : 'oak_fence')
+  }
+  for (const x of [3, 5, 9, 11, 18, 20, 24, 26]) world.set(x + ',65,26', 'air')
+  const pick = () => castle.maintenanceFence(bot, ctx, st)
+  const options = names.map((_, i) => { index = i; return pick().x })
+  assert.equal(new Set(options).size, 4)
+  index = 0
+  const target = pick()
+  castle.manualTidy(st, true, true)
+  tick()
+  await settle()
+  const walk = bot.pathfinder.goal
+  assert.ok(walk?.tidyWalk)
+  const other = target.x === 26 ? 24 : 26
+  bot.entity.position = new Vec3(other + 0.5, 64, 15.5)
+  assert.equal(pick(), target, 'moving closer to another gap retains the dry walk')
+  tick()
+  assert.equal(bot.pathfinder.goal, walk)
+  bot.entity.position = new Vec3(3.5, 64, 24.5)
+  assert.equal(pick().x, 3, 'a reachable repair is immediate')
+  bot.entity.position = new Vec3(other + 0.5, 64, 15.5)
+  bot.pathfinder.setGoal(new goals.GoalBlock(10, 64, 10))
+  assert.equal(pick().x, other, 'a replacement goal releases the old target')
+  for (const x of [3, 5, 9, 11, 18, 20, 24, 26]) if (x !== 9) world.set(x + ',65,26', 'oak_fence')
+  for (index = 0; index < names.length; index++) assert.equal(pick().x, 9)
+  world.set('9,65,26', 'oak_fence')
+  assert.equal(pick(), null)
 })

@@ -118,3 +118,73 @@ test('a blocked or airborne course retains the ordinary fallback and close defen
   assert.equal(reflexGuard(guard, 'flee:33', 3, 16000, true), 'stale')
   assert.equal(reflexGuard(guard, 'flee:33', 3, 18000, true), 'dropped')
 })
+
+function pocket(t) {
+  const c = course(t)
+  const { bot, threat, ctx } = c
+  ctx.castle.phase = 'complete'
+  const start = bot.entity.position.offset(1, -7, 6).floored()
+  threat.position = start.offset(0.5, 0, 0.5)
+  bot.world = { raycast: () => ({}) }
+  const holes = new Set([start, start.offset(-1, 0, 0)].flatMap(p => [String(p), String(p.offset(0, 1, 0))]))
+  // A low wall with air above is still impassable under the low ceiling.
+  holes.add(String(start.offset(1, 1, 0)))
+  bot.blockAt = q => holes.has(String(q.floored()))
+    ? { name: 'air', boundingBox: 'empty', shapes: [] }
+    : { name: 'stone', boundingBox: 'block', shapes: [[0, 0, 0, 1, 1, 1]] }
+  return { ...c, start, holes }
+}
+
+test('complete fleet ignores a sealed pocket, releases its own flee and reacts when the roof opens', t => {
+  const { bot, ctx, start, holes } = pocket(t)
+  const state = require('../src/perception').buildState(bot)
+  assert.equal(state._snap.name, 'creeper')
+  assert.equal(fleeReflex(bot, ctx, state), false)
+  const roof = String(start.offset(-1, 2, 0))
+  holes.add(roof)
+  assert.ok(fleeReflex(bot, ctx, state))
+  assert.ok(bot.pathfinder.goal)
+  holes.delete(roof)
+  assert.equal(fleeReflex(bot, ctx), false)
+  assert.equal(bot.pathfinder.goal, null)
+  assert.equal(ctx.fleetFlee, null)
+  const work = new goals.GoalBlock(1, 2, 3)
+  bot.pathfinder.setGoal(work)
+  assert.equal(fleeReflex(bot, ctx), false)
+  assert.equal(bot.pathfinder.goal, work)
+})
+
+test('a nearer sealed creeper cannot hide a surface threat from either scan', t => {
+  const { bot, ctx, threat } = pocket(t)
+  bot.entities[34] = { ...threat, id: 34, position: bot.entity.position.offset(9.8, 0, 0) }
+  const state = require('../src/perception').buildState(bot)
+  assert.equal(state._creeper, threat)
+  for (const snapshot of [state, null]) {
+    assert.ok(fleeReflex(bot, ctx, snapshot))
+    assert.equal(ctx.fleeTargetId, 34)
+  }
+})
+
+test('visible, unknown, open, close or non-maintenance creepers retain the ordinary flee', t => {
+  const { bot, ctx, threat, start, holes } = pocket(t)
+  const read = bot.blockAt
+  const side = start.offset(0, 0, 1)
+  for (const block of [null, { name: 'slab', boundingBox: 'block', shapes: [[0, 0, 0, 1, 0.5, 1]] }]) {
+    bot.blockAt = p => p.equals(side) ? block : read(p)
+    assert.ok(fleeReflex(bot, ctx))
+  }
+  bot.blockAt = read
+  holes.add(String(start.offset(0, -1, 0)))
+  assert.ok(fleeReflex(bot, ctx))
+  holes.delete(String(start.offset(0, -1, 0)))
+  bot.world.raycast = () => null
+  assert.ok(fleeReflex(bot, ctx))
+  bot.world.raycast = () => { throw new Error('unloaded') }
+  assert.ok(fleeReflex(bot, ctx))
+  bot.world.raycast = () => ({})
+  ctx.castle.phase = 'body'
+  assert.ok(fleeReflex(bot, ctx))
+  ctx.castle.phase = 'complete'
+  threat.position = bot.entity.position.offset(0, -6, 0)
+  assert.ok(fleeReflex(bot, ctx))
+})

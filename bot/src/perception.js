@@ -36,7 +36,7 @@ function isFightTarget(entity, botPos, playerPos) {
 // Nearest live creeper within maxDist blocks of the bot (or null). Creepers
 // are not fight targets (isFightTarget) so they need their own fact for the
 // flee reflex in index.js.
-function findCreeper(bot, maxDist) {
+function findCreeper(bot, maxDist, accept = null) {
   const bp = bot && bot.entity && bot.entity.position
   if (!bp) return null
   let best = null
@@ -51,7 +51,7 @@ function findCreeper(bot, maxDist) {
     let d
     try { d = entity.position.distanceTo(bp) } catch (_) { continue }
     if (typeof d !== 'number' || d > maxDist) continue
-    if (d < bestDist) { bestDist = d; best = entity }
+    if (d < bestDist && (!accept || accept(entity, d))) { bestDist = d; best = entity }
   }
   return best
 }

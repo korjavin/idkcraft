@@ -1356,7 +1356,7 @@ function castleChat(bot, ticker, playerName, cmd, broadcast) {
     // ladder now.
     let reopened = 0
     try { reopened = castleMod.reopenRepairs(bot, ctx, st, false) || 0 } catch (_) { /* best-effort */ }
-    if (st.phase === 'complete') castleMod.manualTidy(st, true, true, report)
+    if (st.phase === 'complete') castleMod.manualTidy(st, true, true, report, bot.time?.timeOfDay)
     castleMod.clearRepairYield(ctx) // h0lo.47: the owner's order overrides the repair yield
     try { taskMod.clearTaskParks(ctx) } catch (_) { /* resume best-effort */ }
     // The owner may just have filled the chest: the fetch retries now, not
@@ -1408,12 +1408,12 @@ function castleChat(bot, ticker, playerName, cmd, broadcast) {
     try { taskMod.clearTaskParks(ctx) } catch (_) { /* resume best-effort */ }
     st.parked = false
     st.visitedAt = 0
-    castleMod.manualTidy(st, true, false, report)
+    const waiting = castleMod.manualTidy(st, true, false, report, bot.time?.timeOfDay)
     ctx.tidyLegMs = 0 // revmux 03: a forced trip gets the full TIDY_TRIP_MS
     castleMod.clearRepairYield(ctx) // h0lo.88: the order overrides the repair yield, as castle repair does
     ticker.saveMemory()
     ticker.work('castle')
-    return 'castle: going to tidy it'
+    return waiting ? 'castle: waiting for daylight to tidy it' : 'castle: going to tidy it'
   }
   if (cmd === 'castle forget') {
     ticker.setCastle(null)
