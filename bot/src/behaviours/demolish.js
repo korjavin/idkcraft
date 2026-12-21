@@ -300,6 +300,12 @@ async function tick(bot, ctx) {
     const total = counts(bot)
     const recovered = items.find(i => total.get(key(i)) > (job.initial.get(key(i)) || 0))
     const full = freeSlots(bot) < 2 || bot.inventory.emptySlotCount() < 2
+    // A final transfer may settle after the window closes. Retry once
+    // against fresh surplus only, never replay the earlier stack count.
+    if (job.sweep && job.noStorage === 'deposit-failed' && recovered && !job.sweepRetried) {
+      job.sweepRetried = true
+      job.noStorage = null
+    }
     if (job.noStorage && !job.sweep && Date.now() >= job.storageRetry) job.noStorage = null
     if (job.evacuation.cargo) {
       if (job.team && !job.team.acquire(job)) return
@@ -394,6 +400,7 @@ async function tick(bot, ctx) {
         if (!job.queue.length) {
           if (Date.now() < (job.settle || 0)) return
           job.sweep = true
+          job.sweepRetried = false
           job.noStorage = null // one last storage try for what the strip yielded
           return
         }

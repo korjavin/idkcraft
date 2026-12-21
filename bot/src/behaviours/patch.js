@@ -5,26 +5,92 @@ const { goals } = require('mineflayer-pathfinder')
 const { clearGoal, issueGoal } = require('./util')
 const { claimBody } = require('../body')
 
+const MAX_SPAN = 6
 const up = new Vec3(0, 1, 0)
 const dry = b => b?.boundingBox === 'block' && String(b.getProperties?.()?.waterlogged) !== 'true'
 const air = b => b?.name === 'air' || b?.name === 'cave_air'
 
-// Flood even unsafe cells so a deep or wet end disqualifies the whole hole.
+const sides = [new Vec3(1, 0, 0), new Vec3(-1, 0, 0), new Vec3(0, 0, 1), new Vec3(0, 0, -1)]
+const support = b => dry(b) && /^(dirt|grass_block|stone|andesite|diorite|granite|deepslate|cobblestone|gravel|sand|sandstone|clay|coarse_dirt|podzol|rooted_dirt)$/.test(b.name)
+
+// Retain the original opening even when a peer has covered part of it.
+// Every air cell below the lip must be bounded by the pit or a solid wall.
+function enclosed(bot, pit) {
+  const floors = new Map()
+  // Bridge types include passive (villagers), animal, hostile and fallback mob.
+  const occupants = [bot.entity, ...Object.values(bot.players || {}).map(p => p.entity),
+    ...Object.values(bot.entities || {}).filter(e => e?.name !== 'item' && e?.type !== 'projectile')]
+  for (const p of pit.values()) {
+    const top = bot.blockAt(p)
+    if ((!air(top) && top?.name !== 'dirt') || !air(bot.blockAt(p.plus(up)))) return false
+    for (const face of sides) {
+      const rim = p.minus(face)
+      if (!pit.has(String(rim)) && !dry(bot.blockAt(rim))) return false
+    }
+    for (let depth = 1; depth <= 16; depth++) {
+      const q = p.offset(0, -depth, 0)
+      const block = bot.blockAt(q)
+      if (dry(block)) {
+        floors.set(String(p), depth)
+        if (occupants.some(e => {
+          const pos = e?.position
+          return pos && pos.y < p.y + 1 && pos.y >= q.y &&
+            Math.max(Math.abs(pos.x - p.x - 0.5), Math.abs(pos.z - p.z - 0.5)) < 0.5 + (e.width || 0.6) / 2
+        })) return false
+        break
+      }
+      if (!air(block) || depth === 16) return false
+    }
+  }
+  // An air pocket under a higher neighboring floor is a side passage.
+  for (const p of pit.values()) for (const face of sides) {
+    const neighbor = p.minus(face)
+    for (let depth = floors.get(String(neighbor)) || 1; depth < floors.get(String(p)); depth++) {
+      if (!dry(bot.blockAt(neighbor.offset(0, -depth, 0)))) return false
+    }
+  }
+  return true
+}
+
+// Assign layers from usable faces inward, before rotating each layer by fleet slot.
+function coverLayers(bot, group, covers) {
+  const pit = new Map(group.map(p => [String(p), p]))
+  // Diagonal contact alone does not establish a single enclosed pit.
+  const connected = new Set([group[0]])
+  for (const p of connected) for (const f of sides) {
+    const next = pit.get(String(p.minus(f)))
+    if (next) connected.add(next)
+  }
+  if (connected.size !== group.length || !enclosed(bot, pit)) return false
+  group = group.filter(p => air(bot.blockAt(p)))
+  const layers = new Map()
+  let front = group.filter(p => sides.some(f => support(bot.blockAt(p.minus(f)))))
+  for (let layer = 0; front.length; layer++) {
+    for (const p of front) layers.set(p, layer)
+    front = group.filter(p => !layers.has(p) && sides.some(f => layers.has(pit.get(String(p.minus(f))))))
+  }
+  if (layers.size !== group.length) return false
+  for (const [p, layer] of layers) covers.set(p, { pit, layer })
+  return true
+}
+
+// Flood unsafe cells too so wet ends disqualify the whole hole.
 // Include diagonal connections to avoid sealing off a winding trench.
-function survey(bot, job, approved) {
+function survey(bot, job, approved, covers = new Map()) {
   const cells = new Map()
   for (let x = job.minX; x <= job.maxX; x++) {
     for (let z = job.minZ; z <= job.maxZ; z++) {
       const p = new Vec3(x, job.minY - 1, z)
       const block = bot.blockAt(p)
-      if (!dry(block)) cells.set(x + ',' + z, p)
+      // Recover interrupted covers for the safety survey, never as targets.
+      if (!dry(block) || (!approved && block.name === 'dirt' && air(bot.blockAt(p.minus(up))))) cells.set(x + ',' + z, p)
     }
   }
   const targets = []
   for (const [key, start] of cells) {
     cells.delete(key)
     const group = [start], fill = []
-    let safe = true
+    let safe = true, deep = false
     for (const p of group) {
       if (p.x === job.minX || p.x === job.maxX || p.z === job.minZ || p.z === job.maxZ) safe = false
       for (let dx = -1; dx <= 1; dx++) {
@@ -33,24 +99,47 @@ function survey(bot, job, approved) {
           if (cells.has(k)) { group.push(cells.get(k)); cells.delete(k) }
         }
       }
-      if (!safe || group.length > 9) continue
-      if (!air(bot.blockAt(p)) || !air(bot.blockAt(p.plus(up)))) safe = false
+      if (!safe || group.length > MAX_SPAN ** 2) continue
+      const covered = bot.blockAt(p)?.name === 'dirt'
+      if ((!covered && !air(bot.blockAt(p))) || !air(bot.blockAt(p.plus(up)))) safe = false
       const below = p.minus(up)
       if (!dry(bot.blockAt(below))) {
-        if (!air(bot.blockAt(below)) || !dry(bot.blockAt(below.minus(up)))) safe = false
-        fill.push(below)
+        if (!air(bot.blockAt(below))) safe = false
+        if (!dry(bot.blockAt(below.minus(up)))) deep = true
+        if (!covered) fill.push(below)
       }
-      fill.push(p)
+      if (!covered) fill.push(p)
     }
-    if (!safe || group.length > 9) continue
+    if (!safe || !fill.length || group.length > MAX_SPAN ** 2) continue
     const span = axis => Math.max(...group.map(p => p[axis])) - Math.min(...group.map(p => p[axis])) + 1
     const w = span('x'), h = span('z')
     // A partially filled crater can become a line. Only allow that shape
     // on recheck when every remaining block was part of the original job.
     if (approved && fill.some(p => !approved.has(String(p)))) continue
-    if (w > 3 || h > 3 || (!approved && group.length >= 3 && group.length <= Math.max(w, h))) continue
-    targets.push(...fill)
+    const long = Math.max(w, h), short = Math.min(w, h)
+    if (long > MAX_SPAN) continue
+    // Reject narrow channels and sparse bends even if their bounding box fits.
+    if (!approved && group.length >= 3 &&
+        (long > 2 * short || group.length <= long || group.length * 2 < w * h)) continue
+    if (deep) {
+      // A shallow repair must never silently become a cover during recheck.
+      if (!approved && coverLayers(bot, group, covers)) targets.push(...group.filter(p => covers.has(p)))
+    } else targets.push(...fill)
   }
+  if (!approved && targets.length) {
+    const names = (process.env.BOT_FLEET || '').split(',').map(name => name.trim()).filter(Boolean)
+    const slot = names.indexOf(bot.username)
+    if (slot > 0 && process.env.BOT_STANDALONE !== '1') {
+      // Rotate whole columns so the lower block always comes first.
+      const starts = []
+      targets.forEach((p, i) => {
+        if (!i || p.x !== targets[i - 1].x || p.z !== targets[i - 1].z) starts.push(i)
+      })
+      const offset = starts[Math.floor(slot * starts.length / names.length)]
+      targets.push(...targets.splice(0, offset))
+    }
+  }
+  if (covers.size) targets.sort((a, b) => (covers.get(a)?.layer || 0) - (covers.get(b)?.layer || 0))
   return targets
 }
 
@@ -77,11 +166,22 @@ async function tick(bot, ctx) {
     cancel(bot, ctx)
     ctx.paused = true
     ctx.work = false
-    bot.chat(`patch ${reason}: ${job.placed} dirt placed, ${job.targets.length - job.placed} blocks remaining`)
+    bot.chat(`patch ${reason}: ${job.placed} dirt placed, ${job.targets.length - job.placed - job.filled} blocks remaining${job.filled ? `, ${job.filled} already filled` : ''}`)
   }
   if (bot.game.dimension !== job.area.dimension) return finish('dimension changed')
-  const p = job.targets[job.placed]
-  if (!p) return finish('done')
+  let p = job.targets[job.next]
+  const advance = (peer = false) => {
+    if (peer) job.filled++
+    job.deadline = null
+    if (++job.next === job.targets.length) finish(job.placed + job.filled === job.next ? 'done' : 'site or hand changed')
+  }
+  const peerFill = () => bot.game.dimension === job.area.dimension && bot.blockAt(p)?.name === 'dirt'
+  while (peerFill()) {
+    if (job.goal) { clearGoal(bot, ctx); restore(job) }
+    advance(true)
+    if (ctx.patch !== job) return
+    p = job.targets[job.next]
+  }
   const dirt = bot.inventory.items().find(item => item.name === 'dirt')
   if (!dirt) return finish('out of dirt')
   if (bot.entity.position.distanceTo(p.offset(0.5, 1, 0.5)) > 3) {
@@ -109,18 +209,29 @@ async function tick(bot, ctx) {
   try {
     await bot.equip(dirt, 'hand')
     if (ctx.patch !== job) return
-    const ref = bot.blockAt(p.minus(up))
-    // A valid component spans at most three cells. Recheck it and its rim
-    // after travel and equip in case a player opened a trench or water flowed in.
-    const local = { minY: job.area.minY, minX: p.x - 3, maxX: p.x + 3, minZ: p.z - 3, maxZ: p.z + 3 }
-    if (bot.game.dimension !== job.area.dimension || !dry(ref) || bot.heldItem?.name !== 'dirt' ||
-        !survey(bot, local, job.approved).some(cell => cell.equals(p))) return finish('site or hand changed')
-    await bot.placeBlock(ref, up)
+    if (peerFill()) return advance(true)
+    if (bot.game.dimension !== job.area.dimension || bot.heldItem?.name !== 'dirt') return finish('site or hand changed')
+    const cover = job.covers.get(p)
+    const face = cover ? sides.find(f => support(bot.blockAt(p.minus(f)))) : up
+    if (!face) return advance()
+    const ref = bot.blockAt(p.minus(face))
+    const valid = () => {
+      if (ctx.patch !== job || bot.game.dimension !== job.area.dimension || !air(bot.blockAt(p))) return false
+      if (cover) return support(bot.blockAt(p.minus(face))) && enclosed(bot, cover.pit)
+      const local = { minY: job.area.minY, minX: p.x - MAX_SPAN, maxX: p.x + MAX_SPAN, minZ: p.z - MAX_SPAN, maxZ: p.z + MAX_SPAN }
+      return dry(bot.blockAt(p.minus(up))) && survey(bot, local, job.approved).some(cell => cell.equals(p))
+    }
+    if (!valid()) return advance()
+    await bot.placeBlock(ref, face, { canPlace: valid })
     if (ctx.patch !== job) return
+    if (bot.game.dimension !== job.area.dimension) return finish('dimension changed')
     if (bot.blockAt(p)?.name !== 'dirt') return finish('placement unverified')
     job.placed++
-    if (job.placed === job.targets.length) finish('done')
-  } catch (_) { finish('placement failed') }
+    advance()
+  } catch (_) {
+    if (ctx.patch === job && peerFill()) return advance(true)
+    finish('placement failed')
+  }
 }
 
 module.exports = { survey, tick, cancel }

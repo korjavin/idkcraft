@@ -118,3 +118,196 @@ test('Mineflayer patch walks cannot bridge trenches and restore scaffolds on sto
     assert.equal(mov.countScaffoldingItems(), 9)
   }
 })
+
+test('patch completes an enclosed 6x6 crater two deep, bottom first', async () => {
+  const { bot, ticker, order, set, chats } = fixture(72)
+  for (let x = -3; x < 3; x++) for (let z = -3; z < 3; z++) {
+    set(x, 63, z); set(x, 62, z)
+  }
+  order('patch 5')
+  assert.equal(bot._tickerCtx.patch.targets.length, 72)
+  for (let i = 0; i < 72; i++) {
+    const p = bot._tickerCtx.patch.targets[i]
+    assert.equal(p.y, 62 + i % 2)
+    bot.entity.position = p.offset(0, 64 - p.y, 0)
+    await ticker.tick()
+  }
+  assert.match(chats.at(-1), /done: 72 dirt placed, 0 blocks remaining/)
+})
+
+test('patch rejects long channels, oversized holes and sparse winding cuts', () => {
+  for (const [width, height] of [[6, 2], [7, 5], [6, 6]]) {
+    const { bot, set, order, chats } = fixture()
+    for (let x = 0; x < width; x++) for (let z = 0; z < height; z++) {
+      if (width !== height || Math.abs(x - z) <= 1) set(x, 63, z)
+    }
+    order('patch 8')
+    assert.match(chats.at(-1), /no safe holes.*6x6/)
+    assert.ok(!bot._tickerCtx.patch)
+  }
+})
+
+test('fleet starts on distinct columns without splitting two-deep fills', () => {
+  const { bot, set } = fixture()
+  for (let x = 0; x < 2; x++) for (let z = 0; z < 2; z++) {
+    set(x, 63, z); set(x, 62, z)
+  }
+  const area = createJob(bot, bot.entity.position, 5)
+  const prev = process.env.BOT_FLEET
+  try {
+    process.env.BOT_FLEET = 'A,B,C,D'
+    const starts = new Set()
+    for (const name of ['A', 'B', 'C', 'D']) {
+      bot.username = name
+      const targets = survey(bot, area)
+      starts.add(String(targets[0]))
+      assert.equal(targets.length, 8)
+      for (let i = 0; i < targets.length; i += 2) assert.ok(targets[i].offset(0, 1, 0).equals(targets[i + 1]))
+    }
+    assert.equal(starts.size, 4)
+  } finally {
+    if (prev === undefined) delete process.env.BOT_FLEET
+    else process.env.BOT_FLEET = prev
+  }
+})
+
+test('peer fills before and during equip earn no placement credit and other repairs continue', async () => {
+  const { bot, ticker, order, set, chats } = fixture(1)
+  set(-2, 63, 0); set(0, 63, 0); set(2, 63, 0)
+  order('patch 5')
+  set(-2, 63, 0, 'dirt')
+  bot.equip = async item => { bot.heldItem = item; set(0, 63, 0, 'dirt') }
+  for (let i = 0; i < 3; i++) await ticker.tick()
+  assert.match(chats.at(-1), /done: 1 dirt placed, 0 blocks remaining, 2 already filled/)
+})
+
+test('two bots finish opposite halves and skip all peer dirt in one tick', async () => {
+  const a = fixture(2), b = fixture(2)
+  b.bot.username = 'IdkBot3'
+  b.bot.blockAt = a.bot.blockAt
+  b.bot.placeBlock = async (ref, face) => {
+    const p = ref.position.plus(face)
+    a.set(p.x, p.y, p.z, 'dirt')
+  }
+  for (let x = 0; x < 2; x++) for (let z = 0; z < 2; z++) a.set(x, 63, z)
+  const prev = process.env.BOT_FLEET
+  try {
+    process.env.BOT_FLEET = 'IdkBot2,IdkBot3'
+    a.order('patch 5'); b.order('patch 5')
+    for (let i = 0; i < 3; i++) await Promise.all([a.ticker.tick(), b.ticker.tick()])
+    for (const f of [a, b]) assert.match(f.chats.at(-1), /done: 2 dirt placed, 0 blocks remaining, 2 already filled/)
+  } finally {
+    if (prev === undefined) delete process.env.BOT_FLEET
+    else process.env.BOT_FLEET = prev
+  }
+})
+
+test('dimension change during equip cannot count a peer fill or place', async () => {
+  const { bot, ticker, order, set, chats } = fixture()
+  set(1, 63, 0)
+  order('patch 5')
+  bot.equip = async item => { bot.heldItem = item; bot.game.dimension = 'other'; set(1, 63, 0, 'dirt') }
+  await ticker.tick()
+  assert.match(chats.at(-1), /0 dirt placed, 1 blocks remaining/)
+})
+
+function pit(width = 1, depth = 5) {
+  const f = fixture(36)
+  for (let x = 0; x < width; x++) for (let z = 0; z < width; z++) {
+    for (let y = 63; y > 63 - depth; y--) f.set(x, y, z)
+  }
+  return f
+}
+
+test('rotated fleet cover works from the rim inward on horizontal faces only', async () => {
+  const { bot, ticker, order, chats } = pit(6, 16)
+  const place = bot.placeBlock.bind(bot)
+  bot.placeBlock = async (ref, face, options) => {
+    assert.equal(face.y, 0)
+    assert.equal(ref.position.y, 63)
+    assert.equal(ref.boundingBox, 'block')
+    assert.ok(options.canPlace())
+    await place(ref, face)
+  }
+  const prev = process.env.BOT_FLEET
+  try {
+    process.env.BOT_FLEET = 'A,B,IdkBot2,D'
+    order('patch 8')
+  } finally {
+    if (prev === undefined) delete process.env.BOT_FLEET
+    else process.env.BOT_FLEET = prev
+  }
+  assert.match(chats.at(-1), /covering deep pits/)
+  for (let i = 0; i < 36; i++) {
+    const p = bot._tickerCtx.patch.targets[i]
+    const stance = [p.offset(1, 0, 0), p.offset(-1, 0, 0), p.offset(0, 0, 1), p.offset(0, 0, -1)]
+      .find(q => bot.blockAt(q).boundingBox === 'block')
+    assert.ok(stance)
+    bot.entity.position = stance.offset(0.5, 1, 0.5)
+    await ticker.tick()
+    assert.equal(bot.blockAt(p).name, 'dirt')
+    assert.equal(bot.blockAt(p.offset(0, -1, 0)).name, 'air')
+  }
+  assert.match(chats.at(-1), /done: 36 dirt placed/)
+})
+
+test('deep covers require a dry known floor, sealed walls, safe supports and no occupants', () => {
+  for (const kind of ['wet', 'unknown', 'passage', 'player', 'self', 'deep', 'interactive']) {
+    const { bot, order, set } = pit(1, kind === 'deep' ? 17 : 5)
+    if (kind === 'wet') set(0, 59, 0, 'water')
+    if (kind === 'unknown') set(0, 58, 0, 'unknown')
+    if (kind === 'passage') set(1, 60, 0)
+    if (kind === 'player') bot.players.Guest = { entity: { position: new Vec3(0, 59, 0) } }
+    if (kind === 'self') bot.entity.position = new Vec3(0, 59, 0)
+    if (kind === 'interactive') {
+      const read = bot.blockAt
+      bot.blockAt = p => { const b = read(p); if (b.name === 'stone') b.name = 'chest'; return b }
+    }
+    order('patch 8')
+    assert.ok(!bot._tickerCtx.patch, kind)
+  }
+})
+
+test('peer-covered cells stay in deep safety checks and stop cancels before placement', async () => {
+  for (const stop of [false, true]) {
+    const { bot, order, ticker, set } = pit(2)
+    order('patch 5')
+    set(0, 63, 0, 'dirt')
+    bot.equip = async item => {
+      bot.heldItem = item
+      if (stop) order('stop')
+      else set(0, 60, 0, 'water')
+    }
+    bot.placeBlock = async () => { throw new Error('unexpected placement') }
+    await ticker.tick()
+    if (stop) assert.equal(bot._tickerCtx.patch, null)
+    else assert.equal(bot._tickerCtx.patch.next, 2)
+  }
+})
+
+test('deep safety rejects undercuts below a neighboring floor and visible creatures', () => {
+  for (const type of ['undercut', 'animal', 'mob', 'passive', 'hostile']) {
+    const { bot, set, order } = pit(2, 8)
+    if (type === 'undercut') set(1, 60, 0, 'stone')
+    else bot.entities = { 1: { type, position: new Vec3(1, 56, 1) } }
+    order('patch 5')
+    assert.ok(!bot._tickerCtx.patch, type)
+  }
+})
+
+test('resume includes only dirt-covered columns in deep pit safety checks', async () => {
+  for (const kind of ['dirt', 'stone', 'water']) {
+    const { bot, order, set, ticker, chats } = pit(3, 5)
+    for (let x = 0; x < 3; x++) for (let z = 0; z < 3; z++) {
+      if (x !== 1 || z !== 1) set(x, 63, z, kind === 'stone' ? 'stone' : 'dirt')
+    }
+    if (kind === 'water') set(0, 60, 0, 'water')
+    order('patch 5')
+    if (kind !== 'dirt') assert.ok(!bot._tickerCtx.patch, kind)
+    else {
+      assert.equal(bot._tickerCtx.patch.targets.length, 1)
+      await ticker.tick()
+      assert.match(chats.at(-1), /done: 1 dirt placed/)
+    }
+  }
+})
