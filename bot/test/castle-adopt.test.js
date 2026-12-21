@@ -119,3 +119,16 @@ test('prefer nearer of two castles even if the far door comes first, ignore uppe
   assert.deepEqual(locateCastle(bot, east(door)).site, east(st.site))
   assert.deepEqual(locateCastle(bot, door).site, st.site)
 })
+
+test('a nearer castle with a missing chest wins over a better furnished neighbour', () => {
+  const { bot, st, cells, blocks, key } = nearby(0, 0)
+  const east = p => ({ x: p.x + 32, y: p.y, z: p.z })
+  for (const c of cells) if (blocks.has(key(c))) blocks.set(key(east(c)), blocks.get(key(c)))
+  const door = cells.find(c => c.kind === 'door')
+  const chest = cells.find(c => c.kind === 'chest')
+  blocks.delete(key(chest))
+  bot.findBlocks = () => [door, east(door), east(chest)]
+  assert.deepEqual(locateCastle(bot, door).site, st.site)
+  blocks.delete(key(cells.find(c => c.kind === 'planks')))
+  assert.deepEqual(locateCastle(bot, door).site, st.site)
+})

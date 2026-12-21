@@ -116,7 +116,7 @@ function locateCastle(bot, position, hint) {
         const key = `${site.x},${site.y},${site.z},${rot},${s.pct}`
         const distance = Math.hypot(p.x - point.x, p.y - point.y, p.z - point.z)
         if (!candidates.has(key) || distance < candidates.get(key).distance) {
-          candidates.set(key, { site, rot, pct: s.pct, blueprintVersion: s.blueprintVersion, score, distance })
+          candidates.set(key, { site, rot, pct: s.pct, blueprintVersion: s.blueprintVersion, score, distance, anchor: p })
         }
       }
     }
@@ -126,13 +126,31 @@ function locateCastle(bot, position, hint) {
   // against the full plan, using the requested size only to break ties.
   const ranked = [...candidates.values()].sort((a, b) => b.score - a.score || a.distance - b.distance ||
     Number(b.pct === hint) - Number(a.pct === hint) || (a.pct % 10) - (b.pct % 10) || a.pct - b.pct)
+  // Reserve one probe for each of the three closest plausible anchors.
+  // Keep the remaining budget for the strongest geometry across the scan,
+  // so nearby unrelated chests cannot consume all eight full-plan checks.
+  const nearest = [...ranked].sort((a, b) => a.distance - b.distance)
+  const anchorsSeen = new Set()
+  const probes = new Set()
+  for (const c of nearest) {
+    if (anchorsSeen.has(c.anchor)) continue
+    anchorsSeen.add(c.anchor)
+    probes.add(c)
+    if (probes.size === 3) break
+  }
+  for (const c of ranked) {
+    probes.add(c)
+    if (probes.size === 8) break
+  }
   let best
   let unloaded = false
-  for (const c of ranked.slice(0, 8)) {
+  for (const c of nearest) {
+    if (!probes.has(c)) continue
+    if (best?.ok && c.distance > best.distance) break
     const result = matchCastle(bot, c)
     if (result.reason === 'unloaded') { unloaded = true; continue }
     if (!best || (result.ok && !best.ok) || (result.ok === best.ok && result.matched * best.total > best.matched * result.total)) {
-      best = { ...c, ...result }
+      best = { site: c.site, rot: c.rot, pct: c.pct, blueprintVersion: c.blueprintVersion, distance: c.distance, ...result }
     }
     if (best.ok && best.matched === best.total) break
   }
