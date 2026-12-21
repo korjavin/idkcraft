@@ -3141,6 +3141,10 @@ function gateFixture(c, v = version) {
   }
   blocks.delete(key(cells.find(o => o.kind === 'planks')))
   c.bot.blockAt = p => blocks.get(key(p)) || { name: 'air' }
+  c.bot.findBlocks = ({ point, matching, maxDistance, count }) => cells
+    .filter(p => matching(c.bot.blockAt(p)) && point.distanceTo(p) <= maxDistance)
+    .slice(0, count)
+  return { site, rot, blocks }
 }
 
 test('broadcast adoption shares a verified parked castle, survives restart and needs explicit repair', async t => {
@@ -3188,7 +3192,7 @@ test('adoption respects owner and address, visibility, scale and search guards',
   const { client, dir } = setup(t)
   const a = client(names[0])
   a.say('castle adopt')
-  assert.match(a.bot.chats.at(-1), /castle check: landmarks.*stand two blocks outside/)
+  assert.match(a.bot.chats.at(-1), /castle check: unloaded.*closer/)
   gateFixture(a, blueprint.BLUEPRINT_VERSION)
   a.say('castle adopt', 'Visitor')
   a.say(names[1] + ': castle adopt')
@@ -3219,7 +3223,7 @@ test('castle adopt 100 checks real blocks despite overlapping home records', t =
   a.ctx.home = home
   t.mock.method(require('../src/memory'), 'personalSites', () => ({ homes: [home] }))
   a.say('castle adopt 100')
-  assert.match(a.bot.chats.at(-1), /castle check: landmarks/)
+  assert.match(a.bot.chats.at(-1), /castle check: unloaded/)
   assert.ok(!a.ctx.castle)
   gateFixture(a, v)
   a.say('castle adopt 100')
@@ -3283,4 +3287,40 @@ test('solo adoption becomes home while parked and survives restart', t => {
   resumed.say('castle stop')
   assert.equal(resumed.ticker.selectResidence(), false)
   assert.equal(resumed.ctx.home.kind, 'castle')
+})
+
+test('nearby adoption auto-detects a shared castle with no yaw or a wrong growth hint', t => {
+  const { client } = setup(t)
+  const [a, b, sameShape] = names.map(client)
+  const v = blueprint.scaledVersion(blueprint.BLUEPRINT_VERSION, 100)
+  for (const c of [a, b, sameShape]) {
+    const { site, rot } = gateFixture(c, v)
+    const speaker = c.bot.players[owner].entity
+    speaker.position = new Vec3(-18, 68, 4)
+    if (c === a) delete speaker.yaw
+    else speaker.yaw = Math.PI
+    c.say(c === a ? 'castle adapt 10' : c === sameShape ? 'castle adopt 99' : 'castle adopt')
+    assert.match(c.bot.chats.at(-1), /adopted castle .*growth 100%/)
+    assert.equal(c.ctx.castle.blueprintVersion, v)
+    assert.equal(c.ctx.castle.rot, rot)
+    assert.deepEqual(c.ctx.castle.site, site)
+    assert.ok(c.ctx.castle.parked)
+    assert.deepEqual(c.bot.placed, [])
+  }
+  assert.equal(a.ctx.castle.fleetId, b.ctx.castle.fleetId)
+  assert.equal(a.ctx.castle.fleetId, sameShape.ctx.castle.fleetId)
+})
+
+test('nearby adoption reports best structural evidence without publishing a damaged site', t => {
+  const { client, dir } = setup(t)
+  const c = client(names[0])
+  const { blocks } = gateFixture(c)
+  for (const [k, block] of blocks) if (block.name === 'oak_planks') blocks.delete(k)
+  c.say('castle adopt')
+  assert.match(c.bot.chats.at(-1), /Best match at .*growth .*\d+\/\d+ structural blocks/)
+  assert.ok(!c.ctx.castle)
+  assert.deepEqual(fs.readdirSync(dir), [])
+  blocks.clear()
+  c.say('castle adapt')
+  assert.match(c.bot.chats.at(-1), /door or storage chest/)
 })
