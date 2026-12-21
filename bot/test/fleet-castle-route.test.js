@@ -412,3 +412,35 @@ test('a fight replaces the shore walk and its late path event cannot spend the n
   assert.equal(movements.strictNoBreak, true)
   assert.deepEqual(st.blocked, {})
 })
+
+test('upper fence repair clicks the base fence from dry yard grade without changing the route terrain', async t => {
+  const { bot, st, tick, world, place, dig } = await repairFixture(t)
+  world.set('4,64,26', 'oak_fence')
+  world.set('4,64,4', 'air')
+  bot.entity.isInWater = false
+  for (const c of blueprint.decorPlan(st.site, 0, 2).cells) {
+    if (c.kind === 'fence' || c.kind === 'gate') world.set([c.x, c.y, c.z].join(','), c.kind === 'gate' ? 'oak_fence_gate' : 'oak_fence')
+  }
+  world.set('4,65,26', 'air')
+  const read = bot.blockAt
+  bot.blockAt = p => {
+    const b = read(p)
+    if (b.name === 'oak_fence') b.shapes = [[0.375, 0, 0.375, 0.625, 1.5, 0.625]]
+    return b
+  }
+  castle.manualTidy(st, true)
+  tick()
+  await settle()
+  const yard = bot.pathfinder.goal
+  assert.ok(yard instanceof goals.GoalBlock)
+  assert.equal(yard.tidyWalk, true)
+  assert.equal(yard.y, 64)
+  bot.entity.position = new Vec3(yard.x + 0.5, yard.y, yard.z + 0.5)
+  tick()
+  await settle()
+  assert.equal(dig.mock.callCount(), 0)
+  assert.equal(place.mock.callCount(), 1)
+  const [ref, face] = place.mock.calls[0].arguments
+  assert.equal(ref.name, 'oak_fence')
+  assert.deepEqual(ref.position.plus(face), new Vec3(4, 65, 26))
+})

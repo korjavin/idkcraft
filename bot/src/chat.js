@@ -498,6 +498,7 @@ function handleChat(bot, ticker, username, message, senderUuid) {
   // come home / go castle / flat); status, help, brain and chatter do not.
   const repeatingShare = msg === 'share' && require('./behaviours/share-retreat').busy(lctx)
   if (!peerBot && ownerOk && !repeatingShare && !llmOrders.feeding(lctx) && OWNER_ORDER.test(msg)) {
+    if (lctx?.castle && !/^castle(?: |$)/.test(msg)) castleMod.manualTidy(lctx.castle, false)
     require('./behaviours/food-recovery').invalidate(lctx)
     try { pushOrderLog(lctx, msg) } catch (_) { /* ring best-effort */ }
     llmOrders.cancel(lctx, msg.split(' ')[0])
@@ -1327,10 +1328,14 @@ function castleChat(bot, ticker, playerName, cmd, broadcast) {
     // g0z.56: a complete castle reports its damage by kind, not the
     // per-kind laid counts (the relay re-lays exactly these cells).
     const dmg = st.phase === 'complete' ? damageOf(by) : null
-    if (dmg) return `${blueprint.nounOf(st.blueprintVersion)} at ${at(st.site)}: ${pct}%, ${dmg.line}; ${tail}`
+    const ring = st.phase === 'complete' && castleMod.fenceStatus(bot, st, by).line
+    if (dmg) return `${blueprint.nounOf(st.blueprintVersion)} at ${at(st.site)}: ${pct}%, ${dmg.line}${ring ? '; ' + ring : ''}; ${tail}`
+    if (ring) return `castle at ${at(st.site)}: ${pct}% (${ring}); ${tail}`
     const parts = Object.entries(by).map(([k, e]) => `${k} ${e.done}/${e.total}`).join(', ')
     return `${blueprint.nounOf(st.blueprintVersion)} at ${at(st.site)}: ${pct}% (${parts}); ${tail}`
   }
+  // A broadcast gets one progress feed. Addressed orders report directly.
+  const report = !broadcast || !st.fleetProject || fleet.memberIndex(bot) === 0
   if (cmd === 'castle repair') {
     // g0z.56: owner-facing repair verb. The relay itself already runs on
     // every complete castle (castle.js pick: place cells read live); this
@@ -1338,10 +1343,12 @@ function castleChat(bot, ticker, playerName, cmd, broadcast) {
     // nothing changes.
     // Any castle, complete or not (owner 2026-11-17): repair is maintenance.
     if (!castleMod.siteLoaded(bot, st)) return `castle at ${at(st.site)}: too far to see the damage — bring me near it and say castle repair`
-    const dmg = damageOf(castleMod.progressByKind(bot, st))
-    const u = castleMod.upkeep(bot, ctx, st)
-    const extra = u.holes || u.clutter ? `; floor holes ${u.holes}, clutter ${u.clutter}` : ''
-    if (!dmg && !extra) return `castle at ${at(st.site)} is intact — nothing to repair`
+    const by = castleMod.progressByKind(bot, st)
+    const dmg = damageOf(by)
+    const ring = st.phase === 'complete' ? castleMod.fenceStatus(bot, st, by) : null
+    const u = castleMod.upkeep(bot, ctx, st, Date.now(), true)
+    const extra = u.holes || u.clutter ? `; floor cells ${u.holes}, clutter ${u.clutter}` : ''
+    if (!dmg && !extra && !ring?.missing) return `castle at ${at(st.site)} is intact — nothing to repair`
     const dry = typeof st.status === 'string' && st.status.startsWith('no wood') ? `; ${st.status}` : ''
     // idkcraft-fuja: the owner's explicit repair order reopens every
     // retired-but-open plan cell but a protected one (the automatic path
@@ -1349,6 +1356,7 @@ function castleChat(bot, ticker, playerName, cmd, broadcast) {
     // ladder now.
     let reopened = 0
     try { reopened = castleMod.reopenRepairs(bot, ctx, st, false) || 0 } catch (_) { /* best-effort */ }
+    if (st.phase === 'complete') castleMod.manualTidy(st, true, true, report)
     castleMod.clearRepairYield(ctx) // h0lo.47: the owner's order overrides the repair yield
     try { taskMod.clearTaskParks(ctx) } catch (_) { /* resume best-effort */ }
     // The owner may just have filled the chest: the fetch retries now, not
@@ -1357,7 +1365,7 @@ function castleChat(bot, ticker, playerName, cmd, broadcast) {
     st.parked = false
     ticker.saveMemory()
     ticker.work('castle')
-    const wood = dmg && dmg.kinds.some((k) => WOOD_KINDS.has(k)) ? ' — drop logs in the castle chest to speed it up' : ''
+    const wood = ring?.missing || dmg?.kinds.some((k) => WOOD_KINDS.has(k)) ? ' — drop logs in the castle chest to speed it up' : ''
     // idkcraft-v0vy revmux 01 minor: when the only damage left sits on
     // protected-retired cells (never reopened), 'repairing' is a lie —
     // say so instead of resuming into another silent stall.
@@ -1365,9 +1373,9 @@ function castleChat(bot, ticker, playerName, cmd, broadcast) {
       const blocked = st.blocked && typeof st.blocked === 'object' ? Object.values(st.blocked) : []
       const onlyProtected = reopened === 0 && blocked.length > 0 &&
         blocked.every((e) => e && e.retired === true && /^protected/.test(String(e.why || '')))
-      if (onlyProtected && !extra) return `castle at ${at(st.site)}: ${dmg.line} — all on protected ground, nothing to repair`
+      if (onlyProtected && !extra && dmg && !ring?.missing) return `castle at ${at(st.site)}: ${dmg.line} — all on protected ground, nothing to repair`
     } catch (_) { /* honest-line best-effort */ }
-    return `castle: ${dmg ? dmg.line : 'walls intact'}${extra}; repairing${wood}${dry}`
+    return `castle: ${dmg ? dmg.line : 'walls intact'}${ring?.line ? '; ' + ring.line : ''}${extra}; repairing${wood}${dry}`
   }
   if (cmd === 'castle stop') {
     castleMod.manualTidy(st, false)
@@ -1400,7 +1408,7 @@ function castleChat(bot, ticker, playerName, cmd, broadcast) {
     try { taskMod.clearTaskParks(ctx) } catch (_) { /* resume best-effort */ }
     st.parked = false
     st.visitedAt = 0
-    castleMod.manualTidy(st, true)
+    castleMod.manualTidy(st, true, false, report)
     ctx.tidyLegMs = 0 // revmux 03: a forced trip gets the full TIDY_TRIP_MS
     castleMod.clearRepairYield(ctx) // h0lo.88: the order overrides the repair yield, as castle repair does
     ticker.saveMemory()

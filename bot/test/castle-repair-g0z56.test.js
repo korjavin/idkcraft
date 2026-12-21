@@ -26,6 +26,9 @@ function completeSet() {
     if (blueprint.isPlaceTarget(c.kind)) set.set(`${c.x},${c.y},${c.z}`, NAME[c.kind])
     else if (c.kind === 'dig') set.set(`${c.x},${c.y},${c.z}`, 'air')
   }
+  for (const c of blueprint.decorPlan(SITE, 0, 2).cells) {
+    if (c.kind === 'fence' || c.kind === 'gate') set.set(`${c.x},${c.y},${c.z}`, c.kind === 'fence' ? 'oak_fence' : 'oak_fence_gate')
+  }
   return set
 }
 
@@ -77,13 +80,13 @@ describe('castle repair (g0z.56)', () => {
     ctx.castle = castleState({ parked: true })
     handleChat(bot, ticker, 'Steve', 'castle')
     const line = bot.chats.pop()
-    assert.match(line, /^castle at 100 64 200: \d+%, 20 cells missing \(fence 12, stone 4, torch 3, door 1\); now: parked — say castle go; blocked 0/)
+    assert.match(line, /^castle at 100 64 200: \d+%, 20 cells missing \(fence 12, stone 4, torch 3, door 1\); fence base 97\/109, upper\+posts 113\/113, gate 1\/1; now: parked — say castle go; blocked 0/)
     assert.ok(line.length <= 256)
     let worked = 0
     const work = ticker.work
     ticker.work = () => { worked++; return work() }
     handleChat(bot, ticker, 'Steve', 'castle repair')
-    assert.equal(bot.chats.pop(), 'castle: 20 cells missing (fence 12, stone 4, torch 3, door 1); repairing — drop logs in the castle chest to speed it up')
+    assert.equal(bot.chats.pop(), 'castle: 20 cells missing (fence 12, stone 4, torch 3, door 1); fence base 97/109, upper+posts 113/113, gate 1/1; repairing — drop logs in the castle chest to speed it up')
     assert.equal(ctx.castle.parked, false)
     assert.equal(worked, 1)
   })
@@ -102,7 +105,7 @@ describe('castle repair (g0z.56)', () => {
     assert.equal(worked, 0)
     // The plain reply keeps the per-kind laid counts on an intact castle.
     handleChat(bot, ticker, 'Steve', 'castle')
-    assert.match(bot.chats.pop(), /^castle at 100 64 200: 100% \(stone /)
+    assert.match(bot.chats.pop(), /^castle at 100 64 200: 100% \(fence base /)
   })
 
   it("'castle repair' with no castle changes nothing", () => {
@@ -267,5 +270,75 @@ describe('qxql.27 fence leg vs a log-funded frame recovery (goal seam)', () => {
       if (prev === undefined) delete process.env.BOT_BODY
       else process.env.BOT_BODY = prev
     }
+  })
+})
+
+describe('whole fence repair (8r07)', () => {
+  const castle = require('../src/behaviours/castle')
+  const key = c => [c.x, c.y, c.z].join(',')
+  const ring = blueprint.decorPlan(SITE, 0, 2).cells.filter(c => c.kind === 'fence' || c.kind === 'gate')
+
+  it('counts the 100% castle separately from its 97 missing upper posts', () => {
+    const v = blueprint.scaledVersion(3, 100)
+    const set = new Map()
+    const st = castleState({ blueprintVersion: v })
+    let gaps = 97
+    for (const c of blueprint.decorPlan(SITE, 0, v).cells) {
+      if (c.kind === 'fence' && gaps-- <= 0) set.set(key(c), 'oak_fence')
+      if (c.kind === 'gate') set.set(key(c), 'oak_fence_gate')
+    }
+    const bot = makeBot({ set })
+    assert.equal(castle.fenceGaps(bot, st), 97)
+    assert.equal(castle.fenceStatus(bot, st, { fence: { done: 222, total: 222 } }).line,
+      'fence base 222/222, upper+posts 135/232, gate 1/1')
+  })
+
+  for (const kind of ['fence', 'gate']) {
+    it(`starts repair on a single missing ${kind} and asks for its material despite pending clutter`, t => {
+      const set = completeSet()
+      const c = ring.find(o => o.kind === kind)
+      set.set(key(c), 'air')
+      const bot = makeBot({ set })
+      const ticker = createTicker({ bot, brain: null })
+      t.after(() => ticker.destroy())
+      const ctx = bot._tickerCtx
+      ctx.castle = castleState({ parked: true, blocked: { [`2:${c.idx}`]: { retired: true, why: 'unreachable', until: Date.now() + 30000 } } })
+      handleChat(bot, ticker, 'Steve', 'castle')
+      const expected = kind === 'fence' ? 'upper+posts 112/113, gate 1/1' : 'upper+posts 113/113, gate 0/1'
+      assert.ok(bot.chats.at(-1).includes(expected))
+      handleChat(bot, ticker, 'Steve', 'castle repair')
+      assert.ok(bot.chats.at(-1).includes(expected + '; repairing'))
+      assert.equal(ctx.castle.parked, false)
+      assert.deepEqual(ctx.castle.blocked, {})
+      set.set(key({ x: SITE.x + 6, y: SITE.y, z: SITE.z + 10 }), 'dirt')
+      ctx.castleLitter = null
+      assert.ok(castle.litterTargets(bot, ctx, ctx.castle, Date.now()).length)
+      assert.deepEqual(castlefetch.demand(bot, ctx), { kind, word: 'none', short: 1 })
+    })
+  }
+
+  it('prefers a funded gate then nearby supported posts, preserving occupied and protected cells', () => {
+    const set = completeSet()
+    const items = [{ name: 'oak_fence_gate', count: 1 }]
+    const bot = makeBot({ set, items })
+    const st = castleState()
+    const ctx = { castle: st }
+    const [near, far] = ring.filter(o => o.kind === 'fence' && o.dy === 1)
+    const gate = ring.find(o => o.kind === 'gate')
+    for (const c of [gate, near, far]) set.set(key(c), 'air')
+    bot.entity.position = pos(far.x + 0.5, SITE.y, far.z - 1.5)
+    const pick = () => castle.maintenanceFence(bot, ctx, st)
+    assert.equal(pick(), gate)
+    items.push({ name: 'oak_fence', count: 4 })
+    assert.equal(pick(), far)
+    set.set(key(far), 'chest')
+    set.set(key(gate), 'oak_fence_gate')
+    assert.equal(pick(), near)
+    set.set(key({ ...near, y: near.y - 1 }), 'air')
+    assert.equal(pick(), null)
+    set.set(key({ ...near, y: near.y - 1 }), 'oak_fence')
+    st.blocked[`2:${near.idx}`] = { why: 'protected', retired: true }
+    assert.equal(castle.reopenRepairs(bot, ctx, st, false), 0)
+    assert.equal(pick(), null)
   })
 })
