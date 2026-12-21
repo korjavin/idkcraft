@@ -1117,11 +1117,11 @@ const SEARCH_RADIUS = 48
 const SEARCH_STEP = 4
 const SEARCH_SCANS = 300 // new columns per tick, ~25 blockAt each
 const LEVEL_FIRST = 0.25 // first-pass share of the earth budget
-function startSiteSearch(from, version, reject) {
+function startSiteSearch(from, version, reject, step = SEARCH_STEP) {
   const cands = []
   const radius = Math.round(SEARCH_RADIUS * blueprint.scaleOf(version)) // a bigger castle looks farther
-  for (let ox = -radius; ox <= radius; ox += SEARCH_STEP) {
-    for (let oz = -radius; oz <= radius; oz += SEARCH_STEP) {
+  for (let ox = -radius; ox <= radius; ox += step) {
+    for (let oz = -radius; oz <= radius; oz += step) {
       if (Math.hypot(ox, oz) <= radius) cands.push([ox, oz])
     }
   }
@@ -1136,6 +1136,9 @@ function startSiteSearch(from, version, reject) {
 // {done: true, site: null, why, n, of} — the most common refusal.
 function stepSiteSearch(bot, cur, budget = SEARCH_SCANS) {
   let left = budget
+  // Bound cached passes too. Finish at least one candidate or scan slice.
+  const deadline = performance.now() + 60
+  const start = cur.i
   const scan = (x, z, sy) => {
     const k = `${x},${z},${sy}`
     let r = cur.cache.get(k)
@@ -1153,11 +1156,12 @@ function stepSiteSearch(bot, cur, budget = SEARCH_SCANS) {
       // ~1300 cuts and placed nothing); none in range -> the full earth budget.
       if (cur.i >= cur.cands.length && !cur.loose) { cur.loose = true; cur.i = 0; cur.why = {} }
       if (cur.i >= cur.cands.length) break
+      if (cur.i !== start && performance.now() >= deadline) return { done: false }
       const [ox, oz] = cur.cands[cur.i]
       const rot = facing(ox, oz)
       const { w, d } = blueprint.siteDimensions(rot, cur.version)
       const site = { x: cur.from.x + ox - (w >> 1), y: cur.from.y, z: cur.from.z + oz - (d >> 1) }
-      const r = cur.reject && cur.reject(site, rot) ? { why: 'house' } : siteEval(bot, site, rot, cur.version, { scan, strict: true, share: cur.loose ? 1 : LEVEL_FIRST })
+      const r = cur.reject && cur.reject(site, rot) ? { why: 'house' } : siteEval(bot, site, rot, cur.version, { scan, strict: true, share: cur.gradeShare || (cur.loose ? 1 : LEVEL_FIRST) })
       if (r.pause) return { done: false }
       cur.i++
       if (!r.why) return { done: true, site: { ...site, y: r.y }, rot }

@@ -950,6 +950,7 @@ const FLEET_WAIT_MS = 60000
 function searchFromSpeaker(bot, ctx, p, speaker) {
   const pos = speaker.position
   p.origin = { x: Math.floor(pos.x), y: Math.floor(pos.y), z: Math.floor(pos.z) }
+  console.log(`fleet castle search origin=${p.origin.x},${p.origin.y},${p.origin.z} version=${p.version}`)
   const saved = memory.personalSites(bot)
   const reject = (s, q) => fleetSiteGuard(ctx, saved, s, q, p.version)
   const { site, rot } = castleSite(pos, speaker.yaw, p.version)
@@ -987,7 +988,7 @@ function advanceFleetCastle(bot, ctx, p) {
       fleet.noteSearch(bot, p.ticket)
       if (p.lastPulse) {
         const cur = p.cursor
-        const progress = `fleet castle search: checked ${cur.i}/${cur.cands.length} spots (${cur.loose ? 'slopes' : 'level ground'}), ${cur.cache.size} columns scanned`
+        const progress = `fleet castle search: checked ${cur.i}/${cur.cands.length} spots (${cur.gradeShare ? 'extra leveling' : cur.loose ? 'slopes' : 'level ground'}), ${cur.cache.size} columns scanned`
         console.log(progress)
         bot.chat(blueprint.say(p.version, progress))
       }
@@ -995,12 +996,14 @@ function advanceFleetCastle(bot, ctx, p) {
     }
     // Once the fallback shortlist is full, recheck it now instead of
     // probing hundreds more sites at one per tick. Resume if all went stale.
-    const result = p.dry?.length >= 3 ? null : castleMod.stepSiteSearch(bot, p.cursor)
+    const scans = typeof bot.blockDefinitionAt === 'function' ? 1200 : castleMod.SEARCH_SCANS
+    const result = p.dry?.length >= 3 ? null : castleMod.stepSiteSearch(bot, p.cursor, scans)
+    const strict = { strict: true, share: p.cursor.gradeShare }
     if (result && !result.done) return
     if (result?.site) {
       // Slices may span a player edit, a chunk unload or a new personal save.
       const guarded = fleetSiteGuard(ctx, memory.personalSites(bot), result.site, result.rot, p.version)
-      const live = guarded ? { why: 'house' } : castleMod.siteEval(bot, { ...result.site, y: p.origin.y }, result.rot, p.version, { strict: true })
+      const live = guarded ? { why: 'house' } : castleMod.siteEval(bot, { ...result.site, y: p.origin.y }, result.rot, p.version, strict)
       if (live.why) {
         p.cursor.why[live.why] = (p.cursor.why[live.why] || 0) + 1
         p.cursor.cache.clear()
@@ -1021,17 +1024,31 @@ function advanceFleetCastle(bot, ctx, p) {
       }
       anchor = fleet.publish(bot, p.ticket, { site, rot: result.rot, blueprintVersion: p.version })
     } else if (p.dry && (p.dry = p.dry.filter(c => !fleetSiteGuard(ctx, memory.personalSites(bot), c.site, c.rot, p.version) &&
-        !(c.r = castleMod.siteEval(bot, c.site, c.rot, p.version, { strict: true })).why)).length) {
+        !(c.r = castleMod.siteEval(bot, c.site, c.rot, p.version, strict)).why)).length) {
       const { site, rot, r } = p.dry.shift()
       anchor = fleet.publish(bot, p.ticket, { site: { ...site, y: r.y }, rot, blueprintVersion: p.version })
     } else if (!result) {
       return
     } else if (p.front && !fleetSiteGuard(ctx, memory.personalSites(bot), p.front.site, p.front.rot, p.version) &&
-        !(p.front.r = castleMod.siteEval(bot, p.front.site, p.front.rot, p.version, { strict: true })).why) {
+        !(p.front.r = castleMod.siteEval(bot, p.front.site, p.front.rot, p.version, strict)).why) {
       const { site, rot, r } = p.front
       p.front = null
       anchor = fleet.publish(bot, p.ticket, { site: { ...site, y: r.y }, rot, blueprintVersion: p.version })
     } else {
+      // Same footprint and depth limits. Reuse measured columns and check
+      // between the original grid points before giving up on uneven ground.
+      const cur = p.cursor
+      console.log(`fleet castle search exhausted spots=${cur.cands.length} reasons=${JSON.stringify(cur.why)}`)
+      if (!cur.gradeShare && cur.why.uneven) {
+        const finer = castleMod.startSiteSearch(p.origin, p.version, cur.reject, 2)
+        finer.loose = true
+        finer.gradeShare = 2
+        finer.cache = cur.cache
+        finer.missingChunks = cur.missingChunks
+        p.cursor = finer
+        bot.chat('Still looking for a castle site at the requested size. Checking every 2 blocks and allowing more leveling.')
+        return
+      }
       if (!p.refusal) p.waitUntil = now + FLEET_WAIT_MS
       p.refusal = `no fleet castle spot within ${p.cursor.radius} blocks — mostly ${SEARCH_WHY[result.why] || 'unsuitable ground'} (${result.n} of ${result.of} spots)`
       p.reject = p.cursor.reject

@@ -66,6 +66,27 @@ test('four broadcast listeners converge across different visibility, build separ
   assert.ok(next && !blocks.has(key(next)), 'rejoin targets a world-observed gap')
 })
 
+test('full-size fleet levels a hillside between grid points without crossing the surrounding build', async t => {
+  const { client } = setup(t)
+  const c = client(names[0])
+  const v = blueprint.scaledVersion(blueprint.BLUEPRINT_VERSION, 100)
+  const { w, d } = blueprint.siteDimensions(3, v)
+  const site = { x: 2 - w / 2, y: 64, z: -d / 2 }
+  // The only clear footprint is two blocks east. Half needs four cuts or fills.
+  c.bot.blockDefinitionAt = c.bot.blockAt = ({ x, y, z }) => {
+    const outside = x < site.x || x >= site.x + w || z < site.z || z >= site.z + d
+    const name = outside && y === 69 ? 'brick' : y < (x < 2 ? 64 : 68) ? 'dirt' : 'air'
+    return { name, boundingBox: name === 'air' ? 'empty' : 'block' }
+  }
+  assert.equal(castle.siteEval(c.bot, site, 3, v, { strict: true }).why, 'uneven')
+  c.say('build castle 100')
+  for (let n = 0; n < 400 && !c.ctx.castle; n++) await c.tickSearch()
+  assert.equal(c.ctx.castle?.blueprintVersion, v)
+  assert.equal(c.ctx.castle.site.x, site.x)
+  assert.equal(c.ctx.castle.site.z, site.z)
+  assert.equal(c.ctx.castle.phase, 'prep')
+})
+
 test('a parked fleet scans at work cadence and joins despite a persistent hostile snapshot', async t => {
   const { client } = setup(t)
   const c = client(names[0])
