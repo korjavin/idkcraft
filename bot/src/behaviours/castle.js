@@ -3784,7 +3784,13 @@ function repairYield(ctx, st, now) {
   try { console.log(`castle repair yield: no placement in ${Math.round(r.ms / 1000)}s of castle work, next goal for ${REPAIR_YIELD_MS / 60000} min`) } catch (_) { /* log best-effort */ }
   return true
 }
-function clearRepairYield(ctx) { ctx.castleRepairYieldUntil = 0; ctx.castleRepairIdle = null }
+function clearRepairYield(ctx) {
+  ctx.castleRepairYieldUntil = 0
+  ctx.castleRepairIdle = null
+  // A new order can resume an interrupted walk. Time spent away from
+  // upkeep must not retire that cell on the first tick back.
+  ctx.castleUpkeepWatch = null
+}
 function menuWord(bot, ctx, now, measure) {
   const st = ctx && ctx.castle
   if (!st || !st.site || typeof st.site.x !== 'number') return 'none'

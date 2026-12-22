@@ -159,3 +159,65 @@ it('bread latch outlasts RETRY_MS: covers the 5-min low-HP episode', () => {
   const realNow = Date.now; Date.now = () => realNow() + fr.RETRY_MS + 5000
   try { assert.equal(fr.available(bot, ctx, { time: 'day', health: bot.health }), false, 'bread still latched after RETRY_MS') } finally { Date.now = realNow }
 })
+
+function breadWalk() {
+  placed = false
+  const bot = mkBot()
+  bot.health = 7.6
+  bot.food = 17
+  bot._inv = [{ name: 'oak_log', count: 1 }, { name: 'wheat', count: 9 }]
+  const table = new Vec3(9, 53, 14)
+  const ctx = { work: true, step: 'foodRecovery', stepStatus: 'running', claimedTable: table }
+  const blockAt = bot.blockAt
+  bot.blockAt = p => p.equals(table) ? { name: 'crafting_table', position: p } : blockAt(p)
+  bot.pathfinder.setGoal = function (goal) { this.goal = goal }
+  fr.run(bot, ctx)
+  assert.equal(bot.pathfinder.goal.x, table.x)
+  const failWalk = () => {
+    const unreachable = require('../src/unreachable')
+    ctx.lastPathStatus = 'noPath'
+    for (let i = 0; i < unreachable.GRACE_TICKS; i++) unreachable.tick(bot, ctx)
+  }
+  return { bot, ctx, failWalk }
+}
+
+it('bread retries a pathless deep table with pack wood in the same food run', async () => {
+  const { bot, ctx, failWalk } = breadWalk()
+  const run = ctx.foodRecovery
+  const started = run.bread.at
+  failWalk()
+  assert.equal(ctx.stepStatus, 'running')
+  assert.equal(bot.pathfinder.goal, null)
+  for (let i = 0; i < 10 && ctx.stepStatus === 'running'; i++) {
+    fr.run(bot, ctx)
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  assert.equal(ctx.stepStatus, 'done')
+  assert.equal(run.bread.at, started)
+  assert.equal(bot._inv.find(i => i.name === 'bread')?.count, 1)
+  assert.ok(!ctx.foodBreadRetryAt && !ctx.foodRecoveryRetryAt)
+})
+
+it('a second unreachable bread table preserves the bread-only cooldown', () => {
+  const { bot, ctx, failWalk } = breadWalk()
+  failWalk()
+  assert.equal(ctx.stepStatus, 'running')
+  const alternate = new Vec3(15, 64, 0)
+  ctx.home = { table: alternate }
+  bot.blockAt = p => p.equals(alternate) ? { name: 'crafting_table', position: p } : null
+  fr.run(bot, ctx)
+  assert.equal(bot.pathfinder.goal.x, alternate.x)
+  failWalk()
+  assert.equal(ctx.stepStatus, 'failed:unreachable')
+  fr.failed(ctx)
+  assert.ok(ctx.foodBreadRetryAt > Date.now())
+  assert.ok(!ctx.foodRecoveryRetryAt)
+})
+
+it('a stale bread walk cannot swallow a chest phase noPath', () => {
+  const { ctx, failWalk } = breadWalk()
+  ctx.foodRecovery.phase = 'chest'
+  failWalk()
+  assert.equal(ctx.stepStatus, 'failed:unreachable')
+  assert.equal(ctx.equipTableUnreachable, undefined)
+})

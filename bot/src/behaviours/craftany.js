@@ -556,6 +556,13 @@ function remainingOutput(bot, st) {
   return Math.max(1, st.finalNeed - (have(bot, st.plan.target) - st.have0))
 }
 
+function tableRetryLeg(ctx, key) {
+  if (ctx?.step === 'castlefetch') return ctx.castleFetch
+  const run = ctx?.foodRecovery
+  if (ctx?.step === 'foodRecovery' && key === 'breadx1' && run?.valid && run.phase === 'bread' && run.bread?.item === 'bread') return run.bread
+  return null
+}
+
 // Stateful tick primitive for bring phase 'craft' and jr2.2 beds: plan on
 // a new key, then walk/table/make/ops legs to completion. 'running' while
 // busy; terminal { done } clears the run. gear.runOp reports its loud
@@ -565,8 +572,8 @@ function craftItem(bot, ctx, name, count, { recoverTable = false } = {}) {
   const names = Array.isArray(name) ? name : [name]
   const key = `${names.join(',')}x${count || 1}`
   const order = ownerCraft(ctx, names)
-  const fetch = ctx?.step === 'castlefetch' ? ctx.castleFetch : null
-  const skipTables = order ? (order.craftBlockedTables ||= new Set()) : fetch?.craftBlockedTables
+  const leg = tableRetryLeg(ctx, key)
+  const skipTables = order ? (order.craftBlockedTables ||= new Set()) : leg?.craftBlockedTables
   const tableOptions = { recoverTable, skipTables }
   let st = null
   try {
@@ -621,20 +628,20 @@ function craftItem(bot, ctx, name, count, { recoverTable = false } = {}) {
           try {
             const goal = craftMod.tableGoal(bot, tb.pos)
             bot.pathfinder.setGoal(goal, false)
-            // Shared noPath fires before WALK_GIVE_UP. Spend castlefetch's
+            // Shared noPath fires before WALK_GIVE_UP. Spend the leg's
             // single table retry here without losing the batch baseline.
-            if (fetch && !fetch.tableRetry) {
+            if (leg && !leg.tableRetry) {
               const gen = stepGen(ctx)
               st.onTableNoPath = g => {
-                if (g !== goal || ctx.lastGoalKey !== tkey || ctx.castleFetch !== fetch ||
-                    stepGen(ctx) !== gen || fetch.tableRetry) return false
-                fetch.tableRetry = true
-                fetch.craftBlockedTables = new Set([tableKey])
+                if (g !== goal || ctx.lastGoalKey !== tkey || tableRetryLeg(ctx, key) !== leg ||
+                    stepGen(ctx) !== gen || leg.tableRetry) return false
+                leg.tableRetry = true
+                leg.craftBlockedTables = new Set([tableKey])
                 ctx.equipTableUnreachable = { day: dayOf(bot), x: tb.pos.x, y: tb.pos.y, z: tb.pos.z }
                 st.walkTicks = 0
                 st.lastDist = null
                 clearGoal(bot, ctx)
-                console.log(`castlefetch ${fetch.kind}: table ${tableKey} unreachable, retrying elsewhere`)
+                console.log(`${ctx.step} ${leg.kind || leg.item}: table ${tableKey} unreachable, retrying elsewhere`)
                 return true
               }
             }
