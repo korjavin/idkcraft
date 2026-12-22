@@ -96,6 +96,44 @@ describe('generic stall clock (8hpy)', () => {
     assert.equal(ctx.enclosedUntil, 0, 'enclosed episode ended')
   })
 
+  for (const order of ['demolish', 'deforest']) {
+    it(`drops a pending stall answer and suppresses autonomous fetch during ${order}`, async () => {
+      const bot = makeBot()
+      const ctx = workCtx(bot)
+      ctx.step = 'digin'
+      ctx.stepStatus = 'running'
+      let asks = 0, brings = 0
+      ctx.ordersTicker = { setBring: () => { brings++ } }
+      ctx.brain = { plan: async () => {
+        asks++
+        return { step: 'fetch:torch@chest(6m,8)', confidence: 1, source: 'jev' }
+      } }
+      let t = 1000000000000
+      taskMod.taskTick(bot, ctx, t)
+      t += taskMod.goalWatchdogMs() + 1
+      taskMod.taskTick(bot, ctx, t)
+      assert.ok(ctx.stallGen.pending)
+      const job = ctx[order] = {}
+      taskMod.taskTick(bot, ctx, ++t)
+      await flush()
+      const pc = require('../src/plan-context')
+      const fetch = { resolver: 'chest', item: 'torch', want: 8 }
+      assert.equal(pc.applySource(ctx, fetch), false)
+      t += taskMod.goalWatchdogMs() * 2
+      taskMod.taskTick(bot, ctx, t)
+      await flush()
+      assert.equal(ctx[order], job)
+      assert.equal(asks, 1)
+      assert.equal(brings, 0)
+      assert.ok(!ctx.stallGen && !ctx.stallPreempt)
+      ctx[order] = null
+      taskMod.taskTick(bot, ctx, ++t)
+      assert.ok(!ctx.stallGen.answer && !ctx.stallGen.pending)
+      assert.equal(pc.applySource(ctx, fetch), true)
+      assert.equal(brings, 1)
+    })
+  }
+
   it('a running step whose body stands still counts as stalled (step:<name>)', async () => {
     const bot = makeBot()
     const ctx = workCtx(bot)

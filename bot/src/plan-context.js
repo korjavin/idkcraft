@@ -327,7 +327,7 @@ function sourceOptions(bot, ctx, kind, done, total) {
 // Run a chosen source directly (one rung, the llm-orders self-bring shape).
 function applySource(ctx, src) {
   const t = ctx && ctx.ordersTicker
-  if (!t || typeof t.setBring !== 'function' || !src) return false
+  if (!t || typeof t.setBring !== 'function' || !src || ctx.demolish || ctx.deforest) return false
   const before = { bring: ctx.bring, ps: ctx.pendingSearch }
   const reply = t.setBring(src.resolver === 'ladder'
     ? { name: src.item, want: src.want, by: 'self' }

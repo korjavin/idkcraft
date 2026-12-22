@@ -4353,6 +4353,16 @@ function castlePlacedProgressed(state, cur) {
 function taskTick(bot, ctx, now = Date.now()) {
   try {
     if (!ctx) return
+    // These owner jobs run outside the step arbiter. The previous step
+    // (e.g. digin) is not stalled. Detach its pending answer too so it
+    // cannot launch a self-bring when ordinary work resumes.
+    if (ctx.demolish || ctx.deforest) {
+      ctx.stallGen = null
+      ctx.stallPreempt = null
+      // An errand runs ahead of clearing in ordersDispatch and keeps its
+      // own progress clock even while the trees wait.
+      if (!ctx.comehome && !ctx.gocastle && !ctx.lead && !ctx.bring) return
+    }
     // Strategic chooser wiring (idkcraft-u19u phase 2): goal.js decide()
     // delegates the multi-option day work-menu branch through ctx, so the
     // arbiter never requires the task layer (oqul.1).
