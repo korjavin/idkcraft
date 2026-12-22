@@ -104,3 +104,90 @@ test('a late terrain change while equipping cancels the fill', async t => {
   assert.equal(ctx.recovery.st.syncFail, 'preempted')
   assert.equal(bot.placeBlock.mock.callCount(), 0)
 })
+
+test('first rise fits under a flush dirt cap and the existing dig_pillar resumes the climb', async t => {
+  const { bot, ctx, changes } = pit(t)
+  const cap = new Vec3(0, 70, 0)
+  changes.set(String(cap), 'dirt')
+  ctx.scars = ctx.scars.filter(e => e.y !== 70)
+  bot.players = { self: { entity: bot.entity } }
+  bot.dig = t.mock.fn(async b => {
+    assert.ok(b.position.equals(cap))
+    changes.set(String(cap), 'air')
+    scars.onBlockUpdate(bot, ctx, b, bot.blockAt(cap))
+  })
+  for (let y = 67; y <= 70; y++) {
+    ctx.retreat = { action: 'gohome' }
+    stepFailed(ctx, 'cannot-reach-home')
+    const pick = await retreat.chooseRetreat(null, bot, ctx, { bot_health: 2, hostile_distance: 4, hostile_reachable: false })
+    assert.equal(pick.action, 'pillar')
+    ctx.step = pick.action
+    if (y === 68) {
+      assert.equal(ctx.recovery.action, 'dig_pillar')
+      retreat.pillar(bot, ctx)
+      await new Promise(resolve => setImmediate(resolve))
+      assert.equal(bot.dig.mock.callCount(), 1)
+      retreat.pillar(bot, ctx)
+      assert.equal(ctx.recovery.st.dphase, 'pillar')
+    } else ctx.recovery.st = {}
+    Object.assign(ctx.recovery.st, { phase: 'place', startFloor: y })
+    bot.entity.position.y = y + 1
+    retreat.pillar(bot, ctx)
+    await new Promise(resolve => setImmediate(resolve))
+    retreat.pillar(bot, ctx)
+    assert.equal(ctx.stepStatus, 'done')
+  }
+  assert.equal(bot.placeBlock.mock.callCount(), 4)
+  assert.equal(bot.dig.mock.callCount(), 1)
+})
+
+test('above the yard only scarred cells below the lowest terrace are filled and kept by tidy', async t => {
+  const { bot, ctx, changes } = pit(t)
+  ctx.castle.site.x = -36
+  ctx.retreat = { action: 'pillar' }
+  ctx.scars = ctx.scars.map(e => ({ ...e, y: e.y + 3 }))
+  changes.set(String(new Vec3(0, 70, 0)), 'dirt')
+  for (const [x, z] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    for (let y = 71; y <= 72; y++) changes.set(String(new Vec3(x, y, z)), y === 72 ? 'grass_block' : 'dirt')
+    if (x !== 1) changes.set(String(new Vec3(x, 73, z)), 'grass_block')
+  }
+  const castle = require('../src/behaviours/castle')
+  require('../src/behaviours/util').trackPlaced(bot, ctx)
+  for (const y of [71, 72]) {
+    const p = new Vec3(0, y, 0)
+    ctx.recovery = { action: 'pillar_up', retreatOwner: ctx.retreat, st: { phase: 'place', startFloor: y } }
+    bot.entity.position.y = y + 1
+    const saved = ctx.scars
+    ctx.scars = []
+    assert.equal(allowed(bot, ctx, p), false)
+    ctx.scars = saved
+    ctx.castle.site.x = -32
+    assert.equal(allowed(bot, ctx, p), false)
+    ctx.castle.site.x = -36
+    recover.run(bot, ctx)
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(bot.blockAt(p).name, 'dirt')
+    assert.equal(castle.isLitter(bot, ctx, ctx.castle, 0, y, 0, 31, 27), false)
+  }
+  assert.equal(allowed(bot, ctx, new Vec3(0, 73, 0)), false)
+})
+
+test('empty grass at the surface passes but players, mobs and a built roof still block the first jump', t => {
+  const { bot, ctx, changes } = pit(t)
+  ctx.retreat = { action: 'pillar' }
+  ctx.recovery = { action: 'pillar_up', retreatOwner: ctx.retreat }
+  const ok = () => allowed(bot, ctx, new Vec3(0, 67, 0))
+  const read = bot.blockAt
+  bot.blockAt = p => p.equals(new Vec3(0, 71, 0))
+    ? { name: 'short_grass', boundingBox: 'empty', shapes: [] } : read(p)
+  assert.ok(ok())
+  const roof = String(new Vec3(0, 70, 0))
+  changes.set(roof, 'oak_planks')
+  assert.equal(ok(), false)
+  changes.set(roof, 'dirt')
+  bot.entities[5] = { type: 'mob', name: 'sheep', position: new Vec3(0, 71, 0) }
+  assert.equal(ok(), false)
+  delete bot.entities[5]
+  bot.players = { visitor: { entity: { position: new Vec3(0, 71, 0) } } }
+  assert.equal(ok(), false)
+})

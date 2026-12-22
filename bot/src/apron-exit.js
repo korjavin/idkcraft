@@ -12,41 +12,60 @@ const ground = new Set(['stone', 'andesite', 'diorite', 'granite', 'dirt', 'gras
 const reportAt = new WeakMap()
 
 // A retreat can leave the feet one below the recorded dirt cuts. Only
-// refill a blind, open-topped shaft outside the castle, never a foothold
+// refill a blind shelter shaft outside the castle, never a foothold
 // at or above walking grade. The world and scar ledger are re-read per rise.
 function refusal(bot, ctx, cell) {
   const { x, y, z } = cell
   const site = ctx.castle.site
-  const grade = site.y
+  let grade = site.y
   const dim = bot.game?.dimension
-  if (!dim || y >= grade || y < grade - 4 || !castle.apronOf(ctx.castle, cell) ||
+  if (!dim || y > grade + 2 || y < grade - 4 || !castle.apronOf(ctx.castle, cell) ||
       castle.anyCastle(ctx, c => castle.inFootprint(c, { x, y: c.site.y, z })) ||
       reserved(ctx, cell)) return 'site'
   const floor = bot.blockAt(new Vec3(x, y - 1, z))
   if (!fullBlock(floor) || !(ground.has(floor.name) || floor.name === 'cobblestone')) return 'support'
-  const open = p => bot.blockAt(p)?.name === 'air' &&
-    !cellOccupiedByPlayer(bot, p.x, p.y, p.z, true) && !cellOccupiedByMob(bot, p.x, p.y, p.z)
+  const obstruction = p => {
+    if (cellOccupiedByPlayer(bot, p.x, p.y, p.z, true)) return 'player'
+    if (cellOccupiedByMob(bot, p.x, p.y, p.z)) return 'mob'
+    const b = bot.blockAt(p)
+    if (b?.name === 'air' || b?.name === 'cave_air') return null
+    if (p.y >= grade && ['short_grass', 'tall_grass', 'torch'].includes(b?.name) &&
+        b.boundingBox === 'empty' && b.shapes?.length === 0 && !b.isWaterlogged) return null
+    return b?.name || 'unloaded'
+  }
   const natural = p => {
     const b = bot.blockAt(p)
     return ground.has(b?.name) && fullBlock(b)
   }
+  // Away from the fence the terrain can rise above the yard. Stop at
+  // the lowest natural ledge, even when the recorded cut extends higher.
+  if (y >= grade) {
+    if (castle.anyCastle(ctx, c => castle.apronOf(c, { x, z }, 3))) return 'fence'
+    grade = y + 1
+    while (grade <= site.y + 3 && sides.every(([dx, dz]) => natural(new Vec3(x + dx, grade, z + dz)))) grade++
+    if (grade > site.y + 3) return 'high'
+  }
   let cuts = 0, currentCut = false
   for (let h = y; h <= grade + 1; h++) {
     const p = new Vec3(x, h, z)
-    if (!open(p)) return 'occupied'
+    const obstacle = obstruction(p)
+    // The first jump fits under a flush shelter cap three blocks up.
+    // The existing dig_pillar checks own the next rise and any cap dig.
+    const cap = h === grade - 1 && h === y + 3 && ['dirt', 'cobblestone', 'grass_block'].includes(obstacle)
+    if (obstacle && !cap) return `occupied:${h}:${obstacle}`
     if (litter.planned(ctx, p, 'dirt')) return 'plan'
     if (h >= grade) continue
-    if (!sides.every(([dx, dz]) => natural(p.offset(dx, 0, dz)))) return 'wall'
+    if (!sides.every(([dx, dz]) => natural(p.offset(dx, 0, dz)))) return `wall:${h}`
     const cut = ctx.scars?.find(e => e.x === x && e.y === h && e.z === z && e.dim === dim)
     if (cut && (cut.cause !== 'dig' || !ground.has(cut.name))) return 'scar'
     if (cut) { cuts++; if (h === y) currentCut = true }
   }
   // A capped top can lose its scar. Stop one jump below grade in that
   // case. Only the bottom support can lack its own recorded cut.
-  if (!currentCut && !(y === grade - 4 && cuts >= 2)) return 'missing-scar'
+  if (!currentCut && !(y === site.y - 4 && cuts >= 2)) return 'missing-scar'
   if (!sides.some(([dx, dz]) => {
     const p = new Vec3(x + dx, grade, z + dz)
-    return natural(p.offset(0, -1, 0)) && open(p) && open(p.offset(0, 1, 0))
+    return natural(p.offset(0, -1, 0)) && !obstruction(p) && !obstruction(p.offset(0, 1, 0))
   })) return 'no-exit'
   return null
 }
@@ -54,14 +73,19 @@ function refusal(bot, ctx, cell) {
 function allowed(bot, ctx, cell) {
   if (process.env.BOT_BODY !== 'baritone' || !ctx.work || ctx.paused || !ctx.castle?.fleetProject ||
       ctx.castle.phase !== 'complete' || ctx.castle.parked || ctx.retreat?.action !== 'pillar' ||
-      ctx.recovery?.retreatOwner !== ctx.retreat || ctx.recovery.action !== 'pillar_up') return false
+      ctx.recovery?.retreatOwner !== ctx.retreat || !['pillar_up', 'dig_pillar'].includes(ctx.recovery.action)) return false
   let reason
   try { reason = refusal(bot, ctx, cell) } catch (_) { reason = 'unknown' }
   if (!reason) return true
   const now = Date.now()
   if (!(reportAt.get(ctx) > now)) {
     reportAt.set(ctx, now + 60000)
-    console.log(`apron escape refused=${reason} at=${cell.x},${cell.y},${cell.z}`)
+    const { x, y, z } = cell
+    const column = Array.from({ length: 6 }, (_, i) => {
+      try { return bot.blockAt(new Vec3(x, y + i, z))?.name || '?' } catch (_) { return '?' }
+    })
+    const cuts = ctx.scars?.filter(e => e.x === x && e.z === z && e.dim === bot.game?.dimension).map(e => e.y)
+    console.log(`apron escape refused=${reason} at=${x},${y},${z} column=${column.join(',')} scars=${cuts?.slice(-6).join(',') || 'none'}`)
   }
   return false
 }

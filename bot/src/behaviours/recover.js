@@ -1383,6 +1383,11 @@ function issuePillarPlace(bot, ctx, st) {
         ctx.apronFill = fill
         try {
           await bot.placeBlock(ref, face, { canPlace })
+          // trackPlaced also feeds the castle sweep above yard height.
+          // A confirmed hillside fill is ground, not an access pillar.
+          const k = `${fx},${fy},${fz}`
+          ctx.placedByBot?.delete(k)
+          ctx.placedNames?.delete(k)
           console.log(`apron escape filled=${fx},${fy},${fz} block=${item.name}`)
         } finally { if (ctx.apronFill === fill) ctx.apronFill = null }
       } else await bot.placeBlock(ref, face)
