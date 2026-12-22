@@ -45,7 +45,7 @@ const { clearGoal, denyReason, structureOwner, logDeny, isInteractRef, NATURAL_S
 const { goals } = require('mineflayer-pathfinder')
 const stuck = require('../stuck')
 const reach = require('../reach')
-const { stepDone, stepFailed, stepGen, failReason } = require('../step')
+const { stepDone, stepFailed, stepGen, failReason, isFinished } = require('../step')
 const { countItems } = require('../perception')
 const { aimFace, faceVisible, USE_REACH } = require('./waterup')
 
@@ -1677,6 +1677,8 @@ function waterPourAim(bot, p) {
 // cleared pit (buckets pour through use, the farm.js lesson). A throw
 // strikes like a refusal; a silent no-op is caught by the cell budget.
 function useCell(bot, ctx, idx, p, item, cell) {
+  const retry = ctx.home.soilRetry
+  const gen = stepGen(ctx)
   ctx.placeInFlight = true
   ctx.buildFlightSince = Date.now()
   const flightIdx = idx
@@ -1684,6 +1686,14 @@ function useCell(bot, ctx, idx, p, item, cell) {
     try {
       await bot.equip(item, 'hand')
       if (cell.kind === 'farmland') {
+        if (retry?.cell === cell) {
+          const canActivate = () => ctx.work && ctx.body?.owner === 'work' && ctx.step === 'farmbuild' &&
+            stepGen(ctx) === gen && !isFinished(ctx.stepStatus) && !ctx.retreat && !ctx.breath && !ctx.eatInFlight &&
+            !bot.currentWindow && bot.heldItem?.name === item.name && item.name.endsWith('_hoe') &&
+            ctx.home.soilRetry === retry && retry.safe()
+          if (canActivate()) await bot.activateBlock(bot.blockAt(p), undefined, undefined, { canActivate, requirePrimaryUse: true })
+          return
+        }
         const up = bot.blockAt(p.offset(0, 1, 0))
         if (up && up.name !== 'air' && isReplaceable(up.name)) await bot.dig(up)
         const b = bot.blockAt(p)
