@@ -312,6 +312,41 @@ describe('construction material recovery', () => {
     return { bot, blocks, crafts, mines }
   }
 
+  it('crafts a partial farm fence batch from the pack instead of walking to a cached chest or table', async t => {
+    const pack = {}
+    const { bot, crafts, mines } = fixture(t, pack)
+    bot.openChest = async () => assert.fail('distant chest')
+    const ctx = { step: 'farmbuild', home: { chest: { x: 48, y: 64, z: 0 }, table: { x: 100, y: 64, z: 0 } } }
+    const farm = { kind: 'farm', site: { x: 20, y: 64, z: 0 } }
+    const tickFarm = () => tick.acquireCellMaterial(bot, ctx, farm, { kind: 'fence' })
+    assert.equal(tickFarm(), 'running')
+    assert.equal(bot.pathfinder.goal.x, 48)
+    Object.assign(pack, { oak_planks: 4, stick: 2, crafting_table: 1 })
+    for (let i = 0; i < 10 && !pack.oak_fence; i++) {
+      assert.equal(tickFarm(), 'running')
+      await settle()
+    }
+    assert.equal(pack.oak_fence, 3)
+    assert.equal(crafts.length, 1)
+    assert.ok(crafts[0].table.position.x < 5)
+    assert.equal(bot.pathfinder.goal, null)
+    assert.equal(ctx.craftanyLocal, undefined)
+    assert.deepEqual(mines, [])
+  })
+
+  it('farm ring uses a nearby chest before home and retains the wide fallback when unfunded', t => {
+    const { bot } = fixture(t, {})
+    bot.openChest = async () => assert.fail('not yet in reach')
+    const home = { chest: { x: 48, y: 64, z: 0 } }
+    const ctx = { step: 'farmbuild', home }
+    const fetch = () => tick.buildMaterial(bot, ctx, 'oak_fence_gate', 1, ['oak_fence_gate'])
+    assert.equal(fetch(), 'running')
+    assert.equal(bot.pathfinder.goal.x, 48)
+    ctx.chests = [{ x: 6, y: 64, z: 0, contents: { oak_fence_gate: 1 }, at: Date.now() }]
+    assert.equal(fetch(), 'running')
+    assert.equal(bot.pathfinder.goal.x, 6)
+  })
+
   it('replaces an unreachable table, mines the extra wood, then makes a fence', async (t) => {
     const pack = { oak_planks: 4, stick: 2 }
     const { bot, blocks, crafts, mines } = fixture(t, pack)

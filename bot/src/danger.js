@@ -222,6 +222,10 @@ function clusterAt(ctx, p, now = Date.now()) {
     s.until > now && Math.hypot(s.x - p.x, s.z - p.z) <= MOB_RADIUS) || null
 }
 
+function clusterHoldsWork(bot, ctx) {
+  return autonomousWork(ctx) && !!clusterAt(ctx, feetOf(bot))
+}
+
 function noteCluster(bot, ctx, hostiles, now, death = false) {
   const p = feetOf(bot)
   if (!ctx || !p) return null
@@ -553,4 +557,4 @@ function wideSpots(ctx, t, feet, goal) {
   return out
 }
 
-module.exports = { addPathCost, PATH_COST, WATER_BLOCKS, mark, near, covers, spots, prune, count, clear, markWaterDeath, markFallDeath, markMobDeath, noteDeath, loopAt, deathZone, ZONE_RADIUS, spotRadius, MAX_SPOTS, TTL_MS, AVOID_RADIUS, WATER_RADIUS, FALL_RADIUS, MOB_RADIUS, MAX_RADIUS, noteCluster, clusterAt, clusterTick, safetyGoal, safetyWalk }
+module.exports = { addPathCost, PATH_COST, WATER_BLOCKS, mark, near, covers, spots, prune, count, clear, markWaterDeath, markFallDeath, markMobDeath, noteDeath, loopAt, deathZone, ZONE_RADIUS, spotRadius, MAX_SPOTS, TTL_MS, AVOID_RADIUS, WATER_RADIUS, FALL_RADIUS, MOB_RADIUS, MAX_RADIUS, noteCluster, clusterAt, clusterHoldsWork, clusterTick, safetyGoal, safetyWalk }

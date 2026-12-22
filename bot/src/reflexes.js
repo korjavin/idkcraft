@@ -53,8 +53,8 @@ const RAW_FALLBACK = new Set(['beef', 'porkchop', 'mutton', 'rabbit',
   'potato', 'beetroot', 'sweet_berries', 'glow_berries', 'melon_slice', 'dried_kelp', 'cod', 'salmon'])
 
 // Last resort (prod 2026-11-12: a home chest held only rotten flesh): eaten
-// only at critical hunger/health, nothing else on hand and no remembered chest
-// with hope for real food. Its Hunger effect drains ~1 food/40 s, still a net gain.
+// only at critical hunger/health, nothing else on hand and no accessible
+// recovery trip for real food. Its Hunger effect drains ~1 food/40 s, still a net gain.
 const LAST_RESORT = 'rotten_flesh'
 const starving = (bot) => !!bot && (bot.food <= 2 || bot.health < 6)
 // food-recovery registers its chest probe (no reflexes -> behaviours require: cycle).
@@ -67,10 +67,14 @@ function lastResortOk(bot, ctx) {
   if (!starving(bot)) return false
   try { return !(foodChestProbe && foodChestProbe(bot, ctx)) } catch (_) { return true }
 }
-// The meal this body may eat now: real food first, flesh only when lastResortOk.
+// Only carried emergency food can bypass the chest probe. A hostile cluster
+// holds work indefinitely, and repeated failed runs can block it for 15 min.
+// Keep the first retry available for a different chest.
 function mealFor(bot, ctx, items) {
   const real = pickEdible(items)
   if (real || !Array.isArray(items) || !items.some((i) => i && i.name === LAST_RESORT)) return real
+  const stalled = ctx?.foodRecoveryFails >= 2 && ctx.foodRecoveryRetryAt > Date.now() && !ctx.foodRecoveryFlight
+  if (starving(bot) && (stalled || require('./danger').clusterHoldsWork(bot, ctx))) return pickEdible(items, true)
   return lastResortOk(bot, ctx) ? pickEdible(items, true) : null
 }
 

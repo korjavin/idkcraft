@@ -31,6 +31,7 @@ const { findBankStep, bankStepRun } = require('./bank-step')
 const { stepFailed, isFinished, stepGen } = require('../step')
 const castle = require('../castle') // yardRing only (pure, no requires of its own)
 const shaftRecord = require('../shaft-egress-record')
+const apronExit = require('../apron-exit')
 const { worldDimensionKey } = require('../memory-location')
 
 const MAX_FAILS = 3 // failed primitives before call_player + drop goal
@@ -1334,7 +1335,7 @@ function issuePillarPlace(bot, ctx, st) {
   const cell = { x: fx, y: fy, z: fz }
   // Enclosed (src/enclosed.js): getting out beats the yard-ring foothold rule.
   const prot = pillarProtected(ctx, cell)
-  if (prot) return prot
+  if (prot && !apronExit.allowed(bot, ctx, cell)) return prot
   const tower = lighthouseWork(bot, ctx)
   if (tower && litter.planned(ctx, cell, null, 'lighthouse-access')) return 'place-protected'
   // Equip first: mineflayer throws 'must be holding an item to place' on
@@ -1369,6 +1370,21 @@ function issuePillarPlace(bot, ctx, st) {
           ctx.towerPlacement = st.access = attempt
           return true
         } })
+      } else if (prot) {
+        const fill = { ...cell, name: item.name, dim: bot.game.dimension }
+        const canPlace = () => {
+          const p = botPos(bot)
+          return ctx.recovery?.st === st && Math.floor(p.x) === fx && Math.floor(p.z) === fz &&
+            p.y >= fy + PILLAR_ISSUE_DY && p.y <= fy + 1.5 && (p.y >= fy + 1 || risingWindow(bot)) &&
+            face.y === 1 && bot.game.dimension === fill.dim &&
+            isBasicScaffold(item.name) && apronExit.allowed(bot, ctx, cell)
+        }
+        if (!canPlace()) { st.syncFail = 'preempted'; return }
+        ctx.apronFill = fill
+        try {
+          await bot.placeBlock(ref, face, { canPlace })
+          console.log(`apron escape filled=${fx},${fy},${fz} block=${item.name}`)
+        } finally { if (ctx.apronFill === fill) ctx.apronFill = null }
       } else await bot.placeBlock(ref, face)
       st.placed = true
       recoverNote(ctx, 'pillar')
@@ -1420,6 +1436,10 @@ function digInHazard(bot, ox, dy, oz) {
 // ground columns and always veto at the normal depth.
 function digInVeto(bot, ctx, ox, oy, oz, fresh, extra = 0, estate) {
   const n = fresh ? DIG_IN_DEPTH + (extra | 0) : 1
+  if (fresh && process.env.BOT_BODY === 'baritone' && ctx?.castle?.fleetProject && ctx.castle.phase === 'complete') {
+    const p = botPos(bot)
+    if (!p || castle.apronOf(ctx.castle, { x: p.x + ox, y: p.y + oy, z: p.z + oz })) return 'protected'
+  }
   if (fresh && estate) {
     const p = botPos(bot)
     if (!p || !estate(new Vec3(Math.floor(p.x) + ox, Math.floor(p.y) + oy + 2 - n, Math.floor(p.z) + oz))) return 'protected'
