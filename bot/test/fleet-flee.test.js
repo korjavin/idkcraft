@@ -205,3 +205,24 @@ test('fleet return path avoids the creeper after leaving the guard band', t => {
   ctx.fleetCreeper.until = Date.now() - 1
   assert.deepEqual(discs(null), [])
 })
+
+test('repeated hidden outer guard crossings yield to work, with close and visible threats still guarded', t => {
+  const { bot, ctx, threat } = course(t)
+  ctx.castle.phase = 'complete'
+  bot.world = { raycast: () => ({}) }
+  const p = bot.entity.position
+  threat.position = p.offset(9.5, 0, 0)
+  for (let i = 0; i < 3; i++) {
+    bot.entity.position = p
+    assert.ok(fleeReflex(bot, ctx))
+    bot.entity.position = p.offset(-1, 0, 0)
+    assert.equal(fleeReflex(bot, ctx), false)
+  }
+  bot.entity.position = p
+  assert.equal(fleeReflex(bot, ctx), false)
+  bot.world.raycast = () => null
+  assert.ok(fleeReflex(bot, ctx))
+  bot.world.raycast = () => ({})
+  threat.position = p.offset(8, 0, 0)
+  assert.ok(fleeReflex(bot, ctx))
+})

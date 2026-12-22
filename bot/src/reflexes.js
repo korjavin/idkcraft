@@ -700,7 +700,12 @@ function fleeReflex(bot, ctx, state) {
   let d
   try { d = creeper && bp.distanceTo(creeper.position) } catch (_) { return false }
   const fleet = cc && ctx.work && !ctx.paused && !ctx.castle.parked && ctx.castle.fleetProject && process.env.BOT_BODY === 'baritone'
-  const covered = (e, dist) => hiddenFarmThreat(bot, ctx, e, dist) || sealedBelow(bot, e, dist)
+  // Three separate retreats in one minute can pin maintenance at the
+  // guard boundary. Yield only the outer two blocks on a hidden re-entry.
+  const returns = ctx.guardReturns
+  const covered = (e, dist) => hiddenFarmThreat(bot, ctx, e, dist) || sealedBelow(bot, e, dist) ||
+    (dist > 8 && returns?.threat === e && returns.count >= 3 && Date.now() < returns.until &&
+      ctx.fleetFlee?.key !== `flee:${e.id}` && entityVisible(bot, e) === false)
   if (fleet && ctx.castle.phase === 'complete' && creeper && covered(creeper, d)) {
     // The snapshot only carries the nearest creeper. A second one in the
     // widened guard band can still be on the surface.
@@ -742,6 +747,10 @@ function fleeReflex(bot, ctx, state) {
   const p = creeper.position
   ctx.reflexTrigger = `threat=creeper tpos=${Math.round(p.x)},${Math.round(p.y)},${Math.round(p.z)} tdist=${d.toFixed(1)} visible=${entityVisible(bot, creeper)}`
   if (ctx.fleetFlee && (!fleet || ctx.fleetFlee.key !== key)) endFleetFlee(ctx)
+  if (fleet && ctx.castle.phase === 'complete' && !ctx.fleetFlee && d > 8 && entityVisible(bot, creeper) === false) {
+    if (returns?.threat === creeper && Date.now() < returns.until) returns.count++
+    else ctx.guardReturns = { threat: creeper, count: 1, until: Date.now() + 60000 }
+  }
   const episode = fleet && (ctx.fleetFlee ||= { key })
   const owns = !!episode?.goal && episode.goal === bot.pathfinder?.goal
   if (episode && !owns && ctx.reflexMove?.key === key) {
