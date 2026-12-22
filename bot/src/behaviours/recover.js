@@ -913,7 +913,10 @@ function recoverFacts(bot, ctx, state, target) {
   } catch (_) { /* roster best-effort */ }
   const rec = ctx && ctx.recovery
   const towerAir = towerAirborne(bot, ctx)
+  const foot = bp && new Vec3(Math.floor(bp.x), Math.floor(bp.y), Math.floor(bp.z))
+  const flatFill = !!ctx?.flat && ctx.body?.owner === 'recover' && sides.walls === 4 && apronExit.flatFill(bot, ctx, foot)
   return {
+    flatFill,
     by: stuck.by || 'unknown',
     goalDy,
     goalDist,
@@ -932,7 +935,7 @@ function recoverFacts(bot, ctx, state, target) {
     // offers an action the run would refuse (prod bot3/bot4 2026-11-19).
     throughDeny: ctx ? deny(bot, ctx, throughCell(bot, stuck.goal)) : null,
     headDeny: ctx ? deny(bot, ctx, solid(cellAt(bot, 0, 1, 0)) ? cellAt(bot, 0, 1, 0) : cellAt(bot, 0, 2, 0)) : null,
-    pillarDeny: bp ? pillarProtected(ctx, { x: Math.floor(bp.x), y: Math.floor(bp.y) - (towerAir ? 1 : 0), z: Math.floor(bp.z) }) : null,
+    pillarDeny: foot && !flatFill ? pillarProtected(ctx, towerAir ? foot.offset(0, -1, 0) : foot) : null,
     digStep: findDigStepDir(bot, ctx),
     hopStep: findHopStepDir(bot, gp),
     digPillar: findDigPillarHead(bot) != null,
@@ -1003,7 +1006,7 @@ function recoverFsm(facts, names) {
   if (m && ok.size > 1) failed = m[1]
   const pick = (n) => n !== failed && ok.has(n)
   if (pick('bank_step')) return 'bank_step'
-  if ((facts.towerFoothold || facts.goalDy >= 2 || pitClimb(facts)) && pick('pillar_up')) return 'pillar_up'
+  if ((facts.flatFill || facts.towerFoothold || facts.goalDy >= 2 || pitClimb(facts)) && pick('pillar_up')) return 'pillar_up'
   if ((facts.goalDy >= 2 || pitClimb(facts)) && pick('dig_up')) return 'dig_up'
   // jsf.2: buckets climb water after the scaffold/pickaxe climbers (a pillar
   // is cheaper and cannot lose the kit). High goal, or a hemmed body beside
@@ -1335,7 +1338,10 @@ function issuePillarPlace(bot, ctx, st) {
   const cell = { x: fx, y: fy, z: fz }
   // Enclosed (src/enclosed.js): getting out beats the yard-ring foothold rule.
   const prot = pillarProtected(ctx, cell)
-  if (prot && !apronExit.allowed(bot, ctx, cell)) return prot
+  const flat = ctx.recovery?.flatFill
+  const validFlat = () => ctx.body?.owner === 'recover' && ctx.flat === flat.order && bot.game?.dimension === flat.dim &&
+    fx === flat.x && fy === flat.y && fz === flat.z && apronExit.flatFill(bot, ctx, cell)
+  if (flat ? !validFlat() : prot && !apronExit.allowed(bot, ctx, cell)) return 'place-protected'
   const tower = lighthouseWork(bot, ctx)
   if (tower && litter.planned(ctx, cell, null, 'lighthouse-access')) return 'place-protected'
   // Equip first: mineflayer throws 'must be holding an item to place' on
@@ -1370,14 +1376,14 @@ function issuePillarPlace(bot, ctx, st) {
           ctx.towerPlacement = st.access = attempt
           return true
         } })
-      } else if (prot) {
+      } else if (prot || flat) {
         const fill = { ...cell, name: item.name, dim: bot.game.dimension }
         const canPlace = () => {
           const p = botPos(bot)
           return ctx.recovery?.st === st && Math.floor(p.x) === fx && Math.floor(p.z) === fz &&
             p.y >= fy + PILLAR_ISSUE_DY && p.y <= fy + 1.5 && (p.y >= fy + 1 || risingWindow(bot)) &&
             face.y === 1 && bot.game.dimension === fill.dim &&
-            isBasicScaffold(item.name) && apronExit.allowed(bot, ctx, cell)
+            isBasicScaffold(item.name) && (flat ? bot.heldItem?.name === item.name && validFlat() : apronExit.allowed(bot, ctx, cell))
         }
         if (!canPlace()) { st.syncFail = 'preempted'; return }
         ctx.apronFill = fill
@@ -2381,9 +2387,9 @@ const RECOVER_MENU = {
     // 5vv: jumping to the apex in water is pointless — swim exits and
     // sidestep own the escape, not the scaffold.
     feasible: (facts, ctx) => (facts.towerAir ? facts.towerFoothold :
-      ((facts.goalDy >= 1 || pitClimb(facts)) && !facts.headBlocked && !facts.pillarDeny)) &&
+      ((facts.flatFill || facts.goalDy >= 1 || pitClimb(facts)) && !facts.headBlocked && !facts.pillarDeny)) &&
       facts.scaffold > 0 && !facts.placeError && !facts.water && !facts.feetSolid &&
-      !recoverBanned(ctx, 'pillar_up') && !(ctx && ctx.strandedBackoffUntil > Date.now()), // h0lo.53: no climb right after a stranded escape
+      pillarReady(ctx), // h0lo.53: no climb right after a stranded escape
     run: pillarUpRun,
     repeatable: (facts) => (facts.goalDy >= 1 || pitChain(facts)) && facts.scaffold > 0 && !facts.placeError && !facts.water && !facts.feetSolid,
     verb: 'pillaring up',
@@ -2678,6 +2684,9 @@ function logMenuDeadEnds(ctx, facts) {
     log[key] = Date.now()
     console.log(`recover dead-end action=${n} why=${facts[k]}`)
   }
+}
+function pillarReady(ctx) {
+  return !recoverBanned(ctx, 'pillar_up') && !(ctx?.strandedBackoffUntil > Date.now())
 }
 function recoverBanned(ctx, action) {
   try {
@@ -3263,7 +3272,7 @@ async function decide(bot, ctx, state, target, local = null) {
         closer = rec.lastDy === null || fresh.goalDy < rec.lastDy
       }
       const chainCap = (RECOVER_MENU[prev] && RECOVER_MENU[prev].chainCap) || REPEATS
-      if (closer && rec.repeats < chainCap && RECOVER_MENU[prev].repeatable(fresh)) {
+      if (!rec.flatFill && closer && rec.repeats < chainCap && RECOVER_MENU[prev].repeatable(fresh)) {
         // A boxed chain is one situation (i4wm r3): follow the streak anchor
         // along it, or the per-tick move-reset (stuck.js, which also runs
         // mid-episode) reads a 4-block staircase as leaving and wipes the
@@ -3320,6 +3329,7 @@ async function decide(bot, ctx, state, target, local = null) {
     }
   }
   // Fresh choice: feasible menu through the smart model, FSM on failure.
+  const flatFill = facts.flatFill && { order: ctx.flat, dim: bot.game.dimension, ...bot.entity.position.floored() }
   const airAction = facts.towerAir && (!local && !rec.towerFootholdTried && RECOVER_MENU.pillar_up.feasible(facts, ctx) ? 'pillar_up' : 'wait')
   const names = RECOVER_ORDER.filter((n) => {
     if (airAction && n !== airAction) return false
@@ -3351,6 +3361,7 @@ async function decide(bot, ctx, state, target, local = null) {
     }
     choice = await chooseRecovery(ctx && ctx.brain, facts, names)
   }
+  rec.flatFill = choice.action === 'pillar_up' && flatFill
   rec.action = choice.action
   rec.source = choice.source
   rec.model = choice.model
@@ -3411,6 +3422,7 @@ module.exports = {
   DEAD_END_FAILS,
   noteRecoverDone,
   recoverBanned,
+  pillarReady,
   recoverShuffleBanned,
   resetRecoverStreaksIfMoved,
   WAIT_TICKS,

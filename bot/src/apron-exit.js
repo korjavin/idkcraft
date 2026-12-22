@@ -90,4 +90,39 @@ function allowed(bot, ctx, cell) {
   return false
 }
 
-module.exports = { allowed }
+// A flat crew can cap all four adjacent columns while another bot is
+// standing a block below them. Restore only missing ground, below the
+// castle's walking grade and away from every footprint and fence.
+function flatFill(bot, ctx, cell) {
+  const f = ctx?.flat
+  if (process.env.BOT_BODY !== 'baritone' || !f || f.parked || f.phase !== 'fill' || f.tile ||
+      ctx.paused || ctx.bring || ctx.lead || ctx.comehome || ctx.gocastle || ctx.retreat ||
+      ctx.unstickNoEdit || !bot.game?.dimension || !cell) return false
+  const { x, y, z } = cell
+  if (![f.cx, f.cz, f.r, f.level].every(Number.isInteger) || f.r < 1 || f.r > 64 ||
+      Math.max(Math.abs(x - f.cx), Math.abs(z - f.cz)) > f.r || y > f.level || y < f.level - 1) return false
+  try {
+    if (!castle.inCastleApron(ctx, cell) || castle.anyCastle(ctx, c =>
+      castle.apronOf(c, { x, z }, 3) || (castle.apronOf(c, cell) && y >= c.site.y)) ||
+      reserved(ctx, cell) || litter.planned(ctx, cell, 'dirt') || require('./farm-plan').inFieldAt(ctx.farmBuild, cell)) return false
+    const p = new Vec3(x, y, z)
+    const floor = bot.blockAt(p.offset(0, -1, 0))
+    const terrain = b => fullBlock(b) && (ground.has(b.name) || b.name === 'cobblestone' || b.name === 'tuff')
+    if (!terrain(floor) && !(fullBlock(floor) && floor.name.endsWith('_log'))) return false
+    const clear = q => ['air', 'cave_air'].includes(bot.blockAt(q)?.name) &&
+      !cellOccupiedByPlayer(bot, q.x, q.y, q.z, true) && !cellOccupiedByMob(bot, q.x, q.y, q.z)
+    if (![0, 1, 2, 3].every(dy => clear(p.offset(0, dy, 0)))) return false
+    let exit = false
+    for (const [dx, dz] of sides) {
+      const q = p.offset(dx, 0, dz)
+      const upper = q.offset(0, 1, 0)
+      const cap = terrain(bot.blockAt(upper))
+      const base = terrain(bot.blockAt(q))
+      if ((!base && !cap) || (!base && !clear(q)) || (!cap && !clear(upper))) return false
+      if ((!cap || y < f.level) && clear(q.offset(0, 2, 0)) && clear(q.offset(0, 3, 0))) exit = true
+    }
+    return exit
+  } catch (_) { return false }
+}
+
+module.exports = { allowed, flatFill }
