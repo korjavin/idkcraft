@@ -14,13 +14,16 @@ function orderedFarmPending(ctx) {
   return !!ctx?.farmBuild?.ordered && !ctx.farmBuild.built && !farmDeferred(ctx)
 }
 
-// A daytime farm order can keep working over a covered cave. The bridge
+function hiddenFarmThreat(bot, ctx, entity, distance) {
+  return !!ctx?.castle?.fleetProject && orderedFarmPending(ctx) && coveredDayThreat(bot, ctx, entity, distance)
+}
+
+// Farm and delivery orders can continue above a covered cave. The bridge
 // uses synchronous prismarine-world raycasts: null, an unreadable block
 // or a partial shape is not proof of cover.
-function hiddenFarmThreat(bot, ctx, entity, distance) {
+function coveredDayThreat(bot, ctx, entity, distance) {
   if (!(distance > 6 && distance <= 16) || process.env.BOT_BODY !== 'baritone' ||
-      !orderedFarmPending(ctx) || !ctx.work || ctx.paused || !ctx.castle?.fleetProject ||
-      ctx.castle.phase !== 'complete' || ctx.castle.parked || bot.entity?.onGround !== true ||
+      !ctx.work || ctx.paused || ctx.castle?.phase !== 'complete' || ctx.castle.parked || bot.entity?.onGround !== true ||
       !Number.isFinite(bot.health) || bot.health < 12 || Date.now() - ctx.lastHurtAt < 5000 ||
       require('./site').timeWord(bot) !== 'day') return false
   try {
@@ -46,4 +49,4 @@ function stopDeferredFarmBuilder(bot, ctx) {
   return !!flight?.stopping
 }
 
-module.exports = { farmDeferred, orderedFarmPending, hiddenFarmThreat, stopDeferredFarmBuilder }
+module.exports = { farmDeferred, orderedFarmPending, hiddenFarmThreat, coveredDayThreat, stopDeferredFarmBuilder }

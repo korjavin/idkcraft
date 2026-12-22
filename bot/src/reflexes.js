@@ -10,7 +10,7 @@ const body = require('./body')
 const metrics = require('./metrics')
 const fightMod = require('./behaviours/fight')
 const { fullBlock } = require('./block-shape')
-const { hiddenFarmThreat } = require('./farm-order')
+const { hiddenFarmThreat, coveredDayThreat } = require('./farm-order')
 const { issueGoal, clearGoal, isInside } = require('./behaviours/util')
 
 const origEquipGear = fightMod.equipGear
@@ -703,10 +703,17 @@ function fleeReflex(bot, ctx, state) {
   // Three separate retreats in one minute can pin maintenance at the
   // guard boundary. Yield only the outer two blocks on a hidden re-entry.
   const returns = ctx.guardReturns
-  const covered = (e, dist) => hiddenFarmThreat(bot, ctx, e, dist) || sealedBelow(bot, e, dist) ||
-    (dist > 8 && returns?.threat === e && returns.count >= 3 && Date.now() < returns.until &&
-      ctx.fleetFlee?.key !== `flee:${e.id}` && entityVisible(bot, e) === false)
-  if (fleet && ctx.castle.phase === 'complete' && creeper && covered(creeper, d)) {
+  // An individually adopted castle has no fleet ticket. Its delivery
+  // still gets the same strict daylight cover check as a farm order.
+  const delivery = cc && ctx.bring && (fleet || ctx.castle.adopted)
+  const covered = (e, dist) => {
+    if (delivery && coveredDayThreat(bot, ctx, e, dist)) return true
+    if (!fleet) return false
+    return hiddenFarmThreat(bot, ctx, e, dist) || sealedBelow(bot, e, dist) ||
+      (dist > 8 && returns?.threat === e && returns.count >= 3 && Date.now() < returns.until &&
+        ctx.fleetFlee?.key !== `flee:${e.id}` && entityVisible(bot, e) === false)
+  }
+  if ((fleet || delivery) && ctx.castle.phase === 'complete' && creeper && covered(creeper, d)) {
     // The snapshot only carries the nearest creeper. A second one in the
     // widened guard band can still be on the surface.
     const buried = creeper

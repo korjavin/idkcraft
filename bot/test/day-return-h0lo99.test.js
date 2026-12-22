@@ -178,3 +178,38 @@ test('legacy owner farm at 17 health and 17 food defers a possible bread run, ev
   bot.food = 5
   assert.equal((await goal.decide(bot, ctx)).action, 'foodRecovery')
 })
+
+for (const project of [{ adopted: true }, { fleetProject: 1 }]) {
+  test('daytime delivery over a covered cave at a ' + (project.adopted ? 'personal' : 'fleet') + ' castle', t => {
+    const { bot, ctx, floor } = farmDay(t)
+    const { fleeReflex } = require('../src/reflexes')
+    delete ctx.farmBuild
+    delete ctx.castle.fleetProject
+    Object.assign(ctx.castle, project)
+    ctx.bring = { name: 'carrot', want: 1, phase: 'find' }
+    const walk = bot.pathfinder.goal = {}
+    const threat = bot.entities.a
+    for (const x of [8, 5, 6, 8, 4]) {
+      threat.position = bot.entity.position.offset(x, -6, 0)
+      assert.equal(fleeReflex(bot, ctx), false)
+      assert.equal(bot.pathfinder.goal, walk)
+    }
+    bot.entities.c = { id: 3, name: 'creeper', position: bot.entity.position.offset(9, 0, 0) }
+    assert.ok(fleeReflex(bot, ctx, { _snap: {}, _creeper: threat }))
+    assert.equal(ctx.fleeTargetId, 3)
+    delete bot.entities.c
+    threat.position = bot.entity.position.offset(0, -6, 0)
+    assert.ok(fleeReflex(bot, ctx))
+    threat.position = bot.entity.position.offset(5, -6, 0)
+    for (const change of [
+      () => { ctx.lastHurtAt = Date.now() },
+      () => { delete ctx.lastHurtAt; bot.time.timeOfDay = 13000 },
+      () => { bot.time.timeOfDay = 5000; bot.world.raycast = () => null },
+      () => { bot.world.raycast = () => ({ ...floor, shapes: [] }) },
+      () => { bot.world.raycast = () => floor; ctx.bring = null },
+    ]) {
+      change()
+      assert.ok(fleeReflex(bot, ctx))
+    }
+  })
+}
