@@ -191,3 +191,128 @@ test('empty grass at the surface passes but players, mobs and a built roof still
   bot.players = { visitor: { entity: { position: new Vec3(0, 71, 0) } } }
   assert.equal(ok(), false)
 })
+
+function flatPit(t) {
+  const { bot, ctx, changes } = pit(t)
+  const p = new Vec3(3, 63, 22)
+  ctx.castle.site = new Vec3(-184, 71, 386)
+  ctx.knownCastles = [{ site: new Vec3(8, 65, -12), phase: 'complete', rot: 2, blueprintVersion: 3 }]
+  ctx.step = ''
+  ctx.stuck = { by: 'very-long' }
+  ctx.body = { owner: 'recover' }
+  ctx.flat = { cx: 5, cz: 20, r: 15, level: 64, phase: 'fill' }
+  bot.entity.position = new Vec3(3.3, 63, 22.5)
+  bot.equip = async item => { bot.heldItem = item }
+  changes.set(String(p.offset(0, -1, 0)), 'oak_log')
+  for (let dy = 0; dy <= 3; dy++) {
+    changes.set(String(p.offset(0, dy, 0)), 'air')
+    for (const [x, z] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      changes.set(String(p.offset(x, dy, z)), dy === 1 ? 'cobblestone' : 'air')
+    }
+  }
+  return { bot, ctx, changes, p }
+}
+
+test('flat: escape beneath four caps in a peer apron without cutting the log floor', async t => {
+  const { bot, ctx, changes, p } = flatPit(t)
+  const facts = recover.recoverFacts(bot, ctx)
+  assert.equal(recover.recoverFacts(bot, { ...ctx, flat: null }).pillarDeny, 'place-protected')
+  assert.equal(facts.pillarDeny, null)
+  assert.equal(facts.pit, false)
+  assert.equal(facts.walls, 4)
+  assert.equal(facts.hopStep, null)
+  assert.equal((await recover.decide(bot, ctx)).action, 'pillar_up')
+  ctx.recovery.st = { phase: 'place', startFloor: p.y }
+  bot.entity.position.y++
+  recover.run(bot, ctx)
+  await new Promise(resolve => setImmediate(resolve))
+  recover.run(bot, ctx)
+  assert.equal(ctx.recovery.status, 'done')
+  assert.equal(changes.get(String(p)), 'dirt')
+  assert.equal(changes.get(String(p.offset(0, -1, 0))), 'oak_log')
+  assert.equal(changes.get(String(p.offset(0, 1, 0))), 'air')
+  assert.deepEqual(ctx.litter || [], [])
+})
+
+test('flat: only the active ordered square below castle grade and away from the fence permits a rise', t => {
+  const { bot, ctx, changes, p } = flatPit(t)
+  const offered = () => recover.RECOVER_MENU.pillar_up.feasible(recover.recoverFacts(bot, ctx), ctx)
+  const f = ctx.flat
+  assert.ok(offered())
+  for (const patch of [{ level: 62 }, { level: null }, { cx: 25 }, { parked: true }, { phase: 'scan' }]) {
+    ctx.flat = { ...f, ...patch }
+    assert.ok(!offered())
+  }
+  ctx.flat = null
+  assert.ok(!offered())
+  ctx.flat = f
+  for (const name of ['water', 'oak_planks', 'chest', 'lava']) {
+    changes.set(String(p.offset(1, 1, 0)), name)
+    assert.ok(!offered())
+  }
+  changes.set(String(p.offset(1, 1, 0)), 'dirt')
+  assert.ok(offered())
+  ctx.knownCastles[0].site = new Vec3(5, 65, 20)
+  assert.ok(!offered())
+})
+
+for (const reason of ['replacement', 'occupant', 'dimension']) {
+  test('flat: recheck before clicking after ' + reason, async t => {
+    const { bot, ctx, p } = flatPit(t)
+    await recover.decide(bot, ctx)
+    ctx.recovery.st = { phase: 'place', startFloor: p.y }
+    bot.entity.position.y++
+    bot.equip = async item => {
+      bot.heldItem = item
+      if (reason === 'replacement') ctx.flat = { ...ctx.flat }
+      if (reason === 'occupant') bot.players = { visitor: { entity: { position: p } } }
+      if (reason === 'dimension') bot.game.dimension = 'the_nether'
+    }
+    recover.run(bot, ctx)
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(bot.placeBlock.mock.callCount(), 0)
+    assert.equal(ctx.recovery.st.syncFail, 'preempted')
+  })
+}
+
+test('enclosed fallback leaves the flat worker’s log floor over water intact', async t => {
+  const { bot, ctx, p, changes } = flatPit(t)
+  const enclosed = require('../src/enclosed')
+  changes.set(String(p.offset(0, -2, 0)), 'water')
+  for (const [x, z] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) changes.set(String(p.offset(x, -1, z)), 'air')
+  bot.dig = t.mock.fn(async () => {})
+  ctx.lastPathStatus = 'noPath'
+  for (let i = 0; i < enclosed.DISTINCT; i++) {
+    bot.pathfinder.goal = new Vec3(i, 64, 18)
+    enclosed.tick(bot, ctx, 1000 + i)
+  }
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(bot.dig.mock.callCount(), 0)
+})
+
+for (const scenario of ['ordered fill', 'outside square', 'pillar banned', 'stranded backoff']) {
+  test('flat: live goal routing with ' + scenario, async t => {
+    const safe = scenario === 'ordered fill'
+    const unstick = require('../src/behaviours/unstick')
+    const { bot, ctx } = flatPit(t)
+    ctx.body.owner = 'flat'
+    if (scenario === 'outside square') ctx.flat.cx = 25
+    if (scenario === 'stranded backoff') ctx.strandedBackoffUntil = Date.now() + 60000
+    if (scenario === 'pillar banned') {
+      for (let i = 0; i < recover.RECOVER_BAN_FAILS; i++) {
+        recover.noteRecoverFail(ctx, bot.entity.position, 'pillar_up', 'failed:place-error')
+      }
+    }
+    const { goals } = require('mineflayer-pathfinder')
+    bot.pathfinder.goal = new goals.GoalPlaceBlock(new Vec3(-1, 64, 24), { getBlock: bot.blockAt }, { range: 4 })
+    ctx.stuck.goal = bot.pathfinder.goal.pos
+    ctx.stuck.key = 'flat:-1,64,24'
+    assert.equal(unstick.tick(bot, ctx), 'recover')
+    const trial = unstick.localTrial(ctx)
+    assert.equal(!!trial, !safe)
+    assert.equal(!!ctx.unstickNoEdit, !safe)
+    ctx.body.owner = 'recover'
+    const decision = await recover.decide(bot, ctx, {}, null, trial)
+    assert.equal(decision?.action === 'pillar_up', safe)
+  })
+}

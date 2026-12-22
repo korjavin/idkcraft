@@ -194,6 +194,12 @@ function tick(bot, ctx, preempt = false) {
   const local = trialFor(bot, ctx, s, target, now)
   const why = ctx.stuck ? 'stuck' : isUnreachable(ctx) ? 'unreachable' : s.nopath >= NOPATH_TICKS || local.pathFailed ? 'nopath' : null
   if (!why) return false
+  // The ordered fill belongs to ordinary recovery. Never grant edits to a local trial.
+  if (step === 'flat' && require('./recover').pillarReady(ctx) && require('../apron-exit').flatFill(bot, ctx, floor(p)) &&
+      bot.inventory?.items().some(i => i.count > 0 && (i.name === 'dirt' || i.name === 'cobblestone'))) {
+    if (!ctx.stuck && !stuck.request(bot, ctx, 'work-recovery', target, key(target))) return false
+    return 'recover'
+  }
   if (local.sent) {
     if (goalPos(ctx.stuck?.goal)) stuck.clearStuck(ctx)
     return false

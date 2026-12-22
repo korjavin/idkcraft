@@ -126,6 +126,11 @@ function planDown(bot, ctx, feet) {
   if (fleetCastleWork(ctx)) return { no: 'fleet-castle-return' }
   const floor = at(bot, feet.x, feet.y - 1, feet.z)
   if (!floor || air(floor)) return { no: 'no-floor' }
+  // The floor under a trapped flat worker can be a log over open water.
+  // Leave it intact as the jump-fill reference instead of dropping through.
+  const f = ctx.flat
+  if (f && !f.parked && f.phase === 'fill' && Number.isInteger(f.level) && feet.y <= f.level &&
+      Math.max(Math.abs(feet.x - f.cx), Math.abs(feet.z - f.cz)) <= f.r && floor.name?.endsWith('_log')) return { no: 'flat-log' }
   let why = breakable(bot, ctx, floor)
   if (why === 'below-feet' || why === 'trap') why = 'nat'
   if (!OK(why)) return { no: why }

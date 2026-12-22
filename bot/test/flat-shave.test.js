@@ -768,11 +768,14 @@ describe('shave round-1 fixes', () => {
     // columns plus one spare bump.
     for (let y = 64; y <= 80; y++) { world.set(2, y, 0, 'dirt'); world.set(2, y, 2, 'dirt') } // 34 drops
     world.set(2, 64, -2, 'dirt')
-    const bot = mockBot(world, { items: [] })
+    const items = []
+    const bot = mockBot(world, { items })
     const ctx = { lastGoalKey: '', flat: startEpisode(0, 0, 4, 74, 'P') }
     let resumed = null
     let prev = null
     await driveFill(bot, ctx, 300, (f) => {
+      // A nearby drop lets us bank a full batch before the partial-load deadline.
+      if (prev === 'fill' && f.phase === 'shave') items.push({ name: 'dirt', count: 16 })
       if (prev === 'shave' && f.phase === 'fill' && !resumed) resumed = { have: flat.countFill(bot), bumps: f.bumps.length }
       prev = f.phase
     })

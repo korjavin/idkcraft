@@ -1202,15 +1202,20 @@ function tell(bot, f, line) {
 
 function startDig(bot, ctx, f) {
   // x3y6.4: the strip's own bumps come off anyway and drop fill: shave
-  // them first; the restock walk runs only once no bump is left.
+  // them first, but bound the wait for drops from hard-to-reach bumps.
   if (f.bumps.length > 0) {
     f.phase = 'shave'
     f.shaveForFill = true
+    f.refillStart = f.shaveTicks
     f.orderDirty = true // v8bq: the fill walked the body — re-sort around it
     f.lastProgressTick = f.ticks
     tell(bot, f, `out of fill blocks, shaving ${f.bumps.length} bumps first`)
     return
   }
+  beginRestock(bot, f)
+}
+
+function beginRestock(bot, f) {
   f.phase = 'dig'
   // xxmn: one restock episode works every round in DIG_ROUNDS before ending
   // honestly; the skip set accumulates across rounds, stalls/ticks reset.
@@ -1342,7 +1347,9 @@ function roundTicks(d) {
 // the hand already holds is the fetch marathon in reverse.
 function nextRound(bot, ctx, f) {
   const d = f.dig
-  if (d.round === 1 && countFill(bot) >= Math.min(restockTarget(f), FILL_RESUME)) {
+  // Finish the bounded litter pass before spending a partial shave haul.
+  if ((d.round === 0 && f.bumps.length && countFill(bot) > 0) ||
+      (d.round === 1 && countFill(bot) >= Math.min(restockTarget(f), FILL_RESUME))) {
     endDig(bot, ctx, f, true)
     return false
   }
@@ -2368,10 +2375,25 @@ function shaveTick(bot, ctx, f, bp) {
   }
   // x3y6.4: back to the holes once enough is banked or the bumps ran out
   // (no bumps -> the next empty hand takes the restock walk, then finishes).
-  if (f.shaveForFill && (f.bumps.length === 0 || countFill(bot) >= FILL_RESUME)) {
+  // Keep the full batch for productive hills. After a minute spend a smaller
+  // batch, then take any material or try restock once. A failed restock
+  // continues ordinary shaving with the original queue and absolute budget.
+  const elapsed = f.shaveTicks - (f.refillStart ?? f.shaveTicks)
+  const have = f.shaveForFill ? countFill(bot) : 0
+  if (f.shaveForFill && (!f.bumps.length || have >= FILL_RESUME ||
+      (elapsed >= 60 && have >= Math.min(8, f.holes.length)) || elapsed >= 90)) {
     for (const { pickup: p } of f.shavePickups || []) recordLitter(f, p.x, p.y, p.z)
     f.shavePickups = []
     f.shaveForFill = false
+    if (!have && f.bumps.length) {
+      const head = f.bumps[0]
+      if (head.pickup) {
+        recordLitter(f, head.pickup.x, head.pickup.y, head.pickup.z)
+        head.pickup = null
+      }
+      beginRestock(bot, f)
+      return
+    }
     f.phase = 'fill'
     f.orderDirty = true // v8bq: the shave walked the body — re-sort around it
     f.lastProgressTick = f.ticks
@@ -2424,6 +2446,13 @@ function shaveTick(bot, ctx, f, bp) {
     return
   }
   if (!h) {
+    // A failed restock left the remaining hill to shave. Spend late drops
+    // once the queue is empty, without reopening the same refill window.
+    if (f.abortWhy === 'no fill blocks' && f.holes.length && countFill(bot) > 0) {
+      f.abortWhy = null
+      endDig(bot, ctx, f, true)
+      return
+    }
     if (maybeSweep(bot, f)) return
     if (recheckKept(bot, ctx, f)) return
     finish(bot, ctx, f, null)

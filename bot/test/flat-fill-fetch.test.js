@@ -484,6 +484,80 @@ describe('xxmn bump budget', () => {
     assert.ok(cap.lines.some((l) => l.includes('flat bump budget')), cap.lines.join('\n'))
   })
 
+  function refillEpisode(dirtSpots = []) {
+    const world = makeWorld({})
+    for (let z = -4; z <= 4; z++) world.set(-2, 63, z, 'air')
+    for (let y = 64; y <= 72; y++) world.set(4, y, 4, 'dirt')
+    const items = []
+    const bot = mockBot(world, { items, registry: REGISTRY, dirtSpots })
+    const f = startEpisode(0, 0, 4, 74, 'P')
+    const ctx = { lastGoalKey: '', flat: f }
+    f.shaveTicks = 150 // prior work must not consume this refill window
+    for (let i = 0; i < 10 && !f.shaveForFill; i++) flat(bot, ctx)
+    assert.equal(f.shaveForFill, true)
+    assert.equal(f.refillStart, 150)
+    return { bot, ctx, items, f }
+  }
+
+  for (const [ticks, count] of [[60, 8], [90, 1]]) {
+    it(`resumes fill with ${count} blocks after ${ticks} shave ticks without losing bumps`, () => {
+      const { bot, ctx, items, f } = refillEpisode()
+      items.push({ name: 'dirt', count })
+      f.shaveTicks += ticks - 2
+      flat(bot, ctx)
+      assert.equal(f.phase, 'shave')
+      flat(bot, ctx)
+      assert.equal(f.phase, 'fill')
+      assert.equal(f.bumps.length, 1)
+      assert.equal(bot.calls.digs.length, 0)
+    })
+  }
+
+  it('collects available litter before returning with a partial pack', async () => {
+    const { bot, ctx, items, f } = refillEpisode()
+    f.shavePickups = [{ pickup: { x: 1, y: 64, z: 0 } }]
+    f.bumps[0].pickup = { x: 2, y: 64, z: 0 }
+    f.shaveTicks += 89
+    await drive(bot, ctx, items, 6)
+    assert.equal(f.phase, 'fill')
+    assert.equal(flat.countFill(bot), 2)
+    assert.equal(f.bumps[0].pickup, null)
+    assert.equal(bot.calls.digs.length, 0)
+  })
+
+  it('keeps mining a bulk restock with bumps queued', async () => {
+    const spots = Array.from({ length: 16 }, (_, i) => ({ x: 20 + i, y: 63, z: 0 }))
+    const { bot, ctx, f } = refillEpisode(spots)
+    f.shaveTicks += 89
+    do {
+      flat(bot, ctx)
+      await settle()
+    } while (f.phase === 'dig' && f.ticks < 200)
+    assert.equal(f.phase, 'fill')
+    assert.equal(flat.countFill(bot), flat.restockTarget(f))
+    assert.equal(f.bumps.length, 1)
+  })
+
+  it('tries restock once when empty, then fills from late shave drops', async () => {
+    const { bot, ctx, items, f } = refillEpisode()
+    f.shaveTicks += 89
+    flat(bot, ctx)
+    assert.equal(f.phase, 'dig')
+    for (let i = 0; i < 20 && f.phase === 'dig'; i++) {
+      flat(bot, ctx)
+      await settle()
+    }
+    assert.equal(f.phase, 'shave')
+    assert.equal(f.shaveForFill, false)
+    assert.equal(f.bumps.length, 1)
+    await drive(bot, ctx, items, 200)
+    assert.equal(ctx.flat, null)
+    assert.equal(f.filled, 9)
+    assert.equal(f.shaved, 1)
+    assert.equal(ctx.flatEnd.outcome, 'done')
+    assert.equal(bot.chats.filter(c => c.includes('digging dirt')).length, 1)
+  })
+
   it('budget expiry during shave-for-fill places banked blocks first', async () => {
     // R1 P2: budgetStop must return through the shave-for-fill transition
     // so holes consume banked fill before anything finishes.
