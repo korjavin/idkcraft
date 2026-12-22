@@ -188,3 +188,20 @@ test('visible, unknown, open, close or non-maintenance creepers retain the ordin
   threat.position = bot.entity.position.offset(0, -6, 0)
   assert.ok(fleeReflex(bot, ctx))
 })
+
+test('fleet return path avoids the creeper after leaving the guard band', t => {
+  const { bot, ctx, threat } = course(t)
+  const m = { getNeighbors: () => [] }
+  require('../src/danger').addPathCost(m, ctx, bot)
+  const p = threat.position = bot.entity.position.offset(9.6, 0, 0)
+  assert.ok(fleeReflex(bot, ctx))
+  bot.entity.position = p.offset(-10.4, 0, 0)
+  assert.equal(fleeReflex(bot, ctx), false)
+  const discs = goal => m.dangerDiscs(bot.entity.position, goal)
+  assert.deepEqual(discs(p.offset(30, 0, 0)), [{ x: p.x, z: p.z, lim: 10 }])
+  assert.equal(discs(p)[0].lim, 0)
+  bot.entity.position = p.offset(-5, 0, 0)
+  assert.ok(fleeReflex(bot, ctx))
+  ctx.fleetCreeper.until = Date.now() - 1
+  assert.deepEqual(discs(null), [])
+})

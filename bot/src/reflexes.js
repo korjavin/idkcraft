@@ -715,6 +715,8 @@ function fleeReflex(bot, ctx, state) {
     return false
   }
   if (!Number.isFinite(d)) return false
+  // Keep the next return route from immediately crossing the guard band again.
+  if (fleet) ctx.fleetCreeper = { x: creeper.position.x, z: creeper.position.z, radius: range, until: Date.now() + 30000 }
   let dx = bp.x - creeper.position.x
   let dz = bp.z - creeper.position.z
   if (dx === 0 && dz === 0) dx = 1
