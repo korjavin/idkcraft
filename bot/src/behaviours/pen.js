@@ -166,11 +166,19 @@ function walk(bot, fb, key, p, range, near = 2) {
   if (fb.walkKey !== key) {
     fb.walkKey = key
     fb.walkSince = Date.now()
-    try { bot.pathfinder.setGoal(new goals.GoalNear(p.x, p.y, p.z, near)) } catch (_) { /* next tick retries */ }
+    fb.walkGoal = null
   } else if (Date.now() - (fb.walkSince || 0) > WALK_MS) {
     // h0lo.58: a walk that ended short of range (goal "reached" off by a step) never idles the step
     fb.walkKey = null
     return 'stuck'
+  }
+  // A flee reflex can replace the goal while the farm leg is suspended.
+  if (!fb.walkGoal || bot.pathfinder?.goal !== fb.walkGoal) {
+    try {
+      const goal = new goals.GoalNear(p.x, p.y, p.z, near)
+      bot.pathfinder.setGoal(goal)
+      fb.walkGoal = goal
+    } catch (_) { /* next tick retries */ }
   }
   return true
 }

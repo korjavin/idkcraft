@@ -544,3 +544,20 @@ describe('pen breeding (qphv.9)', () => {
     assert.equal(quiet(() => assert.equal(pen.tick(bot, {}, fb0()), false)).some((l) => l.startsWith('pen breed')), false)
   })
 })
+
+it('resumes a displaced farm walk without renewing its timeout', () => {
+  const pf = { setGoal (goal) { this.goal = goal } }
+  const bot = { entity: { position: new Vec3(50, 64, 0) }, pathfinder: pf }
+  const fb = {}
+  const walk = () => pen.walk(bot, fb, 'farm-field', SITE, 4)
+  assert.equal(walk(), true)
+  const field = pf.goal
+  walk()
+  assert.equal(pf.goal, field)
+  now += 10000
+  pf.goal = { escape: true }
+  assert.equal(walk(), true)
+  assert.deepEqual(pf.goal, field)
+  now += 51000
+  assert.equal(walk(), 'stuck')
+})
