@@ -240,6 +240,15 @@ async function tick(bot, ctx) {
     enqueue(column)
     return true
   }
+  // A peer or a fall can clear a queued top before we get within dig
+  // reach. Drop that snapshot now or every noPath re-arms a tower to air.
+  function gone(p) {
+    if (job.build === String(p)) endBuild(ctx, job, 'fail:target-gone')
+    release(bot, ctx, job)
+    job.deadline = null
+    job.queue = job.queue.filter(q => !q.position.equals(p))
+    if (!rescan(p)) return finish('unknown-block')
+  }
   function skip(p, why = 'skipped') {
     if (job.build === String(p)) endBuild(ctx, job, 'fail:unreachable')
     job.skip.add(String(p))
@@ -406,7 +415,10 @@ async function tick(bot, ctx) {
         }
       }
     }
-    if (job.build && air(bot.blockAt(at(job.build)))) endBuild(ctx, job, 'ok') // dug by a peer or a fall
+    if (job.build) {
+      const p = at(job.build)
+      if (air(bot.blockAt(p))) return gone(p)
+    }
     const under = bot.entity.position.floored().offset(0, -1, 0)
     const foot = bot.blockAt(under)
     // In reach first, highest first: a top, else the highest block under a
@@ -418,6 +430,7 @@ async function tick(bot, ctx) {
     if (!target) return
     const p = target.position
     if (!near(p)) {
+      if (air(bot.blockAt(p))) return gone(p)
       if (!move(p)) return unreachable(p, items)
     }
     release(bot, ctx, job)
