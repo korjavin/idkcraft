@@ -4377,6 +4377,15 @@ function far(bot, ctx, st, c, reach, now) {
     }
     return false
   }
+  // A nearby hostile can veto the surface walk. Don't keep issuing repair
+  // goals from below the floor while waiting for a safe opportunity.
+  if (ctx.castleGoalIdx === c.idx && coveredRepair(bot, ctx, st)) {
+    bot.pathfinder.setGoal(null)
+    ctx.castleGoalIdx = -1
+    ctx.castleRepairYieldUntil = now + BACKOFF_BASE_MS
+    stepFailed(ctx, 'castle-surface-route')
+    return true
+  }
   if (ctx.castleFar && ctx.castleFar.idx !== c.idx) dropPillar(bot, ctx, ctx.castleFar) // cell replaced mid-climb
   const f = ctx.castleFar && ctx.castleFar.idx === c.idx
     ? ctx.castleFar
@@ -4907,6 +4916,25 @@ function deferTrap(bot, ctx, c) {
   // Owned as the castle goal so approach() does not read it as borrowed and walk back in.
   if (exit.x != null && bot.pathfinder) bot.pathfinder.setGoal(ctx.castleGoal = new goals.GoalBlock(exit.x, exit.y, exit.z))
   return true
+}
+
+// A noPath to a distant placement from a tunnel says nothing about the
+// target. Only diagnose a private adopted repair under loaded natural cover.
+function coveredRepair(bot, ctx, st) {
+  const goal = ctx.castleGoal
+  if (process.env.BOT_BODY !== 'baritone' || ctx.paused || !ctx.work || !st?.adopted || st.fleetProject ||
+      st.phase !== 'complete' || st.parked || !st.site ||
+      ctx.step !== 'castle' || ctx.stepStatus !== 'running' || ctx.lastPathStatus !== 'noPath' ||
+      !(goal instanceof goals.GoalPlaceBlock) || bot.pathfinder?.goal !== goal ||
+      goal.pos.y < st.site.y || reachable(bot, goal.pos) || !nearSite(bot, st)) return false
+  const p = bodyPos(bot)
+  if (Math.floor(p.y) > st.site.y - 5) return false
+  for (let dy = 2; dy <= 5; dy++) {
+    const b = blockAtXYZ(bot, Math.floor(p.x), Math.floor(p.y) + dy, Math.floor(p.z))
+    if (!b) return false
+    if (b.boundingBox === 'block' && NATURAL_SOLID.has(b.name)) return true
+  }
+  return false
 }
 
 function reachable(bot, c, bp = bodyPos(bot)) {
@@ -7317,6 +7345,7 @@ module.exports.siteLoaded = siteLoaded
 module.exports.manualTidy = manualTidy
 module.exports.tidyDue = tidyDue
 module.exports.nearSite = nearSite
+module.exports.coveredRepair = coveredRepair
 module.exports.tidyMs = tidyMs
 module.exports.siteDist = siteDist
 // Castle unreachable / strike tracking (qxql.17)
