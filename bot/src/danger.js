@@ -548,6 +548,8 @@ function wideSpots(ctx, t, feet, goal) {
     // cannot-reach-home all night; shrunk, a doorstep goal reads lim 0.
     out.push({ x: s.x, z: s.z, lim: Math.min(r, ring(s, feet), ring(s, goal)) })
   }
+  const c = ctx?.fleetCreeper
+  if (c?.until > t) out.push({ x: c.x, z: c.z, lim: Math.min(c.radius, ring(c, feet), ring(c, goal)) })
   const state = clusters.get(ctx)
   if (state?.areas.length && (!state.safety || state.bot.pathfinder?.goal?.hostileClusterExit) && autonomousWork(ctx)) {
     for (const s of state.areas) {
