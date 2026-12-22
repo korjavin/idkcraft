@@ -3,7 +3,7 @@
 const Vec3 = require('vec3')
 const castle = require('./castle')
 const litter = require('./litter')
-const scars = require('./scars')
+const reserved = require('./quarry-reserved')
 const { fullBlock } = require('./block-shape')
 const { cellOccupiedByPlayer, cellOccupiedByMob } = require('./cell-occupancy')
 
@@ -21,7 +21,7 @@ function refusal(bot, ctx, cell) {
   const dim = bot.game?.dimension
   if (!dim || y >= grade || y < grade - 4 || !castle.apronOf(ctx.castle, cell) ||
       castle.anyCastle(ctx, c => castle.inFootprint(c, { x, y: c.site.y, z })) ||
-      scars.reserved(ctx, cell)) return 'site'
+      reserved(ctx, cell)) return 'site'
   const floor = bot.blockAt(new Vec3(x, y - 1, z))
   if (!fullBlock(floor) || !(ground.has(floor.name) || floor.name === 'cobblestone')) return 'support'
   const open = p => bot.blockAt(p)?.name === 'air' &&

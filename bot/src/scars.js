@@ -22,7 +22,7 @@ const SKY_SCAN = 64
 const BLAST_N = 6
 const BLAST_R = 5
 const BLAST_MS = 250
-const RESERVE_R = 2 // around the saved quarry entrance column
+const reserved = require('./quarry-reserved')
 
 const key = (p) => `${p.x},${p.y},${p.z}`
 const isAir = (b) => !b || /^(air|cave_air|void_air)$/.test(b.name) // water/torches occupy the cell
@@ -118,14 +118,6 @@ function install(bot, ctx) {
   // First in line: trackPlaced/litter drop their own-scaffold keys on the same update.
   if (typeof bot.prependListener === 'function') bot.prependListener('blockUpdate', fn)
   else bot.on('blockUpdate', fn)
-}
-
-// The active quarry trail/entrance stays open while the run owns it.
-function reserved(ctx, e) {
-  const entry = ctx.castle && ctx.castle.quarryEntrance
-  if (entry && Math.abs(e.x - entry.x) <= RESERVE_R && Math.abs(e.z - entry.z) <= RESERVE_R) return true
-  const trail = ctx.castleFetch && ctx.castleFetch.quarryTrip && ctx.castleFetch.quarryTrip.trail
-  return Array.isArray(trail) && trail.some((c) => c && Math.abs(c.x - e.x) <= 1 && Math.abs(c.z - e.z) <= 1)
 }
 
 // Entries a heal step may fill now, nearest first.
