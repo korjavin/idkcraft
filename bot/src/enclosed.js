@@ -27,6 +27,7 @@ const WINDOW_MS = 60000
 const DISTINCT = 3
 const MOVED = 3
 const EPISODE_MS = 180000
+const FLAT_STALL_MS = 10000
 const LAYERS = 2 // own-build cell pairs tunnelled per direction
 const DOWN_MAX = 48 // floor cells one descent may dig
 const FALL_SCAN = 64 // landing search depth (void/lava = no descent)
@@ -344,7 +345,22 @@ function run(bot, ctx, s, feet, now) {
     ep.mode = 'down'
     return true
   }
+  // Flat workers can straddle the hole they just opened or stall walking
+  // off a pillar. Hand back to ordinary recovery without trying another cut.
+  const flat = ctx.flat && !ctx.flat.parked && !ctx.paused && !ctx.bring && !ctx.lead && !ctx.comehome && !ctx.gocastle
+  const stalled = () => {
+    if (!flat || bot.entity.onGround === false) return false
+    const a = ep.wait
+    if (!a || a.x !== feet.x || a.y !== feet.y || a.z !== feet.z || a.dug !== ep.cells.length) {
+      ep.wait = { ...feet, dug: ep.cells.length, since: now }
+      return false
+    }
+    if (now - a.since < FLAT_STALL_MS) return false
+    ctx.enclosedUntil = 0 // stop granting own-build digs and allow sidesteps again
+    return true
+  }
   const walk = (x, y, z) => {
+    if (stalled()) return finish('stalled-walk')
     const g = bot.pathfinder && bot.pathfinder.goal
     if (g && g === ep.goal && g.x === x && g.y === y && g.z === z) return true
     if (bot.pathfinder) { ep.goal = new goals.GoalBlock(x, y, z); bot.pathfinder.setGoal(ep.goal) }
@@ -360,7 +376,14 @@ function run(bot, ctx, s, feet, now) {
   if (now - ep.start > EPISODE_MS) return finish('timeout')
   if (ep.digging) return true
   if (ep.collect && collect(bot, ep, feet, walk)) return true
-  if (ep.mode === 'down') return runDown(bot, ctx, ep, feet, finish)
+  if (ep.mode === 'down') {
+    const hole = ep.cells.at(-1)
+    // Require a descent before another cut, even if the worker edged onto the rim.
+    if (flat && ep.downDigs && hole && feet.y > hole.y) {
+      return stalled() ? finish('stalled-drop') : true
+    }
+    return runDown(bot, ctx, ep, feet, finish)
+  }
   if (ep.up) { if (ep.failed) { ep.failed = false; ep.up = null } else return runUp(bot, ctx, ep, feet, walk, finish, fail) }
   if (ep.failed) { ep.failed = false; return nextDir('dig-error') }
   if (!ep.dirs.length) return fail('refused:no-door')
