@@ -81,6 +81,8 @@ function onBlockUpdate(bot, ctx, oldB, newB, now = Date.now()) {
     return
   }
   if (!newB || !isAir(oldB)) return
+  const fill = ctx.apronFill
+  if (fill && fill.dim === dim && fill.name === newB.name && key(fill) === k) return
   if (ctx.deforest?.walk && !ctx.deforest.paused && !ctx.recovery && !ctx.retreat) return // requires confirmed placements, never proximity guesses
   const lighthouse = !ctx.unstickRestore && ctx.step === 'castle' && castle.isLighthouse(ctx.castle?.blueprintVersion)
   const attempt = ctx.towerPlacement

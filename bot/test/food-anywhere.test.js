@@ -97,6 +97,15 @@ it('rotten flesh: a known chest with bread wins, flesh stays in the pack', async
     const ctx = { home: { site: { x: 0, y: 64, z: 0 } }, gear: { saidNeed: 'want-logs' }, stepStatus: 'running', chests: [{ x: 60, y: 64, z: 0 }] }
     assert.equal(eatReflex(bot, ctx, null), false, 'an unread chest still hopes for real food')
     assert.equal((await goal.decide(bot, ctx)).action, 'foodRecovery')
+    const { mealFor } = require('../src/reflexes')
+    const meal = () => mealFor(bot, ctx, bot.inventory.items())
+    ctx.foodRecoveryRetryAt = Date.now() + 900000
+    ctx.foodRecoveryFails = 1
+    assert.equal(meal(), null, 'try another chest after the first failure')
+    ctx.foodRecoveryFails = 2
+    assert.equal(meal().name, 'rotten_flesh', 'repeated failed trips cannot prevent emergency eating')
+    ctx.foodRecoveryRetryAt = 0
+    assert.equal(meal(), null, 'the chest wins again once recovery resumes')
   } finally {
     await bot.stop()
     if (prev === undefined) delete process.env.BOT_BODY

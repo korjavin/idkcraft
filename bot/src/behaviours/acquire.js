@@ -15,7 +15,7 @@ const { Vec3 } = require('vec3')
 const { goals } = require('mineflayer-pathfinder')
 const S = require('../sources')
 const unreachable = require('../unreachable')
-const { BUILT_ONLY, structureOwner, protectedReason, NATURAL_SOLID } = require('./util')
+const { BUILT_ONLY, structureOwner, protectedReason, NATURAL_SOLID, clearGoal } = require('./util')
 
 const MINE_RADIUS = 64
 const DIG_REACH = 4.5
@@ -155,7 +155,10 @@ function acquire(bot, ctx, item, n, path = [], alts = [item], construction = fal
   // A bring's acquire phase already ran its own chest rung (pickChest/bankForBring).
   // A full pack goes to capacity banking first (non-construction keeps its pack-full path).
   if (chests && !(ctx.bring && ctx.bring.phase === 'acquire') && (construction || room(bot) > 0) && typeof bot.openChest === 'function' && (construction || !require('./packroom').slotReserved(bot, ctx))) {
-    const chest = fromChest(bot, ctx, alts, n, { construction, singleVariant: one })
+    // A field cell can be loaded while the builder is still near home.
+    // Prefer nearby stock or a funded recipe before walking back for the ring.
+    const farmRing = construction && ctx.step === 'farmbuild' && !path.length && (item === 'oak_fence' || item === 'oak_fence_gate')
+    const chest = fromChest(bot, ctx, alts, n, { construction, singleVariant: one, farmRing })
     if (chest !== 'none') return chest
   }
   const reg = S.regOf(bot)
@@ -304,6 +307,22 @@ function acquire(bot, ctx, item, n, path = [], alts = [item], construction = fal
   return `failed:no-source-${item}`
 }
 
+// Keep both planning and execution on a reachable or locally placed table.
+// A full ring can exceed the pack even when the next recipe is affordable.
+function craftFarmRing(bot, ctx, names, count, search) {
+  const craftany = require('./craftany')
+  const prev = ctx.craftanyLocal
+  ctx.craftanyLocal = true
+  try {
+    for (const n of count > 1 ? [count, 1] : [1]) {
+      const plan = craftany.planCraft(bot, ctx, names, n, { recoverTable: true })
+      if (!plan.ok) continue
+      if (search.goal && bot.pathfinder?.goal === search.goal) clearGoal(bot, ctx)
+      return craftBuildMaterial(craftany, bot, ctx, plan.target, n)
+    }
+  } finally { ctx.craftanyLocal = prev }
+}
+
 function craftBuildMaterial(craftany, bot, ctx, item, count) {
   const r = craftany(bot, ctx, item, count, { recoverTable: true })
   return r === 'running' || r.done ? 'running' : `failed:craft-${item}`
@@ -396,8 +415,9 @@ function fillTick(bot, ctx, a, item, up) {
 // caller goes on to acquire). One open per chest per need.
 const CHEST_REACH = 3.5
 const BUILD_CHEST_RADIUS = 64
+const FARM_CHEST_RADIUS = 8
 const BUILD_CHEST_RETRY_MS = 60000
-function fromChest(bot, ctx, names, n, { construction = false, singleVariant = false } = {}) {
+function fromChest(bot, ctx, names, n, { construction = false, singleVariant = false, farmRing = false } = {}) {
   const counts = names.map((i) => have(bot, i))
   const held = singleVariant ? Math.max(0, ...counts) : counts.reduce((t, v) => t + v, 0)
   if (held >= n) return 'done'
@@ -416,17 +436,23 @@ function fromChest(bot, ctx, names, n, { construction = false, singleVariant = f
   }
   if (c.busy) return 'running'
   const stock = require('./stockpile')
-  if (!c.pos) {
-    const pick = require('./bring').pickChest(bot, ctx, {
-      wants: (x) => names.includes(x), chestSeen: c.seen,
-      maxChestDistance: construction ? BUILD_CHEST_RADIUS : undefined,
-    })
-    if (!pick) return 'none'
-    c.pos = pick.pos
-    c.best = Infinity
-    c.waits = 0
-  }
   const p = bot.entity && bot.entity.position
+  if (!c.pos || (farmRing && p && Math.hypot(p.x - c.pos.x, p.y - c.pos.y, p.z - c.pos.z) > FARM_CHEST_RADIUS)) {
+    const pick = maxChestDistance => require('./bring').pickChest(bot, ctx, {
+      wants: (x) => names.includes(x), chestSeen: c.seen, maxChestDistance,
+    })
+    let next = farmRing && pick(FARM_CHEST_RADIUS)
+    if (!next && farmRing && craftFarmRing(bot, ctx, names, n - held, c) === 'running') return 'running'
+    if (!next && !c.pos) next = pick(construction ? BUILD_CHEST_RADIUS : undefined)
+    if (!next && !c.pos) return 'none'
+    if (next) {
+      if (c.goal && bot.pathfinder?.goal === c.goal) clearGoal(bot, ctx)
+      c.pos = next.pos
+      c.goal = null
+      c.best = Infinity
+      c.waits = 0
+    }
+  }
   if (!p) return 'running'
   const at = c.pos
   const k = stock.chestKeyOf(at)

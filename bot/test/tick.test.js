@@ -136,6 +136,37 @@ describe('hostile cluster work hold', () => {
     id, name: 'skeleton', position: pos(x + 7, 64, id), isValid: true,
   }]))
 
+  it('eats carried emergency food while a hostile cluster blocks a remembered chest', async (t) => {
+    const bot = mockBot()
+    const ticker = createTicker({ bot, brain: mockBrain({ action: 'idle', source: 'test' }), autonomous: true })
+    t.after(() => ticker.destroy())
+    ticker.work()
+    const ctx = bot._tickerCtx
+    ctx.adoptDone = true
+    ctx.chests = [{ x: 10, y: 64, z: 0 }]
+    bot.time = { timeOfDay: 6000 }
+    bot.health = 1
+    bot.food = 17
+    const items = [{ name: 'rotten_flesh', count: 26 }]
+    bot.inventory = { items: () => items }
+    bot.consume = async () => { bot.food = 20 }
+    const { mealFor, eatReflex } = require('../src/reflexes')
+    assert.equal(mealFor(bot, ctx, items), null, 'try the chest when work is possible')
+    bot.entities = cluster(4)
+    await ticker.tick()
+    assert.ok(danger.clusterAt(ctx, bot.entity.position))
+    assert.equal(bot.food, 20)
+    assert.equal(bot.pathfinder.goal, null)
+    bot.food = 12
+    assert.equal(mealFor(bot, ctx, [...items, { name: 'potato' }]).name, 'potato')
+    assert.equal(eatReflex(bot, ctx, { hostile: bot.entities[1], hostile_distance: 1 }), false)
+    bot.health = 10
+    assert.equal(mealFor(bot, ctx, items), null, 'healthy bots still avoid flesh')
+    bot.health = 2
+    bot.entity.position = pos(40, 64, 0)
+    assert.equal(mealFor(bot, ctx, items), null, 'outside the hold the chest wins again')
+  })
+
   it('first clustered death cancels work and prevents a return even with no mobs visible after respawn', async (t) => {
     let clock = Date.now()
     t.mock.method(Date, 'now', () => clock)
