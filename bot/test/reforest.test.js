@@ -810,6 +810,39 @@ async function driveGrove(bot, ctx, maxTicks = 600) {
   settleGrove(bot)
 }
 
+describe('ordered reforest', () => {
+  function orderedCtx() {
+    return plantCtx({ llmOrder: { explicit: true, steps: [{ step: 'reforest' }], i: 0 } })
+  }
+
+  it('plants banked saplings before walking to leaves', async () => {
+    const bot = groveBot({ leaves: [{ x: 11, y: 66, z: 0 }], items: [{ name: 'oak_sapling', count: 2 }] })
+    const ctx = orderedCtx()
+    reforest(bot, ctx)
+    assert.equal(ctx.reforest.phase, 'plant-pick')
+    await drivePlant(bot, ctx)
+    assert.equal(bot.placeCalls, 2)
+    assert.equal(ctx.stepStatus, 'done')
+  })
+
+  it('reports unavailable soil when the bot already has saplings', async () => {
+    const bot = plantBot({ names: {}, items: [{ name: 'oak_sapling', count: 2 }] })
+    const ctx = orderedCtx()
+    await drivePlant(bot, ctx)
+    assert.equal(ctx.stepStatus, 'failed:no-plant-site')
+    assert.equal(bot.placeCalls, 0)
+  })
+
+  it('reports a full leaf batch without sapling drops as unplanted', async () => {
+    const leaves = Array.from({ length: reforest.REFOREST_MAX_LEAVES }, (_, i) => ({ x: i + 2, y: 64, z: 0 }))
+    const bot = groveBot({ leaves })
+    bot.dig = async block => { bot.names[`${block.position.x},64,0`] = 'air' }
+    const ctx = orderedCtx()
+    await driveGrove(bot, ctx)
+    assert.equal(ctx.stepStatus, 'failed:no-saplings')
+  })
+})
+
 describe('reforest beat-then-plant', () => {
   it('beats the grove dry, then plants the vacuumed drops', async () => {
     const lines = []
