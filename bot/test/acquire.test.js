@@ -314,18 +314,113 @@ describe('construction material recovery', () => {
     return { bot, blocks, crafts, mines }
   }
 
+  it('a fresh peer chest supplies an iron hoe past unknown, stale, failed and locally empty chests', async t => {
+    const Vec3 = require('vec3')
+    const stock = require('../src/behaviours/stockpile')
+    const { bot, crafts } = fixture(t, {})
+    bot.openChest = async () => {}
+    const take = t.mock.method(stock, 'withdrawAnyFromChest', async () => ({ got: 1 }))
+    const farm = { kind: 'farm', site: { x: 0, y: 64, z: 0 } }
+    const ctx = { step: 'farmbuild', home: { chest: new Vec3(6, 64, 0) }, chests: [
+      { x: 10, y: 64, z: 0, at: Date.now() - stock.CHEST_STALE_MS, contents: { wooden_hoe: 1 } },
+      { x: 12, y: 64, z: 0, failAt: Date.now() },
+      { x: 15, y: 64, z: 0, contents: {}, at: Date.now() },
+    ], peerChestsAt: Date.now(), peerChests: require('../src/memory').chestSpotsOf([
+      { x: 12, y: 64, z: 0, at: Date.now(), contents: { stone_hoe: 1 } },
+      { x: 15, y: 64, z: 0, at: Date.now(), contents: { stone_hoe: 1 } },
+      { x: 32, y: 64, z: 0, at: Date.now(), contents: { iron_hoe: 1 } },
+    ]) }
+    const fetch = () => tick.acquireCellMaterial(bot, ctx, farm, { kind: 'farmland' })
+    assert.equal(fetch(), 'running')
+    assert.equal(bot.pathfinder.goal.x, 32)
+    bot.entity.position = new Vec3(31, 64, 0)
+    fetch()
+    await settle()
+    assert.ok(take.mock.calls[0].arguments[2].includes('iron_hoe'))
+    assert.equal(take.mock.calls[0].arguments[3], 1)
+    assert.deepEqual(crafts, [])
+  })
+
+  it('farm hoe ingredients skip unknown storage, while ordinary construction keeps its home preference', t => {
+    const { bot } = fixture(t, {})
+    bot.openChest = async () => {}
+    const ctx = { step: 'farmbuild', home: { chest: { x: 30, y: 64, z: 0 } },
+      chests: [{ x: 42, y: 64, z: 0, at: Date.now(), contents: { stick: 2 } }] }
+    const fetch = () => tick.acquire(bot, ctx, 'stick', 2, ['wooden_hoe'], ['stick'], true)
+    assert.equal(fetch(), 'running')
+    assert.equal(bot.pathfinder.goal.x, 42)
+    ctx.step = 'build'
+    assert.equal(fetch(), 'running')
+    assert.equal(bot.pathfinder.goal.x, 30)
+  })
+
+  for (const outcome of ['tree', 'removed crown']) {
+    it('walks toward an unloaded remembered log and checks the live tree before cutting: ' + outcome, async t => {
+      const Vec3 = require('vec3')
+      const { bot, blocks } = fixture(t, {})
+      const pos = new Vec3(90, 64, 0)
+      const ctx = { step: 'farmbuild', resources: { items: new Map([[1, { ...pos, name: 'oak_log' }]]) } }
+      const read = bot.blockAt
+      let loaded = false
+      bot.blockAt = p => p.x === 90 && !loaded ? null : read(p)
+      const dig = t.mock.fn(async () => {})
+      bot.dig = dig
+      const fetch = () => tick.acquire(bot, ctx, 'oak_log', 1, ['wooden_hoe', 'oak_planks'], ['oak_log'], true)
+      fetch()
+      assert.equal(bot.pathfinder.goal.x, 90)
+      bot.entity.position = new Vec3(88, 64, 0)
+      fetch()
+      assert.equal(dig.mock.callCount(), 0)
+      loaded = true
+      blocks.set('90,64,0', 'oak_log')
+      blocks.set('90,65,0', 'oak_log')
+      blocks.set('90,66,0', 'oak_leaves')
+      fetch()
+      if (outcome === 'removed crown') blocks.delete('90,66,0')
+      await settle()
+      assert.equal(dig.mock.callCount(), outcome === 'tree' ? 1 : 0)
+    })
+  }
+
   it('one plank plus one cobble cannot fund either hoe, so the wooden recipe obtains wood', async t => {
     const pack = { oak_planks: 1, cobblestone: 1, stick: 2 }
     const { bot, blocks, mines } = fixture(t, pack)
-    bot.openChest = async () => assert.fail('no chest')
+    const Vec3 = require('vec3')
+    bot.openChest = async () => assert.fail('unknown chest')
+    // An isolated player log is closer than the tree.
+    blocks.set('1,64,0', 'oak_log')
+    blocks.set('3,64,0', 'oak_log')
+    blocks.set('3,65,0', 'oak_log')
+    blocks.set('3,66,0', 'oak_leaves')
+    bot.registry.blocksByName = { oak_log: { id: 1 } }
+    bot.findBlocks = () => [new Vec3(1, 64, 0), new Vec3(3, 64, 0), new Vec3(3, 65, 0)]
+    const dug = []
+    bot.dig = async b => { dug.push(b.position.x); blocks.delete(b.position.toArray().join(',')) }
     blocks.set('2,64,0', 'crafting_table')
-    const ctx = { step: 'farmbuild', claimedTable: { x: 2, y: 64, z: 0 } }
+    const ctx = { step: 'farmbuild', home: { chest: new Vec3(48, 64, 0) }, claimedTable: { x: 2, y: 64, z: 0 } }
     const farm = { kind: 'farm', site: { x: 0, y: 64, z: 0 } }
+    // A previous walk also pointed at the isolated log. Revalidate it.
+    ctx.acquire = { hand: { t: { x: 1, y: 64, z: 0 } } }
+    const loot = require('../src/loot')
+    tick.acquireCellMaterial(bot, ctx, farm, { kind: 'farmland' })
+    await settle()
+    assert.equal(loot.tick(bot, ctx), false) // drop has not appeared
+    tick.acquireCellMaterial(bot, ctx, farm, { kind: 'farmland' })
+    await settle()
+    assert.deepEqual(dug, [3])
+    bot.entities = [{ id: 8, name: 'item', item: 'oak_log', position: new Vec3(3.5, 64, 0.5) }]
+    assert.equal(loot.tick(bot, ctx), true)
+    assert.equal(bot.pathfinder.goal.x, 3)
+    bot.entity.position = bot.entities[0].position
+    bot.entities = []
+    pack.oak_log = 1
+    assert.equal(loot.tick(bot, ctx), false)
     for (let i = 0; i < 10 && !pack.wooden_hoe; i++) {
       tick.acquireCellMaterial(bot, ctx, farm, { kind: 'farmland' })
       await settle()
     }
-    assert.deepEqual(mines, [{ blockNames: ['oak_log'], n: 1 }])
+    assert.deepEqual(dug, [3])
+    assert.deepEqual(mines, [])
     assert.equal(pack.wooden_hoe, 1)
     assert.equal(pack.cobblestone, 1)
   })

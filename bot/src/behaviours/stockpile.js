@@ -1184,8 +1184,7 @@ function refreshPeerChests(bot, ctx, now) {
     try { mem = require('../memory') } catch (_) { mem = null }
     const window = (mem && mem.SAVE_MIN_MS) || 45000
     if (Array.isArray(ctx.peerChests) && typeof ctx.peerChestsAt === 'number' && t - ctx.peerChestsAt < window) return ctx.peerChests
-    const out = []
-    const seen = new Set()
+    const sightings = new Map()
     const stock = new Map()
     const scope = bot && worldDimensionKey(bot)
     if (mem && bot) {
@@ -1209,14 +1208,18 @@ function refreshPeerChests(bot, ctx, now) {
             }
             for (const c of mem.chestSpotsOf(doc.chests)) {
               const k = chestKeyOf(c)
-              if (k === null || seen.has(k)) continue
-              seen.add(k)
-              out.push(c)
+              if (k === null) continue
+              // A sighting carries no stock evidence. A newer read,
+              // including an empty one, wins regardless of filename.
+              const prior = sightings.get(k)
+              if (c.at > 0 && c.at <= t && c.at > (prior?.at || 0)) sightings.set(k, c)
+              else if (!prior) sightings.set(k, c.at == null ? c : { x: c.x, y: c.y, z: c.z })
             }
           } catch (_) { /* half-written or foreign file: skip */ }
         }
       } catch (_) { /* volume unreadable: no peers */ }
     }
+    const out = [...sightings.values()]
     ctx.peerChests = out
     ctx.peerChestsAt = t
     legacyFoodReads.set(ctx, { scope, stock })

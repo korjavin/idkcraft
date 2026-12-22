@@ -387,6 +387,7 @@ describe('farmbuild step (qphv.1)', () => {
       bot.pathfinder.setGoal = goal => { bot.pathfinder.goal = goal }
       const farm = { ordered: true, site: { x: 0, y: 64, z: 0, prep: [] } }
       const ctx = { step: 'farmbuild', stepStatus: 'running', farmBuild: farm, home: { chest: new Vec3(220, 64, 0) } }
+      ctx.chests = [{ ...ctx.home.chest, contents: { wooden_hoe: 1 }, at: Date.now() }]
       let now = Date.now()
       t.mock.method(Date, 'now', () => now)
       const logs = await quiet(async () => {
