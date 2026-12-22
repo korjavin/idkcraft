@@ -91,3 +91,63 @@ for (const path of ['descent', 'walk-off', 'dig-in']) test(`${path} break error 
   tick()
   assert.equal(st.phaseLogged, 'pillar')
 })
+
+function farmDay(t) {
+  const { bot, ctx } = fixture(t)
+  ctx.work = true
+  ctx.castle = { phase: 'complete', fleetProject: 1, site: { x: -10, y: 64, z: -10 }, rot: 0, blueprintVersion: 2 }
+  ctx.farmBuild = { ordered: true }
+  bot.inventory.items = () => [{ name: 'oak_log', count: 64 }]
+  ctx.step = ''
+  const floor = { name: 'stone', boundingBox: 'block', shapes: [[0, 0, 0, 1, 1, 1]] }
+  const read = bot.blockAt
+  bot.blockAt = p => p.y === 63 ? { ...floor, position: p } : read(p)
+  bot.world = { raycast: (_eye, _dir, len) => len > 6 ? floor : null }
+  bot.entities.a = { id: 1, name: 'creeper', position: new Vec3(8.5, 61, 0.5) }
+  bot.entities.b = { id: 2, name: 'zombie', position: new Vec3(11.5, 57, 0.5) }
+  return { bot, ctx, floor }
+}
+
+test('daytime farm work continues over covered mobs but a mixed group still sends the bot home', async t => {
+  const { bot, ctx } = farmDay(t)
+  assert.equal((await goal.decide(bot, ctx)).action, 'farmbuild')
+  bot.entities.c = { name: 'skeleton', position: new Vec3(12, 64, 0) }
+  assert.equal((await goal.decide(bot, ctx)).action, 'gohome')
+})
+
+test('farm cover releases only the owned flee and checks the next creeper in the expanded band', t => {
+  const { bot, ctx } = farmDay(t)
+  const { fleeReflex } = require('../src/reflexes')
+  ctx.lastHurtAt = Date.now()
+  assert.ok(fleeReflex(bot, ctx))
+  assert.ok(bot.pathfinder.goal)
+  delete ctx.lastHurtAt
+  assert.equal(fleeReflex(bot, ctx), false)
+  assert.equal(bot.pathfinder.goal, null)
+  bot.entities.c = { id: 3, name: 'creeper', position: new Vec3(9.5, 64, 0.5) }
+  assert.ok(fleeReflex(bot, ctx, { _snap: {}, _creeper: bot.entities.a }))
+  assert.equal(ctx.fleeTargetId, 3)
+  delete bot.entities.c
+  const other = bot.pathfinder.goal = {}
+  assert.equal(fleeReflex(bot, ctx), false)
+  assert.equal(bot.pathfinder.goal, other)
+})
+
+test('farm cover requires healthy daylight, complete evidence and distance beyond the immediate band', async t => {
+  const { bot, ctx, floor } = farmDay(t)
+  const { fleeReflex } = require('../src/reflexes')
+  for (const change of [
+    () => { bot.health = 11 },
+    () => { bot.health = 20; bot.entity.onGround = false },
+    () => { bot.entity.onGround = true; ctx.farmBuild.built = true },
+    () => { ctx.farmBuild.built = false; bot.time.timeOfDay = 13000 },
+    () => { bot.time.timeOfDay = 5000; bot.entities.a.position.x = 5.5 },
+    () => { bot.entities.a.position.x = 8.5; floor.shapes = [] },
+    () => { floor.shapes = [[0, 0, 0, 1, 1, 1]]; bot.world.raycast = () => null },
+    () => { bot.world.raycast = () => { throw new Error('unknown') } },
+  ]) {
+    change()
+    assert.ok(fleeReflex(bot, ctx))
+  }
+  assert.equal((await goal.decide(bot, ctx)).action, 'gohome')
+})
