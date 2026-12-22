@@ -3,6 +3,7 @@
 const { goals } = require('mineflayer-pathfinder')
 const Vec3 = require('vec3')
 const litter = require('../litter')
+const fleet = require('../fleet-castle')
 const { solidBelow, clearGoal, issueGoal, denyReason, isOwnPlaced, isTreeLog, say, structureOwner, inHouseFootprint, BUILT_ONLY } = require('./util')
 const { withChest, INTERACT_REACH } = require('./packroom')
 const reach = require('../reach')
@@ -17,6 +18,7 @@ const WALK_MS = 20000
 const PICKUP_MS = 12000
 const STANCE_MS = 8000
 const SWEEP_MS = 8000
+const SWEEP_INTERVAL_MS = 20000
 const PROGRESS_MS = 60000
 const PILLAR_PLANKS = 8
 const PLACE_ATTEMPTS = 4
@@ -232,6 +234,7 @@ function scaffold(bot, ctx, job, on, pos) {
     for (const [m, id] of job.scaffold) { const i = m.scafoldingBlocks.indexOf(id); if (i >= 0) m.scafoldingBlocks.splice(i, 1) }
     job.scaffold = []
     if (job.reachAt) { reach.done(ctx, job.reachAt, job.reachResult || 'fail:deforest-left'); job.reachAt = null; job.reachResult = null }
+    job.endPillar?.()
     return
   }
   const sets = [...new Set([ctx.movements, bot.pathfinder?.movements].filter(m => Array.isArray(m?.scafoldingBlocks)))]
@@ -266,6 +269,7 @@ function watchSupports(bot, ctx, job) {
     const pos = block.position
     const name = block.name
     const column = bot.world?.getColumnAt?.(pos)
+    if (!job.supports.has(key(pos))) job.supportsPlaced = (job.supportsPlaced || 0) + 1
     job.supports.set(key(pos), { pos, name, dimension: bot.game?.dimension, column: column && new WeakRef(column), tries: 0 })
     ledger.set(key(pos), job.supports.get(key(pos)))
     litter.markOwn(ctx, key(pos), name)
@@ -287,6 +291,16 @@ function occupied(bot, pos) {
     return Math.abs(p.x - pos.x - 0.5) < width && Math.abs(p.z - pos.z - 0.5) < width &&
       p.y >= pos.y && p.y <= pos.y + 2
   })
+}
+
+// Canopy walks can leave a player or the bot standing on the next leaf.
+function leafSafe(bot, ctx, job, b) {
+  const p = b?.position
+  const feet = bot.entity.position
+  return p && b.name.endsWith('_leaves') && wild(b) && !isOwnPlaced(ctx, b) &&
+    p.x >= job.bounds.minX && p.x <= job.bounds.maxX && p.z >= job.bounds.minZ && p.z <= job.bounds.maxZ &&
+    !(Math.abs(feet.x - p.x - 0.5) < 0.8 && Math.abs(feet.z - p.z - 0.5) < 0.8 && feet.y >= p.y + 1) &&
+    !occupied(bot, p) && !denyReason(bot, b, ctx) && bot.canDigBlock(b)
 }
 
 // Descend one cell per observed landing. Never tunnel through a capped
@@ -356,10 +370,16 @@ function tidySupports(bot, ctx, job, now) {
   return false
 }
 
+function reportSupports(job) {
+  if (!job.supports || !job.debris) return
+  console.log(`deforest supports placed=${job.supportsPlaced || 0} removed=${job.debris.length} remaining=${job.supports.size}`)
+}
+
 function cancel(bot, ctx) {
   if (!ctx?.deforest) return
   scaffold(bot, ctx, ctx.deforest, false)
   ctx.deforest.unwatch?.()
+  reportSupports(ctx.deforest)
   ctx.deforest = null
   if (ctx.lastGoalKey?.startsWith('deforest:')) clearGoal(bot, ctx)
   if (ctx.deforestFlight === 'dig' && bot.targetDigBlock) bot.stopDigging?.()
@@ -374,7 +394,7 @@ function pause(ctx) {
 
 function finish(bot, ctx, job, now) {
   if (tidySupports(bot, ctx, job, now)) { job.finishing = true; return }
-  if (sweepDrops(bot, ctx, job, now)) { job.finishing = true; return }
+  if (sweepDrops(bot, ctx, job, now, false, true)) { job.finishing = true; return }
   if (ctx.lastGoalKey?.startsWith('deforest:')) clearGoal(bot, ctx)
   const supports = job.supports?.size || 0
   const unverified = bot.supportsNativePlacement === false && job.walk
@@ -404,10 +424,21 @@ function walk(bot, ctx, job, p, range, key, now, goal = new goals.GoalNear(p.x, 
   if (dist < job.walk.dist - 0.5) job.walk = { key, dist, at: now }
   if (now - job.walk.at >= ms) return false
   if (ctx.lastGoalKey !== key || !bot.pathfinder.goal) {
-    if (/^deforest:(item|tidy|pickup):/.test(key)) {
+    const pillar = key.startsWith('deforest:pillar:')
+    if (pillar) {
+      // Cancel the old no-edit path before granting placement to this one.
+      clearGoal(bot, ctx)
+      job.pillarGoal = goal
+      job.endPillar = () => {
+        job.pillarGoal = job.endPillar = null
+        if (bot.pathfinder.goal === goal) clearGoal(bot, ctx)
+        if (ctx.body?.owner === 'deforest') require('../body').claimBody(bot, ctx, 'deforest')
+      }
+    } else {
+      if (job.pillarGoal) scaffold(bot, ctx, job, false)
       goal.tidyWalk = true
-      require('../body').claimBody(bot, ctx, 'deforest', { noEditWalk: true })
     }
+    require('../body').claimBody(bot, ctx, 'deforest', pillar ? { pillarGoal: goal } : { noEditWalk: true })
     issueGoal(bot, ctx, goal, key, false)
   }
   return true
@@ -493,12 +524,37 @@ function surveyTick(bot, ctx, job, now) {
   if (ctx.lastGoalKey === key) clearGoal(bot, ctx)
 }
 
-function selectLog(bot, job) {
+function selectLog(bot, job, climbing) {
   const pos = bot.entity.position
-  // Nearest horizontal column first, bottom up so the crown stays intact.
-  job.logs.sort((a, b) => Math.hypot(a.pos.x - pos.x, a.pos.z - pos.z) -
-    Math.hypot(b.pos.x - pos.x, b.pos.z - pos.z) || a.pos.y - b.pos.y)
+  const last = job.felled.at(-1)
+  const size = fleet.role(bot) === 'member' ? fleet.roster().length : 0
+  const slot = size && fleet.memberIndex(bot)
+  // Same preference all the way up a column. A nearby unassigned tree
+  // still beats a long trip, and the last tree is open to everyone.
+  const score = ({ pos: p }) => {
+    const continuing = last && p.x === last.x && p.z === last.z
+    if (size && climbing && continuing) return -1
+    const dist = Math.hypot(p.x - pos.x, p.z - pos.z)
+    if (!size || continuing) return dist
+    const owner = ((p.x + 3 * p.z) % size + size) % size
+    return dist + (owner === slot ? 0 : 8)
+  }
+  job.logs.sort((a, b) => score(a) - score(b) || a.pos.y - b.pos.y)
   job.target = job.logs[0]
+}
+
+// Yield once per target to a higher fleet member already at the trunk.
+// Never suspend a live climb or prevent an ordinary in-reach cut.
+function peerClimbing(bot, t, feet, now) {
+  if (fleet.role(bot) !== 'member' || (t.peerUntil != null && now >= t.peerUntil)) return false
+  const p = t.pos
+  const above = fleet.roster().some(name => {
+    const q = bot.players?.[name]?.entity?.position
+    return name !== bot.username && q && q.y >= feet.y + 2 && Math.abs(q.y - p.y) <= 5 &&
+      Math.hypot(Math.floor(q.x) - p.x, Math.floor(q.z) - p.z) <= 2
+  })
+  if (above) t.peerUntil ??= now + WALK_MS
+  return above
 }
 
 function dropTick(bot, ctx, job, now, climbing) {
@@ -874,11 +930,9 @@ function tick(bot, ctx, now) {
     job.trimmed ??= new Set()
     for (const d of N26) {
       const p = last.offset(...d)
-      if (p.x < job.bounds.minX || p.x > job.bounds.maxX || p.z < job.bounds.minZ || p.z > job.bounds.maxZ ||
-          job.trimmed.has(key(p))) continue
+      if (job.trimmed.has(key(p))) continue
       const leaf = bot.blockAt(p)
-      if (!leaf?.name?.endsWith('_leaves') || !wild(leaf) || isOwnPlaced(ctx, leaf) ||
-          denyReason(bot, leaf, ctx) || !bot.canDigBlock(leaf)) continue
+      if (!leafSafe(bot, ctx, job, leaf)) continue
       job.trimmed.add(key(p))
       run(bot, ctx, job, 'dig', async active => {
         try { await bot.dig(leaf) } catch (_) { /* retry at the final sweep */ }
@@ -901,9 +955,15 @@ function tick(bot, ctx, now) {
   if (!job.logs.length) { surveyTick(bot, ctx, job, now); return }
   if (now - (job.progressAt ??= now) >= PROGRESS_MS) {
     job.progressAt = now
+    reportSupports(job)
     say(bot, `deforest: ${job.cut}/${job.cut + job.logs.length + job.deferred.length} logs`)
   }
-  if (!job.target) selectLog(bot, job)
+  // Check between trees/cuts, never interrupt a climb or a live log walk.
+  if (!job.target && last && !climbing && !job.supports.has(key(feet.offset(0, -1, 0))) &&
+      (job.sweepId != null || bot.entity.onGround !== false) && bot.inventory.emptySlotCount() >= 2 &&
+      job.cut + job.logs.length >= BATCH_LOGS && now >= (job.nextSweep || 0) &&
+      sweepDrops(bot, ctx, job, now, true)) return
+  if (!job.target) selectLog(bot, job, climbing)
   const t = job.target
   const { pos, name } = t
   const advance = () => {
@@ -952,6 +1012,10 @@ function tick(bot, ctx, now) {
     return
   }
   t.hold = false
+  if (t.rung === 'd' && !job.pillarGoal && !deny && block && peerClimbing(bot, t, feet, now)) {
+    if (ctx.lastGoalKey?.startsWith('deforest:')) clearGoal(bot, ctx)
+    return
+  }
   ladder(bot, ctx, job, t, block, deny, now, advance)
 }
 
@@ -989,7 +1053,21 @@ function standable(bot, p) {
 function ladder(bot, ctx, job, t, block, deny, now, advance) {
   const { pos } = t
   const rung = t.rung || 'a'
+  const native = process.env.BOT_BODY === 'baritone'
+  const feet = bot.entity.position.floored()
+  const high = native && pos.y - feet.y > 3
+  const nearby = Math.hypot(pos.x - feet.x, pos.z - feet.z) <= 2
+  // A no-place path to the top of a tree can fail without approaching it.
+  // Walk underneath first, including on return from a mid-climb bank.
+  if (high && !deny && !job.pillarGoal && (rung === 'a' || rung === 'd') && !nearby) {
+    t.approachUntil ??= now + WALK_MS
+    if (now < t.approachUntil && walk(bot, ctx, job, pos, 2, `deforest:base:${pos}`, now,
+      new goals.GoalNearXZ(pos.x, pos.z, 2))) return
+    nextRung(job, t, 'no-base')
+    return
+  }
   if (rung === 'a') {
+    if (high && nearby) { nextRung(job, t, 'above-reach'); return }
     // A refusal at this stance (below-feet trap, submerged) needs another stance, not a longer walk.
     if (deny || !walk(bot, ctx, job, pos, 2, `deforest:log:${pos}`, now)) nextRung(job, t, deny || 'no-reach')
     return
@@ -1006,7 +1084,7 @@ function ladder(bot, ctx, job, t, block, deny, now, advance) {
   if (rung === 'c') {
     const leaf = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]
       .map(([dx, dy, dz]) => bot.blockAt(pos.offset(dx, dy, dz)))
-      .find(b => b?.name?.endsWith('_leaves') && wild(b) && !denyReason(bot, b, ctx) && bot.canDigBlock(b) && !t.leafTried?.has(key(b.position)))
+      .find(b => leafSafe(bot, ctx, job, b) && !t.leafTried?.has(key(b.position)))
     if (!leaf) {
       if (t.leafDug && !t.retried) { t.retried = true; t.rung = 'a'; logLine(t, 'c', 'leaves-cleared') } else nextRung(job, t, 'no-leaves')
       return
@@ -1020,16 +1098,44 @@ function ladder(bot, ctx, job, t, block, deny, now, advance) {
     return
   }
   if (rung === 'd') {
+    if (native && job.pillarGoal && (deny || !block || !reach.live(ctx) ||
+        bot.pathfinder.goal !== job.pillarGoal || Math.floor(bot.entity.position.x) !== job.pillarGoal.x ||
+        Math.floor(bot.entity.position.z) !== job.pillarGoal.z)) {
+      scaffold(bot, ctx, job, false)
+      nextRung(job, t, 'pillar-interrupted')
+      return
+    }
+    if (native && !job.pillarGoal) {
+      const top = pos.y - 3
+      // Only ascend the current column. Never grant a distant bridge or a
+      // second tower while supports from the previous climb remain.
+      if (!block || deny || !job.unwatch || bot.supportsNativePlacement !== true ||
+          !bot.entity.onGround || !solidBelow(bot, feet) || top <= feet.y ||
+          feet.x < job.bounds.minX || feet.x > job.bounds.maxX || feet.z < job.bounds.minZ || feet.z > job.bounds.maxZ ||
+          !nearby ||
+          [...job.supports.values()].some(e => e.pos.x !== feet.x || e.pos.z !== feet.z)) {
+        nextRung(job, t, 'no-safe-column')
+        return
+      }
+      for (let y = feet.y; y <= top + 1; y++) {
+        const at = new Vec3(feet.x, y, feet.z)
+        if (bot.blockAt(at)?.name !== 'air' || occupied(bot, at)) {
+          nextRung(job, t, 'column-blocked')
+          return
+        }
+      }
+      t.pillar = new goals.GoalBlock(feet.x, top, feet.z)
+    }
     const planks = bot.inventory.items().some(i => i.name.endsWith('_planks') && i.count >= 2)
     const log = !planks && !t.crafted && bot.inventory.items().find(i => WOOD.test(i.name) && plankRecipe(bot, i.name))
-    if (log) {
+    if (log && !job.pillarGoal) {
       t.crafted = true
       clearGoal(bot, ctx)
       run(bot, ctx, job, 'craft', async () => { await bot.craft(plankRecipe(bot, log.name), 1, null) })
       return
     }
     if (!job.scaffold.length) scaffold(bot, ctx, job, true, pos)
-    if (!walk(bot, ctx, job, pos, 2, `deforest:pillar:${pos}`, now)) { scaffold(bot, ctx, job, false); nextRung(job, t, 'no-pillar') }
+    if (!walk(bot, ctx, job, pos, 2, `deforest:pillar:${pos}`, now, t.pillar)) { scaffold(bot, ctx, job, false); nextRung(job, t, 'no-pillar') }
     return
   }
   logLine(t, 'e', 'deferred')
@@ -1061,8 +1167,7 @@ function sweepTick(bot, ctx, job, now) {
   while (job.leafQueue.length) {
     const p = job.leafQueue[0]
     const b = bot.blockAt(p)
-    if (!b?.name?.endsWith('_leaves') || !wild(b) || isOwnPlaced(ctx, b) || denyReason(bot, b, ctx)) { job.leafQueue.shift(); continue }
-    if (bot.canDigBlock(b)) {
+    if (leafSafe(bot, ctx, job, b)) {
       clearGoal(bot, ctx)
       run(bot, ctx, job, 'dig', async (active) => {
         try { await bot.dig(b) } catch (_) { /* counted below */ }
@@ -1079,25 +1184,52 @@ function sweepTick(bot, ctx, job, now) {
   return sweepDrops(bot, ctx, job, now)
 }
 
-function sweepDrops(bot, ctx, job, now) {
+function sweepDrops(bot, ctx, job, now, nearby = false, final = false) {
   const { minX, maxX, minZ, maxZ } = job.bounds
-  const tried = job.itemTried || (job.itemTried = new Set())
+  const tried = nearby ? (job.nearTried ??= new Set()) : (job.itemTried ??= new Set())
   const drops = Object.values(bot.entities || {}).filter(e => {
     const p = e.position
     if (!p || e.id == null || p.x < minX || p.x >= maxX + 1 || p.z < minZ || p.z >= maxZ + 1) return false
+    if (nearby && bot.entity.position.distanceTo(p) > 6) return false
     const name = e.getDroppedItem?.()?.name?.replace(/^minecraft:/, '') || ''
     const near = (q, r) => p.y <= q.y + 2 && p.y >= q.y - 40 && p.xzDistanceTo(q) <= r
     return job.debris.some(d => d.name === name && near(d.pos, 3)) ||
       /(_sapling|^apple|^stick|_log|^mangrove_propagule|_leaves)$/.test(name) && job.felled.some(q => near(q, 5))
   })
-  job.uncollected = drops.length
+  if (nearby) {
+    // One short diversion per interval, even if another drop spawns.
+    if (job.sweepId != null && !drops.some(e => e.id === job.sweepId)) {
+      job.sweepId = null
+      job.nextSweep = now + SWEEP_INTERVAL_MS
+      clearGoal(bot, ctx)
+      return false
+    }
+    const pos = bot.entity.position
+    drops.sort((a, b) => pos.distanceTo(a.position) - pos.distanceTo(b.position))
+  } else job.uncollected = drops.length
   const drop = drops.find(e => e.id === job.sweepId && !tried.has(e.id)) || drops.find(e => !tried.has(e.id))
-  if (!drop) return false
+  if (!drop) {
+    if (final && drops.length) console.log('deforest drops left ' + drops.map(e => `${e.getDroppedItem().name}@${key(e.position.floored())}`).join(' '))
+    return false
+  }
   const p = drop.position.floored()
   const name = drop.getDroppedItem().name.replace(/^minecraft:/, '')
-  if (job.sweepId !== drop.id) { job.sweepId = drop.id; job.sweepUntil = now + SWEEP_MS }
-  if (!fits(bot, name) || now >= job.sweepUntil || !walk(bot, ctx, job, p, 0, `deforest:item:${drop.id}`, now, undefined, SWEEP_MS)) {
+  if (job.sweepId !== drop.id) { job.sweepId = drop.id; job.sweepUntil = now + SWEEP_MS; job.itemSide = null }
+  // Retarget falling drops without resetting their deadline. After noPath
+  // allow one adjacent pickup from a clear, supported cell inside the order.
+  const goal = `deforest:item:${drop.id}:${key(p)}`
+  if (ctx.lastGoalKey === goal && ctx.lastPathStatus === 'noPath' && !job.itemSide) {
+    const side = [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([x, z]) => p.offset(x, 0, z))
+      .filter(q => q.x >= minX && q.x <= maxX && q.z >= minZ && q.z <= maxZ &&
+        solidBelow(bot, q) && bot.blockAt(q)?.name === 'air' && bot.blockAt(q.offset(0, 1, 0))?.name === 'air')
+      .sort((a, b) => bot.entity.position.distanceTo(a) - bot.entity.position.distanceTo(b))[0]
+    if (side) job.itemSide = { goal, side }
+  }
+  const side = job.itemSide?.goal === goal && job.itemSide.side
+  if (!fits(bot, name) || now >= job.sweepUntil || !walk(bot, ctx, job, side || p, 0, side ? goal + ':side' : goal, now, undefined, SWEEP_MS)) {
     tried.add(drop.id)
+    job.sweepId = null
+    if (nearby) job.nextSweep = now + SWEEP_INTERVAL_MS
     clearGoal(bot, ctx)
   }
   return true

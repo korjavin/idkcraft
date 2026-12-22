@@ -204,6 +204,84 @@ async function complete(bot) {
   assert.equal(ctx.deforest, null)
 }
 
+test('fleet favours different nearby columns bottom up, with solo and distant fallback', t => {
+  const fleet = require('../src/fleet-castle')
+  t.mock.method(fleet, 'role', bot => bot.username === 'solo' ? 'solo' : 'member')
+  t.mock.method(fleet, 'roster', () => ['0', '1', '2', '3'])
+  t.mock.method(fleet, 'memberIndex', bot => Number(bot.username))
+  const pick = (username, xs) => {
+    const { bot, place } = fixture()
+    bot.username = username
+    for (const x of xs) {
+      place(new Vec3(x, 64, 0), 'oak_log')
+      place(new Vec3(x, 65, 0), 'oak_log')
+      place(new Vec3(x, 66, 0), 'oak_leaves')
+    }
+    const job = deforest.prepare(bot, new Vec3(0, 64, 0), 15)
+    bot.canDigBlock = () => false
+    deforest.tick(bot, { deforest: job }, Date.now())
+    return job.target.pos
+  }
+  for (const x of [1, 2, 3, 4]) assert.deepEqual(pick(String(x % 4), [2, 3, 4]), new Vec3(x, 64, 0))
+  assert.equal(pick('solo', [2, 3, 4]).x, 1)
+  assert.equal(pick('0', [12]).x, 1)
+})
+
+test('a higher fleet peer at the trunk delays only the pillar, once per log', t => {
+  const fleet = require('../src/fleet-castle')
+  t.mock.method(fleet, 'role', () => 'member')
+  t.mock.method(fleet, 'roster', () => ['IdkBot2', 'IdkBot3'])
+  const { bot } = fixture({ logs: 9 })
+  const job = deforest.prepare(bot, new Vec3(0, 64, 0), 8)
+  const ctx = { deforest: job }
+  job.target = job.logs.find(t => t.pos.y === 71)
+  job.logs = [job.target]
+  job.target.rung = 'd'
+  bot.canDigBlock = () => false
+  bot.players.IdkBot3 = { entity: { position: new Vec3(2, 68, 0) } }
+  const now = Date.now()
+  deforest.tick(bot, ctx, now)
+  deforest.tick(bot, ctx, now + 19000)
+  assert.ok(!job.reachAt)
+  assert.ok(!bot.pathfinder.goal)
+  deforest.tick(bot, ctx, now + 21000)
+  assert.equal(job.reachAt, job.target.pos)
+})
+
+for (const outcome of ['timeout', 'gone']) test('bounded no-edit pickup between cuts: ' + outcome, async () => {
+  const { bot } = fixture({ logs: 9 })
+  const job = deforest.prepare(bot, new Vec3(0, 64, 0), 8)
+  const ctx = { deforest: job }
+  const now = Date.now()
+  deforest.tick(bot, ctx, now)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(job.cut, 1)
+  deforest.tick(bot, ctx, now + 1000)
+  const item = (id, x, name) => ({ id, position: new Vec3(x, 64, 0), getDroppedItem: () => ({ name }) })
+  bot.entities = [item(1, 1, 'diamond'), item(2, 5, 'stick'), item(3, 3, 'oak_sapling')]
+  deforest.tick(bot, ctx, now + 2000)
+  assert.equal(ctx.lastGoalKey, 'deforest:item:3:3,64,0')
+  assert.equal(bot.pathfinder.goal.tidyWalk, true)
+  if (outcome === 'gone') {
+    bot.entities.pop()
+    deforest.tick(bot, ctx, now + 3000)
+  } else {
+    bot.entities[2].position.x = 4
+    deforest.tick(bot, ctx, now + 4000)
+    assert.equal(bot.pathfinder.goal.x, 4)
+    ctx.lastPathStatus = 'noPath'
+    deforest.tick(bot, ctx, now + 6000)
+    assert.equal(bot.pathfinder.goal.x, 3)
+    assert.equal(bot.pathfinder.goal.tidyWalk, true)
+    deforest.tick(bot, ctx, now + 11000)
+    assert.ok(!job.itemTried?.has(3))
+    deforest.tick(bot, ctx, now + 12000)
+  }
+  assert.equal(bot.pathfinder.goal, null)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(job.cut, 2)
+})
+
 for (const radius of [16, 64]) {
   test(`deforest ${radius} tracks dense tall crowns through bare branch interiors across chunks`, async () => {
     const { bot, place, natural, outside } = fixture({ logs: 2 })
@@ -1245,4 +1323,118 @@ test('one cleanup return recovers a confirmed distant support and its drop witho
   assert.equal(bot.blockAt(pos).name, 'air')
   assert.deepEqual(goals, [true, true])
   assert.match(bot.chats.at(-1), /deforest done/)
+})
+
+function nativeForest(t, attributed = true) {
+  const prior = process.env.BOT_BODY
+  process.env.BOT_BODY = 'baritone'
+  t.after(() => {
+    if (prior === undefined) delete process.env.BOT_BODY
+    else process.env.BOT_BODY = prior
+  })
+  const game = fixture({ logs: 9 })
+  const { bot } = game
+  const { tower, removed } = climbingMover(game, 'dirt')
+  bot.entity.onGround = true
+  bot.supportsNativePlacement = attributed
+  bot.entity.position = new Vec3(7, 64, 0)
+  const { movementsToSettings } = require('../src/bridge')
+  const pf = bot.pathfinder
+  pf.movements.canDig = true
+  const settings = () => movementsToSettings(pf.movements, bot.registry)
+  const walks = []
+  const emit = bot.emit
+  bot.emit = (event, ...args) => emit(event === 'blockPlaced' ? 'nativeBlockPlaced' : event, ...args)
+  pf.setGoal = function (goal) {
+    this.goal = goal
+    if (!goal) return
+    const flags = settings()
+    walks.push({ goal, flags })
+    if (flags.allowPlace !== 'true') { bot.entity.position = new Vec3(0, 64, 0); return }
+    while (bot.entity.position.y < goal.y) {
+      const p = bot.entity.position.floored()
+      const old = bot.blockAt(p)
+      game.place(p, 'dirt')
+      game.pack.dirt--
+      tower.push(p)
+      bot.entity.position = p.offset(0.5, 1, 0.5)
+      bot.emit('blockUpdate', old, bot.blockAt(p))
+      bot.emit('nativeBlockPlaced', old, bot.blockAt(p))
+    }
+  }
+  return { game, walks, tower, removed, settings }
+}
+
+test('Baritone settings authorize only the vertical climb and revoke placement on descent', async t => {
+  const { game, walks, tower, removed, settings } = nativeForest(t)
+  const lines = []
+  t.mock.method(console, 'log', line => lines.push(String(line)))
+  await drive(game)
+  assert.ok(walks.some(w => w.goal.tidyWalk))
+  for (const { goal, flags } of walks) {
+    assert.equal(flags.allowBreak, 'false')
+    assert.equal(flags.allowBreakAnyway, 'air')
+    assert.equal(flags.allowPlace, goal.tidyWalk ? 'false' : 'true')
+    if (!goal.tidyWalk) {
+      assert.equal(goal.constructor.name, 'GoalBlock')
+      assert.deepEqual([goal.x, goal.z], [0, 0])
+    }
+  }
+  assert.ok(tower.length)
+  assert.equal(new Set(tower.map(String)).size, tower.length)
+  assert.deepEqual(removed, tower.slice().reverse())
+  assert.equal(settings().allowPlace, 'false')
+  assert.ok(lines.includes(`deforest supports placed=${tower.length} removed=${tower.length} remaining=0`))
+})
+
+test('Baritone without native placement receipts never gets a tower goal', async t => {
+  const { game, walks, tower } = nativeForest(t, false)
+  await drive(game)
+  assert.ok(walks.length)
+  assert.ok(walks.every(w => w.flags.allowPlace === 'false' && w.flags.allowBreakAnyway === 'air'))
+  assert.equal(tower.length, 0)
+  assert.match(game.bot.chats.at(-1), /partly complete.*logs left/)
+})
+
+test('after banking away from a high log, approach its base without placing before allowing a pillar', async t => {
+  const { game, walks, tower, removed, settings } = nativeForest(t)
+  const { bot } = game
+  const ticker = createTicker({ bot, brain: {} })
+  handleChat(bot, ticker, 'Owner', 'deforest 8')
+  const ctx = bot._tickerCtx
+  const job = ctx.deforest
+  const high = game.natural.at(-1)
+  job.logs = [{ pos: high, name: 'oak_log', rung: 'd' }]
+  job.target = job.logs[0]
+  bot.entity.position = new Vec3(7, 64, 0)
+  const now = Date.now()
+  deforest.tick(bot, ctx, now)
+  assert.equal(walks[0].goal.constructor.name, 'GoalNearXZ')
+  assert.equal(walks[0].flags.allowPlace, 'false')
+  assert.equal(walks[0].flags.allowBreakAnyway, 'air')
+  bot.entity.position = new Vec3(0, 64, 0)
+  deforest.tick(bot, ctx, now + 1000)
+  assert.equal(walks[1].goal.constructor.name, 'GoalBlock')
+  assert.equal(walks[1].flags.allowPlace, 'true')
+  assert.ok(tower.length)
+  deforest.pause(ctx)
+  assert.equal(settings().allowPlace, 'false')
+  assert.equal(bot.pathfinder.goal, null)
+  for (let i = 2; i < 30 && removed.length < tower.length; i++) {
+    deforest.tick(bot, ctx, now + i * 1000)
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  assert.deepEqual(removed, tower.slice().reverse())
+  assert.equal(walks.filter(w => w.flags.allowPlace === 'true').length, 1)
+  deforest.cancel(bot, ctx)
+})
+
+test('leaf cleanup preserves the bot and another player’s footing', async () => {
+  const game = fixture()
+  const { bot, place } = game
+  const under = new Vec3(0, 63, 0), other = new Vec3(2, 63, 0)
+  for (const p of [under, other]) place(p, 'oak_leaves')
+  bot.players.Owner.entity.position = other.offset(0.5, 1, 0.5)
+  await drive(game)
+  for (const p of [under, other]) assert.equal(bot.blockAt(p).name, 'oak_leaves')
 })

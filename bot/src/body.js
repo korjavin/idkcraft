@@ -406,7 +406,12 @@ function movementsFor(owner, bot, ctx, extra) {
   // or a reach window. Intentional builder batches still place their cells.
   const maintenance = ctx?.castle?.phase === 'complete' && !ctx.castleBuildFlight &&
     (ctx.step === 'castle' || ((ctx.step === 'castlefetch' || ctx.step === 'gocastle') && nearCastle(bot, ctx)))
-  const noEditWalk = maintenance || extra?.noEditWalk || (ctx?.demolish?.goal && ctx.demolish.goal === bot.pathfinder?.goal && !demolishBuild) || (ctx?.patch?.goal && ctx.patch.goal === bot.pathfinder?.goal) ||
+  // Deforest may place only on its own attributed vertical climb. A normal
+  // approach never inherits a reach or own-break window from another step.
+  const forest = owner === 'deforest'
+  const pillar = forest && ctx.deforest?.pillarGoal && !ctx.deforest.paused && reach.live(ctx) &&
+    (extra?.pillarGoal === ctx.deforest.pillarGoal || bot.pathfinder?.goal === ctx.deforest.pillarGoal)
+  const noEditWalk = (forest && !pillar) || maintenance || extra?.noEditWalk || (ctx?.demolish?.goal && ctx.demolish.goal === bot.pathfinder?.goal && !demolishBuild) || (ctx?.patch?.goal && ctx.patch.goal === bot.pathfinder?.goal) ||
     (pickup && pickup === bot.pathfinder?.goal) ||
     bot.pathfinder?.goal?.shareRetreat || bot.pathfinder?.goal?.tidyWalk || // h0lo.64: tidy walks never edit the world
     bot.pathfinder?.goal?.hostileClusterExit ||
@@ -438,12 +443,13 @@ function movementsFor(owner, bot, ctx, extra) {
       if (followGate || shelterGate) { sprint = true; parkour = false }
     }
   } catch (_) { /* policy best-effort: defaults stand */ }
-  if (noEditWalk || demolishBuild) { sprint = false; parkour = false }
+  if (forest || noEditWalk || demolishBuild) { sprint = false; parkour = false }
   const keepStone = castleStone(bot, ctx)
   const v2 = process.env.BOT_BODY === 'baritone'
   const v2Guard = v2 ? castleNamesGuard(bot, nearCastle(bot, ctx), !!(!maintenance && ctx && ctx.ownBreakUntil > Date.now())) : null
   const noPlace = v2 && (noEditWalk || fleetSiteWalk || nearAnyCastle(bot, ctx))
-  const strictFlip = movs.some((mov) => !!mov.strictNoBreak !== (noEditWalk || demolishBuild))
+  const strict = !!(forest || noEditWalk || demolishBuild)
+  const strictFlip = movs.some((mov) => !!mov.strictNoBreak !== strict)
   const flip = v2 && (strictFlip || (placeNear !== undefined && placeNear !== noPlace) || !!(v2Guard && castleNames.flipped))
   if (v2) placeNear = noPlace
   for (const mov of movs) {
@@ -451,7 +457,7 @@ function movementsFor(owner, bot, ctx, extra) {
       if (v2Guard && Array.isArray(mov.exclusionAreasBreak) && !mov.exclusionAreasBreak.includes(v2Guard)) mov.exclusionAreasBreak.push(v2Guard)
       if (!ctx?.patch?.scaffolds?.has(mov) && !ctx?.demolish?.scaffolds?.has(mov)) scaffoldCobble(bot, mov, !(keepStone && otherScaffold(bot, mov)))
       if (typeof mov.canDig === 'boolean') mov.canDig = canDig
-      if (v2) mov.strictNoBreak = !!(noEditWalk || demolishBuild)
+      if (v2) mov.strictNoBreak = strict
       if (typeof mov.allowSprinting === 'boolean') mov.allowSprinting = sprint
       if (typeof mov.allowParkour === 'boolean') mov.allowParkour = parkour
       if (v2) mov.allow1by1towers = !noPlace
