@@ -40,6 +40,7 @@ const useBucket = require('./use-bucket')
 // placement budget.
 
 const Vec3 = require('vec3')
+const fleet = require('../fleet-castle')
 const { clearGoal, denyReason, structureOwner, logDeny, isInteractRef, NATURAL_SOLID, isOwnPlaced, inHouseFootprint } = require('./util')
 const { goals } = require('mineflayer-pathfinder')
 const stuck = require('../stuck')
@@ -490,8 +491,13 @@ function isComplete(bot, home) {
 function nextCellIdx(bot, home, skipped, ctx) {
   const skip = new Set(Array.isArray(skipped) ? skipped : [])
   const plan = blueprintFor(home)
+  // Farm prep is sorted top-down for cuts, then bottom-up for fills.
+  // Spread only the first unfinished layer. Keep the original plan indices
+  // for skip/retry, and keep a walk stable when a peer finishes elsewhere.
+  let layer
   let own = -1
   for (const i of (home && home.v === 2 ? v2Order(plan) : plan.keys())) {
+    if (layer && (plan[i].phase !== 'prep' || plan[i].dy !== plan[layer[0]].dy)) break
     if (skip.has(i)) continue
     if (cellDone(bot, home, plan[i])) continue
     let own0 = false
@@ -500,9 +506,16 @@ function nextCellIdx(bot, home, skipped, ctx) {
       if (own < 0) own = i
       continue
     }
-    return i
+    if (!layer) {
+      if (home?.kind !== 'farm' || plan[i].phase !== 'prep' || fleet.role(bot) !== 'member') return i
+      layer = []
+    }
+    if (ctx?.buildGoalIdx === i) return i
+    layer.push(i)
   }
-  return own
+  if (!layer) return own
+  const n = Math.min(fleet.roster().length, layer.length)
+  return layer[Math.floor((fleet.memberIndex(bot) % n) * layer.length / n)]
 }
 
 // v2 visit order (idkcraft-d7i): the partition is laid right before the

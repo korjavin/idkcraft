@@ -14,6 +14,7 @@
 // Site: near the castle, else the house, else the body; logged once
 // 'farm site=x,y,z'. Progress: 'farm progress built=N/M phase=…' per 30 s.
 
+const fleetFarm = require('../fleet-farm')
 const { farmDeferred } = require('../farm-order')
 const blueprint = require('../farm-blueprint')
 const build = require('./build')
@@ -244,8 +245,22 @@ function run(bot, ctx) {
     if (Date.now() < (fb.noSiteUntil || 0)) { stepFailed(ctx, 'no-site'); return }
     if (!fb.siteSkip) fb.siteSkip = new Set()
     const { at, avoid } = anchorOf(bot, ctx)
-    const r = at ? blueprint.pickSite(bot, at, avoid, fb.siteSkip) : { site: null, tried: 0, reason: 'no-anchor' }
-    const site = r.site
+    let site, r
+    try {
+      if (fb.fleetFarm) site = fleetFarm.plot(bot, fb.at)
+      if (!site) {
+        r = at ? blueprint.pickSite(bot, at, avoid, fb.siteSkip) : { site: null, tried: 0, reason: 'no-anchor' }
+        site = r.site
+        if (fb.fleetFarm && site) {
+          const winner = fleetFarm.plot(bot, fb.at, site)
+          if (!fleetFarm.same(winner, site)) site = winner
+        }
+      }
+    } catch (e) {
+      if (!fb.fleetFarm) throw e
+      console.log('fleet farm plot unavailable')
+      return stepFailed(ctx, 'no-site')
+    }
     if (!site && r.walk && walkToUnloaded(bot, fb, r)) return
     if (!site) {
       const w = r.why || {}
@@ -259,7 +274,7 @@ function run(bot, ctx) {
     fb.siteSkip = null
     fb.site = site
     fb.built = false
-    console.log(`farm site=${site.x},${site.y},${site.z} cost=${site.cost} cut=${site.cut} fill=${site.fill} tried=${r.tried}`)
+    console.log(`farm site=${site.x},${site.y},${site.z} cost=${site.cost} cut=${site.cut} fill=${site.fill} tried=${r?.tried || 0}`)
   }
   // A restart keeps only the site corner: re-plan its prep (cut/fill) before any cell is laid.
   if (!fb.built && !Array.isArray(fb.site.prep)) {

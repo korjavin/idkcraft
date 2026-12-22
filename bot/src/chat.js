@@ -18,6 +18,7 @@ const stepMod = require('./step')
 const worker = require('./worker')
 const castleMod = require('./behaviours/castle')
 const fleet = require('./fleet-castle')
+const farm = require('./fleet-farm')
 const fleetStarter = require('./fleet-starter')
 const memory = require('./memory')
 const taskMod = require('./task')
@@ -135,6 +136,24 @@ async function advancePendingSearch(bot, ticker, ctx) {
   if (ctx) memory.syncFleetCastle(bot, ctx)
   const p = ctx && ctx.pendingSearch
   if (!p || p.deciding) return
+  if (p.kind === 'farm') {
+    if (Date.now() > p.until || fleet.role(bot) !== 'member') {
+      clearPendingSearch(ctx)
+      bot.chat('farm: repeat build farm near a fleet member')
+      return
+    }
+    try {
+      const at = farm.order(bot, p.by)
+      if (at) {
+        clearPendingSearch(ctx)
+        startFarm(bot, ctx.ordersTicker, ctx, at, true)
+      }
+    } catch (_) {
+      clearPendingSearch(ctx)
+      bot.chat('farm: check shared storage and repeat build farm')
+    }
+    return
+  }
   if (ctx.lastHostileSnap?.count > 0 && !p.ticket) return
   if (p.kind === 'castle') {
     if (p.ticket) {
@@ -426,6 +445,27 @@ function stopBuilder(bot) {
   try { bot.stopBuild().catch(() => { /* builder's deadline still applies */ }) } catch (_) { /* best-effort stop */ }
 }
 
+function startFarm(bot, ticker, ctx, at, shared) {
+  const current = ctx.farmBuild
+  let reuse = shared && farm.same(current?.at, at)
+  if (reuse && current.site) {
+    // Migrate an existing owner plot before another listener surveys around it.
+    reuse = farm.same(current.site, farm.plot(bot, at, current.site))
+  }
+  if (reuse) {
+    current.ordered = true
+    current.fleetFarm = true
+  } else {
+    if (ctx.farmBuilderFlight && !ctx.farmBuilderFlight.stopping) {
+      ctx.farmBuilderFlight.stopping = true
+      stopBuilder(bot)
+    }
+    ctx.farmBuild = { ordered: true, at, ...(shared && { fleetFarm: true }) }
+  }
+  bot.chat(`building a farm here at ${at.x} ${at.y} ${at.z}`)
+  ticker?.work('farm')
+}
+
 function handleChat(bot, ticker, username, message, senderUuid) {
   if (username === bot.username) return
   // Hybrid worker (idkcraft-jlda.2): its chat is Baritone/console noise,
@@ -471,6 +511,7 @@ function handleChat(bot, ticker, username, message, senderUuid) {
   const lctx = bot._tickerCtx
   // Peer bots (v1/v2 hear each other's lines) never spend a call.
   const peerBot = worker.botNames().includes(username)
+  if (!addr && msg === 'build farm' && (peerBot || fleet.role(bot) === 'listener')) return
   if (!addr && /^build (?:castle|lighthouse)(?: \d+)?$/.test(msg) && (fleet.role(bot) === 'listener' || peerBot)) {
     console.log(`castle order cmd="${msg}" by=${playerName} ignored=${peerBot ? 'peer-bot' : 'fleet-listener'}`)
     return
@@ -498,6 +539,7 @@ function handleChat(bot, ticker, username, message, senderUuid) {
   // come home / go castle / flat); status, help, brain and chatter do not.
   const repeatingShare = msg === 'share' && require('./behaviours/share-retreat').busy(lctx)
   if (!peerBot && ownerOk && !repeatingShare && !llmOrders.feeding(lctx) && OWNER_ORDER.test(msg)) {
+    if (lctx?.pendingSearch?.kind === 'farm') clearPendingSearch(lctx)
     if (lctx?.castle && !/^castle(?: |$)/.test(msg)) castleMod.manualTidy(lctx.castle, false)
     require('./behaviours/food-recovery').invalidate(lctx)
     try { pushOrderLog(lctx, msg) } catch (_) { /* ring best-effort */ }
@@ -629,13 +671,16 @@ function handleChat(bot, ticker, username, message, senderUuid) {
     const pos = se && se.entity && se.entity.position
     const bp = bot.entity && bot.entity.position
     const seen = pos && typeof pos.x === 'number' && (!bp || typeof bp.x !== 'number' || Math.hypot(bp.x - pos.x, bp.y - pos.y, bp.z - pos.z) <= BUILD_HERE_RANGE)
-    if (seen) {
-      const at = { x: Math.floor(pos.x), y: Math.floor(pos.y), z: Math.floor(pos.z) }
-      ctx.farmBuild = { ordered: true, at }
-      bot.chat(`building a farm here at ${at.x} ${at.y} ${at.z}`)
-      if (ticker) ticker.work('farm')
+    const at = seen && { x: Math.floor(pos.x), y: Math.floor(pos.y), z: Math.floor(pos.z) }
+    if (!addr && fleet.role(bot) === 'member') {
+      try {
+        const shared = farm.order(bot, playerName, at)
+        if (shared) startFarm(bot, ticker, ctx, shared, true)
+        else ctx.pendingSearch = { kind: 'farm', by: playerName, until: Date.now() + 10000 }
+      } catch (_) { bot.chat('farm: check shared storage and repeat build farm') }
       return
     }
+    if (at) return startFarm(bot, ticker, ctx, at, false)
     const fb = ctx.farmBuild
     if (fb && fb.site) {
       const p = require('./behaviours/build').houseProgress(bot, { ...fb, kind: 'farm' })

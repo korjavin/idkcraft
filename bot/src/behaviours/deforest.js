@@ -409,7 +409,8 @@ function finish(bot, ctx, job, now) {
     .reduce((n, i) => n + i.count, 0) - [...job.base].reduce((n, [name, c]) => n + (name.endsWith('_sapling') ? c : 0), 0)
   console.log(`deforest end cut=${job.cut} left=${remaining} leaves=${job.leaves} saplings=${Math.max(0, saplings)}${remaining ? ' at ' + left.map(t => key(t.pos)).join(' ') : ''}`)
   const debris = job.uncollected || 0
-  const cleanup = debris ? `, ${debris} visible drops left` : ''
+  const cleanup = (debris ? `, ${debris} visible drops left` : '') +
+    (job.leavesLeft ? `, ${job.leavesLeft} wild ${job.leavesLeft === 1 ? 'leaf' : 'leaves'} left at sweep` : '')
   say(bot, `deforest ${remaining || unseen || supports || unverified || debris || job.full ? 'partly complete' : 'done'} — cut ${job.cut}, stored ${job.stored} planks${raw}${used}${cleanup}${job.full ? ', inventory full' : ''}${unverified ? ', old bridge: support cleanup unverified' : ''}${supports ? `, ${supports} support${supports === 1 ? '' : 's'} left (positions in the log)` : ''}${remaining ? `, ${remaining} logs left (positions in the log)` : ''}${job.missed ? `, ${job.missed} log pickups not confirmed at cut` : ''}${unseen ? `, ${unseen} chunks not surveyed` : ''}`)
 }
 
@@ -923,17 +924,16 @@ function tick(bot, ctx, now) {
     bot.inventory.emptySlotCount() >= 2
   // Never compete with a live walk for its next step. Cleanup owns the
   // body between climbs, and once more before the final report.
-  // The crown is often out of reach after descent. Trim adjacent wild
-  // leaves from the last cut before taking down the tower, once per cell.
-  if (!climbing && last && !job.target && job.supports?.has(key(feet.offset(0, -1, 0))) &&
-      !ctx.lastGoalKey && bot.entity.onGround !== false && bot.inventory.emptySlotCount() > 0) {
-    job.trimmed ??= new Set()
-    for (const d of N26) {
-      const p = last.offset(...d)
-      if (job.trimmed.has(key(p))) continue
+  // Trim the completed column before leaving ground reach or descending.
+  // Never walk for leaves. Only spend a short window here, even on a dense crown.
+  const crown = job.crown
+  if (crown && !climbing && !job.target && !ctx.lastGoalKey && bot.entity.onGround !== false &&
+      bot.inventory.emptySlotCount() > 0 && now < crown.until && crown.tries < 6) {
+    while (crown.cells.length) {
+      const p = crown.cells.shift()
       const leaf = bot.blockAt(p)
       if (!leafSafe(bot, ctx, job, leaf)) continue
-      job.trimmed.add(key(p))
+      crown.tries++
       run(bot, ctx, job, 'dig', async active => {
         try { await bot.dig(leaf) } catch (_) { /* retry at the final sweep */ }
         if (active() && bot.blockAt(p)?.name === 'air') job.leaves++
@@ -941,6 +941,7 @@ function tick(bot, ctx, now) {
       return
     }
   }
+  job.crown = null
   if (!job.target && !climbing && !ctx.lastGoalKey?.startsWith('deforest:') && tidySupports(bot, ctx, job)) return
   // An order accepted while the old job's action was in flight: count the
   // starting stock only once that action has landed.
@@ -1004,6 +1005,10 @@ function tick(bot, ctx, now) {
         if (job.reachAt) job.reachResult = 'ok'
         job.pickup = { name, pos, before, until: Date.now() + PICKUP_MS }
         advance()
+        if (!job.logs.some(t => t.pos.x === pos.x && t.pos.z === pos.z && t.pos.y > pos.y)) {
+          const cells = leafList(bot, job, [pos]).sort((a, b) => a.distanceTo(pos) - b.distanceTo(pos))
+          job.crown = { cells, tries: 0, until: now + SWEEP_MS }
+        }
       } else {
         nextRung(job, t, 'dig-refused')
         t.hold = true // one ladder action before the next dig attempt
@@ -1143,11 +1148,11 @@ function ladder(bot, ctx, job, t, block, deny, now, advance) {
   advance()
 }
 
-function leafList(bot, ctx, job) {
+function leafList(bot, job, cuts = job.felled) {
   const { minX, maxX, minZ, maxZ } = job.bounds
   const seen = new Set()
   const out = []
-  for (const p of job.felled) {
+  for (const p of cuts) {
     for (let dx = -3; dx <= 3; dx++) for (let dy = -3; dy <= 3; dy++) for (let dz = -3; dz <= 3; dz++) {
       const q = p.offset(dx, dy, dz)
       if (q.x < minX || q.x > maxX || q.z < minZ || q.z > maxZ || seen.has(key(q))) continue
@@ -1163,7 +1168,10 @@ function leafList(bot, ctx, job) {
 // shortcut: no decay wait, leaves are dug at once (same drops, bounded by
 // SWEEP_MS each); add a decay wait if the dig time shows up in prod.
 function sweepTick(bot, ctx, job, now) {
-  if (!job.leafQueue) job.leafQueue = leafList(bot, ctx, job)
+  if (!job.leafQueue) {
+    job.leafQueue = leafList(bot, job)
+    job.leavesLeft = 0
+  }
   while (job.leafQueue.length) {
     const p = job.leafQueue[0]
     const b = bot.blockAt(p)
@@ -1172,13 +1180,16 @@ function sweepTick(bot, ctx, job, now) {
       run(bot, ctx, job, 'dig', async (active) => {
         try { await bot.dig(b) } catch (_) { /* counted below */ }
         if (!active()) return
-        if (bot.blockAt(p)?.name !== b.name) job.leaves++
+        const after = bot.blockAt(p)
+        if (after?.name === b.name) job.leavesLeft++
+        else if (after) job.leaves++
         job.leafQueue.shift()
       })
       return true
     }
     // Let unreachable leaves decay. Walking back up to sweep the crown
     // rebuilds the tower we just removed.
+    if (b?.name?.endsWith('_leaves') && wild(b)) job.leavesLeft++
     job.leafQueue.shift()
   }
   return sweepDrops(bot, ctx, job, now)
