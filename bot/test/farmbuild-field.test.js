@@ -87,3 +87,41 @@ it('h0lo.100: a stalled fence gives way to the next loaded repair', (t) => {
   assert.ok(fb.state.buildSkip.includes(PLAN.indexOf(first)))
   assert.equal(require('../src/behaviours/build').nextCellIdx(bot, fb, fb.state.buildSkip), PLAN.indexOf(next))
 })
+
+it('walks out of the field before placing a reachable corner fence on the bridge', async t => {
+  const { BaritoneBot, goalToBaritone } = require('../src/bridge')
+  const { goals: pathGoals } = require('mineflayer-pathfinder')
+  const { bot, ctx, fb, goals } = fixture(t)
+  fb.site = { x: -257, y: 86, z: 152, prep: [] }
+  fb.built = false
+  fb.repairing = true
+  const corner = PLAN.find(c => c.phase === 'field' && c.kind === 'fence')
+  fb.state = { buildSkip: [...PLAN.keys()].filter(i => PLAN[i] !== corner) }
+  bot.registry = require('minecraft-data')('26.1.2')
+  bot.blockAt = BaritoneBot.prototype.blockAt
+  bot.entity.position = new Vec3(-238.5, 86, 154.5)
+  require('../src/bridge/chunks').applyChunk(bot, { cx: -15, cz: 9 })
+  bot.world.setBlockStateId(new Vec3(-235, 85, 156), bot.registry.blocksByName.water.defaultState)
+  const target = new Vec3(-239, 86, 152)
+  const outside = target.offset(-1, 0, 0)
+  for (const p of [target, outside, bot.entity.position.floored()]) {
+    bot.world.setBlockStateId(p.offset(0, -1, 0), bot.registry.blocksByName.dirt.defaultState)
+  }
+  const satisfied = g => BaritoneBot.prototype._satisfiedNow.call(bot, g)
+  assert.ok(satisfied(new pathGoals.GoalPlaceBlock(target, bot.world, { range: 4 })))
+  bot.equip = async () => {}
+  const placed = []
+  bot.placeBlock = async (ref, face) => placed.push(ref.position.plus(face))
+  farmbuild(bot, ctx)
+  assert.equal(goalToBaritone(goals[0], bot.entity.position), '#goto -240 86 152')
+  assert.equal(satisfied(goals[0]), false)
+  farmbuild(bot, ctx)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(placed, [])
+  bot.entity.position = outside.offset(0.5, 0, 0.5)
+  assert.ok(satisfied(goals[0]))
+  farmbuild(bot, ctx)
+  farmbuild(bot, ctx)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(placed, [target])
+})

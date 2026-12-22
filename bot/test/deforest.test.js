@@ -248,6 +248,23 @@ test('a higher fleet peer at the trunk delays only the pillar, once per log', t 
   assert.equal(job.reachAt, job.target.pos)
 })
 
+for (const state of ['still', 'walking', 'moving', 'pending', 'missed']) test('next cut after log pickup: ' + state, async () => {
+  const { bot, pack } = fixture()
+  const job = deforest.prepare(bot, new Vec3(0, 64, 0), 8)
+  const ctx = { deforest: job }
+  deforest.tick(bot, ctx, Date.now())
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(job.cut, 1)
+  if (state === 'walking') bot.pathfinder.goal = {}
+  if (state === 'moving') bot.pathfinder.isMoving = () => true
+  if (state === 'pending' || state === 'missed') pack.oak_log--
+  deforest.tick(bot, ctx, job.pickup.until - (state === 'missed' ? 0 : 1))
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(job.cut, state === 'still' ? 2 : 1)
+  assert.equal(job.batch, state === 'pending' || state === 'missed' ? 0 : 1)
+  assert.equal(job.missed, state === 'missed' ? 1 : 0)
+})
+
 for (const outcome of ['timeout', 'gone']) test('bounded no-edit pickup between cuts: ' + outcome, async () => {
   const { bot } = fixture({ logs: 9 })
   const job = deforest.prepare(bot, new Vec3(0, 64, 0), 8)
@@ -256,7 +273,6 @@ for (const outcome of ['timeout', 'gone']) test('bounded no-edit pickup between 
   deforest.tick(bot, ctx, now)
   await new Promise(resolve => setImmediate(resolve))
   assert.equal(job.cut, 1)
-  deforest.tick(bot, ctx, now + 1000)
   const item = (id, x, name) => ({ id, position: new Vec3(x, 64, 0), getDroppedItem: () => ({ name }) })
   bot.entities = [item(1, 1, 'diamond'), item(2, 5, 'stick'), item(3, 3, 'oak_sapling')]
   deforest.tick(bot, ctx, now + 2000)
@@ -1490,4 +1506,75 @@ test('leaf cleanup preserves the bot and another player’s footing', async () =
   bot.players.Owner.entity.position = other.offset(0.5, 1, 0.5)
   await drive(game)
   for (const p of [under, other]) assert.equal(bot.blockAt(p).name, 'oak_leaves')
+})
+
+test('graceful restart consumes the exact owner square once and surveys fresh blocks', t => {
+  const fs = require('node:fs')
+  const dir = fs.mkdtempSync(require('node:path').join(require('node:os').tmpdir(), 'forest-'))
+  const restart = require('../src/deforest-restart')
+  const env = { BOT_MEMORY_FILE: dir + '/bot.json', OWNER_USERNAME: '.owner' }
+  for (const [k, v] of Object.entries(env)) {
+    const prior = process.env[k]
+    process.env[k] = v
+    t.after(() => { if (prior === undefined) delete process.env[k]; else process.env[k] = prior })
+  }
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  const start = () => {
+    const { bot } = fixture()
+    bot.game = { dimension: 'overworld' }
+    bot.spawnPoint = new Vec3(0, 64, 0)
+    const ticker = createTicker({ bot, brain: {} })
+    t.after(() => ticker.destroy())
+    return { bot, ticker, ctx: bot._tickerCtx }
+  }
+  const prior = start()
+  prior.ctx.followName = 'Owner'
+  assert.ok(prior.ticker.saveMemory())
+  const { bot, ticker, ctx } = start()
+  ticker.loadMemory()
+  assert.equal(ctx.followName, 'Owner')
+  assert.ok(!ticker.getFollowName(), 'the remembered name was never adopted')
+  bot.players.Owner.entity.position = new Vec3(-2, 65, 1)
+  handleChat(bot, ticker, 'Owner', 'deforest 8')
+  assert.ok(ctx.deforest.logs.length)
+  assert.equal(ctx.followName, null)
+  assert.ok(ticker.saveMemory())
+  assert.equal(JSON.parse(fs.readFileSync(env.BOT_MEMORY_FILE)).follow, null)
+  restart.save(bot, ctx)
+  const path = env.BOT_MEMORY_FILE + '.deforest'
+  const saved = JSON.parse(fs.readFileSync(path))
+  assert.equal(saved.logs, undefined)
+  const next = start()
+  next.ticker.loadMemory()
+  assert.equal(require('../src/index').startupFollow(next.bot, next.ctx.followName), '')
+  next.bot.players = {}
+  next.bot.entity.position = new Vec3(40, 64, 50)
+  const order = restart.take(bot.username)
+  assert.ok(order)
+  assert.equal(restart.take(bot.username), undefined)
+  for (const bad of [{ at: Date.now() - 120001 }, { at: Date.now() + 60000 }, { radius: 65 }, { radius: 0 },
+    { x: null }, { y: 0.1 }, { z: 30000001 }, { world: 'different' }, { by: 'Other' }, { username: 'Other' }, { server: '' }]) {
+    restart.resume(next.bot, next.ticker, { ...order, ...bad })
+    assert.ok(!next.ctx.deforest)
+  }
+  process.env.OWNER_USERNAME = ''
+  restart.resume(next.bot, next.ticker, order)
+  assert.ok(!next.ctx.deforest)
+  process.env.OWNER_USERNAME = 'Owner'
+  next.bot.game.dimension = 'the_nether'
+  restart.resume(next.bot, next.ticker, order)
+  assert.ok(!next.ctx.deforest)
+  next.bot.game.dimension = 'overworld'
+  restart.resume(next.bot, next.ticker, { ...order, logs: [{ pos: next.bot.entity.position }] })
+  assert.deepEqual(next.ctx.deforest.center, new Vec3(-2, 65, 1))
+  assert.equal(next.ctx.deforest.radius, 8)
+  assert.deepEqual(next.ctx.deforest.logs, [])
+  assert.ok(next.ctx.deforest.survey.length)
+  for (const command of ['stop', 'go work']) {
+    handleChat(bot, ticker, 'Owner', 'deforest 8')
+    assert.ok(ctx.deforest)
+    handleChat(bot, ticker, 'Owner', command)
+    restart.save(bot, ctx)
+    assert.equal(restart.take(bot.username), undefined)
+  }
 })

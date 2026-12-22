@@ -37,6 +37,7 @@ const { cancelInventoryWalk, tickInventoryWalk } = require('./behaviours/rest')
 const retreatMod = require('./behaviours/retreat')
 const bringMod = require('./behaviours/bring')
 const deforest = require('./behaviours/deforest')
+const deforestRestart = require('./deforest-restart')
 const flatMod = require('./behaviours/flat') // load order + swarm helper flag (tpd1)
 const homeMod = require('./behaviours/home')
 const buildMod = require('./behaviours/build')
@@ -1901,7 +1902,7 @@ function fatal(where, err) {
 let termSaver = null
 try {
   process.once('SIGTERM', () => {
-    try { if (termSaver) termSaver() } catch (_) { /* exit anyway */ }
+    try { if (termSaver) termSaver(true) } catch (_) { /* exit anyway */ }
     // Hybrid worker (idkcraft-jlda.2): best-effort disconnect first, so the
     // worker never keeps the server "occupied" after the head dies. leave()
     // always settles (<=1 s) and never rejects. Unconfigured the exit stays
@@ -1959,7 +1960,7 @@ async function waitForWorkerLeave(bot, { waitMs = WORKER_LEAVE_WAIT_MS, pollMs =
 }
 
 const SESSION_BARREN = {} // castlefetch barren-chest marks per bot name, kept for the process
-function runOnce({ host, port, username, tickMs, brain, leaveAfterMs, followName, idleTickMs = IDLE_TICK_MS, brainEngine = '', autonomous = false, standalone = false, auth = 'offline', createBot = bridge.createBot, pingFn = require('minecraft-protocol').ping, bodyTag = '' }) {
+function runOnce({ host, port, username, restartTreeOrder, tickMs, brain, leaveAfterMs, followName, idleTickMs = IDLE_TICK_MS, brainEngine = '', autonomous = false, standalone = false, auth = 'offline', createBot = bridge.createBot, pingFn = require('minecraft-protocol').ping, bodyTag = '' }) {
   // Tick guards across behaviours read the environment on every connection.
   if (createBot === bridge.createBot) {
     if (process.env.BOT_BODY && process.env.BOT_BODY !== 'baritone') throw new Error('Expected BOT_BODY=baritone')
@@ -2069,6 +2070,9 @@ function runOnce({ host, port, username, tickMs, brain, leaveAfterMs, followName
       if (flatMod.swarmHelper()) ticker.stop()
       else if ((!tickCtx || (tickCtx.unseenTicks || 0) < UNSEEN_HOME_TICKS) && !followName && !followedNow) ticker.work('resume')
       if (!standalone && typeof ticker.resumeFlat === 'function') ticker.resumeFlat() // vewo.8: after the follow/stop above
+      if (!standalone && unordered && !followName && !followedNow && !tickCtx.flat && !tickCtx.deforest) {
+        try { deforestRestart.resume(bot, ticker, restartTreeOrder) } catch (_) { /* fail closed */ }
+      }
       ticker.start()
     })
     bot.on('spawn', () => { metrics.events.inc({ event: 'spawn' }); metrics.online.set(1); fightMod.equipGear(bot); console.log(kitLine(bot)) })
@@ -2083,6 +2087,7 @@ function runOnce({ host, port, username, tickMs, brain, leaveAfterMs, followName
       if (position === 'chat' && senderUuid) lastChatSender = { text: String(chatMsg), uuid: String(senderUuid) }
     })
     if (!standalone) bot.on('chat', (chatUsername, message) => {
+      restartTreeOrder = null // never supersede chat received before spawn
       const senderUuid = lastChatSender && lastChatSender.text.endsWith(message) ? lastChatSender.uuid : null
       handleChat(bot, ticker, chatUsername, message, senderUuid)
     })
@@ -2121,7 +2126,10 @@ function runOnce({ host, port, username, tickMs, brain, leaveAfterMs, followName
     // Disk memory (idkcraft-hlk): the live saver for this connection.
     // Cleared on settle so a later SIGTERM never writes through a dead
     // ticker; the next runOnce registers its own.
-    const thisSaver = () => { try { return ticker.saveMemory() } catch (_) { return false } }
+    const thisSaver = (terminating = false) => {
+      try { ticker.saveMemory() } catch (_) { /* best effort */ }
+      if (terminating && !standalone) deforestRestart.save(bot, bot._tickerCtx)
+    }
     termSaver = thisSaver
     bot.on('end', (reason) => {
       metrics.online.set(0)
@@ -2196,11 +2204,12 @@ async function main() {
     // Autonomous joins an empty server too: staying is the point. The chat
     // toggle (not the env const) decides, so 'autonomous off' lasts.
     const autonomous = standalone || autonomousEffective(process.env)
-    if (joinWaits(process.env, username, leaveAfterMs, autonomous)) {
+    const restartTreeOrder = deforestRestart.take(username)
+    if (!restartTreeOrder && joinWaits(process.env, username, leaveAfterMs, autonomous)) {
       await waitForPlayers({ host, port, pingFn, username, workerConfigured: worker.configured() })
       await sleep(JOIN_SETTLE_MS)
     }
-    await runOnce(runArgsFor(sel, { host, port, username, tickMs, brain, leaveAfterMs, followName, brainEngine, autonomous, standalone, auth }))
+    await runOnce(runArgsFor(sel, { host, port, username, restartTreeOrder, tickMs, brain, leaveAfterMs, followName, brainEngine, autonomous, standalone, auth }))
   }
 }
 
