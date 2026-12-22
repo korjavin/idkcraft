@@ -575,3 +575,76 @@ test('manual repair walks to a safe post while a closer gap is under a hostile c
   bot.pathfinder.setGoal(null)
   assert.equal(castle.maintenanceFence(bot, ctx, st, hold.until + 1).x, 4)
 })
+
+async function gateFixture(t) {
+  const f = await repairFixture(t)
+  const { bot, world } = f
+  world.set('4,64,26', 'oak_fence')
+  world.set('4,62,4', 'air')
+  world.set('6,64,10', 'dirt')
+  world.set('22,64,0', 'oak_fence')
+  world.set('22,65,0', 'oak_fence')
+  world.set('15,64,0', 'cherry_fence_gate')
+  world.set('15,64,1', 'torch')
+  const read = bot.blockAt
+  bot.blockAt = p => {
+    const b = read(p)
+    if (b.name === 'torch') b.boundingBox = 'empty'
+    return b
+  }
+  bot.entity.position = new Vec3(22.5, 64, 0.1)
+  bot.entity.isInWater = false
+  return f
+}
+
+test('outside the double fence, step clear and cross the real gate onto a torch without edits', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 100000 })
+  const { bot, ctx, tick, transport, dig, place, movements } = await gateFixture(t)
+  const doors = require('../src/doors')
+  const toggle = t.mock.method(bot, 'activateBlock', async () => {})
+  for (const [x, z] of [[22, -1], [15, -1], [15, 1]]) {
+    tick()
+    await settle()
+    assert.equal(transport.state.baritone, `#goto ${x} 64 ${z}`)
+    assert.equal(bot.pathfinder.goal.tidyWalk, true)
+    assert.equal(movements.strictNoBreak, true)
+    if (z === 1) {
+      bot.entity.position = new Vec3(15.5, 64, 0.1)
+      doors.doorReflex(bot, ctx)
+      t.mock.timers.tick(1100)
+      tick()
+      doors.doorReflex(bot, ctx)
+      assert.equal(toggle.mock.callCount(), 1)
+      assert.equal(toggle.mock.calls[0].arguments[0].name, 'cherry_fence_gate')
+    }
+    bot.entity.position = new Vec3(x + 0.5, 64, z + 0.5)
+  }
+  tick()
+  await settle()
+  assert.ok(bot.pathfinder.goal instanceof goals.GoalNear)
+  assert.equal(dig.mock.callCount(), 0)
+  assert.equal(place.mock.callCount(), 0)
+})
+
+test('a stalled fence exit yields without striking the interior job', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 100000 })
+  const { bot, ctx, st, tick } = await gateFixture(t)
+  tick()
+  await settle()
+  t.mock.timers.tick(13000)
+  tick()
+  assert.equal(bot.pathfinder.goal, null)
+  assert.ok(ctx.castleRepairYieldUntil > Date.now())
+  assert.deepEqual(st.blocked, {})
+})
+
+test('a solid obstruction behind the gate prevents the entry walk', async t => {
+  const { bot, ctx, st, tick, world, dig } = await gateFixture(t)
+  world.set('15,64,1', 'cobblestone')
+  tick()
+  await settle()
+  assert.equal(bot.pathfinder.goal, null)
+  assert.ok(ctx.castleRepairYieldUntil > Date.now())
+  assert.deepEqual(st.blocked, {})
+  assert.equal(dig.mock.callCount(), 0)
+})

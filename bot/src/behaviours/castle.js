@@ -6562,8 +6562,8 @@ const repairWalks = new WeakMap()
 
 const failedBanks = new WeakMap()
 
-function repairLanding(bot, p) {
-  if (!safeStoneStand(bot, p)) return false
+function repairLanding(bot, p, extraFoot) {
+  if (!safeStoneStand(bot, p, extraFoot)) return false
   const floor = bot.blockAt(p.offset(0, -1, 0))
   return stoneStance.fullBlock(floor) && !HAZARDOUS_FOOTING.has(floor.name) &&
     !floor.isWaterlogged && String(floor.getProperties?.()?.waterlogged) !== 'true'
@@ -6633,6 +6633,39 @@ function repairStand(bot, st, c, bp) {
   return best
 }
 
+// A body pressed against a fence can have its feet in the fence cell.
+// Back out perpendicular to the panel, line up outside the real gate,
+// then walk through it. Baritone and the door reflex own the toggle.
+function repairEntry(bot, ctx, st, bp, c, now) {
+  const { x, y, z } = st.site
+  const { w, d } = blueprint.siteDimensions(st.rot, st.blueprintVersion)
+  if (Math.abs(bp.y - y) > 0.2 || c.x <= x || c.x >= x + w - 1 || c.z <= z || c.z >= z + d - 1) return null
+  const gate = blueprint.decorPlan(st.site, st.rot, st.blueprintVersion).cells.find(g => g.kind === 'gate')
+  if (!gate?.face) return null
+  const { dx, dz } = gate.face
+  const p = new Vec3(Math.floor(bp.x), y, Math.floor(bp.z))
+  const depth = (p.x - gate.x) * dx + (p.z - gate.z) * dz
+  const outside = (bp.x - gate.x - 0.5) * dx + (bp.z - gate.z - 0.5) * dz < 0
+  if (!outside || depth < -1 || p.x < x - 1 || p.x > x + w || p.z < z - 1 || p.z > z + d) return null
+  const panel = new Vec3(gate.x, y, gate.z)
+  if (!blueprint.matches('gate', nameAt(bot, panel))) return null
+  const apron = panel.offset(-dx, 0, -dz)
+  const inside = panel.offset(dx, 0, dz)
+  let to = apron
+  if (p.equals(apron) || p.equals(panel)) to = inside
+  else if (depth === 0) {
+    if (!blueprint.matches('fence', nameAt(bot, p))) return null
+    to = p.offset(-dx, 0, -dz)
+  }
+  for (const q of new Set([panel, inside, to])) {
+    const b = bot.blockAt(q)
+    if (!b || (q === panel && !blueprint.matches('gate', b.name))) return { blocked: true }
+    const extra = q === panel || (b.name === 'torch' && b.boundingBox === 'empty') ? b.name : null
+    if (danger.clusterAt(ctx, q, now) || !repairLanding(bot, q, extra)) return { blocked: true }
+  }
+  return { to }
+}
+
 function repairApproach(bot, ctx, st, c, now) {
   const pf = bot.pathfinder, bp = bodyPos(bot)
   if (!bp || !pf || ctx.paused || st.parked || siteDist(bot, st) > SITE_WALK_DIST) return false
@@ -6643,7 +6676,7 @@ function repairApproach(bot, ctx, st, c, now) {
   const failed = owns && ctx.lastPathStatus === 'noPath' && !pf.isMoving()
   const target = 'target=' + [c.x, c.y, c.z].join(',')
   let failedWalk = null
-  if (walk && walk.project === st && walk.gen === stepGen(ctx) && (walk.shore || walk.idx === c.idx)) {
+  if (walk && walk.project === st && walk.gen === stepGen(ctx) && (walk.shore || walk.entry || walk.idx === c.idx)) {
     const arrived = !wet && Math.floor(bp.x) === walk.to.x && Math.floor(bp.z) === walk.to.z && Math.abs(bp.y - walk.to.y) < 0.2
     if (!arrived && !failed && now < walk.until) return true
     pf.setGoal(null)
@@ -6651,7 +6684,11 @@ function repairApproach(bot, ctx, st, c, now) {
     ctx.castleUpkeepWatch = null
     if (arrived) {
       console.log(`castle repair route ${target} result=arrived shore=${walk.shore}`)
-      if (!walk.shore) { ctx.castleGoalIdx = c.idx; return false }
+      if (!walk.shore && !walk.entry) { ctx.castleGoalIdx = c.idx; return false }
+    } else if (walk.entry) {
+      ctx.castleRepairYieldUntil = now + BACKOFF_BASE_MS
+      console.log(`castle repair route ${target} result=yield entry=true`)
+      return true
     } else if (wet) {
       failedWalk = walk
     } else if (!walk.shore) {
@@ -6665,20 +6702,21 @@ function repairApproach(bot, ctx, st, c, now) {
   }
   if (inReach(bot, c)) return false
   const fence = (c.kind === 'fence' || c.kind === 'gate') && openForPlace(bot, c) && findItem(bot, c.kind, ctx)
-  if (!wet && !fence && !(failed && ctx.castleGoalIdx === c.idx && upkeepKind(st, c))) return false
-  const to = wet ? repairShore(bot, st, bp, failedWalk, now) : repairStand(bot, st, c, bp)
+  const entry = !wet && repairEntry(bot, ctx, st, bp, c, now)
+  if (!entry && !wet && !fence && !(failed && ctx.castleGoalIdx === c.idx && upkeepKind(st, c))) return false
+  const to = entry ? entry.to : wet ? repairShore(bot, st, bp, failedWalk, now) : repairStand(bot, st, c, bp)
   if (!to) {
-    if (!wet) return false
+    if (!wet && !entry) return false
     if (owns && pf.goal) pf.setGoal(null)
     ctx.castleGoalIdx = -1
     ctx.castleRepairYieldUntil = now + BACKOFF_BASE_MS
-    console.log(`castle repair route ${target} result=yield shore=true`)
+    console.log(`castle repair route ${target} result=yield shore=${!!wet} entry=${!!entry}`)
     return true
   }
   const goal = new goals.GoalBlock(to.x, to.y, to.z)
   goal.tidyWalk = true
-  repairWalks.set(goal, { project: st, gen: stepGen(ctx), idx: c.idx, to, shore: !!wet, second: !!failedWalk,
-    from: new Vec3(bp.x, bp.y, bp.z), until: now + (wet ? 12000 : UPKEEP_STALL_MS) })
+  repairWalks.set(goal, { project: st, gen: stepGen(ctx), idx: c.idx, to, entry: !!entry, shore: !!wet, second: !!failedWalk,
+    from: new Vec3(bp.x, bp.y, bp.z), until: now + (wet || entry ? 12000 : UPKEEP_STALL_MS) })
   body.claimBody(bot, ctx, ctx.body?.owner || 'work', { noEditWalk: true })
   ctx.castleGoal = goal
   ctx.castleGoalIdx = c.idx
@@ -6693,7 +6731,7 @@ function repairApproach(bot, ctx, st, c, now) {
     console.log(`castle repair route ${target} result=refused shore=${!!wet} to=${to.x},${to.y},${to.z} cluster=${!!danger.clusterAt(ctx, to, now)}`)
     return true
   }
-  console.log(`castle repair route ${target} result=walk shore=${!!wet} to=${to.x},${to.y},${to.z}`)
+  console.log(`castle repair route ${target} result=walk shore=${!!wet} to=${to.x},${to.y},${to.z} entry=${!!entry}`)
   return true
 }
 
