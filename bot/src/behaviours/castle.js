@@ -4381,8 +4381,7 @@ function far(bot, ctx, st, c, reach, now) {
   // goals from below the floor while waiting for a safe opportunity.
   if (ctx.castleGoalIdx === c.idx && coveredRepair(bot, ctx, st)) {
     bot.pathfinder.setGoal(null)
-    ctx.castleGoalIdx = -1
-    ctx.castleRepairYieldUntil = now + BACKOFF_BASE_MS
+    releaseRepairGoal(ctx, now + BACKOFF_BASE_MS)
     stepFailed(ctx, 'castle-surface-route')
     return true
   }
@@ -4916,6 +4915,12 @@ function deferTrap(bot, ctx, c) {
   // Owned as the castle goal so approach() does not read it as borrowed and walk back in.
   if (exit.x != null && bot.pathfinder) bot.pathfinder.setGoal(ctx.castleGoal = new goals.GoalBlock(exit.x, exit.y, exit.z))
   return true
+}
+
+// Reissue the placement approach after returning. Only failed routes yield.
+function releaseRepairGoal(ctx, retryAt) {
+  ctx.castleGoalIdx = -1
+  if (retryAt != null) ctx.castleRepairYieldUntil = retryAt
 }
 
 // A noPath to a distant placement from a tunnel says nothing about the
@@ -7346,6 +7351,7 @@ module.exports.manualTidy = manualTidy
 module.exports.tidyDue = tidyDue
 module.exports.nearSite = nearSite
 module.exports.coveredRepair = coveredRepair
+module.exports.releaseRepairGoal = releaseRepairGoal
 module.exports.tidyMs = tidyMs
 module.exports.siteDist = siteDist
 // Castle unreachable / strike tracking (qxql.17)

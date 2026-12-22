@@ -4,7 +4,7 @@
 // apron and hold there until countermanded (follow me / go work / stop / come home).
 const Vec3 = require('vec3')
 const { goals } = require('mineflayer-pathfinder')
-const { entrance, nearSite, coveredRepair } = require('./castle')
+const { entrance, nearSite, coveredRepair, releaseRepairGoal } = require('./castle')
 const body = require('../body')
 const worker = require('../worker')
 const { stepDone, stepFailed } = require('../step')
@@ -108,7 +108,7 @@ function surfaceCooling(bot, ctx, now = Date.now()) {
 function surfaceReturn(bot, ctx, od, walkToSurface) {
   const now = Date.now()
   if (!od.surface?.deadline) od.surface = { project: ctx.castle, walkKey: SURFACE_WALK_KEY, deadline: now + SURFACE_LEG_MS }
-  if (!ctx.castle.fleetProject) ctx.castleGoalIdx = -1 // reissue the repair approach after returning
+  if (!ctx.castle.fleetProject) releaseRepairGoal(ctx)
   const result = walkToSurface(bot, ctx, od.surface, now)
   if (result === 'walking') return
   suspendSurface(bot, ctx)
@@ -123,7 +123,7 @@ function surfaceReturn(bot, ctx, od, walkToSurface) {
     console.log(`fleet castle surface return failed: no verified walkable outlet cause=${od.surface.surfaceCause}${counts}`)
     od.surface = { project: ctx.castle, at: terrain.feet(bot), retryAt: now + SURFACE_RETRY_MS }
     // A sealed pocket is a route failure, not a strike against each fence.
-    if (!ctx.castle.fleetProject) ctx.castleRepairYieldUntil = od.surface.retryAt
+    if (!ctx.castle.fleetProject) releaseRepairGoal(ctx, od.surface.retryAt)
     stepFailed(ctx, 'castle-surface-route')
   }
 }
