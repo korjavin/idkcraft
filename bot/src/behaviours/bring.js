@@ -1476,6 +1476,14 @@ function pickChest(bot, ctx, o) {
       if (!rest.length || hope(h) > hope(rest[0]) ||
           (hope(h) === hope(rest[0]) && distance(h) <= distance(rest[0]))) return home
     }
+    // A detour can swap the nearest two chests every tick and reset
+    // chestStalls. Keep the active item walk only while still eligible.
+    if (o.kind === 'item' && !o.wants && rest.length > 1) {
+      const stocked = rest.filter(c => stockpileMod.chestHope(ctx, c, n => o.names?.includes(n)) === 2)
+      if (stocked.length) rest = stocked
+      const current = rest.find(c => ctx.lastGoalKey === `bring-chest:${c.x},${c.y},${c.z}`)
+      if (current) return { pos: current, home: false }
+    }
     if (rest.length > 0) return { pos: rest[0], home: false }
     // Armor trim chest scan (idkcraft-3dkc): when searching for armor trims,
     // scan the loaded area for chests before giving up.

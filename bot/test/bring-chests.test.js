@@ -352,3 +352,35 @@ describe("'bring me coal' with an empty home chest", () => {
     assert.ok(bot.lines.includes('here are 3 coal'), `lines: ${bot.lines}`)
   })
 })
+
+describe('specific item chest walks', () => {
+  it('switches from an unknown chest to freshly confirmed carrot stock', () => {
+    const bot = mockBot()
+    const ctx = { chests: [NEAR_CHEST, { x: 16, y: 64, z: 0 }] }
+    const o = { kind: 'item', names: ['carrot'] }
+    ctx.lastGoalKey = 'bring-chest:' + keyOf(NEAR_CHEST)
+    assert.equal(bring.pickChest(bot, ctx, o).pos, NEAR_CHEST)
+    Object.assign(ctx.chests[1], { at: Date.now(), contents: { carrot: 1 } })
+    assert.equal(bring.pickChest(bot, ctx, o).pos, ctx.chests[1])
+  })
+
+  it('keeps walking for a carrot across distance changes, then skips a stalled chest', () => {
+    const bot = mockBot()
+    const first = { x: 10, y: 72, z: 26 }
+    const second = { x: 15, y: 55, z: 25 }
+    const ctx = { chests: [first, second] }
+    const o = { kind: 'item', name: 'carrot', names: ['carrot'], want: 1, phase: 'chestfetch' }
+    const walk = () => bring.chestFetch(bot, ctx, o, bot.entity.position)
+    bot.entity.position = pos(12, 65, 26)
+    walk()
+    assert.equal(bot.pathfinder.goal.x, first.x)
+    bot.entity.position = pos(12, 62, 26)
+    bot._moving = true
+    walk()
+    assert.equal(bot.calls.setGoal, 1)
+    bot._moving = false
+    for (let i = 0; i < 6; i++) walk()
+    assert.deepEqual(o.chestSeen, [keyOf(first)])
+    assert.equal(bot.pathfinder.goal.x, second.x)
+  })
+})
