@@ -391,7 +391,20 @@ describe('disk memory', () => {
       bot._tickerCtx.home = homeAt(7, 64, 9)
       // Container stop: no mineflayer event, only the process handler.
       // (Consumes index.js's once-per-process SIGTERM listener.)
-      assert.throws(() => process.emit('SIGTERM'), /exit/)
+      const area = require('../src/demolition').createJob(
+        { game: { dimension: 'overworld', minY: -64, height: 384 } }, { x: 1, y: 65, z: 57 }, 5)
+      bot._tickerCtx.demolish = { area, removed: 12, deposited: 3 }
+      const write = fs.writeSync
+      let report = ''
+      try {
+        fs.writeSync = (fd, ...args) => {
+          if (fd === 1) { report += args[0]; return args[0].length }
+          return write(fd, ...args)
+        }
+        assert.throws(() => process.emit('SIGTERM'), /exit/)
+      } finally { fs.writeSync = write }
+      assert.match(report, /demolition interrupted by shutdown: 12 removed, 3 deposited/)
+      assert.equal(JSON.parse(report.slice(report.indexOf('{'))).id, area.id)
       const raw = JSON.parse(fs.readFileSync(file, 'utf8'))
       assert.equal(raw.homes[raw.homes.length - 1].site.x, 7)
     } finally {

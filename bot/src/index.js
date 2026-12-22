@@ -2128,7 +2128,16 @@ function runOnce({ host, port, username, restartTreeOrder, tickMs, brain, leaveA
     // ticker; the next runOnce registers its own.
     const thisSaver = (terminating = false) => {
       try { ticker.saveMemory() } catch (_) { /* best effort */ }
-      if (terminating && !standalone) deforestRestart.save(bot, bot._tickerCtx)
+      if (terminating && !standalone) {
+        const job = bot._tickerCtx?.demolish
+        if (job && !job.team) {
+          // SIGTERM exits immediately. Flush the interruption to logs without saving a replayable order.
+          const { id, dimension, minX, maxX, minY, maxY, minZ, maxZ } = job.area
+          const bounds = JSON.stringify({ id, dimension, minX, maxX, minY, maxY, minZ, maxZ })
+          require('node:fs').writeSync(1, `demolition interrupted by shutdown: ${job.removed} removed, ${job.deposited} deposited ${bounds}\n`)
+        }
+        deforestRestart.save(bot, bot._tickerCtx)
+      }
     }
     termSaver = thisSaver
     bot.on('end', (reason) => {
