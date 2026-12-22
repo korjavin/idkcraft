@@ -71,6 +71,22 @@ describe('castle upkeep on a tall castle', () => {
     assert.ok(logs.includes(`castle upkeep kind=litter cell=${x},${SITE.y + 9},${z} result=ok`))
   }))
 
+  it('a fresh tidy or repair gets a new stall window but keeps prior strikes', quiet(async () => {
+    const st = own()
+    const c = { x: SITE.x + 17, y: SITE.y, z: SITE.z, kind: 'air', idx: castle.LITTER_BOX_BASE + 7 }
+    const bot = worldBot(new Map([[key(c.x, c.y, c.z), 'dirt']]), SITE)
+    const ctx = { castle: st, castleUpkeep: c }
+    const k = `2:${c.idx}`
+    st.blocked[k] = { tries: 2, until: 0, why: 'unreachable' }
+    const now = 1000000
+    assert.equal(castle.upkeepDone(bot, ctx, st, now, c), false)
+    castle.clearRepairYield(ctx)
+    assert.equal(castle.upkeepDone(bot, ctx, st, now + 60000, c), false)
+    assert.equal(st.blocked[k].tries, 2)
+    assert.equal(castle.upkeepDone(bot, ctx, st, now + 120000, c), true)
+    assert.equal(st.blocked[k].retired, true)
+  }))
+
   it('an unreachable high target is retired and the next target is picked', quiet(async (logs) => {
     const st = own()
     const high = { x: SITE.x + 2, y: SITE.y + 25, z: SITE.z + 2, kind: 'air', idx: castle.LITTER_BOX_BASE + 7 }

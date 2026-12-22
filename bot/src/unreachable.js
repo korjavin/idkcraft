@@ -70,7 +70,7 @@ function tick(bot, ctx, now = Date.now()) {
     return false
   }
   if (w.n < GRACE_TICKS && !(cell && near(ctx, cell, now))) return false
-  if (ctx.step === 'castlefetch' && ctx.craftany?.onTableNoPath?.(g)) {
+  if ((ctx.step === 'castlefetch' || ctx.step === 'foodRecovery') && ctx.craftany?.onTableNoPath?.(g)) {
     w.goal = null
     w.n = 0
     return false
