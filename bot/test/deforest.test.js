@@ -902,6 +902,55 @@ function mover(game, { moves = true } = {}) {
 
 const reach = bot => b => bot.entity.position.offset(0, 1.6, 0).distanceTo(b.position.offset(0.5, 0.5, 0.5)) <= 4.5
 
+test('cleans the first reachable crown before walking to the second trunk', async () => {
+  const game = fixture()
+  const { bot, place } = game
+  mover(game)
+  bot.canDigBlock = reach(bot)
+  const side = new Vec3(3, 66, 0)
+  const decor = new Vec3(2, 66, 0)
+  const next = new Vec3(-7, 64, 0)
+  place(side, 'oak_leaves')
+  place(decor, 'oak_leaves')
+  bot.blockAt(decor).getProperties = () => ({ persistent: true })
+  place(next, 'oak_log')
+  place(next.offset(0, 1, 0), 'oak_log')
+  place(next.offset(0, 2, 0), 'oak_leaves')
+  const actions = []
+  const dig = bot.dig
+  bot.dig = async b => {
+    actions.push(String(b.position))
+    await dig(b)
+  }
+  await drive(game)
+  assert.ok(actions.includes(String(side)))
+  assert.ok(actions.indexOf(String(side)) < actions.indexOf(String(next)))
+  assert.equal(bot.blockAt(decor).name, 'oak_leaves')
+  assert.equal(bot.blockAt(next.offset(0, 2, 0)).name, 'air')
+})
+
+test('a dense crown spends at most six digs before the next tree', async () => {
+  const game = fixture()
+  const { bot, place } = game
+  mover(game)
+  bot.canDigBlock = reach(bot)
+  for (let x = 0; x <= 2; x++) for (let z = -1; z <= 1; z++) place(new Vec3(x, 66, z), 'oak_leaves')
+  const next = new Vec3(-7, 64, 0)
+  place(next, 'oak_log')
+  place(next.offset(0, 1, 0), 'oak_log')
+  place(next.offset(0, 2, 0), 'oak_leaves')
+  const dig = bot.dig
+  let leaves = 0
+  let beforeNext
+  bot.dig = async b => {
+    if (b.position.equals(next)) beforeNext = leaves
+    if (b.name === 'oak_leaves') leaves++
+    await dig(b)
+  }
+  await drive(game, { step: 500 })
+  assert.equal(beforeNext, 6)
+})
+
 test('a 9-high trunk with no dirt or stone is cut to the top by pillaring with harvested planks', async () => {
   const game = fixture({ logs: 9, emptyPack: true })
   const { bot, natural } = game
@@ -1162,6 +1211,8 @@ test('one continuous tower across the batch threshold, no second climb for high 
   const game = fixture({ logs: 15 })
   const { bot } = game
   const { tower, removed } = climbingMover(game, 'dirt')
+  const side = new Vec3(-1, 76, 0)
+  game.place(side, 'oak_leaves')
   const dig = bot.dig
   let landing
   bot.dig = async b => {
@@ -1189,7 +1240,9 @@ test('one continuous tower across the batch threshold, no second climb for high 
   assert.ok(tower.length >= 8)
   assert.equal(new Set(tower.map(String)).size, tower.length)
   assert.deepEqual(removed, tower.slice().reverse())
+  assert.equal(bot.blockAt(side).name, 'air')
   assert.equal(bot.blockAt(new Vec3(1, 79, 0)).name, 'oak_leaves')
+  assert.match(bot.chats.at(-1), /1 wild leaf left at sweep/)
   assert.match(bot.chats.at(-1), /done.*cut 15/)
 })
 
