@@ -381,6 +381,36 @@ describe('explicit supply for a broken upper row', () => {
     assert.equal(castleMod.menuFact(bot, ctx, now + 61000), 'clear')
   })
 
+  it('repair keeps an unfunded gate ahead of upper posts as the crafter walks', () => {
+    const { bot, ctx } = broken()
+    const decor = blueprint.decorPlan(SITE, 0, 2).cells
+    const gate = decor.find(c => c.kind === 'gate')
+    bot.set.delete(k3(gate.x, gate.y, gate.z))
+    castleMod.manualTidy(ctx.castle, true, true)
+    bot.entity.position = new Vec3(gate.x + 0.5, gate.y - 1, gate.z + 2)
+    assert.equal(castleMod.menuFact(bot, ctx), 'gate-none')
+    ctx.step = 'castlefetch'
+    ctx.castleFetch = { kind: 'gate' }
+    const post = decor.find(c => c.kind === 'fence' && c.dy === 1)
+    bot.entity.position = new Vec3(post.x, post.y, post.z)
+    assert.equal(castleMod.menuFact(bot, ctx), 'gate-none')
+    ctx.stepFail = { castlefetch: { kinds: { gate: Date.now() } } }
+    assert.equal(castleMod.menuFact(bot, ctx), 'fence-none')
+  })
+
+  it('repair can resume an interrupted fetch only within its original offer window', () => {
+    const { bot, ctx } = broken()
+    const now = Date.now()
+    castleMod.manualTidy(ctx.castle, true, true)
+    assert.equal(castleMod.menuFact(bot, ctx, now), 'fence-none')
+    ctx.step = 'castlefetch'
+    ctx.castleFetch = { kind: 'fence' }
+    assert.equal(castleMod.menuFact(bot, ctx, now + 1000), 'fence-none')
+    ctx.step = 'gohome'
+    assert.equal(castleMod.menuFact(bot, ctx, now + 15000), 'fence-none')
+    assert.equal(castleMod.menuFact(bot, ctx, now + 61000), 'clear')
+  })
+
   it('repair fetches from the chest, lays before lighting and rearms supply after the verified batch', async () => {
     const { bot, ctx, items } = broken()
     castleMod.manualTidy(ctx.castle, true, true)

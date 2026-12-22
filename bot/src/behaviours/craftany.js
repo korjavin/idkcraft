@@ -18,7 +18,7 @@ const gearMod = require('./gear')
 const { tableFor, tableStation, dayOf } = require('./tablespot') // oqul.14: the pack-table placement lives in the leaf, not equip
 const { countItems } = require('../perception')
 const { clearGoal, say } = require('./util')
-const { failReason } = require('../step')
+const { failReason, stepGen } = require('../step')
 const WALK_GIVE_UP = 20 // table-walk ticks before the honest no-table line
 const TABLE_TRIES = 3 // place attempts before a crafted table gives up
 
@@ -565,7 +565,8 @@ function craftItem(bot, ctx, name, count, { recoverTable = false } = {}) {
   const names = Array.isArray(name) ? name : [name]
   const key = `${names.join(',')}x${count || 1}`
   const order = ownerCraft(ctx, names)
-  const skipTables = order ? (order.craftBlockedTables ||= new Set()) : null
+  const fetch = ctx?.step === 'castlefetch' ? ctx.castleFetch : null
+  const skipTables = order ? (order.craftBlockedTables ||= new Set()) : fetch?.craftBlockedTables
   const tableOptions = { recoverTable, skipTables }
   let st = null
   try {
@@ -618,7 +619,25 @@ function craftItem(bot, ctx, name, count, { recoverTable = false } = {}) {
         const tkey = `craftany-table:${tableKey}`
         if (tkey !== ctx.lastGoalKey) {
           try {
-            bot.pathfinder.setGoal(craftMod.tableGoal(bot, tb.pos), false)
+            const goal = craftMod.tableGoal(bot, tb.pos)
+            bot.pathfinder.setGoal(goal, false)
+            // Shared noPath fires before WALK_GIVE_UP. Spend castlefetch's
+            // single table retry here without losing the batch baseline.
+            if (fetch && !fetch.tableRetry) {
+              const gen = stepGen(ctx)
+              st.onTableNoPath = g => {
+                if (g !== goal || ctx.lastGoalKey !== tkey || ctx.castleFetch !== fetch ||
+                    stepGen(ctx) !== gen || fetch.tableRetry) return false
+                fetch.tableRetry = true
+                fetch.craftBlockedTables = new Set([tableKey])
+                ctx.equipTableUnreachable = { day: dayOf(bot), x: tb.pos.x, y: tb.pos.y, z: tb.pos.z }
+                st.walkTicks = 0
+                st.lastDist = null
+                clearGoal(bot, ctx)
+                console.log(`castlefetch ${fetch.kind}: table ${tableKey} unreachable, retrying elsewhere`)
+                return true
+              }
+            }
           } catch (_) { /* retry next tick */ }
           ctx.lastGoalKey = tkey
         }
@@ -630,7 +649,7 @@ function craftItem(bot, ctx, name, count, { recoverTable = false } = {}) {
         st.lastDist = d
         if (st.walkTicks > WALK_GIVE_UP) {
           try { ctx.equipTableUnreachable = { day: dayOf(bot), x: tb.pos.x, y: tb.pos.y, z: tb.pos.z } } catch (_) { /* latch best-effort */ }
-          if (skipTables) {
+          if (order) {
             // Keep the baseline for batches already crafted. The latch
             // makes the next tick use a table in reach or start the wood rung.
             skipTables.add(tableKey)

@@ -4,6 +4,7 @@ const { goals } = require('mineflayer-pathfinder')
 const Vec3 = require('vec3')
 const litter = require('../litter')
 const fleet = require('../fleet-castle')
+const castle = require('../castle')
 const { solidBelow, clearGoal, issueGoal, denyReason, isOwnPlaced, isTreeLog, say, structureOwner, inHouseFootprint, BUILT_ONLY } = require('./util')
 const { withChest, INTERACT_REACH } = require('./packroom')
 const reach = require('../reach')
@@ -915,6 +916,70 @@ function bankTick(bot, ctx, job, now) {
   })
 }
 
+// A sealed one/two-cell pit has no walking route to any trunk. Reuse
+// the attributed pillar rung for exactly one step, then walk off without
+// edits and remove the receipt-backed step from the rim.
+function pitExit(bot, ctx, job, feet, now) {
+  if (job.escape) {
+    const { start, rim, until } = job.escape
+    // Crossing into the rim column can precede landing by several ticks.
+    if (now < until && !bot.entity.onGround && ctx.lastGoalKey === 'deforest:rim:' + key(rim)) return true
+    if (now < until && feet.x === start.x && feet.z === start.z) {
+      if (job.pillarGoal && bot.pathfinder.goal === job.pillarGoal && reach.live(ctx) &&
+          (!bot.entity.onGround || feet.equals(start))) return true
+      const landed = job.supports.has(key(start)) && feet.equals(start.offset(0, 1, 0))
+      if (landed && job.reachAt) job.reachResult = 'ok'
+      scaffold(bot, ctx, job, false)
+      if (landed && standable(bot, rim) && !occupied(bot, rim)) {
+        return walk(bot, ctx, job, rim, 0, 'deforest:rim:' + key(rim), now, new goals.GoalBlock(rim.x, rim.y, rim.z))
+      }
+    }
+    job.escape = null
+    scaffold(bot, ctx, job, false)
+    if (ctx.lastGoalKey?.startsWith('deforest:rim:')) clearGoal(bot, ctx)
+    return feet.equals(rim) && bot.entity.onGround && tidySupports(bot, ctx, job)
+  }
+  if (process.env.BOT_BODY !== 'baritone' || !job.target || !job.unwatch || job.pillarGoal ||
+      bot.supportsNativePlacement !== true || job.supports.size || !bot.entity.onGround ||
+      ctx.lastPathStatus !== 'noPath' || !/^deforest:(log|base|stance):/.test(ctx.lastGoalKey) ||
+      job.walk?.key !== ctx.lastGoalKey || now - job.walk.at < 3000 || job.pitTried?.equals(feet)) return false
+  const { minX, maxX, minZ, maxZ } = job.bounds
+  const inside = p => p.x >= minX && p.x <= maxX && p.z >= minZ && p.z <= maxZ
+  if (!inside(feet) || !solidBelow(bot, feet) || litter.planned(ctx, feet, 'dirt') ||
+      castle.anyCastle(ctx, c => castle.yardRing(c, feet)) ||
+      !bot.inventory.items().some(i => /^(dirt|cobblestone)$|_planks$/.test(i.name))) return false
+  for (let dy = 0; dy <= 3; dy++) {
+    const p = feet.offset(0, dy, 0)
+    if (bot.blockAt(p)?.name !== 'air' || occupied(bot, p)) return false
+  }
+  const pit = [feet]
+  let rim
+  for (const cell of pit) {
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const wall = cell.offset(dx, 1, dz)
+      const side = wall.offset(0, -1, 0)
+      if (pit.some(p => p.equals(side))) continue
+      if (bot.blockAt(wall)?.boundingBox !== 'block') {
+        // A fence above a one-high step also closes the route.
+        if (bot.blockAt(side)?.boundingBox === 'block' && bot.blockAt(wall.offset(0, 1, 0))?.boundingBox === 'block') continue
+        if (pit.length === 2 || !standable(bot, side)) return false
+        pit.push(side)
+        continue
+      }
+      const top = wall.offset(0, 1, 0)
+      if (cell === feet && inside(top) && /^(grass_block|dirt|cobblestone|stone)$/.test(bot.blockAt(wall).name) &&
+          bot.blockAt(top)?.name === 'air' && bot.blockAt(top.offset(0, 1, 0))?.name === 'air' && !occupied(bot, top)) rim = top
+    }
+  }
+  if (!rim) return false
+  job.pitTried = feet
+  job.escape = { start: feet, rim, until: now + WALK_MS }
+  console.log('deforest pit step ' + key(feet) + ' rim=' + key(rim))
+  const step = feet.offset(0, 1, 0)
+  scaffold(bot, ctx, job, true, step)
+  return walk(bot, ctx, job, step, 0, 'deforest:pillar:pit:' + key(feet), now, new goals.GoalBlock(step.x, step.y, step.z))
+}
+
 function tick(bot, ctx, now) {
   const job = ctx.deforest
   if (!job || ctx.deforestFlight || ctx.digInFlight || ctx.craftInFlight || ctx.gearInFlight ||
@@ -924,6 +989,7 @@ function tick(bot, ctx, now) {
   if (job.finishing) { finish(bot, ctx, job, now); return }
   const last = job.felled.at(-1)
   const feet = bot.entity.position.floored()
+  if (pitExit(bot, ctx, job, feet, now)) return
   const climbing = job.supports?.has(key(feet.offset(0, -1, 0))) && last && job.logs.some(t => t.pos.x === last.x && t.pos.z === last.z && t.pos.y === last.y + 1) &&
     bot.inventory.emptySlotCount() >= 2
   // Never compete with a live walk for its next step. Cleanup owns the

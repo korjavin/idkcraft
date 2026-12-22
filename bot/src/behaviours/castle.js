@@ -46,7 +46,7 @@ const flat = require('./flat')
 const toolPrep = require('./toolprep')
 const cellRecovery = require('./castlerecovery')
 const { stuckDeny, relay, structureOwner, protectedReason, denyReason, logDeny, CLEAR_FLORA, NATURAL_SOLID, castleProtects, castleClears, RELOCATE, isInteractRef, yardDigBan, isOwnPlaced } = require('./util')
-const { stepDone, stepFailed, stepGen, failReason } = require('../step')
+const { stepDone, stepFailed, stepGen, failReason, isFinished } = require('../step')
 const body = require('../body')
 const worker = require('../worker')
 const enclosed = require('../enclosed')
@@ -722,7 +722,7 @@ function nearest(bot, ctx, st, cells, order, i, now, missing) {
 // else the first, so the word and the no-<kind> fail name it as before.
 function fetchHeld(ctx, kind, now) {
   try {
-    if (park.isParked(ctx, kind) || dryKinds(ctx).has(kind)) return true
+    if (park.isParked(ctx, kind) || dryKinds(ctx, now).has(kind)) return true
     const sf = ctx.stepFail && ctx.stepFail.castlefetch
     const e = sf && sf.kinds && sf.kinds[kind]
     const at = typeof e === 'number' ? e : (e && e.at)
@@ -3409,12 +3409,12 @@ function maintenanceChoice(bot, ctx, st, cell, now) {
   const supply = fenceDecor(cell) ? cell : ring
   if (!supply || fetchHeld(ctx, supply.kind, now)) return yard
   if (!yard) return supply
-  // Tidy sweeps first. Repair offers one supply leg before the yard,
-  // bounded even if the arbiter never dispatches it. A real lay rearms it.
+  // Tidy sweeps first. Repair can resume an interrupted supply leg
+  // within the original minute. Only a verified lay rearms the window.
   if (!repairSupply.has(st) || bot.time?.timeOfDay >= 12000) return yard
   if (repairSupply.get(st) === null) repairSupply.set(st, now + 60000)
-  if (ctx.castleFetch?.kind === supply.kind && ctx.step === 'castlefetch') repairSupply.set(st, 0)
-  else if (now >= repairSupply.get(st)) return yard
+  const fetching = ctx.castleFetch?.kind === supply.kind && ctx.step === 'castlefetch' && !isFinished(ctx.stepStatus)
+  if (!fetching && now >= repairSupply.get(st)) return yard
   return supply
 }
 
@@ -6877,14 +6877,14 @@ function fenceGaps(bot, st) { return fenceStatus(bot, st).missing }
 function maintenanceFence(bot, ctx, st, now = Date.now()) {
   const pos = bodyPos(bot)
   if (!pos) return null
-  const dry = dryKinds(ctx, now)
+  const held = new Set(['gate', 'fence'].filter(kind => fetchHeld(ctx, kind, now)))
   const open = []
   for (const c of blueprint.decorPlan(st.site, st.rot, st.blueprintVersion).cells) {
     if (!fenceDecor(c) || danger.clusterAt(ctx, c, now)) continue
     const b = st.blocked?.[bkey(st, c.idx)]
     if (b?.retired || b?.until > now || !AIR.has(nameAt(bot, c))) continue
     const have = usable(bot, c.kind, ctx) > 0
-    if (!have && (dry.has(c.kind) || park.isParked(ctx, c.kind))) continue
+    if (!have && held.has(c.kind)) continue
     // Do not hang an upper post from its neighbour across a broken base.
     if (c.dy > 0 && !blueprint.matches('fence', nameAt(bot, { ...c, y: c.y - 1 }))) continue
     const distance = Math.hypot(pos.x - c.x - 0.5, pos.y + 1.6 - c.y - 0.5, pos.z - c.z - 0.5)
@@ -6904,7 +6904,13 @@ function maintenanceFence(bot, ctx, st, now = Date.now()) {
   }
   const walk = bot.pathfinder?.goal === ctx.castleGoal && repairWalks.get(ctx.castleGoal)
   const latch = walk && !walk.shore && walk.project === st && walk.gen === stepGen(ctx) && walk.idx
-  const priority = o => !o.have ? 4 : o.distance <= flat.REACH_DIG - 0.5 ? 0 : o.c.idx === latch ? 1 : o.sector ? 2 : 3
+  // Walking to a table can change which post is closest. Keep the
+  // running repair demand until supplied, held, or closed by a peer.
+  const fetching = repairSupply.has(st) && ctx.step === 'castlefetch' && ctx.castleFetch?.kind
+  const priority = o => {
+    if (!o.have) return o.c.kind === fetching ? 4 : 5
+    return o.distance <= flat.REACH_DIG - 0.5 ? 0 : o.c.idx === latch ? 1 : o.sector ? 2 : 3
+  }
   open.sort((a, b) => priority(a) - priority(b) || a.distance - b.distance)
   for (const { c } of open) {
     if (openForPlace(bot, c) && build.findRef(bot, c) && !lavaNear(bot, c)) return c

@@ -104,7 +104,7 @@ function fixture({ storage = 'usable', logs = 2, carriedChest = false, emptyPack
       }
     },
   }
-  return { bot, pack, built, outside, natural, opened, place, placed, stored: () => stored }
+  return { bot, pack, blocks, built, outside, natural, opened, place, placed, stored: () => stored }
 }
 
 function fillPack(game, freeSlots) {
@@ -1578,3 +1578,83 @@ test('graceful restart consumes the exact owner square once and surveys fresh bl
     assert.equal(restart.take(bot.username), undefined)
   }
 })
+
+for (const variant of ['sealed', 'open', 'protected', 'unattributed', 'blocked', 'timeout', 'paused']) {
+  test('Baritone noPath in a two-cell pit: ' + variant, async t => {
+    const { game, tower, settings } = nativeForest(t, variant !== 'unattributed')
+    const { bot, place } = game
+    const ticker = createTicker({ bot, brain: {} })
+    handleChat(bot, ticker, 'Owner', 'deforest 8')
+    const ctx = bot._tickerCtx
+    const job = ctx.deforest
+    const high = game.natural.at(-1)
+    job.logs = [{ pos: high, name: 'oak_log' }]
+    job.target = job.logs[0]
+    const start = bot.entity.position.floored()
+    for (const [dx, dz] of [[-1, 0], [1, 0], [0, 1], [-1, -1], [0, -2]]) {
+      if (variant !== 'open' || dz !== -2) place(start.offset(dx, 1, dz), 'dirt')
+    }
+    const fence = start.offset(1, 2, 0)
+    bot.registry.blocksByName.oak_fence = { id: 9 }
+    place(fence, 'oak_fence')
+    place(start.offset(1, 0, -1), 'dirt')
+    place(start.offset(1, 2, -1), 'oak_fence')
+    if (variant === 'blocked') place(start.offset(0, 3, 0), 'oak_fence')
+    if (variant === 'protected') ctx.castle = { site: start, rot: 0 }
+    const pf = bot.pathfinder
+    const move = pf.setGoal
+    pf.setGoal = function (goal) {
+      if (goal?.tidyWalk) {
+        this.goal = goal
+        if (goal.constructor.name === 'GoalBlock') {
+          assert.equal(settings().allowPlace, 'false')
+          bot.entity.position = new Vec3(goal.x + 0.5, goal.y, goal.z + 0.5)
+        }
+      } else if (goal && ['timeout', 'paused'].includes(variant)) this.goal = goal
+      else move.call(this, goal)
+    }
+    const now = Date.now()
+    deforest.tick(bot, ctx, now)
+    assert.equal(pf.goal.constructor.name, 'GoalNearXZ')
+    ctx.lastPathStatus = 'noPath'
+    deforest.tick(bot, ctx, now + 1000)
+    assert.equal(tower.length, 0)
+    deforest.tick(bot, ctx, now + 4000)
+    if (variant === 'sealed') {
+      assert.deepEqual(tower, [start])
+      assert.equal(settings().allowBreak, 'false')
+      assert.equal(settings().allowBreakAnyway, 'air')
+      deforest.tick(bot, ctx, now + 5000)
+      assert.equal(bot.entity.position.y, start.y + 2)
+      const rimGoal = pf.goal
+      bot.entity.onGround = false
+      deforest.tick(bot, ctx, now + 5500)
+      assert.equal(pf.goal, rimGoal)
+      assert.equal(job.supports.size, 1)
+      assert.equal(settings().allowPlace, 'false')
+      bot.entity.onGround = true
+      const removed = []
+      bot.dig = async b => {
+        removed.push(b.position)
+        game.blocks.delete(String(b.position))
+        bot.emit('blockUpdate', b, bot.blockAt(b.position))
+      }
+      deforest.tick(bot, ctx, now + 6000)
+      await new Promise(resolve => setImmediate(resolve))
+      assert.deepEqual(removed, [start])
+      assert.equal(job.supports.size, 0)
+      deforest.tick(bot, ctx, now + 7000)
+      assert.equal(pf.goal.constructor.name, 'GoalNearXZ')
+    } else {
+      if (variant === 'timeout' || variant === 'paused') {
+        assert.equal(settings().allowPlace, 'true')
+        if (variant === 'paused') deforest.pause(ctx)
+        else deforest.tick(bot, ctx, now + 25000)
+      }
+      assert.equal(tower.length, 0)
+    }
+    assert.equal(settings().allowPlace, 'false')
+    assert.equal(bot.blockAt(fence).name, 'oak_fence')
+    deforest.cancel(bot, ctx)
+  })
+}

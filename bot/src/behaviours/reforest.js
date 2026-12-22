@@ -550,6 +550,10 @@ function asVec3(p) {
 function finish(bot, ctx, r, reason) {
   const leaves = (r && r.leaves) || 0
   const planted = (r && r.planted) || 0
+  // Leaf work alone counts for idle gathering, never for a planting order.
+  if (!planted && (!reason || reason === 'no-leaves') && require('../vetoes').orderOwnsStep(ctx, 'reforest')) {
+    reason = r.plantStartedAt ? 'no-plant-site' : 'no-saplings'
+  }
 
   // saplings=+k banks the step's beats even when the tail plants them the
   // same step (body-3): without the add-back a bank-3-plant-3 step would
@@ -683,6 +687,9 @@ function reforest(bot, ctx, target, state) {
   const grounded = !bot.entity || bot.entity.onGround !== false
 
   if (r.phase === 'find') {
+    // Spend stock first on explicit orders. A detour to blocked leaves can
+    // restart after each interruption without ever reaching the plant tail.
+    if (require('../vetoes').orderOwnsStep(ctx, 'reforest') && enterPlantTail(bot, ctx, r)) return
     // xgcf: the cluster cache serves per leaf; a radius-32 rescan runs
     // only when the cluster is exhausted or stale.
     let found = []
