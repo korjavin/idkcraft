@@ -520,3 +520,56 @@ it('completed fleet castle keeps its door and wall after four failed hops, but a
   for (let i = 0; i < 4; i++) { enclosed.tick(bot, ctx, 5000 + i); await flush() }
   assert.ok(!blocks.has('3,65,7'))
 })
+
+describe('flat hands stalled exits back to work recovery', () => {
+  function trap(bot, ctx) {
+    for (let i = 1; i <= 3; i++) {
+      bot.pathfinder.setGoal({ x: i * 10, y: 64, z: 0 })
+      enclosed.tick(bot, ctx, 1000 + i)
+    }
+  }
+
+  it('straddling a dug hole releases after ten seconds, never mid-fall or with another cut', async () => {
+    const { bot, ctx, blocks } = world()
+    ctx.flat = { phase: 'fill' }
+    bot.entity.position = { x: 3.2, y: 71, z: 8.2 }
+    for (let y = 64; y <= 70; y++) blocks.set(`3,${y},8`, 'cobblestone')
+    trap(bot, ctx)
+    await flush()
+    assert.ok(!blocks.has('3,70,8'))
+    assert.equal(enclosed.tick(bot, ctx, 2000), true)
+    assert.equal(enclosed.tick(bot, ctx, 11999), true)
+    bot.entity.onGround = false
+    assert.equal(enclosed.tick(bot, ctx, 12000), true)
+    bot.entity.onGround = true
+    bot.entity.position.x = 4.1
+    blocks.set('4,70,8', 'cobblestone')
+    assert.equal(enclosed.tick(bot, ctx, 13000), true)
+    assert.equal(enclosed.tick(bot, ctx, 23000), false)
+    assert.equal(blocks.get('4,70,8'), 'cobblestone')
+    assert.equal(ctx.enclosedUntil, 0)
+    assert.equal(enclosed.tick(bot, ctx, 24000), false)
+    assert.equal(blocks.get('3,69,8'), 'cobblestone')
+  })
+
+  for (const active of [true, false]) {
+    it('releases a stalled pillar exit only during active flat, active=' + active, t => {
+      const { bot, ctx, blocks } = world()
+      ctx.flat = { phase: 'fill', parked: !active }
+      bot.inventory = { items: () => [{ name: 'dirt', count: 8 }] }
+      t.mock.method(enclosed, 'pillar', () => {
+        bot.entity.position.y++
+        return 'done'
+      })
+      trap(bot, ctx)
+      enclosed.tick(bot, ctx, 2000)
+      assert.equal(enclosed.tick(bot, ctx, 3000), true)
+      assert.equal(bot.pathfinder.goal.y, 66)
+      assert.equal(enclosed.tick(bot, ctx, 12999), true)
+      assert.equal(enclosed.tick(bot, ctx, 13000), !active)
+      assert.equal(!!ctx.recovery, !active)
+      assert.equal(!!bot.pathfinder.goal, !active)
+      assert.equal(blocks.get('3,64,7'), 'stone')
+    })
+  }
+})
