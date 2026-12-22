@@ -262,3 +262,111 @@ describe('farm upkeep line and owner view (qphv.4)', () => {
     assert.equal(farmbuild.upkeepStatus(bot, fb), ', open gates ?, gaps 0') // unread gates are not "shut"
   })
 })
+
+describe('hourly farmland gap retry', () => {
+  async function gap() {
+    const game = await built()
+    const { bot, ctx, fb, s, w, ticks, clock } = game
+    ctx.work = true
+    ctx.body = { owner: 'work' }
+    bot.equip = async item => { bot.held = item.name; bot.heldItem = item }
+    const p = new Vec3(s.x + 21, s.y - 1, s.z + 7)
+    const key = k(p) + '/farmland'
+    w.set(p.x, p.y, p.z, 'dirt')
+    fb.gapKeys = [key]
+    await ticks(2)
+    assert.equal(w.blockAt(p).name, 'dirt')
+    clock.now = fb.soilRetryAt
+    fb.cropAt = Date.now()
+    return { ...game, p, key }
+  }
+
+  it('schedules a hydrated gap and confirms the repair before clearing it', async () => {
+    const { bot, ctx, fb, w, p, key, ticks } = await gap()
+    assert.equal(farmbuild.feasible({ time: 'day' }, bot, ctx), true)
+    const logs = await ticks(20, () => !fb.gapKeys.includes(key) && fb.built)
+    assert.equal(w.blockAt(p).name, 'farmland', logs.join('\n'))
+    assert.ok(!fb.gapKeys.includes(key))
+    assert.ok(fb.built)
+    w.set(p.x, p.y, p.z, 'dirt')
+    fb.gapKeys.push(key)
+    await ticks(5)
+    assert.equal(w.blockAt(p).name, 'dirt')
+  })
+
+  it('keeps the slot while remote without repeatedly scheduling work, then repairs on arrival', async () => {
+    const { bot, ctx, fb, w, p, key, ticks } = await gap()
+    const read = bot.blockAt
+    bot.blockAt = () => null
+    await ticks(1)
+    assert.equal(farmbuild.feasible({ time: 'day' }, bot, ctx), false)
+    bot.blockAt = read
+    assert.equal(farmbuild.feasible({ time: 'day' }, bot, ctx), true)
+    await ticks(20, () => !fb.gapKeys.includes(key))
+    assert.equal(w.blockAt(p).name, 'farmland')
+    assert.ok(!fb.gapKeys.includes(key))
+  })
+
+  for (const change of ['follow', 'generation', 'hand', 'body', 'bucket', 'none']) {
+    it('checks the live hoe and work step after looking: ' + change, async () => {
+      const { bot, ctx, ticks } = await gap()
+      let looks = 0, uses = 0
+      bot.Vec3 = Vec3
+      bot.transport = { call: async method => { if (method === 'interact.block') uses++ } }
+      require('../src/bridge/look').installLook(bot)
+      if (change === 'bucket') {
+        bot.heldItem = { name: 'water_bucket' }
+        bot.activateItem(false, { expectedItem: 'water_bucket' })
+        await flush()
+        assert.equal(bot.usingHeldItem, true)
+      }
+      bot.lookAt = async () => {
+        looks++
+        if (change === 'follow') ctx.work = false
+        if (change === 'generation') require('../src/step').nextStepGen(ctx)
+        if (change === 'hand') bot.heldItem = { name: 'dirt' }
+        if (change === 'body') ctx.body.owner = 'fight'
+      }
+      await ticks(5, () => looks)
+      assert.equal(looks, 1)
+      assert.equal(uses, change === 'none' || change === 'bucket' ? 1 : 0)
+    })
+  }
+
+  it('holds a gap with unread, dry or occupied soil, and accepts a peer repair', async () => {
+    const { bot, fb, s, w, p, key, ticks } = await gap()
+    const read = bot.blockAt
+    const water = new Vec3(s.x + fp.WATER.dx, s.y - 1, s.z + fp.WATER.dz)
+    for (const [where, name] of [[water, null], [water, 'water'], [p, null], [p, 'stone'], [p.offset(0, 1, 0), 'chest']]) {
+      bot.blockAt = q => q.equals(where) ? name && { ...read(q), name, metadata: 1 } : read(q)
+      await ticks(1)
+      assert.ok(fb.gapKeys.includes(key))
+      assert.ok(!fb.soilRetry)
+      bot.blockAt = read
+    }
+    w.set(p.x, p.y, p.z, 'farmland')
+    await ticks(1)
+    assert.ok(!fb.gapKeys.includes(key))
+  })
+
+  it('rechecks after equip and gives up a silent miss within two minutes', async () => {
+    const { bot, fb, w, p, key, ticks, clock } = await gap()
+    let uses = 0
+    bot.activateBlock = async () => { uses++ }
+    bot.equip = async item => { bot.heldItem = item; w.set(p.x, p.y + 1, p.z, 'torch') }
+    await ticks(5)
+    assert.equal(uses, 0)
+    assert.equal(w.blockAt(p.offset(0, 1, 0)).name, 'torch')
+    assert.ok(fb.gapKeys.includes(key))
+    bot.equip = async item => { bot.heldItem = item }
+    w.set(p.x, p.y + 1, p.z, 'air')
+    clock.now = fb.soilRetryAt
+    await ticks(5)
+    assert.ok(uses)
+    clock.now += 120001
+    const logs = await ticks(5)
+    assert.ok(logs.some(l => l.includes('result=held')), logs.join('\n'))
+    assert.ok(fb.gapKeys.includes(key))
+    assert.ok(fb.built)
+  })
+})

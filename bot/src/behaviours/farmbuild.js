@@ -110,8 +110,11 @@ const cellKey = (fb, c) => `${cellAt(fb, c)}/${c.kind}`
 function syncGaps(view, fb, plan) {
   if (!Array.isArray(fb.gapKeys) || !fb.gapKeys.length) return []
   const keys = new Set(fb.gapKeys)
+  if (fb.soilRetry) keys.delete(fb.soilRetry.key) // keep the persisted gap until verified
   const idx = []
   plan.forEach((c, i) => { if (keys.has(cellKey(fb, c))) idx.push(i) })
+  // A stale builder stamp would bypass the hourly hydration check.
+  if (view.buildSkipAt) for (const i of idx) if (plan[i].kind === 'farmland') delete view.buildSkipAt[i]
   const skip = Array.isArray(view.buildSkip) ? view.buildSkip : []
   if (idx.some((i) => !skip.includes(i))) view.buildSkip = [...new Set([...skip, ...idx])]
   return idx
@@ -333,6 +336,13 @@ function run(bot, ctx) {
     const reverts = fb.reverts || (fb.reverts = {})
     if ((reverts[r.key] = (reverts[r.key] | 0) + 1) >= REVERT_GAP) gapCell(view, fb, plan0.indexOf(r.cell), `reverted-${reverts[r.key]}`)
   }
+  const retry = fb.soilRetry
+  const tilled = retry && build.cellDone(bot, fb, retry.cell)
+  if (retry && (tilled || !retry.safe() || view.buildSkip?.includes(plan0.indexOf(retry.cell)))) {
+    if (tilled) fb.gapKeys = fb.gapKeys.filter(k => k !== retry.key)
+    console.log(`farm upkeep soil cell=${retry.key} result=${tilled ? 'tilled' : 'held'} soil=${blockAt(bot, retry.p)?.name} above=${blockAt(bot, retry.p.offset(0, 1, 0))?.name} feet=${bot.entity.position}`)
+    delete fb.soilRetry
+  }
   syncGaps(view, fb, plan0) // a restored farm re-skips its persisted gaps
   unhydrated(bot, view, fb, plan0)
   let idx = build.nextCellIdx(bot, fb, view.buildSkip, view)
@@ -348,6 +358,7 @@ function run(bot, ctx) {
   }
   if (fb.built) {
     ringRetry(view, fb, plan0, Date.now())
+    retrySoil(bot, view, fb, plan0)
     if (dry(fb) && Date.now() >= (fb.dryRetryAt || 0)) {
       // h0lo.61: the water cell goes back to the builder (it was skipped; built farms never retry skips)
       fb.dryRetryAt = Date.now() + DRY_RETRY_MS
@@ -521,6 +532,43 @@ function fieldGate(bot, ctx, fb) {
   if (!s.shut) return false
   const gate = { pos: abs(fb, FIELD_GATE.dx, 0, FIELD_GATE.dz), out: abs(fb, FIELD_GATE.dx, 0, FIELD_GATE.dz - 2), name: 'field' }
   return pen.shutStep(bot, ctx, fb, s, now, gate) // a failed pass holds the gate SHUT_RETRY_MS (pen.js)
+}
+
+// A remote upkeep pass cannot spend the hourly retry. Only a readable
+// repair (or a peer's completed cell) wakes this step when we get close.
+function dueSoil(bot, fb, plan) {
+  if (!fb.soilRetryAt || Date.now() < fb.soilRetryAt || dry(fb) || fb.soilRetry) return
+  const water = plan.find(c => c.kind === 'water')
+  for (const key of fb.gapKeys || []) {
+    if (!key.endsWith('/farmland')) continue
+    const i = plan.findIndex(c => cellKey(fb, c) === key)
+    if (i < 0) continue
+    const cell = plan[i]
+    if (build.cellDone(bot, fb, cell)) return { i, key, done: true }
+    const p = abs(fb, cell.dx, cell.dy, cell.dz)
+    const ready = () => ['dirt', 'grass_block'].includes(blockAt(bot, p)?.name) &&
+      ['air', 'cave_air'].includes(blockAt(bot, p.offset(0, 1, 0))?.name) && water && build.cellDone(bot, fb, water)
+    if (ready()) return { i, cell, key, p, ready }
+  }
+}
+
+function retrySoil(bot, view, fb, plan) {
+  const now = Date.now()
+  if (!fb.soilRetryAt) fb.soilRetryAt = now + RING_RETRY_MS
+  const due = dueSoil(bot, fb, plan)
+  if (!due) return
+  const { i, cell, key, p, ready } = due
+  view.buildSkip = (view.buildSkip || []).filter(j => j !== i)
+  fb.gapKeys = fb.gapKeys.filter(k => k !== key)
+  if (due.done) return
+  // Keep the persisted gap until verified. A miss goes to the back.
+  fb.gapKeys.push(key)
+  fb.soilRetryAt = now + RING_RETRY_MS
+  const safe = () => view.farmBuild === fb && !view.paused && Date.now() < now + DWELL_GAP_MS && ready()
+  fb.soilRetry = { cell, key, p, safe }
+  if (fb.dwell) delete fb.dwell[key]
+  view.buildGoalIdx = -1
+  console.log(`farm upkeep soil retry cell=${key}`)
 }
 
 // Fence/gate gaps go back to the builder hourly (the h0lo.61 water mechanism: drop the
@@ -700,7 +748,7 @@ function feasible(facts, bot, ctx) {
     if (!bot || !fb.site) return false
     guardField(bot, ctx)
     if (pen.ready(bot, fb)) return true // qphv.3: an animal to bring in, or the pen gate to shut
-    try { if ((fb.fieldGate && fb.fieldGate.shut) || fieldGateDue(bot, fb) || ringDue(fb)) return true } catch (_) { /* unread */ }
+    try { if ((fb.fieldGate && fb.fieldGate.shut) || fieldGateDue(bot, fb) || ringDue(fb) || dueSoil(bot, fb, blueprint.planFor(fb))) return true } catch (_) { /* unread */ }
     // h0lo.61: an unhydrated field has no crop cycle: only repairs and the hourly water retry
     if (dry(fb)) { try { return Date.now() >= (fb.dryRetryAt || 0) || loadedOwed(bot, fb) >= 0 } catch (_) { return false } }
     const now = Date.now()
