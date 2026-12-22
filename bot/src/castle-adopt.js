@@ -71,7 +71,19 @@ function anchorKind(name) {
   if (name?.endsWith('_fence_gate')) return 'gate'
 }
 
-function locateCastle(bot, position, hint) {
+function locateCastle(bot, position, hint, peer) {
+  const found = discoverCastle(bot, position, hint)
+  // Damage can erase every search anchor. A completed peer supplies only
+  // coordinates, never proof or ownership. Recheck the entire live plan.
+  if (found.ok || peer?.phase !== 'complete' || !blueprint.apronOf(peer, position)) return found
+  const result = matchCastle(bot, peer)
+  if (!result.ok) return result.reason === 'unloaded' ? result : found
+  const { site, rot, blueprintVersion } = peer
+  const pct = Math.round((blueprint.scaleOf(blueprintVersion) - 1) * 100)
+  return { ...result, site: { ...site }, rot, blueprintVersion, pct }
+}
+
+function discoverCastle(bot, position, hint) {
   const failure = reason => ({ ok: false, reason, matched: 0, total: 0 })
   const point = new Vec3(position.x, position.y, position.z).floored()
   const ids = Object.values(bot.registry?.blocksByName || {}).filter(b => anchorKind(b.name)).map(b => b.id)
