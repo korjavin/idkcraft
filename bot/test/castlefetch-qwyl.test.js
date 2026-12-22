@@ -97,6 +97,21 @@ describe('qwyl chest-first: remembered chests spare the gather/craft legs', () =
     assert.equal(fs.readFileSync(path.join(tmpDir, 'BotB.json'), 'utf8'), before, 'peer file never written')
   })
 
+  it('a bare sighting cannot hide the latest valid peer read of the same chest', () => {
+    const bot = makeBot()
+    const world = worldOf(bot)
+    const now = Date.now()
+    const spot = { x: 10, y: 64, z: 10 }
+    const stocked = { ...spot, at: now - 100, contents: { iron_hoe: 1 } }
+    memoryDir({
+      'BotB.json': { v: 1, world, chests: [spot] },
+      'BotC.json': { v: 1, world, chests: [stocked] },
+      'BotD.json': { v: 1, world, chests: [{ ...spot, at: now - 200, contents: {} }] },
+      'BotE.json': { v: 1, world, chests: [{ ...spot, at: now + 100, contents: {} }] },
+    })
+    assert.deepEqual(stockpile.refreshPeerChests(bot, {}, now), [stocked])
+  })
+
   it('peer scan skips own, other-world and corrupt files; dedupes and caps', () => {
     const bot = makeBot()
     const world = worldOf(bot)

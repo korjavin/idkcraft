@@ -151,3 +151,30 @@ test('farm cover requires healthy daylight, complete evidence and distance beyon
   }
   assert.equal((await goal.decide(bot, ctx)).action, 'gohome')
 })
+
+function sharedOrder(t) {
+  const { bot, ctx } = farmDay(t)
+  Object.assign(ctx.farmBuild, { fleetFarm: true, at: new Vec3(-244, 64, 0) })
+  bot.health = bot.food = 17
+  bot.entities = {}
+  bot.inventory.items = () => [{ name: 'oak_log', count: 64 }, { name: 'wheat', count: 3 }]
+  t.mock.method(require('../src/behaviours/craftany'), 'planCraft', () => ({ ok: true }))
+  return { bot, ctx }
+}
+
+test('legacy owner farm at 17 health and 17 food defers a possible bread run, even one already started', async t => {
+  const { bot, ctx } = sharedOrder(t)
+  delete ctx.farmBuild.fleetFarm
+  assert.equal((await goal.decide(bot, ctx)).action, 'farmbuild')
+  ctx.lastHurtAt = Date.now()
+  assert.equal((await goal.decide(bot, ctx)).action, 'foodRecovery')
+  require('../src/behaviours/food-recovery').run(bot, ctx)
+  assert.ok(ctx.foodRecovery.valid)
+  delete ctx.lastHurtAt
+  assert.equal((await goal.decide(bot, ctx)).action, 'farmbuild')
+  assert.equal(ctx.foodRecovery.valid, false)
+  assert.equal(ctx.foodRecoveryRetryAt, undefined)
+  delete ctx.foodBreadRetryAt // fixture lacks a recipe book, make the same bread source available again
+  bot.food = 5
+  assert.equal((await goal.decide(bot, ctx)).action, 'foodRecovery')
+})

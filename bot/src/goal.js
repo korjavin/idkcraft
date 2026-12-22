@@ -4023,17 +4023,28 @@ function capacityChoice(bot, ctx, facts, prev, status, finished, text, explicitP
   return { action: 'stockpile', sprint: false, source: 'goal-fsm' }
 }
 
+// A healthy shared farm crew can postpone a snack trip until the order
+// is done. Owner plots predating fleetFarm have only the order anchor.
+// Eating from inventory and the emergency reflexes run separately.
+function preferFarm(bot, ctx) {
+  return process.env.BOT_BODY === 'baritone' && ctx?.work && !ctx.paused &&
+    ctx.castle?.fleetProject && ctx.castle.phase === 'complete' && !ctx.castle.parked &&
+    ctx.farmBuild?.at && orderedFarmPending(ctx) && bot.health >= 16 && bot.food >= 14 &&
+    bot.time?.timeOfDay >= 0 && bot.time.timeOfDay < 10800 && !(Date.now() - ctx.lastHurtAt < 5000)
+}
+
 function foodRecoveryDecision(bot, ctx, facts, prev, status, finished, text) {
   const foodRecovery = require('./behaviours/food-recovery')
   // failed() before the exit's invalidate: an idle no-target end with no source
   // left made foodExit true, invalidate ran first and failed() saw r.valid=false.
   if (prev === 'foodRecovery' && finished && status !== 'done') foodRecovery.failed(ctx)
-  const foodExit = prev === 'foodRecovery' && !foodRecovery.needed(bot, ctx, facts)
-  if (foodExit) foodRecovery.invalidate(ctx)
+  const defer = preferFarm(bot, ctx) && !ctx.foodRecoveryFlight
+  const foodExit = prev === 'foodRecovery' && (defer || !foodRecovery.needed(bot, ctx, facts))
+  if (foodExit) foodRecovery.invalidate(ctx, defer)
   if (prev === 'foodRecovery' && !finished && !foodExit) {
     return { food: { action: prev, sprint: false, source: 'goal-fsm' }, foodExit }
   }
-  if (prev !== 'foodRecovery' && foodRecovery.available(bot, ctx, facts)) {
+  if (!defer && prev !== 'foodRecovery' && foodRecovery.available(bot, ctx, facts)) {
     const choice = { step: 'foodRecovery', source: 'survival', fsm: 'foodRecovery' }
     applyChoice(bot, ctx, facts, choice, prev, finished, 'low-health-food', text)
     console.log('goal step=foodRecovery source=survival why=low-health-food')

@@ -15,7 +15,7 @@ const { Vec3 } = require('vec3')
 const { goals } = require('mineflayer-pathfinder')
 const S = require('../sources')
 const unreachable = require('../unreachable')
-const { BUILT_ONLY, structureOwner, protectedReason, NATURAL_SOLID, clearGoal } = require('./util')
+const { BUILT_ONLY, structureOwner, protectedReason, NATURAL_SOLID, clearGoal, denyReason, isOwnPlaced, isTreeLog } = require('./util')
 
 const MINE_RADIUS = 64
 const DIG_REACH = 4.5
@@ -71,7 +71,7 @@ function guarded(bot, ctx, p) {
 }
 
 // Walk-and-dig fallback after a pathless mine. True while it owns the tick.
-function handTick(bot, ctx, a, item, blocks, accept) {
+function handTick(bot, ctx, a, item, blocks, accept, pickup) {
   const p = bot.entity && bot.entity.position
   if (!p) return false
   let h = a.hand
@@ -88,8 +88,14 @@ function handTick(bot, ctx, a, item, blocks, accept) {
   const d = Math.hypot(t.x + 0.5 - p.x, t.y + 0.5 - (p.y + 1.6), t.z + 0.5 - p.z)
   if (b && d <= DIG_REACH) {
     a.mining = true
-    Promise.resolve().then(() => bot.dig(b, true))
-      .then(() => { a.fails = 0; a.mineFail = null; a.expedition = null; if (a.noMine) delete a.noMine[item] }) // a source worked: the mine runs from here again
+    Promise.resolve()
+      .then(async () => {
+        if (pickup && (ctx.acquire !== a || ctx.step !== 'farmbuild' || !accept(t, true))) return
+        await bot.dig(b, true)
+        if (pickup && ctx.acquire === a && ctx.step === 'farmbuild') require('../loot').noteDig(bot, ctx, t)
+        a.fails = 0; a.mineFail = null; a.expedition = null
+        if (a.noMine) delete a.noMine[item]
+      })
       .catch(() => { giveUp(bot, ctx, a, item) })
       .finally(() => { a.mining = false; a.hand = null })
     return true
@@ -151,14 +157,15 @@ function acquire(bot, ctx, item, n, path = [], alts = [item], construction = fal
   const held = one ? Math.max(0, ...alts.map((i) => have(bot, i))) : alts.reduce((t, i) => t + have(bot, i), 0)
   if (held >= n) return 'done'
   if (path.length > S.DEPTH) return `failed:deep-${item}`
+  const farmHoe = construction && ctx.step === 'farmbuild' && (path[0] || item) === 'wooden_hoe'
   // Owner rule: any step may draw from shared chests (the bootstrap chest slot stays free).
   // A bring's acquire phase already ran its own chest rung (pickChest/bankForBring).
   // A full pack goes to capacity banking first (non-construction keeps its pack-full path).
   if (chests && !(ctx.bring && ctx.bring.phase === 'acquire') && (construction || room(bot) > 0) && typeof bot.openChest === 'function' && (construction || !require('./packroom').slotReserved(bot, ctx))) {
     // A field cell can be loaded while the builder is still near home.
     // Prefer nearby stock or a funded recipe before walking back for field supplies.
-    const localFarm = construction && ctx.step === 'farmbuild' && !path.length && (item === 'oak_fence' || item === 'oak_fence_gate' || item === 'wooden_hoe')
-    const chest = fromChest(bot, ctx, alts, n, { construction, singleVariant: one, localFarm })
+    const localFarm = farmHoe || (construction && ctx.step === 'farmbuild' && !path.length && (item === 'oak_fence' || item === 'oak_fence_gate'))
+    const chest = fromChest(bot, ctx, alts, n, { construction, singleVariant: one, localFarm, farmHoe })
     if (chest !== 'none') return chest
   }
   const reg = S.regOf(bot)
@@ -230,11 +237,14 @@ function acquire(bot, ctx, item, n, path = [], alts = [item], construction = fal
     const r = a.smelt && a.smelt.item === item && a.smelt.started ? 'done' : acquire(bot, ctx, raw, n - held, up, raws)
     return r === 'done' ? smeltTick(bot, ctx, a, item, n - held, raws, up) : r
   }
-  const blocks = [...new Set(alts.flatMap((i) => [...S.sources(bot, i).blocks]))].filter((b) => !BUILT_ONLY.test(b)) // never mine our builds (cobble walls, farmland)
+  // All raw inputs to the wooden hoe (including its workbench) can
+  // come from ordinary logs. The next tick replans for the actual wood.
+  const blocks = farmHoe ? S.family('oak_log').filter(name => !name.startsWith('stripped_'))
+    : [...new Set(alts.flatMap((i) => [...S.sources(bot, i).blocks]))].filter((b) => !BUILT_ONLY.test(b)) // never mine our builds (cobble walls, farmland)
   const short = n - held
   if (blocks.length) {
     a.blocks = blocks // resources.scan remembers these while the need lives
-    if (typeof bot.mine !== 'function') return `failed:no-mine-${item}`
+    if (typeof (farmHoe ? bot.dig : bot.mine) !== 'function') return `failed:no-mine-${item}`
     const count = Math.min(short, room(bot))
     // Ordinary V2 work leaves the blocking pack for bank recovery.
     if (count <= 0) {
@@ -250,13 +260,31 @@ function acquire(bot, ctx, item, n, path = [], alts = [item], construction = fal
     const fresh = !!nm && Date.now() - nm.at <= NOMINE_MS
     if (nm && !fresh) delete a.noMine[item]
     if (fresh && nm.gaveUp) return `failed:unreachable-${item}`
+    // A one-tool wood shortage never authorizes a bulk mine through a
+    // build. Check the actual trunk again when a saved walk reaches it.
+    if (farmHoe) {
+      // Loot owns the pickup walk but yields while the drop spawns or
+      // falls. Do not start a second cut in that short window.
+      if (ctx.loot?.wait && Date.now() - ctx.loot.at <= require('../loot').LOOT_MS) return 'running'
+      const allowed = accept
+      accept = (p, forDig = false) => {
+        let b
+        try { b = bot.blockAt(new Vec3(p.x, p.y, p.z)) } catch (_) { return false }
+        if (allowed && !allowed(p)) return false
+        // A remembered log can guide the walk. Only a live, safe tree
+        // can authorize the dig, even after the approach was accepted.
+        if (!b) return !forDig
+        return blocks.includes(b.name) && !isOwnPlaced(ctx, b) && isTreeLog(bot, b) && !denyReason(bot, b, ctx)
+      }
+      if (a.hand && !accept(a.hand.t)) a.hand = null
+    }
     // A filtered acquire always hand-digs: bot.mine picks its own targets.
     if (accept || (a.mineFail && a.mineFail.item === item) || fresh) {
       // The mine found no path (prod 2026-11-15 bot3: the same pathless
       // birch x133/h): walk to and hand-dig the nearest source not
       // blacklisted (loaded or remembered), blacklisting each one the walk
       // cannot reach; a hand dig re-arms the mine from the new spot.
-      if (handTick(bot, ctx, a, item, blocks, accept)) return 'running'
+      if (handTick(bot, ctx, a, item, blocks, accept, farmHoe)) return 'running'
       // Nothing left here: the explore ray expedition (to 400, driven by the
       // castle need) walks out until resources.scan remembers a new one.
       // Explore's own done/failed is not this leg's.
@@ -422,13 +450,15 @@ function fillTick(bot, ctx, a, item, up) {
 const CHEST_REACH = 3.5
 const BUILD_CHEST_RADIUS = 64
 const FARM_CHEST_RADIUS = 8
+// A stored hoe of any tier is useful. Keep those names out of recipe gaps.
+const HOES = Object.keys(S.DEFAULT_REG.itemsByName).filter(n => n.endsWith('_hoe'))
 const BUILD_CHEST_RETRY_MS = 60000
-function fromChest(bot, ctx, names, n, { construction = false, singleVariant = false, localFarm = false } = {}) {
+function fromChest(bot, ctx, names, n, { construction = false, singleVariant = false, localFarm = false, farmHoe = false } = {}) {
   const counts = names.map((i) => have(bot, i))
   const held = singleVariant ? Math.max(0, ...counts) : counts.reduce((t, v) => t + v, 0)
   if (held >= n) return 'done'
   const a = ctx.acquire || (ctx.acquire = {})
-  const key = (construction ? 'build:' : '') + names.join(',') // construction keeps its own wide scan
+  const key = (farmHoe ? 'farm-hoe:' : construction ? 'build:' : '') + names.join(',') // construction keeps its own wide scan
   // Keep each ingredient's chest search while its parent is replanned (any step).
   const searches = a.buildChests || (a.buildChests = new Map())
   let c = searches.get(key)
@@ -442,10 +472,22 @@ function fromChest(bot, ctx, names, n, { construction = false, singleVariant = f
   }
   if (c.busy) return 'running'
   const stock = require('./stockpile')
+  const draws = farmHoe && names[0] === 'wooden_hoe' ? HOES : names
+  const wants = x => draws.includes(x)
+  const chestAllowed = farmHoe ? pos => {
+    // A local failure or fresh empty read vetoes even a stocked peer
+    // snapshot. Only an unknown sighting borrows another bot's read.
+    const hope = stock.chestHope(ctx, pos, wants)
+    return hope === 2 || (hope === 1 && stock.chestHope({ chests: ctx.peerChests }, pos, wants) === 2)
+  } : undefined
+  if (c.pos && chestAllowed && !chestAllowed(c.pos)) {
+    if (c.goal && bot.pathfinder?.goal === c.goal) clearGoal(bot, ctx)
+    c.pos = c.goal = null
+  }
   const p = bot.entity && bot.entity.position
   if (!c.pos || (localFarm && p && Math.hypot(p.x - c.pos.x, p.y - c.pos.y, p.z - c.pos.z) > FARM_CHEST_RADIUS)) {
     const pick = maxChestDistance => require('./bring').pickChest(bot, ctx, {
-      wants: (x) => names.includes(x), chestSeen: c.seen, maxChestDistance,
+      wants, chestAllowed, chestSeen: c.seen, maxChestDistance,
     })
     let next = localFarm && pick(FARM_CHEST_RADIUS)
     if (!next && localFarm && craftFarmMaterial(bot, ctx, names, n - held, c) === 'running') return 'running'
@@ -473,7 +515,7 @@ function fromChest(bot, ctx, names, n, { construction = false, singleVariant = f
   c.busy = true
   if (construction) a.buildChestBusy = true
   c.goal = null
-  stock.withdrawAnyFromChest(bot, ctx, names, n - held, at)
+  stock.withdrawAnyFromChest(bot, ctx, draws, n - held, at)
     .then((r) => { if (r && r.got) console.log(`acquire ${names[0]}: drew ${r.got} from the chest at ${k}`) })
     .catch(() => {})
     .finally(() => {
