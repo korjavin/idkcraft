@@ -4,6 +4,8 @@
 // dig guard (behaviours/util.js) reads them without the site scan's requires.
 // Layout notes: farm-blueprint.js.
 
+const Vec3 = require('vec3')
+
 const W = 27
 const D = 9
 const DOOR = { dx: 3, dz: 0 }
@@ -104,7 +106,9 @@ function fieldStance(fb, pos, ok, maxD = 4) {
 
 // Footing for a stand: solid ground under, two free cells for the body.
 function standable(bot, st) {
-  const at = (dy) => { try { return bot.blockAt({ x: st.x, y: st.y + dy, z: st.z }) } catch (_) { return null } }
+  // WorldSync floors the position via Vec3. A plain object reads as
+  // unloaded on the bridge and drops the required outside stance.
+  const at = (dy) => { try { return bot.blockAt(new Vec3(st.x, st.y + dy, st.z)) } catch (_) { return null } }
   const below = at(-1), feet = at(0), head = at(1)
   const free = (b) => b && b.boundingBox === 'empty'
   return !!(below && below.boundingBox === 'block' && free(feet) && free(head))

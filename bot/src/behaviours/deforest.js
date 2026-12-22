@@ -579,7 +579,11 @@ function dropTick(bot, ctx, job, now, climbing) {
     job.batch++
   } else job.missed++
   job.pickup = null
+  // Only an inventory confirmation at rest costs no body action this tick.
+  const ready = got && !climbing && !ctx.lastGoalKey && !bot.pathfinder?.goal &&
+    bot.entity.onGround !== false && bot.pathfinder?.isMoving?.() === false
   clearGoal(bot, ctx)
+  return ready
 }
 
 function placeChest(bot, ctx, job, chest, now) {
@@ -946,7 +950,7 @@ function tick(bot, ctx, now) {
   // An order accepted while the old job's action was in flight: count the
   // starting stock only once that action has landed.
   if (!job.ticked) { job.ticked = true; job.base = snapshot(bot) }
-  if (job.pickup) { dropTick(bot, ctx, job, now, climbing); return }
+  if (job.pickup && !dropTick(bot, ctx, job, now, climbing)) return
   if (job.room) { capacityTick(bot, ctx, job, now); return }
   if ((!climbing && job.batch >= BATCH_LOGS) || (!job.logs.length && !job.survey.length) || (job.batch && bot.inventory.emptySlotCount() < 2)) {
     bankTick(bot, ctx, job, now)

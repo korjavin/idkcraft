@@ -876,24 +876,27 @@ function createOrders(box) {
       if (covers.size) return `patch: ${targets.length} dirt blocks, covering deep pits at ground level only (6x6, up to 16 deep)`
       return `patch: filling ${targets.length} blocks with dirt`
     },
-    setDeforest: ({ radius, by }) => {
+    setDeforest: ({ radius, by, restartCenter }) => {
       if (box.swarmHelper) return flatMod.SWARM_HELPER_LINE
       if (!Number.isInteger(radius) || radius < 1 || radius > deforest.MAX_RADIUS) return deforest.RADIUS_USAGE
       if (!bot.registry?.blocksByName || !bot.inventory || !bot.entity) return 'deforest: still joining, say it again in a moment'
       // h0lo.69: always accept. An in-flight action lands on its own (the old
       // job's active() goes false); an unseen speaker means the bot's own spot;
       // an unloaded square is walked by the chunk survey.
-      const seen = worker.players(bot)[by]?.entity?.position
+      const seen = restartCenter || worker.players(bot)[by]?.entity?.position
       const pos = seen || bot.entity.position
       const center = new Vec3(Math.floor(pos.x), Math.floor(pos.y), Math.floor(pos.z))
-      const unloaded = radius <= deforest.LOCAL_RADIUS && !flatMod.squareLoaded(bot, center.x, center.z, radius, center.y)
+      const unloaded = !!restartCenter || radius <= deforest.LOCAL_RADIUS && !flatMod.squareLoaded(bot, center.x, center.z, radius, center.y)
       const job = deforest.prepare(bot, center, radius, unloaded)
       if (typeof job === 'string') return job
       deforest.cancel(bot, ctx)
       startWork()
+      ctx.followName = null // also revoke an offline follow remembered but never adopted
       ctx.comehome = null
       ctx.unseenTicks = 0
       clearGoal(bot, ctx)
+      job.by = by
+      job.world = require('./memory-location').worldDimensionKey(bot)
       ctx.deforest = job
       return `clearing trees in a ${2 * radius + 1}x${2 * radius + 1} square around ${seen ? '' : 'my spot '}${center.x},${center.z}`
     },
