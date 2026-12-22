@@ -22,7 +22,7 @@ function fixture() {
     async placeBlock(b) { put(b.position.x, b.position.y + 1, this.heldItem.name) },
   }
   const ctx = { demolish: start(bot, createJob(bot, bot.entity.position, 1)) }
-  return { bot, ctx, items, put, dug, run: () => tick(bot, ctx) }
+  return { bot, ctx, items, put, dug, blocks, run: () => tick(bot, ctx) }
 }
 
 // yurx: a walk edits nothing; after its noPath one build approach may place
@@ -49,6 +49,34 @@ test('a far block: no-edit walk, fast noPath, one build approach, flags restored
   assert.equal(ctx.reachBuild, null)
   assert.deepEqual(bot.pathfinder.movements.scafoldingBlocks, [1])
 })
+
+for (const stage of ['walk', 'build']) {
+  test('a peer clearing a distant target during ' + stage + ' ends the approach and exposes the next block', async () => {
+    const { bot, ctx, items, put, dug, blocks, run } = fixture()
+    items.push({ name: 'dirt', count: 8, type: 1 })
+    put(0, 9, 'stone')
+    bot.pathfinder.isMoving = () => false
+    await run()
+    if (stage === 'build') {
+      ctx.lastPathStatus = 'noPath'
+      await run()
+      await run()
+      assert.equal(bot.pathfinder.goal.build, true)
+    }
+    blocks.delete(String(new Vec3(0, 9, 0)))
+    put(0, 3, 'stone') // a live rescan, absent from the old snapshot
+    for (let i = 0; i < 6 && !dug.length; i++) {
+      ctx.lastPathStatus = 'noPath'
+      await run()
+    }
+    assert.deepEqual(dug.map(String), ['(0, 3, 0)'])
+    assert.equal(ctx.demolish.removed, 1)
+    assert.equal(ctx.demolish.skip.size, 0)
+    assert.ok(!ctx.reachBuild)
+    assert.ok(!bot.pathfinder.goal)
+    assert.equal(Object.values(ctx.reachSummary?.by || {}).reduce((sum, b) => sum + b.ok, 0), 0)
+  })
+}
 
 test('tool loss, failure to dig and cancellation cannot advance counts', async () => {
   for (const stage of ['need-tool', 'dig-unverified', 'cancel']) {
