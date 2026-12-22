@@ -204,6 +204,24 @@ describe('bring watchdog (acceptance 1, finding 8)', () => {
     assert.equal(progress(), 4)
   })
 
+  it('keeps the player bring watchdog running while deforestation is paused', async () => {
+    const bot = makeBot()
+    const { ctx } = bringCtx(bot)
+    const { calls, brain } = answerBrain('park')
+    ctx.brain = brain
+    ctx.deforest = { paused: true }
+    ctx.stallGen = { answer: { step: 'fetch:torch' } }
+    const start = 1000000000000
+    taskMod.taskTick(bot, ctx, start)
+    assert.equal(ctx.task.active, 'bring')
+    assert.ok(!ctx.stallGen?.answer)
+    advance(bot, ctx, start, 90)
+    assert.ok(ctx.task.bring.wd.pending, lines.join('\n'))
+    await flush()
+    assert.equal(calls.length, 1)
+    assert.ok(ctx.deforest.paused)
+  })
+
   it('self bring, have flat: kind=bring with explore-far/gather-far; unlock sets and snaps back', async () => {
     const bot = makeBot({ registry: { blocksByName: { oak_log: { id: 17 } } } })
     const { ctx } = bringCtx(bot, { self: 'beds' })
