@@ -262,7 +262,7 @@ describe('acquire: unreachable sources (prod 2026-11-15 bot3 pathless birch loop
 })
 
 describe('construction material recovery', () => {
-  const names = ['oak_log', 'oak_planks', 'stick', 'oak_fence', 'crafting_table']
+  const names = ['oak_log', 'oak_planks', 'stick', 'oak_fence', 'crafting_table', 'cobblestone', 'stone_hoe', 'wooden_hoe']
   const ids = Object.fromEntries(names.map((name, i) => [name, i + 1]))
   const recipe = (out, ingredients, count, requiresTable = false) => ({
     delta: Object.entries(ingredients).map(([name, n]) => ({ id: ids[name], count: -n })),
@@ -271,6 +271,8 @@ describe('construction material recovery', () => {
   })
   const recipes = {
     oak_planks: recipe('oak_planks', { oak_log: 1 }, 4),
+    wooden_hoe: recipe('wooden_hoe', { oak_planks: 2, stick: 2 }, 1, true),
+    stone_hoe: recipe('stone_hoe', { cobblestone: 2, stick: 2 }, 1, true),
     oak_fence: recipe('oak_fence', { oak_planks: 4, stick: 2 }, 3, true),
     crafting_table: recipe('crafting_table', { oak_planks: 4 }, 1),
   }
@@ -311,6 +313,34 @@ describe('construction material recovery', () => {
     })
     return { bot, blocks, crafts, mines }
   }
+
+  it('one plank plus one cobble cannot fund either hoe, so the wooden recipe obtains wood', async t => {
+    const pack = { oak_planks: 1, cobblestone: 1, stick: 2 }
+    const { bot, blocks, mines } = fixture(t, pack)
+    bot.openChest = async () => assert.fail('no chest')
+    blocks.set('2,64,0', 'crafting_table')
+    const ctx = { step: 'farmbuild', claimedTable: { x: 2, y: 64, z: 0 } }
+    const farm = { kind: 'farm', site: { x: 0, y: 64, z: 0 } }
+    for (let i = 0; i < 10 && !pack.wooden_hoe; i++) {
+      tick.acquireCellMaterial(bot, ctx, farm, { kind: 'farmland' })
+      await settle()
+    }
+    assert.deepEqual(mines, [{ blockNames: ['oak_log'], n: 1 }])
+    assert.equal(pack.wooden_hoe, 1)
+    assert.equal(pack.cobblestone, 1)
+  })
+
+  it('uses cobble and sticks at the field table for a hoe before travelling to home storage', t => {
+    const pack = { cobblestone: 78, stick: 2 }
+    const { bot, blocks, crafts } = fixture(t, pack)
+    bot.openChest = async () => assert.fail('distant chest')
+    blocks.set('2,64,0', 'crafting_table')
+    const ctx = { step: 'farmbuild', claimedTable: { x: 2, y: 64, z: 0 }, home: { chest: { x: 48, y: 64, z: 0 } } }
+    const farm = { kind: 'farm', site: { x: 0, y: 64, z: 0 } }
+    assert.equal(tick.acquireCellMaterial(bot, ctx, farm, { kind: 'farmland' }), 'running')
+    assert.deepEqual(crafts.map(c => c.item), ['stone_hoe'])
+    assert.equal(bot.pathfinder.goal, undefined)
+  })
 
   it('crafts a partial farm fence batch from the pack instead of walking to a cached chest or table', async t => {
     const pack = {}
