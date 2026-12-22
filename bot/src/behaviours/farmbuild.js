@@ -25,6 +25,7 @@ const { goals } = require('mineflayer-pathfinder')
 const Vec3 = require('vec3')
 
 const PROGRESS_LOG_MS = 30000
+const SUPPLY_MS = 120000
 // Crop cycle (qphv.2) on the built field.
 const CROP_EVERY_MS = 10 * 60 * 1000 // a far bot still revisits the field
 const CROP_LOG_MS = 10 * 60 * 1000
@@ -373,13 +374,35 @@ function run(bot, ctx) {
   }
   progressLine(bot, ctx, fb, idx, Date.now())
   if (idx >= 0 && !ctx.placeInFlight && !view.buildCellsInFlight) {
-    const plan = blueprint.planFor(fb)
-    const cell = plan[idx]
+    // A chest trip can unload the barn first. Its unread clear cell must
+    // not reverse a trip earned by a real shortage at the loaded field.
+    const now = Date.now()
+    let trip = fb.state.supply
+    if (trip && now >= trip.until) {
+      console.log(`farm supply hold expired cell=${cellKey(fb, trip.cell)}`)
+      trip = null
+    }
+    const next = plan0[idx]
+    const loaded = build.cellLoaded(bot, fb, next)
+    const resume = !loaded && trip && trip.site === fb.site &&
+      !build.cellDone(bot, fb, trip.cell) && !fb.gapKeys?.includes(cellKey(fb, trip.cell))
+    const cell = resume ? trip.cell : next
     const want = cell.kind === 'clear' ? null : build.wantItem(cell)
-    if (want && build.cellLoaded(bot, fb, cell) && countItems(bot, want) <= 0 && !build.tableObstruction(bot, fb, cell)) {
+    fb.state.supply = null
+    if (want && (loaded || resume) && countItems(bot, want) <= 0 && !build.tableObstruction(bot, fb, cell)) {
       view.buildGoalIdx = -1
-      const r = acquireCellMaterial(bot, ctx, fb, cell)
-      if (r === 'running') return
+      if (trip?.site !== fb.site || cellKey(fb, trip.cell) !== cellKey(fb, cell)) {
+        trip = { site: fb.site, cell, until: now + SUPPLY_MS }
+      }
+      const r = acquireCellMaterial(bot, ctx, fb, cell, null, trip)
+      if (r === 'running') {
+        fb.state.supply = trip
+        if (resume && !trip.logged) {
+          trip.logged = true
+          console.log(`farm supply continuing cell=${cellKey(fb, cell)} why=site-unloaded`)
+        }
+        return
+      }
       const why = failReason(r)
       if (why != null) {
         if (ctx.stepStatus !== r) console.log(`farm failed:${why} cell=${cell.kind}`)

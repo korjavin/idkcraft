@@ -156,9 +156,9 @@ function acquire(bot, ctx, item, n, path = [], alts = [item], construction = fal
   // A full pack goes to capacity banking first (non-construction keeps its pack-full path).
   if (chests && !(ctx.bring && ctx.bring.phase === 'acquire') && (construction || room(bot) > 0) && typeof bot.openChest === 'function' && (construction || !require('./packroom').slotReserved(bot, ctx))) {
     // A field cell can be loaded while the builder is still near home.
-    // Prefer nearby stock or a funded recipe before walking back for the ring.
-    const farmRing = construction && ctx.step === 'farmbuild' && !path.length && (item === 'oak_fence' || item === 'oak_fence_gate')
-    const chest = fromChest(bot, ctx, alts, n, { construction, singleVariant: one, farmRing })
+    // Prefer nearby stock or a funded recipe before walking back for field supplies.
+    const localFarm = construction && ctx.step === 'farmbuild' && !path.length && (item === 'oak_fence' || item === 'oak_fence_gate' || item === 'wooden_hoe')
+    const chest = fromChest(bot, ctx, alts, n, { construction, singleVariant: one, localFarm })
     if (chest !== 'none') return chest
   }
   const reg = S.regOf(bot)
@@ -309,7 +309,10 @@ function acquire(bot, ctx, item, n, path = [], alts = [item], construction = fal
 
 // Keep both planning and execution on a reachable or locally placed table.
 // A full ring can exceed the pack even when the next recipe is affordable.
-function craftFarmRing(bot, ctx, names, count, search) {
+function craftFarmMaterial(bot, ctx, names, count, search) {
+  // Stone is a funded local option only. Its cobble must never enter
+  // the wooden hoe's recursive plank search as an equivalent ingredient.
+  if (names[0] === 'wooden_hoe') names = [...names, 'stone_hoe']
   const craftany = require('./craftany')
   const prev = ctx.craftanyLocal
   ctx.craftanyLocal = true
@@ -338,15 +341,18 @@ const BUILD_ITEM = {
   table: 'crafting_table', farmland: 'wooden_hoe', water: 'water_bucket',
 }
 
-function acquireCellMaterial(bot, ctx, home, cell, accept = null) {
-  const { wantItem, FILLERS, blueprintFor, cellDone } = require('./build')
+function acquireCellMaterial(bot, ctx, home, cell, accept = null, supply = null) {
+  const { wantItem, FILLERS, blueprintFor, cellDone, cellLoaded } = require('./build')
   const item = cell.kind === 'block' ? cell.block : BUILD_ITEM[cell.kind]
   const want = wantItem(cell)
   const alts = cell.kind === 'ground' ? [...FILLERS] : S.family(item).filter(want)
-  let n = 1
-  if (cell.kind !== 'farmland' && cell.kind !== 'water') {
-    n = Math.max(1, Math.min(64, blueprintFor(home).filter((c) => c.kind === cell.kind && c.block === cell.block && !cellDone(bot, home, c)).length))
+  // Keep the observed batch while the trip takes the site out of view.
+  let n = supply?.count || 1
+  if (!supply?.count && cell.kind !== 'farmland' && cell.kind !== 'water') {
+    n = Math.max(1, Math.min(64, blueprintFor(home).filter((c) => c.kind === cell.kind && c.block === cell.block &&
+      (home.kind !== 'farm' || cellLoaded(bot, home, c)) && !cellDone(bot, home, c)).length))
   }
+  if (supply) supply.count = n
   return buildMaterial(bot, ctx, item, n, alts, accept)
 }
 
@@ -417,7 +423,7 @@ const CHEST_REACH = 3.5
 const BUILD_CHEST_RADIUS = 64
 const FARM_CHEST_RADIUS = 8
 const BUILD_CHEST_RETRY_MS = 60000
-function fromChest(bot, ctx, names, n, { construction = false, singleVariant = false, farmRing = false } = {}) {
+function fromChest(bot, ctx, names, n, { construction = false, singleVariant = false, localFarm = false } = {}) {
   const counts = names.map((i) => have(bot, i))
   const held = singleVariant ? Math.max(0, ...counts) : counts.reduce((t, v) => t + v, 0)
   if (held >= n) return 'done'
@@ -437,17 +443,18 @@ function fromChest(bot, ctx, names, n, { construction = false, singleVariant = f
   if (c.busy) return 'running'
   const stock = require('./stockpile')
   const p = bot.entity && bot.entity.position
-  if (!c.pos || (farmRing && p && Math.hypot(p.x - c.pos.x, p.y - c.pos.y, p.z - c.pos.z) > FARM_CHEST_RADIUS)) {
+  if (!c.pos || (localFarm && p && Math.hypot(p.x - c.pos.x, p.y - c.pos.y, p.z - c.pos.z) > FARM_CHEST_RADIUS)) {
     const pick = maxChestDistance => require('./bring').pickChest(bot, ctx, {
       wants: (x) => names.includes(x), chestSeen: c.seen, maxChestDistance,
     })
-    let next = farmRing && pick(FARM_CHEST_RADIUS)
-    if (!next && farmRing && craftFarmRing(bot, ctx, names, n - held, c) === 'running') return 'running'
+    let next = localFarm && pick(FARM_CHEST_RADIUS)
+    if (!next && localFarm && craftFarmMaterial(bot, ctx, names, n - held, c) === 'running') return 'running'
     if (!next && !c.pos) next = pick(construction ? BUILD_CHEST_RADIUS : undefined)
     if (!next && !c.pos) return 'none'
     if (next) {
       if (c.goal && bot.pathfinder?.goal === c.goal) clearGoal(bot, ctx)
       c.pos = next.pos
+      if (construction && ctx.step === 'farmbuild') console.log(`farm supply item=${names[0]} chest=${stock.chestKeyOf(c.pos)}`)
       c.goal = null
       c.best = Infinity
       c.waits = 0

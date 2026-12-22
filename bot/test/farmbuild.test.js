@@ -372,6 +372,71 @@ describe('farmbuild step (qphv.1)', () => {
     for (let y = 60; y <= 63; y++) assert.equal(w.blockAt({ x: 202, y, z: 202 }).name, 'dirt', `y=${y}`)
   })
 
+  for (const outcome of ['stocked', 'expired', 'repaired', 'renewed']) {
+    it('holds a real hoe trip when the barn unloads, then releases it: ' + outcome, async t => {
+      const w = world()
+      const bot = mockBot(w)
+      const block = { planks: 'oak_planks', door: 'oak_door', chest: 'chest', fence: 'oak_fence', gate: 'oak_fence_gate', water: 'water', farmland: 'farmland' }
+      for (const c of fp.PLAN) if (block[c.kind]) w.set(c.dx, 64 + c.dy, c.dz, block[c.kind])
+      const field = fp.PLAN.find(c => c.kind === 'farmland')
+      w.set(field.dx, 64 + field.dy, field.dz, 'dirt')
+      const pack = []
+      bot.inventory.items = () => pack
+      bot.entity.position = new Vec3(200, 64, 0)
+      bot.openChest = async () => assert.fail('still walking')
+      bot.pathfinder.setGoal = goal => { bot.pathfinder.goal = goal }
+      const farm = { ordered: true, site: { x: 0, y: 64, z: 0, prep: [] } }
+      const ctx = { step: 'farmbuild', stepStatus: 'running', farmBuild: farm, home: { chest: new Vec3(220, 64, 0) } }
+      let now = Date.now()
+      t.mock.method(Date, 'now', () => now)
+      const logs = await quiet(async () => {
+        farmbuild(bot, ctx)
+        assert.equal(bot.pathfinder.goal.x, 220)
+        if (outcome === 'renewed') {
+          now += 121000
+          farmbuild(bot, ctx)
+        }
+        bot.blockAt = () => null
+        bot.pathfinder.goal = null
+        farmbuild(bot, ctx)
+        assert.equal(bot.pathfinder.goal.x, 220)
+        if (outcome === 'stocked' || outcome === 'renewed') pack.push({ name: 'stone_hoe', count: 1 })
+        if (outcome === 'expired') now += 121000
+        if (outcome === 'repaired') {
+          w.set(field.dx, 64 + field.dy, field.dz, 'farmland')
+          bot.blockAt = p => p.x === field.dx ? w.blockAt(p) : null
+        }
+        farmbuild(bot, ctx)
+        assert.equal(bot.pathfinder.goal.x, fp.PLAN[0].dx)
+      })
+      assert.ok(logs.some(l => l.includes('farm supply item=wooden_hoe chest=220,64,0')))
+      assert.equal(logs.filter(l => l.includes('why=site-unloaded')).length, 1)
+    })
+  }
+
+  it('withdraws the observed fence batch when the entire farm unloads en route', async t => {
+    const w = world()
+    const bot = mockBot(w)
+    const block = { planks: 'oak_planks', door: 'oak_door', chest: 'chest', fence: 'oak_fence', gate: 'oak_fence_gate', water: 'water', farmland: 'farmland' }
+    for (const c of fp.PLAN) if (block[c.kind]) w.set(c.dx, 64 + c.dy, c.dz, block[c.kind])
+    for (const c of fp.PLAN.filter(c => c.kind === 'fence').slice(0, 20)) w.set(c.dx, 64 + c.dy, c.dz, 'air')
+    bot.inventory.items = () => []
+    bot.entity.position = new Vec3(200, 64, 0)
+    bot.openChest = async () => {}
+    bot.pathfinder.setGoal = goal => { bot.pathfinder.goal = goal }
+    const farm = { ordered: true, site: { x: 0, y: 64, z: 0, prep: [] } }
+    const ctx = { step: 'farmbuild', stepStatus: 'running', farmBuild: farm, home: { chest: new Vec3(220, 64, 0) } }
+    const take = t.mock.method(require('../src/behaviours/stockpile'), 'withdrawAnyFromChest', async () => ({ got: 20 }))
+    farmbuild(bot, ctx)
+    assert.equal(bot.pathfinder.goal.x, 220)
+    bot.entity.position = new Vec3(219, 64, 0)
+    bot.blockAt = () => null
+    farmbuild(bot, ctx)
+    await tick()
+    assert.equal(take.mock.callCount(), 1)
+    assert.equal(take.mock.calls[0].arguments[3], 20)
+  })
+
   async function finishIrrigation(standOffset) {
     const { rayFace } = require('../src/behaviours/waterup')
     const w = world()
