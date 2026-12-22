@@ -1015,7 +1015,7 @@ function adoptCastle(bot, ticker, ctx, playerName, cmd, shared) {
   try {
     const ticket = shared && fleet.begin(bot)
     if (ticket && Date.now() - (fleet.lastSearch(bot, ticket) || 0) < FLEET_WAIT_MS) return 'fleet castle search in progress'
-    let result = matcher.locateCastle(bot, pos, hint)
+    let result = matcher.locateCastle(bot, pos, hint, shared ? null : ctx.peerCastle)
     if (!result.ok) return adoptionGuidance(result)
     const { site, rot, blueprintVersion } = result
     let anchor = { site, rot, blueprintVersion, adopted: true }

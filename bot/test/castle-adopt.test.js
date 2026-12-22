@@ -132,3 +132,46 @@ test('a nearer castle with a missing chest wins over a better furnished neighbou
   blocks.delete(key(cells.find(c => c.kind === 'planks')))
   assert.deepEqual(locateCastle(bot, door).site, st.site)
 })
+
+test('private adoption verifies the nearby completed peer when all search anchors are gone', t => {
+  const { setup, names, owner } = require('./fixtures/fleet-castle')
+  const fleet = require('../src/fleet-castle')
+  const { client } = setup(t)
+  const a = client(names[0])
+  const { bot, st, cells, blocks, key } = fixture(2)
+  const { site, rot } = st
+  for (const cell of cells.filter(c => c.kind === 'planks').slice(0, 46)) blocks.delete(key(cell))
+  a.bot.blockAt = bot.blockAt
+  a.bot.findBlocks = () => []
+  const peer = { site, rot, blueprintVersion: blueprint.BLUEPRINT_VERSION, phase: 'complete' }
+  const adopt = () => a.say(names[0] + ': castle adopt')
+  adopt()
+  assert.ok(!a.ctx.castle)
+  const memory = require('../src/memory')
+  const legacy = client('Legacy')
+  assert.ok(memory.save(legacy.bot, { castle: peer }, process.env.BOT_MEMORY_FILE))
+  a.activate()
+  memory.refreshKnownCastles(a.bot, a.ctx, Date.now(), { ...process.env, BOT_CASTLE_PEER: 'Legacy' })
+  assert.deepEqual(a.ctx.peerCastle?.site, site)
+  a.say('castle adopt')
+  assert.ok(!a.ctx.castle, 'broadcast does not publish a private peer')
+  const speaker = a.bot.players[owner].entity
+  const near = speaker.position
+  speaker.position = near.offset(200, 0, 0)
+  adopt()
+  assert.ok(!a.ctx.castle, 'distant record')
+  speaker.position = near
+  const read = a.bot.blockAt
+  for (const block of [null, { name: 'air' }]) {
+    a.bot.blockAt = () => block
+    adopt()
+    assert.ok(!a.ctx.castle, 'unloaded or missing structure')
+  }
+  a.bot.blockAt = read
+  adopt()
+  assert.deepEqual(a.ctx.castle?.site, site)
+  assert.equal(a.ctx.castle.rot, rot)
+  assert.ok(a.ctx.castle.parked && !a.ctx.castle.fleetId)
+  assert.equal(a.ctx.peerCastle.parked, false)
+  assert.equal(fleet.read(a.bot, fleet.begin(a.bot)), null)
+})
