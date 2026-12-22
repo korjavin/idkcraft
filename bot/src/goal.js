@@ -13,7 +13,7 @@
 // fallback and disagreement reference, exactly like hybridBrain.
 
 const { countItems, wornItems, HOSTILE_NAMES } = require('./perception')
-const { orderedFarmPending } = require('./farm-order')
+const { orderedFarmPending, hiddenFarmThreat } = require('./farm-order')
 const Vec3 = require('vec3')
 const buildMod = require('./behaviours/build')
 const forageMod = require('./behaviours/forage')
@@ -765,19 +765,24 @@ function needsClimb(bot) {
 // Threatened (vmzq.49 R1): a hostile within the retreat release band.
 // The gocastle threat gate keys off it: a low, foodless walk through
 // mobs is the run8 death, while quiet travel stays legal.
-function threatNear(bot, range = 10, count = 1) {
+function threatNear(bot, range = 10, count = 1, farmCtx = null) {
   try {
     const bp = bot && bot.entity && bot.entity.position
     if (!bp || typeof bp.x !== 'number') return false
     const entities = (bot && bot.entities && typeof bot.entities === 'object') ? Object.values(bot.entities) : null
     if (!Array.isArray(entities)) return false
+    let allHidden = !!farmCtx
     for (const e of entities) {
       if (!e || e.type === 'player' || !e.position) continue
       if (!HOSTILE_NAMES.has(e.name || '')) continue
       if (e.isValid === false) continue
       let d = null
       try { d = bp.distanceTo(e.position) } catch (_) { continue }
-      if (typeof d === 'number' && d <= range && --count === 0) return true
+      if (!(typeof d === 'number' && d <= range)) continue
+      // Keep the original threshold for mixed groups, even if a visible
+      // attacker comes after several underground mobs in entity order.
+      if (allHidden && !hiddenFarmThreat(bot, farmCtx, e, d)) allHidden = false
+      if (--count <= 0 && !allHidden) return true
     }
     return false
   } catch (_) {
@@ -1318,7 +1323,7 @@ function dayReturn(bot, ctx, facts) {
   if (!bp || !home?.built || !home.site || castleNight(bot, ctx) || castleSiteNight(bot, ctx)) return null
   const distance = Math.hypot(bp.x - home.site.x, bp.z - home.site.z)
   if (bot.time?.timeOfDay >= 10800 && distance > require('./behaviours/retreat').HOME_WALK_RANGE) return 'early-dusk'
-  if (distance >= 32 && threatNear(bot, 16, facts.health < 12 ? 1 : 2)) return 'hostiles'
+  if (distance >= 32 && threatNear(bot, 16, facts.health < 12 ? 1 : 2, ctx)) return 'hostiles'
   return null
 }
 

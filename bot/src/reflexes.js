@@ -10,6 +10,7 @@ const body = require('./body')
 const metrics = require('./metrics')
 const fightMod = require('./behaviours/fight')
 const { fullBlock } = require('./block-shape')
+const { hiddenFarmThreat } = require('./farm-order')
 const { issueGoal, clearGoal, isInside } = require('./behaviours/util')
 
 const origEquipGear = fightMod.equipGear
@@ -699,11 +700,12 @@ function fleeReflex(bot, ctx, state) {
   let d
   try { d = creeper && bp.distanceTo(creeper.position) } catch (_) { return false }
   const fleet = cc && ctx.work && !ctx.paused && !ctx.castle.parked && ctx.castle.fleetProject && process.env.BOT_BODY === 'baritone'
-  if (fleet && ctx.castle.phase === 'complete' && creeper && sealedBelow(bot, creeper, d)) {
+  const covered = (e, dist) => hiddenFarmThreat(bot, ctx, e, dist) || sealedBelow(bot, e, dist)
+  if (fleet && ctx.castle.phase === 'complete' && creeper && covered(creeper, d)) {
     // The snapshot only carries the nearest creeper. A second one in the
     // widened guard band can still be on the surface.
     const buried = creeper
-    creeper = findCreeper(bot, range, (e, dist) => e !== buried && !sealedBelow(bot, e, dist))
+    creeper = findCreeper(bot, range, (e, dist) => e !== buried && !covered(e, dist))
     if (creeper) d = bp.distanceTo(creeper.position)
     else if (ctx.fleetFlee?.goal && ctx.fleetFlee.goal === bot.pathfinder?.goal) clearGoal(bot, ctx)
   }
