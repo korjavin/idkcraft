@@ -355,3 +355,63 @@ test('a food emergency can preempt the live surface movement immediately', async
   assert.notEqual(bot.pathfinder.goal, old)
   assert.equal(ctx.temporaryEgressGoal ?? null, null)
 })
+
+async function privateRepair(bot, ctx, ticker, y) {
+  ctx.castle = { site: { x: 0, y, z: 0 }, rot: 0, blueprintVersion: 3, adopted: true, phase: 'complete', blocked: {} }
+  ticker.selectResidence()
+  await ticker.tick()
+  ctx.step = null
+  castle.menuFact.mock.mockImplementation(() => 'fence-batch')
+  assert.equal((await goal.decide(bot, ctx)).action, 'castle')
+  bot.world = { getBlock: () => null }
+  ctx.lastPathStatus = 'none'
+  castle.placeCell(bot, ctx, ctx.castle, { x: 12, y, z: -2, idx: 21, kind: 'fence' }, { name: 'oak_fence' }, Date.now())
+  const { GoalPlaceBlock } = require('mineflayer-pathfinder').goals
+  assert.ok(bot.pathfinder.goal instanceof GoalPlaceBlock)
+  assert.deepEqual(bot.pathfinder.goal.pos, new Vec3(12, y, -2))
+  assert.equal(goal.fleetSurfaceReturning(bot, ctx), false)
+  ticker.setPathStatus('noPath')
+}
+
+test('private adopted repair walks out through a verified outlet without editing or striking the fence', async t => {
+  const { bot, ctx, ticker, targets } = cave(t)
+  await privateRepair(bot, ctx, ticker, 64)
+  await climbTunnel(bot, ctx, ticker)
+  await ticker.tick()
+  assert.equal(ctx.stepStatus, 'done')
+  assert.ok(targets.slice(1).every(x => x.strict && !x.canDig && !x.place))
+  assert.deepEqual(ctx.castle.blocked, {})
+})
+
+test('covered private repair yields at five below grade with no path, without rotating targets', async t => {
+  const { bot, ctx, ticker, targets } = cave(t, false)
+  await privateRepair(bot, ctx, ticker, 54)
+  ctx.step = 'gather'
+  assert.equal(goal.fleetSurfaceReturning(bot, ctx), false)
+  ctx.step = 'castle'
+  ctx.castle.parked = true
+  assert.equal(goal.fleetSurfaceReturning(bot, ctx), false)
+  ctx.castle.parked = false
+  assert.equal((await ticker.tick()).decision.action, 'gocastle')
+  assert.equal(ctx.stepStatus, 'failed:castle-surface-route')
+  assert.ok(ctx.castleRepairYieldUntil > Date.now())
+  assert.equal(goal.fleetSurfaceReturning(bot, ctx), false)
+  assert.equal(targets.length, 1)
+  assert.deepEqual(ctx.castle.blocked, {})
+})
+
+test('private repair leaves reachable work alone and yields a distant blocked approach when travel is vetoed', async t => {
+  const { bot, ctx, ticker } = cave(t, false)
+  await privateRepair(bot, ctx, ticker, 54)
+  const p = ctx.castleGoal.pos
+  p.x = 1
+  assert.equal(goal.fleetSurfaceReturning(bot, ctx), false)
+  assert.equal(castle.far(bot, ctx, ctx.castle, { ...p, idx: 21 }, 5.5, Date.now()), false)
+  p.x = 12
+  assert.equal(goal.fleetSurfaceReturning(bot, ctx), true)
+  assert.equal(castle.far(bot, ctx, ctx.castle, { ...p, idx: 21 }, 5.5, Date.now()), true)
+  assert.equal(bot.pathfinder.goal, null)
+  assert.equal(ctx.stepStatus, 'failed:castle-surface-route')
+  assert.ok(ctx.castleRepairYieldUntil > Date.now())
+  assert.deepEqual(ctx.castle.blocked, {})
+})

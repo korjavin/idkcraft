@@ -4,7 +4,7 @@
 // apron and hold there until countermanded (follow me / go work / stop / come home).
 const Vec3 = require('vec3')
 const { goals } = require('mineflayer-pathfinder')
-const { entrance, nearSite } = require('./castle')
+const { entrance, nearSite, coveredRepair } = require('./castle')
 const body = require('../body')
 const worker = require('../worker')
 const { stepDone, stepFailed } = require('../step')
@@ -67,12 +67,20 @@ function bodyPos(bot) {
 
 function coveredFleetReturn(bot, ctx) {
   const st = ctx?.castle
-  if (!st?.fleetProject || st.phase !== 'prep' || st.parked || !st.site || !ordinaryStorageWork(ctx) ||
+  const repair = st?.adopted && !st.fleetProject && st.phase === 'complete' &&
+    !ctx.digInFlight && !ctx.placeInFlight && !ctx.castleCarry && !ctx.castlePickup && !ctx.demolish &&
+    !(ctx.castleRepairYieldUntil > Date.now())
+  if ((!repair && (!st?.fleetProject || st.phase !== 'prep')) || st.parked || !st.site || !ordinaryStorageWork(ctx) ||
       ctx.inShelter || ctx.retreat || ctx.capacityBank || ctx.toolPrepActive ||
       (ctx.home?.ownerRequestedBuild && !ctx.home.built) || ctx.castleBuildFlight || ctx.castleFetchInFlight ||
       ctx.castleFetchMine || (ctx.step === 'castlefetch' && ctx.stepStatus === 'running' && ctx.castleFetch)) return false
   const p = terrain.feet(bot)
   const surface = ctx.gosite?.surface
+  if (repair) {
+    if (ctx.step === 'gocastle') return ctx.stepStatus === 'running' && ctx.stepPick?.source === 'fleet-covered-return' &&
+      (!surface || surface.project === st)
+    return coveredRepair(bot, ctx, st)
+  }
   if (ctx.step === 'gocastle' && surface?.project === st &&
       ((ctx.stepStatus === 'running' && surface.deadline) || terrain.same(p, surface.at))) {
     return isCurrent(bot, st)
@@ -100,6 +108,7 @@ function surfaceCooling(bot, ctx, now = Date.now()) {
 function surfaceReturn(bot, ctx, od, walkToSurface) {
   const now = Date.now()
   if (!od.surface?.deadline) od.surface = { project: ctx.castle, walkKey: SURFACE_WALK_KEY, deadline: now + SURFACE_LEG_MS }
+  if (!ctx.castle.fleetProject) ctx.castleGoalIdx = -1 // reissue the repair approach after returning
   const result = walkToSurface(bot, ctx, od.surface, now)
   if (result === 'walking') return
   suspendSurface(bot, ctx)
@@ -113,6 +122,8 @@ function surfaceReturn(bot, ctx, od, walkToSurface) {
       ` noStance=${s.noStance} clearance=${s.clearance} changed=${s.changed} occupied=${s.occupied}` : ''
     console.log(`fleet castle surface return failed: no verified walkable outlet cause=${od.surface.surfaceCause}${counts}`)
     od.surface = { project: ctx.castle, at: terrain.feet(bot), retryAt: now + SURFACE_RETRY_MS }
+    // A sealed pocket is a route failure, not a strike against each fence.
+    if (!ctx.castle.fleetProject) ctx.castleRepairYieldUntil = od.surface.retryAt
     stepFailed(ctx, 'castle-surface-route')
   }
 }
