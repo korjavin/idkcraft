@@ -194,3 +194,26 @@ test('after a yielded walk the bot does not turn back to the full chest', async 
   assert.equal(result.deposited, 10)
   assert.deepEqual(opened, [p, next])
 })
+
+test('a lone chest cell with no table space triggers a different edge walk', async () => {
+  const { bot, items, p } = fixture()
+  const job = { cx: 0, cz: 0, radius: 2, minX: -2, minZ: -2, maxX: 2, maxZ: 2, minY: 1, dimension: 'overworld' }
+  const read = bot.blockAt
+  bot.blockAt = q => q.y === 0 && !q.equals(p.offset(0, -1, 0))
+    ? { name: 'air', boundingBox: 'empty' } : read(q)
+  bot.craft = async () => assert.fail('no table space')
+  items.push({ name: 'oak_planks', count: 16 })
+  const walks = []
+  const result = await unload(bot, {}, job, items[0], {
+    active: () => true,
+    move: async q => {
+      walks.push(q)
+      bot.entity.position = q
+
+      return true
+    },
+  })
+  assert.ok(walks.length > 0 && walks.length <= 4)
+  assert.equal(result.reason, 'no-storage-site')
+  assert.equal(items[0].count, 10)
+})
