@@ -648,3 +648,49 @@ test('a solid obstruction behind the gate prevents the entry walk', async t => {
   assert.deepEqual(st.blocked, {})
   assert.equal(dig.mock.callCount(), 0)
 })
+
+test('moat litter on a dry top face is reachable from the bank even when its centre is too far', async t => {
+  const { bot, st, ctx, world, dig } = await repairFixture(t)
+  st.blueprintVersion = 100003
+  world.clear()
+  const { d } = blueprint.siteDimensions(0, st.blueprintVersion)
+  const pos = blueprint.absPlan(st.site, 0, st.blueprintVersion).at.get('8,61,38')
+  assert.ok(pos)
+  const cell = castle.litterCell(st, d, pos.x, pos.y, pos.z)
+  const p = new Vec3(pos.x, pos.y, pos.z)
+  const set = (dx, dy, name) => world.set([pos.x + dx, pos.y + dy, pos.z].join(','), name)
+  const read = bot.blockAt
+  bot.blockAt = q => {
+    const b = read(q)
+    b.shapes = ['air', 'water'].includes(b.name) ? [] : [[0, 0, 0, 1, 1, 1]]
+    return b
+  }
+  bot.world = { getBlock: p => bot.blockAt(p.floored()), raycast: require('prismarine-world/src/worldsync').prototype.raycast }
+  bot.entity.position = p.offset(2.5, 3, 0.4)
+  bot.entity.isInWater = false
+  bot.entity.onGround = true
+  set(0, 0, 'dirt')
+  set(0, 1, 'air')
+  set(0, 2, 'air')
+  set(1, 1, 'water')
+  set(1, 2, 'air')
+  set(2, 2, 'dirt')
+  t.mock.method(require('../src/behaviours/toolprep'), 'ready', () => true)
+  const results = []
+  dig.mock.mockImplementation(async (block, look, face, check) => {
+    results.push(check())
+    set(1, 2, 'cobblestone')
+    results.push(check())
+    set(1, 2, 'air')
+    set(0, 1, 'water')
+    results.push(check())
+    set(0, 1, 'air')
+    set(0, 0, 'spruce_planks')
+    results.push(check())
+  })
+  castle.digCell(bot, ctx, st, cell, Date.now())
+  await settle()
+  assert.equal(dig.mock.callCount(), 1)
+  assert.deepEqual(dig.mock.calls[0].arguments[0].position, p)
+  assert.deepEqual(results, [true, false, false, false])
+})

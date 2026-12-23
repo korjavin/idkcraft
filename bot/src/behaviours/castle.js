@@ -5184,6 +5184,26 @@ function digWhy(ctx, c, why) {
   m.set(k, now)
   try { console.log(`castle dig skipped idx=${c.idx} kind=${c.kind} reason=${why}`) } catch (_) { /* log best-effort */ }
 }
+// The bridge digs the centre of the top face. From the dry bank a
+// three-deep moat block can expose that face but not its centre.
+function moatTop(bot, st, c) {
+  const feet = bodyPos(bot)
+  if (!st.fleetProject || st.phase !== 'complete' || process.env.BOT_BODY !== 'baritone' ||
+      c.kind !== 'air' || upkeepKind(st, c) !== 'litter' || !feet || c.y !== st.site.y - 3 ||
+      !bot.entity.onGround || bot.entity.isInWater || Math.floor(feet.y) !== st.site.y ||
+      blueprint.absPlan(st.site, st.rot, st.blueprintVersion).at.get(`${c.x},${c.y},${c.z}`)?.kind !== 'dig') return false
+  const p = new Vec3(c.x, c.y, c.z)
+  const eye = feet.offset(0, bot.entity.eyeHeight ?? 1.62, 0)
+  const ray = p.offset(0.5, 1, 0.5).minus(eye)
+  if (ray.norm() > flat.EYE_REACH || !repairLanding(bot, feet.floored())) return false
+  const b = bot.blockAt(p)
+  if (b?.name !== 'dirt' || !stoneStance.fullBlock(b) || !AIR.has(bot.blockAt(p.offset(0, 1, 0))?.name)) return false
+  try {
+    const hit = bot.world?.raycast?.(eye, ray.normalize(), flat.EYE_REACH)
+    return hit?.face === 1 && p.equals(hit.position)
+  } catch (_) { return false }
+}
+
 function digCell(bot, ctx, st, c, now, approved = null) {
   const governed = st.fleetProject && capPermit.inspect(capPermit.read(bot, st), c, blockAtXYZ(bot, c.x, c.y, c.z))
   if (governed && !approved) { blockCell(ctx, st, c, governed.reason || 'guarded dispatch required', now); return }
@@ -5244,7 +5264,8 @@ function digCell(bot, ctx, st, c, now, approved = null) {
   // Prep in reach (owner 2026-11-13): dig from where we stand, like a player
   // clearing the 3x3 around him, instead of a fresh walk per block.
   // Upkeep cells too (prod bot3: a fresh goal per in-reach litter cost a tick each).
-  if (!approved && (c.prep || upkeepKind(st, c)) && inReach(bot, c) && ctx.castleGoalIdx !== c.idx) {
+  const bank = !approved && moatTop(bot, st, c)
+  if (!approved && (c.prep || upkeepKind(st, c)) && (bank || inReach(bot, c)) && ctx.castleGoalIdx !== c.idx) {
     ctx.castleGoalIdx = c.idx
     try { bot.pathfinder.setGoal(null) } catch (_) { /* dig anyway */ }
   }
@@ -5259,7 +5280,7 @@ function digCell(bot, ctx, st, c, now, approved = null) {
   const ride = !approved && rideDown(bot, st, c)
   if (!ride && flat.threatenedSelf(bot, c.x, c.y, c.z)) { if (!approved) sidestep(bot, ctx, st, c, now); return }
   if (flat.threatenedByPlayer(othersOnly(bot), c.x, c.y, c.z)) { occupied(ctx, st, c, now); return }
-  if (!approved && far(bot, ctx, st, c, flat.REACH_DIG, now)) return
+  if (!approved && !bank && far(bot, ctx, st, c, flat.REACH_DIG, now)) return
   let b = null
   try { b = bot.blockAt(new Vec3(c.x, c.y, c.z)) } catch (_) { b = null }
   // Ours (above) passes the type rules like placedByBot does; the trap,
@@ -5314,6 +5335,7 @@ function digCell(bot, ctx, st, c, now, approved = null) {
         if (!activeFlight(bot, ctx, st, token)) return false // superseded, not a blocker
         if (accessRecord.protects(bot, st, c, !!c.prep && c.prep !== 'fill')) return no('access-protects')
         if (nameAt(bot, c) !== name) return no('changed')
+        if (bank && !moatTop(bot, st, c)) return no('moat-face')
         if (done(bot, c)) return no('done')
         if (capPermit.inspect(capPermit.read(bot, st), c, blockAtXYZ(bot, c.x, c.y, c.z))) return no('cap-permit')
         if (c.clearance) return !flat.threatenedByPlayer(othersOnly(bot), c.x, c.y, c.z) || no('player-near')
@@ -6751,7 +6773,7 @@ function repairApproach(bot, ctx, st, c, now) {
       return true
     }
   }
-  if (inReach(bot, c)) return false
+  if (inReach(bot, c) || moatTop(bot, st, c)) return false
   const fence = (c.kind === 'fence' || c.kind === 'gate') && openForPlace(bot, c) && findItem(bot, c.kind, ctx)
   const entry = !wet && repairEntry(bot, ctx, st, bp, c, now)
   if (!entry && !wet && !fence && !(failed && ctx.castleGoalIdx === c.idx && upkeepKind(st, c))) return false
