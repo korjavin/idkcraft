@@ -152,3 +152,20 @@ test('inventory and landing without a placement receipt never authorize another 
   await tick()
   assert.deepEqual(actions, ['place 10,65,5'])
 })
+
+test('a later visit reaches the single high plank left by the interrupted sweep', async t => {
+  const { bot, tick, actions, blocks } = fixture(t)
+  for (let y = 69; y <= 75; y++) if (y !== 73) blocks.delete(`12,${y},5`)
+  for (let i = 0; i < 13; i++) await tick()
+  assert.ok(actions.includes('dig 12,73,5'))
+  assert.equal(actions.length, 9)
+  assert.equal(bot.entity.position.y, 65)
+})
+
+test('a lone high plank near other construction stays intact', async t => {
+  const { tick, actions, blocks } = fixture(t)
+  for (let y = 69; y <= 75; y++) if (y !== 73) blocks.delete(`12,${y},5`)
+  blocks.set('14,73,5', 'oak_planks')
+  for (let i = 0; i < 8; i++) await tick()
+  assert.deepEqual(actions, [])
+})
