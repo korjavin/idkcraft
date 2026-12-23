@@ -1153,6 +1153,25 @@ describe('freeze fixes (idkcraft-xtbt)', () => {
     assert.ok(bot.chats.some((c) => c.includes('kept by oak_planks')), bot.chats.join('\n'))
   })
 
+  it('reports the surface gap under a kept block without sealing a passage', async () => {
+    const world = makeWorld({})
+    world.set(2, 70, 1, 'cobblestone')
+    world.set(2, 68, 1, 'oak_leaves')
+    world.set(2, 63, 1, 'air')
+    world.set(2, 62, 1, 'air')
+    world.set(3, 62, 1, 'air')
+    world.set(3, 70, 1, 'cobblestone') // intact surface below this one
+    const bot = mockBot(world, { items: [{ name: 'dirt', count: 64 }] })
+    const ctx = { lastGoalKey: '', flat: startEpisode(0, 0, 4, 74, 'P') }
+    await drive(bot, ctx, 60)
+    assert.equal(ctx.flat, null)
+    assert.equal(world.get(2, 63, 1), 'air')
+    assert.equal(world.get(2, 70, 1), 'cobblestone')
+    assert.equal(ctx.flatEnd.outcome, 'failed')
+    assert.equal(ctx.flatEnd.left, 1)
+    assert.ok(bot.chats.some(c => c.startsWith('flat partly complete') && c.includes('1 surface gap under kept blocks')), bot.chats.join('\n'))
+  })
+
   it('recheck frees a kept column once its marker is gone', () => {
     const world = makeWorld({})
     world.set(2, 64, 1, 'dirt') // bump, no marker anymore
