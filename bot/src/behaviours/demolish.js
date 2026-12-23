@@ -204,7 +204,7 @@ async function tick(bot, ctx) {
   }
   // Chests this job or its fleet already filled are storage for everyone.
   const known = () => [...job.chests, ...(job.team?.chests?.() || [])].map(at)
-  const controls = { active, move, known, avoid: job.avoid }
+  const controls = { active, move, known, avoid: job.avoid, route: job.storageRoute ??= {} }
   const noStore = reason => {
     job.noStorage = reason
     job.storageRetry = Date.now() + STORAGE_RETRY_MS
@@ -274,6 +274,7 @@ async function tick(bot, ctx) {
   // A container that cannot be emptied is one block, not the job; no storage
   // means digging on into the pack until it is full.
   function record(result, p) {
+    delete job.storageRoute
     const total = counts(bot)
     // A spare chest or crafting supplies spent expanding storage must not
     // mask a later pickup of the same item from the ruins.
