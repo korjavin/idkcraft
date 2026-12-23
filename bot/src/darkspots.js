@@ -41,7 +41,8 @@ function scan(bot, boxes, skip) {
           if (here && !seen.has(k)) {
             seen.add(k)
             if (LIGHTS.has(here.name)) lights.push({ x, y, z })
-            else if (open(here) && open(above) && solid(below) && !(skip && skip(x, y, z))) {
+            // Leaf collision boxes look solid, but treetops aren't spawn floors.
+            else if (open(here) && open(above) && solid(below) && !below.name.endsWith('_leaves') && !(skip && skip(x, y, z))) {
               cand.push({ x, y, z, light: here.light, hot: !!bx.hot })
             }
           }
