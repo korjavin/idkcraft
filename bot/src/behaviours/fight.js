@@ -7,6 +7,7 @@ const { WATER_BLOCKS } = require('../danger')
 const follow = require('./follow')
 const { issueGoal, clearGoal } = require('./util')
 const loot = require('../loot')
+const { fullBlock } = require('../block-shape')
 
 const SWING_RANGE = 3
 // ponytail: spaced retries + give-up. Re-issuing setGoal every brain tick
@@ -52,6 +53,17 @@ function fight(bot, ctx, target, state) {
   trackFight(bot, ctx, hostile)
   const key = `fight:${hostile.id}`
   const inRange = bot.entity.position.distanceTo(hostile.position) <= SWING_RANGE
+  // A hungry worker can pace above an unreachable mob indefinitely.
+  // Stop only our own failed chase. Keep the mob in the danger snapshot.
+  if (!target && ctx.work && ctx.lastGoalKey === key && ctx.lastPathStatus === 'noPath' &&
+      bot.pathfinder?.goal instanceof goals.GoalFollow && bot.pathfinder.goal.entity?.id === hostile.id &&
+      coveredBelow(bot, ctx, hostile)) {
+    ctx.coveredChase = { id: hostile.id, until: Date.now() + 15000 }
+    ctx.fightId = null
+    clearGoal(bot, ctx)
+    console.log(`fight pursuit=covered target=${hostile.id}:${hostile.name}`)
+    return
+  }
   // A reached GoalFollow and repeated swing requests do not prove a hit.
   // Only release a stationary work bot when BOTH positions have stayed put.
   if (!target && ctx.work && inRange) {
@@ -169,9 +181,32 @@ function fight(bot, ctx, target, state) {
   }
 }
 
+function coveredBelow(bot, ctx, mob) {
+  if (process.env.BOT_BODY !== 'baritone' || !mob?.position || mob.isValid === false ||
+      !['zombie', 'husk', 'zombie_villager', 'skeleton', 'stray'].includes(mob.name) ||
+      !(bot.food <= 10 && bot.health >= 12 && bot.entity.onGround && !bot.entity.isInWater) ||
+      Date.now() - ctx.lastHurtAt < 5000) return false
+  try {
+    const feet = bot.entity.position
+    if (feet.y - mob.position.y < 5) return false
+    const solid = b => b?.boundingBox === 'block' && fullBlock(b)
+    if (!solid(bot.blockAt(feet.floored().offset(0, -1, 0)))) return false
+    const eye = feet.offset(0, 1.62, 0)
+    const head = mob.position.offset(0, mob.height || 2, 0)
+    const ray = head.minus(eye)
+    const hit = bot.world.raycast(eye, ray.normalize(), ray.norm())
+    return !!solid(hit) && hit.position.y > head.y && hit.position.y < feet.y
+  } catch (_) { return false }
+}
+
 // Keep the hostile in the danger snapshot. Only its fight candidacy
 // cools down, and a fresh hit or movement immediately restores it.
 function spentMelee(bot, ctx) {
+  const chase = ctx.coveredChase
+  if (chase) {
+    if (Date.now() < chase.until && coveredBelow(bot, ctx, bot.entities?.[chase.id])) return chase.id
+    ctx.coveredChase = null
+  }
   const rec = ctx.fightRec
   const m = rec?.melee
   if (!m?.until) return null
