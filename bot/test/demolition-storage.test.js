@@ -217,3 +217,50 @@ test('a lone chest cell with no table space triggers a different edge walk', asy
   assert.equal(result.reason, 'no-storage-site')
   assert.equal(items[0].count, 10)
 })
+
+test('a roof walk keeps the same edge after a yielded step across the site', async () => {
+  const { bot, items } = fixture()
+  bot.entity.position = new Vec3(0, 9, 1)
+  const walks = []
+  const controls = { active: () => true, route: {}, avoid: new Map(), move(p) { walks.push(p); throw Error('walking') } }
+  const attempt = () => unload(bot, {}, bot.game, items[0], controls)
+  await assert.rejects(attempt(), /walking/)
+  bot.entity.position = new Vec3(1, 9, 0)
+  await assert.rejects(attempt(), /walking/)
+  assert.deepEqual(walks[1], walks[0])
+  const failed = []
+  controls.move = p => { failed.push(p); return false }
+  assert.equal((await attempt()).reason, 'no-storage-site')
+  assert.equal(failed.length, 4)
+})
+
+test('an unreachable chest from the roof can be used after returning to ground', async () => {
+  const { bot, items, put } = fixture()
+  const p = new Vec3(9, 1, 0)
+  put(p, 'chest')
+  const avoid = new Map()
+  bot.entity.position = new Vec3(0, 9, 0)
+  await unload(bot, {}, bot.game, items[0], { active: () => true, avoid, move: () => false })
+  bot.entity.position = new Vec3(0, 1, 0)
+  const result = await unload(bot, {}, bot.game, items[0], { active: () => true, avoid, move(q) {
+    if (!p.equals(q)) return false
+    bot.entity.position = p
+    return true
+  } })
+  assert.equal(result.deposited, 10)
+})
+
+test('a descent that times out on a ledge does not block the ground approach', async () => {
+  const { bot, items, put } = fixture()
+  const p = new Vec3(9, 1, 0)
+  put(p, 'chest')
+  const avoid = new Map(), route = {}
+  const run = move => unload(bot, {}, bot.game, items[0], { active: () => true, avoid, route, move })
+  bot.entity.position = new Vec3(0, 9, 0)
+  await assert.rejects(run(() => { throw Error('walking') }), /walking/)
+  bot.entity.position = new Vec3(0, 5, 0)
+  await run(() => false)
+  bot.entity.position = new Vec3(0, 1, 0)
+  const result = await run(q => { if (!q.equals(p)) return false; bot.entity.position = p; return true })
+  assert.equal(result.deposited, 10)
+})

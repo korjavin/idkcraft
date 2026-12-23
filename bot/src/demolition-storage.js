@@ -33,15 +33,22 @@ const SIDES = [[1, 0], [-1, 0], [0, 1], [0, -1]]
 // avoid: key -> until (ms), shared across calls (fyak: one failed walk to a
 // chest or an edge drops it for AVOID_MS instead of a walk every retry).
 const AVOID_MS = 300000
-async function unload(bot, ctx, job, item, { active, move, known = () => [], avoid = new Map() }) {
+async function unload(bot, ctx, job, item, { active, move, known = () => [], avoid = new Map(), route = {} }) {
   const live = () => active() && bot.game.dimension === job.dimension
   const near = p => bot.entity.position.distanceTo(p.offset(0.5, 0.5, 0.5)) <= INTERACT_REACH
   const avoided = p => avoid.get(String(p)) > Date.now()
   async function reach(p) {
     if (!live() || near(p)) return live()
-    if (avoided(p)) return false
-    if (await move(p) !== false && live() && near(p)) return true
-    if (live()) avoid.set(String(p), Date.now() + AVOID_MS)
+    // A failed descent says nothing about a walk on the chest's floor.
+    // Capacity and ambiguous transfers still share their original holds.
+    const walkKey = route.walk?.to.equals(p) ? route.walk.key
+      : Math.floor(bot.entity.position.y) > p.y + 4 ? 'above:' + p : String(p)
+    if (avoided(walkKey)) return false
+    route.walk = { to: p, key: walkKey }
+    const moved = await move(p) // a yielded walk keeps its starting elevation
+    delete route.walk
+    if (moved !== false && live() && near(p)) return true
+    if (live()) avoid.set(walkKey, Date.now() + AVOID_MS)
     return false
   }
   const count = () => bot.inventory.items().reduce((n, i) => n + (i.type === item.type &&
@@ -148,10 +155,12 @@ async function unload(bot, ctx, job, item, { active, move, known = () => [], avo
     }
     return floor
   }
-  const edges = [[job.minX - 1, z], [job.maxX + 1, z], [x, job.minZ - 1], [x, job.maxZ + 1]]
+  // move() yields to the next tick. Reprojecting from each step can
+  // change the destination every tick and restart the walk deadline.
+  route.edges ??= [[job.minX - 1, z], [job.maxX + 1, z], [x, job.minZ - 1], [x, job.maxZ + 1]]
     .map(([x, z]) => edgeTarget(x, z)).sort((a, b) => distance(a) - distance(b))
   p = null
-  for (const edge of edges) {
+  for (const edge of route.edges) {
     // A near edge would retry the same stance with no room for a table.
     if (own && near(edge)) continue
     if (await reach(edge) && (p = spot())) break

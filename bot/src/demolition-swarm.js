@@ -199,8 +199,12 @@ async function tick(bot, ctx, run) {
       for (const [k, e] of entries.entries()) {
         if (!k || team.phase !== 0 || team.ended.has(k) || !live(e, job) || e.phase !== 0 || !e.result) continue
         const { removed, deposited, chests } = e.result
-        team.ended.set(k, good(e.result) ? e.result : { removed, deposited, chests })
-        if (!good(e.result)) team.dropped.add(k)
+        // A helper can exhaust its retries while a chest is still in use.
+        // Recheck its strip with the leader's own routes and inventory.
+        // Keep permanent blockers in the summary, never retry through them.
+        const settled = good(e.result) && (e.result.reason === 'done' || e.result.blocker)
+        team.ended.set(k, settled ? e.result : { removed, deposited, chests })
+        if (!settled) team.dropped.add(k)
         publish(job)
       }
       const k = [...team.dropped].find(k => !team.taken.has(k) && !good(team.ended.get(k)))
