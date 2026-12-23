@@ -922,13 +922,22 @@ function rotateBump(f) {
 }
 
 function finish(bot, ctx, f, why) {
-  const left = f.holes.length + f.bumps.length
+  // A protected overhead block can hide a hole from the top-down scan.
+  // Report confirmed openings without assuming the space below is safe to seal.
+  const gaps = new Set()
+  for (const { x, z } of f.keptCols || []) {
+    const name = blockNameAt(bot, new Vec3(x, f.level, z))
+    if (name === 'air' || name === 'cave_air') gaps.add(keyOf(x, f.level, z))
+  }
+  const queued = f.holes.length + f.bumps.length
+  const left = queued + gaps.size
   const leftWhy = why || f.abortWhy || 'around you'
   const skipped = Object.values(f.skip).reduce((a, b) => a + b, 0)
-  let line = `flat done: filled ${f.filled} hole${f.filled === 1 ? '' : 's'}`
+  let line = `flat ${gaps.size ? 'partly complete' : 'done'}: filled ${f.filled} hole${f.filled === 1 ? '' : 's'}`
   if (f.totalBumps > 0) line += `, shaved ${f.shaved} bump${f.shaved === 1 ? '' : 's'}`
   if (f.sweptN > 0) line += `, swept ${f.sweptN} leftover${f.sweptN === 1 ? '' : 's'}`
-  if (left > 0) line += `, ${left} left (${leftWhy})`
+  if (gaps.size) line += `, ${gaps.size} surface gap${gaps.size === 1 ? '' : 's'} under kept blocks`
+  if (queued > 0) line += `, ${queued} left (${leftWhy})`
   else if (why) line += ` (${why})` // zchb: a give-up with nothing queued still says why
   if (skipped > 0) {
     const parts = Object.entries(f.skip).filter(([, n]) => n > 0).map(([k, n]) => `${n} ${k}`)
@@ -953,11 +962,11 @@ function finish(bot, ctx, f, why) {
   // log-only (13 bots x every round would spam the server).
   if (again) console.log(line)
   else say(bot, line)
-  console.log(`flat finish filled=${f.filled} shaved=${f.shaved} supports=${f.supports} left=${left} why=${why || 'done'} skip=${JSON.stringify(f.skip)} steal=${f.steal && f.tile ? f.tile.i + 1 : (again ? 'scan' : 'none')}`)
+  console.log(`flat finish filled=${f.filled} shaved=${f.shaved} supports=${f.supports} left=${left} why=${why || (gaps.size ? 'surface-gaps' : 'done')} skip=${JSON.stringify(f.skip)} steal=${f.steal && f.tile ? f.tile.i + 1 : (again ? 'scan' : 'none')}`)
   clearGoal(bot, ctx)
   // vf8e.6: an LLM plan reads it. A steal round ending 'nothing to steal'
   // follows a clean home strip: done.
-  const clean = (why == null || (f.steal && why === 'nothing to steal')) && !f.abortWhy
+  const clean = !gaps.size && (why == null || (f.steal && why === 'nothing to steal')) && !f.abortWhy
   // xxmn: the anchor travels with the outcome so `build here` can prefer
   // the guaranteed square (site.js flatAnchorEnd); outcome/at keep their
   // shape for the LLM plan reader.
