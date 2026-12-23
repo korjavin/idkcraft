@@ -331,6 +331,16 @@ function invalidate(ctx, safety = false, interruptedGoal = null) {
     danger.set(key, { repeated, until: now + CHEST_DANGER_MS })
     if (danger.size > CHEST_SIGHT_MAX + 1) danger.delete(danger.keys().next().value)
   }
+  // A combat preemption resets the craft walk budget. Remember just the
+  // last interrupted bench, without charging the hunger or gear cooldown.
+  const tableKey = interruptedGoal && ctx.craftany?.foodTableKey?.(interruptedGoal)
+  if (safety && tableKey && process.env.BOT_BODY === 'baritone' && r.valid && r.phase === 'bread' &&
+      !ctx.gearInFlight && ctx.lastGoalKey === 'craftany-table:' + tableKey) {
+    const prior = ctx.foodTableDanger
+    const now = Date.now()
+    const repeated = prior?.key === tableKey && prior.until > now
+    ctx.foodTableDanger = { key: tableKey, repeated, until: now + CHEST_DANGER_MS }
+  }
   if (safety) r.noStrike = true
   cancel(ctx, r)
 }
@@ -461,6 +471,15 @@ function run(bot, ctx) {
     if (!r.bread) {
       const item = craftFood(bot, ctx) || 'bread'
       r.bread = { item, wheat0: wheatCount(bot), bread0: countOf(bot, item), table: hasTable(bot, ctx) ? 'reached' : 'placed', at: Date.now() }
+      const danger = ctx.foodTableDanger
+      if (item === 'bread' && danger?.repeated && danger.until > Date.now() && process.env.BOT_BODY === 'baritone') {
+        const skipTables = new Set([danger.key])
+        // Keep the only available table if there is no other funded route.
+        if (craftany.planCraft(bot, ctx, [item], 1, { skipTables }).ok) {
+          r.bread.craftBlockedTables = skipTables
+          console.log(`food recovery source=bread avoiding interrupted table=${danger.key}`)
+        }
+      }
       ctx.craftany = null
       console.log(`food recovery source=${item} start wheat=${r.bread.wheat0}`)
     }

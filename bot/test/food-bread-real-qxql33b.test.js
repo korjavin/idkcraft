@@ -161,6 +161,7 @@ it('bread latch outlasts RETRY_MS: covers the 5-min low-HP episode', () => {
 })
 
 function breadWalk() {
+  process.env.BOT_BODY = 'baritone'
   placed = false
   const bot = mkBot()
   bot.health = 7.6
@@ -220,4 +221,44 @@ it('a stale bread walk cannot swallow a chest phase noPath', () => {
   failWalk()
   assert.equal(ctx.stepStatus, 'failed:unreachable')
   assert.equal(ctx.equipTableUnreachable, undefined)
+})
+
+it('a stalled bread walk without noPath uses the same one table retry', async () => {
+  const { bot, ctx } = breadWalk()
+  const run = ctx.foodRecovery
+  for (let i = 0; i < 32 && ctx.stepStatus === 'running'; i++) {
+    fr.run(bot, ctx)
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  assert.equal(run.bread.tableRetry, true)
+  assert.equal(ctx.stepStatus, 'done')
+  assert.equal(bot._inv.find(i => i.name === 'bread')?.count, 1)
+  assert.ok(!ctx.foodBreadRetryAt && !ctx.foodRecoveryRetryAt)
+})
+
+for (const variant of ['alternate', 'only', 'expired', 'foreign']) it('interrupted bread walk: ' + variant, t => {
+  const { bot, ctx } = breadWalk()
+  bot._inv = [{ name: 'wheat', count: 20 }]
+  bot.food = 7
+  bot.health = 20
+  const alternate = new Vec3(26, 64, 0)
+  const read = bot.blockAt
+  if (variant !== 'only') {
+    ctx.home = { table: alternate }
+    bot.blockAt = p => p.equals(alternate) ? { name: 'crafting_table', position: p } : read(p)
+  }
+  for (let i = 0; i < 2; i++) {
+    const goal = bot.pathfinder.goal
+    assert.equal(goal.x, ctx.claimedTable.x)
+    fr.invalidate(ctx, true, variant === 'foreign' && i ? { ...goal } : goal)
+    fr.invalidate(ctx, true, goal) // a later combat tick is not a second interrupted walk
+    ctx.lastGoalKey = ''
+    if (variant === 'expired' && i) {
+      const now = Date.now()
+      t.mock.method(Date, 'now', () => now + 61000)
+    }
+    fr.run(bot, ctx)
+  }
+  assert.equal(bot.pathfinder.goal.x, variant === 'alternate' ? alternate.x : ctx.claimedTable.x)
+  assert.ok(!ctx.foodBreadRetryAt && !ctx.foodRecoveryRetryAt && !ctx.equipTableUnreachable)
 })
