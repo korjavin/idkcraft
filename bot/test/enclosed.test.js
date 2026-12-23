@@ -337,6 +337,27 @@ describe('enclosed escape (prod 2026-11-15 bot3 trapped in its castle)', () => {
     assert.equal(blocks.get('3,63,8'), 'stone', 'never dug below the ground once out')
   })
 
+  it('Baritone can descend a pillar but cannot drill through or below a completed castle yard', async t => {
+    const before = process.env.BOT_BODY
+    process.env.BOT_BODY = 'baritone'
+    t.after(() => { if (before == null) delete process.env.BOT_BODY; else process.env.BOT_BODY = before })
+    for (const y of [64, 20, 67]) {
+      const { bot, ctx, blocks } = world('bedrock')
+      ctx.work = true
+      ctx.castle = { ...ctx.castle, phase: 'complete', fleetProject: 'generation-1', blueprintVersion: 3 }
+      bot.entity.position.y = y
+      for (let h = y - 4; h < y; h++) blocks.set(`3,${h},8`, 'stone')
+      const dug = []
+      bot.dig = async b => { dug.push(b.position.y) }
+      for (let g = 1; g <= 3; g++) {
+        bot.pathfinder.setGoal({ x: g * 10, y: 64, z: 0 })
+        enclosed.tick(bot, ctx, 1000 + g)
+      }
+      await flush()
+      assert.deepEqual(dug, y > 64 ? [y - 1] : [], 'feet at ' + y)
+    }
+  })
+
   it('after restart ordinary V2 fleet castle work refuses a blind shaft while unrelated work retains descent', async t => {
     const before = process.env.BOT_BODY
     process.env.BOT_BODY = 'baritone'

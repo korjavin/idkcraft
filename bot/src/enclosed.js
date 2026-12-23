@@ -125,6 +125,11 @@ function planUp(bot, ctx, feet) {
 // water; never into lava or the void. Returns { block, why } or { no }.
 function planDown(bot, ctx, feet) {
   if (fleetCastleWork(ctx)) return { no: 'fleet-castle-return' }
+  // A descent off a pillar must stop at castle grade. A safe one-block
+  // fall says nothing about an exit below the yard or under its tunnels.
+  const project = ctx.castle
+  if (process.env.BOT_BODY === 'baritone' && project?.phase === 'complete' &&
+      feet.y <= project.site?.y && castle.onSite(project, feet, 1, Infinity)) return { no: 'castle-floor' }
   const floor = at(bot, feet.x, feet.y - 1, feet.z)
   if (!floor || air(floor)) return { no: 'no-floor' }
   // The floor under a trapped flat worker can be a log over open water.
