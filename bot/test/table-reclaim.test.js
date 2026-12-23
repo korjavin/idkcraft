@@ -90,3 +90,97 @@ test('bread walks prefer an open bench at grade over the two capped stations nea
   bot.entity.position = new Vec3(-126, 69, 410)
   assert.equal(tableStation(bot, ctx).pos.x, -125)
 })
+
+async function fieldTable(t, at = new Vec3(1, 64, 0)) {
+  const prior = process.env.BOT_BODY
+  t.after(() => { if (prior === undefined) delete process.env.BOT_BODY; else process.env.BOT_BODY = prior })
+  process.env.BOT_BODY = 'baritone'
+  const blocks = {}
+  const bot = fakeBot(blocks)
+  const ctx = { step: 'craft' }
+  const column = {}
+  bot.entity.position = at.offset(-1, 0, 0)
+  bot.heldItem = { name: 'crafting_table' }
+  bot.game = { dimension: 'overworld' }
+  bot.world = { getColumnAt: () => column }
+  bot.supportsGuardedDig = true
+  const read = bot.blockAt
+  bot.blockAt = p => ({ ...read(p), stateId: 123 })
+  bot.dig = async (block, look, face, valid, guard) => {
+    assert.equal(guard.expectedStateId, 123)
+    assert.equal(guard.dimension, 'overworld')
+    assert.ok(valid() && guard.consume())
+    bot.dug.push(block.position)
+  }
+  bot.placeBlock = async (ref, face) => {
+    const p = ref.position.plus(face)
+    blocks[[p.x, p.y, p.z]] = 'crafting_table'
+  }
+  require('../src/behaviours/util').trackPlaced(bot, ctx)
+  await bot.placeBlock({ position: at.offset(0, -1, 0) }, new Vec3(0, 1, 0))
+  require('../src/behaviours/tablespot').rememberRoadsideTable(ctx, at)
+  ctx.step = 'explore'
+  return { bot, ctx, at }
+}
+
+test('departure collects a portable bench even with a spare and verifies a count increase', async t => {
+  const { bot, ctx } = await fieldTable(t)
+  let count = 1
+  bot.inventory.items = () => [{ name: 'crafting_table', count }]
+  assert.equal(reclaimTable(bot, ctx), true)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(bot.dug.length, 1)
+  assert.equal(reclaimTable(bot, ctx), true)
+  count++
+  assert.equal(reclaimTable(bot, ctx), false)
+  assert.equal(ctx.roadsideTable, null)
+})
+
+test('reclaim protects shared work, late arrivals, replacement blocks and full packs', async t => {
+  const { bot, ctx, at } = await fieldTable(t)
+  const peer = { entity: { position: at } }
+  bot.players = { peer }
+  assert.equal(reclaimTable(bot, ctx), false)
+  bot.players = {}
+  bot.inventory.emptySlotCount = () => 0
+  assert.equal(reclaimTable(bot, ctx), false)
+  bot.inventory.emptySlotCount = () => 1
+  assert.equal(reclaimTable(bot, ctx), true)
+  bot.players.peer = peer
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(bot.dug.length, 0)
+  bot.players = {}
+  bot.world.getColumnAt = () => ({})
+  assert.equal(reclaimTable(bot, ctx), false)
+})
+
+test('large castle keeps the same storeroom station for every resident', async t => {
+  const castle = { site: { x: -184, y: 71, z: 386 }, rot: 0, blueprintVersion: 100003, phase: 'complete' }
+  const at = require('../src/residence').CASTLE.table({ ...castle, castle })
+  assert.deepEqual([at.x, at.y, at.z], [-150, 71, 424])
+  const { bot, ctx } = await fieldTable(t, new Vec3(at.x, at.y, at.z))
+  ctx.knownCastles = [castle]
+  assert.equal(reclaimTable(bot, ctx), false)
+})
+
+test('a later placement does not orphan a verified portable table on return', async t => {
+  const { bot, ctx, at } = await fieldTable(t)
+  require('../src/behaviours/tablespot').rememberRoadsideTable(ctx, at.offset(10, 0, 0))
+  assert.equal(reclaimTable(bot, ctx), true)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(bot.dug, [at])
+  assert.equal(ctx.pendingTables[0].x, 11)
+})
+
+test('placement rechecks the shared table after equipping', async t => {
+  const prior = process.env.BOT_BODY
+  t.after(() => { if (prior === undefined) delete process.env.BOT_BODY; else process.env.BOT_BODY = prior })
+  process.env.BOT_BODY = 'baritone'
+  const blocks = { '1,63,0': 'stone' }
+  const bot = fakeBot(blocks)
+  bot.inventory.items = () => [{ name: 'crafting_table', count: 1 }]
+  bot.equip = async () => { blocks['2,64,0'] = 'crafting_table' }
+  bot.placeBlock = async () => assert.fail('peer just placed one')
+  const result = await tableFor(bot, {})
+  assert.equal(result.pos.x, 2)
+})

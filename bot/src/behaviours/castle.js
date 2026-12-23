@@ -2738,7 +2738,7 @@ function leftoverScaffold(bot, st, b, x, y, z, w, d) {
 function homeTableCell(ctx, st, x, y, z) {
   try {
     const same = (t) => !!t && t.x === x && t.y === y && t.z === z
-    return same(ctx && ctx.home && ctx.home.table) || same(require('../residence').CASTLE.table({ ...st, kind: 'castle' }))
+    return same(ctx && ctx.home && ctx.home.table) || same(require('../residence').CASTLE.table({ ...st, kind: 'castle', castle: st }))
   } catch (_) { return true }
 }
 // A detached scaffold high above the open moat (idkcraft-joyj). Planks
