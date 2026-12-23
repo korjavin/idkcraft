@@ -7,6 +7,7 @@ const { planned } = require('../litter')
 const { isOwnPlaced, structureOwner, denyReason } = require('./util')
 
 const TREE = /^(oak|birch|spruce|jungle|dark_oak|acacia|mangrove|cherry|pale_oak)_(log|leaves)$/
+const loose = new Set(['dirt', 'coarse_dirt', 'cobblestone', 'cobbled_deepslate', 'netherrack'])
 const AIR = new Set(['air', 'cave_air'])
 const key = p => `${p.x},${p.y},${p.z}`
 const inside = (a, p) => p.x >= a.minX && p.x <= a.maxX && p.y >= a.minY && p.y <= a.maxY && p.z >= a.minZ && p.z <= a.maxZ
@@ -16,6 +17,10 @@ for (let x = -1; x <= 1; x++) for (let y = -1; y <= 1; y++) for (let z = -1; z <
 }
 
 const faces = neighbors.filter(d => d.norm() === 1)
+
+function receipt(ctx, p, name, dimension) {
+  return ctx.litter?.some(e => e.x === p.x && e.y === p.y && e.z === p.z && e.name === name && e.dim === dimension)
+}
 
 function seeds(bot, a) {
   if (![a.minX, a.minY, a.minZ, a.maxX, a.maxY, a.maxZ].every(Number.isSafeInteger)) return []
@@ -37,22 +42,28 @@ function seeds(bot, a) {
 
 // A disconnected crown must have a fully loaded air shell, even across
 // the order boundary. Any other material (including diagonal contacts,
-// supports, signs and persistent foliage) disqualifies the whole cluster.
+// signs and persistent foliage) disqualifies the whole cluster except
+// for small irregular remnants of dirt and cobble scaffolding.
 function crown(bot, ctx, start, area, seen) {
   const queue = [start]
   const visited = new Set([key(start)])
-  const logs = [], leaves = new Map()
+  const logs = [], leaves = new Map(), debris = []
   let species
   for (const p of queue) {
     seen.add(key(p))
     const b = bot.blockAt(p)
     const type = TREE.exec(b?.name)
-    if (!type || (species && type[1] !== species) || b.diggable === false) return []
-    species = type[1]
+    if (b?.diggable === false) return []
+    if (type) {
+      if (species && type[1] !== species) return []
+      species = type[1]
+    } else if (!loose.has(b?.name) || !inside(area, p) || p.y <= area.minY || debris.length >= 12) return []
     const props = b.getProperties?.()
-    if (isOwnPlaced(ctx, b) || planned(ctx, p, b.name) || structureOwner(ctx, p, b.name, props) ||
+    const tracked = !type && receipt(ctx, p, b.name, area.dimension)
+    if ((!tracked && isOwnPlaced(ctx, b)) || planned(ctx, p, b.name) || structureOwner(ctx, p, b.name, props) ||
         castle.inFootprint(ctx?.castleShelf, p) || b.isWaterlogged || String(props?.waterlogged) === 'true') return []
-    if (type[2] === 'log') {
+    if (!type) debris.push(p)
+    else if (type[2] === 'log') {
       if (!inside(area, p)) return []
       logs.push(p)
     } else {
@@ -70,14 +81,20 @@ function crown(bot, ctx, start, area, seen) {
       visited.add(k)
       const other = bot.blockAt(q)
       if (AIR.has(other?.name)) continue
-      if (!TREE.test(other?.name) || queue.length >= 256) return []
+      if ((!TREE.test(other?.name) && !loose.has(other?.name)) || queue.length >= 256) return []
       queue.push(q)
     }
   }
 
+  // Leave level beams and platforms intact. Peel loose material first
+  // so a live recheck can still use the leaves as evidence for the logs.
+  if (debris.length > 1 && debris.every(p => p.y === debris[0].y)) return []
+  const material = new Set(debris.map(key))
+  if (debris.some(p => [[1, 0], [0, 1], [1, 1]].every(([x, z]) => material.has(key(p.offset(x, 0, z)))))) return []
+  debris.sort((a, b) => b.y - a.y)
   if (!logs.length) {
     if ([...leaves.values()].some(d => d !== 7)) return []
-    return queue.filter(p => inside(area, p))
+    return debris.concat(queue.filter(p => leaves.has(key(p)) && inside(area, p)))
   }
 
   // Even a single wild leaf can attest its sole supporting log, but
@@ -96,14 +113,19 @@ function crown(bot, ctx, start, area, seen) {
     }
   }
   // Leave the evidence until last. Re-read distances after each cut.
-  return cuts.length === logs.length ? cuts.reverse() : []
+  // An isolated bare log can touch the crown diagonally. Preserve it,
+  // but do not let it veto the separate, leaf-supported trunk.
+  for (const p of logs) {
+    if (!supported.has(key(p)) && faces.some(d => !AIR.has(bot.blockAt(p.plus(d))?.name))) return []
+  }
+  return cuts.length ? debris.concat(cuts.reverse()) : []
 }
 
-function survey(bot, ctx, area) {
+function survey(bot, ctx, area, fragments = []) {
   const seen = new Set()
   const out = []
   try {
-    for (const p of seeds(bot, area)) {
+    for (const p of [...seeds(bot, area), ...fragments]) {
       if (!inside(area, p) || seen.has(key(p))) continue
       out.push(...crown(bot, ctx, p, area, seen))
     }
@@ -117,6 +139,7 @@ function safe(bot, ctx, pos, area) {
     if (![x, y, z].every(Number.isSafeInteger) || cellOccupied(bot, x, y + 1, z) || cellOccupiedByMob(bot, x, y + 1, z)) return false
     if (!inside(area, pos) || !crown(bot, ctx, pos, area, new Set()).some(p => p.equals(pos))) return false
     const block = bot.blockAt(pos)
+    if (loose.has(block?.name)) return !require('./flat').shaveDenied(bot, ctx, block, true)
     if (!TREE.test(block?.name)) return false
     const reason = denyReason(bot, block, ctx)
     // As in deforest, a detached log can fail the ordinary rooted-tree
@@ -125,4 +148,4 @@ function safe(bot, ctx, pos, area) {
   } catch (_) { return false }
 }
 
-module.exports = { survey, safe }
+module.exports = { survey, safe, loose, receipt }

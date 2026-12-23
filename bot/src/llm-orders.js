@@ -1021,6 +1021,7 @@ function end(bot, ctx, o, result) {
 
 // h0lo.71: the owner hears what was achieved, in numbers, not why it stopped.
 function countLine(o) {
+  if (o.cur?.farmPartial) return `${o.text}: partial, ${o.cur.farmPartial}`
   const r = o.bringRoot
   if (r && r.total > 0) return `${o.text}: tossed ${Math.max(0, r.total - Math.max(0, r.remaining))}/${r.total} ${r.item}`
   const cs = o.steps && o.steps[o.i]
@@ -1313,6 +1314,8 @@ function tick(bot, ctx, now = Date.now()) {
   }
   if (!o.cur) return startStep(bot, ctx, o, s, now)
   const c = o.cur
+  // A fresh pass would harvest more crops without restoring the last one.
+  if (c.farmPartial) return end(bot, ctx, o, 'failed:replant-incomplete')
   if (ctx.paused) return end(bot, ctx, o, 'stop')
   // Step aside between retries (owner 2026-11-13): rest is pinned and walks
   // to ctx.orderAside; arrival or ASIDE_MS re-pins the step for the next try.

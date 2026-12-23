@@ -1350,6 +1350,56 @@ test('elevated harvest drops get a bounded no-edit sweep, unrelated objects stay
   assert.match(bot.chats.at(-1), /partly complete.*1 visible drops left/)
 })
 
+for (const outcome of ['landed', 'magma', 'unchanged', 'persistent', 'supported', 'unknown']) test('final sapling sweep: ' + outcome, () => {
+  const { bot, blocks, place } = fixture()
+  const job = deforest.prepare(bot, bot.entity.position, 8)
+  const ctx = { deforest: job }
+  job.finishing = true
+  job.felled.push(new Vec3(1, 65, 0))
+  job.logs = []
+  const leaf = new Vec3(3, 66, 0)
+  place(leaf, 'oak_leaves')
+  if (outcome !== 'unknown') bot.blockAt(leaf).getProperties = () => ({
+    persistent: outcome === 'persistent', distance: outcome === 'supported' ? 6 : 7,
+  })
+  const sapling = { id: 1, position: leaf.offset(0, 1, 0), getDroppedItem: () => ({ name: 'minecraft:oak_sapling' }) }
+  bot.entities = [sapling, { id: 2, position: leaf.offset(0, -2, 0), getDroppedItem: () => ({ name: 'diamond' }) }]
+  const walks = []
+  bot.pathfinder.setGoal = function (goal) {
+    this.goal = goal
+    if (goal) walks.push([goal.x, goal.y, goal.tidyWalk])
+  }
+  deforest.tick(bot, ctx, 1000)
+  deforest.tick(bot, ctx, 9000)
+  deforest.tick(bot, ctx, 10000)
+  assert.deepEqual(walks, [[3, 67, true]])
+  if (outcome === 'unchanged') {
+    assert.ok(ctx.deforest)
+    deforest.tick(bot, ctx, 15000)
+    assert.equal(walks.length, 1)
+  } else if (outcome === 'magma') {
+    blocks.delete(String(leaf))
+    const floor = new Vec3(3, 63, 0)
+    blocks.set(String(floor), { name: 'magma_block', position: floor, boundingBox: 'block' })
+    sapling.position.y = 64
+    deforest.tick(bot, ctx, 16000)
+    assert.equal(walks.length, 1)
+  } else if (outcome === 'landed') {
+    blocks.delete(String(leaf))
+    sapling.position.y = 65
+    deforest.tick(bot, ctx, 11000)
+    assert.equal(walks.length, 1) // still falling
+    sapling.position.y = 64
+    deforest.tick(bot, ctx, 12000)
+    deforest.tick(bot, ctx, 20000)
+    sapling.position = new Vec3(3, 62, 0)
+    place(new Vec3(3, 61, 0), 'oak_log')
+    deforest.tick(bot, ctx, 21000)
+    assert.deepEqual(walks, [[3, 67, true], [3, 64, true]])
+  }
+  assert.equal(ctx.deforest, null)
+})
+
 test('one cleanup return recovers a confirmed distant support and its drop without another tower', async () => {
   const game = fixture()
   const { bot, place } = game

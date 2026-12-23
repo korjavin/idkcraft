@@ -10,7 +10,7 @@ const { withChest, INTERACT_REACH } = require('./packroom')
 const reach = require('../reach')
 const { carried, requirement } = require('./toolprep')
 const {
-  WOOD, OFF_HAND_SLOT, plankFor, storageChests, findChestSpot, placeStorageBlock,
+  HAZARDS, WOOD, OFF_HAND_SLOT, plankFor, storageChests, findChestSpot, placeStorageBlock,
   plankRecipe, storageBufferItem, storageStation, storageRecipe, chestCapacity, restoreStorageCursor,
 } = require('./field-storage')
 
@@ -20,6 +20,7 @@ const PICKUP_MS = 12000
 const STANCE_MS = 8000
 const PIT_GRACE_MS = 3000
 const SWEEP_MS = 8000
+const DECAY_WAIT_MS = 5000
 const SWEEP_INTERVAL_MS = 20000
 const PROGRESS_MS = 60000
 const PILLAR_PLANKS = 8
@@ -1320,7 +1321,34 @@ function sweepDrops(bot, ctx, job, now, nearby = false, final = false) {
     const pos = bot.entity.position
     drops.sort((a, b) => pos.distanceTo(a.position) - pos.distanceTo(b.position))
   } else job.uncollected = drops.length
-  const drop = drops.find(e => e.id === job.sweepId && !tried.has(e.id)) || drops.find(e => !tried.has(e.id))
+  let drop = drops.find(e => e.id === job.sweepId && !tried.has(e.id)) || drops.find(e => !tried.has(e.id))
+  if (final && !drop && job.missedItems) {
+    // One shared grace period for saplings on verified decaying leaves.
+    // Keep watching through the fall, but only walk again on a lower landing.
+    let watching = false
+    for (const e of drops) {
+      const miss = job.missedItems.get(e.id)
+      if (!miss || miss.name !== e.getDroppedItem().name.replace(/^minecraft:/, '') || !fits(bot, miss.name)) continue
+      const p = e.position.floored()
+      const below = bot.blockAt(p.offset(0, -1, 0))
+      if (below?.name?.endsWith('_leaves')) {
+        const props = below.getProperties?.()
+        if (miss.name.endsWith('_sapling') && p.y > bot.entity.position.y &&
+            String(props?.persistent) === 'false' && Number(props.distance) === 7) {
+          job.decayUntil ??= now + DECAY_WAIT_MS
+          miss.watching = true
+        }
+      } else if (p.y < miss.y && e.position.y - p.y < 0.1 && below?.boundingBox === 'block' && !HAZARDS.has(below.name) && solidBelow(bot, p) &&
+          bot.blockAt(p)?.name === 'air' && bot.blockAt(p.offset(0, 1, 0))?.name === 'air') {
+        tried.delete(e.id)
+        job.missedItems.set(e.id, null) // consume the retry even if the entity disappears
+        drop = e
+        break
+      }
+      if (miss.watching) watching = true
+    }
+    if (!drop && watching && now < job.decayUntil) return true
+  }
   if (!drop) {
     if (final && drops.length) console.log('deforest drops left ' + drops.map(e => `${e.getDroppedItem().name}@${key(e.position.floored())}`).join(' '))
     return false
@@ -1334,13 +1362,17 @@ function sweepDrops(bot, ctx, job, now, nearby = false, final = false) {
   if (ctx.lastGoalKey === goal && ctx.lastPathStatus === 'noPath' && !job.itemSide) {
     const side = [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([x, z]) => p.offset(x, 0, z))
       .filter(q => q.x >= minX && q.x <= maxX && q.z >= minZ && q.z <= maxZ &&
-        solidBelow(bot, q) && bot.blockAt(q)?.name === 'air' && bot.blockAt(q.offset(0, 1, 0))?.name === 'air')
+        !HAZARDS.has(bot.blockAt(q.offset(0, -1, 0))?.name) && solidBelow(bot, q) && bot.blockAt(q)?.name === 'air' && bot.blockAt(q.offset(0, 1, 0))?.name === 'air')
       .sort((a, b) => bot.entity.position.distanceTo(a) - bot.entity.position.distanceTo(b))[0]
     if (side) job.itemSide = { goal, side }
   }
   const side = job.itemSide?.goal === goal && job.itemSide.side
-  if (!fits(bot, name) || now >= job.sweepUntil || !walk(bot, ctx, job, side || p, 0, side ? goal + ':side' : goal, now, undefined, SWEEP_MS)) {
+  if (HAZARDS.has(bot.blockAt((side || p).offset(0, -1, 0))?.name) || !fits(bot, name) || now >= job.sweepUntil || !walk(bot, ctx, job, side || p, 0, side ? goal + ':side' : goal, now, undefined, SWEEP_MS)) {
     tried.add(drop.id)
+    if (!nearby && fits(bot, name)) {
+      job.missedItems ??= new Map()
+      if (!job.missedItems.has(drop.id)) job.missedItems.set(drop.id, { name, y: p.y })
+    }
     job.sweepId = null
     if (nearby) job.nextSweep = now + SWEEP_INTERVAL_MS
     clearGoal(bot, ctx)

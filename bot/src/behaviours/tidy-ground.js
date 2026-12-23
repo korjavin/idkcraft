@@ -30,8 +30,15 @@ function occupied(bot, p, bottom) {
       Math.max(Math.abs(e.position.x - p.x - 0.5), Math.abs(e.position.z - p.z - 0.5)) < 0.5 + (e.width || 0.6) / 2)
 }
 
-function openAbove(bot, p, maxY) {
-  for (let y = p.y + 1; y <= maxY; y++) if (!air(bot.blockAt(new Vec3(p.x, y, p.z)))) return false
+// A flower beside a hole is not a roof. Only ignore it on an untouched
+// rim, never in the placement column or above an excavation target.
+const rimPlants = new Set(['short_grass', 'fern', 'dandelion', 'poppy', 'oxeye_daisy', 'cornflower', 'azure_bluet'])
+
+function openAbove(bot, p, maxY, rim = false) {
+  for (let y = p.y + 1; y <= maxY; y++) {
+    const b = bot.blockAt(new Vec3(p.x, y, p.z))
+    if (!air(b) && !(rim && y === p.y + 1 && rimPlants.has(b?.name))) return false
+  }
   return true
 }
 
@@ -59,7 +66,7 @@ function surfaces(bot, area) {
     for (let y = area.maxY; y >= area.minY - 1 - RISE; y--) {
       const p = new Vec3(x, y, z)
       const block = bot.blockAt(p)
-      if (air(block)) continue
+      if (air(block) || rimPlants.has(block?.name)) continue
       if (ground(block) && y <= area.minY + RISE) {
         if (!levels.has(y)) levels.set(y, [])
         levels.get(y).push(p)
@@ -91,7 +98,7 @@ function safePit(bot, ctx, area, pit, approved) {
     for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
       const q = p.offset(dx, 0, dz)
       if (pit.has(key(q))) continue
-      if (!openAbove(bot, q, area.maxY)) return false
+      if (!openAbove(bot, q, area.maxY, true)) return false
       for (let i = 0; i < (dx && dz ? 1 : depth); i++) {
         const wall = bot.blockAt(q.offset(0, -i, 0))
         if (!ground(wall) || isOwnPlaced(ctx, wall)) return false

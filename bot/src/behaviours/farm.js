@@ -15,8 +15,7 @@ const useBucket = require('./use-bucket')
 // served by the bridge, so the same code runs on v1 mineflayer too. The
 // only body sniff is the feed attempt: bot.activateEntity when the body
 // serves it, an honest skip otherwise. Step completion goes through step.js;
-// the only failed: reason is the existing 'unreachable' (walk strikes),
-// so no new failed: string needs a verdict line.
+// an explicit farm order also reports unfinished replanting.
 
 const { goals } = require('mineflayer-pathfinder')
 const { Vec3 } = require('vec3')
@@ -74,9 +73,10 @@ function propsOf(block) {
 // Crop block -> ripe age and the item that plants it. Gourds (pumpkin,
 // melon) are the ripe fruit block itself; their stem stays and regrows.
 const CROPS = { wheat: 7, carrots: 7, potatoes: 7, beetroots: 3 }
+const REPLANT = { wheat: 'wheat_seeds', carrots: 'carrot', potatoes: 'potato', beetroots: 'beetroot_seeds' }
 const GOURDS = new Set(['pumpkin', 'melon'])
 const CROP_BLOCKS = [...Object.keys(CROPS), ...GOURDS]
-const SEEDS = ['wheat_seeds', 'carrot', 'potato', 'beetroot_seeds', 'pumpkin_seeds', 'melon_seeds']
+const SEEDS = [...Object.values(REPLANT), 'pumpkin_seeds', 'melon_seeds']
 
 // Mature crops only: fail-closed on unreadable age, so young
 // crops are never griefed on a body whose blocks carry no properties.
@@ -281,7 +281,16 @@ function struckSet(ctx) {
   return null
 }
 
+// A lighting or survival interruption resets ctx.farm. Keep the pending
+// crop and harvest cap on this one ordered pass until it finishes.
+function orderedPass(ctx) {
+  if (process.env.BOT_BODY === 'baritone' && require('../vetoes').orderOwnsStep(ctx, 'farm')) return ctx.llmOrder.cur
+}
+
 function farmState(ctx) {
+  const pass = ctx.step === 'farm' && orderedPass(ctx)
+  if (pass) ctx.farm = pass.farm ||= { ordered: true }
+  else if (ctx.farm?.ordered) ctx.farm = null
   let f = null
   try { f = ctx.farm } catch (_) { f = null }
   if (!f || typeof f !== 'object') {
@@ -379,6 +388,7 @@ function feedReady(bot, ctx) {
 function farmFeasible(facts, bot, ctx) {
   try {
     if (!facts || facts.time !== 'day') return false
+    if (orderedPass(ctx)?.farm?.replant) return true
     try {
       if (require('./explore').castleActive(ctx) && !require('../vetoes').orderOwnsStep(ctx, 'farm')) return false
     } catch (_) { /* no castle: farm */ }
@@ -432,6 +442,13 @@ function prodLine(f) {
 }
 
 function finish(bot, ctx, f, ok, reason, gen) {
+  const pass = orderedPass(ctx)
+  if (pass?.farm === f && f.replant) {
+    ok = false
+    f.fail = reason || 'replant timed out'
+    pass.farmPartial = `${f.harvested | 0} harvested, ${f.replanted | 0} replanted, ${f.fail}`
+    reason = 'replant-incomplete'
+  }
   try { clearGoal(bot, ctx) } catch (_) { /* goal best-effort */ }
   try { console.log(prodLine(f)) } catch (_) { /* log best-effort */ }
   // Drop the run state with the step (reforest precedent): a re-picked
@@ -519,6 +536,38 @@ function settleFeed(bot, ctx, f) {
   return true
 }
 
+// Do not accept the interaction acknowledgement as proof of a seedling.
+// Blocks and inventory reach the bridge on different ticks.
+async function replantOrder(bot, ctx, f, gen) {
+  const r = f.replant
+  if (r.ticks-- > 0) return
+  const stop = why => finish(bot, ctx, f, false, why, gen)
+  const at = new Vec3(r.x, r.y, r.z)
+  const above = at.offset(0, 1, 0)
+  const crop = bot.blockAt(above)
+  if (crop && Object.hasOwn(CROPS, crop.name) && Number(propsOf(crop)?.age) < CROPS[crop.name]) {
+    f.replant = null
+    f.replanted = (f.replanted | 0) + 1
+    f.planted = (f.planted | 0) + 1
+    console.log(`farm replant confirmed ${crop.name} at ${above.x},${above.y},${above.z}`)
+    return
+  }
+  if (r.sent) {
+    if (++r.wait >= 3) stop('plant not confirmed')
+    return
+  }
+  if (walkTo(bot, ctx, f, 'farm-replant', r)) return
+  const seed = [r.seed, ...Object.values(REPLANT)].find(name => findInPack(bot, item => item.name === name))
+  const ready = seed && await equipHeld(bot, seed)
+  if (!feedControl(ctx, f, gen) || orderedPass(ctx)?.farm !== f) return
+  if (!ready) return stop('no seeds')
+  const soil = bot.blockAt(at)
+  if (!isFarmland(soil) || bot.blockAt(above)?.name !== 'air') return stop('soil blocked')
+  r.sent = true
+  r.wait = 0
+  await plantAndFeed(bot, ctx, gen, soil, seed, () => bot.activateBlock(soil))
+}
+
 async function run(bot, ctx) {
   const gen = stepGen(ctx)
   const f = farmState(ctx)
@@ -553,6 +602,8 @@ async function run(bot, ctx) {
     }
     f.lastPos = here
 
+    if (f.ordered && f.replant) return await replantOrder(bot, ctx, f, gen)
+
     // Leg 1 — harvest mature wheat (drops reseed the plant leg).
     if ((f.harvested | 0) < HARVEST_CAP) {
       const w = nearestCell(bot, ctx, CROP_BLOCKS, farmRadius(ctx), { forDig: true, ripe: true })
@@ -562,10 +613,11 @@ async function run(bot, ctx) {
         if (b && isMatureCrop(b)) {
           if (walkTo(bot, ctx, f, 'farm-harvest', w)) return
           try { if (denyReason(bot, b, ctx)) { strike(ctx, w); return } } catch (_) { strike(ctx, w); return }
+          const seed = REPLANT[b.name]
           await bot.dig(b)
           // Settle tick for the drops, then replant the soil below (the
           // wheat cell itself is air after the dig).
-          if (!GOURDS.has(b.name)) f.replant = { x: w.x, y: w.y - 1, z: w.z, ticks: 2 }
+          if (seed) f.replant = { x: w.x, y: w.y - 1, z: w.z, ticks: 2, seed }
           f.harvested = (f.harvested | 0) + 1
           if (ctx.farmBuild && ctx.farmBuild.built) ctx.farmBuild.harvested = (ctx.farmBuild.harvested | 0) + 1 // qphv.2 crop line
           try { console.log(`farm harvest ${b.name} at ${w.x},${w.y},${w.z}`) } catch (_) { /* log best-effort */ }
