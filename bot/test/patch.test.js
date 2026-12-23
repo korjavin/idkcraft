@@ -375,3 +375,44 @@ test('tidy peels tracked pillars top down and removes only fully isolated loose 
   assert.deepEqual(dug, ['(-2, 66, 0)', '(2, 65, 0)', '(2, 64, 0)'])
   assert.match(chats.at(-1), /tidy done/)
 })
+
+test('tidy peels recorded dirt beside wild leaves and excludes buried and landscaped supports', async () => {
+  const { bot, ticker, order, set, chats } = fixture()
+  const read = bot.blockAt
+  bot.blockAt = p => ({ ...read(p), getProperties: () => ({ persistent: p.x < 0, distance: 2 }) })
+  bot._tickerCtx.litter = [[2, 65], [2, 66], [-2, 65], [4, 63]].map(([x, y]) => {
+    set(x, y, 0, 'dirt')
+    return { x, y, z: 0, name: 'dirt', dim: 'overworld' }
+  })
+  for (const x of [2, -2]) set(x, 65, 1, 'oak_leaves')
+  set(4, 64, 0, 'tuff_bricks')
+  const dug = []
+  bot.canDigBlock = () => true
+  bot.dig = async ({ position: p }) => { dug.push(String(p)); set(p.x, p.y, p.z) }
+  order('tidy 5')
+  assert.match(chats.at(-1), /checking 2 debris/)
+  for (let i = 0; i < 8 && !bot._tickerCtx.paused; i++) await ticker.tick()
+  assert.deepEqual(dug, ['(2, 66, 0)', '(2, 65, 0)'])
+  assert.match(chats.at(-1), /2 protected/)
+})
+
+test('tidy walks without editing to an open column beside a blocked climb', async t => {
+  const prior = process.env.BOT_BODY
+  process.env.BOT_BODY = 'baritone'
+  t.after(() => { if (prior === undefined) delete process.env.BOT_BODY; else process.env.BOT_BODY = prior })
+  const { bot, ticker, order, set } = fixture()
+  bot.on = () => {}
+  bot.entity.onGround = true
+  bot.supportsNativePlacement = true
+  bot.canDigBlock = () => false
+  set(2, 70, 0, 'cobblestone')
+  set(0, 68, 0, 'oak_leaves')
+  order('tidy 5')
+  for (let i = 0; i < 5 && !bot.pathfinder.goal; i++) await ticker.tick()
+  const g = bot.pathfinder.goal
+  assert.ok(g?.tidyWalk)
+  assert.equal(g.y, 64)
+  assert.ok(g.x !== 0 || g.z !== 0)
+  assert.ok(Math.hypot(g.x - 2, g.z) <= 2)
+  assert.ok(!bot._tickerCtx.deforest.pillarGoal)
+})

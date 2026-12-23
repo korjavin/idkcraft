@@ -892,7 +892,7 @@ function createOrders(box) {
           const left = plan.targets.filter(t => bot.blockAt(t.pos)?.name === t.name).length
           ctx.paused = true
           ctx.work = false
-          bot.chat(`tidy ${left || supports || remaining ? 'partial' : 'done'} — removed ${cuts.cut}, placed ${placed} dirt, ${left} uncleared, ${supports} supports left, ${remaining} dirt remaining${remaining && reason ? ' (' + reason + ')' : ''}`)
+          bot.chat(`tidy ${left || supports || remaining ? 'partial' : 'done'} — removed ${cuts.cut}, placed ${placed} dirt, ${left} uncleared, ${plan.protectedCount} protected, ${supports} supports left, ${remaining} dirt remaining${remaining && reason ? ' (' + reason + ')' : ''}`)
         }
         next()
       }
