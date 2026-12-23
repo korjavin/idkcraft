@@ -4062,8 +4062,9 @@ function menuWord(bot, ctx, now, measure) {
     const priority = maintenanceChoice(bot, ctx, st, r.cell, now)
     // A large dry canal can exhaust the fill stock while every planned
     // wall is intact. Request one ordinary supply run per manual visit.
-    if (manualActive(st, now) && st.phase === 'complete' && siteLoaded(bot, st) &&
-        (!r.cell || r.cell.kind === 'torch') && !fenceDecor(priority) && (!priority || !inReach(bot, priority)) &&
+    const refilling = fetching && ctx.castleFetch?.kind === 'stone' && now < manualReport.get(st)?.liningUntil
+    if (manualActive(st, now) && siteLoaded(bot, st) &&
+        (!r.cell || r.cell.kind === 'torch') && !fenceDecor(priority) && (refilling || !priority || !inReach(bot, priority)) &&
         !fillItem(bot, ctx) && bot.time?.timeOfDay < 12000 && !fetchHeld(ctx, 'stone', now)) {
       const visit = manualReport.get(st)
       const gaps = fillTargets(bot, ctx, st, now).filter(c => c.lining).length
