@@ -889,10 +889,12 @@ function createOrders(box) {
             ctx.patch.tidy = next
             return
           }
-          const left = plan.targets.filter(t => bot.blockAt(t.pos)?.name === t.name).length
+          const uncleared = plan.targets.filter(t => bot.blockAt(t.pos)?.name === t.name)
+          const left = uncleared.length
+          const noRoute = uncleared.filter(t => t.noColumnPath).length
           ctx.paused = true
           ctx.work = false
-          bot.chat(`tidy ${left || supports || remaining ? 'partial' : 'done'} — removed ${cuts.cut}, placed ${placed} dirt, ${left} uncleared, ${plan.protectedCount} protected, ${supports} supports left, ${remaining} dirt remaining${remaining && reason ? ' (' + reason + ')' : ''}`)
+          bot.chat(`tidy ${left || supports || remaining ? 'partial' : 'done'} — removed ${cuts.cut}, placed ${placed} dirt, ${left} uncleared${noRoute ? ' (' + noRoute + ' no route)' : ''}, ${plan.protectedCount} protected, ${supports} supports left, ${remaining} dirt remaining${remaining && reason ? ' (' + reason + ')' : ''}`)
         }
         next()
       }

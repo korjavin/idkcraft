@@ -1065,6 +1065,7 @@ function tick(bot, ctx, now) {
   const advance = () => {
     job.logs.shift()
     job.target = null
+    if (t.noColumnPath) job.walk = null
     scaffold(bot, ctx, job, false)
     clearGoal(bot, ctx)
   }
@@ -1162,6 +1163,21 @@ function clearColumn(bot, ctx, job, feet, top) {
   return true
 }
 
+function tidyBase(bot, ctx, job, pos, feet) {
+  const { minX, maxX, minY, minZ, maxZ } = job.bounds
+  const options = []
+  for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) {
+    if (Math.hypot(dx, dz) > 2) continue
+    for (const y of [minY, minY + 1, minY + 2]) {
+      const p = new Vec3(pos.x + dx, y, pos.z + dz)
+      if (p.x < minX || p.x > maxX || p.z < minZ || p.z > maxZ || y > pos.y) continue
+      if (standable(bot, p) && solidBelow(bot, p) && !bot.blockAt(p.offset(0, -1, 0))?.name?.endsWith('_leaves') &&
+          clearColumn(bot, ctx, job, p, Math.max(y, pos.y - 3))) options.push(p)
+    }
+  }
+  return options.sort((a, b) => a.distanceTo(feet) - b.distanceTo(feet))[0]
+}
+
 // Reach ladder (h0lo.68): every rung is bounded and falls through to the
 // next; the last one defers the log to the next pass, never a drop.
 function ladder(bot, ctx, job, t, block, deny, now, advance) {
@@ -1171,9 +1187,22 @@ function ladder(bot, ctx, job, t, block, deny, now, advance) {
   const feet = bot.entity.position.floored()
   const high = native && pos.y - feet.y > 3
   const nearby = Math.hypot(pos.x - feet.x, pos.z - feet.z) <= 2
-  if (rung === 'd' && t.shifted && !job.pillarGoal && !feet.equals(t.shifted)) {
-    const s = t.shifted
-    if (!walk(bot, ctx, job, s, 0, `deforest:stance:${s}`, now, new goals.GoalNear(s.x, s.y, s.z, 0), STANCE_MS)) nextRung(job, t, 'no-column-path')
+  // A horizontal goal can lead straight into a pit under a detached crown.
+  // Choose the actual climb site before walking and hold it across the approach.
+  if (job.tidy && native && !job.pillarGoal && !job.supports.size && rung === 'a' &&
+      (high || t.base || !nearby) && pos.y >= job.bounds.minY + 2) {
+    t.base ??= tidyBase(bot, ctx, job, pos, feet)
+    const s = t.base
+    if (!s || !feet.equals(s)) {
+      if (s && walk(bot, ctx, job, s, 0, `deforest:stance:${s}`, now,
+        new goals.GoalNear(s.x, s.y, s.z, 0), STANCE_MS)) return
+      if (s) t.noColumnPath = true
+      logLine(t, 'a', s ? 'no-column-path' : 'column-blocked')
+      advance()
+      return
+    }
+    if (high) t.rung = 'd'
+    else nextRung(job, t, 'no-reach')
     return
   }
   // A no-place path to the top of a tree can fail without approaching it.
@@ -1240,19 +1269,6 @@ function ladder(bot, ctx, job, t, block, deny, now, advance) {
         return
       }
       if (!clearColumn(bot, ctx, job, feet, top)) {
-        // The nearest point under a crown often has leaves overhead.
-        // Try one short no-edit sidestep before retiring this target.
-        if (job.tidy && !job.supports.size && !t.shifted) {
-          const options = []
-          for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) {
-            if (Math.hypot(dx, dz) > 2) continue
-            const p = new Vec3(pos.x + dx, feet.y, pos.z + dz)
-            if (p.x < job.bounds.minX || p.x > job.bounds.maxX || p.z < job.bounds.minZ || p.z > job.bounds.maxZ) continue
-            if (standable(bot, p) && solidBelow(bot, p) && clearColumn(bot, ctx, job, p, top)) options.push(p)
-          }
-          t.shifted = options.sort((a, b) => a.distanceTo(feet) - b.distanceTo(feet))[0]
-          if (t.shifted) return
-        }
         nextRung(job, t, 'column-blocked')
         return
       }
