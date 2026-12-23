@@ -88,10 +88,13 @@ function crown(bot, ctx, start, area, seen) {
 
   // Leave level beams and platforms intact. Peel loose material first
   // so a live recheck can still use the leaves as evidence for the logs.
-  if (debris.length > 1 && debris.every(p => p.y === debris[0].y)) return []
   const material = new Set(debris.map(key))
+  const inRow = p => faces.some(d => !d.y && material.has(key(p.plus(d))))
+  if ((debris.length > 2 || debris.some(inRow)) && debris.every(p => p.y === debris[0].y)) return []
   if (debris.some(p => [[1, 0], [0, 1], [1, 1]].every(([x, z]) => material.has(key(p.offset(x, 0, z)))))) return []
-  debris.sort((a, b) => b.y - a.y)
+  // Start with connected rows. Removing the last raised piece first
+  // would turn the rest into a protected beam on the very next recheck.
+  debris.sort((a, b) => Number(inRow(b)) - Number(inRow(a)) || b.y - a.y)
   if (!logs.length) {
     if ([...leaves.values()].some(d => d !== 7)) return []
     return debris.concat(queue.filter(p => leaves.has(key(p)) && inside(area, p)))
