@@ -694,3 +694,23 @@ test('moat litter on a dry top face is reachable from the bank even when its cen
   assert.deepEqual(dig.mock.calls[0].arguments[0].position, p)
   assert.deepEqual(results, [true, false, false, false])
 })
+
+test('a worker outside the ring repairs from the exterior without routing through the front gate', async t => {
+  const { bot, st, tick, world, movements } = await repairFixture(t)
+  bot.entity.isInWater = false
+  world.set('4,62,4', 'air')
+  world.set('4,64,26', 'oak_fence')
+  for (const c of blueprint.decorPlan(st.site, 0, 2).cells) {
+    if (c.kind === 'fence' || c.kind === 'gate') world.set([c.x, c.y, c.z].join(','), c.kind === 'gate' ? 'oak_fence_gate' : 'oak_fence')
+  }
+  world.set('24,65,26', 'air')
+  bot.entity.position = new Vec3(12.5, 64, 28.5)
+  castle.manualTidy(st, true, true)
+  tick()
+  await settle()
+  const walk = bot.pathfinder.goal
+  assert.ok(walk?.tidyWalk)
+  assert.ok(walk.z > 26, String(walk.z))
+  assert.equal(movements.canDig, false)
+  assert.equal(movements.strictNoBreak, true)
+})

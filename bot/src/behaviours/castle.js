@@ -2766,7 +2766,16 @@ function moatPost(bot, st, x, y, z, name) {
         (prior && (name !== prior.name || !prior.ys.has(h)))) return false
     ys.add(h)
   }
-  if (!ys.has(y) || (!prior && (ys.size < 5 || Math.max(...ys) - Math.min(...ys) + 1 !== ys.size))) return false
+  if (!ys.has(y)) return false
+  // A restart can leave one high plank over the dry moat. Require an
+  // empty five-block cube around it, rechecked before every cut.
+  const isolated = ys.size === 1 && y >= base + 7
+  if (!prior && !isolated && (ys.size < 5 || Math.max(...ys) - Math.min(...ys) + 1 !== ys.size)) return false
+  if (isolated) {
+    for (let dx = -2; dx <= 2; dx++) for (let dy = -2; dy <= 2; dy++) for (let dz = -2; dz <= 2; dz++) {
+      if ((dx || dy || dz) && !AIR.has(blockAtXYZ(bot, x + dx, y + dy, z + dz)?.name)) return false
+    }
+  }
   const lo = Math.min(...ys), hi = Math.max(...ys)
   for (let h = lo - 1; h <= hi + 1; h++) {
     for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
@@ -6799,6 +6808,10 @@ function repairStand(bot, st, c, bp) {
   const { w, d } = blueprint.siteDimensions(st.rot, st.blueprintVersion)
   const radius = 3
   const fence = c.kind === 'fence' || c.kind === 'gate'
+  // From outside the ring a yard stance can require a long detour
+  // through a guarded gate. Prefer an exposed face on the current side.
+  const exterior = p => p.x < st.site.x || p.z < st.site.z || p.x >= st.site.x + w || p.z >= st.site.z + d
+  const outside = fence && exterior(bp)
   let best = null, cost = Infinity
   for (let dx = -radius; dx <= radius; dx++) for (let dz = -radius; dz <= radius; dz++) {
     if (!dx && !dz) continue
@@ -6811,8 +6824,7 @@ function repairStand(bot, st, c, bp) {
       const feet = p.offset(0.5, 0, 0.5)
       const dist = feet.distanceTo(bp)
       if (!reachable(bot, c, feet)) continue
-      const outside = p.x < st.site.x || p.z < st.site.z || p.x >= st.site.x + w || p.z >= st.site.z + d
-      const score = dist + (outside ? 8 : 0) + (c.lining && p.y < st.site.y ? 8 : 0)
+      const score = dist + (exterior(p) !== outside ? 8 : 0) + (c.lining && p.y < st.site.y ? 8 : 0)
       if (score >= cost || !repairLanding(bot, p)) continue
       if (fence && !stoneStance.seesTop(bot, feet, c)) continue
       best = p

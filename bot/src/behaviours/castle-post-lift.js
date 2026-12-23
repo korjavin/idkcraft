@@ -49,7 +49,7 @@ function start(bot, ctx, st, visit, c, hooks) {
   if (process.env.BOT_BODY !== 'baritone' || !bot.supportsGuardedDig || !bot._placedTrackInstalled ||
       !bot.world?.raycast || !bot.game?.dimension || !bot.entity?.onGround || bot.entity.isInWater || visit.liftSpent) return false
   const post = visit.posts?.get(`${c.x},${c.z}`)
-  if (!post || post.ys.size < 5) return false
+  if (!post || !post.ys.size) return false
   const height = Math.max(...post.ys) - st.site.y - 4
   if (height < 1 || height > 6 || hooks.dirt() < height) return false
   const base = bank(bot, ctx, st, c.x, c.z, height)
