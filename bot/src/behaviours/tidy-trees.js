@@ -44,7 +44,7 @@ function seeds(bot, a) {
 // the order boundary. Any other material (including diagonal contacts,
 // signs and persistent foliage) disqualifies the whole cluster except
 // for small irregular remnants of dirt and cobble scaffolding.
-function crown(bot, ctx, start, area, seen) {
+function crown(bot, ctx, start, area, seen, cutting) {
   const queue = [start]
   const visited = new Set([key(start)])
   const logs = [], leaves = new Map(), debris = []
@@ -110,6 +110,9 @@ function crown(bot, ctx, start, area, seen) {
     for (const dy of [-1, 1]) {
       const k = key(p.offset(0, dy, 0))
       if (wood.has(k) && !supported.has(k)) {
+        // An unreachable endpoint can be skipped. Keep its vertical
+        // link until a live scan finds another witness or the endpoint is gone.
+        if (cutting?.equals(p)) return []
         cuts.push(wood.get(k))
         supported.add(k)
       }
@@ -140,7 +143,7 @@ function safe(bot, ctx, pos, area) {
   try {
     const { x, y, z } = pos
     if (![x, y, z].every(Number.isSafeInteger) || cellOccupied(bot, x, y + 1, z) || cellOccupiedByMob(bot, x, y + 1, z)) return false
-    if (!inside(area, pos) || !crown(bot, ctx, pos, area, new Set()).some(p => p.equals(pos))) return false
+    if (!inside(area, pos) || !crown(bot, ctx, pos, area, new Set(), pos).some(p => p.equals(pos))) return false
     const block = bot.blockAt(pos)
     if (loose.has(block?.name)) return !require('./flat').shaveDenied(bot, ctx, block, true)
     if (!TREE.test(block?.name)) return false
