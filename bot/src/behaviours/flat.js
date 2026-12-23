@@ -36,8 +36,7 @@
 // the shared ctx.placeInFlight / ctx.digInFlight seams, same as build/gather).
 //
 // xxmn (confident flat): an empty hand fetches fill in rounds — pack (vacuum
-// this episode's littered drops), near (today's restock), wide (bigger
-// radius, whole fill family), bring (home-chest withdraw when close) —
+// this episode's littered drops), shared storage, nearby dirt, wider terrain
 // before ending honestly with 'no fill blocks'. The shave carries an
 // absolute tick budget: hilltop-scale bump fields stop with the middle flat
 // (the queue runs nearest-first) and far leftovers skip as 'budget', so the
@@ -88,15 +87,11 @@ const FILL_RESUME = 32 // v8bq/x3y6.4: fill blocks banked from own bumps before 
 const DIG_TICKS = 480 // v8bq: restock budget before resuming with what is on hand (room for a full DIG_TARGET stack: walk + dig + pickup per block)
 const DIG_STALLS = 10
 const DIG_STREAK = 3
-// xxmn fill-fetch chain: an empty hand works pack -> near -> wide -> bring
-// before the episode ends honestly with 'no fill blocks'. Near is today's
-// restock; wide reaches dirt the near radius cannot (prod 2026-10-24: bots
-// dug everything within 48 and stopped with 49 holes left); bring draws the
-// home chest when it is close enough to walk to mid-order.
+// Empty hand: local drops, shared storage, nearby terrain, wider terrain.
 const WIDE_DIG_RADIUS = 128 // wide restock search radius (near stays 48)
 const PACK_TICKS = 180 // litter-vacuum budget per restock episode
-const BRING_TICKS = 600 // home-chest fetch budget (walks there, then back to the holes)
-const BRING_RANGE = 192 // home chest past this from the body: too far, skip honestly
+const BRING_TICKS = 600 // shared storage budget (walks there, then back to the holes)
+const BRING_RANGE = 192 // storage past this from the body: too far, skip honestly
 const INTERACT_CLOSE = 4 // window-open reach (packroom INTERACT_REACH mirror)
 const LITTER_MAX = 64 // timed-out drop cells remembered per episode
 // xxmn bump budget: hilltop-scale bump fields (prod: 187) never converge in
@@ -1230,7 +1225,6 @@ function beginRestock(bot, f) {
   // honestly; the skip set accumulates across rounds, stalls/ticks reset.
   f.dig = { round: 0, pos: null, phase: 'walk', skip: new Set(), streak: 0, ticks: 0, stalls: 0, lastPos: null, have: 0, bring: null }
   f.lastProgressTick = f.ticks
-  tell(bot, f, 'out of fill blocks, digging dirt')
 }
 
 // Restock origin: findBlocks returns the matches nearest to its point, so
@@ -1337,30 +1331,32 @@ function restockTarget(f) {
   return Math.min(DIG_TARGET, holes + RESTOCK_SLACK)
 }
 
-// xxmn restock rounds: 0 pack (vacuum this episode's littered drops),
-// 1 near (today's restock), 2 wide (bigger radius, whole fill family),
-// 3 bring (home-chest withdraw when close). One f.dig across rounds.
-const DIG_ROUNDS = ['pack', 'near', 'wide', 'bring']
+// Recover local drops, then try storage before cutting any fresh terrain.
+const DIG_ROUNDS = ['pack', 'bring', 'near', 'wide']
 
 function roundTicks(d) {
   if (!d) return DIG_TICKS
   if (d.round === 0) return PACK_TICKS
-  if (d.round === 3) return BRING_TICKS
+  if (DIG_ROUNDS[d.round] === 'bring') return BRING_TICKS
   return DIG_TICKS
 }
 
 // The round is spent (budget out, nothing found, walk stalled): move to
 // the next one, or end the restock with what is on hand past the last.
 // v8bq R1: leaving the near round with a usable pack ends the restock
-// instead of widening — a 128-radius trek plus a chest trip for blocks
+// instead of widening — a 128-radius trek for blocks
 // the hand already holds is the fetch marathon in reverse.
 function nextRound(bot, ctx, f) {
   const d = f.dig
   // Finish the bounded litter pass before spending a partial shave haul.
   if ((d.round === 0 && f.bumps.length && countFill(bot) > 0) ||
-      (d.round === 1 && countFill(bot) >= Math.min(restockTarget(f), FILL_RESUME))) {
+      (DIG_ROUNDS[d.round] === 'near' && countFill(bot) >= Math.min(restockTarget(f), FILL_RESUME))) {
     endDig(bot, ctx, f, true)
     return false
+  }
+  if (DIG_ROUNDS[d.round] === 'bring') {
+    if (countFill(bot) > 0) { endDig(bot, ctx, f, true); return false }
+    tell(bot, f, 'out of fill blocks, digging dirt')
   }
   d.round++
   d.pos = null
@@ -1399,11 +1395,11 @@ function digTick(bot, ctx, f, bp) {
     packTick(bot, ctx, f, bp, have)
     return
   }
-  if (d.round === 3) {
+  if (DIG_ROUNDS[d.round] === 'bring') {
     bringTick(bot, ctx, f, bp)
     return
   }
-  restockTick(bot, ctx, f, bp, d.round >= 2)
+  restockTick(bot, ctx, f, bp, DIG_ROUNDS[d.round] === 'wide')
 }
 
 function restockTick(bot, ctx, f, bp, wide) {
@@ -1562,60 +1558,13 @@ function packTick(bot, ctx, f, bp, have) {
   }
 }
 
-// xxmn bring round: withdraw fill from the home chest when it is close
-// enough to walk to mid-order. The withdraw runs as one async flight behind
-// the shared digInFlight seam (flat() pauses meanwhile); landing sets the
-// fill phase, and the normal hole approach walks the body back.
+// Each restock tries a container at most once, including stalled walks.
 function planBring(bot, ctx, f, bp) {
-  const chest = ctx && ctx.home && ctx.home.chest
-  if (!chest || typeof chest.x !== 'number' || typeof chest.y !== 'number' || typeof chest.z !== 'number') {
-    return { ok: false, why: 'no home chest' }
-  }
   if (typeof bot.openChest !== 'function') return { ok: false, why: 'no chest access' }
-  let dist = null
-  try { dist = dist3(bp, chest) } catch (_) { dist = null }
-  if (typeof dist !== 'number' || !(dist <= BRING_RANGE)) {
-    return { ok: false, why: `chest ${dist == null ? 'unreachable' : `${Math.round(dist)} away`}` }
-  }
-  return { ok: true, chest }
-}
-
-// xxmn: withdraw fill from the home chest without requiring stockpile —
-// the require graph is acyclic by law (oqul.14: stockpile reads flat, so
-// flat cannot read it back; the shared leaves both could use reach flat
-// through castle). A minimal window dance here keeps the bring round
-// self-contained: open, take fill names, always close.
-async function withdrawFill(bot, chest, names, count) {
-  let block = null
-  try {
-    block = bot.blockAt(new Vec3(chest.x, chest.y, chest.z))
-  } catch (_) { block = null }
-  if (!block || block.name !== 'chest') return { got: 0 }
-  let window = null
-  try {
-    window = await bot.openChest(block)
-  } catch (_) {
-    return { got: 0 }
-  }
-  let got = 0
-  try {
-    const stacks = typeof window.containerItems === 'function' ? window.containerItems() : []
-    const want = new Set(names)
-    let need = count
-    if (Array.isArray(stacks)) {
-      for (const s of stacks) {
-        if (need <= 0) break
-        if (!s || typeof s.name !== 'string' || !want.has(s.name)) continue
-        const take = Math.min(typeof s.count === 'number' ? s.count : 1, need)
-        if (take <= 0) continue
-        await window.withdraw(s.type, s.metadata, take)
-        need -= take
-        got += take
-      }
-    }
-  } catch (_) { /* partial withdraw keeps what landed */ }
-  try { window.close() } catch (_) { /* close best-effort */ }
-  return { got }
+  const pick = require('../supply-chests').nearest(bot, ctx, isFillBlock, BRING_RANGE,
+    (_, k) => f?.dig?.chestSeen?.has(k), bp)
+  if (!pick) return { ok: false, why: 'no untried chest or too far away' }
+  return { ok: true, chest: pick.c, key: pick.k }
 }
 
 function bringTick(bot, ctx, f, bp) {
@@ -1627,7 +1576,12 @@ function bringTick(bot, ctx, f, bp) {
       nextRound(bot, ctx, f)
       return
     }
-    tell(bot, f, 'fetching fill from the home chest')
+    if (!d.chestSeen) {
+      d.chestSeen = new Set()
+      tell(bot, f, d.bring.chest === ctx.home?.chest ? 'fetching fill from the home chest' : 'fetching fill from nearby storage')
+    }
+    d.chestSeen.add(d.bring.key)
+    console.log(`flat supply chest=${d.bring.key}`)
     d.stalls = 0
     d.lastPos = { x: bp.x, y: bp.y, z: bp.z }
   }
@@ -1640,37 +1594,18 @@ function bringTick(bot, ctx, f, bp) {
     ctx.digInFlight = true
     ;(async () => {
       try {
-        const res = await withdrawFill(bot, b.chest, FILL_BLOCKS, need)
-        const got = res && typeof res.got === 'number' ? res.got : 0
-        console.log(`flat bring got=${got} need=${need}`)
-      } catch (_) { /* chest unreadable: land with what is on hand */ }
-      ctx.digInFlight = false
-      // R2: a landing from a replaced episode owns nothing — the new order
-      // owns ctx now (same rule as step.js stale completions). The shared
-      // seam still clears above; only episode state is guarded.
-      if (ctx.flat !== f) {
-        console.log('flat bring stale landing dropped')
-        return
+        const active = () => ctx.flat === f && f.dig === d && !ctx.paused && !f.parked
+        await packroom().withdrawFromChest(bot, ctx, FILL_BLOCKS, need, b.chest, active)
+      } finally {
+        ctx.digInFlight = false
+        if (ctx.flat === f && f.dig === d) {
+          const got = countFill(bot) - had
+          console.log(`flat bring got=${got} need=${need} chest=${b.key}`)
+          if (got > 0) endDig(bot, ctx, f, true)
+          else d.bring = null
+        }
       }
-      // R1 P1: a got=0 landing must end the restock, not resume fill into a
-      // fresh pack->near->wide->bring chain (the landing resets the backstop
-      // clock, so blind resume loops forever on an empty chest).
-      if (countFill(bot) > had) {
-        f.phase = 'fill'
-        f.orderDirty = true // v8bq: back from the chest — re-sort around the body
-        f.lastProgressTick = f.ticks
-      } else {
-        endDig(bot, ctx, f, countFill(bot) > 0)
-      }
-    })().catch(() => {
-      // An unlanded flight ends the restock too — never resume blind.
-      ctx.digInFlight = false
-      if (ctx.flat !== f) {
-        console.log('flat bring stale landing dropped')
-        return
-      }
-      try { endDig(bot, ctx, f, countFill(bot) > 0) } catch (_) { /* end honest, one way or another */ }
-    })
+    })().catch(() => {})
     return
   }
   const key = `flat-bring:${b.chest.x},${b.chest.y},${b.chest.z}`
@@ -1692,7 +1627,7 @@ function bringTick(bot, ctx, f, bp) {
       d.lastPos = { x: bp.x, y: bp.y, z: bp.z }
     } else if (++d.stalls >= DIG_STALLS) {
       console.log('flat bring walk stalled')
-      nextRound(bot, ctx, f)
+      d.bring = null
     }
     return
   }
@@ -1700,7 +1635,7 @@ function bringTick(bot, ctx, f, bp) {
   // like a stall — a wedged walk gives up the round instead of orbiting.
   if (++d.stalls >= DIG_STALLS) {
     console.log('flat bring walk stalled')
-    nextRound(bot, ctx, f)
+    d.bring = null
   }
 }
 
@@ -1717,7 +1652,7 @@ const BANK_KEEP = /(_pickaxe|_shovel|_axe|_sword|_hoe|_helmet|_chestplate|_leggi
 // The near round digs dirt; the wide/pack/bring rounds take any fill name.
 function fillRoom(bot, f) {
   if (packroom().capacitySlots(bot) !== 0) return true // a free slot, or unreadable: dig as before
-  const takes = f && f.dig && f.dig.round === 1 ? (n) => n === 'dirt' : isFillBlock
+  const takes = f && f.dig && DIG_ROUNDS[f.dig.round] === 'near' ? (n) => n === 'dirt' : isFillBlock
   return packroom().invItems(bot).some((i) => i && takes(i.name) && i.count < (i.stackSize || 64))
 }
 

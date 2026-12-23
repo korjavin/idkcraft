@@ -404,11 +404,8 @@ function finalLine(g, final, search, logs, need) {
   return `no trees within ${radius} of here${excl}`
 }
 
-// Banked logs first (ht8l, owner: "chests full of logs, it chops anyway"):
-// the home chest (or the castle site chest), nearest within the task
-// radius, before any tree. One try per need: a draw short of the ask, or an
-// unreachable chest, marks that chest dry for CHEST_DRY_MS and the chop runs
-// as before — an empty chest never loops.
+// Check shared supplies nearest first. An empty or unreachable chest
+// goes dry while the rest of the stores remain available.
 // Woodstarve: a built home's chop cap counts the remembered home-chest wood.
 // A stale read is re-opened READ-ONLY (withChest snapshots it, nothing is
 // drawn) once per attempt; when the refreshed stock reaches the cap the step
@@ -477,21 +474,15 @@ async function drawWood(bot, ctx, g, at) {
 function chestLogsTick(bot, ctx, g, logs, bp) {
   let pick = g.chestLogs
   if (!pick) {
-    if (g.chestTried) return false // one try per attempt, dry window or not
-    // Chests are shared (owner 2026-11-18): any known chest, home included, any time.
+    if (g.chestTried) return false
     const dry = ctx.chestLogsDry || {}
     const now = Date.now()
-    const h = ctx.home && ctx.home.chest
-    // y7lp: plus any remembered chest whose last snapshot held logs
-    const logged = [ctx.chests, ctx.peerChests].flatMap((l) => Array.isArray(l) ? l : []).filter((c) => c && c.contents && Object.entries(c.contents).some(([n, v]) => isWood(n) && v > 0))
-    const cands = [h, ctx.castle && ctx.castle.siteChest, ...logged]
-    for (const c of cands) {
-      if (!c || typeof c.x !== 'number' || scoutFar(ctx, c)) continue
-      const k = `${c.x},${c.y},${c.z}`
-      if (typeof dry[k] === 'number' && now - dry[k] < CHEST_DRY_MS) continue
-      const d = Math.hypot(bp.x - c.x, bp.z - c.z)
-      if (d <= exploreMod.TASK_SEARCH_RADIUS && (!pick || d < pick.d)) pick = { c, k, d }
-    }
+    const wants = stockWood(ctx, g) ? isWood : name => name.endsWith('_log')
+    pick = require('../supply-chests').nearest(bot, ctx, wants, exploreMod.TASK_SEARCH_RADIUS,
+      (c, k) => scoutFar(ctx, c) || g.triedWoodChests?.has(k) || now - dry[k] < CHEST_DRY_MS, bp)
+    // Refresh the home wood budget before chopping or using the home
+    // chest, without walking past a nearer store just for a snapshot.
+    if ((!pick || pick.c === ctx.home?.chest) && homeReadTick(bot, ctx, g)) return true
     if (!pick) return false
     g.chestLogs = pick
     if (ctx.lastGoalKey === `gather-chest:${pick.k}`) ctx.lastGoalKey = null // a stale key never issues the walk
@@ -499,7 +490,8 @@ function chestLogsTick(bot, ctx, g, logs, bp) {
   const markDry = () => {
     (ctx.chestLogsDry || (ctx.chestLogsDry = {}))[pick.k] = Date.now()
     g.chestLogs = null
-    g.chestTried = true
+    g.triedWoodChests ??= new Set()
+    g.triedWoodChests.add(pick.k)
   }
   let busy = false
   try {
@@ -507,8 +499,8 @@ function chestLogsTick(bot, ctx, g, logs, bp) {
       if (process.env.BOT_BODY === 'baritone') {
         const dry = await drawWood(bot, ctx, g, pick.c)
         g.chestLogs = null
-        g.chestTried = true
         if (dry) markDry()
+        else g.chestTried = true
         return
       }
       const want = NEED_LOGS - logs
@@ -522,8 +514,8 @@ function chestLogsTick(bot, ctx, g, logs, bp) {
       try { console.log(`gather: ${got} logs from the chest at ${pick.k}`) } catch (_) { /* log best-effort */ }
     }, pick.c)
   } catch (_) { busy = false }
-  if (!busy) markDry() // unreachable: chop
-  return busy
+  if (!busy) markDry() // try the next chest before chopping
+  return true
 }
 
 // Castle wood expedition (prod 2026-11-15 bot3): a gather past 64 for a
@@ -612,6 +604,7 @@ function gather(bot, ctx, target, state) {
   if (toolPrep.hold(bot, ctx, g)) return
   if (ctx.stepPick?.why === 'inventory-banked' && failReason(g.final) === 'pack-full') {
     g.final = null
+    g.triedWoodChests = null
     g.chestTried = false
   }
   // (vmzq.66) the stranded record holds only at the log count that
@@ -655,6 +648,7 @@ function gather(bot, ctx, target, state) {
     // recounts on the next step.
     g.felled = 0
     g.replanted = 0
+    g.triedWoodChests = null
     g.chestTried = false // a fresh attempt may draw the chest again (ht8l)
     // A fresh attempt re-counts its own near misses (stale ground's
     // misses never ride a relocation retry's give-up line).
@@ -706,7 +700,6 @@ function gather(bot, ctx, target, state) {
     // A partial log stack can accept a tree drop even when the bridge
     // cannot withdraw. Leave the exact species check to the dig below.
     if (process.env.BOT_BODY !== 'baritone' || pack.capacitySlots(bot) !== 0) {
-      if (homeReadTick(bot, ctx, g)) return
       if (chestLogsTick(bot, ctx, g, logs, bp)) return
     }
   }

@@ -34,6 +34,29 @@ function fixture(count = 9) {
   return { bot, ticker, order, set, chats }
 }
 
+test('patch gets missing dirt from the closest store and resumes the same crater', async () => {
+  const { bot, ticker, order, set, chats } = fixture(0)
+  set(1, 63, 0)
+  set(2, 64, 0, 'chest')
+  const ctx = bot._tickerCtx
+  ctx.chests = [{ x: 22, y: 64, z: 0 }, { x: 2, y: 64, z: 0 }]
+  const pack = []
+  bot.inventory.items = () => pack
+  bot.openChest = async block => {
+    assert.equal(block.position.x, 2)
+    return {
+      containerItems: () => [{ name: 'dirt', count: 32, type: 1 }],
+      withdraw: async (_, __, n) => pack.push({ name: 'dirt', count: n }),
+      close() {},
+    }
+  }
+  order('patch 5')
+  await ticker.tick()
+  assert.deepEqual(pack, [{ name: 'dirt', count: 1 }])
+  await ticker.tick()
+  assert.match(chats.at(-1), /done: 1 dirt placed/)
+})
+
 test('patch restores a shallow crater bottom up through chat and ticker', async () => {
   const { bot, ticker, order, set, chats } = fixture()
   set(1, 63, 0); set(1, 62, 0); set(1, 63, 1)

@@ -159,9 +159,10 @@ function acquire(bot, ctx, item, n, path = [], alts = [item], construction = fal
   if (path.length > S.DEPTH) return `failed:deep-${item}`
   const farmHoe = construction && ctx.step === 'farmbuild' && (path[0] || item) === 'wooden_hoe'
   // Owner rule: any step may draw from shared chests (the bootstrap chest slot stays free).
-  // A bring's acquire phase already ran its own chest rung (pickChest/bankForBring).
+  // Bring already checked the requested item. Its recipe ingredients
+  // still need their own searches before mining or chopping.
   // A full pack goes to capacity banking first (non-construction keeps its pack-full path).
-  if (chests && !(ctx.bring && ctx.bring.phase === 'acquire') && (construction || room(bot) > 0) && typeof bot.openChest === 'function' && (construction || !require('./packroom').slotReserved(bot, ctx))) {
+  if (chests && (path.length || ctx.bring?.phase !== 'acquire') && (construction || room(bot) > 0) && typeof bot.openChest === 'function' && (construction || !require('./packroom').slotReserved(bot, ctx))) {
     // A field cell can be loaded while the builder is still near home.
     // Prefer nearby stock or a funded recipe before walking back for field supplies.
     const localFarm = farmHoe || (construction && ctx.step === 'farmbuild' && !path.length && (item === 'oak_fence' || item === 'oak_fence_gate'))
@@ -444,7 +445,7 @@ function fillTick(bot, ctx, a, item, up) {
 
 // Chest rung (qphv.2, chests are a shared store): the castle's chest-first
 // order for any caller — up to n of names from the nearest chest that may
-// hold one (bring.pickChest: home, then remembered sightings incl. peers', a fresh read without it skipped).
+// hold one (bring.pickChest: nearest first incl. peers', a fresh read without it skipped).
 // 'done' (pack holds n) | 'running' | 'none' (no chest left to try: the
 // caller goes on to acquire). One open per chest per need.
 const CHEST_REACH = 3.5
@@ -454,15 +455,18 @@ const FARM_CHEST_RADIUS = 8
 const HOES = Object.keys(S.DEFAULT_REG.itemsByName).filter(n => n.endsWith('_hoe'))
 const BUILD_CHEST_RETRY_MS = 60000
 function fromChest(bot, ctx, names, n, { construction = false, singleVariant = false, localFarm = false, farmHoe = false } = {}) {
-  const counts = names.map((i) => have(bot, i))
-  const held = singleVariant ? Math.max(0, ...counts) : counts.reduce((t, v) => t + v, 0)
+  const inPack = () => {
+    const counts = names.map(i => have(bot, i))
+    return singleVariant ? Math.max(0, ...counts) : counts.reduce((t, v) => t + v, 0)
+  }
+  const held = inPack()
   if (held >= n) return 'done'
   const a = ctx.acquire || (ctx.acquire = {})
   const key = (farmHoe ? 'farm-hoe:' : construction ? 'build:' : '') + names.join(',') // construction keeps its own wide scan
   // Keep each ingredient's chest search while its parent is replanned (any step).
   const searches = a.buildChests || (a.buildChests = new Map())
   let c = searches.get(key)
-  if (!c || (!c.pos && Date.now() - c.at >= BUILD_CHEST_RETRY_MS)) {
+  if (!c || (c.exhaustedAt != null && Date.now() - c.exhaustedAt >= BUILD_CHEST_RETRY_MS)) {
     c = { seen: [], pos: null, at: Date.now() }
     searches.set(key, c)
     if (construction && (!a.buildChestScanAt || c.at - a.buildChestScanAt >= BUILD_CHEST_RETRY_MS)) {
@@ -491,10 +495,11 @@ function fromChest(bot, ctx, names, n, { construction = false, singleVariant = f
     })
     let next = localFarm && pick(FARM_CHEST_RADIUS)
     if (!next && localFarm && craftFarmMaterial(bot, ctx, names, n - held, c) === 'running') return 'running'
-    if (!next && !c.pos) next = pick(construction ? BUILD_CHEST_RADIUS : undefined)
-    if (!next && !c.pos) return 'none'
+    if (!next && !c.pos) next = pick(BUILD_CHEST_RADIUS)
+    if (!next && !c.pos) { c.exhaustedAt ??= Date.now(); return 'none' }
     if (next) {
       if (c.goal && bot.pathfinder?.goal === c.goal) clearGoal(bot, ctx)
+      c.exhaustedAt = null
       c.pos = next.pos
       if (construction && ctx.step === 'farmbuild') console.log(`farm supply item=${names[0]} chest=${stock.chestKeyOf(c.pos)}`)
       c.goal = null
@@ -521,7 +526,10 @@ function fromChest(bot, ctx, names, n, { construction = false, singleVariant = f
     .finally(() => {
       c.busy = false
       if (construction) a.buildChestBusy = false
-      c.seen.push(k)
+      // A fulfilled batch ends this search. The same store may still
+      // have enough for the next batch once the pack has been spent.
+      if (inPack() >= n) searches.delete(key)
+      else c.seen.push(k)
       c.pos = null
     })
   return 'running'

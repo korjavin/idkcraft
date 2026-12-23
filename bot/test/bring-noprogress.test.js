@@ -70,6 +70,16 @@ test('a block order with 3 chests tried stops chest-hopping and goes to find', (
   assert.strictEqual(o.chestTried, true)
 })
 
+test('a confirmed peer supply still beats mining past the blind search cap', () => {
+  const bot = fakeBot()
+  bot.entity = { position: { x: 0, y: 64, z: 0 } }
+  const o = { kind: 'block', name: 'iron_ore', drop: 'raw_iron', want: 16, have: 0, by: 'P', phase: 'chestfetch', chestSeen: ['a', 'b', 'c'] }
+  const ctx = { bring: o, chests: [{ x: 5, y: 64, z: 0 }],
+    peerChestsAt: Date.now(), peerChests: [{ x: 12, y: 64, z: 0, contents: { raw_iron: 17 }, at: Date.now() }] }
+  bring.chestFetch(bot, ctx, o, bot.entity.position)
+  assert.strictEqual(ctx.lastGoalKey, 'bring-chest:12,64,0')
+})
+
 test('a confirmed stalled return of two out of ten stays partial', async t => {
   for (const [k, v] of Object.entries({ BOT_BODY: 'baritone', BOT_DELIVERY_RECEIPTS: '1' })) {
     const old = process.env[k]

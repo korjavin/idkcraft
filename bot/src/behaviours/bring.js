@@ -1425,13 +1425,8 @@ function openPhase(ctx) {
   return 'find'
 }
 
-// Chest target (0jvh follow-up): the adopted home chest first (fetch-first,
-// unchanged), then remembered sightings nearest-first within
-// NEARBY_CHEST_RADIUS. Tried positions (o.chestSeen) stay skipped, so a
-// leg never re-opens a chest. Null when every chest is tried or none is
-// near — the caller falls back exactly as the chestless path did.
-const SITE_CHEST_RADIUS = 48 // the castle is 62x54: its chests sit up to ~40 from the centre
-const SITE_CHEST_TRIP = 100
+// Compare home, site, observed and peer storage from the same origin.
+// A survival food search still prioritizes a confirmed meal.
 function pickChest(bot, ctx, o) {
   try {
     if (!o || typeof o !== 'object') return null
@@ -1444,8 +1439,10 @@ function pickChest(bot, ctx, o) {
       const b = bot && bot.entity && bot.entity.position
       return !!(b && p && Math.hypot(b.x - p.x, b.y - p.y, b.z - p.z) <= o.maxChestDistance)
     }
-    // o.wants (name => bool): skip chests a fresh read shows without it, stocked ones first.
-    const hope = (p) => sharedFood ? sharedFood.hope(p, o.wants) : typeof o.wants === 'function' ? stockpileMod.chestHope(ctx, p, o.wants) : 1
+    // A fresh read without the requested item rules out a chest.
+    const wants = o.wants || (o.kind === 'block' && o.drop ? name => name === o.drop : null) ||
+      (o.kind === 'item' && o.names?.length ? name => o.names.includes(name) : null)
+    const hope = p => sharedFood ? sharedFood.hope(p, o.wants) : wants ? require('../supply-chests').sharedHope(ctx, p, wants) : 1
     const h = ctx && ctx.home && ctx.home.chest
     let home = null
     if (h && typeof h.x === 'number' && within(h)) {
@@ -1453,38 +1450,25 @@ function pickChest(bot, ctx, o) {
       const rank = hope(h)
       if (hk !== null && !o.chestSeen.includes(hk) && rank > 0) {
         home = { pos: h, home: true }
-        if (!sharedFood) return home
       }
     }
+    const origin = bot?.entity?.position
+    const distance = p => origin ? require('../supply-chests').distance(origin, p) : Infinity
     let rest = (sharedFood ? sharedFood.nearby(o.chestSeen, o.maxChestDistance) :
-      (o.peerChests ? stockpileMod.nearbyChestsAll : stockpileMod.nearbyChests)(bot, ctx, o.chestSeen, o.maxChestDistance)).filter(within)
+      stockpileMod.nearbyChestsAll(bot, ctx, o.chestSeen, o.maxChestDistance, true)).filter(within)
     if (o.peerChests && typeof o.wants === 'function') {
-      // far/peer sightings (beds wool): only near chests or a snapshot showing the item earn the walk
-      const b = bot && bot.entity && bot.entity.position
-      rest = rest.filter((c) => (b && Math.hypot(b.x - c.x, b.y - c.y, b.z - c.z) <= stockpileMod.NEARBY_CHEST_RADIUS) || stockpileMod.chestHope(ctx, c, o.wants) === 2 || (c.contents && Object.entries(c.contents).some(([n, v]) => v > 0 && o.wants(n))))
-    } else if (typeof o.wants === 'function') {
-      // owner 2026-11-13 hunger: the owner restocks the castle-site chests — with one known there, no >100-block chest trips and site chests go first
-      const site = ctx && ctx.castle && ctx.castle.site
-      const atSite = (c) => !!(site && Math.hypot(c.x - site.x, c.y - site.y, c.z - site.z) <= SITE_CHEST_RADIUS)
-      const b = bot && bot.entity && bot.entity.position
-      if (b && (ctx.chests || []).some((c) => c && typeof c.x === 'number' && atSite(c))) rest = rest.filter((c) => atSite(c) || Math.hypot(b.x - c.x, b.y - c.y, b.z - c.z) <= SITE_CHEST_TRIP)
-      rest = rest.map((c) => [c, hope(c) + (atSite(c) ? 0.5 : 0)]).filter((e) => e[1] >= 1).sort((a, b) => b[1] - a[1]).map((e) => e[0])
+      rest = rest.filter(c => distance(c) <= stockpileMod.NEARBY_CHEST_RADIUS || hope(c) === 2 ||
+        (c.contents && Object.entries(c.contents).some(([n, v]) => v > 0 && o.wants(n))))
     }
-    if (home) {
-      const b = bot.entity.position
-      const distance = p => Math.hypot(b.x - p.x, b.y - p.y, b.z - p.z)
-      if (!rest.length || hope(h) > hope(rest[0]) ||
-          (hope(h) === hope(rest[0]) && distance(h) <= distance(rest[0]))) return home
+    const candidates = rest.filter(c => hope(c) > 0).map(pos => ({ pos, home: false }))
+    if (home) candidates.push(home)
+    if (candidates.length) {
+      // Keep a walk stable when a detour changes which chest is closest.
+      const current = candidates.find(({ pos }) => ctx.lastGoalKey === 'bring-chest:' + stockpileMod.chestKeyOf(pos))
+      if (current && !sharedFood) return current
+      candidates.sort((a, b) => (sharedFood && hope(b.pos) - hope(a.pos)) || distance(a.pos) - distance(b.pos))
+      return candidates[0]
     }
-    // A detour can swap the nearest two chests every tick and reset
-    // chestStalls. Keep the active item walk only while still eligible.
-    if (o.kind === 'item' && !o.wants && rest.length > 1) {
-      const stocked = rest.filter(c => stockpileMod.chestHope(ctx, c, n => o.names?.includes(n)) === 2)
-      if (stocked.length) rest = stocked
-      const current = rest.find(c => ctx.lastGoalKey === `bring-chest:${c.x},${c.y},${c.z}`)
-      if (current) return { pos: current, home: false }
-    }
-    if (rest.length > 0) return { pos: rest[0], home: false }
     // Armor trim chest scan (idkcraft-3dkc): when searching for armor trims,
     // scan the loaded area for chests before giving up.
     if (o.isTrim && !o.chestScanned) {
@@ -1506,7 +1490,7 @@ const markChestSeen = stockpileMod.markChestSeen
 function chestAvailable(bot, ctx, o) {
   try {
     if (ctx && ctx.home && ctx.home.chest) return true
-    return stockpileMod.nearbyChests(bot, ctx, o && o.chestSeen).length > 0
+    return stockpileMod.nearbyChestsAll(bot, ctx, o && o.chestSeen, undefined, true).length > 0
   } catch (_) {
     return false
   }
@@ -1525,8 +1509,7 @@ function isDaytime(bot) {
 
 const BLOCK_CHEST_CAP = 3
 function chestFetch(bot, ctx, o, bp, valid = null, settled = null) {
-  // All-chests (0jvh follow-up): the home chest first, then remembered
-  // sightings nearest-first. An order with no untried chest left falls back
+  // Check eligible storage nearest first. An order with no untried chest left falls back
   // exactly as the chestless path did.
   // Exactly one window op at a time (the dig rule), checked BEFORE target
   // selection: an in-flight fetch marks its chest tried, and a concurrent
@@ -1539,8 +1522,9 @@ function chestFetch(bot, ctx, o, bp, valid = null, settled = null) {
   if (!blockCapped) tgt = pickChest(bot, ctx, o)
   else if (o.drop) { // past the cap only a chest a fresh read shows stocked still earns the walk
     const wants = (n) => n === o.drop
-    const t = pickChest(bot, ctx, { ...o, wants })
-    if (t && stockpileMod.chestHope(ctx, t.pos, wants) === 2) tgt = t
+    const chestAllowed = p => (!o.chestAllowed || o.chestAllowed(p)) &&
+      require('../supply-chests').sharedHope(ctx, p, wants) === 2
+    tgt = pickChest(bot, ctx, { ...o, wants, chestAllowed })
   }
 
   const survivalFood = food && o.survivalFood

@@ -151,6 +151,15 @@ describe('gear planFor', () => {
     tablePlaced: false, furnaceClaim: false, furnaceItem: 0, cobble: 0, fuel: 0,
     ...(over || {}),
   })
+  it('prefers the closest sufficient iron supply to a fuller store or distant home', () => {
+    const ctx = { home: { chest: { x: 45, y: 64, z: 0 } }, chests: [
+      { x: 20, y: 64, z: 0, contents: { iron_ingot: 64 }, at: Date.now() },
+      { x: 4, y: 64, z: 0, contents: { iron_ingot: 3 }, at: Date.now() },
+    ] }
+    const plan = gear.planFor(C({ sticks: 2, position: { x: 0, y: 64, z: 0 } }), ctx, {})
+    assert.equal(plan.action, 'withdraw')
+    assert.equal(ctx.gear.withdrawAt.x, 4)
+  })
   it('stick shortfall crafts sticks from planks, else planks from logs', () => {
     assert.equal(gear.planFor(C({ planks: 4 }), {}, {}).action, 'sticks')
     assert.equal(gear.planFor(C({ logs: 2 }), {}, {}).action, 'planks')

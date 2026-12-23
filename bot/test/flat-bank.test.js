@@ -30,7 +30,7 @@ function mockBot(items, at = new Vec3(20, 64, 0)) {
 
 function episode() {
   const f = { cx: 0, cz: 0, r: 8, level: 63, tile: { i: 1, n: 3 }, filled: 5, total: 9, holes: [{ x: 1, z: 1 }], phase: 'dig', ticks: 40 }
-  f.dig = { round: 1, ticks: 3 }
+  f.dig = { round: flat.DIG_ROUNDS.indexOf('near'), ticks: 3 }
   return f
 }
 

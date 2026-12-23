@@ -1041,14 +1041,7 @@ const NEARBY_CHEST_RADIUS = 32
 // cycle — the PIT_MAX precedent of mirrored numbers with a comment).
 const CHEST_SIGHT_MAX = 32
 
-function chestKeyOf(p) {
-  try {
-    if (!p || typeof p.x !== 'number' || typeof p.y !== 'number' || typeof p.z !== 'number') return null
-    return `${Math.floor(p.x)},${Math.floor(p.y)},${Math.floor(p.z)}`
-  } catch (_) {
-    return null
-  }
-}
+const { chestKeyOf, chestHope, CHEST_STALE_MS } = require('../supply-chests')
 
 // Stamp a fetched chest tried (o.chestSeen), so the all-chests chain never
 // re-opens it. Null-safe: an unreadable position simply stamps nothing.
@@ -1060,22 +1053,6 @@ function markChestSeen(o, pos) {
     if (!Array.isArray(o.chestSeen)) o.chestSeen = []
     if (!o.chestSeen.includes(k)) o.chestSeen.push(k)
   } catch (_) { /* seen best-effort */ }
-}
-
-// Need-driven chest choice (chest loop): what a chest's remembered snapshot
-// (packroom.noteChestRead, refreshed by every open) says about wants(name).
-// 2 = a fresh read holds a wanted item, 1 = never read or stale (look again:
-// refills and new chests), 0 = a fresh read without it (skip until stale).
-const CHEST_STALE_MS = require('../cheststock').REMEMBERED_DRY_MS
-function chestHope(ctx, pos, wants) {
-  try {
-    const k = chestKeyOf(pos)
-    const e = k !== null && Array.isArray(ctx && ctx.chests) ? ctx.chests.find((c) => chestKeyOf(c) === k) : null
-    // a failed walk/open (markChestFailed) newer than any read: skip until stale
-    if (e && Number.isFinite(e.failAt) && Date.now() - e.failAt < CHEST_STALE_MS && !(e.at > e.failAt)) return 0
-    if (!e || !e.contents || !Number.isFinite(e.at) || Date.now() - e.at >= CHEST_STALE_MS) return 1
-    return Object.entries(e.contents).some(([n, v]) => v > 0 && wants(n)) ? 2 : 0
-  } catch (_) { return 1 }
 }
 
 // h0lo.26 (prod bot4): a chest opened for food and found without any re-toured
@@ -1270,12 +1247,14 @@ function foodChestView(bot, ctx) {
 
 // Own sightings plus peer sightings (qwyl), deduped, same near-first
 // filter; nearbyChests is this one too (all chests are shared).
-function nearbyChestsAll(bot, ctx, seen, radius) {
+function nearbyChestsAll(bot, ctx, seen, radius, supplies = false) {
   try { refreshPeerChests(bot, ctx) } catch (_) { /* peers best-effort */ }
   try {
     const merged = []
     const keys = new Set()
-    for (const list of [ctx && ctx.chests, ctx && ctx.peerChests]) {
+    const lists = [ctx?.chests, ctx?.peerChests]
+    if (supplies) lists.push([ctx?.castle?.siteChest], require('../supply-chests').localContainers(bot))
+    for (const list of lists) {
       if (!Array.isArray(list)) continue
       for (const c of list) {
         const k = chestKeyOf(c)
