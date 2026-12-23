@@ -15,7 +15,7 @@
 const { goals } = require('mineflayer-pathfinder')
 const craftMod = require('./craft')
 const gearMod = require('./gear')
-const { tableFor, tableStation, dayOf } = require('./tablespot') // oqul.14: the pack-table placement lives in the leaf, not equip
+const { tableFor, tableStation, dayOf, repairBenchLeg } = require('./tablespot') // oqul.14: the pack-table placement lives in the leaf, not equip
 const { countItems } = require('../perception')
 const { clearGoal, say } = require('./util')
 const { failReason, stepGen } = require('../step')
@@ -259,6 +259,16 @@ function standingTable(bot, ctx, recoverTable = false, skipTables = null) {
   return tableStation(bot, ctx, { local: recoveringTable(bot, ctx, recoverTable), skipTables })
 }
 
+// Budget for one fence/gate batch including sticks, the table and
+// the castle's plank reserve. Never make two benches for one fetch.
+function repairTableFunded(repair, pack) {
+  if (!repair) return true
+  const fence = repair.kind === 'fence'
+  const sticks = (pack.stick || 0) >= (fence ? 2 : 4) ? 0 : 2
+  const cost = 4 + (fence ? 4 : 2) + sticks + require('./castle').reserveOf('planks')
+  return !repair.madeTable && totalPlanks(pack) + 4 * plankLogs(pack) >= cost
+}
+
 function tablePathOf(bot, ctx, pack, recoverTable, skipTables) {
   try {
     if (standingTable(bot, ctx, recoverTable, skipTables)) return 'placed'
@@ -266,7 +276,7 @@ function tablePathOf(bot, ctx, pack, recoverTable, skipTables) {
   if ((pack.crafting_table || 0) > 0) return 'pack'
   // Logs fund the table through a planks op first (did.4 core-1): the
   // executor converts, the planner only checks the worth here.
-  if (tableWood(pack)) return 'make'
+  if (tableWood(pack) && repairTableFunded(repairBenchLeg(bot, ctx), pack)) return 'make'
   return null
 }
 
@@ -680,6 +690,7 @@ function craftItem(bot, ctx, name, count, { recoverTable = false } = {}) {
     } else {
       if (!st.tableP) {
         const pack = packCounts(bot)
+        const repair = repairBenchLeg(bot, ctx)
         if ((pack.crafting_table || 0) > 0 || totalPlanks(pack) >= 4 || totalLogs(pack) >= 1) {
           if (st.tableTries >= TABLE_TRIES) {
             clearRun(ctx)
@@ -693,7 +704,7 @@ function craftItem(bot, ctx, name, count, { recoverTable = false } = {}) {
           if ((pack.crafting_table || 0) > 0) {
             st.tableP = true
             st.tableTries += 1
-            void tableFor(bot, ctx, { local: recoveringTable(bot, ctx, recoverTable), skipTables }).then(
+            void tableFor(bot, ctx, { local: recoveringTable(bot, ctx, recoverTable), skipTables, allowDig: !repair }).then(
               (t) => {
                 st.tableP = false
                 if (t) st.table = t.block
@@ -709,6 +720,10 @@ function craftItem(bot, ctx, name, count, { recoverTable = false } = {}) {
           // Affordable first (revmux 03 core-2/body-1): the registry-first
           // variant (cherry) is usually unfunded — the table vanished
           // mid-run, so re-pick like the planner instead of crafting blind.
+          if (!repairTableFunded(repair, pack)) {
+            clearRun(ctx)
+            return { done: false, fail: 'no-table', line: TABLE_LINE }
+          }
           const trec = plan.tableRecipe || pickTableRecipe(bot, buildIdToName(bot), plan.needs || [], pack)
           // Logs fund the table through a planks op for the table's own
           // wood first (did.4 core-1): the generic biggest-first op could
@@ -724,6 +739,7 @@ function craftItem(bot, ctx, name, count, { recoverTable = false } = {}) {
             return 'running'
           }
           if (trec) {
+            if (repair) repair.madeTable = true
             gearMod.runOp(bot, ctx, { item: 'crafting_table', recipe: mixPlanks(bot, trec, pack), count: 1, table: null })
             return 'running'
           }
