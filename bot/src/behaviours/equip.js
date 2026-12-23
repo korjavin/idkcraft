@@ -5,7 +5,7 @@ const Vec3 = require('vec3')
 const { countItems, wornItems } = require('../perception')
 const ARMOR_RE = /_(helmet|chestplate|leggings|boots)$/
 const craftMod = require('./craft')
-const { isStone, onSite } = require('../castle')
+const { isStone, STONE_ITEMS, onSite } = require('../castle')
 const { stepDone, stepFailed, stepGen, stale } = require('../step')
 const fightMod = require('./fight')
 const { canBreak, issueGoal, denyReason, logDeny, protectedReason, isOwnPlaced, inHouseFootprint } = require('./util')
@@ -841,6 +841,7 @@ function digTick(bot, ctx, st, bp) {
     const need = SCAFFOLD_FULL - scaffoldCount(bot)
     if (need <= 0) return
     if (ctx.equipDigInFlight) return
+    if (bot.openChest && require('./acquire').fromChest(bot, ctx, ['dirt', ...STONE_ITEMS], SCAFFOLD_FULL) === 'running') return
     const gen = stepGen(ctx)
     let settled = false
     const done = (fn) => {

@@ -17,7 +17,7 @@ const { BEHAVIOURS } = require('../src/behaviours/index')
 
 const IDS = {
   grass_block: 1, dirt: 2, farmland: 3, wheat: 4, water: 5, stone: 6,
-  short_grass: 7, sand: 8, air: 0,
+  short_grass: 7, sand: 8, chest: 9, air: 0,
   carrots: 9, potatoes: 10, beetroots: 11, pumpkin: 12, melon: 13,
 }
 
@@ -206,6 +206,42 @@ describe('farm predicates', () => {
 })
 
 describe('farm legs', () => {
+  it('plants bare soil using an unrecorded chest without grass nearby', async () => {
+    const bot = mockBot({ cells: { '1,64,0': 'farmland', '2,64,0': 'chest' } })
+    const ctx = ctxOf()
+    bot.openChest = async () => ({
+      containerItems: () => [{ name: 'wheat_seeds', count: 16, type: 11 }],
+      withdraw: async (type, meta, count) => bot.inv.push({ name: 'wheat_seeds', count }),
+      close: async () => {},
+    })
+    assert.equal(farm.farmFeasible(DAY, bot, ctx), true)
+    await farm(bot, ctx)
+    await new Promise(resolve => setImmediate(resolve))
+    await farm(bot, ctx)
+    assert.ok(bot.ops.use.includes('wheat_seeds>farmland'))
+  })
+
+  it('does not chain replant walks beyond eight blocks of the soil', async () => {
+    const bot = mockBot()
+    bot.openChest = async () => {}
+    bot.entity.position.x = 6
+    const ctx = ctxOf()
+    ctx.farm = { replant: { x: 0, y: 64, z: 0, ticks: 0, seed: 'wheat_seeds' }, seedDigs: 999 }
+    ctx.chests = [{ x: 12, y: 64, z: 0, at: Date.now(), contents: { wheat_seeds: 4 } }]
+    await farm(bot, ctx)
+    assert.notEqual(bot.pathfinder.goal?.x, 12)
+  })
+
+  it('walks to stored seeds before breaking grass', async () => {
+    const bot = mockBot({ cells: { '1,64,0': 'short_grass' } })
+    bot.openChest = async () => {}
+    const ctx = ctxOf()
+    ctx.chests = [{ x: 7, y: 64, z: 0, at: Date.now(), contents: { wheat_seeds: 4 } }]
+    await farm(bot, ctx)
+    assert.equal(bot.pathfinder.goal?.x, 7)
+    assert.deepEqual(bot.ops.dig, [])
+  })
+
   it('tills soil near water then plants the new farmland', async () => {
     const bot = mockBot({
       cells: { '1,64,0': 'grass_block', '3,64,0': 'water' },

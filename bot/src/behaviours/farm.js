@@ -403,7 +403,8 @@ function farmFeasible(facts, bot, ctx) {
     // Mature wheat anywhere in range — confirm maturity on the nearest
     // head before claiming feasibility (young crops never pull the step).
     if (nearestCell(bot, ctx, CROP_BLOCKS, farmRadius(ctx), { forDig: true, ripe: true })) return true
-    if (farmland && countSeeds(bot) > 0) {
+    if (farmland && (countSeeds(bot) > 0 || (bot.openChest &&
+      require('../supply-chests').nearest(bot, ctx, name => SEEDS.includes(name), FARM_RADIUS)))) {
       try {
         const above = bot.blockAt(new Vec3(farmland.x, farmland.y + 1, farmland.z))
         if (above && (above.name === 'air' || above.name === 'cave_air')) return true
@@ -536,6 +537,14 @@ function settleFeed(bot, ctx, f) {
   return true
 }
 
+// Stay near a pending crop. A normal seed run can search the whole field.
+function fetchSeeds(bot, ctx, replant) {
+  if (!bot.openChest || require('./packroom').slotReserved(bot, ctx) || bot.inventory?.emptySlotCount?.() === 0) return false
+  const names = replant ? [replant.seed, ...Object.values(REPLANT).filter(n => n !== replant.seed)] : SEEDS
+  const anchor = replant || (ctx.farm.seedOrigin ||= { ...botPos(bot) })
+  return require('./acquire').fromChest(bot, ctx, names, replant ? 1 : PLANT_CAP, { radius: replant ? 8 : FARM_RADIUS, anchor }) === 'running'
+}
+
 // Do not accept the interaction acknowledgement as proof of a seedling.
 // Blocks and inventory reach the bridge on different ticks.
 async function replantOrder(bot, ctx, f, gen) {
@@ -556,6 +565,7 @@ async function replantOrder(bot, ctx, f, gen) {
     if (++r.wait >= 3) stop('plant not confirmed')
     return
   }
+  if (fetchSeeds(bot, ctx, r)) return
   if (walkTo(bot, ctx, f, 'farm-replant', r)) return
   const seed = [r.seed, ...Object.values(REPLANT)].find(name => findInPack(bot, item => item.name === name))
   const ready = seed && await equipHeld(bot, seed)
@@ -606,7 +616,10 @@ async function run(bot, ctx) {
     // Let drops arrive before choosing another ripe crop. A second harvest
     // would overwrite the only pending soil position.
     if (f.replant && f.replant.ticks > 0) { f.replant.ticks--; return }
-    if (f.replant && !countSeeds(bot)) f.replant = null
+    if (f.replant && !countSeeds(bot)) {
+      if (fetchSeeds(bot, ctx, f.replant)) return
+      f.replant = null
+    }
 
     // Leg 1 — harvest mature wheat (drops reseed the plant leg).
     if (!f.replant && (f.harvested | 0) < HARVEST_CAP) {
@@ -698,6 +711,7 @@ async function run(bot, ctx) {
 
     // Leg 3 — first seeds: break grass tufts until the plant leg runs.
     if (countSeeds(bot) <= 0 && (f.seedDigs | 0) < SEED_DIG_CAP) {
+      if (fetchSeeds(bot, ctx)) return
       const t = nearestCell(bot, ctx, ['short_grass', 'grass', 'tall_grass', 'fern', 'large_fern'], farmRadius(ctx), { forDig: true })
       if (t) {
         let b = null
