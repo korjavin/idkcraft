@@ -255,6 +255,41 @@ describe('farm legs', () => {
     assert.ok(!String(ctx.stepStatus).startsWith('failed:'))
   })
 
+  for (const lands of [true, false]) it(`autonomous planting waits for crop evidence (lands=${lands})`, async t => {
+    const body = process.env.BOT_BODY
+    process.env.BOT_BODY = 'baritone'
+    t.after(() => { if (body === undefined) delete process.env.BOT_BODY; else process.env.BOT_BODY = body })
+    const bot = mockBot({ cells: { '1,64,0': 'farmland' }, items: [{ name: 'wheat_seeds', count: 16 }] })
+    let attempts = 0
+    bot.activateBlock = async () => { attempts++ }
+    const ctx = ctxOf()
+    await farm(bot, ctx)
+    const f = ctx.farm
+    assert.equal(f.planted | 0, 0)
+    await farm(bot, ctx)
+    if (lands) bot.world.set('1,65,0', { name: 'wheat', props: { age: 0 } })
+    for (let i = 0; i < 5 && ctx.stepStatus === 'running'; i++) await farm(bot, ctx)
+    assert.equal(attempts, 1)
+    assert.equal(f.planted | 0, lands ? 1 : 0)
+    assert.equal(f.struck.has('1,64,0'), !lands)
+  })
+
+  it('stops autonomous harvesting if the old mature crop is still visible after planting', async t => {
+    const body = process.env.BOT_BODY
+    process.env.BOT_BODY = 'baritone'
+    t.after(() => { if (body === undefined) delete process.env.BOT_BODY; else process.env.BOT_BODY = body })
+    const ripe = { name: 'wheat', props: { age: 7 } }
+    const bot = mockBot({
+      cells: { '1,64,0': ripe, '1,63,0': 'farmland', '2,64,0': ripe, '2,63,0': 'farmland' },
+      items: [{ name: 'wheat_seeds', count: 4 }],
+    })
+    bot.activateBlock = async () => bot.world.set('1,64,0', ripe)
+    const ctx = ctxOf()
+    for (let i = 0; i < 10 && ctx.stepStatus === 'running'; i++) await farm(bot, ctx)
+    assert.deepEqual(bot.ops.dig, ['wheat'])
+    assert.equal(require('../src/step').failReason(ctx.stepStatus), 'plant not confirmed')
+  })
+
   it('autonomous harvest restores the first crop before digging its neighbour', async () => {
     const bot = mockBot({
       cells: {
