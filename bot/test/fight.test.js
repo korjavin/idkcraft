@@ -1049,3 +1049,39 @@ describe('stationary melee (h0lo.145)', () => {
     assert.match(log.mock.calls.at(-1).arguments[0], /reason=fight secs=60 .*action=fight step=heal/)
   })
 })
+
+it('a failed covered chase yields to food and stays visible to danger checks', t => {
+  const prev = process.env.BOT_BODY
+  t.after(() => { if (prev === undefined) delete process.env.BOT_BODY; else process.env.BOT_BODY = prev })
+  process.env.BOT_BODY = 'baritone'
+  const Vec3 = require('vec3')
+  const solid = { position: new Vec3(-135, 69, 407), boundingBox: 'block', shapes: [[0, 0, 0, 1, 1, 1]] }
+  for (const change of ['hit', 'open', 'rise', 'partial', 'expired']) {
+    const bot = mockBot()
+    bot.food = 7
+    bot.entity = { onGround: true, position: new Vec3(-133, 70, 407) }
+    const mob = mobEntity(1, 'zombie', 0, { position: new Vec3(-137, 65, 408) })
+    bot.entities = { 1: mob }
+    bot.blockAt = () => solid
+    bot.world = { raycast: () => solid }
+    const ctx = { work: true, lastGoalKey: 'fight:1', lastPathStatus: 'noPath' }
+    const { goals } = require('mineflayer-pathfinder')
+    bot.pathfinder.goal = new goals.GoalNear(1, 2, 3, 1)
+    fight(bot, ctx, null, { hostile: mob })
+    assert.equal(fight.spentMelee(bot, ctx), null)
+    assert.equal(bot.calls.setGoal, 0)
+    bot.pathfinder.goal = new goals.GoalFollow(mob, 2)
+    fight(bot, ctx, null, { hostile: mob })
+    assert.equal(fight.spentMelee(bot, ctx), 1)
+    bot.entities[2] = mobEntity(2, 'skeleton', 0, { position: new Vec3(-139, 70, 407) })
+    const state = buildState(bot, null, null, null, fight.spentMelee(bot, ctx))
+    assert.equal(state.hostile.id, 2)
+    assert.equal(state.nearby_hostiles, 2)
+    if (change === 'hit') ctx.lastHurtAt = Date.now()
+    if (change === 'open') bot.world.raycast = () => null
+    if (change === 'rise') mob.position.y++
+    if (change === 'partial') bot.world.raycast = () => ({ ...solid, shapes: [] })
+    if (change === 'expired') ctx.coveredChase.until = 0
+    assert.equal(fight.spentMelee(bot, ctx), null)
+  }
+})

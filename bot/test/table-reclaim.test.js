@@ -71,3 +71,22 @@ test('reclaim clears the only level exit before the idle timeout', async () => {
   await new Promise((r) => setImmediate(r))
   assert.deepStrictEqual(bot.dug, [new Vec3(1, 64, 0)])
 })
+
+test('bread walks prefer an open bench at grade over the two capped stations near the castle', t => {
+  const prior = process.env.BOT_BODY
+  t.after(() => { if (prior === undefined) delete process.env.BOT_BODY; else process.env.BOT_BODY = prior })
+  process.env.BOT_BODY = 'baritone'
+  const blocks = {
+    '-125,69,410': 'crafting_table', '-125,70,410': 'grass_block',
+    '-135,68,397': 'crafting_table', '-135,69,397': 'dirt',
+    '-145,70,417': 'crafting_table', '-133,63,382': 'crafting_table',
+  }
+  const bot = fakeBot(blocks)
+  bot.entity.position = new Vec3(-133, 70, 407)
+  const ctx = { step: 'foodRecovery' }
+  assert.equal(tableStation(bot, ctx).pos.x, -145)
+  assert.equal(tableStation(bot, {}).pos.x, -125)
+  assert.equal(tableStation(bot, ctx, { skipTables: new Set(['-145,70,417']) }).pos.x, -125)
+  bot.entity.position = new Vec3(-126, 69, 410)
+  assert.equal(tableStation(bot, ctx).pos.x, -125)
+})
