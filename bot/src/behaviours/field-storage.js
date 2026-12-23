@@ -434,6 +434,7 @@ async function provisionOnce(bot, ctx, pos, supplies, active, storage, rememberC
 }
 
 module.exports = {
+  HAZARDS,
   WOOD, OFF_HAND_SLOT, plankFor, storageChests, findChestSpot, placeStorageBlock,
   storageSupport,
   chestPlanks, carriedFieldChest, fieldChestFunding, fieldSpace, fundedFieldStation, fundedStationOpen, fundedStandOpen,

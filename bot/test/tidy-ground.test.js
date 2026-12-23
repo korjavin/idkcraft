@@ -107,3 +107,24 @@ test('only isolated one-high natural dirt and grass bumps are safe, with a fresh
   set(p.offset(0, 1, 0), 'oak_sapling')
   assert.equal(safeBump(bot, {}, p, area), false)
 })
+
+test('grass and flowers on the rim stay while tidy covers an otherwise safe hole', async () => {
+  const { bot, area, hole, set } = fixture()
+  const p = hole(0, 0, 7)
+  bot.entity.position = new Vec3(0, 64, 2)
+  const flower = p.offset(-1, 1, 0)
+  set(flower, 'oxeye_daisy')
+  for (let x = -6; x <= 6; x++) for (let z = -6; z <= 6; z++) {
+    if ((x || z) && (x !== -1 || z)) set(p.offset(x, 1, z), 'short_grass')
+  }
+  const [job] = fills(bot, {}, area)
+  assert.ok(job)
+  const ctx = { patch: job }
+  await patch.tick(bot, ctx)
+  assert.equal(bot.blockAt(p).name, 'dirt')
+  assert.equal(bot.blockAt(flower).name, 'oxeye_daisy')
+  assert.equal(bot.blockAt(p.offset(1, 1, 0)).name, 'short_grass')
+  set(p, 'air')
+  set(flower, 'wheat')
+  assert.deepEqual(fills(bot, {}, area), [])
+})

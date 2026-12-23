@@ -9,20 +9,13 @@ const flat = require('./flat')
 const { structureOwner, isOwnPlaced } = require('./util')
 
 const dry = new Set(['dead_bush', 'short_dry_grass', 'tall_dry_grass'])
-const loose = new Set(['dirt', 'coarse_dirt', 'cobblestone', 'cobbled_deepslate', 'netherrack'])
 const air = b => b?.name === 'air' || b?.name === 'cave_air'
 
-function receipt(ctx, p, name, dimension) {
-  return ctx.litter?.some(e => e.x === p.x && e.y === p.y && e.z === p.z && e.name === name && e.dim === dimension)
-}
-
-// Only peel a free-standing column from above. Without placement evidence
-// require air under it too, so a post rooted in the ground stays intact.
-function free(bot, p, tracked) {
+// Only peel a recorded pillar from above when the sides are clear.
+function free(bot, p) {
   for (let x = -1; x <= 1; x++) for (let z = -1; z <= 1; z++) {
     if ((x || z) && !air(bot.blockAt(p.offset(x, 0, z)))) return false
     if (!air(bot.blockAt(p.offset(x, 1, z)))) return false
-    if (!tracked && !air(bot.blockAt(p.offset(x, -1, z)))) return false
   }
   return true
 }
@@ -30,16 +23,16 @@ function free(bot, p, tracked) {
 function safe(bot, ctx, t, area) {
   const { pos: p, name, kind } = t
   if (bot.game.dimension !== area.dimension) return false
-  if (kind === 'tree') return trees.safe(bot, ctx, p, area)
+  if (kind === 'tree' || kind === 'debris') return trees.safe(bot, ctx, p, area)
   if (kind === 'bump') return ground.safeBump(bot, ctx, p, area)
   const b = bot.blockAt(p)
   if (b?.name !== name || b.diggable === false || litter.planned(ctx, p, name) ||
-      flat.structureNear(bot, p.x, p.y, p.z) || flat.shaveDenied(bot, ctx, b, kind === 'support' || kind === 'debris') ||
+      flat.structureNear(bot, p.x, p.y, p.z) || flat.shaveDenied(bot, ctx, b, kind === 'support') ||
       structureOwner(ctx, p, name, b.getProperties?.()) || cellOccupied(bot, p.x, p.y + 1, p.z) ||
       cellOccupiedByMob(bot, p.x, p.y + 1, p.z)) return false
-  if (kind === 'support') return receipt(ctx, p, name, area.dimension) && free(bot, p, true)
+  if (kind === 'support') return trees.receipt(ctx, p, name, area.dimension) && free(bot, p)
   if (isOwnPlaced(ctx, b)) return false
-  return kind === 'dry' ? air(bot.blockAt(p.offset(0, 1, 0))) : free(bot, p, false)
+  return kind === 'dry' && air(bot.blockAt(p.offset(0, 1, 0)))
 }
 
 function plan(bot, ctx, center, radius) {
@@ -47,16 +40,23 @@ function plan(bot, ctx, center, radius) {
     minY: center.y, maxY: center.y + 24, dimension: bot.game.dimension }
   const targets = []
   const add = (pos, kind) => targets.push({ pos, name: bot.blockAt(pos).name, kind })
-  for (const p of trees.survey(bot, ctx, area)) add(p, 'tree')
+  const fragments = [], groundTargets = []
   for (let y = area.maxY; y >= area.minY - 4; y--) {
     for (let x = area.minX; x <= area.maxX; x++) for (let z = area.minZ; z <= area.maxZ; z++) {
       const pos = new Vec3(x, y, z)
       const name = bot.blockAt(pos)?.name
-      if (dry.has(name)) add(pos, 'dry')
-      else if (litter.SCAFFOLD.test(name) && receipt(ctx, pos, name, area.dimension)) add(pos, 'support')
-      else if (y > area.minY && loose.has(name) && free(bot, pos, false)) add(pos, 'debris')
+      if (dry.has(name)) groundTargets.push({ pos, name, kind: 'dry' })
+      else if (litter.SCAFFOLD.test(name) && trees.receipt(ctx, pos, name, area.dimension)) groundTargets.push({ pos, name, kind: 'support' })
+      else if (y > area.minY && trees.loose.has(name) && air(bot.blockAt(pos.offset(0, -1, 0)))) fragments.push(pos)
     }
   }
+  const selected = new Set()
+  for (const p of trees.survey(bot, ctx, area, fragments)) {
+    const name = bot.blockAt(p).name
+    selected.add(String(p))
+    add(p, trees.loose.has(name) ? 'debris' : 'tree')
+  }
+  targets.push(...groundTargets.filter(t => !selected.has(String(t.pos))))
   for (const p of ground.bumps(bot, ctx, area)) add(p, 'bump')
   return { area, targets, safe }
 }

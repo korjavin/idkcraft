@@ -114,3 +114,50 @@ test('a dense connected canopy is bounded and never classified as small leftover
   assert.deepEqual(trees.survey(bot, {}, area), [])
   assert.ok(reads < 10000, String(reads))
 })
+
+test('mixed crown peels suspended scaffold first, never a crafting station or grounded column', () => {
+  const { put, survey, safe } = world()
+  const top = log.offset(0, 1, 0)
+  put(top, 'cobblestone')
+  put(leaf.offset(-1, 1, -1), 'oak_log', { axis: 'z' })
+  assert.deepEqual(survey(), [top, log])
+  assert.equal(safe(top), true)
+  put(top.offset(0, 1, 0), 'crafting_table')
+  assert.equal(safe(top), false)
+  assert.deepEqual(survey(), [])
+  put(top.offset(0, 1, 0), 'air')
+  put(log.offset(0, -1, 0), 'dirt')
+  put(log.offset(0, -2, 0), 'dirt')
+  assert.deepEqual(survey(), [])
+})
+
+test('an isolated level platform has no scaffold evidence', () => {
+  const { put, bot, ctx } = world()
+  const p = new Vec3(-2, 70, 19)
+  put(p, 'cobblestone')
+  put(p.offset(1, 0, 0), 'cobblestone')
+  assert.equal(trees.safe(bot, ctx, p, area), false)
+})
+
+test('a tree or a post beside a floating platform never authorizes its removal', () => {
+  const { put, survey, safe } = world()
+  for (const x of [0, 1]) for (const z of [21, 22]) put(new Vec3(x, 70, z), 'cobblestone')
+  assert.deepEqual(survey(), [])
+  put(new Vec3(0, 71, 21), 'dirt')
+  assert.deepEqual(survey(), [])
+  assert.equal(safe(new Vec3(0, 70, 21)), false)
+})
+
+test('recorded cobble in an isolated natural crown gets one live-checked target', () => {
+  const { put, bot, ctx } = world()
+  bot.game = { dimension: 'overworld' }
+  const pos = log.offset(1, 0, 0)
+  put(pos, 'cobblestone')
+  ctx.placedByBot = new Set(['2,70,23'])
+  ctx.litter = [{ ...pos, name: 'cobblestone', dim: 'overworld' }]
+  const plan = require('../src/behaviours/area-tidy').plan(bot, ctx, new Vec3(0, 68, 21), 3)
+  assert.deepEqual(plan.targets.map(t => t.pos), [pos, log])
+  assert.equal(plan.safe(bot, ctx, plan.targets[0], plan.area), true)
+  ctx.litter = []
+  assert.equal(plan.safe(bot, ctx, plan.targets[0], plan.area), false)
+})

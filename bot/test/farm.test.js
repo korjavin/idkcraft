@@ -580,3 +580,44 @@ describe('farm legs', () => {
     assert.equal(farm.farmFeasible(DAY, bot, struck), false)
   })
 })
+
+describe('explicit farm harvest cycle', () => {
+  function order(t, seeds = 12) {
+    const body = process.env.BOT_BODY
+    process.env.BOT_BODY = 'baritone'
+    t.after(() => { if (body === undefined) delete process.env.BOT_BODY; else process.env.BOT_BODY = body })
+    const cells = {}
+    for (let x = -1; x <= 1; x++) for (let z = -1; z <= 1; z++) {
+      cells[`${x},64,${z}`] = { name: 'wheat', props: { age: 7 } }
+      cells[`${x},63,${z}`] = 'farmland'
+    }
+    const bot = mockBot({ cells, items: seeds ? [{ name: 'wheat_seeds', count: seeds }] : [] })
+    const ctx = { ...ctxOf(), work: true, llmOrder: { explicit: true, text: 'farm 1', steps: [{ step: 'farm', count: 1 }], i: 0, at: Date.now(), cur: { seen: true, at: Date.now() } } }
+    return { bot, ctx }
+  }
+
+  it('restores each cell before harvesting again, retaining the eight-crop budget after a light step', async t => {
+    const { bot, ctx } = order(t)
+    await farm(bot, ctx)
+    ctx.farm = null // goal.js resets farm on return after other work
+    for (let i = 0; i < 80 && ctx.stepStatus === 'running'; i++) {
+      await farm(bot, ctx)
+      assert.ok(bot.ops.dig.length <= bot.ops.use.length + 1)
+    }
+    assert.equal(ctx.stepStatus, 'done')
+    assert.equal(bot.ops.dig.length, 8)
+    assert.equal([...bot.world.values()].filter(b => b.props?.age === 0).length, 8)
+  })
+
+  for (const reason of ['no seeds', 'plant not confirmed']) it(`stops after the first missing crop and reports ${reason}`, async t => {
+    const { bot, ctx } = order(t, reason === 'no seeds' ? 0 : 1)
+    bot.activateBlock = async () => {}
+    await farm(bot, ctx)
+    for (let i = 0; i < 12 && ctx.stepStatus === 'running'; i++) await farm(bot, ctx)
+    assert.equal(bot.ops.dig.length, 1)
+    assert.match(ctx.stepStatus, /^failed:/)
+    require('../src/llm-orders').tick(bot, ctx)
+    assert.equal(ctx.llmOrder, null)
+    assert.match(bot.ops.chat.at(-1), new RegExp(`partial.*1 harvested.*0 replanted.*${reason}`))
+  })
+})

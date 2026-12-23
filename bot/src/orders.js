@@ -866,7 +866,10 @@ function createOrders(box) {
       if (box.swarmHelper) return flatMod.SWARM_HELPER_LINE
       if (!Number.isInteger(radius) || radius < 1 || radius > 16) return 'try: tidy 8 (radius 1–16)'
       const pos = worker.players(bot)[by]?.entity?.position
-      if (!pos) return "tidy: can't see you"
+      if (!pos) {
+        const { x, z } = bot.entity.position
+        return `tidy: stand near me at ${Math.floor(x)},${Math.floor(z)} and say tidy ${radius} to center it on you`
+      }
       const center = new Vec3(Math.floor(pos.x), Math.floor(pos.y), Math.floor(pos.z))
       if (!bot.game?.dimension || !squareLoaded(center.x, center.z, radius)) return 'tidy: area not loaded'
       const tidy = require('./behaviours/area-tidy')

@@ -356,7 +356,7 @@ test('tidy rechecks floating debris, respects stop and refuses remote and oversi
   assert.equal(bot._tickerCtx.deforest, null)
   delete bot.players.Owner.entity
   order('tidy')
-  assert.match(chats.at(-1), /can't see/)
+  assert.match(chats.at(-1), /stand near me at 0,0 and say tidy 8/)
 })
 
 test('tidy peels tracked pillars top down and removes only fully isolated loose cobble', async () => {
