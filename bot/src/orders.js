@@ -890,11 +890,17 @@ function createOrders(box) {
             return
           }
           const uncleared = plan.targets.filter(t => bot.blockAt(t.pos)?.name === t.name)
-          const left = uncleared.length
+          const scan = squareLoaded(center.x, center.z, radius) && tidy.plan(bot, ctx, center, radius)
+          const pending = new Set(uncleared.map(t => String(t.pos)))
+          if (scan) for (const t of scan.targets) pending.add(String(t.pos))
+          const left = pending.size
+          const hanging = scan ? scan.hanging.filter(p => !pending.has(String(p))).length : 0
+          const detail = !scan ? ', area unloaded' : hanging ? `, ${hanging} hanging logs unverified` : ''
+          const protectedCount = scan ? scan.protectedCount : plan.protectedCount
           const noRoute = uncleared.filter(t => t.noColumnPath).length
           ctx.paused = true
           ctx.work = false
-          bot.chat(`tidy ${left || supports || remaining ? 'partial' : 'done'} — removed ${cuts.cut}, placed ${placed} dirt, ${left} uncleared${noRoute ? ' (' + noRoute + ' no route)' : ''}, ${plan.protectedCount} protected, ${supports} supports left, ${remaining} dirt remaining${remaining && reason ? ' (' + reason + ')' : ''}`)
+          bot.chat(`tidy ${left || supports || remaining || detail || protectedCount ? 'partial' : 'done'} — removed ${cuts.cut}, placed ${placed} dirt, ${left} uncleared${noRoute ? ' (' + noRoute + ' no route)' : ''}${detail}, ${protectedCount} protected, ${supports} supports left, ${remaining} dirt remaining${remaining && reason ? ' (' + reason + ')' : ''}`)
         }
         next()
       }

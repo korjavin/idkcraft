@@ -128,3 +128,32 @@ test('grass and flowers on the rim stay while tidy covers an otherwise safe hole
   set(flower, 'wheat')
   assert.deepEqual(fills(bot, {}, area), [])
 })
+
+test('tidy can close a shallow grass and rubble divot under high wild leaves', () => {
+  const { bot, area, hole, set } = fixture()
+  const p = hole(0, 0, 1)
+  set(p.offset(1, 0, 0), 'cobblestone')
+  set(p.offset(-1, 0, 0), 'grass_block')
+  set(p.offset(0, 0, 1), 'grass_block')
+  set(p.offset(0, 6, 0), 'oak_leaves')
+  const read = bot.blockAt
+  let persistent = false
+  bot.blockAt = q => ({ ...read(q), getProperties: () => ({ persistent, distance: 4 }) })
+  assert.deepEqual(fills(bot, {}, area)[0]?.targets, [p])
+  persistent = true
+  assert.deepEqual(fills(bot, {}, area), [])
+  persistent = false
+  set(p.offset(0, 1, 0), 'oak_leaves')
+  assert.deepEqual(fills(bot, {}, area), [])
+})
+
+test('grass diagonals cannot turn a paved opening into a divot', () => {
+  const { bot, area, hole, set } = fixture()
+  const p = hole(0, 0, 1)
+  for (const dx of [-1, 1]) {
+    set(p.offset(dx, 0, 0), 'cobblestone')
+    set(p.offset(0, 0, dx), 'cobblestone')
+    set(p.offset(dx, 0, dx), 'grass_block')
+  }
+  assert.deepEqual(fills(bot, {}, area), [])
+})

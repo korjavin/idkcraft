@@ -202,3 +202,48 @@ test('0wd4: skipping a bare endpoint cannot strand it by cutting its vertical li
   put(middle, 'air')
   assert.equal(safe(log), true)
 })
+
+test('overlapping natural leaves do not tie detached wood to a neighboring rooted tree', () => {
+  const { put, survey, safe } = world()
+  const other = leaf.offset(-2, 0, 0)
+  put(other, 'birch_log')
+  put(other.offset(0, -1, 0), 'grass_block')
+  put(other.offset(1, 0, 0), 'birch_leaves', wild(1))
+  assert.deepEqual(survey(), [log])
+  assert.equal(safe(log), true)
+  assert.equal(safe(other), false)
+  put(log.offset(1, 0, 0), 'glass')
+  assert.deepEqual(survey(), [])
+  assert.equal(safe(log), false)
+})
+
+test('overlapping canopy fallback leaves decorative and waterlogged leaf edges alone', () => {
+  for (const props of [{ persistent: true, distance: 2 }, { ...wild(2), waterlogged: true }]) {
+    const { put, survey, safe } = world()
+    put(leaf.offset(-1, 0, 0), 'oak_leaves', props)
+    assert.deepEqual(survey(), [])
+    assert.equal(safe(log), false)
+  }
+})
+
+test('fleet starts on different crowns without separating a trunk from its witness', t => {
+  const prior = process.env.BOT_FLEET
+  process.env.BOT_FLEET = 'A,B'
+  t.after(() => { if (prior === undefined) delete process.env.BOT_FLEET; else process.env.BOT_FLEET = prior })
+  const { bot, put, survey } = world()
+  const other = new Vec3(0, 70, 19)
+  put(other, 'oak_log')
+  put(other.offset(1, 0, 0), 'oak_leaves', wild(1))
+  put(log.offset(0, -1, 0), 'oak_log')
+  bot.username = 'A'
+  const first = survey()
+  bot.username = 'B'
+  const second = survey()
+  assert.equal(first.length, 3)
+  assert.notDeepEqual(first[0], second[0])
+  for (const list of [first, second]) {
+    const i = list.findIndex(p => p.equals(log))
+    assert.deepEqual(list[i - 1], log.offset(0, -1, 0))
+    assert.ok(list.some(p => p.equals(other)))
+  }
+})

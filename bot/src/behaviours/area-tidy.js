@@ -48,11 +48,14 @@ function plan(bot, ctx, center, radius) {
     minY: center.y, maxY: center.y + 24, dimension: bot.game.dimension }
   const targets = []
   const add = (pos, kind) => targets.push({ pos, name: bot.blockAt(pos).name, kind })
-  const fragments = [], groundTargets = []
+  const fragments = [], groundTargets = [], hanging = []
   for (let y = area.maxY; y >= area.minY - 4; y--) {
     for (let x = area.minX; x <= area.maxX; x++) for (let z = area.minZ; z <= area.maxZ; z++) {
       const pos = new Vec3(x, y, z)
       const name = bot.blockAt(pos)?.name
+      // Evidence for reporting only. A bare or ambiguous log never grants a cut.
+      if (name?.endsWith('_log') && y >= area.minY + 2 && air(bot.blockAt(pos.offset(0, -1, 0))) &&
+          air(bot.blockAt(pos.offset(0, -2, 0)))) hanging.push(pos)
       if (dry.has(name)) groundTargets.push({ pos, name, kind: 'dry' })
       else if (litter.SCAFFOLD.test(name) && trees.receipt(ctx, pos, name, area.dimension)) groundTargets.push({ pos, name, kind: 'support' })
       else if (y > area.minY && trees.loose.has(name) && air(bot.blockAt(pos.offset(0, -1, 0)))) fragments.push(pos)
@@ -74,7 +77,7 @@ function plan(bot, ctx, center, radius) {
     if (t.kind === 'support') selected.add(String(t.pos))
   }
   for (const p of ground.bumps(bot, ctx, area)) add(p, 'bump')
-  return { area, targets, protectedCount, safe }
+  return { area, targets, protectedCount, hanging, safe }
 }
 
 module.exports = { plan, fills: ground.fills }

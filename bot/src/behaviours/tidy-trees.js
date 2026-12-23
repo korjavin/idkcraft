@@ -44,20 +44,20 @@ function seeds(bot, a) {
 // the order boundary. Any other material (including diagonal contacts,
 // signs and persistent foliage) disqualifies the whole cluster except
 // for small irregular remnants of dirt and cobble scaffolding.
-function crown(bot, ctx, start, area, seen, cutting) {
+function crown(bot, ctx, start, area, seen, cutting, branch = false) {
   const queue = [start]
   const visited = new Set([key(start)])
   const logs = [], leaves = new Map(), debris = []
   let species
   for (const p of queue) {
-    seen.add(key(p))
     const b = bot.blockAt(p)
+    if (!branch || !b?.name?.endsWith('_leaves')) seen.add(key(p))
     const type = TREE.exec(b?.name)
     if (b?.diggable === false) return []
-    if (type) {
+    if (type && !branch) {
       if (species && type[1] !== species) return []
       species = type[1]
-    } else if (!loose.has(b?.name) || !inside(area, p) || p.y <= area.minY || debris.length >= 12) return []
+    } else if (!type && (!loose.has(b?.name) || !inside(area, p) || p.y <= area.minY || debris.length >= 12)) return []
     const props = b.getProperties?.()
     const tracked = !type && receipt(ctx, p, b.name, area.dimension)
     if ((!tracked && isOwnPlaced(ctx, b)) || planned(ctx, p, b.name) || structureOwner(ctx, p, b.name, props) ||
@@ -77,11 +77,20 @@ function crown(bot, ctx, start, area, seen, cutting) {
       if (visited.has(k)) continue
       // Already examined from another seed and rejected. Do not flood
       // the same large, connected forest once per log or leaf.
-      if (seen.has(k)) return []
-      visited.add(k)
       const other = bot.blockAt(q)
       if (AIR.has(other?.name)) continue
+      // In an overlapping canopy, inspect the shell of each bordering
+      // leaf for construction, but never follow leaves into another tree.
+      if (branch && type?.[2] === 'leaves') {
+        if (!TREE.test(other?.name) && !loose.has(other?.name)) return []
+        const state = other.getProperties?.()
+        if (other.isWaterlogged || String(state?.waterlogged) === 'true' ||
+            (other.name.endsWith('_leaves') && String(state?.persistent) !== 'false')) return []
+        continue
+      }
+      if (seen.has(k)) return []
       if ((!TREE.test(other?.name) && !loose.has(other?.name)) || queue.length >= 256) return []
+      visited.add(k)
       queue.push(q)
     }
   }
@@ -95,6 +104,7 @@ function crown(bot, ctx, start, area, seen, cutting) {
   // Start with connected rows. Removing the last raised piece first
   // would turn the rest into a protected beam on the very next recheck.
   debris.sort((a, b) => Number(inRow(b)) - Number(inRow(a)) || b.y - a.y)
+  if (branch && !logs.length) return []
   if (!logs.length) {
     if ([...leaves.values()].some(d => d !== 7)) return []
     return debris.concat(queue.filter(p => leaves.has(key(p)) && inside(area, p)))
@@ -103,13 +113,16 @@ function crown(bot, ctx, start, area, seen, cutting) {
   // Even a single wild leaf can attest its sole supporting log, but
   // proximity alone cannot. Bare wood must be part of a vertical trunk,
   // never a beam reaching sideways from an otherwise valid remnant.
-  const cuts = logs.filter(p => faces.some(d => leaves.get(key(p.plus(d))) === 1))
+  const cuts = logs.filter(p => faces.some(d => {
+    const q = p.plus(d)
+    return leaves.get(key(q)) === 1 && bot.blockAt(q).name === bot.blockAt(p).name.replace(/_log$/, '_leaves')
+  }))
   const supported = new Set(cuts.map(key))
   const wood = new Map(logs.map(p => [key(p), p]))
   for (const p of cuts) {
     for (const dy of [-1, 1]) {
       const k = key(p.offset(0, dy, 0))
-      if (wood.has(k) && !supported.has(k)) {
+      if (wood.has(k) && !supported.has(k) && bot.blockAt(wood.get(k)).name === bot.blockAt(p).name) {
         // An unreachable endpoint can be skipped. Keep its vertical
         // link until a live scan finds another witness or the endpoint is gone.
         if (cutting?.equals(p)) return []
@@ -129,21 +142,37 @@ function crown(bot, ctx, start, area, seen, cutting) {
 
 function survey(bot, ctx, area, fragments = []) {
   const seen = new Set()
-  const out = []
+  const groups = []
+  const add = group => { if (group.length) groups.push(group) }
   try {
-    for (const p of [...seeds(bot, area), ...fragments]) {
+    const candidates = seeds(bot, area)
+    for (const p of [...candidates, ...fragments]) {
       if (!inside(area, p) || seen.has(key(p))) continue
-      out.push(...crown(bot, ctx, p, area, seen))
+      add(crown(bot, ctx, p, area, seen))
+    }
+    const checked = new Set(groups.flat().map(key))
+    for (const p of candidates) {
+      if (!inside(area, p) || checked.has(key(p)) || !bot.blockAt(p)?.name?.endsWith('_log')) continue
+      add(crown(bot, ctx, p, area, checked, null, true))
     }
   } catch (_) { return [] }
-  return out
+  // Split starting points, retaining the scaffold and witness order within
+  // each crown. A directly addressed bot still visits every group.
+  const names = (process.env.BOT_FLEET || '').split(',').map(s => s.trim()).filter(Boolean)
+  const slot = names.indexOf(bot.username)
+  if (slot > 0 && process.env.BOT_STANDALONE !== '1') {
+    groups.push(...groups.splice(0, Math.floor(slot * groups.length / names.length)))
+  }
+  return groups.flat()
 }
 
 function safe(bot, ctx, pos, area) {
   try {
     const { x, y, z } = pos
     if (![x, y, z].every(Number.isSafeInteger) || cellOccupied(bot, x, y + 1, z) || cellOccupiedByMob(bot, x, y + 1, z)) return false
-    if (!inside(area, pos) || !crown(bot, ctx, pos, area, new Set(), pos).some(p => p.equals(pos))) return false
+    if (!inside(area, pos)) return false
+    const includes = branch => crown(bot, ctx, pos, area, new Set(), pos, branch).some(p => p.equals(pos))
+    if (!includes(false) && !includes(true)) return false
     const block = bot.blockAt(pos)
     if (loose.has(block?.name)) return !require('./flat').shaveDenied(bot, ctx, block, true)
     if (!TREE.test(block?.name)) return false
