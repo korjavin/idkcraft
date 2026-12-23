@@ -34,9 +34,29 @@ function occupied(bot, p, bottom) {
 // rim, never in the placement column or above an excavation target.
 const rimPlants = new Set(['short_grass', 'fern', 'dandelion', 'poppy', 'oxeye_daisy', 'cornflower', 'azure_bluet'])
 
-function openAbove(bot, p, maxY, rim = false) {
+function wildLeaf(b) {
+  const props = b?.getProperties?.()
+  return b?.name?.endsWith('_leaves') && String(props?.persistent) === 'false' &&
+    !b.isWaterlogged && String(props.waterlogged) !== 'true' && Number(props.distance) >= 1 && Number(props.distance) <= 7
+}
+
+// This only permits a soil repair far below a canopy. It never grants a cut.
+function canopy(bot, b, p) {
+  if (wildLeaf(b)) return true
+  if (!b?.name?.endsWith('_log') || b.isWaterlogged) return false
+  let leaves = 0
+  for (const [x, y, z] of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]) {
+    const near = bot.blockAt(p.offset(x, y, z))
+    if (wildLeaf(near) && Number(near.getProperties().distance) === 1) leaves++
+  }
+  return leaves >= 2
+}
+
+function openAbove(bot, p, maxY, rim = false, pit = false) {
   for (let y = p.y + 1; y <= maxY; y++) {
-    const b = bot.blockAt(new Vec3(p.x, y, p.z))
+    const q = new Vec3(p.x, y, p.z)
+    const b = bot.blockAt(q)
+    if (pit && y >= p.y + 4 && canopy(bot, b, q)) continue
     if (!air(b) && !(rim && y === p.y + 1 && rimPlants.has(b?.name))) return false
   }
   return true
@@ -66,7 +86,7 @@ function surfaces(bot, area) {
     for (let y = area.maxY; y >= area.minY - 1 - RISE; y--) {
       const p = new Vec3(x, y, z)
       const block = bot.blockAt(p)
-      if (air(block) || rimPlants.has(block?.name)) continue
+      if (air(block) || rimPlants.has(block?.name) || wildLeaf(block)) continue
       if (ground(block) && y <= area.minY + RISE) {
         if (!levels.has(y)) levels.set(y, [])
         levels.get(y).push(p)
@@ -85,7 +105,7 @@ function bumps(bot, ctx, area) {
 // unloaded or undercut. Peer dirt fills may shorten a column on recheck.
 function safePit(bot, ctx, area, pit, approved) {
   for (const p of pit.values()) {
-    if (reserved(ctx, p) || !openAbove(bot, p, area.maxY)) return false
+    if (reserved(ctx, p) || !openAbove(bot, p, area.maxY, false, true)) return false
     const cap = bot.blockAt(p)
     if (!air(cap) && cap?.name !== 'dirt') return false
     let depth = 1
@@ -95,15 +115,22 @@ function safePit(bot, ctx, area, pit, approved) {
     if (depth > 16 || !ground(floor) || occupied(bot, p, bottom.y)) return false
     // A two-block repair puts its own approved dirt below the final cap.
     if (isOwnPlaced(ctx, floor) && !(floor.name === 'dirt' && approved?.has(String(bottom)))) return false
+    let grass = 0, rubble = 0
     for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
       const q = p.offset(dx, 0, dz)
       if (pit.has(key(q))) continue
-      if (!openAbove(bot, q, area.maxY, true)) return false
+      if (!openAbove(bot, q, area.maxY, true, true)) return false
       for (let i = 0; i < (dx && dz ? 1 : depth); i++) {
         const wall = bot.blockAt(q.offset(0, -i, 0))
-        if (!ground(wall) || isOwnPlaced(ctx, wall)) return false
+        if (isOwnPlaced(ctx, wall)) return false
+        if (wall?.name === 'grass_block' && i === 0 && (!dx || !dz)) grass++
+        if (pit.size === 1 && depth === 1 && wall?.name === 'cobblestone' &&
+            wall.boundingBox === 'block' && !wall.isWaterlogged && String(wall.getProperties?.()?.waterlogged) !== 'true' && !reserved(ctx, q)) rubble++
+        else if (!ground(wall)) return false
       }
     }
+    // Only a one-cell shallow divot in grass, never a paved opening.
+    if (rubble > 3 || (rubble && grass < 2)) return false
   }
   return true
 }

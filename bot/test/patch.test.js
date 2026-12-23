@@ -442,3 +442,22 @@ test('tidy targets a surface stance beside a pit instead of the column under the
   for (let i = 0; i < 5 && !bot._tickerCtx.deforest.pillarGoal; i++) await ticker.tick()
   assert.equal(bot._tickerCtx.deforest.pillarGoal?.x, 3)
 })
+
+test('tidy reports unverified hanging wood even when no cuts are authorized', async () => {
+  const { bot, ticker, order, set, chats } = fixture()
+  set(2, 70, 0, 'oak_log')
+  order('tidy')
+  await ticker.tick()
+  assert.match(chats.at(-1), /tidy partial.*1 hanging log/)
+  assert.equal(bot.blockAt(new Vec3(2, 70, 0)).name, 'oak_log')
+})
+
+test('tidy checks the site again when debris changes during the pass', async () => {
+  const { bot, ticker, order, set, chats } = fixture()
+  set(2, 66, 0, 'cobblestone')
+  bot.canDigBlock = () => true
+  bot.dig = async () => { set(2, 66, 0); set(3, 67, 1, 'dirt') }
+  order('tidy')
+  for (let i = 0; i < 6 && !bot._tickerCtx.paused; i++) await ticker.tick()
+  assert.match(chats.at(-1), /tidy partial.*1 uncleared/)
+})
