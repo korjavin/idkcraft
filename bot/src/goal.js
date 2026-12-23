@@ -545,6 +545,7 @@ const MENU = {
     // h0lo.64: dig back own temporary blocks (src/litter.js ledger) the bot
     // walked away from, or any older than 10 min, within 64 blocks. Day only.
     feasible: (facts, bot, ctx) => {
+      if (Date.now() < ctx?.tidyRetryAt) return false
       try { return require('./behaviours/tidy').tidyFeasible(facts, bot, ctx) } catch (_) { return false }
     },
     chat: () => 'on my own: digging back my scaffold blocks',
@@ -3659,6 +3660,10 @@ function forceName(bot, ctx, facts, prev, status, text, gateFired) {
 // gohome), ctx.stepStatus, ctx.stepPick, ctx.stockpilePierced,
 // ctx.goalText, ctx.heldText.
 function applyChoice(bot, ctx, facts, choice, prev, finished, why, text) {
+  // Give other work a turn instead of immediately walking back into danger.
+  if (prev === 'tidy' && !finished && choice.step === 'gohome' && choice.source === 'survival' && why === 'hostiles') {
+    ctx.tidyRetryAt = Date.now() + 60_000
+  }
   if (ctx.workEpisode && (finished || choice.step !== prev || choice.workBy)) finishWorkEpisode(bot, ctx, null, text)
   // vhlb.3: the step that just ended joins the attempts ring (plan() state).
   if (prev && (choice.step !== prev || finished)) recordAttempt(ctx, prev, bot)

@@ -258,3 +258,18 @@ test('memory round-trip keeps the ledger', () => {
   const e = [{ x: 1, y: 2, z: 3, name: 'dirt', dim: 'overworld', reason: 'move', t: 5 }, { bad: true }]
   assert.deepEqual(litter.entriesOf(e), [e[0]])
 })
+
+test('hostile return delays scaffold retry without losing the block', () => {
+  const goal = require('../src/goal')
+  const w = world()
+  const ctx = { step: 'gather' }
+  place(w, ctx, new Vec3(0, 64, 0), 'dirt')
+  w.bot.entity.position = new Vec3(10, 64, 0)
+  const available = () => goal.MENU.tidy.feasible({ time: 'day' }, w.bot, ctx)
+  assert.equal(available(), true)
+  ctx.step = 'tidy'
+  goal._applyChoice(w.bot, ctx, {}, { step: 'gohome', source: 'survival' }, 'tidy', false, 'hostiles', '')
+  assert.equal(available(), false)
+  ctx.tidyRetryAt -= 60001
+  assert.equal(available(), true)
+})
