@@ -148,8 +148,10 @@ function tableFor(bot, ctx, { local = false, active = null, allowDig = true, ski
   let ref = null
   let at = null
   let fallback = null
+  const repair = repairBenchLeg(bot, ctx)
+  const allowed = p => !repair || require('../castle').onSite(ctx.castle, p, 6)
   const castleSpot = castleTableSpot(bot, ctx, bp, skip)
-  if (castleSpot && (!local || dist3(bp, castleSpot.at) <= TABLE_REACH)) {
+  if (castleSpot && allowed(castleSpot.at) && (!local || dist3(bp, castleSpot.at) <= TABLE_REACH)) {
     const k = `${castleSpot.at.x},${castleSpot.at.y},${castleSpot.at.z}`
     if (dist3(bp, castleSpot.at) > TABLE_REACH) {
       const key = `equip-castle-table:${k}`
@@ -188,7 +190,7 @@ function tableFor(bot, ctx, { local = false, active = null, allowDig = true, ski
       cell = bot.blockAt(new Vec3(bx + dx, by, bz + dz))
     } catch (_) { below = null; cell = null }
     // The feet-level cell above it stays open: the table's top is in sight.
-    if (!ledge && below && below.position && AIRISH.has(below.name) &&
+    if (!ledge && below && below.position && AIRISH.has(below.name) && allowed(below.position) &&
         (!cell || AIRISH.has(cell.name) || PLACE_OVER.has(cell.name)) && underSolid() &&
         !skip.has(`${bx + dx},${by - 1},${bz + dz}`) && !spotBlocked(bot, ctx, bx + dx, by - 1, bz + dz)) {
       ledge = { at: new Vec3(bx + dx, by - 1, bz + dz), face: new Vec3(dx, 0, dz) }
@@ -201,7 +203,7 @@ function tableFor(bot, ctx, { local = false, active = null, allowDig = true, ski
         !skip.has(`${bx + dx},${by + 1},${bz + dz}`) && !spotBlocked(bot, ctx, bx + dx, by + 1, bz + dz)) {
       let up = null
       try { up = bot.blockAt(new Vec3(bx + dx, by + 1, bz + dz)) } catch (_) { up = null }
-      if (up && up.name && (AIRISH.has(up.name) || PLACE_OVER.has(up.name))) {
+      if (up && up.name && (AIRISH.has(up.name) || PLACE_OVER.has(up.name)) && allowed({ x: bx + dx, y: by + 1, z: bz + dz })) {
         head = { ref: cell, at: new Vec3(bx + dx, by + 1, bz + dz) }
       }
     }
@@ -220,7 +222,7 @@ function tableFor(bot, ctx, { local = false, active = null, allowDig = true, ski
     // Bedroom cells are never table spots (idkcraft-4nx: a roadside table on
     // B-foot blocked the bed, which fails loud by design). Reads the
     // bedfacts leaf (oqul.13); unreadable reads as placeable.
-    if (spotBlocked(bot, ctx, bx + dx, by, bz + dz)) continue
+    if (!allowed({ x: bx + dx, y: by, z: bz + dz }) || spotBlocked(bot, ctx, bx + dx, by, bz + dz)) continue
     if (tried) {
       if (!fallback) fallback = below
       continue
@@ -244,10 +246,13 @@ function tableFor(bot, ctx, { local = false, active = null, allowDig = true, ski
   }
   let digCell = null
   if (!ref) { // pit/tunnel/wall-side stance: widen to any reachable floor, dig one out last
-    const sp = stationSpot(bot, ctx, bp, skip)
+    const sp = stationSpot(bot, ctx, bp, skip, allowed)
     if (sp && (allowDig || !sp.dig)) { ref = sp.ref; at = sp.at; digCell = sp.dig || null }
   }
   if (!ref) return nope('no-table-ref')
+  // Only a surface spot in the yard or its approach may host a repair
+  // bench. Check the actual placement, not just the bot's feet.
+  if (!allowed(at) || (repair && digCell)) return nope('no-table-ref')
   // mineflayer places the HELD item: hold the table or a planks block lands
   // (and reads truthy) where the table should be.
   let expired = false
@@ -378,14 +383,13 @@ function nearbyTablePositions(bot, bp, range) {
   } catch (_) { return [] }
 }
 
-// A surface repair should not leave the castle for a cave bench. Keep
-// the same three-block lower margin as the castle's guarded footprint.
+// Use the castle grade throughout the fetch. The route can take the bot
+// outside the walls or downhill without making a cave bench a good target.
 function repairBenchLeg(bot, ctx) {
   const f = ctx?.castleFetch
   const st = ctx?.castle
-  const bp = bot.entity?.position
   if (ctx?.step !== 'castlefetch' || (f?.kind !== 'fence' && f?.kind !== 'gate') ||
-      st?.phase !== 'complete' || st.parked || !st.site || !bp || !require('../castle').onSite(st, bp, 1, 16)) return null
+      st?.phase !== 'complete' || st.parked || !Number.isFinite(st.site?.y) || !bot.entity?.position) return null
   return f
 }
 
@@ -420,7 +424,7 @@ function tableStation(bot, ctx, {
     }
     const station = { block, pos }
     if (tableUsable(bot, block, pos)) return station
-    if (repair && pos.y < Math.min(ctx.castle.site.y, bp.y) - 3) return null
+    if (repair && pos.y < ctx.castle.site.y - 3) return null
     if (local || (skipTables && (skipTables.has(key) || unreachableToday(bot, ctx, pos)))) return null
     if (build.entranceHoled(bot, ctx, pos)) {
       if (holedFallback) holed ||= station

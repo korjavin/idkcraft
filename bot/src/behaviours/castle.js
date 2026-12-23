@@ -4925,6 +4925,8 @@ function deferTrap(bot, ctx, c) {
 
 // Reissue the placement approach after returning. Only failed routes yield.
 function releaseRepairGoal(ctx, retryAt) {
+  // Time spent on the exit route is not a stall at the fill cell.
+  if (ctx.castleUpkeepWatch?.idx === ctx.castleGoalIdx) ctx.castleUpkeepWatch = null
   ctx.castleGoalIdx = -1
   if (retryAt != null) ctx.castleRepairYieldUntil = retryAt
 }
@@ -4937,9 +4939,15 @@ function coveredRepair(bot, ctx, st) {
       st.phase !== 'complete' || st.parked || !st.site ||
       ctx.step !== 'castle' || ctx.stepStatus !== 'running' || ctx.lastPathStatus !== 'noPath' ||
       !(goal instanceof goals.GoalPlaceBlock) || bot.pathfinder?.goal !== goal ||
-      goal.pos.y < st.site.y || reachable(bot, goal.pos) || !nearSite(bot, st)) return false
+      reachable(bot, goal.pos) || !nearSite(bot, st)) return false
   const p = bodyPos(bot)
   if (Math.floor(p.y) > st.site.y - 5) return false
+  // Yard fills sit below grade. Only diagnose a tunnel for the exact
+  // fill goal from beneath the entire repair window, never within it.
+  if (goal.pos.y < st.site.y) {
+    const fill = fillOf(st, ctx.castleGoalIdx)
+    if (!fill || !goal.pos.equals(fill) || Math.floor(p.y) >= st.site.y - FILL_DEPTH) return false
+  }
   for (let dy = 2; dy <= 5; dy++) {
     const b = blockAtXYZ(bot, Math.floor(p.x), Math.floor(p.y) + dy, Math.floor(p.z))
     if (!b) return false
