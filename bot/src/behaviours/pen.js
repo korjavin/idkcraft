@@ -157,20 +157,31 @@ function enclosed(bot, fb) {
   })
 }
 
-// Farm walk (moved from farmbuild.js): false in range, true walking, 'stuck' past WALK_MS.
+// Farm walk: false in range, true walking, 'stuck' on timeout.
 const WALK_MS = 60000 // h0lo.58: crop walk bound
 function walk(bot, fb, key, p, range, near = 2) {
   const bp = bot.entity && bot.entity.position
   if (!bp) return true
-  if (Math.hypot(bp.x - (p.x + 0.5), bp.y - p.y, bp.z - (p.z + 0.5)) <= range) { fb.walkKey = null; return false }
+  const distance = Math.hypot(bp.x - (p.x + 0.5), bp.y - p.y, bp.z - (p.z + 0.5))
+  if (distance <= range) { fb.walkKey = null; return false }
+  const now = Date.now()
+  const expired = now - fb.walkStart >= 3 * WALK_MS
   if (fb.walkKey !== key) {
     fb.walkKey = key
-    fb.walkSince = Date.now()
+    fb.walkSince = now
+    fb.walkStart = now
+    fb.walkDistance = distance
     fb.walkGoal = null
-  } else if (Date.now() - (fb.walkSince || 0) > WALK_MS) {
-    // h0lo.58: a walk that ended short of range (goal "reached" off by a step) never idles the step
-    fb.walkKey = null
-    return 'stuck'
+  } else if (expired || now - (fb.walkSince || 0) > WALK_MS) {
+    // The shared field can be 300 blocks away. Grant another minute only
+    // after a full chunk of net progress, even if a flee replaced the goal.
+    const progressing = key === 'farm-field' && distance <= fb.walkDistance - 16
+    if (expired || !progressing) {
+      fb.walkKey = null
+      return 'stuck'
+    }
+    fb.walkDistance = distance
+    fb.walkSince = now
   }
   // A flee reflex can replace the goal while the farm leg is suspended.
   if (!fb.walkGoal || bot.pathfinder?.goal !== fb.walkGoal) {

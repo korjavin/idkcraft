@@ -545,6 +545,24 @@ describe('pen breeding (qphv.9)', () => {
   })
 })
 
+it('allows long field trips only while closing distance, with a three-minute cap', () => {
+  const bot = mk()
+  bot.pathfinder = { setGoal (goal) { this.goal = goal } }
+  for (const [key, distances, expected] of [
+    ['farm-field', [245, 132, 44, 2], [true, true, true, false]],
+    ['farm-field', [245, 132, 131], [true, true, 'stuck']],
+    ['farm-field', [245, 200, 150, 100], [true, true, true, 'stuck']],
+    ['farm-barn', [245, 132], [true, 'stuck']],
+  ]) {
+    const fb = {}
+    assert.deepEqual(distances.map(x => {
+      bot.entity.position = new Vec3(x, 64, 0)
+      now += 61000
+      return pen.walk(bot, fb, key, SITE, 4)
+    }), expected)
+  }
+})
+
 it('resumes a displaced farm walk without renewing its timeout', () => {
   const pf = { setGoal (goal) { this.goal = goal } }
   const bot = { entity: { position: new Vec3(50, 64, 0) }, pathfinder: pf }
