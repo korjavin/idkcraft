@@ -89,7 +89,7 @@ function placed(bot, ctx, old, b) {
 function start(bot, area) {
   return { area, initial: counts(bot), removed: 0, deposited: 0, chests: [], evacuation: {},
     queue: [], next: 0, scaffolds: new Map(), steps: new Set(), skip: new Set(), skipDrops: new Set(),
-    later: new Set(), dug: 0, stepNames: new Map(), avoid: new Map(), why: new Map(), stepRetry: new Set() }
+    later: new Set(), stepNames: new Map(), avoid: new Map(), why: new Map(), stepRetry: new Set() }
 }
 
 function endBuild(ctx, job, result) {
@@ -386,8 +386,8 @@ async function tick(bot, ctx) {
         enqueue(column)
       }
       job.next = batch.next
-      if (job.next === null && !job.queue.length && job.later.size && job.dug !== job.laterAt) {
-        job.laterAt = job.dug
+      if (job.next === null && !job.queue.length && job.later.size && job.removed !== job.laterAt) {
+        job.laterAt = job.removed
         for (const s of job.later) job.skip.delete(s)
         job.later.clear()
         job.next = 0
@@ -486,7 +486,6 @@ async function tick(bot, ctx) {
     if (!air(bot.blockAt(p))) return skip(p, 'dig-failed')
     target = null
     if (job.build === String(p)) endBuild(ctx, job, 'ok')
-    job.dug++
     job.steps.delete(String(p))
     job.stepNames.delete(String(p))
     if (!own) job.removed++

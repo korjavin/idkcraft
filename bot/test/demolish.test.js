@@ -458,3 +458,22 @@ test('sweep retries a rejected deposit once with fresh surplus and a different c
     assert.equal(cargo.count, mode === 'failed' ? 7 : 2)
   }
 })
+
+test('only real demolition progress reopens unreachable targets', async () => {
+  for (const own of [true, false]) {
+    const { ctx, put, run, dug } = fixture()
+    const job = ctx.demolish
+    job.laterAt = 0
+    const far = '(0, 9, 0)'
+    job.skip.add(far)
+    job.later.add(far)
+    put(0, 9, 'stone')
+    put(1, 1, 'dirt')
+    if (own) job.steps.add('(1, 1, 0)')
+    await run()
+    assert.equal(dug.length, 1)
+    job.settle = 0
+    await run()
+    assert.equal(job.skip.has(far), own)
+  }
+})
