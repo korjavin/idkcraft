@@ -161,3 +161,28 @@ test('recorded cobble in an isolated natural crown gets one live-checked target'
   ctx.litter = []
   assert.equal(plan.safe(bot, ctx, plan.targets[0], plan.area), false)
 })
+
+test('mixed crown cleanup still passes the live check after each cut', () => {
+  const { put, survey, safe } = world()
+  put(log.offset(0, 1, 0), 'cobblestone')
+  for (let x = -2; x < 2; x++) put(new Vec3(x, 70, 22), 'cobblestone')
+  const targets = survey()
+  assert.equal(targets.length, 6)
+  for (const p of targets) {
+    assert.equal(safe(p), true, String(p))
+    put(p, 'air')
+  }
+})
+
+test('diagonal remnants after a pillar descent are not a level beam', () => {
+  const { put, safe } = world()
+  const p = new Vec3(-2, 70, 19)
+  put(p, 'cobblestone')
+  put(p.offset(1, 0, 1), 'cobblestone')
+  assert.equal(safe(p), true)
+  put(p.offset(2, 0, 2), 'cobblestone')
+  assert.equal(safe(p), false)
+  put(p.offset(2, 0, 2), 'air')
+  put(p.offset(1, 0, 0), 'cobblestone')
+  assert.equal(safe(p), false)
+})
