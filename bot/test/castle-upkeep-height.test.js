@@ -300,3 +300,101 @@ describe('explicit maintenance before lighting', () => {
     assert.equal(notes().length, 2)
   })
 })
+
+describe('detached wooden moat post', () => {
+  function post() {
+    const st = own({ blueprintVersion: 3, rot: 2 })
+    const ctx = { castle: st, step: 'castle', work: true }
+    const cells = new Map()
+    const x = SITE.x + 4, z = SITE.z + 17
+    for (let dy = -2; dy <= 10; dy++) cells.set(key(x, SITE.y + dy, z), dy < 4 ? 'air' : 'oak_planks')
+    const bot = worldBot(cells, { x: x + 2.5, y: SITE.y + 3, z: z + 0.5 })
+    const list = () => {
+      let pending
+      do { pending = castle.litterTargets(bot, ctx, st, Date.now()) } while (ctx.castleLitter.partial)
+      return pending.filter(c => c.x === x && c.z === z && c.y >= SITE.y)
+    }
+    castle.manualTidy(st, true)
+    const cuts = []
+    bot.dig = async b => {
+      cuts.push(b.position.y)
+      cells.set(key(x, b.position.y, z), 'air')
+    }
+    require('../src/behaviours/util').installDigGuard(bot, ctx)
+    return { bot, st, ctx, cells, x, z, list, cuts }
+  }
+
+  it('only manual tidy clears all seven floating planks, including the last isolated remnant', quiet(async logs => {
+    const { bot, st, ctx, list, cuts } = post()
+    castle.manualTidy(st, false)
+    assert.equal(list().length, 0)
+    castle.manualTidy(st, true, true)
+    assert.equal(list().length, 0)
+    castle.manualTidy(st, true)
+    assert.equal(list().length, 7)
+    for (let i = 0; i < 7; i++) {
+      const c = list().at(-1)
+      bot.entity.position.y = c.y - 1
+      castle.digCell(bot, ctx, st, c, Date.now())
+      await tick()
+      assert.equal(cuts.length, i + 1, logs.slice(-5).join('|'))
+    }
+    assert.equal(list().length, 0)
+  }))
+
+  it('rechecks the whole column even for a cached target', quiet(async () => {
+    const { bot, st, ctx, cells, x, z, list, cuts } = post()
+    const c = list().at(-1)
+    assert.ok(c)
+    for (const [dx, dy, dz, name] of [[0, -1, 0, 'oak_planks'], [0, 3, 0, 'stone'], [1, 10, 0, 'oak_planks'], [1, 7, 1, 'torch'], [0, 11, 0, 'chest'], [0, 6, 0, 'oak_log'], [0, 4, 0, 'oak_log']]) {
+      const k = key(x + dx, SITE.y + dy, z + dz)
+      const was = cells.get(k)
+      cells.set(k, name)
+      castle.digCell(bot, ctx, st, c, Date.now())
+      await tick()
+      assert.deepEqual(cuts, [], k)
+      if (was) cells.set(k, was)
+      else cells.delete(k)
+    }
+    const read = bot.blockAt
+    bot.blockAt = p => p.x === x + 1 && p.z === z && p.y === SITE.y + 8 ? null : read(p)
+    castle.digCell(bot, ctx, st, c, Date.now())
+    await tick()
+    assert.deepEqual(cuts, [])
+    bot.blockAt = read
+    bot.players.owner = { entity: { position: new Vec3(x + 0.5, SITE.y + 11, z + 0.5) } }
+    castle.digCell(bot, ctx, st, c, Date.now())
+    await tick()
+    assert.deepEqual(cuts, [])
+  }))
+})
+
+describe('canal lining placement', () => {
+  for (const change of ['none', 'stop', 'water', 'owner']) it('rechecks after equip on ' + change, quiet(async () => {
+    const st = own(), cells = painted()
+    const c = { x: SITE.x + 3, y: SITE.y - 3, z: SITE.z + 8 }
+    const k = key(c.x, c.y, c.z)
+    cells.set(k, 'air')
+    cells.set(key(c.x, c.y + 1, c.z), 'air')
+    const bot = worldBot(cells, { x: c.x - 0.5, y: SITE.y, z: c.z + 0.5 })
+    const ctx = { castle: st, work: true, step: 'castle' }
+    castle.manualTidy(st, true)
+    const target = castle.fillTargets(bot, ctx, st, Date.now()).find(t => key(t.x, t.y, t.z) === k)
+    assert.equal(target.lining, 'floor')
+    let placed = false
+    bot.equip = async item => {
+      bot.heldItem = item
+      if (change === 'stop') castle.manualTidy(st, false)
+      if (change === 'water') cells.set(k, 'water')
+      if (change === 'owner') bot.players.Owner = { entity: { position: new Vec3(c.x + 0.5, c.y, c.z + 0.5) } }
+    }
+    bot.placeBlock = async (ref, face, { canPlace }) => {
+      placed = canPlace()
+      if (placed) cells.set(k, 'dirt')
+    }
+    castle.placeCell(bot, ctx, st, target, bot.inventory.items()[0], Date.now())
+    await tick()
+    assert.equal(bot.heldItem?.name, 'dirt')
+    assert.equal(placed, change === 'none')
+  }))
+})
