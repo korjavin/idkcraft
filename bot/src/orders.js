@@ -71,6 +71,8 @@ function statusLines(bot, ctx, followName, now = Date.now()) {
   else if (ctx.gocastle) doing = 'Going to the castle'
   else if (ctx.comehome) doing = 'Coming home'
   else if (ctx.bring) doing = `Bringing ${ctx.bring.want || ''} ${ctx.bring.name || ctx.bring.drop || 'items'}`.replace('  ', ' ')
+  else if (ctx.deforest?.tidy) doing = `Tidying — removed ${ctx.deforest.cut}, checking ${ctx.deforest.logs.length} more`
+  else if (ctx.patch?.tidy) doing = `Tidying — ${ctx.patch.placed}/${ctx.patch.targets.length} dirt placed on this level`
   else if (ctx.patch) doing = `Patching holes — ${ctx.patch.placed}/${ctx.patch.targets.length} dirt placed`
   else if (ctx.deforest) doing = `Deforesting — cut ${ctx.deforest.cut}, stored ${ctx.deforest.stored} planks`
   else if (ctx.flat) doing = 'Flattening the ground'
@@ -859,6 +861,43 @@ function createOrders(box) {
       clearGoal(bot, ctx)
       try { ctx.demolish = swarm.start(bot, ctx, area, tile) } catch { return 'demolition incomplete: coordination unavailable' }
       return `demolishing radius ${radius} at ${area.cx},${area.minY},${area.cz} and above`
+    },
+    setTidy: ({ radius, by }) => {
+      if (box.swarmHelper) return flatMod.SWARM_HELPER_LINE
+      if (!Number.isInteger(radius) || radius < 1 || radius > 16) return 'try: tidy 8 (radius 1–16)'
+      const pos = worker.players(bot)[by]?.entity?.position
+      if (!pos) return "tidy: can't see you"
+      const center = new Vec3(Math.floor(pos.x), Math.floor(pos.y), Math.floor(pos.z))
+      if (!bot.game?.dimension || !squareLoaded(center.x, center.z, radius)) return 'tidy: area not loaded'
+      const tidy = require('./behaviours/area-tidy')
+      const plan = tidy.plan(bot, ctx, center, radius)
+      const job = deforest.prepare(bot, center, radius, false, plan)
+      plan.afterCuts = (cuts, supports) => {
+        const jobs = tidy.fills(bot, ctx, plan.area)
+        let remaining = jobs.reduce((n, j) => n + j.targets.length, 0)
+        let placed = 0
+        const next = (prev, reason) => {
+          if (prev) {
+            placed += prev.placed
+            remaining -= prev.placed + prev.filled
+          }
+          if (jobs.length && (!reason || reason === 'done' || reason === 'site or hand changed')) {
+            ctx.patch = jobs.shift()
+            ctx.patch.tidy = next
+            return
+          }
+          const left = plan.targets.filter(t => bot.blockAt(t.pos)?.name === t.name).length
+          ctx.paused = true
+          ctx.work = false
+          bot.chat(`tidy ${left || supports || remaining ? 'partial' : 'done'} — removed ${cuts.cut}, placed ${placed} dirt, ${left} uncleared, ${supports} supports left, ${remaining} dirt remaining${remaining && reason ? ' (' + reason + ')' : ''}`)
+        }
+        next()
+      }
+      startWork()
+      ctx.comehome = null
+      clearGoal(bot, ctx)
+      ctx.deforest = job
+      return `tidy: checking ${plan.targets.length} debris and bumps, then filling holes around ${center.x},${center.z}`
     },
     setPatch: ({ radius, by }) => {
       if (box.swarmHelper) return flatMod.SWARM_HELPER_LINE

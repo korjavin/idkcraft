@@ -311,3 +311,67 @@ test('resume includes only dirt-covered columns in deep pit safety checks', asyn
     }
   }
 })
+
+test('tidy clears loose material and dry brush, then caps a pit without felling live trees', async () => {
+  const { bot, ticker, order, set, chats } = fixture()
+  const dug = []
+  bot.canDigBlock = () => true
+  bot.dig = async b => {
+    dug.push(b.name)
+    set(b.position.x, b.position.y, b.position.z)
+  }
+  set(-2, 64, 0, 'dead_bush')
+  set(1, 66, 0, 'dirt')
+  set(4, 64, 3, 'oak_log')
+  set(0, 64, 3, 'poppy')
+  set(1, 66, 4, 'cobblestone')
+  set(1, 66, 5, 'glass')
+  for (let y = 55; y <= 63; y++) set(2, y, -1)
+  order('tidy')
+  for (let i = 0; i < 10 && !bot._tickerCtx.paused; i++) await ticker.tick()
+  assert.deepEqual(dug, ['dirt', 'dead_bush'])
+  assert.match(chats.at(-1), /tidy done.*removed 2, placed 1 dirt/)
+  assert.equal(bot.blockAt(new Vec3(2, 63, -1)).name, 'dirt')
+  assert.equal(bot.blockAt(new Vec3(2, 62, -1)).name, 'air')
+})
+
+test('tidy rechecks floating debris, respects stop and refuses remote and oversized requests', async () => {
+  const { bot, ticker, order, set, chats } = fixture()
+  set(2, 66, 0, 'cobblestone')
+  order('tidy 17')
+  assert.match(chats.at(-1), /1–16/)
+  order('tidy 5')
+  assert.equal(bot._tickerCtx.deforest.tidy.targets.length, 1)
+  set(2, 67, 0, 'torch')
+  bot.canDigBlock = () => true
+  let dug = false
+  bot.dig = async () => { dug = true }
+  await ticker.tick()
+  await ticker.tick()
+  assert.equal(dug, false)
+  assert.match(chats.at(-1), /tidy partial/)
+  set(2, 67, 0)
+  order('tidy 5')
+  order('stop')
+  assert.equal(bot._tickerCtx.deforest, null)
+  delete bot.players.Owner.entity
+  order('tidy')
+  assert.match(chats.at(-1), /can't see/)
+})
+
+test('tidy peels tracked pillars top down and removes only fully isolated loose cobble', async () => {
+  const { bot, ticker, order, set, chats } = fixture()
+  const dug = []
+  bot.canDigBlock = () => true
+  bot.dig = async ({ position: p }) => { dug.push(String(p)); set(p.x, p.y, p.z) }
+  bot._tickerCtx.litter = [64, 65].map(y => {
+    set(2, y, 0, 'cobblestone')
+    return { x: 2, y, z: 0, dim: 'overworld', name: 'cobblestone', t: 1 }
+  })
+  set(-2, 66, 0, 'cobbled_deepslate')
+  set(-2, 64, 3, 'cobblestone')
+  order('tidy 5')
+  for (let i = 0; i < 10 && !bot._tickerCtx.paused; i++) await ticker.tick()
+  assert.deepEqual(dug, ['(-2, 66, 0)', '(2, 65, 0)', '(2, 64, 0)'])
+  assert.match(chats.at(-1), /tidy done/)
+})

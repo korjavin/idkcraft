@@ -1,0 +1,109 @@
+'use strict'
+
+const { test } = require('node:test')
+const assert = require('node:assert/strict')
+const Vec3 = require('vec3')
+const { fills, bumps, safeBump } = require('../src/behaviours/tidy-ground')
+const patch = require('../src/behaviours/patch')
+
+function fixture(grade = () => 63) {
+  const area = { minX: -6, maxX: 6, minZ: -6, maxZ: 6, minY: 64, maxY: 88, dimension: 'overworld' }
+  const blocks = new Map()
+  const set = (p, name) => blocks.set(String(p), name)
+  const bot = {
+    game: { dimension: 'overworld' }, entity: { position: new Vec3(0, 64, 5) },
+    inventory: { items: () => [{ name: 'dirt', count: 10 }] }, players: {}, entities: {},
+    pathfinder: { goal: null }, chat() {},
+    blockAt(position) {
+      const { x, y, z } = position
+      const name = blocks.get(String(position)) ?? (y <= grade(x, z) ? 'stone' : 'air')
+      if (name === 'unknown') return null
+      return { position, name, boundingBox: name === 'air' ? 'empty' : 'block' }
+    },
+    async equip(item) { this.heldItem = item },
+    async placeBlock(ref, face, { canPlace }) { if (canPlace()) set(ref.position.plus(face), 'dirt') },
+  }
+  const hole = (x, z, depth) => {
+    const p = new Vec3(x, grade(x, z), z)
+    for (let i = 0; i < depth; i++) set(p.offset(0, -i, 0), 'air')
+    return p
+  }
+  return { bot, area, hole, set }
+}
+
+test('tidy adapts to two local rims and covers only the top of a deep opening', () => {
+  const { bot, area, hole } = fixture(x => x < 0 ? 61 : 65)
+  const low = hole(-3, 0, 2)
+  const high = [hole(2, 0, 12), hole(3, 0, 12), hole(2, 1, 12), hole(3, 1, 12)]
+  const jobs = fills(bot, {}, area)
+  assert.deepEqual(jobs.map(j => j.area.minY), [66, 62])
+  assert.deepEqual(jobs[0].approved, new Set(high.map(String)))
+  assert.ok(jobs[0].targets.every(p => jobs[0].covers.has(p)))
+  assert.deepEqual(jobs[1].targets, [low.offset(0, -1, 0), low])
+})
+
+test('tidy jobs run through patch with bottom-up shallow repairs and single-layer deep caps', async () => {
+  const { bot, area, hole } = fixture()
+  const shallow = hole(-2, 4, 2)
+  const deep = hole(2, 4, 10)
+  const [job] = fills(bot, {}, area)
+  const ctx = { patch: job }
+  for (let i = 0; i < 3; i++) {
+    assert.ok(job.safeGround(bot, ctx, job.targets[i]))
+    await patch.tick(bot, ctx)
+    if (i === 0) ctx.placedByBot = new Set(['-2,62,4'])
+  }
+  assert.equal(ctx.patch, null)
+  assert.equal(job.placed, 3)
+  assert.equal(bot.blockAt(shallow.offset(0, -1, 0)).name, 'dirt')
+  assert.equal(bot.blockAt(deep.offset(0, -1, 0)).name, 'air')
+})
+
+test('tidy rejects blocked, wet, occupied or undercut pits throughout the group', () => {
+  for (const hazard of ['water', 'unknown', 'oak_log', 'wheat', 'oak_planks', 'chest', 'creature', 'tunnel', 'rim']) {
+    const { bot, area, hole, set } = fixture()
+    hole(0, 0, 6)
+    const p = hole(1, 0, 6)
+    const [job] = fills(bot, {}, area)
+    if (hazard === 'creature') bot.entities.mob = { position: p.offset(0.5, -4, 0.5) }
+    else if (hazard === 'tunnel') set(p.offset(1, -3, 0), 'air')
+    else if (hazard === 'rim') set(p.offset(1, 0, 0), 'cobblestone')
+    else set(p.offset(0, 2, 0), hazard)
+    assert.equal(job.safeGround(bot, {}, job.targets[0]), false, hazard)
+    assert.deepEqual(fills(bot, {}, area), [], hazard)
+  }
+})
+
+test('tidy excludes shallow side openings, edge pits, excessive depths and reserved footprints', () => {
+  const { bot, area, hole, set } = fixture()
+  hole(6, 0, 1)
+  hole(-4, 0, 17)
+  const p = hole(0, 0, 2)
+  set(p.offset(1, -1, 0), 'air')
+  assert.deepEqual(fills(bot, {}, area), [])
+  set(p.offset(1, -1, 0), 'stone')
+  assert.deepEqual(fills(bot, { farmBuild: { site: p } }, area), [])
+  assert.deepEqual(fills(bot, { castle: { site: p, blueprintVersion: 3 } }, area), [])
+  bot.game.dimension = 'the_nether'
+  assert.deepEqual(fills(bot, {}, area), [])
+})
+
+test('only isolated one-high natural dirt and grass bumps are safe, with a fresh check', () => {
+  const { bot, area, set } = fixture()
+  const p = new Vec3(0, 64, 0)
+  for (const name of ['dirt', 'grass_block']) {
+    set(p, name)
+    assert.deepEqual(bumps(bot, {}, area), [p])
+  }
+  assert.equal(safeBump(bot, { placedByBot: new Set(['0,64,0']) }, p, area), false)
+  bot.players.Owner = { entity: { position: p.offset(0.5, 1, 0.5) } }
+  assert.equal(safeBump(bot, {}, p, area), false)
+  delete bot.players.Owner
+  for (const name of ['dirt', 'farmland', 'oak_log', 'water', 'chest', 'unknown']) {
+    set(p.offset(1, 0, 1), name)
+    assert.equal(safeBump(bot, {}, p, area), false, name)
+  }
+  set(p.offset(1, 0, 1), 'air')
+  set(p.offset(0, 1, 0), 'oak_sapling')
+  assert.equal(safeBump(bot, {}, p, area), false)
+})

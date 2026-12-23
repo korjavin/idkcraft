@@ -192,14 +192,14 @@ function snapshot(bot) {
 // listener retains no job and invalidates replacements even while stopped.
 const confirmed = new WeakMap()
 
-function prepare(bot, center, radius, unloaded = false) {
+function prepare(bot, center, radius, unloaded = false, tidy = null) {
   const wood = Object.values(bot.registry.blocksByName).filter(b => WOOD.test(b.name)).map(b => b.id)
-  if (!wood.length) return 'no trees found in that area'
-  const bounds = { minX: center.x - radius, maxX: center.x + radius, minZ: center.z - radius, maxZ: center.z + radius,
+  if (!tidy && !wood.length) return 'no trees found in that area'
+  const bounds = tidy?.area || { minX: center.x - radius, maxX: center.x + radius, minZ: center.z - radius, maxZ: center.z + radius,
     minY: center.y - 12, maxY: center.y + 32 }
   // Keep the immediate answer for small, loaded orders. Larger or unloaded
   // clearings may span chunks not sent to the bot until it walks closer.
-  const survey = radius > LOCAL_RADIUS || unloaded ? surveyChunks(bounds) : []
+  const survey = !tidy && (radius > LOCAL_RADIUS || unloaded) ? surveyChunks(bounds) : []
   const supports = new Map()
   for (const [id, entry] of confirmed.get(bot) || []) {
     const { pos, dimension, column } = entry
@@ -207,16 +207,16 @@ function prepare(bot, center, radius, unloaded = false) {
       confirmed.get(bot).delete(id)
       continue
     }
-    if (Math.abs(pos.x - center.x) <= radius && Math.abs(pos.z - center.z) <= radius) {
+    if ((!tidy || (pos.y >= bounds.minY && pos.y <= bounds.maxY)) && Math.abs(pos.x - center.x) <= radius && Math.abs(pos.z - center.z) <= radius) {
       supports.set(id, { ...entry, tries: 0, waits: 0, until: null, retired: false })
     }
   }
-  const logs = survey.length ? [] : targets(bot, wood, center, 48, bounds, bounds, { supports }, bot._tickerCtx)
-  if (!survey.length && !logs.length && !supports.size) return 'no trees found in that area'
-  const storage = storageChests(bot, center, 32, 32)
+  const logs = tidy ? tidy.targets.slice() : survey.length ? [] : targets(bot, wood, center, 48, bounds, bounds, { supports }, bot._tickerCtx)
+  if (!tidy && !survey.length && !logs.length && !supports.size) return 'no trees found in that area'
+  const storage = tidy ? [] : storageChests(bot, center, 32, 32)
   const base = snapshot(bot)
-  console.log(`deforest start r=${radius} logs=${logs.length} chunks=${survey.length}`)
-  return { logs, survey, supports, logTypes: wood, unseen: 0, storage, base, wood: new Set(), cut: 0, stored: 0, used: 0, missed: 0, batch: 0, chestIndex: 0,
+  console.log(`${tidy ? 'tidy' : 'deforest'} start r=${radius} logs=${logs.length} chunks=${survey.length}`)
+  return { tidy, logs, survey, supports, logTypes: wood, unseen: 0, storage, base, wood: new Set(), cut: 0, stored: 0, used: 0, missed: 0, batch: 0, chestIndex: 0,
     bounds, center, radius, members: new Set(logs.map(t => key(t.pos))), felled: [], deferred: [], pass: 1, passCut: 0, emptyPasses: 0,
     leaves: 0, errs: {}, debris: [], scaffold: [], scaffoldSets: [], surveyed: new Set() }
 }
@@ -402,6 +402,7 @@ function finish(bot, ctx, job, now) {
   const unverified = bot.supportsNativePlacement === false && job.walk
   if (supports) console.log('deforest supports left at ' + [...job.supports.keys()].join(' '))
   cancel(bot, ctx)
+  if (job.tidy) return job.tidy.afterCuts(job, supports)
   const left = [...job.logs, ...job.deferred, ...(job.left || [])]
   const remaining = left.length
   const used = job.used ? `, used ${job.used} planks for storage` : ''
@@ -955,6 +956,7 @@ function pitExit(bot, ctx, job, feet, now) {
       job.walk?.key !== ctx.lastGoalKey || now - job.walk.at < PIT_GRACE_MS || job.pitTried?.equals(feet)) return false
   const { minX, maxX, minZ, maxZ } = job.bounds
   const inside = p => p.x >= minX && p.x <= maxX && p.z >= minZ && p.z <= maxZ
+  if (job.tidy && (feet.y < job.bounds.minY || feet.y >= job.bounds.maxY)) return false
   if (!inside(feet) || !solidBelow(bot, feet) || litter.planned(ctx, feet, 'dirt') ||
       castle.anyCastle(ctx, c => castle.yardRing(c, feet)) ||
       !bot.inventory.items().some(i => /^(dirt|cobblestone)$|_planks$/.test(i.name))) return false
@@ -994,6 +996,11 @@ function tick(bot, ctx, now) {
   const job = ctx.deforest
   if (!job || ctx.deforestFlight || ctx.digInFlight || ctx.craftInFlight || ctx.gearInFlight ||
       ctx.equipInFlight || ctx.stockpileInFlight || ctx.reclaimInFlight || bot.currentWindow) return
+  if (job.tidy && job.bounds.dimension !== bot.game.dimension) {
+    cancel(bot, ctx)
+    say(bot, 'tidy stopped — dimension changed')
+    return
+  }
   job.paused = false
   watchSupports(bot, ctx, job)
   if (job.finishing) { finish(bot, ctx, job, now); return }
@@ -1026,18 +1033,25 @@ function tick(bot, ctx, now) {
   // An order accepted while the old job's action was in flight: count the
   // starting stock only once that action has landed.
   if (!job.ticked) { job.ticked = true; job.base = snapshot(bot) }
+  // Local tidy borrows the approach and scaffold ladder only. Never
+  // survey more trees, bank wood, or trim adjacent living foliage.
+  if (job.tidy) {
+    if (!job.logs.length) return finish(bot, ctx, job, now)
+    job.target ??= job.logs[0]
+  }
   if (job.pickup && !dropTick(bot, ctx, job, now, climbing)) return
   if (job.room) { capacityTick(bot, ctx, job, now); return }
   if ((!climbing && job.batch >= BATCH_LOGS) || (!job.logs.length && !job.survey.length) || (job.batch && bot.inventory.emptySlotCount() < 2)) {
     bankTick(bot, ctx, job, now)
     return
   }
-  if (!job.noStorage && bot.inventory.emptySlotCount() < 2) { capacityTick(bot, ctx, job, now); return }
+  if (!job.tidy && !job.noStorage && bot.inventory.emptySlotCount() < 2) { capacityTick(bot, ctx, job, now); return }
   if (!job.logs.length) { surveyTick(bot, ctx, job, now); return }
   if (now - (job.progressAt ??= now) >= PROGRESS_MS) {
     job.progressAt = now
     reportSupports(job)
-    say(bot, `deforest: ${job.cut}/${job.cut + job.logs.length + job.deferred.length} logs`)
+    if (job.tidy) say(bot, `tidy: removed ${job.cut}, checking ${job.logs.length} more`)
+    else say(bot, `deforest: ${job.cut}/${job.cut + job.logs.length + job.deferred.length} logs`)
   }
   // Check between trees/cuts, never interrupt a climb or a live log walk.
   if (!job.target && last && !climbing && !job.supports.has(key(feet.offset(0, -1, 0))) &&
@@ -1055,8 +1069,9 @@ function tick(bot, ctx, now) {
   }
   const block = bot.blockAt(pos)
   if (block && block.name !== name) { advance(); return }
-  if (block && (isOwnPlaced(ctx, block) || !member(bot, job, block))) { advance(); return }
+  if (!job.tidy && block && (isOwnPlaced(ctx, block) || !member(bot, job, block))) { advance(); return }
   const deny = block && logDeny(bot, ctx, job, block)
+  if (job.tidy && (deny || !block)) { advance(); return }
   if (job.noStorage && (bot.inventory.selectedItem || !fits(bot, name))) {
     job.full = true
     finish(bot, ctx, job, now)
@@ -1080,9 +1095,11 @@ function tick(bot, ctx, now) {
       if (after && after.name !== name) {
         job.cut++
         job.passCut++
-        job.felled.push(pos)
+        if (!job.tidy || t.kind === 'tree') job.felled.push(pos)
+        else if (t.kind !== 'dry') job.debris.push({ name, pos })
         logLine(t, t.rung || 'a', 'cut')
         if (job.reachAt) job.reachResult = 'ok'
+        if (job.tidy) { advance(); return }
         job.pickup = { name, pos, before, until: Date.now() + PICKUP_MS }
         advance()
         if (!job.logs.some(t => t.pos.x === pos.x && t.pos.z === pos.z && t.pos.y > pos.y)) {
@@ -1111,6 +1128,7 @@ function member(bot, job, block) {
 // denyReason's woody rule reads isTreeLog; a flood-filled branch log is a
 // tree member, so only real structure protection (castle, farm, house) stays.
 function logDeny(bot, ctx, job, block) {
+  if (job.tidy) return job.tidy.safe(bot, ctx, job.target, job.bounds) ? null : 'protected'
   if (!block || isOwnPlaced(ctx, block) || !member(bot, job, block) ||
       (job.target?.detached && !detachedTip(bot, block))) return 'protected'
   const deny = denyReason(bot, block, ctx)
@@ -1167,6 +1185,7 @@ function ladder(bot, ctx, job, t, block, deny, now, advance) {
     return
   }
   if (rung === 'c') {
+    if (job.tidy) return nextRung(job, t, 'keep-leaves')
     const leaf = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]
       .map(([dx, dy, dz]) => bot.blockAt(pos.offset(dx, dy, dz)))
       .find(b => leafSafe(bot, ctx, job, b) && !t.leafTried?.has(key(b.position)))
@@ -1204,7 +1223,9 @@ function ladder(bot, ctx, job, t, block, deny, now, advance) {
       }
       for (let y = feet.y; y <= top + 1; y++) {
         const at = new Vec3(feet.x, y, feet.z)
-        if (bot.blockAt(at)?.name !== 'air' || occupied(bot, at)) {
+        const reserved = job.tidy && y < top && (y < job.bounds.minY || y > job.bounds.maxY ||
+          litter.planned(ctx, at, 'dirt') || castle.anyCastle(ctx, c => castle.yardRing(c, at)))
+        if (reserved || bot.blockAt(at)?.name !== 'air' || occupied(bot, at)) {
           nextRung(job, t, 'column-blocked')
           return
         }
@@ -1212,7 +1233,7 @@ function ladder(bot, ctx, job, t, block, deny, now, advance) {
       t.pillar = new goals.GoalBlock(feet.x, top, feet.z)
     }
     const planks = bot.inventory.items().some(i => i.name.endsWith('_planks') && i.count >= 2)
-    const log = !planks && !t.crafted && bot.inventory.items().find(i => WOOD.test(i.name) && plankRecipe(bot, i.name))
+    const log = !job.tidy && !planks && !t.crafted && bot.inventory.items().find(i => WOOD.test(i.name) && plankRecipe(bot, i.name))
     if (log && !job.pillarGoal) {
       t.crafted = true
       clearGoal(bot, ctx)
@@ -1281,6 +1302,7 @@ function sweepDrops(bot, ctx, job, now, nearby = false, final = false) {
   const drops = Object.values(bot.entities || {}).filter(e => {
     const p = e.position
     if (!p || e.id == null || p.x < minX || p.x >= maxX + 1 || p.z < minZ || p.z >= maxZ + 1) return false
+    if (job.tidy && (p.y < job.bounds.minY - 4 || p.y > job.bounds.maxY + 1)) return false
     if (nearby && bot.entity.position.distanceTo(p) > 6) return false
     const name = e.getDroppedItem?.()?.name?.replace(/^minecraft:/, '') || ''
     const near = (q, r) => p.y <= q.y + 2 && p.y >= q.y - 40 && p.xzDistanceTo(q) <= r
