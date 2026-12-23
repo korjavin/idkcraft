@@ -508,6 +508,13 @@ it('a large dry moat requests a refill without spending the shelter reserve', qu
   castle.manualTidy(st, true)
   assert.equal(castle.menuFact(bot, ctx), 'stone-none')
   assert.equal(ctx.castleWord.repair, true)
+  ctx.step = 'castlefetch'
+  ctx.stepStatus = 'running'
+  ctx.castleFetch = { kind: 'stone' }
+  cells.set(key(SITE.x + 3, SITE.y - 1, SITE.z + 8), 'dirt')
+  ctx.castleLitter = null
+  assert.equal(castle.menuFact(bot, ctx), 'stone-none', 'walking past clutter keeps the supply trip')
+  assert.equal(castle.menuFact(bot, ctx, Date.now() + 61000), 'clear', 'expired refill releases the sweep')
   bot.inventory.items = () => [{ name: 'dirt', count: 16 }]
   assert.equal(castle.menuFact(bot, ctx), 'clear')
 }))
