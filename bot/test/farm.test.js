@@ -219,6 +219,25 @@ describe('farm legs', () => {
     assert.ok(!String(ctx.stepStatus).startsWith('failed:'))
   })
 
+  it('autonomous harvest restores the first crop before digging its neighbour', async () => {
+    const bot = mockBot({
+      cells: {
+        '1,64,0': { name: 'wheat', props: { age: 7 } },
+        '1,63,0': 'farmland',
+        '2,64,0': { name: 'wheat', props: { age: 7 } },
+        '2,63,0': 'farmland',
+      },
+      items: [{ name: 'wheat_seeds', count: 4 }, { name: 'carrot', count: 1 }],
+    })
+    const ctx = ctxOf()
+    for (let t = 0; t < 8; t++) {
+      await farm(bot, ctx)
+      if (bot.ops.dig.length === 2) assert.equal(bot.world.get('1,64,0').props?.age, 0)
+    }
+    assert.deepEqual(bot.ops.dig, ['wheat', 'wheat'])
+    assert.equal(bot.world.get('2,64,0').props?.age, 0)
+  })
+
   it('harvests only mature wheat', async () => {
     const bot = mockBot({
       cells: {
