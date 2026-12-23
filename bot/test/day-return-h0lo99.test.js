@@ -236,6 +236,14 @@ test('a live castle approach continues above distant covered endermen', async t 
   assert.notEqual((await goal.decide(bot, ctx)).action, 'gohome')
 })
 
+test('a distant covered skeleton alongside the two cave endermen does not reset a castle walk', async t => {
+  const { bot, ctx } = fenceWalk(t)
+  bot.entities.c = { name: 'skeleton', position: new Vec3(33, 60, -1) }
+  assert.notEqual((await goal.decide(bot, ctx)).action, 'gohome')
+  bot.entities.c.position.z = 10
+  assert.equal((await goal.decide(bot, ctx)).action, 'gohome')
+})
+
 for (const why of ['unseen floor', 'other goal', 'mixed group', 'hurt', 'close', 'exposed']) {
   test('castle still retreats with ' + why, async t => {
     const { bot, ctx } = fenceWalk(t)

@@ -764,8 +764,11 @@ function needsClimb(bot) {
 }
 // The far castle wall can be 32 blocks from the home corner. A pair
 // of endermen in a covered cave below it must not restart the same walk.
-function coveredCastleEnderman(bot, ctx, e, distance) {
-  if (e.name !== 'enderman' || ctx.step !== 'castle' || ctx.stepStatus !== 'running' ||
+function coveredCastleThreat(bot, ctx, e, distance) {
+  // A distant skeleton beneath the yard can accompany the cave
+  // endermen. Keep the whole close band and all visible threats.
+  const below = e.name === 'skeleton' && distance > 10 && bot.entity.position.y - e.position.y >= 4
+  if ((!below && e.name !== 'enderman') || ctx.step !== 'castle' || ctx.stepStatus !== 'running' ||
       !ctx.castleGoal || bot.pathfinder?.goal !== ctx.castleGoal || !ctx.castle?.site) return false
   try {
     return require('./castle').onSite(ctx.castle, bot.entity.position) && coveredDayThreat(bot, ctx, e, distance)
@@ -791,7 +794,7 @@ function threatNear(bot, range = 10, count = 1, farmCtx = null) {
       if (!(typeof d === 'number' && d <= range)) continue
       // Keep the original threshold for mixed groups, even if a visible
       // attacker comes after several underground mobs in entity order.
-      if (allHidden && !hiddenFarmThreat(bot, farmCtx, e, d) && !coveredCastleEnderman(bot, farmCtx, e, d)) allHidden = false
+      if (allHidden && !hiddenFarmThreat(bot, farmCtx, e, d) && !coveredCastleThreat(bot, farmCtx, e, d)) allHidden = false
       if (--count <= 0 && !allHidden) return true
     }
     return false
