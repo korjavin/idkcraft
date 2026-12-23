@@ -1009,6 +1009,11 @@ function chestTick(bot, ctx, f, d) {
   flight(ctx, async () => {
     const dr = await drawChest(bot, ctx, d, at, need0)
     if (ctx.castleFetch !== f || gen !== stepGen(ctx) || ctx.castle !== project) return
+    if (dr.dirt) {
+      snapshotChest(ctx, k, dr.counts)
+      console.log(`castlefetch lining: drew dirt x${dr.dirt} at ${k}`)
+      return
+    }
     const left = dr.left
     if (d.kind === 'stone' && dr.why === 'pack-full' && left === need0 && ordinaryStorageWork(ctx)) {
       f.chestPackFull = { gen, project }
@@ -1212,6 +1217,17 @@ function accessibleSupplyChest(bot, at) {
   return CHEST_BLOCKS.includes(block?.name) && (block.name === 'barrel' || bot.blockAt(at.offset(0, 1, 0))?.boundingBox === 'empty') ? block : null
 }
 
+// Only manual canal maintenance can substitute dirt from site storage.
+// Never credit it as stone or use it for the structure itself.
+function liningLoad(ctx, kind, at) {
+  const cw = ctx?.castleWord
+  if (process.env.BOT_BODY !== 'baritone' || kind !== 'stone' || cw?.kind !== kind || !cw.repair ||
+      !Number.isInteger(cw.lining) || cw.lining <= 0 || !ctx.work || ctx.paused || ctx.step !== 'castlefetch' ||
+      ctx.castleFetch?.prepSupply || !castleMod.manualActive(ctx.castle, Date.now()) ||
+      !blueprint.onSite(ctx.castle, at, 0)) return 0
+  return Math.min(cw.lining, 64)
+}
+
 function pickChest(bot, ctx, f, kind) {
   const skipUnverified = kind === 'stone' && stoneChestsBarren(ctx)
   const checkRemembered = process.env.BOT_BODY === 'baritone' && !f.prepSupply
@@ -1239,8 +1255,10 @@ function pickChest(bot, ctx, f, kind) {
     for (const c of extra) {
       // y7lp.3: a snapshot without the kind is no source (the draw re-reads live)
       // a stale empty snapshot falls back to the live read (a restocked chest counts again)
-      if (c && c.contents && Number.isFinite(c.at) && Date.now() - c.at < CHEST_DRY_MS && !kindHeld(bot, kind, presentNames(c.contents))) continue
+      if (c && c.contents && Number.isFinite(c.at) && Date.now() - c.at < CHEST_DRY_MS && !kindHeld(bot, kind, presentNames(c.contents)) &&
+          !(c.contents.dirt > 0 && liningLoad(ctx, kind, c))) continue
       if (banks && c && typeof c.x === 'number') cands.push({ at: new Vec3(c.x, c.y, c.z), bank: true, mem: true,
+        soil: c.contents?.dirt > 0 && Number.isFinite(c.at) && now - c.at < CHEST_DRY_MS,
         stockedAt: c.contents && now - c.at < CHEST_DRY_MS && kindHeld(bot, kind, presentNames(c.contents)) ? c.at : null })
     }
   } catch (_) { /* remembered sightings best-effort */ }
@@ -1253,14 +1271,15 @@ function pickChest(bot, ctx, f, kind) {
     // (TTL), so the next leg falls through to craft/charcoal, not the same wall.
     if (!near(bot, c.at, CHEST_REACH) && unreachable.near(ctx, c.at, now)) continue
     const observed = freshChestState(ctx, k)
-    const stocked = observed ? kindHeld(bot, kind, presentNames(observed.counts)) : c.stockedAt !== null && c.stockedAt !== undefined
+    const soil = !f.prepSupply && (observed ? observed.counts?.dirt > 0 : c.soil) && liningLoad(ctx, kind, c.at)
+    const stocked = soil || (observed ? kindHeld(bot, kind, presentNames(observed.counts)) : c.stockedAt !== null && c.stockedAt !== undefined)
     if (skipUnverified && !stocked) continue
     if (f.prepSupply) {
       if (!stocked) continue
       if (f.stockRoute ? !near(bot, c.at, 12) || !accessibleSupplyChest(bot, c.at) : !directSupplyChest(bot, c.at)) continue
     }
-    if ((c.bank || f.prepSupply) && typeof dry[`${kind}@${k}`] === 'number' && now - dry[`${kind}@${k}`] < CHEST_DRY_MS) continue
-    if ((c.bank || f.prepSupply) && now - ((ctx.castleChestBarren || {})[`${kind}@${k}`] || -Infinity) < CHEST_BARREN_MS) continue
+    if (!soil && (c.bank || f.prepSupply) && typeof dry[`${kind}@${k}`] === 'number' && now - dry[`${kind}@${k}`] < CHEST_DRY_MS) continue
+    if (!soil && (c.bank || f.prepSupply) && now - ((ctx.castleChestBarren || {})[`${kind}@${k}`] || -Infinity) < CHEST_BARREN_MS) continue
     // qwyl: a fresh snapshot answers without a walk — a kind the chest does
     // not hold is skipped like a dry mark (no re-walk within the window).
     if (c.bank) {
@@ -1344,6 +1363,9 @@ async function swordFund(bot, drawFrom, seen) {
 // item first, then its raw stock). Returns the need left (> 0: short) plus
 // the last full post-draw window contents (null when never opened).
 async function drawChest(bot, ctx, d, at, need) {
+  const project = ctx?.castle
+  const gen = stepGen(ctx)
+  const initial = need
   let fund = 0 // stairs table-fund items drawn (not the need — chestTick's bank log/dry-mark read it)
   let seen = null // last full post-draw contents at `at`: the chestTick snapshot source (qwyl, zero extra opens)
   let why = null
@@ -1468,6 +1490,16 @@ async function drawChest(bot, ctx, d, at, need) {
     }
   }
   if (why && d.kind === 'stone') return { left: need, fund, counts: seen, why }
+  if (!why && need === initial && seen?.dirt > 0 && project === ctx?.castle && gen === stepGen(ctx)) {
+    const load = liningLoad(ctx, d.kind, at)
+    if (load) {
+      const have = () => countItems(bot, n => n === 'dirt')
+      const before = have()
+      const draw = await drawFrom(['dirt'], load)
+      const dirt = Math.min(draw?.got || 0, have() - before)
+      if (dirt > 0) return { left: need, fund, counts: seen, dirt }
+    }
+  }
   const materialFailure = why
   if (seen) await swordFund(bot, drawFrom, seen) // zero extra opens unless the chest holds a fund item
   // owner 2026-11-13 forest: a wood-starved castle takes saplings from any chest it opens (reforest plants them by the site)

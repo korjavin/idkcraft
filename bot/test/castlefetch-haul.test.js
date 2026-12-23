@@ -31,3 +31,51 @@ it('v2 draw tops stone and planks up to the keep; v1 does not', async () => {
     if (body === undefined) delete process.env.BOT_BODY; else process.env.BOT_BODY = body
   }
 })
+
+for (const mode of ['lining', 'ordinary', 'cancel', 'outside', 'prep', 'no increase']) {
+  it('banked soil for the dry canal — ' + mode, async t => {
+    const old = process.env.BOT_BODY
+    process.env.BOT_BODY = 'baritone'
+    t.after(() => { if (old === undefined) delete process.env.BOT_BODY; else process.env.BOT_BODY = old })
+    const st = { site: { x: 8, y: 65, z: -12 }, rot: 2, blueprintVersion: 3, phase: 'complete' }
+    const ctx = { castle: st, work: true, step: 'castlefetch', castleFetch: { kind: 'stone' },
+      castleWord: { kind: 'stone', repair: true, lining: 159 } }
+    const castle = require('../src/behaviours/castle')
+    castle.manualTidy(st, true)
+    if (mode === 'ordinary') delete ctx.castleWord.lining
+    if (mode === 'prep') ctx.castleFetch.prepSupply = {}
+    let dirt = 8, requests = 0
+    const bot = { inventory: { items: () => [{ name: 'dirt', count: dirt }] }, registry: { itemsByName: {} } }
+    t.mock.method(stockpile, 'withdrawAnyFromChest', async (_b, _ctx, names, n) => {
+      if (mode === 'cancel') castle.manualTidy(st, false)
+      if (!names.includes('dirt')) return { got: 0, counts: { dirt: 348 } }
+      requests++
+      assert.equal(n, 64)
+      if (mode !== 'no increase') dirt += n
+      return { got: n, counts: { dirt: 348 - n } }
+    })
+    const at = { x: mode === 'outside' ? 68 : 16, y: 65, z: -2 }
+    const r = await castlefetch.drawChest(bot, ctx, { kind: 'stone', short: 63 }, at, 166)
+    assert.equal(r.left, 166)
+    assert.equal(requests, ['lining', 'no increase'].includes(mode) ? 1 : 0)
+    assert.equal(r.dirt || 0, mode === 'lining' ? 64 : 0)
+  })
+}
+
+it('a shared soil sighting survives empty stone searches until a local read contradicts it', t => {
+  const old = process.env.BOT_BODY
+  process.env.BOT_BODY = 'baritone'
+  t.after(() => { if (old === undefined) delete process.env.BOT_BODY; else process.env.BOT_BODY = old })
+  const Vec3 = require('vec3')
+  const st = { site: { x: 8, y: 65, z: -12 }, rot: 2, blueprintVersion: 3, phase: 'complete' }
+  const f = { kind: 'stone' }
+  const ctx = { castle: st, work: true, step: 'castlefetch', castleFetch: f,
+    castleStoneBarren: { n: 2, at: Date.now() }, castleWord: { kind: 'stone', repair: true, lining: 159 } }
+  require('../src/behaviours/castle').manualTidy(st, true)
+  const bot = { entity: { position: new Vec3(17, 65, -2) }, blockAt: () => ({ name: 'chest' }),
+    inventory: { items: () => [] }, registry: { itemsByName: {} } }
+  t.mock.method(stockpile, 'nearbyChestsAll', () => [{ x: 16, y: 65, z: -2, at: Date.now(), contents: { dirt: 348 } }])
+  assert.equal(castlefetch.pickChest(bot, ctx, f, 'stone')?.k, '16,65,-2')
+  ctx.castleChestState = { '16,65,-2': { ts: Date.now(), counts: {} } }
+  assert.equal(castlefetch.pickChest(bot, ctx, { kind: 'stone' }, 'stone'), null)
+})

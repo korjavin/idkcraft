@@ -4070,7 +4070,7 @@ function menuWord(bot, ctx, now, measure) {
       if (gaps >= 8 && visit) {
         visit.liningUntil ??= now + 60000
         if (now < visit.liningUntil) {
-          ctx.castleWord = { kind: 'stone', left: Math.max(gaps, BATCH), repair: true }
+          ctx.castleWord = { kind: 'stone', left: Math.max(gaps, BATCH), repair: true, lining: gaps }
           return stockWord(bot, 'stone', ctx.castleWord.left, ctx)
         }
       }
@@ -7586,6 +7586,7 @@ module.exports.entrance = entrance
 module.exports.SITE_WALK_DIST = SITE_WALK_DIST
 module.exports.siteLoaded = siteLoaded
 module.exports.manualTidy = manualTidy
+module.exports.manualActive = manualActive
 module.exports.tidyDue = tidyDue
 module.exports.nearSite = nearSite
 module.exports.coveredRepair = coveredRepair
