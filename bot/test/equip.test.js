@@ -2896,6 +2896,17 @@ describe('equip v2 mine branch (idkcraft-neuc.53)', () => {
     assert.equal(ctx.stepStatus, 'done')
   })
 
+  it('walks to stored scaffold stone before starting a mine', () => {
+    const bot = mockBot({ items: KIT, ids: IDS, recipes: {} })
+    bot.openChest = async () => {}
+    bot.mine = () => assert.fail('should try the chest first')
+    const ctx = freshCtx()
+    ctx.chests = [{ x: 7, y: 64, z: 0, at: Date.now(), contents: { granite: 32 } }]
+    equip(bot, ctx, null, {})
+    assert.equal(bot.calls.goals.at(-1)?.x, 7)
+    bot.restoreError()
+  })
+
   it('one bot.mine call for the shortfall, no bot.dig', async () => {
     const bot = mockBot({ items: [...KIT, { name: 'dirt', count: 10 }], ids: IDS, recipes: {} })
     const mines = []

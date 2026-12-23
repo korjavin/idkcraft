@@ -755,10 +755,11 @@ describe('farm crop cycle and building blocks (qphv.2)', () => {
     await quiet(async () => { for (let t = 0; t < 10 && r !== 'done'; t++) { r = acquire(bot, ctx, 'sugar_cane', 3); await tick() } })
     assert.equal(r, 'done')
     assert.equal(items[0].count, 3)
-    // A bigger need for the same item: the already-read chest is not reopened, acquire goes on.
+    // A bigger need takes the remaining two, then falls through without reopening the empty chest.
     r = null
     await quiet(async () => { for (let t = 0; t < 10; t++) { r = acquire(bot, ctx, 'sugar_cane', 10); await tick() } })
-    assert.equal(opens, 1)
+    assert.equal(opens, 2)
+    assert.equal(items.reduce((sum, i) => sum + i.count, 0), 5)
     assert.notEqual(r, 'done')
   })
 

@@ -454,7 +454,7 @@ const FARM_CHEST_RADIUS = 8
 // A stored hoe of any tier is useful. Keep those names out of recipe gaps.
 const HOES = Object.keys(S.DEFAULT_REG.itemsByName).filter(n => n.endsWith('_hoe'))
 const BUILD_CHEST_RETRY_MS = 60000
-function fromChest(bot, ctx, names, n, { construction = false, singleVariant = false, localFarm = false, farmHoe = false } = {}) {
+function fromChest(bot, ctx, names, n, { construction = false, singleVariant = false, localFarm = false, farmHoe = false, radius = BUILD_CHEST_RADIUS, anchor } = {}) {
   const inPack = () => {
     const counts = names.map(i => have(bot, i))
     return singleVariant ? Math.max(0, ...counts) : counts.reduce((t, v) => t + v, 0)
@@ -462,17 +462,13 @@ function fromChest(bot, ctx, names, n, { construction = false, singleVariant = f
   const held = inPack()
   if (held >= n) return 'done'
   const a = ctx.acquire || (ctx.acquire = {})
-  const key = (farmHoe ? 'farm-hoe:' : construction ? 'build:' : '') + names.join(',') // construction keeps its own wide scan
+  const key = (farmHoe ? 'farm-hoe:' : construction ? 'build:' : '') + names.join(',') + ':' + radius
   // Keep each ingredient's chest search while its parent is replanned (any step).
   const searches = a.buildChests || (a.buildChests = new Map())
   let c = searches.get(key)
   if (!c || (c.exhaustedAt != null && Date.now() - c.exhaustedAt >= BUILD_CHEST_RETRY_MS)) {
-    c = { seen: [], pos: null, at: Date.now() }
+    c = { seen: [], pos: null }
     searches.set(key, c)
-    if (construction && (!a.buildChestScanAt || c.at - a.buildChestScanAt >= BUILD_CHEST_RETRY_MS)) {
-      require('./chestsearch').scanWide(bot, ctx, BUILD_CHEST_RADIUS)
-      a.buildChestScanAt = c.at
-    }
   }
   if (c.busy) return 'running'
   const stock = require('./stockpile')
@@ -483,7 +479,7 @@ function fromChest(bot, ctx, names, n, { construction = false, singleVariant = f
     // snapshot. Only an unknown sighting borrows another bot's read.
     const hope = stock.chestHope(ctx, pos, wants)
     return hope === 2 || (hope === 1 && stock.chestHope({ chests: ctx.peerChests }, pos, wants) === 2)
-  } : undefined
+  } : anchor ? pos => require('../supply-chests').distance(anchor, pos) <= radius : undefined
   if (c.pos && chestAllowed && !chestAllowed(c.pos)) {
     if (c.goal && bot.pathfinder?.goal === c.goal) clearGoal(bot, ctx)
     c.pos = c.goal = null
@@ -495,7 +491,7 @@ function fromChest(bot, ctx, names, n, { construction = false, singleVariant = f
     })
     let next = localFarm && pick(FARM_CHEST_RADIUS)
     if (!next && localFarm && craftFarmMaterial(bot, ctx, names, n - held, c) === 'running') return 'running'
-    if (!next && !c.pos) next = pick(BUILD_CHEST_RADIUS)
+    if (!next && !c.pos) next = pick(anchor ? radius * 2 : radius)
     if (!next && !c.pos) { c.exhaustedAt ??= Date.now(); return 'none' }
     if (next) {
       if (c.goal && bot.pathfinder?.goal === c.goal) clearGoal(bot, ctx)
