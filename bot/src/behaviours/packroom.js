@@ -272,7 +272,8 @@ function noteChestRead(bot, ctx, c, window, healthy) {
 // Withdraw up to count of name from the adopted chest (or the explicit
 // chest at `at` — the all-chests lookup). { got } — 0 when the chest is
 // gone, empty of name, or the inventory is full.
-async function withdrawFromChest(bot, ctx, name, count, at = null) {
+async function withdrawFromChest(bot, ctx, name, count, at = null, valid = null) {
+  const names = Array.isArray(name) ? name : [name]
   try {
     const res = await withChest(bot, ctx, async (window) => {
       const stacks = typeof window.containerItems === 'function' ? window.containerItems() : []
@@ -280,8 +281,8 @@ async function withdrawFromChest(bot, ctx, name, count, at = null) {
       let got = 0
       if (Array.isArray(stacks)) {
         for (const s of stacks) {
-          if (want <= 0) break
-          if (!s || s.name !== name) continue
+          if (want <= 0 || (valid && !valid())) break
+          if (!s || !names.includes(s.name)) continue
           const take = Math.min(typeof s.count === 'number' ? s.count : 1, want)
           if (take <= 0) continue
           await window.withdraw(s.type, s.metadata, take)
@@ -290,7 +291,7 @@ async function withdrawFromChest(bot, ctx, name, count, at = null) {
         }
       }
       return got
-    }, at)
+    }, at, valid)
     return { got: res && res.status === 'ok' ? res.value : 0 }
   } catch (_) {
     return { got: 0 }

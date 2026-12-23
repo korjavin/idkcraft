@@ -1250,7 +1250,7 @@ function pickChest(bot, ctx, f, kind) {
   // craft/gather stages below — the selection stays nearest-first.
   try {
     const extra = stockpileMod.nearbyChestsAll
-      ? stockpileMod.nearbyChestsAll(bot, ctx, [...tried], FAR_CHEST_RADIUS)
+      ? stockpileMod.nearbyChestsAll(bot, ctx, [...tried], FAR_CHEST_RADIUS, true)
       : stockpileMod.nearbyChests(bot, ctx, [...tried], FAR_CHEST_RADIUS)
     for (const c of extra) {
       // y7lp.3: a snapshot without the kind is no source (the draw re-reads live)
@@ -1286,16 +1286,12 @@ function pickChest(bot, ctx, f, kind) {
       if (observed && !stocked) continue
     }
     if (checkRemembered && c.mem && chestGoneAt(bot, c.at)) continue
-    const dist = bp ? Math.hypot(bp.x - c.at.x, bp.z - c.at.z) : 0
-    if (c.bank && (dist > require('./explore').TASK_SEARCH_RADIUS || (c.mem && dist > stockpileMod.NEARBY_CHEST_RADIUS))) {
+    const dist = bp ? require('../supply-chests').distance(bp, c.at) : 0
+    if (c.bank && dist > require('./explore').TASK_SEARCH_RADIUS) {
       if (dist <= FAR_CHEST_RADIUS && (!far || dist < far.dist)) far = { ...c, k, dist, far: dist > require('./explore').TASK_SEARCH_RADIUS }
       continue
     }
-    // y7lp.3: home/site/castle first, remembered chests only when none qualifies
-    // prod 2026-11-14: a castle bank is a site chest (<= SITE_CHEST_RADIUS of the site), never one 200 away
-    const site = ctx.castle && ctx.castle.site
-    const atSite = !c.bank || !site || Math.hypot(site.x - c.at.x, site.z - c.at.z) <= SITE_CHEST_RADIUS
-    if (!best || (atSite && !best.atSite) || (atSite === best.atSite && ((!c.mem && best.mem) || (!!c.mem === !!best.mem && dist < best.dist)))) best = { ...c, k, dist, atSite, stockedAt: observed?.ts ?? c.stockedAt }
+    if (!best || dist < best.dist) best = { ...c, k, dist, stockedAt: observed?.ts ?? c.stockedAt }
   }
   if (!best && !f.nearOnly) best = far // the ladder's far rung: after obtain (hop legs)
   if (best) tried.add(best.k)
@@ -1305,7 +1301,6 @@ function pickChest(bot, ctx, f, kind) {
 // A far bank trip (> TASK_SEARCH_RADIUS) hauls a full load: the castle's
 // remainder of the kind plus its reserve, capped by pack room (ROOM_KEEP
 // slots stay free so the stockpile pierce never fires on the draw).
-const SITE_CHEST_RADIUS = 48
 function farLoad(bot, ctx, kind, short, whole) {
   const cw = ctx && ctx.castleWord
   let left = cw && cw.kind === kind && typeof cw.left === 'number' ? cw.left : castleMod.BATCH

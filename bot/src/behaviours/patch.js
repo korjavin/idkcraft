@@ -184,7 +184,38 @@ async function tick(bot, ctx) {
     p = job.targets[job.next]
   }
   const dirt = bot.inventory.items().find(item => item.name === 'dirt')
-  if (!dirt) return finish('out of dirt')
+  if (!dirt) {
+    if (!bot.openChest) return finish('out of dirt')
+    job.seen ??= new Set()
+    if (!job.supply) {
+      const pick = require('../supply-chests').nearest(bot, ctx, name => name === 'dirt', 64, (_, k) => job.seen.has(k))
+      if (!pick) return finish('out of dirt')
+      job.supply = { ...pick, until: Date.now() + 30000 }
+      job.deadline = null
+    }
+    const { c, k, until } = job.supply
+    if (require('../supply-chests').distance(bot.entity.position, c) > 4 && Date.now() < until) {
+      claimBody(bot, ctx, 'work', { noEditWalk: true })
+      const key = 'patch-supply:' + k
+      if (ctx.lastGoalKey !== key || !bot.pathfinder.goal) {
+        job.goal = new goals.GoalNear(c.x, c.y, c.z, 2)
+        issueGoal(bot, ctx, job.goal, key, false)
+      }
+      return
+    }
+    clearGoal(bot, ctx)
+    job.seen.add(k)
+    job.supply = null
+    if (Date.now() >= until) return
+    const active = () => ctx.patch === job && bot.game.dimension === job.area.dimension
+    const need = Math.min(64, job.targets.length - job.next)
+    const { got } = await require('./packroom').withdrawFromChest(bot, ctx, 'dirt', need, c, active)
+    if (got && active()) {
+      job.seen.delete(k)
+      console.log(`patch supply chest=${k} dirt=${got}`)
+    }
+    return
+  }
   if (bot.entity.position.distanceTo(p.offset(0.5, 1, 0.5)) > 3) {
     job.deadline ??= Date.now() + 30000
     if (Date.now() > job.deadline) {

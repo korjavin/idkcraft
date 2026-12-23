@@ -354,13 +354,15 @@ describe("'bring me coal' with an empty home chest", () => {
 })
 
 describe('specific item chest walks', () => {
-  it('switches from an unknown chest to freshly confirmed carrot stock', () => {
+  it('checks the closest chest before moving to confirmed carrot stock', () => {
     const bot = mockBot()
     const ctx = { chests: [NEAR_CHEST, { x: 16, y: 64, z: 0 }] }
     const o = { kind: 'item', names: ['carrot'] }
     ctx.lastGoalKey = 'bring-chest:' + keyOf(NEAR_CHEST)
     assert.equal(bring.pickChest(bot, ctx, o).pos, NEAR_CHEST)
     Object.assign(ctx.chests[1], { at: Date.now(), contents: { carrot: 1 } })
+    assert.equal(bring.pickChest(bot, ctx, o).pos, NEAR_CHEST)
+    o.chestSeen.push(keyOf(NEAR_CHEST))
     assert.equal(bring.pickChest(bot, ctx, o).pos, ctx.chests[1])
   })
 

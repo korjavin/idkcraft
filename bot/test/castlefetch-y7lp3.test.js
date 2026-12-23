@@ -1,7 +1,7 @@
 'use strict'
 
 // idkcraft-y7lp.3: castlefetch draws castle kinds from ANY remembered chest
-// whose snapshot holds the kind (nearest in radius), after home/site/castle;
+// whose snapshot holds the kind (nearest in radius), alongside home/site/castle;
 // a short or unreachable chest is dry-marked (CHEST_DRY_MS) so a stale
 // snapshot never loops, and fetchStockOf counts the snapshots.
 
@@ -51,10 +51,12 @@ describe('castlefetch any chest (y7lp.3)', () => {
     assert.equal(fetch.pickChest(bot, { castle: castle(), chests: [near] }, {}, 'stone'), null)
   })
 
-  it('home/site chests still come first', () => {
+  it('a closer stocked chest beats the site chest, which stays available next', () => {
     const site = { x: SITE.x + 20, y: 64, z: SITE.z }
     const ctx = { castle: { ...castle(), siteChest: site }, chests: [stone] }
-    assert.deepEqual(at(fetch.pickChest(bot, ctx, {}, 'stone')), [site.x, site.y, site.z])
+    const leg = {}
+    assert.deepEqual(at(fetch.pickChest(bot, ctx, leg, 'stone')), [stone.x, stone.y, stone.z])
+    assert.deepEqual(at(fetch.pickChest(bot, ctx, leg, 'stone')), [site.x, site.y, site.z])
   })
 
   it('fetchStockOf counts remembered snapshots, not the site chest twice', () => {

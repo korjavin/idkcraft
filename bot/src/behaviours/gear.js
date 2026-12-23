@@ -226,14 +226,34 @@ function stockTrusted(ctx) {
     return at >= 0 && at !== seen
   } catch (_) { return false }
 }
-// Any known chest (own or a peer's) whose read covers the rung, not only the home chest (prod
-// bot3: castle chests). Picked as the withdraw target; a draw that proves
-// its read wrong distrusts that read (g.chestDistrust).
-function otherChest(ctx, names, short) {
+// A failed visit rules out just that location. Keep an unvisited home
+// pantry available even when the closer source came up short.
+function gearChest(ctx, names, short, origin, bot) {
   const g = gearCtx(ctx)
-  const c = chestStock.anyChestWith(ctx, names, short, g.chestDistrust || {})
-  g.withdrawAt = c ? { x: c.x, y: c.y, z: c.z, at: c.at } : null
-  return !!c
+  const home = ctx?.home?.chest
+  const pantry = pantryFresh(ctx) || (home && stockTrusted(ctx) && chestStock.homeStockOf(ctx, names) >= short)
+  const supply = require('../supply-chests')
+  let c = chestStock.anyChestWith(ctx, names, short, g.chestDistrust || {}, origin)
+  if (bot && origin && bot.openChest) {
+    const wanted = new Set([names].flat())
+    const pick = supply.nearest(bot, ctx, n => wanted.has(n), 64, (p, key) =>
+      key === supply.chestKeyOf(home) || (Object.hasOwn(g.chestDistrust || {}, key) && g.chestDistrust[key] === p.at))
+    if (pick && (!c || pick.d < supply.distance(origin, c))) c = pick.c
+  }
+  const useOther = c && (!pantry || (origin && supply.distance(origin, c) < supply.distance(origin, home)))
+  g.withdrawAt = useOther ? { x: c.x, y: c.y, z: c.z, at: c.at } : null
+  return !!(pantry || useOther)
+}
+
+function missChest(ctx, alt) {
+  const g = gearCtx(ctx)
+  if (alt) {
+    (g.chestDistrust ||= {})[`${alt.x},${alt.y},${alt.z}`] = alt.at
+    g.withdrawAt = null
+  } else {
+    g.pantrySeen = ctx.gearPantryBanked || 0
+    latchStock(ctx)
+  }
 }
 
 function latchStock(ctx) {
@@ -470,8 +490,7 @@ function planPiece(rung, piece, name, c, im, furnaceBusy, ctx) {
     // no fresh bank (owner restocks, pre-restart strands). Trusted only
     // until a draw proves the snapshot wrong (stockTrusted/latchStock), so
     // a failed open degrades to want/deep instead of re-offering withdraw.
-    gearCtx(ctx).withdrawAt = null // home first; otherChest re-picks
-    if (pantryFresh(ctx) || (stockTrusted(ctx) && chestStock.homeStockOf(ctx, 'diamond') >= short) || otherChest(ctx, 'diamond', short)) return { state: 'ready', key: 'ready', action: 'withdraw' }
+    if (gearChest(ctx, 'diamond', short, c.position, im.bot)) return { state: 'ready', key: 'ready', action: 'withdraw' }
     // Buried cells are undiggable by forage (ipn.2): without the deep leg
     // the want is unactionable, so it waits instead of announcing a dig.
     if (!im.deep) return { state: 'wait', key: 'wait-deep', line: 'waiting on the deep shaft for diamonds' }
@@ -492,8 +511,7 @@ function planPiece(rung, piece, name, c, im, furnaceBusy, ctx) {
   // Pantry first (ipn.6): a banked batch draws before the fetchers walk.
   // Remembered stock (2ket): seen home-chest ingots+ore cover the rung the
   // same way — no ore-dig leg. Same trust latch as diamonds above.
-  gearCtx(ctx).withdrawAt = null // home first; otherChest re-picks
-  if (pantryFresh(ctx) || (stockTrusted(ctx) && chestStock.homeStockOf(ctx, ['iron_ingot', 'raw_iron']) >= short) || otherChest(ctx, ['iron_ingot', 'raw_iron'], short)) return { state: 'ready', key: 'ready', action: 'withdraw' }
+  if (gearChest(ctx, ['iron_ingot', 'raw_iron'], short, c.position, im.bot)) return { state: 'ready', key: 'ready', action: 'withdraw' }
   return { state: 'want', key: 'want-ore', line: `need ${short} more raw iron, going to dig` }
 }
 
@@ -1173,9 +1191,7 @@ function runWithdraw(bot, ctx, next) {
         ? have(bot, 'iron_ingot') + have(bot, 'raw_iron')
         : have(bot, 'diamond')
       if (errored || stock < need) {
-        if (alt) { (g.chestDistrust || (g.chestDistrust = {}))[`${alt.x},${alt.y},${alt.z}`] = alt.at; g.withdrawAt = null }
-        g.pantrySeen = ctx.gearPantryBanked || 0
-        latchStock(ctx) // that snapshot proved wrong: stop re-offering it (minor 01-review)
+        missChest(ctx, alt)
       }
     } catch (_) { /* latch best-effort */ }
   })()
@@ -1233,11 +1249,12 @@ function gear(bot, ctx, target, state) {
   const g = gearCtx(ctx)
   const next = deriveNext(bot, ctx)
   const counts = liveCounts(bot, ctx)
+  counts.position = bp
   let busy = false
   try {
     busy = !!(ctx.furnace && !ctx.furnace.settled)
   } catch (_) { /* no run in flight */ }
-  const im = { furnace: !!legImpl(ctx, 'furnace'), deep: !!legImpl(ctx, 'deep') }
+  const im = { bot, furnace: !!legImpl(ctx, 'furnace'), deep: !!legImpl(ctx, 'deep') }
   const plan = planFor(counts, ctx, im, busy)
   if (!next || plan.state === 'done') {
     try {
@@ -1342,8 +1359,7 @@ function gear(bot, ctx, target, state) {
       // fail latches.
       if (failReason(ctx.stepStatus) === 'gear-chest-far') {
         try {
-          gearCtx(ctx).pantrySeen = ctx.gearPantryBanked || 0
-          latchStock(ctx) // unreachable chest: its snapshot is stale too (minor 01-review)
+          missChest(ctx, alt)
         } catch (_) { /* latch best-effort */ }
       }
       return

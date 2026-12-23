@@ -150,10 +150,10 @@ function sharedChestWood(ctx, ms = 30 * 60 * 1000) {
 
 // Any remembered chest, own or a peer bot's (all chests are shared, owner
 // 2026-11-18; not the home chest, which homeStockOf reads)
-// whose last read holds >= min of names, most stocked first. distrust maps
+// whose last read holds >= min of names, nearest first when the position is known. distrust maps
 // 'x,y,z' -> the snapshot time a draw proved wrong: that read is skipped
 // until a newer one lands. Null when none.
-function anyChestWith(ctx, names, min, distrust = {}) {
+function anyChestWith(ctx, names, min, distrust = {}, origin = null) {
   try {
     const want = new Set(typeof names === 'string' ? [names] : names)
     const h = ctx.home && ctx.home.chest
@@ -165,7 +165,9 @@ function anyChestWith(ctx, names, min, distrust = {}) {
       if (distrust[k] === c.at) continue
       let n = 0
       for (const [name, v] of Object.entries(c.contents)) if (want.has(name) && typeof v === 'number' && v > 0) n += Math.floor(v)
-      if (n >= min && (!best || n > best.n)) best = { c, n }
+      if (n < min) continue
+      const d = origin ? require('./supply-chests').distance(origin, c) : 0
+      if (!best || d < best.d || (d === best.d && n > best.n)) best = { c, n, d }
     }
     return best ? best.c : null
   } catch (_) {

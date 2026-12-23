@@ -1,5 +1,5 @@
 'use strict'
-// owner 2026-11-13 hunger: chests it opens top up pack food; food chest search prefers the castle site, no >100-block trips.
+// owner 2026-11-13 hunger: chests it opens top up pack food; food searches now check nearby supplies first.
 const { it } = require('node:test')
 const assert = require('node:assert/strict')
 const stockpile = require('../src/behaviours/stockpile')
@@ -25,7 +25,7 @@ it('a castle draw also tops pack food up to FOOD_KEEP', async () => {
   } finally { stockpile.withdrawAnyFromChest = orig }
 })
 
-it('food pickChest skips far chests when the castle site has one, and prefers the site chest', () => {
+it('food supply checks nearby chests before a distant castle site', () => {
   const bot = { entity: { position: { x: 0, y: 64, z: 0 } } }
   const near = { x: 20, y: 64, z: 0 }
   const far = { x: 250, y: 64, z: 0 }
@@ -34,5 +34,5 @@ it('food pickChest skips far chests when the castle site has one, and prefers th
   let ctx = { castle: { site }, chests: [{ ...far }] }
   assert.deepEqual(bring.pickChest(bot, ctx, o()).pos, far)
   ctx = { castle: { site }, chests: [{ ...near }, { x: 92, y: 64, z: 0 }, { ...far }] }
-  assert.deepEqual(bring.pickChest(bot, ctx, o()).pos, { x: 92, y: 64, z: 0 })
+  assert.deepEqual(bring.pickChest(bot, ctx, o()).pos, near)
 })

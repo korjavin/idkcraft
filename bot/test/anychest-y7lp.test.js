@@ -38,10 +38,20 @@ describe('any chest (y7lp)', () => {
   })
 
   it('picks the nearest chest with logs over a nearer one without', () => {
-    const ctx = { chests: [{ x: 3, y: 64, z: 0, contents: { cobblestone: 64 }, at: 1 }, { x: 9, y: 64, z: 0, contents: { oak_log: 20 }, at: 1 }, { x: 20, y: 64, z: 0, contents: { birch_log: 5 }, at: 1 }] }
+    const ctx = { chests: [{ x: 3, y: 64, z: 0, contents: { cobblestone: 64 }, at: Date.now() }, { x: 9, y: 64, z: 0, contents: { oak_log: 20 }, at: 1 }, { x: 20, y: 64, z: 0, contents: { birch_log: 5 }, at: 1 }] }
     const g = {}
     assert.equal(gather.chestLogsTick(makeBot(), ctx, g, 0, pos(0, 64, 0)), true)
     assert.equal(g.chestLogs.k, '9,64,0')
+  })
+
+  it('checks a second store after an empty one before chopping', async () => {
+    const bot = makeBot({ '1,64,0': [] })
+    const ctx = { chests: [pos(1, 64, 0), pos(7, 64, 0)] }
+    const g = {}
+    assert.equal(gather.chestLogsTick(bot, ctx, g, 0, bot.entity.position), true)
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(gather.chestLogsTick(bot, ctx, g, 0, bot.entity.position), true)
+    assert.equal(g.chestLogs.k, '7,64,0')
   })
 
   it('skips a dry chest', () => {

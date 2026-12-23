@@ -345,6 +345,43 @@ describe('xxmn fill-fetch: bring round', () => {
   beforeEach(() => { cap = capture() })
   afterEach(() => { cap.release() })
 
+  it('checks a newly seen barrel, then a peer chest before digging available terrain or walking home', async () => {
+    const world = makeWorld({})
+    world.set(-2, 63, 0, 'air')
+    world.set(1, 64, 0, 'barrel')
+    world.set(3, 64, 0, 'chest')
+    const registry = { blocksByName: { ...REGISTRY.blocksByName, barrel: { id: 10 } } }
+    const items = [], opened = []
+    const bot = mockBot(world, { items, registry, dirtSpots: [{ x: 1, y: 64, z: 0 }, { x: 20, y: 63, z: 0 }],
+      chestItems: [{ name: 'dirt', count: 32, type: 1 }] })
+    const open = bot.openChest
+    bot.openChest = async block => {
+      opened.push(block.position.x)
+      if (block.name === 'barrel') return { containerItems: () => [], close() {} }
+      return open()
+    }
+    const ctx = { lastGoalKey: '', flat: startEpisode(0, 0, 4, 74, 'P'),
+      home: { chest: { x: 30, y: 63, z: 0 } }, peerChests: [{ x: 3, y: 64, z: 0 }] }
+    await drive(bot, ctx, items, 120)
+    assert.deepEqual(opened, [1, 3])
+    assert.deepEqual(bot.calls.digs, [])
+    assert.equal(world.blockAt({ x: -2, y: 63, z: 0 }).name, 'dirt')
+    assert.ok(!bot.chats.some(c => c.includes('digging dirt')))
+  })
+
+  it('falls back to available dirt after exhausting empty storage', async () => {
+    const world = makeWorld({})
+    world.set(-2, 63, 0, 'air')
+    world.set(2, 64, 0, 'chest')
+    const items = []
+    const bot = mockBot(world, { items, registry: REGISTRY, dirtSpots: [{ x: 20, y: 63, z: 0 }], chestItems: [] })
+    const ctx = { lastGoalKey: '', flat: startEpisode(0, 0, 4, 74, 'P'), chests: [{ x: 2, y: 64, z: 0 }] }
+    await drive(bot, ctx, items, 300)
+    const empty = cap.lines.findIndex(l => l.includes('flat bring got=0'))
+    assert.ok(empty >= 0 && cap.lines.findIndex(l => l.includes('restock round=near')) > empty)
+    assert.ok(bot.calls.digs.includes('dirt'))
+  })
+
   it('fetches fill from a close home chest and finishes with left=0', async () => {
     const world = makeWorld({})
     for (let z = -2; z <= 1; z++) world.set(-2, 63, z, 'air') // 4 holes

@@ -6,6 +6,29 @@ const tick = require('../src/behaviours/acquire')
 
 const bot = { registry: acq.DEFAULT_REG }
 
+it('uses the same nearby supply for successive ingredient batches before mining', async () => {
+  const pos = { x: 1, y: 64, z: 0 }
+  const ctx = { chests: [pos], bring: { phase: 'acquire' } }
+  let held = 0, stock = 12
+  const worker = {
+    entity: { position: { x: 0, y: 64, z: 0 } },
+    inventory: { items: () => [{ name: 'cobblestone', count: held }] },
+    blockAt: () => ({ name: 'chest', position: pos }),
+    openChest: async () => ({
+      containerItems: () => [{ name: 'cobblestone', count: stock, type: 1 }],
+      withdraw: async (_, __, n) => { held += n; stock -= n },
+      close() {},
+    }),
+  }
+  for (let i = 0; i < 2; i++) {
+    held = 0
+    assert.equal(tick.acquire(worker, ctx, 'cobblestone', 3, ['stone_pickaxe']), 'running')
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(held, 3)
+  }
+  assert.equal(stock, 6)
+})
+
 describe('acquire sources: recipe tree, block drops, mobs', () => {
   it('recurses a recipe down to raw: stairs -> planks -> logs', () => {
     assert.ok(acq.inputsOf(acq.DEFAULT_REG, 'oak_stairs').includes('oak_planks'))

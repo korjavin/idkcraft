@@ -85,14 +85,16 @@ it('an empty chest is remembered empty and not re-toured until stale; a refill i
   assert.deepEqual(pack.map((i) => [i.name, i.count]), [['bread', foodRecovery.HUNGRY_WANT]])
 })
 
-it('stocked chests come before unknown ones; fresh-empty ones are skipped', () => {
+it('check nearby unknown storage first and skip fresh-empty chests', () => {
   const near = { x: 3, y: 64, z: 0 }
   const mid = { x: 5, y: 64, z: 0, contents: { stone: 9 }, at: Date.now() }
   const far = { x: 9, y: 64, z: 0, contents: { bread: 2 }, at: Date.now() }
   const { bot } = world([])
   const ctx = { chests: [near, mid, far] }
   const pick = require('../src/behaviours/bring').pickChest(bot, ctx, { wants: (n) => n === 'bread', chestSeen: [] })
-  assert.equal(pick.pos, far)
+  assert.equal(pick.pos, near)
+  const next = require('../src/behaviours/bring').pickChest(bot, ctx, { wants: n => n === 'bread', chestSeen: ['3,64,0'] })
+  assert.equal(next.pos, far)
   assert.equal(stockpile.chestHope(ctx, mid, (n) => n === 'bread'), 0)
   assert.equal(stockpile.chestHope(ctx, near, (n) => n === 'bread'), 1)
 })
