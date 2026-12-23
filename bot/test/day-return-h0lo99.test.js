@@ -306,3 +306,19 @@ for (const change of ['departed', 'moved', 'expired']) test(`castle entry resume
   assert.equal(ctx.gohome.phase, 'walk')
   assert.equal(ctx.lastGoalKey, 'gohome-walk')
 })
+
+for (const mode of ['owned', 'replaced', 'stale', 'exposed', 'mining', 'hurt']) {
+  test('stone chest walk over cave endermen — ' + mode, async t => {
+    const { bot, ctx } = fenceWalk(t)
+    ctx.step = 'castlefetch'
+    ctx.castleFetchGoal = bot.pathfinder.goal
+    ctx.lastGoalKey = mode === 'mining' ? 'mine:castlefetch' : 'castlefetch-chest:20,65,-4'
+    ctx.castleFetch = { kind: 'stone', chestKey: ctx.lastGoalKey }
+    if (mode === 'replaced') bot.pathfinder.goal = {}
+    if (mode === 'stale') ctx.castleFetch.chestKey = null
+    if (mode === 'exposed') bot.world.raycast = () => null
+    if (mode === 'hurt') ctx.lastHurtAt = Date.now()
+    const result = await goal.decide(bot, ctx)
+    assert.equal(result.action === 'gohome', mode !== 'owned')
+  })
+}

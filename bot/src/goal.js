@@ -768,8 +768,14 @@ function coveredCastleThreat(bot, ctx, e, distance) {
   // A distant skeleton beneath the yard can accompany the cave
   // endermen. Keep the whole close band and all visible threats.
   const below = e.name === 'skeleton' && distance > 10 && bot.entity.position.y - e.position.y >= 4
-  if ((!below && e.name !== 'enderman') || ctx.step !== 'castle' || ctx.stepStatus !== 'running' ||
-      !ctx.castleGoal || bot.pathfinder?.goal !== ctx.castleGoal || !ctx.castle?.site) return false
+  if (ctx.stepStatus !== 'running' || !ctx.castle?.site) return false
+  const walk = ctx.step === 'castle' && ctx.castleGoal && bot.pathfinder?.goal === ctx.castleGoal
+  // A stone refill walks past the same cave. Only the active near
+  // chest approach gets this allowance, never mining or travel.
+  const chest = ctx.step === 'castlefetch' && ctx.castleFetch?.kind === 'stone' &&
+    ctx.castleFetchGoal && bot.pathfinder?.goal === ctx.castleFetchGoal &&
+    ctx.lastGoalKey?.startsWith('castlefetch-chest:') && ctx.lastGoalKey === ctx.castleFetch.chestKey
+  if (!(walk || chest) || (e.name !== 'enderman' && !(walk && below))) return false
   try {
     return require('./castle').onSite(ctx.castle, bot.entity.position) && coveredDayThreat(bot, ctx, e, distance)
   } catch (_) { return false }
