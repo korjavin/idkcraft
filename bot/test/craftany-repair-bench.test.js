@@ -153,3 +153,51 @@ test('at the repair boundary a rejected east neighbor does not hide a valid west
   await new Promise(resolve => setImmediate(resolve))
   assert.deepEqual(ctx.claimedTable, new Vec3(43, 65, 0))
 })
+
+test('a fresh fence fetch does not charge the previous 18 placed fences to the next batch', t => {
+  const { ctx, tables, inventory, tick, ops } = repair(t, 28)
+  tables.push(new Vec3(16, 65, 0))
+  const sticks = { name: 'stick', count: 10 }
+  const fences = { name: 'oak_fence', count: 15 }
+  inventory.push(sticks, fences)
+  assert.equal(tick(), 'running')
+  assert.deepEqual(ops, ['oak_fence'])
+  // The last three land, then maintenance lays all eighteen before
+  // craftany is called again. Seven gaps remain on the next visit.
+  inventory[0].count -= 4
+  sticks.count -= 2
+  inventory.pop()
+  ctx.castleFetch = { kind: 'fence', haul: 7 }
+  const result = tick()
+  assert.equal(result, 'running', result.line)
+  assert.deepEqual(ops, ['oak_fence', 'oak_fence'])
+  assert.equal(ctx.craftany.have0, 0)
+  assert.equal(ctx.craftany.finalNeed, 3)
+})
+
+test('one fence recipe at a standing bench keeps the castle plank buffer', t => {
+  const { tables, inventory, tick, ops } = repair(t, 5)
+  tables.push(new Vec3(16, 65, 0))
+  inventory.push({ name: 'stick', count: 2 })
+  assert.equal(tick().fail, 'missing')
+  assert.deepEqual(ops, [])
+  inventory[0].count++
+  assert.equal(tick(), 'running')
+  assert.deepEqual(ops, ['oak_fence'])
+})
+
+test('a new repair fetch rechecks the reserve even when both visits start with zero fences', t => {
+  const { ctx, tables, inventory, tick, ops } = repair(t, 9)
+  tables.push(new Vec3(16, 65, 0))
+  const sticks = { name: 'stick', count: 4 }
+  inventory.push(sticks)
+  assert.equal(tick(), 'running')
+  assert.deepEqual(ops, ['oak_fence'])
+  // All three fences were placed before the next crafting tick.
+  inventory[0].count -= 4
+  sticks.count -= 2
+  ctx.castleFetch = { kind: 'fence' }
+  assert.equal(tick().fail, 'missing')
+  assert.deepEqual(ops, ['oak_fence'])
+  assert.equal(ctx.craftany, null)
+})

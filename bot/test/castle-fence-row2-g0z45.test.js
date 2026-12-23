@@ -433,3 +433,38 @@ describe('explicit supply for a broken upper row', () => {
     assert.equal(fetch.demand(bot, ctx).short, 16)
   })
 })
+
+it('a cleared gohome walk cannot count as a failed fence approach on return', () => {
+  const { nextStepGen } = require('../src/step')
+  const item = { name: 'oak_fence', count: 8 }
+  const bot = castleBot({ items: [item] })
+  const st = completeState()
+  const ctx = { step: 'castle', castle: st, lastPathStatus: 'none' }
+  const post = blueprint.decorPlan(SITE, 0, 2).cells.find(c => c.kind === 'fence' && c.dy === 1)
+  bot.pathfinder.setGoal = function (goal) { this.goal = goal }
+  const tick = () => castleMod.placeCell(bot, ctx, st, post, item, Date.now())
+  tick()
+  const first = bot.pathfinder.goal
+  assert.ok(first)
+  ctx.castleFar = { idx: post.idx, n: 2, minDist: 10 }
+  ctx.step = 'gohome'
+  nextStepGen(ctx)
+  bot.pathfinder.setGoal(null)
+  ctx.lastPathStatus = 'success'
+  ctx.step = 'castle'
+  nextStepGen(ctx)
+  tick()
+  assert.deepEqual(st.blocked, {})
+  assert.ok(bot.pathfinder.goal)
+  assert.notEqual(bot.pathfinder.goal, first)
+  assert.equal(ctx.castleFar.n, 0)
+  // Establish the new distance baseline, then exhaust three real retries.
+  ctx.lastPathStatus = 'noPath'
+  tick()
+  for (let i = 0; i < 3; i++) {
+    assert.deepEqual(st.blocked, {})
+    tick()
+    tick()
+  }
+  assert.equal(Object.values(st.blocked)[0]?.why, 'unreachable')
+})

@@ -13,7 +13,7 @@
 // fallback and disagreement reference, exactly like hybridBrain.
 
 const { countItems, wornItems, HOSTILE_NAMES } = require('./perception')
-const { orderedFarmPending, hiddenFarmThreat } = require('./farm-order')
+const { orderedFarmPending, hiddenFarmThreat, coveredDayThreat } = require('./farm-order')
 const Vec3 = require('vec3')
 const buildMod = require('./behaviours/build')
 const forageMod = require('./behaviours/forage')
@@ -762,6 +762,16 @@ function needsClimb(bot) {
     return false
   }
 }
+// The far castle wall can be 32 blocks from the home corner. A pair
+// of endermen in a covered cave below it must not restart the same walk.
+function coveredCastleEnderman(bot, ctx, e, distance) {
+  if (e.name !== 'enderman' || ctx.step !== 'castle' || ctx.stepStatus !== 'running' ||
+      !ctx.castleGoal || bot.pathfinder?.goal !== ctx.castleGoal || !ctx.castle?.site) return false
+  try {
+    return require('./castle').onSite(ctx.castle, bot.entity.position) && coveredDayThreat(bot, ctx, e, distance)
+  } catch (_) { return false }
+}
+
 // Threatened (vmzq.49 R1): a hostile within the retreat release band.
 // The gocastle threat gate keys off it: a low, foodless walk through
 // mobs is the run8 death, while quiet travel stays legal.
@@ -781,7 +791,7 @@ function threatNear(bot, range = 10, count = 1, farmCtx = null) {
       if (!(typeof d === 'number' && d <= range)) continue
       // Keep the original threshold for mixed groups, even if a visible
       // attacker comes after several underground mobs in entity order.
-      if (allHidden && !hiddenFarmThreat(bot, farmCtx, e, d)) allHidden = false
+      if (allHidden && !hiddenFarmThreat(bot, farmCtx, e, d) && !coveredCastleEnderman(bot, farmCtx, e, d)) allHidden = false
       if (--count <= 0 && !allHidden) return true
     }
     return false

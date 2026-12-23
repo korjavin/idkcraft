@@ -259,6 +259,26 @@ describe('explicit maintenance before lighting', () => {
     assert.equal(castle.menuFact(bot, ctx), 'torch-batch')
   })
 
+  it('reports empty upper fence and gate slots separately from player blocks', t => {
+    const { cells, ctx, bot, chats, chat } = order(t, 'castle tidy')
+    const ring = blueprint.decorPlan(SITE, 0, V).cells
+    const posts = ring.filter(c => c.kind === 'fence')
+    const gate = ring.find(c => c.kind === 'gate')
+    for (const c of [...posts.slice(0, 7), gate]) cells.set(key(c.x, c.y, c.z), 'air')
+    const wall = posts[7]
+    cells.set(key(wall.x, wall.y, wall.z), 'cobblestone_wall')
+    assert.equal(castle.fenceGaps(bot, ctx.castle), 9)
+    castle.menuFact(bot, ctx)
+    assert.match(chats.find(s => s.startsWith('castle remaining')), /upper fence\/gate 8 empty, 1 obstructed \(cobblestone_wall\)/)
+    chat('castle')
+    assert.match(chats.at(-1), /gate 0\/1, 8 empty, 1 obstructed \(cobblestone_wall\)/)
+    const read = bot.blockAt
+    bot.blockAt = p => p.equals(gate) ? null : read(p)
+    const status = castle.fenceStatus(bot, ctx.castle, { fence: { done: 109, total: 109 } })
+    assert.equal(status.missing, 9)
+    assert.match(status.line, /gate unseen, 7 empty, 1 obstructed/)
+  })
+
   it('reports real remaining work, throttles repeats and names a stalled pass without claiming completion', t => {
     const { cells, ctx, bot, chats, advance } = order(t, 'castle tidy')
     cells.set(key(SITE.x + 6, SITE.y, SITE.z + 10), 'dirt')

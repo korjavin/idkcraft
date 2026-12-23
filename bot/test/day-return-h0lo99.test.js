@@ -213,3 +213,38 @@ for (const project of [{ adopted: true }, { fleetProject: 1 }]) {
     }
   })
 }
+
+function fenceWalk(t) {
+  const { bot, ctx } = fixture(t)
+  ctx.work = true
+  ctx.castle = { phase: 'complete', adopted: true, site: { x: 8, y: 65, z: -12 }, rot: 2, blueprintVersion: 3 }
+  ctx.home = require('../src/residence').castleHome(ctx.castle)
+  ctx.step = 'castle'
+  bot.entity.position = new Vec3(30.1, 65, 13.1)
+  bot.pathfinder.goal = ctx.castleGoal = {}
+  const floor = { name: 'stone', boundingBox: 'block', shapes: [[0, 0, 0, 1, 1, 1]] }
+  const read = bot.blockAt
+  bot.blockAt = p => p.y === 64 ? { ...floor, position: p } : read(p)
+  bot.world = { raycast: () => floor }
+  bot.entities.a = { name: 'enderman', position: new Vec3(31, 58, 15) }
+  bot.entities.b = { name: 'enderman', position: new Vec3(32, 59, -1) }
+  return { bot, ctx }
+}
+
+test('a live castle approach continues above distant covered endermen', async t => {
+  const { bot, ctx } = fenceWalk(t)
+  assert.notEqual((await goal.decide(bot, ctx)).action, 'gohome')
+})
+
+for (const why of ['unseen floor', 'other goal', 'mixed group', 'hurt', 'close', 'exposed']) {
+  test('castle still retreats with ' + why, async t => {
+    const { bot, ctx } = fenceWalk(t)
+    if (why === 'unseen floor') bot.blockAt = () => null
+    if (why === 'other goal') bot.pathfinder.goal = {}
+    if (why === 'mixed group') bot.entities.c = { name: 'skeleton', position: new Vec3(31, 65, 15) }
+    if (why === 'hurt') ctx.lastHurtAt = Date.now()
+    if (why === 'close') bot.entities.a.position.y = 61
+    if (why === 'exposed') bot.world.raycast = () => null
+    assert.equal((await goal.decide(bot, ctx)).action, 'gohome')
+  })
+}
