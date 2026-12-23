@@ -2903,6 +2903,7 @@ function litterSlice(bot, ctx, st, s, w, d) {
       scanNote(bot, ctx, st, x, y, z, hit)
       if (hit) {
         const c = litterCell(st, d, x, y, z)
+        if (manualReport.get(st)?.crowns?.has(`${x},${y},${z}`)) c.crown = true
         if (manualReport.get(st)?.posts?.get(`${x},${z}`)?.ys.has(y)) c.moatPost = true
         out.push(c)
       }
@@ -3064,6 +3065,12 @@ function nextLitter(st, list, now, bot = null, ctx = null) {
   }
   const bp = bot && bodyPos(bot)
   if (!bp || open.length === 1) return open[0]
+  // A canopy can produce hundreds of nearby high targets. Prefer a
+  // verified log that can be cut from grade over a leaf behind a wall.
+  if (bot.world?.raycast && open.some(c => c.crown)) {
+    const log = open.find(c => c.crown && c.y <= st.site.y + 5 && nameAt(bot, c)?.endsWith('_log') && repairStand(bot, st, c, bp))
+    if (log) return log
+  }
   // Prioritize closest workable litter cell to the body (qxql.17: vertical 2x
   // weight keeps the bot clearing local roof/floor scaffold before pathing
   // across sheer drops to the moat).
@@ -4053,6 +4060,21 @@ function menuWord(bot, ctx, now, measure) {
       return 'clear'
     }
     const priority = maintenanceChoice(bot, ctx, st, r.cell, now)
+    // A large dry canal can exhaust the fill stock while every planned
+    // wall is intact. Request one ordinary supply run per manual visit.
+    if (manualActive(st, now) && st.phase === 'complete' && siteLoaded(bot, st) &&
+        (!r.cell || r.cell.kind === 'torch') && !fenceDecor(priority) && (!priority || !inReach(bot, priority)) &&
+        !fillItem(bot, ctx) && bot.time?.timeOfDay < 12000 && !fetchHeld(ctx, 'stone', now)) {
+      const visit = manualReport.get(st)
+      const gaps = fillTargets(bot, ctx, st, now).filter(c => c.lining).length
+      if (gaps >= 8 && visit) {
+        visit.liningUntil ??= now + 60000
+        if (now < visit.liningUntil) {
+          ctx.castleWord = { kind: 'stone', left: Math.max(gaps, BATCH), repair: true }
+          return stockWord(bot, 'stone', ctx.castleWord.left, ctx)
+        }
+      }
+    }
     if (fenceDecor(priority) && priority.idx >= blueprint.DECOR_BASE) {
       const kind = priority.kind
       const left = decorOpen(bot, st, now).filter(c => c.kind === kind).length
@@ -5742,8 +5764,19 @@ const PICKUP_TICKS = 6
 // the dug cell itself is then the standable node GoalNear(.., 1) needs. A
 // bridge column under the deck has none (A* would dig one), and a place
 // cell's occupant dig would walk the body into the cell it lays next.
+function crownSight(bot, feet, c) {
+  try {
+    const eye = feet.offset(0, 1.62, 0)
+    const target = new Vec3(c.x, c.y, c.z)
+    const ray = target.offset(0.5, 0.5, 0.5).minus(eye)
+    return ray.norm() <= flat.REACH_DIG - 0.5 &&
+      target.equals(bot.world.raycast(eye, ray.normalize(), flat.REACH_DIG)?.position || {})
+  } catch (_) { return false }
+}
+
 function inReach(bot, c) {
   const bp = bodyPos(bot)
+  if (c.crown && bot.world?.raycast) return crownSight(bot, bp, c)
   return !!bp && Math.hypot(bp.x - c.x - 0.5, bp.y + 1.6 - c.y - 0.5, bp.z - c.z - 0.5) <= flat.REACH_DIG - 0.5
 }
 // shortcut: spoil left while more prep is in reach is picked up only when the
@@ -6814,19 +6847,21 @@ function repairStand(bot, st, c, bp) {
   const outside = fence && exterior(bp)
   let best = null, cost = Infinity
   for (let dx = -radius; dx <= radius; dx++) for (let dz = -radius; dz <= radius; dz++) {
-    if (!dx && !dz) continue
+    if (!dx && !dz && !c.crown) continue
     // Include the dry bank for a sunken wall or floor, even when the
     // target is several levels below the yard.
-    const high = c.lining ? st.site.y - c.y : 1
-    for (let dy = fence ? 0 : -1; dy <= (fence ? 0 : high); dy++) {
+    const grade = fence || c.crown
+    const high = grade ? 0 : c.lining ? st.site.y - c.y : 1
+    for (let dy = grade ? 0 : -1; dy <= high; dy++) {
       // Upper posts are clicked from the yard floor, one below the target.
-      const p = new Vec3(c.x + dx, fence ? st.site.y : c.y + dy, c.z + dz)
+      const p = new Vec3(c.x + dx, grade ? st.site.y : c.y + dy, c.z + dz)
       const feet = p.offset(0.5, 0, 0.5)
       const dist = feet.distanceTo(bp)
       if (!reachable(bot, c, feet)) continue
       const score = dist + (exterior(p) !== outside ? 8 : 0) + (c.lining && p.y < st.site.y ? 8 : 0)
       if (score >= cost || !repairLanding(bot, p)) continue
       if (fence && !stoneStance.seesTop(bot, feet, c)) continue
+      if (c.crown && !crownSight(bot, feet, c)) continue
       best = p
       cost = score
     }
@@ -6904,7 +6939,7 @@ function repairApproach(bot, ctx, st, c, now) {
   if (inReach(bot, c) || (c.lining && reachable(bot, c)) || moatTop(bot, st, c)) return false
   const fence = (c.kind === 'fence' || c.kind === 'gate') && openForPlace(bot, c) && findItem(bot, c.kind, ctx)
   const entry = !wet && repairEntry(bot, ctx, st, bp, c, now)
-  if (!entry && !wet && !fence && !c.lining && !(failed && ctx.castleGoalIdx === c.idx && upkeepKind(st, c))) return false
+  if (!entry && !wet && !fence && !c.lining && !c.crown && !(failed && ctx.castleGoalIdx === c.idx && upkeepKind(st, c))) return false
   const to = entry ? entry.to : wet ? repairShore(bot, st, bp, failedWalk, now) : repairStand(bot, st, c, bp)
   if (!to) {
     if (!wet && !entry) return false
@@ -6958,7 +6993,7 @@ function work(bot, ctx, st, c, now, status) {
   }
   if (placementDeferred(bot, c)) { stepFailed(ctx, 'blocked'); return }
   if (st.fleetProject && done(bot, c)) return
-  if (st.fleetProject && st.phase === 'complete' && repairApproach(bot, ctx, st, c, now)) return
+  if ((st.fleetProject || c.crown) && st.phase === 'complete' && repairApproach(bot, ctx, st, c, now)) return
   if (upkeepDone(bot, ctx, st, now, c)) return
   if (upkeepKind(st, c)) ctx.castleUpkeep = c
   if (c && !c.prep && Number.isInteger(c.idx) && c.idx < LITTER_BOX_BASE) (ctx.castleTouched || (ctx.castleTouched = new Set())).add(c.idx)

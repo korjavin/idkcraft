@@ -480,3 +480,34 @@ describe('detached oak touching the rear wall', () => {
     assert.equal(dug.length, 0)
   }))
 })
+
+it('a branch visible from a dry landing is preferred to a nearer leaf behind the wall', () => {
+  const st = own({ blueprintVersion: 3, rot: 2 })
+  const ctx = { step: 'castle', castle: st, work: true }
+  const log = { x: 115, y: 68, z: 205, idx: 12345, crown: true }
+  const leaf = { x: 117, y: 67, z: 206, idx: 12346, crown: true }
+  const cells = new Map([[key(log.x, log.y, log.z), 'oak_log'], [key(leaf.x, leaf.y, leaf.z), 'oak_leaves']])
+  const bot = worldBot(cells, new Vec3(117.5, 64, 208.5))
+  const read = bot.blockAt
+  bot.blockAt = p => ({ ...read(p), shapes: [[0, 0, 0, 1, 1, 1]] })
+  bot.world = { raycast: eye => ({ position: eye.z === 206.5 ? log : { x: 117, y: 66, z: 207 } }) }
+  assert.equal(castle.nextLitter(st, [leaf, log], Date.now(), bot, ctx), log)
+  bot.world.raycast = () => null
+  assert.equal(castle.nextLitter(st, [leaf, log], Date.now(), bot, ctx), leaf)
+})
+
+it('a large dry moat requests a refill without spending the shelter reserve', quiet(async () => {
+  const st = own(), cells = painted()
+  for (let z = 8; z < 17; z++) {
+    for (let dy = -3; dy < 0; dy++) cells.set(key(SITE.x + 3, SITE.y + dy, SITE.z + z), 'air')
+  }
+  const bot = worldBot(cells, { x: SITE.x + 2.5, y: SITE.y, z: SITE.z + 8.5 })
+  bot.time = { timeOfDay: 3000 }
+  bot.inventory.items = () => [{ name: 'dirt', count: 8 }, { name: 'cobblestone', count: 7 }]
+  const ctx = { castle: st, work: true, step: 'castle' }
+  castle.manualTidy(st, true)
+  assert.equal(castle.menuFact(bot, ctx), 'stone-none')
+  assert.equal(ctx.castleWord.repair, true)
+  bot.inventory.items = () => [{ name: 'dirt', count: 16 }]
+  assert.equal(castle.menuFact(bot, ctx), 'clear')
+}))
