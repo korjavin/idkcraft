@@ -3426,7 +3426,7 @@ function reportMaintenance(bot, ctx, st, now, word) {
   if (!siteLoaded(bot, st)) return
   const by = progressByKind(bot, st)
   const missing = Object.entries(by).reduce((n, [k, e]) => k === 'moat' ? n : n + e.total - e.done, 0)
-  const gaps = fenceGaps(bot, st)
+  const { detail } = fenceStatus(bot, st)
   const moat = by.moat ? by.moat.total - by.moat.done : 0
   const holes = fillTargets(bot, ctx, st, now).length
   const clutter = litterTargets(bot, ctx, st, now).length
@@ -3435,7 +3435,7 @@ function reportMaintenance(bot, ctx, st, now, word) {
     word.endsWith('-none') ? 'need ' + word.slice(0, -5) : ''
   const line = `castle remaining: structural gaps ${missing}, ${holes} floor cells, ${clutter} clutter` +
     (ctx.castleLitter?.partial ? ' (partial)' : '') +
-    (gaps ? `, ${gaps} upper fence/gate gaps` : '') + (moat ? `, ${moat} moat cells` : '') + `, ${blocked.length} blocked` +
+    (detail ? `, upper fence/gate ${detail}` : '') + (moat ? `, ${moat} moat cells` : '') + `, ${blocked.length} blocked` +
     (blocked[0]?.why ? ` (${blocked[0].why})` : '') + (reason ? '; ' + reason : '') +
     (prior?.verified?.size ? `; targets verified ${prior.verified.size}` : '')
   manualReport.set(st, { ...prior, line, paused, next: now + 120000 })
@@ -4828,7 +4828,10 @@ function borrowedGoal(bot, ctx) {
 // (Re)issue the approach for this cell: a new cell, or a borrower (fight,
 // lead, a reflex) replaced our goal while the cell stayed the same.
 function approach(bot, ctx, c, make) {
-  const foreign = borrowedGoal(bot, ctx)
+  // Gohome clears its goal on arrival. Its success must not become a
+  // strike against the interrupted fence walk when repair resumes.
+  const gen = ctx.castleGoal?.repairGen
+  const foreign = borrowedGoal(bot, ctx) || (ctx.castleGoalIdx === c.idx && gen != null && gen !== stepGen(ctx))
   if (foreign && ctx.castleFar && ctx.castleFar.idx === c.idx) {
     ctx.castleFar.n = 0
     ctx.castleFar.minDist = Infinity
@@ -4837,6 +4840,7 @@ function approach(bot, ctx, c, make) {
   ctx.castleGoalIdx = c.idx
   try {
     ctx.castleGoal = make()
+    if (ctx.castle?.phase === 'complete' && fenceDecor(c)) ctx.castleGoal.repairGen = stepGen(ctx)
     bot.pathfinder.setGoal(ctx.castleGoal)
   } catch (_) { /* retry next tick */ }
   return true
@@ -6877,13 +6881,25 @@ function fenceDecor(c) { return c?.kind === 'fence' || c?.kind === 'gate' }
 // fence cells and the gate here, including blocked gaps, for honest status.
 function fenceStatus(bot, st, by) {
   let posts = 0, laid = 0, gates = 0, closed = 0
+  let unseenPosts = false, unseenGate = false, empty = 0, obstructed = 0, example
   for (const c of blueprint.decorPlan(st.site, st.rot, st.blueprintVersion).cells) {
-    if (c.kind === 'fence') { posts++; if (done(bot, c)) laid++ }
-    if (c.kind === 'gate') { gates++; if (done(bot, c)) closed++ }
+    if (!fenceDecor(c)) continue
+    const name = nameAt(bot, c)
+    const matches = blueprint.matches(c.kind, name)
+    if (c.kind === 'fence') { posts++; if (matches) laid++; if (!name) unseenPosts = true }
+    else { gates++; if (matches) closed++; if (!name) unseenGate = true }
+    if (!name || matches) continue
+    if (AIR.has(name)) empty++
+    else { obstructed++; example ||= name }
   }
+  // Keep the full blueprint deficit for scheduling. Only describe cells
+  // actually seen, so an unloaded corner never becomes a reported hole.
+  const detail = obstructed ? `${empty} empty, ${obstructed} obstructed (${example})` : empty ? `${empty} empty` : ''
   const base = by?.fence
-  const line = base && posts ? `fence base ${base.done}/${base.total}, upper+posts ${laid}/${posts}, gate ${closed}/${gates}` : ''
-  return { line, missing: posts - laid + gates - closed }
+  const upper = unseenPosts ? 'partial' : `${laid}/${posts}`
+  const gate = unseenGate ? 'unseen' : `${closed}/${gates}`
+  const line = base && posts ? `fence base ${base.done}/${base.total}, upper+posts ${upper}, gate ${gate}` + (obstructed ? ', ' + detail : '') : ''
+  return { line, detail, missing: posts - laid + gates - closed }
 }
 
 function fenceGaps(bot, st) { return fenceStatus(bot, st).missing }

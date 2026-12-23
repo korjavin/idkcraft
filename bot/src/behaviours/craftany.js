@@ -259,14 +259,16 @@ function standingTable(bot, ctx, recoverTable = false, skipTables = null) {
   return tableStation(bot, ctx, { local: recoveringTable(bot, ctx, recoverTable), skipTables })
 }
 
-// Budget for one fence/gate batch including sticks, the table and
-// the castle's plank reserve. Never make two benches for one fetch.
-function repairTableFunded(repair, pack) {
-  if (!repair) return true
+// One fence/gate batch including sticks and the castle's plank reserve.
+function repairBatchCost(repair, pack) {
   const fence = repair.kind === 'fence'
   const sticks = (pack.stick || 0) >= (fence ? 2 : 4) ? 0 : 2
-  const cost = 4 + (fence ? 4 : 2) + sticks + require('./castle').reserveOf('planks')
-  return !repair.madeTable && totalPlanks(pack) + 4 * plankLogs(pack) >= cost
+  return (fence ? 4 : 2) + sticks + require('./castle').reserveOf('planks')
+}
+
+function repairTableFunded(repair, pack) {
+  if (!repair) return true
+  return !repair.madeTable && totalPlanks(pack) + 4 * plankLogs(pack) >= 4 + repairBatchCost(repair, pack)
 }
 
 function tablePathOf(bot, ctx, pack, recoverTable, skipTables) {
@@ -474,6 +476,16 @@ function planCraft(bot, ctx, names, count, { recoverTable = false, skipTables = 
         }
       }
       const missing = gapOf(needs, requiresTable ? fund : pack, times, poolsPlanks(bot, target))
+      // Making a workbench already budgets the repair batch. Keep the
+      // same buffer with a standing or carried workbench.
+      if (!missing.length && (reach === 'placed' || reach === 'pack') && /_fence(_gate)?$/.test(target)) {
+        const repair = repairBenchLeg(bot, ctx)
+        if (repair) {
+          const need = repairBatchCost(repair, pack)
+          const have = totalPlanks(pack) + 4 * plankLogs(pack)
+          if (have < need) missing.push({ name: 'planks', need, have })
+        }
+      }
       if (missing.length === 0) {
         if (requiresTable && !reach) {
           return { ok: false, fail: 'no-table', target, line: TABLE_LINE }
@@ -589,6 +601,14 @@ function craftItem(bot, ctx, name, count, { recoverTable = false } = {}) {
   try {
     st = ctx.craftany
   } catch (_) { st = null }
+  // A repair can lay the whole batch before the next crafting tick.
+  // Each new fetch needs its own inventory baseline and reserve check.
+  const repair = repairBenchLeg(bot, ctx)
+  if (st && repair && repair.craftRun !== st) {
+    if (ctx.gearInFlight) return 'running'
+    clearRun(ctx)
+    st = null
+  }
   if (!st || st.key !== key || !!st.recoverTable !== recoverTable) {
     const plan = planCraft(bot, ctx, names, count || 1, tableOptions)
     if (!plan.ok) {
@@ -599,6 +619,7 @@ function craftItem(bot, ctx, name, count, { recoverTable = false } = {}) {
     try {
       if (failReason(ctx.stepStatus)?.startsWith('gear-')) ctx.stepStatus = null
       ctx.craftany = st
+      if (repair) repair.craftRun = st
     } catch (_) { /* state best-effort */ }
   }
   const plan = st.plan
@@ -690,7 +711,6 @@ function craftItem(bot, ctx, name, count, { recoverTable = false } = {}) {
     } else {
       if (!st.tableP) {
         const pack = packCounts(bot)
-        const repair = repairBenchLeg(bot, ctx)
         if ((pack.crafting_table || 0) > 0 || totalPlanks(pack) >= 4 || totalLogs(pack) >= 1) {
           if (st.tableTries >= TABLE_TRIES) {
             clearRun(ctx)
