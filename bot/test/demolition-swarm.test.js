@@ -503,3 +503,31 @@ test('a death pauses the strip (no cancel) and a paused member keeps its heartbe
   assert.ok(Date.now() - JSON.parse(fs.readFileSync(beat, 'utf8')).at > 30000)
   assert.ok(main.ctx.demolish)
 })
+
+test('after helper retries the leader rechecks the remaining chest before breaking it', async t => {
+  const { main, helper, line, blocks } = pair(t)
+  const position = new Vec3(2, 64, 0)
+  blocks.set(String(position), { position, name: 'chest', getProperties: () => ({ type: 'single' }) })
+  let attempts = 0, checks = 0
+  helper.bot.openChest = async () => { attempts++; throw Error('unavailable window') }
+  helper.bot.dig = async () => assert.fail('unverified chest')
+  main.bot.openChest = async () => {
+    checks++
+    return { inventoryStart: 27, slots: Array(27).fill(null), close() {} }
+  }
+  main.bot.dig = async b => {
+    assert.equal(checks, 1)
+    blocks.delete(String(b.position))
+  }
+  helper.say(line, 'Main')
+  for (let i = 0; i < 50 && main.ctx.demolish; i++) {
+    for (const p of [helper, main]) {
+      if (p.ctx.demolish) p.ctx.demolish.settle = 0
+      await p.tick()
+    }
+  }
+  assert.equal(attempts, 3)
+  assert.equal(checks, 1)
+  assert.equal(blocks.size, 0)
+  assert.match(main.lines.at(-1), /demolition done: 1 removed/)
+})
