@@ -18,6 +18,7 @@ const BATCH_LOGS = 8
 const WALK_MS = 20000
 const PICKUP_MS = 12000
 const STANCE_MS = 8000
+const PIT_GRACE_MS = 3000
 const SWEEP_MS = 8000
 const SWEEP_INTERVAL_MS = 20000
 const PROGRESS_MS = 60000
@@ -423,8 +424,13 @@ function walk(bot, ctx, job, p, range, key, now, goal = new goals.GoalNear(p.x, 
   const pos = bot.entity.position
   const dist = pos.distanceTo(p.offset(0.5, 0, 0.5))
   if (job.walk?.key !== key) job.walk = { key, dist, at: now }
-  if (dist < job.walk.dist - 0.5) job.walk = { key, dist, at: now }
+  if (dist < job.walk.dist - 0.5) job.walk = { ...job.walk, dist, at: now }
   if (now - job.walk.at >= ms) return false
+  // A terminal canopy noPath can release this stance once pit escape
+  // has had its chance. Never spend the previous goal's verdict here.
+  const stance = process.env.BOT_BODY === 'baritone' && key.startsWith('deforest:stance:')
+  if (stance && ctx.lastGoalKey === key && job.walk.goal && job.walk.goal === bot.pathfinder.goal &&
+      ctx.lastPathStatus === 'noPath' && now - job.walk.at >= PIT_GRACE_MS) return false
   if (ctx.lastGoalKey !== key || !bot.pathfinder.goal) {
     const pillar = key.startsWith('deforest:pillar:')
     if (pillar) {
@@ -441,6 +447,10 @@ function walk(bot, ctx, job, p, range, key, now, goal = new goals.GoalNear(p.x, 
       goal.tidyWalk = true
     }
     require('../body').claimBody(bot, ctx, 'deforest', pillar ? { pillarGoal: goal } : { noEditWalk: true })
+    if (stance) {
+      job.walk.goal = goal
+      ctx.lastPathStatus = 'none'
+    }
     issueGoal(bot, ctx, goal, key, false)
   }
   return true
@@ -942,7 +952,7 @@ function pitExit(bot, ctx, job, feet, now) {
   if (process.env.BOT_BODY !== 'baritone' || !job.target || !job.unwatch || job.pillarGoal ||
       bot.supportsNativePlacement !== true || job.supports.size || !bot.entity.onGround ||
       ctx.lastPathStatus !== 'noPath' || !/^deforest:(log|base|stance):/.test(ctx.lastGoalKey) ||
-      job.walk?.key !== ctx.lastGoalKey || now - job.walk.at < 3000 || job.pitTried?.equals(feet)) return false
+      job.walk?.key !== ctx.lastGoalKey || now - job.walk.at < PIT_GRACE_MS || job.pitTried?.equals(feet)) return false
   const { minX, maxX, minZ, maxZ } = job.bounds
   const inside = p => p.x >= minX && p.x <= maxX && p.z >= minZ && p.z <= maxZ
   if (!inside(feet) || !solidBelow(bot, feet) || litter.planned(ctx, feet, 'dirt') ||

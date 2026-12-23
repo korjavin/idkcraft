@@ -1658,3 +1658,30 @@ for (const variant of ['sealed', 'open', 'protected', 'unattributed', 'blocked',
     deforest.cancel(bot, ctx)
   })
 }
+
+test('Baritone releases a failed canopy stance after the pit escape window', t => {
+  const { game } = nativeForest(t)
+  const { bot, place } = game
+  const ticker = createTicker({ bot, brain: {} })
+  handleChat(bot, ticker, 'Owner', 'deforest 8')
+  const ctx = bot._tickerCtx
+  const high = game.natural.at(-1)
+  const target = { pos: high, name: 'oak_log', rung: 'b', stance: 0 }
+  ctx.deforest.logs = [target]
+  ctx.deforest.target = target
+  bot.entity.position = new Vec3(1, 64, 1)
+  for (const dx of [1, -1]) place(high.offset(dx, -1, 0), 'oak_leaves')
+  bot.pathfinder.setGoal = function (goal) { this.goal = goal }
+  const now = Date.now()
+  deforest.tick(bot, ctx, now)
+  assert.equal(bot.pathfinder.goal.x, high.x + 1)
+  ctx.lastPathStatus = 'noPath'
+  deforest.tick(bot, ctx, now + 1000)
+  assert.equal(target.stance, 0)
+  deforest.tick(bot, ctx, now + 3000)
+  assert.equal(target.stance, 1)
+  deforest.tick(bot, ctx, now + 4000)
+  assert.equal(bot.pathfinder.goal.x, high.x - 1)
+  deforest.tick(bot, ctx, now + 7000)
+  assert.equal(target.stance, 1, 'new goal does not inherit the previous noPath')
+})

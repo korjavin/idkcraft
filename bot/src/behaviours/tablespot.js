@@ -378,6 +378,17 @@ function nearbyTablePositions(bot, bp, range) {
   } catch (_) { return [] }
 }
 
+// A surface repair should not leave the castle for a cave bench. Keep
+// the same three-block lower margin as the castle's guarded footprint.
+function repairBenchLeg(bot, ctx) {
+  const f = ctx?.castleFetch
+  const st = ctx?.castle
+  const bp = bot.entity?.position
+  if (ctx?.step !== 'castlefetch' || (f?.kind !== 'fence' && f?.kind !== 'gate') ||
+      st?.phase !== 'complete' || st.parked || !st.site || !bp || !require('../castle').onSite(st, bp, 1, 16)) return null
+  return f
+}
+
 // Shared by planning and execution so a table found in the world can
 // satisfy a recipe even when there is no table item or remembered claim.
 function tableStation(bot, ctx, {
@@ -390,6 +401,7 @@ function tableStation(bot, ctx, {
     ctx?.home?.table, ctx?.equip?.tablePos, ctx?.claimedTable,
     build.houseTableAt(bot, ctx?.home),
   ]
+  const repair = repairBenchLeg(bot, ctx)
   let nearby = null
   let distant = null
   let holed = null
@@ -408,6 +420,7 @@ function tableStation(bot, ctx, {
     }
     const station = { block, pos }
     if (tableUsable(bot, block, pos)) return station
+    if (repair && pos.y < Math.min(ctx.castle.site.y, bp.y) - 3) return null
     if (local || (skipTables && (skipTables.has(key) || unreachableToday(bot, ctx, pos)))) return null
     if (build.entranceHoled(bot, ctx, pos)) {
       if (holedFallback) holed ||= station
@@ -569,4 +582,4 @@ function stationSpot(bot, ctx, bp, skip = new Set(), accept = null) {
   return dig
 }
 
-module.exports = { stationSpot, FAR_TABLE, PLACE_OVER, itemsOf, dist3, dayOf, tableFar, castleTableSpot, tableFor, tableStation, tableInSight, tableUsable, tableGoal, rememberRoadsideTable, reclaimTable }
+module.exports = { repairBenchLeg, stationSpot, FAR_TABLE, PLACE_OVER, itemsOf, dist3, dayOf, tableFar, castleTableSpot, tableFor, tableStation, tableInSight, tableUsable, tableGoal, rememberRoadsideTable, reclaimTable }
