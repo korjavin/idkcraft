@@ -365,7 +365,10 @@ async function provisionOnce(bot, ctx, pos, supplies, active, storage, rememberC
     // fyak: the same feet-to-corner reach tableUsable reads after placing, or the placed table is never used.
     const tableReach = at => inReach(bot, at) && bot.entity.position.distanceTo(at) <= require('../budget').TABLE_REACH
     const tableSpot = !station && (storage.funding ? storage.tableSpot : findChestSpot(bot, ctx, new Set([String(pos)]), at => tableReach(at) && allow(at)))
-    if (!station && !tableSpot) return 'no-table-spot'
+    if (!station && !tableSpot) {
+      storage.noTableSpot = true
+      return 'no-table-spot'
+    }
     const spare = supplies()
     const needed = station || carryTable ? 8 : 12
     const wood = spare.reduce((sum, item) => sum + woodValue(item), 0)

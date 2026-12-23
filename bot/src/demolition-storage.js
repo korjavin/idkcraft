@@ -125,15 +125,15 @@ async function unload(bot, ctx, job, item, { active, move, known = () => [], avo
     } catch (_) { /* inspect buffer and report failure */ }
     if (!await field.restoreFieldBuffer(bot, storage.buffered)) return failed('storage-buffer')
     if (!live()) return failed('cancelled')
-    if (!placed) return failed('need-chest-or-wood')
+    if (!placed) return failed(storage.noTableSpot ? 'no-storage-site' : 'need-chest-or-wood')
     if (!count()) return failed('used-for-storage')
     return await deposit(p) || failed('storage-unavailable')
   }
   let p = spot()
   const own = p && await place(p)
-  if (own && !['need-chest-or-wood', 'storage-unavailable'].includes(own.reason)) return own
+  if (own && !['need-chest-or-wood', 'storage-unavailable', 'no-storage-site'].includes(own.reason)) return own
   if ((result = await chests(RING, FAR))) return result
-  if (own) return own
+  if (own && own.reason !== 'no-storage-site') return own
   if (!live()) return failed('cancelled')
   const x = Math.max(job.minX, Math.min(job.maxX, Math.floor(bot.entity.position.x)))
   const z = Math.max(job.minZ, Math.min(job.maxZ, Math.floor(bot.entity.position.z)))
@@ -150,7 +150,10 @@ async function unload(bot, ctx, job, item, { active, move, known = () => [], avo
   }
   const edges = [[job.minX - 1, z], [job.maxX + 1, z], [x, job.minZ - 1], [x, job.maxZ + 1]]
     .map(([x, z]) => edgeTarget(x, z)).sort((a, b) => distance(a) - distance(b))
+  p = null
   for (const edge of edges) {
+    // A near edge would retry the same stance with no room for a table.
+    if (own && near(edge)) continue
     if (await reach(edge) && (p = spot())) break
   }
   if (!live()) return failed('cancelled')
