@@ -164,6 +164,7 @@ async function tick(bot, ctx) {
     if (ctx.patch !== job) return
     clearGoal(bot, ctx)
     cancel(bot, ctx)
+    if (job.tidy) return job.tidy(job, reason)
     ctx.paused = true
     ctx.work = false
     bot.chat(`patch ${reason}: ${job.placed} dirt placed, ${job.targets.length - job.placed - job.filled} blocks remaining${job.filled ? `, ${job.filled} already filled` : ''}`)
@@ -186,7 +187,12 @@ async function tick(bot, ctx) {
   if (!dirt) return finish('out of dirt')
   if (bot.entity.position.distanceTo(p.offset(0.5, 1, 0.5)) > 3) {
     job.deadline ??= Date.now() + 30000
-    if (Date.now() > job.deadline) return finish('out of reach')
+    if (Date.now() > job.deadline) {
+      if (!job.tidy) return finish('out of reach')
+      clearGoal(bot, ctx)
+      restore(job)
+      return advance()
+    }
     if (process.env.BOT_BODY !== 'baritone') {
       job.scaffolds ??= new Map()
       for (const mov of [ctx.movements, bot.pathfinder?.movements]) {
@@ -217,6 +223,7 @@ async function tick(bot, ctx) {
     const ref = bot.blockAt(p.minus(face))
     const valid = () => {
       if (ctx.patch !== job || bot.game.dimension !== job.area.dimension || !air(bot.blockAt(p))) return false
+      if (job.safeGround && !job.safeGround(bot, ctx, p)) return false
       if (cover) return support(bot.blockAt(p.minus(face))) && enclosed(bot, cover.pit)
       const local = { minY: job.area.minY, minX: p.x - MAX_SPAN, maxX: p.x + MAX_SPAN, minZ: p.z - MAX_SPAN, maxZ: p.z + MAX_SPAN }
       return dry(bot.blockAt(p.minus(up))) && survey(bot, local, job.approved).some(cell => cell.equals(p))

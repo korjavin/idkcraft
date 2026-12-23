@@ -248,3 +248,53 @@ for (const why of ['unseen floor', 'other goal', 'mixed group', 'hurt', 'close',
     assert.equal((await goal.decide(bot, ctx)).action, 'gohome')
   })
 }
+
+function guardedDoor(t) {
+  const { bot, ctx } = fixture(t)
+  const residence = require('../src/residence')
+  const { fleeReflex } = require('../src/reflexes')
+  ctx.work = true
+  ctx.castle = { phase: 'complete', fleetProject: 1, site: { x: -10, y: 64, z: -10 }, rot: 0, blueprintVersion: 2 }
+  ctx.home = residence.castleHome(ctx.castle)
+  bot.time.timeOfDay = 15000
+  const out = residence.of(ctx.home).entrance(ctx.home).outside
+  const threat = bot.entities[33] = { id: 33, name: 'creeper', position: new Vec3(out.x + 0.5, out.y - 3, out.z - 2) }
+  bot.entity.position = threat.position.offset(0, 3, -13)
+  ctx.step = 'gohome'
+  const walk = () => home.gohome(bot, ctx, null, {})
+  const retreat = () => {
+    bot.entity.position = threat.position.offset(0, 3, -6)
+    assert.ok(fleeReflex(bot, ctx, { _snap: {}, _creeper: threat }))
+    bot.entity.position = threat.position.offset(0, 3, -13)
+    assert.equal(fleeReflex(bot, ctx, { _snap: {}, _creeper: threat }), false)
+  }
+  walk()
+  retreat()
+  walk()
+  assert.equal(ctx.gohome.phase, 'walk')
+  retreat()
+  return { bot, ctx, threat, walk }
+}
+
+test('repeated retreats from the castle entrance spend the night walk budget and yield to shelter', async t => {
+  const { bot, ctx, walk } = guardedDoor(t)
+  for (let i = 0; i < 6; i++) {
+    walk()
+    assert.equal(ctx.gohome.phase, 'failed')
+    assert.equal(ctx.shelterLeg, null)
+    const next = await goal.decide(bot, ctx)
+    if (next.action === 'shelter') return
+    assert.equal(next.action, 'gohome')
+  }
+  assert.fail('still returning to the guarded door')
+})
+
+for (const change of ['departed', 'moved', 'expired']) test(`castle entry resumes when the creeper mark is ${change}`, t => {
+  const { bot, ctx, threat, walk } = guardedDoor(t)
+  if (change === 'departed') delete bot.entities[33]
+  if (change === 'moved') threat.position = threat.position.offset(0, -8, 0)
+  if (change === 'expired') ctx.homeFlee.until = Date.now() - 1
+  walk()
+  assert.equal(ctx.gohome.phase, 'walk')
+  assert.equal(ctx.lastGoalKey, 'gohome-walk')
+})

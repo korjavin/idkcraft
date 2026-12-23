@@ -802,6 +802,12 @@ function fleeReflex(bot, ctx, state) {
   }
   if (ctx.fleeTargetId !== creeper.id) {
     ctx.fleeTargetId = creeper.id
+    // Count distinct interruptions of the return trip, never ticks spent fleeing.
+    if (ctx.step === 'gohome' && ctx.gohome?.phase === 'walk' && ctx.work && !ctx.paused && process.env.BOT_BODY === 'baritone') {
+      const prior = ctx.homeFlee
+      const now = Date.now()
+      ctx.homeFlee = { id: creeper.id, repeated: prior?.id === creeper.id && prior?.until > now, until: now + 30000 }
+    }
     console.log(`reflex flee creeper dist=${d.toFixed(1)}`)
   }
   return d

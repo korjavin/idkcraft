@@ -2719,6 +2719,7 @@ module.exports.buildSweep = buildSweep
 module.exports.recheckKept = recheckKept
 module.exports.recordKept = recordKept
 module.exports.lonePillar = lonePillar
+module.exports.shaveDenied = shaveDenied
 module.exports.PILLAR_MATS = PILLAR_MATS
 module.exports.resumeLine = resumeLine
 module.exports.DIG_ATTEMPTS = DIG_ATTEMPTS
