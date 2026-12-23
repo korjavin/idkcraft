@@ -796,7 +796,7 @@ function trackPlaced(bot, ctx) {
   const orig = bot.placeBlock.bind(bot)
   bot.placeBlock = async (ref, face, opts) => {
     const name = bot.heldItem?.name
-    const dimension = process.env.BOT_BODY === 'baritone' && (name === 'composter' || name === 'chest') && bot.game?.dimension
+    const dimension = process.env.BOT_BODY === 'baritone' && (name === 'composter' || name === 'chest' || name === 'crafting_table') && bot.game?.dimension
     let out
     if (opts?.guardedPlacement && typeof opts.canPlace === 'function' && process.env.BOT_BODY !== 'baritone') {
       // An already aimed Mineflayer placement can check its lease and

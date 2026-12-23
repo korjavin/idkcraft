@@ -4,7 +4,8 @@
 
 const { goals } = require('mineflayer-pathfinder')
 const Vec3 = require('vec3')
-const { clearGoal, issueGoal } = require('./util')
+const { clearGoal, issueGoal, isOwnStoragePlacement } = require('./util')
+const { isFinished } = require('../step')
 const { TABLE_REACH } = require('../budget')
 
 // idkcraft-ajoe: a home table 113 blocks off (or one whose walk already
@@ -77,7 +78,14 @@ function castleTableSpot(bot, ctx, bp, skip) {
 }
 
 function rememberRoadsideTable(ctx, at) {
-  ctx.roadsideTable = { x: at.x, y: at.y, z: at.z, used: Date.now() }
+  const prior = ctx.roadsideTable
+  if (process.env.BOT_BODY === 'baritone' && prior && !prior.dug &&
+      (prior.x !== at.x || prior.y !== at.y || prior.z !== at.z)) {
+    const pending = ctx.pendingTables ||= []
+    pending.push(prior)
+    if (pending.length > 16) pending.shift()
+  }
+  ctx.roadsideTable = { x: at.x, y: at.y, z: at.z, used: Date.now(), step: ctx.step }
 }
 
 // Use a standing station or place one from the pack. A null result means
@@ -266,6 +274,11 @@ function tableFor(bot, ctx, { local = false, active = null, allowDig = true, ski
       } catch (_) { /* held already or bust: placement decides */ }
     }
     if (!canPlace()) return null
+    if (process.env.BOT_BODY === 'baritone') {
+      // Another builder can finish placing while we equip.
+      const shared = tableStation(bot, ctx, { local: true })
+      if (shared) return shared
+    }
     try {
       await bot.placeBlock(ref, face)
     } catch (err) {
@@ -486,25 +499,65 @@ function blocksOnlyExit(bot, bp, pos) {
   })
 }
 
+function sharedBench(ctx, pos) {
+  return require('../castle').anyCastle(ctx, st => {
+    const t = require('../residence').CASTLE.table({ ...st, castle: st })
+    return t && pos.equals(t)
+  })
+}
+
+function peerUsing(bot, pos) {
+  return Object.values(bot.players || {}).some(p => p?.entity && p.entity !== bot.entity &&
+    (!bot.username || p.username !== bot.username) && p.entity.position?.distanceTo(pos.offset(0.5, 0.5, 0.5)) <= TABLE_REACH + 1)
+}
+
 // Pick a roadside table back up once no craft has used it for RECLAIM_IDLE_MS
 // (one table rides in the pack instead of one left per craft). A home/castle
 // table is never ctx.roadsideTable. True while it owns the tick.
 const RECLAIM_IDLE_MS = 10000
 function reclaimTable(bot, ctx, now = Date.now()) {
+  const portable = process.env.BOT_BODY === 'baritone'
+  const here = bot.entity?.position
+  const prior = ctx?.roadsideTable
+  if (portable && here && !ctx.reclaimInFlight && ctx?.pendingTables?.length &&
+      (!prior || (!prior.dug && dist3(here, prior) > 5))) {
+    const i = ctx.pendingTables.findIndex(p => dist3(here, p) <= 4)
+    if (i >= 0) {
+      ctx.roadsideTable = ctx.pendingTables.splice(i, 1)[0]
+      if (prior) ctx.pendingTables.push(prior)
+    }
+  }
   const r = ctx && ctx.roadsideTable
   if (!r) return false
   try {
     const bp = bot.entity && bot.entity.position
     if (!bp) return false
     if (ctx.reclaimInFlight) return now - r.digStarted < 15000
+    if (now < r.retryAt) return false
     if (ctx.equipInFlight || ctx.craftInFlight || ctx.gearInFlight || ctx.furnaceInFlight ||
         ctx.placeInFlight || ctx.buildCellsInFlight || ctx.farmBuilderFlight || ctx.acquire?.buildChestBusy || ctx.craftany || bot.currentWindow) return false
-    const hasTable = itemsOf(bot).some((i) => i && i.name === 'crafting_table')
+    const count = itemsOf(bot).reduce((n, i) => n + (i?.name === 'crafting_table' ? i.count || 1 : 0), 0)
     const pos = new Vec3(r.x, r.y, r.z)
     const d = dist3(bp, { x: r.x + 0.5, y: r.y, z: r.z + 0.5 })
     if (r.dug) {
       // Walk onto the drop; give up after 15 s or once it is in the pack.
-      if (hasTable || now - r.dug > 15000) { ctx.roadsideTable = null; return false }
+      if (count > (r.before || 0) || now - r.dug > 15000) {
+        if (portable) {
+          if (r.walked && ctx.lastGoalKey === `reclaim-table:${r.x},${r.y},${r.z}`) clearGoal(bot, ctx)
+          console.log(`table reclaim result=${count > r.before ? 'collected' : 'missed'} at=${r.x},${r.y},${r.z}`)
+        }
+        ctx.roadsideTable = null
+        return false
+      }
+      if (portable && now - r.dug < 3000 && Math.abs(bp.y - r.y) <= 1) {
+        const key = `reclaim-table:${r.x},${r.y},${r.z}`
+        if (d > 1 && !r.walked && bot.pathfinder && !bot.pathfinder.goal) {
+          r.walked = true
+          issueGoal(bot, ctx, new goals.GoalNear(r.x, r.y, r.z, 0), key, false)
+        }
+        return !bot.pathfinder?.goal || ctx.lastGoalKey === key
+      }
+      if (portable) return false
       // One walk issue only: the tick's behaviour owns the goal after that.
       if (d > 1.5 && !r.walked) { r.walked = true; issueGoal(bot, ctx, new goals.GoalNear(r.x, r.y, r.z, 0), `reclaim-table:${r.x},${r.y},${r.z}`, false) }
       return false
@@ -513,15 +566,32 @@ function reclaimTable(bot, ctx, now = Date.now()) {
     if (b && b.name !== 'crafting_table') { ctx.roadsideTable = null; return false }
     if (!b || d > 4.5 || typeof bot.dig !== 'function' || !require('./build').movableTable(bot, ctx, b)) return false
     const blocking = blocksOnlyExit(bot, bp, pos)
-    if (!blocking && (now - (r.used || 0) < RECLAIM_IDLE_MS || hasTable)) return false
+    const departing = portable && (r.step !== ctx.step || d > 2.5 || isFinished(ctx.stepStatus))
+    if (!blocking && (now - (r.used || 0) < (departing ? 0 : RECLAIM_IDLE_MS) || (!portable && count))) return false
+    const safe = () => {
+      const current = bot.blockAt(pos)
+      return ctx.roadsideTable === r && !bot.currentWindow && !ctx.craftany && !ctx.craftInFlight &&
+        current?.name === 'crafting_table' && isOwnStoragePlacement(bot, ctx, current) &&
+        !sharedBench(ctx, pos) && !peerUsing(bot, pos) && require('./build').movableTable(bot, ctx, current) &&
+        tableUsable(bot, current, pos) && !(Math.floor(bot.entity.position.x) === pos.x &&
+          Math.floor(bot.entity.position.z) === pos.z && bot.entity.position.y >= pos.y + 1)
+    }
+    if (portable && (!bot.supportsGuardedDig || bot.targetDigBlock || !Number.isSafeInteger(b.stateId) || !safe() || (bot.inventory.emptySlotCount?.() === 0 &&
+        !itemsOf(bot).some(i => i?.name === 'crafting_table' && i.count < 64)))) return false
+    r.before = count
     clearGoal(bot, ctx)
     r.digStarted = now
     ctx.reclaimInFlight = true
     try { console.log(`table reclaim at ${r.x},${r.y},${r.z}`) } catch (_) { /* log best-effort */ }
-    for (const k of ['claimedTable']) { const c = ctx[k]; if (c && c.x === r.x && c.y === r.y && c.z === r.z) delete ctx[k] }
-    const st = ctx.equip
-    if (st && st.tablePos && st.tablePos.x === r.x && st.tablePos.y === r.y && st.tablePos.z === r.z) st.tablePos = null
-    void Promise.resolve().then(() => bot.dig(b)).then(() => { r.dug = Date.now() }, () => { if (ctx.roadsideTable === r) ctx.roadsideTable = null })
+    void Promise.resolve().then(async () => {
+      if (portable && !safe()) return
+      if (portable) await bot.dig(b, undefined, undefined, safe, { expectedStateId: b.stateId, dimension: bot.game.dimension, consume: safe })
+      else await bot.dig(b)
+      const same = p => p && p.x === r.x && p.y === r.y && p.z === r.z
+      if (same(ctx.claimedTable)) delete ctx.claimedTable
+      if (same(ctx.equip?.tablePos)) ctx.equip.tablePos = null
+      r.dug = Date.now()
+    }).catch(() => { r.used = Date.now(); r.step = ctx.step; r.retryAt = r.used + RECLAIM_IDLE_MS })
       .finally(() => { ctx.reclaimInFlight = false })
     return true
   } catch (_) { ctx.reclaimInFlight = false; return false }

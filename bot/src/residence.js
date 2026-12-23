@@ -243,7 +243,14 @@ const CASTLE = {
   lights: (home) => local(home, castle.blueprintOf(scaled(home) ? verOf(home) : CV).PLAN.filter((c) => c.kind === 'torch').map((c) => [c.dx, c.dy, c.dz])),
   chest: (home) => local(home, castle.blueprintOf(scaled(home) ? verOf(home) : CV).PLAN.filter((c) => c.kind === 'chest').map((c) => [c.dx, c.dy, c.dz])),
   furnace: (home) => scaled(home) ? [] : local(home, C_FURNACE),
-  table: (home) => scaled(home) ? null : world(home, [C_TABLE])[0],
+  table: (home) => {
+    if (!scaled(home)) return world(home, [C_TABLE])[0]
+    // Keep the two cells beside the plan chest available for storage.
+    const plan = castle.blueprintOf(verOf(home)).PLAN
+    const chest = plan.find(c => c.kind === 'chest')
+    if (!chest || plan.some(c => c.dx === chest.dx - 3 && c.dz === chest.dz && c.dy === chest.dy)) return null
+    return world(home, [[chest.dx - 3, chest.dy, chest.dz]])[0]
+  },
   // The feet cell, or the one below it (g0z.30 02: a step-down edge on the
   // stair floors the feet over the open stairwell for ~70 ms; a jump too).
   interior: (home, pos) => {
