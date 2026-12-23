@@ -415,3 +415,33 @@ test('private repair leaves reachable work alone and yields a distant blocked ap
   assert.ok(ctx.castleRepairYieldUntil > Date.now())
   assert.deepEqual(ctx.castle.blocked, {})
 })
+
+test('a failed yard fill from below the entire fill window diagnoses the tunnel, not the cell', async t => {
+  const { bot, ctx, ticker } = cave(t, false)
+  await privateRepair(bot, ctx, ticker, 64)
+  const read = bot.blockAt
+  bot.blockAt = p => p.x === 12 && p.z === -2 && p.y >= 61
+    ? { position: p, name: 'air', stateId: 0, boundingBox: 'empty' }
+    : read(p)
+  const fill = castle.fillTargets(bot, ctx, ctx.castle, Date.now()).find(c => c.x === 12 && c.z === -2)
+  assert.equal(fill.y, 61)
+  ticker.setPathStatus('none')
+  castle.placeCell(bot, ctx, ctx.castle, fill, { name: 'cobblestone' }, Date.now())
+  assert.equal(goal.fleetSurfaceReturning(bot, ctx), false)
+  ticker.setPathStatus('noPath')
+  ctx.castleGoalIdx = fill.idx - 1
+  assert.equal(goal.fleetSurfaceReturning(bot, ctx), false)
+  ctx.castleGoalIdx = fill.idx
+  const start = bot.entity.position
+  bot.entity.position = new Vec3(10.5, 57, -1.5)
+  assert.equal(goal.fleetSurfaceReturning(bot, ctx), false, 'still in reach from below')
+  bot.entity.position = new Vec3(0.5, 58, -1.5)
+  assert.equal(goal.fleetSurfaceReturning(bot, ctx), false, 'inside the repair window')
+  bot.entity.position = start
+  ctx.castleUpkeepWatch = { idx: fill.idx, best: 10, since: Date.now() }
+  assert.equal(goal.fleetSurfaceReturning(bot, ctx), true)
+  assert.equal((await ticker.tick()).decision.action, 'gocastle')
+  assert.equal(ctx.castleUpkeepWatch, null)
+  assert.equal(ctx.stepStatus, 'failed:castle-surface-route')
+  assert.deepEqual(ctx.castle.blocked, {})
+})

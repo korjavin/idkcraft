@@ -91,3 +91,65 @@ test('a carried bench cannot widen a sealed passage to make room', async t => {
   assert.equal(tables.length, 2)
   assert.equal(dig.mock.callCount(), 0)
 })
+
+test('approach and descent do not unlock lower benches during the same repair walk', t => {
+  const { bot, tables, ops, tick } = repair(t)
+  const surface = new Vec3(24, 65, 1)
+  tables.splice(0, tables.length, new Vec3(42, 58, 9), new Vec3(14, 56, 15), surface)
+  for (const p of [new Vec3(29, 65, 20), new Vec3(28, 60, 15), new Vec3(19, 52, 17)]) {
+    bot.entity.position = p
+    assert.equal(tick(), 'running')
+    assert.deepEqual(bot.pathfinder.goal.pos, { x: 24, y: 65, z: 1 })
+  }
+  assert.deepEqual(ops, [])
+})
+
+test('repair can still use a lower bench with direct reach and sight', t => {
+  const { bot, tables, ops, tick } = repair(t)
+  bot.entity.position = new Vec3(15, 56, 15)
+  tables.push(new Vec3(14, 56, 15))
+  assert.equal(tick(), 'running')
+  assert.deepEqual(ops, ['stick'])
+  assert.ok(!bot.pathfinder.goal)
+})
+
+for (const [label, feet, allowed] of [
+  ['near the gate', new Vec3(23, 65, 18), true],
+  ['at a remote location', new Vec3(130, 65, 20), false],
+]) {
+  test('portable repair table placement ' + label, async t => {
+    const { bot, inventory, tables, tick } = repair(t)
+    bot.entity.position = feet
+    inventory.push({ name: 'crafting_table', count: 1 })
+    tables.splice(0, tables.length, new Vec3(42, 58, 9), new Vec3(14, 56, 15))
+    tick()
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(tables.length, allowed ? 3 : 2)
+    assert.ok(!bot.pathfinder.goal)
+  })
+}
+
+test('a repair approaching from below carries its table to the castle workbench spot', async t => {
+  const { bot, ctx, inventory, tables, tick } = repair(t)
+  ctx.home = require('../src/residence').castleHome(ctx.castle)
+  bot.entity.position = new Vec3(28, 60, 15)
+  inventory.push({ name: 'crafting_table', count: 1 })
+  tables.splice(0, tables.length, new Vec3(42, 58, 9), new Vec3(14, 56, 15))
+  tick()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(ctx.lastGoalKey, 'equip-castle-table:22,65,-4')
+  assert.equal(tables.length, 2)
+  bot.entity.position = new Vec3(22, 65, -3)
+  tick()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(ctx.claimedTable, new Vec3(22, 65, -4))
+})
+
+test('at the repair boundary a rejected east neighbor does not hide a valid west one', async t => {
+  const { bot, ctx, inventory, tick } = repair(t)
+  bot.entity.position = new Vec3(44, 65, 0)
+  inventory.push({ name: 'crafting_table', count: 1 })
+  tick()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(ctx.claimedTable, new Vec3(43, 65, 0))
+})
