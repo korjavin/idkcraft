@@ -89,3 +89,37 @@ describe('walkable castle floor fill', () => {
     assert.ok(list.every((c) => c.x >= SITE.x - 2), 'no fill over open air')
   })
 })
+
+describe('manual dry moat repairs', () => {
+  for (const rot of [0, 1, 2, 3]) it('lines exposed floor and walls without filling the channel, rotation ' + rot, () => {
+    const st = { site: SITE, rot, blueprintVersion: 3, phase: 'complete' }
+    const { cells, at } = blueprint.absPlan(SITE, rot, 3)
+    const blocks = new Map()
+    const dig = cells.filter(c => c.kind === 'dig')
+    for (const c of dig) blocks.set(key(c.x, c.y, c.z), 'air')
+    const p = dig.find(c => c.y === SITE.y - 2 && !at.has(key(c.x + 1, c.y, c.z)) &&
+      !at.has(key(c.x + 1, c.y + 1, c.z)) && !at.has(key(c.x + 2, c.y, c.z)) &&
+      !dig.some(q => Math.abs(q.x - c.x - 2) + Math.abs(q.z - c.z) <= 1))
+    const floor = key(p.x, p.y - 1, p.z)
+    const wall = key(p.x + 1, p.y, p.z)
+    for (const k of [floor, wall, key(p.x + 2, p.y, p.z)]) blocks.set(k, 'air')
+    for (let i = 2; i < 10; i++) blocks.set(key(p.x, p.y - i, p.z), 'air')
+    const bot = world(blocks), ctx = {}, now = Date.now()
+    const targets = () => castle.fillTargets(bot, ctx, st, now).filter(c => c.lining)
+    assert.deepEqual(targets(), [])
+    castle.manualTidy(st, true, rot % 2 === 0)
+    const lining = targets()
+    assert.deepEqual(new Set(lining.map(c => key(c.x, c.y, c.z))), new Set([wall, floor]))
+    assert.equal(lining.length, 2)
+    for (const c of lining) {
+      assert.equal(c.lining, key(c.x, c.y, c.z) === wall ? 'wall' : 'floor')
+      assert.equal(castle.fillOf(st, c.idx).y, c.y)
+    }
+    blocks.set(wall, 'water')
+    blocks.set(floor, 'chest')
+    assert.deepEqual(targets(), [])
+    blocks.set(wall, 'air')
+    castle.manualTidy(st, false)
+    assert.deepEqual(targets(), [])
+  })
+})

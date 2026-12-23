@@ -2739,6 +2739,44 @@ function homeTableCell(ctx, st, x, y, z) {
     return same(ctx && ctx.home && ctx.home.table) || same(require('../residence').CASTLE.table({ ...st, kind: 'castle' }))
   } catch (_) { return true }
 }
+// A detached scaffold high above the open moat (idkcraft-joyj). Planks
+// never join the ordinary scaffold materials. Only an explicit tidy visit
+// remembers a full isolated post long enough to finish its shorter remnant.
+function moatPost(bot, st, x, y, z, name) {
+  if (!manualActive(st, Date.now()) || repairSupply.has(st) || !name?.endsWith('_planks')) return false
+  const base = st.site.y
+  const at = blueprint.absPlan(st.site, st.rot, st.blueprintVersion).at
+  for (const h of [base - 1, base - 2]) {
+    if (at.get(`${x},${h},${z}`)?.kind !== 'dig' || !AIR.has(blockAtXYZ(bot, x, h, z)?.name)) return false
+  }
+  const visit = manualReport.get(st)
+  const posts = visit.posts ||= new Map()
+  const key = `${x},${z}`
+  const prior = posts.get(key)
+  const decor = blueprint.decorPlan(st.site, st.rot, st.blueprintVersion).at
+  const top = base + blueprint.siteTop(st.blueprintVersion)
+  const ys = new Set()
+  for (let h = base; h <= top + 1; h++) {
+    const n = blockAtXYZ(bot, x, h, z)?.name
+    if (AIR.has(n)) continue
+    const k = `${x},${h},${z}`
+    if (n !== name || h < base + 3 || h > top || at.has(k) || decor.has(k) ||
+        (prior && (name !== prior.name || !prior.ys.has(h)))) return false
+    ys.add(h)
+  }
+  if (!ys.has(y) || (!prior && (ys.size < 5 || Math.max(...ys) - Math.min(...ys) + 1 !== ys.size))) return false
+  const lo = Math.min(...ys), hi = Math.max(...ys)
+  for (let h = lo - 1; h <= hi + 1; h++) {
+    for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
+      if ((dx || dz) && !AIR.has(blockAtXYZ(bot, x + dx, h, z + dz)?.name)) return false
+    }
+  }
+  const entities = [bot.entity, ...Object.values(bot.players || {}).map(p => p?.entity), ...Object.values(bot.entities || {})]
+  if (entities.some(e => e?.position && e.name !== 'item' && e.position.y >= lo - 1 && e.position.y < hi + 2 &&
+      Math.max(Math.abs(e.position.x - x - 0.5), Math.abs(e.position.z - z - 0.5)) < 0.5 + (e.width || 0.6) / 2)) return false
+  posts.set(key, { name, ys })
+  return true
+}
 // One cell's verdict on a complete castle. The scan and the read-time
 // re-check share it (g0z.53: a block a player swapped inside the cache
 // window is judged again, never dug on the old verdict).
@@ -2755,6 +2793,7 @@ function isLitter(bot, ctx, st, x, y, z, w, d) {
   // natural block (dirt, cobble, gravel...) clears. Owner furniture, leaves
   // and decor are neither, so they stay.
   const inside = y >= st.site.y && x >= st.site.x && x < st.site.x + w && z >= st.site.z && z < st.site.z + d
+  if (inside && !pc && n?.endsWith('_planks')) return moatPost(bot, st, x, y, z, n)
   if (inside && (SCAFFOLD_MATS.has(n) || NATURAL_SOLID.has(n)) && (!pc || pc.kind === 'air')) {
     const dc = blueprint.decorPlan(st.site, st.rot, st.blueprintVersion).at.get(`${x},${y},${z}`)
     return !(dc && blueprint.matches(dc.kind, n))
@@ -2847,14 +2886,18 @@ function litterSlice(bot, ctx, st, s, w, d) {
       }
       const hit = isLitter(bot, ctx, st, x, y, z, w, d)
       scanNote(bot, ctx, st, x, y, z, hit)
-      if (hit) out.push(litterCell(st, d, x, y, z))
+      if (hit) {
+        const c = litterCell(st, d, x, y, z)
+        if (manualReport.get(st)?.posts?.get(`${x},${z}`)?.ys.has(y)) c.moatPost = true
+        out.push(c)
+      }
     }
   }
   return out
 }
 function litterTargets(bot, ctx, st, now) {
   const complete = st.phase === 'complete'
-  const key = `${st.site.x},${st.site.y},${st.site.z},${st.rot | 0},v${ver(st)},${complete ? 'apron' : 'box'}`
+  const key = `${st.site.x},${st.site.y},${st.site.z},${st.rot | 0},v${ver(st)},${complete ? 'apron' : 'box'}${manualActive(st, now) && !repairSupply.has(st) ? ':tidy' : ''}`
   const { w, d } = blueprint.siteDimensions(st.rot | 0, st.blueprintVersion)
   if (complete) {
     // One slice per call; the previous pass's list stands in for the
@@ -3143,11 +3186,45 @@ function standFill(bot, st, p) {
   if (dd < 1 || dd > FILL_DEPTH) return null
   return { x: p.x, y, z: p.z, kind: 'stone', prep: 'fill', idx: fillIdx(st, d, dx, dz, dd) }
 }
+// A grade scan stops on planned air. Trace the exposed faces of the dry
+// moat itself, including the exit steps and the channel under the deck.
+// Only add one skin of blocks, never backfill a cavern behind the wall.
+const liningFaces = [[0, -1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]]
+function addMoatLining(bot, st, list, d, sillKey) {
+  if (st.phase !== 'complete' || blueprint.isLighthouse(st.blueprintVersion)) return
+  const { site } = st
+  const { cells, at } = blueprint.absPlan(site, st.rot, st.blueprintVersion)
+  const existing = new Map(list.map(c => [c.idx, c]))
+  for (const face of cells) {
+    if (face.kind !== 'dig' || !AIR.has(nameAt(bot, face))) continue
+    for (const [ox, oy, oz] of liningFaces) {
+      const x = face.x + ox, y = face.y + oy, z = face.z + oz
+      const k = `${x},${y},${z}`, dd = site.y - y
+      if (dd < 1 || dd > FILL_DEPTH || at.has(k) || k === sillKey) continue
+      const idx = fillIdx(st, d, x - site.x, z - site.z, dd)
+      let c = existing.get(idx)
+      if (!c) {
+        if (!AIR.has(nameAt(bot, { x, y, z }))) continue
+        c = { x, y, z, kind: 'stone', prep: 'fill', idx }
+        existing.set(idx, c)
+        list.push(c)
+      }
+      if (!c.lining || oy) c.lining = oy ? 'floor' : 'wall'
+    }
+  }
+}
+
+function liningOpen(bot, c) {
+  return AIR.has(nameAt(bot, c)) && !flat.cellOccupied(bot, c.x, c.y, c.z) &&
+    !flat.cellOccupiedByMob(bot, c.x, c.y, c.z)
+}
+
 function fillTargets(bot, ctx, st, now) {
   const site = st && st.site
   const key = site && typeof site.x === 'number' ? `${site.x},${site.y},${site.z},${st.rot | 0},v${ver(st)}` : null
+  const lining = manualActive(st, now)
   const c0 = ctx && ctx.castleFill
-  if (c0 && c0.key === key && now - c0.at < FULL_RESCAN_MS) return c0.list.filter((c) => !done(bot, c))
+  if (c0 && c0.key === key && !!c0.lining === lining && now - c0.at < FULL_RESCAN_MS) return c0.list.filter(c => c.lining ? AIR.has(nameAt(bot, c)) : !done(bot, c))
   const list = []
   if (key) {
     const { w, d } = blueprint.siteDimensions(st.rot | 0, st.blueprintVersion)
@@ -3175,8 +3252,9 @@ function fillTargets(bot, ctx, st, now) {
         if (floored) list.push(...run.reverse()) // bottom-up per column
       }
     }
+    if (lining) addMoatLining(bot, st, list, d, sillKey)
   }
-  if (ctx) ctx.castleFill = { key, at: now, list }
+  if (ctx) ctx.castleFill = { key, lining, at: now, list }
   if (key) console.log(`castle floor scan holes=${list.length}`)
   return list
 }
@@ -3190,10 +3268,21 @@ function fillTargets(bot, ctx, st, now) {
 // 81x fail:unreachable).
 function nextFill(st, list, now, bot = null, ctx = null) {
   const bl = (st && st.blocked) || {}
-  const open = (list || []).filter((o) => {
+  let open = (list || []).filter((o) => {
     const b = bl[bkey(st, o.idx)]
     return !(b && (b.retired || b.until > now))
   })
+  // Work inward from actual faces. An unsupported centre can become
+  // placeable on the next tick without spending a no-ref strike.
+  if (bot && open.some(c => c.lining)) {
+    const ready = open.filter(c => c.lining && liningOpen(bot, c) && build.findRef(bot, new Vec3(c.x, c.y, c.z)))
+    const ordinary = open.filter(c => !c.lining)
+    if (ctx && !ready.some(c => inReach(bot, c))) {
+      const here = reachFirst(bot, ctx, ordinary, true)
+      if (here) return here
+    }
+    open = ready.length ? ready : ordinary
+  }
   if (!open.length) return null
   const here = bot && ctx && reachFirst(bot, ctx, open, true)
   if (here) return here
@@ -3428,12 +3517,14 @@ function reportMaintenance(bot, ctx, st, now, word) {
   const missing = Object.entries(by).reduce((n, [k, e]) => k === 'moat' ? n : n + e.total - e.done, 0)
   const { detail } = fenceStatus(bot, st)
   const moat = by.moat ? by.moat.total - by.moat.done : 0
-  const holes = fillTargets(bot, ctx, st, now).length
+  const floors = fillTargets(bot, ctx, st, now)
+  const lining = floors.filter(c => c.lining).length
+  const holes = floors.length - lining
   const clutter = litterTargets(bot, ctx, st, now).length
   const blocked = Object.values(st.blocked || {}).filter(b => b && (b.retired || b.until > now))
   const reason = paused ? 'paused, no progress' : word === 'blocked' ? 'blocked' :
     word.endsWith('-none') ? 'need ' + word.slice(0, -5) : ''
-  const line = `castle remaining: structural gaps ${missing}, ${holes} floor cells, ${clutter} clutter` +
+  const line = `castle remaining: structural gaps ${missing}, ${holes} floor cells, ${clutter} clutter${lining ? `, ${lining} moat lining gaps` : ''}` +
     (ctx.castleLitter?.partial ? ' (partial)' : '') +
     (detail ? `, upper fence/gate ${detail}` : '') + (moat ? `, ${moat} moat cells` : '') + `, ${blocked.length} blocked` +
     (blocked[0]?.why ? ` (${blocked[0].why})` : '') + (reason ? '; ' + reason : '') +
@@ -5065,6 +5156,7 @@ function placeCell(bot, ctx, st, c, item, now, independent = null, choice = {}) 
     strike(ctx, st, c, 'no-ref', now)
     return
   }
+  const liningGen = c.lining && stepGen(ctx)
   const optionGen = independent && (c.kind === 'stone' || c.kind === 'fence' || FLEET_TOP_WOOD.has(c.kind)) ? stepGen(ctx) : null
   const optionCurrent = () => optionGen === null || (ctx.castle === st && st.phase === 'prep' && ctx.step === 'castle' && stepGen(ctx) === optionGen)
   flight(ctx, 'placeInFlight', c, async (token) => {
@@ -5080,7 +5172,10 @@ function placeCell(bot, ctx, st, c, item, now, independent = null, choice = {}) 
       await bot.equip(item, 'hand')
       if (placementDeferred(bot, c)) return
       // The adapter runs this again after slot selection, immediately before sending.
-      const canPlace = st.fleetProject && (() => {
+      const canPlace = (st.fleetProject || c.lining) && (() => {
+        if (c.lining && (!manualActive(st, Date.now()) || ctx.castle !== st || ctx.step !== 'castle' ||
+            stepGen(ctx) !== liningGen || !ctx.work || ctx.paused || (st.dimension && st.dimension !== bot.game?.dimension) ||
+            !liningOpen(bot, c) || bot.heldItem?.name !== item.name)) return false
         if (!optionCurrent() || ((topCursor || side?.masonry) && !ITEM[c.kind](bot.heldItem?.name || '')) ||
             (independent && c.kind === 'frame' && bot.heldItem?.name !== item.name) ||
             !fleetCanPlace(bot, ctx, st, c, ref.ref, token, independent)) return false
@@ -5209,6 +5304,8 @@ function digCell(bot, ctx, st, c, now, approved = null) {
   if (governed && !approved) { blockCell(ctx, st, c, governed.reason || 'guarded dispatch required', now); return }
   if (approved && !governed?.receipt) return
   const name = nameAt(bot, c)
+  const post = c.moatPost || (upkeepKind(st, c) === 'litter' && name?.endsWith('_planks'))
+  if (post && !moatPost(bot, st, c.x, c.y, c.z, name)) return
   if (st.fleetProject && (name == null || done(bot, c))) { digWhy(ctx, c, name == null ? 'unreadable' : 'done'); return }
   const rk = c.kind === 'dig' ? bkey(st, c.idx) : null
   const r = rk && ctx.castleRedig ? ctx.castleRedig[rk] : null
@@ -5329,7 +5426,11 @@ function digCell(bot, ctx, st, c, now, approved = null) {
             capSiteDeny(bot, guard, c, policy)) return null
         return cap.receipt
       }
-      const canDig = st.fleetProject && (() => {
+      const canDig = (st.fleetProject || post) && (() => {
+        if (post && (!activeFlight(bot, ctx, st, token) || ctx.castle !== st || stepGen(ctx) !== gen ||
+            ctx.step !== 'castle' || !ctx.work || ctx.paused || (st.dimension && bot.game?.dimension !== st.dimension) ||
+            !moatPost(bot, st, c.x, c.y, c.z, name))) return false
+        if (!st.fleetProject) return true
         if (approved) return !!approvedReceipt() || (activeFlight(bot, ctx, st, token) && (digWhy(ctx, c, 'approved-rejected'), false))
         const no = (why) => { digWhy(ctx, c, why); return false }
         if (!activeFlight(bot, ctx, st, token)) return false // superseded, not a blocker
@@ -6143,7 +6244,7 @@ function upkeepRate(ctx, what, now = Date.now()) {
 }
 function upkeepLog(ctx, st, c, result) {
   const kind = upkeepKind(st, c)
-  if (kind) console.log(`castle upkeep kind=${kind} cell=${c.x},${c.y},${c.z} result=${result}`)
+  if (kind) console.log(`castle upkeep kind=${kind} cell=${c.x},${c.y},${c.z} result=${result}${c.lining ? ` moat=${c.lining}` : ''}`)
   if (kind) upkeepRate(ctx, result === 'ok' ? 'ok' : 'fail')
   if (kind === 'litter') access.done(ctx, c, result)
   if (kind && result === 'ok') ctx.progressMarks = (ctx.progressMarks || 0) + 1 // generic stall clock (task.js)
@@ -6689,14 +6790,17 @@ function repairStand(bot, st, c, bp) {
   let best = null, cost = Infinity
   for (let dx = -radius; dx <= radius; dx++) for (let dz = -radius; dz <= radius; dz++) {
     if (!dx && !dz) continue
-    for (let dy = fence ? 0 : -1; dy <= (fence ? 0 : 1); dy++) {
+    // Include the dry bank for a sunken wall or floor, even when the
+    // target is several levels below the yard.
+    const high = c.lining ? st.site.y - c.y : 1
+    for (let dy = fence ? 0 : -1; dy <= (fence ? 0 : high); dy++) {
       // Upper posts are clicked from the yard floor, one below the target.
       const p = new Vec3(c.x + dx, fence ? st.site.y : c.y + dy, c.z + dz)
       const feet = p.offset(0.5, 0, 0.5)
       const dist = feet.distanceTo(bp)
       if (!reachable(bot, c, feet)) continue
       const outside = p.x < st.site.x || p.z < st.site.z || p.x >= st.site.x + w || p.z >= st.site.z + d
-      const score = dist + (outside ? 8 : 0)
+      const score = dist + (outside ? 8 : 0) + (c.lining && p.y < st.site.y ? 8 : 0)
       if (score >= cost || !repairLanding(bot, p)) continue
       if (fence && !stoneStance.seesTop(bot, feet, c)) continue
       best = p
@@ -6773,10 +6877,10 @@ function repairApproach(bot, ctx, st, c, now) {
       return true
     }
   }
-  if (inReach(bot, c) || moatTop(bot, st, c)) return false
+  if (inReach(bot, c) || (c.lining && reachable(bot, c)) || moatTop(bot, st, c)) return false
   const fence = (c.kind === 'fence' || c.kind === 'gate') && openForPlace(bot, c) && findItem(bot, c.kind, ctx)
   const entry = !wet && repairEntry(bot, ctx, st, bp, c, now)
-  if (!entry && !wet && !fence && !(failed && ctx.castleGoalIdx === c.idx && upkeepKind(st, c))) return false
+  if (!entry && !wet && !fence && !c.lining && !(failed && ctx.castleGoalIdx === c.idx && upkeepKind(st, c))) return false
   const to = entry ? entry.to : wet ? repairShore(bot, st, bp, failedWalk, now) : repairStand(bot, st, c, bp)
   if (!to) {
     if (!wet && !entry) return false
@@ -6809,6 +6913,7 @@ function repairApproach(bot, ctx, st, c, now) {
 }
 
 function work(bot, ctx, st, c, now, status) {
+  if (c.lining && !liningOpen(bot, c)) return
   if (c.kind === 'torch' && st.phase === 'complete' && now < manualTidyUntil.get(st)) {
     const local = localTidy(bot, ctx, st, c, now)
     if (local) {
