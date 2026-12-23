@@ -661,13 +661,14 @@ function craftItem(bot, ctx, name, count, { recoverTable = false } = {}) {
             bot.pathfinder.setGoal(goal, false)
             // Shared noPath fires before WALK_GIVE_UP. Spend the leg's
             // single table retry here without losing the batch baseline.
+            if (leg && ctx.step === 'foodRecovery' && process.env.BOT_BODY === 'baritone') st.foodTableKey = g => g === goal ? tableKey : null
             if (leg && !leg.tableRetry) {
               const gen = stepGen(ctx)
               st.onTableNoPath = g => {
                 if (g !== goal || ctx.lastGoalKey !== tkey || tableRetryLeg(ctx, key) !== leg ||
                     stepGen(ctx) !== gen || leg.tableRetry) return false
                 leg.tableRetry = true
-                leg.craftBlockedTables = new Set([tableKey])
+                leg.craftBlockedTables = new Set([...(leg.craftBlockedTables || []), tableKey])
                 ctx.equipTableUnreachable = { day: dayOf(bot), x: tb.pos.x, y: tb.pos.y, z: tb.pos.z }
                 st.walkTicks = 0
                 st.lastDist = null
@@ -686,6 +687,10 @@ function craftItem(bot, ctx, name, count, { recoverTable = false } = {}) {
         else st.walkTicks += 1
         st.lastDist = d
         if (st.walkTicks > WALK_GIVE_UP) {
+          // A moving Baritone goal can stall without ever emitting noPath.
+          // Spend the same single bread retry before the food-only cooldown.
+          if (ctx.step === 'foodRecovery' && st.foodTableKey?.(bot.pathfinder.goal) === tableKey &&
+              st.onTableNoPath?.(bot.pathfinder.goal)) return 'running'
           try { ctx.equipTableUnreachable = { day: dayOf(bot), x: tb.pos.x, y: tb.pos.y, z: tb.pos.z } } catch (_) { /* latch best-effort */ }
           if (order) {
             // Keep the baseline for batches already crafted. The latch

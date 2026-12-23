@@ -26,6 +26,7 @@
 // protected for every executor (util.protectedReason + guardCastle below).
 
 const Vec3 = require('vec3')
+const crown = require('./castle-crown')
 const danger = require('../danger')
 const { goals } = require('mineflayer-pathfinder')
 const blueprint = require('../castle')
@@ -43,6 +44,7 @@ const park = require('../castle-park') // dlpo: same-day park state (a leaf — 
 const { SCAFFOLD_LOW, CASTLEFETCH_RETRY_MS } = require('../budget') // oqul.11: was a deferred equip.js read
 const build = require('./build')
 const flat = require('./flat')
+const postLift = require('./castle-post-lift')
 const toolPrep = require('./toolprep')
 const cellRecovery = require('./castlerecovery')
 const { stuckDeny, relay, structureOwner, protectedReason, denyReason, logDeny, CLEAR_FLORA, NATURAL_SOLID, castleProtects, castleClears, RELOCATE, isInteractRef, yardDigBan, isOwnPlaced } = require('./util')
@@ -2793,6 +2795,10 @@ function isLitter(bot, ctx, st, x, y, z, w, d) {
   // natural block (dirt, cobble, gravel...) clears. Owner furniture, leaves
   // and decor are neither, so they stay.
   const inside = y >= st.site.y && x >= st.site.x && x < st.site.x + w && z >= st.site.z && z < st.site.z + d
+  if (inside && !pc && y >= st.site.y + 2 && isTreeBlock(n) && manualActive(st, Date.now()) &&
+      !repairSupply.has(st) && !blueprint.isLighthouse(st.blueprintVersion)) {
+    return crown.member(bot, ctx, st, manualReport.get(st), new Vec3(x, y, z))
+  }
   if (inside && !pc && n?.endsWith('_planks')) return moatPost(bot, st, x, y, z, n)
   if (inside && (SCAFFOLD_MATS.has(n) || NATURAL_SOLID.has(n)) && (!pc || pc.kind === 'air')) {
     const dc = blueprint.decorPlan(st.site, st.rot, st.blueprintVersion).at.get(`${x},${y},${z}`)
@@ -3457,6 +3463,7 @@ const TIDY_TRIP_MS = 10 * 60 * 1000
 const manualTidyUntil = new WeakMap()
 const repairSupply = new WeakMap()
 function manualTidy(st, active, repair = false, report = true, timeOfDay) {
+  manualReport.get(st)?.cancelLift?.()
   // One allowance at order time, capped at half a Minecraft day. A
   // stopped clock cannot keep maintenance active indefinitely.
   const wait = active && timeOfDay >= 12000 && timeOfDay < 24000 ? (24000 - timeOfDay) * 50 : 0
@@ -3833,6 +3840,7 @@ function upkeepStats(bot, ctx, st, now = Date.now()) {
 
 function menuFact(bot, ctx, now = Date.now(), measure = readUntimed) {
   const st = ctx && ctx.castle
+  if (manualActive(st, now) && manualReport.get(st)?.lift) return 'clear'
   if (manualActive(st, now)) upkeepDone(bot, ctx, st, now)
   const word = menuWord(bot, ctx, now, measure)
   // A complete castle's loaded read is the upkeep verdict: 'clear' (sweep,
@@ -5304,6 +5312,10 @@ function digCell(bot, ctx, st, c, now, approved = null) {
   if (governed && !approved) { blockCell(ctx, st, c, governed.reason || 'guarded dispatch required', now); return }
   if (approved && !governed?.receipt) return
   const name = nameAt(bot, c)
+  const tree = upkeepKind(st, c) === 'litter' && isTreeBlock(name)
+  const treeSafe = () => manualActive(st, Date.now()) && !repairSupply.has(st) &&
+    crown.member(bot, ctx, st, manualReport.get(st), new Vec3(c.x, c.y, c.z), true)
+  if (tree && !treeSafe()) return
   const post = c.moatPost || (upkeepKind(st, c) === 'litter' && name?.endsWith('_planks'))
   if (post && !moatPost(bot, st, c.x, c.y, c.z, name)) return
   if (st.fleetProject && (name == null || done(bot, c))) { digWhy(ctx, c, name == null ? 'unreadable' : 'done'); return }
@@ -5426,10 +5438,10 @@ function digCell(bot, ctx, st, c, now, approved = null) {
             capSiteDeny(bot, guard, c, policy)) return null
         return cap.receipt
       }
-      const canDig = (st.fleetProject || post) && (() => {
-        if (post && (!activeFlight(bot, ctx, st, token) || ctx.castle !== st || stepGen(ctx) !== gen ||
+      const canDig = (st.fleetProject || post || tree) && (() => {
+        if ((post || tree) && (!activeFlight(bot, ctx, st, token) || ctx.castle !== st || stepGen(ctx) !== gen ||
             ctx.step !== 'castle' || !ctx.work || ctx.paused || (st.dimension && bot.game?.dimension !== st.dimension) ||
-            !moatPost(bot, st, c.x, c.y, c.z, name))) return false
+            nameAt(bot, c) !== name || (tree ? !treeSafe() : !moatPost(bot, st, c.x, c.y, c.z, name)))) return false
         if (!st.fleetProject) return true
         if (approved) return !!approvedReceipt() || (activeFlight(bot, ctx, st, token) && (digWhy(ctx, c, 'approved-rejected'), false))
         const no = (why) => { digWhy(ctx, c, why); return false }
@@ -6914,6 +6926,17 @@ function repairApproach(bot, ctx, st, c, now) {
 
 function work(bot, ctx, st, c, now, status) {
   if (c.lining && !liningOpen(bot, c)) return
+  if (c.moatPost && manualActive(st, now) && !repairSupply.has(st)) {
+    const visit = manualReport.get(st)
+    if (postLift.start(bot, ctx, st, visit, c, {
+      current: () => ctx.castle === st && manualActive(st, Date.now()) && manualReport.get(st) === visit &&
+        (!st.fleetProject || fleetWorking(bot, ctx, st)),
+      dirt: () => dirtOnHand(bot) - SHELTER_RESERVE,
+      post: (p, name) => moatPost(bot, st, p.x, p.y, p.z, name),
+      flight: (kind, run) => flight(ctx, kind, c, token => run(() => activeFlight(bot, ctx, st, token))),
+      progress: p => maintenanceProgress(ctx, st, Date.now(), p),
+    })) return
+  }
   if (c.kind === 'torch' && st.phase === 'complete' && now < manualTidyUntil.get(st)) {
     const local = localTidy(bot, ctx, st, c, now)
     if (local) {
@@ -7168,6 +7191,11 @@ function castle(bot, ctx, _target, _state, measure = readUntimed) {
   }
   if (ctx.placeInFlight || ctx.digInFlight || ctx.castleBuildFlight) return
   guardCastle(bot, ctx)
+  const visit = manualReport.get(st)
+  if (visit?.lift) {
+    if (manualActive(st, now)) return visit.lift()
+    visit.cancelLift()
+  }
   const recoveryCells = blueprint.absPlan(st.site, st.rot, st.blueprintVersion).cells
   if (!st.fleetProject && cellRecovery.tick(bot, ctx, st, recoveryCells, now, RECOVERY_HOOKS)) return
   if (st.announce) arrive(bot, st)

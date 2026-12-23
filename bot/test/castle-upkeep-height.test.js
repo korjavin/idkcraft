@@ -398,3 +398,85 @@ describe('canal lining placement', () => {
     assert.equal(placed, change === 'none')
   }))
 })
+
+describe('detached oak touching the rear wall', () => {
+  function oak() {
+    const st = own({ blueprintVersion: 3, rot: 2 })
+    const ctx = { castle: st, step: 'castle', work: true }
+    const cells = new Map()
+    const { at } = blueprint.absPlan(SITE, st.rot, 3)
+    const frame = [...at.values()].find(c => c.kind === 'frame' && c.y === SITE.y + 7 &&
+      !at.has(key(c.x, c.y, c.z - 1)) && !at.has(key(c.x, c.y, c.z - 2)))
+    const p = new Vec3(frame.x, frame.y, frame.z - 1)
+    const put = (p, name) => cells.set(key(p.x, p.y, p.z), name)
+    for (const c of at.values()) if (c.kind === 'dig') put(c, 'air')
+    put(frame, 'oak_log')
+    put(p, 'oak_log')
+    for (let x = -1; x <= 1; x++) for (let y = 0; y <= 2; y++) put(p.offset(x, y, -1), 'oak_leaves')
+    const bot = worldBot(cells, p.offset(-2, -1, 0))
+    const read = bot.blockAt
+    bot.blockAt = q => {
+      const b = read(q)
+      b.getProperties = () => b.name === 'oak_leaves' ? { persistent: false, distance: 1 } : { axis: 'y' }
+      return b
+    }
+    const list = () => {
+      let pending
+      do { pending = castle.litterTargets(bot, ctx, st, Date.now()) } while (ctx.castleLitter.partial)
+      return pending
+    }
+    const dug = []
+    bot.dig = async b => { dug.push(String(b.position)); put(b.position, 'air') }
+    require('../src/behaviours/util').installDigGuard(bot, ctx)
+    return { bot, st, ctx, put, p, frame, list, dug }
+  }
+
+  it('a player leaf invalidates the cached survey for every target', () => {
+    const { bot, ctx, st, p } = oak()
+    const { member } = require('../src/behaviours/castle-crown')
+    const visit = {}
+    const leaf = p.offset(0, 0, -1)
+    assert.ok(member(bot, ctx, st, visit, p))
+    const read = bot.blockAt
+    bot.blockAt = q => {
+      const b = read(q)
+      if (q.equals(leaf)) b.getProperties = () => ({ persistent: true, distance: 1 })
+      return b
+    }
+    assert.equal(member(bot, ctx, st, visit, p, true), false)
+    assert.equal(visit.crowns.size, 0)
+    assert.equal(member(bot, ctx, st, visit, p), false)
+  })
+
+  it('only explicit tidy selects the wild crown and preserves the adjacent frame', quiet(async logs => {
+    const { bot, ctx, st, list, p, frame, dug } = oak()
+    castle.manualTidy(st, true, true)
+    assert.equal(list().length, 0)
+    castle.manualTidy(st, true)
+    const targets = list()
+    assert.equal(targets.length, 10)
+    const log = targets.find(c => p.equals(c))
+    assert.ok(log)
+    castle.digCell(bot, ctx, st, log, Date.now())
+    await tick()
+    assert.deepEqual(dug, [String(p)], logs.slice(-4).join('|'))
+    assert.equal(bot.blockAt(frame).name, 'oak_log')
+  }))
+
+  it('a new connection, a chest, or an occupant revokes a scheduled cut', quiet(async () => {
+    const { bot, ctx, st, list, p, dug, put } = oak()
+    castle.manualTidy(st, true)
+    const log = list().find(c => p.equals(c))
+    assert.ok(log)
+    for (const name of ['oak_log', 'chest', 'dirt']) {
+      put(p.offset(0, -1, 0), name)
+      castle.digCell(bot, ctx, st, log, Date.now())
+      await tick()
+    }
+    put(p.offset(0, -1, 0), 'air')
+    bot.players.Owner = { entity: { position: p.offset(0.5, 1, 0.5) } }
+    castle.digCell(bot, ctx, st, log, Date.now())
+    await tick()
+    assert.equal(dug.length, 0)
+  }))
+})

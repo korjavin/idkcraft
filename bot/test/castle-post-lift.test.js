@@ -1,0 +1,154 @@
+'use strict'
+const { test } = require('node:test')
+const assert = require('node:assert/strict')
+const Vec3 = require('vec3')
+const castle = require('../src/behaviours/castle')
+const blueprint = require('../src/castle')
+const { trackPlaced, installDigGuard } = require('../src/behaviours/util')
+
+function fixture(t) {
+  const prior = process.env.BOT_BODY
+  process.env.BOT_BODY = 'baritone'
+  t.after(() => { if (prior === undefined) delete process.env.BOT_BODY; else process.env.BOT_BODY = prior })
+  const st = { site: { x: 8, y: 65, z: -12 }, rot: 2, blueprintVersion: 3, phase: 'complete', blocked: {} }
+  const ctx = { castle: st, work: true, step: 'castle', stepStatus: 'running', body: { owner: 'work' } }
+  const blocks = new Map(), column = {}, actions = []
+  const key = p => [p.x, p.y, p.z].join(',')
+  const names = { fence: 'oak_fence', stone: 'cobblestone', planks: 'oak_planks', frame: 'oak_log', door: 'oak_door', torch: 'torch', chest: 'chest' }
+  for (const c of blueprint.absPlan(st.site, 2, 3).cells) blocks.set(key(c), names[c.kind] || 'air')
+  for (let y = 69; y <= 75; y++) blocks.set(`12,${y},5`, 'oak_planks')
+  const kit = { name: 'dirt', count: 16 }
+  const bot = {
+    game: { dimension: 'overworld' }, health: 20, supportsGuardedDig: true,
+    entity: { position: new Vec3(10.5, 65, 5.5), onGround: true },
+    inventory: { items: () => [kit] },
+    pathfinder: { goal: null, setGoal(g) { this.goal = g }, isMoving: () => false },
+    world: {
+      getColumnAt: () => column,
+      raycast(eye, dir) {
+        for (let i = 0; i < 4.4; i += 0.02) {
+          const p = eye.plus(dir.scaled(i)).floored()
+          if (bot.blockAt(p).name !== 'air') return { position: p }
+        }
+      },
+    },
+    blockAt(p) {
+      const name = blocks.get(key(p)) || (p.y < 65 ? 'grass_block' : 'air')
+      const stateId = ['air', 'dirt', 'oak_planks', 'grass_block'].indexOf(name)
+      return { position: new Vec3(p.x, p.y, p.z), name, stateId, boundingBox: name === 'air' ? 'empty' : 'block' }
+    },
+    equip: async it => { bot.heldItem = it },
+    setControlState(k, on) {
+      if (k !== 'jump') return
+      bot.entity.onGround = !on
+      bot.entity.position.y = on ? bot.entity.position.y + 1.15 : Math.floor(bot.entity.position.y)
+    },
+    placeBlock: async (ref, face, { canPlace }) => {
+      const p = ref.position.plus(face)
+      if (!canPlace()) throw Error('cancelled')
+      actions.push('place ' + key(p))
+      const before = bot.blockAt(p)
+      blocks.set(key(p), 'dirt')
+      bot.emit('blockPlaced', before, bot.blockAt(p))
+      kit.count--
+    },
+    dig: async (b, _, face, canDig, guard) => {
+      if (!canDig() || (guard && !guard.consume())) throw Error('cancelled')
+      actions.push('dig ' + key(b.position))
+      blocks.set(key(b.position), 'air')
+      if (b.name === 'dirt') bot.entity.position.y--
+    },
+    chat() {}, clearControlStates() {},
+  }
+  Object.setPrototypeOf(bot, new (require('node:events').EventEmitter)())
+  trackPlaced(bot, ctx)
+  installDigGuard(bot, ctx)
+  castle.manualTidy(st, true)
+  const tick = async () => {
+    castle(bot, ctx)
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  return { bot, st, ctx, actions, tick, blocks }
+}
+
+test('manual tidy climbs the clear outer bank, cuts the actual post and descends one owned block at a time', async t => {
+  const { bot, tick, actions } = fixture(t)
+  for (let i = 0; i < 20; i++) await tick()
+  assert.deepEqual(actions.slice(0, 6), Array.from({ length: 6 }, (_, i) => `place 10,${65 + i},5`))
+  assert.deepEqual(actions.slice(6, 13).sort(), Array.from({ length: 7 }, (_, i) => `dig 12,${69 + i},5`))
+  assert.deepEqual(actions.slice(13), Array.from({ length: 6 }, (_, i) => `dig 10,${70 - i},5`))
+  assert.equal(bot.entity.position.y, 65)
+})
+
+test('failed post sightline turns around and cleans the six receipts without another climb', async t => {
+  const { bot, tick, actions } = fixture(t)
+  bot.world.raycast = () => null
+  for (let i = 0; i < 14; i++) await tick()
+  assert.equal(actions.length, 12)
+  assert.ok(actions.every(a => a.includes(' 10,')))
+  assert.equal(bot.entity.position.y, 65)
+})
+
+for (const why of ['cancel', 'dimension', 'stale owner', 'occupied']) test('no click after equip on ' + why, async t => {
+  const { bot, st, tick, actions, ctx } = fixture(t)
+  bot.equip = async it => {
+    bot.heldItem = it
+    if (why === 'cancel') castle.manualTidy(st, false)
+    if (why === 'dimension') bot.game.dimension = 'the_nether'
+    if (why === 'stale owner') ctx.body.owner = 'fight'
+    if (why === 'occupied') bot.players = { visitor: { entity: { position: bot.entity.position.clone() } } }
+  }
+  await tick()
+  assert.ok(bot.heldItem)
+  assert.deepEqual(actions, [])
+  assert.equal(bot.entity.onGround, true)
+})
+
+for (const why of ['moved', 'support changed', 'lost receipt', 'ground removed', 'wrong chunk']) test('refuses descent on ' + why, async t => {
+  const { bot, tick, ctx, actions, blocks } = fixture(t)
+  await tick()
+  assert.equal(actions.length, 1)
+  ctx.stepGen = 1
+  if (why === 'moved') bot.entity.position.x++
+  if (why === 'support changed') blocks.set('10,65,5', 'oak_planks')
+  if (why === 'lost receipt') ctx.placedByBot.clear()
+  if (why === 'ground removed') blocks.set('10,64,5', 'air')
+  if (why === 'wrong chunk') bot.world.getColumnAt = () => ({})
+  await tick()
+  assert.deepEqual(actions, ['place 10,65,5'])
+})
+
+test('interrupted work returning to its landing descends without further climbing', async t => {
+  const { tick, actions, ctx } = fixture(t)
+  await tick()
+  await tick()
+  ctx.stepGen = 1
+  await tick()
+  await tick()
+  assert.deepEqual(actions, ['place 10,65,5', 'place 10,66,5', 'dig 10,66,5', 'dig 10,65,5'])
+})
+
+test('cancel releases jump immediately and revokes an in-flight placement', async t => {
+  const { bot, st, tick, actions } = fixture(t)
+  let resume
+  bot.placeBlock = async (ref, face, { canPlace }) => {
+    await new Promise(resolve => { resume = resolve })
+    if (canPlace()) actions.push('late placement')
+  }
+  await tick()
+  assert.equal(bot.entity.onGround, false)
+  castle.manualTidy(st, false)
+  assert.equal(bot.entity.onGround, true)
+  resume()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(actions, [])
+  assert.equal(bot.listenerCount('blockPlaced'), 0)
+})
+
+test('inventory and landing without a placement receipt never authorize another jump or descent', async t => {
+  const { bot, tick, actions } = fixture(t)
+  bot.emit = () => {}
+  await tick()
+  await tick()
+  assert.deepEqual(actions, ['place 10,65,5'])
+})
