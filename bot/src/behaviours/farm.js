@@ -603,9 +603,13 @@ async function run(bot, ctx) {
     f.lastPos = here
 
     if (f.ordered && f.replant) return await replantOrder(bot, ctx, f, gen)
+    // Let drops arrive before choosing another ripe crop. A second harvest
+    // would overwrite the only pending soil position.
+    if (f.replant && f.replant.ticks > 0) { f.replant.ticks--; return }
+    if (f.replant && !countSeeds(bot)) f.replant = null
 
     // Leg 1 — harvest mature wheat (drops reseed the plant leg).
-    if ((f.harvested | 0) < HARVEST_CAP) {
+    if (!f.replant && (f.harvested | 0) < HARVEST_CAP) {
       const w = nearestCell(bot, ctx, CROP_BLOCKS, farmRadius(ctx), { forDig: true, ripe: true })
       if (w) {
         let b = null
@@ -628,7 +632,6 @@ async function run(bot, ctx) {
 
     // Replant tail: the harvested cell turns to farmland-or-air; plant it.
     if (f.replant) {
-      if ((f.replant.ticks | 0) > 0) { f.replant.ticks--; return }
       const r = f.replant
       f.replant = null
       if (countSeeds(bot) > 0) {
@@ -637,10 +640,10 @@ async function run(bot, ctx) {
         if (b && (isFarmland(b) || b.name === 'dirt' || b.name === 'grass_block')) {
           if (walkTo(bot, ctx, f, 'farm-replant', r)) {
             // Still walking: keep the tail so the plant lands on arrival.
-            f.replant = { x: r.x, y: r.y, z: r.z, ticks: 0 }
+            f.replant = r
             return
           }
-          const seed = seedName(bot)
+          const seed = findInPack(bot, item => item.name === r.seed) ? r.seed : seedName(bot)
           if (seed && await equipHeld(bot, seed)) {
             let soil = null
             try { soil = bot.blockAt(new Vec3(r.x, r.y, r.z)) } catch (_) { soil = null }
