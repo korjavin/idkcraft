@@ -12,15 +12,23 @@ const dry = new Set(['dead_bush', 'short_dry_grass', 'tall_dry_grass'])
 const air = b => b?.name === 'air' || b?.name === 'cave_air'
 
 // Only peel a recorded pillar from above when the sides are clear.
-function free(bot, p) {
+function free(bot, p, name, peeling) {
+  const clear = b => {
+    if (air(b)) return true
+    if (name !== 'dirt' || !b?.name?.endsWith('_leaves') || b.isWaterlogged) return false
+    const props = b.getProperties?.()
+    return String(props?.persistent) === 'false' && String(props.waterlogged) !== 'true' &&
+      Number(props.distance) >= 1 && Number(props.distance) <= 7
+  }
   for (let x = -1; x <= 1; x++) for (let z = -1; z <= 1; z++) {
-    if ((x || z) && !air(bot.blockAt(p.offset(x, 0, z)))) return false
-    if (!air(bot.blockAt(p.offset(x, 1, z)))) return false
+    if ((x || z) && !clear(bot.blockAt(p.offset(x, 0, z)))) return false
+    const above = p.offset(x, 1, z)
+    if (!clear(bot.blockAt(above)) && (x || z || !peeling?.has(String(above)))) return false
   }
   return true
 }
 
-function safe(bot, ctx, t, area) {
+function safe(bot, ctx, t, area, peeling) {
   const { pos: p, name, kind } = t
   if (bot.game.dimension !== area.dimension) return false
   if (kind === 'tree' || kind === 'debris') return trees.safe(bot, ctx, p, area)
@@ -30,7 +38,7 @@ function safe(bot, ctx, t, area) {
       flat.structureNear(bot, p.x, p.y, p.z) || flat.shaveDenied(bot, ctx, b, kind === 'support') ||
       structureOwner(ctx, p, name, b.getProperties?.()) || cellOccupied(bot, p.x, p.y + 1, p.z) ||
       cellOccupiedByMob(bot, p.x, p.y + 1, p.z)) return false
-  if (kind === 'support') return trees.receipt(ctx, p, name, area.dimension) && free(bot, p)
+  if (kind === 'support') return trees.receipt(ctx, p, name, area.dimension) && free(bot, p, name, peeling)
   if (isOwnPlaced(ctx, b)) return false
   return kind === 'dry' && air(bot.blockAt(p.offset(0, 1, 0)))
 }
@@ -56,9 +64,17 @@ function plan(bot, ctx, center, radius) {
     selected.add(String(p))
     add(p, trees.loose.has(name) ? 'debris' : 'tree')
   }
-  targets.push(...groundTargets.filter(t => !selected.has(String(t.pos))))
+  // Count a lower support only when the one above is scheduled first.
+  // Execution rechecks the real column without the planning exemption.
+  let protectedCount = 0
+  for (const t of groundTargets) {
+    if (selected.has(String(t.pos))) continue
+    if (!safe(bot, ctx, t, area, selected)) { protectedCount++; continue }
+    targets.push(t)
+    if (t.kind === 'support') selected.add(String(t.pos))
+  }
   for (const p of ground.bumps(bot, ctx, area)) add(p, 'bump')
-  return { area, targets, safe }
+  return { area, targets, protectedCount, safe }
 }
 
 module.exports = { plan, fills: ground.fills }
