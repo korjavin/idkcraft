@@ -578,6 +578,24 @@ async function replantOrder(bot, ctx, f, gen) {
   await plantAndFeed(bot, ctx, gen, soil, seed, () => bot.activateBlock(soil))
 }
 
+const PLANTED_SEEDS = { ...REPLANT, pumpkin_stem: 'pumpkin_seeds', melon_stem: 'melon_seeds' }
+
+function planted(bot, { x, y, z, seed }) {
+  const crop = bot.blockAt(new Vec3(x, y + 1, z))
+  return PLANTED_SEEDS[crop?.name] === seed && !isMatureCrop(crop)
+}
+
+function creditPlant(f, { x, y, z, seed }) {
+  f.planted = (f.planted | 0) + 1
+  console.log(`farm plant ${seed} at ${x},${y},${z}`)
+}
+
+async function plantSoil(bot, ctx, f, gen, soil, seed, { x, y, z }, replant = false) {
+  await plantAndFeed(bot, ctx, gen, soil, seed, () => bot.activateBlock(soil))
+  if (process.env.BOT_BODY === 'baritone' && !planted(bot, { x, y, z, seed })) f.pendingPlant = { x, y, z, seed, replant, wait: 0 }
+  else creditPlant(f, { x, y, z, seed })
+}
+
 async function run(bot, ctx) {
   const gen = stepGen(ctx)
   const f = farmState(ctx)
@@ -592,6 +610,21 @@ async function run(bot, ctx) {
     const bp = botPos(bot)
     if (!bp) return
     if (settleFeed(bot, ctx, f)) return
+
+    // Bridge acknowledgements can precede the block update or leave bare soil.
+    const pending = f.pendingPlant
+    if (pending) {
+      const { x, y, z, seed } = pending
+      if (planted(bot, pending)) creditPlant(f, pending)
+      else if (++pending.wait < 3) return
+      else {
+        strike(ctx, pending)
+        console.log(`farm unconfirmed ${seed} at ${x},${y},${z}`)
+        if (pending.replant) return void finish(bot, ctx, f, false, 'plant not confirmed', gen)
+      }
+      f.pendingPlant = null
+      return
+    }
 
     // Displacement stall: a walk that goes nowhere strikes its target.
     const here = `${Math.floor(bp.x)},${Math.floor(bp.y)},${Math.floor(bp.z)}`
@@ -670,9 +703,7 @@ async function run(bot, ctx) {
               }
               if (soil && isFarmland(soil)) {
                 if (process.env.BOT_BODY === 'baritone' && !await equipHeld(bot, seed)) return
-                await plantAndFeed(bot, ctx, gen, soil, seed, () => bot.activateBlock(soil))
-                f.planted = (f.planted | 0) + 1
-                try { console.log(`farm plant ${seed} at ${r.x},${r.y},${r.z}`) } catch (_) { /* log best-effort */ }
+                await plantSoil(bot, ctx, f, gen, soil, seed, r, true)
               }
             }
           }
@@ -697,9 +728,7 @@ async function run(bot, ctx) {
             let soil = null
             try { soil = bot.blockAt(new Vec3(fl.x, fl.y, fl.z)) } catch (_) { soil = null }
             if (soil && isFarmland(soil)) {
-              await plantAndFeed(bot, ctx, gen, soil, seed, () => bot.activateBlock(soil))
-              f.planted = (f.planted | 0) + 1
-              try { console.log(`farm plant ${seed} at ${fl.x},${fl.y},${fl.z}`) } catch (_) { /* log best-effort */ }
+              await plantSoil(bot, ctx, f, gen, soil, seed, fl)
               return
             }
           }
