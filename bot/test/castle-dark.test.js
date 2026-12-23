@@ -31,6 +31,11 @@ function roof(x0, x1, z0, z1, y) {
 
 describe('darkspots.scan', () => {
   const box = { x0: 0, x1: 4, y0: 64, y1: 64, z0: 0, z1: 4 }
+  it('skips treetops even in a hot zone and keeps the neighbouring stone floor dark', () => {
+    const bot = world({ '0,63,0': 'oak_leaves', '1,63,0': 'azalea_leaves' }, () => 0)
+    const out = dark.scan(bot, [{ ...box, x1: 2, z1: 0, hot: true }])
+    assert.deepEqual([...out], [{ x: 2, y: 64, z: 0, hot: true }])
+  })
   it('no light data: a roofed floor cell is dark, an open one is not, a near torch lights it', () => {
     const bot = world(roof(0, 4, 0, 4, 67))
     const out = dark.scan(bot, [box])
