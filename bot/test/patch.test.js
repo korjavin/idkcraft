@@ -416,3 +416,29 @@ test('tidy walks without editing to an open column beside a blocked climb', asyn
   assert.ok(Math.hypot(g.x - 2, g.z) <= 2)
   assert.ok(!bot._tickerCtx.deforest.pillarGoal)
 })
+
+test('tidy targets a surface stance beside a pit instead of the column under the log', async t => {
+  const prior = process.env.BOT_BODY
+  process.env.BOT_BODY = 'baritone'
+  t.after(() => { if (prior === undefined) delete process.env.BOT_BODY; else process.env.BOT_BODY = prior })
+  const { bot, ticker, order, set } = fixture()
+  bot.on = () => {}
+  bot.entity.onGround = true
+  bot.supportsNativePlacement = true
+  bot.canDigBlock = () => false
+  set(5, 71, 0, 'cobblestone')
+  for (let x = 4; x <= 6; x++) for (let z = -1; z <= 1; z++) {
+    for (let y = 59; y <= 63; y++) set(x, y, z)
+  }
+  order('tidy 8')
+  await ticker.tick()
+  const g = bot.pathfinder.goal
+  assert.ok(g?.tidyWalk)
+  assert.deepEqual([g.x, g.y, g.z], [3, 64, 0])
+  bot.entity.position = new Vec3(5, 59, 0)
+  await ticker.tick()
+  assert.equal(bot.pathfinder.goal, g)
+  bot.entity.position = new Vec3(3.5, 64, 0.5)
+  for (let i = 0; i < 5 && !bot._tickerCtx.deforest.pillarGoal; i++) await ticker.tick()
+  assert.equal(bot._tickerCtx.deforest.pillarGoal?.x, 3)
+})
