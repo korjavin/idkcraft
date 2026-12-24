@@ -353,6 +353,17 @@ test('deep moat follows water to the first stair past a vertical bank and a low 
   bot.entity.isInWater = false
   tick()
   assert.equal(bot.pathfinder.goal, bank)
+  // The only viable landing is still available after slipping back in.
+  bot.entity.position = new Vec3(16.5, 61, 5.5)
+  tick()
+  await settle()
+  bot.entity.position = new Vec3(4.5, 60, 4.5)
+  bot.entity.isInWater = true
+  bot.pathfinder.setGoal(null)
+  tick()
+  await settle()
+  const back = bot.pathfinder.goal
+  assert.deepEqual([back.x, back.y, back.z], [16, 61, 5])
   assert.equal(dig.mock.callCount(), 0)
   assert.equal(place.mock.callCount(), 0)
 })
@@ -713,4 +724,25 @@ test('a worker outside the ring repairs from the exterior without routing throug
   assert.ok(walk.z > 26, String(walk.z))
   assert.equal(movements.canDig, false)
   assert.equal(movements.strictNoBreak, true)
+})
+
+test('a shore landing followed by immediate re-entry uses another exit', async t => {
+  const { bot, tick, dig, place } = await repairFixture(t)
+  tick()
+  await settle()
+  const bank = bot.pathfinder.goal
+  bot.entity.position = new Vec3(bank.x + 0.5, bank.y, bank.z + 0.5)
+  bot.entity.isInWater = false
+  tick()
+  await settle()
+  bot.entity.position = new Vec3(4.5, 62, 4.5)
+  bot.entity.isInWater = true
+  bot.pathfinder.setGoal(null)
+  tick()
+  await settle()
+  const other = bot.pathfinder.goal
+  assert.ok(other instanceof goals.GoalBlock)
+  assert.notDeepEqual([other.x, other.y, other.z], [bank.x, bank.y, bank.z])
+  assert.equal(dig.mock.callCount(), 0)
+  assert.equal(place.mock.callCount(), 0)
 })

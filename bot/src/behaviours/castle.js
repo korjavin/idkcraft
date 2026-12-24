@@ -2815,6 +2815,9 @@ function isLitter(bot, ctx, st, x, y, z, w, d) {
     return !(dc && blueprint.matches(dc.kind, n))
   }
   if (pc) return pc.kind === 'dig' && (SCAFFOLD_MATS.has(n) || n === 'grass_block')
+  // A lighthouse has no excavated moat. Lone blocks below the base
+  // on the surrounding seabed are not evidence of scaffolding.
+  if (y < st.site.y && blueprint.isLighthouse(st.blueprintVersion)) return false
   // The walkable-floor window is fillTargets' (prod bot4: one cell filled
   // and dug as litter 17x): a block there is never litter.
   if (inFillWindow(st, x, y, z, w, d)) return false
@@ -6845,6 +6848,7 @@ function localTidy(bot, ctx, st, target, now) {
 const repairWalks = new WeakMap()
 
 const failedBanks = new WeakMap()
+const recentBank = new WeakMap()
 
 function repairLanding(bot, p, extraFoot) {
   if (!safeStoneStand(bot, p, extraFoot)) return false
@@ -6870,7 +6874,8 @@ function repairShore(bot, st, bp, failedWalk, now) {
   for (let i = 0; i < 4 && water(start.offset(0, 1, 0)); i++) start = start.offset(0, 1, 0)
   const queue = [start]
   const seen = new Set([start.toString()])
-  let fallback = null
+  let fallback = null, repeat = null
+  const last = recentBank.get(st)
   for (let i = 0; i < queue.length; i++) {
     const p = queue[i]
     const head = p.offset(0, 1, 0)
@@ -6884,13 +6889,16 @@ function repairShore(bot, st, bp, failedWalk, now) {
       const landings = AIR.has(above) || above === 'water' ? [q, q.offset(0, 1, 0)] : [q]
       for (const landing of landings) {
         if (banks.has(landing.toString()) || !repairLanding(bot, landing)) continue
-        if (AIR.has(nameAt(bot, landing.offset(0, 2, 0))) &&
-            SIDESTEPS.some(([x, z]) => repairLanding(bot, landing.offset(x, 1, z)))) return landing
-        if (!fallback && SIDESTEPS.some(([x, z]) => repairLanding(bot, landing.offset(x, 0, z)))) fallback = landing
+        const rises = AIR.has(nameAt(bot, landing.offset(0, 2, 0))) &&
+          SIDESTEPS.some(([x, z]) => repairLanding(bot, landing.offset(x, 1, z)))
+        if (last?.until > now && landing.equals(last.to)) {
+          if (rises || SIDESTEPS.some(([x, z]) => repairLanding(bot, landing.offset(x, 0, z)))) repeat = landing
+        } else if (rises) return landing
+        else if (!fallback && SIDESTEPS.some(([x, z]) => repairLanding(bot, landing.offset(x, 0, z)))) fallback = landing
       }
     }
   }
-  return fallback
+  return fallback || repeat
 }
 
 // A floating work platform can be the nearest full block and still
@@ -6997,6 +7005,9 @@ function repairApproach(bot, ctx, st, c, now) {
     ctx.castleUpkeepWatch = null
     if (arrived) {
       console.log(`castle repair route ${target} result=arrived shore=${walk.shore}`)
+      // Reaching a bank is not a successful escape if the next step
+      // returns to the water. Give a different exit a turn on re-entry.
+      if (walk.shore) recentBank.set(st, { to: walk.to, until: now + BACKOFF_BASE_MS })
       if (!walk.shore && !walk.entry) { ctx.castleGoalIdx = c.idx; return false }
     } else if (walk.entry) {
       ctx.castleRepairYieldUntil = now + BACKOFF_BASE_MS
