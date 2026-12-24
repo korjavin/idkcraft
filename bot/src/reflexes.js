@@ -801,7 +801,6 @@ function fleeReflex(bot, ctx, state) {
     issueGoal(bot, ctx, goal, key, false)
   }
   if (ctx.fleeTargetId !== creeper.id) {
-    ctx.fleeTargetId = creeper.id
     // Count distinct interruptions of the return trip, never ticks spent fleeing.
     if (ctx.step === 'gohome' && ctx.gohome?.phase === 'walk' && ctx.work && !ctx.paused && process.env.BOT_BODY === 'baritone') {
       const prior = ctx.homeFlee
@@ -810,8 +809,10 @@ function fleeReflex(bot, ctx, state) {
       // Home still verifies the current mob is alive and close to the door.
       const sameSpot = prior && Math.hypot(p.x - prior.x, p.y - prior.y, p.z - prior.z) <= 2
       const repeated = prior?.until > now && (prior.id === creeper.id || sameSpot)
-      ctx.homeFlee = { id: creeper.id, x: p.x, y: p.y, z: p.z, repeated, until: now + 30000 }
+      const interruptions = repeated && sameSpot ? prior.interruptions + (ctx.fleeTargetId == null ? 1 : 0) : 1
+      ctx.homeFlee = { interruptions, id: creeper.id, x: p.x, y: p.y, z: p.z, repeated, until: now + 30000 }
     }
+    ctx.fleeTargetId = creeper.id
     console.log(`reflex flee creeper dist=${d.toFixed(1)}`)
   }
   return d
