@@ -3102,7 +3102,7 @@ function nextLitter(st, list, now, bot = null, ctx = null) {
       const walk = repairWalks.get(bot.pathfinder?.goal)
       const pending = walk?.project === st && open.find(o => o.idx === walk.idx)
       if (pending) return walk.spiral ? { ...pending, sweepStand: walk.to } : pending
-      const stair = spiralSweep(bot, st, open)
+      const stair = spiralSweep(bot, st, open, ctx, now)
       if (stair) return stair
     }
   }
@@ -6948,13 +6948,15 @@ function repairShore(bot, st, bp, failedWalk, now) {
 
 // A floating work platform can be the nearest full block and still
 // have no path from grade. Approach visible litter from finished steps.
-function spiralSweep(bot, st, open) {
+function spiralSweep(bot, st, open, ctx, now) {
   const feet = bodyPos(bot)
   const { cells } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
   const steps = cells.filter(s => s.kind === 'stairs' && open.some(o => o.y >= s.y - 1 && o.y <= s.y + 6))
   steps.sort((a, b) => Math.abs(a.y + 1 - feet.y) - Math.abs(b.y + 1 - feet.y))
   for (const step of steps) {
     const p = new Vec3(step.x, step.y + 1, step.z)
+    const hold = ctx.castleStairHold
+    if (hold?.project === st && hold.until > now && hold.to.equals(p)) continue
     if (!done(bot, step) || !AIR.has(nameAt(bot, p)) || !AIR.has(nameAt(bot, p.offset(0, 1, 0)))) continue
     const stand = p.offset(0.5, 0, 0.5)
     for (const o of open) {
@@ -7064,6 +7066,9 @@ function repairApproach(bot, ctx, st, c, now) {
       // A walk that never left its start cannot condemn a run of distant
       // targets. Cool down this route and let other work move the body.
       const stationary = walk.from.distanceTo(bp) < 1
+      // Adjacent scaffold cells share a stance. Give another stair a turn
+      // even when the next target has no strikes of its own.
+      if (walk.spiral) ctx.castleStairHold = { project: st, to: walk.to, until: now + 3 * BACKOFF_BASE_MS }
       if (stationary && !walk.spiral) ctx.castleRepairYieldUntil = now + BACKOFF_BASE_MS
       blockCell(ctx, st, c, stationary ? 'stance' : 'unreachable', now)
       return true

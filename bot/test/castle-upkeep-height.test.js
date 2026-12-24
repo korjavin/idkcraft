@@ -534,6 +534,11 @@ it('a complete lighthouse uses a visible stair stance before trying a floating p
   const pick = () => castle.nextLitter(st, [floating, target], Date.now(), bot, {})
   assert.equal(pick().idx, target.idx)
   assert.deepEqual(pick().sweepStand, p)
+  const now = Date.now()
+  const ctx = { castleStairHold: { project: st, to: p.clone(), until: now + 90000 } }
+  const adjacent = { ...target, idx: target.idx + 2 }
+  assert.equal(castle.nextLitter(st, [adjacent], now, bot, ctx).sweepStand, undefined)
+  assert.deepEqual(castle.nextLitter(st, [adjacent], now + 90000, bot, ctx).sweepStand, p)
   cells.set(key(p.x, p.y + 1, p.z), 'stone')
   assert.equal(pick().sweepStand, undefined)
   cells.delete(key(p.x, p.y + 1, p.z))
