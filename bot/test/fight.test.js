@@ -699,6 +699,15 @@ describe('airborne target (phantom) builds no column', () => {
     assert.equal(bot.calls.goals.filter((g) => g && g.entity === ph).length, 1) // no new one
   })
 
+  it('a spider clinging above reach spends the stationary budget without a pillar', () => {
+    const bot = world(mockBot())
+    const ctx = { lastGoalKey: '', work: true }
+    const spider = phantom(2, 70, 'spider')
+    for (let i = 0; i < 20; i++) fight(bot, ctx, null, { hostile: spider })
+    assert.equal(ctx.fightGivenUpId, spider.id)
+    assert.equal(bot.calls.goals.filter(Boolean).length, 0)
+  })
+
   it('a falling walker gets no goal and no latch; pursued again once it lands', () => {
     const bot = world(mockBot())
     const ctx = { lastGoalKey: '' }

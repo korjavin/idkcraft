@@ -86,7 +86,12 @@ function fight(bot, ctx, target, state) {
     }
   } else ctx.fightRec.melee = null
   const wet = inWater(bot, hostile)
-  if (wet || airborne(bot, hostile)) {
+  const aboveGround = !wet && airborne(bot, hostile)
+  // A climbing spider can stay above reach indefinitely. Count stationary
+  // work ticks like grounded pursuit, but never issue a path up to it.
+  const climbing = aboveGround && !inRange && !target && ctx.work && !FLYERS.has(hostile.name)
+  if (climbing && ctx.lastGoalKey === key) clearGoal(bot, ctx)
+  if (wet || (aboveGround && !climbing)) {
     // idkcraft-2pkm: never pursue a flying mob (phantom, bat, a rising
     // blaze). GoalFollow's isEnd is 3D, so the only path to a mob in open
     // air is up: v1 1x1 towers / placed jump-up stairs, v2 Baritone
@@ -164,6 +169,7 @@ function fight(bot, ctx, target, state) {
       return
     }
   }
+  if (climbing) return
   if (key !== ctx.lastGoalKey) {
     issueGoal(bot, ctx, new goals.GoalFollow(hostile, 2), key, true)
     ctx.fightProgress.issuedAt = ctx.fightPursuit
