@@ -694,11 +694,12 @@ function gohomeTick(bot, ctx, target, state) {
   if (st.phase === 'walk') {
     // A detour cannot help when the destination itself keeps triggering
     // retreats. Spend the normal night retry budget while the threat stays.
+    // Match the ten-block castle flee range in reflexes.js.
     const mark = ctx.homeFlee
     const mob = mark?.repeated && mark.until > Date.now() && bot.entities?.[mark.id]
     const p = mob?.position
     if (home.kind === 'castle' && p && mob.name === 'creeper' && mob.isValid !== false &&
-        Math.hypot(p.x - out.x - 0.5, p.y - out.y, p.z - out.z - 0.5) <= 6 && !isInside(bot, home)) {
+        Math.hypot(p.x - out.x - 0.5, p.y - out.y, p.z - out.z - 0.5) <= 10 && !isInside(bot, home)) {
       st.phase = 'failed'
       stepFailed(ctx, 'creeper-at-door')
       try { body.claimBody(bot, ctx, (ctx.body && ctx.body.owner) || 'work') } catch (_) { /* lease best-effort */ }
