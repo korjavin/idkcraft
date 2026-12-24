@@ -240,6 +240,11 @@ function createOrders(box) {
       ctx.home = home || null; ctx.inShelter = false; ctx.buildSkip = keepSkip; ctx.buildSkipAt = keepAt; if (!keepSkip.length) ctx.buildSkipRetry = null; ctx.buildFails = 0; ctx.buildFailIdx = -1; ctx.buildGoalIdx = -1; ctx.buildFarIdx = -1; try { memory.save(bot, ctx) } catch (_) { /* memory best-effort */ }
       try { taskMod.resetTask(ctx) } catch (_) { /* task reset best-effort */ }
     },
+    // Adopt a residence without resetting the lighthouse executor.
+    shelveCastle: (st) => {
+      ctx.castleShelf = st
+      return memory.save(bot, ctx)
+    },
     // Castle project (g0z.3): a new order or 'castle forget' (null). The
     // executor's per-site scratch resets with it; null persists as a drop.
     setCastle: (st) => {

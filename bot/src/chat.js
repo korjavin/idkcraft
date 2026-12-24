@@ -1042,8 +1042,7 @@ function adoptCastle(bot, ticker, ctx, playerName, cmd, shared) {
     // Same arrangement as starting a lighthouse after adoption. Keep
     // the tower executor and its progress until the sweep hands back.
     const sweeping = tower?.fleetProject && tower.upkeepOwed !== false && !tower.parked
-    if (sweeping) ctx.castleShelf = adopted
-    const savedCastle = sweeping ? ticker.saveMemory() : ticker.setCastle(adopted)
+    const savedCastle = sweeping ? ticker.shelveCastle(adopted) : ticker.setCastle(adopted)
     ticker.selectResidence?.()
     if (savedCastle === false) return 'castle parked in memory only — check storage before restarting'
     const growth = Math.round((blueprint.scaleOf(anchor.blueprintVersion) - 1) * 100)
