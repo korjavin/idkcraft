@@ -34,7 +34,7 @@ const { NEED_LOGS, NEED_PLANKS, NEED_PLANKS_V1, CASTLEFETCH_RETRY_MS, CASTLEFETC
 // and holds.js (oqul.4); the exported names are re-exported here.
 const { needPlanks, makeHome, siteFor, skySiteNear, isV2House, timeWord } = require('./site')
 const { REFAIL_DIST, gatherFailedHolds } = require('./holds')
-const { PARK_FORAGE_RADIUS, castleFirst, homeLegVetoed, taskParked, houseOrderPending } = require('./vetoes') // oqul.11: moved out for forage/stockpile
+const { PARK_FORAGE_RADIUS, castleFirst, homeLegVetoed, taskParked, houseOrderPending, towerCleanup } = require('./vetoes') // oqul.11: moved out for forage/stockpile
 const packFull = (bot, ctx) => stockpileMod.packFull(bot, ctx) // oqul.12: lives with roomForDrop in stockpile
 
 // Night-hurt hold (ck3): low health (the goalText 'health=low' bucket) at
@@ -4345,6 +4345,22 @@ async function decide(bot, ctx, timing) {
   // the retry until this project can actually run, including after an order.
   const st = ctx.castle
   const ownerBuild = ctx.home?.ownerRequestedBuild && !ctx.home.built
+  // The cleanup trip is part of the shared lighthouse job. Use only
+  // feasible steps so failed routes, survival and owner orders still win.
+  if (facts.time === 'day' && !order && !explicitPlan && towerCleanup(ctx) &&
+      (facts.castle === 'clear' || facts.castle === 'tidy') && !needsFood(facts) && !threatNear(bot) &&
+      !lowHpGated(bot, facts, ctx) && !(ctx.castleRepairYieldUntil > now)) {
+    const menu = menuNames(facts, bot, ctx, text)
+    const step = menu.includes('gocastle') ? 'gocastle' : menu.includes('castle') ? 'castle' : null
+    if (step && !picklessCastle(facts, menu)) {
+      if (finished || prev !== step) {
+        const choice = { step, source: 'castle-rule', fsm: step }
+        applyChoice(bot, ctx, facts, choice, prev, finished, 'tower-cleanup', text)
+        noteChoice(bot, ctx, facts, menu, choice, prev, status, 'tower-cleanup', null, text, 0)
+      }
+      return { action: step, sprint: false, source: 'goal-fsm' }
+    }
+  }
   const routeMenu = facts.time === 'day' && !order && !explicitPlan && !ownerBuild &&
     st?.fleetProject && !st.parked && routeRetry?.fleetId === st.fleetId &&
     routeRetry?.workRetryAt && !failHolds(ctx, 'castle', text, bot)

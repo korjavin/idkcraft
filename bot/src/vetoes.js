@@ -26,6 +26,16 @@ const PARK_FORAGE_RADIUS = 64
 function houseOrderPending(ctx) {
   return !!(ctx && ctx.home && ctx.home.ownerRequestedBuild && !ctx.home.built)
 }
+function towerCleanup(ctx) {
+  const st = ctx?.castle
+  return !!(st?.fleetProject && st.phase === 'complete' && st.upkeepOwed && !st.parked &&
+    !houseOrderPending(ctx) && require('./castle').isLighthouse(st.blueprintVersion))
+}
+function deferHouse(ctx) {
+  if (houseOrderPending(ctx) || orderOwnsStep(ctx, 'build')) return false
+  // Only an assigned castle counts. Old addresses remain in homes after forget.
+  return towerCleanup(ctx) || require('./castle').shelvable(ctx?.castleShelf || ctx?.castle)
+}
 function woodStarved(ctx) {
   const st = ctx && ctx.castle && ctx.castle.status
   return typeof st === 'string' && st.startsWith('no wood within')
@@ -33,6 +43,7 @@ function woodStarved(ctx) {
 function castleFirst(ctx, step = null) {
   try {
     if (houseOrderPending(ctx)) return false // qxql.92: a newer explicit house order outranks the castle
+    if (step === 'build' && deferHouse(ctx)) return true
     if (step) {
       try {
         const { goalUnlock } = require('./goal-unlock')
@@ -102,4 +113,4 @@ function orderOwnsStep(ctx, step) {
   }
 }
 
-module.exports = { PARK_FORAGE_RADIUS, houseOrderPending, castleFirst, woodStarved, homeLegVetoed, taskParked, orderOwnsStep }
+module.exports = { deferHouse, towerCleanup, PARK_FORAGE_RADIUS, houseOrderPending, castleFirst, woodStarved, homeLegVetoed, taskParked, orderOwnsStep }

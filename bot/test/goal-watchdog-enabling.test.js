@@ -288,11 +288,11 @@ describe('enabling credit (idkcraft-m1yb)', () => {
     assert.match(outLogs()[2], /result=flat/, outLogs()[2])
   })
 
-  it('house clock cross-resets on castle enabling growth (castleWatch, revmux 01 core-2)', () => {
+  it('explicit house clock cross-resets on castle enabling growth (castleWatch, revmux 01 core-2)', () => {
     const bot = makeBot({ items: [{ name: 'oak_log', count: 0 }] })
     bot.blockAt = () => ({ name: 'air', boundingBox: 'empty' }) // house loaded, nothing placed
     const ticker = createTicker({ bot, brain: null, tickMs: 10, idleTickMs: 10 })
-    ticker.setHome({ site: { x: 0, y: 64, z: 0 }, built: false, v: 2 })
+    ticker.setHome({ site: { x: 0, y: 64, z: 0 }, built: false, ownerRequestedBuild: true, v: 2 })
     ticker.setCastle({ site: { x: 100, y: 64, z: 200 }, rot: 0, phase: 'complete', blocked: {}, parked: false, progress: { done: 1722, total: 1722 } })
     ticker.work()
     const ctx = bot._tickerCtx
