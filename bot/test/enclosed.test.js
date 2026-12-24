@@ -358,6 +358,22 @@ describe('enclosed escape (prod 2026-11-15 bot3 trapped in its castle)', () => {
     }
   })
 
+  it('V2 follow cannot tunnel down after losing the player underground', async t => {
+    const before = process.env.BOT_BODY
+    process.env.BOT_BODY = 'baritone'
+    t.after(() => { if (before == null) delete process.env.BOT_BODY; else process.env.BOT_BODY = before })
+    const { bot, ctx, blocks } = world('bedrock')
+    ctx.work = false
+    ctx.followName = 'owner'
+    blocks.set('3,62,8', 'stone')
+    for (let g = 1; g <= 3; g++) {
+      bot.pathfinder.setGoal({ x: g * 10, y: 67, z: 0 })
+      enclosed.tick(bot, ctx, 1000 + g)
+    }
+    await flush()
+    assert.ok(blocks.has('3,63,8'))
+  })
+
   it('castlefetch outside the yard cannot dig a shaft below grade after losing its chest goal', async t => {
     const before = process.env.BOT_BODY
     process.env.BOT_BODY = 'baritone'

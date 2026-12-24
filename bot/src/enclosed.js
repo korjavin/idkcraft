@@ -124,6 +124,7 @@ function planUp(bot, ctx, feet) {
 // it lands on solid ground with damage inside the health margin, or in
 // water; never into lava or the void. Returns { block, why } or { no }.
 function planDown(bot, ctx, feet) {
+  if (process.env.BOT_BODY === 'baritone' && ctx.work === false && ctx.followName) return { no: 'follow' }
   if (fleetCastleWork(ctx)) return { no: 'fleet-castle-return' }
   // A descent off a pillar must stop at castle grade. A safe one-block
   // fall says nothing about an exit below the yard or under its tunnels.
