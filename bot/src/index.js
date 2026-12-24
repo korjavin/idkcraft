@@ -1165,10 +1165,11 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
     try { fightMod.wearArmor(bot) } catch (_) { /* armor best-effort */ }
     // Safety preempts arbitration (and the lead order below): the brain
     // never sees creepers, so nothing else would move the body.
+    const beforeFleeKey = ctx.lastGoalKey
     const beforeFlee = bot.pathfinder?.goal // fleeReflex can already replace the chest walk
     const fleeDist = dangerMod.safetyWalk(bot, ctx, () => fleeReflex(bot, ctx, state))
     if (fleeDist !== false) {
-      require('./behaviours/food-recovery').invalidate(ctx, true, beforeFlee)
+      require('./behaviours/food-recovery').invalidate(ctx, true, beforeFlee, beforeFleeKey)
       const fleePlayerDist = typeof state.distance_to_player === 'number' ? state.distance_to_player.toFixed(1) : 'none'
       console.log(`decision source=reflex action=flee dist=${fleePlayerDist} ${pathSuffix()} ${ctx.reflexTrigger || ''}`)
       return { decision: { action: 'flee', sprint: false, source: 'reflex' }, calledBrain }
