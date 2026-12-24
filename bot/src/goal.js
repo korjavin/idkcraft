@@ -4321,6 +4321,12 @@ async function decide(bot, ctx, timing) {
   const recovery = pick?.recovery
   const sameOrder = recovery && recovery.order === order?.order
   const now = Date.now()
+  // A work choice can arrive during the two drop-settle ticks after a dig.
+  if (prev === 'farm' && !finished && !order && !ctx.taskPlanArgs && !ctx.llmOrder &&
+      facts.time === 'day' && !needsFood(facts) && ctx.farm?.replantUntil > now &&
+      (ctx.farm.replant || ctx.farm.busy || ctx.farm.pendingPlant?.replant)) {
+    return { action: prev, sprint: false, source: 'goal-fsm' }
+  }
   const recoveryExpired = sameOrder && now >= recovery.until
   const explicitPlan = ctx?.llmOrder?.explicit || (ctx?.taskPlanArgs?.by && ctx.taskPlanArgs.by !== 'self')
   const sharedDwell = pick?.workUntil > now && pick.ownerOrder === order?.order
