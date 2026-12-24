@@ -57,7 +57,7 @@ function crown(bot, ctx, start, area, seen, cutting, branch = false) {
     if (type && !branch) {
       if (species && type[1] !== species) return []
       species = type[1]
-    } else if (!type && (!loose.has(b?.name) || !inside(area, p) || p.y <= area.minY || debris.length >= 12)) return []
+    } else if (!type && (!loose.has(b?.name) || !inside(area, p) || p.y <= area.minY || debris.length >= 48)) return []
     const props = b.getProperties?.()
     const tracked = !type && receipt(ctx, p, b.name, area.dimension)
     if ((!tracked && isOwnPlaced(ctx, b)) || planned(ctx, p, b.name) || structureOwner(ctx, p, b.name, props) ||
@@ -101,8 +101,29 @@ function crown(bot, ctx, start, area, seen, cutting, branch = false) {
   // so a live recheck can still use the leaves as evidence for the logs.
   const material = new Set(debris.map(key))
   const inRow = p => faces.some(d => !d.y && material.has(key(p.plus(d))))
+  // A platform in the middle of a large suspended crown used to
+  // veto every branch and every other level. Preserve its entire plane.
+  const decks = new Set(debris.filter(p => [[1, 0], [0, 1], [1, 1]].every(([x, z]) =>
+    material.has(key(p.offset(x, 0, z))))).map(p => p.y))
+  const walls = new Set()
+  for (const p of debris) for (const [x, z] of [[1, 0], [0, 1]]) {
+    const panel = [p, p.offset(x, 0, z), p.offset(0, 1, 0), p.offset(x, 1, z)].map(key)
+    if (panel.every(k => material.has(k))) for (const k of panel) walls.add(k)
+  }
+  if (walls.size || decks.size || debris.length > 12) {
+    // Only expand the small-fragment rule with independent evidence
+    // of a detached natural crown across multiple heights.
+    const witnessed = logs.filter(p => faces.some(d => leaves.get(key(p.plus(d))) === 1 &&
+      bot.blockAt(p.plus(d)).name === bot.blockAt(p).name.replace(/_log$/, '_leaves')))
+    if (!witnessed.length || leaves.size < 8) return []
+    // Keep peeling the last leaf-backed wood after the other heights
+    // are gone, but grant no further scaffold cuts on that evidence.
+    if (new Set(witnessed.map(p => p.y)).size < 2) debris.length = 0
+    for (let i = debris.length - 1; i >= 0; i--) {
+      if (decks.has(debris[i].y) || walls.has(key(debris[i]))) debris.splice(i, 1)
+    }
+  }
   if ((debris.length > 2 || debris.some(inRow)) && debris.every(p => p.y === debris[0].y)) return []
-  if (debris.some(p => [[1, 0], [0, 1], [1, 1]].every(([x, z]) => material.has(key(p.offset(x, 0, z)))))) return []
   // Start with connected rows. Removing the last raised piece first
   // would turn the rest into a protected beam on the very next recheck.
   debris.sort((a, b) => Number(inRow(b)) - Number(inRow(a)) || b.y - a.y)
@@ -206,6 +227,26 @@ function crown(bot, ctx, start, area, seen, cutting, branch = false) {
   return cuts.length ? debris.concat(cuts.reverse().filter(p => inside(area, p))) : []
 }
 
+// A branch with air below can still be connected to a rooted trunk
+// above the scan band. This only filters the report, never grants a dig.
+function rooted(bot, start, known) {
+  const name = bot.blockAt(start)?.name
+  const queue = [start], seen = new Set([key(start)])
+  for (const p of queue) {
+    if (known.has(key(p)) || /^(grass_block|dirt|podzol|rooted_dirt|moss_block|mycelium)$/.test(bot.blockAt(p.offset(0, -1, 0))?.name)) {
+      for (const k of seen) known.add(k)
+      return true
+    }
+    for (const d of neighbors) {
+      const q = p.plus(d), k = key(q)
+      if (seen.has(k) || queue.length >= 128 || bot.blockAt(q)?.name !== name) continue
+      seen.add(k)
+      queue.push(q)
+    }
+  }
+  return false
+}
+
 function survey(bot, ctx, area, fragments = []) {
   const seen = new Set()
   const groups = []
@@ -249,4 +290,4 @@ function safe(bot, ctx, pos, area) {
   } catch (_) { return false }
 }
 
-module.exports = { survey, safe, loose, receipt }
+module.exports = { survey, safe, loose, receipt, rooted }
