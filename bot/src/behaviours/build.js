@@ -594,6 +594,7 @@ function entranceHoled(bot, ctx, pos) {
 // = 64 from home). Requiring vetoes/explore closes a require cycle (-> castle
 // -> build), so keep this in step with explore.castleActive by hand.
 function refillCastleVetoed(ctx) {
+  if (require('../vetoes').deferHouse(ctx)) return true
   const st = ctx.castle
   if (!st || !st.site || typeof st.site.x !== 'number') return false
   const h = ctx.home && ctx.home.site

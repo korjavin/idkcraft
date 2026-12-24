@@ -713,7 +713,7 @@ function restore(bot, ctx, file, now) {
     // h0lo.74: a shelved castle waits under its lighthouse; without one it is the project again.
     const shelf = savedShelf(doc.castleShelf)
     if (shelf) {
-      if (ctx.fleetCastleAway?.fleetTower || (castle && require('./castle').isLighthouse(castle.blueprintVersion))) ctx.castleShelf = rearmPark(shelf)
+      if (require('./castle').isLighthouse((castle || ctx.fleetCastleAway)?.blueprintVersion)) ctx.castleShelf = rearmPark(shelf)
       else if (!castle) { ctx.castle = rearmPark(shelf); out.castle = 1 } else ctx.castleShelf = null // stray shelf next to a castle: dropped
     }
     // vewo.8: parked, not live — the spawn handler resumes it last
