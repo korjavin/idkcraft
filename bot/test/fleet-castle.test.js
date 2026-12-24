@@ -3404,3 +3404,42 @@ test('completed fleet lighthouse needs a restart inspection until explicitly cle
     assert.equal(r.ctx.castle.upkeepOwed, owed !== false)
   }
 })
+
+test('adopt alongside legacy tower keeps the sweep through restart and shares a separate castle', t => {
+  const { client } = setup(t)
+  const a = client(names[0]), b = client(names[1])
+  const tower = fleet.publish(a.bot, fleet.begin(a.bot), {
+    site: { x: 100, y: 64, z: 100 }, rot: 0, blueprintVersion: blueprint.lighthouseVersion(92),
+  })
+  for (const c of [a, b]) {
+    c.activate()
+    c.ticker.setCastle({ ...tower, phase: 'body' })
+    gateFixture(c)
+    c.say('castle adopt 10')
+    assert.match(c.bot.chats.at(-1), /another project/)
+    c.ctx.castle.phase = 'complete'
+    c.ctx.castle.upkeepOwed = true
+    c.say('castle adopt 10')
+    assert.match(c.bot.chats.at(-1), /adopted castle .*lighthouse cleanup/)
+    assert.equal(c.ctx.castle.fleetId, tower.fleetId)
+    assert.equal(c.ctx.home.kind, 'castle')
+    assert.equal(c.ctx.castleShelf.residence, true)
+    assert.equal(c.ctx.castleShelf.parked, true)
+    c.say('castle repair')
+    assert.match(c.bot.chats.at(-1), /parked while cleaning/)
+    c.say('castle forget')
+    assert.ok(fleet.isCurrent(c.bot, tower))
+    c.say('lighthouse stop')
+    assert.ok(c.ctx.castle.parked)
+    c.say('lighthouse go')
+    assert.equal(c.ctx.castle.parked, false)
+  }
+  assert.equal(a.ctx.castleShelf.fleetId, b.ctx.castleShelf.fleetId)
+  assert.ok(fleet.isCurrent(a.bot, tower))
+  const r = client(names[0])
+  r.restore()
+  assert.equal(r.ctx.castle.upkeepOwed, true)
+  assert.equal(r.ctx.castleShelf.fleetId, b.ctx.castleShelf.fleetId)
+  r.ticker.setCastle(null)
+  assert.ok(r.ctx.castle.adopted && fleet.isCurrent(r.bot, r.ctx.castle))
+})

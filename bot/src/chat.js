@@ -700,8 +700,8 @@ function handleChat(bot, ticker, username, message, senderUuid) {
       if (ps.ticket) try { fleet.cancelSearch(bot, ps.ticket) } catch (_) { /* local cancel still wins */ }
       clearPendingSearch(lc)
     }
-    const towerOrder = /^build lighthouse/.test(msg) || (!towerUp && !/^build castle/.test(msg) && (lighthouseWord || blueprint.isLighthouse(lc?.castle?.blueprintVersion)))
-    const reply0 = towerUp ? (searching ? (lc.pendingSearch ? 'still looking for a lighthouse spot' : 'lighthouse search cancelled') : 'no lighthouse — say build lighthouse') : castleChat(bot, ticker, playerName, msg === 'repair' ? 'castle repair' : msg, !addr && !peerBot)
+    const towerOrder = /^build lighthouse/.test(msg) || (!towerUp && !/^build castle/.test(msg) && (lighthouseWord || (!lc?.castleShelf?.adopted && blueprint.isLighthouse(lc?.castle?.blueprintVersion))))
+    const reply0 = towerUp ? (searching ? (lc.pendingSearch ? 'still looking for a lighthouse spot' : 'lighthouse search cancelled') : 'no lighthouse — say build lighthouse') : castleChat(bot, ticker, playerName, msg === 'repair' ? 'castle repair' : msg, !addr && !peerBot, lighthouseWord)
     // The forget reply already names both projects ('... back to my castle').
     const reply = towerOrder && reply0 && !/back to my castle|^I already have a castle/.test(reply0) ? blueprint.say(blueprint.lighthouseVersion(blueprint.LIGHTHOUSE_DEFAULT), reply0) : reply0
     console.log(`castle order cmd="${msg}" by=${playerName} reply="${reply || ''}"`)
@@ -1011,8 +1011,11 @@ function adoptCastle(bot, ticker, ctx, playerName, cmd, shared) {
   const hint = scale[1] === undefined ? undefined : Number(scale[1])
   const pos = worker.players(bot)[playerName]?.entity?.position
   if (![pos?.x, pos?.y, pos?.z].every(Number.isFinite)) return 'bring me within sight near the castle and retry castle adopt'
+  const tower = ctx.castle?.phase === 'complete' && blueprint.isLighthouse(ctx.castle.blueprintVersion) &&
+    (!ctx.castle.fleetProject || fleet.isCurrent(bot, ctx.castle)) ? ctx.castle : null
+  if (tower && ctx.castleShelf?.adopted) return `already tracking castle at ${at(ctx.castleShelf.site)} while cleaning lighthouse`
   if (ctx.pendingSearch || ctx.fleetCastleAway || ctx.castleShelf) return 'another project is reserved — say castle to check its status before adopting'
-  if (ctx.castle) {
+  if (ctx.castle && !tower) {
     if (ctx.castle.adopted && ctx.castle.phase === 'complete' && (!ctx.castle.fleetProject || fleet.isCurrent(bot, ctx.castle))) return `already tracking castle at ${at(ctx.castle.site)}`
     return 'already tracking another project — check castle first'
   }
@@ -1035,10 +1038,16 @@ function adoptCastle(bot, ticker, ctx, playerName, cmd, shared) {
       }
       if (!fleet.isCurrent(bot, anchor)) return 'fleet project changed — check castle first'
     }
-    const savedCastle = ticker.setCastle({ ...anchor, phase: 'complete', parked: true, blocked: {} })
+    const adopted = { ...anchor, phase: 'complete', parked: true, blocked: {} }
+    // Same arrangement as starting a lighthouse after adoption. Keep
+    // the tower executor and its progress until the sweep hands back.
+    const sweeping = tower?.fleetProject && tower.upkeepOwed !== false && !tower.parked
+    if (sweeping) ctx.castleShelf = adopted
+    const savedCastle = sweeping ? ticker.saveMemory() : ticker.setCastle(adopted)
     ticker.selectResidence?.()
     if (savedCastle === false) return 'castle parked in memory only — check storage before restarting'
     const growth = Math.round((blueprint.scaleOf(anchor.blueprintVersion) - 1) * 100)
+    if (sweeping) return `adopted castle at ${at(site)} as home. Finishing lighthouse cleanup first`
     return `adopted castle at ${at(site)}, growth ${growth}%, structural mismatches ${result.total - result.matched}. Parked — say castle repair or castle go`
   } catch (_) {
     return 'check the current world and castle storage, then retry castle adopt'
@@ -1302,10 +1311,12 @@ function damageOf(by) {
 // and resumes the relay, 'castle forget' drops the project
 // (the laid blocks stay), 'castle upgrade' relays a complete older castle
 // to the current blueprint. Returns the reply line, or null for silence.
-function castleChat(bot, ticker, playerName, cmd, broadcast) {
+function castleChat(bot, ticker, playerName, cmd, broadcast, lighthouseWord = false) {
   const ctx = bot && bot._tickerCtx
   if (!ticker || !ctx || typeof ticker.setCastle !== 'function') return null
   const member = ctx.castle?.fleetProject ? ctx.castle : ctx.fleetCastleAway
+  if (!lighthouseWord && ctx.castleShelf?.adopted && blueprint.isLighthouse(ctx.castle?.blueprintVersion) &&
+      (cmd === 'castle stop' || cmd === 'castle forget')) return 'castle is parked during lighthouse cleanup. Use lighthouse stop to pause the crew'
   const previousTicket = member ? fleet.ticketOf(member) : ctx.pendingSearch?.ticket
   const leavingAway = cmd === 'castle forget' && !!ctx.fleetCastleAway
   if (broadcast && cmd === 'castle forget') {
@@ -1315,7 +1326,7 @@ function castleChat(bot, ticker, playerName, cmd, broadcast) {
   memory.syncFleetCastle(bot, ctx, leavingAway)
   // The first recipient may already have retired the tower. Sync then
   // restored this member's castle, which the same forget must not erase.
-  if (cmd === 'castle forget' && member?.fleetTower && ctx.castle !== member) return 'lighthouse order ended'
+  if (cmd === 'castle forget' && blueprint.isLighthouse(member?.blueprintVersion) && ctx.castle !== member) return 'lighthouse order ended'
   const st = ctx.castle
   const scale = /^build (castle|lighthouse)(?: (\d+))?$/.exec(cmd)
   if (scale) {
@@ -1361,6 +1372,10 @@ function castleChat(bot, ticker, playerName, cmd, broadcast) {
       return 'castle search cancelled'
     }
     return 'no castle yet — say build castle'
+  }
+  if (!lighthouseWord && ctx.castleShelf?.adopted && blueprint.isLighthouse(st.blueprintVersion) &&
+      ['castle', 'castle go', 'castle repair', 'castle tidy'].includes(cmd)) {
+    return `castle at ${at(ctx.castleShelf.site)} parked while cleaning lighthouse at ${at(st.site)}. Maintenance available after cleanup`
   }
   if (cmd === 'castle') {
     const now = Date.now()

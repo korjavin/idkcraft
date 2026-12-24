@@ -58,7 +58,13 @@ function begin(bot, version) {
   // The tower has its own generation so forgetting it cannot retire
   // the fleet castle that is still the members' residence.
   if (blueprint.isLighthouse(version)) ticket.tower = true
-  while (read(bot, ticket)?.closed) ticket.generation++
+  // Legacy towers occupy a numbered castle file. Leave it current for
+  // its workers, but use the next castle generation for new orders.
+  for (;;) {
+    const current = read(bot, ticket)
+    if (!current?.closed && (ticket.tower || !blueprint.isLighthouse(current?.blueprintVersion))) break
+    ticket.generation++
+  }
   return ticket
 }
 

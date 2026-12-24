@@ -34,7 +34,7 @@ function towerCleanup(ctx) {
 function deferHouse(ctx) {
   if (houseOrderPending(ctx) || orderOwnsStep(ctx, 'build')) return false
   // Only an assigned castle counts. Old addresses remain in homes after forget.
-  return towerCleanup(ctx) || require('./castle').shelvable(ctx?.castleShelf || ctx?.castle)
+  return towerCleanup(ctx) || (!ctx?.home?.built && require('./castle').shelvable(ctx?.castleShelf || ctx?.castle))
 }
 function woodStarved(ctx) {
   const st = ctx && ctx.castle && ctx.castle.status
