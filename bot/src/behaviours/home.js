@@ -698,10 +698,14 @@ function gohomeTick(bot, ctx, target, state) {
     const mark = ctx.homeFlee
     const mob = mark?.repeated && mark.until > Date.now() && bot.entities?.[mark.id]
     const p = mob?.position
+    // Give a route detour two more chances than a guarded door.
+    const blockedRoute = mark?.interruptions >= 4 && p &&
+      Math.hypot(p.x - mark.x, p.y - mark.y, p.z - mark.z) <= 2 &&
+      bot.entity.position.distanceTo(p) <= 16
     if (home.kind === 'castle' && p && mob.name === 'creeper' && mob.isValid !== false &&
-        Math.hypot(p.x - out.x - 0.5, p.y - out.y, p.z - out.z - 0.5) <= 10 && !isInside(bot, home)) {
+        (blockedRoute || Math.hypot(p.x - out.x - 0.5, p.y - out.y, p.z - out.z - 0.5) <= 10) && !isInside(bot, home)) {
       st.phase = 'failed'
-      stepFailed(ctx, 'creeper-at-door')
+      stepFailed(ctx, blockedRoute ? 'creeper-on-route' : 'creeper-at-door')
       try { body.claimBody(bot, ctx, (ctx.body && ctx.body.owner) || 'work') } catch (_) { /* lease best-effort */ }
       ctx.shelterLeg = null
       return

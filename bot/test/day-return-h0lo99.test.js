@@ -271,7 +271,7 @@ function guardedDoor(t, secondOffset, dz = -2) {
   ctx.step = 'gohome'
   const walk = () => home.gohome(bot, ctx, null, {})
   const retreat = () => {
-    bot.entity.position = threat.position.offset(0, 3, -6)
+    bot.entity.position = threat.position.offset(0, 3, dz < -10 ? -4 : -6)
     assert.ok(fleeReflex(bot, ctx, { _snap: {}, _creeper: threat }))
     bot.entity.position = threat.position.offset(0, 3, -13)
     assert.equal(fleeReflex(bot, ctx, { _snap: {}, _creeper: threat }), false)
@@ -284,8 +284,19 @@ function guardedDoor(t, secondOffset, dz = -2) {
     threat = bot.entities[34] = { ...threat, id: 34, position: threat.position.offset(secondOffset, 0, 0) }
   }
   retreat()
-  return { bot, ctx, threat, walk }
+  return { bot, ctx, threat, walk, retreat }
 }
+
+test('four interruptions at a distant route hazard spend the castle walk budget', t => {
+  const { ctx, walk, retreat } = guardedDoor(t, 0, -12)
+  for (let i = 0; i < 2; i++) {
+    walk()
+    assert.equal(ctx.gohome.phase, 'walk')
+    retreat()
+  }
+  walk()
+  assert.equal(ctx.gohome.phase, 'failed')
+})
 
 test('repeated retreats inside the ten-block castle guard range stop the return', t => {
   const { ctx, walk } = guardedDoor(t, 0, -7)
