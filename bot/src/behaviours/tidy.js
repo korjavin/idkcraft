@@ -11,6 +11,7 @@
 const { goals } = require('mineflayer-pathfinder')
 const { Vec3 } = require('vec3')
 const litter = require('../litter')
+const castle = require('../castle')
 const { protectedFloor } = require('../flat-surfaces')
 const { stepDone, stepGen } = require('../step')
 const { issueGoal, clearGoal, denyReason } = require('./util')
@@ -41,13 +42,26 @@ function drop(ctx, e, why) {
 // Column tops only. The highest top in reach (not underfoot) first, so a climb
 // helper beside a pillar goes down level by level with it; then the column
 // underfoot; else the nearest due column.
+// Elevated movement belongs to the lighthouse sweep. Ordinary ledger
+// cleanup must not send another body up the spiral or tower onto a pillar.
+function deferTowerWalk(bot, ctx, e) {
+  if (process.env.BOT_BODY !== 'baritone') return false
+  // Access receipts can outlive the tower in active castle memory.
+  if (e.reason !== 'lighthouse-access' && !castle.anyCastle(ctx, c =>
+    c.fleetProject && c.phase === 'complete' && castle.isLighthouse(c.blueprintVersion) &&
+    e.y >= c.site.y + 2 && castle.apronOf(c, e))) return false
+  const p = new Vec3(e.x, e.y, e.z)
+  const { side, onTop } = digStance(bot, e, p)
+  return !(side || onTop) || !bot.blockAt(p)
+}
+
 function pick(bot, ctx) {
   const f = bot.entity.position
   const eye = f.offset(0, 1.62, 0)
   const tops = []
   for (const o of litter.due(bot, ctx)) {
     const top = column(ctx, o).filter((c) => (c.fails || 0) < litter.MAX_FAILS).sort((a, b) => b.y - a.y)[0]
-    if (top && !tops.includes(top) && !soleEdge(bot, top)) tops.push(top)
+    if (top && !tops.includes(top) && !soleEdge(bot, top) && !deferTowerWalk(bot, ctx, top)) tops.push(top)
   }
   const isUnder = (o) => o.x === Math.floor(f.x) && o.z === Math.floor(f.z) && o.y < f.y
   const near = tops.filter((o) => !isUnder(o) && eye.distanceTo(new Vec3(o.x + 0.5, o.y + 0.5, o.z + 0.5)) <= REACH)
@@ -97,7 +111,7 @@ function tidy(bot, ctx) {
   const t = ctx.tidy && ctx.tidy.gen === gen ? ctx.tidy : (ctx.tidy = { gen, target: null, ticks: 0, digging: false })
   if (t.digging) return
   // Recheck even a cached walk target. Try another column this tick.
-  if (!t.target || !litter.ledger(ctx).includes(t.target) || soleEdge(bot, t.target)) {
+  if (!t.target || !litter.ledger(ctx).includes(t.target) || soleEdge(bot, t.target) || deferTowerWalk(bot, ctx, t.target)) {
     t.target = pick(bot, ctx)
     t.ticks = 0
   }
