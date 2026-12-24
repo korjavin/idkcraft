@@ -64,7 +64,9 @@ function crown(bot, ctx, start, area, seen, cutting, branch = false) {
         castle.inFootprint(ctx?.castleShelf, p) || b.isWaterlogged || String(props?.waterlogged) === 'true') return []
     if (!type) debris.push(p)
     else if (type[2] === 'log') {
-      if (!inside(area, p)) return []
+      // Verify the whole detached crown even when it straddles the
+      // horizontal edge. Never follow wood below or above the scan band.
+      if (p.y < area.minY || p.y > area.maxY) return []
       logs.push(p)
     } else {
       const distance = Number(props?.distance)
@@ -117,7 +119,10 @@ function crown(bot, ctx, start, area, seen, cutting, branch = false) {
     const q = p.plus(d)
     return leaves.get(key(q)) === 1 && bot.blockAt(q).name === bot.blockAt(p).name.replace(/_log$/, '_leaves')
   }))
+  // Every log left outside must have its own natural leaf evidence.
+  // Never rely on a trunk link that this order could remove.
   const supported = new Set(cuts.map(key))
+  if (logs.some(p => !inside(area, p) && !supported.has(key(p)))) return []
   const wood = new Map(logs.map(p => [key(p), p]))
   for (const p of cuts) {
     for (const dy of [-1, 1]) {
@@ -137,7 +142,7 @@ function crown(bot, ctx, start, area, seen, cutting, branch = false) {
   for (const p of logs) {
     if (!supported.has(key(p)) && faces.some(d => !AIR.has(bot.blockAt(p.plus(d))?.name))) return []
   }
-  return cuts.length ? debris.concat(cuts.reverse()) : []
+  return cuts.length ? debris.concat(cuts.reverse().filter(p => inside(area, p))) : []
 }
 
 function survey(bot, ctx, area, fragments = []) {

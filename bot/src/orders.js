@@ -875,10 +875,12 @@ function createOrders(box) {
       const tidy = require('./behaviours/area-tidy')
       const plan = tidy.plan(bot, ctx, center, radius)
       const job = deforest.prepare(bot, center, radius, false, plan)
+      const attempted = new Set(plan.targets.map(t => String(t.pos)))
+      let passes = 1, removed = 0, placed = 0
       plan.afterCuts = (cuts, supports) => {
+        removed += cuts.cut
         const jobs = tidy.fills(bot, ctx, plan.area)
         let remaining = jobs.reduce((n, j) => n + j.targets.length, 0)
-        let placed = 0
         const next = (prev, reason) => {
           if (prev) {
             placed += prev.placed
@@ -890,7 +892,20 @@ function createOrders(box) {
             return
           }
           const uncleared = plan.targets.filter(t => bot.blockAt(t.pos)?.name === t.name)
-          const scan = squareLoaded(center.x, center.z, radius) && tidy.plan(bot, ctx, center, radius)
+          const scan = bot.game?.dimension === plan.area.dimension && squareLoaded(center.x, center.z, radius) &&
+            tidy.plan(bot, ctx, center, radius)
+          // Removing an obstruction or a peer's cut can expose another
+          // safe layer. Never restart a failed walk or recut a replaced cell.
+          if (scan && !supports && !remaining && passes < 4 && (!reason || reason === 'done')) {
+            const fresh = scan.targets.filter(t => !attempted.has(String(t.pos)))
+            if (fresh.length) {
+              for (const t of fresh) attempted.add(String(t.pos))
+              plan.targets.push(...fresh)
+              console.log(`tidy rescan pass=${++passes} new=${fresh.length} removed=${removed}`)
+              ctx.deforest = deforest.prepare(bot, center, radius, false, { ...plan, targets: fresh })
+              return
+            }
+          }
           const pending = new Set(uncleared.map(t => String(t.pos)))
           if (scan) for (const t of scan.targets) pending.add(String(t.pos))
           const left = pending.size
@@ -900,7 +915,7 @@ function createOrders(box) {
           const noRoute = uncleared.filter(t => t.noColumnPath).length
           ctx.paused = true
           ctx.work = false
-          bot.chat(`tidy ${left || supports || remaining || detail || protectedCount ? 'partial' : 'done'} — removed ${cuts.cut}, placed ${placed} dirt, ${left} uncleared${noRoute ? ' (' + noRoute + ' no route)' : ''}${detail}, ${protectedCount} protected, ${supports} supports left, ${remaining} dirt remaining${remaining && reason ? ' (' + reason + ')' : ''}`)
+          bot.chat(`tidy ${left || supports || remaining || detail || protectedCount ? 'partial' : 'done'} — removed ${removed}, placed ${placed} dirt, ${left} uncleared${noRoute ? ' (' + noRoute + ' no route)' : ''}${detail}, ${protectedCount} protected, ${supports} supports left, ${remaining} dirt remaining${remaining && reason ? ' (' + reason + ')' : ''}`)
         }
         next()
       }

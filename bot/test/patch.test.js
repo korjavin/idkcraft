@@ -475,12 +475,29 @@ test('tidy reports unverified hanging wood even when no cuts are authorized', as
   assert.equal(bot.blockAt(new Vec3(2, 70, 0)).name, 'oak_log')
 })
 
-test('tidy checks the site again when debris changes during the pass', async () => {
+test('tidy clears new debris from the final scan without another order', async () => {
   const { bot, ticker, order, set, chats } = fixture()
   set(2, 66, 0, 'cobblestone')
   bot.canDigBlock = () => true
-  bot.dig = async () => { set(2, 66, 0); set(3, 67, 1, 'dirt') }
+  bot.dig = async ({ position: p }) => {
+    set(p.x, p.y, p.z)
+    if (p.x === 2) set(3, 67, 1, 'dirt')
+  }
   order('tidy')
-  for (let i = 0; i < 6 && !bot._tickerCtx.paused; i++) await ticker.tick()
-  assert.match(chats.at(-1), /tidy partial.*1 uncleared/)
+  for (let i = 0; i < 10 && !bot._tickerCtx.paused; i++) await ticker.tick()
+  assert.equal(bot.blockAt(new Vec3(3, 67, 1)).name, 'air')
+  assert.match(chats.at(-1), /tidy done.*removed 2/)
+})
+
+test('tidy does not loop on a peer replacing a previously cleared cell', async () => {
+  const { bot, ticker, order, set, chats } = fixture()
+  set(2, 66, 0, 'dirt')
+  bot.canDigBlock = () => true
+  bot.dig = async ({ position: p }) => {
+    set(p.x, p.y, p.z)
+    set(p.x === 2 ? 3 : 2, 66, 0, 'dirt')
+  }
+  order('tidy')
+  for (let i = 0; i < 12 && !bot._tickerCtx.paused; i++) await ticker.tick()
+  assert.match(chats.at(-1), /tidy partial.*removed 2.*1 uncleared/)
 })

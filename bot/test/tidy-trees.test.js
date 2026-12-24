@@ -94,6 +94,20 @@ test('numeric bridge search deduplicates results and never expands the order', (
   assert.equal(safe(log.offset(40, 0, 0)), false)
 })
 
+test('a detached crown across the edge permits only the witnessed logs inside', () => {
+  const { put, survey, safe } = world()
+  const outside = log.offset(0, 0, 1)
+  put(outside, 'oak_log')
+  assert.deepEqual(survey(), [])
+  put(outside.offset(1, 0, 0), 'oak_leaves', wild(1))
+  assert.deepEqual(survey(), [log])
+  assert.equal(safe(log), true)
+  assert.equal(safe(outside), false)
+  put(outside.offset(0, -1, 0), 'stone')
+  assert.equal(safe(log), false)
+  assert.deepEqual(survey(), [])
+})
+
 test('a player or the bot standing on the log prevents the cut', () => {
   const { bot, safe } = world()
   const position = log.offset(0.5, 1, 0.5)
