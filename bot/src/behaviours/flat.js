@@ -1039,6 +1039,7 @@ function scanTick(bot, ctx, f) {
     return
   }
   f.level = level
+  require('../flat-surfaces').remember(bot, ctx, f)
   for (const c of f.liquidCols) {
     // Surface at/above the level is a pond (filling it would destroy the
     // water); strictly below it the ditch caps like an ordinary hole.
@@ -1267,6 +1268,7 @@ function findDirt(bot, ctx, f, bp, radius, wide) {
   for (const p of found) {
     if (Math.max(Math.abs(p.x - f.cx), Math.abs(p.z - f.cz)) - f.r < RESTOCK_MIN_EDGE_GAP) continue
     if (d.skip.has(keyOf(p.x, p.y, p.z))) continue
+    if (require('../flat-surfaces').protectedFloor(bot, ctx, p)) continue
     if (danger.near(ctx, p)) continue
     if (Math.floor(bp.x) === p.x && Math.floor(bp.y) - 1 === p.y && Math.floor(bp.z) === p.z) continue
     if (threatenedByPlayer(bot, p.x, p.y, p.z)) continue

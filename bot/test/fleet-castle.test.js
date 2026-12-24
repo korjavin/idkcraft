@@ -3324,3 +3324,69 @@ test('nearby adoption reports best structural evidence without publishing a dama
   c.say('castle adapt')
   assert.match(c.bot.chats.at(-1), /door or storage chest/)
 })
+
+test('one shared lighthouse shelves both fleet and personal castles through restart and forget', t => {
+  const { client } = setup(t)
+  const a = client(names[0]), b = client(names[1])
+  a.say(order)
+  const castleId = a.ctx.castle.fleetId
+  a.ctx.castle.phase = 'complete'
+  a.ticker.saveMemory()
+  b.ticker.setCastle({ site: { x: -110, y: 64, z: 2 }, rot: 0, blueprintVersion: 3, phase: 'complete' })
+  for (const c of [a, b]) {
+    c.bot.players[owner].entity.position = new Vec3(100, 64, 100)
+    c.say('build lighthouse 92')
+    assert.ok(c.ctx.castle.fleetTower)
+    assert.equal(c.ctx.castleShelf.phase, 'complete')
+    assert.equal(c.ctx.castle.blueprintVersion, blueprint.lighthouseVersion(92))
+  }
+  assert.equal(a.ctx.castle.fleetId, b.ctx.castle.fleetId)
+  assert.notEqual(a.ctx.castle.fleetId, castleId)
+  const r = client(names[0])
+  r.restore()
+  assert.equal(r.ctx.castle.fleetId, a.ctx.castle.fleetId)
+  assert.equal(r.ctx.castleShelf.fleetId, castleId)
+  const s = client(names[1])
+  s.restore()
+  assert.equal(s.ctx.castle.fleetId, a.ctx.castle.fleetId)
+  assert.equal(s.ctx.castleShelf.site.x, -110)
+  r.say('lighthouse forget')
+  assert.equal(r.ctx.castle.fleetId, castleId)
+  assert.ok(fleet.isCurrent(r.bot, r.ctx.castle))
+  s.say('lighthouse forget')
+  assert.equal(s.ctx.castle.site.x, -110)
+})
+
+test('repeat broadcast recruits a helper to the existing solo lighthouse without restarting prep', t => {
+  const { client } = setup(t)
+  const a = client(names[0]), b = client(names[1])
+  const site = { x: 25, y: 65, z: 12 }
+  a.activate()
+  a.ticker.setCastle({ site, rot: 3, blueprintVersion: blueprint.lighthouseVersion(92), phase: 'body' })
+  b.activate()
+  b.bot.game.dimension = 'the_nether'
+  assert.equal(require('../src/memory').soloLighthouse(b.bot, blueprint.lighthouseVersion(92)), null)
+  b.bot.game.dimension = 'overworld'
+  b.say('build lighthouse 92')
+  a.say('build lighthouse 92')
+  assert.equal(b.ctx.castle.phase, 'body')
+  assert.deepEqual(b.ctx.castle.site, site)
+  assert.ok(a.ctx.castle.fleetTower)
+  assert.equal(a.ctx.castle.fleetId, b.ctx.castle.fleetId)
+  const restart = client(names[0])
+  restart.restore()
+  assert.equal(restart.ctx.castle.fleetId, b.ctx.castle.fleetId)
+})
+
+test('forgetting the tower cannot retire a different fleet castle on a later order', t => {
+  const { client } = setup(t)
+  const a = client(names[0]), b = client(names[1])
+  a.say(order)
+  const id = a.ctx.castle.fleetId
+  b.bot.players[owner].entity.position = new Vec3(100, 64, 100)
+  b.say('build lighthouse 92')
+  assert.ok(b.ctx.castle.fleetTower)
+  b.say('lighthouse forget')
+  b.say(order)
+  assert.equal(b.ctx.castle.fleetId, id)
+})

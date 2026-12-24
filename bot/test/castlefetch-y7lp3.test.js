@@ -81,3 +81,12 @@ describe('castlefetch any chest (y7lp.3)', () => {
     assert.equal(fetchStockOf({ castle: castle(), chests: [stone] }, ['cobblestone']), 0, 'no body: no claim')
   })
 })
+
+it('a confirmed distant stripe supply comes before mining but blind long trips wait', () => {
+  const unknown = { x: SITE.x + 450, y: 64, z: SITE.z }
+  const bank = { ...unknown, x: SITE.x + 460, contents: { cobblestone: 64 }, at: Date.now() }
+  const ctx = { chests: [unknown, bank] }
+  const leg = { nearOnly: true }
+  assert.equal(fetch.pickChest(bot, ctx, leg, 'white_stripe')?.k, keyOf(bank))
+  assert.equal(fetch.pickChest(bot, ctx, leg, 'white_stripe'), null)
+})

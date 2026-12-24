@@ -81,6 +81,23 @@ describe('disk memory', () => {
     assert.equal(farmbuild.feasible(day, bot, complete), true)
   })
 
+  it('preserves recent flat surfaces across restarts without blocking another dimension or a higher layer', () => {
+    const surfaces = require('../src/flat-surfaces')
+    const bot = { ...botAt(SPAWN_A), game: { dimension: 'overworld' } }
+    const ctx = {}
+    surfaces.remember(bot, ctx, { cx: 5, cz: 3, r: 4, level: 64 })
+    assert.equal(memory.save(bot, ctx, file), true)
+    const next = { step: 'castlefetch' }
+    memory.restore(bot, next, file)
+    const p = new Vec3(9, 64, 3)
+    assert.equal(surfaces.protectedFloor(bot, next, p), true)
+    assert.equal(require('../src/behaviours/util').denyReason(bot, { name: 'dirt', position: p }, next), 'protected')
+    assert.equal(surfaces.protectedFloor(bot, next, p.offset(1, 0, 0)), false)
+    assert.equal(surfaces.protectedFloor(bot, next, p.offset(0, 1, 0)), false)
+    bot.game.dimension = 'the_nether'
+    assert.equal(surfaces.protectedFloor(bot, next, p), false)
+  })
+
   it('round-trips home, resources, visited and danger into a fresh ctx', () => {
     const now = Date.now()
     const ctx1 = {}

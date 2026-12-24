@@ -987,7 +987,7 @@ function startCastle(ticker, site, rot, announce, v = blueprint.BLUEPRINT_VERSIO
 function fleetSiteGuard(ctx, saved, site, rot, version) {
   if ([ctx.home, ...saved.homes].some(h => overlapsHome(h, site, rot, version))) return true
   const { w, d } = blueprint.siteDimensions(rot, version)
-  return [...saved.castles, ...(ctx.knownCastles || [])].some(c => {
+  return [...saved.castles, ...(ctx.knownCastles || []), ...(ctx.castle?.site ? [ctx.castle] : [])].some(c => {
     const size = blueprint.siteDimensions(c.rot, c.blueprintVersion)
     const r = blueprint.apronR(c.blueprintVersion)
     return site.x < c.site.x + size.w + r && site.x + w > c.site.x - r &&
@@ -1045,14 +1045,21 @@ function adoptCastle(bot, ticker, ctx, playerName, cmd, shared) {
   }
 }
 
+function canJoinProject(ctx, version) {
+  return !ctx.castle || (blueprint.isLighthouse(version) && blueprint.shelvable(ctx.castle) && !ctx.castleShelf)
+}
+
 function joinFleetCastle(bot, ctx, p, anchor) {
   clearPendingSearch(ctx)
-  if (anchor.closed || ctx.castle) return 'fleet castle order ended'
+  const current = ctx.castle
+  const resume = anchor.resumePhase && !current?.fleetProject && current?.blueprintVersion === p.version &&
+    current.rot === anchor.rot && ['x', 'y', 'z'].every(k => current.site[k] === anchor.site[k])
+  if (anchor.closed || (!resume && !canJoinProject(ctx, p.version))) return 'fleet castle order ended'
   if (anchor.adopted) return 'fleet castle already adopted — say castle adopt nearby'
   if (anchor.blueprintVersion !== p.version) return 'a fleet castle at another scale is active; say castle forget first'
   if (overlapsHome(ctx.home, anchor.site, anchor.rot, anchor.blueprintVersion) && ctx.home?.kind !== 'castle') return 'the fleet castle overlaps my house'
   if (!fleet.isCurrent(bot, anchor)) return 'fleet castle order ended'
-  p.ticker.setCastle({ ...anchor, phase: 'prep', blocked: {}, parked: false })
+  p.ticker.setCastle({ ...(resume && current), ...anchor, phase: anchor.resumePhase || 'prep', blocked: {}, parked: false })
   p.ticker.work('castle')
   return `joining fleet castle at ${at(anchor.site)}`
 }
@@ -1077,7 +1084,7 @@ function searchFromSpeaker(bot, ctx, p, speaker) {
 }
 
 function advanceFleetCastle(bot, ctx, p) {
-  if (ctx.castle) { clearPendingSearch(ctx); return }
+  if (!canJoinProject(ctx, p.version)) { clearPendingSearch(ctx); return }
   let anchor = fleet.read(bot, p.ticket)
   if (anchor?.closed) { clearPendingSearch(ctx); return }
   // The scan only reads terrain. Combat still owns movement via the normal
@@ -1180,18 +1187,23 @@ function advanceFleetCastle(bot, ctx, p) {
 
 function orderFleetCastle(bot, ctx, ticker, playerName, version) {
   try {
-    let ticket = fleet.begin(bot)
+    let ticket = fleet.begin(bot, version)
     let a = fleet.read(bot, ticket)
     // h0lo.65: an order after a broadcast forget wins over a project published
     // before it (the forget missed it: this bot had no linked castle).
     // shortcut: wall-clock, a forget received late can retire a newer project; bind to a generation if seen.
-    if (a && (a.publishedAt || 0) <= (ctx.castleForgetAt || 0)) {
+    const forgetAt = ticket.tower ? ctx.towerForgetAt : ctx.castleForgetAt
+    if (a && (a.publishedAt || 0) <= (forgetAt || 0)) {
       console.log(`castle order retires stale fleet castle gen=${ticket.generation} v=${a.blueprintVersion} for v=${version}`)
       fleet.retire(bot, ticket)
-      ticket = fleet.begin(bot)
+      ticket = fleet.begin(bot, version)
       a = fleet.read(bot, ticket)
     }
     const p = { kind: 'castle', ticker, ticket, version, playerName, waitUntil: Date.now() + FLEET_WAIT_MS }
+    if (!a && ticket.tower) {
+      const existing = memory.soloLighthouse(bot, version)
+      if (existing) a = fleet.publish(bot, ticket, existing)
+    }
     if (a) return joinFleetCastle(bot, ctx, p, a)
     const speaker = worker.players(bot)[playerName]?.entity
     const previous = ctx.pendingSearch
@@ -1296,8 +1308,14 @@ function castleChat(bot, ticker, playerName, cmd, broadcast) {
   const member = ctx.castle?.fleetProject ? ctx.castle : ctx.fleetCastleAway
   const previousTicket = member ? fleet.ticketOf(member) : ctx.pendingSearch?.ticket
   const leavingAway = cmd === 'castle forget' && !!ctx.fleetCastleAway
-  if (broadcast && cmd === 'castle forget') ctx.castleForgetAt = Date.now()
+  if (broadcast && cmd === 'castle forget') {
+    if (previousTicket?.tower || blueprint.isLighthouse(ctx.castle?.blueprintVersion)) ctx.towerForgetAt = Date.now()
+    else ctx.castleForgetAt = Date.now()
+  }
   memory.syncFleetCastle(bot, ctx, leavingAway)
+  // The first recipient may already have retired the tower. Sync then
+  // restored this member's castle, which the same forget must not erase.
+  if (cmd === 'castle forget' && member?.fleetTower && ctx.castle !== member) return 'lighthouse order ended'
   const st = ctx.castle
   const scale = /^build (castle|lighthouse)(?: (\d+))?$/.exec(cmd)
   if (scale) {
@@ -1307,9 +1325,11 @@ function castleChat(bot, ticker, playerName, cmd, broadcast) {
     if (!tower && n > blueprint.MAX_SCALE_PCT) return `castle scale is 0..${blueprint.MAX_SCALE_PCT} percent`
     const v = tower ? blueprint.lighthouseVersion(n) : blueprint.scaledVersion(blueprint.BLUEPRINT_VERSION, n)
     if (ctx.fleetCastleAway) return 'my fleet castle is unavailable here; say castle forget to leave it'
+    if (tower && broadcast && fleet.role(bot) === 'member' && st?.blueprintVersion === v &&
+        !st.fleetProject && !st.parked && st.phase !== 'complete') return orderFleetCastle(bot, ctx, ticker, playerName, v)
     if (st && blueprint.isLighthouse(st.blueprintVersion)) return `I already have a lighthouse at ${at(st.site)} — say lighthouse forget first`
     if (st && !(tower && blueprint.shelvable(st) && !ctx.castleShelf)) return `I already have a castle at ${at(st.site)} — say castle forget first`
-    if (broadcast && fleet.role(bot) === 'member' && !st) return orderFleetCastle(bot, ctx, ticker, playerName, v)
+    if (broadcast && fleet.role(bot) === 'member') return orderFleetCastle(bot, ctx, ticker, playerName, v)
     clearPendingSearch(ctx)
     const speakerEntry = worker.players(bot)[playerName]
     const speaker = speakerEntry && speakerEntry.entity

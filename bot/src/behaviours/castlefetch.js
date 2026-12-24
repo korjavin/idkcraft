@@ -1015,10 +1015,11 @@ function chestTick(bot, ctx, f, d) {
       return
     }
     const left = dr.left
-    if (d.kind === 'stone' && dr.why === 'pack-full' && left === need0 && ordinaryStorageWork(ctx)) {
-      f.chestPackFull = { gen, project }
+    if (dr.why === 'pack-full' && left > 0 && ordinaryStorageWork(ctx) &&
+        ((d.kind === 'stone' && left === need0) || blueprint.LIGHTHOUSE_MATERIALS[d.kind])) {
+      f.chestPackFull = { gen, project, kind: d.kind }
       if (dr.counts) snapshotChest(ctx, k, dr.counts)
-      console.log('castlefetch stone: stocked chest withdrawal blocked by a full inventory')
+      console.log(`castlefetch ${d.kind}: stocked chest withdrawal blocked by a full inventory at ${k} drew=${need0 - left}`)
       return
     }
     if (dr.why) markChestDry(ctx, d.kind, k, 5000)
@@ -1288,12 +1289,15 @@ function pickChest(bot, ctx, f, kind) {
     if (checkRemembered && c.mem && chestGoneAt(bot, c.at)) continue
     const dist = bp ? require('../supply-chests').distance(bp, c.at) : 0
     if (c.bank && dist > require('./explore').TASK_SEARCH_RADIUS) {
+      // A stocked remote tower supply chest comes before the quarry.
+      // Unknown distant chests still wait for the ordinary long trip.
+      if (f.nearOnly && blueprint.LIGHTHOUSE_MATERIALS[kind] && !stocked) continue
       if (dist <= FAR_CHEST_RADIUS && (!far || dist < far.dist)) far = { ...c, k, dist, far: dist > require('./explore').TASK_SEARCH_RADIUS }
       continue
     }
     if (!best || dist < best.dist) best = { ...c, k, dist, stockedAt: observed?.ts ?? c.stockedAt }
   }
-  if (!best && !f.nearOnly) best = far // the ladder's far rung: after obtain (hop legs)
+  if (!best && (!f.nearOnly || blueprint.LIGHTHOUSE_MATERIALS[kind])) best = far // the ladder's far rung: after obtain (hop legs)
   if (best) tried.add(best.k)
   return best
 }
@@ -1371,7 +1375,7 @@ async function drawChest(bot, ctx, d, at, need) {
     return r
   }
   for (const names of chestNames(bot, d.kind)) {
-    if (need <= 0 || names.length === 0) break
+    if (need <= 0 || names.length === 0 || why === 'pack-full') break
     // Stairs table fund (vf8e.8): the stairs recipe needs a table the
     // pack may not hold — draw ONE table's worth (a table, else the
     // missing planks up to 4, else 1 log), never the stairs need. The
@@ -1495,6 +1499,9 @@ async function drawChest(bot, ctx, d, at, need) {
       if (dirt > 0) return { left: need, fund, counts: seen, dirt }
     }
   }
+  // Don't fill the last slots with unrelated supplies while searching
+  // for stripe blocks, or after a rejected transfer.
+  if (blueprint.LIGHTHOUSE_MATERIALS[d.kind] && (why || need > 0)) return { left: need, fund, counts: seen, why }
   const materialFailure = why
   if (seen) await swordFund(bot, drawFrom, seen) // zero extra opens unless the chest holds a fund item
   // owner 2026-11-13 forest: a wood-starved castle takes saplings from any chest it opens (reforest plants them by the site)
@@ -1527,7 +1534,7 @@ async function drawChest(bot, ctx, d, at, need) {
   // owner 2026-11-13 haul: a v2 castle trip also fills stone and planks to the keep from any chest it opens
   if (seen && process.env.BOT_BODY === 'baritone') {
     for (const k of ['stone', 'planks']) {
-      if (k === d.kind) continue
+      if (k === d.kind || blueprint.LIGHTHOUSE_MATERIALS[d.kind]) continue
       const want = bankCap(bot, k)
       const names = Object.keys(seen).filter((n) => seen[n] > 0 && (k === 'stone' ? blueprint.isStone(n) : n.endsWith('_planks')))
       if (want > 0 && names.length > 0) {
@@ -2968,7 +2975,7 @@ function digTick(bot, ctx, f, d) {
     if (ctx.castleFetchInFlight) return
     const st0 = ctx.castle
     const forbid = (pos) => {
-      try { return !!(st0 && st0.site && onSite(st0, pos)) } catch (_) { return false }
+      try { return require('../flat-surfaces').protectedFloor(bot, ctx, pos) || !!(st0 && st0.site && onSite(st0, pos)) } catch (_) { return false }
     }
     // Prod 2026-11-14 (bot3: 'mining in place' then no-stone, starts=0
     // dug=0 every leg): Baritone finds no rock from a dead quarry, so dig
@@ -3603,7 +3610,7 @@ function castlefetch(bot, ctx, target, state) {
       ctx.castleFetch = null
       return
     }
-    stockpileMod.holdAcquireCapacity(ctx, 'stone', stockpileMod.prepCapacityDemand(ctx) ? 'unknown' : null, true)
+    stockpileMod.holdAcquireCapacity(ctx, chestPack.kind, stockpileMod.prepCapacityDemand(ctx) ? 'unknown' : null, true)
     finish(bot, ctx, 'failed:castlefetch-pack-full')
     return
   }
