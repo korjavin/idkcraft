@@ -364,3 +364,16 @@ test('daytime work selection gives a fresh autonomous replant a bounded turn', a
   ctx.farm.replantUntil = Date.now() - 1
   assert.equal((await goal.decide(bot, ctx)).action, 'beds')
 })
+
+test('castle retreat that lands inside ends the outside walk', t => {
+  const { bot, ctx, walk } = guardedDoor(t)
+  const layout = require('../src/residence').of(ctx.home)
+  const p = layout.entrance(ctx.home).inside
+  bot.entity.position = new Vec3(p.x + 0.5, p.y, p.z + 0.5)
+  assert.ok(layout.interior(ctx.home, bot.entity.position))
+  bot.blockAt = position => ({ position, name: 'oak_door', getProperties: () => ({ open: false }) })
+  walk()
+  assert.equal(ctx.gohome.phase, 'done')
+  assert.equal(bot.pathfinder.goal, null)
+  assert.equal(ctx.shelterLeg, null)
+})

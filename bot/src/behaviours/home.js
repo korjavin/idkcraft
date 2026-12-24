@@ -691,6 +691,14 @@ function gohomeTick(bot, ctx, target, state) {
     try { body.claimBody(bot, ctx, (ctx.body && ctx.body.owner) || 'work') } catch (_) { /* lease best-effort */ }
     ctx.shelterLeg = null; return
   }
+  // A retreat can cross into the castle while the outside waypoint is active.
+  // Resume the same door check as a fresh return started indoors.
+  if (st.phase === 'walk' && home.kind === 'castle' && process.env.BOT_BODY === 'baritone' &&
+      ctx.homeFlee?.until > Date.now() && isInside(bot, home)) {
+    st.phase = 'close'
+    ctx.shelterLeg = null
+    try { body.claimBody(bot, ctx, (ctx.body && ctx.body.owner) || 'work') } catch (_) { /* lease best-effort */ }
+  }
   if (st.phase === 'walk') {
     // A detour cannot help when the destination itself keeps triggering
     // retreats. Spend the normal night retry budget while the threat stays.
