@@ -2210,6 +2210,16 @@ function sidestepRun(bot, ctx) {
       const ledge = drops.filter((x) => x.n !== null && x.n > 3).sort((a, b) => a.n - b.n)[0]
       if (ledge) { st.dir = ledge.d; st.ledge = ledge.n }
     }
+    // b7ks: pathfinding can start inside a fence cell at the panel edge.
+    // Reuse the bounded forward pulse perpendicular to the panel.
+    if (bot.entity?.onGround && cellAt(bot, 0, 0, 0)?.name?.endsWith('_fence')) {
+      const x = bp.x - Math.floor(bp.x) - 0.5
+      const z = bp.z - Math.floor(bp.z) - 0.5
+      const exit = sides.free.find(([dx, dz]) => x * dx + z * dz > 0.35 &&
+        Math.abs(x * dz - z * dx) < 0.2 && ledgeDrop(bot, dx, dz) === 0 &&
+        solid(cellAt(bot, dx, -1, dz)) && [0, 1].every(y => cellAt(bot, dx, y, dz)?.name === 'air'))
+      if (exit) { st.dir = exit; st.ledge = 0 }
+    }
   }
   // Done only when the situation really changed (fja). The strict rule
   // applies to goal-less backstop episodes (the session pit: nothing to
@@ -2232,7 +2242,10 @@ function sidestepRun(bot, ctx) {
   }
   const freed = !strict && Math.hypot(bp.x - st.start.x, bp.z - st.start.z) > PROGRESS_TOLERANCE
   const dropped = st.ledge != null && (!bot.entity || !!bot.entity.onGround) && Math.floor(bp.y) < Math.floor(st.start.y)
-  if (climbed || gained || freed || dropped) {
+  const backedOut = st.ledge === 0 && bot.entity?.onGround &&
+    Math.floor(bp.x) === Math.floor(st.start.x) + st.dir[0] &&
+    Math.floor(bp.z) === Math.floor(st.start.z) + st.dir[1]
+  if (climbed || gained || freed || dropped || backedOut) {
     setJump(bot, false)
     if (st.ledge != null) setForward(bot, false)
     ctx.sidestepDoneAt = st.ledge != null ? null : { x: bp.x, y: Math.floor(bp.y), z: bp.z }

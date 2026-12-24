@@ -157,3 +157,23 @@ describe('sidestep ledge drop', () => {
     assert.equal(ctx.recovery.st.ledge, undefined, 'low health: stays up')
   })
 })
+
+describe('sidestep pressed against a fence', () => {
+  for (const safe of [true, false]) it('backs out only onto verified ground, safe=' + safe, () => {
+    const w = world(true)
+    if (safe) w.solids.add(key(0, 60, 1))
+    const b = bot(w)
+    b.entity.position = pos(0.5, 61, 0.9)
+    const read = b.blockAt
+    b.blockAt = p => p.equals(new Vec3(0, 61, 0)) ? { name: 'oak_fence', boundingBox: 'block' } : read(p)
+    const ctx = { recovery: {}, stuck: { by: 'no-displacement', goal: pos(0, 61, -5) } }
+    assert.equal(run(b, ctx), 'running')
+    assert.equal(!!b.controls.forward, safe)
+    if (safe) {
+      assert.deepEqual(ctx.recovery.st.dir, [0, 1])
+      b.entity.position = pos(0.5, 61, 1.6)
+      assert.equal(run(b, ctx), 'done')
+      assert.equal(b.controls.forward, false)
+    }
+  })
+})
