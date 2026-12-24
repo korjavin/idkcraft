@@ -289,3 +289,21 @@ test('V2 cleanup retires a stale support inside a flat floor and still removes t
   assert.ok(!ctx.litter.includes(e))
   assert.equal(blocks.get(k(upper)), 'air')
 })
+
+test('ordinary tidy leaves elevated fleet lighthouse walks to the sweep, including cached targets', t => {
+  const { bot, ctx, e, goals, blocks, k } = ledge(t, 6.5, 0.5)
+  assert.equal(tidy.tidyFeasible({ time: 'day' }, bot, ctx), false)
+  e.reason = 'move'
+  assert.equal(tidy.tidyFeasible({ time: 'day' }, bot, ctx), true)
+  ctx.castle = { site: { x: -9, y: 64, z: -12 }, rot: 2, phase: 'complete', fleetProject: 20,
+    blueprintVersion: require('../src/castle').lighthouseVersion(92) }
+  ctx.tidy = { gen: ctx.stepGen, target: e }
+  assert.equal(tidy.tidyFeasible({ time: 'day' }, bot, ctx), false)
+  tidy(bot, ctx)
+  assert.equal(goals.filter(Boolean).length, 0)
+  assert.equal(ctx.litter[0], e)
+  bot.entity.position = new Vec3(1.5, 70, 0.5)
+  assert.equal(tidy.tidyFeasible({ time: 'day' }, bot, ctx), true)
+  tidy(bot, ctx)
+  assert.equal(blocks.get(k(e)), 'air')
+})
