@@ -2834,6 +2834,17 @@ function isLitter(bot, ctx, st, x, y, z, w, d) {
     const dc = blueprint.decorPlan(st.site, st.rot, st.blueprintVersion).at.get(k)
     return !(dc && blueprint.matches(dc.kind, n))
   }
+  // The live placement set is lost on restart. A saved tower access
+  // block can touch other supports and fail the lone-column test.
+  if (y > st.site.y && st.fleetProject && st.phase === 'complete' && blueprint.isLighthouse(st.blueprintVersion) &&
+      bot.game?.dimension && Array.isArray(ctx?.litter) &&
+      ctx.litter.some(e => e.reason === 'lighthouse-access' && e.dim === bot.game.dimension &&
+        e.x === x && e.y === y && e.z === z && e.name === n)) {
+    const pos = { x, y, z }
+    return !blueprint.decorPlan(st.site, st.rot, st.blueprintVersion).at.has(`${x},${y},${z}`) &&
+      !require('../flat-surfaces').protectedFloor(bot, ctx, pos) &&
+      !require('../litter').planned(ctx, pos, n, 'lighthouse-access')
+  }
   if (!SCAFFOLD_MATS.has(n)) return false
   return scaffoldShape(bot, ctx, b, st)
 }
@@ -2936,12 +2947,16 @@ function litterTargets(bot, ctx, st, now) {
     // Verdict cache (prod bot3: ~1200 isLitter column walks per call, several
     // calls a tick): the full verdict holds PEND_MS, a cleared cell drops at once.
     let pending = c.pend && c.pendNext === c.next && now - c.pendAt >= 0 && now - c.pendAt < PEND_MS
-      ? c.pend.filter((o) => { const n = nameAt(bot, o); return n == null || !AIR.has(n) })
+      ? c.pend.filter((o) => { const n = nameAt(bot, o); return o.sweepName ? n === o.sweepName : n == null || !AIR.has(n) })
       : null
     if (!pending) { pending = pendingOf(); c.pendAt = now }
     while (c.next <= last) {
       if (c.next === 0) ctx.castleScan = { cand: 0, litter: 0, mats: {}, rejected: {} }
-      for (const o of litterSlice(bot, ctx, st, c.next, w, d)) { o.slice = c.next; c.acc.push(o) }
+      for (const o of litterSlice(bot, ctx, st, c.next, w, d)) {
+        if (st.fleetProject && blueprint.isLighthouse(st.blueprintVersion)) o.sweepName = nameAt(bot, o)
+        o.slice = c.next
+        c.acc.push(o)
+      }
       c.next++
       if (c.next > last) { litterRate(c, c.acc, now)
         // The scan tally is in the key: a chunk loading in the apron changes it
@@ -5495,6 +5510,10 @@ function digCell(bot, ctx, st, c, now, approved = null) {
         if (!activeFlight(bot, ctx, st, token)) return false // superseded, not a blocker
         if (accessRecord.protects(bot, st, c, !!c.prep && c.prep !== 'fill')) return no('access-protects')
         if (nameAt(bot, c) !== name) return no('changed')
+        if (c.sweepName) {
+          const { w, d } = blueprint.siteDimensions(st.rot | 0, st.blueprintVersion)
+          if (name !== c.sweepName || !isLitter(bot, ctx, st, c.x, c.y, c.z, w, d)) return no('scaffold-changed')
+        }
         if (c.stair && (ctx.step !== 'castle' || stepGen(ctx) !== gen || !stairClear(bot, ctx, st, c))) return no('stair-changed')
         if (bank && !moatTop(bot, st, c)) return no('moat-face')
         if (done(bot, c)) return no('done')

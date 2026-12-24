@@ -376,3 +376,27 @@ describe('shared lighthouse cleanup', () => {
     check(false)
   })
 })
+
+it('recovers touching lighthouse access blocks from matching saved placements only', () => {
+  const st = castleState({ fleetProject: 20, blueprintVersion: blueprint.lighthouseVersion(92) })
+  const { w, d } = blueprint.siteDimensions(0, st.blueprintVersion)
+  const x = SITE.x + 7, y = SITE.y + 3, z = SITE.z + d + 1
+  const set = new Map()
+  for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) set.set(`${x + dx},${y},${z + dz}`, 'diorite')
+  const bot = makeBot({ set })
+  bot.game = { dimension: 'overworld' }
+  const entry = { x, y, z, dim: 'overworld', name: 'diorite', reason: 'lighthouse-access' }
+  const hit = (override, extra) => castleMod.isLitter(bot, { castle: st, litter: [{ ...entry, ...override }], ...extra }, st, x, y, z, w, d)
+  assert.equal(hit({ reason: 'move' }), false)
+  assert.equal(hit({ name: 'dirt' }), false)
+  assert.equal(hit({ dim: 'the_nether' }), false)
+  assert.equal(hit({ x: x + 1 }), false)
+  assert.equal(hit({}, { flatSurfaces: [{ level: y, cx: x, cz: z, r: 5, dimension: 'overworld' }] }), false)
+  assert.equal(hit({}), true)
+  const ctx = { castle: st, litter: [entry] }
+  const now = Date.now()
+  const pending = () => castleMod.litterTargets(bot, ctx, st, now).find(o => o.x === x && o.y === y && o.z === z)
+  assert.equal(pending()?.sweepName, 'diorite')
+  set.set(`${x},${y},${z}`, 'chest')
+  assert.equal(pending(), undefined)
+})
