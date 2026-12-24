@@ -134,6 +134,21 @@ function answerFound(bot, ticker, playerName, refY, res) {
 // radius actually scanned, not a re-probe that may have drifted.
 async function advancePendingSearch(bot, ticker, ctx) {
   if (ctx) memory.syncFleetCastle(bot, ctx)
+  // Start the visit after handback, including a tower retired while
+  // offline. Fleet sync hides unavailable memberships until verified.
+  const st = ctx?.castle
+  if (st?.adopted && st.pendingMaintenance && blueprint.shelvable(st) &&
+      !ctx.placeInFlight && !ctx.digInFlight && (!st.fleetProject || fleet.isCurrent(bot, st))) {
+    const repair = st.pendingMaintenance === 'repair'
+    if (repair) castleMod.reopenRepairs(bot, ctx, st, false)
+    castleMod.manualTidy(st, true, repair, !st.fleetProject || fleet.memberIndex(bot) === 0, bot.time?.timeOfDay)
+    castleMod.clearRepairYield(ctx)
+    ctx.tidyLegMs = 0
+    st.parked = false
+    st.visitedAt = 0
+    delete st.pendingMaintenance
+    ctx.ordersTicker?.saveMemory?.()
+  }
   const p = ctx && ctx.pendingSearch
   if (!p || p.deciding) return
   if (p.kind === 'farm') {
@@ -1314,6 +1329,12 @@ function castleChat(bot, ticker, playerName, cmd, broadcast, lighthouseWord = fa
   const ctx = bot && bot._tickerCtx
   if (!ticker || !ctx || typeof ticker.setCastle !== 'function') return null
   const member = ctx.castle?.fleetProject ? ctx.castle : ctx.fleetCastleAway
+  if (!lighthouseWord && ctx.castleShelf?.pendingMaintenance && blueprint.isLighthouse(ctx.castle?.blueprintVersion) &&
+      cmd === 'castle stop') {
+    delete ctx.castleShelf.pendingMaintenance
+    ticker.saveMemory()
+    return 'cancelled queued castle maintenance'
+  }
   if (!lighthouseWord && ctx.castleShelf?.adopted && blueprint.isLighthouse(ctx.castle?.blueprintVersion) &&
       (cmd === 'castle stop' || cmd === 'castle forget')) return 'castle is parked during lighthouse cleanup. Use lighthouse stop to pause the crew'
   const previousTicket = member ? fleet.ticketOf(member) : ctx.pendingSearch?.ticket
@@ -1374,7 +1395,14 @@ function castleChat(bot, ticker, playerName, cmd, broadcast, lighthouseWord = fa
   }
   if (!lighthouseWord && ctx.castleShelf?.adopted && blueprint.isLighthouse(st.blueprintVersion) &&
       ['castle', 'castle go', 'castle repair', 'castle tidy'].includes(cmd)) {
-    return `castle at ${at(ctx.castleShelf.site)} parked while cleaning lighthouse at ${at(st.site)}. Maintenance available after cleanup`
+    const shelf = ctx.castleShelf
+    if (cmd === 'castle repair' || cmd === 'castle tidy') {
+      if (shelf.fleetProject && !fleet.isCurrent(bot, shelf)) return 'castle unavailable for maintenance'
+      shelf.pendingMaintenance = cmd.slice(7)
+      const saved = ticker.saveMemory()
+      return `castle at ${at(shelf.site)}: ${shelf.pendingMaintenance} queued after lighthouse cleanup${saved ? '' : ' (not saved)'}`
+    }
+    return `castle at ${at(shelf.site)} parked while cleaning lighthouse at ${at(st.site)}${shelf.pendingMaintenance ? '; queued ' + shelf.pendingMaintenance : ''}`
   }
   if (cmd === 'castle') {
     const now = Date.now()
@@ -1462,6 +1490,7 @@ function castleChat(bot, ticker, playerName, cmd, broadcast, lighthouseWord = fa
     return `castle: ${dmg ? dmg.line : 'walls intact'}${ring?.line ? '; ' + ring.line : ''}${extra}; repairing${wood}${dry}`
   }
   if (cmd === 'castle stop') {
+    delete st.pendingMaintenance
     castleMod.manualTidy(st, false)
     st.parked = true
     // Owner takes over (vmzq.3): drop any L2 episode with it, or the

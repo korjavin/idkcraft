@@ -292,6 +292,7 @@ function castleOf(c) {
     // the owner chose later.
     if (c.residence === true) out.residence = true
     if (c.adopted === true) out.adopted = true
+    if (out.adopted && ['repair', 'tidy'].includes(c.pendingMaintenance)) out.pendingMaintenance = c.pendingMaintenance
     // Tidy visit stamp (g0z.62), clamped to now: a future stamp would
     // silence the tidy trip.
     if (Number.isInteger(c.visitedAt) && c.visitedAt >= 0) out.visitedAt = Math.min(c.visitedAt, Date.now())

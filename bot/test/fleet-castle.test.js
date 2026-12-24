@@ -3405,7 +3405,7 @@ test('completed fleet lighthouse needs a restart inspection until explicitly cle
   }
 })
 
-test('adopt alongside legacy tower keeps the sweep through restart and shares a separate castle', t => {
+test('adopt alongside legacy tower keeps the sweep through restart and shares a separate castle', async t => {
   const { client } = setup(t)
   const a = client(names[0]), b = client(names[1])
   const tower = fleet.publish(a.bot, fleet.begin(a.bot), {
@@ -3425,8 +3425,13 @@ test('adopt alongside legacy tower keeps the sweep through restart and shares a 
     assert.equal(c.ctx.home.kind, 'castle')
     assert.equal(c.ctx.castleShelf.residence, true)
     assert.equal(c.ctx.castleShelf.parked, true)
+    c.say('castle tidy')
+    assert.equal(c.ctx.castleShelf.pendingMaintenance, 'tidy')
+    c.say('castle stop')
+    assert.equal(c.ctx.castleShelf.pendingMaintenance, undefined)
     c.say('castle repair')
-    assert.match(c.bot.chats.at(-1), /parked while cleaning/)
+    assert.match(c.bot.chats.at(-1), /repair queued after lighthouse cleanup/)
+    assert.equal(c.ctx.castle.fleetId, tower.fleetId)
     c.say('castle forget')
     assert.ok(fleet.isCurrent(c.bot, tower))
     c.say('lighthouse stop')
@@ -3440,6 +3445,13 @@ test('adopt alongside legacy tower keeps the sweep through restart and shares a 
   r.restore()
   assert.equal(r.ctx.castle.upkeepOwed, true)
   assert.equal(r.ctx.castleShelf.fleetId, b.ctx.castleShelf.fleetId)
+  assert.equal(r.ctx.castleShelf.pendingMaintenance, 'repair')
   r.ticker.setCastle(null)
+  r.ctx.tidyLegMs = 123456
+  await require('../src/chat').advancePendingSearch(r.bot, r.ticker, r.ctx)
+  assert.equal(r.ctx.tidyLegMs, 0)
+  assert.equal(r.ctx.castle.pendingMaintenance, undefined)
+  assert.equal(r.ctx.castle.parked, false)
+  assert.ok(require('../src/behaviours/castle').manualActive(r.ctx.castle, Date.now()))
   assert.ok(r.ctx.castle.adopted && fleet.isCurrent(r.bot, r.ctx.castle))
 })
