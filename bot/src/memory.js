@@ -881,6 +881,11 @@ function savedShelf(record) {
 function localFleetCastle(record) {
   const state = castleOf(record)
   if (!state) return null
+  // Older complete tower saves did not distinguish a visit from a clean
+  // site. Ask for one inspection, then persist the actual sweep verdict.
+  if (state.phase === 'complete' && require('./castle').isLighthouse(state.blueprintVersion)) {
+    state.upkeepOwed = record.upkeepOwed !== false
+  }
   const { world, dimension, fleetProject, fleetId } = record
   return { ...state, world, dimension, fleetProject, fleetId, ...(record.fleetTower && { fleetTower: true }) }
 }

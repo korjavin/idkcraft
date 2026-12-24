@@ -332,3 +332,47 @@ for (const [command, time] of [['castle tidy', 12000], ['castle repair', 18000]]
     assert.equal(castleMod.menuFact(bot, ctx), 'torch-batch')
   })
 }
+
+describe('shared lighthouse cleanup', () => {
+  require('node:test').beforeEach(t => { t.mock.method(require('../src/fleet-castle'), 'isCurrent', () => true) })
+  const tower = () => castleState({ fleetProject: 20, blueprintVersion: blueprint.lighthouseVersion(92), upkeepOwed: true, visitedAt: Date.now() })
+  it('preempts exploration for a return trip even after a recent visit', async () => {
+    const ctx = { castle: tower(), taskPlanStep: 'explore', home: { site: SITE, built: false } }
+    const bot = makeBot({ loaded: false, at: FAR() })
+    assert.equal((await goal.decide(bot, ctx)).action, 'gocastle')
+  })
+  it('keeps the trip due after a failed return and a short cooldown', () => {
+    const now = Date.now()
+    const ctx = { castle: tower(), step: 'gocastle', stepStatus: 'failed:unreachable' }
+    const bot = makeBot({ loaded: false, at: FAR() })
+    assert.equal(castleMod.menuFact(bot, ctx, now), 'done')
+    assert.equal(ctx.castle.upkeepOwed, true)
+    assert.equal(castleMod.menuFact(bot, { ...ctx, step: 'rest', stepStatus: null }, now + 61000), 'tidy')
+  })
+  it('heads to above-ground supports before a nearer walk into water', () => {
+    const shore = { x: 93, y: 62, z: 193, idx: 2200010 }
+    const scaffold = { x: 105, y: 76, z: 205, idx: 2200011 }
+    assert.equal(castleMod.nextLitter(tower(), [shore, scaffold], Date.now(), makeBot({ at: pos(87, 64, 187) }), {}), scaffold)
+  })
+  it('blocks autonomous house work during cleanup and with an assigned castle, yet honors owner orders', () => {
+    const { taskKind } = require('../src/task')
+    const { castleFirst } = require('../src/vetoes')
+    const ctx = { castle: tower(), home: { site: SITE, built: false } }
+    function check(blocked) {
+      assert.equal(taskKind(ctx), blocked ? null : 'house')
+      assert.equal(castleFirst(ctx, 'build'), blocked)
+    }
+    check(true)
+    ctx.castle.upkeepOwed = false
+    check(false)
+    ctx.castleShelf = castleState()
+    check(true)
+    ctx.castle.phase = 'body'
+    assert.equal(taskKind(ctx), 'castle')
+    ctx.castle = ctx.castleShelf
+    delete ctx.castleShelf
+    check(true)
+    ctx.home.ownerRequestedBuild = true
+    check(false)
+  })
+})

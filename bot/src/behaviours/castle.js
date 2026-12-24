@@ -3046,7 +3046,7 @@ function nextLitter(st, list, now, bot = null, ctx = null) {
       .map(([, p]) => p && p.entity && p.entity.position).filter(Boolean)
   } catch (_) { near = [] }
   const r2 = LITTER_PLAYER_R * LITTER_PLAYER_R
-  const open = list.filter((o) => {
+  let open = list.filter((o) => {
     const b = bl[bkey(st, o.idx)]
     // h0lo.44: an unreachable-retired cell the body now reaches is fair game again.
     if (b && (b.until > now || (b.retired && !(b.why === 'unreachable' && bot && inReach(bot, o))))) return false
@@ -3055,6 +3055,13 @@ function nextLitter(st, list, now, bot = null, ctx = null) {
   if (!open.length) return null
   const here = bot && ctx && reachFirst(bot, ctx, open, false)
   if (here) return here
+  // A shoreline cell below grade sent the crew swimming while hundreds
+  // of tower scaffolds were still standing. Finish the tower before
+  // walking off to the outer band. Keep the in-reach batch above.
+  if (st.phase === 'complete' && st.fleetProject && blueprint.isLighthouse(st.blueprintVersion)) {
+    const tower = open.filter(o => o.y >= st.site.y && blueprint.inFootprint(st, o))
+    if (tower.length) open = tower
+  }
   // Latch current target if it remains open and workable (revmux 01/02 core-1):
   // avoids ping-ponging between candidates during approach and across far() strikes.
   const latch = (ctx && ctx.castleGoalIdx != null && ctx.castleGoalIdx >= 0)
@@ -3821,10 +3828,11 @@ function checkBuilt(bot, st, cells, ctx) {
 function markComplete(bot, st, ctx) {
   if (st.phase === 'complete') return
   st.phase = 'complete'
+  if (st.fleetProject && blueprint.isLighthouse(st.blueprintVersion)) st.upkeepOwed = true
   delete st.upgrade // the relay (g0z.48) ends where the build does
   try { bot.chat(blueprint.isLighthouse(st.blueprintVersion) ? `lighthouse done at ${st.site.x} ${st.site.y} ${st.site.z}` : `castle done at ${st.site.x} ${st.site.y} ${st.site.z}`) } catch (_) { /* chat best-effort */ }
   // h0lo.74: a finished lighthouse hands the slot back to the shelved castle.
-  if (ctx && ctx.castleShelf && ctx.castle === st && blueprint.isLighthouse(st.blueprintVersion)) ctx.castleHandBack = true // swapped on the next castle tick, after this one stops using st
+  if (!st.fleetProject && ctx && ctx.castleShelf && ctx.castle === st && blueprint.isLighthouse(st.blueprintVersion)) ctx.castleHandBack = true // swapped on the next castle tick, after this one stops using st
 }
 // Maintenance counts (tidy log / repair reply): floor holes, interior
 // clutter, missing plan cells.
@@ -3864,7 +3872,9 @@ function menuFact(bot, ctx, now = Date.now(), measure = readUntimed) {
   // fill) keeps the trip owed until a read finds nothing workable.
   if (st && st.phase === 'complete' && word !== 'tidy' && !(now < (ctx.castleRepairYieldUntil || 0)) && measure('menu_site', () => siteLoaded(bot, st))) {
     const was = st.upkeepOwed
-    st.upkeepOwed = word === 'clear'
+    const tower = st.fleetProject && blueprint.isLighthouse(st.blueprintVersion)
+    st.upkeepOwed = word === 'clear' || !!(tower && was && word !== 'done')
+    if (tower && word === 'done' && ctx.castleShelf) ctx.castleHandBack = true
     if (was && !st.upkeepOwed && nearSite(bot, st)) tidyNote(bot, ctx, st, now) // the owed upkeep just ended: say done
   }
   if (manualActive(st, now)) reportMaintenance(bot, ctx, st, now, word)
@@ -3934,7 +3944,11 @@ function menuWord(bot, ctx, now, measure) {
     if (leg) ctx.tidyLegMs = (ctx.tidyLegMs || 0) + Math.max(0, Math.min(now - (ctx.tidyTickAt || now), 5000))
     if ((leg && failed) || ctx.tidyLegMs > TIDY_TRIP_MS) {
       st.visitedAt = now
-      st.upkeepOwed = false
+      if (st.fleetProject && st.upkeepOwed && blueprint.isLighthouse(st.blueprintVersion)) {
+        // A failed return is not a clean inspection. Cool down the trip
+        // without losing the outstanding sweep for the next hour.
+        ctx.castleRepairYieldUntil = Math.max(ctx.castleRepairYieldUntil || 0, now + BACKOFF_BASE_MS)
+      } else st.upkeepOwed = false
       ctx.tidyLegMs = 0
       if (owed) ctx.castleWord = null
     } else if (owed && failed && ctx.step === 'castlefetch' && !nearSite(bot, st)) {
@@ -6308,6 +6322,7 @@ function upkeepLog(ctx, st, c, result) {
   // Flip-flop guard: a cell upkeep "fixes" UPKEEP_OK_MAX times is being
   // undone by something (its own other rule, a player, a mob): retire it.
   if (kind && result === 'ok') {
+    if (st.fleetProject && blueprint.isLighthouse(st.blueprintVersion)) ctx.castleRepairIdle = null
     maintenanceProgress(ctx, st, Date.now(), c)
     const oks = ctx.castleUpkeepOks || (ctx.castleUpkeepOks = {})
     const k = `${c.x},${c.y},${c.z}`

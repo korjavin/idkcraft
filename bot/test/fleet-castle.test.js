@@ -3390,3 +3390,17 @@ test('forgetting the tower cannot retire a different fleet castle on a later ord
   b.say(order)
   assert.equal(b.ctx.castle.fleetId, id)
 })
+
+test('completed fleet lighthouse needs a restart inspection until explicitly clean', t => {
+  const { client } = setup(t)
+  const a = client(names[0])
+  a.say('build lighthouse 92')
+  a.ctx.castle.phase = 'complete'
+  for (const owed of [undefined, false, true]) {
+    a.ctx.castle.upkeepOwed = owed
+    a.ticker.saveMemory()
+    const r = client(names[0])
+    r.restore()
+    assert.equal(r.ctx.castle.upkeepOwed, owed !== false)
+  }
+})

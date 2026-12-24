@@ -28,7 +28,7 @@ const { CHAT_LIMIT } = require('./commands')
 const { orderStamp, carryOrderStamp, chatStep, failReason, isFinished, stepGen, nextStepGen } = require('./step') // oqul.11: moved for home.js
 const worker = require('./worker')
 const { sharedCastleFirst } = require('./goal-unlock')
-const { houseOrderPending } = require('./vetoes')
+const { houseOrderPending, deferHouse } = require('./vetoes')
 
 const TASK_STALL_L1_MS = 15 * 60 * 1000
 const TASK_STALL_L2_MS = 45 * 60 * 1000
@@ -134,6 +134,9 @@ function taskKind(ctx) {
     // (castle stop, no episode) pauses.
     if (st && st.site && typeof st.site.x === 'number' && (!st.parked || st.taskPark) && st.phase !== 'complete') return 'castle'
   } catch (_) { /* fall through to house */ }
+  // The house watchdog can pin build over tower cleanup. Keep the
+  // active project watchdog above even with a castle on the shelf.
+  if (deferHouse(ctx)) return null
   try {
     const home = ctx && ctx.home
     if (home && home.site && typeof home.site.x === 'number' && !home.built) return 'house'
