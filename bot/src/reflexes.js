@@ -806,7 +806,11 @@ function fleeReflex(bot, ctx, state) {
     if (ctx.step === 'gohome' && ctx.gohome?.phase === 'walk' && ctx.work && !ctx.paused && process.env.BOT_BODY === 'baritone') {
       const prior = ctx.homeFlee
       const now = Date.now()
-      ctx.homeFlee = { id: creeper.id, repeated: prior?.id === creeper.id && prior?.until > now, until: now + 30000 }
+      // Nearest can alternate between two creepers guarding the same entrance.
+      // Home still verifies the current mob is alive and close to the door.
+      const sameSpot = prior && Math.hypot(p.x - prior.x, p.y - prior.y, p.z - prior.z) <= 2
+      const repeated = prior?.until > now && (prior.id === creeper.id || sameSpot)
+      ctx.homeFlee = { id: creeper.id, x: p.x, y: p.y, z: p.z, repeated, until: now + 30000 }
     }
     console.log(`reflex flee creeper dist=${d.toFixed(1)}`)
   }

@@ -257,7 +257,7 @@ for (const why of ['unseen floor', 'other goal', 'mixed group', 'hurt', 'close',
   })
 }
 
-function guardedDoor(t) {
+function guardedDoor(t, secondOffset) {
   const { bot, ctx } = fixture(t)
   const residence = require('../src/residence')
   const { fleeReflex } = require('../src/reflexes')
@@ -266,7 +266,7 @@ function guardedDoor(t) {
   ctx.home = residence.castleHome(ctx.castle)
   bot.time.timeOfDay = 15000
   const out = residence.of(ctx.home).entrance(ctx.home).outside
-  const threat = bot.entities[33] = { id: 33, name: 'creeper', position: new Vec3(out.x + 0.5, out.y - 3, out.z - 2) }
+  let threat = bot.entities[33] = { id: 33, name: 'creeper', position: new Vec3(out.x + 0.5, out.y - 3, out.z - 2) }
   bot.entity.position = threat.position.offset(0, 3, -13)
   ctx.step = 'gohome'
   const walk = () => home.gohome(bot, ctx, null, {})
@@ -280,9 +280,24 @@ function guardedDoor(t) {
   retreat()
   walk()
   assert.equal(ctx.gohome.phase, 'walk')
+  if (secondOffset) {
+    threat = bot.entities[34] = { ...threat, id: 34, position: threat.position.offset(secondOffset, 0, 0) }
+  }
   retreat()
   return { bot, ctx, threat, walk }
 }
+
+test('alternating creepers at one entrance count as repeated retreats', t => {
+  const { ctx, walk } = guardedDoor(t, 0.8)
+  walk()
+  assert.equal(ctx.gohome.phase, 'failed')
+})
+
+test('different approaches do not combine unrelated creeper retreats', t => {
+  const { ctx, walk } = guardedDoor(t, 4)
+  walk()
+  assert.equal(ctx.gohome.phase, 'walk')
+})
 
 test('repeated retreats from the castle entrance spend the night walk budget and yield to shelter', async t => {
   const { bot, ctx, walk } = guardedDoor(t)
