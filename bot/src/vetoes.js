@@ -23,19 +23,7 @@ const PARK_FORAGE_RADIUS = 64
 // (.22) a house-<step> unlock lifts the veto for that step only — never
 // wholesale (peer Q3). Pass the step name; omitted keeps the veto.
 // The castle fetch named the wood ceiling (castlefetch NO_WOOD status).
-function houseOrderPending(ctx) {
-  return !!(ctx && ctx.home && ctx.home.ownerRequestedBuild && !ctx.home.built)
-}
-function towerCleanup(ctx) {
-  const st = ctx?.castle
-  return !!(st?.fleetProject && st.phase === 'complete' && st.upkeepOwed && !st.parked &&
-    !houseOrderPending(ctx) && require('./castle').isLighthouse(st.blueprintVersion))
-}
-function deferHouse(ctx) {
-  if (houseOrderPending(ctx) || orderOwnsStep(ctx, 'build')) return false
-  // Only an assigned castle counts. Old addresses remain in homes after forget.
-  return towerCleanup(ctx) || (!ctx?.home?.built && require('./castle').shelvable(ctx?.castleShelf || ctx?.castle))
-}
+const { deferHouse, towerCleanup, houseOrderPending, orderOwnsStep } = require('./house-priority')
 function woodStarved(ctx) {
   const st = ctx && ctx.castle && ctx.castle.status
   return typeof st === 'string' && st.startsWith('no wood within')
@@ -94,23 +82,6 @@ function taskParked(ctx) {
     if (ctx && ctx.home && ctx.home.parked) return true
   } catch (_) { /* unparked */ }
   return false
-}
-
-// zz85: a player-issued order outranks the castle veto for its own step
-// only. The chooser (by 'self') and the stall planner (no llmOrder at
-// all) never own a step; peer-bot lines never install an order
-// (chat.js guard). Read the live order step (steps[o.i]) so the lift
-// covers the pin and every counted repeat, and ends with the order.
-function orderOwnsStep(ctx, step) {
-  try {
-    if (!step || !ctx || typeof ctx !== 'object') return false
-    const o = ctx.llmOrder
-    if (!o || !o.explicit || !Array.isArray(o.steps)) return false
-    const s = o.steps[o.i]
-    return !!(s && s.step === step)
-  } catch (_) {
-    return false
-  }
 }
 
 module.exports = { deferHouse, towerCleanup, PARK_FORAGE_RADIUS, houseOrderPending, castleFirst, woodStarved, homeLegVetoed, taskParked, orderOwnsStep }
