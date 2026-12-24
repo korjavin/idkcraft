@@ -253,3 +253,19 @@ test('private retries cannot complete a fleet castle and a refilled moat loses i
   castle.progress(bot, state, [dig], ctx)
   assert.equal(state.progress.done, 0)
 })
+
+test('a supported stair waiting for its predecessor does not mask stripe demand', t => {
+  const { bot, ctx, state, plan, loaded, item, placed, pick, peek } = stripeSite(t)
+  loaded.add(0)
+  loaded.add(1)
+  item.name = 'oak_stairs'
+  const [first, next] = plan.cells.filter(c => c.kind === 'stairs')
+  state.blocked[`${state.blueprintVersion}:${first.idx}`] = { until: Date.now() + 60000 }
+  // Side support allows a placement, but there is no stance on the previous step.
+  placed.add(key({ ...next, x: next.x + 1 }))
+  assert.equal(plan.cells[pick().idx].kind, 'white_stripe')
+  assert.equal(peek().cell.kind, 'white_stripe')
+  assert.equal(castle.menuFact(bot, ctx), 'white_stripe-none')
+  placed.add(key(first))
+  assert.equal(peek().cell.idx, next.idx)
+})
