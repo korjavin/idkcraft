@@ -1,6 +1,6 @@
 'use strict'
 
-// One manual tidy visit, one dry bank, at most six confirmed dirt steps.
+// One dry bank, at most six confirmed dirt steps for moat posts or eight for tower litter.
 // No pathfinder building. An interrupted or uncertain climb never retries.
 const { setTimeout: delay } = require('node:timers/promises')
 const Vec3 = require('vec3')
@@ -45,14 +45,47 @@ function bank(bot, ctx, st, x, z, height) {
   }
 }
 
-function start(bot, ctx, st, visit, c, hooks) {
+// A second bot handles the outside from a dry, isolated column. Work
+// from one stance, with at least three matching targets per trip.
+function towerPosts(st, list, dirt) {
+  const groups = new Map()
+  for (const c of list) {
+    if (!c.sweepName || c.y < st.site.y + 6 || c.y > st.site.y + Math.min(8, dirt) + 4) continue
+    const id = [c.x, c.z, c.sweepName].join(',')
+    if (!groups.has(id)) groups.set(id, { c, name: c.sweepName, ys: new Set() })
+    groups.get(id).ys.add(c.y)
+  }
+  return [...groups.values()].filter(g => g.ys.size >= 3).sort((a, b) => b.ys.size - a.ys.size)
+}
+
+function startTower(bot, ctx, st, visit, list, hooks) {
+  if (!plan.isLighthouse(st.blueprintVersion) || bot.time?.timeOfDay >= 9000 || bot.health < 16) return false
+  for (const post of towerPosts(st, list, hooks.dirt())) {
+    const { c } = post
+    const height = Math.max(...post.ys) - st.site.y - 4
+    for (const [dx, dz] of [[2, 0], [-2, 0], [0, 2], [0, -2]]) {
+      const base = new Vec3(c.x + dx, st.site.y, c.z + dz)
+      if (plan.inFootprint(st, base) || !['grass_block', 'dirt', 'cobblestone', 'stone'].includes(bot.blockAt(base.minus(up))?.name)) continue
+      if (plan.anyCastle(ctx, (other, own) => !own && plan.apronOf(other, base))) continue
+      let clear = true
+      for (let h = 0; h <= height + 2; h++) {
+        const q = base.offset(0, h, 0)
+        if (inHouseFootprint(ctx.home, q) || structureOwner(ctx, q, 'dirt') || bot.blockAt(q)?.name !== 'air') { clear = false; break }
+      }
+      if (clear && start(bot, ctx, st, visit, c, hooks, { base, post })) return true
+    }
+  }
+  return false
+}
+
+function start(bot, ctx, st, visit, c, hooks, tower) {
   if (process.env.BOT_BODY !== 'baritone' || !bot.supportsGuardedDig || !bot._placedTrackInstalled ||
       !bot.world?.raycast || !bot.game?.dimension || !bot.entity?.onGround || bot.entity.isInWater || visit.liftSpent) return false
-  const post = visit.posts?.get(`${c.x},${c.z}`)
+  const post = tower?.post || visit.posts?.get(`${c.x},${c.z}`)
   if (!post || !post.ys.size) return false
   const height = Math.max(...post.ys) - st.site.y - 4
-  if (height < 1 || height > 6 || hooks.dirt() < height) return false
-  const base = bank(bot, ctx, st, c.x, c.z, height)
+  if (height < 1 || height > (tower ? 8 : 6) || hooks.dirt() < height) return false
+  const base = tower?.base || bank(bot, ctx, st, c.x, c.z, height)
   if (!base || clusterAt(ctx, base, Date.now()) || bot.time?.timeOfDay >= 11500) return false
   const dimension = bot.game.dimension
   const column = bot.world?.getColumnAt?.(base)
@@ -142,10 +175,14 @@ function start(bot, ctx, st, visit, c, hooks) {
   }
   const cut = async (p, pos, live) => {
     const b = bot.blockAt(pos)
+    // Match the exact single-cell apron exemption used by castle digCell.
+    // The sweep predicate is rechecked on every guard invocation.
+    const clear = { ...ctx, castleClear: true }
+    if (tower) clear.placedByBot = new Set([key(pos)])
     const face = new Vec3((base.x - pos.x) / 2, 0, (base.z - pos.z) / 2)
     const canDig = () => {
       if (!live() || !landed(bot, p) || !safe() || !hooks.post(pos, post.name) || access.protects(bot, st, pos) ||
-          cap.inspect(cap.read(bot, st), pos, b) || denyReason(bot, b, { ...ctx, castleClear: true })) return false
+          cap.inspect(cap.read(bot, st), pos, b) || denyReason(bot, b, clear)) return false
       const eye = bot.entity.position.offset(0, 1.62, 0)
       const ray = pos.offset(0.5, 0.5, 0.5).plus(face.scaled(0.5)).minus(eye)
       return ray.norm() <= 4.4 && pos.equals(bot.world.raycast(eye, ray.normalize(), 4.4)?.position || {})
@@ -157,11 +194,23 @@ function start(bot, ctx, st, visit, c, hooks) {
     return true
   }
   visit.lift = () => {
-    if (!safe()) return finish('unsafe')
+    if (!safe()) {
+      // A passer-by can interrupt the climb. Keep the confirmed steps
+      // while stationary and only descend once the bank is clear again.
+      if (tower && owned.length && current() && landed(bot, base.offset(0, owned.length, 0)) && Date.now() - since < 120000) {
+        down = true
+        return
+      }
+      return finish('unsafe')
+    }
     if (!started) {
       if (Date.now() - since > 30000) return finish('walk-timeout')
       if (!landed(bot, base)) {
-        if (!walk) bot.pathfinder.setGoal(walk = new goals.GoalBlock(base.x, base.y, base.z))
+        if (!walk) {
+          walk = new goals.GoalBlock(base.x, base.y, base.z)
+          if (tower) walk.tidyWalk = true
+          bot.pathfinder.setGoal(walk)
+        }
         return
       }
       bot.pathfinder.setGoal(null)
@@ -195,4 +244,4 @@ function start(bot, ctx, st, visit, c, hooks) {
   return true
 }
 
-module.exports = { start }
+module.exports = { start, startTower }

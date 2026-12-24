@@ -169,3 +169,34 @@ test('a lone high plank near other construction stays intact', async t => {
   for (let i = 0; i < 8; i++) await tick()
   assert.deepEqual(actions, [])
 })
+
+for (const blind of [false, true]) test('exterior tower lift clears its own column with sight blocked=' + blind, async t => {
+  const { bot, st, ctx, actions, blocks } = fixture(t)
+  blocks.clear()
+  st.blueprintVersion = blueprint.lighthouseVersion(92)
+  st.site = { x: 8, y: 65, z: -12 }
+  const visit = {}, jobs = []
+  const list = Array.from({ length: 7 }, (_, i) => ({ x: 10, y: 71 + i, z: 5, sweepName: 'cobblestone' }))
+  for (const c of list) blocks.set([c.x, c.y, c.z].join(','), c.sweepName)
+  const hooks = {
+    current: () => true,
+    post: p => bot.blockAt(p).name === 'cobblestone',
+    dirt: () => bot.inventory.items()[0].count - 8,
+    flight: (kind, run) => jobs.push(run(() => true)),
+    progress() {},
+  }
+  if (blind) bot.world.raycast = () => null
+  assert.ok(require('../src/behaviours/castle-post-lift').startTower(bot, ctx, st, visit, list, hooks))
+  assert.equal(bot.pathfinder.goal.tidyWalk, true)
+  const { x, y, z } = bot.pathfinder.goal
+  bot.entity.position = new Vec3(x + 0.5, y, z + 0.5)
+  for (let i = 0; i < 30 && visit.lift; i++) {
+    visit.lift()
+    await Promise.all(jobs.splice(0))
+  }
+  assert.equal(visit.lift, null)
+  assert.equal(bot.entity.position.y, 65)
+  assert.equal(actions.filter(a => a.startsWith('place')).length, 8)
+  assert.equal([...blocks.values()].filter(n => n === 'dirt').length, 0)
+  assert.equal([...blocks.values()].filter(n => n === 'cobblestone').length, blind ? 7 : 0)
+})
