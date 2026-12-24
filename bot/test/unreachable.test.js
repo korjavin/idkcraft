@@ -87,3 +87,16 @@ test('build and farmbuild keep their step: build.js skips the cell itself', () =
     assert.strictEqual(ctx.stepStatus, 'running')
   }
 })
+
+test('failed pursuit leaves food recovery running and its next walk gets full grace', () => {
+  const { bot, ctx, goal } = rig()
+  ctx.step = 'foodRecovery'
+  class GoalFollow {}
+  const chase = bot.pathfinder.goal = new GoalFollow()
+  for (let i = 0; i < 4; i++) assert.strictEqual(unreachable.tick(bot, ctx), false)
+  assert.strictEqual(bot.pathfinder.goal, chase)
+  assert.strictEqual(ctx.stepStatus, 'running')
+  bot.pathfinder.goal = goal
+  assert.strictEqual(unreachable.tick(bot, ctx), false)
+  assert.strictEqual(unreachable.tick(bot, ctx), true)
+})
