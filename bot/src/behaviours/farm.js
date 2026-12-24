@@ -20,7 +20,7 @@ const useBucket = require('./use-bucket')
 const { goals } = require('mineflayer-pathfinder')
 const { Vec3 } = require('vec3')
 const { countItems } = require('../perception')
-const { stepDone, stepFailed, stepGen, isFinished, chatStep } = require('../step')
+const { stepDone, stepFailed, stepGen, resetIdleRun, isFinished, chatStep } = require('../step')
 const { say, clearGoal, issueGoal, botPos, denyReason } = require('./util')
 const bring = require('./bringbase')
 const { plantAndFeed } = require('./fertilize')
@@ -587,7 +587,9 @@ function planted(bot, { x, y, z, seed }) {
   return PLANTED_SEEDS[crop?.name] === seed && !isMatureCrop(crop)
 }
 
-function creditPlant(f, { x, y, z, seed }) {
+function creditPlant(ctx, f, gen, { x, y, z, seed }) {
+  // Adjacent crops can keep a productive worker stationary past the idle limit.
+  if (process.env.BOT_BODY === 'baritone' && ctx.farm === f && stepGen(ctx) === gen) resetIdleRun(ctx)
   f.planted = (f.planted | 0) + 1
   console.log(`farm plant ${seed} at ${x},${y},${z}`)
 }
@@ -595,7 +597,7 @@ function creditPlant(f, { x, y, z, seed }) {
 async function plantSoil(bot, ctx, f, gen, soil, seed, { x, y, z }, replant = false) {
   await plantAndFeed(bot, ctx, gen, soil, seed, () => bot.activateBlock(soil))
   if (process.env.BOT_BODY === 'baritone' && !planted(bot, { x, y, z, seed })) f.pendingPlant = { x, y, z, seed, replant, wait: 0 }
-  else creditPlant(f, { x, y, z, seed })
+  else creditPlant(ctx, f, gen, { x, y, z, seed })
 }
 
 async function run(bot, ctx) {
@@ -617,7 +619,7 @@ async function run(bot, ctx) {
     const pending = f.pendingPlant
     if (pending) {
       const { x, y, z, seed } = pending
-      if (planted(bot, pending)) creditPlant(f, pending)
+      if (planted(bot, pending)) creditPlant(ctx, f, gen, pending)
       else if (++pending.wait < 3) return
       else {
         strike(ctx, pending)

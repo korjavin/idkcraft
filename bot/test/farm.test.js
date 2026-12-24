@@ -262,7 +262,7 @@ describe('farm legs', () => {
     const bot = mockBot({ cells: { '1,64,0': 'farmland' }, items: [{ name: 'wheat_seeds', count: 16 }] })
     let attempts = 0
     bot.activateBlock = async () => { attempts++ }
-    const ctx = ctxOf()
+    const ctx = { ...ctxOf(), step: 'farmbuild', idleRun: { since: 1 } }
     await farm(bot, ctx)
     const f = ctx.farm
     assert.equal(f.planted | 0, 0)
@@ -270,6 +270,7 @@ describe('farm legs', () => {
     if (lands) bot.world.set('1,65,0', { name: 'wheat', props: { age: 0 } })
     for (let i = 0; i < 5 && ctx.stepStatus === 'running'; i++) await farm(bot, ctx)
     assert.equal(attempts, 1)
+    assert.deepEqual(ctx.idleRun, lands ? null : { since: 1 })
     assert.equal(f.planted | 0, lands ? 1 : 0)
     assert.equal(f.struck.has('1,64,0'), !lands)
   })
