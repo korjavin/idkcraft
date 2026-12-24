@@ -326,6 +326,8 @@ function denyReason(bot, block, ctx, permittedYardCell) {
     // above the trap rules; unknown cells read dry (proof rule, above).
     const pos = block.position
     if (pos && submergedAt(bot, pos.x, pos.y, pos.z)) return 'submerged'
+    if ((ctx?.flat?.phase === 'dig' || ((!ctx?.flat || ctx.flat.parked) && ['castlefetch', 'gather', 'equip', 'forage'].includes(ctx?.step))) &&
+        require('../flat-surfaces').protectedFloor(bot, ctx, pos)) return 'protected'
     const feet = botPos(bot)
     if (feet && pos && typeof pos.y === 'number' && Math.floor(pos.y) < Math.floor(feet.y)) {
       const near = Math.abs(Math.floor(pos.x) - Math.floor(feet.x)) <= 1 &&

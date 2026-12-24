@@ -642,6 +642,24 @@ describe('V2 capacity banking', () => {
     assert.equal(bot.tossStack.mock.callCount(), 0)
   })
 
+  it('banks for a partial lighthouse stripe draw instead of abandoning the stocked chest', async t => {
+    const { bot, ctx, fetch } = directStone(t)
+    adoptChest(bot, ctx)
+    ctx.castle.blueprintVersion = require('../src/castle').lighthouseVersion(92)
+    ctx.castleWord = { kind: 'white_stripe', left: 100 }
+    require('../src/behaviours/castle').menuFact.mock.mockImplementation(() => 'white_stripe-none')
+    const draw = t.mock.method(stockpile, 'withdrawAnyFromChest', async () => ({
+      got: 3, name: 'diorite', counts: { granite: 64, oak_planks: 64 }, why: 'pack-full',
+    }))
+    fetch(bot, ctx)
+    await flush()
+    fetch(bot, ctx)
+    assert.ok(stockpile.acquireCapacity(ctx, 'white_stripe'))
+    assert.equal(draw.mock.callCount(), 1)
+    assert.equal(bot.mine.mock.callCount(), 0)
+    assert.equal(ctx.stepStatus, 'failed:castlefetch-pack-full')
+  })
+
   it('banks a direct stone capacity failure immediately when a safe chest is already available', async t => {
     const { bot, ctx, fetch, sources } = directStone(t)
     adoptChest(bot, ctx)

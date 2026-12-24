@@ -136,6 +136,7 @@ function planDown(bot, ctx, feet) {
       feet.y <= project.site?.y && (supply || castle.onSite(project, feet, 1, Infinity))) return { no: 'castle-floor' }
   const floor = at(bot, feet.x, feet.y - 1, feet.z)
   if (!floor || air(floor)) return { no: 'no-floor' }
+  if (require('./flat-surfaces').protectedFloor(bot, ctx, floor.position)) return { no: 'flat-floor' }
   // The floor under a trapped flat worker can be a log over open water.
   // Leave it intact as the jump-fill reference instead of dropping through.
   const f = ctx.flat

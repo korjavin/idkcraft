@@ -52,9 +52,12 @@ function closed(file) {
 
 // An explicit broadcast forget closes exactly the generation its recipient saw.
 // Old proposals and late forgets can never replace or remove a newer project.
-function begin(bot) {
+function begin(bot, version) {
   const { world, dimension } = location(bot)
   const ticket = { world, dimension, generation: 1 }
+  // The tower has its own generation so forgetting it cannot retire
+  // the fleet castle that is still the members' residence.
+  if (blueprint.isLighthouse(version)) ticket.tower = true
   while (read(bot, ticket)?.closed) ticket.generation++
   return ticket
 }
@@ -62,7 +65,7 @@ function begin(bot) {
 function filename(bot, ticket) {
   const { world, dimension, prefix } = location(bot)
   if (ticket.world !== world || ticket.dimension !== dimension || !Number.isSafeInteger(ticket.generation) || ticket.generation < 1) return null
-  return prefix + ticket.generation
+  return prefix + (ticket.tower ? 'tower-' : '') + ticket.generation
 }
 
 function read(bot, ticket) {
@@ -91,7 +94,7 @@ function publish(bot, ticket, proposal) {
   const file = filename(bot, ticket)
   const fleetId = randomUUID()
   const tmp = file + '.' + fleetId
-  const anchor = { ...proposal, publishedAt: Date.now(), world: ticket.world, dimension: ticket.dimension, fleetProject: ticket.generation, fleetId }
+  const anchor = { ...proposal, ...(ticket.tower && { fleetTower: true }), publishedAt: Date.now(), world: ticket.world, dimension: ticket.dimension, fleetProject: ticket.generation, fleetId }
   // link is atomic and fails on EEXIST. A crash before linking leaves only
   // a private temp file, even when every container has the same process ID.
   fs.writeFileSync(tmp, JSON.stringify(anchor), { flag: 'wx' })
@@ -130,7 +133,7 @@ function cancelSearch(bot, ticket) {
 }
 
 function ticketOf(st) {
-  return { world: st.world, dimension: st.dimension, generation: st.fleetProject }
+  return { world: st.world, dimension: st.dimension, generation: st.fleetProject, ...(st.fleetTower && { tower: true }) }
 }
 
 function status(bot, st) {

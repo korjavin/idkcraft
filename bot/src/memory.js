@@ -520,13 +520,13 @@ function snapshot(bot, ctx, now) {
   try {
     if (ctx.castle === null) { castle = null; fleetCastle = null }
     else if (ctx.castle?.fleetProject) {
-      const { world, dimension, fleetProject, fleetId } = ctx.castle
-      fleetCastle = { ...castleOf(ctx.castle), world, dimension, fleetProject, fleetId }
+      fleetCastle = localFleetCastle(ctx.castle)
+      if (ctx.castle.fleetTower) castle = null
     } else if (ctx.castle) { castle = castleOf(ctx.castle) || undefined; fleetCastle = null }
   } catch (_) { /* castle best-effort */ }
   // h0lo.74: the castle a lighthouse shelved, tri-state like castle.
   let castleShelf
-  try { castleShelf = ctx.castleShelf === null ? null : ctx.castleShelf ? castleOf(ctx.castleShelf) || undefined : undefined } catch (_) { /* best-effort */ }
+  try { castleShelf = ctx.castleShelf === null ? null : ctx.castleShelf ? savedShelf(ctx.castleShelf) || undefined : undefined } catch (_) { /* best-effort */ }
   let sheep
   try { sheep = sheepOf(ctx.beds && ctx.beds.noWool, t) || undefined } catch (_) { /* latch best-effort */ }
   // Flat (vewo.8), tri-state like castle: a running job, null once it
@@ -552,7 +552,8 @@ function snapshot(bot, ctx, now) {
   const funProject = savedProject(ctx.funProject) || undefined
   const litter = Array.isArray(ctx.litter) ? require('./litter').entriesOf(ctx.litter) : undefined
   const scars = Array.isArray(ctx.scars) ? require('./scars').entriesOf(ctx.scars) : undefined
-  return { v: VERSION, world, savedAt: t, homes, resources: items, visited, danger: spots, follow, gear, castle, castleShelf, fleetCastle, sheep, flat, chests, foodChestRoutes, episodes, farm, funProject, litter, scars }
+  const flatSurfaces = require('./flat-surfaces').saved(ctx.flatSurfaces)
+  return { v: VERSION, world, ...(flatSurfaces.length && { flatSurfaces }), savedAt: t, homes, resources: items, visited, danger: spots, follow, gear, castle, castleShelf, fleetCastle, sheep, flat, chests, foodChestRoutes, episodes, farm, funProject, litter, scars }
 }
 
 // Gear ledger maps, sanitized both ways (own write, but a hand-edited
@@ -610,7 +611,7 @@ function save(bot, ctx, file, now) {
     // An empty snapshot carries no information (revmux 01-review): writing
     // it would clobber a real file with nothing — e.g. an 'end' before the
     // spawn handler ever restored. Skip the write entirely.
-    const empty = !doc.homes.length && !doc.resources.length && !doc.visited.length && !doc.danger.length && !doc.follow && !doc.gear && !doc.castle && !doc.castleShelf &&!doc.fleetCastle && !doc.sheep && !doc.flat && !(doc.chests && doc.chests.length) && !doc.foodChestRoutes?.length && !(doc.episodes && doc.episodes.length) && !doc.farm && !doc.funProject && !doc.litter?.length && !doc.scars?.length
+    const empty = !doc.flatSurfaces?.length && !doc.homes.length && !doc.resources.length && !doc.visited.length && !doc.danger.length && !doc.follow && !doc.gear && !doc.castle && !doc.castleShelf &&!doc.fleetCastle && !doc.sheep && !doc.flat && !(doc.chests && doc.chests.length) && !doc.foodChestRoutes?.length && !(doc.episodes && doc.episodes.length) && !doc.farm && !doc.funProject && !doc.litter?.length && !doc.scars?.length
     f = file || fileFor(process.env, bot && bot.username)
     let prev = null
     try {
@@ -632,10 +633,13 @@ function save(bot, ctx, file, now) {
     // Same-world gate as the castle: restore ignores another world's name.
     if (doc.follow === undefined && prevFollow && prev.v === VERSION && prev.world === doc.world) doc.follow = prevFollow
     if (doc.castle === undefined && prevCastle) doc.castle = prevCastle
-    const prevShelf = prev && prev.v === VERSION && prev.world === doc.world ? castleOf(prev.castleShelf) : null
+    const prevShelf = prev && prev.v === VERSION && prev.world === doc.world ? savedShelf(prev.castleShelf) : null
     if (doc.castleShelf === undefined && prevShelf) doc.castleShelf = prevShelf
     const prevFleet = prev?.v === VERSION && prev.world === doc.world && prev.fleetCastle
     if (doc.fleetCastle === undefined && prevFleet) doc.fleetCastle = prevFleet
+    if (!doc.flatSurfaces && prev?.world === doc.world && prev.v === VERSION && prev.flatSurfaces) {
+      doc.flatSurfaces = require('./flat-surfaces').saved(prev.flatSurfaces)
+    }
     const prevFlat = prev && prev.v === VERSION && prev.world === doc.world ? flatOf(prev.flat) : null
     if (doc.flat === undefined && prevFlat) doc.flat = prevFlat
     // Chests: an unrestored ctx (undefined) never wipes the file's record.
@@ -707,13 +711,14 @@ function restore(bot, ctx, file, now) {
       out.castle = 1
     }
     // h0lo.74: a shelved castle waits under its lighthouse; without one it is the project again.
-    const shelf = castleOf(doc.castleShelf)
+    const shelf = savedShelf(doc.castleShelf)
     if (shelf) {
-      if (castle && require('./castle').isLighthouse(castle.blueprintVersion)) ctx.castleShelf = rearmPark(shelf)
+      if (ctx.fleetCastleAway?.fleetTower || (castle && require('./castle').isLighthouse(castle.blueprintVersion))) ctx.castleShelf = rearmPark(shelf)
       else if (!castle) { ctx.castle = rearmPark(shelf); out.castle = 1 } else ctx.castleShelf = null // stray shelf next to a castle: dropped
     }
     // vewo.8: parked, not live — the spawn handler resumes it last
     // (ticker.resumeFlat), after the startup follow/stop that clear ctx.flat.
+    if (doc.flatSurfaces) ctx.flatSurfaces = require('./flat-surfaces').saved(doc.flatSurfaces)
     const flat = flatOf(doc.flat)
     if (flat) {
       ctx.flatSaved = flat
@@ -869,11 +874,15 @@ function saveThrottled(bot, ctx, now) {
 // once per SAVE_MIN_MS: a castle a peer completes later lands without a
 // restart. A half-written or other-world file reads nothing.
 let peerAt = 0
+function savedShelf(record) {
+  return record?.fleetProject ? localFleetCastle(record) : castleOf(record)
+}
+
 function localFleetCastle(record) {
   const state = castleOf(record)
   if (!state) return null
   const { world, dimension, fleetProject, fleetId } = record
-  return { ...state, world, dimension, fleetProject, fleetId }
+  return { ...state, world, dimension, fleetProject, fleetId, ...(record.fleetTower && { fleetTower: true }) }
 }
 
 // Hide the site from every ordinary goal while a different dimension or
@@ -928,6 +937,30 @@ function personalSites(bot, strict = false) {
   }
   return strict ? { homes, castles, farms } : { homes, castles }
 }
+// A repeat broadcast can recruit helpers to a tower started before
+// fleet shelving. Only a single matching active project is unambiguous.
+function soloLighthouse(bot, version) {
+  // Legacy personal towers were only supported in the overworld and
+  // have no dimension field. Never copy their coordinates elsewhere.
+  if (!['overworld', 'minecraft:overworld'].includes(bot.game?.dimension)) return null
+  const dir = path.dirname(fileFor(process.env, bot.username))
+  const world = worldKey(bot)
+  let found
+  for (const name of fleet.roster()) {
+    let doc
+    try { doc = readDoc(path.join(dir, safeName(name) + '.json')) } catch (e) {
+      if (e.code === 'ENOENT') continue
+      throw e
+    }
+    if (!world || doc.world !== world || doc.v !== VERSION) continue
+    const c = castleOf(doc.castle)
+    if (!c || c.blueprintVersion !== version || c.phase === 'complete' || c.parked) continue
+    if (found) throw new Error('multiple active towers')
+    found = { site: c.site, rot: c.rot, blueprintVersion: version, resumePhase: c.phase }
+  }
+  return found
+}
+
 function refreshKnownCastles(bot, ctx, now, env) {
   try {
     const t = typeof now === 'number' ? now : Date.now()
@@ -962,7 +995,7 @@ function refreshKnownCastles(bot, ctx, now, env) {
   } catch (_) { /* peers best-effort */ }
 }
 
-module.exports = { save, restore, hasFlat, saveThrottled, refreshKnownCastles, fileFor, worldKey, SAVE_MIN_MS, VISITED_MAX, HOMES_MAX, CHESTS_MAX, chestSpotsOf }
+module.exports = { soloLighthouse, save, restore, hasFlat, saveThrottled, refreshKnownCastles, fileFor, worldKey, SAVE_MIN_MS, VISITED_MAX, HOMES_MAX, CHESTS_MAX, chestSpotsOf }
 module.exports.castleOf = castleOf
 module.exports.personalSites = personalSites
 module.exports.syncFleetCastle = syncFleetCastle
