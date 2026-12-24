@@ -11,6 +11,7 @@
 const { goals } = require('mineflayer-pathfinder')
 const { Vec3 } = require('vec3')
 const litter = require('../litter')
+const { protectedFloor } = require('../flat-surfaces')
 const { stepDone, stepGen } = require('../step')
 const { issueGoal, clearGoal, denyReason } = require('./util')
 
@@ -110,6 +111,8 @@ function tidy(bot, ctx) {
   const block = bot.blockAt(pos)
   // Unloaded: the walk below loads it (and strikes it when it never does).
   if (block && block.name !== e.name) { drop(ctx, e, `now-${block.name}`); t.target = null; return }
+  // An old scaffold can become part of the floor during a later flat order.
+  if (protectedFloor(bot, ctx, pos)) { drop(ctx, e, 'flat-floor'); t.target = null; return }
   if (block) litter.markOwn(ctx, key(e), e.name) // a restored entry is ours too (dig guard exemption)
   const accessCell = e.reason === 'lighthouse-access' ? e : null
   if (block && (litter.planned(ctx, pos, e.name, e.reason) || denyReason(bot, block, ctx, accessCell))) { drop(ctx, e, 'protected'); t.target = null; return }
@@ -120,7 +123,7 @@ function tidy(bot, ctx) {
     // The bridge may await equip and pause before sending dig.start.
     const canDig = () => {
       const live = bot.blockAt(pos)
-      if (stepGen(ctx) !== gen || !ctx.litter?.includes(e) || live?.name !== e.name ||
+      if (stepGen(ctx) !== gen || protectedFloor(bot, ctx, pos) || !ctx.litter?.includes(e) || live?.name !== e.name ||
           litter.planned(ctx, pos, e.name, e.reason) || denyReason(bot, live, ctx, accessCell)) return false
       const stance = digStance(bot, e, pos)
       return onTop ? stance.onTop : stance.side && !soleEdge(bot, e)

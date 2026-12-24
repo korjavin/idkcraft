@@ -273,3 +273,19 @@ test('hostile return delays scaffold retry without losing the block', () => {
   ctx.tidyRetryAt -= 60001
   assert.equal(available(), true)
 })
+
+test('V2 cleanup retires a stale support inside a flat floor and still removes the one above', async (t) => {
+  const { bot, ctx, e, blocks, k } = ledge(t, 0.5, -0.5)
+  e.reason = 'tidy'
+  const upper = { ...e, x: -2, y: 70 }
+  ctx.litter.push(upper)
+  blocks.set(k(upper), upper.name)
+  require('../src/flat-surfaces').remember(bot, ctx, { cx: 3, cz: -5, r: 6, level: 69 })
+  tidy(bot, ctx)
+  await new Promise(resolve => setImmediate(resolve))
+  tidy(bot, ctx)
+  tidy(bot, ctx)
+  assert.equal(blocks.get(k(e)), 'stone')
+  assert.ok(!ctx.litter.includes(e))
+  assert.equal(blocks.get(k(upper)), 'air')
+})
