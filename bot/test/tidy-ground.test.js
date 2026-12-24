@@ -157,3 +157,61 @@ test('grass diagonals cannot turn a paved opening into a divot', () => {
   }
   assert.deepEqual(fills(bot, {}, area), [])
 })
+
+test('tidy shaves a small dirt mound but leaves larger hills and occupied or protected grade alone', () => {
+  const { bot, area, set } = fixture()
+  const p = new Vec3(0, 64, 0)
+  for (const dx of [-1, 0, 1]) set(p.offset(dx, 0, 0), 'dirt')
+  set(p.offset(0, -1, 1), 'cobblestone')
+  assert.equal(bumps(bot, {}, area).length, 3)
+  const ctx = {}
+  require('../src/flat-surfaces').remember(bot, ctx, { cx: 0, cz: 0, r: 3, level: 64 })
+  assert.deepEqual(bumps(bot, ctx, area), [])
+  set(p.offset(-1, 1, 0), 'torch')
+  assert.deepEqual(bumps(bot, {}, area), [])
+  set(p.offset(-1, 1, 0), 'air')
+  for (const dx of [-3, -2, 2, 3]) set(p.offset(dx, 0, 0), 'grass_block')
+  assert.deepEqual(bumps(bot, {}, area), [])
+})
+
+test('tidy repairs a pair beside a cobble corner and continues after one failed placement', async () => {
+  const { bot, area, set, hole } = fixture()
+  bot.entity.position = new Vec3(0.5, 64, 5.5)
+  const a = hole(0, 4, 1), b = hole(1, 4, 1)
+  set(b.offset(1, 0, 1), 'cobblestone')
+  const [job] = fills(bot, {}, area)
+  assert.deepEqual(job.targets, [a, b])
+  const ctx = { patch: job }
+  let outcome
+  job.tidy = (_, reason) => { outcome = reason }
+  const place = bot.placeBlock
+  bot.placeBlock = async () => { throw Error('missed face') }
+  await patch.tick(bot, ctx)
+  bot.placeBlock = place
+  await patch.tick(bot, ctx)
+  assert.equal(outcome, 'site or hand changed')
+  assert.equal(job.placed, 1)
+  assert.equal(bot.blockAt(a).name, 'air')
+  assert.equal(bot.blockAt(b).name, 'dirt')
+})
+
+test('tidy handles a wider enclosed crater and rejects a new occupant at placement', async () => {
+  const { bot, area, hole } = fixture()
+  for (let x = -4; x <= 4; x++) for (let z = -2; z <= 2; z++) hole(x, z, 5)
+  assert.deepEqual(patch.survey(bot, area), [])
+  const [job] = fills(bot, {}, area)
+  assert.equal(job.covers.size, 45)
+  assert.equal(job.targets.length, 45)
+  bot.entities.sheep = { position: new Vec3(0, 61, 0) }
+  assert.equal(job.safeGround(bot, {}, job.targets[0]), false)
+  delete bot.entities.sheep
+  const ctx = { patch: job }
+  for (const p of job.targets) {
+    const stance = [p.offset(1, 0, 0), p.offset(-1, 0, 0), p.offset(0, 0, 1), p.offset(0, 0, -1)]
+      .find(q => bot.blockAt(q).boundingBox === 'block')
+    bot.entity.position = stance.offset(0.5, 1, 0.5)
+    await patch.tick(bot, ctx)
+  }
+  assert.equal(job.placed, 45)
+  assert.equal(bot.blockAt(new Vec3(0, 62, 0)).name, 'air')
+})

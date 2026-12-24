@@ -112,6 +112,26 @@ function crown(bot, ctx, start, area, seen, cutting, branch = false) {
     return debris.concat(queue.filter(p => leaves.has(key(p)) && inside(area, p)))
   }
 
+  // Remnants of a decayed crown can be separated from their leaves.
+  // Only a lone log with two complete air layers and a matching wild
+  // canopy on the outer shell qualifies. Reject builds and unknown cells.
+  if (!branch && queue.length === 1 && start.y >= area.minY + 3 && area.dimension &&
+      bot.game?.dimension === area.dimension && ['x', 'y', 'z'].includes(bot.blockAt(start).getProperties?.()?.axis)) {
+    let wild = false
+    for (let x = -3; x <= 3; x++) for (let y = -3; y <= 3; y++) for (let z = -3; z <= 3; z++) {
+      const distance = Math.max(Math.abs(x), Math.abs(y), Math.abs(z))
+      if (distance < 2) continue
+      const b = bot.blockAt(start.offset(x, y, z))
+      if (AIR.has(b?.name)) continue
+      if (distance === 2 || b?.name !== species + '_leaves' || b.isWaterlogged) return []
+      const props = b.getProperties?.()
+      if (String(props?.persistent) !== 'false' || String(props.waterlogged) === 'true' ||
+          !(Number(props.distance) >= 1 && Number(props.distance) <= 7)) return []
+      wild = true
+    }
+    if (wild) return [start]
+  }
+
   // Even a single wild leaf can attest its sole supporting log, but
   // proximity alone cannot. Bare wood must be part of a vertical trunk,
   // never a beam reaching sideways from an otherwise valid remnant.

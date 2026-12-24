@@ -6,6 +6,7 @@ const { clearGoal, issueGoal } = require('./util')
 const { claimBody } = require('../body')
 
 const MAX_SPAN = 6
+const TIDY_SPAN = 10
 const up = new Vec3(0, 1, 0)
 const dry = b => b?.boundingBox === 'block' && String(b.getProperties?.()?.waterlogged) !== 'true'
 const air = b => b?.name === 'air' || b?.name === 'cave_air'
@@ -77,6 +78,7 @@ function coverLayers(bot, group, covers) {
 // Flood unsafe cells too so wet ends disqualify the whole hole.
 // Include diagonal connections to avoid sealing off a winding trench.
 function survey(bot, job, approved, covers = new Map()) {
+  const spanLimit = job.tidySurvey ? TIDY_SPAN : MAX_SPAN
   const cells = new Map()
   for (let x = job.minX; x <= job.maxX; x++) {
     for (let z = job.minZ; z <= job.maxZ; z++) {
@@ -99,7 +101,7 @@ function survey(bot, job, approved, covers = new Map()) {
           if (cells.has(k)) { group.push(cells.get(k)); cells.delete(k) }
         }
       }
-      if (!safe || group.length > MAX_SPAN ** 2) continue
+      if (!safe || group.length > spanLimit ** 2) continue
       const covered = bot.blockAt(p)?.name === 'dirt'
       if ((!covered && !air(bot.blockAt(p))) || !air(bot.blockAt(p.plus(up)))) safe = false
       const below = p.minus(up)
@@ -110,14 +112,14 @@ function survey(bot, job, approved, covers = new Map()) {
       }
       if (!covered) fill.push(p)
     }
-    if (!safe || !fill.length || group.length > MAX_SPAN ** 2) continue
+    if (!safe || !fill.length || group.length > spanLimit ** 2) continue
     const span = axis => Math.max(...group.map(p => p[axis])) - Math.min(...group.map(p => p[axis])) + 1
     const w = span('x'), h = span('z')
     // A partially filled crater can become a line. Only allow that shape
     // on recheck when every remaining block was part of the original job.
     if (approved && fill.some(p => !approved.has(String(p)))) continue
     const long = Math.max(w, h), short = Math.min(w, h)
-    if (long > MAX_SPAN) continue
+    if (long > spanLimit) continue
     // Reject narrow channels and sparse bends even if their bounding box fits.
     if (!approved && group.length >= 3 &&
         (long > 2 * short || group.length <= long || group.length * 2 < w * h)) continue
@@ -188,7 +190,10 @@ async function tick(bot, ctx) {
     if (!bot.openChest) return finish('out of dirt')
     job.seen ??= new Set()
     if (!job.supply) {
-      const pick = require('../supply-chests').nearest(bot, ctx, name => name === 'dirt', 64, (_, k) => job.seen.has(k))
+      const supply = require('../supply-chests')
+      const dirtOnly = name => name === 'dirt'
+      const pick = supply.nearest(bot, ctx, dirtOnly, 64, (_, k) => job.seen.has(k)) ||
+        supply.nearest(bot, ctx, dirtOnly, 128, (c, k) => job.seen.has(k) || supply.sharedHope(ctx, c, dirtOnly) !== 2)
       if (!pick) return finish('out of dirt')
       job.supply = { ...pick, until: Date.now() + 30000 }
       job.deadline = null
@@ -256,18 +261,20 @@ async function tick(bot, ctx) {
       if (ctx.patch !== job || bot.game.dimension !== job.area.dimension || !air(bot.blockAt(p))) return false
       if (job.safeGround && !job.safeGround(bot, ctx, p)) return false
       if (cover) return support(bot.blockAt(p.minus(face))) && enclosed(bot, cover.pit)
-      const local = { minY: job.area.minY, minX: p.x - MAX_SPAN, maxX: p.x + MAX_SPAN, minZ: p.z - MAX_SPAN, maxZ: p.z + MAX_SPAN }
+      const r = job.area.tidySurvey ? TIDY_SPAN : MAX_SPAN
+      const local = { ...job.area, minX: p.x - r, maxX: p.x + r, minZ: p.z - r, maxZ: p.z + r }
       return dry(bot.blockAt(p.minus(up))) && survey(bot, local, job.approved).some(cell => cell.equals(p))
     }
     if (!valid()) return advance()
     await bot.placeBlock(ref, face, { canPlace: valid })
     if (ctx.patch !== job) return
     if (bot.game.dimension !== job.area.dimension) return finish('dimension changed')
-    if (bot.blockAt(p)?.name !== 'dirt') return finish('placement unverified')
+    if (bot.blockAt(p)?.name !== 'dirt') return job.tidy ? advance() : finish('placement unverified')
     job.placed++
     advance()
   } catch (_) {
     if (ctx.patch === job && peerFill()) return advance(true)
+    if (ctx.patch === job && job.tidy) return advance()
     finish('placement failed')
   }
 }

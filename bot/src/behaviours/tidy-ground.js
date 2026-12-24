@@ -9,6 +9,7 @@ const { denyReason, inHouseFootprint, isOwnPlaced } = require('./util')
 const RISE = 4
 const soil = new Set(['dirt', 'grass_block', 'coarse_dirt', 'podzol', 'stone', 'andesite', 'diorite', 'granite', 'deepslate', 'clay'])
 const ground = b => b?.boundingBox === 'block' && soil.has(b.name) && !b.isWaterlogged && String(b.getProperties?.()?.waterlogged) !== 'true'
+const rubble = b => b?.name === 'cobblestone' && b.boundingBox === 'block' && !b.isWaterlogged && String(b.getProperties?.()?.waterlogged) !== 'true'
 const air = b => b?.name === 'air' || b?.name === 'cave_air'
 const key = p => p.x + ',' + p.z
 
@@ -23,10 +24,10 @@ function reserved(ctx, p) {
     (s && p.x >= s.x && p.x < s.x + farm.W && p.z >= s.z && p.z < s.z + farm.D)
 }
 
-function occupied(bot, p, bottom) {
+function occupied(bot, p, bottom, top = p.y + 2) {
   return [bot.entity, ...Object.values(bot.players || {}).map(o => o?.entity), ...Object.values(bot.entities || {})]
     .some(e => e?.position && e.name !== 'item' && e.type !== 'projectile' &&
-      e.position.y >= bottom && e.position.y < p.y + 2 &&
+      e.position.y >= bottom && e.position.y < top &&
       Math.max(Math.abs(e.position.x - p.x - 0.5), Math.abs(e.position.z - p.z - 0.5)) < 0.5 + (e.width || 0.6) / 2)
 }
 
@@ -65,16 +66,34 @@ function openAbove(bot, p, maxY, rim = false, pit = false) {
 function safeBump(bot, ctx, p, area) {
   if (!valid(bot, area) || p.x <= area.minX || p.x >= area.maxX || p.z <= area.minZ || p.z >= area.maxZ ||
       Math.abs(p.y - area.minY) > RISE || p.y >= area.maxY) return false
-  const b = bot.blockAt(p)
-  if (!ground(b) || !['dirt', 'grass_block'].includes(b.name) || b.diggable === false) return false
-  // Only a single raised cube on an otherwise level natural 3x3 pad.
-  for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
-    const q = p.offset(dx, 0, dz)
-    const floor = bot.blockAt(q.offset(0, -1, 0))
-    if ((dx || dz) && !air(bot.blockAt(q))) return false
-    if (!ground(floor) || isOwnPlaced(ctx, floor) || !openAbove(bot, q, area.maxY)) return false
+  // The entire mound must be one layer high, with a continuous level
+  // pad underneath and a clear ring. Never shave the edge of a hill.
+  const mound = new Map([[key(p), p]])
+  for (const cell of mound.values()) {
+    const b = bot.blockAt(cell)
+    if (!ground(b) || !['dirt', 'grass_block'].includes(b.name) || b.diggable === false ||
+        reserved(ctx, cell) || isOwnPlaced(ctx, b) || denyReason(bot, b, ctx) || occupied(bot, cell, cell.y) ||
+        require('../flat-surfaces').protectedFloor(bot, ctx, cell)) return false
+    for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
+      const q = cell.offset(dx, 0, dz)
+      const floor = bot.blockAt(q.offset(0, -1, 0))
+      if ((!ground(floor) && !rubble(floor)) || isOwnPlaced(ctx, floor) || reserved(ctx, q)) return false
+      if (dx || dz) {
+        const neighbor = bot.blockAt(q)
+        if (!air(neighbor) && !rimPlants.has(neighbor?.name)) {
+          if (dx && dz) {
+            // A corner contact alone doesn't make a second mound part of this one.
+            if (![cell.offset(dx, 0, 0), cell.offset(0, 0, dz)].some(r => ground(bot.blockAt(r)))) return false
+          }
+          if (q.x <= area.minX || q.x >= area.maxX || q.z <= area.minZ || q.z >= area.maxZ) return false
+          mound.set(key(q), q)
+          if (mound.size > 6) return false
+        }
+      }
+      if (!openAbove(bot, q, area.maxY, false, true)) return false
+    }
   }
-  return !reserved(ctx, p) && !isOwnPlaced(ctx, b) && !denyReason(bot, b, ctx) && !occupied(bot, p, p.y)
+  return true
 }
 
 // Use exposed terrain heights nearby, never a global average that cuts
@@ -112,10 +131,11 @@ function safePit(bot, ctx, area, pit, approved) {
     while (depth <= 16 && air(bot.blockAt(p.offset(0, -depth, 0)))) depth++
     const bottom = p.offset(0, -depth, 0)
     const floor = bot.blockAt(bottom)
-    if (depth > 16 || !ground(floor) || occupied(bot, p, bottom.y)) return false
+    const shallow = depth === 1 && pit.size <= 6
+    if (depth > 16 || (!ground(floor) && !(shallow && rubble(floor))) || occupied(bot, p, bottom.y, cap.name === 'dirt' ? p.y + 1 : p.y + 2)) return false
     // A two-block repair puts its own approved dirt below the final cap.
     if (isOwnPlaced(ctx, floor) && !(floor.name === 'dirt' && approved?.has(String(bottom)))) return false
-    let grass = 0, rubble = 0
+    let grass = 0, paved = 0
     for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
       const q = p.offset(dx, 0, dz)
       if (pit.has(key(q))) continue
@@ -124,13 +144,15 @@ function safePit(bot, ctx, area, pit, approved) {
         const wall = bot.blockAt(q.offset(0, -i, 0))
         if (isOwnPlaced(ctx, wall)) return false
         if (wall?.name === 'grass_block' && i === 0 && (!dx || !dz)) grass++
-        if (pit.size === 1 && depth === 1 && wall?.name === 'cobblestone' &&
-            wall.boundingBox === 'block' && !wall.isWaterlogged && String(wall.getProperties?.()?.waterlogged) !== 'true' && !reserved(ctx, q)) rubble++
-        else if (!ground(wall)) return false
+        if (shallow && rubble(wall) && !reserved(ctx, q)) {
+          if (!dx || !dz) paved++
+        } else if (!ground(wall)) return false
       }
     }
-    // Only a one-cell shallow divot in grass, never a paved opening.
-    if (rubble > 3 || (rubble && grass < 2)) return false
+    // A diagonal cobble touches no placement face. Require actual turf
+    // beside rubble, or exposed turf below a break in a mixed surface.
+    if (rubble(floor) && grass < 3) return false
+    if (paved && grass < 2 && !(floor.name === 'grass_block' && grass >= 1)) return false
   }
   return true
 }
@@ -140,7 +162,7 @@ function fills(bot, ctx, area) {
   const claimed = new Set()
   for (const y of [...surfaces(bot, area).keys()].sort((a, b) => b - a)) {
     if (y >= area.minY + RISE) continue
-    const level = { ...area, minY: y + 1 }
+    const level = { ...area, minY: y + 1, tidySurvey: true }
     const covers = new Map()
     const targets = patch.survey(bot, level, null, covers)
     const columns = new Map()
