@@ -48,6 +48,37 @@ it('combat then flee replace a repeated walk with a different chest on the next 
   assert.ok(!ctx.foodRecoveryFails && !ctx.foodRecoveryRetryAt && !near.failAt)
 })
 
+it('a castle corner 32 blocks away does not interrupt work just outside the gate', async t => {
+  const { bot, ctx, ticker, near } = await world(t)
+  bot.health = 13.5
+  bot.food = 15
+  const p = bot.entity.position
+  ctx.home = require('../src/residence').castleHome({
+    site: p.offset(-17, 0, -28), rot: 2, blueprintVersion: 3,
+  })
+  ctx.castle = { ...ctx.home.castle, phase: 'complete' }
+  assert.ok(p.distanceTo(ctx.home.door) < 10)
+  for (const id of [14, 15]) {
+    bot.entities[id] = { id, name: 'zombie', type: 'mob', position: p.offset(0, 0, id), height: 1.8 }
+  }
+  assert.equal((await ticker.tick()).decision.action, 'foodRecovery')
+  assert.equal(bot.pathfinder.goal.x, near.x)
+  bot.entity.position = p.offset(0, 0, 40)
+  for (const id of [14, 15]) bot.entities[id].position = bot.entity.position.offset(0, 0, id)
+  assert.equal((await ticker.tick()).decision.action, 'gohome')
+})
+
+it('a wounded bot still retreats from one hostile near the castle gate', async t => {
+  const { bot, ctx, ticker } = await world(t)
+  bot.health = 8
+  bot.food = 15
+  const p = bot.entity.position
+  ctx.castle = { site: p.offset(-17, 0, -28), rot: 2, blueprintVersion: 3, phase: 'complete' }
+  ctx.home = require('../src/residence').castleHome(ctx.castle)
+  bot.entities[14] = { id: 14, name: 'skeleton', type: 'mob', position: p.offset(0, 0, 14), height: 1.8 }
+  assert.equal((await ticker.tick()).decision.action, 'gohome')
+})
+
 it('two hostile daytime returns divert the food walk without a stock strike', async t => {
   const { bot, ctx, ticker, near, far, advance } = await world(t)
   bot.health = 13.5
