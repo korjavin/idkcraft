@@ -290,6 +290,26 @@ describe('farm legs', () => {
     assert.equal(require('../src/step').failReason(ctx.stepStatus), 'plant not confirmed')
   })
 
+  it('retires the harvest path before a late noPath can abort replanting', async () => {
+    const bot = mockBot({
+      cells: { '7,64,0': { name: 'wheat', props: { age: 7 } }, '7,63,0': 'farmland' },
+      items: [{ name: 'wheat_seeds', count: 4 }],
+    })
+    const ctx = { ...ctxOf(), work: true }
+    await farm(bot, ctx)
+    assert.equal(bot.pathfinder.goal?.x, 7)
+    bot.entity.position.x = 4
+    await farm(bot, ctx)
+    assert.deepEqual(bot.ops.dig, ['wheat'])
+    assert.equal(bot.pathfinder.goal, null)
+    ctx.lastPathStatus = 'noPath'
+    for (let t = 0; t < 4; t++) {
+      assert.equal(require('../src/unreachable').tick(bot, ctx), false)
+      await farm(bot, ctx)
+    }
+    assert.equal(bot.world.get('7,64,0').props?.age, 0)
+  })
+
   it('autonomous harvest restores the first crop before digging its neighbour', async () => {
     const bot = mockBot({
       cells: {
