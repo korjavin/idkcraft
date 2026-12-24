@@ -128,8 +128,11 @@ function planDown(bot, ctx, feet) {
   // A descent off a pillar must stop at castle grade. A safe one-block
   // fall says nothing about an exit below the yard or under its tunnels.
   const project = ctx.castle
+  // Supply trips leave the yard. Keep the same floor there, including
+  // when a single cut above grade would drop through a shaft into water.
+  const supply = process.env.BOT_BODY === 'baritone' && project?.phase === 'complete' && ctx.step === 'castlefetch'
   if (process.env.BOT_BODY === 'baritone' && project?.phase === 'complete' &&
-      feet.y <= project.site?.y && castle.onSite(project, feet, 1, Infinity)) return { no: 'castle-floor' }
+      feet.y <= project.site?.y && (supply || castle.onSite(project, feet, 1, Infinity))) return { no: 'castle-floor' }
   const floor = at(bot, feet.x, feet.y - 1, feet.z)
   if (!floor || air(floor)) return { no: 'no-floor' }
   // The floor under a trapped flat worker can be a log over open water.
@@ -141,10 +144,11 @@ function planDown(bot, ctx, feet) {
   if (why === 'below-feet' || why === 'trap') why = 'nat'
   if (!OK(why)) return { no: why }
   for (let y = feet.y - 2; y >= feet.y - 1 - FALL_SCAN; y--) {
+    if (supply && y + 1 < project.site?.y) return { no: 'castle-floor' }
     const b = at(bot, feet.x, y, feet.z)
     if (!b) return { no: 'void' }
     if (/lava/.test(b.name)) return { no: 'lava' }
-    if (/water/.test(b.name)) return { block: floor, why }
+    if (/water/.test(b.name)) return supply ? { no: 'supply-water' } : { block: floor, why }
     if (air(b)) continue
     const fall = feet.y - 1 - (y + 1)
     const hp = typeof bot.health === 'number' ? bot.health : 20
