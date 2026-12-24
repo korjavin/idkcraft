@@ -330,3 +330,52 @@ test('a level cherry joint needs two rising, independently leaf-supported tips',
   put(joint.offset(1, 1, 1), 'air')
   assert.equal(safe(joint), false)
 })
+
+test('a large detached crown above a floating deck keeps the deck and clears leaf-backed wood', () => {
+  const { put, survey, safe } = world()
+  const deck = []
+  for (let x = -2; x <= 1; x++) for (let z = 19; z <= 22; z++) {
+    const p = new Vec3(x, 70, z)
+    put(p, 'cobblestone')
+    deck.push(p)
+  }
+  const high = log.offset(0, 2, 0)
+  put(log.offset(0, 1, 0), 'oak_leaves', wild(1))
+  put(high, 'oak_log', { axis: 'x' })
+  for (const x of [-1, 0, 1]) for (const z of [21, 22, 23]) {
+    const p = new Vec3(x, 72, z)
+    if (!p.equals(high)) put(p, 'oak_leaves', wild(high.distanceTo(p) === 1 ? 1 : 2))
+  }
+  const extra = high.offset(0, 1, 0)
+  put(extra, 'dirt')
+  const targets = survey()
+  assert.equal(targets.length, 3)
+  assert.ok(targets[0].equals(extra))
+  for (const p of targets) {
+    assert.ok(safe(p), String(p))
+    put(p, 'air')
+  }
+  for (const p of deck) assert.equal(safe(p), false)
+})
+
+test('an overhanging branch can reach a trunk outside the height band without authorizing cuts', () => {
+  const { bot, put, safe } = world()
+  const tip = new Vec3(0, 75, 20)
+  put(tip, 'cherry_log')
+  put(tip.offset(1, 1, 0), 'cherry_log')
+  put(tip.offset(2, 0, 0), 'cherry_log')
+  assert.equal(trees.rooted(bot, tip, new Set()), false)
+  put(tip.offset(2, -1, 0), 'grass_block')
+  assert.equal(trees.rooted(bot, tip, new Set()), true)
+  assert.equal(safe(tip), false)
+})
+
+test('two levels of leafy wood cannot authorize removal of a suspended vertical wall', () => {
+  const { put, survey, safe } = world()
+  for (let x = -2; x <= 2; x++) for (let y = 69; y <= 72; y++) put(new Vec3(x, y, 21), 'cobblestone')
+  put(log.offset(0, 1, 0), 'oak_leaves', wild(1))
+  put(log.offset(0, 2, 0), 'oak_log', { axis: 'x' })
+  for (let x = -2; x <= 2; x++) for (let y = 71; y <= 72; y++) put(new Vec3(x, y, 22), 'oak_leaves', wild(1))
+  assert.ok(survey().every(p => p.z !== 21))
+  assert.equal(safe(new Vec3(0, 70, 21)), false)
+})

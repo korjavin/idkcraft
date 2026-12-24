@@ -115,7 +115,8 @@ function plan(bot, ctx, center, radius) {
     if (t.kind === 'support') selected.add(String(t.pos))
   }
   for (const p of ground.bumps(bot, ctx, area)) if (!selected.has(String(p))) add(p, 'bump')
-  return { area, targets, protectedCount, hanging, safe }
+  const rooted = new Set()
+  return { area, targets, protectedCount, hanging: hanging.filter(p => !trees.rooted(bot, p, rooted)), safe }
 }
 
 module.exports = { plan, fills: ground.fills }

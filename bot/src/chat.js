@@ -1331,8 +1331,9 @@ function castleChat(bot, ticker, playerName, cmd, broadcast, lighthouseWord = fa
   const member = ctx.castle?.fleetProject ? ctx.castle : ctx.fleetCastleAway
   if (!lighthouseWord && ctx.castleShelf?.pendingMaintenance && blueprint.isLighthouse(ctx.castle?.blueprintVersion) &&
       cmd === 'castle stop') {
-    delete ctx.castleShelf.pendingMaintenance
-    ticker.saveMemory()
+    const shelf = { ...ctx.castleShelf }
+    delete shelf.pendingMaintenance
+    ticker.shelveCastle(shelf)
     return 'cancelled queued castle maintenance'
   }
   if (!lighthouseWord && ctx.castleShelf?.adopted && blueprint.isLighthouse(ctx.castle?.blueprintVersion) &&
@@ -1397,10 +1398,10 @@ function castleChat(bot, ticker, playerName, cmd, broadcast, lighthouseWord = fa
       ['castle', 'castle go', 'castle repair', 'castle tidy'].includes(cmd)) {
     const shelf = ctx.castleShelf
     if (cmd === 'castle repair' || cmd === 'castle tidy') {
-      if (shelf.fleetProject && !fleet.isCurrent(bot, shelf)) return 'castle unavailable for maintenance'
-      shelf.pendingMaintenance = cmd.slice(7)
-      const saved = ticker.saveMemory()
-      return `castle at ${at(shelf.site)}: ${shelf.pendingMaintenance} queued after lighthouse cleanup${saved ? '' : ' (not saved)'}`
+      // Queue on the saved residence. Check membership only when we can start it.
+      const pendingMaintenance = cmd.slice(7)
+      const saved = ticker.shelveCastle({ ...shelf, pendingMaintenance })
+      return `castle at ${at(shelf.site)}: ${pendingMaintenance} queued after lighthouse cleanup${saved ? '' : ' (not saved)'}`
     }
     return `castle at ${at(shelf.site)} parked while cleaning lighthouse at ${at(st.site)}${shelf.pendingMaintenance ? '; queued ' + shelf.pendingMaintenance : ''}`
   }
