@@ -1395,6 +1395,13 @@
     ],
     "owner": "src/memory.js"
   },
+  "flatSurfaces": {
+    "writers": [
+      "src/flat-surfaces.js",
+      "src/memory.js"
+    ],
+    "owner": "src/flat-surfaces.js"
+  },
   "fleeTargetId": {
     "writers": [
       "src/reflexes.js"
