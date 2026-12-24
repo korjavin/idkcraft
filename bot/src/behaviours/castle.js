@@ -2804,6 +2804,13 @@ function isLitter(bot, ctx, st, x, y, z, w, d) {
   // (doorway, window, stairwell) or an off-plan cell holding a scaffold or
   // natural block (dirt, cobble, gravel...) clears. Owner furniture, leaves
   // and decor are neither, so they stay.
+  // Never cut an occupied temporary column out from under another
+  // worker, even when its bottom is in reach from the ground.
+  if (n === 'dirt' && st.fleetProject && blueprint.isLighthouse(st.blueprintVersion) &&
+      Object.values(bot.players || {}).some(player => {
+        const p = player?.entity?.position
+        return p && p.y > y && Math.abs(p.x - x - 0.5) < 0.85 && Math.abs(p.z - z - 0.5) < 0.85
+      })) return false
   const inside = y >= st.site.y && x >= st.site.x && x < st.site.x + w && z >= st.site.z && z < st.site.z + d
   if (inside && !pc && y >= st.site.y + 2 && isTreeBlock(n) && manualActive(st, Date.now()) &&
       !repairSupply.has(st) && !blueprint.isLighthouse(st.blueprintVersion)) {
@@ -3900,8 +3907,46 @@ function upkeepStats(bot, ctx, st, now = Date.now()) {
   return { clutter: list.length, workable, retired, backoff }
 }
 
+const exteriorVisits = new WeakMap()
+
+function exteriorReady(bot, ctx, st, now) {
+  return st?.phase === 'complete' && st.fleetProject && !st.parked && blueprint.isLighthouse(st.blueprintVersion) &&
+    fleetCastle.memberIndex(bot) === 2 && bot.supportsGuardedDig && bot.health >= 16 &&
+    bot.time?.timeOfDay < 9000 && !(exteriorVisits.get(st)?.retry > now) &&
+    dirtOnHand(bot) >= SHELTER_RESERVE + 2 && siteLoaded(bot, st) && nearSite(bot, st)
+}
+
+function startExterior(bot, ctx, st, now, list) {
+  if (!exteriorReady(bot, ctx, st, now) || !bot.entity.onGround || bot.entity.isInWater) return false
+  const visit = { retry: now + 30000 }
+  exteriorVisits.set(st, visit)
+  const { w, d } = blueprint.siteDimensions(st.rot, st.blueprintVersion)
+  const nearby = () => Object.values(worker.players(bot)).map(player => player?.entity?.position).filter(Boolean)
+  const away = (p, players) => !players.some(q => Math.hypot(q.x - p.x - 0.5, q.y - p.y - 0.5, q.z - p.z - 0.5) < LITTER_PLAYER_R)
+  const players = nearby()
+  const post = (p, name) => SCAFFOLD_MATS.has(name) && nameAt(bot, p) === name &&
+    !aboveTowerFloor(st, p) && !flat.threatenedByPlayer(othersOnly(bot), p.x, p.y, p.z) &&
+    isLitter(bot, ctx, st, p.x, p.y, p.z, w, d)
+  const candidates = list.filter(c => {
+    const b = st.blocked?.[bkey(st, c.idx)]
+    return c.y >= st.site.y + 6 && c.y <= st.site.y + 12 && !b?.retired && !(b?.until > now) &&
+      away(c, players) && post(c, c.sweepName)
+  })
+  return postLift.startTower(bot, ctx, st, visit, candidates, {
+    current: () => fleetWorking(bot, ctx, st) && exteriorVisits.get(st) === visit,
+    dirt: () => dirtOnHand(bot) - SHELTER_RESERVE,
+    post: (p, name) => away(p, nearby()) && post(p, name),
+    flight: (kind, run) => flight(ctx, kind, candidates[0], token => run(() => activeFlight(bot, ctx, st, token))),
+    progress: p => {
+      maintenanceProgress(ctx, st, Date.now(), p)
+      console.log(`castle exterior cleared=${p.x},${p.y},${p.z}`)
+    },
+  })
+}
+
 function menuFact(bot, ctx, now = Date.now(), measure = readUntimed) {
   const st = ctx && ctx.castle
+  if (exteriorVisits.get(st)?.lift && !st.parked) return 'clear'
   if (manualActive(st, now) && manualReport.get(st)?.lift) return 'clear'
   if (manualActive(st, now)) upkeepDone(bot, ctx, st, now)
   const word = menuWord(bot, ctx, now, measure)
@@ -4256,7 +4301,7 @@ function menuWord(bot, ctx, now, measure) {
         // The sweep words before a partial held batch whatever step runs:
         // gating it on ctx.step flipped clear <-> <kind>-some on every step
         // change (prod 2026-11-11 V2d: castle <-> gather once a second).
-        if (nextLitter(st, litterTargets(bot, ctx, st, now), now, bot) ||
+        if (exteriorReady(bot, ctx, st, now) || nextLitter(st, litterTargets(bot, ctx, st, now), now, bot) ||
           (nextFill(st, fillTargets(bot, ctx, st, now), now) && fillItem(bot, ctx))) {
           ctx.castleWord = { word: 'clear' }
           return 'clear'
@@ -7366,6 +7411,8 @@ function castle(bot, ctx, _target, _state, measure = readUntimed) {
   }
   if (ctx.placeInFlight || ctx.digInFlight || ctx.castleBuildFlight) return
   guardCastle(bot, ctx)
+  const exterior = exteriorVisits.get(st)
+  if (exterior?.lift) return exterior.lift()
   const visit = manualReport.get(st)
   if (visit?.lift) {
     if (manualActive(st, now)) return visit.lift()
@@ -7525,6 +7572,7 @@ function castle(bot, ctx, _target, _state, measure = readUntimed) {
     // Nearest-first across kinds (prod bot3: litter never ran out, fill
     // never ran): the latched target keeps the tick, else the closer cell.
     const lits = litterTargets(bot, ctx, st, now)
+    if (startExterior(bot, ctx, st, now, lits)) return
     const lit = nextLitter(st, lits, now, bot, ctx)
     const fills = fillTargets(bot, ctx, st, now)
     const fill = fillItem(bot, ctx) ? nextFill(st, fills, now, bot, ctx) : null
