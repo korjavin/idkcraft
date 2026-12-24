@@ -501,3 +501,42 @@ test('tidy does not loop on a peer replacing a previously cleared cell', async (
   for (let i = 0; i < 12 && !bot._tickerCtx.paused; i++) await ticker.tick()
   assert.match(chats.at(-1), /tidy partial.*removed 2.*1 uncleared/)
 })
+
+test('tidy removes a forgotten free-standing scaffold from the top and keeps the grade', async () => {
+  const { bot, ticker, order, set } = fixture()
+  for (const x of [-3, 2]) for (let y = 64; y <= 67; y++) set(x, y, 0, 'dirt')
+  set(-3, 65, 1, 'oak_wall_sign')
+  for (let y = 64; y <= 67; y++) set(0, y, 3, 'cobblestone')
+  const dug = []
+  bot.canDigBlock = () => true
+  bot.dig = async ({ position: p }) => { dug.push(p.y); set(p.x, p.y, p.z) }
+  order('tidy 5')
+  for (let i = 0; i < 12 && !bot._tickerCtx.paused; i++) await ticker.tick()
+  assert.deepEqual(dug, [67, 66, 65, 64])
+  assert.equal(bot.blockAt(new Vec3(-3, 67, 0)).name, 'dirt')
+  assert.equal(bot.blockAt(new Vec3(2, 63, 0)).name, 'stone')
+})
+
+test('tidy rechecks a forgotten pillar before peeling the next block', () => {
+  const { bot, set } = fixture()
+  for (let y = 64; y <= 67; y++) set(2, y, 0, 'dirt')
+  const plan = require('../src/behaviours/area-tidy').plan(bot, {}, bot.entity.position, 5)
+  assert.equal(plan.targets.length, 4)
+  const next = plan.targets[1]
+  assert.equal(plan.safe(bot, {}, next, plan.area), false)
+  set(2, 67, 0)
+  assert.equal(plan.safe(bot, {}, next, plan.area), true)
+  set(2, 64, 1, 'chest')
+  assert.equal(plan.safe(bot, {}, next, plan.area), false)
+})
+
+test('tidy seeks confirmed dirt beyond local range without chasing unknown distant chests', async () => {
+  const { bot, ticker, order, set } = fixture(0)
+  set(2, 63, 0)
+  bot.openChest = async () => { throw Error('too far') }
+  bot._tickerCtx.peerChests = [{ x: 70, y: 64, z: 0 }, { x: 85, y: 64, z: 0, contents: { dirt: 20 }, at: Date.now() }]
+  order('tidy')
+  await ticker.tick()
+  await ticker.tick()
+  assert.equal(bot._tickerCtx.patch.supply.k, '85,64,0')
+})

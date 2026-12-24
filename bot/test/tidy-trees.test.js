@@ -261,3 +261,19 @@ test('fleet starts on different crowns without separating a trunk from its witne
     assert.ok(list.some(p => p.equals(other)))
   }
 })
+
+test('tidy recognizes a lone log separated by air from matching wild leaves and rechecks the shell', () => {
+  const { bot, put } = world()
+  const bounds = { ...area, minY: 66, dimension: 'overworld' }
+  bot.game = { dimension: 'overworld' }
+  put(leaf, 'air')
+  const far = log.offset(-3, 0, 0)
+  put(far, 'oak_leaves', wild(4))
+  assert.ok(trees.survey(bot, {}, bounds).some(p => p.equals(log)))
+  assert.ok(trees.safe(bot, {}, log, bounds))
+  put(log.offset(2, 1, 0), 'oak_planks')
+  assert.equal(trees.safe(bot, {}, log, bounds), false)
+  put(log.offset(2, 1, 0), 'air')
+  put(far, 'oak_leaves', { persistent: true, distance: 4 })
+  assert.equal(trees.safe(bot, {}, log, bounds), false)
+})
