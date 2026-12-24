@@ -3076,6 +3076,13 @@ function nextLitter(st, list, now, bot = null, ctx = null) {
   if (st.phase === 'complete' && st.fleetProject && blueprint.isLighthouse(st.blueprintVersion)) {
     const tower = open.filter(o => o.y >= st.site.y && blueprint.inFootprint(st, o))
     if (tower.length) open = tower
+    if (bot?.world?.raycast && ctx && bodyPos(bot) && !bot.entity.isInWater) {
+      const walk = repairWalks.get(bot.pathfinder?.goal)
+      const pending = walk?.project === st && open.find(o => o.idx === walk.idx)
+      if (pending) return walk.spiral ? { ...pending, sweepStand: walk.to } : pending
+      const stair = spiralSweep(bot, st, open)
+      if (stair) return stair
+    }
   }
   // Latch current target if it remains open and workable (revmux 01/02 core-1):
   // avoids ping-ponging between candidates during approach and across far() strikes.
@@ -5512,7 +5519,7 @@ function digCell(bot, ctx, st, c, now, approved = null) {
         if (nameAt(bot, c) !== name) return no('changed')
         if (c.sweepName) {
           const { w, d } = blueprint.siteDimensions(st.rot | 0, st.blueprintVersion)
-          if (name !== c.sweepName || !isLitter(bot, ctx, st, c.x, c.y, c.z, w, d)) return no('scaffold-changed')
+          if (name !== c.sweepName || (c.sweepStand && !inReach(bot, c)) || !isLitter(bot, ctx, st, c.x, c.y, c.z, w, d)) return no('scaffold-changed')
         }
         if (c.stair && (ctx.step !== 'castle' || stepGen(ctx) !== gen || !stairClear(bot, ctx, st, c))) return no('stair-changed')
         if (bank && !moatTop(bot, st, c)) return no('moat-face')
@@ -5812,7 +5819,7 @@ function crownSight(bot, feet, c) {
 
 function inReach(bot, c) {
   const bp = bodyPos(bot)
-  if (c.crown && bot.world?.raycast) return crownSight(bot, bp, c)
+  if ((c.crown || c.sweepName) && bot.world?.raycast) return crownSight(bot, bp, c)
   return !!bp && Math.hypot(bp.x - c.x - 0.5, bp.y + 1.6 - c.y - 0.5, bp.z - c.z - 0.5) <= flat.REACH_DIG - 0.5
 }
 // shortcut: spoil left while more prep is in reach is picked up only when the
@@ -6874,6 +6881,25 @@ function repairShore(bot, st, bp, failedWalk, now) {
   return fallback
 }
 
+// A floating work platform can be the nearest full block and still
+// have no path from grade. Approach visible litter from finished steps.
+function spiralSweep(bot, st, open) {
+  const feet = bodyPos(bot)
+  const { cells } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
+  const steps = cells.filter(s => s.kind === 'stairs' && open.some(o => o.y >= s.y - 1 && o.y <= s.y + 6))
+  steps.sort((a, b) => Math.abs(a.y + 1 - feet.y) - Math.abs(b.y + 1 - feet.y))
+  for (const step of steps) {
+    const p = new Vec3(step.x, step.y + 1, step.z)
+    if (!done(bot, step) || !AIR.has(nameAt(bot, p)) || !AIR.has(nameAt(bot, p.offset(0, 1, 0)))) continue
+    const stand = p.offset(0.5, 0, 0.5)
+    for (const o of open) {
+      if (o.y < p.y - 2 || o.y > p.y + 5 || o.y < st.site.y + 4) continue
+      if (crownSight(bot, stand, o)) return { ...o, sweepStand: p }
+    }
+  }
+  return null
+}
+
 function repairStand(bot, st, c, bp) {
   const { w, d } = blueprint.siteDimensions(st.rot, st.blueprintVersion)
   const radius = 3
@@ -6950,7 +6976,9 @@ function repairApproach(bot, ctx, st, c, now) {
   const target = 'target=' + [c.x, c.y, c.z].join(',')
   let failedWalk = null
   if (walk && walk.project === st && walk.gen === stepGen(ctx) && (walk.shore || walk.entry || walk.idx === c.idx)) {
-    const arrived = !wet && Math.floor(bp.x) === walk.to.x && Math.floor(bp.z) === walk.to.z && Math.abs(bp.y - walk.to.y) < 0.2
+    // The lower half of a stair can already give a clear shot.
+    const arrived = !wet && (walk.spiral ? inReach(bot, c) :
+      Math.floor(bp.x) === walk.to.x && Math.floor(bp.z) === walk.to.z && Math.abs(bp.y - walk.to.y) < 0.2)
     if (!arrived && !failed && now < walk.until) return true
     pf.setGoal(null)
     ctx.castleGoalIdx = -1
@@ -6968,7 +6996,7 @@ function repairApproach(bot, ctx, st, c, now) {
       // A walk that never left its start cannot condemn a run of distant
       // targets. Cool down this route and let other work move the body.
       const stationary = walk.from.distanceTo(bp) < 1
-      if (stationary) ctx.castleRepairYieldUntil = now + BACKOFF_BASE_MS
+      if (stationary && !walk.spiral) ctx.castleRepairYieldUntil = now + BACKOFF_BASE_MS
       blockCell(ctx, st, c, stationary ? 'stance' : 'unreachable', now)
       return true
     }
@@ -6976,8 +7004,8 @@ function repairApproach(bot, ctx, st, c, now) {
   if (inReach(bot, c) || (c.lining && reachable(bot, c)) || moatTop(bot, st, c)) return false
   const fence = (c.kind === 'fence' || c.kind === 'gate') && openForPlace(bot, c) && findItem(bot, c.kind, ctx)
   const entry = !wet && repairEntry(bot, ctx, st, bp, c, now)
-  if (!entry && !wet && !fence && !c.lining && !c.crown && !(failed && ctx.castleGoalIdx === c.idx && upkeepKind(st, c))) return false
-  const to = entry ? entry.to : wet ? repairShore(bot, st, bp, failedWalk, now) : repairStand(bot, st, c, bp)
+  if (!c.sweepStand && !entry && !wet && !fence && !c.lining && !c.crown && !(failed && ctx.castleGoalIdx === c.idx && upkeepKind(st, c))) return false
+  const to = entry ? entry.to : wet ? repairShore(bot, st, bp, failedWalk, now) : c.sweepStand || repairStand(bot, st, c, bp)
   if (!to) {
     if (!wet && !entry) return false
     if (owns && pf.goal) pf.setGoal(null)
@@ -6988,7 +7016,7 @@ function repairApproach(bot, ctx, st, c, now) {
   }
   const goal = new goals.GoalBlock(to.x, to.y, to.z)
   goal.tidyWalk = true
-  repairWalks.set(goal, { project: st, gen: stepGen(ctx), idx: c.idx, to, entry: !!entry, shore: !!wet, second: !!failedWalk,
+  repairWalks.set(goal, { project: st, gen: stepGen(ctx), idx: c.idx, to, spiral: !!c.sweepStand, entry: !!entry, shore: !!wet, second: !!failedWalk,
     from: new Vec3(bp.x, bp.y, bp.z), until: now + (wet || entry ? 12000 : UPKEEP_STALL_MS) })
   body.claimBody(bot, ctx, ctx.body?.owner || 'work', { noEditWalk: true })
   ctx.castleGoal = goal

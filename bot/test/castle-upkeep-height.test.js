@@ -518,3 +518,25 @@ it('a large dry moat requests a refill without spending the shelter reserve', qu
   bot.inventory.items = () => [{ name: 'dirt', count: 16 }]
   assert.equal(castle.menuFact(bot, ctx), 'clear')
 }))
+
+it('a complete lighthouse uses a visible stair stance before trying a floating platform', () => {
+  const st = own({ fleetProject: 20, blueprintVersion: blueprint.lighthouseVersion(24) })
+  const stair = blueprint.absPlan(SITE, 0, st.blueprintVersion).cells.find(c => c.kind === 'stairs' && c.y === SITE.y + 7)
+  const p = new Vec3(stair.x, stair.y + 1, stair.z)
+  const cells = new Map([[key(stair.x, stair.y, stair.z), 'oak_stairs']])
+  const bot = worldBot(cells, p.offset(0, -8, 0))
+  const read = bot.blockAt
+  bot.blockAt = q => ({ ...read(q), getProperties: () => ({ facing: blueprint.faceName(stair.face), half: 'bottom' }) })
+  const high = p.offset(1, 3, 0)
+  const target = { x: high.x, y: high.y, z: high.z, idx: 2200010, sweepName: 'dirt' }
+  const floating = { ...target, y: SITE.y + 6, idx: 2200011 }
+  bot.world = { raycast: () => ({ position: high }) }
+  const pick = () => castle.nextLitter(st, [floating, target], Date.now(), bot, {})
+  assert.equal(pick().idx, target.idx)
+  assert.deepEqual(pick().sweepStand, p)
+  cells.set(key(p.x, p.y + 1, p.z), 'stone')
+  assert.equal(pick().sweepStand, undefined)
+  cells.delete(key(p.x, p.y + 1, p.z))
+  bot.world.raycast = () => null
+  assert.equal(pick().sweepStand, undefined)
+})
