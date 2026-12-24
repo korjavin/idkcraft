@@ -1343,6 +1343,9 @@ function dayReturn(bot, ctx, facts) {
   if (!bp || !home?.built || !home.site || castleNight(bot, ctx) || castleSiteNight(bot, ctx)) return null
   const distance = Math.hypot(bp.x - home.site.x, bp.z - home.site.z)
   if (bot.time?.timeOfDay >= 10800 && distance > require('./behaviours/retreat').HOME_WALK_RANGE) return 'early-dusk'
+  // The castle site is a corner. Crossing the gate can already put it
+  // 32 blocks away, retriggering a long-distance retreat on every exit.
+  if (facts.health >= 12 && home.kind === 'castle' && home.door && Math.hypot(bp.x - home.door.x, bp.z - home.door.z) < 32) return null
   if (distance >= 32 && threatNear(bot, 16, facts.health < 12 ? 1 : 2, ctx)) return 'hostiles'
   return null
 }
