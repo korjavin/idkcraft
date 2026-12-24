@@ -362,3 +362,23 @@ it('a castle resident missing bedding leaves the stair and other beds free', () 
   assert.equal(bot.calls.sleeps.length, 0)
   assert.equal(bot.calls.places.length, 0)
 })
+
+it('a cave enderman cannot strand residents on the stairs, but a hall threat stops them', () => {
+  const st = { site: { ...SITE }, rot: 2, blueprintVersion: 3, phase: 'complete' }
+  const world = castleWorld(st)
+  const home = { ...residence.castleHome(st), memberIndex: 0 }
+  const a = beds.cellsOf(home).a
+  for (const p of [a.foot, a.head]) world.cells.set(k3(p.x, p.y, p.z), 'white_bed')
+  const inn = residence.CASTLE.entrance(home).inside
+  const bot = mockBot(world, inn.offset(0.5, 0, 0.5), [])
+  const ctx = { home, castle: st }
+  bot.time.timeOfDay = 18000
+  bot.entities[1] = { name: 'enderman', position: bot.entity.position.offset(2, -6, 0) }
+  bot.entities[2] = { name: 'zombie', position: bot.entity.position.offset(7, 0, 0) }
+  homeMod.stay(bot, ctx)
+  assert.equal(bot.calls.goals.length, 0)
+  delete bot.entities[2]
+  assert.equal(homeMod.hostileNear(bot), true)
+  homeMod.stay(bot, ctx)
+  assert.deepEqual(xyz(bot.calls.goals.at(-1)), xyz(a.stage))
+})

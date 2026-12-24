@@ -992,9 +992,9 @@ const BED_DIRS = [[0, -1], [1, 0], [0, 1], [-1, 0]]
 
 // A hostile close enough to matter: sleep never overrides fight/flee —
 // the melee reflex and the retreat chain own the tick instead.
-function hostileNear(bot) {
+function hostileNear(bot, minY) {
   try {
-    const snap = require('../perception').snapHostiles(bot)
+    const snap = require('../perception').snapHostiles(bot, minY)
     return !!snap && (snap.count || 0) > 0 && typeof snap.dist === 'number' && snap.dist < HOSTILE_SLEEP_D
   } catch (_) {
     return false
@@ -1721,7 +1721,11 @@ function sleepTick(bot, ctx, home, st) {
   try {
     if (!home || !home.site) return false
     if (typeof bot.sleep !== 'function') return false
-    if (hostileNear(bot)) return false // fight/flee owns the tick, never the sleep click
+    // A cave mob under the castle can stop every resident at the first
+    // stair. Ignore only mobs too far below to reach the upstairs sleep
+    // radius. Keep the full veto upstairs and for all other homes.
+    const climbing = fleetRoom(home) && botPos(bot)?.y < home.site.y + 3
+    if (hostileNear(bot, climbing ? home.site.y - 4 : undefined)) return false
     if (bot.isSleeping) return true
     if (ctx.sleepInFlight) {
       // Round 3 (a): the click is mid-handshake — watch the box while it

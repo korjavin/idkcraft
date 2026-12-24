@@ -60,7 +60,7 @@ function findCreeper(bot, maxDist, accept = null) {
 // truth source — at the death tick the killer is often already gone
 // (exploded creeper), so the ticker snapshots this every tick. Same <16 rule
 // as nearby_hostiles.
-function snapHostiles(bot) {
+function snapHostiles(bot, minY = -Infinity) {
   const bp = bot && bot.entity && bot.entity.position
   if (!bp) return { count: 0, name: null, dist: null }
   let count = 0
@@ -72,6 +72,7 @@ function snapHostiles(bot) {
     const entity = bot.entities[id]
     if (!entity || entity.type === 'player' || !entity.position) continue
     if (!HOSTILE_NAMES.has(entity.name || '')) continue
+    if (entity.position.y < minY) continue
     let d
     try { d = entity.position.distanceTo(bp) } catch (_) { continue }
     if (typeof d !== 'number' || d >= 16) continue
