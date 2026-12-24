@@ -540,3 +540,24 @@ it('a complete lighthouse uses a visible stair stance before trying a floating p
   bot.world.raycast = () => null
   assert.equal(pick().sweepStand, undefined)
 })
+
+it('assigns the elevated lighthouse interior to one member even when others latch the same target', t => {
+  const prior = process.env.BOT_FLEET
+  t.after(() => { if (prior === undefined) delete process.env.BOT_FLEET; else process.env.BOT_FLEET = prior })
+  process.env.BOT_FLEET = 'A,B,C,D'
+  const st = own({ fleetProject: 20, blueprintVersion: blueprint.lighthouseVersion(92) })
+  const shaft = { x: SITE.x + 4, y: SITE.y + 35, z: SITE.z + 6, idx: 2200010 }
+  const outside = { ...shaft, z: SITE.z + 9, idx: 2200011 }
+  const bot = worldBot(new Map(), new Vec3(shaft.x + 0.5, shaft.y, shaft.z + 1.5))
+  for (const username of ['A', 'B', 'C', 'D']) {
+    bot.username = username
+    const pick = castle.nextLitter(st, [shaft, outside], Date.now(), bot, { castleGoalIdx: shaft.idx })
+    assert.equal(pick, username === 'A' ? shaft : outside)
+    if (username !== 'A') {
+      const high = { ...outside, y: shaft.y + 12 }
+      assert.equal(castle.nextLitter(st, [high], Date.now(), bot, {}), null)
+      const low = { ...outside, y: SITE.y }
+      assert.equal(castle.nextLitter(st, [high, low], Date.now(), bot, {}), low)
+    }
+  }
+})

@@ -3045,6 +3045,11 @@ function spreadUpkeep(st, bot, ctx, open, best, fill) {
   return choices[fleetCastle.memberIndex(bot) % choices.length]
 }
 
+// buildLighthouse has a fixed 11x11 footprint with the shell at radius 3.
+function aboveTowerFloor(st, p) {
+  return p.y >= st.site.y + 2 && Math.max(Math.abs(p.x - st.site.x - 5), Math.abs(p.z - st.site.z - 5)) <= 3
+}
+
 // Next workable litter cell (not backing off, never retired, no player —
 // worker.players, bots excluded — within LITTER_PLAYER_R: g0z.61, retried
 // next call, no strike): the menu and the tail share it. Retired band cells
@@ -3061,7 +3066,14 @@ function nextLitter(st, list, now, bot = null, ctx = null) {
       .map(([, p]) => p && p.entity && p.entity.position).filter(Boolean)
   } catch (_) { near = [] }
   const r2 = LITTER_PLAYER_R * LITTER_PLAYER_R
+  const towerSweep = st.phase === 'complete' && st.fleetProject && blueprint.isLighthouse(st.blueprintVersion)
+  // One body on the open spiral. Concurrent routes to the same stair
+  // crowded bots over an unguarded shaft. Keep other work outside it.
+  const outsideOnly = towerSweep && bot && fleetCastle.memberIndex(bot) !== 0
   let open = list.filter((o) => {
+    // A broad GoalNear on an outside pillar can also terminate on
+    // the spiral. Never route a helper to a high cell, even outside.
+    if (outsideOnly && o.y >= st.site.y + 2 && (aboveTowerFloor(st, o) || !inReach(bot, o))) return false
     const b = bl[bkey(st, o.idx)]
     // h0lo.44: an unreachable-retired cell the body now reaches is fair game again.
     if (b && (b.until > now || (b.retired && !(b.why === 'unreachable' && bot && inReach(bot, o))))) return false
@@ -3073,10 +3085,10 @@ function nextLitter(st, list, now, bot = null, ctx = null) {
   // A shoreline cell below grade sent the crew swimming while hundreds
   // of tower scaffolds were still standing. Finish the tower before
   // walking off to the outer band. Keep the in-reach batch above.
-  if (st.phase === 'complete' && st.fleetProject && blueprint.isLighthouse(st.blueprintVersion)) {
+  if (towerSweep) {
     const tower = open.filter(o => o.y >= st.site.y && blueprint.inFootprint(st, o))
     if (tower.length) open = tower
-    if (bot?.world?.raycast && ctx && bodyPos(bot) && !bot.entity.isInWater) {
+    if (!outsideOnly && bot?.world?.raycast && ctx && bodyPos(bot) && !bot.entity.isInWater) {
       const walk = repairWalks.get(bot.pathfinder?.goal)
       const pending = walk?.project === st && open.find(o => o.idx === walk.idx)
       if (pending) return walk.spiral ? { ...pending, sweepStand: walk.to } : pending
@@ -7095,6 +7107,9 @@ function work(bot, ctx, st, c, now, status) {
   }
   if (placementDeferred(bot, c)) { stepFailed(ctx, 'blocked'); return }
   if (st.fleetProject && done(bot, c)) return
+  if (st.fleetProject && st.phase === 'complete' && blueprint.isLighthouse(st.blueprintVersion) &&
+      upkeepKind(st, c) === 'litter' && c.y >= st.site.y + 2 && fleetCastle.memberIndex(bot) !== 0 &&
+      (aboveTowerFloor(st, c) || !inReach(bot, c))) return
   if ((st.fleetProject || c.crown) && st.phase === 'complete' && repairApproach(bot, ctx, st, c, now)) return
   if (upkeepDone(bot, ctx, st, now, c)) return
   if (upkeepKind(st, c)) ctx.castleUpkeep = c
