@@ -400,3 +400,10 @@ it('recovers touching lighthouse access blocks from matching saved placements on
   set.set(`${x},${y},${z}`, 'chest')
   assert.equal(pending(), undefined)
 })
+
+it('a shared lighthouse sweep leaves isolated seabed stone below grade alone', () => {
+  const st = castleState({ fleetProject: 20, blueprintVersion: blueprint.lighthouseVersion(92) })
+  const { w, d } = blueprint.siteDimensions(0, st.blueprintVersion)
+  const bot = makeBot({ set: new Map([['95,62,203', 'cobblestone']]) })
+  assert.equal(castleMod.isLitter(bot, {}, st, 95, 62, 203, w, d), false)
+})
