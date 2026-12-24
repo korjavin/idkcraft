@@ -889,6 +889,7 @@ function peekPlan(bot, st, now, ctx, measure, missing) {
     if (shortOf(bot, ctx, c)) { short = keepShort(ctx, short, c, now); continue }
     if (short && !clearing(c) && !supported(bot, c)) continue
     if (stairGated(c, gate)) continue
+    if (stairWaits(bot, cells, c)) { waiting = waiting || c; continue }
     if (c.kind === 'torch' && manualActive(st, now)) { lighting ??= c; continue }
     return { cell: nearest(bot, ctx, st, cells, order, i, now, missing), waiting: null, cells }
   }
