@@ -6955,8 +6955,7 @@ function spiralSweep(bot, st, open, ctx, now) {
   steps.sort((a, b) => Math.abs(a.y + 1 - feet.y) - Math.abs(b.y + 1 - feet.y))
   for (const step of steps) {
     const p = new Vec3(step.x, step.y + 1, step.z)
-    const hold = ctx.castleStairHold
-    if (hold?.project === st && hold.until > now && hold.to.equals(p)) continue
+    if (heldLanding(ctx, st, p, now)) continue
     if (!done(bot, step) || !AIR.has(nameAt(bot, p)) || !AIR.has(nameAt(bot, p.offset(0, 1, 0)))) continue
     const stand = p.offset(0.5, 0, 0.5)
     for (const o of open) {
@@ -6967,7 +6966,11 @@ function spiralSweep(bot, st, open, ctx, now) {
   return null
 }
 
-function repairStand(bot, st, c, bp) {
+function heldLanding(ctx, st, p, now) {
+  return ctx?.castleLandingHolds?.some(h => h.project === st && h.until > now && h.to.equals(p))
+}
+
+function repairStand(bot, st, c, bp, ctx, now) {
   const { w, d } = blueprint.siteDimensions(st.rot, st.blueprintVersion)
   const radius = 3
   const fence = c.kind === 'fence' || c.kind === 'gate'
@@ -6989,7 +6992,7 @@ function repairStand(bot, st, c, bp) {
       const dist = feet.distanceTo(bp)
       if (!reachable(bot, c, feet)) continue
       const score = dist + (exterior(p) !== outside ? 8 : 0) + (c.lining && p.y < st.site.y ? 8 : 0)
-      if (score >= cost || !repairLanding(bot, p)) continue
+      if (score >= cost || heldLanding(ctx, st, p, now) || !repairLanding(bot, p)) continue
       if (fence && !stoneStance.seesTop(bot, feet, c)) continue
       if (c.crown && !crownSight(bot, feet, c)) continue
       best = p
@@ -7068,7 +7071,10 @@ function repairApproach(bot, ctx, st, c, now) {
       const stationary = walk.from.distanceTo(bp) < 1
       // Adjacent scaffold cells share a stance. Give another stair a turn
       // even when the next target has no strikes of its own.
-      if (walk.spiral) ctx.castleStairHold = { project: st, to: walk.to, until: now + 3 * BACKOFF_BASE_MS }
+      if (walk.spiral || (blueprint.isLighthouse(st.blueprintVersion) && upkeepKind(st, c) === 'litter')) {
+        ctx.castleLandingHolds = (ctx.castleLandingHolds || []).filter(h => h.until > now && h.project === st)
+        ctx.castleLandingHolds.push({ project: st, to: walk.to, until: now + 3 * BACKOFF_BASE_MS })
+      }
       if (stationary && !walk.spiral) ctx.castleRepairYieldUntil = now + BACKOFF_BASE_MS
       blockCell(ctx, st, c, stationary ? 'stance' : 'unreachable', now)
       return true
@@ -7078,7 +7084,7 @@ function repairApproach(bot, ctx, st, c, now) {
   const fence = (c.kind === 'fence' || c.kind === 'gate') && openForPlace(bot, c) && findItem(bot, c.kind, ctx)
   const entry = !wet && repairEntry(bot, ctx, st, bp, c, now)
   if (!c.sweepStand && !entry && !wet && !fence && !c.lining && !c.crown && !(failed && ctx.castleGoalIdx === c.idx && upkeepKind(st, c))) return false
-  const to = entry ? entry.to : wet ? repairShore(bot, st, bp, failedWalk, now) : c.sweepStand || repairStand(bot, st, c, bp)
+  const to = entry ? entry.to : wet ? repairShore(bot, st, bp, failedWalk, now) : c.sweepStand || repairStand(bot, st, c, bp, ctx, now)
   if (!to) {
     if (!wet && !entry) return false
     if (owns && pf.goal) pf.setGoal(null)
@@ -7791,6 +7797,7 @@ module.exports.requeueRetired = requeueRetired
 module.exports.clearRepairYield = clearRepairYield
 module.exports.upkeepStats = upkeepStats
 module.exports.stepMove = stepMove
+module.exports.repairApproach = repairApproach
 module.exports.peek = peek // test seam: the arbiter's next cell (castle-scale resume)
 module.exports.castleBuilderBatch = castleBuilderBatch
 module.exports.pick = pick

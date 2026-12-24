@@ -535,7 +535,7 @@ it('a complete lighthouse uses a visible stair stance before trying a floating p
   assert.equal(pick().idx, target.idx)
   assert.deepEqual(pick().sweepStand, p)
   const now = Date.now()
-  const ctx = { castleStairHold: { project: st, to: p.clone(), until: now + 90000 } }
+  const ctx = { castleLandingHolds: [{ project: st, to: p.clone(), until: now + 90000 }] }
   const adjacent = { ...target, idx: target.idx + 2 }
   assert.equal(castle.nextLitter(st, [adjacent], now, bot, ctx).sweepStand, undefined)
   assert.deepEqual(castle.nextLitter(st, [adjacent], now + 90000, bot, ctx).sweepStand, p)
@@ -544,6 +544,28 @@ it('a complete lighthouse uses a visible stair stance before trying a floating p
   cells.delete(key(p.x, p.y + 1, p.z))
   bot.world.raycast = () => null
   assert.equal(pick().sweepStand, undefined)
+})
+
+it('a failed lighthouse platform walk changes the landing for adjacent litter', () => {
+  const st = own({ fleetProject: 20, blueprintVersion: blueprint.lighthouseVersion(24) })
+  const bot = worldBot(new Map([[key(105, 75, 205), 'dirt'], [key(106, 75, 205), 'diorite']]), new Vec3(101, 64, 205))
+  const read = bot.blockAt
+  bot.blockAt = p => ({ ...read(p), shapes: [[0, 0, 0, 1, 1, 1]] })
+  const ctx = { castle: st }
+  const now = Date.now()
+  function approach(x, time) {
+    const c = { x, y: 77, z: 206, kind: 'air', idx: 2100000 + x, sweepName: 'dirt' }
+    ctx.castleGoalIdx = c.idx
+    ctx.castleGoal = bot.pathfinder.goal ||= {}
+    ctx.lastPathStatus = 'noPath'
+    castle.repairApproach(bot, ctx, st, c, time)
+    return bot.pathfinder.goal?.x
+  }
+  assert.equal(approach(104, now), 105)
+  approach(104, now + 1000)
+  assert.equal(approach(105, now + 33000), 106)
+  approach(105, now + 34000)
+  assert.equal(approach(104, now + 92000), 105)
 })
 
 it('assigns the elevated lighthouse interior to one member even when others latch the same target', t => {
