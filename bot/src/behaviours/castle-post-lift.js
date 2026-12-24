@@ -47,33 +47,53 @@ function bank(bot, ctx, st, x, z, height) {
 
 // A second bot handles the outside from a dry, isolated column. Work
 // from one stance, with at least three matching targets per trip.
-function towerPosts(st, list, dirt) {
-  const groups = new Map()
-  for (const c of list) {
-    if (!c.sweepName || c.y < st.site.y + 6 || c.y > st.site.y + Math.min(8, dirt) + 4) continue
-    const id = [c.x, c.z, c.sweepName].join(',')
-    if (!groups.has(id)) groups.set(id, { c, name: c.sweepName, ys: new Set() })
-    groups.get(id).ys.add(c.y)
-  }
-  return [...groups.values()].filter(g => g.ys.size >= 3).sort((a, b) => b.ys.size - a.ys.size)
+function faceOf(base, pos) {
+  const x = base.x - pos.x, z = base.z - pos.z
+  return Math.abs(x) >= Math.abs(z) ? new Vec3(Math.sign(x), 0, 0) : new Vec3(0, 0, Math.sign(z))
+}
+
+function visible(bot, feet, pos, face) {
+  const eye = feet.offset(0, 1.62, 0)
+  const ray = pos.offset(0.5, 0.5, 0.5).plus(face.scaled(0.5)).minus(eye)
+  return ray.norm() <= 4.4 && pos.equals(bot.world.raycast(eye, ray.normalize(), 4.4)?.position || {})
 }
 
 function startTower(bot, ctx, st, visit, list, hooks) {
-  if (!plan.isLighthouse(st.blueprintVersion) || bot.time?.timeOfDay >= 9000 || bot.health < 16) return false
-  for (const post of towerPosts(st, list, hooks.dirt())) {
-    const { c } = post
-    const height = Math.max(...post.ys) - st.site.y - 4
-    for (const [dx, dz] of [[2, 0], [-2, 0], [0, 2], [0, -2]]) {
-      const base = new Vec3(c.x + dx, st.site.y, c.z + dz)
-      if (plan.inFootprint(st, base) || !['grass_block', 'dirt', 'cobblestone', 'stone'].includes(bot.blockAt(base.minus(up))?.name)) continue
-      if (plan.anyCastle(ctx, (other, own) => !own && plan.apronOf(other, base))) continue
-      let clear = true
-      for (let h = 0; h <= height + 2; h++) {
-        const q = base.offset(0, h, 0)
-        if (inHouseFootprint(ctx.home, q) || structureOwner(ctx, q, 'dirt') || bot.blockAt(q)?.name !== 'air') { clear = false; break }
-      }
-      if (clear && start(bot, ctx, st, visit, c, hooks, { base, post })) return true
+  if (!plan.isLighthouse(st.blueprintVersion) || bot.time?.timeOfDay >= 9000 || bot.health < 16 || !bot.world?.raycast) return false
+  const limit = Math.min(8, hooks.dirt())
+  const groups = new Map()
+  for (const c of list) {
+    if (!c.sweepName || c.y < st.site.y + 6 || c.y > st.site.y + limit + 4) continue
+    for (let x = -3; x <= 3; x++) for (let z = -3; z <= 3; z++) {
+      if (Math.max(Math.abs(x), Math.abs(z)) < 2 || x * x + z * z > 10) continue
+      const base = new Vec3(c.x + x, st.site.y, c.z + z)
+      const id = key(base)
+      if (!groups.has(id)) groups.set(id, { base, cells: [] })
+      groups.get(id).cells.push(c)
     }
+  }
+  for (const { base, cells } of [...groups.values()].sort((a, b) => b.cells.length - a.cells.length)) {
+    if (cells.length < 3) break
+    if (plan.inFootprint(st, base) || !['grass_block', 'dirt', 'cobblestone', 'stone'].includes(bot.blockAt(base.minus(up))?.name)) continue
+    if (plan.anyCastle(ctx, (other, own) => !own && plan.apronOf(other, base))) continue
+    let height = Math.max(...cells.map(c => c.y)) - base.y - 4
+    for (let h = 0; h <= height + 2; h++) {
+      const q = base.offset(0, h, 0)
+      if (inHouseFootprint(ctx.home, q) || structureOwner(ctx, q, 'dirt') || bot.blockAt(q)?.name !== 'air') {
+        height = h - 3
+        break
+      }
+    }
+    if (height < 2) continue
+    const feet = base.offset(0.5, height, 0.5)
+    const targets = new Map()
+    const seen = []
+    for (const c of cells) {
+      const pos = new Vec3(c.x, c.y, c.z)
+      targets.set(pos, c.sweepName)
+      if (visible(bot, feet, pos, faceOf(base, pos))) seen.push(c)
+    }
+    if (seen.length >= 3 && start(bot, ctx, st, visit, seen[0], hooks, { base, height, targets })) return true
   }
   return false
 }
@@ -81,16 +101,17 @@ function startTower(bot, ctx, st, visit, list, hooks) {
 function start(bot, ctx, st, visit, c, hooks, tower) {
   if (process.env.BOT_BODY !== 'baritone' || !bot.supportsGuardedDig || !bot._placedTrackInstalled ||
       !bot.world?.raycast || !bot.game?.dimension || !bot.entity?.onGround || bot.entity.isInWater || visit.liftSpent) return false
-  const post = tower?.post || visit.posts?.get(`${c.x},${c.z}`)
-  if (!post || !post.ys.size) return false
-  const height = Math.max(...post.ys) - st.site.y - 4
+  const post = visit.posts?.get(`${c.x},${c.z}`)
+  if (!tower && !post?.ys.size) return false
+  const height = tower?.height ?? Math.max(...post.ys) - st.site.y - 4
   if (height < 1 || height > (tower ? 8 : 6) || hooks.dirt() < height) return false
   const base = tower?.base || bank(bot, ctx, st, c.x, c.z, height)
   if (!base || clusterAt(ctx, base, Date.now()) || bot.time?.timeOfDay >= 11500) return false
   const dimension = bot.game.dimension
   const column = bot.world?.getColumnAt?.(base)
   const bottom = bot.blockAt(base.minus(up)).stateId
-  const targets = [...post.ys].map(y => new Vec3(c.x, y, c.z))
+  const targets = tower ? [...tower.targets.keys()] : [...post.ys].map(y => new Vec3(c.x, y, c.z))
+  const expected = pos => tower ? tower.targets.get(pos) : post.name
   const gen = stepGen(ctx)
   const owned = []
   const current = () => hooks.current() && bot.game.dimension === dimension && (!st.dimension || st.dimension === dimension) &&
@@ -115,7 +136,7 @@ function start(bot, ctx, st, visit, c, hooks, tower) {
     }
     return true
   }
-  if (!column || !Number.isInteger(bottom) || !safe() || !hooks.post(c, post.name)) return false
+  if (!column || !Number.isInteger(bottom) || !safe() || !hooks.post(c, tower ? c.sweepName : post.name)) return false
   visit.liftSpent = true
   let down = false, started = false, jumping = false, walk
   const since = Date.now()
@@ -139,7 +160,7 @@ function start(bot, ctx, st, visit, c, hooks, tower) {
     const below = bot.blockAt(p.minus(up))
     const before = hooks.dirt()
     const canPlace = () => live() && centered(bot, p) && bot.entity.position.y >= p.y + 1 &&
-      bot.heldItem?.name === 'dirt' && hooks.post(c, post.name) && safe()
+      bot.heldItem?.name === 'dirt' && hooks.post(c, tower ? c.sweepName : post.name) && safe()
     let receipt
     const placed = (old, next) => {
       if (old?.name === 'air' && next?.name === 'dirt' && next.position?.equals(p)) receipt = next.stateId
@@ -179,13 +200,11 @@ function start(bot, ctx, st, visit, c, hooks, tower) {
     // The sweep predicate is rechecked on every guard invocation.
     const clear = { ...ctx, castleClear: true }
     if (tower) clear.placedByBot = new Set([key(pos)])
-    const face = new Vec3((base.x - pos.x) / 2, 0, (base.z - pos.z) / 2)
+    const face = faceOf(base, pos)
     const canDig = () => {
-      if (!live() || !landed(bot, p) || !safe() || !hooks.post(pos, post.name) || access.protects(bot, st, pos) ||
+      if (!live() || !landed(bot, p) || !safe() || !hooks.post(pos, expected(pos)) || access.protects(bot, st, pos) ||
           cap.inspect(cap.read(bot, st), pos, b) || denyReason(bot, b, clear)) return false
-      const eye = bot.entity.position.offset(0, 1.62, 0)
-      const ray = pos.offset(0.5, 0.5, 0.5).plus(face.scaled(0.5)).minus(eye)
-      return ray.norm() <= 4.4 && pos.equals(bot.world.raycast(eye, ray.normalize(), 4.4)?.position || {})
+      return visible(bot, bot.entity.position, pos, face)
     }
     if (!canDig()) return false
     await bot.dig(b, undefined, face, canDig, { expectedStateId: b.stateId, dimension, consume: canDig })
@@ -221,7 +240,8 @@ function start(bot, ctx, st, visit, c, hooks, tower) {
     const p = base.offset(0, owned.length, 0)
     if (bot.pathfinder.isMoving() || !landed(bot, p)) return finish('displaced')
     const rising = !down && owned.length < height
-    const target = targets.filter(q => bot.blockAt(q)?.name === post.name)
+    const target = targets.filter(q => bot.blockAt(q)?.name === expected(q) &&
+      (!tower || rising || visible(bot, bot.entity.position, q, faceOf(base, q))))
       .sort((a, b) => Math.abs(a.y - p.y - 1) - Math.abs(b.y - p.y - 1))[0]
     if (!target) down = true
     if (down && !owned.length) return finish('ground')

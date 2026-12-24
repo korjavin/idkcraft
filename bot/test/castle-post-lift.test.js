@@ -177,17 +177,18 @@ for (const blind of [false, true]) test('exterior tower lift clears its own colu
   st.site = { x: 8, y: 65, z: -12 }
   const visit = {}, jobs = []
   const list = Array.from({ length: 7 }, (_, i) => ({ x: 10, y: 71 + i, z: 5, sweepName: 'cobblestone' }))
+  list.push({ x: 10, y: 74, z: 6, sweepName: 'diorite' }, { x: 10, y: 75, z: 6, sweepName: 'granite' })
   for (const c of list) blocks.set([c.x, c.y, c.z].join(','), c.sweepName)
   const hooks = {
     current: () => true,
-    post: p => bot.blockAt(p).name === 'cobblestone',
+    post: (p, name) => bot.blockAt(p).name === name,
     dirt: () => bot.inventory.items()[0].count - 8,
     flight: (kind, run) => jobs.push(run(() => true)),
     progress() {},
   }
-  if (blind) bot.world.raycast = () => null
   assert.ok(require('../src/behaviours/castle-post-lift').startTower(bot, ctx, st, visit, list, hooks))
   assert.equal(bot.pathfinder.goal.tidyWalk, true)
+  if (blind) bot.world.raycast = () => null
   const { x, y, z } = bot.pathfinder.goal
   bot.entity.position = new Vec3(x + 0.5, y, z + 0.5)
   for (let i = 0; i < 30 && visit.lift; i++) {
@@ -199,4 +200,5 @@ for (const blind of [false, true]) test('exterior tower lift clears its own colu
   assert.equal(actions.filter(a => a.startsWith('place')).length, 8)
   assert.equal([...blocks.values()].filter(n => n === 'dirt').length, 0)
   assert.equal([...blocks.values()].filter(n => n === 'cobblestone').length, blind ? 7 : 0)
+  assert.equal([...blocks.values()].filter(n => n === 'diorite' || n === 'granite').length, blind ? 2 : 0)
 })
