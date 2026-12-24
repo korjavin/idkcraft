@@ -5480,6 +5480,7 @@ function digCell(bot, ctx, st, c, now, approved = null) {
         if (!activeFlight(bot, ctx, st, token)) return false // superseded, not a blocker
         if (accessRecord.protects(bot, st, c, !!c.prep && c.prep !== 'fill')) return no('access-protects')
         if (nameAt(bot, c) !== name) return no('changed')
+        if (c.stair && (ctx.step !== 'castle' || stepGen(ctx) !== gen || !stairClear(bot, ctx, st, c))) return no('stair-changed')
         if (bank && !moatTop(bot, st, c)) return no('moat-face')
         if (done(bot, c)) return no('done')
         if (capPermit.inspect(capPermit.read(bot, st), c, blockAtXYZ(bot, c.x, c.y, c.z))) return no('cap-permit')
@@ -6299,7 +6300,7 @@ function upkeepRate(ctx, what, now = Date.now()) {
 }
 function upkeepLog(ctx, st, c, result) {
   const kind = upkeepKind(st, c)
-  if (kind) console.log(`castle upkeep kind=${kind} cell=${c.x},${c.y},${c.z} result=${result}${c.lining ? ` moat=${c.lining}` : ''}`)
+  if (kind) console.log(`castle upkeep kind=${kind} cell=${c.x},${c.y},${c.z} result=${result}${c.stair ? ' spiral' : ''}${c.lining ? ` moat=${c.lining}` : ''}`)
   if (kind) upkeepRate(ctx, result === 'ok' ? 'ok' : 'fail')
   if (kind === 'litter') access.done(ctx, c, result)
   if (kind && result === 'ok') ctx.progressMarks = (ctx.progressMarks || 0) + 1 // generic stall clock (task.js)
@@ -6972,6 +6973,43 @@ function repairApproach(bot, ctx, st, c, now) {
   return true
 }
 
+// A tall tower needs its spiral before the final litter sweep. Only clear
+// visible scaffold in the two headroom cells over a finished step. Keep
+// the normal fleet dig guards and recheck footing and sight after equip.
+function stairClear(bot, ctx, st, c) {
+  const feet = bodyPos(bot)
+  if (st.phase !== 'body' || !feet || !crownSight(bot, feet, c) ||
+      !done(bot, c.stair) || !SCAFFOLD_MATS.has(nameAt(bot, c)) ||
+      !AIR.has(nameAt(bot, { ...c, y: c.y + 1 })) ||
+      flat.threatenedSelf(bot, c.x, c.y, c.z) || flat.threatenedByPlayer(othersOnly(bot), c.x, c.y, c.z) ||
+      flat.cellOccupiedByMob(bot, c.x, c.y + 1, c.z)) return false
+  for (const [dx, dz] of SIDES4) {
+    const n = blockAtXYZ(bot, c.x + dx, c.y, c.z + dz)?.name
+    if (!n || /torch|button|sign|ladder|lever|tripwire|redstone|banner|vine|water|lava/.test(n)) return false
+  }
+  const { w, d } = blueprint.siteDimensions(st.rot | 0, st.blueprintVersion)
+  return isLitter(bot, ctx, st, c.x, c.y, c.z, w, d) && !accessRecord.protects(bot, st, c)
+}
+
+function spiralObstruction(bot, ctx, st, target, now) {
+  const feet = bodyPos(bot)
+  if (!st.fleetProject || st.phase !== 'body' || !blueprint.isLighthouse(st.blueprintVersion) ||
+      !feet || !target || target.y < feet.y + 6 || !bot.world?.raycast) return null
+  const { cells, at } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
+  const { d } = blueprint.siteDimensions(st.rot | 0, st.blueprintVersion)
+  const open = []
+  for (const stair of cells) {
+    if (stair.kind !== 'stairs' || Math.abs(stair.y - feet.y) > 5) continue
+    for (const y of [stair.y + 2, stair.y + 1]) {
+      if (at.has(`${stair.x},${y},${stair.z}`)) continue
+      const c = litterCell(st, d, stair.x, y, stair.z)
+      c.stair = stair
+      if (inReach(bot, c) && SCAFFOLD_MATS.has(nameAt(bot, c)) && stairClear(bot, ctx, st, c)) open.push(c)
+    }
+  }
+  return nextLitter(st, open, now, bot, ctx)
+}
+
 function work(bot, ctx, st, c, now, status) {
   if (c.lining && !liningOpen(bot, c)) return
   if (c.moatPost && manualActive(st, now) && !repairSupply.has(st)) {
@@ -7464,6 +7502,8 @@ function castle(bot, ctx, _target, _state, measure = readUntimed) {
       st.fleetCell = c.idx
     }
   }
+  const obstruction = spiralObstruction(bot, ctx, st, c, now)
+  if (obstruction) return work(bot, ctx, st, obstruction, now, 'clearing lighthouse stairs')
   work(bot, ctx, st, c, now, 'building')
 }
 
@@ -7615,6 +7655,7 @@ module.exports.pick = pick
 module.exports.placeCell = placeCell
 module.exports.digCell = digCell
 module.exports.upkeepDone = upkeepDone
+module.exports.spiralObstruction = spiralObstruction
 module.exports.isLitter = isLitter
 module.exports.litterRate = litterRate
 module.exports.upkeepLog = upkeepLog

@@ -408,3 +408,49 @@ describe('h0lo.74 lighthouse next to a castle', () => {
     assert.match(bot.chats[bot.chats.length - 1], /no lighthouse/)
   })
 })
+
+it('opens visible spiral headroom during a high fleet build and rechecks after equip', async t => {
+  const v = bp.lighthouseVersion(92)
+  const { at, cells } = bp.absPlan(SITE, 2, v)
+  const world = makeWorld(at)
+  const bot = mockBot(world)
+  const st = { fleetProject: 20, site: SITE, blueprintVersion: v, rot: 2, phase: 'body', blocked: {} }
+  const ctx = { step: 'castle', work: true, castle: st }
+  const stair = cells.find(c => c.kind === 'stairs' && c.y === 80)
+  const { x, y, z } = stair
+  const p = new Vec3(x, y + 2, z)
+  bot.entity.position = p.offset(2.5, -1, 0.5)
+  bot.world.raycast = () => ({ position: p })
+  world.set(x, y, z, 'oak_stairs')
+  const select = () => castle.spiralObstruction(bot, ctx, st, { y: 116 }, Date.now())
+  for (const name of ['chest', 'oak_planks', 'water', 'oak_wall_sign']) {
+    world.set(x, y + 2, z, name)
+    assert.equal(select(), null)
+  }
+  world.set(x, y + 2, z, 'diorite')
+  const c = select()
+  assert.ok(c)
+  assert.equal(c.kind, 'air')
+  assert.equal(c.y, y + 2)
+  assert.equal(castle.spiralObstruction(bot, ctx, st, { y: 82 }, Date.now()), null)
+  world.set(x, y + 3, z, 'chest')
+  assert.equal(select(), null)
+  world.set(x, y + 3, z, 'air')
+  bot.world.raycast = () => null
+  assert.equal(select(), null)
+  bot.world.raycast = () => ({ position: p })
+  t.mock.method(require('../src/fleet-castle'), 'isCurrent', () => true)
+  let attempts = 0
+  bot.dig = async (b, _, face, canDig) => {
+    attempts++
+    assert.ok(canDig())
+    world.set(x, y, z, 'air')
+    assert.equal(canDig(), false)
+    world.set(x, y, z, 'oak_stairs')
+    bot.entity.position = p.offset(0.5, 1, 0.5)
+    assert.equal(canDig(), false)
+  }
+  castle.digCell(bot, ctx, st, c, Date.now())
+  await settle()
+  assert.equal(attempts, 1)
+})
