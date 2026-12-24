@@ -1675,15 +1675,28 @@ function fleetBedroom(bot, ctx, home, st, a, bed) {
   if (st.bedWait == null) st.bedWait = slot * 4
   // Space departures from the hall, never queue on the steps or in
   // the entrance. A member without a bed also waits off the main lane.
-  if ((!bed && !carried) || (bp.y <= home.site.y + 0.2 && st.bedWait-- > 0)) {
+  // A monster on the roof can block every upstairs bed without
+  // threatening the entrance. Wait off the stairs until the box clears.
+  const blocked = bed && bp.y <= home.site.y + 0.2 && monsterBlocksBed(bot, a.head)
+  if (blocked) {
+    st.bedWalkStart = null
+    st.bedWait = slot * 4
+  }
+  if (blocked || (!bed && !carried) || (bp.y <= home.site.y + 0.2 && st.bedWait-- > 0)) {
     if (bp.y > home.site.y + 0.2) return false
     const inn = insidePos(home)
     const [dx, dz] = BED_DIRS[facingOf(home)]
     const lane = [1, -1, 2, -2][slot % 4]
     const wait = inn.offset(dz * lane - dx * 2, 0, -dx * lane - dz * 2)
-    if (Math.floor(bp.x) === wait.x && Math.floor(bp.z) === wait.z) return !!(bed || carried)
+    if (Math.floor(bp.x) === wait.x && Math.floor(bp.z) === wait.z) {
+      if (blocked) holdStill(bot, ctx)
+      return !!(bed || carried)
+    }
     const { blockNameAt } = require('./bedfacts')
-    if (!AIR_CELLS.has(blockNameAt(bot, wait)) || !AIR_CELLS.has(blockNameAt(bot, wait.offset(0, 1, 0)))) return false
+    if (!AIR_CELLS.has(blockNameAt(bot, wait)) || !AIR_CELLS.has(blockNameAt(bot, wait.offset(0, 1, 0)))) {
+      if (blocked) holdStill(bot, ctx)
+      return blocked
+    }
     setGoal(bot, ctx, 'stay-hall', new goals.GoalBlock(wait.x, wait.y, wait.z))
     return true
   }
@@ -1725,7 +1738,10 @@ function sleepTick(bot, ctx, home, st) {
     // stair. Ignore only mobs too far below to reach the upstairs sleep
     // radius. Keep the full veto upstairs and for all other homes.
     const climbing = fleetRoom(home) && botPos(bot)?.y < home.site.y + 3
-    if (hostileNear(bot, climbing ? home.site.y - 4 : undefined)) return false
+    if (hostileNear(bot, climbing ? home.site.y - 4 : undefined)) {
+      st.bedWalkStart = null
+      return false
+    }
     if (bot.isSleeping) return true
     if (ctx.sleepInFlight) {
       // Round 3 (a): the click is mid-handshake — watch the box while it
@@ -1844,6 +1860,7 @@ function stay(bot, ctx, target, state) {
   // outside with fight suppressed: only the walk-out phases may run while
   // not inside (revmux 01-review loop+goal-4).
   if (!isInside(bot, home) && st.phase !== 'exit' && st.phase !== 'close') {
+    st.phase = 'failed'
     stepFailed(ctx, 'not-inside')
     ctx.inShelter = false
     return

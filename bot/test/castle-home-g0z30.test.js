@@ -382,3 +382,32 @@ it('a cave enderman cannot strand residents on the stairs, but a hall threat sto
   homeMod.stay(bot, ctx)
   assert.deepEqual(xyz(bot.calls.goals.at(-1)), xyz(a.stage))
 })
+
+it('waits off the staircase during a roof threat and discards a failed stay on return', () => {
+  const st = { site: { ...SITE }, rot: 2, blueprintVersion: 3, phase: 'complete' }
+  const world = castleWorld(st)
+  const home = { ...residence.castleHome(st), memberIndex: 0 }
+  const a = beds.cellsOf(home).a
+  for (const p of [a.foot, a.head]) world.cells.set(k3(p.x, p.y, p.z), 'white_bed')
+  const inn = residence.CASTLE.entrance(home).inside.offset(0.5, 0, 0.5)
+  const bot = mockBot(world, inn, [])
+  const ctx = { home, castle: st }
+  bot.time.timeOfDay = 18000
+  bot.entities[1] = { name: 'enderman', position: a.head.offset(0, 4, 0) }
+  homeMod.stay(bot, ctx)
+  for (let i = 0; i < 10; i++) homeMod.stay(bot, ctx)
+  assert.equal(bot.calls.goals.length, 1)
+  assert.equal(bot.calls.goals.at(-1).y, SITE.y)
+  assert.equal(bot.calls.sleeps.length, 0)
+  delete bot.entities[1]
+  homeMod.stay(bot, ctx)
+  assert.deepEqual(xyz(bot.calls.goals.at(-1)), xyz(a.stage))
+  ctx.stay.bedWalkStart = Date.now() - 60000
+  bot.entity.position = inn.offset(100, 0, 0)
+  homeMod.stay(bot, ctx)
+  assert.equal(ctx.stay.phase, 'failed')
+  bot.entity.position = inn
+  ctx.lastGoalKey = null
+  homeMod.stay(bot, ctx)
+  assert.deepEqual(xyz(bot.entity.position.floored()), xyz(a.stage))
+})
