@@ -1345,7 +1345,13 @@ function dayReturn(bot, ctx, facts) {
   if (bot.time?.timeOfDay >= 10800 && distance > require('./behaviours/retreat').HOME_WALK_RANGE) return 'early-dusk'
   // The castle site is a corner. Crossing the gate can already put it
   // 32 blocks away, retriggering a long-distance retreat on every exit.
-  if (facts.health >= 12 && home.kind === 'castle' && home.door && Math.hypot(bp.x - home.door.x, bp.z - home.door.z) < 32) return null
+  // Only exempt the gate approach. Walks along the fence still need retreat.
+  if (facts.health >= 12 && home.kind === 'castle' && home.door) {
+    const dx = bp.x - home.door.x
+    const dz = bp.z - home.door.z
+    const lateral = home.rot % 2 ? dz : dx
+    if (Math.abs(lateral) < 4 && Math.hypot(dx, dz) < 10) return null
+  }
   if (distance >= 32 && threatNear(bot, 16, facts.health < 12 ? 1 : 2, ctx)) return 'hostiles'
   return null
 }
