@@ -329,6 +329,8 @@ function walkTo(bot, ctx, f, leg, p, range, goalRange) {
   const gr = goalRange || WALK_RANGE
   const gk = `${leg}:${gr}:${cell.x},${cell.y},${cell.z}`
   if (Math.hypot(cell.x + 0.5 - bp.x, cell.y - bp.y, cell.z + 0.5 - bp.z) <= (range || REACH)) {
+    // Reach can precede path arrival. A late noPath would abort the replant settle ticks.
+    if (leg === 'farm-harvest' && ctx?.lastGoalKey === gk) clearGoal(bot, ctx)
     f.walkKey = null
     return false
   }
