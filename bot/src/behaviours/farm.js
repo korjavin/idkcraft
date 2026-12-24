@@ -669,6 +669,7 @@ async function run(bot, ctx) {
           await bot.dig(b)
           // Settle tick for the drops, then replant the soil below (the
           // wheat cell itself is air after the dig).
+          if (seed && !f.ordered && process.env.BOT_BODY === 'baritone') f.replantUntil = Date.now() + 5000
           if (seed) f.replant = { x: w.x, y: w.y - 1, z: w.z, ticks: 2, seed }
           f.harvested = (f.harvested | 0) + 1
           if (ctx.farmBuild && ctx.farmBuild.built) ctx.farmBuild.harvested = (ctx.farmBuild.harvested | 0) + 1 // qphv.2 crop line

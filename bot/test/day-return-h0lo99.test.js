@@ -343,3 +343,13 @@ for (const mode of ['owned', 'replaced', 'stale', 'exposed', 'mining', 'hurt']) 
     assert.equal(result.action === 'gohome', mode !== 'owned')
   })
 }
+
+test('daytime work selection gives a fresh autonomous replant a bounded turn', async t => {
+  const { bot, ctx } = fixture(t)
+  ctx.step = 'farm'
+  ctx.farm = { replant: { ticks: 1 }, replantUntil: Date.now() + 5000 }
+  ctx.taskPlanStep = 'beds'
+  assert.equal((await goal.decide(bot, ctx)).action, 'farm')
+  ctx.farm.replantUntil = Date.now() - 1
+  assert.equal((await goal.decide(bot, ctx)).action, 'beds')
+})
