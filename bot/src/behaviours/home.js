@@ -1656,6 +1656,67 @@ function sleepInBed(bot, ctx, home, st, bed, head, open, chatLine) {
   return true
 }
 
+function craftNightBed(bot, ctx, home) {
+  const target = craftableBed(bot, home)
+  if (!target) return false
+  let res = null
+  try { res = require('./craftany')(bot, ctx, target, 1) } catch (_) { return false }
+  return res === 'running' || !!res?.done
+}
+
+// The two beds in each room share an aisle. Walk to the individual
+// staging tile instead, including before trying to place a carried bed.
+function fleetBedroom(bot, ctx, home, st, a, bed) {
+  const bp = botPos(bot)
+  if (!bp) return false
+  const carried = !bed && nightBedItem(bot, a, st)
+  if (!bed && !carried && !require('./beds').findBedItem(bot, null) && craftNightBed(bot, ctx, home)) return true
+  const slot = home.memberIndex
+  if (st.bedWait == null) st.bedWait = slot * 4
+  // Space departures from the hall, never queue on the steps or in
+  // the entrance. A member without a bed also waits off the main lane.
+  if ((!bed && !carried) || (bp.y <= home.site.y + 0.2 && st.bedWait-- > 0)) {
+    if (bp.y > home.site.y + 0.2) return false
+    const inn = insidePos(home)
+    const [dx, dz] = BED_DIRS[facingOf(home)]
+    const lane = [1, -1, 2, -2][slot % 4]
+    const wait = inn.offset(dz * lane - dx * 2, 0, -dx * lane - dz * 2)
+    if (Math.floor(bp.x) === wait.x && Math.floor(bp.z) === wait.z) return !!(bed || carried)
+    const { blockNameAt } = require('./bedfacts')
+    if (!AIR_CELLS.has(blockNameAt(bot, wait)) || !AIR_CELLS.has(blockNameAt(bot, wait.offset(0, 1, 0)))) return false
+    setGoal(bot, ctx, 'stay-hall', new goals.GoalBlock(wait.x, wait.y, wait.z))
+    return true
+  }
+  const p = a.stage
+  if (Math.floor(bp.x) !== p.x || Math.floor(bp.z) !== p.z || Math.abs(bp.y - p.y) > 0.25) {
+    if (st.bedWalkStart == null) st.bedWalkStart = Date.now()
+    if (Date.now() - st.bedWalkStart >= 45000) {
+      st.sleepGiveUp = true
+      sleepGiveUpSay(bot, st, 'bedroom route blocked')
+      return false
+    }
+    const key = 'stay-bedroom'
+    if (ctx.lastGoalKey === key && !bot.pathfinder?.isMoving?.() && ++st.bedStill >= 5) {
+      ctx.lastGoalKey = null
+      st.bedStill = 0
+    }
+    if (ctx.lastGoalKey !== key) st.bedStill = 0
+    setGoal(bot, ctx, key, new goals.GoalBlock(p.x, p.y, p.z))
+    return true
+  }
+  st.bedWalkStart = null
+  if (carried) {
+    layNightBed(bot, ctx, home, a, st, carried)
+    return true
+  }
+  return false
+}
+
+function fleetRoom(home) {
+  return home.kind === 'castle' && Number.isInteger(home.memberIndex) && home.memberIndex >= 0 &&
+    home.memberIndex < 4 && residence.CASTLE.beds(home).length === 4
+}
+
 function sleepTick(bot, ctx, home, st) {
   try {
     if (!home || !home.site) return false
@@ -1690,6 +1751,11 @@ function sleepTick(bot, ctx, home, st) {
     if (cells && cells.a) {
       let bed = null
       try { bed = require('./beds').bedroomBed(bot, home, 'a') } catch (_) { bed = null }
+      if (fleetRoom(home)) {
+        if (badBed(st, cells.a.foot)) return false
+        if (fleetBedroom(bot, ctx, home, st, cells.a, bed)) return true
+        if (!bed || st.sleepGiveUp) return false
+      }
       if (bed && !badBed(st, cells.a.foot)) {
         try { home.bedA = new Vec3(cells.a.foot.x, cells.a.foot.y, cells.a.foot.z) } catch (_) { /* claim best-effort */ }
         return unblockBed(bot, ctx, home, cells.a.foot, cells.a.head) || sleepInBed(bot, ctx, home, st, bed, cells.a.head, cells.a.sleep, 'sleeping in my bed')
@@ -1720,14 +1786,7 @@ function sleepTick(bot, ctx, home, st) {
       }
       // Craftable from the pack (planks + wool on hand, table in reach):
       // craft, then place and sleep on the next ticks.
-      const target = item ? null : craftableBed(bot, home)
-      if (target) {
-        let res = null
-        try { res = require('./craftany')(bot, ctx, target, 1) } catch (_) { res = null }
-        if (res === 'running') return true
-        if (res && res.done) return true // recount next tick: the pack now covers it
-        // Craft refused (no recipe): honest skip below.
-      }
+      if (!item && craftNightBed(bot, ctx, home)) return true
     }
     // Every bed tried was out of reach: hold tonight, say so.
     if (st.badBeds && st.badBeds.size) {
@@ -1827,6 +1886,10 @@ function stay(bot, ctx, target, state) {
       })()
     }
     return
+  }
+  if (st.phase === 'hold' && fleetRoom(home) && botPos(bot)?.y > inn.y + 1) {
+    st.downWait ??= home.memberIndex * 4
+    if (st.downWait-- > 0) { holdStill(bot, ctx); return }
   }
   if (st.phase === 'hold') st.phase = farFromInside(bot, inn) ? 'down' : 'open'
   if (st.phase === 'down') {

@@ -306,3 +306,59 @@ it('6fue: parked adopted fleet members furnish separate beds, sleep there and us
   }
   assert.equal(claimed.size, 4)
 }))
+
+it('stages four castle residents separately before placing or using beds and descending', async () => {
+  const st = { site: { ...SITE }, rot: 2, blueprintVersion: 3, phase: 'complete' }
+  const world = castleWorld(st)
+  const crew = [0, 1, 2, 3].map(memberIndex => {
+    const home = { ...residence.castleHome(st), memberIndex }
+    const a = beds.cellsOf(home).a
+    const bot = mockBot(world, residence.CASTLE.entrance(home).inside.offset(0.5, 0, 0.5), [{ name: 'white_bed', count: 1 }])
+    bot.time.timeOfDay = 18000
+    if (memberIndex < 2) for (const p of [a.foot, a.head]) world.cells.set(k3(p.x, p.y, p.z), 'white_bed')
+    return { bot, ctx: { home, castle: st }, a }
+  })
+  for (let tick = 0; tick <= 12; tick++) {
+    for (const { bot, ctx, a } of crew) {
+      homeMod.stay(bot, ctx)
+      if (tick <= ctx.home.memberIndex * 4) assert.equal(bot.calls.places.length, 0)
+      if (tick === ctx.home.memberIndex * 4) assert.deepEqual(xyz(bot.calls.goals.at(-1)), xyz(a.stage))
+    }
+    await settle()
+  }
+  await settle(550)
+  for (const { bot, ctx, a } of crew) {
+    homeMod.stay(bot, ctx)
+    await settle(550)
+    homeMod.stay(bot, ctx)
+    await settle()
+    assert.equal(bot.calls.places.length, ctx.home.memberIndex < 2 ? 0 : 1)
+    assert.deepEqual(xyz(bot.calls.sleeps[0]), xyz(a.foot))
+    bot.isSleeping = false
+    bot.time.timeOfDay = 1000
+    const count = bot.calls.goals.length
+    for (let i = 0; i < ctx.home.memberIndex * 4; i++) homeMod.stay(bot, ctx)
+    assert.equal(bot.calls.goals.length, count)
+    homeMod.stay(bot, ctx)
+    assert.equal(bot.calls.goals.length, count + 1)
+  }
+})
+
+it('a castle resident missing bedding leaves the stair and other beds free', () => {
+  const st = { site: { ...SITE }, rot: 2, blueprintVersion: 3, phase: 'complete' }
+  const world = castleWorld(st)
+  const home = { ...residence.castleHome(st), memberIndex: 3 }
+  const inn = residence.CASTLE.entrance(home).inside
+  const bot = mockBot(world, inn.offset(0.5, 0, 0.5), [])
+  bot.time.timeOfDay = 18000
+  const peer = residence.CASTLE.beds(home)[1]
+  for (const p of [peer.foot, peer.head]) world.cells.set(k3(p.x, p.y, p.z), 'white_bed')
+  bot.registry = { blocksByName: { white_bed: { id: 1 } } }
+  bot.findBlocks = () => [peer.foot]
+  const ctx = { home, castle: st }
+  for (let i = 0; i < 16; i++) homeMod.stay(bot, ctx)
+  assert.equal(bot.calls.goals[0].y, inn.y)
+  assert.notEqual(bot.calls.goals[0].x, inn.x)
+  assert.equal(bot.calls.sleeps.length, 0)
+  assert.equal(bot.calls.places.length, 0)
+})
