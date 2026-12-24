@@ -236,7 +236,7 @@ it('a stalled bread walk without noPath uses the same one table retry', async ()
   assert.ok(!ctx.foodBreadRetryAt && !ctx.foodRecoveryRetryAt)
 })
 
-for (const variant of ['alternate', 'only', 'expired', 'foreign']) it('interrupted bread walk: ' + variant, t => {
+for (const variant of ['alternate', 'flee', 'only', 'expired', 'foreign']) it('interrupted bread walk: ' + variant, t => {
   const { bot, ctx } = breadWalk()
   bot._inv = [{ name: 'wheat', count: 20 }]
   bot.food = 7
@@ -250,7 +250,9 @@ for (const variant of ['alternate', 'only', 'expired', 'foreign']) it('interrupt
   for (let i = 0; i < 2; i++) {
     const goal = bot.pathfinder.goal
     assert.equal(goal.x, ctx.claimedTable.x)
-    fr.invalidate(ctx, true, variant === 'foreign' && i ? { ...goal } : goal)
+    const beforeKey = ctx.lastGoalKey
+    if (variant === 'flee') ctx.lastGoalKey = 'flee:42'
+    fr.invalidate(ctx, true, variant === 'foreign' && i ? { ...goal } : goal, beforeKey)
     fr.invalidate(ctx, true, goal) // a later combat tick is not a second interrupted walk
     ctx.lastGoalKey = ''
     if (variant === 'expired' && i) {
@@ -259,6 +261,6 @@ for (const variant of ['alternate', 'only', 'expired', 'foreign']) it('interrupt
     }
     fr.run(bot, ctx)
   }
-  assert.equal(bot.pathfinder.goal.x, variant === 'alternate' ? alternate.x : ctx.claimedTable.x)
+  assert.equal(bot.pathfinder.goal.x, ['alternate', 'flee'].includes(variant) ? alternate.x : ctx.claimedTable.x)
   assert.ok(!ctx.foodBreadRetryAt && !ctx.foodRecoveryRetryAt && !ctx.equipTableUnreachable)
 })

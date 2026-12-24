@@ -319,7 +319,7 @@ function available(bot, ctx, facts) {
 
 // safety = preempted by a fight/retreat/flee: not the source's fault, no strike
 // (prod 2026-11-20: every retreat tick struck a bread run, strikes=11, 15 min idle).
-function invalidate(ctx, safety = false, interruptedGoal = null) {
+function invalidate(ctx, safety = false, interruptedGoal = null, interruptedKey = ctx?.lastGoalKey) {
   const r = ctx?.foodRecovery
   if (!r) return
   const key = safety && interruptedGoal && process.env.BOT_BODY === 'baritone' && activeChestKey(ctx, interruptedGoal)
@@ -335,7 +335,7 @@ function invalidate(ctx, safety = false, interruptedGoal = null) {
   // last interrupted bench, without charging the hunger or gear cooldown.
   const tableKey = interruptedGoal && ctx.craftany?.foodTableKey?.(interruptedGoal)
   if (safety && tableKey && process.env.BOT_BODY === 'baritone' && r.valid && r.phase === 'bread' &&
-      !ctx.gearInFlight && ctx.lastGoalKey === 'craftany-table:' + tableKey) {
+      !ctx.gearInFlight && interruptedKey === 'craftany-table:' + tableKey) {
     const prior = ctx.foodTableDanger
     const now = Date.now()
     const repeated = prior?.key === tableKey && prior.until > now
