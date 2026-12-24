@@ -277,3 +277,56 @@ test('tidy recognizes a lone log separated by air from matching wild leaves and 
   put(far, 'oak_leaves', { persistent: true, distance: 4 })
   assert.equal(trees.safe(bot, {}, log, bounds), false)
 })
+
+test('tidy clears a detached fork before its leafy ends and keeps level beams and attached builds', () => {
+  for (const slope of [0, 1]) {
+    const { bot, put, survey, safe } = world()
+    put(log, 'air')
+    put(leaf, 'air')
+    const joint = new Vec3(0, 70, 21)
+    const left = joint.offset(-1, 0, 0)
+    const right = joint.offset(1, slope, 0)
+    put(joint, 'oak_log', { axis: 'x' })
+    for (const p of [left, right, right.offset(0, 1, 0)]) {
+      put(p, 'oak_log', { axis: 'y' })
+      put(p.offset(0, 0, 1), 'oak_leaves', wild(1))
+    }
+    const order = survey()
+    if (!slope) {
+      assert.deepEqual(order, [])
+      assert.equal(safe(joint), false)
+      continue
+    }
+    assert.equal(order.length, 4)
+    assert.ok(order[0].equals(joint))
+    assert.equal(safe(left), false)
+    const marker = joint.offset(0, -1, 0)
+    put(marker, 'oak_planks')
+    assert.equal(safe(joint), false)
+    put(marker, 'air')
+    for (const p of order) {
+      assert.ok(safe(p), String(p))
+      put(p, 'air')
+    }
+    assert.equal(bot.blockAt(joint).name, 'air')
+  }
+})
+
+test('a level cherry joint needs two rising, independently leaf-supported tips', () => {
+  const { put, survey, safe } = world()
+  put(log, 'air')
+  put(leaf, 'air')
+  const joint = new Vec3(0, 70, 21)
+  put(joint, 'cherry_log', { axis: 'x' })
+  for (const x of [-1, 1]) {
+    const end = joint.offset(x, 0, 0)
+    put(end, 'cherry_log', { axis: 'x' })
+    put(end.offset(0, 1, 0), 'cherry_log', { axis: 'y' })
+    put(end.offset(0, 1, 1), 'cherry_leaves', wild(1))
+    put(end.offset(0, 0, 1), 'cherry_leaves', wild(1))
+  }
+  assert.equal(survey().length, 5)
+  assert.ok(safe(joint))
+  put(joint.offset(1, 1, 1), 'air')
+  assert.equal(safe(joint), false)
+})

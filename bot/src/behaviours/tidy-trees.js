@@ -133,8 +133,7 @@ function crown(bot, ctx, start, area, seen, cutting, branch = false) {
   }
 
   // Even a single wild leaf can attest its sole supporting log, but
-  // proximity alone cannot. Bare wood must be part of a vertical trunk,
-  // never a beam reaching sideways from an otherwise valid remnant.
+  // proximity alone cannot. Check vertical trunks and forks separately.
   const cuts = logs.filter(p => faces.some(d => {
     const q = p.plus(d)
     return leaves.get(key(q)) === 1 && bot.blockAt(q).name === bot.blockAt(p).name.replace(/_log$/, '_leaves')
@@ -144,6 +143,12 @@ function crown(bot, ctx, start, area, seen, cutting, branch = false) {
   const supported = new Set(cuts.map(key))
   if (logs.some(p => !inside(area, p) && !supported.has(key(p)))) return []
   const wood = new Map(logs.map(p => [key(p), p]))
+  const witnessed = new Set(supported)
+  const speciesCount = new Map()
+  for (const p of cuts) {
+    const name = bot.blockAt(p).name
+    speciesCount.set(name, (speciesCount.get(name) || 0) + 1)
+  }
   for (const p of cuts) {
     for (const dy of [-1, 1]) {
       const k = key(p.offset(0, dy, 0))
@@ -156,6 +161,42 @@ function crown(bot, ctx, start, area, seen, cutting, branch = false) {
       }
     }
   }
+  // Branch joints can lack their own leaf when the canopy forks. Require
+  // same-species leaf-backed wood on opposite sides, with a rise on at
+  // least one side. A level row or a projecting beam is not a fork.
+  const joints = []
+  for (const p of logs) {
+    if (supported.has(key(p))) continue
+    const name = bot.blockAt(p).name
+    if ((speciesCount.get(name) || 0) < 3) continue
+    const near = neighbors.filter(d => {
+      const q = p.plus(d)
+      return supported.has(key(q)) && bot.blockAt(q).name === name
+    })
+    const rises = d => {
+      if (d.y !== 1 || (!d.x && !d.z)) return false
+      const base = p.offset(d.x, 0, d.z)
+      if (!wood.has(key(base))) return true
+      // Cherry forks also rise from both ends of a short horizontal joint.
+      // Both tips must carry their own matching natural leaves.
+      const opposite = p.offset(-d.x, 1, -d.z)
+      if (name === 'cherry_log' && [p.plus(d), opposite].every(q => witnessed.has(key(q)) &&
+          bot.blockAt(q).name === name && bot.blockAt(q).getProperties?.()?.axis === 'y')) return true
+      // A trunk can continue through the joint. Require upright wood
+      // both above and below, never just a post on top of a level beam.
+      return [-1, 0, 1].every(dy => {
+        const q = base.offset(0, dy, 0)
+        return supported.has(key(q)) && bot.blockAt(q).name === name && bot.blockAt(q).getProperties?.()?.axis === 'y'
+      })
+    }
+    const fork = near.some(d => rises(d) && near.some(e =>
+      e.x === -d.x && e.z === -d.z && e.y >= 0 &&
+      (witnessed.has(key(p.plus(d))) || witnessed.has(key(p.plus(e))))))
+    if (!fork) continue
+    if (cutting && near.some(d => p.plus(d).equals(cutting))) return []
+    joints.push(p)
+  }
+  for (const p of joints) { supported.add(key(p)); cuts.push(p) }
   // Leave the evidence until last. Re-read distances after each cut.
   // An isolated bare log can touch the crown diagonally. Preserve it,
   // but do not let it veto the separate, leaf-supported trunk.
