@@ -206,6 +206,26 @@ describe('farm predicates', () => {
 })
 
 describe('farm legs', () => {
+  it('fetches seed before opening a fully ripe plot', async t => {
+    const body = process.env.BOT_BODY
+    process.env.BOT_BODY = 'baritone'
+    t.after(() => { if (body === undefined) delete process.env.BOT_BODY; else process.env.BOT_BODY = body })
+    const bot = mockBot({ cells: { '1,64,0': { name: 'wheat', props: { age: 7 } }, '1,63,0': 'farmland', '2,64,0': 'chest' } })
+    const ctx = ctxOf()
+    ctx.chests = [{ x: 2, y: 64, z: 0, at: Date.now(), contents: { wheat_seeds: 16 } }]
+    bot.openChest = async () => ({
+      containerItems: () => [{ name: 'wheat_seeds', count: 16, type: 11 }],
+      withdraw: async (type, meta, count) => bot.inv.push({ name: 'wheat_seeds', count }),
+      close: async () => {},
+    })
+    assert.equal(farm.farmFeasible(DAY, bot, ctx), true)
+    await farm(bot, ctx)
+    assert.deepEqual(bot.ops.dig, [])
+    await new Promise(resolve => setImmediate(resolve))
+    await farm(bot, ctx)
+    assert.deepEqual(bot.ops.dig, ['wheat'])
+  })
+
   it('plants bare soil using an unrecorded chest without grass nearby', async () => {
     const bot = mockBot({ cells: { '1,64,0': 'farmland', '2,64,0': 'chest' } })
     const ctx = ctxOf()
@@ -320,6 +340,28 @@ describe('farm legs', () => {
       await farm(bot, ctx)
     }
     assert.equal(bot.world.get('7,64,0').props?.age, 0)
+  })
+
+  it('waits for restock before digging a neighbour when the first replant uses the last seed', async t => {
+    const body = process.env.BOT_BODY
+    process.env.BOT_BODY = 'baritone'
+    t.after(() => { if (body === undefined) delete process.env.BOT_BODY; else process.env.BOT_BODY = body })
+    const ripe = { name: 'wheat', props: { age: 7 } }
+    const bot = mockBot({
+      cells: { '1,64,0': ripe, '1,63,0': 'farmland', '2,64,0': ripe, '2,63,0': 'farmland' },
+      items: [{ name: 'wheat_seeds', count: 1 }],
+    })
+    const ctx = ctxOf()
+    for (let i = 0; i < 10 && ctx.stepStatus === 'running'; i++) {
+      await farm(bot, ctx)
+      if (bot.ops.use.length) bot.inv = []
+    }
+    assert.equal(bot.world.get('1,64,0').props.age, 0)
+    assert.deepEqual(bot.ops.dig, ['wheat'])
+    assert.equal(bot.world.get('2,64,0'), ripe)
+    bot.inv = [{ name: 'wheat_seeds', count: 1 }]
+    await farm(bot, ctxOf())
+    assert.deepEqual(bot.ops.dig, ['wheat', 'wheat'])
   })
 
   it('autonomous harvest restores the first crop before digging its neighbour', async () => {
