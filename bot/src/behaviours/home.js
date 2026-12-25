@@ -610,6 +610,36 @@ function nightHome(bot, ctx) {
   return residence.nightHome(ctx, botPos(bot))
 }
 
+// Click the exposed face of the far landing from the doorway. One attempt
+// per return keeps the pathfinder fallback available if the click misses.
+function patchThreshold(bot, ctx, st, inn, beyond) {
+  if (st.patching) return true
+  if (st.patchTried || st.enterPath || typeof bot.placeBlock !== 'function') return false
+  const floor = inn.offset(0, -1, 0)
+  const ref = terrain.at(bot, beyond.offset(0, -1, 0))
+  if (!ref?.position || ref.boundingBox !== 'block') return false
+  const items = bot.inventory.items()
+  const item = items.find(i => i.name === ref.name && castleData.isStone(i.name)) ||
+    items.find(i => castleData.isStone(i.name)) || items.find(i => i.name === 'dirt')
+  if (!item) return false
+  const gen = stepGen(ctx)
+  const owner = ctx.body?.owner
+  const canPlace = () => ctx.gohome === st && st.phase === 'enter' && stepGen(ctx) === gen &&
+    !ctx.paused && ctx.body?.owner === owner && bot.heldItem?.name === item.name &&
+    terrain.air(terrain.at(bot, floor)) && terrain.at(bot, ref.position)?.name === ref.name
+  st.patchTried = st.patching = true
+  bot.clearControlStates()
+  if (bot.pathfinder?.goal) clearGoal(bot, ctx)
+  Promise.resolve().then(async () => {
+    await bot.equip(item, 'hand')
+    if (!canPlace()) return
+    await bot.placeBlock(ref, inn.minus(beyond), { canPlace })
+    console.log(`gohome: threshold repair at ${floor} observed=${terrain.at(bot, floor)?.name}`)
+  }).catch(err => console.log(`gohome: threshold repair missed ${err.message}`))
+    .finally(() => { st.patching = false })
+  return true
+}
+
 function gohomeTick(bot, ctx, target, state) {
   const home = nightHome(bot, ctx)
   if (!home || !home.site) {
@@ -824,7 +854,10 @@ function gohomeTick(bot, ctx, target, state) {
     if (home.kind === 'castle' && ctx.castle?.fleetProject && process.env.BOT_BODY === 'baritone' &&
         terrain.air(terrain.at(bot, inn.offset(0, -1, 0)))) {
       const beyond = inn.plus(inn.minus(door))
-      if (terrain.stance(bot, beyond)) target = beyond
+      if (terrain.stance(bot, beyond)) {
+        if (patchThreshold(bot, ctx, st, inn, beyond)) return
+        target = beyond
+      }
     }
     // h0lo.96: a leg that backed off twice without progress (body wedged off
     // the lane at the doorstep, prod v2) hands the last metres to the
