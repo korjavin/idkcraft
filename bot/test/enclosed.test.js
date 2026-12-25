@@ -789,3 +789,28 @@ for (const mode of ['wet', 'high', 'dry', 'deep', 'changed', 'preempted']) it('w
   assert.deepEqual(keys, mode === 'wet' ? [['forward', true], ['forward', false]] : [])
   assert.equal(blocks.get('3,64,9'), 'wheat')
 })
+
+it('a fresh escape gets time to finish before the old stall clock can preempt it', async t => {
+  const { bot, ctx } = world()
+  const task = require('../src/task')
+  const before = process.env.BOT_BODY
+  process.env.BOT_BODY = 'baritone'
+  t.after(() => { if (before == null) delete process.env.BOT_BODY; else process.env.BOT_BODY = before })
+  ctx.work = true
+  ctx.brain = {}
+  ctx.step = 'rest'
+  const now = Date.now()
+  task.genericTick(bot, ctx, now - 90000)
+  for (let i = 0; i < 3; i++) {
+    bot.pathfinder.setGoal({ x: i * 10, y: 64, z: 0 })
+    enclosed.tick(bot, ctx, now + i)
+  }
+  assert.ok(ctx.enclosedUntil > now)
+  ctx.stallGen.pending = 7
+  assert.equal(task.genericTick(bot, ctx, now + 1000), true)
+  assert.equal(ctx.stallGen.pending, null, 'old answer cannot cancel the new escape')
+  await flush()
+  ctx.stallGen.pending = 8
+  task.genericTick(bot, ctx, now + 16000)
+  assert.equal(ctx.stallGen.pending, 8, 'an unchanged episode cannot suppress the chooser indefinitely')
+})

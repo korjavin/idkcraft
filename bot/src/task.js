@@ -1943,6 +1943,13 @@ function genericTick(bot, ctx, now = Date.now(), waitOnly = false) {
       g.answer = null
       return false
     }
+    // An old flat window can expire during the first doorway dig.
+    // Invalidate stale replies without resetting the watchdog budget.
+    if (process.env.BOT_BODY === 'baritone' && require('./enclosed').starting(ctx, now)) {
+      g.pending = null
+      g.answer = null
+      return true
+    }
     if (g.answer) { genericConsume(bot, ctx, g, now); return true }
     if (g.pending) return true
     const due = waitDue(bot, ctx, now)

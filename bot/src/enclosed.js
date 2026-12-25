@@ -633,13 +633,20 @@ function runUp(bot, ctx, ep, feet, walk, finish, fail) {
   return true
 }
 
+// The five-minute dig permission outlives the escape itself. Only a
+// running episode gets a brief head start over optional stall choices.
+function starting(ctx, now) {
+  const ep = sessions.get(ctx)?.ep
+  return !!ep && now >= ep.start && now - ep.start < 15000
+}
+
 // A stall-chooser pick (task.js genericTick) ends the episode.
 function reset(ctx) { sessions.delete(ctx); ctx.enclosedUntil = 0 }
 function suspendTemporaryEgress(bot, ctx) {
   shaftEgress.suspend(bot, ctx)
   temporaryEgress.suspend(bot, ctx)
 }
-module.exports = { tick, reset, safeStay, suspendTemporaryEgress, quarryHeld: temporaryEgress.held, shaftPriority: shaftEgress.priority,
+module.exports = { tick, reset, starting, safeStay, suspendTemporaryEgress, quarryHeld: temporaryEgress.held, shaftPriority: shaftEgress.priority,
   stuckDeny, stuckCost, pickExit, pickExits, trapsSelf, WINDOW_MS, DISTINCT, LAYERS, MAX_OWN }
 // Late require: recover pulls in much of the behaviour tree.
 module.exports.pillar = (bot, ctx) => require('./behaviours/recover').pillarUpRun(bot, ctx)
