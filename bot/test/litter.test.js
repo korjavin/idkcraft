@@ -307,3 +307,20 @@ test('ordinary tidy leaves elevated fleet lighthouse walks to the sweep, includi
   tidy(bot, ctx)
   assert.equal(blocks.get(k(e)), 'air')
 })
+
+test('tower cleanup defers distant underground recover columns without losing the receipt', t => {
+  const { bot, ctx, e, goals } = ledge(t, 6.5, 0.5)
+  Object.assign(e, { x: 11, y: 40, z: 26, reason: 'recover' })
+  ctx.castle = { site: { x: -36, y: 65, z: -12 }, phase: 'complete', fleetProject: 20,
+    upkeepOwed: true, blueprintVersion: require('../src/castle').lighthouseVersion(92) }
+  ctx.tidy = { gen: ctx.stepGen, target: e }
+  assert.equal(tidy.tidyFeasible({ time: 'day' }, bot, ctx), false)
+  tidy(bot, ctx)
+  assert.equal(goals.filter(Boolean).length, 0)
+  assert.equal(ctx.litter[0], e)
+  ctx.llmOrder = { explicit: true, i: 0, steps: [{ step: 'tidy' }] }
+  assert.equal(tidy.tidyFeasible({ time: 'day' }, bot, ctx), true)
+  delete ctx.llmOrder
+  ctx.castle.upkeepOwed = false
+  assert.equal(tidy.tidyFeasible({ time: 'day' }, bot, ctx), true)
+})
