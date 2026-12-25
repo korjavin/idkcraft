@@ -42,6 +42,7 @@ function world({ pack = {}, chest = null } = {}) {
       goal: null,
       setGoal(g) { // teleport: arrive at once
         this.goal = g
+        if (g?.tidyWalk && g.x === 0 && g.z === 0) { bot.entity.position = new Vec3(1.5, 64, 0.5); return }
         if (g && Number.isFinite(g.x)) bot.entity.position = new Vec3(g.x + 0.5, Number.isFinite(g.y) ? g.y : 64, g.z + 0.5)
       },
     },
@@ -120,6 +121,7 @@ test('no dirt anywhere + cobble -> borrow column yields dirt, surface unchanged,
 test('interrupted borrow leaves the open cells in the scar ledger', async () => {
   const w = world({ pack: { cobblestone: 40 } })
   w.bot.dieAfter = 2
+  heal(w.bot, w.ctx); await settle() // approach pit
   heal(w.bot, w.ctx); await settle() // lower pit cell filled
   heal(w.bot, w.ctx); await settle() // walk + borrow flight dies after 2 digs
   await settle()
@@ -161,4 +163,17 @@ test('a borrow column never sits next to a structure block', async () => {
 test('no cobble and no dirt anywhere -> infeasible, no stall', () => {
   const w = world()
   assert.equal(heal.healWhy(day, w.bot, w.ctx), 'heal: no fill blocks')
+})
+
+test('heal approaches distant scars without editing before issuing a local batch', async () => {
+  const w = world({ pack: { cobblestone: 40, dirt: 20 } })
+  w.bot.pathfinder.setGoal = function (g) { this.goal = g }
+  heal(w.bot, w.ctx)
+  assert.equal(w.bot.pathfinder.goal.tidyWalk, true)
+  assert.equal(w.ctx.buildCellsInFlight, undefined)
+  assert.equal(w.at({ x: 0, y: 62, z: 0 }).name, 'air')
+  w.bot.entity.position = new Vec3(2.5, 64, 0.5)
+  await run(w)
+  assert.equal(w.bot.pathfinder.goal, null)
+  assert.equal(w.at({ x: 0, y: 63, z: 0 }).name, 'dirt')
 })

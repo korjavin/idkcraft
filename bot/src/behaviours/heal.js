@@ -377,6 +377,7 @@ function borrowLeg(bot, ctx, h) {
 }
 
 function finish(bot, ctx, h, gen, why) {
+  if (h.approach) stopGoal(bot, ctx)
   const left = scars.due(bot, ctx).length
   console.log(`heal filled=${h.placed} left=${left} why=${why}`)
   // A source trip can end inside scars.due's LEFT_DIST of its target: no hold, the menu re-picks heal from elsewhere.
@@ -395,10 +396,36 @@ function heal(bot, ctx) {
     h.src = null // a hung window/dig never wedges the step
   }
   if (h.stop || h.placed >= MAX_PLACED || now - h.t0 >= MAX_MS) { h.ended = true; return finish(bot, ctx, h, gen, h.stop ? h.why : 'budget') }
-  const cells = plan(bot, ctx, h, MAX_PLACED - h.placed)
+  let cells = plan(bot, ctx, h, MAX_PLACED - h.placed)
+  if (h.approach && (!cells || key3(cells[0].e) !== h.approach)) {
+    stopGoal(bot, ctx)
+    h.approach = null
+  }
   if (!cells && source(bot, ctx, h)) return
   if (h.src) { stopGoal(bot, ctx); h.src = null }
   if (!cells) { h.ended = true; return finish(bot, ctx, h, gen, h.why || '-') }
+  // Never send the builder across the map to a scar. It can tunnel through
+  // a retired tower and leave more scaffold than the hole it fills.
+  if (bot.pathfinder) {
+    const p = bot.entity.position
+    const near = ({ e }) => Math.hypot(e.x + 0.5 - p.x, e.y + 0.5 - p.y, e.z + 0.5 - p.z) <= REACH
+    if (!near(cells[0])) {
+      const { e } = cells[0]
+      h.approach = key3(e)
+      h.target = new Set([...(h.target || []), ...h.wait, ...cells.map(c => key3(c.e))])
+      const key = `heal-fill:${h.approach}`
+      if (ctx.lastGoalKey !== key || !bot.pathfinder.goal) {
+        const goal = new (require('mineflayer-pathfinder').goals.GoalNear)(e.x, e.y + 1, e.z, 2)
+        goal.tidyWalk = true
+        require('../body').claimBody(bot, ctx, (ctx.body && ctx.body.owner) || 'work', { noEditWalk: true })
+        require('./util').issueGoal(bot, ctx, goal, key, false)
+      }
+      return
+    }
+    if (h.approach) { stopGoal(bot, ctx); h.approach = null }
+    const far = cells.findIndex(c => !near(c))
+    if (far > 0) cells = cells.slice(0, far)
+  }
   h.fill = new Set(cells.map(({ e }) => `${e.x},${e.y},${e.z}`)) // litter.js: fills are not scaffold
   if (!said) {
     said = true
