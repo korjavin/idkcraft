@@ -778,7 +778,13 @@ function coveredCastleThreat(bot, ctx, e, distance) {
     ctx.lastGoalKey?.startsWith('castlefetch-chest:') && ctx.lastGoalKey === ctx.castleFetch.chestKey
   if (!(walk || chest) || (e.name !== 'enderman' && !(walk && below))) return false
   try {
-    return require('./castle').onSite(ctx.castle, bot.entity.position) && coveredDayThreat(bot, ctx, e, distance)
+    const castle = require('./castle')
+    // A tower walk starts in the shelved residence. Its cave is still
+    // under the yard even though the active blueprint is elsewhere.
+    const shelf = ctx.castleShelf
+    const leaving = walk && shelf?.phase === 'complete' && shelf.site && !shelf.parked &&
+      castle.isLighthouse(ctx.castle.blueprintVersion) && castle.onSite(shelf, bot.entity.position, 0)
+    return (leaving || castle.onSite(ctx.castle, bot.entity.position)) && coveredDayThreat(bot, ctx, e, distance)
   } catch (_) { return false }
 }
 
@@ -4182,6 +4188,12 @@ async function decide(bot, ctx, timing) {
     }
     if (ctx.chestSearch) ctx.chestSearch = null
     applyChoice(bot, ctx, facts, { step: 'gohome', source: 'survival', fsm: 'gohome' }, prev, finished, returning, text)
+    if (returning === 'hostiles' && prev === 'castle') {
+      const p = bot.entity.position
+      const nearby = Object.values(bot.entities || {}).filter(e => e?.position && e.isValid !== false &&
+        HOSTILE_NAMES.has(e.name) && p.distanceTo(e.position) <= 16)
+      console.log(`castle retreat at=${[p.x, p.y, p.z].map(Math.floor).join(',')} threats=${nearby.map(e => e.name + '@' + [e.position.x, e.position.y, e.position.z].map(Math.floor).join(',')).join('|')}`)
+    }
     console.log(`goal step=gohome source=survival why=${returning}`)
     return { action: 'gohome', sprint: false, source: 'goal-fsm' }
   }
