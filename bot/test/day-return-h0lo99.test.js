@@ -428,3 +428,21 @@ for (const mode of ['covered', 'visible', 'hurt', 'unfinished', 'outside', 'deep
     assert.equal((await goal.decide(bot, ctx)).action === 'gohome', mode !== 'covered' && mode !== 'deep drowned')
   })
 }
+
+for (const mode of ['depart', 'near', 'hurt', 'weak']) {
+  test('active tower lift crossing above the cave ' + mode, async t => {
+    const { bot, ctx } = fenceWalk(t)
+    ctx.castleShelf = ctx.castle
+    ctx.castle = { phase: 'complete', site: { x: -36, y: 65, z: -12 }, rot: 2, blueprintVersion: 92004, fleetProject: 20, upkeepOwed: true }
+    bot.entity.position = new Vec3(33.5, 64.8, 10.5)
+    bot.entity.onGround = false
+    bot.pathfinder.goal = { tidyWalk: true }
+    if (mode === 'hurt') ctx.lastHurtAt = Date.now()
+    if (mode === 'weak') bot.health = 12
+    if (mode === 'near') {
+      bot.entities.a.position = new Vec3(32, 64, 10)
+      bot.entities.b.position = new Vec3(35, 64, 11)
+    }
+    assert.equal((await goal.decide(bot, ctx)).action === 'gohome', mode !== 'depart')
+  })
+}
