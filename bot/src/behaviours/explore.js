@@ -336,8 +336,17 @@ function explore(bot, ctx, target, state) {
   const ay = aloneIdle(bot, ctx) ? anchorY(bot, ctx) : null
   if (ay !== null) {
     const af = Math.floor(ay) - ALONE_DEPTH
-    if (af > floor && bp.y < af &&
-      (e.climbKey === `explore:climb:${af}` || require('./gocastle').climbNeeded(bot, bp))) floor = af
+    const grade = Math.floor(ay)
+    // The short climb can finish on a cave lip. If the next leg drops
+    // straight back down, keep climbing to grade under the same stall guard.
+    if (e.climbKey === `explore:climb:${af}` && bp.y >= af) e.lipReachedAt = Date.now()
+    if (bp.y >= grade) e.lipReachedAt = null
+    if (e.climbKey === `explore:climb:${grade}` && bp.y < grade) {
+      floor = Math.max(floor, grade)
+    } else if (af > floor && bp.y < af &&
+      (e.climbKey === `explore:climb:${af}` || require('./gocastle').climbNeeded(bot, bp))) {
+      floor = e.lipReachedAt && Date.now() - e.lipReachedAt < 30000 ? grade : af
+    }
   }
   const cf = e.climbFail
   const held = !!cf && Date.now() - cf.at < CLIMB_HOLD_MS &&
