@@ -1914,6 +1914,14 @@ function blastTick(bot, ctx, f, d, target, state) {
   }
   if (f.smelting) { smeltTick(bot, ctx, f, dry); return } // a run is in the furnace: never reorder it
   const n = blastNeed(bot)
+  // The recipe furnace can reach inventory between ticks, before craftItem
+  // returns done. Release the earlier missing-material latch once per craft.
+  if (f.craftingFurnace && n.furn > 0) {
+    if (ctx.gearInFlight) return
+    f.craftingFurnace = false
+    f.craftOut = false
+    return
+  }
   if (n.ingots >= BLAST_IRON && n.smooth >= BLAST_SMOOTH && n.furn >= 1) { dry('craft-blast'); return } // mats on hand, craft failed (table, reach): never re-smelt
   // A full pack: the crafts shed into it (craft.js dropRank); fail so the
   // stockpile banks first (the stone roomForDrop line, pane shape).
@@ -1949,7 +1957,8 @@ function blastTick(bot, ctx, f, d, target, state) {
     if (n.cobble - keep < BLAST_FURNACE_COBBLE) { cobbleTick(bot, ctx, f, target, state, dry, BLAST_FURNACE_COBBLE + keep, 'blast_furnace'); return }
     let r = null
     try { r = deps.craftItem(bot, ctx, ['furnace'], 1) } catch (_) { r = { done: false } }
-    if (r === 'running') return
+    f.craftingFurnace = r === 'running'
+    if (f.craftingFurnace) return
     if (r && r.done) { f.craftOut = false; return } // craftTick crafts the blast next tick
     dry('craft-furnace') // cobble on hand, craft failed (table, reach)
     return
