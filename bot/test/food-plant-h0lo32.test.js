@@ -288,3 +288,27 @@ it('a starving swimmer changes plots immediately after a failed route and backs 
   fr.failed(ctx)
   assert.ok(ctx.foodRecoveryRetryAt > Date.now())
 })
+
+it('a carrot still gets planted after the eight-second loot walk and an intervening meal', async t => {
+  const bot = mkBot()
+  const ctx = { step: 'foodRecovery', work: true }
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  bot.registry.blocksByName.carrots = { id: 9 }
+  const soil = { name: 'farmland', position: new Vec3(1, 63, 0) }
+  blocks = [{ name: 'carrots', position: new Vec3(1, 64, 0), getProperties: () => ({ age: 7 }) }, soil]
+  const plants = []
+  bot.equip = async () => {}
+  bot.activateBlock = async b => plants.push(b)
+  fr.run(bot, ctx)
+  await tick()
+  now += loot.LOOT_MS
+  bot.food = 20
+  assert.equal(fr.needed(bot, ctx, facts), false)
+  inv.push({ name: 'carrot', count: 2 })
+  assert.equal(fr.needed(bot, ctx, facts), true)
+  fr.run(bot, ctx)
+  await tick()
+  assert.deepEqual(plants, [soil])
+  assert.equal(fr.needed(bot, ctx, facts), false)
+})
