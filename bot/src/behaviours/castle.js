@@ -7150,13 +7150,19 @@ function repairApproach(bot, ctx, st, c, now) {
       pf.goal instanceof goals.GoalNearXZ
     // A dry lip under the residence can still be a dead end. The outside
     // landing is the same exact-height waypoint used by gohome.
-    if (stranded && !wet && !(now < ctx.castleRepairYieldUntil)) {
+    // The distant XZ path from just inside the door can leave on the
+    // hostile side every time gohome returns. Use the same level crossing
+    // as a recovered walk, without suppressing any survival checks.
+    const leaving = !pf.goal && ctx.stepPick?.source === 'castle-rule' && bot.entity.onGround
+    if ((stranded || leaving) && !wet && !(now < ctx.castleRepairYieldUntil)) {
       const residence = require('../residence')
       const home = residence.nightHome(ctx, bp)
       if (home?.kind === 'castle' && home.site) {
-        const { outside } = residence.CASTLE.entrance(home)
-        if (outside.y - bp.y >= 3 && Math.hypot(outside.x - bp.x, outside.z - bp.z) <= 16 &&
-            repairLanding(bot, outside) && !danger.clusterAt(ctx, outside, now)) exit = { to: outside }
+        const { outside, inside } = residence.CASTLE.entrance(home)
+        const doorway = leaving && Math.abs(inside.y - bp.y) < 0.2 &&
+          Math.hypot(inside.x + 0.5 - bp.x, inside.z + 0.5 - bp.z) <= 1.5
+        const below = stranded && outside.y - bp.y >= 3 && Math.hypot(outside.x - bp.x, outside.z - bp.z) <= 16
+        if ((doorway || below) && repairLanding(bot, outside) && !danger.clusterAt(ctx, outside, now)) exit = { to: outside }
       }
     }
     if (!exit && !(stranded && wet) && !((walk?.shore || walk?.exit) && walk.project === st && walk.gen === stepGen(ctx))) return false
