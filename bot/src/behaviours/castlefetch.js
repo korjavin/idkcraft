@@ -1857,6 +1857,16 @@ function blastNeed(bot) {
   }
 }
 
+// A funded fleet smelt can start before another bank walk exposes the
+// worker to hostiles. Keep the recipe furnace and building reserve intact.
+function blastFromPack(bot) {
+  const n = blastNeed(bot)
+  const chain = Math.max(0, BLAST_SMOOTH - n.smooth - n.stone)
+  const recipe = n.furn ? 0 : BLAST_FURNACE_COBBLE
+  return n.raw + n.ingots >= BLAST_IRON && paneFuelHeld(bot) &&
+    n.cobble >= castleMod.reserveOf('stone') + chain + recipe
+}
+
 // Missing table mats, named (idkcraft-0dbg): the honest line when no chest
 // anywhere funds the recipe — null when the pack already funds the whole
 // table. The 'castle' reply reads st.status.
@@ -3798,7 +3808,8 @@ function castlefetch(bot, ctx, target, state) {
   if (ladder.climb(f, [
     ['inventory', () => packFunds(bot, ctx, d) && craftTick(bot, ctx, f, d)],
     ['drops', () => d.kind === 'stone' && sweepTick(bot, ctx, f)],
-    ['nearChest', () => chestTick(bot, ctx, f, d)],
+    ['nearChest', () => !(d.kind === 'blast_furnace' && process.env.BOT_BODY === 'baritone' &&
+      !f.chest && (f.smelting || blastFromPack(bot))) && chestTick(bot, ctx, f, d)],
     ['craft', () => craftTick(bot, ctx, f, d)],
   ], `castlefetch ${d.kind}`)) return
   // g0z.60: a bank batch on hand lays before any dig. Not a torch leg (fqkn):
