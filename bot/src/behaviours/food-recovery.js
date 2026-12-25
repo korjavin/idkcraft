@@ -387,7 +387,7 @@ function failed(ctx) {
 // immediately instead of sleeping for minutes between adjacent crops.
 function failedApproach(ctx, r, w) {
   markUnreachable(ctx, w)
-  if (w.kind || !(r.bot?.food < 6)) return false
+  if (w.kind || !needsFood(r.bot)) return false
   const now = Date.now()
   const patches = (ctx.foodFailedPatches || []).filter(p => p.until > now)
   ctx.foodFailedPatches = [...patches, { x: w.x, y: w.y, z: w.z, until: now + RETRY_MS }]

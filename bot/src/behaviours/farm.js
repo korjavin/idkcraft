@@ -231,7 +231,10 @@ function nearestCell(bot, ctx, names, radius, { forDig = false, ripe = false, ok
     cands.push({ x, y, z, d, ...(meal && { wheat: b.name === 'wheat' }) })
   }
   // One ripe vegetable feeds immediately. Wheat takes three pickups and a bench.
-  cands.sort((a, b) => (meal && a.wheat - b.wheat) || a.d - b.d)
+  // The expanded meal scan can see a plot fifteen blocks overhead.
+  // Prefer the ordinary field height range, retaining high plots as fallback.
+  const steep = c => Math.abs(c.y - bp.y) > 6
+  cands.sort((a, b) => (meal && (a.wheat - b.wheat || steep(a) - steep(b))) || a.d - b.d)
   if (meal && cands[0]?.d > 20 && countWheat(bot) >= 2 && !(ctx.foodBreadRetryAt > Date.now())) {
     const lastPiece = cands.find(c => c.wheat && c.d <= REACH)
     if (lastPiece) return lastPiece
