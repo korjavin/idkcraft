@@ -683,6 +683,12 @@ function harvestTick(bot, ctx, r, done) {
   if (!w) { source('harvest', hv.digs > 0 ? 'short' : 'none'); done(true); return }
   hv.w = w
   if (farm.walkTo(bot, ctx, hv.f, 'food-harvest', w)) {
+    // A long walk to a field is productive while closing the distance.
+    // Keep the run deadline, and never reset patience for side-to-side motion.
+    if (crop && Number.isFinite(crop.d) && (hv.best == null || crop.d <= hv.best - 3)) {
+      hv.best = crop.d
+      hv.ticks = 0
+    }
     if (++hv.ticks > HARVEST_WALK_TICKS) {
       source(w.kind || 'harvest', 'unreachable'); markUnreachable(ctx, w)
       if (r.cropFirst) { hv.ticks = 0; hv.w = null; return } // next ripe cell, else the chest/hunt rungs
@@ -691,6 +697,7 @@ function harvestTick(bot, ctx, r, done) {
     return
   }
   hv.ticks = 0
+  hv.best = null
   let b = null
   try { b = bot.blockAt(new Vec3(w.x, w.y, w.z)) } catch (_) { b = null }
   if (!b || !(w.kind ? w.names.includes(b.name) : farm.isMatureCrop(b))) return

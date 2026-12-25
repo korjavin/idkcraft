@@ -182,6 +182,10 @@ function idsFor(bot, names) {
 // reforest's), then the vetting findBlocks cannot do — struck cells, the
 // house footprint (no lawn-tearing), the break guard (dig legs), and air
 // above (till/plant legs). Deterministic distance sort.
+// Reuse only the wide scan's candidate coordinates. A peer can harvest
+// any of them mid-walk, so check the live block, age and reach rules below.
+const mealScans = new WeakMap()
+
 function nearestCell(bot, ctx, names, radius, { forDig = false, ripe = false, ok = null, meal = false } = {}) {
   const bp = botPos(bot)
   if (!bp) return null
@@ -190,7 +194,13 @@ function nearestCell(bot, ctx, names, radius, { forDig = false, ripe = false, ok
   try {
     const ids = idsFor(bot, [...set])
     if (ids.length === 0 || typeof bot.findBlocks !== 'function') return null
-    found = bot.findBlocks({ matching: ids, maxDistance: radius, count: meal ? 192 : 32 }) || []
+    const recent = meal && mealScans.get(bot)
+    if (recent && recent.until > Date.now() && recent.dim === bot.game?.dimension &&
+        Math.hypot(bp.x - recent.x, bp.y - recent.y, bp.z - recent.z) < 8) found = recent.found
+    else {
+      found = bot.findBlocks({ matching: ids, maxDistance: radius, count: meal ? 384 : 32 }) || []
+      if (meal && found.length) mealScans.set(bot, { x: bp.x, y: bp.y, z: bp.z, dim: bot.game?.dimension, found, until: Date.now() + 3000 })
+    }
   } catch (_) { return null }
   const cands = []
   for (const p of found) {
@@ -217,6 +227,7 @@ function nearestCell(bot, ctx, names, radius, { forDig = false, ripe = false, ok
       if (!above || (above.name !== 'air' && above.name !== 'cave_air')) continue
     }
     const d = Math.hypot(x + 0.5 - bp.x, y - bp.y, z + 0.5 - bp.z)
+    if (meal && d > radius) continue
     cands.push({ x, y, z, d, ...(meal && { wheat: b.name === 'wheat' }) })
   }
   // One ripe vegetable feeds immediately. Wheat takes three pickups and a bench.
@@ -962,9 +973,9 @@ module.exports.worksField = (ctx) => {
   const fb = ctx && ctx.farmBuild
   return !!(fb && fb.built && ctx.step === 'farmbuild' && !isFinished(ctx.stepStatus) && !(Array.isArray(fb.dryKeys) && fb.dryKeys.length))
 }
-// The field across the castle yard is ~34 blocks from the gate. Scan
-// past the front rows of immature crops without extending ordinary farm jobs.
-module.exports.mealCrop = (bot, ctx, ok) => nearestCell(bot, ctx, Object.keys(CROPS), 40, { forDig: true, ripe: true, ok, meal: true })
+// Surface vegetable plots can be several chunks beyond the nearest wheat.
+// Only emergency meals use this larger search of already loaded chunks.
+module.exports.mealCrop = (bot, ctx, ok) => nearestCell(bot, ctx, Object.keys(CROPS), 112, { forDig: true, ripe: true, ok, meal: true })
 module.exports.ripeCrop =(bot, ctx, ok = null) => nearestCell(bot, ctx, Object.keys(CROPS), farmRadius(ctx), { forDig: true, ripe: true, ok })
 // Food recovery's plant rung (h0lo.32): the nearest diggable block of these names (leaves, mushrooms).
 module.exports.nearestBlock = (bot, ctx, names, ok) => nearestCell(bot, ctx, names, farmRadius(ctx), { forDig: true, ok })

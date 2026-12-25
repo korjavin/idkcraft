@@ -230,3 +230,33 @@ it('a brief combat detour preserves a nearby wheat replant before another harves
   assert.deepEqual(plants, [soil])
   assert.equal(blocks.filter(b => b.name === 'wheat').length, 1)
 })
+
+it('walks to a visible vegetable plot beyond buried wheat and rechecks the crop before digging', async () => {
+  const bot = mkBot()
+  bot.food = 0
+  Object.assign(bot.registry.blocksByName, { wheat: { id: 8 }, carrots: { id: 9 }, potatoes: { id: 10 } })
+  const ctx = { step: 'foodRecovery', work: true }
+  const ripe = (name, x) => ({ name, position: new Vec3(x, 64, 1), getProperties: () => ({ age: 7 }) })
+  blocks = [ripe('wheat', 30), ripe('carrots', 90), ripe('potatoes', 92)]
+  let scans = 0
+  bot.findBlocks = ({ matching, maxDistance }) => {
+    if (!matching.includes(9)) return []
+    scans++
+    return blocks.filter(b => b.position.distanceTo(bot.entity.position) <= maxDistance).map(b => b.position)
+  }
+  let goal
+  bot.pathfinder.setGoal = g => { goal = g }
+  for (let i = 0; i < 50; i++) {
+    fr.run(bot, ctx)
+    assert.equal(goal?.x, 90)
+    bot.entity.position.x++
+  }
+  assert.ok(scans < 12)
+  blocks.splice(1, 1) // a peer got the carrot
+  fr.run(bot, ctx)
+  assert.equal(goal.x, 92)
+  bot.entity.position.x = 92
+  fr.run(bot, ctx)
+  await tick()
+  assert.deepEqual(blocks.map(b => b.name), ['wheat'])
+})
