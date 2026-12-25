@@ -1329,6 +1329,7 @@ function build(bot, ctx, target, state, acquireMaterial) {
   // Derived cell (farmland = tilled soil) with no base in place (air, water,
   // stone): lay the base kind this tick (acquire/dig/place as that kind); the
   // transform runs once the base stands.
+  const soilRetry = ctx.home.soilRetry?.cell === cell ? ctx.home.soilRetry : null
   const base = BASE_KINDS[cell.kind]
   if (base && !FARM_KINDS[base](blockNameAt(bot, p) || '')) cell = { ...cell, kind: base }
   const item = cell.kind === 'clear' ? null : findItem(bot, wantItem(cell))
@@ -1341,6 +1342,7 @@ function build(bot, ctx, target, state, acquireMaterial) {
   // A fill with no floor or side support (a hole deeper than the plan, a
   // cave, a misread column) builds its column bottom-up: the lowest open block first.
   const unsupported = FILL_KINDS.has(cell.kind) && !findRef(bot, p, { excludeTop: true })
+  if (unsupported && soilRetry) return // never backfill below a skipped planting cell
   if (unsupported) p = supportBelow(bot, p)
   // Per-cell attempt budget (ipn.10): ticks on one cell without progress —
   // no advance past the max cell, no displacement past CELL_PROGRESS —
@@ -1598,10 +1600,15 @@ function build(bot, ctx, target, state, acquireMaterial) {
     try {
       await bot.equip(item, 'hand')
       if (!canPlaceFromHere()) return
+      if (soilRetry && (ctx.home.soilRetry !== soilRetry || stepGen(ctx) !== gen ||
+          !ctx.work || ctx.body?.owner !== 'work' || ctx.step !== 'farmbuild' || isFinished(ctx.stepStatus) ||
+          ctx.retreat || ctx.breath || ctx.eatInFlight || bot.currentWindow || bot.heldItem?.name !== 'dirt' ||
+          !soilRetry.safe() || !['air', 'cave_air'].includes(blockNameAt(bot, p)))) return
       await bot.placeBlock(ref.ref, ref.face)
       if (ctx.buildFailIdx === flightIdx) ctx.buildFails = 0
       unskipAround(ctx, p)
     } catch (err) {
+      if (soilRetry) return // never clear an occupier after a refused cap
       // Stale flight (ipn.10): the cell moved on (budget skip) while this
       // verdict was in the air — it must neither strike nor clear for the
       // new cell, and must not dig for the dead one.
@@ -1691,7 +1698,7 @@ function useCell(bot, ctx, idx, p, item, cell) {
           const canActivate = () => ctx.work && ctx.body?.owner === 'work' && ctx.step === 'farmbuild' &&
             stepGen(ctx) === gen && !isFinished(ctx.stepStatus) && !ctx.retreat && !ctx.breath && !ctx.eatInFlight &&
             !bot.currentWindow && bot.heldItem?.name === item.name && item.name.endsWith('_hoe') &&
-            ctx.home.soilRetry === retry && retry.safe()
+            ctx.home.soilRetry === retry && retry.safe() && ['dirt', 'grass_block'].includes(blockNameAt(bot, p))
           if (canActivate()) await bot.activateBlock(bot.blockAt(p), undefined, undefined, { canActivate, requirePrimaryUse: true })
           return
         }
