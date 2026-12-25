@@ -270,7 +270,9 @@ test('hostile return delays scaffold retry without losing the block', () => {
   ctx.step = 'tidy'
   goal._applyChoice(w.bot, ctx, {}, { step: 'gohome', source: 'survival' }, 'tidy', false, 'hostiles', '')
   assert.equal(available(), false)
-  ctx.tidyRetryAt -= 60001
+  ctx.tidyRetryAt -= 80_000
+  assert.equal(available(), false)
+  ctx.tidyRetryAt -= 100_001
   assert.equal(available(), true)
 })
 

@@ -3691,7 +3691,8 @@ function forceName(bot, ctx, facts, prev, status, text, gateFired) {
 function applyChoice(bot, ctx, facts, choice, prev, finished, why, text) {
   // Give other work a turn instead of immediately walking back into danger.
   if (!finished && choice.step === 'gohome' && choice.source === 'survival' && why === 'hostiles') {
-    if (prev === 'tidy') ctx.tidyRetryAt = Date.now() + 60_000
+    // Underground returns took 70–80s, outlasting the old one-minute pause.
+    if (prev === 'tidy') ctx.tidyRetryAt = Date.now() + 2 * WORK_DWELL_MS
     // A fresh JEV or FSM pick has no memory of the interrupted trip.
     const upkeep = prev === 'farmbuild' && ctx.farmBuild?.built
     if ((prev === 'explore' || prev === 'heal' || upkeep) && ctx.stepPick?.step === prev &&
