@@ -69,7 +69,7 @@ function markUnreachable(ctx, p) {
 // Seen as the foodRecovery step whatever step asks (available() runs under another
 // step): the dig guard opens ripe crops to that step, so offer and dig agree.
 const ripeCrop = (bot, ctx) => {
-  try { return require('./farm').ripeCrop(bot, Object.create(ctx, { step: { value: 'foodRecovery' } }), (b) => !unreachable(ctx, b.position)) } catch (_) { return null }
+  try { return require('./farm').mealCrop(bot, Object.create(ctx, { step: { value: 'foodRecovery' } }), (b) => !unreachable(ctx, b.position)) } catch (_) { return null }
 }
 // h0lo.83 shared predicate: the running farm step will feed the body from a ripe crop.
 // Hungry only: an emergency (needsFood: low food/hp) never waits on pen work or the walk to the field.
@@ -99,7 +99,16 @@ function hungry(bot, ctx, facts, sources = () => foodSources(bot, ctx)) {
   return src
 }
 
+function pendingPlant(ctx) {
+  const r = ctx?.foodRecovery
+  return ctx?.step === 'foodRecovery' && r?.valid && r.harvest?.replant?.until > Date.now() &&
+    !ctx.llmOrder && !ctx.taskPlanArgs && ctx.work !== false && !ctx.paused && !ctx.bring && !ctx.lead && !ctx.followName && !(ctx.flat && !ctx.flat.parked)
+}
+
 function needed(bot, ctx, facts, sources) {
+  // A picked-up carrot is already a meal. Give its seed a turn before
+  // the food arbiter drops the step, even when the eat reflex just ran.
+  if (pendingPlant(ctx)) return true
   if (hungry(bot, ctx, facts, sources)) return true
   if (!bot || !facts || process.env.BOT_BODY !== 'baritone' || !foodTime(bot, facts) || !(bot.food < 18) || !needsFood(facts)) return false
   let items
@@ -167,6 +176,7 @@ function chestState(ctx, want, bot, normalOnly = false) {
   return {
     kind: 'food', survivalFood: true, phase: 'chestfetch', want, wants, drawWants: w(!normalOnly && require('../reflexes').starving(bot) ? orRotten : isEdible),
     have: 0, drop: null, chestSeen, freshStock,
+    stocked: p => stock.hope(p, wants) === 2,
     skippedDanger: () => skippedDanger,
     chestAllowed: (p) => {
       const key = chestKeyOf(p)
@@ -254,7 +264,9 @@ function foodSources(bot, ctx, order = null) {
   const sources = []
   const craft = craftFood(bot, ctx)
   if (craft) sources.push(craft === 'bread' ? 'bread' : 'stew')
-  const key = chestKeyOf(bring.pickChest(bot, ctx, chest)?.pos)
+  const pos = bring.pickChest(bot, ctx, chest)?.pos
+  const key = chestKeyOf(pos)
+  if (order && pos) order.first = directChest(bot, pos) || chest.stocked(pos)
   if (key !== null) {
     sources.push(chestSourceKey(key))
     if (chest.freshStock?.has(key)) sources.push(`stocked:${key}:${chest.freshStock.get(key)}`)
@@ -435,11 +447,19 @@ function run(bot, ctx) {
     const sources = foodSources(bot, ctx, chest)
     ctx.foodRecoveryChestSeen = chest.chestSeen
     const hasChest = sources.some((key) => key.startsWith('chest:'))
-    // h0lo.59 ladder: craft from the pack > ripe farm crops > chests > animals > plants
-    const cropFirst = sources.includes('crop')
+    // A stocked or directly accessible chest beats harvest. A distant
+    // unread chest can wait until the local field has been checked.
+    const cropFirst = sources.includes('crop') && !chest.first
     const skipChest = !hasChest && (chestsDry(ctx) || chest.skippedDanger())
     const phase = sources.includes('bread') || sources.includes('stew') ? 'bread' : cropFirst ? 'harvest' : skipChest ? 'hunt' : 'chest'
+    // A brief fight can interrupt pickup. Resume just the nearby seed
+    // action, never a cancelled walk or any previous break target.
+    const seed = r?.noStrike && r.harvest?.replant
     r = ctx.foodRecovery = { valid: true, hungry: hungryRun, sources, chest, phase, cropFirst, startFood: bot.food, at: Date.now() }
+    if (seed?.until > Date.now() && seed.dim === bot.game?.dimension && bot.entity?.position &&
+        Math.hypot(seed.x + 0.5 - bot.entity.position.x, seed.y + 1 - bot.entity.position.y, seed.z + 0.5 - bot.entity.position.z) <= 4.5) {
+      r.harvest = { f: {}, digs: 0, dug: {}, ticks: 0, busy: false, replant: seed }
+    }
     r.onNoPath = (goal, now) => noteChestNoPath(bot, ctx, goal, now)
     Object.defineProperty(r, 'bot', { value: bot }) // for cancel()'s ate-check; kept out of JSON logs
     ctx.lastPathStatus = 'none'
@@ -454,6 +474,10 @@ function run(bot, ctx) {
     console.log(`food recovery result=${retry ? 'retry' : 'acquired'} health=${bot.health} food=${bot.food}`)
     cancel(ctx, r) // strikes unless food rose or a meal is in the pack
     stepDone(ctx)
+  }
+  if (pendingPlant(ctx)) {
+    if (!r.harvest.busy && !ctx.eatInFlight) replant(bot, ctx, r.harvest)
+    return
   }
   if (!valid()) { cancel(ctx, r); return }
   if (bot.food > r.startFood) { done(false); return }
@@ -532,7 +556,7 @@ function run(bot, ctx) {
         ctx.foodChestDryUntil = Date.now() + DRY_MS
         source('chest', 'dry', ` retry_in=${Math.round(DRY_MS / 1000)}s`)
       }
-      r.phase = 'hunt'; ctx.lastGoalKey = ''; return
+      r.phase = ripeCrop(bot, ctx) ? 'harvest' : 'hunt'; ctx.lastGoalKey = ''; return
     }
     const { wants, drawWants, chestAllowed, chestSeen, freshStock, skippedDanger } = chestState(ctx, r.chest.want, bot)
     Object.assign(r.chest, { wants, drawWants, chestAllowed, chestSeen, freshStock, skippedDanger })
@@ -615,18 +639,24 @@ function safeHunt(bot, target) {
 const SEED_OF = { wheat: 'wheat_seeds', carrots: 'carrot', potatoes: 'potato', beetroots: 'beetroot_seeds' }
 
 // One try, then the harvest goes on: the farm step's own plant leg covers a miss.
-function replant(bot, hv) {
+function replant(bot, ctx, hv) {
   const r = hv.replant
-  hv.replant = null
   let soil = null
   let item = null
   try {
     soil = bot.blockAt(new Vec3(r.x, r.y, r.z))
     item = bot.inventory.items().find((i) => i && i.name === r.seed)
   } catch (_) { return }
-  if (!item || !soil || soil.name !== 'farmland') return
+  if (!item && r.until > Date.now()) return // allow late pickup
+  hv.replant = null
+  if (!item || !soil || soil.name !== 'farmland' || r.dim !== bot.game?.dimension) return
+  // Preserve the last edible drop for a hungry body.
+  if (isEdible(r.seed) && countOf(bot, r.seed) === 1 && bot.food < 18) return
   hv.busy = true
-  Promise.resolve().then(() => bot.equip(item, 'hand')).then(() => bot.activateBlock(soil)).then(() => {
+  Promise.resolve().then(() => bot.equip(item, 'hand')).then(async () => {
+    if (ctx.step !== 'foodRecovery' || !ctx.foodRecovery?.valid || ctx.foodRecovery.harvest !== hv ||
+        ctx.paused || ctx.eatInFlight || r.dim !== bot.game?.dimension || bot.blockAt(new Vec3(r.x, r.y, r.z))?.name !== 'farmland') return
+    await bot.activateBlock(soil)
     console.log(`food recovery plant ${r.seed} at ${r.x},${r.y},${r.z}`)
   }, () => {}).finally(() => { hv.busy = false })
 }
@@ -639,7 +669,7 @@ function harvestTick(bot, ctx, r, done) {
   if (!r.harvest) r.harvest = { f: {}, digs: 0, dug: {}, ticks: 0, busy: false }
   const hv = r.harvest
   if (hv.busy) return
-  if (hv.replant) { replant(bot, hv); return }
+  if (hv.replant) hv.replant = null // expired
   if (craftFood(bot, ctx)) { source('harvest', 'craft'); r.phase = 'bread'; r.bread = null; ctx.lastGoalKey = ''; return }
   // ripe crops first, then the plant sources (leaves, mushrooms), each with its own cap
   const crop = hv.digs < HARVEST_CAP && ripeCrop(bot, ctx)
@@ -676,7 +706,7 @@ function harvestTick(bot, ctx, r, done) {
     else {
       hv.digs++
       // the field stays a field (any owner's): replant once the loot walk has the drop
-      if (SEED_OF[b.name]) hv.replant = { x: w.x, y: w.y - 1, z: w.z, seed: SEED_OF[b.name] }
+      if (SEED_OF[b.name]) hv.replant = { x: w.x, y: w.y - 1, z: w.z, seed: SEED_OF[b.name], dim: bot.game?.dimension, until: Date.now() + 5000 }
     }
     require('../loot').noteDig(bot, ctx, w) // walk onto the drop: pickup range is ~1 block, dig reach is 4.5
     console.log(`food recovery harvest ${b.name} at ${w.x},${w.y},${w.z}`)

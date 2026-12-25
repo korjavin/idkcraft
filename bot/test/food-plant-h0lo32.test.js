@@ -162,3 +162,71 @@ it('h0lo.90: crop and plant alternating do not lift the cooldown after both stru
 })
 
 it('farm.nearestBlock is exported',() => assert.equal(typeof farm.nearestBlock, 'function'))
+
+for (const [crop, seed] of [['potatoes', 'potato'], ['carrots', 'carrot']]) {
+  it('hungry worker sees ripe ' + crop + ' behind immature rows and replants after pickup', async () => {
+    const bot = mkBot()
+    const ctx = { step: 'foodRecovery', work: true }
+    bot.food = 1
+    Object.assign(bot.registry.blocksByName, { wheat: { id: 8 }, [crop]: { id: 9 } })
+    const plant = (name, x, y, z, age) => ({ name, position: new Vec3(x, y, z), getProperties: () => ({ age }) })
+    const ripe = plant(crop, 32, 57, 1, 7)
+    const soil = { name: 'farmland', position: ripe.position.offset(0, -1, 0) }
+    blocks = [plant('wheat', 1, 64, 1, 7), ...Array.from({ length: 36 }, (_, i) =>
+      plant(crop, i % 6 + 2, 64, Math.floor(i / 6), 6)), ripe, soil]
+    bot.findBlocks = ({ matching, maxDistance, count }) => blocks.filter(b =>
+      matching.includes(bot.registry.blocksByName[b.name]?.id) && b.position.distanceTo(bot.entity.position) <= maxDistance
+    ).slice(0, count).map(b => b.position)
+    const plants = []
+    bot.equip = async item => assert.equal(item.name, seed)
+    bot.activateBlock = async b => plants.push(b)
+    fr.run(bot, ctx)
+    assert.equal(bot.entity.position.x, 32.5)
+    fr.run(bot, ctx)
+    await tick()
+    assert.ok(!blocks.includes(ripe))
+    assert.ok(blocks.some(b => b.name === 'wheat'))
+    fr.run(bot, ctx) // delayed pickup
+    inv.push({ name: seed, count: 3 })
+    assert.equal(fr.needed(bot, ctx, facts), true)
+    fr.run(bot, ctx)
+    await tick()
+    assert.deepEqual(plants, [soil])
+    assert.equal(fr.needed(bot, ctx, facts), false)
+    assert.equal(ctx.farmBuild, undefined)
+  })
+}
+
+it('confirmed chest food comes before ripe crops, then a dry chest falls back to the field', t => {
+  const bot = mkBot()
+  const pos = new Vec3(12, 64, 0)
+  const ctx = { step: 'foodRecovery', work: true, chests: [{ ...pos, at: Date.now(), contents: { bread: 2 } }] }
+  bot.registry.blocksByName.carrots = { id: 9 }
+  blocks = [{ name: 'carrots', position: new Vec3(1, 64, 0), getProperties: () => ({ age: 7 }) }]
+  t.mock.method(bring, 'pickChest', () => ({ pos }))
+  t.mock.method(bring, 'chestFetch', (_bot, _ctx, order) => { order.phase = 'find' })
+  fr.run(bot, ctx)
+  assert.equal(ctx.foodRecovery.phase, 'chest')
+  fr.run(bot, ctx)
+  assert.equal(ctx.foodRecovery.phase, 'harvest')
+})
+
+it('a brief combat detour preserves a nearby wheat replant before another harvest', async () => {
+  const bot = mkBot()
+  const ctx = { step: 'foodRecovery', work: true }
+  bot.registry.blocksByName.wheat = { id: 8 }
+  const soil = { name: 'farmland', position: new Vec3(1, 63, 0) }
+  blocks = [1, 2].map(x => ({ name: 'wheat', position: new Vec3(x, 64, 0), getProperties: () => ({ age: 7 }) }))
+  blocks.push(soil)
+  const plants = []
+  bot.equip = async () => {}
+  bot.activateBlock = async b => plants.push(b)
+  fr.run(bot, ctx)
+  await tick()
+  fr.invalidate(ctx, true)
+  inv.push({ name: 'wheat_seeds', count: 1 })
+  fr.run(bot, ctx)
+  await tick()
+  assert.deepEqual(plants, [soil])
+  assert.equal(blocks.filter(b => b.name === 'wheat').length, 1)
+})
