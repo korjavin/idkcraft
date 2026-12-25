@@ -496,6 +496,9 @@ describe('rest anchor noPath (h0lo.40)', () => {
       // h0lo.49: the same anchor failing again doubles the stand-in-place hold
       ctx.stepStatus = 'running'
       rest(bot, ctx, null, {})
+      assert.equal(ctx.restAnchorFail.n, 1, 'retry must wait for its own path result')
+      ctx.lastPathStatus = 'noPath'
+      rest(bot, ctx, null, {})
       assert.equal(ctx.restAnchorFail.n, 2)
       assert.ok(ctx.restAnchorFail.until - Date.now() > 30000, 'second hold escalates')
       assert.ok(ctx.restAnchorFail.until - Date.now() <= 120000, 'hold capped at 2 min')
