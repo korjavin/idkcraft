@@ -395,6 +395,12 @@ function bodyPos(bot) {
 // Kinds that burn (wood); stone/cobble/glass/stairs (cobble) do not.
 const FLAMMABLE = new Set(['planks', 'fence', 'frame', 'door', 'gate', 'bookshelf', 'banner'])
 function stripeKind(kind) { return kind === 'white_stripe' || kind === 'red_stripe' }
+// The single-climber rule also applies when a sweep finds a stripe gap.
+function leadStripeRepair(bot, st, c) {
+  return st.phase === 'complete' && st.fleetProject && stripeKind(c.kind) &&
+    blueprint.isLighthouse(st.blueprintVersion) && c.y >= st.site.y + 2 &&
+    fleetCastle.memberIndex(bot) !== 0 && !inReach(bot, c)
+}
 function stripeBurns(name) { return /(?:_wool|_planks)$/.test(name) && !/^(?:warped|crimson)_/.test(name) }
 // Lava within 3 blocks sideways, 3 below to 1 above a flammable cell: lava's
 // random tick puts fire up to 2 sideways/2 up, and that fire lights its
@@ -699,7 +705,7 @@ function nearest(bot, ctx, st, cells, order, i, now, missing) {
     if (c.y !== c0.y || rank(c) !== rank(c0)) break
     if (done(bot, c)) continue
     seen++
-    if (missing(c) || placementDeferred(bot, c)) continue
+    if (missing(c) || placementDeferred(bot, c) || leadStripeRepair(bot, st, c)) continue
     const b = blocked[bkey(st, c.idx)]
     if (b && (b.retired || b.until > now)) continue
     if (torchOwed(bot, c, null) || !held(c)) continue
@@ -807,7 +813,7 @@ function pick(bot, ctx, st, cells, key, now) {
       if (clearing(c) && (complete || st.upgrade)) continue
       if (done(bot, c)) continue
       if (first < 0) first = i
-      if (missing(c) || placementDeferred(bot, c)) { waiting = waiting || c; continue }
+      if (missing(c) || placementDeferred(bot, c) || leadStripeRepair(bot, st, c)) { waiting = waiting || c; continue }
       if (waitsForFloor(bot, st, c)) continue
       if (torchOwed(bot, c, owed)) {
         const bo = st.blocked[bkey(st, c.idx)]
@@ -874,7 +880,7 @@ function peekPlan(bot, st, now, ctx, measure, missing) {
     // for a glazed window mid-upgrade.
     if (clearing(c) && (complete || st.upgrade)) continue
     if (done(bot, c)) continue
-    if (missing(c) || placementDeferred(bot, c)) { waiting = waiting || c; continue }
+    if (missing(c) || placementDeferred(bot, c) || leadStripeRepair(bot, st, c)) { waiting = waiting || c; continue }
     if (waitsForFloor(bot, st, c)) continue
     if (torchOwed(bot, c, owed)) {
       const bo = blocked[bkey(st, c.idx)]
@@ -4323,7 +4329,7 @@ function menuWord(bot, ctx, now, measure) {
         // core-3: only a material kind latches — a blocked keep-clear
         // ('air') or moat ('dig') cell keeps { word: 'blocked' }, so a far
         // site reads 'blocked', never a meaningless 'air-none'.
-        const kind = ITEM[r.waiting.kind] && !placementDeferred(bot, r.waiting) ? r.waiting.kind : null
+        const kind = ITEM[r.waiting.kind] && !placementDeferred(bot, r.waiting) && !leadStripeRepair(bot, st, r.waiting) ? r.waiting.kind : null
         if (kind) {
           let left = 0
           // Infill run (g0z.15), like the material branch: planks up to the
@@ -6183,7 +6189,7 @@ function castleBuilderCells(bot, ctx, st, fleetRank) {
       if (out.length >= (fleet ? FLEET_CANDIDATES : CASTLE_BUILDER_BATCH)) break
       if (fleet && out.length && c.y !== out[0].y) break
       if (!builderKind(c.kind) || c.prep) continue
-      if (placementDeferred(bot, c)) continue
+      if (placementDeferred(bot, c) || leadStripeRepair(bot, st, c)) continue
       if (fleet && (rank(c) !== fleetRank || !openForPlace(bot, c) || !supported(bot, c))) continue
       if (done(bot, c)) continue
       const b = blocked[bkey(st, c.idx)]

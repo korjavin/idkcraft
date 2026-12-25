@@ -269,3 +269,27 @@ test('a supported stair waiting for its predecessor does not mask stripe demand'
   placed.add(key(first))
   assert.equal(peek().cell.idx, next.idx)
 })
+
+test('completed fleet tower reserves distant upper stripe repairs for the spiral lead', t => {
+  const { bot, state, plan, loaded, peek } = stripeSite(t)
+  state.phase = 'complete'
+  loaded.add(1)
+  let member = 2
+  t.mock.method(fleet, 'memberIndex', () => member)
+  const target = { idx: 0, x: 17, y: 90, z: 3, kind: 'white_stripe' }
+  const single = { ...plan, cells: [target], key: 'helper-stripe-repair' }
+  t.mock.method(blueprint, 'absPlan', () => single)
+  const select = () => castle.pick(bot, { castle: state }, state, single.cells, single.key, Date.now())
+  bot.entity.position = new Vec3(16.5, 83, 3.5)
+  assert.equal(select().idx, -1)
+  assert.equal(peek().waiting, target)
+  member = 0
+  assert.equal(select().idx, 0)
+  assert.equal(peek().cell, target)
+  member = 2
+  bot.entity.position.y = 89
+  assert.equal(select().idx, 0)
+  state.phase = 'body'
+  bot.entity.position.y = 83
+  assert.equal(select().idx, 0)
+})
