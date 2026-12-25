@@ -614,6 +614,24 @@ function depositPlan(bot, ctx, keepKit = !!currentCapacityBank(ctx)) {
     }
     if (n > 0) plan.push({ name: i.name, count: n })
   }
+  // A blocked stripe still triggers castlefetch. Limit deposits across all
+  // matching stacks, counting stone already kept for the scaffold kit.
+  const kind = ctx?.castleWord?.kind
+  if (ctx?.castle?.fleetProject && ctx.castle.phase === 'complete' && !ctx.castle.parked &&
+      (kind === 'white_stripe' || kind === 'red_stripe') && require('../castle').isLighthouse(ctx.castle.blueprintVersion)) {
+    const castle = require('./castle')
+    const cap = require('./castlefetch').FETCH[kind]
+    const target = Math.min(cap, ctx.castleWord.left ?? cap) + castle.reserveOf(kind)
+    let spare = Math.max(0, castle.held(bot, kind) - target)
+    for (const item of plan) {
+      if (!require('../castle').matches(kind, item.name)) continue
+      item.count = Math.min(item.count, spare)
+      spare -= item.count
+    }
+    for (let i = plan.length - 1; i >= 0; i--) {
+      if (!plan[i].count) plan.splice(i, 1)
+    }
+  }
   const reserve = !keepKit && compostReserve(ctx)
   return reserve ? plan.filter(item => item.name !== reserve) : plan
 }
