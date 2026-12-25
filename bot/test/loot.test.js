@@ -348,3 +348,35 @@ test('V2 crop pickup stays above the farmland even with dirt below the drop', t 
   assert.equal(loot.tick(bot, ctx, false), false)
   assert.equal(bot.pathfinder.goal, null)
 })
+
+test('food pickup approaches the harvested air cell instead of a nearer planted row', t => {
+  const { bot, ctx, drop, pack } = fullPack(t)
+  pack.pop()
+  ctx.step = 'foodRecovery'
+  ctx.foodRecovery = { valid: true, harvest: { replant: { x: 10, y: 63, z: 10, seed: 'carrot' } } }
+  drop(2, 'wheat', 1)
+  drop(3, 'carrot', 2)
+  bot.entities[3].position = new Vec3(10.5, 63.9375, 10.5)
+  let above = 'air'
+  bot.blockAt = p => ({ name: p.y === 63 ? 'farmland' : p.y < 63 ? 'dirt' : p.x === 9 ? 'wheat' : above,
+    boundingBox: p.y < 64 || above !== 'air' ? 'block' : 'empty' })
+  const carrot = bot.entities[3]
+  delete bot.entities[3]
+  assert.equal(loot.tick(bot, ctx, false), false)
+  assert.ok(!bot.pathfinder.goal)
+  bot.entities[3] = carrot
+  assert.ok(loot.tick(bot, ctx, false))
+  assert.equal(bot.pathfinder.goal.x, 10)
+  assert.equal(bot.pathfinder.goal.y, 64)
+  bot.entities[3].position = new Vec3(9.9, 64, 10.5)
+  assert.ok(loot.tick(bot, ctx, false))
+  assert.equal(bot.pathfinder.goal.x, 10)
+  above = 'stone'
+  assert.equal(loot.tick(bot, ctx, false), false)
+  assert.equal(bot.pathfinder.goal, null)
+  above = 'air'
+  delete bot.entities[3]
+  assert.equal(loot.tick(bot, ctx, false), false)
+  assert.equal(ctx.loot, null)
+  assert.equal(bot.pathfinder.goal, null)
+})
