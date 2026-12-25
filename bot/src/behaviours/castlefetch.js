@@ -1275,6 +1275,11 @@ function pickChest(bot, ctx, f, kind) {
     const soil = !f.prepSupply && (observed ? observed.counts?.dirt > 0 : c.soil) && liningLoad(ctx, kind, c.at)
     const stocked = soil || (observed ? kindHeld(bot, kind, presentNames(observed.counts)) : c.stockedAt !== null && c.stockedAt !== undefined)
     if (skipUnverified && !stocked) continue
+    // Keep designated home/site banks. Incidental deep sightings need
+    // stock evidence, including peer reads shadowed by a local sighting.
+    const supply = require('../supply-chests')
+    if (c.mem && !stocked && supply.deepSupply(bot, c.at) &&
+        (observed || supply.sharedHope(ctx, c.at, name => kindHeld(bot, kind, new Set([name]))) !== 2)) continue
     if (f.prepSupply) {
       if (!stocked) continue
       if (f.stockRoute ? !near(bot, c.at, 12) || !accessibleSupplyChest(bot, c.at) : !directSupplyChest(bot, c.at)) continue
@@ -1287,7 +1292,7 @@ function pickChest(bot, ctx, f, kind) {
       if (observed && !stocked) continue
     }
     if (checkRemembered && c.mem && chestGoneAt(bot, c.at)) continue
-    const dist = bp ? require('../supply-chests').distance(bp, c.at) : 0
+    const dist = bp ? supply.distance(bp, c.at) : 0
     if (c.bank && dist > require('./explore').TASK_SEARCH_RADIUS) {
       // A stocked remote tower supply chest comes before the quarry.
       // Unknown distant chests still wait for the ordinary long trip.

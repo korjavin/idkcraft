@@ -619,3 +619,24 @@ describe('acquire: per-call source filter (idkcraft-l6o2.5)', () => {
     assert.ok(!ctx.acquire.hand)
   })
 })
+
+it('Baritone farm and castle supply skip blind descents but retain verified stock', t => {
+  const prior = process.env.BOT_BODY
+  t.after(() => { if (prior === undefined) delete process.env.BOT_BODY; else process.env.BOT_BODY = prior })
+  process.env.BOT_BODY = 'baritone'
+  const deep = { x: 15, y: 31, z: 63 }
+  const bank = { x: 14, y: 65, z: 63 }
+  const worker = {
+    entity: { position: { x: 20, y: 65, z: 19 } },
+    inventory: { items: () => [] },
+    pathfinder: { setGoal(g) { this.goal = g } },
+  }
+  for (const step of ['castlefetch', 'farmbuild']) {
+    const draw = chests => tick.fromChest(worker, { step, chests }, ['iron_ingot'], 1)
+    assert.equal(draw([deep]), 'none')
+    assert.equal(draw([deep, bank]), 'running')
+    assert.equal(worker.pathfinder.goal.y, 65)
+    assert.equal(draw([{ ...deep, contents: { iron_ingot: 4 }, at: Date.now() }]), 'running')
+    assert.equal(worker.pathfinder.goal.y, 31)
+  }
+})

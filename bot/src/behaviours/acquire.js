@@ -474,13 +474,13 @@ function fromChest(bot, ctx, names, n, { construction = false, singleVariant = f
   const stock = require('./stockpile')
   const draws = farmHoe && names[0] === 'wooden_hoe' ? HOES : names
   const wants = x => draws.includes(x)
-  const chestAllowed = farmHoe ? pos => {
-    // A local failure or fresh empty read vetoes even a stocked peer
-    // snapshot. Only an unknown sighting borrows another bot's read.
-    const hope = stock.chestHope(ctx, pos, wants)
-    return hope === 2 || (hope === 1 && stock.chestHope({ chests: ctx.peerChests }, pos, wants) === 2)
-  } : anchor ? pos => require('../supply-chests').distance(anchor, pos) <= radius : undefined
-  if (c.pos && chestAllowed && !chestAllowed(c.pos)) {
+  const supply = require('../supply-chests')
+  const chestAllowed = pos => {
+    if (anchor && !farmHoe && !(supply.distance(anchor, pos) <= radius)) return false
+    const deep = (ctx.step === 'castlefetch' || ctx.step === 'farmbuild') && supply.deepSupply(bot, pos)
+    return (!farmHoe && !deep) || supply.sharedHope(ctx, pos, wants) === 2
+  }
+  if (c.pos && !chestAllowed(c.pos)) {
     if (c.goal && bot.pathfinder?.goal === c.goal) clearGoal(bot, ctx)
     c.pos = c.goal = null
   }
