@@ -189,3 +189,26 @@ test('the lead takes enough for a tall pass while the other worker is away', asy
   assert.equal(dirt.count, 42)
   assert.equal(chest.count, 2)
 })
+
+test('tower departure clears only the blocked head above the residence gate', async t => {
+  const { clearDeparture } = require('../src/behaviours/castle')
+  const { ctx, bot } = setup(t)
+  ctx.castleShelf = { phase: 'complete', site: { x: 8, y: 65, z: -12 }, rot: 2, blueprintVersion: 3 }
+  const blocks = new Map([['23,65,14', 'oak_fence_gate'], ['23,66,14', 'chest']])
+  bot.blockAt = position => ({ position, stateId: 7, name: blocks.get(position.toArray().join()) || 'air' })
+  bot.game = { dimension: 'overworld' }
+  assert.equal(clearDeparture(bot, ctx, 10), false)
+  blocks.set('23,66,14', 'cobblestone')
+  assert.equal(clearDeparture(bot, ctx, 20), true)
+  assert.equal(bot.pathfinder.goal.z, 12)
+  bot.entity.position = new Vec3(23.5, 65, 12.5)
+  bot.dig = async (b, _, face, valid, guard) => {
+    assert.ok(valid() && guard.consume())
+    blocks.delete(b.position.toArray().join())
+  }
+  require('../src/behaviours/util').installDigGuard(bot, ctx)
+  assert.equal(clearDeparture(bot, ctx, 30), true)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual([...blocks], [['23,65,14', 'oak_fence_gate']])
+  assert.equal(clearDeparture(bot, ctx, 40), false)
+})

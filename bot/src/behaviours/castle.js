@@ -3921,6 +3921,52 @@ function exteriorWorker(bot) {
   return [0, 2].includes(fleetCastle.memberIndex(bot))
 }
 
+// A scaffold directly above the one-block gate seals the whole residence.
+// Walk to its inside face before asking Baritone for a route outside.
+const gateTrips = new WeakMap()
+function clearDeparture(bot, ctx, now) {
+  const home = ctx.castleShelf, st = ctx.castle
+  const p = bodyPos(bot)
+  if (!bot.supportsGuardedDig || !require('../house-priority').towerCleanup(ctx) ||
+      home?.phase !== 'complete' || !home.site || !p || Math.abs(p.y - home.site.y) > 1 ||
+      !blueprint.inFootprint(home, p) || ctx.body?.owner !== 'work') return false
+  const gate = blueprint.decorPlan(home.site, home.rot, home.blueprintVersion).cells.find(c => c.kind === 'gate')
+  if (!gate?.face) return false
+  const panel = new Vec3(gate.x, gate.y, gate.z)
+  const head = panel.offset(0, 1, 0)
+  const b = bot.blockAt(head)
+  if (!['cobblestone', 'dirt', 'diorite'].includes(b?.name) || !blueprint.matches('gate', nameAt(bot, panel))) return false
+  let trip = gateTrips.get(st)
+  if (trip?.retry > now) return false
+  if (!trip || trip.retry) {
+    const goal = new goals.GoalBlock(gate.x + 2 * gate.face.dx, gate.y, gate.z + 2 * gate.face.dz)
+    goal.tidyWalk = true
+    trip = { goal, until: now + 20000 }
+    gateTrips.set(st, trip)
+  }
+  const { goal } = trip
+  const arrived = () => goal.isEnd(bodyPos(bot).floored()) && bot.entity.onGround
+  if (now < trip.until && !arrived()) {
+    if (bot.pathfinder.goal !== goal) bot.pathfinder.setGoal(goal)
+    return true
+  }
+  if (bot.pathfinder.goal === goal) bot.pathfinder.setGoal(null)
+  trip.retry = now + 30000
+  if (!arrived()) return false
+  const gen = stepGen(ctx)
+  flight(ctx, 'digInFlight', gate, async token => {
+    const valid = () => activeFlight(bot, ctx, st, token) && gen === stepGen(ctx) && ctx.step === 'castle' &&
+      arrived() && blueprint.matches('gate', nameAt(bot, panel)) && bot.blockAt(head)?.stateId === b.stateId
+    const tool = bot.pathfinder.bestHarvestTool?.(b)
+    if (tool && valid()) await bot.equip(tool, 'hand')
+    if (!valid()) return
+    const face = new Vec3(gate.face.dx, 0, gate.face.dz)
+    await bot.dig(b, undefined, face, valid, { expectedStateId: b.stateId, dimension: bot.game.dimension, consume: valid })
+    console.log(`castle departure gate=${head.x},${head.y},${head.z} result=${nameAt(bot, head)}`)
+  })
+  return true
+}
+
 const liftSupply = new WeakMap()
 function supplyTower(bot, ctx, now) {
   const st = ctx.castle
@@ -7592,7 +7638,7 @@ function castle(bot, ctx, _target, _state, measure = readUntimed) {
   if (st.announce) arrive(bot, st)
   if (ctx.castlePickup && pickup(bot, ctx)) return
   if (ctx.castleCarry && stow(bot, ctx, st, now)) return
-  if (supplyTower(bot, ctx, now)) return
+  if (supplyTower(bot, ctx, now) || clearDeparture(bot, ctx, now)) return
   // The missing stripe used to monopolise the climb even when the
   // exterior worker was standing beside a full column of scaffolds.
   if (startExterior(bot, ctx, st, now)) return
@@ -7972,5 +8018,6 @@ module.exports.upkeepLog = upkeepLog
 
 module.exports.supplyDeparture = supplyDeparture
 
+module.exports.clearDeparture = clearDeparture
 module.exports.supplyTower = supplyTower
 module.exports.liftEligible = liftEligible
