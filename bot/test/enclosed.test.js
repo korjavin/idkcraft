@@ -341,12 +341,18 @@ describe('enclosed escape (prod 2026-11-15 bot3 trapped in its castle)', () => {
     const before = process.env.BOT_BODY
     process.env.BOT_BODY = 'baritone'
     t.after(() => { if (before == null) delete process.env.BOT_BODY; else process.env.BOT_BODY = before })
-    for (const y of [64, 20, 67]) {
+    for (const [y, shelved] of [[64], [20], [67], [62, true], [65, true]]) {
       const { bot, ctx, blocks } = world('bedrock')
       ctx.work = true
       ctx.castle = { ...ctx.castle, phase: 'complete', fleetProject: 'generation-1', blueprintVersion: 3 }
+      if (shelved) {
+        ctx.step = 'rest'
+        ctx.castleShelf = ctx.castle
+        ctx.castle = { ...ctx.castle, site: { x: -80, y: 64, z: 0 } }
+      }
       bot.entity.position.y = y
       for (let h = y - 4; h < y; h++) blocks.set(`3,${h},8`, 'stone')
+      if (shelved && y === 65) blocks.delete('3,63,8')
       const dug = []
       bot.dig = async b => { dug.push(b.position.y) }
       for (let g = 1; g <= 3; g++) {
@@ -354,7 +360,7 @@ describe('enclosed escape (prod 2026-11-15 bot3 trapped in its castle)', () => {
         enclosed.tick(bot, ctx, 1000 + g)
       }
       await flush()
-      assert.deepEqual(dug, y > 64 ? [y - 1] : [], 'feet at ' + y)
+      assert.deepEqual(dug, y > 65 ? [y - 1] : [], 'feet at ' + y)
     }
   })
 

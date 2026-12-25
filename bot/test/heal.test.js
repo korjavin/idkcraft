@@ -172,3 +172,14 @@ test('escape repairs put cobble back under cover and till the replaced farm soil
   assert.equal(w.blocks.get(w.k(4, 63, 0)), 'farmland')
   assert.deepEqual(w.ctx.scars, [])
 })
+
+test('escape repairs restore a saved tile exactly even with dirt on hand', async () => {
+  const w = world({ pack: { dirt: 32, deepslate_tiles: 1 } })
+  w.ctx.step = 'heal'
+  w.blocks.set(w.k(4, 63, 0), 'air')
+  const scars = require('../src/scars')
+  scars.add(w.ctx, { x: 4, y: 63, z: 0 }, 'deepslate_tiles', 'overworld', 'escape', Date.now() + OLD)
+  w.ctx.scars = scars.entriesOf(w.ctx.scars)
+  await tick(w)
+  assert.equal(w.blocks.get(w.k(4, 63, 0)), 'deepslate_tiles')
+})

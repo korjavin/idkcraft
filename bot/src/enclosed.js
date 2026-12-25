@@ -143,6 +143,12 @@ function planDown(bot, ctx, feet) {
     (ctx.step === 'castlefetch' || ctx.step === 'gohome')
   if (process.env.BOT_BODY === 'baritone' && project?.phase === 'complete' &&
       feet.y <= project.site?.y && (gradeBound || castle.onSite(project, feet, 1, Infinity))) return { no: 'castle-floor' }
+  // During lighthouse upkeep the occupied residence lives on the shelf.
+  // Check the landing too, so one cut cannot drop through its yard.
+  const shelf = ctx.castleShelf
+  const shelfGrade = process.env.BOT_BODY === 'baritone' && shelf?.phase === 'complete' && shelf.site &&
+    castle.onSite(shelf, feet, 1, Infinity) ? shelf.site.y : -Infinity
+  if (feet.y <= shelfGrade) return { no: 'castle-floor' }
   const floor = at(bot, feet.x, feet.y - 1, feet.z)
   if (!floor || air(floor)) return { no: 'no-floor' }
   if (require('./flat-surfaces').protectedFloor(bot, ctx, floor.position)) return { no: 'flat-floor' }
@@ -155,10 +161,11 @@ function planDown(bot, ctx, feet) {
   if (why === 'below-feet' || why === 'trap') why = 'nat'
   if (!OK(why)) return { no: why }
   for (let y = feet.y - 2; y >= feet.y - 1 - FALL_SCAN; y--) {
-    if (gradeBound && y + 1 < project.site?.y) return { no: 'castle-floor' }
+    if (y + 1 < shelfGrade || (gradeBound && y + 1 < project.site?.y)) return { no: 'castle-floor' }
     const b = at(bot, feet.x, y, feet.z)
     if (!b) return { no: 'void' }
     if (/lava/.test(b.name)) return { no: 'lava' }
+    if (/water/.test(b.name) && shelfGrade > -Infinity) return { no: 'castle-floor' }
     if (/water/.test(b.name)) return gradeBound ? { no: ctx.step === 'gohome' ? 'home-water' : 'supply-water' } : { block: floor, why }
     if (air(b)) continue
     const fall = feet.y - 1 - (y + 1)
@@ -517,7 +524,7 @@ function dig(bot, ctx, ep, block, why) {
       await bot.dig(block)
       // Under a roof the ordinary sky-open dig observer misses these.
       // Keep the original material for the repair after leaving the hole.
-      if (why !== 'own' && /^(farmland|dirt|grass_block|stone|cobblestone|andesite|diorite|granite|tuff|deepslate|cobbled_deepslate)$/.test(block.name)) {
+      if (why !== 'own' && /^(farmland|dirt|grass_block|stone|cobblestone|andesite|diorite|granite|tuff|deepslate|cobbled_deepslate|deepslate_tiles)$/.test(block.name)) {
         require('./scars').add(ctx, { x: c.x, y: c.y, z: c.z }, block.name, bot.game?.dimension, 'escape', Date.now())
       }
       ep.cells.push(c)
