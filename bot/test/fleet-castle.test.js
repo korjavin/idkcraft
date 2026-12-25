@@ -3455,3 +3455,33 @@ test('adopt alongside legacy tower keeps the sweep through restart and shares a 
   assert.ok(require('../src/behaviours/castle').manualActive(r.ctx.castle, Date.now()))
   assert.ok(r.ctx.castle.adopted && fleet.isCurrent(r.bot, r.ctx.castle))
 })
+
+test('tower lead takes the exterior only after the assigned worker switched active projects', t => {
+  const { client } = setup(t)
+  const lead = client(names[0]), worker = client(names[2])
+  const memory = require('../src/memory')
+  const v = blueprint.lighthouseVersion(92)
+  lead.activate()
+  const tower = fleet.publish(lead.bot, fleet.begin(lead.bot, v), {
+    site: { x: 100, y: 64, z: 100 }, rot: 0, blueprintVersion: v,
+  })
+  const residence = fleet.publish(lead.bot, fleet.begin(lead.bot), {
+    site: { x: 5, y: 64, z: 5 }, rot: 0, blueprintVersion: 3,
+  })
+  lead.ticker.setCastle({ ...tower, phase: 'complete' })
+  function refresh() {
+    lead.activate()
+    return memory.towerRelief(lead.bot)
+  }
+  assert.equal(refresh(), false)
+  worker.activate()
+  worker.ticker.setCastle({ ...tower, phase: 'complete' })
+  worker.ticker.shelveCastle({ ...residence, phase: 'complete', adopted: true })
+  assert.equal(refresh(), false)
+  worker.activate()
+  worker.ticker.setCastle(null)
+  assert.equal(refresh(), true)
+  worker.activate()
+  worker.ticker.setCastle({ ...tower, phase: 'complete' })
+  assert.equal(refresh(), false)
+})

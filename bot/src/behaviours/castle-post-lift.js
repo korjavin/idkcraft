@@ -213,6 +213,10 @@ function start(bot, ctx, st, visit, c, hooks, tower) {
     return true
   }
   visit.lift = () => {
+    if (!down && hooks.released?.()) {
+      if (!owned.length) return finish('reassigned')
+      down = true
+    }
     if (!safe()) {
       // A passer-by can interrupt the climb. Keep the confirmed steps
       // while stationary and only descend once the bank is clear again.
