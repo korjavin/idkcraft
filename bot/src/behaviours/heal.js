@@ -159,7 +159,7 @@ function planGroup(bot, ctx, h, group) {
     const top = !inGroup.has(k(e.x, e.y + 1, e.z))
     const original = e.name === 'farmland' || e.name === 'grass_block' ? 'dirt' : e.name
     let block
-    if (escape && FILL.has(original)) {
+    if (escape && (FILL.has(original) || original === 'deepslate_tiles')) {
       if (can(s, original)) block = take(s, original)
       else s.need.add(original)
     } else block = top ? topBlock(bot, e, s) : lowerBlock(e, s)
@@ -516,6 +516,8 @@ function healWhy(facts, bot, ctx, now = Date.now()) {
   if (due.some(e => e.cause === 'escape' && e.name === 'farmland' &&
       ['dirt', 'grass_block'].includes(bot.blockAt(new Vec3(e.x, e.y, e.z))?.name)) &&
       bot.inventory.items().some(i => i.name.endsWith('_hoe'))) return null
+  const tile = due.some(e => e.cause === 'escape' && e.name === 'deepslate_tiles')
+  if (tile && (packCount(bot).deepslate_tiles || fillChest(bot, ctx, ['deepslate_tiles']))) return null
   if (!anyStock(bot) && !fillChest(bot, ctx, ANY)) return 'heal: no fill blocks'
   return null
 }
