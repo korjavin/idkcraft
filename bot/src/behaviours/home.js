@@ -817,13 +817,22 @@ function gohomeTick(bot, ctx, target, state) {
     // cannot shut the panel into the bot (revmux 03-review).
     const door = doorPos(home)
     const inDone = (bp) => isInside(bot, home) && inPast(home, bp, inn)
+    // An air gap just inside a fleet door is not a stance. Let the
+    // pathfinder choose a route to the next supported cell, never drive
+    // the manual leg back toward the hole while crossing it.
+    let target = inn
+    if (home.kind === 'castle' && ctx.castle?.fleetProject && process.env.BOT_BODY === 'baritone' &&
+        terrain.air(terrain.at(bot, inn.offset(0, -1, 0)))) {
+      const beyond = inn.plus(inn.minus(door))
+      if (terrain.stance(bot, beyond)) target = beyond
+    }
     // h0lo.96: a leg that backed off twice without progress (body wedged off
     // the lane at the doorstep, prod v2) hands the last metres to the
     // pathfinder through the open door instead of pushing till the cap.
     // v2 only: baritone walks open doors, v1 A* cannot cross the door cell.
     // Switch after the second back-off ran out; the path stops on the inside
     // cell and the manual far leg finishes the door-clearance (once).
-    if (!st.enterPath && !st.enterPathDone && (st.legUnsticks || 0) >= 2 && !(st.backing > 0) &&
+    if (!st.enterPath && !st.enterPathDone && (target !== inn || (st.legUnsticks || 0) >= 2) && !(st.backing > 0) &&
         process.env.BOT_BODY === 'baritone') {
       st.enterPath = true
       st.stalls = 0
@@ -834,15 +843,6 @@ function gohomeTick(bot, ctx, target, state) {
     }
     if (st.enterPath) {
       // No-dig on every (re)issue: the walk borrow is phase-scoped (player builds).
-      // An air gap just inside a fleet door is not a stance. Let the
-      // pathfinder choose a route to the next supported cell, never drive
-      // the manual leg back toward the hole while crossing it.
-      let target = inn
-      if (home.kind === 'castle' && ctx.castle?.fleetProject && process.env.BOT_BODY === 'baritone' &&
-          terrain.air(terrain.at(bot, inn.offset(0, -1, 0)))) {
-        const beyond = inn.plus(inn.minus(door))
-        if (terrain.stance(bot, beyond)) target = beyond
-      }
       body.claimBody(bot, ctx, ctx.body?.owner || 'work', { walk: true, noEditWalk: target !== inn })
       const key = target === inn ? 'gohome-enter' : 'gohome-enter-landing'
       const arrived = () => isInside(bot, home) && (target === inn || terrain.same(terrain.feet(bot), target) && bot.entity.onGround === true)
