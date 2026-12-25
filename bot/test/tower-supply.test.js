@@ -121,3 +121,11 @@ test('tower supply skips a local stock report after a peer found the chest empty
   ctx.peerChests = [{ ...ctx.chests[0], contents: {}, at: ctx.peerChestsAt }]
   assert.equal(supplyTower(bot, ctx, 10), false)
 })
+
+test('tower supply ignores expired peer sightings', t => {
+  const { ctx, bot } = setup(t)
+  ctx.peerChestsAt = Date.now() - require('../src/memory').SAVE_MIN_MS
+  ctx.peerChests = ctx.chests
+  ctx.chests = []
+  assert.equal(supplyTower(bot, ctx, 10), false)
+})

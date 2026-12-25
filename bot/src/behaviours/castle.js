@@ -3947,7 +3947,10 @@ function supplyTower(bot, ctx, now) {
     // Peer reads only nominate a destination. Recheck the open inventory
     // below and respect a newer local read, including an empty chest.
     const local = ctx.chests || []
-    const peers = require('./stockpile').refreshPeerChests(bot, ctx)
+    // Food and storage probes populate this cache. Keep storage out of
+    // the castle dependency graph and ignore expired snapshots.
+    const peers = Array.isArray(ctx.peerChests) && Date.now() - ctx.peerChestsAt < memory.SAVE_MIN_MS
+      ? ctx.peerChests : []
     const same = (p, c) => p?.x === c.x && p.y === c.y && p.z === c.z
     const chest = local.find(c => stocked(c) && !peers.some(p => same(p, c) && p.at > (c.at || 0))) ||
       peers.find(c => stocked(c) && !local.some(p => same(p, c) && p.at >= c.at))
