@@ -181,7 +181,7 @@ function feasibleRetreat(bot, ctx, state, ranged = false, run) {
   // in its line of fire; a capped pit breaks it, so cover comes first.
   if ((ranged || state?.hostile_reachable === false) && !f.water && !f.lavaNear) {
     // Match digInRun: a stone stance needs a safe walk destination.
-    if (!checkEscape || !recover.digInVeto(bot, ctx, 0, 0, 0, true) || recover.digInSpot(bot, ctx)) menu.unshift('digin')
+    if (!checkEscape || !recover.digInVeto(bot, ctx, 0, 0, 0, true) || recover.digInSpot(bot, ctx, undefined, true)) menu.unshift('digin')
   }
   return menu
 }
