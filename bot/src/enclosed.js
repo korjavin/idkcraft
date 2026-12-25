@@ -125,6 +125,10 @@ function planUp(bot, ctx, feet) {
 // water; never into lava or the void. Returns { block, why } or { no }.
 function planDown(bot, ctx, feet) {
   if (process.env.BOT_BODY === 'baritone' && ctx.work === false && ctx.followName) return { no: 'follow' }
+  // A worker in a missing field cell can stand another fraction lower on tilled soil.
+  const site = ctx.farmBuild?.site
+  if (site && feet.y <= site.y && feet.y >= site.y - 2 &&
+      require('./farm-plan').inField(feet.x - site.x, feet.z - site.z)) return { no: 'farm-floor' }
   if (fleetCastleWork(ctx)) return { no: 'fleet-castle-return' }
   // A descent off a pillar must stop at castle grade. A safe one-block
   // fall says nothing about an exit below the yard or under its tunnels.

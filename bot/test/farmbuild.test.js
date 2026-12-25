@@ -1064,6 +1064,13 @@ describe('derived cells with no base (farmland over air)', () => {
     const orig = console.log
     console.log = (m) => { logs.push(String(m)) }
     let holed = null
+    const setGoal = bot.pathfinder.setGoal
+    let baseStand
+    bot.pathfinder.setGoal = g => {
+      if (holed && !baseStand && g?.x === holed.x + 20 && g.z === holed.z - 1 &&
+          w.blockAt(new Vec3(holed.x + 20, holed.y - 1, holed.z + 1)).name === 'air') baseStand = g
+      setGoal(g)
+    }
     try {
       for (let t = 0; t < 4000 && ctx.stepStatus === 'running'; t++) {
         const s = ctx.farmBuild && ctx.farmBuild.site
@@ -1073,6 +1080,7 @@ describe('derived cells with no base (farmland over air)', () => {
       }
     } finally { console.log = orig }
     assert.ok(holed)
+    assert.equal(baseStand?.constructor.name, 'GoalBlock')
     assert.equal(ctx.stepStatus, 'done', logs.slice(-5).join('\n'))
     assert.ok(!logs.some((l) => l.includes('untillable')), logs.filter((l) => l.includes('skip')).join('\n'))
     for (let dx = 19; dx <= 21; dx++) assert.equal(w.blockAt({ x: holed.x + dx, y: holed.y - 1, z: holed.z + 1 }).name, 'farmland')
