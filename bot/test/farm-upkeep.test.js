@@ -281,6 +281,48 @@ describe('hourly farmland gap retry', () => {
     return { ...game, p, key }
   }
 
+  it('caps only the missing soil of a hydrated shaft when carrying dirt', async () => {
+    const { bot, fb, w, p, key, ticks } = await gap()
+    for (let d = 0; d < 7; d++) w.set(p.x, p.y - d, p.z, 'air')
+    await ticks(2)
+    assert.ok(!fb.soilRetry)
+    bot.inventory.items().push({ name: 'dirt', count: 1 })
+    const logs = await ticks(20, () => !fb.gapKeys.includes(key))
+    assert.equal(w.blockAt(p).name, 'farmland', logs.join('\n'))
+    assert.ok(!fb.gapKeys.includes(key))
+    assert.equal(w.blockAt(p.offset(0, -1, 0)).name, 'air')
+  })
+
+  it('holds a shaft without side support or an outside stance', async () => {
+    const { bot, fb, w, p, ticks } = await gap()
+    bot.inventory.items().push({ name: 'dirt', count: 1 })
+    w.set(p.x, p.y, p.z, 'air')
+    w.set(p.x, p.y - 1, p.z, 'air')
+    const read = bot.blockAt
+    bot.blockAt = q => q.y === p.y && q.distanceTo(p) === 1 ? null : read(q)
+    await ticks(2)
+    assert.ok(!fb.soilRetry)
+    assert.equal(w.blockAt(p.offset(0, -1, 0)).name, 'air')
+    bot.blockAt = q => q.z > p.z + 1 || q.x === p.x - 4 ? null : read(q)
+    await ticks(2)
+    assert.ok(!fb.soilRetry)
+    assert.equal(w.blockAt(p).name, 'air')
+  })
+
+  it('leaves a soil gap alone if a peer changes it during equip', async () => {
+    const { bot, fb, w, p, key, ticks } = await gap()
+    w.set(p.x, p.y, p.z, 'air')
+    bot.inventory.items().push({ name: 'dirt', count: 1 })
+    bot.equip = async item => {
+      bot.held = item.name
+      bot.heldItem = item
+      w.set(p.x, p.y, p.z, 'chest')
+    }
+    await ticks(10)
+    assert.equal(w.blockAt(p).name, 'chest')
+    assert.ok(fb.gapKeys.includes(key))
+  })
+
   it('schedules a hydrated gap and confirms the repair before clearing it', async () => {
     const { bot, ctx, fb, w, p, key, ticks } = await gap()
     assert.equal(farmbuild.feasible({ time: 'day' }, bot, ctx), true)

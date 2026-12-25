@@ -514,7 +514,7 @@ function cropLine(bot, fb, now) {
 const walk = pen.walk // lives in pen.js (no require cycle)
 
 // qphv.4 upkeep. Gate state: 'open' | 'shut' | '?' (unloaded / not a gate).
-const { GATE, FIELD_GATE } = require('../farm-plan')
+const { GATE, FIELD_GATE, fieldStance, standable } = require('../farm-plan')
 function gateState(bot, fb, g) {
   const b = blockAt(bot, abs(fb, g.dx, 0, g.dz))
   if (!b || !require('../doors').isHandGate(b.name)) return '?'
@@ -546,7 +546,15 @@ function dueSoil(bot, fb, plan) {
     const cell = plan[i]
     if (build.cellDone(bot, fb, cell)) return { i, key, done: true }
     const p = abs(fb, cell.dx, cell.dy, cell.dz)
-    const ready = () => ['dirt', 'grass_block'].includes(blockAt(bot, p)?.name) &&
+    // A persisted farmland skip also suppresses the builder's missing soil pass.
+    // Only reopen an empty cell with dirt on hand, never start a supply trip.
+    const empty = () => ['air', 'cave_air'].includes(blockAt(bot, p)?.name)
+    const cap = empty()
+    const canCap = () => cap && empty() && countItems(bot, n => n === 'dirt') > 0 &&
+      countItems(bot, n => n.endsWith('_hoe')) > 0 && build.findRef(bot, p, { excludeTop: true }) &&
+      fieldStance(fb, p, s => standable(bot, s))
+    const ready = () => (['dirt', 'grass_block'].includes(blockAt(bot, p)?.name) ||
+      canCap()) &&
       ['air', 'cave_air'].includes(blockAt(bot, p.offset(0, 1, 0))?.name) && water && build.cellDone(bot, fb, water)
     if (ready()) return { i, cell, key, p, ready }
   }
