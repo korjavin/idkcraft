@@ -392,23 +392,23 @@ describe('enclosed escape (prod 2026-11-15 bot3 trapped in its castle)', () => {
     assert.ok(blocks.has('3,63,8'))
   })
 
-  it('castlefetch outside the yard cannot dig a shaft below grade after losing its chest goal', async t => {
+  for (const step of ['castlefetch', 'gohome']) it(step + ' outside the yard cannot dig a shaft below grade', async t => {
     const before = process.env.BOT_BODY
     process.env.BOT_BODY = 'baritone'
     t.after(() => { if (before == null) delete process.env.BOT_BODY; else process.env.BOT_BODY = before })
-    for (const grade of [65, 64, 63, 60]) {
+    for (const grade of [65, 64, 63, 60, 59]) {
       const { bot, ctx, blocks } = world('bedrock')
       ctx.work = true
-      ctx.step = 'castlefetch'
+      ctx.step = step
       ctx.castle = { phase: 'complete', site: { x: 100, y: grade, z: 90 } }
-      if (grade === 63) blocks.set('3,50,8', 'water')
+      if (grade === 63 || grade === 59) blocks.set(grade === 59 ? '3,61,8' : '3,50,8', 'water')
       else blocks.set('3,62,8', 'stone')
       for (let g = 1; g <= 3; g++) {
         bot.pathfinder.setGoal({ x: g * 10, y: 72, z: 0 })
         enclosed.tick(bot, ctx, 1000 + g)
       }
       await flush()
-      assert.equal(blocks.has('3,63,8'), grade >= 63)
+      assert.equal(blocks.has('3,63,8'), grade !== 60)
     }
   })
   it('after restart ordinary V2 fleet castle work refuses a blind shaft while unrelated work retains descent', async t => {
