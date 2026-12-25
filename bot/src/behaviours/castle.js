@@ -3977,7 +3977,10 @@ function supplyTower(bot, ctx, now) {
   if (trip?.retry) trip = null
   const p = bot.entity.position
   const gen = stepGen(ctx)
-  const target = SHELTER_RESERVE + 8
+  // A short kit cannot reach the remaining exterior bands around Y104.
+  // Top up near the tower, keeping the smaller departure minimum at home.
+  const tall = dirtOnHand(bot) >= SHELTER_RESERVE + 8
+  const target = SHELTER_RESERVE + (tall ? 35 : 8)
   const valid = () => require('./packroom').ordinaryStorageWork(ctx) && ctx.body?.owner === 'work' && !ctx.retreat && !ctx.breath &&
     !ctx.castleCarry && !ctx.castlePickup && bot.health >= 16 && bot.food >= 14 &&
     bot.time?.timeOfDay < 9000 && !bot.entity.isInWater && stepGen(ctx) === gen && fleetWorking(bot, ctx, st) &&
@@ -3994,7 +3997,8 @@ function supplyTower(bot, ctx, now) {
   if (!trip) {
     if (!bot.entity.onGround || !bot.inventory.emptySlotCount?.()) return false
     const stocked = c => c?.contents?.dirt >= target - dirtOnHand(bot) + 2 &&
-      c.y === st.site.y && Math.hypot(c.x - p.x, c.z - p.z) <= 14 &&
+      c.y === st.site.y && Math.hypot(c.x - p.x, c.z - p.z) <= (tall ? 20 : 14) &&
+      (!tall || blueprint.apronOf(st, c)) &&
       nameAt(bot, c) === 'chest'
     // Peer reads only nominate a destination. Recheck the open inventory
     // below and respect a newer local read, including an empty chest.

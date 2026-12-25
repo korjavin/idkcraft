@@ -212,3 +212,29 @@ test('tower departure clears only the blocked head above the residence gate', as
   assert.deepEqual([...blocks], [['23,65,14', 'oak_fence_gate']])
   assert.equal(clearDeparture(bot, ctx, 40), false)
 })
+
+test('grade retry tops up a short kit from the tower chest for a tall lift', async t => {
+  const { ctx, bot, chest, dirt } = setup(t)
+  bot.entity.position = new Vec3(-10, 65, 12)
+  dirt.count = 29
+  chest.count = 43
+  ctx.chests = [{ x: -24, y: 65, z: 0, contents: { dirt: 43 } }]
+  assert.equal(supplyTower(bot, ctx, 10), true)
+  assert.equal(bot.pathfinder.goal.x, -24)
+  bot.entity.position = new Vec3(-23, 65, 0)
+  assert.equal(supplyTower(bot, ctx, 20), true)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(dirt.count, 64)
+  assert.equal(chest.count, 8)
+})
+
+test('short kit skips distant, off-site and insufficient tall lift supplies', t => {
+  const { ctx, bot, dirt } = setup(t)
+  dirt.count = 29
+  assert.equal(supplyTower(bot, ctx, 10), false)
+  ctx.chests = [{ x: -24, y: 65, z: 0, contents: { dirt: 43 } }]
+  assert.equal(supplyTower(bot, ctx, 20), false)
+  bot.entity.position = new Vec3(-10, 65, 12)
+  ctx.chests[0].contents.dirt = 15
+  assert.equal(supplyTower(bot, ctx, 30), false)
+})
