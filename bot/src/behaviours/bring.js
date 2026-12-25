@@ -1443,12 +1443,15 @@ function pickChest(bot, ctx, o) {
     const wants = o.wants || (o.kind === 'block' && o.drop ? name => name === o.drop : null) ||
       (o.kind === 'item' && o.names?.length ? name => o.names.includes(name) : null)
     const hope = p => sharedFood ? sharedFood.hope(p, o.wants) : wants ? require('../supply-chests').sharedHope(ctx, p, wants) : 1
+    const eligible = p => {
+      const rank = hope(p)
+      return rank > 0 && (!sharedFood || rank === 2 || !require('../supply-chests').deepSupply(bot, p))
+    }
     const h = ctx && ctx.home && ctx.home.chest
     let home = null
     if (h && typeof h.x === 'number' && within(h)) {
       const hk = stockpileMod.chestKeyOf(h)
-      const rank = hope(h)
-      if (hk !== null && !o.chestSeen.includes(hk) && rank > 0) {
+      if (hk !== null && !o.chestSeen.includes(hk) && eligible(h)) {
         home = { pos: h, home: true }
       }
     }
@@ -1460,12 +1463,14 @@ function pickChest(bot, ctx, o) {
       rest = rest.filter(c => distance(c) <= stockpileMod.NEARBY_CHEST_RADIUS || hope(c) === 2 ||
         (c.contents && Object.entries(c.contents).some(([n, v]) => v > 0 && o.wants(n))))
     }
-    const candidates = rest.filter(c => hope(c) > 0).map(pos => ({ pos, home: false }))
+    const candidates = rest.filter(eligible).map(pos => ({ pos, home: false }))
     if (home) candidates.push(home)
     if (candidates.length) {
       // Keep a walk stable when a detour changes which chest is closest.
       const current = candidates.find(({ pos }) => ctx.lastGoalKey === 'bring-chest:' + stockpileMod.chestKeyOf(pos))
-      if (current && !sharedFood) return current
+      // A fresh positive read can redirect a rescue. Equally promising
+      // sightings must not trade places on every step around an obstacle.
+      if (current && (!sharedFood || !candidates.some(c => hope(c.pos) > hope(current.pos)))) return current
       candidates.sort((a, b) => (sharedFood && hope(b.pos) - hope(a.pos)) || distance(a.pos) - distance(b.pos))
       return candidates[0]
     }
