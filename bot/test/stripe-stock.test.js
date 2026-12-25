@@ -15,3 +15,15 @@ test('completed fleet lighthouse keeps the blocked stripe fetch target across st
   ctx.castleWord = { word: 'clear' }
   assert.equal(stock.surplusCount(bot, ctx), castle.reserveOf(kind) + 7)
 })
+
+test('stripe banking cap follows both fetch load sizes', () => {
+  const { FETCH, LOAD } = require('../src/behaviours/castlefetch')
+  for (const [kind, name] of [['white_stripe', 'diorite'], ['red_stripe', 'red_wool']]) {
+    const ctx = { castle: { phase: 'complete', fleetProject: 20, blueprintVersion: 92004 },
+      castleWord: { kind, left: 80 } }
+    const bot = { inventory: { items: () => [{ name, count: 64 }] } }
+    const kept = 64 - stock.surplusCount(bot, ctx) - castle.reserveOf(kind)
+    assert.equal(kept, FETCH[kind])
+    assert.equal(kept, LOAD[kind])
+  }
+})

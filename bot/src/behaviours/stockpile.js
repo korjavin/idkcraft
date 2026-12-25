@@ -620,7 +620,7 @@ function depositPlan(bot, ctx, keepKit = !!currentCapacityBank(ctx)) {
   if (ctx?.castle?.fleetProject && ctx.castle.phase === 'complete' && !ctx.castle.parked &&
       (kind === 'white_stripe' || kind === 'red_stripe') && require('../castle').isLighthouse(ctx.castle.blueprintVersion)) {
     const castle = require('./castle')
-    const cap = require('./castlefetch').FETCH[kind]
+    const cap = 16 // Both stripe FETCH and LOAD caps, mirrored like STONE_KEEP.
     const target = Math.min(cap, ctx.castleWord.left ?? cap) + castle.reserveOf(kind)
     let spare = Math.max(0, castle.held(bot, kind) - target)
     for (const item of plan) {
