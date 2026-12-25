@@ -103,16 +103,22 @@ function hungry(bot, ctx, facts, sources = () => foodSources(bot, ctx)) {
   return src
 }
 
-function pendingPlant(ctx) {
+function pendingPlant(ctx, bot) {
   const r = ctx?.foodRecovery
-  return ctx?.step === 'foodRecovery' && r?.valid && r.harvest?.replant?.until > Date.now() &&
+  const plant = r?.harvest?.replant
+  if (!plant) return false
+  // Pickup owns the body for up to LOOT_MS. Keep a seed picked up
+  // during that walk without extending the wait for a missing drop.
+  const left = plant.until - Date.now()
+  const ready = left > 0 || (left > -require('../loot').LOOT_MS && countOf(bot, plant.seed) > 0)
+  return ctx?.step === 'foodRecovery' && r?.valid && ready &&
     !ctx.llmOrder && !ctx.taskPlanArgs && ctx.work !== false && !ctx.paused && !ctx.bring && !ctx.lead && !ctx.followName && !(ctx.flat && !ctx.flat.parked)
 }
 
 function needed(bot, ctx, facts, sources) {
   // A picked-up carrot is already a meal. Give its seed a turn before
   // the food arbiter drops the step, even when the eat reflex just ran.
-  if (pendingPlant(ctx)) return true
+  if (pendingPlant(ctx, bot)) return true
   if (hungry(bot, ctx, facts, sources)) return true
   if (!bot || !facts || process.env.BOT_BODY !== 'baritone' || !foodTime(bot, facts) || !(bot.food < 18) || !needsFood(facts)) return false
   let items
@@ -494,7 +500,7 @@ function run(bot, ctx) {
     cancel(ctx, r) // strikes unless food rose or a meal is in the pack
     stepDone(ctx)
   }
-  if (pendingPlant(ctx)) {
+  if (pendingPlant(ctx, bot)) {
     if (!r.harvest.busy && !ctx.eatInFlight) replant(bot, ctx, r.harvest)
     return
   }
