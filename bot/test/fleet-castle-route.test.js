@@ -945,3 +945,16 @@ test('distant tower walk pressed against the residence fence backs up and exits 
   assert.equal(route(), false)
   assert.equal(dig.mock.callCount() + place.mock.callCount(), 0)
 })
+
+test('tower swimmer prefers a dry bank toward the scaffold over the opposite shore', async t => {
+  const { bot, st, ctx, world } = await repairFixture(t)
+  st.blueprintVersion = blueprint.lighthouseVersion(64)
+  world.clear()
+  world.set('4,62,4', 'water')
+  for (let x = 2; x <= 6; x++) world.set(x + ',63,4', 'air')
+  for (const x of [3, 5]) world.set(x + ',62,4', 'air')
+  for (const x of [2, 6]) world.set(x + ',62,4', 'dirt')
+  const target = { x: -8, y: 80, z: 4, idx: 2200010 }
+  assert.ok(castle.repairApproach(bot, ctx, st, target, Date.now()))
+  assert.equal(bot.pathfinder.goal.x, 3)
+})
