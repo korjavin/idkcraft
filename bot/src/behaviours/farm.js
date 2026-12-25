@@ -349,13 +349,17 @@ function farmState(ctx) {
 // (default REACH), so a satisfied goal always reads arrived. The issued
 // goal range defaults to WALK_RANGE; the pour passes 1 so the bot stands
 // close enough for the view ray to enter the pit.
-function walkTo(bot, ctx, f, leg, p, range, goalRange) {
+function walkTo(bot, ctx, f, leg, p, range, goalRange, requireSoil = false) {
   const bp = botPos(bot)
   if (!bp) return true // no position: stay put this tick, rescan next
   const cell = { x: Math.floor(p.x), y: Math.floor(p.y), z: Math.floor(p.z) }
   const gr = goalRange || WALK_RANGE
   const gk = `${leg}:${gr}:${cell.x},${cell.y},${cell.z}`
-  if (Math.hypot(cell.x + 0.5 - bp.x, cell.y - bp.y, cell.z + 0.5 - bp.z) <= (range || REACH)) {
+  // From above, the crop can be reachable while its soil is not.
+  // Keep the walk aimed at the crop and check the farther of the two.
+  const dy = cell.y - bp.y
+  const height = requireSoil ? Math.max(Math.abs(dy), Math.abs(dy - 1)) : dy
+  if (Math.hypot(cell.x + 0.5 - bp.x, height, cell.z + 0.5 - bp.z) <= (range || REACH)) {
     // Reach can precede path arrival. A late noPath would abort the replant settle ticks.
     if ((leg === 'farm-harvest' || leg === 'food-harvest') && ctx?.lastGoalKey === gk) clearGoal(bot, ctx)
     f.walkKey = null
@@ -692,7 +696,8 @@ async function run(bot, ctx) {
         let b = null
         try { b = bot.blockAt(new Vec3(w.x, w.y, w.z)) } catch (_) { b = null }
         if (b && isMatureCrop(b)) {
-          if (walkTo(bot, ctx, f, 'farm-harvest', w)) return
+          const requireSoil = !f.ordered && process.env.BOT_BODY === 'baritone' && !!REPLANT[b.name]
+          if (walkTo(bot, ctx, f, 'farm-harvest', w, REACH, requireSoil ? 2 : WALK_RANGE, requireSoil)) return
           try { if (denyReason(bot, b, ctx)) { strike(ctx, w); return } } catch (_) { strike(ctx, w); return }
           const seed = REPLANT[b.name]
           await bot.dig(b)

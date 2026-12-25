@@ -743,3 +743,23 @@ describe('explicit farm harvest cycle', () => {
     assert.match(bot.ops.chat.at(-1), new RegExp(`partial.*1 harvested.*0 replanted.*${reason}`))
   })
 })
+
+it('waits for the lower soil to be in reach before harvesting from above', async t => {
+  const old = process.env.BOT_BODY
+  process.env.BOT_BODY = 'baritone'
+  t.after(() => { if (old === undefined) delete process.env.BOT_BODY; else process.env.BOT_BODY = old })
+  const bot = mockBot({
+    cells: { '-3,59,6': { name: 'wheat', props: { age: 7 } }, '-3,58,6': 'farmland' },
+    items: [{ name: 'wheat_seeds', count: 4 }],
+  })
+  const ctx = ctxOf()
+  bot.entity.position = { x: -5.7, y: 61.7, z: 5.1 }
+  await farm(bot, ctx)
+  assert.deepEqual(bot.ops.dig, [])
+  assert.equal(bot.pathfinder.goal?.y, 59)
+  assert.equal(bot.pathfinder.goal.rangeSq, 4)
+  bot.entity.position = { x: -4, y: 60, z: 5 }
+  for (let i = 0; i < 5; i++) await farm(bot, ctx)
+  assert.deepEqual(bot.ops.dig, ['wheat'])
+  assert.equal(bot.world.get('-3,59,6').props?.age, 0)
+})
