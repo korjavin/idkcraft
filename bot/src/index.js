@@ -559,7 +559,8 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
     }
     if (!ctx.work || ctx.recovery || SAFETY_ACTIONS.has(decision.action)) workWalk = null
     else if (process.env.BOT_BODY === 'baritone' && bot.pathfinder?.goal !== beforeWalk) workWalk = bot.pathfinder.goal
-    if (decision.source === 'goal-fsm' && decision.action === ctx.step) stepMod.idleRunGuard(bot, ctx, now(), castleQuarry.yieldIdle)
+    if (decision.source === 'goal-fsm' && decision.action === ctx.step) stepMod.idleRunGuard(bot, ctx, now(),
+      (bot, ctx, at) => castleMod.retreatTower(ctx) || castleQuarry.yieldIdle(bot, ctx, at))
     // Lease refresh with the dispatch's own target/state and fresh keys —
     // the only sprint application (see body.js). Same owner, no cleanup.
     try { body.claimBody(bot, ctx, (ctx.body && ctx.body.owner) || 'idle', { sprint: true, target, dist: state && state.distance_to_player }) } catch (_) { /* lease best-effort */ }
