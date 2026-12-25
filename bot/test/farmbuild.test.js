@@ -927,6 +927,19 @@ describe('farm crop cycle and building blocks (qphv.2)', () => {
     logs = await quiet(async () => { for (let t = 0; t < 60 && !fb.harvested; t++) { farmbuild(bot, ctx); await tick() } })
     assert.equal(fb.harvested, 1, logs.slice(-8).join('\n'))
     assert.ok(logs.some((l) => /^farm crop planted=\d+ mature=\d+ harvested=\d+ hay=\d+$/.test(l)))
+    // The third wheat makes bread feasible. Finish the harvested cell
+    // before leaving for a chest.
+    bot.inventory.items().push({ name: 'wheat_seeds', count: 6 }, { name: 'wheat', count: 3 })
+    bot.activateBlock = async b => {
+      if (bot.held === 'wheat_seeds') w.set(b.position.x, b.position.y + 1, b.position.z, 'wheat')
+    }
+    ctx.chests = [{ x: s.x + 5, y: s.y, z: s.z + 4 }]
+    bot.openChest = async () => ({ containerItems: () => [], close: async () => {} })
+    ctx.farm.replantUntil = Date.now() + 5000
+    await quiet(async () => { for (let t = 0; t < 3; t++) { farmbuild(bot, ctx); await tick() } })
+    assert.equal(w.blockAt(at).name, 'wheat')
+    bot.inventory.items().pop()
+    bot.inventory.items().pop()
     // Hay in the pack goes into the barn chest.
     bot.inventory.items().push({ name: 'hay_block', count: 2, type: 77 })
     bot.openChest = async () => ({ containerItems: () => [], deposit: async () => {}, close: async () => {} })
