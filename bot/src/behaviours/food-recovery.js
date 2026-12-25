@@ -103,6 +103,17 @@ function hungry(bot, ctx, facts, sources = () => foodSources(bot, ctx)) {
   return src
 }
 
+// A loot walk on mixed rows can pick up only the preceding crop.
+// Allow that adjacent seed for the current pickup window, without waiting.
+function previousSeed(bot, hv) {
+  const r = hv.replant, prev = hv.missed
+  if (!prev || r.retry || prev.seed === r.seed || prev.dim !== r.dim || prev.y !== r.y ||
+      Math.abs(prev.x - r.x) + Math.abs(prev.z - r.z) !== 1 ||
+      r.until - prev.until > require('../loot').LOOT_MS + 2000 ||
+      countOf(bot, r.seed) || !countOf(bot, prev.seed)) return null
+  return prev
+}
+
 function pendingPlant(ctx, bot) {
   const r = ctx?.foodRecovery
   const plant = r?.harvest?.replant
@@ -110,7 +121,7 @@ function pendingPlant(ctx, bot) {
   // Pickup owns the body for up to LOOT_MS. Keep a seed picked up
   // during that walk without extending the wait for a missing drop.
   const left = plant.until - Date.now()
-  const ready = left > 0 || (left > -require('../loot').LOOT_MS && countOf(bot, plant.seed) > 0)
+  const ready = left > 0 || (left > -require('../loot').LOOT_MS && (countOf(bot, plant.seed) > 0 || !!previousSeed(bot, r.harvest)))
   return ctx?.step === 'foodRecovery' && r?.valid && ready &&
     !ctx.llmOrder && !ctx.taskPlanArgs && ctx.work !== false && !ctx.paused && !ctx.bring && !ctx.lead && !ctx.followName && !(ctx.flat && !ctx.flat.parked)
 }
@@ -667,6 +678,11 @@ const SEED_OF = { wheat: 'wheat_seeds', carrots: 'carrot', potatoes: 'potato', b
 
 // One try, then the harvest goes on: the farm step's own plant leg covers a miss.
 function replant(bot, ctx, hv) {
+  const prevSeed = previousSeed(bot, hv)
+  if (prevSeed && hv.replant.until <= Date.now()) {
+    hv.replant = { ...prevSeed, retry: true, until: hv.replant.until }
+    hv.missed = null
+  }
   const r = hv.replant
   let soil = null
   let item = null

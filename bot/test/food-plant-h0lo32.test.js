@@ -421,3 +421,30 @@ for (const mode of ['resume', 'pause', 'last meal']) it('slow equip overlaps a m
   assert.deepEqual(plants, paused ? [] : [soil])
   assert.equal(fr.needed(bot, ctx, facts), false)
 })
+
+it('a potato pickup walk that only yields the previous carrot still replants the carrot', async t => {
+  const bot = mkBot()
+  const ctx = { step: 'foodRecovery', work: true }
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  Object.assign(bot.registry.blocksByName, { carrots: { id: 9 }, potatoes: { id: 8 } })
+  const soil = [0, 1].map(x => ({ name: 'farmland', position: new Vec3(x, 63, 0) }))
+  blocks = [...soil, ...soil.map((b, i) => ({ name: i ? 'potatoes' : 'carrots', position: b.position.offset(0, 1, 0), getProperties: () => ({ age: 7 }) }))]
+  const plants = []
+  bot.equip = async () => {}
+  bot.activateBlock = async b => plants.push(b)
+  for (const seed of ['carrot', 'potato']) {
+    fr.run(bot, ctx)
+    await tick()
+    assert.equal(ctx.foodRecovery.harvest.replant.seed, seed)
+    now += loot.LOOT_MS
+  }
+  blocks.push({ name: 'air', position: new Vec3(0, 64, 0) })
+  bot.food = 20
+  inv.push({ name: 'carrot', count: 2 })
+  assert.equal(fr.needed(bot, ctx, facts), true)
+  fr.run(bot, ctx)
+  await tick()
+  assert.deepEqual(plants, [soil[0]])
+  assert.equal(fr.needed(bot, ctx, facts), false)
+})
