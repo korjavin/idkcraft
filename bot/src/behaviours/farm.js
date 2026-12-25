@@ -378,7 +378,8 @@ function walkTo(bot, ctx, f, leg, p, range, goalRange, requireSoil = false) {
   const height = requireSoil ? Math.max(Math.abs(dy), Math.abs(dy - 1)) : dy
   if (Math.hypot(cell.x + 0.5 - bp.x, height, cell.z + 0.5 - bp.z) <= (range || REACH)) {
     // Reach can precede path arrival. A late noPath would abort the replant settle ticks.
-    if ((leg === 'farm-harvest' || leg === 'food-harvest') && ctx?.lastGoalKey === gk) clearGoal(bot, ctx)
+    // The nearest ripe crop can change during the walk. Retire only this leg's path.
+    if ((leg === 'farm-harvest' || leg === 'food-harvest') && ctx?.lastGoalKey?.startsWith(`${leg}:`)) clearGoal(bot, ctx)
     f.walkKey = null
     return false
   }
