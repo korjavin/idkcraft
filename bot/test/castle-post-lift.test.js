@@ -170,7 +170,9 @@ test('a lone high plank near other construction stays intact', async t => {
   assert.deepEqual(actions, [])
 })
 
-for (const blind of [false, true]) test('exterior tower lift clears its own column with sight blocked=' + blind, async t => {
+for (const scenario of ['clear', 'blind', 'reassigned']) test('exterior tower lift clears its own column when ' + scenario, async t => {
+  const blind = scenario === 'blind'
+  const reassigned = scenario === 'reassigned'
   const { bot, st, ctx, actions, blocks } = fixture(t)
   blocks.clear()
   st.blueprintVersion = blueprint.lighthouseVersion(92)
@@ -181,6 +183,7 @@ for (const blind of [false, true]) test('exterior tower lift clears its own colu
   for (const c of list) blocks.set([c.x, c.y, c.z].join(','), c.sweepName)
   const hooks = {
     current: () => true,
+    released: () => reassigned && actions.length >= 3,
     post: (p, name) => bot.blockAt(p).name === name,
     dirt: () => bot.inventory.items()[0].count - 8,
     flight: (kind, run) => jobs.push(run(() => true)),
@@ -197,8 +200,8 @@ for (const blind of [false, true]) test('exterior tower lift clears its own colu
   }
   assert.equal(visit.lift, null)
   assert.equal(bot.entity.position.y, 65)
-  assert.equal(actions.filter(a => a.startsWith('place')).length, 8)
+  assert.equal(actions.filter(a => a.startsWith('place')).length, reassigned ? 3 : 8)
   assert.equal([...blocks.values()].filter(n => n === 'dirt').length, 0)
-  assert.equal([...blocks.values()].filter(n => n === 'cobblestone').length, blind ? 7 : 0)
-  assert.equal([...blocks.values()].filter(n => n === 'diorite' || n === 'granite').length, blind ? 2 : 0)
+  assert.equal([...blocks.values()].filter(n => n === 'cobblestone').length, blind || reassigned ? 7 : 0)
+  assert.equal([...blocks.values()].filter(n => n === 'diorite' || n === 'granite').length, blind || reassigned ? 2 : 0)
 })

@@ -3911,9 +3911,10 @@ const exteriorVisits = new WeakMap()
 
 function exteriorReady(bot, ctx, st, now) {
   return st?.phase === 'complete' && st.fleetProject && !st.parked && blueprint.isLighthouse(st.blueprintVersion) &&
-    fleetCastle.memberIndex(bot) === 2 && bot.supportsGuardedDig && bot.health >= 16 &&
+    bot.supportsGuardedDig && bot.health >= 16 &&
     bot.time?.timeOfDay < 9000 && !(exteriorVisits.get(st)?.retry > now) &&
-    dirtOnHand(bot) >= SHELTER_RESERVE + 2 && siteLoaded(bot, st) && nearSite(bot, st)
+    dirtOnHand(bot) >= SHELTER_RESERVE + 2 && siteLoaded(bot, st) && nearSite(bot, st) &&
+    (fleetCastle.memberIndex(bot) === 2 || (bodyPos(bot)?.y <= st.site.y + 1 && memory.towerRelief(bot)))
 }
 
 function startExterior(bot, ctx, st, now, list) {
@@ -3934,6 +3935,7 @@ function startExterior(bot, ctx, st, now, list) {
   })
   return postLift.startTower(bot, ctx, st, visit, candidates, {
     current: () => fleetWorking(bot, ctx, st) && exteriorVisits.get(st) === visit,
+    released: () => fleetCastle.memberIndex(bot) !== 2 && !memory.towerRelief(bot),
     dirt: () => dirtOnHand(bot) - SHELTER_RESERVE,
     post: (p, name) => away(p, nearby()) && post(p, name),
     flight: (kind, run) => flight(ctx, kind, candidates[0], token => run(() => activeFlight(bot, ctx, st, token))),

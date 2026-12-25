@@ -967,6 +967,20 @@ function soloLighthouse(bot, version) {
   return found
 }
 
+// Read the active project, never the shelved residence. Missing or
+// unreadable peer data cannot authorize a second exterior worker.
+function towerRelief(bot) {
+  try {
+    const worker = fleet.roster()[2]
+    if (!worker || fleet.role(bot) !== 'member' || fleet.memberIndex(bot) !== 0) return false
+    const dir = path.dirname(fileFor(process.env, bot.username))
+    const doc = readDoc(path.join(dir, safeName(worker) + '.json'))
+    const active = doc?.fleetCastle
+    return !!(doc?.v === VERSION && doc.world && doc.world === worldKey(bot) && active?.fleetId &&
+      !require('./castle').isLighthouse(active.blueprintVersion) && fleet.isCurrent(bot, active))
+  } catch (_) { return false }
+}
+
 function refreshKnownCastles(bot, ctx, now, env) {
   try {
     const t = typeof now === 'number' ? now : Date.now()
@@ -1001,7 +1015,7 @@ function refreshKnownCastles(bot, ctx, now, env) {
   } catch (_) { /* peers best-effort */ }
 }
 
-module.exports = { soloLighthouse, save, restore, hasFlat, saveThrottled, refreshKnownCastles, fileFor, worldKey, SAVE_MIN_MS, VISITED_MAX, HOMES_MAX, CHESTS_MAX, chestSpotsOf }
+module.exports = { towerRelief, soloLighthouse, save, restore, hasFlat, saveThrottled, refreshKnownCastles, fileFor, worldKey, SAVE_MIN_MS, VISITED_MAX, HOMES_MAX, CHESTS_MAX, chestSpotsOf }
 module.exports.castleOf = castleOf
 module.exports.personalSites = personalSites
 module.exports.syncFleetCastle = syncFleetCastle
