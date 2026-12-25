@@ -917,3 +917,31 @@ test('shore arrival preserves the elevated litter clock until actual progress', 
   assert.equal(ctx.castleUpkeepWatch?.since, now - 50000)
   assert.equal(castle.upkeepDone(bot, ctx, st, now + 1000, c), true)
 })
+
+test('distant tower walk pressed against the residence fence backs up and exits through its gate', async t => {
+  const { bot, ctx, st, world, movements, dig, place } = await gateFixture(t)
+  ctx.castleShelf = { ...st }
+  st.site = { x: 0, y: 64, z: -90 }
+  st.blueprintVersion = blueprint.lighthouseVersion(64)
+  const c = { idx: 2200010, x: 8, y: 84, z: -80 }
+  bot.entity.position = new Vec3(22.5, 64, 0.93)
+  bot.entity.onGround = true
+  const goal = new goals.GoalNearXZ(c.x, c.z, 8)
+  bot.pathfinder.setGoal(goal)
+  ctx.castleGoal = goal
+  ctx.fleetCastleWalk = { goal, project: st, gen: require('../src/step').stepGen(ctx) }
+  const route = () => castle.repairApproach(bot, ctx, st, c, Date.now())
+  world.set('15,65,0', 'oak_fence')
+  assert.equal(route(), false)
+  world.set('15,65,0', 'air')
+  for (const [x, z] of [[22, 1], [15, 1], [15, -1]]) {
+    assert.equal(route(), true)
+    await settle()
+    assert.equal(movements.strictNoBreak, true)
+    const next = bot.pathfinder.goal
+    assert.deepEqual([next.x, next.y, next.z], [x, 64, z])
+    bot.entity.position = new Vec3(x + 0.5, 64, z + 0.5)
+  }
+  assert.equal(route(), false)
+  assert.equal(dig.mock.callCount() + place.mock.callCount(), 0)
+})
