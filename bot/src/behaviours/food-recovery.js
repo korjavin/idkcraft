@@ -676,11 +676,20 @@ function replant(bot, ctx, hv) {
   hv.replant = null
   if (!item || !soil || soil.name !== 'farmland' || r.dim !== bot.game?.dimension) return
   // Preserve the last edible drop for a hungry body.
-  if (isEdible(r.seed) && countOf(bot, r.seed) === 1 && bot.food < 18) return
+  const lastMeal = () => isEdible(r.seed) && countOf(bot, r.seed) <= 1 && bot.food < 18
+  if (lastMeal()) return
+  // The arbiter checks pendingPlant again while equip or use is in flight.
+  // Leave the seed visible until settlement, within its original deadline.
+  hv.replant = r
   hv.busy = true
   Promise.resolve().then(() => bot.equip(item, 'hand')).then(async () => {
-    if (ctx.step !== 'foodRecovery' || !ctx.foodRecovery?.valid || ctx.foodRecovery.harvest !== hv ||
-        ctx.paused || ctx.eatInFlight || r.dim !== bot.game?.dimension || bot.blockAt(new Vec3(r.x, r.y, r.z))?.name !== 'farmland') return
+    if (!pendingPlant(ctx, bot) || ctx.foodRecovery.harvest !== hv || hv.replant !== r ||
+        r.dim !== bot.game?.dimension || bot.blockAt(new Vec3(r.x, r.y, r.z))?.name !== 'farmland') return
+    if (ctx.eatInFlight) {
+      if (!r.afterMeal) hv.replant = { ...r, afterMeal: true }
+      return
+    }
+    if (lastMeal()) return
     if (r.retry) {
       const p = bot.entity?.position
       if (!p || Math.hypot(r.x + 0.5 - p.x, r.y + 1 - p.y, r.z + 0.5 - p.z) > 4.5 ||
@@ -696,7 +705,10 @@ function replant(bot, ctx, hv) {
       hv.missed = null
     }
     console.log(`food recovery plant ${r.seed} at ${r.x},${r.y},${r.z}`)
-  }).catch(() => {}).finally(() => { hv.busy = false })
+  }).catch(() => {}).finally(() => {
+    if (hv.replant === r) hv.replant = null
+    hv.busy = false
+  })
 }
 
 // Harvest rung: dig ripe wheat/carrots nearby (the farm step replants the
