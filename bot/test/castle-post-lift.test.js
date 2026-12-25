@@ -170,9 +170,9 @@ test('a lone high plank near other construction stays intact', async t => {
   assert.deepEqual(actions, [])
 })
 
-for (const scenario of ['clear', 'blind', 'reassigned']) test('exterior tower lift clears its own column when ' + scenario, async t => {
+for (const scenario of ['clear', 'blind', 'reassigned', 'bystander']) test('exterior tower lift clears its own column when ' + scenario, async t => {
   const blind = scenario === 'blind'
-  const reassigned = scenario === 'reassigned'
+  const reassigned = scenario === 'reassigned' || scenario === 'bystander'
   const { bot, st, ctx, actions, blocks } = fixture(t)
   blocks.clear()
   st.blueprintVersion = blueprint.lighthouseVersion(92)
@@ -183,7 +183,7 @@ for (const scenario of ['clear', 'blind', 'reassigned']) test('exterior tower li
   for (const c of list) blocks.set([c.x, c.y, c.z].join(','), c.sweepName)
   const hooks = {
     current: () => true,
-    released: () => reassigned && actions.length >= 3,
+    released: () => scenario === 'reassigned' && actions.length >= 3,
     post: (p, name) => bot.blockAt(p).name === name,
     dirt: () => bot.inventory.items()[0].count - 8,
     flight: (kind, run) => jobs.push(run(() => true)),
@@ -195,6 +195,10 @@ for (const scenario of ['clear', 'blind', 'reassigned']) test('exterior tower li
   const { x, y, z } = bot.pathfinder.goal
   bot.entity.position = new Vec3(x + 0.5, y, z + 0.5)
   for (let i = 0; i < 30 && visit.lift; i++) {
+    if (i === 3 && scenario === 'bystander') {
+      assert.equal(visit.aloft(), true)
+      bot.entities = { cow: { name: 'cow', position: new Vec3(x + 1.8, y, z + 0.5) } }
+    }
     visit.lift()
     await Promise.all(jobs.splice(0))
   }

@@ -120,9 +120,20 @@ function start(bot, ctx, st, visit, c, hooks, tower) {
   const current = () => hooks.current() && bot.game.dimension === dimension && (!st.dimension || st.dimension === dimension) &&
     bot.world?.getColumnAt?.(base) === column && ctx.work && !ctx.paused && !ctx.lead && ctx.step === 'castle' && ctx.body?.owner === 'work' &&
     !bot.entity.isInWater && !bot.isSleeping && bot.health > 0 && !bot.currentWindow
-  const safe = () => {
+  const safe = (retreat = false) => {
     if (!current() || bot.blockAt(base.minus(up))?.stateId !== bottom) return false
     const entities = [...Object.values(bot.entities || {}), ...Object.values(bot.players || {}).map(p => p?.entity)]
+    // A one-step descent only needs the confirmed block under our feet
+    // and its landing. A mob beside the base or a changed upper cell
+    // must not strand the worker halfway down.
+    if (tower && retreat && owned.length) {
+      const p = base.offset(0, owned.length - 1, 0)
+      const block = bot.blockAt(p)
+      return block?.stateId === owned.at(-1) && isOwnPlaced(ctx, block) &&
+        !access.protects(bot, st, p) && !cap.inspect(cap.read(bot, st), p, block) &&
+        !entities.some(e => e?.position && e !== bot.entity && e.name !== 'item' &&
+          Math.abs(e.position.y - p.y) < 2 && Math.hypot(e.position.x - p.x - 0.5, e.position.z - p.z - 0.5) < 0.9)
+    }
     if (entities.some(e => e?.position && e !== bot.entity && e.name !== 'item' && e.position.y >= base.y - 1 &&
       e.position.y <= base.y + height + 3 && Math.hypot(e.position.x - base.x - 0.5, e.position.z - base.z - 0.5) < 1.6)) return false
     const policy = cap.read(bot, st)
@@ -198,7 +209,7 @@ function start(bot, ctx, st, visit, c, hooks, tower) {
   const descend = async (p, live) => {
     const below = p.minus(up)
     const b = bot.blockAt(below)
-    const canDig = () => live() && landed(bot, p) && safe() && b.name === 'dirt' &&
+    const canDig = () => live() && landed(bot, p) && safe(true) && b.name === 'dirt' &&
       bot.blockAt(below.minus(up))?.boundingBox === 'block' && !denyReason(bot, b, ctx, below)
     if (!canDig()) return false
     await bot.dig(b, undefined, up, canDig)
@@ -224,19 +235,18 @@ function start(bot, ctx, st, visit, c, hooks, tower) {
     hooks.progress(pos)
     return true
   }
+  if (tower) visit.aloft = () => !!visit.lift && owned.length > 0 && current()
   visit.lift = () => {
     if (!down && hooks.released?.()) {
       if (!owned.length) return finish('reassigned')
       down = true
     }
     if (!safe()) {
-      // A passer-by can interrupt the climb. Keep the confirmed steps
-      // while stationary and only descend once the bank is clear again.
+      // Stop extending the column and recover confirmed steps immediately.
       if (tower && owned.length && current() && landed(bot, base.offset(0, owned.length, 0)) && Date.now() - since < budget + 30000) {
         down = true
-        return
-      }
-      return finish('unsafe')
+        if (!safe(true)) return
+      } else return finish('unsafe')
     }
     if (!started) {
       // A departure from the residence can take a detour around the wall.
