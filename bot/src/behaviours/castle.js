@@ -6971,6 +6971,7 @@ function localTidy(bot, ctx, st, target, now) {
 // a fight, stop or replacement goal immediately takes the walk away.
 const repairWalks = new WeakMap()
 
+const shoreAttempts = new WeakMap()
 const failedBanks = new WeakMap()
 const recentBank = new WeakMap()
 
@@ -7162,6 +7163,13 @@ function repairApproach(bot, ctx, st, c, now) {
   const fence = (c.kind === 'fence' || c.kind === 'gate') && openForPlace(bot, c) && findItem(bot, c.kind, ctx)
   const entry = !wet && repairEntry(bot, ctx, st, bp, c, now)
   if (!c.sweepStand && !entry && !wet && !fence && !c.lining && !c.crown && !(failed && ctx.castleGoalIdx === c.idx && upkeepKind(st, c))) return false
+  // A dropped goal can be reissued every few seconds without ever reaching
+  // its timeout. Keep the original deadline while still at the same spot.
+  const prior = shoreAttempts.get(st)
+  shoreAttempts.delete(st)
+  const retry = wet && !failedWalk && prior && prior.gen === stepGen(ctx) &&
+    prior.idx === c.idx && prior.from.distanceTo(bp) < 1 && now <= prior.until + 6000
+  if (retry && now >= prior.until) failedWalk = prior
   const to = entry ? entry.to : wet ? repairShore(bot, st, bp, failedWalk, now) : c.sweepStand || repairStand(bot, st, c, bp, ctx, now)
   if (!to) {
     if (!wet && !entry) return false
@@ -7173,8 +7181,9 @@ function repairApproach(bot, ctx, st, c, now) {
   }
   const goal = new goals.GoalBlock(to.x, to.y, to.z)
   goal.tidyWalk = true
-  repairWalks.set(goal, { project: st, gen: stepGen(ctx), idx: c.idx, to, spiral: !!c.sweepStand, entry: !!entry, shore: !!wet, second: !!failedWalk,
-    from: new Vec3(bp.x, bp.y, bp.z), until: now + (wet || entry ? 12000 : UPKEEP_STALL_MS) })
+  const attempt = retry && !failedWalk && prior.to.equals(to) ? prior : { project: st, gen: stepGen(ctx), idx: c.idx, to, spiral: !!c.sweepStand, entry: !!entry, shore: !!wet, second: !!failedWalk,
+    from: new Vec3(bp.x, bp.y, bp.z), until: now + (wet || entry ? 12000 : UPKEEP_STALL_MS) }
+  repairWalks.set(goal, attempt)
   body.claimBody(bot, ctx, ctx.body?.owner || 'work', { noEditWalk: true })
   ctx.castleGoal = goal
   ctx.castleGoalIdx = c.idx
@@ -7189,6 +7198,7 @@ function repairApproach(bot, ctx, st, c, now) {
     console.log(`castle repair route ${target} result=refused shore=${!!wet} to=${to.x},${to.y},${to.z} cluster=${!!danger.clusterAt(ctx, to, now)}`)
     return true
   }
+  if (wet) shoreAttempts.set(st, attempt)
   console.log(`castle repair route ${target} result=walk shore=${!!wet} to=${to.x},${to.y},${to.z} entry=${!!entry}`)
   return true
 }

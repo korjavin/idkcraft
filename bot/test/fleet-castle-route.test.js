@@ -746,3 +746,23 @@ test('a shore landing followed by immediate re-entry uses another exit', async t
   assert.equal(dig.mock.callCount(), 0)
   assert.equal(place.mock.callCount(), 0)
 })
+
+test('reissuing a lost shore goal every four seconds cannot renew a stationary walk forever', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 100000 })
+  const { bot, st, tick, dig, place } = await repairFixture(t)
+  tick()
+  await settle()
+  const key = g => [g.x, g.y, g.z].join(',')
+  const first = key(bot.pathfinder.goal)
+  for (let i = 1; i <= 3; i++) {
+    bot.pathfinder.setGoal(null)
+    t.mock.timers.tick(4000)
+    tick()
+    await settle()
+    if (i < 3) assert.equal(key(bot.pathfinder.goal), first)
+  }
+  assert.notEqual(key(bot.pathfinder.goal), first)
+  assert.equal(bot.pathfinder.goal.tidyWalk, true)
+  assert.deepEqual(st.blocked, {})
+  assert.equal(dig.mock.callCount() + place.mock.callCount(), 0)
+})
