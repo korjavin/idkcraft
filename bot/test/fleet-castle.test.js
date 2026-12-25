@@ -3485,3 +3485,38 @@ test('tower lead takes the exterior only after the assigned worker switched acti
   worker.ticker.setCastle({ ...tower, phase: 'complete' })
   assert.equal(refresh(), false)
 })
+
+test('explicit lighthouse tidy after handback verifies the surviving tower and preserves the adopted castle', t => {
+  const { client } = setup(t)
+  const c = client(names[0])
+  c.activate()
+  const v = blueprint.lighthouseVersion(92)
+  const tower = fleet.publish(c.bot, fleet.begin(c.bot), {
+    site: { x: 100, y: 64, z: 100 }, rot: 0, blueprintVersion: v,
+  })
+  const home = fleet.publish(c.bot, fleet.begin(c.bot), {
+    site: { x: 5, y: 64, z: 5 }, rot: 0, blueprintVersion: version, adopted: true,
+  })
+  c.ticker.setCastle({ ...home, phase: 'complete', parked: true })
+  c.say('lighthouse tidy')
+  assert.equal(c.ctx.castle.fleetId, home.fleetId)
+  const blocks = new Map()
+  const materials = { white_stripe: 'white_wool', red_stripe: 'red_wool', lamp: 'glowstone', stone: 'cobblestone', stairs: 'oak_stairs', planks: 'oak_planks', fence: 'oak_fence', torch: 'torch', door: 'oak_door' }
+  for (const cell of blueprint.absPlan(tower.site, tower.rot, v).cells) {
+    if (materials[cell.kind]) blocks.set(key(cell), { name: materials[cell.kind], getProperties: () => ({ facing: blueprint.faceName(cell.face), half: 'bottom' }) })
+  }
+  c.bot.blockAt = p => blocks.get(key(p)) || { name: 'air' }
+  c.say('lighthouse')
+  assert.equal(c.ctx.castle.fleetId, home.fleetId)
+  c.say('lighthouse tidy')
+  assert.equal(c.ctx.castle.fleetId, tower.fleetId)
+  assert.equal(c.ctx.castle.upkeepOwed, true)
+  assert.equal(c.ctx.castleShelf.fleetId, home.fleetId)
+  assert.equal(c.ctx.castleShelf.parked, true)
+  fleet.retire(c.bot, fleet.ticketOf(tower))
+  c.say('lighthouse tidy')
+  assert.equal(c.ctx.castle.fleetId, home.fleetId)
+  assert.equal(c.ctx.castle.parked, true)
+  c.say('lighthouse tidy')
+  assert.equal(c.ctx.castle.fleetId, home.fleetId)
+})

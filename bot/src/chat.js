@@ -708,13 +708,14 @@ function handleChat(bot, ticker, username, message, senderUuid) {
     if (!ownerOk) return
     // h0lo.74: a lighthouse word never reaches the (restored or only) castle.
     const lc = bot._tickerCtx
-    const towerUp = lighthouseWord && lc && !blueprint.isLighthouse(lc.castle?.blueprintVersion)
+    let towerUp = lighthouseWord && lc && !blueprint.isLighthouse(lc.castle?.blueprintVersion)
     const ps = lc?.pendingSearch
     const searching = towerUp && blueprint.isLighthouse(ps?.version ?? ps?.cursor?.version)
     if (searching && /^castle (?:forget|stop)$/.test(msg)) {
       if (ps.ticket) try { fleet.cancelSearch(bot, ps.ticket) } catch (_) { /* local cancel still wins */ }
       clearPendingSearch(lc)
     }
+    if (towerUp && msg === 'castle tidy' && !ps && resumeTower(bot, lc, ticker)) towerUp = false
     const towerOrder = /^build lighthouse/.test(msg) || (!towerUp && !/^build castle/.test(msg) && (lighthouseWord || (!lc?.castleShelf?.adopted && blueprint.isLighthouse(lc?.castle?.blueprintVersion))))
     const reply0 = towerUp ? (searching ? (lc.pendingSearch ? 'still looking for a lighthouse spot' : 'lighthouse search cancelled') : 'no lighthouse — say build lighthouse') : castleChat(bot, ticker, playerName, msg === 'repair' ? 'castle repair' : msg, !addr && !peerBot, lighthouseWord)
     // The forget reply already names both projects ('... back to my castle').
@@ -1068,6 +1069,30 @@ function adoptCastle(bot, ticker, ctx, playerName, cmd, shared) {
   }
 }
 
+// After handback the residence is active again. Only an explicit tidy can
+// reopen maintenance, and only on a still-standing, current fleet tower.
+function resumeTower(bot, ctx, ticker) {
+  const home = ctx.castle
+  if (!home?.adopted || !home.fleetProject || ctx.castleShelf || !blueprint.shelvable(home) ||
+      !fleet.isCurrent(bot, home) || !(castleMod.tidyMs() > 0) || !ticker?.setCastle) return false
+  let tower
+  try {
+    const ticket = fleet.begin(bot, blueprint.lighthouseVersion(blueprint.LIGHTHOUSE_DEFAULT))
+    tower = fleet.read(bot, ticket)
+    // Legacy towers shared the numbered castle sequence. Never reach past
+    // an explicit retirement in the newer, independent tower sequence.
+    if (!tower && ticket.generation === 1 && home.fleetProject > 1) {
+      tower = fleet.read(bot, { ...fleet.ticketOf(home), generation: home.fleetProject - 1 })
+    }
+    if (!tower || tower.closed || !blueprint.isLighthouse(tower.blueprintVersion) ||
+        !fleet.isCurrent(bot, tower) || !castleMod.siteLoaded(bot, tower)) return false
+    const cells = blueprint.absPlan(tower.site, tower.rot, tower.blueprintVersion).cells.filter(c => blueprint.isPlaceTarget(c.kind))
+    if (!cells.length || cells.filter(c => castleMod.done(bot, c)).length < cells.length * 0.99) return false
+  } catch (_) { return false }
+  ticker.setCastle({ ...tower, phase: 'complete', upkeepOwed: true, blocked: {}, parked: false })
+  return true
+}
+
 function canJoinProject(ctx, version) {
   return !ctx.castle || (blueprint.isLighthouse(version) && blueprint.shelvable(ctx.castle) && !ctx.castleShelf)
 }
@@ -1345,6 +1370,7 @@ function castleChat(bot, ticker, playerName, cmd, broadcast, lighthouseWord = fa
     else ctx.castleForgetAt = Date.now()
   }
   memory.syncFleetCastle(bot, ctx, leavingAway)
+  if (lighthouseWord && cmd === 'castle tidy' && !blueprint.isLighthouse(ctx.castle?.blueprintVersion)) return 'lighthouse order ended'
   // The first recipient may already have retired the tower. Sync then
   // restored this member's castle, which the same forget must not erase.
   if (cmd === 'castle forget' && blueprint.isLighthouse(member?.blueprintVersion) && ctx.castle !== member) return 'lighthouse order ended'
