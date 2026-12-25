@@ -174,10 +174,12 @@ function tidy(bot, ctx) {
       if (reach) goal.tidyWalk = true
     }
     issueGoal(bot, ctx, goal, KEY + key(e), false)
+    t.walkGoal = goal
     t.ticks = 0
     return
   }
-  if (++t.ticks >= WALK_STALL_TICKS && !(bot.pathfinder && bot.pathfinder.isMoving && bot.pathfinder.isMoving())) {
+  const noPath = ctx.noPathWatch?.goal === t.walkGoal && ctx.noPathWatch?.n >= WALK_STALL_TICKS
+  if (++t.ticks >= WALK_STALL_TICKS && (noPath || !bot.pathfinder?.isMoving?.())) {
     strike(ctx, e, 'unreachable')
     clearGoal(bot, ctx)
     t.target = null

@@ -66,7 +66,9 @@ function tick(bot, ctx, now = Date.now()) {
     return false
   }
   const cell = goalCell(g)
-  if (OWN_LADDER.has(ctx.step)) {
+  // Ledger tidy counts failed walks itself. Area tidy has a separate path.
+  const ledgerWalk = ctx.step === 'tidy' && ctx.tidy?.walkGoal === g && ctx.tidy.gen === ctx.stepGen
+  if (OWN_LADDER.has(ctx.step) || ledgerWalk) {
     // own per-target ladder keeps the step: mark the cell once per goal only
     if (w.n === GRACE_TICKS && cell) mark(ctx, cell, 1, now)
     return false

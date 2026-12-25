@@ -345,3 +345,23 @@ test('after handback autonomous tidy keeps deep castle receipts for local pickup
   bot.entity.position = new Vec3(24.5, 52, 17.5)
   assert.equal(feasible(), true)
 })
+
+test('V2 persistent noPath lets tidy count one failed walk per attempt', t => {
+  const { bot, ctx, e, goals } = ledge(t, 6.5, 0.5)
+  const unreachable = require('../src/unreachable')
+  e.reason = 'move'
+  ctx.work = true
+  ctx.lastPathStatus = 'noPath'
+  bot.pathfinder.isMoving = () => true
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    tidy(bot, ctx)
+    bot.pathfinder.goal = goals.at(-1)
+    assert.ok(bot.pathfinder.goal)
+    for (let i = 0; i < 20; i++) {
+      assert.equal(unreachable.tick(bot, ctx), false)
+      tidy(bot, ctx)
+    }
+    assert.equal(e.fails, attempt)
+  }
+  assert.equal(tidy.tidyFeasible({ time: 'day' }, bot, ctx), false)
+})
