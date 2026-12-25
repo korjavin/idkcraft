@@ -166,7 +166,13 @@ function walk(bot, fb, key, p, range, near = 2) {
   if (distance <= range) { fb.walkKey = null; return false }
   const now = Date.now()
   const expired = now - fb.walkStart >= 3 * WALK_MS
-  if (fb.walkKey !== key) {
+  // Several minutes away on another job can exhaust the field timer before
+  // the first tick back. Allow one restart, never for a continuous walk.
+  const resume = expired && key === 'farm-field' && fb.walkKey === key && !fb.walkRestarted &&
+    now - fb.walkLastTick > WALK_MS && fb.walkGoal && bot.pathfinder?.goal !== fb.walkGoal
+  fb.walkLastTick = now
+  if (fb.walkKey !== key || resume) {
+    fb.walkRestarted = !!resume
     fb.walkKey = key
     fb.walkSince = now
     fb.walkStart = now
