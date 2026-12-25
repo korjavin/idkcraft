@@ -373,7 +373,7 @@ function tick(bot, ctx, now = Date.now(), resumeQuarry, skipLegacy = false, reti
   }
   // Cheapest first: climb (0 broken), then the doorway with the fewest own cells, then down.
   recoverNote(ctx, 'escapes')
-  s.ep = { dirs, di: 0, k: 1, origin: feet, start: now, digging: false, cells: [], own: 0, up, rec: up ? { action: 'pillar_up', st: null } : null,
+  s.ep = { dirs, di: 0, k: 1, origin: feet, start: now, digging: false, cells: [], own: 0, up, rec: up ? { action: 'pillar_up', st: null, initialGoal: bot.pathfinder?.goal } : null,
     canDown: !down.no, mode: !dirs.length && !up ? 'down' : null, downDigs: 0 }
   return run(bot, ctx, s, feet, now)
 }
@@ -524,36 +524,44 @@ function dig(bot, ctx, ep, block, why) {
 
 // A crop bed is 1/16 below the pillar. If the exact block goal fails,
 // sneak across the shared edge once without jumping or breaking the crop.
-function farmStep(bot, ctx, ep, feet) {
+// A shallow swimmer can also rise against that edge without a pillar.
+// Release jump on leaving water, before the next grounded jump.
+function farmStep(bot, ctx, ep, feet, swim = false) {
   const u = ep.up
-  if (!u || ep.stepped || !ep.goal || bot.pathfinder?.goal !== ep.goal ||
+  if (!u || ep.stepped || !bot.pathfinder || (!swim && (!ep.goal || bot.pathfinder.goal !== ep.goal)) ||
       typeof bot.lookAt !== 'function' || typeof bot.setControlState !== 'function' ||
       Math.abs(feet.x - u.x) + Math.abs(feet.z - u.z) !== 1) return false
   const safe = () => {
     const p = bot.entity.position
-    return sessions.get(ctx)?.ep === ep && bot.entity.onGround && p.y === u.h &&
+    const floor = at(bot, feet.x, u.h - 1, feet.z)
+    const ready = swim
+      ? bot.entity.isInWater && floor?.name === 'water' && p.y >= u.h - 1 && p.y < u.h &&
+        at(bot, feet.x, u.h, feet.z)?.name === 'air' && at(bot, feet.x, u.h + 1, feet.z)?.name === 'air'
+      : bot.entity.onGround && p.y === u.h && ['dirt', 'cobblestone'].includes(floor?.name)
+    return ready && sessions.get(ctx)?.ep === ep &&
       Math.floor(p.x) === feet.x && Math.floor(p.z) === feet.z &&
-      ['dirt', 'cobblestone'].includes(at(bot, feet.x, u.h - 1, feet.z)?.name) &&
       at(bot, u.x, u.h - 1, u.z)?.name === 'farmland' &&
       ['air', 'wheat', 'potatoes', 'carrots', 'beetroots'].includes(at(bot, u.x, u.h, u.z)?.name) &&
       at(bot, u.x, u.h + 1, u.z)?.name === 'air'
   }
   if (!safe() || Object.values(bot.controlState || {}).some(Boolean)) return false
+  if (swim && bot.pathfinder.goal && bot.pathfinder.goal !== ep.rec.initialGoal) return false
   ep.stepped = true
   bot.pathfinder.setGoal(null)
+  const key = swim ? 'jump' : 'sneak'
   const target = new Vec3(u.x + 0.5, u.h + 1.6, u.z + 0.5)
   ;(async () => {
     await bot.lookAt(target, true)
     if (!safe() || bot.pathfinder.goal || Object.values(bot.controlState || {}).some(Boolean)) return
     try {
-      log(`enclosed farm step to=${u.x},${u.h},${u.z}`)
-      bot.setControlState('sneak', true)
+      log(`enclosed farm step to=${u.x},${u.h},${u.z} swim=${swim}`)
+      bot.setControlState(key, true)
       bot.setControlState('forward', true)
       const until = Date.now() + 850
       while (safe() && !bot.pathfinder.goal && Date.now() < until) await new Promise(resolve => setTimeout(resolve, 25))
     } finally {
       bot.setControlState('forward', false)
-      bot.setControlState('sneak', false)
+      bot.setControlState(key, false)
     }
   })().catch(() => {}) // the next tick releases the failed walk
   return true
@@ -586,6 +594,11 @@ function runUp(bot, ctx, ep, feet, walk, finish, fail) {
   ctx.recovery = ep.rec
   const r = module.exports.pillar(bot, ctx)
   if (r === 'done') { ep.rec.st = null; return true }
+  if (r === 'failed:no-apex') {
+    // Invalidate the armed placement timer before the body rises in water.
+    ep.rec.st = null
+    if (farmStep(bot, ctx, ep, feet, true)) return true
+  }
   if (String(r).startsWith('failed')) return drop(r.slice(7))
   return true
 }
