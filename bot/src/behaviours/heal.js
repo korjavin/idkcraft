@@ -23,7 +23,7 @@ const FILL = new Set(['dirt', 'grass_block', 'coarse_dirt', 'rooted_dirt', ...ST
 const ANY = [...FILL, 'sand', 'red_sand', 'gravel'] // every block a cell may take
 const DIRTY = new Set(['dirt', 'grass_block', 'podzol', 'coarse_dirt', 'rooted_dirt', 'mycelium'])
 const LOWER = { stone: 'cobblestone', deepslate: 'cobbled_deepslate', grass_block: 'dirt', podzol: 'dirt', mycelium: 'dirt' }
-const isAir = (b) => /^(air|cave_air|void_air)$/.test(b.name)
+const isAir = (b) => !!b && /^(air|cave_air|void_air)$/.test(b.name)
 let said = false
 
 // Spendable pack blocks: per-name counts plus the reserve pools (castle
@@ -139,15 +139,30 @@ function planGroup(bot, ctx, h, group) {
     const pos = new Vec3(e.x, e.y, e.z)
     const b = bot.blockAt(pos)
     if (!b) { h.why = 'unloaded'; continue } // never blind
+    const escape = e.cause === 'escape'
+    if (escape && e.name === 'farmland' && ['dirt', 'grass_block'].includes(b.name)) {
+      if (isAir(bot.blockAt(pos.offset(0, 1, 0))) && bot.inventory.items().some(i => i.name.endsWith('_hoe'))) {
+        if (cells.length) return cells
+        return [{ e, till: true }]
+      }
+      continue
+    }
     if (!isAir(b)) { drop(ctx, e, `now-${b.name}`); continue }
     const marker = flat.structureNear(bot, e.x, e.y, e.z)
-    if (marker || litter.planned(ctx, pos, e.name)) { drop(ctx, e, marker ? `near-${marker}` : 'planned'); continue }
+    if (!escape && (marker || litter.planned(ctx, pos, e.name))) { drop(ctx, e, marker ? `near-${marker}` : 'planned'); continue }
     if (occ.cellOccupied(bot, e.x, e.y, e.z) || occ.cellOccupiedByMob(bot, e.x, e.y, e.z)) { h.why = 'occupied'; continue }
     const below = bot.blockAt(pos.offset(0, -1, 0))
     const floored = ok.has(k(e.x, e.y - 1, e.z)) || (below && below.boundingBox === 'block' && !flat.isLiquidName(below.name))
-    if (!floored) { h.why = 'no-floor'; continue }
+    const side = escape && [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([x, z]) =>
+      bot.blockAt(pos.offset(x, 0, z))?.boundingBox === 'block')
+    if (!floored && !side) { h.why = 'no-floor'; continue }
     const top = !inGroup.has(k(e.x, e.y + 1, e.z))
-    const block = top ? topBlock(bot, e, s) : lowerBlock(e, s)
+    const original = e.name === 'farmland' || e.name === 'grass_block' ? 'dirt' : e.name
+    let block
+    if (escape && FILL.has(original)) {
+      if (can(s, original)) block = take(s, original)
+      else s.need.add(original)
+    } else block = top ? topBlock(bot, e, s) : lowerBlock(e, s)
     if (!block) { h.why = top ? 'top-waits' : 'no-fill'; h.wait.add(key3(e)); continue }
     ok.add(k(e.x, e.y, e.z))
     cells.push({ e, block })
@@ -426,6 +441,22 @@ function heal(bot, ctx) {
     const far = cells.findIndex(c => !near(c))
     if (far > 0) cells = cells.slice(0, far)
   }
+  if (cells[0].till) {
+    const { e } = cells[0]
+    const p = new Vec3(e.x, e.y, e.z)
+    const hoe = bot.inventory.items().find(i => i.name.endsWith('_hoe'))
+    ctx.buildCellsInFlight = true
+    Promise.resolve().then(() => bot.equip(hoe, 'hand')).then(async () => {
+      if (stepGen(ctx) !== gen || ctx.paused || ctx.step !== 'heal' || !ctx.scars?.includes(e) ||
+          (e.dim && bot.game?.dimension !== e.dim)) return
+      const soil = bot.blockAt(p)
+      if (!['dirt', 'grass_block'].includes(soil?.name) || !isAir(bot.blockAt(p.offset(0, 1, 0)))) return
+      await bot.activateBlock(soil)
+      if (bot.blockAt(p)?.name === 'farmland') drop(ctx, e, 'tilled')
+      else { h.stop = true; h.why = 'await-till' }
+    }).catch(() => { h.stop = true; h.why = 'hoe-failed' }).finally(() => { ctx.buildCellsInFlight = false })
+    return
+  }
   h.fill = new Set(cells.map(({ e }) => `${e.x},${e.y},${e.z}`)) // litter.js: fills are not scaffold
   if (!said) {
     said = true
@@ -438,7 +469,14 @@ function heal(bot, ctx) {
     ctx.buildCellsInFlight = false
     let n = 0
     for (const c of cells) {
-      if (landed(c)) { n++; const i = (ctx.scars || []).indexOf(c.e); if (i >= 0) ctx.scars.splice(i, 1) } // blockUpdate may lag
+      if (landed(c)) {
+        n++
+        if (c.e.cause === 'escape' && c.e.name === 'farmland') {
+          h.target = new Set([...(h.target || []), key3(c.e)])
+          continue
+        }
+        const i = (ctx.scars || []).indexOf(c.e); if (i >= 0) ctx.scars.splice(i, 1) // blockUpdate may lag
+      }
       else if (failed || (packCount(bot)[c.block] || 0) > 0) strike(ctx, c.e, failed || 'refused')
     }
     h.placed += n
@@ -473,7 +511,11 @@ function healWhy(facts, bot, ctx, now = Date.now()) {
   if (!facts || facts.time !== 'day') return 'heal: waiting for daylight'
   if (require('../vetoes').castleFirst(ctx, 'heal')) return 'heal: castle comes first'
   if (ctx.healHoldUntil && now < ctx.healHoldUntil) return 'heal: nothing fillable right now'
-  if (!scars.due(bot, ctx).length) return 'heal: no holes to fill'
+  const due = scars.due(bot, ctx)
+  if (!due.length) return 'heal: no holes to fill'
+  if (due.some(e => e.cause === 'escape' && e.name === 'farmland' &&
+      ['dirt', 'grass_block'].includes(bot.blockAt(new Vec3(e.x, e.y, e.z))?.name)) &&
+      bot.inventory.items().some(i => i.name.endsWith('_hoe'))) return null
   if (!anyStock(bot) && !fillChest(bot, ctx, ANY)) return 'heal: no fill blocks'
   return null
 }

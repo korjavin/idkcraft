@@ -66,7 +66,11 @@ function add(ctx, pos, name, dim, cause, now) {
   const k = key(pos)
   const old = ctx.scars.find((e) => key(e) === k && (!e.dim || !dim || e.dim === dim))
   if (old) {
-    if (cause !== 'blast' || old.cause === 'blast') return false
+    if (cause === 'escape') {
+      Object.assign(old, { name, cause, t: now })
+      return true
+    }
+    if (old.cause === 'escape' || cause !== 'blast' || old.cause === 'blast') return false
     old.cause = 'blast' // the burst's first cells looked like own digs
     return true
   }
@@ -89,6 +93,8 @@ function onBlockUpdate(bot, ctx, oldB, newB, now = Date.now()) {
   const list = Array.isArray(ctx.scars) ? ctx.scars : []
   if (!isAir(newB) && ctx._scarBurst) ctx._scarBurst = ctx._scarBurst.filter((c) => key(c.pos) !== k)
   const at = list.findIndex((e) => key(e) === k && (!e.dim || !dim || e.dim === dim))
+  if (at >= 0 && list[at].cause === 'escape' && list[at].name === 'farmland' &&
+      ['dirt', 'grass_block'].includes(newB?.name)) return // still needs tilling
   if (at >= 0 &&(!isAir(newB) || require('./litter').planned(ctx, pos, list[at].name))) {
     list.splice(at, 1) // refilled, or a plan now covers it
     return
@@ -140,7 +146,7 @@ function entriesOf(v) {
   if (!Array.isArray(v)) return []
   return v.filter((e) => e && [e.x, e.y, e.z, e.t].every(Number.isFinite) && typeof e.name === 'string')
     .slice(-MAX)
-    .map((e) => ({ x: e.x, y: e.y, z: e.z, dim: typeof e.dim === 'string' ? e.dim : null, name: e.name, cause: ['blast', 'basin'].includes(e.cause) ? e.cause : 'dig', t: e.t }))
+    .map((e) => ({ x: e.x, y: e.y, z: e.z, dim: typeof e.dim === 'string' ? e.dim : null, name: e.name, cause: ['blast', 'basin', 'escape'].includes(e.cause) ? e.cause : 'dig', t: e.t }))
 }
 
 module.exports = { install, onBlockUpdate, due, add, reserved, entriesOf, natural, MAX, LEFT_MS, LEFT_DIST, RANGE, BLAST_N, BLAST_R, BLAST_MS }

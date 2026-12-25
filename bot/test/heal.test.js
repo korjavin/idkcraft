@@ -141,3 +141,31 @@ test('the placement budget ends the step', async () => {
   assert.equal(w.ctx.stepStatus, 'done')
   assert.equal(w.batches.length, 0)
 })
+
+test('escape repairs put cobble back under cover and till the replaced farm soil after restart', async () => {
+  const w = world({ pack: { cobblestone: 64, dirt: 32, wooden_hoe: 1 } })
+  w.ctx.step = 'heal'
+  const scars = require('../src/scars')
+  w.ctx.scars = []
+  for (const [x, name] of [[4, 'farmland'], [5, 'cobblestone']]) {
+    const p = { x, y: 63, z: 0 }
+    w.blocks.set(w.k(x, 63, 0), 'air')
+    w.blocks.set(w.k(x, 66, 0), 'stone')
+    scars.add(w.ctx, p, name, 'overworld', 'escape', Date.now() + OLD)
+  }
+  w.ctx.scars = scars.entriesOf(w.ctx.scars)
+  await tick(w)
+  assert.equal(w.blocks.get(w.k(5, 63, 0)), 'cobblestone')
+  assert.equal(w.blocks.get(w.k(4, 63, 0)), 'dirt')
+  const p = new Vec3(4, 63, 0)
+  scars.onBlockUpdate(w.bot, w.ctx, null, w.bot.blockAt(p))
+  assert.equal(w.ctx.scars.length, 1)
+  w.inv.dirt = w.inv.cobblestone = 0
+  assert.ok(heal.healFeasible(day, w.bot, w.ctx))
+  w.bot.entity.position = new Vec3(4.5, 64, 2)
+  w.bot.equip = async item => assert.equal(item.name, 'wooden_hoe')
+  w.bot.activateBlock = async b => w.blocks.set(w.k(b.position.x, b.position.y, b.position.z), 'farmland')
+  await tick(w)
+  assert.equal(w.blocks.get(w.k(4, 63, 0)), 'farmland')
+  assert.deepEqual(w.ctx.scars, [])
+})
