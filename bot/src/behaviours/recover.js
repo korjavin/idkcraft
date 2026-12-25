@@ -18,7 +18,7 @@
 const { Vec3 } = require('vec3')
 const { goals } = require('mineflayer-pathfinder')
 const { countItems } = require('../perception')
-const { cellOccupied, cellOccupiedByMob } = require('../cell-occupancy')
+const { cellOccupied, cellOccupiedByMob, cellOccupiedByPlayer } = require('../cell-occupancy')
 const metrics = require('../metrics')
 const danger = require('../danger')
 const doors = require('../doors')
@@ -1152,7 +1152,7 @@ function pillarUpRun(bot, ctx) {
   const tower = lighthouseWork(bot, ctx)
   if (st.air || (st.startFloor === null && towerAirborne(bot, ctx))) return towerAirRun(bot, ctx, rec, st, bp)
   // Runtime veto double-check: feasibility said yes, the world may disagree.
-  if (!(tower && (st.placeInFlight || st.placed)) && scaffoldCount(bot, ctx) === 0) { setJump(bot, false); return 'failed:no-scaffold' }
+  if (!rec.exactFill && !(tower && (st.placeInFlight || st.placed)) && scaffoldCount(bot, ctx) === 0) { setJump(bot, false); return 'failed:no-scaffold' }
   // The veto guards the rise only (vmzq.43 r2): once the body is past the
   // start floor — a placed pillar underfoot, or a mid-air sample past it —
   // the new head is rock by construction in a sealed mass, and vetoing
@@ -1351,7 +1351,9 @@ function issuePillarPlace(bot, ctx, st) {
   // inventory first and would pay a window move (round-3 core-1/body-2).
   // The count gate in pillarUpRun already vetoed an empty stock; this
   // covers an inventory that changed mid-jump.
-  const item = heldScaffold(bot, ctx) ? bot.heldItem : findScaffoldItem(bot, ctx)
+  const exact = ctx.recovery?.exactFill
+  const item = exact ? bot.inventory.items().find(i => i.name === exact.name) :
+    heldScaffold(bot, ctx) ? bot.heldItem : findScaffoldItem(bot, ctx)
   if (!item) { setJump(bot, false); return 'no-scaffold' }
   const attempt = tower ? { pos: cell, name: item.name, dimension: bot.game?.dimension } : null
   const ownsClick = tower && towerPlaceGuard(bot, ctx, ctx.recovery, st, tower, item)
@@ -1369,21 +1371,25 @@ function issuePillarPlace(bot, ctx, st) {
   void (async () => {
     try {
       if (typeof bot.equip === 'function') await bot.equip(item, 'hand')
-      if (tower) {
+      if (tower && !exact) {
         if (!valid()) { st.syncFail = 'preempted'; return }
         await bot.placeBlock(ref, face, { canPlace: () => {
           if (!valid()) return false
           ctx.towerPlacement = st.access = attempt
           return true
         } })
-      } else if (prot || flat) {
+      } else if (prot || flat || exact) {
         const fill = { ...cell, name: item.name, dim: bot.game.dimension }
         const canPlace = () => {
           const p = botPos(bot)
+          const matches = exact && ctx.recovery?.exactFill === exact && ctx.scars?.includes(exact) &&
+            exact.cause === 'escape' && exact.dim === fill.dim && exact.x === fx && exact.y === fy && exact.z === fz &&
+            bot.heldItem?.name === exact.name && cellAt(bot, 0, fy - Math.floor(p.y), 0)?.name === 'air' &&
+            solid(bot.blockAt(ref.position)) && !cellOccupiedByPlayer(bot, fx, fy, fz, true) && !cellOccupiedByMob(bot, fx, fy, fz)
           return ctx.recovery?.st === st && Math.floor(p.x) === fx && Math.floor(p.z) === fz &&
             p.y >= fy + PILLAR_ISSUE_DY && p.y <= fy + 1.5 && (p.y >= fy + 1 || risingWindow(bot)) &&
             face.y === 1 && bot.game.dimension === fill.dim &&
-            isBasicScaffold(item.name) && (flat ? bot.heldItem?.name === item.name && validFlat() : apronExit.allowed(bot, ctx, cell))
+            (exact ? matches : isBasicScaffold(item.name) && (flat ? bot.heldItem?.name === item.name && validFlat() : apronExit.allowed(bot, ctx, cell)))
         }
         if (!canPlace()) { st.syncFail = 'preempted'; return }
         ctx.apronFill = fill

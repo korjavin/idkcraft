@@ -274,6 +274,36 @@ function safeStay(bot, ctx) {
   return !!home?.built && isInside(bot, home)
 }
 
+// A doorway below a fence may only lead into another two-deep hole.
+// Walk to our own open repair column and rebuild it underfoot to grade.
+function repairExit(bot, ctx, feet) {
+  const shelf = ctx.castleShelf
+  if (process.env.BOT_BODY !== 'baritone' || shelf?.phase !== 'complete' || !shelf.site ||
+      !bot.game?.dimension || !bot.entity.onGround || !castle.onSite(shelf, feet, 1, 2)) return
+  const grade = shelf.site.y
+  if (feet.y >= grade) return
+  const clear = (x, y, z) => at(bot, x, y, z)?.name === 'air'
+  for (const cell of ctx.scars || []) {
+    const { x, y, z } = cell
+    if (y !== feet.y || cell.dim !== bot.game.dimension || cell.cause !== 'escape' ||
+        Math.abs(x - feet.x) + Math.abs(z - feet.z) > 2 || !castle.onSite(shelf, cell, 1, 2) ||
+        !['cobblestone', 'dirt', 'grass_block', 'deepslate_tiles', 'diorite'].includes(at(bot, x, y - 1, z)?.name)) continue
+    const path = []
+    let a = feet.x, b = feet.z
+    while (a !== x || b !== z) {
+      if (b !== z) b += Math.sign(z - b)
+      else a += Math.sign(x - a)
+      path.push({ x: a, z: b })
+    }
+    if (path.some(p => !stanceAt(bot, p.x, y, p.z) || !clear(p.x, y, p.z) || !clear(p.x, y + 1, p.z))) continue
+    const fills = (ctx.scars || []).filter(e => e.x === x && e.z === z && e.dim === cell.dim &&
+      e.cause === 'escape' && e.y >= y && e.y < grade && ['deepslate_tiles', 'diorite', 'cobblestone'].includes(e.name))
+    if (fills.length !== grade - y || !fills.some(e => e.y === y) || !fills.every(e => clear(x, e.y, z) &&
+        countItems(bot, n => n === e.name) >= fills.filter(f => f.name === e.name).length)) continue
+    if (clear(x, grade, z) && clear(x, grade + 1, z) && clear(x, grade + 2, z)) return { fills, path, x, z, grade }
+  }
+}
+
 // Record noPath targets; true = the escape owns this tick.
 // retireQuarry: castleQuarry.retireSaved, passed in (castle-quarry -> castle -> enclosed cycle).
 // Breath cancels the goal, so a trapped swimmer can keep surfacing
@@ -356,6 +386,11 @@ function tick(bot, ctx, now = Date.now(), resumeQuarry, skipLegacy = false, reti
       if (farmStep(bot, ctx, s.ep, feet)) return true
       s.ep = null
     }
+  }
+  const repairColumn = repairExit(bot, ctx, feet)
+  if (repairColumn) {
+    s.ep = { repairColumn, mode: 'repair', start: now, cells: [], own: 0 }
+    return run(bot, ctx, s, feet, now)
   }
   const dirs = pickExits(bot, ctx, feet)
   if (surfaced) {
@@ -447,6 +482,28 @@ function run(bot, ctx, s, feet, now) {
     return ep.di < ep.dirs.length ? true : fail('refused:all-dirs')
   }
   if (now - ep.start > (ep.bank ? 15000 : EPISODE_MS)) return finish('timeout')
+  if (ep.repairColumn) {
+    const { x, z, grade, path, fills } = ep.repairColumn
+    if (now - ep.start > 30000) return finish('repair-timeout')
+    if (ep.rec) {
+      if (ctx.recovery !== ep.rec) return finish('preempted')
+      const result = module.exports.pillar(bot, ctx)
+      if (result !== 'done') return result === 'running' || finish(result)
+      ctx.recovery = ep.rec = null
+    }
+    if (feet.x === x && feet.z === z && feet.y === grade && bot.entity.onGround &&
+        fills.every(e => at(bot, x, e.y, z)?.name === e.name)) return finish('out')
+    const next = repairExit(bot, ctx, feet)
+    if (!next || next.x !== x || next.z !== z) return finish('repair-changed')
+    if (next.path.length) {
+      const p = next.path[0]
+      if (!path.some(q => q.x === p.x && q.z === p.z)) return finish('off-route')
+      return walk(p.x, feet.y, p.z)
+    }
+    bot.pathfinder.setGoal(null)
+    ctx.recovery = ep.rec = { action: 'pillar_up', exactFill: next.fills.find(e => e.y === feet.y) }
+    return true
+  }
   if (ep.digging) return true
   if (ep.stepped) {
     const u = ep.up
