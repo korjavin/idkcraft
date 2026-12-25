@@ -1352,7 +1352,11 @@ function dayReturn(bot, ctx, facts) {
     const lateral = home.rot % 2 ? dz : dx
     if (Math.abs(lateral) < 4 && Math.hypot(dx, dz) < 10) return null
   }
-  if (distance >= 32 && threatNear(bot, 16, facts.health < 12 ? 1 : 2, ctx)) return 'hostiles'
+  // A 16-block warning at the gate can send the same hungry worker
+  // home every few seconds. Combat and immediate retreat run first.
+  const meal = ctx.step === 'foodRecovery' && ctx.foodRecovery?.valid &&
+    (bot.food < 6 || ctx.foodRecovery.phase === 'harvest') && !(Date.now() - ctx.lastHurtAt < 5000)
+  if (distance >= 32 && threatNear(bot, meal ? 5 : 16, facts.health < 12 ? 1 : 2, ctx)) return 'hostiles'
   return null
 }
 
