@@ -626,6 +626,51 @@ describe('flat hands stalled exits back to work recovery', () => {
     assert.equal(blocks.get('3,69,8'), 'cobblestone')
   })
 
+  for (const mode of ['fresh', 'changed', 'resume', 'walk']) it('steps off a stuck pillar onto adjacent farmland only while intact: ' + mode, async t => {
+    const { bot, ctx, blocks } = world()
+    for (const key of ['4,64,8', '2,64,8', '3,64,7', '3,64,9']) {
+      blocks.set(key, 'bedrock')
+      if (key !== '4,64,8') for (let y = 65; y <= 71; y++) blocks.set(key.replace('64', String(y)), 'bedrock')
+    }
+    blocks.set('4,64,8', 'farmland')
+    blocks.set('4,65,8', 'wheat')
+    const at = bot.blockAt
+    bot.blockAt = p => at(p).name === 'wheat' ? { ...at(p), boundingBox: 'empty' } : at(p)
+    bot.inventory = { items: () => [{ name: 'dirt', count: 8 }] }
+    t.mock.method(enclosed, 'pillar', () => {
+      blocks.set('3,64,8', 'dirt')
+      bot.entity.position.y++
+      return 'done'
+    })
+    bot.lookAt = async () => { if (mode === 'changed') blocks.delete('4,64,8') }
+    if (mode === 'resume') {
+      blocks.set('3,64,8', 'dirt')
+      bot.entity.position.y++
+      ctx.litter = [{ x: 3, y: 64, z: 8, name: 'dirt', reason: 'pillar_up' }]
+    }
+    const keys = []
+    bot.setControlState = (k, on) => {
+      keys.push([k, on])
+      if (k === 'forward' && on) bot.entity.position = { x: 4.5, y: 64.9375, z: 8.5 }
+    }
+    trap(bot, ctx)
+    enclosed.tick(bot, ctx, 2000)
+    assert.equal(bot.pathfinder.goal.x, 4)
+    if (mode === 'walk') {
+      bot.entity.position = { x: 4.5, y: 64.9375, z: 8.5 }
+      assert.equal(enclosed.tick(bot, ctx, 3000), false)
+      assert.equal(bot.entity.position.y, 64.9375)
+      assert.deepEqual(keys, [])
+      return
+    }
+    enclosed.tick(bot, ctx, 12000)
+    await flush()
+    assert.deepEqual(keys, mode === 'changed' ? [] : [['sneak', true], ['forward', true], ['forward', false], ['sneak', false]])
+    assert.equal(enclosed.tick(bot, ctx, 13000), false)
+    assert.equal(blocks.get('4,65,8'), 'wheat')
+    assert.equal(blocks.get('3,64,8'), 'dirt')
+  })
+
   it('steps onto the solid rim instead of the adjacent wheat bed', t => {
     const { bot, ctx, blocks } = world()
     blocks.set('4,65,8', 'farmland')

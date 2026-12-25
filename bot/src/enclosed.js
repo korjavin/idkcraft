@@ -349,7 +349,18 @@ function tick(bot, ctx, now = Date.now(), resumeQuarry, skipLegacy = false, reti
     log(`enclosed surfacing at ${feet.x},${feet.y},${feet.z}`)
     return run(bot, ctx, s, feet, now)
   }
-  const up = planUp(bot, ctx, feet)
+  // The previous pillar can survive an interrupted landing or a restart.
+  let up = planUp(bot, ctx, feet)
+  if (!up && ctx.litter?.some(e => e.reason === 'pillar_up' && e.x === feet.x && e.z === feet.z &&
+      e.y === feet.y - 1 && e.name === at(bot, e.x, e.y, e.z)?.name)) {
+    for (const [dx, dz] of DIRS) {
+      const x = feet.x + dx, z = feet.z + dz, h = feet.y
+      if (at(bot, x, h - 1, z)?.name === 'farmland' && air(at(bot, x, h, z)) && air(at(bot, x, h + 1, z))) {
+        up = { x, z, h }
+        break
+      }
+    }
+  }
   const down = planDown(bot, ctx, feet)
   if (!dirs.length && !up && down.no) {
     log(`enclosed escape refused: no breakable doorway, no climb, no descent (${down.no})`)
@@ -403,7 +414,7 @@ function run(bot, ctx, s, feet, now) {
     return true
   }
   const walk = (x, y, z) => {
-    if (stalled()) return finish('stalled-walk')
+    if (stalled()) return (!flat && farmStep(bot, ctx, ep, feet)) || finish('stalled-walk')
     const g = bot.pathfinder && bot.pathfinder.goal
     if (g && g === ep.goal && g.x === x && g.y === y && g.z === z) return true
     if (bot.pathfinder) { ep.goal = new goals.GoalBlock(x, y, z); bot.pathfinder.setGoal(ep.goal) }
@@ -418,6 +429,11 @@ function run(bot, ctx, s, feet, now) {
   }
   if (now - ep.start > (ep.bank ? 15000 : EPISODE_MS)) return finish('timeout')
   if (ep.digging) return true
+  if (ep.stepped) {
+    const u = ep.up
+    const landed = feet.x === u.x && feet.z === u.z && bot.entity.onGround && Math.abs(bot.entity.position.y - u.h) <= 0.07
+    return finish(landed ? 'out' : 'stalled-walk')
+  }
   if (ep.collect && collect(bot, ep, feet, walk)) return true
   if (ep.mode === 'down') {
     const hole = ep.cells.at(-1)
@@ -506,6 +522,43 @@ function dig(bot, ctx, ep, block, why) {
   return true
 }
 
+// A crop bed is 1/16 below the pillar. If the exact block goal fails,
+// sneak across the shared edge once without jumping or breaking the crop.
+function farmStep(bot, ctx, ep, feet) {
+  const u = ep.up
+  if (!u || ep.stepped || !ep.goal || bot.pathfinder?.goal !== ep.goal ||
+      typeof bot.lookAt !== 'function' || typeof bot.setControlState !== 'function' ||
+      Math.abs(feet.x - u.x) + Math.abs(feet.z - u.z) !== 1) return false
+  const safe = () => {
+    const p = bot.entity.position
+    return sessions.get(ctx)?.ep === ep && bot.entity.onGround && p.y === u.h &&
+      Math.floor(p.x) === feet.x && Math.floor(p.z) === feet.z &&
+      ['dirt', 'cobblestone'].includes(at(bot, feet.x, u.h - 1, feet.z)?.name) &&
+      at(bot, u.x, u.h - 1, u.z)?.name === 'farmland' &&
+      ['air', 'wheat', 'potatoes', 'carrots', 'beetroots'].includes(at(bot, u.x, u.h, u.z)?.name) &&
+      at(bot, u.x, u.h + 1, u.z)?.name === 'air'
+  }
+  if (!safe() || Object.values(bot.controlState || {}).some(Boolean)) return false
+  ep.stepped = true
+  bot.pathfinder.setGoal(null)
+  const target = new Vec3(u.x + 0.5, u.h + 1.6, u.z + 0.5)
+  ;(async () => {
+    await bot.lookAt(target, true)
+    if (!safe() || bot.pathfinder.goal || Object.values(bot.controlState || {}).some(Boolean)) return
+    try {
+      log(`enclosed farm step to=${u.x},${u.h},${u.z}`)
+      bot.setControlState('sneak', true)
+      bot.setControlState('forward', true)
+      const until = Date.now() + 850
+      while (safe() && !bot.pathfinder.goal && Date.now() < until) await new Promise(resolve => setTimeout(resolve, 25))
+    } finally {
+      bot.setControlState('forward', false)
+      bot.setControlState('sneak', false)
+    }
+  })().catch(() => {}) // the next tick releases the failed walk
+  return true
+}
+
 // Pillar to the chosen column top, then step onto it; any failure falls back
 // to the doorway leg (ep.up = null).
 function runUp(bot, ctx, ep, feet, walk, finish, fail) {
@@ -517,7 +570,11 @@ function runUp(bot, ctx, ep, feet, walk, finish, fail) {
     ep.origin = feet
     return ep.dirs.length ? true : fail('refused:up-' + why)
   }
-  if (feet.x === u.x && feet.z === u.z && feet.y >= u.h) return finish('out')
+  if (feet.x === u.x && feet.z === u.z) {
+    if (feet.y >= u.h) return finish('out')
+    if (bot.entity.onGround && Math.abs(bot.entity.position.y - u.h) <= 0.07 &&
+        at(bot, u.x, u.h - 1, u.z)?.name === 'farmland') return finish('out')
+  }
   if (feet.y >= u.h) return walk(u.x, u.h, u.z)
   const head = at(bot, feet.x, feet.y + 2, feet.z)
   if (!air(head)) {
