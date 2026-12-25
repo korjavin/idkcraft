@@ -28,10 +28,21 @@ const { plantAndFeed } = require('./fertilize')
 const FARM_RADIUS = 24 // body-anchored work radius, like reforest's 32
 const ORDER_RADIUS = 64 // an owner's farm order looks as far as workReady does
 function tillSite(bot, ctx, radius) {
+  return soilSite(bot, ctx, ['grass_block', 'dirt'], radius)
+}
+
+// A failed walk to the shared farm must not start a second field underfoot.
+function soilSite(bot, ctx, names, radius) {
   const site = ctx.farmBuild?.site
-  // Leave the bottom of a missing field cell intact for the builder's dirt base.
-  return nearestCell(bot, ctx, ['grass_block', 'dirt'], radius, { ok: ({ position: p }) =>
-    !site || p.y >= site.y - 1 || !require('../farm-plan').inField(p.x - site.x, p.z - site.z) })
+  if (!site) return nearestCell(bot, ctx, names, radius)
+  const { PLAN, inField } = require('../farm-plan')
+  const ordered = require('../vetoes').orderOwnsStep(ctx, 'farm')
+  return nearestCell(bot, ctx, names, radius, { ok: ({ position: p }) => {
+    const dx = p.x - site.x, dz = p.z - site.z
+    // Even on an order, leave exposed field subsoil intact for the builder.
+    if (ordered) return names.includes('farmland') || p.y >= site.y - 1 || !inField(dx, dz)
+    return p.y === site.y - 1 && PLAN.some(c => c.kind === 'farmland' && c.dx === dx && c.dz === dz)
+  } })
 }
 
 function farmRadius(ctx) {
@@ -438,7 +449,7 @@ function farmFeasible(facts, bot, ctx) {
     if (require('../cheststock').needMet(bot, ctx, 'wheat') && require('../cheststock').needMet(bot, ctx, 'bread') && !require('../vetoes').orderOwnsStep(ctx, 'farm')) return false
     const bp = botPos(bot)
     if (!bp) return false
-    const farmland = nearestCell(bot, ctx, ['farmland'], farmRadius(ctx))
+    const farmland = soilSite(bot, ctx, ['farmland'], farmRadius(ctx))
     // Mature wheat anywhere in range — confirm maturity on the nearest
     // head before claiming feasibility (young crops never pull the step).
     const crops = harvestable(bot, ctx)
@@ -760,7 +771,7 @@ async function run(bot, ctx) {
 
     // Leg 2 — plant seeds on empty farmland.
     if (countSeeds(bot) > 0 && (f.planted | 0) < PLANT_CAP) {
-      const fl = nearestCell(bot, ctx, ['farmland'], farmRadius(ctx))
+      const fl = soilSite(bot, ctx, ['farmland'], farmRadius(ctx))
       if (fl) {
         let aboveEmpty = false
         try {
@@ -846,7 +857,7 @@ async function run(bot, ctx) {
         }
         return
       }
-      const fl = nearestCell(bot, ctx, ['farmland'], farmRadius(ctx))
+      const fl = soilSite(bot, ctx, ['farmland'], farmRadius(ctx))
       if (fl) {
         let b = null
         try { b = bot.blockAt(new Vec3(fl.x, fl.y, fl.z)) } catch (_) { b = null }

@@ -262,6 +262,23 @@ describe('farm legs', () => {
     assert.deepEqual(bot.ops.dig, [])
   })
 
+  for (const soil of ['dirt', 'farmland']) {
+    it(`keeps autonomous work off cave ${soil} when the shared farm is remote`, async () => {
+      const bot = mockBot({
+        cells: { '5,53,2': soil, '6,53,2': 'water' },
+        items: [{ name: 'wooden_hoe', count: 1 }, { name: 'wheat_seeds', count: 4 }],
+      })
+      bot.entity.position = { x: 5, y: 54, z: 3 }
+      const ctx = ctxOf()
+      ctx.farmBuild = { built: true, site: { x: -21, y: 65, z: 87 } }
+      assert.equal(farm.farmFeasible(DAY, bot, ctx), false)
+      for (let t = 0; t < 12 && ctx.stepStatus === 'running'; t++) await farm(bot, ctx)
+      assert.deepEqual(bot.ops.use, [])
+      ctx.farmBuild.site = { x: -16, y: 54, z: 0 }
+      assert.equal(farm.farmFeasible(DAY, bot, ctx), true)
+    })
+  }
+
   it('skips the exposed subsoil in a shared field hole', async () => {
     const bot = mockBot({
       cells: { '1,64,0': 'dirt', '3,64,0': 'water' },
