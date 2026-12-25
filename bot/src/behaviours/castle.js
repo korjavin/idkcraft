@@ -7049,7 +7049,7 @@ const repairWalks = new WeakMap()
 
 const shoreAttempts = new WeakMap()
 const failedBanks = new WeakMap()
-const recentBank = new WeakMap()
+const recentBanks = new WeakMap()
 
 function repairLanding(bot, p, extraFoot) {
   if (!safeStoneStand(bot, p, extraFoot)) return false
@@ -7076,7 +7076,10 @@ function repairShore(bot, st, bp, failedWalk, now) {
   const queue = [start]
   const seen = new Set([start.toString()])
   let fallback = null, repeat = null
-  const last = recentBank.get(st)
+  // Keep the entire recent crossing history. Remembering only the last
+  // landing made a swimmer alternate between two low banks indefinitely.
+  const recent = recentBanks.get(st)
+  let oldest = Infinity
   for (let i = 0; i < queue.length; i++) {
     const p = queue[i]
     const head = p.offset(0, 1, 0)
@@ -7092,8 +7095,13 @@ function repairShore(bot, st, bp, failedWalk, now) {
         if (banks.has(landing.toString()) || !repairLanding(bot, landing)) continue
         const rises = AIR.has(nameAt(bot, landing.offset(0, 2, 0))) &&
           SIDESTEPS.some(([x, z]) => repairLanding(bot, landing.offset(x, 1, z)))
-        if (last?.until > now && landing.equals(last.to)) {
-          if (rises || SIDESTEPS.some(([x, z]) => repairLanding(bot, landing.offset(x, 0, z)))) repeat = landing
+        const until = recent?.get(landing.toString())
+        if (until > now) {
+          // Still allow the oldest safe exit when all banks have been tried.
+          if (until < oldest && (rises || SIDESTEPS.some(([x, z]) => repairLanding(bot, landing.offset(x, 0, z))))) {
+            repeat = landing
+            oldest = until
+          }
         } else if (rises) return landing
         else if (!fallback && SIDESTEPS.some(([x, z]) => repairLanding(bot, landing.offset(x, 0, z)))) fallback = landing
       }
@@ -7236,7 +7244,9 @@ function repairApproach(bot, ctx, st, c, now) {
     if (!arrived && !failed && now < walk.until) return true
     pf.setGoal(null)
     ctx.castleGoalIdx = -1
-    ctx.castleUpkeepWatch = null
+    // A landing alone is not progress toward elevated litter. Let
+    // upkeepDone refresh its clock on real distance gains instead.
+    if (!walk.shore || upkeepKind(st, c) !== 'litter') ctx.castleUpkeepWatch = null
     if (arrived) {
       console.log(`castle repair route ${target} result=arrived shore=${walk.shore}`)
       // Reaching a bank is not a successful escape if the next step
@@ -7252,7 +7262,12 @@ function repairApproach(bot, ctx, st, c, now) {
           if (i >= 3) exit = { to: p, crossed: true }
         }
       }
-      if (walk.shore) recentBank.set(st, { to: walk.to, until: now + BACKOFF_BASE_MS })
+      if (walk.shore) {
+        const recent = recentBanks.get(st) || new Map()
+        for (const [k, until] of recent) if (until <= now) recent.delete(k)
+        recent.set(walk.to.toString(), now + BACKOFF_BASE_MS)
+        recentBanks.set(st, recent)
+      }
       if (!walk.shore && !walk.entry) { ctx.castleGoalIdx = c.idx; return false }
     } else if (walk.entry) {
       ctx.castleRepairYieldUntil = now + BACKOFF_BASE_MS
