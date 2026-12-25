@@ -244,8 +244,14 @@ function noteCluster(bot, ctx, hostiles, now, death = false) {
   else if (ctx.paused || !(bot.health > 0 && bot.health < 6)) return null
   const active = clusterAt(ctx, p, now)
   if (active && !death) return null
+  // A stationary worker can see the same mobs through a wall forever.
+  // Give it one escape window, then let it seek food or shelter until
+  // it takes another hit or leaves the area.
+  if (!death && state.areas.some(a => a.lowHpAt != null && a.dimension === dimension &&
+      !(ctx.lastHurtAt > a.lowHpAt) && Math.hypot(a.x - p.x, a.z - p.z) <= MOB_RADIUS)) return null
   state.areas = state.areas.filter((s) => s.until > now && (s.dimension !== dimension || Math.hypot(s.x - p.x, s.z - p.z) >= 1)).slice(-3)
-  const area = { x: p.x, z: p.z, dimension, until: now + CLUSTER_MS }
+  const area = { x: p.x, z: p.z, dimension, until: now + (death ? CLUSTER_MS : 15_000) }
+  if (!death) area.lowHpAt = now
   state.areas.push(area)
   guardGoals(bot, ctx)
   if (!state.guardsNative) {

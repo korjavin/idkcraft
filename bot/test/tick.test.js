@@ -136,6 +136,22 @@ describe('hostile cluster work hold', () => {
     id, name: 'skeleton', position: pos(x + 7, 64, id), isValid: true,
   }]))
 
+  it('a low-health worker resumes after a quiet escape window even if the same mobs remain', () => {
+    const bot = mockBot()
+    bot.health = 4
+    const ctx = { work: true }
+    const now = Date.now()
+    assert.ok(danger.noteCluster(bot, ctx, 4, now))
+    assert.ok(danger.clusterAt(ctx, bot.entity.position, now + 14000))
+    assert.equal(danger.noteCluster(bot, ctx, 4, now + 16000), null)
+    assert.equal(danger.clusterAt(ctx, bot.entity.position, now + 16000), null)
+    assert.equal(danger.noteCluster(bot, ctx, 4, now + 181000), null)
+    ctx.lastHurtAt = now + 182000
+    assert.ok(danger.noteCluster(bot, ctx, 4, now + 182000))
+    assert.ok(danger.noteCluster(bot, ctx, 4, now + 183000, true))
+    assert.ok(danger.clusterAt(ctx, bot.entity.position, now + 300000))
+  })
+
   it('eats carried emergency food while a hostile cluster blocks a remembered chest', async (t) => {
     const bot = mockBot()
     const ticker = createTicker({ bot, brain: mockBrain({ action: 'idle', source: 'test' }), autonomous: true })
