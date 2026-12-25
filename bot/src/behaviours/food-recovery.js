@@ -387,7 +387,9 @@ function failed(ctx) {
 // immediately instead of sleeping for minutes between adjacent crops.
 function failedApproach(ctx, r, w) {
   markUnreachable(ctx, w)
-  if (w.kind || !needsFood(r.bot)) return false
+  // A wounded, hungry worker just above the emergency threshold cannot heal either.
+  const wounded = r.bot?.health <= 10 && r.bot.food < HUNGRY_FOOD
+  if (w.kind || (!needsFood(r.bot) && !wounded)) return false
   const now = Date.now()
   const patches = (ctx.foodFailedPatches || []).filter(p => p.until > now)
   ctx.foodFailedPatches = [...patches, { x: w.x, y: w.y, z: w.z, until: now + RETRY_MS }]
