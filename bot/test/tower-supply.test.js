@@ -150,10 +150,10 @@ test('a fresh castle shift can draw peer dirt without a prior food or banking pr
   assert.equal(dirt.count, 16)
 })
 
-test('tower departure defers the route for the shelter to work handoff', t => {
+for (const why of ['tower-cleanup', 'step-done']) test('tower departure defers the route for the shelter to work handoff ' + why, t => {
   const { ctx, bot } = setup(t)
   ctx.body.owner = 'shelter'
-  ctx.stepPick.why = 'tower-cleanup'
+  ctx.stepPick.why = why
   ctx.peerChestsAt = Date.now()
   ctx.peerChests = ctx.chests
   ctx.chests = []
