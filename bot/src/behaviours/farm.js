@@ -718,6 +718,13 @@ async function run(bot, ctx) {
         try { b = bot.blockAt(new Vec3(w.x, w.y, w.z)) } catch (_) { b = null }
         if (b && isMatureCrop(b)) {
           const requireSoil = !f.ordered && process.env.BOT_BODY === 'baritone' && !!REPLANT[b.name]
+          // Leave five seconds for drops and replant before dayReturn
+          // takes a distant worker home at 10800. Never delay survival.
+          if (requireSoil && bot.time?.timeOfDay >= 10700 && bot.time.timeOfDay < 10800) {
+            const home = require('../residence').nightHome(ctx, bp)
+            if (home?.built && home.site && Math.hypot(bp.x - home.site.x, bp.z - home.site.z) >
+                require('./retreat').HOME_WALK_RANGE) return
+          }
           if (walkTo(bot, ctx, f, 'farm-harvest', w, REACH, requireSoil ? 2 : WALK_RANGE, requireSoil)) return
           try { if (denyReason(bot, b, ctx)) { strike(ctx, w); return } } catch (_) { strike(ctx, w); return }
           const seed = REPLANT[b.name]
