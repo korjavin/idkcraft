@@ -814,3 +814,50 @@ it('a fresh escape gets time to finish before the old stall clock can preempt it
   task.genericTick(bot, ctx, now + 16000)
   assert.equal(ctx.stallGen.pending, 8, 'an unchanged episode cannot suppress the chooser indefinitely')
 })
+
+it('walks out from under a fence and restores the two exact escape blocks underfoot', async t => {
+  const prior = process.env.BOT_BODY
+  process.env.BOT_BODY = 'baritone'
+  t.after(() => {
+    if (prior === undefined) delete process.env.BOT_BODY
+    else process.env.BOT_BODY = prior
+  })
+  const { bot, ctx, blocks } = world()
+  bot.game = { dimension: 'overworld' }
+  ctx.castleShelf = { phase: 'complete', site: { x: 0, y: 66, z: 0 } }
+  blocks.set('3,66,8', 'oak_fence')
+  blocks.set('3,63,7', 'cobblestone')
+  for (const y of [64, 65]) blocks.delete(`3,${y},7`)
+  const names = ['deepslate_tiles', 'diorite']
+  ctx.scars = names.map((name, i) => ({ x: 3, y: 64 + i, z: 7, cause: 'escape', dim: 'overworld', name }))
+  bot.inventory = { items: () => ['dirt', ...names].map(name => ({ name, count: 1 })) }
+  bot.equip = async item => { bot.heldItem = item }
+  bot.placeBlock = async (ref, face, { canPlace }) => {
+    bot.players = { visitor: { entity: { position: { x: 3, y: ref.position.y + 1, z: 7 } } } }
+    assert.equal(canPlace(), false)
+    bot.players = {}
+    if (canPlace()) blocks.set(`3,${ref.position.y + face.y},7`, bot.heldItem.name)
+  }
+  let now = Date.now()
+  const tick = () => enclosed.tick(bot, ctx, ++now)
+  for (let x = 20; x < 23; x++) {
+    bot.pathfinder.setGoal({ x, y: 66, z: 9 })
+    tick()
+  }
+  assert.equal(bot.pathfinder.goal?.z, 7)
+  const p = bot.entity.position
+  p.z = 7.5
+  tick()
+  for (const name of names) {
+    assert.equal(ctx.recovery?.exactFill?.name, name)
+    tick()
+    ctx.recovery.st.phase = 'place'
+    p.y++
+    tick()
+    await flush()
+    assert.equal(blocks.get(`3,${p.y - 1},7`), name)
+    tick()
+  }
+  assert.equal(ctx.recovery, null)
+  assert.equal(blocks.get('3,66,8'), 'oak_fence')
+})
