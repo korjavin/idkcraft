@@ -4376,6 +4376,12 @@ async function decide(bot, ctx, timing) {
   }
   const recoveryExpired = sameOrder && now >= recovery.until
   const explicitPlan = ctx?.llmOrder?.explicit || (ctx?.taskPlanArgs?.by && ctx.taskPlanArgs.by !== 'self')
+  // Finish the physical descent before optional work (e.g. farm upkeep)
+  // can take over. Survival, owner orders and finished steps still win.
+  if (prev === 'castle' && !finished && !order && !explicitPlan &&
+      require('./behaviours/castle').towerAloft(ctx.castle)) {
+    return { action: prev, sprint: false, source: 'goal-fsm' }
+  }
   const sharedDwell = pick?.workUntil > now && pick.ownerOrder === order?.order
   const castleRetry = ctx?.stepFail?.castle
   const routeRetry = castleRetry?.status === 'failed:castle-site-route' ? castleRetry : null
