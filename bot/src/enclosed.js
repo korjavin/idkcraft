@@ -454,6 +454,11 @@ function dig(bot, ctx, ep, block, why) {
       const tool = bot.pathfinder && bot.pathfinder.bestHarvestTool && bot.pathfinder.bestHarvestTool(block)
       if (tool) await bot.equip(tool, 'hand')
       await bot.dig(block)
+      // Under a roof the ordinary sky-open dig observer misses these.
+      // Keep the original material for the repair after leaving the hole.
+      if (why !== 'own' && /^(farmland|dirt|grass_block|stone|cobblestone|andesite|diorite|granite|tuff|deepslate|cobbled_deepslate)$/.test(block.name)) {
+        require('./scars').add(ctx, { x: c.x, y: c.y, z: c.z }, block.name, bot.game?.dimension, 'escape', Date.now())
+      }
       ep.cells.push(c)
       recoverNote(ctx, why === 'own' ? 'dugPlan' : 'dugOther')
       if (why === 'keep' || why === 'foreign') log(`enclosed escape broke ${why} ${block.name} at ${c.x},${c.y},${c.z}`)
