@@ -85,7 +85,7 @@ it('a parked fleet peer cannot hold the door open indefinitely', () => {
   assert.equal(isOpen(), false)
 })
 
-it('a wedged castle return targets solid floor past an open shaft and waits for landing', () => {
+it('a castle return targets solid floor past an open shaft and waits for landing', () => {
   const { b: { bot, ctx } } = house()
   ctx.castle.fleetProject = 21
   const { inside, door } = residence.of(ctx.home).entrance(ctx.home)
@@ -96,12 +96,12 @@ it('a wedged castle return targets solid floor past an open shaft and waits for 
   bot.pathfinder.movements = { canDig: true }
   bot.pathfinder.setGoal = goal => { bot.pathfinder.goal = goal }
   home.gohome(bot, ctx)
-  ctx.gohome.legUnsticks = 2
   home.gohome(bot, ctx)
   const g = bot.pathfinder.goal
   assert.ok(g.isEnd(landing))
   assert.ok(!g.isEnd(inside))
   assert.equal(bot.pathfinder.movements.canDig, false)
+  assert.equal(bot.pathfinder.movements.strictNoBreak, true)
   bot.entity.position = inside.offset(0.5, 0, 0.5)
   home.gohome(bot, ctx)
   assert.equal(ctx.gohome.phase, 'enter')
