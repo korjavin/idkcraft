@@ -825,3 +825,21 @@ it('waits for the lower soil to be in reach before harvesting from above', async
   assert.deepEqual(bot.ops.dig, ['wheat'])
   assert.equal(bot.world.get('-3,59,6').props?.age, 0)
 })
+
+it('leaves remote wheat standing when early dusk would interrupt replanting', async t => {
+  const body = process.env.BOT_BODY
+  process.env.BOT_BODY = 'baritone'
+  t.after(() => { if (body === undefined) delete process.env.BOT_BODY; else process.env.BOT_BODY = body })
+  const bot = mockBot({
+    cells: { '1,64,0': { name: 'wheat', props: { age: 7 } }, '1,63,0': 'farmland' },
+    items: [{ name: 'wheat_seeds', count: 4 }]
+  })
+  const ctx = ctxOf()
+  ctx.home = { built: true, site: { x: 250, y: 64, z: 0 } }
+  bot.time = { timeOfDay: 10780 }
+  await farm(bot, ctx)
+  assert.deepEqual(bot.ops.dig, [])
+  ctx.home.site.x = 10
+  await farm(bot, ctx)
+  assert.deepEqual(bot.ops.dig, ['wheat'])
+})
