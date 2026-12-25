@@ -264,6 +264,17 @@ function safeStay(bot, ctx) {
 
 // Record noPath targets; true = the escape owns this tick.
 // retireQuarry: castleQuarry.retireSaved, passed in (castle-quarry -> castle -> enclosed cycle).
+// Breath cancels the goal, so a trapped swimmer can keep surfacing
+// without ever accumulating three distinct noPath targets.
+function repeatedSurfacing(bot, ctx, s, feet, now) {
+  const cycle = ctx.breathCoolUntil
+  if (!cycle || ctx.breath || cycle < now - 10000 || s.surfaced?.cycle === cycle ||
+      at(bot, feet.x, feet.y, feet.z)?.name !== 'water' || !air(at(bot, feet.x, feet.y + 1, feet.z))) return false
+  const old = s.surfaced
+  s.surfaced = { ...feet, cycle }
+  return old && cycle - old.cycle <= 90000 && Math.hypot(feet.x - old.x, feet.y - old.y, feet.z - old.z) <= 2
+}
+
 function tick(bot, ctx, now = Date.now(), resumeQuarry, skipLegacy = false, retireQuarry) {
   if (!bot.entity || !bot.entity.position || typeof bot.blockAt !== 'function') return false
   const repair = temporaryEgress.maintain(bot, ctx, now)
@@ -295,7 +306,8 @@ function tick(bot, ctx, now = Date.now(), resumeQuarry, skipLegacy = false, reti
   if (moved) { s.seen.clear(); s.trapped = false }
   // Once detected here, a still-stuck body re-tries each cooldown instead of
   // leaving recover to shuffle (prod 2026-11-15: sidestep/wait no-progress for an hour).
-  const again = s.trapped && ctx.stuck && now >= s.coolUntil
+  const surfaced = !skipLegacy && repeatedSurfacing(bot, ctx, s, feet, now)
+  const again = (surfaced || (s.trapped && ctx.stuck)) && now >= s.coolUntil
   if (!again) {
     if (ctx.lastPathStatus !== 'noPath') return false
     // h0lo.43: an access build's noPath cycles castle targets by design (prod bot5 62x false enclosed).
@@ -323,6 +335,16 @@ function tick(bot, ctx, now = Date.now(), resumeQuarry, skipLegacy = false, reti
   ctx.enclosedUntil = Date.now() + GRACE_MS // recover: own-cell digs allowed, no sidestep shuffle
   log(`enclosed at ${feet.x},${feet.y},${feet.z}`)
   const dirs = pickExits(bot, ctx, feet)
+  if (surfaced) {
+    // Step onto the first dry footing, even under a roof. Never dig
+    // down into the flooded column to resolve a breathing loop.
+    const bank = DIRS.find(([dx, dz]) => stanceAt(bot, feet.x + dx, feet.y, feet.z + dz))
+    if (bank) dirs.unshift({ dx: bank[0], dz: bank[1] })
+    if (!dirs.length) return false
+    s.ep = { bank: true, dirs, di: 0, k: 1, origin: feet, start: now, cells: [], own: 0 }
+    log(`enclosed surfacing at ${feet.x},${feet.y},${feet.z}`)
+    return run(bot, ctx, s, feet, now)
+  }
   const up = planUp(bot, ctx, feet)
   const down = planDown(bot, ctx, feet)
   if (!dirs.length && !up && down.no) {
@@ -388,7 +410,7 @@ function run(bot, ctx, s, feet, now) {
     ep.origin = feet
     return ep.di < ep.dirs.length ? true : fail('refused:all-dirs')
   }
-  if (now - ep.start > EPISODE_MS) return finish('timeout')
+  if (now - ep.start > (ep.bank ? 15000 : EPISODE_MS)) return finish('timeout')
   if (ep.digging) return true
   if (ep.collect && collect(bot, ep, feet, walk)) return true
   if (ep.mode === 'down') {
@@ -407,9 +429,14 @@ function run(bot, ctx, s, feet, now) {
   const o = ep.origin
   const x = o.x + ep.k * d.dx, y = o.y, z = o.z + ep.k * d.dz
   if (!layerSafe(bot, x, y, z, d.dx, d.dz)) return nextDir('unsafe')
-  const block = [at(bot, x, y, z), at(bot, x, y + 1, z)].find((b) => !air(b))
+  const low = at(bot, x, y, z)
+  const high = at(bot, x, y + 1, z)
+  // Open headroom first. Water can flow across the new footing on
+  // the next server tick, but the body can still stand and breathe.
+  const block = ep.bank ? [high, low].find(b => !air(b) && !(b === low && b?.name === 'water'))
+    : [low, high].find(b => !air(b))
   if (!block) {
-    if (!outside(bot, x, y, z)) { ep.k++; return true }
+    if (!ep.bank && !outside(bot, x, y, z)) { ep.k++; return true }
     if (feet.x === x && feet.y === y && feet.z === z) return finish('out')
     return walk(x, y, z)
   }
