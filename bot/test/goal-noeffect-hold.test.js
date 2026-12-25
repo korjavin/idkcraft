@@ -18,3 +18,22 @@ test('no-effect failure holds across a facts-text flip, backoff doubles on repea
   ctx.stepFail.light.at -= IDLE_RETRY_MS + 1
   assert.strictEqual(goal.failHolds(ctx, 'light', 'text-c', bot), true, 'second same-reason fail holds twice as long')
 })
+
+for (const [step, source] of [['explore', 'jev-work'], ['heal', 'goal-fsm'], ['heal', 'fsm-fallback']]) {
+  test(step + ' cools across fresh autonomous picks after a hostile retreat', t => {
+    const bot = { entity: { position: { x: 18, y: 53, z: 19 } } }
+    const ctx = { step, stepPick: { step, source } }
+    const home = { step: 'gohome', source: 'survival' }
+    let now = 1000000
+    t.mock.method(Date, 'now', () => now)
+    goal._applyChoice(bot, ctx, {}, home, step, false, 'hostiles', '')
+    now += 35000
+    assert.ok(goal.failHolds(ctx, step, 'new facts', bot))
+    assert.ok(!goal.failHolds(ctx, 'castle', '', bot))
+    now += 180000
+    assert.ok(!goal.failHolds(ctx, step, '', bot))
+    ctx.stepPick = { step, source }
+    goal._applyChoice(bot, ctx, {}, home, step, false, 'early-dusk', '')
+    assert.ok(!goal.failHolds(ctx, step, '', bot))
+  })
+}
