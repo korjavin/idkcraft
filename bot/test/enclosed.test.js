@@ -398,7 +398,7 @@ describe('enclosed escape (prod 2026-11-15 bot3 trapped in its castle)', () => {
     assert.ok(blocks.has('3,63,8'))
   })
 
-  for (const step of ['castlefetch', 'gohome', 'gocastle']) it(step + ' outside the yard cannot dig a shaft below grade', async t => {
+  for (const step of ['castlefetch', 'gohome', 'gocastle', 'explore', 'rest', 'tidy', 'farmbuild']) it(step + ' outside the yard cannot dig a shaft below grade', async t => {
     const before = process.env.BOT_BODY
     process.env.BOT_BODY = 'baritone'
     t.after(() => { if (before == null) delete process.env.BOT_BODY; else process.env.BOT_BODY = before })
