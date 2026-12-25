@@ -236,6 +236,11 @@ function start(bot, ctx, st, visit, c, hooks, tower) {
     return true
   }
   if (tower) visit.aloft = () => !!visit.lift && owned.length > 0 && current()
+  if (tower) visit.retreat = () => {
+    if (!visit.aloft() || Date.now() - since >= budget + 30000) return false
+    down = true
+    return true
+  }
   visit.lift = () => {
     if (!down && hooks.released?.()) {
       if (!owned.length) return finish('reassigned')

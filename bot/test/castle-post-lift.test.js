@@ -170,9 +170,9 @@ test('a lone high plank near other construction stays intact', async t => {
   assert.deepEqual(actions, [])
 })
 
-for (const scenario of ['clear', 'blind', 'reassigned', 'bystander']) test('exterior tower lift clears its own column when ' + scenario, async t => {
+for (const scenario of ['clear', 'blind', 'reassigned', 'bystander', 'idle']) test('exterior tower lift clears its own column when ' + scenario, async t => {
   const blind = scenario === 'blind'
-  const reassigned = scenario === 'reassigned' || scenario === 'bystander'
+  const reassigned = ['reassigned', 'bystander', 'idle'].includes(scenario)
   const { bot, st, ctx, actions, blocks } = fixture(t)
   blocks.clear()
   st.blueprintVersion = blueprint.lighthouseVersion(92)
@@ -195,6 +195,12 @@ for (const scenario of ['clear', 'blind', 'reassigned', 'bystander']) test('exte
   const { x, y, z } = bot.pathfinder.goal
   bot.entity.position = new Vec3(x + 0.5, y, z + 0.5)
   for (let i = 0; i < 30 && visit.lift; i++) {
+    if (i === 3 && scenario === 'idle') {
+      const { idleRunGuard, IDLE_RUN_MS } = require('../src/step')
+      idleRunGuard(bot, ctx, 0)
+      assert.equal(idleRunGuard(bot, ctx, IDLE_RUN_MS, visit.retreat), false)
+      assert.equal(ctx.stepStatus, 'running')
+    }
     if (i === 3 && scenario === 'bystander') {
       assert.equal(visit.aloft(), true)
       bot.entities = { cow: { name: 'cow', position: new Vec3(x + 1.8, y, z + 0.5) } }
