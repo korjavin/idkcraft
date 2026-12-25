@@ -7165,6 +7165,17 @@ function repairApproach(bot, ctx, st, c, now) {
       console.log(`castle repair route ${target} result=arrived shore=${walk.shore}`)
       // Reaching a bank is not a successful escape if the next step
       // returns to the water. Give a different exit a turn on re-entry.
+      // A distant XZ goal directly from the residence apron sent B2 back
+      // underground. Cross one verified, level stretch toward the work first.
+      if (distant && walk.exit && !walk.crossed) {
+        const dx = c.x - walk.to.x, dz = c.z - walk.to.z
+        const alongX = Math.abs(dx) >= Math.abs(dz)
+        for (let i = 1; i <= 8; i++) {
+          const p = walk.to.offset(alongX ? i * Math.sign(dx) : 0, 0, alongX ? 0 : i * Math.sign(dz))
+          if (!repairLanding(bot, p) || danger.clusterAt(ctx, p, now)) break
+          if (i >= 3) exit = { to: p, crossed: true }
+        }
+      }
       if (walk.shore) recentBank.set(st, { to: walk.to, until: now + BACKOFF_BASE_MS })
       if (!walk.shore && !walk.entry) { ctx.castleGoalIdx = c.idx; return false }
     } else if (walk.entry) {
@@ -7210,7 +7221,7 @@ function repairApproach(bot, ctx, st, c, now) {
   }
   const goal = new goals.GoalBlock(to.x, to.y, to.z)
   goal.tidyWalk = true
-  const attempt = retry && !failedWalk && prior.to.equals(to) ? prior : { project: st, gen: stepGen(ctx), idx: c.idx, to, spiral: !exit && !!c.sweepStand, entry: !!entry, exit: !!exit, shore: !!wet, second: !!failedWalk,
+  const attempt = retry && !failedWalk && prior.to.equals(to) ? prior : { project: st, gen: stepGen(ctx), idx: c.idx, to, spiral: !exit && !!c.sweepStand, entry: !!entry, exit: !!exit, crossed: !!exit?.crossed, shore: !!wet, second: !!failedWalk,
     from: new Vec3(bp.x, bp.y, bp.z), until: now + (exit ? 60000 : wet || entry ? 12000 : UPKEEP_STALL_MS) }
   repairWalks.set(goal, attempt)
   body.claimBody(bot, ctx, ctx.body?.owner || 'work', { noEditWalk: true })

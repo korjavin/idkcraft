@@ -831,6 +831,12 @@ test('failed distant walk below the residence uses its dry outside landing then 
   bot.entity.position = outside.offset(0.5, 0, 0.5)
   tick()
   await settle()
+  const crossing = bot.pathfinder.goal
+  assert.ok(crossing instanceof goals.GoalBlock)
+  assert.deepEqual([crossing.x, crossing.y, crossing.z], [outside.x, outside.y, outside.z + 8])
+  bot.entity.position = outside.offset(0.5, 0, 8.5)
+  tick()
+  await settle()
   assert.ok(bot.pathfinder.goal instanceof goals.GoalNearXZ)
   assert.equal(dig.mock.callCount() + place.mock.callCount(), 0)
 })
