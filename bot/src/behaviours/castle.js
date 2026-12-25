@@ -3967,6 +3967,7 @@ function supplyTower(bot, ctx, now) {
 }
 
 const exteriorVisits = new WeakMap()
+const gradeRetry = new WeakSet()
 
 function exteriorReady(bot, ctx, st, now) {
   return st?.phase === 'complete' && st.fleetProject && !st.parked && blueprint.isLighthouse(st.blueprintVersion) &&
@@ -4022,6 +4023,17 @@ function menuFact(bot, ctx, now = Date.now(), measure = readUntimed) {
   if (st && st.phase === 'complete' && word !== 'tidy' && !(now < (ctx.castleRepairYieldUntil || 0)) && measure('menu_site', () => siteLoaded(bot, st))) {
     const was = st.upkeepOwed
     const tower = st.fleetProject && blueprint.isLighthouse(st.blueprintVersion)
+    // The lead cannot start a relief lift from the spiral. Yield once to
+    // let ordinary work bring it down before handing back the tower.
+    if (tower && was && word === 'done' && ctx.castleShelf && !gradeRetry.has(st) &&
+        bot.supportsGuardedDig && bodyPos(bot)?.y > st.site.y + 1 && memory.towerRelief(bot) &&
+        litterTargets(bot, ctx, st, now).some(c => c.y >= st.site.y + 6 && c.y <= st.site.y + 12 &&
+          liftEligible(st.blocked?.[bkey(st, c.idx)], now))) {
+      gradeRetry.add(st)
+      ctx.castleRepairYieldUntil = now + 90000
+      console.log('castle exterior pending: retry from grade after yield')
+      return word
+    }
     st.upkeepOwed = word === 'clear' || !!(tower && was && word !== 'done')
     if (tower && word === 'done' && ctx.castleShelf) ctx.castleHandBack = true
     if (was && !st.upkeepOwed && nearSite(bot, st)) tidyNote(bot, ctx, st, now) // the owed upkeep just ended: say done

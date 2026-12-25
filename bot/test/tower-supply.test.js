@@ -67,3 +67,28 @@ test('tower lift can reach retired walking targets only after backoff', () => {
     assert.equal(liftEligible(blocked, 20), why === 'stance' || why === 'unreachable')
   }
 })
+
+for (const descended of [false, true]) test('tower handback after one retry, descended=' + descended, t => {
+  const { ctx, bot, dirt } = setup(t)
+  const { menuFact } = require('../src/behaviours/castle')
+  t.mock.method(require('../src/memory'), 'towerRelief', () => true)
+  t.mock.method(require('../src/castle'), 'absPlan', () => ({ cells: [], at: new Map() }))
+  fleet.memberIndex.mock.mockImplementation(() => 0)
+  ctx.castleShelf = { fleetProject: 21 }
+  bot.entity.position = new Vec3(-33, 119, -9)
+  bot.blockAt = position => ({ position, name: 'dirt' })
+  ctx.castle.blocked = { '92004:123': { retired: true, why: 'stance' } }
+  ctx.castleLitter = { key: '-36,65,-12,0,v92004,apron', acc: [], list: [], next: 100,
+    pendNext: 100, pendAt: 100, at: 100, pend: [{ idx: 123, x: -25, y: 72, z: -5, sweepName: 'dirt' }] }
+  assert.equal(menuFact(bot, ctx, 100), 'done')
+  assert.equal(ctx.castleHandBack, undefined)
+  assert.equal(ctx.castle.upkeepOwed, true)
+  assert.ok(ctx.castleRepairYieldUntil > 100)
+  ctx.castleLitter.at = ctx.castleLitter.pendAt = ctx.castleRepairYieldUntil + 1
+  if (descended) {
+    bot.entity.position.y = 65
+    dirt.count = 16
+  }
+  assert.equal(menuFact(bot, ctx, ctx.castleRepairYieldUntil + 1), descended ? 'clear' : 'done')
+  assert.equal(ctx.castleHandBack, descended ? undefined : true)
+})
