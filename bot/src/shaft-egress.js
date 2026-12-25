@@ -1848,4 +1848,4 @@ function tickInner(bot, ctx, now, covered) {
   return placeSupport(bot, ctx, s, here, now)
 }
 
-module.exports = { tick, suspend, plan, valid, priority, reserved, restoringAtFooting, futureShelterExit, startDirtShelter, shelterEstate, PARK_MS }
+module.exports = { centered, centerShaft, tick, suspend, plan, valid, priority, reserved, restoringAtFooting, futureShelterExit, startDirtShelter, shelterEstate, PARK_MS }

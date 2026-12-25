@@ -500,7 +500,18 @@ function run(bot, ctx, s, feet, now) {
       if (!path.some(q => q.x === p.x && q.z === p.z)) return finish('off-route')
       return walk(p.x, feet.y, p.z)
     }
+    if (ep.aligning) return true
     bot.pathfinder.setGoal(null)
+    // GoalBlock can stop with the shoulder still under the fence. Centre
+    // before arming the jump, then check the entire repair again next tick.
+    if (!shaftEgress.centered(bot, feet)) {
+      const footing = at(bot, x, feet.y - 1, z)?.stateId
+      if (!Number.isInteger(footing) || (ep.alignAttempts = (ep.alignAttempts || 0) + 1) > 3) return finish('off-centre')
+      const live = () => sessions.get(ctx)?.ep === ep && !ctx.paused && !bot.pathfinder.goal
+      ep.aligning = true
+      shaftEgress.centerShaft(bot, ep, feet, footing, live).catch(() => false).finally(() => { ep.aligning = false })
+      return true
+    }
     ctx.recovery = ep.rec = { action: 'pillar_up', exactFill: next.fills.find(e => e.y === feet.y) }
     return true
   }

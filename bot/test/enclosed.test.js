@@ -846,7 +846,19 @@ it('walks out from under a fence and restores the two exact escape blocks underf
   }
   assert.equal(bot.pathfinder.goal?.z, 7)
   const p = bot.entity.position
-  p.z = 7.5
+  p.z = 7.7 // still overlapping the neighbouring fence's jump margin
+  bot.registry = { blocksByName: { air: { defaultState: 0 } } }
+  const read = bot.blockAt
+  bot.blockAt = pos => {
+    const b = read(pos)
+    return { ...b, stateId: b.name === 'air' ? 0 : 1 }
+  }
+  bot.lookAt = async () => {}
+  bot.setControlState = (key, on) => { if (key === 'forward' && on) p.z = 7.5 }
+  tick()
+  assert.ok(!ctx.recovery)
+  await new Promise(resolve => setTimeout(resolve, 150))
+  assert.equal(p.z, 7.5)
   tick()
   for (const name of names) {
     assert.equal(ctx.recovery?.exactFill?.name, name)
