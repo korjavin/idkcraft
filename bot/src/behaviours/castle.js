@@ -7117,12 +7117,22 @@ function repairEntry(bot, ctx, st, bp, c, now) {
 
 function repairApproach(bot, ctx, st, c, now) {
   const pf = bot.pathfinder, bp = bodyPos(bot)
-  if (!bp || !pf || ctx.paused || st.parked || siteDist(bot, st) > SITE_WALK_DIST) return false
-  if (now < ctx.castleRepairYieldUntil) return true
+  if (!bp || !pf || ctx.paused || st.parked) return false
+  const distant = siteDist(bot, st) > SITE_WALK_DIST
   const owns = pf.goal && pf.goal === ctx.castleGoal
   const walk = owns && repairWalks.get(pf.goal)
   const wet = bot.entity.isInWater || blockAtXYZ(bot, Math.floor(bp.x), Math.floor(bp.y), Math.floor(bp.z))?.name === 'water'
+  if ((!distant || wet) && now < ctx.castleRepairYieldUntil) return true
   const failed = owns && ctx.lastPathStatus === 'noPath' && !pf.isMoving()
+  // A failed XZ route can leave the crew swimming far below the site.
+  // Keep normal crossings and dry apron retries, but try a local bank
+  // before sending a stranded swimmer to another distant XZ goal.
+  if (distant) {
+    const site = ctx.fleetCastleWalk
+    const stranded = wet && failed && site?.goal === pf.goal && site.project === st && site.gen === stepGen(ctx) &&
+      pf.goal instanceof goals.GoalNearXZ
+    if (!stranded && !(walk?.shore && walk.project === st && walk.gen === stepGen(ctx))) return false
+  }
   const target = 'target=' + [c.x, c.y, c.z].join(',')
   let failedWalk = null
   if (walk && walk.project === st && walk.gen === stepGen(ctx) && (walk.shore || walk.entry || walk.idx === c.idx)) {
@@ -7159,6 +7169,7 @@ function repairApproach(bot, ctx, st, c, now) {
       return true
     }
   }
+  if (distant && !wet) return false
   if (inReach(bot, c) || (c.lining && reachable(bot, c)) || moatTop(bot, st, c)) return false
   const fence = (c.kind === 'fence' || c.kind === 'gate') && openForPlace(bot, c) && findItem(bot, c.kind, ctx)
   const entry = !wet && repairEntry(bot, ctx, st, bp, c, now)
@@ -7172,7 +7183,7 @@ function repairApproach(bot, ctx, st, c, now) {
   if (retry && now >= prior.until) failedWalk = prior
   const to = entry ? entry.to : wet ? repairShore(bot, st, bp, failedWalk, now) : c.sweepStand || repairStand(bot, st, c, bp, ctx, now)
   if (!to) {
-    if (!wet && !entry) return false
+    if ((!wet && !entry) || (distant && !failedWalk)) return false
     if (owns && pf.goal) pf.setGoal(null)
     ctx.castleGoalIdx = -1
     ctx.castleRepairYieldUntil = now + BACKOFF_BASE_MS
