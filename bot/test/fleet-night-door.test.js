@@ -110,3 +110,31 @@ it('a castle return targets solid floor past an open shaft and waits for landing
   home.gohome(bot, ctx)
   assert.equal(ctx.gohome.enterPath, false)
 })
+
+for (const interrupted of [false, true]) {
+  it('repairs the open threshold before entering, interrupted=' + interrupted, async () => {
+    const { b: { bot, ctx } } = house()
+    ctx.castle.fleetProject = 21
+    const { inside, door } = residence.of(ctx.home).entrance(ctx.home)
+    const floor = inside.offset(0, -1, 0)
+    const anchor = floor.plus(inside.minus(door))
+    const read = bot.blockAt
+    const clicks = []
+    bot.blockAt = p => p.equals(anchor) || clicks.some(c => c.equals(p))
+      ? { position: p, name: 'deepslate_tiles', boundingBox: 'block', stateId: 1 } : read(p)
+    bot.inventory.items = () => [{ name: 'dirt' }, { name: 'deepslate_tiles' }]
+    bot.equip = async item => {
+      bot.heldItem = item
+      if (interrupted) ctx.gohome = null
+    }
+    bot.placeBlock = async (ref, face, opts) => {
+      if (opts.canPlace()) clicks.push(ref.position.plus(face))
+    }
+    home.gohome(bot, ctx)
+    home.gohome(bot, ctx)
+    assert.equal(bot.pathfinder.goal, undefined)
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(bot.heldItem.name, 'deepslate_tiles')
+    assert.deepEqual(clicks, interrupted ? [] : [floor])
+  })
+}

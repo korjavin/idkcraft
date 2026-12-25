@@ -69,7 +69,11 @@ function markUnreachable(ctx, p) {
 // Seen as the foodRecovery step whatever step asks (available() runs under another
 // step): the dig guard opens ripe crops to that step, so offer and dig agree.
 const ripeCrop = (bot, ctx) => {
-  try { return require('./farm').mealCrop(bot, Object.create(ctx, { step: { value: 'foodRecovery' } }), (b) => !unreachable(ctx, b.position)) } catch (_) { return null }
+  const now = Date.now()
+  const patches = (ctx.foodFailedPatches || []).filter(p => p.until > now)
+  const reachable = b => !unreachable(ctx, b.position) &&
+    !patches.some(p => Math.hypot(p.x - b.position.x, p.y - b.position.y, p.z - b.position.z) <= 6)
+  try { return require('./farm').mealCrop(bot, Object.create(ctx, { step: { value: 'foodRecovery' } }), reachable) } catch (_) { return null }
 }
 // h0lo.83 shared predicate: the running farm step will feed the body from a ripe crop.
 // Hungry only: an emergency (needsFood: low food/hp) never waits on pen work or the walk to the field.
@@ -366,9 +370,24 @@ function failed(ctx) {
   const r = ctx && ctx.foodRecovery
   if (!r || !r.valid) return
   if (r.phase === 'bread') { ctx.foodBreadRetryAt = Date.now() + LOW_HP_GATE_MS; r.noStrike = true }
-  if (r.phase === 'harvest' && r.harvest && r.harvest.w) markUnreachable(ctx, r.harvest.w)
+  if (r.phase === 'harvest' && r.harvest?.w) {
+    if (failedApproach(ctx, r, r.harvest.w)) r.noStrike = true
+  }
   console.log(`food recovery result=failed phase=${r.phase} status=${ctx.stepStatus}`)
   cancel(ctx, r)
+}
+
+// A flooded path often rules out a whole row. Try a different plot
+// immediately instead of sleeping for minutes between adjacent crops.
+function failedApproach(ctx, r, w) {
+  markUnreachable(ctx, w)
+  if (w.kind || !(r.bot?.food < 6)) return false
+  const now = Date.now()
+  const patches = (ctx.foodFailedPatches || []).filter(p => p.until > now)
+  ctx.foodFailedPatches = [...patches, { x: w.x, y: w.y, z: w.z, until: now + RETRY_MS }]
+  if (!ripeCrop(r.bot, ctx)) return false
+  console.log('food recovery switching field after failed approach')
+  return true
 }
 
 // The native goal must belong to this walk, even if a replacement has the same endpoint.
@@ -690,8 +709,8 @@ function harvestTick(bot, ctx, r, done) {
       hv.ticks = 0
     }
     if (++hv.ticks > HARVEST_WALK_TICKS) {
-      source(w.kind || 'harvest', 'unreachable'); markUnreachable(ctx, w)
-      if (r.cropFirst) { hv.ticks = 0; hv.w = null; return } // next ripe cell, else the chest/hunt rungs
+      source(w.kind || 'harvest', 'unreachable')
+      if (failedApproach(ctx, r, w) || r.cropFirst) { hv.ticks = 0; hv.best = null; hv.w = null; return } // next ripe cell, else the chest/hunt rungs
       done(true)
     }
     return

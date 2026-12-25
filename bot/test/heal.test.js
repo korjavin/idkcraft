@@ -153,7 +153,10 @@ test('escape repairs put cobble back under cover and till the replaced farm soil
     w.blocks.set(w.k(x, 66, 0), 'stone')
     scars.add(w.ctx, p, name, 'overworld', 'escape', Date.now() + OLD)
   }
+  w.blocks.set(w.k(5, 63, 0), 'water')
+  scars.onBlockUpdate(w.bot, w.ctx, null, w.bot.blockAt(new Vec3(5, 63, 0)))
   w.ctx.scars = scars.entriesOf(w.ctx.scars)
+  assert.equal(w.ctx.scars.length, 2)
   await tick(w)
   assert.equal(w.blocks.get(w.k(5, 63, 0)), 'cobblestone')
   assert.equal(w.blocks.get(w.k(4, 63, 0)), 'dirt')

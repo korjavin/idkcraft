@@ -93,6 +93,8 @@ function onBlockUpdate(bot, ctx, oldB, newB, now = Date.now()) {
   const list = Array.isArray(ctx.scars) ? ctx.scars : []
   if (!isAir(newB) && ctx._scarBurst) ctx._scarBurst = ctx._scarBurst.filter((c) => key(c.pos) !== k)
   const at = list.findIndex((e) => key(e) === k && (!e.dim || !dim || e.dim === dim))
+  // A newly cut bank can flood before the swimmer gets out.
+  if (at >= 0 && list[at].cause === 'escape' && (isAir(newB) || newB?.name === 'water')) return
   if (at >= 0 && list[at].cause === 'escape' && list[at].name === 'farmland' &&
       ['dirt', 'grass_block'].includes(newB?.name)) return // still needs tilling
   if (at >= 0 &&(!isAir(newB) || require('./litter').planned(ctx, pos, list[at].name))) {

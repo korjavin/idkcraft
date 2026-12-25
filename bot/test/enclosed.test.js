@@ -647,3 +647,25 @@ describe('flat hands stalled exits back to work recovery', () => {
     })
   }
 })
+
+it('two breath cycles in a flooded pocket open one roofed bank without a path goal', async () => {
+  const { bot, ctx, blocks } = world()
+  ctx.lastPathStatus = null
+  blocks.set('3,64,8', 'water')
+  blocks.set('3,66,7', 'stone')
+  blocks.delete('3,65,7')
+  ctx.breathCoolUntil = 5000
+  assert.equal(enclosed.tick(bot, ctx, 1000), false)
+  assert.equal(enclosed.tick(bot, ctx, 2000), false)
+  ctx.breathCoolUntil = 49000
+  assert.equal(enclosed.tick(bot, ctx, 45000), true)
+  await flush()
+  assert.ok(!blocks.has('3,64,7'))
+  blocks.set('3,64,7', 'water')
+  assert.equal(enclosed.tick(bot, ctx, 46000), true)
+  assert.equal(bot.pathfinder.goal.z, 7)
+  bot.entity.position.z = 7.5
+  assert.equal(enclosed.tick(bot, ctx, 47000), false)
+  assert.equal(blocks.get('3,66,7'), 'stone')
+  assert.equal(blocks.get('3,63,8'), 'stone')
+})

@@ -147,7 +147,7 @@ function planGroup(bot, ctx, h, group) {
       }
       continue
     }
-    if (!isAir(b)) { drop(ctx, e, `now-${b.name}`); continue }
+    if (!isAir(b) && !(escape && b.name === 'water')) { drop(ctx, e, `now-${b.name}`); continue }
     const marker = flat.structureNear(bot, e.x, e.y, e.z)
     if (!escape && (marker || litter.planned(ctx, pos, e.name))) { drop(ctx, e, marker ? `near-${marker}` : 'planned'); continue }
     if (occ.cellOccupied(bot, e.x, e.y, e.z) || occ.cellOccupiedByMob(bot, e.x, e.y, e.z)) { h.why = 'occupied'; continue }
