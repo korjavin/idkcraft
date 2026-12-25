@@ -3976,6 +3976,12 @@ function exteriorReady(bot, ctx, st, now) {
     (fleetCastle.memberIndex(bot) === 2 || (bodyPos(bot)?.y <= st.site.y + 1 && memory.towerRelief(bot)))
 }
 
+// A failed walking stance says nothing about reach from a guarded lift.
+// Keep the walking retirement intact and respect the original cooldown.
+function liftEligible(b, now) {
+  return !(b?.until > now) && (!b?.retired || b.why === 'stance' || b.why === 'unreachable')
+}
+
 function startExterior(bot, ctx, st, now, list) {
   if (!exteriorReady(bot, ctx, st, now) || !bot.entity.onGround || bot.entity.isInWater) return false
   const visit = { retry: now + 30000 }
@@ -3989,7 +3995,7 @@ function startExterior(bot, ctx, st, now, list) {
     isLitter(bot, ctx, st, p.x, p.y, p.z, w, d)
   const candidates = list.filter(c => {
     const b = st.blocked?.[bkey(st, c.idx)]
-    return c.y >= st.site.y + 6 && c.y <= st.site.y + 12 && !b?.retired && !(b?.until > now) &&
+    return c.y >= st.site.y + 6 && c.y <= st.site.y + 12 && liftEligible(b, now) &&
       away(c, players) && post(c, c.sweepName)
   })
   return postLift.startTower(bot, ctx, st, visit, candidates, {
@@ -7873,3 +7879,4 @@ module.exports.upkeepLog = upkeepLog
 module.exports.supplyDeparture = supplyDeparture
 
 module.exports.supplyTower = supplyTower
+module.exports.liftEligible = liftEligible
