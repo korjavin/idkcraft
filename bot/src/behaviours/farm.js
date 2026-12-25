@@ -155,6 +155,12 @@ function countSeeds(bot) {
   return countItems(bot, (n) => SEEDS.includes(n))
 }
 
+// Drops can land below the worker. Keep a seed in hand before clearing
+// another planted cell. Gourds leave their stems intact.
+function harvestable(bot, ctx) {
+  return process.env.BOT_BODY === 'baritone' && !orderedPass(ctx) && !countSeeds(bot) ? GOURDS : CROP_BLOCKS
+}
+
 function countWheat(bot) {
   return countItems(bot, (n) => n === 'wheat')
 }
@@ -435,9 +441,12 @@ function farmFeasible(facts, bot, ctx) {
     const farmland = nearestCell(bot, ctx, ['farmland'], farmRadius(ctx))
     // Mature wheat anywhere in range — confirm maturity on the nearest
     // head before claiming feasibility (young crops never pull the step).
-    if (nearestCell(bot, ctx, CROP_BLOCKS, farmRadius(ctx), { forDig: true, ripe: true })) return true
-    if (farmland && (countSeeds(bot) > 0 || (bot.openChest &&
+    const crops = harvestable(bot, ctx)
+    if (nearestCell(bot, ctx, crops, farmRadius(ctx), { forDig: true, ripe: true })) return true
+    const ripeNeedsSeed = crops === GOURDS && nearestCell(bot, ctx, Object.keys(CROPS), farmRadius(ctx), { forDig: true, ripe: true })
+    if ((farmland || ripeNeedsSeed) && (countSeeds(bot) > 0 || (bot.openChest &&
       require('../supply-chests').nearest(bot, ctx, name => SEEDS.includes(name), FARM_RADIUS)))) {
+      if (ripeNeedsSeed) return true
       try {
         const above = bot.blockAt(new Vec3(farmland.x, farmland.y + 1, farmland.z))
         if (above && (above.name === 'air' || above.name === 'cave_air')) return true
@@ -691,7 +700,7 @@ async function run(bot, ctx) {
 
     // Leg 1 — harvest mature wheat (drops reseed the plant leg).
     if (!f.replant && (f.harvested | 0) < HARVEST_CAP) {
-      const w = nearestCell(bot, ctx, CROP_BLOCKS, farmRadius(ctx), { forDig: true, ripe: true })
+      const w = nearestCell(bot, ctx, harvestable(bot, ctx), farmRadius(ctx), { forDig: true, ripe: true })
       if (w) {
         let b = null
         try { b = bot.blockAt(new Vec3(w.x, w.y, w.z)) } catch (_) { b = null }
