@@ -227,7 +227,7 @@ test('repeated hidden outer guard crossings yield to work, with close and visibl
   assert.ok(fleeReflex(bot, ctx))
 })
 
-for (const step of ['gohome', 'explore', 'foodRecovery']) test(step + ' releases a hidden deep tunnel guard but keeps ordinary and visible threats', t => {
+for (const step of ['gohome', 'explore', 'foodRecovery', 'farmbuild', 'stockpile', 'rest', 'heal']) test(step + ' releases a hidden deep tunnel guard but keeps ordinary and visible threats', t => {
   const { bot, ctx, threat } = course(t)
   ctx.castle.phase = 'complete'
   ctx.step = step
