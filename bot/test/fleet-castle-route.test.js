@@ -864,3 +864,26 @@ test('failed residence exit keeps the repair intact and lets the site retry with
   assert.equal(bot.pathfinder.goal, retry)
   assert.deepEqual(st.blocked, {})
 })
+
+test('castle-rule departure at the residence door crosses the apron toward the site before distant routing', async t => {
+  const { bot, ctx, tick, dig, place } = await repairFixture(t)
+  ctx.castleShelf = { phase: 'complete', site: { x: 0, y: 64, z: -49 }, rot: 0, blueprintVersion: 2 }
+  ctx.stepPick = { source: 'castle-rule' }
+  const residence = require('../src/residence')
+  const { inside, outside } = residence.CASTLE.entrance(residence.castleHome(ctx.castleShelf))
+  bot.entity.position = inside.offset(0.5, 0, 0.5)
+  bot.entity.isInWater = false
+  tick()
+  await settle()
+  assert.ok(bot.pathfinder.goal instanceof goals.GoalBlock)
+  assert.equal(bot.pathfinder.goal.z, outside.z)
+  bot.entity.position = outside.offset(0.5, 0, 0.5)
+  tick()
+  await settle()
+  assert.equal(bot.pathfinder.goal.z, outside.z + 8)
+  bot.entity.position = outside.offset(0.5, 0, 8.5)
+  tick()
+  await settle()
+  assert.ok(bot.pathfinder.goal instanceof goals.GoalNearXZ)
+  assert.equal(dig.mock.callCount() + place.mock.callCount(), 0)
+})
