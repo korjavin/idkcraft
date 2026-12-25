@@ -232,6 +232,10 @@ function nearestCell(bot, ctx, names, radius, { forDig = false, ripe = false, ok
   }
   // One ripe vegetable feeds immediately. Wheat takes three pickups and a bench.
   cands.sort((a, b) => (meal && a.wheat - b.wheat) || a.d - b.d)
+  if (meal && cands[0]?.d > 20 && countWheat(bot) >= 2 && !(ctx.foodBreadRetryAt > Date.now())) {
+    const lastPiece = cands.find(c => c.wheat && c.d <= REACH)
+    if (lastPiece) return lastPiece
+  }
   return cands[0] || null
 }
 

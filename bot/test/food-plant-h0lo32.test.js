@@ -260,3 +260,12 @@ it('walks to a visible vegetable plot beyond buried wheat and rechecks the crop 
   await tick()
   assert.deepEqual(blocks.map(b => b.name), ['wheat'])
 })
+
+it('takes the last wheat for bread within reach before walking to a distant carrot', () => {
+  const bot = mkBot()
+  Object.assign(bot.registry.blocksByName, { wheat: { id: 8 }, carrots: { id: 9 } })
+  blocks = ['wheat', 'carrots'].map((name, i) => ({ name, position: new Vec3(i ? 85 : 1, 64, 0), getProperties: () => ({ age: 7 }) }))
+  inv.push({ name: 'wheat', count: 2 })
+  assert.equal(farm.mealCrop(bot, { step: 'foodRecovery' }).x, 1)
+  assert.equal(farm.mealCrop(bot, { step: 'foodRecovery', foodBreadRetryAt: Date.now() + 5000 }).x, 85)
+})
