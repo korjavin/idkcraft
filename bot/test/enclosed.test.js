@@ -626,7 +626,7 @@ describe('flat hands stalled exits back to work recovery', () => {
     assert.equal(blocks.get('3,69,8'), 'cobblestone')
   })
 
-  for (const mode of ['fresh', 'changed', 'resume', 'walk']) it('steps off a stuck pillar onto adjacent farmland only while intact: ' + mode, async t => {
+  for (const mode of ['fresh', 'changed', 'resume', 'walk', 'swim', 'swim-changed', 'swim-preempted']) it('steps off a stuck pillar onto adjacent farmland only while intact: ' + mode, async t => {
     const { bot, ctx, blocks } = world()
     for (const key of ['4,64,8', '2,64,8', '3,64,7', '3,64,9']) {
       blocks.set(key, 'bedrock')
@@ -638,11 +638,23 @@ describe('flat hands stalled exits back to work recovery', () => {
     bot.blockAt = p => at(p).name === 'wheat' ? { ...at(p), boundingBox: 'empty' } : at(p)
     bot.inventory = { items: () => [{ name: 'dirt', count: 8 }] }
     t.mock.method(enclosed, 'pillar', () => {
+      if (mode.startsWith('swim')) {
+        ctx.recovery.st = { timerArmed: true }
+        if (mode === 'swim-preempted') bot.pathfinder.setGoal({ x: 99 })
+        return 'failed:no-apex'
+      }
       blocks.set('3,64,8', 'dirt')
       bot.entity.position.y++
       return 'done'
     })
-    bot.lookAt = async () => { if (mode === 'changed') blocks.delete('4,64,8') }
+    const swim = mode.startsWith('swim')
+    if (swim) {
+      blocks.set('3,64,8', 'water')
+      bot.entity.position.y = 64.4
+      bot.entity.onGround = false
+      bot.entity.isInWater = true
+    }
+    bot.lookAt = async () => { if (mode.endsWith('changed')) blocks.delete('4,64,8') }
     if (mode === 'resume') {
       blocks.set('3,64,8', 'dirt')
       bot.entity.position.y++
@@ -654,7 +666,16 @@ describe('flat hands stalled exits back to work recovery', () => {
       if (k === 'forward' && on) bot.entity.position = { x: 4.5, y: 64.9375, z: 8.5 }
     }
     trap(bot, ctx)
-    enclosed.tick(bot, ctx, 2000)
+    if (!swim) enclosed.tick(bot, ctx, 2000)
+    if (swim) {
+      assert.ok(!ctx.recovery?.st)
+      if (mode === 'swim-preempted') assert.equal(bot.pathfinder.goal.x, 99)
+      await flush()
+      assert.deepEqual(keys, mode === 'swim' ? [['jump', true], ['forward', true], ['forward', false], ['jump', false]] : [])
+      assert.equal(blocks.get('4,65,8'), 'wheat')
+      assert.equal(blocks.get('3,64,8'), 'water')
+      return
+    }
     assert.equal(bot.pathfinder.goal.x, 4)
     if (mode === 'walk') {
       bot.entity.position = { x: 4.5, y: 64.9375, z: 8.5 }
