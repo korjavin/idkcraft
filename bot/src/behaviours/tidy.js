@@ -48,7 +48,12 @@ function drop(ctx, e, why) {
 function deferTowerWalk(bot, ctx, e) {
   if (process.env.BOT_BODY !== 'baritone') return false
   // Access receipts can outlive the tower in active castle memory.
-  const deep = e.y < ctx.castle?.site?.y - REACH && towerCleanup(ctx) && !orderOwnsStep(ctx, 'tidy')
+  // After handback the residence can still have recovery columns in
+  // tunnels below its apron. Only collect those from an existing stance.
+  const c = ctx.castle
+  const deep = e.y < c?.site?.y - REACH && !orderOwnsStep(ctx, 'tidy') &&
+    (towerCleanup(ctx) || (c.fleetProject && c.phase === 'complete' &&
+      !castle.isLighthouse(c.blueprintVersion) && castle.apronOf(c, { x: e.x, z: e.z }, castle.apronR(c.blueprintVersion) + Math.ceil(REACH))))
   if (!deep && e.reason !== 'lighthouse-access' && !castle.anyCastle(ctx, c =>
     c.fleetProject && c.phase === 'complete' && castle.isLighthouse(c.blueprintVersion) &&
     e.y >= c.site.y + 2 && castle.apronOf(c, e))) return false

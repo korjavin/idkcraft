@@ -326,3 +326,22 @@ test('tower cleanup defers distant underground recover columns without losing th
   ctx.castle.upkeepOwed = false
   assert.equal(tidy.tidyFeasible({ time: 'day' }, bot, ctx), true)
 })
+
+test('after handback autonomous tidy keeps deep castle receipts for local pickup', t => {
+  const { bot, ctx, e, goals, blocks, k } = ledge(t, 11.5, 11.5)
+  ctx.castle = { site: { x: 8, y: 65, z: -12 }, phase: 'complete', fleetProject: 21 }
+  Object.assign(e, { x: 25, y: 52, z: 17, reason: 'recover' })
+  blocks.set(k(e), e.name)
+  bot.entity.position.y = 56
+  ctx.tidy = { gen: ctx.stepGen, target: e }
+  const feasible = () => tidy.tidyFeasible({ time: 'day' }, bot, ctx)
+  assert.equal(feasible(), false)
+  tidy(bot, ctx)
+  assert.equal(goals.filter(Boolean).length, 0)
+  assert.equal(ctx.litter[0], e)
+  ctx.llmOrder = { explicit: true, i: 0, steps: [{ step: 'tidy' }] }
+  assert.equal(feasible(), true)
+  delete ctx.llmOrder
+  bot.entity.position = new Vec3(24.5, 52, 17.5)
+  assert.equal(feasible(), true)
+})
