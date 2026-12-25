@@ -205,6 +205,7 @@ function rest(bot, ctx, target, state) {
       /^roam-back:/.test(String(ctx.lastGoalKey || ''))) {
     // h0lo.49: a repeat on the same anchor doubles the hold (cap 2 min); from the second
     // fail the next anchor is walked instead, and the menu offers other work meanwhile.
+    ctx.lastPathStatus = 'none' // Consume this verdict before a retry or a change of anchor.
     const n = sameAnchor(ctx.restAnchorFail) ? (ctx.restAnchorFail.n || 1) + 1 : 1
     const hold = Math.min(ANCHOR_HOLD_MS * 2 ** (n - 1), 2 * 60 * 1000)
     ctx.restAnchorFail = { x: site.x, y: site.y, z: site.z, until: now + hold, n }
