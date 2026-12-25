@@ -170,9 +170,9 @@ test('a lone high plank near other construction stays intact', async t => {
   assert.deepEqual(actions, [])
 })
 
-for (const scenario of ['clear', 'blind', 'reassigned', 'bystander', 'idle']) test('exterior tower lift clears its own column when ' + scenario, async t => {
+for (const scenario of ['clear', 'blind', 'reassigned', 'bystander', 'idle', 'soil', 'hole']) test('exterior tower lift clears its own column when ' + scenario, async t => {
   const blind = scenario === 'blind'
-  const reassigned = ['reassigned', 'bystander', 'idle'].includes(scenario)
+  const reassigned = ['reassigned', 'bystander', 'idle', 'soil', 'hole'].includes(scenario)
   const { bot, st, ctx, actions, blocks } = fixture(t)
   blocks.clear()
   st.blueprintVersion = blueprint.lighthouseVersion(92)
@@ -195,6 +195,15 @@ for (const scenario of ['clear', 'blind', 'reassigned', 'bystander', 'idle']) te
   const { x, y, z } = bot.pathfinder.goal
   bot.entity.position = new Vec3(x + 0.5, y, z + 0.5)
   for (let i = 0; i < 30 && visit.lift; i++) {
+    if (i === 3 && ['soil', 'hole'].includes(scenario)) {
+      blocks.set([x, y - 1, z].join(','), scenario === 'soil' ? 'dirt' : 'air')
+      if (scenario === 'hole') {
+        visit.lift()
+        await Promise.all(jobs)
+        assert.equal(actions.length, 3, 'missing landing stops descent')
+        return
+      }
+    }
     if (i === 3 && scenario === 'idle') {
       const { idleRunGuard, IDLE_RUN_MS } = require('../src/step')
       idleRunGuard(bot, ctx, 0)
@@ -207,6 +216,10 @@ for (const scenario of ['clear', 'blind', 'reassigned', 'bystander', 'idle']) te
     }
     visit.lift()
     await Promise.all(jobs.splice(0))
+  }
+  if (scenario === 'soil') {
+    assert.equal(blocks.get([x, y - 1, z].join(',')), 'dirt', 'ground untouched')
+    blocks.delete([x, y - 1, z].join(','))
   }
   assert.equal(visit.lift, null)
   assert.equal(bot.entity.position.y, 65)
