@@ -67,4 +67,9 @@ function nearest(bot, ctx, wants, radius, skip, origin = bot.entity?.position) {
   return best
 }
 
-module.exports = { chestKeyOf, chestHope, sharedHope, CHEST_STALE_MS, localContainers, nearest, distance }
+// A sighting alone is not worth descending more than a chunk section.
+function deepSupply(bot, pos) {
+  return process.env.BOT_BODY === 'baritone' && bot.entity?.position?.y - pos.y > 16
+}
+
+module.exports = { deepSupply, chestKeyOf, chestHope, sharedHope, CHEST_STALE_MS, localContainers, nearest, distance }

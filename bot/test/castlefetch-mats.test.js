@@ -22,6 +22,21 @@ const castle = () => ({ site: { ...SITE }, rot: 0, blueprintVersion: 1, phase: '
 const at = (p) => p && [p.at.x, p.at.y, p.at.z]
 
 describe('castlefetch far chests', () => {
+  it('requires stock before a deep walk to an incidental chest', t => {
+    const prior = process.env.BOT_BODY
+    t.after(() => { if (prior === undefined) delete process.env.BOT_BODY; else process.env.BOT_BODY = prior })
+    process.env.BOT_BODY = 'baritone'
+    const c = { x: SITE.x + 10, y: 31, z: SITE.z }
+    const ctx = { castle: castle(), chests: [c] }
+    assert.equal(fetch.pickChest(mkBot(), ctx, {}, 'blast_furnace'), null)
+    ctx.peerChests = [{ ...c, contents: { blast_furnace: 1 }, at: Date.now() }]
+    ctx.peerChestsAt = Date.now()
+    assert.deepEqual(at(fetch.pickChest(mkBot(), ctx, {}, 'blast_furnace')), [c.x, c.y, c.z])
+    ctx.peerChests = []
+    Object.assign(c, { contents: { blast_furnace: 1 }, at: Date.now() })
+    assert.deepEqual(at(fetch.pickChest(mkBot(), ctx, {}, 'blast_furnace')), [c.x, c.y, c.z])
+  })
+
   it('a remembered stone chest 600 off is picked (far) when none is near', () => {
     const c = { x: SITE.x + 600, y: 64, z: SITE.z, contents: { cobblestone: 900 }, at: Date.now() }
     const p = fetch.pickChest(mkBot(), { castle: castle(), chests: [c] }, {}, 'stone')
