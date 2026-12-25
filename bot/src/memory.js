@@ -1003,7 +1003,14 @@ function refreshKnownCastles(bot, ctx, now, env) {
         const doc = readDoc(f)
         if (doc && doc.v === VERSION && world && doc.world === world) {
           c = castleOf(doc.castleShelf) || castleOf(doc.castle) // h0lo.74: the shelved castle stays the peer residence
-          if (!c && doc.fleetCastle && fleet.status(bot, doc.fleetCastle) === 'current') c = localFleetCastle(doc.fleetCastle)
+          // A shelved residence remains the night home, but helpers still
+          // need the active tower's apron when selecting ordinary tidy walks.
+          const active = doc.fleetCastle
+          if (active && (!c || require('./castle').isLighthouse(active.blueprintVersion)) && fleet.status(bot, active) === 'current') {
+            const project = localFleetCastle(active)
+            if (!c) c = project
+            else if (project?.phase === 'complete') known.push(project)
+          }
         }
       } catch (_) { c = null }
       if (!c || c.phase !== 'complete' || !(c.blueprintVersion >= 2)) continue

@@ -66,6 +66,26 @@ let clock = 1e12
 const tick = () => (clock += memory.SAVE_MIN_MS)
 
 describe('g0z.63 known castles: readdir of the shared memory dir, read only', () => {
+  it('guards a current peer tower alongside its shelved night residence', t => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'peer-tower-'))
+    const bot = worldBot(new Map())
+    const ctx = { castle: complete() }
+    const tower = complete({ x: -36, y: 65, z: -12 }, { rot: 2, fleetProject: 20, blueprintVersion: 92004 })
+    const doc = { v: 1, world: memory.worldKey(bot), castleShelf: complete(), fleetCastle: tower }
+    fs.writeFileSync(path.join(dir, 'Peer.json'), JSON.stringify(doc))
+    const env = { BOT_MEMORY_FILE: path.join(dir, 'Self.json'), BOT_CASTLE_PEER: 'Peer' }
+    let status = 'current'
+    t.mock.method(require('../src/fleet-castle'), 'status', () => status)
+    const guarded = () => blueprint.anyCastle(ctx, c => c.fleetProject && blueprint.apronOf(c, { x: -34, y: 95, z: -11 }))
+    memory.refreshKnownCastles(bot, ctx, tick(), env)
+    assert.deepEqual(ctx.peerCastle.site, SITE)
+    assert.equal(guarded()?.fleetProject, 20)
+    status = 'ended'
+    memory.refreshKnownCastles(bot, ctx, tick(), env)
+    assert.equal(guarded(), null)
+    assert.deepEqual(ctx.peerCastle.site, SITE)
+  })
+
   it('own + same-world complete peer kept (own first); other world, unfinished, half-written and tmp files read nothing', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'g0z63-'))
     const b = worldBot(new Map(), { username: 'IdkBotV2' })
