@@ -168,6 +168,24 @@ describe('castle blast ladder (g0z.51)', () => {
     for (let i = 0; i < n && !until(); i++) { fetch(bot, ctx); await settle(); await settle() }
   }
 
+  it('Baritone starts a funded blast smelt without touring empty banks', async (t) => {
+    const prev = process.env.BOT_BODY
+    t.after(() => { if (prev === undefined) delete process.env.BOT_BODY; else process.env.BOT_BODY = prev })
+    process.env.BOT_BODY = 'baritone'
+    const items = [{ name: 'raw_iron', count: 5 }, { name: 'oak_planks', count: 61 }, { name: 'cobblestone', count: 194 }]
+    const bot = castleBot({ items, chest: [] })
+    openBlast(bot)
+    const opens = t.mock.method(bot, 'openChest')
+    const ctx = { castle: completeState() }
+    t.mock.method(castleMod, 'menuFact', () => 'blast_furnace-none')
+    const { fn, jobs } = fakeFurnace(bot, items, [])
+    fetch.deps.driveFurnace = fn
+    fetch.deps.craftItem = craftStub(items, [])
+    await run(bot, ctx, () => jobs.length)
+    assert.equal(jobs[0]?.input, 'raw_iron')
+    assert.equal(opens.mock.callCount(), 0)
+  })
+
   it('full ladder: iron -> cobble -> stone smelts in order, furnace then blast crafted, done', async () => {
     const RES = castleMod.reserveOf('stone')
     const items = [{ name: 'raw_iron', count: 5 }, { name: 'coal', count: 3 }, { name: 'cobblestone', count: 11 + RES }]
