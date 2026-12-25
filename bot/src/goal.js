@@ -766,9 +766,9 @@ function needsClimb(bot) {
 // The far castle wall can be 32 blocks from the home corner. A pair
 // of endermen in a covered cave below it must not restart the same walk.
 function coveredCastleThreat(bot, ctx, e, distance) {
-  // A distant skeleton beneath the yard can accompany the cave
+  // A distant skeleton or drowned beneath the yard can accompany the cave
   // endermen. Keep the whole close band and all visible threats.
-  const below = e.name === 'skeleton' && distance > 10 && bot.entity.position.y - e.position.y >= 4
+  const below = (e.name === 'skeleton' || e.name === 'drowned') && distance > 10 && bot.entity.position.y - e.position.y >= 4
   if (ctx.stepStatus !== 'running' || !ctx.castle?.site) return false
   const walk = ctx.step === 'castle' && ctx.castleGoal && bot.pathfinder?.goal === ctx.castleGoal
   // A stone refill walks past the same cave. Only the active near
@@ -784,6 +784,7 @@ function coveredCastleThreat(bot, ctx, e, distance) {
     const shelf = ctx.castleShelf
     const leaving = walk && shelf?.phase === 'complete' && shelf.site && !shelf.parked &&
       castle.isLighthouse(ctx.castle.blueprintVersion) && castle.onSite(shelf, bot.entity.position, 0)
+    if (e.name === 'drowned' && !leaving) return false
     return (leaving || castle.onSite(ctx.castle, bot.entity.position)) && coveredDayThreat(bot, ctx, e, distance)
   } catch (_) { return false }
 }
@@ -4192,7 +4193,7 @@ async function decide(bot, ctx, timing) {
       const p = bot.entity.position
       const nearby = Object.values(bot.entities || {}).filter(e => e?.position && e.isValid !== false &&
         HOSTILE_NAMES.has(e.name) && p.distanceTo(e.position) <= 16)
-      console.log(`castle retreat at=${[p.x, p.y, p.z].map(Math.floor).join(',')} threats=${nearby.map(e => e.name + '@' + [e.position.x, e.position.y, e.position.z].map(Math.floor).join(',')).join('|')}`)
+      console.log(`castle retreat at=${[p.x, p.y, p.z].map(Math.floor).join(',')} threats=${nearby.map(e => e.name + '@' + [e.position.x, e.position.y, e.position.z].map(Math.floor).join(',')).join('|')} ground=${bot.entity.onGround} hp=${bot.health}`)
     }
     console.log(`goal step=gohome source=survival why=${returning}`)
     return { action: 'gohome', sprint: false, source: 'goal-fsm' }
