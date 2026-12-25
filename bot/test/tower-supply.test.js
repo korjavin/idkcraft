@@ -57,3 +57,13 @@ test('no high, underground or unbounded supply walks', t => {
   assert.equal(supplyTower(bot, ctx, 15031), false)
   assert.equal(bot.pathfinder.goal, null)
 })
+
+test('tower lift can reach retired walking targets only after backoff', () => {
+  const { liftEligible } = require('../src/behaviours/castle')
+  assert.equal(liftEligible(undefined, 20), true)
+  for (const why of ['stance', 'unreachable', 'protected', 'build-miss', undefined]) {
+    const blocked = Object.freeze({ retired: true, why, until: 20 })
+    assert.equal(liftEligible(blocked, 19), false)
+    assert.equal(liftEligible(blocked, 20), why === 'stance' || why === 'unreachable')
+  }
+})
