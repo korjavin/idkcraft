@@ -2903,6 +2903,14 @@
     ],
     "owner": "src/behaviours/toolprep.js"
   },
+  "towerPlacement": {
+    "writers": [
+      "src/behaviours/castle-post-lift.js",
+      "src/behaviours/recover.js"
+    ],
+    "owner": "src/behaviours/recover.js",
+    "note": "The active placement records the expected tower support for the litter ledger and clears only its own attempt."
+  },
   "unblockInFlight": {
     "writers": [
       "src/behaviours/placesafe.js"
