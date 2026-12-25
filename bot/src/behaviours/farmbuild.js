@@ -677,6 +677,12 @@ function cropTick(bot, ctx, fb) {
   if (fieldHeld(bot, fb, now)) return stepDone(ctx) // an upkeep leg just finished
   cropLine(bot, fb, now)
   const n = (i) => countItems(bot, (x) => x === i)
+  // The harvest itself can fund bread. Keep the two settle ticks and
+  // seeded replant ahead of a chest walk during the farm's short grace.
+  const f = ctx.farm
+  if (f?.replantUntil > now && (f.busy || f.pendingPlant?.replant || (f.replant && n(f.replant.seed) > 0))) {
+    return require('./farm')(bot, ctx)
+  }
   const wheat = n('wheat')
   const bread = n('bread')
   if (bread < BREAD_KEEP && wheat >= 3) {
