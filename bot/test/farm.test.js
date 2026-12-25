@@ -339,7 +339,7 @@ describe('farm legs', () => {
     assert.equal(require('../src/step').failReason(ctx.stepStatus), 'plant not confirmed')
   })
 
-  it('retires the harvest path before a late noPath can abort replanting', async () => {
+  for (const x of [7, 5]) it(`retires the path to 7 before harvesting at ${x} so late noPath cannot abort replanting`, async () => {
     const bot = mockBot({
       cells: { '7,64,0': { name: 'wheat', props: { age: 7 } }, '7,63,0': 'farmland' },
       items: [{ name: 'wheat_seeds', count: 4 }],
@@ -347,6 +347,9 @@ describe('farm legs', () => {
     const ctx = { ...ctxOf(), work: true }
     await farm(bot, ctx)
     assert.equal(bot.pathfinder.goal?.x, 7)
+    // A closer crop can ripen while walking to the original target.
+    bot.world.set(`${x},64,0`, { name: 'wheat', props: { age: 7 } })
+    bot.world.set(`${x},63,0`, 'farmland')
     bot.entity.position.x = 4
     await farm(bot, ctx)
     assert.deepEqual(bot.ops.dig, ['wheat'])
@@ -356,7 +359,7 @@ describe('farm legs', () => {
       assert.equal(require('../src/unreachable').tick(bot, ctx), false)
       await farm(bot, ctx)
     }
-    assert.equal(bot.world.get('7,64,0').props?.age, 0)
+    assert.equal(bot.world.get(`${x},64,0`).props?.age, 0)
   })
 
   it('waits for restock before digging a neighbour when the first replant uses the last seed', async t => {
