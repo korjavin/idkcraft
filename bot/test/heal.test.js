@@ -183,3 +183,40 @@ test('escape repairs restore a saved tile exactly even with dirt on hand', async
   await tick(w)
   assert.equal(w.blocks.get(w.k(4, 63, 0)), 'deepslate_tiles')
 })
+
+test('tower cleanup defers cave trips and keeps the exact escape repair for later', async () => {
+  const w = world()
+  w.ctx.castle = { site: { x: -36, y: 65, z: -12 }, fleetProject: 20, phase: 'complete', blueprintVersion: 92004, upkeepOwed: true }
+  const scar = { x: 18, y: 51, z: 37, name: 'stone', cause: 'escape', t: Date.now() + OLD }
+  w.blocks.set('18,51,37', 'air')
+  w.ctx.scars = [scar]
+  assert.equal(heal.healFeasible(day, w.bot, w.ctx), false)
+  await tick(w)
+  assert.deepEqual(w.batches, [])
+  assert.deepEqual(w.ctx.scars, [scar])
+  w.ctx.healHoldUntil = 0
+  w.ctx.castle.upkeepOwed = false
+  assert.equal(heal.healFeasible(day, w.bot, w.ctx), true)
+})
+
+test('tower cleanup allows surface pits but does not resume heal from deep underground', () => {
+  const w = world()
+  w.ctx.castle = { site: { x: -36, y: 65, z: -12 }, fleetProject: 20, phase: 'complete', blueprintVersion: 92004, upkeepOwed: true }
+  assert.equal(heal.healFeasible(day, w.bot, w.ctx), true)
+  w.bot.entity.position.y = 48
+  assert.equal(heal.healFeasible(day, w.bot, w.ctx), false)
+})
+
+test('tower surface repair does not fetch from a deep chest or continue a descent', async () => {
+  const w = world({ pack: {} })
+  w.ctx.castle = { site: { x: -36, y: 65, z: -12 }, fleetProject: 20, phase: 'complete', blueprintVersion: 92004, upkeepOwed: true }
+  const c = { x: 18, y: 31, z: 37, at: Date.now(), contents: { dirt: 20 } }
+  w.ctx.chests = [c]
+  assert.equal(heal.healFeasible(day, w.bot, w.ctx), false)
+  c.y = 64
+  assert.equal(heal.healFeasible(day, w.bot, w.ctx), true)
+  w.ctx.heal = { gen: 1, placed: 0, t0: Date.now(), src: { kind: 'chest', c, names: ['dirt'] } }
+  w.bot.entity.position.y = 51
+  await tick(w)
+  assert.equal(w.ctx.heal.src, null)
+})
