@@ -166,7 +166,7 @@ function feasibleRetreat(bot, ctx, state, ranged = false, run) {
   // abandoned retreat or a terminal record outside a stuck flow can yield.
   const rec = ctx?.recovery
   const pillarAvailable = !rec || (!ctx.stuck && !pillarInFlight(rec) && (rec.retreatOwner || isFinished(rec.status)))
-  if (pillarAvailable && (f.scaffold || 0) > 0 && !(ctx && ctx.strandedBackoffUntil > Date.now()) && (!f.headBlocked || (f.digPillar && !f.headDeny && !f.lavaNear && !f.water))) out.push('pillar')
+  if (pillarAvailable && (f.scaffold || 0) > 0 && recover.pillarReady(ctx) && (!f.headBlocked || (f.digPillar && !f.headDeny && !f.lavaNear && !f.water))) out.push('pillar')
   const home = ctx && ctx.home
   if (home && home.built && home.site && typeof home.site.x === 'number') {
     let d = null

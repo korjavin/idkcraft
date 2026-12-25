@@ -82,6 +82,16 @@ describe('retreat gates', () => {
     const bot = fieldBot({ items: [{ name: 'dirt', count: 5 }], entities: { 1: zombie(1, 2, 64, 0) } })
     assert.deepEqual(feasibleRetreat(bot, freshCtx(), STATE), ['retreat', 'pillar'])
   })
+  it('respects a protected pillar refusal at the same spot and retries after moving away', () => {
+    const recover = require('../src/behaviours/recover')
+    const bot = fieldBot({ items: [{ name: 'dirt', count: 5 }] })
+    const ctx = freshCtx()
+    recover.noteRecoverFail(ctx, bot.entity.position, 'pillar_up', 'failed:place-protected')
+    assert.deepEqual(feasibleRetreat(bot, ctx, STATE), ['retreat'])
+    bot.entity.position = pos(10, 64, 0)
+    recover.resetRecoverStreaksIfMoved(ctx, bot.entity.position)
+    assert.deepEqual(feasibleRetreat(bot, ctx, STATE), ['retreat', 'pillar'])
+  })
   it('pit walls shut flee: pillar only', () => {
     const bot = fieldBot({ items: [{ name: 'dirt', count: 5 }], solids: pitSolids(), entities: { 1: zombie(1, 1.5, 64, 0) } })
     bot.entity.position = pos(0.5, 64, 0.5)
