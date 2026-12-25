@@ -1365,7 +1365,12 @@ function dayReturn(bot, ctx, facts) {
   // home every few seconds. Combat and immediate retreat run first.
   const meal = ctx.step === 'foodRecovery' && ctx.foodRecovery?.valid &&
     (bot.food < 6 || ctx.foodRecovery.phase === 'harvest') && !(Date.now() - ctx.lastHurtAt < 5000)
-  if (distance >= 32 && threatNear(bot, meal ? 5 : 16, facts.health < 12 ? 1 : 2, ctx)) return 'hostiles'
+  // A lift walk crosses the residence above cave mobs. Its GoalBlock
+  // isn't castleGoal, and jumping over the gate breaks the ground check.
+  // Leave immediate combat in charge while the crew is healthy.
+  const sweeping = (ctx.step === 'castle' || ctx.step === 'gocastle') && facts.health >= 16 &&
+    towerCleanup(ctx) && !(Date.now() - ctx.lastHurtAt < 5000)
+  if (distance >= 32 && threatNear(bot, meal || sweeping ? 5 : 16, facts.health < 12 ? 1 : 2, ctx)) return 'hostiles'
   return null
 }
 

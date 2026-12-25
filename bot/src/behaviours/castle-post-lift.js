@@ -239,7 +239,9 @@ function start(bot, ctx, st, visit, c, hooks, tower) {
       return finish('unsafe')
     }
     if (!started) {
-      if (Date.now() - since > 30000) return finish('walk-timeout')
+      // A departure from the residence can take a detour around the wall.
+      const walking = tower && walk && bot.pathfinder.goal === walk && bot.pathfinder.isMoving()
+      if (Date.now() - since > (walking ? 90000 : 30000) && !landed(bot, base)) return finish('walk-timeout')
       if (!landed(bot, base)) {
         if (!walk) {
           walk = new goals.GoalBlock(base.x, base.y, base.z)
