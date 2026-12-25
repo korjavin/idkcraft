@@ -1430,7 +1430,7 @@ function tick(bot, ctx, now = Date.now()) {
   if (nightHold(bot, ctx)) {
     // dayReturn emits survival/hostiles only by day. Count each interrupted
     // run once, before the hold clears seen, and let the whole retreat finish.
-    if (c.seen && o.choose && !o.explicit && s.step === 'stockpile' && process.env.BOT_BODY === 'baritone' &&
+    if (c.seen && o.choose && !o.explicit && (s.step === 'stockpile' || s.step === 'explore') && process.env.BOT_BODY === 'baritone' &&
         ctx.step === 'gohome' && ctx.stepPick?.source === 'survival' && ctx.stepPick.why === 'hostiles') {
       c.hostileReturns = (c.hostileReturns || 0) + 1
     }

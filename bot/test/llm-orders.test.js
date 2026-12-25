@@ -2101,7 +2101,7 @@ describe('llm orders: satisfied/infeasible steps never stop the plan (h0lo.71)',
     assert.deepEqual(bot.lines, [])
   })
 
-  it('a second hostile return releases autonomous stockpile to productive work (h0lo.134)', (t) => {
+  for (const step of ['stockpile', 'explore']) it(`a second hostile return releases autonomous ${step} to productive work`, (t) => {
     const body = process.env.BOT_BODY
     t.after(() => { if (body === undefined) delete process.env.BOT_BODY; else process.env.BOT_BODY = body })
     process.env.BOT_BODY = 'baritone'
@@ -2113,10 +2113,10 @@ describe('llm orders: satisfied/infeasible steps never stop the plan (h0lo.71)',
     bot.time = { timeOfDay: 1000 }
     const ctx = { work: true, llmChooseEp: { tried: [] } }
     const interrupt = (why, seen = true) => {
-      assert.equal(ctx.taskPlanStep, 'stockpile')
+      assert.equal(ctx.taskPlanStep, step)
       if (seen) {
         ctx.taskPlanStep = null
-        ctx.step = 'stockpile'
+        ctx.step = step
         ctx.stepStatus = 'running'
         nextStepGen(ctx)
         llmOrders.tick(bot, ctx)
@@ -2135,7 +2135,7 @@ describe('llm orders: satisfied/infeasible steps never stop the plan (h0lo.71)',
       stepDone(ctx)
       llmOrders.tick(bot, ctx)
     }
-    chooser(bot, ctx, [{ step: 'stockpile' }, { step: 'light' }])
+    chooser(bot, ctx, [{ step }, { step: 'light' }])
     llmOrders.tick(bot, ctx)
     interrupt('hostiles', false)
     interrupt('early-dusk')
@@ -2147,19 +2147,19 @@ describe('llm orders: satisfied/infeasible steps never stop the plan (h0lo.71)',
     assert.equal(ctx.llmOrder.failN, 1)
     runDone(bot, ctx, 'light')
     llmOrders.tick(bot, ctx)
-    assert.equal(ctx.llmOrder, null, 'no end-of-plan stockpile recheck')
-    assert.ok(ctx.llmChooseEp.tried.includes('stockpile'))
+    assert.equal(ctx.llmOrder, null, 'no end-of-plan recheck')
+    assert.ok(ctx.llmChooseEp.tried.includes(step))
     assert.deepEqual(bot.lines, [])
 
-    chooser(bot, ctx, [{ step: 'stockpile' }])
+    chooser(bot, ctx, [{ step }])
     llmOrders.tick(bot, ctx)
-    assert.equal(ctx.taskPlanStep, 'stockpile', 'a later plan can try again')
+    assert.equal(ctx.taskPlanStep, step, 'a later plan can try again')
     llmOrders.cancel(ctx)
-    owner(bot, ctx, [{ step: 'stockpile' }], 'bank surplus')
+    owner(bot, ctx, [{ step }], step)
     llmOrders.tick(bot, ctx)
     interrupt('hostiles')
     interrupt('hostiles')
-    assert.equal(ctx.taskPlanStep, 'stockpile', 'owner order resumes')
+    assert.equal(ctx.taskPlanStep, step, 'owner order resumes')
   })
 
   it('a chooser plan ending in failure: zero chat, body back the same tick, candidates tried', () => {
