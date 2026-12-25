@@ -112,7 +112,9 @@ function start(bot, ctx, st, visit, c, hooks, tower) {
   if (!base || clusterAt(ctx, base, Date.now()) || bot.time?.timeOfDay >= 11500) return false
   const dimension = bot.game.dimension
   const column = bot.world?.getColumnAt?.(base)
-  const bottom = bot.blockAt(base.minus(up)).stateId
+  const ground = bot.blockAt(base.minus(up))
+  const bottom = ground?.stateId
+  const grass = ground?.name === 'grass_block'
   const targets = tower ? [...tower.targets.keys()] : [...post.ys].map(y => new Vec3(c.x, y, c.z))
   const expected = pos => tower ? tower.targets.get(pos) : post.name
   const gen = stepGen(ctx)
@@ -121,7 +123,12 @@ function start(bot, ctx, st, visit, c, hooks, tower) {
     bot.world?.getColumnAt?.(base) === column && ctx.work && !ctx.paused && !ctx.lead && ctx.step === 'castle' && ctx.body?.owner === 'work' &&
     !bot.entity.isInWater && !bot.isSleeping && bot.health > 0 && !bot.currentWindow
   const safe = (retreat = false) => {
-    if (!current() || bot.blockAt(base.minus(up))?.stateId !== bottom) return false
+    if (!current()) return false
+    const floor = bot.blockAt(base.minus(up))
+    // Shaded grass can turn into dirt while the post stands. Stop climbing,
+    // but allow the guarded descent onto the same solid landing.
+    if (floor?.stateId !== bottom && !(tower && retreat && grass &&
+      floor?.name === 'dirt' && floor.boundingBox === 'block')) return false
     const entities = [...Object.values(bot.entities || {}), ...Object.values(bot.players || {}).map(p => p?.entity)]
     // A one-step descent only needs the confirmed block under our feet
     // and its landing. A mob beside the base or a changed upper cell
@@ -155,6 +162,7 @@ function start(bot, ctx, st, visit, c, hooks, tower) {
   }
   if (!column || !Number.isInteger(bottom) || !safe() || !hooks.post(c, tower ? c.sweepName : post.name)) return false
   visit.liftSpent = true
+  let soilChanged = false
   let descending = false, down = false, started = false, jumping = false, walk
   const since = Date.now()
   const budget = tower ? 90000 + height * 3000 : 90000
@@ -246,11 +254,16 @@ function start(bot, ctx, st, visit, c, hooks, tower) {
       if (!owned.length) return finish('reassigned')
       down = true
     }
+    if (soilChanged && !owned.length && current() && landed(bot, base)) return finish('ground')
     if (!safe()) {
       // Stop extending the column and recover confirmed steps immediately.
       if (tower && owned.length && current() && landed(bot, base.offset(0, owned.length, 0)) && Date.now() - since < budget + 30000) {
         down = true
         if (!safe(true)) return
+        if (grass && bot.blockAt(base.minus(up))?.name === 'dirt' && !soilChanged) {
+          soilChanged = true
+          console.log(`castle post lift retreat=grass-to-dirt base=${key(base)}`)
+        }
       } else return finish('unsafe')
     }
     if (!started) {
