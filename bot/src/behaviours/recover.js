@@ -1493,7 +1493,9 @@ function digInVeto(bot, ctx, ox, oy, oz, fresh, extra = 0, estate) {
 }
 // Nearest standable column within DIG_IN_SCAN_R that takes a fresh dig:
 // [dx, dy, dz] of its feet cell, or null.
-function digInSpot(bot, ctx, estate) {
+function digInSpot(bot, ctx, estate, retreat = false) {
+  const feet = retreat && ctx?.retreatPitHolds?.length && botPos(bot)
+  const holds = feet && ctx.retreatPitHolds.filter(h => h.until > Date.now())
   let best = null
   let bestD = Infinity
   for (let dx = -DIG_IN_SCAN_R; dx <= DIG_IN_SCAN_R; dx++) {
@@ -1504,6 +1506,8 @@ function digInSpot(bot, ctx, estate) {
         if (solid(cellAt(bot, dx, dy, dz)) || solid(cellAt(bot, dx, dy + 1, dz))) continue
         if (!solid(cellAt(bot, dx, dy - 1, dz))) continue
         if (digInVeto(bot, ctx, dx, dy, dz, true, 0, estate)) continue
+        if (holds && holds.some(h => h.x === Math.floor(feet.x) + dx &&
+            h.y === Math.floor(feet.y) + dy && h.z === Math.floor(feet.z) + dz)) continue
         best = [dx, dy, dz]
         bestD = d
       }
@@ -1569,6 +1573,12 @@ function digInRun(bot, ctx, st, alive, shelterPolicy) {
       return 'running'
     }
     if (++st.walkTicks > DIG_IN_WALK_TICKS) {
+      // Reopening retreat used to send the bot straight back to the same unreachable pit.
+      if (ctx?.retreatDig === st && process.env.BOT_BODY === 'baritone') {
+        const now = Date.now()
+        ctx.retreatPitHolds = (ctx.retreatPitHolds || []).filter(h => h.until > now)
+        ctx.retreatPitHolds.push({ x: w.x, y: w.y, z: w.z, until: now + 60000 })
+      }
       try { bot.pathfinder.setGoal(null) } catch (_) { /* goal best-effort */ }
       return 'failed:no-walk'
     }
@@ -1662,7 +1672,7 @@ function digInRun(bot, ctx, st, alive, shelterPolicy) {
     }
     if (Math.floor(bp.y) === st.floor0) {
       // Refused at the top: walk once to the nearest column that digs.
-      const spot = !st.digs && !st.walked ? digInSpot(bot, ctx, estate) : null
+      const spot = !st.digs && !st.walked ? digInSpot(bot, ctx, estate, ctx?.retreatDig === st) : null
       if (!spot || typeof goals.GoalBlock !== 'function') return 'failed:' + veto
       st.walked = true
       st.extra = 0 // the perch geometry goes with the walk: arrival digs a ground column

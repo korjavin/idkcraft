@@ -142,6 +142,27 @@ describe('ed88 shelter dig-in: no scaffold still closes the bot in', () => {
     assert.equal(r, 'failed:airborne')
   })
 
+  it('V2 retreat skips a timed-out pit on the next approach and retries after cooldown', t => {
+    const old = process.env.BOT_BODY
+    process.env.BOT_BODY = 'baritone'
+    t.after(() => { if (old == null) delete process.env.BOT_BODY; else process.env.BOT_BODY = old })
+    const bot = flatBot({ x: 0.5, y: 64, z: 0.5 }, { groundAt: (x, y, z) => (z === 0 && (x === 3 || x === 5) ? null : 'stone') })
+    const ctx = { retreatDig: {} }
+    const tick = () => recover.digInRun(bot, ctx, ctx.retreatDig)
+    assert.equal(tick(), 'running')
+    assert.equal(ctx.retreatDig.walk.x, 3)
+    ctx.retreatDig.walkTicks = 99
+    assert.equal(tick(), 'failed:no-walk')
+    ctx.retreatDig = {}
+    assert.equal(tick(), 'running')
+    assert.equal(ctx.retreatDig.walk.x, 5)
+    const later = Date.now() + 61000
+    t.mock.method(Date, 'now', () => later)
+    ctx.retreatDig = {}
+    assert.equal(tick(), 'running')
+    assert.equal(ctx.retreatDig.walk.x, 3)
+  })
+
   it('stone stance (rig: world spawn): walks once to the nearest dirt column, digs there', async () => {
     // Stone everywhere except a grass/dirt column 3 blocks east.
     const bot = flatBot({ x: 0.5, y: 64, z: 0.5 }, { groundAt: (x, y, z) => (x === 3 && z === 0 ? null : 'stone') })
