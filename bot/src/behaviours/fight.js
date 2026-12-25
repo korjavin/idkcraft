@@ -189,8 +189,8 @@ function fight(bot, ctx, target, state) {
 
 function coveredBelow(bot, ctx, mob) {
   if (process.env.BOT_BODY !== 'baritone' || !mob?.position || mob.isValid === false ||
-      !['zombie', 'husk', 'zombie_villager', 'skeleton', 'stray'].includes(mob.name) ||
-      !(bot.food <= 10 && bot.health >= 12 && bot.entity.onGround && !bot.entity.isInWater) ||
+      !['zombie', 'husk', 'zombie_villager', 'skeleton', 'stray', 'drowned'].includes(mob.name) ||
+      !((bot.food <= 10 || mob.name === 'drowned') && bot.health >= 12 && bot.entity.onGround && !bot.entity.isInWater) ||
       Date.now() - ctx.lastHurtAt < 5000) return false
   try {
     const feet = bot.entity.position

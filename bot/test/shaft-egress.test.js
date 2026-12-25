@@ -2257,3 +2257,44 @@ test('qxql.127.19: a parked shaft job does not block a new shelter signal; the p
   blocks.set(key(from.offset(0, 3, 0)), 'air')
   assert.equal(shaft.tick(bot, ctx, t0 + released + shaft.PARK_MS + 1000, false), true) // parked restore resumes
 })
+
+test('flooded field exit crosses dry farmland and restores the borrowed cap after restart', async t => {
+  const { bot, ctx, blocks, inventory, pending } = fixture(t, 57)
+  ctx.castle.phase = 'complete'
+  ctx.step = 'foodRecovery'
+  ctx.stepStatus = 'running'
+  ctx.lastPathStatus = 'noPath'
+  bot.entity.position = new Vec3(9.5, 56.9375, 0.5)
+  inventory.cobblestone = 3
+  for (let y = 57; y <= 62; y++) blocks.set(key(new Vec3(9, y, 0)), 'air')
+  blocks.set('9,56,0', 'farmland')
+  blocks.set('9,59,0', 'farmland')
+  blocks.set('9,60,0', 'wheat')
+  blocks.set('8,56,0', 'water')
+  blocks.set('10,70,0', 'oak_leaves')
+  const read = bot.blockAt
+  bot.blockAt = p => {
+    const b = read(p)
+    return { ...b, stateId: b.stateId ?? 100 }
+  }
+  const original = new Map(blocks)
+  const start = Date.now()
+  let current = ctx
+  let restarted = false
+  for (let i = 0; i < 80; i++) {
+    await advance(bot, current, start + i * 250)
+    const j = record.read(bot, file)
+    if (j?.opened && !restarted) {
+      restarted = true
+      const next = createTicker({ bot, brain: stubBrain })
+      next.work()
+      current = bot._tickerCtx
+      current.castle = ctx.castle
+    }
+    if (restarted && !j) break
+  }
+  assert.ok(restarted, JSON.stringify({ pending, pos: bot.entity.position, job: record.read(bot, file) }))
+  assert.equal(record.read(bot, file), null)
+  assert.equal(bot.entity.position.y, 64)
+  assert.deepEqual(blocks, original)
+})

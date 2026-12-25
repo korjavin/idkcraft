@@ -102,7 +102,8 @@ function fleetWork(bot, ctx, allowSelfBring = false) {
 }
 
 function journalWork(bot, ctx, allowSelfBring = false) {
-  return ctx.castle?.phase === 'prep' && fleetWork(bot, ctx, allowSelfBring)
+  return (ctx.castle?.phase === 'prep' || (ctx.castle?.phase === 'complete' &&
+    states.get(ctx)?.job?.proof === 'escape')) && fleetWork(bot, ctx, allowSelfBring)
 }
 
 function allowed(bot, ctx) {
@@ -165,7 +166,7 @@ function rootedCapPlant(bot, p) {
     soil.stateId === bot.registry?.blocksByName?.[soil.name]?.defaultState
 }
 
-function sides(bot, base, cap, confirmedCapRim) {
+function sides(bot, base, cap, confirmedCapRim, escape) {
   const guards = []
   for (let y = base.y; y <= cap.y + 1; y++) {
     for (const [dx, dz] of STEPS) {
@@ -177,6 +178,14 @@ function sides(bot, base, cap, confirmedCapRim) {
       const rimPlant = y === cap.y + 1 && CLEAR_FLORA.has(b?.name) && b.boundingBox === 'empty' &&
         b.shapes?.length === 0 && b.getProperties?.()?.waterlogged !== true
       const observedPlant = confirmedCapRim && y === cap.y && rootedCapPlant(bot, p)
+      // A farm cellar can be open at every height. Its side cells are
+      // witnesses only. The climb and return never edit them.
+      if (escape && (!b || /lava|water/.test(b.name) || String(b.getProperties?.()?.waterlogged) === 'true' ||
+          (y === cap.y && !T.air(b) && !full(b)))) return null
+      if (escape && Number.isSafeInteger(b.stateId)) {
+        guards.push({ ...p, state: b.stateId })
+        continue
+      }
       if (!Number.isSafeInteger(b?.stateId) || (!full(b) && !rimPlant && !observedPlant && (!T.air(b) || (y > base.y + 2 && y <= cap.y)))) return null
       guards.push({ ...p, state: b.stateId })
     }
@@ -217,9 +226,10 @@ function ownership(bot, ctx, b, permit) {
 
 // The outside geometry is identical before the three-cell night dig and
 // after it is capped. No block or receipt needs projecting into the world.
-function surfaceExit(bot, base, cap, higherExitCtx = null, confirmedCapRim = false) {
-  const ring = sides(bot, base, cap, confirmedCapRim)
-  if (!ring || !clearSky(bot, T.shift(cap, 0, 1))) return null
+function surfaceExit(bot, base, cap, higherExitCtx = null, confirmedCapRim = false, escape = false) {
+  const ring = sides(bot, base, cap, confirmedCapRim, escape)
+  const headroom = p => escape ? [0, 1, 2].every(y => T.air(T.at(bot, T.shift(p, 0, y)))) : clearSky(bot, p)
+  if (!ring || !headroom(T.shift(cap, 0, 1))) return null
   const floor = T.at(bot, T.shift(base, 0, -1))
   if (!Number.isSafeInteger(floor?.stateId) || !full(floor)) return null
   const turns = []
@@ -231,7 +241,7 @@ function surfaceExit(bot, base, cap, higherExitCtx = null, confirmedCapRim = fal
   }
   for (const [dx, dz] of STEPS) {
     const landing = T.stance(bot, T.shift(cap, dx, higherExitCtx ? 2 : 1, dz))
-    if (!landing || !clearSky(bot, landing)) continue
+    if (!landing || !headroom(landing)) continue
     // The higher landing's floor is above the cap. Restore against its
     // original full side block at cap elevation instead.
     let ref = null
@@ -311,6 +321,58 @@ function futureShelterExit(bot, ctx, surface, depth) {
   return !!exit && !peerInShaft(bot, { base, landing: exit.landing, pocket: [base] })
 }
 
+// A failed walk under a flooded field can have a dry vertical exit a
+// few steps away. Cross the beds without digging. Borrow one plain cube
+// at grade, then use the same persistent support removal and cap restore
+// sequence as a shelter. Require the replacement before starting.
+function cellarPaths(bot, from) {
+  // Farmland is 15/16 high. Convert the body sample to the air cell
+  // above the bed for both the initial route and subsequent waypoints.
+  if (T.at(bot, from)?.name === 'farmland') from = T.shift(from, 0, 1)
+  const stand = (bot, p) => T.air(T.at(bot, p)) && T.air(T.at(bot, T.shift(p, 0, 1))) &&
+    (T.stance(bot, p) || T.at(bot, T.shift(p, 0, -1))?.name === 'farmland')
+  return T.routes(bot, from, 6, null, [0, -1, 1], { stand, limit: 48 })
+}
+
+function cellarPlan(bot, ctx, from) {
+  const grade = ctx.castle.site.y
+  const paths = cellarPaths(bot, from)
+  const pocket = [...paths.values()].map(n => n.p)
+  if (!pocket.some(p => STEPS.some(([x, z]) => [0, -1, -2].some(y => T.at(bot, T.shift(p, x, y, z))?.name === 'water')))) return null
+  for (const base of pocket) {
+    if (grade - base.y < 3 || grade - base.y > MAX_RISE || from.y < base.y - 1) continue
+    const cap = atY(base, grade - 1)
+    const b = T.at(bot, cap)
+    if (!full(T.at(bot, T.shift(base, 0, -1))) || !full(b) || !exactPlaceable(bot, b) ||
+        !item(bot, b.name) || countDirt(bot) < grade - base.y + Number(b.name === 'dirt')) continue
+    let y = base.y
+    while (y < cap.y && exactAir(bot, atY(base, y))) y++
+    if (y !== cap.y) continue
+    const surface = surfaceExit(bot, base, cap, null, false, true)
+    if (!surface) continue
+    const j = { v: 1, owner: bot.username, world: T.identity(bot), project: ctx.castle.fleetId,
+      base, cap: { ...cap, name: b.name, state: b.stateId }, proof: 'escape', ...surface, pocket: [base], supports: [], opened: false }
+    if (valid(j) && !peerInShaft(bot, j)) return j
+  }
+  return null
+}
+
+function startCellar(bot, ctx, now) {
+  if (ctx.castle?.phase !== 'complete' || !fleetWork(bot, ctx) || ctx.retreat || ctx.inShelter ||
+      ctx.breath || ctx.recovery || ctx.digInFlight || ctx.placeInFlight || !bot.entity.onGround ||
+      timeWord(bot) !== 'day' || (ctx.lastPathStatus !== 'noPath' && failReason(ctx.stepStatus) !== 'unreachable')) return
+  const here = T.feet(bot)
+  const rise = ctx.castle.site?.y - here?.y
+  if (!(rise >= 3 && rise <= MAX_RISE)) return
+  const s = state(bot, ctx)
+  if (s.job || s.error || s.recoveries.error || s.recoveries.flights.length || s.ledge.job || s.shallow.job ||
+      s.dirt.job || now < s.cellarRetry) return
+  s.cellarRetry = now + 5000
+  if (!fleet.isCurrent(bot, ctx.castle)) return
+  const j = cellarPlan(bot, ctx, here)
+  if (j && save(bot, s, j)) console.log(`shaft egress cellar base=${T.key(j.base)} cap=${T.key(j.cap)}`)
+}
+
 function plan(bot, ctx, from) {
   const seen = T.routes(bot, from, POCKET_RADIUS)
   // The generic temporary-opening flood only accepts its own natural solid
@@ -357,7 +419,8 @@ function valid(j) {
     Math.abs(base.x - landing.x) + Math.abs(base.z - landing.z) === 1 &&
     Math.abs(exit.x - landing.x) + Math.abs(exit.z - landing.z) === 1 && Math.abs(exit.x - cap.x) + Math.abs(exit.z - cap.z) === 2 &&
     typeof j.opened === 'boolean' && [j.floor, cap.state, landing.floor, exit.floor].every(Number.isSafeInteger) &&
-    (NATURAL_CAPS.has(cap.name) ? j.proof === 'natural' : cap.name === 'cobblestone' && j.proof === 'owned') &&
+    (j.proof === 'escape' ? (j.v === 1 && !j.shallow && !j.capRef && !j.coveredRoute &&
+      (NATURAL_CAPS.has(cap.name) || cap.name === 'cobblestone')) : NATURAL_CAPS.has(cap.name) ? j.proof === 'natural' : cap.name === 'cobblestone' && j.proof === 'owned') &&
     Array.isArray(pocket) && pocket.length > 0 && pocket.length <= 12 && pocket.every(p => isCell(p) && p.y === base.y) && pocket.some(p => T.same(p, base)) &&
     Array.isArray(ring) && ring.length === 4 * (cap.y - base.y + 2) && ring.every(p => isCell(p) && Number.isSafeInteger(p.state)) &&
     Array.isArray(supports) && supports.length <= 2 && supports.every((y, i) => Number.isSafeInteger(y) && y >= base.y &&
@@ -510,7 +573,7 @@ function hold(bot, ctx, s, now, reason, retryMs = RETRY_MS, giveUpMs) {
 
 function currentScope(bot, ctx, s, j) {
   return s.active && allowed(bot, ctx) && ownedJournal(bot, ctx, j) && fleet.isCurrent(bot, ctx.castle) && !peerInShaft(bot, j) &&
-    unclaimed(bot, ctx, j.cap)
+    (j.proof === 'escape' || unclaimed(bot, ctx, j.cap))
 }
 
 function current(bot, ctx, s, j) {
@@ -550,8 +613,8 @@ function currentGeometry(bot, ctx, j) {
   const capPlants = !j.shallow && j.cap.name === 'cobblestone'
     ? j.ring.filter(p => p.y === j.cap.y && CLEAR_FLORA.has(T.at(bot, p)?.name))
     : []
-  const observedPlant = capPlants.length > 0
-  const needsReceipt = j.capRef || j.coveredRoute || dirtPocket || (grassFloor && j.cap.name === 'cobblestone') || observedPlant
+  const observedPlant = j.proof !== 'escape' && capPlants.length > 0
+  const needsReceipt = j.proof !== 'escape' && (j.capRef || j.coveredRoute || dirtPocket || (grassFloor && j.cap.name === 'cobblestone') || observedPlant)
   const turning = j.exit.x !== 2 * j.landing.x - j.cap.x || j.exit.z !== 2 * j.landing.z - j.cap.z
   const clearRoute = j.coveredRoute
     ? currentCoveredRoute(bot, ctx, j)
@@ -621,7 +684,7 @@ function ownsShaftMotion(bot, ctx, primary, s) {
 
 function witnessedShaft(bot, ctx, s) {
   const j = s.job
-  if (s.error || peerInShaft(bot, j) || !unclaimed(bot, ctx, j.cap)) return false
+  if (s.error || peerInShaft(bot, j) || !(j.proof === 'escape' || unclaimed(bot, ctx, j.cap))) return false
   return s.repair ? incident.observed(bot, s.repair) : currentGeometry(bot, ctx, j)
 }
 
@@ -710,7 +773,7 @@ function exteriorPath(bot, parent, j, here, previous) {
 function lowerDeparture(bot, ctx, parent, s, here) {
   const j = s.job
   if (parent.shallow.error || parent.ledge.error || !grounded(bot, here) || bot.entity.isInWater === true ||
-      (!j.opened && here.y < j.landing.y) || !canLeaveShaft(bot, ctx, s) || !unclaimed(bot, ctx, j.cap)) return null
+      (!j.opened && here.y < j.landing.y) || !canLeaveShaft(bot, ctx, s) || !(j.proof === 'escape' || unclaimed(bot, ctx, j.cap))) return null
   return exteriorPath(bot, parent, j, here)
 }
 
@@ -1032,7 +1095,8 @@ function reserved(bot, ctx) {
   if (!here) return false
   const s = state(bot, ctx)
   if (!parked(s.dirt) && (dirtReserved(bot, ctx, s) || uncertainDirtPocket(bot, ctx, s, here))) return true
-  if (ctx.castle.phase !== 'prep') return false
+  if (ctx.castle.phase !== 'prep') return s.job?.proof === 'escape' && !parked(s) &&
+    localJob(bot, ctx, s.job, here) && fleet.isCurrent(bot, ctx.castle)
   const shallowJob = !s.shallow.error && ownedJournal(bot, ctx, s.shallow.job) &&
     fleet.isCurrent(bot, ctx.castle) && !parked(s.shallow) && s.shallow.job
   if (shallowJob && shallow.local(shallowJob, here, ownsShallowWalk(bot, ctx, shallowJob))) return true
@@ -1365,7 +1429,8 @@ function retryPending(bot, ctx, s, now) {
 
 function walk(bot, ctx, s, here, now) {
   const j = s.job
-  const nodes = T.routes(bot, here, POCKET_RADIUS)
+  if (j.proof === 'escape' && T.at(bot, here)?.name === 'farmland') here = T.shift(here, 0, 1)
+  const nodes = j.proof === 'escape' ? cellarPaths(bot, here) : T.routes(bot, here, POCKET_RADIUS)
   let node = nodes.get(T.key(j.base))
   // h0lo.31 (prod bot2: 123 s standing): a still body's route never changes; park fast so enclosed/planner dig or walk out.
   if (!node) return hold(bot, ctx, s, now, 'shaft footing unreachable', UNREACHABLE_RETRY_MS, UNREACHABLE_GIVE_UP_MS)
@@ -1675,12 +1740,14 @@ function tickInner(bot, ctx, now, covered) {
       return hold(bot, ctx, parent.dirt, now, 'unauthenticated shelter column; no natural cap admission')
     }
   }
+  startCellar(bot, ctx, now)
   if (!allowed(bot, ctx)) { suspend(bot, ctx); return null }
   const parent = state(bot, ctx)
   const here = T.feet(bot)
-  const dawn = knownDawn(bot, ctx, here)
-  const arm = (covered && failReason(ctx.stepStatus) === 'castle-surface-route') || dawn
-  const armLedge = !dawn && (arm || ledgeCandidate(bot, ctx, parent.ledge, here, now))
+  const cellar = parent.job?.proof === 'escape'
+  const dawn = !cellar && knownDawn(bot, ctx, here)
+  const arm = (!cellar && covered && failReason(ctx.stepStatus) === 'castle-surface-route') || dawn
+  const armLedge = !cellar && !dawn && (arm || ledgeCandidate(bot, ctx, parent.ledge, here, now))
   if (!parent.job && !parent.recoveries.flights.length && !parent.shallow.job && !parent.ledge.job && !arm && !armLedge) return null
   if (!fleet.isCurrent(bot, ctx.castle)) { suspend(bot, ctx); return null }
   if (!here) return null
