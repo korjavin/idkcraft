@@ -339,6 +339,17 @@ function tick(bot, ctx, now = Date.now(), resumeQuarry, skipLegacy = false, reti
   s.trapped = true
   ctx.enclosedUntil = Date.now() + GRACE_MS // recover: own-cell digs allowed, no sidestep shuffle
   log(`enclosed at ${feet.x},${feet.y},${feet.z}`)
+  // A swimmer can straddle the current with its centre over air. Step
+  // straight onto a level bed before attempting any excavation.
+  if (bot.entity.isInWater && !bot.entity.onGround && at(bot, feet.x, feet.y, feet.z)?.name === 'air') {
+    for (const [dx, dz] of DIRS) {
+      const up = { x: feet.x + dx, z: feet.z + dz, h: feet.y }
+      if (at(bot, up.x, up.h - 1, up.z)?.name !== 'farmland') continue
+      s.ep = { up, edge: true, goal: bot.pathfinder?.goal, start: now, cells: [], own: 0 }
+      if (farmStep(bot, ctx, s.ep, feet)) return true
+      s.ep = null
+    }
+  }
   const dirs = pickExits(bot, ctx, feet)
   if (surfaced) {
     // Step onto the first dry footing, even under a roof. Never dig
@@ -529,13 +540,23 @@ function dig(bot, ctx, ep, block, why) {
 // Release jump on leaving water, before the next grounded jump.
 function farmStep(bot, ctx, ep, feet, swim = false) {
   const u = ep.up
-  if (!u || ep.stepped || !bot.pathfinder || (!swim && (!ep.goal || bot.pathfinder.goal !== ep.goal)) ||
+  if (!u || ep.stepped || !bot.pathfinder || (!swim && ((!ep.edge && !ep.goal) || bot.pathfinder.goal !== ep.goal)) ||
       typeof bot.lookAt !== 'function' || typeof bot.setControlState !== 'function' ||
       Math.abs(feet.x - u.x) + Math.abs(feet.z - u.z) !== 1) return false
   const safe = () => {
     const p = bot.entity.position
     const floor = at(bot, feet.x, u.h - 1, feet.z)
-    const ready = swim
+    // Farmland is 1/16 low. Keep the drop below half a block.
+    let ready
+    if (ep.edge) {
+      // The centre may clear the current before reaching the bed.
+      // Require a visible water catch within three blocks throughout.
+      const below = at(bot, feet.x, u.h - 2, feet.z)?.name
+      ready = (bot.entity.isInWater || ep.crossing) && !bot.entity.onGround &&
+        p.y >= u.h && p.y < u.h + 7 / 16 && floor?.name === 'air' &&
+        at(bot, feet.x, u.h, feet.z)?.name === 'air' &&
+        (below === 'water' || (below === 'air' && at(bot, feet.x, u.h - 3, feet.z)?.name === 'water'))
+    } else ready = swim
       ? bot.entity.isInWater && floor?.name === 'water' && p.y >= u.h - 1 && p.y < u.h &&
         at(bot, feet.x, u.h, feet.z)?.name === 'air' && at(bot, feet.x, u.h + 1, feet.z)?.name === 'air'
       : bot.entity.onGround && p.y === u.h && ['dirt', 'cobblestone'].includes(floor?.name)
@@ -549,20 +570,21 @@ function farmStep(bot, ctx, ep, feet, swim = false) {
   if (swim && bot.pathfinder.goal && bot.pathfinder.goal !== ep.rec.initialGoal) return false
   ep.stepped = true
   bot.pathfinder.setGoal(null)
-  const key = swim ? 'jump' : 'sneak'
+  const key = ep.edge ? null : swim ? 'jump' : 'sneak'
   const target = new Vec3(u.x + 0.5, u.h + 1.6, u.z + 0.5)
   ;(async () => {
     await bot.lookAt(target, true)
     if (!safe() || bot.pathfinder.goal || Object.values(bot.controlState || {}).some(Boolean)) return
     try {
-      log(`enclosed farm step to=${u.x},${u.h},${u.z} swim=${swim}`)
-      bot.setControlState(key, true)
+      log(`enclosed farm step to=${u.x},${u.h},${u.z} swim=${swim} edge=${!!ep.edge}`)
+      if (ep.edge) ep.crossing = true
+      if (key) bot.setControlState(key, true)
       bot.setControlState('forward', true)
       const until = Date.now() + 850
       while (safe() && !bot.pathfinder.goal && Date.now() < until) await new Promise(resolve => setTimeout(resolve, 25))
     } finally {
       bot.setControlState('forward', false)
-      bot.setControlState(key, false)
+      if (key) bot.setControlState(key, false)
     }
   })().catch(() => {}) // the next tick releases the failed walk
   return true
