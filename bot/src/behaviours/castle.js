@@ -7169,13 +7169,14 @@ function repairStand(bot, st, c, bp, ctx, now) {
 // A body pressed against a fence can have its feet in the fence cell.
 // Back out perpendicular to the panel, line up outside the real gate,
 // then walk through it. Baritone and the door reflex own the toggle.
-function repairEntry(bot, ctx, st, bp, c, now) {
+function repairEntry(bot, ctx, st, bp, c, now, leaving = false) {
   const { x, y, z } = st.site
   const { w, d } = blueprint.siteDimensions(st.rot, st.blueprintVersion)
-  if (Math.abs(bp.y - y) > 0.2 || c.x <= x || c.x >= x + w - 1 || c.z <= z || c.z >= z + d - 1) return null
+  if (Math.abs(bp.y - y) > 0.2 || (!leaving && (c.x <= x || c.x >= x + w - 1 || c.z <= z || c.z >= z + d - 1))) return null
   const gate = blueprint.decorPlan(st.site, st.rot, st.blueprintVersion).cells.find(g => g.kind === 'gate')
   if (!gate?.face) return null
-  const { dx, dz } = gate.face
+  const dx = leaving ? -gate.face.dx : gate.face.dx
+  const dz = leaving ? -gate.face.dz : gate.face.dz
   const p = new Vec3(Math.floor(bp.x), y, Math.floor(bp.z))
   const depth = (p.x - gate.x) * dx + (p.z - gate.z) * dz
   const outside = (bp.x - gate.x - 0.5) * dx + (bp.z - gate.z - 0.5) * dz < 0
@@ -7214,15 +7215,25 @@ function repairApproach(bot, ctx, st, c, now) {
   // before sending a stranded swimmer to another distant XZ goal.
   if (distant) {
     const site = ctx.fleetCastleWalk
-    const stranded = failed && site?.goal === pf.goal && site.project === st && site.gen === stepGen(ctx) &&
+    const siteWalk = owns && site?.goal === pf.goal && site.project === st && site.gen === stepGen(ctx) &&
       pf.goal instanceof goals.GoalNearXZ
+    const stranded = failed && siteWalk
+    // The XZ route can keep moving along the inside of a double fence
+    // without reporting noPath. Reverse the checked entry waypoints.
+    const shelf = ctx.castleShelf
+    if (!wet && bot.entity.onGround && shelf?.phase === 'complete' && shelf.site &&
+        blueprint.isLighthouse(st.blueprintVersion) && !(now < ctx.castleRepairYieldUntil) &&
+        (siteWalk || (walk?.gateExit && walk.project === st && walk.gen === stepGen(ctx)))) {
+      const leg = repairEntry(bot, ctx, shelf, bp, c, now, true)
+      if (leg?.to) exit = { to: leg.to, crossed: true, gateExit: true }
+    }
     // A dry lip under the residence can still be a dead end. The outside
     // landing is the same exact-height waypoint used by gohome.
     // The distant XZ path from just inside the door can leave on the
     // hostile side every time gohome returns. Use the same level crossing
     // as a recovered walk, without suppressing any survival checks.
     const leaving = !pf.goal && ctx.stepPick?.source === 'castle-rule' && bot.entity.onGround
-    if ((stranded || leaving) && !wet && !(now < ctx.castleRepairYieldUntil)) {
+    if (!exit && (stranded || leaving) && !wet && !(now < ctx.castleRepairYieldUntil)) {
       const residence = require('../residence')
       const home = residence.nightHome(ctx, bp)
       if (home?.kind === 'castle' && home.site) {
@@ -7312,7 +7323,7 @@ function repairApproach(bot, ctx, st, c, now) {
   }
   const goal = new goals.GoalBlock(to.x, to.y, to.z)
   goal.tidyWalk = true
-  const attempt = retry && !failedWalk && prior.to.equals(to) ? prior : { project: st, gen: stepGen(ctx), idx: c.idx, to, spiral: !exit && !!c.sweepStand, entry: !!entry, exit: !!exit, crossed: !!exit?.crossed, shore: !!wet, second: !!failedWalk,
+  const attempt = retry && !failedWalk && prior.to.equals(to) ? prior : { project: st, gen: stepGen(ctx), idx: c.idx, to, spiral: !exit && !!c.sweepStand, entry: !!entry, exit: !!exit, gateExit: !!exit?.gateExit, crossed: !!exit?.crossed, shore: !!wet, second: !!failedWalk,
     from: new Vec3(bp.x, bp.y, bp.z), until: now + (exit ? 60000 : wet || entry ? 12000 : UPKEEP_STALL_MS) }
   repairWalks.set(goal, attempt)
   body.claimBody(bot, ctx, ctx.body?.owner || 'work', { noEditWalk: true })
