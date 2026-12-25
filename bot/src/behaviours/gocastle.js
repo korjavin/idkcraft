@@ -182,6 +182,7 @@ function gocastle(bot, ctx, target, state, walkToSurface) {
   const bp = bodyPos(bot)
   if (!bp) return
 
+  if (stepMode && require('./castle').supplyTower(bot, ctx, Date.now())) return
   if (stepMode && ctx.stepPick?.source === 'fleet-covered-return') {
     if (!coveredFleetReturn(bot, ctx)) {
       suspendSurface(bot, ctx)
