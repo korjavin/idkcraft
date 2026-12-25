@@ -358,10 +358,10 @@ it('prefers a level vegetable plot to potatoes overhead and keeps the high plot 
   assert.equal(farm.mealCrop(bot, ctx).x, 1)
 })
 
-it('a wounded worker with food 13 switches fields without the hunger cooldown', () => {
+for (const [health, food] of [[4.96, 13], [8.215664, 10]]) it(`a wounded worker at ${health} hp with food ${food} switches fields without the hunger cooldown`, () => {
   const bot = mkBot()
-  bot.health = 4.96
-  bot.food = 13
+  bot.health = health
+  bot.food = food
   bot.registry.blocksByName.carrots = { id: 9 }
   blocks = [24, 25, 85].map(x => ({ name: 'carrots', position: new Vec3(x, 65, 1), getProperties: () => ({ age: 7 }) }))
   const ctx = { step: 'foodRecovery', work: true }
