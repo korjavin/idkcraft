@@ -1442,16 +1442,17 @@ function pickChest(bot, ctx, o) {
     // A fresh read without the requested item rules out a chest.
     const wants = o.wants || (o.kind === 'block' && o.drop ? name => name === o.drop : null) ||
       (o.kind === 'item' && o.names?.length ? name => o.names.includes(name) : null)
-    const hope = p => sharedFood ? sharedFood.hope(p, o.wants) : wants ? require('../supply-chests').sharedHope(ctx, p, wants) : 1
-    const eligible = p => {
-      const rank = hope(p)
-      return rank > 0 && (!sharedFood || rank === 2 || !require('../supply-chests').deepSupply(bot, p))
+    const hope = p => {
+      if (!sharedFood) return wants ? require('../supply-chests').sharedHope(ctx, p, wants) : 1
+      const rank = sharedFood.hope(p, o.wants)
+      // Prefer a surface probe but keep the last emergency source.
+      return rank === 1 && require('../supply-chests').deepSupply(bot, p) ? 0.5 : rank
     }
     const h = ctx && ctx.home && ctx.home.chest
     let home = null
     if (h && typeof h.x === 'number' && within(h)) {
       const hk = stockpileMod.chestKeyOf(h)
-      if (hk !== null && !o.chestSeen.includes(hk) && eligible(h)) {
+      if (hk !== null && !o.chestSeen.includes(hk) && hope(h) > 0) {
         home = { pos: h, home: true }
       }
     }
@@ -1463,7 +1464,7 @@ function pickChest(bot, ctx, o) {
       rest = rest.filter(c => distance(c) <= stockpileMod.NEARBY_CHEST_RADIUS || hope(c) === 2 ||
         (c.contents && Object.entries(c.contents).some(([n, v]) => v > 0 && o.wants(n))))
     }
-    const candidates = rest.filter(eligible).map(pos => ({ pos, home: false }))
+    const candidates = rest.filter(c => hope(c) > 0).map(pos => ({ pos, home: false }))
     if (home) candidates.push(home)
     if (candidates.length) {
       // Keep a walk stable when a detour changes which chest is closest.
