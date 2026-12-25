@@ -347,3 +347,32 @@ for (const result of ['clear', 'occupied', 'rejected']) {
     assert.equal(fr.needed(bot, ctx, facts), false)
   })
 }
+
+it('prefers a level vegetable plot to potatoes overhead and keeps the high plot as fallback', () => {
+  const bot = mkBot()
+  Object.assign(bot.registry.blocksByName, { potatoes: { id: 8 }, carrots: { id: 9 } })
+  blocks = ['potatoes', 'carrots'].map((name, i) => ({ name, position: new Vec3(i ? 70 : 1, i ? 64 : 79, 0), getProperties: () => ({ age: 7 }) }))
+  const ctx = { step: 'foodRecovery' }
+  assert.equal(farm.mealCrop(bot, ctx).x, 70)
+  blocks.pop()
+  assert.equal(farm.mealCrop(bot, ctx).x, 1)
+})
+
+it('a wounded worker with food 13 switches fields without the hunger cooldown', () => {
+  const bot = mkBot()
+  bot.health = 4.96
+  bot.food = 13
+  bot.registry.blocksByName.carrots = { id: 9 }
+  blocks = [24, 25, 85].map(x => ({ name: 'carrots', position: new Vec3(x, 65, 1), getProperties: () => ({ age: 7 }) }))
+  const ctx = { step: 'foodRecovery', work: true }
+  let goal
+  bot.pathfinder.setGoal = g => { goal = g }
+  fr.run(bot, ctx)
+  assert.equal(goal?.x, 24)
+  fr.failed(ctx)
+  assert.ok(fr.available(bot, ctx, { ...facts, health: bot.health, food: bot.food }))
+  fr.run(bot, ctx)
+  assert.equal(goal?.x, 85)
+  fr.failed(ctx)
+  assert.ok(ctx.foodRecoveryRetryAt > Date.now())
+})
