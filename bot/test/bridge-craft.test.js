@@ -18,6 +18,7 @@ const id = (name) => registry.itemsByName[name].id
 
 const TABLE = { x: 2, y: 64, z: 0 }
 const RECIPES = [
+  { grid: { coal: 1, stick: 1 }, result: { name: 'torch', count: 4 } },
   { grid: { oak_log: 1 }, result: { name: 'oak_planks', count: 4 } },
   { grid: { oak_planks: 4 }, result: { name: 'crafting_table', count: 1 } },
   { grid: { oak_planks: 2 }, result: { name: 'stick', count: 4 } },
@@ -69,6 +70,30 @@ describe('bridge craft (idkcraft-neuc.12)', () => {
     assert.ok(bot.recipesFor(id('oak_planks'), null, 1, null).length > 0) // the prod failure: [] -> failed:craft-oak_planks
     assert.equal(bot.recipesFor(id('wooden_pickaxe'), null, 1, null).length, 0) // 3x3 needs the table
     assert.ok(bot.recipesFor(id('wooden_pickaxe'), null, 1, table).length > 0)
+  })
+
+  it('emergency food draw frees a slot from two singletons without dropping a stack', async t => {
+    const prior = process.env.BOT_BODY
+    process.env.BOT_BODY = 'baritone'
+    t.after(() => { if (prior === undefined) delete process.env.BOT_BODY; else process.env.BOT_BODY = prior })
+    const inventory = Array.from({ length: 36 }, (_, i) => ({
+      slot: i + 9, name: ['coal', 'stick', 'torch'][i] || 'dirt', count: i < 2 ? 1 : 18,
+    }))
+    ;({ transport, bot } = craftBot(inventory))
+    await bot.start({ pollMs: 0 })
+    bot.health = 5
+    bot.food = 17
+    const ctx = { step: 'foodRecovery', work: true, chests: [{ x: 2, y: 64, z: 2 }], foodRecovery: {
+      valid: true, phase: 'chest', chest: { phase: 'chestfetch', want: 1 }, startFood: 17,
+    } }
+    assert.equal(bot.inventory.emptySlotCount(), 0)
+    require('../src/behaviours/food-recovery').run(bot, ctx)
+    await ctx.foodRecoveryFlight?.craft
+    assert.ok(bot.inventory.emptySlotCount() >= 1)
+    assert.equal(fakeOf(transport, 'torch'), 22)
+    assert.equal(fakeOf(transport, 'dirt'), 33 * 18)
+    assert.equal(transport.state.cursor, null)
+    assert.equal(ctx.foodRecoveryFlight, null)
   })
 
   it('2x2 craft: planks then a crafting table, ingredients consumed, grid and cursor empty', async () => {
