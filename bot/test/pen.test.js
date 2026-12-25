@@ -595,3 +595,19 @@ it('allows one fresh field trip after a long interruption replaced the goal', ()
     if (expected === true) assert.deepEqual(pf.goal, field)
   }
 })
+
+it('retries a displaced field walk after the minute timer expires before the trip cap', () => {
+  const bot = mk()
+  bot.entity.position = new Vec3(185, 64, 0)
+  const pf = bot.pathfinder = { setGoal (goal) { this.goal = goal } }
+  const fb = {}
+  const walk = () => pen.walk(bot, fb, 'farm-field', SITE, 4)
+  assert.equal(walk(), true)
+  const field = pf.goal
+  pf.goal = null
+  now += 80000
+  assert.equal(walk(), true)
+  assert.deepEqual(pf.goal, field)
+  now += 61000
+  assert.equal(walk(), 'stuck')
+})

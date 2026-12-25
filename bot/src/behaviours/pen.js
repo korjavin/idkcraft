@@ -166,10 +166,11 @@ function walk(bot, fb, key, p, range, near = 2) {
   if (distance <= range) { fb.walkKey = null; return false }
   const now = Date.now()
   const expired = now - fb.walkStart >= 3 * WALK_MS
-  // Several minutes away on another job can exhaust the field timer before
+  // A preemption can exhaust the minute or total field timer before
   // the first tick back. Allow one restart, never for a continuous walk.
-  const resume = expired && key === 'farm-field' && fb.walkKey === key && !fb.walkRestarted &&
-    now - fb.walkLastTick > WALK_MS && fb.walkGoal && bot.pathfinder?.goal !== fb.walkGoal
+  const resume = key === 'farm-field' && fb.walkKey === key && !fb.walkRestarted &&
+    now - fb.walkLastTick > WALK_MS && fb.walkGoal && bot.pathfinder?.goal !== fb.walkGoal &&
+    (expired || bot.pathfinder?.goal !== undefined) // null is a stopped bridge goal
   fb.walkLastTick = now
   if (fb.walkKey !== key || resume) {
     fb.walkRestarted = !!resume
