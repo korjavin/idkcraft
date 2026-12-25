@@ -259,3 +259,39 @@ test('one tall exterior pass clears widely separated bands and removes every lif
   assert.equal(actions.filter(a => a.startsWith('place')).length, 47)
   assert.equal([...blocks.values()].filter(n => n === 'dirt').length, 0)
 })
+
+test('a remaining pair above water can be cut from a short dry lift with complete descent', async t => {
+  const { bot, st, ctx, blocks } = fixture(t)
+  blocks.clear()
+  st.blueprintVersion = blueprint.lighthouseVersion(92)
+  st.site = { x: -36, y: 65, z: -12 }
+  const visit = {}, jobs = [], removed = []
+  const list = [[-42, 80, -18], [-40, 79, -17]].map(([x, y, z]) => ({ x, y, z, sweepName: 'cobblestone' }))
+  for (const c of list) blocks.set([c.x, c.y, c.z].join(','), c.sweepName)
+  for (let x = -46; x <= -36; x++) for (let z = -22; z <= -13; z++) blocks.set([x, 64, z].join(','), 'water')
+  const hooks = {
+    current: () => true,
+    post: (p, name) => bot.blockAt(p).name === name,
+    dirt: () => bot.inventory.items()[0].count - 4,
+    flight: (kind, run) => jobs.push(run(() => true)),
+    progress(p) { removed.push(p.y) },
+  }
+  const start = cells => require('../src/behaviours/castle-post-lift').startTower(bot, ctx, st, visit, cells, hooks)
+  assert.equal(start(list), false)
+  blocks.set('-42,64,-16', 'grass_block')
+  assert.equal(start(list.slice(0, 1)), false)
+  bot.inventory.items()[0].count = 24
+  const raised = height => list.map(c => ({ ...c, y: c.y + height }))
+  for (const c of raised(2)) blocks.set([c.x, c.y, c.z].join(','), c.sweepName)
+  assert.equal(start(raised(2)), false, 'a 13-step pair stays out of scope')
+  for (const c of raised(2)) blocks.delete([c.x, c.y, c.z].join(','))
+  assert.equal(start(list), true)
+  bot.entity.position = new Vec3(-41.5, 65, -15.5)
+  for (let i = 0; i < 36 && visit.lift; i++) {
+    visit.lift()
+    await Promise.all(jobs.splice(0))
+  }
+  assert.deepEqual(removed, [79, 80])
+  assert.equal(bot.entity.position.y, 65)
+  assert.equal([...blocks.values()].includes('dirt'), false)
+})
