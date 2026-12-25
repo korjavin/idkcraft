@@ -2137,7 +2137,8 @@ function orderedWork(ctx) {
 function castleFactsKey(text) { return String(text).replace(/(^| )player=\S+/, '') }
 
 function failHolds(ctx, name, text, bot) {
-  if (Date.now() < ctx?.hostileRetryAt?.[name]) return true
+  if (Date.now() < ctx?.hostileRetryAt?.[name] &&
+      (name !== 'farmbuild' || ctx.farmBuild?.built)) return true
   try {
     const sf = ctx && ctx.stepFail && ctx.stepFail[name]
     // A remote failure is a short route retry for this fleet project.
@@ -3687,7 +3688,8 @@ function applyChoice(bot, ctx, facts, choice, prev, finished, why, text) {
   if (!finished && choice.step === 'gohome' && choice.source === 'survival' && why === 'hostiles') {
     if (prev === 'tidy') ctx.tidyRetryAt = Date.now() + 60_000
     // A fresh JEV or FSM pick has no memory of the interrupted trip.
-    if ((prev === 'explore' || prev === 'heal') && ctx.stepPick?.step === prev &&
+    const upkeep = prev === 'farmbuild' && ctx.farmBuild?.built
+    if ((prev === 'explore' || prev === 'heal' || upkeep) && ctx.stepPick?.step === prev &&
         ['jev-work', 'goal-fsm', 'fsm-fallback'].includes(ctx.stepPick.source)) {
       ctx.hostileRetryAt ??= {}
       ctx.hostileRetryAt[prev] = Date.now() + 2 * WORK_DWELL_MS

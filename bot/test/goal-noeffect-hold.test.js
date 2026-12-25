@@ -37,3 +37,12 @@ for (const [step, source] of [['explore', 'jev-work'], ['heal', 'goal-fsm'], ['h
     assert.ok(!goal.failHolds(ctx, step, '', bot))
   })
 }
+
+test('hostile returns cool only existing autonomous farm upkeep', () => {
+  const bot = { entity: { position: { x: 38, y: 62, z: 11 } } }
+  const ctx = { step: 'farmbuild', stepPick: { step: 'farmbuild', source: 'fsm-fallback' }, farmBuild: { built: true, ordered: true } }
+  goal._applyChoice(bot, ctx, {}, { step: 'gohome', source: 'survival' }, 'farmbuild', false, 'hostiles', '')
+  assert.ok(goal.failHolds(ctx, 'farmbuild', '', bot))
+  ctx.farmBuild = { ordered: true, built: false }
+  assert.ok(!goal.failHolds(ctx, 'farmbuild', '', bot))
+})

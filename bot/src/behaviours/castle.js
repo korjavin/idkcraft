@@ -3957,7 +3957,7 @@ function supplyTower(bot, ctx, now) {
     if (!chest || bot.currentWindow || bot.pathfinder.goal) return false
     // On leaving home the shelter lease can outlast the goal switch by
     // one tick. Starting the tower route now would bypass the chest.
-    if (ctx.body?.owner === 'shelter' && ctx.stepPick.why === 'tower-cleanup' && !ctx.stepPick.liftDeferred) {
+    if (ctx.body?.owner === 'shelter' && !ctx.stepPick.liftDeferred) {
       ctx.stepPick.liftDeferred = true
       return true
     }
