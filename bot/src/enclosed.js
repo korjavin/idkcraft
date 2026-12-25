@@ -137,10 +137,10 @@ function planDown(bot, ctx, feet) {
   // A descent off a pillar must stop at castle grade. A safe one-block
   // fall says nothing about an exit below the yard or under its tunnels.
   const project = ctx.castle
-  // Supply and homeward trips leave the yard. Keep the same floor there, including
+  // Castle, supply and homeward trips leave the yard. Keep the same floor there, including
   // when a single cut above grade would drop through a shaft into water.
   const gradeBound = process.env.BOT_BODY === 'baritone' && project?.phase === 'complete' &&
-    (ctx.step === 'castlefetch' || ctx.step === 'gohome')
+    (ctx.step === 'castlefetch' || ctx.step === 'gohome' || ctx.step === 'gocastle')
   if (process.env.BOT_BODY === 'baritone' && project?.phase === 'complete' &&
       feet.y <= project.site?.y && (gradeBound || castle.onSite(project, feet, 1, Infinity))) return { no: 'castle-floor' }
   // During lighthouse upkeep the occupied residence lives on the shelf.
@@ -166,7 +166,7 @@ function planDown(bot, ctx, feet) {
     if (!b) return { no: 'void' }
     if (/lava/.test(b.name)) return { no: 'lava' }
     if (/water/.test(b.name) && shelfGrade > -Infinity) return { no: 'castle-floor' }
-    if (/water/.test(b.name)) return gradeBound ? { no: ctx.step === 'gohome' ? 'home-water' : 'supply-water' } : { block: floor, why }
+    if (/water/.test(b.name)) return gradeBound ? { no: ctx.step === 'castlefetch' ? 'supply-water' : 'home-water' } : { block: floor, why }
     if (air(b)) continue
     const fall = feet.y - 1 - (y + 1)
     const hp = typeof bot.health === 'number' ? bot.health : 20
