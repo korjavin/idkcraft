@@ -402,3 +402,21 @@ test('the early dusk warning defers the return only while starving', async t => 
   bot.food = 12
   assert.equal((await goal.decide(bot, ctx)).action, 'gohome')
 })
+
+for (const mode of ['covered', 'visible', 'hurt', 'unfinished', 'outside']) {
+  test('lighthouse departure through the shelved residence: ' + mode, async t => {
+    const { bot, ctx } = fenceWalk(t)
+    ctx.castleShelf = ctx.castle
+    ctx.castle = { phase: 'complete', site: { x: -36, y: 65, z: -12 }, rot: 2, blueprintVersion: 92004 }
+    bot.entity.position = new Vec3(35.1, 63, 11.3)
+    const floor = bot.blockAt(new Vec3(35, 64, 11))
+    bot.blockAt = p => ({ ...floor, position: p })
+    bot.entities.a.position = new Vec3(31, 57, 14)
+    bot.entities.b.position = new Vec3(32, 57, 4)
+    if (mode === 'visible') bot.world.raycast = () => null
+    if (mode === 'hurt') ctx.lastHurtAt = Date.now()
+    if (mode === 'unfinished') ctx.castleShelf.phase = 'build'
+    if (mode === 'outside') bot.entity.position.x = 41
+    assert.equal((await goal.decide(bot, ctx)).action === 'gohome', mode !== 'covered')
+  })
+}
