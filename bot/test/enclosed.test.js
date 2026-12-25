@@ -752,3 +752,34 @@ it('two breath cycles in a flooded pocket open one roofed bank without a path go
   assert.equal(blocks.get('3,66,7'), 'stone')
   assert.equal(blocks.get('3,63,8'), 'stone')
 })
+
+for (const mode of ['wet', 'high', 'dry', 'deep', 'changed', 'preempted']) it('water edge next to level wheat: ' + mode, async () => {
+  const { bot, ctx, blocks } = world('bedrock')
+  blocks.delete('3,63,8')
+  if (mode !== 'deep') blocks.set('3,61,8', 'water')
+  blocks.set('3,64,7', 'water')
+  blocks.set('3,63,9', 'farmland')
+  blocks.set('3,64,9', 'wheat')
+  blocks.delete('3,65,9')
+  const at = bot.blockAt
+  bot.blockAt = p => at(p).name === 'wheat' ? { ...at(p), boundingBox: 'empty' } : at(p)
+  bot.entity.position = { x: 3.3, y: mode === 'high' ? 64.7 : 64.4, z: 8.1 }
+  bot.entity.isInWater = mode !== 'dry'
+  bot.entity.onGround = false
+  const keys = []
+  bot.lookAt = async () => {
+    if (mode === 'changed') blocks.delete('3,63,9')
+    if (mode === 'preempted') bot.pathfinder.setGoal({ x: 99 })
+  }
+  bot.setControlState = (key, on) => {
+    keys.push([key, on])
+    if (on) bot.entity.position.z = 9.2
+  }
+  for (let i = 1; i <= 3; i++) {
+    bot.pathfinder.setGoal({ x: i * 10, y: 64, z: 0 })
+    enclosed.tick(bot, ctx, 1000 + i)
+  }
+  await flush()
+  assert.deepEqual(keys, mode === 'wet' ? [['forward', true], ['forward', false]] : [])
+  assert.equal(blocks.get('3,64,9'), 'wheat')
+})
