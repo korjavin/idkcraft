@@ -38,7 +38,7 @@ function farmRadius(ctx) {
   try { return require('../vetoes').orderOwnsStep(ctx, 'farm') ? ORDER_RADIUS : FARM_RADIUS } catch (_) { return FARM_RADIUS }
 }
 const WALK_RANGE = 3 // GoalNear arrival range for till/plant/water/harvest/feed
-const SOIL_LEGS = new Set(['farm-harvest', 'farm-replant', 'farm-plant', 'farm-till']) // h0lo.56: crop/soil work only
+const SOIL_LEGS = new Set(['farm-harvest', 'food-harvest', 'farm-replant', 'farm-plant', 'farm-till']) // h0lo.56: crop/soil work only
 const REACH = 4.5 // interact reach: arrival this close works the block without another goal
 const WALK_STALL_TICKS = 10 // no-displacement ticks before a target is struck
 const UNREACHABLE_STRIKES = 3 // struck targets before failed:unreachable
@@ -182,7 +182,7 @@ function idsFor(bot, names) {
 // reforest's), then the vetting findBlocks cannot do — struck cells, the
 // house footprint (no lawn-tearing), the break guard (dig legs), and air
 // above (till/plant legs). Deterministic distance sort.
-function nearestCell(bot, ctx, names, radius, { forDig = false, ripe = false, ok = null } = {}) {
+function nearestCell(bot, ctx, names, radius, { forDig = false, ripe = false, ok = null, meal = false } = {}) {
   const bp = botPos(bot)
   if (!bp) return null
   const set = names instanceof Set ? names : new Set(names)
@@ -190,13 +190,13 @@ function nearestCell(bot, ctx, names, radius, { forDig = false, ripe = false, ok
   try {
     const ids = idsFor(bot, [...set])
     if (ids.length === 0 || typeof bot.findBlocks !== 'function') return null
-    found = bot.findBlocks({ matching: ids, maxDistance: radius, count: 32 }) || []
+    found = bot.findBlocks({ matching: ids, maxDistance: radius, count: meal ? 192 : 32 }) || []
   } catch (_) { return null }
   const cands = []
   for (const p of found) {
     if (!p || typeof p.x !== 'number') continue
     const x = Math.floor(p.x), y = Math.floor(p.y), z = Math.floor(p.z)
-    if (Math.abs(y - bp.y) > 6) continue
+    if (Math.abs(y - bp.y) > (meal ? 8 : 6)) continue
     const k = `${x},${y},${z}`
     const struck = struckSet(ctx)
     if (struck && struck.has(k)) continue
@@ -216,9 +216,11 @@ function nearestCell(bot, ctx, names, radius, { forDig = false, ripe = false, ok
       try { above = bot.blockAt(new Vec3(x, y + 1, z)) } catch (_) { above = null }
       if (!above || (above.name !== 'air' && above.name !== 'cave_air')) continue
     }
-    cands.push({ x, y, z, d: Math.hypot(x + 0.5 - bp.x, y - bp.y, z + 0.5 - bp.z) })
+    const d = Math.hypot(x + 0.5 - bp.x, y - bp.y, z + 0.5 - bp.z)
+    cands.push({ x, y, z, d, ...(meal && { wheat: b.name === 'wheat' }) })
   }
-  cands.sort((a, b) => a.d - b.d)
+  // One ripe vegetable feeds immediately. Wheat takes three pickups and a bench.
+  cands.sort((a, b) => (meal && a.wheat - b.wheat) || a.d - b.d)
   return cands[0] || null
 }
 
@@ -337,7 +339,7 @@ function walkTo(bot, ctx, f, leg, p, range, goalRange) {
   const gk = `${leg}:${gr}:${cell.x},${cell.y},${cell.z}`
   if (Math.hypot(cell.x + 0.5 - bp.x, cell.y - bp.y, cell.z + 0.5 - bp.z) <= (range || REACH)) {
     // Reach can precede path arrival. A late noPath would abort the replant settle ticks.
-    if (leg === 'farm-harvest' && ctx?.lastGoalKey === gk) clearGoal(bot, ctx)
+    if ((leg === 'farm-harvest' || leg === 'food-harvest') && ctx?.lastGoalKey === gk) clearGoal(bot, ctx)
     f.walkKey = null
     return false
   }
@@ -960,6 +962,9 @@ module.exports.worksField = (ctx) => {
   const fb = ctx && ctx.farmBuild
   return !!(fb && fb.built && ctx.step === 'farmbuild' && !isFinished(ctx.stepStatus) && !(Array.isArray(fb.dryKeys) && fb.dryKeys.length))
 }
+// The field across the castle yard is ~34 blocks from the gate. Scan
+// past the front rows of immature crops without extending ordinary farm jobs.
+module.exports.mealCrop = (bot, ctx, ok) => nearestCell(bot, ctx, Object.keys(CROPS), 40, { forDig: true, ripe: true, ok, meal: true })
 module.exports.ripeCrop =(bot, ctx, ok = null) => nearestCell(bot, ctx, Object.keys(CROPS), farmRadius(ctx), { forDig: true, ripe: true, ok })
 // Food recovery's plant rung (h0lo.32): the nearest diggable block of these names (leaves, mushrooms).
 module.exports.nearestBlock = (bot, ctx, names, ok) => nearestCell(bot, ctx, names, farmRadius(ctx), { forDig: true, ok })
