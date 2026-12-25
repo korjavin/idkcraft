@@ -276,3 +276,19 @@ it('an actually opened dry chest can be probed once the recovery dry epoch expir
   await ticked()
   assert.deepEqual(opens, [['Reader', key(p)], ['Reader', key(p)]])
 })
+
+it('a hungry detour keeps an eligible walk and avoids blind deep probes', t => {
+  const { client, activate, counts, legacy } = fixture(t)
+  const { bot, ctx } = client('Reader')
+  const near = pos(4), current = pos(12), cave = new Vec3(1, 45, 0)
+  for (const p of [near, current, cave]) counts(p, [])
+  legacy('Scout', bot, [near, current, cave])
+  activate('Reader')
+  ctx.lastGoalKey = 'bring-chest:' + key(current)
+  const order = food.chestState(ctx, 1, bot)
+  assert.equal(key(bring.pickChest(bot, ctx, order).pos), key(current))
+  order.chestSeen = [key(current)]
+  assert.equal(key(bring.pickChest(bot, ctx, order).pos), key(near))
+  order.chestSeen.push(key(near))
+  assert.equal(bring.pickChest(bot, ctx, order), null)
+})
