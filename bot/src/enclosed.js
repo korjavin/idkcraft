@@ -137,10 +137,11 @@ function planDown(bot, ctx, feet) {
   // A descent off a pillar must stop at castle grade. A safe one-block
   // fall says nothing about an exit below the yard or under its tunnels.
   const project = ctx.castle
-  // Castle, supply and homeward trips leave the yard. Keep the same floor there, including
+  // Autonomous steps can change while trapped. Keep the same floor outside the yard, including
   // when a single cut above grade would drop through a shaft into water.
   const gradeBound = process.env.BOT_BODY === 'baritone' && project?.phase === 'complete' &&
-    (ctx.step === 'castlefetch' || ctx.step === 'gohome' || ctx.step === 'gocastle')
+    (ctx.step === 'castlefetch' || ctx.step === 'gohome' || ctx.step === 'gocastle' ||
+      require('./behaviours/packroom').ordinaryStorageWork(ctx, true))
   if (process.env.BOT_BODY === 'baritone' && project?.phase === 'complete' &&
       feet.y <= project.site?.y && (gradeBound || castle.onSite(project, feet, 1, Infinity))) return { no: 'castle-floor' }
   // During lighthouse upkeep the occupied residence lives on the shelf.
