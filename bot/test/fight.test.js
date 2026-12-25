@@ -1065,11 +1065,11 @@ it('a failed covered chase yields to food and stays visible to danger checks', t
   process.env.BOT_BODY = 'baritone'
   const Vec3 = require('vec3')
   const solid = { position: new Vec3(-135, 69, 407), boundingBox: 'block', shapes: [[0, 0, 0, 1, 1, 1]] }
-  for (const change of ['hit', 'open', 'rise', 'partial', 'expired']) {
+  for (const change of ['hit', 'open', 'rise', 'partial', 'expired', 'drowned']) {
     const bot = mockBot()
-    bot.food = 7
+    bot.food = change === 'drowned' ? 16 : 7
     bot.entity = { onGround: true, position: new Vec3(-133, 70, 407) }
-    const mob = mobEntity(1, 'zombie', 0, { position: new Vec3(-137, 65, 408) })
+    const mob = mobEntity(1, change === 'drowned' ? 'drowned' : 'zombie', 0, { position: new Vec3(-137, 65, 408) })
     bot.entities = { 1: mob }
     bot.blockAt = () => solid
     bot.world = { raycast: () => solid }
@@ -1088,7 +1088,7 @@ it('a failed covered chase yields to food and stays visible to danger checks', t
     assert.equal(state.nearby_hostiles, 2)
     if (change === 'hit') ctx.lastHurtAt = Date.now()
     if (change === 'open') bot.world.raycast = () => null
-    if (change === 'rise') mob.position.y++
+    if (change === 'rise' || change === 'drowned') mob.position.y++
     if (change === 'partial') bot.world.raycast = () => ({ ...solid, shapes: [] })
     if (change === 'expired') ctx.coveredChase.until = 0
     assert.equal(fight.spentMelee(bot, ctx), null)
