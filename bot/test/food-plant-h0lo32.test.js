@@ -376,3 +376,48 @@ it('a wounded worker with food 13 switches fields without the hunger cooldown', 
   fr.failed(ctx)
   assert.ok(ctx.foodRecoveryRetryAt > Date.now())
 })
+
+for (const mode of ['resume', 'pause', 'last meal']) it('slow equip overlaps a meal: ' + mode, async t => {
+  const bot = mkBot()
+  const ctx = { step: 'foodRecovery', work: true }
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  bot.registry.blocksByName.carrots = { id: 9 }
+  const soil = { name: 'farmland', position: new Vec3(1, 63, 0) }
+  blocks = [{ name: 'carrots', position: new Vec3(1, 64, 0), getProperties: () => ({ age: 7 }) }, soil]
+  const plants = []
+  let finish
+  bot.equip = () => new Promise(resolve => { finish = resolve })
+  bot.activateBlock = async b => plants.push(b)
+  fr.run(bot, ctx)
+  await tick()
+  now += loot.LOOT_MS
+  inv.push({ name: 'carrot', count: 4 })
+  fr.run(bot, ctx)
+  await tick()
+  now += 1000
+  assert.equal(fr.needed(bot, ctx, facts), true)
+  if (mode === 'last meal') {
+    inv[0].count = 1
+    finish()
+    await tick()
+    assert.deepEqual(plants, [])
+    return
+  }
+  const paused = mode === 'pause'
+  ctx.eatInFlight = true
+  finish()
+  await tick()
+  assert.deepEqual(plants, [])
+  ctx.eatInFlight = false
+  bot.food = 20
+  assert.equal(fr.needed(bot, ctx, facts), true)
+  fr.run(bot, ctx)
+  await tick()
+  ctx.paused = paused
+  assert.equal(fr.needed(bot, ctx, facts), !paused)
+  finish()
+  await tick()
+  assert.deepEqual(plants, paused ? [] : [soil])
+  assert.equal(fr.needed(bot, ctx, facts), false)
+})
