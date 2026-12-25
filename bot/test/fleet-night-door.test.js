@@ -138,3 +138,22 @@ for (const interrupted of [false, true]) {
     assert.deepEqual(clicks, interrupted ? [] : [floor])
   })
 }
+
+it('fills the shaft beside the repaired landing when peers crowd the door', async () => {
+  const { b: { bot, ctx } } = house()
+  ctx.castle.fleetProject = 21
+  const { inside, door } = residence.of(ctx.home).entrance(ctx.home)
+  const dir = inside.minus(door)
+  const center = inside.offset(0, -1, 0)
+  const side = center.offset(-dir.z, 0, dir.x)
+  const read = bot.blockAt
+  bot.blockAt = p => center.equals(p) ? { position: p, name: 'cobblestone', boundingBox: 'block' } : read(p)
+  bot.inventory.items = () => [{ name: 'cobblestone' }]
+  bot.equip = async item => { bot.heldItem = item }
+  const clicks = []
+  bot.placeBlock = async (ref, face) => clicks.push(ref.position.plus(face))
+  home.gohome(bot, ctx)
+  home.gohome(bot, ctx)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(clicks, [side])
+})

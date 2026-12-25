@@ -1342,7 +1342,9 @@ function dayReturn(bot, ctx, facts) {
   const home = residence.nightHome(ctx, bp)
   if (!bp || !home?.built || !home.site || castleNight(bot, ctx) || castleSiteNight(bot, ctx)) return null
   const distance = Math.hypot(bp.x - home.site.x, bp.z - home.site.z)
-  if (bot.time?.timeOfDay >= 10800 && distance > require('./behaviours/retreat').HOME_WALK_RANGE) return 'early-dusk'
+  // Keep the last minute of daylight for an urgent meal walk.
+  const starving = ctx.step === 'foodRecovery' && ctx.foodRecovery?.valid && bot.food < 6
+  if (!starving && bot.time?.timeOfDay >= 10800 && distance > require('./behaviours/retreat').HOME_WALK_RANGE) return 'early-dusk'
   // The castle site is a corner. Crossing the gate can already put it
   // 32 blocks away, retriggering a long-distance retreat on every exit.
   // Only exempt the gate approach. Walks along the fence still need retreat.

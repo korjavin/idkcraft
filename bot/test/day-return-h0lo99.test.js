@@ -390,3 +390,15 @@ for (const danger of ['close', 'hurt']) test('a starving worker passes a distant
   else bot.entities.a.position = bot.entity.position.offset(4, 0, 0)
   assert.equal((await goal.decide(bot, ctx)).action, 'gohome')
 })
+
+test('the early dusk warning defers the return only while starving', async t => {
+  const { bot, ctx } = sharedOrder(t)
+  bot.health = 9
+  bot.food = 0
+  assert.equal((await goal.decide(bot, ctx)).action, 'foodRecovery')
+  ctx.foodRecovery = { valid: true, phase: 'harvest' }
+  bot.time.timeOfDay = 11000
+  assert.equal((await goal.decide(bot, ctx)).action, 'foodRecovery')
+  bot.food = 12
+  assert.equal((await goal.decide(bot, ctx)).action, 'gohome')
+})
