@@ -2137,6 +2137,7 @@ function orderedWork(ctx) {
 function castleFactsKey(text) { return String(text).replace(/(^| )player=\S+/, '') }
 
 function failHolds(ctx, name, text, bot) {
+  if (Date.now() < ctx?.hostileRetryAt?.[name]) return true
   try {
     const sf = ctx && ctx.stepFail && ctx.stepFail[name]
     // A remote failure is a short route retry for this fleet project.
@@ -3683,8 +3684,14 @@ function forceName(bot, ctx, facts, prev, status, text, gateFired) {
 // ctx.goalText, ctx.heldText.
 function applyChoice(bot, ctx, facts, choice, prev, finished, why, text) {
   // Give other work a turn instead of immediately walking back into danger.
-  if (prev === 'tidy' && !finished && choice.step === 'gohome' && choice.source === 'survival' && why === 'hostiles') {
-    ctx.tidyRetryAt = Date.now() + 60_000
+  if (!finished && choice.step === 'gohome' && choice.source === 'survival' && why === 'hostiles') {
+    if (prev === 'tidy') ctx.tidyRetryAt = Date.now() + 60_000
+    // A fresh JEV or FSM pick has no memory of the interrupted trip.
+    if ((prev === 'explore' || prev === 'heal') && ctx.stepPick?.step === prev &&
+        ['jev-work', 'goal-fsm', 'fsm-fallback'].includes(ctx.stepPick.source)) {
+      ctx.hostileRetryAt ??= {}
+      ctx.hostileRetryAt[prev] = Date.now() + 2 * WORK_DWELL_MS
+    }
   }
   if (ctx.workEpisode && (finished || choice.step !== prev || choice.workBy)) finishWorkEpisode(bot, ctx, null, text)
   // vhlb.3: the step that just ended joins the attempts ring (plan() state).
