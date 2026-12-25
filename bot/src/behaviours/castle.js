@@ -7060,7 +7060,7 @@ function repairLanding(bot, p, extraFoot) {
 
 // Follow connected water to a walkable lip. The closest dry column can
 // be four blocks overhead, or a recess with no way up to the yard.
-function repairShore(bot, st, bp, failedWalk, now) {
+function repairShore(bot, st, bp, failedWalk, now, target) {
   const banks = failedBanks.get(st) || new Map()
   failedBanks.set(st, banks)
   for (const [k, until] of banks) if (until <= now) banks.delete(k)
@@ -7073,6 +7073,10 @@ function repairShore(bot, st, bp, failedWalk, now) {
   const water = p => nameAt(bot, p) === 'water'
   if (!water(start) && water(start.offset(0, -1, 0))) start = start.offset(0, -1, 0)
   for (let i = 0; i < 4 && water(start.offset(0, 1, 0)); i++) start = start.offset(0, 1, 0)
+  // Break equal-length swim ties toward the work without extending the crossing.
+  const distance = ([dx, dz]) => Math.hypot(start.x + dx - target.x, start.z + dz - target.z)
+  const directions = blueprint.isLighthouse(st.blueprintVersion)
+    ? [...SIDESTEPS].sort((a, b) => distance(a) - distance(b)) : SIDESTEPS
   const queue = [start]
   const seen = new Set([start.toString()])
   let fallback = null, repeat = null
@@ -7084,7 +7088,7 @@ function repairShore(bot, st, bp, failedWalk, now) {
     const p = queue[i]
     const head = p.offset(0, 1, 0)
     if (!AIR.has(nameAt(bot, head)) && !water(head)) continue
-    for (const [dx, dz] of SIDESTEPS) {
+    for (const [dx, dz] of directions) {
       const q = p.offset(dx, 0, dz)
       if (Math.abs(q.x - start.x) + Math.abs(q.z - start.z) > 24 || seen.has(q.toString())) continue
       seen.add(q.toString())
@@ -7312,7 +7316,7 @@ function repairApproach(bot, ctx, st, c, now) {
   const retry = wet && !failedWalk && prior && prior.gen === stepGen(ctx) &&
     prior.idx === c.idx && prior.from.distanceTo(bp) < 1 && now <= prior.until + 6000
   if (retry && now >= prior.until) failedWalk = prior
-  const to = entry ? entry.to : wet ? repairShore(bot, st, bp, failedWalk, now) : c.sweepStand || repairStand(bot, st, c, bp, ctx, now)
+  const to = entry ? entry.to : wet ? repairShore(bot, st, bp, failedWalk, now, c) : c.sweepStand || repairStand(bot, st, c, bp, ctx, now)
   if (!to) {
     if ((!wet && !entry) || (distant && !failedWalk)) return false
     if (owns && pf.goal) pf.setGoal(null)
