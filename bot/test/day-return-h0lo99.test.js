@@ -377,3 +377,16 @@ test('castle retreat that lands inside ends the outside walk', t => {
   assert.equal(bot.pathfinder.goal, null)
   assert.equal(ctx.shelterLeg, null)
 })
+
+for (const danger of ['close', 'hurt']) test('a starving worker passes a distant warning on a food walk until ' + danger, async t => {
+  const { bot, ctx } = sharedOrder(t)
+  bot.health = 9
+  bot.food = 0
+  assert.equal((await goal.decide(bot, ctx)).action, 'foodRecovery')
+  ctx.foodRecovery = { valid: true, phase: 'harvest' }
+  bot.entities.a = { name: 'zombie', position: bot.entity.position.offset(12, 0, 0) }
+  assert.equal((await goal.decide(bot, ctx)).action, 'foodRecovery')
+  if (danger === 'hurt') ctx.lastHurtAt = Date.now()
+  else bot.entities.a.position = bot.entity.position.offset(4, 0, 0)
+  assert.equal((await goal.decide(bot, ctx)).action, 'gohome')
+})
