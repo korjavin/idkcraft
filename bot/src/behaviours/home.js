@@ -611,11 +611,12 @@ function nightHome(bot, ctx) {
 }
 
 // Click the exposed face of the far landing from the doorway. One attempt
-// per return keeps the pathfinder fallback available if the click misses.
+// per cell keeps the pathfinder fallback available if the click misses.
 function patchThreshold(bot, ctx, st, inn, beyond) {
   if (st.patching) return true
-  if (st.patchTried || st.enterPath || typeof bot.placeBlock !== 'function') return false
+  if (st.enterPath || typeof bot.placeBlock !== 'function') return false
   const floor = inn.offset(0, -1, 0)
+  if (st.patchTried?.has(String(floor))) return false
   const ref = terrain.at(bot, beyond.offset(0, -1, 0))
   if (!ref?.position || ref.boundingBox !== 'block') return false
   const items = bot.inventory.items()
@@ -627,7 +628,9 @@ function patchThreshold(bot, ctx, st, inn, beyond) {
   const canPlace = () => ctx.gohome === st && st.phase === 'enter' && stepGen(ctx) === gen &&
     !ctx.paused && ctx.body?.owner === owner && bot.heldItem?.name === item.name &&
     terrain.air(terrain.at(bot, floor)) && terrain.at(bot, ref.position)?.name === ref.name
-  st.patchTried = st.patching = true
+  st.patchTried ??= new Set()
+  st.patchTried.add(String(floor))
+  st.patching = true
   bot.clearControlStates()
   if (bot.pathfinder?.goal) clearGoal(bot, ctx)
   Promise.resolve().then(async () => {
@@ -851,12 +854,23 @@ function gohomeTick(bot, ctx, target, state) {
     // pathfinder choose a route to the next supported cell, never drive
     // the manual leg back toward the hole while crossing it.
     let target = inn
-    if (home.kind === 'castle' && ctx.castle?.fleetProject && process.env.BOT_BODY === 'baritone' &&
-        terrain.air(terrain.at(bot, inn.offset(0, -1, 0)))) {
-      const beyond = inn.plus(inn.minus(door))
-      if (terrain.stance(bot, beyond)) {
-        if (patchThreshold(bot, ctx, st, inn, beyond)) return
-        target = beyond
+    if (home.kind === 'castle' && ctx.castle?.fleetProject && process.env.BOT_BODY === 'baritone') {
+      const dir = inn.minus(door)
+      const beyond = inn.plus(dir)
+      if (terrain.air(terrain.at(bot, inn.offset(0, -1, 0)))) {
+        if (terrain.stance(bot, beyond)) {
+          if (patchThreshold(bot, ctx, st, inn, beyond)) return
+          target = beyond
+        }
+      } else {
+        // Peers squeeze sideways while the door closes. Use the restored
+        // centre as backing for either shaft beside the landing.
+        for (const sign of [-1, 1]) {
+          const side = inn.offset(sign * dir.z, 0, -sign * dir.x)
+          if (terrain.air(terrain.at(bot, side.offset(0, -1, 0))) &&
+              terrain.air(terrain.at(bot, side.offset(0, -2, 0))) &&
+              patchThreshold(bot, ctx, st, side, inn)) return
+        }
       }
     }
     // h0lo.96: a leg that backed off twice without progress (body wedged off
