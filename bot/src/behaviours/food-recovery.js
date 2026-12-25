@@ -681,9 +681,22 @@ function replant(bot, ctx, hv) {
   Promise.resolve().then(() => bot.equip(item, 'hand')).then(async () => {
     if (ctx.step !== 'foodRecovery' || !ctx.foodRecovery?.valid || ctx.foodRecovery.harvest !== hv ||
         ctx.paused || ctx.eatInFlight || r.dim !== bot.game?.dimension || bot.blockAt(new Vec3(r.x, r.y, r.z))?.name !== 'farmland') return
+    if (r.retry) {
+      const p = bot.entity?.position
+      if (!p || Math.hypot(r.x + 0.5 - p.x, r.y + 1 - p.y, r.z + 0.5 - p.z) > 4.5 ||
+          bot.blockAt(new Vec3(r.x, r.y + 1, r.z))?.name !== 'air') return
+    }
     await bot.activateBlock(soil)
+    // A second pickup can supply both adjacent rows. Never walk back or
+    // extend the hunger wait for a missed drop.
+    const prev = hv.missed
+    if (prev && prev.seed === r.seed && prev.dim === r.dim && prev.y === r.y &&
+        Math.abs(prev.x - r.x) + Math.abs(prev.z - r.z) === 1 && prev.until + require('../loot').LOOT_MS > Date.now()) {
+      hv.replant = { ...prev, retry: true, until: Date.now() }
+      hv.missed = null
+    }
     console.log(`food recovery plant ${r.seed} at ${r.x},${r.y},${r.z}`)
-  }, () => {}).finally(() => { hv.busy = false })
+  }).catch(() => {}).finally(() => { hv.busy = false })
 }
 
 // Harvest rung: dig ripe wheat/carrots nearby (the farm step replants the
@@ -694,7 +707,10 @@ function harvestTick(bot, ctx, r, done) {
   if (!r.harvest) r.harvest = { f: {}, digs: 0, dug: {}, ticks: 0, busy: false }
   const hv = r.harvest
   if (hv.busy) return
-  if (hv.replant) hv.replant = null // expired
+  if (hv.replant) {
+    if (!hv.replant.retry) hv.missed = hv.replant
+    hv.replant = null
+  }
   if (craftFood(bot, ctx)) { source('harvest', 'craft'); r.phase = 'bread'; r.bread = null; ctx.lastGoalKey = ''; return }
   // ripe crops first, then the plant sources (leaves, mushrooms), each with its own cap
   const crop = hv.digs < HARVEST_CAP && ripeCrop(bot, ctx)

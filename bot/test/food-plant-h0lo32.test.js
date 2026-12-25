@@ -312,3 +312,38 @@ it('a carrot still gets planted after the eight-second loot walk and an interven
   assert.deepEqual(plants, [soil])
   assert.equal(fr.needed(bot, ctx, facts), false)
 })
+
+for (const result of ['clear', 'occupied', 'rejected']) {
+  it('uses spare carrots from the next pickup on a missed adjacent row, result=' + result, async t => {
+    const bot = mkBot()
+    const ctx = { step: 'foodRecovery', work: true }
+    let now = Date.now()
+    t.mock.method(Date, 'now', () => now)
+    bot.registry.blocksByName.carrots = { id: 9 }
+    const soil = [0, 1].map(x => ({ name: 'farmland', position: new Vec3(x, 63, 0) }))
+    blocks = [...soil, ...soil.map(b => ({ name: 'carrots', position: b.position.offset(0, 1, 0), getProperties: () => ({ age: 7 }) }))]
+    const plants = []
+    bot.equip = async () => {}
+    bot.activateBlock = async b => {
+      plants.push(b)
+      if (result === 'rejected' && b === soil[0]) throw new Error('placement refused')
+    }
+    fr.run(bot, ctx)
+    await tick()
+    now += loot.LOOT_MS
+    blocks.push({ name: result === 'occupied' ? 'wheat' : 'air', position: new Vec3(0, 64, 0) })
+    fr.run(bot, ctx)
+    await tick()
+    now += 4000
+    bot.food = 20
+    inv.push({ name: 'carrot', count: 4 })
+    for (let i = 0; i < 2; i++) {
+      assert.equal(fr.needed(bot, ctx, facts), true)
+      fr.run(bot, ctx)
+      await tick()
+    }
+    assert.deepEqual(plants, result === 'occupied' ? [soil[1]] : [soil[1], soil[0]])
+    assert.equal(ctx.foodRecovery.harvest.busy, false)
+    assert.equal(fr.needed(bot, ctx, facts), false)
+  })
+}
