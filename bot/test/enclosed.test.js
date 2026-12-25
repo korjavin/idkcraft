@@ -626,8 +626,23 @@ describe('flat hands stalled exits back to work recovery', () => {
     assert.equal(blocks.get('3,69,8'), 'cobblestone')
   })
 
-  for (const active of [true, false]) {
-    it('releases a stalled pillar exit only during active flat, active=' + active, t => {
+  it('steps onto the solid rim instead of the adjacent wheat bed', t => {
+    const { bot, ctx, blocks } = world()
+    blocks.set('4,65,8', 'farmland')
+    blocks.set('4,66,8', 'wheat')
+    const at = bot.blockAt
+    bot.blockAt = p => p.y === 66 && p.x === 4 && p.z === 8 ? { ...at(p), boundingBox: 'empty' } : at(p)
+    bot.inventory = { items: () => [{ name: 'dirt', count: 8 }] }
+    t.mock.method(enclosed, 'pillar', () => { bot.entity.position.y++; return 'done' })
+    trap(bot, ctx)
+    enclosed.tick(bot, ctx, 2000)
+    enclosed.tick(bot, ctx, 3000)
+    assert.equal(bot.pathfinder.goal.x, 2)
+    assert.equal(blocks.get('4,66,8'), 'wheat')
+  })
+
+  for (const [active, status, release] of [[true, 'success', true], [false, 'success', false], [false, 'noPath', true]]) {
+    it('bounds a rejected pillar exit active=' + active + ' status=' + status, t => {
       const { bot, ctx, blocks } = world()
       ctx.flat = { phase: 'fill', parked: !active }
       bot.inventory = { items: () => [{ name: 'dirt', count: 8 }] }
@@ -639,10 +654,12 @@ describe('flat hands stalled exits back to work recovery', () => {
       enclosed.tick(bot, ctx, 2000)
       assert.equal(enclosed.tick(bot, ctx, 3000), true)
       assert.equal(bot.pathfinder.goal.y, 66)
+      ctx.lastPathStatus = status
       assert.equal(enclosed.tick(bot, ctx, 12999), true)
-      assert.equal(enclosed.tick(bot, ctx, 13000), !active)
-      assert.equal(!!ctx.recovery, !active)
-      assert.equal(!!bot.pathfinder.goal, !active)
+      assert.equal(enclosed.tick(bot, ctx, 13000), !release)
+      assert.equal(!!ctx.recovery, !release)
+      assert.equal(!!ctx.enclosedUntil, !release)
+      assert.equal(!!bot.pathfinder.goal, !release)
       assert.equal(blocks.get('3,64,7'), 'stone')
     })
   }

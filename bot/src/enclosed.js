@@ -27,7 +27,7 @@ const WINDOW_MS = 60000
 const DISTINCT = 3
 const MOVED = 3
 const EPISODE_MS = 180000
-const FLAT_STALL_MS = 10000
+const EXIT_STALL_MS = 10000
 const LAYERS = 2 // own-build cell pairs tunnelled per direction
 const DOWN_MAX = 48 // floor cells one descent may dig
 const FALL_SCAN = 64 // landing search depth (void/lava = no descent)
@@ -108,10 +108,14 @@ function planUp(bot, ctx, feet) {
   for (const [dx, dz] of DIRS) {
     const x = feet.x + dx, z = feet.z + dz
     for (let h = feet.y + 1; h <= feet.y + UP_MAX; h++) {
-      if (air(at(bot, x, h - 1, z))) break // a gap below the top: not a wall to stand on
+      const floor = at(bot, x, h - 1, z)
+      if (air(floor)) break // a gap below the top: not a wall to stand on
       if (!air(at(bot, x, h, z)) || !air(at(bot, x, h + 1, z))) continue
       const c = cost(h)
-      if (c < Infinity && (!best || c < best.c || (c === best.c && h < best.h))) best = { x, z, h, c }
+      // Prefer a solid rim, but keep the bed as a last resort over digging through crops.
+      const solid = floor?.boundingBox === 'block' && floor.name !== 'farmland'
+      if (c < Infinity && (!best || c < best.c ||
+          (c === best.c && (solid !== best.solid ? solid : h < best.h)))) best = { x, z, h, c, solid }
       break
     }
   }
@@ -386,13 +390,15 @@ function run(bot, ctx, s, feet, now) {
   // off a pillar. Hand back to ordinary recovery without trying another cut.
   const flat = ctx.flat && !ctx.flat.parked && !ctx.paused && !ctx.bring && !ctx.lead && !ctx.comehome && !ctx.gocastle
   const stalled = () => {
-    if (!flat || bot.entity.onGround === false) return false
+    // A rejected pillar landing can otherwise own the body for three minutes.
+    if (!flat && !ep.up) return false
+    if (bot.entity.onGround === false) return false
     const a = ep.wait
     if (!a || a.x !== feet.x || a.y !== feet.y || a.z !== feet.z || a.dug !== ep.cells.length) {
       ep.wait = { ...feet, dug: ep.cells.length, since: now }
       return false
     }
-    if (now - a.since < FLAT_STALL_MS) return false
+    if (now - a.since < EXIT_STALL_MS || (!flat && ctx.lastPathStatus !== 'noPath')) return false
     ctx.enclosedUntil = 0 // stop granting own-build digs and allow sidesteps again
     return true
   }
