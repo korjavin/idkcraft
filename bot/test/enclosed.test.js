@@ -358,6 +358,24 @@ describe('enclosed escape (prod 2026-11-15 bot3 trapped in its castle)', () => {
     }
   })
 
+  it('does not descend through a missing shared farm cell or its tilled bottom', async () => {
+    for (const y of [71, 70.9375]) {
+      const { bot, ctx, blocks } = world()
+      ctx.farmBuild = { site: { x: -19, y: 72, z: 6 } }
+      bot.entity.position.y = y
+      for (let h = 63; h <= 70; h++) blocks.set(`3,${h},8`, 'dirt')
+      if (y < 71) blocks.set('3,70,8', 'farmland')
+      const dug = []
+      bot.dig = async b => { dug.push(b.position.y) }
+      for (let g = 1; g <= 3; g++) {
+        bot.pathfinder.setGoal({ x: g * 10, y: 64, z: 0 })
+        enclosed.tick(bot, ctx, 1000 + g)
+      }
+      await flush()
+      assert.deepEqual(dug, [])
+    }
+  })
+
   it('V2 follow cannot tunnel down after losing the player underground', async t => {
     const before = process.env.BOT_BODY
     process.env.BOT_BODY = 'baritone'

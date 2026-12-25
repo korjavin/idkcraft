@@ -1487,7 +1487,7 @@ function build(bot, ctx, target, state, acquireMaterial) {
     try {
       // h0lo.56: farmland is tilled from outside the field ring, never from tilled ground;
       // h0lo.58: the field's fence/gate ring is set from the stand one out (fieldStance d=1)
-      const st = cell.kind === 'farmland' || (cell.phase === 'field' && (cell.kind === 'fence' || cell.kind === 'gate')) ? require('../farm-plan').fieldStance(ctx.home, p, (s) => require('../farm-plan').standable(bot, s)) : null
+      const st = cell.kind === 'farmland' || cell.kind === 'soil' || (cell.phase === 'field' && (cell.kind === 'fence' || cell.kind === 'gate')) ? require('../farm-plan').fieldStance(ctx.home, p, (s) => require('../farm-plan').standable(bot, s)) : null
       // h0lo.61: after an occluded pour the next rim cell is the stand (see useCell)
       // h0lo.63: with a crop on a side rim cell the first approach is a free rim stand too (GoalNear 1 could stand on the crop)
       const ws = cell.kind === 'water' && ctx.buildWaterStand ? POUR_RIM[(ctx.buildWaterStand - 1) % POUR_RIM.length]

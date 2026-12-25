@@ -242,6 +242,17 @@ describe('farm legs', () => {
     assert.deepEqual(bot.ops.dig, [])
   })
 
+  it('skips the exposed subsoil in a shared field hole', async () => {
+    const bot = mockBot({
+      cells: { '1,64,0': 'dirt', '3,64,0': 'water' },
+      items: [{ name: 'wooden_hoe', count: 1 }, { name: 'wheat_seeds', count: 4 }],
+    })
+    const ctx = ctxOf()
+    ctx.farmBuild = { site: { x: -21, y: 66, z: -2 } }
+    for (let t = 0; t < 12 && ctx.stepStatus === 'running'; t++) await farm(bot, ctx)
+    assert.ok(!bot.ops.use.includes('wooden_hoe>dirt'))
+  })
+
   it('tills soil near water then plants the new farmland', async () => {
     const bot = mockBot({
       cells: { '1,64,0': 'grass_block', '3,64,0': 'water' },

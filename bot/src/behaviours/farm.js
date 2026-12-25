@@ -27,6 +27,13 @@ const { plantAndFeed } = require('./fertilize')
 
 const FARM_RADIUS = 24 // body-anchored work radius, like reforest's 32
 const ORDER_RADIUS = 64 // an owner's farm order looks as far as workReady does
+function tillSite(bot, ctx, radius) {
+  const site = ctx.farmBuild?.site
+  // Leave the bottom of a missing field cell intact for the builder's dirt base.
+  return nearestCell(bot, ctx, ['grass_block', 'dirt'], radius, { ok: ({ position: p }) =>
+    !site || p.y >= site.y - 1 || !require('../farm-plan').inField(p.x - site.x, p.z - site.z) })
+}
+
 function farmRadius(ctx) {
   try { return require('../vetoes').orderOwnsStep(ctx, 'farm') ? ORDER_RADIUS : FARM_RADIUS } catch (_) { return FARM_RADIUS }
 }
@@ -423,7 +430,7 @@ function farmFeasible(facts, bot, ctx) {
     // Tilling needs seeds in the pack (the tuft leg above makes the first
     // ones): seedless tilling would pave the whole bank 4 cells per pick.
     if (countSeeds(bot) <= 0) return false
-    const soil = nearestCell(bot, ctx, ['grass_block', 'dirt'], farmRadius(ctx))
+    const soil = tillSite(bot, ctx, farmRadius(ctx))
     if (soil && (waterNear(bot, soil) || hasBucket(bot))) {
       if (hasHoe(bot)) return true
       try {
@@ -852,7 +859,7 @@ async function run(bot, ctx) {
         try { console.log('farm hoe ready') } catch (_) { /* log best-effort */ }
       }
       if (hasHoe(bot)) {
-        const s = nearestCell(bot, ctx, ['grass_block', 'dirt'], farmRadius(ctx))
+        const s = tillSite(bot, ctx, farmRadius(ctx))
         if (s && (waterNear(bot, s) || hasBucket(bot))) {
           if (walkTo(bot, ctx, f, 'farm-till', s)) return
           let sb = null
@@ -935,7 +942,7 @@ function workReady(bot, ctx) {
     if (!bp) return false
     if (nearestCell(bot, ctx, CROP_BLOCKS, 64, { forDig: true, ripe: true })) return true
     if (nearestCell(bot, ctx, ['farmland'], 64)) return true
-    if (nearestCell(bot, ctx, ['grass_block', 'dirt'], 64)) return true
+    if (tillSite(bot, ctx, 64)) return true
     try {
       if (countWheat(bot) > 0 && bring.findAnimal(bot, null, { prey: ['sheep'] })) return true
     } catch (_) { /* no sheep */ }
