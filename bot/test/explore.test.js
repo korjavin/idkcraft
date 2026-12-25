@@ -539,6 +539,19 @@ describe('explore idle alone (vmzq.59)', () => {
     assert.notDeepEqual(ctx.explore.target, { x: 0, z: -16 })
   })
 
+  it('climbs to grade when a solo spiral immediately drops below its reached cave floor again', () => {
+    const bot = mockBot()
+    bot.players = {}
+    const ctx = homeCtx()
+    for (const y of [54, 56, 55, 57]) {
+      bot.entity.position = pos(5, y, -5)
+      quiet(() => explore(bot, ctx, null, null))
+    }
+    assert.equal(bot.pathfinder.goal.y, 64)
+    for (let i = 0; i < 12; i++) quiet(() => explore(bot, ctx, null, null))
+    assert.equal(ctx.stuck.key, 'explore:climb:64')
+  })
+
   it('forage picker skips cells beyond 64 when idle alone; online, or alone pre-home, it does not', () => {
     const forage = require('../src/behaviours/forage')
     const far = { x: 100, z: 0 }
