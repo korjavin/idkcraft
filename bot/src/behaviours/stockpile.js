@@ -320,7 +320,11 @@ function depositPlan(bot, ctx, keepKit = !!currentCapacityBank(ctx)) {
       }
     }
   }
-  let keepScaffold = SCAFFOLD_KEEP
+  // The tower lift needs dirt specifically. Earlier cobble slots must
+  // leave space in the shared reserve for the shelter plus eight lifts.
+  let liftDirt = require('../house-priority').towerCleanup(ctx)
+    ? Math.min(16, list.reduce((n, i) => n + (i?.name === 'dirt' ? i.count : 0), 0)) : 0
+  let keepScaffold = SCAFFOLD_KEEP - liftDirt
   // Bed reserve (jr2.2): while bedroom beds are owed, the work-in-progress
   // stays packed — banking it starves the beds craft/place between picks
   // (rig-proven bank/craft cycle: the finished bed itself got banked).
@@ -608,6 +612,9 @@ function depositPlan(bot, ctx, keepKit = !!currentCapacityBank(ctx)) {
       keepScaffold -= k
       n -= k
     } else if (i.name === 'dirt') {
+      const reserved = Math.min(liftDirt, n)
+      liftDirt -= reserved
+      n -= reserved
       const k = Math.min(keepScaffold, n)
       keepScaffold -= k
       n -= k
@@ -1224,7 +1231,7 @@ function refreshPeerChests(bot, ctx, now) {
   }
 }
 
-// Only survival uses the shared contents. Sightings and local path stamps
+// Only survival uses the shared food ledger. Sightings and local path stamps
 // keep their original meaning for bring orders and other stockpile clients.
 function foodChestView(bot, ctx) {
   const now = Date.now()

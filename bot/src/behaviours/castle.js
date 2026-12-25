@@ -3941,9 +3941,16 @@ function supplyTower(bot, ctx, now) {
   }
   if (!trip) {
     if (!bot.entity.onGround || !bot.inventory.emptySlotCount?.()) return false
-    const chest = (ctx.chests || []).find(c => c?.contents?.dirt >= target - dirtOnHand(bot) + 2 &&
+    const stocked = c => c?.contents?.dirt >= target - dirtOnHand(bot) + 2 &&
       c.y === st.site.y && Math.hypot(c.x - p.x, c.z - p.z) <= 14 &&
-      nameAt(bot, c) === 'chest')
+      nameAt(bot, c) === 'chest'
+    // Peer reads only nominate a destination. Recheck the open inventory
+    // below and respect a newer local read, including an empty chest.
+    const local = ctx.chests || []
+    const peers = require('./stockpile').refreshPeerChests(bot, ctx)
+    const same = (p, c) => p?.x === c.x && p.y === c.y && p.z === c.z
+    const chest = local.find(c => stocked(c) && !peers.some(p => same(p, c) && p.at > (c.at || 0))) ||
+      peers.find(c => stocked(c) && !local.some(p => same(p, c) && p.at >= c.at))
     if (!chest || !valid() || bot.currentWindow || bot.pathfinder.goal) return false
     trip = { chest, gen, until: now + 15000 }
     liftSupply.set(st, trip)
