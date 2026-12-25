@@ -2939,7 +2939,7 @@ function litterSlice(bot, ctx, st, s, w, d) {
   }
   return out
 }
-function litterTargets(bot, ctx, st, now) {
+function litterTargets(bot, ctx, st, now, wholePass = false) {
   const complete = st.phase === 'complete'
   const key = `${st.site.x},${st.site.y},${st.site.z},${st.rot | 0},v${ver(st)},${complete ? 'apron' : 'box'}${manualActive(st, now) && !repairSupply.has(st) ? ':tidy' : ''}`
   const { w, d } = blueprint.siteDimensions(st.rot | 0, st.blueprintVersion)
@@ -2988,7 +2988,7 @@ function litterTargets(bot, ctx, st, now) {
       }
       pending = pendingOf()
       c.pendAt = now
-      if (nextLitter(st, pending, now, bot)) break
+      if (!wholePass && nextLitter(st, pending, now, bot)) break
     }
     c.pend = pending
     c.pendNext = c.next
@@ -3915,6 +3915,12 @@ function upkeepStats(bot, ctx, st, now = Date.now()) {
 
 // A solo sweeper can leave home with plenty of stone but no lift dirt.
 // Try one known, same-grade store on departure. Never quarry for a lift.
+// The designated exterior worker can be away farming. The lead can
+// also start a pass from grade without leaving the spiral mid-climb.
+function exteriorWorker(bot) {
+  return [0, 2].includes(fleetCastle.memberIndex(bot))
+}
+
 const liftSupply = new WeakMap()
 function supplyTower(bot, ctx, now) {
   const st = ctx.castle
@@ -3929,7 +3935,7 @@ function supplyTower(bot, ctx, now) {
   const valid = () => require('./packroom').ordinaryStorageWork(ctx) && ctx.body?.owner === 'work' && !ctx.retreat && !ctx.breath &&
     !ctx.castleCarry && !ctx.castlePickup && bot.health >= 16 && bot.food >= 14 &&
     bot.time?.timeOfDay < 9000 && !bot.entity.isInWater && stepGen(ctx) === gen && fleetWorking(bot, ctx, st) &&
-    (fleetCastle.memberIndex(bot) === 2 || memory.towerRelief(bot))
+    exteriorWorker(bot)
   const release = () => {
     if (trip.goal && bot.pathfinder.goal === trip.goal) require('./util').clearGoal(bot, ctx)
     trip.retry = now + 300000
@@ -3981,8 +3987,9 @@ function supplyTower(bot, ctx, now) {
     const stacks = win.containerItems().filter(i => i.name === 'dirt')
     const stack = stacks[0]
     const before = dirtOnHand(bot)
-    const n = target - before
-    if (!stack || n <= 0 || stacks.reduce((sum, i) => sum + i.count, 0) < n + 2 || !valid()) return
+    const available = stacks.reduce((sum, i) => sum + i.count, 0)
+    const n = Math.min(available - 2, 64 - before)
+    if (!stack || n < target - before || n <= 0 || !valid()) return
     await win.withdraw(stack.type, stack.metadata, n)
     console.log(`castle lift supply dirt=${dirtOnHand(bot) - before} wanted=${n}`)
   }, c, valid, valid).finally(() => { trip.busy = false })
@@ -3997,7 +4004,7 @@ function exteriorReady(bot, ctx, st, now) {
     bot.supportsGuardedDig && bot.health >= 16 &&
     bot.time?.timeOfDay < 9000 && !(exteriorVisits.get(st)?.retry > now) &&
     dirtOnHand(bot) >= SHELTER_RESERVE + 2 && siteLoaded(bot, st) && nearSite(bot, st) &&
-    (fleetCastle.memberIndex(bot) === 2 || (bodyPos(bot)?.y <= st.site.y + 1 && memory.towerRelief(bot)))
+    exteriorWorker(bot) && Math.abs(bodyPos(bot)?.y - st.site.y) <= 1
 }
 
 // A failed walking stance says nothing about reach from a guarded lift.
@@ -4006,7 +4013,7 @@ function liftEligible(b, now) {
   return !(b?.until > now) && (!b?.retired || b.why === 'stance' || b.why === 'unreachable')
 }
 
-function startExterior(bot, ctx, st, now, list) {
+function startExterior(bot, ctx, st, now) {
   if (!exteriorReady(bot, ctx, st, now) || !bot.entity.onGround || bot.entity.isInWater) return false
   const visit = { retry: now + 30000 }
   exteriorVisits.set(st, visit)
@@ -4017,14 +4024,14 @@ function startExterior(bot, ctx, st, now, list) {
   const post = (p, name) => SCAFFOLD_MATS.has(name) && nameAt(bot, p) === name &&
     !aboveTowerFloor(st, p) && !flat.threatenedByPlayer(othersOnly(bot), p.x, p.y, p.z) &&
     isLitter(bot, ctx, st, p.x, p.y, p.z, w, d)
-  const candidates = list.filter(c => {
+  const candidates = litterTargets(bot, ctx, st, now, true).filter(c => {
     const b = st.blocked?.[bkey(st, c.idx)]
-    return c.y >= st.site.y + 6 && c.y <= st.site.y + 12 && liftEligible(b, now) &&
+    return c.y >= st.site.y + 6 && c.y <= st.site.y + postLift.MAX_TOWER_LIFT + 4 && liftEligible(b, now) &&
       away(c, players) && post(c, c.sweepName)
   })
   return postLift.startTower(bot, ctx, st, visit, candidates, {
     current: () => fleetWorking(bot, ctx, st) && exteriorVisits.get(st) === visit,
-    released: () => fleetCastle.memberIndex(bot) !== 2 && !memory.towerRelief(bot),
+    released: () => !exteriorWorker(bot),
     dirt: () => dirtOnHand(bot) - SHELTER_RESERVE,
     post: (p, name) => away(p, nearby()) && post(p, name),
     flight: (kind, run) => flight(ctx, kind, candidates[0], token => run(() => activeFlight(bot, ctx, st, token))),
@@ -4050,7 +4057,7 @@ function menuFact(bot, ctx, now = Date.now(), measure = readUntimed) {
     // let ordinary work bring it down before handing back the tower.
     if (tower && was && word === 'done' && ctx.castleShelf && !gradeRetry.has(st) &&
         bot.supportsGuardedDig && bodyPos(bot)?.y > st.site.y + 1 && memory.towerRelief(bot) &&
-        litterTargets(bot, ctx, st, now).some(c => c.y >= st.site.y + 6 && c.y <= st.site.y + 12 &&
+        litterTargets(bot, ctx, st, now).some(c => c.y >= st.site.y + 6 && c.y <= st.site.y + postLift.MAX_TOWER_LIFT + 4 &&
           liftEligible(st.blocked?.[bkey(st, c.idx)], now))) {
       gradeRetry.add(st)
       ctx.castleRepairYieldUntil = now + 90000
@@ -7586,6 +7593,9 @@ function castle(bot, ctx, _target, _state, measure = readUntimed) {
   if (ctx.castlePickup && pickup(bot, ctx)) return
   if (ctx.castleCarry && stow(bot, ctx, st, now)) return
   if (supplyTower(bot, ctx, now)) return
+  // The missing stripe used to monopolise the climb even when the
+  // exterior worker was standing beside a full column of scaffolds.
+  if (startExterior(bot, ctx, st, now)) return
   if (st.phase === 'prep') {
     let list = measure('prep_targets', () => prepTargets(bot, ctx, st, now))
     const readChoice = () => measure('fleet_prep_choice', () => fleetPrepChoice(bot, ctx, st, list, now, measure))
@@ -7735,7 +7745,6 @@ function castle(bot, ctx, _target, _state, measure = readUntimed) {
     // Nearest-first across kinds (prod bot3: litter never ran out, fill
     // never ran): the latched target keeps the tick, else the closer cell.
     const lits = litterTargets(bot, ctx, st, now)
-    if (startExterior(bot, ctx, st, now, lits)) return
     const lit = nextLitter(st, lits, now, bot, ctx)
     const fills = fillTargets(bot, ctx, st, now)
     const fill = fillItem(bot, ctx) ? nextFill(st, fills, now, bot, ctx) : null

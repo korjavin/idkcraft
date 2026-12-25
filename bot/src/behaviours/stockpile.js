@@ -323,8 +323,8 @@ function depositPlan(bot, ctx, keepKit = !!currentCapacityBank(ctx)) {
   // The tower lift needs dirt specifically. Earlier cobble slots must
   // leave space in the shared reserve for the shelter plus eight lifts.
   let liftDirt = require('../house-priority').towerCleanup(ctx)
-    ? Math.min(16, list.reduce((n, i) => n + (i?.name === 'dirt' ? i.count : 0), 0)) : 0
-  let keepScaffold = SCAFFOLD_KEEP - liftDirt
+    ? Math.min(64, list.reduce((n, i) => n + (i?.name === 'dirt' ? i.count : 0), 0)) : 0
+  let keepScaffold = Math.max(0, SCAFFOLD_KEEP - liftDirt)
   // Bed reserve (jr2.2): while bedroom beds are owed, the work-in-progress
   // stays packed — banking it starves the beds craft/place between picks
   // (rig-proven bank/craft cycle: the finished bed itself got banked).
