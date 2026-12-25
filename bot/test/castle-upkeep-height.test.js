@@ -563,8 +563,8 @@ it('a failed lighthouse platform walk changes the landing for adjacent litter', 
   }
   assert.equal(approach(104, now), 105)
   approach(104, now + 1000)
-  assert.equal(approach(105, now + 33000), 106)
-  approach(105, now + 34000)
+  assert.equal(approach(105, now + 2000), 106)
+  approach(105, now + 3000)
   assert.equal(approach(104, now + 92000), 105)
 })
 

@@ -7076,8 +7076,7 @@ function repairApproach(bot, ctx, st, c, now) {
       if (walk.spiral || (blueprint.isLighthouse(st.blueprintVersion) && upkeepKind(st, c) === 'litter')) {
         ctx.castleLandingHolds = (ctx.castleLandingHolds || []).filter(h => h.until > now && h.project === st)
         ctx.castleLandingHolds.push({ project: st, to: walk.to, until: now + 3 * BACKOFF_BASE_MS })
-      }
-      if (stationary && !walk.spiral) ctx.castleRepairYieldUntil = now + BACKOFF_BASE_MS
+      } else if (stationary) ctx.castleRepairYieldUntil = now + BACKOFF_BASE_MS
       blockCell(ctx, st, c, stationary ? 'stance' : 'unreachable', now)
       return true
     }
