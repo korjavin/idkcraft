@@ -3925,7 +3925,7 @@ function supplyTower(bot, ctx, now) {
     bot.time?.timeOfDay < 9000 && !bot.entity.isInWater && stepGen(ctx) === gen && fleetWorking(bot, ctx, st) &&
     (fleetCastle.memberIndex(bot) === 2 || memory.towerRelief(bot))
   const release = () => {
-    if (trip.goal && bot.pathfinder.goal === trip.goal) bot.pathfinder.setGoal(null)
+    if (trip.goal && bot.pathfinder.goal === trip.goal) require('./util').clearGoal(bot, ctx)
     trip.retry = now + 300000
   }
   if (dirtOnHand(bot) >= target || Math.abs(p.y - st.site.y) > 1 ||
@@ -3947,8 +3947,7 @@ function supplyTower(bot, ctx, now) {
   if (Math.hypot(c.x + 0.5 - p.x, c.y + 0.5 - p.y, c.z + 0.5 - p.z) > 4) {
     if (!trip.goal) {
       trip.goal = new goals.GoalNear(c.x, c.y, c.z, 2)
-      ctx.lastGoalKey = ''
-      bot.pathfinder.setGoal(trip.goal)
+      require('./util').issueGoal(bot, ctx, trip.goal, 'castle-lift-supply', false)
       console.log(`castle lift supply walk=${c.x},${c.y},${c.z}`)
     }
     return true
