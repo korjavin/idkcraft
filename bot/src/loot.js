@@ -137,7 +137,23 @@ function tick(bot, ctx, danger, defer) {
   }
   const bp = bot.entity.position
   drops.sort((a, b) => a.position.distanceTo(bp) - b.position.distanceTo(bp))
-  const d = drops[0].position
+  let d = drops[0].position
+  // The closest item to the body can be an older drop inside a standing
+  // crop. Approach this harvest from the freshly cleared cell instead.
+  const crop = v2 && L.wait && ctx.step === 'foodRecovery' && ctx.foodRecovery?.valid && ctx.foodRecovery.harvest?.replant
+  if (crop && crop.x + 0.5 === L.c.x && crop.z + 0.5 === L.c.z && crop.dim === bot.game?.dimension) {
+    const fresh = drops.find(e => e.item === crop.seed && Math.abs(e.position.y - crop.y - 1) < 1 &&
+      Math.hypot(e.position.x - L.c.x, e.position.z - L.c.z) <= 1)
+    if (!fresh && L.cropDrop != null && L.picked.has(L.cropDrop)) return end(ctx, drops.length, bot)
+    if (!fresh && now - L.at < L.wait) return releaseDig(bot, ctx)
+    if (fresh) {
+      L.cropDrop = fresh.id
+      const feet = fresh.position.floored().set(crop.x, crop.y + 1, crop.z)
+      if (bot.blockAt(feet.offset(0, -1, 0))?.name !== 'farmland' || bot.blockAt(feet)?.name !== 'air' ||
+          bot.blockAt(feet.offset(0, 1, 0))?.name !== 'air') return releaseDig(bot, ctx)
+      d = feet.offset(0.5, 0, 0.5)
+    }
+  }
   const x = Math.floor(d.x), z = Math.floor(d.z)
   let y = Math.floor(d.y)
   // Farmland is 15/16 high. A settled crop drop floors into the soil
