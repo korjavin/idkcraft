@@ -205,3 +205,34 @@ for (const scenario of ['clear', 'blind', 'reassigned']) test('exterior tower li
   assert.equal([...blocks.values()].filter(n => n === 'cobblestone').length, blind || reassigned ? 7 : 0)
   assert.equal([...blocks.values()].filter(n => n === 'diorite' || n === 'granite').length, blind || reassigned ? 2 : 0)
 })
+
+test('one tall exterior pass clears widely separated bands and removes every lift step', async t => {
+  const { bot, st, ctx, actions, blocks } = fixture(t)
+  blocks.clear()
+  st.blueprintVersion = blueprint.lighthouseVersion(92)
+  st.site = { x: 8, y: 65, z: -12 }
+  bot.inventory.items()[0].count = 64
+  const visit = {}, jobs = []
+  const list = [72, 81, 92, 103, 116].map(y => ({ x: 10, y, z: 5, sweepName: 'cobblestone' }))
+  for (const c of list) blocks.set([c.x, c.y, c.z].join(','), c.sweepName)
+  const removed = []
+  const hooks = {
+    current: () => true,
+    post: (p, name) => bot.blockAt(p).name === name,
+    dirt: () => bot.inventory.items()[0].count - 8,
+    flight: (kind, run) => jobs.push(run(() => true)),
+    progress(p) { removed.push(p.y) },
+  }
+  assert.ok(require('../src/behaviours/castle-post-lift').startTower(bot, ctx, st, visit, list, hooks))
+  const { x, y, z } = bot.pathfinder.goal
+  bot.entity.position = new Vec3(x + 0.5, y, z + 0.5)
+  for (let i = 0; i < 120 && visit.lift; i++) {
+    visit.lift()
+    await Promise.all(jobs.splice(0))
+  }
+  assert.deepEqual(removed, [116, 103, 92, 81, 72])
+  assert.equal(visit.lift, null)
+  assert.equal(bot.entity.position.y, 65)
+  assert.equal(actions.filter(a => a.startsWith('place')).length, 47)
+  assert.equal([...blocks.values()].filter(n => n === 'dirt').length, 0)
+})

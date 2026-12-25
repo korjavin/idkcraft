@@ -1,6 +1,6 @@
 'use strict'
 
-// One dry bank, at most six confirmed dirt steps for moat posts or eight for tower litter.
+// One dry bank, six steps for moat posts or up to a stack for the lighthouse.
 // No pathfinder building. An interrupted or uncertain climb never retries.
 const { setTimeout: delay } = require('node:timers/promises')
 const Vec3 = require('vec3')
@@ -46,7 +46,7 @@ function bank(bot, ctx, st, x, z, height) {
 }
 
 // A second bot handles the outside from a dry, isolated column. Work
-// from one stance, with at least three matching targets per trip.
+// down the entire column, clearing each band before removing the footing.
 function faceOf(base, pos) {
   const x = base.x - pos.x, z = base.z - pos.z
   return Math.abs(x) >= Math.abs(z) ? new Vec3(Math.sign(x), 0, 0) : new Vec3(0, 0, Math.sign(z))
@@ -58,9 +58,11 @@ function visible(bot, feet, pos, face) {
   return ray.norm() <= 4.4 && pos.equals(bot.world.raycast(eye, ray.normalize(), 4.4)?.position || {})
 }
 
+const MAX_TOWER_LIFT = 60
+
 function startTower(bot, ctx, st, visit, list, hooks) {
   if (!plan.isLighthouse(st.blueprintVersion) || bot.time?.timeOfDay >= 9000 || bot.health < 16 || !bot.world?.raycast) return false
-  const limit = Math.min(8, hooks.dirt())
+  const limit = Math.min(MAX_TOWER_LIFT, hooks.dirt())
   const groups = new Map()
   for (const c of list) {
     if (!c.sweepName || c.y < st.site.y + 6 || c.y > st.site.y + limit + 4) continue
@@ -85,12 +87,13 @@ function startTower(bot, ctx, st, visit, list, hooks) {
       }
     }
     if (height < 2) continue
-    const feet = base.offset(0.5, height, 0.5)
     const targets = new Map()
     const seen = []
     for (const c of cells) {
+      if (c.y > base.y + height + 4) continue
       const pos = new Vec3(c.x, c.y, c.z)
       targets.set(pos, c.sweepName)
+      const feet = base.offset(0.5, Math.min(height, c.y - base.y - 1), 0.5)
       if (visible(bot, feet, pos, faceOf(base, pos))) seen.push(c)
     }
     if (seen.length >= 3 && start(bot, ctx, st, visit, seen[0], hooks, { base, height, targets })) return true
@@ -104,7 +107,7 @@ function start(bot, ctx, st, visit, c, hooks, tower) {
   const post = visit.posts?.get(`${c.x},${c.z}`)
   if (!tower && !post?.ys.size) return false
   const height = tower?.height ?? Math.max(...post.ys) - st.site.y - 4
-  if (height < 1 || height > (tower ? 8 : 6) || hooks.dirt() < height) return false
+  if (height < 1 || height > (tower ? MAX_TOWER_LIFT : 6) || hooks.dirt() < height) return false
   const base = tower?.base || bank(bot, ctx, st, c.x, c.z, height)
   if (!base || clusterAt(ctx, base, Date.now()) || bot.time?.timeOfDay >= 11500) return false
   const dimension = bot.game.dimension
@@ -130,6 +133,9 @@ function start(bot, ctx, st, visit, c, hooks, tower) {
       const block = bot.blockAt(p)
       if (!block || reserved.reserved.has(key(p)) || cap.inspect(policy, p, block)) return false
       if (i < owned.length ? block.stateId !== owned[i] || !isOwnPlaced(ctx, block) : block.name !== 'air') return false
+      // A neighbouring solid wall is normal beside a tall tower.
+      // Only the occupied column needs headroom.
+      if (tower) continue
       for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
         if ((dx || dz) && bot.blockAt(p.offset(dx, 0, dz))?.name !== 'air') return false
       }
@@ -138,8 +144,9 @@ function start(bot, ctx, st, visit, c, hooks, tower) {
   }
   if (!column || !Number.isInteger(bottom) || !safe() || !hooks.post(c, tower ? c.sweepName : post.name)) return false
   visit.liftSpent = true
-  let down = false, started = false, jumping = false, walk
+  let descending = false, down = false, started = false, jumping = false, walk
   const since = Date.now()
+  const budget = tower ? 90000 + height * 3000 : 90000
   const releaseJump = () => {
     if (jumping) bot.setControlState('jump', false)
     jumping = false
@@ -165,13 +172,18 @@ function start(bot, ctx, st, visit, c, hooks, tower) {
     const placed = (old, next) => {
       if (old?.name === 'air' && next?.name === 'dirt' && next.position?.equals(p)) receipt = next.stateId
     }
+    const attempt = tower && { pos: p, name: 'dirt', dimension }
     bot.on('blockPlaced', placed)
     try {
       jumping = true
       bot.setControlState('jump', true)
       if (!await until(() => !live() || bot.entity.position.y >= p.y + 1, 10) || !canPlace()) return false
+      // The persisted access ledger can still identify the support if
+      // the bot disconnects before it rides the column back down.
+      if (attempt) ctx.towerPlacement = attempt
       await bot.placeBlock(below, up, { canPlace })
     } finally {
+      if (attempt && ctx.towerPlacement === attempt) ctx.towerPlacement = null
       bot.removeListener('blockPlaced', placed)
       releaseJump()
     }
@@ -220,7 +232,7 @@ function start(bot, ctx, st, visit, c, hooks, tower) {
     if (!safe()) {
       // A passer-by can interrupt the climb. Keep the confirmed steps
       // while stationary and only descend once the bank is clear again.
-      if (tower && owned.length && current() && landed(bot, base.offset(0, owned.length, 0)) && Date.now() - since < 120000) {
+      if (tower && owned.length && current() && landed(bot, base.offset(0, owned.length, 0)) && Date.now() - since < budget + 30000) {
         down = true
         return
       }
@@ -240,17 +252,21 @@ function start(bot, ctx, st, visit, c, hooks, tower) {
       started = true
       if (bot.pathfinder.isMoving()) return
     }
-    if (Date.now() - since > 90000 || stepGen(ctx) !== gen || bot.time?.timeOfDay >= 12000) down = true
+    if (Date.now() - since > budget || stepGen(ctx) !== gen || bot.time?.timeOfDay >= 12000) down = true
     const p = base.offset(0, owned.length, 0)
     if (bot.pathfinder.isMoving() || !landed(bot, p)) return finish('displaced')
-    const rising = !down && owned.length < height
+    const rising = !down && !descending && owned.length < height
     const target = targets.filter(q => bot.blockAt(q)?.name === expected(q) &&
       (!tower || rising || visible(bot, bot.entity.position, q, faceOf(base, q))))
       .sort((a, b) => Math.abs(a.y - p.y - 1) - Math.abs(b.y - p.y - 1))[0]
-    if (!target) down = true
-    if (down && !owned.length) return finish('ground')
-    const placing = rising && !down
-    const cleaning = down
+    // At a tall tower a clear view runs out long before the queue.
+    // Lower one step and look again. A release or failed action still
+    // descends directly without taking on more work.
+    if (!target && !tower) down = true
+    const cleaning = down || !target
+    if (cleaning) descending = true
+    if (cleaning && !owned.length) return finish('ground')
+    const placing = rising && !cleaning
     const actionGen = stepGen(ctx)
     hooks.flight(placing ? 'placeInFlight' : 'digInFlight', async active => {
       const live = () => active() && current() && stepGen(ctx) === actionGen && !bot.pathfinder.isMoving()
@@ -268,4 +284,4 @@ function start(bot, ctx, st, visit, c, hooks, tower) {
   return true
 }
 
-module.exports = { start, startTower }
+module.exports = { start, startTower, MAX_TOWER_LIFT }

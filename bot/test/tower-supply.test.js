@@ -40,8 +40,8 @@ for (const mode of ['stocked', 'short', 'preempted']) test('tower supply ' + mod
   assert.equal(supplyTower(bot, ctx, 20), true)
   if (mode === 'preempted') ctx.stepGen = 1
   await new Promise(resolve => setImmediate(resolve))
-  assert.equal(dirt.count, mode === 'stocked' ? 16 : 1)
-  assert.equal(chest.count, mode === 'stocked' ? 3 : mode === 'short' ? 16 : 18)
+  assert.equal(dirt.count, mode === 'stocked' ? 17 : 1)
+  assert.equal(chest.count, mode === 'stocked' ? 2 : mode === 'short' ? 16 : 18)
   assert.equal(supplyTower(bot, ctx, 30), false)
 })
 
@@ -98,7 +98,7 @@ test('tower worker keeps lift dirt behind a full cobble stack', t => {
   const stockpile = require('../src/behaviours/stockpile')
   bot.inventory.items = () => [{ name: 'cobblestone', count: 64 }, { name: 'dirt', count: 3 }, { name: 'dirt', count: 16 }]
   const bank = () => stockpile.depositPlan(bot, ctx).filter(i => i.name === 'dirt').reduce((n, i) => n + i.count, 0)
-  assert.equal(bank(), 3)
+  assert.equal(bank(), 0)
   ctx.castle.upkeepOwed = false
   assert.equal(bank(), 19)
 })
@@ -147,7 +147,7 @@ test('a fresh castle shift can draw peer dirt without a prior food or banking pr
   bot.entity.position = new Vec3(17, 65, -2)
   assert.equal(supplyTower(bot, ctx, 20), true)
   await new Promise(resolve => setImmediate(resolve))
-  assert.equal(dirt.count, 16)
+  assert.equal(dirt.count, 17)
 })
 
 for (const why of ['tower-cleanup', 'step-done']) test('tower departure defers the route for the shelter to work handoff ' + why, t => {
@@ -176,4 +176,16 @@ test('the tower supply handoff cannot hold shelter or steal a goal', t => {
   assert.equal(supplyTower(bot, ctx, 20), true)
   assert.equal(supplyTower(bot, ctx, 1020), false)
   assert.equal(bot.pathfinder.goal, null)
+})
+
+test('the lead takes enough for a tall pass while the other worker is away', async t => {
+  const { ctx, bot, chest, dirt } = setup(t)
+  fleet.memberIndex.mock.mockImplementation(() => 0)
+  t.mock.method(require('../src/memory'), 'towerRelief', () => false)
+  chest.count = 43
+  bot.entity.position = new Vec3(17, 65, -2)
+  assert.equal(supplyTower(bot, ctx, 10), true)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(dirt.count, 42)
+  assert.equal(chest.count, 2)
 })
