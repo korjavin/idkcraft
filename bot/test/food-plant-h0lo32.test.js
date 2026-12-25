@@ -269,3 +269,22 @@ it('takes the last wheat for bread within reach before walking to a distant carr
   assert.equal(farm.mealCrop(bot, { step: 'foodRecovery' }).x, 1)
   assert.equal(farm.mealCrop(bot, { step: 'foodRecovery', foodBreadRetryAt: Date.now() + 5000 }).x, 85)
 })
+
+it('a starving swimmer changes plots immediately after a failed route and backs off after the last plot', () => {
+  const bot = mkBot()
+  bot.food = 3
+  bot.entity.position.y = 54
+  bot.registry.blocksByName.carrots = { id: 9 }
+  blocks = [24, 25, 85].map(x => ({ name: 'carrots', position: new Vec3(x, 65, 1), getProperties: () => ({ age: 7 }) }))
+  const ctx = { step: 'foodRecovery', work: true }
+  let goal
+  bot.pathfinder.setGoal = g => { goal = g }
+  fr.run(bot, ctx)
+  assert.equal(goal?.x, 24)
+  fr.failed(ctx)
+  assert.ok(fr.available(bot, ctx, facts))
+  fr.run(bot, ctx)
+  assert.equal(goal?.x, 85)
+  fr.failed(ctx)
+  assert.ok(ctx.foodRecoveryRetryAt > Date.now())
+})

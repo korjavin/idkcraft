@@ -206,7 +206,7 @@ function nearestCell(bot, ctx, names, radius, { forDig = false, ripe = false, ok
   for (const p of found) {
     if (!p || typeof p.x !== 'number') continue
     const x = Math.floor(p.x), y = Math.floor(p.y), z = Math.floor(p.z)
-    if (Math.abs(y - bp.y) > (meal ? 8 : 6)) continue
+    if (Math.abs(y - bp.y) > (meal ? 16 : 6)) continue
     const k = `${x},${y},${z}`
     const struck = struckSet(ctx)
     if (struck && struck.has(k)) continue
