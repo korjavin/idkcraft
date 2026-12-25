@@ -84,3 +84,29 @@ it('a parked fleet peer cannot hold the door open indefinitely', () => {
   for (let i = 0; i < 10; i++) home.stay(a.bot, a.ctx)
   assert.equal(isOpen(), false)
 })
+
+it('a wedged castle return targets solid floor past an open shaft and waits for landing', () => {
+  const { b: { bot, ctx } } = house()
+  ctx.castle.fleetProject = 21
+  const { inside, door } = residence.of(ctx.home).entrance(ctx.home)
+  const landing = inside.plus(inside.minus(door))
+  const read = bot.blockAt
+  bot.blockAt = p => p.equals(landing.offset(0, -1, 0))
+    ? { name: 'deepslate_tiles', boundingBox: 'block', stateId: 1 } : read(p)
+  bot.pathfinder.movements = { canDig: true }
+  bot.pathfinder.setGoal = goal => { bot.pathfinder.goal = goal }
+  home.gohome(bot, ctx)
+  ctx.gohome.legUnsticks = 2
+  home.gohome(bot, ctx)
+  const g = bot.pathfinder.goal
+  assert.ok(g.isEnd(landing))
+  assert.ok(!g.isEnd(inside))
+  assert.equal(bot.pathfinder.movements.canDig, false)
+  bot.entity.position = inside.offset(0.5, 0, 0.5)
+  home.gohome(bot, ctx)
+  assert.equal(ctx.gohome.phase, 'enter')
+  bot.entity.onGround = true
+  bot.entity.position = landing.offset(0.5, 0, 0.5)
+  home.gohome(bot, ctx)
+  assert.equal(ctx.gohome.enterPath, false)
+})

@@ -2,6 +2,7 @@
 
 const Vec3 = require('vec3')
 const { goals } = require('mineflayer-pathfinder')
+const { terrain } = require('../temporary-egress')
 const castleData = require('../castle')
 const { HOSTILE_NAMES } = require('../perception')
 const { carryOrderStamp, stepDone, stepFailed, stepGen } = require('../step') // oqul.11: was a deferred task.js require
@@ -833,8 +834,19 @@ function gohomeTick(bot, ctx, target, state) {
     }
     if (st.enterPath) {
       // No-dig on every (re)issue: the walk borrow is phase-scoped (player builds).
-      try { body.claimBody(bot, ctx, (ctx.body && ctx.body.owner) || 'work', { walk: true }) } catch (_) { /* lease best-effort */ }
-      if (!walkTo(bot, ctx, st, 'gohome-enter', new goals.GoalBlock(inn.x, inn.y, inn.z), () => isInside(bot, home))) return
+      // An air gap just inside a fleet door is not a stance. Let the
+      // pathfinder choose a route to the next supported cell, never drive
+      // the manual leg back toward the hole while crossing it.
+      let target = inn
+      if (home.kind === 'castle' && ctx.castle?.fleetProject && process.env.BOT_BODY === 'baritone' &&
+          terrain.air(terrain.at(bot, inn.offset(0, -1, 0)))) {
+        const beyond = inn.plus(inn.minus(door))
+        if (terrain.stance(bot, beyond)) target = beyond
+      }
+      body.claimBody(bot, ctx, ctx.body?.owner || 'work', { walk: true, noEditWalk: target !== inn })
+      const key = target === inn ? 'gohome-enter' : 'gohome-enter-landing'
+      const arrived = () => isInside(bot, home) && (target === inn || terrain.same(terrain.feet(bot), target) && bot.entity.onGround === true)
+      if (!walkTo(bot, ctx, st, key, new goals.GoalBlock(target.x, target.y, target.z), arrived)) return
       st.enterPath = false
       st.enterPathDone = true
       st.legIdx = 2
