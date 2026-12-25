@@ -106,6 +106,15 @@ function strike(ctx, e, why) {
   drop(ctx, e, 'retired')
 }
 
+// During lighthouse cleanup a distant cave scar can send the crew straight
+// back underground after retreat. Defer it without modifying the repair ledger.
+function minWorkY(bot, ctx) {
+  const { towerCleanup, orderOwnsStep } = require('../house-priority')
+  const grade = ctx.castle?.site?.y
+  if (!Number.isFinite(grade) || !towerCleanup(ctx) || orderOwnsStep(ctx, 'heal')) return -Infinity
+  return bot.entity.position.y < grade - REACH ? Infinity : grade - REACH
+}
+
 // Re-verified cells of the nearest fillable due group, bottom-up, each with a block.
 function plan(bot, ctx, h, cap) {
   h.need = new Set()
@@ -113,7 +122,8 @@ function plan(bot, ctx, h, cap) {
   // Cells a source trip fetched for stay due even once the trip ends inside LEFT_DIST of them.
   const due0 = scars.due(bot, ctx)
   const own = (ctx.scars || []).filter((e) => h.target && h.target.has(key3(e)) && !due0.includes(e))
-  const due = [...own, ...due0].filter((e) => (e.fails || 0) < MAX_FAILS)
+  const minY = minWorkY(bot, ctx)
+  const due = [...own, ...due0].filter((e) => e.y >= minY && (e.fails || 0) < MAX_FAILS)
   const seen = new Set()
   for (const c0 of due) {
     if (seen.has(c0)) continue
@@ -193,7 +203,8 @@ function fillChest(bot, ctx, names) {
   const cs = require('../cheststock')
   const d = ctx.healChestDistrust || {}
   const bp = bot && bot.entity && bot.entity.position
-  const near = (c) => !bp || Math.hypot(c.x - bp.x, c.y - bp.y, c.z - bp.z) <= scars.RANGE
+  const minY = minWorkY(bot, ctx)
+  const near = (c) => c.y >= minY && (!bp || Math.hypot(c.x - bp.x, c.y - bp.y, c.z - bp.z) <= scars.RANGE)
   const home = ctx.home && ctx.home.chest
   const hl = ctx.chestLast && ctx.chestLast.home
   if (home && hl && d[key3(home)] !== hl.at && near(home) && cs.homeStockOf(ctx, names) > 0) return { x: home.x, y: home.y, z: home.z, at: hl.at, contents: cs.slotContents(ctx, 'home') }
@@ -256,6 +267,7 @@ function source(bot, ctx, h) {
     if (!h.src) return false
     h.target = new Set([...(h.target || []), ...h.wait])
   }
+  if ((h.src.c ? h.src.c.y : h.src.col.y - 2) < minWorkY(bot, ctx)) return false
   if (h.src.kind === 'chest') chestLeg(bot, ctx, h)
   else borrowLeg(bot, ctx, h)
   return true
@@ -302,6 +314,7 @@ function borrowColumn(bot, ctx, h) {
   if (typeof bot.dig !== 'function' || stock(bot, h).pool.stone < 2 || !roomForDirt(bot, ctx)) return null
   const f = bot.entity.position
   const fx = Math.floor(f.x); const fy = Math.floor(f.y); const fz = Math.floor(f.z)
+  const minY = minWorkY(bot, ctx)
   const offs = []
   for (let dx = -BORROW_R; dx <= BORROW_R; dx++) for (let dz = -BORROW_R; dz <= BORROW_R; dz++) offs.push([dx, dz])
   offs.sort((a, b) => Math.hypot(...a) - Math.hypot(...b))
@@ -313,7 +326,7 @@ function borrowColumn(bot, ctx, h) {
       if (!b || !up) break
       if (!isAir(b) && isAir(up)) { y = yy; break }
     }
-    if (y === null || (h.borrowSkip && h.borrowSkip.has(`${x},${y},${z}`))) continue
+    if (y === null || y - 2 < minY || (h.borrowSkip && h.borrowSkip.has(`${x},${y},${z}`))) continue
     if (columnOk(bot, ctx, x, y, z, 0)) return { x, y, z }
   }
   return null
@@ -511,7 +524,8 @@ function healWhy(facts, bot, ctx, now = Date.now()) {
   if (!facts || facts.time !== 'day') return 'heal: waiting for daylight'
   if (require('../vetoes').castleFirst(ctx, 'heal')) return 'heal: castle comes first'
   if (ctx.healHoldUntil && now < ctx.healHoldUntil) return 'heal: nothing fillable right now'
-  const due = scars.due(bot, ctx)
+  const minY = minWorkY(bot, ctx)
+  const due = scars.due(bot, ctx).filter(e => e.y >= minY)
   if (!due.length) return 'heal: no holes to fill'
   if (due.some(e => e.cause === 'escape' && e.name === 'farmland' &&
       ['dirt', 'grass_block'].includes(bot.blockAt(new Vec3(e.x, e.y, e.z))?.name)) &&
