@@ -149,3 +149,31 @@ test('a fresh castle shift can draw peer dirt without a prior food or banking pr
   await new Promise(resolve => setImmediate(resolve))
   assert.equal(dirt.count, 16)
 })
+
+test('tower departure defers the route for the shelter to work handoff', t => {
+  const { ctx, bot } = setup(t)
+  ctx.body.owner = 'shelter'
+  ctx.stepPick.why = 'tower-cleanup'
+  ctx.peerChestsAt = Date.now()
+  ctx.peerChests = ctx.chests
+  ctx.chests = []
+  assert.equal(supplyTower(bot, ctx, 10), true)
+  assert.equal(bot.pathfinder.goal, undefined)
+  ctx.body.owner = 'work'
+  assert.equal(supplyTower(bot, ctx, 1010), true)
+  assert.equal(bot.pathfinder.goal.x, 16)
+})
+
+test('the tower supply handoff cannot hold shelter or steal a goal', t => {
+  const { ctx, bot } = setup(t)
+  ctx.body.owner = 'shelter'
+  ctx.stepPick.why = 'tower-cleanup'
+  const other = { x: 99 }
+  bot.pathfinder.goal = other
+  assert.equal(supplyTower(bot, ctx, 10), false)
+  assert.equal(bot.pathfinder.goal, other)
+  bot.pathfinder.goal = null
+  assert.equal(supplyTower(bot, ctx, 20), true)
+  assert.equal(supplyTower(bot, ctx, 1020), false)
+  assert.equal(bot.pathfinder.goal, null)
+})

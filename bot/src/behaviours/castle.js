@@ -3954,7 +3954,14 @@ function supplyTower(bot, ctx, now) {
     const same = (p, c) => p?.x === c.x && p.y === c.y && p.z === c.z
     const chest = local.find(c => stocked(c) && !peers.some(p => same(p, c) && p.at > (c.at || 0))) ||
       peers.find(c => stocked(c) && !local.some(p => same(p, c) && p.at >= c.at))
-    if (!chest || !valid() || bot.currentWindow || bot.pathfinder.goal) return false
+    if (!chest || bot.currentWindow || bot.pathfinder.goal) return false
+    // On leaving home the shelter lease can outlast the goal switch by
+    // one tick. Starting the tower route now would bypass the chest.
+    if (ctx.body?.owner === 'shelter' && ctx.stepPick.why === 'tower-cleanup' && !ctx.stepPick.liftDeferred) {
+      ctx.stepPick.liftDeferred = true
+      return true
+    }
+    if (!valid()) return false
     trip = { chest, gen, until: now + 15000 }
     liftSupply.set(st, trip)
   }
