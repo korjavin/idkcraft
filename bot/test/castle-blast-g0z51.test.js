@@ -326,6 +326,23 @@ describe('castle blast ladder (g0z.51)', () => {
     assert.deepEqual([...ctx.castleFetchDry], ['blast_furnace'])
   })
 
+  it('retries blast when the recipe furnace lands between crafting ticks', async () => {
+    const items = [{ name: 'iron_ingot', count: 5 }, { name: 'smooth_stone', count: 3 },
+      { name: 'cobblestone', count: 8 + castleMod.reserveOf('stone') }]
+    const bot = castleBot({ items, chest: [] })
+    openBlast(bot)
+    const ctx = { castle: completeState() }
+    const calls = []
+    const craft = craftStub(items, calls)
+    fetch.deps.craftItem = (b, c, names, n) => {
+      const result = craft(b, c, names, n)
+      return names[0] === 'furnace' && result.done ? 'running' : result
+    }
+    await run(bot, ctx, () => ctx.stepStatus)
+    assert.equal(count(items, 'blast_furnace'), 1)
+    assert.equal(calls.filter(([names]) => names[0] === 'furnace').length, 1)
+  })
+
   it('recipe furnace craft fails: failed:castlefetch-craft-furnace', async () => {
     const RES = castleMod.reserveOf('stone')
     const items = [{ name: 'iron_ingot', count: 5 }, { name: 'smooth_stone', count: 3 }, { name: 'cobblestone', count: 8 + RES }, { name: 'coal', count: 3 }]
