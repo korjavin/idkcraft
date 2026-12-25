@@ -331,3 +331,20 @@ test('goal reached but the drop sits 2 blocks away: walks onto it again', () => 
   const g = bot.goals[1]
   assert.deepStrictEqual([g.x, g.y, g.z], [10, 63, 10])
 })
+
+test('V2 crop pickup stays above the farmland even with dirt below the drop', t => {
+  const { bot, ctx, drop, pack } = fullPack(t)
+  pack.pop()
+  drop(2, 'wheat', 2)
+  const item = bot.entities[2]
+  item.position = item.position.offset(0, -1 / 16, 0)
+  let above = 'air'
+  bot.blockAt = p => ({ name: p.y === 63 ? 'farmland' : p.y < 63 ? 'dirt' : above,
+    boundingBox: p.y < 64 || above !== 'air' ? 'block' : 'empty' })
+  assert.ok(loot.tick(bot, ctx, false))
+  assert.equal(bot.pathfinder.goal.y, 64)
+  assert.equal(item.position.y, 63.9375)
+  above = 'stone'
+  assert.equal(loot.tick(bot, ctx, false), false)
+  assert.equal(bot.pathfinder.goal, null)
+})

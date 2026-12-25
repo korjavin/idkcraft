@@ -138,7 +138,19 @@ function tick(bot, ctx, danger, defer) {
   const bp = bot.entity.position
   drops.sort((a, b) => a.position.distanceTo(bp) - b.position.distanceTo(bp))
   const d = drops[0].position
-  const x = Math.floor(d.x), y = Math.floor(d.y), z = Math.floor(d.z)
+  const x = Math.floor(d.x), z = Math.floor(d.z)
+  let y = Math.floor(d.y)
+  // Farmland is 15/16 high. A settled crop drop floors into the soil
+  // itself, which a digging walker can remove to reach its exact goal.
+  if (v2 && L.wait) {
+    const cell = d.floored()
+    const block = bot.blockAt(cell)
+    if (block?.name === 'farmland') {
+      if (bot.blockAt(cell.offset(0, 1, 0))?.boundingBox !== 'empty' ||
+          bot.blockAt(cell.offset(0, 2, 0))?.boundingBox !== 'empty') return releaseDig(bot, ctx)
+      y++
+    }
+  }
   const key = `loot:${x},${y},${z}`
   if (!v2) makeRoom(bot)
   // Same key but still out of pickup range after a "reached" (v2 Baritone stops
