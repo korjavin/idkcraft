@@ -75,7 +75,7 @@ function startTower(bot, ctx, st, visit, list, hooks) {
     }
   }
   for (const { base, cells } of [...groups.values()].sort((a, b) => b.cells.length - a.cells.length)) {
-    if (cells.length < 3) break
+    if (cells.length < 2) break
     if (plan.inFootprint(st, base) || !['grass_block', 'dirt', 'cobblestone', 'stone'].includes(bot.blockAt(base.minus(up))?.name)) continue
     if (plan.anyCastle(ctx, (other, own) => !own && plan.apronOf(other, base))) continue
     let height = Math.max(...cells.map(c => c.y)) - base.y - 4
@@ -96,7 +96,8 @@ function startTower(bot, ctx, st, visit, list, hooks) {
       const feet = base.offset(0.5, Math.min(height, c.y - base.y - 1), 0.5)
       if (visible(bot, feet, pos, faceOf(base, pos))) seen.push(c)
     }
-    if (seen.length >= 3 && start(bot, ctx, st, visit, seen[0], hooks, { base, height, targets })) return true
+    // Finish sparse pairs from a short dry lift. Keep the larger minimum for tall climbs.
+    if (seen.length >= (height <= 12 ? 2 : 3) && start(bot, ctx, st, visit, seen[0], hooks, { base, height, targets })) return true
   }
   return false
 }
