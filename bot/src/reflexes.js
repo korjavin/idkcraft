@@ -712,7 +712,8 @@ function fleeReflex(bot, ctx, state) {
     // Deep under the castle the extra guard radius can trap a returning
     // worker between tunnel walls. Keep normal defense and visible threats.
     const ground = ctx.castle.site.y
-    if (ctx.step === 'gohome' && dist > CREEPER_FLEE_RANGE && dist <= CASTLE_CREEPER_RANGE &&
+    const tunnelTrip = ctx.step === 'gohome' || ctx.step === 'explore' || ctx.step === 'foodRecovery'
+    if (tunnelTrip && dist > CREEPER_FLEE_RANGE && dist <= CASTLE_CREEPER_RANGE &&
         bp.y <= ground - CASTLE_CREEPER_RANGE && e.position.y <= ground - CASTLE_CREEPER_RANGE &&
         entityVisible(bot, e) === false) return true
     return hiddenFarmThreat(bot, ctx, e, dist) || sealedBelow(bot, e, dist) ||
