@@ -579,3 +579,19 @@ it('resumes a displaced farm walk without renewing its timeout', () => {
   now += 51000
   assert.equal(walk(), 'stuck')
 })
+
+it('allows one fresh field trip after a long interruption replaced the goal', () => {
+  const bot = mk()
+  bot.entity.position = new Vec3(285, 64, 0)
+  const pf = bot.pathfinder = { setGoal (goal) { this.goal = goal } }
+  const fb = {}
+  const walk = () => pen.walk(bot, fb, 'farm-field', SITE, 4)
+  assert.equal(walk(), true)
+  const field = pf.goal
+  for (const expected of [true, 'stuck']) {
+    pf.goal = { home: true }
+    now += 295000
+    assert.equal(walk(), expected)
+    if (expected === true) assert.deepEqual(pf.goal, field)
+  }
+})
