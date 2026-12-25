@@ -403,7 +403,7 @@ test('the early dusk warning defers the return only while starving', async t => 
   assert.equal((await goal.decide(bot, ctx)).action, 'gohome')
 })
 
-for (const mode of ['covered', 'visible', 'hurt', 'unfinished', 'outside']) {
+for (const mode of ['covered', 'visible', 'hurt', 'unfinished', 'outside', 'deep drowned', 'near drowned', 'visible drowned']) {
   test('lighthouse departure through the shelved residence: ' + mode, async t => {
     const { bot, ctx } = fenceWalk(t)
     ctx.castleShelf = ctx.castle
@@ -417,6 +417,14 @@ for (const mode of ['covered', 'visible', 'hurt', 'unfinished', 'outside']) {
     if (mode === 'hurt') ctx.lastHurtAt = Date.now()
     if (mode === 'unfinished') ctx.castleShelf.phase = 'build'
     if (mode === 'outside') bot.entity.position.x = 41
-    assert.equal((await goal.decide(bot, ctx)).action === 'gohome', mode !== 'covered')
+    if (mode.endsWith('drowned')) {
+      bot.entity.position = new Vec3(33.5, 63, 10.5)
+      bot.entities.a.position = new Vec3(31, 58, 15)
+      bot.entities.b.position = new Vec3(32, 59, -1)
+      bot.entities.c = { name: 'drowned', position: new Vec3(38, 54, 22) }
+      if (mode === 'near drowned') bot.entities.c.position = new Vec3(38, 58, 12)
+      if (mode === 'visible drowned') bot.world.raycast = (eye, dir) => dir.x > 0 ? null : floor
+    }
+    assert.equal((await goal.decide(bot, ctx)).action === 'gohome', mode !== 'covered' && mode !== 'deep drowned')
   })
 }
