@@ -743,6 +743,19 @@ test('a shore landing followed by immediate re-entry uses another exit', async t
   const other = bot.pathfinder.goal
   assert.ok(other instanceof goals.GoalBlock)
   assert.notDeepEqual([other.x, other.y, other.z], [bank.x, bank.y, bank.z])
+  // A second immediate re-entry must not send the worker back to the first bank.
+  bot.entity.position = new Vec3(other.x + 0.5, other.y, other.z + 0.5)
+  bot.entity.isInWater = false
+  tick()
+  await settle()
+  bot.entity.position = new Vec3(4.5, 62, 4.5)
+  bot.entity.isInWater = true
+  bot.pathfinder.setGoal(null)
+  tick()
+  await settle()
+  const third = bot.pathfinder.goal
+  assert.ok(third instanceof goals.GoalBlock)
+  for (const previous of [bank, other]) assert.notDeepEqual([third.x, third.y, third.z], [previous.x, previous.y, previous.z])
   assert.equal(dig.mock.callCount(), 0)
   assert.equal(place.mock.callCount(), 0)
 })
@@ -886,4 +899,21 @@ test('castle-rule departure at the residence door crosses the apron toward the s
   await settle()
   assert.ok(bot.pathfinder.goal instanceof goals.GoalNearXZ)
   assert.equal(dig.mock.callCount() + place.mock.callCount(), 0)
+})
+
+test('shore arrival preserves the elevated litter clock until actual progress', async t => {
+  const { bot, st, ctx, world } = await repairFixture(t)
+  const { d } = blueprint.siteDimensions(0, st.blueprintVersion)
+  const c = castle.litterCell(st, d, 6, 74, 10)
+  world.set('6,74,10', 'dirt')
+  ctx.castleUpkeep = c
+  const now = Date.now()
+  ctx.castleUpkeepWatch = { idx: c.idx, best: 10, since: now - 50000 }
+  assert.ok(castle.repairApproach(bot, ctx, st, c, now))
+  const bank = bot.pathfinder.goal
+  bot.entity.position = new Vec3(bank.x + 0.5, bank.y, bank.z + 0.5)
+  bot.entity.isInWater = false
+  assert.equal(castle.repairApproach(bot, ctx, st, c, now + 1000), false)
+  assert.equal(ctx.castleUpkeepWatch?.since, now - 50000)
+  assert.equal(castle.upkeepDone(bot, ctx, st, now + 1000, c), true)
 })
