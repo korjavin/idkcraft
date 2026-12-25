@@ -7130,14 +7130,26 @@ function repairApproach(bot, ctx, st, c, now) {
   const wet = bot.entity.isInWater || blockAtXYZ(bot, Math.floor(bp.x), Math.floor(bp.y), Math.floor(bp.z))?.name === 'water'
   if ((!distant || wet) && now < ctx.castleRepairYieldUntil) return true
   const failed = owns && ctx.lastPathStatus === 'noPath' && !pf.isMoving()
+  let exit = null
   // A failed XZ route can leave the crew swimming far below the site.
   // Keep normal crossings and dry apron retries, but try a local bank
   // before sending a stranded swimmer to another distant XZ goal.
   if (distant) {
     const site = ctx.fleetCastleWalk
-    const stranded = wet && failed && site?.goal === pf.goal && site.project === st && site.gen === stepGen(ctx) &&
+    const stranded = failed && site?.goal === pf.goal && site.project === st && site.gen === stepGen(ctx) &&
       pf.goal instanceof goals.GoalNearXZ
-    if (!stranded && !(walk?.shore && walk.project === st && walk.gen === stepGen(ctx))) return false
+    // A dry lip under the residence can still be a dead end. The outside
+    // landing is the same exact-height waypoint used by gohome.
+    if (stranded && !wet && !(now < ctx.castleRepairYieldUntil)) {
+      const residence = require('../residence')
+      const home = residence.nightHome(ctx, bp)
+      if (home?.kind === 'castle' && home.site) {
+        const { outside } = residence.CASTLE.entrance(home)
+        if (outside.y - bp.y >= 3 && Math.hypot(outside.x - bp.x, outside.z - bp.z) <= 16 &&
+            repairLanding(bot, outside) && !danger.clusterAt(ctx, outside, now)) exit = { to: outside }
+      }
+    }
+    if (!exit && !(stranded && wet) && !((walk?.shore || walk?.exit) && walk.project === st && walk.gen === stepGen(ctx))) return false
   }
   const target = 'target=' + [c.x, c.y, c.z].join(',')
   let failedWalk = null
@@ -7175,10 +7187,10 @@ function repairApproach(bot, ctx, st, c, now) {
       return true
     }
   }
-  if (distant && !wet) return false
+  if (distant && !wet && !exit) return false
   if (inReach(bot, c) || (c.lining && reachable(bot, c)) || moatTop(bot, st, c)) return false
   const fence = (c.kind === 'fence' || c.kind === 'gate') && openForPlace(bot, c) && findItem(bot, c.kind, ctx)
-  const entry = !wet && repairEntry(bot, ctx, st, bp, c, now)
+  const entry = exit || (!wet && repairEntry(bot, ctx, st, bp, c, now))
   if (!c.sweepStand && !entry && !wet && !fence && !c.lining && !c.crown && !(failed && ctx.castleGoalIdx === c.idx && upkeepKind(st, c))) return false
   // A dropped goal can be reissued every few seconds without ever reaching
   // its timeout. Keep the original deadline while still at the same spot.
@@ -7198,8 +7210,8 @@ function repairApproach(bot, ctx, st, c, now) {
   }
   const goal = new goals.GoalBlock(to.x, to.y, to.z)
   goal.tidyWalk = true
-  const attempt = retry && !failedWalk && prior.to.equals(to) ? prior : { project: st, gen: stepGen(ctx), idx: c.idx, to, spiral: !!c.sweepStand, entry: !!entry, shore: !!wet, second: !!failedWalk,
-    from: new Vec3(bp.x, bp.y, bp.z), until: now + (wet || entry ? 12000 : UPKEEP_STALL_MS) }
+  const attempt = retry && !failedWalk && prior.to.equals(to) ? prior : { project: st, gen: stepGen(ctx), idx: c.idx, to, spiral: !exit && !!c.sweepStand, entry: !!entry, exit: !!exit, shore: !!wet, second: !!failedWalk,
+    from: new Vec3(bp.x, bp.y, bp.z), until: now + (exit ? 60000 : wet || entry ? 12000 : UPKEEP_STALL_MS) }
   repairWalks.set(goal, attempt)
   body.claimBody(bot, ctx, ctx.body?.owner || 'work', { noEditWalk: true })
   ctx.castleGoal = goal

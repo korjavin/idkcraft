@@ -807,3 +807,54 @@ test('distant water without a verified bank preserves the bounded site fallback'
   for (let i = 0; i < 10 && bot.pathfinder.goal === site; i++) tick()
   assert.notEqual(bot.pathfinder.goal, site)
 })
+
+test('failed distant walk below the residence uses its dry outside landing then resumes the site', async t => {
+  const { bot, ctx, tick, noPath, movements, dig, place } = await repairFixture(t)
+  ctx.castleShelf = { phase: 'complete', site: { x: 0, y: 64, z: -49 }, rot: 0, blueprintVersion: 2 }
+  const residence = require('../src/residence')
+  const { outside } = residence.CASTLE.entrance(residence.castleHome(ctx.castleShelf))
+  bot.entity.position = outside.offset(4.5, -5, 0.5)
+  bot.entity.isInWater = false
+  tick()
+  await settle()
+  const site = bot.pathfinder.goal
+  assert.ok(site instanceof goals.GoalNearXZ)
+  noPath()
+  tick()
+  await settle()
+  const exit = bot.pathfinder.goal
+  assert.ok(exit instanceof goals.GoalBlock)
+  assert.deepEqual([exit.x, exit.y, exit.z], [outside.x, outside.y, outside.z])
+  assert.equal(movements.strictNoBreak, true)
+  tick()
+  assert.equal(bot.pathfinder.goal, exit)
+  bot.entity.position = outside.offset(0.5, 0, 0.5)
+  tick()
+  await settle()
+  assert.ok(bot.pathfinder.goal instanceof goals.GoalNearXZ)
+  assert.equal(dig.mock.callCount() + place.mock.callCount(), 0)
+})
+
+test('failed residence exit keeps the repair intact and lets the site retry without another detour', async t => {
+  const { bot, ctx, tick, noPath, st } = await repairFixture(t)
+  ctx.castleShelf = { phase: 'complete', site: { x: 0, y: 64, z: -49 }, rot: 0, blueprintVersion: 2 }
+  bot.entity.position = new Vec3(19.5, 59, -43.5)
+  bot.entity.isInWater = false
+  tick()
+  await settle()
+  noPath()
+  tick()
+  await settle()
+  assert.ok(bot.pathfinder.goal instanceof goals.GoalBlock)
+  noPath()
+  tick()
+  assert.ok(ctx.castleRepairYieldUntil > Date.now())
+  tick()
+  await settle()
+  const retry = bot.pathfinder.goal
+  assert.ok(retry instanceof goals.GoalNearXZ)
+  noPath()
+  tick()
+  assert.equal(bot.pathfinder.goal, retry)
+  assert.deepEqual(st.blocked, {})
+})
