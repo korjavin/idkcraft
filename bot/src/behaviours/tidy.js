@@ -12,6 +12,7 @@ const { goals } = require('mineflayer-pathfinder')
 const { Vec3 } = require('vec3')
 const litter = require('../litter')
 const castle = require('../castle')
+const { towerCleanup, orderOwnsStep } = require('../house-priority')
 const { protectedFloor } = require('../flat-surfaces')
 const { stepDone, stepGen } = require('../step')
 const { issueGoal, clearGoal, denyReason } = require('./util')
@@ -47,7 +48,8 @@ function drop(ctx, e, why) {
 function deferTowerWalk(bot, ctx, e) {
   if (process.env.BOT_BODY !== 'baritone') return false
   // Access receipts can outlive the tower in active castle memory.
-  if (e.reason !== 'lighthouse-access' && !castle.anyCastle(ctx, c =>
+  const deep = e.y < ctx.castle?.site?.y - REACH && towerCleanup(ctx) && !orderOwnsStep(ctx, 'tidy')
+  if (!deep && e.reason !== 'lighthouse-access' && !castle.anyCastle(ctx, c =>
     c.fleetProject && c.phase === 'complete' && castle.isLighthouse(c.blueprintVersion) &&
     e.y >= c.site.y + 2 && castle.apronOf(c, e))) return false
   const p = new Vec3(e.x, e.y, e.z)
