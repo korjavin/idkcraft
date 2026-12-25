@@ -3907,6 +3907,66 @@ function upkeepStats(bot, ctx, st, now = Date.now()) {
   return { clutter: list.length, workable, retired, backoff }
 }
 
+// A solo sweeper can leave home with plenty of stone but no lift dirt.
+// Try one known, same-grade store on departure. Never quarry for a lift.
+const liftSupply = new WeakMap()
+function supplyTower(bot, ctx, now) {
+  const st = ctx.castle
+  if (!st?.fleetProject || ctx.stepPick?.source !== 'castle-rule' ||
+      !require('../house-priority').towerCleanup(ctx) || !bot.supportsGuardedDig) return false
+  let trip = liftSupply.get(st)
+  if (trip?.busy || trip?.retry > now) return !!trip.busy
+  if (trip?.retry) trip = null
+  const p = bot.entity.position
+  const gen = stepGen(ctx)
+  const target = SHELTER_RESERVE + 8
+  const valid = () => require('./packroom').ordinaryStorageWork(ctx) && ctx.body?.owner === 'work' && !ctx.retreat && !ctx.breath &&
+    !ctx.castleCarry && !ctx.castlePickup && bot.health >= 16 && bot.food >= 14 &&
+    bot.time?.timeOfDay < 9000 && !bot.entity.isInWater && stepGen(ctx) === gen && fleetWorking(bot, ctx, st) &&
+    (fleetCastle.memberIndex(bot) === 2 || memory.towerRelief(bot))
+  const release = () => {
+    if (trip.goal && bot.pathfinder.goal === trip.goal) bot.pathfinder.setGoal(null)
+    trip.retry = now + 300000
+  }
+  if (dirtOnHand(bot) >= target || Math.abs(p.y - st.site.y) > 1 ||
+      (trip && (trip.gen !== gen || now >= trip.until || !valid()))) {
+    if (trip) release()
+    return false
+  }
+  if (!trip) {
+    if (!bot.entity.onGround || !bot.inventory.emptySlotCount?.()) return false
+    const chest = (ctx.chests || []).find(c => c?.contents?.dirt >= target - dirtOnHand(bot) + 2 &&
+      c.y === st.site.y && Math.hypot(c.x - p.x, c.z - p.z) <= 14 &&
+      nameAt(bot, c) === 'chest')
+    if (!chest || !valid() || bot.currentWindow || bot.pathfinder.goal) return false
+    trip = { chest, gen, until: now + 15000 }
+    liftSupply.set(st, trip)
+  }
+  const c = trip.chest
+  if (nameAt(bot, c) !== 'chest') { release(); return false }
+  if (Math.hypot(c.x + 0.5 - p.x, c.y + 0.5 - p.y, c.z + 0.5 - p.z) > 4) {
+    if (!trip.goal) {
+      trip.goal = new goals.GoalNear(c.x, c.y, c.z, 2)
+      ctx.lastGoalKey = ''
+      bot.pathfinder.setGoal(trip.goal)
+      console.log(`castle lift supply walk=${c.x},${c.y},${c.z}`)
+    }
+    return true
+  }
+  release()
+  trip.busy = true
+  require('./packroom').withChest(bot, ctx, async win => {
+    const stacks = win.containerItems().filter(i => i.name === 'dirt')
+    const stack = stacks[0]
+    const before = dirtOnHand(bot)
+    const n = target - before
+    if (!stack || n <= 0 || stacks.reduce((sum, i) => sum + i.count, 0) < n + 2 || !valid()) return
+    await win.withdraw(stack.type, stack.metadata, n)
+    console.log(`castle lift supply dirt=${dirtOnHand(bot) - before} wanted=${n}`)
+  }, c, valid, valid).finally(() => { trip.busy = false })
+  return true
+}
+
 const exteriorVisits = new WeakMap()
 
 function exteriorReady(bot, ctx, st, now) {
@@ -7435,6 +7495,7 @@ function castle(bot, ctx, _target, _state, measure = readUntimed) {
   if (st.announce) arrive(bot, st)
   if (ctx.castlePickup && pickup(bot, ctx)) return
   if (ctx.castleCarry && stow(bot, ctx, st, now)) return
+  if (supplyTower(bot, ctx, now)) return
   if (st.phase === 'prep') {
     let list = measure('prep_targets', () => prepTargets(bot, ctx, st, now))
     const readChoice = () => measure('fleet_prep_choice', () => fleetPrepChoice(bot, ctx, st, list, now, measure))
@@ -7811,3 +7872,5 @@ module.exports.litterRate = litterRate
 module.exports.upkeepLog = upkeepLog
 
 module.exports.supplyDeparture = supplyDeparture
+
+module.exports.supplyTower = supplyTower
