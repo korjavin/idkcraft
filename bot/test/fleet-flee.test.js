@@ -226,3 +226,24 @@ test('repeated hidden outer guard crossings yield to work, with close and visibl
   threat.position = p.offset(8, 0, 0)
   assert.ok(fleeReflex(bot, ctx))
 })
+
+test('deep fleet return releases a hidden tunnel guard but keeps ordinary and visible threats', t => {
+  const { bot, ctx, threat } = course(t)
+  ctx.castle.phase = 'complete'
+  ctx.step = 'gohome'
+  const p = bot.entity.position = bot.entity.position.offset(0, -18, 0)
+  threat.position = p.offset(6.1, 0, 0)
+  bot.world = { raycast: () => null }
+  assert.ok(fleeReflex(bot, ctx))
+  bot.world.raycast = () => ({})
+  assert.equal(fleeReflex(bot, ctx), false)
+  assert.equal(ctx.fleetFlee, null)
+  const other = { ...threat, id: 34, position: p.offset(8, 0, 0) }
+  bot.entities[34] = other
+  bot.world.raycast = (_, dir, len) => len < 7 ? {} : null
+  assert.ok(fleeReflex(bot, ctx, { _snap: true, _creeper: threat }))
+  assert.equal(ctx.fleetFlee.key, 'flee:34')
+  bot.world.raycast = () => ({})
+  threat.position = p.offset(6, 0, 0)
+  assert.ok(fleeReflex(bot, ctx))
+})
