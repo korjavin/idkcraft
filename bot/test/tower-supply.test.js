@@ -92,3 +92,32 @@ for (const descended of [false, true]) test('tower handback after one retry, des
   assert.equal(menuFact(bot, ctx, ctx.castleRepairYieldUntil + 1), descended ? 'clear' : 'done')
   assert.equal(ctx.castleHandBack, descended ? undefined : true)
 })
+
+test('tower worker keeps lift dirt behind a full cobble stack', t => {
+  const { ctx, bot } = setup(t)
+  const stockpile = require('../src/behaviours/stockpile')
+  bot.inventory.items = () => [{ name: 'cobblestone', count: 64 }, { name: 'dirt', count: 3 }, { name: 'dirt', count: 16 }]
+  const bank = () => stockpile.depositPlan(bot, ctx).filter(i => i.name === 'dirt').reduce((n, i) => n + i.count, 0)
+  assert.equal(bank(), 3)
+  ctx.castle.upkeepOwed = false
+  assert.equal(bank(), 19)
+})
+
+test('tower supply checks peer stock unless a newer local read rules it out', t => {
+  const { ctx, bot } = setup(t)
+  ctx.peerChestsAt = Date.now()
+  ctx.peerChests = [{ ...ctx.chests[0], at: ctx.peerChestsAt - 1000 }]
+  ctx.chests = [{ ...ctx.chests[0], contents: {}, at: ctx.peerChestsAt }]
+  assert.equal(supplyTower(bot, ctx, 10), false)
+  ctx.chests[0].at -= 2000
+  assert.equal(supplyTower(bot, ctx, 20), true)
+  assert.equal(bot.pathfinder.goal.x, 16)
+})
+
+test('tower supply skips a local stock report after a peer found the chest empty', t => {
+  const { ctx, bot } = setup(t)
+  ctx.peerChestsAt = Date.now()
+  ctx.chests[0].at = ctx.peerChestsAt - 1000
+  ctx.peerChests = [{ ...ctx.chests[0], contents: {}, at: ctx.peerChestsAt }]
+  assert.equal(supplyTower(bot, ctx, 10), false)
+})
