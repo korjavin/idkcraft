@@ -537,6 +537,29 @@ function run(bot, ctx) {
     const { wants, drawWants, chestAllowed, chestSeen, freshStock, skippedDanger } = chestState(ctx, r.chest.want, bot)
     Object.assign(r.chest, { wants, drawWants, chestAllowed, chestSeen, freshStock, skippedDanger })
     ctx.foodRecoveryChestSeen = chestSeen
+    // A full bridge pack refuses even a one-item withdrawal. Two singletons
+    // leave room for both the 2x2 result and a meal, without a drop or deposit.
+    if (r.chest.phase === 'chestfetch' && !r.roomTried && bot.health < 6 && process.env.BOT_BODY === 'baritone' &&
+        !bot.currentWindow && !ctx.gearInFlight && !ctx.furnaceInFlight &&
+        bot.inventory?.emptySlotCount?.() === 0 && countOf(bot, 'coal') === 1 && countOf(bot, 'stick') === 1 &&
+        noMeal(bot, ctx) && bring.pickChest(bot, ctx, r.chest)) {
+      r.roomTried = true
+      const items = bot.registry.itemsByName
+      const recipe = bot.recipesFor(items.torch.id, null, 1, null)
+        .find(rec => rec.delta.some(d => d.id === items.coal.id && d.count === -1))
+      if (recipe) {
+        const flight = ctx.foodRecoveryFlight = { owner: r, at: Date.now() }
+        const canCraft = (_, started) => valid() && !bot.currentWindow && ctx.foodRecoveryFlight === flight &&
+          (started || (countOf(bot, 'coal') === 1 && countOf(bot, 'stick') === 1))
+        flight.craft = bot.craft(recipe, 1, null, { canCraft })
+          .catch(() => console.log('food recovery make-room craft failed'))
+          .finally(() => {
+            if (ctx.foodRecoveryFlight === flight) ctx.foodRecoveryFlight = null
+            console.log(`food recovery make-room free=${bot.inventory.emptySlotCount()}`)
+          })
+        return
+      }
+    }
     const flight = { owner: r, at: Date.now() }
     ctx.foodRecoveryFlight = flight
     bring.chestFetch(bot, ctx, r.chest, bp, valid, () => {
