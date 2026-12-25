@@ -1952,6 +1952,7 @@
       "src/behaviours/forage.js",
       "src/behaviours/gather.js",
       "src/behaviours/reforest.js",
+      "src/behaviours/rest.js",
       "src/behaviours/unstick.js",
       "src/castle-quarry.js",
       "src/cluster-egress.js",
