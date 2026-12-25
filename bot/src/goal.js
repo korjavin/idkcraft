@@ -3743,6 +3743,11 @@ function applyChoice(bot, ctx, facts, choice, prev, finished, why, text) {
   // without re-stamping, and must not inherit the age/source.
   const oldPick = ctx.stepPick
   ctx.stepPick = { step: choice.step, source: choice.source, fsm: choice.fsm, why, at: Date.now() }
+  // A tower departure can be the first work after spawn. Prime the shared
+  // stock view before supplyTower checks it, even without a food probe.
+  if (choice.step === 'castle' && choice.source === 'castle-rule' && towerCleanup(ctx)) {
+    stockpileMod.refreshPeerChests(bot, ctx)
+  }
   if (choice.recovery) ctx.stepPick.recovery = choice.recovery
   if (process.env.BOT_BODY === 'baritone' && workBlock(choice.step)) {
     const sameRun = !finished && oldPick?.step === choice.step && oldPick.workUntil

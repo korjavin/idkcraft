@@ -129,3 +129,23 @@ test('tower supply ignores expired peer sightings', t => {
   ctx.chests = []
   assert.equal(supplyTower(bot, ctx, 10), false)
 })
+
+test('a fresh castle shift can draw peer dirt without a prior food or banking probe', async t => {
+  const { ctx, bot, dirt } = setup(t)
+  const stockpile = require('../src/behaviours/stockpile')
+  const peer = { ...ctx.chests[0], contents: { dirt: 41 }, at: Date.now() - 60000 }
+  ctx.chests = [{ x: 16, y: 65, z: -2 }]
+  t.mock.method(stockpile, 'refreshPeerChests', () => {
+    ctx.peerChestsAt = Date.now()
+    ctx.peerChests = [peer]
+    return ctx.peerChests
+  })
+  const choice = { step: 'castle', source: 'castle-rule', fsm: 'castle' }
+  require('../src/goal')._applyChoice(bot, ctx, {}, choice, 'gohome', true, 'tower-cleanup', '')
+  assert.equal(supplyTower(bot, ctx, 10), true)
+  assert.equal(bot.pathfinder.goal.x, 16)
+  bot.entity.position = new Vec3(17, 65, -2)
+  assert.equal(supplyTower(bot, ctx, 20), true)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(dirt.count, 16)
+})
