@@ -1,5 +1,6 @@
 'use strict'
 
+const { coveredCarpetZombie } = require('./farm-order')
 const worker = require('./worker')
 
 const HOSTILE_NAMES = new Set([
@@ -234,6 +235,7 @@ function buildState(bot, target, lastTargetPos, fightGivenUpId = null, spent = n
     if (NO_CHASE.has(name) || entity.isValid === false || (spent != null && entity.id === spent)) continue
     const dPlayer = playerPos ? entity.position.distanceTo(playerPos) : Infinity
     if (!(d <= FIGHT_RANGE_BOT) && !(typeof dPlayer === 'number' && dPlayer <= FIGHT_RANGE_PLAYER)) continue
+    if (!playerPos && coveredCarpetZombie(bot, bot._tickerCtx, entity, d)) continue
     if (hostileDistance === null || d < hostileDistance) {
       hostile = entity
       hostileDistance = d

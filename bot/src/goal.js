@@ -13,7 +13,7 @@
 // fallback and disagreement reference, exactly like hybridBrain.
 
 const { countItems, wornItems, HOSTILE_NAMES } = require('./perception')
-const { orderedFarmPending, hiddenFarmThreat, coveredDayThreat } = require('./farm-order')
+const { orderedFarmPending, hiddenFarmThreat, coveredCarpetZombie, coveredDayThreat } = require('./farm-order')
 const Vec3 = require('vec3')
 const buildMod = require('./behaviours/build')
 const forageMod = require('./behaviours/forage')
@@ -808,6 +808,7 @@ function threatNear(bot, range = 10, count = 1, farmCtx = null) {
       let d = null
       try { d = bp.distanceTo(e.position) } catch (_) { continue }
       if (!(typeof d === 'number' && d <= range)) continue
+      if (coveredCarpetZombie(bot, farmCtx, e, d)) continue
       // Keep the original threshold for mixed groups, even if a visible
       // attacker comes after several underground mobs in entity order.
       if (allHidden && !hiddenFarmThreat(bot, farmCtx, e, d) && !coveredCastleThreat(bot, farmCtx, e, d)) allHidden = false
@@ -4427,7 +4428,7 @@ async function decide(bot, ctx, timing) {
   // a room walk in the middle of construction or an explicit task.
   if (process.env.BOT_BODY === 'baritone' && facts.time === 'day' && !order && !explicitPlan &&
       !ownerBuild && !needsFood(facts) && !ctx.taskPlanStep && !ctx.llmOrder && !(ctx.farm?.replantUntil > now) &&
-      !threatNear(bot, inspection || activeCarpet(ctx, facts) ? 5 : 10)) {
+      !threatNear(bot, inspection || activeCarpet(ctx, facts) ? 5 : 10, 1, activeCarpet(ctx, facts) ? ctx : null)) {
     // An underway inspection needs the same warning band as the outbound
     // walk. Otherwise unrelated chores can reclaim it before arrival.
     if (inspection && require('./behaviours/farmbuild').flockReady(bot, ctx) && MENU.farmbuild.feasible(facts, bot, ctx)) {

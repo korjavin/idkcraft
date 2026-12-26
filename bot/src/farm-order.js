@@ -18,11 +18,18 @@ function hiddenFarmThreat(bot, ctx, entity, distance) {
   return !!ctx?.castle?.fleetProject && orderedFarmPending(ctx) && coveredDayThreat(bot, ctx, entity, distance)
 }
 
+// A zombie under the pasture route repeatedly took the carpet crew off
+// course. Keep melee, recent damage and unverified cover actionable.
+function coveredCarpetZombie(bot, ctx, entity, distance) {
+  return ctx?.step === 'carpet' && entity.name === 'zombie' && bot.health >= 16 &&
+    !require('./step').isFinished(ctx.stepStatus) && coveredDayThreat(bot, ctx, entity, distance, 3)
+}
+
 // Farm and delivery orders can continue above a covered cave. The bridge
 // uses synchronous prismarine-world raycasts: null, an unreadable block
 // or a partial shape is not proof of cover.
-function coveredDayThreat(bot, ctx, entity, distance) {
-  if (!(distance > 6 && distance <= 16) || process.env.BOT_BODY !== 'baritone' ||
+function coveredDayThreat(bot, ctx, entity, distance, minimum = 6) {
+  if (!(distance > minimum && distance <= 16) || process.env.BOT_BODY !== 'baritone' ||
       !ctx.work || ctx.paused || ctx.castle?.phase !== 'complete' || ctx.castle.parked || bot.entity?.onGround !== true ||
       !Number.isFinite(bot.health) || bot.health < 12 || Date.now() - ctx.lastHurtAt < 5000 ||
       require('./site').timeWord(bot) !== 'day') return false
@@ -49,4 +56,4 @@ function stopDeferredFarmBuilder(bot, ctx) {
   return !!flight?.stopping
 }
 
-module.exports = { farmDeferred, orderedFarmPending, hiddenFarmThreat, coveredDayThreat, stopDeferredFarmBuilder }
+module.exports = { farmDeferred, orderedFarmPending, hiddenFarmThreat, coveredCarpetZombie, coveredDayThreat, stopDeferredFarmBuilder }

@@ -472,3 +472,24 @@ for (const step of ['farmbuild', 'carpet']) for (const mode of ['approach', 'con
     assert.equal(action, ['approach', 'construction', 'upkeep'].includes(mode) ? step : 'gohome')
   })
 }
+
+test('healthy carpet trip passes a covered zombie but keeps surface defense', t => {
+  const { bot, ctx, floor } = farmDay(t)
+  const { buildState } = require('../src/perception')
+  ctx.step = 'carpet'
+  delete ctx.farmBuild
+  bot._tickerCtx = ctx
+  const buried = { id: 2, name: 'zombie', position: bot.entity.position.offset(0, -3, 3) }
+  bot.entities = { buried }
+  bot.world.raycast = () => floor
+  const target = () => buildState(bot).hostile
+  assert.equal(target(), null)
+  const surface = { id: 3, name: 'zombie', position: bot.entity.position.offset(5, 0, 0) }
+  bot.entities.surface = surface
+  assert.equal(target(), surface)
+  ctx.lastHurtAt = Date.now()
+  assert.equal(target(), buried)
+  delete ctx.lastHurtAt
+  bot.world.raycast = () => null
+  assert.equal(target(), buried)
+})
