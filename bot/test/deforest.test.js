@@ -1893,3 +1893,46 @@ test('tidy releases the body on an orphaned support without digging its last foo
   assert.equal(bot.blockAt(p).name, 'dirt')
   assert.equal(walks.length, 0)
 })
+
+for (const blocked of [false, true]) test('tidy pillar sweep shares a canopy wait and bounds unreachable stacks, blocked=' + blocked, () => {
+  const { bot, blocks, place } = fixture()
+  blocks.clear()
+  bot.game = { dimension: 'overworld' }
+  const pos = new Vec3(3, 74, 0)
+  const area = { minX: -8, maxX: 8, minZ: -8, maxZ: 8, minY: 64, maxY: 128, dimension: 'overworld' }
+  const job = deforest.prepare(bot, bot.entity.position, 8, false, {
+    targets: [{ pos, kind: 'column', name: 'dirt' }], area, afterCuts() {},
+  })
+  const ctx = { deforest: job }
+  job.finishing = true
+  job.logs = []
+  job.debris.push({ pos, name: 'dirt' })
+  const drop = (x, y) => ({ id: x, position: new Vec3(x, y, 0), getDroppedItem: () => ({ name: 'dirt' }) })
+  bot.entities = [drop(5, 72), drop(4, 72), drop(3, 70), drop(2, 64)]
+  for (const e of bot.entities.slice(0, 2)) place(e.position.offset(0, -1, 0), 'oak_leaves')
+  const walks = []
+  bot.pathfinder.setGoal = function (goal) {
+    this.goal = goal
+    if (goal) walks.push([goal.x, goal.y])
+  }
+  if (blocked) bot.entities.push(drop(6, 64), drop(1, 64))
+  deforest.tick(bot, ctx, 1000)
+  if (blocked) {
+    ctx.lastPathStatus = 'noPath'
+    for (let i = 2; i <= 11; i++) deforest.tick(bot, ctx, i * 1000)
+    assert.equal(walks[0][0], 1)
+    assert.ok(walks.every(([, y]) => y === 64))
+    assert.equal(job.uncollected, 6)
+  } else {
+    bot.entities.pop()
+    deforest.tick(bot, ctx, 2000)
+    assert.equal(job.decayUntil, 7000)
+    bot.entities[2].position.y = 64
+    deforest.tick(bot, ctx, 3000)
+    assert.deepEqual(walks, [[2, 64], [3, 64]])
+    bot.entities.pop()
+    deforest.tick(bot, ctx, 7000)
+    assert.equal(job.uncollected, 2)
+  }
+  assert.equal(ctx.deforest, null)
+})
