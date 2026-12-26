@@ -443,3 +443,65 @@ test('a detached stepped cherry loses its bare end before the two leafy turns', 
     put(p, 'air')
   }
 })
+
+test('suspended oak in a cherry canopy needs an indirect oak witness and a clear air gap', () => {
+  const { put, survey, safe } = world()
+  put(log, 'air')
+  put(leaf, 'air')
+  const base = new Vec3(0, 69, 21), cap = base.offset(0, 4, 0)
+  const trunk = Array.from({ length: 5 }, (_, i) => base.offset(0, i, 0))
+  for (const p of trunk) {
+    put(p, 'oak_log', { axis: 'y' })
+    put(p.offset(0, 0, 1), 'cherry_leaves', wild(1))
+  }
+  put(cap.offset(0, 1, 0), 'cherry_leaves', wild(1))
+  const oak = cap.offset(1, 1, 0)
+  assert.deepEqual(survey(), [])
+  put(oak, 'oak_leaves', wild(2))
+  assert.deepEqual(survey(), trunk)
+  assert.equal(safe(cap), false)
+  put(oak, 'oak_leaves', { persistent: true, distance: 2 })
+  assert.equal(safe(base), false)
+  put(oak, 'oak_leaves', wild(2))
+  for (const p of [base.offset(0, -3, 0), cap.offset(-1, 0, 0)]) {
+    put(p, 'oak_planks')
+    assert.equal(safe(base), false)
+    put(p, 'air')
+  }
+  for (const p of trunk) {
+    assert.ok(safe(p), String(p))
+    put(p, 'air')
+  }
+})
+
+test('detached boundary cherry keeps its outside stems and never uses diagonal oak as support', () => {
+  const { put, survey, safe } = world()
+  put(log, 'air')
+  put(leaf, 'air')
+  const joint = new Vec3(-2, 71, 21)
+  const outside = joint.offset(-1, 0, 0), inside = joint.offset(1, 0, 0)
+  put(joint, 'cherry_log', { axis: 'z' })
+  for (const p of [outside, inside]) {
+    put(p, 'cherry_log', { axis: 'x' })
+    put(p.offset(0, 1, 0), 'cherry_log', { axis: 'y' })
+    put(p.offset(0, 1, 1), 'cherry_leaves', wild(1))
+  }
+  const cap = inside.offset(0, 2, 0)
+  put(cap, 'cherry_log', { axis: 'y' })
+  put(cap.offset(0, 0, 1), 'cherry_leaves', wild(1))
+  const oak = joint.offset(0, -1, -1)
+  put(oak, 'oak_log', { axis: 'y' })
+  put(oak.offset(0, -1, 0), 'dirt')
+  const order = survey()
+  assert.deepEqual(order, [joint, inside, inside.offset(0, 1, 0), cap])
+  assert.equal(safe(oak), false)
+  assert.equal(safe(outside), false)
+  assert.equal(safe(inside), false)
+  put(outside.offset(0, -1, 0), 'grass_block')
+  assert.equal(safe(joint), false)
+  put(outside.offset(0, -1, 0), 'air')
+  for (const p of order) {
+    assert.ok(safe(p), String(p))
+    put(p, 'air')
+  }
+})

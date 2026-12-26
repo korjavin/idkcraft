@@ -1291,12 +1291,21 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
       }
       return { decision: { ...decision, action: 'demolish' }, calledBrain }
     }
+    const crew = ctx.patch?.crew || ctx.deforest?.tidy?.crew
+    if (crew && !crew.heartbeat()) {
+      require('./behaviours/patch').cancel(bot, ctx)
+      deforest.cancel(bot, ctx)
+      ctx.paused = true
+      ctx.work = false
+      return { decision: { ...decision, action: 'idle' }, calledBrain }
+    }
     if (ctx.patch && decision.action !== 'fight') {
       await require('./behaviours/patch').tick(bot, ctx)
       return { decision: { ...decision, action: 'patch' }, calledBrain }
     }
     if (ctx.deforest && decision.action !== 'fight') {
-      deforest.tick(bot, ctx, Date.now())
+      if (ctx.deforest.tidy?.wait) ctx.deforest.tidy.wait()
+      else deforest.tick(bot, ctx, Date.now())
       return { decision: { ...decision, action: 'deforest' }, calledBrain }
     }
     // Flat is an explicit player order like lead/bring: it owns the body

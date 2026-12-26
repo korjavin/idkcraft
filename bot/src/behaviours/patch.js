@@ -127,21 +127,23 @@ function survey(bot, job, approved, covers = new Map()) {
       if (!approved && coverLayers(bot, group, covers)) targets.push(...group.filter(p => covers.has(p)))
     } else targets.push(...fill)
   }
-  if (!approved && targets.length) {
-    const names = (process.env.BOT_FLEET || '').split(',').map(name => name.trim()).filter(Boolean)
-    const slot = names.indexOf(bot.username)
-    if (slot > 0 && process.env.BOT_STANDALONE !== '1') {
-      // Rotate whole columns so the lower block always comes first.
-      const starts = []
-      targets.forEach((p, i) => {
-        if (!i || p.x !== targets[i - 1].x || p.z !== targets[i - 1].z) starts.push(i)
-      })
-      const offset = starts[Math.floor(slot * starts.length / names.length)]
-      targets.push(...targets.splice(0, offset))
-    }
-  }
+  if (!approved && targets.length) rotateColumns(bot, targets)
   if (covers.size) targets.sort((a, b) => (covers.get(a)?.layer || 0) - (covers.get(b)?.layer || 0))
   return targets
+}
+
+function rotateColumns(bot, targets) {
+  const names = (process.env.BOT_FLEET || '').split(',').map(name => name.trim()).filter(Boolean)
+  const slot = names.indexOf(bot.username)
+  if (slot > 0 && process.env.BOT_STANDALONE !== '1') {
+    // Rotate whole columns so the lower block always comes first.
+    const starts = []
+    targets.forEach((p, i) => {
+      if (!i || p.x !== targets[i - 1].x || p.z !== targets[i - 1].z) starts.push(i)
+    })
+    const offset = starts[Math.floor(slot * starts.length / names.length)]
+    targets.push(...targets.splice(0, offset))
+  }
 }
 
 // Mineflayer can bridge gaps even with canDig=false. Remove all scaffold
@@ -253,12 +255,13 @@ async function tick(bot, ctx) {
     if (peerFill()) return advance(true)
     if (bot.game.dimension !== job.area.dimension || bot.heldItem?.name !== 'dirt') return finish('site or hand changed')
     const cover = job.covers.get(p)
-    const face = cover ? sides.find(f => support(bot.blockAt(p.minus(f)))) : up
+    const face = cover || job.flatGap ? sides.find(f => support(bot.blockAt(p.minus(f)))) : up
     if (!face) return advance()
     const ref = bot.blockAt(p.minus(face))
     const valid = () => {
       if (ctx.patch !== job || bot.game.dimension !== job.area.dimension || !air(bot.blockAt(p))) return false
       if (job.safeGround && !job.safeGround(bot, ctx, p)) return false
+      if (job.flatGap) return !!job.safeGround && support(bot.blockAt(p.minus(face)))
       if (cover) return support(bot.blockAt(p.minus(face))) && enclosed(bot, cover.pit)
       const r = MAX_SPAN
       const local = { ...job.area, minX: p.x - r, maxX: p.x + r, minZ: p.z - r, maxZ: p.z + r }
@@ -277,4 +280,4 @@ async function tick(bot, ctx) {
   }
 }
 
-module.exports = { survey, tick, cancel, MAX_SPAN, MAX_DEPTH }
+module.exports = { survey, rotateColumns, tick, cancel, MAX_SPAN, MAX_DEPTH }

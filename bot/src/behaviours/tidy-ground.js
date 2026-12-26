@@ -157,6 +157,49 @@ function safePit(bot, ctx, area, pit, approved) {
   return true
 }
 
+// A flat job can leave one layer of mixed turf and cobble over uneven
+// ground. A break in that layer has no continuous pit walls. Bridge only
+// short gaps between matching banks at the speaker's grade.
+function flatGap(bot, ctx, area, p) {
+  if (!air(bot.blockAt(p)) || reserved(ctx, p) || !openAbove(bot, p, area.maxY, false, true)) return
+  let depth = 1
+  while (depth <= 6 && air(bot.blockAt(p.offset(0, -depth, 0)))) depth++
+  const floor = bot.blockAt(p.offset(0, -depth, 0))
+  if (depth > 6 || (!ground(floor) && !rubble(floor)) || occupied(bot, p, p.y - depth)) return
+  let turf = 0, cobble = 0, suspended = 0
+  for (let x = -3; x <= 3; x++) for (let z = -3; z <= 3; z++) {
+    const q = p.offset(x, 0, z)
+    const b = bot.blockAt(q)
+    if (Math.abs(x) + Math.abs(z) === 1) {
+      if (reserved(ctx, q) || !openAbove(bot, q, area.maxY, true, true)) return
+      for (let i = 0; i < depth; i++) {
+        const wall = bot.blockAt(q.offset(0, -i, 0))
+        if (!ground(wall) && !air(wall) && !rubble(wall)) return
+      }
+    }
+    if (rubble(b)) cobble++
+    else if (ground(b) && ['grass_block', 'dirt'].includes(b.name)) turf++
+    else continue
+    if (air(bot.blockAt(q.offset(0, -1, 0)))) suspended++
+  }
+  if (turf < 3 || cobble < 3 || suspended < 4) return
+  let layer = Infinity
+  for (const [x, z] of [[1, 0], [0, 1]]) {
+    const bank = sign => {
+      for (let i = 1; i <= 6; i++) {
+        const q = p.offset(x * sign * i, 0, z * sign * i)
+        const b = bot.blockAt(q)
+        if (ground(b) || rubble(b)) return i
+        if (!air(b) || q.x < area.minX || q.x > area.maxX || q.z < area.minZ || q.z > area.maxZ) break
+      }
+      return Infinity
+    }
+    const a = bank(-1), b = bank(1)
+    if (a + b <= 7) layer = Math.min(layer, a, b)
+  }
+  if (layer < Infinity) return layer
+}
+
 function fills(bot, ctx, area) {
   const jobs = []
   const claimed = new Set()
@@ -200,6 +243,21 @@ function fills(bot, ctx, area) {
       return !!pit && approved.has(String(p)) && valid(body, area) && safePit(body, state, area, pit, approved)
     }
     jobs.push({ area: level, targets: safe, covers, approved, placed: 0, filled: 0, next: 0, safeGround })
+  }
+  if (!valid(bot, area)) return jobs
+  const layers = new Map()
+  for (let x = area.minX; x <= area.maxX; x++) for (let z = area.minZ; z <= area.maxZ; z++) {
+    const p = new Vec3(x, area.minY - 1, z)
+    if (claimed.has(key(p))) continue
+    const layer = flatGap(bot, ctx, area, p)
+    if (layer) layers.set(p, layer)
+  }
+  if (layers.size) {
+    const targets = [...layers.keys()]
+    patch.rotateColumns(bot, targets)
+    targets.sort((a, b) => layers.get(a) - layers.get(b))
+    const safeGround = (body, state, p) => layers.has(p) && valid(body, area) && flatGap(body, state, area, p) === 1
+    jobs.push({ area, targets, covers: new Map(), flatGap: true, placed: 0, filled: 0, next: 0, safeGround })
   }
   return jobs
 }
