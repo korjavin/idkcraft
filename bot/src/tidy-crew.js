@@ -9,14 +9,14 @@ const fleet = require('./fleet-castle')
 const { fileFor, safeName, worldDimensionKey } = require('./memory-location')
 const JOIN = 4000, LIVE = 15000
 
-function crew(bot, by, center, radius) {
+function crew(bot, by, center, radius, kind = 'tidy') {
   if (fleet.role(bot) !== 'member') return null
   const names = fleet.roster().filter(n => n === bot.username || bot.players?.[n])
   if (names.length < 2) return null
   const slot = names.indexOf(bot.username)
   const dir = path.dirname(fileFor(process.env, bot.username))
   const file = n => path.join(dir, '.tidy-' + safeName(n))
-  const order = JSON.stringify([worldDimensionKey(bot), bot.game.dimension, by, center, radius])
+  const order = JSON.stringify([kind, worldDimensionKey(bot), bot.game.dimension, by, center, radius])
   const start = Date.now()
   const record = { order, start, at: start, slot }
   const out = file(bot.username)

@@ -702,3 +702,104 @@ test('tidy crew keeps a long approach alive, drops stale work and tolerates lost
   c.finish({ placed: 4 })
   assert.equal(c.poll()[0].placed, 4)
 })
+
+test('patch at keeps the visible owner height, checks range and refuses unloaded corners', () => {
+  const { bot, order, set, chats } = fixture()
+  for (const msg of ['patch 8 at 1.5 0', 'patch 8 at 46 46', 'patch 8 at 5']) {
+    order(msg)
+    assert.ok(!bot._tickerCtx.patch)
+  }
+  set(53, 64, -16, 'unknown')
+  order('patch 8 at 45 -8')
+  assert.match(chats.at(-1), /area not loaded/)
+  set(53, 64, -16)
+  set(45, 63, -8)
+  order('patch 8 at 45 -8')
+  const { area } = bot._tickerCtx.patch
+  assert.deepEqual([area.cx, area.minY, area.cz], [45, 64, -8])
+  order('stop')
+  delete bot.players.Owner
+  order('patch 8 at 45 -8')
+  assert.match(chats.at(-1), /can't see you/)
+})
+
+test('broadcast patch assigns complete columns and one worker finishes missing slots', async t => {
+  const fs = require('node:fs'), path = require('node:path')
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'patch-crew-'))
+  const prev = process.env
+  process.env = { ...prev, BOT_BODY: 'baritone', BOT_FLEET: 'IdkBot2,IdkBot3,IdkBot4', BOT_MEMORY_FILE: path.join(dir, 'memory.json') }
+  t.after(() => { process.env = prev; fs.rmSync(dir, { recursive: true, force: true }) })
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  const a = fixture(), b = fixture()
+  b.bot.username = 'IdkBot3'
+  for (const { bot } of [a, b]) {
+    bot.players.IdkBot2 = bot.players.IdkBot3 = bot.players.IdkBot4 = {}
+    bot.blockAt = a.bot.blockAt
+    bot.placeBlock = a.bot.placeBlock.bind(bot)
+  }
+  for (const z of [-2, 0, 2]) {
+    a.set(-1, 63, z)
+    a.set(-1, 62, z)
+  }
+  a.order('IdkBot2: patch 5')
+  assert.equal(a.bot._tickerCtx.patch.targets.length, 6)
+  a.order('patch 5')
+  b.order('patch 5')
+  const columns = c => c.bot._tickerCtx.patch.targets.map(p => p.z)
+  assert.deepEqual(columns(a), [2, 2])
+  assert.deepEqual(columns(b), [0, 0])
+  for (let i = 0; i < 12; i++) {
+    now += 1000
+    for (const c of [a, b]) if (!c.bot._tickerCtx.paused) await c.ticker.tick()
+  }
+  const lines = [...a.chats, ...b.chats].filter(s => /dirt placed/.test(s))
+  assert.deepEqual(lines, ['patch done: 6 dirt placed, 0 blocks remaining'])
+  a.set(-1, 63, -2)
+  a.order('patch 5')
+  assert.ok(a.bot._tickerCtx.patch.wait)
+  a.order('stop')
+  now += 10000
+  await a.ticker.tick()
+  assert.equal(a.bot._tickerCtx.patch, null)
+  assert.equal(a.bot.blockAt(new Vec3(-1, 63, -2)).name, 'air')
+})
+
+test('patch stocks consecutive jobs on one chest trip, then rescans freshly exposed holes', async t => {
+  const { bot, ticker, order, set, chats } = fixture(0)
+  const patch = require('../src/behaviours/tidy-ground')
+  const jobs = patch.jobs
+  t.mock.method(patch, 'jobs', (...args) => jobs(...args).flatMap(job => job.targets.map(p => ({ ...job, targets: [p] }))))
+  set(1, 63, 0)
+  set(-1, 63, 0)
+  set(2, 64, 0, 'chest')
+  const trips = [], pack = []
+  bot._tickerCtx.chests = [{ x: 2, y: 64, z: 0 }]
+  bot.inventory.items = () => pack.filter(i => i.count > 0)
+  bot.openChest = async () => ({
+    containerItems: () => [{ name: 'dirt', count: 32, type: 1 }],
+    withdraw: async (_, __, n) => { pack.push({ name: 'dirt', count: n }); trips.push(n) },
+    close() {},
+  })
+  const place = bot.placeBlock.bind(bot)
+  bot.placeBlock = async (...args) => {
+    await place(...args)
+    if (!--bot.heldItem.count && trips.length === 1) set(0, 63, 2)
+  }
+  order('patch 5')
+  for (let i = 0; i < 6 && bot._tickerCtx.patch; i++) await ticker.tick()
+  assert.deepEqual(trips, [2, 1])
+  assert.match(chats.at(-1), /done: 3 dirt placed, 0 blocks remaining/)
+})
+
+test('patch finishes with the owner offline and no autonomous mode', async () => {
+  const { bot, ticker, order, set, chats } = fixture()
+  set(1, 63, 0)
+  order('patch 5')
+  delete bot.players.Owner
+  bot._tickerCtx.autonomous = false
+  bot._tickerCtx.unseenTicks = 10
+  assert.equal((await ticker.tick()).decision.action, 'patch')
+  assert.equal(bot._tickerCtx.unseenTicks, 0)
+  assert.match(chats.at(-1), /done: 1 dirt placed, 0 blocks remaining/)
+})

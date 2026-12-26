@@ -215,7 +215,7 @@ async function tick(bot, ctx) {
     job.supply = null
     if (Date.now() >= until) return
     const active = () => ctx.patch === job && bot.game.dimension === job.area.dimension
-    const need = Math.min(64, job.targets.length - job.next)
+    const need = Math.min(64, job.targets.length - job.next + (job.queuedDirt || 0))
     const { got } = await require('./packroom').withdrawFromChest(bot, ctx, 'dirt', need, c, active)
     if (got && active()) {
       job.seen.delete(k)

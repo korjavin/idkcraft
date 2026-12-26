@@ -2250,7 +2250,8 @@
   "patch": {
     "writers": [
       "src/behaviours/patch.js",
-      "src/orders.js"
+      "src/orders.js",
+      "src/patch-order.js"
     ],
     "owner": "src/behaviours/patch.js"
   },
@@ -2261,7 +2262,8 @@
       "src/chat.js",
       "src/demolition-swarm.js",
       "src/index.js",
-      "src/orders.js"
+      "src/orders.js",
+      "src/patch-order.js"
     ],
     "owner": "src/orders.js"
   },
@@ -2951,7 +2953,8 @@
     "writers": [
       "src/behaviours/patch.js",
       "src/index.js",
-      "src/orders.js"
+      "src/orders.js",
+      "src/patch-order.js"
     ],
     "owner": "src/orders.js"
   },

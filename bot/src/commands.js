@@ -35,7 +35,7 @@ const COMMANDS = [
   { names: ['deforest'], usage: 'deforest [radius]', what: 'cuts trees in a square with radius 1–64 and stores the crafted planks in chests', example: 'deforest 8' },
   { names: ['demolish'], usage: 'demolish <radius>', what: 'clears everything in a square from your feet upward, including builds (radius 4–64), and stores drops', example: 'demolish 4' },
   { names: ['tidy'], usage: 'tidy [radius [at x z]]', what: 'removes floating tree remnants, dry brush, loose debris and supports, levels small bumps and caps pits with dirt (default 8, max 16)', example: 'tidy 8' },
-  { names: ['patch'], usage: 'patch <radius>', what: 'covers dry, enclosed pits up to 12x12 and 32 blocks deep with a solid dirt surface. Leaves open trenches alone (radius 1–64)', example: 'patch 4' },
+  { names: ['patch'], usage: 'patch <radius> [at x z]', what: 'covers dry pits up to 12x12 and 32 blocks deep with a solid dirt surface. Repairs short gaps in raised ground and leaves open trenches alone (radius 1–64)', example: 'patch 4' },
   { names: ['flat', 'make flat', 'flatten'], usage: 'flat [radius] [x z]', what: 'fills holes and shaves bumps around you (or around column x z) to level ground', example: 'flat 16' },
   { names: ['reforest'], usage: 'reforest [count]', what: 'beats nearby leaves and plants the saplings, count times (deterministic, no LLM call)', example: 'reforest 3' },
   { names: ['farm', 'go farm'], usage: 'farm [count]', what: 'tills soil, plants seeds, harvests wheat and carries it to sheep, count times (deterministic, no LLM call)', example: 'farm 3' },

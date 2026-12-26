@@ -72,7 +72,8 @@ function statusLines(bot, ctx, followName, now = Date.now()) {
   else if (ctx.comehome) doing = 'Coming home'
   else if (ctx.bring) doing = `Bringing ${ctx.bring.want || ''} ${ctx.bring.name || ctx.bring.drop || 'items'}`.replace('  ', ' ')
   else if (ctx.deforest?.tidy) doing = `Tidying — removed ${ctx.deforest.cut}, checking ${ctx.deforest.logs.length} more`
-  else if (ctx.patch?.tidy) doing = `Tidying — ${ctx.patch.placed}/${ctx.patch.targets.length} dirt placed on this level`
+  else if (ctx.patch?.wait) doing = 'Patching holes — checking fleet progress'
+  else if (ctx.patch?.tidy && !ctx.patch.patchOrder) doing = `Tidying — ${ctx.patch.placed}/${ctx.patch.targets.length} dirt placed on this level`
   else if (ctx.patch) doing = `Patching holes — ${ctx.patch.placed}/${ctx.patch.targets.length} dirt placed`
   else if (ctx.deforest) doing = `Deforesting — cut ${ctx.deforest.cut}, stored ${ctx.deforest.stored} planks`
   else if (ctx.flat) doing = 'Flattening the ground'
@@ -987,23 +988,30 @@ function createOrders(box) {
       if (crew?.slot) return null
       return `tidy: checking ${plan.targets.length} debris and bumps, then filling holes around ${center.x},${center.z}`
     },
-    setPatch: ({ radius, by }) => {
+    setPatch: ({ radius, by, solo, cx, cz }) => {
       if (box.swarmHelper) return flatMod.SWARM_HELPER_LINE
       const pos = worker.players(bot)[by]?.entity?.position
       if (!pos) return "patch: can't see you"
-      const area = require('./demolition').createJob(bot, pos, radius)
+      if ((cx !== undefined || cz !== undefined) && (!Number.isSafeInteger(cx) || !Number.isSafeInteger(cz) ||
+          Math.hypot(cx - pos.x, cz - pos.z) > 64)) return 'patch: give whole x z coordinates within 64 blocks'
+      const center = new Vec3(cx ?? Math.floor(pos.x), Math.floor(pos.y), cz ?? Math.floor(pos.z))
+      const area = require('./demolition').createJob(bot, center, radius)
       if (!area) return `patch: need a loaded world and radius 1–${flatMod.FLAT_MAX_RADIUS}`
-      const covers = new Map()
-      const { survey, MAX_SPAN, MAX_DEPTH } = require('./behaviours/patch')
-      const limits = `${MAX_SPAN}x${MAX_SPAN}, up to ${MAX_DEPTH} deep`
-      const targets = survey(bot, area, null, covers)
-      if (!targets.length) return 'patch: no safe holes found' + ` (need enclosed, dry, unoccupied holes up to ${limits})`
+      if (cx !== undefined && !squareLoaded(center.x, center.z, radius)) return 'patch: area not loaded'
+      const patch = require('./behaviours/patch')
+      const limits = `${patch.MAX_SPAN}x${patch.MAX_SPAN}, up to ${patch.MAX_DEPTH} deep`
+      const jobs = require('./behaviours/tidy-ground').jobs(bot, ctx, area)
+      if (!jobs.length) return 'patch: no safe holes found' + ` (checked dry, unoccupied pits up to ${limits} and short gaps in raised ground)`
+      const count = jobs.reduce((n, j) => n + j.targets.length, 0)
+      const covering = jobs.some(j => j.covers.size || j.flatGap)
       startWork()
       ctx.comehome = null
       clearGoal(bot, ctx)
-      ctx.patch = { area, targets, covers, approved: new Set(targets.map(String)), placed: 0, filled: 0, next: 0 }
-      if (covers.size) return `patch: ${targets.length} dirt blocks, covering deep pits at ground level only (${limits})`
-      return `patch: filling ${targets.length} blocks with dirt`
+      const crew = solo ? null : require('./tidy-crew').crew(bot, by, center, radius, 'patch')
+      require('./patch-order').start(bot, ctx, area, jobs, crew)
+      if (crew?.slot) return null
+      if (covering) return `patch: ${count} dirt blocks, covering deep pits at ground level only (${limits})`
+      return `patch: filling ${count} blocks with dirt`
     },
     setDeforest: ({ radius, by, restartCenter }) => {
       if (box.swarmHelper) return flatMod.SWARM_HELPER_LINE
