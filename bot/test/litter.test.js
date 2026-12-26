@@ -397,3 +397,16 @@ test('after handback high autonomous tidy walks cannot scaffold back onto the co
   assert.equal(goals.at(-1)?.tidyWalk, true)
   assert.ok(ctx.litter.includes(e))
 })
+
+test('autonomous tidy does not descend a chunk below home for an outlying escape block', t => {
+  const { bot, ctx, e, blocks, k } = ledge(t, 23.5, 5.5)
+  ctx.castle = { site: { x: 8, y: 65, z: -12 }, phase: 'complete', fleetProject: 21 }
+  bot.entity.position.y = 65
+  Object.assign(e, { x: -1, y: 45, z: 42, reason: 'gohome' })
+  blocks.set(k(e), e.name)
+  const feasible = () => tidy.tidyFeasible({ time: 'day' }, bot, ctx)
+  assert.equal(feasible(), false)
+  assert.equal(ctx.litter[0], e)
+  bot.entity.position = new Vec3(0.5, 45, 42.5)
+  assert.equal(feasible(), true)
+})

@@ -49,11 +49,13 @@ function deferTowerWalk(bot, ctx, e) {
   if (process.env.BOT_BODY !== 'baritone') return false
   // Access receipts can outlive the tower in active castle memory.
   // After handback the residence can still have recovery columns in
-  // tunnels below its apron. Only collect those from an existing stance.
+  // tunnels below its apron or a full chunk down outside the walls.
+  // Only collect those from an existing stance.
   const c = ctx.castle
   const deep = e.y < c?.site?.y - REACH && !orderOwnsStep(ctx, 'tidy') &&
     (towerCleanup(ctx) || (c.fleetProject && c.phase === 'complete' &&
-      !castle.isLighthouse(c.blueprintVersion) && castle.apronOf(c, { x: e.x, z: e.z }, castle.apronR(c.blueprintVersion) + Math.ceil(REACH))))
+      !castle.isLighthouse(c.blueprintVersion) && (e.y <= c.site.y - 16 ||
+        castle.apronOf(c, { x: e.x, z: e.z }, castle.apronR(c.blueprintVersion) + Math.ceil(REACH)))))
   // A failed route out of a cave says nothing about a surface column.
   // Leave the receipt available when the worker returns to grade.
   const below = c?.fleetProject && c.phase === 'complete' && bot.entity.position.y < c.site?.y - REACH &&
