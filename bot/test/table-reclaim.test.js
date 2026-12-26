@@ -184,3 +184,20 @@ test('placement rechecks the shared table after equipping', async t => {
   const result = await tableFor(bot, {})
   assert.equal(result.pos.x, 2)
 })
+
+test('a delayed first tick after digging still gets one bounded pickup walk', async t => {
+  const { bot, ctx } = await fieldTable(t)
+  const r = ctx.roadsideTable
+  r.dug = 10000
+  r.before = 0
+  bot.entity.position = new Vec3(-2.5, 64, 0.5)
+  let walks = 0
+  bot.pathfinder = { setGoal(goal) { this.goal = goal; if (goal) walks++ } }
+  assert.equal(reclaimTable(bot, ctx, 14000), true)
+  assert.equal(ctx.lastGoalKey, 'reclaim-table:1,64,0')
+  assert.equal(reclaimTable(bot, ctx, 16000), true)
+  assert.equal(walks, 1)
+  assert.equal(reclaimTable(bot, ctx, 17000), false)
+  assert.equal(reclaimTable(bot, ctx, 26000), false)
+  assert.equal(ctx.roadsideTable, null)
+})
