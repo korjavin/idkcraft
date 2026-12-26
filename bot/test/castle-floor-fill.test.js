@@ -123,3 +123,18 @@ describe('manual dry moat repairs', () => {
     assert.deepEqual(targets(), [])
   })
 })
+
+it('bridges only the lighthouse torch floor over a deep shaft with a side anchor', () => {
+  const st = { site: SITE, rot: 0, blueprintVersion: blueprint.lighthouseVersion(60), phase: 'body', blocked: {} }
+  const torch = blueprint.absPlan(SITE, 0, st.blueprintVersion).cells.find(c => c.kind === 'torch' && c.y === SITE.y)
+  const { x, y, z } = torch
+  const cells = new Map()
+  const bot = world(cells, () => 'air')
+  const floor = () => castle.wellFloor(bot, st, torch, Date.now())
+  assert.equal(floor(), null)
+  cells.set(key(x + 1, y - 1, z), 'cobblestone')
+  const support = floor()
+  assert.deepEqual([support.x, support.y, support.z, support.prep], [x, y - 1, z, 'fill'])
+  cells.set(key(x, y - 1, z), 'chest')
+  assert.equal(floor(), null)
+})
