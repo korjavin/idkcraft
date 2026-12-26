@@ -558,3 +558,22 @@ describe('rest anchor noPath (h0lo.40)', () => {
     }
   })
 })
+
+it('holds optional rest walks after a hostile gate return, then resumes', t => {
+  const prior = process.env.BOT_BODY
+  process.env.BOT_BODY = 'baritone'
+  t.after(() => { if (prior === undefined) delete process.env.BOT_BODY; else process.env.BOT_BODY = prior })
+  let now = 1000000
+  t.mock.method(Date, 'now', () => now)
+  const bot = mockBot()
+  const ctx = { step: 'rest', stepPick: { step: 'rest', source: 'only-option' } }
+  require('../src/goal')._applyChoice(bot, ctx, {}, { step: 'gohome', source: 'survival' }, 'rest', false, 'hostiles', '')
+  ctx.step = 'rest'
+  ctx.home = { site: pos(100, 64, 100) }
+  now += 15000
+  rest(bot, ctx, null, {})
+  assert.equal(bot.pathfinder.goal, null)
+  now += 180000
+  rest(bot, ctx, null, {})
+  assert.ok(bot.pathfinder.goal)
+})

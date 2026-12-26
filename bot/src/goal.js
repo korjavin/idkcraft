@@ -3704,6 +3704,10 @@ function applyChoice(bot, ctx, facts, choice, prev, finished, why, text) {
   // Give other work a turn instead of immediately walking back into danger.
   if (!finished && choice.step === 'gohome' && choice.source === 'survival' && why === 'hostiles') {
     // Underground returns took 70–80s, outlasting the old one-minute pause.
+    if (prev === 'rest' && process.env.BOT_BODY === 'baritone' &&
+        ['only-option', 'jev-work', 'goal-fsm', 'fsm-fallback'].includes(ctx.stepPick?.source)) {
+      ctx.restWalkRetryAt = Date.now() + 2 * WORK_DWELL_MS
+    }
     if (prev === 'tidy') ctx.tidyRetryAt = Date.now() + 2 * WORK_DWELL_MS
     // A fresh JEV or FSM pick has no memory of the interrupted trip.
     const upkeep = prev === 'farmbuild' && ctx.farmBuild?.built

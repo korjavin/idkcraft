@@ -179,6 +179,13 @@ function rest(bot, ctx, target, state) {
     roam(bot, ctx, target, state)
     return
   }
+  // Rest remains the fallback, but don't immediately cross the gate again.
+  if (Date.now() < ctx.restWalkRetryAt) {
+    cancelInventoryWalk(bot, ctx)
+    ctx.restAnchorWalk = null
+    require('./util').clearGoal(bot, ctx)
+    return
+  }
   if (chestInventory(bot, ctx, process.env.BOT_BODY === 'baritone' && ctx?.work)) return
   // h0lo.49: an anchor that failed twice is skipped for the next one (castle, home, spawn).
   const anchors = [castleAnchor(ctx), ctx.home && ctx.home.site, bot && bot.spawnPoint].filter(Boolean)
