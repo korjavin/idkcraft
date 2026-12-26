@@ -87,6 +87,29 @@ async function ticks(f, n, fight = false) {
 }
 
 describe('unstick: LLM escalation for a stuck v2 step (u04q)', () => {
+  it('leaves a no-edit ledger walk to tidy through its 20 tick timeout', async () => {
+    const f = fixture(() => { throw Error('unexpected model call') })
+    const goal = f.bot.pathfinder.goal
+    goal.tidyWalk = true
+    f.ctx.step = 'tidy'
+    f.ctx.tidy = { gen: f.ctx.stepGen, walkGoal: goal }
+    for (let i = 0; i < 20; i++) assert.equal(await ticks(f, 1), false)
+    assert.equal(f.bot.pathfinder.goal, goal)
+    assert.equal(f.calls.movement.length, 0)
+  })
+
+  it('does not escalate a cleared no-edit heal approach', async () => {
+    const f = fixture(() => { throw Error('unexpected model call') })
+    f.ctx.step = 'heal'
+    const goal = f.bot.pathfinder.goal
+    goal.tidyWalk = true
+    assert.equal(await ticks(f, 1), false)
+    f.bot.pathfinder.goal = null
+    require('../src/step').stepFailed(f.ctx, 'unreachable')
+    unstick.noteUnreachable(f.bot, f.ctx, goal)
+    assert.equal(await ticks(f, 1), false)
+  })
+
   it('executes a successful local sidestep with the provider flag on or off', async () => {
     for (const enabled of ['1', '0']) {
       process.env.LLM_ESCALATION = enabled

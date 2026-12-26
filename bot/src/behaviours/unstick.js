@@ -181,6 +181,13 @@ function tick(bot, ctx, preempt = false) {
     : 0
   if (g) s.goal = { pos: g, gen: stepGen(ctx), goal: activeGoal }
   const remembered = s.goal?.gen === stepGen(ctx) ? s.goal : null
+  // Let ledger tidy count its own failed walks and heal use unreachable.
+  // Neither no-edit approach may turn into an edit or detour after goal clear.
+  if ((ctx.step === 'tidy' || ctx.step === 'heal') && !orderStep(ctx) &&
+      (activeGoal || remembered?.goal)?.tidyWalk && !require('../house-priority').orderOwnsStep(ctx, ctx.step)) {
+    s.nopath = 0
+    return false
+  }
   const target = goalPos(ctx.stuck?.goal) || remembered?.pos
   // Castle cells have their own 8hx3 episode; the castle step escalates here
   // only when the bot itself has not moved a block for BOXED_MS (prod
