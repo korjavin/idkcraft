@@ -3722,7 +3722,7 @@ function reportMaintenance(bot, ctx, st, now, word) {
   const reason = paused ? 'paused, no progress' : word === 'blocked' ? 'blocked' :
     word.endsWith('-none') ? 'need ' + word.slice(0, -5) : ''
   const line = `castle remaining: structural gaps ${missing}, ${holes} floor cells, ${clutter} clutter${lining ? `, ${lining} moat lining gaps` : ''}` +
-    (ctx.castleLitter?.partial ? ' (partial)' : '') +
+    (ctx.castleLitter?.partial ? ' (partial)' : '') + ' on site (wider grounds excluded)' +
     (detail ? `, upper fence/gate ${detail}` : '') + (moat ? `, ${moat} moat cells` : '') + `, ${blocked.length} blocked` +
     (blocked[0]?.why ? ` (${blocked[0].why})` : '') + (reason ? '; ' + reason : '') +
     (prior?.verified?.size ? `; targets verified ${prior.verified.size}` : '')

@@ -3844,7 +3844,8 @@ function noteChoice(bot, ctx, facts, names, choice, prev, status, why, force, te
     const menu = STEP_ORDER.filter((n) => names.includes(n)).join(',')
     console.log(`goal step=${choice.step} prev=${prev || 'none'} source=${choice.source} fsm=${choice.fsm} why=${why}${why === 'step-failed' ? ` fail=${status}` : ''}${force ? ` force=${force}` : ''} menu=${menu} facts=${text}`)
     const entry = MENU[choice.step]
-    activityChat(bot, ctx, choice.step === 'rest' ? 'resting' : ((entry && entry.verb) || choice.step))
+    // Grounds work borrows gather and sends its own private updates.
+    if (why !== 'castle-grounds') activityChat(bot, ctx, choice.step === 'rest' ? 'resting' : ((entry && entry.verb) || choice.step))
   }
 }
 
@@ -4445,7 +4446,7 @@ async function decide(bot, ctx, timing) {
       return { action: 'gocastle', sprint: false, source: 'goal-fsm' }
     }
     if (castle.tidyMs() > 0 && (requested || (!castle.manualActive(st, now) && free && !ownerBuild))) {
-      const grounds = require('./behaviours/castle-grounds').ready(bot, ctx, now)
+      const grounds = require('./behaviours/castle-grounds').ready(bot, ctx, now, requested)
       if (grounds) {
         const choice = { step: 'gather', source: 'goal-fsm', fsm: 'gather' }
         const why = grounds.tree ? 'whole-tree' : 'castle-grounds'

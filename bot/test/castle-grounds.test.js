@@ -128,3 +128,39 @@ test('full packs can work on a column, but rotation leaves an active climber alo
   bot.players.B.entity.position.y = 65
   assert.ok(grounds.ready(bot, ctx, 70000))
 })
+
+test('only manual grounds passes whisper the online owner and unchanged retries stay quiet', async t => {
+  const prev = process.env.OWNER_USERNAME
+  t.after(() => {
+    if (prev == null) delete process.env.OWNER_USERNAME
+    else process.env.OWNER_USERNAME = prev
+  })
+  process.env.OWNER_USERNAME = 'Owner'
+  for (const manual of [true, false]) {
+    const { ctx, bot, column, blocks } = setup()
+    const lines = []
+    bot.chat = s => lines.push(s)
+    bot.players['.owner'] = {}
+    column(-15, 9)
+    if (manual) castle.manualTidy(ctx.castle, true, false, false)
+    await goal.decide(bot, ctx)
+    gather(bot, ctx)
+    const finish = () => {
+      const job = ctx.deforest
+      job.tidy.afterCuts(job, blocks.size ? 2 : 0)
+      ctx.deforest = null
+    }
+    finish()
+    for (const done of [false, true]) {
+      const next = grounds.ready(bot, ctx, Date.now() + 200000, manual)
+      grounds.start(bot, ctx, next, require('../src/behaviours/deforest'))
+      if (done) blocks.clear()
+      finish()
+    }
+    assert.deepEqual(lines, manual ? [
+      '/msg .owner castle grounds at -15,9: clearing 15 blocks',
+      '/msg .owner castle grounds at -15,9: pass ended, 15 remaining, 2 supports left',
+      '/msg .owner castle grounds at -15,9: pass ended, 0 remaining, 0 supports left',
+    ] : [])
+  }
+})
