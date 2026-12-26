@@ -87,3 +87,21 @@ test('non-bridge bodies still use the original block checks', () => {
   const bot = { entity: { position: new Vec3(0, 64, 0), isInWater: true }, oxygenLevel: 0 }
   assert.equal(danger.markWaterDeath(bot, {}), false)
 })
+
+test('after a wet fleet death defer blind home exploration but allow a pinned trip', async t => {
+  const prior = process.env.BOT_BODY
+  t.after(() => {
+    if (prior === undefined) delete process.env.BOT_BODY
+    else process.env.BOT_BODY = prior
+  })
+  process.env.BOT_BODY = 'baritone'
+  const { bot, ctx } = await die(t, { oxygen: 20, eyes: true })
+  const { MENU } = require('../src/goal')
+  const feasible = () => MENU.explore.feasible({ home: 'built', time: 'day' }, bot, ctx)
+  assert.equal(feasible(), false)
+  ctx.taskPlanStep = 'explore'
+  assert.equal(feasible(), true)
+  delete ctx.taskPlanStep
+  ctx.waterExploreUntil = Date.now() - 1
+  assert.equal(feasible(), true)
+})
