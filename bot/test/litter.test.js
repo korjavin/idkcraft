@@ -365,3 +365,23 @@ test('V2 persistent noPath lets tidy count one failed walk per attempt', t => {
   }
   assert.equal(tidy.tidyFeasible({ time: 'day' }, bot, ctx), false)
 })
+
+test('underground residence worker keeps elevated tidy receipts until resurfacing', t => {
+  const { bot, ctx, e, goals, blocks, k } = ledge(t, 2.3, -17.7)
+  ctx.castle = { site: { x: 8, y: 65, z: -12 }, phase: 'complete', fleetProject: 21 }
+  Object.assign(e, { x: -34, y: 94, z: -18, reason: 'move', fails: 2 })
+  blocks.set(k(e), e.name)
+  bot.entity.position.y = 48
+  ctx.tidy = { gen: ctx.stepGen, target: e, ticks: 19 }
+  const feasible = () => tidy.tidyFeasible({ time: 'day' }, bot, ctx)
+  assert.equal(feasible(), false)
+  tidy(bot, ctx)
+  assert.equal(goals.filter(Boolean).length, 0)
+  assert.equal(e.fails, 2)
+  assert.equal(ctx.litter[0], e)
+  ctx.llmOrder = { explicit: true, i: 0, steps: [{ step: 'tidy' }] }
+  assert.equal(feasible(), true)
+  delete ctx.llmOrder
+  bot.entity.position.y = 65
+  assert.equal(feasible(), true)
+})

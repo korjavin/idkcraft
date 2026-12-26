@@ -54,7 +54,11 @@ function deferTowerWalk(bot, ctx, e) {
   const deep = e.y < c?.site?.y - REACH && !orderOwnsStep(ctx, 'tidy') &&
     (towerCleanup(ctx) || (c.fleetProject && c.phase === 'complete' &&
       !castle.isLighthouse(c.blueprintVersion) && castle.apronOf(c, { x: e.x, z: e.z }, castle.apronR(c.blueprintVersion) + Math.ceil(REACH))))
-  if (!deep && e.reason !== 'lighthouse-access' && !castle.anyCastle(ctx, c =>
+  // A failed route out of a cave says nothing about a surface column.
+  // Leave the receipt available when the worker returns to grade.
+  const below = c?.fleetProject && c.phase === 'complete' && bot.entity.position.y < c.site?.y - REACH &&
+    e.y >= c.site.y && !orderOwnsStep(ctx, 'tidy')
+  if (!deep && !below && e.reason !== 'lighthouse-access' && !castle.anyCastle(ctx, c =>
     c.fleetProject && c.phase === 'complete' && castle.isLighthouse(c.blueprintVersion) &&
     e.y >= c.site.y + 2 && castle.apronOf(c, e))) return false
   const p = new Vec3(e.x, e.y, e.z)
