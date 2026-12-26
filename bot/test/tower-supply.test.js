@@ -292,3 +292,24 @@ for (const [slot, stock] of [[1, 34], [3, 69]]) test('stocked helper ' + slot + 
   ctx.castleLitter.pend = []
   assert.notEqual(menuFact(bot, ctx, 101), 'clear')
 })
+
+test('understocked lead can reach a loaded peer chest from home only', async t => {
+  const { ctx, bot, dirt, chest } = setup(t)
+  fleet.memberIndex.mock.mockImplementation(() => 0)
+  dirt.count = 3
+  chest.count = 71
+  ctx.castleShelf = { phase: 'complete', fleetProject: 21, site: { x: 8, y: 65, z: -12 }, rot: 2, blueprintVersion: 3 }
+  ctx.chests[0].contents.dirt = 2
+  ctx.peerChestsAt = Date.now()
+  ctx.peerChests = [{ x: 23, y: 65, z: 35, contents: { dirt: 71 }, at: Date.now() }]
+  bot.entity.position = new Vec3(4, 65, 20)
+  assert.equal(supplyTower(bot, ctx, 10), false)
+  bot.entity.position = new Vec3(23, 65, 5)
+  assert.equal(supplyTower(bot, ctx, 20), true)
+  assert.equal(bot.pathfinder.goal.z, 35)
+  bot.entity.position = new Vec3(23, 65, 34)
+  assert.equal(supplyTower(bot, ctx, 18020), true)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(dirt.count, 64)
+  assert.equal(chest.count, 10)
+})
