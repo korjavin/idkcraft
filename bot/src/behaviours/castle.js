@@ -3335,6 +3335,16 @@ function liningOpen(bot, c) {
     !flat.cellOccupiedByMob(bot, c.x, c.y, c.z)
 }
 
+// The lighthouse well torch can sit above a shaft deeper than FILL_DEPTH.
+// Bridge only its floor, leaving the space below untouched (n9aa).
+function wellFloor(bot, st, c, now) {
+  if (c.kind !== 'torch' || c.y !== st.site.y || !blueprint.isLighthouse(st.blueprintVersion)) return null
+  const { d } = blueprint.siteDimensions(st.rot | 0, st.blueprintVersion)
+  const floor = fillOf(st, fillIdx(st, d, c.x - st.site.x, c.z - st.site.z, 1))
+  if (!floor || !liningOpen(bot, floor) || !build.findRef(bot, new Vec3(c.x, c.y - 1, c.z), { excludeTop: true })) return null
+  return nextFill(st, [floor], now)
+}
+
 function fillTargets(bot, ctx, st, now) {
   const site = st && st.site
   const key = site && typeof site.x === 'number' ? `${site.x},${site.y},${site.z},${st.rot | 0},v${ver(st)}` : null
@@ -7638,6 +7648,8 @@ function work(bot, ctx, st, c, now, status) {
   // retry ladder (honest status, retires after MAX_HOLE_TRIES as a reported
   // gap so the castle can complete; 'lava' is transient, the tidy return re-arms it).
   if (!clearing(c) && lavaNear(bot, c)) { st.status = `${c.kind} near lava`; blockCell(ctx, st, c, 'lava', now); return }
+  const floor = wellFloor(bot, st, c, now)
+  if (floor && fillItem(bot, ctx)) return work(bot, ctx, st, floor, now, 'supporting lighthouse torch')
   if (typeof bot.buildCells === 'function' && castleBuilderBatch(bot, ctx, st, c)) return
   let item = null
   if (!clearing(c)) {
@@ -8129,6 +8141,7 @@ module.exports.isMaterial = (name, st) => typeof name === 'string' && Object.ent
 module.exports.siteLoaded = siteLoaded
 module.exports.menuFact = menuFact
 module.exports.litterTargets = litterTargets
+module.exports.wellFloor = wellFloor
 module.exports.fillTargets = fillTargets
 module.exports.moatChoice = moatChoice
 module.exports.standFill = standFill
