@@ -862,6 +862,11 @@ it('waits for the lower soil to be in reach before harvesting from above', async
   assert.equal(bot.pathfinder.goal?.y, 59)
   assert.equal(bot.pathfinder.goal.rangeSq, 4)
   bot.entity.position = { x: -4, y: 60, z: 5 }
+  bot.entity.isInWater = true
+  bot.oxygenLevel = 13
+  for (let i = 0; i < 2; i++) await farm(bot, ctx)
+  assert.deepEqual(bot.ops.dig, [])
+  bot.entity.isInWater = false
   for (let i = 0; i < 5; i++) await farm(bot, ctx)
   assert.deepEqual(bot.ops.dig, ['wheat'])
   assert.equal(bot.world.get('-3,59,6').props?.age, 0)

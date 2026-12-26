@@ -726,6 +726,8 @@ async function run(bot, ctx) {
                 require('./retreat').HOME_WALK_RANGE) return
           }
           if (walkTo(bot, ctx, f, 'farm-harvest', w, REACH, requireSoil ? 2 : WALK_RANGE, requireSoil)) return
+          // Allow five seconds for drops and planting before the breath reflex at 10.
+          if (requireSoil && bot.entity.isInWater && Number.isFinite(bot.oxygenLevel) && bot.oxygenLevel <= 15) return
           try { if (denyReason(bot, b, ctx)) { strike(ctx, w); return } } catch (_) { strike(ctx, w); return }
           const seed = REPLANT[b.name]
           await bot.dig(b)
