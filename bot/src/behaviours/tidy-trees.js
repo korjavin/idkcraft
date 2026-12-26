@@ -222,6 +222,27 @@ function crown(bot, ctx, start, area, seen, cutting, branch = false) {
     joints.push(p)
   }
   for (const p of joints) { supported.add(key(p)); cuts.push(p) }
+
+  // A cherry branch can turn up twice in a staircase. A single bare
+  // end below the first turn must come off before its leafy witnesses.
+  for (const p of logs) {
+    if (supported.has(key(p)) || bot.blockAt(p).name !== 'cherry_log') continue
+    const axis = bot.blockAt(p).getProperties?.()?.axis
+    if (axis !== 'x' && axis !== 'z') continue
+    const touching = faces.filter(d => !AIR.has(bot.blockAt(p.plus(d))?.name))
+    if (touching.length !== 1 || !touching[0][axis]) continue
+    const d = touching[0], elbow = p.plus(d)
+    const matches = (q, direction) => wood.has(key(q)) && bot.blockAt(q).name === 'cherry_log' &&
+      bot.blockAt(q).getProperties?.()?.axis === direction
+    if (!matches(elbow, axis)) continue
+    const rise = elbow.offset(0, 1, 0), top = rise.offset(0, 1, 0)
+    const bend = top.plus(d), end = bend.plus(d), tip = end.offset(0, 1, 0)
+    const witnesses = [rise, top, bend, end, tip]
+    if (!witnesses.every(q => witnessed.has(key(q)) && matches(q, q === bend || q === end ? axis : 'y'))) continue
+    if (cutting && (elbow.equals(cutting) || witnesses.some(q => q.equals(cutting)))) return []
+    supported.add(key(p))
+    cuts.push(p)
+  }
   // Leave the evidence until last. Re-read distances after each cut.
   // An isolated bare log can touch the crown diagonally. Preserve it,
   // but do not let it veto the separate, leaf-supported trunk.
