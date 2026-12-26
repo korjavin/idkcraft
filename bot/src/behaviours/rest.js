@@ -184,13 +184,20 @@ function rest(bot, ctx, target, state) {
   const anchors = [castleAnchor(ctx), ctx.home && ctx.home.site, bot && bot.spawnPoint].filter(Boolean)
   const bad = ctx.restAnchorFail
   const failedTwice = (a) => bad && bad.n >= 2 && a.x === bad.x && a.y === bad.y && a.z === bad.z
-  const site = anchors.find((a) => !failedTwice(a)) || anchors[0]
+  // An alternate failing must not erase the previous anchor's live cooldown.
+  const now = Date.now()
+  const held = (ctx.restAnchorHolds || []).filter(h => now < h.until)
+  const available = anchors.filter(a => !held.some(h => h.x === a.x && h.y === a.y && h.z === a.z))
+  const site = available.find(a => !failedTwice(a)) || available[0]
+  if (!site && anchors.length) {
+    require('./util').clearGoal(bot, ctx)
+    return
+  }
   if (!site) return
   // h0lo.40: a rest walk that answered noPath (deck above the anchor, prod
   // 415x unreachable + 90 wedges) fails the rest step so the arbiter re-picks
   // (material work by day), and stands at most ANCHOR_HOLD_MS meanwhile.
   // v2 only (v1 body out of scope); the hold binds to the anchor whose walk failed.
-  const now = Date.now()
   const v2 = process.env.BOT_BODY === 'baritone'
   const sameAnchor = (a) => a && a.x === site.x && a.y === site.y && a.z === site.z
   // A daytime rest while the castle waits on material ends every ANCHOR_HOLD_MS so
@@ -208,6 +215,8 @@ function rest(bot, ctx, target, state) {
     ctx.lastPathStatus = 'none' // Consume this verdict before a retry or a change of anchor.
     const n = sameAnchor(ctx.restAnchorFail) ? (ctx.restAnchorFail.n || 1) + 1 : 1
     const hold = Math.min(ANCHOR_HOLD_MS * 2 ** (n - 1), 2 * 60 * 1000)
+    if (bad && now < bad.until) held.push(bad)
+    ctx.restAnchorHolds = held
     ctx.restAnchorFail = { x: site.x, y: site.y, z: site.z, until: now + hold, n }
     console.log(`rest anchor unreachable: re-pick, standing in place <=${hold / 1000}s n=${n}`)
     if (ctx.step === 'rest' && !isFinished(ctx.stepStatus)) stepFailed(ctx, 'unreachable')
