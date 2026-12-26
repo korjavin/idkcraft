@@ -12,12 +12,33 @@ for (let x = -1; x <= 1; x++) for (let y = -1; y <= 1; y++) for (let z = -1; z <
   if (x || y || z) neighbors.push(new Vec3(x, y, z))
 }
 
-function plantingCell(bot, low) {
+function plantingCell(bot, low, rock) {
   for (let dy = 1; dy <= 40; dy++) {
     const p = low.offset(0, -dy, 0)
     const name = bot.blockAt(p)?.name
     if (SOIL.has(name)) return p.offset(0, 1, 0)
-    if (!passable(name) && !name?.endsWith('_leaves')) break
+    if (!passable(name) && !name?.endsWith('_leaves')) {
+      if (/^(stone|andesite|diorite|granite|gravel|sand)$/.test(name)) rock.push(p)
+      break
+    }
+  }
+  return null
+}
+
+// Try a nearby grass patch only beside exposed natural stone or sand.
+// Paving, structures and unloaded surfaces never nominate a fallback.
+function nearbyGrass(bot, ground) {
+  for (let r = 1; r <= 4; r++) {
+    for (let dx = -r; dx <= r; dx++) for (let dz = -r; dz <= r; dz++) {
+      if (Math.ceil(Math.hypot(dx, dz)) !== r) continue
+      const cell = ground.offset(dx, 1, dz)
+      if (bot.blockAt(cell.offset(0, -1, 0))?.name !== 'grass_block') continue
+      const name = bot.blockAt(cell)?.name
+      if (isSaplingName(name)) return cell
+      if (name !== 'air' || [1, 2, 3, 4].some(dy => bot.blockAt(cell.offset(0, dy, 0))?.name !== 'air')) continue
+      if (neighbors.some(d => BUILT_ONLY.test(bot.blockAt(cell.plus(d))?.name))) continue
+      return cell
+    }
   }
   return null
 }
@@ -69,15 +90,20 @@ function trace(bot, seed, checked) {
   // free column with plantable ground, regardless of the initial seed.
   let stump = roots[0] || null
   if (!stump) {
-    const columns = new Map()
+    const columns = new Map(), rock = []
     for (const p of logs) {
       const key = p.x + ',' + p.z
       columns.set(key, { p, count: (columns.get(key)?.count || 0) + 1 })
     }
     for (const { p } of [...columns.values()].sort((a, b) => b.count - a.count || a.p.y - b.p.y)) {
-      stump = plantingCell(bot, p)
-      if (stump) break
+      const candidate = plantingCell(bot, p, rock)
+      if (candidate && isSaplingName(bot.blockAt(candidate)?.name)) {
+        stump = candidate
+        break
+      }
+      stump ||= candidate
     }
+    if (wild && !stump && rock.length) stump = nearbyGrass(bot, rock[0])
   }
   if (!wild && !(stump && isSaplingName(bot.blockAt(stump)?.name) &&
       logs.every(p => p.x === low.x && p.z === low.z))) return null
@@ -98,6 +124,7 @@ function findFloating(bot, radius = 20, skip = () => false) {
   const point = here.offset(0, 12, 0)
   const maxDistance = Math.ceil(Math.hypot(limit, 20))
   const checked = new Set()
+  let fallback = null
   for (const p of bot.findBlocks({ point, maxDistance, matching, count: 256 }) || []) {
     if (checked.has(String(p)) || Math.abs(p.y - point.y) > 20 || Math.hypot(p.x - here.x, p.z - here.z) > limit) continue
     // A trunk needs a break below it. Skip ordinary bases and all its
@@ -105,9 +132,11 @@ function findFloating(bot, radius = 20, skip = () => false) {
     const below = bot.blockAt(p.offset(0, -1, 0))?.name
     if (!passable(below) && !below?.endsWith('_leaves')) continue
     const plan = trace(bot, p, checked)
-    if (plan?.floating && !skip(plan)) return plan
+    if (!plan?.floating || skip(plan)) continue
+    if (plan.stump) return plan
+    fallback ||= plan
   }
-  return null
+  return fallback
 }
 
 module.exports = { planTree, findFloating }

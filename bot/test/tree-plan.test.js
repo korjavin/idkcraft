@@ -106,3 +106,32 @@ test('a 2x2 spruce base remains one tree', () => {
   }
   assert.equal(planTree(bot, new Vec3(1, 65, 1)).logs.length, 8)
 })
+
+test('rocky ground uses a clear grass patch within four blocks, never pavement or a roof', () => {
+  const { put, bot } = scene()
+  const p = put(1, 71, 0)
+  put(1, 72, 0, 'oak_leaves')
+  put(1, 64, 0, 'stone')
+  put(0, 68, 0, 'oak_planks')
+  put(1, 65, 1, 'oak_fence')
+  const { stump } = planTree(bot, p)
+  assert.ok(stump && stump.y === 65 && stump.distanceTo(p.offset(0, -6, 0)) <= 4)
+  assert.ok(stump.distanceTo(new Vec3(1, 65, 1)) >= 2)
+  assert.ok(stump.x !== 0 || stump.z !== 0)
+  put(1, 64, 0, 'cobblestone')
+  assert.equal(planTree(bot, p).stump, null)
+})
+
+test('prioritize a replantable canopy over pavement, and recognize an existing sapling under a fork', () => {
+  const { put, bot } = scene()
+  const pavement = put(0, 70, 0)
+  put(0, 71, 0, 'oak_leaves')
+  put(0, 64, 0, 'cobblestone')
+  assert.deepEqual(findFloating(bot).logs, [pavement])
+  put(5, 68, 0)
+  put(5, 69, 0)
+  put(6, 70, 0)
+  put(6, 71, 0, 'oak_leaves')
+  const existing = put(6, 65, 0, 'oak_sapling')
+  assert.deepEqual(findFloating(bot).stump, existing)
+})
