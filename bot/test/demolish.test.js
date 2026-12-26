@@ -524,3 +524,44 @@ test('a barrier waterlogged during a dig stops the next dig on rescan', async ()
   await run()
   assert.deepEqual(dug.map(p => p.y), [3])
 })
+
+test('active cuts prefer a nearby drop, hold its walk, and leave distant loot for periodic and final pickup', async () => {
+  const { bot, ctx, put, dug, run } = fixture()
+  const job = ctx.demolish = start(bot, createJob(bot, bot.entity.position, 16))
+  const item = (x, y = 1) => ({ name: 'item', position: new Vec3(x, y, 0) })
+  put(1, 2, 'stone')
+  put(1, 3, 'stone')
+  put(1, 4, 'stone')
+  put(2, 11, 'barrier')
+  bot.entities = { roof: item(2, 12), far: item(9), close: item(3), closest: item(2) }
+  await run()
+  const first = job.goal
+  assert.equal(first.x, 2)
+  assert.equal(first.y, 1)
+  assert.ok(job.deadline <= Date.now() + 4000)
+  bot.entities.late = item(-1)
+  await run()
+  assert.equal(job.goal, first)
+  delete bot.entities.closest
+  await run()
+  assert.equal(dug.length, 1, 'resume cutting before chasing another drop')
+  delete bot.entities.close
+  delete bot.entities.late
+  await run()
+  assert.equal(dug.length, 2, 'leave far and high stacks for later')
+  job.nextPickup = 0
+  await run()
+  assert.equal(job.goal.x, 9)
+  job.deadline = 1
+  await run()
+  assert.equal(dug.length, 3, 'a stalled periodic walk resumes work')
+  job.settle = 0
+  for (let i = 0; i < 40 && !job.sweep; i++) await run()
+  assert.equal(job.sweep, true)
+  await run()
+  assert.equal(job.goal.x, 9)
+  delete bot.entities.far
+  await run()
+  await run()
+  assert.equal(job.goal.y, 12)
+})

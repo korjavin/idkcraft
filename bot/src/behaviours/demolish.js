@@ -16,6 +16,7 @@ const storageFailures = new Set(['need-chest-or-wood', 'no-storage-site', 'depos
   'storage-unavailable', 'custom-storage-item'])
 // 4fup: a storage failure never ends the strip; storage is retried this often.
 const STORAGE_RETRY_MS = 60000
+const PICKUP_INTERVAL_MS = 20000
 // g7kc: the order outlives a death or a long detour: farther than TRAVEL_FAR
 // from the site the bot walks back first; no closer for TRAVEL_STALL_MS ends it.
 const TRAVEL_FAR = 40, TRAVEL_STALL_MS = 120000
@@ -87,7 +88,7 @@ function placed(bot, ctx, old, b) {
 }
 
 function start(bot, area) {
-  return { area, initial: counts(bot), removed: 0, deposited: 0, chests: [], evacuation: {},
+  return { area, nextPickup: Date.now() + PICKUP_INTERVAL_MS, initial: counts(bot), removed: 0, deposited: 0, chests: [], evacuation: {},
     queue: [], next: 0, scaffolds: new Map(), steps: new Set(), skip: new Set(), skipDrops: new Set(),
     later: new Set(), stepNames: new Map(), avoid: new Map(), why: new Map(), stepRetry: new Set() }
 }
@@ -168,13 +169,13 @@ async function tick(bot, ctx) {
   // Yield instead of awaiting goto so combat and stop can interrupt travel.
   // A build approach (job.build) may pillar or bridge with scaffold; any
   // other walk edits nothing. noPath fails fast instead of waiting it out.
-  function move(p, exact = false) {
+  function move(p, exact = false, budget = 30000) {
     if (!active()) return false
     const build = !exact && job.build === String(p)
     const id = 'demolish:' + exact + build + p
     // fyak: each target walks on its own budget (a storage fallback after a noPath must not inherit a spent one).
     if (job.moveId !== id) { job.moveId = id; job.deadline = null }
-    job.deadline ??= Date.now() + (build ? 90000 : 30000)
+    job.deadline ??= Date.now() + (build ? 90000 : budget)
     if (Date.now() >= job.deadline) return false
     // The status is reset on issue, so noPath is this goal's verdict; a build
     // gets three ticks (a bridge may report one before towering starts).
@@ -360,27 +361,41 @@ async function tick(bot, ctx) {
       job.tool = null
       return
     }
-    const drop = Object.entries(bot.entities || {}).find(([id, e]) => {
-      if (e?.name !== 'item' || e.isValid === false || !e.position) return false
-      const p = e.position.floored()
-      // Items below the floor are outside the job (farms, mobs, other bots).
-      return !job.skipDrops.has(id) && p.x >= area.minX && p.x <= area.maxX && p.z >= area.minZ && p.z <= area.maxZ &&
-        p.y >= area.minY && p.y <= area.maxY
-    })
-    if (drop && !full) {
-      const p = drop[1].position.floored()
-      if (bot.blockAt(p.offset(0, -1, 0))?.boundingBox === 'block') {
-        if (!move(p, true)) {
-          job.skipDrops.add(drop[0])
-          job.deadline = null
-          release(bot, ctx, job)
-          return
-        }
-      } else if (job.sweep) job.skipDrops.add(drop[0])
+    // Between cuts, take one nearby stack. Periodically allow a longer
+    // walk before items despawn. The final sweep revisits missed pickups.
+    const now = Date.now()
+    const periodic = now >= job.nextPickup
+    const supported = p => bot.blockAt(p.offset(0, -1, 0))?.boundingBox === 'block'
+    if (!job.drop && !full && (job.sweep || (!job.goal && !job.build && (periodic || job.pickupCut !== job.removed)))) {
+      let best = Infinity
+      for (const [id, e] of Object.entries(bot.entities || {})) {
+        if (e?.name !== 'item' || e.isValid === false || !e.position || job.skipDrops.has(id)) continue
+        const p = e.position.floored()
+        if (p.x < area.minX || p.x > area.maxX || p.z < area.minZ || p.z > area.maxZ ||
+            p.y < area.minY || p.y > area.maxY) continue
+        const distance = here.distanceTo(e.position)
+        const local = distance <= 3 && Math.abs(p.y - Math.floor(here.y)) <= 1
+        if ((!local && !periodic && !job.sweep) || distance >= best || !supported(p)) continue
+        best = distance
+        job.drop = { id, p, local }
+      }
+      if (job.drop) {
+        job.pickupCut = job.removed
+        if (periodic) job.nextPickup = now + PICKUP_INTERVAL_MS
+      }
     }
-    if (job.goal && ctx.lastGoalKey?.startsWith('demolish:true')) {
-      release(bot, ctx, job)
+    // Keep one goal until pickup, displacement, noPath or timeout. A
+    // disappearing stack must not turn into a chain of unrelated walks.
+    if (job.drop) {
+      const { id, p, local } = job.drop
+      const e = bot.entities?.[id]
+      if (!full && e?.name === 'item' && e.isValid !== false && e.position?.floored().equals(p) && supported(p)) {
+        if (!move(p, true, job.sweep ? 10000 : local ? 4000 : 7000)) job.skipDrops.add(id)
+      }
+      job.drop = null
       job.deadline = null
+      release(bot, ctx, job)
+      if (job.sweep) return
     }
     if (job.sweep) return finish(job.noStorage && recovered ? job.noStorage : 'done')
     // job.next: the scan pass in progress (null = none). A pass runs one
@@ -419,6 +434,7 @@ async function tick(bot, ctx) {
         }
         if (!job.queue.length) {
           if (Date.now() < (job.settle || 0)) return
+          job.skipDrops.clear()
           job.sweep = true
           job.sweepRetried = false
           job.noStorage = null // one last storage try for what the strip yielded
