@@ -106,12 +106,14 @@ function strike(ctx, e, why) {
   drop(ctx, e, 'retired')
 }
 
-// During lighthouse cleanup a distant cave scar can send the crew straight
+// Even after tower handback a distant cave scar can send the crew straight
 // back underground after retreat. Defer it without modifying the repair ledger.
 function minWorkY(bot, ctx) {
   const { towerCleanup, orderOwnsStep } = require('../house-priority')
   const grade = ctx.castle?.site?.y
-  if (!Number.isFinite(grade) || !towerCleanup(ctx) || orderOwnsStep(ctx, 'heal')) return -Infinity
+  if (!Number.isFinite(grade) || orderOwnsStep(ctx, 'heal')) return -Infinity
+  const residence = ctx.castle.fleetProject && !ctx.castle.parked && require('../castle').shelvable(ctx.castle)
+  if (!residence && !towerCleanup(ctx)) return -Infinity
   return bot.entity.position.y < grade - REACH ? Infinity : grade - REACH
 }
 
