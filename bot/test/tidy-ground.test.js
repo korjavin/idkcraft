@@ -250,3 +250,60 @@ test('carpet above a mound or opening stays in place', () => {
   assert.deepEqual(fills(bot, {}, area), [])
   assert.deepEqual(patch.survey(bot, area), [])
 })
+
+function raisedGrade() {
+  const f = fixture(() => 59)
+  for (let x = -6; x <= 6; x++) for (let z = -6; z <= 6; z++) {
+    f.set(new Vec3(x, 63, z), x < 0 ? 'cobblestone' : 'grass_block')
+  }
+  f.bot.entity.position = new Vec3(0.5, 64, 2.5)
+  return f
+}
+
+test('tidy bridges a broken flat surface from both banks and resumes after interruption', async () => {
+  const { bot, area, set } = raisedGrade()
+  const p = new Vec3(0, 63, 0)
+  for (let x = -1; x <= 1; x++) for (let z = -1; z <= 1; z++) set(p.offset(x, 0, z), 'air')
+  assert.deepEqual(patch.survey(bot, area), [])
+  const [job] = fills(bot, {}, area)
+  assert.equal(job.targets.length, 9)
+  assert.deepEqual(job.targets.at(-1), p)
+  bot.entity.position = job.targets[0].offset(-0.5, 1, 0.5)
+  await patch.tick(bot, { patch: job })
+  const [resumed] = fills(bot, {}, area)
+  assert.equal(resumed.targets.length, 8)
+  const ctx = { patch: resumed }
+  for (const q of resumed.targets) {
+    bot.entity.position = q.offset(1.5, 1, 0.5)
+    await patch.tick(bot, ctx)
+    assert.equal(bot.blockAt(q).name, 'dirt')
+    assert.equal(bot.blockAt(q.offset(0, -1, 0)).name, 'air')
+  }
+  assert.deepEqual(fills(bot, {}, area), [])
+})
+
+test('tidy only bridges mixed suspended ground and rechecks the gap during placement', async () => {
+  const { bot, area, set } = raisedGrade()
+  const p = new Vec3(0, 63, 0)
+  set(p, 'air')
+  assert.deepEqual(fills(bot, { farmBuild: { site: p } }, area), [])
+  const [job] = fills(bot, {}, area)
+  for (const name of ['water', 'unknown', 'ladder', 'chest', 'oak_planks']) {
+    set(p.offset(0, -1, 0), name)
+    assert.deepEqual(fills(bot, {}, area), [], name)
+  }
+  set(p.offset(0, -1, 0), 'air')
+  set(p.offset(1, 1, 0), 'torch')
+  assert.deepEqual(fills(bot, {}, area), [])
+  set(p.offset(1, 1, 0), 'air')
+  const place = bot.placeBlock
+  bot.placeBlock = (...args) => {
+    bot.entities.sheep = { position: p.offset(0.5, -2, 0.5) }
+    return place(...args)
+  }
+  await patch.tick(bot, { patch: job })
+  assert.equal(job.placed, 0)
+  delete bot.entities.sheep
+  for (let x = -3; x < 0; x++) for (let z = -3; z <= 3; z++) set(p.offset(x, 0, z), 'grass_block')
+  assert.deepEqual(fills(bot, {}, area), [])
+})
