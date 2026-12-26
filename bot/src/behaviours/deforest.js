@@ -1416,6 +1416,7 @@ function sweepTick(bot, ctx, job, now) {
 function sweepDrops(bot, ctx, job, now, nearby = false, final = false) {
   const { minX, maxX, minZ, maxZ } = job.bounds
   const tried = nearby ? (job.nearTried ??= new Set()) : (job.itemTried ??= new Set())
+  let canopy = false
   const drops = Object.values(bot.entities || {}).filter(e => {
     const p = e.position
     if (!p || e.id == null || p.x < minX || p.x >= maxX + 1 || p.z < minZ || p.z >= maxZ + 1) return false
@@ -1423,8 +1424,18 @@ function sweepDrops(bot, ctx, job, now, nearby = false, final = false) {
     if (nearby && bot.entity.position.distanceTo(p) > 6) return false
     const name = e.getDroppedItem?.()?.name?.replace(/^minecraft:/, '') || ''
     const near = (q, r) => p.y <= q.y + 2 && p.y >= q.y - 40 && p.xzDistanceTo(q) <= r
-    return job.debris.some(d => d.name === name && near(d.pos, 3)) ||
+    const harvest = job.debris.some(d => d.name === name && near(d.pos, 3)) ||
       /(_sapling|^apple|^stick|_log|^mangrove_propagule|_leaves)$/.test(name) && job.felled.some(q => near(q, 5))
+    // After descending from a single tree, let canopy drops fall together
+    // instead of starting one uphill path per stack. Recheck every tick.
+    if (harvest && job.tree && bot.entity.onGround !== false && p.y > bot.entity.position.y + 2) {
+      const below = bot.blockAt(p.floored().offset(0, -1, 0))
+      if (below?.name === 'air' || below?.name?.endsWith('_leaves')) {
+        canopy = true
+        return false
+      }
+    }
+    return harvest
   })
   if (nearby) {
     // One short diversion per interval, even if another drop spawns.
@@ -1466,6 +1477,7 @@ function sweepDrops(bot, ctx, job, now, nearby = false, final = false) {
     if (!drop && watching && now < job.decayUntil) return true
   }
   if (!drop) {
+    if (final && canopy && now < (job.decayUntil ??= now + DECAY_WAIT_MS)) return true
     if (final && drops.length) console.log('deforest drops left ' + drops.map(e => `${e.getDroppedItem().name}@${key(e.position.floored())}`).join(' '))
     return false
   }

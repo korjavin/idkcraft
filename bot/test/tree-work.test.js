@@ -171,3 +171,42 @@ test('a chest only beside the root does not authorize nearby suspended beams', (
   blocks.set(String(stump.offset(0, 1, 1)), 'chest')
   assert.equal(planTree(bot, stump.offset(0, 1, 0)), null)
 })
+
+test('canopy drops share a single wait, reachable drops and new landings take priority over planting', async () => {
+  const { bot, ctx, stump, blocks, planted } = fixture()
+  blocks.clear()
+  const crown = stump.offset(0, 8, 0)
+  assert.ok(forest.startTree(bot, ctx, { name: 'oak_log', logs: [], stump }))
+  const job = ctx.deforest
+  job.leafQueue = []
+  job.felled.push(crown)
+  const walks = []
+  bot.pathfinder.setGoal = goal => { if (goal) walks.push([goal.x, goal.y]) }
+  const drop = (id, x, name) => ({ id, position: new Vec3(x, 72, 0), getDroppedItem: () => ({ name }) })
+  const log = drop(1, 2, 'oak_log')
+  const sapling = drop(2, 3, 'oak_sapling')
+  const ground = drop(3, 4, 'oak_log')
+  ground.position.y = 64
+  bot.entities = [log, sapling, ground]
+  for (const e of [log, sapling]) blocks.set(String(e.position.offset(0, -1, 0)), 'oak_leaves')
+  forest.tick(bot, ctx, 1000)
+  assert.deepEqual(walks, [[4, 64]])
+  bot.entities.pop()
+  forest.tick(bot, ctx, 2000)
+  assert.equal(job.decayUntil, 7000)
+  blocks.delete(String(sapling.position.offset(0, -1, 0)))
+  sapling.position.y = 69
+  forest.tick(bot, ctx, 3000)
+  assert.equal(walks.length, 1)
+  sapling.position.y = 64
+  forest.tick(bot, ctx, 4000)
+  assert.deepEqual(walks, [[4, 64], [3, 64]])
+  bot.entities.pop()
+  forest.tick(bot, ctx, 6000)
+  assert.equal(planted.length, 0)
+  forest.tick(bot, ctx, 7000)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(planted.length, 1)
+  assert.equal(ctx.deforest, null)
+  assert.equal(walks.length, 2)
+})
