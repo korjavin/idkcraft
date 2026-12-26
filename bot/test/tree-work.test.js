@@ -350,3 +350,10 @@ test('gate exception excludes attached beams, artificial leaves and unconfirmed 
   bot.blockAt = p => ({ ...read(p), getProperties: () => ({ axis: 'y', distance: 1, persistent: true }) })
   assert.equal(check(), null)
 })
+
+test('pasture already queued for repair clears the doorway before replacing the gate', () => {
+  const { bot, ctx } = gateFixture()
+  Object.assign(ctx.farmBuild, { built: false, repairing: true })
+  require('../src/behaviours/farmbuild')(bot, ctx)
+  assert.equal(ctx.deforest.tree.logs.length, 4)
+})

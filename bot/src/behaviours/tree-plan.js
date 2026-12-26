@@ -144,7 +144,7 @@ function planTree(bot, pos) {
 // Only the inner threshold of a known pasture gets the gate exception.
 // Demand a straight, rooted trunk and a natural crown, never a joined beam.
 function gateTree(bot, fb) {
-  if (!fb?.pasture || !fb.built || !fb.site || !bot.blockAt) return null
+  if (!fb?.pasture || !fb.site || !bot.blockAt) return null
   const gate = new Vec3(fb.site.x + penX(fb, GATE.dx), fb.site.y, fb.site.z + GATE.dz)
   if (!(bot.entity?.position?.distanceTo?.(gate) <= 15) || !bot.blockAt(gate)?.name.endsWith('_fence_gate')) return null
   const root = gate.offset(0, 0, 1)
