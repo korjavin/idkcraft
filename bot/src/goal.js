@@ -1398,6 +1398,9 @@ function duskKnockoff(bot, ctx) {
     const h = ctx && ctx.home && ctx.home.site
     const bp = bot && bot.entity && bot.entity.position
     if (!h || typeof h.x !== 'number' || !bp || typeof bp.x !== 'number') return false
+    // A teammate can skip the night before a distant prep worker even reaches home.
+    if (ctx.castle?.fleetProject && ctx.castle.phase === 'prep' && nightFarFromHome(bot, ctx) &&
+        castleSiteNight(bot, ctx) && require('./behaviours/beds').findBedItem(bot, null)) return false
     return Math.hypot(bp.x - h.x, bp.z - h.z) <= range
   } catch (_) {
     return false
