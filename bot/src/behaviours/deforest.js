@@ -6,6 +6,7 @@ const litter = require('../litter')
 const { stepDone, stepFailed } = require('../step')
 const { firstSapling, isSaplingName } = require('./harvest')
 const treeWork = require('./tree-work')
+const { worldDimensionKey } = require('../memory-location')
 const fleet = require('../fleet-castle')
 const castle = require('../castle')
 const { solidBelow, clearGoal, issueGoal, denyReason, isOwnPlaced, isTreeLog, say, structureOwner, inHouseFootprint, BUILT_ONLY } = require('./util')
@@ -400,7 +401,7 @@ function pause(ctx) {
 
 function startTree(bot, ctx, plan) {
   if (!plan || ctx.deforest || ctx.deforestFlight || !bot.canDigBlock || !bot.registry?.blocksByName) return false
-  const tree = treeWork.enqueue(ctx, plan)
+  const tree = treeWork.enqueue(ctx, plan, bot)
   if (tree.retryAt > Date.now()) return false
   const job = prepare(bot, treeWork.base(tree), 12, false, null, tree)
   if (typeof job === 'string') return false
@@ -1063,6 +1064,7 @@ function tick(bot, ctx, now) {
   const job = ctx.deforest
   if (!job || ctx.deforestFlight || ctx.digInFlight || ctx.craftInFlight || ctx.gearInFlight ||
       ctx.equipInFlight || ctx.stockpileInFlight || ctx.reclaimInFlight || bot.currentWindow) return
+  if (job.tree?.world && job.tree.world !== worldDimensionKey(bot)) return cancel(bot, ctx)
   if (job.tidy && job.bounds.dimension !== bot.game.dimension) {
     cancel(bot, ctx)
     say(bot, 'tidy stopped — dimension changed')
