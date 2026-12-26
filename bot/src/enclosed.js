@@ -54,8 +54,12 @@ function at(bot, x, y, z) { try { return bot.blockAt(new Vec3(x, y, z)) } catch 
 function air(b) { return !!b && b.boundingBox === 'empty' && !/water|lava/.test(b.name) }
 // A wooden door/gate opens: a room with one is not a cage (iron needs redstone).
 function pass(b) { return air(b) || (!!b && /(?<!iron)_door$|fence_gate$/.test(b.name)) }
-function targetKey(bot, ctx) {
-  const g = bot.pathfinder && bot.pathfinder.goal
+function goalPoint(bot, ctx) {
+  const g = bot.pathfinder?.goal
+  // Different prep fills otherwise all count as one failed "castle" route.
+  return ctx.castle?.phase === 'prep' && ctx.step === 'castle' && g instanceof goals.GoalPlaceBlock ? g.pos : g
+}
+function targetKey(g, ctx) {
   if (g && [g.x, g.y, g.z].every(Number.isFinite)) return `${Math.floor(g.x)},${Math.floor(g.y)},${Math.floor(g.z)}`
   return String((ctx.lastDecision && ctx.lastDecision.action) || ctx.step || 'none')
 }
@@ -195,7 +199,8 @@ function cage(bot, f) {
 function stanceAt(bot, x, y, z, solidAt) {
   const isS = (yy) => solidAt && solidAt.x === x && solidAt.y === yy && solidAt.z === z
   if (isS(y) || isS(y + 1) || !pass(at(bot, x, y, z)) || !pass(at(bot, x, y + 1, z))) return false
-  if (isS(y - 1)) return true
+  // A planned cell can block the way, but only a real floor can support an exit.
+  if (isS(y - 1)) return false
   const f = at(bot, x, y - 1, z)
   return !!f && f.boundingBox === 'block' && !/lava/.test(f.name)
 }
@@ -211,7 +216,9 @@ function flood(bot, from, solidAt, r) {
         const n = { x: c.x + dx, y: c.y + dy, z: c.z + dz }
         const k = `${n.x},${n.y},${n.z}`
         if (seen.has(k)) continue
-        if (dy === 1 && !stanceAt(bot, c.x, c.y + 1, c.z, solidAt)) continue // headroom for the step up
+        // The jump needs overhead clearance, not a second floor at our feet.
+        if (dy === 1 && ((solidAt?.x === c.x && solidAt.y === c.y + 2 && solidAt.z === c.z) ||
+            !pass(at(bot, c.x, c.y + 2, c.z)))) continue
         if (!stanceAt(bot, n.x, n.y, n.z, solidAt)) continue
         if (Math.abs(n.x - from.x) > r || Math.abs(n.z - from.z) > r) return { escaped: true, seen, order: q }
         seen.set(k, n)
@@ -357,10 +364,10 @@ function tick(bot, ctx, now = Date.now(), resumeQuarry, skipLegacy = false, reti
     if (ctx.lastPathStatus !== 'noPath') return false
     // h0lo.43: an access build's noPath cycles castle targets by design (prod bot5 62x false enclosed).
     // v2 only, and only for a goal at the access target (another step's noPath still counts).
-    const g = bot.pathfinder && bot.pathfinder.goal
+    const g = goalPoint(bot, ctx)
     if (ctx.reachBuild?.how === 'baritone' && g && [g.x, g.y, g.z].every(Number.isFinite) && reach.nearTarget(ctx, { x: Math.floor(g.x), y: Math.floor(g.y), z: Math.floor(g.z) }, now)) return false
     if (!s.seen.size) s.anchor = { x: p.x, y: p.y, z: p.z }
-    s.seen.set(targetKey(bot, ctx), now)
+    s.seen.set(targetKey(g, ctx), now)
     for (const [k, t] of s.seen) if (now - t > WINDOW_MS) s.seen.delete(k)
     if (s.seen.size < DISTINCT || now < s.coolUntil) return false
   }
