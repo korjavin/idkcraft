@@ -20,6 +20,7 @@ const { timeWord } = require('./site')
 const { nightHome } = require('./residence')
 const { countItems } = require('./perception')
 const temporaryEgress = require('./temporary-egress')
+const yardStep = require('./yard-step')
 const shaftEgress = require('./shaft-egress')
 const reach = require('./reach')
 
@@ -340,6 +341,7 @@ function tick(bot, ctx, now = Date.now(), resumeQuarry, skipLegacy = false, reti
   }
   if (s.ep) {
     if (!skipLegacy) return run(bot, ctx, s, feet, now)
+    if (s.ep.stair) temporaryEgress.terrain.clearWalk(bot, ctx)
     if (s.ep.digging) return true // let an already dispatched operation settle
     if (s.ep.rec && ctx.recovery === s.ep.rec) ctx.recovery = null
     if (s.ep.goal && s.ep.goal === bot.pathfinder?.goal) bot.pathfinder.setGoal(null)
@@ -393,6 +395,11 @@ function tick(bot, ctx, now = Date.now(), resumeQuarry, skipLegacy = false, reti
     s.ep = { repairColumn, mode: 'repair', start: now, cells: [], own: 0 }
     return run(bot, ctx, s, feet, now)
   }
+  const stair = yardStep.plan(bot, ctx, feet)
+  if (stair) {
+    s.ep = { stair, mode: 'yard-step', start: now, cells: [], own: 0 }
+    return run(bot, ctx, s, feet, now)
+  }
   const dirs = pickExits(bot, ctx, feet)
   if (surfaced) {
     // Step onto the first dry footing, even under a roof. Never dig
@@ -436,6 +443,7 @@ function tick(bot, ctx, now = Date.now(), resumeQuarry, skipLegacy = false, reti
 function run(bot, ctx, s, feet, now) {
   const ep = s.ep
   const finish = (outcome) => {
+    if (ep.stair) temporaryEgress.terrain.clearWalk(bot, ctx)
     s.ep = null
     s.coolUntil = now + WINDOW_MS
     if (ep.rec && ctx.recovery === ep.rec) ctx.recovery = null
@@ -483,6 +491,7 @@ function run(bot, ctx, s, feet, now) {
     return ep.di < ep.dirs.length ? true : fail('refused:all-dirs')
   }
   if (now - ep.start > (ep.bank ? 15000 : EPISODE_MS)) return finish('timeout')
+  if (ep.stair) return yardStep.tick(bot, ctx, ep, now, () => sessions.get(ctx)?.ep === ep, finish)
   if (ep.repairColumn) {
     const { x, z, grade, path, fills } = ep.repairColumn
     if (now - ep.start > 30000) return finish('repair-timeout')
