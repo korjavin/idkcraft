@@ -495,6 +495,31 @@ describe('construction material recovery', () => {
     assert.equal(bot.pathfinder.goal.x, 6)
   })
 
+  for (const ingredient of [false, true]) it('anchors pasture ' + (ingredient ? 'ingredient' : 'gate') + ' searches after an empty chest', async t => {
+    const { bot } = fixture(t, {})
+    const Vec3 = require('vec3')
+    const stock = require('../src/behaviours/stockpile')
+    bot.openChest = async () => {}
+    const take = t.mock.method(stock, 'withdrawAnyFromChest', async () => ({ got: 0 }))
+    const site = new Vec3(0, 64, 0)
+    const name = ingredient ? 'stick' : 'oak_fence_gate'
+    const ctx = { step: 'farmbuild', farmBuild: { pasture: true, site }, chests: [
+      { x: 4, y: 64, z: 0, at: Date.now(), contents: {} },
+      { x: 66, y: 64, z: 0 },
+      { x: 106, y: 64, z: 0 },
+      { x: -73, y: 64, z: 0, at: Date.now(), contents: { [name]: 4 } },
+    ] }
+    const fetch = () => tick.acquire(bot, ctx, name, 1, ingredient ? ['oak_fence_gate'] : [], [name], true)
+    assert.equal(fetch(), 'running')
+    assert.equal(bot.pathfinder.goal.x, 66)
+    bot.entity.position = new Vec3(65, 64, 0)
+    assert.equal(fetch(), 'running')
+    await settle()
+    assert.equal(take.mock.callCount(), 1)
+    assert.equal(fetch(), 'running')
+    assert.equal(bot.pathfinder.goal.x, -73)
+  })
+
   it('replaces an unreachable table, mines the extra wood, then makes a fence', async (t) => {
     const pack = { oak_planks: 4, stick: 2 }
     const { bot, blocks, crafts, mines } = fixture(t, pack)

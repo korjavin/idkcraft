@@ -166,7 +166,12 @@ function acquire(bot, ctx, item, n, path = [], alts = [item], construction = fal
     // A field cell can be loaded while the builder is still near home.
     // Prefer nearby stock or a funded recipe before walking back for field supplies.
     const localFarm = farmHoe || (construction && ctx.step === 'farmbuild' && !path.length && (item === 'oak_fence' || item === 'oak_fence_gate'))
-    const chest = fromChest(bot, ctx, alts, n, { construction, singleVariant: one, localFarm, farmHoe })
+    // Keep every recipe leg inside the same pasture supply area. A search
+    // centred on the last empty chest can drift hundreds of blocks away.
+    const anchor = construction && ctx.step === 'farmbuild' && ctx.farmBuild?.pasture ? ctx.farmBuild.site : null
+    const chest = fromChest(bot, ctx, alts, n, {
+      construction, singleVariant: one, localFarm, farmHoe, anchor, radius: anchor ? 96 : BUILD_CHEST_RADIUS,
+    })
     if (chest !== 'none') return chest
   }
   const reg = S.regOf(bot)
