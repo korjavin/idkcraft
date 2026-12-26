@@ -237,3 +237,29 @@ test('assigned residence defers autonomous cave repairs after tower handback', a
   w.ctx.llmOrder = { explicit: true, steps: [{ step: 'heal' }], i: 0 }
   assert.equal(heal.healFeasible(day, w.bot, w.ctx), true)
 })
+
+test('residence heal approaches a deep pit from a solid rim and preserves the scar without one', async () => {
+  for (const safe of [false, true]) {
+    const w = world()
+    w.ctx.castle = { site: { x: 23, y: 65, z: 6 }, fleetProject: 21, phase: 'complete' }
+    w.bot.entity.position = new Vec3(23, 65, 6)
+    const scar = { x: 45, y: 62, z: 9, name: 'cobblestone', cause: 'escape', t: Date.now() + OLD }
+    w.ctx.scars = [scar]
+    for (const y of [62, 63]) w.blocks.set(w.k(45, y, 9), 'air')
+    w.blocks.set(w.k(44, 64, 9), 'cobblestone')
+    if (!safe) w.blocks.set(w.k(44, 66, 9), 'stone')
+    const at = w.bot.blockAt
+    w.bot.blockAt = p => ({ ...at(p), shapes: [[0, 0, 0, 1, 1, 1]] })
+    w.bot.pathfinder = { setGoal(g) { this.goal = g } }
+    await tick(w)
+    const g = w.bot.pathfinder.goal
+    if (safe) {
+      assert.deepEqual([g.x, g.y, g.z], [44, 65, 9])
+      w.blocks.set(w.k(44, 66, 9), 'stone')
+      w.blocks.set(w.k(46, 64, 9), 'grass_block')
+      await tick(w)
+      assert.equal(w.bot.pathfinder.goal.x, 46)
+    } else assert.ok(!g)
+    assert.deepEqual(w.ctx.scars, [scar])
+  }
+})
