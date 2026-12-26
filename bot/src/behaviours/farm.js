@@ -755,7 +755,28 @@ async function run(bot, ctx) {
             return
           }
           const seed = findInPack(bot, item => item.name === r.seed) ? r.seed : seedName(bot)
-          if (seed && await equipHeld(bot, seed)) {
+          // A meal can take the hand between harvest and planting. Retry
+          // only before activation, while the original soil is still known.
+          const equipSeed = async () => {
+            if (process.env.BOT_BODY !== 'baritone') return equipHeld(bot, seed)
+            if (ctx.eatInFlight) {
+              f.replant = r
+              return false
+            }
+            try {
+              return await equipHeld(bot, seed)
+            } catch (err) {
+              if (ctx.farm !== f || stepGen(ctx) !== gen) return false
+              r.equipFailures = (r.equipFailures || 0) + 1
+              if (r.equipFailures >= 3) {
+                finish(bot, ctx, f, false, 'seed equip failed', gen)
+                return false
+              }
+              f.replant = r
+              throw err
+            }
+          }
+          if (seed && await equipSeed()) {
             let soil = null
             try { soil = bot.blockAt(new Vec3(r.x, r.y, r.z)) } catch (_) { soil = null }
             if (soil && (isFarmland(soil) || isTillable(soil.name))) {
@@ -767,7 +788,7 @@ async function run(bot, ctx) {
                 }
               }
               if (soil && isFarmland(soil)) {
-                if (process.env.BOT_BODY === 'baritone' && !await equipHeld(bot, seed)) return
+                if (process.env.BOT_BODY === 'baritone' && !await equipSeed()) return
                 await plantSoil(bot, ctx, f, gen, soil, seed, r, true)
               }
             }
