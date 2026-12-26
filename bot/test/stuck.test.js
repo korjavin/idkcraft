@@ -937,6 +937,35 @@ describe('stuck walkHomeTick (pure walk)', () => {
     assert.equal(ctx.stuck || null, null)
   })
 
+  it('retargets a loaded airborne spawn once and accepts its cobble landing', () => {
+    const bot = mockBot({ at: [-5, 65, 12] })
+    const ctx = { unseenTicks: 10 }
+    const seen = []
+    bot.pathfinder.setGoal = goal => { seen.push(goal); bot.pathfinder.goal = goal }
+    bot.spawnPoint = pos(0, 70, 16)
+    stuck.walkHomeTick(bot, ctx)
+    bot.blockAt = p => p.y > 64 ? { name: 'air' } : { name: 'cobblestone', boundingBox: 'block' }
+    for (let i = 0; i < 40; i++) stuck.walkHomeTick(bot, ctx)
+    assert.deepEqual(seen.map(g => g.y), [70, 65])
+    assert.equal(ctx.lastGoalKey, 'return-spawn:0,65,16')
+    assert.equal(bot.spawnPoint.y, 70)
+    assert.equal(stuck.homeReached(bot), false)
+    bot.entity.position = pos(1.5, 65, 16.5)
+    assert.ok(seen[1].isEnd(bot.entity.position.floored()))
+    assert.equal(stuck.homeReached(bot), true)
+    bot.entity.position = pos(0, 55, 16)
+    assert.equal(stuck.homeReached(bot), false)
+  })
+
+  it('never infers a spawn landing through unknown cells, water or dangerous footing', () => {
+    const bot = mockBot({ at: [0, 65, 16] })
+    bot.spawnPoint = pos(0, 70, 16)
+    for (const obstruction of [null, { name: 'water', boundingBox: 'empty' }, { name: 'magma_block', boundingBox: 'block' }]) {
+      bot.blockAt = p => p.y === 65 ? obstruction : p.y > 64 ? { name: 'air' } : { name: 'stone', boundingBox: 'block' }
+      assert.equal(stuck.homeReached(bot), false)
+    }
+  })
+
   it('homeReached agrees with the executor stop point', () => {
     const bot = mockBot({ at: [-48, 65, -208] })
     bot.spawnPoint = pos(-48, 65, -208)
