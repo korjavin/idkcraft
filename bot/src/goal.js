@@ -4473,10 +4473,13 @@ async function decide(bot, ctx, timing) {
       const flock = require('./behaviours/farmbuild').flockReady?.(bot, ctx) &&
         MENU.farmbuild.feasible(facts, bot, ctx) && !failHolds(ctx, 'farmbuild', text, bot)
       const tree = !flock && !opInFlight(ctx) && require('./behaviours/tree-work').ready(bot, ctx, now)
-      const step = flock ? 'farmbuild' : tree ? 'gather' : carpet.ready(bot, ctx, facts, now) ? 'carpet' : null
+      // A perpetually ready pasture used to starve the last castle tiles.
+      // Only a supplied castle repair can precede a fresh flock visit.
+      const furnish = !tree && carpet.ready(bot, ctx, facts, now, flock)
+      const step = furnish ? 'carpet' : flock ? 'farmbuild' : tree ? 'gather' : null
       if (step) {
         const choice = { step, source: 'goal-fsm', fsm: step }
-        const why = flock ? 'flock-upkeep' : tree ? 'whole-tree' : 'carpet-floor'
+        const why = furnish ? 'carpet-floor' : flock ? 'flock-upkeep' : 'whole-tree'
         applyChoice(bot, ctx, facts, choice, prev, finished, why, text)
         if (tree) ctx.stepPick.tree = tree
         noteChoice(bot, ctx, facts, [step], choice, prev, status, why, null, text, 0)
