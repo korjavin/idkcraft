@@ -1894,20 +1894,22 @@ test('tidy releases the body on an orphaned support without digging its last foo
   assert.equal(walks.length, 0)
 })
 
-for (const blocked of [false, true]) test('tidy pillar sweep shares a canopy wait and bounds unreachable stacks, blocked=' + blocked, () => {
+for (const kind of ['column', 'tree']) for (const blocked of [false, true]) test(`tidy ${kind} sweep shares a canopy wait and bounds unreachable stacks, blocked=${blocked}`, () => {
+  const name = kind === 'tree' ? 'oak_log' : 'dirt'
   const { bot, blocks, place } = fixture()
   blocks.clear()
   bot.game = { dimension: 'overworld' }
   const pos = new Vec3(3, 74, 0)
   const area = { minX: -8, maxX: 8, minZ: -8, maxZ: 8, minY: 64, maxY: 128, dimension: 'overworld' }
   const job = deforest.prepare(bot, bot.entity.position, 8, false, {
-    targets: [{ pos, kind: 'column', name: 'dirt' }], area, afterCuts() {},
+    targets: [{ pos, kind, name }], area, afterCuts() {},
   })
   const ctx = { deforest: job }
   job.finishing = true
   job.logs = []
-  job.debris.push({ pos, name: 'dirt' })
-  const drop = (x, y) => ({ id: x, position: new Vec3(x, y, 0), getDroppedItem: () => ({ name: 'dirt' }) })
+  if (kind === 'tree') job.felled.push(pos)
+  else job.debris.push({ pos, name })
+  const drop = (x, y) => ({ id: x, position: new Vec3(x, y, 0), getDroppedItem: () => ({ name }) })
   bot.entities = [drop(5, 72), drop(4, 72), drop(3, 70), drop(2, 64)]
   for (const e of bot.entities.slice(0, 2)) place(e.position.offset(0, -1, 0), 'oak_leaves')
   const walks = []

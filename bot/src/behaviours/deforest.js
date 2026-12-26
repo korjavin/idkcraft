@@ -24,7 +24,7 @@ const PICKUP_MS = 12000
 const STANCE_MS = 8000
 const PIT_GRACE_MS = 3000
 const SWEEP_MS = 8000
-const COLUMN_SWEEP_MS = 10000
+const TIDY_SWEEP_MS = 10000
 const DECAY_WAIT_MS = 5000
 const SWEEP_INTERVAL_MS = 20000
 const PROGRESS_MS = 60000
@@ -1565,7 +1565,7 @@ function sweepTick(bot, ctx, job, now) {
 function sweepDrops(bot, ctx, job, now, nearby = false, final = false) {
   const { minX, maxX, minZ, maxZ } = job.bounds
   const tried = nearby ? (job.nearTried ??= new Set()) : (job.itemTried ??= new Set())
-  const column = final && job.tidy?.targets.some(t => t.kind === 'column')
+  const tidyHarvest = final && job.tidy?.targets.some(t => t.kind === 'column' || t.kind === 'tree')
   let canopy = 0
   const drops = Object.values(bot.entities || {}).filter(e => {
     const p = e.position
@@ -1578,7 +1578,7 @@ function sweepDrops(bot, ctx, job, now, nearby = false, final = false) {
       /(_sapling|^apple|^stick|_log|^mangrove_propagule|_leaves)$/.test(name) && job.felled.some(q => near(q, 5))
     // After descending from a tree or pillar, let canopy drops fall together
     // instead of starting one uphill path per stack. Recheck every tick.
-    if (harvest && (column || (job.tree && bot.entity.onGround !== false)) && p.y > bot.entity.position.y + 2) {
+    if (harvest && (tidyHarvest || (job.tree && bot.entity.onGround !== false)) && p.y > bot.entity.position.y + 2) {
       const below = bot.blockAt(p.floored().offset(0, -1, 0))
       if (below?.name === 'air' || below?.name?.endsWith('_leaves')) {
         canopy++
@@ -1588,7 +1588,7 @@ function sweepDrops(bot, ctx, job, now, nearby = false, final = false) {
     return harvest
   })
   if (!nearby) job.uncollected = drops.length + canopy
-  if (nearby || column) {
+  if (nearby || tidyHarvest) {
     if (job.sweepId != null && !drops.some(e => e.id === job.sweepId)) {
       job.sweepId = null
       clearGoal(bot, ctx)
@@ -1597,11 +1597,11 @@ function sweepDrops(bot, ctx, job, now, nearby = false, final = false) {
         job.nextSweep = now + SWEEP_INTERVAL_MS
         return false
       }
-      job.columnSweepUntil = null
+      job.tidySweepUntil = null
     }
-    // A tall shaft can scatter dozens of stacks. Give the whole sweep
+    // Tall shafts and crowns can scatter dozens of stacks. Give the whole sweep
     // one travel window, renewed only when a pursued item disappears.
-    if (column && now >= (job.columnSweepUntil ??= now + COLUMN_SWEEP_MS)) {
+    if (tidyHarvest && now >= (job.tidySweepUntil ??= now + TIDY_SWEEP_MS)) {
       if (job.uncollected) console.log(`deforest drops left=${job.uncollected} canopy=${canopy}`)
       return false
     }
