@@ -243,7 +243,8 @@ async function tick(bot, ctx, run) {
       const result = await run(bot, ctx)
       if (ctx.demolish === job && result) {
         console.log(`demolish strip=${i} result=${result.reason} removed=${result.removed} left=${result.left || 0}`)
-        if (result.reason !== 'done' && (job.retries || 0) < RETRIES && current(job)) {
+        const barriersOnly = result.reason === 'partial' && job.skip.size && [...job.skip].every(k => job.why.get(k) === 'barrier')
+        if (result.reason !== 'done' && !barriersOnly && (job.retries || 0) < RETRIES && current(job)) {
           // g7kc: dig the strip again (skipped blocks, own scaffold, a lost
           // walk) before it counts: a short strip is released or taken.
           job.retries = (job.retries || 0) + 1

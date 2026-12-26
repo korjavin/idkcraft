@@ -84,7 +84,24 @@ async function placeStorageBlock(bot, ctx, pos, item, active, evidence, support 
     await bot.equip(item, 'hand')
     if (!active()) return false
     const below = support(bot, ctx, pos)
-    if (below) await bot.placeBlock(below, new Vec3(0, 1, 0))
+    if (!below) return false
+    const click = canPlace => bot.placeBlock(below, new Vec3(0, 1, 0), { canPlace })
+    const allowed = () => active() && !!support(bot, ctx, pos)
+    const pair = support === storageSupport && item.name === 'chest' && bot.heldItem?.name === 'chest' && plain(bot.heldItem)
+    const { slot, count } = bot.heldItem || {}
+    try {
+      await click(allowed)
+    } catch (error) {
+      // The server sometimes refuses just the second half over solid
+      // ground. Retry once with the same held stack, never re-provision.
+      if (!pair || error?.code !== 'PLACE_UNCONFIRMED' || !allowed() || bot.blockAt(pos)?.name !== 'air') throw error
+      await require('./craft').syncInventory(bot)
+      const retained = () => allowed() && bot.blockAt(pos)?.name === 'air' &&
+        storageSupport(bot, ctx, pos)?.stateId === below.stateId &&
+        bot.heldItem?.name === 'chest' && plain(bot.heldItem) && bot.heldItem.slot === slot &&
+        bot.heldItem.count === count && bot.inventory.slots?.[slot]?.count === count
+      if (retained()) await click(retained)
+    }
   } catch (_) { /* use the observed block to decide */ }
   return bot.blockAt(pos)?.name === item.name
 }
@@ -345,12 +362,14 @@ async function provisionOnce(bot, ctx, pos, supplies, active, storage, rememberC
   // storage.pair: pos sits beside the caller's own chest on purpose (a double chest).
   const usable = item => !storage.usable || storage.usable(item)
   const support = storage.pair ? storageSupport : chestSupport
-  for (let attempts = 0; attempts < 8 && active(); attempts++) {
+  for (let attempts = 0; attempts < (storage.double ? 12 : 8) && active(); attempts++) {
     if (!inReach(bot, pos)) return 'not-in-reach'
     if (!support(bot, ctx, pos)) return 'no-support'
     const guarded = Number.isSafeInteger(storage.floor)
     const chest = guarded ? carriedFieldChest(bot) : bot.inventory.items().find(item => item.name === 'chest' && usable(item))
-    if (chest) {
+    // A demolition pair needs both chests ready before the first click.
+    const short = storage.double ? 2 - supplies().reduce((n, i) => n + (i.name === 'chest' ? i.count : 0), 0) : 0
+    if (chest && short <= 0) {
       return await placeStorageBlock(bot, ctx, pos, chest, active, guarded && {
         floor: storage.floor, confirmed: () => rememberChest(pos),
       }, support) || `chest-place-failed:${bot.blockAt(pos)?.name}`
@@ -370,7 +389,7 @@ async function provisionOnce(bot, ctx, pos, supplies, active, storage, rememberC
       return 'no-table-spot'
     }
     const spare = supplies()
-    const needed = station || carryTable ? 8 : 12
+    const needed = 8 * Math.max(1, short) + (station || carryTable ? 0 : 4)
     const wood = spare.reduce((sum, item) => sum + woodValue(item), 0)
     if (!storage.funding && wood < needed) return `wood=${wood}<${needed}`
     if (!station && carryTable) {

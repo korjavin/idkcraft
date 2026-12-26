@@ -264,3 +264,116 @@ test('a descent that times out on a ledge does not block the ground approach', a
   const result = await run(q => { if (!q.equals(p)) return false; bot.entity.position = p; return true })
   assert.equal(result.deposited, 10)
 })
+
+test('demolition selects a confirmed double before a nearer single', async () => {
+  const { bot, run, opened, put, p } = fixture()
+  put(p, 'chest')
+  const left = new Vec3(4, 1, -2)
+  for (const [dx, type] of [[0, 'left'], [1, 'right']]) {
+    const at = left.offset(dx, 0, 0)
+    put(at, 'chest')
+    bot.blockAt(at).getProperties = () => ({ facing: 'north', type })
+  }
+  assert.equal((await run()).deposited, 10)
+  assert.deepEqual(opened, [left])
+})
+
+test('demolition extends a ring single using one plain chest from the same store', async () => {
+  const { bot, run, items, p, put } = fixture()
+  put(p, 'chest')
+  bot.blockAt(p).getProperties = () => ({ facing: 'north', type: 'single' })
+  bot.entity.position = new Vec3(3.5, 1, -1.5)
+  bot.craft = async () => assert.fail('already supplied')
+  bot.inventory.emptySlotCount = () => 10
+  const take = []
+  const open = bot.openChest
+  bot.openChest = async block => ({
+    ...await open(block), inventoryStart: bot.findBlocks().length === 2 ? 54 : 27,
+    containerItems: () => [{ name: 'chest', count: 8, type: 2 }],
+    withdraw(type, _, n) { take.push([type, n]); items.push({ name: 'chest', type, count: n }) },
+  })
+  assert.equal((await run()).deposited, 10)
+  assert.deepEqual(take, [[2, 1]])
+  assert.deepEqual(bot.findBlocks(), [p, p.offset(1, 0, 0)])
+})
+
+test('a refused merge reuses the 27-slot store on the next unload', async t => {
+  const { bot, put, items } = fixture()
+  items.push({ name: 'chest', type: 2, count: 6 })
+  const avoid = new Map()
+  const run = () => unload(bot, {}, bot.game, items[0], { active: () => true, avoid, move: async () => false })
+  const lines = []
+  t.mock.method(console, 'log', line => lines.push(line))
+  const open = bot.openChest
+  bot.openChest = async block => ({ ...await open(block), inventoryStart: 27 })
+  bot.placeBlock = async (block, face) => put(block.position.plus(face), 'chest')
+  assert.equal((await run()).deposited, 10)
+  assert.ok(lines.some(line => /demolition storage single .*slots=27/.test(line)))
+  items[0].count = 10
+  assert.equal((await run()).deposited, 10)
+  assert.equal(bot.findBlocks().length, 2)
+})
+
+test('a yielded approach to a ring single does not start another approach before using it', async () => {
+  const { bot, put, items } = fixture()
+  for (const p of [new Vec3(8, 1, 0), new Vec3(0, 1, 10)]) {
+    put(p, 'chest')
+    bot.blockAt(p).getProperties = () => ({ type: 'single', facing: 'north' })
+  }
+  const route = {}, walks = []
+  const run = move => unload(bot, {}, bot.game, items[0], { active: () => true, route, move })
+  await assert.rejects(run(async q => { walks.push(q); throw Error('walking') }), /walking/)
+  bot.entity.position = walks[0].offset(0, 0, 1)
+  assert.equal((await run(async q => { walks.push(q); return false })).deposited, 10)
+  assert.equal(walks.length, 1)
+})
+
+test('demolition draws only missing plain wood from the outer store for an extension', async t => {
+  const { bot, run, opened, put, p, items } = fixture()
+  put(p, 'chest')
+  bot.blockAt(p).getProperties = () => ({ facing: 'north', type: 'single' })
+  bot.entity.position = new Vec3(3.5, 1, -1.5)
+  bot.craft = async () => {}
+  bot.inventory.emptySlotCount = () => 3
+  items.push({ name: 'oak_planks', count: 4, type: 3 }, { name: 'crafting_table', type: 4, count: 1 })
+  const take = []
+  const open = bot.openChest
+  bot.openChest = async block => ({
+    ...await open(block), inventoryStart: bot.findBlocks().length === 2 ? 54 : 27,
+    containerItems: () => [{ name: 'chest', count: 1, type: 2, customName: 'Keep' }, { name: 'oak_log', count: 26, type: 5 }],
+    withdraw(type, _, n) { take.push([type, n]); items.push({ name: 'oak_log', type, count: n }) },
+  })
+  t.mock.method(require('../src/behaviours/field-storage'), 'provisionFieldChest', async (_, ctx, at, supplies, valid) => {
+    if (!valid() || !supplies().some(i => i.name === 'oak_log')) return false
+    put(at, 'chest')
+    return true
+  })
+  assert.equal((await run()).deposited, 10)
+  assert.deepEqual(take, [[5, 1]])
+  assert.deepEqual(opened, [p, p])
+  assert.equal(bot.findBlocks().length, 2)
+})
+
+test('the second-half retry stops on lost stock, changed facing or a second refusal', async () => {
+  for (const change of ['stock', 'facing', 'refused']) {
+    const { bot, items, p, put, run } = fixture()
+    bot.entity.position = new Vec3(3.5, 1, -1.5)
+    put(p, 'chest')
+    let facing = 'north'
+    bot.blockAt(p).getProperties = () => ({ facing, type: 'single' })
+    const chest = { name: 'chest', type: 2, count: 2, slot: 36, hasCustomComponents: false }
+    items.push(chest)
+    bot.inventory.slots = { 36: chest }
+    bot._syncWindow = async () => {
+      if (change === 'stock') chest.count--
+      if (change === 'facing') facing = 'south'
+    }
+    let attempts = 0
+    bot.placeBlock = async () => {
+      attempts++
+      throw Object.assign(new Error('air'), { code: 'PLACE_UNCONFIRMED' })
+    }
+    assert.equal((await run()).deposited, 10)
+    assert.equal(attempts, change === 'refused' ? 2 : 1)
+  }
+})

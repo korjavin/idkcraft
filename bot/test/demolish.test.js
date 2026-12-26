@@ -477,3 +477,128 @@ test('only real demolition progress reopens unreachable targets', async () => {
     assert.equal(job.skip.has(far), own)
   }
 })
+
+test('stacked barriers stay behind while accessible wall blocks above and below are removed', async () => {
+  const { ctx, put, dug, run } = fixture()
+  put(1, 5, 'oak_planks')
+  put(1, 4, 'barrier', { diggable: false })
+  put(1, 3, 'barrier')
+  put(1, 2, 'cobblestone')
+  put(1, 1, 'oak_log')
+  let result
+  for (let i = 0; i < 6 && !result; i++) {
+    ctx.demolish.settle = 0
+    result = await run()
+  }
+  assert.deepEqual(dug.map(p => p.y), [5, 2, 1])
+  assert.equal(result.reason, 'partial')
+  assert.equal(result.left, 2)
+  assert.equal(String(result.blocker), '(1, 4, 0)')
+})
+
+test('liquid, waterlogged barriers and other unbreakable blocks still shield the column below', async () => {
+  const { ctx, put, dug, run } = fixture()
+  put(-1, 4, 'barrier', { diggable: false, getProperties: () => ({ waterlogged: true }) })
+  put(0, 4, 'barrier', { hardness: -1 })
+  put(0, 3, 'water')
+  put(1, 4, 'bedrock', { hardness: -1 })
+  for (const x of [-1, 0, 1]) put(x, 2, 'cobblestone')
+  await run()
+  const result = await run()
+  assert.equal(ctx.demolish.skip.size, 7)
+  assert.equal(result.reason, 'partial')
+  assert.deepEqual(dug, [])
+})
+
+test('a barrier waterlogged during a dig stops the next dig on rescan', async () => {
+  const { put, bot, dug, run } = fixture()
+  put(1, 4, 'barrier')
+  put(1, 3, 'oak_planks')
+  put(1, 2, 'cobblestone')
+  const dig = bot.dig
+  bot.dig = async b => {
+    await dig(b)
+    put(1, 4, 'barrier', { getProperties: () => ({ waterlogged: true }) })
+  }
+  await run()
+  await run()
+  assert.deepEqual(dug.map(p => p.y), [3])
+})
+
+test('active cuts prefer a nearby drop, hold its walk, and leave distant loot for periodic and final pickup', async () => {
+  const { bot, ctx, put, dug, run } = fixture()
+  const job = ctx.demolish = start(bot, createJob(bot, bot.entity.position, 16))
+  const item = (x, y = 1) => ({ name: 'item', position: new Vec3(x, y, 0) })
+  put(1, 2, 'stone')
+  put(1, 3, 'stone')
+  put(1, 4, 'stone')
+  put(2, 11, 'barrier')
+  bot.entities = { roof: item(2, 12), far: item(9), close: item(3), closest: item(2) }
+  await run()
+  const first = job.goal
+  assert.equal(first.x, 2)
+  assert.equal(first.y, 1)
+  assert.ok(job.deadline <= Date.now() + 4000)
+  bot.entities.late = item(-1)
+  await run()
+  assert.equal(job.goal, first)
+  delete bot.entities.closest
+  await run()
+  assert.equal(dug.length, 1, 'resume cutting before chasing another drop')
+  delete bot.entities.close
+  delete bot.entities.late
+  await run()
+  assert.equal(dug.length, 2, 'leave far and high stacks for later')
+  job.nextPickup = 0
+  await run()
+  assert.equal(job.goal.x, 9)
+  job.deadline = 1
+  await run()
+  assert.equal(dug.length, 3, 'a stalled periodic walk resumes work')
+  job.settle = 0
+  for (let i = 0; i < 40 && !job.sweep; i++) await run()
+  assert.equal(job.sweep, true)
+  await run()
+  assert.equal(job.goal.x, 9)
+  delete bot.entities.far
+  await run()
+  await run()
+  assert.equal(job.goal.y, 12)
+})
+
+test('sweep waits out both lids of the sole store once and rechecks the original pack floor', async t => {
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  for (const mode of ['accepted', 'late', 'refused']) {
+    const { bot, ctx, items, put, run } = fixture()
+    bot.registry = { blocksByName: { chest: { id: 2 } } }
+    const lids = [2, 3].map(x => new Vec3(x, 1, 0))
+    for (const p of lids) put(p.x, p.y, 'chest')
+    bot.findBlocks = () => lids
+    const cargo = { name: 'oak_planks', type: 1, count: 2, stackSize: 64 }
+    items.push(cargo)
+    ctx.demolish = start(bot, ctx.demolish.area)
+    ctx.demolish.sweep = true
+    cargo.count += 5
+    const attempts = []
+    bot.openChest = async b => ({ inventoryStart: 1, slots: [null], close() {},
+      deposit(type, meta, n) {
+        attempts.push([b.position.x, n])
+        if (attempts.length === 2 && mode === 'accepted') cargo.count -= n
+      } })
+    await run()
+    now += 1000
+    assert.equal(await run(), undefined)
+    now += 1000
+    assert.equal(await run(), undefined)
+    assert.deepEqual(attempts, [[2, 5]])
+    cargo.count -= mode === 'late' ? 5 : 3
+    now += 4000
+    let result
+    for (let i = 0; i < 3 && !result; i++) result = await run()
+    assert.equal(result.reason, mode === 'refused' ? 'deposit-failed' : 'done')
+    assert.deepEqual(attempts, mode === 'late' ? [[2, 5]] : [[2, 5], [2, 2]])
+    assert.equal(cargo.count, mode === 'refused' ? 4 : 2)
+    assert.equal(result.deposited, mode === 'accepted' ? 2 : 0)
+  }
+})

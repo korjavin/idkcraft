@@ -28,11 +28,31 @@ function clearChest(bot, job, p, range = FAR) {
 const failed = reason => ({ deposited: 0, reason })
 const SIDES = [[1, 0], [-1, 0], [0, 1], [0, -1]]
 
+// Both clicks use the centre of the supporting block's top face. The
+// server faces the chest towards the player; avoid yaw on a quadrant seam.
+function facing(bot, p) {
+  const x = bot.entity.position.x - p.x - 0.5
+  const z = bot.entity.position.z - p.z - 0.5
+  if (Math.abs(Math.abs(x) - Math.abs(z)) < 0.1 || bot.controlState?.sneak) return
+  return Math.abs(x) > Math.abs(z) ? (x > 0 ? 'east' : 'west') : (z > 0 ? 'south' : 'north')
+}
+
+function paired(bot, p) {
+  const props = bot.blockAt(p)?.getProperties?.()
+  if (!['left', 'right'].includes(props?.type)) return false
+  const side = { north: [1, 0], east: [0, 1], south: [-1, 0], west: [0, -1] }[props.facing]
+  if (!side) return false
+  const n = props.type === 'left' ? 1 : -1
+  const other = bot.blockAt(p.offset(n * side[0], 0, n * side[1]))
+  const mate = other?.getProperties?.()
+  return other?.name === 'chest' && mate?.facing === props.facing && mate.type === (n === 1 ? 'right' : 'left')
+}
+
 // One stack per call. The caller owns navigation (no path digs) and cancellation.
 // known(): extra chest positions (home, castle, remembered, the fleet's own).
 // avoid: key -> until (ms), shared across calls (fyak: one failed walk to a
 // chest or an edge drops it for AVOID_MS instead of a walk every retry).
-const AVOID_MS = 300000
+const AVOID_MS = 300000, DEPOSIT_HOLD_MS = 5000
 async function unload(bot, ctx, job, item, { active, move, known = () => [], avoid = new Map(), route = {} }) {
   const live = () => active() && bot.game.dimension === job.dimension
   const near = p => bot.entity.position.distanceTo(p.offset(0.5, 0.5, 0.5)) <= INTERACT_REACH
@@ -57,12 +77,17 @@ async function unload(bot, ctx, job, item, { active, move, known = () => [], avo
   // let the next retry choose another chest even when still standing here.
   const depositKey = p => 'deposit:' + p
   const capacityKey = p => 'capacity:' + item.type + ':' + p
-  async function deposit(position) {
+  async function deposit(position, mate) {
     const valid = () => live() && near(position) && clearChest(bot, job, position)
     if (!valid()) return null
     const before = count()
     let requested = 0
     await withChest(bot, ctx, async window => {
+      if (mate) {
+        const double = window.inventoryStart === 54 || (!window.inventoryStart && paired(bot, position))
+        if (!double) avoid.set('pair:' + position, Date.now() + AVOID_MS)
+        console.log(`demolition storage ${double ? 'double' : 'single'} pos=${position} slots=${window.inventoryStart}`)
+      }
       const room = field.chestCapacity(window, item, item.stackSize || bot.registry.items[item.type]?.stackSize || 1)
       requested = Math.min(before, item.count, room)
       if (!requested) return
@@ -82,8 +107,9 @@ async function unload(bot, ctx, job, item, { active, move, known = () => [], avo
     if (deposited > 0 && deposited <= requested) return { deposited, position }
     // Never replay an ambiguous transfer in this call. Include a possible
     // second half so the same window isn't retried through the other lid.
+    const until = Date.now() + DEPOSIT_HOLD_MS
     for (const q of [position, ...SIDES.map(([x, z]) => position.offset(x, 0, z))]) {
-      if (bot.blockAt(q)?.name === 'chest') avoid.set(depositKey(q), Date.now() + AVOID_MS)
+      if (bot.blockAt(q)?.name === 'chest') avoid.set(depositKey(q), until)
     }
     return failed('deposit-failed')
   }
@@ -97,8 +123,8 @@ async function unload(bot, ctx, job, item, { active, move, known = () => [], avo
     .filter(p => Number.isFinite(p?.x) && Number.isFinite(p?.y) && Number.isFinite(p?.z))
     .map(p => new Vec3(Math.floor(p.x), Math.floor(p.y), Math.floor(p.z)))
     .map(p => [String(p), p])).values()].sort((a, b) => distance(a) - distance(b))
-  async function chests(lo, hi) {
-    for (const p of all.filter(p => !external(job, p, lo) && clearChest(bot, job, p, hi))) {
+  async function chests(lo, hi, double) {
+    for (const p of all.filter(p => !external(job, p, lo) && clearChest(bot, job, p, hi) && (double == null || paired(bot, p) === double))) {
       if (!live()) return failed('cancelled')
       if (avoided(depositKey(p)) || avoided(capacityKey(p)) || !await reach(p)) continue
       const result = await deposit(p)
@@ -106,39 +132,111 @@ async function unload(bot, ctx, job, item, { active, move, known = () => [], avo
     }
     return null
   }
-  let result = await chests(0, RING)
-  if (result) return result
-
-  const allow = p => external(job, p)
-  const spot = () => field.findChestSpot(bot, ctx, new Set(), p => allow(p) && near(p))
+  // During an uncertain transfer, prefer another existing store. If
+  // both lids of our only chest are cooling down, let the caller re-read
+  // surplus after the hold instead of asking for wood to build a new one.
+  const held = all.find(p => avoided(depositKey(p)) && clearChest(bot, job, p))
+  if (held) {
+    const other = await chests(0, FAR)
+    return other || { ...failed('deposit-pending'), retryAt: avoid.get(depositKey(held)) }
+  }
+  const allow = p => external(job, p) && near(p)
   // Custom (renamed, enchanted) items are never spent: they stay in the pack.
   const plain = i => !i.nbt && !i.hasCustomComponents && !i.customName && !i.enchants?.length
   const supplies = () => bot.inventory.items().filter(plain)
-  async function place(p) {
-    // fyak: only the chest needs the ring; the table goes on any cell in reach
-    // (prod: one ring cell in reach left no table spot -> need-chest-or-wood).
-    const storage = { usable: plain }
-    let placed = false
+  // Draw only the missing plain kit from the nearest outer chest(s).
+  // Never take a renamed stack or touch a container awaiting evacuation.
+  function missing(n) {
+    const pack = supplies()
+    const chests = pack.reduce((k, i) => k + (i.name === 'chest' ? i.count : 0), 0)
+    const wood = pack.reduce((k, i) => k + (field.WOOD.test(i.name) ? 4 : i.name.endsWith('_planks') ? 1 : 0) * i.count, 0)
+    const table = pack.some(i => i.name === 'crafting_table') || field.storageStation(bot, ctx)
+    return { chests: n - chests, wood: 8 * (n - chests) + (table ? 0 : 4) - wood }
+  }
+  async function fund(n) {
+    if (typeof bot.craft !== 'function') return
+    for (const p of all.filter(p => allow(p) && clearChest(bot, job, p) && !avoided('fund:' + p) && !avoided(depositKey(p))).slice(0, 2)) {
+      const need = missing(n)
+      if (!live() || need.chests <= 0 || need.wood <= 0 || !bot.inventory.emptySlotCount?.()) break
+      const valid = () => live() && near(p) && clearChest(bot, job, p)
+      avoid.set('fund:' + p, Date.now() + 30000)
+      await withChest(bot, ctx, async window => {
+        const stacks = window.containerItems?.() || []
+        const stock = stacks.filter(i => plain(i) && !stacks.some(j => i.type === j.type && !plain(j)))
+        const take = stock.find(i => i.name === 'chest') || stock.find(i => i.name.endsWith('_planks')) || stock.find(i => field.WOOD.test(i.name))
+        if (!take || !valid()) return
+        const amount = take.name === 'chest' ? need.chests : Math.ceil(need.wood / (field.WOOD.test(take.name) ? 4 : 1))
+        await window.withdraw(take.type, take.metadata, Math.min(take.count, amount))
+      }, p, valid)
+    }
+  }
+  function mate(p, existing) {
+    const props = existing && bot.blockAt(p)?.getProperties?.()
+    const direction = props?.facing || facing(bot, p)
+    if (!direction || (existing && props && props.type !== 'single')) return
+    const across = ['north', 'south'].includes(direction)
+    return SIDES.filter(([x]) => !!x === across).map(([x, z]) => p.offset(x, 0, z))
+      .find(q => allow(q) && facing(bot, q) === direction && field.storageSupport(bot, ctx, q) &&
+        SIDES.every(([x, z]) => {
+          const n = q.offset(x, 0, z), name = bot.blockAt(n)?.name
+          return name && (n.equals(p) || name !== 'chest')
+        }))
+  }
+  const pairSpot = () => field.findChestSpot(bot, ctx, new Set(), p => allow(p) && mate(p, false))
+  const spot = () => field.findChestSpot(bot, ctx, new Set(), allow)
+  async function place(p, q, extend = false) {
+    const storage = { usable: plain, double: !!q, allow: at => !q?.equals(at) && !p.equals(at) }
+    const provision = (at, valid) => field.provisionFieldChest(bot, ctx, at, supplies, valid, storage, () => {})
+    let placed = extend
     try {
-      placed = await field.provisionFieldChest(bot, ctx, p, supplies, live, storage, () => {})
-      // A second chest beside it makes a double chest: fewer trips, one spot for the fleet.
-      const pair = placed && live() && SIDES.map(([x, z]) => p.offset(x, 0, z))
-        .find(q => allow(q) && near(q) && field.storageSupport(bot, ctx, q) &&
-          !SIDES.some(([x, z]) => !q.offset(x, 0, z).equals(p) && bot.blockAt(q.offset(x, 0, z))?.name === 'chest'))
-      if (pair) {
+      if (!extend) placed = await provision(p, () => live() && (!q || mate(p, false)?.equals(q)))
+      if (placed && q && live()) {
+        storage.double = false
         storage.pair = true
-        await field.provisionFieldChest(bot, ctx, pair, supplies, live, storage, () => {})
+        const valid = () => live() && clearChest(bot, job, p) &&
+          mate(p, true)?.equals(q)
+        if (valid()) await provision(q, valid)
       }
     } catch (_) { /* inspect buffer and report failure */ }
     if (!await field.restoreFieldBuffer(bot, storage.buffered)) return failed('storage-buffer')
     if (!live()) return failed('cancelled')
     if (!placed) return failed(storage.noTableSpot ? 'no-storage-site' : 'need-chest-or-wood')
     if (!count()) return failed('used-for-storage')
-    return await deposit(p) || failed('storage-unavailable')
+    return await deposit(p, q) || failed('storage-unavailable')
   }
+  const fallback = result => ['need-chest-or-wood', 'storage-unavailable', 'no-storage-site'].includes(result?.reason)
+  async function buildPair() {
+    if (!live()) return failed('cancelled')
+    const p = pairSpot()
+    if (!p) return
+    const q = mate(p, false)
+    await fund(2)
+    return q && place(p, q)
+  }
+  let result = await chests(0, RING, true)
+  if (result) return result
+  // Pin a single approach across yielded walks. The nearest eligible
+  // chest can change mid-walk and must not start a tour of every single.
+  const eligible = p => clearChest(bot, job, p, RING) && !avoided(depositKey(p)) && !avoided(capacityKey(p)) &&
+    !avoided('pair:' + p) && bot.blockAt(p)?.getProperties?.()?.type === 'single'
+  if (route.single === undefined) route.single = all.find(eligible) || null
+  const single = route.single
+  if (single && eligible(single) && await reach(single)) {
+    const q = mate(single, true)
+    if (q) {
+      await fund(1)
+      const extended = await place(single, q, true)
+      if (!fallback(extended)) return extended
+    }
+  }
+  route.single = null
+  if (all.some(p => avoided('pair:' + p)) && (result = await chests(0, RING, false))) return result
+  const pair = await buildPair()
+  if (pair && !fallback(pair)) return pair
+  if ((result = await chests(0, RING, false))) return result
   let p = spot()
   const own = p && await place(p)
-  if (own && !['need-chest-or-wood', 'storage-unavailable', 'no-storage-site'].includes(own.reason)) return own
+  if (own && !fallback(own)) return own
   if ((result = await chests(RING, FAR))) return result
   if (own && own.reason !== 'no-storage-site') return own
   if (!live()) return failed('cancelled')
@@ -167,7 +265,8 @@ async function unload(bot, ctx, job, item, { active, move, known = () => [], avo
   }
   if (!live()) return failed('cancelled')
   if (!p) return failed('no-storage-site')
-  return place(p)
+  const double = await buildPair()
+  return double && !fallback(double) ? double : place(p)
 }
 
 module.exports = { unload }

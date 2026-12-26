@@ -36,8 +36,23 @@ function slots(bot, job, p, block) {
   return pairs === 1 ? 54 : !pairs && !type ? 27 : 0
 }
 
-// One withdrawal then one external deposit per turn. Keep failed or interrupted
-// batches on the job so the next attempt banks them before opening any source.
+// Limit the time holding the fleet storage lock and source window. Leave
+// a free slot for cursor recovery or storage supplies on multi-stack runs.
+const BATCH = 12
+const matches = (i, item) => i.type === item.type && (i.metadata ?? null) === (item.metadata ?? null)
+const count = (bot, item) => bot.inventory.items().reduce((n, i) => n + (matches(i, item) ? i.count : 0), 0)
+
+// Only confirmed inventory gains become cargo. Keep separate receipts even
+// when the bridge merges two stacks. Both must respect the same pack floor.
+function receive(bot, state, item, before) {
+  const got = Math.min(item.count, count(bot, item) - before)
+  if (got > 0) {
+    state.cargo ??= []
+    const keep = state.cargo.find(i => matches(i, item))?.keep ?? before
+    state.cargo.push({ ...item, count: got, keep })
+  }
+}
+
 async function evacuate(bot, ctx, job, p, state, controls) {
   const active = () => controls.active() && bot.game.dimension === job.dimension
   if (!active()) return blocked('cancelled')
@@ -66,38 +81,59 @@ async function evacuate(bot, ctx, job, p, state, controls) {
     }
     if (!near() && await controls.move(p) === false) return blocked('unreachable')
     if (!valid()) return blocked('stale-container')
-    let item, before
-    const count = () => bot.inventory.items().reduce((n, i) => n + (i.type === item.type &&
-      (i.metadata ?? null) === (item.metadata ?? null) ? i.count : 0), 0)
+    let pending, before, attempted = false, failed = false
     try {
       const oven = furnace.has(block.name)
       const window = await (oven ? bot.openFurnace(block) : bot.openChest(block))
       try {
         if (!valid() || window.inventoryStart !== size || !Array.isArray(window.slots) ||
             window.slots.length < size || window.slots.slice(0, size).includes(undefined) || window.selectedItem) return blocked('invalid-window')
-        const index = window.slots.slice(0, size).findIndex(Boolean)
-        if (index >= 0) {
-          if (!(bot.inventory.emptySlotCount() > 0)) return blocked('inventory-full')
-          item = { ...window.slots[index] }
-          before = count()
+        // Baritone updates the window and player inventory after each click.
+        // Never issue overlapping transfers or reuse a stale slot snapshot.
+        for (let n = 0; n < (oven ? 1 : BATCH); n++) {
+          const index = window.slots.slice(0, size).findIndex(Boolean)
+          if (index < 0) break
+          if (!(bot.inventory.emptySlotCount() > (n ? 1 : 0))) {
+            if (!n) return blocked('inventory-full')
+            break
+          }
+          attempted = true
+          pending = { ...window.slots[index] }
+          before = count(bot, pending)
           if (oven) await window[['takeInput', 'takeFuel', 'takeOutput'][index]]()
-          else await window.withdraw(item.type, item.metadata, item.count, item.nbt)
+          else await window.withdraw(pending.type, pending.metadata, pending.count, pending.nbt)
+          if (!valid() || (bot.currentWindow && bot.currentWindow !== window) || window.selectedItem ||
+              window.slots[index] || count(bot, pending) - before !== pending.count) break
+          receive(bot, state, pending, before)
+          pending = null
         }
       } finally {
         try { await restoreStorageCursor(bot, window, -1) } finally { await window.close() }
       }
     } catch (_) {
-      return blocked('container-failed')
+      // A refused click may still have moved items. Reconcile after the
+      // cursor has been restored and bank those receipts before reopening.
+      failed = true
     } finally {
-      if (item && count() > before) state.cargo = { ...item, count: Math.min(item.count, count() - before) }
+      if (pending) receive(bot, state, pending, before)
     }
     if (!active()) return blocked('cancelled')
-    if (!item) return valid() ? { ready: true } : blocked('stale-container')
+    if (failed) return blocked(state.cargo ? 'progress' : 'container-failed')
+    if (!attempted) return valid() ? { ready: true } : blocked('stale-container')
     if (!state.cargo) return blocked('withdraw-failed')
   }
-  const result = await unload(bot, ctx, job, state.cargo, controls)
-  state.cargo.count -= result.deposited
-  if (!state.cargo.count || result.reason === 'used-for-storage') delete state.cargo
+  // One deposit per tick. The next receipt starts at the same bank, even
+  // if the pack is now full. A yielded walk leaves the queue untouched.
+  const batch = state.cargo
+  const item = batch[0]
+  const available = Math.min(item.count, count(bot, item) - item.keep)
+  const result = available > 0
+    ? await unload(bot, ctx, job, { ...item, count: available }, controls)
+    : { deposited: 0, reason: 'used-for-storage' }
+  if (state.cargo !== batch) return blocked('cancelled') // death during transfer
+  item.count = available - result.deposited
+  if (item.count <= 0 || result.reason === 'used-for-storage') state.cargo.shift()
+  if (!state.cargo.length) delete state.cargo
   return { ...blocked('progress'), ...result }
 }
 

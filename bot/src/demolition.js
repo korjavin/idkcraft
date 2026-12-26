@@ -27,7 +27,7 @@ function createJob(bot, feet, radius) {
 
 function blockedBy(block) {
   if (isLiquidName(block.name) || String(block.getProperties?.()?.waterlogged) === 'true') return 'liquid'
-  if (block.diggable === false || block.hardness < 0) return 'unbreakable'
+  if (block.name === 'barrier' || block.diggable === false || block.hardness < 0) return 'unbreakable'
   return null
 }
 
