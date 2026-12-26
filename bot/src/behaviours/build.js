@@ -1206,7 +1206,7 @@ function skyWalk(bot, ctx) {
   return true
 }
 
-function build(bot, ctx, target, state, acquireMaterial) {
+function build(bot, ctx, target, state, acquireMaterial, noteDig) {
   if (!ctx.buildSkip) ctx.buildSkip = []
   // g0z.30: a castle residence has no house plan (blueprintFor) — never
   // lay hut cells at castle coords.
@@ -1574,7 +1574,7 @@ function build(bot, ctx, target, state, acquireMaterial) {
     ctx.buildFlightSince = Date.now()
     void bot.dig(bot.blockAt(p), true, undefined, safe, undefined, { rotatePastureGate: true }).then(() => {
       console.log(`farm gate reorient at=${p}`)
-      if (ctx.step === 'farmbuild' && ctx.farmBuild === farm) require('../loot').noteDig(bot, ctx, p)
+      if (ctx.step === 'farmbuild' && ctx.farmBuild === farm) noteDig?.(bot, ctx, p)
     }).catch(() => {}).finally(() => { ctx.placeInFlight = false; ctx.buildFlightSince = null })
     return
   }

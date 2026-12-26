@@ -1213,6 +1213,7 @@ describe('pasture gate alignment (idkcraft-swoj)', () => {
     await assert.rejects(bot.dig(bot.blockAt(pos)), /protected/)
     for (let i = 0; i < 10 && !build.cellDone(bot, fb, gate); i++) { farmbuild(bot, ctx); await tick() }
     assert.deepEqual(counts(), [1, 1])
+    assert.equal(ctx.loot.c.x, 84.5)
     assert.equal(bot.entity.position.floored().z, 98)
     assert.equal(build.cellDone(bot, fb, gate), true)
     assert.equal(bot.blockAt(pos).getProperties().facing, 'south')

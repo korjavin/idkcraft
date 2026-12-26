@@ -456,7 +456,8 @@ function run(bot, ctx) {
     }
   }
   // h0lo.58: a cell reached after a skip mid-tick fetches/crafts its item (logs in pack), not no-planks
-  build(bot, view, null, null, (body, _view, home, cell) => acquireCellMaterial(body, ctx, home, cell))
+  build(bot, view, null, null, (body, _view, home, cell) => acquireCellMaterial(body, ctx, home, cell),
+    require('../loot').noteDig)
   // h0lo.55: the builder retried its skips and still holds holes: they become gaps
   if (failReason(ctx.stepStatus) === 'skipped-cells') {
     for (const i of [...(view.buildSkip || [])]) {
