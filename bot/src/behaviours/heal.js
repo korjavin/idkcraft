@@ -132,6 +132,14 @@ function plan(bot, ctx, h, cap) {
     const group = due.filter((e) => !seen.has(e) && Math.hypot(e.x - c0.x, e.y - c0.y, e.z - c0.z) <= BATCH_R).sort((a, b) => a.y - b.y)
     for (const e of group) seen.add(e)
     const cells = planGroup(bot, ctx, h, group)
+    if (bot.pathfinder && cells.length && Number.isFinite(minY)) {
+      const first = cells[0]
+      const grade = ctx.castle.site.y
+      if (first.e.y < grade - 1 && !withinReach(bot.entity.position, first)) {
+        first.rim = rimGoal(bot, first.e, grade)
+        if (!first.rim) { h.why = 'no-rim'; continue }
+      }
+    }
     if (cells.length) return cells.slice(0, cap) // bottom-up prefix keeps every floor
   }
   return null
@@ -406,6 +414,27 @@ function borrowLeg(bot, ctx, h) {
   })()
 }
 
+function withinReach(p, { e }) {
+  return Math.hypot(e.x + 0.5 - p.x, e.y + 0.5 - p.y, e.z + 0.5 - p.z) <= REACH
+}
+
+// A goal over the bottom of a deep pit can route the crew under the yard.
+function rimGoal(bot, e, grade) {
+  const { fullBlock } = require('../block-shape')
+  const { GoalBlock } = require('mineflayer-pathfinder').goals
+  const p = bot.entity.position
+  const rims = []
+  for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    const q = new Vec3(e.x + dx, grade, e.z + dz)
+    const floor = bot.blockAt(q.offset(0, -1, 0))
+    if (!fullBlock(floor) || !['grass_block', 'dirt', ...STONE].includes(floor.name)) continue
+    if (bot.blockAt(q)?.name === 'air' && bot.blockAt(q.offset(0, 1, 0))?.name === 'air') rims.push(q)
+  }
+  const dist = q => Math.hypot(q.x + 0.5 - p.x, q.z + 0.5 - p.z)
+  const rim = rims.sort((a, b) => dist(a) - dist(b))[0]
+  return rim && new GoalBlock(rim.x, rim.y, rim.z)
+}
+
 function finish(bot, ctx, h, gen, why) {
   if (h.approach) stopGoal(bot, ctx)
   const left = scars.due(bot, ctx).length
@@ -438,14 +467,14 @@ function heal(bot, ctx) {
   // a retired tower and leave more scaffold than the hole it fills.
   if (bot.pathfinder) {
     const p = bot.entity.position
-    const near = ({ e }) => Math.hypot(e.x + 0.5 - p.x, e.y + 0.5 - p.y, e.z + 0.5 - p.z) <= REACH
+    const near = cell => withinReach(p, cell)
     if (!near(cells[0])) {
       const { e } = cells[0]
       h.approach = key3(e)
       h.target = new Set([...(h.target || []), ...h.wait, ...cells.map(c => key3(c.e))])
-      const key = `heal-fill:${h.approach}`
+      const key = `heal-fill:${h.approach}` + (cells[0].rim ? `:${key3(cells[0].rim)}` : '')
       if (ctx.lastGoalKey !== key || !bot.pathfinder.goal) {
-        const goal = new (require('mineflayer-pathfinder').goals.GoalNear)(e.x, e.y + 1, e.z, 2)
+        const goal = cells[0].rim || new (require('mineflayer-pathfinder').goals.GoalNear)(e.x, e.y + 1, e.z, 2)
         goal.tidyWalk = true
         require('../body').claimBody(bot, ctx, (ctx.body && ctx.body.owner) || 'work', { noEditWalk: true })
         require('./util').issueGoal(bot, ctx, goal, key, false)
