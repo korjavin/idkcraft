@@ -3,6 +3,7 @@
 // idkcraft-mhv0.2: heal step fills due scar-ledger cells via bot.buildCells.
 const { test, beforeEach } = require('node:test')
 const assert = require('node:assert/strict')
+const { isFinished, failReason } = require('../src/step')
 const Vec3 = require('vec3')
 const heal = require('../src/behaviours/heal')
 
@@ -56,8 +57,8 @@ beforeEach(() => heal._reset())
 test('a ledgered 3x3x2 pit is filled bottom-up, top layer dirt, entries dropped, one chat, step done', async () => {
   const w = world()
   assert.equal(heal.healFeasible(day, w.bot, w.ctx), true)
-  for (let i = 0; i < 5 && w.ctx.stepStatus !== 'done'; i++) await tick(w)
-  assert.equal(w.ctx.stepStatus, 'done')
+  for (let i = 0; i < 5 && !isFinished(w.ctx.stepStatus); i++) await tick(w)
+  assert.ok(isFinished(w.ctx.stepStatus) && !failReason(w.ctx.stepStatus))
   assert.equal(w.ctx.scars.length, 0)
   for (let x = 0; x < 3; x++) for (let z = 0; z < 3; z++) {
     assert.equal(w.blocks.get(w.k(x, 62, z)), 'cobblestone')
@@ -110,8 +111,8 @@ test('cells turned into a chest, torch or water drop out, never filled', async (
 
 test('top cells wait when no dirt; lower cells still filled', async () => {
   const w = world({ pack: { cobblestone: 40 } })
-  for (let i = 0; i < 5 && w.ctx.stepStatus !== 'done'; i++) await tick(w)
-  assert.equal(w.ctx.stepStatus, 'done')
+  for (let i = 0; i < 5 && !isFinished(w.ctx.stepStatus); i++) await tick(w)
+  assert.ok(isFinished(w.ctx.stepStatus) && !failReason(w.ctx.stepStatus))
   assert.equal(w.blocks.get(w.k(1, 62, 1)), 'cobblestone')
   assert.equal(w.blocks.get(w.k(1, 63, 1)), 'air')
   assert.equal(w.ctx.scars.length, 9)
@@ -138,7 +139,7 @@ test('the placement budget ends the step', async () => {
   const w = world()
   w.ctx.heal = { gen: 1, t0: Date.now(), placed: heal.MAX_PLACED, why: null, ended: false }
   await tick(w)
-  assert.equal(w.ctx.stepStatus, 'done')
+  assert.ok(isFinished(w.ctx.stepStatus) && !failReason(w.ctx.stepStatus))
   assert.equal(w.batches.length, 0)
 })
 
@@ -219,4 +220,20 @@ test('tower surface repair does not fetch from a deep chest or continue a descen
   w.bot.entity.position.y = 51
   await tick(w)
   assert.equal(w.ctx.heal.src, null)
+})
+
+test('assigned residence defers autonomous cave repairs after tower handback', async () => {
+  const w = world()
+  w.ctx.castle = { site: { x: 23, y: 65, z: 6 }, fleetProject: 21, phase: 'complete' }
+  assert.equal(heal.healFeasible(day, w.bot, w.ctx), true)
+  const scar = { x: 10, y: 31, z: 26, name: 'stone', cause: 'escape', t: Date.now() + OLD }
+  w.blocks.set('10,31,26', 'air')
+  w.ctx.scars = [scar]
+  assert.equal(heal.healFeasible(day, w.bot, w.ctx), false)
+  await tick(w)
+  assert.deepEqual(w.batches, [])
+  assert.deepEqual(w.ctx.scars, [scar])
+  w.ctx.healHoldUntil = 0
+  w.ctx.llmOrder = { explicit: true, steps: [{ step: 'heal' }], i: 0 }
+  assert.equal(heal.healFeasible(day, w.bot, w.ctx), true)
 })
