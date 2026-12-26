@@ -171,3 +171,134 @@ test('a chest only beside the root does not authorize nearby suspended beams', (
   blocks.set(String(stump.offset(0, 1, 1)), 'chest')
   assert.equal(planTree(bot, stump.offset(0, 1, 0)), null)
 })
+
+test('canopy drops share a single wait, reachable drops and new landings take priority over planting', async () => {
+  const { bot, ctx, stump, blocks, planted } = fixture()
+  blocks.clear()
+  const crown = stump.offset(0, 8, 0)
+  assert.ok(forest.startTree(bot, ctx, { name: 'oak_log', logs: [], stump }))
+  const job = ctx.deforest
+  job.leafQueue = []
+  job.felled.push(crown)
+  const walks = []
+  bot.pathfinder.setGoal = goal => { if (goal) walks.push([goal.x, goal.y]) }
+  const drop = (id, x, name) => ({ id, position: new Vec3(x, 72, 0), getDroppedItem: () => ({ name }) })
+  const log = drop(1, 2, 'oak_log')
+  const sapling = drop(2, 3, 'oak_sapling')
+  const ground = drop(3, 4, 'oak_log')
+  ground.position.y = 64
+  bot.entities = [log, sapling, ground]
+  for (const e of [log, sapling]) blocks.set(String(e.position.offset(0, -1, 0)), 'oak_leaves')
+  forest.tick(bot, ctx, 1000)
+  assert.deepEqual(walks, [[4, 64]])
+  bot.entities.pop()
+  forest.tick(bot, ctx, 2000)
+  assert.equal(job.decayUntil, 7000)
+  blocks.delete(String(sapling.position.offset(0, -1, 0)))
+  sapling.position.y = 69
+  forest.tick(bot, ctx, 3000)
+  assert.equal(walks.length, 1)
+  sapling.position.y = 64
+  forest.tick(bot, ctx, 4000)
+  assert.deepEqual(walks, [[4, 64], [3, 64]])
+  bot.entities.pop()
+  forest.tick(bot, ctx, 6000)
+  assert.equal(planted.length, 0)
+  forest.tick(bot, ctx, 7000)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(planted.length, 1)
+  assert.equal(ctx.deforest, null)
+  assert.equal(walks.length, 2)
+})
+
+function restart(t, bot) {
+  const fs = require('node:fs')
+  const path = require('node:path')
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'tree-work-'))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  const file = path.join(dir, 'memory.json')
+  const memory = require('../src/memory')
+  bot.game = { dimension: 'overworld' }
+  bot.spawnPoint = new Vec3(0, 64, 0)
+  return {
+    save(ctx, at) { assert.ok(memory.save(bot, ctx, file, at)) },
+    load(at) { const ctx = {}; memory.restore(bot, ctx, file, at); return ctx },
+    read() { return JSON.parse(fs.readFileSync(file, 'utf8')) },
+    write(doc) { fs.writeFileSync(file, JSON.stringify(doc)) },
+  }
+}
+
+test('restart resumes only the detached tips at their original coordinates, then replants', async t => {
+  const { bot, ctx, stump, logs, blocks, other, planted, cuts, finish } = fixture()
+  const disk = restart(t, bot)
+  assert.ok(forest.startTree(bot, ctx, planTree(bot, stump)))
+  for (const p of logs.slice(0, 3)) blocks.delete(String(p))
+  assert.equal(planTree(bot, logs.at(-1)), null)
+  disk.save(ctx)
+  const restored = disk.load()
+  assert.equal(restored.deforest, undefined)
+  assert.equal(restored.treeQueue.length, 1)
+  const plan = work.ready(bot, restored, Date.now())
+  assert.deepEqual(plan.stump, stump)
+  assert.deepEqual(plan.logs, logs.slice(3))
+  // Model the new ticker with no active ladder or support receipts.
+  forest.cancel(bot, ctx)
+  ctx.treeQueue = restored.treeQueue
+  assert.ok(forest.startTree(bot, ctx, plan))
+  await finish()
+  assert.deepEqual(cuts.filter(p => p.y === 67), logs.slice(3))
+  assert.equal(bot.blockAt(other).name, 'oak_log')
+  assert.equal(planted.length, 1)
+  disk.save(ctx)
+  assert.equal(disk.load().treeQueue, undefined)
+})
+
+test('plant-only tree survives a restart and an unrelated save without deleting homes', async t => {
+  const { bot, ctx, stump, logs, blocks, planted, cuts, finish } = fixture()
+  const disk = restart(t, bot)
+  const home = require('../src/site').makeHome(40, 64, 40)
+  disk.save({ home })
+  work.enqueue(ctx, planTree(bot, stump), bot)
+  for (const p of logs) blocks.delete(String(p))
+  disk.save(ctx)
+  assert.equal(disk.read().homes.length, 1)
+  disk.save({ home })
+  const plan = work.ready(bot, disk.load(), Date.now())
+  assert.deepEqual(plan.logs, [])
+  ctx.treeQueue = [plan]
+  assert.ok(forest.startTree(bot, ctx, plan))
+  await finish()
+  assert.equal(cuts.length, 0)
+  assert.equal(planted.length, 1)
+  disk.save(ctx)
+  assert.equal(disk.read().homes.length, 1)
+  assert.equal(disk.load().treeQueue, undefined)
+})
+
+test('pending tree memory rejects mismatched worlds, dimensions, stale and malformed cuts', t => {
+  const { bot, ctx, stump } = fixture()
+  const disk = restart(t, bot)
+  const { at } = work.enqueue(ctx, planTree(bot, stump), bot)
+  disk.save(ctx, at)
+  const resumed = disk.load(at)
+  assert.ok(forest.startTree(bot, resumed, resumed.treeQueue[0]))
+  bot.game.dimension = 'the_nether'
+  forest.tick(bot, resumed, at)
+  assert.equal(resumed.deforest, null)
+  assert.equal(bot.blockAt(stump).name, 'oak_log')
+  assert.equal(disk.load(at).treeQueue, undefined)
+  bot.game.dimension = 'overworld'
+  bot.spawnPoint.x++
+  assert.equal(disk.load(at).treeQueue, undefined)
+  bot.spawnPoint.x--
+  disk.save(disk.load(at + 60000), at + 60000)
+  assert.equal(disk.load(at + 15 * 60000 + 1).treeQueue, undefined)
+  const doc = disk.read()
+  const [record] = doc.treeQueue
+  for (const bad of [{ name: 'oak_planks' }, { at: at + 1 }, { logs: [null] },
+    { logs: [stump.offset(0.5, 0, 0)] }, { logs: [stump.offset(50, 0, 0)] },
+    { logs: Array(257).fill(stump) }, { stump: null, logs: [] }]) {
+    disk.write({ ...doc, treeQueue: [{ ...record, ...bad }] })
+    assert.equal(disk.load(at).treeQueue, undefined)
+  }
+})

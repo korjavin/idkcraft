@@ -43,6 +43,23 @@ function nearbyGrass(bot, ground) {
   return null
 }
 
+// A restart can leave a lone side branch after the trunk is gone.
+// Require direct natural leaf support on multiple faces and no beam contact.
+function detachedBranch(bot, p, leaves) {
+  if (bot.blockAt(p.offset(0, -1, 0))?.name !== 'air') return false
+  let count = 0
+  for (const d of neighbors) {
+    if (d.norm() !== 1) continue
+    const block = bot.blockAt(p.plus(d))
+    if (block?.name === 'air') continue
+    if (block?.name !== leaves) return false
+    const props = block.getProperties?.()
+    if (String(props?.persistent) !== 'false' || Number(props.distance) !== 1 || block.isWaterlogged) return false
+    count++
+  }
+  return count >= 2
+}
+
 // Trace wood, never leaves. Rising diagonal forks belong to a tree, while
 // merely sharing a canopy with the next trunk does not make it a target.
 function trace(bot, seed, checked) {
@@ -88,7 +105,10 @@ function trace(bot, seed, checked) {
       roots.some(p => roots.some(q => Math.abs(p.x - q.x) > 1 || Math.abs(p.z - q.z) > 1)))) return null
   logs.sort((a, b) => b.y - a.y)
   const low = logs.at(-1)
-  if (low.y === logs[0].y && (logs.length > 1 || roots.length || ['x', 'z'].includes(bot.blockAt(low).getProperties?.()?.axis))) return null
+  if (low.y === logs[0].y) {
+    if (logs.length > 1 || roots.length) return null
+    if (['x', 'z'].includes(bot.blockAt(low).getProperties?.()?.axis) && !detachedBranch(bot, low, leaves)) return null
+  }
   // A branch can hang over a fence or another tree. Prefer the longest
   // free column with plantable ground, regardless of the initial seed.
   let stump = roots[0] || null

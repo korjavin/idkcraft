@@ -17,6 +17,7 @@ const danger = require('./danger')
 const { savedProject } = require('./fun-project-plan')
 const fleet = require('./fleet-castle')
 const foodRoutes = require('./food-route-memory')
+const trees = require('./behaviours/tree-work')
 const { fileFor, safeName, worldKey } = require('./memory-location')
 
 const VERSION = 1
@@ -558,7 +559,8 @@ function snapshot(bot, ctx, now) {
   const litter = Array.isArray(ctx.litter) ? require('./litter').entriesOf(ctx.litter) : undefined
   const scars = Array.isArray(ctx.scars) ? require('./scars').entriesOf(ctx.scars) : undefined
   const flatSurfaces = require('./flat-surfaces').saved(ctx.flatSurfaces)
-  return { v: VERSION, world, ...(flatSurfaces.length && { flatSurfaces }), savedAt: t, homes, resources: items, visited, danger: spots, follow, gear, castle, castleShelf, fleetCastle, sheep, flat, chests, foodChestRoutes, episodes, farm, funProject, litter, scars }
+  const treeQueue = trees.records(bot, ctx.treeQueue, t, true)
+  return { v: VERSION, world, treeQueue, ...(flatSurfaces.length && { flatSurfaces }), savedAt: t, homes, resources: items, visited, danger: spots, follow, gear, castle, castleShelf, fleetCastle, sheep, flat, chests, foodChestRoutes, episodes, farm, funProject, litter, scars }
 }
 
 // Gear ledger maps, sanitized both ways (own write, but a hand-edited
@@ -611,7 +613,7 @@ function save(bot, ctx, file, now) {
   let f = null
   let tmp = null
   try {
-    const doc = snapshot(bot, ctx, now)
+    let doc = snapshot(bot, ctx, now)
     if (!doc) return false
     // An empty snapshot carries no information (revmux 01-review): writing
     // it would clobber a real file with nothing — e.g. an 'end' before the
@@ -645,6 +647,8 @@ function save(bot, ctx, file, now) {
     if (!doc.flatSurfaces && prev?.world === doc.world && prev.v === VERSION && prev.flatSurfaces) {
       doc.flatSurfaces = require('./flat-surfaces').saved(prev.flatSurfaces)
     }
+    const prevTrees = prev?.v === VERSION && prev.world === doc.world && prev.treeQueue
+    if (doc.treeQueue === undefined && prevTrees) doc.treeQueue = prevTrees
     const prevFlat = prev && prev.v === VERSION && prev.world === doc.world ? flatOf(prev.flat) : null
     if (doc.flat === undefined && prevFlat) doc.flat = prevFlat
     // Chests: an unrestored ctx (undefined) never wipes the file's record.
@@ -663,7 +667,14 @@ function save(bot, ctx, file, now) {
     const staleFlat = !!(prev && prev.flat && !prevFlat)
     const clearedLitter = !!(prev?.litter?.length && doc.litter?.length === 0)
     const clearedScars = !!(prev?.scars?.length && doc.scars?.length === 0)
-    if (empty && !clearedRoutes && !clearedLitter && !clearedScars &&!staleFlat && !(prevFollow && doc.follow === null) && !(prevCastle && doc.castle === null) && !(prevShelf && doc.castleShelf === null) &&!(prevFleet && doc.fleetCastle === null) && !(prevFlat && doc.flat === null)) return false
+    if (empty && !clearedRoutes && !clearedLitter && !clearedScars &&!staleFlat && !(prevFollow && doc.follow === null) && !(prevCastle && doc.castle === null) && !(prevShelf && doc.castleShelf === null) &&!(prevFleet && doc.fleetCastle === null) && !(prevFlat && doc.flat === null)) {
+      // A tree-only update must never erase unrelated memory on a
+      // disconnect before the other stores were restored.
+      if (!Array.isArray(ctx.treeQueue) || (!doc.treeQueue?.length && !prevTrees?.length)) return false
+      if (prev?.v === VERSION && prev.world === doc.world) {
+        doc = { ...prev, savedAt: doc.savedAt, treeQueue: doc.treeQueue }
+      }
+    }
     tmp = `${f}.tmp-${process.pid}`
     fs.writeFileSync(tmp, JSON.stringify(doc))
     fs.renameSync(tmp, f)
@@ -692,6 +703,7 @@ function restore(bot, ctx, file, now) {
     if (!world || doc.world !== world) return null
     const t = typeof now === 'number' ? now : Date.now()
     const out = { homes: 0, resources: 0, visited: 0, danger: 0, follow: 0, gear: 0, castle: 0, sheep: 0, flat: 0, chests: 0 }
+    trees.restore(bot, ctx, doc.treeQueue, t)
     if (Array.isArray(doc.episodes)) ctx.episodes = require('./episodes').of(doc.episodes)
     const sheep = sheepOf(doc.sheep, t)
     if (sheep) {

@@ -95,7 +95,7 @@ function handTick(bot, ctx, a, item, blocks, accept, pickup) {
         const tree = pickup && process.env.BOT_BODY === 'baritone' && require('./tree-plan').planTree(bot, b.position)
         if (tree === null) return giveUp(bot, ctx, a, item)
         await bot.dig(b, true)
-        if (tree) require('./tree-work').enqueue(ctx, tree)
+        if (tree) require('./tree-work').enqueue(ctx, tree, bot)
         if (pickup && ctx.acquire === a && ctx.step === step) require('../loot').noteDig(bot, ctx, t)
         a.fails = 0; a.mineFail = null; a.expedition = null
         if (a.noMine) delete a.noMine[item]
