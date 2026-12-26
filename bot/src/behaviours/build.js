@@ -433,6 +433,7 @@ function cellDone(bot, home, cell) {
   const p = cellAbs(home, cell)
   if ((cell.kind === 'door' || cell.kind === 'gate') && tableObstruction(bot, home, cell)) return false
   if (cell.kind === 'water') return waterSourceAt(bot, p)
+  if (cell.kind === 'gate' && home.pasture && require('../farm-plan').sidewaysGate(home, bot.blockAt(p))) return false
   const name = blockNameAt(bot, p)
   if (name == null) return false
   if (cell.kind === 'block') return name === cell.block
@@ -1205,7 +1206,7 @@ function skyWalk(bot, ctx) {
   return true
 }
 
-function build(bot, ctx, target, state, acquireMaterial) {
+function build(bot, ctx, target, state, acquireMaterial, noteDig) {
   if (!ctx.buildSkip) ctx.buildSkip = []
   // g0z.30: a castle residence has no house plan (blueprintFor) — never
   // lay hut cells at castle coords.
@@ -1332,8 +1333,16 @@ function build(bot, ctx, target, state, acquireMaterial) {
   const soilRetry = ctx.home.soilRetry?.cell === cell ? ctx.home.soilRetry : null
   const base = BASE_KINDS[cell.kind]
   if (base && !FARM_KINDS[base](blockNameAt(bot, p) || '')) cell = { ...cell, kind: base }
+  // Baritone faces the placement cursor. Stand straight north or south
+  // of the gate so its hinges connect both fences along the x axis.
+  const gate = ctx.home.pasture && cell.kind === 'gate'
+  const rotate = gate && require('../farm-plan').sidewaysGate(ctx.home, bot.blockAt(p))
+  if (gate) {
+    const stand = dz => ({ dx: cell.dx, dy: cell.dy, dz: cell.dz + dz })
+    cell = { ...cell, stand: stand(-1), alternateStands: [-2, 1, 2].map(stand) }
+  }
   const item = cell.kind === 'clear' ? null : findItem(bot, wantItem(cell))
-  if (!item && cell.kind !== 'clear' && acquireMaterial && canSourceMaterials(bot)) {
+  if (!item && !rotate && cell.kind !== 'clear' && acquireMaterial && canSourceMaterials(bot)) {
     ctx.buildGoalIdx = -1
     const reason = failReason(acquireMaterial(bot, ctx, ctx.home, cell))
     if (reason != null) failBuild(ctx, reason)
@@ -1442,7 +1451,7 @@ function build(bot, ctx, target, state, acquireMaterial) {
   // planks would wait on the ground and fail no-planks mid-prep.
   if (typeof bot.buildCells === 'function' && cell.phase !== 'prep' && !unsupported && builderBatch(bot, ctx)) return
 
-  if (!item && cell.kind !== 'clear') {
+  if (!item && !rotate && cell.kind !== 'clear') {
     // no-planks stays the plank reason; table/door cells name themselves.
     failBuild(ctx, cell.kind === 'table' ? 'no-table' : cell.kind === 'door' ? 'no-door' : 'no-planks')
     return
@@ -1556,6 +1565,19 @@ function build(bot, ctx, target, state, acquireMaterial) {
     ctx.buildFarFails = 0
   } catch (_) { /* unverifiable: attempt anyway */ }
   if (!blockedByTable && cellDone(bot, ctx.home, cell)) return // lagged double-place guard
+  if (rotate) {
+    const farm = ctx.home
+    const safe = () => ctx.step === 'farmbuild' && ctx.farmBuild === farm &&
+      require('../farm-plan').sidewaysGate(farm, bot.blockAt(p))
+    if (!safe()) return
+    ctx.placeInFlight = true
+    ctx.buildFlightSince = Date.now()
+    void bot.dig(bot.blockAt(p), true, undefined, safe, undefined, { rotatePastureGate: true }).then(() => {
+      console.log(`farm gate reorient at=${p}`)
+      if (ctx.step === 'farmbuild' && ctx.farmBuild === farm) noteDig?.(bot, ctx, p)
+    }).catch(() => {}).finally(() => { ctx.placeInFlight = false; ctx.buildFlightSince = null })
+    return
+  }
   if (cell.kind === 'clear') {
     digClear(bot, ctx, idx, p, !!blockedByTable)
     return
@@ -1565,7 +1587,7 @@ function build(bot, ctx, target, state, acquireMaterial) {
     return
   }
   let ref
-  if (cell.kind === 'door') {
+  if (cell.kind === 'door' || gate) {
     // Doors hang on the block below, face up.
     let below = null
     try {

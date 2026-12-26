@@ -269,6 +269,11 @@ function run(bot, ctx) {
   fb.kind = 'farm'
   if (fb.pasture && ((fb.built && !fb.pen?.supply && visitDue(bot, fb)) ||
       (!fb.built && !Array.isArray(fb.site.prep))) && approachPasture(bot, ctx, fb)) return
+  if (fb.pasture && process.env.BOT_BODY === 'baritone' && !fb.pen?.ep && !fb.pen?.breed &&
+      !ctx.digInFlight && !ctx.placeInFlight && !ctx.deforest && !bot.currentWindow) {
+    const tree = require('./tree-plan').gateTree(bot, fb)
+    if (tree && require('./deforest').startTree(bot, ctx, tree)) return
+  }
   if (!fb.site) {
     if (Date.now() < (fb.noSiteUntil || 0)) { stepFailed(ctx, 'no-site'); return }
     if (!fb.siteSkip) fb.siteSkip = new Set()
@@ -424,7 +429,9 @@ function run(bot, ctx) {
     const resume = !loaded && trip && trip.site === fb.site &&
       !build.cellDone(bot, fb, trip.cell) && !fb.gapKeys?.includes(cellKey(fb, trip.cell))
     const cell = resume ? trip.cell : next
-    const want = cell.kind === 'clear' ? null : build.wantItem(cell)
+    // Recover a sideways gate in place before looking for a spare.
+    const rotate = cell.kind === 'gate' && require('../farm-plan').sidewaysGate(fb, blockAt(bot, abs(fb, cell.dx, cell.dy, cell.dz)))
+    const want = cell.kind === 'clear' || rotate ? null : build.wantItem(cell)
     fb.state.supply = null
     if (want && (loaded || resume) && countItems(bot, want) <= 0 && !build.tableObstruction(bot, fb, cell)) {
       view.buildGoalIdx = -1
@@ -449,7 +456,8 @@ function run(bot, ctx) {
     }
   }
   // h0lo.58: a cell reached after a skip mid-tick fetches/crafts its item (logs in pack), not no-planks
-  build(bot, view, null, null, (body, _view, home, cell) => acquireCellMaterial(body, ctx, home, cell))
+  build(bot, view, null, null, (body, _view, home, cell) => acquireCellMaterial(body, ctx, home, cell),
+    require('../loot').noteDig)
   // h0lo.55: the builder retried its skips and still holds holes: they become gaps
   if (failReason(ctx.stepStatus) === 'skipped-cells') {
     for (const i of [...(view.buildSkip || [])]) {

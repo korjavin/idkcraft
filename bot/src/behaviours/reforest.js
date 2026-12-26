@@ -203,6 +203,13 @@ function plantSpotOk(bot, ctx, x, y, z) {
       (y === Math.floor(bp.y) || y === Math.floor(bp.y) + 1)) return false
     const soil = cellNameAt(bot, x, y - 1, z)
     if (!PLANT_SOIL.has(soil)) return false
+    const fb = ctx?.farmBuild
+    if (fb?.pasture && fb.site) {
+      // Keep trunks and low canopy out of the pen and its approach.
+      const dx = Math.abs(x - fb.site.x - 4), dz = z - fb.site.z
+      if (dx <= 6 && dz >= -2 && dz <= 10 || dx <= 2 && dz >= -6 && dz < 0) return false
+      if (dx >= 3 && dx <= 10 && dz >= -10 && dz <= -3 && soil !== 'grass_block') return false
+    }
     const spot = { x, y, z }
     try {
       if (inHouseFootprint(ctx && ctx.home, spot)) return false
