@@ -7262,6 +7262,14 @@ function heldLanding(ctx, st, p, now) {
   return ctx?.castleLandingHolds?.some(h => h.project === st && h.until > now && h.to.equals(p))
 }
 
+// far() checks the target centre, but a sunken floor can require
+// clicking another half block down on the support beneath it.
+function liningReach(bot, c, feet, support = build.findRef(bot, new Vec3(c.x, c.y, c.z))) {
+  if (!support || !reachable(bot, c, feet)) return false
+  const hit = support.ref.position.offset(0.5, 0.5, 0.5).plus(support.face.scaled(0.5))
+  return feet.offset(0, bot.entity.eyeHeight ?? 1.62, 0).distanceTo(hit) <= build.PLACE_REACH
+}
+
 function repairStand(bot, st, c, bp, ctx, now) {
   const { w, d } = blueprint.siteDimensions(st.rot, st.blueprintVersion)
   const radius = 3
@@ -7270,6 +7278,7 @@ function repairStand(bot, st, c, bp, ctx, now) {
   // through a guarded gate. Prefer an exposed face on the current side.
   const exterior = p => p.x < st.site.x || p.z < st.site.z || p.x >= st.site.x + w || p.z >= st.site.z + d
   const outside = fence && exterior(bp)
+  const support = c.lining && build.findRef(bot, new Vec3(c.x, c.y, c.z))
   let best = null, cost = Infinity
   for (let dx = -radius; dx <= radius; dx++) for (let dz = -radius; dz <= radius; dz++) {
     if (!dx && !dz && !c.crown) continue
@@ -7282,8 +7291,12 @@ function repairStand(bot, st, c, bp, ctx, now) {
       const p = new Vec3(c.x + dx, grade ? st.site.y : c.y + dy, c.z + dz)
       const feet = p.offset(0.5, 0, 0.5)
       const dist = feet.distanceTo(bp)
-      if (!reachable(bot, c, feet)) continue
-      const score = dist + (exterior(p) !== outside ? 8 : 0) + (c.lining && p.y < st.site.y ? 8 : 0)
+      // Prefer the lip, not the first tile barely in range from its
+      // centre. GoalBlock can finish anywhere on the requested tile.
+      if (c.lining && p.equals(bp.floored())) continue
+      if (c.lining ? !liningReach(bot, c, feet, support) : !reachable(bot, c, feet)) continue
+      const score = dist + (exterior(p) !== outside ? 8 : 0) +
+        (c.lining ? dx * dx + dz * dz + (p.y < st.site.y ? 8 : 0) : 0)
       if (score >= cost || heldLanding(ctx, st, p, now) || !repairLanding(bot, p)) continue
       if (fence && !stoneStance.seesTop(bot, feet, c)) continue
       if (c.crown && !crownSight(bot, feet, c)) continue
@@ -7385,8 +7398,13 @@ function repairApproach(bot, ctx, st, c, now) {
     ctx.castleGoalIdx = -1
     // A landing alone is not progress toward elevated litter. Let
     // upkeepDone refresh its clock on real distance gains instead.
-    if (!walk.shore || upkeepKind(st, c) !== 'litter') ctx.castleUpkeepWatch = null
-    if (arrived) {
+    const short = arrived && c.lining && !walk.shore && !walk.entry && !liningReach(bot, c, bp)
+    if (!short && (!walk.shore || upkeepKind(st, c) !== 'litter')) ctx.castleUpkeepWatch = null
+    if (short) {
+      ctx.castleLandingHolds = (ctx.castleLandingHolds || []).filter(h => h.until > now && h.project === st)
+      ctx.castleLandingHolds.push({ project: st, to: walk.to, until: now + BACKOFF_BASE_MS })
+      console.log(`castle repair route ${target} result=short shore=false`)
+    } else if (arrived) {
       console.log(`castle repair route ${target} result=arrived shore=${walk.shore}`)
       // Reaching a bank is not a successful escape if the next step
       // returns to the water. Give a different exit a turn on re-entry.
@@ -7435,7 +7453,7 @@ function repairApproach(bot, ctx, st, c, now) {
     }
   }
   if (distant && !wet && !exit) return false
-  if (inReach(bot, c) || (c.lining && reachable(bot, c)) || moatTop(bot, st, c)) return false
+  if (c.lining ? liningReach(bot, c, bp) : inReach(bot, c) || moatTop(bot, st, c)) return false
   const fence = (c.kind === 'fence' || c.kind === 'gate') && openForPlace(bot, c) && findItem(bot, c.kind, ctx)
   const entry = exit || (!wet && repairEntry(bot, ctx, st, bp, c, now))
   if (!c.sweepStand && !entry && !wet && !fence && !c.lining && !c.crown && !(failed && ctx.castleGoalIdx === c.idx && upkeepKind(st, c))) return false
