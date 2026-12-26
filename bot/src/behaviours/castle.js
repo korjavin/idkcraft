@@ -277,7 +277,8 @@ function done(bot, c) {
     if (!st || !blueprint.matches('stairs', st.name)) return false
     return st.facing === blueprint.faceName(c.face) && st.half === 'bottom'
   }
-  return blueprint.matches(c.kind, nameAt(bot, c))
+  const name = nameAt(bot, c)
+  return blueprint.matches(c.kind, name) || (c.windowPane === true && blueprint.matches('pane', name))
 }
 
 // h0lo.21: open wood cells left in the whole blueprint (cached 30 s on ctx),
