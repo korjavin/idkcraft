@@ -13,7 +13,7 @@
 // fallback and disagreement reference, exactly like hybridBrain.
 
 const { countItems, wornItems, HOSTILE_NAMES } = require('./perception')
-const { orderedFarmPending, hiddenFarmThreat, coveredCarpetZombie, coveredDayThreat } = require('./farm-order')
+const { orderedFarmPending, hiddenFarmThreat, coveredCarpetZombie, coveredDayThreat, coveredOnRoute } = require('./farm-order')
 const Vec3 = require('vec3')
 const buildMod = require('./behaviours/build')
 const forageMod = require('./behaviours/forage')
@@ -772,6 +772,12 @@ function coveredCastleThreat(bot, ctx, e, distance) {
   // endermen. Keep the whole close band and all visible threats.
   const below = (e.name === 'skeleton' || e.name === 'drowned') && distance > 10 && bot.entity.position.y - e.position.y >= 4
   if (ctx.stepStatus !== 'running' || !ctx.castle?.site) return false
+  // Distant helpers still see the body phase until they reach the loaded
+  // tower. A mixed group under the road used to reset every departure.
+  if ((ctx.step === 'castle' || ctx.step === 'gocastle') && ctx.castle.phase === 'body' &&
+      ctx.castle.fleetProject && bot.health >= 16 && require('./castle').isLighthouse(ctx.castle.blueprintVersion)) {
+    return coveredOnRoute(bot, ctx, e, distance)
+  }
   const walk = ctx.step === 'castle' && ctx.castleGoal && bot.pathfinder?.goal === ctx.castleGoal
   // A stone refill walks past the same cave. Only the active near
   // chest approach gets this allowance, never mining or travel.

@@ -493,3 +493,19 @@ test('healthy carpet trip passes a covered zombie but keeps surface defense', t 
   bot.world.raycast = () => null
   assert.equal(target(), buried)
 })
+
+for (const step of ['castle', 'gocastle']) for (const mode of ['covered', 'visible', 'near', 'hurt', 'weak', 'parked']) {
+  test('fleet lighthouse body trip ' + step + ' ' + mode, async t => {
+    const { bot, ctx } = fenceWalk(t)
+    ctx.step = step
+    ctx.castleShelf = ctx.castle
+    ctx.castle = { phase: 'body', site: { x: 226, y: 67, z: 76 }, rot: 0, blueprintVersion: 60004, fleetProject: 22, parked: mode === 'parked' }
+    bot.entity.position = new Vec3(35, 65, 20)
+    bot.entities.b = { name: 'creeper', position: new Vec3(44, 56, 25) }
+    if (mode === 'visible') bot.world.raycast = (eye, dir) => dir.x > 0 ? null : bot.blockAt(new Vec3(35, 64, 20))
+    if (mode === 'near') bot.entities.b.position = new Vec3(36, 61, 20)
+    if (mode === 'hurt') ctx.lastHurtAt = Date.now()
+    if (mode === 'weak') bot.health = 12
+    assert.equal((await goal.decide(bot, ctx)).action === 'gohome', mode !== 'covered')
+  })
+}
