@@ -104,14 +104,14 @@ test('a single-block task leaves one queued tree and a missing sapling retries o
   work.enqueue(ctx, planTree(bot, logs[1]))
   assert.equal(ctx.treeQueue.length, 1)
   pack.oak_sapling = 0
-  work.start(bot, ctx, work.ready(bot, ctx, Date.now()))
+  forest.startTree(bot, ctx, work.ready(bot, ctx, Date.now()))
   await finish()
   assert.equal(planted.length, 0)
   const n = cuts.length
   assert.ok(!work.ready(bot, ctx, Date.now()))
   pack.oak_sapling = 1
   plan.retryAt = 0
-  work.start(bot, ctx, work.ready(bot, ctx, Date.now()))
+  forest.startTree(bot, ctx, work.ready(bot, ctx, Date.now()))
   await finish()
   assert.equal(cuts.length, n)
   assert.equal(planted.length, 1)
@@ -121,13 +121,13 @@ test('a single-block task leaves one queued tree and a missing sapling retries o
 test('unread branch survives interruption and prevents early planting', async () => {
   const { bot, ctx, stump, logs, planted, finish } = fixture()
   const plan = planTree(bot, stump)
-  assert.ok(work.start(bot, ctx, plan))
+  assert.ok(forest.startTree(bot, ctx, plan))
   forest.tick(bot, ctx, Date.now())
   await new Promise(resolve => setImmediate(resolve))
   forest.cancel(bot, ctx)
   assert.equal(ctx.treeQueue.length, 1)
   assert.equal(planted.length, 0)
-  assert.ok(work.start(bot, ctx, work.ready(bot, ctx, Date.now())))
+  assert.ok(forest.startTree(bot, ctx, work.ready(bot, ctx, Date.now())))
   const read = bot.blockAt
   bot.blockAt = p => p.equals(logs.at(-1)) ? null : read(p)
   ctx.deforest.logs = ctx.deforest.logs.filter(t => !t.pos.equals(logs.at(-1)))
@@ -148,4 +148,26 @@ test('idle detection yields to an owner task and a nearer worker', t => {
   assert.ok(!work.ready(bot, ctx, Date.now()))
   delete bot.players.Other
   assert.ok(work.ready(bot, ctx, Date.now() + 31000))
+})
+
+test('a blocked recipe cannot send the bot to mine a tree as stairs or a chest', () => {
+  const { acquire } = require('../src/behaviours/acquire')
+  const mined = []
+  const bot = { inventory: { items: () => [] }, async dig() {}, async mine(names) { mined.push(names) } }
+  for (const item of ['chest', 'oak_stairs']) {
+    const ctx = {}
+    assert.equal(acquire(bot, ctx, item, 1), 'failed:no-mine-' + item)
+    assert.equal(ctx.acquire.expedition, undefined)
+  }
+  assert.equal(acquire(bot, {}, 'sand', 1, [], ['sand', 'oak_log']), 'running')
+  assert.deepEqual(mined, [['sand']])
+})
+
+test('a chest only beside the root does not authorize nearby suspended beams', () => {
+  const { bot, stump, blocks } = fixture()
+  blocks.set(String(stump.offset(0, 0, 1)), 'chest')
+  assert.ok(planTree(bot, stump))
+  blocks.delete(String(stump))
+  blocks.set(String(stump.offset(0, 1, 1)), 'chest')
+  assert.equal(planTree(bot, stump.offset(0, 1, 0)), null)
 })

@@ -3,6 +3,9 @@
 const { goals } = require('mineflayer-pathfinder')
 const Vec3 = require('vec3')
 const litter = require('../litter')
+const { stepDone, stepFailed } = require('../step')
+const { firstSapling, isSaplingName } = require('./harvest')
+const treeWork = require('./tree-work')
 const fleet = require('../fleet-castle')
 const castle = require('../castle')
 const { solidBelow, clearGoal, issueGoal, denyReason, isOwnPlaced, isTreeLog, say, structureOwner, inHouseFootprint, BUILT_ONLY } = require('./util')
@@ -195,7 +198,7 @@ const confirmed = new WeakMap()
 
 function prepare(bot, center, radius, unloaded = false, tidy = null, tree = null) {
   const wood = Object.values(bot.registry.blocksByName).filter(b => WOOD.test(b.name)).map(b => b.id)
-  if (!tidy && !wood.length) return 'no trees found in that area'
+  if (!tree && !tidy && !wood.length) return 'no trees found in that area'
   const bounds = tidy?.area || { minX: center.x - radius, maxX: center.x + radius, minZ: center.z - radius, maxZ: center.z + radius,
     minY: center.y - 12, maxY: center.y + 32 }
   // Keep the immediate answer for small, loaded orders. Larger or unloaded
@@ -395,12 +398,71 @@ function pause(ctx) {
   scaffold(null, ctx, ctx.deforest, false)
 }
 
+function startTree(bot, ctx, plan) {
+  if (!plan || ctx.deforest || ctx.deforestFlight || !bot.canDigBlock || !bot.registry?.blocksByName) return false
+  const tree = treeWork.enqueue(ctx, plan)
+  if (tree.retryAt > Date.now()) return false
+  const job = prepare(bot, treeWork.base(tree), 12, false, null, tree)
+  if (typeof job === 'string') return false
+  clearGoal(bot, ctx)
+  ctx.deforest = job
+  return true
+}
+
+// Called only after the ladder has recovered its temporary supports and swept
+// the drops. An unloaded or deferred branch still counts as unfinished.
+function finishTree(bot, ctx, job, now) {
+  const tree = job.tree
+  const p = tree.stump
+  const left = tree.logs.filter(q => {
+    const b = bot.blockAt(q)
+    return !b || b.name === tree.name
+  })
+  const end = result => {
+    console.log(`tree finish stump=${p} cut=${job.cut} left=${left.length} result=${result}`)
+    if (result === 'retry') {
+      tree.attempts = (tree.attempts || 0) + 1
+      tree.retryAt = now + Math.min(600000, 60000 * tree.attempts)
+      tree.supplyAt = now + 120000
+    } else treeWork.remove(ctx, tree)
+    if (job.treeStep !== undefined) {
+      if (result === 'retry') stepFailed(ctx, 'tree-retry', job.treeStep)
+      else stepDone(ctx, job.treeStep)
+    }
+    if (job.supplyUntil) clearGoal(bot, ctx)
+    cancel(bot, ctx)
+  }
+  if (left.length) return end('retry')
+  if (!p) return end('no-soil')
+  tree.logs = []
+  const block = bot.blockAt(p)
+  if (!block) return end('retry')
+  if (isSaplingName(block.name) || block.name.endsWith('_log')) return end('already-planted')
+  if (!firstSapling(bot)) {
+    const saplings = Object.keys(bot.registry.itemsByName || {}).filter(n => isSaplingName(n) && n !== 'dark_oak_sapling')
+    job.supplyUntil ??= now + 30000
+    if (saplings.length && now < job.supplyUntil && require('./acquire').fromChest(bot, ctx, saplings, 1,
+      { stockedOnly: true, anchor: p, radius: 32 }) === 'running') return
+    return end('retry')
+  }
+  if (bot.entity.position.distanceTo(p.offset(0.5, 0, 0.5)) > 3) {
+    if (!walk(bot, ctx, job, p, 2, 'deforest:stump:' + p, now)) end('retry')
+    return
+  }
+  clearGoal(bot, ctx)
+  ctx.lastGoalKey = 'deforest:plant:' + p
+  ctx.deforestFlight = 'plant'
+  void require('./reforest').replantStump(bot, ctx, p, ctx.lastGoalKey).then(ok => {
+    if (ctx.deforest === job) end(ok ? 'planted' : 'retry')
+  }).finally(() => { ctx.deforestFlight = null })
+}
+
 function finish(bot, ctx, job, now) {
   if (tidySupports(bot, ctx, job, now)) { job.finishing = true; return }
   if (sweepDrops(bot, ctx, job, now, false, true)) { job.finishing = true; return }
   if (job.tree) {
     job.finishing = true
-    return require('./tree-work').finish(bot, ctx, job, now, walk)
+    return finishTree(bot, ctx, job, now)
   }
   if (ctx.lastGoalKey?.startsWith('deforest:')) clearGoal(bot, ctx)
   const supports = job.supports?.size || 0
@@ -1010,7 +1072,8 @@ function tick(bot, ctx, now) {
   watchSupports(bot, ctx, job)
   if (job.finishing) { finish(bot, ctx, job, now); return }
   const last = job.felled.at(-1)
-  const feet = bot.entity.position.floored()
+  const { x, y, z } = bot.entity.position
+  const feet = new Vec3(x, y, z).floored()
   if (pitExit(bot, ctx, job, feet, now)) return
   const climbing = job.supports?.has(key(feet.offset(0, -1, 0))) && last && job.logs.some(t => t.pos.x === last.x && t.pos.z === last.z && t.pos.y === last.y + 1) &&
     bot.inventory.emptySlotCount() >= 2
@@ -1458,4 +1521,4 @@ function endPass(bot, ctx, job, now) {
   job.logs = left
 }
 
-module.exports = { MAX_RADIUS, LOCAL_RADIUS, RADIUS_USAGE, prepare, cancel, pause, tick }
+module.exports = { MAX_RADIUS, LOCAL_RADIUS, RADIUS_USAGE, prepare, startTree, cancel, pause, tick }
