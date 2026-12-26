@@ -177,6 +177,14 @@ function tidy(bot, ctx) {
       // No edits on the way to a side stance (ledger-only cleanup).
       if (reach) goal.tidyWalk = true
     }
+    // After handback, climbing to a high receipt can replace every
+    // removed scaffold with another one. Use the existing stairs only.
+    const c = ctx.castle
+    if (process.env.BOT_BODY === 'baritone' && c?.fleetProject && castle.shelvable(c) &&
+        e.y > c.site.y + REACH && !orderOwnsStep(ctx, 'tidy')) {
+      goal.tidyWalk = true
+      require('../body').claimBody(bot, ctx, ctx.body?.owner || 'work', { noEditWalk: true })
+    }
     issueGoal(bot, ctx, goal, KEY + key(e), false)
     t.walkGoal = goal
     t.ticks = 0
