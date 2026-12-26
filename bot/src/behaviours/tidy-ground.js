@@ -13,9 +13,9 @@ const rubble = b => b?.name === 'cobblestone' && b.boundingBox === 'block' && !b
 const air = b => b?.name === 'air' || b?.name === 'cave_air'
 const key = p => p.x + ',' + p.z
 
-function valid(bot, a) {
+function valid(bot, a, span = 32) {
   return a && typeof a.dimension === 'string' && bot.game?.dimension === a.dimension && [a.minX, a.minY, a.minZ, a.maxX, a.maxY, a.maxZ].every(Number.isSafeInteger) &&
-    a.maxX - a.minX <= 32 && a.maxZ - a.minZ <= 32 && a.maxY - a.minY <= 24
+    a.maxX - a.minX <= span && a.maxZ - a.minZ <= span && a.maxY - a.minY <= 24
 }
 
 function reserved(ctx, p) {
@@ -160,33 +160,14 @@ function safePit(bot, ctx, area, pit, approved) {
 // A flat job can leave one layer of mixed turf and cobble over uneven
 // ground. A break in that layer has no continuous pit walls. Bridge only
 // short gaps between matching banks at the speaker's grade.
-function flatGap(bot, ctx, area, p) {
-  if (!air(bot.blockAt(p)) || reserved(ctx, p) || !openAbove(bot, p, area.maxY, false, true)) return
-  let depth = 1
-  while (depth <= 6 && air(bot.blockAt(p.offset(0, -depth, 0)))) depth++
-  const floor = bot.blockAt(p.offset(0, -depth, 0))
-  if (depth > 6 || (!ground(floor) && !rubble(floor)) || occupied(bot, p, p.y - depth)) return
-  let turf = 0, cobble = 0, suspended = 0
-  for (let x = -3; x <= 3; x++) for (let z = -3; z <= 3; z++) {
-    const q = p.offset(x, 0, z)
-    const b = bot.blockAt(q)
-    if (Math.abs(x) + Math.abs(z) === 1) {
-      if (reserved(ctx, q) || !openAbove(bot, q, area.maxY, true, true)) return
-      for (let i = 0; i < depth; i++) {
-        const wall = bot.blockAt(q.offset(0, -i, 0))
-        if (!ground(wall) && !air(wall) && !rubble(wall)) return
-      }
-    }
-    if (rubble(b)) cobble++
-    else if (ground(b) && ['grass_block', 'dirt'].includes(b.name)) turf++
-    else continue
-    if (air(bot.blockAt(q.offset(0, -1, 0)))) suspended++
-  }
-  if (turf < 3 || cobble < 3 || suspended < 4) return
+function flatGap(bot, ctx, area, p, manual, approved = false) {
+  if (!air(bot.blockAt(p)) || reserved(ctx, p)) return
+  const limit = manual ? patch.MAX_SPAN : 6
+  const spans = []
   let layer = Infinity
   for (const [x, z] of [[1, 0], [0, 1]]) {
     const bank = sign => {
-      for (let i = 1; i <= 6; i++) {
+      for (let i = 1; i <= limit; i++) {
         const q = p.offset(x * sign * i, 0, z * sign * i)
         const b = bot.blockAt(q)
         if (ground(b) || rubble(b)) return i
@@ -195,16 +176,52 @@ function flatGap(bot, ctx, area, p) {
       return Infinity
     }
     const a = bank(-1), b = bank(1)
-    if (a + b <= 7) layer = Math.min(layer, a, b)
+    if (a + b <= limit + 1) {
+      spans.push(a + b - 1)
+      layer = Math.min(layer, a, b)
+    }
   }
-  if (layer < Infinity) return layer
+  if (!spans.length || !openAbove(bot, p, area.maxY, false, true)) return
+  let depth = 1
+  while (depth <= patch.MAX_DEPTH && air(bot.blockAt(p.offset(0, -depth, 0)))) depth++
+  const floor = bot.blockAt(p.offset(0, -depth, 0))
+  // Bridge over low water under a broken flat pad only. Never replace
+  // water, bridge an open shoreline or close a long narrow channel.
+  const wet = manual && floor?.name === 'water'
+  if (!manual && depth > 6) return
+  if (depth > patch.MAX_DEPTH || (wet ? depth < 4 : !ground(floor) && !rubble(floor)) ||
+      occupied(bot, p, p.y - (wet ? patch.MAX_DEPTH : depth))) return
+  if (wet || depth > 6 || Math.min(...spans) > 6) {
+    // A peer cap can narrow a previously approved opening.
+    if (spans.length !== 2 || (!approved && Math.min(...spans) <= 2 && Math.max(...spans) > 5)) return
+  }
+  let turf = 0, cobble = 0, suspended = 0
+  for (let x = -3; x <= 3; x++) for (let z = -3; z <= 3; z++) {
+    const q = p.offset(x, 0, z)
+    const b = bot.blockAt(q)
+    if (Math.abs(x) + Math.abs(z) === 1) {
+      if (reserved(ctx, q) || !openAbove(bot, q, area.maxY, true, true)) return
+      for (let i = 0; i < depth; i++) {
+        const wall = bot.blockAt(q.offset(0, -i, 0))
+        if (manual && i >= 3 && wall?.name === 'water') continue
+        if (manual && wall?.name === 'cobbled_deepslate' && wall.boundingBox === 'block') continue
+        if (!ground(wall) && !air(wall) && !rubble(wall)) return
+      }
+    }
+    if (rubble(b)) cobble++
+    else if (ground(b) && ['grass_block', 'dirt'].includes(b.name)) turf++
+    else continue
+    if (air(bot.blockAt(q.offset(0, -1, 0)))) suspended++
+  }
+  if (turf >= 3 && cobble >= 3 && suspended >= 4) return layer
 }
 
-function fills(bot, ctx, area) {
+function fills(bot, ctx, area, claimed) {
   const jobs = []
-  const claimed = new Set()
+  const manual = !!claimed
+  claimed ??= new Set()
   for (const y of [...surfaces(bot, area).keys()].sort((a, b) => b - a)) {
-    if (y >= area.minY + RISE) continue
+    if (y >= area.minY + RISE || (manual && y === area.minY - 1)) continue
     const level = { ...area, minY: y + 1 }
     const covers = new Map()
     const targets = patch.survey(bot, level, null, covers)
@@ -244,22 +261,37 @@ function fills(bot, ctx, area) {
     }
     jobs.push({ area: level, targets: safe, covers, approved, placed: 0, filled: 0, next: 0, safeGround })
   }
-  if (!valid(bot, area)) return jobs
+  // Large patch commands retain the bounded grade scan. The more
+  // expensive search for other local levels stays within tidy's radius.
+  const span = manual ? 128 : 32
+  if (!valid(bot, area, span)) return jobs
   const layers = new Map()
   for (let x = area.minX; x <= area.maxX; x++) for (let z = area.minZ; z <= area.maxZ; z++) {
     const p = new Vec3(x, area.minY - 1, z)
     if (claimed.has(key(p))) continue
-    const layer = flatGap(bot, ctx, area, p)
+    const layer = flatGap(bot, ctx, area, p, manual)
     if (layer) layers.set(p, layer)
   }
   if (layers.size) {
     const targets = [...layers.keys()]
     patch.rotateColumns(bot, targets)
     targets.sort((a, b) => layers.get(a) - layers.get(b))
-    const safeGround = (body, state, p) => layers.has(p) && valid(body, area) && flatGap(body, state, area, p) === 1
+    const safeGround = (body, state, p) => layers.has(p) && valid(body, area, span) && flatGap(body, state, area, p, manual, true) === 1
     jobs.push({ area, targets, covers: new Map(), flatGap: true, placed: 0, filled: 0, next: 0, safeGround })
   }
   return jobs
 }
 
-module.exports = { fills, bumps, safeBump }
+// Keep the original bottom-up survey first. Reserve whole columns so
+// a second local grade cannot target the floor of a pit already capped.
+function jobs(bot, ctx, area) {
+  const covers = new Map()
+  const targets = patch.survey(bot, area, null, covers)
+  const result = []
+  if (targets.length) result.push({ area, targets, covers, approved: new Set(targets.map(String)), placed: 0, filled: 0, next: 0 })
+  const claimed = new Set(targets.map(key))
+  const band = { ...area, maxY: Math.min(area.maxY, area.minY + 24) }
+  return result.concat(fills(bot, ctx, band, claimed))
+}
+
+module.exports = { jobs, fills, bumps, safeBump }

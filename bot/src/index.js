@@ -275,9 +275,12 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
       console.log('nobody online, staying (autonomous)')
     }
   }
+  // These orders outlive their speaker, including the crew's final pass.
+  function independentOrder() {
+    return !!(ctx.patch || ctx.demolish || ctx.deforest || (ctx.flat && !ctx.flat.parked))
+  }
   function noteGone() {
-    // zchb: a running flat outlives its speaker — no leave streak while it works.
-    if (ctx.demolish || ctx.deforest || (ctx.flat && !ctx.flat.parked)) noteSeen()
+    if (independentOrder()) noteSeen()
     else if (ctx.autonomous) {
       // Out of sight is not offline. Keep the fleet worker's explicit
       // follow until the player actually leaves the roster.
@@ -446,7 +449,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
   // restore clears the latch on every join.
   function autoBrain(rosterOnline) {
     // zchb: a running flat works alone too; a pending restore still needs the join edge.
-    if (!ctx.autonomous && !ctx.demolish && !ctx.deforest && !(ctx.flat && !ctx.flat.parked) && !ctx.brainRestore) return
+    if (!ctx.autonomous && !independentOrder() && !ctx.brainRestore) return
     // 82zl: any paid asker steps down alone (jev or llm tick menus); the
     // local laya engine never steps down, as before.
     if (!rosterOnline && (brainEngine === 'jev' || brainEngine === 'llm') && !ctx.brainRestore) {
@@ -1025,7 +1028,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
         if (ctx.resumeWork && !followName) startWork('resume')
         ctx.unseenTicks = 0
       }
-    } else if (!target && (rosterOnline || ctx.autonomous) && (!ctx.work || followWaiting) && !ctx.bring && !ctx.demolish && !ctx.deforest && !(ctx.flat && !ctx.flat.parked) && !ctx.comehome && !ctx.gocastle) {
+    } else if (!target && (rosterOnline || ctx.autonomous) && (!ctx.work || followWaiting) && !ctx.bring && !independentOrder() && !ctx.comehome && !ctx.gocastle) {
       ctx.unseenTicks = (ctx.unseenTicks || 0) + 1
     } else ctx.unseenTicks = 0
     const homing = (ctx.unseenTicks || 0) >= UNSEEN_HOME_TICKS
@@ -1034,9 +1037,9 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
     // not park it and the homing walk must not steal it mid-order. The
     // come-home meet rides the same way (jr2.3): the owner waits at home,
     // out of tracking range while the bot walks.
-    // zchb: flat needs nobody online — the owner may disconnect after the order.
-    const flatOn = !!(ctx.flat && !ctx.flat.parked)
-    const workAlone = (ctx.work || ctx.bring || flatOn || ctx.demolish || ctx.deforest || ctx.comehome || ctx.gocastle) && !target && (rosterOnline || ctx.autonomous || flatOn || ctx.demolish || ctx.deforest) && !homing
+    const independent = independentOrder()
+    const workAlone = (ctx.work || ctx.bring || independent || ctx.comehome || ctx.gocastle) &&
+      !target && (rosterOnline || ctx.autonomous || independent) && !homing
     return { target, workAlone }
   }
 
@@ -1260,7 +1263,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
       return { decision: { ...decision, action: 'lead' }, calledBrain }
     }
     if (decision.action !== 'fight' && bankWindowInFlight() &&
-        (ctx.bring || ctx.demolish || (ctx.flat && !ctx.flat.parked) || (ctx.deforest && ctx.capacityBankWindow))) {
+        (ctx.bring || ctx.patch || ctx.demolish || (ctx.flat && !ctx.flat.parked) || (ctx.deforest && ctx.capacityBankWindow))) {
       // An order can replace the logical step immediately. Its chest or
       // craft clicks must wait until the old source cursor is back or banked.
       cancelCapacityBank(bot, ctx)
@@ -1300,7 +1303,8 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
       return { decision: waits.idle(ctx, 'paused', undefined, 'local-idle'), calledBrain }
     }
     if (ctx.patch && decision.action !== 'fight') {
-      await require('./behaviours/patch').tick(bot, ctx)
+      if (ctx.patch.wait) ctx.patch.wait()
+      else await require('./behaviours/patch').tick(bot, ctx)
       return { decision: { ...decision, action: 'patch' }, calledBrain }
     }
     if (ctx.deforest && decision.action !== 'fight') {

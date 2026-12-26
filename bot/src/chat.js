@@ -870,9 +870,13 @@ function handleChat(bot, ticker, username, message, senderUuid) {
       }
     } else if (msg === 'patch' || msg.startsWith('patch ')) {
       if (!ownerOk || peerBot) return
-      const m = msg.match(/^patch (\d+)$/)
+      const m = msg.match(/^patch\s+(\d+)(?:\s+at\s+(-?\d+)\s+(-?\d+))?$/)
       if (!m) bot.chat('try: patch 8')
-      else if (ticker?.setPatch) bot.chat(ticker.setPatch({ radius: Number(m[1]), by: playerName }))
+      else if (ticker?.setPatch) {
+        const reply = ticker.setPatch({ radius: Number(m[1]), by: playerName, solo: !!addr,
+          ...(m[2] == null ? {} : { cx: Number(m[2]), cz: Number(m[3]) }) })
+        if (reply) bot.chat(reply)
+      }
     } else if (msg === 'flat' || msg.startsWith('flat ') || msg === 'make flat' || msg.startsWith('make flat ') || msg === 'flatten' || msg.startsWith('flatten ')) {
       if (!ownerOk) return
       // tpd1: flat <r> [at] <x> <z> — an explicit anchor every swarm bot shares.
