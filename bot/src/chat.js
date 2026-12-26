@@ -428,7 +428,7 @@ function fixTypo(msg) {
   console.log(`chat typo "${msg}" -> "${hits[0]}"`)
   return hits[0]
 }
-const OWNER_ORDER = /^(?:stop|follow me|go work|free|lead anyway|come home|go home|go castle|build here|build farm|build castle(?: \d+)?|build lighthouse(?: \d+)?|castle(?: .*)?|lighthouse(?: (?:stop|go|forget|repair|tidy))?|find me(?: .*)?|demolish(?: .*)?|tidy(?: .*)?|patch(?: .*)?|flat(?: .*)?|make flat(?: .*)?|flatten(?: .*)?|deforest(?: \d+)?|reforest(?: \d+)?|share|bring me(?: .*)?|make(?: .*)?|craft(?: .*)?)$/
+const OWNER_ORDER = /^(?:stop|follow me|go work|free|lead anyway|come home|go home|go castle|build here|build farm|build sheep farm at -?\d+ -?\d+ -?\d+|build castle(?: \d+)?|build lighthouse(?: \d+)?|castle(?: .*)?|lighthouse(?: (?:stop|go|forget|repair|tidy))?|find me(?: .*)?|demolish(?: .*)?|tidy(?: .*)?|patch(?: .*)?|flat(?: .*)?|make flat(?: .*)?|flatten(?: .*)?|deforest(?: \d+)?|reforest(?: \d+)?|share|bring me(?: .*)?|make(?: .*)?|craft(?: .*)?)$/
 // vf8e.17: the `do <step> [count]` grammar. Only grammar-shaped lines take
 // the deterministic verb (a valid one replaces the running plan through
 // installPlan); anything else starting with `do ` (`do you have coal`)
@@ -461,13 +461,14 @@ function stopBuilder(bot) {
 }
 
 function startFarm(bot, ticker, ctx, at, shared) {
-  const current = ctx.farmBuild
+  const current = ctx.farmBuild?.pasture ? ctx.farmBuild.previousFarm : ctx.farmBuild
   let reuse = shared && farm.same(current?.at, at)
   if (reuse && current.site) {
     // Migrate an existing owner plot before another listener surveys around it.
     reuse = farm.same(current.site, farm.plot(bot, at, current.site))
   }
   if (reuse) {
+    ctx.farmBuild = current
     current.ordered = true
     current.fleetFarm = true
   } else {
@@ -675,6 +676,32 @@ function handleChat(bot, ticker, username, message, senderUuid) {
     if (ticker) ticker.work()
     const st = (site && site.site) || {}
     bot.chat(`building a home at ${st.x} ${st.y} ${st.z}`)
+  } else if (msg.startsWith('build sheep farm')) {
+    if (!ownerOk || peerBot || !lctx || process.env.BOT_BODY !== 'baritone' || (!addr && fleet.role(bot) === 'listener')) return
+    const coords = /^build sheep farm at (-?\d+) (-?\d+) (-?\d+)$/.exec(msg)
+    const [x, y, z] = coords ? coords.slice(1).map(Number) : []
+    if (!coords || Math.max(Math.abs(x), Math.abs(z)) > 29999970 || y < -63 || y > 318) {
+      return bot.chat('use build sheep farm at X Y Z (northwest corner, feet level)')
+    }
+    // Explicit coordinates are the shared plot, even for distant listeners.
+    const current = lctx.farmBuild
+    const at = { x, y, z }
+    if (!current?.pasture || !farm.same(current.site, at)) {
+      if (lctx.farmBuilderFlight && !lctx.farmBuilderFlight.stopping) {
+        lctx.farmBuilderFlight.stopping = true
+        stopBuilder(bot)
+      }
+      const previousFarm = current?.pasture ? current.previousFarm : current
+      lctx.farmBuild = { pasture: true, ordered: true, site: { ...at }, at, previousFarm,
+        fleetFarm: !addr && fleet.role(bot) === 'member' }
+    } else {
+      current.ordered = true
+      current.visitAt = 0
+      current.gapKeys = []
+      if (current.state) current.state.buildSkip = []
+    }
+    bot.chat(`sheep pasture at ${x} ${y} ${z}, 9 by 9`)
+    ticker?.work('farm')
   } else if (msg === 'build farm') {
     if (!ownerOk) return
     // qphv.1: the farm order — site chosen by the step (near the castle or house).
@@ -696,6 +723,7 @@ function handleChat(bot, ticker, username, message, senderUuid) {
       return
     }
     if (at) return startFarm(bot, ticker, ctx, at, false)
+    if (ctx.farmBuild?.pasture) ctx.farmBuild = ctx.farmBuild.previousFarm
     const fb = ctx.farmBuild
     if (fb && fb.site) {
       const p = require('./behaviours/build').houseProgress(bot, { ...fb, kind: 'farm' })

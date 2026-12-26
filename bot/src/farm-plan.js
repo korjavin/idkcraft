@@ -59,6 +59,10 @@ const PLAN = (() => {
 
 function inField(dx, dz) { return dx >= FIELD.x0 && dx <= FIELD.x1 && dz >= FIELD.z0 && dz <= FIELD.z1 }
 
+// A standalone pasture uses its own northwest corner as the site.
+const PASTURE = Object.freeze(PLAN.filter(c => c.phase === 'pen').map(c => ({ ...c, dx: c.dx - PEN.x0 })))
+const penX = (fb, dx) => dx - (fb.pasture ? PEN.x0 : 0)
+
 // Laid farm cells are guarded like castle cells (qphv.2): a plan cell
 // holding its own block is no other step's to dig or pour from.
 const LAID = {
@@ -70,12 +74,16 @@ for (const c of PLAN) if (LAID[c.kind]) AT.set(`${c.dx},${c.dy},${c.dz}`, LAID[c
 function protects(fb, pos, name) {
   const s = fb && fb.site
   if (!s || !pos || typeof name !== 'string') return false
-  const laid = AT.get(`${Math.floor(pos.x) - s.x},${Math.floor(pos.y) - s.y},${Math.floor(pos.z) - s.z}`)
+  if (fb.pasture && protects(fb.previousFarm, pos, name)) return true
+  const dx = Math.floor(pos.x) - s.x
+  if (fb.pasture && (dx < 0 || dx > PEN.x1 - PEN.x0)) return false
+  const laid = AT.get(`${dx - penX(fb, 0)},${Math.floor(pos.y) - s.y},${Math.floor(pos.z) - s.z}`)
   return !!laid && laid(name)
 }
 
 // Field box in world coords (feet level over the farmland included).
 function inFieldAt(fb, pos) {
+  if (fb?.pasture) return inFieldAt(fb.previousFarm, pos)
   const s = fb && fb.site
   if (!s || !pos) return false
   const dx = Math.floor(pos.x) - s.x, dy = Math.floor(pos.y) - s.y, dz = Math.floor(pos.z) - s.z
@@ -88,6 +96,7 @@ function inFieldAt(fb, pos) {
 // next in-reach side; null off the field or with no standable side (callers
 // fall back to their old goal).
 function fieldStance(fb, pos, ok, maxD = 4) {
+  if (fb?.pasture) return fieldStance(fb.previousFarm, pos, ok, maxD)
   const s = fb && fb.site
   if (!s || !pos) return null
   const dx = Math.floor(pos.x) - s.x, dz = Math.floor(pos.z) - s.z
@@ -117,7 +126,7 @@ function standable(bot, st) {
 function inPen(fb, pos) {
   if (!pos) return false
   const dx = Math.floor(pos.x) - fb.site.x, dy = Math.floor(pos.y) - fb.site.y, dz = Math.floor(pos.z) - fb.site.z
-  return dx > PEN.x0 && dx < PEN.x1 && dz > PEN.z0 && dz < PEN.z1 && dy >= -1 && dy <= 2
+  return dx > penX(fb, PEN.x0) && dx < penX(fb, PEN.x1) && dz > PEN.z0 && dz < PEN.z1 && dy >= -1 && dy <= 2
 }
 
-module.exports = { inPen, PLAN, W, D, DOOR, GATE, FIELD_GATE, WATER, BARN, PEN, FIELD, inField, protects, inFieldAt, fieldStance, standable }
+module.exports = { PASTURE, penX, inPen, PLAN, W, D, DOOR, GATE, FIELD_GATE, WATER, BARN, PEN, FIELD, inField, protects, inFieldAt, fieldStance, standable }

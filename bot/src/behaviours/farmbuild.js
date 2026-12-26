@@ -240,11 +240,35 @@ function authorized(fb) {
   return fb?.ordered === true || !!(fb?.site && (fb.built || fb.repairing))
 }
 
+// A remote pen has no visible animals until someone gets close enough.
+// Rotate the inspection through the fleet. Only the visitor travels from
+// home, while everyone already at the site can work on the ring.
+function visitDue(bot, fb) {
+  if (!fb?.pasture || !fb.built || !fb.site || Date.now() < (fb.visitAt || 0)) return false
+  if (fb.walkKey === 'pasture' || !fb.fleetFarm) return true
+  const names = require('../fleet-castle').roster()
+  return !names.length || names[Math.floor(Date.now() / CROP_EVERY_MS) % names.length] === bot.username
+}
+
+function approachPasture(bot, ctx, fb) {
+  const pos = new Vec3(fb.site.x + 4, fb.site.y, fb.site.z - 2)
+  const w = pen.walk(bot, fb, 'pasture', pos, 12)
+  if (w === true) return true
+  fb.visitAt = Date.now() + CROP_EVERY_MS
+  if (w === 'stuck') {
+    stepFailed(ctx, 'cannot-reach-site')
+    return true
+  }
+  return false
+}
+
 function run(bot, ctx) {
   if (farmDeferred(ctx) || ctx.buildCellsInFlight || ctx.farmBuilderFlight) return
   const fb = ctx.farmBuild
   if (!authorized(fb)) return stepDone(ctx)
   fb.kind = 'farm'
+  if (fb.pasture && ((fb.built && !fb.pen?.supply && visitDue(bot, fb)) ||
+      (!fb.built && !Array.isArray(fb.site.prep))) && approachPasture(bot, ctx, fb)) return
   if (!fb.site) {
     if (Date.now() < (fb.noSiteUntil || 0)) { stepFailed(ctx, 'no-site'); return }
     if (!fb.siteSkip) fb.siteSkip = new Set()
@@ -282,7 +306,8 @@ function run(bot, ctx) {
   }
   // A restart keeps only the site corner: re-plan its prep (cut/fill) before any cell is laid.
   if (!fb.built && !Array.isArray(fb.site.prep)) {
-    const prep = blueprint.prepAt(bot, fb.site)
+    const prep = blueprint.prepAt(bot, fb.site, fb.pasture)
+    if (!prep && fb.pasture) return stepFailed(ctx, 'site-unloaded')
     if (prep) {
       fb.site.prep = prep
       console.log(`farm prep restored cells=${prep.length}`)
@@ -374,6 +399,7 @@ function run(bot, ctx) {
     // qphv.3: pen animals work on a dry field too; h0lo.61: no crop cycle on a dry field
     if (dug < 0) {
       upkeepLine(bot, fb, Date.now())
+      if (fb.pasture) return pen.tick(bot, ctx, fb) || stepDone(ctx)
       return fenceSweep(bot, ctx, fb) || pen.tick(bot, ctx, fb) || fieldGate(bot, ctx, fb) || (dry(fb) ? stepDone(ctx) : cropTick(bot, ctx, fb))
     }
     // Own-dug (castle shape): a laid cell went missing (a trampled field
@@ -514,9 +540,9 @@ function cropLine(bot, fb, now) {
 const walk = pen.walk // lives in pen.js (no require cycle)
 
 // qphv.4 upkeep. Gate state: 'open' | 'shut' | '?' (unloaded / not a gate).
-const { GATE, FIELD_GATE, fieldStance, standable } = require('../farm-plan')
+const { GATE, FIELD_GATE, fieldStance, standable, penX } = require('../farm-plan')
 function gateState(bot, fb, g) {
-  const b = blockAt(bot, abs(fb, g.dx, 0, g.dz))
+  const b = blockAt(bot, abs(fb, penX(fb, g.dx), 0, g.dz))
   if (!b || !require('../doors').isHandGate(b.name)) return '?'
   return require('./util').doorOpen(b) ? 'open' : 'shut'
 }
@@ -601,12 +627,12 @@ function upkeepLine(bot, fb, now) {
   fb.upkeepLoggedAt = now
   // animals far off are untracked while the pen blocks still read: only a near census counts
   const me = bot.entity && bot.entity.position
-  const near = me && Math.hypot(me.x - fb.site.x - GATE.dx, me.z - fb.site.z - 4) <= CENSUS_NEAR
+  const near = me && Math.hypot(me.x - fb.site.x - penX(fb, GATE.dx), me.z - fb.site.z - 4) <= CENSUS_NEAR
   const c = near ? pen.census(bot, fb) : null
   const gp = gateState(bot, fb, GATE)
   const gaps = (fb.gapKeys || []).length
   const by = c ? Object.entries(c.by).map(([k, v]) => ` ${k}=${v}`).join('') : ''
-  console.log(`farm upkeep animals=${c ? c.in : '?'}${by} gatePen=${gp} gateField=${gateState(bot, fb, FIELD_GATE)} gaps=${gaps} hay=${fb.hay | 0}`)
+  console.log(`farm upkeep animals=${c ? c.in : '?'}${by} gatePen=${gp} gateField=${fb.pasture ? '-' : gateState(bot, fb, FIELD_GATE)} gaps=${gaps} hay=${fb.hay | 0}`)
   if (!c) return
   if (fb.animals != null && c.in < fb.animals && gp === 'shut') console.log(`farm upkeep animals lost was=${fb.animals} now=${c.in} gaps=${gaps}`)
   fb.animals = c.in
@@ -614,7 +640,7 @@ function upkeepLine(bot, fb, now) {
 
 // Owner view (chat 'build farm' on a built farm): last census, open gates, gaps.
 function upkeepStatus(bot, fb) {
-  const st = [GATE, FIELD_GATE].map((g) => gateState(bot, fb, g))
+  const st = (fb.pasture ? [GATE] : [GATE, FIELD_GATE]).map((g) => gateState(bot, fb, g))
   const open = st.includes('?') ? '?' : st.filter((x) => x === 'open').length
   return `${fb.animals != null ? `, animals ${fb.animals}` : ''}, open gates ${open}, gaps ${(fb.gapKeys || []).length}`
 }
@@ -761,6 +787,7 @@ function feasible(facts, bot, ctx) {
   if (fb && fb.built) {
     if (!bot || !fb.site) return false
     guardField(bot, ctx)
+    if (fb.pasture) return visitDue(bot, fb) || pen.ready(bot, fb) || ringDue(fb) || loadedOwed(bot, fb) >= 0
     if (pen.ready(bot, fb)) return true // qphv.3: an animal to bring in, or the pen gate to shut
     try { if ((fb.fieldGate && fb.fieldGate.shut) || fieldGateDue(bot, fb) || ringDue(fb) || dueSoil(bot, fb, blueprint.planFor(fb))) return true } catch (_) { /* unread */ }
     // h0lo.61: an unhydrated field has no crop cycle: only repairs and the hourly water retry
@@ -790,7 +817,7 @@ const WOOD_LOOK = 8 // h0lo.57: the next cells, not the whole farm
 // gather leaves the chest fallback).
 function woodShort(facts, bot, ctx) {
   const fb = ctx && ctx.farmBuild
-  if (!facts || (fb && fb.built) || !feasible(facts, bot, ctx)) return false
+  if (!facts || fb?.pasture || (fb && fb.built) || !feasible(facts, bot, ctx)) return false
   try {
     const plan = build.blueprintFor(fb)
     const view = viewOf(ctx, fb)
@@ -822,7 +849,7 @@ function progressDone(bot, ctx) {
 module.exports = run
 module.exports.run = run
 module.exports.feasible = feasible
-module.exports.flockReady = (bot, ctx) => pen.flockReady(bot, ctx?.farmBuild)
+module.exports.flockReady = (bot, ctx) => visitDue(bot, ctx?.farmBuild) || pen.flockReady(bot, ctx?.farmBuild)
 module.exports.woodShort = woodShort
 module.exports.progressDone = progressDone
 module.exports.viewOf = viewOf

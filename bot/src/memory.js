@@ -256,6 +256,10 @@ function farmOf(f) {
   const s = f && f.site
   if (s ? ![s.x, s.y, s.z].every(Number.isFinite) : f?.ordered !== true) return null
   const out = { built: !!s && f.built === true, ordered: f.ordered === true }
+  if (f.pasture === true && s) {
+    out.pasture = true
+    if (f.previousFarm && !f.previousFarm.pasture) out.previousFarm = farmOf(f.previousFarm)
+  }
   if (f.fleetFarm === true) out.fleetFarm = true
   if (s && !out.built && f.repairing === true) out.repairing = true
   if (s) out.site = { x: s.x | 0, y: s.y | 0, z: s.z | 0 }
@@ -929,6 +933,7 @@ function personalSites(bot, strict = false) {
       const farm = farmOf(doc.farm)
       if (!farm) throw new Error('unreadable farm estate')
       farms.push(farm)
+      if (farm.previousFarm) farms.push(farm.previousFarm)
     }
     const c = castleOf(doc.castle)
     if (strict && doc.castle && !c) throw new Error('unreadable castle estate')

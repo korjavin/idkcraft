@@ -13,7 +13,7 @@
 
 const Vec3 = require('vec3')
 const { goals } = require('mineflayer-pathfinder')
-const { PEN, GATE, PLAN, inPen: inside } = require('../farm-plan')
+const { PEN, GATE, PLAN, penX, inPen: inside } = require('../farm-plan')
 const { stepDone, chatStep, resetIdleRun } = require('../step')
 const { doorOpen, clearGoal } = require('./util')
 const doors = require('../doors')
@@ -50,7 +50,7 @@ function foodFor(bot, name) {
   return items(bot).find((i) => i && i.count > 0 && (f.includes(i.name) || (name === 'chicken' && /_seeds$/.test(i.name)))) || null
 }
 
-const at = (fb, dx, dz) => new Vec3(fb.site.x + dx, fb.site.y, fb.site.z + dz)
+const at = (fb, dx, dz) => new Vec3(fb.site.x + penX(fb, dx), fb.site.y, fb.site.z + dz)
 const gatePos = (fb) => at(fb, GATE.dx, GATE.dz)
 // two out from the gate (z0 side): arrival within OUT_RANGE leaves the body clear of the doorway
 const outsidePos = (fb) => at(fb, GATE.dx, GATE.dz - 2)
