@@ -9,6 +9,8 @@
 // one on path-reset streaks for the follow/roam-back wedges. Attribution
 // (by/key) derives from the live goal key.
 const { goals } = require('mineflayer-pathfinder')
+const Vec3 = require('vec3')
+const { fullBlock } = require('./block-shape')
 const recover = require('./behaviours/recover')
 const { findBankStep } = require('./behaviours/bank-step')
 const { issueGoal } = require('./behaviours/util')
@@ -118,6 +120,25 @@ function trackJump(bot, ctx, bp) {
   ctx.jumpCooldown = jumped ? JUMP_QUIET_TICKS : Math.max(0, (ctx.jumpCooldown || 0) - 1)
 }
 
+// World spawn can remain in mid-air after flattening. Resolve the same
+// landing for the walk and arrival without changing the saved spawn or
+// guessing through unloaded terrain. An issued far goal will re-key once
+// the column loads.
+function spawnLanding(bot) {
+  const sp = bot.spawnPoint
+  if (!sp || !bot.blockAt) return sp
+  try {
+    for (let dy = 0; dy <= 9; dy++) {
+      const block = bot.blockAt(new Vec3(sp.x, sp.y - dy, sp.z))
+      if (block?.name === 'air' || block?.name === 'cave_air') continue
+      if (dy < 2 || block?.boundingBox !== 'block' || (block.shapes && !fullBlock(block)) ||
+          block.isWaterlogged || /^(magma_block|cactus|powder_snow)$|_leaves$/.test(block.name)) return sp
+      return new Vec3(sp.x, sp.y - dy + 1, sp.z)
+    }
+  } catch (_) { /* terrain unavailable */ }
+  return sp
+}
+
 // Return-home: after UNSEEN_HOME_TICKS online-but-unseen ticks, walk to
 // world spawn once (keyed, no re-issue). True while homing (caller skips
 // stopOnce). A plain walk: update() raises by=home off the return-spawn key.
@@ -125,7 +146,7 @@ function walkHomeTick(bot, ctx) {
   // The breath reflex owns the body: re-issuing a goal it drops is spam.
   if (ctx.breath) return true
   if ((ctx.unseenTicks || 0) < UNSEEN_HOME_TICKS) return false
-  const sp = bot.spawnPoint
+  const sp = spawnLanding(bot)
   const bp = bodyPos(bot)
   if (!sp || !bp) return false
   const key = `return-spawn:${sp.x},${sp.y},${sp.z}`
@@ -139,9 +160,11 @@ function walkHomeTick(bot, ctx) {
 function homeReached(bot) {
   // GoalNear ends on the floored block's centre, up to ~2.5 from
   // spawnPoint: agreeing with the goal needs +1.5 slack.
+  const bp = bodyPos(bot)
   const sp = bot.spawnPoint
-  const bp = bot.entity && bot.entity.position
-  return !!(sp && bp && Math.hypot(bp.x - sp.x, bp.y - sp.y, bp.z - sp.z) <= RETURN_HOME_RANGE + 1.5)
+  const range = RETURN_HOME_RANGE + 1.5
+  if (!sp || !bp || Math.hypot(bp.x - sp.x, bp.z - sp.z) > range) return false
+  return Math.hypot(bp.x - sp.x, bp.y - spawnLanding(bot).y, bp.z - sp.z) <= range
 }
 
 // The live pathfinder goal's coords (q0h), best-effort: entity, then x/y/z.

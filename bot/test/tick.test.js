@@ -2072,6 +2072,26 @@ describe('work mode (epic rw4)', () => {
       return bot
     }
 
+    it('post-flat idle reaches the loaded spawn floor without a night wedge or repeated paths', async t => {
+      const bot = workBot()
+      bot.time = { timeOfDay: 16000 }
+      bot.spawnPoint = pos(0, 70, 16)
+      bot.entity.position = pos(-5, 65, 12)
+      bot.blockAt = p => ({ position: p, name: p.y > 64 ? 'air' : 'cobblestone', boundingBox: p.y > 64 ? 'empty' : 'block' })
+      const ticker = createTicker({ bot, brain: mockBrain(), autonomous: true, tickMs: 60000 })
+      t.after(() => ticker.destroy())
+      const ctx = bot._tickerCtx
+      ctx.resumeWork = false
+      ctx.flatEnd = { outcome: 'done', at: Date.now() }
+      for (let i = 0; i < 10; i++) await ticker.tick()
+      assert.equal(ctx.lastGoalKey, 'return-spawn:0,65,16')
+      bot.entity.position = pos(0.5, 65, 16.5)
+      for (let i = 0; i < 45; i++) await ticker.tick()
+      assert.equal(ctx.unseenTicks, 0)
+      assert.equal(ctx.stuck, null)
+      assert.deepEqual(bot.calls.goals.filter(Boolean).map(g => g.y), [65])
+    })
+
     it('walks to spawn after N unseen ticks instead of stopOnce', async () => {
       const bot = farBot()
       const ticker = createTicker({ bot, brain: mockBrain(), tickMs: 10, idleTickMs: 10 })

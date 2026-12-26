@@ -1297,7 +1297,7 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
       deforest.cancel(bot, ctx)
       ctx.paused = true
       ctx.work = false
-      return { decision: { ...decision, action: 'idle' }, calledBrain }
+      return { decision: waits.idle(ctx, 'paused', undefined, 'local-idle'), calledBrain }
     }
     if (ctx.patch && decision.action !== 'fight') {
       await require('./behaviours/patch').tick(bot, ctx)
