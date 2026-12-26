@@ -70,6 +70,16 @@ describe("help command (idkcraft-kae)", () => {
     assert.ok(alias.chats[0].startsWith('go work:'), `alias resolves: ${alias.chats[0]}`)
   })
 
+  it('explains shared pasture coordinates, carpets, wool and surface repairs', () => {
+    const pasture = detailLine(lookupCommand('build sheep farm'))
+    assert.match(pasture, /at X Y Z/)
+    assert.match(pasture, /northwest corner at feet level/)
+    assert.match(lookupCommand('build here').what, /carpet.*homes and castles/)
+    assert.match(lookupCommand('bring me').what, /shears.*sheep alive/)
+    assert.match(lookupCommand('patch').what, /12x12.*32 blocks deep.*dirt surface/)
+    assert.match(lookupCommand('tidy').what, /debris/)
+  })
+
   it("'help <unknown>' points at help instead of staying silent", () => {
     const bot = chatBot()
     handleChat(bot, null, 'Steve', 'help zzz')

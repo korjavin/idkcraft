@@ -808,6 +808,7 @@ function craftItem(bot, ctx, name, count, { recoverTable = false } = {}) {
 
 module.exports = craftItem
 module.exports.planCraft = planCraft
+module.exports.missingLine = missingLine
 module.exports.standingTable = standingTable
 module.exports.tableWood = tableWood
 module.exports.packCounts = packCounts
