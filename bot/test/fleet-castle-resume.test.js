@@ -206,3 +206,21 @@ test('initial work adoption preserves a broadcast received before the spawn call
   assert.equal(ctx.work, true)
   assert.ok(ctx.pendingSearch === pending)
 })
+
+test('owner fleet survey holds the loaded terrain against ambient work until cancellation', async t => {
+  const { scout } = searchWorld(t)
+  const { bot, ctx } = scout
+  scout.say(order)
+  assert.ok(ctx.pendingSearch?.origin)
+  ctx.work = true
+  ctx.lastGoalKey = 'gohome'
+  bot.pathfinder.goal = { x: 200, y: 64, z: 0 }
+  scout.activate()
+  const { decision } = await scout.ticker.tick()
+  assert.equal(decision.action, 'idle')
+  assert.equal(ctx.wait.reason, 'castle-survey')
+  assert.ok(!bot.pathfinder.goal)
+  assert.ok(ctx.pendingSearch?.cursor.cache.size > 0)
+  scout.say('stop')
+  assert.equal(ctx.pendingSearch, null)
+})

@@ -68,6 +68,10 @@ function statusLines(bot, ctx, followName, now = Date.now()) {
   let doing
   if (ctx.lead) doing = `Leading ${ctx.lead.by || 'you'}`
   else if (ctx.paused || (ctx.flat && ctx.flat.parked)) doing = 'Parked — say go work or follow me'
+  else if (ctx.pendingSearch?.ticket && ctx.pendingSearch.cursor) {
+    const cur = ctx.pendingSearch.cursor
+    doing = `Looking for a castle site — ${cur.i}/${cur.cands.length} checked this pass`
+  }
   else if (ctx.gocastle) doing = 'Going to the castle'
   else if (ctx.comehome) doing = 'Coming home'
   else if (ctx.bring) doing = `Bringing ${ctx.bring.want || ''} ${ctx.bring.name || ctx.bring.drop || 'items'}`.replace('  ', ' ')
@@ -78,6 +82,10 @@ function statusLines(bot, ctx, followName, now = Date.now()) {
   else if (ctx.deforest) doing = `Deforesting — cut ${ctx.deforest.cut}, stored ${ctx.deforest.stored} planks`
   else if (ctx.flat) doing = 'Flattening the ground'
   else if (!ctx.work) doing = `Following ${followName || 'you'}`
+  else if (step === 'castle' && c?.phase === 'prep') {
+    const left = ctx.castlePrep?.remaining
+    doing = 'Preparing the castle site' + (left ? ` — ${left} terrain tasks visible` : '') + since
+  }
   else if (!step || step === 'rest') doing = 'Idle — nothing useful to do right now'
   else {
     const entry = goal.MENU[step]
@@ -114,7 +122,7 @@ function statusLines(bot, ctx, followName, now = Date.now()) {
   try {
     const p = bot.entity && bot.entity.position
     if (p && c && c.site && CASTLE_STEPS.has(step)) {
-      const d = Math.round(Math.hypot(p.x - c.site.x, p.z - c.site.z))
+      const d = Math.round(c.blueprintVersion ? castleMod.siteDist(bot, c) : Math.hypot(p.x - c.site.x, p.z - c.site.z))
       if (d > 48) notes.push(`${d} blocks from the castle`)
     }
   } catch (_) { /* place best-effort */ }

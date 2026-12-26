@@ -1627,6 +1627,16 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
       return { decision: waits.idle(ctx, 'bank-window', undefined, 'bank-window'), calledBrain }
     }
     if (cluster && goal.timeWord(bot) === 'day' && !ctx.inShelter) return holdCluster(cluster, calledBrain, !underFire)
+    // Keep the speaker's chunks loaded while the fleet surveys them.
+    // The survey advances in tickPrelude, before normal work dispatch.
+    const survey = ctx.pendingSearch
+    if (survey?.ticket && survey.cursor && survey.origin && survey.kind === 'castle' && !survey.ticket.tower &&
+        !cluster && !underFire && !nightGraceHold && !ctx.retreat && !ctx.inShelter &&
+        !state.hostile && !bot.entity.isInWater && !bot.entity.isInLava && !(bot.food < 10) &&
+        !ctx.demolish && !ctx.deforest && !ctx.patch && !ctx.bring && !ctx.lead && !ctx.capacityBank) {
+      stopOnce()
+      return { decision: waits.idle(ctx, 'castle-survey', undefined, 'local-idle'), calledBrain }
+    }
     decision = await goal.decide(bot, ctx, tickTiming)
     if (ctx.paused || !ctx.work) {
       // 'stop' (or a mode change) landed during the goal await: same
