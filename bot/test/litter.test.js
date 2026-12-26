@@ -410,3 +410,37 @@ test('autonomous tidy does not descend a chunk below home for an outlying escape
   bot.entity.position = new Vec3(0.5, 45, 42.5)
   assert.equal(feasible(), true)
 })
+
+test('failed high residence tidy waits for a higher approach without retiring the column', t => {
+  const { bot, ctx, e, blocks, k } = ledge(t, 2.5, 62.5)
+  ctx.castle = { site: { x: 8, y: 65, z: -12 }, phase: 'complete', fleetProject: 21 }
+  Object.assign(e, { x: 3, y: 95, z: 64, reason: 'tidy' })
+  blocks.set(k(e), e.name)
+  bot.entity.position.y = 65
+  const feasible = () => tidy.tidyFeasible({ time: 'day' }, bot, ctx)
+  assert.equal(feasible(), true)
+  tidy(bot, ctx)
+  for (let i = 0; i < 20; i++) tidy(bot, ctx)
+  assert.equal(e.fails, undefined)
+  assert.equal(feasible(), false)
+  assert.equal(ctx.litter[0], e)
+  ctx.llmOrder = { explicit: true, i: 0, steps: [{ step: 'tidy' }] }
+  assert.equal(feasible(), true)
+  delete ctx.llmOrder
+  bot.entity.position.y = 93
+  assert.equal(feasible(), true)
+})
+
+test('explicit high tidy still counts a failed side approach', t => {
+  const { bot, ctx, e, blocks, k } = ledge(t, 2.5, 62.5)
+  ctx.castle = { site: { x: 8, y: 65, z: -12 }, phase: 'complete', fleetProject: 21 }
+  ctx.llmOrder = { explicit: true, i: 0, steps: [{ step: 'tidy' }] }
+  Object.assign(e, { x: 3, y: 95, z: 64, reason: 'tidy' })
+  blocks.set(k(e), e.name)
+  blocks.set(k({ x: 4, y: 94, z: 64 }), 'stone')
+  bot.entity.position.y = 65
+  tidy(bot, ctx)
+  assert.equal(ctx.tidy.walkGoal.tidyWalk, true)
+  for (let i = 0; i < 20; i++) tidy(bot, ctx)
+  assert.equal(e.fails, 1)
+})
