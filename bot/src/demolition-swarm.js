@@ -49,6 +49,7 @@ function start(bot, ctx, site, tile = tileFor(bot)) {
   const edge = k => site.minX + Math.ceil(k * width / size)
   const strip = k => Object.freeze({ ...site, minX: edge(k), maxX: edge(k + 1) - 1 })
   const job = start(bot, strip(i))
+  job.nextPickup += i * 4000 // stagger the first descent and storage visits
   const line = ['swarm demolish', site.id, site.cx, site.minY, site.cz, site.radius, site.dimension, site.maxY, n, ...(names ? [names.join(',')] : [])].join(' ')
   job.team = { current, stop, acquire, base, i, size, site, line, main, fleet: !!names, since: Date.now(), phase: -1,
     strip, dropped: new Set(), taken: new Set(), todo: [], ended: new Map(),

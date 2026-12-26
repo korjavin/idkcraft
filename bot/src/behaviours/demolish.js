@@ -329,10 +329,11 @@ async function tick(bot, ctx) {
     const items = bot.inventory.items()
     const total = counts(bot)
     const full = freeSlots(bot) < 2 || bot.inventory.emptySlotCount() < 2
+    if (full) job.groundPass = null
     const surplus = i => total.get(key(i)) - (job.initial.get(key(i)) || 0)
     // Deposits select by type and metadata, not slot. Never prioritize a
     // mixed type if the bridge could take a renamed stack in its place.
-    const stone = (full || job.sweep || job.bank) && items.filter(i => isStone(i.name) && surplus(i) > 0 &&
+    const stone = (full || job.sweep || job.bank || job.haul) && items.filter(i => isStone(i.name) && surplus(i) > 0 &&
       !items.some(j => key(i) === key(j) && !plain(j))).sort((a, b) => b.count - a.count)[0]
     const recovered = stone || items.find(i => surplus(i) > 0)
     // A final transfer may settle after the window closes. Retry once
@@ -367,12 +368,14 @@ async function tick(bot, ctx) {
     }
     // A full pack with no storage keeps digging: drops stay on the floor and
     // storage is retried after STORAGE_RETRY_MS (and once more at the sweep).
-    const item = (full || (job.sweep && recovered)) && !job.noStorage &&
+    if (job.haul && (!stone || job.noStorage || full || job.sweep)) job.haul = false
+    const item = (full || job.haul || (job.sweep && recovered)) && !job.noStorage &&
       (recovered || items.find(i => i.stackSize > 1 && !['chest', 'crafting_table'].includes(i.name)))
     if (item) {
       const count = recovered ? Math.min(item.count, surplus(item)) : item.count
       if (job.team && !job.team.acquire(job)) return
       const result = await unload(bot, ctx, site, { ...item, count }, controls)
+      if (job.haul && (result.deposited || result.reason !== 'progress')) job.haul = false
       return record(result)
     }
     if (full && !job.noStorage) noStore('inventory-full')
@@ -394,41 +397,58 @@ async function tick(bot, ctx) {
       job.tool = null
       return
     }
-    // Between cuts, take one nearby stack. Periodically allow a longer
-    // walk before items despawn. The final sweep revisits missed pickups.
+    // Each bot sweeps its own strip. Give ground piles priority over roof
+    // scraps periodically, then chain short walks while already downstairs.
     const now = Date.now()
     const periodic = now >= job.nextPickup
     const supported = p => bot.blockAt(p.offset(0, -1, 0))?.boundingBox === 'block'
-    if (!job.drop && !full && (job.sweep || (!job.goal && !job.build && (periodic || job.pickupCut !== job.removed)))) {
+    if (!job.drop && !full && (job.sweep || (!job.goal && !job.build && (job.groundPass || periodic || job.pickupCut !== job.removed)))) {
       let best = Infinity
       for (const [id, e] of Object.entries(bot.entities || {})) {
         if (e?.name !== 'item' || e.isValid === false || !e.position || job.skipDrops.has(id)) continue
         const p = e.position.floored()
+        // Only pickup can cross the cut floor. Never dig down for loot.
         if (p.x < area.minX || p.x > area.maxX || p.z < area.minZ || p.z > area.maxZ ||
-            p.y < area.minY || p.y > area.maxY) continue
+            p.y < area.minY - 3 || p.y > area.maxY) continue
         const distance = here.distanceTo(e.position)
         const local = distance <= 3 && Math.abs(p.y - Math.floor(here.y)) <= 1
-        if ((!local && !periodic && !job.sweep) || distance >= best || !supported(p)) continue
+        const ground = p.y <= area.minY + 1
+        if (job.groundPass && (!ground || distance > 8 || now >= job.groundPass.until || !job.groundPass.left)) continue
+        if (!job.groundPass && !job.sweep && !periodic && (!local || p.y < area.minY)) continue
+        const differentTier = periodic && !job.sweep && job.drop && ground !== job.drop.ground
+        if ((differentTier ? !ground : distance >= best) || !supported(p)) continue
         best = distance
-        job.drop = { id, p, local }
+        job.drop = { id, p, local, ground }
       }
       if (job.drop) {
         job.pickupCut = job.removed
-        if (periodic) job.nextPickup = now + PICKUP_INTERVAL_MS
+        if (periodic && !job.sweep && !job.groundPass) {
+          job.nextPickup = now + PICKUP_INTERVAL_MS
+          if (job.drop.ground) job.groundPass = { until: now + 15000, left: 5 }
+        }
+        if (job.groundPass) job.groundPass.left--
+      } else if (job.groundPass) {
+        job.groundPass = null
+        job.nextPickup = now + PICKUP_INTERVAL_MS
+        job.haul = items.some(i => isStone(i.name) && plain(i) && surplus(i) >= 32)
+        console.log(`demolish ground pass at=${here.floored()} haul=${job.haul}`)
+        if (job.haul) return
       }
     }
-    // Keep one goal until pickup, displacement, noPath or timeout. A
-    // disappearing stack must not turn into a chain of unrelated walks.
     if (job.drop) {
       const { id, p, local } = job.drop
       const e = bot.entities?.[id]
       if (!full && e?.name === 'item' && e.isValid !== false && e.position?.floored().equals(p) && supported(p)) {
-        if (!move(p, true, job.sweep ? 10000 : local ? 4000 : 7000)) job.skipDrops.add(id)
+        const budget = job.sweep ? 10000 : local ? 4000 : 7000
+        if (!move(p, true, job.groundPass ? Math.min(budget, job.groundPass.until - now) : budget)) {
+          job.skipDrops.add(id)
+          job.groundPass = null
+        }
       }
       job.drop = null
       job.deadline = null
       release(bot, ctx, job)
-      if (job.sweep) return
+      if (job.sweep || job.groundPass) return
     }
     if (job.sweep) return finish(job.noStorage && recovered ? job.noStorage : 'done')
     // job.next: the scan pass in progress (null = none). A pass runs one
