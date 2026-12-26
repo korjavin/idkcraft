@@ -117,16 +117,16 @@ describe('qwyl chest-first: remembered chests spare the gather/craft legs', () =
     const world = worldOf(bot)
     const dup = { x: 10, y: 64, z: 10 }
     const many = []
-    for (let i = 0; i < 40; i++) many.push({ x: 1000 + i, y: 64, z: 1000 })
+    for (let i = 0; i < stockpile.CHEST_SIGHT_MAX + 8; i++) many.push({ x: 1000 + i, y: 64, z: 1000 })
     memoryDir({
       'BotB.json': { v: 1, world, chests: [dup, { x: 11, y: 64, z: 11 }] },
-      'BotC.json': { v: 1, world, chests: [dup, ...many] },
+      'BotC.json': { v: 1, world, chests: [...many, dup] },
       'BotD.json': { v: 1, world: 'spawn:9,9,9', chests: [{ x: 12, y: 64, z: 12 }] },
     })
     fs.writeFileSync(path.join(tmpDir, 'BotE.json'), '{ corrupt')
     const ctx = {}
     const peers = stockpile.refreshPeerChests(bot, ctx)
-    assert.equal(peers.length, 33, 'no combined cap: every peer sighting collected once (per-file cap stays)')
+    assert.equal(peers.length, stockpile.CHEST_SIGHT_MAX + 1, 'no combined cap: every peer sighting collected once (per-file cap stays)')
     assert.deepEqual(peers[0], dup, 'first peer sighting kept once')
     assert.equal(peers.filter((c) => c.x === dup.x && c.z === dup.z).length, 1, 'cross-file dupe dropped')
     assert.ok(!peers.some((c) => c.x === 12), 'other-world file ignored')
@@ -136,7 +136,7 @@ describe('qwyl chest-first: remembered chests spare the gather/craft legs', () =
     const bot = makeBot()
     const world = worldOf(bot)
     const far = []
-    for (let i = 0; i < 40; i++) far.push({ x: 1000 + i, y: 64, z: 1000 })
+    for (let i = 0; i < stockpile.CHEST_SIGHT_MAX; i++) far.push({ x: 1000 + i, y: 64, z: 1000 })
     const near = { x: SITE.x - 6, y: 64, z: SITE.z - 6 }
     memoryDir({
       'BotB.json': { v: 1, world, chests: far },

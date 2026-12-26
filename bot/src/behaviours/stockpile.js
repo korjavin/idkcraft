@@ -1062,9 +1062,7 @@ async function chestCounts(bot, ctx, names, at = null) {
 // blocks is the codebase's "near" for a chest trip (bring.js FILL_SEARCH
 // is the same distance for the same reason).
 const NEARBY_CHEST_RADIUS = 32
-// Cap mirrors memory.js CHESTS_MAX (no shared import: the require would
-// cycle — the PIT_MAX precedent of mirrored numbers with a comment).
-const CHEST_SIGHT_MAX = 32
+const { CHESTS_MAX: CHEST_SIGHT_MAX, trimChests } = require('../chest-memory')
 
 const { chestKeyOf, chestHope, CHEST_STALE_MS } = require('../supply-chests')
 
@@ -1106,13 +1104,17 @@ function markChestFailed(ctx, pos) {
   try {
     const k = chestKeyOf(pos)
     if (k === null) return
-    rememberChests(ctx, [pos])
+    if (!Array.isArray(ctx.chests)) ctx.chests = []
     const e = ctx.chests.find((c) => chestKeyOf(c) === k)
     if (e) e.failAt = Date.now()
+    else {
+      ctx.chests.push({ x: Math.floor(pos.x), y: Math.floor(pos.y), z: Math.floor(pos.z), failAt: Date.now() })
+      trimChests(ctx.chests)
+    }
   } catch (_) { /* best-effort */ }
 }
 
-// Record sighted chest blocks (dedupe by block position, oldest dropped
+// Record sighted chest blocks (dedupe by block position, sightings dropped first
 // past the cap). Session state on ctx.chests; memory.js persists it.
 function rememberChests(ctx, positions) {
   try {
@@ -1124,7 +1126,7 @@ function rememberChests(ctx, positions) {
       if (key === null) continue
       if (ctx.chests.some((c) => chestKeyOf(c) === key)) continue
       ctx.chests.push({ x: Math.floor(p.x), y: Math.floor(p.y), z: Math.floor(p.z) })
-      while (ctx.chests.length > CHEST_SIGHT_MAX) ctx.chests.shift()
+      trimChests(ctx.chests)
     }
     return ctx.chests
   } catch (_) {
@@ -1185,15 +1187,17 @@ function refreshPeerChests(bot, ctx, now) {
     let mem = null
     try { mem = require('../memory') } catch (_) { mem = null }
     const window = (mem && mem.SAVE_MIN_MS) || 45000
-    if (Array.isArray(ctx.peerChests) && typeof ctx.peerChestsAt === 'number' && t - ctx.peerChestsAt < window) return ctx.peerChests
+    const scope = bot && worldDimensionKey(bot)
+    const world = bot && mem && mem.worldKey(bot)
+    const cached = legacyFoodReads.get(ctx)
+    if ((!cached || (cached.scope === scope && cached.world === world)) &&
+        Array.isArray(ctx.peerChests) && typeof ctx.peerChestsAt === 'number' && t - ctx.peerChestsAt < window) return ctx.peerChests
     const sightings = new Map()
     const stock = new Map()
-    const scope = bot && worldDimensionKey(bot)
     if (mem && bot) {
       try {
         const own = mem.fileFor(process.env, bot && bot.username)
         const dir = require('node:path').dirname(own)
-        const world = mem.worldKey(bot)
         let names = []
         try { names = require('node:fs').readdirSync(dir).filter((n) => n.endsWith('.json')).sort() } catch (_) { names = [] }
         for (const n of names) {
@@ -1209,6 +1213,7 @@ function refreshPeerChests(bot, ctx, now) {
               }
             }
             for (const c of mem.chestSpotsOf(doc.chests)) {
+              if (c.foodScope && scope && c.foodScope !== scope) continue
               const k = chestKeyOf(c)
               if (k === null) continue
               // A sighting carries no stock evidence. A newer read,
@@ -1224,7 +1229,7 @@ function refreshPeerChests(bot, ctx, now) {
     const out = [...sightings.values()]
     ctx.peerChests = out
     ctx.peerChestsAt = t
-    legacyFoodReads.set(ctx, { scope, stock })
+    legacyFoodReads.set(ctx, { scope, world, stock })
     return out
   } catch (_) {
     return []
@@ -1275,20 +1280,23 @@ function foodChestView(bot, ctx) {
 function nearbyChestsAll(bot, ctx, seen, radius, supplies = false) {
   try { refreshPeerChests(bot, ctx) } catch (_) { /* peers best-effort */ }
   try {
-    const merged = []
-    const keys = new Set()
+    const merged = new Map()
+    const now = Date.now()
     const lists = [ctx?.chests, ctx?.peerChests]
     if (supplies) lists.push([ctx?.castle?.siteChest], require('../supply-chests').localContainers(bot))
     for (const list of lists) {
       if (!Array.isArray(list)) continue
       for (const c of list) {
         const k = chestKeyOf(c)
-        if (k === null || keys.has(k)) continue
-        keys.add(k)
-        merged.push(c)
+        if (k === null) continue
+        const local = merged.get(k)
+        // Match sharedHope: fresh local reads (including empty) and failed
+        // routes win. A bare or stale sighting can use a peer's actual stock.
+        if (!local || (supplies && list === ctx.peerChests && c.contents && foodStock.recent(c.at, now) &&
+            chestHope({ chests: [local] }, local, () => true) === 1)) merged.set(k, c)
       }
     }
-    return filterChests(bot, merged, ctx && ctx.home && ctx.home.chest, seen, radius)
+    return filterChests(bot, [...merged.values()], ctx && ctx.home && ctx.home.chest, seen, radius)
   } catch (_) {
     return []
   }

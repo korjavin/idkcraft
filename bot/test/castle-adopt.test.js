@@ -90,6 +90,17 @@ test('locate from inside or outside without precise heading or a correct size hi
   }
 })
 
+test('find a triple-size castle from its door with or without a growth hint', () => {
+  const { bot, st, cells } = nearby(1, 200)
+  const door = cells.find(c => c.kind === 'door')
+  for (const hint of [undefined, 200]) {
+    const found = locateCastle(bot, door, hint)
+    assert.ok(found.ok)
+    assert.equal(found.blueprintVersion, st.blueprintVersion)
+    assert.deepEqual(found.site, st.site)
+  }
+})
+
 test('door or chest alone suffices, unrelated anchor and unknown interior never verify', () => {
   for (const missing of ['door', 'chest']) {
     const { bot, st, blocks, cells, key } = nearby(2, 100, missing)

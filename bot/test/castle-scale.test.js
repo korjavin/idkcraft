@@ -87,11 +87,12 @@ describe('castle scale: geometry', () => {
     assert.equal(bp.nightR(3), bp.NIGHT_BAND)
   })
 
-  for (const [n, f] of [[2, 1.02], [50, 1.5], [100, 2]]) {
+  for (const [n, f] of [[2, 1.02], [50, 1.5], [100, 2], [101, 2.01], [150, 2.5], [200, 3]]) {
     it(`build castle ${n}: every dimension x${f}, every floor walkable`, () => {
       const { bot, st } = order(`build castle ${n}`)
       assert.ok(st, bot.chats.join('|'))
       const s = bp.blueprintOf(st.blueprintVersion)
+      assert.equal(st.blueprintVersion, bp.scaledVersion(bp.BLUEPRINT_VERSION, n))
       assert.equal(s.version, st.blueprintVersion)
       assert.deepEqual([s.W, s.D], [Math.round(31 * f), Math.round(27 * f)])
       const [bx, by, bz] = box(s.PLAN)
@@ -112,14 +113,14 @@ describe('castle scale: geometry', () => {
     })
   }
 
-  it('every N in 1..100 builds a walkable plan', () => {
-    for (let n = 1; n <= 100; n++) passability(bp.blueprintOf(bp.scaledVersion(3, n)))
+  it('every supported growth percentage builds a walkable plan', () => {
+    for (let n = 1; n <= bp.MAX_SCALE_PCT; n++) passability(bp.blueprintOf(bp.scaledVersion(3, n)))
   })
 
-  it('over 100 percent is refused', () => {
-    const { bot, st } = order('build castle 101')
+  it('over 200 percent is refused', () => {
+    const { bot, st } = order('build castle 201')
     assert.equal(st, undefined)
-    assert.match(bot.chats.pop(), /castle scale is 0\.\.100/)
+    assert.match(bot.chats.pop(), /castle scale is 0\.\.200/)
   })
 })
 
@@ -212,7 +213,7 @@ describe('castle scale: storage compatibility', () => {
   const v = bp.scaledVersion(3, 100)
 
   it('memory save/restore keeps the scaled version and a plain one', () => {
-    for (const ver of [3, v, 2]) {
+    for (const ver of [3, v, bp.scaledVersion(3, 200), 2]) {
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'castle-scale-'))
       const file = path.join(dir, 'IdkBot.json')
       const bot = makeBot()
@@ -325,20 +326,39 @@ describe('castle scale: build order', () => {
 describe('castle scale: review 01 (ids, residence)', () => {
   const residence = require('../src/residence')
 
-  it('litter band ids stay below the fill ids, fills below decor, at every N', () => {
+  it('box, band and fill ids stay disjoint through triple scale', () => {
     assert.equal(castleMod.fillBase({ blueprintVersion: 3 }), castleMod.FILL_BASE, 'unscaled ids unchanged')
-    for (const n of [0, 50, 66, 100]) {
+    for (const n of [0, 50, 66, 100, 101, 150, 200]) {
       const v = bp.scaledVersion(3, n)
       const st = { site: { x: 0, y: 64, z: 0 }, rot: 1, blueprintVersion: v }
       const { w, d } = bp.siteDimensions(st.rot, v)
       const R = bp.apronR(v)
       const bandMax = castleMod.litterCell(st, d, w - 1 + R, 64 + bp.siteTop(v), d - 1 + R).idx
       const fb = castleMod.fillBase(st)
-      assert.ok(bandMax < fb, `N=${n}: band ${bandMax} < fill ${fb}`)
+      const bandMin = castleMod.litterCell(st, d, -R, 64 - bp.NIGHT_BAND_BELOW, -R).idx
+      const stride = Math.max(40, bp.siteTop(v) + bp.NIGHT_BAND_BELOW + 1)
+      const boxMax = castleMod.LITTER_BOX_BASE + (w * d - 1) * stride + bp.siteTop(v)
+      assert.ok(boxMax < Math.min(bandMin, fb))
+      assert.equal(castleMod.bandOf(st, boxMax), null)
+      assert.equal(castleMod.boxOf(st, bandMin), null)
+      assert.equal(castleMod.boxOf(st, boxMax).x, w - 1)
+      if (n <= 100) {
+        assert.equal(bandMin, castleMod.LITTER_BAND_BASE)
+        assert.ok(bandMax < fb)
+      } else {
+        assert.ok(bandMin >= 5000000 + 256 * 256 * 128, 'past dark cells')
+        assert.equal(castleMod.fillOf(st, bandMin), null)
+      }
       assert.ok(fb + (w + 2 * castleMod.FILL_RING) * (d + 2 * castleMod.FILL_RING) * castleMod.FILL_DEPTH < bp.DECOR_BASE, `N=${n}: fills below decor`)
       assert.equal(castleMod.bandOf(st, fb), null, 'a fill id never decodes as band litter')
       const corner = castleMod.bandOf(st, bandMax)
       assert.deepEqual([corner.x, corner.y, corner.z], [w - 1 + R, 64 + bp.siteTop(v), d - 1 + R])
+      if (n === 200) {
+        st.fleetProject = true
+        st.blocked = {}
+        castleMod.blockCell({}, st, corner, 'unreachable', 1e12)
+        assert.equal(st.blocked[`${v}:${bandMax}`].retired, true, 'fleet litter still retires on first miss')
+      }
     }
   })
 
