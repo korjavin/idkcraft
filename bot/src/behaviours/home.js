@@ -643,6 +643,39 @@ function patchThreshold(bot, ctx, st, inn, beyond) {
   return true
 }
 
+// The outer fence gate is separate from the keep door. A dirt scaffold
+// above it can exhaust the night walk before the next maintenance sweep.
+function clearReturnGate(bot, ctx) {
+  const st = ctx.gohome, castle = ctx.castle
+  if (st?.phase !== 'walk' || !bot.supportsGuardedDig || !castle?.fleetProject || castle.phase !== 'complete' ||
+      ctx.castleShelf || castleData.isLighthouse(castle.blueprintVersion) || !castle.site ||
+      ctx.step !== 'gohome' || ctx.body?.owner !== 'work' || ctx.paused || ctx.breath) return false
+  if (st.gateDigging) return true
+  if (st.gateTried || ctx.digInFlight) return false
+  const gate = castleData.decorPlan(castle.site, castle.rot, castle.blueprintVersion).cells.find(c => c.kind === 'gate')
+  if (!gate?.face) return false
+  const panel = new Vec3(gate.x, gate.y, gate.z)
+  const head = panel.offset(0, 1, 0)
+  const face = new Vec3(-gate.face.dx, 0, -gate.face.dz)
+  const gen = stepGen(ctx)
+  const valid = () => ctx.step === 'gohome' && ctx.gohome === st && st.phase === 'walk' && ctx.castle === castle &&
+    !ctx.castleShelf && castle.phase === 'complete' &&
+    ctx.body?.owner === 'work' && !ctx.paused && !ctx.breath && stepGen(ctx) === gen &&
+    bot.entity.onGround && bot.entity.position.floored().equals(panel.plus(face)) &&
+    castleData.matches('gate', bot.blockAt(panel)?.name) && bot.blockAt(head)?.name === 'dirt' &&
+    bot.blockAt(head.offset(0, 1, 0))?.name === 'air'
+  if (!valid()) return false
+  const block = bot.blockAt(head)
+  clearGoal(bot, ctx)
+  st.gateTried = st.gateDigging = true
+  bot.dig(block, undefined, face, valid, {
+    expectedStateId: block.stateId, dimension: bot.game.dimension, consume: valid
+  }).then(() => console.log('gohome gate head=' + bot.blockAt(head)?.name))
+    .catch(err => console.log('gohome gate missed ' + err.message))
+    .finally(() => { st.gateDigging = false })
+  return true
+}
+
 function gohomeTick(bot, ctx, target, state) {
   const home = nightHome(bot, ctx)
   if (!home || !home.site) {
@@ -752,6 +785,7 @@ function gohomeTick(bot, ctx, target, state) {
       ctx.shelterLeg = null
       return
     }
+    if (home.kind === 'castle' && clearReturnGate(bot, ctx)) return
     // Lease refresh pre-issue (the walk plans no-dig — explicit borrow,
     // the walk dispatches) + the shelter anchor for the post-dispatch
     // sprint gate.
@@ -3503,3 +3537,4 @@ function comehome(bot, ctx, target, state) {
 }
 
 module.exports = { gohome, stay, shelter, offCastleSpot, shelterOpen, SHELTER_PREPILLAR_MS, comehome, releaseMeet, startMeet, isInside, meetPos, outLaneBlocked, exitDoorShut, SHELTER_RUN_FRESH_MS, NIGHT_GRACE_MS, nightGrace, phantomNear, PHANTOM_R, hostileNear, monsterBlocksBed, boxOccupants, threatInSleepRing, nearbyBed, freeBedSpot, craftableBed, tableInReach }
+module.exports.clearReturnGate = clearReturnGate
