@@ -7226,8 +7226,13 @@ function repairShore(bot, st, bp, failedWalk, now, target) {
   // Keep the entire recent crossing history. Remembering only the last
   // landing made a swimmer alternate between two low banks indefinitely.
   const recent = recentBanks.get(st)
+  // After re-entry, the nearest rising bank can keep leading around
+  // the wrong shore. Look two swim steps farther for a closer exit.
+  const reentry = blueprint.isLighthouse(st.blueprintVersion) && recent && [...recent.values()].some(until => until > now)
+  const depths = [0]
+  let best = null, stop = Infinity
   let oldest = Infinity
-  for (let i = 0; i < queue.length; i++) {
+  for (let i = 0; i < queue.length && depths[i] <= stop; i++) {
     const p = queue[i]
     const head = p.offset(0, 1, 0)
     if (!AIR.has(nameAt(bot, head)) && !water(head)) continue
@@ -7235,7 +7240,7 @@ function repairShore(bot, st, bp, failedWalk, now, target) {
       const q = p.offset(dx, 0, dz)
       if (Math.abs(q.x - start.x) + Math.abs(q.z - start.z) > 24 || seen.has(q.toString())) continue
       seen.add(q.toString())
-      if (water(q)) { queue.push(q); continue }
+      if (water(q)) { queue.push(q); depths.push(depths[i] + 1); continue }
       const above = nameAt(bot, p.offset(0, 2, 0))
       const landings = AIR.has(above) || above === 'water' ? [q, q.offset(0, 1, 0)] : [q]
       for (const landing of landings) {
@@ -7249,12 +7254,16 @@ function repairShore(bot, st, bp, failedWalk, now, target) {
             repeat = landing
             oldest = until
           }
-        } else if (rises) return landing
-        else if (!fallback && SIDESTEPS.some(([x, z]) => repairLanding(bot, landing.offset(x, 0, z)))) fallback = landing
+        } else if (rises) {
+          if (!reentry) return landing
+          if (!best) stop = depths[i] + 2
+          if (!best || Math.hypot(landing.x - target.x, landing.z - target.z) <
+              Math.hypot(best.x - target.x, best.z - target.z)) best = landing
+        } else if (!fallback && SIDESTEPS.some(([x, z]) => repairLanding(bot, landing.offset(x, 0, z)))) fallback = landing
       }
     }
   }
-  return fallback || repeat
+  return best || fallback || repeat
 }
 
 // A floating work platform can be the nearest full block and still

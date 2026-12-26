@@ -958,3 +958,28 @@ test('tower swimmer prefers a dry bank toward the scaffold over the opposite sho
   assert.ok(castle.repairApproach(bot, ctx, st, target, Date.now()))
   assert.equal(bot.pathfinder.goal.x, 3)
 })
+
+test('tower re-entry takes a slightly longer swim toward work instead of circling the far shore', async t => {
+  const { bot, st, ctx, world } = await repairFixture(t)
+  st.blueprintVersion = blueprint.lighthouseVersion(64)
+  world.clear()
+  const target = { x: -8, y: 80, z: 4, idx: 2200010 }
+  for (let x = 0; x <= 6; x++) world.set(x + ',63,4', 'air')
+  for (const x of [2, 3, 4]) world.set(x + ',62,4', 'water')
+  for (const x of [1, 5]) world.set(x + ',62,4', 'air')
+  for (const x of [0, 6]) world.set(x + ',62,4', 'dirt')
+  const now = Date.now()
+  castle.repairApproach(bot, ctx, st, target, now)
+  assert.equal(bot.pathfinder.goal.x, 5)
+  bot.entity.position = new Vec3(5.5, 62, 4.5)
+  bot.entity.isInWater = false
+  castle.repairApproach(bot, ctx, st, target, now + 1000)
+  bot.entity.position = new Vec3(4.5, 62, 4.5)
+  bot.entity.isInWater = true
+  world.set('4,62,5', 'air')
+  world.set('4,62,6', 'dirt')
+  world.set('4,63,5', 'air')
+  world.set('4,63,6', 'air')
+  castle.repairApproach(bot, ctx, st, target, now + 2000)
+  assert.equal(bot.pathfinder.goal.x, 1)
+})
