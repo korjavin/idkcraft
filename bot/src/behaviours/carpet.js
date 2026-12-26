@@ -15,6 +15,7 @@ const { chestKeyOf, distance } = require('../supply-chests')
 const up = new Vec3(0, 1, 0)
 const jobs = new WeakMap()
 const MAX_TILES = 12
+const REACH = 3.75
 
 function rooms(ctx) {
   const homes = [ctx.home, ctx.hutHome].filter(h => h?.built && h.site && (!h.kind || ['house', 'hut', 'castle'].includes(h.kind)))
@@ -54,8 +55,11 @@ function floorCells(home) {
     for (const c of castle.absPlan(site, home.rot, v).cells) {
       reserved.add(key(c))
       if (c.kind === 'stairs') {
+        // Leave the flight and its approach clear. Flat landing tiles
+        // beside the top tread are one level higher than the approach.
+        reserved.add(key(new Vec3(c.x, c.y + 1, c.z)))
         for (const [x, z] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-          for (const dy of [0, 1]) reserved.add(key(new Vec3(c.x + x, c.y + dy, c.z + z)))
+          reserved.add(key(new Vec3(c.x + x, c.y, c.z + z)))
         }
       }
     }
@@ -69,11 +73,31 @@ function floorCells(home) {
   return cells.filter(p => !reserved.has(key(p)))
 }
 
-function open(bot, p) {
+function floor(bot, p) {
   const base = bot.blockAt(p.minus(up))
-  return base?.boundingBox === 'block' && !isInteractRef(base.name) &&
-    !/(?:stairs|slab|fence|wall|trapdoor|carpet|bed|farmland|path)$/.test(base.name) &&
-    bot.blockAt(p)?.name === 'air' && bot.blockAt(p.plus(up))?.name === 'air'
+  if (base?.boundingBox !== 'block' || isInteractRef(base.name)) return false
+  if (base.name.endsWith('_slab')) {
+    const props = base.getProperties?.()
+    return ['top', 'double'].includes(props?.type) && !base.isWaterlogged && String(props.waterlogged) !== 'true'
+  }
+  return !/(?:stairs|fence|wall|trapdoor|carpet|bed|farmland|path)$/.test(base.name)
+}
+
+function open(bot, p) {
+  return floor(bot, p) && bot.blockAt(p)?.name === 'air' && bot.blockAt(p.plus(up))?.name === 'air'
+}
+
+// A near goal can stop underneath a landing or on the last bare tile.
+// Stand beside it on the target level, including already carpeted cells.
+function approach(bot, p) {
+  for (const [x, z] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    const q = p.offset(x, 0, z)
+    const feet = bot.blockAt(q)?.name
+    if ((feet === 'air' || feet?.endsWith('_carpet')) && floor(bot, q) && bot.blockAt(q.plus(up))?.name === 'air') {
+      return new goals.GoalBlock(q.x, q.y, q.z)
+    }
+  }
+  return new goals.GoalNear(p.x, p.y, p.z, 1)
 }
 
 function stock(items) {
@@ -108,7 +132,7 @@ function source(bot, ctx, job) {
   }
 }
 
-function ready(bot, ctx, facts, now) {
+function ready(bot, ctx, facts, now, castleOnly = false) {
   if (!ordinaryStorageWork(ctx) || !bot.entity?.position || !bot.inventory?.items || !bot.pathfinder ||
       !bot.placeBlock || !bot.blockAt || bot.entity.isInWater || bot.currentWindow || ctx.placeInFlight ||
       ctx.digInFlight || ctx.castleBuildFlight || ctx.buildCellsInFlight) return false
@@ -117,7 +141,7 @@ function ready(bot, ctx, facts, now) {
   const job = { beds: facts.beds, skip: new Set(), retry: now + 30000, laid: 0 }
   jobs.set(ctx, job)
   const pos = bot.entity.position
-  const homes = rooms(ctx).filter(h => distance(h.site, pos) <= 96)
+  const homes = rooms(ctx).filter(h => (!castleOnly || h.kind === 'castle') && distance(h.site, pos) <= 96)
   if (!homes.length) return false
   job.supply = source(bot, ctx, job)
   if (!job.supply) return false
@@ -153,13 +177,16 @@ function run(bot, ctx) {
   if (!supply) return finish('no-stock')
   const { chest, name } = supply
   const craft = !chest && name.endsWith('_wool')
-  const p = chest || (!craft && job.cells.sort((a, b) => distance(a, here) - distance(b, here))[0])
+  // Cover adjacent holes before moving off a bare tile underfoot.
+  const feet = here.floored()
+  const score = p => p.equals(feet) ? REACH : distance(p, here)
+  const p = chest || (!craft && job.cells.sort((a, b) => score(a) - score(b))[0])
   // Upper floors can be within click distance through a ceiling. Walk
   // to the same level first, rather than consuming an unreachable cell.
-  if (p && (distance(p, here) > 3.75 || (!chest && Math.abs(p.y - here.y) > 0.6))) {
+  if (p && (distance(p, here) > REACH || (!chest && (Math.abs(p.y - here.y) > 0.6 || p.equals(feet))))) {
     if (!job.goal || job.key !== chestKeyOf(p)) {
       job.key = chestKeyOf(p)
-      job.goal = new goals.GoalNear(p.x, p.y, p.z, 2)
+      job.goal = chest ? new goals.GoalNear(p.x, p.y, p.z, 2) : approach(bot, p)
       job.goal.tidyWalk = true
       job.walkAt = Date.now()
       issueGoal(bot, ctx, job.goal, 'carpet:' + job.key, false)
@@ -198,11 +225,10 @@ function run(bot, ctx) {
       console.log(`carpet craft=${carpet}`)
     } else {
       job.cells.shift()
-      if (p.equals(here.floored())) return
       const item = bot.inventory.items().find(i => i.name === name)
       if (!item) return
       await bot.equip(item, 'hand')
-      const canPlace = () => valid() && bot.heldItem?.name === name && open(bot, p)
+      const canPlace = () => valid() && bot.heldItem?.name === name && !p.equals(bot.entity.position.floored()) && open(bot, p)
       if (!canPlace()) return
       await bot.placeBlock(bot.blockAt(p.minus(up)), up, { canPlace })
       if (valid() && bot.blockAt(p)?.name === name) {

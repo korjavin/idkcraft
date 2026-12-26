@@ -4033,7 +4033,7 @@ function upkeepStats(bot, ctx, st, now = Date.now()) {
 // Try one known, same-grade store on departure. Never quarry for a lift.
 // The designated exterior worker can be away farming. The lead can
 // also start a pass from grade without leaving the spiral mid-climb.
-function exteriorWorker(bot) {
+function liftSupplier(bot) {
   return [0, 2].includes(fleetCastle.memberIndex(bot))
 }
 
@@ -4100,7 +4100,7 @@ function supplyTower(bot, ctx, now) {
   const valid = () => require('./packroom').ordinaryStorageWork(ctx) && ctx.body?.owner === 'work' && !ctx.retreat && !ctx.breath &&
     !ctx.castleCarry && !ctx.castlePickup && bot.health >= 16 && bot.food >= 14 &&
     bot.time?.timeOfDay < 9000 && !bot.entity.isInWater && stepGen(ctx) === gen && fleetWorking(bot, ctx, st) &&
-    exteriorWorker(bot)
+    liftSupplier(bot)
   const release = () => {
     if (trip.goal && bot.pathfinder.goal === trip.goal) require('./util').clearGoal(bot, ctx)
     trip.retry = now + 300000
@@ -4165,12 +4165,22 @@ function supplyTower(bot, ctx, now) {
 const exteriorVisits = new WeakMap()
 const gradeRetry = new WeakSet()
 
-function exteriorReady(bot, ctx, st, now) {
+function liftEquipped(bot, st, now) {
   return st?.phase === 'complete' && st.fleetProject && !st.parked && blueprint.isLighthouse(st.blueprintVersion) &&
     bot.supportsGuardedDig && bot.health >= 16 &&
     bot.time?.timeOfDay < 9000 && !(exteriorVisits.get(st)?.retry > now) &&
-    dirtOnHand(bot) >= SHELTER_RESERVE + 2 && siteLoaded(bot, st) && nearSite(bot, st) &&
-    exteriorWorker(bot) && Math.abs(bodyPos(bot)?.y - st.site.y) <= 1
+    // A helper carrying a lift kit need not wait for the two suppliers.
+    // Keep the spiral exclusive and the shelter reserve in every pack.
+    (fleetCastle.roster().includes(bot.username) || (liftSupplier(bot) && !fleetCastle.roster().length)) &&
+    fleetCastle.memberIndex(bot) >= 0 && dirtOnHand(bot) >= SHELTER_RESERVE + (liftSupplier(bot) ? 2 : 8)
+}
+
+function exteriorReady(bot, ctx, st, now) {
+  if (!liftEquipped(bot, st, now) || !siteLoaded(bot, st) || !nearSite(bot, st) || !(Math.abs(bodyPos(bot)?.y - st.site.y) <= 1)) return false
+  if (liftSupplier(bot)) return true
+  const limit = Math.min(postLift.MAX_TOWER_LIFT, dirtOnHand(bot) - SHELTER_RESERVE)
+  return litterTargets(bot, ctx, st, now, true).filter(c => c.sweepName && !aboveTowerFloor(st, c) &&
+    c.y >= st.site.y + 6 && c.y <= st.site.y + limit + 4 && liftEligible(st.blocked?.[bkey(st, c.idx)], now)).length >= 2
 }
 
 // A failed walking stance says nothing about reach from a guarded lift.
@@ -4195,9 +4205,12 @@ function startExterior(bot, ctx, st, now) {
     return c.y >= st.site.y + 6 && c.y <= st.site.y + postLift.MAX_TOWER_LIFT + 4 && liftEligible(b, now) &&
       away(c, players) && post(c, c.sweepName)
   })
+  const slot = fleetCastle.memberIndex(bot)
+  // The planner keeps insertion order for equally productive bases.
+  if (slot === 3) candidates.reverse()
   return postLift.startTower(bot, ctx, st, visit, candidates, {
     current: () => fleetWorking(bot, ctx, st) && exteriorVisits.get(st) === visit,
-    released: () => !exteriorWorker(bot),
+    released: () => fleetCastle.memberIndex(bot) !== slot,
     dirt: () => dirtOnHand(bot) - SHELTER_RESERVE,
     post: (p, name) => away(p, nearby()) && post(p, name),
     flight: (kind, run) => flight(ctx, kind, candidates[0], token => run(() => activeFlight(bot, ctx, st, token))),
@@ -4321,6 +4334,7 @@ function menuWord(bot, ctx, now, measure) {
   if (st.phase === 'complete' && ctx.tidyFetchSpent === (st.visitedAt || 0) && !nearSite(bot, st)) return tidyDue(st, now) ? 'tidy' : 'done'
   if (repairYield(ctx, st, now)) return 'done'
   try {
+    if (!owed && st.upkeepOwed && ctx.step !== 'castlefetch' && tidyDue(st, now) && liftEquipped(bot, st, now) && !nearSite(bot, st)) return 'tidy'
     const loaded = measure('menu_site', () => {
       if (!siteLoaded(bot, st)) return false
       noteVisit(bot, ctx, st, now)
@@ -4428,6 +4442,12 @@ function menuWord(bot, ctx, now, measure) {
     if (!r.cell && !r.waiting && st.progress && st.progress.done < st.progress.total && requeueRetired(bot, ctx, st, now) > 0) r = livePeek(st)
     const fetching = ctx.step === 'castlefetch' && ctx.stepStatus === 'running'
     if (!st.fleetProject && !fetching && cellRecovery.startable(bot, ctx, st, r.cells, now, RECOVERY_HOOKS)) {
+      ctx.castleWord = { word: 'clear' }
+      return 'clear'
+    }
+    // A blocked stripe must not hide an owed exterior pass. The executor
+    // starts that lift before selecting a placement, even on a waiting plan.
+    if (!fetching && st.upkeepOwed && exteriorReady(bot, ctx, st, now)) {
       ctx.castleWord = { word: 'clear' }
       return 'clear'
     }

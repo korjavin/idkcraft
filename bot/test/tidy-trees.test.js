@@ -413,3 +413,33 @@ test('floating stone rubble can be cleared without cutting a built platform', ()
     put(p.offset(1, 0, 0), 'air')
   }
 })
+
+test('a detached stepped cherry loses its bare end before the two leafy turns', () => {
+  const { put, survey, safe } = world()
+  put(log, 'air')
+  put(leaf, 'air')
+  const end = new Vec3(0, 68, 23)
+  const shape = [[0, 0, 'z'], [0, -1, 'z'], [1, -1, 'y'], [2, -1, 'y'],
+    [2, -2, 'z'], [2, -3, 'z'], [3, -3, 'y'], [4, -3, 'y']]
+  const logs = shape.map(([y, z, axis], i) => {
+    const p = end.offset(0, y, z)
+    put(p, 'cherry_log', { axis })
+    if (i >= 2) put(p.offset(1, 0, 0), 'cherry_leaves', wild(1))
+    return p
+  })
+  const order = survey()
+  assert.equal(order.length, logs.length)
+  assert.ok(order[0].equals(end))
+  assert.equal(safe(logs[1]), false)
+  assert.equal(safe(logs[4]), false)
+  put(logs[4].offset(1, 0, 0), 'air')
+  assert.equal(safe(end), false)
+  put(logs[4].offset(1, 0, 0), 'cherry_leaves', wild(1))
+  put(end.offset(-1, 0, 0), 'cherry_planks')
+  assert.equal(safe(end), false)
+  put(end.offset(-1, 0, 0), 'air')
+  for (const p of order) {
+    assert.ok(safe(p), String(p))
+    put(p, 'air')
+  }
+})

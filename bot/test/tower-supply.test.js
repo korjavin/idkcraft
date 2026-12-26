@@ -268,3 +268,27 @@ test('returning crew only clears dirt immediately over its own gate, with a live
   ctx.step = 'fight'
   assert.equal(guard.consume(), false)
 })
+
+for (const [slot, stock] of [[1, 34], [3, 69]]) test('stocked helper ' + slot + ' can lift outside with an interior stripe in backoff', t => {
+  const { ctx, bot, dirt } = setup(t)
+  const { menuFact } = require('../src/behaviours/castle')
+  fleet.memberIndex.mock.mockImplementation(() => slot)
+  bot.username = 'helper'
+  t.mock.method(fleet, 'roster', () => ['lead', 'helper', 'other', 'last'])
+  assert.equal(supplyTower(bot, ctx, 10), false)
+  const cell = { idx: 0, x: -33, y: 81, z: -9, kind: 'stone' }
+  t.mock.method(require('../src/castle'), 'absPlan', () => ({ cells: [cell], at: new Map() }))
+  bot.blockAt = position => ({ position, name: position.x === -25 ? 'dirt' : 'air' })
+  ctx.castleLitter = { key: '-36,65,-12,0,v92004,apron', acc: [], list: [], next: 100,
+    pendNext: 100, pendAt: 100, at: 100, pend: [72, 73].map(y => ({ idx: y, x: -25, y, z: -5, sweepName: 'dirt' })) }
+  ctx.castle.blocked = { '92004:0': { why: 'stance', until: 99999 } }
+  dirt.count = stock
+  bot.entity.position = new Vec3(45, 65, 6)
+  assert.equal(menuFact(bot, ctx, 99), 'tidy')
+  bot.entity.position = new Vec3(-37, 65, -12)
+  assert.equal(menuFact(bot, ctx, 100), 'clear')
+  assert.equal(ctx.castle.upkeepOwed, true)
+  assert.equal(ctx.castleHandBack, undefined)
+  ctx.castleLitter.pend = []
+  assert.notEqual(menuFact(bot, ctx, 101), 'clear')
+})

@@ -8,7 +8,7 @@ const { makeHome } = require('../src/site')
 const { castleHome } = require('../src/residence')
 const { BEHAVIOURS } = require('../src/behaviours')
 const { floorCells, ready, run } = require('../src/behaviours/carpet')
-const { stepDone, nextStepGen } = require('../src/step')
+const { stepDone, nextStepGen, isFinished } = require('../src/step')
 const { installCraft } = require('../src/bridge/craft')
 const registry = require('prismarine-registry')('26.1.2')
 
@@ -187,4 +187,50 @@ test('ready flock work comes before decorating on a free day, without overriding
   ctx.farm = { replantUntil: Date.now() + 2000, replant: true }
   farm.flockReady = () => false
   assert.equal((await goal.decide(bot, ctx)).action, 'farmbuild')
+})
+
+test('shelved residence repairs the flush slab and upstairs landing again after damage, leaving the stair path clear', async t => {
+  const { ctx, bot, blocks, tick } = setup(t, { white_carpet: 8 })
+  ctx.home = null
+  ctx.castle = { phase: 'complete', site: { x: -36, y: 65, z: -12 }, rot: 2, blueprintVersion: 92004, parked: true }
+  ctx.castleShelf = { phase: 'complete', site: { x: 8, y: 65, z: -12 }, rot: 2, blueprintVersion: 3, parked: true }
+  const plan = floorCells(castleHome(ctx.castleShelf)).map(key)
+  for (const cell of ['27,69,2', '30,65,1', '21,69,6', '21,69,-4', '23,65,6']) assert.ok(!plan.includes(cell), cell)
+  for (const cell of plan) blocks.set(cell, 'white_carpet')
+  const holes = ['26,65,6', '26,69,2', '27,69,1']
+  for (const cell of holes) blocks.delete(cell)
+  blocks.set('26,64,6', 'stone_brick_slab')
+  blocks.set('27,68,2', 'cobblestone_stairs')
+  for (const cell of ['26,68,2', '27,68,1', '25,68,2', '28,68,1']) blocks.set(cell, 'oak_planks')
+  const read = bot.blockAt
+  let props = { type: 'top', waterlogged: false }
+  bot.blockAt = p => ({ ...read(p), getProperties: () => props })
+  bot.entity.position = new Vec3(26.5, 65, 6.5)
+  ctx.step = 'rest'
+  stepDone(ctx)
+  t.mock.method(require('../src/behaviours/farmbuild'), 'flockReady', () => true)
+  t.mock.method(goal.MENU.farmbuild, 'feasible', () => true)
+  assert.equal((await goal.decide(bot, ctx)).action, 'carpet')
+  for (let i = 0; i < 8 && !isFinished(ctx.stepStatus); i++) {
+    await tick()
+    const g = bot.pathfinder.goal
+    if (g) {
+      assert.ok(g.tidyWalk)
+      assert.ok(!holes.includes(key(g)))
+      bot.entity.position = new Vec3(g.x + 0.5, g.y, g.z + 0.5)
+    }
+  }
+  for (const cell of holes) assert.equal(blocks.get(cell), 'white_carpet', cell)
+  assert.equal(blocks.get('27,68,2'), 'cobblestone_stairs')
+  let now = Date.now() + 100000
+  assert.ok(!ready(bot, ctx, facts, now))
+  blocks.delete(holes[0])
+  for (props of [{ type: 'bottom' }, { type: 'top', waterlogged: true }, {}]) {
+    assert.ok(!ready(bot, ctx, facts, now += 40000))
+  }
+  props = { type: 'top', waterlogged: 'false' }
+  assert.ok(ready(bot, ctx, facts, now + 40000))
+  bot.entity.position = new Vec3(25.5, 65, 6.5)
+  await tick()
+  assert.equal(blocks.get(holes[0]), 'white_carpet')
 })
