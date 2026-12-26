@@ -417,10 +417,10 @@ function feedReady(bot, ctx) {
     const skipIds = new Set(ctx && ctx.farm && ctx.farm.bredIds)
     const struck = struckSet(ctx)
     if (struck && struck.has('feed-uncertain')) return null
-    if (struck) {
-      for (const e of Object.values(bot.entities || {})) {
-        if (e && struck.has(`sheep:${e.id}`)) skipIds.add(e.id)
-      }
+    // The pen owns feed batches, stock limits and the sheep cooldown.
+    const fb = process.env.BOT_BODY === 'baritone' && ctx?.farmBuild
+    for (const e of Object.values(bot.entities || {})) {
+      if (e && (struck?.has(`sheep:${e.id}`) || (fb?.built && fb.site && require('../farm-plan').inPen(fb, e.position)))) skipIds.add(e.id)
     }
     let found = null
     try { found = bring.findAnimal(bot, null, { prey: ['sheep'], skipIds, radius: FEED_RADIUS }) } catch (_) { found = null }
