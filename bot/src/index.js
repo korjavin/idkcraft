@@ -2360,7 +2360,11 @@ function handleDeath(bot, ticker) {
     const ctx = bot && bot._tickerCtx
     if (ctx) clusterEgress.release(bot, ctx)
     if (dangerMod.noteCluster(bot, ctx, snapHostiles(bot).count, Date.now(), true)) console.log('danger: hostile cluster hold armed at death')
-    if (dangerMod.markWaterDeath(bot, ctx)) { console.log('danger: water death marked'); exploreMod.dropDeadLeg(ctx) }
+    if (dangerMod.markWaterDeath(bot, ctx)) {
+      console.log('danger: water death marked')
+      exploreMod.dropDeadLeg(ctx)
+      if (process.env.BOT_BODY === 'baritone') ctx.waterExploreUntil = Date.now() + 120000
+    }
     // neuc.65.6: a dry, hostile-free death is a fall — the small disc keeps
     // the next life's paths off the drop (prod v2: ten at one doorstep).
     else {
