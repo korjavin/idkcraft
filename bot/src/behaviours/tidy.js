@@ -204,7 +204,14 @@ function tidy(bot, ctx) {
   const noPath = ctx.noPathWatch?.goal === t.walkGoal && ctx.noPathWatch?.n >= WALK_STALL_TICKS
   if (++t.ticks >= WALK_STALL_TICKS && (noPath || !bot.pathfinder?.isMoving?.())) {
     if (t.walkGoal?.tidyWalk && highAutonomousWalk(bot, ctx, e)) {
-      for (const o of column(ctx, e)) o.retryHighAt = Date.now() + 300000
+      // Neighbouring high tops often share the same missing approach.
+      // Keep ground work and climbs from a higher stance available.
+      const retryAt = Date.now() + 300000
+      for (const o of litter.ledger(ctx)) {
+        if (o.dim === e.dim && Math.hypot(o.x - e.x, o.z - e.z) <= 5 && highAutonomousWalk(bot, ctx, o)) {
+          o.retryHighAt = retryAt
+        }
+      }
     } else strike(ctx, e, 'unreachable')
     clearGoal(bot, ctx)
     t.target = null

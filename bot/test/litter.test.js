@@ -416,6 +416,11 @@ test('failed high residence tidy waits for a higher approach without retiring th
   ctx.castle = { site: { x: 8, y: 65, z: -12 }, phase: 'complete', fleetProject: 21 }
   Object.assign(e, { x: 3, y: 95, z: 64, reason: 'tidy' })
   blocks.set(k(e), e.name)
+  const nearby = { ...e, x: 1, y: 100, z: 68 }
+  const far = { ...nearby, x: 12 }
+  blocks.set(k(nearby), nearby.name)
+  blocks.set(k(far), far.name)
+  ctx.litter.push(nearby)
   bot.entity.position.y = 65
   const feasible = () => tidy.tidyFeasible({ time: 'day' }, bot, ctx)
   assert.equal(feasible(), true)
@@ -424,6 +429,9 @@ test('failed high residence tidy waits for a higher approach without retiring th
   assert.equal(e.fails, undefined)
   assert.equal(feasible(), false)
   assert.equal(ctx.litter[0], e)
+  ctx.litter.push(far)
+  assert.equal(feasible(), true)
+  ctx.litter.pop()
   ctx.llmOrder = { explicit: true, i: 0, steps: [{ step: 'tidy' }] }
   assert.equal(feasible(), true)
   delete ctx.llmOrder
