@@ -146,3 +146,24 @@ test('mixed scrap recognition excludes fitted work, logs, platforms and plain wo
   put(6, 72, 19, 'air')
   assert.equal(scan().length, 0)
 })
+
+test('tidy collects a low severed cherry branch and suspended dirt steps but leaves a level beam', () => {
+  const { bot, ctx, cells, put } = world()
+  const branch = ['x', 'x', 'y'].map((axis, i) => put(25 + i, 67, 3, 'cherry_log', { axis }))
+  const beam = [25, 26, 27].map(x => put(x, 67, 5, 'cherry_log', { axis: 'x' }))
+  const steps = [put(28, 67, 9, 'cherry_log', { axis: 'y' }), put(29, 67, 9, 'dirt'),
+    put(30, 67, 9, 'dirt'), put(30, 68, 9, 'dirt'), put(30, 69, 9, 'dirt')]
+  const grass = put(24, 70, 7, 'grass_block')
+  const plan = tidy.plan(bot, ctx, bot.entity.position, 10)
+  const wanted = [...branch, ...steps, grass].map(String).sort()
+  assert.deepEqual(plan.targets.map(t => String(t.pos)).sort(), wanted)
+  const first = plan.targets.find(t => t.pos.equals(branch[0]))
+  const attachment = put(28, 67, 3, 'oak_planks')
+  assert.equal(plan.safe(bot, ctx, first), false)
+  cells.delete(String(attachment))
+  for (const t of plan.targets) {
+    assert.equal(plan.safe(bot, ctx, t), true)
+    cells.delete(String(t.pos))
+  }
+  assert.ok(beam.every(p => cells.has(String(p))))
+})
