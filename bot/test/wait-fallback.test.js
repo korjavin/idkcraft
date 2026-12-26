@@ -234,3 +234,19 @@ it('zero feasible rows log each row why with no JEV and no paid call; keyless ke
     assert.doesNotMatch(old[0] || '', /wall-access|departure/)
   } finally { mock.restoreAll() }
 })
+
+it('a runnable fleet prep route keeps recovery on site until castle is unavailable', async (t) => {
+  for (const name of ['castle', 'tidy', 'explore']) t.mock.method(goal.MENU[name], 'feasible', () => true)
+  const project = () => ({ ...ctxOf({}), castle: { phase: 'prep', fleetProject: true, site: { x: 0, y: 64, z: 0 } } })
+  const [active] = await run(body(), project(), null)
+  assert.match(active, /options=\[.*\bcastle\b/)
+  assert.doesNotMatch(active, /options=\[.*\b(tidy|explore)\b/)
+  const failed = project()
+  require('../src/step').stepFailed(failed, 'unreachable')
+  failed.stepFail = { castle: { status: failed.stepStatus, at: Date.now() } }
+  const [cooling] = await run(body(), failed, null)
+  assert.match(cooling, /options=\[.*\btidy\b/)
+  goal.MENU.castle.feasible.mock.mockImplementation(() => false)
+  const [blocked] = await run(body(), project(), null)
+  assert.match(blocked, /options=\[.*\btidy\b/)
+})
