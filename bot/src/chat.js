@@ -1191,7 +1191,9 @@ function advanceFleetCastle(bot, ctx, p) {
       fleet.noteSearch(bot, p.ticket)
       if (p.lastPulse) {
         const cur = p.cursor
-        const progress = `fleet castle search: checked ${cur.i}/${cur.cands.length} spots (${cur.gradeShare ? 'extra leveling' : cur.loose ? 'slopes' : 'level ground'}), ${cur.cache.size} columns scanned`
+        const top = Object.entries(cur.why).sort((a, b) => b[1] - a[1])[0]
+        const reason = top ? `, ${top[1]} blocked by ${SEARCH_WHY[top[0]] || top[0]}` : ''
+        const progress = `fleet castle search: checked ${cur.i}/${cur.cands.length} spots (${cur.gradeShare ? 'extra leveling' : cur.loose ? 'slopes' : 'level ground'}), ${cur.cache.size} columns scanned${reason}`
         console.log(progress)
         bot.chat(blueprint.say(p.version, progress))
       }
@@ -1238,11 +1240,11 @@ function advanceFleetCastle(bot, ctx, p) {
       p.front = null
       anchor = fleet.publish(bot, p.ticket, { site: { ...site, y: r.y }, rot, blueprintVersion: p.version })
     } else {
-      // Same footprint and depth limits. Reuse measured columns and check
+      // Keep the requested footprint. Reuse measured columns and check
       // between the original grid points before giving up on uneven ground.
       const cur = p.cursor
       console.log(`fleet castle search exhausted spots=${cur.cands.length} reasons=${JSON.stringify(cur.why)}`)
-      if (!cur.gradeShare && cur.why.uneven) {
+      if (!cur.gradeShare && (cur.why.uneven || (castleMod.largeCastle(p.version) && (cur.why.built || cur.why.water)))) {
         const finer = castleMod.startSiteSearch(p.origin, p.version, cur.reject, 2)
         finer.loose = true
         finer.gradeShare = 2
@@ -1324,7 +1326,7 @@ function startStandaloneCastleSearch(bot, ctx, now) {
 
 const SEARCH_WHY = {
   water: 'water', uneven: 'ground too uneven', built: "somebody's buildings",
-  house: 'my house in the way', unloaded: "ground I can't see (not loaded)",
+  house: 'house or castle overlap', unloaded: "ground I can't see (not loaded)",
   nostarter: 'no dry way in to start work',
 }
 

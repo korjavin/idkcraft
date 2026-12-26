@@ -922,7 +922,13 @@ function peekPlan(bot, st, now, ctx, measure, missing) {
 // in the core refuses, up to RING_WATER wet ring columns are filled.
 const MAX_DIP = 8 // owner 2026-11-13: 4 refused most hilly land (one 9-up tree-hill column sank a site)
 const SCAN_DOWN = 8 // holes are read this deep for the refusal's worst offset
-const RING_DIP = SCAN_DOWN // the scan floor (a deeper hole reads 9+, refused)
+const RING_DIP = SCAN_DOWN // ordinary sites refuse deeper holes
+const LARGE_CUT = 24
+// Only enlarged castles beyond the original +100% range get deep grading.
+// Use the same scan depth when selecting a site and generating the work.
+function largeCastle(version) {
+  return !blueprint.isLighthouse(version) && blueprint.scaleOf(version) > 2
+}
 const EARTH_BUDGET = 400 // floor; the live budget scales with the footprint
 const RING_WATER = 6
 // Budgets grow with the footprint (a scaled castle kept the unscaled 400 and
@@ -954,11 +960,16 @@ function passesAt(bot, x, y, z) { const n = nameAt(bot, { x, y, z }); return n !
 // disqualifies the column. Unloaded reads are 'unknown'. Water below the
 // level is read through to its bed (g0z.20: {top, water: y}, the fill's
 // to replace); lava, bubble columns and water at or above site.y refuse.
-function scanColumn(bot, x, z, sy, siteTop = SITE_TOP, laid = null, cover = null) {
+function scanColumn(bot, x, z, sy, siteTop = SITE_TOP, laid = null, cover = null, surveyEquipment = false) {
   const logs = []
   const over = []
-  const withOver = (r) => (over.length ? Object.assign(r, { over }) : r)
+  const withOver = r => {
+    if (portable) r.portable = portable
+    if (over.length) r.over = over
+    return r
+  }
   let water = null
+  let portable = 0
   for (let y = sy + siteTop; y >= sy - 1 - SCAN_DOWN; y--) {
     const b = typeof bot.blockDefinitionAt === 'function'
       ? bot.blockDefinitionAt(new Vec3(x, y, z))
@@ -969,6 +980,12 @@ function scanColumn(bot, x, z, sy, siteTop = SITE_TOP, laid = null, cover = null
     // Scan through accepted above-grade plan cells; keep their support below.
     if (laid && !AIR.has(name) && laid(x, y, z, name)) {
       if (y < sy) return water == null ? { top: y, logs } : { top: y, logs, water }
+      continue
+    }
+    // Fleet prep already clears loose workstations and evacuates chests.
+    // Survey the terrain underneath too. Actual prep must still see the box.
+    if (surveyEquipment && ['torch', 'crafting_table', 'chest'].includes(name)) {
+      portable++
       continue
     }
     if (FOREIGN.test(name)) return { foreign: name, y }
@@ -1006,17 +1023,21 @@ function scanColumn(bot, x, z, sy, siteTop = SITE_TOP, laid = null, cover = null
 
 // Core columns (g0z.20): under a planned cell at or above the floor, the
 // fence excepted — walls, towers, the hall. The rest is the ring.
-let coreCache = null
+const coreCache = new Map()
 function coreOf(rot, version) {
   const bp = blueprint.blueprintOf(version)
   const key = `${rot | 0},${bp.version}`
-  if (coreCache && coreCache.key === key) return coreCache.set
+  if (coreCache.has(key)) return coreCache.get(key)
   const set = new Set()
   for (const c of blueprint.rotatePlan(bp.PLAN, rot | 0, bp.version)) {
     if (c.dy >= 0 && c.kind !== 'fence') set.add(`${c.dx},${c.dz}`)
   }
-  coreCache = { key, set }
-  return set
+  // Nearest-first candidates alternate facings. Keep all four orientations
+  // without retaining a full plan for every scale requested over time.
+  if (coreCache.size >= 4) coreCache.delete(coreCache.keys().next().value)
+  const core = { set, offsets: [...set].map(k => k.split(',').map(Number)) }
+  coreCache.set(key, core)
+  return core
 }
 
 // Planned kind by site-relative offset (h0lo.19: the search's overhang cuts), per rot/version.
@@ -1044,10 +1065,12 @@ const BUILD_TOP = 319
 function siteEval(bot, site, rot, version, opts = {}) {
   const { w, d } = blueprint.siteDimensions(rot | 0, version)
   const core = coreOf(rot, version)
-  const scan = opts.scan || ((x, z, sy) => scanColumn(bot, x, z, sy, blueprint.siteTop(version), null, true))
+  const large = largeCastle(version)
+  const heavy = large && opts.strict && opts.share >= 2
+  const limit = heavy ? LARGE_CUT : MAX_DIP
+  const scan = opts.scan || ((x, z, sy) => scanColumn(bot, x, z, sy, blueprint.siteTop(version), null, true, large))
   const tops = []
-  for (const k of core) {
-    const [dx, dz] = k.split(',').map(Number)
+  for (const [dx, dz] of core.offsets) {
     const r = scan(site.x + dx, site.z + dz, site.y)
     if (!r) return { pause: true }
     // A missing chunk cannot supply any build level. Skip thousands of
@@ -1059,12 +1082,14 @@ function siteEval(bot, site, rot, version, opts = {}) {
   const sy = tops.length ? tops[tops.length >> 1] + 1 : site.y
   // h0lo.67: a tall structure must top out under the build limit (shortcut: overworld 319; read the dimension height if nether/end builds come).
   if (sy + blueprint.siteTop(version) - 2 > BUILD_TOP) return { y: sy, bad: `it would rise past the build limit (y ${BUILD_TOP})`, why: 'uneven' }
-  const budget = Math.round(earthBudget(w, d) * (opts.share || 1)) // share < 1: the search's near-level first pass
+  const budget = Math.round(earthBudget(w, d) * (heavy ? 4 : opts.share || 1)) // share < 1: the search's near-level first pass
   let n = 0
   let moved = 0
   let worst = null
   let over = null
   let wet = 0
+  let deep = 0
+  let portable = 0
   let firstWet = null
   for (let dx = 0; dx < w; dx++) {
     for (let dz = 0; dz < d; dz++) {
@@ -1077,14 +1102,17 @@ function siteEval(bot, site, rot, version, opts = {}) {
         continue
       }
       if (r.liquid) return { y: sy, bad: `there is ${r.liquid} at ${x} ${r.y} ${z}`, why: 'water' }
+      portable += r.portable || 0
+      if (r.portable && (!heavy || portable > 24)) return { y: sy, why: 'built', bad: 'there is equipment on the site' }
       if (r.foreign) return { y: sy, bad: `somebody built there (${r.foreign} at ${x} ${r.y} ${z})`, why: 'built' }
-      const inCore = core.has(`${dx},${dz}`)
+      const inCore = core.set.has(`${dx},${dz}`)
       if (r.water != null) {
-        if (inCore) return { y: sy, bad: `there is water at ${x} ${r.water} ${z}`, why: 'water' }
+        if (inCore && !heavy) return { y: sy, bad: `there is water at ${x} ${r.water} ${z}`, why: 'water' }
         wet++
         firstWet = firstWet || { x, y: r.water, z }
       }
       const off = r.top - (sy - 1)
+      if (heavy && off < -SCAN_DOWN && ++deep > w * d * 0.1) return { y: sy, why: 'uneven', bad: 'too little ground for a foundation' }
       moved += Math.abs(off)
       // Overhang slab in planned cells = prep's cuts (h0lo.19), the same rule prep applies.
       for (const y of r.over || []) {
@@ -1092,7 +1120,7 @@ function siteEval(bot, site, rot, version, opts = {}) {
         if (kind && !blueprint.matches(kind, nameAt(bot, { x, y, z }))) moved++
       }
       if (!worst || Math.abs(off) > Math.abs(worst.off)) worst = { off, x, z }
-      if (Math.abs(off) > (inCore ? MAX_DIP : RING_DIP)) {
+      if (Math.abs(off) > (heavy || inCore ? limit : RING_DIP)) {
         n++
         if (!over || Math.abs(off) > Math.abs(over.off)) over = { off, x, z } // the refusal names an offender
       }
@@ -1107,7 +1135,7 @@ function siteEval(bot, site, rot, version, opts = {}) {
   const p = n ? over : worst
   const by = p.off <= -(1 + SCAN_DOWN) ? `${1 + SCAN_DOWN}+` : String(Math.abs(p.off)) // the scan floor
   const at = `worst ${by} ${p.off > 0 ? 'up' : 'down'} at ${p.x} ${p.z}`
-  if (n) return { y: sy, bad: `the ground is too uneven: ${n} spots are more than ${MAX_DIP} blocks off level, ${at} (I level up to ${MAX_DIP} under the castle)`, why: 'uneven' }
+  if (n) return { y: sy, bad: `the ground is too uneven: ${n} spots are more than ${limit} blocks off level, ${at} (I level up to ${limit} under the castle)`, why: 'uneven' }
   return { y: sy, bad: `the ground is too uneven: levelling it moves ${moved} blocks, ${at} (I move up to ${budget})`, why: 'uneven' }
 }
 
@@ -1155,13 +1183,19 @@ function stepSiteSearch(bot, cur, budget = SEARCH_SCANS) {
   // Bound cached passes too. Finish at least one candidate or scan slice.
   const deadline = performance.now() + 60
   const start = cur.i
+  const large = largeCastle(cur.version)
+  const top = blueprint.siteTop(cur.version)
   const scan = (x, z, sy) => {
-    const k = `${x},${z},${sy}`
+    // The search and finer pass share one origin. Pack offsets in the
+    // +/-512 neighbourhood without allocating a string per median sample.
+    const dx = x - cur.from.x, dz = z - cur.from.z
+    const k = Math.abs(dx) < 512 && Math.abs(dz) < 512
+      ? (sy * 1024 + dx) * 1024 + dz : `${x},${z},${sy}`
     let r = cur.cache.get(k)
     if (r) return r
     if (left <= 0) return null
     left--
-    r = scanColumn(bot, x, z, sy, blueprint.siteTop(cur.version), null, true)
+    r = scanColumn(bot, x, z, sy, top, null, true, large)
     cur.cache.set(k, r)
     if (r.unknown && cur.missingChunks) cur.missingChunks.set(`${x >> 4},${z >> 4}`, new Vec3(x, sy, z))
     return r
@@ -1221,7 +1255,8 @@ function prepTargets(bot, ctx, st, now, refresh = false) {
   }
   const { w, d } = blueprint.siteDimensions(st.rot | 0, st.blueprintVersion)
   const { x: sx, y: sy, z: sz } = st.site
-  const idx = (x, y, z) => 1000000 + ((x - sx) * d + (z - sz)) * 80 + (y - sy + 12) // fills reach sy-1-MAX_DIP
+  const large = largeCastle(st.blueprintVersion)
+  const idx = (x, y, z) => 1000000 + ((x - sx) * d + (z - sz)) * 80 + (y - sy + 12)
   const core = coreOf(st.rot, st.blueprintVersion)
   const logs = []
   const cuts = []
@@ -1270,7 +1305,7 @@ function prepTargets(bot, ctx, st, now, refresh = false) {
         if (!prepDone(bot, c) && !blueprint.matches(at.get(`${x},${y},${z}`).kind, nameAt(bot, c))) cuts.push(c)
       }
       // Past its cap the order refused it: a later change is not ours to level.
-      if (Math.abs(r.top - (sy - 1)) > (core.has(`${dx},${dz}`) ? MAX_DIP : RING_DIP)) {
+      if (Math.abs(r.top - (sy - 1)) > (large ? LARGE_CUT : core.set.has(`${dx},${dz}`) ? MAX_DIP : RING_DIP)) {
         if (st.fleetProject) cuts.push({ x, y: r.top, z, kind: 'air', prep: 'obstruction', obstruction: nameAt(bot, { x, y: r.top, z }), changedGrade: true, idx: idx(x, r.top, z) })
         continue
       }
@@ -1280,7 +1315,16 @@ function prepTargets(bot, ctx, st, now, refresh = false) {
         if (prepDone(bot, c) || (p && blueprint.matches(p.kind, nameAt(bot, c)))) continue
         cuts.push(c)
       }
-      for (let y = r.top + 1; y <= sy - 1; y++) {
+      // Bridge deep ravines at grade instead of trying to place on an
+      // unseen bottom. Leave room below the surface for the planned moat.
+      let firstFill = r.top + 1
+      if (large && firstFill < sy - SCAN_DOWN) {
+        firstFill = sy - 1
+        for (let y = sy - 1; y >= sy - SCAN_DOWN; y--) {
+          if (at.has(`${x},${y},${z}`)) firstFill = y - 1
+        }
+      }
+      for (let y = firstFill; y <= sy - 1; y++) {
         const p = at.get(`${x},${y},${z}`)
         if (!p || (r.water != null && p.kind === 'dig')) fills.push({ x, y, z, kind: 'stone', prep: 'fill', idx: idx(x, y, z) })
       }
@@ -8185,6 +8229,7 @@ module.exports.upkeep = upkeep
 module.exports.rank = rank
 module.exports.siteCheck = siteCheck
 module.exports.siteEval = siteEval
+module.exports.largeCastle = largeCastle
 module.exports.facing = facing
 module.exports.LEVEL_FIRST = LEVEL_FIRST
 module.exports.startSiteSearch = startSiteSearch
