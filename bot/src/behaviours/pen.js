@@ -347,6 +347,11 @@ function breedPick(bot, fb, c, now) {
       !(f === 'wheat' && countOf(bot, 'bread') < BREAD_KEEP))
     if (food) return { name, food }
   }
+  // One pig can still be fed, and a pair can take different vegetables.
+  if (c.by.pig && !(at.pig > now)) {
+    const food = foodFor(bot, 'pig')
+    if (food) return { name: 'pig', food: food.name }
+  }
   return null
 }
 
@@ -445,6 +450,7 @@ function breedStep(bot, ctx, fb, p, now) {
   }
   if (b.fed.length >= (b.limit || 2) ||
       (b.limit && b.fed.length % 2 === 0 && census(bot, fb)?.in >= FLOCK_CAP)) return breedEnd(bot, ctx, fb, p)
+  if (b.name === 'pig' && !countOf(bot, b.food)) b.food = foodFor(bot, 'pig')?.name
   if (countOf(bot, b.food) < 1) return breedEnd(bot, ctx, fb, p, 'no-food')
   if (now - b.start > BREED_MAX_MS) return breedEnd(bot, ctx, fb, p, 'stuck')
   if (b.via === 'fence' && (b.misses >= 2 || now - b.waitAt > BREED_WAIT_MS)) {
@@ -492,7 +498,7 @@ function breedFetch(bot, ctx, fb, p, c, now) {
     if (name === 'sheep' && process.env.BOT_BODY === 'baritone') continue
     if (n < 2 || now < (at[name] || 0)) continue
     asked = true
-    // two of ONE variant per pair (a carrot + a potato feeds no pair)
+    // Prefer two of the same kind when restocking.
     if (require('./acquire').fromChest(bot, ctx, FOODS[name], 2, { singleVariant: true }) === 'running') return true
   }
   if (asked) p.breedChestAt = now + CHEST_RETRY_MS

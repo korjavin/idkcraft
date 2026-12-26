@@ -438,6 +438,19 @@ describe('pen breeding (qphv.9)', () => {
     assert.equal(quiet(() => assert.equal(pen.tick(bot, ctx, fb), false)).some((l) => l.startsWith('pen breed')), false)
   })
 
+  it('feeds one pig or a pair with different vegetables without repeating either pig', async () => {
+    for (const n of [1, 2]) {
+      const inv = [['carrot', 1], ['potato', 1]]
+      const bot = mk({ items: inv }), fb = fb0()
+      feeder(bot, inv)
+      for (let i = 0; i < n; i++) animal(bot, i + 1, 'pig', 10.5 + i, 1.5)
+      assert.ok(pen.ready(bot, fb))
+      await run(bot, {}, fb, 40)
+      assert.deepEqual(bot.fedIds.sort(), n === 1 ? [1] : [1, 2])
+      assert.ok(fb.pen.breedAt.pig > now)
+    }
+  })
+
   it('food table: pigs with carrots and chickens with seeds breed, cows with carrots do not', () => {
     const pigs = mk({ items: [['carrot', 4]] })
     animal(pigs, 1, 'pig', 10.5, 2.5)
