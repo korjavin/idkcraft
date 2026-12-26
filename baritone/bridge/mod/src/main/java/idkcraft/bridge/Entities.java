@@ -20,11 +20,14 @@ import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.Registry;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.Identifier;
+import net.minecraft.world.entity.AgeableMob;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.MobCategory;
+import net.minecraft.world.entity.TamableAnimal;
+import net.minecraft.world.entity.animal.equine.AbstractHorse;
 import net.minecraft.world.entity.player.Player;
 
 /**
@@ -161,6 +164,14 @@ public final class Entities {
             m.put("yaw", BridgeServer.mineflayerYaw(e.getYRot()));
             m.put("pitch", BridgeServer.mineflayerPitch(e.getXRot()));
             m.put("health", e instanceof LivingEntity ? ((LivingEntity) e).getHealth() : null);
+            if (e instanceof AgeableMob mob) {
+                m.put("baby", mob.isBaby());
+            }
+            if (e instanceof TamableAnimal pet) {
+                m.put("tamed", pet.isTame());
+            } else if (e instanceof AbstractHorse mount) {
+                m.put("tamed", mount.isTamed());
+            }
             // idkcraft-poyd: dropped-stack identity for the skill drop
             // watch — the item registry path (e.g. 'oak_sapling'), so a v2
             // skill can tell sapling drops from every other entity.

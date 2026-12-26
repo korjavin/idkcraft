@@ -86,6 +86,15 @@ function dropItemOf(w) {
   return (w && typeof w.item === 'string' && w.item) ? w.item : null
 }
 
+// Full snapshots from older bridge versions omit both fields. Keep
+// unknown distinct from a confirmed adult or an untamed animal.
+function animalFlags(e, w) {
+  for (const key of ['baby', 'tamed']) {
+    if (typeof w[key] === 'boolean') e[key] = w[key]
+    else if (key in e) delete e[key]
+  }
+}
+
 function makeEntity(bot, w) {
   const type = entityTypeOf(bot, w)
   const name = type === 'player' ? 'player' : String(w.type || 'unknown')
@@ -113,6 +122,7 @@ function makeEntity(bot, w) {
     isValid: true,
     metadata: [], // ponytail: raw metadata streaming is later work; wool reads fail open on []
   }
+  animalFlags(e, w)
   if (type === 'player') e.username = w.name || null
   if (dropItem) {
     e.item = dropItem
@@ -124,6 +134,7 @@ function makeEntity(bot, w) {
 // In-place update: position/velocity Vec3 objects keep identity (perception
 // holds them across ticks); scalars overwrite when the wire carries them.
 function updateEntity(e, w) {
+  animalFlags(e, w)
   if (w.uuid && !e.uuid) e.uuid = w.uuid
   const dropItem = dropItemOf(w)
   if (dropItem) {
