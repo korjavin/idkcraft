@@ -13,7 +13,7 @@
 
 const Vec3 = require('vec3')
 const { goals } = require('mineflayer-pathfinder')
-const { PEN, GATE, PLAN, penX, inPen: inside } = require('../farm-plan')
+const { PEN, GATE, PLAN, penX, sidewaysGate, inPen: inside } = require('../farm-plan')
 const { stepDone, chatStep, resetIdleRun } = require('../step')
 const { doorOpen, clearGoal } = require('./util')
 const doors = require('../doors')
@@ -148,7 +148,7 @@ const RING = PLAN.filter((c) => c.phase === 'pen')
 function enclosed(bot, fb) {
   return RING.every((c) => {
     const b = blockAt(bot, at(fb, c.dx, c.dz))
-    return !!b && (c.kind === 'gate' ? doors.isHandGate(b.name) : b.name.endsWith('_fence'))
+    return !!b && (c.kind === 'gate' ? doors.isHandGate(b.name) && !sidewaysGate(fb, b) : b.name.endsWith('_fence'))
   })
 }
 

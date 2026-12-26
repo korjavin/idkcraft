@@ -589,6 +589,8 @@ function installDigGuard(bot, ctx) {
     let props = null
     try { props = block && typeof block.getProperties === 'function' ? block.getProperties() : null } catch (_) { props = null }
     let owner = structureOwner(ctx, pos, block && block.name, props)
+    if (owner === 'farm' && ctx.step === 'farmbuild' && rest[4]?.rotatePastureGate &&
+        require('../farm-plan').sidewaysGate(ctx.farmBuild, block)) owner = null
     // Fleet access steps remain protected even when a different work step
     // calls dig directly. Only the recorded owner's guarded cleanup may dig.
     if (!owner && ctx?.castle?.fleetId && pos && castle.inFootprint(ctx.castle, pos)) {

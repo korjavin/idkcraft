@@ -63,6 +63,16 @@ function inField(dx, dz) { return dx >= FIELD.x0 && dx <= FIELD.x1 && dz >= FIEL
 const PASTURE = Object.freeze(PLAN.filter(c => c.phase === 'pen').map(c => ({ ...c, dx: c.dx - PEN.x0 })))
 const penX = (fb, dx) => dx - (fb.pasture ? PEN.x0 : 0)
 
+// The north edge runs east-west. Only gates facing north/south connect
+// its two fences. Unknown state never authorizes removal.
+function sidewaysGate(fb, block) {
+  const s = fb?.site, p = block?.position
+  if (!fb?.pasture || !s || !p || p.x !== s.x + penX(fb, GATE.dx) || p.y !== s.y ||
+      p.z !== s.z + GATE.dz || !block.name?.endsWith('_fence_gate')) return false
+  const facing = block.getProperties?.()?.facing
+  return facing === 'east' || facing === 'west'
+}
+
 // Laid farm cells are guarded like castle cells (qphv.2): a plan cell
 // holding its own block is no other step's to dig or pour from.
 const LAID = {
@@ -129,4 +139,4 @@ function inPen(fb, pos) {
   return dx > penX(fb, PEN.x0) && dx < penX(fb, PEN.x1) && dz > PEN.z0 && dz < PEN.z1 && dy >= -1 && dy <= 2
 }
 
-module.exports = { PASTURE, penX, inPen, PLAN, W, D, DOOR, GATE, FIELD_GATE, WATER, BARN, PEN, FIELD, inField, protects, inFieldAt, fieldStance, standable }
+module.exports = { sidewaysGate, PASTURE, penX, inPen, PLAN, W, D, DOOR, GATE, FIELD_GATE, WATER, BARN, PEN, FIELD, inField, protects, inFieldAt, fieldStance, standable }

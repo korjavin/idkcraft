@@ -1173,3 +1173,62 @@ it('h0lo.58: a built farm whose field walk never arrives still tends the field',
   assert.ok(!fb.cropAt)
   assert.ok(logs.some((l) => /^farm crop walk stuck dist=\d+$/.test(l)), logs.join('\n'))
 })
+
+describe('pasture gate alignment (idkcraft-swoj)', () => {
+  function fixture(facing) {
+    const w = world(), bot = mockBot(w)
+    const fb = { kind: 'farm', built: true, pasture: true, ordered: true, site: { x: 80, y: 64, z: 100, prep: [] } }
+    const ctx = { step: 'farmbuild', farmBuild: fb, work: true }
+    const plan = fp.planFor(fb), gate = plan.find(c => c.kind === 'gate')
+    for (const c of plan) w.set(80 + c.dx, 64, 100 + c.dz, c === gate ? 'oak_fence_gate' : 'oak_fence')
+    w.set(84, 65, 99, 'oak_leaves')
+    w.set(84, 64, 101, 'oak_log')
+    bot.entity.position = new Vec3(87.5, 64, 100.5)
+    bot.blockAt = p => ({ ...w.blockAt(p), getProperties: () => ({ facing, open: false }) })
+    let digs = 0, places = 0
+    const dig = bot.dig, place = bot.placeBlock
+    bot.dig = async (b, force, face, safe) => {
+      if (!safe()) return
+      digs++
+      await dig(b)
+      bot.inventory.items().push({ name: 'oak_fence_gate', count: 1 })
+    }
+    bot.placeBlock = async (ref, face) => {
+      const me = bot.entity.position
+      const p = ref.position.plus(face)
+      facing = Math.abs(me.x - p.x - 0.5) < Math.abs(me.z - p.z - 0.5) ? 'south' : 'west'
+      places++
+      await place(ref, face)
+    }
+    require('../src/behaviours/util').installDigGuard(bot, ctx)
+    return { bot, fb, ctx, gate, w, counts: () => [digs, places] }
+  }
+
+  it('recovers the original sideways gate without a spare and replaces from the clear north stand', async () => {
+    const { bot, fb, ctx, gate, counts } = fixture('west')
+    const pack = bot.inventory.items()
+    pack.splice(pack.findIndex(i => i.name === 'oak_fence_gate'), 1)
+    assert.equal(build.cellDone(bot, fb, gate), false)
+    const pos = new Vec3(84, 64, 100)
+    await assert.rejects(bot.dig(bot.blockAt(pos)), /protected/)
+    for (let i = 0; i < 10 && !build.cellDone(bot, fb, gate); i++) { farmbuild(bot, ctx); await tick() }
+    assert.deepEqual(counts(), [1, 1])
+    assert.equal(bot.entity.position.floored().z, 98)
+    assert.equal(build.cellDone(bot, fb, gate), true)
+    assert.equal(bot.blockAt(pos).getProperties().facing, 'south')
+    await assert.rejects(bot.dig(bot.blockAt(pos), true, undefined, () => true, undefined, { rotatePastureGate: true }), /protected/)
+  })
+
+  it('builds a missing gate on axis and leaves north-facing or unreadable gates alone', async () => {
+    for (const facing of ['north', undefined]) {
+      const { bot, fb, gate } = fixture(facing)
+      assert.equal(build.cellDone(bot, fb, gate), true)
+    }
+    const { bot, fb, ctx, gate, w, counts } = fixture('east')
+    assert.equal(build.cellDone(bot, fb, gate), false)
+    w.set(84, 64, 100, 'air')
+    for (let i = 0; i < 10 && !build.cellDone(bot, fb, gate); i++) { farmbuild(bot, ctx); await tick() }
+    assert.deepEqual(counts(), [0, 1])
+    assert.equal(build.cellDone(bot, fb, gate), true)
+  })
+})

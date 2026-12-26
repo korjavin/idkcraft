@@ -424,7 +424,9 @@ function run(bot, ctx) {
     const resume = !loaded && trip && trip.site === fb.site &&
       !build.cellDone(bot, fb, trip.cell) && !fb.gapKeys?.includes(cellKey(fb, trip.cell))
     const cell = resume ? trip.cell : next
-    const want = cell.kind === 'clear' ? null : build.wantItem(cell)
+    // Recover a sideways gate in place before looking for a spare.
+    const rotate = cell.kind === 'gate' && require('../farm-plan').sidewaysGate(fb, blockAt(bot, abs(fb, cell.dx, cell.dy, cell.dz)))
+    const want = cell.kind === 'clear' || rotate ? null : build.wantItem(cell)
     fb.state.supply = null
     if (want && (loaded || resume) && countItems(bot, want) <= 0 && !build.tableObstruction(bot, fb, cell)) {
       view.buildGoalIdx = -1
