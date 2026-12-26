@@ -695,6 +695,14 @@ test('four fleet workers spread across independent prep heads and keep a viable 
   assert.notEqual(last.ctx.castleCell.idx, activeIdx, 'a target in backoff releases the approach')
   assert.ok(roots.some(root => key(root) === key(goalOf(last))), 'the lower log still gates its entire column')
 
+  // An expired noPath must not send the fourth worker back to the same
+  // column while three untried heads remain.
+  last.ctx.castle.blocked[`${v}:${activeIdx}`] = { why: 'unreachable', tries: 1, until: 0 }
+  last.ctx.castleCell = null
+  last.bot.entity.position = from.clone()
+  await last.ticker.tick()
+  assert.notEqual(last.ctx.castleCell.idx, activeIdx, 'prefer fresh work before repeating noPath')
+
   // Only this member is ticking now. A peer may have completed the other
   // columns, or the roster may retain idle members after they stop work.
   for (const root of roots) {

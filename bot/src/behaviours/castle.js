@@ -1471,7 +1471,11 @@ function fleetPrepChoice(bot, ctx, st, list, now, measure = readUntimed) {
   const columns = new Set()
   const pos = bodyPos(bot)
   const distance = c => pos ? (c.x + 0.5 - pos.x) ** 2 + (c.y - pos.y) ** 2 + (c.z + 0.5 - pos.z) ** 2 : 0
-  const rank = { log: 0, cut: 1, obstruction: 1, fill: 2 }
+  // Retry unreachable trunks after fresh logs and grading, before fills.
+  // Keep the head of each column mandatory even when its retry is deferred.
+  const rank = c => c.prep === 'log'
+    ? (st.blocked?.[bkey(st, c.idx)]?.why === 'unreachable' ? 2 : 0)
+    : c.prep === 'fill' ? 3 : 1
   const access = accessRecord.snapshot(bot, st)
   const job = access.jobs.find(j => j.owner === bot.username)
   const reserved = access.reserved
@@ -1515,7 +1519,7 @@ function fleetPrepChoice(bot, ctx, st, list, now, measure = readUntimed) {
     if (columns.has(key)) return false
     columns.add(key)
     return true
-  }).sort((a, b) => rank[a.prep] - rank[b.prep] || distance(a) - distance(b))
+  }).sort((a, b) => rank(a) - rank(b) || distance(a) - distance(b))
   const guard = { ...ctx, castle: st, castleClear: false, castleSill: false, recovery: false }
   const pinned = ctx.fleetCastleWalk?.cap
   const keep = pinned?.project === st && pinned.gen === stepGen(ctx) ? pinned.cell.idx : ctx.castleCell?.idx
@@ -1533,7 +1537,7 @@ function fleetPrepChoice(bot, ctx, st, list, now, measure = readUntimed) {
   for (const c of candidates) {
     // Share equivalent nearby work without depending on peers being online.
     // A worker holding a live head keeps it even if its distance rank changes.
-    if (eligible.length && rank[c.prep] !== rank[eligible[0].cell.prep]) break
+    if (eligible.length && rank(c) !== rank(eligible[0].cell)) break
     const optionalFill = c.optionalYard && c.prep === 'fill'
     const hold = st.blocked?.[bkey(st, c.idx)]
     if (c.optionalYard && hold?.retired) continue
@@ -1602,8 +1606,8 @@ function fleetPrepChoice(bot, ctx, st, list, now, measure = readUntimed) {
     if (!waiting) { waiting = c; reason = why }
   }
   if (eligible.length) return eligible[member % eligible.length]
-  const optionalRank = rank[optionals[0]?.prep]
-  const preferred = optionals.filter(c => rank[c.prep] === optionalRank)
+  const optionalRank = optionals.length && rank(optionals[0])
+  const preferred = optionals.filter(c => rank(c) === optionalRank)
   const optional = optionals[0]?.idx === keep || !preferred.length ? optionals[0] : preferred[member % preferred.length]
   if (!waiting && accessHold) { waiting = accessHold; reason = 'reserved wall access' }
   const existingWait = waiting
