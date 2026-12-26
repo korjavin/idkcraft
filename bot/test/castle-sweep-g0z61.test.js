@@ -381,3 +381,58 @@ describe('leftover scaffold sweep', () => {
     assert.ok(!has(list, SITE.x - R - 2, SITE.y + 3, zc), 'outside apron kept')
   })
 })
+
+it('stops chasing buried and submerged apron cells while preserving an exposed post, moat and unloaded skips', () => {
+  const cells = painted()
+  const st = st3({ fleetProject: 21 })
+  const bot = worldBot(cells)
+  const x = SITE.x - 10, y = SITE.y - 4, z = SITE.z
+  const post = dz => castle.litterCell(st, d, x, y, z + dz)
+  const id = dz => '3:' + post(dz).idx
+  const moat = blueprint.absPlan(SITE, 0, V).cells.find(c => c.kind === 'dig' && c.dy === -2)
+  cells.set(key(moat.x, moat.y, moat.z), 'cobblestone')
+  for (const dz of [0, 4, 8, 12, 16]) {
+    st.blocked[id(dz)] = { retired: true, why: 'unreachable' }
+    for (let h = y; h < SITE.y; h++) for (let dx = -1; dx <= 1; dx++) for (let j = -1; j <= 1; j++) {
+      cells.set(key(x + dx, h, z + dz + j), 'air')
+    }
+    cells.set(key(x, y, z + dz), 'dirt')
+  }
+  cells.set(key(x, y + 1, z), 'water')
+  cells.set(key(x, y + 3, z + 4), 'stone')
+  cells.set(key(x, y, z + 8), 'air')
+  const read = bot.blockAt
+  bot.blockAt = p => p.x === x && p.z === z + 12 ? null : read(p)
+  const list = castle.litterTargets(bot, { castle: st }, st, Date.now(), true)
+  assert.ok(has(list, moat.x, moat.y, moat.z))
+  assert.ok(has(list, x, y, z + 16))
+  for (const dz of [0, 4, 8]) {
+    assert.ok(!has(list, x, y, z + dz))
+    assert.equal(st.blocked[id(dz)], undefined)
+  }
+  for (const dz of [12, 16]) assert.ok(st.blocked[id(dz)].retired)
+})
+
+it('recovers a saved scaffold in a cluster beside a castle without touching carpets or the floor underneath', () => {
+  const cells = painted()
+  const st = st3({ fleetProject: 21 })
+  const bot = worldBot(cells)
+  bot.game = { dimension: 'overworld' }
+  const x = SITE.x - 9, y = SITE.y + 2, z = SITE.z + 5
+  for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) cells.set(key(x + i, y, z + j), 'cobblestone')
+  const e = { x, y, z, name: 'cobblestone', dim: 'overworld', reason: 'recover' }
+  const hit = override => castle.isLitter(bot, { castle: st, litter: [{ ...e, ...override }] }, st, x, y, z, w, d)
+  assert.equal(hit({ dim: 'the_nether' }), false)
+  assert.equal(hit({ name: 'dirt' }), false)
+  assert.equal(hit({}), true)
+  const ctx = { castle: st, litter: [e] }
+  const now = Date.now()
+  const pending = () => castle.litterTargets(bot, ctx, st, now, true).find(o => o.x === x && o.y === y && o.z === z)
+  assert.equal(pending()?.sweepName, 'cobblestone')
+  cells.set(key(x, y + 1, z), 'red_carpet')
+  assert.equal(hit({}), false)
+  assert.equal(castle.isLitter(bot, ctx, st, x, y + 1, z, w, d), false)
+  assert.equal(pending(), undefined)
+  cells.set(key(x, y, z), 'white_carpet')
+  assert.equal(pending(), undefined)
+})
