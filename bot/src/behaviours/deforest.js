@@ -1191,6 +1191,14 @@ function tick(bot, ctx, now) {
   if (job.tree && !deny && block && process.env.BOT_BODY === 'baritone' && !job.pillarGoal && !job.supports.size &&
       !t.underDone && (t.under || t.refused || job.tree.floating && (!bot.canDigBlock(block) || bot.entity.onGround === false)) &&
       approachUnderTree(bot, ctx, job, t, feet, now)) return
+  // Once dry landings run out, the pillar approach would dive back under
+  // the log. finishTree rechecks the intact log and schedules a retry.
+  if (job.tree?.floating && t.failedLanding && t.underDone && bot.entity.isInWater &&
+      !job.pillarGoal && !job.supports.size) {
+    logLine(t, t.rung || 'a', 'wet-landing-failed')
+    advance()
+    return
+  }
   // Native reach can turn true mid-jump, several blocks short of
   // the planned stance. Finish the ascent before cancelling that path.
   const ascending = t.kind === 'column' && job.pillarGoal && feet.y < pos.y - 3
