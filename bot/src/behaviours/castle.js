@@ -2795,6 +2795,29 @@ function moatPost(bot, st, x, y, z, name) {
   posts.set(key, { name, ys })
   return true
 }
+// Water and cave air can make a buried block look like a free-standing
+// pillar. Only an open cut outside the walls is part of the yard sweep.
+// The planned moat and the under-floor repair window are inside the site.
+function buriedExterior(bot, st, x, y, z, w, d) {
+  const site = st.site
+  if (y >= site.y || (x >= site.x && x < site.x + w && z >= site.z && z < site.z + d)) return false
+  for (let h = y + 1; h <= site.y; h++) {
+    const b = blockAtXYZ(bot, x, h, z)
+    if (b && !AIR.has(b.name)) return true
+  }
+  return false
+}
+
+function savedScaffold(bot, ctx, x, y, z, name, tower) {
+  return bot.game?.dimension && Array.isArray(ctx?.litter) &&
+    ctx.litter.some(e => (!tower || e.reason === 'lighthouse-access') && e.dim === bot.game.dimension &&
+      e.x === x && e.y === y && e.z === z && e.name === name)
+}
+
+function carpeted(bot, x, y, z) {
+  return blockAtXYZ(bot, x, y + 1, z)?.name?.endsWith('_carpet')
+}
+
 // One cell's verdict on a complete castle. The scan and the read-time
 // re-check share it (g0z.53: a block a player swapped inside the cache
 // window is judged again, never dug on the old verdict).
@@ -2810,6 +2833,7 @@ function isLitter(bot, ctx, st, x, y, z, w, d) {
   // (doorway, window, stairwell) or an off-plan cell holding a scaffold or
   // natural block (dirt, cobble, gravel...) clears. Owner furniture, leaves
   // and decor are neither, so they stay.
+  if (n?.endsWith('_carpet') || ((SCAFFOLD_MATS.has(n) || NATURAL_SOLID.has(n)) && carpeted(bot, x, y, z))) return false
   // Never cut an occupied temporary column out from under another
   // worker, even when its bottom is in reach from the ground.
   if (n === 'dirt' && st.fleetProject && blueprint.isLighthouse(st.blueprintVersion) &&
@@ -2850,18 +2874,17 @@ function isLitter(bot, ctx, st, x, y, z, w, d) {
     const dc = blueprint.decorPlan(st.site, st.rot, st.blueprintVersion).at.get(k)
     return !(dc && blueprint.matches(dc.kind, n))
   }
-  // The live placement set is lost on restart. A saved tower access
-  // block can touch other supports and fail the lone-column test.
-  if (y > st.site.y && st.fleetProject && st.phase === 'complete' && blueprint.isLighthouse(st.blueprintVersion) &&
-      bot.game?.dimension && Array.isArray(ctx?.litter) &&
-      ctx.litter.some(e => e.reason === 'lighthouse-access' && e.dim === bot.game.dimension &&
-        e.x === x && e.y === y && e.z === z && e.name === n)) {
+  // A scaffold against a wall can lose its distinctive shape. Recover
+  // its saved placement after restart, retaining the tower-only rule.
+  const tower = blueprint.isLighthouse(st.blueprintVersion)
+  if (y >= st.site.y + (tower ? 1 : 0) && st.fleetProject && st.phase === 'complete' &&
+      savedScaffold(bot, ctx, x, y, z, n, tower)) {
     const pos = { x, y, z }
     return !blueprint.decorPlan(st.site, st.rot, st.blueprintVersion).at.has(`${x},${y},${z}`) &&
       !require('../flat-surfaces').protectedFloor(bot, ctx, pos) &&
-      !require('../litter').planned(ctx, pos, n, 'lighthouse-access')
+      !require('../litter').planned(ctx, pos, n, tower ? 'lighthouse-access' : undefined)
   }
-  if (!SCAFFOLD_MATS.has(n)) return false
+  if (!SCAFFOLD_MATS.has(n) || buriedExterior(bot, st, x, y, z, w, d)) return false
   return scaffoldShape(bot, ctx, b, st)
 }
 // Scaffold scan tally (owner 2026-11-17: the rule never logged a hit):
@@ -2953,6 +2976,16 @@ function litterTargets(bot, ctx, st, now, wholePass = false) {
     // h0lo.95: an unchanged pass doubles the wait (up to 8x) — prod repeated an
     // identical 2200-cell scan every 30s while holding, heap near the cap.
     if (c.next > last && now - c.at >= (c.wait || FULL_RESCAN_MS)) { c.at = now; c.next = 0; c.acc = [] }
+    // A settled castle can stay on the menu's scan path without calling
+    // pick(). Drop stale skips here too, once per pass on loaded cells.
+    if (st.fleetProject && !c.next) for (const k of Object.keys(st.blocked || {})) {
+      const [version, idx] = k.split(':').map(Number)
+      if (version !== ver(st) || !st.blocked[k]?.retired) continue
+      const o = bandOf(st, idx)
+      if (!o) continue
+      const name = nameAt(bot, o)
+      if (name && (AIR.has(name) || buriedExterior(bot, st, o.x, o.y, o.z, w, d))) delete st.blocked[k]
+    }
     // Slices run until one workable cell is pending (or the pass ends): an
     // empty first strip must not word the menu past the sweep into a long
     // castlefetch leg (rig CASTLE_LITTER: 0/30 swept).
@@ -2963,13 +2996,20 @@ function litterTargets(bot, ctx, st, now, wholePass = false) {
     // Verdict cache (prod bot3: ~1200 isLitter column walks per call, several
     // calls a tick): the full verdict holds PEND_MS, a cleared cell drops at once.
     let pending = c.pend && c.pendNext === c.next && now - c.pendAt >= 0 && now - c.pendAt < PEND_MS
-      ? c.pend.filter((o) => { const n = nameAt(bot, o); return o.sweepName ? n === o.sweepName : n == null || !AIR.has(n) })
+      ? c.pend.filter((o) => {
+        const n = nameAt(bot, o)
+        if (n?.endsWith('_carpet') || carpeted(bot, o.x, o.y, o.z)) return false
+        return o.sweepName ? n === o.sweepName : n == null || !AIR.has(n)
+      })
       : null
     if (!pending) { pending = pendingOf(); c.pendAt = now }
     while (c.next <= last) {
       if (c.next === 0) ctx.castleScan = { cand: 0, litter: 0, mats: {}, rejected: {} }
       for (const o of litterSlice(bot, ctx, st, c.next, w, d)) {
-        if (st.fleetProject && blueprint.isLighthouse(st.blueprintVersion)) o.sweepName = nameAt(bot, o)
+        if (st.fleetProject) {
+          const n = nameAt(bot, o)
+          if (blueprint.isLighthouse(st.blueprintVersion) || savedScaffold(bot, ctx, o.x, o.y, o.z, n, false)) o.sweepName = n
+        }
         o.slice = c.next
         c.acc.push(o)
       }
@@ -5733,6 +5773,7 @@ function digCell(bot, ctx, st, c, now, approved = null) {
         if (!st.fleetProject) return true
         if (approved) return !!approvedReceipt() || (activeFlight(bot, ctx, st, token) && (digWhy(ctx, c, 'approved-rejected'), false))
         const no = (why) => { digWhy(ctx, c, why); return false }
+        if (upkeepKind(st, c) === 'litter' && carpeted(bot, c.x, c.y, c.z)) return no('carpeted')
         if (!activeFlight(bot, ctx, st, token)) return false // superseded, not a blocker
         if (accessRecord.protects(bot, st, c, !!c.prep && c.prep !== 'fill')) return no('access-protects')
         if (nameAt(bot, c) !== name) return no('changed')
