@@ -52,7 +52,7 @@ function paired(bot, p) {
 // known(): extra chest positions (home, castle, remembered, the fleet's own).
 // avoid: key -> until (ms), shared across calls (fyak: one failed walk to a
 // chest or an edge drops it for AVOID_MS instead of a walk every retry).
-const AVOID_MS = 300000
+const AVOID_MS = 300000, DEPOSIT_HOLD_MS = 5000
 async function unload(bot, ctx, job, item, { active, move, known = () => [], avoid = new Map(), route = {} }) {
   const live = () => active() && bot.game.dimension === job.dimension
   const near = p => bot.entity.position.distanceTo(p.offset(0.5, 0.5, 0.5)) <= INTERACT_REACH
@@ -107,8 +107,9 @@ async function unload(bot, ctx, job, item, { active, move, known = () => [], avo
     if (deposited > 0 && deposited <= requested) return { deposited, position }
     // Never replay an ambiguous transfer in this call. Include a possible
     // second half so the same window isn't retried through the other lid.
+    const until = Date.now() + DEPOSIT_HOLD_MS
     for (const q of [position, ...SIDES.map(([x, z]) => position.offset(x, 0, z))]) {
-      if (bot.blockAt(q)?.name === 'chest') avoid.set(depositKey(q), Date.now() + AVOID_MS)
+      if (bot.blockAt(q)?.name === 'chest') avoid.set(depositKey(q), until)
     }
     return failed('deposit-failed')
   }
@@ -130,6 +131,14 @@ async function unload(bot, ctx, job, item, { active, move, known = () => [], avo
       if (result) return result
     }
     return null
+  }
+  // During an uncertain transfer, prefer another existing store. If
+  // both lids of our only chest are cooling down, let the caller re-read
+  // surplus after the hold instead of asking for wood to build a new one.
+  const held = all.find(p => avoided(depositKey(p)) && clearChest(bot, job, p))
+  if (held) {
+    const other = await chests(0, FAR)
+    return other || { ...failed('deposit-pending'), retryAt: avoid.get(depositKey(held)) }
   }
   const allow = p => external(job, p) && near(p)
   // Custom (renamed, enchanted) items are never spent: they stay in the pack.

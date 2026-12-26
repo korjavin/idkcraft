@@ -565,3 +565,40 @@ test('active cuts prefer a nearby drop, hold its walk, and leave distant loot fo
   await run()
   assert.equal(job.goal.y, 12)
 })
+
+test('sweep waits out both lids of the sole store once and rechecks the original pack floor', async t => {
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  for (const mode of ['accepted', 'late', 'refused']) {
+    const { bot, ctx, items, put, run } = fixture()
+    bot.registry = { blocksByName: { chest: { id: 2 } } }
+    const lids = [2, 3].map(x => new Vec3(x, 1, 0))
+    for (const p of lids) put(p.x, p.y, 'chest')
+    bot.findBlocks = () => lids
+    const cargo = { name: 'oak_planks', type: 1, count: 2, stackSize: 64 }
+    items.push(cargo)
+    ctx.demolish = start(bot, ctx.demolish.area)
+    ctx.demolish.sweep = true
+    cargo.count += 5
+    const attempts = []
+    bot.openChest = async b => ({ inventoryStart: 1, slots: [null], close() {},
+      deposit(type, meta, n) {
+        attempts.push([b.position.x, n])
+        if (attempts.length === 2 && mode === 'accepted') cargo.count -= n
+      } })
+    await run()
+    now += 1000
+    assert.equal(await run(), undefined)
+    now += 1000
+    assert.equal(await run(), undefined)
+    assert.deepEqual(attempts, [[2, 5]])
+    cargo.count -= mode === 'late' ? 5 : 3
+    now += 4000
+    let result
+    for (let i = 0; i < 3 && !result; i++) result = await run()
+    assert.equal(result.reason, mode === 'refused' ? 'deposit-failed' : 'done')
+    assert.deepEqual(attempts, mode === 'late' ? [[2, 5]] : [[2, 5], [2, 2]])
+    assert.equal(cargo.count, mode === 'refused' ? 4 : 2)
+    assert.equal(result.deposited, mode === 'accepted' ? 2 : 0)
+  }
+})

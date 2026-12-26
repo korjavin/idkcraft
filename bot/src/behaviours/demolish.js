@@ -298,9 +298,16 @@ async function tick(bot, ctx) {
     }
     const reason = result.reason
     if (!reason || ['progress', 'used-for-storage', 'inventory-full'].includes(reason)) return
+    if (reason === 'deposit-pending') {
+      job.noStorage = reason
+      job.storageRetry = result.retryAt
+      release(bot, ctx, job)
+      return
+    }
     if (storageFailures.has(reason)) {
       console.log(`demolish storage fail reason=${reason} at=${bot.entity.position.floored()}`)
       noStore(reason)
+      if (reason === 'deposit-failed') job.storageRetry = Date.now() + 1000
       // Hold the receipts through storage backoff. A retry reconciles
       // them against the live pack before requesting another transfer.
       job.deadline = null
@@ -323,6 +330,11 @@ async function tick(bot, ctx) {
     const full = freeSlots(bot) < 2 || bot.inventory.emptySlotCount() < 2
     // A final transfer may settle after the window closes. Retry once
     // against fresh surplus only, never replay the earlier stack count.
+    if (job.sweep && job.noStorage === 'deposit-pending' && recovered) {
+      if (Date.now() < job.storageRetry) return
+      job.sweepRetried = true
+      job.noStorage = null
+    }
     if (job.sweep && job.noStorage === 'deposit-failed' && recovered && !job.sweepRetried) {
       job.sweepRetried = true
       job.noStorage = null
