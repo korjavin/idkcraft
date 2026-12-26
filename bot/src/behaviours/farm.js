@@ -769,7 +769,7 @@ async function run(bot, ctx) {
               if (ctx.farm !== f || stepGen(ctx) !== gen) return false
               r.equipFailures = (r.equipFailures || 0) + 1
               if (r.equipFailures >= 3) {
-                finish(bot, ctx, f, false, 'seed equip failed', gen)
+                finish(bot, ctx, f, false, 'plant not confirmed', gen)
                 return false
               }
               f.replant = r
