@@ -408,7 +408,7 @@ test('refused hanging log over water retries below the crown, leaving its dirt c
   assert.deepEqual(planted.map(p => p.p), [stump])
 })
 
-for (const lands of [true, false]) test('floating log over water after second landing ' + (lands ? 'succeeds' : 'fails'), async () => {
+for (const lands of [true, false]) test('floating log over water after second landing ' + (lands ? 'succeeds' : 'fails'), async t => {
   const { bot, ctx, blocks, cuts, finish } = fixture()
   blocks.clear()
   const log = new Vec3(44, 68, -33)
@@ -424,7 +424,11 @@ for (const lands of [true, false]) test('floating log over water after second la
   bot.entity.position = new Vec3(45.5, 62.5, -31.5)
   bot.entity.onGround = false
   bot.entity.isInWater = true
-  assert.ok(forest.startTree(bot, ctx, planTree(bot, log)))
+  const disk = restart(t, bot)
+  work.enqueue(ctx, planTree(bot, log), bot)
+  disk.save(ctx)
+  ctx.treeQueue = disk.load().treeQueue
+  assert.ok(forest.startTree(bot, ctx, ctx.treeQueue[0]))
   const now = Date.now()
   forest.tick(bot, ctx, now)
   assert.ok(bot.pathfinder.goal.isEnd(log.offset(0, -4, 1)))

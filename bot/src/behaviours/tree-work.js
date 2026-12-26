@@ -82,7 +82,7 @@ function records(bot, queue, now, saving = false) {
       // A late disconnect may have unloaded the chunk. Recheck it on site.
       try { const b = bot.blockAt(p); return !b || b.name === t.name } catch (_) { return true }
     }) : cells
-    if (stump || logs.length) out.push({ world, at: t.at, name: t.name, stump, logs })
+    if (stump || logs.length) out.push({ world, at: t.at, name: t.name, stump, logs, floating: t.floating === true })
   }
   return out
 }
