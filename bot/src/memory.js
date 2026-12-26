@@ -24,7 +24,7 @@ const VERSION = 1
 const SAVE_MIN_MS = 45000 // periodic tick save at most this often
 const VISITED_MAX = 4096 // MAX_RADIUS 512 spiral holds ~3.2k chunks
 const HOMES_MAX = 8
-const CHESTS_MAX = 32 // remembered non-home chest sightings (0jvh follow-up)
+const { CHESTS_MAX, trimChests } = require('./chest-memory')
 
 function num(n) {
   return typeof n === 'number' && Number.isFinite(n) ? n : null
@@ -98,7 +98,7 @@ function chestSpotsOf(v) {
           if (typeof e.foodScope === 'string' && Object.keys(contents).length === items.length) spot.foodScope = e.foodScope
         }
         out.push(spot)
-        if (out.length >= CHESTS_MAX) break
+        trimChests(out)
       }
     }
   } catch (_) { /* chests best-effort */ }

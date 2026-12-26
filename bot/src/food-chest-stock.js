@@ -8,8 +8,8 @@ const { REMEMBERED_DRY_MS } = require('./budget')
 const SUFFIX = '.food-stock'
 const PUBLISH_MS = 2500
 const REFRESH_MS = 4000
-const MAX_ROWS = 32
-const MAX_BYTES = 128 * 1024
+const { CHESTS_MAX: MAX_ROWS } = require('./chest-memory')
+const MAX_BYTES = MAX_ROWS * 4096
 const writers = new WeakMap()
 const readers = new WeakMap()
 

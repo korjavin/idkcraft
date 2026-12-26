@@ -214,14 +214,78 @@ describe('remembered chest sightings', () => {
   it('the sighting list is capped and drops the oldest', () => {
     const ctx = {}
     const many = []
-    for (let i = 0; i < 40; i++) many.push({ x: i, y: 64, z: 0 })
+    for (let i = 0; i < stockpile.CHEST_SIGHT_MAX + 8; i++) many.push({ x: i, y: 64, z: 0 })
     stockpile.rememberChests(ctx, many)
     assert.equal(ctx.chests.length, stockpile.CHEST_SIGHT_MAX)
     assert.deepEqual(ctx.chests[0], { x: 8, y: 64, z: 0 })
-    assert.deepEqual(ctx.chests[ctx.chests.length - 1], { x: 39, y: 64, z: 0 })
+    assert.deepEqual(ctx.chests[ctx.chests.length - 1], { x: stockpile.CHEST_SIGHT_MAX + 7, y: 64, z: 0 })
     // A duplicate of a kept entry adds nothing.
     stockpile.rememberChests(ctx, [{ x: 10, y: 64, z: 0 }])
     assert.equal(ctx.chests.length, stockpile.CHEST_SIGHT_MAX)
+  })
+
+  it('retains exact reads ahead of sightings at the shared disk and runtime limit', async () => {
+    assert.equal(memory.CHESTS_MAX, 256)
+    assert.equal(stockpile.CHEST_SIGHT_MAX, memory.CHESTS_MAX)
+    const at = Date.now() - 5000
+    const reads = Array.from({ length: 256 }, (_, i) => ({ x: 100 + i, y: 64, z: 0, at: at + i, contents: { dirt: i + 1 } }))
+    reads[1].contents = {}
+    reads[7].at = at - 1
+    const ctx = { chests: reads.slice() }
+    stockpile.rememberChests(ctx, [FAR_CHEST, NEAR_CHEST])
+    assert.deepEqual(ctx.chests, reads)
+    const bot = mockBot({
+      chests: { '12,64,0': [{ name: 'cobblestone', count: 64 }, { name: 'cobblestone', count: 37 }] },
+      names: chestCells({ '12,64,0': 'chest' }),
+    })
+    bot.entity.position = pos(12, 64, 0)
+    await stockpile.withChest(bot, ctx, async () => {}, NEAR_CHEST)
+    assert.equal(ctx.chests.length, 256)
+    assert.ok(!ctx.chests.includes(reads[7]))
+    assert.deepEqual(ctx.chests.at(-1).contents, { cobblestone: 101 })
+    assert.deepEqual(memory.chestSpotsOf([HOME_CHEST, ...ctx.chests, FAR_CHEST]).map(c => c.contents), ctx.chests.map(c => c.contents))
+    stockpile.markChestFailed(ctx, HOME_CHEST)
+    assert.ok(ctx.chests.at(-1).failAt)
+    assert.equal(ctx.chests.length, 256)
+  })
+
+  it('uses actual peer stock for a mere sighting after restore, preserving local failures and world scope', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shared-chests-'))
+    const saved = process.env.BOT_MEMORY_FILE
+    try {
+      process.env.BOT_MEMORY_FILE = path.join(dir, 'reader.json')
+      const bot = mockBot()
+      bot.spawnPoint = pos(0, 64, 0)
+      bot.game = { dimension: 'overworld' }
+      const at = Date.now()
+      const chests = Array.from({ length: 255 }, (_, i) => ({ x: 100 + i, y: 64, z: 0 }))
+      const foodScope = require('../src/memory-location').worldDimensionKey(bot)
+      chests.push({ ...NEAR_CHEST, at, contents: { dirt: 133 }, foodScope })
+      assert.ok(memory.save(bot, { chests }, path.join(dir, 'writer.json')))
+      assert.ok(memory.save(bot, { chests: [NEAR_CHEST] }, process.env.BOT_MEMORY_FILE))
+      const ctx = {}
+      assert.ok(memory.restore(bot, ctx, process.env.BOT_MEMORY_FILE))
+      const nearby = () => stockpile.nearbyChestsAll(bot, ctx, [], 32, true)[0]
+      assert.deepEqual(nearby().contents, { dirt: 133 })
+      assert.equal(ctx.chests[0].contents, undefined)
+      stockpile.markChestFailed(ctx, NEAR_CHEST)
+      assert.ok(nearby().failAt)
+      ctx.chests[0] = { ...NEAR_CHEST, at: at - 500, contents: {} }
+      assert.deepEqual(nearby().contents, {})
+      ctx.chests[0].at -= stockpile.CHEST_STALE_MS
+      assert.deepEqual(nearby().contents, { dirt: 133 })
+      ctx.chests[0] = { ...NEAR_CHEST }
+      bot.game.dimension = 'the_nether'
+      assert.equal(nearby().contents, undefined)
+      bot.game.dimension = 'overworld'
+      assert.deepEqual(nearby().contents, { dirt: 133 })
+      bot.spawnPoint = pos(500, 64, 0)
+      assert.equal(nearby().contents, undefined)
+    } finally {
+      if (saved === undefined) delete process.env.BOT_MEMORY_FILE
+      else process.env.BOT_MEMORY_FILE = saved
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   it('disk memory round-trips sightings and never wipes them', () => {

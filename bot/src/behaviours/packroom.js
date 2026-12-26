@@ -11,6 +11,7 @@
 const { orderedFarmPending } = require('../farm-order')
 const { countItems } = require('../perception')
 const { Vec3 } = require('vec3')
+const { trimChests } = require('../chest-memory')
 const foodStock = require('../food-chest-stock')
 const { worldDimensionKey } = require('../memory-location')
 
@@ -258,9 +259,10 @@ function noteChestRead(bot, ctx, c, window, healthy) {
     if (!Array.isArray(ctx.chests)) ctx.chests = []
     const x = Math.floor(c.x), y = Math.floor(c.y), z = Math.floor(c.z)
     let e = ctx.chests.find((s) => s && s.x === x && s.y === y && s.z === z)
-    if (!e) { e = { x, y, z }; ctx.chests.push(e); while (ctx.chests.length > 32) ctx.chests.shift() } // stockpile.rememberChests (same cap) would be a require cycle
+    if (!e) { e = { x, y, z }; ctx.chests.push(e) }
     e.contents = contents
     e.at = at
+    trimChests(ctx.chests)
     e.foodScope = healthy ? worldDimensionKey(bot) : null
     if (e.foodScope && process.env.BOT_BODY === 'baritone') foodStock.publish(bot, e)
   } catch (_) { /* registry best-effort */ }

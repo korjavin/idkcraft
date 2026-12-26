@@ -1756,12 +1756,12 @@ function bankTick(bot, ctx, f) {
   })
 }
 const packroom = () => require('./packroom')
-// stockpile.rememberChests (same 32 cap) would be a require cycle.
+const { trimChests } = require('../chest-memory')
 function rememberFieldChest(ctx, p) {
   if (!Array.isArray(ctx.chests)) ctx.chests = []
   if (ctx.chests.some((e) => e && e.x === p.x && e.y === p.y && e.z === p.z)) return
   ctx.chests.push({ x: p.x, y: p.y, z: p.z })
-  while (ctx.chests.length > 32) ctx.chests.shift()
+  trimChests(ctx.chests)
 }
 // field-storage reaches flat through castle/craft: stockpile injects it (oqul.14 acyclic graph).
 let fieldStorage = null

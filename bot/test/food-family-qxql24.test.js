@@ -145,7 +145,7 @@ it('confirmed food walks survive sighting eviction and restart while new food ro
       assert.equal(first.ctx.stepStatus, 'failed:unreachable')
     }
     for (let i = 0; i < stockpile.CHEST_SIGHT_MAX; i++) stockpile.rememberChests(first.ctx, [{ x: 900 + i, y: 64, z: 0 }])
-    assert.equal(first.ctx.chests.length, 32)
+    assert.equal(first.ctx.chests.length, stockpile.CHEST_SIGHT_MAX)
     assert.ok(first.ctx.chests.every((c) => c.y === 64), 'both deep endpoints were evicted by ordinary sightings')
     assert.ok(memory.save(first.bot, first.ctx, file))
   } finally { first.ticker.destroy(); await first.bot.stop() }
@@ -153,7 +153,7 @@ it('confirmed food walks survive sighting eviction and restart while new food ro
   now += 6 * 60000
   const { bot, ctx, ticker, transport } = await start()
   try {
-    assert.equal(memory.restore(bot, ctx, file).chests, 32)
+    assert.equal(memory.restore(bot, ctx, file).chests, stockpile.CHEST_SIGHT_MAX)
     assert.equal(ctx.foodChestFailures, undefined)
     ctx.peerChestsAt = now
     ctx.peerChests = [{ ...a }, { ...b }]
