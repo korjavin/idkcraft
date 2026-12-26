@@ -1794,7 +1794,7 @@ for (const refused of [false, true]) test('tidy tall shafts use one native climb
   t.after(() => ticker.destroy())
   const ctx = bot._tickerCtx
   bot.registry.blocksByName.cobblestone = { name: 'cobblestone', id: 9 }
-  bot.entity.position = new Vec3(-19, 64, 10)
+  bot.entity.position = new Vec3(-40, 64, 10)
   pack.dirt = 64
   const targets = [], cuts = [], supports = []
   const foot = new Vec3(-15, 98, 9)
@@ -1809,15 +1809,20 @@ for (const refused of [false, true]) test('tidy tall shafts use one native climb
   for (const x of [-15, -13]) place(new Vec3(x, 70, 10), 'oak_leaves')
   place(new Vec3(-14, 70, 9), 'oak_leaves')
   const area = { minX: -22, maxX: -6, minZ: 1, maxZ: 17, minY: 64, maxY: 128, dimension: 'overworld' }
-  let remaining, climbs = 0
+  let remaining, interrupted = false
+  const legs = []
   ctx.deforest = deforest.prepare(bot, new Vec3(-14, 64, 9), 8, false, {
     targets, area, safe: () => true, afterCuts: (_, left) => { remaining = left },
   })
   bot.pathfinder.setGoal = function (goal) {
     this.goal = goal
     if (!goal) return
-    if (settings().allowPlace === 'true') { climbs++; return }
+    if (settings().allowPlace === 'true') {
+      legs.push(goal)
+      return
+    }
     assert.equal(supports.length, 0)
+    if (goal.rangeSq > 0) { bot.entity.position = new Vec3(goal.x - 3, goal.y, goal.z); return }
     bot.entity.position = new Vec3(goal.x + 0.5, goal.y, goal.z + 0.5)
   }
   bot.dig = async b => {
@@ -1837,6 +1842,12 @@ for (const refused of [false, true]) test('tidy tall shafts use one native climb
     await new Promise(resolve => setImmediate(resolve))
     const g = ctx.deforest?.pillarGoal
     if (!g || bot.entity.position.y >= g.y) continue
+    if (!interrupted && !refused) {
+      // A poor first native route walks sideways before placing anything.
+      bot.entity.position = bot.entity.position.offset(1, 0, 0)
+      interrupted = true
+      continue
+    }
     const p = bot.entity.position.floored(), old = bot.blockAt(p)
     assert.equal(old.name, 'air')
     place(p, 'dirt')
@@ -1848,8 +1859,37 @@ for (const refused of [false, true]) test('tidy tall shafts use one native climb
   }
   assert.equal(remaining, 0)
   assert.equal(ctx.scars?.length || 0, 0)
-  assert.equal(climbs, 1)
+  assert.equal(new Set(legs.map(g => g.x + ',' + g.z)).size, 1)
+  assert.equal(legs[0].y, 66)
+  assert.equal(legs.at(-1).y, 115)
+  assert.ok(legs.every((g, i) => !i || g.y - legs[i - 1].y <= 8))
   assert.deepEqual(cuts, refused ? [] : targets.map(t => t.pos))
   assert.equal(bot.entity.position.y, 64)
   assert.equal(supports.length, 0)
+})
+
+test('tidy releases the body on an orphaned support without digging its last foothold', t => {
+  const { game, walks } = nativeForest(t)
+  const { bot, place, blocks } = game
+  blocks.clear()
+  bot.game = { dimension: 'overworld' }
+  const ticker = createTicker({ bot, brain: {} })
+  t.after(() => ticker.destroy())
+  const ctx = bot._tickerCtx
+  const p = new Vec3(18, 70, 23)
+  bot.entity.position = p.offset(0.5, 1, 0.5)
+  const area = { minX: 0, maxX: 40, minY: 65, maxY: 129, minZ: 0, maxZ: 40, dimension: 'overworld' }
+  const targets = Array.from({ length: 16 }, (_, i) => ({ kind: 'column', pos: p.offset(4 + i, 12, 0), name: 'dirt' }))
+  let remaining
+  const job = ctx.deforest = deforest.prepare(bot, p, 16, false, {
+    targets, area, safe: () => true, afterCuts: (_, left) => { remaining = left },
+  })
+  place(p, 'dirt')
+  job.supports.set('18,70,23', { pos: p, name: 'dirt', dimension: 'overworld' })
+  require('../src/litter').markOwn(ctx, '18,70,23', 'dirt')
+  deforest.tick(bot, ctx, Date.now())
+  assert.equal(remaining, 1)
+  assert.equal(ctx.deforest, null)
+  assert.equal(bot.blockAt(p).name, 'dirt')
+  assert.equal(walks.length, 0)
 })

@@ -73,4 +73,13 @@ function cellOccupied(bot, x, y, z) {
   return cellOccupiedSelf(bot, x, y, z) || cellOccupiedByPlayer(bot, x, y, z)
 }
 
-module.exports = { cellOccupied, cellOccupiedSelf, cellOccupiedByPlayer, cellOccupiedByMob }
+// Temporary scaffolds can be dozens of blocks tall. Include peers and
+// players straddling a block edge, even when the base is far below them.
+function playerAbove(bot, x, y, z, ignoreSelf = false) {
+  const above = p => p && p.y > y && Math.abs(p.x - x - 0.5) < 0.85 && Math.abs(p.z - z - 0.5) < 0.85
+  if (!ignoreSelf && above(bot.entity?.position)) return true
+  return Object.values(bot.players || {}).some(player =>
+    (!ignoreSelf || player?.entity !== bot.entity) && above(player?.entity?.position))
+}
+
+module.exports = { playerAbove, cellOccupied, cellOccupiedSelf, cellOccupiedByPlayer, cellOccupiedByMob }

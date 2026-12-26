@@ -364,6 +364,14 @@ function tidySupports(bot, ctx, job, now) {
     entry.tries = (entry.tries || 0) + 1
     run(bot, ctx, job, 'dig', async () => {
       try {
+        if (job.tidy) {
+          const req = requirement(b)
+          const tool = req && carried(bot, req)
+          if (tool && bot.heldItem?.name !== tool.name) {
+            try { await bot.equip(tool, 'hand') } catch (_) { /* use the current tool */ }
+            if (!safe()) return
+          }
+        }
         if (bot.supportsGuardedDig) {
           // dig.guarded rejects even the local player over the target.
           // For a one-cell descent use tidy's post-equip, post-pause guard.
@@ -378,6 +386,7 @@ function tidySupports(bot, ctx, job, now) {
       if (ctx.deforest === job && bot.blockAt(pos)?.name === 'air') {
         job.debris.push({ pos, name })
         job.supportsRemoved = (job.supportsRemoved || 0) + 1
+        if (job.tidy && job.supportsRemoved % 8 === 1) reportSupports(job)
       }
     })
     return true
@@ -1085,13 +1094,23 @@ function tick(bot, ctx, now) {
   const last = job.felled.at(-1)
   const { x, y, z } = bot.entity.position
   const feet = new Vec3(x, y, z).floored()
+  const floor = feet.offset(0, -1, 0)
+  const onTower = job.supports?.has(key(floor))
+  // A peer may have stripped the lower tower. Keep our last foothold
+  // and release the body instead of walking to every unreachable base.
+  if (onTower && bot.entity.onGround && !job.pillarGoal && job.tidy?.targets.some(t => t.kind === 'column') &&
+      !solidBelow(bot, floor)) {
+    console.log(`deforest supports stranded feet=${feet} left=${job.logs.length}`)
+    cancel(bot, ctx)
+    return job.tidy.afterCuts(job, job.supports.size)
+  }
   if (pitExit(bot, ctx, job, feet, now)) return
   // High debris is ordered top down. Reuse this stance across the cluster,
   // then remove one confirmed support per landing as the cut descends.
   const next = job.logs[0]
-  const onTower = job.supports?.has(key(feet.offset(0, -1, 0)))
   const climbing = onTower && (next?.kind === 'column'
-    ? next.pos.y >= feet.y && next.pos.y <= feet.y + 4 && Math.hypot(next.pos.x - feet.x, next.pos.z - feet.z) <= 3
+    ? next.pos.y >= feet.y && next.pos.y <= feet.y + 4 &&
+      (Math.hypot(next.pos.x - feet.x, next.pos.z - feet.z) <= 3 || bot.canDigBlock(bot.blockAt(next.pos)))
     : last && job.logs.some(t => t.pos.x === last.x && t.pos.z === last.z && t.pos.y === last.y + 1) &&
       bot.inventory.emptySlotCount() >= 2)
   // Never compete with a live walk for its next step. Cleanup owns the
@@ -1170,8 +1189,8 @@ function tick(bot, ctx, now) {
   }
   // Native reach can turn true mid-jump, several blocks short of
   // the planned stance. Finish the ascent before cancelling that path.
-  const ascending = t.kind === 'column' && job.pillarGoal && feet.y < job.pillarGoal.y
-  if (t.kind === 'column' && job.pillarGoal && !ascending && !bot.entity.onGround && now - job.walk.at < PIT_GRACE_MS) return
+  const ascending = t.kind === 'column' && job.pillarGoal && feet.y < pos.y - 3
+  if (t.kind === 'column' && job.pillarGoal && feet.y >= job.pillarGoal.y && !bot.entity.onGround && now - job.walk.at < PIT_GRACE_MS) return
   if (block && !deny && !ascending && !t.hold && bot.canDigBlock(block)) {
     clearGoal(bot, ctx)
     run(bot, ctx, job, 'dig', async (active) => {
@@ -1270,6 +1289,7 @@ function climbBase(bot, ctx, job, pos, feet) {
     for (const y of heights) {
       const p = new Vec3(pos.x + dx, y, pos.z + dz)
       if (p.x < minX || p.x > maxX || p.z < minZ || p.z > maxZ || y > pos.y) continue
+      if (column && job.target.failedBase?.equals(p)) continue
       if (standable(bot, p) && solidBelow(bot, p) && !bot.blockAt(p.offset(0, -1, 0))?.name?.endsWith('_leaves') &&
           clearColumn(bot, ctx, job, p, Math.max(y, pos.y - 3))) options.push(p)
     }
@@ -1312,8 +1332,16 @@ function ladder(bot, ctx, job, t, block, deny, now, advance) {
   if (approach && (t.base || job.tidy)) {
     const s = t.base
     if (!s || !feet.equals(s)) {
-      if (s && walk(bot, ctx, job, s, 0, `deforest:stance:${s}`, now,
-        new goals.GoalNear(s.x, s.y, s.z, 0), STANCE_MS)) return
+      const far = s && t.kind === 'column' && feet.distanceTo(s) > 8
+      if (s && walk(bot, ctx, job, s, 0, `deforest:stance:${s}${far ? ':approach' : ''}`, now,
+        new goals.GoalNear(s.x, s.y, s.z, far ? 4 : 0), far ? WALK_MS : STANCE_MS)) return
+      if (s && t.kind === 'column' && !t.failedBase) {
+        logLine(t, 'a', `alternate-base feet=${feet} base=${s} path=${ctx.lastPathStatus}`)
+        t.failedBase = s
+        t.base = null
+        clearGoal(bot, ctx)
+        return
+      }
       if (s) t.noColumnPath = true
       logLine(t, 'a', s ? 'no-column-path' : 'column-blocked')
       advance()
@@ -1367,12 +1395,23 @@ function ladder(bot, ctx, job, t, block, deny, now, advance) {
     return
   }
   if (rung === 'd') {
-    if (native && job.pillarGoal && (deny || !block || !reach.live(ctx) ||
-        bot.pathfinder.goal !== job.pillarGoal || Math.floor(bot.entity.position.x) !== job.pillarGoal.x ||
-        Math.floor(bot.entity.position.z) !== job.pillarGoal.z)) {
-      scaffold(bot, ctx, job, false)
-      nextRung(job, t, 'pillar-interrupted')
-      return
+    if (native && job.pillarGoal) {
+      const g = job.pillarGoal
+      const why = deny || (!block ? 'unloaded' : !reach.live(ctx) ? 'expired' :
+        feet.x !== g.x || feet.z !== g.z ? 'sidestep' : bot.pathfinder.goal !== g ? 'goal-reset' : null)
+      if (why) {
+        logLine(t, 'd', `interrupt=${why} feet=${feet} goal=${g.x},${g.y},${g.z} path=${ctx.lastPathStatus} supports=${job.supports.size}`)
+        scaffold(bot, ctx, job, false)
+        if (t.kind === 'column' && !job.supports.size && !t.retriedClimb) {
+          t.retriedClimb = true
+          t.rung = 'a'
+        } else nextRung(job, t, 'pillar-interrupted')
+        return
+      }
+      if (t.kind === 'column' && feet.y === g.y && g.y < pos.y - 3 && bot.entity.onGround) {
+        logLine(t, 'd', `climbing feet=${feet} supports=${job.supports.size}`)
+        job.endPillar()
+      }
     }
     if (native && !job.pillarGoal) {
       const top = pos.y - 3
@@ -1390,7 +1429,11 @@ function ladder(bot, ctx, job, t, block, deny, now, advance) {
         nextRung(job, t, 'column-blocked')
         return
       }
-      t.pillar = new goals.GoalBlock(feet.x, top, feet.z)
+      // Long vertical searches send Baritone sideways onto nearby roofs
+      // and trees. Establish the shaft first, then extend it in short legs.
+      const rise = job.supports.size >= 10 ? 8 : 2
+      const y = t.kind === 'column' ? Math.min(top, feet.y + rise) : top
+      t.pillar = new goals.GoalBlock(feet.x, y, feet.z)
     }
     const planks = bot.inventory.items().some(i => i.name.endsWith('_planks') && i.count >= 2)
     const log = !job.tidy && !planks && !t.crafted && bot.inventory.items().find(i => WOOD.test(i.name) && plankRecipe(bot, i.name))
