@@ -31,7 +31,7 @@ const RECIPES = ['oak', 'pale_oak', 'birch', 'cherry'].flatMap(w => [
 // Site: x,z in -10..10 from y 79 up; the floor is stone at y 78.
 const JOB = { cx: 0, cz: 0, radius: 10, minX: -10, minZ: -10, maxX: 10, maxZ: 10, minY: 79, dimension: 'overworld' }
 
-async function fixture(t, at, ground = () => true, { pack = PACK, y = 79, blocks: extra = {} } = {}) {
+async function fixture(t, at, ground = () => true, { pack = PACK, y = 79, blocks: extra = {}, refuseMate = false } = {}) {
   const blocks = {}
   for (let x = -20; x <= 20; x++) for (let z = -20; z <= 20; z++) if (ground(x, z)) blocks[`${x},78,${z}`] = 'stone'
   Object.assign(blocks, extra)
@@ -45,6 +45,10 @@ async function fixture(t, at, ground = () => true, { pack = PACK, y = 79, blocks
       const b = transport.state.pos, x = Math.floor(params.x), y = Math.floor(params.y), z = Math.floor(params.z)
       transport.state.refusePlace = Math.abs(b.x - x - 0.5) < 0.8 && Math.abs(b.z - z - 0.5) < 0.8 && b.y + 1.8 > y && b.y < y + 1
     }
+    if (method === 'place.once' && refuseMate && faces.size === 1) {
+      transport.state.refusePlace = true
+      refuseMate = false
+    }
     const reply = await call(method, params)
     const k = method === 'place.once' && transport.key(params.x, params.y, params.z)
     const type = { crafting_table: 'minecraft:crafting', chest: 'minecraft:generic_9x3' }[k && transport.state.blocks[k]]
@@ -52,6 +56,9 @@ async function fixture(t, at, ground = () => true, { pack = PACK, y = 79, blocks
     // FakeTransport places the default north-facing state. Apply the
     // bridge's actual click yaw and only merge compatible side contacts.
     if (type === 'minecraft:generic_9x3') {
+      // Let the fake server publish the inventory decrement and default
+      // block update before applying the corrected facing.
+      await new Promise(resolve => setImmediate(resolve))
       const { x, y, z, yaw } = params
       const facing = ['south', 'east', 'north', 'west'][(Math.round(yaw / (Math.PI / 2)) + 4) % 4]
       const [dx, dz] = { north: [1, 0], east: [0, 1], south: [-1, 0], west: [0, -1] }[facing]
@@ -138,4 +145,18 @@ test('leh4: a failed field chest logs one reason line', async t => {
   const field = require('../src/behaviours/field-storage')
   assert.equal(await field.provisionFieldChest(bot, {}, new Vec3(19, 79, 0), () => bot.inventory.items(), () => true, {}, () => {}), false)
   assert.deepEqual(lines.filter(l => l.startsWith('field chest fail')), ['field chest fail why=not-in-reach at=(19, 79, 0)'])
+})
+
+test('a refused second click over granite retries once with the retained plain chest', async t => {
+  const { placed, run, transport } = await fixture(t, [11.5, 0.5], x => x <= 10, {
+    pack: [['chest', 2], ['gravel', 11]], refuseMate: true,
+    blocks: { '13,78,0': 'granite', '13,78,1': 'granite' }
+  })
+  const result = await run('gravel')
+  assert.equal(result.deposited, 11)
+  const [first, second, retry] = transport.state.placeLog
+  assert.equal(transport.state.placeLog.length, 3)
+  assert.deepEqual(retry, second)
+  assert.notEqual(first.z, second.z)
+  assert.equal(transport.state.containers[placed('chest')[0]].size, 54)
 })

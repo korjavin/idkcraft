@@ -353,3 +353,27 @@ test('demolition draws only missing plain wood from the outer store for an exten
   assert.deepEqual(opened, [p, p])
   assert.equal(bot.findBlocks().length, 2)
 })
+
+test('the second-half retry stops on lost stock, changed facing or a second refusal', async () => {
+  for (const change of ['stock', 'facing', 'refused']) {
+    const { bot, items, p, put, run } = fixture()
+    bot.entity.position = new Vec3(3.5, 1, -1.5)
+    put(p, 'chest')
+    let facing = 'north'
+    bot.blockAt(p).getProperties = () => ({ facing, type: 'single' })
+    const chest = { name: 'chest', type: 2, count: 2, slot: 36, hasCustomComponents: false }
+    items.push(chest)
+    bot.inventory.slots = { 36: chest }
+    bot._syncWindow = async () => {
+      if (change === 'stock') chest.count--
+      if (change === 'facing') facing = 'south'
+    }
+    let attempts = 0
+    bot.placeBlock = async () => {
+      attempts++
+      throw Object.assign(new Error('air'), { code: 'PLACE_UNCONFIRMED' })
+    }
+    assert.equal((await run()).deposited, 10)
+    assert.equal(attempts, change === 'refused' ? 2 : 1)
+  }
+})

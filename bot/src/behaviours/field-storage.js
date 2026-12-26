@@ -84,7 +84,24 @@ async function placeStorageBlock(bot, ctx, pos, item, active, evidence, support 
     await bot.equip(item, 'hand')
     if (!active()) return false
     const below = support(bot, ctx, pos)
-    if (below) await bot.placeBlock(below, new Vec3(0, 1, 0), { canPlace: () => active() && !!support(bot, ctx, pos) })
+    if (!below) return false
+    const click = canPlace => bot.placeBlock(below, new Vec3(0, 1, 0), { canPlace })
+    const allowed = () => active() && !!support(bot, ctx, pos)
+    const pair = support === storageSupport && item.name === 'chest' && bot.heldItem?.name === 'chest' && plain(bot.heldItem)
+    const { slot, count } = bot.heldItem || {}
+    try {
+      await click(allowed)
+    } catch (error) {
+      // The server sometimes refuses just the second half over solid
+      // ground. Retry once with the same held stack, never re-provision.
+      if (!pair || error?.code !== 'PLACE_UNCONFIRMED' || !allowed() || bot.blockAt(pos)?.name !== 'air') throw error
+      await require('./craft').syncInventory(bot)
+      const retained = () => allowed() && bot.blockAt(pos)?.name === 'air' &&
+        storageSupport(bot, ctx, pos)?.stateId === below.stateId &&
+        bot.heldItem?.name === 'chest' && plain(bot.heldItem) && bot.heldItem.slot === slot &&
+        bot.heldItem.count === count && bot.inventory.slots?.[slot]?.count === count
+      if (retained()) await click(retained)
+    }
   } catch (_) { /* use the observed block to decide */ }
   return bot.blockAt(pos)?.name === item.name
 }
