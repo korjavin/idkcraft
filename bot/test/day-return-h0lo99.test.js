@@ -355,15 +355,17 @@ for (const mode of ['owned', 'replaced', 'stale', 'exposed', 'mining', 'hurt']) 
   })
 }
 
-test('daytime work selection gives a fresh autonomous replant a bounded turn', async t => {
-  const { bot, ctx } = fixture(t)
-  ctx.step = 'farm'
-  ctx.farm = { replant: { ticks: 1 }, replantUntil: Date.now() + 5000 }
-  ctx.taskPlanStep = 'beds'
-  assert.equal((await goal.decide(bot, ctx)).action, 'farm')
-  ctx.farm.replantUntil = Date.now() - 1
-  assert.equal((await goal.decide(bot, ctx)).action, 'beds')
-})
+for (const step of ['farm', 'farmbuild']) {
+  test(`daytime work selection gives a fresh autonomous ${step} replant a bounded turn`, async t => {
+    const { bot, ctx } = fixture(t)
+    ctx.step = step
+    ctx.farm = { replant: { ticks: 1 }, replantUntil: Date.now() + 5000 }
+    ctx.taskPlanStep = 'beds'
+    assert.equal((await goal.decide(bot, ctx)).action, step)
+    ctx.farm.replantUntil = Date.now() - 1
+    assert.equal((await goal.decide(bot, ctx)).action, 'beds')
+  })
+}
 
 test('castle retreat that lands inside ends the outside walk', t => {
   const { bot, ctx, walk } = guardedDoor(t)
