@@ -11,7 +11,7 @@ const scans = new WeakMap()
 
 // Each shaft (including its attached arm) is one job. Rotate the assignment
 // so a worker carrying out another order cannot reserve a target forever.
-function ready(bot, ctx, now) {
+function ready(bot, ctx, now, requested = false) {
   const st = ctx.castle
   const p = bot.entity?.position
   if (st?.phase !== 'complete' || !st.site || st.parked || castle.isLighthouse(st.blueprintVersion) ||
@@ -44,15 +44,34 @@ function ready(bot, ctx, now) {
   if (first) {
     tidy.targets = tidy.targets.filter(t => t.group === first.group)
     scan.retry.set(first.group, now + 120000)
-    return { center, tidy, scan }
+    return { center, tidy, scan, requested }
   }
   const tree = trees.ready(bot, ctx, now, { center, radius: RADIUS, owns })
   return tree ? { tree } : null
 }
 
-function start(bot, ctx, { center, tidy, scan }, forest) {
+// Only the worker handling the group reports it. Resolve the real roster
+// spelling (including the Bedrock prefix) and never fall back to public chat.
+function tellOwner(bot, line) {
+  const norm = s => s.replace(/^\./, '').toLowerCase()
+  const owner = norm(process.env.OWNER_USERNAME?.trim() || '')
+  if (!owner) return
+  const name = Object.keys(bot.players || {}).find(n => /^\.?[A-Za-z0-9_]+$/.test(n) && norm(n) === owner)
+  if (!name) return
+  try { bot.chat?.('/msg ' + name + ' ' + line) } catch (_) { /* reporting is optional */ }
+}
+
+function start(bot, ctx, { center, tidy, scan, requested }, forest) {
   const gen = stepGen(ctx)
   const group = tidy.targets[0].group
+  const n = tidy.targets.length
+  const label = `castle grounds at ${group}`
+  const report = requested && (n >= 5 || scan.reports?.has(group))
+  if (report && !scan.reports?.has(group)) {
+    scan.reports ??= new Map()
+    scan.reports.set(group, null)
+    tellOwner(bot, `${label}: clearing ${n} blocks`)
+  }
   tidy.afterCuts = (job, supports) => {
     const left = tidy.targets.filter(t => {
       const b = bot.blockAt(t.pos)
@@ -63,6 +82,11 @@ function start(bot, ctx, { center, tidy, scan }, forest) {
     if (left) scan.retry.set(group, now + (job.cut ? 30000 : 180000))
     else scan.retry.delete(group)
     console.log(`castle grounds group=${group} cut=${job.cut} left=${left} supports=${supports}`)
+    if (report && scans.get(ctx.castle) === scan) {
+      const result = `${left} remaining, ${supports} supports left`
+      if (scan.reports.get(group) !== result) tellOwner(bot, `${label}: pass ended, ${result}`)
+      scan.reports.set(group, result)
+    }
     if (left || supports) stepFailed(ctx, 'grounds-retry', gen)
     else stepDone(ctx, gen)
   }

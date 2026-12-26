@@ -106,3 +106,43 @@ test('a player high over the shaft blocks both new and already queued grounds cu
   bot.players.peer.entity.position.x++
   assert.equal(available(), true)
 })
+
+test('disconnected mixed scaffold scraps are checked and peeled from the top', () => {
+  const { bot, ctx, put, cells, scan } = world()
+  const piles = [
+    [[-14, 72, 38, 'dirt'], [-14, 73, 38], [-14, 74, 38], [-14, 75, 38], [-14, 75, 39], [-14, 75, 40],
+      [-13, 75, 40], [-13, 75, 41], [-13, 75, 39], [-13, 75, 38], [-14, 76, 39], [-14, 77, 39]],
+    [[10, 72, 19, 'oak_planks'], [11, 72, 19, 'oak_planks'], [11, 72, 20, 'oak_planks'], [11, 72, 21],
+      [12, 72, 21, 'oak_planks'], [12, 72, 20, 'oak_planks'], [12, 71, 20, 'oak_planks'], [12, 71, 21, 'oak_planks']],
+    [[7, 72, 19, 'oak_planks'], [7, 72, 20], [7, 71, 20]],
+  ]
+  for (const pile of piles) for (const entry of pile) put(...entry)
+  const { area, targets, safe } = scan()
+  const groups = Object.values(Object.groupBy(targets, t => t.group))
+  assert.deepEqual(groups.map(g => g.length), [12, 8, 3])
+  for (const group of groups) for (const t of group) {
+    assert.equal(safe(bot, ctx, t, area), true)
+    cells.delete(String(t.pos))
+  }
+  assert.equal(cells.size, 0)
+})
+
+test('mixed scrap recognition excludes fitted work, logs, platforms and plain wooden shapes', () => {
+  const { bot, ctx, put } = world()
+  const scan = () => tidy.columns(bot, ctx, new Vec3(7, 65, 20), 4).targets
+  put(7, 72, 19, 'oak_planks')
+  put(7, 72, 20)
+  put(7, 71, 20)
+  assert.equal(scan().length, 3)
+  for (const name of ['oak_log', 'oak_fence', 'torch', 'glass', 'chest', 'oak_wall_sign']) {
+    put(6, 72, 20, name)
+    assert.equal(scan().length, 0)
+  }
+  put(6, 72, 20, 'oak_planks')
+  put(6, 72, 19, 'oak_planks')
+  assert.equal(scan().length, 0)
+  put(7, 72, 20, 'oak_planks')
+  put(7, 71, 20, 'oak_planks')
+  put(6, 72, 19, 'air')
+  assert.equal(scan().length, 0)
+})

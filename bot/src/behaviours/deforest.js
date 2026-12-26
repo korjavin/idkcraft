@@ -24,6 +24,7 @@ const PICKUP_MS = 12000
 const STANCE_MS = 8000
 const PIT_GRACE_MS = 3000
 const SWEEP_MS = 8000
+const COLUMN_SWEEP_MS = 10000
 const DECAY_WAIT_MS = 5000
 const SWEEP_INTERVAL_MS = 20000
 const PROGRESS_MS = 60000
@@ -1187,6 +1188,9 @@ function tick(bot, ctx, now) {
     finish(bot, ctx, job, now)
     return
   }
+  if (job.tree && !deny && block && process.env.BOT_BODY === 'baritone' && !job.pillarGoal && !job.supports.size &&
+      !t.underDone && (t.under || t.refused || job.tree.floating && (!bot.canDigBlock(block) || bot.entity.onGround === false)) &&
+      approachUnderTree(bot, ctx, job, t, feet, now)) return
   // Native reach can turn true mid-jump, several blocks short of
   // the planned stance. Finish the ascent before cancelling that path.
   const ascending = t.kind === 'column' && job.pillarGoal && feet.y < pos.y - 3
@@ -1203,7 +1207,8 @@ function tick(bot, ctx, now) {
       const current = bot.blockAt(pos)
       if (current?.name !== name || logDeny(bot, ctx, job, current) || !bot.canDigBlock(current)) return
       const before = count(bot, name)
-      try { await bot.dig(current) } catch (_) { /* verify below */ }
+      let refusal
+      try { await bot.dig(current) } catch (e) { refusal = e?.code || e?.message }
       if (!active()) return
       const after = bot.blockAt(pos)
       if (after && after.name !== name) {
@@ -1221,7 +1226,8 @@ function tick(bot, ctx, now) {
           job.crown = { cells, tries: 0, until: now + SWEEP_MS }
         }
       } else {
-        nextRung(job, t, 'dig-refused')
+        if (job.tree) t.refused = true
+        nextRung(job, t, job.tree ? `dig-refused feet=${feet} ground=${bot.entity.onGround} reason=${refusal || 'unchanged'}` : 'dig-refused')
         t.hold = true // one ladder action before the next dig attempt
       }
     })
@@ -1263,6 +1269,47 @@ function nextRung(job, t, why) {
 function standable(bot, p) {
   const feet = bot.blockAt(p), head = bot.blockAt(p.offset(0, 1, 0)), floor = bot.blockAt(p.offset(0, -1, 0))
   return feet?.boundingBox === 'empty' && head?.boundingBox === 'empty' && floor?.boundingBox === 'block'
+}
+
+// A reachable log may be over open water. The regular adjacent stances
+// are at crown height, so retry from a supported cell below the canopy.
+// Prefer the side of the stump so the sapling cell stays free.
+function approachUnderTree(bot, ctx, job, t, feet, now) {
+  const pos = t.pos
+  if (!t.under) {
+    const options = []
+    for (const [dx, dz] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      for (let dy = 2; dy <= 5; dy++) {
+        const p = pos.offset(dx, -dy, dz)
+        if (feet.equals(p) || !standable(bot, p) || !solidBelow(bot, p) || occupied(bot, p)) continue
+        const floor = bot.blockAt(p.offset(0, -1, 0))
+        if (floor.name.endsWith('_leaves') || WOOD.test(floor.name) || HAZARDS.has(floor.name)) continue
+        options.push(p)
+      }
+    }
+    const score = p => p.distanceTo(feet) + (job.tree.stump && p.equals(job.tree.stump) ? 2 : 0)
+    t.under = options.sort((a, b) => score(a) - score(b))[0]
+    t.underUntil = now + WALK_MS
+  }
+  const s = t.under
+  if (s && !feet.equals(s) && now < t.underUntil) {
+    // At a narrow landing, a hanging leaf can block the only step up.
+    // Trim only reachable natural leaves directly over the approach.
+    for (let i = 0; i <= 2; i++) for (const dy of [1, 2, 3]) {
+      const q = s.offset(Math.sign(feet.x - s.x) * i, dy, Math.sign(feet.z - s.z) * i)
+      const leaf = bot.blockAt(q)
+      if (leaf?.name !== t.name.replace(/_log$/, '_leaves') || !leafSafe(bot, ctx, job, leaf) || t.leafTried?.has(key(q))) continue
+      clearGoal(bot, ctx)
+      ;(t.leafTried ||= new Set()).add(key(q))
+      run(bot, ctx, job, 'dig', async () => { try { await bot.dig(leaf) } catch (_) { /* try walking */ } })
+      return true
+    }
+    if (walk(bot, ctx, job, s, 0, `deforest:stance:${s}`, now,
+      new goals.GoalNear(s.x, s.y, s.z, 0), STANCE_MS)) return true
+  }
+  t.underDone = true
+  if (s && feet.equals(s)) t.hold = false
+  return false
 }
 
 function clearColumn(bot, ctx, job, feet, top) {
@@ -1502,7 +1549,8 @@ function sweepTick(bot, ctx, job, now) {
 function sweepDrops(bot, ctx, job, now, nearby = false, final = false) {
   const { minX, maxX, minZ, maxZ } = job.bounds
   const tried = nearby ? (job.nearTried ??= new Set()) : (job.itemTried ??= new Set())
-  let canopy = false
+  const column = final && job.tidy?.targets.some(t => t.kind === 'column')
+  let canopy = 0
   const drops = Object.values(bot.entities || {}).filter(e => {
     const p = e.position
     if (!p || e.id == null || p.x < minX || p.x >= maxX + 1 || p.z < minZ || p.z >= maxZ + 1) return false
@@ -1512,28 +1560,38 @@ function sweepDrops(bot, ctx, job, now, nearby = false, final = false) {
     const near = (q, r) => p.y <= q.y + 2 && p.y >= q.y - 40 && p.xzDistanceTo(q) <= r
     const harvest = job.debris.some(d => d.name === name && near(d.pos, 3)) ||
       /(_sapling|^apple|^stick|_log|^mangrove_propagule|_leaves)$/.test(name) && job.felled.some(q => near(q, 5))
-    // After descending from a single tree, let canopy drops fall together
+    // After descending from a tree or pillar, let canopy drops fall together
     // instead of starting one uphill path per stack. Recheck every tick.
-    if (harvest && job.tree && bot.entity.onGround !== false && p.y > bot.entity.position.y + 2) {
+    if (harvest && (column || (job.tree && bot.entity.onGround !== false)) && p.y > bot.entity.position.y + 2) {
       const below = bot.blockAt(p.floored().offset(0, -1, 0))
       if (below?.name === 'air' || below?.name?.endsWith('_leaves')) {
-        canopy = true
+        canopy++
         return false
       }
     }
     return harvest
   })
-  if (nearby) {
-    // One short diversion per interval, even if another drop spawns.
+  if (!nearby) job.uncollected = drops.length + canopy
+  if (nearby || column) {
     if (job.sweepId != null && !drops.some(e => e.id === job.sweepId)) {
       job.sweepId = null
-      job.nextSweep = now + SWEEP_INTERVAL_MS
       clearGoal(bot, ctx)
+      if (nearby) {
+        // One short diversion per interval, even if another drop spawns.
+        job.nextSweep = now + SWEEP_INTERVAL_MS
+        return false
+      }
+      job.columnSweepUntil = null
+    }
+    // A tall shaft can scatter dozens of stacks. Give the whole sweep
+    // one travel window, renewed only when a pursued item disappears.
+    if (column && now >= (job.columnSweepUntil ??= now + COLUMN_SWEEP_MS)) {
+      if (job.uncollected) console.log(`deforest drops left=${job.uncollected} canopy=${canopy}`)
       return false
     }
     const pos = bot.entity.position
     drops.sort((a, b) => pos.distanceTo(a.position) - pos.distanceTo(b.position))
-  } else job.uncollected = drops.length
+  }
   let drop = drops.find(e => e.id === job.sweepId && !tried.has(e.id)) || drops.find(e => !tried.has(e.id))
   if (final && !drop && job.missedItems) {
     // One shared grace period for saplings on verified decaying leaves.

@@ -248,7 +248,7 @@ describe('explicit maintenance before lighting', () => {
     cells.set(k, 'dirt')
     assert.equal(castle.menuFact(bot, ctx), 'clear')
     const notes = chats.filter(s => s.startsWith('castle remaining'))
-    assert.match(notes[0], /1 clutter \(partial\)/)
+    assert.match(notes[0], /1 clutter \(partial\) on site \(wider grounds excluded\)/)
     assert.doesNotMatch(notes[0], /targets verified/)
     assert.match(notes[1], /targets verified 1$/)
     for (const query of ['castle status', 'castle where', 'castle', 'lighthouse']) {

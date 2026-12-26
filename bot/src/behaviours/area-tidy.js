@@ -103,10 +103,27 @@ function columnGroup(bot, ctx, area, start, seen) {
         grounded = true
         continue
       }
-      if (!shaft(other?.name)) return []
+      if (!shaft(other?.name) && other?.name !== 'oak_planks') return []
       queue.push(q)
     }
   }
+  // Mixed offcuts left by a climb can form a small crooked pile. Never
+  // start at planks or follow them into a post, deck, roof or fitted build.
+  const materials = new Set(members.values())
+  if (!grounded && members.size <= 12 && lines.size > 1 && materials.size > 1 && materials.has('cobblestone')) {
+    const cells = [...lines.values()].flat().sort((a, b) => b.y - a.y)
+    const top = cells[0], low = cells.at(-1)
+    const span = (axis, row = cells) => Math.max(...row.map(p => p[axis])) - Math.min(...row.map(p => p[axis])) + 1
+    const width = span('x'), depth = span('z')
+    const levels = Object.values(Object.groupBy(cells, p => p.y))
+    const deck = levels.some(row => row.length >= 4 && row.length === span('x', row) * span('z', row))
+    if (low.y >= area.minY + 5 && top.y > low.y && !deck && width * depth <= 9 &&
+        Math.max(width, depth) <= 4 && width * depth * span('y') > cells.length &&
+        cells.every(p => removable(bot, ctx, p, bot.blockAt(p)))) {
+      return cells.map(pos => ({ pos, foot: pos, kind: 'column', name: members.get(key(pos)), group: top.x + ',' + top.z, members }))
+    }
+  }
+  if (materials.has('oak_planks')) return []
   const towers = [], steps = []
   for (const line of lines.values()) {
     if (line.length === 1) { steps.push(line[0]); continue }
