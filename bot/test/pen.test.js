@@ -661,6 +661,43 @@ describe('Baritone farm flock', () => {
     for (let id = 1; id <= size; id++) animal(bot, id, 'sheep', 10.5 + id % 2, 1.5)
     return { bot, fb, ctx }
   }
+  it('feeds managed adult pairs before a nearby baby, including mixed golden foods or fish', async () => {
+    for (const [name, first, second] of [['horse', 'golden_carrot', 'golden_apple'], ['donkey', 'golden_carrot', 'golden_apple'], ['cat', 'cod', 'salmon']]) {
+      const inv = [[first, 1], [second, 1]]
+      const { bot, fb, ctx } = setup(inv, 0)
+      for (let id = 1; id <= 3; id++) {
+        const e = animal(bot, id, name, 13.5 - id, 1.5)
+        e.tamed = true
+        e.baby = id === 1
+      }
+      const fed = []
+      bot.activateEntity = async e => {
+        fed.push([e.id, bot.heldItem.name])
+        inv.find(([name]) => name === bot.heldItem.name)[1]--
+      }
+      assert.equal(pen.ready(bot, fb), true)
+      await run(bot, ctx, fb, 50)
+      assert.deepEqual(fed, [[2, first], [3, second]])
+      assert.ok(fb.pen.breedAt[name] > now)
+    }
+  })
+
+  it('feeds a lone managed animal without exceeding pen capacity', async () => {
+    for (const n of [1, pen.PEN_CAP]) {
+      const inv = [['rotten_flesh', 2]]
+      const { bot, fb, ctx } = setup(inv, 0)
+      for (let i = 0; i < n; i++) animal(bot, i + 1, 'wolf', 11.5, 1.5).tamed = true
+      bot.activateEntity = async () => { inv[0][1]-- }
+      assert.equal(pen.census(bot, fb).in, n)
+      assert.equal(pen.ready(bot, fb), n === 1)
+      if (n === 1) {
+        await run(bot, ctx, fb, 30)
+        assert.equal(inv[0][1], 1)
+        assert.equal(pen.ready(bot, fb), false)
+      }
+    }
+  })
+
   it('requires a nearby pasture census and yields generic lures to the attending peer', t => {
     const { bot, fb, ctx } = setup([['wheat', 1]], 0)
     fb.site = { ...SITE, x: 8 }

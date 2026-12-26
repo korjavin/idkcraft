@@ -64,4 +64,40 @@ function breedingFoods(entity) {
   return foods(entity)
 }
 
-module.exports = { foods, canBreed, breedingFoods }
+// Only choose a pair if both can eat a breeding item from this pack.
+function chooseMeal(bot, animals, { owns = () => true, keepWheat = false } = {}) {
+  const pack = new Map()
+  for (const i of bot.inventory?.items?.() || []) pack.set(i.name, (pack.get(i.name) || 0) + i.count)
+  if (keepWheat) pack.delete('wheat')
+  if (!pack.size) return
+  const me = bot.entity.position
+  const candidates = []
+  for (const e of animals) {
+    if (!Number.isInteger(e?.id) || !e.position) continue
+    const food = foods(e).filter(name => pack.get(name) > 0)
+    if (!food.length) continue
+    const breed = breedingFoods(e).filter(name => pack.get(name) > 0)
+    candidates.push({ id: e.id, name: e.name, food, breed, pos: e.position, distance: me.distanceTo(e.position),
+      priority: e.baby ? 2 : e.tamed === false ? 1 : 0 })
+  }
+  candidates.sort((a, b) => a.priority - b.priority || a.distance - b.distance || a.id - b.id)
+  const pairs = candidates.filter(a => a.breed.length).slice(0, 32)
+  const shared = new Set()
+  for (const a of pairs) {
+    for (const b of pairs) {
+      if (a.id === b.id || a.name !== b.name || a.pos.distanceTo(b.pos) > 6) continue
+      const other = b.breed.find(food => food !== a.breed[0] || pack.get(food) >= 2)
+      if (!other) continue
+      if (!owns(a.pos.plus(b.pos).scaled(0.5))) {
+        shared.add(a.id)
+        shared.add(b.id)
+        continue
+      }
+      return { name: a.name, ids: [a.id, b.id], food: [a.breed[0], other] }
+    }
+  }
+  const one = candidates.find(a => !shared.has(a.id) && owns(a.pos))
+  if (one) return { name: one.name, ids: [one.id], food: [one.food[0]] }
+}
+
+module.exports = { foods, canBreed, breedingFoods, chooseMeal }

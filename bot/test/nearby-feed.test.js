@@ -127,7 +127,10 @@ test('a teammate closer to the pair handles both', () => {
   const fleet = process.env.BOT_FLEET
   try {
     process.env.BOT_FLEET = 'Worker,Peer'
-    assert.equal(feed.ready(bot, ctx, Date.now()), undefined)
+    const now = Date.now()
+    assert.equal(feed.ready(bot, ctx, now), undefined)
+    assert.equal(feed.ready(bot, ctx, now + 19000), undefined)
+    assert.deepEqual(feed.ready(bot, ctx, now + 21000)?.ids, [1, 2])
   } finally {
     if (fleet === undefined) delete process.env.BOT_FLEET
     else process.env.BOT_FLEET = fleet

@@ -1,6 +1,6 @@
 'use strict'
 
-const { foods, breedingFoods } = require('../animal-food')
+const { foods, breedingFoods, chooseMeal } = require('../animal-food')
 const { roster } = require('../fleet-castle')
 const { inPen } = require('../farm-plan')
 const { stepDone, isFinished } = require('../step')
@@ -28,43 +28,30 @@ function nearby(bot, ctx, e) {
 // different pair comes closer during the walk.
 function ready(bot, ctx, now) {
   if (!free(bot, ctx) || !bot.entity?.position?.distanceTo || !bot.activateEntity || !bot.equip || ctx.feedRetry > now) return
-  const pack = new Map()
-  for (const i of bot.inventory?.items?.() || []) pack.set(i.name, (pack.get(i.name) || 0) + i.count)
-  if (!pack.size) return
   const me = bot.entity.position
   const peers = roster().filter(name => name !== bot.username && bot.players?.[name]?.entity?.position?.distanceTo)
-  const candidates = []
-  for (const e of Object.values(bot.entities || {})) {
-    if (!Number.isInteger(e?.id) || ctx.fedUntil?.get(e.id) > now || !nearby(bot, ctx, e)) continue
-    if (e.name === 'sheep' && now - ctx.farmFedAt < FEED_COOLDOWN_MS) continue
-    const food = foods(e).filter(name => pack.get(name) > 0)
-    if (!food.length) continue
-    const breed = breedingFoods(e).filter(name => pack.get(name) > 0)
-    candidates.push({ id: e.id, name: e.name, food, breed, pos: e.position, distance: me.distanceTo(e.position),
-      priority: e.baby ? 2 : e.tamed === false ? 1 : 0 })
-  }
-  candidates.sort((a, b) => a.priority - b.priority || a.distance - b.distance || a.id - b.id)
   const owns = pos => !peers.some(name => {
     const d = bot.players[name].entity.position.distanceTo(pos)
     return d < me.distanceTo(pos) || (d === me.distanceTo(pos) && name < bot.username)
   })
-  const pairs = candidates.filter(a => a.breed.length).slice(0, 32)
-  const shared = new Set()
-  for (const a of pairs) {
-    for (const b of pairs) {
-      if (a.id === b.id || a.name !== b.name || a.pos.distanceTo(b.pos) > 6) continue
-      const other = b.breed.find(food => food !== a.breed[0] || pack.get(food) >= 2)
-      if (!other) continue
-      if (!owns(a.pos.plus(b.pos).scaled(0.5))) {
-        shared.add(a.id)
-        shared.add(b.id)
-        continue
-      }
-      return { name: a.name, ids: [a.id, b.id], food: [a.breed[0], other], start: now, fed: 0 }
-    }
+  const animals = Object.values(bot.entities || {}).filter(e =>
+    !(ctx.fedUntil?.get(e?.id) > now) && nearby(bot, ctx, e) &&
+    !(e.name === 'sheep' && now - ctx.farmFedAt < FEED_COOLDOWN_MS))
+  const meal = chooseMeal(bot, animals, { owns })
+  if (meal) {
+    delete ctx.feedYield
+    return { ...meal, start: now, fed: 0 }
   }
-  const one = candidates.find(a => !shared.has(a.id) && owns(a.pos))
-  if (one) return { name: one.name, ids: [one.id], food: [one.food[0]], start: now, fed: 0 }
+  // The closer teammate may be busy or have no suitable food. Give it
+  // one full approach window, then let the stocked worker take over.
+  const backup = peers.length && chooseMeal(bot, animals)
+  const key = backup && backup.ids.slice().sort().join(',')
+  if (!backup) { delete ctx.feedYield; return }
+  if (ctx.feedYield?.key !== key) ctx.feedYield = { key, at: now }
+  else if (now - ctx.feedYield.at >= MAX_MS) {
+    delete ctx.feedYield
+    return { ...backup, start: now, fed: 0 }
+  }
 }
 
 function run(bot, ctx) {
