@@ -269,6 +269,11 @@ function run(bot, ctx) {
   fb.kind = 'farm'
   if (fb.pasture && ((fb.built && !fb.pen?.supply && visitDue(bot, fb)) ||
       (!fb.built && !Array.isArray(fb.site.prep))) && approachPasture(bot, ctx, fb)) return
+  if (fb.pasture && fb.built && process.env.BOT_BODY === 'baritone' && !fb.pen?.ep && !fb.pen?.breed &&
+      !ctx.digInFlight && !ctx.placeInFlight && !ctx.deforest && !bot.currentWindow) {
+    const tree = require('./tree-plan').gateTree(bot, fb)
+    if (tree && require('./deforest').startTree(bot, ctx, tree)) return
+  }
   if (!fb.site) {
     if (Date.now() < (fb.noSiteUntil || 0)) { stepFailed(ctx, 'no-site'); return }
     if (!fb.siteSkip) fb.siteSkip = new Set()

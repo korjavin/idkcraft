@@ -406,6 +406,7 @@ function startTree(bot, ctx, plan) {
   const job = prepare(bot, treeWork.base(tree), 12, false, null, tree)
   if (typeof job === 'string') return false
   clearGoal(bot, ctx)
+  if (plan.entrance) job.crown = { cells: plan.entrance, tries: 0, until: Date.now() + SWEEP_MS }
   ctx.deforest = job
   return true
 }

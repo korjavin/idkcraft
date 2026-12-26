@@ -1,6 +1,7 @@
 'use strict'
 
 const Vec3 = require('vec3')
+const { GATE, penX } = require('../farm-plan')
 const { BUILT_ONLY } = require('./util')
 const { isSaplingName } = require('./harvest')
 
@@ -27,10 +28,11 @@ function plantingCell(bot, low, rock) {
 
 // Try a nearby grass patch only beside exposed natural stone or sand.
 // Paving, structures and unloaded surfaces never nominate a fallback.
-function nearbyGrass(bot, ground) {
-  for (let r = 1; r <= 4; r++) {
+function nearbyGrass(bot, ground, gate = false) {
+  for (let r = 1; r <= (gate ? 9 : 4); r++) {
     for (let dx = -r; dx <= r; dx++) for (let dz = -r; dz <= r; dz++) {
       if (Math.ceil(Math.hypot(dx, dz)) !== r) continue
+      if (gate && (dz > -4 || Math.abs(dx) < 4)) continue
       const cell = ground.offset(dx, 1, dz)
       if (bot.blockAt(cell.offset(0, -1, 0))?.name !== 'grass_block') continue
       const name = bot.blockAt(cell)?.name
@@ -62,7 +64,7 @@ function detachedBranch(bot, p, leaves) {
 
 // Trace wood, never leaves. Rising diagonal forks belong to a tree, while
 // merely sharing a canopy with the next trunk does not make it a target.
-function trace(bot, seed, checked) {
+function trace(bot, seed, checked, gate) {
   const name = bot.blockAt(seed)?.name
   if (!LOG.test(name)) return null
   const leaves = name.replace(/_log$/, '_leaves')
@@ -90,6 +92,7 @@ function trace(bot, seed, checked) {
         // A field supply chest beside a rooted trunk can outlive
         // banking. Keep the structure veto on floating wood and on beams.
         const fieldChest = block.name === 'chest' && d.y === 0 && SOIL.has(under)
+        if (gate && p === seed && q.equals(gate) && block.name.endsWith('_fence_gate')) continue
         if (!fieldChest && (BUILT_ONLY.test(block.name) || /_(sign|banner)$/.test(block.name))) built = true
         if (block.name !== leaves) continue
         const props = block.getProperties?.()
@@ -138,6 +141,25 @@ function planTree(bot, pos) {
   return trace(bot, new Vec3(pos.x, pos.y, pos.z).floored(), new Set())
 }
 
+// Only the inner threshold of a known pasture gets the gate exception.
+// Demand a straight, rooted trunk and a natural crown, never a joined beam.
+function gateTree(bot, fb) {
+  if (!fb?.pasture || !fb.built || !fb.site || !bot.blockAt) return null
+  const gate = new Vec3(fb.site.x + penX(fb, GATE.dx), fb.site.y, fb.site.z + GATE.dz)
+  if (!(bot.entity?.position?.distanceTo?.(gate) <= 15) || !bot.blockAt(gate)?.name.endsWith('_fence_gate')) return null
+  const root = gate.offset(0, 0, 1)
+  const tree = trace(bot, root, new Set(), gate)
+  if (!tree || tree.floating || tree.logs.length < 3 || tree.logs.some(p =>
+    p.x !== root.x || p.z !== root.z || bot.blockAt(p).getProperties?.()?.axis !== 'y')) return null
+  const crown = bot.blockAt(tree.logs[0].offset(0, 1, 0))
+  const props = crown?.getProperties?.()
+  if (crown?.name !== tree.name.replace(/_log$/, '_leaves') ||
+      String(props?.persistent) !== 'false' || Number(props.distance) !== 1) return null
+  tree.stump = nearbyGrass(bot, gate.offset(0, -1, 0), true)
+  tree.entrance = [-1, 0, 1].map(dz => gate.offset(0, 1, dz))
+  return tree
+}
+
 function findFloating(bot, radius = 20, skip = () => false) {
   if (!bot?.entity?.position || !bot.findBlocks || !bot.blockAt) return null
   const matching = Object.entries(bot.registry?.blocksByName || {}).filter(([name]) => LOG.test(name)).map(([, b]) => b.id)
@@ -162,4 +184,4 @@ function findFloating(bot, radius = 20, skip = () => false) {
   return fallback
 }
 
-module.exports = { planTree, findFloating }
+module.exports = { planTree, findFloating, gateTree }

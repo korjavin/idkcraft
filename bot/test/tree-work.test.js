@@ -302,3 +302,51 @@ test('pending tree memory rejects mismatched worlds, dimensions, stale and malfo
     assert.equal(disk.load(at).treeQueue, undefined)
   }
 })
+
+function gateFixture() {
+  const f = fixture()
+  const { bot, ctx, blocks } = f
+  blocks.clear()
+  const gate = new Vec3(0, 64, 0), root = gate.offset(0, 0, 1)
+  ctx.farmBuild = { site: gate.offset(-4, 0, 0), pasture: true, built: true, visitAt: Date.now() + 10000 }
+  bot.entity.position = gate.offset(0, 0, -2)
+  blocks.set(String(gate), 'oak_fence_gate')
+  for (let dy = 0; dy < 4; dy++) blocks.set(String(root.offset(0, dy, 0)), 'oak_log')
+  blocks.set(String(root.offset(0, 4, 0)), 'oak_leaves')
+  blocks.set(String(gate.offset(0, 1, 0)), 'oak_leaves')
+  const read = bot.blockAt
+  bot.blockAt = p => ({ ...read(p), getProperties: () => ({ axis: 'y', distance: 1, persistent: false }) })
+  return { ...f, gate, root }
+}
+
+test('pasture visit clears only the tree in the doorway and plants on grass outside the approach', async () => {
+  const { bot, ctx, gate, root, blocks, cuts, planted, finish } = gateFixture()
+  assert.equal(planTree(bot, root), null)
+  require('../src/behaviours/farmbuild')(bot, ctx)
+  const tree = ctx.deforest.tree
+  assert.ok(tree.stump.z <= -4 && Math.abs(tree.stump.x) >= 4)
+  bot.pathfinder.setGoal = g => { if (g) bot.entity.position = tree.stump.offset(1, 0, 0) }
+  await finish()
+  assert.equal(cuts.filter(p => p.x === root.x && p.z === root.z && p.y < 68).length, 4)
+  assert.equal(blocks.get(String(gate)), 'oak_fence_gate')
+  assert.equal(blocks.has(String(gate.offset(0, 1, 0))), false)
+  assert.deepEqual(planted.map(a => a.p), [tree.stump])
+  bot.entity.position = gate.offset(0, 0, -2)
+  assert.equal(require('../src/behaviours/reforest').plantSpotOk(bot, ctx, root.x, root.y, root.z), false)
+})
+
+test('gate exception excludes attached beams, artificial leaves and unconfirmed gates', () => {
+  const { bot, ctx, gate, root, blocks } = gateFixture()
+  const check = () => require('../src/behaviours/tree-plan').gateTree(bot, ctx.farmBuild)
+  assert.ok(check())
+  const beam = String(root.offset(1, 2, 0))
+  blocks.set(beam, 'oak_log')
+  assert.equal(check(), null)
+  blocks.delete(beam)
+  blocks.delete(String(gate))
+  assert.equal(check(), null)
+  blocks.set(String(gate), 'oak_fence_gate')
+  const read = bot.blockAt
+  bot.blockAt = p => ({ ...read(p), getProperties: () => ({ axis: 'y', distance: 1, persistent: true }) })
+  assert.equal(check(), null)
+})
