@@ -4112,8 +4112,8 @@ function supplyTower(bot, ctx, now) {
   }
   if (!trip) {
     if (!bot.entity.onGround || !bot.inventory.emptySlotCount?.()) return false
-    const stocked = c => c?.contents?.dirt >= target - dirtOnHand(bot) + 2 &&
-      c.y === st.site.y && Math.hypot(c.x - p.x, c.z - p.z) <= (tall ? 20 : 14) &&
+    const stocked = (c, radius, minimum) => c?.contents?.dirt >= minimum - dirtOnHand(bot) + 2 &&
+      c.y === st.site.y && Math.hypot(c.x - p.x, c.z - p.z) <= radius &&
       (!tall || blueprint.apronOf(st, c)) &&
       nameAt(bot, c) === 'chest'
     // Peer reads only nominate a destination. Recheck the open inventory
@@ -4124,8 +4124,14 @@ function supplyTower(bot, ctx, now) {
     const peers = Array.isArray(ctx.peerChests) && Date.now() - ctx.peerChestsAt < memory.SAVE_MIN_MS
       ? ctx.peerChests : []
     const same = (p, c) => p?.x === c.x && p.y === c.y && p.z === c.z
-    const chest = local.find(c => stocked(c) && !peers.some(p => same(p, c) && p.at > (c.at || 0))) ||
-      peers.find(c => stocked(c) && !local.some(p => same(p, c) && p.at >= c.at))
+    const findStock = (radius, minimum) => local.find(c => stocked(c, radius, minimum) && !peers.some(p => same(p, c) && p.at > (c.at || 0))) ||
+      peers.find(c => stocked(c, radius, minimum) && !local.some(p => same(p, c) && p.at >= c.at))
+    // Only extend the search on departure from the residence. A short
+    // stack isn't worth a detour to the outlying shared store.
+    const home = ctx.castleShelf
+    const nearby = findStock(tall ? 20 : 14, target)
+    const chest = nearby || (!tall && home?.phase === 'complete' && home.site &&
+      blueprint.inFootprint(home, p) && findStock(32, SHELTER_RESERVE + 35))
     if (!chest || bot.currentWindow || bot.pathfinder.goal) return false
     // On leaving home the shelter lease can outlast the goal switch by
     // one tick. Starting the tower route now would bypass the chest.
@@ -4134,7 +4140,7 @@ function supplyTower(bot, ctx, now) {
       return true
     }
     if (!valid()) return false
-    trip = { chest, gen, until: now + 15000 }
+    trip = { chest, gen, minimum: nearby ? target : SHELTER_RESERVE + 35, until: now + (nearby ? 15000 : 30000) }
     liftSupply.set(st, trip)
   }
   const c = trip.chest
@@ -4155,7 +4161,7 @@ function supplyTower(bot, ctx, now) {
     const before = dirtOnHand(bot)
     const available = stacks.reduce((sum, i) => sum + i.count, 0)
     const n = Math.min(available - 2, 64 - before)
-    if (!stack || n < target - before || n <= 0 || !valid()) return
+    if (!stack || n < trip.minimum - before || n <= 0 || !valid()) return
     await win.withdraw(stack.type, stack.metadata, n)
     console.log(`castle lift supply dirt=${dirtOnHand(bot) - before} wanted=${n}`)
   }, c, valid, valid).finally(() => { trip.busy = false })
