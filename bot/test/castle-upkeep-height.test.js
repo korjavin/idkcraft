@@ -454,6 +454,45 @@ describe('automatic moat maintenance', () => {
 })
 
 describe('canal lining placement', () => {
+  function bank() {
+    const st = own({ fleetProject: true })
+    const ctx = { castle: st, step: 'castle', work: true }
+    const c = { x: 110, y: 61, z: 210, idx: 123, kind: 'stone', prep: 'fill', lining: 'floor' }
+    const cells = new Map()
+    for (let y = c.y; y < SITE.y; y++) cells.set(key(c.x, y, c.z), 'air')
+    const bot = worldBot(cells, new Vec3(107.3, 64, 212.7))
+    const read = bot.blockAt
+    bot.blockAt = p => ({ ...read(p), shapes: [[0, 0, 0, 1, 1, 1]] })
+    return { bot, st, ctx, c, cells }
+  }
+
+  it('walks to the lip for a deep floor and can still place from below grade', quiet(async () => {
+    const { bot, ctx, st, c } = bank()
+    assert.equal(castle.repairApproach(bot, ctx, st, c, 1000), true)
+    const { x, y, z } = bot.pathfinder.goal
+    assert.equal(Math.hypot(x - c.x, z - c.z), 1)
+    bot.entity.position = new Vec3(x + 0.3, y, z + 0.7)
+    assert.equal(castle.repairApproach(bot, ctx, st, c, 2000), false)
+    bot.entity.position = new Vec3(c.x + 1.5, c.y - 1, c.z + 0.5)
+    assert.equal(castle.repairApproach(bot, ctx, st, c, 3000), false)
+  }))
+
+  it('retries from another bank tile when the actual stop misses the support face', quiet(async logs => {
+    const { bot, ctx, st, c, cells } = bank()
+    for (let x = 107; x <= 113; x++) for (let z = 207; z <= 213; z++) {
+      if (x !== 108 || z !== 212) cells.set(key(x, 64, z), 'stone')
+    }
+    assert.equal(castle.repairApproach(bot, ctx, st, c, 1000), true)
+    assert.equal(bot.pathfinder.goal.x, 108)
+    bot.entity.position = new Vec3(108.2, 64, 212.8)
+    cells.delete(key(109, 64, 210))
+    assert.equal(castle.repairApproach(bot, ctx, st, c, 2000), true)
+    assert.equal(bot.pathfinder.goal.x, 109)
+    assert.ok(logs.some(l => l.includes('result=short')))
+    assert.ok(!logs.some(l => l.includes('result=arrived')))
+  }))
+
+
   for (const change of ['none', 'stop', 'water', 'owner']) it('rechecks after equip on ' + change, quiet(async () => {
     const st = own(), cells = painted()
     const c = { x: SITE.x + 3, y: SITE.y - 3, z: SITE.z + 8 }
