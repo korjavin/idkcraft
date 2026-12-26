@@ -84,3 +84,14 @@ test('follows checked adjacent goals and stops upon reaching grade', async t => 
   tick()
   assert.equal(outcome, 'out')
 })
+
+test('grounded edge over a lower stair waits briefly without placing or walking', t => {
+  const { bot, ctx, plan, gap } = setup(t)
+  const ep = { stair: plan(), start: 0 }
+  bot.entity.position = gap.offset(0.5, 2, 0.7)
+  const tick = now => step.tick(bot, ctx, ep, now, () => true, reason => reason)
+  assert.equal(tick(1000), true)
+  assert.equal(tick(2000), true)
+  assert.equal(tick(4000), 'changed')
+  assert.equal(bot.blockAt(gap).name, 'air')
+})
