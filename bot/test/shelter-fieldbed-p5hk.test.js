@@ -132,6 +132,30 @@ describe('p5hk field bed', () => {
   })
 
 
+  it('retries a dusk refusal at the field bed before the long indoor cooldown', async () => {
+    const bot = fieldBot(false)
+    bot.beds.set(key(40, 64, 0), 'red_bed')
+    bot.beds.set(key(41, 64, 0), 'red_bed')
+    bot.entity.position = pos(41.5, 64, 1.5)
+    const ctx = { step: 'shelter', stepStatus: 'running', castle: { siteBed: { x: 40, y: 64, z: 0 } } }
+    const sleep = bot.sleep
+    let calls = 0
+    bot.sleep = async bed => {
+      if (++calls === 1) throw new Error('You can sleep only at night or during thunderstorms')
+      await sleep(bed)
+    }
+    const tick = () => home.shelter(bot, ctx, null, {})
+    tick()
+    tick()
+    await wait(5)
+    tick()
+    assert.equal(calls, 1)
+    for (let i = 0; i < 5; i++) tick()
+    await wait(5)
+    assert.ok(bot.isSleeping)
+    assert.equal(calls, 2)
+  })
+
   it('a placed castle site bed in range: walks to it, sleeps, dawn leaves it standing', async () => {
     const bot = fieldBot(false)
     bot.beds.set(key(40, 64, 0), 'red_bed')
