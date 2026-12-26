@@ -267,3 +267,20 @@ test('low air takes priority over a hidden outer guard while swimming', t => {
   threat.position = bot.entity.position.offset(6, 0, 0)
   assert.ok(fleeReflex(bot, ctx))
 })
+
+test('rest seven below grade can return past a hidden deep outer guard', t => {
+  const { bot, ctx, threat } = course(t)
+  ctx.castle.phase = 'complete'
+  ctx.step = 'rest'
+  const p = bot.entity.position = bot.entity.position.offset(0, -11, 0)
+  threat.position = p.offset(-6, -4, 4)
+  bot.world = { raycast: () => null }
+  assert.ok(fleeReflex(bot, ctx))
+  bot.world.raycast = () => ({})
+  assert.equal(fleeReflex(bot, ctx), false)
+  assert.equal(ctx.fleetFlee, null)
+  threat.position = p.offset(-6, -4, 3)
+  assert.ok(fleeReflex(bot, ctx))
+  threat.position = p.offset(-9, 0, 0)
+  assert.ok(fleeReflex(bot, ctx))
+})
