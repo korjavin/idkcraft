@@ -407,3 +407,35 @@ test('refused hanging log over water retries below the crown, leaving its dirt c
   assert.equal(blocks.get(String(decor)), 'oak_leaves')
   assert.deepEqual(planted.map(p => p.p), [stump])
 })
+
+test('floating log over water tries a second dry landing after noPath before digging', async () => {
+  const { bot, ctx, blocks, cuts } = fixture()
+  blocks.clear()
+  const log = new Vec3(44, 68, -33)
+  blocks.set(String(log), 'oak_log')
+  blocks.set(String(log.offset(0, 1, 0)), 'oak_leaves')
+  for (const dz of [-1, 1]) blocks.set(String(log.offset(0, -5, dz)), 'cobblestone')
+  const wet = log.offset(1, -5, 0)
+  blocks.set(String(wet.offset(0, -1, 0)), 'dirt')
+  const read = bot.blockAt
+  bot.blockAt = p => p.y === 63 && !blocks.has(String(p))
+    ? { name: p.equals(wet) ? 'water' : 'air', position: p, boundingBox: 'empty' }
+    : read(p)
+  bot.entity.position = new Vec3(45.5, 62.5, -31.5)
+  bot.entity.onGround = false
+  bot.entity.isInWater = true
+  assert.ok(forest.startTree(bot, ctx, planTree(bot, log)))
+  const now = Date.now()
+  forest.tick(bot, ctx, now)
+  assert.ok(bot.pathfinder.goal.isEnd(log.offset(0, -4, 1)))
+  ctx.lastPathStatus = 'noPath'
+  forest.tick(bot, ctx, now + 4000)
+  forest.tick(bot, ctx, now + 5000)
+  const landing = log.offset(0, -4, -1)
+  assert.ok(bot.pathfinder.goal?.isEnd(landing))
+  assert.deepEqual(cuts, [])
+  Object.assign(bot.entity, { position: landing.offset(0.5, 0, 0.5), onGround: true, isInWater: false })
+  forest.tick(bot, ctx, now + 6000)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(cuts, [log])
+})
