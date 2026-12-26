@@ -1590,8 +1590,10 @@ test('graceful restart consumes the exact owner square once and surveys fresh bl
   assert.equal(ctx.followName, null)
   assert.ok(ticker.saveMemory())
   assert.equal(JSON.parse(fs.readFileSync(env.BOT_MEMORY_FILE)).follow, null)
-  restart.save(bot, ctx)
   const path = env.BOT_MEMORY_FILE + '.deforest'
+  restart.save(bot, { ...ctx, deforest: { ...ctx.deforest, tree: {} } })
+  assert.equal(fs.existsSync(path), false, 'a one-tree harvest must never resume as area clearing')
+  restart.save(bot, ctx)
   const saved = JSON.parse(fs.readFileSync(path))
   assert.equal(saved.logs, undefined)
   const next = start()

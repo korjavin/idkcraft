@@ -193,7 +193,7 @@ function snapshot(bot) {
 // listener retains no job and invalidates replacements even while stopped.
 const confirmed = new WeakMap()
 
-function prepare(bot, center, radius, unloaded = false, tidy = null) {
+function prepare(bot, center, radius, unloaded = false, tidy = null, tree = null) {
   const wood = Object.values(bot.registry.blocksByName).filter(b => WOOD.test(b.name)).map(b => b.id)
   if (!tidy && !wood.length) return 'no trees found in that area'
   const bounds = tidy?.area || { minX: center.x - radius, maxX: center.x + radius, minZ: center.z - radius, maxZ: center.z + radius,
@@ -212,12 +212,12 @@ function prepare(bot, center, radius, unloaded = false, tidy = null) {
       supports.set(id, { ...entry, tries: 0, waits: 0, until: null, retired: false })
     }
   }
-  const logs = tidy ? tidy.targets.slice() : survey.length ? [] : targets(bot, wood, center, 48, bounds, bounds, { supports }, bot._tickerCtx)
-  if (!tidy && !survey.length && !logs.length && !supports.size) return 'no trees found in that area'
-  const storage = tidy ? [] : storageChests(bot, center, 32, 32)
+  const logs = tree ? tree.logs.map(pos => ({ pos, name: tree.name })) : tidy ? tidy.targets.slice() : survey.length ? [] : targets(bot, wood, center, 48, bounds, bounds, { supports }, bot._tickerCtx)
+  if (!tree && !tidy && !survey.length && !logs.length && !supports.size) return 'no trees found in that area'
+  const storage = tidy || tree ? [] : storageChests(bot, center, 32, 32)
   const base = snapshot(bot)
-  console.log(`${tidy ? 'tidy' : 'deforest'} start r=${radius} logs=${logs.length} chunks=${survey.length}`)
-  return { tidy, logs, survey, supports, logTypes: wood, unseen: 0, storage, base, wood: new Set(), cut: 0, stored: 0, used: 0, missed: 0, batch: 0, chestIndex: 0,
+  console.log(`${tree ? 'tree' : tidy ? 'tidy' : 'deforest'} start r=${radius} logs=${logs.length} chunks=${survey.length}`)
+  return { tree, noStorage: !!tree, tidy, logs, survey, supports, logTypes: wood, unseen: 0, storage, base, wood: new Set(), cut: 0, stored: 0, used: 0, missed: 0, batch: 0, chestIndex: 0,
     bounds, center, radius, members: new Set(logs.map(t => key(t.pos))), felled: [], deferred: [], pass: 1, passCut: 0, emptyPasses: 0,
     leaves: 0, errs: {}, debris: [], scaffold: [], scaffoldSets: [], surveyed: new Set() }
 }
@@ -398,6 +398,10 @@ function pause(ctx) {
 function finish(bot, ctx, job, now) {
   if (tidySupports(bot, ctx, job, now)) { job.finishing = true; return }
   if (sweepDrops(bot, ctx, job, now, false, true)) { job.finishing = true; return }
+  if (job.tree) {
+    job.finishing = true
+    return require('./tree-work').finish(bot, ctx, job, now, walk)
+  }
   if (ctx.lastGoalKey?.startsWith('deforest:')) clearGoal(bot, ctx)
   const supports = job.supports?.size || 0
   const unverified = bot.supportsNativePlacement === false && job.walk
@@ -1048,7 +1052,7 @@ function tick(bot, ctx, now) {
   }
   if (!job.tidy && !job.noStorage && bot.inventory.emptySlotCount() < 2) { capacityTick(bot, ctx, job, now); return }
   if (!job.logs.length) { surveyTick(bot, ctx, job, now); return }
-  if (now - (job.progressAt ??= now) >= PROGRESS_MS) {
+  if (!job.tree && now - (job.progressAt ??= now) >= PROGRESS_MS) {
     job.progressAt = now
     reportSupports(job)
     if (job.tidy) say(bot, `tidy: removed ${job.cut}, checking ${job.logs.length} more`)
@@ -1425,6 +1429,7 @@ function sweepDrops(bot, ctx, job, now, nearby = false, final = false) {
 // stop when a rescan finds no tree log, or two passes in a row cut nothing.
 function endPass(bot, ctx, job, now) {
   if (sweepTick(bot, ctx, job, now)) return
+  if (job.tree) return finish(bot, ctx, job, now)
   // An unloaded deferred log (null read) is still there until seen gone.
   const still = job.deferred.filter(t => { const b = bot.blockAt(t.pos); return !b || b.name === t.name })
   let found = []
