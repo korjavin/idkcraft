@@ -889,3 +889,25 @@ it('leaves remote wheat standing when early dusk would interrupt replanting', as
   await farm(bot, ctx)
   assert.deepEqual(bot.ops.dig, ['wheat'])
 })
+
+it('leaves a ripe carrot when switching from a meal to farm restores the hostile return radius', async t => {
+  const body = process.env.BOT_BODY
+  process.env.BOT_BODY = 'baritone'
+  t.after(() => { if (body === undefined) delete process.env.BOT_BODY; else process.env.BOT_BODY = body })
+  const { Vec3 } = require('vec3')
+  const bot = mockBot({
+    cells: { '1,64,0': { name: 'carrots', props: { age: 7 } }, '1,63,0': 'farmland' },
+    items: [{ name: 'carrot', count: 4 }]
+  })
+  const ctx = ctxOf()
+  ctx.home = { built: true, site: { x: 90, y: 64, z: 0 } }
+  bot.time = { timeOfDay: 4000 }
+  bot.health = 20
+  bot.entity.position = new Vec3(0, 64, 0)
+  bot.entities = [9, 12].map(x => ({ name: 'zombie', position: new Vec3(x, 64, 0) }))
+  await farm(bot, ctx)
+  assert.deepEqual(bot.ops.dig, [])
+  bot.entities = []
+  await farm(bot, ctx)
+  assert.deepEqual(bot.ops.dig, ['carrots'])
+})
