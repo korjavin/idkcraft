@@ -135,3 +135,31 @@ test('prioritize a replantable canopy over pavement, and recognize an existing s
   const existing = put(6, 65, 0, 'oak_sapling')
   assert.deepEqual(findFloating(bot).stump, existing)
 })
+
+test('after a restart only a lone suspended branch with multiple direct wild leaves is recoverable', () => {
+  const { put, bot } = scene()
+  const branch = put(-13, 73, 7, 'oak_log', { axis: 'x' })
+  put(-11, 72, 9, 'oak_log', { axis: 'z' })
+  assert.equal(findFloating(bot), null)
+  const props = { persistent: 'false', distance: '1', waterlogged: 'false' }
+  put(-13, 74, 7, 'oak_leaves', props)
+  assert.equal(findFloating(bot), null)
+  for (const invalid of [{}, { ...props, persistent: true }, { ...props, distance: 2 }, { ...props, waterlogged: true }]) {
+    put(-12, 73, 7, 'oak_leaves', invalid)
+    assert.equal(findFloating(bot), null)
+  }
+  put(-12, 73, 7, 'birch_leaves', props)
+  assert.equal(findFloating(bot), null)
+  put(-12, 73, 7, 'oak_leaves', props)
+  assert.deepEqual(findFloating(bot).logs, [branch])
+  for (const name of ['oak_log', 'birch_log', 'oak_planks', 'stone']) {
+    put(-14, 73, 7, name)
+    assert.equal(planTree(bot, branch), null)
+  }
+  put(-14, 73, 7, 'oak_leaves', props)
+  put(-13, 73, 6, 'oak_leaves', props)
+  put(-13, 73, 8, 'oak_leaves', props)
+  assert.deepEqual(planTree(bot, branch).logs, [branch])
+  put(-13, 72, 7, 'grass_block')
+  assert.equal(planTree(bot, branch), null)
+})
