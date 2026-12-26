@@ -90,3 +90,40 @@ it('a confirmed distant stripe supply comes before mining but blind long trips w
   assert.equal(fetch.pickChest(bot, ctx, leg, 'white_stripe')?.k, keyOf(bank))
   assert.equal(fetch.pickChest(bot, ctx, leg, 'white_stripe'), null)
 })
+
+it('a solid cover blocks both lids of a double, but not a barrel or independent neighbor', t => {
+  const prior = process.env.BOT_BODY
+  process.env.BOT_BODY = 'baritone'
+  t.after(() => { if (prior === undefined) delete process.env.BOT_BODY; else process.env.BOT_BODY = prior })
+  const registry = require('minecraft-data')('26.1.2')
+  const Block = require('prismarine-block')('26.1.2')
+  const containers = [208, 207, 206, 205].map(x => ({ x, y: 64, z: -37, at: Date.now(), contents: { white_wool: 6 } }))
+  const lids = new Map([[207, 'cobblestone'], [206, 'dirt'], [205, 'stone']])
+  const worker = { ...bot, entity: { position: { x: 209, y: 64, z: -37 } }, blockAt(p) {
+    if (p.y === 65) return Block.fromStateId(registry.blocksByName[lids.get(p.x) || 'air'].defaultState, 0)
+    const type = p.x === 208 ? 'right' : p.x === 207 ? 'left' : 'single'
+    return { boundingBox: 'block', name: p.x === 205 ? 'barrel' : 'chest', getProperties: () => ({ type, facing: 'north' }) }
+  } }
+  const pick = () => fetch.pickChest(worker, { chests: containers }, {}, 'white_stripe')?.at.x
+  assert.equal(pick(), 205)
+  const prep = () => fetch.pickChest(worker, { chests: containers }, { prepSupply: true, stockRoute: true }, 'white_stripe')?.at.x
+  assert.equal(prep(), 205)
+  lids.delete(206)
+  assert.equal(pick(), 206)
+  assert.equal(prep(), 206)
+  lids.set(207, 'glass')
+  assert.equal(pick(), 208)
+  lids.set(207, 'oak_slab')
+  assert.equal(pick(), 208)
+})
+
+it('a refused stripe chest is not reopened for its stone fallback', async t => {
+  const prior = process.env.BOT_BODY
+  process.env.BOT_BODY = 'baritone'
+  t.after(() => { if (prior === undefined) delete process.env.BOT_BODY; else process.env.BOT_BODY = prior })
+  const openChest = t.mock.fn(async () => { throw Error('cannot open') })
+  const worker = { ...bot, blockAt: () => ({ name: 'chest' }), openChest }
+  const result = await fetch.drawChest(worker, {}, { kind: 'white_stripe' }, stone, 16)
+  assert.equal(result.why, 'chest-unavailable')
+  assert.equal(openChest.mock.callCount(), 1)
+})

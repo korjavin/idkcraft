@@ -873,3 +873,34 @@ it('walks out from under a fence and restores the two exact escape blocks underf
   assert.equal(ctx.recovery, null)
   assert.equal(blocks.get('3,66,8'), 'oak_fence')
 })
+
+it('lighthouse prep exits up the last stair before raising the fill beside its feet', () => {
+  const { bot, blocks } = world()
+  for (let z = -10; z < 8; z++) {
+    blocks.set(`3,64,${z}`, 'grass_block')
+    if (z < 7) blocks.set(`3,65,${z}`, 'dirt')
+    else blocks.delete('3,65,7')
+  }
+  for (const x of [2, 4]) for (const y of [64, 65, 66]) blocks.set(`${x},${y},7`, 'stone')
+  const fill = { x: 3, y: 65, z: 7 }
+  assert.deepStrictEqual(enclosed.trapsSelf(bot, fill), { x: 3, y: 66, z: 6 })
+  blocks.set('3,66,8', 'stone')
+  assert.equal(enclosed.trapsSelf(bot, fill), null, 'a low roof already blocks the jump')
+})
+
+it('three different prep placements with noPath count as distinct routes from a sealed pit', () => {
+  const { bot, ctx } = world()
+  const { goals } = require('mineflayer-pathfinder')
+  const Vec3 = require('vec3')
+  ctx.step = 'castle'
+  ctx.castle.phase = 'prep'
+  const fail = x => {
+    bot.pathfinder.setGoal(new goals.GoalPlaceBlock(new Vec3(x, 66, 9), { getBlock: () => null }, {}))
+    return enclosed.tick(bot, ctx, 1000 + x)
+  }
+  assert.equal(fail(10), false)
+  assert.equal(fail(10), false)
+  assert.equal(fail(11), false)
+  assert.equal(fail(12), true)
+  assert.ok(ctx.enclosedUntil)
+})

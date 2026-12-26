@@ -397,7 +397,7 @@ round, `handleBridgeEvent` first in the adapter's event router).
 
 | method | params | result | mineflayer surface |
 |---|---|---|---|
-| `entities.list` | — | `{entities:[{id,uuid,type,name?,displayName,kind,pos{x,y,z},vel{x,y,z},yaw,pitch,health?,onGround,pose,self?,item?}]}` | `bot.entities[id]` |
+| `entities.list` | — | `{entities:[{id,uuid,type,name?,displayName,kind,pos{x,y,z},vel{x,y,z},yaw,pitch,health?,baby?,tamed?,onGround,pose,self?,item?}]}` | `bot.entities[id]` |
 | `roster.get` | — | `{players:[{name,uuid,ping,gameMode}]}` | `bot.players[name]` |
 
 `type` is `'player'` or the mob registry id (e.g. `'zombie'`);

@@ -12,6 +12,7 @@
 // v2: no entity metadata over the bridge — name, position, isValid only.
 
 const Vec3 = require('vec3')
+const { foods, breedingFoods, chooseMeal } = require('../animal-food')
 const { goals } = require('mineflayer-pathfinder')
 const { PEN, GATE, PLAN, penX, sidewaysGate, inPen: inside } = require('../farm-plan')
 const { stepDone, chatStep, resetIdleRun } = require('../step')
@@ -74,7 +75,8 @@ function census(bot, fb) {
   }
   const out = { in: 0, by: {} }
   for (const e of Object.values(bot.entities || {})) {
-    if (!e || e.isValid === false || !FOODS[e.name] || !inside(fb, e.position)) continue
+    if (!e || e.isValid === false || !inside(fb, e.position)) continue
+    if (!FOODS[e.name] && !(process.env.BOT_BODY === 'baritone' && foods(e).length)) continue
     out.in++
     out.by[e.name] = (out.by[e.name] | 0) + 1
   }
@@ -338,8 +340,15 @@ const countOf = (bot, name) => items(bot).reduce((s, i) => s + (i && i.name === 
 function breedPick(bot, fb, c, now) {
   if (!c || c.in >= PEN_CAP) return null
   const at = (fb.pen && fb.pen.breedAt) || {}
+  if (process.env.BOT_BODY === 'baritone') {
+    // Managed sheep use the dedicated flock batch and its own cap.
+    const animals = Object.values(bot.entities || {}).filter(e => e && e.name !== 'sheep' &&
+      inside(fb, e.position) && !(at[e.name] > now))
+    const meal = chooseMeal(bot, animals, { keepWheat: countOf(bot, 'bread') < BREAD_KEEP })
+    if (!meal) return null
+    return { name: meal.name, food: meal.food[0], meal }
+  }
   for (const [name, n] of Object.entries(c.by)) {
-    if (name === 'sheep' && process.env.BOT_BODY === 'baritone') continue
     if (n < 2 || now < (at[name] || 0)) continue
     // a food variant with two in the pack; cropTick's bread comes first for wheat (no new reserve system)
     const food = [...new Set(items(bot).map((i) => i && i.name))].find((f) => f && countOf(bot, f) >= 2 &&
@@ -347,15 +356,20 @@ function breedPick(bot, fb, c, now) {
       !(f === 'wheat' && countOf(bot, 'bread') < BREAD_KEEP))
     if (food) return { name, food }
   }
+  // One pig can still be fed, and a pair can take different vegetables.
+  if (c.by.pig && !(at.pig > now)) {
+    const food = foodFor(bot, 'pig')
+    if (food) return { name: 'pig', food: food.name }
+  }
   return null
 }
 
-// Pen animals of the species not yet fed or struck this attempt, nearest first.
+// Feed the adult flock first. Keep nearest-first handling for shearing.
 function breedTargets(bot, fb, b) {
   const me = bot.entity.position
   return Object.values(bot.entities || {})
     .filter((e) => e && e.isValid !== false && e.name === b.name && inside(fb, e.position) && !b.fed.includes(e.id) && !b.struck.includes(e.id))
-    .sort((x, y) => me.distanceTo(x.position) - me.distanceTo(y.position))
+    .sort((x, y) => (b.limit && !b.shear && Number(!!x.baby) - Number(!!y.baby)) || me.distanceTo(x.position) - me.distanceTo(y.position))
 }
 
 // The standable cell just outside the ring nearest to pos.
@@ -443,8 +457,10 @@ function breedStep(bot, ctx, fb, p, now) {
     } else if (now < l.until) return true
     else b.late = null
   }
-  if (b.fed.length >= (b.limit || 2) ||
+  if (b.fed.length >= (b.limit || b.meal?.ids.length || 2) ||
       (b.limit && b.fed.length % 2 === 0 && census(bot, fb)?.in >= FLOCK_CAP)) return breedEnd(bot, ctx, fb, p)
+  if (b.meal) b.food = b.meal.food[b.fed.length]
+  else if (b.name === 'pig' && !countOf(bot, b.food)) b.food = foodFor(bot, 'pig')?.name
   if (countOf(bot, b.food) < 1) return breedEnd(bot, ctx, fb, p, 'no-food')
   if (now - b.start > BREED_MAX_MS) return breedEnd(bot, ctx, fb, p, 'stuck')
   if (b.via === 'fence' && (b.misses >= 2 || now - b.waitAt > BREED_WAIT_MS)) {
@@ -455,7 +471,8 @@ function breedStep(bot, ctx, fb, p, now) {
     doors.holdGate(gateKey(fb), BREED_MAX_MS + 60000)
   }
   if (b.via === 'inside' && b.misses >= 2) return breedEnd(bot, ctx, fb, p, 'unconfirmed')
-  const t = breedTargets(bot, fb, b)[0]
+  const t = breedTargets(bot, fb, b).find(e => !b.meal || (e.id === b.meal.ids[b.fed.length] &&
+    (b.meal.ids.length === 2 ? breedingFoods(e) : foods(e)).includes(b.food)))
   if (!t) return breedEnd(bot, ctx, fb, p, b.struck.length ? 'unconfirmed' : 'no-animal')
   hold(bot, b.food) // Baritone swaps the hotbar when it digs or places
   const me = bot.entity.position
@@ -489,10 +506,10 @@ function breedFetch(bot, ctx, fb, p, c, now) {
   const at = p.breedAt || {}
   let asked = false
   for (const [name, n] of Object.entries(c.by)) {
-    if (name === 'sheep' && process.env.BOT_BODY === 'baritone') continue
+    if (!FOODS[name] || (name === 'sheep' && process.env.BOT_BODY === 'baritone')) continue
     if (n < 2 || now < (at[name] || 0)) continue
     asked = true
-    // two of ONE variant per pair (a carrot + a potato feeds no pair)
+    // Prefer two of the same kind when restocking.
     if (require('./acquire').fromChest(bot, ctx, FOODS[name], 2, { singleVariant: true }) === 'running') return true
   }
   if (asked) p.breedChestAt = now + CHEST_RETRY_MS
@@ -829,7 +846,7 @@ function tick(bot, ctx, fb) {
   if (!got) {
     const bp = task?.limit ? task : breedPick(bot, fb, c, now)
     if (bp) {
-      p.breed = { limit: bp.limit, name: bp.name, food: bp.food, start: now, via: 'fence', fed: [], struck: [], misses: 0, waitAt: now, stand: null, pending: null }
+      p.breed = { limit: bp.limit, meal: bp.meal, name: bp.name, food: bp.food, start: now, via: 'fence', fed: [], struck: [], misses: 0, waitAt: now, stand: null, pending: null }
       console.log(`pen breed start species=${bp.name} food=${bp.food}`)
       return breedStep(bot, ctx, fb, p, now)
     }

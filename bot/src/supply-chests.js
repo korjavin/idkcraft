@@ -1,6 +1,35 @@
 'use strict'
 
+const { fullBlock } = require('./block-shape')
 const { resolveIds } = require('./blockids')
+
+function chestMate(bot, p, block = bot.blockAt(p)) {
+  const props = block?.getProperties?.()
+  if (!['left', 'right'].includes(props?.type)) return null
+  const side = { north: [1, 0], east: [0, 1], south: [-1, 0], west: [0, -1] }[props.facing]
+  if (!side) return null
+  const n = props.type === 'left' ? 1 : -1
+  const q = p.offset(n * side[0], 0, n * side[1])
+  const other = bot.blockAt(q)
+  const mate = other?.getProperties?.()
+  return other?.name === block.name && mate?.facing === props.facing && mate.type === (n === 1 ? 'right' : 'left') ? q : null
+}
+
+// A full opaque block over either lid prevents opening both halves.
+// Unknown chunks, glass, partial blocks and covered barrels remain candidates.
+function lidBlocked(bot, p) {
+  try {
+    const chest = bot.blockAt?.(p)
+    if (chest?.name !== 'chest' && chest?.name !== 'trapped_chest') return false
+    const blocked = q => {
+      const above = bot.blockAt(q.offset(0, 1, 0))
+      return above?.transparent === false && fullBlock(above)
+    }
+    if (blocked(p)) return true
+    const mate = chestMate(bot, p, chest)
+    return !!mate && !!blocked(mate)
+  } catch (_) { return false }
+}
 
 function chestKeyOf(p) {
   try {
@@ -72,4 +101,4 @@ function deepSupply(bot, pos) {
   return process.env.BOT_BODY === 'baritone' && bot.entity?.position?.y - pos.y > 16
 }
 
-module.exports = { deepSupply, chestKeyOf, chestHope, sharedHope, CHEST_STALE_MS, localContainers, nearest, distance }
+module.exports = { chestMate, lidBlocked, deepSupply, chestKeyOf, chestHope, sharedHope, CHEST_STALE_MS, localContainers, nearest, distance }

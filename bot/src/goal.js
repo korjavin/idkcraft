@@ -4434,6 +4434,14 @@ async function decide(bot, ctx, timing) {
   const upkeep = process.env.BOT_BODY === 'baritone' && facts.time === 'day' && !order && !explicitPlan &&
     !needsFood(facts) && !ctx.taskPlanStep && !ctx.llmOrder && !(ctx.farm?.replantUntil > now) &&
     !threatNear(bot, inspection || activeCarpet(ctx, facts) ? 5 : 10, 1, activeCarpet(ctx, facts) ? ctx : null)
+  if (prev === 'farm' && pick?.feed && !finished) {
+    if (upkeep && !ownerBuild) return { action: prev, sprint: false, source: 'goal-fsm' }
+    // A real farm order can reuse this step name. Drop the animal target
+    // before normal farming or a survival decision can claim the body.
+    delete pick.feed
+    stepDone(ctx)
+    finished = true
+  }
   // Check the wider grounds before discretionary visits to the flock.
   // A requested tidy can reclaim the body even during a routine visit.
   if (upkeep && st?.phase === 'complete' && !opInFlight(ctx)) {
@@ -4474,6 +4482,14 @@ async function decide(bot, ctx, timing) {
     if (prev === 'carpet' && !finished) return { action: prev, sprint: false, source: 'goal-fsm' }
     if (free &&
         (!st || st.parked || st.phase === 'complete')) {
+      const feed = !opInFlight(ctx) && require('./behaviours/nearby-feed').ready(bot, ctx, now)
+      if (feed) {
+        const choice = { step: 'farm', source: 'goal-fsm', fsm: 'farm' }
+        applyChoice(bot, ctx, facts, choice, prev, finished, 'nearby-feed', text)
+        ctx.stepPick.feed = feed
+        noteChoice(bot, ctx, facts, ['farm'], choice, prev, status, 'nearby-feed', null, text, 0)
+        return { action: 'farm', sprint: false, source: 'goal-fsm' }
+      }
       const flock = require('./behaviours/farmbuild').flockReady?.(bot, ctx) &&
         MENU.farmbuild.feasible(facts, bot, ctx) && !failHolds(ctx, 'farmbuild', text, bot)
       const tree = !flock && !opInFlight(ctx) && require('./behaviours/tree-work').ready(bot, ctx, now)

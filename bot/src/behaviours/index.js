@@ -56,7 +56,7 @@ const BEHAVIOURS = {
   tidy: require('./tidy'),
   heal: require('./heal'),
   carpet: require('./carpet').run,
-  farm: require('./farm'),
+  farm: (bot, ctx) => ctx.stepPick?.feed ? require('./nearby-feed').run(bot, ctx) : require('./farm')(bot, ctx),
   farmbuild: require('./farmbuild'),
   deliver: require('./deliver'),
   stockpile: require('./stockpile'),

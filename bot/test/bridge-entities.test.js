@@ -140,6 +140,24 @@ describe('entities.list fold (bot.entities, mineflayer-shaped)', () => {
     assert.equal(typeof zombie.velocity.y, 'number')
   })
 
+  it('tracks growth and taming on a stable entity without guessing on old bridges', async () => {
+    const horse = wireMob({ type: 'horse', id: 45 })
+    transport.state.entities = [{ ...horse, baby: true, tamed: false }]
+    await bot.refresh()
+    const e = bot.entities[45]
+    assert.equal(e.baby, true)
+    assert.equal(e.tamed, false)
+    transport.state.entities = [{ ...horse, baby: false, tamed: true }]
+    await bot.refresh()
+    assert.equal(bot.entities[45], e)
+    assert.equal(e.baby, false)
+    assert.equal(e.tamed, true)
+    transport.state.entities = [horse]
+    await bot.refresh()
+    assert.equal(e.baby, undefined)
+    assert.equal(e.tamed, undefined)
+  })
+
   it('mutates entities in place across polls (stable refs, no realloc)', async () => {
     const zombie = bot.entities['42']
     const pos = zombie.position

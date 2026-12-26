@@ -21,6 +21,7 @@
 const Vec3 = require('vec3')
 const { goals } = require('mineflayer-pathfinder')
 const blueprint = require('../castle')
+const supply = require('../supply-chests')
 const castleMod = require('./castle')
 const toolPrep = require('./toolprep')
 const stockpileMod = require('./stockpile')
@@ -914,6 +915,12 @@ function chestTick(bot, ctx, f, d) {
   if (!f.chest) { f.chestDone = true; return false }
   const { at, k, bank, far } = f.chest
   if (f.prepSupply && !directSupplyChest(bot, at)) { f.chest = null; return false }
+  // A remembered chest may have been outside the loaded chunks at selection.
+  if (!f.prepSupply && process.env.BOT_BODY === 'baritone' && supply.lidBlocked(bot, at)) {
+    if (ctx.castleFetchGoal && bot.pathfinder?.goal === ctx.castleFetchGoal) clearGoal(bot, ctx)
+    f.chest = null
+    return true
+  }
   if (!near(bot, at, CHEST_REACH)) {
     // Far known chest: walk y-agnostic (vmzq.35) until close, then the near approach below.
     if (far) {
@@ -1215,6 +1222,7 @@ function directSupplyChest(bot, at) {
 
 function accessibleSupplyChest(bot, at) {
   const block = bot.blockAt(at)
+  if (supply.lidBlocked(bot, at)) return null
   return CHEST_BLOCKS.includes(block?.name) && (block.name === 'barrel' || bot.blockAt(at.offset(0, 1, 0))?.boundingBox === 'empty') ? block : null
 }
 
@@ -1277,7 +1285,6 @@ function pickChest(bot, ctx, f, kind) {
     if (skipUnverified && !stocked) continue
     // Keep designated home/site banks. Incidental deep sightings need
     // stock evidence, including peer reads shadowed by a local sighting.
-    const supply = require('../supply-chests')
     if (c.mem && !stocked && supply.deepSupply(bot, c.at) &&
         (observed || supply.sharedHope(ctx, c.at, name => kindHeld(bot, kind, new Set([name]))) !== 2)) continue
     if (f.prepSupply) {
@@ -1291,7 +1298,7 @@ function pickChest(bot, ctx, f, kind) {
     if (c.bank) {
       if (observed && !stocked) continue
     }
-    if (checkRemembered && c.mem && chestGoneAt(bot, c.at)) continue
+    if (checkRemembered && ((c.mem && chestGoneAt(bot, c.at)) || supply.lidBlocked(bot, c.at))) continue
     const dist = bp ? supply.distance(bp, c.at) : 0
     if (c.bank && dist > require('./explore').TASK_SEARCH_RADIUS) {
       // A stocked remote tower supply chest comes before the quarry.
@@ -1380,7 +1387,7 @@ async function drawChest(bot, ctx, d, at, need) {
     return r
   }
   for (const names of chestNames(bot, d.kind)) {
-    if (need <= 0 || names.length === 0 || why === 'pack-full') break
+    if (need <= 0 || names.length === 0 || why === 'pack-full' || (process.env.BOT_BODY === 'baritone' && why === 'chest-unavailable')) break
     // Stairs table fund (vf8e.8): the stairs recipe needs a table the
     // pack may not hold — draw ONE table's worth (a table, else the
     // missing planks up to 4, else 1 log), never the stairs need. The
