@@ -3577,6 +3577,7 @@ const TIDY_TRIP_MS = 10 * 60 * 1000
 const manualTidyUntil = new WeakMap()
 const repairSupply = new WeakMap()
 function manualTidy(st, active, repair = false, report = true, timeOfDay) {
+  moatVisits.delete(st)
   manualReport.get(st)?.cancelLift?.()
   // One allowance at order time, capped at half a Minecraft day. A
   // stopped clock cannot keep maintenance active indefinitely.
@@ -3602,10 +3603,88 @@ function maintenanceProgress(ctx, st, now, c) {
   ctx.castleRepairIdle = null
 }
 
+// Keep automatic lining out of the ordinary floor demand. A sealed or
+// unfunded cavity must never request terrain mining or a walk back home.
+const moatVisits = new WeakMap()
+function moatEligible(bot, ctx, st) {
+  return st.phase === 'complete' && !st.parked && !blueprint.isLighthouse(st.blueprintVersion) &&
+    bot.time?.timeOfDay < 12000 && ctx.castle === st && !ctx.castleCarry && !ctx.castlePickup &&
+    require('./packroom').ordinaryStorageWork(ctx) && nearSite(bot, st) && siteLoaded(bot, st)
+}
+
+function moatStock(bot, ctx, now) {
+  const supply = require('../supply-chests')
+  const stock = [...(ctx.chests || []), ...(ctx.peerChests || [])]
+  const dirt = SHELTER_RESERVE - dirtOnHand(bot)
+  const stone = reserveOf('stone') - held(bot, 'stone')
+  const enough = k => stock.find(b => supply.chestKeyOf(b) === k &&
+    (b.contents?.dirt > dirt || b.contents?.cobblestone > stone))
+  const found = supply.nearest(bot, ctx, n => n === 'dirt' || n === 'cobblestone', 32, (p, k) =>
+    !enough(k) || !['chest', 'trapped_chest', 'barrel'].includes(nameAt(bot, p)))
+  if (!found) return {}
+  const soil = enough(found.k).contents.dirt > dirt
+  return { at: found.c, until: now + 15000, name: soil ? 'dirt' : 'cobblestone', reserve: soil ? dirt : stone }
+}
+
+function moatChoice(bot, ctx, st, cell, now) {
+  const ms = tidyMs()
+  if (!ms || !moatEligible(bot, ctx, st) || (cell && cell.kind !== 'torch' && !shortOf(bot, ctx, cell)) ||
+      (ctx.step === 'castlefetch' && !isFinished(ctx.stepStatus))) return null
+  let visit = moatVisits.get(st)
+  if (!visit || now >= visit.retry) {
+    const { d } = blueprint.siteDimensions(st.rot, st.blueprintVersion)
+    const s = sillOf(st)
+    visit = { list: [], until: now + 90000, retry: now + Math.max(ms, 120000) }
+    addMoatLining(bot, st, visit.list, d, [s.x, s.y, s.z].join())
+    moatVisits.set(st, visit)
+  }
+  if (now >= visit.until) return null
+  const c = nextFill(st, visit.list, now, bot, ctx)
+  if (!c) return null
+  if (!fillItem(bot, ctx)) {
+    // At most one short walk to known local stock. A stale prediction
+    // releases the body, even if the chest is gone or the pack is full.
+    visit.trip ??= moatStock(bot, ctx, now)
+    if (!visit.trip.at || now >= visit.trip.until) return null
+  }
+  return { ...c, moatUntil: visit.until }
+}
+
+function liningActive(bot, ctx, st, c, now) {
+  if (!c.moatUntil) return manualActive(st, now)
+  return now < c.moatUntil && moatVisits.get(st)?.until === c.moatUntil && moatEligible(bot, ctx, st)
+}
+
+function moatSupply(bot, ctx, st, c) {
+  const visit = moatVisits.get(st)
+  const trip = visit.trip
+  const p = trip.at
+  if (require('../supply-chests').distance(bot.entity.position, p) > 4) {
+    approach(bot, ctx, { idx: 'moat-stock-' + trip.until }, () => new goals.GoalNear(p.x, p.y, p.z, 2))
+    return
+  }
+  if (ctx.castleGoalIdx === 'moat-stock-' + trip.until && !borrowedGoal(bot, ctx)) require('./util').clearGoal(bot, ctx)
+  const gen = stepGen(ctx)
+  const valid = () => ctx.step === 'castle' && stepGen(ctx) === gen && !ctx.retreat && !ctx.breath &&
+    Date.now() < trip.until && liningActive(bot, ctx, st, c, Date.now())
+  const n = Math.min(64, visit.list.length + trip.reserve)
+  flight(ctx, 'placeInFlight', c, async token => {
+    const current = () => activeFlight(bot, ctx, st, token) && valid()
+    try {
+      if (!current()) return
+      const count = () => trip.name === 'dirt' ? dirtOnHand(bot) : held(bot, 'stone')
+      const before = count()
+      await require('./packroom').withdrawFromChest(bot, ctx, trip.name, n, p, current)
+      console.log(`castle moat supply ${trip.name}=${count() - before} wanted=${n}`)
+    } finally { trip.at = null }
+  })
+}
+
 // Both the menu and executor use the ordinary guarded sweep and bottom-up
 // fill selectors. A funded structural repair keeps its normal plan path.
 function maintenanceChoice(bot, ctx, st, cell, now) {
-  if (!manualActive(st, now) || !siteLoaded(bot, st)) return null
+  if (!manualActive(st, now)) return moatChoice(bot, ctx, st, cell, now)
+  if (!siteLoaded(bot, st)) return null
   const funded = cell && cell.kind !== 'torch' && !shortOf(bot, ctx, cell)
   if (funded && !fenceDecor(cell)) return cell
   const ring = funded ? cell : maintenanceFence(bot, ctx, st, now)
@@ -5509,7 +5588,7 @@ function placeCell(bot, ctx, st, c, item, now, independent = null, choice = {}) 
       if (placementDeferred(bot, c)) return
       // The adapter runs this again after slot selection, immediately before sending.
       const canPlace = (st.fleetProject || c.lining) && (() => {
-        if (c.lining && (!manualActive(st, Date.now()) || ctx.castle !== st || ctx.step !== 'castle' ||
+        if (c.lining && (!liningActive(bot, ctx, st, c, Date.now()) || ctx.castle !== st || ctx.step !== 'castle' ||
             stepGen(ctx) !== liningGen || !ctx.work || ctx.paused || (st.dimension && st.dimension !== bot.game?.dimension) ||
             !liningOpen(bot, c) || bot.heldItem?.name !== item.name)) return false
         if (!optionCurrent() || ((topCursor || side?.masonry) && !ITEM[c.kind](bot.heldItem?.name || '')) ||
@@ -7845,13 +7924,14 @@ function castle(bot, ctx, _target, _state, measure = readUntimed) {
   // in the dark site by day); none on hand, menuFact words torch-none.
   const priority = maintenanceChoice(bot, ctx, st, cells[r.idx], now)
   if (priority && priority !== cells[r.idx]) {
+    if (priority.moatUntil && !fillItem(bot, ctx)) return moatSupply(bot, ctx, st, priority)
     if (fenceDecor(priority)) {
       if (shortOf(bot, ctx, priority)) stepDone(ctx)
       else work(bot, ctx, st, priority, now, 'repairing the fence')
       return
     }
     upkeepRate(ctx, inReach(bot, priority) ? 'work' : 'walk', now)
-    work(bot, ctx, st, priority, now, priority.prep === 'fill' ? 'filling a floor hole' : 'clearing scaffold')
+    work(bot, ctx, st, priority, now, priority.lining ? 'lining the moat' : priority.prep === 'fill' ? 'filling a floor hole' : 'clearing scaffold')
     return
   }
   if (!priority && usable(bot, 'torch', ctx) > 0 && siteLoaded(bot, st)) {
@@ -7996,6 +8076,7 @@ module.exports.siteLoaded = siteLoaded
 module.exports.menuFact = menuFact
 module.exports.litterTargets = litterTargets
 module.exports.fillTargets = fillTargets
+module.exports.moatChoice = moatChoice
 module.exports.standFill = standFill
 module.exports.nextFill = nextFill
 module.exports.pickUpkeep = pickUpkeep

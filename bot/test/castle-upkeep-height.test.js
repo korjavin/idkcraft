@@ -369,6 +369,90 @@ describe('detached wooden moat post', () => {
   }))
 })
 
+describe('automatic moat maintenance', () => {
+  function fixture() {
+    const st = own(), cells = painted()
+    const c = { x: SITE.x + 3, y: SITE.y - 3, z: SITE.z + 8 }
+    const k = key(c.x, c.y, c.z)
+    cells.set(k, 'air')
+    cells.set(key(c.x, c.y + 1, c.z), 'air')
+    const bot = worldBot(cells, { x: c.x - 0.5, y: SITE.y, z: c.z + 0.5 })
+    bot.time = { timeOfDay: 1000 }
+    const ctx = { castle: st, work: true, step: 'castle' }
+    return { st, bot, ctx, cells, k, c }
+  }
+  const automatic = fn => quiet(async logs => {
+    const body = process.env.BOT_BODY
+    process.env.BOT_BODY = 'baritone'
+    try { await fn(logs) } finally {
+      if (body === undefined) delete process.env.BOT_BODY
+      else process.env.BOT_BODY = body
+    }
+  })
+
+  it('runs the guarded filler on a normal visit, yielding to a new order during equip', automatic(async logs => {
+    for (const interrupt of [false, true]) {
+      const { st, bot, ctx, cells, k } = fixture()
+      bot.equip = async item => {
+        bot.heldItem = item
+        if (interrupt) ctx.deforest = {}
+      }
+      bot.placeBlock = async (ref, face, { canPlace }) => {
+        if (canPlace()) cells.set(key(ref.position.x + face.x, ref.position.y + face.y, ref.position.z + face.z), 'dirt')
+      }
+      assert.equal(castle.menuFact(bot, ctx), 'clear')
+      castle(bot, ctx)
+      await tick()
+      assert.equal(bot.heldItem?.name, 'dirt', logs.slice(-6).join('|'))
+      assert.equal(cells.get(k), interrupt ? 'air' : 'dirt')
+      assert.equal(castle.moatChoice(bot, ctx, st, null, Date.now()), null)
+    }
+  }))
+
+  it('a stale, unfunded or unreachable visit never creates ordinary floor demand', automatic(async () => {
+    const { st, bot, ctx } = fixture()
+    const now = Date.now()
+    const choose = (at, cell = null) => castle.moatChoice(bot, ctx, st, cell, at)
+    assert.equal(choose(now, { kind: 'dig' }), null)
+    assert.ok(choose(now, { kind: 'stairs' })?.lining)
+    bot.inventory.items = () => []
+    assert.equal(choose(now), null)
+    assert.equal(castle.fillTargets(bot, ctx, st, now).some(c => c.lining), false)
+    bot.inventory.items = () => [{ name: 'dirt', count: 32 }]
+    assert.equal(choose(now + 91000), null)
+    assert.ok(choose(now + 3600001)?.lining)
+    st.parked = true
+    assert.equal(choose(now + 3600002), null)
+  }))
+
+  it('uses the nearest stocked chest, including reserve, and abandons a stale read', automatic(async logs => {
+    for (const name of ['dirt', 'cobblestone', 'stale']) {
+      const stale = name === 'stale'
+      const { st, bot, ctx, cells, c } = fixture()
+      const stock = x => ({ x, y: SITE.y, z: c.z, at: Date.now(), contents: { [stale ? 'dirt' : name]: 64 } })
+      ctx.chests = [stock(c.x + 9), stock(c.x - 2)]
+      for (const p of ctx.chests) cells.set(key(p.x, p.y, p.z), 'chest')
+      let blocks = 0, opened
+      bot.inventory.items = () => [{ name, count: blocks }]
+      bot.openChest = async block => {
+        opened = block.position
+        return {
+          containerItems: () => stale ? [] : [{ name, count: 64, type: 3 }],
+          withdraw: async (_, __, n) => { blocks += n },
+          close() {},
+        }
+      }
+      assert.equal(castle.menuFact(bot, ctx), 'clear')
+      castle(bot, ctx)
+      await tick()
+      assert.equal(opened?.x, c.x - 2, logs.slice(-6).join('|'))
+      const reserve = name === 'dirt' ? castle.SHELTER_RESERVE : castle.reserveOf('stone')
+      assert.equal(blocks, stale ? 0 : reserve + 1)
+      assert.equal(!!castle.moatChoice(bot, ctx, st, null, Date.now()), !stale)
+    }
+  }))
+})
+
 describe('canal lining placement', () => {
   for (const change of ['none', 'stop', 'water', 'owner']) it('rechecks after equip on ' + change, quiet(async () => {
     const st = own(), cells = painted()
