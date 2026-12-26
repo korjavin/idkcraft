@@ -11,6 +11,7 @@ function rig(username) {
   const calls = []
   const bot = { username, players: { P: { username: 'P' } }, _tickerCtx: {}, chat: (text) => calls.push(['chat', text]) }
   const ticker = {
+    setFarm: (order) => { calls.push(['farm', order]) },
     setFlat: (order) => { calls.push(['flat', order]); return 'flattening' },
     setFollow: (name) => calls.push(['follow', name]),
   }
@@ -33,6 +34,16 @@ describe('chat addressing (idkcraft-gs5s)', () => {
     else process.env.OWNER_USERNAME = savedOwner
     llmOrders.enabled = originalEnabled
     llmOrders.ask = originalAsk
+  })
+
+  it('routes go farm locally with the same addressing and ownership as farm', () => {
+    const r = rig('Bot2')
+    r.send('go farm')
+    r.send('Bot3: go farm')
+    process.env.OWNER_USERNAME = 'Other'
+    r.send('Bot2: go farm')
+    assert.deepEqual(r.calls, [['farm', { count: undefined, by: 'P' }]])
+    assert.deepEqual(asks, [])
   })
 
   it('only the addressed bot executes flat among four unconfigured bots', () => {

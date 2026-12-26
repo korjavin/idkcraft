@@ -967,13 +967,13 @@ function handleChat(bot, ticker, username, message, senderUuid) {
         const r = ticker.setReforest({ count: n, by: playerName })
         if (r) bot.chat(r)
       }
-    } else if (msg === 'farm' || /^farm \d+$/.test(msg)) {
+    } else if (msg === 'go farm' || msg === 'farm' || /^farm \d+$/.test(msg)) {
       // idkcraft-1z1m: explicit farm order — the setFarm handler
       // (orders.js), never the LLM plan path. Strict digits only, like
       // reforest above.
       if (!ownerOk) return
       if (ticker && typeof ticker.setFarm === 'function') {
-        const n = msg === 'farm' ? undefined : parseInt(msg.slice(5), 10)
+        const n = msg.startsWith('farm ') ? parseInt(msg.slice(5), 10) : undefined
         const r = ticker.setFarm({ count: n, by: playerName })
         if (r) bot.chat(r)
       }
