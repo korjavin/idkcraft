@@ -33,7 +33,7 @@ function tillSite(bot, ctx, radius) {
 
 // A failed walk to the shared farm must not start a second field underfoot.
 function soilSite(bot, ctx, names, radius) {
-  const site = ctx.farmBuild?.site
+  const site = ctx.farmBuild?.pasture ? ctx.farmBuild.previousFarm?.site : ctx.farmBuild?.site
   if (!site) return nearestCell(bot, ctx, names, radius)
   const { PLAN, inField } = require('../farm-plan')
   const ordered = require('../vetoes').orderOwnsStep(ctx, 'farm')
@@ -1038,7 +1038,7 @@ module.exports.farmFeasible = farmFeasible
 // makes bread), so food recovery/chest search do not preempt it. Dry field: no cropTick (farmbuild.dry).
 module.exports.worksField = (ctx) => {
   const fb = ctx && ctx.farmBuild
-  return !!(fb && fb.built && ctx.step === 'farmbuild' && !isFinished(ctx.stepStatus) && !(Array.isArray(fb.dryKeys) && fb.dryKeys.length))
+  return !!(fb && !fb.pasture && fb.built && ctx.step === 'farmbuild' && !isFinished(ctx.stepStatus) && !(Array.isArray(fb.dryKeys) && fb.dryKeys.length))
 }
 // Surface vegetable plots can be several chunks beyond the nearest wheat.
 // Only emergency meals use this larger search of already loaded chunks.

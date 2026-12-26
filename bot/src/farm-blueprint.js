@@ -14,7 +14,7 @@
 // cheapest footprint within RADIUS, graded by prep cells (castle prep
 // pattern: cut above grade, fill below) laid before the barn.
 
-const { PLAN, W, D, DOOR, GATE, FIELD_GATE, WATER, BARN, PEN, FIELD, inField, protects, inFieldAt } = require('./farm-plan')
+const { PASTURE, PLAN, W, D, DOOR, GATE, FIELD_GATE, WATER, BARN, PEN, FIELD, inField, protects, inFieldAt } = require('./farm-plan')
 
 const survey = require('./structure-site')
 const { requirement } = require('./behaviours/toolprep')
@@ -47,13 +47,24 @@ function siteFor(bot, around, avoid) { return pickSite(bot, around, avoid).site 
 const PLANS = new WeakMap()
 function planFor(fb) {
   const prep = fb && fb.site && fb.site.prep
-  if (!Array.isArray(prep) || !prep.length) return PLAN
-  if (!PLANS.has(prep)) PLANS.set(prep, [...prep, ...PLAN])
+  const plan = fb?.pasture ? PASTURE : PLAN
+  if (!Array.isArray(prep) || !prep.length) return plan
+  if (!PLANS.has(prep)) PLANS.set(prep, [...prep, ...plan])
   return PLANS.get(prep)
 }
 
 // Prep cells for a stored site (memory keeps only x,y,z): re-read the footprint at its grade y.
-function prepAt(bot, site) {
+function prepAt(bot, site, pasture = false) {
+  if (pasture) {
+    const cs = []
+    for (let dx = 0; dx <= PEN.x1 - PEN.x0; dx++) for (let dz = 0; dz <= PEN.z1; dz++) {
+      const col = survey.column(bot, site.x + dx, site.z + dz, site.y + 3)
+      if (col.bad === 'unloaded') return null
+      // Keep existing fences on a restart and leave buildings untouched.
+      if (!col.bad && Math.abs(col.gy - site.y) <= 3) cs.push({ ...col, dx, dz })
+    }
+    return survey.prepCells(cs, site.y, { needsSoil: () => false, omitSoil: () => false })
+  }
   const cols = new Map()
   const col = (x, z) => { const k = `${x},${z}`; if (!cols.has(k)) cols.set(k, survey.column(bot, x, z, site.y + 8)); return cols.get(k) }
   const f = footprintCost(col, site.x, site.z)
