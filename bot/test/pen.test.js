@@ -659,6 +659,17 @@ describe('Baritone farm flock', () => {
     assert.equal(bot.gateOpen(), false)
   })
 
+  it('skips unknown and empty wheat stores but follows a positive peer sighting', () => {
+    const { bot, ctx, fb } = setup([], 2)
+    ctx.chests = [{ x: 20, y: 64, z: 0 }, { x: 21, y: 64, z: 0, contents: {} }]
+    quiet(() => pen.tick(bot, ctx, fb))
+    assert.ok(fb.pen.wheatAt > Date.now())
+    fb.pen.wheatAt = 0
+    ctx.peerChests = [{ x: 30, y: 64, z: 0, contents: { wheat: 3 }, at: Date.now() }]
+    quiet(() => pen.tick(bot, ctx, fb))
+    assert.equal(bot.pathfinder.goal.x, 30)
+  })
+
   it('draws wheat for three pairs before feeding each sheep once', async t => {
     const inv = [['wheat', 1]]
     const { bot, ctx, fb } = setup(inv, 6)

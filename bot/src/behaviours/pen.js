@@ -539,7 +539,7 @@ function flockPlan(bot, fb, c, now) {
 function supply(bot, ctx, fb, p, now) {
   const s = p.supply
   const from = (name, count) => require('./acquire').fromChest(bot, ctx, [name], count,
-    { construction: true, radius: 128, anchor: gatePos(fb) }) === 'running'
+    { construction: true, stockedOnly: name === 'wheat', radius: 128, anchor: gatePos(fb) }) === 'running'
   if (!s.returning && now - s.start < BREED_MAX_MS && countOf(bot, s.need) < s.count) {
     if (from(s.need, s.count)) return true
     if (s.need === 'shears') {
