@@ -55,9 +55,136 @@ function pillar(bot, ctx, top, area, base) {
   return column.map(t => ({ ...t, base: bottom }))
 }
 
+const shaft = name => name === 'cobblestone' || name === 'dirt' || name === 'granite'
+const faces = [[0, 1, 0], [0, -1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]]
+const key = p => [p.x, p.y, p.z].join(',')
+const scaffold = (ctx, p, b) => b && ctx.deforest?.supports?.get(key(p))?.name === b.name
+function open(ctx, p, b) {
+  return air(b) || scaffold(ctx, p, b) || (b?.name?.endsWith('_leaves') && !b.isWaterlogged &&
+    String(b.getProperties?.()?.persistent) === 'false')
+}
+
+function levelPad(bot, p) {
+  for (let x = -1; x <= 1; x++) for (let z = -1; z <= 1; z++) {
+    if (!/^(grass_block|stone)$/.test(bot.blockAt(p.offset(x, 0, z))?.name)) return false
+  }
+  return true
+}
+
+function removable(bot, ctx, p, b) {
+  return b && b.diggable !== false && !b.isWaterlogged && !protectedFloor(bot, ctx, p) &&
+    !litter.planned(ctx, p, b.name) && !structureOwner(ctx, p, b.name, b.getProperties?.()) &&
+    !flat.shaveDenied(bot, ctx, b, true) && !cellOccupied(bot, p.x, p.y + 1, p.z) &&
+    !cellOccupiedByMob(bot, p.x, p.y + 1, p.z)
+}
+
+// Old builds left suspended shafts with short lateral steps between climbs.
+// Follow the complete component. A platform, wall, attachment or unknown
+// edge disqualifies the whole candidate, never just the offending row.
+function columnGroup(bot, ctx, area, start, seen) {
+  const members = new Map(), queue = [start], lines = new Map()
+  let grounded = false
+  for (const p of queue) {
+    const k = key(p)
+    if (members.has(k)) continue
+    if (seen.has(k) || p.y < area.minY || p.y > area.maxY || p.x < area.minX || p.x > area.maxX ||
+        p.z < area.minZ || p.z > area.maxZ || members.size >= 96) return []
+    seen.add(k)
+    const b = bot.blockAt(p)
+    if (!b || scaffold(ctx, p, b)) return []
+    members.set(k, b.name)
+    const id = p.x + ',' + p.z
+    if (!lines.has(id)) lines.set(id, [])
+    lines.get(id).push(p)
+    for (const d of faces) {
+      const q = p.offset(...d), other = bot.blockAt(q)
+      if (open(ctx, q, other)) continue
+      if (d[1] === -1 && p.y <= area.minY + 2 && levelPad(bot, q)) {
+        grounded = true
+        continue
+      }
+      if (!shaft(other?.name)) return []
+      queue.push(q)
+    }
+  }
+  const towers = [], steps = []
+  for (const line of lines.values()) {
+    if (line.length === 1) { steps.push(line[0]); continue }
+    line.sort((a, b) => b.y - a.y)
+    if (line[0].y - line.at(-1).y !== line.length - 1 ||
+        (line.length < 5 && line.at(-1).y < area.minY + 5)) return []
+    towers.push(line)
+  }
+  if (grounded && (towers.length !== 1 || steps.length || flat.structureNear(bot, towers[0][0].x, towers[0].at(-1).y, towers[0][0].z))) return []
+  const horizontal = !towers.length
+  if (horizontal) {
+    // Suspended, one-block-thick walks sometimes have a few side steps.
+    // Reject broad decks, full double rows and anything low over a path.
+    if (steps.some(p => p.y !== start.y || p.y < area.minY + 5)) return []
+    const span = axis => Math.max(...steps.map(p => p[axis])) - Math.min(...steps.map(p => p[axis])) + 1
+    const width = span('x'), depth = span('z')
+    if (Math.min(width, depth) > 2 || steps.length > 1.5 * Math.max(width, depth)) return []
+    const axis = width >= depth ? 'x' : 'z'
+    steps.sort((a, b) => a[axis] - b[axis])
+    towers.push(steps.splice(0))
+  }
+  if (towers.length > 2 || steps.length > 4) return []
+  towers.sort((a, b) => b[0].y - a[0].y)
+  const top = towers[0][0]
+  if (towers.length === 2 && (!steps.length || towers[0].at(-1).y !== towers[1][0].y)) return []
+  if (steps.length) {
+    const join = towers.length === 2 ? towers[1][0] : top
+    if (steps.some(p => p.y !== join.y || (p.x !== join.x && p.z !== join.z)) ||
+        !steps.every(p => p.x === join.x) && !steps.every(p => p.z === join.z)) return []
+  }
+  const targets = []
+  for (const line of towers) for (const pos of line) {
+    if (pos.y === (towers[1]?.[0] || top).y && line === towers[0]) {
+      for (const step of steps.sort((a, b) => b.distanceTo(pos) - a.distanceTo(pos))) {
+        targets.push({ pos: step, foot: line.at(-1) })
+      }
+    }
+    targets.push({ pos, foot: horizontal ? pos : line.at(-1) })
+  }
+  if (!targets.every(t => removable(bot, ctx, t.pos, bot.blockAt(t.pos)))) return []
+  return targets.map(t => ({ ...t, kind: 'column', name: members.get(key(t.pos)), group: top.x + ',' + top.z, members, grounded }))
+}
+
+function columns(bot, ctx, center, radius) {
+  const area = { minX: center.x - radius, maxX: center.x + radius, minZ: center.z - radius, maxZ: center.z + radius,
+    minY: center.y, maxY: center.y + 64, dimension: bot.game.dimension }
+  const targets = [], seen = new Set()
+  // Every straight run of five crosses a diagonal sample plane. Read
+  // raw block definitions until a candidate warrants full block states.
+  const read = bot.blockDefinitionAt?.bind(bot) || bot.blockAt.bind(bot)
+  // Large scans look between the planes once the main work clears. This also
+  // finds short leftovers after an interruption near the end of a run.
+  for (let phase = 0; phase < 5 && (radius <= 16 || !targets.length); phase++) {
+    for (let x = area.minX; x <= area.maxX; x++) for (let z = area.minZ; z <= area.maxZ; z++) {
+      for (let y = area.minY + ((x + z + phase) % 5 + 5) % 5; y <= area.maxY; y += 5) {
+        const p = new Vec3(x, y, z)
+        if (shaft(read(p)?.name) && !seen.has(key(p))) targets.push(...columnGroup(bot, ctx, area, p, seen))
+      }
+    }
+  }
+  const sizes = new Map()
+  for (const t of targets) sizes.set(t.group, (sizes.get(t.group) || 0) + 1)
+  targets.sort((a, b) => sizes.get(b.group) - sizes.get(a.group))
+  return { area, targets, safe }
+}
+
 function safe(bot, ctx, t, area, peeling) {
   const { pos: p, name, kind } = t
   if (bot.game.dimension !== area.dimension) return false
+  if (kind === 'column') {
+    const block = bot.blockAt(p)
+    if (block?.name !== name || p.y < t.foot.y || !removable(bot, ctx, p, block)) return false
+    return faces.every(d => {
+      const q = p.offset(...d), other = bot.blockAt(q)
+      return open(ctx, q, other) || (t.grounded && p.equals(t.foot) && d[1] === -1 && levelPad(bot, q)) ||
+        (d[1] !== 1 && other && t.members.get(key(q)) === other.name)
+    })
+  }
   if (kind === 'tree' || kind === 'debris') return trees.safe(bot, ctx, p, area)
   if (kind === 'pillar') return bot.blockAt(p)?.name === name && pillar(bot, ctx, p, area, t.base).length > 0
   if (kind === 'bump') return ground.safeBump(bot, ctx, p, area)
@@ -92,8 +219,11 @@ function plan(bot, ctx, center, radius) {
       else if (y > area.minY && trees.loose.has(name) && air(bot.blockAt(pos.offset(0, -1, 0)))) fragments.push(pos)
     }
   }
-  const selected = new Set()
+  const tall = columns(bot, ctx, center, radius)
+  const selected = new Set(tall.targets.map(t => String(t.pos)))
+  targets.push(...tall.targets)
   for (const p of trees.survey(bot, ctx, area, fragments)) {
+    if (selected.has(String(p))) continue
     const name = bot.blockAt(p).name
     selected.add(String(p))
     add(p, trees.loose.has(name) ? 'debris' : 'tree')
@@ -116,7 +246,14 @@ function plan(bot, ctx, center, radius) {
   }
   for (const p of ground.bumps(bot, ctx, area)) if (!selected.has(String(p))) add(p, 'bump')
   const rooted = new Set()
-  return { area, targets, protectedCount, hanging: hanging.filter(p => !trees.rooted(bot, p, rooted)), safe }
+  // Ground and tree rules retain their original 24-block survey bounds.
+  return { area: tall.targets.length ? tall.area : area, targets, protectedCount,
+    hanging: hanging.filter(p => !trees.rooted(bot, p, rooted)),
+    safe: (b, c, t) => safe(b, c, t, t.kind === 'column' ? tall.area : area) }
 }
 
-module.exports = { plan, fills: ground.fills }
+function fills(bot, ctx, area) {
+  return ground.fills(bot, ctx, { ...area, maxY: Math.min(area.maxY, area.minY + 24) })
+}
+
+module.exports = { plan, columns, fills }
