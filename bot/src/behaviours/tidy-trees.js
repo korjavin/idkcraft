@@ -7,7 +7,7 @@ const { planned } = require('../litter')
 const { isOwnPlaced, structureOwner, denyReason } = require('./util')
 
 const TREE = /^(oak|birch|spruce|jungle|dark_oak|acacia|mangrove|cherry|pale_oak)_(log|leaves)$/
-const loose = new Set(['dirt', 'coarse_dirt', 'cobblestone', 'cobbled_deepslate', 'netherrack'])
+const loose = new Set(['dirt', 'coarse_dirt', 'stone', 'andesite', 'diorite', 'granite', 'cobblestone', 'cobbled_deepslate', 'netherrack'])
 const AIR = new Set(['air', 'cave_air'])
 const key = p => `${p.x},${p.y},${p.z}`
 const inside = (a, p) => p.x >= a.minX && p.x <= a.maxX && p.y >= a.minY && p.y <= a.maxY && p.z >= a.minZ && p.z <= a.maxZ
@@ -133,16 +133,20 @@ function crown(bot, ctx, start, area, seen, cutting, branch = false) {
     return debris.concat(queue.filter(p => leaves.has(key(p)) && inside(area, p)))
   }
 
-  // Remnants of a decayed crown can be separated from their leaves.
-  // Only a lone log with two complete air layers and a matching wild
-  // canopy on the outer shell qualifies. Reject builds and unknown cells.
-  if (!branch && queue.length === 1 && start.y >= area.minY + 3 && area.dimension &&
-      bot.game?.dimension === area.dimension && ['x', 'y', 'z'].includes(bot.blockAt(start).getProperties?.()?.axis)) {
+  // An upright trunk can remain after every leaf has decayed. Verify
+  // three clear layers around the whole shaft on each cut. Horizontal
+  // logs still need a matching wild canopy on the outer shell.
+  if (!branch && queue.length === logs.length && area.dimension && bot.game?.dimension === area.dimension &&
+      logs.every(p => p.x === start.x && p.z === start.z && inside(area, p) && p.y >= area.minY + 3)) {
+    logs.sort((a, b) => b.y - a.y)
+    const upright = logs.every(p => bot.blockAt(p).getProperties?.()?.axis === 'y')
+    if (!upright && (logs.length !== 1 || !['x', 'z'].includes(bot.blockAt(start).getProperties?.()?.axis))) return []
     let wild = false
-    for (let x = -3; x <= 3; x++) for (let y = -3; y <= 3; y++) for (let z = -3; z <= 3; z++) {
-      const distance = Math.max(Math.abs(x), Math.abs(y), Math.abs(z))
+    const low = logs.at(-1).y, high = logs[0].y
+    for (let x = -3; x <= 3; x++) for (let y = low - 3; y <= high + 3; y++) for (let z = -3; z <= 3; z++) {
+      const distance = Math.max(Math.abs(x), Math.abs(z), low - y, y - high)
       if (distance < 2) continue
-      const b = bot.blockAt(start.offset(x, y, z))
+      const b = bot.blockAt(new Vec3(start.x + x, y, start.z + z))
       if (AIR.has(b?.name)) continue
       if (distance === 2 || b?.name !== species + '_leaves' || b.isWaterlogged) return []
       const props = b.getProperties?.()
@@ -150,7 +154,7 @@ function crown(bot, ctx, start, area, seen, cutting, branch = false) {
           !(Number(props.distance) >= 1 && Number(props.distance) <= 7)) return []
       wild = true
     }
-    if (wild) return [start]
+    return upright || wild ? logs : []
   }
 
   // Even a single wild leaf can attest its sole supporting log, but
