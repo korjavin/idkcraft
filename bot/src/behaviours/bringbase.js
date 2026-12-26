@@ -287,6 +287,7 @@ function findAnimal(bot, drop, opts) {
   for (const e of Object.values(bot.entities || {})) {
     if (!e || !e.position || e.isValid === false) continue
     if (!prey.has(e.name)) continue
+    if (process.env.BOT_BODY === 'baritone' && e.name === 'sheep' && !o?.skipSheared) continue
     if (drop && PREY_DROPS[e.name] !== drop) continue
     if (o && o.skipIds && typeof o.skipIds.has === 'function' && o.skipIds.has(e.id)) continue
     if (o && e.name === 'sheep') {
@@ -294,7 +295,9 @@ function findAnimal(bot, drop, opts) {
       if (o.skipSheared || o.color || skipColors) {
         const w = woolMod.sheepWool(bot, e)
         if (o.skipSheared && w.sheared) continue
-        if (o.color && w.color !== o.color) continue
+        // Baritone can omit sheep metadata. Check the actual wool colour
+        // in pickupFood before accepting it for a colour-specific order.
+        if (o.color && w.color !== o.color && (w.color || process.env.BOT_BODY !== 'baritone')) continue
         // Dead colours (did.4 lock release): stranded, never hunted again
         // this sub-order. Unreadable metadata hunts fail-open.
         if (skipColors && w.color && skipColors.has(w.color)) continue
