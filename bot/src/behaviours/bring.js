@@ -1065,6 +1065,26 @@ function walkFood(bot, ctx, o, bp, grounded) {
   }
 }
 
+function toolBlocked(bot, ctx, o) {
+  refuse(bot, ctx, `could not prepare a suitable tool for ${o.name}`)
+}
+
+function retryShear(bot, ctx, o) {
+  if (!woolMod.hasShears(bot)) {
+    itemMod.prepareShears(bot, ctx, o)
+    return
+  }
+  if (o.shearRetry === o.animal?.id) {
+    // A mob can move out of reach between equipping and interacting.
+    if (!o.unreachIds) o.unreachIds = new Set()
+    o.unreachIds.add(o.shearRetry)
+    o.phase = 'find'
+  } else {
+    o.shearRetry = o.animal?.id
+    o.phase = 'walk'
+  }
+}
+
 function killFood(bot, ctx, o, bp) {
   const ent = o.animal ? entityById(bot, o.animal.id) : null
   if (!ent) { // dead or gone: collect whatever dropped at the last spot
@@ -1099,7 +1119,7 @@ function killFood(bot, ctx, o, bp) {
           const still = o.animal ? entityById(bot, o.animal.id) : null
           if (still) {
             if (v2 && (still.name !== 'sheep' || !woolMod.hasShears(bot) || (activate && bot.heldItem?.name !== 'shears'))) {
-              refuse(bot, ctx, 'could not equip shears for wool')
+              retryShear(bot, ctx, o)
               return
             }
             if (activate) {
@@ -1115,14 +1135,14 @@ function killFood(bot, ctx, o, bp) {
           o.dropPos = o.lastPos
           o.phase = 'pickup'
         } catch (_) {
-          if (v2 && ctx.bring === o) refuse(bot, ctx, 'could not use shears for wool')
+          if (v2 && ctx.bring === o) retryShear(bot, ctx, o)
         } finally {
           o.shearInFlight = false
         }
       })()
       return
     }
-    if (v2) { refuse(bot, ctx, 'need working shears for wool'); return }
+    if (v2) { toolBlocked(bot, ctx, o); return }
   }
   if (o.armedId !== ent.id) {
     o.armedId = ent.id
@@ -2533,7 +2553,7 @@ async function bring(bot, ctx, target, state) {
       o.phase = 'find'
       return
     }
-    if (!toolPrep.ready(bot, ctx, o, block, () => refuse(bot, ctx, `could not prepare a suitable tool for ${o.name}`))) return
+    if (!toolPrep.ready(bot, ctx, o, block, () => toolBlocked(bot, ctx, o))) return
     ctx.digInFlight = true
     const digOwnerKey = ctx.lastGoalKey // qfus: the replant only fires under this goal
     void (async () => {

@@ -1563,6 +1563,10 @@ function giveOrRefuse(bot, ctx, o, failLine) {
   }
 }
 
+function craftProblem(bot, ctx, o, res) {
+  refuse(bot, ctx, (res && res.line) || `can't make ${o.name}: crafting failed`)
+}
+
 function craftTick(bot, ctx, o) {
   const res = craftany()(bot, ctx, orderCraftNames(o.names || []), o.craftCount || 1)
   if (res === 'running') return
@@ -1573,7 +1577,7 @@ function craftTick(bot, ctx, o) {
     giveOrRefuse(bot, ctx, o, `could not craft ${res.target || o.name}`)
     return
   }
-  refuse(bot, ctx, (res && res.line) || `can't make ${o.name}: crafting failed`)
+  craftProblem(bot, ctx, o, res)
 }
 
 // Shared by direct wool orders, beds, banners and a broken pair mid-order.
@@ -1582,7 +1586,12 @@ function prepareShears(bot, ctx, o) {
   const draw = (name, n) => acquireSource?.fromChest?.(bot, ctx, [name], n, { stockedOnly: true, radius: 96 }) === 'running'
   if (draw('shears', 1) || draw('iron_ingot', 2)) return
   toWoolHunt(bot, o, ctx, true)
-  if (o.kind === 'wool' && o.phase === 'find') refuse(bot, ctx, 'need shears or two iron ingots to shear sheep')
+  if (o.kind !== 'wool' || o.phase !== 'find') return
+  const have = countDrop(bot, 'iron_ingot')
+  if (have < 2) {
+    const gap = craftany().missingLine('shears', [{ name: 'iron_ingot', need: 2, have }])
+    refuse(bot, ctx, gap)
+  } else craftProblem(bot, ctx, { name: 'shears' })
 }
 
 // Shears rung (idkcraft-h1nl): craft one pair through the shared craft tick.
@@ -1599,7 +1608,10 @@ function shearsTick(bot, ctx, o) {
   }
   if (res === 'running') return
   if (process.env.BOT_BODY === 'baritone' && !woolMod.hasShears(bot)) {
-    refuse(bot, ctx, 'could not make shears for wool')
+    if (!o.shearsRetried && countDrop(bot, 'iron_ingot') < 2) {
+      o.shearsRetried = true
+      prepareShears(bot, ctx, o)
+    } else craftProblem(bot, ctx, { name: 'shears' }, res)
     return
   }
   o.phase = 'find'

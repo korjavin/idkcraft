@@ -974,6 +974,17 @@ describe('Baritone keeps sheep alive across shared wool orders and food tasks', 
     assert.deepEqual(bot.attackCalls, [])
   })
 
+  it('retries an interrupted shear, then collects without striking the sheep', async t => {
+    const { bot, tick, o } = fixture(t, [{ name: 'shears', count: 1 }])
+    let tries = 0
+    const use = t.mock.fn(async () => { if (++tries === 1) throw new Error('out of reach') })
+    bot.activateEntity = use
+    for (let n = 0; n < 8 && o.phase !== 'pickup'; n++) await tick()
+    assert.equal(o.phase, 'pickup')
+    assert.equal(use.mock.callCount(), 2)
+    assert.deepEqual(bot.attackCalls, [])
+  })
+
   it('excludes sheep from food, replanning a stale sheep target without attacking', async t => {
     const { bot, o, tick } = fixture(t)
     bot.entities[12] = { ...sheep(12, 8), name: 'cow' }
