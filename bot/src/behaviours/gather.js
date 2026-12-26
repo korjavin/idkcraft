@@ -586,6 +586,12 @@ function gather(bot, ctx, target, state) {
   const logs = countItems(bot, (n) => n.endsWith('_log'))
   if (!ctx.gather) ctx.gather = { pos: null, name: 'log', phase: 'walk', skip: new Set(), gskip: new Set(), streak: 0, final: null, atLogs: -1, lastProgressAt: Date.now(), felled: 0, replanted: 0 }
   const g = ctx.gather
+  if (ctx.stepPick?.why === 'castle-grounds' && ctx.stepPick.grounds) {
+    const grounds = ctx.stepPick.grounds
+    ctx.stepPick.grounds = null
+    require('./castle-grounds').start(bot, ctx, grounds, require('./deforest'))
+    return
+  }
   if (ctx.stepPick?.why === 'whole-tree' && ctx.stepPick.tree) {
     const tree = ctx.stepPick.tree
     ctx.stepPick.tree = null

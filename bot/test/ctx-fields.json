@@ -1091,6 +1091,7 @@
   },
   "deforest": {
     "writers": [
+      "src/behaviours/castle-grounds.js",
       "src/behaviours/deforest.js",
       "src/orders.js"
     ],
