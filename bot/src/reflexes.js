@@ -709,6 +709,12 @@ function fleeReflex(bot, ctx, state) {
   const covered = (e, dist) => {
     if (delivery && coveredDayThreat(bot, ctx, e, dist)) return true
     if (!fleet) return false
+    // A hidden outer guard held B3 underwater until it drowned (n84z).
+    // Only yield when breath can actually take the next tick.
+    if (dist > CREEPER_FLEE_RANGE && dist <= CASTLE_CREEPER_RANGE &&
+        bot.entity.isInWater === true && Number.isFinite(bot.oxygenLevel) &&
+        bot.oxygenLevel <= BREATH_OXYGEN_LOW && (ctx.breath || !(Date.now() < ctx.breathCoolUntil)) &&
+        entityVisible(bot, e) === false) return true
     // Deep under the castle the extra guard radius can trap a returning
     // worker between tunnel walls. Keep normal defense and visible threats.
     const ground = ctx.castle.site.y
