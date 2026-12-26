@@ -90,6 +90,11 @@ function crown(bot, ctx, start, area, seen, cutting, branch = false) {
             (other.name.endsWith('_leaves') && String(state?.persistent) !== 'false')) return []
         continue
       }
+      // A cherry branch can graze an oak diagonally. Never treat
+      // the oak as a witness or include it in the branch.
+      if (branch && b.name === 'oak_log' && other?.name === 'cherry_log' && delta.norm() > 1) return []
+      if (branch && b.name === 'cherry_log' && other?.name === 'oak_log' && delta.norm() > 1 &&
+          other.getProperties?.()?.axis === 'y') continue
       if (seen.has(k)) return []
       if ((!TREE.test(other?.name) && !loose.has(other?.name)) || queue.length >= 256) return []
       visited.add(k)
@@ -163,11 +168,45 @@ function crown(bot, ctx, start, area, seen, cutting, branch = false) {
     const q = p.plus(d)
     return leaves.get(key(q)) === 1 && bot.blockAt(q).name === bot.blockAt(p).name.replace(/_log$/, '_leaves')
   }))
+  // Outer leaves from another canopy can fill every face of a suspended
+  // trunk. Require a matching wild leaf one step beyond a direct leaf,
+  // keep the evidence overhead and recheck the air gap after each cut.
+  if (!cuts.length && branch && !debris.length && logs.every(p => inside(area, p) &&
+      p.x === start.x && p.z === start.z && bot.blockAt(p).name === bot.blockAt(start).name &&
+      bot.blockAt(p).getProperties?.()?.axis === 'y')) {
+    logs.sort((a, b) => a.y - b.y)
+    const cap = logs.at(-1), leafName = bot.blockAt(cap).name.replace(/_log$/, '_leaves')
+    const direct = faces.map(d => cap.plus(d)).filter(q => leaves.get(key(q)) === 1)
+    if (direct.length >= 2 && [1, 2, 3].every(n => AIR.has(bot.blockAt(logs[0].offset(0, -n, 0))?.name)) &&
+        direct.some(q => faces.some(d => {
+          const p = q.plus(d)
+          return leaves.get(key(p)) === 2 && bot.blockAt(p).name === leafName
+        }))) return !cutting || cutting.equals(logs[0]) ? logs : []
+  }
   // Every log left outside must have its own natural leaf evidence.
   // Never rely on a trunk link that this order could remove.
   const supported = new Set(cuts.map(key))
-  if (logs.some(p => !inside(area, p) && !supported.has(key(p)))) return []
   const wood = new Map(logs.map(p => [key(p), p]))
+  if (branch && !debris.length && cuts.length >= 3 && logs.some(p => !inside(area, p)) &&
+      logs.every(p => bot.blockAt(p).name === 'cherry_log' && p.y >= area.minY + 3)) {
+    // At an order boundary each outside stem must keep its own leafy
+    // top. A bare junction inside can bridge two such rising stems.
+    const capped = p => {
+      for (let dy = 0; dy <= 2 && wood.has(key(p)); dy++, p = p.offset(0, 1, 0)) {
+        if (supported.has(key(p))) return true
+      }
+      return false
+    }
+    const bare = logs.filter(p => !capped(p))
+    const joint = p => inside(area, p) && neighbors.some(d => d.y === 1 && (d.x || d.z) && capped(p.plus(d)) &&
+      neighbors.some(e => e.y >= 0 && capped(p.plus(e)) && e.x * d.x + e.z * d.z <= 0))
+    if (bare.every(joint) && require('./tree-plan').planTree(bot, start)?.floating) {
+      const order = logs.filter(p => inside(area, p)).sort((a, b) => Number(capped(a)) - Number(capped(b)) || a.y - b.y)
+      if (cutting && (bare.length && capped(cutting) || wood.has(key(cutting.offset(0, -1, 0))))) return []
+      return order
+    }
+  }
+  if (logs.some(p => !inside(area, p) && !supported.has(key(p)))) return []
   const witnessed = new Set(supported)
   const speciesCount = new Map()
   for (const p of cuts) {
