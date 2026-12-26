@@ -499,7 +499,8 @@ function finish(bot, ctx, h, gen, why) {
   const left = scars.due(bot, ctx).length
   console.log(`heal filled=${h.placed} left=${left} why=${why}`)
   // A source trip can end inside scars.due's LEFT_DIST of its target: no hold, the menu re-picks heal from elsewhere.
-  if (!h.placed && !h.chests && !h.borrows) ctx.healHoldUntil = Date.now() + HOLD_MS
+  // With pending holes but no support, stockpile can return the same load every tick.
+  if (!h.placed && ((!h.chests && !h.borrows) || (left > 0 && why === 'no-floor'))) ctx.healHoldUntil = Date.now() + HOLD_MS
   stepDone(ctx, gen)
 }
 
