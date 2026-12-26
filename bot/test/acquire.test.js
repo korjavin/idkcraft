@@ -344,14 +344,15 @@ describe('construction material recovery', () => {
     bot.openChest = async () => {}
     const take = t.mock.method(stock, 'withdrawAnyFromChest', async () => ({ got: 1 }))
     const farm = { kind: 'farm', site: { x: 0, y: 64, z: 0 } }
+    const now = Date.now() // Local and peer observations must tie even across a clock tick.
     const ctx = { step: 'farmbuild', home: { chest: new Vec3(6, 64, 0) }, chests: [
-      { x: 10, y: 64, z: 0, at: Date.now() - stock.CHEST_STALE_MS, contents: { wooden_hoe: 1 } },
-      { x: 12, y: 64, z: 0, failAt: Date.now() },
-      { x: 15, y: 64, z: 0, contents: {}, at: Date.now() },
-    ], peerChestsAt: Date.now(), peerChests: require('../src/memory').chestSpotsOf([
-      { x: 12, y: 64, z: 0, at: Date.now(), contents: { stone_hoe: 1 } },
-      { x: 15, y: 64, z: 0, at: Date.now(), contents: { stone_hoe: 1 } },
-      { x: 32, y: 64, z: 0, at: Date.now(), contents: { iron_hoe: 1 } },
+      { x: 10, y: 64, z: 0, at: now - stock.CHEST_STALE_MS, contents: { wooden_hoe: 1 } },
+      { x: 12, y: 64, z: 0, failAt: now },
+      { x: 15, y: 64, z: 0, contents: {}, at: now },
+    ], peerChestsAt: now, peerChests: require('../src/memory').chestSpotsOf([
+      { x: 12, y: 64, z: 0, at: now, contents: { stone_hoe: 1 } },
+      { x: 15, y: 64, z: 0, at: now, contents: { stone_hoe: 1 } },
+      { x: 32, y: 64, z: 0, at: now, contents: { iron_hoe: 1 } },
     ]) }
     const fetch = () => tick.acquireCellMaterial(bot, ctx, farm, { kind: 'farmland' })
     assert.equal(fetch(), 'running')
