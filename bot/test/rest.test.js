@@ -473,6 +473,37 @@ describe('rest waits at the castle site while it is open (g0z.23)', () => {
 })
 
 describe('rest anchor noPath (h0lo.40)', () => {
+  it('keeps the home cooldown when spawn also fails', () => {
+    const body = process.env.BOT_BODY
+    process.env.BOT_BODY = 'baritone'
+    try {
+      const bot = mockBot()
+      bot.entity.position = pos(50, 64, 50)
+      const ctx = { home: { site: pos(100, 64, 100) }, step: 'rest', stepStatus: 'running' }
+      const tick = () => rest(bot, ctx, null, {})
+      tick()
+      ctx.lastPathStatus = 'noPath'
+      tick()
+      ctx.restAnchorFail.until = 0
+      tick()
+      ctx.lastPathStatus = 'noPath'
+      tick()
+      const home = ctx.restAnchorFail
+      tick()
+      ctx.lastPathStatus = 'noPath'
+      tick()
+      assert.equal(ctx.restAnchorFail.x, 0)
+      tick()
+      assert.equal(bot.pathfinder.goal, null)
+      home.until = 0
+      tick()
+      assert.equal(ctx.restAnchorWalk.x, 100)
+    } finally {
+      if (body === undefined) delete process.env.BOT_BODY
+      else process.env.BOT_BODY = body
+    }
+  })
+
   it('a noPath rest walk stands still instead of re-issuing the goal', () => {
     const bot = mockBot()
     const ctx = { lastGoalKey: '', home: { site: pos(100, 64, 100) }, step: 'rest', stepStatus: 'running' }
