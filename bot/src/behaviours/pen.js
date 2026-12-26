@@ -63,6 +63,12 @@ const blockAt = (bot, p) => { try { return bot.blockAt(p) } catch (_) { return n
 // (an unloaded pen never reads as empty, h0lo.57).
 function census(bot, fb) {
   if (!fb || !fb.site) return null
+  // Pasture blocks stay loaded beyond animal tracking range. The rotating
+  // pasture visit brings a worker within the same 32 blocks as upkeepLine.
+  if (fb.pasture) {
+    const me = bot.entity?.position
+    if (!me || Math.hypot(me.x - fb.site.x - 4, me.z - fb.site.z - 4) > 32) return null
+  }
   for (const [x, z] of [[PEN.x0, PEN.z0], [PEN.x1, PEN.z0], [PEN.x0, PEN.z1], [PEN.x1, PEN.z1]]) {
     if (!blockAt(bot, at(fb, x, z))) return null
   }
@@ -106,7 +112,7 @@ function ready(bot, fb) {
     const now = Date.now()
     if (gateOpen(bot, fb) && now >= ((p && p.shutRetryAt) || 0)) return true
     const c = census(bot, fb)
-    if (!c || !enclosed(bot, fb)) return false
+    if (!c || !enclosed(bot, fb) || (fb.pasture && peerAtPen(bot, fb))) return false
     return !!flockPlan(bot, fb, c, now) || (c.in < PEN_LURE_TARGET && (!!pick(bot, fb, now) || (countOf(bot, 'lead') > 0 && !!leadPick(bot, fb, now)))) ||
       !!breedPick(bot, fb, c, now)
   } catch (_) { return false }
@@ -506,14 +512,19 @@ function flockReady(bot, fb) {
   return !!(c && enclosed(bot, fb) && flockPlan(bot, fb, c, Date.now()))
 }
 
+function peerAtPen(bot, fb) {
+  if (process.env.BOT_BODY !== 'baritone') return false
+  const roster = require('../fleet-castle').roster()
+  const index = roster.indexOf(bot.username)
+  const g = gatePos(fb)
+  return index > 0 && roster.slice(0, index).some(n => bot.players?.[n]?.entity?.position?.distanceTo(g) <= 16)
+}
+
 function flockPlan(bot, fb, c, now) {
   if (process.env.BOT_BODY !== 'baritone' || !fb.built || !bot.entity?.position) return null
   const p = fb.pen || {}
   const g = gatePos(fb)
-  // Let the first crew member at the pen handle it. Others can harvest.
-  const roster = require('../fleet-castle').roster()
-  const index = roster.indexOf(bot.username)
-  if (index > 0 && roster.slice(0, index).some(n => bot.players?.[n]?.entity?.position?.distanceTo(g) <= 16)) return null
+  if (peerAtPen(bot, fb)) return null
   if (bot.inventory.emptySlotCount?.() !== 0 && woolDrop(bot, fb, now)) return { shear: true, collectOnly: true }
   const sheep = c.by.sheep || 0
   const wheat = countOf(bot, 'wheat')
@@ -803,7 +814,7 @@ function tick(bot, ctx, fb) {
   if (p.breedShut) { p.breedShut = false; stepDone(ctx); return true }
   if (p.supply) return supply(bot, ctx, fb, p, now)
   const c = censusLog(bot, fb, p, now)
-  if (!c || !enclosed(bot, fb)) return false
+  if (!c || !enclosed(bot, fb) || (fb.pasture && peerAtPen(bot, fb))) return false
   const task = flockPlan(bot, fb, c, now)
   if (task?.need) {
     p.supply = { ...task, start: now }

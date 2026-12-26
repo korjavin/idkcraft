@@ -648,6 +648,26 @@ describe('Baritone farm flock', () => {
     for (let id = 1; id <= size; id++) animal(bot, id, 'sheep', 10.5 + id % 2, 1.5)
     return { bot, fb, ctx }
   }
+  it('requires a nearby pasture census and yields generic lures to the attending peer', t => {
+    const { bot, fb, ctx } = setup([['wheat', 1]], 0)
+    fb.site = { ...SITE, x: 8 }
+    fb.pasture = true
+    animal(bot, 6, 'sheep', 20.5, -10.5)
+    bot.entity.position = new Vec3(60, 64, 0)
+    assert.equal(pen.census(bot, fb), null)
+    assert.equal(pen.ready(bot, fb), false)
+    assert.equal(pen.tick(bot, ctx, fb), false)
+    bot.entity.position = GATE.offset(0, 0, -3)
+    t.mock.method(require('../src/fleet-castle'), 'roster', () => ['first', 'second'])
+    bot.username = 'second'
+    bot.players = { first: { entity: { position: GATE } } }
+    assert.equal(pen.census(bot, fb).in, 0)
+    assert.equal(pen.ready(bot, fb), false)
+    assert.equal(pen.tick(bot, ctx, fb), false)
+    delete bot.players.first
+    assert.equal(pen.ready(bot, fb), true)
+  })
+
   it('prefers a sheep founder to a closer cow, even with four mixed residents', async () => {
     const { bot, fb, ctx } = setup([['wheat', 1]], 1)
     for (let i = 2; i < 5; i++) animal(bot, i, 'pig', 11.5, 2.5)
