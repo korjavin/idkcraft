@@ -163,8 +163,10 @@ function walk(bot, fb, key, p, range, near = 2) {
   const expired = now - fb.walkStart >= 3 * WALK_MS
   // A preemption can exhaust the minute or total field timer before
   // the first tick back. Allow one restart, never for a continuous walk.
-  const resume = key === 'farm-field' && fb.walkKey === key && !fb.walkRestarted &&
-    now - fb.walkLastTick > WALK_MS && fb.walkGoal && bot.pathfinder?.goal !== fb.walkGoal &&
+  const remote = key === 'farm-field' || key === 'pasture'
+  const interrupted = now - fb.walkLastTick
+  const resume = remote && fb.walkKey === key && !fb.walkRestarted &&
+    (interrupted > WALK_MS || (interrupted >= 15000 && now - fb.walkSince > WALK_MS)) && fb.walkGoal && bot.pathfinder?.goal !== fb.walkGoal &&
     (expired || bot.pathfinder?.goal !== undefined) // null is a stopped bridge goal
   fb.walkLastTick = now
   if (fb.walkKey !== key || resume) {
@@ -177,7 +179,7 @@ function walk(bot, fb, key, p, range, near = 2) {
   } else if (expired || now - (fb.walkSince || 0) > WALK_MS) {
     // The shared field can be 300 blocks away. Grant another minute only
     // after a full chunk of net progress, even if a flee replaced the goal.
-    const progressing = key === 'farm-field' && distance <= fb.walkDistance - 16
+    const progressing = remote && distance <= fb.walkDistance - 16
     if (expired || !progressing) {
       fb.walkKey = null
       return 'stuck'

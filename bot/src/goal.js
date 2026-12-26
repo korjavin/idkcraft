@@ -1341,6 +1341,11 @@ function nightFarFromHome(bot, ctx) {
 // ctx.home (where gohome walks), not the nightHome covering (which may be
 // the castle itself).
 const DUSK_WALK_BLOCKS = 150
+function activePasture(ctx, facts) {
+  return ctx.step === 'farmbuild' && ctx.farmBuild?.pasture && ctx.farmBuild.site &&
+    facts.health >= 16 && !(Date.now() - ctx.lastHurtAt < 5000)
+}
+
 // A long walk started at dusk can still be outside the night ring at
 // nightfall. Allow another minute of daylight. Fight and immediate retreat
 // already had first refusal in the ticker. Keep the remote castle's shelter.
@@ -1367,12 +1372,11 @@ function dayReturn(bot, ctx, facts) {
   // home every few seconds. Combat and immediate retreat run first.
   const meal = ctx.step === 'foodRecovery' && ctx.foodRecovery?.valid &&
     (bot.food < 6 || ctx.foodRecovery.phase === 'harvest') && !(Date.now() - ctx.lastHurtAt < 5000)
-  // A lift walk crosses the residence above cave mobs. Its GoalBlock
-  // isn't castleGoal, and jumping over the gate breaks the ground check.
-  // Leave immediate combat in charge while the crew is healthy.
-  const sweeping = (ctx.step === 'castle' || ctx.step === 'gocastle') && facts.health >= 16 &&
-    towerCleanup(ctx) && !(Date.now() - ctx.lastHurtAt < 5000)
-  if (distance >= 32 && threatNear(bot, meal || sweeping ? 5 : 16, facts.health < 12 ? 1 : 2, ctx)) return 'hostiles'
+  // Lift and pasture crews cross caves on the way out and while
+  // restocking. Leave immediate combat in charge while healthy.
+  const tower = (ctx.step === 'castle' || ctx.step === 'gocastle') && towerCleanup(ctx)
+  const sweeping = tower && facts.health >= 16 && !(Date.now() - ctx.lastHurtAt < 5000)
+  if (distance >= 32 && threatNear(bot, meal || sweeping || activePasture(ctx, facts) ? 5 : 16, facts.health < 12 ? 1 : 2, ctx)) return 'hostiles'
   return null
 }
 
@@ -4413,10 +4417,17 @@ async function decide(bot, ctx, timing) {
       return { action: step, sprint: false, source: 'goal-fsm' }
     }
   }
+  const inspection = !finished && activePasture(ctx, facts) && ctx.farmBuild.built
   // Furnishing and flock upkeep may borrow idle daytime work. Never start
   // a room walk in the middle of construction or an explicit task.
   if (process.env.BOT_BODY === 'baritone' && facts.time === 'day' && !order && !explicitPlan &&
-      !ownerBuild && !needsFood(facts) && !ctx.taskPlanStep && !ctx.llmOrder && !(ctx.farm?.replantUntil > now) && !threatNear(bot)) {
+      !ownerBuild && !needsFood(facts) && !ctx.taskPlanStep && !ctx.llmOrder && !(ctx.farm?.replantUntil > now) &&
+      !threatNear(bot, inspection ? 5 : 10)) {
+    // An underway inspection needs the same warning band as the outbound
+    // walk. Otherwise unrelated chores can reclaim it before arrival.
+    if (inspection && require('./behaviours/farmbuild').flockReady(bot, ctx) && MENU.farmbuild.feasible(facts, bot, ctx)) {
+      return { action: prev, sprint: false, source: 'goal-fsm' }
+    }
     const carpet = require('./behaviours/carpet')
     if (prev === 'carpet' && !finished) return { action: prev, sprint: false, source: 'goal-fsm' }
     if ((!prev || finished || ['rest', 'explore', 'fun'].includes(prev)) &&
