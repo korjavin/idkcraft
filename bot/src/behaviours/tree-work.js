@@ -1,8 +1,6 @@
 'use strict'
 
-const { stepDone, stepFailed } = require('../step')
-const { clearGoal } = require('./util')
-const { firstSapling, isSaplingName } = require('./harvest')
+const { firstSapling } = require('./harvest')
 const { findFloating } = require('./tree-plan')
 const fleet = require('../fleet-castle')
 
@@ -45,63 +43,8 @@ function ready(bot, ctx, now) {
   return enqueue(ctx, tree)
 }
 
-function start(bot, ctx, plan) {
-  if (!plan || ctx.deforest || ctx.deforestFlight || !bot.canDigBlock || !bot.registry?.blocksByName) return false
-  const tree = enqueue(ctx, plan)
-  if (tree.retryAt > Date.now()) return false
-  const job = require('./deforest').prepare(bot, base(tree), 12, false, null, tree)
-  if (typeof job === 'string') return false
-  clearGoal(bot, ctx)
-  ctx.deforest = job
-  return true
+function remove(ctx, tree) {
+  ctx.treeQueue = ctx.treeQueue.filter(t => t !== tree)
 }
 
-// Called only after the ladder has recovered its temporary supports and swept
-// the drops. An unloaded or deferred branch still counts as unfinished.
-function finish(bot, ctx, job, now, walk) {
-  const tree = job.tree
-  const p = tree.stump
-  const left = tree.logs.filter(q => {
-    const b = bot.blockAt(q)
-    return !b || b.name === tree.name
-  })
-  const end = result => {
-    console.log(`tree finish stump=${p} cut=${job.cut} left=${left.length} result=${result}`)
-    if (result === 'retry') {
-      tree.attempts = (tree.attempts || 0) + 1
-      tree.retryAt = now + Math.min(600000, 60000 * tree.attempts)
-      tree.supplyAt = now + 120000
-    } else ctx.treeQueue = ctx.treeQueue.filter(t => t !== tree)
-    if (job.treeStep !== undefined) {
-      if (result === 'retry') stepFailed(ctx, 'tree-retry', job.treeStep)
-      else stepDone(ctx, job.treeStep)
-    }
-    if (job.supplyUntil) clearGoal(bot, ctx)
-    require('./deforest').cancel(bot, ctx)
-  }
-  if (left.length) return end('retry')
-  if (!p) return end('no-soil')
-  tree.logs = []
-  const block = bot.blockAt(p)
-  if (!block) return end('retry')
-  if (isSaplingName(block.name) || block.name.endsWith('_log')) return end('already-planted')
-  if (!firstSapling(bot)) {
-    const saplings = Object.keys(bot.registry.itemsByName || {}).filter(n => isSaplingName(n) && n !== 'dark_oak_sapling')
-    job.supplyUntil ??= now + 30000
-    if (saplings.length && now < job.supplyUntil && require('./acquire').fromChest(bot, ctx, saplings, 1,
-      { stockedOnly: true, anchor: p, radius: 32 }) === 'running') return
-    return end('retry')
-  }
-  if (bot.entity.position.distanceTo(p.offset(0.5, 0, 0.5)) > 3) {
-    if (!walk(bot, ctx, job, p, 2, 'deforest:stump:' + p, now)) end('retry')
-    return
-  }
-  clearGoal(bot, ctx)
-  ctx.lastGoalKey = 'deforest:plant:' + p
-  ctx.deforestFlight = 'plant'
-  void require('./reforest').replantStump(bot, ctx, p, ctx.lastGoalKey).then(ok => {
-    if (ctx.deforest === job) end(ok ? 'planted' : 'retry')
-  }).finally(() => { ctx.deforestFlight = null })
-}
-
-module.exports = { enqueue, ready, start, finish }
+module.exports = { enqueue, ready, base, remove }

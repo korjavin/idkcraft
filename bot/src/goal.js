@@ -4446,8 +4446,8 @@ async function decide(bot, ctx, timing) {
       if (step) {
         const choice = { step, source: 'goal-fsm', fsm: step }
         const why = flock ? 'flock-upkeep' : tree ? 'whole-tree' : 'carpet-floor'
-        if (tree) ctx.treeOffer = tree
         applyChoice(bot, ctx, facts, choice, prev, finished, why, text)
+        if (tree) ctx.stepPick.tree = tree
         noteChoice(bot, ctx, facts, [step], choice, prev, status, why, null, text, 0)
         return { action: step, sprint: false, source: 'goal-fsm' }
       }

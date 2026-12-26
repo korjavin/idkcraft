@@ -70,7 +70,10 @@ function trace(bot, seed, checked) {
         seen.add(k)
         logs.push(q)
       } else if (d.norm() === 1) {
-        if (BUILT_ONLY.test(block.name) || /_(sign|banner)$/.test(block.name)) built = true
+        // A field supply chest beside a rooted trunk can outlive
+        // banking. Keep the structure veto on floating wood and on beams.
+        const fieldChest = block.name === 'chest' && d.y === 0 && SOIL.has(under)
+        if (!fieldChest && (BUILT_ONLY.test(block.name) || /_(sign|banner)$/.test(block.name))) built = true
         if (block.name !== leaves) continue
         const props = block.getProperties?.()
         if (String(props?.persistent) === 'true' || String(props?.waterlogged) === 'true') built = true

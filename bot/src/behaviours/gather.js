@@ -586,10 +586,10 @@ function gather(bot, ctx, target, state) {
   const logs = countItems(bot, (n) => n.endsWith('_log'))
   if (!ctx.gather) ctx.gather = { pos: null, name: 'log', phase: 'walk', skip: new Set(), gskip: new Set(), streak: 0, final: null, atLogs: -1, lastProgressAt: Date.now(), felled: 0, replanted: 0 }
   const g = ctx.gather
-  if (ctx.stepPick?.why === 'whole-tree' && ctx.treeOffer) {
-    const tree = ctx.treeOffer
-    ctx.treeOffer = null
-    if (require('./tree-work').start(bot, ctx, tree)) ctx.deforest.treeStep = stepGen(ctx)
+  if (ctx.stepPick?.why === 'whole-tree' && ctx.stepPick.tree) {
+    const tree = ctx.stepPick.tree
+    ctx.stepPick.tree = null
+    if (require('./deforest').startTree(bot, ctx, tree)) ctx.deforest.treeStep = stepGen(ctx)
     else stepFailed(ctx, 'tree-busy')
     return
   }
@@ -1016,7 +1016,9 @@ function gather(bot, ctx, target, state) {
     // reach ladder now owns this one tree even after the wood quota lands.
     if (process.env.BOT_BODY === 'baritone' && bot.registry?.itemsByName && bot.canDigBlock && ctx.step) {
       const plan = require('./tree-plan').planTree(bot, g.block.position)
-      if (!require('./tree-work').start(bot, ctx, plan)) g.skip.add(keyOf(g.pos))
+      const forest = require('./deforest')
+      if (forest.startTree(bot, ctx, plan)) forest.tick(bot, ctx, Date.now())
+      else g.skip.add(keyOf(g.pos))
       releaseTarget(bot, ctx, g)
       return
     }

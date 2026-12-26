@@ -249,14 +249,21 @@ function acquire(bot, ctx, item, n, path = [], alts = [item], construction = fal
   }
   // All raw inputs to the wooden hoe (including its workbench) can
   // come from ordinary logs. The next tick replans for the actual wood.
-  const blocks = farmHoe ? S.family('oak_log').filter(name => !name.startsWith('stripped_'))
+  let blocks = farmHoe ? S.family('oak_log').filter(name => !name.startsWith('stripped_'))
     : [...new Set(alts.flatMap((i) => [...S.sources(bot, i).blocks]))].filter((b) => !BUILT_ONLY.test(b)) // never mine our builds (cobble walls, farmland)
   const short = n - held
   if (blocks.length) {
-    a.blocks = blocks // resources.scan remembers these while the need lives
     // Bulk mining chooses its own blocks. For logs we need the intact tree
     // before the first cut, even when a recipe only needs a single log.
-    const handWood = farmHoe || (process.env.BOT_BODY === 'baritone' && blocks.some(name => name.endsWith('_log')))
+    const handWood = farmHoe || (process.env.BOT_BODY === 'baritone' && item.endsWith('_log'))
+    // sources() expands whole recipes for scouting. A log never drops
+    // stairs or a chest. Only a concrete recipe gap can request that cut.
+    if (!handWood && process.env.BOT_BODY === 'baritone' && blocks.some(name => name.endsWith('_log'))) {
+      const direct = new Set(alts.filter(name => !name.endsWith('_log')).flatMap(name => S.blocksOf(reg, name)))
+      blocks = blocks.filter(name => !name.endsWith('_log') && direct.has(name))
+      if (!blocks.length) return `failed:no-mine-${item}`
+    }
+    a.blocks = blocks // resources.scan remembers these while the need lives
     if (typeof (handWood ? bot.dig : bot.mine) !== 'function') return `failed:no-mine-${item}`
     const count = Math.min(short, room(bot))
     // Ordinary V2 work leaves the blocking pack for bank recovery.
