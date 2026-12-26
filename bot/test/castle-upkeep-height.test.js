@@ -669,6 +669,20 @@ it('a complete lighthouse uses a visible stair stance before trying a floating p
   assert.equal(pick().sweepStand, undefined)
 })
 
+it('a lighthouse fallback can see the target from a lower ledge behind a blocked approach', () => {
+  const st = own({ fleetProject: 20, blueprintVersion: blueprint.lighthouseVersion(24) })
+  const bot = worldBot(new Map([[key(105, 75, 205), 'dirt'], [key(106, 73, 205), 'diorite']]), new Vec3(101, 64, 205))
+  const read = bot.blockAt
+  bot.blockAt = p => ({ ...read(p), shapes: [[0, 0, 0, 1, 1, 1]] })
+  const c = { x: 104, y: 77, z: 206, kind: 'air', idx: 2100104, sweepName: 'dirt' }
+  bot.world = { raycast: eye => ({ position: eye.x > 106 ? new Vec3(104, 77, 206) : new Vec3(105, 77, 206) }) }
+  const ctx = { castle: st, castleGoalIdx: c.idx, lastPathStatus: 'noPath' }
+  ctx.castleGoal = bot.pathfinder.goal = {}
+  castle.repairApproach(bot, ctx, st, c, Date.now())
+  assert.equal(bot.pathfinder.goal.x, 106)
+  assert.equal(bot.pathfinder.goal.y, 74)
+})
+
 it('a failed lighthouse platform walk changes the landing for adjacent litter', () => {
   const st = own({ fleetProject: 20, blueprintVersion: blueprint.lighthouseVersion(24) })
   const bot = worldBot(new Map([[key(105, 75, 205), 'dirt'], [key(106, 75, 205), 'diorite']]), new Vec3(101, 64, 205))

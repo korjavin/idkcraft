@@ -7297,6 +7297,7 @@ function repairStand(bot, st, c, bp, ctx, now) {
   // through a guarded gate. Prefer an exposed face on the current side.
   const exterior = p => p.x < st.site.x || p.z < st.site.z || p.x >= st.site.x + w || p.z >= st.site.z + d
   const outside = fence && exterior(bp)
+  const towerLitter = c.sweepName && bot.world?.raycast && blueprint.isLighthouse(st.blueprintVersion)
   const support = c.lining && build.findRef(bot, new Vec3(c.x, c.y, c.z))
   let best = null, cost = Infinity
   for (let dx = -radius; dx <= radius; dx++) for (let dz = -radius; dz <= radius; dz++) {
@@ -7305,7 +7306,8 @@ function repairStand(bot, st, c, bp, ctx, now) {
     // target is several levels below the yard.
     const grade = fence || c.crown
     const high = grade ? 0 : c.lining ? st.site.y - c.y : 1
-    for (let dy = grade ? 0 : -1; dy <= high; dy++) {
+    // Look down to the next visible ledge before walking onto another scaffold.
+    for (let dy = grade ? 0 : towerLitter ? -4 : -1; dy <= high; dy++) {
       // Upper posts are clicked from the yard floor, one below the target.
       const p = new Vec3(c.x + dx, grade ? st.site.y : c.y + dy, c.z + dz)
       const feet = p.offset(0.5, 0, 0.5)
@@ -7318,7 +7320,7 @@ function repairStand(bot, st, c, bp, ctx, now) {
         (c.lining ? dx * dx + dz * dz + (p.y < st.site.y ? 8 : 0) : 0)
       if (score >= cost || heldLanding(ctx, st, p, now) || !repairLanding(bot, p)) continue
       if (fence && !stoneStance.seesTop(bot, feet, c)) continue
-      if (c.crown && !crownSight(bot, feet, c)) continue
+      if ((c.crown || towerLitter) && !crownSight(bot, feet, c)) continue
       best = p
       cost = score
     }
