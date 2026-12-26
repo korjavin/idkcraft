@@ -311,6 +311,44 @@ function rooted(bot, start, known) {
   return false
 }
 
+// A growing cherry can surround the last upright piece of an older oak.
+// Check the exposed end first so the two wild oak leaves flanking the
+// live branch remain available for the next cut and for interrupted jobs.
+function clippedOak(bot, ctx, base, area) {
+  if (bot.blockAt(base)?.name !== 'oak_log' || base.y < area.minY + 3 ||
+      ![1, 2, 3].every(n => AIR.has(bot.blockAt(base.offset(0, -n, 0))?.name))) return []
+  const above = base.offset(0, 1, 0)
+  const logs = bot.blockAt(above)?.name === 'oak_log' ? [above, base] : [base]
+  const wild = new Set()
+  for (const p of logs) {
+    if (!inside(area, p) || bot.blockAt(p).getProperties?.()?.axis !== 'y') return []
+    for (const d of [...neighbors, new Vec3(0, 0, 0)]) {
+      const q = p.plus(d), b = bot.blockAt(q)
+      if (AIR.has(b?.name)) continue
+      const props = b?.getProperties?.()
+      if (!b || b.diggable === false || isOwnPlaced(ctx, b) || planned(ctx, q, b.name) ||
+          structureOwner(ctx, q, b.name, props) || castle.inFootprint(ctx?.castleShelf, q) ||
+          b.isWaterlogged || String(props?.waterlogged) === 'true') return []
+      if (logs.some(o => o.equals(q)) || b.name === 'cherry_log') continue
+      if (!['oak_leaves', 'cherry_leaves'].includes(b.name) || String(props?.persistent) !== 'false' ||
+          !(Number(props.distance) >= 1 && Number(props.distance) <= 7)) return []
+      if (Number(props.distance) === 1) wild.add(key(q))
+    }
+    if (faces.filter(d => wild.has(key(p.plus(d)))).length < 2) return []
+  }
+  for (const d of faces) {
+    if (d.y) continue
+    const stem = base.plus(d)
+    if (!logs.every(p => bot.blockAt(p.plus(d))?.name === 'cherry_log' &&
+        bot.blockAt(p.plus(d)).getProperties?.()?.axis === 'y')) continue
+    if ([-1, 1].every(n => {
+      const q = stem.offset(d.z * n, 0, d.x * n)
+      return wild.has(key(q)) && bot.blockAt(q).name === 'oak_leaves'
+    }) && rooted(bot, stem, new Set())) return logs
+  }
+  return []
+}
+
 function survey(bot, ctx, area, fragments = [], groupOf) {
   const seen = new Set()
   const groups = []
@@ -322,6 +360,12 @@ function survey(bot, ctx, area, fragments = [], groupOf) {
       add(crown(bot, ctx, p, area, seen))
     }
     const checked = new Set(groups.flat().map(key))
+    for (const p of candidates) {
+      if (!inside(area, p) || checked.has(key(p))) continue
+      const oak = clippedOak(bot, ctx, p, area)
+      for (const q of oak) checked.add(key(q))
+      add(oak)
+    }
     for (const p of candidates) {
       if (!inside(area, p) || checked.has(key(p)) || !bot.blockAt(p)?.name?.endsWith('_log')) continue
       add(crown(bot, ctx, p, area, checked, null, true))
@@ -344,7 +388,11 @@ function safe(bot, ctx, pos, area) {
     if (![x, y, z].every(Number.isSafeInteger) || cellOccupied(bot, x, y + 1, z) || cellOccupiedByMob(bot, x, y + 1, z)) return false
     if (!inside(area, pos)) return false
     const includes = branch => crown(bot, ctx, pos, area, new Set(), pos, branch).some(p => p.equals(pos))
-    if (!includes(false) && !includes(true)) return false
+    if (!includes(false) && !includes(true)) {
+      const below = pos.offset(0, -1, 0)
+      const base = bot.blockAt(below)?.name === 'oak_log' ? below : pos
+      if (!clippedOak(bot, ctx, base, area)[0]?.equals(pos)) return false
+    }
     const block = bot.blockAt(pos)
     if (loose.has(block?.name)) return !require('./flat').shaveDenied(bot, ctx, block, true)
     if (!TREE.test(block?.name)) return false

@@ -505,3 +505,44 @@ test('detached boundary cherry keeps its outside stems and never uses diagonal o
     put(p, 'air')
   }
 })
+
+test('tidy peels the upright oak remnant beside a live cherry without following the stem past the edge', () => {
+  const { put, survey, safe, ctx } = world()
+  put(log, 'air')
+  put(leaf, 'air')
+  const base = new Vec3(2, 71, 21), cap = base.offset(0, 1, 0)
+  const stem = base.offset(1, 0, 0), soil = stem.offset(0, -4, 0)
+  for (const p of [base, cap]) {
+    put(p, 'oak_log', { axis: 'y' })
+    for (const n of [-1, 1]) put(p.offset(0, 0, n), 'cherry_leaves', wild(1))
+  }
+  for (let y = -3; y <= 1; y++) put(stem.offset(0, y, 0), 'cherry_log', { axis: 'y' })
+  put(soil, 'grass_block')
+  const witness = stem.offset(0, 0, 1)
+  put(stem.offset(0, 0, -1), 'oak_leaves', wild(1))
+  assert.deepEqual(survey(), [])
+  put(witness, 'oak_leaves', wild(1))
+  assert.deepEqual(survey(), [cap, base])
+  assert.equal(safe(stem), false)
+  assert.equal(safe(base), false)
+  assert.equal(safe(cap), true)
+  put(witness, 'oak_leaves', { persistent: true, distance: 1 })
+  assert.equal(safe(cap), false)
+  put(witness, 'oak_leaves', wild(1))
+  put(soil, 'air')
+  assert.equal(safe(cap), false)
+  put(soil, 'grass_block')
+  for (const name of ['oak_planks', 'oak_log', null]) {
+    put(cap.offset(-1, 0, 0), name)
+    assert.equal(safe(cap), false)
+  }
+  put(cap.offset(-1, 0, 0), 'air')
+  ctx.placedByBot = new Set([[base.x, base.y, base.z].join(',')])
+  assert.equal(safe(cap), false)
+  delete ctx.placedByBot
+  put(cap, 'air')
+  assert.deepEqual(survey(), [base])
+  assert.equal(safe(base), true)
+  put(base, 'air')
+  assert.deepEqual(survey(), [])
+})
