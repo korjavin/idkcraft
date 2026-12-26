@@ -448,3 +448,26 @@ for (const mode of ['depart', 'near', 'hurt', 'weak']) {
     assert.equal((await goal.decide(bot, ctx)).action === 'gohome', mode !== 'depart')
   })
 }
+
+for (const mode of ['approach', 'construction', 'upkeep', 'near', 'hurt', 'weak', 'dusk']) {
+  test('daytime pasture trip over cave endermen ' + mode, async t => {
+    const { bot, ctx } = fixture(t)
+    ctx.work = true
+    ctx.step = 'farmbuild'
+    const site = { x: 14, y: 64, z: 12 }
+    ctx.farmBuild = { ordered: true, pasture: true, built: mode === 'upkeep', site }
+    if (mode === 'construction') site.prep = []
+    bot.entities.a = { name: 'enderman', position: new Vec3(10, 58, 6) }
+    bot.entities.b = { name: 'enderman', position: new Vec3(10, 57, 6) }
+    bot.entities.c = { name: 'enderman', position: new Vec3(4, 60, -1) }
+    if (mode === 'near') {
+      bot.entities.a.position = new Vec3(1, 64, 1)
+      bot.entities.b.position = new Vec3(2, 64, 2)
+    }
+    if (mode === 'hurt') ctx.lastHurtAt = Date.now()
+    if (mode === 'weak') bot.health = 12
+    if (mode === 'dusk') bot.time.timeOfDay = 11000
+    const action = (await goal.decide(bot, ctx)).action
+    assert.equal(action, ['approach', 'construction', 'upkeep'].includes(mode) ? 'farmbuild' : 'gohome')
+  })
+}

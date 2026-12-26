@@ -552,6 +552,8 @@ it('allows long field trips only while closing distance, with a three-minute cap
     ['farm-field', [245, 132, 44, 2], [true, true, true, false]],
     ['farm-field', [245, 132, 131], [true, true, 'stuck']],
     ['farm-field', [245, 200, 150, 100], [true, true, true, 'stuck']],
+    ['pasture', [130, 77, 42, 2], [true, true, true, false]],
+    ['pasture', [130, 128], [true, 'stuck']],
     ['farm-barn', [245, 132], [true, 'stuck']],
   ]) {
     const fb = {}
@@ -580,12 +582,12 @@ it('resumes a displaced farm walk without renewing its timeout', () => {
   assert.equal(walk(), 'stuck')
 })
 
-it('allows one fresh field trip after a long interruption replaced the goal', () => {
+for (const key of ['farm-field', 'pasture']) it(`allows one fresh ${key} trip after a long interruption replaced the goal`, () => {
   const bot = mk()
   bot.entity.position = new Vec3(285, 64, 0)
   const pf = bot.pathfinder = { setGoal (goal) { this.goal = goal } }
   const fb = {}
-  const walk = () => pen.walk(bot, fb, 'farm-field', SITE, 4)
+  const walk = () => pen.walk(bot, fb, key, SITE, 4)
   assert.equal(walk(), true)
   const field = pf.goal
   for (const expected of [true, 'stuck']) {
@@ -594,6 +596,25 @@ it('allows one fresh field trip after a long interruption replaced the goal', ()
     assert.equal(walk(), expected)
     if (expected === true) assert.deepEqual(pf.goal, field)
   }
+})
+
+it('a return home can run out the approach clock in less than a minute', () => {
+  const bot = mk()
+  bot.entity.position = new Vec3(110, 64, 0)
+  const pf = bot.pathfinder = { setGoal (goal) { this.goal = goal } }
+  const fb = {}
+  const walk = () => pen.walk(bot, fb, 'pasture', SITE, 12)
+  assert.equal(walk(), true)
+  now += 45000
+  bot.entity.position = new Vec3(19, 64, 0)
+  assert.equal(walk(), true)
+  pf.goal = null
+  bot.entity.position = new Vec3(110, 64, 0)
+  now += 30000
+  assert.equal(walk(), true)
+  assert.ok(pf.goal)
+  now += 61000
+  assert.equal(walk(), 'stuck')
 })
 
 it('retries a displaced field walk after the minute timer expires before the trip cap', () => {
