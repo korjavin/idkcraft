@@ -311,7 +311,7 @@ function rooted(bot, start, known) {
   return false
 }
 
-function survey(bot, ctx, area, fragments = []) {
+function survey(bot, ctx, area, fragments = [], groupOf) {
   const seen = new Set()
   const groups = []
   const add = group => { if (group.length) groups.push(group) }
@@ -334,6 +334,7 @@ function survey(bot, ctx, area, fragments = []) {
   if (slot > 0 && process.env.BOT_STANDALONE !== '1') {
     groups.push(...groups.splice(0, Math.floor(slot * groups.length / names.length)))
   }
+  if (groupOf) for (const group of groups) for (const p of group) groupOf.set(p, group[0])
   return groups.flat()
 }
 

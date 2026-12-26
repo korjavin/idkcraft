@@ -215,7 +215,7 @@ function safe(bot, ctx, t, area, peeling) {
   return kind === 'dry' && air(bot.blockAt(p.offset(0, 1, 0)))
 }
 
-function plan(bot, ctx, center, radius) {
+function plan(bot, ctx, center, radius, groupOf) {
   const area = { minX: center.x - radius, maxX: center.x + radius, minZ: center.z - radius, maxZ: center.z + radius,
     minY: center.y, maxY: center.y + 24, dimension: bot.game.dimension }
   const targets = []
@@ -239,7 +239,7 @@ function plan(bot, ctx, center, radius) {
   const tall = columns(bot, ctx, center, radius)
   const selected = new Set(tall.targets.map(t => String(t.pos)))
   targets.push(...tall.targets)
-  for (const p of trees.survey(bot, ctx, area, fragments)) {
+  for (const p of trees.survey(bot, ctx, area, fragments, groupOf)) {
     if (selected.has(String(p))) continue
     const name = bot.blockAt(p).name
     selected.add(String(p))

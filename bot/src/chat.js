@@ -861,9 +861,13 @@ function handleChat(bot, ticker, username, message, senderUuid) {
       }
     } else if (msg === 'tidy' || msg.startsWith('tidy ')) {
       if (!ownerOk || peerBot) return
-      const m = msg.match(/^tidy(?: (\d+))?$/)
+      const m = msg.match(/^tidy(?:\s+(\d+)(?:\s+at\s+(-?\d+)\s+(-?\d+))?)?$/)
       if (!m) bot.chat('try: tidy 8')
-      else if (ticker?.setTidy) bot.chat(ticker.setTidy({ radius: Number(m[1] ?? 8), by: playerName }))
+      else if (ticker?.setTidy) {
+        const reply = ticker.setTidy({ radius: Number(m[1] ?? 8), by: playerName, solo: !!addr,
+          ...(m[2] == null ? {} : { cx: Number(m[2]), cz: Number(m[3]) }) })
+        if (reply) bot.chat(reply)
+      }
     } else if (msg === 'patch' || msg.startsWith('patch ')) {
       if (!ownerOk || peerBot) return
       const m = msg.match(/^patch (\d+)$/)

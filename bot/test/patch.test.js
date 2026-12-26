@@ -594,3 +594,111 @@ test('tidy clears bare suspended wood and stone in one order while leaving a car
   assert.equal(bot.blockAt(new Vec3(-2, 65, 2)).name, 'white_carpet')
   assert.match(chats.at(-1), /tidy done.*removed 2/)
 })
+
+test('tidy at accepts nearby whole coordinates, preserving owner height and visibility checks', () => {
+  const { bot, order, chats } = fixture()
+  for (const msg of ['tidy 10 at 65 0', 'tidy 10 at 1.5 0', 'tidy 10 at 48 48', 'tidy 10 at 2']) {
+    order(msg)
+    assert.ok(!bot._tickerCtx.deforest)
+  }
+  order('tidy 10 at 58 -12')
+  const a = bot._tickerCtx.deforest.bounds
+  assert.deepEqual([a.minX, a.minY, a.minZ], [48, 64, -22])
+  order('stop')
+  delete bot.players.Owner
+  order('tidy 10 at 58 -12')
+  assert.match(chats.at(-1), /stand near me/)
+})
+
+test('broadcast tidy splits cuts and fills, recovers an absent slot and reports one total', async t => {
+  const fs = require('node:fs'), path = require('node:path')
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'crew-'))
+  const prev = process.env
+  process.env = { ...prev, BOT_BODY: 'baritone', BOT_FLEET: 'IdkBot2,IdkBot3,IdkBot4', BOT_MEMORY_FILE: path.join(dir, 'memory.json') }
+  t.after(() => { process.env = prev; fs.rmSync(dir, { recursive: true, force: true }) })
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  const a = fixture(), b = fixture()
+  b.bot.username = 'IdkBot3'
+  for (const client of [a, b]) {
+    const { bot } = client
+    bot.players.IdkBot2 = bot.players.IdkBot3 = bot.players.IdkBot4 = {}
+    bot.blockAt = a.bot.blockAt
+    bot.placeBlock = a.bot.placeBlock.bind(bot)
+    bot.canDigBlock = () => true
+    bot.dig = async ({ position: p }) => a.set(p.x, p.y, p.z)
+  }
+  for (const z of [-1, 0, 1]) {
+    a.set(1, 64, z, 'dead_bush')
+    a.set(-2, 63, 2 * z)
+  }
+  a.order('IdkBot2: tidy 5')
+  assert.equal(a.bot._tickerCtx.deforest.logs.length, 3)
+  a.order('tidy 5')
+  b.order('tidy 5')
+  const queue = c => c.bot._tickerCtx.deforest.logs.map(t => t.pos.z)
+  assert.deepEqual(queue(a), [1])
+  assert.deepEqual(queue(b), [-1])
+  for (let i = 0; i < 16; i++) {
+    now += 1000
+    for (const c of [a, b]) if (!c.bot._tickerCtx.paused) await c.ticker.tick()
+    if (i === 1) {
+      for (const c of [a, b]) assert.equal(c.bot._tickerCtx.patch?.targets.length, 1)
+    }
+  }
+  const lines = [...a.chats, ...b.chats].filter(s => /^tidy (done|partial)/.test(s))
+  assert.equal(lines.length, 1)
+  assert.match(lines[0], /tidy done.*removed 3, placed 3 dirt/)
+  a.order('tidy 5')
+  await a.ticker.tick()
+  assert.ok(a.bot._tickerCtx.deforest.tidy.wait)
+  a.order('stop')
+  now += 6000
+  await a.ticker.tick()
+  assert.equal(a.bot._tickerCtx.deforest, null)
+  assert.ok(!a.bot._tickerCtx.patch)
+})
+
+test('tidy resurveys newly exposed dirt work and bounds repeated changes', async () => {
+  const { bot, ticker, order, set, chats } = fixture()
+  const place = bot.placeBlock
+  set(2, 63, 1)
+  let n = 0
+  bot.placeBlock = async (...args) => {
+    await place.call(bot, ...args)
+    n++
+    set(2, 63, n % 2 ? -1 : 1)
+  }
+  order('tidy 5')
+  for (let i = 0; i < 16 && !bot._tickerCtx.paused; i++) await ticker.tick()
+  assert.equal(n, 4)
+  assert.match(chats.at(-1), /tidy partial.*placed 4 dirt.*1 dirt remaining/)
+})
+
+test('tidy crew keeps a long approach alive, drops stale work and tolerates lost shared storage', t => {
+  const fs = require('node:fs'), path = require('node:path')
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'crew-'))
+  const prev = process.env
+  process.env = { ...prev, BOT_BODY: 'baritone', BOT_FLEET: 'A,B', BOT_MEMORY_FILE: path.join(dir, 'memory.json') }
+  t.after(() => { process.env = prev; fs.rmSync(dir, { recursive: true, force: true }) })
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  const open = username => require('../src/tidy-crew').crew({ username, game: { dimension: 'overworld' }, players: { A: {}, B: {} } }, 'Owner', new Vec3(1, 64, 2), 5)
+  const a = open('A'), b = open('B')
+  a.finish({ placed: 2 })
+  for (let i = 0; i < 6; i++) {
+    now += 3000
+    assert.ok(b.heartbeat())
+  }
+  assert.equal(a.poll(), false)
+  b.finish({ placed: 1 })
+  assert.equal(b.poll().length, 2)
+  now += 20000
+  assert.equal(b.heartbeat(), false)
+  const c = open('A')
+  fs.rmSync(dir, { recursive: true })
+  now += 5000
+  assert.ok(c.heartbeat())
+  c.finish({ placed: 4 })
+  assert.equal(c.poll()[0].placed, 4)
+})

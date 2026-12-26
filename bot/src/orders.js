@@ -867,7 +867,7 @@ function createOrders(box) {
       try { ctx.demolish = swarm.start(bot, ctx, area, tile) } catch { return 'demolition incomplete: coordination unavailable' }
       return `demolishing radius ${radius} at ${area.cx},${area.minY},${area.cz} and above`
     },
-    setTidy: ({ radius, by }) => {
+    setTidy: ({ radius, by, solo, cx, cz }) => {
       if (box.swarmHelper) return flatMod.SWARM_HELPER_LINE
       if (!Number.isInteger(radius) || radius < 1 || radius > 16) return 'try: tidy 8 (radius 1–16)'
       const pos = worker.players(bot)[by]?.entity?.position
@@ -875,16 +875,34 @@ function createOrders(box) {
         const { x, z } = bot.entity.position
         return `tidy: stand near me at ${Math.floor(x)},${Math.floor(z)} and say tidy ${radius} to center it on you`
       }
-      const center = new Vec3(Math.floor(pos.x), Math.floor(pos.y), Math.floor(pos.z))
+      if ((cx !== undefined || cz !== undefined) && (!Number.isSafeInteger(cx) || !Number.isSafeInteger(cz) ||
+          Math.hypot(cx - pos.x, cz - pos.z) > 64)) return 'tidy: give whole x z coordinates within 64 blocks'
+      const center = new Vec3(cx ?? Math.floor(pos.x), Math.floor(pos.y), cz ?? Math.floor(pos.z))
       if (!bot.game?.dimension || !squareLoaded(center.x, center.z, radius)) return 'tidy: area not loaded'
       const tidy = require('./behaviours/area-tidy')
-      const plan = tidy.plan(bot, ctx, center, radius)
-      const job = deforest.prepare(bot, center, radius, false, plan)
+      let crew = !solo && require('./tidy-crew').crew(bot, by, center, radius)
+      const groupOf = crew ? new Map() : null
+      const plan = tidy.plan(bot, ctx, center, radius, groupOf)
+      const owned = t => {
+        if (!t.group) return crew.owns(groupOf.get(t.pos) || t.pos)
+        const [x, z] = t.group.split(',').map(Number)
+        return crew.owns({ x, z })
+      }
+      const slice = crew ? { ...plan, crew, targets: plan.targets.filter(owned) } : plan
+      const job = deforest.prepare(bot, center, radius, false, slice)
       const attempted = new Set(plan.targets.map(t => String(t.pos)))
-      let passes = 1, removed = 0, placed = 0
-      plan.afterCuts = (cuts, supports) => {
+      const maxPasses = crew ? 5 : 4 // one shared first pass, up to four local passes
+      let passes = 1, removed = 0, placed = 0, priorSupports = 0
+      slice.afterCuts = plan.afterCuts = (cuts, supports) => {
         removed += cuts.cut
-        const jobs = tidy.fills(bot, ctx, plan.area)
+        supports += priorSupports
+        const jobs = tidy.fills(bot, ctx, plan.area).filter(fill => {
+          if (!crew) return true
+          fill.crew = crew
+          fill.targets = fill.targets.filter(crew.owns)
+          return fill.targets.length
+        })
+        const fillPass = jobs.length > 0
         let remaining = jobs.reduce((n, j) => n + j.targets.length, 0)
         const next = (prev, reason) => {
           if (prev) {
@@ -896,18 +914,56 @@ function createOrders(box) {
             ctx.patch.tidy = next
             return
           }
+          if (crew) {
+            crew.finish({ removed, placed, supports })
+            // Keep the order cancellable through the ordinary ticker. Never
+            // schedule detached timers that could resurrect a stopped job.
+            ctx.deforest = cuts
+            slice.wait = () => {
+              const results = crew.poll()
+              if (results === null) return
+              ctx.deforest = null
+              if (!results) {
+                ctx.paused = true
+                ctx.work = false
+                return
+              }
+              removed = results.reduce((n, r) => n + r.removed, 0)
+              placed = results.reduce((n, r) => n + r.placed, 0)
+              priorSupports = results.reduce((n, r) => n + (r.slot === crew.slot ? 0 : r.supports), 0)
+              crew = null
+              if (bot.game?.dimension !== plan.area.dimension || !squareLoaded(center.x, center.z, radius)) {
+                ctx.paused = true
+                ctx.work = false
+                return bot.chat('tidy partial — area unloaded')
+              }
+              const fresh = tidy.plan(bot, ctx, center, radius)
+              for (const t of fresh.targets) {
+                if (!attempted.has(String(t.pos))) plan.targets.push(t)
+                attempted.add(String(t.pos))
+              }
+              passes++
+              ctx.deforest = deforest.prepare(bot, center, radius, false, { ...fresh, afterCuts: plan.afterCuts })
+            }
+            return
+          }
           const uncleared = plan.targets.filter(t => bot.blockAt(t.pos)?.name === t.name)
           const scan = bot.game?.dimension === plan.area.dimension && squareLoaded(center.x, center.z, radius) &&
             tidy.plan(bot, ctx, center, radius)
+          // A completed cap can be the first usable face for the next
+          // row of gaps. Re-read from the live world, bounded like cuts.
+          if (scan && fillPass && !remaining && reason === 'done') {
+            remaining = tidy.fills(bot, ctx, plan.area).reduce((n, j) => n + j.targets.length, 0)
+          }
           // Removing an obstruction or a peer's cut can expose another
           // safe layer. Never restart a failed walk or recut a replaced cell.
-          if (scan && !supports && !remaining && passes < 4 && (!reason || reason === 'done')) {
+          if (scan && !supports && passes < maxPasses && (!reason || reason === 'done')) {
             const fresh = scan.targets.filter(t => !attempted.has(String(t.pos)))
-            if (fresh.length) {
+            if (fresh.length || remaining) {
               for (const t of fresh) attempted.add(String(t.pos))
               plan.targets.push(...fresh)
               console.log(`tidy rescan pass=${++passes} new=${fresh.length} removed=${removed}`)
-              ctx.deforest = deforest.prepare(bot, center, radius, false, { ...plan, targets: fresh })
+              ctx.deforest = deforest.prepare(bot, center, radius, false, { ...scan, targets: fresh, afterCuts: plan.afterCuts })
               return
             }
           }
@@ -928,6 +984,7 @@ function createOrders(box) {
       ctx.comehome = null
       clearGoal(bot, ctx)
       ctx.deforest = job
+      if (crew?.slot) return null
       return `tidy: checking ${plan.targets.length} debris and bumps, then filling holes around ${center.x},${center.z}`
     },
     setPatch: ({ radius, by }) => {
