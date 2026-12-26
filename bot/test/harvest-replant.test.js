@@ -543,6 +543,23 @@ describe('Baritone log orders keep the rest of the tree (idkcraft-czkp)', () => 
     assert.equal(ctx.treeQueue, undefined)
   })
 
+  it('neither a delivery nor a recipe starts a cut through joined crowns with distinct roots', async t => {
+    const { bot, cells } = oak(t)
+    for (let y = 64; y <= 66; y++) cells[`7,${y},0`] = 'oak_log'
+    cells['6,66,0'] = 'oak_log'
+    cells['7,67,0'] = 'oak_leaves'
+    cells['5,66,1'] = 'oak_leaves'
+    const ctx = { lastGoalKey: 'bring:5,64,0', bring: bringOrder(1) }
+    await bring(bot, ctx, null, {})
+    assert.equal(ctx.bring.phase, 'find')
+    const recipe = { step: 'castlefetch' }
+    require('../src/behaviours/acquire').acquire(bot, recipe, 'oak_log', 1, ['oak_planks'], ['oak_log'], true, false)
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(bot.digCalls, 0)
+    assert.equal(recipe.acquire.fails, 1)
+    assert.equal(recipe.treeQueue, undefined)
+  })
+
   it('a failed internal tool cut queues no tree', async t => {
     const { bot } = oak(t)
     const ctx = { internalTool: true, lastGoalKey: 'bring:5,64,0', bring: bringOrder(1) }
