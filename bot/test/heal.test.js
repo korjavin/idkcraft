@@ -283,3 +283,88 @@ test('residence heal keeps high lighthouse repairs for a higher approach or expl
   w.ctx.llmOrder = { explicit: true, steps: [{ step: 'heal' }], i: 0 }
   assert.equal(heal.healFeasible(day, w.bot, w.ctx), true)
 })
+
+function sideHole() {
+  const w = world()
+  w.ctx.step = 'heal'
+  w.ctx.castle = { site: { x: 8, y: 65, z: -12 }, fleetProject: 21, phase: 'complete' }
+  const e = { x: 41, y: 64, z: 20, name: 'diorite', cause: 'blast', t: Date.now() + OLD }
+  w.ctx.scars = [e]
+  w.bot.entity.position = new Vec3(23, 65, 6)
+  w.bot.pathfinder = { setGoal(g) { this.goal = g } }
+  for (const y of [62, 63, 64]) w.blocks.set(w.k(41, y, 20), 'air')
+  for (const [x, z] of [[40, 20], [42, 20], [41, 19], [41, 21]]) w.blocks.set(w.k(x, 64, z), 'grass_block')
+  const read = w.bot.blockAt
+  w.bot.blockAt = p => {
+    const b = read(p)
+    if (b.boundingBox === 'block') b.shapes = [[0, 0, 0, 1, 1, 1]]
+    return b
+  }
+  return w
+}
+
+test('heal approaches a logged blast scar and restores just the surface against the rim', async () => {
+  const w = sideHole()
+  await tick(w)
+  assert.equal(w.ctx.heal.approach, '41,64,20')
+  w.bot.entity.position = new Vec3(40.5, 65, 20.5)
+  await tick(w)
+  assert.equal(w.blocks.get('41,64,20'), 'dirt')
+  assert.equal(w.blocks.get('41,63,20'), 'air')
+  assert.equal(w.ctx.scars.length, 0)
+})
+
+test('heal checks the side face, dry shaft, occupants and falling blocks again on arrival', async () => {
+  for (const reason of ['missing', 'water', 'unloaded', 'sheep', 'gravel', 'carpet']) {
+    const w = sideHole()
+    await tick(w)
+    w.bot.entity.position = new Vec3(40.5, 65, 20.5)
+    if (reason === 'water') w.blocks.set('41,62,20', 'water')
+    if (reason === 'sheep') w.bot.entities.sheep = { name: 'sheep', position: new Vec3(41.5, 62, 20.5) }
+    if (reason === 'carpet') w.blocks.set('41,65,20', 'blue_carpet')
+    if (reason === 'unloaded') {
+      const read = w.bot.blockAt
+      w.bot.blockAt = p => p.equals(new Vec3(41, 62, 20)) ? null : read(p)
+    }
+    if (reason === 'missing' || reason === 'gravel') {
+      w.inv.gravel = 12
+      for (const [x, z] of [[40, 20], [42, 20], [41, 19], [41, 21]]) {
+        if (reason === 'gravel' && x === 40) continue
+        w.blocks.set(w.k(x, 64, z), reason === 'missing' ? 'air' : 'gravel')
+      }
+    }
+    await tick(w)
+    assert.deepEqual(w.batches, [], reason)
+    assert.equal(w.blocks.get('41,64,20'), 'air', reason)
+  }
+})
+
+test('a remote lower scar without a safe approach does not block a nearby repair', async () => {
+  const w = sideHole()
+  await tick(w)
+  w.bot.entity.position = new Vec3(40.5, 65, 20.5)
+  const far = { x: 48, y: 62, z: 20, name: 'stone', cause: 'blast', t: Date.now() + OLD }
+  w.blocks.set('48,62,20', 'air')
+  w.ctx.scars.push(far)
+  await tick(w)
+  assert.equal(w.blocks.get('41,64,20'), 'dirt')
+  assert.deepEqual(w.ctx.scars, [far])
+})
+
+test('tilling waits when the cell above the soil unloads before or during equip', async () => {
+  const w = world({ pack: { wooden_hoe: 1 } })
+  w.ctx.step = 'heal'
+  const scar = { x: 4, y: 63, z: 0, name: 'farmland', cause: 'escape', t: Date.now() + OLD }
+  w.ctx.scars = [scar]
+  const read = w.bot.blockAt
+  let loaded = false, calls = 0
+  w.bot.blockAt = p => !loaded && p.equals(new Vec3(4, 64, 0)) ? null : read(p)
+  assert.equal(heal.healFeasible(day, w.bot, w.ctx), false)
+  loaded = true
+  assert.ok(heal.healFeasible(day, w.bot, w.ctx))
+  w.bot.equip = async () => { loaded = false }
+  w.bot.activateBlock = async () => { calls++ }
+  await tick(w)
+  assert.equal(calls, 0)
+  assert.deepEqual(w.ctx.scars, [scar])
+})

@@ -12,6 +12,7 @@ const { Vec3 } = require('vec3')
 const scars = require('../scars')
 const { stepDone, stepGen } = require('../step')
 const { SCAFFOLD_LOW } = require('../budget')
+const { fullBlock } = require('../block-shape')
 
 const BATCH_R = 8
 const MAX_PLACED = 48
@@ -63,7 +64,7 @@ function anyStock(bot) {
 
 // Top cell: the rim's surface family; null = wait for that block.
 const RIM_R = 6
-function topBlock(bot, e, s) {
+function topBlock(bot, e, s, anchored) {
   const tally = {}
   // mhv0.5: rings outward at the top y until one sees ground, so interior columns of a wide basin read the rim
   // (digs/blasts keep the 1-ring + ledgered name: their name is the removed block itself)
@@ -82,6 +83,8 @@ function topBlock(bot, e, s) {
   const own = DIRTY.has(e.name) ? 'dirt' : STONE.has(e.name) ? 'stone' : e.name
   const fam = Object.keys(tally).sort((a, b) => tally[b] - tally[a])[0] || own
   const want = fam === 'dirt' ? ['grass_block', 'dirt'] : fam === 'stone' ? ['stone', 'cobblestone', 'deepslate', 'cobbled_deepslate'] : [fam]
+  // Sand and gravel cannot cap an unsupported opening.
+  if (anchored && !FILL.has(want[0])) return null
   const n = want.find((w) => can(s, w))
   if (!n) for (const w of want) s.need.add(w) // mhv0.4: what a source leg should bring
   return n ? take(s, n) : null
@@ -140,17 +143,64 @@ function plan(bot, ctx, h, cap) {
     const group = due.filter((e) => !seen.has(e) && Math.hypot(e.x - c0.x, e.y - c0.y, e.z - c0.z) <= BATCH_R).sort((a, b) => a.y - b.y)
     for (const e of group) seen.add(e)
     const cells = planGroup(bot, ctx, h, group)
-    if (bot.pathfinder && cells.length && Number.isFinite(minY)) {
-      const first = cells[0]
-      const grade = ctx.castle.site.y
-      if (first.e.y < grade - 1 && !withinReach(bot.entity.position, first)) {
-        first.rim = rimGoal(bot, first.e, grade)
-        if (!first.rim) { h.why = 'no-rim'; continue }
+    if (bot.pathfinder && cells.length) {
+      // A low cell across the group must not hide a repair at our feet.
+      // Keep columns bottom-up even when their top is closer to us.
+      const far = new Set()
+      const nearby = cells.filter(c => {
+        const column = c.e.x + ',' + c.e.z
+        if (!withinReach(bot.entity.position, c)) far.add(column)
+        return !far.has(column)
+      })
+      if (nearby.length) return nearby.slice(0, cap)
+      if (Number.isFinite(minY)) {
+        const grade = ctx.castle.site.y
+        const tried = new Set()
+        for (const [i, cell] of cells.entries()) {
+          const column = cell.e.x + ',' + cell.e.z
+          if (tried.has(column)) continue
+          tried.add(column)
+          if (cell.e.y < grade - 1) {
+            cell.rim = rimGoal(bot, cell.e, grade)
+            if (!cell.rim) continue
+          }
+          // Keep the rest of the batch due during the approach, even
+          // when it comes within the ordinary scar deferral distance.
+          return cells.slice(i, i + cap)
+        }
+        h.why = 'no-rim'
+        continue
       }
     }
     if (cells.length) return cells.slice(0, cap) // bottom-up prefix keeps every floor
   }
   return null
+}
+
+// A logged surface may have lost its lower layer entirely. The builder
+// can use a solid side face. Never cover an unseen, wet or occupied shaft.
+function sideSupport(bot, pos, occ) {
+  if (!isAir(bot.blockAt(pos.offset(0, 1, 0)))) return false
+  let anchor = false
+  for (const [x, z] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    const b = bot.blockAt(pos.offset(x, 0, z))
+    if (!b || isLiquid(b) || b.isWaterlogged || String(b.getProperties?.()?.waterlogged) === 'true') return false
+    if (FILL.has(b.name) && fullBlock(b)) anchor = true
+  }
+  if (!anchor) return false
+  for (let depth = 1; depth <= 32; depth++) {
+    const q = pos.offset(0, -depth, 0)
+    const b = bot.blockAt(q)
+    if (!isAir(b)) return !!b && FILL.has(b.name) && fullBlock(b) &&
+      !b.isWaterlogged && String(b.getProperties?.()?.waterlogged) !== 'true'
+    if (occ.cellOccupied(bot, q.x, q.y, q.z) || occ.cellOccupiedByMob(bot, q.x, q.y, q.z)) return false
+  }
+  return false
+}
+
+function tillableSoil(bot, pos) {
+  const b = bot.blockAt(pos)
+  return ['dirt', 'grass_block'].includes(b?.name) && isAir(bot.blockAt(pos.offset(0, 1, 0))) ? b : null
 }
 
 function planGroup(bot, ctx, h, group) {
@@ -169,7 +219,7 @@ function planGroup(bot, ctx, h, group) {
     if (!b) { h.why = 'unloaded'; continue } // never blind
     const escape = e.cause === 'escape'
     if (escape && e.name === 'farmland' && ['dirt', 'grass_block'].includes(b.name)) {
-      if (isAir(bot.blockAt(pos.offset(0, 1, 0))) && bot.inventory.items().some(i => i.name.endsWith('_hoe'))) {
+      if (tillableSoil(bot, pos) && bot.inventory.items().some(i => i.name.endsWith('_hoe'))) {
         if (cells.length) return cells
         return [{ e, till: true }]
       }
@@ -183,17 +233,19 @@ function planGroup(bot, ctx, h, group) {
     const floored = ok.has(k(e.x, e.y - 1, e.z)) || (below && below.boundingBox === 'block' && !flat.isLiquidName(below.name))
     const side = escape && [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([x, z]) =>
       bot.blockAt(pos.offset(x, 0, z))?.boundingBox === 'block')
-    if (!floored && !side) { h.why = 'no-floor'; continue }
     const top = !inGroup.has(k(e.x, e.y + 1, e.z))
+    const anchored = !floored && !escape && top && isAir(below) &&
+      !inGroup.has(k(e.x, e.y - 1, e.z)) && sideSupport(bot, pos, occ)
+    if (!floored && !side && !anchored) { h.why = 'no-floor'; continue }
     const original = e.name === 'farmland' || e.name === 'grass_block' ? 'dirt' : e.name
     let block
     if (escape && (FILL.has(original) || original === 'deepslate_tiles')) {
       if (can(s, original)) block = take(s, original)
       else s.need.add(original)
-    } else block = top ? topBlock(bot, e, s) : lowerBlock(e, s)
+    } else block = top ? topBlock(bot, e, s, anchored) : lowerBlock(e, s)
     if (!block) { h.why = top ? 'top-waits' : 'no-fill'; h.wait.add(key3(e)); continue }
     ok.add(k(e.x, e.y, e.z))
-    cells.push({ e, block })
+    cells.push({ e, block, anchored })
   }
   return cells
 }
@@ -428,7 +480,6 @@ function withinReach(p, { e }) {
 
 // A goal over the bottom of a deep pit can route the crew under the yard.
 function rimGoal(bot, e, grade) {
-  const { fullBlock } = require('../block-shape')
   const { GoalBlock } = require('mineflayer-pathfinder').goals
   const p = bot.entity.position
   const rims = []
@@ -501,8 +552,8 @@ function heal(bot, ctx) {
     Promise.resolve().then(() => bot.equip(hoe, 'hand')).then(async () => {
       if (stepGen(ctx) !== gen || ctx.paused || ctx.step !== 'heal' || !ctx.scars?.includes(e) ||
           (e.dim && bot.game?.dimension !== e.dim)) return
-      const soil = bot.blockAt(p)
-      if (!['dirt', 'grass_block'].includes(soil?.name) || !isAir(bot.blockAt(p.offset(0, 1, 0)))) return
+      const soil = tillableSoil(bot, p)
+      if (!soil) return
       await bot.activateBlock(soil)
       if (bot.blockAt(p)?.name === 'farmland') drop(ctx, e, 'tilled')
       else { h.stop = true; h.why = 'await-till' }
@@ -523,6 +574,7 @@ function heal(bot, ctx) {
     for (const c of cells) {
       if (landed(c)) {
         n++
+        if (c.anchored) console.log(`heal surface at=${key3(c.e)} block=${c.block} support=side`)
         if (c.e.cause === 'escape' && c.e.name === 'farmland') {
           h.target = new Set([...(h.target || []), key3(c.e)])
           continue
@@ -566,7 +618,7 @@ function healWhy(facts, bot, ctx, now = Date.now()) {
   const due = scars.due(bot, ctx).filter(workHeight(bot, ctx))
   if (!due.length) return 'heal: no holes to fill'
   if (due.some(e => e.cause === 'escape' && e.name === 'farmland' &&
-      ['dirt', 'grass_block'].includes(bot.blockAt(new Vec3(e.x, e.y, e.z))?.name)) &&
+      tillableSoil(bot, new Vec3(e.x, e.y, e.z))) &&
       bot.inventory.items().some(i => i.name.endsWith('_hoe'))) return null
   const tile = due.some(e => e.cause === 'escape' && e.name === 'deepslate_tiles')
   if (tile && (packCount(bot).deepslate_tiles || fillChest(bot, ctx, ['deepslate_tiles']))) return null
