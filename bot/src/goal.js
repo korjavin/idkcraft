@@ -3733,7 +3733,12 @@ function applyChoice(bot, ctx, facts, choice, prev, finished, why, text) {
   if (choice.step === 'reforest' && choice.step !== prev) ctx.reforest = null
   // A fresh farm pick restarts the field (idkcraft-1z1m): stale caps would
   // finish the new step done on its first tick and starve explore/rest.
-  if (choice.step === 'farm' && choice.step !== prev) ctx.farm = null
+  if (choice.step === 'farm' && choice.step !== prev) {
+    // The meal's narrower threat radius no longer applies. Leave the crop
+    // intact until the next survival check can take the worker home.
+    ctx.farm = prev === 'foodRecovery' && dayReturn(bot, ctx, facts) === 'hostiles'
+      ? { deferHarvest: true } : null
+  }
   if (choice.step !== prev) logWorkPick(bot, ctx, choice.step)
   // A fresh shelter pick re-pillars (ipn.12): a stale pillared flag from
   // an order-interrupted night would otherwise hold on open ground. The
@@ -4514,4 +4519,3 @@ module.exports.observedFleetPrep = observedFleetPrep
 module.exports.castlePlanningEvidence = castlePlanningEvidence
 module.exports.waitPickLive = waitPickLive
 module.exports._applyChoice = applyChoice
-module.exports.dayReturn = dayReturn
