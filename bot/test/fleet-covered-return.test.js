@@ -445,3 +445,18 @@ test('a failed yard fill from below the entire fill window diagnoses the tunnel,
   assert.equal(ctx.stepStatus, 'failed:castle-surface-route')
   assert.deepEqual(ctx.castle.blocked, {})
 })
+
+test('covered return recentres on the supporting edge without stepping across air', t => {
+  const { bot, ctx } = cave(t)
+  const read = bot.blockAt
+  bot.blockAt = p => p.z === -1 && p.x === 0 && p.y >= 48 && p.y <= 50
+    ? { position: p, name: 'air', stateId: 0, boundingBox: 'empty' } : read(p)
+  bot.entity.position = new Vec3(0.5, 49, -0.5)
+  assert.equal(walkToSurface(bot, ctx, { deadline: 120000 }, 0), 'blocked')
+  bot.entity.position.z = -0.718
+  const leg = { deadline: 120000 }
+  assert.equal(walkToSurface(bot, ctx, leg, 0), 'walking')
+  assert.equal(bot.pathfinder.goal.z, -2)
+  assert.equal(bot.pathfinder.movements.canDig, false)
+  assert.equal(walkToSurface(bot, ctx, leg, leg.walkUntil), 'blocked')
+})

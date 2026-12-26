@@ -792,6 +792,19 @@ function walkToSurface(bot, ctx, q, now) {
     q.plan = surfacePlan(bot, ctx, q, pos)
     if (q.plan === null) return 'walking'
     if (!q.plan) {
+      // A grounded body can overlap a ledge while its centre is over air.
+      // Step back only onto the dry support already under its hitbox.
+      const bp = bot.entity.position
+      if (!q.surfaceStats && Math.abs(bp.y - pos.y) < 0.02 &&
+          [-1, 0, 1].every(y => T.air(T.at(bot, T.shift(pos, 0, y))))) {
+        for (const [dx, dz] of DIR) {
+          const p = T.shift(pos, dx, 0, dz)
+          if (Math.abs(bp.x - p.x - 0.5) >= 0.8 || Math.abs(bp.z - p.z - 0.5) >= 0.8) continue
+          if (!T.stance(bot, p) || T.routeOccupied(bot, p) || T.routeOccupied(bot, p.offset(0, 1, 0))) continue
+          if (T.waypoint(bot, ctx, q, p, now, q.walkKey || 'castle-quarry-walk')) return 'walking'
+          break
+        }
+      }
       q.surfaceCause = q.surfaceStats ? 'search-exhausted' : 'invalid-start'
       return 'blocked'
     }
