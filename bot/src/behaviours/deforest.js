@@ -1281,7 +1281,8 @@ function approachUnderTree(bot, ctx, job, t, feet, now) {
     for (const [dx, dz] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) {
       for (let dy = 2; dy <= 5; dy++) {
         const p = pos.offset(dx, -dy, dz)
-        if (feet.equals(p) || !standable(bot, p) || !solidBelow(bot, p) || occupied(bot, p)) continue
+        if (t.failedLanding?.equals(p) || feet.equals(p) || !standable(bot, p) || !solidBelow(bot, p) || occupied(bot, p)) continue
+        if (bot.entity.isInWater && [p, p.offset(0, 1, 0)].some(q => bot.blockAt(q)?.name !== 'air')) continue
         const floor = bot.blockAt(p.offset(0, -1, 0))
         if (floor.name.endsWith('_leaves') || WOOD.test(floor.name) || HAZARDS.has(floor.name)) continue
         options.push(p)
@@ -1289,7 +1290,7 @@ function approachUnderTree(bot, ctx, job, t, feet, now) {
     }
     const score = p => p.distanceTo(feet) + (job.tree.stump && p.equals(job.tree.stump) ? 2 : 0)
     t.under = options.sort((a, b) => score(a) - score(b))[0]
-    t.underUntil = now + WALK_MS
+    t.underUntil ??= now + WALK_MS
   }
   const s = t.under
   if (s && !feet.equals(s) && now < t.underUntil) {
@@ -1306,6 +1307,13 @@ function approachUnderTree(bot, ctx, job, t, feet, now) {
     }
     if (walk(bot, ctx, job, s, 0, `deforest:stance:${s}`, now,
       new goals.GoalNear(s.x, s.y, s.z, 0), STANCE_MS)) return true
+    // A swimmer can face an impassable lip on one side of the trunk.
+    // Retry once from the other available footing within the original deadline.
+    if (bot.entity.isInWater && !t.failedLanding) {
+      t.failedLanding = s
+      t.under = null
+      return approachUnderTree(bot, ctx, job, t, feet, now)
+    }
   }
   t.underDone = true
   if (s && feet.equals(s)) t.hold = false
