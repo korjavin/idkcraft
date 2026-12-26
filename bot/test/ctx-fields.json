@@ -1296,7 +1296,8 @@
   },
   "farmFedAt": {
     "writers": [
-      "src/behaviours/farm.js"
+      "src/behaviours/farm.js",
+      "src/behaviours/nearby-feed.js"
     ],
     "owner": "src/behaviours/farm.js"
   },
