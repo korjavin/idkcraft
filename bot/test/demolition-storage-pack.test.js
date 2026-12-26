@@ -37,6 +37,8 @@ async function fixture(t, at, ground = () => true, { pack = PACK, y = 79, blocks
   Object.assign(blocks, extra)
   const inventory = pack.map(([name, count], i) => ({ slot: 9 + i, name, count, hasCustomComponents: false }))
   const transport = new FakeTransport({ pos: { x: at[0], y, z: at[1], onGround: true }, inventory, recipes: RECIPES, blocks, containers: {} })
+  const Block = require('prismarine-block')(registry)
+  const faces = new Map()
   const call = transport.call.bind(transport)
   transport.call = async (method, params) => { // placed tables and chests open like the server's
     if (method === 'place.once') { // and, like the server, no block goes into the player's own 0.6x1.8 box
@@ -47,6 +49,25 @@ async function fixture(t, at, ground = () => true, { pack = PACK, y = 79, blocks
     const k = method === 'place.once' && transport.key(params.x, params.y, params.z)
     const type = { crafting_table: 'minecraft:crafting', chest: 'minecraft:generic_9x3' }[k && transport.state.blocks[k]]
     if (type) transport.state.containers[k] ??= { type, size: type.endsWith('crafting') ? 10 : 27, title: '', slots: [] }
+    // FakeTransport places the default north-facing state. Apply the
+    // bridge's actual click yaw and only merge compatible side contacts.
+    if (type === 'minecraft:generic_9x3') {
+      const { x, y, z, yaw } = params
+      const facing = ['south', 'east', 'north', 'west'][(Math.round(yaw / (Math.PI / 2)) + 4) % 4]
+      const [dx, dz] = { north: [1, 0], east: [0, 1], south: [-1, 0], west: [0, -1] }[facing]
+      const update = (x, z, type) => transport.inject('block.update', { x, y, z,
+        stateId: Block.fromProperties('chest', { type, facing, waterlogged: false }, 0).stateId })
+      update(x, z, 'single')
+      faces.set(k, facing)
+      for (const n of [-1, 1]) {
+        const mate = transport.key(x + n * dx, y, z + n * dz)
+        if (params.sneak || faces.get(mate) !== facing) continue
+        update(x, z, n === 1 ? 'left' : 'right')
+        update(x + n * dx, z + n * dz, n === 1 ? 'right' : 'left')
+        const pair = { ...transport.state.containers[mate], type: 'minecraft:generic_9x6', size: 54 }
+        transport.state.containers[k] = transport.state.containers[mate] = pair
+      }
+    }
     return reply
   }
   const bot = new BaritoneBot(transport, { Vec3, registry, username: 'IdkBody' })
@@ -79,8 +100,10 @@ test('fyak: open ground gives a double chest; once it is full the next stack get
   assert.equal((await run('rotten_flesh')).deposited, 64)
   const first = placed('chest')
   assert.equal(first.length, 2)
+  assert.equal(transport.state.containers[first[0]].size, 54)
+  assert.equal(transport.state.containers[first[0]], transport.state.containers[first[1]])
   for (const k of first) {
-    transport.state.containers[k].slots = Array.from({ length: 27 }, (_, slot) => ({ slot, name: 'granite', count: 64 }))
+    transport.state.containers[k].slots = Array.from({ length: 54 }, (_, slot) => ({ slot, name: 'granite', count: 64 }))
   }
   const result = await run('cobblestone')
   assert.equal(result.deposited, 64, result.reason)
