@@ -1162,8 +1162,8 @@ function resumeSub(bot, ctx, o) {
 // Chain (owner): shears known but iron short opens the iron gap through
 // the shared planGap/smelt rungs (smelt, dig, or honest refusal) — wool ->
 // shears -> iron, each link fetched before the hunt. Only a refused gap
-// hunts as before: kill stays the fallback when shearing is impossible.
-function toWoolHunt(bot, o, ctx) {
+// can fall back to hunting on v1. V2 checks storage before this chain.
+function toWoolHunt(bot, o, ctx, checkedStorage = false) {
   const names = o.names || []
   const color = names.length === 1 ? woolMod.dropColor(names[0]) : null
   o.kind = 'wool'
@@ -1177,7 +1177,7 @@ function toWoolHunt(bot, o, ctx) {
   }
   o.have = o.drop ? countDrop(bot, o.drop) : 0
   o.phase = 'find'
-  if (ctx && !woolMod.hasShears(bot)) {
+  if (ctx && (checkedStorage || process.env.BOT_BODY !== 'baritone') && !woolMod.hasShears(bot)) {
     let plan = null
     try {
       plan = craftany().planCraft(bot, ctx, ['shears'], 1)
@@ -1325,8 +1325,7 @@ function equipTool(bot, tool) {
 //   openSubOrder, iron via smeltRung) plus the stone-tier cobble dig below.
 // - refusal only when truly unobtainable (no recipe, no table, no source).
 // The shears phase does NOT ride this rung: it must preserve the wool-hunt
-// order (kind/color/drop/woolChain) and resume the hunt with kill as the
-// fallback, never refusing — morphing it into an equip-terminal tool order
+// order (kind/color/drop/woolChain). Morphing it into an equip-terminal tool order
 // would strand the wool want, so it stays bespoke in shearsTick.
 function ensureTool(bot, ctx, o, toolName) {
   let tool = String(toolName || '')
@@ -1577,11 +1576,16 @@ function craftTick(bot, ctx, o) {
   refuse(bot, ctx, (res && res.line) || `can't make ${o.name}: crafting failed`)
 }
 
-// Shears rung (idkcraft-h1nl): the 'shears' phase of a wool hunt crafts
-// one pair through the shared craftany tick, then resumes the hunt. Done
-// re-announces with the shears status; a lost race (the iron wandered off
-// mid-craft) hunts anyway — kill stays the fallback, so this phase never
-// refuses and writes no failed: status.
+// Shared by direct wool orders, beds, banners and a broken pair mid-order.
+// Keep the original wool order alive while walking to storage.
+function prepareShears(bot, ctx, o) {
+  const draw = (name, n) => acquireSource?.fromChest?.(bot, ctx, [name], n, { stockedOnly: true, radius: 96 }) === 'running'
+  if (draw('shears', 1) || draw('iron_ingot', 2)) return
+  toWoolHunt(bot, o, ctx, true)
+  if (o.kind === 'wool' && o.phase === 'find') refuse(bot, ctx, 'need shears or two iron ingots to shear sheep')
+}
+
+// Shears rung (idkcraft-h1nl): craft one pair through the shared craft tick.
 function shearsTick(bot, ctx, o) {
   if (!o.shearsSaid) {
     o.shearsSaid = true
@@ -1594,6 +1598,10 @@ function shearsTick(bot, ctx, o) {
     res = { done: false, line: 'craft threw' }
   }
   if (res === 'running') return
+  if (process.env.BOT_BODY === 'baritone' && !woolMod.hasShears(bot)) {
+    refuse(bot, ctx, 'could not make shears for wool')
+    return
+  }
   o.phase = 'find'
   o.announced = false
 }
@@ -2335,6 +2343,7 @@ module.exports.refuseItemOrHunt = refuseItemOrHunt
 module.exports.enterCraftOrRefuse = enterCraftOrRefuse
 module.exports.craftTick = craftTick
 module.exports.shearsTick = shearsTick
+module.exports.prepareShears = prepareShears
 module.exports.fetchItem = fetchItem
 module.exports.shareToss = shareToss
 module.exports.openSubOrder = openSubOrder

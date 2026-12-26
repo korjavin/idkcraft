@@ -454,7 +454,7 @@ const FARM_CHEST_RADIUS = 8
 // A stored hoe of any tier is useful. Keep those names out of recipe gaps.
 const HOES = Object.keys(S.DEFAULT_REG.itemsByName).filter(n => n.endsWith('_hoe'))
 const BUILD_CHEST_RETRY_MS = 60000
-function fromChest(bot, ctx, names, n, { construction = false, singleVariant = false, localFarm = false, farmHoe = false, radius = BUILD_CHEST_RADIUS, anchor } = {}) {
+function fromChest(bot, ctx, names, n, { construction = false, singleVariant = false, localFarm = false, farmHoe = false, stockedOnly = false, radius = BUILD_CHEST_RADIUS, anchor } = {}) {
   const inPack = () => {
     const counts = names.map(i => have(bot, i))
     return singleVariant ? Math.max(0, ...counts) : counts.reduce((t, v) => t + v, 0)
@@ -462,7 +462,7 @@ function fromChest(bot, ctx, names, n, { construction = false, singleVariant = f
   const held = inPack()
   if (held >= n) return 'done'
   const a = ctx.acquire || (ctx.acquire = {})
-  const key = (farmHoe ? 'farm-hoe:' : construction ? 'build:' : '') + names.join(',') + ':' + radius
+  const key = (stockedOnly ? 'stocked:' : farmHoe ? 'farm-hoe:' : construction ? 'build:' : '') + names.join(',') + ':' + radius
   // Keep each ingredient's chest search while its parent is replanned (any step).
   const searches = a.buildChests || (a.buildChests = new Map())
   let c = searches.get(key)
@@ -478,6 +478,15 @@ function fromChest(bot, ctx, names, n, { construction = false, singleVariant = f
   const chestAllowed = pos => {
     if (anchor && !farmHoe && !(supply.distance(anchor, pos) <= radius)) return false
     const deep = (ctx.step === 'castlefetch' || ctx.step === 'farmbuild') && supply.deepSupply(bot, pos)
+    if (stockedOnly) {
+      // A stale sighting still nominates a store. The withdrawal reads it
+      // again. Avoid searching every unknown chest before crafting a tool.
+      const k = stock.chestKeyOf(pos)
+      const read = [...(ctx.chests || []), ...(ctx.peerChests || [])]
+        .filter(c => c.contents && stock.chestKeyOf(c) === k)
+        .sort((a, b) => (b.at || 0) - (a.at || 0))[0]
+      return draws.some(name => read?.contents[name] > 0)
+    }
     return (!farmHoe && !deep) || supply.sharedHope(ctx, pos, wants) === 2
   }
   if (c.pos && !chestAllowed(c.pos)) {

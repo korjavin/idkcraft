@@ -1075,13 +1075,21 @@ function killFood(bot, ctx, o, bp) {
   o.lastPos = { x: ent.position.x, y: ent.position.y, z: ent.position.z }
   const d = animalDist(bp, ent.position)
   if (d === null || d > fightMod.SWING_RANGE) { o.phase = 'walk'; return }
+  const v2 = process.env.BOT_BODY === 'baritone'
+  if (v2 && ent.name === 'sheep' && o.kind !== 'wool') {
+    o.animal = null
+    o.drop = null
+    o.phase = 'find'
+    return
+  }
   // Wool with shears in hand shears instead of killing (owner rule): one
   // equip + useOn, then collect — the sheep lives and is skipped next
   // time (o.shearedIds + the sheared metadata flag). No shears, or an
-  // unequippable mock bot, falls through to the swing below.
+  // unequippable mock bot, only falls through to a swing on v1.
   if ((o.kind || 'block') === 'wool') {
     const sh = woolMod.shearsInPack(bot)
-    if (sh && typeof bot.equip === 'function' && typeof bot.useOn === 'function') {
+    const activate = v2 && typeof bot.activateEntity === 'function'
+    if (sh && typeof bot.equip === 'function' && (activate || typeof bot.useOn === 'function')) {
       if (o.shearInFlight) return // exactly one window op at a time (dig rule)
       o.shearInFlight = true
       void (async () => {
@@ -1090,19 +1098,31 @@ function killFood(bot, ctx, o, bp) {
           if (!ctx || ctx.bring !== o) return // stop or a new order landed mid-equip
           const still = o.animal ? entityById(bot, o.animal.id) : null
           if (still) {
-            try { bot.lookAt(still.position.offset(0, still.height * 0.8, 0), true) } catch (_) { /* aim best-effort */ }
-            try { bot.useOn(still) } catch (_) { /* server decides */ }
+            if (v2 && (still.name !== 'sheep' || !woolMod.hasShears(bot) || (activate && bot.heldItem?.name !== 'shears'))) {
+              refuse(bot, ctx, 'could not equip shears for wool')
+              return
+            }
+            if (activate) {
+              await bot.activateEntity(still)
+              if (ctx.bring !== o) return
+            } else {
+              try { bot.lookAt(still.position.offset(0, still.height * 0.8, 0), true) } catch (_) { /* aim best-effort */ }
+              try { bot.useOn(still) } catch (_) { /* server decides */ }
+            }
             if (!o.shearedIds) o.shearedIds = new Set()
             o.shearedIds.add(still.id)
           }
           o.dropPos = o.lastPos
           o.phase = 'pickup'
-        } catch (_) { /* equip failed: retry next tick (or swing when the shears are gone) */ } finally {
+        } catch (_) {
+          if (v2 && ctx.bring === o) refuse(bot, ctx, 'could not use shears for wool')
+        } finally {
           o.shearInFlight = false
         }
       })()
       return
     }
+    if (v2) { refuse(bot, ctx, 'need working shears for wool'); return }
   }
   if (o.armedId !== ent.id) {
     o.armedId = ent.id
@@ -1169,7 +1189,7 @@ function pickupFood(bot, ctx, o, bp, grounded) {
 }
 
 // Wool orders (idkcraft-did.3) ride the shared n7k prey phases above —
-// find, walk, kill (shear when shears are held, else swing), pickup —
+// find, walk, kill (shear-only on Baritone), pickup —
 // plus the same search legs, with the h1nl 'shears' craft phase first when
 // the pack covers shears but holds none. aoql.1: the iron gap smelts
 // through the shared smeltTick (the woolChain re-enters the hunt after),
@@ -1179,6 +1199,13 @@ function pickupFood(bot, ctx, o, bp, grounded) {
 // (toWoolHunt, refuseItemOrHunt, enterCraftOrRefuse, craftTick, shearsTick)
 // live in bringitem.js.
 async function gatherWool(bot, ctx, o, bp, grounded) {
+  // Finish pickup even if the last use broke the shears. Re-supply before
+  // selecting or approaching another sheep.
+  if (o.shearInFlight) return
+  if (process.env.BOT_BODY === 'baritone' && ['find', 'walk', 'kill'].includes(o.phase) && !woolMod.hasShears(bot)) {
+    itemMod.prepareShears(bot, ctx, o)
+    return
+  }
   if (o.phase === 'shears') { itemMod.shearsTick(bot, ctx, o); return } // h1nl: craft shears, then hunt
   if (o.phase === 'smelt') { itemMod.smeltTick(bot, ctx, o); return } // aoql.1: the iron gap smelts (was a stall)
   if (o.phase === 'chestfetch') { chestFetch(bot, ctx, o, bp); return } // aoql.1: mid-hunt chest loot

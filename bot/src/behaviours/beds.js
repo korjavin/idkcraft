@@ -210,15 +210,17 @@ function totalPlanks(pack) {
   return n
 }
 
-// Shears when the pack can feed them (2+ ingots, tableless craft), else the
-// wool hunt kills (killFood shears by itself when shears are in hand). An
+// V1 makes shears here when the pack has two ingots. V2 checks storage
+// for wool and shears first, then crafts if needed in bringitem. An
 // open craft run always drives through done (so the completion chats) —
 // only a fresh tick with shears on hand skips straight to wool. Pack beds
 // covering every bedroom skip the whole chain (reconnect with finished
 // beds places, never re-hunts — revmux 01-review).
 function shearsTick(bot, ctx, st, pack, craftsOwed) {
   if (craftsOwed <= 0) { st.phase = 'craft'; return }
-  if (!ctx.craftany && woolMod.hasShears(bot)) { st.phase = 'wool'; return }
+  // Baritone draws bed wool first. Only the outstanding gap needs the
+  // shared shears supply and craft chain.
+  if (!ctx.craftany && (process.env.BOT_BODY === 'baritone' || woolMod.hasShears(bot))) { st.phase = 'wool'; return }
   if (!ctx.craftany && (pack.iron_ingot || 0) < 2) { st.phase = 'wool'; return }
   const res = craftItem(bot, ctx, 'shears', 1)
   if (res === 'running') return

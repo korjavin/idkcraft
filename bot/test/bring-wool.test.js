@@ -899,3 +899,95 @@ describe('wider wool hunt (idkcraft-aoql.1)', () => {
     assert.equal(bot.attackCalls.length, 0, 'no hunt needed: the chest covered it')
   })
 })
+
+describe('Baritone keeps sheep alive across shared wool orders and food tasks', () => {
+  function fixture(t, items = [], chest = []) {
+    const old = process.env.BOT_BODY
+    process.env.BOT_BODY = 'baritone'
+    t.after(() => { if (old === undefined) delete process.env.BOT_BODY; else process.env.BOT_BODY = old })
+    const bot = mockBot({ items, chest, animals: [sheep(11, 5)] })
+    bot.entity.position = pos(4, 64, 0)
+    bot.equip = async i => { bot.heldItem = i }
+    const used = []
+    bot.activateEntity = async e => { used.push(e.id) }
+    const ctx = { chests: [], peerChests: [], peerChestsAt: Date.now() }
+    const o = ctx.bring = bring.toWoolHunt(bot, { kind: 'item', name: 'wool', names: ['white_wool'], want: 2 })
+    const tick = async () => { await bring(bot, ctx); await flush() }
+    return { bot, ctx, o, tick, used }
+  }
+
+  for (const self of [null, 'beds', 'castlefetch']) it('refuses missing shears on ' + (self || 'owner') + ' wool orders', async t => {
+    const { bot, ctx, tick, o } = fixture(t)
+    o.self = self
+    await tick()
+    assert.equal(ctx.bring, null)
+    assert.match(ctx.bringEnd.reason, /shears/)
+    assert.deepEqual(bot.attackCalls, [])
+  })
+
+  it('uses shared stock and activateEntity, with unknown bridge colour metadata', async t => {
+    const { bot, ctx, o, tick, used } = fixture(t, [], [{ name: 'shears', count: 1 }])
+    ctx.peerChests.push({ x: 5, y: 64, z: 1, at: Date.now(), contents: { shears: 1 } })
+    for (let n = 0; n < 8 && o.phase !== 'pickup'; n++) await tick()
+    assert.equal(bot.calls.opens, 1)
+    assert.deepEqual(used, [11])
+    assert.equal(o.phase, 'pickup')
+    assert.deepEqual(bot.attackCalls, [])
+    assert.deepEqual(bot.useOnCalls, [])
+  })
+
+  it('shears lost during equip or before the next approach never trigger a swing', async t => {
+    const { bot, ctx, tick, o, used } = fixture(t, [{ name: 'shears', count: 1 }])
+    o.phase = 'kill'
+    o.animal = { id: 11, name: 'sheep' }
+    bot.equip = async () => { bot._items.length = 0 }
+    await tick()
+    assert.equal(ctx.bring, null)
+    assert.match(ctx.bringEnd.reason, /shears/)
+    assert.deepEqual(used, [])
+    assert.deepEqual(bot.attackCalls, [])
+    ctx.bring = o
+    await tick()
+    assert.equal(ctx.bring, null)
+    assert.deepEqual(bot.attackCalls, [])
+  })
+
+  for (const from of ['pack', 'chest']) it('crafts shears from two iron ingots in the ' + from, async t => {
+    const iron = [{ name: 'iron_ingot', count: 2 }]
+    const { bot, o, tick, used, ctx } = fixture(t, from === 'pack' ? iron : [], from === 'chest' ? iron : [])
+    if (from === 'chest') {
+      bot.registry.itemsByName.iron_ingot = { id: 108 }
+      ctx.chests.push({ x: 5, y: 64, z: 1, contents: { iron_ingot: 2 } })
+    }
+    const registry = require('prismarine-registry')('26.1.2')
+    bot.registry = registry
+    bot.inventory.count = id => bot._items.filter(i => registry.itemsByName[i.name].id === id).reduce((n, i) => n + i.count, 0)
+    require('../src/bridge/craft').installCraft(bot)
+    const craft = t.mock.method(itemMod.deps, 'craftItem', () => {
+      bot._items = [{ name: 'shears', count: 1 }]
+      return { done: true }
+    })
+    for (let n = 0; n < 8 && o.phase !== 'pickup'; n++) await tick()
+    assert.equal(bot.calls.opens, from === 'chest' ? 1 : 0)
+    assert.equal(craft.mock.callCount(), 1)
+    assert.deepEqual(used, [11])
+    assert.deepEqual(bot.attackCalls, [])
+  })
+
+  it('excludes sheep from food, replanning a stale sheep target without attacking', async t => {
+    const { bot, o, tick } = fixture(t)
+    bot.entities[12] = { ...sheep(12, 8), name: 'cow' }
+    assert.equal(bring.findAnimal(bot, null).name, 'cow')
+    assert.equal(bring.findAnimal(bot, 'mutton'), null)
+    assert.equal(bring.findAnimal(bot, null, { prey: ['sheep', 'cow'] }).name, 'cow')
+    o.phase = 'kill'
+    o.kind = 'food'
+    o.animal = { id: 11, name: 'sheep' }
+    await tick()
+    assert.equal(o.phase, 'find')
+    const replanTarget = t.mock.fn()
+    require('../src/behaviours/forage').huntTick(bot, {}, { phase: 'kill', target: { id: 11, name: 'cow' } }, bot.entity.position, true, { replanTarget })
+    assert.equal(replanTarget.mock.callCount(), 1)
+    assert.deepEqual(bot.attackCalls, [])
+  })
+})
