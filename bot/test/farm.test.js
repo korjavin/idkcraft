@@ -362,6 +362,47 @@ describe('farm legs', () => {
     assert.equal(bot.world.get(`${x},64,0`).props?.age, 0)
   })
 
+  it('stops after three failed seed equips without digging a neighbour', async t => {
+    const body = process.env.BOT_BODY
+    process.env.BOT_BODY = 'baritone'
+    t.after(() => { if (body === undefined) delete process.env.BOT_BODY; else process.env.BOT_BODY = body })
+    const ripe = { name: 'wheat', props: { age: 7 } }
+    const bot = mockBot({
+      cells: { '1,64,0': ripe, '1,63,0': 'farmland', '2,64,0': ripe, '2,63,0': 'farmland' },
+      items: [{ name: 'wheat_seeds', count: 1 }],
+    })
+    const ctx = ctxOf()
+    let attempts = 0
+    bot.equip = async () => {
+      attempts++
+      throw new Error('equip did not land')
+    }
+    for (let i = 0; i < 10 && ctx.stepStatus === 'running'; i++) await farm(bot, ctx)
+    assert.equal(attempts, 3)
+    assert.deepEqual(bot.ops.dig, ['wheat'])
+    assert.match(ctx.stepStatus, /^failed/)
+  })
+
+  it('retries a failed hand swap before harvesting the next crop', async t => {
+    const body = process.env.BOT_BODY
+    process.env.BOT_BODY = 'baritone'
+    t.after(() => { if (body === undefined) delete process.env.BOT_BODY; else process.env.BOT_BODY = body })
+    const ripe = { name: 'wheat', props: { age: 7 } }
+    const bot = mockBot({
+      cells: { '1,64,0': ripe, '1,63,0': 'farmland', '2,64,0': ripe, '2,63,0': 'farmland' },
+      items: [{ name: 'wheat_seeds', count: 1 }],
+    })
+    const ctx = ctxOf()
+    const equip = bot.equip
+    bot.equip = async () => {
+      bot.equip = equip
+      throw new Error('equip did not land')
+    }
+    for (let i = 0; i < 7 && !bot.ops.use.length; i++) await farm(bot, ctx)
+    assert.deepEqual(bot.ops.dig, ['wheat'])
+    assert.equal(bot.world.get('1,64,0').props.age, 0)
+  })
+
   it('waits for restock before digging a neighbour when the first replant uses the last seed', async t => {
     const body = process.env.BOT_BODY
     process.env.BOT_BODY = 'baritone'
