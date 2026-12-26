@@ -718,6 +718,49 @@ describe('Baritone farm flock', () => {
     assert.ok(logs.some(l => l.includes('pen shear attempted=3 wool=4')), logs.join('\n'))
   })
 
+  for (const mode of ['after shear', 'on revisit', 'unreachable']) it('collects fence wool ' + mode, async () => {
+    const inv = [['white_wool', 0]]
+    const { bot, fb, ctx } = setup(inv, 1)
+    // The standalone pasture shifts the west fence to the site corner.
+    fb.site = { ...SITE, x: 8 }
+    fb.pasture = true
+    fb.visitAt = now + 600000
+    const drops = () => {
+      for (const id of [9, 14]) {
+        const e = animal(bot, id, 'item', id + 0.5, 0.8)
+        e.getDroppedItem = () => ({ name: 'minecraft:white_wool' })
+      }
+      animal(bot, 30, 'item', 30.5, 1).getDroppedItem = () => ({ name: 'white_wool' })
+      animal(bot, 13, 'item', 13.5, 1).getDroppedItem = () => ({ name: 'dirt' })
+    }
+    if (mode === 'after shear') {
+      inv.push(['shears', 1])
+      bot.activateEntity = async () => drops()
+    } else {
+      fb.pen = { shearAt: now + 120000 }
+      drops()
+      assert.equal(farmbuild.flockReady(bot, ctx), true)
+    }
+    const visited = new Set()
+    const logs = await run(bot, ctx, fb, 50, () => {
+      const me = bot.entity.position
+      for (const id of [9, 14]) {
+        if (!bot.entities[id] || me.x !== id + 0.5 || me.z !== 1.5) continue
+        visited.add(id)
+        if (mode === 'unreachable') continue
+        inv[0][1] += 2
+        delete bot.entities[id]
+      }
+    })
+    assert.deepEqual([...visited].sort((a, b) => a - b), [9, 14])
+    const expected = mode === 'unreachable' ? 0 : 4
+    assert.equal(inv[0][1], expected)
+    assert.ok(logs.some(l => l.includes(`pen shear attempted=${mode === 'after shear' ? 1 : 0} wool=${expected}`)), logs.join('\n'))
+    assert.equal(ctx.stepStatus, 'done')
+    assert.equal(bot.gateOpen(), false)
+    assert.equal(farmbuild.flockReady(bot, ctx), false)
+  })
+
   it('backs off missing shears without swinging at the animal', t => {
     const { bot, fb, ctx } = setup([], 1)
     const tries = []
