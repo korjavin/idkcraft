@@ -29,8 +29,12 @@ function coveredCarpetZombie(bot, ctx, entity, distance) {
 // uses synchronous prismarine-world raycasts: null, an unreadable block
 // or a partial shape is not proof of cover.
 function coveredDayThreat(bot, ctx, entity, distance, minimum = 6) {
+  return ctx.castle?.phase === 'complete' && coveredOnRoute(bot, ctx, entity, distance, minimum)
+}
+
+function coveredOnRoute(bot, ctx, entity, distance, minimum = 6) {
   if (!(distance > minimum && distance <= 16) || process.env.BOT_BODY !== 'baritone' ||
-      !ctx.work || ctx.paused || ctx.castle?.phase !== 'complete' || ctx.castle.parked || bot.entity?.onGround !== true ||
+      !ctx.work || ctx.paused || ctx.castle?.parked || bot.entity?.onGround !== true ||
       !Number.isFinite(bot.health) || bot.health < 12 || Date.now() - ctx.lastHurtAt < 5000 ||
       require('./site').timeWord(bot) !== 'day') return false
   try {
@@ -56,4 +60,4 @@ function stopDeferredFarmBuilder(bot, ctx) {
   return !!flight?.stopping
 }
 
-module.exports = { farmDeferred, orderedFarmPending, hiddenFarmThreat, coveredCarpetZombie, coveredDayThreat, stopDeferredFarmBuilder }
+module.exports = { farmDeferred, orderedFarmPending, hiddenFarmThreat, coveredCarpetZombie, coveredDayThreat, coveredOnRoute, stopDeferredFarmBuilder }
