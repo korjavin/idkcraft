@@ -912,6 +912,7 @@ function createOrders(box) {
           }
           if (jobs.length && (!reason || reason === 'done' || reason === 'site or hand changed')) {
             ctx.patch = jobs.shift()
+            ctx.patch.queuedDirt = jobs.reduce((n, j) => n + j.targets.length, 0)
             ctx.patch.tidy = next
             return
           }

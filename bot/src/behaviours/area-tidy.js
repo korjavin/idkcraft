@@ -190,9 +190,52 @@ function columns(bot, ctx, center, radius) {
   return { area, targets, safe }
 }
 
+// A clipped branch or dirt step can hang just above a crater, below
+// the normal crown threshold. Verify the whole fragment before peeling it.
+function floating(bot, ctx, area, start, seen) {
+  const members = new Map(), queue = [start], axes = new Set()
+  let soil = false, species
+  for (const p of queue) {
+    const k = key(p)
+    if (members.has(k)) continue
+    if (seen.has(k) || p.y < area.minY || p.y > area.maxY || p.x < area.minX || p.x > area.maxX ||
+        p.z < area.minZ || p.z > area.maxZ || members.size >= 12) return []
+    seen.add(k)
+    const b = bot.blockAt(p)
+    if (!b || !removable(bot, ctx, p, b)) return []
+    if (b.name === 'dirt' || b.name === 'grass_block') soil = true
+    else if (b.name.endsWith('_log')) {
+      const axis = b.getProperties?.()?.axis
+      if (!['x', 'y', 'z'].includes(axis) || (species && species !== b.name)) return []
+      species = b.name
+      axes.add(axis)
+    } else return []
+    members.set(k, { pos: p, name: b.name })
+    for (const d of faces) {
+      const q = p.offset(...d)
+      if (!air(bot.blockAt(q))) queue.push(q)
+    }
+  }
+  if (!soil && !(axes.has('y') && axes.size > 1)) return []
+  return [...members.values()].map(({ pos, name }) => ({ pos, name,
+    kind: 'floating', members, group: start.x + ',' + start.z })).sort((a, b) => b.pos.y - a.pos.y)
+}
+
 function safe(bot, ctx, t, area, peeling) {
   const { pos: p, name, kind } = t
   if (bot.game.dimension !== area.dimension) return false
+  if (kind === 'floating') {
+    for (const { pos: q, name: expected } of t.members.values()) {
+      const b = bot.blockAt(q)
+      if (air(b) && !q.equals(p)) continue
+      if (b?.name !== expected || !removable(bot, ctx, q, b)) return false
+      for (const d of faces) {
+        const n = q.offset(...d)
+        if (!t.members.has(key(n)) && !air(bot.blockAt(n))) return false
+      }
+    }
+    return true
+  }
   if (kind === 'column') {
     const block = bot.blockAt(p)
     if (block?.name !== name || p.y < t.foot.y || !removable(bot, ctx, p, block)) return false
@@ -220,6 +263,7 @@ function plan(bot, ctx, center, radius, groupOf) {
     minY: center.y, maxY: center.y + 24, dimension: bot.game.dimension }
   const targets = []
   const add = (pos, kind) => targets.push({ pos, name: bot.blockAt(pos).name, kind })
+  const loose = []
   const pillars = [], fragments = [], groundTargets = [], hanging = []
   for (let y = area.maxY; y >= area.minY - 4; y--) {
     for (let x = area.minX; x <= area.maxX; x++) for (let z = area.minZ; z <= area.maxZ; z++) {
@@ -228,6 +272,8 @@ function plan(bot, ctx, center, radius, groupOf) {
       // Evidence for reporting only. A bare or ambiguous log never grants a cut.
       if (name?.endsWith('_log') && y >= area.minY + 2 && air(bot.blockAt(pos.offset(0, -1, 0))) &&
           air(bot.blockAt(pos.offset(0, -2, 0)))) hanging.push(pos)
+      if (y >= area.minY && (name?.endsWith('_log') || name === 'grass_block' || name === 'dirt') &&
+          air(bot.blockAt(pos.offset(0, -1, 0)))) loose.push(pos)
       if (dry.has(name)) groundTargets.push({ pos, name, kind: 'dry' })
       else if (litter.SCAFFOLD.test(name) && trees.receipt(ctx, pos, name, area.dimension)) groundTargets.push({ pos, name, kind: 'support' })
       else if (y >= area.minY - 1 && name === 'dirt' && air(bot.blockAt(pos.offset(0, 1, 0))) &&
@@ -248,6 +294,16 @@ function plan(bot, ctx, center, radius, groupOf) {
   for (const top of pillars) {
     if (selected.has(String(top))) continue
     for (const t of pillar(bot, ctx, top, area)) {
+      selected.add(String(t.pos))
+      targets.push(t)
+    }
+  }
+  const seen = new Set()
+  for (const start of loose) {
+    if (selected.has(String(start)) || seen.has(key(start))) continue
+    const group = floating(bot, ctx, area, start, seen)
+    if (group.some(t => selected.has(String(t.pos)))) continue
+    for (const t of group) {
       selected.add(String(t.pos))
       targets.push(t)
     }

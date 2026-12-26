@@ -803,3 +803,25 @@ test('patch finishes with the owner offline and no autonomous mode', async () =>
   assert.equal(bot._tickerCtx.unseenTicks, 0)
   assert.match(chats.at(-1), /done: 1 dirt placed, 0 blocks remaining/)
 })
+
+test('tidy collects dirt for all assigned repair jobs in one visit', async t => {
+  const { bot, ticker, order, set } = fixture(0)
+  const tidy = require('../src/behaviours/area-tidy')
+  const ctx = bot._tickerCtx
+  ctx.chests = [{ x: 2, y: 64, z: 0 }]
+  set(2, 64, 0, 'chest')
+  const pack = []
+  bot.inventory.items = () => pack
+  bot.openChest = async () => ({
+    containerItems: () => [{ name: 'dirt', count: 32, type: 1 }],
+    withdraw: async (_, __, n) => pack.push({ name: 'dirt', count: n }),
+    close() {},
+  })
+  t.mock.method(tidy, 'fills', (_, __, area) => [1, -1].map(x => {
+    set(x, 63, 0)
+    return { area, targets: [new Vec3(x, 63, 0)], next: 0, placed: 0, filled: 0 }
+  }))
+  order('tidy 5')
+  for (let i = 0; i < 4 && !pack.length; i++) await ticker.tick()
+  assert.deepEqual(pack, [{ name: 'dirt', count: 2 }])
+})
