@@ -371,7 +371,7 @@ function fenceStand(bot, fb, pos) {
 function breedEnd(bot, ctx, fb, p, why) {
   const b = p.breed
   if (b.shear) {
-    p.shearAt = Date.now() + 180000
+    if (!b.collectOnly) p.shearAt = Date.now() + 180000
     console.log(`pen shear attempted=${b.fed.length} wool=${Math.max(0, woolCount(bot) - b.before)} why=${why || 'complete'}`)
     fb.walkKey = null
     clearGoal(bot, ctx)
@@ -514,6 +514,7 @@ function flockPlan(bot, fb, c, now) {
   const roster = require('../fleet-castle').roster()
   const index = roster.indexOf(bot.username)
   if (index > 0 && roster.slice(0, index).some(n => bot.players?.[n]?.entity?.position?.distanceTo(g) <= 16)) return null
+  if (bot.inventory.emptySlotCount?.() !== 0 && woolDrop(bot, fb, now)) return { shear: true, collectOnly: true }
   const sheep = c.by.sheep || 0
   const wheat = countOf(bot, 'wheat')
   if (sheep < 2 && c.in < FLOCK_CAP) {
@@ -555,10 +556,47 @@ function supply(bot, ctx, fb, p, now) {
   return true
 }
 
+// The bridge exposes the actual dropped stack but not the sheep's coat.
+// Items can land against a fence (in its block). Aim at the closest
+// walkable interior cell, never path through the fence to the stack.
+function woolDrop(bot, fb, now) {
+  const lo = at(fb, PEN.x0, PEN.z0), hi = at(fb, PEN.x1, PEN.z1)
+  let best
+  for (const e of Object.values(bot.entities || {})) {
+    if (!e?.position || e.isValid === false || fb.pen?.woolMiss?.[e.id] > now ||
+        !e.getDroppedItem?.()?.name?.endsWith('_wool')) continue
+    const p = e.position.floored()
+    if (p.x < lo.x || p.x > hi.x || p.z < lo.z || p.z > hi.z || Math.abs(p.y - lo.y) > 1) continue
+    const pos = new Vec3(Math.max(lo.x + 1, Math.min(hi.x - 1, p.x)), lo.y, Math.max(lo.z + 1, Math.min(hi.z - 1, p.z)))
+    const distance = bot.entity.position.distanceTo(e.position)
+    if ((!best || distance < best.distance) && require('../farm-plan').standable(bot, pos)) best = { id: e.id, pos, distance }
+  }
+  return best
+}
+
 // Baritone has no sheared/baby metadata. Use each entity once per round,
 // stay by the drop to pick it up, and count only wool actually received.
 function shearStep(bot, ctx, fb, p, now) {
   const b = p.breed
+  if (now - b.start > BREED_MAX_MS || bot.inventory.emptySlotCount?.() === 0) return breedEnd(bot, ctx, fb, p, 'stop')
+  const drop = woolDrop(bot, fb, now)
+  if (drop) {
+    if (b.pickup?.id !== drop.id) b.pickup = { id: drop.id, until: now + 12000 }
+    if (now < b.pickup.until) {
+      walk(bot, fb, `pen-wool-${drop.id}-${drop.pos}`, drop.pos, 0.45, 0)
+      return true
+    }
+    p.woolMiss ??= {}
+    p.woolMiss[drop.id] = now + 60000
+  }
+  if (b.pickup) {
+    clearGoal(bot, ctx)
+    fb.walkKey = null
+    b.pickup = null
+    if (woolCount(bot) > b.before) resetIdleRun(ctx)
+    return true
+  }
+  if (b.collectOnly) return breedEnd(bot, ctx, fb, p)
   if (b.pending) {
     const a = b.pending
     if (woolCount(bot) <= a.before && now - a.at < 4000) {
@@ -569,7 +607,7 @@ function shearStep(bot, ctx, fb, p, now) {
     fb.walkKey = null
     b.pending = null
   }
-  if (now - b.start > BREED_MAX_MS || !countOf(bot, 'shears') || bot.inventory.emptySlotCount?.() === 0) {
+  if (!countOf(bot, 'shears')) {
     return breedEnd(bot, ctx, fb, p, 'stop')
   }
   const t = breedTargets(bot, fb, b)[0]
@@ -772,7 +810,7 @@ function tick(bot, ctx, fb) {
     return supply(bot, ctx, fb, p, now)
   }
   if (task?.shear) {
-    p.breed = { name: 'sheep', via: 'inside', start: now, fed: [], struck: [], shear: true, before: woolCount(bot) }
+    p.breed = { name: 'sheep', via: 'inside', start: now, fed: [], struck: [], ...task, before: woolCount(bot) }
     doors.holdGate(gateKey(fb), BREED_MAX_MS + 60000)
     return breedStep(bot, ctx, fb, p, now)
   }
