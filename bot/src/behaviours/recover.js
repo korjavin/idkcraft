@@ -2050,6 +2050,13 @@ function mountStep(bot, st, stepPos) {
   if (!bp) return 'failed:no-pos'
   const grounded = !bot.entity || !!bot.entity.onGround
   setBack(bot, false) // the back-offs below re-assert it every tick they hold
+  // A full block below takeoff, the fixed +1 ledge is out of jump
+  // range. Stop driving across lower stairs while chasing the old anchor.
+  if (bp.y <= st.startFloor - 1) {
+    setJump(bot, false)
+    setForward(bot, false)
+    return 'failed:no-progress'
+  }
   // Airborne-stall samples (ak4): hang time at vel.y=0 with no ground reads
   // here; the stall section backs off once they pile up.
   const hopVy = bot.entity && bot.entity.velocity && typeof bot.entity.velocity.y === 'number'

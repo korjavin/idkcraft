@@ -281,6 +281,20 @@ describe('shared mount leap (jsf.4)', () => {
     }
   }
 
+  for (const action of ['dig_step', 'hop_step']) {
+    it(action + ' releases drive after falling below the original floor', () => {
+      const bot = mountBot()
+      const ctx = mountCtx({ x: 1, y: 61, z: 0 })
+      ctx.recovery.action = action
+      bot.entity.position = pos(0.5, 55, 0.5)
+      bot.entity.onGround = false
+      for (const control of ['jump', 'forward', 'back']) bot.setControlState(control, true)
+      recover.run(bot, ctx)
+      assert.equal(ctx.recovery.status, 'failed:no-progress')
+      for (const control of ['jump', 'forward', 'back']) assert.equal(bot.getControlState(control), false)
+    })
+  }
+
   it('pressed dig mount backs to leap stance instead of leaping (wqt mirror)', () => {
     const bot = mountBot()
     bot.entity.position = pos(0.7, 61, 0.5) // pressed: 0.8 off the anchor
