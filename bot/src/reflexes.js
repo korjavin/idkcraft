@@ -719,8 +719,12 @@ function fleeReflex(bot, ctx, state) {
     // worker between tunnel walls. Keep normal defense and visible threats.
     const ground = ctx.castle.site.y
     const tunnelTrip = ['gohome', 'explore', 'foodRecovery', 'farmbuild', 'stockpile', 'rest', 'heal'].includes(ctx.step)
+    // B4's rest route crosses a shelf above the tunnel. Fleeing from
+    // the outer band there repeatedly sent it into the sand wall.
+    const shelf = ctx.step === 'rest' && bp.y <= ground - 6 && dist > 8 &&
+      bp.y - e.position.y >= 3 && bot.entity.onGround === true
     if (tunnelTrip && dist > CREEPER_FLEE_RANGE && dist <= CASTLE_CREEPER_RANGE &&
-        bp.y <= ground - CASTLE_CREEPER_RANGE && e.position.y <= ground - CASTLE_CREEPER_RANGE &&
+        (bp.y <= ground - CASTLE_CREEPER_RANGE || shelf) && e.position.y <= ground - CASTLE_CREEPER_RANGE &&
         entityVisible(bot, e) === false) return true
     return hiddenFarmThreat(bot, ctx, e, dist) || sealedBelow(bot, e, dist) ||
       (dist > 8 && returns?.threat === e && returns.count >= 3 && Date.now() < returns.until &&
