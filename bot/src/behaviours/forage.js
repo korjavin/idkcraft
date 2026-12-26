@@ -28,7 +28,7 @@ const bring = require('./bringbase') // oqul.14: the shared bring helpers live i
 const fightMod = require('./fight')
 const detour = require('../detour')
 const vetoes = require('../vetoes') // oqul.11: was a deferred goal.js require
-const { chatStep } = require('../step')
+const { chatStep, stepDone, stepFailed, failReason } = require('../step')
 const { say, clearGoal, issueGoal, botPos, denyReason, logDeny, solidBelow, protectedReason } = require('./util')
 
 const FORAGE_WANT = 8 // new drops per step, then deliver
@@ -193,6 +193,12 @@ function parkedCellSkipped(ctx, item, bot) {
     return false
   }
 }
+function recentDive(ctx, item) {
+  const dive = ctx?.forageDive
+  return dive?.until > Date.now() && item.name?.endsWith('_ore') &&
+    Math.abs(item.y - dive.y) <= 4 && Math.hypot(item.x - dive.x, item.z - dive.z) <= 5
+}
+
 function bestMemoryCell(bot, ctx, bp) {
   const mem = ctx && ctx.resources
   if (!mem || !(mem.items instanceof Map) || mem.items.size === 0) return null
@@ -213,7 +219,7 @@ function bestMemoryCell(bot, ctx, bp) {
   let bestLogDist = Infinity
   for (const item of mem.items.values()) {
     if (!item || typeof item.x !== 'number') continue
-    if (parkedCellSkipped(ctx, item, bot)) continue
+    if (recentDive(ctx, item) || parkedCellSkipped(ctx, item, bot)) continue
     if (typeof item.y === 'number' && item.y < floor) continue
     if (skip && typeof skip.has === 'function' && skip.has(cellKey(item))) continue
     const rank = valueRank(item.name)
@@ -280,7 +286,7 @@ function gearWantCell(bot, ctx, bp, key) {
   let bestD = Infinity
   for (const item of mem.items.values()) {
     if (!item || typeof item.x !== 'number' || typeof item.name !== 'string') continue
-    if (parkedCellSkipped(ctx, item, bot)) continue
+    if (recentDive(ctx, item) || parkedCellSkipped(ctx, item, bot)) continue
     if (!re.test(item.name)) continue
     if (skip && typeof skip.has === 'function' && skip.has(cellKey(item))) continue
     if (!bring.hasPickaxe(bot, item.name)) continue
@@ -310,7 +316,7 @@ function bestDiamondCell(bot, ctx, bp) {
   let bestDist = Infinity
   for (const item of mem.items.values()) {
     if (!item || typeof item.x !== 'number') continue
-    if (parkedCellSkipped(ctx, item, bot)) continue
+    if (recentDive(ctx, item) || parkedCellSkipped(ctx, item, bot)) continue
     if (typeof item.name !== 'string' || !item.name.includes('diamond')) continue
     if (skip && typeof skip.has === 'function' && skip.has(cellKey(item))) continue
     if (!bring.hasPickaxe(bot, item.name)) continue
@@ -555,13 +561,13 @@ function finish(bot, ctx, f, ok, reason, forceFail) {
   // forceFail (pack-full yield): bank the partial gains, but fail so the
   // time-hold parks the step instead of done-spinning against the reserve.
   if (banked > 0 && !forceFail) {
-    ctx.stepStatus = 'done'
+    stepDone(ctx)
     console.log(`forage done: banked ${Object.keys(gains).map((d) => `${gains[d]} ${d}`).join(', ')}${ok ? '' : ` (${reason})`}`)
   } else if (banked > 0) {
-    ctx.stepStatus = `failed:${reason || 'no-known'}`
+    stepFailed(ctx, reason || 'no-known')
     console.log(`forage failed:${reason || 'no-known'} (banked ${Object.keys(gains).map((d) => `${gains[d]} ${d}`).join(', ')})`)
   } else {
-    ctx.stepStatus = `failed:${reason || 'no-known'}`
+    stepFailed(ctx, reason || 'no-known')
     try {
       const drops = Object.keys(f.drops || {}).join(',') || 'none'
       const w = (ctx.forageFinal && ctx.forageFinal.world) || {}
@@ -785,7 +791,7 @@ function forage(bot, ctx, target, state) {
         } else {
           try { console.log(`forage gated ${FF.status} n=${n}/${GATED_MAX}`) } catch (_) { /* log best-effort */ }
         }
-        ctx.stepStatus = FF.status
+        stepFailed(ctx, failReason(FF.status))
         return
       } else {
         ctx.forageFinal = null
@@ -835,6 +841,16 @@ function forage(bot, ctx, target, state) {
   // direct goal. Food legs stay direct: the target moves every tick.
   if (f.phase === 'walk') {
     const p = t.pos
+    // Surfacing clears the path verdict. Avoid diving straight back into
+    // the same vein, even when the next forage step picks a neighbouring ore.
+    if (t.name.endsWith('_ore') && bot.entity?.isInWater && bp.y - p.y > 5 &&
+        Math.hypot(bp.x - p.x, bp.z - p.z) <= 5) {
+      ctx.forageDive = { x: p.x, y: p.y, z: p.z, until: Date.now() + 300000 }
+      console.log(`forage defer dive ore=${p.x},${p.y},${p.z}`)
+      clearGoal(bot, ctx)
+      replan(bot, ctx, f, bp)
+      return
+    }
     if (!f.leg) {
       let v = null
       try { v = detour.via(ctx, bp, p) } catch (_) { v = null }

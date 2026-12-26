@@ -1634,3 +1634,24 @@ describe('below-feet over solid digs (idkcraft-ipn.18, bring atl.20)', () => {
     assert.equal(resources.count(ctx), 1, 'forgotten')
   })
 })
+
+it('abandons a deep dive and avoids the nearby vein across forage resets', () => {
+  const bot = mockBot()
+  bot.inv.push({ name: 'stone_pickaxe', count: 1 })
+  const ctx = memCtx([
+    { x: 0, y: 49, z: 0, name: 'iron_ore' },
+    { x: 1, y: 49, z: 0, name: 'iron_ore' },
+    { x: 6, y: 64, z: 0, name: 'coal_ore' },
+  ])
+  forage(bot, ctx, null, {})
+  assert.equal(ctx.forage.target.name, 'iron_ore')
+  bot.entity.isInWater = true
+  ctx.lastGoalKey = ''
+  forage(bot, ctx, null, {})
+  assert.equal(ctx.forage.target.name, 'coal_ore')
+  bot.entity.isInWater = false
+  ctx.forageSkip = null
+  assert.equal(forage.planForage(bot, ctx).name, 'coal_ore')
+  ctx.forageDive.until = 0
+  assert.equal(forage.planForage(bot, ctx).name, 'iron_ore')
+})
