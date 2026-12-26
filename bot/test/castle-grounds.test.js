@@ -1,0 +1,130 @@
+'use strict'
+
+const { test } = require('node:test')
+const assert = require('node:assert/strict')
+const Vec3 = require('vec3')
+const registry = require('prismarine-registry')('26.1.2')
+const castle = require('../src/behaviours/castle')
+const grounds = require('../src/behaviours/castle-grounds')
+const gather = require('../src/behaviours/gather')
+const goal = require('../src/goal')
+const { stepDone } = require('../src/step')
+
+process.env.BOT_BODY = 'baritone'
+process.env.BOT_FLEET = 'A,B,C,D'
+
+function setup(username = 'Solo') {
+  const blocks = new Map()
+  const st = { site: { x: 8, y: 65, z: -12 }, rot: 2, blueprintVersion: 3, phase: 'complete', visitedAt: Date.now() }
+  const ctx = { step: 'rest', work: true, castle: st, body: { owner: 'work' }, chests: [], peerChests: [], peerChestsAt: Date.now() }
+  stepDone(ctx)
+  const bot = {
+    username, registry, game: { dimension: 'overworld' }, time: { timeOfDay: 500 }, health: 20, food: 20,
+    players: {}, entities: {}, entity: { position: new Vec3(23,65,3), onGround: true },
+    inventory: { items: () => [], emptySlotCount: () => 10 },
+    pathfinder: { setGoal(g) { this.goal = g }, isMoving: () => false, stop() {} },
+    canDigBlock: () => true, findBlocks: () => [], blockAt(p) {
+      const name = blocks.get(String(p)) || (p.y === 64 ? 'grass_block' : 'air')
+      return { position: p, name, boundingBox: name === 'air' ? 'empty' : 'block' }
+    },
+  }
+  function column(x, z) {
+    for (let y = 70; y <= 84; y++) blocks.set(String(new Vec3(x, y, z)), 'dirt')
+  }
+  return { ctx, bot, blocks, column }
+}
+
+test('complete castle sends one worker per shaft, rotating assignments when an owner is busy', () => {
+  const who = now => [...'ABCD'].map(name => {
+    const { ctx, bot, column } = setup(name)
+    column(-15, 9)
+    column(9, 31)
+    const result = grounds.ready(bot, ctx, now)
+    if (!result) return null
+    const { tidy } = result
+    assert.equal(tidy.targets.length, 15)
+    assert.equal(tidy.targets[0].pos.y, 84)
+    assert.equal(tidy.targets.at(-1).pos.y, 70)
+    assert.equal(grounds.ready(bot, ctx, now + 5000), null)
+    return tidy.targets[0].group
+  })
+  const a = who(0), b = who(120000)
+  assert.deepEqual(a.filter(Boolean).sort(), ['-15,9', '9,31'])
+  assert.notDeepEqual(a, b)
+})
+
+test('castle tidy resets a quiet inspection and hands the whole group to the cleanup ladder before flock upkeep', async t => {
+  const { ctx, bot, column } = setup()
+  const farm = require('../src/behaviours/farmbuild')
+  t.mock.method(farm, 'flockReady', () => true)
+  t.mock.method(goal.MENU.farmbuild, 'feasible', () => true)
+  assert.equal(grounds.ready(bot, ctx, Date.now()), null)
+  column(-15, 9)
+  castle.manualTidy(ctx.castle, true)
+  assert.equal((await goal.decide(bot, ctx)).action, 'gather')
+  assert.equal(ctx.stepPick.why, 'castle-grounds')
+  gather(bot, ctx)
+  const job = ctx.deforest
+  assert.equal(job.logs.length, 15)
+  assert.equal(job.survey.length, 0)
+  job.tidy.afterCuts(job, 0)
+  ctx.deforest = null
+  assert.equal(ctx.stepStatus, 'failed:grounds-retry')
+  assert.equal(grounds.ready(bot, ctx, Date.now() + 70000), null)
+  assert.ok(grounds.ready(bot, ctx, Date.now() + 200000))
+})
+
+test('automatic visit finds floating tree beyond ordinary vision despite an occupied closer teammate', async () => {
+  const { ctx, bot, blocks } = setup()
+  const p = new Vec3(31, 70, 33)
+  blocks.set(String(p), 'cherry_log')
+  blocks.set(String(p.offset(0, 1, 0)), 'cherry_log')
+  blocks.set(String(p.offset(0, 2, 0)), 'cherry_leaves')
+  bot.players.A = { entity: { position: p } }
+  bot.findBlocks = ({ point, maxDistance }) => point?.distanceTo(p) <= maxDistance ? [p] : []
+  assert.equal((await goal.decide(bot, ctx)).action, 'gather')
+  assert.equal(ctx.stepPick.why, 'whole-tree')
+  assert.ok(ctx.treeQueue[0].floating)
+  assert.equal(ctx.treeQueue[0].stump.z, 33)
+})
+
+test('owner orders and parked or unfinished projects do not admit grounds jobs', () => {
+  const { ctx, bot, column } = setup()
+  column(-15, 9)
+  for (const key of ['bring', 'flat', 'patch', 'demolish', 'deforest']) {
+    assert.equal(grounds.ready(bot, { ...ctx, [key]: {} }, Date.now()), null)
+  }
+  ctx.castle.parked = true
+  assert.equal(grounds.ready(bot, ctx, Date.now()), null)
+  ctx.castle.parked = false
+  ctx.castle.phase = 'body'
+  assert.equal(grounds.ready(bot, ctx, Date.now()), null)
+})
+
+test('distant manual and due visits bring a distracted farm worker back before flock upkeep', async t => {
+  const farm = require('../src/behaviours/farmbuild')
+  t.mock.method(farm, 'flockReady', () => true)
+  t.mock.method(goal.MENU.farmbuild, 'feasible', () => true)
+  for (const manual of [true, false]) {
+    const { ctx, bot } = setup()
+    bot.entity.position = new Vec3(84, 63, 99)
+    bot.blockAt = () => null
+    ctx.castle.visitedAt = 0
+    if (manual) castle.manualTidy(ctx.castle, true)
+    ctx.farmBuild = { pasture: true, built: true, site: { x: 80, y: 63, z: 100 } }
+    ctx.step = 'farmbuild'
+    ctx.stepStatus = 'running'
+    assert.equal((await goal.decide(bot, ctx)).action, 'gocastle')
+    assert.equal(ctx.stepPick.why, 'grounds-visit')
+  }
+})
+
+test('full packs can work on a column, but rotation leaves an active climber alone', () => {
+  const { ctx, bot, column } = setup('A')
+  column(-15, 9)
+  bot.inventory.emptySlotCount = () => 0
+  bot.players.B = { entity: { position: new Vec3(-14.5, 80, 10.5) } }
+  assert.equal(grounds.ready(bot, ctx, 0), null)
+  bot.players.B.entity.position.y = 65
+  assert.ok(grounds.ready(bot, ctx, 70000))
+})

@@ -26,7 +26,7 @@ function enqueue(ctx, tree, bot) {
   return tree
 }
 
-function ready(bot, ctx, now) {
+function ready(bot, ctx, now, grounds) {
   if (ctx.deforest || ctx.bring || ctx.patch || ctx.demolish || (ctx.flat && !ctx.flat.parked) ||
       ctx.digInFlight || ctx.placeInFlight || ctx.deforestFlight ||
       !bot.canDigBlock || !bot.registry?.blocksByName || !(bot.inventory?.emptySlotCount?.() > 0) ||
@@ -35,19 +35,20 @@ function ready(bot, ctx, now) {
   const queue = (ctx.treeQueue || []).filter(t => !t.world || t.world === world)
   const near = queue.find(t => !(t.retryAt > now) && bot.entity.position.distanceTo(base(t)) <= 48 &&
     (t.logs.length || firstSapling(bot) || now >= t.supplyAt))
-  if (near) return near
-  if (now < ctx.treeScanAt) return false
+  if (near && !grounds) return near
+  if (!grounds && now < ctx.treeScanAt) return false
   ctx.treeScanAt = now + 30000
   // Yield a newly spotted tree to the nearest visible teammate. A queued
   // tree still belongs to the worker that began its harvest.
-  const tree = findFloating(bot, 20, plan => {
+  const tree = findFloating(bot, grounds?.radius ?? 20, plan => {
     if (queue.some(t => same(t, plan))) return true
+    if (grounds) return !grounds.owns(base(plan))
     const here = bot.entity.position.distanceTo(base(plan))
     return fleet.roster().some(name => {
       const d = bot.players?.[name]?.entity?.position?.distanceTo?.(base(plan))
       return name !== bot.username && (d < here || (d === here && name < bot.username))
     })
-  })
+  }, grounds?.center)
   return enqueue(ctx, tree, bot)
 }
 

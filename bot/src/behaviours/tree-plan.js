@@ -160,17 +160,17 @@ function gateTree(bot, fb) {
   return tree
 }
 
-function findFloating(bot, radius = 20, skip = () => false) {
+function findFloating(bot, radius = 20, skip = () => false, center) {
   if (!bot?.entity?.position || !bot.findBlocks || !bot.blockAt) return null
   const matching = Object.entries(bot.registry?.blocksByName || {}).filter(([name]) => LOG.test(name)).map(([, b]) => b.id)
   if (!matching.length) return null
-  const here = bot.entity.position.floored()
-  const limit = Math.min(32, radius)
+  const here = center || bot.entity.position.floored()
+  const limit = Math.min(center ? 44 : 32, radius)
   const point = here.offset(0, 12, 0)
   const maxDistance = Math.ceil(Math.hypot(limit, 20))
   const checked = new Set()
   let fallback = null
-  for (const p of bot.findBlocks({ point, maxDistance, matching, count: 256 }) || []) {
+  for (const p of bot.findBlocks({ point, maxDistance, matching, count: center ? 2048 : 256 }) || []) {
     if (checked.has(String(p)) || Math.abs(p.y - point.y) > 20 || Math.hypot(p.x - here.x, p.z - here.z) > limit) continue
     // A trunk needs a break below it. Skip ordinary bases and all its
     // continuous middle logs before tracing any fork or floating remnant.

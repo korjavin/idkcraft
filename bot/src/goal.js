@@ -4425,11 +4425,41 @@ async function decide(bot, ctx, timing) {
     }
   }
   const inspection = !finished && activePasture(ctx, facts) && ctx.farmBuild.built
+  const free = !prev || finished || ['rest', 'explore', 'fun'].includes(prev)
+  const upkeep = process.env.BOT_BODY === 'baritone' && facts.time === 'day' && !order && !explicitPlan &&
+    !needsFood(facts) && !ctx.taskPlanStep && !ctx.llmOrder && !(ctx.farm?.replantUntil > now) &&
+    !threatNear(bot, inspection || activeCarpet(ctx, facts) ? 5 : 10, 1, activeCarpet(ctx, facts) ? ctx : null)
+  // Check the wider grounds before discretionary visits to the flock.
+  // A requested tidy can reclaim the body even during a routine visit.
+  if (upkeep && st?.phase === 'complete' && !opInFlight(ctx)) {
+    const castle = require('./behaviours/castle')
+    const requested = castle.manualGrounds(st, now)
+    if (!ownerBuild && !require('./castle').isLighthouse(st.blueprintVersion) &&
+        (requested || free || inspection || prev === 'gocastle') &&
+        gocastleGo(facts, bot, ctx) && !failHolds(ctx, 'gocastle', text, bot)) {
+      if (finished || prev !== 'gocastle') {
+        const choice = { step: 'gocastle', source: 'castle-rule', fsm: 'gocastle' }
+        applyChoice(bot, ctx, facts, choice, prev, finished, 'grounds-visit', text)
+        noteChoice(bot, ctx, facts, ['gocastle'], choice, prev, status, 'grounds-visit', null, text, 0)
+      }
+      return { action: 'gocastle', sprint: false, source: 'goal-fsm' }
+    }
+    if (castle.tidyMs() > 0 && (requested || (!castle.manualActive(st, now) && free && !ownerBuild))) {
+      const grounds = require('./behaviours/castle-grounds').ready(bot, ctx, now)
+      if (grounds) {
+        const choice = { step: 'gather', source: 'goal-fsm', fsm: 'gather' }
+        const why = grounds.tree ? 'whole-tree' : 'castle-grounds'
+        applyChoice(bot, ctx, facts, choice, prev, finished, why, text)
+        if (grounds.tree) ctx.stepPick.tree = grounds.tree
+        else ctx.stepPick.grounds = grounds
+        noteChoice(bot, ctx, facts, ['gather'], choice, prev, status, why, null, text, 0)
+        return { action: 'gather', sprint: false, source: 'goal-fsm' }
+      }
+    }
+  }
   // Furnishing and flock upkeep may borrow idle daytime work. Never start
   // a room walk in the middle of construction or an explicit task.
-  if (process.env.BOT_BODY === 'baritone' && facts.time === 'day' && !order && !explicitPlan &&
-      !ownerBuild && !needsFood(facts) && !ctx.taskPlanStep && !ctx.llmOrder && !(ctx.farm?.replantUntil > now) &&
-      !threatNear(bot, inspection || activeCarpet(ctx, facts) ? 5 : 10, 1, activeCarpet(ctx, facts) ? ctx : null)) {
+  if (upkeep && !ownerBuild) {
     // An underway inspection needs the same warning band as the outbound
     // walk. Otherwise unrelated chores can reclaim it before arrival.
     if (inspection && require('./behaviours/farmbuild').flockReady(bot, ctx) && MENU.farmbuild.feasible(facts, bot, ctx)) {
@@ -4437,7 +4467,7 @@ async function decide(bot, ctx, timing) {
     }
     const carpet = require('./behaviours/carpet')
     if (prev === 'carpet' && !finished) return { action: prev, sprint: false, source: 'goal-fsm' }
-    if ((!prev || finished || ['rest', 'explore', 'fun'].includes(prev)) &&
+    if (free &&
         (!st || st.parked || st.phase === 'complete')) {
       const flock = require('./behaviours/farmbuild').flockReady?.(bot, ctx) &&
         MENU.farmbuild.feasible(facts, bot, ctx) && !failHolds(ctx, 'farmbuild', text, bot)

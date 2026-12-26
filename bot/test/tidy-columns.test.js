@@ -1,0 +1,94 @@
+'use strict'
+
+const { test } = require('node:test')
+const assert = require('node:assert/strict')
+const Vec3 = require('vec3')
+const tidy = require('../src/behaviours/area-tidy')
+
+function world() {
+  const cells = new Map(), ctx = {}
+  function put(x, y, z, name = 'cobblestone', props = {}) {
+    const position = new Vec3(x, y, z)
+    cells.set(String(position), { position, name, boundingBox: 'block', getProperties: () => props })
+    return position
+  }
+  const bot = {
+    game: { dimension: 'overworld' }, entity: { position: new Vec3(23, 65, 6) },
+    blockAt: p => cells.get(String(p)) || { name: p.y === 64 ? 'grass_block' : 'air', position: p },
+  }
+  const scan = () => tidy.columns(bot, ctx, bot.entity.position, 44)
+  return { bot, ctx, cells, put, scan }
+}
+
+test('connected shafts above the crown are peeled together and survive an interruption', () => {
+  const { bot, ctx, cells, put, scan } = world()
+  for (let y = 72; y <= 98; y++) put(-13, y, 9)
+  for (let y = 98; y <= 118; y++) put(-15, y, 9, 'dirt')
+  put(-14, 98, 9, 'dirt')
+  put(-13, 74, 8, 'oak_leaves', { persistent: false })
+  let reads = 0
+  bot.blockDefinitionAt = p => { reads++; return bot.blockAt(p) }
+  const { area, targets, safe } = scan()
+  assert.equal(area.maxY, 129)
+  assert.ok(reads < 110000)
+  assert.equal(targets.length, 49)
+  assert.equal(new Set(targets.map(t => t.group)).size, 1)
+  assert.deepEqual(targets[0].foot, new Vec3(-15, 98, 9))
+  assert.equal(targets[0].base, undefined)
+  assert.equal(safe(bot, ctx, targets[1], area), false)
+  const member = put(-15, 118, 10, 'dirt')
+  assert.equal(safe(bot, ctx, targets[0], area), false)
+  ctx.deforest = { supports: new Map([['-15,118,10', { pos: member, name: 'dirt' }]]) }
+  for (const t of targets.slice(0, -3)) {
+    assert.equal(safe(bot, ctx, t, area), true)
+    cells.delete(String(t.pos))
+  }
+  assert.deepEqual(scan().targets.map(t => t.pos.y), [74, 73, 72])
+})
+
+test('tidy N includes high debris and narrow steps, keeping the arm and its shaft together', () => {
+  const { bot, ctx, put } = world()
+  for (let y = 73; y <= 82; y++) put(9, y, 31)
+  for (let z = 27; z <= 30; z++) put(9, 82, z, z === 30 ? 'cobblestone' : 'granite')
+  const high = put(8, 118, 31, 'dirt')
+  const center = new Vec3(9, 65, 31)
+  const plan = tidy.plan(bot, ctx, center, 5)
+  assert.equal(plan.area.maxY, 129)
+  assert.deepEqual(plan.targets.slice(0, 5).map(t => t.pos.z), [27, 28, 29, 30, 31])
+  assert.equal(plan.targets.length, 15)
+  assert.deepEqual(plan.targets.at(-1).pos, high)
+  assert.deepEqual(tidy.columns(bot, ctx, high.offset(0, -53, 0), 0).targets[0].pos, high)
+})
+
+test('a level natural pad admits a grounded shaft without including the floor', () => {
+  const { bot, ctx, put, scan, cells } = world()
+  for (let y = 65; y < 97; y++) put(4, y, 4)
+  const { area, targets, safe } = scan()
+  assert.equal(targets.length, 32)
+  for (const t of targets) {
+    assert.equal(safe(bot, ctx, t, area), true)
+    cells.delete(String(t.pos))
+  }
+  assert.equal(bot.blockAt(new Vec3(4, 64, 4)).name, 'grass_block')
+})
+
+test('leave roofs, signs, fitted posts, platforms, players, protected cells and partial views alone', () => {
+  const { bot, ctx, cells, put, scan } = world()
+  for (let y = 72; y <= 98; y++) put(-13, y, 9)
+  for (const name of ['oak_planks', 'oak_wall_sign', 'oak_fence', 'oak_leaves']) {
+    put(-12, 87, 9, name, { persistent: true })
+    assert.equal(scan().targets.length, 0)
+  }
+  cells.clear()
+  for (let x = 1; x <= 9; x++) put(x, 92, 32)
+  assert.equal(scan().targets.length, 9)
+  assert.equal(tidy.columns(bot, ctx, new Vec3(1, 65, 32), 5).targets.length, 0)
+  bot.players = { visitor: { entity: { position: new Vec3(3, 93, 32) } } }
+  assert.equal(scan().targets.length, 0)
+  bot.players = {}
+  ctx.flatSurfaces = [{ dimension: 'overworld', cx: 1, cz: 32, level: 92, r: 2 }]
+  assert.equal(scan().targets.length, 0)
+  ctx.flatSurfaces = []
+  for (let x = 1; x <= 9; x++) put(x, 92, 33)
+  assert.equal(scan().targets.length, 0)
+})

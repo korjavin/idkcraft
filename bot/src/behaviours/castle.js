@@ -3578,6 +3578,7 @@ const manualTidyUntil = new WeakMap()
 const repairSupply = new WeakMap()
 function manualTidy(st, active, repair = false, report = true, timeOfDay) {
   moatVisits.delete(st)
+  if (active && !repair) require('./castle-grounds').reset(st)
   manualReport.get(st)?.cancelLift?.()
   // One allowance at order time, capped at half a Minecraft day. A
   // stopped clock cannot keep maintenance active indefinitely.
@@ -8163,6 +8164,7 @@ module.exports.SITE_WALK_DIST = SITE_WALK_DIST
 module.exports.siteLoaded = siteLoaded
 module.exports.manualTidy = manualTidy
 module.exports.manualActive = manualActive
+module.exports.manualGrounds = (st, now) => manualActive(st, now) && !repairSupply.has(st)
 module.exports.tidyDue = tidyDue
 module.exports.nearSite = nearSite
 module.exports.coveredRepair = coveredRepair
