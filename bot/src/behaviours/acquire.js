@@ -87,12 +87,16 @@ function handTick(bot, ctx, a, item, blocks, accept, pickup) {
   if (b && !blocks.includes(b.name)) { a.hand = null; return true } // gone (dug or stale find): pick the next
   const d = Math.hypot(t.x + 0.5 - p.x, t.y + 0.5 - (p.y + 1.6), t.z + 0.5 - p.z)
   if (b && d <= DIG_REACH) {
+    const step = ctx.step
     a.mining = true
     Promise.resolve()
       .then(async () => {
-        if (pickup && (ctx.acquire !== a || ctx.step !== 'farmbuild' || !accept(t, true))) return
+        if (pickup && (ctx.acquire !== a || ctx.step !== step || !accept(t, true))) return
+        const tree = pickup && process.env.BOT_BODY === 'baritone' && require('./tree-plan').planTree(bot, b.position)
+        if (tree === null) return giveUp(bot, ctx, a, item)
         await bot.dig(b, true)
-        if (pickup && ctx.acquire === a && ctx.step === 'farmbuild') require('../loot').noteDig(bot, ctx, t)
+        if (tree) require('./tree-work').enqueue(ctx, tree)
+        if (pickup && ctx.acquire === a && ctx.step === step) require('../loot').noteDig(bot, ctx, t)
         a.fails = 0; a.mineFail = null; a.expedition = null
         if (a.noMine) delete a.noMine[item]
       })
@@ -250,7 +254,10 @@ function acquire(bot, ctx, item, n, path = [], alts = [item], construction = fal
   const short = n - held
   if (blocks.length) {
     a.blocks = blocks // resources.scan remembers these while the need lives
-    if (typeof (farmHoe ? bot.dig : bot.mine) !== 'function') return `failed:no-mine-${item}`
+    // Bulk mining chooses its own blocks. For logs we need the intact tree
+    // before the first cut, even when a recipe only needs a single log.
+    const handWood = farmHoe || (process.env.BOT_BODY === 'baritone' && blocks.some(name => name.endsWith('_log')))
+    if (typeof (handWood ? bot.dig : bot.mine) !== 'function') return `failed:no-mine-${item}`
     const count = Math.min(short, room(bot))
     // Ordinary V2 work leaves the blocking pack for bank recovery.
     if (count <= 0) {
@@ -266,9 +273,8 @@ function acquire(bot, ctx, item, n, path = [], alts = [item], construction = fal
     const fresh = !!nm && Date.now() - nm.at <= NOMINE_MS
     if (nm && !fresh) delete a.noMine[item]
     if (fresh && nm.gaveUp) return `failed:unreachable-${item}`
-    // A one-tool wood shortage never authorizes a bulk mine through a
-    // build. Check the actual trunk again when a saved walk reaches it.
-    if (farmHoe) {
+    // Check the actual trunk again when a saved walk reaches it.
+    if (handWood) {
       // Loot owns the pickup walk but yields while the drop spawns or
       // falls. Do not start a second cut in that short window.
       if (ctx.loot?.wait && Date.now() - ctx.loot.at <= require('../loot').LOOT_MS) return 'running'
@@ -290,7 +296,7 @@ function acquire(bot, ctx, item, n, path = [], alts = [item], construction = fal
       // birch x133/h): walk to and hand-dig the nearest source not
       // blacklisted (loaded or remembered), blacklisting each one the walk
       // cannot reach; a hand dig re-arms the mine from the new spot.
-      if (handTick(bot, ctx, a, item, blocks, accept, farmHoe)) return 'running'
+      if (handTick(bot, ctx, a, item, blocks, accept, handWood)) return 'running'
       // Nothing left here: the explore ray expedition (to 400, driven by the
       // castle need) walks out until resources.scan remembers a new one.
       // Explore's own done/failed is not this leg's.

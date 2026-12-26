@@ -586,6 +586,13 @@ function gather(bot, ctx, target, state) {
   const logs = countItems(bot, (n) => n.endsWith('_log'))
   if (!ctx.gather) ctx.gather = { pos: null, name: 'log', phase: 'walk', skip: new Set(), gskip: new Set(), streak: 0, final: null, atLogs: -1, lastProgressAt: Date.now(), felled: 0, replanted: 0 }
   const g = ctx.gather
+  if (ctx.stepPick?.why === 'whole-tree' && ctx.treeOffer) {
+    const tree = ctx.treeOffer
+    ctx.treeOffer = null
+    if (require('./tree-work').start(bot, ctx, tree)) ctx.deforest.treeStep = stepGen(ctx)
+    else stepFailed(ctx, 'tree-busy')
+    return
+  }
   // h0lo.18 stock-ahead: an expired window ends the leg (the menu re-picks),
   // and a target cached from an earlier uncapped attempt is dropped.
   if (require('../goal-unlock').goalUnlock(ctx, 'stock')) g.stockLeg = true
@@ -1005,6 +1012,14 @@ function gather(bot, ctx, target, state) {
       return
     }
     if (!toolPrep.ready(bot, ctx, g, g.block)) return
+    // Capture the complete crown before the first log falls. The existing
+    // reach ladder now owns this one tree even after the wood quota lands.
+    if (process.env.BOT_BODY === 'baritone' && bot.registry?.itemsByName && bot.canDigBlock && ctx.step) {
+      const plan = require('./tree-plan').planTree(bot, g.block.position)
+      if (!require('./tree-work').start(bot, ctx, plan)) g.skip.add(keyOf(g.pos))
+      releaseTarget(bot, ctx, g)
+      return
+    }
     ctx.digInFlight = true
     const block = g.block
     const digKey = ctx.lastGoalKey // revmux 01 core-4: the replant only fires under this goal

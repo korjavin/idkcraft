@@ -2473,6 +2473,11 @@ async function bring(bot, ctx, target, state) {
       // protected path skips the block instead of striking or digging.
       bDeny = 'protected'
     }
+    // The order can finish on the first log. Keep the intact crown for
+    // later work, and let that work own the one replacement sapling.
+    const tree = process.env.BOT_BODY === 'baritone' && block.name.endsWith('_log') && !block.name.startsWith('stripped_') &&
+      require('./tree-plan').planTree(bot, block.position)
+    if (tree === null) bDeny = 'protected' // no whole-tree plan for this log
     let atl20Drop = false
     if (bDeny === 'below-feet' && solidBelow(bot, o.pos)) {
       // atl.20: the shaft-bottom loop (atl.18 5/9: selftrap → sidestep →
@@ -2579,6 +2584,7 @@ async function bring(bot, ctx, target, state) {
         if (ctx.internalTool && ctx.bring !== o) return
         if (plain) await bot.dig(block, undefined, undefined, undefined, undefined, { noSilk: true }) // h0lo.38: the v2 mod keeps the plain pick
         else await bot.dig(block)
+        if (tree) require('./tree-work').enqueue(ctx, tree)
       } catch (_) { /* gone or interrupted: pickup anyway */ }
       ctx.digInFlight = false
       o.denyStrikes = 0 // a completed dig is progress: fresh strike budget
@@ -2589,7 +2595,7 @@ async function bring(bot, ctx, target, state) {
       // Awaited, so pickup and the terminal summary never race the flight.
       try {
         const dp = block && block.position
-        if (dp && typeof dp.x === 'number' && require('./harvest').isWoodyName(block.name)) {
+        if (!tree && dp && typeof dp.x === 'number' && require('./harvest').isWoodyName(block.name)) {
           const at = (x, y, z) => {
             try {
               const b = bot.blockAt && bot.blockAt(new Vec3(Math.floor(x), Math.floor(y), Math.floor(z)))

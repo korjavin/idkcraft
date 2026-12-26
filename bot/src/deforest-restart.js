@@ -23,7 +23,7 @@ function valid(s, username) {
 // inventory accounting or permission to remove temporary blocks.
 function save(bot, ctx) {
   const job = ctx?.deforest
-  if (!job || job.tidy || !ctx.work || ctx.paused || job.finishing || !job.world || job.world !== worldDimensionKey(bot)) return
+  if (!job || job.tree || job.tidy || !ctx.work || ctx.paused || job.finishing || !job.world || job.world !== worldDimensionKey(bot)) return
   const { x, y, z } = job.center
   const s = { x, y, z, radius: job.radius, by: job.by, username: bot.username, world: job.world, server: server(), at: Date.now() }
   if (!valid(s, bot.username)) return

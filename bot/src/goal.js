@@ -3881,9 +3881,10 @@ function emptyRun(ctx, prev, status, finished) {
   ctx.emptyHeld = { ...(ctx.emptyHeld || {}), [prev]: { n, at: Date.now() } }
   let owed = null
   try { const o = require('./behaviours/castlefetch').owedKind(null, ctx); owed = o && o.kind } catch (_) { owed = null }
-  const out = owed ? `failed:no-effect-${owed}` : 'failed:idle'
+  const reason = owed ? `no-effect-${owed}` : 'idle'
   if (owed && prev === 'castlefetch') ctx.castleFetchFailKind = owed
-  ctx.stepStatus = out
+  stepFailed(ctx, reason)
+  const out = ctx.stepStatus
   console.log(`empty-run step=${prev} n=${n}: done on its first tick twice, holding it status=${out}`)
   return out
 }
@@ -4440,10 +4441,12 @@ async function decide(bot, ctx, timing) {
         (!st || st.parked || st.phase === 'complete')) {
       const flock = require('./behaviours/farmbuild').flockReady?.(bot, ctx) &&
         MENU.farmbuild.feasible(facts, bot, ctx) && !failHolds(ctx, 'farmbuild', text, bot)
-      const step = flock ? 'farmbuild' : carpet.ready(bot, ctx, facts, now) ? 'carpet' : null
+      const tree = !flock && !opInFlight(ctx) && require('./behaviours/tree-work').ready(bot, ctx, now)
+      const step = flock ? 'farmbuild' : tree ? 'gather' : carpet.ready(bot, ctx, facts, now) ? 'carpet' : null
       if (step) {
         const choice = { step, source: 'goal-fsm', fsm: step }
-        const why = flock ? 'flock-upkeep' : 'carpet-floor'
+        const why = flock ? 'flock-upkeep' : tree ? 'whole-tree' : 'carpet-floor'
+        if (tree) ctx.treeOffer = tree
         applyChoice(bot, ctx, facts, choice, prev, finished, why, text)
         noteChoice(bot, ctx, facts, [step], choice, prev, status, why, null, text, 0)
         return { action: step, sprint: false, source: 'goal-fsm' }

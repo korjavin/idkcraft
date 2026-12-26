@@ -495,3 +495,79 @@ describe('qfus sustainable harvest — bring leg', () => {
     assert.equal(ctx.bring, null)
   })
 })
+
+describe('Baritone log orders keep the rest of the tree (idkcraft-czkp)', () => {
+  function oak(t) {
+    const prior = process.env.BOT_BODY
+    process.env.BOT_BODY = 'baritone'
+    t.after(() => { if (prior === undefined) delete process.env.BOT_BODY; else process.env.BOT_BODY = prior })
+    const cells = bringCells()
+    const bot = bringBot(cells, [{ name: 'oak_sapling', count: 1 }, { name: 'stone_axe', count: 1 }])
+    bot.heldItem = bot._items[1]
+    return { cells, bot }
+  }
+
+  it('delivers one requested log and leaves the intact plan and sapling for the cleanup step', async t => {
+    const { bot, cells } = oak(t)
+    const ctx = { lastGoalKey: 'bring:5,64,0', bring: bringOrder(1) }
+    await driveBring(bot, ctx)
+    assert.equal(ctx.bring, null)
+    assert.ok(bot.lines.includes('attempted to toss 1 oak_log'), String(bot.lines))
+    assert.equal(bot.placeCalls, 0)
+    assert.equal(cells['5,64,0'], 'air')
+    assert.deepEqual(ctx.treeQueue[0].logs.map(p => p.y), [66, 65, 64])
+    assert.equal(ctx.treeQueue[0].stump.y, 64)
+  })
+
+  it('a recipe needing one log records the tree before the cut and picks up its drop', async t => {
+    const { bot } = oak(t)
+    const ctx = { step: 'castlefetch' }
+    const { acquire } = require('../src/behaviours/acquire')
+    const tick = () => acquire(bot, ctx, 'oak_log', 1, ['oak_planks'], ['oak_log'], true, false)
+    assert.equal(tick(), 'running')
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(bot.digCalls, 1)
+    assert.equal(tick(), 'done')
+    assert.equal(ctx.treeQueue[0].logs.length, 3)
+    assert.ok(ctx.loot.wait)
+  })
+
+  it('does not start a log order cut when the crown crosses an unloaded boundary', async t => {
+    const { bot, cells } = oak(t)
+    delete cells['4,66,1']
+    const ctx = { lastGoalKey: 'bring:5,64,0', bring: bringOrder(1) }
+    await bring(bot, ctx, null, {})
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(bot.digCalls, 0)
+    assert.equal(ctx.bring.phase, 'find')
+    assert.equal(ctx.treeQueue, undefined)
+  })
+
+  it('neither a delivery nor a recipe starts a cut through joined crowns with distinct roots', async t => {
+    const { bot, cells } = oak(t)
+    for (let y = 64; y <= 66; y++) cells[`7,${y},0`] = 'oak_log'
+    cells['6,66,0'] = 'oak_log'
+    cells['7,67,0'] = 'oak_leaves'
+    cells['5,66,1'] = 'oak_leaves'
+    const ctx = { lastGoalKey: 'bring:5,64,0', bring: bringOrder(1) }
+    await bring(bot, ctx, null, {})
+    assert.equal(ctx.bring.phase, 'find')
+    const recipe = { step: 'castlefetch' }
+    require('../src/behaviours/acquire').acquire(bot, recipe, 'oak_log', 1, ['oak_planks'], ['oak_log'], true, false)
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(bot.digCalls, 0)
+    assert.equal(recipe.acquire.fails, 1)
+    assert.equal(recipe.treeQueue, undefined)
+  })
+
+  it('a failed internal tool cut queues no tree', async t => {
+    const { bot } = oak(t)
+    const ctx = { internalTool: true, lastGoalKey: 'bring:5,64,0', bring: bringOrder(1) }
+    bot.dig = async () => { bot.digCalls++; throw new Error('interrupted') }
+    await bring(bot, ctx, null, {})
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(bot.digCalls, 1)
+    assert.equal(ctx.treeQueue, undefined)
+    assert.equal(bot.placeCalls, 0)
+  })
+})
