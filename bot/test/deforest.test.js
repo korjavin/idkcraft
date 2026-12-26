@@ -1784,3 +1784,72 @@ test('Baritone releases a failed canopy stance after the pit escape window', t =
   deforest.tick(bot, ctx, now + 7000)
   assert.equal(target.stance, 1, 'new goal does not inherit the previous noPath')
 })
+
+for (const refused of [false, true]) test('tidy tall shafts use one native climb and descend on receipts, blocked=' + refused, async t => {
+  const { game, settings } = nativeForest(t)
+  const { bot, place, blocks, pack } = game
+  blocks.clear()
+  bot.game = { dimension: 'overworld' }
+  const ticker = createTicker({ bot, brain: {} })
+  t.after(() => ticker.destroy())
+  const ctx = bot._tickerCtx
+  bot.registry.blocksByName.cobblestone = { name: 'cobblestone', id: 9 }
+  bot.entity.position = new Vec3(-19, 64, 10)
+  pack.dirt = 64
+  const targets = [], cuts = [], supports = []
+  const foot = new Vec3(-15, 98, 9)
+  for (let y = 118; y >= 98; y--) targets.push({ pos: new Vec3(-15, y, 9), name: 'dirt', kind: 'column', foot })
+  if (!refused) {
+    targets.push({ pos: new Vec3(-14, 98, 9), name: 'dirt', kind: 'column', foot })
+    for (let y = 98; y >= 72; y--) targets.push({ pos: new Vec3(-13, y, 9), name: 'cobblestone', kind: 'column', foot: new Vec3(-13, 72, 9) })
+  }
+  for (const { pos, name } of targets) place(pos, name)
+  for (const x of [-15, -14, -13]) place(new Vec3(x, 69, 9), 'oak_leaves')
+  // Three leaves beside the descent used to strand five supports.
+  for (const x of [-15, -13]) place(new Vec3(x, 70, 10), 'oak_leaves')
+  place(new Vec3(-14, 70, 9), 'oak_leaves')
+  const area = { minX: -22, maxX: -6, minZ: 1, maxZ: 17, minY: 64, maxY: 128, dimension: 'overworld' }
+  let remaining, climbs = 0
+  ctx.deforest = deforest.prepare(bot, new Vec3(-14, 64, 9), 8, false, {
+    targets, area, safe: () => true, afterCuts: (_, left) => { remaining = left },
+  })
+  bot.pathfinder.setGoal = function (goal) {
+    this.goal = goal
+    if (!goal) return
+    if (settings().allowPlace === 'true') { climbs++; return }
+    assert.equal(supports.length, 0)
+    bot.entity.position = new Vec3(goal.x + 0.5, goal.y, goal.z + 0.5)
+  }
+  bot.dig = async b => {
+    if (supports.at(-1)?.equals(b.position)) {
+      assert.equal(b.position.y, bot.entity.position.y - 1)
+      bot.entity.position = supports.pop().offset(0.5, 0, 0.5)
+    } else {
+      if (refused) return
+      cuts.push(b.position)
+    }
+    blocks.delete(String(b.position))
+    bot.emit('blockUpdate', b, bot.blockAt(b.position))
+  }
+  const now = Date.now()
+  for (let i = 0; i < 250 && ctx.deforest; i++) {
+    deforest.tick(bot, ctx, now + i * 1000)
+    await new Promise(resolve => setImmediate(resolve))
+    const g = ctx.deforest?.pillarGoal
+    if (!g || bot.entity.position.y >= g.y) continue
+    const p = bot.entity.position.floored(), old = bot.blockAt(p)
+    assert.equal(old.name, 'air')
+    place(p, 'dirt')
+    supports.push(p)
+    pack.dirt--
+    bot.entity.position = p.offset(0.5, 1, 0.5)
+    bot.emit('blockUpdate', old, bot.blockAt(p))
+    bot.emit('blockPlaced', old, bot.blockAt(p))
+  }
+  assert.equal(remaining, 0)
+  assert.equal(ctx.scars?.length || 0, 0)
+  assert.equal(climbs, 1)
+  assert.deepEqual(cuts, refused ? [] : targets.map(t => t.pos))
+  assert.equal(bot.entity.position.y, 64)
+  assert.equal(supports.length, 0)
+})

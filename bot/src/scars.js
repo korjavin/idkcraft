@@ -56,6 +56,10 @@ function ownDig(bot, pos) {
 
 // Cells the bot must never treat as a scar (plans, own scaffold, orders).
 function excluded(ctx, pos, name, k) {
+  // Dismantled pillars and our temporary access are intentional cuts.
+  const job = ctx.deforest
+  if (job?.supports?.get(k)?.name === name) return true
+  if (job?.target?.kind === 'column' && key(job.target.pos) === k && job.target.name === name) return true
   if (ctx.placedByBot instanceof Set && ctx.placedByBot.has(k)) return true
   if (Array.isArray(ctx.litter) && ctx.litter.some((e) => key(e) === k)) return true
   return require('./litter').planned(ctx, pos, name)

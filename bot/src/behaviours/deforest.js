@@ -9,7 +9,7 @@ const treeWork = require('./tree-work')
 const { worldDimensionKey } = require('../memory-location')
 const fleet = require('../fleet-castle')
 const castle = require('../castle')
-const { solidBelow, clearGoal, issueGoal, denyReason, isOwnPlaced, isTreeLog, say, structureOwner, inHouseFootprint, BUILT_ONLY } = require('./util')
+const { solidBelow, clearGoal, issueGoal, denyReason, protectedReason, isOwnPlaced, isTreeLog, say, structureOwner, inHouseFootprint, BUILT_ONLY } = require('./util')
 const { withChest, INTERACT_REACH } = require('./packroom')
 const reach = require('../reach')
 const { carried, requirement } = require('./toolprep')
@@ -331,7 +331,12 @@ function tidySupports(bot, ctx, job, now) {
       if (ctx.deforest !== job || job.paused || job.supports.get(key(pos)) !== entry ||
           !sameWorld() ||
           bot.blockAt(pos)?.name !== name || !isOwnPlaced(ctx, b) || !bot.canDigBlock(b) || occupied(bot, pos) ||
-          bot.blockAt(pos.offset(0, 1, 0))?.name !== 'air' || litter.planned(ctx, pos, name) || denyReason(bot, b, ctx)) return false
+          bot.blockAt(pos.offset(0, 1, 0))?.name !== 'air' || litter.planned(ctx, pos, name)) return false
+      // Dense leaves can wall in the return through a canopy. A confirmed
+      // ladder cell directly below is a landing, not a new hole.
+      const deny = denyReason(bot, b, ctx)
+      if (deny && !(deny === 'below-feet' && job.tidy && job.supports.has(key(pos.offset(0, -1, 0))) &&
+          !protectedReason(bot, b, ctx) && bot.entity.position.floored().equals(pos.offset(0, 1, 0)))) return false
       const feet = bot.entity.position
       if (Math.abs(feet.x - pos.x - 0.5) >= 0.8 || Math.abs(feet.z - pos.z - 0.5) >= 0.8) return true
       return bot.entity.onGround !== false && Math.abs(feet.y - pos.y - 1) <= 0.05 && solidBelow(bot, pos)
@@ -370,7 +375,10 @@ function tidySupports(bot, ctx, job, now) {
           if (safe()) await bot.dig(b, 'ignore')
         }
       } catch (e) { console.log(`deforest support dig ${key(pos)} ${e.message}`) }
-      if (ctx.deforest === job && bot.blockAt(pos)?.name === 'air') job.debris.push({ pos, name })
+      if (ctx.deforest === job && bot.blockAt(pos)?.name === 'air') {
+        job.debris.push({ pos, name })
+        job.supportsRemoved = (job.supportsRemoved || 0) + 1
+      }
     })
     return true
   }
@@ -379,7 +387,7 @@ function tidySupports(bot, ctx, job, now) {
 
 function reportSupports(job) {
   if (!job.supports || !job.debris) return
-  console.log(`deforest supports placed=${job.supportsPlaced || 0} removed=${job.debris.length} remaining=${job.supports.size}`)
+  console.log(`deforest supports placed=${job.supportsPlaced || 0} removed=${job.supportsRemoved || 0} remaining=${job.supports.size}`)
 }
 
 function cancel(bot, ctx) {
@@ -1078,8 +1086,14 @@ function tick(bot, ctx, now) {
   const { x, y, z } = bot.entity.position
   const feet = new Vec3(x, y, z).floored()
   if (pitExit(bot, ctx, job, feet, now)) return
-  const climbing = job.supports?.has(key(feet.offset(0, -1, 0))) && last && job.logs.some(t => t.pos.x === last.x && t.pos.z === last.z && t.pos.y === last.y + 1) &&
-    bot.inventory.emptySlotCount() >= 2
+  // High debris is ordered top down. Reuse this stance across the cluster,
+  // then remove one confirmed support per landing as the cut descends.
+  const next = job.logs[0]
+  const onTower = job.supports?.has(key(feet.offset(0, -1, 0)))
+  const climbing = onTower && (next?.kind === 'column'
+    ? next.pos.y >= feet.y && next.pos.y <= feet.y + 4 && Math.hypot(next.pos.x - feet.x, next.pos.z - feet.z) <= 3
+    : last && job.logs.some(t => t.pos.x === last.x && t.pos.z === last.z && t.pos.y === last.y + 1) &&
+      bot.inventory.emptySlotCount() >= 2)
   // Never compete with a live walk for its next step. Cleanup owns the
   // body between climbs, and once more before the final report.
   // Trim the completed column before leaving ground reach or descending.
@@ -1134,6 +1148,11 @@ function tick(bot, ctx, now) {
   const { pos, name } = t
   const advance = () => {
     job.logs.shift()
+    // A refused summit is still there. Do not retry the same climb for
+    // every cell below it or leave an unsupported cap.
+    if (t.kind === 'column' && t.foot && bot.blockAt(pos)?.name === name) {
+      job.logs = job.logs.filter(q => q.kind !== 'column' || !t.foot.equals(q.foot))
+    }
     job.target = null
     if (t.noColumnPath) job.walk = null
     scaffold(bot, ctx, job, false)
@@ -1149,7 +1168,11 @@ function tick(bot, ctx, now) {
     finish(bot, ctx, job, now)
     return
   }
-  if (block && !deny && !t.hold && bot.canDigBlock(block)) {
+  // Native reach can turn true mid-jump, several blocks short of
+  // the planned stance. Finish the ascent before cancelling that path.
+  const ascending = t.kind === 'column' && job.pillarGoal && feet.y < job.pillarGoal.y
+  if (t.kind === 'column' && job.pillarGoal && !ascending && !bot.entity.onGround && now - job.walk.at < PIT_GRACE_MS) return
+  if (block && !deny && !ascending && !t.hold && bot.canDigBlock(block)) {
     clearGoal(bot, ctx)
     run(bot, ctx, job, 'dig', async (active) => {
       const req = requirement(block)
@@ -1239,15 +1262,32 @@ function climbBase(bot, ctx, job, pos, feet) {
   // level ground beside the trunk, not an underground stance at minY.
   const ground = job.tree?.stump?.y ?? feet.y
   const heights = job.tree ? [ground, ground - 1, ground + 1, ground - 2, ground + 2] : [minY, minY + 1, minY + 2]
+  const column = job.target?.kind === 'column'
+  const radius = column ? 3 : 2
   const options = []
-  for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) {
-    if (Math.hypot(dx, dz) > 2) continue
+  for (let dx = -radius; dx <= radius; dx++) for (let dz = -radius; dz <= radius; dz++) {
+    if (Math.hypot(dx, dz) > radius) continue
     for (const y of heights) {
       const p = new Vec3(pos.x + dx, y, pos.z + dz)
       if (p.x < minX || p.x > maxX || p.z < minZ || p.z > maxZ || y > pos.y) continue
       if (standable(bot, p) && solidBelow(bot, p) && !bot.blockAt(p.offset(0, -1, 0))?.name?.endsWith('_leaves') &&
           clearColumn(bot, ctx, job, p, Math.max(y, pos.y - 3))) options.push(p)
     }
+  }
+  if (column) {
+    // Prefer a common climb for nearby shafts and their connecting arms.
+    const score = p => {
+      let cells = 0, far = 0
+      for (const t of job.logs) {
+        const d = Math.hypot(t.pos.x - p.x, t.pos.z - p.z)
+        if (t.kind !== 'column' || d > radius) break
+        cells++
+        far = Math.max(far, d)
+      }
+      return cells * 4 - far
+    }
+    return options.map(p => ({ p, score: score(p) }))
+      .sort((a, b) => b.score - a.score || a.p.distanceTo(feet) - b.p.distanceTo(feet))[0]?.p
   }
   return options.sort((a, b) => a.distanceTo(feet) - b.distanceTo(feet))[0]
 }
@@ -1260,7 +1300,7 @@ function ladder(bot, ctx, job, t, block, deny, now, advance) {
   const native = process.env.BOT_BODY === 'baritone'
   const feet = bot.entity.position.floored()
   const high = native && pos.y - feet.y > 3
-  const nearby = Math.hypot(pos.x - feet.x, pos.z - feet.z) <= 2
+  const nearby = Math.hypot(pos.x - feet.x, pos.z - feet.z) <= (t.kind === 'column' ? 3 : 2)
   // A horizontal goal can lead straight into a pit under a detached crown.
   // Choose the actual climb site before walking and hold it across the approach.
   const chooseBase = job.tree ? !deny && (high || t.base) :
