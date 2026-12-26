@@ -477,3 +477,50 @@ test('only real demolition progress reopens unreachable targets', async () => {
     assert.equal(job.skip.has(far), own)
   }
 })
+
+test('stacked barriers stay behind while accessible wall blocks above and below are removed', async () => {
+  const { ctx, put, dug, run } = fixture()
+  put(1, 5, 'oak_planks')
+  put(1, 4, 'barrier', { diggable: false })
+  put(1, 3, 'barrier')
+  put(1, 2, 'cobblestone')
+  put(1, 1, 'oak_log')
+  let result
+  for (let i = 0; i < 6 && !result; i++) {
+    ctx.demolish.settle = 0
+    result = await run()
+  }
+  assert.deepEqual(dug.map(p => p.y), [5, 2, 1])
+  assert.equal(result.reason, 'partial')
+  assert.equal(result.left, 2)
+  assert.equal(String(result.blocker), '(1, 4, 0)')
+})
+
+test('liquid, waterlogged barriers and other unbreakable blocks still shield the column below', async () => {
+  const { ctx, put, dug, run } = fixture()
+  put(-1, 4, 'barrier', { diggable: false, getProperties: () => ({ waterlogged: true }) })
+  put(0, 4, 'barrier', { hardness: -1 })
+  put(0, 3, 'water')
+  put(1, 4, 'bedrock', { hardness: -1 })
+  for (const x of [-1, 0, 1]) put(x, 2, 'cobblestone')
+  await run()
+  const result = await run()
+  assert.equal(ctx.demolish.skip.size, 7)
+  assert.equal(result.reason, 'partial')
+  assert.deepEqual(dug, [])
+})
+
+test('a barrier waterlogged during a dig stops the next dig on rescan', async () => {
+  const { put, bot, dug, run } = fixture()
+  put(1, 4, 'barrier')
+  put(1, 3, 'oak_planks')
+  put(1, 2, 'cobblestone')
+  const dig = bot.dig
+  bot.dig = async b => {
+    await dig(b)
+    put(1, 4, 'barrier', { getProperties: () => ({ waterlogged: true }) })
+  }
+  await run()
+  await run()
+  assert.deepEqual(dug.map(p => p.y), [3])
+})

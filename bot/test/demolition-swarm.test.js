@@ -531,3 +531,17 @@ test('after helper retries the leader rechecks the remaining chest before breaki
   assert.equal(blocks.size, 0)
   assert.match(main.lines.at(-1), /demolition done: 1 removed/)
 })
+
+test('helper reports a dry barrier ceiling once without restarting its strip', async t => {
+  const { main, helper, line, blocks } = pair(t)
+  const position = new Vec3(2, 65, 0)
+  blocks.set(String(position), { position, name: 'barrier', diggable: false })
+  helper.say(line, 'Main')
+  const strip = helper.ctx.demolish
+  for (let n = 0; n < 15 && main.ctx.demolish; n++) {
+    if (helper.ctx.demolish) await helper.tick()
+    await main.tick()
+  }
+  assert.equal(strip.retries || 0, 0)
+  assert.match(main.lines.at(-1), /demolition incomplete-partial: .*1 left .*blocked at \(2, 65, 0\)/)
+})

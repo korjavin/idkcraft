@@ -209,11 +209,20 @@ async function tick(bot, ctx) {
     job.noStorage = reason
     job.storageRetry = Date.now() + STORAGE_RETRY_MS
   }
-  // One unreachable or liquid/unbreakable spot must not end the whole job:
-  // leave it (and, for a blocker, everything under it) and dig the rest.
+  // Dry barriers float without support. Count each one as left, but keep
+  // the reachable wall below. Liquids and all other blockers stop the column.
   // rest: the column under its top down to a blocker, dug when in reach.
   function pick(column) {
-    const left = column.blocks.filter(b => !job.skip.has(String(b.position)))
+    const left = column.blocks.filter(b => {
+      const k = String(b.position)
+      if (b.blocker === 'liquid') return true // a previously dry barrier can become waterlogged
+      if (job.skip.has(k)) return false
+      if (b.name !== 'barrier' || b.blocker !== 'unbreakable') return true
+      job.skip.add(k)
+      job.why.set(k, 'barrier')
+      job.blocker ??= b.position
+      return false
+    })
     const top = left[0]
     if (!top?.blocker) {
       const stop = left.findIndex(b => b.blocker)
