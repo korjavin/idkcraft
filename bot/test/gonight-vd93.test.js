@@ -84,6 +84,19 @@ describe('vd93 go home nightly: dusk knock-off beats castle-first', () => {
   const FSH = goal.MENU.shelter.feasible
   const outFacts = (time) => ({ time, home: 'built', inside: 'no' })
 
+  it('keeps distant fleet prep at the field bed while retaining the bedless fallback', async () => {
+    const b = bot(AT_CASTLE, 12500)
+    const ctx = castleCtx()
+    Object.assign(ctx.castle, { fleetProject: true, phase: 'prep' })
+    assert.equal(FGO(outFacts('dusk'), b, ctx), true)
+    b.inventory.items = () => [{ name: 'black_bed', count: 1 }]
+    assert.equal(FGO(outFacts('dusk'), b, ctx), false)
+    assert.equal(FSH(outFacts('dusk'), b, ctx), true)
+    await quiet(async () => {
+      assert.equal((await goal.decide(b, ctx)).action, 'shelter')
+    })
+  })
+
   it('dusk at the far castle: gohome, never the site shelter', async () => {
     const b = bot(AT_CASTLE, 12500)
     assert.equal(FGO(outFacts('dusk'), b, castleCtx()), true)
