@@ -2030,6 +2030,16 @@ function genericOptions(bot, ctx, g, loop) {
   // Both the offer and consume-time validation use this table. Keep source
   // and alternate work options available while a failed step cools down.
   const offered = loop ? extra.concat(opts) : opts.concat(extra)
+  const ready = coolFailedOptions(offered, ctx, g)
+  // Keep the crew on site only while clearing is still runnable after cooldowns.
+  if (ctx.step === 'castle' && ctx.stepStatus === 'running' && ctx.castle?.fleetProject &&
+    ctx.castle.phase === 'prep' && ready.some((o) => o.id === 'castle')) {
+    return ready.filter((o) => o.id !== 'tidy' && o.id !== 'explore')
+  }
+  return ready
+}
+
+function coolFailedOptions(offered, ctx, g) {
   if (!ctx.stepFail && !g?.lastFailure) return offered
   const now = Date.now()
   const completed = isFinished(ctx.stepStatus) && failReason(ctx.stepStatus) === null ? ctx.step : null
