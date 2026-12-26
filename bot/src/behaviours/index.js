@@ -55,6 +55,7 @@ const BEHAVIOURS = {
   reforest: require('./reforest'),
   tidy: require('./tidy'),
   heal: require('./heal'),
+  carpet: require('./carpet').run,
   farm: require('./farm'),
   farmbuild: require('./farmbuild'),
   deliver: require('./deliver'),
