@@ -454,7 +454,7 @@ function blockCell(ctx, st, c, why, now) {
   // standard retry ladder (revmux 01 core-2) so transient unreachability
   // never permanently drops decor. The tries>=MAX backstop
   // keeps the old invariant for mixed ladders that never streak.
-  const isLitter = c && (c.idx >= LITTER_BOX_BASE && c.idx < fillBase(st))
+  const isLitter = upkeepKind(st, c) === 'litter'
   const limit = why === 'build-miss'
     ? BUILD_MISS_TRIES
     : why === 'protected'
@@ -2604,7 +2604,18 @@ function reportPrepWait(bot, st, c, reason, local) {
 const LITTER_BOX_BASE = 2000000
 const LITTER_BAND_BASE = 2200000
 const LITTER_BELOW = blueprint.NIGHT_BAND_BELOW
-// Y slots per litter column: 40 for every castle (keys unchanged); a lighthouse's taller box needs more (h0lo.67).
+// Above double size the box crosses 2.2M and the band needs up to 1.78M
+// slots. Put only that band past the dark cells (end 13,388,608), keeping
+// every existing castle and lighthouse's persisted blocked keys intact.
+const LARGE_BAND_BASE = 14000000
+function bandBase(st) {
+  return blueprint.scaleOf(st?.blueprintVersion) > 2 ? LARGE_BAND_BASE : LITTER_BAND_BASE
+}
+function bandId(st, idx) {
+  const base = bandBase(st)
+  return idx >= base && idx < (base === LARGE_BAND_BASE ? base + 2000000 : fillBase(st))
+}
+// Taller boxes need more than the original 40 slots per column.
 function litterStride(st) { return Math.max(40, blueprint.siteTop(st && st.blueprintVersion) + LITTER_BELOW + 1) }
 // Scaffold names (body.js scafoldingBlocks = dirt + castle.STONE_ITEMS;
 // recover/flat pillars dirt/cobble): never grass, snow, beds, chests, doors.
@@ -2914,7 +2925,7 @@ const fmtCounts = (o) => `{${Object.entries(o).sort((a, b) => b[1] - a[1]).map((
 function litterCell(st, d, x, y, z) {
   const R = blueprint.apronR(st.blueprintVersion)
   const dx = x - st.site.x, dy = y - st.site.y, dz = z - st.site.z
-  return { x, y, z, kind: 'air', dy, idx: LITTER_BAND_BASE + ((dx + R) * (d + 2 * R) + (dz + R)) * litterStride(st) + dy + LITTER_BELOW }
+  return { x, y, z, kind: 'air', dy, idx: bandBase(st) + ((dx + R) * (d + 2 * R) + (dz + R)) * litterStride(st) + dy + LITTER_BELOW }
 }
 // Slice s: 0 = the fence band, s >= 1 = the x-strip site.x - R + s - 1 of
 // the grown box, top-down (a pillar sweeps from its top, so its lower
@@ -3201,13 +3212,13 @@ function reachFirst(bot, ctx, open, fill) {
 }
 
 // A band idx back to its cell (the litterCell formula inverted), or null.
-// Only the range checks can fail: dy = t mod 40 and the strides divide by
+// Only the range checks can fail: dy + LITTER_BELOW = t mod stride and the strides divide by
 // construction.
 function bandOf(st, idx) {
-  if (!(idx >= LITTER_BAND_BASE && idx < fillBase(st))) return null
+  if (!bandId(st, idx)) return null
   const { w, d } = blueprint.siteDimensions(st.rot | 0, st.blueprintVersion)
   const R = blueprint.apronR(st.blueprintVersion)
-  const t = idx - LITTER_BAND_BASE
+  const t = idx - bandBase(st)
   const S = litterStride(st)
   const dy = (t % S) - LITTER_BELOW
   const q = (t - (t % S)) / S
@@ -3219,7 +3230,7 @@ function bandOf(st, idx) {
 
 // A box litter idx back to its cell (the boxLitter formula inverted), or null.
 function boxOf(st, idx) {
-  if (!(idx >= LITTER_BOX_BASE && idx < LITTER_BAND_BASE)) return null
+  if (!(idx >= LITTER_BOX_BASE && idx < Math.min(bandBase(st), fillBase(st)))) return null
   const { w, d } = blueprint.siteDimensions(st.rot | 0, st.blueprintVersion)
   const t = idx - LITTER_BOX_BASE
   const S = litterStride(st)
@@ -5777,7 +5788,7 @@ function digCell(bot, ctx, st, c, now, approved = null) {
   // foreign build and block its cell.
   // Apron litter (g0z.61) was judged ours by litterTargets (own or shape);
   // beds, castle cells and the trap rules still refuse in denyReason.
-  let ours = name === 'cobblestone' || (c.idx >= LITTER_BAND_BASE && c.idx < blueprint.DECOR_BASE)
+  let ours = name === 'cobblestone' || bandId(st, c.idx) || upkeepKind(st, c) === 'fill'
   try { ours = ours || (ctx.placedByBot instanceof Set && ctx.placedByBot.has(`${c.x},${c.y},${c.z}`)) } catch (_) { /* name rule stands */ }
   // Air/dig cells (moat, keep-clear, prep logs) take any natural block —
   // ores and every NATURAL_SOLID (idkcraft-g0z.13: an ore in a moat cell
@@ -6695,7 +6706,7 @@ function pickUpkeep(bot, ctx, lit, fill) {
 // Upkeep outcome log: litter/fill cells say ok when done, fail on a strike.
 function upkeepKind(st, c) {
   if (!c || !Number.isInteger(c.idx) || c.idx < LITTER_BOX_BASE) return null
-  if (c.idx < fillBase(st)) return 'litter'
+  if (c.idx < fillBase(st) || bandId(st, c.idx)) return 'litter'
   return c.idx < blueprint.DECOR_BASE ? 'fill' : null
 }
 const UPKEEP_OK_MAX = 3

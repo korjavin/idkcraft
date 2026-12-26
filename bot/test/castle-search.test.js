@@ -129,3 +129,33 @@ describe('castle site search (g0z.19)', () => {
     }
   })
 })
+
+it('build castle 200 surveys the whole 93 by 81 footprint across ticks before picking a real cell', () => {
+  const v = require('../src/castle').scaledVersion(3, 200)
+  const bot = makeBot(() => false)
+  bot.blockDefinitionAt = bot.blockAt
+  const cur = castle.startSiteSearch(bot.entity.position, v)
+  for (let i = 0; i < 6; i++) {
+    assert.equal(castle.stepSiteSearch(bot, cur, 1200).done, false)
+    assert.equal(cur.lastScans, 1200)
+  }
+  const { site, rot } = castle.stepSiteSearch(bot, cur, 1200)
+  assert.deepEqual(site, { x: -46, y: 64, z: -40 })
+  assert.equal(cur.cache.size, 93 * 81)
+  assert.equal(require('../src/fleet-starter').starterProbe(bot, site, rot, v).kind, 'ready')
+  const st = { site, rot, blueprintVersion: v, phase: 'body', blocked: {} }
+  bot.inventory.items = () => [{ name: 'cobblestone', count: 64 }]
+  const { cell, cells } = castle.peek(bot, st, 1e12, {})
+  assert.equal(cells.length, 32682)
+  assert.equal(cell.kind, 'stone')
+  assert.equal(cell.y, 64)
+  const read = bot.blockDefinitionAt
+  const top = { x: 46, y: 112, z: 40 }
+  bot.blockAt = bot.blockDefinitionAt = p => p.x === top.x && p.y === top.y && p.z === top.z
+    ? { name: 'cobblestone', boundingBox: 'block', position: p } : read(p)
+  const [post] = castle.litterTargets(bot, {}, st, 1e12)
+  assert.deepEqual(castle.boxOf(st, post.idx), { ...top, kind: 'air', dy: 48, idx: post.idx })
+  assert.equal(castle.bandOf(st, post.idx), null)
+  bot.blockDefinitionAt = p => p.x === 46 && p.z === 40 ? null : read(p)
+  assert.equal(castle.siteEval(bot, site, rot, v, { strict: true }).why, 'unloaded')
+})
