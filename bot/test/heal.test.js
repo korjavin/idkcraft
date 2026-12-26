@@ -263,3 +263,23 @@ test('residence heal approaches a deep pit from a solid rim and preserves the sc
     assert.deepEqual(w.ctx.scars, [scar])
   }
 })
+
+test('residence heal keeps high lighthouse repairs for a higher approach or explicit order', async () => {
+  const w = world()
+  w.ctx.castle = { site: { x: 23, y: 65, z: 6 }, fleetProject: 21, phase: 'complete' }
+  const scar = { ...w.ctx.scars[0], x: -29, y: 85, z: -1, name: 'dirt' }
+  w.ctx.scars = [scar]
+  w.blocks.set('-29,84,-1', 'dirt')
+  w.bot.entity.position = new Vec3(-20, 65, -1)
+  w.bot.pathfinder = { setGoal(g) { this.goal = g } }
+  assert.equal(heal.healFeasible(day, w.bot, w.ctx), false)
+  await tick(w)
+  assert.ok(!w.bot.pathfinder.goal)
+  assert.deepEqual(w.ctx.scars, [scar])
+  w.ctx.healHoldUntil = 0
+  w.bot.entity.position.y = 84
+  assert.equal(heal.healFeasible(day, w.bot, w.ctx), true)
+  w.bot.entity.position.y = 65
+  w.ctx.llmOrder = { explicit: true, steps: [{ step: 'heal' }], i: 0 }
+  assert.equal(heal.healFeasible(day, w.bot, w.ctx), true)
+})

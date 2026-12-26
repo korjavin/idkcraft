@@ -117,6 +117,13 @@ function minWorkY(bot, ctx) {
   return bot.entity.position.y < grade - REACH ? Infinity : grade - REACH
 }
 
+// A no-edit approach from the yard cannot climb a detached tower post.
+// Keep high scars in the ledger until we reach their level independently.
+function workHeight(bot, ctx, minY = minWorkY(bot, ctx)) {
+  const maxY = minY === -Infinity ? Infinity : Math.max(ctx.castle.site.y, bot.entity.position.y) + REACH
+  return e => e.y >= minY && e.y <= maxY
+}
+
 // Re-verified cells of the nearest fillable due group, bottom-up, each with a block.
 function plan(bot, ctx, h, cap) {
   h.need = new Set()
@@ -125,7 +132,8 @@ function plan(bot, ctx, h, cap) {
   const due0 = scars.due(bot, ctx)
   const own = (ctx.scars || []).filter((e) => h.target && h.target.has(key3(e)) && !due0.includes(e))
   const minY = minWorkY(bot, ctx)
-  const due = [...own, ...due0].filter((e) => e.y >= minY && (e.fails || 0) < MAX_FAILS)
+  const inRange = workHeight(bot, ctx, minY)
+  const due = [...own, ...due0].filter((e) => inRange(e) && (e.fails || 0) < MAX_FAILS)
   const seen = new Set()
   for (const c0 of due) {
     if (seen.has(c0)) continue
@@ -555,8 +563,7 @@ function healWhy(facts, bot, ctx, now = Date.now()) {
   if (!facts || facts.time !== 'day') return 'heal: waiting for daylight'
   if (require('../vetoes').castleFirst(ctx, 'heal')) return 'heal: castle comes first'
   if (ctx.healHoldUntil && now < ctx.healHoldUntil) return 'heal: nothing fillable right now'
-  const minY = minWorkY(bot, ctx)
-  const due = scars.due(bot, ctx).filter(e => e.y >= minY)
+  const due = scars.due(bot, ctx).filter(workHeight(bot, ctx))
   if (!due.length) return 'heal: no holes to fill'
   if (due.some(e => e.cause === 'escape' && e.name === 'farmland' &&
       ['dirt', 'grass_block'].includes(bot.blockAt(new Vec3(e.x, e.y, e.z))?.name)) &&
