@@ -1230,12 +1230,16 @@ function clearColumn(bot, ctx, job, feet, top) {
   return true
 }
 
-function tidyBase(bot, ctx, job, pos, feet) {
+function climbBase(bot, ctx, job, pos, feet) {
   const { minX, maxX, minY, minZ, maxZ } = job.bounds
+  // Tree jobs use wide vertical bounds (12 below the stump). Look for
+  // level ground beside the trunk, not an underground stance at minY.
+  const ground = job.tree?.stump?.y ?? feet.y
+  const heights = job.tree ? [ground, ground - 1, ground + 1, ground - 2, ground + 2] : [minY, minY + 1, minY + 2]
   const options = []
   for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) {
     if (Math.hypot(dx, dz) > 2) continue
-    for (const y of [minY, minY + 1, minY + 2]) {
+    for (const y of heights) {
       const p = new Vec3(pos.x + dx, y, pos.z + dz)
       if (p.x < minX || p.x > maxX || p.z < minZ || p.z > maxZ || y > pos.y) continue
       if (standable(bot, p) && solidBelow(bot, p) && !bot.blockAt(p.offset(0, -1, 0))?.name?.endsWith('_leaves') &&
@@ -1256,9 +1260,13 @@ function ladder(bot, ctx, job, t, block, deny, now, advance) {
   const nearby = Math.hypot(pos.x - feet.x, pos.z - feet.z) <= 2
   // A horizontal goal can lead straight into a pit under a detached crown.
   // Choose the actual climb site before walking and hold it across the approach.
-  if (job.tidy && native && !job.pillarGoal && !job.supports.size && rung === 'a' &&
-      (high || t.base || !nearby) && pos.y >= job.bounds.minY + 2) {
-    t.base ??= tidyBase(bot, ctx, job, pos, feet)
+  const chooseBase = job.tree ? !deny && (high || t.base) :
+    job.tidy && (high || t.base || !nearby) && pos.y >= job.bounds.minY + 2
+  const approach = chooseBase && native && !job.pillarGoal && !job.supports.size && rung === 'a'
+  if (approach) t.base ??= climbBase(bot, ctx, job, pos, feet)
+  // When the canopy seals every column, tree work can still use the
+  // ordinary ladder to trim reachable wild leaves. Tidy keeps foliage.
+  if (approach && (t.base || job.tidy)) {
     const s = t.base
     if (!s || !feet.equals(s)) {
       if (s && walk(bot, ctx, job, s, 0, `deforest:stance:${s}`, now,

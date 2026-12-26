@@ -1484,6 +1484,53 @@ function nativeForest(t, attributed = true) {
   return { game, walks, tower, removed, settings }
 }
 
+test('one-tree cleanup walks beside a blocked column and removes every temporary support', async t => {
+  const { game, walks, tower, removed, settings } = nativeForest(t)
+  const { bot, natural, place, blocks } = game
+  const ticker = createTicker({ bot, brain: {} })
+  t.after(() => ticker.destroy())
+  const ctx = bot._tickerCtx
+  const high = natural.at(-1), stump = natural[0]
+  for (const p of natural.slice(0, -1)) blocks.delete(String(p))
+  bot.entity.position = stump.offset(0.5, 0, 0.5)
+  const leaf = stump.offset(0, 4, 0)
+  place(leaf, 'oak_leaves')
+  bot.blockAt(leaf).getProperties = () => ({ persistent: true })
+  assert.ok(deforest.startTree(bot, ctx, { logs: [high], name: 'oak_log', stump, floating: true }))
+  const now = Date.now()
+  for (let i = 0; i < 50 && ctx.deforest; i++) {
+    deforest.tick(bot, ctx, now + 1000 * i)
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  assert.equal(ctx.deforest, null)
+  assert.equal(bot.blockAt(high).name, 'air')
+  assert.equal(bot.blockAt(leaf).name, 'oak_leaves')
+  assert.equal(walks[0].flags.allowPlace, 'false')
+  assert.deepEqual([walks[0].goal.x, walks[0].goal.y, walks[0].goal.z], [0, 64, 0])
+  assert.ok(tower.length)
+  assert.ok(tower.every(p => p.x === 0 && p.z === 0))
+  assert.deepEqual(removed, tower.slice().reverse())
+  assert.equal(settings().allowPlace, 'false')
+})
+
+test('a sealed canopy still reaches the ordinary tree approach ladder', t => {
+  const { game, walks, tower } = nativeForest(t)
+  const { bot, natural, place } = game
+  const ticker = createTicker({ bot, brain: {} })
+  t.after(() => ticker.destroy())
+  const ctx = bot._tickerCtx
+  const high = natural.at(-1), stump = natural[0]
+  for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) {
+    if (dx || dz) place(stump.offset(dx, 4, dz), 'oak_leaves')
+  }
+  assert.ok(deforest.startTree(bot, ctx, { logs: [high], name: 'oak_log', stump }))
+  deforest.tick(bot, ctx, Date.now())
+  assert.equal(walks[0].goal.constructor.name, 'GoalNearXZ')
+  assert.equal(walks[0].flags.allowPlace, 'false')
+  assert.equal(ctx.deforest.target.pos, high)
+  assert.equal(tower.length, 0)
+})
+
 test('Baritone settings authorize only the vertical climb and revoke placement on descent', async t => {
   const { game, walks, tower, removed, settings } = nativeForest(t)
   const lines = []
