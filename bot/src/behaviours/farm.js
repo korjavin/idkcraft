@@ -726,6 +726,12 @@ async function run(bot, ctx) {
                 require('./retreat').HOME_WALK_RANGE) return
           }
           if (walkTo(bot, ctx, f, 'farm-harvest', w, REACH, requireSoil ? 2 : WALK_RANGE, requireSoil)) return
+          // A meal can hand off to farm with a narrower threat radius.
+          // Recheck before digging so the next retreat leaves the crop intact.
+          if (requireSoil && ctx.step === 'farm') {
+            const { dayReturn, timeWord } = require('../goal')
+            if (dayReturn(bot, ctx, { time: timeWord(bot), health: bot.health }) === 'hostiles') return
+          }
           // Allow five seconds for drops and planting before the breath reflex at 10.
           if (requireSoil && bot.entity.isInWater && Number.isFinite(bot.oxygenLevel) && bot.oxygenLevel <= 15) return
           try { if (denyReason(bot, b, ctx)) { strike(ctx, w); return } } catch (_) { strike(ctx, w); return }

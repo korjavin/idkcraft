@@ -4514,3 +4514,4 @@ module.exports.observedFleetPrep = observedFleetPrep
 module.exports.castlePlanningEvidence = castlePlanningEvidence
 module.exports.waitPickLive = waitPickLive
 module.exports._applyChoice = applyChoice
+module.exports.dayReturn = dayReturn
