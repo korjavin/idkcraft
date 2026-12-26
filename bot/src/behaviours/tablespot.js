@@ -549,7 +549,11 @@ function reclaimTable(bot, ctx, now = Date.now()) {
         ctx.roadsideTable = null
         return false
       }
-      if (portable && now - r.dug < 3000 && Math.abs(bp.y - r.y) <= 1) {
+      // Delayed ticks after digging can consume the whole walk window.
+      // Start it on the first free tick nearby, within the original 15 s cap.
+      if (portable && d <= 5 && Math.abs(bp.y - r.y) <= 1) {
+        if (r.pickupStarted == null && !bot.pathfinder?.goal) r.pickupStarted = now
+        if (r.pickupStarted == null || now - r.pickupStarted >= 3000) return false
         const key = `reclaim-table:${r.x},${r.y},${r.z}`
         if (d > 1 && !r.walked && bot.pathfinder && !bot.pathfinder.goal) {
           r.walked = true
