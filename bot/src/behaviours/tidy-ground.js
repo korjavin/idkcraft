@@ -128,11 +128,11 @@ function safePit(bot, ctx, area, pit, approved) {
     const cap = bot.blockAt(p)
     if (!air(cap) && cap?.name !== 'dirt') return false
     let depth = 1
-    while (depth <= 16 && air(bot.blockAt(p.offset(0, -depth, 0)))) depth++
+    while (depth <= patch.MAX_DEPTH && air(bot.blockAt(p.offset(0, -depth, 0)))) depth++
     const bottom = p.offset(0, -depth, 0)
     const floor = bot.blockAt(bottom)
     const shallow = depth === 1 && pit.size <= 6
-    if (depth > 16 || (!ground(floor) && !(shallow && rubble(floor))) || occupied(bot, p, bottom.y, cap.name === 'dirt' ? p.y + 1 : p.y + 2)) return false
+    if (depth > patch.MAX_DEPTH || (!ground(floor) && !(shallow && rubble(floor))) || occupied(bot, p, bottom.y, cap.name === 'dirt' ? p.y + 1 : p.y + 2)) return false
     // A two-block repair puts its own approved dirt below the final cap.
     if (isOwnPlaced(ctx, floor) && !(floor.name === 'dirt' && approved?.has(String(bottom)))) return false
     let grass = 0, paved = 0
@@ -162,7 +162,7 @@ function fills(bot, ctx, area) {
   const claimed = new Set()
   for (const y of [...surfaces(bot, area).keys()].sort((a, b) => b - a)) {
     if (y >= area.minY + RISE) continue
-    const level = { ...area, minY: y + 1, tidySurvey: true }
+    const level = { ...area, minY: y + 1 }
     const covers = new Map()
     const targets = patch.survey(bot, level, null, covers)
     const columns = new Map()
@@ -179,6 +179,14 @@ function fills(bot, ctx, area) {
           if (columns.has(id)) pit.set(id, columns.get(id))
           columns.delete(id)
         }
+      }
+      // A restarted cover can have dirt above air between the remaining
+      // targets. Check the original pit, including those covered columns,
+      // so they cannot be mistaken for an undercut wall.
+      const original = covers.get(start)?.pit
+      if (original) for (const p of original.values()) {
+        pit.set(key(p), p)
+        columns.delete(key(p))
       }
       if ([...pit.keys()].some(id => claimed.has(id)) || !safePit(bot, ctx, area, pit)) continue
       for (const id of pit.keys()) { accepted.set(id, pit); claimed.add(id) }

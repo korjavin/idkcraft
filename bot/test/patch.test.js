@@ -159,13 +159,13 @@ test('patch completes an enclosed 6x6 crater two deep, bottom first', async () =
 })
 
 test('patch rejects long channels, oversized holes and sparse winding cuts', () => {
-  for (const [width, height] of [[6, 2], [7, 5], [6, 6]]) {
+  for (const [width, height] of [[6, 2], [13, 7], [6, 6]]) {
     const { bot, set, order, chats } = fixture()
     for (let x = 0; x < width; x++) for (let z = 0; z < height; z++) {
       if (width !== height || Math.abs(x - z) <= 1) set(x, 63, z)
     }
-    order('patch 8')
-    assert.match(chats.at(-1), /no safe holes.*6x6/)
+    order('patch 14')
+    assert.match(chats.at(-1), /no safe holes.*12x12/)
     assert.ok(!bot._tickerCtx.patch)
   }
 })
@@ -276,7 +276,7 @@ test('rotated fleet cover works from the rim inward on horizontal faces only', a
 
 test('deep covers require a dry known floor, sealed walls, safe supports and no occupants', () => {
   for (const kind of ['wet', 'unknown', 'passage', 'player', 'self', 'deep', 'interactive']) {
-    const { bot, order, set } = pit(1, kind === 'deep' ? 17 : 5)
+    const { bot, order, set } = pit(1, kind === 'deep' ? 33 : 5)
     if (kind === 'wet') set(0, 59, 0, 'water')
     if (kind === 'unknown') set(0, 58, 0, 'unknown')
     if (kind === 'passage') set(1, 60, 0)
@@ -539,4 +539,58 @@ test('tidy seeks confirmed dirt beyond local range without chasing unknown dista
   await ticker.tick()
   await ticker.tick()
   assert.equal(bot._tickerCtx.patch.supply.k, '85,64,0')
+})
+
+test('patch continues after a bad placement and reports what remains', async () => {
+  for (const failed of ['rejected', 'unverified']) {
+    const { bot, order, ticker, chats, set } = fixture()
+    set(-2, 63, 0)
+    set(2, 63, 0)
+    const place = bot.placeBlock.bind(bot)
+    bot.placeBlock = async (ref, face) => {
+      if (ref.position.x > 0) return place(ref, face)
+      if (failed === 'rejected') throw new Error('missed face')
+    }
+    order('patch 5')
+    await ticker.tick()
+    await ticker.tick()
+    assert.equal(bot.blockAt(new Vec3(2, 63, 0)).name, 'dirt')
+    assert.match(chats.at(-1), /placement (failed|unverified): 1 dirt placed, 1 blocks remaining/)
+  }
+})
+
+test('patch skips an unreachable walk and finishes an independent repair', async () => {
+  const { bot, order, ticker, chats, set } = fixture()
+  set(-5, 63, 0)
+  set(2, 63, 0)
+  order('patch 7')
+  await ticker.tick()
+  assert.ok(bot.pathfinder.goal)
+  bot._tickerCtx.patch.deadline = 1
+  await ticker.tick()
+  await ticker.tick()
+  assert.equal(bot.blockAt(new Vec3(2, 63, 0)).name, 'dirt')
+  assert.match(chats.at(-1), /out of reach: 1 dirt placed, 1 blocks remaining/)
+})
+
+test('tidy clears bare suspended wood and stone in one order while leaving a carpeted floor', async () => {
+  const { bot, ticker, order, set, chats } = fixture()
+  const read = bot.blockAt
+  bot.blockAt = pos => {
+    const b = read(pos)
+    if (b.name === 'oak_log') b.getProperties = () => ({ axis: 'y' })
+    return b
+  }
+  set(2, 67, 0, 'oak_log')
+  set(-2, 66, 0, 'diorite')
+  set(-2, 64, 2, 'dirt')
+  set(-2, 65, 2, 'white_carpet')
+  bot.canDigBlock = () => true
+  bot.dig = async ({ position: p }) => set(p.x, p.y, p.z)
+  order('tidy')
+  for (let i = 0; i < 10 && !bot._tickerCtx.paused; i++) await ticker.tick()
+  assert.equal(bot.blockAt(new Vec3(2, 67, 0)).name, 'air')
+  assert.equal(bot.blockAt(new Vec3(-2, 66, 0)).name, 'air')
+  assert.equal(bot.blockAt(new Vec3(-2, 65, 2)).name, 'white_carpet')
+  assert.match(chats.at(-1), /tidy done.*removed 2/)
 })

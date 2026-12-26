@@ -379,3 +379,37 @@ test('two levels of leafy wood cannot authorize removal of a suspended vertical 
   assert.ok(survey().every(p => p.z !== 21))
   assert.equal(safe(new Vec3(0, 70, 21)), false)
 })
+
+test('area tidy clears a suspended bare trunk down to its last vertical log', () => {
+  const { put, bot } = world()
+  const bounds = { ...area, minY: 66, dimension: 'overworld' }
+  bot.game = { dimension: 'overworld' }
+  put(leaf, 'air')
+  const top = log.offset(0, 1, 0)
+  put(top, 'oak_log', { axis: 'y' })
+  const plan = () => trees.survey(bot, {}, bounds)
+  assert.deepEqual(plan(), [top, log])
+  const fitting = log.offset(2, 0, 0)
+  put(fitting, 'black_carpet')
+  assert.equal(trees.safe(bot, {}, top, bounds), false)
+  put(fitting, 'air')
+  for (const p of [top, log]) {
+    assert.ok(trees.safe(bot, {}, p, bounds))
+    put(p, 'air')
+  }
+  assert.deepEqual(plan(), [])
+  put(log, 'oak_log', { axis: 'z' })
+  assert.deepEqual(plan(), [])
+})
+
+test('floating stone rubble can be cleared without cutting a built platform', () => {
+  const { put, bot } = world()
+  const p = new Vec3(-2, 71, 19)
+  for (const name of ['stone', 'andesite', 'diorite', 'granite']) {
+    put(p, name)
+    assert.equal(trees.safe(bot, {}, p, area), true)
+    put(p.offset(1, 0, 0), name)
+    assert.equal(trees.safe(bot, {}, p, area), false)
+    put(p.offset(1, 0, 0), 'air')
+  }
+})

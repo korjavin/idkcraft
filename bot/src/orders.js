@@ -937,13 +937,15 @@ function createOrders(box) {
       const area = require('./demolition').createJob(bot, pos, radius)
       if (!area) return `patch: need a loaded world and radius 1–${flatMod.FLAT_MAX_RADIUS}`
       const covers = new Map()
-      const targets = require('./behaviours/patch').survey(bot, area, null, covers)
-      if (!targets.length) return 'patch: no safe holes found' + ' (need enclosed, dry, unoccupied holes up to 6x6 and 16 deep)'
+      const { survey, MAX_SPAN, MAX_DEPTH } = require('./behaviours/patch')
+      const limits = `${MAX_SPAN}x${MAX_SPAN}, up to ${MAX_DEPTH} deep`
+      const targets = survey(bot, area, null, covers)
+      if (!targets.length) return 'patch: no safe holes found' + ` (need enclosed, dry, unoccupied holes up to ${limits})`
       startWork()
       ctx.comehome = null
       clearGoal(bot, ctx)
       ctx.patch = { area, targets, covers, approved: new Set(targets.map(String)), placed: 0, filled: 0, next: 0 }
-      if (covers.size) return `patch: ${targets.length} dirt blocks, covering deep pits at ground level only (6x6, up to 16 deep)`
+      if (covers.size) return `patch: ${targets.length} dirt blocks, covering deep pits at ground level only (${limits})`
       return `patch: filling ${targets.length} blocks with dirt`
     },
     setDeforest: ({ radius, by, restartCenter }) => {

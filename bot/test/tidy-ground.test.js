@@ -77,7 +77,7 @@ test('tidy rejects blocked, wet, occupied or undercut pits throughout the group'
 test('tidy excludes shallow side openings, edge pits, excessive depths and reserved footprints', () => {
   const { bot, area, hole, set } = fixture()
   hole(6, 0, 1)
-  hole(-4, 0, 17)
+  hole(-4, 0, 33)
   const p = hole(0, 0, 2)
   set(p.offset(1, -1, 0), 'air')
   assert.deepEqual(fills(bot, {}, area), [])
@@ -198,7 +198,7 @@ test('tidy repairs a pair beside a cobble corner and continues after one failed 
 test('tidy handles a wider enclosed crater and rejects a new occupant at placement', async () => {
   const { bot, area, hole } = fixture()
   for (let x = -4; x <= 4; x++) for (let z = -2; z <= 2; z++) hole(x, z, 5)
-  assert.deepEqual(patch.survey(bot, area), [])
+  assert.equal(patch.survey(bot, area).length, 45)
   const [job] = fills(bot, {}, area)
   assert.equal(job.covers.size, 45)
   assert.equal(job.targets.length, 45)
@@ -214,4 +214,39 @@ test('tidy handles a wider enclosed crater and rejects a new occupant at placeme
   }
   assert.equal(job.placed, 45)
   assert.equal(bot.blockAt(new Vec3(0, 62, 0)).name, 'air')
+})
+
+test('both repair commands cover wide, deep dry pits at grade and recognize interrupted covers', () => {
+  for (const width of [7, 10, 12]) {
+    const { bot, area, hole, set } = fixture()
+    Object.assign(area, { minX: -2, minZ: -2, maxX: 14, maxZ: 14 })
+    bot.entity.position = new Vec3(-1, 64, 0)
+    for (let x = 0; x < width; x++) for (let z = 0; z < width; z++) hole(x, z, 32)
+    const count = width * width
+    const cover = new Map()
+    const targets = patch.survey(bot, area, null, cover)
+    assert.equal(targets.length, count)
+    assert.equal(cover.size, count)
+    assert.ok(targets.every(p => p.y === 63))
+    for (const p of targets) if (p.x !== 1 && p.x !== width - 2) set(p, 'dirt')
+    const [job] = fills(bot, {}, area)
+    assert.equal(job.targets.length, 2 * width)
+    assert.equal(job.covers.size, 2 * width)
+    assert.ok(job.safeGround(bot, {}, job.targets[0]))
+    set(new Vec3(0, 50, 0), 'water')
+    assert.equal(job.safeGround(bot, {}, job.targets[0]), false)
+    assert.deepEqual(fills(bot, {}, area), [])
+  }
+})
+
+test('carpet above a mound or opening stays in place', () => {
+  const { bot, area, hole, set } = fixture()
+  const bump = new Vec3(-3, 64, 0)
+  set(bump, 'dirt')
+  set(bump.offset(0, 1, 0), 'white_carpet')
+  const pit = hole(1, 0, 4)
+  set(pit.offset(0, 1, 0), 'red_carpet')
+  assert.deepEqual(bumps(bot, {}, area), [])
+  assert.deepEqual(fills(bot, {}, area), [])
+  assert.deepEqual(patch.survey(bot, area), [])
 })

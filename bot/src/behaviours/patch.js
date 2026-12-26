@@ -5,8 +5,8 @@ const { goals } = require('mineflayer-pathfinder')
 const { clearGoal, issueGoal } = require('./util')
 const { claimBody } = require('../body')
 
-const MAX_SPAN = 6
-const TIDY_SPAN = 10
+const MAX_SPAN = 12
+const MAX_DEPTH = 32
 const up = new Vec3(0, 1, 0)
 const dry = b => b?.boundingBox === 'block' && String(b.getProperties?.()?.waterlogged) !== 'true'
 const air = b => b?.name === 'air' || b?.name === 'cave_air'
@@ -28,7 +28,7 @@ function enclosed(bot, pit) {
       const rim = p.minus(face)
       if (!pit.has(String(rim)) && !dry(bot.blockAt(rim))) return false
     }
-    for (let depth = 1; depth <= 16; depth++) {
+    for (let depth = 1; depth <= MAX_DEPTH; depth++) {
       const q = p.offset(0, -depth, 0)
       const block = bot.blockAt(q)
       if (dry(block)) {
@@ -40,7 +40,7 @@ function enclosed(bot, pit) {
         })) return false
         break
       }
-      if (!air(block) || depth === 16) return false
+      if (!air(block) || depth === MAX_DEPTH) return false
     }
   }
   // An air pocket under a higher neighboring floor is a side passage.
@@ -78,7 +78,6 @@ function coverLayers(bot, group, covers) {
 // Flood unsafe cells too so wet ends disqualify the whole hole.
 // Include diagonal connections to avoid sealing off a winding trench.
 function survey(bot, job, approved, covers = new Map()) {
-  const spanLimit = job.tidySurvey ? TIDY_SPAN : MAX_SPAN
   const cells = new Map()
   for (let x = job.minX; x <= job.maxX; x++) {
     for (let z = job.minZ; z <= job.maxZ; z++) {
@@ -101,7 +100,7 @@ function survey(bot, job, approved, covers = new Map()) {
           if (cells.has(k)) { group.push(cells.get(k)); cells.delete(k) }
         }
       }
-      if (!safe || group.length > spanLimit ** 2) continue
+      if (!safe || group.length > MAX_SPAN ** 2) continue
       const covered = bot.blockAt(p)?.name === 'dirt'
       if ((!covered && !air(bot.blockAt(p))) || !air(bot.blockAt(p.plus(up)))) safe = false
       const below = p.minus(up)
@@ -112,14 +111,14 @@ function survey(bot, job, approved, covers = new Map()) {
       }
       if (!covered) fill.push(p)
     }
-    if (!safe || !fill.length || group.length > spanLimit ** 2) continue
+    if (!safe || !fill.length || group.length > MAX_SPAN ** 2) continue
     const span = axis => Math.max(...group.map(p => p[axis])) - Math.min(...group.map(p => p[axis])) + 1
     const w = span('x'), h = span('z')
     // A partially filled crater can become a line. Only allow that shape
     // on recheck when every remaining block was part of the original job.
     if (approved && fill.some(p => !approved.has(String(p)))) continue
     const long = Math.max(w, h), short = Math.min(w, h)
-    if (long > spanLimit) continue
+    if (long > MAX_SPAN) continue
     // Reject narrow channels and sparse bends even if their bounding box fits.
     if (!approved && group.length >= 3 &&
         (long > 2 * short || group.length <= long || group.length * 2 < w * h)) continue
@@ -173,10 +172,11 @@ async function tick(bot, ctx) {
   }
   if (bot.game.dimension !== job.area.dimension) return finish('dimension changed')
   let p = job.targets[job.next]
-  const advance = (peer = false) => {
+  const advance = (peer = false, why) => {
+    if (why) job.skipped ??= why
     if (peer) job.filled++
     job.deadline = null
-    if (++job.next === job.targets.length) finish(job.placed + job.filled === job.next ? 'done' : 'site or hand changed')
+    if (++job.next === job.targets.length) finish(job.placed + job.filled === job.next ? 'done' : (!job.tidy && job.skipped) || 'site or hand changed')
   }
   const peerFill = () => bot.game.dimension === job.area.dimension && bot.blockAt(p)?.name === 'dirt'
   while (peerFill()) {
@@ -224,10 +224,9 @@ async function tick(bot, ctx) {
   if (bot.entity.position.distanceTo(p.offset(0.5, 1, 0.5)) > 3) {
     job.deadline ??= Date.now() + 30000
     if (Date.now() > job.deadline) {
-      if (!job.tidy) return finish('out of reach')
       clearGoal(bot, ctx)
       restore(job)
-      return advance()
+      return advance(false, 'out of reach')
     }
     if (process.env.BOT_BODY !== 'baritone') {
       job.scaffolds ??= new Map()
@@ -261,7 +260,7 @@ async function tick(bot, ctx) {
       if (ctx.patch !== job || bot.game.dimension !== job.area.dimension || !air(bot.blockAt(p))) return false
       if (job.safeGround && !job.safeGround(bot, ctx, p)) return false
       if (cover) return support(bot.blockAt(p.minus(face))) && enclosed(bot, cover.pit)
-      const r = job.area.tidySurvey ? TIDY_SPAN : MAX_SPAN
+      const r = MAX_SPAN
       const local = { ...job.area, minX: p.x - r, maxX: p.x + r, minZ: p.z - r, maxZ: p.z + r }
       return dry(bot.blockAt(p.minus(up))) && survey(bot, local, job.approved).some(cell => cell.equals(p))
     }
@@ -269,14 +268,13 @@ async function tick(bot, ctx) {
     await bot.placeBlock(ref, face, { canPlace: valid })
     if (ctx.patch !== job) return
     if (bot.game.dimension !== job.area.dimension) return finish('dimension changed')
-    if (bot.blockAt(p)?.name !== 'dirt') return job.tidy ? advance() : finish('placement unverified')
+    if (bot.blockAt(p)?.name !== 'dirt') return advance(false, 'placement unverified')
     job.placed++
     advance()
   } catch (_) {
     if (ctx.patch === job && peerFill()) return advance(true)
-    if (ctx.patch === job && job.tidy) return advance()
-    finish('placement failed')
+    if (ctx.patch === job) advance(false, 'placement failed')
   }
 }
 
-module.exports = { survey, tick, cancel }
+module.exports = { survey, tick, cancel, MAX_SPAN, MAX_DEPTH }
