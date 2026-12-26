@@ -4962,7 +4962,12 @@ function sidestep(bot, ctx, st, c, now, why = 'self-stance') {
   try {
     if (bp) {
       // Retries rotate through the stances; none readable keeps the blind step.
-      const ok = sidestepStances(bot, c, bp)
+      const stands = sidestepStances(bot, c, bp)
+      // A higher leaf can satisfy GoalBlock but immediately force reapproach.
+      // Keep the same half-block margin as inReach for off-centre arrivals.
+      const close = why === 'below-feet' ? stands.filter(t =>
+        Math.hypot(t.x - c.x, t.y + 1.1 - c.y, t.z - c.z) <= flat.REACH_DIG - 0.5) : []
+      const ok = close.length ? close : stands
       const s = SIDESTEPS[so.n % SIDESTEPS.length]
       const t = ok.length ? ok[(so.n - 1) % ok.length] : { x: Math.floor(bp.x) + s[0], y: Math.floor(bp.y), z: Math.floor(bp.z) + s[1] }
       ctx.castleGoal = new goals.GoalBlock(t.x, t.y, t.z)

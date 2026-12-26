@@ -308,6 +308,25 @@ describe('g0z.2 castle executor', () => {
     assert.equal(world.get(door.x, door.y, door.z), 'oak_door')
   })
 
+  it('7h7r: a canopy sidestep keeps the dig in reach when the nearer leaf is too high', async () => {
+    const world = makeWorld()
+    const bot = mockBot(world)
+    const c = cells()[0]
+    world.set(c.x, c.y, c.z, 'dirt')
+    const x = c.x + 1, y = c.y + 2, z = c.z + 1
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1]]) world.set(x + dx, y, z + dz, 'oak_leaves')
+    world.set(x, y - 1, z, 'oak_leaves')
+    world.set(x, y - 2, z - 2, 'oak_leaves')
+    const move = bot.pathfinder.setGoal
+    bot.pathfinder.setGoal = g => {
+      move(g)
+      if (g?.constructor.name === 'GoalNear') bot.entity.position = { x: x + 0.5, y, z: z + 0.5 }
+    }
+    await run(bot, { castle: { site: SITE, rot: 0 } }, 6)
+    assert.equal(bot.calls.goals.find(g => g?.constructor.name === 'GoalBlock').y, y - 1)
+    assert.deepEqual(bot.calls.digs[0], { x: c.x, y: c.y, z: c.z })
+  })
+
   it('a trap-denied dig steps to another stance instead of striking in place', async () => {
     const world = makeWorld()
     const bot = mockBot(world)
