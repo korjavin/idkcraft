@@ -300,7 +300,8 @@ async function tick(bot, ctx) {
     if (storageFailures.has(reason)) {
       console.log(`demolish storage fail reason=${reason} at=${bot.entity.position.floored()}`)
       noStore(reason)
-      delete job.evacuation.cargo
+      // Hold the receipts through storage backoff. A retry reconciles
+      // them against the live pack before requesting another transfer.
       job.deadline = null
       release(bot, ctx, job)
       return
@@ -326,7 +327,7 @@ async function tick(bot, ctx) {
       job.noStorage = null
     }
     if (job.noStorage && !job.sweep && Date.now() >= job.storageRetry) job.noStorage = null
-    if (job.evacuation.cargo) {
+    if (job.evacuation.cargo && !job.noStorage) {
       if (job.team && !job.team.acquire(job)) return
       return record(await evacuate(bot, ctx, site, job.evacuation.at, job.evacuation, controls))
     }
@@ -472,8 +473,9 @@ async function tick(bot, ctx) {
       if (job.team && !job.team.acquire(job)) return
     }
     // Pending cargo outlives a skipped source block.
-    job.evacuation.at = p
-    const result = await evacuate(bot, ctx, site, p, job.evacuation, controls)
+    const evacuation = job.noStorage ? {} : job.evacuation
+    evacuation.at = p
+    const result = await evacuate(bot, ctx, site, p, evacuation, controls)
     if (!result.ready) return record(result, p)
     if (!valid() || !harvest()) return forget()
     // g7kc: never dig a block the body stands on (its footprint, not only the

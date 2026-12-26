@@ -74,3 +74,24 @@ test('bot2 patch places dirt in an enclosed hole', async t => {
   await ticker.tick()
   assert.equal(bot.blockAt(new Vec3(9, 63, 8)).name, 'dirt', state.chatLog.join('; '))
 })
+
+test('bot2 evacuates multiple chest stacks in one source visit and verifies empty before digging', async t => {
+  const chest = slots => ({ type: 'minecraft:generic_9x3', size: 27, title: 'Chest', slots })
+  const { bot, ticker, ctx, order, state } = await fixture(t,
+    { '11,64,8': 'chest', '11,63,8': 'stone', '13,64,8': 'chest' },
+    { '11,64,8': chest([{ slot: 0, name: 'diamond', count: 3 }, { slot: 9, name: 'iron_ingot', count: 32 },
+      { slot: 21, name: 'dirt', count: 7 }]), '13,64,8': chest([]) })
+  const open = bot.openChest.bind(bot), visits = []
+  bot.openChest = async block => {
+    visits.push(block.position.x)
+    return open(block)
+  }
+  order('demolish 4')
+  for (let i = 0; i < 10 && !state.digLog?.length && ctx.demolish; i++) await ticker.tick()
+  assert.deepEqual(visits, [11, 13, 13, 13, 11])
+  assert.equal(ctx.demolish.deposited, 42)
+  assert.equal(state.digLog.length, 1)
+  assert.deepEqual(state.containers['13,64,8'].slots.map(i => [i.name, i.count]),
+    [['diamond', 3], ['iron_ingot', 32], ['dirt', 7]])
+  assert.equal(bot.inventory.items().find(i => i.name === 'dirt').count, 5)
+})

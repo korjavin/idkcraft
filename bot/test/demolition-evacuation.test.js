@@ -101,3 +101,67 @@ test('outside the area: a plain block is ready, a container is refused', async (
   put(out, 'chest')
   assert.equal((await run(out)).reason, 'outside')
 })
+
+test('interruption during a batch preserves all receipts, including a rejected click that landed', async () => {
+  const { bot, source, run, pack, controls, banked } = fixture()
+  pack.push(stack(11))
+  bot.inventory.emptySlotCount = () => 10
+  source.splice(0, 3, stack(4), stack(7), stack(9))
+  const visits = []
+  let active = true
+  controls.active = () => active
+  bot.openChest = async b => {
+    visits.push(b.position.x)
+    if (b.position.x === 1) return {
+      slots: source, inventoryStart: 27, close() {},
+      withdraw(type, metadata, n) {
+        const i = source.findIndex(Boolean)
+        pack[0].count += n
+        source[i] = null
+        if (i === 1) { active = false; throw Error('reply late') }
+      },
+    }
+    return {
+      slots: Array(27).fill(null), inventoryStart: 27, close() {},
+      deposit(type, metadata, n) {
+        const moved = banked.length ? n : 2
+        banked.push(moved)
+        pack[0].count -= moved
+      },
+    }
+  }
+  assert.equal((await run()).reason, 'cancelled')
+  assert.equal(pack[0].count, 22)
+  assert.equal(source[2].count, 9)
+  active = true
+  for (const n of [2, 2, 7]) assert.equal((await run()).deposited, n)
+  assert.deepEqual(visits, [1, 3, 3, 3])
+  assert.equal((await run()).deposited, 9)
+  assert.equal((await run()).ready, true)
+  assert.equal(pack[0].count, 11)
+})
+
+test('a loaded pack leaves one recovery slot and carries each receipt through one bank walk', async () => {
+  const { bot, source, run, pack, controls, banked } = fixture()
+  bot.inventory.emptySlotCount = () => 3 - pack.length
+  const walks = []
+  controls.move = async p => { walks.push(p.x); bot.entity.position = p }
+  bot.entity.position = new Vec3(-2, 1, 0)
+  source.splice(0, 3, stack(3), stack(4), stack(5))
+  const open = bot.openChest
+  bot.openChest = async b => {
+    const win = await open(b)
+    if (b.position.x === 1) win.withdraw = () => {
+      const i = source.findIndex(Boolean)
+      pack.push(source[i])
+      source[i] = null
+    }
+    else win.deposit = () => banked.push(pack.shift().count)
+    return win
+  }
+  assert.equal((await run()).deposited, 3)
+  assert.equal(source[2].count, 5)
+  assert.equal((await run()).deposited, 4)
+  assert.deepEqual(walks, [3])
+  assert.deepEqual(banked, [3, 4])
+})
