@@ -4198,7 +4198,7 @@ async function decide(bot, ctx, timing) {
   // cursor (live 26.1 lesson: a table placement flips the facts before the
   // sword craft lands). The flags reset on completion, so this holds for a
   // few ticks at most.
-  if (!finished && prev && opInFlight(ctx)) {
+  if (!finished && prev && (opInFlight(ctx) || (prev === 'carpet' && require('./behaviours/carpet').busy(ctx)))) {
     return { action: prev, sprint: false, source: 'goal-fsm' }
   }
   // Night forces (ipn.12, table above): they cut through the stickiness.
@@ -4411,6 +4411,26 @@ async function decide(bot, ctx, timing) {
         noteChoice(bot, ctx, facts, menu, choice, prev, status, 'tower-cleanup', null, text, 0)
       }
       return { action: step, sprint: false, source: 'goal-fsm' }
+    }
+  }
+  // Furnishing and flock upkeep may borrow idle daytime work. Never start
+  // a room walk in the middle of construction or an explicit task.
+  if (process.env.BOT_BODY === 'baritone' && facts.time === 'day' && !order && !explicitPlan &&
+      !ownerBuild && !needsFood(facts) && !ctx.taskPlanStep && !ctx.llmOrder && !(ctx.farm?.replantUntil > now) && !threatNear(bot)) {
+    const carpet = require('./behaviours/carpet')
+    if (prev === 'carpet' && !finished) return { action: prev, sprint: false, source: 'goal-fsm' }
+    if ((!prev || finished || ['rest', 'explore', 'fun'].includes(prev)) &&
+        (!st || st.parked || st.phase === 'complete')) {
+      const flock = require('./behaviours/farmbuild').flockReady?.(bot, ctx) &&
+        MENU.farmbuild.feasible(facts, bot, ctx) && !failHolds(ctx, 'farmbuild', text, bot)
+      const step = flock ? 'farmbuild' : carpet.ready(bot, ctx, facts, now) ? 'carpet' : null
+      if (step) {
+        const choice = { step, source: 'goal-fsm', fsm: step }
+        const why = flock ? 'flock-upkeep' : 'carpet-floor'
+        applyChoice(bot, ctx, facts, choice, prev, finished, why, text)
+        noteChoice(bot, ctx, facts, [step], choice, prev, status, why, null, text, 0)
+        return { action: step, sprint: false, source: 'goal-fsm' }
+      }
     }
   }
   const routeMenu = facts.time === 'day' && !order && !explicitPlan && !ownerBuild &&

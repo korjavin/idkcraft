@@ -1,0 +1,190 @@
+'use strict'
+
+const { test } = require('node:test')
+const assert = require('node:assert/strict')
+const Vec3 = require('vec3')
+const goal = require('../src/goal')
+const { makeHome } = require('../src/site')
+const { castleHome } = require('../src/residence')
+const { BEHAVIOURS } = require('../src/behaviours')
+const { floorCells, ready, run } = require('../src/behaviours/carpet')
+const { stepDone, nextStepGen } = require('../src/step')
+const { installCraft } = require('../src/bridge/craft')
+const registry = require('prismarine-registry')('26.1.2')
+
+const key = p => [p.x, p.y, p.z].join()
+const facts = { beds: 'both' }
+function setup(t, initial = {}) {
+  const prev = process.env.BOT_BODY
+  process.env.BOT_BODY = 'baritone'
+  t.after(() => { if (prev === undefined) delete process.env.BOT_BODY; else process.env.BOT_BODY = prev })
+  const blocks = new Map()
+  const items = Object.entries(initial).map(([name, count]) => ({ name, count, type: registry.itemsByName[name].id }))
+  const ctx = {
+    work: true, step: 'carpet', body: { owner: 'work' }, chests: [], peerChests: [], peerChestsAt: Date.now(),
+    home: { ...makeHome(0, 65, 0), built: true },
+  }
+  const bot = {
+    registry, health: 20, food: 20, time: { timeOfDay: 500, day: 1 }, entities: {}, players: {},
+    entity: { position: new Vec3(3.5, 65, 1.5), onGround: true },
+    pathfinder: { setGoal(g) { this.goal = g }, isMoving: () => false, stop() {} },
+    inventory: {
+      items: () => items.filter(i => i.count > 0),
+      count: type => items.find(i => i.type === type)?.count || 0,
+      emptySlotCount: () => 10,
+    },
+    setControlState() {}, clearControlStates() {}, chat() {}, findBlocks: () => [],
+    blockAt(p) {
+      const name = blocks.get(key(p)) || (p.y === 64 ? 'grass_block' : 'air')
+      return { position: p.floored(), name, boundingBox: name === 'air' ? 'empty' : 'block' }
+    },
+    async equip(i) { this.heldItem = i },
+    async placeBlock(ref, face, { canPlace }) {
+      assert.ok(canPlace())
+      blocks.set(key(ref.position.plus(face)), this.heldItem.name)
+      this.heldItem.count--
+    },
+  }
+  installCraft(bot)
+  bot.craft = async (recipe, n, table, opts) => {
+    assert.equal(table, null)
+    assert.ok(opts.canCraft())
+    const wool = items.find(i => i.type === recipe.inShape[0][0].id)
+    wool.count -= 2 * n
+    items.push({ name: registry.items[recipe.result.id].name, count: recipe.result.count * n, type: recipe.result.id })
+  }
+  const tick = async () => {
+    BEHAVIOURS.carpet(bot, ctx)
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  return { ctx, bot, blocks, items, tick }
+}
+
+test('baritone schedules a batch, makes three matching carpets without a table and lays them on free floor', async t => {
+  const { ctx, bot, blocks, tick } = setup(t, { gray_wool: 2, white_wool: 1 })
+  ctx.step = 'explore'
+  stepDone(ctx)
+  ctx.home = { ...makeHome(0, 65, 0, 1), built: true }
+  assert.equal((await goal.decide(bot, ctx)).action, 'carpet')
+  await tick()
+  assert.equal((await goal.decide(bot, ctx)).action, 'carpet')
+  await tick()
+  await tick()
+  assert.deepEqual([...blocks.values()], ['gray_carpet', 'gray_carpet'])
+  assert.equal(bot.inventory.items().find(i => i.name === 'white_wool').count, 1)
+  assert.equal(bot.inventory.items().find(i => i.name === 'gray_carpet').count, 1)
+  assert.equal(ready(bot, ctx, facts, Date.now() + 60000), false)
+})
+
+test('starts with closest stocked peer chest, then uses a live reread and respects prior furnishings', async t => {
+  const { ctx, bot, blocks, items, tick } = setup(t)
+  const chest = (x, name) => ({ x, y: 65, z: 1, contents: { [name]: 3 } })
+  ctx.chests.push(chest(60, 'white_wool'))
+  ctx.peerChests.push(chest(4, 'blue_carpet'))
+  blocks.set('4,65,1', 'chest')
+  blocks.set('3,65,2', 'torch')
+  bot.openChest = async b => {
+    assert.equal(b.position.x, 4)
+    return {
+      containerItems: () => [{ name: 'red_carpet', count: 3 }, { name: 'blue_carpet', count: 2, type: 42 }],
+      async withdraw(type, _, n) { items.push({ name: 'blue_carpet', type, count: n }) },
+      async close() {},
+    }
+  }
+  assert.equal(ready(bot, ctx, facts, Date.now()), true)
+  await tick()
+  assert.equal(items[0].count, 2)
+  await tick()
+  assert.equal(blocks.get('3,65,2'), 'torch')
+  assert.ok([...blocks.values()].includes('blue_carpet'))
+})
+
+test('v3 shelved residence and scaled castles use rooms on both levels, skipping doors and beds', t => {
+  const { bot, ctx } = setup(t, { red_carpet: 4 })
+  ctx.home = null
+  ctx.castle = { phase: 'complete', site: { x: -36, y: 65, z: -12 }, rot: 2, blueprintVersion: 92004 }
+  assert.equal(ready(bot, ctx, facts, Date.now()), false)
+  ctx.castleShelf = { phase: 'complete', site: { x: 8, y: 65, z: -12 }, rot: 2, blueprintVersion: 3 }
+  assert.equal(ready(bot, ctx, facts, Date.now() + 40000), true)
+  for (const blueprintVersion of [2, 3, 50003]) for (const rot of [0, 1, 2, 3]) {
+    const home = castleHome({ ...ctx.castleShelf, rot, blueprintVersion })
+    const cells = floorCells(home)
+    const room = require('../src/residence').of(home)
+    assert.ok(cells.some(p => p.y > 65) && cells.some(p => p.y === 65))
+    const blocked = new Set([room.entrance(home).inside, ...room.beds(home).flatMap(b => [b.foot, b.head])].map(key))
+    assert.ok(cells.every(p => !blocked.has(key(p))))
+  }
+})
+
+test('does not pool incompatible wool or consume the last bed supply', t => {
+  const { bot, ctx, items } = setup(t, { red_wool: 1, white_wool: 1 })
+  const now = Date.now()
+  assert.equal(ready(bot, ctx, facts, now), false)
+  items[0].count = 3
+  assert.equal(ready(bot, ctx, { beds: 'one' }, now + 40000), false)
+})
+
+test('an order superseding an equip aborts the place', async t => {
+  const { bot, ctx, blocks } = setup(t, { white_carpet: 2 })
+  bot.equip = async i => { bot.heldItem = i; nextStepGen(ctx) }
+  assert.equal(ready(bot, ctx, facts, Date.now()), true)
+  run(bot, ctx)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(blocks.size, 0)
+})
+
+test('castle work can fetch distant peer wool and return to furnish an existing hall', async t => {
+  const { ctx, bot, blocks, items, tick } = setup(t)
+  ctx.castle = { phase: 'complete', site: { x: 8, y: 65, z: -12 }, rot: 2, blueprintVersion: 3 }
+  ctx.home = castleHome(ctx.castle)
+  bot.entity.position = new Vec3(23.5, 65, 5.5)
+  ctx.peerChests.push({ x: -32, y: 65, z: -8, contents: { white_wool: 10 } })
+  blocks.set('-32,65,-8', 'chest')
+  const type = registry.itemsByName.white_wool.id
+  bot.openChest = async () => ({
+    containerItems: () => [{ name: 'white_wool', count: 10, type }],
+    async withdraw(type, _, n) { items.push({ name: 'white_wool', type, count: n }) },
+    async close() {},
+  })
+  ctx.step = 'rest'
+  stepDone(ctx)
+  assert.equal((await goal.decide(bot, ctx)).action, 'carpet')
+  await tick()
+  assert.equal(bot.pathfinder.goal.x, -32)
+  bot.entity.position = new Vec3(-31.5, 65, -7.5)
+  await tick()
+  await tick()
+  await tick()
+  const g = bot.pathfinder.goal
+  assert.ok(g.x >= 8)
+  bot.entity.position = new Vec3(g.x + 1.5, g.y, g.z + 0.5)
+  for (let i = 0; i < 3; i++) await tick()
+  assert.ok([...blocks.values()].includes('white_carpet'))
+})
+
+test('a started placement yields to a peer occupying the same cell', async t => {
+  const { bot, ctx, blocks, tick } = setup(t, { white_carpet: 4 })
+  bot.equip = async i => {
+    bot.heldItem = i
+    for (const p of floorCells(ctx.home)) blocks.set(key(p), 'blue_carpet')
+  }
+  assert.ok(ready(bot, ctx, facts, Date.now()))
+  await tick()
+  assert.ok([...blocks.values()].every(name => name === 'blue_carpet'))
+})
+
+test('ready flock work comes before decorating on a free day, without overriding an active planting window', async t => {
+  const { ctx, bot } = setup(t, { white_carpet: 4 })
+  ctx.step = 'rest'
+  stepDone(ctx)
+  const farm = require('../src/behaviours/farmbuild')
+  const original = farm.flockReady
+  farm.flockReady = () => true
+  t.after(() => { if (original) farm.flockReady = original; else delete farm.flockReady })
+  t.mock.method(goal.MENU.farmbuild, 'feasible', () => true)
+  assert.equal((await goal.decide(bot, ctx)).action, 'farmbuild')
+  assert.equal(ctx.stepPick.why, 'flock-upkeep')
+  ctx.farm = { replantUntil: Date.now() + 2000, replant: true }
+  farm.flockReady = () => false
+  assert.equal((await goal.decide(bot, ctx)).action, 'farmbuild')
+})
