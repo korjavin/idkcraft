@@ -7300,10 +7300,16 @@ function repairApproach(bot, ctx, st, c, now) {
       const stationary = walk.from.distanceTo(bp) < 1
       // Adjacent scaffold cells share a stance. Give another stair a turn
       // even when the next target has no strikes of its own.
-      if (walk.spiral || (blueprint.isLighthouse(st.blueprintVersion) && upkeepKind(st, c) === 'litter')) {
+      const litter = upkeepKind(st, c) === 'litter'
+      const platform = walk.spiral || (litter && blueprint.isLighthouse(st.blueprintVersion))
+      if (platform || (stationary && litter)) {
         ctx.castleLandingHolds = (ctx.castleLandingHolds || []).filter(h => h.until > now && h.project === st)
-        ctx.castleLandingHolds.push({ project: st, to: walk.to, until: now + 3 * BACKOFF_BASE_MS })
-      } else if (stationary) ctx.castleRepairYieldUntil = now + BACKOFF_BASE_MS
+        // Residence upkeep can resume just after 90s. Keep the failed
+        // landing out of that retry without skipping the normal yield.
+        const hold = platform ? 3 : 6
+        ctx.castleLandingHolds.push({ project: st, to: walk.to, until: now + hold * BACKOFF_BASE_MS })
+      }
+      if (stationary && !platform) ctx.castleRepairYieldUntil = now + BACKOFF_BASE_MS
       blockCell(ctx, st, c, stationary ? 'stance' : 'unreachable', now)
       return true
     }
