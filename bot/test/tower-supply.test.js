@@ -238,3 +238,33 @@ test('short kit skips distant, off-site and insufficient tall lift supplies', t 
   ctx.chests[0].contents.dirt = 15
   assert.equal(supplyTower(bot, ctx, 30), false)
 })
+
+test('returning crew only clears dirt immediately over its own gate, with a live guard', async t => {
+  const { clearReturnGate } = require('../src/behaviours/home')
+  const { ctx, bot } = setup(t)
+  ctx.castle = { phase: 'complete', fleetProject: 21, site: { x: 8, y: 65, z: -12 }, rot: 2, blueprintVersion: 3 }
+  ctx.step = 'gohome'
+  ctx.gohome = { phase: 'walk' }
+  bot.game = { dimension: 'overworld' }
+  const blocks = new Map([['23,65,14', 'oak_fence_gate'], ['23,66,14', 'chest']])
+  bot.blockAt = position => ({ position, stateId: 7, name: blocks.get(position.toArray().join()) || 'air' })
+  bot.entity.position = new Vec3(23.5, 65, 15.5)
+  assert.equal(clearReturnGate(bot, ctx), false)
+  blocks.set('23,66,14', 'dirt')
+  blocks.set('23,67,14', 'oak_planks')
+  assert.equal(clearReturnGate(bot, ctx), false)
+  blocks.delete('23,67,14')
+  let guard
+  bot.dig = async (b, _, face, valid, g) => {
+    assert.equal(b.position.toArray().join(), '23,66,14')
+    guard = g
+  }
+  require('../src/behaviours/util').installDigGuard(bot, ctx)
+  assert.equal(clearReturnGate(bot, ctx), true)
+  assert.ok(guard.consume())
+  ctx.gohome.phase = 'enter'
+  assert.equal(guard.consume(), false)
+  ctx.gohome.phase = 'walk'
+  ctx.step = 'fight'
+  assert.equal(guard.consume(), false)
+})
