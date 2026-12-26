@@ -80,6 +80,48 @@ test('manual tidy climbs the clear outer bank, cuts the actual post and descends
   assert.equal(bot.entity.position.y, 65)
 })
 
+test('a potato waits for the jump, then owns the hand until the bite finishes', async t => {
+  const { bot, ctx, tick, actions } = fixture(t)
+  const { eatReflex } = require('../src/reflexes')
+  const kit = bot.inventory.items()[0]
+  bot.inventory.items = () => [kit, { name: 'potato', count: 2 }]
+  bot.food = 16
+  let swallow
+  bot.consume = () => new Promise(resolve => { swallow = resolve })
+  const place = bot.placeBlock
+  let release
+  bot.placeBlock = async (...args) => {
+    await new Promise(resolve => { release = resolve })
+    return place(...args)
+  }
+  await tick()
+  assert.equal(ctx.placeInFlight, true)
+  assert.equal(eatReflex(bot, ctx), false)
+  release()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(eatReflex(bot, ctx), true)
+  await tick()
+  assert.equal(bot.heldItem.name, 'potato')
+  assert.equal(ctx.placeInFlight, false)
+  assert.deepEqual(actions, ['place 10,65,5'])
+  swallow()
+  await new Promise(resolve => setImmediate(resolve))
+  bot.placeBlock = place
+  await tick()
+  assert.deepEqual(actions, ['place 10,65,5', 'place 10,66,5'])
+})
+
+for (const why of ['hurt', 'hungry', 'hung']) test('a lift never blocks a meal when ' + why, async t => {
+  const { bot, ctx } = fixture(t)
+  bot.inventory.items = () => [{ name: 'potato', count: 1 }]
+  bot.food = why === 'hungry' ? 5 : 16
+  if (why === 'hurt') bot.health = 12
+  bot.consume = async () => {}
+  ctx.castleFlight = { lift: true, since: Date.now() - (why === 'hung' ? 4000 : 0) }
+  assert.equal(require('../src/reflexes').eatReflex(bot, ctx), true)
+  await new Promise(resolve => setImmediate(resolve))
+})
+
 test('failed post sightline turns around and cleans the six receipts without another climb', async t => {
   const { bot, tick, actions } = fixture(t)
   bot.world.raycast = () => null
@@ -170,7 +212,7 @@ test('a lone high plank near other construction stays intact', async t => {
   assert.deepEqual(actions, [])
 })
 
-for (const scenario of ['clear', 'blind', 'reassigned', 'bystander', 'idle', 'soil', 'hole']) test('exterior tower lift clears its own column when ' + scenario, async t => {
+for (const scenario of ['clear', 'blind', 'snack', 'reassigned', 'bystander', 'idle', 'soil', 'hole']) test('exterior tower lift clears its own column when ' + scenario, async t => {
   const blind = scenario === 'blind'
   const reassigned = ['reassigned', 'bystander', 'idle', 'soil', 'hole'].includes(scenario)
   const { bot, st, ctx, actions, blocks } = fixture(t)
@@ -195,6 +237,12 @@ for (const scenario of ['clear', 'blind', 'reassigned', 'bystander', 'idle', 'so
   const { x, y, z } = bot.pathfinder.goal
   bot.entity.position = new Vec3(x + 0.5, y, z + 0.5)
   for (let i = 0; i < 30 && visit.lift; i++) {
+    if (scenario === 'snack' && [3, 8, 18].includes(i)) {
+      ctx.eatInFlight = true
+      visit.lift()
+      assert.equal(jobs.length, 0, 'wait while eating during ascent, cutting and descent')
+      ctx.eatInFlight = false
+    }
     if (i === 3 && ['soil', 'hole'].includes(scenario)) {
       blocks.set([x, y - 1, z].join(','), scenario === 'soil' ? 'dirt' : 'air')
       if (scenario === 'hole') {
