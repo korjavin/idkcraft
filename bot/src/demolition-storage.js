@@ -46,7 +46,8 @@ function paired(bot, p) {
 // avoid: key -> until (ms), shared across calls (fyak: one failed walk to a
 // chest or an edge drops it for AVOID_MS instead of a walk every retry).
 const AVOID_MS = 300000, DEPOSIT_HOLD_MS = 5000
-async function unload(bot, ctx, job, item, { active, move, known = () => [], avoid = new Map(), route = {} }) {
+const plain = i => !i.nbt && !i.hasCustomComponents && !i.customName && !i.enchants?.length
+async function unload(bot, ctx, job, item, { active, move, known = () => [], avoid = new Map(), route = {}, onlyAt }) {
   const live = () => active() && bot.game.dimension === job.dimension
   const near = p => bot.entity.position.distanceTo(p.offset(0.5, 0.5, 0.5)) <= INTERACT_REACH
   const avoided = p => avoid.get(String(p)) > Date.now()
@@ -108,6 +109,11 @@ async function unload(bot, ctx, job, item, { active, move, known = () => [], avo
   }
 
   if (!live()) return failed('cancelled')
+  // Extra recovered stone on an existing stop: no walk, new chest or second store.
+  if (onlyAt) {
+    if (avoided(depositKey(onlyAt)) || avoided(capacityKey(onlyAt))) return failed('storage-unavailable')
+    return await deposit(onlyAt) || failed('storage-unavailable')
+  }
   const center = new Vec3(job.cx, job.minY, job.cz)
   const distance = p => bot.entity.position.distanceTo(p)
   const found = field.storageChests(bot, center, Math.ceil(Math.SQRT2 * (job.radius + FAR)) + 1, 4096)
@@ -135,7 +141,6 @@ async function unload(bot, ctx, job, item, { active, move, known = () => [], avo
   }
   const allow = p => external(job, p) && near(p)
   // Custom (renamed, enchanted) items are never spent: they stay in the pack.
-  const plain = i => !i.nbt && !i.hasCustomComponents && !i.customName && !i.enchants?.length
   const supplies = () => bot.inventory.items().filter(plain)
   // Draw only the missing plain kit from the nearest outer chest(s).
   // Never take a renamed stack or touch a container awaiting evacuation.
@@ -262,4 +267,4 @@ async function unload(bot, ctx, job, item, { active, move, known = () => [], avo
   return double && !fallback(double) ? double : place(p)
 }
 
-module.exports = { unload }
+module.exports = { unload, plain }

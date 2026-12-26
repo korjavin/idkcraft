@@ -5,7 +5,8 @@ const { goals } = require('mineflayer-pathfinder')
 const { claimBody } = require('../body')
 const { scanBatch, scanOrder } = require('../demolition')
 const { evacuate, isContainer } = require('../demolition-evacuation')
-const { unload } = require('../demolition-storage')
+const { unload, plain } = require('../demolition-storage')
+const { isStone } = require('../castle')
 const { freeSlots } = require('../loot')
 const { SCAFFOLD } = require('../litter')
 const reach = require('../reach')
@@ -293,6 +294,7 @@ async function tick(bot, ctx) {
     }
     if (result.deposited) {
       job.deposited += result.deposited
+      job.bank = result.position
       if (!job.chests.includes(String(result.position))) job.chests.push(String(result.position))
       job.deadline = null
     }
@@ -326,8 +328,13 @@ async function tick(bot, ctx) {
   try {
     const items = bot.inventory.items()
     const total = counts(bot)
-    const recovered = items.find(i => total.get(key(i)) > (job.initial.get(key(i)) || 0))
     const full = freeSlots(bot) < 2 || bot.inventory.emptySlotCount() < 2
+    const surplus = i => total.get(key(i)) - (job.initial.get(key(i)) || 0)
+    // Deposits select by type and metadata, not slot. Never prioritize a
+    // mixed type if the bridge could take a renamed stack in its place.
+    const stone = (full || job.sweep || job.bank) && items.filter(i => isStone(i.name) && surplus(i) > 0 &&
+      !items.some(j => key(i) === key(j) && !plain(j))).sort((a, b) => b.count - a.count)[0]
+    const recovered = stone || items.find(i => surplus(i) > 0)
     // A final transfer may settle after the window closes. Retry once
     // against fresh surplus only, never replay the earlier stack count.
     if (job.sweep && job.noStorage === 'deposit-pending' && recovered) {
@@ -344,12 +351,26 @@ async function tick(bot, ctx) {
       if (job.team && !job.team.acquire(job)) return
       return record(await evacuate(bot, ctx, site, job.evacuation.at, job.evacuation, controls))
     }
+    // After cargo or a full-pack transfer, bank the remaining stone one
+    // stack per tick while the same chest is in reach. A miss ends this visit.
+    const bank = job.bank
+    delete job.bank
+    if (bank && stone && !full && !job.sweep && !job.noStorage) {
+      if (job.team && !job.team.acquire(job)) return
+      const count = Math.min(stone.count, surplus(stone))
+      const result = await unload(bot, ctx, site, { ...stone, count }, { ...controls, onlyAt: bank })
+      if (result.deposited) {
+        console.log(`demolish bank extra ${stone.name} x${result.deposited} at=${bank}`)
+        return record(result)
+      }
+      return
+    }
     // A full pack with no storage keeps digging: drops stay on the floor and
     // storage is retried after STORAGE_RETRY_MS (and once more at the sweep).
     const item = (full || (job.sweep && recovered)) && !job.noStorage &&
       (recovered || items.find(i => i.stackSize > 1 && !['chest', 'crafting_table'].includes(i.name)))
     if (item) {
-      const count = recovered ? Math.min(item.count, total.get(key(item)) - (job.initial.get(key(item)) || 0)) : item.count
+      const count = recovered ? Math.min(item.count, surplus(item)) : item.count
       if (job.team && !job.team.acquire(job)) return
       const result = await unload(bot, ctx, site, { ...item, count }, controls)
       return record(result)
