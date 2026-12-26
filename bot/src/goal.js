@@ -3695,7 +3695,7 @@ function applyChoice(bot, ctx, facts, choice, prev, finished, why, text) {
     if (prev === 'tidy') ctx.tidyRetryAt = Date.now() + 2 * WORK_DWELL_MS
     // A fresh JEV or FSM pick has no memory of the interrupted trip.
     const upkeep = prev === 'farmbuild' && ctx.farmBuild?.built
-    if ((prev === 'explore' || prev === 'heal' || upkeep) && ctx.stepPick?.step === prev &&
+    if ((prev === 'explore' || prev === 'heal' || prev === 'forage' || upkeep) && ctx.stepPick?.step === prev &&
         ['jev-work', 'goal-fsm', 'fsm-fallback'].includes(ctx.stepPick.source)) {
       ctx.hostileRetryAt ??= {}
       ctx.hostileRetryAt[prev] = Date.now() + 2 * WORK_DWELL_MS

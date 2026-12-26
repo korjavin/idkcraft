@@ -19,7 +19,7 @@ test('no-effect failure holds across a facts-text flip, backoff doubles on repea
   assert.strictEqual(goal.failHolds(ctx, 'light', 'text-c', bot), true, 'second same-reason fail holds twice as long')
 })
 
-for (const [step, source] of [['explore', 'jev-work'], ['heal', 'goal-fsm'], ['heal', 'fsm-fallback']]) {
+for (const [step, source] of [['explore', 'jev-work'], ['heal', 'goal-fsm'], ['heal', 'fsm-fallback'], ['forage', 'fsm-fallback']]) {
   test(step + ' cools across fresh autonomous picks after a hostile retreat', t => {
     const bot = { entity: { position: { x: 18, y: 53, z: 19 } } }
     const ctx = { step, stepPick: { step, source } }
