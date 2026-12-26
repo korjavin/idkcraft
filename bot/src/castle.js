@@ -963,6 +963,13 @@ function absPlan(site, rot, version) {
   })
   const at = new Map()
   for (const c of cells) at.set(`${c.x},${c.y},${c.z}`, c)
+  // A peer can glaze windows while another worker is still in the body phase.
+  if (bp.lighthouse) {
+    for (const [pos, decor] of decorPlan(site, rot, version).at) {
+      const cell = at.get(pos)
+      if (decor.kind === 'pane' && cell?.kind === 'air') cell.windowPane = true
+    }
+  }
   return rememberLayout(absCache, { key, cells, at })
 }
 

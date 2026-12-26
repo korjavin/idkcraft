@@ -454,3 +454,22 @@ it('opens visible spiral headroom during a high fleet build and rechecks after e
   await settle()
   assert.equal(attempts, 1)
 })
+
+it('accepts installed lighthouse windows during crew handoff without clearing other obstructions', () => {
+  const site = { x: 226, y: 67, z: 76 }
+  const version = bp.lighthouseVersion(60)
+  const bot = { blockAt: () => ({ name: 'glass_pane' }) }
+  for (const rot of [0, 1, 2, 3]) {
+    const { cells, at } = bp.absPlan(site, rot, version)
+    const windows = bp.decorPlan(site, rot, version).cells.filter(c => c.kind === 'pane')
+    assert.equal(windows.length, 52)
+    for (const p of windows) {
+      const c = at.get([p.x, p.y, p.z].join(','))
+      assert.equal(c.kind, 'air')
+      assert.equal(castle.done(bot, c), true)
+      assert.equal(castle.done({ blockAt: () => ({ name: 'dirt' }) }, c), false)
+      assert.equal(castle.done({ blockAt: () => null }, c), false)
+    }
+    assert.equal(cells.filter(c => c.kind === 'air' && castle.done(bot, c)).length, windows.length)
+  }
+})
