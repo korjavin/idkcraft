@@ -11,7 +11,7 @@ const castle = require('../src/behaviours/castle')
 const { createTicker, handleChat } = require('../src/index')
 
 const SITE = { x: 100, y: 64, z: 200 }
-const EMPTY = new Set(['air', 'torch', 'wall_torch', 'rose_bush'])
+const EMPTY = new Set(['air', 'torch', 'wall_torch', 'rose_bush', 'birch_sapling'])
 const KIT = [{ name: 'cobblestone', count: 64 }, { name: 'oak_planks', count: 64 }, { name: 'oak_door', count: 1 }, { name: 'torch', count: 8 }]
 
 // Ground is dirt up to y=63 (top block y=63 = site.y-1); `set` overrides.
@@ -504,4 +504,23 @@ describe('prep ping-pong (owner 2026-11-18: left/right forever, prepLeft 49->50-
       assert.equal(has(castle.prepTargets(bot, ctx, st, now)), round < 2, `return #${round}`)
     }
   })
+})
+
+it('fleet clears buried tree parts once before backfilling the same cells', () => {
+  const w = makeWorld(), bot = mockBot(w), ctx = {}
+  const st = { site: SITE, rot: 0, blueprintVersion: 3, phase: 'prep', fleetProject: true, blocked: {} }
+  const names = ['oak_log', 'birch_leaves', 'birch_sapling']
+  const change = name => names.forEach((n, i) => w.set(SITE.x + 14 + i, 63, SITE.z + 10, name || n))
+  change()
+  let now = 100000
+  const scan = refresh => castle.prepTargets(bot, ctx, st, ++now, refresh)
+  for (const refresh of [true, false, true, false, true]) {
+    const tasks = scan(refresh)
+    assert.deepEqual(tasks.map(t => t.prep), ['log', 'cut', 'cut'])
+    assert.ok(!tasks.some(t => t.recurrent))
+  }
+  change('air')
+  assert.deepEqual(scan(true).map(t => t.prep), ['fill', 'fill', 'fill'])
+  change('dirt')
+  assert.deepEqual(scan(true), [])
 })

@@ -1326,7 +1326,19 @@ function prepTargets(bot, ctx, st, now, refresh = false) {
       }
       for (let y = firstFill; y <= sy - 1; y++) {
         const p = at.get(`${x},${y},${z}`)
-        if (!p || (r.water != null && p.kind === 'dig')) fills.push({ x, y, z, kind: 'stone', prep: 'fill', idx: idx(x, y, z) })
+        if (p && !(r.water != null && p.kind === 'dig')) continue
+        if (st.fleetProject) {
+          // A log and its future backfill share an index. Queue only the
+          // cut until the next scan, or a solid log looks like a completed
+          // fill and causes false recurrence on every cache refresh.
+          if (r.logs.includes(y)) continue
+          const name = nameAt(bot, { x, y, z })
+          if (name && !build.isReplaceable(name) && /_(leaves|sapling)$/.test(name)) {
+            cuts.push({ x, y, z, kind: 'air', prep: 'cut', idx: idx(x, y, z) })
+            continue
+          }
+        }
+        fills.push({ x, y, z, kind: 'stone', prep: 'fill', idx: idx(x, y, z) })
       }
     }
   }
@@ -1356,6 +1368,7 @@ function prepTargets(bot, ctx, st, now, refresh = false) {
 }
 // Diagnostic, once per 10 s: the prep cell in front and how often cells came back.
 function prepNote(bot, ctx, seen, list, now) {
+  if (ctx?.castlePrep) ctx.castlePrep.remaining = list.length
   if (!ctx || !list.length || now - (ctx.castlePrepLogAt || 0) < 10000) return list
   ctx.castlePrepLogAt = now
   const c = list[0]

@@ -63,3 +63,13 @@ test('castle milestone: each new 10% once, the first scan only baselines', () =>
   castle.castleMilestone(bot, ctx, 510, 1000, 180000)
   assert.deepEqual(lines, ['castle 50% built (500/1000)'])
 })
+
+test('status shows survey or grading and measures travel to the actual castle footprint', () => {
+  const bot = { health: 20, food: 20, time: { timeOfDay: 1000 }, entity: { position: { x: 220, y: 70, z: 50 } } }
+  const ctx = { work: true, step: 'castle', castlePrep: { remaining: 15714 },
+    castle: { site: { x: 143, y: 64, z: -13 }, rot: 1, blueprintVersion: 200003,
+      phase: 'prep', progress: { done: 0, total: 32419 } } }
+  assert.deepEqual(statusLines(bot, ctx), ['Preparing the castle site — 15714 terrain tasks visible'])
+  ctx.pendingSearch = { ticket: {}, cursor: { i: 2, cands: [1, 2, 3] } }
+  assert.match(statusLines(bot, ctx)[0], /castle site.*2\/3/)
+})
