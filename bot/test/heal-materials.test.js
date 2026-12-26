@@ -177,3 +177,16 @@ test('heal approaches distant scars without editing before issuing a local batch
   assert.equal(w.bot.pathfinder.goal, null)
   assert.equal(w.at({ x: 0, y: 63, z: 0 }).name, 'dirt')
 })
+
+test('zero fills after a chest trip with no floor defer another withdrawal', async () => {
+  const w = world({ chest: { dirt: 22, cobblestone: 10 } })
+  heal(w.bot, w.ctx)
+  await settle()
+  assert.ok(w.inv.dirt > 0)
+  w.blocks.set(w.k(0, 61, 0), 'air')
+  await run(w)
+  assert.equal(w.ctx.heal.why, 'no-floor')
+  assert.equal(w.ctx.scars.length, 2)
+  assert.equal(heal.healWhy(day, w.bot, w.ctx), 'heal: nothing fillable right now')
+  assert.equal(heal.healWhy(day, w.bot, w.ctx, Date.now() + 301000), null)
+})
