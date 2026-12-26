@@ -355,14 +355,13 @@ function explore(bot, ctx, target, state) {
     dropDeadLeg(ctx)
     const climbKey = `explore:climb:${floor}`
     const y = Math.floor(bp.y)
-    if (climbKey !== ctx.lastGoalKey) {
-      issueGoal(bot, ctx, new goals.GoalY(floor), climbKey, false)
-      e.climbY = y // progress counts from where the body is now (revmux 03)
-      if (e.climbKey !== climbKey) { // a borrow taking the body back keeps the budget (68p)
-        e.climbKey = climbKey
-        e.climbStalls = 0
-        console.log(`explore too deep y=${y} floor=${floor}`)
-      }
+    // Count resumed work ticks too. Repeated flights can otherwise reset
+    // the height baseline on every reissue without ever leaving the cave.
+    if (e.climbKey !== climbKey) {
+      e.climbKey = climbKey
+      e.climbY = y
+      e.climbStalls = 0
+      console.log(`explore too deep y=${y} floor=${floor}`)
     } else if (y > e.climbY) {
       e.climbY = y
       e.climbStalls = 0
@@ -375,7 +374,9 @@ function explore(bot, ctx, target, state) {
       clearGoal(bot, ctx)
       stepFailed(ctx, 'too-deep')
       stuck.request(bot, ctx, 'explore', { x: Math.floor(bp.x), y: floor, z: Math.floor(bp.z) }, climbKey)
+      return
     }
+    if (climbKey !== ctx.lastGoalKey) issueGoal(bot, ctx, new goals.GoalY(floor), climbKey, false)
     return
   }
   e.climbKey = null

@@ -435,6 +435,19 @@ describe('explore depth floor (atl.23)', () => {
     assert.deepEqual(ctx.stuck, { by: 'explore', goal: { x: 5, y: 48, z: -5 }, key: 'explore:climb:48' })
   })
 
+  it('repeated flee interruptions and bouncing one block cannot keep a climb alive', () => {
+    const bot = mockBot()
+    const ctx = homeCtx()
+    bot.entity.position = pos(24, 31, -9)
+    explore(bot, ctx)
+    for (let i = 0; i < 10; i++) {
+      ctx.lastGoalKey = 'flee:42'
+      bot.entity.position = pos(24, 30 + i % 2, -9)
+      explore(bot, ctx)
+    }
+    assert.equal(ctx.stuck?.key, 'explore:climb:48')
+  })
+
   it('a failed climb holds at its spot: the spiral walks, no second escape; a borrow keeps the budget', () => {
     const bot = mockBot()
     bot.entity.position = pos(5, 30, -5)
@@ -446,7 +459,7 @@ describe('explore depth floor (atl.23)', () => {
       explore(bot, ctx, null, null)
       for (let i = 0; i < 5; i++) explore(bot, ctx, null, null)
       ctx.lastGoalKey = 'fight:1' // borrow mid-climb
-      for (let i = 0; i < 6; i++) explore(bot, ctx, null, null) // re-issue + 5 flat = 10
+      for (let i = 0; i < 5; i++) explore(bot, ctx, null, null) // resumed tick counts toward 10
       assert.equal(ctx.stepStatus, 'failed:too-deep')
       assert.equal(logs.filter((l) => l.startsWith('explore too deep')).length, 1)
       ctx.stuck = undefined
