@@ -436,3 +436,16 @@ it('recovers a saved scaffold in a cluster beside a castle without touching carp
   cells.set(key(x, y, z), 'white_carpet')
   assert.equal(pending(), undefined)
 })
+
+it('castle litter defers the entire scaffold while another worker is aloft', () => {
+  const st = st3({ site: { x: 8, y: 65, z: -12 }, rot: 2, fleetProject: true })
+  const cells = new Map()
+  for (let y = 65; y < 79; y++) cells.set(key(18, y, 23), 'dirt')
+  const bot = worldBot(cells)
+  const litter = y => castle.isLitter(bot, {}, st, 18, y, 23, w, d)
+  assert.equal(litter(65), true)
+  bot.players.peer = { entity: { position: new Vec3(18.5, 79, 23.5) } }
+  for (let y = 65; y < 79; y++) assert.equal(litter(y), false)
+  bot.players.peer.entity.position.x++
+  assert.equal(litter(65), true)
+})

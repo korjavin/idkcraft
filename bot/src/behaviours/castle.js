@@ -44,6 +44,7 @@ const park = require('../castle-park') // dlpo: same-day park state (a leaf — 
 const { SCAFFOLD_LOW, CASTLEFETCH_RETRY_MS } = require('../budget') // oqul.11: was a deferred equip.js read
 const build = require('./build')
 const flat = require('./flat')
+const { playerAbove } = require('../cell-occupancy')
 const postLift = require('./castle-post-lift')
 const toolPrep = require('./toolprep')
 const cellRecovery = require('./castlerecovery')
@@ -2834,13 +2835,8 @@ function isLitter(bot, ctx, st, x, y, z, w, d) {
   // natural block (dirt, cobble, gravel...) clears. Owner furniture, leaves
   // and decor are neither, so they stay.
   if (n?.endsWith('_carpet') || ((SCAFFOLD_MATS.has(n) || NATURAL_SOLID.has(n)) && carpeted(bot, x, y, z))) return false
-  // Never cut an occupied temporary column out from under another
-  // worker, even when its bottom is in reach from the ground.
-  if (n === 'dirt' && st.fleetProject && blueprint.isLighthouse(st.blueprintVersion) &&
-      Object.values(bot.players || {}).some(player => {
-        const p = player?.entity?.position
-        return p && p.y > y && Math.abs(p.x - x - 0.5) < 0.85 && Math.abs(p.z - z - 0.5) < 0.85
-      })) return false
+  // The worker itself can ride down one block at a time (checked before digging).
+  if (n && !AIR.has(n) && playerAbove(bot, x, y, z, true)) return false
   const inside = y >= st.site.y && x >= st.site.x && x < st.site.x + w && z >= st.site.z && z < st.site.z + d
   if (inside && !pc && y >= st.site.y + 2 && isTreeBlock(n) && manualActive(st, Date.now()) &&
       !repairSupply.has(st) && !blueprint.isLighthouse(st.blueprintVersion)) {
@@ -2998,7 +2994,7 @@ function litterTargets(bot, ctx, st, now, wholePass = false) {
     let pending = c.pend && c.pendNext === c.next && now - c.pendAt >= 0 && now - c.pendAt < PEND_MS
       ? c.pend.filter((o) => {
         const n = nameAt(bot, o)
-        if (n?.endsWith('_carpet') || carpeted(bot, o.x, o.y, o.z)) return false
+        if (playerAbove(bot, o.x, o.y, o.z, true) || n?.endsWith('_carpet') || carpeted(bot, o.x, o.y, o.z)) return false
         return o.sweepName ? n === o.sweepName : n == null || !AIR.has(n)
       })
       : null
@@ -5846,14 +5842,16 @@ function digCell(bot, ctx, st, c, now, approved = null) {
             capSiteDeny(bot, guard, c, policy)) return null
         return cap.receipt
       }
-      const canDig = (st.fleetProject || post || tree) && (() => {
+      const sweeping = upkeepKind(st, c) === 'litter'
+      const canDig = (st.fleetProject || post || tree || sweeping) && (() => {
+        if (sweeping && playerAbove(bot, c.x, c.y, c.z, ride)) return false
         if ((post || tree) && (!activeFlight(bot, ctx, st, token) || ctx.castle !== st || stepGen(ctx) !== gen ||
             ctx.step !== 'castle' || !ctx.work || ctx.paused || (st.dimension && bot.game?.dimension !== st.dimension) ||
             nameAt(bot, c) !== name || (tree ? !treeSafe() : !moatPost(bot, st, c.x, c.y, c.z, name)))) return false
         if (!st.fleetProject) return true
         if (approved) return !!approvedReceipt() || (activeFlight(bot, ctx, st, token) && (digWhy(ctx, c, 'approved-rejected'), false))
         const no = (why) => { digWhy(ctx, c, why); return false }
-        if (upkeepKind(st, c) === 'litter' && carpeted(bot, c.x, c.y, c.z)) return no('carpeted')
+        if (sweeping && carpeted(bot, c.x, c.y, c.z)) return no('carpeted')
         if (!activeFlight(bot, ctx, st, token)) return false // superseded, not a blocker
         if (accessRecord.protects(bot, st, c, !!c.prep && c.prep !== 'fill')) return no('access-protects')
         if (nameAt(bot, c) !== name) return no('changed')

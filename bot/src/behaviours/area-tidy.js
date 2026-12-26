@@ -4,7 +4,7 @@ const Vec3 = require('vec3')
 const trees = require('./tidy-trees')
 const ground = require('./tidy-ground')
 const litter = require('../litter')
-const { cellOccupied, cellOccupiedByMob } = require('../cell-occupancy')
+const { playerAbove, cellOccupiedByMob } = require('../cell-occupancy')
 const flat = require('./flat')
 const { protectedFloor } = require('../flat-surfaces')
 const { structureOwner, isOwnPlaced } = require('./util')
@@ -41,7 +41,7 @@ function pillar(bot, ctx, top, area, base) {
         protectedFloor(bot, ctx, p) || isOwnPlaced(ctx, b) || litter.planned(ctx, p, b.name) ||
         flat.structureNear(bot, p.x, p.y, p.z) || flat.shaveDenied(bot, ctx, b, true) ||
         b.diggable === false || b.isWaterlogged || String(b.getProperties?.()?.waterlogged) === 'true' ||
-        cellOccupied(bot, p.x, p.y + 1, p.z) || cellOccupiedByMob(bot, p.x, p.y + 1, p.z)) break
+        playerAbove(bot, p.x, p.y, p.z) || cellOccupiedByMob(bot, p.x, p.y + 1, p.z)) break
     column.push({ pos: p, name: b.name, kind: 'pillar' })
     peeling.add(String(p))
   }
@@ -74,7 +74,7 @@ function levelPad(bot, p) {
 function removable(bot, ctx, p, b) {
   return b && b.diggable !== false && !b.isWaterlogged && !protectedFloor(bot, ctx, p) &&
     !litter.planned(ctx, p, b.name) && !structureOwner(ctx, p, b.name, b.getProperties?.()) &&
-    !flat.shaveDenied(bot, ctx, b, true) && !cellOccupied(bot, p.x, p.y + 1, p.z) &&
+    !flat.shaveDenied(bot, ctx, b, true) && !playerAbove(bot, p.x, p.y, p.z) &&
     !cellOccupiedByMob(bot, p.x, p.y + 1, p.z)
 }
 
@@ -191,7 +191,7 @@ function safe(bot, ctx, t, area, peeling) {
   const b = bot.blockAt(p)
   if (b?.name !== name || b.diggable === false || litter.planned(ctx, p, name) ||
       flat.structureNear(bot, p.x, p.y, p.z) || flat.shaveDenied(bot, ctx, b, kind === 'support') ||
-      structureOwner(ctx, p, name, b.getProperties?.()) || cellOccupied(bot, p.x, p.y + 1, p.z) ||
+      structureOwner(ctx, p, name, b.getProperties?.()) || playerAbove(bot, p.x, p.y, p.z) ||
       cellOccupiedByMob(bot, p.x, p.y + 1, p.z)) return false
   if (kind === 'support') return !protectedFloor(bot, ctx, p) && trees.receipt(ctx, p, name, area.dimension) && free(bot, p, name, peeling)
   if (isOwnPlaced(ctx, b)) return false

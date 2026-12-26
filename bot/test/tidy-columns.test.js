@@ -92,3 +92,17 @@ test('leave roofs, signs, fitted posts, platforms, players, protected cells and 
   for (let x = 1; x <= 9; x++) put(x, 92, 33)
   assert.equal(scan().targets.length, 0)
 })
+
+test('a player high over the shaft blocks both new and already queued grounds cuts', () => {
+  const { bot, ctx, put, scan } = world()
+  for (let y = 65; y <= 72; y++) put(18, y, 23)
+  const { targets, area, safe } = scan()
+  assert.equal(targets.length, 8)
+  const available = () => safe(bot, ctx, targets[0], area)
+  assert.equal(available(), true)
+  bot.players = { peer: { entity: { position: new Vec3(19.1, 79, 23.5) } } }
+  assert.equal(available(), false)
+  assert.equal(scan().targets.length, 0)
+  bot.players.peer.entity.position.x++
+  assert.equal(available(), true)
+})
