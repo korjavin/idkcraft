@@ -449,13 +449,14 @@ for (const mode of ['depart', 'near', 'hurt', 'weak']) {
   })
 }
 
-for (const mode of ['approach', 'construction', 'upkeep', 'near', 'hurt', 'weak', 'dusk']) {
-  test('daytime pasture trip over cave endermen ' + mode, async t => {
+for (const step of ['farmbuild', 'carpet']) for (const mode of ['approach', 'construction', 'upkeep', 'near', 'hurt', 'weak', 'dusk']) {
+  if (step === 'carpet' && ['construction', 'upkeep'].includes(mode)) continue
+  test('daytime ' + step + ' trip over cave endermen ' + mode, async t => {
     const { bot, ctx } = fixture(t)
     ctx.work = true
-    ctx.step = 'farmbuild'
+    ctx.step = step
     const site = { x: 14, y: 64, z: 12 }
-    ctx.farmBuild = { ordered: true, pasture: true, built: mode === 'upkeep', site }
+    if (step === 'farmbuild') ctx.farmBuild = { ordered: true, pasture: true, built: mode === 'upkeep', site }
     if (mode === 'construction') site.prep = []
     bot.entities.a = { name: 'enderman', position: new Vec3(10, 58, 6) }
     bot.entities.b = { name: 'enderman', position: new Vec3(10, 57, 6) }
@@ -468,6 +469,6 @@ for (const mode of ['approach', 'construction', 'upkeep', 'near', 'hurt', 'weak'
     if (mode === 'weak') bot.health = 12
     if (mode === 'dusk') bot.time.timeOfDay = 11000
     const action = (await goal.decide(bot, ctx)).action
-    assert.equal(action, ['approach', 'construction', 'upkeep'].includes(mode) ? 'farmbuild' : 'gohome')
+    assert.equal(action, ['approach', 'construction', 'upkeep'].includes(mode) ? step : 'gohome')
   })
 }
