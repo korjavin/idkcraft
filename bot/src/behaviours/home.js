@@ -1017,6 +1017,7 @@ function headGap(bp, head) {
   return Math.hypot(dx, bp.y - head.y, dz)
 }
 const SLEEP_STALL_TICKS = 30
+const FIELD_DUSK_RETRY_TICKS = 4
 const SLEEP_RETRY_TICKS = 30 // transient backoff: covers dusk (~27 ticks), re-tries mobs nightly
 const SLEEP_REFUSAL_TRIES = 3 // g0z.43: silent server refusals retry this often, then give up tonight
 // Night bed (rw4.20): a carried bed with bedroom A empty is laid before the
@@ -1685,10 +1686,11 @@ function sleepInBed(bot, ctx, home, st, bed, head, open, chatLine) {
       // (bedroom B stays the owner's): the second bot holds inside awake
       // and takes the bed if it frees, never gives up the night.
       // Erig round 5: an early-night refusal holds silently (no chat, no
-      // refusal budget) and retries on the ~30 s cooldown until the server
+      // refusal budget). Retry sooner in the open before hostiles arrive.
+      // Indoors keep the ~30 s cooldown until the server
       // accepts or dawn breaks the stay. Checked before the branches below
       // so a night-gated server silence never spends the dead-bed budget.
-      if (earlyNightRefusal(msg, st)) st.sleepCooldown = SLEEP_RETRY_TICKS
+      if (earlyNightRefusal(msg, st)) st.sleepCooldown = st.fieldBed ? FIELD_DUSK_RETRY_TICKS : SLEEP_RETRY_TICKS
       else if (/monsters nearby|not night|occupied/i.test(msg)) st.sleepCooldown = SLEEP_RETRY_TICKS
       else if (/not sleeping/i.test(msg)) {
         boxNow = []
