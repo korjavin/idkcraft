@@ -936,6 +936,7 @@ function personalSites(bot, strict = false) {
   const dir = path.dirname(fileFor(process.env, bot.username))
   const world = worldKey(bot)
   const homes = [], castles = [], farms = []
+  const roster = fleet.roster()
   for (const n of fs.readdirSync(dir).filter(n => !n.startsWith('.') && n.endsWith('.json'))) {
     let doc
     try { doc = readDoc(path.join(dir, n)) } catch (err) {
@@ -956,7 +957,15 @@ function personalSites(bot, strict = false) {
     const shelf = castleOf(doc.castleShelf) // h0lo.74
     if (shelf) castles.push(shelf)
     if (strict && doc.homes && !Array.isArray(doc.homes)) throw new Error('unreadable home estates')
+    // Retired swarm helpers left unstarted hut reservations in shared
+    // memory. Only the fleet site survey can release those reservations.
+    // The terrain check still rejects actual structures. Keep strict
+    // estate reads (quarrying and shaft exits) and disk records intact.
+    const owner = n.slice(0, -5)
+    const retired = !strict && roster.includes(bot.username) && !roster.includes(owner) &&
+      !(Number(process.env.BOT_SWARM_N) > 1) && /^IdkSwarm(?:[1-9]|[12]\d|3[0-2])$/.test(owner)
     for (const h of (Array.isArray(doc.homes) ? doc.homes : [])) {
+      if (retired && h?.built === false && h.kind !== 'castle' && !h.ownerRequestedBuild && !h.ownerBuildRetryAt) continue
       if (homeOf(h)) homes.push(h)
       else if (strict) throw new Error('unreadable home estate')
     }

@@ -780,3 +780,27 @@ it('farm orders and same-site repairs survive restart, unordered partial builds 
     assert.equal(farm.feasible({ time: 'day' }, bot, ctx), allowed)
   }
 })
+
+it('fleet castle search ignores only abandoned swarm hut reservations and preserves the estate on disk', t => {
+  const bot = botAt(SPAWN_A)
+  const previous = { BOT_FLEET: process.env.BOT_FLEET, BOT_SWARM_N: process.env.BOT_SWARM_N }
+  t.after(() => {
+    for (const [k, v] of Object.entries(previous)) {
+      if (v === undefined) delete process.env[k]
+      else process.env[k] = v
+    }
+  })
+  process.env.BOT_FLEET = 'MemBot,Peer'
+  delete process.env.BOT_SWARM_N
+  const path1 = path.join(dir, 'IdkSwarm1.json')
+  assert.ok(memory.save(bot, { home: homeAt(157, 65, 67) }, path1))
+  const doc = JSON.parse(fs.readFileSync(path1))
+  doc.homes = [homeAt(157, 65, 67), { ...homeAt(12, 64, 10), built: true },
+    { ...homeAt(24, 64, 10), ownerRequestedBuild: true }]
+  fs.writeFileSync(path1, JSON.stringify(doc))
+  assert.deepEqual(memory.personalSites(bot).homes.map(h => h.site.x), [12, 24])
+  assert.equal(memory.personalSites(bot, true).homes.length, 3)
+  assert.deepEqual(JSON.parse(fs.readFileSync(path1)), doc)
+  process.env.BOT_FLEET += ',IdkSwarm1'
+  assert.equal(memory.personalSites(bot).homes.length, 3)
+})
