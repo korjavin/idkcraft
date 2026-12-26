@@ -450,7 +450,7 @@ function blueprintOf(version) {
 // siteDimensions/absPlan caller carry it unchanged. A castle without it
 // (every v1/v2/v3 castle) reads scale 1 and its frozen plan.
 const SCALE_BASE = 1000
-const MAX_SCALE_PCT = 100
+const MAX_SCALE_PCT = 200
 function scaledVersion(version, pct) {
   return pct > 0 ? pct * SCALE_BASE + version : version
 }

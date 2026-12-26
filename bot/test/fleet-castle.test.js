@@ -147,8 +147,8 @@ test('forget, move and repeated +80% orders keep a later viewer scanning until f
   for (const c of members) {
     c.bot.entity.position = moved.offset(2, 0, 2)
     delete c.bot.players[owner].entity
-    c.say('build castle 200')
-    assert.match(c.bot.chats.at(-1), /0\.\.100/)
+    c.say('build castle 201')
+    assert.match(c.bot.chats.at(-1), /0\.\.200/)
     assert.ok(!c.ctx.pendingSearch)
     c.say(command)
   }
@@ -3196,7 +3196,7 @@ test('adoption respects owner and address, visibility, scale and search guards',
   gateFixture(a, blueprint.BLUEPRINT_VERSION)
   a.say('castle adopt', 'Visitor')
   a.say(names[1] + ': castle adopt')
-  a.say('castle adopt 101')
+  a.say('castle adopt 201')
   a.say('castle adopt -1')
   const speaker = a.bot.players[owner].entity
   delete a.bot.players[owner].entity

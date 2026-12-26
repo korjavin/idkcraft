@@ -87,11 +87,12 @@ describe('castle scale: geometry', () => {
     assert.equal(bp.nightR(3), bp.NIGHT_BAND)
   })
 
-  for (const [n, f] of [[2, 1.02], [50, 1.5], [100, 2]]) {
+  for (const [n, f] of [[2, 1.02], [50, 1.5], [100, 2], [101, 2.01], [150, 2.5], [200, 3]]) {
     it(`build castle ${n}: every dimension x${f}, every floor walkable`, () => {
       const { bot, st } = order(`build castle ${n}`)
       assert.ok(st, bot.chats.join('|'))
       const s = bp.blueprintOf(st.blueprintVersion)
+      assert.equal(st.blueprintVersion, bp.scaledVersion(bp.BLUEPRINT_VERSION, n))
       assert.equal(s.version, st.blueprintVersion)
       assert.deepEqual([s.W, s.D], [Math.round(31 * f), Math.round(27 * f)])
       const [bx, by, bz] = box(s.PLAN)
@@ -112,14 +113,14 @@ describe('castle scale: geometry', () => {
     })
   }
 
-  it('every N in 1..100 builds a walkable plan', () => {
-    for (let n = 1; n <= 100; n++) passability(bp.blueprintOf(bp.scaledVersion(3, n)))
+  it('every supported growth percentage builds a walkable plan', () => {
+    for (let n = 1; n <= bp.MAX_SCALE_PCT; n++) passability(bp.blueprintOf(bp.scaledVersion(3, n)))
   })
 
-  it('over 100 percent is refused', () => {
-    const { bot, st } = order('build castle 101')
+  it('over 200 percent is refused', () => {
+    const { bot, st } = order('build castle 201')
     assert.equal(st, undefined)
-    assert.match(bot.chats.pop(), /castle scale is 0\.\.100/)
+    assert.match(bot.chats.pop(), /castle scale is 0\.\.200/)
   })
 })
 
@@ -212,7 +213,7 @@ describe('castle scale: storage compatibility', () => {
   const v = bp.scaledVersion(3, 100)
 
   it('memory save/restore keeps the scaled version and a plain one', () => {
-    for (const ver of [3, v, 2]) {
+    for (const ver of [3, v, bp.scaledVersion(3, 200), 2]) {
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'castle-scale-'))
       const file = path.join(dir, 'IdkBot.json')
       const bot = makeBot()
