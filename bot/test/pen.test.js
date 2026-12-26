@@ -611,3 +611,100 @@ it('retries a displaced field walk after the minute timer expires before the tri
   now += 61000
   assert.equal(walk(), 'stuck')
 })
+
+describe('Baritone farm flock', () => {
+  const prior = process.env.BOT_BODY
+  beforeEach(() => { process.env.BOT_BODY = 'baritone' })
+  afterEach(() => {
+    if (prior === undefined) delete process.env.BOT_BODY
+    else process.env.BOT_BODY = prior
+  })
+  const setup = (inv, size) => {
+    const bot = mk({ items: inv })
+    bot.food = 20
+    const fb = { site: SITE, built: true }
+    const ctx = { farmBuild: fb, step: 'farmbuild' }
+    for (let id = 1; id <= size; id++) animal(bot, id, 'sheep', 10.5 + id % 2, 1.5)
+    return { bot, fb, ctx }
+  }
+  it('prefers a sheep founder to a closer cow, even with four mixed residents', async () => {
+    const { bot, fb, ctx } = setup([['wheat', 1]], 1)
+    for (let i = 2; i < 5; i++) animal(bot, i, 'pig', 11.5, 2.5)
+    animal(bot, 5, 'cow', 12.5, -2.5)
+    const sheep = animal(bot, 6, 'sheep', 20.5, -10.5)
+    assert.equal(farmbuild.flockReady(bot, ctx), true)
+    await run(bot, ctx, fb, 100, () => follow(bot, sheep, 'wheat'))
+    assert.equal(pen.census(bot, fb).by.sheep, 2)
+    assert.equal(bot.gateOpen(), false)
+  })
+
+  it('draws wheat for three pairs before feeding each sheep once', async t => {
+    const inv = [['wheat', 1]]
+    const { bot, ctx, fb } = setup(inv, 6)
+    const fed = []
+    const calls = []
+    t.mock.method(require('../src/behaviours/acquire'), 'fromChest', (_, __, names, n) => {
+      calls.push([names, n])
+      inv[0][1] = n
+      return 'running'
+    })
+    bot.activateEntity = async e => { fed.push(e.id); inv[0][1]-- }
+    assert.equal(require('../src/behaviours/farm').feedReady(bot, ctx), null)
+    const logs = await run(bot, ctx, fb, 60)
+    assert.deepEqual(calls, [[['wheat'], 6]])
+    assert.deepEqual(fed.sort(), [1, 2, 3, 4, 5, 6])
+    assert.ok(logs.some(l => l.includes('pen breed species=sheep fed=6 in=6')))
+    assert.equal(fb.pen.breedAt.sheep > now, true)
+    assert.equal(bot.gateOpen(), false)
+  })
+
+  it('only one more pair at nineteen residents, none after the newborn appears', async () => {
+    const inv = [['wheat', 32], ['shears', 1]]
+    const { bot, fb, ctx } = setup(inv, 19)
+    bot.activateEntity = async () => { inv[0][1]-- }
+    await run(bot, ctx, fb, 40)
+    assert.equal(inv[0][1], 30)
+    animal(bot, 20, 'sheep', 10.5, 1.5)
+    now += pen.BREED_COOLDOWN_MS + 1000
+    fb.pen.shearAt = now + 10000
+    assert.equal(farmbuild.flockReady(bot, ctx), false)
+    assert.equal(pen.ready(bot, fb), false)
+  })
+
+  it('uses chest shears, collects delayed wool and counts no-effect attempts only once', async t => {
+    const inv = [['white_wool', 1]]
+    const { bot, fb, ctx } = setup(inv, 3)
+    const seen = []
+    fb.pen = { breedAt: { sheep: now + 60000 } }
+    t.mock.method(require('../src/behaviours/acquire'), 'fromChest', (_, __, names) => {
+      assert.deepEqual(names, ['shears'])
+      inv.push(['shears', 1])
+      return 'running'
+    })
+    let drop = false
+    bot.activateEntity = async e => {
+      assert.equal(bot.heldItem.name, 'shears')
+      seen.push(e.id)
+      if (e.id !== 2) drop = true
+    }
+    const logs = await run(bot, ctx, fb, 50, () => {
+      if (fb.pen.breed && fb.pen.breed.phase !== 'exit') bot.setGate(true)
+      if (drop && bot.entity.position.distanceTo(fb.pen.breed.pending.pos.offset(0.5, 0, 0.5)) < 0.9) { inv[0][1] += 2; drop = false }
+    })
+    assert.deepEqual(seen.sort(), [1, 2, 3])
+    assert.equal(bot.gateOpen(), false)
+    assert.equal(farmbuild.flockReady(bot, ctx), false)
+    assert.ok(logs.some(l => l.includes('pen shear attempted=3 wool=4')), logs.join('\n'))
+  })
+
+  it('backs off missing shears without swinging at the animal', t => {
+    const { bot, fb, ctx } = setup([], 1)
+    const tries = []
+    t.mock.method(require('../src/behaviours/acquire'), 'fromChest', (_, __, [name]) => { tries.push(name); return 'none' })
+    bot.attack = () => assert.fail('must never strike a sheep')
+    assert.equal(farmbuild.flockReady(bot, ctx), true)
+    quiet(() => pen.tick(bot, ctx, fb))
+    assert.deepEqual(tries, ['shears', 'iron_ingot'])
+    assert.equal(farmbuild.flockReady(bot, ctx), false)
+  })
+})

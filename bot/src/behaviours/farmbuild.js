@@ -822,6 +822,7 @@ function progressDone(bot, ctx) {
 module.exports = run
 module.exports.run = run
 module.exports.feasible = feasible
+module.exports.flockReady = (bot, ctx) => pen.flockReady(bot, ctx?.farmBuild)
 module.exports.woodShort = woodShort
 module.exports.progressDone = progressDone
 module.exports.viewOf = viewOf

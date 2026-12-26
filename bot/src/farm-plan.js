@@ -114,4 +114,10 @@ function standable(bot, st) {
   return !!(below && below.boundingBox === 'block' && free(feet) && free(head))
 }
 
-module.exports = { PLAN, W, D, DOOR, GATE, FIELD_GATE, WATER, BARN, PEN, FIELD, inField, protects, inFieldAt, fieldStance, standable }
+function inPen(fb, pos) {
+  if (!pos) return false
+  const dx = Math.floor(pos.x) - fb.site.x, dy = Math.floor(pos.y) - fb.site.y, dz = Math.floor(pos.z) - fb.site.z
+  return dx > PEN.x0 && dx < PEN.x1 && dz > PEN.z0 && dz < PEN.z1 && dy >= -1 && dy <= 2
+}
+
+module.exports = { inPen, PLAN, W, D, DOOR, GATE, FIELD_GATE, WATER, BARN, PEN, FIELD, inField, protects, inFieldAt, fieldStance, standable }

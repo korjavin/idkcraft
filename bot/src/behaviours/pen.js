@@ -13,8 +13,8 @@
 
 const Vec3 = require('vec3')
 const { goals } = require('mineflayer-pathfinder')
-const { PEN, GATE, PLAN } = require('../farm-plan')
-const { stepDone, chatStep } = require('../step')
+const { PEN, GATE, PLAN, inPen: inside } = require('../farm-plan')
+const { stepDone, chatStep, resetIdleRun } = require('../step')
 const { doorOpen, clearGoal } = require('./util')
 const doors = require('../doors')
 const { STRUCK_TTL_MS, feedSettled } = require('./farm')
@@ -59,12 +59,6 @@ const standPos = (fb) => at(fb, GATE.dx, PEN.z1 - 1) // interior cell farthest f
 const gateKey = (fb) => { const g = gatePos(fb); return `${g.x},${g.y},${g.z}` }
 const blockAt = (bot, p) => { try { return bot.blockAt(p) } catch (_) { return null } }
 
-function inside(fb, pos) {
-  if (!pos) return false
-  const dx = Math.floor(pos.x) - fb.site.x, dy = Math.floor(pos.y) - fb.site.y, dz = Math.floor(pos.z) - fb.site.z
-  return dx > PEN.x0 && dx < PEN.x1 && dz > PEN.z0 && dz < PEN.z1 && dy >= -1 && dy <= 2
-}
-
 // Table animals in the pen interior, or null while a pen corner is unread
 // (an unloaded pen never reads as empty, h0lo.57).
 function census(bot, fb) {
@@ -90,6 +84,7 @@ function pick(bot, fb, now) {
   for (const e of Object.values(bot.entities || {})) {
     if (!e || !e.position || e.isValid === false || !FOODS[e.name] || inside(fb, e.position)) continue
     if (p && p.struck && p.struck[e.id] > now) continue
+    if (process.env.BOT_BODY === 'baritone' && e.name === 'sheep') continue
     const d = Math.hypot(e.position.x - g.x - 0.5, e.position.z - g.z - 0.5)
     if (d > LURE_RADIUS || d >= bestD) continue
     const food = foodFor(bot, e.name)
@@ -107,12 +102,12 @@ function ready(bot, fb) {
   if (!fb || !fb.site) return false
   try {
     const p = fb.pen
-    if (p && (p.ep || p.shut || p.breed || p.breedShut)) return true
+    if (p && (p.ep || p.shut || p.breed || p.breedShut || p.supply)) return true
     const now = Date.now()
     if (gateOpen(bot, fb) && now >= ((p && p.shutRetryAt) || 0)) return true
     const c = census(bot, fb)
     if (!c || !enclosed(bot, fb)) return false
-    return (c.in < PEN_LURE_TARGET && (!!pick(bot, fb, now) || (countOf(bot, 'lead') > 0 && !!leadPick(bot, fb, now)))) ||
+    return !!flockPlan(bot, fb, c, now) || (c.in < PEN_LURE_TARGET && (!!pick(bot, fb, now) || (countOf(bot, 'lead') > 0 && !!leadPick(bot, fb, now)))) ||
       !!breedPick(bot, fb, c, now)
   } catch (_) { return false }
 }
@@ -301,9 +296,19 @@ function episode(bot, ctx, fb, p, now) {
     ep.waitAt = null
     if (++ep.returns >= LURE_RETURNS) { finish(bot, ctx, fb, p, 'slow'); return true }
     ep.phase = 'approach'
+    ep.aligned = false
+    ep.alignAt = null
     return true
   }
   ep.waitAt = null
+  // The sheep follows wheat in a straight line. Bring it to the mouth
+  // of the gate before crossing so it doesn't run into the side fence.
+  if (ep.name === 'sheep' && process.env.BOT_BODY === 'baritone' && !ep.aligned && !inside(fb, t.position)) {
+    const w = walk(bot, fb, 'pen-line-up', outsidePos(fb), OUT_RANGE, 0)
+    if (w === true) return true
+    if (!w && far > 3 && now - (ep.alignAt ||= now) < LURE_WAIT_MS) return true
+    ep.aligned = true
+  }
   if (walk(bot, fb, 'pen-lead', stand, 1, 0) === 'stuck') finish(bot, ctx, fb, p, 'no-path')
   return true
 }
@@ -326,6 +331,7 @@ function breedPick(bot, fb, c, now) {
   if (!c || c.in >= PEN_CAP) return null
   const at = (fb.pen && fb.pen.breedAt) || {}
   for (const [name, n] of Object.entries(c.by)) {
+    if (name === 'sheep' && process.env.BOT_BODY === 'baritone') continue
     if (n < 2 || now < (at[name] || 0)) continue
     // a food variant with two in the pack; cropTick's bread comes first for wheat (no new reserve system)
     const food = [...new Set(items(bot).map((i) => i && i.name))].find((f) => f && countOf(bot, f) >= 2 &&
@@ -362,6 +368,14 @@ function fenceStand(bot, fb, pos) {
 
 function breedEnd(bot, ctx, fb, p, why) {
   const b = p.breed
+  if (b.shear) {
+    p.shearAt = Date.now() + 180000
+    console.log(`pen shear attempted=${b.fed.length} wool=${Math.max(0, woolCount(bot) - b.before)} why=${why || 'complete'}`)
+    fb.walkKey = null
+    clearGoal(bot, ctx)
+    b.phase = 'exit'
+    return true
+  }
   if (!p.breedAt) p.breedAt = {}
   p.breedAt[b.name] = Date.now() + BREED_COOLDOWN_MS
   if (b.fed.length) {
@@ -396,12 +410,13 @@ function breedStep(bot, ctx, fb, p, now) {
     p.breedShut = true // step done once the gate reads shut
     return true
   }
+  if (b.shear) return shearStep(bot, ctx, fb, p, now)
   if (b.pending) {
     const r = feedSettled(bot, b.pending)
     if (r === 'wait') return true
     const id = b.pending.id
     b.pending = null
-    if (r === 'consumed') { b.fed.push(id); b.waitAt = now } else {
+    if (r === 'consumed') { b.fed.push(id); b.waitAt = now; resetIdleRun(ctx) } else {
       b.struck.push(id)
       b.misses++
       // a late inventory update must not confirm the next animal: quiet window before the next use
@@ -420,7 +435,8 @@ function breedStep(bot, ctx, fb, p, now) {
     } else if (now < l.until) return true
     else b.late = null
   }
-  if (b.fed.length >= 2) return breedEnd(bot, ctx, fb, p)
+  if (b.fed.length >= (b.limit || 2) ||
+      (b.limit && b.fed.length % 2 === 0 && census(bot, fb)?.in >= FLOCK_CAP)) return breedEnd(bot, ctx, fb, p)
   if (countOf(bot, b.food) < 1) return breedEnd(bot, ctx, fb, p, 'no-food')
   if (now - b.start > BREED_MAX_MS) return breedEnd(bot, ctx, fb, p, 'stuck')
   if (b.via === 'fence' && (b.misses >= 2 || now - b.waitAt > BREED_WAIT_MS)) {
@@ -465,6 +481,7 @@ function breedFetch(bot, ctx, fb, p, c, now) {
   const at = p.breedAt || {}
   let asked = false
   for (const [name, n] of Object.entries(c.by)) {
+    if (name === 'sheep' && process.env.BOT_BODY === 'baritone') continue
     if (n < 2 || now < (at[name] || 0)) continue
     asked = true
     // two of ONE variant per pair (a carrot + a potato feeds no pair)
@@ -472,6 +489,102 @@ function breedFetch(bot, ctx, fb, p, c, now) {
   }
   if (asked) p.breedChestAt = now + CHEST_RETRY_MS
   return false
+}
+
+// A 7x7 pasture can sustain a working flock alongside the original mixed
+// herd. Stop before one wheat holder can draw 24 animals onto one block.
+const FLOCK_CAP = 20
+const woolCount = bot => items(bot).reduce((n, i) => n + (i.name.endsWith('_wool') ? i.count : 0), 0)
+
+function flockReady(bot, fb) {
+  if (process.env.BOT_BODY !== 'baritone' || !fb?.built || !fb.site) return false
+  const p = fb.pen
+  if (p?.ep?.name === 'sheep' || p?.breed?.name === 'sheep' || p?.breedShut || p?.supply || p?.done?.name === 'sheep') return true
+  const c = census(bot, fb)
+  return !!(c && enclosed(bot, fb) && flockPlan(bot, fb, c, Date.now()))
+}
+
+function flockPlan(bot, fb, c, now) {
+  if (process.env.BOT_BODY !== 'baritone' || !fb.built || !bot.entity?.position) return null
+  const p = fb.pen || {}
+  const g = gatePos(fb)
+  // Let the first crew member at the pen handle it. Others can harvest.
+  const roster = require('../fleet-castle').roster()
+  const index = roster.indexOf(bot.username)
+  if (index > 0 && roster.slice(0, index).some(n => bot.players?.[n]?.entity?.position?.distanceTo(g) <= 16)) return null
+  const sheep = c.by.sheep || 0
+  const wheat = countOf(bot, 'wheat')
+  if (sheep < 2 && c.in < FLOCK_CAP) {
+    const target = Object.values(bot.entities || {}).filter(e => e?.name === 'sheep' && e.isValid !== false &&
+      e.position && !inside(fb, e.position) && !(p.struck?.[e.id] > now) && e.position.distanceTo(g) <= LURE_RADIUS)
+      .sort((a, b) => a.position.distanceTo(g) - b.position.distanceTo(g))[0]
+    if (target && wheat) return { e: target, food: 'wheat' }
+    if (target && !(p.wheatAt > now)) return { need: 'wheat', count: 4 }
+  }
+  if (sheep >= 2 && c.in < FLOCK_CAP && !(p.breedAt?.sheep > now) &&
+      (bot.food >= 14 || countOf(bot, 'bread') >= BREAD_KEEP)) {
+    const count = 2 * Math.min(Math.floor(sheep / 2), FLOCK_CAP - c.in)
+    if (wheat < count && !(p.wheatAt > now)) return { need: 'wheat', count }
+    if (wheat >= 2) return { name: 'sheep', food: 'wheat', limit: Math.min(count, 2 * Math.floor(wheat / 2)) }
+  }
+  if (!sheep || p.shearAt > now || bot.inventory.emptySlotCount?.() === 0) return null
+  return countOf(bot, 'shears') ? { shear: true } : { need: 'shears', count: 1 }
+}
+
+// Keep the original pen while walking to storage outside animal tracking
+// range. Use the existing nearest chest search, never start an iron mine.
+function supply(bot, ctx, fb, p, now) {
+  const s = p.supply
+  const from = (name, count) => require('./acquire').fromChest(bot, ctx, [name], count,
+    { construction: true, radius: 128, anchor: gatePos(fb) }) === 'running'
+  if (!s.returning && now - s.start < BREED_MAX_MS && countOf(bot, s.need) < s.count) {
+    if (from(s.need, s.count)) return true
+    if (s.need === 'shears') {
+      if (from('iron_ingot', 2)) return true
+      if (countOf(bot, 'iron_ingot') >= 2 && require('./craftany')(bot, ctx, 'shears', 1) === 'running') return true
+    }
+  }
+  if (!s.returning && countOf(bot, s.need) < s.count) {
+    p[s.need === 'wheat' ? 'wheatAt' : 'shearAt'] = now + CHEST_RETRY_MS
+  }
+  s.returning = true
+  if (now - s.start < BREED_MAX_MS && walk(bot, fb, 'pen-return', outsidePos(fb), 12) === true) return true
+  p.supply = null
+  return true
+}
+
+// Baritone has no sheared/baby metadata. Use each entity once per round,
+// stay by the drop to pick it up, and count only wool actually received.
+function shearStep(bot, ctx, fb, p, now) {
+  const b = p.breed
+  if (b.pending) {
+    const a = b.pending
+    if (woolCount(bot) <= a.before && now - a.at < 4000) {
+      if (a.done && !a.error) walk(bot, fb, 'pen-wool', a.pos, 0.9, 0)
+      return true
+    }
+    if (woolCount(bot) > a.before) resetIdleRun(ctx)
+    fb.walkKey = null
+    b.pending = null
+  }
+  if (now - b.start > BREED_MAX_MS || !countOf(bot, 'shears') || bot.inventory.emptySlotCount?.() === 0) {
+    return breedEnd(bot, ctx, fb, p, 'stop')
+  }
+  const t = breedTargets(bot, fb, b)[0]
+  if (!t) return breedEnd(bot, ctx, fb, p)
+  hold(bot, 'shears')
+  const me = bot.entity.position
+  if (!inside(fb, me) || me.distanceTo(t.position) > FEED_REACH) {
+    const w = walk(bot, fb, `pen-shear-${t.id}-${t.position.floored()}`, t.position.floored(), 0.9, 0)
+    if (w === 'stuck') return breedEnd(bot, ctx, fb, p, 'stuck')
+    if (w) return true
+  }
+  if (bot.heldItem?.name !== 'shears') return true
+  clearGoal(bot, ctx)
+  b.fed.push(t.id)
+  b.pending = { before: woolCount(bot), at: now, pos: t.position.floored() }
+  use(bot, t, b.pending)
+  return true
 }
 
 // --- lead fallback (qphv.10): an animal food cannot bring in (lure-struck, or
@@ -627,6 +740,7 @@ function leadStep(bot, ctx, fb, p, now) {
 // One pen tick. True while pen work holds the body (the crop cycle waits).
 function tick(bot, ctx, fb) {
   if (!fb || !fb.site) return false
+  if (ctx.farm?.replantUntil > Date.now() && (ctx.farm.replant || ctx.farm.pendingPlant?.replant || ctx.farm.busy)) return false
   const p = fb.pen || (fb.pen = {})
   const now = Date.now()
   if (p.ep) return episode(bot, ctx, fb, p, now)
@@ -647,13 +761,24 @@ function tick(bot, ctx, fb) {
     return true
   }
   if (p.breedShut) { p.breedShut = false; stepDone(ctx); return true }
+  if (p.supply) return supply(bot, ctx, fb, p, now)
   const c = censusLog(bot, fb, p, now)
   if (!c || !enclosed(bot, fb)) return false
-  const got = c.in < PEN_LURE_TARGET ? pick(bot, fb, now) : null
+  const task = flockPlan(bot, fb, c, now)
+  if (task?.need) {
+    p.supply = { ...task, start: now }
+    return supply(bot, ctx, fb, p, now)
+  }
+  if (task?.shear) {
+    p.breed = { name: 'sheep', via: 'inside', start: now, fed: [], struck: [], shear: true, before: woolCount(bot) }
+    doors.holdGate(gateKey(fb), BREED_MAX_MS + 60000)
+    return breedStep(bot, ctx, fb, p, now)
+  }
+  const got = task?.e ? task : !task && c.in < PEN_LURE_TARGET ? pick(bot, fb, now) : null
   if (!got) {
-    const bp = breedPick(bot, fb, c, now)
+    const bp = task?.limit ? task : breedPick(bot, fb, c, now)
     if (bp) {
-      p.breed = { name: bp.name, food: bp.food, start: now, via: 'fence', fed: [], struck: [], misses: 0, waitAt: now, stand: null, pending: null }
+      p.breed = { limit: bp.limit, name: bp.name, food: bp.food, start: now, via: 'fence', fed: [], struck: [], misses: 0, waitAt: now, stand: null, pending: null }
       console.log(`pen breed start species=${bp.name} food=${bp.food}`)
       return breedStep(bot, ctx, fb, p, now)
     }
@@ -683,4 +808,4 @@ function tick(bot, ctx, fb) {
   return episode(bot, ctx, fb, p, now)
 }
 
-module.exports = { tick, ready, walk, census, shutStep, foodFor, FOODS, LURE_RADIUS, PEN_LURE_TARGET, LURE_MAX_MS, LURE_WAIT_MS, PEN_CAP, BREAD_KEEP, BREED_COOLDOWN_MS, BREED_MAX_MS }
+module.exports = { tick, ready, flockReady, walk, census, shutStep, foodFor, FOODS, LURE_RADIUS, PEN_LURE_TARGET, LURE_MAX_MS, LURE_WAIT_MS, PEN_CAP, BREAD_KEEP, BREED_COOLDOWN_MS, BREED_MAX_MS }
