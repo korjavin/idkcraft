@@ -45,6 +45,12 @@ function drop(ctx, e, why) {
 // underfoot; else the nearest due column.
 // Elevated movement belongs to the lighthouse sweep. Ordinary ledger
 // cleanup must not send another body up the spiral or tower onto a pillar.
+function highAutonomousWalk(bot, ctx, e) {
+  const c = ctx.castle
+  return process.env.BOT_BODY === 'baritone' && c?.fleetProject && c.phase === 'complete' &&
+    e.y > c.site?.y + REACH && e.y - bot.entity.position.y >= 16 && !orderOwnsStep(ctx, 'tidy')
+}
+
 function deferTowerWalk(bot, ctx, e) {
   if (process.env.BOT_BODY !== 'baritone') return false
   // Access receipts can outlive the tower in active castle memory.
@@ -60,7 +66,10 @@ function deferTowerWalk(bot, ctx, e) {
   // Leave the receipt available when the worker returns to grade.
   const below = c?.fleetProject && c.phase === 'complete' && bot.entity.position.y < c.site?.y - REACH &&
     e.y >= c.site.y && !orderOwnsStep(ctx, 'tidy')
-  if (!deep && !below && e.reason !== 'lighthouse-access' && !castle.anyCastle(ctx, c =>
+  // A no-edit route cannot scaffold up a failed high column. Keep
+  // the receipt for a higher approach or an explicit cleanup order.
+  const high = e.retryHighAt > Date.now() && highAutonomousWalk(bot, ctx, e)
+  if (!deep && !below && !high && e.reason !== 'lighthouse-access' && !castle.anyCastle(ctx, c =>
     c.fleetProject && c.phase === 'complete' && castle.isLighthouse(c.blueprintVersion) &&
     e.y >= c.site.y + 2 && castle.apronOf(c, e))) return false
   const p = new Vec3(e.x, e.y, e.z)
@@ -194,7 +203,9 @@ function tidy(bot, ctx) {
   }
   const noPath = ctx.noPathWatch?.goal === t.walkGoal && ctx.noPathWatch?.n >= WALK_STALL_TICKS
   if (++t.ticks >= WALK_STALL_TICKS && (noPath || !bot.pathfinder?.isMoving?.())) {
-    strike(ctx, e, 'unreachable')
+    if (t.walkGoal?.tidyWalk && highAutonomousWalk(bot, ctx, e)) {
+      for (const o of column(ctx, e)) o.retryHighAt = Date.now() + 300000
+    } else strike(ctx, e, 'unreachable')
     clearGoal(bot, ctx)
     t.target = null
   }
