@@ -179,9 +179,18 @@ function start(bot, ctx, st, visit, c, hooks, tower) {
     console.log(`castle post lift end=${why} remaining=${owned.length} base=${key(base)}`)
   }
   visit.cancelLift = () => finish('cancelled')
+  const retreat = why => {
+    if (tower && visit.lift && !down) {
+      console.log(`castle post lift retreat=${why} base=${key(base)} height=${owned.length}/${height} hand=${bot.heldItem?.name || 'empty'} eating=${!!ctx.eatInFlight}`)
+    }
+    down = true
+  }
+  let stage
   const climb = async (p, live) => {
+    stage = 'dirt'
     const item = bot.inventory.items().find(i => i.name === 'dirt' && i.count > 0)
     if (!item || hooks.dirt() < height - owned.length) return false
+    stage = 'equip'
     await bot.equip(item, 'hand')
     if (!live() || !landed(bot, p) || !safe()) return false
     const below = bot.blockAt(p.minus(up))
@@ -195,11 +204,13 @@ function start(bot, ctx, st, visit, c, hooks, tower) {
     const attempt = tower && { pos: p, name: 'dirt', dimension }
     bot.on('blockPlaced', placed)
     try {
+      stage = 'jump'
       jumping = true
       bot.setControlState('jump', true)
       if (!await until(() => !live() || bot.entity.position.y >= p.y + 1, 10) || !canPlace()) return false
       // The persisted access ledger can still identify the support if
       // the bot disconnects before it rides the column back down.
+      stage = 'place'
       if (attempt) ctx.towerPlacement = attempt
       await bot.placeBlock(below, up, { canPlace })
     } finally {
@@ -207,8 +218,10 @@ function start(bot, ctx, st, visit, c, hooks, tower) {
       bot.removeListener('blockPlaced', placed)
       releaseJump()
     }
+    stage = 'landing'
     if (!await until(() => !live() || (landed(bot, p.plus(up)) && hooks.dirt() === before - 1), 20)) return false
     const b = bot.blockAt(p)
+    stage = 'receipt'
     if (!live() || b?.name !== 'dirt' || receipt !== b.stateId || !isOwnPlaced(ctx, b) || !Number.isInteger(b.stateId)) return false
     owned.push(b.stateId)
     return true
@@ -247,24 +260,22 @@ function start(bot, ctx, st, visit, c, hooks, tower) {
   if (tower) visit.aloft = () => !!visit.lift && owned.length > 0 && current()
   if (tower) visit.retreat = () => {
     if (!visit.aloft() || Date.now() - since >= budget + 30000) return false
-    down = true
+    retreat('requested')
     return true
   }
   visit.lift = () => {
     if (!down && hooks.released?.()) {
       if (!owned.length) return finish('reassigned')
-      down = true
+      retreat('reassigned')
     }
     if (soilChanged && !owned.length && current() && landed(bot, base)) return finish('ground')
     if (!safe()) {
       // Stop extending the column and recover confirmed steps immediately.
       if (tower && owned.length && current() && landed(bot, base.offset(0, owned.length, 0)) && Date.now() - since < budget + 30000) {
-        down = true
+        const dirt = grass && bot.blockAt(base.minus(up))?.name === 'dirt'
+        retreat(dirt ? 'grass-to-dirt' : 'unsafe')
         if (!safe(true)) return
-        if (grass && bot.blockAt(base.minus(up))?.name === 'dirt' && !soilChanged) {
-          soilChanged = true
-          console.log(`castle post lift retreat=grass-to-dirt base=${key(base)}`)
-        }
+        if (dirt) soilChanged = true
       } else return finish('unsafe')
     }
     if (!started) {
@@ -283,9 +294,14 @@ function start(bot, ctx, st, visit, c, hooks, tower) {
       started = true
       if (bot.pathfinder.isMoving()) return
     }
-    if (Date.now() - since > budget || stepGen(ctx) !== gen || bot.time?.timeOfDay >= 12000) down = true
+    if (Date.now() - since > budget) retreat('timeout')
+    else if (stepGen(ctx) !== gen) retreat('step-change')
+    else if (bot.time?.timeOfDay >= 12000) retreat('night')
     const p = base.offset(0, owned.length, 0)
     if (bot.pathfinder.isMoving() || !landed(bot, p)) return finish('displaced')
+    // The equip guard queues a hand change, but cannot serialize a whole
+    // jump or dig with a meal. Wait here on the confirmed footing.
+    if (ctx.eatInFlight) return
     const rising = !down && !descending && owned.length < height
     const target = targets.filter(q => bot.blockAt(q)?.name === expected(q) &&
       (!tower || rising || visible(bot, bot.entity.position, q, faceOf(base, q))))
@@ -300,13 +316,15 @@ function start(bot, ctx, st, visit, c, hooks, tower) {
     const placing = rising && !cleaning
     const actionGen = stepGen(ctx)
     hooks.flight(placing ? 'placeInFlight' : 'digInFlight', async active => {
+      if (ctx.castleFlight) ctx.castleFlight.lift = true
+      stage = cleaning ? 'descend' : 'cut'
       const live = () => active() && current() && stepGen(ctx) === actionGen && !bot.pathfinder.isMoving()
       let ok = false
       try {
         ok = await (placing ? climb(p, live) : cleaning ? descend(p, live) : cut(p, target, live))
       } finally {
         if (cleaning && !ok) finish('descent-failed')
-        else if (!ok) down = true
+        else if (!ok) retreat(stage)
       }
     })
   }

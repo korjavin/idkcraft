@@ -139,6 +139,9 @@ function eatReflex(bot, ctx, state) {
   require('./food-rate').tick(bot, ctx)
   if (ctx.eatInFlight) return false
   if (typeof bot.food !== 'number' || bot.food >= 18) return false
+  // Let one lift action settle before switching hands. Never delay healing,
+  // low hunger or a meal behind a hung bridge call.
+  if (ctx.castleFlight?.lift && bot.health >= 20 && bot.food > 6 && Date.now() - ctx.castleFlight.since < 3000) return false
   if (ctx.reflexSwung) return false
   const hostile = state && state.hostile
   if (hostile && hostile.isValid !== false) {
