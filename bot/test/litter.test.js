@@ -385,3 +385,15 @@ test('underground residence worker keeps elevated tidy receipts until resurfacin
   bot.entity.position.y = 65
   assert.equal(feasible(), true)
 })
+
+test('after handback high autonomous tidy walks cannot scaffold back onto the column', t => {
+  const { bot, ctx, e, goals, blocks, k } = ledge(t, 6.5, 0.5)
+  ctx.castle = { site: { x: 8, y: 65, z: -12 }, phase: 'complete', fleetProject: 21 }
+  e.reason = 'tidy'
+  e.y = 119
+  blocks.set(k(e), e.name)
+  bot.entity.position.y = 117
+  tidy(bot, ctx)
+  assert.equal(goals.at(-1)?.tidyWalk, true)
+  assert.ok(ctx.litter.includes(e))
+})

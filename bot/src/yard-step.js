@@ -65,6 +65,13 @@ function tick(bot, ctx, ep, now, live, finish) {
   const active = () => live() && ctx.castle === s.project && bot.game.dimension === s.dim && !ctx.paused && !ctx.lead
   if (!active() || now - ep.start > 60000) return finish('interrupted')
   if (!bot.entity.onGround) return true
+  // The centre crosses a descending edge while the back of the hitbox
+  // is still grounded on the previous stair. Wait for the landing.
+  if (i < 0 && path.some(p => T.same(p, below(here)))) {
+    s.edgeSince ??= now
+    if (now - s.edgeSince < 2500) return true
+  }
+  s.edgeSince = null
   if (i < 0 || (!placed && (s.attempted || !valid(bot, s)))) return finish('changed')
   if (placed && s.attempted && !s.confirmed) {
     s.confirmed = true
