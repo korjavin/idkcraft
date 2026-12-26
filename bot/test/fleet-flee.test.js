@@ -247,3 +247,23 @@ for (const step of ['gohome', 'explore', 'foodRecovery', 'farmbuild', 'stockpile
   threat.position = p.offset(6, 0, 0)
   assert.ok(fleeReflex(bot, ctx))
 })
+
+test('low air takes priority over a hidden outer guard while swimming', t => {
+  const { bot, ctx, threat } = course(t)
+  ctx.castle.phase = 'complete'
+  ctx.step = 'rest'
+  bot.world = { raycast: () => ({}) }
+  threat.position = bot.entity.position.offset(9.9, 0, 0)
+  bot.entity.isInWater = true
+  bot.oxygenLevel = 20
+  assert.ok(fleeReflex(bot, ctx))
+  bot.oxygenLevel = 8
+  assert.equal(fleeReflex(bot, ctx), false)
+  assert.equal(ctx.fleetFlee, null)
+  ctx.breath = true
+  bot.world.raycast = () => null
+  assert.ok(fleeReflex(bot, ctx))
+  bot.world.raycast = () => ({})
+  threat.position = bot.entity.position.offset(6, 0, 0)
+  assert.ok(fleeReflex(bot, ctx))
+})
