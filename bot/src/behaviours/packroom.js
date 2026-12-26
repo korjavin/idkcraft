@@ -253,6 +253,7 @@ function noteChestRead(bot, ctx, c, window, healthy) {
     if (!Number.isSafeInteger(s.count) || s.count <= 0) healthy = false
     contents[s.name] = (Object.hasOwn(contents, s.name) ? contents[s.name] : 0) + (typeof s.count === 'number' ? s.count : 1)
   }
+  if (!healthy) return // an incomplete window must not supersede a known deposit
   const at = Date.now()
   // y7lp: any opened chest joins the registry with its snapshot (bots use any chest)
   try {
@@ -260,10 +261,25 @@ function noteChestRead(bot, ctx, c, window, healthy) {
     const x = Math.floor(c.x), y = Math.floor(c.y), z = Math.floor(c.z)
     let e = ctx.chests.find((s) => s && s.x === x && s.y === y && s.z === z)
     if (!e) { e = { x, y, z }; ctx.chests.push(e) }
+    const pos = new Vec3(x, y, z)
+    let mate
+    try {
+      if (window.inventoryStart !== 27) mate = require('../supply-chests').chestMate(bot, pos)
+    } catch (_) { /* retain the inventory even if a chunk unloaded */ }
+    if (mate) {
+      e.mate = { x: mate.x, y: mate.y, z: mate.z }
+      // Reading either lid supersedes the other lid's old snapshot.
+      const other = ctx.chests.find(s => s?.x === mate.x && s.y === mate.y && s.z === mate.z)
+      if (other) {
+        delete other.contents
+        delete other.at
+        delete other.mate
+      }
+    } else delete e.mate
     e.contents = contents
     e.at = at
     trimChests(ctx.chests)
-    e.foodScope = healthy ? worldDimensionKey(bot) : null
+    e.foodScope = worldDimensionKey(bot)
     if (e.foodScope && process.env.BOT_BODY === 'baritone') foodStock.publish(bot, e)
   } catch (_) { /* registry best-effort */ }
   if (!slot) return

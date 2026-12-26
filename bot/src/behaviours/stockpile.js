@@ -1280,23 +1280,21 @@ function foodChestView(bot, ctx) {
 function nearbyChestsAll(bot, ctx, seen, radius, supplies = false) {
   try { refreshPeerChests(bot, ctx) } catch (_) { /* peers best-effort */ }
   try {
-    const merged = new Map()
-    const now = Date.now()
-    const lists = [ctx?.chests, ctx?.peerChests]
-    if (supplies) lists.push([ctx?.castle?.siteChest], require('../supply-chests').localContainers(bot))
-    for (const list of lists) {
-      if (!Array.isArray(list)) continue
-      for (const c of list) {
-        const k = chestKeyOf(c)
-        if (k === null) continue
-        const local = merged.get(k)
-        // Match sharedHope: fresh local reads (including empty) and failed
-        // routes win. A bare or stale sighting can use a peer's actual stock.
-        if (!local || (supplies && list === ctx.peerChests && c.contents && foodStock.recent(c.at, now) &&
-            chestHope({ chests: [local] }, local, () => true) === 1)) merged.set(k, c)
-      }
+    const home = ctx?.home?.chest
+    if (supplies) {
+      const supply = require('../supply-chests')
+      const view = supply.supplyView(ctx, [ctx?.castle?.siteChest, ...supply.localContainers(bot)], bot)
+      const rows = new Set(view.values())
+      rows.delete(view.get(chestKeyOf(home)))
+      for (const k of seen || []) rows.delete(view.get(k))
+      return filterChests(bot, [...rows], home, seen, radius)
     }
-    return filterChests(bot, [...merged.values()], ctx && ctx.home && ctx.home.chest, seen, radius)
+    const merged = new Map()
+    for (const c of [...(ctx?.chests || []), ...(ctx?.peerChests || [])]) {
+      const k = chestKeyOf(c)
+      if (k && !merged.has(k)) merged.set(k, c)
+    }
+    return filterChests(bot, [...merged.values()], home, seen, radius)
   } catch (_) {
     return []
   }

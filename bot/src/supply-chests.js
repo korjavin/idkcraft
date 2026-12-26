@@ -1,5 +1,6 @@
 'use strict'
 
+const { Vec3 } = require('vec3')
 const { fullBlock } = require('./block-shape')
 const { resolveIds } = require('./blockids')
 
@@ -73,24 +74,99 @@ function localContainers(bot) {
 
 function distance(a, b) { return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) }
 
-// Keep local failures and empty reads authoritative. A sighting with no
-// local contents can still use a peer's recent read.
+// A double chest has two approaches but one inventory. Build a single view
+// without writing a peer's observation back into this bot's disk memory.
+function supplyView(ctx, cells = [], bot = null, origin = bot?.entity?.position, only = null) {
+  const now = Date.now()
+  const spots = new Map(), reads = new Map(), failed = new Map(), local = new Map()
+  for (const list of [ctx.chests, ctx.peerChests, cells]) {
+    if (!Array.isArray(list)) continue
+    for (const c of list) {
+      if (only && (c?.y !== only.y || Math.abs(c.x - only.x) + Math.abs(c.z - only.z) > 1)) continue
+      const k = chestKeyOf(c)
+      if (!k) continue
+      if (!spots.has(k)) spots.set(k, c)
+      if (list === ctx.chests && c.failAt <= now && now - c.failAt < CHEST_STALE_MS) failed.set(k, c.failAt)
+      if (!c.contents || !Number.isSafeInteger(c.at) || c.at <= 0 || c.at > now) continue
+      if (list === ctx.chests) local.set(k, c.at)
+      if (c.at > (reads.get(k)?.at || 0)) reads.set(k, c)
+    }
+  }
+  const pairs = new Map()
+  for (const [k, c] of reads) {
+    if (!c.mate) continue
+    const m = chestKeyOf(c.mate)
+    pairs.set(k, m)
+    pairs.set(m, k)
+  }
+  if (only?.mate) {
+    const k = chestKeyOf(only), m = chestKeyOf(only.mate)
+    pairs.set(k, m)
+    pairs.set(m, k)
+  }
+  // Old snapshots lack pair information. Confirm a live pair by facing
+  // and type, never by mere adjacency.
+  if (bot?.blockAt) for (const [k, c] of spots) {
+    if (pairs.has(k)) continue
+    try {
+      const mate = chestMate(bot, new Vec3(c.x, c.y, c.z))
+      if (mate) {
+        const m = chestKeyOf(mate)
+        pairs.set(k, m)
+        pairs.set(m, k)
+      }
+    } catch (_) { /* unloaded */ }
+  }
+  const view = new Map()
+  for (const [k, c] of spots) {
+    if (view.has(k)) continue
+    const m = pairs.get(k)
+    const keys = m ? [k, m] : [k]
+    let best, localAt = 0, failAt = 0
+    for (const key of keys) {
+      const row = reads.get(key)
+      if (row && (!best || row.at > best.at)) best = row
+      failAt = Math.max(failAt, failed.get(key) || 0)
+      localAt = Math.max(localAt, local.get(key) || 0)
+    }
+    const { x, y, z } = c
+    const blocked = failAt && failAt >= localAt
+    let result = best || c
+    if (blocked) result = { x, y, z, failAt }
+    else if (!best && (c.contents || c.failAt)) result = { x, y, z }
+    else if (result.failAt) { result = { ...result }; delete result.failAt }
+    if (m) {
+      const [mx, my, mz] = m.split(',').map(Number)
+      const mate = { x: mx, y: my, z: mz }
+      result = origin && distance(origin, mate) < distance(origin, c)
+        ? { ...result, ...mate, mate: { x, y, z } }
+        : { ...result, x, y, z, mate }
+      view.set(m, result)
+    }
+    view.set(k, result)
+  }
+  return view
+}
+
+function sharedObservation(ctx, c) {
+  return supplyView(ctx, [], null, null, c).get(chestKeyOf(c))
+}
+
 function sharedHope(ctx, c, wants) {
-  const rank = chestHope(ctx, c, wants)
-  return rank === 1 ? chestHope({ chests: ctx.peerChests }, c, wants) : rank
+  const row = sharedObservation(ctx, c)
+  return row ? chestHope({ chests: [row] }, row, wants) : 1
 }
 
 function nearest(bot, ctx, wants, radius, skip, origin = bot.entity?.position) {
   if (!origin) return null
   let best = null
-  const seen = new Set()
-  for (const c of [ctx.home?.chest, ctx.castle?.siteChest, ...(ctx.chests || []), ...(ctx.peerChests || []), ...localContainers(bot)]) {
+  const view = supplyView(ctx, [ctx.home?.chest, ctx.castle?.siteChest, ...localContainers(bot)], bot, origin)
+  for (const c of new Set(view.values())) {
     const k = chestKeyOf(c)
-    if (!k || seen.has(k)) continue
-    seen.add(k)
     const d = distance(origin, c)
     if (!(d <= radius) || (best && d >= best.d) || skip?.(c, k)) continue
-    if (!sharedHope(ctx, c, wants)) continue
+    if (c.mate && skip?.(c.mate, chestKeyOf(c.mate))) continue
+    if (!chestHope({ chests: [c] }, c, wants)) continue
     best = { c, k, d }
   }
   return best
@@ -101,4 +177,4 @@ function deepSupply(bot, pos) {
   return process.env.BOT_BODY === 'baritone' && bot.entity?.position?.y - pos.y > 16
 }
 
-module.exports = { chestMate, lidBlocked, deepSupply, chestKeyOf, chestHope, sharedHope, CHEST_STALE_MS, localContainers, nearest, distance }
+module.exports = { supplyView, sharedObservation, chestMate, lidBlocked, deepSupply, chestKeyOf, chestHope, sharedHope, CHEST_STALE_MS, localContainers, nearest, distance }
