@@ -158,7 +158,7 @@ test('a rejected transfer preserves cargo and the next retry avoids both lids', 
   assert.deepEqual(opened, [p, other])
 })
 
-test('an elevated strip uses a supported ring ledge when the original floor is unreachable', async () => {
+test('an elevated strip descends to ground instead of placing storage on a roof ledge', async () => {
   const { bot, items } = fixture()
   bot.entity.position = new Vec3(-2, 16, 0)
   items.push({ name: 'chest', count: 1, type: 2 })
@@ -170,14 +170,14 @@ test('an elevated strip uses a supported ring ledge when the original floor is u
     active: () => true,
     move: async p => {
       walks.push(p)
-      if (p.y !== 16) return false
+      if (p.y !== 1) return false
       bot.entity.position = p
       return true
     },
   })
-  assert.deepEqual(walks, [new Vec3(3, 16, 0)])
+  assert.deepEqual(walks, [new Vec3(-3, 1, 0)])
   assert.equal(result.deposited, 10)
-  assert.equal(result.position.y, 16)
+  assert.equal(result.position.y, 1)
 })
 
 test('after a yielded walk the bot does not turn back to the full chest', async () => {
@@ -376,4 +376,21 @@ test('the second-half retry stops on lost stock, changed facing or a second refu
     assert.equal((await run()).deposited, 10)
     assert.equal(attempts, change === 'refused' ? 2 : 1)
   }
+})
+
+test('skip an existing canopy chest and refuse new storage on leaves even at floor height', async () => {
+  const { bot, items, opened, put } = fixture()
+  bot.entity.position = new Vec3(3, 11, 0)
+  put(new Vec3(4, 11, 0), 'chest')
+  items.push({ name: 'chest', count: 2, type: 2 })
+  const lookup = bot.blockAt
+  bot.blockAt = p => [10, 0].includes(p.y)
+    ? { position: p, name: 'oak_leaves', boundingBox: 'block' } : lookup(p)
+  const result = await unload(bot, {}, bot.game, items[0], {
+    active: () => true,
+    move(p) { assert.equal(p.y, 1); bot.entity.position = p; return true },
+  })
+  assert.equal(result.reason, 'no-storage-site')
+  assert.deepEqual(opened, [])
+  assert.equal(bot.findBlocks().length, 1)
 })

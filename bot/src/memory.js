@@ -95,6 +95,9 @@ function chestSpotsOf(v) {
           for (const [n, c] of items) if (Number.isInteger(c) && c > 0) contents[n] = c
           spot.contents = contents
           spot.at = e.at
+          const m = e.mate
+          if (m && Number.isInteger(m.x) && m.y === e.y && Number.isInteger(m.z) &&
+              Math.abs(e.x - m.x) + Math.abs(e.z - m.z) === 1) spot.mate = { x: m.x, y: m.y, z: m.z }
           if (typeof e.foodScope === 'string' && Object.keys(contents).length === items.length) spot.foodScope = e.foodScope
         }
         out.push(spot)

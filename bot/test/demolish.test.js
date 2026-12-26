@@ -602,3 +602,102 @@ test('sweep waits out both lids of the sole store once and rechecks the original
     assert.equal(result.deposited, mode === 'accepted' ? 2 : 0)
   }
 })
+
+test('demolition banks stone before scraps, empties multiple stacks and keeps initial supplies', async () => {
+  const { bot, ctx, items, put, dug, run } = fixture()
+  put(0, 2, 'stone'); put(2, 1, 'chest')
+  const kit = { name: 'cobblestone', type: 1, count: 10, stackSize: 64 }
+  items.push(kit, { name: 'iron_pickaxe', type: 2, count: 1, stackSize: 1 })
+  ctx.demolish = start(bot, ctx.demolish.area)
+  items.push({ name: 'dirt', type: 3, count: 1, stackSize: 64 }, { ...kit, count: 43 }, { ...kit, count: 64 },
+    { name: 'andesite', type: 4, count: 8, stackSize: 64 }, { name: 'granite', type: 5, count: 12, stackSize: 64, customName: 'art' })
+  while (items.length < 35) items.push({ name: 'stick', type: 6, count: 1, stackSize: 64 })
+  const banked = []
+  bot.registry = { blocksByName: { chest: { id: 2 } } }
+  bot.findBlocks = () => [new Vec3(2, 1, 0)]
+  bot.openChest = async () => ({ inventoryStart: 1, slots: [null], close() {},
+    deposit(type, meta, n) {
+      banked.push([type, n])
+      items.splice(items.findIndex(i => i.type === type && i.count === n), 1)
+    } })
+  for (let n = 0; n < 4; n++) await run()
+  assert.deepEqual(banked, [[1, 64], [1, 43], [4, 8]])
+  assert.equal(ctx.demolish.deposited, 115)
+  assert.equal(items[0], kit)
+  assert.equal(items[1].name, 'iron_pickaxe')
+  assert.equal(dug.length, 1)
+})
+
+test('cargo goes first, then stone at the same stop only, and a refusal never stalls the strip', async () => {
+  for (const mode of ['ok', 'full', 'refused', 'moved']) {
+    const { bot, ctx, items, put, dug, run } = fixture()
+    put(0, 2, 'stone'); put(2, 1, 'chest'); put(9, 1, 'chest')
+    const cargo = { name: 'dirt', type: 1, count: 3, stackSize: 64 }
+    items.push({ name: 'stone', type: 2, count: 45, stackSize: 64 }, cargo)
+    ctx.demolish.evacuation.cargo = [{ ...cargo, keep: 0 }]
+    bot.registry = { blocksByName: { chest: { id: 2 } } }
+    bot.findBlocks = () => [new Vec3(2, 1, 0), new Vec3(9, 1, 0)]
+    const attempts = []
+    bot.openChest = async () => ({ inventoryStart: 1, slots: [mode === 'full' && attempts.length ? cargo : null], close() {},
+      deposit(type) {
+        attempts.push(type)
+        if (type !== 2 || mode !== 'refused') items.splice(items.findIndex(i => i.type === type), 1)
+      } })
+    await run()
+    assert.deepEqual(attempts, [1])
+    if (mode === 'moved') bot.entity.position = new Vec3(-2, 1, 0)
+    await run()
+    assert.deepEqual(attempts, ['full', 'moved'].includes(mode) ? [1] : [1, 2])
+    assert.equal(ctx.demolish.deposited, mode === 'ok' ? 48 : 3)
+    assert.ok(!ctx.demolish.noStorage && !bot.pathfinder.goal)
+    await run()
+    assert.equal(dug.length, 1)
+  }
+})
+
+test('ground circuit leaves the roof, visits a shallow pit and banks surplus stone before the pack fills', async () => {
+  const { bot, ctx, items, put, run, dug } = fixture()
+  bot.entity.position = new Vec3(0, 9, 0)
+  const job = ctx.demolish = start(bot, createJob(bot, new Vec3(0, 4, 0), 6))
+  job.nextPickup = 0
+  put(1, 8, 'stone')
+  put(3, 3, 'stone')
+  put(7, 1, 'chest')
+  const item = (x, y) => ({ name: 'item', position: new Vec3(x, y, 0) })
+  bot.entities = { roof: item(1, 9), ground: item(3, 4), pit: item(5, 1), outside: item(11, 1) }
+  await run()
+  assert.equal(job.goal.y, 4)
+  bot.entity.position = bot.entities.ground.position
+  delete bot.entities.ground
+  await run()
+  await run()
+  assert.equal(job.goal.y, 1)
+  assert.equal(bot.pathfinder.movements.canDig, false)
+  bot.entity.position = bot.entities.pit.position
+  delete bot.entities.pit
+  items.push({ name: 'cobblestone', type: 1, count: 40, stackSize: 64 })
+  bot.registry = { blocksByName: { chest: { id: 2 } } }
+  bot.findBlocks = () => [new Vec3(7, 1, 0)]
+  bot.openChest = async () => ({ inventoryStart: 1, slots: [null], close() {},
+    deposit(type, meta, n) { assert.equal(n, 40); items.pop() } })
+  for (let i = 0; i < 3; i++) await run()
+  assert.equal(job.deposited, 40)
+  assert.equal(dug.length, 0)
+})
+
+test('ground circuit stops after five targets and resumes cutting even with more items visible', async () => {
+  const { bot, ctx, put, run, dug } = fixture()
+  const job = ctx.demolish = start(bot, createJob(bot, bot.entity.position, 10))
+  job.nextPickup = 0
+  put(1, 2, 'stone')
+  bot.entities = {}
+  for (let x = 1; x <= 6; x++) bot.entities[x] = { name: 'item', position: new Vec3(x, 1, 0) }
+  for (let x = 1; x <= 5; x++) {
+    await run()
+    assert.equal(job.goal.x, x)
+    delete bot.entities[x]
+    await run()
+  }
+  await run()
+  assert.equal(dug.length, 1)
+})

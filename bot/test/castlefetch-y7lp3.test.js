@@ -127,3 +127,45 @@ it('a refused stripe chest is not reopened for its stone fallback', async t => {
   assert.equal(result.why, 'chest-unavailable')
   assert.equal(openChest.mock.callCount(), 1)
 })
+
+it('V2 chooses the closest stone deposit before unknown chests or mining, even after the snapshot expires', t => {
+  const prior = process.env.BOT_BODY
+  process.env.BOT_BODY = 'baritone'
+  t.after(() => { if (prior === undefined) delete process.env.BOT_BODY; else process.env.BOT_BODY = prior })
+  const now = Date.now()
+  const stock = { ...stone, x: SITE.x + 330, at: now - 86400000 }
+  const farther = { ...stone, x: SITE.x + 450 }
+  const unknown = { x: SITE.x + 2, y: 64, z: SITE.z }
+  const blind = { ...unknown, x: SITE.x + 80 }
+  const beyond = { ...stone, x: SITE.x + 1001 }
+  const ctx = { chests: [unknown, stock, farther, blind, beyond] }
+  const leg = { nearOnly: true }
+  const choose = () => fetch.pickChest(bot, ctx, leg, 'stone')?.k
+  assert.equal(choose(), keyOf(stock))
+  assert.equal(choose(), keyOf(farther))
+  assert.equal(choose(), keyOf(unknown))
+  assert.equal(choose(), undefined)
+})
+
+it('V2 respects newer empties and failed routes, then uses a new deposit despite older barren marks', t => {
+  const prior = process.env.BOT_BODY
+  process.env.BOT_BODY = 'baritone'
+  t.after(() => { if (prior === undefined) delete process.env.BOT_BODY; else process.env.BOT_BODY = prior })
+  const now = Date.now()
+  const row = { ...stone, x: SITE.x + 300, at: now - 7200000 }
+  const other = { x: row.x + 1, y: row.y, z: row.z }
+  const k = keyOf(row), mate = keyOf(other)
+  const ctx = { chests: [{ ...row, mate: other }], peerChests: [], peerChestsAt: now }
+  const choose = () => fetch.pickChest(bot, ctx, { nearOnly: true }, 'stone')?.k
+  assert.equal(choose(), k)
+  ctx.castleChestState = { [mate]: { ts: now - 3600000, counts: {} } }
+  assert.equal(choose(), undefined, 'even an expired empty supersedes older stone')
+  ctx.castleChestDry = { [`stone@${mate}`]: now - 500 }
+  ctx.castleChestBarren = { [`stone@${k}`]: now - 500 }
+  ctx.peerChests.push({ ...other, contents: { cobblestone: 64 }, at: now - 1000 })
+  assert.equal(choose(), undefined)
+  ctx.peerChests[0].at = now - 100
+  assert.equal(choose(), k)
+  ctx.chests[0].failAt = now
+  assert.equal(choose(), undefined)
+})

@@ -13,13 +13,24 @@ function external(job, p, range = RING) {
   return d > 0 && d <= range
 }
 
+// An outside wall or canopy can be within reach from the roof. Anchor
+// both halves to the work site's ground, never to the worker's elevation.
+function grounded(bot, job, p) {
+  if (Math.abs(p.y - job.minY) > 1) return false
+  for (let y = p.y - 1; y >= Math.min(p.y, job.minY) - 1; y--) {
+    const b = bot.blockAt(new Vec3(p.x, y, p.z))
+    if (b?.boundingBox !== 'block' || b.name?.endsWith('_leaves')) return false
+  }
+  return true
+}
+
 function clearChest(bot, job, p, range = FAR) {
   if (!external(job, p, range) || bot.blockAt(p)?.name !== 'chest') return false
   // Check both lids and reject unknown neighbours even on bodies without pair metadata.
   for (const q of [p, p.offset(1, 0, 0), p.offset(-1, 0, 0), p.offset(0, 0, 1), p.offset(0, 0, -1)]) {
     const block = bot.blockAt(q)
     if (!block?.name) return false
-    if (block.name === 'chest' && (!external(job, q, FAR) ||
+    if (block.name === 'chest' && (!external(job, q, FAR) || q.y > job.minY + 1 ||
       !['air', 'cave_air', 'void_air'].includes(bot.blockAt(q.offset(0, 1, 0))?.name))) return false
   }
   return true
@@ -46,7 +57,8 @@ function paired(bot, p) {
 // avoid: key -> until (ms), shared across calls (fyak: one failed walk to a
 // chest or an edge drops it for AVOID_MS instead of a walk every retry).
 const AVOID_MS = 300000, DEPOSIT_HOLD_MS = 5000
-async function unload(bot, ctx, job, item, { active, move, known = () => [], avoid = new Map(), route = {} }) {
+const plain = i => !i.nbt && !i.hasCustomComponents && !i.customName && !i.enchants?.length
+async function unload(bot, ctx, job, item, { active, move, known = () => [], avoid = new Map(), route = {}, onlyAt }) {
   const live = () => active() && bot.game.dimension === job.dimension
   const near = p => bot.entity.position.distanceTo(p.offset(0.5, 0.5, 0.5)) <= INTERACT_REACH
   const avoided = p => avoid.get(String(p)) > Date.now()
@@ -108,6 +120,11 @@ async function unload(bot, ctx, job, item, { active, move, known = () => [], avo
   }
 
   if (!live()) return failed('cancelled')
+  // Extra recovered stone on an existing stop: no walk, new chest or second store.
+  if (onlyAt) {
+    if (avoided(depositKey(onlyAt)) || avoided(capacityKey(onlyAt))) return failed('storage-unavailable')
+    return await deposit(onlyAt) || failed('storage-unavailable')
+  }
   const center = new Vec3(job.cx, job.minY, job.cz)
   const distance = p => bot.entity.position.distanceTo(p)
   const found = field.storageChests(bot, center, Math.ceil(Math.SQRT2 * (job.radius + FAR)) + 1, 4096)
@@ -133,9 +150,8 @@ async function unload(bot, ctx, job, item, { active, move, known = () => [], avo
     const other = await chests(0, FAR)
     return other || { ...failed('deposit-pending'), retryAt: avoid.get(depositKey(held)) }
   }
-  const allow = p => external(job, p) && near(p)
+  const allow = p => external(job, p) && near(p) && grounded(bot, job, p)
   // Custom (renamed, enchanted) items are never spent: they stay in the pack.
-  const plain = i => !i.nbt && !i.hasCustomComponents && !i.customName && !i.enchants?.length
   const supplies = () => bot.inventory.items().filter(plain)
   // Draw only the missing plain kit from the nearest outer chest(s).
   // Never take a renamed stack or touch a container awaiting evacuation.
@@ -182,7 +198,7 @@ async function unload(bot, ctx, job, item, { active, move, known = () => [], avo
     const provision = (at, valid) => field.provisionFieldChest(bot, ctx, at, supplies, valid, storage, () => {})
     let placed = extend
     try {
-      if (!extend) placed = await provision(p, () => live() && (!q || mate(p, false)?.equals(q)))
+      if (!extend) placed = await provision(p, () => live() && allow(p) && (!q || mate(p, false)?.equals(q)))
       if (placed && q && live()) {
         storage.double = false
         storage.pair = true
@@ -236,13 +252,12 @@ async function unload(bot, ctx, job, item, { active, move, known = () => [], avo
   const x = Math.max(job.minX, Math.min(job.maxX, Math.floor(bot.entity.position.x)))
   const z = Math.max(job.minZ, Math.min(job.maxZ, Math.floor(bot.entity.position.z)))
   // The cut floor can be buried or over a void outside the site. Keep
-  // one walk per side, preferring confirmed support close to our elevation.
+  // one walk per side, looking for firm ground near the original floor.
   function edgeTarget(x, z) {
     const floor = new Vec3(x, job.minY, z)
-    const here = Math.floor(bot.entity.position.y)
-    for (const y of [here, here - 1, here + 1, job.minY]) {
+    for (const y of [job.minY, job.minY - 1, job.minY + 1]) {
       const p = new Vec3(x, y, z)
-      if (field.storageSupport(bot, ctx, p)) return p
+      if (grounded(bot, job, p) && field.storageSupport(bot, ctx, p)) return p
     }
     return floor
   }
@@ -262,4 +277,4 @@ async function unload(bot, ctx, job, item, { active, move, known = () => [], avo
   return double && !fallback(double) ? double : place(p)
 }
 
-module.exports = { unload }
+module.exports = { unload, plain }

@@ -270,7 +270,7 @@ describe('remembered chest sightings', () => {
       assert.equal(ctx.chests[0].contents, undefined)
       stockpile.markChestFailed(ctx, NEAR_CHEST)
       assert.ok(nearby().failAt)
-      ctx.chests[0] = { ...NEAR_CHEST, at: at - 500, contents: {} }
+      ctx.chests[0] = { ...NEAR_CHEST, at, contents: {} }
       assert.deepEqual(nearby().contents, {})
       ctx.chests[0].at -= stockpile.CHEST_STALE_MS
       assert.deepEqual(nearby().contents, { dirt: 133 })

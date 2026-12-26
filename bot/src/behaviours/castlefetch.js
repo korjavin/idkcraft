@@ -1240,6 +1240,8 @@ function liningLoad(ctx, kind, at) {
 function pickChest(bot, ctx, f, kind) {
   const skipUnverified = kind === 'stone' && stoneChestsBarren(ctx)
   const checkRemembered = process.env.BOT_BODY === 'baritone' && !f.prepSupply
+  const stoneFirst = checkRemembered && kind === 'stone'
+  const nearRadius = require('./explore').TASK_SEARCH_RADIUS
   const tried = f.chestTried || (f.chestTried = new Set())
   const banks = !f.bankFull && bankCap(bot, kind) > 0 // the keep packed: no bank walk
   const bp = bodyPos(bot)
@@ -1254,7 +1256,7 @@ function pickChest(bot, ctx, f, kind) {
     if (banks && c && typeof c.x === 'number') cands.push({ at: new Vec3(c.x, c.y, c.z), bank: true })
   }
   // Remembered map chests (idkcraft-qwyl, the #692 bring precedent): own
-  // sightings plus peer bots' sightings (read-only, radius 32, home
+  // sightings plus peer bots' sightings (read-only, home
   // excluded by the lookup). A stocked remembered chest spares the
   // craft/gather stages below — the selection stays nearest-first.
   try {
@@ -1264,14 +1266,15 @@ function pickChest(bot, ctx, f, kind) {
     for (const c of extra) {
       // y7lp.3: a snapshot without the kind is no source (the draw re-reads live)
       // a stale empty snapshot falls back to the live read (a restocked chest counts again)
-      if (c && c.contents && Number.isFinite(c.at) && Date.now() - c.at < CHEST_DRY_MS && !kindHeld(bot, kind, presentNames(c.contents)) &&
+      if (!stoneFirst && c && c.contents && Number.isFinite(c.at) && Date.now() - c.at < CHEST_DRY_MS && !kindHeld(bot, kind, presentNames(c.contents)) &&
           !(c.contents.dirt > 0 && liningLoad(ctx, kind, c))) continue
-      if (banks && c && typeof c.x === 'number') cands.push({ at: new Vec3(c.x, c.y, c.z), bank: true, mem: true,
+      if (banks && c && typeof c.x === 'number') cands.push({ at: new Vec3(c.x, c.y, c.z), bank: true, mem: c,
         soil: c.contents?.dirt > 0 && Number.isFinite(c.at) && now - c.at < CHEST_DRY_MS,
         stockedAt: c.contents && now - c.at < CHEST_DRY_MS && kindHeld(bot, kind, presentNames(c.contents)) ? c.at : null })
     }
   } catch (_) { /* remembered sightings best-effort */ }
   let best = null
+  let deposit = null
   let far = null // owner 2026-11-13: nearest known bank chest past the near radius, only when nothing near qualifies
   for (const c of cands) {
     const k = `${c.at.x},${c.at.y},${c.at.z}`
@@ -1279,9 +1282,29 @@ function pickChest(bot, ctx, f, kind) {
     // h0lo.35: a chest the shared noPath tick marked unreachable is skipped
     // (TTL), so the next leg falls through to craft/charcoal, not the same wall.
     if (!near(bot, c.at, CHEST_REACH) && unreachable.near(ctx, c.at, now)) continue
-    const observed = freshChestState(ctx, k)
-    const soil = !f.prepSupply && (observed ? observed.counts?.dirt > 0 : c.soil) && liningLoad(ctx, kind, c.at)
-    const stocked = soil || (observed ? kindHeld(bot, kind, presentNames(observed.counts)) : c.stockedAt !== null && c.stockedAt !== undefined)
+    const local = freshChestState(ctx, k)
+    let observed = local
+    let stoneAt = null
+    let mate = null
+    if (stoneFirst) {
+      // A demolition deposit can outlive the ten-minute cache. Compare
+      // actual reads (including empty ones), never just a chest sighting.
+      const read = c.mem || supply.sharedObservation(ctx, c.at)
+      if (read?.failAt) continue
+      if (read?.mate) {
+        const first = supply.chestKeyOf(read)
+        mate = first === k ? supply.chestKeyOf(read.mate) : first
+      }
+      if (mate && tried.has(mate)) continue
+      let latest = ctx.castleChestState?.[k]
+      const other = mate && ctx.castleChestState?.[mate]
+      if (other && (!latest || other.ts > latest.ts)) latest = other
+      if (read?.contents && read.at > (latest?.ts || 0)) latest = { ts: read.at, counts: read.contents }
+      if (latest && kindHeld(bot, kind, presentNames(latest.counts))) stoneAt = latest.ts
+      observed = latest && now - latest.ts < CHEST_DRY_MS ? latest : null
+    }
+    const soil = !f.prepSupply && (local ? local.counts?.dirt > 0 : c.soil) && liningLoad(ctx, kind, c.at)
+    const stocked = soil || stoneAt != null || (observed ? kindHeld(bot, kind, presentNames(observed.counts)) : !stoneFirst && c.stockedAt != null)
     if (skipUnverified && !stocked) continue
     // Keep designated home/site banks. Incidental deep sightings need
     // stock evidence, including peer reads shadowed by a local sighting.
@@ -1291,24 +1314,36 @@ function pickChest(bot, ctx, f, kind) {
       if (!stocked) continue
       if (f.stockRoute ? !near(bot, c.at, 12) || !accessibleSupplyChest(bot, c.at) : !directSupplyChest(bot, c.at)) continue
     }
-    if (!soil && (c.bank || f.prepSupply) && typeof dry[`${kind}@${k}`] === 'number' && now - dry[`${kind}@${k}`] < CHEST_DRY_MS) continue
-    if (!soil && (c.bank || f.prepSupply) && now - ((ctx.castleChestBarren || {})[`${kind}@${k}`] || -Infinity) < CHEST_BARREN_MS) continue
+    if (!soil && (c.bank || f.prepSupply || stoneFirst)) {
+      // A newer deposit lifts a previous empty verdict for both halves.
+      const blocked = key => {
+        const empty = ctx.castleChestBarren?.[`${kind}@${key}`]
+        const drained = dry[`${kind}@${key}`]
+        return (now - drained < CHEST_DRY_MS && !(stoneAt > drained)) ||
+          (now - empty < CHEST_BARREN_MS && !(stoneAt > empty))
+      }
+      if (blocked(k) || (mate && blocked(mate))) continue
+    }
     // qwyl: a fresh snapshot answers without a walk — a kind the chest does
     // not hold is skipped like a dry mark (no re-walk within the window).
-    if (c.bank) {
-      if (observed && !stocked) continue
-    }
-    if (checkRemembered && ((c.mem && chestGoneAt(bot, c.at)) || supply.lidBlocked(bot, c.at))) continue
+    if ((c.bank || stoneFirst) && observed && !stocked) continue
+    if (checkRemembered && (c.mem || stoneAt != null) && chestGoneAt(bot, c.at)) continue
+    if (checkRemembered && supply.lidBlocked(bot, c.at)) continue
     const dist = bp ? supply.distance(bp, c.at) : 0
-    if (c.bank && dist > require('./explore').TASK_SEARCH_RADIUS) {
+    if (stoneAt != null && dist <= FAR_CHEST_RADIUS) {
+      if (!deposit || dist < deposit.dist) deposit = { ...c, k, dist, stockedAt: stoneAt, far: dist > nearRadius }
+      continue
+    }
+    if (c.bank && dist > nearRadius) {
       // A stocked remote tower supply chest comes before the quarry.
       // Unknown distant chests still wait for the ordinary long trip.
       if (f.nearOnly && blueprint.LIGHTHOUSE_MATERIALS[kind] && !stocked) continue
-      if (dist <= FAR_CHEST_RADIUS && (!far || dist < far.dist)) far = { ...c, k, dist, far: dist > require('./explore').TASK_SEARCH_RADIUS }
+      if (dist <= FAR_CHEST_RADIUS && (!far || dist < far.dist)) far = { ...c, k, dist, far: true }
       continue
     }
     if (!best || dist < best.dist) best = { ...c, k, dist, stockedAt: observed?.ts ?? c.stockedAt }
   }
+  if (deposit) best = deposit
   if (!best && (!f.nearOnly || blueprint.LIGHTHOUSE_MATERIALS[kind])) best = far // the ladder's far rung: after obtain (hop legs)
   if (best) tried.add(best.k)
   return best
@@ -3808,7 +3843,7 @@ function castlefetch(bot, ctx, target, state) {
   if (!ctx.castleWord?.prepWait && (st.status !== NO_WOOD || !(WOOD.has(d.kind) || d.kind === 'stairs'))) st.status = `fetching ${d.kind}`
   // Source ladder (src/source-ladder.js): pack craft -> site drops -> near
   // chests -> craft whatever a chest drew; the dig/gather tail below is the
-  // obtain rung, far chests wait for the hold's hop leg (owner 2026-11-13:
+  // obtain rung, unknown far chests wait for the hold's hop leg (owner 2026-11-13:
   // prod bot3 held 402 cobble, planks and a table, yet walked to far empty
   // chests and failed no-stairs).
   const tower = blueprint.LIGHTHOUSE_MATERIALS[d.kind]

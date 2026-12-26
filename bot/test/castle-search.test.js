@@ -159,3 +159,29 @@ it('build castle 200 surveys the whole 93 by 81 footprint across ticks before pi
   bot.blockDefinitionAt = p => p.x === 46 && p.z === 40 ? null : read(p)
   assert.equal(castle.siteEval(bot, site, rot, v, { strict: true }).why, 'unloaded')
 })
+
+it('large fleet grading cuts hills, caps deep gaps and clears equipment while keeping structures out', () => {
+  const v = require('../src/castle').scaledVersion(3, 200)
+  const site = { x: -46, y: 64, z: -40 }
+  const bot = makeBot(() => false)
+  let equipment = 'chest'
+  bot.blockAt = p => {
+    const { x, y, z } = p
+    const top = x === 0 && z === 0 ? 80 : x === 1 && z === 0 ? 20 : 63
+    const name = x === 2 && z === 0 && y === 64 ? equipment : y <= top ? 'stone' : 'air'
+    return { position: p, name, boundingBox: name === 'air' ? 'empty' : 'block' }
+  }
+  const evaluate = share => castle.siteEval(bot, site, 0, v, { strict: true, share })
+  assert.equal(evaluate(1).why, 'uneven')
+  assert.equal(evaluate(2).bad, null)
+  const st = { site, rot: 0, blueprintVersion: v, phase: 'prep', fleetProject: true, blocked: {} }
+  const work = castle.prepTargets(bot, {}, st, Date.now(), true)
+  assert.ok(work.some(c => c.prep === 'cut' && c.y === 80))
+  assert.ok(work.some(c => c.prep === 'obstruction' && c.obstruction === 'chest'))
+  assert.ok(work.some(c => c.x === 1 && c.z === 0 && c.prep === 'fill' && c.y === 63))
+  assert.ok(!work.some(c => c.changedGrade || c.y < 56))
+  equipment = 'oak_door'
+  assert.equal(evaluate(2).why, 'built')
+  equipment = 'lava'
+  assert.equal(evaluate(2).why, 'water')
+})
