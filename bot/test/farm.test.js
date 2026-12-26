@@ -905,6 +905,9 @@ it('leaves a ripe carrot when switching from a meal to farm restores the hostile
   bot.health = 20
   bot.entity.position = new Vec3(0, 64, 0)
   bot.entities = [9, 12].map(x => ({ name: 'zombie', position: new Vec3(x, 64, 0) }))
+  ctx.step = 'foodRecovery'
+  require('../src/goal')._applyChoice(bot, ctx, { ...DAY, health: 20 }, { step: 'farm', source: 'goal-fsm' },
+    'foodRecovery', true, 'facts-changed', '')
   await farm(bot, ctx)
   assert.deepEqual(bot.ops.dig, [])
   bot.entities = []
