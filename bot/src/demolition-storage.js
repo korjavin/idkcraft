@@ -38,14 +38,7 @@ function facing(bot, p) {
 }
 
 function paired(bot, p) {
-  const props = bot.blockAt(p)?.getProperties?.()
-  if (!['left', 'right'].includes(props?.type)) return false
-  const side = { north: [1, 0], east: [0, 1], south: [-1, 0], west: [0, -1] }[props.facing]
-  if (!side) return false
-  const n = props.type === 'left' ? 1 : -1
-  const other = bot.blockAt(p.offset(n * side[0], 0, n * side[1]))
-  const mate = other?.getProperties?.()
-  return other?.name === 'chest' && mate?.facing === props.facing && mate.type === (n === 1 ? 'right' : 'left')
+  return !!require('./supply-chests').chestMate(bot, p)
 }
 
 // One stack per call. The caller owns navigation (no path digs) and cancellation.

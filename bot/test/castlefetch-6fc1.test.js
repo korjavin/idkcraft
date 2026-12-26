@@ -125,6 +125,21 @@ describe('castlefetch v2 chest-walk noPath retries (6fc1)', () => {
     return { bot, ctx, items, chest, tick, verdict, move, keys, gathered: () => gathered }
   }
 
+  it('abandons a chest walk when the chunk loads with a solid lid cover', () => {
+    const { bot, ctx, tick } = fenceLeg()
+    const blockAt = bot.blockAt
+    bot.blockAt = () => null
+    tick()
+    assert.ok(bot.pathfinder.goal)
+    bot.blockAt = p => p.y === CHEST.y + 1
+      ? { name: 'cobblestone', transparent: false, shapes: [[0, 0, 0, 1, 1, 1]] }
+      : blockAt(p)
+    tick()
+    assert.equal(bot.pathfinder.goal, null)
+    assert.equal(ctx.castleFetch.chest, null)
+    assert.equal(bot.calls.opens.length, 0)
+  })
+
   it('nearChest skips confirmed absent V2 sightings and keeps readable containers or unknown sightings', () => {
     const remembered = { x: FAR.x + 5, y: FAR.y, z: FAR.z }
     const alternate = { x: FAR.x + 9, y: FAR.y, z: FAR.z }
