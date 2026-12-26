@@ -1187,6 +1187,9 @@ function tick(bot, ctx, now) {
     finish(bot, ctx, job, now)
     return
   }
+  if (job.tree && !deny && block && process.env.BOT_BODY === 'baritone' && !job.pillarGoal && !job.supports.size &&
+      !t.underDone && (t.under || t.refused || job.tree.floating && (!bot.canDigBlock(block) || bot.entity.onGround === false)) &&
+      approachUnderTree(bot, ctx, job, t, feet, now)) return
   // Native reach can turn true mid-jump, several blocks short of
   // the planned stance. Finish the ascent before cancelling that path.
   const ascending = t.kind === 'column' && job.pillarGoal && feet.y < pos.y - 3
@@ -1203,7 +1206,8 @@ function tick(bot, ctx, now) {
       const current = bot.blockAt(pos)
       if (current?.name !== name || logDeny(bot, ctx, job, current) || !bot.canDigBlock(current)) return
       const before = count(bot, name)
-      try { await bot.dig(current) } catch (_) { /* verify below */ }
+      let refusal
+      try { await bot.dig(current) } catch (e) { refusal = e?.code || e?.message }
       if (!active()) return
       const after = bot.blockAt(pos)
       if (after && after.name !== name) {
@@ -1221,7 +1225,8 @@ function tick(bot, ctx, now) {
           job.crown = { cells, tries: 0, until: now + SWEEP_MS }
         }
       } else {
-        nextRung(job, t, 'dig-refused')
+        if (job.tree) t.refused = true
+        nextRung(job, t, job.tree ? `dig-refused feet=${feet} ground=${bot.entity.onGround} reason=${refusal || 'unchanged'}` : 'dig-refused')
         t.hold = true // one ladder action before the next dig attempt
       }
     })
@@ -1263,6 +1268,47 @@ function nextRung(job, t, why) {
 function standable(bot, p) {
   const feet = bot.blockAt(p), head = bot.blockAt(p.offset(0, 1, 0)), floor = bot.blockAt(p.offset(0, -1, 0))
   return feet?.boundingBox === 'empty' && head?.boundingBox === 'empty' && floor?.boundingBox === 'block'
+}
+
+// A reachable log may be over open water. The regular adjacent stances
+// are at crown height, so retry from a supported cell below the canopy.
+// Prefer the side of the stump so the sapling cell stays free.
+function approachUnderTree(bot, ctx, job, t, feet, now) {
+  const pos = t.pos
+  if (!t.under) {
+    const options = []
+    for (const [dx, dz] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      for (let dy = 2; dy <= 5; dy++) {
+        const p = pos.offset(dx, -dy, dz)
+        if (feet.equals(p) || !standable(bot, p) || !solidBelow(bot, p) || occupied(bot, p)) continue
+        const floor = bot.blockAt(p.offset(0, -1, 0))
+        if (floor.name.endsWith('_leaves') || WOOD.test(floor.name) || HAZARDS.has(floor.name)) continue
+        options.push(p)
+      }
+    }
+    const score = p => p.distanceTo(feet) + (job.tree.stump && p.equals(job.tree.stump) ? 2 : 0)
+    t.under = options.sort((a, b) => score(a) - score(b))[0]
+    t.underUntil = now + WALK_MS
+  }
+  const s = t.under
+  if (s && !feet.equals(s) && now < t.underUntil) {
+    // At a narrow landing, a hanging leaf can block the only step up.
+    // Trim only reachable natural leaves directly over the approach.
+    for (let i = 0; i <= 2; i++) for (const dy of [1, 2, 3]) {
+      const q = s.offset(Math.sign(feet.x - s.x) * i, dy, Math.sign(feet.z - s.z) * i)
+      const leaf = bot.blockAt(q)
+      if (leaf?.name !== t.name.replace(/_log$/, '_leaves') || !leafSafe(bot, ctx, job, leaf) || t.leafTried?.has(key(q))) continue
+      clearGoal(bot, ctx)
+      ;(t.leafTried ||= new Set()).add(key(q))
+      run(bot, ctx, job, 'dig', async () => { try { await bot.dig(leaf) } catch (_) { /* try walking */ } })
+      return true
+    }
+    if (walk(bot, ctx, job, s, 0, `deforest:stance:${s}`, now,
+      new goals.GoalNear(s.x, s.y, s.z, 0), STANCE_MS)) return true
+  }
+  t.underDone = true
+  if (s && feet.equals(s)) t.hold = false
+  return false
 }
 
 function clearColumn(bot, ctx, job, feet, top) {

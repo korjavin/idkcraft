@@ -357,3 +357,53 @@ test('pasture already queued for repair clears the doorway before replacing the 
   require('../src/behaviours/farmbuild')(bot, ctx)
   assert.equal(ctx.deforest.tree.logs.length, 4)
 })
+
+test('refused hanging log over water retries below the crown, leaving its dirt cell free', async () => {
+  const { bot, ctx, blocks, cuts, planted, finish } = fixture()
+  blocks.clear()
+  const stump = new Vec3(44, 65, -33)
+  const log = stump.offset(0, 3, 0), stance = stump.offset(0, -1, 1)
+  const rim = stump.offset(0, 1, 2), decor = stump.offset(0, 1, 3)
+  blocks.set(String(log), 'oak_log')
+  blocks.set(String(log.offset(0, 1, 0)), 'oak_leaves')
+  for (const p of [rim, rim.offset(0, 1, 0), decor, stance.offset(0, 2, 0)]) blocks.set(String(p), 'oak_leaves')
+  blocks.set(String(stump.offset(0, -1, 0)), 'dirt')
+  blocks.set(String(stump.offset(0, -1, 2)), 'dirt')
+  blocks.set(String(stance.offset(0, -1, 0)), 'cobblestone')
+  const read = bot.blockAt
+  bot.blockAt = p => {
+    if (p.y === 62) return { name: 'water', position: p, boundingBox: 'empty' }
+    if (p.y === 63 && !blocks.has(String(p))) return { name: 'air', position: p, boundingBox: 'empty' }
+    return { ...read(p), getProperties: () => ({ persistent: p.equals(decor) }) }
+  }
+  bot.entity.position = stump.offset(0.5, 0, 4.5)
+  const dig = bot.dig
+  const attempts = []
+  bot.dig = async b => {
+    if (b.position.equals(log)) {
+      attempts.push(bot.entity.position.floored())
+      if (!bot.entity.position.floored().equals(stance)) throw new Error('moved')
+    }
+    await dig(b)
+  }
+  let goal
+  bot.pathfinder.setGoal = g => {
+    bot.pathfinder.goal = g
+    if (g) goal = g
+  }
+  const plan = planTree(bot, log)
+  assert.ok(forest.startTree(bot, ctx, plan))
+  for (let i = 0; i < 6 && !goal; i++) {
+    forest.tick(bot, ctx, Date.now() + i * 1000)
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  assert.ok(goal && goal.isEnd(stance))
+  assert.ok(cuts.some(p => p.equals(rim)))
+  assert.ok(cuts.some(p => p.equals(rim.offset(0, 1, 0))))
+  assert.equal(attempts.length, 1)
+  bot.entity.position = stance.offset(0.5, 0, 0.5)
+  await finish()
+  assert.equal(attempts.length, 2)
+  assert.equal(blocks.get(String(decor)), 'oak_leaves')
+  assert.deepEqual(planted.map(p => p.p), [stump])
+})
