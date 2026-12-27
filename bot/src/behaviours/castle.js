@@ -1560,7 +1560,7 @@ function fleetPrepChoice(bot, ctx, st, list, now, measure = readUntimed) {
     // A retired cut is still a gap after its retry clock expires. Keep
     // the column reserved, but only resume it from actual tool reach.
     if (hold?.retired && hold.why === 'unreachable' &&
-        (c.prep === 'log' || c.prep === 'cut') && !reachable(bot, c)) continue
+        (c.prep === 'log' || c.prep === 'cut') && !inReach(bot, c)) continue
     const b = blockAtXYZ(bot, c.x, c.y, c.z)
     const cap = c.prep !== 'fill' && capPermit.inspect(policy, c, b)
     if (!c.prepWait || now >= c.prepWait.until || c.prepWait.name !== b?.name || cap) {
