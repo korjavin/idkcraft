@@ -435,9 +435,6 @@ function blockCell(ctx, st, c, why, now) {
   e.ever = (e.ever | 0) + 1 // lifetime strikes: requeue resets tries, never this
   e.until = now + backoffMs(e.tries)
   e.why = String(why)
-  if (st.fleetProject && st.phase === 'prep' && e.why.startsWith('no-slot-')) {
-    ctx.prepDropBlocked = { project: st, until: e.until }
-  }
   // Consecutive-protected streak (idkcraft-v0vy): only unbroken protected
   // evidence retires fast — a transient fail in between resets the streak.
   if (why === 'protected') e.prot = (e.prot | 0) + 1
@@ -6007,8 +6004,12 @@ function digCell(bot, ctx, st, c, now, approved = null) {
   const restore = !c.reclaim && (c.clearance || (st.fleetProject && !c.prep && !natural)) && name != null && !ours && !NATURAL_SOLID.has(name)
   if (restore && ctx.castleCarry) { blockCell(ctx, st, c, 'carrying', now); return }
   // A slot for the drop, or it lies on the ground (same check as relocate).
-  if (restore && typeof bot.inventory.emptySlotCount === 'function' && bot.inventory.emptySlotCount() < 1 &&
-    !bot.inventory.items().some((it) => it.name === name && it.count < (it.stackSize || 64))) { blockCell(ctx, st, c, `no-slot-${name}`, now); return }
+  // A full pack is temporary. Do not retire a sound remodel tile while banking.
+  if ((restore || c.reclaim) && require('./packroom').capacitySlots(bot) === 0 &&
+      !bot.inventory.items().some(it => it.name === name && it.count < (it.stackSize || 64))) {
+    if (restore) blockCell(ctx, st, c, `no-slot-${name}`, now)
+    return
+  }
   const footprintOnly = name != null && !ours && !natural
   if (footprintOnly && !castleClears(clear, c, name)) { blockCell(ctx, st, c, `kept-${name}`, now); return }
   // The doorway clears from the apron like the door places (rig: scaffold

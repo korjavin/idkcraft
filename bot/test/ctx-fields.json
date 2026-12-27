@@ -2971,12 +2971,5 @@
       "src/behaviours/bring.js"
     ],
     "owner": "src/behaviours/bring.js"
-  },
-  "prepDropBlocked": {
-    "writers": [
-      "src/behaviours/castle.js",
-      "src/goal.js"
-    ],
-    "owner": "src/behaviours/castle.js"
   }
 }

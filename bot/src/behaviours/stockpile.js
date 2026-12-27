@@ -29,7 +29,7 @@ const {
   ordinaryStorageWork, capacitySlots, roomForDrop,
 } = require('./packroom')
 const {
-  chestCapacity, restoreStorageCursor, fieldOptions, fieldChestUsable, provisionFieldChest, pendingFieldBuffer, restoreBankBuffer,
+  chestCapacity, restoreStorageCursor, storageChests, fieldOptions, fieldChestUsable, provisionFieldChest, pendingFieldBuffer, restoreBankBuffer,
   chestPlanks, carriedFieldChest, fieldChestFunding, fieldSpace, fundedFieldStation, fundedStationOpen, fundedStandOpen,
 } = require('./field-storage')
 require('./flat').setFieldStorage(require('./field-storage')) // 1b1a.2.3: flat's full-pack field bank
@@ -414,9 +414,10 @@ function depositPlan(bot, ctx, keepKit = !!currentCapacityBank(ctx)) {
   // Wood ceiling counters (g0z.26): keep-first-N per call, in inventory
   // order — the same rule surplusWood applies for ensureRoom. Null on an
   // unbuilt home: the house budget needs every plank packed (the old rule).
-  const castleWoodKeep = castleWoodOpen(ctx) ? { planks: PLANK_KEEP, logs: LOG_KEEP } : null
+  const capped = castleWoodOpen(ctx) || (keepKit && ctx?.castle?.fleetProject && ctx.castle.phase === 'prep' && ctx.castle.remodelFrom)
+  const castleWoodKeep = capped ? { planks: PLANK_KEEP, logs: LOG_KEEP } : null
   // Stone ceiling pool (vmzq.39): one counter across variants, same gate.
-  let castleStoneKeep = castleWoodOpen(ctx) ? STONE_KEEP : null
+  let castleStoneKeep = capped ? STONE_KEEP : null
   // Pane-ladder keep (g0z.37): sand + glass stay packed only while a pane
   // decor cell is open, capped (3 crafts x 6 glass covers the 44 panes);
   // the rest banks like junk (vmzq.38 must not come back). Read from afar
@@ -600,6 +601,7 @@ function depositPlan(bot, ctx, keepKit = !!currentCapacityBank(ctx)) {
       if (n <= 0) continue
     }
     if (edible.has(i.name)) {
+      if (keepKit && ctx?.castle?.fleetProject && ctx.castle.phase === 'prep') continue
       n -= Math.min(foodKeep.get(lidx) || 0, n)
     } else if (i.name === 'cobblestone') {
       // Furnace cobble first (ipn.8): the shared scaffold pool below is
@@ -639,6 +641,8 @@ function depositPlan(bot, ctx, keepKit = !!currentCapacityBank(ctx)) {
       if (!plan[i].count) plan.splice(i, 1)
     }
   }
+  // Free whole slots first instead of fragmenting the working reserve.
+  if (ctx?.capacityBank?.hold?.prepFull) plan.sort((a, b) => b.count - a.count)
   const reserve = !keepKit && compostReserve(ctx)
   return reserve ? plan.filter(item => item.name !== reserve) : plan
 }
@@ -1314,7 +1318,7 @@ function logOnce(ctx, key, line) {
 // nearer than the adopted home chest, not stamped full/failed lately, and
 // not on an active castle site (castlefetch draws from those). Null = the
 // home chest stays the target.
-function storagePick(bot, ctx) {
+function storagePick(bot, ctx, prep = false) {
   try {
     const bp = bot && bot.entity && bot.entity.position
     if (!bp || typeof bp.x !== 'number') return null
@@ -1327,12 +1331,16 @@ function storagePick(bot, ctx) {
     let best = null
     for (const c of Array.isArray(ctx.chests) ? ctx.chests : []) {
       const k = chestKeyOf(c)
-      if (k === null || k === hk) continue
+      if (k === null || (!prep && k === hk)) continue
       if (Number.isFinite(c.fullAt) && now - c.fullAt < CHEST_STALE_MS) continue
       if (Number.isFinite(c.failAt) && now - c.failAt < CHEST_STALE_MS) continue
       if (active && require('../castle').onSite(st, c, 0, 0)) continue
       const d = Math.hypot(bp.x - c.x, bp.y - c.y, bp.z - c.z)
-      if (!(d < hd) || (!h && d > SITE_STORE_RADIUS)) continue
+      if (prep ? d > SITE_STORE_RADIUS : (!(d < hd) || (!h && d > SITE_STORE_RADIUS))) continue
+      if (prep) {
+        const name = blockNameAt(bot, c.x, c.y, c.z)
+        if (name && !['chest', 'trapped_chest', 'barrel'].includes(name)) continue
+      }
       if (!best || d < best.d) best = { c, d }
     }
     if (!best) return null
@@ -1403,6 +1411,14 @@ function fundedPrepBank(bot, ctx, hold) {
 function capacityBankRoute(bot, ctx, hold = acquireCapacity(ctx, 'stone')) {
   if (!ordinaryStorageWork(ctx) || Date.now() < (ctx.capacityBankRetryAt || 0)) return null
   if (!depositPlan(bot, ctx, true).length) return null
+  // Reuse a nearby store before provisioning a new one or walking home.
+  if (hold?.prepFull) {
+    try {
+      rememberChests(ctx, storageChests(bot, bot.entity.position, 16, 16))
+    } catch (_) { /* use remembered chests when a local scan is unavailable */ }
+  }
+  const nearby = hold?.prepFull && storagePick(bot, ctx, true)
+  if (nearby) return { site: true, nearby }
   if (hasSiteCapacityBank(bot, ctx)) return { site: true }
   // A full-pack bank skips chests an earlier trip found full, so it can provision a fresh one.
   const field = fieldCapacityOptions(bot, ctx, hold?.prepFull ? 'castle' : ctx.step, hold?.prepFull ? ctx.prepFullChestsFull : undefined, hold?.prepFull)
@@ -1521,8 +1537,10 @@ function rearmCapacityWork(ctx, trip) {
 }
 
 function observeCapacityDeposit(bot, ctx, trip, banked) {
-  if (!trip || currentCapacityBank(ctx) !== trip || banked <= 0 || !capacityRoom(bot, ctx, trip)) return
+  if (!trip || currentCapacityBank(ctx) !== trip || banked <= 0) return
   const slots = capacitySlots(bot)
+  // A smaller verified haul is useful too if there is no more surplus or space.
+  if (!capacityRoom(bot, ctx, trip) && !(trip.hold.prepFull && slots > 2 && slots > trip.slots)) return
   trip.ready = rearmCapacityWork(ctx, trip)
   if (trip.ready) {
     ctx.capacityBankRetryAt = 0
@@ -1534,7 +1552,7 @@ function capacityRoom(bot, ctx, trip, spare = Number(!!pendingFieldBuffer(bot)))
   const slots = capacitySlots(bot)
   // The pane/blast fetch rungs leave two empty slots for their next craft.
   const reserve = reserveCorner(bot, ctx)
-  const required = trip.hold.prepSlots ? trip.hold.prepSlots + Number(reserve) :
+  const required = trip.hold.prepFull ? 10 : trip.hold.prepSlots ? trip.hold.prepSlots + Number(reserve) :
     trip.step === 'castlefetch' && ['pane', 'blast_furnace'].includes(trip.hold.kind) ? 2 : 1
   return trip.slots !== null && slots !== null && slots - spare > trip.slots && slots - spare >= required &&
     !(reserve && packStacks(bot) + spare >= PACK_RESERVE)
@@ -2186,7 +2204,7 @@ function stockpileSite(bot, ctx, bp) {
       const res = await withBankChest(bot, ctx, async (window) => {
         for (const p of planOf(bot, ctx)) {
           before += p.count
-          if (valid && !valid()) break
+          if (valid && (!valid() || (trip.hold.prepFull && banked && capacityRoom(bot, ctx, trip)))) break
           const entry = bot.registry && bot.registry.itemsByName && bot.registry.itemsByName[p.name]
           const type = entry && typeof entry.id === 'number' ? entry.id : null
           if (type == null) continue
@@ -2381,7 +2399,7 @@ function stockpileStep(bot, ctx) {
   // across the map. Falls back to home below when the site fails
   // synchronously and the home leg is the feasible-approved unblock.
   try {
-    if (siteMode(bot, ctx) && !ctx.stockpileHomeLatch) {
+    if (!ctx.capacityBank?.nearby && siteMode(bot, ctx) && !ctx.stockpileHomeLatch) {
       stockpileSite(bot, ctx, bp)
       if (!failedSync(ctx) || !homeFallbackViable(bot, ctx)) return
       // The site cannot take it: the home walk is the unblock feasible
@@ -2400,16 +2418,17 @@ function stockpileStep(bot, ctx) {
     }
   } catch (_) { /* undecidable: home below */ }
   const home = ctx.home
-  if (!home || !home.site) {
+  const nearby = ctx.capacityBank?.nearby
+  if (!nearby && !home?.site) {
     fail(ctx, 'no-home')
     return
   }
 
   // Nearest free known chest beats a farther home chest (storagePick).
-  const alt = storagePick(bot, ctx)
+  const alt = nearby || storagePick(bot, ctx)
   // Adopt-on-sight: a chest an earlier run left at a candidate spot is
   // claimed, never rebuilt. A ghost claim (mined chest) unadopts.
-  if (!home.chest && !alt) {
+  if (!alt && !home.chest) {
     let spot = null
     try {
       spot = chestSpotFor(bot, ctx)
@@ -2456,6 +2475,7 @@ function stockpileStep(bot, ctx) {
   // A remembered chest that failed: stamp it and re-pick next tick.
   const altFailed = (stamp) => {
     try { if (stamp === 'fullAt') alt.fullAt = Date.now(); else markChestFailed(ctx, alt) } catch (_) { /* best-effort */ }
+    if (nearby) ctx.capacityBank.nearby = storagePick(bot, ctx, true)
     ctx.stepStatus = 'running'
     ctx.lastGoalKey = null
   }
@@ -2552,7 +2572,7 @@ function stockpileStep(bot, ctx) {
       const res = await withBankChest(bot, ctx, async (window) => {
         for (const p of depositPlan(bot, ctx)) {
           before += p.count
-          if (valid && !valid()) break
+          if (valid && (!valid() || (trip.hold.prepFull && banked && capacityRoom(bot, ctx, trip)))) break
           const entry = bot.registry && bot.registry.itemsByName && bot.registry.itemsByName[p.name]
           const type = entry && typeof entry.id === 'number' ? entry.id : null
           if (type == null) continue
@@ -2638,6 +2658,13 @@ function stockpileStep(bot, ctx) {
           try {
             console.log(`gear handed ${handed.join(', ')} to chest`)
           } catch (_) { /* logging best-effort */ }
+        }
+      }
+      if (nearby && banked && capacitySlots(bot) < 10 && depositPlan(bot, ctx).length) {
+        altFailed('fullAt')
+        if (trip.nearby || !trip.ready) {
+          trip.ready = false
+          return
         }
       }
       if (alt && before > 0 && banked === 0) { altFailed('fullAt'); return } // full: next nearest

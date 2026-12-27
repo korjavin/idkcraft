@@ -380,3 +380,20 @@ test('food pickup approaches the harvested air cell instead of a nearer planted 
   assert.equal(ctx.loot, null)
   assert.equal(bot.pathfinder.goal, null)
 })
+
+test('castle prep sweeps supported salvage after unloading and releases the same order', t => {
+  const { bot, ctx, drop, pack } = fullPack(t)
+  const castle = { fleetProject: 23, site: { x: 6, y: 64, z: 6 }, rot: 0, phase: 'prep' }
+  Object.assign(ctx, { loot: null, step: 'castle', work: true, castle, body: { owner: 'work' } })
+  drop(2, 'oak_planks', 7)
+  assert.equal(loot.tick(bot, ctx), false)
+  pack.length = 26
+  assert.equal(loot.tick(bot, ctx), true)
+  assert.equal(bot.pathfinder.goal.x, 15)
+  delete bot.entities[2]
+  assert.equal(loot.tick(bot, ctx), false)
+  assert.equal(ctx.loot, null)
+  assert.equal(ctx.castle, castle)
+  drop(3, 'oak_planks', 7)
+  assert.equal(loot.tick(bot, ctx), false)
+})

@@ -147,6 +147,11 @@ function capacitySlots(bot) {
   } catch (_) { return null }
 }
 
+function prepPackLow(bot) {
+  const slots = capacitySlots(bot)
+  return slots !== null && slots <= 2
+}
+
 function workCapacityBlocked(bot, ctx, accepts) {
   if (!ordinaryStorageWork(ctx) || capacitySlots(bot) !== 0) return false
   return !invItems(bot).some(item => item && accepts(item.name) && item.count < (item.stackSize || 64))
@@ -330,6 +335,7 @@ module.exports = {
   invItems,
   ordinaryStorageWork,
   capacitySlots,
+  prepPackLow,
   workCapacityBlocked,
   surplusWood,
   withChest,

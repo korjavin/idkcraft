@@ -189,8 +189,8 @@ test('full pack banks before digging and final sweep banks picked up drops', asy
     } })
   for (let i = 0; i < 36; i++) items.push({ name: 'stone', type: i + 1, count: 1, stackSize: 64 })
   ctx.demolish = start(bot, ctx.demolish.area)
-  await run(); await run()
-  assert.equal(ctx.demolish.deposited, 2)
+  for (let i = 0; i < 10; i++) await run()
+  assert.equal(ctx.demolish.deposited, 10)
   assert.equal(dug.length, 0)
   await run()
   assert.equal(dug.length, 1)
@@ -202,9 +202,9 @@ test('full pack banks before digging and final sweep banks picked up drops', asy
   ctx.demolish.settle = 0
   await run()
   await run()
-  assert.equal((await run()).deposited, 5)
-  assert.deepEqual(banked, [[1, 1], [2, 1], [3, 3]])
-  assert.equal(items.length, 34)
+  assert.equal((await run()).deposited, 13)
+  assert.deepEqual(banked, [...Array.from({ length: 10 }, (_, i) => [i + 1, 1]), [11, 3]])
+  assert.equal(items.length, 26)
   assert.equal(items[0].count, 1)
 })
 

@@ -94,6 +94,33 @@ function end(ctx, left, bot) {
   return false
 }
 
+// A removed ceiling drops material onto the floor below. Sweep a nearby
+// cluster on return from storage and periodically between cuts.
+const nextSweep = new WeakMap()
+function sweepPrep(bot, ctx, now) {
+  const st = ctx.castle
+  if (ctx.step !== 'castle' || !st?.fleetProject || st.phase !== 'prep' || st.parked || !st.site ||
+      ctx.castleCarry || ctx.castlePickup || ctx.digInFlight || ctx.placeInFlight || ctx.castleBuildFlight ||
+      ctx.body?.owner !== 'work' || now < (nextSweep.get(st) || 0) || freeSlots(bot) <= 2 ||
+      !require('./behaviours/packroom').ordinaryStorageWork(ctx)) return
+  const castle = require('./castle')
+  let best = 12, target
+  for (const e of Object.values(bot.entities || {})) {
+    if (e?.name !== 'item' || e.isValid === false || !e.position || !e.item || bot._lootDiscards?.has(e)) continue
+    const d = e.position.distanceTo(bot.entity.position)
+    if (d > best || Math.abs(e.position.y - bot.entity.position.y) > 4 ||
+        !(castle.isStone(e.item) || e.item === 'dirt' || /_(planks|log|fence)$/.test(e.item)) ||
+        !castle.onSite(st, e.position) || !supported(bot, { wait: true }, e)) continue
+    best = d
+    target = e
+  }
+  if (!target) return
+  nextSweep.set(st, now + 25000)
+  noteDig(bot, ctx, target.position.floored())
+  ctx.loot.project = st
+  console.log(`castle prep pickup item=${target.item} dist=${Math.round(best)} free=${freeSlots(bot)}`)
+}
+
 // true = loot owns this tick's body. danger: hostile close / fleeing.
 function tick(bot, ctx, danger, defer) {
   const now = Date.now()
@@ -109,8 +136,11 @@ function tick(bot, ctx, danger, defer) {
   }
   const v2 = process.env.BOT_BODY === 'baritone'
   if (v2) observeDiscard(bot, now)
+  if (v2 && !danger && !ctx.loot && ctx.step === 'castle' && !defer?.()) sweepPrep(bot, ctx, now)
   const L = ctx.loot
   if (!L) return false
+  if (L.project && (ctx.step !== 'castle' || ctx.castle !== L.project || L.project.phase !== 'prep' ||
+      L.project.parked || !require('./behaviours/packroom').ordinaryStorageWork(ctx) || freeSlots(bot) <= 2)) return end(ctx, 0, bot)
   let drops = dropsNear(bot, L.c)
   if (v2 && bot._lootDiscards) drops = drops.filter(d => !bot._lootDiscards.has(d))
   const ids = new Set(drops.map((d) => d.id))
