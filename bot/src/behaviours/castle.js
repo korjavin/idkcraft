@@ -1572,7 +1572,11 @@ function fleetPrepChoice(bot, ctx, st, list, now, measure = readUntimed) {
     }
     // A retired cut is still a gap after its retry clock expires. Keep
     // the column reserved, but only resume it from actual tool reach.
-    if (hold?.retired && hold.why === 'unreachable' &&
+    // A ground approach to a suspended head cannot close the vertical
+    // gap. Keep it pending while masonry brings workers up to its level.
+    const aboveReach = !c.optionalYard && pos && hold?.tries >= 2 &&
+      c.y + 0.5 - (Math.max(pos.y, st.site.y) + 1.6) > flat.REACH_DIG
+    if ((hold?.retired || aboveReach) && hold.why === 'unreachable' &&
         (c.prep === 'log' || c.prep === 'cut') && !inReach(bot, c)) {
       distantCut ||= c
       continue
