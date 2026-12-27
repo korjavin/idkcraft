@@ -4341,9 +4341,18 @@ async function decide(bot, ctx, timing) {
     const quarry = require('./castle-quarry')
     const owed = quarry.savedReturn(bot, ctx)
     if (owed && quarry.active(bot, ctx)) delete ctx.quarryOwed
-    // Restart the clock when the hold was not continuous (a resumed return ran in the enclosed reflex).
-    else if (owed && (ctx.quarryOwed?.entry !== owed || Date.now() - ctx.quarryOwed.seen > 5000)) ctx.quarryOwed = { entry: owed, since: Date.now() }
-    if (ctx.quarryOwed) ctx.quarryOwed.seen = Date.now()
+    else if (owed) {
+      // Enclosed route searches can take several ticks without moving.
+      // Only a changed footing demonstrates progress across that gap.
+      const p = bot.entity.position
+      const feet = [p.x, p.y, p.z].map(Math.floor).join(',')
+      const hold = ctx.quarryOwed
+      const now = Date.now()
+      if (hold?.entry !== owed || (now - hold.seen > 5000 && feet !== hold.feet)) {
+        ctx.quarryOwed = { entry: owed, since: now }
+      }
+      Object.assign(ctx.quarryOwed, { seen: now, feet })
+    }
     // A receipt nothing resumes must not hold the body forever: retire it and fall through to other work.
     if (owed && ctx.quarryOwed && Date.now() - ctx.quarryOwed.since > QUARRY_OWED_MAX_MS) {
       console.log(`castle quarry: retiring an owed return nothing resumed for ${Math.round((Date.now() - ctx.quarryOwed.since) / 1000)}s`)
