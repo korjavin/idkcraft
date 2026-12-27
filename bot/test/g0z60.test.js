@@ -122,6 +122,25 @@ describe('castlefetch draws the bank chests (g0z.60)', () => {
     })
   }
 
+  it('returns a partial stone load when the pack fills before the next bank', async t => {
+    process.env.BOT_BODY = 'baritone'
+    word('stone')
+    const items = [{ name: 'cobblestone', count: 64 }, { name: 'stone_pickaxe', count: 1 }]
+    const chests = { '100,64,170': [{ name: 'cobblestone', count: 400 }], '110,64,190': [{ name: 'cobblestone', count: 100 }] }
+    const bot = makeBot({ items, chests, at: pos(100.5, 64, 171.5) })
+    const ctx = ctxFor()
+    ctx.castle.siteChest = pos(110, 64, 190)
+    t.mock.method(stockpileMod, 'withdrawAnyFromChest', async () => {
+      items[0].count += 26
+      return { got: 26, why: 'pack-full', counts: { cobblestone: 374 } }
+    })
+    fetch(bot, ctx)
+    await settle()
+    fetch(bot, ctx)
+    assert.equal(ctx.stepStatus, 'done')
+    assert.equal(count(bot, 'cobblestone'), 90)
+  })
+
   it('planks leg draws the castle site chest', async () => {
     word('planks')
     const chests = { '110,64,190': [{ name: 'oak_planks', count: 100 }] }
