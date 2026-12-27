@@ -448,3 +448,21 @@ it('a potato pickup walk that only yields the previous carrot still replants the
   assert.deepEqual(plants, [soil[0]])
   assert.equal(fr.needed(bot, ctx, facts), false)
 })
+
+it('keeps mild prep hunger local but preserves distant emergency meals', () => {
+  const bot = mkBot()
+  bot.food = 17
+  bot.health = 16
+  bot.registry.blocksByName.wheat = { id: 8 }
+  blocks = [58, 12].map(x => ({ name: 'wheat', position: new Vec3(x, 64, 0), getProperties: () => ({ age: 7 }) }))
+  const ctx = { step: 'foodRecovery', castle: { phase: 'prep', fleetId: 'site' } }
+  assert.equal(farm.mealCrop(bot, ctx).x, 12)
+  blocks.pop()
+  assert.equal(farm.mealCrop(bot, ctx), null)
+  assert.equal(farm.mealCrop(bot, { step: 'foodRecovery' }).x, 58)
+  bot.health = 4
+  assert.equal(farm.mealCrop(bot, ctx).x, 58)
+  bot.health = 20
+  bot.food = 5
+  assert.equal(farm.mealCrop(bot, ctx).x, 58)
+})

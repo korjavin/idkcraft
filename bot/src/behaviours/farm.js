@@ -245,6 +245,10 @@ function nearestCell(bot, ctx, names, radius, { forDig = false, ripe = false, ok
     }
     const d = Math.hypot(x + 0.5 - bp.x, y - bp.y, z + 0.5 - bp.z)
     if (meal && d > radius) continue
+    // Do not chain distant fields for a small top-up during fleet grading.
+    // Keep the full scan cached for an injury or a drop in hunger.
+    if (meal && d > 32 && ctx.castle?.fleetId && ctx.castle.phase === 'prep' &&
+        bot.food >= 16 && bot.health >= 12) continue
     cands.push({ x, y, z, d, ...(meal && { wheat: b.name === 'wheat' }) })
   }
   // One ripe vegetable feeds immediately. Wheat takes three pickups and a bench.
