@@ -1910,6 +1910,13 @@ function independentCourse(bot, ctx, st, prepColumns, now, access, policy, stock
       }
       workable.push(result)
     }
+    // Keep slot priority for shared clicks and committed walks. A distant
+    // slot should not pull us off a stone only we can place from here.
+    if (fallback?.cell.kind === 'stone' && pinned == null && !fleetCastle.roster().some(name => {
+      const peer = name !== bot.username && bot.players?.[name]?.entity?.position
+      const c = fallback.cell
+      return peer && Math.hypot(peer.x - c.x - 0.5, peer.z - c.z - 0.5) <= 5
+    })) return fallback
     for (const result of workable) {
       const c = result.cell
       if (c.idx !== pinned && fallback) {
