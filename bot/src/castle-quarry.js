@@ -800,7 +800,7 @@ function walkToSurface(bot, ctx, q, now) {
     if (q.plan === null) return 'walking'
     if (!q.plan) {
       // A grounded body can overlap a ledge while its centre is over air.
-      // Only a collision-free mushroom on solid ground permits a full step.
+      // Allow a full step over a shallow dry floor when another worker holds the lip.
       const bp = bot.entity.position
       const foot = T.at(bot, pos)
       const mushroom = (foot?.name === 'red_mushroom' || foot?.name === 'brown_mushroom') &&
@@ -808,10 +808,29 @@ function walkToSurface(bot, ctx, q, now) {
         T.solid(T.at(bot, T.shift(pos, 0, -1))) && T.air(T.at(bot, T.shift(pos, 0, 1)))
       if (!q.surfaceStats && Math.abs(bp.y - pos.y) < 0.02 &&
           (mushroom || [-1, 0, 1].every(y => T.air(T.at(bot, T.shift(pos, 0, y)))))) {
+        const below = T.shift(pos, 0, -1)
+        const shallow = q.project?.fleetProject && q.project.phase === 'prep' &&
+          T.stance(bot, below) && !T.routeOccupied(bot, below) && !T.routeOccupied(bot, pos)
         for (const [dx, dz] of DIR) {
           const p = T.shift(pos, dx, 0, dz)
-          if (!mushroom && (Math.abs(bp.x - p.x - 0.5) >= 0.8 || Math.abs(bp.z - p.z - 0.5) >= 0.8)) continue
+          if (!mushroom && !shallow && (Math.abs(bp.x - p.x - 0.5) >= 0.8 || Math.abs(bp.z - p.z - 0.5) >= 0.8)) continue
           if (!T.stance(bot, p) || T.routeOccupied(bot, p) || T.routeOccupied(bot, p.offset(0, 1, 0))) continue
+          if (T.waypoint(bot, ctx, q, p, now, q.walkKey || 'castle-quarry-walk')) return 'walking'
+          break
+        }
+      }
+      // A night pillar can leave the entire one-step search on a single tile.
+      // Step down once only onto a clear landing with a second dry tile.
+      if (q.project?.fleetProject && q.project.phase === 'prep' && q.surfaceStats?.queued === 1 &&
+          !q.surfaceStats.changed && T.stance(bot, pos) && Math.abs(bp.y - pos.y) < 0.02) {
+        for (const [dx, dz] of DIR) {
+          const p = T.shift(pos, dx, -2, dz)
+          const next = T.shift(p, dx, 0, dz)
+          if (!T.stance(bot, p) || !T.stance(bot, next)) continue
+          if (![0, 1, 2, 3].every(y => {
+            const cell = T.shift(p, 0, y)
+            return T.air(T.at(bot, cell)) && !T.routeOccupied(bot, cell)
+          })) continue
           if (T.waypoint(bot, ctx, q, p, now, q.walkKey || 'castle-quarry-walk')) return 'walking'
           break
         }
