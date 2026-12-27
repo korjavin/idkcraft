@@ -1912,6 +1912,7 @@ test('a successful stone arrival clicks the visible part of the top face from th
   assert.equal((transport.state.placeLog || []).length, 0)
   bot.pathfinder.isMoving = () => false
   ctx.lastPathStatus = 'success'
+  ctx.fleetPrepBound = { project: st, since: Date.now() - 60000, lastAt: Date.now() }
   const delayed = Promise.withResolvers()
   native._selectPending = delayed.promise
   await tick()
@@ -1920,11 +1921,13 @@ test('a successful stone arrival clicks the visible part of the top face from th
   delayed.resolve()
   await new Promise(resolve => setImmediate(resolve))
   assert.equal((transport.state.placeLog || []).length, 0, 'ray obstructed after selecting the slot')
+  assert.ok(ctx.fleetPrepBound)
   put(target.offset(-1, 0, 0), 'air')
   await tick() // reestablish a current owned approach
   ctx.lastPathStatus = 'success'
   await tick()
   assert.equal(bot.blockAt(target).name, 'andesite')
+  assert.ok(!ctx.fleetPrepBound, 'confirmed masonry ends the idle wait')
   assert.deepEqual(transport.state.placeLog.map(p => [key(p), p.face, p.cursor]),
     [[key(target), 'up', { x: 0.25, y: 1, z: 0.75 }]])
 })
