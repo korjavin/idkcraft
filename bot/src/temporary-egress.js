@@ -53,6 +53,8 @@ function noteQuarry(bot, ctx, now = Date.now()) {
 function quarryFloor(bot, p) {
   const b = at(bot, shift(p, 0, -1))
   if (!Number.isSafeInteger(b?.stateId) || b.boundingBox !== 'block') return null
+  // Gravel is footing only. Recheck the fixed cube beneath it on each route validation.
+  if (b.name === 'gravel') return solid(at(bot, shift(p, 0, -2))) ? b.stateId : null
   // Ore is safe footing only. Keep it out of the restorable CUBES set.
   return solid(b) || b.name.endsWith('_ore') || b.name === 'grass_block' || castle.isStone(b.name) || b.name.endsWith('_planks') ? b.stateId : null
 }

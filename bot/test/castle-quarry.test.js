@@ -2493,3 +2493,16 @@ for (const [elevated, dropName] of [[false, 'andesite'], [true, 'andesite'], [tr
     }
   })
 }
+
+test('covered return crosses gravel only while its fixed support is loaded', t => {
+  const { bot, entry, put } = game(t)
+  const floor = entry.offset(0, -1, 0)
+  put(floor, 'gravel')
+  put(entry.offset(0, -2, 0), 'andesite')
+  assert.equal(egress.terrain.stance(bot, entry)?.floor, states.gravel)
+  assert.equal(egress.terrain.solid(bot.blockAt(floor)), false)
+  for (const name of ['air', 'water', 'gravel', null]) {
+    put(entry.offset(0, -2, 0), name)
+    assert.equal(egress.terrain.stance(bot, entry), null)
+  }
+})
