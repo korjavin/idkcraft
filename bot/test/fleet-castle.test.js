@@ -652,7 +652,7 @@ test('fleet prep leaves a protected yard contour and unsupported log, clears a s
   assert.ok(c.bot.placed.length > 0, c.ctx.castle.status)
 })
 
-test('four fleet workers spread across independent prep heads and keep a viable approach', async t => {
+for (const material of ['oak_log', 'dirt']) test(`four fleet workers spread across independent prep heads and keep a viable approach (${material})`, async t => {
   const { client, blocks } = setup(t)
   const members = names.map(client)
   const reporter = members[0].bot.players[owner].entity
@@ -664,8 +664,8 @@ test('four fleet workers spread across independent prep heads and keep a viable 
   }
   const roots = [11, 15, 19, 23].map(x => pos(x, 7))
   for (const root of roots) {
-    blocks.set(key(root), 'oak_log')
-    blocks.set(key(root.offset(0, 1, 0)), 'oak_log')
+    blocks.set(key(root), material)
+    if (material === 'oak_log') blocks.set(key(root.offset(0, 1, 0)), material)
     blocks.set(key(root.offset(0, 2, 0)), 'oak_leaves')
   }
   const from = pos(17, 15).offset(0.5, 0, 0.5)
@@ -704,7 +704,7 @@ test('four fleet workers spread across independent prep heads and keep a viable 
   last.bot.entity.position = from.clone()
   await last.ticker.tick()
   assert.notEqual(last.ctx.castleCell.idx, activeIdx, 'a target in backoff releases the approach')
-  assert.ok(roots.some(root => key(root) === key(goalOf(last))), 'the lower log still gates its entire column')
+  assert.ok(roots.some(root => key(root) === key(goalOf(last))), 'the first block still gates its entire column')
 
   // An expired noPath must not send the fourth worker back to the same
   // column while three untried heads remain.
@@ -724,6 +724,7 @@ test('four fleet workers spread across independent prep heads and keep a viable 
   last.bot.entity.position = from.clone()
   await last.ticker.tick()
   assert.equal(key(goalOf(last)), key(closer), 'the last viable head is usable from any roster slot')
+  if (material === 'dirt') return // Only stacked trunks need the axe checks below.
   const axe = { name: 'stone_axe', count: 1 }
   last.bot.entity.position = closer.offset(1.5, 0, 0.5)
   last.bot.heldItem = axe
