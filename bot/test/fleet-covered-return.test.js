@@ -541,3 +541,23 @@ test('prep lip with occupied support can sidestep above a shallow dry floor only
   assert.deepEqual(['x', 'y', 'z'].map(k => bot.pathfinder.goal[k]), [1, 49, -1])
   assert.equal(bot.pathfinder.movements.canDig, false)
 })
+
+for (const lip of [true, false]) test('prep descent onto dry connected stairs from ' + (lip ? 'trunk edge' : 'pillar'), t => {
+  const { bot, ctx } = cave(t, false)
+  bot.entity.position = new Vec3(0.5, 49, lip ? -0.75 : -0.5)
+  let floor = 'grass_block'
+  bot.blockAt = p => {
+    const top = p.x !== 0 || p.z < -2 ? 52 : p.z === -2 ? 48 : p.z === -1 ? (lip ? 46 : 48) : 46 + Number(lip) + (lip ? p.z : -p.z)
+    const name = p.y > top ? 'air' : p.z === -2 ? 'oak_log' : lip && p.z === -1 ? floor : 'grass_block'
+    return { position: p, name, stateId: 1, boundingBox: name === 'air' ? 'empty' : 'block' }
+  }
+  const leg = { deadline: 120000, project: ctx.castle }
+  if (lip) floor = 'water'
+  else bot.players.peer = { entity: { position: new Vec3(0.5, 46, 1.5) } }
+  assert.equal(walkToSurface(bot, ctx, leg, 0), 'blocked')
+  floor = 'grass_block'
+  delete bot.players.peer
+  assert.equal(walkToSurface(bot, ctx, leg, 1), 'walking')
+  assert.deepEqual(['x', 'y', 'z'].map(k => bot.pathfinder.goal[k]), [0, lip ? 48 : 47, 0])
+  assert.equal(bot.pathfinder.movements.canDig, false)
+})
