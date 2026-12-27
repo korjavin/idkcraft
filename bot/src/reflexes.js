@@ -709,14 +709,17 @@ function fleeReflex(bot, ctx, state) {
   // An individually adopted castle has no fleet ticket. Its delivery
   // still gets the same strict daylight cover check as a farm order.
   const delivery = cc && ctx.bring && (fleet || ctx.castle.adopted)
-  const prep = fleet && ctx.castle.phase === 'prep' && (ctx.step === 'castle' || ctx.step === 'gocastle') && bot.entity.onGround === true
+  // Prep waits switch to rest between walks. Keep counting hidden outer
+  // guard returns there, but retain the full inner guard during rest.
+  const resting = ctx.step === 'rest'
+  const prep = fleet && ctx.castle.phase === 'prep' && (ctx.step === 'castle' || ctx.step === 'gocastle' || resting) && bot.entity.onGround === true
   const guardCandidate = e => ctx.castle.phase === 'complete' || (prep && bp.y - e.position.y >= 3)
   const covered = (e, dist) => {
     if (prep) {
       // A worker can cross directly over a cave during grading. Verify
       // both the roof and the worker's floor on every tick, since either
       // can be the next cut. Keep checking for a second surface threat.
-      if (guardCandidate(e) && dist <= range && entityVisible(bot, e) === false) {
+      if (!resting && guardCandidate(e) && dist <= range && entityVisible(bot, e) === false) {
         try {
           const feet = e.position.floored()
           if (fullBlock(bot.blockAt(bp.floored().offset(0, -1, 0))) &&
