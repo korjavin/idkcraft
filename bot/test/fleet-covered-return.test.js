@@ -492,3 +492,21 @@ test('prep retains a low outdoor exit when the stairs end there', t => {
   for (let i = 0; i < 32 && !leg.plan; i++) assert.equal(walkToSurface(bot, ctx, leg, 0), 'walking')
   assert.equal(leg.plan.path.at(-1).y, 54)
 })
+
+test('covered return steps off a mushroom onto adjacent dry footing without digging', t => {
+  const { bot, ctx } = cave(t)
+  const read = bot.blockAt
+  let plant = 'red_mushroom'
+  bot.blockAt = p => p.x === 0 && p.z === -2 && p.y === 49
+    ? { position: p, name: plant, boundingBox: 'empty', shapes: [] }
+    : p.x === 0 && p.z === -1 && [49, 50].includes(p.y)
+      ? { position: p, name: 'air', stateId: 0, boundingBox: 'empty' } : read(p)
+  const leg = { deadline: 120000 }
+  plant = 'water'
+  assert.equal(walkToSurface(bot, ctx, leg, 0), 'blocked')
+  plant = 'red_mushroom'
+  assert.equal(walkToSurface(bot, ctx, leg, 0), 'walking')
+  assert.deepEqual(['x', 'y', 'z'].map(k => bot.pathfinder.goal[k]), [0, 49, -1])
+  assert.equal(bot.pathfinder.movements.canDig, false)
+  assert.equal(walkToSurface(bot, ctx, leg, leg.walkUntil), 'blocked')
+})
