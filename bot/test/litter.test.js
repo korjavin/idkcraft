@@ -452,3 +452,22 @@ test('explicit high tidy still counts a failed side approach', t => {
   for (let i = 0; i < 20; i++) tidy(bot, ctx)
   assert.equal(e.fails, 1)
 })
+
+test('fleet prep does not undo a surface return for deep litter (etg4)', t => {
+  const { bot, ctx, e, goals, blocks, k } = ledge(t, 151.5, 58.5)
+  ctx.castle = { site: { x: 143, y: 64, z: -13 }, phase: 'prep', fleetProject: 200003 }
+  Object.assign(e, { x: 160, y: 28, z: 59, reason: 'recover' })
+  blocks.set(k(e), e.name)
+  bot.entity.position.y = 64
+  const feasible = () => tidy.tidyFeasible({ time: 'day' }, bot, ctx)
+  assert.equal(feasible(), false)
+  ctx.tidy = { gen: ctx.stepGen, target: e }
+  tidy(bot, ctx)
+  assert.equal(goals.filter(Boolean).length, 0)
+  assert.equal(ctx.litter[0], e)
+  ctx.llmOrder = { explicit: true, i: 0, steps: [{ step: 'tidy' }] }
+  assert.equal(feasible(), true)
+  delete ctx.llmOrder
+  bot.entity.position = new Vec3(159.5, 28, 59.5)
+  assert.equal(feasible(), true)
+})
