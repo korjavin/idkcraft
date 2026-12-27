@@ -411,7 +411,11 @@ function movementsFor(owner, bot, ctx, extra) {
   const forest = owner === 'deforest'
   const pillar = forest && ctx.deforest?.pillarGoal && !ctx.deforest.paused && reach.live(ctx) &&
     (extra?.pillarGoal === ctx.deforest.pillarGoal || bot.pathfinder?.goal === ctx.deforest.pillarGoal)
-  const noEditWalk = (forest && !pillar) || maintenance || extra?.noEditWalk || (ctx?.demolish?.goal && ctx.demolish.goal === bot.pathfinder?.goal && !demolishBuild) || (ctx?.patch?.goal && ctx.patch.goal === bot.pathfinder?.goal) ||
+  // Shared grading cuts and fills are explicit. A path to a distant
+  // fill must not excavate its own tunnel below the work site.
+  const grading = process.env.BOT_BODY === 'baritone' && owner === 'work' && ctx?.step === 'castle' &&
+    ctx.castle?.fleetProject && ctx.castle.phase === 'prep'
+  const noEditWalk = grading || (forest && !pillar) || maintenance || extra?.noEditWalk || (ctx?.demolish?.goal && ctx.demolish.goal === bot.pathfinder?.goal && !demolishBuild) || (ctx?.patch?.goal && ctx.patch.goal === bot.pathfinder?.goal) ||
     (pickup && pickup === bot.pathfinder?.goal) ||
     bot.pathfinder?.goal?.shareRetreat || bot.pathfinder?.goal?.tidyWalk || // h0lo.64: tidy walks never edit the world
     bot.pathfinder?.goal?.hostileClusterExit ||

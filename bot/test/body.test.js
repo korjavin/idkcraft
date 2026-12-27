@@ -516,6 +516,23 @@ describe('castle break guard (g0z.55)', () => {
     })
   })
 
+  it('fleet grading approaches cannot tunnel under the site, even on a settings refresh', () => {
+    withBody('baritone', () => {
+      const bot = v2Bot()
+      bot.entity = { position: { x: 10, y: 55, z: -8 } }
+      const ctx = { step: 'castle', castle: { site: SITE, phase: 'prep', fleetProject: '200' } }
+      const sync = () => {
+        body.movementsFor('work', bot, ctx)
+        return movementsToSettings(bot.pathfinder.movements, registry)
+      }
+      assert.equal(sync().allowBreak, 'false')
+      assert.equal(sync().allowBreakAnyway, 'air')
+      assert.equal(sync().allowPlace, 'false')
+      ctx.castle.phase = 'build'
+      assert.equal(sync().allowBreak, 'true')
+    })
+  })
+
   it('v2 place guard (g0z.64): allowPlace false within 48 of any known castle centre (a peer one with ctx.castle = null), true at 60; the flip re-pushes once', () => {
     withBody('baritone', () => {
       const bot = v2Bot()
