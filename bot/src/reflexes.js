@@ -709,11 +709,11 @@ function fleeReflex(bot, ctx, state) {
   // An individually adopted castle has no fleet ticket. Its delivery
   // still gets the same strict daylight cover check as a farm order.
   const delivery = cc && ctx.bring && (fleet || ctx.castle.adopted)
-  const prep = fleet && ctx.castle.phase === 'prep' && ctx.step === 'castle' && bot.entity.onGround === true
-  const guardCandidate = e => ctx.castle.phase === 'complete' || (prep && bp.y - e.position.y >= 6)
+  const prep = fleet && ctx.castle.phase === 'prep' && (ctx.step === 'castle' || ctx.step === 'gocastle') && bot.entity.onGround === true
+  const guardCandidate = e => ctx.castle.phase === 'complete' || (prep && bp.y - e.position.y >= 3)
   const covered = (e, dist) => {
     if (prep) {
-      // Only yield the outer band after three distinct retreats over a deep cave.
+      // Only yield the outer band after three distinct retreats above a hidden shelf.
       return guardCandidate(e) && dist > 8 && returns?.threat === e && returns.count >= 3 &&
         Date.now() < returns.until && ctx.fleetFlee?.key !== `flee:${e.id}` && entityVisible(bot, e) === false
     }

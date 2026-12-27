@@ -3563,3 +3563,18 @@ test('fleet prep yields a fill with alternating trap exits and retries it safely
   for (let i = 0; i < 10 && c.ctx.castle.phase === 'prep'; i++) await tick()
   assert.equal(c.bot.blockAt(footing).name, 'cobblestone')
 })
+
+test('fleet prep approaches distant fill at a supported height above caves', async t => {
+  const { c, pos, put, tick } = prepWorld(t)
+  const wall = pos(11, 7)
+  put(wall.offset(0, -1, 0), 'air')
+  c.say('build castle')
+  c.bot.entity.position = wall.offset(9.5, 0, 0.5)
+  await tick()
+  const goal = c.ctx.castleGoal
+  const { goalToBaritone } = require('../src/bridge')
+  const from = wall.offset(9.5, -3, 0.5)
+  const cmd = goalToBaritone(goal, from, (x, y, z) => c.bot.blockAt(new Vec3(x, y, z)))
+  assert.equal(cmd, `#goto ${wall.x + 2} ${wall.y} ${wall.z}`)
+  assert.equal(goalToBaritone(goal, from, () => null), `#near ${wall.x} ${wall.y - 1} ${wall.z} 3`)
+})

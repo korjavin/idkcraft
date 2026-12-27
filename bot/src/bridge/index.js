@@ -234,8 +234,11 @@ function goalToBaritone(goal, from, blockAt) {
     // with silence. Both silence shapes fail visibly instead, never wedge.
     const range = (goal.options && typeof goal.options.range === 'number') ? goal.options.range
       : (typeof goal.reach === 'number' ? goal.reach : 4)
-    if (name === 'GoalPlaceBlock' && from.y + PLACE_EYE_OFFSET - py > range && typeof blockAt === 'function') {
+    // A horizontal goto also succeeds in the cave under a grading hole.
+    // Keep fleet fill walks at click height even when starting below grade.
+    if (name === 'GoalPlaceBlock' && (goal.options?.fleetFill || from.y + PLACE_EYE_OFFSET - py > range) && typeof blockAt === 'function') {
       const stand = lowerPlaceStand({ x: px, y: py, z: pz }, from, blockAt, range)
+      if (goal.options?.fleetFill && !stand) return `#near ${px} ${py} ${pz} 3`
       if (stand) return `#goto ${stand.x} ${stand.y} ${stand.z}`
     }
     if (py - fy > range - 1) {

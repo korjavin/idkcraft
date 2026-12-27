@@ -158,7 +158,7 @@ function feasibleRetreat(bot, ctx, state, ranged = false, run) {
   // Cluster distance includes NO_CHASE mobs even after fresh damage ages
   // out. Match retreat() and digInRun() before offering either V2 escape.
   const checkEscape = ranged || process.env.BOT_BODY === 'baritone'
-  if (hd !== null && hd <= (ranged ? FLEE_DONE_DIST : FLEE_RANGE) && (f.walls || 0) < 4 &&
+  if (hd !== null && hd <= (ranged ? (state.escapeShooter ? RETREAT_RELEASE_DIST : FLEE_DONE_DIST) : FLEE_RANGE) && (f.walls || 0) < 4 &&
       (!checkEscape || (run ?? fleeTurn(bot, ctx))?.cell)) out.push('retreat')
   // Cave ceiling (prod 2026-11-20: bots died retreating underground): dig
   // the head and pillar into it — the shaft walls seal the sides.
@@ -186,7 +186,22 @@ function feasibleRetreat(bot, ctx, state, ranged = false, run) {
   return menu
 }
 
-function nearestHostile(bot, bp) {
+const shooters = ['skeleton', 'stray', 'bogged', 'pillager']
+
+// Fresh hits can continue beyond the eight-block fight radius. Only
+// extend escape to the existing release distance, never pursuit.
+function freshShooter(bot, ctx, state) {
+  const age = Date.now() - ctx?.lastHurtAt
+  if (process.env.BOT_BODY !== 'baritone' || !(age >= 0 && age < 5000) ||
+      state.hostile || !shooters.includes(state._snap?.name)) return null
+  const bp = botPos(bot)
+  const mob = bp && nearestHostile(bot, bp, true)
+  if (!mob || !shooters.includes(mob.name)) return null
+  const d = bp.distanceTo(mob.position)
+  return d > FLEE_DONE_DIST && d <= RETREAT_RELEASE_DIST ? d : null
+}
+
+function nearestHostile(bot, bp, includeShooters = false) {
   let best = null
   let bestD = Infinity
   let entities = []
@@ -195,7 +210,7 @@ function nearestHostile(bot, bp) {
     if (!e || !e.position || e.isValid === false) continue
     let ok = false
     try { ok = isFightTarget(e, bp, null) } catch (_) { ok = false }
-    if (!ok) continue
+    if (!ok && !(includeShooters && e.type !== 'player' && shooters.includes(e.name))) continue
     let d = Infinity
     try { d = bp.distanceTo(e.position) } catch (_) { continue }
     if (typeof d !== 'number') continue
@@ -296,8 +311,8 @@ async function chooseRetreat(brain, bot, ctx, state, now = Date.now()) {
   // Reconsider cover at the next leg boundary, never mid-primitive.
   const age = now - ctx?.lastHurtAt
   const ranged = process.env.BOT_BODY === 'baritone' && age >= 0 && age < 5000 && // index.js HURT_FRESH_MS
-    hostileDist(state) !== null && state.hostile_distance <= FLEE_DONE_DIST &&
-    (state.hostile_reachable === false || ['skeleton', 'stray', 'bogged', 'pillager'].includes(state.hostile?.name))
+    hostileDist(state) !== null && state.hostile_distance <= (state.escapeShooter ? RETREAT_RELEASE_DIST : FLEE_DONE_DIST) &&
+    (state.hostile_reachable === false || shooters.includes(state.hostile?.name))
   if (ranged) ctx.retreatLatch = null
   const held = latchedAction(ctx, now)
   if (held) {
@@ -432,8 +447,10 @@ function retreat(bot, ctx) {
 // Read-only so checking the menu never consumes a turn before dispatch.
 function fleeTurn(bot, ctx) {
   const bp = botPos(bot)
-  const hostile = bp && nearestHostile(bot, bp)
-  if (!hostile || bp.distanceTo(hostile.position) > FLEE_DONE_DIST) return null
+  const age = Date.now() - ctx?.lastHurtAt
+  const fresh = process.env.BOT_BODY === 'baritone' && age >= 0 && age < 5000
+  const hostile = bp && nearestHostile(bot, bp, fresh)
+  if (!hostile || bp.distanceTo(hostile.position) > (fresh ? RETREAT_RELEASE_DIST : FLEE_DONE_DIST)) return null
   let dx = bp.x - hostile.position.x
   let dz = bp.z - hostile.position.z
   if (dx === 0 && dz === 0) dx = 1
@@ -508,7 +525,7 @@ function digin(bot, ctx) {
   const st = ctx.retreatDig || (ctx.retreatDig = {})
   if (st.doneAt) {
     const bp = bot.entity && bot.entity.position
-    const h = bp && nearestHostile(bot, bp)
+    const h = bp && nearestHostile(bot, bp, process.env.BOT_BODY === 'baritone')
     let d = null
     try { d = h ? bp.distanceTo(h.position) : null } catch (_) { d = null }
     if (d !== null && d <= RETREAT_RELEASE_DIST * 1.6 && Date.now() - st.doneAt < DIGIN_HOLD_MS) { ctx.stepStatus = 'running'; return }
@@ -568,4 +585,4 @@ function pillar(bot, ctx) {
   clearPillarLatch(ctx)
 }
 
-module.exports = { RETREAT_ORDER, RETREAT_INSTRUCTIONS, RETREAT_CRITERIA, HOME_WALK_RANGE, RETREAT_HOLD_MS, RETREAT_RELEASE_HP, RETREAT_RELEASE_DIST, feasibleRetreat, chooseRetreat, retreat, pillar, digin, beginPillar, latchRetreat, latchedAction, retreatLatched, retreatClear }
+module.exports = { freshShooter, RETREAT_ORDER, RETREAT_INSTRUCTIONS, RETREAT_CRITERIA, HOME_WALK_RANGE, RETREAT_HOLD_MS, RETREAT_RELEASE_HP, RETREAT_RELEASE_DIST, feasibleRetreat, chooseRetreat, retreat, pillar, digin, beginPillar, latchRetreat, latchedAction, retreatLatched, retreatClear }
