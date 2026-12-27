@@ -120,7 +120,7 @@ function allowed(bot, ctx) {
     timeWord(bot) === 'day'
 }
 
-function outsideEstates(bot, ctx) {
+function outsideEstates(bot, ctx, exemptFleetId) {
   try {
     const saved = memory.personalSites(bot, true)
     const castles = [ctx.castle, ...(ctx.knownCastles || []), ...saved.castles]
@@ -128,7 +128,7 @@ function outsideEstates(bot, ctx) {
     const farms = [ctx.farmBuild, ...saved.farms]
     return p => {
       try {
-        if (castles.some(c => c?.site && blueprint.onSite(c, { ...p, y: c.site.y })) ||
+        if (castles.some(c => c?.site && !(exemptFleetId && c.fleetId === exemptFleetId) && blueprint.onSite(c, { ...p, y: c.site.y })) ||
             homes.some(home => inHouseFootprint(home, p))) return false
         return !farms.some(f => {
           const s = f?.site || f?.at
@@ -1588,11 +1588,19 @@ function ledgeCandidate(bot, ctx, s, here, now) {
   return head?.boundingBox === 'block' && NATURAL_SOLID.has(head.name)
 }
 
+// Only journalled ledge supports replace exact air and remove their own dirt.
+// The active prep footprint can span the whole ravine, including its exit.
+function ledgeSpace(bot, ctx, p) {
+  const c = ctx.castle
+  const own = c.phase === 'prep' && p.y < c.site.y && fleet.isCurrent(bot, c)
+  return outsideEstates(bot, ctx, own ? c.fleetId : undefined)(p)
+}
+
 function ledgePlan(bot, ctx, s, here, now) {
   if (!bot.entity.onGround || !item(bot, 'dirt') || now < (s.tryAt || 0)) return null
   if (!T.same(here, s.search?.from)) {
     if (bot.pathfinder?.goal) bot.pathfinder.setGoal(null)
-    s.search = { from: here, scan: ledge.plan(bot, ctx, here, clearSky, p => unclaimed(bot, ctx, p)) }
+    s.search = { from: here, scan: ledge.plan(bot, ctx, here, clearSky, p => ledgeSpace(bot, ctx, p)) }
   }
   const end = performance.now() + 8
   do {
@@ -1637,7 +1645,7 @@ function ledgeTick(bot, ctx, parent, here, now, arm) {
   s.active = true
   const check = (bot, ctx, s, job) => s.active && allowed(bot, ctx) && ownedJournal(bot, ctx, job) &&
     fleet.isCurrent(bot, ctx.castle) && ledge.local(job, T.feet(bot)) && !ledge.occupied(bot, job) &&
-    (!o.p || unclaimed(bot, ctx, o.p)) && clearSky(bot, job.exit[0]) && !!ledge.terrain(bot, job, ops)
+    (!o.p || ledgeSpace(bot, ctx, o.p)) && clearSky(bot, job.exit[0]) && !!ledge.terrain(bot, job, ops)
   if (!check(bot, ctx, s, j)) return hold(bot, ctx, s, now, 'ledge terrain, estate or occupancy changed', 2000)
   const advance = () => save(bot, s, { ...j, next: j.next + 1, pending: null })
   const retry = () => save(bot, s, { ...j, pending: null })

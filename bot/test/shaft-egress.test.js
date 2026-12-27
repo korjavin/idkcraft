@@ -136,6 +136,26 @@ async function tickUntil(ticker, done) {
   assert.ok(done(), 'ordinary ticker did not reach expected ledge update')
 }
 
+test('prep ledge still protects another castle in the same footprint', async t => {
+  const { bot, ctx, ticker, pending } = ledgeFixture(t)
+  fleet.retire(bot, fleet.ticketOf(ctx.castle))
+  const anchor = fleet.publish(bot, fleet.begin(bot), { site: { x: 0, y: 64, z: 0 }, rot: 0, blueprintVersion: 2 })
+  ctx.castle = { ...anchor, phase: 'prep', blocked: {} }
+  ctx.knownCastles = [{ ...anchor, fleetId: 'other' }]
+  for (let i = 0; i < 3; i++) await ticker.tick()
+  assert.equal(record.read(bot, ledge.FILE), null)
+  assert.deepEqual(pending, [])
+})
+
+test('prep escapes below its own footprint and restores all original air', async t => {
+  const { bot, ctx, ticker, blocks, original, pending } = ledgeFixture(t)
+  fleet.retire(bot, fleet.ticketOf(ctx.castle))
+  const anchor = fleet.publish(bot, fleet.begin(bot), { site: { x: 0, y: 64, z: 0 }, rot: 0, blueprintVersion: 2 })
+  ctx.castle = { ...anchor, phase: 'prep', blocked: {} }
+  await tickUntil(ticker, () => pending.length === 8 && !record.read(bot, ledge.FILE))
+  assert.deepEqual(blocks, original)
+})
+
 test('ordinary near-site castle work takes the 3+1 cut-free route and cleans it after lost placement reply', async t => {
   const { bot, ctx, ticker, blocks, original, pending } = ledgeFixture(t)
   const place = bot.placeBlock
