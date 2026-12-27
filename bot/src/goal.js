@@ -4375,10 +4375,9 @@ async function decide(bot, ctx, timing) {
       return waits.idle(ctx, 'quarry-return-owed', QUARRY_OWED_MAX_MS, 'quarry-return-owed')
     }
   }
-  // Give alternatives first refusal. If the builder is resting with a
-  // funded stone offer, re-probe the site instead of losing five minutes.
+  // Give alternatives 30 seconds. Clear work can also be a cut or an
+  // access job with no stone offer. Recheck it while resting.
   if (!stallHeld && prev === 'rest' && facts.castle === 'clear' &&
-      ctx.castleWord?.prepWait && ctx.castleWord.kind === 'stone' &&
       prepWaitReleased(ctx) && ctx.fleetPrepBound.releaseUntil - Date.now() <= PREP_RELEASE_MS - 30_000 &&
       fleetPrepWaiting(bot, ctx, true)) ctx.fleetPrepBound = null
   const prepWaiting = !stallHeld && fleetPrepWaiting(bot, ctx) && !prepWaitReleased(ctx)
