@@ -1325,11 +1325,14 @@ function prepTargets(bot, ctx, st, now, refresh = false) {
       // Bridge deep ravines at grade instead of trying to place on an
       // unseen bottom. Leave room below the surface for the planned moat.
       let firstFill = r.top + 1
-      if (large && firstFill < sy - SCAN_DOWN) {
-        firstFill = sy - 1
+      // Even a visible cave floor can be out of reach from grade. Cap
+      // deep fleet gaps from the rim, keeping the planned moat depth.
+      if (large && firstFill < sy - (st.fleetProject ? 2 : SCAN_DOWN)) {
+        let cap = sy - 1
         for (let y = sy - 1; y >= sy - SCAN_DOWN; y--) {
-          if (at.has(`${x},${y},${z}`)) firstFill = y - 1
+          if (at.has(`${x},${y},${z}`)) cap = y - 1
         }
+        firstFill = Math.max(firstFill, cap)
       }
       for (let y = firstFill; y <= sy - 1; y++) {
         const p = at.get(`${x},${y},${z}`)

@@ -167,7 +167,7 @@ it('large fleet grading cuts hills, caps deep gaps and clears equipment while ke
   let equipment = 'chest'
   bot.blockAt = p => {
     const { x, y, z } = p
-    const top = x === 0 && z === 0 ? 80 : x === 1 && z === 0 ? 20 : 63
+    const top = x === 0 && z === 0 ? 80 : x === 1 && z === 0 ? 20 : x === 3 && z === 0 ? 56 : 63
     const name = x === 2 && z === 0 && y === 64 ? equipment : y <= top ? 'stone' : 'air'
     return { position: p, name, boundingBox: name === 'air' ? 'empty' : 'block' }
   }
@@ -179,6 +179,7 @@ it('large fleet grading cuts hills, caps deep gaps and clears equipment while ke
   assert.ok(work.some(c => c.prep === 'cut' && c.y === 80))
   assert.ok(work.some(c => c.prep === 'obstruction' && c.obstruction === 'chest'))
   assert.ok(work.some(c => c.x === 1 && c.z === 0 && c.prep === 'fill' && c.y === 63))
+  assert.deepEqual(work.filter(c => c.x === 3 && c.z === 0 && c.prep === 'fill').map(c => c.y), [63])
   assert.ok(!work.some(c => c.changedGrade || c.y < 56))
   equipment = 'oak_door'
   assert.equal(evaluate(2).why, 'built')
