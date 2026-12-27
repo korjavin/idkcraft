@@ -713,6 +713,15 @@ function fleeReflex(bot, ctx, state) {
   const guardCandidate = e => ctx.castle.phase === 'complete' || (prep && bp.y - e.position.y >= 3)
   const covered = (e, dist) => {
     if (prep) {
+      // A worker can cross directly over a cave during grading. Verify
+      // both the roof and the worker's floor on every tick, since either
+      // can be the next cut. Keep checking for a second surface threat.
+      if (bp.y - e.position.y >= 4 && dist <= range && entityVisible(bot, e) === false) {
+        try {
+          if (fullBlock(bot.blockAt(e.position.floored().offset(0, 2, 0))) &&
+              fullBlock(bot.blockAt(bp.floored().offset(0, -1, 0)))) return true
+        } catch (_) { /* unknown cover: keep guarding */ }
+      }
       // Only yield the outer band after three distinct retreats above a hidden shelf.
       return guardCandidate(e) && dist > 8 && returns?.threat === e && returns.count >= 3 &&
         Date.now() < returns.until && ctx.fleetFlee?.key !== `flee:${e.id}` && entityVisible(bot, e) === false
