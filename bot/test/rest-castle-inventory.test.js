@@ -237,3 +237,19 @@ it('V1 ordinary rest keeps the existing discovery boundary', async (t) => {
   assert.deepEqual(opened, [])
   assert.deepEqual(goals, [])
 })
+
+it('one double chest read cools both lids until stale, leaving adjacent singles eligible', async (t) => {
+  const { bot, ctx, chest, opened, advance } = rememberedWorld(t)
+  ctx.chests = [chest(1), chest(2), chest(3)]
+  bot.blockAt = position => ({ name: 'chest', position,
+    getProperties: () => ({ facing: 'north', type: ['single', 'left', 'right'][position.x] || 'single' }) })
+  for (let i = 0; i < 2; i++) {
+    rest(bot, ctx, null, {})
+    await settle()
+  }
+  assert.deepEqual(opened, [1, 3])
+  advance(STALE_MS + 1)
+  rest(bot, ctx, null, {})
+  await settle()
+  assert.deepEqual(opened, [1, 3, 1])
+})

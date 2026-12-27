@@ -46,8 +46,12 @@ function pickInventoryChest(bot, ctx, bp, refreshRemembered, now) {
   const remembered = ctx.chests || []
   const distance = (p) => Math.hypot(bp.x - p.x, bp.y - p.y, bp.z - p.z)
   const nearby = refreshRemembered ? remembered.filter((p) => distance(p) <= sp.NEARBY_CHEST_RADIUS) : []
+  // packroom stores a double chest snapshot on the opened lid only.
+  const mates = new Set(remembered.filter(c => c.mate && Number.isFinite(c.at) && now - c.at < INVENTORY_STALE_MS)
+    .map(c => `${c.mate.x},${c.mate.y},${c.mate.z}`))
   let pick = null
   for (const p of [...found, ...nearby]) {
+    if (mates.has(`${p.x},${p.y},${p.z}`)) continue
     const e = remembered.find((c) => c.x === p.x && c.y === p.y && c.z === p.z)
     if (e && Number.isFinite(e.at) && now - e.at < INVENTORY_STALE_MS) continue
     if (e && Number.isFinite(e.failAt) && now - e.failAt < INVENTORY_STALE_MS) continue
