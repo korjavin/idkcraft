@@ -1184,6 +1184,24 @@ test('a required foundation fill still leads funded permanent work and optional 
   assert.equal(key(c.bot.placed[0]), key(required))
 })
 
+test('a retired deep foundation fill yields to masonry until a worker can reach down', t => {
+  const { c, st, put, pos } = optionalYardFill(t)
+  const pit = pos(13, -7, 13)
+  for (let dy = 0; dy < 7; dy++) put(pit.offset(0, dy, 0), 'air')
+  const prep = castle.prepTargets(c.bot, c.ctx, st, Date.now(), true)
+  const fill = prep.find(cell => key(cell) === key(pit))
+  assert.equal(fill.prep, 'fill')
+  assert.equal(fill.optionalYard, false)
+  const peek = () => castle.peek(c.bot, st, Date.now(), c.ctx).cell
+  assert.equal(peek().idx, fill.idx)
+  st.blocked[`${st.blueprintVersion}:${fill.idx}`] = { retired: true, why: 'unreachable', tries: 16, until: 0 }
+  assert.equal(peek(), null)
+  assert.equal(castle.peek(c.bot, st, Date.now(), c.ctx).independent.cell.kind, 'stone')
+  assert.equal(st.phase, 'prep')
+  c.bot.entity.position = pit.offset(0.5, 1, 0.5)
+  assert.equal(peek().idx, fill.idx)
+})
+
 test('an available optional fill remains useful on reserves but its expired retirement never reclaims work', async t => {
   const { c, st, fill, pit, tick } = optionalYardFill(t, 1)
   c.item.count = 0

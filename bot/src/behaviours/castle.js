@@ -1579,6 +1579,10 @@ function fleetPrepChoice(bot, ctx, st, list, now, measure = readUntimed) {
       console.log(`castle restore ledger reserved-access ${c.prep} ${b?.name} at=${rk} why=finished-access-conflict`)
     }
     let why = c.prepWait?.why || (c.recurrent && 'terrain recurred') || (hold?.until > now && (hold.why || 'backoff'))
+    // A failed shaft approach must not keep pulling surface workers off
+    // masonry. Keep the bottom cell pending and retry from a lower level.
+    if (!why && c.prep === 'fill' && hold?.retired && hold.why === 'unreachable' &&
+        pos && pos.y + 1.6 - (c.y + 0.5) > build.PLACE_REACH) why = 'deep fill below reach'
     c.clearance = false
     // Never wait forever, never re-clear forever (owner 2026-12-10): a required
     // cell that keeps coming back is a gap; prep moves on, re-read on a new block.
