@@ -105,9 +105,11 @@ test('recent fleet prep keeps unrelated exploration out of the chooser only whil
   bot.time.timeOfDay = 1000
   const facts = goal.goalFacts(bot, ctx)
   const offersExplore = () => llm.chooseCandidates(bot, ctx, facts).some(c => c.step === 'explore')
-  assert.ok(offersExplore())
+  assert.equal(offersExplore(), false) // restart before the first work log
   ctx.castlePrep = { workLogAt: Date.now() - 5000 }
   assert.equal(offersExplore(), false)
-  ctx.castlePrep.workLogAt -= 30000
+  ctx.castlePrep.workLogAt -= 90000
+  assert.equal(offersExplore(), false) // no-target and return can exceed 30s
+  ctx.castle.phase = 'body'
   assert.ok(offersExplore())
 })
