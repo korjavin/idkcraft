@@ -983,3 +983,27 @@ test('tower re-entry takes a slightly longer swim toward work instead of circlin
   castle.repairApproach(bot, ctx, st, target, now + 2000)
   assert.equal(bot.pathfinder.goal.x, 1)
 })
+
+test('5ioz: reclaim an isolated old ceiling tile only over verified grade', async t => {
+  t.mock.method(require('../src/fleet-access-record'), 'snapshot', () => ({ jobs: [], reserved: new Set(), tail: null }))
+  const { bot, ctx, st, world, dig } = await fixture(t)
+  Object.assign(st, { site: { x: 143, y: 64, z: -13 }, rot: 1, blueprintVersion: 200006 })
+  bot.entity.position = new Vec3(193.3, 68, 26.7)
+  bot.entity.onGround = true
+  bot.health = 20
+  world.set('193,67,26', 'oak_planks')
+  const cell = { x: 193, y: 67, z: 26, kind: 'air', prep: 'obstruction', clearance: true, obstruction: 'oak_planks', reclaim: 'oak_planks', idx: 123 }
+  t.mock.method(require('../src/behaviours/toolprep'), 'ready', () => true)
+  const checks = []
+  dig.mock.mockImplementation(async (block, look, face, check) => {
+    checks.push(check())
+    world.set('193,63,26', 'air')
+    checks.push(check())
+    world.set('193,63,26', 'stone')
+    bot.health = 8
+    checks.push(check())
+  })
+  castle.digCell(bot, ctx, st, cell, Date.now())
+  await settle()
+  assert.deepEqual(checks, [true, false, false])
+})
