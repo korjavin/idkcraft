@@ -1249,6 +1249,23 @@ test('a suspended yard log yields to verified grading during stone cooldown and 
   assert.equal(pick(), log.idx)
 })
 
+test('a fresh worker avoids a distant suspended yard oak even before backoff', t => {
+  const { c, st, put, pos } = optionalYardFill(t)
+  const top = pos(51, 10, 44)
+  put(top, 'oak_log')
+  put(top.offset(0, 1, 0), 'oak_leaves')
+  const log = castle.prepTargets(c.bot, c.ctx, st, Date.now(), true).find(cell => key(cell) === key(top))
+  assert.ok(log?.optionalYard)
+  holdPrep(st, top, false)
+  c.item.count = 0
+  c.ctx.stepFail = { castlefetch: { kinds: { stone: Date.now() } } }
+  const pick = () => castle.peek(c.bot, st, Date.now(), c.ctx)
+  assert.notEqual(pick().cell?.idx, log.idx)
+  assert.ok(pick().cells.some(cell => cell.idx === log.idx))
+  c.bot.entity.position = top.offset(1.5, -2, 0.5)
+  assert.equal(pick().cell?.idx, log.idx)
+})
+
 test('a twice missed high yard oak waits for an elevated worker after backoff', t => {
   const { c, st, put, pos } = optionalYardFill(t)
   const top = pos(51, 10, 44)
