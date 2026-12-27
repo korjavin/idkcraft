@@ -4277,6 +4277,18 @@ async function decide(bot, ctx, timing) {
   }
   const capacity = capacityChoice(bot, ctx, facts, prev, status, finished, text, capacityOrder, chooseSupply)
   if (capacity) return capacity
+  // A full pack can block drops long before the rest of the site runs out of work.
+  const drop = ctx.prepDropBlocked
+  if (drop && (drop.project !== ctx.castle || Date.now() >= drop.until || require('./behaviours/packroom').capacitySlots(bot) > 0)) {
+    ctx.prepDropBlocked = null
+  } else if (drop && prev === 'castle' && !capacityOrder && !ctx.castleCarry && !threatNear(bot) &&
+      !lowHpGated(bot, facts, ctx) && fleetPrepWaiting(bot, ctx, true)) {
+    const bank = choosePrepFullBank(bot, ctx, facts, prev, status, finished, text)
+    if (bank) {
+      ctx.prepDropBlocked = null
+      return bank
+    }
+  }
   const supply = ctx.castleFetch?.prepSupply
   if (supply && prev === 'castlefetch' && !finished && ctx.stepPick?.source === 'fleet-prep-supply' &&
       supply.offer.project === ctx.castle && !ctx.castle.parked && !(ctx.home?.ownerRequestedBuild && !ctx.home.built) && facts.time === 'day' &&
