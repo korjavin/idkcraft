@@ -709,7 +709,14 @@ function fleeReflex(bot, ctx, state) {
   // An individually adopted castle has no fleet ticket. Its delivery
   // still gets the same strict daylight cover check as a farm order.
   const delivery = cc && ctx.bring && (fleet || ctx.castle.adopted)
+  const prep = fleet && ctx.castle.phase === 'prep' && ctx.step === 'castle' && bot.entity.onGround === true
+  const guardCandidate = e => ctx.castle.phase === 'complete' || (prep && bp.y - e.position.y >= 6)
   const covered = (e, dist) => {
+    if (prep) {
+      // Only yield the outer band after three distinct retreats over a deep cave.
+      return guardCandidate(e) && dist > 8 && returns?.threat === e && returns.count >= 3 &&
+        Date.now() < returns.until && ctx.fleetFlee?.key !== `flee:${e.id}` && entityVisible(bot, e) === false
+    }
     if (delivery && coveredDayThreat(bot, ctx, e, dist)) return true
     if (!fleet) return false
     // A hidden outer guard held B3 underwater until it drowned (n84z).
@@ -733,7 +740,7 @@ function fleeReflex(bot, ctx, state) {
       (dist > 8 && returns?.threat === e && returns.count >= 3 && Date.now() < returns.until &&
         ctx.fleetFlee?.key !== `flee:${e.id}` && entityVisible(bot, e) === false)
   }
-  if ((fleet || delivery) && ctx.castle.phase === 'complete' && creeper && covered(creeper, d)) {
+  if ((fleet || delivery) && creeper && guardCandidate(creeper) && covered(creeper, d)) {
     // The snapshot only carries the nearest creeper. A second one in the
     // widened guard band can still be on the surface.
     const buried = creeper
@@ -774,7 +781,7 @@ function fleeReflex(bot, ctx, state) {
   const p = creeper.position
   ctx.reflexTrigger = `threat=creeper tpos=${Math.round(p.x)},${Math.round(p.y)},${Math.round(p.z)} tdist=${d.toFixed(1)} visible=${entityVisible(bot, creeper)}`
   if (ctx.fleetFlee && (!fleet || ctx.fleetFlee.key !== key)) endFleetFlee(ctx)
-  if (fleet && ctx.castle.phase === 'complete' && !ctx.fleetFlee && d > 8 && entityVisible(bot, creeper) === false) {
+  if (fleet && guardCandidate(creeper) && !ctx.fleetFlee && d > 8 && entityVisible(bot, creeper) === false) {
     if (returns?.threat === creeper && Date.now() < returns.until) returns.count++
     else ctx.guardReturns = { threat: creeper, count: 1, until: Date.now() + 60000 }
   }
