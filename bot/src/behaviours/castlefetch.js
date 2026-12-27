@@ -1040,7 +1040,8 @@ function chestTick(bot, ctx, f, d) {
     if (left > 0 && !fund && !dr.why) markChestDry(ctx, d.kind, k) // drained: no walk back to it within CHEST_DRY_MS
     if (drew > 0) f.drewAny = true // the hop end below reads it
     if (drew <= 0 && !fund && !dr.why) markChestBarren(ctx, d.kind, k)
-    else if (left <= 0) f.bankFull = true // a full bank batch: the leg lays it instead of digging the rest
+    // A partial stone load that filled the pack is ready to lay too.
+    else if (left <= 0 || (bank && d.kind === 'stone' && drew > 0 && dr.why === 'pack-full')) f.bankFull = true
     // qwyl revmux 01 core-1 + owner TTL directive: one open feeds both
     // caches (positive snapshot + negative dry-marks, both CHEST_DRY_MS).
     // The contents come from the draw's own opens — a fallback peek only
