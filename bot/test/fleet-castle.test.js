@@ -1193,6 +1193,25 @@ test('an active yard fill gets a bounded approach before newly funded masonry pu
   assert.ok(pick().independent.funded)
 })
 
+test('four deep pits do not send a grading worker back to a suspended oak before a shallow fill', t => {
+  const { c, st, put, pos, fill } = optionalYardFill(t, 1)
+  const top = pos(51, 7, 44)
+  put(top, 'oak_log')
+  put(top.offset(0, 1, 0), 'oak_leaves')
+  holdPrep(st, top, false)
+  for (const x of [40, 43, 46, 49]) {
+    for (let y = -5; y < 0; y++) put(pos(x, y, 44), 'air')
+    put(pos(x, -6, 44), 'stone')
+  }
+  castle.prepTargets(c.bot, c.ctx, st, Date.now(), true)
+  c.item.count = 24
+  c.bot.inventory.items = () => [c.item, { name: 'dirt', count: 40 }]
+  c.ctx.stepFail = { castlefetch: { kinds: { stone: Date.now() } } }
+  c.ctx.castlePrep.optionalFillCursor = 1
+  const pick = () => castle.peek(c.bot, st, Date.now(), c.ctx).cell.idx
+  assert.equal(pick(), fill.idx)
+})
+
 test('a suspended yard log yields to verified grading during stone cooldown and stays pending', t => {
   const { c, st, put, pos, fill } = optionalYardFill(t, 1)
   const top = pos(51, 7, 44)
