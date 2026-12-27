@@ -724,6 +724,16 @@ for (const material of ['oak_log', 'dirt']) test(`four fleet workers spread acro
   last.bot.entity.position = from.clone()
   await last.ticker.tick()
   assert.equal(key(goalOf(last)), key(closer), 'the last viable head is usable from any roster slot')
+  const stuck = last.ctx.castleCell
+  const stuckKey = `${v}:${stuck.idx}`
+  last.ctx.castle.blocked[stuckKey] = { retired: true, why: 'unreachable', tries: 16, until: 0 }
+  last.bot.entity.position = from.clone()
+  assert.notEqual(castle.peek(last.bot, last.ctx.castle, Date.now(), last.ctx).cell?.idx, stuck.idx,
+    'an expired timer cannot keep sending every worker to a retired, distant target')
+  last.bot.entity.position = closer.offset(1.5, 0, 0.5)
+  assert.equal(castle.peek(last.bot, last.ctx.castle, Date.now(), last.ctx).cell?.idx, stuck.idx,
+    'a worker actually within reach can finish the target')
+  delete last.ctx.castle.blocked[stuckKey]
   if (material === 'dirt') return // Only stacked trunks need the axe checks below.
   const axe = { name: 'stone_axe', count: 1 }
   last.bot.entity.position = closer.offset(1.5, 0, 0.5)
