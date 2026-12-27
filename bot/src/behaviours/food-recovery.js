@@ -9,6 +9,7 @@ const { LOW_HP_FOOD, LOW_HP_GATE_MS, lowHpNoFood, needsFood } = require('../heal
 const craftany = require('./craftany')
 const { foodChestView, chestKeyOf, CHEST_SIGHT_MAX } = require('./stockpile')
 const { Vec3 } = require('vec3')
+const { lidBlocked } = require('../supply-chests')
 const foodRoutes = require('../food-route-memory')
 
 const RETRY_MS = 60000
@@ -200,6 +201,7 @@ function chestState(ctx, want, bot, normalOnly = false) {
     stocked: p => stock.hope(p, wants) === 2,
     skippedDanger: () => skippedDanger,
     chestAllowed: (p) => {
+      if (process.env.BOT_BODY === 'baritone' && p && lidBlocked(bot, new Vec3(p.x, p.y, p.z))) return false
       const key = chestKeyOf(p)
       const danger = ctx.foodChestDanger?.get(key)
       if (danger?.repeated && danger.until > Date.now() && process.env.BOT_BODY === 'baritone' &&
