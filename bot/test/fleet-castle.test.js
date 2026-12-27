@@ -1209,6 +1209,24 @@ test('a suspended yard log yields to verified grading during stone cooldown and 
   assert.equal(pick(), log.idx)
 })
 
+test('a twice missed high yard oak waits for an elevated worker after backoff', t => {
+  const { c, st, put, pos } = optionalYardFill(t)
+  const top = pos(51, 10, 44)
+  put(top, 'oak_log')
+  put(top.offset(0, 1, 0), 'oak_leaves')
+  const log = castle.prepTargets(c.bot, c.ctx, st, Date.now(), true).find(cell => key(cell) === key(top))
+  assert.ok(log?.optionalYard)
+  holdPrep(st, top, false)
+  c.item.count = 0
+  c.ctx.stepFail = { castlefetch: { kinds: { stone: Date.now() } } }
+  st.blocked[`${st.blueprintVersion}:${log.idx}`] = { why: 'unreachable', tries: 2, until: 0 }
+  const pick = () => castle.peek(c.bot, st, Date.now(), c.ctx)
+  assert.notEqual(pick().cell?.idx, log.idx)
+  assert.ok(pick().cells.some(cell => cell.idx === log.idx))
+  c.bot.entity.position = top.offset(1.5, -2, 0.5)
+  assert.equal(pick().cell?.idx, log.idx)
+})
+
 test('restock masonry before the first distant yard log above grade reach', t => {
   const { c, st, put, pos } = optionalYardFill(t)
   const top = pos(51, 7, 44)
@@ -1334,6 +1352,23 @@ test('a persisted active access job still runs before optional grading and funde
   assert.equal(record.read(c.bot, st, job.id).mode, 'clean')
   assert.equal(c.bot.placed.length, 0)
   assert.equal(c.bot.blockAt(start.plus(along)).name, 'chest')
+})
+
+test('a high optional oak alone cannot hold the crew in prep after two failed approaches', async t => {
+  const { client, blocks } = setup(t), c = client(names[0])
+  c.bot.players[owner].entity.yaw = Math.PI
+  c.say('build castle 80')
+  const st = c.ctx.castle, top = new Vec3(st.site.x + 51, st.site.y + 10, st.site.z + 44)
+  blocks.set(key(top), 'oak_log')
+  blocks.set(key(top.offset(0, 1, 0)), 'oak_leaves')
+  c.bot.entity.position = top.offset(0.5, -10, 0.5)
+  const prep = castle.prepTargets(c.bot, c.ctx, st, Date.now(), true)
+  assert.equal(prep.length, 1)
+  assert.ok(prep[0].optionalYard)
+  st.blocked[`${st.blueprintVersion}:${prep[0].idx}`] = { why: 'unreachable', tries: 2, until: 0 }
+  await c.tickCastle()
+  assert.equal(st.phase, 'body')
+  assert.equal(c.bot.blockAt(top).name, 'oak_log')
 })
 
 test('sole retired optional grading leaves the fleet free to enter the body phase', async t => {
