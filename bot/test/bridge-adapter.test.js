@@ -297,3 +297,18 @@ describe('unmapped goals (neuc.2: kept from the deleted console block)', () => {
     }
   })
 })
+
+it('fleet pit fill prefers a visible support over a closer blind rim', () => {
+  const pos = new Vec3(204, 62, 72)
+  const from = new Vec3(209.5, 64, 31.5)
+  const floor = new Set(['203,61,70', '204,63,71'])
+  const blockAt = (x, y, z) => ({
+    name: floor.has([x, y, z].join()) ? 'stone' : 'air',
+    boundingBox: floor.has([x, y, z].join()) ? 'block' : 'empty',
+  })
+  const g = new goals.GoalPlaceBlock(pos, { getBlock: () => null }, { range: 4, fleetFill: true })
+  g.isEnd = p => p.equals(new Vec3(204, 64, 71))
+  assert.equal(goalToBaritone(g, from, blockAt), '#goto 204 64 71')
+  g.isEnd = () => false
+  assert.equal(goalToBaritone(g, from, blockAt), '#goto 203 62 70')
+})

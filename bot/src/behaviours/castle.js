@@ -5759,7 +5759,13 @@ function placeCell(bot, ctx, st, c, item, now, independent = null, choice = {}) 
   if (independent && !independent()) return
   const here = !ent && !stand && !c.wall && c.kind !== 'door' && c.kind !== 'stairs' && reachable(bot, c) && !!build.findRef(bot, p)
   let moving = false
-  try { moving = !here && bot.pathfinder.isMoving() } catch (_) { /* treat as arrived */ }
+  try {
+    moving = bot.pathfinder.isMoving()
+    // A close but occluded pit wall is not a reason to interrupt the
+    // approach to a visible face on the far rim.
+    if (moving && here && (!ctx.castleGoal?.options?.fleetFill ||
+        ctx.castleGoal.isEnd(bodyPos(bot).floored()))) moving = false
+  } catch (_) { moving = !here && moving }
   if (moving) return
   if (ent) {
     // Door only from the apron itself (revmux 02): reach alone would let a

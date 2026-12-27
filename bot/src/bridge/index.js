@@ -142,10 +142,10 @@ const PLACE_EYE_OFFSET = 1.1
 
 // A below-grade target needs a stand at a known Y. An XZ goal can finish
 // on the rim even when the placement is still out of reach.
-function lowerPlaceStand(p, from, blockAt, range) {
+function lowerPlaceStand(p, from, blockAt, range, fill) {
   const open = (b) => b && b.boundingBox === 'empty' &&
     !/^(water|lava|bubble_column|fire|soul_fire|powder_snow)$/.test(b.name)
-  let best = null
+  let best = null, visible = false
   let bestDist = Infinity
   for (let y = p.y; y <= p.y + 3; y++) {
     for (let x = p.x - 2; x <= p.x + 2; x++) {
@@ -153,11 +153,19 @@ function lowerPlaceStand(p, from, blockAt, range) {
         if (x === p.x && y === p.y && z === p.z) continue
         if (Math.hypot(x - p.x, y + PLACE_EYE_OFFSET - p.y, z - p.z) > range) continue
         const dist = (x + 0.5 - from.x) ** 2 + (y - from.y) ** 2 + (z + 0.5 - from.z) ** 2
-        if (dist >= bestDist) continue
+        if ((!fill || visible) && dist >= bestDist) continue
         const floor = blockAt(x, y - 1, z)
         if (!floor || floor.boundingBox !== 'block' || !open(blockAt(x, y, z)) || !open(blockAt(x, y + 1, z))) continue
+        // The nearest solid rim can hide every clickable face. Keep it
+        // only as a fallback if the world cannot verify a better stance.
+        let clear = false
+        if (fill) {
+          try { clear = fill.isEnd(fill.pos.offset(x - p.x, y - p.y, z - p.z)) } catch (_) { /* incomplete world */ }
+        }
+        if (!clear && (visible || dist >= bestDist)) continue
         best = { x, y, z }
         bestDist = dist
+        visible = clear
       }
     }
   }
@@ -237,7 +245,7 @@ function goalToBaritone(goal, from, blockAt) {
     // A horizontal goto also succeeds in the cave under a grading hole.
     // Keep fleet fill walks at click height even when starting below grade.
     if (name === 'GoalPlaceBlock' && (goal.options?.fleetFill || from.y + PLACE_EYE_OFFSET - py > range) && typeof blockAt === 'function') {
-      const stand = lowerPlaceStand({ x: px, y: py, z: pz }, from, blockAt, range)
+      const stand = lowerPlaceStand({ x: px, y: py, z: pz }, from, blockAt, range, goal.options?.fleetFill && goal)
       if (goal.options?.fleetFill && !stand) return `#near ${px} ${py} ${pz} 3`
       if (stand) return `#goto ${stand.x} ${stand.y} ${stand.z}`
     }
