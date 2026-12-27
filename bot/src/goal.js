@@ -4375,6 +4375,12 @@ async function decide(bot, ctx, timing) {
       return waits.idle(ctx, 'quarry-return-owed', QUARRY_OWED_MAX_MS, 'quarry-return-owed')
     }
   }
+  // Give alternatives first refusal. If the builder is resting with a
+  // funded stone offer, re-probe the site instead of losing five minutes.
+  if (!stallHeld && prev === 'rest' && facts.castle === 'clear' &&
+      ctx.castleWord?.prepWait && ctx.castleWord.kind === 'stone' &&
+      prepWaitReleased(ctx) && ctx.fleetPrepBound.releaseUntil - Date.now() <= PREP_RELEASE_MS - 30_000 &&
+      fleetPrepWaiting(bot, ctx, true)) ctx.fleetPrepBound = null
   const prepWaiting = !stallHeld && fleetPrepWaiting(bot, ctx) && !prepWaitReleased(ctx)
   // The ordinary stone leg checks the bank first. A failed quarry entrance
   // can be bypassed only by the same verified prep-supply approach scout.

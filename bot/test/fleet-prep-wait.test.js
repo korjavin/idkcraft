@@ -464,3 +464,19 @@ test('a blocked drop can bank a full pack while other prep is still clear', asyn
   assert.equal((await goal.decide(bot, ctx)).action, 'stockpile')
   assert.equal(ctx.capacityBank.hold.project, ctx.castle)
 })
+
+test('idle funded builder retries prep after 30 seconds of release', async t => {
+  const { bot, ctx, setWord } = fleet(t)
+  let now = 1_000_000
+  t.mock.method(Date, 'now', () => now)
+  setWord('clear')
+  ctx.fleetPrepBound = { project: ctx.castle, releaseUntil: now + 300_000 }
+  ctx.step = 'rest'
+  await goal.decide(bot, ctx)
+  assert.ok(ctx.fleetPrepBound.releaseUntil)
+  now += 30_000
+  ctx.step = 'rest'
+  require('../src/step').stepDone(ctx)
+  await goal.decide(bot, ctx)
+  assert.equal(ctx.step, 'castle')
+})
