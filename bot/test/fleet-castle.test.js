@@ -3942,3 +3942,23 @@ test('a remodel digs the reachable old ceiling before walking to a high trunk on
   assert.equal(blocks.get(key(log)), 'oak_log')
   assert.ok(!c.ctx.castleCarry)
 })
+
+test('pit fill prefers the exposed north support over the hidden east face underfoot', () => {
+  const build = require('../src/behaviours/build')
+  const stance = require('../src/fleet-stone-stance')
+  const p = new Vec3(205, 63, 72)
+  const feet = new Vec3(206.5, 64, 72.5)
+  const east = p.offset(1, 0, 0), north = p.offset(0, 0, -1)
+  const bot = { blockAt(position) {
+    return position.equals(east) || position.equals(north)
+      ? { position, name: 'cobblestone', boundingBox: 'block', shapes: [[0, 0, 0, 1, 1, 1]] }
+      : { position, name: 'air', boundingBox: 'empty' }
+  } }
+  assert.deepEqual(build.findRef(bot, p).ref.position, east)
+  const preferred = build.findRef(bot, p, {
+    prefer: (block, face) => stance.fullBlock(block) && stance.seesFace(bot, feet, block.position, face),
+  })
+  assert.deepEqual(preferred.ref.position, north)
+  assert.deepEqual(preferred.ref.position.plus(preferred.face), p)
+  assert.deepEqual(build.findRef(bot, p, { prefer: () => false }).ref.position, east)
+})

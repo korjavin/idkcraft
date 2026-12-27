@@ -780,6 +780,7 @@ const REF_DIRS = [
 // opts.excludeTop (g0z.47 stairs): skip the (0,1,0) ref — clicking the
 // bottom face of the block above lays the stair half='top'.
 function findRef(bot, p, opts) {
+  let fallback = null
   const excludeTop = !!(opts && opts.excludeTop)
   for (const [ox, oy, oz] of REF_DIRS) {
     if (excludeTop && ox === 0 && oy === 1 && oz === 0) continue
@@ -789,10 +790,12 @@ function findRef(bot, p, opts) {
       block = bot.blockAt(q)
     } catch (_) { /* treat as open */ }
     if (block && block.name !== 'air' && block.boundingBox !== 'empty' && !isInteractRef(block.name)) {
-      return { ref: block, face: new Vec3(-ox, -oy, -oz) }
+      const candidate = { ref: block, face: new Vec3(-ox, -oy, -oz) }
+      if (!opts?.prefer || opts.prefer(block, candidate.face)) return candidate
+      fallback ??= candidate
     }
   }
-  return null
+  return fallback
 }
 
 // Own-home guard (cww, 8si, narrowed cjq): the GoalPlaceBlock approach

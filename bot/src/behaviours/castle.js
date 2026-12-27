@@ -5776,6 +5776,12 @@ function placeCell(bot, ctx, st, c, item, now, independent = null, choice = {}) 
       const w = bot.blockAt(new Vec3(c.wall.x, c.wall.y, c.wall.z))
       if (w && w.position && w.boundingBox !== 'empty') ref = { ref: w, face: new Vec3(c.x - c.wall.x, c.y - c.wall.y, c.z - c.wall.z) }
     } catch (_) { ref = null }
+  } else if (st.fleetProject && c.prep === 'fill') {
+    // At a pit rim the first support can be hidden below the lip.
+    const feet = bodyPos(bot)
+    ref = build.findRef(bot, p, {
+      prefer: (block, face) => feet && stoneStance.fullBlock(block) && stoneStance.seesFace(bot, feet, block.position, face),
+    })
   } else {
     ref = build.findRef(bot, p, c.kind === 'stairs' ? { excludeTop: true } : undefined)
   }
@@ -5870,6 +5876,9 @@ function placeCell(bot, ctx, st, c, item, now, independent = null, choice = {}) 
       if (attempt && err?.code === 'PLACE_UNCONFIRMED' && observeResult() === 'unchanged') return
       const occ = nameAt(bot, c)
       if (occ != null && done(bot, c)) { ctx.castleFails = null; return } // landed anyway (a prep fill: any filler)
+      if (st.fleetProject && c.prep === 'fill') {
+        console.log(`castle fill failed cell=${p} ref=${ref.ref.position} feet=${bodyPos(bot)} code=${err?.code || 'unknown'}`)
+      }
       strike(ctx, st, c, occ || 'refused', Date.now()) // an occupant clears via digCell next tick
     }
   })
