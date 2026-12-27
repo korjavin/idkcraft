@@ -922,6 +922,19 @@ function chestTick(bot, ctx, f, d) {
     return true
   }
   if (!near(bot, at, CHEST_REACH)) {
+    // A faster worker can drain the deposit while we are still walking.
+    // Keep unknown sightings and let arrivals read the container live.
+    if (process.env.BOT_BODY === 'baritone' && d.kind === 'stone' && f.chest.stockedAt && !f.prepSupply) {
+      stockpileMod.refreshPeerChests(bot, ctx)
+      const read = supply.sharedObservation(ctx, at)
+      if (read?.contents && read.at > f.chest.stockedAt && Date.now() - read.at < CHEST_DRY_MS &&
+          !kindHeld(bot, d.kind, presentNames(read.contents)) && !(read.contents.dirt > 0 && liningLoad(ctx, d.kind, at))) {
+        if (ctx.castleFetchGoal && bot.pathfinder?.goal === ctx.castleFetchGoal) clearGoal(bot, ctx)
+        console.log(`castlefetch stone: deposit depleted en route at ${k}`)
+        f.chest = null
+        return true
+      }
+    }
     // Far known chest: walk y-agnostic (vmzq.35) until close, then the near approach below.
     if (far) {
       const bp0 = bodyPos(bot)

@@ -125,6 +125,28 @@ describe('castlefetch v2 chest-walk noPath retries (6fc1)', () => {
     return { bot, ctx, items, chest, tick, verdict, move, keys, gathered: () => gathered }
   }
 
+  it('drops a stone walk only after a newer peer read shows depletion', () => {
+    process.env.BOT_BODY = 'baritone'
+    const items = [{ name: 'stone_pickaxe', count: 1 }]
+    const bot = makeBot({ items, chest: [{ name: 'cobblestone', count: 23 }] })
+    bot.entity.position = pos(-230, 64, 200)
+    bot.findBlocks = () => []
+    const ctx = { castle: castleState({ fleetProject: true, phase: 'prep' }),
+      chests: [{ ...CHEST, at: Date.now() - 2000, contents: { cobblestone: 512 } }] }
+    castleMod.menuFact = () => { ctx.castleWord = { kind: 'stone', left: 150, prepWait: true }; return 'stone-none' }
+    fetch(bot, ctx)
+    assert.equal(ctx.lastGoalKey, 'castlefetch-chest-far:100,64,200')
+    ctx.peerChestsAt = Date.now()
+    ctx.peerChests = [{ ...CHEST, at: Date.now() - 3000, contents: {} }]
+    fetch(bot, ctx)
+    assert.ok(bot.pathfinder.goal)
+    ctx.peerChests[0].at = Date.now()
+    fetch(bot, ctx)
+    assert.equal(ctx.castleFetch.chest, null)
+    assert.equal(bot.pathfinder.goal, null)
+    assert.equal(bot.calls.opens.length, 0)
+  })
+
   it('keeps the same distant stone chest when prep temporarily switches to clearing', async () => {
     process.env.BOT_BODY = 'baritone'
     const items = [{ name: 'stone_pickaxe', count: 1 }]
