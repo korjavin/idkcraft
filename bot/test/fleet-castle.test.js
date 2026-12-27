@@ -2619,6 +2619,40 @@ test('held prep places funded frames upright on settled masonry and retains them
   assert.equal(st.phase, 'prep')
 })
 
+test('nearby workers approach separate gallery planks and keep their chosen route', async t => {
+  const { st, pos, put, members } = heldGroundCourse(t, Math.PI, names.length)
+  const { at } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
+  const boards = new Set()
+  for (const z of [18, 19, 20, 21]) {
+    const root = pos(21, 3, z)
+    for (let dy = -3; dy <= 0; dy++) put(root.offset(0, dy, 0), 'andesite')
+    const board = at.get(key(root.offset(1, 0, 0)))
+    assert.equal(board.kind, 'planks')
+    boards.add(board.idx)
+  }
+  for (const [i, { bot }] of members.entries()) {
+    bot.inventory.items = () => [{ name: 'spruce_planks', count: 18 }]
+    bot.entity.position = pos(32 + i, 0, 20).offset(0.5, 0, 0.5)
+    bot.entity.onGround = true
+    for (const peer of members) {
+      if (bot !== peer.bot) bot.players[peer.bot.username] = { entity: peer.bot.entity }
+    }
+  }
+  const stands = new Set(), targets = new Set()
+  for (const member of members) {
+    member.activate()
+    await member.ticker.tick()
+    const walk = member.ctx.fleetCastleWalk
+    assert.ok(boards.has(walk?.stone))
+    targets.add(walk.stone)
+    stands.add(key(walk.goal))
+    await member.ticker.tick()
+    assert.equal(member.ctx.fleetCastleWalk?.goal, walk.goal)
+  }
+  assert.equal(targets.size, members.length)
+  assert.equal(stands.size, members.length)
+})
+
 test('held prep approaches and decks several open cells against permanent stone side faces', async t => {
   const { c, st, pos, put, tick, yard } = heldGroundCourse(t)
   const { bot, ctx } = c
