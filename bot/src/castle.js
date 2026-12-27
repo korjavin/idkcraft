@@ -1,5 +1,7 @@
 'use strict'
 
+const gothic = require('./castle-gothic')
+
 // castle: versioned blueprint data for the idkcraft-g0z castle
 // (slice: bead idkcraft-g0z.1; full castle: bead idkcraft-g0z.11).
 //
@@ -430,6 +432,13 @@ function blueprintOf(version) {
       return bp
     }
   }
+  if (version === gothic.VERSION && !BLUEPRINTS[version]) {
+    const bp = buildScaledBlueprint(3, true, true)
+    bp.version = version
+    bp.TOP = 62
+    DECOR[version] = bp.DECOR
+    BLUEPRINTS[version] = bp
+  }
   if (!BLUEPRINTS[version] && Number.isInteger(version) && version > SCALE_BASE && [FULL_VERSION, HALL_VERSION].includes(version % SCALE_BASE)) {
     const pct = Math.floor(version / SCALE_BASE)
     if (pct > 0 && pct <= MAX_SCALE_PCT && (version % SCALE_BASE === FULL_VERSION || pct >= 100)) {
@@ -461,6 +470,14 @@ function hallVersion(version) {
   const pct = Math.floor(version / SCALE_BASE)
   if (version % SCALE_BASE === FULL_VERSION && pct >= 100 && pct <= MAX_SCALE_PCT) return scaledVersion(FULL_VERSION, pct)
 }
+function remodelVersion(version, style) {
+  if (style === 'gothic') return version === 200003 ? gothic.VERSION : undefined
+  return hallVersion(version)
+}
+function isRemodel(from, to) {
+  return Number.isInteger(from) && Number.isInteger(to) &&
+    (hallVersion(from) === to || remodelVersion(from, 'gothic') === to)
+}
 function scaleOf(version) {
   return blueprintOf(version).scale || 1
 }
@@ -469,7 +486,7 @@ function scaleOf(version) {
 const SITE_TOP_BASE = 16
 function siteTop(version) {
   const bp = blueprintOf(version)
-  if (bp.TOP) return bp.TOP + 2 // a lighthouse: beacon + headroom
+  if (bp.TOP) return bp.TOP + 2 // spire or beacon plus headroom
   return Math.round(SITE_TOP_BASE * scaleOf(version))
 }
 // The XZ rings around the box (night band, apron) grow with the castle too.
@@ -492,7 +509,7 @@ function apronR(version) {
 // crenellations. The moat has a 1-per-block exit ramp from each outer
 // corner. Same lay rule as buildFullPlan (a cell is laid once a solid
 // neighbour or the ground is there). Decor: panes, fence row 2, the gate.
-function buildScaledBlueprint(f, hall) {
+function buildScaledBlueprint(f, hall, cathedral = false) {
   const X = (i) => Math.round(i * f)
   const E = (i) => X(i + 1) - 1 // last block of original cell i
   const W = X(FULL_W)
@@ -570,7 +587,12 @@ function buildScaledBlueprint(f, hall) {
         // A window never takes the wall cell a step of this layer leans on.
         const [sx, sz] = y < S ? stepAt(y) : [NaN, NaN]
         const leans = Math.abs(sx - x) + Math.abs(sz - z) === 1
-        if (mid && !leans && outer(x, z) && y >= 2 && y < TT && (y - 2) % 3 === 0) return win({ x, y, z, kind: 'air' })
+        if (cathedral && !leans && outer(x, z)) {
+          const [a, b] = stepAt(y + 1)
+          const nextStep = y + 1 < S && Math.abs(a - x) + Math.abs(b - z) === 1
+          if (!nextStep && gothic.towerWindow(z === bz0 || z === bz1 ? x - midX : z - midZ, y)) return win({ x, y, z, kind: 'air' })
+        }
+        if (!cathedral && mid && !leans && outer(x, z) && y >= 2 && y < TT && (y - 2) % 3 === 0) return win({ x, y, z, kind: 'air' })
         return { x, y, z, kind: 'stone' }
       })
       if (y < S) {
@@ -589,8 +611,10 @@ function buildScaledBlueprint(f, hall) {
       }
       lay(layer)
     }
-    lay([{ x: midX, y: S + 1, z: midZ, kind: 'torch' }])
-    lay(wall.filter((_, i) => i % 2 === 0).map(([x, z]) => ({ x, y: TT + 1, z, kind: 'stone' })))
+    const spire = t === towers[1]
+    if (!cathedral || !spire) lay([{ x: midX, y: S + 1, z: midZ, kind: 'torch' }])
+    lay(wall.filter(([x, z], i) => cathedral ? (x + z) % 2 === 0 : i % 2 === 0).map(([x, z]) => ({ x, y: TT + 1, z, kind: 'stone' })))
+    if (cathedral) gothic.crown(lay, midX, midZ, spire)
   }
 
   // Body outer walls between the towers.
@@ -611,6 +635,7 @@ function buildScaledBlueprint(f, hall) {
   const wallKind = (x, y, z) => {
     const k = storey(y), r = y - floorAt[k]
     if (x === doorX && z === bz0 && y <= 1) return y === 0 ? 'door' : 'air'
+    if (cathedral) return gothic.facade(x, y, z)
     if (r === 1 && (k === 0 ? winLow : winHigh).has(x + ',' + z)) return 'window'
     if (r === pitch[k] - 1) return 'frame'
     if (k === 0) return 'stone'
@@ -619,7 +644,7 @@ function buildScaledBlueprint(f, hall) {
   const walls = (y) => seg.map(([x, z]) => {
     const kind = wallKind(x, y, z)
     return kind === 'window' ? win({ x, y, z, kind: 'air' }) : { x, y, z, kind }
-  }).filter((o) => o.kind !== 'door')
+  }).filter((o) => o.kind !== 'door').concat(cathedral && y < A ? gothic.pillars(y) : [])
 
   // Partitions; doorways 2 high from the storey floor.
   const pz = X(14)
@@ -633,7 +658,7 @@ function buildScaledBlueprint(f, hall) {
   const parts = (y) => {
     const k = storey(y)
     const [list, doors, kind] = k === 0 ? [partG, doorG, 'stone'] : [partU, doorU, 'planks']
-    return list.map(([x, z]) => ({ x, y, z, kind: doors.has(x + ',' + z) && y - floorAt[k] <= 1 ? 'air' : kind }))
+    return list.filter(([x, z]) => !cathedral || (x !== X(15) && !gothic.nave(x, z))).map(([x, z]) => ({ x, y, z, kind: doors.has(x + ',' + z) && y - floorAt[k] <= 1 ? 'air' : kind }))
   }
 
   // Flights, pitch-1 steps per storey, alternating: along +x beside the NW tower
@@ -645,7 +670,7 @@ function buildScaledBlueprint(f, hall) {
   // (first step faces its approach, as v3's stairGKind/stairUKind)
   const interior = []
   for (let z = bz0 + 1; z < bz1; z++) for (let x = bx0 + 1; x < bx1; x++) if (!inTowerS(x, z)) interior.push([x, z])
-  const slab = (y, well) => interior.map(([x, z]) => ({ x, y, z, kind: well.has(x + ',' + z) ? 'air' : 'planks' }))
+  const slab = (y, well) => interior.filter(([x, z]) => !cathedral || y === A || !gothic.nave(x, z)).map(([x, z]) => ({ x, y, z, kind: well.has(x + ',' + z) ? 'air' : 'planks' }))
   const torches = (y, list) => list.map(([x, z]) => ({ x: X(x), y, z: X(z), kind: 'torch' }))
 
   for (let k = 0; k < n; k++) {
@@ -663,14 +688,29 @@ function buildScaledBlueprint(f, hall) {
       lay(st.slice(1))
       const last = st.at(-1)
       const distance = o => Math.abs(o.x - last.x) + Math.abs(o.z - last.z)
-      lay([...walls(top), ...slab(top, well)].sort((a, b) => distance(a) - distance(b)))
-      for (let y = top - 1; y > F; y--) lay([...walls(y), ...parts(y)])
+      const band = [...walls(top), ...slab(top, well)].sort((a, b) => {
+        if (cathedral && top === A) {
+          const order = p => gothic.nave(p.x, p.z) ? 1000 + p.z * 100 + p.x : distance(p)
+          return order(a) - order(b)
+        }
+        return distance(a) - distance(b)
+      })
+      if (cathedral) {
+        for (let y = top - 1; y > F; y--) band.push(...walls(y), ...parts(y))
+        const trim = p => p.z === 20 && F > 0
+        lay(band.sort((a, b) => Number(trim(b)) - Number(trim(a))))
+      } else {
+        lay(band)
+        for (let y = top - 1; y > F; y--) lay([...walls(y), ...parts(y)])
+      }
     } else {
       lay([...walls(top), ...slab(top, well)])
       for (let y = top - 1; y > F; y--) lay([...walls(y), ...parts(y), st[y - F]])
     }
-    lay(torches(F, k === 0 ? [[15, 10], [10, 14], [21, 13], [13, 17], [16, 16]] : [[15, 10], [9, 14], [13, 17], [17, 17], [21, 13]]))
+    lay(torches(F, k === 0 ? [[15, 10], [10, 14], [21, 13], [13, 17], [16, 16]] : [[15, 10], [9, 14], [13, 17], [17, 17], [21, 13]]).filter(o => !cathedral || !gothic.nave(o.x, o.z)))
   }
+
+  if (cathedral) gothic.vault(lay)
 
   // Attic: a stepped roof (rows rising 1 per block inward to a flat cap)
   // and stone gables, laid in 3-high bands from a floor the builder stands
@@ -1317,7 +1357,7 @@ module.exports = {
   PLAN,
   BLUEPRINTS,
   blueprintOf,
-  scaledVersion, hallVersion,
+  scaledVersion, hallVersion, remodelVersion, isRemodel,
   scaleOf,
   siteTop,
   nightR,

@@ -94,7 +94,10 @@ function read(bot, ticket) {
   const upgrade = blueprint.hallVersion(a.blueprintVersion)
   if (upgrade && fs.statSync(file + '.hall', { throwIfNoEntry: false })) {
     a.remodelFrom = a.blueprintVersion
-    a.blueprintVersion = upgrade
+    const style = fs.readFileSync(file + '.hall', 'utf8')
+    if (style && style !== 'gothic') throw new Error('invalid fleet castle style')
+    a.blueprintVersion = blueprint.remodelVersion(a.remodelFrom, style)
+    if (!a.blueprintVersion) throw new Error('unsupported fleet castle style')
   }
   return closed(file) ? { closed: true } : a
 }
@@ -161,10 +164,17 @@ function status(bot, st) {
 
 // Opt-in per generation. Peers that miss the chat (including offline
 // members) see the same layout without replacing the original anchor.
-function remodel(bot, st) {
+function remodel(bot, st, style = '') {
   if (!st?.fleetProject || st.phase !== 'prep' || st.adopted || !blueprint.hallVersion(st.blueprintVersion) || !isCurrent(bot, st)) return false
   const file = filename(bot, ticketOf(st))
-  try { fs.writeFileSync(file + '.hall', '', { flag: 'wx' }) } catch (err) { if (err.code !== 'EEXIST') throw err }
+  const version = blueprint.remodelVersion(st.blueprintVersion, style)
+  if (!version || (style && style !== 'gothic') || st.site.y + blueprint.siteTop(version) - 2 > 319) return false
+  // Publish the choice atomically. Empty markers are the original hall design.
+  const tmp = file + '.' + randomUUID()
+  fs.writeFileSync(tmp, style, { flag: 'wx' })
+  try {
+    try { fs.linkSync(tmp, file + '.hall') } catch (err) { if (err.code !== 'EEXIST') throw err }
+  } finally { fs.unlinkSync(tmp) }
   return true
 }
 

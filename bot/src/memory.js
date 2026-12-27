@@ -724,7 +724,7 @@ function restore(bot, ctx, file, now) {
     if (!castle && doc.fleetCastle && fleet.role(bot) === 'member') {
       const status = fleet.status(bot, doc.fleetCastle)
       if (status === 'current') castle = localFleetCastle(doc.fleetCastle)
-      else if (status === 'remodel') castle = remodeledCastle(doc.fleetCastle)
+      else if (status === 'remodel') castle = remodeledCastle(bot, doc.fleetCastle)
       else if (status !== 'ended') ctx.fleetCastleAway = localFleetCastle(doc.fleetCastle)
     }
     if (castle) {
@@ -899,10 +899,10 @@ function savedShelf(record) {
   return record?.fleetProject ? localFleetCastle(record) : castleOf(record)
 }
 
-function remodeledCastle(record) {
+function remodeledCastle(bot, record) {
   const { site, rot, world, dimension, fleetProject, fleetId, blueprintVersion, quarryEntrance } = record
   return localFleetCastle({ site, rot, world, dimension, fleetProject, fleetId, quarryEntrance,
-    blueprintVersion: require('./castle').hallVersion(blueprintVersion), remodelFrom: blueprintVersion, phase: 'prep', blocked: {} })
+    blueprintVersion: fleet.read(bot, fleet.ticketOf(record)).blueprintVersion, remodelFrom: blueprintVersion, phase: 'prep', blocked: {} })
 }
 
 function localFleetCastle(record) {
@@ -913,7 +913,7 @@ function localFleetCastle(record) {
   if (state.phase === 'complete' && require('./castle').isLighthouse(state.blueprintVersion)) {
     state.upkeepOwed = record.upkeepOwed !== false
   }
-  if (record.remodelFrom && require('./castle').hallVersion(record.remodelFrom) === state.blueprintVersion) state.remodelFrom = record.remodelFrom
+  if (record.remodelFrom && require('./castle').isRemodel(record.remodelFrom, state.blueprintVersion)) state.remodelFrom = record.remodelFrom
   const { world, dimension, fleetProject, fleetId } = record
   return { ...state, world, dimension, fleetProject, fleetId, ...(record.fleetTower && { fleetTower: true }) }
 }
@@ -927,7 +927,7 @@ function syncFleetCastle(bot, ctx, forgetAway = false) {
   if (!st) return
   const status = fleet.status(bot, st)
   if (status === 'remodel' && fleet.role(bot) === 'member') {
-    const next = remodeledCastle(st)
+    const next = remodeledCastle(bot, st)
     delete ctx.fleetCastleAway
     if (ctx.ordersTicker) ctx.ordersTicker.setCastle(next)
     else ctx.castle = next

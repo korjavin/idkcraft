@@ -5,9 +5,9 @@ const assert = require('node:assert/strict')
 const blueprint = require('../src/castle')
 const { matchCastle, locateCastle } = require('../src/castle-adopt')
 
-function fixture(rot = 0, pct = 0) {
+function fixture(rot = 0, pct = 0, version) {
   const site = { x: 0, y: 64, z: 0 }
-  const blueprintVersion = blueprint.scaledVersion(blueprint.BLUEPRINT_VERSION, pct)
+  const blueprintVersion = version || blueprint.scaledVersion(blueprint.BLUEPRINT_VERSION, pct)
   const st = { site, rot, blueprintVersion }
   const { cells } = blueprint.absPlan(site, rot, blueprintVersion)
   const names = { stone: 'cobblestone', stairs: 'oak_stairs', frame: 'oak_log', planks: 'oak_planks' }
@@ -185,4 +185,10 @@ test('private adoption verifies the nearby completed peer when all search anchor
   assert.ok(a.ctx.castle.parked && !a.ctx.castle.fleetId)
   assert.equal(a.ctx.peerCastle.parked, false)
   assert.equal(fleet.read(a.bot, fleet.begin(a.bot)), null)
+})
+
+test('projecting portal preserves the four tower landmarks of a Gothic keep', () => {
+  const { bot, st } = fixture(1, 200, 200006)
+  assert.ok(matchCastle(bot, st).ok)
+  assert.ok(!matchCastle(bot, { ...st, blueprintVersion: 200005 }).ok)
 })

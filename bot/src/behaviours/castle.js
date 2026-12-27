@@ -1283,7 +1283,7 @@ function prepTargets(bot, ctx, st, now, refresh = false) {
     return gap === 1 || gap === 2
   }
   const vegetation = /^(short_grass|tall_grass|fern|large_fern|dead_bush|.+_leaves)$/
-  const prior = st.remodelFrom && blueprint.hallVersion(st.remodelFrom) === st.blueprintVersion &&
+  const prior = st.remodelFrom && blueprint.isRemodel(st.remodelFrom, st.blueprintVersion) &&
     blueprint.absPlan(st.site, st.rot, st.remodelFrom).at
   const laid = st.fleetProject && ((x, y, z, name) => {
     const p = at.get(`${x},${y},${z}`)
