@@ -2521,3 +2521,22 @@ test('covered return can walk through a sunflower without treating it as air', t
   assert.equal(egress.terrain.stance(bot, entry), null)
   assert.equal(egress.terrain.routeObstruction(bot, [from, stand]), 'changed')
 })
+
+test('covered return crosses sandstone and supported sand but rechecks the base', t => {
+  const { bot, entry } = game(t)
+  const read = bot.blockAt.bind(bot)
+  const terrain = egress.terrain
+  let base = 'sandstone'
+  bot.blockAt = p => p.y >= entry.y ? read(p) : p.y > entry.y - 3
+    ? { name: 'sand', boundingBox: 'block', stateId: 20 }
+    : base && { name: base, boundingBox: 'block', stateId: 21 }
+  const stand = terrain.stance(bot, entry)
+  assert.equal(stand.floor, 20)
+  assert.equal(terrain.routeObstruction(bot, [stand]), null)
+  for (base of [null, 'air', 'water', 'sand']) {
+    assert.equal(terrain.routeObstruction(bot, [stand]), 'changed')
+  }
+  bot.blockAt = p => p.y >= entry.y ? read(p) : { name: 'sandstone', boundingBox: 'block', stateId: 21 }
+  assert.equal(terrain.stance(bot, entry).floor, 21)
+  assert.equal(terrain.solid(bot.blockAt(entry.offset(0, -1, 0))), false)
+})

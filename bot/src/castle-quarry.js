@@ -834,10 +834,12 @@ function walkToSurface(bot, ctx, q, now) {
             const cell = T.shift(p, 0, y)
             return cell.y > pos.y + 1 || (T.air(T.at(bot, cell)) && !T.routeOccupied(bot, cell))
           })) continue
-          const connected = [0, -1, 1].some(dy => {
-            const next = T.stance(bot, T.shift(p, dx, dy, dz))
+          // A pillar landing can turn along the cave wall. Never count the way back.
+          const exits = isolated ? DIR.filter(([x, z]) => x !== -dx || z !== -dz) : [[dx, dz]]
+          const connected = exits.some(([x, z]) => [0, -1, 1].some(dy => {
+            const next = T.stance(bot, T.shift(p, x, dy, z))
             return next && T.stepClear(bot, p, next) && !T.routeObstruction(bot, [p, next])
-          })
+          }))
           if (!connected) continue
           if (T.waypoint(bot, ctx, q, T.shift(p), now, q.walkKey || 'castle-quarry-walk')) return 'walking'
           break
