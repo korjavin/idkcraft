@@ -392,3 +392,17 @@ it('large halls keep the roof and towers, raise the first ceiling and keep two p
     assert.equal(dist(bp.decorPlan(site, rot, blueprintVersion).cells.find(p => p.kind === 'gate')), 0)
   }
 })
+
+it('Gothic 200 opens the nave to the roof, keeps walkable galleries and rises on the left of the bridge', () => {
+  const b = bp.blueprintOf(200006)
+  assert.equal(bp.scaledVersion(3, 200), 200005)
+  assert.equal(b.version, 200006)
+  assert.equal(new Set(b.PLAN.map(p => [p.dx, p.dy, p.dz].join())).size, b.PLAN.length)
+  assert.ok(passability(b) > 5000)
+  assert.equal(bp.siteTop(b.version), 64)
+  assert.ok(b.PLAN.some(p => p.dx > b.DOOR.dx && p.dy === 62))
+  assert.ok(!b.PLAN.some(p => p.dx < b.DOOR.dx && p.dy > 46))
+  assert.ok(b.DECOR.filter(p => p.kind === 'pane' && p.dz === 21 && Math.hypot(p.dx - 46, p.dy - 16) <= 6.5).length > 50)
+  assert.ok(!b.PLAN.some(p => p.dx === 46 && p.dz === 36 && p.dy >= 0 && p.dy < 25))
+  assert.ok(b.PLAN.some(p => p.dx === 46 && p.dz === 36 && p.dy === 25))
+})

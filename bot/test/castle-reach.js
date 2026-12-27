@@ -20,7 +20,7 @@ const REF_DIRS_STAIRS = REF_DIRS.filter(([x, y, z]) => !(x === 0 && y === 1 && z
 const COLLIDES = new Set(['stone', 'planks', 'frame', 'fence', 'chest', 'stairs'])
 const NO_STAND = new Set(['fence', 'chest'])
 const YMIN = -7 // keep floor beneath a six-block moat
-const YMAX = 48 // triple-size castle tops at dy 44 plus headroom
+const YMAX = 65 // Gothic spire tops at dy 62 plus headroom
 const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]]
 
 function makeGrid(W, D) {

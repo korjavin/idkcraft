@@ -10,7 +10,7 @@ const versions = new Set(Array.from({ length: blueprint.MAX_SCALE_PCT + 1 },
 // Check both doorposts and all four tower corners, allowing one loss. Use the
 // unrotated plan because scaled walls round independently of the yard.
 function landmarks(bp) {
-  const stone = bp.PLAN.filter(c => c.kind === 'stone')
+  const stone = bp.PLAN.filter(c => c.kind === 'stone' && c.dz >= bp.DOOR.dz)
   const xs = stone.map(c => c.dx)
   const zs = stone.map(c => c.dz)
   const columns = new Set()
@@ -60,10 +60,12 @@ for (const v of versions) {
   const old = Math.floor(v / 1000) * 1000 + blueprint.BLUEPRINT_VERSION
   if (blueprint.hallVersion(old) === v) versions.add(old)
 }
+const gothic = require('./castle-gothic')
+versions.add(gothic.VERSION)
 const shapes = Array.from(versions, blueprintVersion => {
   const pct = Math.floor(blueprintVersion / 1000)
   const scale = i => Math.round(i * (1 + pct / 100))
-  const inset = blueprint.hallVersion(pct * 1000 + blueprint.BLUEPRINT_VERSION) === blueprintVersion ? scale(3) - 3 : 0
+  const inset = blueprintVersion === gothic.VERSION || blueprint.hallVersion(pct * 1000 + blueprint.BLUEPRINT_VERSION) === blueprintVersion ? scale(3) - 3 : 0
   return {
     inset, end: inset ? scale(28) + 2 : scale(31) - 1, back: inset ? scale(24) + 2 : scale(27) - 1,
     pct, blueprintVersion, w: scale(31), d: scale(27),

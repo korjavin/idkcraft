@@ -3889,3 +3889,25 @@ test('remodel reclaims obsolete blocks, grades both path lanes and preserves com
   assert.equal(required(grass)?.obstruction, 'short_grass')
   assert.ok(!work.some(c => [key(wall), key(chest)].includes(key(c))))
 })
+
+test('castle gothic makes one persistent choice for the existing 200 fleet, including an offline peer', t => {
+  const { client } = setup(t)
+  const a = client(names[0]), b = client(names[1])
+  a.activate()
+  const ticket = fleet.begin(a.bot)
+  const anchor = fleet.publish(a.bot, ticket, { site: { x: 1, y: 64, z: 2 }, rot: 1, blueprintVersion: 200003 })
+  for (const peer of [a, b]) {
+    peer.activate()
+    peer.ticker.setCastle({ ...anchor, phase: 'prep', blocked: {} })
+  }
+  a.say('castle gothic')
+  a.say('castle remodel')
+  const after = client(names[1])
+  after.restore()
+  for (const peer of [a, after]) {
+    assert.equal(peer.ctx.castle.blueprintVersion, 200006)
+    assert.equal(peer.ctx.castle.remodelFrom, 200003)
+    assert.equal(peer.ctx.castle.fleetId, anchor.fleetId)
+    assert.equal(peer.ctx.castle.phase, 'prep')
+  }
+})
