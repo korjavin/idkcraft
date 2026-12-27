@@ -1280,6 +1280,8 @@ test('a twice missed high required oak waits for an elevated worker after backof
   const pick = () => castle.peek(c.bot, st, Date.now(), c.ctx)
   assert.notEqual(pick().cell?.idx, log.idx)
   assert.ok(pick().cells.some(cell => cell.idx === log.idx))
+  c.bot.entity.position = pos(30, 6, 12).offset(0.5, 0, 0.5)
+  assert.notEqual(pick().cell?.idx, log.idx, 'standing on a distant wall does not raise the ground under the log')
   c.bot.entity.position = top.offset(1.5, -2, 0.5)
   assert.equal(pick().cell?.idx, log.idx)
 })

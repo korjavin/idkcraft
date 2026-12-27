@@ -1607,8 +1607,10 @@ function fleetPrepChoice(bot, ctx, st, list, now, measure = readUntimed) {
     // the column reserved, but only resume it from actual tool reach.
     // A ground approach to a suspended head cannot close the vertical
     // gap. Keep it pending while masonry brings workers up to its level.
-    const aboveReach = !c.optionalYard && pos && hold?.tries >= 2 &&
-      c.y + 0.5 - (Math.max(pos.y, st.site.y) + 1.6) > flat.REACH_DIG
+    // A worker on a distant wall loses that elevation on the walk back.
+    // Only actual tool reach below can override a failed ground approach.
+    const aboveReach = !c.optionalYard && hold?.tries >= 2 &&
+      c.y + 0.5 - (st.site.y + 1.6) > flat.REACH_DIG
     if ((hold?.retired || aboveReach) && hold.why === 'unreachable' &&
         (c.prep === 'log' || c.prep === 'cut') && !inReach(bot, c)) {
       distantCut ||= c
