@@ -311,3 +311,20 @@ it('empty-chest starvation: a read-empty chest is no source and a stuck run ends
   assert.equal(ctx.foodRecovery.valid, false)
   assert.ok(ctx.foodRecoveryRetryAt > Date.now(), 'struck: the body returns to work')
 })
+
+for (const slots of [27, 54]) it(`dry recovery propagates only a verified double read (${slots} slots)`, async t => {
+  const { bot, ctx } = recoveryWorld(t)
+  bot.health = 10
+  bot.food = 9
+  bot.inventory.items = () => []
+  bot.blockAt = p => ({ name: 'chest', getProperties: () => ({ facing: 'north', type: p.x === 4 ? 'left' : 'right' }) })
+  bot.openChest = async () => ({ inventoryStart: slots, containerItems: () => [], close() {} })
+  bot.chat = () => {}
+  fr.run(bot, ctx)
+  for (let i = 0; i < 6 && ctx.foodRecovery.valid; i++) {
+    fr.run(bot, ctx)
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  assert.ok(ctx.foodDryChests['4,64,0'])
+  assert.equal(!!ctx.foodDryChests['5,64,0'], slots === 54)
+})
