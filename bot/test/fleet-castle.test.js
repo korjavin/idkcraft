@@ -1182,6 +1182,22 @@ test('funded permanent work runs ahead of an optional yard fill in the work tick
   assert.equal(st.phase, 'prep')
 })
 
+test('an active yard cut keeps its bounded approach when wall work becomes funded', t => {
+  const { c, st, put, pos } = optionalYardFill(t)
+  const top = pos(51, 1, 44)
+  put(top, 'cobblestone')
+  c.ctx.placedByBot = new Set([key(top)])
+  holdPrep(st, top, false)
+  const cut = castle.prepTargets(c.bot, c.ctx, st, Date.now(), true).find(cell => key(cell) === key(top))
+  assert.ok(cut?.optionalYard && cut.prep === 'cut')
+  const pick = () => castle.peek(c.bot, st, Date.now(), c.ctx)
+  assert.ok(pick().independent.funded)
+  c.ctx.castleCell = { idx: cut.idx, ticks: 2 }
+  assert.equal(pick().cell?.idx, cut.idx)
+  c.ctx.castleCell.ticks = 20
+  assert.ok(pick().independent.funded)
+})
+
 test('an active yard fill gets a bounded approach before newly funded masonry pulls the worker away', t => {
   const { c, st, fill } = optionalYardFill(t, 1)
   c.bot.inventory.items = () => [c.item, { name: 'dirt', count: 40 }]
