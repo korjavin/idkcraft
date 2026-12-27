@@ -186,3 +186,21 @@ it('large fleet grading cuts hills, caps deep gaps and clears equipment while ke
   equipment = 'lava'
   assert.equal(evaluate(2).why, 'water')
 })
+
+it('a deep dry moat floor is lined after excavation instead of sending prep workers down a shaft', () => {
+  const st = { site: { x: 143, y: 64, z: -13 }, rot: 1, blueprintVersion: 200006, phase: 'prep', fleetProject: true, blocked: {} }
+  const bot = makeBot(() => false)
+  const shaft = p => p.x === 153 && p.z === 5
+  bot.blockAt = p => {
+    const name = p.y < 64 && !shaft(p) ? 'stone' : 'air'
+    return { position: p, name, boundingBox: name === 'air' ? 'empty' : 'block' }
+  }
+  assert.ok(!castle.prepTargets(bot, {}, st, Date.now(), true).some(shaft))
+  st.phase = 'complete'
+  castle.manualTidy(st, true)
+  const floors = castle.fillTargets(bot, {}, st, Date.now()).filter(shaft)
+  assert.deepEqual(floors.map(c => [c.y, c.lining]), [[57, 'floor']])
+  const decoded = castle.fillOf(st, floors[0].idx)
+  assert.ok(shaft(decoded))
+  assert.equal(decoded.y, 57)
+})
