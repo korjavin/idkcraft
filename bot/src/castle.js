@@ -436,6 +436,12 @@ function blueprintOf(version) {
     const bp = buildScaledBlueprint(3, true, true)
     bp.version = version
     bp.TOP = 62
+    // Finish the last turn from the spiral to the tip. Append so the
+    // active crew keeps every published cell index, including the fence.
+    bp.PLAN.push(
+      { dx: 65, dy: 60, dz: 27, kind: 'stone' },
+      { dx: 65, dy: 61, dz: 28, kind: 'stone' },
+    )
     DECOR[version] = bp.DECOR
     BLUEPRINTS[version] = bp
   }

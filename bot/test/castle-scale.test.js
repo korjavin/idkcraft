@@ -410,3 +410,16 @@ it('Gothic 200 opens the nave to the roof, keeps walkable galleries and rises on
   assert.ok(!b.PLAN.some(p => p.dx === 46 && p.dz === 36 && p.dy >= 0 && p.dy < 25))
   assert.ok(b.PLAN.some(p => p.dx === 46 && p.dz === 36 && p.dy === 25))
 })
+
+it('Gothic spire has a two-way walking route all the way to the tip after glazing', () => {
+  const b = bp.blueprintOf(200006)
+  const g = makeGrid(b.W, b.D)
+  for (const cell of b.PLAN) apply(g, cell)
+  // Windows block passage and cannot serve as stepping stones.
+  for (const cell of b.DECOR) apply(g, cell.kind === 'pane' ? { ...cell, kind: 'fence' } : cell)
+  const tip = b.PLAN.find(c => c.dy === b.TOP)
+  const summit = { ...tip, dy: tip.dy + 1 }
+  const route = (from, to) => flood(g, from, (x, y, z) => x === to.dx && y === to.dy && z === to.dz)
+  assert.ok(route(b.ENTRANCE, summit), 'bridge to summit')
+  assert.ok(route(summit, b.ENTRANCE), 'summit to bridge')
+})
