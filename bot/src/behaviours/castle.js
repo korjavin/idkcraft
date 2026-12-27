@@ -1660,7 +1660,11 @@ function fleetPrepChoice(bot, ctx, st, list, now, measure = readUntimed) {
     independent = runningPrepCraft(bot, ctx, st, access, policy, columns, now) || independent
   }
   if (independent?.continuingCraft) offer = null
-  if (optional && !independent.funded && !independent.packCraft && !independent.continuingCraft) {
+  // Don't mask a viable stone request with another walk under a suspended trunk.
+  // Keep the log eligible on approach or while supplies are on cooldown.
+  const restock = optional?.prep === 'log' && st.blocked?.[bkey(st, optional.idx)]?.why === 'unreachable' &&
+    !inReach(bot, optional) && independent?.cell?.kind === 'stone' && !fetchHeld(ctx, 'stone', now)
+  if (optional && !restock && !independent.funded && !independent.packCraft && !independent.continuingCraft) {
     if (optional.prep !== 'fill') return { cell: optional, job, cells: list }
     if (!access.error) {
       // Rotate the local checks. An optional tail cannot block the phase
