@@ -2920,6 +2920,7 @@ const roomForDrop = (bot, ctx) => stockpileMod.roomForDrop(bot, ctx)
 const SWEEP_MARGIN = 8
 const SWEEP_MAX_MS = 90 * 1000
 const SWEEP_WAITS = 10
+const FLEET_PICKUP_RADIUS = 12
 function sweepTick(bot, ctx, f) {
   if (f.sweepDone) return false
   const st = ctx.castle
@@ -2936,6 +2937,9 @@ function sweepTick(bot, ctx, f) {
   let w = 0
   let dd = 0
   try { const dm = blueprint.siteDimensions(st.rot | 0, st.blueprintVersion); w = dm.w; dd = dm.d } catch (_) { /* site corner only */ }
+  // A large site can span 90 blocks. Only the nearest visible crew
+  // member takes a short detour, breaking equal distances by name.
+  const peers = st.fleetProject && require('../fleet-castle').roster().filter(name => name !== bot.username && bot.players?.[name]?.entity?.position)
   const skip = f.sweepSkip || (f.sweepSkip = new Set())
   let best = null
   let bestD = Infinity
@@ -2947,6 +2951,11 @@ function sweepTick(bot, ctx, f) {
     const p = e.position
     if (p.x < site.x - SWEEP_MARGIN || p.x > site.x + w + SWEEP_MARGIN || p.z < site.z - SWEEP_MARGIN || p.z > site.z + dd + SWEEP_MARGIN) continue
     const dist = Math.hypot(p.x - bp.x, p.y - bp.y, p.z - bp.z)
+    if (peers && (dist > FLEET_PICKUP_RADIUS || Math.abs(p.y - bp.y) > 3 || peers.some(name => {
+      const q = bot.players[name].entity.position
+      const other = Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z)
+      return Math.abs(p.y - q.y) <= 3 && (other < dist || (other === dist && name < bot.username))
+    }))) continue
     if (dist < bestD) { best = e; bestD = dist }
   }
   if (!best) return stop()
@@ -3733,7 +3742,7 @@ function castlefetch(bot, ctx, target, state) {
       delete offer.approach
       if (offer.chest) f.chest = offer.chest
     }
-    if ((!offer.chest && sweepTick(bot, ctx, f)) || chestTick(bot, ctx, f, { kind: 'stone', short: f.haul })) return
+    if (chestTick(bot, ctx, f, { kind: 'stone', short: f.haul }) || (!offer.chest && sweepTick(bot, ctx, f))) return
     if (offer.chest) { finish(bot, ctx, 'failed:chest-unavailable'); return }
     verifiedQuarryTick(bot, ctx, f, f.haul)
     return
@@ -3885,11 +3894,12 @@ function castlefetch(bot, ctx, target, state) {
     return
   }
   if (d.kind === 'pane' && (f.smelting || (paneFromPack(bot, ctx, d) && paneFuelHeld(bot)))) { paneTick(bot, ctx, f, d, target, state); return }
+  const drops = ['drops', () => d.kind === 'stone' && sweepTick(bot, ctx, f)]
+  const chest = ['nearChest', () => !(d.kind === 'blast_furnace' && process.env.BOT_BODY === 'baritone' &&
+    !f.chest && (f.smelting || blastFromPack(bot))) && chestTick(bot, ctx, f, d)]
   if (ladder.climb(f, [
     ['inventory', () => packFunds(bot, ctx, d) && craftTick(bot, ctx, f, d)],
-    ['drops', () => d.kind === 'stone' && sweepTick(bot, ctx, f)],
-    ['nearChest', () => !(d.kind === 'blast_furnace' && process.env.BOT_BODY === 'baritone' &&
-      !f.chest && (f.smelting || blastFromPack(bot))) && chestTick(bot, ctx, f, d)],
+    ...(st.fleetProject ? [chest, drops] : [drops, chest]),
     ['craft', () => craftTick(bot, ctx, f, d)],
   ], `castlefetch ${d.kind}`)) return
   // g0z.60: a bank batch on hand lays before any dig. Not a torch leg (fqkn):

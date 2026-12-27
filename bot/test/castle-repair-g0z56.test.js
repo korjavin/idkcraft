@@ -278,20 +278,21 @@ describe('whole fence repair (8r07)', () => {
   const key = c => [c.x, c.y, c.z].join(',')
   const ring = blueprint.decorPlan(SITE, 0, 2).cells.filter(c => c.kind === 'fence' || c.kind === 'gate')
 
-  it('counts the 100% castle separately from its 97 missing upper posts', () => {
-    const v = blueprint.scaledVersion(3, 100)
-    const set = new Map()
-    const st = castleState({ blueprintVersion: v })
-    let gaps = 97
-    for (const c of blueprint.decorPlan(SITE, 0, v).cells) {
-      if (c.kind === 'fence' && gaps-- <= 0) set.set(key(c), 'oak_fence')
-      if (c.kind === 'gate') set.set(key(c), 'oak_fence_gate')
-    }
-    const bot = makeBot({ set })
-    assert.equal(castle.fenceGaps(bot, st), 97)
-    assert.equal(castle.fenceStatus(bot, st, { fence: { done: 222, total: 222 } }).line,
-      'fence base 222/222, upper+posts 135/232, gate 1/1')
-  })
+  for (const [v, base, upper] of [[100003, 222, 232], [blueprint.scaledVersion(3, 100), 198, 208]]) {
+    it(`counts the 100% castle v${v} separately from its 97 missing upper posts`, () => {
+      const set = new Map()
+      const st = castleState({ blueprintVersion: v })
+      let gaps = 97
+      for (const c of blueprint.decorPlan(SITE, 0, v).cells) {
+        if (c.kind === 'fence' && gaps-- <= 0) set.set(key(c), 'oak_fence')
+        if (c.kind === 'gate') set.set(key(c), 'oak_fence_gate')
+      }
+      const bot = makeBot({ set })
+      assert.equal(castle.fenceGaps(bot, st), 97)
+      assert.equal(castle.fenceStatus(bot, st, { fence: { done: base, total: base } }).line,
+        `fence base ${base}/${base}, upper+posts ${upper - 97}/${upper}, gate 1/1`)
+    })
+  }
 
   for (const kind of ['fence', 'gate']) {
     it(`starts repair on a single missing ${kind} and asks for its material despite pending clutter`, t => {
