@@ -97,6 +97,18 @@ describe('vd93 go home nightly: dusk knock-off beats castle-first', () => {
     })
   })
 
+  it('uses the nearby placed prep bed after emptying the pack, only while both halves are loaded', () => {
+    const b = bot(AT_CASTLE, 12500)
+    const ctx = castleCtx()
+    Object.assign(ctx.castle, { fleetProject: true, phase: 'prep', siteBed: { x: 69, y: 64, z: 208 } })
+    const ground = b.blockAt
+    b.blockAt = p => p.x === 69 && p.y === 64 && [208, 209].includes(p.z) ? { name: 'black_bed' } : ground(p)
+    assert.equal(FGO(outFacts('dusk'), b, ctx), false)
+    assert.equal(FSH(outFacts('dusk'), b, ctx), true)
+    b.blockAt = p => p.x === 69 && p.z === 208 ? { name: 'black_bed' } : null
+    assert.equal(FGO(outFacts('dusk'), b, ctx), true)
+  })
+
   it('dusk at the far castle: gohome, never the site shelter', async () => {
     const b = bot(AT_CASTLE, 12500)
     assert.equal(FGO(outFacts('dusk'), b, castleCtx()), true)

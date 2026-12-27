@@ -1403,7 +1403,17 @@ function duskKnockoff(bot, ctx) {
     if (!h || typeof h.x !== 'number' || !bp || typeof bp.x !== 'number') return false
     // A teammate can skip the night before a distant prep worker even reaches home.
     if (ctx.castle?.fleetProject && ctx.castle.phase === 'prep' && nightFarFromHome(bot, ctx) &&
-        castleSiteNight(bot, ctx) && require('./behaviours/beds').findBedItem(bot, null)) return false
+        castleSiteNight(bot, ctx)) {
+      const beds = require('./behaviours/beds')
+      if (beds.findBedItem(bot, null)) return false
+      // sitebed may have just placed the last carried bed. Match shelter's
+      // two-block check in any orientation, without trusting unloaded claims.
+      const bed = ctx.castle.siteBed
+      if (bed && Math.hypot(bp.x - bed.x, bp.y - bed.y, bp.z - bed.z) <= 32) {
+        const foot = new Vec3(bed.x, bed.y, bed.z)
+        if ([0, 1, 2, 3].some(f => beds.bedAt(bot, foot, f))) return false
+      }
+    }
     return Math.hypot(bp.x - h.x, bp.z - h.z) <= range
   } catch (_) {
     return false
