@@ -114,7 +114,10 @@ function* plan(bot, ctx, first, clearSky, unclaimed) {
     if (!seenSky.has(k)) seenSky.set(k, clearSky(bot, p))
     return seenSky.get(k)
   }
-  const grade = ctx.castle.site.y
+  // During grading the planned floor may still be air. Accept a connected
+  // daylight exit up to four below it only after gaining at least three.
+  const floorY = ctx.castle.site.y
+  const grade = ctx.castle.phase === 'prep' ? Math.min(floorY, Math.max(start.y + 3, floorY - 4)) : floorY
   const walks = []
   for (const walk of groundedPaths(bot, start, MAX_STANDS, () => true)) {
     const here = walk.at(-1)
