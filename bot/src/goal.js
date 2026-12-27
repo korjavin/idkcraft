@@ -987,7 +987,7 @@ function castleBlocked(facts) {
 
 // Fleet prep may have a protected obstruction and no independent stone or access
 // work this tick. The castle executor rechecks those offers at the site.
-function fleetPrepWaiting(bot, ctx, missingStone = false) {
+function fleetPrepWaiting(bot, ctx, missingStone = false, unloading = false) {
   const st = ctx?.castle
   if (!st?.fleetProject || (!missingStone && ctx.fleetPrepBlocked !== st) || st.phase !== 'prep' || st.parked || !st.site ||
       !require('./behaviours/packroom').ordinaryStorageWork(ctx) ||
@@ -995,7 +995,7 @@ function fleetPrepWaiting(bot, ctx, missingStone = false) {
       (ctx.step !== 'castle' && (ctx.buildCellsInFlight || ctx.placeInFlight || ctx.digInFlight)) ||
       (ctx.step === 'castlefetch' && ctx.stepStatus === 'running' && ctx.castleFetch)) return false
   const castle = require('./behaviours/castle')
-  return timeWord(bot) === 'day' && castle.nearSite(bot, st) && castle.siteLoaded(bot, st) && !fleetSurfaceReturning(bot, ctx)
+  return timeWord(bot) === 'day' && castle.nearSite(bot, st) && (unloading || castle.siteLoaded(bot, st)) && !fleetSurfaceReturning(bot, ctx)
 }
 
 const fleetPrepResults = new WeakMap()
@@ -3973,16 +3973,22 @@ function choosePrepPick(bot, ctx, facts, prev, finished, text, result) {
   return { action: 'equip', sprint: false, source: 'goal-fsm' }
 }
 
+function bankWalkBusy(bot, ctx) {
+  const goal = bot.pathfinder?.goal
+  return goal && (goal !== ctx.castleGoal || ctx.step !== 'castle')
+}
+
 function choosePrepFullBank(bot, ctx, facts, prev, status, finished, text) {
   if (needsFood(facts) || opInFlight(ctx) || stockpileMod.acquireBodyBusy(ctx) ||
-      bot.entity?.onGround !== true || bot.pathfinder?.goal || bot.currentWindow || bot.inventory?.selectedItem ||
-      Date.now() < (ctx.prepFullBankRetryAt || 0) || require('./behaviours/packroom').capacitySlots(bot) !== 0) return null
+      bot.entity?.onGround !== true || bankWalkBusy(bot, ctx) || bot.currentWindow || bot.inventory?.selectedItem ||
+      Date.now() < (ctx.prepFullBankRetryAt || 0) || !require('./behaviours/packroom').prepPackLow(bot)) return null
   const hold = { prepFull: true, project: ctx.castle }
   const route = stockpileMod.capacityBankRoute(bot, ctx, hold)
   if (!route) {
     ctx.prepFullBankRetryAt = Date.now() + 5000
     return null
   }
+  if (bot.pathfinder?.goal) bot.pathfinder.setGoal(null)
   const choice = { step: 'stockpile', source: 'capacity', fsm: 'stockpile' }
   applyChoice(bot, ctx, facts, choice, prev, finished, 'fleet-prep-inventory-full', text)
   stockpileMod.startCapacityBank(bot, ctx, 'castle', hold, route)
@@ -4049,10 +4055,10 @@ optionProbes.register({ id: 'full-pack-bank', tier: 'prep',
     if (env.result?.()?.state !== 'exhausted') return no('not-exhausted')
     if (env.bankRouteMissing) return no('no-bank-route')
     if (needsFood(facts)) return no('hungry')
-    if (opInFlight(ctx) || stockpileMod.acquireBodyBusy(ctx) || bot.entity?.onGround !== true || bot.pathfinder?.goal ||
+    if (opInFlight(ctx) || stockpileMod.acquireBodyBusy(ctx) || bot.entity?.onGround !== true || bankWalkBusy(bot, ctx) ||
         bot.currentWindow || bot.inventory?.selectedItem) return no('body-busy')
     if (Date.now() < (ctx.prepFullBankRetryAt || 0)) return no('retry-hold')
-    if (require('./behaviours/packroom').capacitySlots(bot) !== 0) return no('pack-has-room')
+    if (!require('./behaviours/packroom').prepPackLow(bot)) return no('pack-has-room')
     return stockpileMod.capacityBankRoute(bot, ctx, { prepFull: true, project: ctx.castle }) ? yes('bank-route') : no('no-bank-route')
   },
   start(bot, ctx, facts, env) {
@@ -4291,17 +4297,12 @@ async function decide(bot, ctx, timing) {
   }
   const capacity = capacityChoice(bot, ctx, facts, prev, status, finished, text, capacityOrder, chooseSupply)
   if (capacity) return capacity
-  // A full pack can block drops long before the rest of the site runs out of work.
-  const drop = ctx.prepDropBlocked
-  if (drop && (drop.project !== ctx.castle || Date.now() >= drop.until || require('./behaviours/packroom').capacitySlots(bot) > 0)) {
-    ctx.prepDropBlocked = null
-  } else if (drop && prev === 'castle' && !capacityOrder && !ctx.castleCarry && !threatNear(bot) &&
-      !lowHpGated(bot, facts, ctx) && fleetPrepWaiting(bot, ctx, true)) {
+  // Bank between cuts, before the next incompatible drop lands on the ground.
+  // A large site can span more chunks than the worker can currently see.
+  if (prev === 'castle' && !capacityOrder && !ctx.castleCarry && require('./behaviours/packroom').prepPackLow(bot) &&
+      !threatNear(bot) && !lowHpGated(bot, facts, ctx) && fleetPrepWaiting(bot, ctx, true, true)) {
     const bank = choosePrepFullBank(bot, ctx, facts, prev, status, finished, text)
-    if (bank) {
-      ctx.prepDropBlocked = null
-      return bank
-    }
+    if (bank) return bank
   }
   const supply = ctx.castleFetch?.prepSupply
   if (supply && prev === 'castlefetch' && !finished && ctx.stepPick?.source === 'fleet-prep-supply' &&

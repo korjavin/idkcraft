@@ -3933,6 +3933,10 @@ test('a remodel digs the reachable old ceiling before walking to a high trunk on
     if (canDig && !canDig()) return
     blocks.set(key(b.position), 'air')
   }
+  c.bot.inventory.emptySlotCount = () => 0
+  await c.tickCastle()
+  assert.equal(blocks.get(key(slab)), 'oak_planks')
+  c.bot.inventory.emptySlotCount = () => 10
   for (let i = 0; i < 4 && blocks.get(key(slab)) !== 'air'; i++) await c.tickCastle()
   assert.equal(blocks.get(key(slab)), 'air')
   assert.equal(blocks.get(key(log)), 'oak_log')

@@ -1358,6 +1358,44 @@ describe('V2 capacity banking', () => {
     assert.deepEqual(stockpile.capacityBankRoute(existing.bot, existing.ctx), { site: true })
   })
 
+  for (const slots of [0, 2, 3]) it(`active remodel with ${slots} slots uses the nearest available store and resumes`, async t => {
+    const { bot, ctx, pack } = fleetQuarryBank(t, { source: false })
+    const st = ctx.castle
+    st.remodelFrom = 1
+    ctx.fleetPrepBlocked = null
+    require('../src/behaviours/castle').menuFact.mock.mockImplementation(() => 'clear')
+    const kit = slots ? [{ name: 'stone_axe', count: 1 }, { name: 'bread', count: 24 }] : []
+    pack.splice(0, pack.length, ...kit, ...Array.from({ length: 36 - slots - kit.length },
+      () => ({ name: 'oak_planks', count: 64, stackSize: 64, hasCustomComponents: false })))
+    const at = x => ({ x, y: 64, z: 0 })
+    ctx.chests = [at(-12), at(-9), at(-10), { ...at(-8), failAt: Date.now() }]
+    const read = bot.blockAt
+    bot.blockAt = p => p.x <= -8 && p.y === 64 && p.z === 0 ? { name: 'chest', position: p } : read(p)
+    const open = bot.openChest
+    bot.openChest = async block => {
+      bot.chest.splice(0, bot.chest.length)
+      if (block.position.x === -9) bot.chest.push({ name: 'bone', count: 27 * 64 })
+      return open(block)
+    }
+    ctx.castleGoal = bot.pathfinder.goal = { x: 2 }
+    if (slots === 3) {
+      assert.equal((await decide(bot, ctx)).action, 'castle')
+      return
+    }
+    assert.equal((await decide(bot, ctx)).action, 'stockpile')
+    for (const x of [-9, -10]) {
+      assert.equal(ctx.capacityBank.nearby?.x, x)
+      bot.entity.position = new Vec3(x + 1, 64, 0)
+      await deposit(bot, ctx)
+    }
+    assert.equal(ctx.capacityBank.ready, true)
+    assert.equal(bot.inventory.emptySlotCount(), 10)
+    assert.equal(bot.chest[0].count, (10 - slots) * 64)
+    assert.deepEqual(pack.slice(0, kit.length), kit)
+    assert.equal((await decide(bot, ctx)).action, 'castle')
+    assert.equal(ctx.castle, st)
+  })
+
   it('banks a waiting full castle pack without a verified stone shortage', async t => {
     const { bot, ctx, placed, offHand, pack } = fleetQuarryBank(t, { source: false })
     assert.equal(bot.inventory.emptySlotCount(), 0)

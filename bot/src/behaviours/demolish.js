@@ -328,14 +328,18 @@ async function tick(bot, ctx) {
   try {
     const items = bot.inventory.items()
     const total = counts(bot)
-    const full = freeSlots(bot) < 2 || bot.inventory.emptySlotCount() < 2
+    const slots = Math.min(freeSlots(bot), bot.inventory.emptySlotCount())
+    if (slots <= 2) job.unloading = true
+    if (slots >= 10) job.unloading = false
+    const full = job.unloading
     if (full) job.groundPass = null
     const surplus = i => total.get(key(i)) - (job.initial.get(key(i)) || 0)
     // Deposits select by type and metadata, not slot. Never prioritize a
     // mixed type if the bridge could take a renamed stack in its place.
     const stone = (full || job.sweep || job.bank || job.haul) && items.filter(i => isStone(i.name) && surplus(i) > 0 &&
       !items.some(j => key(i) === key(j) && !plain(j))).sort((a, b) => b.count - a.count)[0]
-    const recovered = stone || items.find(i => surplus(i) > 0)
+    const recovered = stone || items.find(i => surplus(i) > 0 &&
+      (!full || slots <= 2 || job.sweep || /_(planks|log)$/.test(i.name)))
     // A final transfer may settle after the window closes. Retry once
     // against fresh surplus only, never replay the earlier stack count.
     if (job.sweep && job.noStorage === 'deposit-pending' && recovered) {
@@ -370,7 +374,9 @@ async function tick(bot, ctx) {
     // storage is retried after STORAGE_RETRY_MS (and once more at the sweep).
     if (job.haul && (!stone || job.noStorage || full || job.sweep)) job.haul = false
     const item = (full || job.haul || (job.sweep && recovered)) && !job.noStorage &&
-      (recovered || items.find(i => i.stackSize > 1 && !['chest', 'crafting_table'].includes(i.name)))
+      (recovered || items.find(i => plain(i) && (isStone(i.name) || i.name === 'dirt' || /_(planks|log)$/.test(i.name)) &&
+        items.some(other => other !== i && other.name === i.name) &&
+        !items.some(other => key(i) === key(other) && !plain(other))))
     if (item) {
       const count = recovered ? Math.min(item.count, surplus(item)) : item.count
       if (job.team && !job.team.acquire(job)) return
@@ -378,7 +384,8 @@ async function tick(bot, ctx) {
       if (job.haul && (result.deposited || result.reason !== 'progress')) job.haul = false
       return record(result)
     }
-    if (full && !job.noStorage) noStore('inventory-full')
+    if (full && slots > 2) job.unloading = false
+    else if (full && !job.noStorage) noStore('inventory-full')
     if (job.tool) {
       claimBody(bot, ctx, 'work')
       const t = job.tool
