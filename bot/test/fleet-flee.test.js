@@ -304,3 +304,27 @@ test('prep can pass a repeatedly hidden deep guard but still checks a second sur
   assert.ok(fleeReflex(bot, ctx))
   assert.equal(ctx.fleeTargetId, 34)
 })
+
+test('prep above a hidden shelf yields only the outer band after three retreats', t => {
+  const { bot, ctx, threat } = course(t)
+  ctx.castle.phase = 'prep'
+  ctx.step = 'gocastle'
+  bot.world = { raycast: () => ({}) }
+  const p = bot.entity.position
+  threat.position = p.offset(8, -3, 0)
+  for (let i = 0; i < 3; i++) {
+    bot.entity.position = p
+    assert.ok(fleeReflex(bot, ctx))
+    bot.entity.position = p.offset(-2, 0, 0)
+    assert.equal(fleeReflex(bot, ctx), false)
+  }
+  bot.entity.position = p
+  assert.equal(fleeReflex(bot, ctx), false)
+  threat.position = p.offset(7, -3, 0)
+  assert.ok(fleeReflex(bot, ctx))
+  bot.entity.position = p.offset(-3, 0, 0)
+  assert.equal(fleeReflex(bot, ctx), false)
+  bot.entity.position = p
+  threat.position = p.offset(8, -2, 0)
+  assert.ok(fleeReflex(bot, ctx))
+})
