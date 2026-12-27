@@ -1563,9 +1563,12 @@ function fleetPrepChoice(bot, ctx, st, list, now, measure = readUntimed) {
     const hold = st.blocked?.[bkey(st, c.idx)]
     if (c.optionalYard && hold?.retired) continue
     // After two failed walks under a hanging yard log, retry from a
-    // higher approach. Keep the column reserved without gating the phase.
+    // higher approach. A distant wall can put the eye high enough for
+    // one tick, then lose that height as soon as the worker walks off.
+    // Keep retries above grade reach local to the canopy.
     if (c.optionalYard && c.prep === 'log' && hold?.why === 'unreachable' && hold.tries >= 2 &&
-        pos && c.y + 0.5 - (pos.y + 1.6) > flat.REACH_DIG) continue
+        pos && (c.y + 0.5 - (pos.y + 1.6) > flat.REACH_DIG ||
+          (c.y + 0.5 - (st.site.y + 1.6) > flat.REACH_DIG && distance(c) > (2 * flat.REACH_DIG) ** 2))) continue
     // A retired cut is still a gap after its retry clock expires. Keep
     // the column reserved, but only resume it from actual tool reach.
     if (hold?.retired && hold.why === 'unreachable' &&

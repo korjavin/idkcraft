@@ -1267,6 +1267,24 @@ test('a twice missed high yard oak waits for an elevated worker after backoff', 
   assert.equal(pick().cell?.idx, log.idx)
 })
 
+test('a distant wall at canopy height does not reopen a failed high yard log', t => {
+  const { c, st, put, pos } = optionalYardFill(t)
+  const top = pos(51, 10, 44)
+  put(top, 'oak_log')
+  put(top.offset(0, 1, 0), 'oak_leaves')
+  holdPrep(st, top, false)
+  const log = castle.prepTargets(c.bot, c.ctx, st, Date.now(), true).find(cell => key(cell) === key(top))
+  assert.ok(log?.optionalYard)
+  const hold = st.blocked[`${st.blueprintVersion}:${log.idx}`] = { why: 'unreachable', tries: 2, until: 0 }
+  const pick = () => castle.peek(c.bot, st, Date.now(), c.ctx)
+  c.ctx.castleCell = { idx: log.idx, ticks: 2 }
+  c.bot.entity.position = pos(13, 5, 12).offset(0.5, 0, 0.5)
+  assert.notEqual(pick().cell?.idx, log.idx)
+  assert.equal(hold.retired, undefined)
+  c.bot.entity.position = top.offset(1.5, -5, 0.5)
+  assert.equal(pick().cell?.idx, log.idx)
+})
+
 test('restock masonry before the first distant yard log above grade reach', t => {
   const { c, st, put, pos } = optionalYardFill(t)
   const top = pos(51, 7, 44)
