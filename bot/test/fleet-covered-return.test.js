@@ -510,3 +510,34 @@ test('covered return steps off a mushroom onto adjacent dry footing without digg
   assert.equal(bot.pathfinder.movements.canDig, false)
   assert.equal(walkToSurface(bot, ctx, leg, leg.walkUntil), 'blocked')
 })
+
+test('isolated prep pillar permits only a clear two-block descent onto dry connected ground', t => {
+  const { bot, ctx } = cave(t, false)
+  const read = bot.blockAt
+  bot.blockAt = p => p.x === 0 && p.z >= -1 && p.z <= 0 && p.y >= 47 && p.y <= 50
+    ? { position: p, name: 'air', stateId: 0, boundingBox: 'empty' } : read(p)
+  const leg = { deadline: 120000, project: ctx.castle }
+  bot.players.peer = { entity: { position: new Vec3(0.5, 47, -0.5) } }
+  assert.equal(walkToSurface(bot, ctx, leg, 0), 'blocked')
+  delete bot.players.peer
+  assert.equal(walkToSurface(bot, ctx, leg, 1), 'walking')
+  assert.deepEqual(['x', 'y', 'z'].map(k => bot.pathfinder.goal[k]), [0, 47, -1])
+  assert.equal(bot.pathfinder.movements.canDig, false)
+})
+
+test('prep lip with occupied support can sidestep above a shallow dry floor only', t => {
+  const { bot, ctx } = cave(t)
+  const read = bot.blockAt
+  bot.entity.position = new Vec3(0.5, 49, -0.75)
+  bot.players.peer = { entity: { position: new Vec3(0.5, 49, -1.5) } }
+  let deep = true
+  bot.blockAt = p => p.z === -1 && p.x === 0 && p.y >= (deep ? 47 : 48) && p.y <= 50 ||
+    p.z === -1 && p.x === 1 && [49, 50].includes(p.y)
+    ? { position: p, name: 'air', stateId: 0, boundingBox: 'empty' } : read(p)
+  const leg = { deadline: 120000, project: ctx.castle }
+  assert.equal(walkToSurface(bot, ctx, leg, 0), 'blocked')
+  deep = false
+  assert.equal(walkToSurface(bot, ctx, leg, 1), 'walking')
+  assert.deepEqual(['x', 'y', 'z'].map(k => bot.pathfinder.goal[k]), [1, 49, -1])
+  assert.equal(bot.pathfinder.movements.canDig, false)
+})
