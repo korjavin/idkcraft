@@ -6103,6 +6103,7 @@ function digCell(bot, ctx, st, c, now, approved = null) {
         if (bank && !moatTop(bot, st, c)) return no('moat-face')
         if (done(bot, c)) return no('done')
         if (capPermit.inspect(capPermit.read(bot, st), c, blockAtXYZ(bot, c.x, c.y, c.z))) return no('cap-permit')
+        if (ride && c.clearance && !rideDown(bot, st, c)) return no('landing-changed')
         if (c.clearance) return !flat.threatenedByPlayer(othersOnly(bot), c.x, c.y, c.z) || no('player-near')
         if (c.prep) return !fleetPrepDeny(bot, { ...clear, recovery: false }, c, blockAtXYZ(bot, c.x, c.y, c.z)) || no('prep-deny')
         return !flat.threatenedByPlayer(othersOnly(bot), c.x, c.y, c.z) || no('player-near')
@@ -6988,6 +6989,21 @@ function upkeepDone(bot, ctx, st, now = Date.now(), c = null) {
 // Top-down column (owner 2026-11-17): standing on a litter pillar, dig the
 // block under the feet and drop one block onto the next — never a fall.
 function rideDown(bot, st, c) {
+  if (c.clearance && c.prep === 'obstruction' && st.fleetProject && st.phase === 'prep' && st.blueprintVersion === 200006 &&
+      c.y === st.site.y + 3 && c.reclaim?.endsWith('_planks')) {
+    // The last old ceiling tile can be isolated above grade. A four-block
+    // descent costs one HP. Require a healthy, grounded worker over known floor.
+    const p = bodyPos(bot)
+    if (!p || !bot.entity.onGround || !(bot.health >= 16) || p.y !== c.y + 1 ||
+        Math.abs(p.x - c.x - 0.5) > 0.3 || Math.abs(p.z - c.z - 0.5) > 0.3) return false
+    for (const [dx, dz] of SIDESTEPS) {
+      if (blockAtXYZ(bot, c.x + dx, c.y, c.z + dz)?.name !== 'air') return false
+    }
+    for (let y = st.site.y; y < c.y; y++) {
+      if (blockAtXYZ(bot, c.x, y, c.z)?.name !== 'air') return false
+    }
+    return ['stone', 'dirt', 'grass_block', 'cobblestone'].includes(blockAtXYZ(bot, c.x, st.site.y - 1, c.z)?.name)
+  }
   if (upkeepKind(st, c) !== 'litter') return false
   const bp = bodyPos(bot)
   if (!bp || Math.floor(bp.x) !== c.x || Math.floor(bp.z) !== c.z || Math.floor(bp.y) - 1 !== c.y) return false
