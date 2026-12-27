@@ -2402,6 +2402,10 @@ function knownBed(bot, ctx, st) {
   let best = null
   for (const c of cands) {
     const foot = new Vec3(Math.floor(c.x), Math.floor(c.y), Math.floor(c.z))
+    // A surface bed can route a stranded prep worker deeper into caves.
+    // Keep nearby beds available and fall through to local shelter below grade.
+    if (ctx.step === 'shelter' && ctx.castle?.fleetProject && ctx.castle.phase === 'prep' &&
+        site?.y - bp.y > SLEEP_REACH && foot.y - bp.y > SLEEP_REACH) continue
     if (badBed(st, foot)) continue
     const d = Math.hypot(foot.x + 0.5 - bp.x, foot.y - bp.y, foot.z + 0.5 - bp.z)
     if (best && d >= best.d) continue

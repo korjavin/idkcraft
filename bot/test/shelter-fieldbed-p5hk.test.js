@@ -156,6 +156,22 @@ describe('p5hk field bed', () => {
     assert.equal(calls, 2)
   })
 
+  it('uses a carried bed below fleet grade instead of routing through caves to the surface', async () => {
+    const bot = fieldBot(true)
+    const siteBed = { x: 20, y: 76, z: 39 }
+    bot.beds.set(key(20, 76, 39), 'red_bed')
+    bot.beds.set(key(21, 76, 39), 'red_bed')
+    const ctx = { step: 'shelter', castle: { fleetProject: true, phase: 'prep', site: { x: 0, y: 73, z: 0 }, siteBed } }
+    await quiet(async () => {
+      home.shelter(bot, ctx, null, {})
+      await wait(600)
+      home.shelter(bot, ctx, null, {})
+      await wait(5)
+      assert.equal(ctx.shelter.fieldBed?.foot.y, 64)
+      assert.ok(bot.isSleeping)
+    })
+  })
+
   it('a placed castle site bed in range: walks to it, sleeps, dawn leaves it standing', async () => {
     const bot = fieldBot(false)
     bot.beds.set(key(40, 64, 0), 'red_bed')
