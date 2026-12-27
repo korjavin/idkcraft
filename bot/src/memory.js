@@ -724,6 +724,7 @@ function restore(bot, ctx, file, now) {
     if (!castle && doc.fleetCastle && fleet.role(bot) === 'member') {
       const status = fleet.status(bot, doc.fleetCastle)
       if (status === 'current') castle = localFleetCastle(doc.fleetCastle)
+      else if (status === 'remodel') castle = remodeledCastle(doc.fleetCastle)
       else if (status !== 'ended') ctx.fleetCastleAway = localFleetCastle(doc.fleetCastle)
     }
     if (castle) {
@@ -898,6 +899,12 @@ function savedShelf(record) {
   return record?.fleetProject ? localFleetCastle(record) : castleOf(record)
 }
 
+function remodeledCastle(record) {
+  const { site, rot, world, dimension, fleetProject, fleetId, blueprintVersion, quarryEntrance } = record
+  return localFleetCastle({ site, rot, world, dimension, fleetProject, fleetId, quarryEntrance,
+    blueprintVersion: require('./castle').hallVersion(blueprintVersion), remodelFrom: blueprintVersion, phase: 'prep', blocked: {} })
+}
+
 function localFleetCastle(record) {
   const state = castleOf(record)
   if (!state) return null
@@ -906,6 +913,7 @@ function localFleetCastle(record) {
   if (state.phase === 'complete' && require('./castle').isLighthouse(state.blueprintVersion)) {
     state.upkeepOwed = record.upkeepOwed !== false
   }
+  if (record.remodelFrom && require('./castle').hallVersion(record.remodelFrom) === state.blueprintVersion) state.remodelFrom = record.remodelFrom
   const { world, dimension, fleetProject, fleetId } = record
   return { ...state, world, dimension, fleetProject, fleetId, ...(record.fleetTower && { fleetTower: true }) }
 }
@@ -918,7 +926,13 @@ function syncFleetCastle(bot, ctx, forgetAway = false) {
   const st = ctx.castle || ctx.fleetCastleAway
   if (!st) return
   const status = fleet.status(bot, st)
-  if (status === 'ended' || (forgetAway && status !== 'current')) {
+  if (status === 'remodel' && fleet.role(bot) === 'member') {
+    const next = remodeledCastle(st)
+    delete ctx.fleetCastleAway
+    if (ctx.ordersTicker) ctx.ordersTicker.setCastle(next)
+    else ctx.castle = next
+    console.log(`castle remodel v${st.blueprintVersion} -> v${next.blueprintVersion} phase=prep`)
+  } else if (status === 'ended' || (forgetAway && status !== 'current')) {
     delete ctx.fleetCastleAway
     ctx.ordersTicker?.setCastle(null)
   } else if (status === 'current' && fleet.role(bot) === 'member') {

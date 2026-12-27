@@ -27,7 +27,7 @@ function read(bot, st) {
   if (!st?.fleetId || !st.world || !st.dimension) return null
   let base, scope
   try {
-    base = fleet.filename(bot, fleet.ticketOf(st))
+    base = fleet.workFile(bot, st)
     if (!base) return { error: 'fleet location unavailable' }
     scope = JSON.parse(fs.readFileSync(base + '.caps-scope.json', 'utf8'))
   } catch (e) { return e.code === 'ENOENT' ? null : { error: 'unreadable cap scope' } }

@@ -146,7 +146,7 @@ it('build castle 200 surveys the whole 93 by 81 footprint across ticks before pi
   const st = { site, rot, blueprintVersion: v, phase: 'body', blocked: {} }
   bot.inventory.items = () => [{ name: 'cobblestone', count: 64 }]
   const { cell, cells } = castle.peek(bot, st, 1e12, {})
-  assert.equal(cells.length, 32682)
+  assert.equal(cells.length, 30642)
   assert.equal(cell.kind, 'stone')
   assert.equal(cell.y, 64)
   const read = bot.blockDefinitionAt

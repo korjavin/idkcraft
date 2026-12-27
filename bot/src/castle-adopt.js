@@ -56,11 +56,18 @@ function matchCastle(bot, { site, rot, blueprintVersion }) {
 
 // Mirror buildScaledBlueprint's rounded extents without constructing its plan.
 // Each anchor fixes the ground level and one point in the rotated footprint.
-const shapes = Array.from(versions, (blueprintVersion, pct) => {
+for (const v of versions) {
+  const old = Math.floor(v / 1000) * 1000 + blueprint.BLUEPRINT_VERSION
+  if (blueprint.hallVersion(old) === v) versions.add(old)
+}
+const shapes = Array.from(versions, blueprintVersion => {
+  const pct = Math.floor(blueprintVersion / 1000)
   const scale = i => Math.round(i * (1 + pct / 100))
+  const inset = blueprint.hallVersion(pct * 1000 + blueprint.BLUEPRINT_VERSION) === blueprintVersion ? scale(3) - 3 : 0
   return {
+    inset, end: inset ? scale(28) + 2 : scale(31) - 1, back: inset ? scale(24) + 2 : scale(27) - 1,
     pct, blueprintVersion, w: scale(31), d: scale(27),
-    door: [scale(15), scale(7)], chest: [scale(19) - 1, scale(20) - 2], gate: [scale(15), 0],
+    door: [scale(15), scale(7)], chest: [scale(19) - 1, scale(20) - 2], gate: [scale(15), inset],
     left: scale(7), right: scale(24) - 1, rear: scale(20) - 1, top: scale(15) - 2,
   }
 })
@@ -119,13 +126,14 @@ function discoverCastle(bot, position, hint) {
         }
         if (score < 4) continue
         for (const k of ['door', 'chest', 'gate']) if (anchorKind(at(...s[k], 0)) === k) score += 3
-        for (const [u, v] of [[0, 0], [0, s.d - 1], [s.w - 1, 0], [s.w - 1, s.d - 1],
-          [0, 3], [s.w - 1, 3], [3, 0], [3, s.d - 1]]) {
+        const { inset: i, end, back } = s
+        for (const [u, v] of [[i, i], [i, back], [end, i], [end, back],
+          [i, i + 3], [end, i + 3], [i + 3, i], [i + 3, back]]) {
           if (at(u, v, 0)?.endsWith('_fence')) score++
         }
         const site = { x: x - (rot === 1 ? s.d - 1 : rot === 2 ? s.w - 1 : 0), y: p.y,
           z: z - (rot === 2 ? s.d - 1 : rot === 3 ? s.w - 1 : 0) }
-        const key = `${site.x},${site.y},${site.z},${rot},${s.pct}`
+        const key = `${site.x},${site.y},${site.z},${rot},${s.blueprintVersion}`
         const distance = Math.hypot(p.x - point.x, p.y - point.y, p.z - point.z)
         if (!candidates.has(key) || distance < candidates.get(key).distance) {
           candidates.set(key, { site, rot, pct: s.pct, blueprintVersion: s.blueprintVersion, score, distance, anchor: p })

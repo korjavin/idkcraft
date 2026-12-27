@@ -430,10 +430,10 @@ function blueprintOf(version) {
       return bp
     }
   }
-  if (!BLUEPRINTS[version] && Number.isInteger(version) && version > SCALE_BASE && version % SCALE_BASE === FULL_VERSION) {
+  if (!BLUEPRINTS[version] && Number.isInteger(version) && version > SCALE_BASE && [FULL_VERSION, HALL_VERSION].includes(version % SCALE_BASE)) {
     const pct = Math.floor(version / SCALE_BASE)
-    if (pct > 0 && pct <= MAX_SCALE_PCT) {
-      const bp = buildScaledBlueprint(1 + pct / 100)
+    if (pct > 0 && pct <= MAX_SCALE_PCT && (version % SCALE_BASE === FULL_VERSION || pct >= 100)) {
+      const bp = buildScaledBlueprint(1 + pct / 100, version % SCALE_BASE === HALL_VERSION)
       bp.version = version
       DECOR[version] = bp.DECOR
       BLUEPRINTS[version] = bp
@@ -444,15 +444,22 @@ function blueprintOf(version) {
 
 // Castle scale (owner 2026-11-12, `build castle N`): every outer dimension
 // grows by N percent (0 < N <= MAX_SCALE_PCT). The scale rides in
-// blueprintVersion as pct * SCALE_BASE + 3: an integer like every stored
+// blueprintVersion as pct * SCALE_BASE + layout: an integer like every stored
 // version, >= 2 like every full castle, > BLUEPRINT_VERSION so `castle
 // upgrade` refuses it. Memory, residence, peer reads, blocked keys and every
 // siteDimensions/absPlan caller carry it unchanged. A castle without it
 // (every v1/v2/v3 castle) reads scale 1 and its frozen plan.
 const SCALE_BASE = 1000
 const MAX_SCALE_PCT = 200
+// Keep already published v3 plans frozen, including their cell indices.
+const HALL_VERSION = 5
 function scaledVersion(version, pct) {
+  if (version === FULL_VERSION && pct >= 100) return pct * SCALE_BASE + HALL_VERSION
   return pct > 0 ? pct * SCALE_BASE + version : version
+}
+function hallVersion(version) {
+  const pct = Math.floor(version / SCALE_BASE)
+  if (version % SCALE_BASE === FULL_VERSION && pct >= 100 && pct <= MAX_SCALE_PCT) return scaledVersion(FULL_VERSION, pct)
 }
 function scaleOf(version) {
   return blueprintOf(version).scale || 1
@@ -485,19 +492,21 @@ function apronR(version) {
 // crenellations. The moat has a 1-per-block exit ramp from each outer
 // corner. Same lay rule as buildFullPlan (a cell is laid once a solid
 // neighbour or the ground is there). Decor: panes, fence row 2, the gate.
-function buildScaledBlueprint(f) {
+function buildScaledBlueprint(f, hall) {
   const X = (i) => Math.round(i * f)
   const E = (i) => X(i + 1) - 1 // last block of original cell i
   const W = X(FULL_W)
   const D = X(FULL_D)
   const bx0 = X(7), bx1 = E(23), bz0 = X(7), bz1 = E(19)
-  const K = Math.round(3 * f) // roof steps
-  // Body top (roof cap) at round(12f) - 1 like v3's dy 11: storeys of pitch
-  // 4 (3 clear + slab) or 3 (2 clear + slab) fill the height under the roof.
-  const m = Math.round(12 * f) - 1 - K // storey height sum
-  const n = Math.ceil(m / 4)
-  const pitch = []
-  for (let k = 0; k < n; k++) pitch.push(k < n - (4 * n - m) ? 4 : 3)
+  // Pitch includes the slab. Only the ground floor can support a
+  // six-block rise everywhere: higher floors have stairwells below.
+  // Absorb the remainder in the attic without changing the roof height.
+  const height = Math.round(12 * f) - 1
+  const rise = height - Math.round(3 * f)
+  const n = hall ? Math.round((rise - 0.5) / 5) : Math.ceil(rise / 4)
+  const m = hall ? 5 * n + Number(rise > 5 * n) : rise
+  const K = height - m
+  const pitch = Array.from({ length: n }, (_, k) => Math.floor(m / n) + Number(k < m % n))
   const floorAt = [0]
   for (let k = 0; k < n; k++) floorAt.push(floorAt[k] + pitch[k])
   const A = floorAt[n] - 1 // attic slab
@@ -630,7 +639,7 @@ function buildScaledBlueprint(f) {
   // Flights, pitch-1 steps per storey, alternating: along +x beside the NW tower
   // (even storeys), along +z beside the NE tower (odd); each leans on the
   // tower wall, the slab above it is its well.
-  const flight = (k) => [0, 1, 2].slice(0, pitch[k] - 1).map((i) => (k % 2 === 0
+  const flight = (k) => Array.from({ length: pitch[k] - 1 }, (_, i) => (k % 2 === 0
     ? { x: X(8) + i, y: floorAt[k] + i, z: X(12), kind: 'stairs', face: i === 0 ? { dx: 0, dz: -1 } : { dx: 1, dz: 0 } }
     : { x: E(18), y: floorAt[k] + i, z: X(8) + i, kind: 'stairs', face: i === 0 ? { dx: 1, dz: 0 } : { dx: 0, dz: 1 } }))
   // (first step faces its approach, as v3's stairGKind/stairUKind)
@@ -648,8 +657,18 @@ function buildScaledBlueprint(f) {
     // needs a third free block above the approach on a 2-clear storey).
     const well = new Set(st.map((o) => o.x + ',' + o.z))
     well.add(k % 2 === 0 ? `${X(8)},${X(12) + 1}` : `${E(18) - 1},${X(8)}`)
-    lay([...walls(top), ...slab(top, well)])
-    for (let y = top - 1; y > F; y--) lay([...walls(y), ...parts(y), st[y - F]])
+    if (hall) {
+      // Finish the flight before the high ceiling so the crew can
+      // grow the slab from its landing, even beyond reach from below.
+      lay(st.slice(1))
+      const last = st.at(-1)
+      const distance = o => Math.abs(o.x - last.x) + Math.abs(o.z - last.z)
+      lay([...walls(top), ...slab(top, well)].sort((a, b) => distance(a) - distance(b)))
+      for (let y = top - 1; y > F; y--) lay([...walls(y), ...parts(y)])
+    } else {
+      lay([...walls(top), ...slab(top, well)])
+      for (let y = top - 1; y > F; y--) lay([...walls(y), ...parts(y), st[y - F]])
+    }
     lay(torches(F, k === 0 ? [[15, 10], [10, 14], [21, 13], [13, 17], [16, 16]] : [[15, 10], [9, 14], [13, 17], [17, 17], [21, 13]]))
   }
 
@@ -677,7 +696,7 @@ function buildScaledBlueprint(f) {
       for (let y = cap; y > P; y--) lay(band(y))
       break
     }
-    const o = ((n + j) % 2) * 3 // off the flight below's well
+    const o = ((n + j) % 2) * (hall ? Math.max(3, pitch[n - 1] - 1) : 3) // off the flight below's well
     const fl = [0, 1].map((i) => ({ x: X(8) + o + i, y: P + i, z: X(12), kind: 'stairs', face: i === 0 ? { dx: 0, dz: -1 } : { dx: 1, dz: 0 } }))
     const well = new Set(fl.map((q) => q.x + ',' + q.z))
     well.add(`${X(8) + o},${X(12) + 1}`)
@@ -711,22 +730,26 @@ function buildScaledBlueprint(f) {
     for (const [x, z] of moat) if (!deck(x, z) && depth(x, z) >= -dy) plan.push({ dx: x, dy, dz: z, kind: 'dig' })
   }
   for (let dy = -2; dy >= -Dm; dy--) for (const [x, z] of moat) if (deck(x, z)) plan.push({ dx: x, dy, dz: z, kind: 'dig' })
+  // Leave two walkable cells between the fence and each moat lip.
+  const inset = hall ? X(3) - 3 : 0
+  const right = hall ? E(27) + 3 : W - 1
+  const back = hall ? E(23) + 3 : D - 1
   const fence = []
-  for (let x = 0; x < W; x++) {
-    if (x < X(14) || x > E(16)) fence.push([x, 0])
-    fence.push([x, D - 1])
+  for (let x = inset; x <= right; x++) {
+    if (x < X(14) || x > E(16)) fence.push([x, inset])
+    fence.push([x, back])
   }
-  for (let z = 1; z < D - 1; z++) fence.push([0, z], [W - 1, z])
+  for (let z = inset + 1; z < back; z++) fence.push([inset, z], [right, z])
   for (const [x, z] of fence) plan.push({ dx: x, dy: 0, dz: z, kind: 'fence' })
 
   const gap = []
   for (let x = X(14); x <= E(16); x++) if (x !== doorX) gap.push(x)
   const decor = windows.map((o) => ({ dx: o.x, dy: o.y, dz: o.z, kind: 'pane' }))
     .concat(fence.map(([x, z]) => ({ dx: x, dy: 1, dz: z, kind: 'fence' })))
-    .concat([0, 1].flatMap((dy) => gap.map((x) => ({ dx: x, dy, dz: 0, kind: 'fence' }))))
-    .concat([{ dx: doorX, dy: 0, dz: 0, kind: 'gate', face: { dx: 0, dz: 1 } }])
+    .concat([0, 1].flatMap((dy) => gap.map((x) => ({ dx: x, dy, dz: inset, kind: 'fence' }))))
+    .concat([{ dx: doorX, dy: 0, dz: inset, kind: 'gate', face: { dx: 0, dz: 1 } }])
   return {
-    scale: f, W, D, PLAN: plan, DECOR: decor, LEVELS: { floors: floorAt.slice(0, n), attic: A, cap, towerLanding: S },
+    scale: f, W, D, ...(hall && { fence: { inset, right, back } }), PLAN: plan, DECOR: decor, LEVELS: { floors: floorAt.slice(0, n), attic: A, cap, towerLanding: S },
     ENTRANCE: { dx: doorX, dy: 0, dz: X(5) }, DOOR: { dx: doorX, dy: 0, dz: bz0 },
   }
 }
@@ -1192,15 +1215,22 @@ function inCastleApron(ctx, pos) {
   return anyCastle(ctx, (c, own) => c.phase === 'complete' && !(own && (ctx.step === 'castle' || ctx.step === 'build')) && apronOf(c, pos))
 }
 
-// Fence band (idkcraft-g0z.44): cells within 1 of the fence ring line (the
-// box edges), both sides, dy 0..3 — the post-complete sweep band. Absolute
-// {x,y,z} cells, deduped; rot-free (the ring line is the box edge). Pure.
+function fenceBounds({ site, rot, blueprintVersion }) {
+  const { W, D, fence } = blueprintOf(blueprintVersion)
+  const { inset, right, back } = fence || { inset: 0, right: W - 1, back: D - 1 }
+  const [a, b] = rotatePlan([{ dx: inset, dz: inset }, { dx: right, dz: back }], rot | 0, blueprintVersion)
+  return { x0: site.x + Math.min(a.dx, b.dx), x1: site.x + Math.max(a.dx, b.dx),
+    z0: site.z + Math.min(a.dz, b.dz), z1: site.z + Math.max(a.dz, b.dz) }
+}
+
+// Fence band (idkcraft-g0z.44): cells within 1 of the fence ring line,
+// both sides, dy 0..3 — the post-complete sweep band. Absolute
+// {x,y,z} cells, deduped. Pure.
 function fenceBandCells(state) {
   try {
     const site = state && state.site
     if (!site || typeof site.x !== 'number') return []
-    const { w, d } = siteDimensions(state.rot | 0, state.blueprintVersion)
-    const x0 = site.x, x1 = site.x + w - 1, z0 = site.z, z1 = site.z + d - 1
+    const { x0, x1, z0, z1 } = fenceBounds(state)
     const seen = new Set()
     const out = []
     const push = (x, y, z) => {
@@ -1287,7 +1317,7 @@ module.exports = {
   PLAN,
   BLUEPRINTS,
   blueprintOf,
-  scaledVersion,
+  scaledVersion, hallVersion,
   scaleOf,
   siteTop,
   nightR,
@@ -1329,7 +1359,7 @@ module.exports = {
   apronOf,
   anyCastle,
   inCastleApron,
-  fenceBandCells,
+  fenceBounds, fenceBandCells,
   ownBandCells,
   onSite,
 }

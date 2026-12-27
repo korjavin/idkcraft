@@ -3832,3 +3832,60 @@ test('held prep lays reachable stone before crossing the deck for a preferred sl
   await tick()
   assert.deepEqual(bot.placed.map(key), [key(near)])
 })
+
+test('broadcast remodel keeps one site and changes the plan for live and offline members only on request', t => {
+  const { client } = setup(t)
+  const [a, b, offline] = names.slice(0, 3).map(client)
+  a.activate()
+  const ticket = fleet.begin(a.bot)
+  const site = { x: 5, y: 64, z: 2 }
+  const anchor = fleet.publish(a.bot, ticket, { site, rot: 1, blueprintVersion: 200003 })
+  for (const peer of [a, b, offline]) {
+    peer.activate()
+    peer.ticker.setCastle({ ...anchor, phase: 'prep', blocked: {} })
+  }
+  a.say('castle remodel', 'Stranger')
+  assert.equal(fleet.read(a.bot, ticket).blueprintVersion, 200003)
+  a.say('castle remodel')
+  b.activate()
+  require('../src/memory').syncFleetCastle(b.bot, b.ctx)
+  const after = client(names[2])
+  after.restore()
+  for (const peer of [a, b, after]) {
+    assert.equal(peer.ctx.castle?.blueprintVersion, 200005)
+    assert.equal(peer.ctx.castle.remodelFrom, 200003)
+    assert.deepEqual(peer.ctx.castle.site, site)
+    assert.equal(peer.ctx.castle.rot, 1)
+    assert.equal(peer.ctx.castle.fleetId, anchor.fleetId)
+    assert.equal(peer.ctx.castle.phase, 'prep')
+  }
+  a.say('castle remodel')
+  assert.equal(a.ctx.castle.blueprintVersion, 200005)
+  fleet.retire(a.bot, ticket)
+  assert.equal(fleet.status(a.bot, a.ctx.castle), 'ended')
+})
+
+test('remodel reclaims obsolete blocks, grades both path lanes and preserves completed walls and high storage', t => {
+  const { client, blocks } = setup(t)
+  const { bot } = client(names[0])
+  const site = { x: 1, y: 64, z: 2 }
+  const st = { fleetProject: 1, site, rot: 1, blueprintVersion: 200005, remodelFrom: 200003, phase: 'prep' }
+  const { at } = blueprint.absPlan(site, 1, 200005)
+  const old = blueprint.absPlan(site, 1, 200003).cells
+  const slab = old.find(p => p.kind === 'planks' && p.dy === 3 && !at.has(key(p)))
+  const wall = old.find(p => p.kind === 'stone' && at.get(key(p))?.kind === 'stone')
+  const post = old.find(p => p.kind === 'fence')
+  const { x0, z0 } = blueprint.fenceBounds(st)
+  const path = (dx, dy, dz) => ({ x: x0 + dx, y: 64 + dy, z: z0 + dz })
+  const log = path(1, 1, 10), hole = path(2, -1, 11), grass = path(1, 0, 12), chest = path(0, 7, 13)
+  for (const [pos, name] of [[slab, 'oak_planks'], [post, 'oak_fence'], [wall, 'cobblestone'], [log, 'oak_log'],
+    [hole, 'air'], [grass, 'short_grass'], [chest, 'chest']]) blocks.set(key(pos), name)
+  const work = castle.prepTargets(bot, {}, st, Date.now())
+  const required = p => work.find(c => !c.optionalYard && key(c) === key(p))
+  assert.equal(required(slab)?.reclaim, 'oak_planks')
+  assert.equal(required(post)?.reclaim, 'oak_fence')
+  assert.equal(required(log)?.prep, 'log')
+  assert.equal(required(hole)?.prep, 'fill')
+  assert.equal(required(grass)?.obstruction, 'short_grass')
+  assert.ok(!work.some(c => [key(wall), key(chest)].includes(key(c))))
+})

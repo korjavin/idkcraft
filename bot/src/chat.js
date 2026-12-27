@@ -1413,6 +1413,17 @@ function castleChat(bot, ticker, playerName, cmd, broadcast, lighthouseWord = fa
   // restored this member's castle, which the same forget must not erase.
   if (cmd === 'castle forget' && blueprint.isLighthouse(member?.blueprintVersion) && ctx.castle !== member) return 'lighthouse order ended'
   const st = ctx.castle
+  if (cmd === 'castle remodel' && !lighthouseWord) {
+    if (!broadcast) return 'use castle remodel for the whole crew'
+    try {
+      fleet.remodel(bot, st)
+      memory.syncFleetCastle(bot, ctx)
+      return ctx.castle?.remodelFrom ? 'remodeling this castle with taller rooms and a closer fence' : 'need a legacy large fleet castle in prep'
+    } catch (err) {
+      console.log('castle remodel failed:', err.message)
+      return 'could not confirm castle remodel'
+    }
+  }
   const scale = /^build (castle|lighthouse)(?: (\d+))?$/.exec(cmd)
   if (scale) {
     const tower = scale[1] === 'lighthouse'

@@ -271,7 +271,7 @@ function createOrders(box) {
       stopDeferredFarmBuilder(bot, ctx)
       ctx.gocastle = null
       ctx.castleCursor = 0; ctx.castleNearIdx = null; ctx.castleScanKey = null; ctx.castleScanAt = 0; ctx.castleFails = null; ctx.castleCell = null; ctx.castleFar = null; ctx.castleGoalIdx = -1; ctx.castleSelfOcc = null; ctx.castleRedig = null; ctx.castleWord = null; ctx.castlePrepSaid = false; ctx.castlePrep = null
-      if (swap) { ctx.castleTouched = null; ctx.castleLaidSince = 0; ctx.castleNotBuiltSince = 0; ctx.castleHandBack = false } // h0lo.74: idx-keyed completion state is per project
+      if (swap || (st?.remodelFrom && cur?.blueprintVersion === st.remodelFrom)) { ctx.castleTouched = null; ctx.castleLaidSince = 0; ctx.castleNotBuiltSince = 0; ctx.castleHandBack = false } // h0lo.74: idx-keyed completion state is per project
       try { if (ctx.stepFail && typeof ctx.stepFail === 'object') delete ctx.stepFail.castle } catch (_) { /* hold best-effort */ }
       let saved = false
       try { saved = memory.save(bot, ctx) } catch (_) { /* memory best-effort */ }

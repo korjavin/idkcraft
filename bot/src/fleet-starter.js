@@ -2,7 +2,7 @@
 
 // qxql.120: read-only check before a searched fleet site is published —
 // is there a first work cell the body can reach from a dry, firm stance
-// just outside the footprint? Tries every face. No movement, no edits.
+// just outside the fence? Tries every face. No movement, no edits.
 //   ready   — a stance + an adjacent first cell (face, stance, cell)
 //   none    — every probed cell was readable and none qualified
 //   unknown — some read was unloaded and nothing qualified
@@ -15,7 +15,8 @@ const { isLiquidName } = require('./behaviours/flat')
 const OPEN = (n) => n === 'air' || n === 'cave_air' || isReplaceable(n)
 
 function starterProbe(bot, site, rot, version) {
-  const { w, d } = blueprint.siteDimensions(rot | 0, version)
+  const { x0, x1, z0, z1 } = blueprint.fenceBounds({ site, rot, blueprintVersion: version })
+  const w = x1 - x0 + 1, d = z1 - z0 + 1
   const planned = new Set(blueprint.rotatePlan(blueprint.blueprintOf(version).PLAN, rot | 0, version).map((c) => `${c.dx},${c.dz}`))
   let reads = 0
   const missing = []
@@ -47,10 +48,10 @@ function starterProbe(bot, site, rot, version) {
     return n != null && !isLiquidName(n) && n !== 'lava' && !BUILT_GROUND.test(n)
   }
   const faces = [
-    ['north', w, (i) => [site.x + i, site.z - 1, site.x + i, site.z]],
-    ['south', w, (i) => [site.x + i, site.z + d, site.x + i, site.z + d - 1]],
-    ['west', d, (i) => [site.x - 1, site.z + i, site.x, site.z + i]],
-    ['east', d, (i) => [site.x + w, site.z + i, site.x + w - 1, site.z + i]],
+    ['north', w, (i) => [x0 + i, z0 - 1, x0 + i, z0]],
+    ['south', w, (i) => [x0 + i, z0 + d, x0 + i, z0 + d - 1]],
+    ['west', d, (i) => [x0 - 1, z0 + i, x0, z0 + i]],
+    ['east', d, (i) => [x0 + w, z0 + i, x0 + w - 1, z0 + i]],
   ]
   for (const [face, len, at] of faces) {
     for (let i = 0; i < len; i++) {

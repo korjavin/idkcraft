@@ -91,6 +91,11 @@ function read(bot, ticket) {
       ![a.site?.x, a.site?.y, a.site?.z].every(Number.isSafeInteger) ||
       !Number.isInteger(a.rot) || a.rot < 0 || a.rot > 3 || !Number.isInteger(a.blueprintVersion) ||
       blueprint.blueprintOf(a.blueprintVersion).version !== a.blueprintVersion) throw new Error('invalid fleet castle')
+  const upgrade = blueprint.hallVersion(a.blueprintVersion)
+  if (upgrade && fs.statSync(file + '.hall', { throwIfNoEntry: false })) {
+    a.remodelFrom = a.blueprintVersion
+    a.blueprintVersion = upgrade
+  }
   return closed(file) ? { closed: true } : a
 }
 
@@ -147,14 +152,30 @@ function status(bot, st) {
     const ticket = ticketOf(st)
     if (!filename(bot, ticket)) return 'away'
     const a = read(bot, ticket)
-    if (!a || a.closed || a.fleetId !== st.fleetId || a.rot !== st.rot || a.blueprintVersion !== st.blueprintVersion ||
+    if (!a || a.closed || a.fleetId !== st.fleetId || a.rot !== st.rot ||
         a.site.x !== st.site.x || a.site.y !== st.site.y || a.site.z !== st.site.z) return 'ended'
-    return 'current'
+    if (a.remodelFrom && a.remodelFrom === st.blueprintVersion) return 'remodel'
+    return a.blueprintVersion === st.blueprintVersion ? 'current' : 'ended'
   } catch (_) { return 'unavailable' }
+}
+
+// Opt-in per generation. Peers that miss the chat (including offline
+// members) see the same layout without replacing the original anchor.
+function remodel(bot, st) {
+  if (!st?.fleetProject || st.phase !== 'prep' || st.adopted || !blueprint.hallVersion(st.blueprintVersion) || !isCurrent(bot, st)) return false
+  const file = filename(bot, ticketOf(st))
+  try { fs.writeFileSync(file + '.hall', '', { flag: 'wx' }) } catch (err) { if (err.code !== 'EEXIST') throw err }
+  return true
+}
+
+// Access chains and permits bind to exact plan indices and version.
+function workFile(bot, st) {
+  const file = filename(bot, ticketOf(st))
+  return file && st.remodelFrom ? file + '.hall' : file
 }
 
 function isCurrent(bot, st) {
   return role(bot) === 'member' && status(bot, st) === 'current'
 }
 
-module.exports = { roster, role, memberIndex, placementSlot, begin, filename, read, publish, noteSearch, lastSearch, retire, cancelSearch, ticketOf, status, isCurrent }
+module.exports = { roster, role, memberIndex, placementSlot, begin, filename, read, publish, noteSearch, lastSearch, retire, cancelSearch, ticketOf, status, isCurrent, remodel, workFile }

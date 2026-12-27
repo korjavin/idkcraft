@@ -66,7 +66,7 @@ function valid(job, st) {
 }
 
 function filename(bot, st) {
-  const file = fleet.filename(bot, fleet.ticketOf(st))
+  const file = fleet.workFile(bot, st)
   if (!file) throw new Error('fleet access world unavailable')
   return file + '.wall-access'
 }
