@@ -159,3 +159,33 @@ test('urgent defense and an explicit stop can preempt an owed return', async t =
   assert.equal(ctx.paused, true)
   assert.equal(st.quarryEntrance, entrance)
 })
+
+test('stationary return searches cannot renew the quarry hold indefinitely (v61d)', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 100000 })
+  const { ctx, ticker, st } = afterBank(t)
+  ctx.step = 'castle'
+  stepFailed(ctx, 'no-target')
+  assert.equal((await ticker.tick()).decision.source, 'quarry-return-owed')
+  // An enclosed route scan can own the intervening ticks without moving.
+  for (let i = 0; i < 6; i++) {
+    t.mock.timers.tick(8000)
+    await ticker.tick()
+  }
+  assert.equal(st.quarryEntrance, undefined)
+})
+
+test('moving during a resumed quarry return renews its hold', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 100000 })
+  const { bot, ctx, ticker, st, entrance, blocks } = afterBank(t)
+  ctx.step = 'castle'
+  stepFailed(ctx, 'no-target')
+  assert.equal((await ticker.tick()).decision.source, 'quarry-return-owed')
+  for (const [key, name] of [...blocks]) {
+    const [x, y, z] = key.split(',').map(Number)
+    if (name === 'bedrock') blocks.set(`${x - 5},${y},${z}`, name)
+  }
+  bot.entity.position.x -= 5
+  t.mock.timers.tick(48000)
+  assert.equal((await ticker.tick()).decision.source, 'quarry-return-owed')
+  assert.equal(st.quarryEntrance, entrance)
+})
