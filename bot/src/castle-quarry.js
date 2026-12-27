@@ -204,7 +204,14 @@ function scan(bot, ctx, q, mode, admit, stop = performance.now() + 8) {
     const node = scan.queue[scan.index++]
     const p = node.p
     if (stats) stats.rise = Math.max(stats.rise, p.y - scan.queue[0].p.y)
-    if (mode === 'exit' ? outdoor(bot, p, stats) : mode === 'return' && T.same(p, q.entry)) return { path: pathTo(node) }
+    if (mode === 'exit' && outdoor(bot, p, stats)) {
+      // A ravine floor can have sky and a dry neighbour well below the work.
+      // Keep the highest fallback while the bounded search looks for a rim.
+      const prep = stats && q.project?.fleetProject && q.project.phase === 'prep'
+      if (!prep || p.y >= q.project.site.y - 3) return { path: pathTo(node) }
+      if (!scan.lowExit || p.y > scan.lowExit.p.y) scan.lowExit = node
+    }
+    if (mode === 'return' && T.same(p, q.entry)) return { path: pathTo(node) }
     if (mode === 'face') {
       const path = pathTo(node)
       const guarded = q.trail.concat(path)
@@ -237,7 +244,7 @@ function scan(bot, ctx, q, mode, admit, stop = performance.now() + 8) {
       scan.seen.add(k)
       scan.queue.push({ p: n, parent: node })
     }
-    if (scan.index === scan.queue.length) return scan.bench || false
+    if (scan.index === scan.queue.length) return scan.lowExit ? { path: pathTo(scan.lowExit) } : scan.bench || false
   } while (performance.now() < stop)
   return null
 }

@@ -460,3 +460,24 @@ test('covered return recentres on the supporting edge without stepping across ai
   assert.equal(bot.pathfinder.movements.canDig, false)
   assert.equal(walkToSurface(bot, ctx, leg, leg.walkUntil), 'blocked')
 })
+
+test('prep walks past an open ravine floor when the same stairs reach working height', t => {
+  const { bot, ctx } = cave(t)
+  const read = bot.blockAt
+  bot.blockAt = p => p.z === -2 && [4, 5].includes(p.x) && p.y >= 49 + p.x
+    ? { position: p, name: 'air', stateId: 0, boundingBox: 'empty' } : read(p)
+  const leg = { deadline: 120000, project: ctx.castle }
+  for (let i = 0; i < 32 && !leg.plan; i++) assert.equal(walkToSurface(bot, ctx, leg, 0), 'walking')
+  assert.ok(leg.plan.path.at(-1).y >= 61)
+})
+
+test('prep retains a low outdoor exit when the stairs end there', t => {
+  const { bot, ctx } = cave(t)
+  bot.blockAt = p => {
+    const air = p.z === -2 && p.x >= 0 && p.x <= 5 && p.y >= 49 + p.x && (p.x >= 4 || p.y <= 51 + p.x)
+    return { position: p, name: air ? 'air' : 'stone', stateId: air ? 0 : 1, boundingBox: air ? 'empty' : 'block' }
+  }
+  const leg = { deadline: 120000, project: ctx.castle }
+  for (let i = 0; i < 32 && !leg.plan; i++) assert.equal(walkToSurface(bot, ctx, leg, 0), 'walking')
+  assert.equal(leg.plan.path.at(-1).y, 54)
+})
