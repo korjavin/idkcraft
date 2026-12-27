@@ -15,7 +15,7 @@ function failures() {
   return console.log.mock.calls.map(call => call.arguments[0]).filter(line => /^fleet castle surface return failed:/.test(line))
 }
 
-function cave(t, open = true) {
+function cave(t, open = true, project) {
   t.mock.method(console, 'log', () => {})
   const { client } = setup(t)
   const { bot, ctx, ticker, say } = client(names[0])
@@ -44,7 +44,7 @@ function cave(t, open = true) {
     const air = p.y >= surface || corridor
     return { position: p, name: air ? 'air' : 'stone', stateId: air ? 0 : 1, boundingBox: air ? 'empty' : 'block' }
   }
-  const anchor = fleetCastle.publish(bot, fleetCastle.begin(bot), { site: { x: 0, y: 64, z: 0 }, rot: 0, blueprintVersion: 2 })
+  const anchor = fleetCastle.publish(bot, fleetCastle.begin(bot), project || { site: { x: 0, y: 64, z: 0 }, rot: 0, blueprintVersion: 2 })
   ctx.castle = { ...anchor, phase: 'prep', progress: { done: 50, total: 700 }, blocked: {} }
   ctx.step = 'castle'
   ctx.stepStatus = 'running'
@@ -560,4 +560,16 @@ for (const lip of [true, false]) test('prep descent onto dry connected stairs fr
   assert.equal(walkToSurface(bot, ctx, leg, 1), 'walking')
   assert.deepEqual(['x', 'y', 'z'].map(k => bot.pathfinder.goal[k]), [0, lip ? 48 : 47, 0])
   assert.equal(bot.pathfinder.movements.canDig, false)
+})
+
+test('deep prep retreat north of the large footprint still seeks a surface exit', t => {
+  const { bot, ctx } = cave(t, true, {
+    site: { x: 143, y: 64, z: -13 }, rot: 1, blueprintVersion: require('../src/castle').scaledVersion(3, 200)
+  })
+  const { coveredFleetReturn } = require('../src/behaviours/gocastle')
+  bot.entity.position = new Vec3(175.5, 23, -44.5)
+  assert.equal(castle.nearSite(bot, ctx.castle), false)
+  assert.equal(coveredFleetReturn(bot, ctx), true)
+  bot.entity.position.z = -95
+  assert.equal(coveredFleetReturn(bot, ctx), false)
 })

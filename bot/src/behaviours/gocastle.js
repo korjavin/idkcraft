@@ -85,7 +85,14 @@ function coveredFleetReturn(bot, ctx) {
       ((ctx.stepStatus === 'running' && surface.deadline) || terrain.same(p, surface.at))) {
     return isCurrent(bot, st)
   }
-  if (!p || p.y > st.site.y - CLIMB_HEADROOM || !nearSite(bot, st)) return false
+  if (!p || p.y > st.site.y - CLIMB_HEADROOM) return false
+  // A retreat can leave the visit radius while still close to a large site's edge.
+  if (!nearSite(bot, st)) {
+    const { w, d } = require('../castle').siteDimensions(st.rot | 0, st.blueprintVersion)
+    const dx = Math.max(0, st.site.x - p.x, p.x - (st.site.x + w - 1))
+    const dz = Math.max(0, st.site.z - p.z, p.z - (st.site.z + d - 1))
+    if (Math.hypot(dx, dz) > 40) return false
+  }
   // Loaded natural cover below grade is evidence of a tunnel. A low hill,
   // leaves or a built roof is insufficient evidence to leave its work.
   for (let dy = 2; dy <= CLIMB_HEADROOM; dy++) {
