@@ -5816,6 +5816,9 @@ function placeCell(bot, ctx, st, c, item, now, independent = null, choice = {}) 
       if (topCursor && done(bot, c)) console.log(`castle ${c.kind} top-face placement at ${c.x} ${c.y} ${c.z}`)
       if (activeFlight(bot, ctx, st, token)) {
         if (attempt && observeResult() !== 'confirmed') return // retain cell strikes until the plan matches
+        // Confirmed local masonry ends the idle episode even between short walks.
+        const bound = ctx.fleetPrepBound
+        if (independent && c.kind === 'stone' && bound?.project === st && !bound.releaseUntil && done(bot, c)) ctx.fleetPrepBound = null
         if (manualActive(st, Date.now()) && c.kind !== 'torch' && done(bot, c)) {
           maintenanceProgress(ctx, st, Date.now(), c)
           if (fenceDecor(c) && repairSupply.has(st)) repairSupply.set(st, null)
