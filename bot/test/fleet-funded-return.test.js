@@ -126,3 +126,18 @@ test('a short fleet prep hold does not start the unfinished house exploration fa
   ctx.castle.parked = true
   assert.deepEqual(goal.menuNames(facts, bot, ctx, goal.goalText(facts)), ['explore', 'rest'])
 })
+
+test('built-home JEV menu after no-target keeps fleet prep ahead of blind exploration', t => {
+  const { bot, ctx } = dawn(t)
+  ctx.llmOrder = null
+  ctx.taskPlanStep = null
+  bot.time.timeOfDay = 1000
+  const facts = { ...goal.goalFacts(bot, ctx), home: 'built', castle: 'clear', known: 'none' }
+  const offered = () => goal.menuNames(facts, bot, ctx, goal.goalText(facts)).includes('explore')
+  assert.equal(offered(), false)
+  ctx.taskPlanStep = 'explore'
+  assert.ok(offered())
+  ctx.taskPlanStep = null
+  ctx.castle.phase = 'body'
+  assert.ok(offered())
+})
