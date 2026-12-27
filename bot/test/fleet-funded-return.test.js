@@ -97,3 +97,17 @@ test('an active funded project on site sends the same builder to ordinary castle
   assert.equal(ctx.llmOrder, null)
   assert.equal(ctx.stepPick.source, 'castle-rule')
 })
+
+test('recent fleet prep keeps unrelated exploration out of the chooser only while busy', t => {
+  const { bot, ctx, item } = dawn(t)
+  ctx.llmOrder = null
+  item.count = 0
+  bot.time.timeOfDay = 1000
+  const facts = goal.goalFacts(bot, ctx)
+  const offersExplore = () => llm.chooseCandidates(bot, ctx, facts).some(c => c.step === 'explore')
+  assert.ok(offersExplore())
+  ctx.castlePrep = { workLogAt: Date.now() - 5000 }
+  assert.equal(offersExplore(), false)
+  ctx.castlePrep.workLogAt -= 30000
+  assert.ok(offersExplore())
+})
