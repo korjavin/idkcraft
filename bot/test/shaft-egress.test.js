@@ -156,6 +156,15 @@ test('prep escapes below its own footprint and restores all original air', async
   assert.deepEqual(blocks, original)
 })
 
+test('prep can reach connected daylight below the unbuilt floor and reclaim both lifts', async t => {
+  const { bot, ctx, ticker, blocks, original, pending } = ledgeFixture(t)
+  fleet.retire(bot, fleet.ticketOf(ctx.castle))
+  const anchor = fleet.publish(bot, fleet.begin(bot), { site: { x: 0, y: 69, z: 0 }, rot: 0, blueprintVersion: 2 })
+  ctx.castle = { ...anchor, phase: 'prep', blocked: {} }
+  await tickUntil(ticker, () => pending.length === 8 && !record.read(bot, ledge.FILE))
+  assert.deepEqual(blocks, original)
+})
+
 test('ordinary near-site castle work takes the 3+1 cut-free route and cleans it after lost placement reply', async t => {
   const { bot, ctx, ticker, blocks, original, pending } = ledgeFixture(t)
   const place = bot.placeBlock
