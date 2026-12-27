@@ -1821,7 +1821,7 @@ function independentStructure(bot, ctx, st, prepColumns, now, access, policy, me
     const feet = new Vec3(Math.floor(pos.x), Math.floor(pos.y), Math.floor(pos.z))
     const committed = choice.cell && (choice.stand.equals(feet) || ctx.fleetCastleWalk?.stone === choice.cell.idx)
     if (!committed) {
-      const deck = sidePlankChoice(bot, ctx, st, prepColumns, reserved, woodSpace, now, walkable, choice.cell?.kind !== 'planks')
+      const deck = sidePlankChoice(bot, ctx, st, prepColumns, reserved, woodSpace, now, walkable, prefer, choice.cell?.kind !== 'planks')
       if (deck && (!choice.cell || deck.stand.distanceTo(feet) < choice.stand.distanceTo(feet))) return deck
     }
   }
@@ -2286,7 +2286,7 @@ function deckWalkOpen(reserved, p) {
   return ![p.y - 1, p.y, p.y + 1].some(y => reserved.has(`${p.x},${y},${p.z}`))
 }
 
-function sidePlankChoice(bot, ctx, st, prepColumns, reserved, plankSpace, now, walkable, extend = true) {
+function sidePlankChoice(bot, ctx, st, prepColumns, reserved, plankSpace, now, walkable, prefer, extend = true) {
   const cache = ctx.castlePrep, pos = bodyPos(bot)
   if (!cache || !pos) return null
   const { cells, at } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
@@ -2308,7 +2308,7 @@ function sidePlankChoice(bot, ctx, st, prepColumns, reserved, plankSpace, now, w
       if (done(bot, side.support)) direct.push(candidate)
     } else if (blueprint.matches('planks', name) && done(bot, side.support)) anchors.push(candidate)
   }
-  const choose = options => chooseDeckStand(bot, ctx, st, prepColumns, reserved, plankSpace, now, at, options, walkable)
+  const choose = options => chooseDeckStand(bot, ctx, st, prepColumns, reserved, plankSpace, now, at, options, walkable, prefer)
   const first = choose(direct)
   if (first || !anchors.length) return first
   // Multiple stone roots can reach the same deck. Keep one shortest verified
@@ -2345,14 +2345,17 @@ function sidePlankChoice(bot, ctx, st, prepColumns, reserved, plankSpace, now, w
   return null
 }
 
-function chooseDeckStand(bot, ctx, st, prepColumns, reserved, plankSpace, now, at, options, walkable) {
+function chooseDeckStand(bot, ctx, st, prepColumns, reserved, plankSpace, now, at, options, walkable, prefer) {
   if (!options.length) return null
   const cache = ctx.castlePrep, pos = bodyPos(bot)
   const feet = new Vec3(Math.floor(pos.x), Math.floor(pos.y), Math.floor(pos.z))
   const safe = (b, p) => deckWalkOpen(reserved, p) && walkable(b, p)
   const clean = p => !prepColumns.has(`${p.x},${p.z}`) && plankSpace(p)
   const pinned = ctx.fleetCastleWalk?.stone
-  const distance = c => (c.x - pos.x) ** 2 + (c.y - pos.y) ** 2 + (c.z - pos.z) ** 2
+  // Nearby workers share a gallery edge. Favour their own boards within
+  // one fleet width, without sending anyone across the hall for a slot.
+  const penalty = prefer ? fleetCastle.roster().length : 0
+  const distance = c => Math.hypot(c.x - pos.x, c.y - pos.y, c.z - pos.z) + (prefer && !prefer(c) ? penalty : 0)
   options.sort((a, b) => (b.cell.idx === pinned) - (a.cell.idx === pinned) || distance(a.cell) - distance(b.cell))
   const workable = []
   const standOk = (c, p) => deckWalkOpen(reserved, p) && clean(p) && independentStoneStand(bot, st, c, p, prepColumns)
@@ -2371,7 +2374,7 @@ function chooseDeckStand(bot, ctx, st, prepColumns, reserved, plankSpace, now, a
   const area = stoneStance.connected(bot, cache.deckWalk, pos, safe, st.site, blueprint.siteDimensions(st.rot, st.blueprintVersion), cache.departure)
   for (const local of workable) {
     const c = local.cell
-    const stand = stoneStance.nearest(bot, area, pos, c, p => (!local.standAllowed || local.standAllowed(p)) && standOk(c, p), (b, p) => seesIndependent(b, p, local))
+    const stand = stoneStance.nearest(bot, area, pos, c, p => (!local.standAllowed || local.standAllowed(p)) && standOk(c, p), (b, p) => seesIndependent(b, p, local), prefer)
     if (!stand || !sidePlankReady(bot, st, c, local.side, at)) continue
     if (stoneStance.routeClear(bot, area, pos, stand, safe)) return { ...local, stand }
     cache.deckWalk = null
