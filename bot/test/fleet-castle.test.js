@@ -1182,6 +1182,22 @@ test('funded permanent work runs ahead of an optional yard fill in the work tick
   assert.equal(st.phase, 'prep')
 })
 
+test('a suspended yard log yields to verified grading during stone cooldown and stays pending', t => {
+  const { c, st, put, pos, fill } = optionalYardFill(t, 1)
+  const top = pos(51, 7, 44)
+  put(top, 'oak_log')
+  put(top.offset(0, 1, 0), 'oak_leaves')
+  holdPrep(st, top, false)
+  const log = castle.prepTargets(c.bot, c.ctx, st, Date.now(), true).find(cell => key(cell) === key(top))
+  c.item.count = 24
+  c.bot.inventory.items = () => [c.item, { name: 'dirt', count: 40 }]
+  c.ctx.stepFail = { castlefetch: { kinds: { stone: Date.now() } } }
+  const pick = () => castle.peek(c.bot, st, Date.now(), c.ctx).cell.idx
+  assert.equal(pick(), fill.idx)
+  c.bot.entity.position = top.offset(1.5, -2, 0.5)
+  assert.equal(pick(), log.idx)
+})
+
 test('restock masonry before the first distant yard log above grade reach', t => {
   const { c, st, put, pos } = optionalYardFill(t)
   const top = pos(51, 7, 44)

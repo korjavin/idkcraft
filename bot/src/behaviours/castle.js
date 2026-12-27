@@ -1661,12 +1661,14 @@ function fleetPrepChoice(bot, ctx, st, list, now, measure = readUntimed) {
   }
   if (independent?.continuingCraft) offer = null
   // Don't mask a viable stone request with another walk under a suspended trunk.
-  // Keep the log eligible on approach or while supplies are on cooldown.
-  const restock = optional?.prep === 'log' &&
+  // During cooldown try a witnessed fill first, keeping the trunk pending.
+  const distantLog = optional?.prep === 'log' &&
     (optional.y + 0.5 - (st.site.y + 1.6) > flat.REACH_DIG - 0.5 || st.blocked?.[bkey(st, optional.idx)]?.why === 'unreachable') &&
-    !inReach(bot, optional) && independent?.cell?.kind === 'stone' && !fetchHeld(ctx, 'stone', now)
+    !inReach(bot, optional)
+  const restock = distantLog && independent?.cell?.kind === 'stone' && !fetchHeld(ctx, 'stone', now)
   if (optional && !restock && !independent.funded && !independent.packCraft && !independent.continuingCraft) {
-    if (optional.prep !== 'fill') return { cell: optional, job, cells: list }
+    const gradeFirst = distantLog && fillItem(bot, ctx)
+    if (optional.prep !== 'fill' && !gradeFirst) return { cell: optional, job, cells: list }
     if (!access.error) {
       // Rotate the local checks. An optional tail cannot block the phase
       // while a large set of candidates is still being inspected.
@@ -1675,7 +1677,7 @@ function fleetPrepChoice(bot, ctx, st, list, now, measure = readUntimed) {
       for (let i = 0; i < optionals.length && remaining > 0; i++) {
         const index = (start + i) % optionals.length, cell = optionals[index]
         ctx.castlePrep.optionalFillCursor = (index + 1) % optionals.length
-        if (cell.optionalFillRetryAt > now) continue
+        if (cell.prep !== 'fill' || cell.optionalFillRetryAt > now) continue
         remaining--
         if (optionalFillWitness(bot, cell, reserved, now)) {
           ctx.castlePrep.optionalFillCursor = index
@@ -1683,6 +1685,7 @@ function fleetPrepChoice(bot, ctx, st, list, now, measure = readUntimed) {
         }
       }
     }
+    if (gradeFirst) return { cell: optional, job, cells: list }
     offer ||= readWall()
     if (!existingWait && !independent.cell && !offer) { waiting = null; reason = null }
     else if (!existingWait) reason = 'no verified optional fill stance'
