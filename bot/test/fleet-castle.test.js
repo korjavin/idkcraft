@@ -1182,9 +1182,25 @@ test('funded permanent work runs ahead of an optional yard fill in the work tick
   assert.equal(st.phase, 'prep')
 })
 
+test('restock masonry before the first distant yard log above grade reach', t => {
+  const { c, st, put, pos } = optionalYardFill(t)
+  const top = pos(51, 7, 44)
+  put(top, 'oak_log')
+  put(top.offset(0, 1, 0), 'oak_leaves')
+  const log = castle.prepTargets(c.bot, c.ctx, st, Date.now(), true).find(cell => key(cell) === key(top))
+  assert.ok(log?.optionalYard)
+  c.item.count = 0
+  holdPrep(st, top, false)
+  const choice = castle.peek(c.bot, st, Date.now(), c.ctx)
+  assert.equal(choice.cell?.idx, undefined)
+  assert.equal(choice.independent.cell.kind, 'stone')
+  c.bot.entity.position = top.offset(1.5, -2, 0.5)
+  assert.equal(castle.peek(c.bot, st, Date.now(), c.ctx).cell?.idx, log.idx)
+})
+
 test('restock masonry before repeating an unreachable optional canopy approach', async t => {
   const { c, st, put, pos, tick } = optionalYardFill(t)
-  const top = pos(51, 7, 44)
+  const top = pos(51, 4, 44)
   put(top, 'oak_log')
   put(top.offset(0, 1, 0), 'oak_leaves')
   const log = castle.prepTargets(c.bot, c.ctx, st, Date.now(), true).find(cell => key(cell) === key(top))
