@@ -305,10 +305,10 @@ test('prep can pass a repeatedly hidden deep guard but still checks a second sur
   assert.equal(ctx.fleeTargetId, 34)
 })
 
-test('prep above a hidden shelf yields only the outer band after three retreats', t => {
+for (const step of ['gocastle', 'rest']) test(step + ' during prep yields only the outer band above a hidden shelf after three retreats', t => {
   const { bot, ctx, threat } = course(t)
   ctx.castle.phase = 'prep'
-  ctx.step = 'gocastle'
+  ctx.step = step
   bot.world = { raycast: () => ({}) }
   const p = bot.entity.position
   threat.position = p.offset(8, -3, 0)
