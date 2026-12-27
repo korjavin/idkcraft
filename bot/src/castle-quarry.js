@@ -819,19 +819,27 @@ function walkToSurface(bot, ctx, q, now) {
           break
         }
       }
-      // A night pillar can leave the entire one-step search on a single tile.
-      // Step down once only onto a clear landing with a second dry tile.
-      if (q.project?.fleetProject && q.project.phase === 'prep' && q.surfaceStats?.queued === 1 &&
-          !q.surfaceStats.changed && T.stance(bot, pos) && Math.abs(bp.y - pos.y) < 0.02) {
+      // A pillar can isolate one tile. A body overlapping a trunk can
+      // also be grounded above air, with a dry floor two blocks down.
+      const edge = !q.surfaceStats && T.stance(bot, T.shift(pos, 0, -2)) &&
+        [-2, -1, 0, 1].every(y => {
+          const cell = T.shift(pos, 0, y)
+          return T.air(T.at(bot, cell)) && !T.routeOccupied(bot, cell)
+        })
+      const isolated = q.surfaceStats?.queued === 1 && !q.surfaceStats.changed && T.stance(bot, pos)
+      if (q.project?.fleetProject && q.project.phase === 'prep' && (isolated || edge) && Math.abs(bp.y - pos.y) < 0.02) {
         for (const [dx, dz] of DIR) {
-          const p = T.shift(pos, dx, -2, dz)
-          const next = T.shift(p, dx, 0, dz)
-          if (!T.stance(bot, p) || !T.stance(bot, next)) continue
-          if (![0, 1, 2, 3].every(y => {
+          const p = T.stance(bot, T.shift(pos, dx, edge ? -1 : -2, dz))
+          if (!p || ![0, 1, 2, 3].every(y => {
             const cell = T.shift(p, 0, y)
-            return T.air(T.at(bot, cell)) && !T.routeOccupied(bot, cell)
+            return cell.y > pos.y + 1 || (T.air(T.at(bot, cell)) && !T.routeOccupied(bot, cell))
           })) continue
-          if (T.waypoint(bot, ctx, q, p, now, q.walkKey || 'castle-quarry-walk')) return 'walking'
+          const connected = [0, -1, 1].some(dy => {
+            const next = T.stance(bot, T.shift(p, dx, dy, dz))
+            return next && T.stepClear(bot, p, next) && !T.routeObstruction(bot, [p, next])
+          })
+          if (!connected) continue
+          if (T.waypoint(bot, ctx, q, T.shift(p), now, q.walkKey || 'castle-quarry-walk')) return 'walking'
           break
         }
       }
