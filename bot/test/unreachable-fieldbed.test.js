@@ -107,3 +107,27 @@ for (const [name, change] of Object.entries({
     assert.ok(!ctx.shelter.badBeds)
   })
 }
+
+test('a roaming threat allows one clear bed already within reach without a night walk', t => {
+  const { bot, ctx, feet, shelter } = field(t, 2)
+  bot.entity.position = feet[0].offset(3.5, 0, 0.5)
+  bot.entities = { 1: { name: 'creeper', position: feet[0].offset(-13, 0, 0.5) } }
+  ctx.lastPathStatus = 'success'
+  ctx.shelter.fieldHolds = 30
+  ctx.shelter.ringHolds = 30
+  shelter()
+  assert.deepEqual(ctx.shelter.fieldBed?.foot, feet[1])
+  assert.equal(ctx.shelter.triedAlternate, true)
+})
+
+test('the clear foot of a threatened bed is not another bed', t => {
+  const { bot, ctx, feet, shelter } = field(t)
+  bot.entity.position = feet[0].offset(0.5, 0, 0.5)
+  bot.entities = { 1: { name: 'creeper', position: feet[0].offset(17, 0, 0.5) } }
+  ctx.lastPathStatus = 'success'
+  ctx.shelter.fieldHolds = 30
+  ctx.shelter.ringHolds = 30
+  shelter()
+  assert.deepEqual(ctx.shelter.fieldBed?.foot, feet[0])
+  assert.ok(!ctx.shelter.triedAlternate)
+})

@@ -2381,7 +2381,7 @@ function fieldBedSpot(bot, ctx) {
 // digging in (prod 2026-11-14: a site bed 60 off, six failed shelters a night).
 // shortcut: an unloaded chunk reads as no bed, fine inside view distance.
 const KNOWN_BED_R = 96
-function knownBed(bot, ctx, st) {
+function knownBed(bot, ctx, st, avoidBed = null) {
   const bp = botPos(bot)
   if (!bp) return null
   const site = ctx.castle && ctx.castle.site
@@ -2416,6 +2416,8 @@ function knownBed(bot, ctx, st) {
       if (!bedsMod.bedAt(bot, foot, f)) continue
       const head = new Vec3(foot.x + BED_DIRS[f][0], foot.y, foot.z + BED_DIRS[f][1])
       if (badBed(st, head)) continue
+      if (avoidBed && avoidBed.some(p => foot.equals(p) || head.equals(p))) continue
+      if (avoidBed && (headGap(bp, head) > SLEEP_REACH || monsterBlocksBed(bot, head) || threatInSleepRing(bot, head))) continue
       best = { foot, facing: f, d }
       break
     }
@@ -2467,6 +2469,18 @@ function fieldBedTick(bot, ctx, home, st, time) {
       if (!bed) { st.fieldBed = null; return off('bed gone') }
       const head = new Vec3(fb.foot.x + BED_DIRS[fb.facing][0], fb.foot.y, fb.foot.z + BED_DIRS[fb.facing][1])
       const bp0 = botPos(bot) // the walk to a known bed is sleepInBed's stall check, not the hold cap
+      // A roamer can cover just one side of the site beds. Never walk
+      // towards another bed or abandon a portable bed during this hold.
+      if (time === 'night' && st.fieldKnown && !st.triedAlternate && st.ringHolds === SLEEP_RETRY_TICKS &&
+          threatInSleepRing(bot, head)) {
+        const alternate = knownBed(bot, ctx, st, [fb.foot, head])
+        if (alternate) {
+          st.fieldBed = alternate
+          st.triedAlternate = true
+          st.ringHolds = 0
+          return true
+        }
+      }
       if (time === 'night' && (!bp0 || headGap(bp0, head) <= SLEEP_REACH) && ++st.fieldHolds > FIELD_BED_HOLDS) return off('no sleep yet')
       if ((st.sleepCooldown || 0) > 0) { st.sleepCooldown--; return true }
       sleepInBed(bot, ctx, null, st, bed, head, head, 'sleeping in my field bed') // null home: never claims sleptA
