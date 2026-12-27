@@ -58,8 +58,10 @@ function deferTowerWalk(bot, ctx, e) {
   // tunnels below its apron or a full chunk down outside the walls.
   // Only collect those from an existing stance.
   const c = ctx.castle
+  // During prep a deep cleanup walk can immediately undo a surface return.
+  const prepTunnel = c?.fleetProject && c.phase === 'prep' && !c.parked
   const deep = e.y < c?.site?.y - REACH && !orderOwnsStep(ctx, 'tidy') &&
-    (towerCleanup(ctx) || (c.fleetProject && c.phase === 'complete' &&
+    (prepTunnel || towerCleanup(ctx) || (c.fleetProject && c.phase === 'complete' &&
       !castle.isLighthouse(c.blueprintVersion) && (e.y <= c.site.y - 16 ||
         castle.apronOf(c, { x: e.x, z: e.z }, castle.apronR(c.blueprintVersion) + Math.ceil(REACH)))))
   // A failed route out of a cave says nothing about a surface column.
