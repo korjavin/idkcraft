@@ -1705,7 +1705,17 @@ function chestFetch(bot, ctx, o, bp, valid = null, settled = null) {
         return
       }
       if (res && res.outcome && res.outcome !== 'withdrawn' && res.outcome !== 'empty') stockpileMod.markChestFailed(ctx, c)
-      if (food && res && res.dry) stockpileMod.markFoodDry(ctx, c)
+      if (food && res?.dry) {
+        stockpileMod.markFoodDry(ctx, c)
+        // Both approaches opened the same inventory. Never infer this from adjacency alone.
+        if (survivalFood && res.double && c) {
+          const mate = require('../supply-chests').chestMate(bot, asVec3(c))
+          if (mate) {
+            stockpileMod.markFoodDry(ctx, mate)
+            markChestSeen(o, mate)
+          }
+        }
+      }
       o.chestInFlight = false
       markChestSeen(o, c)
       ctx.chestFull = false // a fetch may have made room: re-arm the step
