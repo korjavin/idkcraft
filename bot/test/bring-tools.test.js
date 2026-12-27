@@ -206,6 +206,22 @@ describe('v2 bulk tool prerequisite (idkcraft-514b)', () => {
     toolPrep.setDriver(bring)
   })
 
+  it('limits optional castle axe probes to two local chests without chaining walks', () => {
+    const bot = mockBot({})
+    bot.entity.position = pos(0, 64, 0)
+    const castle = {}
+    const ctx = { castle }
+    assert.equal(toolPrep.ready(bot, ctx, castle, { name: 'oak_planks' }), false)
+    const { order } = castle.toolPrep
+    assert.ok(order.chestAllowed(pos(12, 64, 0)))
+    bot.entity.position.x = 12
+    order.chestSeen = ['12,64,0']
+    assert.equal(order.chestAllowed(pos(23, 64, 0)), false)
+    assert.ok(order.chestAllowed(pos(13, 64, 0)))
+    order.chestSeen.push('13,64,0')
+    assert.equal(order.chestAllowed(pos(14, 64, 0)), false)
+  })
+
   async function prepare(bot, ctx, parent, block) {
     for (let i = 0; i < 100; i++) {
       if (toolPrep.ready(bot, ctx, parent, block)) return

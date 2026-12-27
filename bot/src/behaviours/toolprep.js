@@ -151,6 +151,13 @@ function ready(bot, ctx, owner, block, onUnavailable) {
   const order = { kind: 'item', name, names: [name], toolName: name, want: 1, have: 0,
     phase: 'chestfetch', internalTool: true, packBase: {} }
   order.toolChoices = Object.keys(RANK).filter((t) => RANK[t] >= req.tier).sort((a, b) => RANK[b] - RANK[a]).map((t) => `${t}_${req.kind}`)
+  // Optional castle tools should not turn a hand cut into a tour of the
+  // shared bank. Anchor probes to the original position so walks cannot chain.
+  if (ownerKey === 'castle' && req.hand) {
+    const { x, y, z } = bot.entity.position
+    order.chestAllowed = pos => (order.chestSeen?.length || 0) < 2 &&
+      Math.hypot(pos.x - x, pos.y - y, pos.z - z) <= 16
+  }
   order.names = order.toolChoices
   const p = { req, budget, order, started: Date.now(), flight: false, cancelled: false }
   p.alive = () => !p.cancelled && stepGen(ctx) === gen && ctx.bring === parentBring && ctx.flat === parentFlat && ctx.work === work && (!ownerKey || ctx[ownerKey] === owner)
