@@ -402,7 +402,11 @@ it('Gothic 200 opens the nave to the roof, keeps walkable galleries and rises on
   assert.equal(bp.siteTop(b.version), 64)
   assert.ok(b.PLAN.some(p => p.dx > b.DOOR.dx && p.dy === 62))
   assert.ok(!b.PLAN.some(p => p.dx < b.DOOR.dx && p.dy > 46))
-  assert.ok(b.DECOR.filter(p => p.kind === 'pane' && p.dz === 21 && Math.hypot(p.dx - 46, p.dy - 16) <= 6.5).length > 50)
+  assert.ok(b.DECOR.filter(p => p.kind === 'pane' && p.dz === 21 && Math.hypot(p.dx - 46, p.dy - 15) <= 6.5).length > 50)
+  for (const pane of b.DECOR.filter(p => p.kind === 'pane' && p.dz === 21 && p.dx >= 40 && p.dx <= 52)) {
+    assert.ok(!b.PLAN.some(p => p.dx === pane.dx && p.dy === pane.dy && p.dz > 21 && p.dz < 24 && p.kind !== 'air'),
+      `balcony obscures pane at ${pane.dx},${pane.dy}`)
+  }
   assert.ok(!b.PLAN.some(p => p.dx === 46 && p.dz === 36 && p.dy >= 0 && p.dy < 25))
   assert.ok(b.PLAN.some(p => p.dx === 46 && p.dz === 36 && p.dy === 25))
 })
