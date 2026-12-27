@@ -63,13 +63,18 @@ function stepBetween(a, b) {
   return Math.abs(a.x - b.x) + Math.abs(a.z - b.z) === 1 && Math.abs(a.y - b.y) <= 1
 }
 
+// Both halves of a sunflower allow walking. Keep air-only dig and repair checks strict.
+function walkClear(block) {
+  return air(block) || (block?.name === 'sunflower' && block.boundingBox === 'empty' && block.shapes?.length === 0)
+}
+
 function stance(bot, p) {
   const floor = quarryFloor(bot, p)
-  return floor !== null && air(at(bot, p)) && air(at(bot, shift(p, 0, 1))) ? { x: p.x, y: p.y, z: p.z, floor } : null
+  return floor !== null && walkClear(at(bot, p)) && walkClear(at(bot, shift(p, 0, 1))) ? { x: p.x, y: p.y, z: p.z, floor } : null
 }
 
 function stepClear(bot, a, b) {
-  return stepBetween(a, b) && (a.y === b.y || air(at(bot, shift(a.y < b.y ? a : b, 0, 2))))
+  return stepBetween(a, b) && (a.y === b.y || walkClear(at(bot, shift(a.y < b.y ? a : b, 0, 2))))
 }
 
 function remember(q, p) {
@@ -418,7 +423,7 @@ function routeObstruction(bot, path, onChanged) {
     const cells = [p, shift(p, 0, 1)]
     const next = path[i + 1]
     if (next && p.y !== next.y) cells.push(shift(p.y < next.y ? p : next, 0, 2))
-    const blocked = cells.find(c => !air(at(bot, c)))
+    const blocked = cells.find(c => !walkClear(at(bot, c)))
     if (blocked) {
       onChanged?.('clearance', blocked)
       return 'changed'

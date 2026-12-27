@@ -2506,3 +2506,18 @@ test('covered return crosses gravel only while its fixed support is loaded', t =
     assert.equal(egress.terrain.stance(bot, entry), null)
   }
 })
+
+test('covered return can walk through a sunflower without treating it as air', t => {
+  const { bot, entry } = game(t)
+  const from = egress.terrain.stance(bot, entry.offset(0, 0, -1))
+  const read = bot.blockAt.bind(bot)
+  const flower = { name: 'sunflower', boundingBox: 'empty', shapes: [] }
+  bot.blockAt = p => p.x === entry.x && p.z === entry.z && [entry.y, entry.y + 1].includes(p.y) ? flower : read(p)
+  const stand = egress.terrain.stance(bot, entry)
+  assert.ok(stand)
+  assert.equal(egress.terrain.air(flower), false)
+  assert.equal(egress.terrain.routeObstruction(bot, [from, stand]), null)
+  flower.shapes = [[0, 0, 0, 1, 1, 1]]
+  assert.equal(egress.terrain.stance(bot, entry), null)
+  assert.equal(egress.terrain.routeObstruction(bot, [from, stand]), 'changed')
+})
