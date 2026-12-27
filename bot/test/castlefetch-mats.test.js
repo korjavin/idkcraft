@@ -79,6 +79,21 @@ describe('castlefetch site sweep', () => {
     assert.ok(goal)
   })
 
+  it('walks onto the drop and releases a missed pickup before reached-goal idle', () => {
+    const bot = mkBot({
+      entities: { 1: drop(1, SITE.x + 1, SITE.z, 'cobblestone') },
+      pathfinder: { setGoal (g) { this.goal = g }, goal: null },
+    })
+    const ctx = { castle: castle() }
+    const f = {}
+    assert.equal(fetch.sweepTick(bot, ctx, f), true)
+    assert.equal(bot.pathfinder.goal.isEnd(bot.entity.position), false)
+    bot.entity.position.x++
+    assert.equal(bot.pathfinder.goal.isEnd(bot.entity.position), true)
+    assert.equal(fetch.sweepTick(bot, ctx, f), true)
+    assert.equal(fetch.sweepTick(bot, ctx, f), false)
+  })
+
   it('no drops: the sweep ends and the leg digs', () => {
     const f = {}
     assert.equal(fetch.sweepTick(mkBot({ entities: {} }), { castle: castle() }, f), false)

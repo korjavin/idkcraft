@@ -2939,7 +2939,10 @@ function sweepTick(bot, ctx, f) {
   if (!best) return stop()
   if (f.sweepId !== best.id) { f.sweepId = best.id; f.sweepWalk = null; f.sweepN = (f.sweepN | 0) + 1 }
   const p = best.position
-  walkTo(bot, ctx, `castlefetch-sweep:${best.id}`, new Vec3(Math.floor(p.x), Math.floor(p.y), Math.floor(p.z)), 1, true)
+  walkTo(bot, ctx, `castlefetch-sweep:${best.id}`, new Vec3(Math.floor(p.x), Math.floor(p.y), Math.floor(p.z)), 0, true)
+  // Reaching an adjacent block can leave the drop outside pickup range.
+  // Allow one pickup tick on the column, then continue before idleRunGuard.
+  if (Math.floor(bp.x) === Math.floor(p.x) && Math.floor(bp.z) === Math.floor(p.z)) skip.add(best.id)
   if (stalled(f.sweepWalk || (f.sweepWalk = {}), bestD, SWEEP_WAITS)) skip.add(best.id)
   spend(f, 'walk')
   return true
