@@ -1513,10 +1513,16 @@ function fleetPrepChoice(bot, ctx, st, list, now, measure = readUntimed) {
   const threat = ctx.fleetCreeper?.until > now && ctx.fleetCreeper
   const exposed = c => threat && (c.x + 0.5 - threat.x) ** 2 + (c.z + 0.5 - threat.z) ** 2 <= threat.radius ** 2
   const priority = c => {
-    if (c.prep === 'log' || c.prep === 'cut') {
+    if (c.reclaim || c.prep === 'log' || c.prep === 'cut') {
       const hold = st.blocked?.[bkey(st, c.idx)]
       // A passing worker may have only this stance to finish a retired column.
       if (hold?.why === 'unreachable') return hold.retired && !c.optionalYard && inReach(bot, c) ? -1 : 2
+      // The old first ceiling and fence are reusable stock. Don't leave
+      // them to chase the same suspended trunk across a large remodel.
+      if (st.remodelFrom && pos) {
+        if (c.y + 0.5 > Math.max(pos.y, st.site.y) + 1.6 + flat.REACH_DIG) return 2
+        if (c.reclaim) return inReach(bot, c) ? -2 : -1
+      }
     }
     return c.prep === 'log' ? 0 : c.prep === 'fill' ? 3 : 1
   }

@@ -3911,3 +3911,30 @@ test('castle gothic makes one persistent choice for the existing 200 fleet, incl
     assert.equal(peer.ctx.castle.phase, 'prep')
   }
 })
+
+test('a remodel digs the reachable old ceiling before walking to a high trunk on the moat path', async t => {
+  const { client, blocks } = setup(t)
+  const c = client(names[0])
+  const site = { x: 1, y: 64, z: 2 }
+  const anchor = fleet.publish(c.bot, fleet.begin(c.bot), { site, rot: 1, blueprintVersion: 200003 })
+  c.ticker.setCastle({ ...anchor, phase: 'prep', blocked: {} })
+  c.say('castle gothic')
+  const { at } = blueprint.absPlan(site, 1, 200006)
+  const slab = blueprint.absPlan(site, 1, 200003).cells.find(p => p.kind === 'planks' && p.dy === 3 && !at.has(key(p)))
+  const log = { x: site.x + 73, y: site.y + 12, z: site.z + 16 }
+  blocks.set(key(slab), 'oak_planks')
+  blocks.set(key(log), 'oak_log')
+  c.ctx.step = 'castle'
+  c.bot.entity.position = new Vec3(slab.x + 1.5, site.y, slab.z + 0.5)
+  const axe = { name: 'stone_axe', count: 1 }
+  c.bot.heldItem = axe
+  c.bot.inventory.items = () => [c.item, axe]
+  c.bot.dig = async (b, _force, _face, canDig) => {
+    if (canDig && !canDig()) return
+    blocks.set(key(b.position), 'air')
+  }
+  for (let i = 0; i < 4 && blocks.get(key(slab)) !== 'air'; i++) await c.tickCastle()
+  assert.equal(blocks.get(key(slab)), 'air')
+  assert.equal(blocks.get(key(log)), 'oak_log')
+  assert.ok(!c.ctx.castleCarry)
+})
