@@ -328,3 +328,22 @@ test('prep above a hidden shelf yields only the outer band after three retreats'
   threat.position = p.offset(8, -2, 0)
   assert.ok(fleeReflex(bot, ctx))
 })
+
+for (const depth of [3, 4]) test('grading above a roofed creeper at depth ' + depth + ' does not bounce at the inner guard', t => {
+  const { bot, ctx, threat } = course(t)
+  ctx.castle.phase = 'prep'
+  ctx.step = 'castle'
+  const p = bot.entity.position
+  threat.position = p.offset(3, -depth, 0)
+  const roof = threat.position.floored().offset(0, depth - 1, 0)
+  const read = bot.blockAt
+  const solid = q => ({ name: 'stone', position: q, boundingBox: 'block', shapes: [[0, 0, 0, 1, 1, 1]] })
+  bot.blockAt = q => q.equals(roof) || q.equals(p.floored().offset(0, -1, 0)) ? solid(q) : read(q)
+  bot.world = { raycast: () => ({}) }
+  assert.equal(fleeReflex(bot, ctx), false)
+  bot.world.raycast = () => null
+  assert.ok(fleeReflex(bot, ctx), 'an open sightline reactivates retreat')
+  bot.world.raycast = () => ({})
+  bot.blockAt = read
+  assert.ok(fleeReflex(bot, ctx), 'unverified roof still guarded')
+})
