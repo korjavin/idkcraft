@@ -100,3 +100,38 @@ describe('castlefetch site sweep', () => {
     assert.equal(f.sweepDone, true)
   })
 })
+
+it('a fleet drop is local to one nearby worker, never across the keep or down a shaft', t => {
+  const prior = process.env.BOT_FLEET
+  t.after(() => { if (prior === undefined) delete process.env.BOT_FLEET; else process.env.BOT_FLEET = prior })
+  process.env.BOT_FLEET = 'A,B'
+  const ctx = { castle: { ...castle(), fleetProject: 23, blueprintVersion: 200005 } }
+  const position = { ...SITE, x: SITE.x + 8 }
+  const item = { id: 11, position, getDroppedItem: () => ({ name: 'cobblestone' }) }
+  const a = mkBot({ username: 'A', entities: { 11: item } })
+  const b = mkBot({ username: 'B', entities: { 11: item } })
+  a.players = b.players = { A: a, B: b }
+  assert.equal(fetch.sweepTick(a, ctx, {}), true)
+  assert.equal(fetch.sweepTick(b, ctx, {}), false)
+  b.entity.position.x += 6
+  assert.equal(fetch.sweepTick(a, ctx, {}), false)
+  assert.equal(fetch.sweepTick(b, ctx, {}), true)
+  position.y -= 9
+  assert.equal(fetch.sweepTick(b, ctx, {}), false)
+  position.y += 9
+  position.x += 40
+  assert.equal(fetch.sweepTick(b, ctx, {}), false)
+})
+
+it('a fleet stone leg visits storage before walking to a loose stone', t => {
+  t.mock.method(require('../src/behaviours/castle'), 'menuFact', () => 'stone-none')
+  const bot = mkBot({
+    entities: { 1: { id: 1, position: { ...SITE, x: SITE.x + 5 }, getDroppedItem: () => ({ name: 'cobblestone' }) } },
+    pathfinder: { setGoal(g) { this.goal = g }, goal: null },
+  })
+  const ctx = { castle: { ...castle(), fleetProject: 23 }, castleWord: { kind: 'stone', left: 75 },
+    chests: [{ ...SITE, x: SITE.x - 9, contents: { cobblestone: 64 }, at: Date.now() }] }
+  fetch(bot, ctx)
+  assert.equal(ctx.castleFetch?.rung, 'nearChest')
+  assert.match(ctx.lastGoalKey, /^castlefetch-chest/)
+})
