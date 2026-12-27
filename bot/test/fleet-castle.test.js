@@ -1182,6 +1182,25 @@ test('funded permanent work runs ahead of an optional yard fill in the work tick
   assert.equal(st.phase, 'prep')
 })
 
+test('restock masonry before repeating an unreachable optional canopy approach', async t => {
+  const { c, st, put, pos, tick } = optionalYardFill(t)
+  const top = pos(51, 7, 44)
+  put(top, 'oak_log')
+  put(top.offset(0, 1, 0), 'oak_leaves')
+  const log = castle.prepTargets(c.bot, c.ctx, st, Date.now(), true).find(cell => key(cell) === key(top))
+  assert.ok(log?.optionalYard)
+  c.item.count = 0
+  const peek = () => castle.peek(c.bot, st, Date.now(), c.ctx)
+  holdPrep(st, top, false)
+  assert.equal(peek().cell?.idx, log.idx)
+  st.blocked[`${st.blueprintVersion}:${log.idx}`] = { why: 'unreachable', tries: 3, until: 0 }
+  assert.equal(peek().cell, null)
+  assert.equal(peek().independent.cell.kind, 'stone')
+  assert.equal(castle.menuFact(c.bot, c.ctx), 'stone-none')
+  assert.equal(await tick(), 'castlefetch')
+  assert.equal(c.bot.blockAt(top).name, 'oak_log')
+})
+
 test('a required foundation fill still leads funded permanent work and optional grading', async t => {
   const { c, st, put, pos, tick } = optionalYardFill(t)
   const required = pos(13, -1, 13)
