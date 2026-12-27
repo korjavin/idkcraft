@@ -125,6 +125,27 @@ describe('castlefetch v2 chest-walk noPath retries (6fc1)', () => {
     return { bot, ctx, items, chest, tick, verdict, move, keys, gathered: () => gathered }
   }
 
+  it('keeps the same distant stone chest when prep temporarily switches to clearing', async () => {
+    process.env.BOT_BODY = 'baritone'
+    const items = [{ name: 'stone_pickaxe', count: 1 }]
+    const bot = makeBot({ items, chest: [{ name: 'cobblestone', count: 23 }] })
+    bot.entity.position = pos(-230, 64, 200)
+    bot.findBlocks = () => []
+    const ctx = { castle: castleState({ fleetProject: true, phase: 'prep' }),
+      chests: [{ ...CHEST, at: Date.now(), contents: { cobblestone: 512 } }] }
+    castleMod.menuFact = () => { ctx.castleWord = { kind: 'stone', left: 150, prepWait: true }; return 'stone-none' }
+    fetch(bot, ctx)
+    assert.equal(ctx.lastGoalKey, 'castlefetch-chest-far:100,64,200')
+    castleMod.menuFact = () => { ctx.castleWord = { word: 'clear' }; return 'clear' }
+    bot.entity.position = pos(90, 64, 200)
+    fetch(bot, ctx)
+    assert.equal(ctx.lastGoalKey, 'castlefetch-chest:100,64,200')
+    bot.entity.position = pos(99, 64, 200)
+    fetch(bot, ctx)
+    await settle()
+    assert.equal(count(items, 'cobblestone'), 23)
+  })
+
   it('walks to a remembered demolition deposit before quarrying and draws only the live stock', async () => {
     process.env.BOT_BODY = 'baritone'
     castleMod.menuFact = (bot, ctx) => { ctx.castleWord = { kind: 'stone', left: 500 }; return 'stone-none' }
