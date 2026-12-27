@@ -1276,8 +1276,19 @@ function prepTargets(bot, ctx, st, now, refresh = false) {
     cells.every(c => c.dy > MAX_DIP ? nameAt(bot, c) != null : !gauged(c) || done(bot, c))
   // A protected yard contour may stay only outside every blueprint column
   // (including the below-grade moat/deck) and the entrance access lane.
+  const ring = blueprint.blueprintOf(st.blueprintVersion).fence && blueprint.fenceBounds(st)
+  const onPath = (x, z) => {
+    if (!ring) return false
+    const gap = Math.min(x - ring.x0, ring.x1 - x, z - ring.z0, ring.z1 - z)
+    return gap === 1 || gap === 2
+  }
+  const vegetation = /^(short_grass|tall_grass|fern|large_fern|dead_bush|.+_leaves)$/
+  const prior = st.remodelFrom && blueprint.hallVersion(st.remodelFrom) === st.blueprintVersion &&
+    blueprint.absPlan(st.site, st.rot, st.remodelFrom).at
   const laid = st.fleetProject && ((x, y, z, name) => {
     const p = at.get(`${x},${y},${z}`)
+    // A storage chest above the new fence need not move to grade the ground.
+    if (ring && !p && y > sy && name.endsWith('chest') && !blueprint.decorPlan(st.site, st.rot, st.blueprintVersion).at.has(`${x},${y},${z}`)) return true
     if (towerBuiltUp && !p && y > sy + MAX_DIP && !flat.isLiquidName(name) && !isLogName(name)) return true
     return p && blueprint.matches(p.kind, name) && done(bot, p)
   })
@@ -1292,6 +1303,14 @@ function prepTargets(bot, ctx, st, now, refresh = false) {
       const r = scanColumn(bot, x, z, sy, blueprint.siteTop(st.blueprintVersion), laid, at)
       if (r.unknown) unknown++
       if (r.unknown) continue
+      if (onPath(x, z)) {
+        for (let y = sy; y <= sy + 2; y++) {
+          const n = nameAt(bot, { x, y, z })
+          if (vegetation.test(n)) {
+            cuts.push({ x, y, z, kind: 'air', prep: 'obstruction', obstruction: n, idx: idx(x, y, z) })
+          }
+        }
+      }
       if (r.foreign || r.liquid) {
         // A foreign structure or liquid can appear after site validation.
         if (st.fleetProject) cuts.push({ x, y: r.y, z, kind: 'air', prep: 'obstruction', obstruction: r.foreign || r.liquid, idx: idx(x, r.y, z) })
@@ -1361,7 +1380,13 @@ function prepTargets(bot, ctx, st, now, refresh = false) {
       if (st.fleetProject) {
         const toDoor = c.x >= Math.min(entry.x, door.x) && c.x <= Math.max(entry.x, door.x) &&
           c.z >= Math.min(entry.z, door.z) && c.z <= Math.max(entry.z, door.z)
-        c.optionalYard = !columns.has(`${c.x},${c.z}`) && !toDoor && !onDoorPath(st, c.x, c.z)
+        const path = onPath(c.x, c.z) && (c.prep !== 'obstruction' || vegetation.test(c.obstruction))
+        const old = prior && prior.get(`${c.x},${c.y},${c.z}`)
+        if (old && ['planks', 'stairs', 'frame', 'fence', 'stone'].includes(old.kind)) {
+          const n = nameAt(bot, c)
+          if (c.prep !== 'fill' && blueprint.matches(old.kind, n)) c.reclaim = n
+        }
+        c.optionalYard = !path && !c.reclaim && !columns.has(`${c.x},${c.z}`) && !toDoor && !onDoorPath(st, c.x, c.z)
       }
       if (seen.n[c.idx] >= 2) { c.recurrent = true; return !!st.fleetProject }
       if (!seen.done.has(c.idx)) return true
@@ -2014,7 +2039,8 @@ function gradeFenceChoice(bot, ctx, st, columns, access, policy, now) {
     })
   }
   const size = blueprint.siteDimensions(st.rot, st.blueprintVersion)
-  const inside = p => p.x > st.site.x && p.x < st.site.x + size.w - 1 && p.z > st.site.z && p.z < st.site.z + size.d - 1
+  const ring = blueprint.fenceBounds(st)
+  const inside = p => p.x > ring.x0 && p.x < ring.x1 && p.z > ring.z0 && p.z < ring.z1
   const walkable = placementWalkStand(bot, ctx, access, policy, {})
   const walk = (b, p) => deckWalkOpen(access.reserved, p) && walkable(b, p)
   const yard = (b, p) => inside(p) && walk(b, p)
@@ -3082,12 +3108,13 @@ function litterSlice(bot, ctx, st, s, w, d) {
     return out
   }
   const R = blueprint.apronR(st.blueprintVersion)
-  const x0 = st.site.x, x1 = x0 + w - 1, z0 = st.site.z, z1 = z0 + d - 1
+  const x0 = st.site.x, z0 = st.site.z, z1 = z0 + d - 1
   const x = x0 - R + s - 1
-  const nearX = x >= x0 - 1 && x <= x1 + 1
+  const ring = blueprint.fenceBounds(st)
+  const nearX = x >= ring.x0 - 1 && x <= ring.x1 + 1
   for (let z = z0 - R; z <= z1 + R; z++) {
     // Slice 0's cells (fenceBandCells: within 1 of the ring line, dy 0..3).
-    const inBand = nearX && z >= z0 - 1 && z <= z1 + 1 && (x <= x0 + 1 || x >= x1 - 1 || z <= z0 + 1 || z >= z1 - 1)
+    const inBand = nearX && z >= ring.z0 - 1 && z <= ring.z1 + 1 && (x <= ring.x0 + 1 || x >= ring.x1 - 1 || z <= ring.z0 + 1 || z >= ring.z1 - 1)
     for (let dy = blueprint.siteTop(st.blueprintVersion); dy >= -LITTER_BELOW; dy--) {
       if (inBand && dy >= 0 && dy <= 3) continue
       const y = st.site.y + dy
@@ -5970,7 +5997,8 @@ function digCell(bot, ctx, st, c, now, approved = null) {
   // A cleared foreign block is carried and stowed nearby (stow); one at a time.
   // Ground soil/stone is spoil; anything else (a building log too) goes back.
   // h0lo.45: a fleet body cell's foreign blocker is restored the same way (best effort: a drop unlike the block is given up).
-  const restore = (c.clearance || (st.fleetProject && !c.prep && !natural)) && name != null && !ours && !NATURAL_SOLID.has(name)
+  if (c.reclaim && c.reclaim !== name) return
+  const restore = !c.reclaim && (c.clearance || (st.fleetProject && !c.prep && !natural)) && name != null && !ours && !NATURAL_SOLID.has(name)
   if (restore && ctx.castleCarry) { blockCell(ctx, st, c, 'carrying', now); return }
   // A slot for the drop, or it lies on the ground (same check as relocate).
   if (restore && typeof bot.inventory.emptySlotCount === 'function' && bot.inventory.emptySlotCount() < 1 &&

@@ -96,8 +96,9 @@ describe('castle scale: geometry', () => {
       assert.equal(s.version, st.blueprintVersion)
       assert.deepEqual([s.W, s.D], [Math.round(31 * f), Math.round(27 * f)])
       const [bx, by, bz] = box(s.PLAN)
-      assert.deepEqual(bx, [0, s.W - 1])
-      assert.deepEqual(bz, [0, s.D - 1])
+      const inset = n >= 100 ? Math.round(3 * f) - 3 : 0
+      assert.deepEqual(bx, [inset, n >= 100 ? Math.round(28 * f) + 2 : s.W - 1])
+      assert.deepEqual(bz, [inset, n >= 100 ? Math.round(24 * f) + 2 : s.D - 1])
       assert.equal(by[1] + 1, Math.round(15 * f), 'tower height (v3: 15)')
       assert.equal(-by[0], Math.round(2 * f), 'moat depth (v3: 2)')
       assert.ok(Math.abs(by[1] - by[0] + 1 - Math.round(17 * f)) <= 1, 'bounding-box height (v3: 17)')
@@ -176,7 +177,7 @@ describe('castle scale: protection and site checks', () => {
     const top = s.PLAN.filter((c) => c.kind === 'stone').reduce((a, c) => (c.dy > a.dy ? c : a))
     assert.ok(top.dy >= 29)
     assert.equal(bp.protects(st, at(top), 'cobblestone'), true)
-    const corner = { dx: s.W - 1, dy: 0, dz: s.D - 1 }
+    const corner = { dx: s.fence.right, dy: 0, dz: s.fence.back }
     assert.equal(bp.protects(st, at(corner), 'oak_fence'), true)
     assert.equal(bp.protects(st, at({ ...corner, dy: 1 }), 'oak_fence'), true, 'decor fence row 2')
     assert.equal(bp.protects(st, at({ dx: s.W, dy: 0, dz: 0 }), 'oak_fence'), false, 'outside the site')
@@ -372,4 +373,22 @@ describe('castle scale: review 01 (ids, residence)', () => {
     assert.equal(residence.wanted({ home: null, castle: plain }).kind, 'castle')
     assert.equal(residence.nightHome({ home: null, castle: plain }, { x: 5, y: 64, z: 5 }).kind, 'castle')
   })
+})
+
+it('large halls keep the roof and towers, raise the first ceiling and keep two paths beside the moat', () => {
+  const prior = bp.blueprintOf(200003)
+  assert.equal(prior.PLAN.length, 32682)
+  assert.deepEqual(prior.LEVELS.floors, [0, 4, 8, 12, 16, 20, 23])
+  assert.deepEqual(bp.blueprintOf(bp.scaledVersion(3, 200)).LEVELS,
+    { ...prior.LEVELS, floors: [0, 6, 11, 16, 21] })
+  for (const rot of [0, 1, 2, 3]) {
+    const site = { x: 101, y: 64, z: -30 }
+    const blueprintVersion = bp.scaledVersion(3, 117)
+    const ring = bp.fenceBounds({ site, rot, blueprintVersion })
+    const dist = p => Math.min(p.x - ring.x0, ring.x1 - p.x, p.z - ring.z0, ring.z1 - p.z)
+    const cells = bp.absPlan(site, rot, blueprintVersion).cells
+    assert.ok(cells.filter(p => p.kind === 'fence').every(p => dist(p) === 0))
+    assert.equal(Math.min(...cells.filter(p => p.kind === 'dig').map(dist)), 3)
+    assert.equal(dist(bp.decorPlan(site, rot, blueprintVersion).cells.find(p => p.kind === 'gate')), 0)
+  }
 })

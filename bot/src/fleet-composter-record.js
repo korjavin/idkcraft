@@ -7,7 +7,7 @@ const fleet = require('./fleet-castle')
 
 const MAX_CLAIMS = 32
 const PENDING_MS = 120000
-const prefix = (bot, st) => fleet.filename(bot, fleet.ticketOf(st)) + '.composter'
+const prefix = (bot, st) => fleet.workFile(bot, st) + '.composter'
 const cell = p => [p?.x, p?.y, p?.z].every(Number.isSafeInteger)
 const same = (a, b) => a?.x === b?.x && a?.y === b?.y && a?.z === b?.z
 const binding = ['world', 'dimension', 'fleetProject', 'fleetId', 'blueprintVersion', 'rot']
