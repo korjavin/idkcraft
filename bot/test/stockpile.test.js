@@ -1396,6 +1396,32 @@ describe('V2 capacity banking', () => {
     assert.equal(ctx.castle, st)
   })
 
+  it('keeps a working kit while freeing ten slots in a mixed remodel pack', async t => {
+    const { bot, ctx, pack } = fleetQuarryBank(t, { source: false })
+    ctx.castle.remodelFrom = 200003
+    ctx.castle.blueprintVersion = 200006
+    ctx.chests = [{ x: -9, y: 64, z: 0 }]
+    const read = bot.blockAt
+    bot.blockAt = p => p.x === -9 && p.y === 64 && p.z === 0 ? { name: 'chest', position: p } : read(p)
+    const kit = { stone_sword: 1, diamond_shovel: 1, apple: 1, arrow: 64, diamond_pickaxe: 1, trident: 1,
+      stick: 44, bucket: 1, stone_shovel: 1, wooden_hoe: 1, torch: 16, oak_log: 14, crossbow: 1,
+      stone_pickaxe: 1, oak_sapling: 5, cooked_beef: 4, shears: 1, birch_sapling: 4, crafting_table: 1,
+      dirt: 64, diamond_axe: 1, bow: 1, diamond_hoe: 1, wheat_seeds: 6, cobblestone: 57 }
+    const mixed = { diorite: 14, sand: 7, andesite: 15, rotten_flesh: 1, cherry_fence: 5,
+      cherry_planks: 12, cobblestone_stairs: 16, birch_planks: 21, ...kit }
+    pack.splice(0, pack.length, ...Object.entries(mixed).map(([name, count]) => ({ name, count })),
+      ...Array.from({ length: 3 }, () => ({ name: 'oak_planks', count: 64 })))
+    assert.equal(bot.inventory.emptySlotCount(), 0)
+    assert.equal((await decide(bot, ctx)).action, 'stockpile')
+    bot.entity.position = new Vec3(-8, 64, 0)
+    await deposit(bot, ctx)
+    assert.equal(bot.inventory.emptySlotCount(), 10)
+    assert.deepEqual(new Set(pack.map(i => i.name)), new Set([...Object.keys(kit), 'oak_planks']))
+    for (const [name, count] of Object.entries({ apple: 1, cooked_beef: 4, oak_planks: 64, cobblestone: 57 })) {
+      assert.equal(pack.find(i => i.name === name).count, count)
+    }
+  })
+
   it('banks a waiting full castle pack without a verified stone shortage', async t => {
     const { bot, ctx, placed, offHand, pack } = fleetQuarryBank(t, { source: false })
     assert.equal(bot.inventory.emptySlotCount(), 0)
