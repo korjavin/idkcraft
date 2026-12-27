@@ -339,6 +339,7 @@ function waitsForFloor(bot, st, c) {
 
 function fleetCanPlace(bot, ctx, st, c, ref, token, independent) {
   if (!activeFlight(bot, ctx, st, token) || accessRecord.protects(bot, st, c)) return false
+  if (c.prep === 'fill' && flat.cellOccupiedByMob(bot, c.x, c.y, c.z)) return false
   if (independent && (c.kind === 'planks' || c.kind === 'fence') && !ITEM[c.kind](bot.heldItem?.name || '')) return false
   if (!(independent ? independent() : openForPlace(bot, c))) return false
   if (nameAt(bot, ref.position) !== ref.name) return false
@@ -1606,8 +1607,10 @@ function fleetPrepChoice(bot, ctx, st, list, now, measure = readUntimed) {
     // the column reserved, but only resume it from actual tool reach.
     // A ground approach to a suspended head cannot close the vertical
     // gap. Keep it pending while masonry brings workers up to its level.
-    const aboveReach = !c.optionalYard && pos && hold?.tries >= 2 &&
-      c.y + 0.5 - (Math.max(pos.y, st.site.y) + 1.6) > flat.REACH_DIG
+    // A worker on a distant wall loses that elevation on the walk back.
+    // Only actual tool reach below can override a failed ground approach.
+    const aboveReach = !c.optionalYard && hold?.tries >= 2 &&
+      c.y + 0.5 - (st.site.y + 1.6) > flat.REACH_DIG
     if ((hold?.retired || aboveReach) && hold.why === 'unreachable' &&
         (c.prep === 'log' || c.prep === 'cut') && !inReach(bot, c)) {
       distantCut ||= c
@@ -2618,6 +2621,9 @@ function independentStoneGate(bot, st, c, verifySupport = null, target = blockAt
 function fleetPrepDeny(bot, guard, c, b, canSidestep = false, cap = null) {
   if (!b) return 'unloaded'
   if (c.changedGrade) return 'outside validated grade'
+  // A wide animal in a pit can overlap several columns. Recheck after
+  // the ordinary occupancy wait without spending a placement attempt.
+  if (c.prep === 'fill' && flat.cellOccupiedByMob(bot, c.x, c.y, c.z)) return 'mob in fill'
   if (c.prep !== 'fill') {
     if (flat.isLiquidName(b.name)) return 'liquid'
     const owner = structureOwner(guard, c, b.name)

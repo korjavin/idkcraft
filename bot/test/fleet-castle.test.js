@@ -1280,6 +1280,8 @@ test('a twice missed high required oak waits for an elevated worker after backof
   const pick = () => castle.peek(c.bot, st, Date.now(), c.ctx)
   assert.notEqual(pick().cell?.idx, log.idx)
   assert.ok(pick().cells.some(cell => cell.idx === log.idx))
+  c.bot.entity.position = pos(30, 6, 12).offset(0.5, 0, 0.5)
+  assert.notEqual(pick().cell?.idx, log.idx, 'standing on a distant wall does not raise the ground under the log')
   c.bot.entity.position = top.offset(1.5, -2, 0.5)
   assert.equal(pick().cell?.idx, log.idx)
 })
@@ -4017,4 +4019,29 @@ test('a pinned foundation fill on placement cooldown yields to masonry without f
   assert.equal(c.bot.blockAt(pit).name, 'air')
   retry.forget(c.bot, pit)
   assert.equal(peek().cell.idx, fill.idx)
+})
+
+test('a horse overlapping the pit yields a pinned fill to masonry until it leaves', async t => {
+  const { c, st, put, pos, tick } = optionalYardFill(t)
+  const pit = pos(13, -1, 13)
+  put(pit, 'air')
+  const now = Date.now()
+  const fill = castle.prepTargets(c.bot, c.ctx, st, now, true).find(cell => key(cell) === key(pit))
+  const peek = time => castle.peek(c.bot, st, time, c.ctx)
+  assert.equal(peek(now).cell.idx, fill.idx)
+  c.ctx.castleCell = { idx: fill.idx, ticks: 2 }
+  // Body centre one column over and one block down. The horse overlaps
+  // all four grade cells of a two-by-two hole, even on the opposite corner.
+  const horse = { type: 'mob', name: 'skeleton_horse', width: 1.396, position: pit.offset(-0.302, -1, -0.159) }
+  c.bot.entities = { 12: horse }
+  assert.equal(peek(now).cell, null)
+  assert.equal(peek(now).independent.cell.kind, 'stone')
+  for (let i = 0; i < 5 && !c.bot.placed.length; i++) assert.equal(await tick(), 'castle')
+  assert.equal(c.bot.placed.length, 1)
+  assert.equal(c.bot.blockAt(pit).name, 'air')
+  assert.equal(st.phase, 'prep')
+  assert.equal(st.blocked[st.blueprintVersion + ':' + fill.idx], undefined)
+  horse.position = pit.offset(7, 1, 4)
+  c.bot.entities[13] = { type: 'other', name: 'item', position: pit }
+  assert.equal(peek(now + 16000).cell.idx, fill.idx)
 })
