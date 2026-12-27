@@ -113,3 +113,16 @@ test('recent fleet prep keeps unrelated exploration out of the chooser only whil
   ctx.castle.phase = 'body'
   assert.ok(offersExplore())
 })
+
+test('a short fleet prep hold does not start the unfinished house exploration fallback', t => {
+  const { bot, ctx } = dawn(t)
+  ctx.llmOrder = null
+  ctx.taskPlanStep = null
+  bot.time.timeOfDay = 1000
+  const facts = { ...goal.goalFacts(bot, ctx), home: 'site', castle: 'stone-none', known: 'none' }
+  ctx.hostileRetryAt = Object.fromEntries(Object.keys(goal.MENU)
+    .filter(name => !['explore', 'rest'].includes(name)).map(name => [name, Date.now() + 5000]))
+  assert.deepEqual(goal.menuNames(facts, bot, ctx, goal.goalText(facts)), ['rest'])
+  ctx.castle.parked = true
+  assert.deepEqual(goal.menuNames(facts, bot, ctx, goal.goalText(facts)), ['explore', 'rest'])
+})

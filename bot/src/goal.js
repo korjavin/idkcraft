@@ -3052,6 +3052,7 @@ function readMenuNames(facts, bot, ctx, text) {
   // ground/resources instead, as the stranded branch does.
   try {
     if (names.length === 1 && names[0] === 'rest' && facts && facts.time === 'day' && facts.home !== 'built' &&
+      !(ctx?.castle?.fleetProject && ctx.castle.phase === 'prep' && !ctx.castle.parked) &&
       (facts.player === 'none' || houseSiteActive(ctx)) && !nightHurt(facts) && registered('explore') && !failHolds(ctx, 'explore', text, bot)) names.unshift('explore')
   } catch (_) { /* fallback best-effort */ }
   // h0lo.40: a daytime rest-only menu while the castle waits on material
