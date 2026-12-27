@@ -339,6 +339,7 @@ function waitsForFloor(bot, st, c) {
 
 function fleetCanPlace(bot, ctx, st, c, ref, token, independent) {
   if (!activeFlight(bot, ctx, st, token) || accessRecord.protects(bot, st, c)) return false
+  if (c.prep === 'fill' && flat.cellOccupiedByMob(bot, c.x, c.y, c.z)) return false
   if (independent && (c.kind === 'planks' || c.kind === 'fence') && !ITEM[c.kind](bot.heldItem?.name || '')) return false
   if (!(independent ? independent() : openForPlace(bot, c))) return false
   if (nameAt(bot, ref.position) !== ref.name) return false
@@ -2618,6 +2619,9 @@ function independentStoneGate(bot, st, c, verifySupport = null, target = blockAt
 function fleetPrepDeny(bot, guard, c, b, canSidestep = false, cap = null) {
   if (!b) return 'unloaded'
   if (c.changedGrade) return 'outside validated grade'
+  // A wide animal in a pit can overlap several columns. Recheck after
+  // the ordinary occupancy wait without spending a placement attempt.
+  if (c.prep === 'fill' && flat.cellOccupiedByMob(bot, c.x, c.y, c.z)) return 'mob in fill'
   if (c.prep !== 'fill') {
     if (flat.isLiquidName(b.name)) return 'liquid'
     const owner = structureOwner(guard, c, b.name)
