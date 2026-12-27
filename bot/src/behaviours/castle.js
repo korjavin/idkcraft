@@ -499,10 +499,14 @@ function othersOnly(bot) {
 const OCC_WAIT_MS = 15000
 function occupied(ctx, st, c, now) {
   if (!upkeepKind(st, c)) { strike(ctx, st, c, 'occupied', now); return }
+  pauseCell(ctx, st, c, now, 'occupied')
+}
+
+function pauseCell(ctx, st, c, now, why) {
   const k = bkey(st, c.idx)
   const e = st.blocked[k] || (st.blocked[k] = { tries: 0, until: 0 })
   e.until = now + OCC_WAIT_MS
-  e.why = 'occupied'
+  e.why = why
   ctx.castleUpkeep = null
   ctx.castleGoalIdx = -1
   ctx.castleFails = null
@@ -5544,10 +5548,20 @@ async function placeStairs(bot, ref, c, canPlace) {
 
 // Never seal ourselves in: a placement that would close the bot's walkable
 // pocket waits while the bot walks to the nearest stance outside it.
-function deferTrap(bot, ctx, c) {
+function deferTrap(bot, ctx, st, c, now) {
   const exit = c.kind !== 'door' && enclosed.trapsSelf(bot, c)
   if (!exit) return false
   console.log(`castle defer cell=${c.x},${c.y},${c.z} traps-self exit=${exit.x != null ? `${exit.x},${exit.y},${exit.z}` : 'none'}`)
+  // Crossing the gap can just reverse the suggested exit. Leave the fill
+  // outstanding while the worker tackles another cell, without a strike.
+  if (st.fleetProject && c.prep === 'fill') {
+    if (c.trapUntil > now) {
+      delete c.trapUntil
+      pauseCell(ctx, st, c, now, 'traps-self')
+      return true
+    }
+    c.trapUntil = now + OCC_WAIT_MS
+  }
   // Owned as the castle goal so approach() does not read it as borrowed and walk back in.
   if (exit.x != null && bot.pathfinder) bot.pathfinder.setGoal(ctx.castleGoal = new goals.GoalBlock(exit.x, exit.y, exit.z))
   return true
@@ -5649,7 +5663,7 @@ function placeCell(bot, ctx, st, c, item, now, independent = null, choice = {}) 
   }
   if (flat.cellOccupiedByPlayer(othersOnly(bot), c.x, c.y, c.z)) { occupied(ctx, st, c, now); return }
   if (far(bot, ctx, st, c, build.PLACE_REACH, now)) return
-  if (deferTrap(bot, ctx, c)) return // goal idx kept: no re-approach back into the pocket
+  if (deferTrap(bot, ctx, st, c, now)) return // goal idx kept: no re-approach back into the pocket
   let ref = null
   if (side) {
     const support = blockAtXYZ(bot, side.support.x, side.support.y, side.support.z)
