@@ -293,3 +293,19 @@ it('a hungry detour keeps an eligible walk and defers blind deep probes', t => {
   order.chestSeen.push(key(near))
   assert.equal(key(bring.pickChest(bot, ctx, order).pos), key(cave))
 })
+
+it('food recovery skips a covered peer chest until the lid clears', t => {
+  const { client, activate, counts, legacy } = fixture(t)
+  const { bot, ctx } = client('Reader')
+  const near = pos(4), far = pos(8)
+  for (const p of [near, far]) counts(p, [])
+  legacy('Scout', bot, [near, far])
+  activate('Reader')
+  const read = bot.blockAt
+  bot.blockAt = p => key(p) === key(near.offset(0, 1, 0))
+    ? { name: 'stone', transparent: false, shapes: [[0, 0, 0, 1, 1, 1]] } : read(p)
+  const order = food.chestState(ctx, 1, bot)
+  assert.equal(key(bring.pickChest(bot, ctx, order).pos), key(far))
+  bot.blockAt = read
+  assert.equal(key(bring.pickChest(bot, ctx, order).pos), key(near))
+})
