@@ -50,6 +50,23 @@ describe('rest near player (idkcraft-p4s)', () => {
     }
   })
 
+  it('keeps a working Baritone builder at prep when a distant player becomes visible', t => {
+    const previous = process.env.BOT_BODY
+    t.after(() => {
+      if (previous === undefined) delete process.env.BOT_BODY
+      else process.env.BOT_BODY = previous
+    })
+    process.env.BOT_BODY = 'baritone'
+    const bot = mockBot()
+    bot.entity.position = pos(190, 64, 1)
+    const ctx = { step: 'rest', work: true, castleWord: { kind: 'stone' },
+      castle: { phase: 'prep', site: pos(143, 64, -13), rot: 1, blueprintVersion: 200003 } }
+    rest(bot, ctx, { username: 'P', position: pos(302, 65, 29) }, {})
+    assert.ok(ctx.restMaterialAt)
+    assert.ok(ctx.restAnchorWalk.x < 230)
+    assert.notEqual(ctx.lastGoalKey, 'roam-back:P')
+  })
+
   it('falls back to the site with nobody around', () => {
     const bot = mockBot()
     const ctx = { lastGoalKey: '', home: { site: pos(100, 64, 100) } }

@@ -177,7 +177,11 @@ function rest(bot, ctx, target, state) {
   // stroll near them, never wander back to the site trap while the owner
   // stands next to the bot (p4s). Roam reuses follow at >6 blocks and picks
   // new points past the executor wedge — no new logic here.
-  if (target && target.position) {
+  // During prep a visible player can pull a resting worker across the
+  // world and bypass the material retry timer. Keep the site anchor.
+  const prep = process.env.BOT_BODY === 'baritone' && ctx.work && ctx.step === 'rest' &&
+    ctx.castle?.phase === 'prep' && !ctx.castle.parked && ctx.castle.site
+  if (target && target.position && !prep) {
     cancelInventoryWalk(bot, ctx)
     ctx.restAnchorWalk = null
     roam(bot, ctx, target, state)
