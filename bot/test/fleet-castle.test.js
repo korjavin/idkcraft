@@ -1182,6 +1182,17 @@ test('funded permanent work runs ahead of an optional yard fill in the work tick
   assert.equal(st.phase, 'prep')
 })
 
+test('an active yard fill gets a bounded approach before newly funded masonry pulls the worker away', t => {
+  const { c, st, fill } = optionalYardFill(t, 1)
+  c.bot.inventory.items = () => [c.item, { name: 'dirt', count: 40 }]
+  const pick = () => castle.peek(c.bot, st, Date.now(), c.ctx)
+  assert.ok(pick().independent.funded)
+  c.ctx.castleCell = { idx: fill.idx, ticks: 2 }
+  assert.equal(pick().cell?.idx, fill.idx)
+  c.ctx.castleCell.ticks = 20
+  assert.ok(pick().independent.funded)
+})
+
 test('a suspended yard log yields to verified grading during stone cooldown and stays pending', t => {
   const { c, st, put, pos, fill } = optionalYardFill(t, 1)
   const top = pos(51, 7, 44)

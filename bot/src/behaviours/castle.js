@@ -1660,6 +1660,15 @@ function fleetPrepChoice(bot, ctx, st, list, now, measure = readUntimed) {
     independent = runningPrepCraft(bot, ctx, st, access, policy, columns, now) || independent
   }
   if (independent?.continuingCraft) offer = null
+  // A change in masonry reach during a fill walk can send the worker
+  // straight back to the wall. Give the current approach up to 20 ticks.
+  if (!walk && !job && !access.error && independent?.funded && !independent.packCraft && !independent.continuingCraft &&
+      ctx.castleCell?.ticks < 20 && fillItem(bot, ctx)) {
+    const active = optionals.find(c => c.idx === keep && c.prep === 'fill')
+    if (active && !(active.optionalFillRetryAt > now) && optionalFillWitness(bot, active, reserved, now)) {
+      return { cell: active, job, cells: list }
+    }
+  }
   // Don't mask a viable stone request with another walk under a suspended trunk.
   // During cooldown try a witnessed fill first, keeping the trunk pending.
   const distantLog = optional?.prep === 'log' &&
