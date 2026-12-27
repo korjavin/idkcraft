@@ -1488,10 +1488,14 @@ function fleetPrepChoice(bot, ctx, st, list, now, measure = readUntimed) {
   const threat = ctx.fleetCreeper?.until > now && ctx.fleetCreeper
   const exposed = c => threat && (c.x + 0.5 - threat.x) ** 2 + (c.z + 0.5 - threat.z) ** 2 <= threat.radius ** 2
   const priority = c => {
-    if ((c.prep === 'log' || c.prep === 'cut') && st.blocked?.[bkey(st, c.idx)]?.why === 'unreachable') return 2
+    if (c.prep === 'log' || c.prep === 'cut') {
+      const hold = st.blocked?.[bkey(st, c.idx)]
+      // A passing worker may have only this stance to finish a retired column.
+      if (hold?.why === 'unreachable') return hold.retired && !c.optionalYard && inReach(bot, c) ? -1 : 2
+    }
     return c.prep === 'log' ? 0 : c.prep === 'fill' ? 3 : 1
   }
-  const rank = c => priority(c) + (exposed(c) ? 4 : 0)
+  const rank = c => priority(c) + (exposed(c) ? 5 : 0)
   const access = accessRecord.snapshot(bot, st)
   const job = access.jobs.find(j => j.owner === bot.username)
   const reserved = access.reserved

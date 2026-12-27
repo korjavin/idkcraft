@@ -714,6 +714,14 @@ for (const material of ['oak_log', 'dirt']) test(`four fleet workers spread acro
   await last.ticker.tick()
   assert.notEqual(last.ctx.castleCell.idx, activeIdx, 'prefer fresh work before repeating noPath')
 
+  const retry = last.ctx.castle.blocked[`${v}:${activeIdx}`]
+  retry.retired = true
+  last.ctx.castleCell = null
+  last.bot.entity.position = new Vec3(approach.x + 1.5, approach.y, approach.z + 0.5)
+  assert.equal(castle.peek(last.bot, last.ctx.castle, Date.now(), last.ctx).cell?.idx, activeIdx,
+    'take a retired cut now in reach before walking to fresh distant heads')
+  last.bot.entity.position = from.clone()
+
   // Only this member is ticking now. A peer may have completed the other
   // columns, or the roster may retain idle members after they stop work.
   for (const root of roots) {
