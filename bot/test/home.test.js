@@ -1001,6 +1001,22 @@ describe('rw4.12 gohome detour', () => {
   const FAR = { x: 30, y: 64, z: 19 } // straight leg to OUTSIDE runs along z=19
   const PIT = { x: 20, y: 60, z: 19 }
 
+  it('pins the detour elevation when returning from below castle grade (zavb)', () => {
+    const prev = process.env.BOT_BODY
+    process.env.BOT_BODY = 'baritone'
+    try {
+      const bot = mockBot({ at: { ...FAR, y: 45 } })
+      const ctx = { home: ctxHome(), castle: { site: { y: 64 }, phase: 'prep' } }
+      danger.mark(ctx, PIT)
+      home.gohome(bot, ctx)
+      const g = bot.calls.goals[0]
+      assert.deepEqual({ x: g.x, y: g.y, z: g.z }, { x: 20, y: 45, z: 11 })
+      bot.entity.position = { x: 20, y: 29, z: 11 }
+      home.gohome(bot, ctx)
+      assert.equal(bot.calls.goals.at(-1).y, OUTSIDE.y)
+    } finally { if (prev === undefined) delete process.env.BOT_BODY; else process.env.BOT_BODY = prev }
+  })
+
   it('a pit on the leg diverts the first goal perpendicular', () => {
     const bot = mockBot({ at: { ...FAR } })
     const ctx = { home: ctxHome() }
