@@ -298,7 +298,11 @@ function gearLadderDone(bot, ctx) {
 // ledger count (ctx.gearFinished); the rest of the kit stays. Without ctx
 // the behaviour is exactly the old one.
 function depositPlan(bot, ctx, keepKit = !!currentCapacityBank(ctx)) {
-  const list = invItems(bot)
+  const remodel = keepKit && ctx?.castle?.fleetProject && ctx.castle.phase === 'prep' && ctx.castle.remodelFrom
+  // Allocate the working reserve from large stacks first. Keeping every
+  // variant of stone and finishing block filled every slot on a remodel.
+  const items = invItems(bot)
+  const list = remodel ? items.slice().sort((a, b) => (b?.count || 0) - (a?.count || 0)) : items
   const edible = edibles()
   const raw = rawFallback()
   // Food keep, preferred-first (vmzq.34 R2, revmux 01 minor): the keep is
@@ -414,10 +418,15 @@ function depositPlan(bot, ctx, keepKit = !!currentCapacityBank(ctx)) {
   // Wood ceiling counters (g0z.26): keep-first-N per call, in inventory
   // order — the same rule surplusWood applies for ensureRoom. Null on an
   // unbuilt home: the house budget needs every plank packed (the old rule).
-  const capped = castleWoodOpen(ctx) || (keepKit && ctx?.castle?.fleetProject && ctx.castle.phase === 'prep' && ctx.castle.remodelFrom)
+  const capped = castleWoodOpen(ctx) || remodel
   const castleWoodKeep = capped ? { planks: PLANK_KEEP, logs: LOG_KEEP } : null
   // Stone ceiling pool (vmzq.39): one counter across variants, same gate.
   let castleStoneKeep = capped ? STONE_KEEP : null
+  if (remodel) {
+    // One substantial stack is enough between cuts. Don't keep an extra
+    // stack just for the four planks also reserved by the gear ladder.
+    castleStoneKeep = Math.max(32, list.find(i => i && isStoneName(i.name))?.count || 0)
+  }
   // Pane-ladder keep (g0z.37): sand + glass stay packed only while a pane
   // decor cell is open, capped (3 crafts x 6 glass covers the 44 panes);
   // the rest banks like junk (vmzq.38 must not come back). Read from afar
@@ -496,6 +505,10 @@ function depositPlan(bot, ctx, keepKit = !!currentCapacityBank(ctx)) {
     // is castle stock even past 'complete': banking it into the castle
     // chest would loop with castlefetch's withdraw. Bounded by the open
     // decor demand per kind — the surplus banks like the g0z.27 BOM.
+    if (remodel && (i.name === 'sand' || /_(fence|fence_gate|door|stairs|banner)$/.test(i.name))) {
+      plan.push({ name: i.name, count: n })
+      continue
+    }
     if (decorKeep && ctx && ctx.castle && castleMaterial(i.name)) {
       let kind = null
       try { kind = require('./castle').kindOf(i.name) } catch (_) { kind = null }
@@ -582,7 +595,7 @@ function depositPlan(bot, ctx, keepKit = !!currentCapacityBank(ctx)) {
       n -= k
       if (n <= 0) continue
     }
-    if (gearOpen && i.name.endsWith('_planks')) {
+    if (gearOpen && !remodel && i.name.endsWith('_planks')) {
       const k = Math.min(gearPlankKeep[i.name] || 0, n)
       gearPlankKeep[i.name] = (gearPlankKeep[i.name] || 0) - k
       n -= k
