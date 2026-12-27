@@ -799,15 +799,18 @@ function gohomeTick(bot, ctx, target, state) {
       st.via = v
       st.viaDone = !v
     }
+    // A horizontal detour below the castle can lead down an entire cave.
+    // Keep the original level and switch to the door if the route drops away.
+    const caveVia = st.via && process.env.BOT_BODY === 'baritone' &&
+      st.via.y < ctx.castle?.site?.y - 3
+    if (caveVia && bot.entity.position.y < st.via.y - 3) st.viaDone = true
     const diverting = !st.viaDone && !!st.via
     const aim = diverting ? st.via : out
-    // The waypoint names x/z only (revmux 01): its y is the bot's feet at
-    // plan time, meaningless 20 blocks away on a slope. nearOut already
-    // reads arrival xz-only from the cell centre.
-    const goal = diverting
+    const flat = diverting && !caveVia
+    const goal = flat
       ? new goals.GoalNearXZ(aim.x, aim.z, 1)
       : new goals.GoalNear(aim.x, aim.y, aim.z, 1)
-    const arrived = walkTo(bot, ctx, st, diverting ? 'gohome-via' : 'gohome-walk', goal, nearOut(aim, 1, diverting))
+    const arrived = walkTo(bot, ctx, st, diverting ? 'gohome-via' : 'gohome-walk', goal, nearOut(aim, 1, flat))
     if (st.phase === 'failed') {
       if (st.via && !st.viaDone) {
         st.phase = 'walk'
