@@ -1545,6 +1545,7 @@ function fleetPrepChoice(bot, ctx, st, list, now, measure = readUntimed) {
   const eligible = []
   let waiting = null
   let reason = null
+  let distantCut = null
   let accessHold = null
   const optionals = []
   // Blocker facts for the clear-blocker probe row (h0lo.6); this read's counts only.
@@ -1560,7 +1561,10 @@ function fleetPrepChoice(bot, ctx, st, list, now, measure = readUntimed) {
     // A retired cut is still a gap after its retry clock expires. Keep
     // the column reserved, but only resume it from actual tool reach.
     if (hold?.retired && hold.why === 'unreachable' &&
-        (c.prep === 'log' || c.prep === 'cut') && !inReach(bot, c)) continue
+        (c.prep === 'log' || c.prep === 'cut') && !inReach(bot, c)) {
+      distantCut ||= c
+      continue
+    }
     const b = blockAtXYZ(bot, c.x, c.y, c.z)
     const cap = c.prep !== 'fill' && capPermit.inspect(policy, c, b)
     if (!c.prepWait || now >= c.prepWait.until || c.prepWait.name !== b?.name || cap) {
@@ -1634,6 +1638,8 @@ function fleetPrepChoice(bot, ctx, st, list, now, measure = readUntimed) {
   const preferred = optionals.filter(c => rank(c) === optionalRank)
   const optional = optionals[0]?.idx === keep || !preferred.length ? optionals[0] : preferred[member % preferred.length]
   if (!waiting && accessHold) { waiting = accessHold; reason = 'reserved wall access' }
+  // Keep independent masonry available when only a retired column remains.
+  if (!waiting && distantCut) { waiting = distantCut; reason = 'cut beyond reach' }
   const existingWait = waiting
   if (!waiting && optional) { waiting = optional; reason = 'optional yard grading' }
   if (ctx.castlePrep) ctx.castlePrep.departure = waiting && !job && !(ctx.castlePrep.departureRetryAt > now) ? projectDeparture(bot, ctx, access, policy) : null

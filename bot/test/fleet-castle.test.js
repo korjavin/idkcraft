@@ -734,6 +734,8 @@ for (const material of ['oak_log', 'dirt']) test(`four fleet workers spread acro
   last.bot.entity.position = closer.offset(-1.6, -6, 0.3)
   assert.notEqual(castle.peek(last.bot, last.ctx.castle, Date.now(), last.ctx).cell?.idx, stuck.idx,
     'placement approach range does not put a retired cut within digging reach')
+  await last.ticker.tick()
+  assert.equal(last.ctx.castle.phase, "prep", "a retired required column is still pending")
   last.bot.entity.position = closer.offset(1.5, 0, 0.5)
   assert.equal(castle.peek(last.bot, last.ctx.castle, Date.now(), last.ctx).cell?.idx, stuck.idx,
     'a worker actually within reach can finish the target')
