@@ -201,3 +201,21 @@ test('a delayed first tick after digging still gets one bounded pickup walk', as
   assert.equal(reclaimTable(bot, ctx, 26000), false)
   assert.equal(ctx.roadsideTable, null)
 })
+
+test('fleet prep fetch avoids a cave table walk but retains usable stations (vdwa)', t => {
+  const old = process.env.BOT_BODY
+  process.env.BOT_BODY = 'baritone'
+  t.after(() => { if (old === undefined) delete process.env.BOT_BODY; else process.env.BOT_BODY = old })
+  const blocks = { '161,52,1': 'crafting_table' }
+  const bot = fakeBot(blocks)
+  bot.entity.position = new Vec3(162, 64, 3)
+  const claim = new Vec3(161, 52, 1)
+  const ctx = { step: 'castlefetch', claimedTable: claim, castle: { fleetProject: 200003, phase: 'prep', site: { y: 64 } } }
+  assert.equal(tableStation(bot, ctx), null)
+  assert.equal(ctx.claimedTable, claim)
+  assert.equal(tableStation(bot, { ...ctx, step: 'foodRecovery' }).pos.y, 52)
+  blocks['168,64,3'] = 'crafting_table'
+  assert.equal(tableStation(bot, ctx).pos.y, 64)
+  bot.entity.position = new Vec3(162, 52, 1)
+  assert.equal(tableStation(bot, ctx).pos.y, 52)
+})

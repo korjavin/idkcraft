@@ -438,7 +438,10 @@ function tableStation(bot, ctx, {
     }
     const station = { block, pos }
     if (tableUsable(bot, block, pos)) return station
-    if (repair && pos.y < ctx.castle.site.y - 3) return null
+    // A fence batch sent a surface worker digging twelve blocks down to a cave bench.
+    const prepFetch = ctx?.step === 'castlefetch' && process.env.BOT_BODY === 'baritone' &&
+      ctx.castle?.fleetProject && ctx.castle.phase === 'prep' && !ctx.castle.parked
+    if ((repair || prepFetch) && pos.y < ctx.castle.site?.y - 3) return null
     if (local || (skipTables && (skipTables.has(key) || unreachableToday(bot, ctx, pos)))) return null
     if (build.entranceHoled(bot, ctx, pos)) {
       if (holedFallback) holed ||= station
