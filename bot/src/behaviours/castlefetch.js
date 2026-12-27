@@ -3733,6 +3733,14 @@ function castlefetch(bot, ctx, target, state) {
     }
     stockpileMod.releaseAcquireCapacity(ctx, capacity)
   }
+  // Local prep can switch back to clearing mid-walk. Finish only the
+  // selected bank visit, without starting another source on stale demand.
+  const trip = ctx.castleFetch
+  if (!d && trip?.prepProject === st && trip.prepGen === stepGen(ctx) &&
+      st.phase === 'prep' && !st.parked && trip.chest?.far && !trip.drewAny &&
+      ctx.castleWord?.word === 'clear' && !ctx.castleWord.prepWait && Date.now() - trip.t0 < LEG_MAX_MS &&
+      blocksOnHand(bot) === trip.blocks0 &&
+      chestTick(bot, ctx, trip, { kind: 'stone', short: trip.haul })) return
   // 8hpy: no demand while the castle still owes a kind is not 'done' (prod
   // bot2: stone owed, castlefetch done on its first tick 79x in 3 min) —
   // the generic acquire block takes it, or the leg fails naming the kind.
@@ -3773,6 +3781,10 @@ function castlefetch(bot, ctx, target, state) {
   let f = ctx.castleFetch
   if (!f || f.kind !== d.kind) {
     f = ctx.castleFetch = { kind: d.kind, chestWaits: 0, skips: 0, noGain: 0, t0: Date.now(), blocks0: blocksOnHand(bot), haul: d.short }
+    if (st.fleetProject && st.phase === 'prep' && d.kind === 'stone' && !d.hop && !d.acquire) {
+      f.prepProject = st
+      f.prepGen = stepGen(ctx)
+    }
     // klh2 R1 F1: mark hop legs at creation — a later demand-null end with
     // the need still short is an unserved hop (partial serve + dry chest),
     // not a served need, and must not retire the site hold.
