@@ -1474,15 +1474,16 @@ function fleetPrepChoice(bot, ctx, st, list, now, measure = readUntimed) {
   const columns = new Set()
   const pos = bodyPos(bot)
   const distance = c => pos ? (c.x + 0.5 - pos.x) ** 2 + (c.y - pos.y) ** 2 + (c.z + 0.5 - pos.z) ** 2 : 0
-  // Retry unreachable trunks after fresh logs and grading, before fills.
+  // Retry unreachable trunks and cuts after fresh logs and grading, before fills.
   // Keep the head of each column mandatory even when its retry is deferred.
   // A goal inside the flee radius shrinks the route guard to admit it.
   // Prefer other heads until the guard expires, without retiring any work.
   const threat = ctx.fleetCreeper?.until > now && ctx.fleetCreeper
   const exposed = c => threat && (c.x + 0.5 - threat.x) ** 2 + (c.z + 0.5 - threat.z) ** 2 <= threat.radius ** 2
-  const priority = c => c.prep === 'log'
-    ? (st.blocked?.[bkey(st, c.idx)]?.why === 'unreachable' ? 2 : 0)
-    : c.prep === 'fill' ? 3 : 1
+  const priority = c => {
+    if ((c.prep === 'log' || c.prep === 'cut') && st.blocked?.[bkey(st, c.idx)]?.why === 'unreachable') return 2
+    return c.prep === 'log' ? 0 : c.prep === 'fill' ? 3 : 1
+  }
   const rank = c => priority(c) + (exposed(c) ? 4 : 0)
   const access = accessRecord.snapshot(bot, st)
   const job = access.jobs.find(j => j.owner === bot.username)
