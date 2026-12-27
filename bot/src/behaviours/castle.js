@@ -1353,6 +1353,10 @@ function prepTargets(bot, ctx, st, now, refresh = false) {
       for (let y = firstFill; y <= sy - 1; y++) {
         const p = at.get(`${x},${y},${z}`)
         if (p && !(r.water != null && p.kind === 'dig')) continue
+        // A worker on the rim cannot reach under a deep dry moat. The
+        // lining pass approaches the floor once the channel is open.
+        if (large && st.fleetProject && r.water == null && sy - y >= 5 &&
+            at.get(`${x},${y + 1},${z}`)?.kind === 'dig') continue
         if (st.fleetProject) {
           // A log and its future backfill share an index. Queue only the
           // cut until the next scan, or a solid log looks like a completed
@@ -1627,6 +1631,9 @@ function fleetPrepChoice(bot, ctx, st, list, now, measure = readUntimed) {
       console.log(`castle restore ledger reserved-access ${c.prep} ${b?.name} at=${rk} why=finished-access-conflict`)
     }
     let why = c.prepWait?.why || (c.recurrent && 'terrain recurred') || (hold?.until > now && (hold.why || 'backoff'))
+    // The bridge has a separate per-position retry clock. Keep this
+    // column pending, but let other prep and independent masonry run.
+    if (!why && c.prep === 'fill' && placementDeferred(bot, c)) why = 'cell cooling down'
     // A failed shaft approach must not keep pulling surface workers off
     // masonry. Keep the bottom cell pending and retry from a lower level.
     if (!why && c.prep === 'fill' && hold?.retired && hold.why === 'unreachable' &&
@@ -3446,23 +3453,37 @@ function fillOf(st, idx) {
   const { w, d } = blueprint.siteDimensions(st.rot | 0, st.blueprintVersion)
   const t = idx - fillBase(st)
   const R = FILL_RING
-  if (t >= (w + 2 * R) * (d + 2 * R) * FILL_DEPTH) return null
-  const dd = t % FILL_DEPTH + 1
-  const q = Math.floor(t / FILL_DEPTH)
+  const area = (w + 2 * R) * (d + 2 * R)
+  const extra = t - area * FILL_DEPTH
+  if (extra >= area) return null
+  const dd = extra >= 0 ? FILL_DEPTH + 1 : t % FILL_DEPTH + 1
+  const q = extra >= 0 ? extra : Math.floor(t / FILL_DEPTH)
   const dx = Math.floor(q / (d + 2 * R)) - R
   const dz = q % (d + 2 * R) - R
   const c = { x: st.site.x + dx, y: st.site.y - dd, z: st.site.z + dz, kind: 'stone', prep: 'fill', idx }
+  if (extra >= 0 && !deepMoatFloor(st, c.x, c.y, c.z)) return null
   const k = `${c.x},${c.y},${c.z}`
   const sill = sillOf(st)
   if (k === `${sill.x},${sill.y},${sill.z}` || blueprint.absPlan(st.site, st.rot, st.blueprintVersion).at.has(k)) return null
   return c
 }
+function deepMoatFloor(st, x, y, z) {
+  return st.site.y - y === FILL_DEPTH + 1 &&
+    blueprint.absPlan(st.site, st.rot, st.blueprintVersion).at.get(`${x},${y + 1},${z}`)?.kind === 'dig'
+}
 function inFillWindow(st, x, y, z, w, d) {
+  if (deepMoatFloor(st, x, y, z)) return true
   const dx = x - st.site.x, dz = z - st.site.z, dd = st.site.y - y
   return dd >= 1 && dd <= FILL_DEPTH && dx >= -FILL_RING && dx < w + FILL_RING && dz >= -FILL_RING && dz < d + FILL_RING
 }
 function fillIdx(st, d, dx, dz, dd) {
-  return fillBase(st) + ((dx + FILL_RING) * (d + 2 * FILL_RING) + (dz + FILL_RING)) * FILL_DEPTH + (dd - 1)
+  const column = (dx + FILL_RING) * (d + 2 * FILL_RING) + (dz + FILL_RING)
+  // Append the seventh layer below six-deep moats. Existing saved IDs stay valid.
+  if (dd === FILL_DEPTH + 1) {
+    const { w } = blueprint.siteDimensions(st.rot | 0, st.blueprintVersion)
+    return fillBase(st) + (w + 2 * FILL_RING) * (d + 2 * FILL_RING) * FILL_DEPTH + column
+  }
+  return fillBase(st) + column * FILL_DEPTH + dd - 1
 }
 // The stand a placement needs (off-apron remedy): the lowest open cell of
 // the column under p, FILL_DEPTH deep, as a fill cell; null when p already
@@ -3498,7 +3519,7 @@ function addMoatLining(bot, st, list, d, sillKey) {
     for (const [ox, oy, oz] of liningFaces) {
       const x = face.x + ox, y = face.y + oy, z = face.z + oz
       const k = `${x},${y},${z}`, dd = site.y - y
-      if (dd < 1 || dd > FILL_DEPTH || at.has(k) || k === sillKey) continue
+      if (dd < 1 || (dd > FILL_DEPTH && !deepMoatFloor(st, x, y, z)) || at.has(k) || k === sillKey) continue
       const idx = fillIdx(st, d, x - site.x, z - site.z, dd)
       let c = existing.get(idx)
       if (!c) {
