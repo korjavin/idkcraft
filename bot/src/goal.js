@@ -620,6 +620,9 @@ const MENU = {
     feasible: (facts, bot, ctx) => {
       // h0lo.9 tier-3 scout window: a capped day ring walk round the site.
       if (require('./goal-unlock').goalUnlock(ctx, 'scout')) return facts.time === 'day' && require('./holds').farStartOk(bot)
+      // A prep no-target hold can report castle=clear to the ordinary JEV menu.
+      if (ctx?.castle?.fleetProject && ctx.castle.phase === 'prep' && !ctx.castle.parked &&
+          !ctx.llmOrder && ctx.taskPlanStep !== 'explore' && facts.pinned !== 'explore') return false
       // A new bearing can still cross the same flooded perimeter after respawn.
       if (facts.home === 'built' && ctx?.waterExploreUntil > Date.now() && ctx.taskPlanStep !== 'explore') return false
       // Wood-starved and gather already failed here: explore past a park.
