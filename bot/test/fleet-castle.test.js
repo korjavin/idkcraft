@@ -730,6 +730,10 @@ for (const material of ['oak_log', 'dirt']) test(`four fleet workers spread acro
   last.bot.entity.position = from.clone()
   assert.notEqual(castle.peek(last.bot, last.ctx.castle, Date.now(), last.ctx).cell?.idx, stuck.idx,
     'an expired timer cannot keep sending every worker to a retired, distant target')
+  // B2 stood two blocks west and six below the oak at 172,70,13.
+  last.bot.entity.position = closer.offset(-1.6, -6, 0.3)
+  assert.notEqual(castle.peek(last.bot, last.ctx.castle, Date.now(), last.ctx).cell?.idx, stuck.idx,
+    'placement approach range does not put a retired cut within digging reach')
   last.bot.entity.position = closer.offset(1.5, 0, 0.5)
   assert.equal(castle.peek(last.bot, last.ctx.castle, Date.now(), last.ctx).cell?.idx, stuck.idx,
     'a worker actually within reach can finish the target')
