@@ -1664,12 +1664,12 @@ function fleetPrepChoice(bot, ctx, st, list, now, measure = readUntimed) {
     independent = runningPrepCraft(bot, ctx, st, access, policy, columns, now) || independent
   }
   if (independent?.continuingCraft) offer = null
-  // A change in masonry reach during a yard cut or fill walk can send the worker
+  // A change in masonry reach during a yard approach can send the worker
   // straight back to the wall. Give the current approach up to 20 ticks.
   if (!walk && !job && !access.error && independent?.funded && !independent.packCraft && !independent.continuingCraft &&
       ctx.castleCell?.ticks < 20) {
     const active = optionals.find(c => c.idx === keep)
-    if (active?.prep === 'cut') return { cell: active, job, cells: list }
+    if (active?.prep === 'cut' || active?.prep === 'log') return { cell: active, job, cells: list }
     if (active?.prep === 'fill' && fillItem(bot, ctx) && !(active.optionalFillRetryAt > now) && optionalFillWitness(bot, active, reserved, now)) {
       return { cell: active, job, cells: list }
     }
