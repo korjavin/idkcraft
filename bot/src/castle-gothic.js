@@ -7,6 +7,11 @@ const VERSION = 200006
 const nave = (x, z) => x >= 39 && x <= 53 && z >= 24 && z <= 55
 const bays = [25, 32, 39, 46, 53]
 
+// Leave the pointed transom above the entrance open to the hall.
+function gallery(x, y, z) {
+  return !nave(x, z) && !(y === 5 && x >= 44 && x <= 46 && z < 24)
+}
+
 function lancet(u, y, height) {
   return y >= 0 && y < height && Math.abs(u) <= Math.min(1, height - 1 - y)
 }
@@ -15,19 +20,19 @@ function facade(x, y, z) {
   if (z !== 21 && z !== 59) {
     return [2, 8, 13, 18, 23].some(h => lancet(z - 40, y - h, 3)) ? 'window' : 'stone'
   }
-  const u = Math.abs(x - 46), v = Math.abs(y - 16)
+  const u = Math.abs(x - 46), v = Math.abs(y - 15)
   const r = Math.hypot(u, v)
   // Thirteen blocks of tracery: central oculus, eight stone spokes and a
   // separate outer ring. Stone ribs remain real wall cells during repair.
   if (r <= 6.5) {
-    if (r < 1.6 || (r >= 3 && u && v && u !== v && u !== v + 1)) return 'window'
+    if (v && v < 6 && (r < 1.6 || (r >= 3 && u && u !== v && u !== v + 1))) return 'window'
     return 'stone'
   }
   if (u === 9 && [2, 12, 21].some(h => lancet(u - 9, y - h, h === 21 ? 4 : 7))) return 'window'
   if (y < 9) {
     const a = Math.abs(x - 45)
     if (a <= 3 && y <= 7 - Math.max(0, a - 1) * 2) {
-      if (y > 2) return 'window'
+      if (y > 2) return y === 5 && a === 2 ? 'stone' : 'window'
       return a === 3 || y === 2 ? 'frame' : 'stone'
     }
     if (a === 5 || (y >= 4 && a === 9 - y)) return 'frame'
@@ -109,4 +114,4 @@ function crown(lay, x, z, high) {
   for (let y = 61; y <= 62; y++) lay([block(0, y, 0)])
 }
 
-module.exports = { VERSION, nave, pillars, facade, towerWindow, vault, crown }
+module.exports = { VERSION, nave, gallery, pillars, facade, towerWindow, vault, crown }

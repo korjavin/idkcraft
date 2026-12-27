@@ -658,7 +658,7 @@ function buildScaledBlueprint(f, hall, cathedral = false) {
   const parts = (y) => {
     const k = storey(y)
     const [list, doors, kind] = k === 0 ? [partG, doorG, 'stone'] : [partU, doorU, 'planks']
-    return list.filter(([x, z]) => !cathedral || (x !== X(15) && !gothic.nave(x, z))).map(([x, z]) => ({ x, y, z, kind: doors.has(x + ',' + z) && y - floorAt[k] <= 1 ? 'air' : kind }))
+    return list.filter(([x, z]) => !cathedral || x === X(19)).map(([x, z]) => ({ x, y, z, kind: doors.has(x + ',' + z) && y - floorAt[k] <= 1 ? 'air' : kind }))
   }
 
   // Flights, pitch-1 steps per storey, alternating: along +x beside the NW tower
@@ -670,7 +670,14 @@ function buildScaledBlueprint(f, hall, cathedral = false) {
   // (first step faces its approach, as v3's stairGKind/stairUKind)
   const interior = []
   for (let z = bz0 + 1; z < bz1; z++) for (let x = bx0 + 1; x < bx1; x++) if (!inTowerS(x, z)) interior.push([x, z])
-  const slab = (y, well) => interior.filter(([x, z]) => !cathedral || y === A || !gothic.nave(x, z)).map(([x, z]) => ({ x, y, z, kind: well.has(x + ',' + z) ? 'air' : 'planks' }))
+  const slab = (y, well) => interior.filter(([x, z]) => !cathedral || y === A || gothic.gallery(x, y, z)).map(([x, z]) => {
+    // Step down to the sill and up to the lintel. The middle walkway
+    // doubles as the stone diameter instead of cutting through glass.
+    if (cathedral && z < 24 && x >= 40 && x <= 52 && y >= 10 && y <= 20) {
+      return { x, y: y + Math.sign(y - 15), z, kind: 'stone' }
+    }
+    return { x, y, z, kind: well.has(x + ',' + z) ? 'air' : 'planks' }
+  })
   const torches = (y, list) => list.map(([x, z]) => ({ x: X(x), y, z: X(z), kind: 'torch' }))
 
   for (let k = 0; k < n; k++) {
@@ -697,6 +704,8 @@ function buildScaledBlueprint(f, hall, cathedral = false) {
       })
       if (cathedral) {
         for (let y = top - 1; y > F; y--) band.push(...walls(y), ...parts(y))
+        if (top === 20) band.push({ x: 39, y: 21, z: 22, kind: 'stone' })
+        if (top === 10) band.push({ x: 46, y: 10, z: 22, kind: 'stone' })
         const trim = p => p.z === 20 && F > 0
         lay(band.sort((a, b) => Number(trim(b)) - Number(trim(a))))
       } else {
