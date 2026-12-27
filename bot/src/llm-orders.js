@@ -934,11 +934,11 @@ function candidateFeasible(bot, ctx, s, facts) {
   try {
     const current = facts || goal.goalFacts(bot, ctx)
     if (s.step === 'explore' && !ctx?.llmOrder) {
-      // Prep records selected work at most every ten seconds. A brief
-      // tool or storage break between cuts is not a request to scout.
+      // A no-target timeout can outlast the work log and send the crew
+      // scouting again immediately after each return to the prep site.
       const st = ctx?.castle
       if (st?.fleetProject && !st.parked && st.phase !== 'complete' &&
-          Date.now() - ctx.castlePrep?.workLogAt < 30000) return false
+          (st.phase === 'prep' || Date.now() - ctx.castlePrep?.workLogAt < 30000)) return false
       if (fundedFleetMenu(bot, ctx, current)) return false
     }
     const f = { ...current, pinned: s.step, pinCount: s.count || 0 }
