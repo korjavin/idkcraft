@@ -95,10 +95,14 @@ function coveredFleetReturn(bot, ctx) {
   }
   // Loaded natural cover below grade is evidence of a tunnel. A low hill,
   // leaves or a built roof is insufficient evidence to leave its work.
-  for (let dy = 2; dy <= CLIMB_HEADROOM; dy++) {
+  // Tall caves can have more than eight blocks of air below the roof.
+  // Stop the extended scan at the first solid or the planned grade.
+  for (let dy = 2; dy <= st.site.y - p.y; dy++) {
     const b = terrain.at(bot, terrain.shift(p, 0, dy))
     if (!b) return false
-    if (b.boundingBox === 'block' && NATURAL_SOLID.has(b.name)) return isCurrent(bot, st)
+    if (b.boundingBox !== 'block') continue
+    if (NATURAL_SOLID.has(b.name)) return isCurrent(bot, st)
+    return false
   }
   return false
 }

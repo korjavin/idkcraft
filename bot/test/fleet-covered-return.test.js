@@ -573,3 +573,24 @@ test('deep prep retreat north of the large footprint still seeks a surface exit'
   bot.entity.position.z = -95
   assert.equal(coveredFleetReturn(bot, ctx), false)
 })
+
+test('deep prep recognises a high natural ceiling below grade only when loaded', t => {
+  const { bot, ctx } = cave(t)
+  const { coveredFleetReturn } = require('../src/behaviours/gocastle')
+  bot.entity.position = new Vec3(0.5, 32, -1.5)
+  let roof = 42
+  let material = 'stone'
+  let unloaded
+  bot.blockAt = p => p.y === unloaded ? null : p.y >= roof
+    ? { name: material, boundingBox: 'block' }
+    : { name: 'cave_air', boundingBox: 'empty' }
+  assert.equal(coveredFleetReturn(bot, ctx), true)
+  unloaded = 41
+  assert.equal(coveredFleetReturn(bot, ctx), false)
+  unloaded = undefined
+  material = 'oak_planks'
+  assert.equal(coveredFleetReturn(bot, ctx), false)
+  material = 'stone'
+  roof = 65
+  assert.equal(coveredFleetReturn(bot, ctx), false)
+})
