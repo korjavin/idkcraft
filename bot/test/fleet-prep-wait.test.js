@@ -480,3 +480,16 @@ test('idle funded builder retries prep after 30 seconds of release', async t => 
   await goal.decide(bot, ctx)
   assert.equal(ctx.step, 'castle')
 })
+
+test('idle builder resumes newly clear work without a stone offer before the scout round', async t => {
+  const { bot, ctx, read } = fleet(t)
+  read.mock.mockImplementation(() => {
+    ctx.castleWord = { word: 'clear' }
+    return 'clear'
+  })
+  ctx.fleetPrepBound = { project: ctx.castle, releaseUntil: Date.now() + 240_000 }
+  ctx.step = 'rest'
+  require('../src/step').stepDone(ctx)
+  await goal.decide(bot, ctx)
+  assert.equal(ctx.step, 'castle')
+})
