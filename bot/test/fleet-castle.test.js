@@ -689,6 +689,17 @@ test('four fleet workers spread across independent prep heads and keep a viable 
   assert.equal(goalOf(last), approach, 'a different nearest head must not replace the live approach')
   assert.equal(last.ctx.castleCell.idx, activeIdx)
 
+  // A flee goal can end while the previous approach is still pinned.
+  last.bot.entity.position = from.clone()
+  last.ctx.fleetCreeper = { x: approach.x, z: approach.z, radius: 3, until: Date.now() + 30000 }
+  await last.ticker.tick()
+  assert.notEqual(last.ctx.castleCell.idx, activeIdx, 'choose another column after fleeing')
+  last.ctx.fleetCreeper.until = 0
+  last.ctx.castleCell = null
+  last.bot.entity.position = from.clone()
+  await last.ticker.tick()
+  assert.equal(last.ctx.castleCell.idx, activeIdx, 'expired danger restores normal ranking')
+
   last.ctx.castle.blocked[`${v}:${activeIdx}`] = { tries: 1, until: Date.now() + 30000 }
   last.bot.entity.position = from.clone()
   await last.ticker.tick()

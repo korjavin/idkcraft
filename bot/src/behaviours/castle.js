@@ -1473,9 +1473,14 @@ function fleetPrepChoice(bot, ctx, st, list, now, measure = readUntimed) {
   const distance = c => pos ? (c.x + 0.5 - pos.x) ** 2 + (c.y - pos.y) ** 2 + (c.z + 0.5 - pos.z) ** 2 : 0
   // Retry unreachable trunks after fresh logs and grading, before fills.
   // Keep the head of each column mandatory even when its retry is deferred.
-  const rank = c => c.prep === 'log'
+  // A goal inside the flee radius shrinks the route guard to admit it.
+  // Prefer other heads until the guard expires, without retiring any work.
+  const threat = ctx.fleetCreeper?.until > now && ctx.fleetCreeper
+  const exposed = c => threat && (c.x + 0.5 - threat.x) ** 2 + (c.z + 0.5 - threat.z) ** 2 <= threat.radius ** 2
+  const priority = c => c.prep === 'log'
     ? (st.blocked?.[bkey(st, c.idx)]?.why === 'unreachable' ? 2 : 0)
     : c.prep === 'fill' ? 3 : 1
+  const rank = c => priority(c) + (exposed(c) ? 4 : 0)
   const access = accessRecord.snapshot(bot, st)
   const job = access.jobs.find(j => j.owner === bot.username)
   const reserved = access.reserved
@@ -1524,7 +1529,7 @@ function fleetPrepChoice(bot, ctx, st, list, now, measure = readUntimed) {
   const pinned = ctx.fleetCastleWalk?.cap
   const keep = pinned?.project === st && pinned.gen === stepGen(ctx) ? pinned.cell.idx : ctx.castleCell?.idx
   const index = candidates.findIndex(c => c.idx === keep)
-  if (index > 0) candidates.unshift(...candidates.splice(index, 1))
+  if (index > 0 && (pinned?.cell.idx === keep || !exposed(candidates[index]) || exposed(candidates[0]))) candidates.unshift(...candidates.splice(index, 1))
   const member = fleetCastle.memberIndex(bot)
   const eligible = []
   let waiting = null
