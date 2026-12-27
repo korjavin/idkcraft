@@ -50,13 +50,25 @@ function noteQuarry(bot, ctx, now = Date.now()) {
   if (from && world) quarry.set(ctx, { bot, from, world, project: ctx.castle, until: now + RETURN_MS })
 }
 
+function sandstone(b) { return b?.name === 'sandstone' && b.boundingBox === 'block' }
+
 function quarryFloor(bot, p) {
   const b = at(bot, shift(p, 0, -1))
   if (!Number.isSafeInteger(b?.stateId) || b.boundingBox !== 'block') return null
   // Gravel is footing only. Recheck the fixed cube beneath it on each route validation.
   if (b.name === 'gravel') return solid(at(bot, shift(p, 0, -2))) ? b.stateId : null
+  // Desert cave exits can cross several layers of sand over sandstone.
+  // Verify the whole stack on every walk check, without granting dig rights.
+  if (b.name === 'sand') {
+    for (let depth = 2; depth <= 9; depth++) {
+      const below = at(bot, shift(p, 0, -depth))
+      if (below?.name === 'sand' && below.boundingBox === 'block') continue
+      return solid(below) || sandstone(below) ? b.stateId : null
+    }
+    return null
+  }
   // Ore is safe footing only. Keep it out of the restorable CUBES set.
-  return solid(b) || b.name.endsWith('_ore') || b.name === 'grass_block' || castle.isStone(b.name) || b.name.endsWith('_planks') ? b.stateId : null
+  return solid(b) || sandstone(b) || b.name.endsWith('_ore') || b.name === 'grass_block' || castle.isStone(b.name) || b.name.endsWith('_planks') ? b.stateId : null
 }
 
 function stepBetween(a, b) {

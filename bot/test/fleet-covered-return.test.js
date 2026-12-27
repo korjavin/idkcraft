@@ -633,3 +633,20 @@ test('a sealed climb releases its goal if the landing is obstructed', async t =>
   assert.equal(targets.at(-1).canDig, false)
   assert.equal(targets.at(-1).strict, true)
 })
+
+test('prep pillar can land beside a wall with a clear sideways sandstone exit', t => {
+  const { bot, ctx } = cave(t, false)
+  const read = bot.blockAt
+  bot.blockAt = p => {
+    if (p.z !== -1 || ![0, 1].includes(p.x) || p.y < 46) return read(p)
+    const air = p.y > 46
+    return { position: p, name: air ? 'air' : 'sandstone', stateId: air ? 0 : 1, boundingBox: air ? 'empty' : 'block' }
+  }
+  const leg = { deadline: 120000, project: ctx.castle }
+  bot.players.peer = { entity: { position: new Vec3(1.5, 47, -0.5) } }
+  assert.equal(walkToSurface(bot, ctx, leg, 0), 'blocked')
+  delete bot.players.peer
+  assert.equal(walkToSurface(bot, ctx, leg, 1), 'walking')
+  assert.deepEqual(['x', 'y', 'z'].map(k => bot.pathfinder.goal[k]), [0, 47, -1])
+  assert.equal(bot.pathfinder.movements.canDig, false)
+})
