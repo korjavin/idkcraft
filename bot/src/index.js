@@ -830,9 +830,10 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
       // 5.8 hp, kept working, re-engaged at 3.3); only an adjacent mob is fought.
       const tooWeak = typeof state.bot_health === 'number' && state.bot_health < 6
       const standFight = tooWeak && state.hostile_reachable !== false && state.hostile_distance <= 2 && countItems(bot, (n) => n.endsWith('_sword')) > 0
-      const underFire = !ctx.inShelter && !ctx.lead && (!ctx.bring || shaftHeld) && !target &&
-        typeof state.hostile_distance === 'number' && state.hostile_distance <= 8 &&
+      const shooter = retreatMod.freshShooter(bot, ctx, state)
+      const closeFire = typeof state.hostile_distance === 'number' && state.hostile_distance <= 8 &&
         ((tooWeak && !standFight) || (hurtFresh && (state.hostile_reachable === false || (outmatched && !cornered))))
+      const underFire = !ctx.inShelter && !ctx.lead && (!ctx.bring || shaftHeld) && !target && (shooter !== null || closeFire)
       if (ctx.work && standFight && !target && !ctx.inShelter && typeof state.hostile_distance === 'number' && state.hostile_distance <= 8 && decision.action !== 'fight') {
         decision = { action: 'fight', sprint: false, source: 'guard' }
       }
@@ -1570,7 +1571,8 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
     let retreatHeld = false
     try { retreatHeld = !ctx.inShelter && retreatMod.retreatLatched(ctx) && !retreatMod.retreatClear(bot, state) } catch (_) { retreatHeld = false }
     if ((decision.source === 'fsm-noplayer' && !ctx.inShelter && isHard(state) === 'low-health-hostile') || underFire || retreatHeld) {
-      const retreatState = cluster ? { ...state, distance_to_player: null,
+      const shooter = underFire && !cluster ? retreatMod.freshShooter(bot, ctx, state) : null
+      const retreatState = shooter !== null ? { ...state, hostile_distance: shooter, hostile_reachable: false, escapeShooter: true } : cluster ? { ...state, distance_to_player: null,
         hostile_distance: state.hostile_distance ?? state._snap?.dist,
         hostile_reachable: !!state.hostile && state.hostile_reachable,
       } : state

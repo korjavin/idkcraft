@@ -747,6 +747,24 @@ describe('taking-fire retreat (0ay)', () => {
     return bot
   }
 
+  it('keeps V2 escaping fresh skeleton fire just outside melee pursuit range', async (t) => {
+    const old = process.env.BOT_BODY
+    t.after(() => {
+      if (old === undefined) delete process.env.BOT_BODY
+      else process.env.BOT_BODY = old
+    })
+    process.env.BOT_BODY = 'baritone'
+    const bot = fireBot(20)
+    bot.entities[1] = { ...zombie(1, 9, 64, 0.5), name: 'skeleton' }
+    const ticker = createTicker({ bot, brain: hybridBrain(idleRemote()), tickMs: 10, idleTickMs: 10, autonomous: true })
+    ticker.work()
+    assert.notEqual((await ticker.tick()).decision.source, 'ranged')
+    bot.health = 5
+    const { decision } = await ticker.tick()
+    assert.equal(decision.source, 'ranged')
+    assert.ok(['digin', 'retreat'].includes(decision.action))
+  })
+
   it('hurt + unreachable-close + nobody: retreats, never stands', async () => {
     const bot = fireBot(20)
     const ticker = createTicker({ bot, brain: hybridBrain(idleRemote()), tickMs: 10, idleTickMs: 10, autonomous: true })

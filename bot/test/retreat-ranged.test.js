@@ -266,3 +266,14 @@ test('stale damage and v1 keep the original menu', async t => {
   const pick = await chooseRetreat(null, bot, { lastHurtAt: 9900 }, buildState(bot), 10000)
   assert.equal(pick.action, 'pillar')
 })
+
+test('V2 holds finished cover against an archer at 8.5 until the hold expires', t => {
+  const { bot, ctx } = field(t, () => 'dirt')
+  bot.entities[1].position = bot.entity.position.offset(8.5, 0, 0)
+  ctx.retreatDig = { doneAt: Date.now() }
+  digin(bot, ctx)
+  assert.equal(ctx.stepStatus, 'running')
+  ctx.retreatDig.doneAt -= 31000
+  digin(bot, ctx)
+  assert.equal(ctx.retreatDig, null)
+})
