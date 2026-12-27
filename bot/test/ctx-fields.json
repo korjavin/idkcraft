@@ -1418,6 +1418,13 @@
     ],
     "owner": "src/behaviours/castle.js"
   },
+  "fleetPrepBound": {
+    "writers": [
+      "src/behaviours/castle.js",
+      "src/goal.js"
+    ],
+    "owner": "src/goal.js"
+  },
   "followIssuedAt": {
     "writers": [
       "src/behaviours/follow.js"
