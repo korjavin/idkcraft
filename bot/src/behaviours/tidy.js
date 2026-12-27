@@ -58,8 +58,9 @@ function deferTowerWalk(bot, ctx, e) {
   // tunnels below its apron or a full chunk down outside the walls.
   // Only collect those from an existing stance.
   const c = ctx.castle
-  // Even shallow litter below grade can route a prep worker into a cave.
-  const prepTunnel = c?.fleetProject && c.phase === 'prep' && !c.parked && e.y < c.site?.y && !orderOwnsStep(ctx, 'tidy')
+  // During prep reclaim from the current stance. A short castle backoff
+  // otherwise sends workers across the site to old scaffolds.
+  const prepWalk = c?.fleetProject && c.phase === 'prep' && !c.parked && !orderOwnsStep(ctx, 'tidy')
   const deep = e.y < c?.site?.y - REACH && !orderOwnsStep(ctx, 'tidy') &&
     (towerCleanup(ctx) || (c.fleetProject && c.phase === 'complete' &&
       !castle.isLighthouse(c.blueprintVersion) && (e.y <= c.site.y - 16 ||
@@ -71,7 +72,7 @@ function deferTowerWalk(bot, ctx, e) {
   // A no-edit route cannot scaffold up a failed high column. Keep
   // the receipt for a higher approach or an explicit cleanup order.
   const high = e.retryHighAt > Date.now() && highAutonomousWalk(bot, ctx, e)
-  if (!prepTunnel && !deep && !below && !high && e.reason !== 'lighthouse-access' && !castle.anyCastle(ctx, c =>
+  if (!prepWalk && !deep && !below && !high && e.reason !== 'lighthouse-access' && !castle.anyCastle(ctx, c =>
     c.fleetProject && c.phase === 'complete' && castle.isLighthouse(c.blueprintVersion) &&
     e.y >= c.site.y + 2 && castle.apronOf(c, e))) return false
   const p = new Vec3(e.x, e.y, e.z)

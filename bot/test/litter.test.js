@@ -475,3 +475,18 @@ test('fleet prep does not undo a surface return for deep litter (etg4)', t => {
   bot.entity.position = new Vec3(159.5, 28, 59.5)
   assert.equal(feasible(), true)
 })
+
+test('fleet prep defers remote scaffold walks but keeps reachable cleanup (ib3n)', t => {
+  const { bot, ctx, e, blocks, k } = ledge(t, 205.5, 32.5)
+  ctx.castle = { site: { x: 143, y: 64, z: -13 }, phase: 'prep', fleetProject: 200003 }
+  Object.assign(e, { x: 238, y: 92, z: 78, reason: 'recover' })
+  blocks.set(k(e), e.name)
+  bot.entity.position = new Vec3(205.5, 64, 32.5)
+  const available = () => tidy.tidyFeasible({ time: 'day' }, bot, ctx)
+  assert.equal(available(), false)
+  ctx.castle.parked = true
+  assert.equal(available(), true)
+  ctx.castle.parked = false
+  bot.entity.position = new Vec3(237.5, 92, 78.5)
+  assert.equal(available(), true)
+})
