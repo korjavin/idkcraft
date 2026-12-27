@@ -623,6 +623,12 @@ function readGoalOptions(bot, ctx, kind, logSkip) {
     })
   }
 
+  // The castle watchdog ranks this menu independently of genericOptions.
+  // Tidy can dismantle the pillars a covered worker needs to get back out.
+  if (kind === 'castle' && ctx?.step === 'castle' && ctx.stepStatus === 'running' &&
+      ctx.castle?.fleetProject && ctx.castle.phase === 'prep' && out.some(o => o.id === 'castle')) {
+    return out.filter(o => !['tidy', 'explore', 'explore-far'].includes(o.id))
+  }
   return out
 }
 

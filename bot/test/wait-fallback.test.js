@@ -250,3 +250,14 @@ it('a runnable fleet prep route keeps recovery on site until castle is unavailab
   const [blocked] = await run(body(), project(), null)
   assert.match(blocked, /options=\[.*\btidy\b/)
 })
+
+it('castle watchdog cannot send an active fleet grader to dismantle escape pillars', t => {
+  const { goalOptions } = require('../src/goal-options')
+  for (const name of ['castle', 'tidy', 'explore']) t.mock.method(goal.MENU[name], 'feasible', () => true)
+  const ctx = { ...ctxOf({}), castle: { phase: 'prep', fleetProject: true, site: { x: 0, y: 64, z: 0 } } }
+  const ids = () => goalOptions(body(), ctx, 'castle').map(o => o.id)
+  assert.ok(ids().includes('castle'))
+  assert.deepEqual(ids().filter(id => ['tidy', 'explore', 'explore-far'].includes(id)), [])
+  goal.MENU.castle.feasible.mock.mockImplementation(() => false)
+  assert.ok(ids().includes('tidy'))
+})
