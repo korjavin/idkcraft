@@ -460,3 +460,14 @@ test('covered return recentres on the supporting edge without stepping across ai
   assert.equal(bot.pathfinder.movements.canDig, false)
   assert.equal(walkToSurface(bot, ctx, leg, leg.walkUntil), 'blocked')
 })
+
+test('covered prep worker can leave an iron ore floor without mining it', async t => {
+  const { bot, ctx, ticker, targets } = cave(t)
+  const blockAt = bot.blockAt
+  bot.blockAt = p => p.equals(new Vec3(0, 48, -2))
+    ? { position: p, name: 'iron_ore', stateId: 15, boundingBox: 'block' }
+    : blockAt(p)
+  await surfaceWaypoint(bot, ctx, ticker, 1)
+  assert.equal(targets[0].canDig, false)
+  assert.equal(targets[0].place, false)
+})
