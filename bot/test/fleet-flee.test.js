@@ -329,13 +329,13 @@ test('prep above a hidden shelf yields only the outer band after three retreats'
   assert.ok(fleeReflex(bot, ctx))
 })
 
-test('grading above a roofed creeper four below does not bounce at the inner guard', t => {
+for (const depth of [3, 4]) test('grading above a roofed creeper at depth ' + depth + ' does not bounce at the inner guard', t => {
   const { bot, ctx, threat } = course(t)
   ctx.castle.phase = 'prep'
   ctx.step = 'castle'
   const p = bot.entity.position
-  threat.position = p.offset(3, -4, 0)
-  const roof = threat.position.floored().offset(0, 2, 0)
+  threat.position = p.offset(3, -depth, 0)
+  const roof = threat.position.floored().offset(0, depth - 1, 0)
   const read = bot.blockAt
   const solid = q => ({ name: 'stone', position: q, boundingBox: 'block', shapes: [[0, 0, 0, 1, 1, 1]] })
   bot.blockAt = q => q.equals(roof) || q.equals(p.floored().offset(0, -1, 0)) ? solid(q) : read(q)
