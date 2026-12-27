@@ -3792,3 +3792,22 @@ test('fleet prep approaches distant fill at a supported height above caves', asy
   assert.equal(cmd, `#goto ${wall.x + 2} ${wall.y} ${wall.z}`)
   assert.equal(goalToBaritone(goal, from, () => null), `#near ${wall.x} ${wall.y - 1} ${wall.z} 3`)
 })
+
+test('held prep lays reachable stone before crossing the deck for a preferred slot', async t => {
+  const { c, st, stones, put, pos, tick } = heldGroundCourse(t, Math.PI, names.length)
+  c.activate()
+  const { bot } = c
+  bot.entity.onGround = true
+  const origin = pos(13, 0, 11)
+  bot.entity.position = origin.offset(0.5, 0, 0.5)
+  bot.players[names[1]] = { entity: { position: bot.entity.position.offset(9, 0, 0) } }
+  const { index, size } = fleet.placementSlot(bot)
+  const preferred = p => (p.x - st.site.x + p.z - st.site.z) % size === index
+  const distance = p => Math.hypot(p.x - origin.x, p.z - origin.z)
+  const near = stones.find(p => !preferred(p) && distance(p) >= 1 && distance(p) <= 3)
+  const far = stones.find(p => preferred(p) && distance(p) > 9 && distance(p) < 14)
+  assert.ok(near && far)
+  for (const p of stones) if (p !== near && p !== far) put(p, 'chest')
+  await tick()
+  assert.deepEqual(bot.placed.map(key), [key(near)])
+})
