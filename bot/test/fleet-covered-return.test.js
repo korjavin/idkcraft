@@ -594,3 +594,42 @@ test('deep prep recognises a high natural ceiling below grade only when loaded',
   roof = 65
   assert.equal(coveredFleetReturn(bot, ctx), false)
 })
+
+test('large fleet grading can climb to a verified surface when a sealed cave has no walkable exit', async t => {
+  const { bot, ctx, ticker, targets } = cave(t, false, {
+    site: { x: -40, y: 64, z: -40 }, rot: 1, blueprintVersion: 200003
+  })
+  await ticker.tick()
+  assert.equal(ctx.stepStatus, 'running')
+  const target = targets.at(-1)
+  assert.equal(target.canDig, true)
+  assert.equal(target.point[1], 64)
+  await ticker.tick()
+  assert.equal(targets.length, 1)
+  bot.entity.position = new Vec3(...target.point).offset(0.5, 0, 0.5)
+  await ticker.tick()
+  assert.equal(ctx.stepStatus, 'done')
+  assert.equal(bot.pathfinder.goal, null)
+  assert.equal(ctx.gosite, null)
+})
+
+test('a sealed climb releases its goal if the landing is obstructed', async t => {
+  const { bot, ctx, ticker, targets, openRoute } = cave(t, false, {
+    site: { x: -40, y: 64, z: -40 }, rot: 1, blueprintVersion: 200003
+  })
+  await ticker.tick()
+  const [x, y, z] = targets.at(-1).point
+  const read = bot.blockAt
+  bot.blockAt = p => p.x === x && p.y === y && p.z === z ? { name: 'chest', boundingBox: 'block' } : read(p)
+  await ticker.tick()
+  assert.equal(ctx.stepStatus, 'failed:castle-surface-route')
+  assert.equal(bot.pathfinder.goal, null)
+  assert.ok(!ctx.gosite.climbing)
+  // Idle has no live goal. Verify the lease on the next actual route.
+  bot.blockAt = read
+  openRoute()
+  ctx.gosite.surface.retryAt = Date.now() - 1
+  await surfaceWaypoint(bot, ctx, ticker, 1)
+  assert.equal(targets.at(-1).canDig, false)
+  assert.equal(targets.at(-1).strict, true)
+})

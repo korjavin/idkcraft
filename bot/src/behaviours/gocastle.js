@@ -5,6 +5,7 @@
 const Vec3 = require('vec3')
 const { goals } = require('mineflayer-pathfinder')
 const { entrance, nearSite, coveredRepair, releaseRepairGoal } = require('./castle')
+const blueprint = require('../castle')
 const body = require('../body')
 const worker = require('../worker')
 const { stepDone, stepFailed } = require('../step')
@@ -108,6 +109,13 @@ function coveredFleetReturn(bot, ctx) {
 }
 
 function suspendSurface(bot, ctx) {
+  const od = ctx.gosite
+  if (od?.surface?.ascent) {
+    if (bot.pathfinder?.goal === od.surface.ascent) bot.pathfinder.setGoal(null)
+    delete od.surface.ascent
+    delete od.climbing
+    body.claimBody(bot, ctx, ctx.body?.owner || 'work', { walk: true })
+  }
   if (ctx.lastGoalKey === SURFACE_WALK_KEY) terrain.clearWalk(bot, ctx)
 }
 
@@ -116,11 +124,58 @@ function surfaceCooling(bot, ctx, now = Date.now()) {
   return !!surface && surface.project === ctx.castle && now < surface.retryAt && terrain.same(terrain.feet(bot), surface.at)
 }
 
+// A sealed cave has no walking route, however often the same search runs.
+// Borrow the ordinary castle climb lease only for a dry landing in the
+// active grading area. Never aim at an underground XZ match or a moat.
+function landing(bot, st, p) {
+  if (!blueprint.inFootprint(st, p) || !terrain.stance(bot, p) ||
+      blueprint.absPlan(st.site, st.rot, st.blueprintVersion).at.get(`${p.x},${p.y - 1},${p.z}`)?.kind === 'dig' ||
+      !NATURAL_SOLID.has(terrain.at(bot, terrain.shift(p, 0, -1))?.name)) return false
+  for (let dy = 0; dy < CLIMB_HEADROOM; dy++) {
+    const cell = terrain.shift(p, 0, dy)
+    if (!terrain.air(terrain.at(bot, cell)) || (dy < 2 && terrain.routeOccupied(bot, cell))) return false
+  }
+  return true
+}
+
+function beginAscent(bot, ctx, od, now) {
+  const st = ctx.castle, q = od.surface, from = terrain.feet(bot)
+  if (process.env.BOT_BODY !== 'baritone' || !st.fleetProject || st.phase !== 'prep' ||
+      blueprint.isLighthouse(st.blueprintVersion) || blueprint.scaleOf(st.blueprintVersion) <= 2 || q.surfaceCause !== 'search-exhausted' ||
+      !from || !bot.entity.onGround || from.y > st.site.y - CLIMB_HEADROOM || now >= q.deadline) return false
+  const above = { ...from, y: st.site.y }
+  if (!blueprint.inFootprint(st, above)) return false
+  for (let r = 0; r <= 6; r++) {
+    for (let dx = -r; dx <= r; dx++) for (let dz = -r; dz <= r; dz++) {
+      if (Math.max(Math.abs(dx), Math.abs(dz)) !== r) continue
+      const p = terrain.shift(above, dx, 0, dz)
+      if (!landing(bot, st, p)) continue
+      od.climbing = true
+      body.claimBody(bot, ctx, ctx.body?.owner || 'work')
+      q.ascent = new goals.GoalBlock(p.x, p.y, p.z)
+      issueGoal(bot, ctx, q.ascent, 'castle-grade-ascent', false)
+      console.log(`fleet castle sealed climb from=${terrain.key(from)} landing=${terrain.key(p)}`)
+      return true
+    }
+  }
+  return false
+}
+
 function surfaceReturn(bot, ctx, od, walkToSurface) {
   const now = Date.now()
   if (!od.surface?.deadline) od.surface = { project: ctx.castle, walkKey: SURFACE_WALK_KEY, deadline: now + SURFACE_LEG_MS }
   if (!ctx.castle.fleetProject) releaseRepairGoal(ctx)
-  const result = walkToSurface(bot, ctx, od.surface, now)
+  const q = od.surface
+  let result
+  if (q.ascent) {
+    const p = terrain.feet(bot)
+    if (p && bot.entity.onGround && terrain.same(p, q.ascent) && landing(bot, ctx.castle, p)) result = 'arrived'
+    else if (now < q.deadline && bot.pathfinder.goal === q.ascent && landing(bot, ctx.castle, q.ascent)) return
+    else { q.surfaceCause = 'climb-stopped'; result = 'blocked' }
+  } else {
+    result = walkToSurface(bot, ctx, q, now)
+    if (result === 'blocked' && beginAscent(bot, ctx, od, now)) return
+  }
   if (result === 'walking') return
   suspendSurface(bot, ctx)
   if (result === 'arrived') {
