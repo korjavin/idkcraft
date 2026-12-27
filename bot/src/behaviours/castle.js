@@ -1686,9 +1686,17 @@ function fleetPrepChoice(bot, ctx, st, list, now, measure = readUntimed) {
       // Rotate the local checks. An optional tail cannot block the phase
       // while a large set of candidates is still being inspected.
       const start = optional.idx === keep ? 0 : (ctx.castlePrep.optionalFillCursor ?? member)
+      // When the alternative is a distant log, probe surface gaps first.
+      // Rotate within each group and keep the original cursor indices.
+      const indices = optionals.map((_, i) => (start + i) % optionals.length)
+      if (gradeFirst) {
+        const surface = i => optionals[i].prep === 'fill' && optionals[i].y === st.site.y - 1
+        indices.sort((a, b) => Number(surface(b)) - Number(surface(a)))
+      }
       let remaining = 4
-      for (let i = 0; i < optionals.length && remaining > 0; i++) {
-        const index = (start + i) % optionals.length, cell = optionals[index]
+      for (const index of indices) {
+        if (!remaining) break
+        const cell = optionals[index]
         ctx.castlePrep.optionalFillCursor = (index + 1) % optionals.length
         if (cell.prep !== 'fill' || cell.optionalFillRetryAt > now) continue
         remaining--
