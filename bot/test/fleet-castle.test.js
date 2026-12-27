@@ -3540,3 +3540,26 @@ test('explicit lighthouse tidy after handback verifies the surviving tower and p
   c.say('lighthouse tidy')
   assert.equal(c.ctx.castle.fleetId, home.fleetId)
 })
+
+test('fleet prep yields a fill with alternating trap exits and retries it safely', async t => {
+  const { c, pos, put, tick } = prepWorld(t)
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  const wall = pos(11, 7)
+  const footing = wall.offset(0, -1, 0)
+  put(footing, 'air')
+  c.say('build castle')
+  c.bot.entity.position = wall.offset(1.5, 0, 0.5)
+  let exits = 0
+  const trap = t.mock.method(require('../src/enclosed'), 'trapsSelf', (bot, cell) => cell.prep === 'fill' ? wall.offset(++exits % 2 ? 1 : -1, 0, 0) : null)
+  for (let i = 0; i < 8; i++) {
+    await tick()
+    t.mock.timers.tick(1000)
+  }
+  assert.equal(exits, 2)
+  assert.equal(c.bot.blockAt(footing).name, 'air')
+  assert.equal(c.ctx.castle.phase, 'prep')
+  trap.mock.restore()
+  t.mock.timers.tick(16000)
+  for (let i = 0; i < 10 && c.ctx.castle.phase === 'prep'; i++) await tick()
+  assert.equal(c.bot.blockAt(footing).name, 'cobblestone')
+})
