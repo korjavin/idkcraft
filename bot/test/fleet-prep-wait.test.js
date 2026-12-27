@@ -447,3 +447,20 @@ test('a picked probe row starts through its executor after a fresh probe; a stal
   assert.equal(ctx.castlePrepRequest?.id, 'wall-access', 'a stale pick falls back to the first feasible row')
   assert.equal(ctx.stallPreempt.started, 'wall-access')
 })
+
+test('a blocked drop can bank a full pack while other prep is still clear', async t => {
+  const { bot, ctx, setWord } = fleet(t)
+  setWord('clear')
+  bot.inventory.emptySlotCount = () => 0
+  ctx.castle.blocked = {}
+  ctx.body.owner = 'work'
+  const route = t.mock.method(require('../src/behaviours/stockpile'), 'capacityBankRoute', () => ({ site: true }))
+  assert.equal((await goal.decide(bot, ctx)).action, 'castle')
+  castle.blockCell(ctx, ctx.castle, { idx: 1, x: 1, y: 64, z: 1, kind: 'air' }, 'no-slot-iron_bars', Date.now())
+  ctx.digInFlight = true
+  assert.equal((await goal.decide(bot, ctx)).action, 'castle')
+  assert.equal(route.mock.callCount(), 0)
+  ctx.digInFlight = false
+  assert.equal((await goal.decide(bot, ctx)).action, 'stockpile')
+  assert.equal(ctx.capacityBank.hold.project, ctx.castle)
+})

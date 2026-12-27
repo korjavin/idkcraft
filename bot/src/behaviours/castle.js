@@ -435,6 +435,9 @@ function blockCell(ctx, st, c, why, now) {
   e.ever = (e.ever | 0) + 1 // lifetime strikes: requeue resets tries, never this
   e.until = now + backoffMs(e.tries)
   e.why = String(why)
+  if (st.fleetProject && st.phase === 'prep' && e.why.startsWith('no-slot-')) {
+    ctx.prepDropBlocked = { project: st, until: e.until }
+  }
   // Consecutive-protected streak (idkcraft-v0vy): only unbroken protected
   // evidence retires fast — a transient fail in between resets the streak.
   if (why === 'protected') e.prot = (e.prot | 0) + 1
