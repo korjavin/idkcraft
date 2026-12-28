@@ -4131,3 +4131,24 @@ test('a worker at the edge of a frame row lays reachable logs before walking to 
   await new Promise(resolve => setImmediate(resolve))
   assert.equal(bot.placed.length, 2)
 })
+
+test('a gallery worker changes viewpoint when the block centre sees the face but its real eye cannot', async t => {
+  const { c, pos, put, tick } = heldGroundCourse(t)
+  const { bot, ctx } = c
+  const root = pos(21, 3, 18)
+  for (let dy = -3; dy <= 0; dy++) put(root.offset(0, dy, 0), 'andesite')
+  bot.inventory.items = () => [{ name: 'spruce_planks', count: 18 }]
+  bot.entity.position = pos(25, 0, 19).offset(0.94, 0, 0.7)
+  bot.entity.onGround = true
+  const start = bot.entity.position.floored()
+  const stance = require('../src/fleet-stone-stance')
+  const face = new Vec3(1, 0, 0)
+  assert.ok(stance.seesFace(bot, start.offset(0.5, 0, 0.5), root, face))
+  assert.ok(!stance.seesFace(bot, bot.entity.position, root, face))
+  await tick()
+  const goal = ctx.fleetCastleWalk?.goal
+  assert.ok(goal && !start.equals(goal))
+  bot.entity.position = new Vec3(goal.x + 0.5, goal.y, goal.z + 0.5)
+  await tick()
+  assert.deepEqual(bot.placed.map(key), [key(root.plus(face))])
+})

@@ -2400,7 +2400,11 @@ function chooseDeckStand(bot, ctx, st, prepColumns, reserved, plankSpace, now, a
   const area = stoneStance.connected(bot, cache.deckWalk, pos, safe, st.site, blueprint.siteDimensions(st.rot, st.blueprintVersion), cache.departure)
   for (const local of workable) {
     const c = local.cell
-    const stand = stoneStance.nearest(bot, area, pos, c, p => (!local.standAllowed || local.standAllowed(p)) && standOk(c, p), (b, p) => seesIndependent(b, p, local), prefer)
+    // The real eye already failed the direct click above. A walk to
+    // this same voxel can complete without changing the view.
+    const stand = stoneStance.nearest(bot, area, pos, c,
+      p => !p.equals(feet) && (!local.standAllowed || local.standAllowed(p)) && standOk(c, p),
+      (b, p) => seesIndependent(b, p, local), prefer)
     if (!stand || !sidePlankReady(bot, st, c, local.side, at)) continue
     if (stoneStance.routeClear(bot, area, pos, stand, safe)) return { ...local, stand }
     cache.deckWalk = null
