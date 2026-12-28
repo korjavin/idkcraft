@@ -788,3 +788,19 @@ it('retries dirt in a Gothic plank slot from the adjacent deck, never the block 
     assert.deepEqual([x, y, z], deck === 'air' ? [198, 89, 35] : [197, 90, 35])
   }
 })
+
+it('pauses a fleet wall without a strike when crossing reverses the trap exit', t => {
+  const st = own({ fleetProject: true, phase: 'body', blueprintVersion: 200006 })
+  const bot = worldBot(new Map(), new Vec3(165.5, 90, 51.5))
+  const ctx = { castle: st, castleGoalIdx: 123 }
+  const cell = { x: 164, y: 90, z: 51, idx: 123, kind: 'stone' }
+  const exits = [new Vec3(164, 91, 52), new Vec3(165, 90, 51)]
+  t.mock.method(require('../src/enclosed'), 'trapsSelf', () => exits.shift())
+  const now = Date.now()
+  castle.placeCell(bot, ctx, st, cell, { name: 'cobblestone' }, now)
+  assert.equal(bot.pathfinder.goal.z, 52)
+  bot.entity.position = new Vec3(164.5, 91, 52.5)
+  castle.placeCell(bot, ctx, st, { ...cell }, { name: 'cobblestone' }, now + 1000)
+  assert.deepEqual(st.blocked['200006:123'], { why: 'traps-self', until: now + 16000, tries: 0 })
+  assert.equal(ctx.castleGoalIdx, -1)
+})

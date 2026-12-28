@@ -5801,15 +5801,16 @@ function deferTrap(bot, ctx, st, c, now) {
   const exit = c.kind !== 'door' && enclosed.trapsSelf(bot, c)
   if (!exit) return false
   console.log(`castle defer cell=${c.x},${c.y},${c.z} traps-self exit=${exit.x != null ? `${exit.x},${exit.y},${exit.z}` : 'none'}`)
-  // Crossing the gap can just reverse the suggested exit. Leave the fill
+  // Crossing the gap can just reverse the suggested exit. Leave the cell
   // outstanding while the worker tackles another cell, without a strike.
-  if (st.fleetProject && c.prep === 'fill') {
-    if (c.trapUntil > now) {
-      delete c.trapUntil
+  if (st.fleetProject) {
+    const last = ctx.castleTrapExit
+    if (last?.site === st && last.idx === c.idx && last.until > now) {
+      ctx.castleTrapExit = null
       pauseCell(ctx, st, c, now, 'traps-self')
       return true
     }
-    c.trapUntil = now + OCC_WAIT_MS
+    ctx.castleTrapExit = { site: st, idx: c.idx, until: now + OCC_WAIT_MS }
   }
   // Owned as the castle goal so approach() does not read it as borrowed and walk back in.
   if (exit.x != null && bot.pathfinder) bot.pathfinder.setGoal(ctx.castleGoal = new goals.GoalBlock(exit.x, exit.y, exit.z))
