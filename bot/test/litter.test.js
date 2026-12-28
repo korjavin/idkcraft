@@ -518,3 +518,13 @@ test('etg4: body backoff does not send builders down a shaft or up an old tower'
     assert.equal(feasible(), true)
   }
 })
+
+test('etg4: masonry backoff cannot chain short descents away from the build', t => {
+  const { bot, ctx, e, blocks, k } = ledge(t, 151.5, 58.5)
+  ctx.castle = { site: { x: 143, y: 64, z: -13 }, phase: 'body', fleetProject: 23, blueprintVersion: 200006 }
+  bot.entity.position = new Vec3(93.5, 59, 71.5)
+  Object.assign(e, { x: 62, y: 65, z: 55, reason: 'pillar_up' })
+  blocks.set(k(e), e.name)
+  assert.equal(tidy.tidyFeasible({ time: 'day' }, bot, ctx), false)
+  assert.equal(ctx.litter[0], e)
+})
