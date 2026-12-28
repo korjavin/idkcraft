@@ -4378,9 +4378,10 @@ async function decide(bot, ctx, timing) {
   }
   // Give alternatives 30 seconds. Clear work can also be a cut or an
   // access job with no stone offer. Recheck it while resting.
-  if (!stallHeld && prev === 'rest' && facts.castle === 'clear' &&
+  const prepResume = !stallHeld && prev === 'rest' && facts.castle === 'clear' &&
       prepWaitReleased(ctx) && ctx.fleetPrepBound.releaseUntil - Date.now() <= PREP_RELEASE_MS - 30_000 &&
-      fleetPrepWaiting(bot, ctx, true)) ctx.fleetPrepBound = null
+      fleetPrepWaiting(bot, ctx, true)
+  if (prepResume) ctx.fleetPrepBound = null
   const prepWaiting = !stallHeld && fleetPrepWaiting(bot, ctx) && !prepWaitReleased(ctx)
   // The ordinary stone leg checks the bank first. A failed quarry entrance
   // can be bypassed only by the same verified prep-supply approach scout.
@@ -4601,7 +4602,7 @@ async function decide(bot, ctx, timing) {
     try { factsForce = textForce(prev, facts, bot, ctx, status, text) } catch (_) { factsForce = ctx.goalText !== text }
   }
   if (!prev || finished || fleetMenu || retryOpened || retryCastle || (recovery && (!sameOrder || recoveryExpired)) ||
-      (pick?.workUntil && pick.ownerOrder !== order?.order) || foodExit || factsForce || chainOwns || nightFarWalk || nightNearShelter || siteFarWalk || prepRelease || fetchRetry || siteRetry || gateOpened || buildRetry || planStep || commitForce) {
+      (pick?.workUntil && pick.ownerOrder !== order?.order) || foodExit || factsForce || chainOwns || nightFarWalk || nightNearShelter || siteFarWalk || prepResume || prepRelease || fetchRetry || siteRetry || gateOpened || buildRetry || planStep || commitForce) {
     if (commitEnded) {
       try {
         require('./commitment').commitFinished(bot, ctx, status) // oqul.5: task.js registers it
