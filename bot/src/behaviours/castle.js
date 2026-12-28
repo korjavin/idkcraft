@@ -2400,7 +2400,11 @@ function chooseDeckStand(bot, ctx, st, prepColumns, reserved, plankSpace, now, a
   const area = stoneStance.connected(bot, cache.deckWalk, pos, safe, st.site, blueprint.siteDimensions(st.rot, st.blueprintVersion), cache.departure)
   for (const local of workable) {
     const c = local.cell
-    const stand = stoneStance.nearest(bot, area, pos, c, p => (!local.standAllowed || local.standAllowed(p)) && standOk(c, p), (b, p) => seesIndependent(b, p, local), prefer)
+    // The real eye already failed the direct click above. A walk to
+    // this same voxel can complete without changing the view.
+    const stand = stoneStance.nearest(bot, area, pos, c,
+      p => !p.equals(feet) && (!local.standAllowed || local.standAllowed(p)) && standOk(c, p),
+      (b, p) => seesIndependent(b, p, local), prefer)
     if (!stand || !sidePlankReady(bot, st, c, local.side, at)) continue
     if (stoneStance.routeClear(bot, area, pos, stand, safe)) return { ...local, stand }
     cache.deckWalk = null
@@ -4419,6 +4423,42 @@ function supplyTower(bot, ctx, now) {
 
 const exteriorVisits = new WeakMap()
 const gradeRetry = new WeakSet()
+
+// One worker handles mandatory overhead prep while the others lay courses.
+// Use the existing receipt-tracked lift, including its guarded descent.
+function startPrepLift(bot, ctx, st, choice, now) {
+  const slot = fleetCastle.roster().length > 1 ? 1 : 0
+  if (fleetCastle.memberIndex(bot) !== slot || !bot.supportsGuardedDig || !bot.entity.onGround ||
+      bot.health < 16 || bot.time?.timeOfDay >= 9000 || blueprint.isLighthouse(st.blueprintVersion) ||
+      exteriorVisits.get(st)?.retry > now || dirtOnHand(bot) < SHELTER_RESERVE + 2 ||
+      ctx.fleetCastleWalk || choice.job || choice.offer || choice.access?.error) return false
+  const visit = { retry: now + 30000 }
+  exteriorVisits.set(st, visit)
+  const { at } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
+  const post = (p, name) => {
+    const cell = at.get(`${p.x},${p.y},${p.z}`)
+    return (!cell || !blueprint.matches(cell.kind, name)) && nameAt(bot, p) === name &&
+      !playerAbove(bot, p.x, p.y, p.z) && !flat.threatenedByPlayer(othersOnly(bot), p.x, p.y, p.z)
+  }
+  const candidates = []
+  for (const c of choice.cells) {
+    if (c.optionalYard || c.recurrent || c.y < st.site.y + 6 || (c.prep !== 'log' && c.prep !== 'cut')) continue
+    const name = nameAt(bot, c)
+    if (!(isTreeBlock(name || '') || name === 'cobblestone' || NATURAL_SOLID.has(name)) || !post(c, name)) continue
+    candidates.push({ ...c, sweepName: name })
+  }
+  if (!candidates.length) return false
+  return postLift.startTower(bot, ctx, st, visit, candidates, {
+    prep: true, post,
+    current: () => st.phase === 'prep' && fleetWorking(bot, ctx, st) && exteriorVisits.get(st) === visit,
+    dirt: () => dirtOnHand(bot) - SHELTER_RESERVE,
+    flight: (kind, run) => flight(ctx, kind, candidates[0], token => run(() => activeFlight(bot, ctx, st, token))),
+    progress: p => {
+      ctx.progressMarks = (ctx.progressMarks || 0) + 1
+      console.log(`castle prep lift cleared=${p.x},${p.y},${p.z}`)
+    },
+  })
+}
 
 function liftEquipped(bot, st, now) {
   return st?.phase === 'complete' && st.fleetProject && !st.parked && blueprint.isLighthouse(st.blueprintVersion) &&
@@ -8237,6 +8277,7 @@ function castle(bot, ctx, _target, _state, measure = readUntimed) {
     }
     if (choice?.waiting || choice?.independent?.checkContinuation) {
       const local = choice.independent
+      if (choice.waiting && startPrepLift(bot, ctx, st, choice, now)) return
       if (choice.waiting) reportPrepWait(bot, st, choice.waiting, choice.reason, local)
       if (local.cell && local.funded) workIndependentStructure(bot, ctx, st, local, now)
       else if (choice.waiting && choice.hooks && wallAccess.yieldPeerAid(bot, ctx, st, choice.hooks, choice.access, choice.policy)) return
