@@ -338,6 +338,16 @@ describe('g0z.61 own blocks, players, idx', () => {
     assert.equal(st.blocked[k].tries, 3)
     assert.equal(st.blocked[k].retired, true)
   })
+  it('y7z3: fleet litter stalled underfoot yields until timed requeue', () => {
+    const st = { ...st3(), fleetProject: 23 }
+    const cell = { x: 195, y: 82, z: 21, kind: 'air', idx: castle.LITTER_BOX_BASE + 50 }
+    const near = { entity: { position: { x: 195.5, y: 83, z: 21.5 } }, players: {} }
+    castle.blockCell({ castle: st }, st, cell, 'in-reach-stall', 1000000)
+    assert.equal(st.blocked[`3:${cell.idx}`].retired, true)
+    assert.equal(castle.nextLitter(st, [cell], 1100000, near), null)
+    castle.requeueRetired(near, {}, st, 1700000)
+    assert.equal(castle.nextLitter(st, [cell], 1700000, near), cell)
+  })
   it('fleet litter unreachable retires for this body on the first fail (h0lo.44)', () => {
     const st = { ...st3(), fleetProject: 1 }
     const ctx = { castle: st }

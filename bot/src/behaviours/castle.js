@@ -462,7 +462,7 @@ function blockCell(ctx, st, c, why, now) {
     ? BUILD_MISS_TRIES
     : why === 'protected'
       ? PROTECTED_MAX_TRIES
-      : (isLitter && why === 'unreachable')
+      : (isLitter && (why === 'unreachable' || (st.fleetProject && why === 'in-reach-stall')))
         // h0lo.44 (prod bot5 on the deck: 46 litter fails, 50 s each): on the
         // shared site one unreachable retires it for this body only (per-bot
         // st.blocked); a bot on the open side still sweeps it.
