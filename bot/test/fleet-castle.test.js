@@ -4152,3 +4152,15 @@ test('a gallery worker changes viewpoint when the block centre sees the face but
   await tick()
   assert.deepEqual(bot.placed.map(key), [key(root.plus(face))])
 })
+
+test('fleet prep leaves a lift intact while a teammate stands several blocks above the cut', async t => {
+  const { c, pos, put, trail, tick } = prepWorld(t)
+  const dig = pos(11, 7)
+  put(dig, 'dirt')
+  c.say('build castle')
+  c.bot.entity.position = dig.offset(1.5, 0, 0.5)
+  c.bot.players.worker = { entity: { position: dig.offset(0.5, 7, 0.5) } }
+  for (let i = 0; i < 4; i++) await tick()
+  assert.ok(!trail.includes(key(dig)))
+  assert.equal(c.bot.blockAt(dig).name, 'dirt')
+})

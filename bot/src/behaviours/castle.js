@@ -2656,6 +2656,8 @@ function fleetPrepDeny(bot, guard, c, b, canSidestep = false, cap = null) {
   // the ordinary occupancy wait without spending a placement attempt.
   if (c.prep === 'fill' && flat.cellOccupiedByMob(bot, c.x, c.y, c.z)) return 'mob in fill'
   if (c.prep !== 'fill') {
+    // A peer riding a lift needs the entire column for its return to grade.
+    if (playerAbove(bot, c.x, c.y, c.z, true)) return 'occupied'
     if (flat.isLiquidName(b.name)) return 'liquid'
     const owner = structureOwner(guard, c, b.name)
     if (owner) return `protected ${owner}`
