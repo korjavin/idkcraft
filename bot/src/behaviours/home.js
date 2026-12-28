@@ -2233,12 +2233,13 @@ function walkOffSpot(bot, ctx, keep, r = SHELTER_CASTLE_R, preferExit = false, e
     return nearest[0]?.spot || null
   } catch (_) { return null }
 }
-function alternateShelterSpot(bot, ctx, failed, radius = failed ? 6 : SHELTER_CASTLE_R) {
+function alternateShelterSpot(bot, ctx, failed, radius = failed ? 6 : SHELTER_CASTLE_R, recent = []) {
   try {
     const y = Math.floor(botPos(bot)?.y)
     // walkOffSpot's feet band is dy -4..+1: clear of the night band at every candidate height.
     const band = (ax, az) => [-4, -3, -2, -1, 0, 1].some(dy => castleData.nightBand(ctx.castle, { x: ax, y: y + dy, z: az }))
     return walkOffSpot(bot, ctx, (ax, az) =>
+      !recent.some(p => p.x === ax && p.z === az) &&
       (!failed || ax !== Math.floor(failed.x) || az !== Math.floor(failed.z)) &&
       !castleData.inCastleApron(ctx, { x: ax, z: az }) && !band(ax, az),
     radius, false, true)
@@ -2277,9 +2278,10 @@ function refusalFallback(bot, ctx, st, now = Date.now()) {
     }
   }
   // One wide search. After a pillar refusal, refresh only nearby exits,
-  // excluding the last failed walk. Roof and dirt checks still run first.
+  // excluding recent failed walks. Roof and dirt checks still run first.
   if (!st.exitRetry || (st.pillarFallback && now >= st.nextExitCheck)) {
-    const spot = st.exitRetry ? alternateShelterSpot(bot, ctx, st.failedWalk, 6) : alternateShelterSpot(bot, ctx)
+    st.failedWalks = (st.failedWalks || []).filter(p => p.until > now)
+    const spot = st.exitRetry ? alternateShelterSpot(bot, ctx, null, 6, st.failedWalks) : alternateShelterSpot(bot, ctx)
     st.exitRetry = true
     st.nextExitCheck = now + SHELTER_REFUSAL_COVER_MS
     if (spot) {
@@ -3016,7 +3018,9 @@ function shelter(bot, ctx, target, state) {
         st.refailWalk = false
         st.pillarAt = null
         if (st.failedPillar && calmFleetShelter(bot, ctx, state)) {
-          st.failedWalk = lastDig.walk || bp0
+          // Keep both ends of a failed shuttle out of the next scans.
+          const p = lastDig.walk || bp0
+          if (p) (st.failedWalks ||= []).push({ x: Math.floor(p.x), z: Math.floor(p.z), until: Date.now() + 60_000 })
           st.openShaftRefused = true
           ctx.inShelter = false
           return
