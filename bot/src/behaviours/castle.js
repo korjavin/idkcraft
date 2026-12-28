@@ -1990,7 +1990,7 @@ function independentCourse(bot, ctx, st, prepColumns, now, access, policy, stock
         // The immediate pass above already tested this exact eye. Do not
         // ask Baritone to re-enter the block it is already standing on.
         const avoid = c.kind === 'stone' && ctx.hiddenStoneStands?.filter(h =>
-          h.project === st && h.until > now && h.cell === c.idx && h.support == null)
+          h.project === st && h.until > now && h.cell === c.idx && (h.failedWalk || h.support == null))
         const allowed = p => (c.kind !== 'frame' || !p.equals(feet)) &&
           (!avoid || !avoid.some(h => p.equals(h.stand))) &&
           (!result.standAllowed || result.standAllowed(p)) && (!result.woodSpace || result.woodSpace(p))
@@ -2287,7 +2287,7 @@ function sideStoneChoice(bot, ctx, st, prepColumns, now, access, policy, estates
         // The actual eye already failed here. A voxel goal cannot recenter it.
         // Keep the failed approach across fetch trips, but allow a valid shot from here.
         const avoid = ctx.hiddenStoneStands?.filter(h => h.project === st && h.until > now &&
-          h.cell === cell.idx && h.support === support.idx)
+          h.cell === cell.idx && (h.failedWalk || h.support === support.idx))
         stand = stoneStance.nearest(bot, area, pos, cell,
           p => !p.equals(feet) && !avoid?.some(h => p.equals(h.stand)) && suitable(p), visible, prefer?.(cell) ? prefer : null)
         if (stand && stoneStance.routeClear(bot, area, pos, stand, safe)) approach = area
@@ -7386,10 +7386,10 @@ function capArrival(bot, ctx, st, local, now) {
   return null
 }
 
-function rememberStoneStand(ctx, st, local, now) {
+function rememberStoneStand(ctx, st, local, now, failedWalk = false) {
   const prior = (ctx.hiddenStoneStands || []).filter(h => h.project === st && h.until > now)
   ctx.hiddenStoneStands = [...prior.slice(-31), {
-    project: st, cell: local.cell.idx, support: local.side?.support.idx, stand: local.stand, until: now + 180000
+    failedWalk, project: st, cell: local.cell.idx, support: local.side?.support.idx, stand: local.stand, until: now + 180000
   }]
 }
 
@@ -7456,7 +7456,8 @@ function safeFleetArrival(bot, ctx, st, local, now) {
       const key = `${c.idx}@${stand.x},${stand.y},${stand.z}`
       if (recent.filter(m => m.key === key).length >= 2) {
         stopStoneWalk(bot, ctx)
-        rememberStoneStand(ctx, st, local, now)
+        // A different click face cannot change the path to this voxel.
+        rememberStoneStand(ctx, st, local, now, true)
         pauseCell(ctx, st, c, now, 'repeated stance', 60000)
         console.log(`castle stance retry cell=${c.x},${c.y},${c.z} goal=${key}`)
         ctx.stoneApproaches.moves = recent.filter(m => m.key !== key)
