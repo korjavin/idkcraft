@@ -6288,6 +6288,13 @@ function digCell(bot, ctx, st, c, now, approved = null) {
         // A landed prep cut is progress for every stall clock (h0lo.16: a site that
         // levels for minutes read as standing idle, castle progress stays 0 in prep).
         if (c.prep && nameAt(bot, c) !== name) ctx.progressMarks = (ctx.progressMarks || 0) + 1
+        // Peers can add supports faster than the prep worker clears them.
+        // Count only confirmed, distinct cuts for this project's watchdog.
+        if (st.fleetProject && st.phase === 'prep' && (c.prep === 'cut' || c.prep === 'log') &&
+            !AIR.has(name) && AIR.has(nameAt(bot, c))) {
+          if (ctx.castlePrepCuts?.project !== st) ctx.castlePrepCuts = { project: st, cells: new Set() }
+          ctx.castlePrepCuts.cells.add(`${c.x},${c.y},${c.z}`)
+        }
         if (c.animalExit && AIR.has(nameAt(bot, c))) {
           ctx.castlePrep.at = 0
           console.log(`castle opened step for ${c.animalExit} at ${c.x} ${c.y} ${c.z}`)

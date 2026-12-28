@@ -253,6 +253,33 @@ describe('task stall clock (vmzq.2)', () => {
     }
   })
 
+  it('credits distinct fleet cuts once while peers add supports without raising the prep baseline', () => {
+    const bot = makeBot()
+    bot.blockAt = () => ({ name: 'dirt', boundingBox: 'block' })
+    const { ctx } = castleCtx(bot, { phase: 'prep', done: 0 })
+    ctx.castle.fleetProject = true
+    ctx.step = 'castle'
+    const t = 1000000000000
+    taskMod.taskTick(bot, ctx, t)
+    const state = ctx.task.castle
+    state.prepLeft = state.placedPrep = 1
+    taskMod.taskTick(bot, ctx, t + 1000)
+    assert.equal(state.stallMs, 1000)
+    ctx.castlePrepCuts = { project: ctx.castle, cells: new Set(['195,64,21']) }
+    taskMod.taskTick(bot, ctx, t + 2000)
+    assert.equal(state.stallMs, 0)
+    assert.equal(state.placedStallMs, 0)
+    assert.equal(state.prepLeft, 1)
+    ctx.task.castle = null
+    taskMod.taskTick(bot, ctx, t + 2001)
+    ctx.castlePrepCuts.cells.add('195,64,21')
+    taskMod.taskTick(bot, ctx, t + 3000)
+    assert.equal(ctx.task.castle.stallMs, 999)
+    ctx.castlePrepCuts.cells.add('164,68,33')
+    taskMod.taskTick(bot, ctx, t + 4000)
+    assert.equal(ctx.task.castle.stallMs, 0)
+  })
+
   it('unloaded prep scan holds the last value (core-2)', () => {
     const castle = require('../src/behaviours/castle')
     const origPrep = castle.prepTargets
