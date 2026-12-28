@@ -52,10 +52,14 @@ function faceOf(base, pos) {
   return Math.abs(x) >= Math.abs(z) ? new Vec3(Math.sign(x), 0, 0) : new Vec3(0, 0, Math.sign(z))
 }
 
-function visible(bot, feet, pos, face) {
+function firstHit(bot, feet, pos, face) {
   const eye = feet.offset(0, 1.62, 0)
   const ray = pos.offset(0.5, 0.5, 0.5).plus(face.scaled(0.5)).minus(eye)
-  return ray.norm() <= 4.4 && pos.equals(bot.world.raycast(eye, ray.normalize(), 4.4)?.position || {})
+  return ray.norm() <= 4.4 && bot.world.raycast(eye, ray.normalize(), 4.4)?.position
+}
+
+function visible(bot, feet, pos, face) {
+  return pos.equals(firstHit(bot, feet, pos, face) || {})
 }
 
 const MAX_TOWER_LIFT = 60
@@ -94,12 +98,34 @@ function startTower(bot, ctx, st, visit, list, hooks) {
     if (height < 2) continue
     const targets = new Map()
     const seen = []
+    let leaf
     for (const c of cells) {
       if (c.y > base.y + height + 4) continue
       const pos = new Vec3(c.x, c.y, c.z)
       targets.set(pos, c.sweepName)
       const feet = base.offset(0.5, Math.min(height, c.y - base.y - 1), 0.5)
-      if (visible(bot, feet, pos, faceOf(base, pos))) seen.push(c)
+      const hit = firstHit(bot, feet, pos, faceOf(base, pos))
+      if (pos.equals(hit || {})) seen.push(c)
+      else if (prep && hit && !leaf && c.prep === 'log' && c.sweepName.endsWith('_log')) {
+        // Only open the first natural leaf blocking this exact required log.
+        const name = c.sweepName.replace(/_log$/, '_leaves')
+        const valid = () => {
+          const b = bot.blockAt(hit)
+          const props = b?.getProperties?.()
+          return b?.name === name && String(props?.persistent) === 'false' && String(props.waterlogged) === 'false' &&
+            !b.isWaterlogged && !isOwnPlaced(ctx, b) && plan.inFootprint(st, hit) && !at.has(key(hit)) &&
+            !plan.decorPlan(st.site, st.rot, st.blueprintVersion).at.has(key(hit)) &&
+            !inHouseFootprint(ctx.home, hit) && !structureOwner(ctx, hit, name, props) &&
+            hooks.post(pos, c.sweepName) && hooks.post(hit, name) &&
+            hit.equals(firstHit(bot, feet, pos, faceOf(base, pos)) || {})
+        }
+        if (valid() && visible(bot, feet, hit, faceOf(base, hit))) leaf = { hit, name, valid, c }
+      }
+    }
+    if (!seen.length && leaf) {
+      targets.set(leaf.hit, leaf.name)
+      const guarded = { ...hooks, post: (p, name) => p === leaf.hit ? leaf.valid() : hooks.post(p, name) }
+      if (start(bot, ctx, st, visit, leaf.c, guarded, { base, height, targets })) return true
     }
     // Finish sparse pairs from a short dry lift. Keep the larger minimum for tall climbs.
     if (seen.length >= (prep ? 1 : height <= 12 ? 2 : 3) && start(bot, ctx, st, visit, seen[0], hooks, { base, height, targets })) return true

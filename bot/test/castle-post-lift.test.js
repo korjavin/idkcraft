@@ -392,3 +392,34 @@ test('four-worker prep reserves overhead cuts for the equipped last worker even 
   for (const name of ['a', 'b', 'c']) assert.equal(start(name), false)
   assert.ok(start('d'))
 })
+
+test('prep lift opens only a wild dry leaf on the ray to a mandatory log and descends', async t => {
+  const { bot, st, ctx, blocks } = fixture(t)
+  blocks.clear()
+  Object.assign(st, { site: { x: 0, y: 65, z: 0 }, blueprintVersion: 200006, rot: 1, phase: 'prep', fleetProject: true })
+  const visit = {}, jobs = [], removed = []
+  const list = [{ x: 29, y: 73, z: 26, prep: 'log', sweepName: 'oak_log' }]
+  blocks.set('29,73,26', 'oak_log')
+  for (let x = 28; x <= 30; x++) for (let z = 25; z <= 27; z++) blocks.set([x, 72, z].join(','), 'oak_leaves')
+  const read = bot.blockAt
+  const props = { persistent: true, distance: 1, waterlogged: false }
+  bot.blockAt = p => { const b = read(p); if (b.name === 'oak_leaves') b.getProperties = () => props; return b }
+  const start = () => require('../src/behaviours/castle-post-lift').startTower(bot, ctx, st, visit, list, {
+    prep: true, current: () => true, post: (p, name) => bot.blockAt(p).name === name,
+    dirt: () => bot.inventory.items()[0].count - 8, flight: (kind, run) => jobs.push(run(() => true)), progress(p) { removed.push(p.y) },
+  })
+  assert.equal(start(), false)
+  Object.assign(props, { persistent: false, waterlogged: true })
+  assert.equal(start(), false)
+  props.waterlogged = false
+  assert.ok(start())
+  const goal = bot.pathfinder.goal
+  bot.entity.position = new Vec3(goal.x + 0.5, goal.y, goal.z + 0.5)
+  for (let i = 0; i < 24 && visit.lift; i++) {
+    visit.lift()
+    await Promise.all(jobs.splice(0))
+  }
+  assert.deepEqual(removed, [72, 73])
+  assert.equal(bot.entity.position.y, 65)
+  assert.equal([...blocks.values()].includes('dirt'), false)
+})
