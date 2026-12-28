@@ -4045,3 +4045,54 @@ test('a horse overlapping the pit yields a pinned fill to masonry until it leave
   c.bot.entities[13] = { type: 'other', name: 'item', position: pit }
   assert.equal(peek(now + 16000).cell.idx, fill.idx)
 })
+
+test('castle crew opens a two-wide step for a trapped horse, waits and restores it after escape', async t => {
+  const { c, put, pos, site, tick, trail } = prepWorld(t)
+  const { bot, ctx } = c
+  const pit = pos(13, 12, -2)
+  const horse = { type: 'mob', name: 'skeleton_horse', width: 1.396, position: pit.offset(0.698, 0, 0.84) }
+  const steps = [pit.offset(-1, 1, 0), pit.offset(-1, 1, 1)]
+  const read = bot.blockAt.bind(bot)
+  bot.blockAt = p => {
+    const b = read(p)
+    return { ...b, shapes: b.boundingBox === 'block' ? [[0, 0, 0, 1, 1, 1]] : [] }
+  }
+  c.say('build castle')
+  assert.deepEqual(ctx.castle.site, site)
+  bot.entity.position = pit.offset(-1.5, 2, 0.5)
+  bot.entity.onGround = true
+  for (const step of steps) {
+    put(step, 'cobblestone')
+    put(step.offset(0, -1, 0), 'cobblestone')
+  }
+  for (const x of [0, 1]) for (const z of [0, 1]) {
+    put(pit.offset(x, 1, z), 'air')
+    put(pit.offset(x, 0, z), 'air')
+    put(pit.offset(x, -1, z), 'dirt')
+  }
+  for (const i of [0, 1]) {
+    put(pit.offset(2, 0, i), 'air')
+    put(pit.offset(i, 0, -1), 'air')
+    put(pit.offset(i, 0, 2), 'air')
+  }
+  bot.entities = { 12: horse }
+  const pick = { name: 'stone_pickaxe', count: 1 }
+  bot.inventory.items = () => [c.item, pick]
+  bot.heldItem = pick
+  bot.equip = async item => { bot.heldItem = item }
+  const peek = () => castle.peek(bot, ctx.castle, Date.now(), ctx)
+  put(steps[0], 'chest')
+  assert.equal(peek().cell?.animalExit, undefined, 'no path through storage')
+  put(steps[0], 'cobblestone')
+  for (let i = 0; i < 8 && trail.length < 2; i++) await tick()
+  assert.deepEqual(new Set(trail), new Set(steps.map(key)))
+  castle.prepTargets(bot, ctx, ctx.castle, Date.now(), true)
+  for (let i = 0; i < 3; i++) await tick()
+  assert.ok(steps.every(p => bot.blockAt(p).name === 'air'))
+  assert.equal(ctx.castle.phase, 'prep')
+  horse.position = pit.offset(-4, 2, 0)
+  bot.entity.position = pit.offset(-2.5, 2, 0.5)
+  assert.equal(peek().cell?.prep, 'fill')
+  for (let i = 0; i < 25 && !steps.every(p => bot.blockAt(p).name === 'cobblestone'); i++) await tick()
+  assert.ok(steps.every(p => bot.blockAt(p).name === 'cobblestone'))
+})

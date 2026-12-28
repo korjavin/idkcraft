@@ -30,6 +30,7 @@ const crown = require('./castle-crown')
 const danger = require('../danger')
 const { goals } = require('mineflayer-pathfinder')
 const blueprint = require('../castle')
+const animalExit = require('../castle-animal-exit')
 const retry = require('../bridge/placement-retry')
 const fleetCastle = require('../fleet-castle')
 const capPermit = require('../fleet-cap-permit')
@@ -1243,6 +1244,10 @@ function prepDone(bot, c) {
 // decide is too much once the site grows).
 // ponytail: full site volume; a tall tree's upper logs sit out of reach and
 // block after three strikes — add a pillar-free skip if prod shows churn.
+function prepIndex(site, depth, x, y, z) {
+  return 1000000 + ((x - site.x) * depth + (z - site.z)) * 80 + (y - site.y + 12)
+}
+
 function prepTargets(bot, ctx, st, now, refresh = false) {
   const key = `${st.site.x},${st.site.y},${st.site.z},${st.rot | 0},v${ver(st)},${st.fleetId || ''}`
   const c0 = ctx && ctx.castlePrep
@@ -1261,7 +1266,7 @@ function prepTargets(bot, ctx, st, now, refresh = false) {
   const { w, d } = blueprint.siteDimensions(st.rot | 0, st.blueprintVersion)
   const { x: sx, y: sy, z: sz } = st.site
   const large = largeCastle(st.blueprintVersion)
-  const idx = (x, y, z) => 1000000 + ((x - sx) * d + (z - sz)) * 80 + (y - sy + 12)
+  const idx = (x, y, z) => prepIndex(st.site, d, x, y, z)
   const core = coreOf(st.rot, st.blueprintVersion)
   const logs = []
   const cuts = []
@@ -1567,7 +1572,18 @@ function fleetPrepChoice(bot, ctx, st, list, now, measure = readUntimed) {
     if (ctx.castlePrep) ctx.castlePrep.bedDeparture = departure
     return { cell: null, bedEdge: true, departure, bedDeparture: !!departure, cells: list }
   }
+  const exit = animalExit(bot, st, list)
+  if (exit?.cuts.length) {
+    const { d } = blueprint.siteDimensions(st.rot, st.blueprintVersion)
+    const cuts = exit.cuts.map(({ x, y, z }) => ({
+      x, y, z, kind: 'air', prep: 'cut', animalExit: exit.animal,
+      idx: prepIndex(st.site, d, x, y, z),
+    }))
+    list = cuts.concat(list)
+  }
+  if (exit) for (const q of exit.passage) columns.add(`${q.x},${q.z}`)
   const candidates = list.filter(c => {
+    if (c.animalExit) return true
     const key = `${c.x},${c.z}`
     if (columns.has(key)) return false
     columns.add(key)
@@ -2621,6 +2637,10 @@ function independentStoneGate(bot, st, c, verifySupport = null, target = blockAt
 function fleetPrepDeny(bot, guard, c, b, canSidestep = false, cap = null) {
   if (!b) return 'unloaded'
   if (c.changedGrade) return 'outside validated grade'
+  if (c.animalExit) {
+    if (playerAbove(bot, c.x, c.y, c.z) || flat.cellOccupiedByMob(bot, c.x, c.y + 1, c.z)) return 'occupied'
+    guard = { ...guard, castleAnimalExit: c }
+  }
   // A wide animal in a pit can overlap several columns. Recheck after
   // the ordinary occupancy wait without spending a placement attempt.
   if (c.prep === 'fill' && flat.cellOccupiedByMob(bot, c.x, c.y, c.z)) return 'mob in fill'
@@ -6040,7 +6060,7 @@ function digCell(bot, ctx, st, c, now, approved = null) {
   // h0lo.45: a fleet body cell clears a foreign footprint blocker too (prod: a
   // sweet_berry_bush retired the last moat cell kept-, castle stuck at N-1/N).
   // Fleet prep keeps its own clearance verdicts (fleetPrepChoice).
-  const clear = { ...ctx, castleClear: c.clearance ? 'clearance' : !(st.fleetProject && c.prep), castleSill: !!c.sill }
+  const clear = { ...ctx, castleClear: c.clearance ? 'clearance' : !(st.fleetProject && c.prep), castleSill: !!c.sill, castleAnimalExit: c.animalExit && c }
   if ((!st.fleetProject || c.clearance) && name != null && RELOCATE.test(name) && castleClears({ ...ctx, castleClear: c.clearance ? 'clearance' : 'emptied' }, c, name)) { relocate(bot, ctx, st, c, name, now); return }
   // A cleared foreign block is carried and stowed nearby (stow); one at a time.
   // Ground soil/stone is spoil; anything else (a building log too) goes back.
@@ -6151,6 +6171,8 @@ function digCell(bot, ctx, st, c, now, approved = null) {
         if (capPermit.inspect(capPermit.read(bot, st), c, blockAtXYZ(bot, c.x, c.y, c.z))) return no('cap-permit')
         if (ride && c.clearance && !rideDown(bot, st, c)) return no('landing-changed')
         if (c.clearance) return !flat.threatenedByPlayer(othersOnly(bot), c.x, c.y, c.z) || no('player-near')
+        if (c.animalExit && (ctx.step !== 'castle' || !ctx.work || ctx.paused || stepGen(ctx) !== gen ||
+            !animalExit(bot, st, ctx.castlePrep?.list || [])?.cuts.some(q => q.equals(c)))) return no('exit-changed')
         if (c.prep) return !fleetPrepDeny(bot, { ...clear, recovery: false }, c, blockAtXYZ(bot, c.x, c.y, c.z)) || no('prep-deny')
         return !flat.threatenedByPlayer(othersOnly(bot), c.x, c.y, c.z) || no('player-near')
       })
@@ -6176,6 +6198,10 @@ function digCell(bot, ctx, st, c, now, approved = null) {
         // A landed prep cut is progress for every stall clock (h0lo.16: a site that
         // levels for minutes read as standing idle, castle progress stays 0 in prep).
         if (c.prep && nameAt(bot, c) !== name) ctx.progressMarks = (ctx.progressMarks || 0) + 1
+        if (c.animalExit && AIR.has(nameAt(bot, c))) {
+          ctx.castlePrep.at = 0
+          console.log(`castle opened step for ${c.animalExit} at ${c.x} ${c.y} ${c.z}`)
+        }
         if (rk) {
           ctx.castleRedig = ctx.castleRedig || {}
           const n = ctx.castleRedig[rk] || (ctx.castleRedig[rk] = { digs: 0, blocks: 0 })
@@ -6185,7 +6211,7 @@ function digCell(bot, ctx, st, c, now, approved = null) {
           ctx.castleCarry = { name, items: [{ name, count: 1, box: true }], noBox: 0 }
           ctx.castlePickup = { x: c.x, y: c.y, z: c.z, ticks: 0 }
           console.log(`castle prep cleared ${name} at a required cell, restoring nearby`)
-        } else if (spoilWalk(st, c) && !(c.prep && prepInReach(bot, ctx, c))) ctx.castlePickup = { x: c.x, y: c.y, z: c.z, ticks: 0 }
+        } else if (!c.animalExit && spoilWalk(st, c) && !(c.prep && prepInReach(bot, ctx, c))) ctx.castlePickup = { x: c.x, y: c.y, z: c.z, ticks: 0 }
       }
     } catch (err) {
       if (approved) console.log(`castle soil cap unconfirmed at ${c.x} ${c.y} ${c.z}: ${err?.message || 'dig refused'}`)

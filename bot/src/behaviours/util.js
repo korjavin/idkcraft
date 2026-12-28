@@ -509,7 +509,11 @@ function protectedReason(bot, block, ctx, permittedYardCell) {
     const groundEscape = !!(ctx && ctx.recovery && ctx.castle) && !castle.protects(ctx.castle, pos, name, props) && castleGroundEscape(bot, ctx.castle, pos) // recover only
     // Enclosed (src/enclosed.js): while the escape is live, recover digs may open laid own castle cells too.
     const enclosedOwn = !!(ctx && ctx.recovery && ctx.castle && ctx.enclosedUntil > Date.now()) && !CASTLE_KEEP.test(name) && castle.protects(ctx.castle, pos, name, props)
-    if (ctx && ctx.castle && !sill && !groundEscape && !enclosedOwn && castleProtects(ctx.castle, pos, name, props)) return 'protected'
+    // A temporary animal step can change one unplanned ground cell.
+    const exit = ctx?.castleAnimalExit
+    const step = exit && exit.x === pos.x && exit.y === pos.y && exit.z === pos.z &&
+      pos.y === ctx.castle.site.y - 1 && castle.groundCell(ctx.castle, pos)
+    if (ctx && ctx.castle && !step && !sill && !groundEscape && !enclosedOwn && castleProtects(ctx.castle, pos, name, props)) return 'protected'
     if (ctx && ctx.castleShelf && (castleProtects(ctx.castleShelf, pos, name, props) || yardDigBan(ctx.castleShelf, pos, name))) return 'protected' // h0lo.74: the shelved castle keeps its guards
     if (castle.anyCastle(ctx, (c, own) => !own && castle.protects(c, pos, name, props))) return 'protected' // a peer's laid castle cell
     if (castleClears(ctx, pos, name)) return null // vmzq.40: castle step, footprint blocker
@@ -535,6 +539,7 @@ function protectedReason(bot, block, ctx, permittedYardCell) {
     // and torches of the home keep the type rules (prod behaviour before).
     // Cobblestone is the scaffold item (equip scaffoldCount), not terrain;
     // below the floor level it is ground support like the e5ba rule.
+    if (step && name === 'cobblestone') return null
     if (own && !KEEP_OWN.test(name) && (fp || !inHouseFootprint(ctx.home, pos) ||
       (name === 'cobblestone' && pos.y >= ctx.home.site.y))) return null
     if (CLEAR_FLORA.has(name) || NATURAL_SOLID.has(name)) return null
