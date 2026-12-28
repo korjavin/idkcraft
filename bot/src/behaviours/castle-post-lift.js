@@ -112,7 +112,10 @@ function startTower(bot, ctx, st, visit, list, hooks) {
       if (c.y > base.y + height + 4) continue
       const pos = new Vec3(c.x, c.y, c.z)
       targets.set(pos, c.sweepName)
-      const feet = base.offset(0.5, Math.min(height, c.y - base.y - 1), 0.5)
+      // On a retry the actual jump line can pass through a different leaf
+      // than the ray from the block centre, especially at diagonal corners.
+      const origin = prep && landed(bot, base) ? bot.entity.position : base.offset(0.5, 0, 0.5)
+      const feet = origin.offset(0, Math.min(height, c.y - base.y - 1), 0)
       const hit = firstHit(bot, feet, pos, faceOf(base, pos, hooks.prep))
       if (pos.equals(hit || {})) seen.push(c)
       else if (prep && hit && !leaf && c.prep === 'log' && c.sweepName.endsWith('_log')) {

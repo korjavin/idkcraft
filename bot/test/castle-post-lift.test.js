@@ -480,7 +480,7 @@ test('prep reaches the underside of a suspended oak from the only adjacent shaft
   assert.equal([...blocks.values()].includes('dirt'), false)
 })
 
-test('prep reaches the underside of a suspended birch from a diagonal shaft', async t => {
+for (const offset of [0, 0.2]) test('prep reaches suspended birch from diagonal shaft offset=' + offset, async t => {
   const { bot, st, ctx, blocks } = fixture(t)
   blocks.clear()
   Object.assign(st, { site: { x: 143, y: 64, z: -13 }, blueprintVersion: 200006, rot: 1, phase: 'prep', fleetProject: true })
@@ -489,17 +489,25 @@ test('prep reaches the underside of a suspended birch from a diagonal shaft', as
   for (let x = 156; x <= 162; x++) for (let z = 70; z <= 76; z++) blocks.set([x, 64, z].join(','), 'stone')
   blocks.set('160,64,72', 'air')
   blocks.set('159,70,72', 'birch_leaves')
+  blocks.set('160,70,73', 'birch_leaves')
+  const read = bot.blockAt
+  bot.blockAt = p => {
+    const b = read(p)
+    if (b.name === 'birch_leaves') b.getProperties = () => ({ persistent: false, waterlogged: false })
+    return b
+  }
+  bot.entity.position = new Vec3(160.5 + offset, 64, 72.5)
   blocks.set('159,71,73', 'birch_log')
   assert.ok(require('../src/behaviours/castle-post-lift').startTower(bot, ctx, st, visit, list, {
     prep: true, current: () => true, post: (p, name) => bot.blockAt(p).name === name,
     dirt: () => bot.inventory.items()[0].count - 8, flight: (kind, run) => jobs.push(run(() => true)), progress(p) { removed.push(p.y) },
   }))
-  bot.entity.position = new Vec3(160.5, 64, 72.5)
+  await Promise.all(jobs.splice(0))
   for (let i = 0; i < 32 && visit.lift; i++) {
     visit.lift()
     await Promise.all(jobs.splice(0))
   }
-  assert.deepEqual(removed, [71])
+  assert.deepEqual(removed, offset ? [70, 71] : [71])
   assert.equal(bot.entity.position.y, 64)
   assert.equal(blocks.get('159,70,72'), 'birch_leaves')
   assert.equal([...blocks.values()].includes('dirt'), false)
