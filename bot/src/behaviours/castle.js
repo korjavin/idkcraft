@@ -1936,7 +1936,13 @@ function independentCourse(bot, ctx, st, prepColumns, now, access, policy, stock
       }
       const hold = st.blocked?.[bkey(st, c.idx)]
       if (hold?.retired || hold?.until > now) { gate ??= hold.why || 'cell cooling down'; continue }
-      const visible = stoneStance.seesTop(bot, pos, c)
+      const center = stoneStance.seesTop(bot, pos, c)
+      // A terrace lip can hide the centre even after the side walk was released.
+      const corner = !center && c.kind === 'stone' && feet.y === c.y + 2 &&
+        Math.abs(feet.x - c.x) + Math.abs(feet.z - c.z) === 1 &&
+        bot.entity.onGround && !bot.pathfinder.isMoving() &&
+        stoneStance.fullBlock(blockAtXYZ(bot, c.x, c.y - 1, c.z)) && visibleTopCorner(bot, pos, c)
+      const visible = center || corner
       const knownArea = cache.stoneWalkArea
       if (!visible && knownArea?.visited.has(`${feet.x},${feet.y},${feet.z}`) && knownArea.misses.get(c.idx) > now) {
         noStand = true
@@ -1958,7 +1964,7 @@ function independentCourse(bot, ctx, st, prepColumns, now, access, policy, stock
       if (entry) result.standAllowed = p => buildOptions.allowed(entry, undefined, p)
       const proof = visible && (!result.standAllowed || result.standAllowed(feet)) && (!wood || woodSpace(feet)) && footing(c, feet)
       if (proof) {
-        const selected = select(standing(result, feet, proof))
+        const selected = select(standing(corner ? { ...result, topCursor: corner } : result, feet, proof))
         if (selected) {
           if (!selected.funded || workable[0]?.cell.idx !== pinned) return selected
           fallback = selected
@@ -7493,6 +7499,10 @@ function topCursorAtArrival(bot, ctx, st, local) {
   if (!p || g.x !== Math.floor(p.x) || g.y !== Math.floor(p.y) || g.z !== Math.floor(p.z) ||
       stoneStance.seesTop(bot, p, c) || !stoneStance.fullBlock(blockAtXYZ(bot, c.x, c.y - 1, c.z))) return null
   if ((local.rootedFooting || c.kind === 'frame') && !local.stand.equals(p.floored())) return null
+  return visibleTopCorner(bot, p, c)
+}
+
+function visibleTopCorner(bot, p, c) {
   for (const x of [0.25, 0.75]) for (const z of [0.25, 0.75]) {
     const cursor = { x, y: 1, z }
     if (stoneStance.seesTop(bot, p, c, cursor)) return cursor
@@ -7515,7 +7525,7 @@ function frameStandReady(bot, ctx, local, policy, access, estates) {
 }
 
 function workIndependentStructure(bot, ctx, st, local, now) {
-  const topCursor = topCursorAtArrival(bot, ctx, st, local)
+  const topCursor = local.topCursor || topCursorAtArrival(bot, ctx, st, local)
   if (topCursor) local = { ...local, topCursor, stand: bodyPos(bot).floored() }
   if (!safeFleetArrival(bot, ctx, st, local, now)) return
   const c = local.cell
