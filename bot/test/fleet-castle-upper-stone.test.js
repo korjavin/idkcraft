@@ -338,7 +338,7 @@ test('fleet prep can inspect placement during a goal-less wall descent', t => {
   assert.equal(result.independent?.cell?.idx, f.at.get(key(f.upper)).idx)
 })
 
-test('a funded wall cell uses a connected non-adjacent stance and rechecks the support ray after equip', async t => {
+async function fundedWallWalk(t) {
   const f = setup(t)
   const cell = f.pos(14, 3, 21)
   // A three-high wall has clear standing space on top, disconnected from grade.
@@ -355,6 +355,29 @@ test('a funded wall cell uses a connected non-adjacent stance and rechecks the s
   const walk = f.ctx.fleetCastleWalk
   assert.ok(walk?.goal)
   assert.deepEqual([walk.goal.x, walk.goal.y, walk.goal.z], [ledge.x, ledge.y + 1, ledge.z])
+  return { f, walk, ledge, cell }
+}
+
+test('top masonry avoids the same failed walk after the cell pause, then retries', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  const { f, walk } = await fundedWallWalk(t)
+  assert.ok(!walk.sideStone)
+  const moves = f.ctx.stoneApproaches.moves
+  moves.push({ ...moves[0] })
+  f.bot.pathfinder.setGoal(null)
+  await f.tick()
+  await f.tick()
+  assert.equal(f.bot.pathfinder.goal, null)
+  t.mock.timers.tick(61000)
+  await f.tick()
+  assert.notEqual(key(f.bot.pathfinder.goal || {}), key(walk.goal))
+  t.mock.timers.tick(120000)
+  await f.tick()
+  assert.equal(key(f.bot.pathfinder.goal || {}), key(walk.goal))
+})
+
+test('a funded wall cell uses a connected non-adjacent stance and rechecks the support ray after equip', async t => {
+  const { f, ledge, cell } = await fundedWallWalk(t)
   assert.equal(f.movement.canDig, false)
   assert.equal(f.movement.allow1by1towers, false)
   const stand = ledge.offset(0, 1, 0)
