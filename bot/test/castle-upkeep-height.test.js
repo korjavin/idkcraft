@@ -762,3 +762,16 @@ it('stops the current fleet approach on reaching visible overhead dirt', () => {
   castle.digCell(bot, ctx, st, cell, Date.now())
   assert.equal(bot.pathfinder.goal, null)
 })
+
+it('retries high fleet dirt from a visible landing and rejects a blocked view', () => {
+  const cell = { x: 198, y: 88, z: 31, idx: -123, kind: 'air', prep: 'obstruction', obstruction: 'dirt' }
+  const st = own({ fleetProject: true, phase: 'body' })
+  st.blocked[V + ':' + cell.idx] = { why: 'unreachable', tries: 7, until: 0 }
+  for (const visible of [false, true]) {
+    const bot = worldBot(new Map([['198,88,31', 'dirt'], ['201,84,31', 'dirt']]), new Vec3(201.2, 80, 33.8))
+    bot.world = { raycast: () => visible ? { position: new Vec3(198, 88, 31) } : null }
+    castle.digCell(bot, { castle: st }, st, cell, Date.now())
+    const { x, y, z } = bot.pathfinder.goal
+    assert.deepEqual([x, y, z], visible ? [201, 85, 31] : [198, 88, 31])
+  }
+})
