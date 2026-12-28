@@ -222,6 +222,14 @@ describe('bridge dig/place (idkcraft-neuc.7)', () => {
     await assert.rejects(bot.dig(bot.blockAt(new Vec3(5, 63, 5))), /dig time for bedrock is Infinity/)
   })
 
+  it('allows paired eighth points only on the top face', async () => {
+    const ref = bot.blockAt(new Vec3(5, 64, 5))
+    const topCursor = { x: 0.125, y: 1, z: 0.875 }
+    await assert.rejects(bot.placeBlock(ref, new Vec3(1, 0, 0), { topCursor }), /invalid top-face/)
+    await bot.placeBlock(ref, new Vec3(0, 1, 0), { topCursor })
+    assert.deepEqual(transport.state.placeLog[0].cursor, topCursor)
+  })
+
   it('placeBlock resolves on the target block.update, emits blockPlaced, places at ref+face', async () => {
     const ref = bot.blockAt(new Vec3(5, 64, 5))
     const placed = []

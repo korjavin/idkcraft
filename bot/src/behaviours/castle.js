@@ -7503,7 +7503,8 @@ function topCursorAtArrival(bot, ctx, st, local) {
 }
 
 function visibleTopCorner(bot, p, c) {
-  for (const x of [0.25, 0.75]) for (const z of [0.25, 0.75]) {
+  // An off-centre landing can hide all four quarter points behind the terrace lip.
+  for (const points of [[0.25, 0.75], [0.125, 0.875]]) for (const x of points) for (const z of points) {
     const cursor = { x, y: 1, z }
     if (stoneStance.seesTop(bot, p, c, cursor)) return cursor
   }
