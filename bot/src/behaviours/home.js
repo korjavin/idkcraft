@@ -3018,6 +3018,14 @@ function shelter(bot, ctx, target, state) {
         st.refailWalk = false
         st.pillarAt = null
         if (st.failedPillar && calmFleetShelter(bot, ctx, state)) {
+          // A rejected first break can follow us across every nearby column.
+          // Back off only the exit walk, leaving cover and pillar checks live.
+          if (r === 'failed:dig-error') {
+            const now = Date.now()
+            if (st.surfaceBreakUntil > now) st.nextExitCheck = now + 60_000
+            st.surfaceBreakUntil = now + 60_000
+            console.log(`shelter surface break failed pillar=${st.failedPillar} retryMs=${Math.max(0, st.nextExitCheck - now)}`)
+          }
           // Keep both ends of a failed shuttle out of the next scans.
           const p = lastDig.walk || bp0
           if (p) (st.failedWalks ||= []).push({ x: Math.floor(p.x), z: Math.floor(p.z), until: Date.now() + 60_000 })

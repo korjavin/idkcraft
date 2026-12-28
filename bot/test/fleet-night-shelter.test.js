@@ -359,3 +359,23 @@ test('two failed surface walks cool down together and become eligible again', t 
   tick(60000)
   assert.equal(walks.length, 3)
 })
+
+test('repeated surface break failures pause even with fresh exits nearby', t => {
+  const { ctx, tick, exit } = refusedPillar(t, 'no-scaffold')
+  ctx.shelter.digErrorRetry = true
+  exit.mock.mockImplementation(() => true)
+  const run = t.mock.method(recover, 'digInRun', (bot, ctx, dig) => {
+    dig.walk = null
+    dig.floor0 = Math.floor(bot.entity.position.y)
+    dig.digs = 1
+    return 'failed:dig-error'
+  })
+  tick(15000)
+  tick(15000)
+  assert.equal(run.mock.callCount(), 2)
+  tick(15000)
+  assert.equal(run.mock.callCount(), 2)
+  assert.equal(ctx.wait.reason, 'shelter-exhausted')
+  tick(45000)
+  assert.equal(run.mock.callCount(), 3)
+})
