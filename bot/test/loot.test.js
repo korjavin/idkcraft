@@ -442,3 +442,24 @@ test('prep salvage avoids deep drops both at selection and during a sweep', t =>
   assert.equal(loot.tick(bot, ctx), false)
   assert.equal(ctx.loot, null)
 })
+
+test('prep releases unreachable salvage immediately and skips the same drop on later sweeps', t => {
+  const { bot, ctx, drop, pack } = fullPack(t)
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  const castle = { fleetProject: 23, site: { x: 6, y: 64, z: 6 }, rot: 0, phase: 'prep' }
+  Object.assign(ctx, { loot: null, step: 'castle', work: true, castle, body: { owner: 'work' } })
+  pack.length = 26
+  drop(2, 'cobblestone', 7)
+  assert.equal(loot.tick(bot, ctx), true)
+  ctx.lastPathStatus = 'noPath'
+  now += 1000
+  assert.equal(loot.tick(bot, ctx), false)
+  assert.equal(ctx.loot, null)
+  ctx.lastPathStatus = 'none'
+  now += 110000
+  assert.equal(loot.tick(bot, ctx), false)
+  drop(3, 'dirt', 8)
+  assert.equal(loot.tick(bot, ctx), true)
+  assert.equal(bot.pathfinder.goal.x, 16)
+})

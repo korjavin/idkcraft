@@ -220,6 +220,13 @@ function tick(bot, ctx, danger, defer) {
     }
   }
   const key = `loot:${x},${y},${z}`
+  // Unreachable optional salvage repeatedly diverted prep until despawn.
+  // Match the exact failed goal and drop, leaving fresh material eligible.
+  if (L.project && L.targetDrop === drops[0] && L.goal && L.goal === bot.pathfinder.goal && ctx.lastGoalKey === key &&
+      ctx.lastPathStatus === 'noPath') {
+    retrySweep.set(drops[0], now + 300000)
+    return end(ctx, drops.length, bot)
+  }
   if (!v2) makeRoom(bot)
   // Same key but still out of pickup range after a "reached" (v2 Baritone stops
   // beside a hole/water cell): walk onto the drop's current cell again.
@@ -229,6 +236,7 @@ function tick(bot, ctx, danger, defer) {
       const goal = new goals.GoalBlock(x, y, z)
       issueGoal(bot, ctx, goal, key, false)
       if (v2 && L.wait) L.goal = goal
+      if (L.project) L.targetDrop = drops[0]
     } catch (_) { /* walk best-effort */ }
   }
   return true
