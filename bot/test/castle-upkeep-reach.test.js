@@ -71,3 +71,18 @@ describe('castle upkeep reach', () => {
     assert.equal(ctx.castleUpkeep, null, 'picker moves on')
   })
 })
+
+it('Gothic cleanup steps aside before digging a rebuilt escape pillar again', () => {
+  const st = { site: { x: 143, y: 64, z: -13 }, rot: 1, blueprintVersion: 200006, fleetProject: true }
+  const cell = { x: 183, y: 69, z: 59, idx: castle.LITTER_BOX_BASE, kind: 'air' }
+  const bot = {
+    entity: { position: new Vec3(183.5, 70, 59.6) },
+    blockAt: () => ({ name: 'diorite', boundingBox: 'block' })
+  }
+  const ctx = {}
+  assert.equal(castle.rideDown(bot, st, cell, ctx), true)
+  ctx.castleUpkeepOks = { '183,69,59': 1 }
+  assert.equal(castle.rideDown(bot, st, cell, ctx), false)
+  bot.entity.position.x++
+  assert.equal(castle.rideDown(bot, st, { ...cell, x: 184 }, ctx), true)
+})
