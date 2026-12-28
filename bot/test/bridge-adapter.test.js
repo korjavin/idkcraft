@@ -312,3 +312,15 @@ it('fleet pit fill prefers a visible support over a closer blind rim', () => {
   g.isEnd = () => false
   assert.equal(goalToBaritone(g, from, blockAt), '#goto 203 62 70')
 })
+
+it('high fleet planks use a supported gallery stand instead of grade or an unsupported pillar', () => {
+  const pos = new Vec3(178, 89, 35)
+  const g = new goals.GoalPlaceBlock(pos, { getBlock: () => null }, { range: 4, fleetHigh: true })
+  const floor = (x, y, z) => ({ boundingBox: y === 63 || (x === 176 && y === 84 && z === 36) ? 'block' : 'empty' })
+  for (const y of [64, 87]) {
+    assert.equal(goalToBaritone(g, new Vec3(175.5, y, 36.5), floor), '#goto 176 85 36')
+  }
+  const unsafe = (x, y, z) => ({ boundingBox: (x === 176 && y === 86 && z === 36) || (x === 178 && y === 87 && z === 35) ? 'block' : 'empty' })
+  assert.equal(goalToBaritone(g, new Vec3(176.5, 87, 36.5), unsafe), '#near 178 89 35 3')
+  assert.equal(goalToBaritone(g, new Vec3(175.5, 87, 36.5), () => null), '#near 178 89 35 3')
+})
