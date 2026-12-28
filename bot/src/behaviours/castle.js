@@ -1968,6 +1968,10 @@ function independentCourse(bot, ctx, st, prepColumns, now, access, policy, stock
       }
       workable.push(result)
     }
+    // On a narrow beam the next same-slot stand can be four blocks
+    // away. Its centre may see the target while the real eye at its
+    // edge cannot. Use a visible frame before ordering another walk.
+    if (fallback?.cell.kind === 'frame' && (!pinnedStand || pinnedStand.equals(feet))) return fallback
     // Keep slot priority for shared clicks and committed walks. A distant
     // slot should not pull us off a stone only we can place from here.
     if (fallback?.cell.kind === 'stone' && pinned == null && !fleetCastle.roster().some(name => {
@@ -1983,7 +1987,10 @@ function independentCourse(bot, ctx, st, prepColumns, now, access, policy, stock
       }
       area ||= stoneStance.connected(bot, cache, pos, walkable, st.site, blueprint.siteDimensions(st.rot, st.blueprintVersion), cache.departure)
       if (!(area.misses.get(c.idx) > now)) {
-        const allowed = p => (!result.standAllowed || result.standAllowed(p)) && (!result.woodSpace || result.woodSpace(p))
+        // The immediate pass above already tested this exact eye. Do not
+        // ask Baritone to re-enter the block it is already standing on.
+        const allowed = p => (c.kind !== 'frame' || !p.equals(feet)) &&
+          (!result.standAllowed || result.standAllowed(p)) && (!result.woodSpace || result.woodSpace(p))
         const stancePreference = result.funded && prefer?.(c) ? prefer : null
         const nearest = (from, suitable) => stoneStance.nearest(bot, from, pos, c, p => allowed(p) && suitable(p), undefined, stancePreference)
         const keep = c.idx === pinned && area.visited.has(`${pinnedStand.x},${pinnedStand.y},${pinnedStand.z}`) &&
@@ -5919,7 +5926,7 @@ function placeCell(bot, ctx, st, c, item, now, independent = null, choice = {}) 
           if (ctx.castlePrep?.sideStoneTerrain) ctx.castlePrep.sideStoneTerrain.stoneWalkArea = null
           if (attempt) console.log('castle side masonry placement confirmed')
         }
-        if (attempt && c.kind === 'fence') console.log(`castle placement confirmed fence at ${c.x} ${c.y} ${c.z}`)
+        if (attempt && (c.kind === 'fence' || c.kind === 'frame')) console.log(`castle placement confirmed ${c.kind} at ${c.x} ${c.y} ${c.z}`)
         if (independent) ctx.castleMenuProgressAt = 0
         // A stair that lands facing wrong is not done: strike it now so a
         // placement bug blocks after STRIKES instead of digging/relaying

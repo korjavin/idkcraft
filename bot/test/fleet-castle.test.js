@@ -4096,3 +4096,38 @@ test('castle crew opens a two-wide step for a trapped horse, waits and restores 
   for (let i = 0; i < 25 && !steps.every(p => bot.blockAt(p).name === 'cobblestone'); i++) await tick()
   assert.ok(steps.every(p => bot.blockAt(p).name === 'cobblestone'))
 })
+
+test('a worker at the edge of a frame row lays reachable logs before walking to its own feet', async t => {
+  const { client, blocks } = setup(t)
+  const c = client(names[0]), { bot, ctx } = c
+  c.activate()
+  const anchor = fleet.publish(bot, fleet.begin(bot), { site: { x: 0, y: 64, z: 0 }, rot: 1, blueprintVersion: 200006 })
+  c.ticker.setCastle({ ...anchor, phase: 'prep', blocked: {} })
+  ctx.work = true
+  const stand = new Vec3(21, 66, 43)
+  for (let dz = 0; dz < 5; dz++) for (const dy of [-1, -2]) blocks.set(key(stand.offset(0, dy, dz)), 'cobblestone')
+  const cut = new Vec3(7, 70, 51)
+  blocks.set(key(cut), 'dirt')
+  holdPrep(ctx.castle, cut)
+  const read = bot.blockAt.bind(bot)
+  bot.blockAt = p => {
+    const b = read(p)
+    return { ...b, stateId: b.name === 'air' ? 0 : 1, shapes: b.boundingBox === 'block' ? [[0, 0, 0, 1, 1, 1]] : [] }
+  }
+  bot.inventory.items = () => [{ name: 'birch_log', count: 32 }]
+  bot.entity.position = stand.offset(0.5, 0, 0.14)
+  bot.entity.onGround = true
+  bot.players[names[2]] = { entity: { position: stand.offset(-1, -2, 5) } }
+  await c.ticker.tick()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(bot.placed.length, 1)
+  assert.ok([1, 2, 3].some(dz => stand.offset(0, 0, dz).equals(bot.placed[0])))
+  await c.ticker.tick()
+  await new Promise(resolve => setImmediate(resolve))
+  const goal = ctx.fleetCastleWalk?.goal
+  assert.ok(goal && !stand.equals(goal), 'the next trip must actually change the view')
+  bot.entity.position = new Vec3(goal.x + 0.5, goal.y, goal.z + 0.14)
+  await c.ticker.tick()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(bot.placed.length, 2)
+})
