@@ -6186,7 +6186,7 @@ function digCell(bot, ctx, st, c, now, approved = null) {
   if (moving) return
   // Self first: bot.players lists the bot too, so the player test alone
   // would strike our own stance on the cell (rig: standing on own scaffold).
-  const ride = !approved && rideDown(bot, st, c)
+  const ride = !approved && rideDown(bot, st, c, ctx)
   if (!ride && flat.threatenedSelf(bot, c.x, c.y, c.z)) { if (!approved) sidestep(bot, ctx, st, c, now); return }
   if (flat.threatenedByPlayer(othersOnly(bot), c.x, c.y, c.z)) { occupied(ctx, st, c, now); return }
   if (!approved && !bank && far(bot, ctx, st, c, flat.REACH_DIG, now)) return
@@ -6259,7 +6259,7 @@ function digCell(bot, ctx, st, c, now, approved = null) {
         if (bank && !moatTop(bot, st, c)) return no('moat-face')
         if (done(bot, c)) return no('done')
         if (capPermit.inspect(capPermit.read(bot, st), c, blockAtXYZ(bot, c.x, c.y, c.z))) return no('cap-permit')
-        if (ride && c.clearance && !rideDown(bot, st, c)) return no('landing-changed')
+        if (ride && c.clearance && !rideDown(bot, st, c, ctx)) return no('landing-changed')
         if (c.clearance) return !flat.threatenedByPlayer(othersOnly(bot), c.x, c.y, c.z) || no('player-near')
         if (c.animalExit && (ctx.step !== 'castle' || !ctx.work || ctx.paused || stepGen(ctx) !== gen ||
             !animalExit(bot, st, ctx.castlePrep?.list || [])?.cuts.some(q => q.equals(c)))) return no('exit-changed')
@@ -7157,7 +7157,7 @@ function upkeepDone(bot, ctx, st, now = Date.now(), c = null) {
 }
 // Top-down column (owner 2026-11-17): standing on a litter pillar, dig the
 // block under the feet and drop one block onto the next — never a fall.
-function rideDown(bot, st, c) {
+function rideDown(bot, st, c, ctx) {
   if (c.clearance && c.prep === 'obstruction' && st.fleetProject && st.phase === 'prep' && st.blueprintVersion === 200006 &&
       c.y === st.site.y + 3 && c.reclaim?.endsWith('_planks')) {
     // The last old ceiling tile can be isolated above grade. A four-block
@@ -7176,6 +7176,9 @@ function rideDown(bot, st, c) {
   if (upkeepKind(st, c) !== 'litter') return false
   const bp = bodyPos(bot)
   if (!bp || Math.floor(bp.x) !== c.x || Math.floor(bp.z) !== c.z || Math.floor(bp.y) - 1 !== c.y) return false
+  // B5 repeatedly rebuilt its escape column and rode it back into the pit.
+  // Use the ordinary sidestep for a second cut from directly above.
+  if (st.fleetProject && st.blueprintVersion === 200006 && ctx.castleUpkeepOks?.[`${c.x},${c.y},${c.z}`]) return false
   const b = blockAtXYZ(bot, c.x, c.y - 1, c.z)
   return !!b && b.boundingBox === 'block' && !flat.isLiquidName(b.name)
 }
@@ -8686,6 +8689,7 @@ module.exports.spiralObstruction = spiralObstruction
 module.exports.isLitter = isLitter
 module.exports.litterRate = litterRate
 module.exports.upkeepLog = upkeepLog
+module.exports.rideDown = rideDown
 
 module.exports.supplyDeparture = supplyDeparture
 
