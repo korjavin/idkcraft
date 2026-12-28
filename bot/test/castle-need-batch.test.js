@@ -221,6 +221,20 @@ describe('hot castle lighting on a full pack', () => {
     assert.equal(bot.mine.mock.callCount(), 0)
   })
 
+  it('yields optional lighting to masonry during a full-pack torch hold', t => {
+    const { bot, ctx, items } = lighting(t)
+    items[4] = { name: 'cobblestone', count: 64 }
+    assert.equal(castle.menuFact(bot, ctx), 'torch-none')
+    stockpile.holdAcquireCapacity(ctx, 'torch', null, true)
+    assert.equal(castle.menuFact(bot, ctx), 'stone-batch')
+    items[5] = { name: 'torch', count: 16 }
+    assert.equal(castle.menuFact(bot, ctx), 'torch-batch')
+    items.pop()
+    items[5] = { name: 'bone', count: 64 }
+    items.splice(20)
+    assert.equal(castle.menuFact(bot, ctx), 'torch-none')
+  })
+
   it('prep never words torch: castle() lays no dark cell before the body (h0lo.30)', t => {
     const { bot, ctx } = lighting(t)
     assert.equal(castle.menuFact(bot, ctx), 'torch-none')
