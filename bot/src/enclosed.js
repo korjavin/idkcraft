@@ -76,7 +76,8 @@ function galleryExit(bot, ctx, f) {
   const floor = at(bot, f.x, f.y - 1, f.z)?.name
   const stair = f.y === st.site.y + 15 && floor === 'birch_stairs'
   const high = f.y === st.site.y + 13 && floor === 'tuff'
-  const upper = (high || (f.y === st.site.y + 10 && floor === 'dirt')) && at(bot, f.x, f.y, f.z)?.name === 'torch'
+  const parapet = f.y === st.site.y + 17 && floor === 'dirt' && air(at(bot, f.x, f.y, f.z))
+  const upper = parapet || ((high || (f.y === st.site.y + 10 && floor === 'dirt')) && at(bot, f.x, f.y, f.z)?.name === 'torch')
   if (!stair && !upper && (f.y !== st.site.y + 4 || !floor?.endsWith('_planks'))) return null
   const material = high ? 'tuff' : upper ? 'andesite' : 'cobblestone'
   for (const [dx, dz] of DIRS) {
@@ -103,7 +104,9 @@ function galleryExit(bot, ctx, f) {
     if (!air(at(bot, x, f.y + 4, z))) continue
     for (const sign of [-1, 1]) {
       const a = x + sign * dz, b = z + sign * dx
-      if (at(bot, a, f.y + 1, b)?.name === material && air(at(bot, a, f.y + 2, b)) && air(at(bot, a, f.y + 3, b))) {
+      const step = at(bot, a, f.y + 1, b)
+      if (parapet && (step?.name !== 'tuff' || !castle.protects(st, step.position, step.name))) continue
+      if ((parapet || step?.name === material) && air(at(bot, a, f.y + 2, b)) && air(at(bot, a, f.y + 3, b))) {
         return { cut: column.find(c => !air(c)), x: a, y: f.y + 2, z: b }
       }
     }
