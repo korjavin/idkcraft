@@ -833,6 +833,11 @@ test('side masonry does not walk back into the same voxel when its ledge hides t
   assert.deepEqual(f.bot.placed, [])
   await f.tick()
   assert.notEqual(key(f.ctx.fleetCastleWalk?.goal || {}), key(landing))
+  // Another task can take the builder off the ledge between scans.
+  t.mock.timers.tick(60000)
+  f.feet(start)
+  await f.tick()
+  assert.notEqual(key(f.ctx.fleetCastleWalk?.goal || {}), key(landing))
   t.mock.timers.tick(60000)
   f.feet(landing)
   await f.tick()

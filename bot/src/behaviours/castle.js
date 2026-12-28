@@ -2282,7 +2282,12 @@ function sideStoneChoice(bot, ctx, st, prepColumns, now, access, policy, estates
       if (!stand) {
         area ||= stoneStance.connected(bot, terrain, pos, safe, st.site, blueprint.siteDimensions(st.rot, st.blueprintVersion))
         // The actual eye already failed here. A voxel goal cannot recenter it.
-        stand = stoneStance.nearest(bot, area, pos, cell, p => !p.equals(feet) && suitable(p), visible, prefer?.(cell) ? prefer : null)
+        // Keep the failed approach across fetch trips, but allow a valid shot from here.
+        const hidden = ctx.hiddenStoneStand
+        const avoid = hidden?.project === st && hidden.until > now && hidden.cell === cell.idx &&
+          hidden.support === support.idx && hidden.stand
+        stand = stoneStance.nearest(bot, area, pos, cell,
+          p => !p.equals(feet) && !(avoid && p.equals(avoid)) && suitable(p), visible, prefer?.(cell) ? prefer : null)
         if (stand && stoneStance.routeClear(bot, area, pos, stand, safe)) approach = area
         else stand = null
       }
@@ -7424,6 +7429,7 @@ function safeFleetArrival(bot, ctx, st, local, now) {
     }
     if (continuing) {
       if (masonry && stand.equals(feet) && !bot.pathfinder.isMoving() && !seesIndependent(bot, p, local)) {
+        ctx.hiddenStoneStand = { project: st, cell: c.idx, support: local.side.support.idx, stand, until: now + 180000 }
         stopStoneWalk(bot, ctx, 'side face hidden')
         return
       }
