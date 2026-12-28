@@ -75,6 +75,32 @@ describe('rest near player (idkcraft-p4s)', () => {
     assert.equal(ctx.stepStatus, 'done')
   })
 
+  it('rests on the large fleet work floor without chasing the entrance across walls', t => {
+    const previous = process.env.BOT_BODY
+    t.after(() => {
+      if (previous === undefined) delete process.env.BOT_BODY
+      else process.env.BOT_BODY = previous
+    })
+    process.env.BOT_BODY = 'baritone'
+    const bot = mockBot()
+    const ctx = { step: 'rest', work: true, castleWord: { kind: 'clear' },
+      castle: { fleetProject: 23, phase: 'prep', site: pos(143, 64, -13), rot: 1, blueprintVersion: 200006 } }
+    bot.entity.position = pos(177, 64, 56)
+    rest(bot, ctx, null, {})
+    assert.equal(bot.calls.setGoal, 0)
+    assert.ok(ctx.restMaterialAt)
+    bot.entity.position = pos(130, 64, 56)
+    rest(bot, ctx, null, {})
+    assert.ok(ctx.restAnchorWalk)
+    bot.entity.position = pos(176, 64, 46)
+    rest(bot, ctx, null, {})
+    assert.equal(ctx.lastGoalKey, '')
+    assert.equal(ctx.restAnchorWalk, null)
+    ctx.restMaterialAt = Date.now() - 31000
+    rest(bot, ctx, null, {})
+    assert.equal(ctx.stepStatus, 'done')
+  })
+
   it('waits at prep during entrance cooldown and retries there after two failures', t => {
     const previous = process.env.BOT_BODY
     t.after(() => {

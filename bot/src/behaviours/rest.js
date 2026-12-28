@@ -227,6 +227,16 @@ function rest(bot, ctx, target, state) {
     if (!ctx.restMaterialAt) ctx.restMaterialAt = now
     else if (now - ctx.restMaterialAt >= ANCHOR_HOLD_MS) { ctx.restMaterialAt = 0; stepDone(ctx); return }
   } else ctx.restMaterialAt = 0
+  // The large fleet floor is already on site. Walking to the entrance
+  // through finished walls can turn a material wait into repeated recovery.
+  const feet = bot.entity?.position
+  if (prep && ctx.castle.fleetProject && Math.floor(feet?.y) === prep.y &&
+      require('../castle').scaleOf(ctx.castle.blueprintVersion) >= 2 &&
+      require('../castle').inFootprint(ctx.castle, feet)) {
+    if (ctx.restAnchorWalk && /^roam-back:/.test(ctx.lastGoalKey)) require('./util').clearGoal(bot, ctx)
+    ctx.restAnchorWalk = null
+    return
+  }
   // The anchor moved (castle parked -> home): drop a walk aimed at the old one.
   if (v2 && ctx.restAnchorWalk && !sameAnchor(ctx.restAnchorWalk) && /^roam/.test(String(ctx.lastGoalKey || ''))) require('./util').clearGoal(bot, ctx)
   if (v2 && ctx.lastPathStatus === 'noPath' && sameAnchor(ctx.restAnchorWalk) &&
