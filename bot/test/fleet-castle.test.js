@@ -4164,3 +4164,15 @@ test('fleet prep leaves a lift intact while a teammate stands several blocks abo
   assert.ok(!trail.includes(key(dig)))
   assert.equal(c.bot.blockAt(dig).name, 'dirt')
 })
+
+test('Gothic prep keeps floor lighting but clears a torch in a planned stair', t => {
+  const { client, blocks } = setup(t)
+  const { bot } = client(names[0])
+  const st = { fleetProject: 23, site: { x: 143, y: 64, z: -13 }, rot: 1, blueprintVersion: 200006, phase: 'prep' }
+  const lights = ['166,64,23', '186,64,16']
+  const stair = '194,64,21'
+  for (const k of [...lights, stair]) blocks.set(k, 'torch')
+  const work = castle.prepTargets(bot, {}, st, Date.now())
+  assert.equal(work.find(c => key(c) === stair)?.obstruction, 'torch')
+  assert.deepEqual(work.map(key).filter(k => lights.includes(k)), [])
+})
