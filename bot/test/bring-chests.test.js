@@ -450,3 +450,21 @@ describe('specific item chest walks', () => {
     assert.equal(bot.pathfinder.goal.x, second.x)
   })
 })
+
+it('castle self supply bounds blind walks but keeps fresh stock and player searches', t => {
+  const prior = process.env.BOT_BODY
+  process.env.BOT_BODY = 'baritone'
+  t.after(() => { if (prior === undefined) delete process.env.BOT_BODY; else process.env.BOT_BODY = prior })
+  const bot = { entity: { position: pos(101, 64, 70) } }
+  const chest = { x: 102, y: 38, z: 56 }
+  const ctx = { chests: [chest], castle: { fleetProject: 23 } }
+  const o = { self: true, kind: 'item', peerChests: true, wants: n => n === 'cobblestone_stairs' }
+  assert.ok(bring.pickChest(bot, ctx, { ...o, self: false }))
+  assert.equal(bring.pickChest(bot, ctx, o), null)
+  chest.y = 64
+  assert.ok(bring.pickChest(bot, ctx, o))
+  o.chestSeen = ['141,64,66', '139,64,68', '126,64,53']
+  assert.equal(bring.pickChest(bot, ctx, o), null)
+  Object.assign(chest, { at: Date.now(), contents: { cobblestone_stairs: 16 } })
+  assert.ok(bring.pickChest(bot, ctx, o))
+})

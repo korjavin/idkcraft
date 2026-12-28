@@ -1490,7 +1490,15 @@ function pickChest(bot, ctx, o) {
     const wants = o.wants || (o.kind === 'block' && o.drop ? name => name === o.drop : null) ||
       (o.kind === 'item' && o.names?.length ? name => o.names.includes(name) : null)
     const hope = p => {
-      if (!sharedFood) return wants ? require('../supply-chests').sharedHope(ctx, p, wants) : 1
+      if (!sharedFood) {
+        const supply = require('../supply-chests')
+        const rank = wants ? supply.sharedHope(ctx, p, wants) : 1
+        // Castle prerequisites can fall through to crafting after nearby probes.
+        if (rank === 1 && o.self && o.peerChests && ctx.castle?.fleetProject &&
+            process.env.BOT_BODY === 'baritone' &&
+            (o.chestSeen.length >= BLOCK_CHEST_CAP || supply.deepSupply(bot, p))) return 0
+        return rank
+      }
       const rank = sharedFood.hope(p, o.wants)
       // Prefer a surface probe but keep the last emergency source.
       return rank === 1 && require('../supply-chests').deepSupply(bot, p) ? 0.5 : rank
