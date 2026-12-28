@@ -138,17 +138,20 @@ function prepLanding(bot, ctx, p) {
     !bot.entity.onGround || !(bot.health >= 16) || !c.site) return null
   const height = p.y - c.site.y
   // A suspended gallery block has no column to dig down. Bound the fall
-  // to four damage and verify the full runout before starting the pulse.
-  if (height !== 4 && (!Number.isInteger(height) || height < 5 || height > 7 || !(bot.health >= 20) ||
+  // to seven damage at full health and verify the landing before stepping.
+  if (height !== 4 && (!Number.isInteger(height) || height < 5 || height > 10 || !(bot.health >= 20) ||
       !solid(cell(bot, Math.floor(p.x), p.y - 1, Math.floor(p.z))) ||
       !air(cell(bot, Math.floor(p.x), p.y - 2, Math.floor(p.z))))) return null
   if (height === 4 && !elevated(bot, p)) return null
   for (const [dx, dz] of SIDES) {
     const x = Math.floor(p.x) + dx, z = Math.floor(p.z) + dz
     if (![0, 1, 2].every(k => safeFloor(cell(bot, x + k * dx, c.site.y - 1, z + k * dz)))) continue
+    // On taller drops the third cell is runout beyond the two clear shafts.
     const clear = k => {
       for (let y = c.site.y; y <= p.y + 1; y++) {
-        if (!air(cell(bot, x + k * dx, y, z + k * dz))) return false
+        const block = cell(bot, x + k * dx, y, z + k * dz)
+        if (height > 7 && k === 2 && y > c.site.y + 2 && safeFloor(block)) continue
+        if (!air(block)) return false
       }
       return true
     }

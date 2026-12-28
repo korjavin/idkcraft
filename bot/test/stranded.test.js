@@ -319,3 +319,32 @@ test('6tni: leave a suspended gallery ledge only with full health and a clear ru
   assert.equal(calls.forward, true)
   assert.equal(calls.dig, 0)
 })
+
+test('6tni: Y74 suspended prep ledge permits a bounded east drop after repeated failures', async () => {
+  let hazard = true
+  let fire = true
+  const { bot, calls } = mkBot((x, y, z) => {
+    if (fire && x === 168 && y === 69) return 'fire'
+    if (y === 63 || z !== 56 || x < 165 || (x === 165 && y === 73) ||
+        (x === 168 && y === 70)) return 'andesite'
+    return hazard && x === 167 && y === 64 ? 'lava' : 'air'
+  }, { x: 165.5, y: 74, z: 56.5 })
+  const read = bot.blockAt
+  bot.blockAt = v => ({ ...read(v), shapes: read(v).name === 'fire' ? [] : [[0, 0, 0, 1, 1, 1]] })
+  bot.entity.onGround = true
+  bot.health = 20
+  const ctx = { step: 'castle', castle: { fleetProject: true, phase: 'prep', blueprintVersion: 200006, site: { y: 64 } } }
+  stranded.tick(bot, ctx, 0)
+  ctx.stranded.prepYields = 3
+  assert.equal(stranded.tick(bot, ctx, 31000), false)
+  hazard = false
+  assert.equal(stranded.tick(bot, ctx, 31500), false)
+  fire = false
+  bot.health = 19
+  assert.equal(stranded.tick(bot, ctx, 32000), false)
+  bot.health = 20
+  assert.equal(stranded.tick(bot, ctx, 33000), true)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(calls.forward, true)
+  assert.equal(calls.dig, 0)
+})
