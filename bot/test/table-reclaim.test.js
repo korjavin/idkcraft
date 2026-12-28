@@ -211,6 +211,8 @@ test('fleet prep fetch and equip avoid cave walks but retain usable stations (vd
   bot.entity.position = new Vec3(162, 64, 3)
   const claim = new Vec3(161, 52, 1)
   const ctx = { step: 'castlefetch', claimedTable: claim, castle: { fleetProject: 200003, phase: 'prep', site: { y: 64 } } }
+  const self = { ...ctx, step: null, bring: { self: true, by: 'self', item: 'oak_stairs' } }
+  assert.equal(tableStation(bot, self), null)
   const equip = { ...ctx, step: 'equip' }
   assert.equal(tableStation(bot, equip), null)
   assert.equal(tableStation(bot, ctx), null)
@@ -219,7 +221,12 @@ test('fleet prep fetch and equip avoid cave walks but retain usable stations (vd
   blocks['168,64,3'] = 'crafting_table'
   assert.equal(tableStation(bot, ctx).pos.y, 64)
   assert.equal(tableStation(bot, equip).pos.y, 64)
+  assert.equal(tableStation(bot, self).pos.y, 64)
+  bot.inventory.items = () => [{ name: 'crafting_table', count: 1 }]
+  assert.equal(tableStation(bot, self), null)
+  assert.equal(tableStation(bot, { ...self, bring: { self: true, by: 'player' } }).pos.y, 64)
   bot.entity.position = new Vec3(162, 52, 1)
+  assert.equal(tableStation(bot, self).pos.y, 52)
   assert.equal(tableStation(bot, ctx).pos.y, 52)
   assert.equal(tableStation(bot, equip).pos.y, 52)
 })
