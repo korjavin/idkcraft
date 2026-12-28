@@ -79,3 +79,31 @@ it('a closer chest gets one adjacent retry before the next pantry supplies bread
   assert.deepEqual(opens, [2, 2, 12])
   assert.equal(inventory[0].name, 'bread')
 })
+
+it('retries stocked bread once after freeing a full pack without dropping building supplies', async () => {
+  const { bot, ctx, add, inventory } = fixture()
+  ctx.chests.push(pos(1))
+  add('chest', 1)
+  for (let slot = 9; slot < 45; slot++) inventory.push({ slot, name: slot === 44 ? 'gravel' : 'tuff', count: 1 })
+  bot.inventory.items = () => inventory.slice()
+  bot._syncWindow = async () => {}
+  bot.inventory.emptySlotCount = () => 36 - inventory.length
+  bot.tossStack = async (item, guard) => {
+    if (!guard(item)) return false
+    inventory.splice(inventory.indexOf(item), 1)
+  }
+  let draws = 0
+  bot.openChest = async () => ({
+    containerItems: () => [{ name: 'bread', type: 1, count: 1 }],
+    withdraw: async () => {
+      draws++
+      if (inventory.length === 36) throw Error('Unable to withdraw, Bot inventory is full.')
+      inventory.push({ name: 'bread', count: 1 })
+    },
+    close: async () => {},
+  })
+  for (let i = 0; i < 6; i++) { food.run(bot, ctx); await tick() }
+  assert.equal(draws, 2)
+  assert.equal(inventory.filter(i => i.name === 'tuff').length, 35)
+  assert.equal(inventory.at(-1).name, 'bread')
+})

@@ -1704,6 +1704,24 @@ function chestFetch(bot, ctx, o, bp, valid = null, settled = null) {
         : await stockpileMod.withdrawFromChest(bot, ctx, o.drop, need, at)
       if (valid && !valid()) return
       if (valid && res && res.outcome) console.log(`food recovery chest=${res.outcome} item=${res.name || 'none'} count=${res.got || 0}${res.why ? ` why=${JSON.stringify(res.why)}` : ''} at=${c && typeof c.x === 'number' ? `${c.x},${c.y},${c.z}` : 'home'}`)
+      // A stocked pantry can reject the draw when the bridge pack is full.
+      // Retry before marking it seen. Never build storage or discard tools here.
+      if (survivalFood && valid && process.env.BOT_BODY === 'baritone' && !o.roomTried &&
+          res?.outcome === 'error' && /bot inventory is full/i.test(res.why) &&
+          bot.inventory.emptySlotCount?.() === 0 && !bot.currentWindow) {
+        o.roomTried = true
+        const craft = require('./craft')
+        const freed = await craft.freeSlot(bot, { item: 'food', ctx, beforeLootToss(victim) {
+          return valid() && !bot.currentWindow && bot.inventory.emptySlotCount() === 0 &&
+            [0, 1].includes(craft.dropRank(victim.name)) &&
+            bot.inventory.items().some(s => s.slot === victim.slot && s.name === victim.name && s.count === victim.count)
+        } })
+        if (!valid()) return
+        if (freed) {
+          o.chestInFlight = false
+          return
+        }
+      }
       // The bridge may reach the walk goal without opening a window. Try
       // adjacent once before failing this endpoint and selecting another.
       if (survivalFood && res?.outcome === 'error' && /no window opened/i.test(res.why) && !o.openRetries?.has(key)) {
