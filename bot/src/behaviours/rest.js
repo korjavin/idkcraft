@@ -248,7 +248,7 @@ function rest(bot, ctx, target, state) {
   }
   const p = site && typeof site.floored === 'function' ? site : new Vec3(site.x, site.y, site.z)
   ctx.restAnchorWalk = { x: site.x, y: site.y, z: site.z }
-  roam(bot, ctx, { position: p }, state)
+  roam(bot, ctx, { position: p, anchorOnly: !!prep }, state)
 }
 const ANCHOR_HOLD_MS = 30 * 1000
 
