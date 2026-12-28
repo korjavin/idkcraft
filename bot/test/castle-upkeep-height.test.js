@@ -775,3 +775,16 @@ it('retries high fleet dirt from a visible landing and rejects a blocked view', 
     assert.deepEqual([x, y, z], visible ? [201, 85, 31] : [198, 88, 31])
   }
 })
+
+it('retries dirt in a Gothic plank slot from the adjacent deck, never the block being dug', () => {
+  const cell = { x: 198, y: 89, z: 35, idx: 123, kind: 'planks' }
+  const st = own({ fleetProject: true, phase: 'body', blueprintVersion: 200006 })
+  st.blocked['200006:123'] = { why: 'unreachable', tries: 2, until: 0 }
+  for (const deck of ['air', 'oak_planks']) {
+    const bot = worldBot(new Map([['198,89,35', 'dirt'], ['197,89,35', deck]]), new Vec3(199.4, 85, 40.5))
+    bot.world = { raycast: () => ({ position: new Vec3(198, 89, 35) }) }
+    castle.digCell(bot, { castle: st }, st, cell, Date.now())
+    const { x, y, z } = bot.pathfinder.goal
+    assert.deepEqual([x, y, z], deck === 'air' ? [198, 89, 35] : [197, 90, 35])
+  }
+})

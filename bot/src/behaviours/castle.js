@@ -6110,15 +6110,18 @@ function moatTop(bot, st, c) {
 }
 
 // A sphere around suspended dirt may contain no walkable floor. On retry
-// aim for loaded footing below it, keeping the normal arrival and dig guards.
+// aim for loaded footing within sight, keeping the normal arrival and dig guards.
 function obstructionLanding(bot, st, c) {
-  if (!st.fleetProject || c.prep !== 'obstruction' || st.blocked?.[bkey(st, c.idx)]?.why !== 'unreachable') return null
+  if (!st.fleetProject || st.blocked?.[bkey(st, c.idx)]?.why !== 'unreachable') return null
+  const deck = st.blueprintVersion === 200006 && (c.kind === 'planks' || c.prep === 'obstruction') && nameAt(bot, c) === 'dirt'
+  if (!deck && c.prep !== 'obstruction') return null
   const feet = bodyPos(bot)
   if (!feet || c.y <= feet.y || !bot.world?.raycast) return null
   let best = null
-  for (let dy = 4; dy >= 2; dy--) {
+  for (let dy = 4; dy >= (deck ? -1 : 2); dy--) {
     for (let dx = -3; dx <= 3; dx++) {
       for (let dz = -3; dz <= 3; dz++) {
+        if (dx === 0 && dz === 0 && dy === -1) continue // never undermine the stand
         const p = new Vec3(c.x + dx, c.y - dy, c.z + dz)
         if (best && feet.distanceTo(p) >= feet.distanceTo(best)) continue
         if (safeStoneStand(bot, p) && crownSight(bot, p.offset(0.5, 0, 0.5), c)) best = p
