@@ -5845,6 +5845,19 @@ function reachable(bot, c, bp = bodyPos(bot)) {
   return !!bp && Math.hypot(bp.x - (c.x + 0.5), (bp.y + 1.6) - (c.y + 0.5), bp.z - (c.z + 0.5)) <= build.PLACE_REACH
 }
 
+// A wall gap beside a gallery can be the exterior scaffold's only exit.
+// Approach from the continuous deck before the gap closes (idkcraft-l6cc).
+function galleryStance(bot, st, c) {
+  if (!st.fleetProject || st.blueprintVersion !== 200006 || c.kind !== 'stone' ||
+      c.prep || c.y <= st.site.y + build.PLACE_RANGE || reachable(bot, c)) return null
+  for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    const p = new Vec3(c.x + dx, c.y + 1, c.z + dz)
+    if ([0, 1, -1].every(i => /_planks$/.test(nameAt(bot, p.offset(i * dz, -1, i * dx)))) &&
+        safeStoneStand(bot, p)) return p
+  }
+  return null
+}
+
 function placeCell(bot, ctx, st, c, item, now, independent = null, choice = {}) {
   if (st.fleetProject && !c.prep && missingColumn(bot, st, now)(c)) {
     stepFailed(ctx, 'blocked')
@@ -5862,7 +5875,7 @@ function placeCell(bot, ctx, st, c, item, now, independent = null, choice = {}) 
   // flight. GoalPlaceBlock on v2 picks the column beside the cell toward
   // the body — inside the tower that is the wall, and Baritone's #goto x z
   // ends on its top (y+14): far() struck every stair 'unreachable'.
-  const stand = !ent && c.kind === 'stairs' ? stairStance(bot, c) : null
+  const stand = !ent && c.kind === 'stairs' ? stairStance(bot, c) : galleryStance(bot, st, c)
   // Upkeep fill in reach with a face: place from the stand, no fresh goal.
   if (upkeepKind(st, c) && ctx.castleGoalIdx !== c.idx && reachable(bot, c) && build.findRef(bot, p)) {
     ctx.castleGoalIdx = c.idx

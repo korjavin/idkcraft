@@ -4176,3 +4176,26 @@ test('Gothic prep keeps floor lighting but clears a torch in a planned stair', t
   assert.equal(work.find(c => key(c) === stair)?.obstruction, 'torch')
   assert.deepEqual(work.map(key).filter(k => lights.includes(k)), [])
 })
+
+test('Gothic stone gap routes onto the continuous gallery instead of the trapped exterior ledge', () => {
+  const st = { fleetProject: true, blueprintVersion: 200006, site: new Vec3(143, 64, -13) }
+  const c = { idx: 123, kind: 'stone', x: 194, y: 84, z: 22 }
+  const floor = new Map([['194,83,21', 'stone'], ['195,83,21', 'cobblestone']])
+  for (const x of [193, 194, 195]) floor.set([x, 84, 23].join(), 'oak_planks')
+  const bot = {
+    world: { getBlock: () => null }, entity: { position: new Vec3(214, 64, 35) }, entities: {}, players: {},
+    blockAt(p) { return { name: floor.get(p.toArray().join()) || 'air', boundingBox: floor.has(p.toArray().join()) ? 'block' : 'empty' } },
+    pathfinder: { setGoal(g) { this.goal = g } },
+  }
+  function route() {
+    castle.placeCell(bot, {}, st, c, null, Date.now())
+    return bot.pathfinder.goal
+  }
+  const g = route()
+  assert.deepEqual([g.x, g.y, g.z], [194, 85, 23])
+  floor.set('194,86,23', 'stone')
+  assert.equal(route().constructor.name, 'GoalPlaceBlock')
+  floor.delete('194,86,23')
+  floor.delete('193,84,23')
+  assert.equal(route().constructor.name, 'GoalPlaceBlock')
+})
