@@ -4437,7 +4437,9 @@ const gradeRetry = new WeakSet()
 // One worker handles mandatory overhead prep while the others lay courses.
 // Use the existing receipt-tracked lift, including its guarded descent.
 function startPrepLift(bot, ctx, st, choice, now) {
-  const slot = fleetCastle.roster().length > 1 ? 1 : 0
+  // Keep a single owner across partial peer visibility. The second worker is stranded below grade.
+  const size = fleetCastle.roster().length
+  const slot = size === 4 ? 3 : size > 1 ? 1 : 0
   if (fleetCastle.memberIndex(bot) !== slot || !bot.supportsGuardedDig || !bot.entity.onGround ||
       bot.health < 16 || bot.time?.timeOfDay >= 9000 || blueprint.isLighthouse(st.blueprintVersion) ||
       exteriorVisits.get(st)?.retry > now || dirtOnHand(bot) < SHELTER_RESERVE + 2 ||
@@ -8638,3 +8640,4 @@ module.exports.towerAloft = st => !!exteriorVisits.get(st)?.aloft?.()
 module.exports.clearDeparture = clearDeparture
 module.exports.supplyTower = supplyTower
 module.exports.liftEligible = liftEligible
+module.exports.startPrepLift = startPrepLift
