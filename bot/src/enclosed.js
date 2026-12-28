@@ -763,6 +763,14 @@ function runUp(bot, ctx, ep, feet, walk, finish, fail) {
   }
   ctx.recovery = ep.rec
   const r = module.exports.pillar(bot, ctx)
+  // A missed jump otherwise costs a full enclosure cooldown on a protected wall.
+  if (r === 'failed:place-error' && !ep.retriedPlacement && ctx.step === 'castle' &&
+      ctx.castle?.fleetProject && ctx.castle.phase === 'prep' && ctx.castle.blueprintVersion === 200006) {
+    ep.retriedPlacement = true
+    ep.rec.st = null
+    log('enclosed escape up retry=place-error')
+    return true
+  }
   if (r === 'done') { ep.rec.st = null; return true }
   if (r === 'failed:no-apex') {
     // Invalidate the armed placement timer before the body rises in water.

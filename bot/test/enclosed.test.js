@@ -994,3 +994,29 @@ it('lh67: step from Y77 torch on tuff onto Gothic wall and queue only the cap fo
   assert.equal(blocks.get('197,77,22'), 'cobblestone')
   await assert.rejects(bot.dig(bot.blockAt({ x: 197, y: 77, z: 22 })), /protected/)
 })
+
+for (const transient of [true, false]) it('lh67: retry one failed fleet prep pillar placement before the doorway, transient=' + transient, t => {
+  const { bot, ctx, blocks } = world()
+  Object.assign(ctx.castle, { fleetProject: true, phase: 'prep', blueprintVersion: 200006 })
+  ctx.step = 'castle'
+  for (const [x, z] of [[4, 8], [2, 8], [3, 9]]) blocks.set(`${x},66,${z}`, 'bedrock')
+  bot.inventory = { items: () => [{ name: 'dirt', count: 8 }] }
+  let calls = 0
+  t.mock.method(enclosed, 'pillar', () => {
+    if (++calls === 1) {
+      ctx.recovery.st = { placeError: true }
+      return 'failed:place-error'
+    }
+    assert.strictEqual(ctx.recovery.st, null)
+    if (!transient) return 'failed:place-error'
+    bot.entity.position.y += 2
+    return 'done'
+  })
+  for (let i = 0; i < 3; i++) {
+    bot.pathfinder.setGoal({ x: 10 * (i + 1), y: 64, z: 0 })
+    enclosed.tick(bot, ctx, 1000 + i)
+  }
+  for (let i = 2; i < 9; i++) enclosed.tick(bot, ctx, i * 1000)
+  assert.equal(calls, 2)
+  if (transient) assert.equal(bot.pathfinder.goal.y, 66)
+})
