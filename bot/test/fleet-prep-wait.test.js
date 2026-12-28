@@ -493,3 +493,16 @@ test('idle builder resumes newly clear work without a stone offer before the sco
   await goal.decide(bot, ctx)
   assert.equal(ctx.step, 'castle')
 })
+
+test('running daytime rest yields when clear prep is released after shelter', async t => {
+  const { bot, ctx, setWord } = fleet(t)
+  let now = 1_000_000
+  t.mock.method(Date, 'now', () => now)
+  ctx.fleetPrepBound = { project: ctx.castle, releaseUntil: now + 300_000 }
+  setWord('clear')
+  ctx.step = 'rest'
+  ctx.goalText = goal.goalText(goal.goalFacts(bot, ctx), ctx.home)
+  ctx.stepPick = { step: 'rest', source: 'only-option' }
+  now += 31_000
+  assert.equal((await goal.decide(bot, ctx)).action, 'castle')
+})
