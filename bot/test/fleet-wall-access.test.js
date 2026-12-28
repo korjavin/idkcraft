@@ -1001,3 +1001,15 @@ for (const material of ['dirt', 'birch_planks']) test(`only a planned floor reti
   assert.equal(rec.read(bot, st, job.id).mode, material === 'dirt' ? 'use' : 'clean')
   assert.equal(bot.blockAt(ceiling).name, material)
 })
+
+test('cleaned stair with its target still air yields before rebuilding for that cell', async t => {
+  const f = wall(t), { bot, ctx } = f.member(), st = ctx.castle
+  for (let i = 0; i < 40 && f.job()?.mode !== 'use'; i++) await f.tick()
+  assert.equal(f.job().mode, 'use')
+  assert.ok(rec.update(bot, st, f.job(), { mode: 'clean' }))
+  for (let i = 0; i < 60 && f.job().mode !== 'finished'; i++) await f.tick()
+  assert.equal(f.job().mode, 'finished')
+  assert.equal(bot.blockAt(f.target).name, 'air')
+  assert.ok(!castle.peek(bot, st, Date.now(), ctx).offer)
+  assert.ok(castle.peek(bot, st, Date.now() + 31000, ctx).offer?.funded)
+})

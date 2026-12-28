@@ -73,7 +73,11 @@ function plan(bot, ctx, st, independent, columns, policy, hooks, state, now) {
   const mayStart = record.mayStart(state, bot.username)
   if (!cache.wallSearch || cache.wallSearch.tail !== state.tail?.id || cache.wallSearch.mayStart !== mayStart || now >= cache.wallSearch.until) {
     const area = cache.stoneWalkArea
-    const proposal = (mayStart && route.find(bot, st, area, columns, policy, hooks, state.reserved)) ||
+    const misses = ctx.wallAccessMisses
+    const searchHooks = misses?.project === st && misses.until > now
+      ? { ...hooks, gate: c => misses.targets.has(key(c)) || hooks.gate(c) }
+      : hooks
+    const proposal = (mayStart && route.find(bot, st, area, columns, policy, searchHooks, state.reserved)) ||
       route.findPath(bot, st, area, columns, policy, hooks, state.reserved)
     cache.wallSearch = { proposal, tail: state.tail?.id, mayStart, until: now + 15000 }
   }
@@ -747,7 +751,23 @@ function tick(bot, ctx, st, choice, job, hooks) {
     return true
   }
   const i = job.stages.lastIndexOf('owned')
-  if (i < 0) { clearWalk(bot, ctx); if (record.update(bot, st, job, { mode: 'finished' })) console.log('castle access finished'); return true }
+  if (i < 0) {
+    clearWalk(bot, ctx)
+    if (record.update(bot, st, job, { mode: 'finished' })) {
+      // A regular stair can lose its intended placement to another stance.
+      // Let other cells compete before paying to rebuild it for the same air.
+      if (!clustered(job) && air(bot.blockAt(vec(job.target)))) {
+        const now = Date.now()
+        if (ctx.wallAccessMisses?.project !== st || ctx.wallAccessMisses.until <= now) {
+          ctx.wallAccessMisses = { project: st, until: now + RETRY_MS, targets: new Set() }
+        }
+        ctx.wallAccessMisses.targets.add(key(job.target))
+        if (ctx.castlePrep) ctx.castlePrep.wallSearch = null
+      }
+      console.log('castle access finished')
+    }
+    return true
+  }
   const c = steps[i], b = bot.blockAt(c.pos)
   if (!b) return true
   if (!exact(bot, c)) { mark(bot, st, job, i, originalAir(bot, job, b) ? 'restored' : 'conflict'); return true }
