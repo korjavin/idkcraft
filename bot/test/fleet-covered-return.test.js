@@ -650,3 +650,17 @@ test('prep pillar can land beside a wall with a clear sideways sandstone exit', 
   assert.deepEqual(['x', 'y', 'z'].map(k => bot.pathfinder.goal[k]), [0, 47, -1])
   assert.equal(bot.pathfinder.movements.canDig, false)
 })
+
+test('Gothic prep reaches natural ground eight blocks away across a graded strip', async t => {
+  const { bot, ticker, targets } = cave(t, false, {
+    site: { x: 143, y: 64, z: -13 }, rot: 1, blueprintVersion: 200006
+  })
+  bot.entity.position = new Vec3(159.5, 54, 56.5)
+  bot.blockAt = p => {
+    const air = p.y >= 64 || (p.x === 159 && p.z === 56 && p.y >= 54 && p.y < 59)
+    const grade = p.y === 63 && p.x !== 151 && p.x !== 155
+    return { position: p, name: air ? 'air' : grade ? 'cobblestone' : 'stone', stateId: air ? 0 : 1, boundingBox: air ? 'empty' : 'block' }
+  }
+  await ticker.tick()
+  assert.deepEqual(targets.at(-1)?.point, [151, 64, 48])
+})
