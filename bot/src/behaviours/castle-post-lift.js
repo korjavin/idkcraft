@@ -49,8 +49,8 @@ function bank(bot, ctx, st, x, z, height) {
 // down the entire column, clearing each band before removing the footing.
 function faceOf(base, pos, prep) {
   const x = base.x - pos.x, z = base.z - pos.z
-  // Aim below the canopy when climbing directly beside a suspended log.
-  if (prep && Math.abs(x) + Math.abs(z) === 1) return new Vec3(0, -1, 0)
+  // Aim below the canopy when climbing beside or diagonally below a suspended log.
+  if (prep && Math.max(Math.abs(x), Math.abs(z)) === 1) return new Vec3(0, -1, 0)
   return Math.abs(x) >= Math.abs(z) ? new Vec3(Math.sign(x), 0, 0) : new Vec3(0, 0, Math.sign(z))
 }
 
@@ -78,7 +78,7 @@ function startTower(bot, ctx, st, visit, list, hooks) {
   for (const c of list) {
     if (!c.sweepName || c.y < st.site.y + 6 || c.y > st.site.y + limit + 4) continue
     for (let x = -3; x <= 3; x++) for (let z = -3; z <= 3; z++) {
-      const adjacent = prep && c.prep === 'log' && Math.abs(x) + Math.abs(z) === 1
+      const adjacent = prep && c.prep === 'log' && Math.max(Math.abs(x), Math.abs(z)) === 1
       if ((!adjacent && Math.max(Math.abs(x), Math.abs(z)) < 2) || x * x + z * z > 10) continue
       const base = new Vec3(c.x + x, st.site.y, c.z + z)
       const id = key(base)
