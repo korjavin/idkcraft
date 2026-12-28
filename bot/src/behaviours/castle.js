@@ -8332,6 +8332,12 @@ function castle(bot, ctx, _target, _state, measure = readUntimed) {
     }
     if (choice?.waiting || choice?.independent?.checkContinuation) {
       const local = choice.independent
+      // A jump temporarily disconnects the route scan from the floor.
+      // Let the current placement walk land before evaluating a missing stance.
+      const walk = ctx.fleetCastleWalk
+      if (choice.waiting && !local.cell && walk?.stone >= 0 && !walk.cap && walk.project === st &&
+          walk.gen === stepGen(ctx) && walk.goal === bot.pathfinder.goal && now < walk.until &&
+          bot.entity.onGround === false && bot.pathfinder.isMoving()) return
       if (choice.waiting && startPrepLift(bot, ctx, st, choice, now)) return
       if (choice.waiting) reportPrepWait(bot, st, choice.waiting, choice.reason, local)
       if (local.cell && local.funded) workIndependentStructure(bot, ctx, st, local, now)

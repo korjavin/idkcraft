@@ -934,3 +934,17 @@ test('a two-block terrace hides the support centre but leaves a verified top cor
   assert.ok(clicked)
   assert.deepEqual(f.digs, [])
 })
+
+test('a moving builder keeps its stone goal while jumping between steps', async t => {
+  const { f, walk, ledge } = await fundedWallWalk(t)
+  f.feet(ledge.offset(0, 0.2, -2))
+  f.bot.entity.onGround = false
+  f.bot.pathfinder.isMoving = () => true
+  await f.tick()
+  assert.equal(f.bot.pathfinder.goal, walk.goal)
+  f.feet(ledge.offset(0, 1, 0))
+  f.bot.entity.onGround = true
+  f.bot.pathfinder.isMoving = () => false
+  await f.tick()
+  assert.equal(f.bot.pathfinder.goal, null)
+})
