@@ -401,3 +401,26 @@ test('castle prep sweeps supported salvage after unloading and releases the same
   drop(3, 'oak_planks', 7)
   assert.equal(loot.tick(bot, ctx), false)
 })
+
+test('empty prep sweep backs off the missed drops while fresh salvage stays eligible', t => {
+  const { bot, ctx, drop, pack } = fullPack(t)
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  const castle = { fleetProject: 23, site: { x: 6, y: 64, z: 6 }, rot: 0, phase: 'prep' }
+  Object.assign(ctx, { loot: null, step: 'castle', work: true, castle, body: { owner: 'work' } })
+  pack.length = 26
+  drop(2, 'cobblestone', 7)
+  assert.equal(loot.tick(bot, ctx), true)
+  now += 9000
+  assert.equal(loot.tick(bot, ctx), false)
+  now += 17000
+  assert.equal(loot.tick(bot, ctx), false)
+  drop(3, 'birch_log', 8)
+  assert.equal(loot.tick(bot, ctx), true)
+  assert.equal(bot.pathfinder.goal.x, 16)
+  delete bot.entities[3]
+  assert.equal(loot.tick(bot, ctx), false)
+  now += 100000
+  assert.equal(loot.tick(bot, ctx), true)
+  assert.equal(bot.pathfinder.goal.x, 15)
+})
