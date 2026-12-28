@@ -21,7 +21,7 @@ function hiddenFarmThreat(bot, ctx, entity, distance) {
 // A zombie under the pasture route repeatedly took the carpet crew off
 // course. Keep melee, recent damage and unverified cover actionable.
 function coveredWorkThreat(bot, ctx, entity, distance) {
-  if (ctx?.castle?.fleetProject && ctx.castle.phase === 'prep' && bot.health >= 16 &&
+  if (ctx?.castle?.fleetProject && (ctx.castle.phase === 'prep' || ctx.castle.phase === 'body') && bot.health >= 16 &&
       (entity.name === 'zombie' || entity.name === 'skeleton')) {
     return coveredOnRoute(bot, ctx, entity, distance, 3)
   }

@@ -510,10 +510,10 @@ for (const step of ['castle', 'gocastle']) for (const mode of ['covered', 'visib
   })
 }
 
-test('fleet prep ignores only confirmed covered cave targets in daylight (28gn)', t => {
+for (const phase of ['prep', 'body']) test(phase + ' fleet ignores only confirmed covered cave targets in daylight (28gn)', t => {
   const { bot, ctx, floor } = farmDay(t)
   const { buildState } = require('../src/perception')
-  ctx.castle = { phase: 'prep', fleetProject: 23 }
+  ctx.castle = { phase, fleetProject: 23 }
   ctx.step = 'castle'
   bot._tickerCtx = ctx
   const buried = { id: 2582750, name: 'zombie', position: bot.entity.position.offset(1, -4, 1) }
