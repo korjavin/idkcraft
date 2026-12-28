@@ -912,12 +912,13 @@ test('side masonry does not walk back into the same voxel when its ledge hides t
   assert.deepEqual(f.bot.placed, [f.cell])
 })
 
-test('a two-block terrace hides the support centre but leaves a verified top corner', async t => {
+for (const offset of [0, 0.17]) test(`two-block terrace exposes a verified top corner at offset ${offset}`, async t => {
   const f = sideWorld(t, false)
   const stand = f.cell.offset(0, 2, -1)
   f.put(stand.offset(0, -1, 0), 'grass_block')
   f.put(stand.offset(0, -2, 0), 'dirt')
   f.feet(stand)
+  f.bot.entity.position.z -= offset
   const stance = require('../src/fleet-stone-stance')
   assert.equal(stance.seesTop(f.bot, f.bot.entity.position, f.cell), false)
   let clicked = false

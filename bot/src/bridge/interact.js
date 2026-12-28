@@ -169,7 +169,8 @@ function installInteract(bot) {
     const cursor = { x: 0.5 + faceVector.x * 0.5, y: 0.5 + faceVector.y * 0.5, z: 0.5 + faceVector.z * 0.5 }
     if (options.topCursor) {
       const { x, y, z } = options.topCursor
-      if (faceVector.y !== 1 || y !== 1 || ![0.25, 0.75].includes(x) || ![0.25, 0.75].includes(z)) throw new Error('invalid top-face cursor')
+      const inset = Math.min(x, 1 - x)
+      if (faceVector.y !== 1 || y !== 1 || ![0.125, 0.25].includes(inset) || ![inset, 1 - inset].includes(x) || ![inset, 1 - inset].includes(z)) throw new Error('invalid top-face cursor')
       cursor.x = x
       cursor.z = z
     }
