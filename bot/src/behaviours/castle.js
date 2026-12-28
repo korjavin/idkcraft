@@ -241,6 +241,14 @@ function entrance(st) {
   return { x: st.site.x + e.dx, y: st.site.y + e.dy, z: st.site.z + e.dz }
 }
 
+// The Gothic apron is six blocks outside the door. Keep the usual
+// two-block working distance without moving the shared entrance.
+function doorStance(st, c) {
+  const e = entrance(st)
+  if (st.blueprintVersion !== 200006) return e
+  return { x: c.x + 2 * Math.sign(e.x - c.x), y: e.y, z: c.z + 2 * Math.sign(e.z - c.z) }
+}
+
 // Door sill (idkcraft-lqgo, the house z591 rule): on the v2 body the block
 // under the gate door is never natural ground. groundCell guards that dirt
 // from the v1 pathfinder only — Baritone break bans are names (body.js
@@ -5870,7 +5878,7 @@ function placeCell(bot, ctx, st, c, item, now, independent = null, choice = {}) 
   // hang on the gate's outer face: placed from the apron too. The blast
   // furnace (g0z.50) places from its stance north of the cell, looking
   // south-into-kitchen, so its front faces into the room.
-  const ent = c.kind === 'door' || c.kind === 'banner' ? entrance(st) : c.kind === 'blast_furnace' ? c.stance || null : null
+  const ent = c.kind === 'door' ? doorStance(st, c) : c.kind === 'banner' ? entrance(st) : c.kind === 'blast_furnace' ? c.stance || null : null
   // Stairs (idkcraft-stairs): stand on the step below, facing up the
   // flight. GoalPlaceBlock on v2 picks the column beside the cell toward
   // the body — inside the tower that is the wall, and Baritone's #goto x z
@@ -6211,7 +6219,7 @@ function digCell(bot, ctx, st, c, now, approved = null) {
   if (footprintOnly && !castleClears(clear, c, name)) { blockCell(ctx, st, c, `kept-${name}`, now); return }
   // The doorway clears from the apron like the door places (rig: scaffold
   // in the doorway, dug from the inner stair step = walled below-feet).
-  const ent = c.kind === 'door' ? entrance(st) : null
+  const ent = c.kind === 'door' ? doorStance(st, c) : null
   // Prep in reach (owner 2026-11-13): dig from where we stand, like a player
   // clearing the 3x3 around him, instead of a fresh walk per block.
   // Upkeep cells too (prod bot3: a fresh goal per in-reach litter cost a tick each).

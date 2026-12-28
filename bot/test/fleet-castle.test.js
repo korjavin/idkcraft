@@ -4199,3 +4199,19 @@ test('Gothic stone gap routes onto the continuous gallery instead of the trapped
   floor.delete('193,84,23')
   assert.equal(route().constructor.name, 'GoalPlaceBlock')
 })
+
+test('Gothic door approach stays two blocks outside the sill on every rotation', () => {
+  for (const rot of [1, 0, 2, 3]) {
+    const st = { fleetProject: true, blueprintVersion: 200006, site: new Vec3(143, 64, -13), rot }
+    const c = blueprint.absPlan(st.site, rot, st.blueprintVersion).cells.find(b => b.kind === 'door')
+    const bot = {
+      entity: { position: new Vec3(214, 64, 35) },
+      blockAt: () => ({ name: 'air', boundingBox: 'empty' }),
+      pathfinder: { setGoal(g) { this.goal = g } },
+    }
+    castle.placeCell(bot, {}, st, c, null, Date.now())
+    const g = bot.pathfinder.goal
+    const [dx, dz] = [[0, -2], [2, 0], [0, 2], [-2, 0]][rot]
+    assert.deepEqual([g.x, g.y, g.z], [c.x + dx, c.y, c.z + dz])
+  }
+})
