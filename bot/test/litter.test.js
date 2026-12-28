@@ -500,3 +500,21 @@ test('fleet tidy preserves the two shallow grade fills under the Gothic courtyar
   assert.equal(protectedAt(140, 63), false)
   assert.equal(litter.planned(ctx, new Vec3(204, 63, 27), 'cobblestone'), false)
 })
+
+test('etg4: body backoff does not send builders down a shaft or up an old tower', t => {
+  const { bot, ctx, e, blocks, k } = ledge(t, 151.5, 58.5)
+  ctx.castle = { site: { x: 143, y: 64, z: -13 }, phase: 'body', fleetProject: 23, blueprintVersion: 200006 }
+  const feasible = () => tidy.tidyFeasible({ time: 'day' }, bot, ctx)
+  for (const y of [28, 119]) {
+    Object.assign(e, { x: 160, y, z: 59, reason: 'pillar_up' })
+    blocks.set(k(e), e.name)
+    bot.entity.position = new Vec3(145.5, 64, 74.5)
+    assert.equal(feasible(), false)
+    assert.equal(ctx.litter[0], e)
+    ctx.llmOrder = { explicit: true, i: 0, steps: [{ step: 'tidy' }] }
+    assert.equal(feasible(), true)
+    delete ctx.llmOrder
+    bot.entity.position = new Vec3(159.5, y, 59.5)
+    assert.equal(feasible(), true)
+  }
+})
