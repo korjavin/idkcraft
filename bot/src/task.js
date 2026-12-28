@@ -4800,6 +4800,20 @@ function taskTick(bot, ctx, now = Date.now()) {
       // the commitment window.
       const why = castleProgressWhy(state, cur)
       const placed = castlePlacedProgressed(state, cur)
+      const cuts = ctx.castlePrepCuts
+      const freshCut = cuts?.project === ctx.castle && ctx.castle.phase === 'prep' &&
+        cuts.cells.size > (cuts.credited || 0)
+      if (freshCut) cuts.credited = cuts.cells.size
+      if (freshCut && !(why && placed)) {
+        // Preserve the site low-water mark even when the shared backlog grew.
+        state.placedStallMs = 0
+        state.placedLastAt = now
+        progressReset(state, kind, now)
+        logReset(kind, 'prep-cut')
+        const commit = ctx.goal?.commit
+        if (commit) endCommit(bot, ctx, kind, state, commit, 'progress', now)
+        return
+      }
       if (why && placed) {
         state.done = cur.done
         state.total = cur.total
