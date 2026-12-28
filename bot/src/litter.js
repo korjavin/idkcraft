@@ -42,6 +42,11 @@ function planned(ctx, pos, name, reason) {
     const towerAccess = reason === 'lighthouse-access'
     if (towerAccess && castle.inFootprint(ctx.castleShelf, pos)) return true
     if (castle.anyCastle(ctx, (c) => {
+      // Fleet grading fills shallow holes two blocks deep. Recovery pillars
+      // in that band now support the courtyard, even on restored receipts.
+      if (reason === 'pillar_up' && c.fleetProject && !castle.isLighthouse(c.blueprintVersion) &&
+          pos.y < c.site.y && pos.y >= c.site.y - 2 &&
+          castle.inFootprint(c, { ...pos, y: c.site.y })) return true
       if (!castle.inFootprint(c, pos)) return false
       if (!towerAccess || !castle.isLighthouse(c.blueprintVersion)) return true
       const k = key(pos)
