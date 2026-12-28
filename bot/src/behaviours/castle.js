@@ -7451,8 +7451,8 @@ function safeFleetArrival(bot, ctx, st, local, now) {
     // ever exposing a usable face. Yield briefly without spending a strike.
     if (c.kind === 'stone') {
       const prev = ctx.stoneApproaches
-      // A fence restock can split three attempts across steps in just over a minute.
-      const recent = prev?.project === st ? prev.moves.filter(m => now - m.at < 90000) : []
+      // A trip to the far fence split three failed walks across 185 seconds.
+      const recent = prev?.project === st ? prev.moves.filter(m => now - m.at < 240000) : []
       const key = `${c.idx}@${stand.x},${stand.y},${stand.z}`
       if (recent.filter(m => m.key === key).length >= 2) {
         stopStoneWalk(bot, ctx)
