@@ -1036,7 +1036,7 @@ function chestTick(bot, ctx, f, d) {
     }
     const left = dr.left
     if (dr.why === 'pack-full' && left > 0 && ordinaryStorageWork(ctx) &&
-        ((d.kind === 'stone' && left === need0) || blueprint.LIGHTHOUSE_MATERIALS[d.kind])) {
+        ((['stone', 'torch'].includes(d.kind) && left === need0) || blueprint.LIGHTHOUSE_MATERIALS[d.kind])) {
       f.chestPackFull = { gen, project, kind: d.kind }
       if (dr.counts) snapshotChest(ctx, k, dr.counts)
       console.log(`castlefetch ${d.kind}: stocked chest withdrawal blocked by a full inventory at ${k} drew=${need0 - left}`)
