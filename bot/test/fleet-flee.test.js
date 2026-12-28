@@ -366,3 +366,22 @@ for (const step of ['rest', 'shelter']) test(step + ' during prep can cross a ve
   bot.blockAt = read
   assert.ok(fleeReflex(bot, ctx))
 })
+
+test('castle body crosses a solid roof above a hidden outer guard but retains close defense', t => {
+  const { bot, ctx, threat } = course(t)
+  ctx.castle.phase = 'body'
+  ctx.step = 'castle'
+  const p = bot.entity.position
+  threat.position = p.offset(7, -3, 0)
+  bot.world = { raycast: () => ({}) }
+  const read = bot.blockAt
+  bot.blockAt = q => q.y === p.y - 1
+    ? { name: 'andesite', position: q, boundingBox: 'block', shapes: [[0, 0, 0, 1, 1, 1]] }
+    : read(q)
+  assert.equal(fleeReflex(bot, ctx), false)
+  bot.world.raycast = () => null
+  assert.ok(fleeReflex(bot, ctx))
+  bot.world.raycast = () => ({})
+  threat.position = p.offset(1, -3, 0)
+  assert.ok(fleeReflex(bot, ctx))
+})

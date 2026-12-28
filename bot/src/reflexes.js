@@ -713,13 +713,15 @@ function fleeReflex(bot, ctx, state) {
   // guard returns there, but retain the full inner guard during rest.
   const resting = ctx.step === 'rest' || ctx.step === 'shelter'
   const prep = fleet && ctx.castle.phase === 'prep' && (ctx.step === 'castle' || ctx.step === 'gocastle' || resting) && bot.entity.onGround === true
-  const guardCandidate = e => ctx.castle.phase === 'complete' || (prep && bp.y - e.position.y >= 3)
+  // During masonry only relax the extended perimeter over a verified roof.
+  const building = fleet && ctx.castle.phase === 'body' && ctx.step === 'castle' && bot.entity.onGround === true
+  const guardCandidate = e => ctx.castle.phase === 'complete' || ((prep || building) && bp.y - e.position.y >= 3)
   const covered = (e, dist) => {
-    if (prep) {
+    if (prep || building) {
       // A worker can cross directly over a cave during grading. Verify
       // both the roof and the worker's floor on every tick, since either
       // can be the next cut. Keep checking for a second surface threat.
-      if ((!resting || dist > CREEPER_FLEE_RANGE) && guardCandidate(e) && dist <= range && entityVisible(bot, e) === false) {
+      if ((!(resting || building) || dist > CREEPER_FLEE_RANGE) && guardCandidate(e) && dist <= range && entityVisible(bot, e) === false) {
         try {
           const feet = e.position.floored()
           if (fullBlock(bot.blockAt(bp.floored().offset(0, -1, 0))) &&
@@ -730,7 +732,7 @@ function fleeReflex(bot, ctx, state) {
         } catch (_) { /* unknown cover: keep guarding */ }
       }
       // Only yield the outer band after three distinct retreats above a hidden shelf.
-      return ctx.step !== 'shelter' && guardCandidate(e) && dist > 8 && returns?.threat === e && returns.count >= 3 &&
+      return !building && ctx.step !== 'shelter' && guardCandidate(e) && dist > 8 && returns?.threat === e && returns.count >= 3 &&
         Date.now() < returns.until && ctx.fleetFlee?.key !== `flee:${e.id}` && entityVisible(bot, e) === false
     }
     if (delivery && coveredDayThreat(bot, ctx, e, dist)) return true
@@ -797,7 +799,7 @@ function fleeReflex(bot, ctx, state) {
   const p = creeper.position
   ctx.reflexTrigger = `threat=creeper tpos=${Math.round(p.x)},${Math.round(p.y)},${Math.round(p.z)} tdist=${d.toFixed(1)} visible=${entityVisible(bot, creeper)}`
   if (ctx.fleetFlee && (!fleet || ctx.fleetFlee.key !== key)) endFleetFlee(ctx)
-  if (fleet && guardCandidate(creeper) && !ctx.fleetFlee && d > 8 && entityVisible(bot, creeper) === false) {
+  if (fleet && !building && guardCandidate(creeper) && !ctx.fleetFlee && d > 8 && entityVisible(bot, creeper) === false) {
     if (returns?.threat === creeper && Date.now() < returns.until) returns.count++
     else ctx.guardReturns = { threat: creeper, count: 1, until: Date.now() + 60000 }
   }
