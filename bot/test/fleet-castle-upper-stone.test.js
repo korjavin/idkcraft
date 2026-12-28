@@ -899,6 +899,38 @@ test('side masonry does not walk back into the same voxel when its ledge hides t
   assert.notEqual(key(f.ctx.fleetCastleWalk?.goal || {}), key(landing))
   t.mock.timers.tick(60000)
   f.feet(landing)
+  // At the centre the upper face also becomes visible off-centre.
+  f.bot.placeBlock = async (ref, face, options) => {
+    if (!options.topCursor) return f.place(ref, face, options)
+    assert.equal(key(ref.position), key(f.cell.offset(0, -1, 0)))
+    assert.equal(face.y, 1)
+    assert.ok(options.canPlace())
+    f.put(f.cell, f.bot.heldItem.name)
+    f.bot.placed.push(f.cell)
+  }
   await f.tick()
   assert.deepEqual(f.bot.placed, [f.cell])
+})
+
+test('a two-block terrace hides the support centre but leaves a verified top corner', async t => {
+  const f = sideWorld(t, false)
+  const stand = f.cell.offset(0, 2, -1)
+  f.put(stand.offset(0, -1, 0), 'grass_block')
+  f.put(stand.offset(0, -2, 0), 'dirt')
+  f.feet(stand)
+  const stance = require('../src/fleet-stone-stance')
+  assert.equal(stance.seesTop(f.bot, f.bot.entity.position, f.cell), false)
+  let clicked = false
+  f.bot.placeBlock = async (ref, face, { canPlace, topCursor }) => {
+    assert.equal(key(ref.position), key(f.cell.offset(0, -1, 0)))
+    assert.equal(face.y, 1)
+    assert.ok(stance.seesTop(f.bot, f.bot.entity.position, f.cell, topCursor))
+    assert.ok(canPlace())
+    f.put(f.cell.offset(0, 1, 0), 'stone')
+    assert.equal(canPlace(), false)
+    clicked = true
+  }
+  await f.tick()
+  assert.ok(clicked)
+  assert.deepEqual(f.digs, [])
 })
