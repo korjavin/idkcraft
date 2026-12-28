@@ -79,6 +79,18 @@ describe('castle batch capped by need', () => {
     assert.equal(ctx.castle.status, 'filling a floor hole')
     assert.notEqual(ctx.stepStatus, 'failed:no-planks')
   })
+  it('keeps large fleet helpers on masonry even with cached lighting targets', t => {
+    const member = t.mock.method(require('../src/fleet-castle'), 'memberIndex', () => 0)
+    const ctx = {}
+    const bot = { blockAt: p => ({ name: p.y === SITE.y - 1 ? 'stone' : 'air', boundingBox: p.y === SITE.y - 1 ? 'block' : 'empty', light: 0 }) }
+    const st = { site: SITE, rot: 1, blueprintVersion: 200006, fleetProject: true, phase: 'body', blocked: {} }
+    const targets = () => quiet(() => castle.darkTargets(bot, ctx, st, Date.now()))
+    assert.ok(targets().length)
+    member.mock.mockImplementation(() => 2)
+    assert.deepEqual(targets(), [])
+    st.phase = 'complete'
+    assert.ok(targets().length)
+  })
   it('dark cells past the gocastle leash are not targets', () => {
     const bot = { blockAt: (p) => ({ name: p.y === 63 ? 'stone' : 'air', boundingBox: p.y === 63 ? 'block' : 'empty', light: 0 }) }
     const st = { site: { x: 0, y: 64, z: 0 }, rot: 0, blocked: {} }
