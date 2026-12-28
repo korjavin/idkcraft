@@ -1045,3 +1045,23 @@ it('pbpw: leave the upper birch stair through two repairable caps onto the nave 
   assert.equal(enclosed.tick(bot, ctx, Date.now() + 10), false)
   assert.equal(bot.pathfinder.goal, null)
 })
+
+it('57c8: exit the dirt lift onto the Gothic parapet and restore the andesite cap', async () => {
+  const { bot, ctx, blocks } = world()
+  Object.assign(ctx.castle, { site: { x: 143, y: 64, z: -13 }, rot: 1, blueprintVersion: 200006, fleetProject: true, phase: 'prep' })
+  ctx.step = 'castle'
+  bot.entity.position = { x: 165.5, y: 81, z: 51.2 }
+  blocks.set('165,80,51', 'dirt')
+  blocks.set('164,81,51', 'tuff')
+  blocks.set('164,82,51', 'andesite')
+  blocks.set('164,82,52', 'tuff')
+  require('../src/behaviours/util').installDigGuard(bot, ctx)
+  for (let i = 0; i < 6; i++) {
+    if (i < 3) bot.pathfinder.setGoal({ x: i, y: 64, z: 50 })
+    enclosed.tick(bot, ctx, Date.now() + i)
+    await flush()
+  }
+  assert.deepEqual(ctx.enclosedEscapes, [{ x: 164, y: 82, z: 51, name: 'andesite' }])
+  assert.equal(bot.pathfinder.goal.y, 83)
+  assert.equal(blocks.get('164,81,51'), 'tuff')
+})
