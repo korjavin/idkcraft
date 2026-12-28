@@ -361,7 +361,7 @@ async function fundedWallWalk(t) {
 test('a fence fetch between stone walks does not restart the same approach budget', async t => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
   const { f, walk } = await fundedWallWalk(t)
-  for (const delay of [31000, 32000]) {
+  for (const delay of [31000, 155000]) {
     f.bot.pathfinder.setGoal(null)
     f.ctx.stepGen = (f.ctx.stepGen || 0) + 2
     t.mock.timers.tick(delay)
