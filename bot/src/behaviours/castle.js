@@ -1299,8 +1299,8 @@ function prepTargets(bot, ctx, st, now, refresh = false) {
   const laid = st.fleetProject && ((x, y, z, name) => {
     const p = at.get(`${x},${y},${z}`)
     // Keep lighting allowed by darkTargets. Otherwise prep carries each
-    // floor torch outside and the lighting worker immediately replaces it.
-    if (name === 'torch' && !p && y >= sy && st.blueprintVersion === 200006 &&
+    // torch outside and the lighting worker immediately replaces it.
+    if (blueprint.matches('torch', name) && !p && y >= sy && st.blueprintVersion === 200006 &&
       !(x === door.x && y === door.y && z === door.z) &&
       !blueprint.decorPlan(st.site, st.rot, st.blueprintVersion).at.has(`${x},${y},${z}`)) return true
     // A storage chest above the new fence need not move to grade the ground.

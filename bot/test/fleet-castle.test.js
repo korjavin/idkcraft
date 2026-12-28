@@ -4182,11 +4182,13 @@ test('Gothic prep keeps floor lighting but clears a torch in a planned stair', t
   const { bot } = client(names[0])
   const st = { fleetProject: 23, site: { x: 143, y: 64, z: -13 }, rot: 1, blueprintVersion: 200006, phase: 'prep' }
   const lights = ['166,64,23', '186,64,16']
+  const wallLights = ['165,75,16', '165,82,9']
   const stair = '194,64,21'
   for (const k of [...lights, stair]) blocks.set(k, 'torch')
+  for (const k of wallLights) blocks.set(k, 'wall_torch')
   const work = castle.prepTargets(bot, {}, st, Date.now())
   assert.equal(work.find(c => key(c) === stair)?.obstruction, 'torch')
-  assert.deepEqual(work.map(key).filter(k => lights.includes(k)), [])
+  assert.deepEqual(work.map(key).filter(k => lights.includes(k) || wallLights.includes(k)), [])
 })
 
 test('Gothic stone gap routes onto the continuous gallery instead of the trapped exterior ledge', () => {
