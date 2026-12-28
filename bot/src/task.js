@@ -4804,7 +4804,7 @@ function taskTick(bot, ctx, now = Date.now()) {
       const freshCut = cuts?.project === ctx.castle && ctx.castle.phase === 'prep' &&
         cuts.cells.size > (cuts.credited || 0)
       if (freshCut) cuts.credited = cuts.cells.size
-      if (freshCut && !(why && placed)) {
+      if (freshCut && cur.prepLeft > state.prepLeft && !(why && placed)) {
         // Preserve the site low-water mark even when the shared backlog grew.
         state.placedStallMs = 0
         state.placedLastAt = now
