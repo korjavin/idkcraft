@@ -7427,6 +7427,22 @@ function safeFleetArrival(bot, ctx, st, local, now) {
       blockCell(ctx, st, c, 'no safe route', now)
       return
     }
+    // Native goals can finish at opposite edges of adjacent tiles without
+    // ever exposing a usable face. Yield briefly without spending a strike.
+    if (c.kind === 'stone') {
+      const prev = ctx.stoneApproaches
+      const recent = prev?.project === st && prev.gen === stepGen(ctx) ? prev.moves.filter(m => now - m.at < OCC_WAIT_MS) : []
+      const key = `${c.idx}@${stand.x},${stand.y},${stand.z}`
+      if (recent.length === 4 && recent[0].key === key && recent[2].key === key &&
+          recent[1].key !== key && recent[1].key === recent[3].key) {
+        stopStoneWalk(bot, ctx)
+        pauseCell(ctx, st, c, now, 'alternating stances')
+        console.log(`castle stance retry cell=${c.x},${c.y},${c.z} goals=${key}/${recent[1].key}`)
+        ctx.stoneApproaches = null
+        return
+      }
+      ctx.stoneApproaches = { project: st, gen: stepGen(ctx), moves: [...recent.slice(-3), { key, at: now }] }
+    }
     const goal = new goals.GoalBlock(stand.x, stand.y, stand.z)
     ctx.fleetCastleWalk = { project: st, goal, gen: stepGen(ctx), stone: c.idx, until: now + UPKEEP_STALL_MS }
     if (masonry) ctx.fleetCastleWalk.sideStone = local
@@ -7435,6 +7451,7 @@ function safeFleetArrival(bot, ctx, st, local, now) {
     bot.pathfinder.setGoal(goal)
     return
   }
+  ctx.stoneApproaches = null
   stopStoneWalk(bot, ctx)
   return true
 }

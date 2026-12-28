@@ -792,3 +792,21 @@ test('a peer closing the approach invalidates the cached connection before issui
   f.put(mid, 'cobblestone')
   assert.equal(stance.routeClear(f.bot, area, start, end, safe), false)
 })
+
+test('repeated alternating masonry goals yield the cell without retiring it', async t => {
+  const f = sideWorld(t, false)
+  const goals = []
+  for (const z of [21, 22, 21, 22, 21]) {
+    f.feet(f.pos(7, 0, z))
+    f.bot.pathfinder.setGoal(null)
+    await f.tick()
+    const goal = f.bot.pathfinder.goal
+    if (goal) goals.push(key(goal))
+  }
+  assert.notEqual(goals[0], goals[1])
+  assert.deepEqual(goals, [goals[0], goals[1], goals[0], goals[1]])
+  const hold = f.st.blocked[`${f.st.blueprintVersion}:${f.at.get(key(f.cell)).idx}`]
+  assert.equal(hold.tries, 0)
+  assert.ok(hold.until > Date.now())
+  assert.deepEqual(f.bot.placed, [])
+})
