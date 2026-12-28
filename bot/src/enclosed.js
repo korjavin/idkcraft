@@ -64,6 +64,33 @@ function targetKey(g, ctx) {
   return String((ctx.lastDecision && ctx.lastDecision.action) || ctx.step || 'none')
 }
 
+// Shared footing blocks pillar placement. Leave the wall base as a step
+// and open only matching masonry leading to a loaded gallery landing.
+function galleryExit(bot, ctx, f) {
+  const st = ctx.castle
+  if (!st?.fleetProject || st.phase !== 'prep' || st.blueprintVersion !== 200006 ||
+      f.y !== st.site.y + 4 || !bot.entity.onGround || !at(bot, f.x, f.y - 1, f.z)?.name.endsWith('_planks') ||
+      !air(at(bot, f.x, f.y + 2, f.z))) return null
+  for (const [dx, dz] of DIRS) {
+    const x = f.x + dx, z = f.z + dz
+    if (at(bot, x, f.y, z)?.name !== 'cobblestone') continue
+    if (Object.values(bot.players || {}).some(player => {
+      const p = player?.entity?.position
+      return p && p.y >= f.y + 1 && Math.abs(p.x - x - 0.5) < 0.81 && Math.abs(p.z - z - 0.5) < 0.81
+    })) continue
+    const column = [1, 2, 3].map(d => at(bot, x, f.y + d, z))
+    if (!column.every(b => air(b) || (b?.name === 'cobblestone' && castle.protects(st, b.position, b.name) && breakable(bot, ctx, b) === 'own'))) continue
+    if (!air(at(bot, x, f.y + 4, z))) continue
+    for (const sign of [-1, 1]) {
+      const a = x + sign * dz, b = z + sign * dx
+      if (at(bot, a, f.y + 1, b)?.name === 'cobblestone' && air(at(bot, a, f.y + 2, b)) && air(at(bot, a, f.y + 3, b))) {
+        return { cut: column.find(c => !air(c)), x: a, y: f.y + 2, z: b }
+      }
+    }
+  }
+  return null
+}
+
 // Exit directions, best first: the first layer (both body cells) diggable or
 // own build, solid floor under it (never a drop), no lava; fewest own cells,
 // then pointing away from the castle centre. The tunnel walks each in turn.
@@ -397,6 +424,10 @@ function tick(bot, ctx, now = Date.now(), resumeQuarry, skipLegacy = false, reti
       s.ep = null
     }
   }
+  if (galleryExit(bot, ctx, feet)) {
+    s.ep = { mode: 'gallery', origin: feet, start: now, cells: [], own: 0 }
+    return run(bot, ctx, s, feet, now)
+  }
   const repairColumn = repairExit(bot, ctx, feet)
   if (repairColumn) {
     s.ep = { repairColumn, mode: 'repair', start: now, cells: [], own: 0 }
@@ -533,6 +564,14 @@ function run(bot, ctx, s, feet, now) {
     return true
   }
   if (ep.digging) return true
+  if (ep.mode === 'gallery') {
+    if (ep.failed || now - ep.start > 20000) return finish('gallery-failed')
+    if (feet.y >= ep.origin.y + 2 && bot.entity.onGround) return finish('out')
+    if (ep.goal) return true
+    const g = galleryExit(bot, ctx, feet)
+    if (!g || ep.own >= MAX_OWN) return finish('gallery-changed')
+    return g.cut ? dig(bot, ctx, ep, g.cut, 'own') : walk(g.x, g.y, g.z)
+  }
   if (ep.stepped) {
     const u = ep.up
     const landed = feet.x === u.x && feet.z === u.z && bot.entity.onGround && Math.abs(bot.entity.position.y - u.h) <= 0.07
@@ -606,7 +645,14 @@ function dig(bot, ctx, ep, block, why) {
     try {
       const tool = bot.pathfinder && bot.pathfinder.bestHarvestTool && bot.pathfinder.bestHarvestTool(block)
       if (tool) await bot.equip(tool, 'hand')
-      await bot.dig(block)
+      if (ep.mode === 'gallery') {
+        const live = galleryExit(bot, ctx, ep.origin)?.cut?.position
+        if (sessions.get(ctx)?.ep !== ep || ctx.paused || live?.x !== c.x || live.y !== c.y || live.z !== c.z) throw new Error('gallery changed')
+        ctx.galleryCut = c
+      }
+      let pending
+      try { pending = bot.dig(block) } finally { if (ep.mode === 'gallery') delete ctx.galleryCut }
+      await pending
       // Under a roof the ordinary sky-open dig observer misses these.
       // Keep the original material for the repair after leaving the hole.
       if (why !== 'own' && /^(farmland|dirt|grass_block|stone|cobblestone|andesite|diorite|granite|tuff|deepslate|cobbled_deepslate|deepslate_tiles)$/.test(block.name)) {

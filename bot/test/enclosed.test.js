@@ -904,3 +904,25 @@ it('three different prep placements with noPath count as distinct routes from a 
   assert.equal(fail(12), true)
   assert.ok(ctx.enclosedUntil)
 })
+
+it('7q4o: open a step onto the gallery without dropping the crew or leaving the dig guard open', async () => {
+  const { bot, ctx, blocks } = world()
+  blocks.clear()
+  Object.assign(ctx.castle, { site: { x: 143, y: 64, z: -13 }, rot: 1, blueprintVersion: 200006, fleetProject: true, phase: 'prep' })
+  bot.entity.position = { x: 191.5, y: 68, z: 23.5 }
+  blocks.set('191,67,23', 'oak_planks')
+  for (let y = 68; y <= 71; y++) blocks.set('191,' + y + ',22', 'cobblestone')
+  for (const key of ['190,69,23', '192,69,23', '191,69,24']) blocks.set(key, 'oak_planks')
+  blocks.set('192,69,22', 'cobblestone')
+  require('../src/behaviours/util').installDigGuard(bot, ctx)
+  for (let i = 0; i < 9; i++) {
+    if (i < 3) bot.pathfinder.setGoal({ x: i, y: 64, z: 50 })
+    enclosed.tick(bot, ctx, 1000 + i)
+    await flush()
+  }
+  assert.deepEqual(ctx.enclosedEscapes?.map(b => b.y), [69, 70, 71])
+  assert.equal(blocks.get('191,67,23'), 'oak_planks')
+  assert.equal(blocks.get('191,68,22'), 'cobblestone')
+  await assert.rejects(bot.dig(bot.blockAt({ x: 191, y: 68, z: 22 })), /protected/)
+  assert.equal(bot.pathfinder.goal.y, 70)
+})
