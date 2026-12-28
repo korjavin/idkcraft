@@ -67,6 +67,26 @@ describe('rest near player (idkcraft-p4s)', () => {
     assert.notEqual(ctx.lastGoalKey, 'roam-back:P')
   })
 
+  it('waits at prep during entrance cooldown and retries there after two failures', t => {
+    const previous = process.env.BOT_BODY
+    t.after(() => {
+      if (previous === undefined) delete process.env.BOT_BODY
+      else process.env.BOT_BODY = previous
+    })
+    process.env.BOT_BODY = 'baritone'
+    const bot = mockBot()
+    bot.entity.position = pos(205, 71, 17)
+    const ctx = { step: 'rest', work: true, home: { site: pos(122, 62, 249) },
+      castle: { phase: 'prep', site: pos(143, 64, -13), rot: 1, blueprintVersion: 200006 } }
+    const entrance = require('../src/behaviours/castle').entrance(ctx.castle)
+    ctx.restAnchorFail = { ...entrance, n: 2, until: Date.now() + 60000 }
+    rest(bot, ctx, null, {})
+    assert.ok(!ctx.restAnchorWalk)
+    ctx.restAnchorFail.until = Date.now() - 1
+    rest(bot, ctx, null, {})
+    assert.deepEqual(ctx.restAnchorWalk, entrance)
+  })
+
   it('falls back to the site with nobody around', () => {
     const bot = mockBot()
     const ctx = { lastGoalKey: '', home: { site: pos(100, 64, 100) } }
