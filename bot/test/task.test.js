@@ -275,8 +275,13 @@ describe('task stall clock (vmzq.2)', () => {
     ctx.castlePrepCuts.cells.add('195,64,21')
     taskMod.taskTick(bot, ctx, t + 3000)
     assert.equal(ctx.task.castle.stallMs, 999)
+    // A flat scan after a reset must leave the normal watchdog running.
     ctx.castlePrepCuts.cells.add('164,68,33')
     taskMod.taskTick(bot, ctx, t + 4000)
+    assert.equal(ctx.task.castle.stallMs, 1999)
+    ctx.task.castle.prepLeft = ctx.task.castle.placedPrep = 1
+    ctx.castlePrepCuts.cells.add('165,68,33')
+    taskMod.taskTick(bot, ctx, t + 5000)
     assert.equal(ctx.task.castle.stallMs, 0)
   })
 
