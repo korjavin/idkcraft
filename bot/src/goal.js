@@ -13,7 +13,7 @@
 // fallback and disagreement reference, exactly like hybridBrain.
 
 const { countItems, wornItems, HOSTILE_NAMES } = require('./perception')
-const { orderedFarmPending, hiddenFarmThreat, coveredCarpetZombie, coveredDayThreat, coveredOnRoute } = require('./farm-order')
+const { orderedFarmPending, hiddenFarmThreat, coveredWorkThreat, coveredDayThreat, coveredOnRoute } = require('./farm-order')
 const Vec3 = require('vec3')
 const buildMod = require('./behaviours/build')
 const forageMod = require('./behaviours/forage')
@@ -817,7 +817,7 @@ function threatNear(bot, range = 10, count = 1, farmCtx = null) {
       let d = null
       try { d = bp.distanceTo(e.position) } catch (_) { continue }
       if (!(typeof d === 'number' && d <= range)) continue
-      if (coveredCarpetZombie(bot, farmCtx, e, d)) continue
+      if (coveredWorkThreat(bot, farmCtx, e, d)) continue
       // Keep the original threshold for mixed groups, even if a visible
       // attacker comes after several underground mobs in entity order.
       if (allHidden && !hiddenFarmThreat(bot, farmCtx, e, d) && !coveredCastleThreat(bot, farmCtx, e, d)) allHidden = false

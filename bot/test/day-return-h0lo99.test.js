@@ -509,3 +509,29 @@ for (const step of ['castle', 'gocastle']) for (const mode of ['covered', 'visib
     assert.equal((await goal.decide(bot, ctx)).action === 'gohome', mode !== 'covered')
   })
 }
+
+test('fleet prep ignores only confirmed covered cave targets in daylight (28gn)', t => {
+  const { bot, ctx, floor } = farmDay(t)
+  const { buildState } = require('../src/perception')
+  ctx.castle = { phase: 'prep', fleetProject: 23 }
+  ctx.step = 'castle'
+  bot._tickerCtx = ctx
+  const buried = { id: 2582750, name: 'zombie', position: bot.entity.position.offset(1, -4, 1) }
+  bot.entities = { buried }
+  const target = () => buildState(bot).hostile
+  bot.world.raycast = () => floor
+  assert.equal(target(), null)
+  buried.name = 'skeleton'
+  assert.equal(target(), null)
+  buried.name = 'spider'
+  assert.equal(target(), buried)
+  buried.name = 'zombie'
+  ctx.lastHurtAt = Date.now()
+  assert.equal(target(), buried)
+  delete ctx.lastHurtAt
+  bot.world.raycast = () => null
+  assert.equal(target(), buried)
+  bot.world.raycast = () => floor
+  buried.position = bot.entity.position.offset(1, 0, 1)
+  assert.equal(target(), buried)
+})

@@ -20,7 +20,11 @@ function hiddenFarmThreat(bot, ctx, entity, distance) {
 
 // A zombie under the pasture route repeatedly took the carpet crew off
 // course. Keep melee, recent damage and unverified cover actionable.
-function coveredCarpetZombie(bot, ctx, entity, distance) {
+function coveredWorkThreat(bot, ctx, entity, distance) {
+  if (ctx?.castle?.fleetProject && ctx.castle.phase === 'prep' && bot.health >= 16 &&
+      (entity.name === 'zombie' || entity.name === 'skeleton')) {
+    return coveredOnRoute(bot, ctx, entity, distance, 3)
+  }
   return ctx?.step === 'carpet' && entity.name === 'zombie' && bot.health >= 16 &&
     !require('./step').isFinished(ctx.stepStatus) && coveredDayThreat(bot, ctx, entity, distance, 3)
 }
@@ -60,4 +64,4 @@ function stopDeferredFarmBuilder(bot, ctx) {
   return !!flight?.stopping
 }
 
-module.exports = { farmDeferred, orderedFarmPending, hiddenFarmThreat, coveredCarpetZombie, coveredDayThreat, coveredOnRoute, stopDeferredFarmBuilder }
+module.exports = { farmDeferred, orderedFarmPending, hiddenFarmThreat, coveredWorkThreat, coveredDayThreat, coveredOnRoute, stopDeferredFarmBuilder }
