@@ -2283,11 +2283,10 @@ function sideStoneChoice(bot, ctx, st, prepColumns, now, access, policy, estates
         area ||= stoneStance.connected(bot, terrain, pos, safe, st.site, blueprint.siteDimensions(st.rot, st.blueprintVersion))
         // The actual eye already failed here. A voxel goal cannot recenter it.
         // Keep the failed approach across fetch trips, but allow a valid shot from here.
-        const hidden = ctx.hiddenStoneStand
-        const avoid = hidden?.project === st && hidden.until > now && hidden.cell === cell.idx &&
-          hidden.support === support.idx && hidden.stand
+        const avoid = ctx.hiddenStoneStands?.filter(h => h.project === st && h.until > now &&
+          h.cell === cell.idx && h.support === support.idx)
         stand = stoneStance.nearest(bot, area, pos, cell,
-          p => !p.equals(feet) && !(avoid && p.equals(avoid)) && suitable(p), visible, prefer?.(cell) ? prefer : null)
+          p => !p.equals(feet) && !avoid?.some(h => p.equals(h.stand)) && suitable(p), visible, prefer?.(cell) ? prefer : null)
         if (stand && stoneStance.routeClear(bot, area, pos, stand, safe)) approach = area
         else stand = null
       }
@@ -7384,6 +7383,13 @@ function capArrival(bot, ctx, st, local, now) {
   return null
 }
 
+function rememberStoneStand(ctx, st, local, now) {
+  const prior = (ctx.hiddenStoneStands || []).filter(h => h.project === st && h.until > now)
+  ctx.hiddenStoneStands = [...prior.slice(-31), {
+    project: st, cell: local.cell.idx, support: local.side.support.idx, stand: local.stand, until: now + 180000
+  }]
+}
+
 function safeFleetArrival(bot, ctx, st, local, now) {
   const c = local.cell
   const p = bodyPos(bot)
@@ -7429,7 +7435,7 @@ function safeFleetArrival(bot, ctx, st, local, now) {
     }
     if (continuing) {
       if (masonry && stand.equals(feet) && !bot.pathfinder.isMoving() && !seesIndependent(bot, p, local)) {
-        ctx.hiddenStoneStand = { project: st, cell: c.idx, support: local.side.support.idx, stand, until: now + 180000 }
+        rememberStoneStand(ctx, st, local, now)
         stopStoneWalk(bot, ctx, 'side face hidden')
         return
       }
@@ -7447,6 +7453,7 @@ function safeFleetArrival(bot, ctx, st, local, now) {
       const key = `${c.idx}@${stand.x},${stand.y},${stand.z}`
       if (recent.filter(m => m.key === key).length >= 2) {
         stopStoneWalk(bot, ctx)
+        if (masonry) rememberStoneStand(ctx, st, local, now)
         pauseCell(ctx, st, c, now, 'repeated stance', 60000)
         console.log(`castle stance retry cell=${c.x},${c.y},${c.z} goal=${key}`)
         ctx.stoneApproaches.moves = recent.filter(m => m.key !== key)
