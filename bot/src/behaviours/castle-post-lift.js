@@ -61,8 +61,10 @@ function visible(bot, feet, pos, face) {
 const MAX_TOWER_LIFT = 60
 
 function startTower(bot, ctx, st, visit, list, hooks) {
-  if (!plan.isLighthouse(st.blueprintVersion) || bot.time?.timeOfDay >= 9000 || bot.health < 16 || !bot.world?.raycast) return false
+  const prep = hooks.prep && st.fleetProject && st.phase === 'prep' && !plan.isLighthouse(st.blueprintVersion)
+  if ((!prep && !plan.isLighthouse(st.blueprintVersion)) || bot.time?.timeOfDay >= 9000 || bot.health < 16 || !bot.world?.raycast) return false
   const limit = Math.min(MAX_TOWER_LIFT, hooks.dirt())
+  const at = prep && plan.absPlan(st.site, st.rot, st.blueprintVersion).at
   const groups = new Map()
   for (const c of list) {
     if (!c.sweepName || c.y < st.site.y + 6 || c.y > st.site.y + limit + 4) continue
@@ -75,13 +77,16 @@ function startTower(bot, ctx, st, visit, list, hooks) {
     }
   }
   for (const { base, cells } of [...groups.values()].sort((a, b) => b.cells.length - a.cells.length)) {
-    if (cells.length < 2) break
-    if (plan.inFootprint(st, base) || !['grass_block', 'dirt', 'cobblestone', 'stone'].includes(bot.blockAt(base.minus(up))?.name)) continue
+    if (!prep && cells.length < 2) break
+    // Inside a live build use only unplanned, dry columns. In particular
+    // don't build on a moat that still needs excavating.
+    if (prep ? !plan.inFootprint(st, base) || at.has(key(base.minus(up))) : plan.inFootprint(st, base)) continue
+    if (!['grass_block', 'dirt', 'cobblestone', 'stone'].includes(bot.blockAt(base.minus(up))?.name)) continue
     if (plan.anyCastle(ctx, (other, own) => !own && plan.apronOf(other, base))) continue
     let height = Math.max(...cells.map(c => c.y)) - base.y - 4
     for (let h = 0; h <= height + 2; h++) {
       const q = base.offset(0, h, 0)
-      if (inHouseFootprint(ctx.home, q) || structureOwner(ctx, q, 'dirt') || bot.blockAt(q)?.name !== 'air') {
+      if ((prep && at.has(key(q))) || inHouseFootprint(ctx.home, q) || structureOwner(ctx, q, 'dirt') || bot.blockAt(q)?.name !== 'air') {
         height = h - 3
         break
       }
@@ -97,7 +102,7 @@ function startTower(bot, ctx, st, visit, list, hooks) {
       if (visible(bot, feet, pos, faceOf(base, pos))) seen.push(c)
     }
     // Finish sparse pairs from a short dry lift. Keep the larger minimum for tall climbs.
-    if (seen.length >= (height <= 12 ? 2 : 3) && start(bot, ctx, st, visit, seen[0], hooks, { base, height, targets })) return true
+    if (seen.length >= (prep ? 1 : height <= 12 ? 2 : 3) && start(bot, ctx, st, visit, seen[0], hooks, { base, height, targets })) return true
   }
   return false
 }

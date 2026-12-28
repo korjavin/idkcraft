@@ -343,3 +343,34 @@ test('a remaining pair above water can be cut from a short dry lift with complet
   assert.equal(bot.entity.position.y, 65)
   assert.equal([...blocks.values()].includes('dirt'), false)
 })
+
+test('a fleet prep lift reaches a suspended oak and takes its entire dirt column back down', async t => {
+  const { bot, st, ctx, blocks, actions } = fixture(t)
+  blocks.clear()
+  Object.assign(st, { site: { x: 0, y: 65, z: 0 }, blueprintVersion: 200006, rot: 1, phase: 'prep', fleetProject: true })
+  const visit = {}, jobs = [], removed = []
+  const list = [71, 72, 73].map(y => ({ x: 29, y, z: 26, prep: 'log', sweepName: 'oak_log' }))
+  for (const c of list) blocks.set([c.x, c.y, c.z].join(','), c.sweepName)
+  const hooks = {
+    current: () => true,
+    post: (p, name) => bot.blockAt(p).name === name,
+    dirt: () => bot.inventory.items()[0].count - 8,
+    flight: (kind, run) => jobs.push(run(() => true)),
+    progress(p) { removed.push(p.y) },
+  }
+  const start = () => require('../src/behaviours/castle-post-lift').startTower(bot, ctx, st, visit, list, hooks)
+  assert.equal(start(), false, 'ordinary exterior cleanup cannot modify a castle site')
+  hooks.prep = true
+  assert.ok(start())
+  const goal = bot.pathfinder.goal
+  assert.ok(blueprint.inFootprint(st, goal))
+  bot.entity.position = new Vec3(goal.x + 0.5, goal.y, goal.z + 0.5)
+  for (let i = 0; i < 24 && visit.lift; i++) {
+    visit.lift()
+    await Promise.all(jobs.splice(0))
+  }
+  assert.deepEqual(removed.sort(), [71, 72, 73])
+  assert.equal(bot.entity.position.y, 65)
+  assert.ok(actions.some(a => a.startsWith('place ')))
+  assert.equal([...blocks.values()].includes('dirt'), false)
+})
