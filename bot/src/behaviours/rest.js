@@ -200,7 +200,9 @@ function rest(bot, ctx, target, state) {
   }
   if (chestInventory(bot, ctx, process.env.BOT_BODY === 'baritone' && ctx?.work)) return
   // h0lo.49: an anchor that failed twice is skipped for the next one (castle, home, spawn).
-  const anchors = [castleAnchor(ctx), ctx.home && ctx.home.site, bot && bot.spawnPoint].filter(Boolean)
+  // During prep a failed entrance walk must not send builders home across the map.
+  const entrance = castleAnchor(ctx)
+  const anchors = (prep ? [entrance] : [entrance, ctx.home && ctx.home.site, bot && bot.spawnPoint]).filter(Boolean)
   const bad = ctx.restAnchorFail
   const failedTwice = (a) => bad && bad.n >= 2 && a.x === bad.x && a.y === bad.y && a.z === bad.z
   // An alternate failing must not erase the previous anchor's live cooldown.
