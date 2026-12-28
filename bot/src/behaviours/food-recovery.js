@@ -43,7 +43,7 @@ const foodTime = (bot, facts) => facts.time === 'day' || facts.health < LOW_HP_F
 
 const isEdible = (n) => require('../reflexes').EDIBLE_FOODS.has(n)
 // Rotten flesh: a chest target only when starving and no chest hopes for real food;
-// an opened chest with no real food gives it up whenever starving (drawWants).
+// an opened chest with no real food can supply a single emergency reserve.
 const orRotten = (n) => isEdible(n) || n === require('../reflexes').LAST_RESORT
 // Wheat feeds the bread rung: wanted from chests until the pack holds one loaf's worth.
 const withWheat = (bot, f) => (n) => f(n) || (n === 'wheat' && wheatCount(bot) < 3)
@@ -194,9 +194,11 @@ function chestState(ctx, want, bot, normalOnly = false) {
   const dryExpired = !ctx.foodRecovery?.valid && ctx.foodChestDryUntil > 0 && ctx.foodChestDryUntil <= now
   const seen = dryExpired ? [] : ctx.foodRecoveryChestSeen
   const chestSeen = freshStock.size || reachable.size ? seen.filter((k) => !reopened(k)) : seen
+  const takeReserve = !normalOnly && require('../reflexes').starving(bot) &&
+    !countOf(bot, require('../reflexes').LAST_RESORT)
   let skippedDanger = false
   return {
-    kind: 'food', survivalFood: true, phase: 'chestfetch', want, wants, drawWants: w(!normalOnly && require('../reflexes').starving(bot) ? orRotten : isEdible),
+    kind: 'food', survivalFood: true, phase: 'chestfetch', want, wants, drawWants: w(takeReserve ? orRotten : isEdible),
     have: 0, drop: null, chestSeen, freshStock,
     stocked: p => stock.hope(p, wants) === 2,
     skippedDanger: () => skippedDanger,
@@ -579,8 +581,8 @@ function run(bot, ctx) {
     }
     // Drawn food counts once eaten (bot.food > startFood ends the run above):
     // wait for the eat reflex, bounded, instead of "acquired" with food uneaten.
-    // Drawn flesh is eaten only once no remembered chest hopes for real food
-    // (reflexes.lastResortOk): until then the same run tours the next chest.
+    // Prefer real food until the emergency chest search times out
+    // (reflexes.mealFor): until then the same run tours the next chest.
     if (r.chest.phase === 'return') {
       // An eatable meal in the pack: needed() goes false with it, so no restart.
       if (!noMeal(bot, ctx)) { source('chest', 'acquired'); done(false) } else if (craftFood(bot, ctx)) { source('chest', 'wheat'); r.phase = 'bread'; r.bread = null; ctx.lastGoalKey = '' } else {
