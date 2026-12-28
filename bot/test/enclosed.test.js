@@ -948,3 +948,27 @@ it('lh67: step from torch scaffold onto Gothic wall and queue only the cap for r
   assert.equal(blocks.get('176,74,22'), 'tuff')
   await assert.rejects(bot.dig(bot.blockAt({ x: 176, y: 74, z: 22 })), /protected/)
 })
+
+it('rjci: a full prep pack can escape after three blocked bank walks', () => {
+  const { bot, ctx } = world()
+  ctx.step = 'stockpile'
+  ctx.capacityBank = { hold: { prepFull: true } }
+  const attempt = (x, now) => {
+    const goal = { x, y: 64, z: 31 }
+    bot.pathfinder.setGoal(goal)
+    ctx.capacityBank.goal = goal
+    return enclosed.blockedPrepBank(bot, ctx) && enclosed.tick(bot, ctx, now)
+  }
+  ctx.lastPathStatus = 'success'
+  assert.equal(attempt(140, 500), false)
+  assert.equal(enclosed.blockedPrepBank(bot, ctx), false)
+  ctx.lastPathStatus = 'noPath'
+  bot.pathfinder.setGoal({ x: 150, y: 64, z: 31 })
+  assert.equal(enclosed.blockedPrepBank(bot, ctx), false)
+  assert.equal(attempt(141, 1000), false)
+  assert.equal(attempt(141, 2000), false)
+  assert.equal(attempt(142, 3000), false)
+  assert.equal(attempt(143, 4000), true)
+  ctx.capacityBank.hold.prepFull = false
+  assert.equal(enclosed.blockedPrepBank(bot, ctx), false)
+})

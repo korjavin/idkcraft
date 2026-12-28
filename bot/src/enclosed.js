@@ -785,7 +785,15 @@ function suspendTemporaryEgress(bot, ctx) {
   shaftEgress.suspend(bot, ctx)
   temporaryEgress.suspend(bot, ctx)
 }
-module.exports = { tick, reset, starting, safeStay, suspendTemporaryEgress, quarryHeld: temporaryEgress.held, shaftPriority: shaftEgress.priority,
+// A failed prep bank walk must count toward the same enclosure detector
+// as other walks, or a trapped builder cycles through every known chest.
+function blockedPrepBank(bot, ctx) {
+  const trip = ctx.capacityBank
+  return ctx.step === 'stockpile' && ctx.lastPathStatus === 'noPath' && !!trip?.hold?.prepFull &&
+    !!trip.goal && trip.goal === bot.pathfinder?.goal
+}
+
+module.exports = { tick, blockedPrepBank, reset, starting, safeStay, suspendTemporaryEgress, quarryHeld: temporaryEgress.held, shaftPriority: shaftEgress.priority,
   stuckDeny, stuckCost, pickExit, pickExits, trapsSelf, WINDOW_MS, DISTINCT, LAYERS, MAX_OWN }
 // Late require: recover pulls in much of the behaviour tree.
 module.exports.pillar = (bot, ctx) => require('./behaviours/recover').pillarUpRun(bot, ctx)

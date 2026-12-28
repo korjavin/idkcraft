@@ -738,7 +738,8 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
       if (!surfaceReturn) suspendSurface(bot, ctx)
       const stallPick = !surfaceReturn && !shaftReturn && !!(ctx.stallPreempt && ctx.stallPreempt.until > Date.now()) &&
         !(goal.timeWord(bot) === 'day' && ctx.castle?.fleetProject && castleQuarry.savedReturn(bot, ctx))
-      if (shaftHeld || storageWalk || ctx.demolish || ctx.deforest || urgentFight(state) || stallPick) enclosed.suspendTemporaryEgress(bot, ctx)
+      const protectWalk = storageWalk && (inventoryWalk || !enclosed.blockedPrepBank(bot, ctx))
+      if (shaftHeld || protectWalk || ctx.demolish || ctx.deforest || urgentFight(state) || stallPick) enclosed.suspendTemporaryEgress(bot, ctx)
       else if (enclosed.tick(bot, ctx, now(), castleQuarry.resume, surfaceReturn, castleQuarry.retireSaved)) {
         cancelCapacityBank(bot, ctx)
         unstick.suspend(bot, ctx)
