@@ -567,7 +567,7 @@ function structureOwner(ctx, pos, name, props) {
     if (!ctx || !pos || typeof name !== 'string') return null
     const c = castle.anyCastle(ctx, (st) => castle.protects(st, pos, name, props))
     if (c) {
-      if (c === ctx.castle && (ctx.castleSill || (ctx.recovery && ctx.enclosedUntil > Date.now()))) return null
+      if (c === ctx.castle && (ctx.castleSill || ((ctx.recovery || ctx.galleryCut === pos) && ctx.enclosedUntil > Date.now()))) return null
       return c === ctx.castle ? 'castle' : 'peer-castle'
     }
     if (ctx.farmBuild && require('../farm-plan').protects(ctx.farmBuild, pos, name)) return 'farm'
