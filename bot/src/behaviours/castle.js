@@ -501,10 +501,10 @@ function occupied(ctx, st, c, now) {
   pauseCell(ctx, st, c, now, 'occupied')
 }
 
-function pauseCell(ctx, st, c, now, why) {
+function pauseCell(ctx, st, c, now, why, delay = OCC_WAIT_MS) {
   const k = bkey(st, c.idx)
   const e = st.blocked[k] || (st.blocked[k] = { tries: 0, until: 0 })
-  e.until = now + OCC_WAIT_MS
+  e.until = now + delay
   e.why = why
   ctx.castleUpkeep = null
   ctx.castleGoalIdx = -1
@@ -7442,17 +7442,17 @@ function safeFleetArrival(bot, ctx, st, local, now) {
     // ever exposing a usable face. Yield briefly without spending a strike.
     if (c.kind === 'stone') {
       const prev = ctx.stoneApproaches
-      const recent = prev?.project === st && prev.gen === stepGen(ctx) ? prev.moves.filter(m => now - m.at < OCC_WAIT_MS) : []
+      // A third destination can interrupt an otherwise repeating pair of walks.
+      const recent = prev?.project === st && prev.gen === stepGen(ctx) ? prev.moves.filter(m => now - m.at < 60000) : []
       const key = `${c.idx}@${stand.x},${stand.y},${stand.z}`
-      if (recent.length === 4 && recent[0].key === key && recent[2].key === key &&
-          recent[1].key !== key && recent[1].key === recent[3].key) {
+      if (recent.filter(m => m.key === key).length >= 2) {
         stopStoneWalk(bot, ctx)
-        pauseCell(ctx, st, c, now, 'alternating stances')
-        console.log(`castle stance retry cell=${c.x},${c.y},${c.z} goals=${key}/${recent[1].key}`)
-        ctx.stoneApproaches = null
+        pauseCell(ctx, st, c, now, 'repeated stance', 60000)
+        console.log(`castle stance retry cell=${c.x},${c.y},${c.z} goal=${key}`)
+        ctx.stoneApproaches.moves = recent.filter(m => m.key !== key)
         return
       }
-      ctx.stoneApproaches = { project: st, gen: stepGen(ctx), moves: [...recent.slice(-3), { key, at: now }] }
+      ctx.stoneApproaches = { project: st, gen: stepGen(ctx), moves: [...recent.slice(-11), { key, at: now }] }
     }
     const goal = new goals.GoalBlock(stand.x, stand.y, stand.z)
     ctx.fleetCastleWalk = { project: st, goal, gen: stepGen(ctx), stone: c.idx, until: now + UPKEEP_STALL_MS }

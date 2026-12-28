@@ -793,6 +793,22 @@ test('a peer closing the approach invalidates the cached connection before issui
   assert.equal(stance.routeClear(f.bot, area, start, end, safe), false)
 })
 
+test('a third masonry trip still yields with intervening goals and slow walks', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  const f = sideWorld(t, false)
+  for (const z of [21, 22, 21, 22, 21]) {
+    f.feet(f.pos(7, 0, z))
+    f.bot.pathfinder.setGoal(null)
+    await f.tick()
+    if (z === 22) f.ctx.stoneApproaches.moves.push({ key: 'other', at: Date.now() })
+    t.mock.timers.tick(5000)
+  }
+  assert.equal(f.bot.pathfinder.goal, null)
+  const hold = f.st.blocked[`${f.st.blueprintVersion}:${f.at.get(key(f.cell)).idx}`]
+  assert.equal(hold.tries, 0)
+  assert.ok(hold.until > Date.now())
+})
+
 test('repeated alternating masonry goals yield the cell without retiring it', async t => {
   const f = sideWorld(t, false)
   const goals = []
