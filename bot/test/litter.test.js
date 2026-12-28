@@ -490,3 +490,13 @@ test('fleet prep defers remote scaffold walks but keeps reachable cleanup (ib3n)
   bot.entity.position = new Vec3(237.5, 92, 78.5)
   assert.equal(available(), true)
 })
+
+test('fleet tidy preserves the two shallow grade fills under the Gothic courtyard', () => {
+  const ctx = { castle: { site: { x: 143, y: 64, z: -13 }, rot: 1, blueprintVersion: 200006, fleetProject: 23, phase: 'prep' } }
+  const protectedAt = (x, y) => litter.planned(ctx, new Vec3(x, y, 27), 'cobblestone', 'pillar_up')
+  assert.equal(protectedAt(204, 63), true)
+  assert.equal(protectedAt(204, 62), true)
+  assert.equal(protectedAt(204, 60), false)
+  assert.equal(protectedAt(140, 63), false)
+  assert.equal(litter.planned(ctx, new Vec3(204, 63, 27), 'cobblestone'), false)
+})
