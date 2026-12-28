@@ -424,3 +424,21 @@ test('empty prep sweep backs off the missed drops while fresh salvage stays elig
   assert.equal(loot.tick(bot, ctx), true)
   assert.equal(bot.pathfinder.goal.x, 15)
 })
+
+test('prep salvage avoids deep drops both at selection and during a sweep', t => {
+  const { bot, ctx, drop, pack } = fullPack(t)
+  const castle = { fleetProject: 23, site: { x: 6, y: 64, z: 6 }, rot: 0, phase: 'prep' }
+  Object.assign(ctx, { loot: null, step: 'castle', work: true, castle, body: { owner: 'work' } })
+  pack.length = 26
+  bot.entity.position.y += 3
+  drop(2, 'andesite', 7)
+  bot.entities[2].position.y = bot.entity.position.y - 3
+  assert.equal(loot.tick(bot, ctx), false)
+  drop(3, 'tuff', 8)
+  bot.entities[3].position.y = bot.entity.position.y - 1
+  assert.equal(loot.tick(bot, ctx), true)
+  assert.equal(bot.pathfinder.goal.x, 16)
+  bot.entities[3].position.y--
+  assert.equal(loot.tick(bot, ctx), false)
+  assert.equal(ctx.loot, null)
+})
