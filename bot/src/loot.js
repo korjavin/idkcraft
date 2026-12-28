@@ -136,6 +136,8 @@ function tick(bot, ctx, danger, defer) {
   }
   const v2 = process.env.BOT_BODY === 'baritone'
   if (v2) observeDiscard(bot, now)
+  // The lift owns the route from approach through removal of its last support.
+  if (v2 && ctx.step === 'castle' && require('./behaviours/castle').liftActive(ctx.castle)) return releaseDig(bot, ctx)
   if (v2 && !danger && !ctx.loot && ctx.step === 'castle' && !defer?.()) sweepPrep(bot, ctx, now)
   const L = ctx.loot
   if (!L) return false

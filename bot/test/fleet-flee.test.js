@@ -329,7 +329,7 @@ for (const step of ['gocastle', 'rest']) test(step + ' during prep yields only t
   assert.ok(fleeReflex(bot, ctx))
 })
 
-for (const depth of [3, 4]) test('grading above a roofed creeper at depth ' + depth + ' does not bounce at the inner guard', t => {
+for (const depth of [3, 4, 6]) test('grading above a roofed creeper at depth ' + depth + ' does not bounce at the inner guard', t => {
   const { bot, ctx, threat } = course(t)
   ctx.castle.phase = 'prep'
   ctx.step = 'castle'
