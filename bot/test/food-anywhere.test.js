@@ -112,3 +112,21 @@ it('rotten flesh: a known chest with bread wins, flesh stays in the pack', async
     else process.env.BOT_BODY = prev
   }
 })
+
+it('low HP chest tour keeps one emergency reserve and eats it after a minute', () => {
+  const { chestState } = require('../src/behaviours/food-recovery')
+  const { mealFor } = require('../src/reflexes')
+  const items = []
+  const bot = { health: 5, food: 17, entity: { position: new Vec3(0, 64, 0) }, inventory: { items: () => items } }
+  const ctx = { chests: [{ x: 8, y: 64, z: 0 }], foodRecovery: { valid: true, phase: 'chest', at: Date.now() } }
+  const draw = name => chestState(ctx, 1, bot).drawWants(name)
+  assert.ok(draw('rotten_flesh'))
+  items.push({ name: 'rotten_flesh', count: 1 })
+  assert.equal(mealFor(bot, ctx, items), null)
+  assert.equal(draw('rotten_flesh'), false)
+  assert.ok(draw('bread'))
+  ctx.foodRecovery.at -= 61000
+  assert.equal(mealFor(bot, ctx, items), items[0])
+  bot.health = 10
+  assert.equal(mealFor(bot, ctx, items), null)
+})
