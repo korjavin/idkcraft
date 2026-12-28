@@ -275,3 +275,22 @@ test('jm90: prep noPath on an isolated post steps down to loaded grade without d
   ctx.lastGoalKey = 'prep:34000'
   assert.equal(stranded.tick(bot, ctx, 34000), false)
 })
+
+test('jm90: prep yields survive cleared goal keys on the isolated diorite post', async () => {
+  const { bot, calls } = mkBot(world(), { x: 0.4, y: 64, z: 0.5 })
+  bot.entity.onGround = true
+  bot.health = 20
+  const read = bot.blockAt
+  bot.blockAt = v => v.x === 1 && v.y === 65
+    ? { name: 'oak_planks', boundingBox: 'block' }
+    : { ...read(v), shapes: [[0, 0, 0, 1, 1, 1]] }
+  const ctx = { step: 'castle', castle: { fleetProject: true, phase: 'prep', blueprintVersion: 200006, site: { y: 60 } }, lastGoalKey: '' }
+  stranded.tick(bot, ctx, 0)
+  ctx.stranded.prepYields = 2
+  assert.equal(stranded.tick(bot, ctx, 31000), false)
+  ctx.stranded.prepYields++
+  assert.equal(stranded.tick(bot, ctx, 32000), true)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(calls.forward, true)
+  assert.equal(calls.dig, 0)
+})

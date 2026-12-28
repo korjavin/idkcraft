@@ -5357,6 +5357,10 @@ function far(bot, ctx, st, c, reach, now) {
     // The solo access ladder can tunnel through freshly laid plan cells.
     // On the shared site yield this target and let another stance try.
     if (fleetYield) {
+      // The next prep choice can clear the goal before stranded.tick sees the failure.
+      if (ctx.stranded && st.phase === 'prep' && st.fleetProject && ctx.lastPathStatus === 'noPath') {
+        ctx.stranded.prepYields = (ctx.stranded.prepYields || 0) + 1
+      }
       if (f.build) access.done(ctx, c, 'fail:unreachable', now) // close the scaffold window with the yield
       blockCell(ctx, st, c, 'unreachable', now)
       return true

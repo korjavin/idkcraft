@@ -173,12 +173,14 @@ function tick(bot, ctx, now = Date.now()) {
   const moved = !st ||Math.abs(p.x - st.x) + Math.abs(p.y - st.y) + Math.abs(p.z - st.z) > MOVE_EPS
   if (moved) { ctx.stranded = { x: p.x, y: p.y, z: p.z, since: now, mode: null }; return false }
   if (now - st.since < STILL_MS) {
-    if (ctx.lastPathStatus !== 'noPath' || !ctx.lastGoalKey || st.failedGoal === ctx.lastGoalKey) return false
-    st.failedGoal = ctx.lastGoalKey
-    st.failures = (st.failures || 0) + 1
-    if (st.failures < 3 || now - st.since < 30000 || now < st.retryAt) return false
+    if (ctx.lastPathStatus === 'noPath' && ctx.lastGoalKey && st.failedGoal !== ctx.lastGoalKey) {
+      st.failedGoal = ctx.lastGoalKey
+      st.failures = (st.failures || 0) + 1
+    } else if (!(st.prepYields >= 3)) return false
+    if (Math.max(st.failures || 0, st.prepYields || 0) < 3 || now - st.since < 30000 || now < st.retryAt) return false
     const target = prepLanding(bot, ctx, p)
     if (!target) return false
+    st.prepYields = 0
     st.retryAt = now + 15000
     bot.pathfinder?.setGoal?.(null)
     ctx.lastGoalKey = ''
