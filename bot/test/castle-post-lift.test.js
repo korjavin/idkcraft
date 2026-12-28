@@ -344,7 +344,7 @@ test('a remaining pair above water can be cut from a short dry lift with complet
   assert.equal([...blocks.values()].includes('dirt'), false)
 })
 
-test('a fleet prep lift reaches a suspended oak and takes its entire dirt column back down', async t => {
+for (const jam of [false, true]) test('prep lift removes suspended oak and all supports' + (jam ? ' after a failed fourth jump' : ''), async t => {
   const { bot, st, ctx, blocks, actions } = fixture(t)
   blocks.clear()
   Object.assign(st, { site: { x: 0, y: 65, z: 0 }, blueprintVersion: 200006, rot: 1, phase: 'prep', fleetProject: true })
@@ -362,6 +362,27 @@ test('a fleet prep lift reaches a suspended oak and takes its entire dirt column
   assert.equal(start(), false, 'ordinary exterior cleanup cannot modify a castle site')
   hooks.prep = true
   assert.ok(start())
+  if (jam) {
+    const first = bot.pathfinder.goal
+    bot.entity.position = new Vec3(first.x + 0.5, first.y, first.z + 0.5)
+    const control = bot.setControlState
+    bot.setControlState = (k, on) => {
+      if (on && bot.entity.position.y === 68) return
+      control(k, on)
+    }
+    for (let i = 0; i < 24 && visit.lift; i++) {
+      visit.lift()
+      await Promise.all(jobs.splice(0))
+    }
+    assert.equal(bot.entity.position.y, 65)
+    assert.equal(actions.filter(a => a.startsWith('place ')).length, 3)
+    assert.equal([...blocks.values()].includes('dirt'), false)
+    bot.setControlState = control
+    for (const k of Object.keys(visit)) delete visit[k]
+    assert.ok(start())
+    assert.ok(bot.pathfinder.goal, 'retry must walk to another safe column')
+    assert.notDeepEqual([bot.pathfinder.goal.x, bot.pathfinder.goal.z], [first.x, first.z])
+  }
   const goal = bot.pathfinder.goal
   assert.ok(blueprint.inFootprint(st, goal))
   bot.entity.position = new Vec3(goal.x + 0.5, goal.y, goal.z + 0.5)

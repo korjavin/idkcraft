@@ -63,6 +63,9 @@ function visible(bot, feet, pos, face) {
 }
 
 const MAX_TOWER_LIFT = 60
+// Prefer another guarded approach after a failed jump. Keep the original
+// column available if it is the only safe way to reach a mandatory cut.
+const prepJumpFailures = new WeakMap()
 
 function startTower(bot, ctx, st, visit, list, hooks) {
   const prep = hooks.prep && st.fleetProject && st.phase === 'prep' && !plan.isLighthouse(st.blueprintVersion)
@@ -80,7 +83,10 @@ function startTower(bot, ctx, st, visit, list, hooks) {
       groups.get(id).cells.push(c)
     }
   }
-  for (const { base, cells } of [...groups.values()].sort((a, b) => b.cells.length - a.cells.length)) {
+  const failures = prep ? prepJumpFailures.get(st) : undefined
+  const rank = group => failures?.get(key(group.base)) || 0
+  const ordered = [...groups.values()].sort((a, b) => rank(a) - rank(b) || b.cells.length - a.cells.length)
+  for (const { base, cells } of ordered) {
     if (!prep && cells.length < 2) break
     // Inside a live build use only unplanned, dry columns. In particular
     // don't build on a moat that still needs excavating.
@@ -212,6 +218,11 @@ function start(bot, ctx, st, visit, c, hooks, tower) {
   visit.cancelLift = () => finish('cancelled')
   const retreat = why => {
     if (tower && visit.lift && !down) {
+      if (hooks.prep && why === 'jump') {
+        const failed = prepJumpFailures.get(st) || new Map()
+        failed.set(key(base), Date.now())
+        prepJumpFailures.set(st, failed)
+      }
       console.log(`castle post lift retreat=${why} base=${key(base)} height=${owned.length}/${height} hand=${bot.heldItem?.name || 'empty'} eating=${!!ctx.eatInFlight}`)
     }
     down = true
