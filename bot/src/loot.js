@@ -100,6 +100,12 @@ const nextSweep = new WeakMap()
 // Bridge drop objects persist across snapshots. Back off only missed salvage,
 // leaving fresh drops and direct dig or combat pickups eligible.
 const retrySweep = new WeakMap()
+// Optional salvage must not pull a builder down into a walled shaft.
+// Recheck moving drops before walking, without counting deferred items as picked.
+function sweepReachable(bot, drop) {
+  return Math.floor(drop.position.y) >= Math.floor(bot.entity.position.y) - 1
+}
+
 function sweepPrep(bot, ctx, now) {
   const st = ctx.castle
   if (ctx.step !== 'castle' || !st?.fleetProject || st.phase !== 'prep' || st.parked || !st.site ||
@@ -110,7 +116,7 @@ function sweepPrep(bot, ctx, now) {
   let best = 12, target
   for (const e of Object.values(bot.entities || {})) {
     if (e?.name !== 'item' || e.isValid === false || !e.position || !e.item || bot._lootDiscards?.has(e)) continue
-    if (now < retrySweep.get(e)) continue
+    if (!sweepReachable(bot, e) || now < retrySweep.get(e)) continue
     const d = e.position.distanceTo(bot.entity.position)
     if (d > best || Math.abs(e.position.y - bot.entity.position.y) > 4 ||
         !(castle.isStone(e.item) || e.item === 'dirt' || /_(planks|log|fence)$/.test(e.item)) ||
@@ -153,6 +159,10 @@ function tick(bot, ctx, danger, defer) {
   const ids = new Set(drops.map((d) => d.id))
   for (const id of L.seen) if (!ids.has(id)) L.picked.add(id)
   for (const id of ids) L.seen.add(id)
+  if (L.project) {
+    drops = drops.filter(d => sweepReachable(bot, d))
+    if (!drops.length) return end(ctx, ids.size, bot)
+  }
   if (danger || now - L.at > LOOT_MS) {
     if (L.project && !danger && !L.picked.size) {
       for (const d of drops) if (supported(bot, L, d)) retrySweep.set(d, now + 90000)
