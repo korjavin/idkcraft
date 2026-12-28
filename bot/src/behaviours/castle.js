@@ -1989,7 +1989,10 @@ function independentCourse(bot, ctx, st, prepColumns, now, access, policy, stock
       if (!(area.misses.get(c.idx) > now)) {
         // The immediate pass above already tested this exact eye. Do not
         // ask Baritone to re-enter the block it is already standing on.
+        const avoid = c.kind === 'stone' && ctx.hiddenStoneStands?.filter(h =>
+          h.project === st && h.until > now && h.cell === c.idx && h.support == null)
         const allowed = p => (c.kind !== 'frame' || !p.equals(feet)) &&
+          (!avoid || !avoid.some(h => p.equals(h.stand))) &&
           (!result.standAllowed || result.standAllowed(p)) && (!result.woodSpace || result.woodSpace(p))
         const stancePreference = result.funded && prefer?.(c) ? prefer : null
         const nearest = (from, suitable) => stoneStance.nearest(bot, from, pos, c, p => allowed(p) && suitable(p), undefined, stancePreference)
@@ -7386,7 +7389,7 @@ function capArrival(bot, ctx, st, local, now) {
 function rememberStoneStand(ctx, st, local, now) {
   const prior = (ctx.hiddenStoneStands || []).filter(h => h.project === st && h.until > now)
   ctx.hiddenStoneStands = [...prior.slice(-31), {
-    project: st, cell: local.cell.idx, support: local.side.support.idx, stand: local.stand, until: now + 180000
+    project: st, cell: local.cell.idx, support: local.side?.support.idx, stand: local.stand, until: now + 180000
   }]
 }
 
@@ -7453,7 +7456,7 @@ function safeFleetArrival(bot, ctx, st, local, now) {
       const key = `${c.idx}@${stand.x},${stand.y},${stand.z}`
       if (recent.filter(m => m.key === key).length >= 2) {
         stopStoneWalk(bot, ctx)
-        if (masonry) rememberStoneStand(ctx, st, local, now)
+        rememberStoneStand(ctx, st, local, now)
         pauseCell(ctx, st, c, now, 'repeated stance', 60000)
         console.log(`castle stance retry cell=${c.x},${c.y},${c.z} goal=${key}`)
         ctx.stoneApproaches.moves = recent.filter(m => m.key !== key)
