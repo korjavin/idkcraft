@@ -6797,7 +6797,17 @@ function castleBuilderCells(bot, ctx, st, fleetRank) {
     // hence never in the same batch. The layers skip, the same cells miss
     // every pass (build-miss), and the 90 s watchdog stalls the whole
     // batch. Select lowest-first, like the tower's own lay order.
-    const order = cells.map((c, i) => i).sort((a, b) => (cells[a].y - cells[b].y) || (a - b))
+    // Sort before the candidate cap: opposite walls can alternate in plan
+    // order, with the next block at our feet hundreds of indices later.
+    const pos = fleet && bodyPos(bot)
+    const distance = c => {
+      if (!pos) return 0
+      if (c.idx === st.fleetCell) return -1
+      return (c.x + 0.5 - pos.x) ** 2 + (c.z + 0.5 - pos.z) ** 2
+    }
+    const order = cells.map((c, i) => i)
+      .filter(i => !fleet || (builderKind(cells[i].kind) && rank(cells[i]) === fleetRank))
+      .sort((a, b) => cells[a].y - cells[b].y || distance(cells[a]) - distance(cells[b]) || a - b)
     const gate = stairGateY(bot, ctx, st, cells)
     for (const i of order) {
       const c = cells[i]
@@ -6805,7 +6815,7 @@ function castleBuilderCells(bot, ctx, st, fleetRank) {
       if (fleet && out.length && c.y !== out[0].y) break
       if (!builderKind(c.kind) || c.prep) continue
       if (placementDeferred(bot, c) || leadStripeRepair(bot, st, c)) continue
-      if (fleet && (rank(c) !== fleetRank || !openForPlace(bot, c) || !supported(bot, c))) continue
+      if (fleet && (!openForPlace(bot, c) || !supported(bot, c))) continue
       if (done(bot, c)) continue
       const b = blocked[bkey(st, c.idx)]
       if (b && (b.retired || b.until > now || b.wide || b.why === 'build-miss-wide')) continue // a wide hole is per-cell only (why survives a restart)
@@ -8531,11 +8541,19 @@ function castle(bot, ctx, _target, _state, measure = readUntimed) {
   }
   let c = cells[r.idx]
   if (st.fleetProject && builderKind(c.kind)) {
-    // Stick to this body's choice while walking. Re-sample when a world
-    // read removes it, including when another body has placed it.
+    // The pinned approach stays first until the world or retry state changes.
     const batch = castleBuilderCells(bot, ctx, st, rank(c))
     if (batch) {
-      c = batch.cells.find(o => o.idx === st.fleetCell) || batch.cells[Math.floor(Math.random() * batch.cells.length)]
+      c = batch.cells[0]
+      const member = fleetCastle.memberIndex(bot)
+      if (member && c.idx !== st.fleetCell) {
+        // Peers may not see each other. Split ties locally without sending
+        // anyone out of reach when a placement is available from here.
+        const first = c
+        const local = batch.cells.filter(o => reachable(bot, first) ? reachable(bot, o)
+          : Math.hypot(o.x - first.x, o.z - first.z) <= 4)
+        c = local[member % local.length]
+      }
       st.fleetCell = c.idx
     }
   }

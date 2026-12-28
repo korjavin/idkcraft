@@ -293,3 +293,26 @@ test('completed fleet tower reserves distant upper stripe repairs for the spiral
   bot.entity.position.y = 83
   assert.equal(select().idx, 0)
 })
+
+test('Gothic masons continue a local run beyond the first twelve plan entries', () => {
+  const state = { ...st, blueprintVersion: 200006 }
+  const placed = new Set()
+  const bot = {
+    entity: { position: new Vec3(71.5, 64, 60.5) },
+    players: {}, inventory: { items: () => [{ name: 'stone', count: 64 }] },
+    blockAt(p) {
+      const name = p.y < 64 || placed.has(key(p)) ? 'stone' : 'air'
+      return { position: p, name, boundingBox: name === 'air' ? 'empty' : 'block' }
+    },
+  }
+  const next = () => castle.castleBuilderCells(bot, {}, state, 0).cells[0]
+  for (let i = 0; i < 30; i++) {
+    const cell = next()
+    assert.equal(cell.z, 59)
+    assert.ok(Math.abs(cell.x + 0.5 - bot.entity.position.x) <= 2)
+    state.fleetCell = cell.idx
+    bot.entity.position = new Vec3(cell.x + 0.5, 64, 60.5)
+    placed.add(key(cell))
+  }
+  assert.equal(placed.size, 30)
+})
