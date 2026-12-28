@@ -863,6 +863,8 @@ test('repeated alternating masonry goals yield the cell without retiring it', as
   assert.equal(hold.tries, 0)
   assert.ok(hold.until > Date.now())
   assert.deepEqual(f.bot.placed, [])
+  // A different support face still sends Baritone to the same tile.
+  f.ctx.hiddenStoneStands.at(-1).support = undefined
   t.mock.timers.tick(61000)
   await f.tick()
   assert.notEqual(key(f.bot.pathfinder.goal || {}), goals[0])
