@@ -972,3 +972,25 @@ it('rjci: a full prep pack can escape after three blocked bank walks', () => {
   ctx.capacityBank.hold.prepFull = false
   assert.equal(enclosed.blockedPrepBank(bot, ctx), false)
 })
+
+it('lh67: step from Y77 torch on tuff onto Gothic wall and queue only the cap for repair', async () => {
+  const { bot, ctx, blocks } = world()
+  Object.assign(ctx.castle, { site: { x: 143, y: 64, z: -13 }, rot: 1, blueprintVersion: 200006, fleetProject: true, phase: 'prep' })
+  ctx.step = 'castle'
+  bot.entity.position = { x: 197.6, y: 77, z: 21.3 }
+  blocks.set('197,76,21', 'tuff')
+  blocks.set('197,77,21', 'torch')
+  blocks.set('197,77,22', 'cobblestone')
+  blocks.set('197,78,22', 'tuff')
+  blocks.set('198,78,22', 'tuff')
+  require('../src/behaviours/util').installDigGuard(bot, ctx)
+  for (let i = 0; i < 6; i++) {
+    if (i < 3) bot.pathfinder.setGoal({ x: i, y: 64, z: 50 })
+    enclosed.tick(bot, ctx, Date.now() + i)
+    await flush()
+  }
+  assert.deepEqual(ctx.enclosedEscapes, [{ x: 197, y: 78, z: 22, name: 'tuff' }])
+  assert.equal(bot.pathfinder.goal.y, 79)
+  assert.equal(blocks.get('197,77,22'), 'cobblestone')
+  await assert.rejects(bot.dig(bot.blockAt({ x: 197, y: 77, z: 22 })), /protected/)
+})
