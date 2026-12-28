@@ -6,7 +6,8 @@ const { blocksAccess } = require('./placesafe')
 const { INTERACT_REACH, PLANK_KEEP, capacitySlots } = require('./packroom')
 const stance = require('../fleet-stone-stance')
 
-const OFF_HAND_SLOT = 45
+const { OFF_HAND_SLOT, itemCount, pendingFieldBuffer, restoreBankBuffer, restoreFieldBuffer } = require('./packroom')
+
 const AIR = new Set(['air', 'cave_air', 'void_air'])
 const HAZARDS = new Set(['magma_block', 'cactus', 'campfire', 'soul_campfire', 'powder_snow'])
 const SIDES = [[1, 0], [-1, 0], [0, 1], [0, -1]]
@@ -285,41 +286,6 @@ function fundedStandOpen(bot, ctx, field) {
   return here && terrain.identity(bot) === field.world && bot.entity.onGround === true && Math.abs(p.y - here.y) <= 0.02 &&
     terrain.same(here, field.stand) && terrain.stance(bot, here)?.floor === field.stand.floor &&
     require('../fleet-castle').isCurrent(bot, ctx.castle)
-}
-
-function itemCount(bot, name) {
-  return bot.inventory.items().reduce((sum, item) => sum + (item.name === name ? item.count : 0), 0)
-}
-
-// A crafted block can fill the last slot and then fail placement. The
-// stockpile trip ends, but the next bank still owes that slot to the hand.
-const deferred = new WeakMap()
-
-function pendingFieldBuffer(bot) {
-  const saved = deferred.get(bot)
-  if (!saved) return null
-  const hand = bot.inventory.slots?.[OFF_HAND_SLOT]
-  if (hand?.name === saved.name && hand.count === saved.count && hand.hasCustomComponents === saved.hasCustomComponents) return saved
-  deferred.delete(bot)
-  return null
-}
-
-async function restoreBankBuffer(bot, buffered = pendingFieldBuffer(bot)) {
-  if (!buffered) return true
-  deferred.set(bot, buffered)
-  if (!pendingFieldBuffer(bot) || bot.currentWindow || bot.inventory.selectedItem) return false
-  if (!await restoreFieldBuffer(bot, buffered)) return false
-  deferred.delete(bot)
-  return true
-}
-
-async function restoreFieldBuffer(bot, buffered) {
-  if (!buffered) return true
-  const hand = bot.inventory.slots?.[OFF_HAND_SLOT]
-  if (hand?.name !== buffered.name || hand.count !== buffered.count || capacitySlots(bot) <= 0) return false
-  const before = itemCount(bot, buffered.name)
-  await bot.unequip('off-hand')
-  return !bot.inventory.slots?.[OFF_HAND_SLOT] && itemCount(bot, buffered.name) - before === buffered.count
 }
 
 // Provision at the current stand, with at most one off-hand buffer and

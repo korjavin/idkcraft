@@ -27,6 +27,7 @@ const {
   PLANK_KEEP, LOG_KEEP, PACK_RESERVE, INTERACT_REACH, castleWoodOpen, woodCapped,
   packStacks, reserveCorner, slotReserved, invItems, surplusWood, withChest, withdrawFromChest,
   ordinaryStorageWork, capacitySlots, roomForDrop,
+  acquireCapacity, acquireBodyBusy, acquireCanResume, capacityRoom,
 } = require('./packroom')
 const {
   chestCapacity, restoreStorageCursor, storageChests, fieldOptions, fieldChestUsable, provisionFieldChest, pendingFieldBuffer, restoreBankBuffer,
@@ -1462,20 +1463,6 @@ function holdAcquireCapacity(ctx, kind, prepDrop, chest = false, prepSlots = 0) 
     ...(prepDrop && { prepDrop }), ...(chest && { chest }), ...(prepSlots && { prepSlots }) }
 }
 
-function acquireCapacity(ctx, kind) {
-  const waits = ctx?.castleAcquirePack
-  return waits && waits.project === ctx.castle ? waits.kinds[kind] : null
-}
-
-function acquireBodyBusy(ctx) {
-  return (ctx.body && ctx.body.owner !== 'work') || ctx.placeInFlight || ctx.digInFlight ||
-    ctx.castleBuildFlight || ctx.castleFetchInFlight || ctx.acquire?.mining
-}
-
-function acquireCanResume(bot, ctx, hold) {
-  return ordinaryStorageWork(ctx) && !acquireBodyBusy(ctx) && capacityRoom(bot, ctx, { slots: 0, step: 'castlefetch', hold })
-}
-
 function releaseAcquireCapacity(ctx, hold) {
   if (acquireCapacity(ctx, hold.kind) !== hold) return false
   delete ctx.castleAcquirePack.kinds[hold.kind]
@@ -1559,16 +1546,6 @@ function observeCapacityDeposit(bot, ctx, trip, banked) {
     ctx.capacityBankRetryAt = 0
     console.log(`stockpile capacity resumed step=${trip.step} slots=${trip.slots}->${slots}`)
   }
-}
-
-function capacityRoom(bot, ctx, trip, spare = Number(!!pendingFieldBuffer(bot))) {
-  const slots = capacitySlots(bot)
-  // The pane/blast fetch rungs leave two empty slots for their next craft.
-  const reserve = reserveCorner(bot, ctx)
-  const required = trip.hold.prepFull ? 10 : trip.hold.prepSlots ? trip.hold.prepSlots + Number(reserve) :
-    trip.step === 'castlefetch' && ['pane', 'blast_furnace'].includes(trip.hold.kind) ? 2 : 1
-  return trip.slots !== null && slots !== null && slots - spare > trip.slots && slots - spare >= required &&
-    !(reserve && packStacks(bot) + spare >= PACK_RESERVE)
 }
 
 async function withBankChest(bot, ctx, fn, at, valid, planOf) {

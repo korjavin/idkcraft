@@ -321,7 +321,70 @@ async function withdrawFromChest(bot, ctx, name, count, at = null, valid = null)
   }
 }
 
+const OFF_HAND_SLOT = 45
+
+function itemCount(bot, name) {
+  return bot.inventory.items().reduce((sum, item) => sum + (item.name === name ? item.count : 0), 0)
+}
+
+// A crafted block can fill the last slot and then fail placement. The
+// stockpile trip ends, but the next bank still owes that slot to the hand.
+const deferred = new WeakMap()
+
+function pendingFieldBuffer(bot) {
+  const saved = deferred.get(bot)
+  if (!saved) return null
+  const hand = bot.inventory.slots?.[OFF_HAND_SLOT]
+  if (hand?.name === saved.name && hand.count === saved.count && hand.hasCustomComponents === saved.hasCustomComponents) return saved
+  deferred.delete(bot)
+  return null
+}
+
+async function restoreBankBuffer(bot, buffered = pendingFieldBuffer(bot)) {
+  if (!buffered) return true
+  deferred.set(bot, buffered)
+  if (!pendingFieldBuffer(bot) || bot.currentWindow || bot.inventory.selectedItem) return false
+  if (!await restoreFieldBuffer(bot, buffered)) return false
+  deferred.delete(bot)
+  return true
+}
+
+async function restoreFieldBuffer(bot, buffered) {
+  if (!buffered) return true
+  const hand = bot.inventory.slots?.[OFF_HAND_SLOT]
+  if (hand?.name !== buffered.name || hand.count !== buffered.count || capacitySlots(bot) <= 0) return false
+  const before = itemCount(bot, buffered.name)
+  await bot.unequip('off-hand')
+  return !bot.inventory.slots?.[OFF_HAND_SLOT] && itemCount(bot, buffered.name) - before === buffered.count
+}
+
+function acquireCapacity(ctx, kind) {
+  const waits = ctx?.castleAcquirePack
+  return waits && waits.project === ctx.castle ? waits.kinds[kind] : null
+}
+
+function acquireBodyBusy(ctx) {
+  return (ctx.body && ctx.body.owner !== 'work') || ctx.placeInFlight || ctx.digInFlight ||
+    ctx.castleBuildFlight || ctx.castleFetchInFlight || ctx.acquire?.mining
+}
+
+function acquireCanResume(bot, ctx, hold) {
+  return ordinaryStorageWork(ctx) && !acquireBodyBusy(ctx) && capacityRoom(bot, ctx, { slots: 0, step: 'castlefetch', hold })
+}
+
+function capacityRoom(bot, ctx, trip, spare = Number(!!pendingFieldBuffer(bot))) {
+  const slots = capacitySlots(bot)
+  // The pane/blast fetch rungs leave two empty slots for their next craft.
+  const reserve = reserveCorner(bot, ctx)
+  const required = trip.hold.prepFull ? 10 : trip.hold.prepSlots ? trip.hold.prepSlots + Number(reserve) :
+    trip.step === 'castlefetch' && ['pane', 'blast_furnace'].includes(trip.hold.kind) ? 2 : 1
+  return trip.slots !== null && slots !== null && slots - spare > trip.slots && slots - spare >= required &&
+    !(reserve && packStacks(bot) + spare >= PACK_RESERVE)
+}
+
 module.exports = {
+  OFF_HAND_SLOT, itemCount, pendingFieldBuffer, restoreBankBuffer, restoreFieldBuffer,
+  acquireCapacity, acquireBodyBusy, acquireCanResume, capacityRoom,
   PLANK_KEEP,
   LOG_KEEP,
   PACK_RESERVE,

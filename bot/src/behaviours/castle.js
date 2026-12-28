@@ -4836,7 +4836,7 @@ function menuWord(bot, ctx, now, measure) {
       const held = usable(bot, 'torch', ctx) > 0
       // Keep laying carried blocks while a lighting withdrawal waits for
       // inventory space (idkcraft-9vz5). Held torches still take priority.
-      const storage = require('./stockpile')
+      const storage = require('./packroom')
       const wait = storage.acquireCapacity(ctx, 'torch')
       const full = wait?.chest && !storage.acquireCanResume(bot, ctx, wait)
       if (dark.length && (held || (!torchOut && !full && darkAskOpen(ctx, held, now)))) {
