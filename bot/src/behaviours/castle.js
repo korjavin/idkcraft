@@ -2287,6 +2287,12 @@ function sideStoneChoice(bot, ctx, st, prepColumns, now, access, policy, estates
         (independentStoneStand(bot, st, cell, p, prepColumns) || naturalConstructionStand(bot, ctx, st, p, access, policy, estates, true))
       const visible = (b, p) => reachable(b, cell, p) && stoneStance.seesFace(b, p, support, face)
       let stand = suitable(feet) && visible(bot, pos) ? feet : null
+      // The terrace lip can hide both the floor and the centre of a side.
+      if (!stand && feet.y === cell.y + 2 && Math.abs(feet.x - cell.x) + Math.abs(feet.z - cell.z) === 1 &&
+          suitable(feet) && reachable(bot, cell, pos)) {
+        const cursor = upperSideCursor(bot, pos, side)
+        if (cursor) { side.cursor = cursor; stand = feet }
+      }
       let approach = null
       if (!stand) {
         area ||= stoneStance.connected(bot, terrain, pos, safe, st.site, blueprint.siteDimensions(st.rot, st.blueprintVersion))
@@ -2318,8 +2324,15 @@ function sideStoneChoice(bot, ctx, st, prepColumns, now, access, policy, estates
   return fallback
 }
 
+function upperSideCursor(bot, pos, { support, face }) {
+  for (const inset of [0.125, 0.875]) {
+    const cursor = { x: face.x ? (1 + face.x) / 2 : inset, y: 0.875, z: face.z ? (1 + face.z) / 2 : inset }
+    if (stoneStance.seesFace(bot, pos, support, face, cursor)) return cursor
+  }
+}
+
 function seesIndependent(bot, pos, local) {
-  return local.side ? stoneStance.seesFace(bot, pos, local.side.support, local.side.face) : stoneStance.seesTop(bot, pos, local.cell, local.topCursor)
+  return local.side ? stoneStance.seesFace(bot, pos, local.side.support, local.side.face, local.side.cursor) : stoneStance.seesTop(bot, pos, local.cell, local.topCursor)
 }
 
 function deckWalkOpen(reserved, p) {
@@ -5968,7 +5981,7 @@ function placeCell(bot, ctx, st, c, item, now, independent = null, choice = {}) 
         if (await placeFaced(bot, ref, c, canPlace) === false) return
       } else if ((c.kind === 'stairs' || c.kind === 'gate') && c.face) {
         if (await placeStairs(bot, ref, c, canPlace) === false) return
-      } else await bot.placeBlock(ref.ref, ref.face, canPlace ? { canPlace, topCursor } : undefined)
+      } else await bot.placeBlock(ref.ref, ref.face, canPlace ? { canPlace, topCursor, sideCursor: side?.cursor } : undefined)
       if (!optionCurrent()) return
       if (topCursor && done(bot, c)) console.log(`castle ${c.kind} top-face placement at ${c.x} ${c.y} ${c.z}`)
       if (activeFlight(bot, ctx, st, token)) {
@@ -7528,6 +7541,12 @@ function frameStandReady(bot, ctx, local, policy, access, estates) {
 function workIndependentStructure(bot, ctx, st, local, now) {
   const topCursor = local.topCursor || topCursorAtArrival(bot, ctx, st, local)
   if (topCursor) local = { ...local, topCursor, stand: bodyPos(bot).floored() }
+  if (local.side?.masonry && !local.side.cursor) {
+    const p = bodyPos(bot)
+    if (p && local.stand.equals(p.floored()) && local.stand.y === local.cell.y + 2 && !seesIndependent(bot, p, local)) {
+      local = { ...local, side: { ...local.side, cursor: upperSideCursor(bot, p, local.side) } }
+    }
+  }
   if (!safeFleetArrival(bot, ctx, st, local, now)) return
   const c = local.cell
   const item = findItem(bot, c.kind, ctx)

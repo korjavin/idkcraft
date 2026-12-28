@@ -174,6 +174,12 @@ function installInteract(bot) {
       cursor.x = x
       cursor.z = z
     }
+    if (options.sideCursor) {
+      const { x, y, z } = options.sideCursor
+      if (faceVector.y !== 0 || y !== 0.875 || (faceVector.x ? x !== cursor.x : z !== cursor.z) ||
+          ![0.125, 0.875].includes(faceVector.x ? z : x)) throw new Error('invalid side-face cursor')
+      Object.assign(cursor, { x, y, z })
+    }
     if (cursor.y === 0.5 && options.half === 'top') cursor.y += 0.25
     else if (cursor.y === 0.5 && options.half === 'bottom') cursor.y -= 0.25
     const { yaw, pitch } = options.forceLook === 'ignore'
@@ -234,7 +240,7 @@ function installInteract(bot) {
   }
 
   // mineflayer placeBlock = _placeBlockWithOptions with swingArm (the mod swings).
-  bot.placeBlock = (referenceBlock, faceVector, options) => bot._placeBlockWithOptions(referenceBlock, faceVector, { swingArm: 'right', canPlace: options?.canPlace, topCursor: options?.topCursor })
+  bot.placeBlock = (referenceBlock, faceVector, options) => bot._placeBlockWithOptions(referenceBlock, faceVector, { swingArm: 'right', canPlace: options?.canPlace, topCursor: options?.topCursor, sideCursor: options?.sideCursor })
 }
 
 // Mod dig notifications. dig.done writes the broken cell through (the

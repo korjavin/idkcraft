@@ -887,6 +887,8 @@ test('side masonry does not walk back into the same voxel when its ledge hides t
   const face = f.cell.minus(f.ref)
   assert.ok(stance.seesFace(f.bot, landing.offset(0.5, 0, 0.5), f.ref, face))
   assert.ok(!stance.seesFace(f.bot, f.bot.entity.position, f.ref, face))
+  // Hide the upper side edge too, then reopen it for the later approach.
+  f.put(f.cell.offset(0, 1, 0), 'stone')
   await f.tick()
   assert.notEqual(key(f.ctx.fleetCastleWalk?.goal || {}), key(landing))
   assert.deepEqual(f.bot.placed, [])
@@ -897,6 +899,7 @@ test('side masonry does not walk back into the same voxel when its ledge hides t
   f.feet(start)
   await f.tick()
   assert.notEqual(key(f.ctx.fleetCastleWalk?.goal || {}), key(landing))
+  f.put(f.cell.offset(0, 1, 0), 'air')
   t.mock.timers.tick(60000)
   f.feet(landing)
   // At the centre the upper face also becomes visible off-centre.
@@ -948,4 +951,26 @@ test('a moving builder keeps its stone goal while jumping between steps', async 
   f.bot.pathfinder.isMoving = () => false
   await f.tick()
   assert.equal(f.bot.pathfinder.goal, null)
+})
+
+test('off-centre terrace landing uses the visible upper edge of a masonry side', async t => {
+  const f = sideWorld(t, false)
+  const stand = f.cell.offset(0, 2, -1)
+  f.put(stand.offset(0, -1, 0), 'grass_block')
+  f.put(stand.offset(0, -2, 0), 'dirt')
+  f.feet(stand)
+  f.bot.entity.position.z -= 0.35
+  const stance = require('../src/fleet-stone-stance')
+  let clicked = false
+  f.bot.placeBlock = async (ref, face, { canPlace, sideCursor }) => {
+    assert.equal(stance.seesFace(f.bot, f.bot.entity.position, ref.position, face), false)
+    assert.ok(stance.seesFace(f.bot, f.bot.entity.position, ref.position, face, sideCursor))
+    assert.ok(canPlace())
+    f.put(stand.offset(0, -1, 0), 'air')
+    assert.equal(canPlace(), false)
+    clicked = true
+  }
+  await f.tick()
+  assert.ok(clicked)
+  assert.deepEqual(f.digs, [])
 })
