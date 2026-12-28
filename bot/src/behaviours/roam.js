@@ -38,6 +38,8 @@ function roam(bot, ctx, target, state) {
     }
     return
   }
+  // Builders waiting for prep should return to the entrance without circling it.
+  if (target.anchorOnly) return
   // Already strolling: keep walking until the pathfinder stops. A wedged
   // executor just takes another point on each new reset past the entry
   // (seen-marker, like follow's knock) — p4s: no stuck fact from the

@@ -64,7 +64,15 @@ describe('rest near player (idkcraft-p4s)', () => {
     rest(bot, ctx, { username: 'P', position: pos(302, 65, 29) }, {})
     assert.ok(ctx.restMaterialAt)
     assert.ok(ctx.restAnchorWalk.x < 230)
-    assert.notEqual(ctx.lastGoalKey, 'roam-back:P')
+    assert.equal(ctx.lastGoalKey, 'roam-back:undefined')
+    const { x, y, z } = ctx.restAnchorWalk
+    bot.entity.position = pos(x + 2, y, z)
+    const calls = bot.calls.setGoal
+    for (let i = 0; i < 5; i++) rest(bot, ctx, null, {})
+    assert.equal(bot.calls.setGoal, calls, 'no random strolls while waiting at the prep entrance')
+    ctx.restMaterialAt = Date.now() - 31000
+    rest(bot, ctx, null, {})
+    assert.equal(ctx.stepStatus, 'done')
   })
 
   it('waits at prep during entrance cooldown and retries there after two failures', t => {
