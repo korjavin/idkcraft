@@ -3731,6 +3731,9 @@ function darkOf(st, idx) {
   return { x: st.site.x + Math.floor(t / (256 * 128)) - 64, y: st.site.y + (t % 128) - 64, z: st.site.z + Math.floor(t / 128) % 256 - 64, kind: 'torch', dark: true, idx }
 }
 function darkTargets(bot, ctx, st, now) {
+  // One lighting worker during large builds. Otherwise the same danger
+  // report diverts the whole crew from masonry, even with torches in hand.
+  if (st?.fleetProject && st.phase === 'body' && largeCastle(st.blueprintVersion) && fleetCastle.memberIndex(bot) !== 0) return []
   const site = st && st.site
   const key = site && typeof site.x === 'number' ? `${site.x},${site.y},${site.z},${st.rot | 0},v${ver(st)}` : null
   const c0 = ctx && ctx.castleDark
