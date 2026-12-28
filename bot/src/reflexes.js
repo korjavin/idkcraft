@@ -725,6 +725,7 @@ function fleeReflex(bot, ctx, state) {
           if (fullBlock(bot.blockAt(bp.floored().offset(0, -1, 0))) &&
               (fullBlock(bot.blockAt(feet.offset(0, 2, 0))) ||
               (bp.y - feet.y >= 4 && fullBlock(bot.blockAt(feet.offset(0, 3, 0)))) ||
+              (bp.y - feet.y >= 5 && fullBlock(bot.blockAt(feet.offset(0, 4, 0)))) ||
               (bp.y - feet.y >= 6 && fullBlock(bot.blockAt(feet.offset(0, 5, 0)))))) return true
         } catch (_) { /* unknown cover: keep guarding */ }
       }
