@@ -6208,10 +6208,11 @@ function digCell(bot, ctx, st, c, now, approved = null) {
   if (c.reclaim && c.reclaim !== name) return
   const restore = !c.reclaim && (c.clearance || (st.fleetProject && !c.prep && !natural)) && name != null && !ours && !NATURAL_SOLID.has(name)
   if (restore && ctx.castleCarry) { blockCell(ctx, st, c, 'carrying', now); return }
+  const dropName = restore && name === 'wall_torch' ? 'torch' : name
   // A slot for the drop, or it lies on the ground (same check as relocate).
   // A full pack is temporary. Do not retire a sound remodel tile while banking.
   if ((restore || c.reclaim) && require('./packroom').capacitySlots(bot) === 0 &&
-      !bot.inventory.items().some(it => it.name === name && it.count < (it.stackSize || 64))) {
+      !bot.inventory.items().some(it => it.name === dropName && it.count < (it.stackSize || 64))) {
     if (restore) blockCell(ctx, st, c, `no-slot-${name}`, now)
     return
   }
@@ -6362,7 +6363,7 @@ function digCell(bot, ctx, st, c, now, approved = null) {
           n.digs++
         }
         if (restore && !ctx.castleCarry) {
-          ctx.castleCarry = { name, items: [{ name, count: 1, box: true }], noBox: 0 }
+          ctx.castleCarry = { name: dropName, items: [{ name: dropName, count: 1, box: true }], noBox: 0 }
           ctx.castlePickup = { x: c.x, y: c.y, z: c.z, ticks: 0 }
           console.log(`castle prep cleared ${name} at a required cell, restoring nearby`)
         } else if (!c.animalExit && spoilWalk(st, c) && !(c.prep && prepInReach(bot, ctx, c))) ctx.castlePickup = { x: c.x, y: c.y, z: c.z, ticks: 0 }
