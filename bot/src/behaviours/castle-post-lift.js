@@ -47,8 +47,10 @@ function bank(bot, ctx, st, x, z, height) {
 
 // A second bot handles the outside from a dry, isolated column. Work
 // down the entire column, clearing each band before removing the footing.
-function faceOf(base, pos) {
+function faceOf(base, pos, prep) {
   const x = base.x - pos.x, z = base.z - pos.z
+  // Aim below the canopy when climbing directly beside a suspended log.
+  if (prep && Math.abs(x) + Math.abs(z) === 1) return new Vec3(0, -1, 0)
   return Math.abs(x) >= Math.abs(z) ? new Vec3(Math.sign(x), 0, 0) : new Vec3(0, 0, Math.sign(z))
 }
 
@@ -76,16 +78,17 @@ function startTower(bot, ctx, st, visit, list, hooks) {
   for (const c of list) {
     if (!c.sweepName || c.y < st.site.y + 6 || c.y > st.site.y + limit + 4) continue
     for (let x = -3; x <= 3; x++) for (let z = -3; z <= 3; z++) {
-      if (Math.max(Math.abs(x), Math.abs(z)) < 2 || x * x + z * z > 10) continue
+      const adjacent = prep && c.prep === 'log' && Math.abs(x) + Math.abs(z) === 1
+      if ((!adjacent && Math.max(Math.abs(x), Math.abs(z)) < 2) || x * x + z * z > 10) continue
       const base = new Vec3(c.x + x, st.site.y, c.z + z)
       const id = key(base)
-      if (!groups.has(id)) groups.set(id, { base, cells: [] })
+      if (!groups.has(id)) groups.set(id, { base, cells: [], adjacent })
       groups.get(id).cells.push(c)
     }
   }
   const failures = prep ? prepJumpFailures.get(st) : undefined
   const rank = group => failures?.get(key(group.base)) || 0
-  const ordered = [...groups.values()].sort((a, b) => rank(a) - rank(b) || b.cells.length - a.cells.length)
+  const ordered = [...groups.values()].sort((a, b) => rank(a) - rank(b) || Number(a.adjacent) - Number(b.adjacent) || b.cells.length - a.cells.length)
   for (const { base, cells } of ordered) {
     if (!prep && cells.length < 2) break
     // Inside a live build use only unplanned, dry columns. In particular
@@ -110,7 +113,7 @@ function startTower(bot, ctx, st, visit, list, hooks) {
       const pos = new Vec3(c.x, c.y, c.z)
       targets.set(pos, c.sweepName)
       const feet = base.offset(0.5, Math.min(height, c.y - base.y - 1), 0.5)
-      const hit = firstHit(bot, feet, pos, faceOf(base, pos))
+      const hit = firstHit(bot, feet, pos, faceOf(base, pos, hooks.prep))
       if (pos.equals(hit || {})) seen.push(c)
       else if (prep && hit && !leaf && c.prep === 'log' && c.sweepName.endsWith('_log')) {
         // Only open the first natural leaf blocking this exact required log.
@@ -123,9 +126,9 @@ function startTower(bot, ctx, st, visit, list, hooks) {
             !plan.decorPlan(st.site, st.rot, st.blueprintVersion).at.has(key(hit)) &&
             !inHouseFootprint(ctx.home, hit) && !structureOwner(ctx, hit, name, props) &&
             hooks.post(pos, c.sweepName) && hooks.post(hit, name) &&
-            hit.equals(firstHit(bot, feet, pos, faceOf(base, pos)) || {})
+            hit.equals(firstHit(bot, feet, pos, faceOf(base, pos, hooks.prep)) || {})
         }
-        if (valid() && visible(bot, feet, hit, faceOf(base, hit))) leaf = { hit, name, valid, c }
+        if (valid() && visible(bot, feet, hit, faceOf(base, hit, hooks.prep))) leaf = { hit, name, valid, c }
       }
     }
     if (!seen.length && leaf) {
@@ -287,7 +290,7 @@ function start(bot, ctx, st, visit, c, hooks, tower) {
     // The sweep predicate is rechecked on every guard invocation.
     const clear = { ...ctx, castleClear: true }
     if (tower) clear.placedByBot = new Set([key(pos)])
-    const face = faceOf(base, pos)
+    const face = faceOf(base, pos, hooks.prep)
     const canDig = () => {
       if (!live() || !landed(bot, p) || !safe() || !hooks.post(pos, expected(pos)) || access.protects(bot, st, pos) ||
           cap.inspect(cap.read(bot, st), pos, b) || denyReason(bot, b, clear)) return false
@@ -346,7 +349,7 @@ function start(bot, ctx, st, visit, c, hooks, tower) {
     if (ctx.eatInFlight) return
     const rising = !down && !descending && owned.length < height
     const target = targets.filter(q => bot.blockAt(q)?.name === expected(q) &&
-      (!tower || rising || visible(bot, bot.entity.position, q, faceOf(base, q))))
+      (!tower || rising || visible(bot, bot.entity.position, q, faceOf(base, q, hooks.prep))))
       .sort((a, b) => Math.abs(a.y - p.y - 1) - Math.abs(b.y - p.y - 1))[0]
     // At a tall tower a clear view runs out long before the queue.
     // Lower one step and look again. A release or failed action still
