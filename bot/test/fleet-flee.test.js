@@ -347,3 +347,22 @@ for (const depth of [3, 4, 5, 6]) test('grading above a roofed creeper at depth 
   bot.blockAt = read
   assert.ok(fleeReflex(bot, ctx), 'unverified roof still guarded')
 })
+
+for (const step of ['rest', 'shelter']) test(step + ' during prep can cross a verified cave roof outside normal flee range', t => {
+  const { bot, ctx, threat } = course(t)
+  ctx.castle.phase = 'prep'
+  ctx.step = step
+  const p = bot.entity.position
+  threat.position = p.offset(7, -3, 0)
+  const read = bot.blockAt
+  bot.world = { raycast: () => ({}) }
+  bot.blockAt = q => q.y === p.floored().y - 1
+    ? { name: 'stone', position: q, boundingBox: 'block', shapes: [[0, 0, 0, 1, 1, 1]] }
+    : read(q)
+  assert.equal(fleeReflex(bot, ctx), false)
+  threat.position = p.offset(4, -3, 0)
+  assert.ok(fleeReflex(bot, ctx))
+  threat.position = p.offset(7, -3, 0)
+  bot.blockAt = read
+  assert.ok(fleeReflex(bot, ctx))
+})
