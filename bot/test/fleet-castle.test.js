@@ -815,6 +815,18 @@ test('fleet prep clears a required building log and foreign chest (contents kept
   assert.ok(c.bot.placed.length > 0)
 })
 
+test('fleet prep reserves the torch item dropped by a wall torch', async t => {
+  const { c, pos, put, trail, tick } = prepWorld(t)
+  const wall = pos(11, 7)
+  put(wall, 'grass_block')
+  c.say('build castle')
+  put(wall, 'wall_torch')
+  c.bot.entity.position = wall.offset(1.5, 0, 0.5)
+  for (let i = 0; i < 10 && !trail.includes(key(wall)); i++) await tick()
+  assert.equal(c.ctx.castleCarry?.name, 'torch')
+  assert.equal(c.ctx.castleCarry.items[0].name, 'torch')
+})
+
 test('fleet prep clears a foreign bed from a required cell and restores it outside the castle', async t => {
   const { c, pos, put, trail, tick, site } = prepWorld(t)
   const bed = pos(11, 7)
