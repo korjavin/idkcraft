@@ -6799,7 +6799,7 @@ function castleBuilderCells(bot, ctx, st, fleetRank) {
     // batch. Select lowest-first, like the tower's own lay order.
     // Sort before the candidate cap: opposite walls can alternate in plan
     // order, with the next block at our feet hundreds of indices later.
-    const pos = fleet && bodyPos(bot)
+    const pos = fleet && st.blueprintVersion === 200006 && bodyPos(bot)
     const distance = c => {
       if (!pos) return 0
       if (c.idx === st.fleetCell) return -1
@@ -8543,7 +8543,10 @@ function castle(bot, ctx, _target, _state, measure = readUntimed) {
   if (st.fleetProject && builderKind(c.kind)) {
     // The pinned approach stays first until the world or retry state changes.
     const batch = castleBuilderCells(bot, ctx, st, rank(c))
-    if (batch) {
+    if (batch && st.blueprintVersion !== 200006) {
+      // Compact plans and lighthouse courses rely on the original spread.
+      c = batch.cells.find(o => o.idx === st.fleetCell) || batch.cells[Math.floor(Math.random() * batch.cells.length)]
+    } else if (batch) {
       c = batch.cells[0]
       const member = fleetCastle.memberIndex(bot)
       if (member && c.idx !== st.fleetCell) {
@@ -8554,8 +8557,8 @@ function castle(bot, ctx, _target, _state, measure = readUntimed) {
           : Math.hypot(o.x - first.x, o.z - first.z) <= 4)
         c = local[member % local.length]
       }
-      st.fleetCell = c.idx
     }
+    if (batch) st.fleetCell = c.idx
   }
   const obstruction = spiralObstruction(bot, ctx, st, c, now)
   if (obstruction) return work(bot, ctx, st, obstruction, now, 'clearing lighthouse stairs')
