@@ -1020,3 +1020,28 @@ for (const transient of [true, false]) it('lh67: retry one failed fleet prep pil
   assert.equal(calls, 2)
   if (transient) assert.equal(bot.pathfinder.goal.y, 66)
 })
+
+it('pbpw: leave the upper birch stair through two repairable caps onto the nave floor', async () => {
+  const { bot, ctx, blocks } = world()
+  Object.assign(ctx.castle, { site: { x: 143, y: 64, z: -13 }, rot: 1, blueprintVersion: 200006, fleetProject: true, phase: 'prep' })
+  ctx.step = 'castle'
+  bot.entity.position = { x: 177.5, y: 79, z: 54.6 }
+  blocks.set('177,78,54', 'birch_stairs')
+  blocks.set('178,79,54', 'tuff')
+  blocks.set('178,80,54', 'andesite')
+  blocks.set('178,81,54', 'andesite')
+  blocks.set('179,79,54', 'birch_planks')
+  require('../src/behaviours/util').installDigGuard(bot, ctx)
+  for (let i = 0; i < 7; i++) {
+    if (i < 3) bot.pathfinder.setGoal({ x: i, y: 64, z: 50 })
+    enclosed.tick(bot, ctx, Date.now() + i)
+    await flush()
+  }
+  assert.deepEqual(ctx.enclosedEscapes?.map(b => b.y), [80, 81])
+  assert.equal(blocks.get('178,79,54'), 'tuff')
+  assert.equal(bot.pathfinder.goal.x, 179)
+  assert.equal(bot.pathfinder.goal.y, 80)
+  bot.entity.position = { x: 179.5, y: 80, z: 54.5 }
+  assert.equal(enclosed.tick(bot, ctx, Date.now() + 10), false)
+  assert.equal(bot.pathfinder.goal, null)
+})
