@@ -5876,7 +5876,9 @@ function placeCell(bot, ctx, st, c, item, now, independent = null, choice = {}) 
     // Dig-approach (f.dig): LOS raycasts the pre-dig world, so a stand A*
     // would tunnel to never ends the search (noPath/timeout); the server
     // checks the click distance only and far() still gates reach.
-    : new goals.GoalPlaceBlock(p, bot.world, { range: build.PLACE_RANGE, fleetFill: !!st.fleetProject && c.prep === 'fill', LOS: !(c.idx >= blueprint.DECOR_BASE) && !(ctx.castleFar && ctx.castleFar.idx === c.idx && ctx.castleFar.dig) }))) return
+    : new goals.GoalPlaceBlock(p, bot.world, { range: build.PLACE_RANGE,
+      fleetHigh: !!st.fleetProject && st.blueprintVersion === 200006 && c.kind === 'planks' && c.y > st.site.y + build.PLACE_RANGE,
+      fleetFill: !!st.fleetProject && c.prep === 'fill', LOS: !(c.idx >= blueprint.DECOR_BASE) && !(ctx.castleFar && ctx.castleFar.idx === c.idx && ctx.castleFar.dig) }))) return
   // Already in reach with a face to click (prod 2026-11-15: cells 1 block
   // from the feet, goal 'calculating' forever, isMoving latched): place from
   // here, never wait on a path to a cell we can touch.

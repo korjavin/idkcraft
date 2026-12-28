@@ -142,15 +142,17 @@ const PLACE_EYE_OFFSET = 1.1
 
 // A below-grade target needs a stand at a known Y. An XZ goal can finish
 // on the rim even when the placement is still out of reach.
-function lowerPlaceStand(p, from, blockAt, range, fill) {
+function lowerPlaceStand(p, from, blockAt, range, fill, high = false) {
   const open = (b) => b && b.boundingBox === 'empty' &&
     !/^(water|lava|bubble_column|fire|soul_fire|powder_snow)$/.test(b.name)
   let best = null, visible = false
   let bestDist = Infinity
-  for (let y = p.y; y <= p.y + 3; y++) {
+  for (let y = high ? p.y - 4 : p.y; y <= p.y + 3; y++) {
     for (let x = p.x - 2; x <= p.x + 2; x++) {
       for (let z = p.z - 2; z <= p.z + 2; z++) {
         if (x === p.x && y === p.y && z === p.z) continue
+        if (high && x === p.x && y + 1 === p.y && z === p.z) continue
+        if (high && x === Math.floor(from.x) && y === Math.floor(from.y) && z === Math.floor(from.z)) continue
         if (Math.hypot(x - p.x, y + PLACE_EYE_OFFSET - p.y, z - p.z) > range) continue
         const dist = (x + 0.5 - from.x) ** 2 + (y - from.y) ** 2 + (z + 0.5 - from.z) ** 2
         if ((!fill || visible) && dist >= bestDist) continue
@@ -242,6 +244,13 @@ function goalToBaritone(goal, from, blockAt) {
     // with silence. Both silence shapes fail visibly instead, never wedge.
     const range = (goal.options && typeof goal.options.range === 'number') ? goal.options.range
       : (typeof goal.reach === 'number' ? goal.reach : 4)
+    // Gothic galleries span the open nave. A horizontal goal can succeed
+    // 25 blocks below the plank. Prefer existing footing over a new pillar.
+    if (name === 'GoalPlaceBlock' && goal.options?.fleetHigh) {
+      const stand = typeof blockAt === 'function' && lowerPlaceStand({ x: px, y: py, z: pz }, from, blockAt, range, goal, true)
+      if (stand) return `#goto ${stand.x} ${stand.y} ${stand.z}`
+      if (py - fy <= range - 1) return `#near ${px} ${py} ${pz} 3`
+    }
     // A horizontal goto also succeeds in the cave under a grading hole.
     // Keep fleet fill walks at click height even when starting below grade.
     if (name === 'GoalPlaceBlock' && (goal.options?.fleetFill || from.y + PLACE_EYE_OFFSET - py > range) && typeof blockAt === 'function') {
