@@ -231,6 +231,7 @@ function start(bot, ctx, st, visit, c, hooks, tower) {
     down = true
   }
   let stage
+  let retriedJump = false
   const climb = async (p, live) => {
     stage = 'dirt'
     const item = bot.inventory.items().find(i => i.name === 'dirt' && i.count > 0)
@@ -252,7 +253,16 @@ function start(bot, ctx, st, visit, c, hooks, tower) {
       stage = 'jump'
       jumping = true
       bot.setControlState('jump', true)
-      if (!await until(() => !live() || bot.entity.position.y >= p.y + 1, 10) || !canPlace()) return false
+      if (!await until(() => !live() || bot.entity.position.y >= p.y + 1, 10)) {
+        // Retry one missed jump per prep trip on the next tick, before any placement.
+        if (hooks.prep && !retriedJump && owned.length && live() && landed(bot, p) && safe()) {
+          retriedJump = true
+          console.log(`castle prep lift retry jump base=${key(base)} height=${owned.length}`)
+          return true
+        }
+        return false
+      }
+      if (!canPlace()) return false
       // The persisted access ledger can still identify the support if
       // the bot disconnects before it rides the column back down.
       stage = 'place'
