@@ -220,7 +220,10 @@ function obsoleteUse(bot, ctx, st, job, departure = null) {
       (bot.pathfinder.goal && bot.pathfinder.goal !== departure?.goal) || (!departure && bot.pathfinder.isMoving?.())) return false
   const { landing, steps } = geometry(job)
   const { at } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
-  return !!wallPath.permanent(bot, at, landing, true) &&
+  // A later floor can also close the jump above the final riser while
+  // leaving the landing itself empty. Require a matching blueprint block.
+  const jump = steps.at(-1).pos.offset(0, 3, 0)
+  return !!(wallPath.permanent(bot, at, landing, true) || wallPath.permanent(bot, at, jump)) &&
     air(bot.blockAt(vec(job.target))) && steps.every(step => exact(bot, step)) && !depends(bot, st, job)
 }
 
@@ -666,7 +669,7 @@ function tick(bot, ctx, st, choice, job, hooks) {
         stance.fullBlock(floor) && String(floor.getProperties?.()?.waterlogged) !== 'true') {
       if (record.update(bot, st, job, { mode: 'clean' })) {
         s.retryAt = 0
-        console.log('castle access cleanup: permanent masonry occupies the landing')
+        console.log('castle access cleanup: permanent block obstructs landing or jump')
       }
       return true
     }
