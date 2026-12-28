@@ -975,3 +975,29 @@ for (const cause of ['outside hitbox', 'wrong side', 'changed floor', 'living bl
     assert.deepEqual(rec.read(bot, ctx.castle), f.job)
   })
 }
+
+for (const material of ['dirt', 'birch_planks']) test(`only a planned floor retires a blocked Gothic wall jump (${material})`, async t => {
+  const f = obsoleteWall(t)
+  const { bot, ctx, p, blocks } = f
+  fleet.retire(bot, fleet.ticketOf(ctx.castle))
+  const published = fleet.publish(bot, fleet.begin(bot), { site: ctx.castle.site, rot: 1, blueprintVersion: 200006 })
+  const st = ctx.castle = { ...published, phase: 'prep', blocked: {} }
+  const start = p(22, 0, 36)
+  const built = rec.publish(bot, st, {
+    start, along: new Vec3(0, 0, 1), face: new Vec3(1, 0, 0), target: p(21, 4, 38),
+    stages: Array(3).fill('air'), kit: Array(3).fill({ material: 'cobblestone', state: data.blocksByName.cobblestone.defaultState }),
+  }, null)
+  const job = rec.update(bot, st, built, { mode: 'use', stages: Array(3).fill('owned') })
+  const { steps, landing } = rec.geometry(job)
+  for (const step of steps) {
+    blocks.set(key(step.pos), 'cobblestone')
+    blocks.set(key(step.ref), 'cobblestone')
+  }
+  blocks.set(key(landing.offset(0, -1, 0)), 'diorite')
+  bot.entity.position = start.offset(0.5, 0, 0.5)
+  const ceiling = p(22, 5, 39)
+  blocks.set(key(ceiling), material)
+  await f.tick()
+  assert.equal(rec.read(bot, st, job.id).mode, material === 'dirt' ? 'use' : 'clean')
+  assert.equal(bot.blockAt(ceiling).name, material)
+})
