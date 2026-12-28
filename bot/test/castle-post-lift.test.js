@@ -374,3 +374,21 @@ test('a fleet prep lift reaches a suspended oak and takes its entire dirt column
   assert.ok(actions.some(a => a.startsWith('place ')))
   assert.equal([...blocks.values()].includes('dirt'), false)
 })
+
+test('four-worker prep reserves overhead cuts for the equipped last worker even with the second underground', t => {
+  const prior = process.env.BOT_FLEET
+  t.after(() => { if (prior === undefined) delete process.env.BOT_FLEET; else process.env.BOT_FLEET = prior })
+  const { bot, st, ctx, blocks } = fixture(t)
+  blocks.clear()
+  Object.assign(st, { site: { x: 0, y: 65, z: 0 }, blueprintVersion: 200006, rot: 1, phase: 'prep', fleetProject: true })
+  const cells = [71, 72, 73].map(y => ({ x: 29, y, z: 26, prep: 'log' }))
+  for (const c of cells) blocks.set([c.x, c.y, c.z].join(','), 'oak_log')
+  process.env.BOT_FLEET = 'a,b,c,d'
+  t.mock.method(require('../src/fleet-castle'), 'isCurrent', () => true)
+  const start = username => {
+    bot.username = username
+    return castle.startPrepLift(bot, ctx, st, { cells }, Date.now())
+  }
+  for (const name of ['a', 'b', 'c']) assert.equal(start(name), false)
+  assert.ok(start('d'))
+})
