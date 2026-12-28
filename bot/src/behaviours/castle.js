@@ -4834,7 +4834,12 @@ function menuWord(bot, ctx, now, measure) {
       // -> +221/h on torch-none x13): an ask that brings no torch within
       // DARK_ASK_MS rests DARK_REST_MS while the build words run.
       const held = usable(bot, 'torch', ctx) > 0
-      if (dark.length && (held || (!torchOut && darkAskOpen(ctx, held, now)))) {
+      // Keep laying carried blocks while a lighting withdrawal waits for
+      // inventory space (idkcraft-9vz5). Held torches still take priority.
+      const storage = require('./stockpile')
+      const wait = storage.acquireCapacity(ctx, 'torch')
+      const full = wait?.chest && !storage.acquireCanResume(bot, ctx, wait)
+      if (dark.length && (held || (!torchOut && !full && darkAskOpen(ctx, held, now)))) {
         ctx.castleWord = { kind: 'torch', left: dark.length, lightingProject: st }
         return stockWord(bot, 'torch', dark.length, ctx)
       }
