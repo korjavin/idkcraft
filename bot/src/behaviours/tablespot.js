@@ -413,7 +413,11 @@ function tableStation(bot, ctx, {
 } = {}) {
   const bp = bot.entity?.position
   const build = require('./build')
-  local ||= !!ctx?.craftanyLocal
+  // Self-supply runs between castle steps, with no active step key.
+  const selfSupply = !ctx?.step && ctx?.bring?.self && ctx.bring.by === 'self'
+  const prepCraft = (ctx?.step === 'castlefetch' || ctx?.step === 'equip' || selfSupply) &&
+    process.env.BOT_BODY === 'baritone' && ctx.castle?.fleetProject && ctx.castle.phase === 'prep' && !ctx.castle.parked
+  local ||= !!ctx?.craftanyLocal || (prepCraft && selfSupply && itemsOf(bot).some(i => i?.name === 'crafting_table'))
   const claims = [
     ctx?.home?.table, ctx?.equip?.tablePos, ctx?.claimedTable,
     build.houseTableAt(bot, ctx?.home),
@@ -438,9 +442,6 @@ function tableStation(bot, ctx, {
     }
     const station = { block, pos }
     if (tableUsable(bot, block, pos)) return station
-    // A fence batch sent a surface worker digging twelve blocks down to a cave bench.
-    const prepCraft = (ctx?.step === 'castlefetch' || ctx?.step === 'equip') && process.env.BOT_BODY === 'baritone' &&
-      ctx.castle?.fleetProject && ctx.castle.phase === 'prep' && !ctx.castle.parked
     if ((repair || prepCraft) && pos.y < ctx.castle.site?.y - 3) return null
     if (local || (skipTables && (skipTables.has(key) || unreachableToday(bot, ctx, pos)))) return null
     if (build.entranceHoled(bot, ctx, pos)) {
