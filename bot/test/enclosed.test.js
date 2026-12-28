@@ -1065,3 +1065,31 @@ it('57c8: exit the dirt lift onto the Gothic parapet and restore the andesite ca
   assert.equal(bot.pathfinder.goal.y, 83)
   assert.equal(blocks.get('164,81,51'), 'tuff')
 })
+
+it('gdcr: leave the Gothic ledge through a guarded doorway only with a safe landing', async () => {
+  for (const landing of ['oak_planks', 'air']) {
+    const { bot, ctx, blocks } = world()
+    Object.assign(ctx.castle, { site: { x: 143, y: 64, z: -13 }, rot: 1, blueprintVersion: 200006, fleetProject: true, phase: 'prep' })
+    ctx.step = 'castle'
+    bot.entity.position = { x: 169.5, y: 76, z: 21.5 }
+    blocks.set('169,75,21', 'tuff')
+    blocks.set('169,75,22', 'andesite')
+    blocks.set('169,76,22', 'cobblestone')
+    blocks.set('169,77,22', 'andesite')
+    blocks.set('169,78,22', 'tuff')
+    blocks.set('169,74,23', landing)
+    require('../src/behaviours/util').installDigGuard(bot, ctx)
+    for (let i = 0; i < 7; i++) {
+      if (i < 3) bot.pathfinder.setGoal({ x: i, y: 64, z: 50 })
+      enclosed.tick(bot, ctx, Date.now() + i)
+      await flush()
+    }
+    assert.equal(blocks.get('169,75,22'), 'andesite')
+    assert.equal(blocks.get('169,78,22'), 'tuff')
+    if (landing === 'air') assert.equal(blocks.get('169,76,22'), 'cobblestone')
+    else {
+      assert.deepEqual(ctx.enclosedEscapes, [{ x: 169, y: 76, z: 22, name: 'cobblestone' }, { x: 169, y: 77, z: 22, name: 'andesite' }])
+      assert.equal(bot.pathfinder.goal.y, 75)
+    }
+  }
+})

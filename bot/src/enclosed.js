@@ -74,6 +74,26 @@ function galleryExit(bot, ctx, f) {
   // The upper wall doubles as a stair from a torch-topped scaffold.
   // Leave the footing intact and re-lay only the cap.
   const floor = at(bot, f.x, f.y - 1, f.z)?.name
+  // Gothic outer ledge: the inner plank floor is one block lower.
+  // Leave the sill and lintel intact and queue both wall cells for repair.
+  if (f.y === st.site.y + 12 && floor === 'tuff') {
+    for (const [dx, dz] of DIRS) {
+      const x = f.x + dx, z = f.z + dz, y = f.y
+      const sill = at(bot, x, y - 1, z)
+      if (sill?.name !== 'andesite' || !castle.protects(st, sill.position, sill.name)) continue
+      if (!at(bot, x + dx, y - 2, z + dz)?.name.endsWith('_planks') ||
+          ![-1, 0, 1].every(h => air(at(bot, x + dx, y + h, z + dz)))) continue
+      if (Object.values(bot.players || {}).some(player => {
+        const p = player?.entity?.position
+        return p && p.y >= y - 1 && Math.abs(p.x - x - 0.5) < 0.81 && Math.abs(p.z - z - 0.5) < 0.81
+      })) continue
+      const wall = [at(bot, x, y, z), at(bot, x, y + 1, z)]
+      if (!wall.every((b, i) => air(b) || (b?.name === (i ? 'andesite' : 'cobblestone') &&
+          castle.protects(st, b.position, b.name) && breakable(bot, ctx, b) === 'own'))) continue
+      return { cut: wall.find(b => !air(b)), x: x + dx, y: y - 1, z: z + dz, stair: true }
+    }
+    return null
+  }
   const stair = f.y === st.site.y + 15 && floor === 'birch_stairs'
   const high = f.y === st.site.y + 13 && floor === 'tuff'
   const parapet = f.y === st.site.y + 17 && floor === 'dirt' && air(at(bot, f.x, f.y, f.z))
