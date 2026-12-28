@@ -74,20 +74,31 @@ function galleryExit(bot, ctx, f) {
   // The upper wall doubles as a stair from a torch-topped scaffold.
   // Leave the footing intact and re-lay only the cap.
   const floor = at(bot, f.x, f.y - 1, f.z)?.name
+  const stair = f.y === st.site.y + 15 && floor === 'birch_stairs'
   const high = f.y === st.site.y + 13 && floor === 'tuff'
   const upper = (high || (f.y === st.site.y + 10 && floor === 'dirt')) && at(bot, f.x, f.y, f.z)?.name === 'torch'
-  if (!upper && (f.y !== st.site.y + 4 || !floor?.endsWith('_planks'))) return null
+  if (!stair && !upper && (f.y !== st.site.y + 4 || !floor?.endsWith('_planks'))) return null
   const material = high ? 'tuff' : upper ? 'andesite' : 'cobblestone'
   for (const [dx, dz] of DIRS) {
     const x = f.x + dx, z = f.z + dz
     const base = at(bot, x, f.y, z)
-    if (base?.name !== (upper && !high ? 'tuff' : 'cobblestone')) continue
+    if (!stair && base?.name !== (upper && !high ? 'tuff' : 'cobblestone')) continue
     if (upper && !castle.protects(st, base.position, base.name)) continue
     if (Object.values(bot.players || {}).some(player => {
       const p = player?.entity?.position
       return p && p.y >= f.y + 1 && Math.abs(p.x - x - 0.5) < 0.81 && Math.abs(p.z - z - 0.5) < 0.81
     })) continue
     const column = [1, 2, 3].map(d => at(bot, x, f.y + d, z))
+    // The top stair ends against a two-block wall above the next floor.
+    // Keep the sill and use the existing exact-cell repair queue.
+    if (stair) {
+      if (base?.name !== 'tuff' || !castle.protects(st, base.position, base.name)) continue
+      if (!column.every((b, i) => air(b) || (i < 2 && b?.name === 'andesite' &&
+          castle.protects(st, b.position, b.name) && breakable(bot, ctx, b) === 'own'))) continue
+      const landing = at(bot, x + dx, f.y, z + dz)
+      if (landing?.name !== 'birch_planks' || ![1, 2, 3].every(h => air(at(bot, x + dx, f.y + h, z + dz)))) continue
+      return { cut: column.find(c => !air(c)), x: x + dx, y: f.y + 1, z: z + dz, stair: true }
+    }
     if (!column.every((b, i) => air(b) || ((!upper || i === 0) && b?.name === material && castle.protects(st, b.position, b.name) && breakable(bot, ctx, b) === 'own'))) continue
     if (!air(at(bot, x, f.y + 4, z))) continue
     for (const sign of [-1, 1]) {
@@ -575,11 +586,13 @@ function run(bot, ctx, s, feet, now) {
   if (ep.digging) return true
   if (ep.mode === 'gallery') {
     if (ep.failed || now - ep.start > 20000) return finish('gallery-failed')
-    if (feet.y >= ep.origin.y + 2 && bot.entity.onGround) return finish('out')
+    if (bot.entity.onGround && (ep.upperLanding ? feet.x === ep.goal.x && feet.z === ep.goal.z && feet.y === ep.goal.y : feet.y >= ep.origin.y + 2)) return finish('out')
     if (ep.goal) return true
     const g = galleryExit(bot, ctx, feet)
     if (!g || ep.own >= MAX_OWN) return finish('gallery-changed')
-    return g.cut ? dig(bot, ctx, ep, g.cut, 'own') : walk(g.x, g.y, g.z)
+    if (g.cut) return dig(bot, ctx, ep, g.cut, 'own')
+    ep.upperLanding = g.stair
+    return walk(g.x, g.y, g.z)
   }
   if (ep.stepped) {
     const u = ep.up
