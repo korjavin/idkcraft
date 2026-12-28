@@ -358,6 +358,20 @@ async function fundedWallWalk(t) {
   return { f, walk, ledge, cell }
 }
 
+test('a fence fetch between stone walks does not restart the same approach budget', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  const { f, walk } = await fundedWallWalk(t)
+  for (const delay of [31000, 32000]) {
+    f.bot.pathfinder.setGoal(null)
+    f.ctx.stepGen = (f.ctx.stepGen || 0) + 2
+    t.mock.timers.tick(delay)
+    await f.tick()
+    await f.tick()
+    if (delay === 31000) assert.equal(key(f.bot.pathfinder.goal || {}), key(walk.goal))
+  }
+  assert.equal(f.bot.pathfinder.goal, null)
+})
+
 test('top masonry avoids the same failed walk after the cell pause, then retries', async t => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
   const { f, walk } = await fundedWallWalk(t)

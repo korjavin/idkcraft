@@ -7451,8 +7451,8 @@ function safeFleetArrival(bot, ctx, st, local, now) {
     // ever exposing a usable face. Yield briefly without spending a strike.
     if (c.kind === 'stone') {
       const prev = ctx.stoneApproaches
-      // A third destination can interrupt an otherwise repeating pair of walks.
-      const recent = prev?.project === st && prev.gen === stepGen(ctx) ? prev.moves.filter(m => now - m.at < 60000) : []
+      // A fence restock can split three attempts across steps in just over a minute.
+      const recent = prev?.project === st ? prev.moves.filter(m => now - m.at < 90000) : []
       const key = `${c.idx}@${stand.x},${stand.y},${stand.z}`
       if (recent.filter(m => m.key === key).length >= 2) {
         stopStoneWalk(bot, ctx)
@@ -7462,7 +7462,7 @@ function safeFleetArrival(bot, ctx, st, local, now) {
         ctx.stoneApproaches.moves = recent.filter(m => m.key !== key)
         return
       }
-      ctx.stoneApproaches = { project: st, gen: stepGen(ctx), moves: [...recent.slice(-11), { key, at: now }] }
+      ctx.stoneApproaches = { project: st, moves: [...recent.slice(-11), { key, at: now }] }
     }
     const goal = new goals.GoalBlock(stand.x, stand.y, stand.z)
     ctx.fleetCastleWalk = { project: st, goal, gen: stepGen(ctx), stone: c.idx, until: now + UPKEEP_STALL_MS }
@@ -7472,7 +7472,9 @@ function safeFleetArrival(bot, ctx, st, local, now) {
     bot.pathfinder.setGoal(goal)
     return
   }
-  ctx.stoneApproaches = null
+  if (ctx.stoneApproaches?.project === st) {
+    ctx.stoneApproaches.moves = ctx.stoneApproaches.moves.filter(m => !m.key.startsWith(`${c.idx}@`))
+  }
   stopStoneWalk(bot, ctx)
   return true
 }
