@@ -130,6 +130,22 @@ function finish(bot, ctx, outcome, now) {
   ctx.retreat = null // a held retreat pillar must not resume on the same column
 }
 
+// A prep worker can land on an isolated post while collecting drops.
+// Allow one short step to verified grade without digging the post.
+function prepLanding(bot, ctx, p) {
+  const c = ctx.castle
+  if (ctx.step !== 'castle' || !c?.fleetProject || c.phase !== 'prep' || c.blueprintVersion !== 200006 ||
+    !bot.entity.onGround || !(bot.health >= 16) || p.y !== c.site?.y + 4 || !elevated(bot, p)) return null
+  for (const [dx, dz] of SIDES) {
+    const x = Math.floor(p.x) + dx, z = Math.floor(p.z) + dz
+    if (![0, 1, 2].every(k => safeFloor(cell(bot, x + k * dx, p.y - 5, z + k * dz)))) continue
+    if ([-4, -3, -2, -1, 0, 1].every(d => air(cell(bot, x, p.y + d, z)))) {
+      return new Vec3(x + 0.5, p.y, z + 0.5)
+    }
+  }
+  return null
+}
+
 // Per tick. Returns true while the escape owns the body.
 function tick(bot, ctx, now = Date.now()) {
   const p = bot && bot.entity && bot.entity.position
@@ -156,7 +172,26 @@ function tick(bot, ctx, now = Date.now()) {
   if (staleRecovery(bot, ctx, p, now)) return false
   const moved = !st ||Math.abs(p.x - st.x) + Math.abs(p.y - st.y) + Math.abs(p.z - st.z) > MOVE_EPS
   if (moved) { ctx.stranded = { x: p.x, y: p.y, z: p.z, since: now, mode: null }; return false }
-  if (now - st.since < STILL_MS || !elevated(bot, p)) return false
+  if (now - st.since < STILL_MS) {
+    if (ctx.lastPathStatus !== 'noPath' || !ctx.lastGoalKey || st.failedGoal === ctx.lastGoalKey) return false
+    st.failedGoal = ctx.lastGoalKey
+    st.failures = (st.failures || 0) + 1
+    if (st.failures < 3 || now - st.since < 30000 || now < st.retryAt) return false
+    const target = prepLanding(bot, ctx, p)
+    if (!target) return false
+    st.retryAt = now + 15000
+    bot.pathfinder?.setGoal?.(null)
+    ctx.lastGoalKey = ''
+    Promise.resolve().then(() => bot.lookAt(target, true)).then(() => {
+      if (ctx.stranded !== st || !prepLanding(bot, ctx, bot.entity.position)?.equals(target)) return
+      console.log('stranded prep step to grade')
+      bot.setControlState?.('sprint', false)
+      controls(bot, true)
+      st.pulse = setTimeout(() => controls(bot, false), 250)
+    }).catch(() => { /* bridge best-effort */ })
+    return true
+  }
+  if (!elevated(bot, p)) return false
   try { if (bot.pathfinder && typeof bot.pathfinder.setGoal === 'function') bot.pathfinder.setGoal(null) } catch (_) { /* body best-effort */ }
   ctx.lastGoalKey = ''
   ctx.recovery = null // the pillar episode that put it here is over

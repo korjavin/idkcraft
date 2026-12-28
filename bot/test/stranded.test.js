@@ -246,3 +246,32 @@ test('h0lo.82: a forced step-off that lands in deep water is done', () => {
   assert.strictEqual(stranded.tick(bot, ctx, 3), false)
   assert.strictEqual(ctx.strandedForceFailUntil, undefined)
 })
+
+test('jm90: prep noPath on an isolated post steps down to loaded grade without digging', async () => {
+  const { bot, calls } = mkBot(world(), { x: 0.4, y: 64, z: 0.5 })
+  bot.entity.onGround = true
+  bot.health = 20
+  const read = bot.blockAt
+  let loaded = false
+  bot.blockAt = v => loaded || v.y !== 59 ? { ...read(v), shapes: [[0, 0, 0, 1, 1, 1]] } : null
+  const ctx = { step: 'castle', castle: { fleetProject: true, phase: 'prep', blueprintVersion: 200006, site: { y: 60 } }, lastPathStatus: 'noPath' }
+  stranded.tick(bot, ctx, 0)
+  ctx.lastGoalKey = 'prep:10000'
+  assert.equal(stranded.tick(bot, ctx, 10000), false)
+  ctx.lastGoalKey = 'prep:20000'
+  assert.equal(stranded.tick(bot, ctx, 20000), false)
+  ctx.lastGoalKey = 'prep:31000'
+  assert.equal(stranded.tick(bot, ctx, 31000), false)
+  loaded = true
+  bot.health = 5
+  ctx.lastGoalKey = 'prep:32000'
+  assert.equal(stranded.tick(bot, ctx, 32000), false)
+  bot.health = 20
+  ctx.lastGoalKey = 'prep:33000'
+  assert.equal(stranded.tick(bot, ctx, 33000), true)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(calls.forward, true)
+  assert.equal(calls.dig, 0)
+  ctx.lastGoalKey = 'prep:34000'
+  assert.equal(stranded.tick(bot, ctx, 34000), false)
+})
