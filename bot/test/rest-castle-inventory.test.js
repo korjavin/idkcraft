@@ -253,3 +253,11 @@ it('one double chest read cools both lids until stale, leaving adjacent singles 
   await settle()
   assert.deepEqual(opened, [1, 3, 1])
 })
+
+it('fleet prep limits optional rest reads to surface chests on site', t => {
+  const { bot, ctx, chest, goals } = rememberedWorld(t)
+  ctx.castle = { phase: 'prep', site: { x: 0, y: 64, z: 0 }, rot: 1, blueprintVersion: 200006, fleetProject: 23 }
+  ctx.chests = [chest(-6), chest(2, { y: 55 }), chest(12)]
+  rest(bot, ctx, null, {})
+  assert.equal(goals[0].goal.x, 12)
+})

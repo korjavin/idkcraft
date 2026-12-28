@@ -8590,6 +8590,7 @@ module.exports.upkeepLog = upkeepLog
 module.exports.supplyDeparture = supplyDeparture
 
 module.exports.retreatTower = ctx => ctx.step === 'castle' && !!exteriorVisits.get(ctx.castle)?.retreat?.()
+module.exports.liftActive = st => !!exteriorVisits.get(st)?.lift || !!manualReport.get(st)?.lift
 module.exports.towerAloft = st => !!exteriorVisits.get(st)?.aloft?.()
 module.exports.clearDeparture = clearDeparture
 module.exports.supplyTower = supplyTower

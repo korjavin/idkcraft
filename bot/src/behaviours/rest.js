@@ -51,6 +51,10 @@ function pickInventoryChest(bot, ctx, bp, refreshRemembered, now) {
     .map(c => `${c.mate.x},${c.mate.y},${c.mate.z}`))
   let pick = null
   for (const p of [...found, ...nearby]) {
+    // Passive reads must not chain across the map or down into a cave during prep.
+    const st = ctx.castle
+    if (refreshRemembered && ctx.step === 'rest' && st?.fleetProject && st.phase === 'prep' && !st.parked && st.site &&
+        (p.y < st.site.y || !require('../castle').inFootprint(st, p))) continue
     if (mates.has(`${p.x},${p.y},${p.z}`)) continue
     const e = remembered.find((c) => c.x === p.x && c.y === p.y && c.z === p.z)
     if (e && Number.isFinite(e.at) && now - e.at < INVENTORY_STALE_MS) continue

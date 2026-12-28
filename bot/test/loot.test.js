@@ -388,6 +388,10 @@ test('castle prep sweeps supported salvage after unloading and releases the same
   drop(2, 'oak_planks', 7)
   assert.equal(loot.tick(bot, ctx), false)
   pack.length = 26
+  const lift = t.mock.method(require('../src/behaviours/castle'), 'liftActive', st => st === castle)
+  assert.equal(loot.tick(bot, ctx), false)
+  assert.equal(ctx.loot, null)
+  lift.mock.restore()
   assert.equal(loot.tick(bot, ctx), true)
   assert.equal(bot.pathfinder.goal.x, 15)
   delete bot.entities[2]
