@@ -926,3 +926,25 @@ it('7q4o: open a step onto the gallery without dropping the crew or leaving the 
   await assert.rejects(bot.dig(bot.blockAt({ x: 191, y: 68, z: 22 })), /protected/)
   assert.equal(bot.pathfinder.goal.y, 70)
 })
+
+it('lh67: step from torch scaffold onto Gothic wall and queue only the cap for repair', async () => {
+  const { bot, ctx, blocks } = world()
+  Object.assign(ctx.castle, { site: { x: 143, y: 64, z: -13 }, rot: 1, blueprintVersion: 200006, fleetProject: true, phase: 'prep' })
+  ctx.step = 'castle'
+  bot.entity.position = { x: 176.6, y: 74, z: 21.3 }
+  blocks.set('176,73,21', 'dirt')
+  blocks.set('176,74,21', 'torch')
+  blocks.set('176,74,22', 'tuff')
+  blocks.set('176,75,22', 'andesite')
+  blocks.set('177,75,22', 'andesite')
+  require('../src/behaviours/util').installDigGuard(bot, ctx)
+  for (let i = 0; i < 6; i++) {
+    if (i < 3) bot.pathfinder.setGoal({ x: i, y: 64, z: 50 })
+    enclosed.tick(bot, ctx, Date.now() + i)
+    await flush()
+  }
+  assert.deepEqual(ctx.enclosedEscapes, [{ x: 176, y: 75, z: 22, name: 'andesite' }])
+  assert.equal(bot.pathfinder.goal.y, 76)
+  assert.equal(blocks.get('176,74,22'), 'tuff')
+  await assert.rejects(bot.dig(bot.blockAt({ x: 176, y: 74, z: 22 })), /protected/)
+})

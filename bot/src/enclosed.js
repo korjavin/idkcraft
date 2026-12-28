@@ -69,21 +69,29 @@ function targetKey(g, ctx) {
 function galleryExit(bot, ctx, f) {
   const st = ctx.castle
   if (!st?.fleetProject || st.phase !== 'prep' || st.blueprintVersion !== 200006 ||
-      f.y !== st.site.y + 4 || !bot.entity.onGround || !at(bot, f.x, f.y - 1, f.z)?.name.endsWith('_planks') ||
+      !bot.entity.onGround ||
       !air(at(bot, f.x, f.y + 2, f.z))) return null
+  // The upper wall doubles as a stair from a torch-topped scaffold.
+  // Leave the tuff footing intact and re-lay only the andesite cap.
+  const floor = at(bot, f.x, f.y - 1, f.z)?.name
+  const upper = f.y === st.site.y + 10 && floor === 'dirt' && at(bot, f.x, f.y, f.z)?.name === 'torch'
+  if (!upper && (f.y !== st.site.y + 4 || !floor?.endsWith('_planks'))) return null
+  const material = upper ? 'andesite' : 'cobblestone'
   for (const [dx, dz] of DIRS) {
     const x = f.x + dx, z = f.z + dz
-    if (at(bot, x, f.y, z)?.name !== 'cobblestone') continue
+    const base = at(bot, x, f.y, z)
+    if (base?.name !== (upper ? 'tuff' : 'cobblestone')) continue
+    if (upper && !castle.protects(st, base.position, base.name)) continue
     if (Object.values(bot.players || {}).some(player => {
       const p = player?.entity?.position
       return p && p.y >= f.y + 1 && Math.abs(p.x - x - 0.5) < 0.81 && Math.abs(p.z - z - 0.5) < 0.81
     })) continue
     const column = [1, 2, 3].map(d => at(bot, x, f.y + d, z))
-    if (!column.every(b => air(b) || (b?.name === 'cobblestone' && castle.protects(st, b.position, b.name) && breakable(bot, ctx, b) === 'own'))) continue
+    if (!column.every((b, i) => air(b) || ((!upper || i === 0) && b?.name === material && castle.protects(st, b.position, b.name) && breakable(bot, ctx, b) === 'own'))) continue
     if (!air(at(bot, x, f.y + 4, z))) continue
     for (const sign of [-1, 1]) {
       const a = x + sign * dz, b = z + sign * dx
-      if (at(bot, a, f.y + 1, b)?.name === 'cobblestone' && air(at(bot, a, f.y + 2, b)) && air(at(bot, a, f.y + 3, b))) {
+      if (at(bot, a, f.y + 1, b)?.name === material && air(at(bot, a, f.y + 2, b)) && air(at(bot, a, f.y + 3, b))) {
         return { cut: column.find(c => !air(c)), x: a, y: f.y + 2, z: b }
       }
     }
