@@ -72,15 +72,16 @@ function galleryExit(bot, ctx, f) {
       !bot.entity.onGround ||
       !air(at(bot, f.x, f.y + 2, f.z))) return null
   // The upper wall doubles as a stair from a torch-topped scaffold.
-  // Leave the tuff footing intact and re-lay only the andesite cap.
+  // Leave the footing intact and re-lay only the cap.
   const floor = at(bot, f.x, f.y - 1, f.z)?.name
-  const upper = f.y === st.site.y + 10 && floor === 'dirt' && at(bot, f.x, f.y, f.z)?.name === 'torch'
+  const high = f.y === st.site.y + 13 && floor === 'tuff'
+  const upper = (high || (f.y === st.site.y + 10 && floor === 'dirt')) && at(bot, f.x, f.y, f.z)?.name === 'torch'
   if (!upper && (f.y !== st.site.y + 4 || !floor?.endsWith('_planks'))) return null
-  const material = upper ? 'andesite' : 'cobblestone'
+  const material = high ? 'tuff' : upper ? 'andesite' : 'cobblestone'
   for (const [dx, dz] of DIRS) {
     const x = f.x + dx, z = f.z + dz
     const base = at(bot, x, f.y, z)
-    if (base?.name !== (upper ? 'tuff' : 'cobblestone')) continue
+    if (base?.name !== (upper && !high ? 'tuff' : 'cobblestone')) continue
     if (upper && !castle.protects(st, base.position, base.name)) continue
     if (Object.values(bot.players || {}).some(player => {
       const p = player?.entity?.position
