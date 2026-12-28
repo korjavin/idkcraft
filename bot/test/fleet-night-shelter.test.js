@@ -341,3 +341,21 @@ test('emergency shelter rechecks estate and body ownership after a walk, before 
     else assert.equal(receipt?.project, project)
   })
 })
+
+test('two failed surface walks cool down together and become eligible again', t => {
+  const { ctx, tick, exit, feet } = refusedPillar(t, 'head-blocked')
+  exit.mock.mockImplementation((bot, ctx, p) => p.z === feet.z && Math.abs(p.x - feet.x) === 4)
+  const walks = []
+  t.mock.method(recover, 'digInRun', (bot, ctx, dig) => {
+    walks.push(dig.walk.x)
+    return 'failed:no-walk'
+  })
+  tick(15000)
+  tick(15000)
+  assert.equal(new Set(walks).size, 2)
+  tick(15000)
+  assert.equal(walks.length, 2)
+  assert.equal(ctx.wait.reason, 'shelter-exhausted')
+  tick(60000)
+  assert.equal(walks.length, 3)
+})
