@@ -444,3 +444,28 @@ test('prep lift opens only a wild dry leaf on the ray to a mandatory log and des
   assert.equal(bot.entity.position.y, 65)
   assert.equal([...blocks.values()].includes('dirt'), false)
 })
+
+test('prep reaches the underside of a suspended oak from the only adjacent shaft', async t => {
+  const { bot, st, ctx, blocks } = fixture(t)
+  blocks.clear()
+  Object.assign(st, { site: { x: 143, y: 64, z: -13 }, blueprintVersion: 200006, rot: 1, phase: 'prep', fleetProject: true })
+  const visit = {}, jobs = [], removed = []
+  const list = [{ x: 199, y: 76, z: 27, prep: 'log', sweepName: 'oak_log' }]
+  for (let x = 196; x <= 202; x++) for (let z = 24; z <= 30; z++) blocks.set([x, 64, z].join(','), 'stone')
+  blocks.set('198,64,27', 'air')
+  blocks.set('198,75,27', 'oak_leaves')
+  blocks.set('199,76,27', 'oak_log')
+  assert.ok(require('../src/behaviours/castle-post-lift').startTower(bot, ctx, st, visit, list, {
+    prep: true, current: () => true, post: (p, name) => bot.blockAt(p).name === name,
+    dirt: () => bot.inventory.items()[0].count - 8, flight: (kind, run) => jobs.push(run(() => true)), progress(p) { removed.push(p.y) },
+  }))
+  bot.entity.position = new Vec3(198.5, 64, 27.5)
+  for (let i = 0; i < 32 && visit.lift; i++) {
+    visit.lift()
+    await Promise.all(jobs.splice(0))
+  }
+  assert.deepEqual(removed, [76])
+  assert.equal(bot.entity.position.y, 64)
+  assert.equal(blocks.get('198,75,27'), 'oak_leaves')
+  assert.equal([...blocks.values()].includes('dirt'), false)
+})
