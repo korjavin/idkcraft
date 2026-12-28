@@ -135,11 +135,24 @@ function finish(bot, ctx, outcome, now) {
 function prepLanding(bot, ctx, p) {
   const c = ctx.castle
   if (ctx.step !== 'castle' || !c?.fleetProject || c.phase !== 'prep' || c.blueprintVersion !== 200006 ||
-    !bot.entity.onGround || !(bot.health >= 16) || p.y !== c.site?.y + 4 || !elevated(bot, p)) return null
+    !bot.entity.onGround || !(bot.health >= 16) || !c.site) return null
+  const height = p.y - c.site.y
+  // A suspended gallery block has no column to dig down. Bound the fall
+  // to four damage and verify the full runout before starting the pulse.
+  if (height !== 4 && (!Number.isInteger(height) || height < 5 || height > 7 || !(bot.health >= 20) ||
+      !solid(cell(bot, Math.floor(p.x), p.y - 1, Math.floor(p.z))) ||
+      !air(cell(bot, Math.floor(p.x), p.y - 2, Math.floor(p.z))))) return null
+  if (height === 4 && !elevated(bot, p)) return null
   for (const [dx, dz] of SIDES) {
     const x = Math.floor(p.x) + dx, z = Math.floor(p.z) + dz
-    if (![0, 1, 2].every(k => safeFloor(cell(bot, x + k * dx, p.y - 5, z + k * dz)))) continue
-    if ([-4, -3, -2, -1, 0, 1].every(d => air(cell(bot, x, p.y + d, z)))) {
+    if (![0, 1, 2].every(k => safeFloor(cell(bot, x + k * dx, c.site.y - 1, z + k * dz)))) continue
+    const clear = k => {
+      for (let y = c.site.y; y <= p.y + 1; y++) {
+        if (!air(cell(bot, x + k * dx, y, z + k * dz))) return false
+      }
+      return true
+    }
+    if (clear(0) && (height === 4 || (clear(1) && clear(2)))) {
       return new Vec3(x + 0.5, p.y, z + 0.5)
     }
   }
@@ -172,7 +185,7 @@ function tick(bot, ctx, now = Date.now()) {
   if (staleRecovery(bot, ctx, p, now)) return false
   const moved = !st ||Math.abs(p.x - st.x) + Math.abs(p.y - st.y) + Math.abs(p.z - st.z) > MOVE_EPS
   if (moved) { ctx.stranded = { x: p.x, y: p.y, z: p.z, since: now, mode: null }; return false }
-  if (now - st.since < STILL_MS) {
+  if (now - st.since < STILL_MS || (st.prepYields >= 3 && !elevated(bot, p))) {
     if (ctx.lastPathStatus === 'noPath' && ctx.lastGoalKey && st.failedGoal !== ctx.lastGoalKey) {
       st.failedGoal = ctx.lastGoalKey
       st.failures = (st.failures || 0) + 1

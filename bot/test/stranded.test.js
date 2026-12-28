@@ -294,3 +294,28 @@ test('jm90: prep yields survive cleared goal keys on the isolated diorite post',
   assert.equal(calls.forward, true)
   assert.equal(calls.dig, 0)
 })
+
+test('6tni: leave a suspended gallery ledge only with full health and a clear runway', async () => {
+  const { bot, calls } = mkBot((x, y, z) => {
+    if (y === 63 || (x === 165 && z === 53 && y === 70) || x === 164 ||
+        (x === 165 && z !== 53 && y === 69)) return 'cobblestone'
+    return 'air'
+  }, { x: 165.5, y: 71, z: 53.5 })
+  const read = bot.blockAt
+  let loaded = false
+  bot.blockAt = v => !loaded && v.x === 167 && v.y === 66 ? null : { ...read(v), shapes: [[0, 0, 0, 1, 1, 1]] }
+  bot.entity.onGround = true
+  bot.health = 20
+  const ctx = { step: 'castle', castle: { fleetProject: true, phase: 'prep', blueprintVersion: 200006, site: { y: 64 } } }
+  stranded.tick(bot, ctx, 0)
+  ctx.stranded.prepYields = 3
+  assert.equal(stranded.tick(bot, ctx, 31000), false)
+  loaded = true
+  bot.health = 16
+  assert.equal(stranded.tick(bot, ctx, 32000), false)
+  bot.health = 20
+  assert.equal(stranded.tick(bot, ctx, stranded.STILL_MS + 1000), true)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(calls.forward, true)
+  assert.equal(calls.dig, 0)
+})
