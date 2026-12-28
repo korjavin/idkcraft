@@ -145,7 +145,7 @@ function beginAscent(bot, ctx, od, now) {
       !from || !bot.entity.onGround || from.y > st.site.y - CLIMB_HEADROOM || now >= q.deadline) return false
   const above = { ...from, y: st.site.y }
   if (!blueprint.inFootprint(st, above)) return false
-  for (let r = 0; r <= 6; r++) {
+  for (let r = 0; r <= 8; r++) {
     for (let dx = -r; dx <= r; dx++) for (let dz = -r; dz <= r; dz++) {
       if (Math.max(Math.abs(dx), Math.abs(dz)) !== r) continue
       const p = terrain.shift(above, dx, 0, dz)
