@@ -6183,6 +6183,13 @@ function digCell(bot, ctx, st, c, now, approved = null) {
     ctx.castleGoalIdx = c.idx
     try { bot.pathfinder.setGoal(null) } catch (_) { /* dig anyway */ }
   }
+  // A route to the upper block can walk past a usable gallery stance.
+  if (!approved && st.fleetProject && c.prep === 'obstruction' && ctx.castleGoalIdx === c.idx &&
+      ctx.castleGoal && bot.pathfinder.goal === ctx.castleGoal && c.y > bodyPos(bot)?.y &&
+      crownSight(bot, bodyPos(bot), c)) {
+    bot.pathfinder.setGoal(null)
+    return // wait for the body to stop before checking the dig guards
+  }
   if (!approved && approach(bot, ctx, c, () => ent
     ? new goals.GoalBlock(ent.x, ent.y, ent.z)
     : new goals.GoalNear(c.x, c.y, c.z, DIG_APPROACH))) return

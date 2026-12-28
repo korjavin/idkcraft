@@ -747,3 +747,18 @@ it('assigns the elevated lighthouse interior to one member even when others latc
     }
   }
 })
+
+it('stops the current fleet approach on reaching visible overhead dirt', () => {
+  const bot = worldBot(new Map([['168,89,39', 'dirt']]), new Vec3(167.5, 85, 39.5))
+  const st = own({ fleetProject: true, phase: 'body' })
+  const cell = { x: 168, y: 89, z: 39, idx: -123, kind: 'air', prep: 'obstruction', obstruction: 'dirt' }
+  const goal = bot.pathfinder.goal = {}
+  const ctx = { castle: st, castleGoal: goal, castleGoalIdx: cell.idx }
+  bot.pathfinder.isMoving = () => true
+  bot.world = { raycast: () => null }
+  castle.digCell(bot, ctx, st, cell, Date.now())
+  assert.equal(bot.pathfinder.goal, goal)
+  bot.world.raycast = () => ({ position: new Vec3(168, 89, 39) })
+  castle.digCell(bot, ctx, st, cell, Date.now())
+  assert.equal(bot.pathfinder.goal, null)
+})
