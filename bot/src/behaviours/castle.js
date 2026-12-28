@@ -6107,6 +6107,25 @@ function moatTop(bot, st, c) {
   } catch (_) { return false }
 }
 
+// A sphere around suspended dirt may contain no walkable floor. On retry
+// aim for loaded footing below it, keeping the normal arrival and dig guards.
+function obstructionLanding(bot, st, c) {
+  if (!st.fleetProject || c.prep !== 'obstruction' || st.blocked?.[bkey(st, c.idx)]?.why !== 'unreachable') return null
+  const feet = bodyPos(bot)
+  if (!feet || c.y <= feet.y || !bot.world?.raycast) return null
+  let best = null
+  for (let dy = 4; dy >= 2; dy--) {
+    for (let dx = -3; dx <= 3; dx++) {
+      for (let dz = -3; dz <= 3; dz++) {
+        const p = new Vec3(c.x + dx, c.y - dy, c.z + dz)
+        if (best && feet.distanceTo(p) >= feet.distanceTo(best)) continue
+        if (safeStoneStand(bot, p) && crownSight(bot, p.offset(0.5, 0, 0.5), c)) best = p
+      }
+    }
+  }
+  return best && new goals.GoalBlock(best.x, best.y, best.z)
+}
+
 function digCell(bot, ctx, st, c, now, approved = null) {
   const governed = st.fleetProject && capPermit.inspect(capPermit.read(bot, st), c, blockAtXYZ(bot, c.x, c.y, c.z))
   if (governed && !approved) { blockCell(ctx, st, c, governed.reason || 'guarded dispatch required', now); return }
@@ -6192,7 +6211,7 @@ function digCell(bot, ctx, st, c, now, approved = null) {
   }
   if (!approved && approach(bot, ctx, c, () => ent
     ? new goals.GoalBlock(ent.x, ent.y, ent.z)
-    : new goals.GoalNear(c.x, c.y, c.z, DIG_APPROACH))) return
+    : obstructionLanding(bot, st, c) || new goals.GoalNear(c.x, c.y, c.z, DIG_APPROACH))) return
   let moving = false
   try { moving = bot.pathfinder.isMoving() } catch (_) { /* treat as arrived */ }
   if (moving) return
