@@ -97,6 +97,9 @@ function end(ctx, left, bot) {
 // A removed ceiling drops material onto the floor below. Sweep a nearby
 // cluster on return from storage and periodically between cuts.
 const nextSweep = new WeakMap()
+// Bridge drop objects persist across snapshots. Back off only missed salvage,
+// leaving fresh drops and direct dig or combat pickups eligible.
+const retrySweep = new WeakMap()
 function sweepPrep(bot, ctx, now) {
   const st = ctx.castle
   if (ctx.step !== 'castle' || !st?.fleetProject || st.phase !== 'prep' || st.parked || !st.site ||
@@ -107,6 +110,7 @@ function sweepPrep(bot, ctx, now) {
   let best = 12, target
   for (const e of Object.values(bot.entities || {})) {
     if (e?.name !== 'item' || e.isValid === false || !e.position || !e.item || bot._lootDiscards?.has(e)) continue
+    if (now < retrySweep.get(e)) continue
     const d = e.position.distanceTo(bot.entity.position)
     if (d > best || Math.abs(e.position.y - bot.entity.position.y) > 4 ||
         !(castle.isStone(e.item) || e.item === 'dirt' || /_(planks|log|fence)$/.test(e.item)) ||
@@ -145,10 +149,16 @@ function tick(bot, ctx, danger, defer) {
       L.project.parked || !require('./behaviours/packroom').ordinaryStorageWork(ctx) || freeSlots(bot) <= 2)) return end(ctx, 0, bot)
   let drops = dropsNear(bot, L.c)
   if (v2 && bot._lootDiscards) drops = drops.filter(d => !bot._lootDiscards.has(d))
+  if (L.project) drops = drops.filter(d => !(now < retrySweep.get(d)))
   const ids = new Set(drops.map((d) => d.id))
   for (const id of L.seen) if (!ids.has(id)) L.picked.add(id)
   for (const id of ids) L.seen.add(id)
-  if (danger || now - L.at > LOOT_MS) return end(ctx, drops.length, bot)
+  if (danger || now - L.at > LOOT_MS) {
+    if (L.project && !danger && !L.picked.size) {
+      for (const d of drops) if (supported(bot, L, d)) retrySweep.set(d, now + 90000)
+    }
+    return end(ctx, drops.length, bot)
+  }
   // Drops spawn at the death, before the corpse entity is removed: none now means none.
   if (!drops.length) {
     if (!L.seen.size && L.wait && now - L.at < L.wait) return false // a dug block's drop may not have spawned yet
