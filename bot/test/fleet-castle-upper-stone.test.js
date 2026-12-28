@@ -810,6 +810,7 @@ test('a third masonry trip still yields with intervening goals and slow walks', 
 })
 
 test('repeated alternating masonry goals yield the cell without retiring it', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
   const f = sideWorld(t, false)
   const goals = []
   for (const z of [21, 22, 21, 22, 21]) {
@@ -825,6 +826,9 @@ test('repeated alternating masonry goals yield the cell without retiring it', as
   assert.equal(hold.tries, 0)
   assert.ok(hold.until > Date.now())
   assert.deepEqual(f.bot.placed, [])
+  t.mock.timers.tick(61000)
+  await f.tick()
+  assert.notEqual(key(f.bot.pathfinder.goal || {}), goals[0])
 })
 
 test('side masonry does not walk back into the same voxel when its ledge hides the face', async t => {
