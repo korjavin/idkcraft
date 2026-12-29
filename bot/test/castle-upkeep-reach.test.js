@@ -86,3 +86,21 @@ it('Gothic cleanup steps aside before digging a rebuilt escape pillar again', ()
   bot.entity.position.x++
   assert.equal(castle.rideDown(bot, st, { ...cell, x: 184 }, ctx), true)
 })
+
+it('Gothic cut on an isolated post steps down to dry grade instead of aiming into air', () => {
+  const st = { site: { x: 143, y: 64, z: -13 }, rot: 1, blueprintVersion: 200006, fleetProject: 23, phase: 'prep', blocked: {} }
+  const cell = { x: 178, y: 66, z: 26, kind: 'air', prep: 'cut', idx: 100 }
+  const ctx = { castle: st, castleGoalIdx: cell.idx }
+  const bot = {
+    entity: { position: new Vec3(178.5, 67, 26.6), width: 0.6, height: 1.8 }, players: {},
+    pathfinder: { setGoal() {}, isMoving: () => false },
+    blockAt(p) {
+      const name = p.x === 178 && p.z === 26 && p.y <= 66 ? 'andesite'
+        : p.x === 179 && p.z === 26 && p.y === 63 ? 'grass_block' : 'air'
+      return { position: p, name, boundingBox: name === 'air' ? 'empty' : 'block' }
+    },
+  }
+  castle.digCell(bot, ctx, st, cell, Date.now())
+  const g = ctx.castleGoal
+  assert.deepEqual([g.x, g.y, g.z], [179, 64, 26])
+})

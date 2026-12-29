@@ -5353,6 +5353,20 @@ function sidestep(bot, ctx, st, c, now, why = 'self-stance') {
     if (bp) {
       // Retries rotate through the stances; none readable keeps the blind step.
       const stands = sidestepStances(bot, c, bp)
+      // Isolated prep posts have no level exit. Aim at the adjacent dry
+      // grade, within a damage-free drop, only through a fully loaded shaft.
+      if (!stands.length && st.fleetProject && st.blueprintVersion === 200006 && c.prep === 'cut' &&
+          Math.floor(bp.x) === c.x && Math.floor(bp.z) === c.z && bp.y === c.y + 1 &&
+          bp.y - st.site.y >= 2 && bp.y - st.site.y <= 3) {
+        for (const [dx, dz] of SIDESTEPS) {
+          const x = c.x + dx, z = c.z + dz, y = st.site.y
+          const floor = blockAtXYZ(bot, x, y - 1, z)
+          if (!['grass_block', 'dirt', 'stone', 'cobblestone'].includes(floor?.name)) continue
+          let top = y
+          while (top <= bp.y + 1 && blockAtXYZ(bot, x, top, z)?.name === 'air') top++
+          if (top > bp.y + 1) stands.push({ x, y, z })
+        }
+      }
       // A higher leaf can satisfy GoalBlock but immediately force reapproach.
       // Keep the same half-block margin as inReach for off-centre arrivals.
       const close = why === 'below-feet' ? stands.filter(t =>
