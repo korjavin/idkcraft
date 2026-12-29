@@ -1234,7 +1234,8 @@ function createTicker({ bot, brain, tickMs = 1000, idleTickMs = IDLE_TICK_MS, fo
     // synchronous order setters. Release the walk before dispatching either.
     const errand = ctx.comehome || ctx.gocastle || ctx.lead || ctx.bring
     if (errand && ctx.demolish) require('./behaviours/demolish').cancel(bot, ctx)
-    if (decision.action === 'fight' || errand) deforest.pause(ctx)
+    if (decision.action === 'fight') deforest.pause(ctx, bot)
+    else if (errand) deforest.pause(ctx)
     // Come-home is an explicit player order like lead: it owns the body
     // above follow/work, except fight which still preempts. Placed before
     // lead so an armed doorway exit runs ahead of any new order's path.

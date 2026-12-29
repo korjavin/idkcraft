@@ -410,9 +410,10 @@ function cancel(bot, ctx) {
   if (ctx.deforestFlight === 'dig' && bot.targetDigBlock) bot.stopDigging?.()
 }
 
-function pause(ctx) {
+function pause(ctx, bot) {
   if (!ctx.deforest) return
   ctx.deforest.paused = true
+  if (ctx.deforestFlight === 'dig' && bot?.targetDigBlock) bot.stopDigging?.()
   // The preempting step must not spend the pillar planks; the rung re-arms on resume.
   scaffold(null, ctx, ctx.deforest, false)
 }
@@ -1211,12 +1212,12 @@ function tick(bot, ctx, now) {
       if (axe && bot.heldItem?.name !== axe.name && !job.axeFailed) {
         try { await bot.equip(axe, 'hand') } catch (_) { job.axeFailed = true }
       }
-      if (!active()) return
+      if (!active() || job.paused) return
       const current = bot.blockAt(pos)
       if (current?.name !== name || logDeny(bot, ctx, job, current) || !bot.canDigBlock(current)) return
       const before = count(bot, name)
       let refusal
-      try { await bot.dig(current) } catch (e) { refusal = e?.code || e?.message }
+      try { await bot.dig(current, undefined, undefined, () => active() && !job.paused) } catch (e) { refusal = e?.code || e?.message }
       if (!active()) return
       const after = bot.blockAt(pos)
       if (after && after.name !== name) {
@@ -1233,7 +1234,7 @@ function tick(bot, ctx, now) {
           const cells = leafList(bot, job, [pos]).sort((a, b) => a.distanceTo(pos) - b.distanceTo(pos))
           job.crown = { cells, tries: 0, until: now + SWEEP_MS }
         }
-      } else {
+      } else if (!job.paused) {
         if (job.tree) t.refused = true
         nextRung(job, t, job.tree ? `dig-refused feet=${feet} ground=${bot.entity.onGround} reason=${refusal || 'unchanged'}` : 'dig-refused')
         t.hold = true // one ladder action before the next dig attempt
