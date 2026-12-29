@@ -4064,7 +4064,17 @@ function moatSupply(bot, ctx, st, c) {
 // Both the menu and executor use the ordinary guarded sweep and bottom-up
 // fill selectors. A funded structural repair keeps its normal plan path.
 function maintenanceChoice(bot, ctx, st, cell, now) {
-  if (!manualActive(st, now)) return moatChoice(bot, ctx, st, cell, now)
+  if (!manualActive(st, now)) {
+    const moat = moatChoice(bot, ctx, st, cell, now)
+    if ((ctx.step === 'castlefetch' && !isFinished(ctx.stepStatus)) ||
+        moat || !tidyMs() || !st.fleetProject || st.phase !== 'complete' || st.blueprintVersion !== 200006 ||
+        (cell && cell.kind !== 'torch') || !siteLoaded(bot, st)) return moat
+    // Finish raised construction debris before starting a torch supply trip.
+    // Keep grade-level landscaping on the ordinary upkeep schedule.
+    const raised = litterTargets(bot, ctx, st, now).filter(o => o.y >= st.site.y + 3 && !o.crown)
+    const target = nextLitter(st, raised, now, bot, ctx)
+    return target && { ...target, scaffoldSweep: true }
+  }
   if (!siteLoaded(bot, st)) return null
   const funded = cell && cell.kind !== 'torch' && !shortOf(bot, ctx, cell)
   if (funded && !fenceDecor(cell)) return cell
@@ -4905,7 +4915,7 @@ function menuWord(bot, ctx, now, measure) {
       return sw.endsWith('-some') && !fetching ? 'clear' : sw
     }
     if (priority && priority !== r.cell) {
-      ctx.castleWord = { word: 'clear' }
+      ctx.castleWord = priority.scaffoldSweep ? { word: 'clear', scaffoldSweep: true } : { word: 'clear' }
       return 'clear'
     }
     // Dark cells (lighting): held torches word torch-batch so the castle

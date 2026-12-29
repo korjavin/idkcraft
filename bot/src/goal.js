@@ -4464,9 +4464,11 @@ async function decide(bot, ctx, timing) {
   // the retry until this project can actually run, including after an order.
   const st = ctx.castle
   const ownerBuild = ctx.home?.ownerRequestedBuild && !ctx.home.built
-  // The cleanup trip is part of the shared lighthouse job. Use only
+  const sweep = facts.castle === 'clear' && ctx.castleWord?.scaffoldSweep && !ownerBuild &&
+    !ctx.taskPlanStep && !ctx.llmOrder && !opInFlight(ctx) && !ctx.deforest
+  // The cleanup trip is part of the shared build. Use only
   // feasible steps so failed routes, survival and owner orders still win.
-  if (facts.time === 'day' && !order && !explicitPlan && towerCleanup(ctx) &&
+  if (facts.time === 'day' && !order && !explicitPlan && (sweep || towerCleanup(ctx)) &&
       (facts.castle === 'clear' || facts.castle === 'tidy') && !needsFood(facts) && !threatNear(bot) &&
       !lowHpGated(bot, facts, ctx) && !(ctx.castleRepairYieldUntil > now)) {
     const menu = menuNames(facts, bot, ctx, text)
@@ -4474,8 +4476,9 @@ async function decide(bot, ctx, timing) {
     if (step && !picklessCastle(facts, menu)) {
       if (finished || prev !== step) {
         const choice = { step, source: 'castle-rule', fsm: step }
-        applyChoice(bot, ctx, facts, choice, prev, finished, 'tower-cleanup', text)
-        noteChoice(bot, ctx, facts, menu, choice, prev, status, 'tower-cleanup', null, text, 0)
+        const why = sweep ? 'castle-cleanup' : 'tower-cleanup'
+        applyChoice(bot, ctx, facts, choice, prev, finished, why, text)
+        noteChoice(bot, ctx, facts, menu, choice, prev, status, why, null, text, 0)
       }
       return { action: step, sprint: false, source: 'goal-fsm' }
     }
