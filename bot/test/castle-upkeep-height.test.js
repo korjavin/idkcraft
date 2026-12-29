@@ -838,3 +838,15 @@ it('tries another visible roof stand after the nearest overhead stand was unreac
     assert.equal(bot.pathfinder.goal.x, expected)
   }
 })
+
+it('routes level Gothic obstructions across a roof gap to visible footing', () => {
+  const cell = { x: 194, y: 103, z: 43, idx: -123, kind: 'air', prep: 'obstruction', obstruction: 'andesite' }
+  const st = own({ fleetProject: 23, phase: 'prep', blueprintVersion: 200006 })
+  for (const visible of [false, true]) {
+    const bot = worldBot(new Map([['194,103,43', 'andesite'], ['189,102,43', 'dirt'], ['193,99,42', 'birch_planks']]), new Vec3(189.6, 103, 43.5))
+    bot.world = { raycast: () => visible ? { position: new Vec3(194, 103, 43) } : null }
+    castle.digCell(bot, { castle: st }, st, cell, Date.now())
+    const { x, y, z } = bot.pathfinder.goal
+    assert.deepEqual([x, y, z], visible ? [193, 100, 42] : [194, 103, 43])
+  }
+})
