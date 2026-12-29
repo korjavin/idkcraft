@@ -826,3 +826,15 @@ it('routes Gothic prep to visible roof footing for an andesite obstruction', () 
   const { x, y, z } = bot.pathfinder.goal
   assert.deepEqual([x, y, z], [163, 102, 46])
 })
+
+it('tries another visible roof stand after the nearest overhead stand was unreachable', () => {
+  const cell = { x: 184, y: 104, z: 49, idx: -123, kind: 'air', prep: 'obstruction', obstruction: 'cobblestone' }
+  for (const [tries, expected] of [[0, 187], [1, 182], [2, 187]]) {
+    const blocked = { '200006:-123': { why: 'unreachable', tries } }
+    const st = own({ fleetProject: 23, phase: 'prep', blueprintVersion: 200006, blocked })
+    const bot = worldBot(new Map([['184,104,49', 'cobblestone'], ['187,102,49', 'dirt'], ['182,102,49', 'dirt']]), new Vec3(187.5, 93, 49.5))
+    bot.world = { raycast: () => ({ position: new Vec3(184, 104, 49) }) }
+    castle.digCell(bot, { castle: st }, st, cell, Date.now())
+    assert.equal(bot.pathfinder.goal.x, expected)
+  }
+})
