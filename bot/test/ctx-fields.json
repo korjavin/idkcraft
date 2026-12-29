@@ -1421,7 +1421,8 @@
   "fleetPrepBound": {
     "writers": [
       "src/behaviours/castle.js",
-      "src/goal.js"
+      "src/goal.js",
+      "src/task.js"
     ],
     "owner": "src/goal.js"
   },
