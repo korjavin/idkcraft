@@ -1791,8 +1791,9 @@ function fleetPrepChoice(bot, ctx, st, list, now, measure = readUntimed) {
   let relocate = null
   if (ctx.castlePrep) {
     // h0lo.17: a (possibly flickering) candidate does not reset tried; relocateStance resets it when the site changes.
-    ctx.castlePrep.relocate = waiting && !job && !offer && !independent?.cell && !independent?.packCraft &&
-      !independent?.continuingCraft && independent?.gate === NO_STANCE && !ctx.castlePrep.departure
+    ctx.castlePrep.relocate = waiting && !offer && !independent?.cell && !independent?.packCraft &&
+      !independent?.continuingCraft && independent?.gate === NO_STANCE && !ctx.castlePrep.departure &&
+      (!job || (!access.error && !ctx.fleetCastleWalk && cleanupWaiting(bot, ctx, st, job)))
       ? relocateStance(bot, ctx, st, access, policy, now) : { why: independent?.cell || !waiting ? 'work-here' : 'other-gate' }
     relocate = ctx.castlePrep.relocate.to ? ctx.castlePrep.relocate : null
   }
@@ -2525,6 +2526,10 @@ const NO_STANCE = 'no connected stance with a clear support face'
 const RELOCATE_RING = 3 // blocks outside the footprint edge: stays inside the site radius
 const RELOCATE_RECHECK_MS = 5000
 const RELOCATE_WALK_MS = 60000
+
+function cleanupWaiting(bot, ctx, st, job) {
+  return job?.mode === 'clean' && !job.error && wallAccess.depends(bot, st, job) && !wallAccess.descentStand(bot, ctx, job)
+}
 
 // relocate-stance (h0lo.8): a dry, no-edit standable cell in a ring around the
 // footprint, outside the current walk component, on the side with the most
@@ -4718,7 +4723,7 @@ function menuWord(bot, ctx, now, measure) {
         measure('progress_read', () => progress(bot, st, blueprint.absPlan(st.site, st.rot, st.blueprintVersion).cells, ctx))
       }
       if (r.job?.owner === bot.username && r.job.mode !== 'finished' && !wallAccess.cooling(ctx, r.job, now) &&
-          !(r.job.mode === 'clean' && wallAccess.depends(bot, st, r.job) && !wallAccess.descentStand(bot, ctx, r.job)) &&
+          !cleanupWaiting(bot, ctx, st, r.job) &&
           !(r.job.mode === 'use' && local.cell && !local.funded)) return 'clear'
       if (r.departure) {
         ctx.castleWord = r.bedDeparture || (!r.offer && !local.cell) ? { word: 'clear', prepWait: true }
@@ -8388,7 +8393,8 @@ function castle(bot, ctx, _target, _state, measure = readUntimed) {
     const relocating = ctx.fleetCastleWalk
     if (relocating?.relocate) {
       // Work found on the way (or a peer freed a blocker) ends the walk; the dispatcher below takes it.
-      const actionable = choice?.cell || choice?.job || choice?.offer || choice?.departure || choice?.independent?.cell
+      const actionable = choice?.cell || choice?.offer || choice?.departure || choice?.independent?.cell ||
+        (choice?.job && !cleanupWaiting(bot, ctx, st, choice.job))
       const end = relocateEnd(bot, ctx, st, relocating, now) || (actionable && 'work-found')
       if (!end) return
       // The ordinary castle recheck runs from here on this tick's read.

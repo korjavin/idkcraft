@@ -170,3 +170,29 @@ test('h0lo.17 stop reasons: noPath is named on the stop line', t => {
   castle(bot, ctx)
   assert.ok(lines.some(l => l === `castle relocate-stance stopped reason=noPath side=${first.side}`), lines.join('\n'))
 })
+
+test('peer-held wall cleanup permits a no-edit relocation until descent becomes available', t => {
+  const { bot, ctx, peek } = shaft(t)
+  const record = require('../src/fleet-access-record')
+  const wall = require('../src/fleet-wall-access')
+  const snapshot = record.snapshot
+  const job = { owner: bot.username, mode: 'clean' }
+  t.mock.method(record, 'snapshot', (...args) => ({ ...snapshot(...args), jobs: [job] }))
+  t.mock.method(wall, 'depends', () => true)
+  let descent = null
+  t.mock.method(wall, 'descentStand', () => descent)
+  assert.ok(peek().relocate?.to)
+  castle(bot, ctx)
+  const walk = ctx.fleetCastleWalk
+  assert.ok(walk?.relocate)
+  castle(bot, ctx)
+  assert.equal(ctx.fleetCastleWalk, walk)
+  descent = bot.entity.position
+  t.mock.method(wall, 'tick', () => true)
+  castle(bot, ctx)
+  assert.notEqual(ctx.fleetCastleWalk, walk)
+  assert.ok(!peek().relocate)
+  descent = null
+  job.mode = 'use'
+  assert.ok(!peek().relocate)
+})
