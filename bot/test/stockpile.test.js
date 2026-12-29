@@ -1954,6 +1954,27 @@ describe('stockpile behaviour', () => {
     assert.equal(ctx.stepStatus, 'running')
   })
 
+  it('hands a blocked prep trip back for field banking before walking to distant home', t => {
+    const prior = process.env.BOT_BODY
+    process.env.BOT_BODY = 'baritone'
+    t.after(() => { if (prior === undefined) delete process.env.BOT_BODY; else process.env.BOT_BODY = prior })
+    const bot = mockBot({ inv: [{ name: 'diorite', count: 64 }] })
+    bot.blockAt = () => null
+    const castle = { phase: 'prep' }
+    const chests = [20, 25, 30].map(x => ({ x, y: 64, z: 1 }))
+    const ctx = homeCtx({ home: { site: { x: -251, y: 66, z: 810 } },
+      ctx: { step: 'stockpile', work: true, castle, chests } })
+    stockpile.startCapacityBank(bot, ctx, 'castle', { prepFull: true, project: castle },
+      { site: true, nearby: chests[0] })
+    for (const chest of chests) {
+      assert.equal(ctx.capacityBank.nearby.x, chest.x)
+      for (let i = 0; i < 6; i++) stockpile(bot, ctx)
+    }
+    assert.equal(ctx.capacityBank.chests.size, 3)
+    assert.equal(ctx.stepStatus, 'failed:far')
+    assert.equal(bot.calls.opens, 0)
+  })
+
   it('an unreachable chest fails far without opening', () => {
     const bot = mockBot({
       cells: { '5,64,1': 'chest' },
