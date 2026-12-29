@@ -425,8 +425,40 @@ describe('automatic moat maintenance', () => {
     assert.equal(choose(now + 3600002), null)
   }))
 
+  it('one Gothic worker repairs a large open canal before the last wall cells, with frequent follow-up', automatic(async () => {
+    const roster = process.env.BOT_FLEET
+    process.env.BOT_FLEET = 'Lead,Finisher'
+    try {
+      const st = own({ blueprintVersion: 200006, phase: 'body', fleetProject: 1, progress: { done: 28249, total: 28254 } })
+      const dig = blueprint.absPlan(SITE, 0, st.blueprintVersion).cells.filter(c => c.kind === 'dig')
+      const blocks = new Map(dig.map(c => [key(c.x, c.y, c.z), 'air']))
+      const floor = dig.filter(c => c.y === SITE.y - 6).slice(0, 20)
+      for (const c of floor) blocks.set(key(c.x, c.y - 1, c.z), 'air')
+      const bot = worldBot(blocks, new Vec3(SITE.x + 40, SITE.y, SITE.z + 40))
+      bot.time = { timeOfDay: 100 }
+      const ctx = { castle: st, work: true, step: 'castle' }
+      const now = Date.now()
+      const choose = (at = now) => castle.moatChoice(bot, ctx, st, { kind: 'stone' }, at)
+      bot.username = 'Lead'
+      assert.equal(choose(), null)
+      bot.username = 'Finisher'
+      const cut = key(dig[0].x, dig[0].y, dig[0].z)
+      blocks.set(cut, 'stone')
+      assert.equal(choose(), null)
+      blocks.set(cut, 'air')
+      assert.equal(choose(now + 60000)?.lining, 'floor')
+      assert.equal(choose(now + 151000), null)
+      assert.equal(choose(now + 180001)?.lining, 'floor')
+      ctx.deforest = {}
+      assert.equal(choose(now + 180002), null)
+    } finally {
+      if (roster === undefined) delete process.env.BOT_FLEET
+      else process.env.BOT_FLEET = roster
+    }
+  }))
+
   it('uses the nearest stocked chest, including reserve, and abandons a stale read', automatic(async logs => {
-    for (const name of ['dirt', 'cobblestone', 'stale']) {
+    for (const name of ['dirt', 'cobblestone', 'stone', 'andesite', 'stale']) {
       const stale = name === 'stale'
       const { st, bot, ctx, cells, c } = fixture()
       const stock = x => ({ x, y: SITE.y, z: c.z, at: Date.now(), contents: { [stale ? 'dirt' : name]: 64 } })
