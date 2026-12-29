@@ -3988,7 +3988,7 @@ function moatChoice(bot, ctx, st, cell, now) {
       return null
     }
     addMoatLining(bot, st, visit.list, d, [s.x, s.y, s.z].join())
-    if (visit.list.length >= BATCH) {
+    if (visit.list.length >= BATCH || (st.phase === 'body' && visit.list.length)) {
       visit.retry = now + 120000
       console.log(`castle moat lining gaps=${visit.list.length} floor=${visit.list.filter(c => c.lining === 'floor').length}`)
     }
