@@ -4207,6 +4207,18 @@ test('Gothic stone gap routes onto the continuous gallery instead of the trapped
   }
   const g = route()
   assert.deepEqual([g.x, g.y, g.z], [194, 85, 23])
+  // Aiming at the lip stranded B4 inside the gap. Use the deeper deck
+  // and keep using this floor for the four stones up to the ceiling.
+  floor.set('194,84,24', 'birch_planks')
+  for (const y of [84, 85, 86, 87, 88]) {
+    c.y = y
+    const next = route()
+    assert.deepEqual([next.x, next.y, next.z], [194, 85, 24])
+  }
+  floor.set('194,87,23', 'stone')
+  assert.equal(route().constructor.name, 'GoalPlaceBlock')
+  floor.delete('194,87,23')
+  c.y = 84
   floor.set('194,86,23', 'stone')
   assert.equal(route().constructor.name, 'GoalPlaceBlock')
   floor.delete('194,86,23')
@@ -4319,5 +4331,14 @@ test('Gothic wall worker in the bottom gap can rise level with the gallery', asy
   castle.placeCell(bot, { castle: st }, st, c, { name: 'cobblestone' }, Date.now())
   await new Promise(resolve => setImmediate(resolve))
   assert.deepEqual(placed, [[194, 84, 22]])
+  assert.equal(bot.pathfinder.goal, null)
+
+  const top = blueprint.absPlan(st.site, 1, 200006).cells.find(b => b.x === 194 && b.y === 88 && b.z === 22)
+  floor.set('194,87,22', 'stone')
+  pos.set(194.5, 85, 24.5)
+  floor.set('194,84,24', 'birch_planks')
+  castle.placeCell(bot, { castle: st }, st, top, { name: 'cobblestone' }, Date.now())
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(placed.at(-1), [194, 88, 22])
   assert.equal(bot.pathfinder.goal, null)
 })
