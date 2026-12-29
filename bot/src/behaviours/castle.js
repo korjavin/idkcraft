@@ -7972,7 +7972,7 @@ function repairStand(bot, st, c, bp, ctx, now) {
       if (c.lining && p.equals(bp.floored())) continue
       if (c.lining ? !liningReach(bot, c, feet, support) : !reachable(bot, c, feet)) continue
       const score = dist + (exterior(p) !== outside ? 8 : 0) +
-        (c.lining ? dx * dx + dz * dz + (p.y < st.site.y ? 8 : 0) : 0)
+        (c.lining ? dx * dx + dz * dz + (p.y !== Math.min(st.site.y, Math.floor(bp.y)) ? 8 : 0) : 0)
       if (score >= cost || heldLanding(ctx, st, p, now) || !repairLanding(bot, p)) continue
       if (fence && !stoneStance.seesTop(bot, feet, c)) continue
       if ((c.crown || towerLitter) && !crownSight(bot, feet, c)) continue
@@ -8148,6 +8148,14 @@ function repairApproach(bot, ctx, st, c, now) {
     ctx.castleGoalIdx = -1
     ctx.castleRepairYieldUntil = now + BACKOFF_BASE_MS
     console.log(`castle repair route ${target} result=yield shore=${!!wet} entry=${!!entry}`)
+    return true
+  }
+  // A flee cancels the goal before the failed-landing hold can run.
+  // Leave escape and entry routes alone, defer only the work stance.
+  const threat = ctx.fleetCreeper
+  if (c.lining && !wet && !entry && threat?.until > now &&
+      Math.hypot(to.x + 0.5 - threat.x, to.z + 0.5 - threat.z) <= threat.radius) {
+    pauseCell(ctx, st, c, now, 'creeper', threat.until - now)
     return true
   }
   const goal = new goals.GoalBlock(to.x, to.y, to.z)
