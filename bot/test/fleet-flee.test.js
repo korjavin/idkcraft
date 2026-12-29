@@ -385,3 +385,18 @@ test('castle body crosses a solid roof above a hidden outer guard but retains cl
   threat.position = p.offset(1, -3, 0)
   assert.ok(fleeReflex(bot, ctx))
 })
+
+test('high fleet deck skips a hidden outer guard but keeps visible and closer creepers', t => {
+  const { bot, ctx, threat } = course(t)
+  ctx.step = 'castle'
+  ctx.castle.phase = 'body'
+  bot.entity.position = bot.entity.position.offset(0, 26, 0)
+  threat.position = bot.entity.position.offset(9.7, 0, 0)
+  bot.world.raycast = () => ({})
+  assert.equal(fleeReflex(bot, ctx), false)
+  bot.world.raycast = () => null
+  assert.ok(fleeReflex(bot, ctx))
+  bot.world.raycast = () => ({})
+  threat.position = bot.entity.position.offset(7, 0, 0)
+  assert.ok(fleeReflex(bot, ctx))
+})

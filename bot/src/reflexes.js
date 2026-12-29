@@ -716,11 +716,14 @@ function fleeReflex(bot, ctx, state) {
   // guard returns there, but retain the full inner guard during rest.
   const resting = ctx.step === 'rest' || ctx.step === 'shelter'
   const prep = fleet && ctx.castle.phase === 'prep' && (ctx.step === 'castle' || ctx.step === 'gocastle' || resting) && bot.entity.onGround === true
-  // During masonry only relax the extended perimeter over a verified roof.
   const building = fleet && ctx.castle.phase === 'body' && ctx.step === 'castle' && bot.entity.onGround === true
+  // B3 fled off a 30-block roof for an unseen creeper 9.7 blocks away.
+  // Keep the inner guard and rescan for other visible threats on the deck.
+  const highDeck = (prep || building) && bp.y >= ctx.castle.site.y + CASTLE_CREEPER_RANGE
   const guardCandidate = e => ctx.castle.phase === 'complete' || ((prep || building) && bp.y - e.position.y >= 3)
   const covered = (e, dist) => {
     if (prep || building) {
+      if (highDeck && dist > 8 && entityVisible(bot, e) === false) return true
       // A worker can cross directly over a cave during grading. Verify
       // both the roof and the worker's floor on every tick, since either
       // can be the next cut. Keep checking for a second surface threat.
@@ -761,7 +764,7 @@ function fleeReflex(bot, ctx, state) {
       (dist > 8 && returns?.threat === e && returns.count >= 3 && Date.now() < returns.until &&
         ctx.fleetFlee?.key !== `flee:${e.id}` && entityVisible(bot, e) === false)
   }
-  if ((fleet || delivery) && creeper && guardCandidate(creeper) && covered(creeper, d)) {
+  if ((fleet || delivery) && creeper && (highDeck || guardCandidate(creeper)) && covered(creeper, d)) {
     // The snapshot only carries the nearest creeper. A second one in the
     // widened guard band can still be on the surface.
     const buried = creeper
