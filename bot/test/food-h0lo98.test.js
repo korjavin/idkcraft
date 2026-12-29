@@ -108,14 +108,14 @@ it('retries stocked bread once after freeing a full pack without dropping buildi
   assert.equal(inventory.at(-1).name, 'bread')
 })
 
-it('banks one surplus cobble stack in the stocked pantry and draws the meal in the same visit', async () => {
+for (const item of ['bread', 'wheat']) it(`banks one surplus cobble stack and draws ${item} in the same visit`, async () => {
   const { bot, ctx, add, inventory } = fixture()
   ctx.chests.push(pos(1))
   add('chest', 1)
   for (let slot = 9; slot < 45; slot++) inventory.push({ slot, name: 'cobblestone', type: 2, count: 64, stackSize: 64 })
   bot.inventory.emptySlotCount = () => 36 - inventory.length
   inventory.at(-1).count = 12
-  const slots = [{ name: 'bread', type: 1, count: 1 }, ...Array(26).fill(null), ...inventory]
+  const slots = [{ name: item, type: 1, count: item === 'wheat' ? 3 : 1 }, ...Array(26).fill(null), ...inventory]
   bot.openChest = async () => ({
     inventoryStart: 27, inventoryEnd: 63, slots,
     containerItems: () => slots.slice(0, 27).filter(Boolean),
@@ -134,5 +134,25 @@ it('banks one surplus cobble stack in the stocked pantry and draws the meal in t
   for (let i = 0; i < 6; i++) { food.run(bot, ctx); await tick() }
   assert.equal(slots[1]?.count, 64)
   assert.equal(inventory.length, 36)
-  assert.equal(inventory.at(-1).name, 'bread')
+  assert.equal(inventory.at(-1).name, item)
+})
+
+it('banks surplus for carried wheat after bread failed at a full pack', async () => {
+  const { bot, ctx, add, inventory } = fixture()
+  add('chest', 1)
+  ctx.foodRecovery = { bread: { item: 'bread' } }
+  inventory.push({ name: 'wheat', count: 15 })
+  for (let slot = 10; slot < 45; slot++) inventory.push({ slot, name: 'cobblestone', type: 2, count: 64, stackSize: 64 })
+  bot.inventory.emptySlotCount = () => 36 - inventory.length
+  const slots = [...Array(27).fill(null), ...inventory]
+  bot.openChest = async () => ({
+    inventoryStart: 27, inventoryEnd: 63, slots,
+    containerItems: () => [],
+    deposit: async () => { slots[0] = inventory.splice(1, 1)[0]; slots[28] = null },
+    close: async () => {},
+  })
+  await require('../src/behaviours/stockpile').withdrawEdible(bot, ctx, 1, pos(1), () => true)
+  assert.equal(ctx.foodRecovery.breadBanked, true)
+  assert.equal(bot.inventory.emptySlotCount(), 1)
+  assert.equal(slots[0].name, 'cobblestone')
 })

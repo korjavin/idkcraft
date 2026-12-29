@@ -196,3 +196,18 @@ it('a step failed from outside (unreachable table) strikes bread, not a tight re
   fr.failed(ctx)
   assert.ok(ctx.foodRecoveryRetryAt > Date.now())
 })
+
+it('retries blocked bread once only after the banked slot is visible', () => {
+  const bot = mkBot(), ctx = mkCtx()
+  craftResult = { done: false, line: 'inventory-full' }
+  fr.run(bot, ctx)
+  assert.equal(ctx.foodRecovery.phase, 'chest')
+  ctx.foodRecovery.breadBanked = true
+  bot.inventory.emptySlotCount = () => 1
+  fr.run(bot, ctx)
+  assert.equal(ctx.foodRecovery.phase, 'bread')
+  fr.run(bot, ctx)
+  fr.run(bot, ctx)
+  assert.equal(craftCalls, 2)
+  assert.notEqual(ctx.foodRecovery.phase, 'bread')
+})
