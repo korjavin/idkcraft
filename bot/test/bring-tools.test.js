@@ -216,6 +216,18 @@ describe('v2 bulk tool prerequisite (idkcraft-514b)', () => {
     assert.equal(castle.toolPrep.req.kind, 'pickaxe')
   })
 
+  it('keeps digging grass after a failed castle shovel trip but retries for bulk work later', () => {
+    const bot = mockBot({})
+    const castle = { toolPrepFailures: { shovel: 1 }, toolPrepBackoff: { shovel: Date.now() - 1000 } }
+    const ctx = { castle }
+    const grass = { name: 'grass_block' }
+    assert.equal(toolPrep.ready(bot, ctx, castle, grass), true)
+    assert.equal(ctx.toolPrepActive, undefined)
+    castle.toolPrepBackoff.shovel = Date.now() - 300000
+    assert.equal(toolPrep.ready(bot, ctx, castle, grass), false)
+    assert.equal(castle.toolPrep.req.kind, 'shovel')
+  })
+
   it('limits optional castle axe probes to two local chests without chaining walks', () => {
     const bot = mockBot({})
     bot.entity.position = pos(0, 64, 0)
