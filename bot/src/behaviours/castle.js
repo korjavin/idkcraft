@@ -6136,11 +6136,11 @@ function moatTop(bot, st, c) {
   } catch (_) { return false }
 }
 
-// A sphere around suspended dirt may contain no walkable floor. For Gothic dirt obstructions or on retry
+// A sphere around suspended blocks may contain no walkable floor. For Gothic obstructions or on retry
 // aim for loaded footing within sight, keeping the normal arrival and dig guards.
 function obstructionLanding(bot, st, c) {
   if (!st.fleetProject) return null
-  const deck = st.blueprintVersion === 200006 && (c.kind === 'planks' || c.prep === 'obstruction') && nameAt(bot, c) === 'dirt'
+  const deck = st.blueprintVersion === 200006 && (c.prep === 'obstruction' || (c.kind === 'planks' && nameAt(bot, c) === 'dirt'))
   if (!(deck && c.prep === 'obstruction') && st.blocked?.[bkey(st, c.idx)]?.why !== 'unreachable') return null
   if (!deck && c.prep !== 'obstruction') return null
   const feet = bodyPos(bot)
