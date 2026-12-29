@@ -5944,13 +5944,23 @@ function reachable(bot, c, bp = bodyPos(bot)) {
 
 // A wall gap beside a gallery can be the exterior scaffold's only exit.
 // Approach from the continuous deck before the gap closes (idkcraft-l6cc).
-function galleryStance(bot, st, c, rising = false) {
+function galleryStance(bot, st, c, mode = 'walk') {
+  const rising = mode === 'rise'
   if (!st.fleetProject || st.blueprintVersion !== 200006 || c.kind !== 'stone' ||
-      c.prep || c.y <= st.site.y + build.PLACE_RANGE || (!rising && reachable(bot, c))) return null
+      c.prep || c.y <= st.site.y + build.PLACE_RANGE || (mode === 'walk' && reachable(bot, c))) return null
   for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-    const p = new Vec3(c.x + dx, c.y + 1, c.z + dz)
-    if ([0, 1, -1].every(i => /_planks$/.test(nameAt(bot, p.offset(i * dz, -1, i * dx)))) &&
-        safeStoneStand(bot, p)) return p
+    // Aim past the lip so the route finishes inside the gallery. The same
+    // deck serves the stones above it through an open strip beside the wall.
+    for (let drop = 0; drop <= (rising ? 0 : 4); drop++) {
+      const p = new Vec3(c.x + dx, c.y + 1 - drop, c.z + dz)
+      const floor = nameAt(bot, p.offset(0, -1, 0))
+      if (AIR.has(floor)) continue
+      if (!/_planks$/.test(floor) || ![1, -1].every(i => /_planks$/.test(nameAt(bot, p.offset(i * dz, -1, i * dx)))) ||
+          !safeStoneStand(bot, p)) break
+      const inner = p.offset(dx, 0, dz)
+      if (!rising && /_planks$/.test(nameAt(bot, inner.offset(0, -1, 0))) && safeStoneStand(bot, inner)) return inner
+      return p
+    }
   }
   return null
 }
@@ -5976,7 +5986,7 @@ function placeCell(bot, ctx, st, c, item, now, independent = null, choice = {}) 
   // A fresh GoalPlaceBlock can send a worker off the gallery even
   // when the recessed wall stone is already in reach (idkcraft-l6cc).
   if (ctx.castleGoalIdx !== c.idx && reachable(bot, c) &&
-      (upkeepKind(st, c) || (!independent && galleryStance(bot, st, c, true))) && build.findRef(bot, p)) {
+      (upkeepKind(st, c) || (!independent && galleryStance(bot, st, c, 'place'))) && build.findRef(bot, p)) {
     ctx.castleGoalIdx = c.idx
     try { bot.pathfinder.setGoal(null) } catch (_) { /* place anyway */ }
   }
@@ -6020,7 +6030,7 @@ function placeCell(bot, ctx, st, c, item, now, independent = null, choice = {}) 
   if (flat.cellOccupiedSelf(bot, c.x, c.y, c.z)) {
     // A worker wedged one block below a gallery cannot always path up
     // onto it. Rise on the planned stone only with headroom and an exit.
-    const rise = !independent && galleryStance(bot, st, c, true) &&
+    const rise = !independent && galleryStance(bot, st, c, 'rise') &&
       [1, 2, 3].every(dy => AIR.has(nameAt(bot, p.offset(0, dy, 0)))) &&
       !flat.cellOccupiedByMob(bot, c.x, c.y, c.z)
     if ((c.prep === 'fill' || rise) && jumpFill(bot, ctx, st, c, item)) return
@@ -6170,7 +6180,7 @@ function jumpFill(bot, ctx, st, c, item) {
       bot.setControlState('jump', true)
       for (let i = 0; i < JUMP_TICKS && bodyPos(bot) && bodyPos(bot).y < c.y + 1; i++) await new Promise((res) => setTimeout(res, 50))
       const canPlace = st.fleetProject && (() => fleetCanPlace(bot, ctx, st, c, below, token) &&
-        (c.prep === 'fill' || (galleryStance(bot, st, c, true) && !flat.cellOccupiedByMob(bot, c.x, c.y, c.z))))
+        (c.prep === 'fill' || (galleryStance(bot, st, c, 'rise') && !flat.cellOccupiedByMob(bot, c.x, c.y, c.z))))
       if (canPlace && !canPlace()) return
       await bot.placeBlock(below, new Vec3(0, 1, 0), canPlace ? { canPlace } : undefined)
       if (activeFlight(bot, ctx, st, token)) ctx.castleFails = null
