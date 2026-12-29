@@ -4000,6 +4000,19 @@ function moatChoice(bot, ctx, st, cell, now) {
       return null
     }
     addMoatLining(bot, st, visit.list, d, [s.x, s.y, s.z].join())
+    // Ordinary upkeep stays retired. A fresh canal scan can retry a route
+    // after terrain changes, including restored entries without retiredAt.
+    for (const gap of visit.list) {
+      const e = st.blocked?.[bkey(st, gap.idx)]
+      if (!e?.retired || e.why !== 'unreachable') continue
+      const delay = RETIRE_MS * 2 ** Math.min(e.requeues || 0, 4)
+      if (now < (e.retiredAt ?? e.until ?? now) + delay || now < e.until) continue
+      e.retired = false
+      e.tries = e.until = 0
+      delete e.retiredAt
+      e.requeues = (e.requeues || 0) + 1
+      console.log(`castle moat retry ${gap.lining}=${gap.x},${gap.y},${gap.z} round=${e.requeues}`)
+    }
     if (visit.list.length >= BATCH || (st.phase === 'body' && visit.list.length)) {
       visit.retry = now + 120000
       console.log(`castle moat lining gaps=${visit.list.length} floor=${visit.list.filter(c => c.lining === 'floor').length}`)
