@@ -2463,9 +2463,17 @@ function stockpileStep(bot, ctx) {
 
   const c = alt || home.chest
   // A remembered chest that failed: stamp it and re-pick next tick.
-  const altFailed = (stamp) => {
+  const altFailed = (stamp, far = false) => {
     try { if (stamp === 'fullAt') alt.fullAt = Date.now(); else markChestFailed(ctx, alt) } catch (_) { /* best-effort */ }
-    if (nearby) ctx.capacityBank.nearby = storagePick(bot, ctx, true)
+    if (nearby) {
+      const bank = ctx.capacityBank
+      // Give the guarded field bank a turn after three distinct attempts.
+      // Exhausting local stores must not send prep across the map to home.
+      if (far) bank.chests.add(String(new Vec3(c.x, c.y, c.z)))
+      if (far && bank.chests.size >= 3 && fallbackCapacityBank(bot, ctx, bank)) return
+      bank.nearby = storagePick(bot, ctx, true)
+      if (!bank.nearby) return fail(ctx, 'far')
+    }
     ctx.stepStatus = 'running'
     ctx.lastGoalKey = null
   }
@@ -2489,7 +2497,7 @@ function stockpileStep(bot, ctx) {
     if (moving) return
     if (!nearPos(bot, c, INTERACT_REACH)) {
       if (!farStalled(ctx, key)) return
-      if (alt) { altFailed('failAt'); return }
+      if (alt) { altFailed('failAt', true); return }
       fail(ctx, 'far') // issued, standing, still far: no path
       return
     }
@@ -2543,7 +2551,7 @@ function stockpileStep(bot, ctx) {
     // windowOpen timeout on an out-of-range open (revmux 01-review).
     // Five consecutive far ticks: one is often a recovering pathfinder.
     if (!farStalled(ctx, key)) return
-    if (alt) { altFailed('failAt'); return }
+    if (alt) { altFailed('failAt', true); return }
     fail(ctx, 'far')
     return
   }
