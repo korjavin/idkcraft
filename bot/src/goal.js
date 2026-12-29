@@ -4472,7 +4472,10 @@ async function decide(bot, ctx, timing) {
       (facts.castle === 'clear' || facts.castle === 'tidy') && !needsFood(facts) && !threatNear(bot) &&
       !lowHpGated(bot, facts, ctx) && !(ctx.castleRepairYieldUntil > now)) {
     const menu = menuNames(facts, bot, ctx, text)
-    const step = menu.includes('gocastle') ? 'gocastle' : menu.includes('castle') ? 'castle' : null
+    // A loaded sweep can reach the apron beyond the return-to-centre
+    // radius. Don't turn the worker around on every boundary crossing.
+    const steps = sweep ? ['castle', 'gocastle'] : ['gocastle', 'castle']
+    const step = steps.find(name => menu.includes(name))
     if (step && !picklessCastle(facts, menu)) {
       if (finished || prev !== step) {
         const choice = { step, source: 'castle-rule', fsm: step }

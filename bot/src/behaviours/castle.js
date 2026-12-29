@@ -4072,7 +4072,11 @@ function maintenanceChoice(bot, ctx, st, cell, now) {
     // Finish raised construction debris before starting a torch supply trip.
     // Keep grade-level landscaping on the ordinary upkeep schedule.
     const raised = litterTargets(bot, ctx, st, now).filter(o => o.y >= st.site.y + 3 && !o.crown)
-    const target = nextLitter(st, raised, now, bot, ctx)
+    // The outer ring includes entire hills. Clear the hall, walls and
+    // towers before routing across the moat to landscape those slopes.
+    const core = coreOf(st.rot, st.blueprintVersion).set
+    const building = raised.filter(o => core.has(`${o.x - st.site.x},${o.z - st.site.z}`))
+    const target = nextLitter(st, building, now, bot, ctx) || nextLitter(st, raised, now, bot, ctx)
     return target && { ...target, scaffoldSweep: true }
   }
   if (!siteLoaded(bot, st)) return null
