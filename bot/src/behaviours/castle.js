@@ -5235,6 +5235,23 @@ function sidestepStances(bot, c, bp) {
   return out.sort((a, b) => a.d - b.d)
 }
 
+// GoalNear can land on the last block of a wide moat. When no nearby
+// footing remains, approach from a level bank still within dig reach.
+function moatBank(bot, c) {
+  if (c.kind !== 'dig' || c.dy !== -1) return null
+  const y = c.y + 1
+  if (sidestepStances(bot, c, { x: c.x, y, z: c.z }).length) return null
+  for (const [dx, dz] of SIDESTEPS) {
+    const x = c.x + 3 * dx, z = c.z + 3 * dz
+    const floor = blockAtXYZ(bot, x, c.y, z)
+    if (floor?.boundingBox === 'block' && !flat.isLiquidName(floor.name) &&
+        AIR.has(nameAt(bot, { x, y, z })) && AIR.has(nameAt(bot, { x, y: y + 1, z }))) {
+      return new goals.GoalBlock(x, y, z)
+    }
+  }
+  return null
+}
+
 // Self-occupancy (flat SELF_OCC_LIMIT): standing in our own target steps
 // aside; a body that cannot get out blocks the cell instead of orbiting,
 // as 'self-stance' (vmzq.53: it logged as a player 'occupied').
@@ -6292,7 +6309,7 @@ function digCell(bot, ctx, st, c, now, approved = null) {
   }
   if (!approved && approach(bot, ctx, c, () => ent
     ? new goals.GoalBlock(ent.x, ent.y, ent.z)
-    : obstructionLanding(bot, st, c) || new goals.GoalNear(c.x, c.y, c.z, DIG_APPROACH))) return
+    : moatBank(bot, c) || obstructionLanding(bot, st, c) || new goals.GoalNear(c.x, c.y, c.z, DIG_APPROACH))) return
   let moving = false
   try { moving = bot.pathfinder.isMoving() } catch (_) { /* treat as arrived */ }
   if (moving) return
