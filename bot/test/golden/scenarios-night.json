@@ -7,6 +7,7 @@
   {"tick":1,"kind":"lastGoalKey","value":"stay"},
   {"tick":2,"kind":"owner","owner":"shelter"},
   {"tick":7,"kind":"lastGoalKey","value":"home-door"},
+  {"tick":9,"kind":"owner","owner":"work"},
   {"tick":10,"kind":"stepStatus","value":"done"},
   {"tick":10,"kind":"chat","text":"night: survived, 2 deaths, banked 14 coal, at home; back to work"}
  ]
