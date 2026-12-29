@@ -5983,6 +5983,15 @@ function placeCell(bot, ctx, st, c, item, now, independent = null, choice = {}) 
   // the body — inside the tower that is the wall, and Baritone's #goto x z
   // ends on its top (y+14): far() struck every stair 'unreachable'.
   const stand = !ent && c.kind === 'stairs' ? stairStance(bot, c) : galleryStance(bot, st, c)
+  // B5 repeatedly reversed its flee on the gallery. Leave the stone
+  // pending until the same guard expires, without spending a path retry.
+  const threat = ctx.fleetCreeper
+  if (stand && c.kind === 'stone' && st.phase === 'body' && !independent && threat?.until > now &&
+      Math.hypot(stand.x + 0.5 - threat.x, stand.z + 0.5 - threat.z) <= threat.radius) {
+    if (ctx.castleFar?.idx === c.idx) ctx.castleFar = null
+    pauseCell(ctx, st, c, now, 'creeper', threat.until - now)
+    return
+  }
   // A fresh GoalPlaceBlock can send a worker off the gallery even
   // when the recessed wall stone is already in reach (idkcraft-l6cc).
   if (ctx.castleGoalIdx !== c.idx && reachable(bot, c) &&

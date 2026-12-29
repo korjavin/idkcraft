@@ -4215,6 +4215,22 @@ test('Gothic stone gap routes onto the continuous gallery instead of the trapped
     const next = route()
     assert.deepEqual([next.x, next.y, next.z], [194, 85, 24])
   }
+  // B5 repeatedly walked back into the same creeper guard after fleeing.
+  c.y = 84
+  st.phase = 'body'
+  st.blocked = {}
+  bot.entity.position = new Vec3(199.2, 85, 25.5)
+  bot.pathfinder.goal = null
+  const ctx = { fleetCreeper: { x: 193, z: 22, radius: 10, until: 31000 } }
+  castle.placeCell(bot, ctx, st, c, null, 1000)
+  assert.equal(bot.pathfinder.goal, null)
+  const [hold] = Object.values(st.blocked)
+  assert.equal(hold.tries, 0)
+  assert.equal(hold.until, 31000)
+  castle.placeCell(bot, ctx, st, c, null, 31000)
+  assert.equal(bot.pathfinder.goal.x, 194)
+  bot.entity.position = new Vec3(214, 64, 35)
+  c.y = 88
   floor.set('194,87,23', 'stone')
   assert.equal(route().constructor.name, 'GoalPlaceBlock')
   floor.delete('194,87,23')
