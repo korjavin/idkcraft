@@ -107,3 +107,32 @@ it('retries stocked bread once after freeing a full pack without dropping buildi
   assert.equal(inventory.filter(i => i.name === 'tuff').length, 35)
   assert.equal(inventory.at(-1).name, 'bread')
 })
+
+it('banks one surplus cobble stack in the stocked pantry and draws the meal in the same visit', async () => {
+  const { bot, ctx, add, inventory } = fixture()
+  ctx.chests.push(pos(1))
+  add('chest', 1)
+  for (let slot = 9; slot < 45; slot++) inventory.push({ slot, name: 'cobblestone', type: 2, count: 64, stackSize: 64 })
+  bot.inventory.emptySlotCount = () => 36 - inventory.length
+  inventory.at(-1).count = 12
+  const slots = [{ name: 'bread', type: 1, count: 1 }, ...Array(26).fill(null), ...inventory]
+  bot.openChest = async () => ({
+    inventoryStart: 27, inventoryEnd: 63, slots,
+    containerItems: () => slots.slice(0, 27).filter(Boolean),
+    deposit: async (type, meta, count) => {
+      assert.deepEqual([type, count], [2, 64])
+      slots[1] = inventory.shift()
+      slots[27] = null
+    },
+    withdraw: async () => {
+      if (inventory.length === 36) throw Error('Unable to withdraw, Bot inventory is full.')
+      inventory.push(slots[0])
+      slots[0] = null
+    },
+    close: async () => {},
+  })
+  for (let i = 0; i < 6; i++) { food.run(bot, ctx); await tick() }
+  assert.equal(slots[1]?.count, 64)
+  assert.equal(inventory.length, 36)
+  assert.equal(inventory.at(-1).name, 'bread')
+})
