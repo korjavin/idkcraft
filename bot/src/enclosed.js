@@ -275,7 +275,7 @@ function stanceAt(bot, x, y, z, solidAt) {
   return !!f && f.boundingBox === 'block' && !/lava/.test(f.name)
 }
 // BFS over walkable stances within r of `from`; escaped = a stance past r.
-function flood(bot, from, solidAt, r) {
+function flood(bot, from, solidAt, r, checkDrops = false) {
   const seen = new Map()
   const q = [from]
   seen.set(`${from.x},${from.y},${from.z}`, from)
@@ -289,6 +289,7 @@ function flood(bot, from, solidAt, r) {
         // The jump needs overhead clearance, not a second floor at our feet.
         if (dy === 1 && ((solidAt?.x === c.x && solidAt.y === c.y + 2 && solidAt.z === c.z) ||
             !pass(at(bot, c.x, c.y + 2, c.z)))) continue
+        if (checkDrops && dy === -1 && !pass(at(bot, n.x, c.y + 1, n.z))) continue
         if (!stanceAt(bot, n.x, n.y, n.z, solidAt)) continue
         if (Math.abs(n.x - from.x) > r || Math.abs(n.z - from.z) > r) return { escaped: true, seen, order: q }
         seen.set(k, n)
@@ -396,6 +397,24 @@ function repeatedSurfacing(bot, ctx, s, feet, now) {
   return old && cycle - old.cycle <= 90000 && Math.hypot(feet.x - old.x, feet.y - old.y, feet.z - old.z) <= 2
 }
 
+// A two-high landing under a lip cannot be entered from one level up.
+// Only open the surveyed dirt scaffold on the west Gothic shelf.
+function shelfExit(bot, ctx, feet) {
+  const c = ctx.castle
+  if (ctx.step !== 'castle' || !c?.fleetProject || c.phase !== 'prep' || c.blueprintVersion !== 200006 ||
+      c.rot !== 1 || c.site?.x !== 143 || c.site.y !== 64 || c.site.z !== -13 ||
+      !bot.entity.onGround || feet.x !== 162 || feet.y !== 86 || feet.z < 45 || feet.z > 47) return null
+  const landing = { x: 163, y: 85, z: 45 }
+  const cap = at(bot, 163, 87, 45)
+  if (cap?.name !== 'dirt' || at(bot, 163, 84, 45)?.name !== 'dirt' ||
+      ![85, 86].every(y => air(at(bot, 163, y, 45))) ||
+      ![88, 89].every(y => at(bot, 163, y, 45)?.name === 'dirt') ||
+      castle.protects(c, cap.position, cap.name) || breakable(bot, { ...ctx, castleClear: true }, cap) !== null) return null
+  const pocket = flood(bot, feet, null, OPEN_R, true)
+  if (pocket.escaped || !pocket.seen.has('162,86,45') || !flood(bot, landing, null, OPEN_R, true).escaped) return null
+  return { cap, landing }
+}
+
 function tick(bot, ctx, now = Date.now(), resumeQuarry, skipLegacy = false, retireQuarry) {
   if (!bot.entity || !bot.entity.position || typeof bot.blockAt !== 'function') return false
   const repair = temporaryEgress.maintain(bot, ctx, now)
@@ -449,6 +468,11 @@ function tick(bot, ctx, now = Date.now(), resumeQuarry, skipLegacy = false, reti
   // A walkable way out (doors included) is not enclosed: a castle room is closed by design
   // (prod bot3: own planks broken and re-laid 10x). noPath there is the planner's, not a cage.
   if (flood(bot, feet, null, OPEN_R).escaped) {
+    const shelf = shelfExit(bot, ctx, feet)
+    if (shelf) {
+      s.ep = { mode: 'shelf', start: now, cells: [], own: 0, landing: shelf.landing }
+      return dig(bot, ctx, s.ep, shelf.cap, null)
+    }
     log(`enclosed skip at ${feet.x},${feet.y},${feet.z}: walkable exit`)
     s.coolUntil = now + WINDOW_MS
     return false
@@ -607,6 +631,13 @@ function run(bot, ctx, s, feet, now) {
     return true
   }
   if (ep.digging) return true
+  if (ep.mode === 'shelf') {
+    const { x, y, z } = ep.landing
+    if (ep.failed || now - ep.start > EXIT_STALL_MS || !air(at(bot, x, y + 2, z)) ||
+        !stanceAt(bot, x, y, z)) return finish('shelf-changed')
+    if (feet.x === x && feet.y === y && feet.z === z) return finish('out')
+    return walk(x, y, z)
+  }
   if (ep.mode === 'gallery') {
     if (ep.failed || now - ep.start > 20000) return finish('gallery-failed')
     if (bot.entity.onGround && (ep.upperLanding ? feet.x === ep.goal.x && feet.z === ep.goal.z && feet.y === ep.goal.y : feet.y >= ep.origin.y + 2)) return finish('out')
@@ -690,17 +721,25 @@ function dig(bot, ctx, ep, block, why) {
     try {
       const tool = bot.pathfinder && bot.pathfinder.bestHarvestTool && bot.pathfinder.bestHarvestTool(block)
       if (tool) await bot.equip(tool, 'hand')
+      if (ep.mode === 'shelf' && (sessions.get(ctx)?.ep !== ep || ctx.paused ||
+          !shelfExit(bot, ctx, bot.entity.position.floored()))) throw new Error('shelf changed')
       if (ep.mode === 'gallery') {
         const live = galleryExit(bot, ctx, ep.origin)?.cut?.position
         if (sessions.get(ctx)?.ep !== ep || ctx.paused || live?.x !== c.x || live.y !== c.y || live.z !== c.z) throw new Error('gallery changed')
         ctx.galleryCut = c
       }
       let pending
-      try { pending = bot.dig(block) } finally { if (ep.mode === 'gallery') delete ctx.galleryCut }
+      const clear = ctx.castleClear
+      if (ep.mode === 'shelf') ctx.castleClear = true
+      try { pending = bot.dig(block) } finally {
+        if (ep.mode === 'gallery') delete ctx.galleryCut
+        if (ep.mode === 'shelf') ctx.castleClear = clear
+      }
       await pending
       // Under a roof the ordinary sky-open dig observer misses these.
       // Keep the original material for the repair after leaving the hole.
-      if (why !== 'own' && /^(farmland|dirt|grass_block|stone|cobblestone|andesite|diorite|granite|tuff|deepslate|cobbled_deepslate|deepslate_tiles)$/.test(block.name)) {
+      // The surveyed shelf cap is temporary scaffold, not damaged terrain.
+      if (ep.mode !== 'shelf' && why !== 'own' && /^(farmland|dirt|grass_block|stone|cobblestone|andesite|diorite|granite|tuff|deepslate|cobbled_deepslate|deepslate_tiles)$/.test(block.name)) {
         require('./scars').add(ctx, { x: c.x, y: c.y, z: c.z }, block.name, bot.game?.dimension, 'escape', Date.now())
       }
       ep.cells.push(c)

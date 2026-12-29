@@ -1093,3 +1093,31 @@ it('gdcr: leave the Gothic ledge through a guarded doorway only with a safe land
     }
   }
 })
+
+describe('Gothic scaffold descent (8oof)', () => {
+  for (const cap of ['dirt', 'stone', 'air']) it('checks descent clearance under ' + cap, async () => {
+    const { bot, ctx, blocks } = world()
+    blocks.clear()
+    Object.assign(ctx.castle, { fleetProject: 23, phase: 'prep', blueprintVersion: 200006, site: { x: 143, y: 64, z: -13 }, rot: 1 })
+    ctx.step = 'castle'
+    bot.entity.position = new (require('vec3'))(162.5, 86, 46.5)
+    blocks.set('162,85,46', 'cobblestone')
+    blocks.set('162,85,45', 'dirt')
+    blocks.set('163,87,45', cap)
+    blocks.set('163,88,45', 'dirt'); blocks.set('163,89,45', 'dirt')
+    for (let z = 45; z > 23; z--) blocks.set('163,84,' + z, 'dirt')
+    const cuts = []
+    bot.dig = async b => { cuts.push(b.name); blocks.delete('163,87,45') }
+    for (let i = 1; i <= 3; i++) {
+      bot.pathfinder.setGoal({ x: i, y: 103, z: 43 })
+      enclosed.tick(bot, ctx, 1000 + i)
+    }
+    await flush()
+    assert.deepEqual(cuts, cap === 'dirt' ? ['dirt'] : [])
+    if (cap === 'dirt') {
+      enclosed.tick(bot, ctx, 2000)
+      const { x, y, z } = bot.pathfinder.goal
+      assert.deepEqual([x, y, z], [163, 85, 45])
+    }
+  })
+})
