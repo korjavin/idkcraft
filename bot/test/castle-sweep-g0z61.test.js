@@ -459,3 +459,30 @@ it('castle litter defers the entire scaffold while another worker is aloft', () 
   bot.players.peer.entity.position.x++
   assert.equal(litter(65), true)
 })
+
+it('completed Gothic crew removes elevated debris before fetching torches', t => {
+  t.mock.method(require('../src/fleet-castle'), 'isCurrent', () => true)
+  const v = 200006
+  const cells = painted(v)
+  const bot = worldBot(cells)
+  const st = st3({ blueprintVersion: v, fleetProject: 23 })
+  const ctx = { castle: st }
+  const plan = blueprint.absPlan(SITE, 0, v).cells
+  const stairs = new Map(plan.filter(c => c.kind === 'stairs').map(c => [key(c.x, c.y, c.z), blueprint.faceName(c.face)]))
+  const read = bot.blockAt
+  bot.blockAt = p => {
+    const b = read(p)
+    if (b.name.endsWith('_stairs')) b.getProperties = () => ({ facing: stairs.get(key(p.x, p.y, p.z)), half: 'bottom' })
+    return b
+  }
+  const torch = plan.find(c => c.kind === 'torch')
+  cells.set(key(torch.x, torch.y, torch.z), 'air')
+  const p = key(SITE.x + 15, SITE.y + 4, SITE.z + 13)
+  cells.set(p, 'dirt')
+  castle.litterTargets(bot, ctx, st, Date.now(), true)
+  assert.equal(castle.menuFact(bot, ctx), 'clear')
+  assert.ok(ctx.castleWord.scaffoldSweep)
+  ctx.step = 'castlefetch'
+  ctx.stepStatus = 'running'
+  assert.equal(castle.menuFact(bot, ctx), 'torch-none')
+})
