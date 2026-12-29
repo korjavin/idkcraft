@@ -160,13 +160,19 @@ function update(bot, st, job, changes) {
   } catch (_) { return null } finally { fs.rmSync(tmp, { force: true }) }
 }
 
+// Once the last riser has been removed the straight stair no longer
+// connects the landing. Cleanup of lower steps approaches from the base.
+function landingReleased(job) {
+  return job.v === 1 && !job.continuation && job.mode === 'clean' && job.stages.at(-1) === 'restored'
+}
+
 function reservations(job) {
   const cells = new Set()
   if (!job || job.error) return cells
   const { steps, start, landing, floors, clearance } = geometry(job)
   const add = p => cells.add([p.x, p.y, p.z].join(','))
   if (job.mode !== 'finished') {
-    for (const p of [start, landing]) { add(p); add(p.offset(0, 1, 0)) }
+    for (const p of landingReleased(job) ? [start] : [start, landing]) { add(p); add(p.offset(0, 1, 0)) }
     if (floors) for (const p of [...floors, ...clearance]) add(p)
     if (job.v === 2) for (const { ref } of steps) add(ref)
   }

@@ -1028,3 +1028,21 @@ test('grounded cleaner can dig planned moat while a guest needs the stair', asyn
   assert.equal(st.phase, 'prep')
   assert.ok(rec.protects(bot, st, f.first.pos))
 })
+
+test('a dismantled straight stair releases its gallery landing while the lower step is still owned', () => {
+  const job = {
+    v: 1, start: new Vec3(196, 81, 21), along: new Vec3(-1, 0, 0), face: new Vec3(0, 0, -1),
+    mode: 'clean', stages: ['owned', 'owned'],
+  }
+  const { landing, steps } = rec.geometry(job)
+  assert.equal(key(landing), '194,84,22')
+  assert.ok(rec.reservations(job).has(key(landing)))
+  job.stages[1] = 'restored'
+  const held = rec.reservations(job)
+  assert.ok(!held.has(key(landing)))
+  assert.ok(!held.has(key(landing.offset(0, 1, 0))))
+  assert.ok(held.has(key(job.start)))
+  assert.ok(held.has(key(steps[0].pos)))
+  job.stages[1] = 'removing'
+  assert.ok(rec.reservations(job).has(key(landing)))
+})
