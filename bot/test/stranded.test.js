@@ -360,3 +360,33 @@ test('forced fleet return backs off before walking off a roof with a 25-block dr
   assert.strictEqual(ctx.stranded, null)
   assert.strictEqual(stranded.force(bot, ctx, 65, 2), false)
 })
+
+test('etp0: suspended Y78 ledge needs a safe intermediate runway above grade', async () => {
+  let gap = true
+  const { bot, calls } = mkBot((x, y, z) => {
+    if (y === 63 || (x === 203 && y === 77 && z === 25)) return 'dirt'
+    if (x !== 203) return 'air'
+    if (z === 23 && y === 71) return 'granite'
+    if ((z === 24 || (!gap && z === 22)) && y === 70) return 'andesite'
+    return 'air'
+  }, { x: 203.35, y: 78, z: 25.4 })
+  bot.lookAt = async target => { calls.target = target }
+  const read = bot.blockAt
+  bot.blockAt = v => ({ ...read(v), shapes: [[0, 0, 0, 1, 1, 1]] })
+  bot.entity.onGround = true
+  bot.health = 20
+  const ctx = { step: 'castle', castle: { fleetProject: true, phase: 'prep', blueprintVersion: 200006, site: { y: 64 } } }
+  stranded.tick(bot, ctx, 0)
+  ctx.stranded.prepYields = 3
+  assert.equal(stranded.tick(bot, ctx, 31000), false)
+  gap = false
+  bot.health = 19
+  assert.equal(stranded.tick(bot, ctx, 32000), false)
+  bot.health = 20
+  assert.equal(stranded.tick(bot, ctx, 33000), true)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(calls.target.x, bot.entity.position.x)
+  assert.equal(calls.target.z, bot.entity.position.z - 1)
+  assert.equal(calls.forward, true)
+  assert.equal(calls.dig, 0)
+})
