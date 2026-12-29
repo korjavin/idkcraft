@@ -437,6 +437,10 @@ function tableStation(bot, ctx, {
     build.houseTableAt(bot, ctx?.home),
   ]
   const repair = repairBenchLeg(bot, ctx)
+  // Slope changes can flip the preferred bench every tick. Keep the active
+  // bread walk while eligible, but still let any usable table win immediately.
+  const walkingKey = ctx?.step === 'foodRecovery' && ctx.craftany?.foodTableKey?.(bot.pathfinder?.goal)
+  let walking = null
   let exposed = null
   let nearby = null
   let distant = null
@@ -463,6 +467,7 @@ function tableStation(bot, ctx, {
       return null
     }
     if (bp && !tableFar(bot, ctx, bp, pos)) {
+      if (key === walkingKey) walking = station
       // Tidy and patch may have capped a buried bench. Prefer one
       // with room on top at our level, retaining side access as fallback.
       if (ctx?.step === 'foodRecovery' && process.env.BOT_BODY === 'baritone' &&
@@ -470,6 +475,7 @@ function tableStation(bot, ctx, {
           [1, 2].every(dy => readTableCell(bot, { ...pos, y: pos.y + dy })?.name === 'air')) exposed = station
       if (!nearby || dist3(bp, pos) < dist3(bp, nearby.pos)) nearby = station
     } else if (far && (retryUnreachable || !unreachableToday(bot, ctx, pos))) {
+      if (key === walkingKey) walking = station
       distant ||= station
     }
     return null
@@ -484,7 +490,7 @@ function tableStation(bot, ctx, {
       if (ready) return ready
     }
   }
-  return exposed || nearby || distant || holed
+  return walking || exposed || nearby || distant || holed
 }
 
 // A one-wide corridor or ledge can have only one level exit. Count only
