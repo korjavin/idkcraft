@@ -6141,22 +6141,27 @@ function moatTop(bot, st, c) {
 function obstructionLanding(bot, st, c) {
   if (!st.fleetProject) return null
   const deck = st.blueprintVersion === 200006 && (c.prep === 'obstruction' || (c.kind === 'planks' && nameAt(bot, c) === 'dirt'))
-  if (!(deck && c.prep === 'obstruction') && st.blocked?.[bkey(st, c.idx)]?.why !== 'unreachable') return null
+  const failure = st.blocked?.[bkey(st, c.idx)]
+  if (!(deck && c.prep === 'obstruction') && failure?.why !== 'unreachable') return null
   if (!deck && c.prep !== 'obstruction') return null
   const feet = bodyPos(bot)
   if (!feet || c.y <= feet.y || !bot.world?.raycast) return null
-  let best = null
+  // The closest visible roof tile can be directly overhead with no path up.
+  const retry = deck && c.prep === 'obstruction' && failure?.why === 'unreachable' ? failure.tries || 0 : 0
+  const stands = []
   for (let dy = 4; dy >= (deck ? -1 : 2); dy--) {
     for (let dx = -3; dx <= 3; dx++) {
       for (let dz = -3; dz <= 3; dz++) {
         if (dx === 0 && dz === 0 && dy === -1) continue // never undermine the stand
         const p = new Vec3(c.x + dx, c.y - dy, c.z + dz)
-        if (best && feet.distanceTo(p) >= feet.distanceTo(best)) continue
-        if (safeStoneStand(bot, p) && crownSight(bot, p.offset(0.5, 0, 0.5), c)) best = p
+        if (safeStoneStand(bot, p) && crownSight(bot, p.offset(0.5, 0, 0.5), c)) stands.push(p)
       }
     }
   }
-  return best && new goals.GoalBlock(best.x, best.y, best.z)
+  if (!stands.length) return null
+  stands.sort((a, b) => feet.distanceTo(a) - feet.distanceTo(b))
+  const best = stands[retry % stands.length]
+  return new goals.GoalBlock(best.x, best.y, best.z)
 }
 
 function digCell(bot, ctx, st, c, now, approved = null) {
