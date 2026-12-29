@@ -5895,9 +5895,9 @@ function reachable(bot, c, bp = bodyPos(bot)) {
 
 // A wall gap beside a gallery can be the exterior scaffold's only exit.
 // Approach from the continuous deck before the gap closes (idkcraft-l6cc).
-function galleryStance(bot, st, c) {
+function galleryStance(bot, st, c, rising = false) {
   if (!st.fleetProject || st.blueprintVersion !== 200006 || c.kind !== 'stone' ||
-      c.prep || c.y <= st.site.y + build.PLACE_RANGE || reachable(bot, c)) return null
+      c.prep || c.y <= st.site.y + build.PLACE_RANGE || (!rising && reachable(bot, c))) return null
   for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
     const p = new Vec3(c.x + dx, c.y + 1, c.z + dz)
     if ([0, 1, -1].every(i => /_planks$/.test(nameAt(bot, p.offset(i * dz, -1, i * dx)))) &&
@@ -5967,7 +5967,12 @@ function placeCell(bot, ctx, st, c, item, now, independent = null, choice = {}) 
     }
   }
   if (flat.cellOccupiedSelf(bot, c.x, c.y, c.z)) {
-    if (c.prep === 'fill' && jumpFill(bot, ctx, st, c, item)) return
+    // A worker wedged one block below a gallery cannot always path up
+    // onto it. Rise on the planned stone only with headroom and an exit.
+    const rise = !independent && galleryStance(bot, st, c, true) &&
+      [1, 2, 3].every(dy => AIR.has(nameAt(bot, p.offset(0, dy, 0)))) &&
+      !flat.cellOccupiedByMob(bot, c.x, c.y, c.z)
+    if ((c.prep === 'fill' || rise) && jumpFill(bot, ctx, st, c, item)) return
     sidestep(bot, ctx, st, c, now)
     return
   }
@@ -6113,7 +6118,8 @@ function jumpFill(bot, ctx, st, c, item) {
       await bot.equip(item, 'hand')
       bot.setControlState('jump', true)
       for (let i = 0; i < JUMP_TICKS && bodyPos(bot) && bodyPos(bot).y < c.y + 1; i++) await new Promise((res) => setTimeout(res, 50))
-      const canPlace = st.fleetProject && (() => fleetCanPlace(bot, ctx, st, c, below, token))
+      const canPlace = st.fleetProject && (() => fleetCanPlace(bot, ctx, st, c, below, token) &&
+        (c.prep === 'fill' || (galleryStance(bot, st, c, true) && !flat.cellOccupiedByMob(bot, c.x, c.y, c.z))))
       if (canPlace && !canPlace()) return
       await bot.placeBlock(below, new Vec3(0, 1, 0), canPlace ? { canPlace } : undefined)
       if (activeFlight(bot, ctx, st, token)) ctx.castleFails = null
