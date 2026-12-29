@@ -816,3 +816,13 @@ it('targets visible Gothic roof footing on the first dirt obstruction walk', () 
     assert.deepEqual([x, y, z], visible ? [179, 100, 17] : [177, 101, 15])
   }
 })
+
+it('routes Gothic prep to visible roof footing for an andesite obstruction', () => {
+  const cell = { x: 166, y: 104, z: 45, idx: -123, kind: 'air', prep: 'obstruction', obstruction: 'andesite' }
+  const st = own({ fleetProject: 23, phase: 'prep', blueprintVersion: 200006 })
+  const bot = worldBot(new Map([['166,104,45', 'andesite'], ['163,101,46', 'dirt']]), new Vec3(172.6, 96, 43.5))
+  bot.world = { raycast: () => ({ position: new Vec3(166, 104, 45) }) }
+  castle.digCell(bot, { castle: st }, st, cell, Date.now())
+  const { x, y, z } = bot.pathfinder.goal
+  assert.deepEqual([x, y, z], [163, 102, 46])
+})
