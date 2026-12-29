@@ -218,7 +218,7 @@ describe('v2 bulk tool prerequisite (idkcraft-514b)', () => {
 
   it('keeps digging grass after a failed castle shovel trip but retries for bulk work later', () => {
     const bot = mockBot({})
-    const castle = { toolPrepFailures: { shovel: 1 }, toolPrepBackoff: { shovel: Date.now() - 1000 } }
+    const castle = { phase: 'body', toolPrepFailures: { shovel: 1 }, toolPrepBackoff: { shovel: Date.now() - 1000 } }
     const ctx = { castle }
     const grass = { name: 'grass_block' }
     assert.equal(toolPrep.ready(bot, ctx, castle, grass), true)

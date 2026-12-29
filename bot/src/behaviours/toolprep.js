@@ -145,7 +145,7 @@ function ready(bot, ctx, owner, block, onUnavailable) {
   const until = budget.toolPrepBackoff && budget.toolPrepBackoff[req.kind]
   // Moat grass is a bulk job. Give hand digging four extra minutes
   // before spending another trip on a shovel, then allow restocking.
-  if (ownerKey === 'castle' && block.name === 'grass_block' && until && until + 240000 > Date.now()) return true
+  if (ownerKey === 'castle' && owner.phase === 'body' && block.name === 'grass_block' && until && until + 240000 > Date.now()) return true
   if (until > Date.now()) {
     if (!req.hand && budget.toolPrepFailures && budget.toolPrepFailures[req.kind] >= 2 && onUnavailable) onUnavailable()
     return req.hand
