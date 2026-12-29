@@ -89,6 +89,23 @@ describe('bridge container windows (idkcraft-neuc.11)', () => {
       await bot.closeWindow(win)
     })
 
+    it('stops alternating unequal stacks when hidden components prevent a merge', async () => {
+      const win = await bot.openChest(bot.blockAt(new Vec3(2, 64, 0)))
+      await bot.clickWindow(27, 0, 0)
+      let clicks = 0
+      bot.clickWindow = async (slot) => {
+        assert.equal(slot, 27)
+        assert.ok(++clicks <= 2, 'cursor swap loop')
+        const held = win.selectedItem
+        win.selectedItem = win.slots[slot]
+        held.slot = slot
+        win.slots[slot] = held
+      }
+      win.slots[27] = { ...win.selectedItem, slot: 27, count: 15 }
+      await assert.rejects(bot.putSelectedItemRange(27, 28, win), /cursor did not move/)
+      assert.equal(win.selectedItem.count + win.slots[27].count, 55)
+    })
+
     it('REAL packroom.withChest deposit (stockpile shape): deposits, closes, counts move', async () => {
       const ctx = { home: { chest: { ...CHEST } } }
       const res = await packroom.withChest(bot, ctx, (window) => window.deposit(id('cobblestone'), null, 25))
