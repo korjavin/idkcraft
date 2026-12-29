@@ -78,6 +78,14 @@ function freshCtx(home) {
 const STATE = { bot_health: 3, hostile_distance: 1.5, nearby_hostiles: 3 }
 
 describe('retreat gates', () => {
+  it('rules out protected roof pillars before the first combat attempt, preserving enclosed escapes', () => {
+    const bot = fieldBot({ items: [{ name: 'dirt', count: 5 }] })
+    bot.entity.position = pos(179.7, 96, 9.5)
+    const ctx = { ...freshCtx(), castle: { site: { x: 143, y: 64, z: -13 }, rot: 1, blueprintVersion: 200006, fleetProject: 23, phase: 'build' } }
+    assert.deepEqual(feasibleRetreat(bot, ctx, STATE), ['retreat'])
+    ctx.enclosedUntil = Date.now() + 5000
+    assert.deepEqual(feasibleRetreat(bot, ctx, STATE), ['retreat', 'pillar'])
+  })
   it('open field with dirt: retreat and pillar, in owner order', () => {
     const bot = fieldBot({ items: [{ name: 'dirt', count: 5 }], entities: { 1: zombie(1, 2, 64, 0) } })
     assert.deepEqual(feasibleRetreat(bot, freshCtx(), STATE), ['retreat', 'pillar'])

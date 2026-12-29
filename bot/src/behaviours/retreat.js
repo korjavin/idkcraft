@@ -166,7 +166,9 @@ function feasibleRetreat(bot, ctx, state, ranged = false, run) {
   // abandoned retreat or a terminal record outside a stuck flow can yield.
   const rec = ctx?.recovery
   const pillarAvailable = !rec || (!ctx.stuck && !pillarInFlight(rec) && (rec.retreatOwner || isFinished(rec.status)))
-  if (pillarAvailable && (f.scaffold || 0) > 0 && recover.pillarReady(ctx) && (!f.headBlocked || (f.digPillar && !f.headDeny && !f.lavaNear && !f.water))) out.push('pillar')
+  // A completed castle can still allow a scar repair through apronExit.
+  const protectedBuild = f.pillarDeny && ctx.castle?.fleetProject && ctx.castle.phase !== 'complete'
+  if (!protectedBuild && pillarAvailable && (f.scaffold || 0) > 0 && recover.pillarReady(ctx) && (!f.headBlocked || (f.digPillar && !f.headDeny && !f.lavaNear && !f.water))) out.push('pillar')
   const home = ctx && ctx.home
   if (home && home.built && home.site && typeof home.site.x === 'number') {
     let d = null
