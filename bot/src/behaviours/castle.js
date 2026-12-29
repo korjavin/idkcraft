@@ -1316,7 +1316,7 @@ function prepTargets(bot, ctx, st, now, refresh = false) {
     const p = at.get(`${x},${y},${z}`)
     // Use the furnishing worker's exact floor and reservation rules.
     if (st.blueprintVersion === 200006 && !p && name.endsWith('_carpet')) {
-      const { floorCells } = require('./carpet')
+      const { floorCells } = require('../carpet-floor')
       carpetCells ??= new Set(floorCells(require('../residence').castleHome(st)).map(c => `${c.x},${c.y},${c.z}`))
       if (carpetCells.has(`${x},${y},${z}`)) return true
     }
