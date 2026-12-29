@@ -425,14 +425,14 @@ describe('automatic moat maintenance', () => {
     assert.equal(choose(now + 3600002), null)
   }))
 
-  it('one Gothic worker repairs a large open canal before the last wall cells, with frequent follow-up', automatic(async () => {
+  for (const count of [20, 1]) it(`one Gothic worker revisits canal gaps (count=${count}) before the last wall cells`, automatic(async () => {
     const roster = process.env.BOT_FLEET
     process.env.BOT_FLEET = 'Lead,Finisher'
     try {
       const st = own({ blueprintVersion: 200006, phase: 'body', fleetProject: 1, progress: { done: 28249, total: 28254 } })
       const dig = blueprint.absPlan(SITE, 0, st.blueprintVersion).cells.filter(c => c.kind === 'dig')
       const blocks = new Map(dig.map(c => [key(c.x, c.y, c.z), 'air']))
-      const floor = dig.filter(c => c.y === SITE.y - 6).slice(0, 20)
+      const floor = dig.filter(c => c.y === SITE.y - 6).slice(0, count)
       for (const c of floor) blocks.set(key(c.x, c.y - 1, c.z), 'air')
       const bot = worldBot(blocks, new Vec3(SITE.x + 40, SITE.y, SITE.z + 40))
       bot.time = { timeOfDay: 100 }
