@@ -1832,7 +1832,7 @@ function independentStructure(bot, ctx, st, prepColumns, now, access, policy, me
   const stock = { stone: fundedStone, planks: woodAllowed && usable(bot, 'planks', ctx) > 0,
     frame: woodAllowed && usable(bot, 'frame', ctx) > 0 }
   const estates = {}
-  const woodSpace = (stock.planks || stock.frame) && (p => plankSpaceAllowed(bot, ctx, p, policy, estates, reserved))
+  const woodSpace = woodAllowed && (stock.stone || stock.planks || stock.frame) && (p => plankSpaceAllowed(bot, ctx, p, policy, estates, reserved))
   const walkable = placementWalkStand(bot, ctx, access, policy, estates)
   const transit = constructionWalkStand(bot, ctx, access, policy, estates, walkable)
   const slot = fleetCastle.placementSlot(bot)
@@ -1903,14 +1903,14 @@ function independentCourse(bot, ctx, st, prepColumns, now, access, policy, stock
     if (c.kind === 'frame' && (!deckWalk(bot, p) || !woodSpace(p.offset(0, -1, 0)) || frameFloorState(bot, p) == null)) return null
     if (independentStoneStand(bot, st, c, p, prepColumns)) return true
     if (c.kind === 'stone' && naturalConstructionStand(bot, ctx, st, p, access, policy, estates)) return true
-    if (!FLEET_TOP_WOOD.has(c.kind) || !woodSpace || p.y < st.site.y || prepColumns.has(`${p.x},${p.z}`) ||
+    if (!woodSpace || p.y < st.site.y || prepColumns.has(`${p.x},${p.z}`) ||
         !woodSpace(p) || !safeStoneStand(bot, p) || !deckWalk(bot, p)) return null
     return rootedPlankFooting(bot, st, p, prepColumns, woodSpace, reserved, rooted)
   }
   const standing = (result, stand, proof, approach) => {
     const choice = { ...result, stand, approach }
     if (proof !== true) choice.rootedFooting = proof
-    if (result.cell.kind === 'stone' && !independentStoneStand(bot, st, result.cell, stand, prepColumns)) choice.naturalStand = true
+    else if (result.cell.kind === 'stone' && !independentStoneStand(bot, st, result.cell, stand, prepColumns)) choice.naturalStand = true
     if (result.cell.kind === 'frame') choice.frameFloor = frameFloorState(bot, stand)
     return choice
   }
@@ -7669,7 +7669,7 @@ function workIndependentStructure(bot, ctx, st, local, now) {
     const naturalStand = local.naturalStand && bot.entity.onGround === true && local.stand.equals(feet) &&
       naturalConstructionStand(bot, ctx, st, feet, accessRecord.snapshot(bot, st), capPermit.read(bot, st), {})
     let verifySupport = null
-    if (FLEET_TOP_WOOD.has(c.kind)) {
+    if (FLEET_TOP_WOOD.has(c.kind) || local.rootedFooting) {
       const policy = capPermit.read(bot, st), access = accessRecord.snapshot(bot, st), estates = {}
       const spaces = local.side ? [c, feet, local.side.support] : [c, feet]
       if (local.side?.root) spaces.push(local.side.root)
