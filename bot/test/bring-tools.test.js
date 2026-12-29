@@ -206,6 +206,16 @@ describe('v2 bulk tool prerequisite (idkcraft-514b)', () => {
     toolPrep.setDriver(bring)
   })
 
+  it('clears castle dirt after a failed shovel trip even when the cooldown expires', () => {
+    const bot = mockBot({})
+    const castle = { toolPrepFailures: { shovel: 1 }, toolPrepBackoff: { shovel: 1 } }
+    const ctx = { castle }
+    assert.equal(toolPrep.ready(bot, ctx, castle, { name: 'dirt' }), true)
+    assert.equal(ctx.toolPrepActive, undefined)
+    assert.equal(toolPrep.ready(bot, ctx, castle, { name: 'stone' }), false)
+    assert.equal(castle.toolPrep.req.kind, 'pickaxe')
+  })
+
   it('limits optional castle axe probes to two local chests without chaining walks', () => {
     const bot = mockBot({})
     bot.entity.position = pos(0, 64, 0)

@@ -139,6 +139,9 @@ function ready(bot, ctx, owner, block, onUnavailable) {
     return false
   }
   if (handFallback) return true
+  // A failed shovel trip costs more than clearing scaffold dirt by hand.
+  // A carried shovel still takes the equip path above and resets failures.
+  if (ownerKey === 'castle' && block.name === 'dirt' && budget.toolPrepFailures?.shovel > 0) return true
   const until = budget.toolPrepBackoff && budget.toolPrepBackoff[req.kind]
   if (until > Date.now()) {
     if (!req.hand && budget.toolPrepFailures && budget.toolPrepFailures[req.kind] >= 2 && onUnavailable) onUnavailable()
