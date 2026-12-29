@@ -533,6 +533,27 @@ describe('castle break guard (g0z.55)', () => {
     })
   })
 
+  it('fleet moat walks never scaffold on dispatch or refresh, then release for masonry', () => {
+    withBody('baritone', () => {
+      const bot = v2Bot()
+      bot.entity = { position: { x: 214, y: 60, z: 28 } }
+      const ctx = { step: 'castle', castle: { site: { x: 143, y: 64, z: -13 }, rot: 1, blueprintVersion: 200006, phase: 'build', fleetProject: true } }
+      const place = extra => {
+        body.movementsFor('work', bot, ctx, extra)
+        return movementsToSettings(bot.pathfinder.movements, registry).allowPlace
+      }
+      assert.equal(place(), 'true')
+      assert.equal(place({ moatWalk: true }), 'false')
+      bot.pathfinder.goal = { moatWalk: true }
+      assert.equal(place(), 'false')
+      ctx.castleBuildFlight = true
+      assert.equal(place(), 'true')
+      bot.pathfinder.goal = null
+      ctx.castleBuildFlight = false
+      assert.equal(place(), 'true')
+    })
+  })
+
   it('v2 place guard (g0z.64): allowPlace false within 48 of any known castle centre (a peer one with ctx.castle = null), true at 60; the flip re-pushes once', () => {
     withBody('baritone', () => {
       const bot = v2Bot()

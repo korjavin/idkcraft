@@ -451,7 +451,8 @@ function movementsFor(owner, bot, ctx, extra) {
   const keepStone = castleStone(bot, ctx)
   const v2 = process.env.BOT_BODY === 'baritone'
   const v2Guard = v2 ? castleNamesGuard(bot, nearCastle(bot, ctx), !!(!maintenance && ctx && ctx.ownBreakUntil > Date.now())) : null
-  const noPlace = v2 && (noEditWalk || fleetSiteWalk || nearAnyCastle(bot, ctx))
+  const moatWalk = extra?.moatWalk || (bot.pathfinder?.goal?.moatWalk && !ctx?.castleBuildFlight)
+  const noPlace = v2 && (moatWalk || noEditWalk || fleetSiteWalk || nearAnyCastle(bot, ctx))
   const strict = !!(forest || noEditWalk || demolishBuild)
   const strictFlip = movs.some((mov) => !!mov.strictNoBreak !== strict)
   const flip = v2 && (strictFlip || (placeNear !== undefined && placeNear !== noPlace) || !!(v2Guard && castleNames.flipped))
