@@ -466,3 +466,20 @@ it('keeps mild prep hunger local but preserves distant emergency meals', () => {
   bot.food = 5
   assert.equal(farm.mealCrop(bot, ctx).x, 58)
 })
+
+it('after three chest misses a newly visible ripe crop beats another distant unread chest', t => {
+  const bot = mkBot()
+  const ctx = { step: 'foodRecovery', work: true }
+  bot.registry.blocksByName.carrots = { id: 9 }
+  t.mock.method(bring, 'pickChest', () => ({ pos: new Vec3(30, 64, 0) }))
+  t.mock.method(bring, 'chestFetch', () => {})
+  fr.run(bot, ctx)
+  assert.equal(ctx.foodRecovery.phase, 'chest')
+  ctx.foodRecoveryChestSeen.push('1,64,0', '2,64,0', '3,64,0')
+  blocks = [{ name: 'carrots', position: new Vec3(1, 64, 0), getProperties: () => ({ age: 7 }) }]
+  fr.run(bot, ctx)
+  assert.equal(ctx.foodRecovery.phase, 'harvest')
+  blocks = []
+  fr.run(bot, ctx)
+  assert.equal(ctx.foodRecovery.phase, 'chest')
+})
