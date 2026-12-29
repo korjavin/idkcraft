@@ -139,12 +139,29 @@ function prepLanding(bot, ctx, p) {
   const height = p.y - c.site.y
   // A suspended gallery block has no column to dig down. Bound the fall
   // to seven damage at full health and verify the landing before stepping.
-  if (height !== 4 && (!Number.isInteger(height) || height < 5 || height > 10 || !(bot.health >= 20) ||
+  if (height !== 4 && (!Number.isInteger(height) || height < 5 || !(bot.health >= 20) ||
       !solid(cell(bot, Math.floor(p.x), p.y - 1, Math.floor(p.z))) ||
       !air(cell(bot, Math.floor(p.x), p.y - 2, Math.floor(p.z))))) return null
   if (height === 4 && !elevated(bot, p)) return null
   for (const [dx, dz] of SIDES) {
     const x = Math.floor(p.x) + dx, z = Math.floor(p.z) + dz
+    if (height > 10) {
+      // Above the grade drop limit, accept only three clear columns ending
+      // on a walkable shelf. Measure each fall to its first loaded surface.
+      let previous = null
+      const runway = [0, 1, 2].every(k => {
+        for (let y = p.y + 1; y >= p.y - 8; y--) {
+          const block = cell(bot, x + k * dx, y, z + k * dz)
+          if (air(block)) continue
+          if (!safeFloor(block) || y > p.y - 2 || (previous !== null && Math.abs(y - previous) > 1)) return false
+          previous = y
+          return true
+        }
+        return false
+      })
+      if (runway) return new Vec3(p.x + dx, p.y, p.z + dz)
+      continue
+    }
     if (![0, 1, 2].every(k => safeFloor(cell(bot, x + k * dx, c.site.y - 1, z + k * dz)))) continue
     // On taller drops the third cell is runout beyond the two clear shafts.
     const clear = k => {
