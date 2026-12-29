@@ -555,6 +555,21 @@ describe('canal lining placement', () => {
     assert.equal(bot.pathfinder.goal.y, c.y - 3)
   }))
 
+  it('prefers the canal under the bridge to a sealed pocket behind the wall', quiet(async () => {
+    const { bot, ctx, st, c, cells } = bank()
+    Object.assign(st, { site: { x: 143, y: 64, z: -13 }, rot: 1, blueprintVersion: 200006 })
+    Object.assign(c, { x: 208, y: 60, z: 30, lining: 'wall' })
+    bot.entity.position = new Vec3(205, 64, 32)
+    cells.set('208,60,30', 'air')
+    cells.set('207,60,30', 'air')
+    cells.set('207,61,30', 'air')
+    for (let y = 58; y <= 62; y++) cells.set(key(209, y, 30), 'air')
+    cells.set('209,63,30', 'oak_planks')
+    assert.ok(castle.repairApproach(bot, ctx, st, c, 1000))
+    const { x, y, z } = bot.pathfinder.goal
+    assert.deepEqual([x, y, z], [209, 58, 30])
+  }))
+
   it('approaches a middle wall hole from the canal bed three blocks below', quiet(async () => {
     const { bot, ctx, st, c, cells } = bank()
     c.lining = 'wall'
