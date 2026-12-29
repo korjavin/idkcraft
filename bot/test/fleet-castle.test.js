@@ -4310,4 +4310,14 @@ test('Gothic wall worker in the bottom gap can rise level with the gallery', asy
   floor.delete('194,86,22')
   await attempt()
   assert.deepEqual(placed, [[194, 84, 22]])
+
+  // B5 returned from the gallery with a fresh goal and got noPath in reach.
+  placed.length = 0
+  pos.set(196.5, 85, 23.5)
+  floor.set('196,84,23', 'birch_planks')
+  bot.pathfinder.setGoal = goal => { bot.pathfinder.goal = goal }
+  castle.placeCell(bot, { castle: st }, st, c, { name: 'cobblestone' }, Date.now())
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(placed, [[194, 84, 22]])
+  assert.equal(bot.pathfinder.goal, null)
 })
