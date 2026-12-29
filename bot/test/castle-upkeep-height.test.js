@@ -804,3 +804,15 @@ it('pauses a fleet wall without a strike when crossing reverses the trap exit', 
   assert.deepEqual(st.blocked['200006:123'], { why: 'traps-self', until: now + 16000, tries: 0 })
   assert.equal(ctx.castleGoalIdx, -1)
 })
+
+it('targets visible Gothic roof footing on the first dirt obstruction walk', () => {
+  const cell = { x: 177, y: 101, z: 15, idx: -123, kind: 'air', prep: 'obstruction', obstruction: 'dirt' }
+  const st = own({ fleetProject: 23, phase: 'prep', blueprintVersion: 200006 })
+  for (const visible of [false, true]) {
+    const bot = worldBot(new Map([['177,101,15', 'dirt'], ['179,99,17', 'oak_planks']]), new Vec3(180.8, 100, 18.8))
+    bot.world = { raycast: () => visible ? { position: new Vec3(177, 101, 15) } : null }
+    castle.digCell(bot, { castle: st }, st, cell, Date.now())
+    const { x, y, z } = bot.pathfinder.goal
+    assert.deepEqual([x, y, z], visible ? [179, 100, 17] : [177, 101, 15])
+  }
+})
