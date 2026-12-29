@@ -6145,7 +6145,9 @@ function obstructionLanding(bot, st, c) {
   if (!(deck && c.prep === 'obstruction') && failure?.why !== 'unreachable') return null
   if (!deck && c.prep !== 'obstruction') return null
   const feet = bodyPos(bot)
-  if (!feet || c.y <= feet.y || !bot.world?.raycast) return null
+  // Across a roof gap the visible floor can be below a level target and outside GoalNear.
+  const level = deck && c.prep === 'obstruction' && c.y === feet?.y
+  if (!feet || (!level && c.y <= feet.y) || !bot.world?.raycast) return null
   // The closest visible roof tile can be directly overhead with no path up.
   const retry = deck && c.prep === 'obstruction' && failure?.why === 'unreachable' ? failure.tries || 0 : 0
   const stands = []
