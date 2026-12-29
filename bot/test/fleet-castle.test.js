@@ -4261,3 +4261,20 @@ test('a grounded worker can place wall stone from an independently rooted deck',
   for (let i = 0; i < 4 && !bot.placed.length; i++) await tick()
   assert.deepEqual(bot.placed.map(key), [key(target)])
 })
+
+test('Gothic prep prefers a fresh same-deck obstruction to repeated routes through the ceiling', t => {
+  const { client, blocks } = setup(t)
+  const { bot, ctx } = client(names[0])
+  const st = { fleetProject: 23, site: { x: 143, y: 64, z: -13 }, rot: 1, blueprintVersion: 200006, phase: 'prep', blocked: {} }
+  bot.entity.position = new Vec3(168.5, 86, -1.5)
+  blocks.set('168,108,-1', 'diorite')
+  blocks.set('202,86,48', 'andesite')
+  const now = Date.now()
+  const pick = () => castle.peek(bot, st, now, ctx).cell
+  const high = pick()
+  assert.equal(key(high), '168,108,-1')
+  st.blocked['200006:' + high.idx] = { why: 'unreachable', tries: 3, until: 0 }
+  assert.equal(key(pick()), '202,86,48')
+  blocks.set('202,86,48', 'air')
+  assert.equal(key(pick()), '168,108,-1')
+})
