@@ -330,9 +330,21 @@ function openForPlace(bot, c) {
   return (AIR.has(name) || name === 'water') && !placementDeferred(bot, c) && !flat.cellOccupied(bot, c.x, c.y, c.z)
 }
 
-function missingPlanFloor(bot, at, c) {
+// A vertical slit in an otherwise finished wall has its own support
+// on each course. A retired bottom cell must not strand the whole column.
+function galleryPatch(bot, st, at, c) {
+  if (!st?.fleetProject || st.blueprintVersion !== 200006 || c.kind !== 'stone' ||
+      !st.progress?.total || st.progress.total - st.progress.done > BATCH) return false
+  return [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dz]) => {
+    const side = at.get(`${c.x + dx},${c.y},${c.z + dz}`)
+    return side?.kind === 'stone' && done(bot, side)
+  }) && !!galleryStance(bot, st, c, 'place')
+}
+
+function missingPlanFloor(bot, at, c, st) {
   const below = at.get(`${c.x},${c.y - 1},${c.z}`)
-  return below && blueprint.isPlaceTarget(below.kind) && !done(bot, below) ? below : null
+  if (!below || !blueprint.isPlaceTarget(below.kind) || done(bot, below)) return null
+  return galleryPatch(bot, st, at, c) ? null : below
 }
 
 // Fleet candidates are individual placements. Leave an open dependent out
@@ -341,7 +353,7 @@ function missingPlanFloor(bot, at, c) {
 function waitsForFloor(bot, st, c) {
   if (!st.fleetProject || c.prep || !builderKind(c.kind)) return false
   const { at } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
-  if (!missingPlanFloor(bot, at, c)) return false
+  if (!missingPlanFloor(bot, at, c, st)) return false
   const name = nameAt(bot, c)
   return AIR.has(name) || name === 'water'
 }
@@ -353,7 +365,7 @@ function fleetCanPlace(bot, ctx, st, c, ref, token, independent) {
   if (!(independent ? independent() : openForPlace(bot, c))) return false
   if (nameAt(bot, ref.position) !== ref.name) return false
   const { at } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
-  return c.prep || !builderKind(c.kind) || !missingPlanFloor(bot, at, c)
+  return c.prep || !builderKind(c.kind) || !missingPlanFloor(bot, at, c, st)
 }
 function clearing(c) { return !blueprint.isPlaceTarget(c.kind) }
 // Gauge cells (vmzq.55): place cells plus the moat 'dig' cells, so the
@@ -4217,7 +4229,7 @@ function requeueRetired(bot, ctx, st, now) {
   ctx.castleRequeueAt = now
   const firstScan = !ctx.castleKeptScanned
   ctx.castleKeptScanned = true
-  const { cells } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
+  const { cells, at } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
   const why = {}
   let n = 0
   for (const k of Object.keys(st.blocked)) {
@@ -4233,7 +4245,8 @@ function requeueRetired(bot, ctx, st, now) {
     const fleetLitter = st.fleetProject && (e.why === 'unreachable' || e.why === 'in-reach-stall') && upkeepKind(st, { idx: Number(i) }) === 'litter'
     if (Number(v) !== ver(st) || (c && done(bot, c)) || (!c && upkeepKind(st, { idx: Number(i) }) && !fleetLitter)) continue
     // h0lo.47: each requeue of the same cell doubles its rest (10 min .. 160 min), never a 10-min churn forever.
-    const bound = (RETIRED_PERMANENT_RE.test(String(e.why || '')) ? RETIRE_PERMANENT_MS : RETIRE_MS) * 2 ** Math.min(e.requeues || 0, 4)
+    const retryGallery = c && (e.why === 'cell-budget' || e.why === 'unreachable') && galleryPatch(bot, st, at, c)
+    const bound = retryGallery ? REQUEUE_SCAN_MS : (RETIRED_PERMANENT_RE.test(String(e.why || '')) ? RETIRE_PERMANENT_MS : RETIRE_MS) * 2 ** Math.min(e.requeues || 0, 4)
     // h0lo.46: a restored fleet kept-<block> retirement re-arms on the first scan after a restart (h0lo.45 fleet cells now clear it).
     if (firstScan && st.fleetProject && /^kept-/.test(String(e.why || ''))) { /* re-arm below */ } else if (typeof e.retiredAt !== 'number') { e.retiredAt = now; continue } // legacy/restored entry: the bound starts now
     else if (now - e.retiredAt < bound) continue
@@ -6999,7 +7012,7 @@ function castleBuilderCells(bot, ctx, st, fleetRank) {
       // instead of wedging the builder; once the floor lays, the cell
       // batches. Below-supports are only ever stone/planks/frame (never
       // door/stairs), so no deferral deadlock.
-      const below = missingPlanFloor(bot, at, c)
+      const below = missingPlanFloor(bot, at, c, st)
       if (below && !batched.has(below.idx)) continue
       if (fleet) {
         // These are alternatives for ONE placement: every candidate needs
@@ -8311,7 +8324,7 @@ function work(bot, ctx, st, c, now, status) {
   const occ = nameAt(bot, c)
   const open = occ == null || AIR.has(occ) || occ === 'water'
   if (st.fleetProject && item && open && !c.prep && builderKind(c.kind) &&
-      missingPlanFloor(bot, blueprint.absPlan(st.site, st.rot, st.blueprintVersion).at, c)) {
+      missingPlanFloor(bot, blueprint.absPlan(st.site, st.rot, st.blueprintVersion).at, c, st)) {
     stepFailed(ctx, 'blocked')
     return
   }

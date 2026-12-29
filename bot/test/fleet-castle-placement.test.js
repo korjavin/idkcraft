@@ -316,3 +316,38 @@ test('Gothic masons continue a local run beyond the first twelve plan entries', 
   }
   assert.equal(placed.size, 30)
 })
+
+test('a retired gallery base cannot freeze a supported vertical stone seam', () => {
+  const state = { ...st, site: new Vec3(143, 64, -13), rot: 1, blueprintVersion: 200006,
+    progress: { done: 28249, total: 28254 }, blocked: {} }
+  const plan = blueprint.absPlan(state.site, state.rot, state.blueprintVersion)
+  const now = Date.now()
+  const base = plan.at.get('194,84,22')
+  const gap = plan.at.get('194,85,22')
+  const entry = state.blocked['200006:' + base.idx] = {
+    why: 'cell-budget', retired: true, retiredAt: now - 90000, requeues: 4,
+  }
+  let anchored = true
+  const bot = {
+    entity: { position: new Vec3(194.5, 85, 24.5) }, players: {}, entities: {},
+    inventory: { items: () => [{ name: 'cobblestone', count: 64 }, { name: 'cobblestone_stairs', count: 64 }] },
+    blockAt(p) {
+      let name = 'cobblestone'
+      if (p.z === 22 && (p.x === 194 || (!anchored && p.y === 85 && Math.abs(p.x - 194) === 1)) && p.y >= 84 && p.y <= 88) name = 'air'
+      if (p.z === 21) name = 'dirt'
+      if (p.z >= 23) name = p.y === 84 ? 'oak_planks' : 'air'
+      if (name === 'air' && p.z !== 22 && plan.at.has(key(p))) name = 'cobblestone'
+      return { name, position: p, boundingBox: name === 'air' ? 'empty' : 'block' }
+    },
+  }
+  const batch = () => castle.castleBuilderCells(bot, {}, state, 0)?.cells || []
+  assert.ok(batch().includes(gap))
+  anchored = false
+  assert.ok(!batch().includes(gap))
+  anchored = true
+  entry.why = 'protected'
+  assert.equal(castle.requeueRetired(bot, {}, state, now), 0)
+  entry.why = 'cell-budget'
+  assert.equal(castle.requeueRetired(bot, {}, state, now), 1)
+  assert.ok(batch().includes(base))
+})
