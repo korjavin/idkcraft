@@ -449,8 +449,20 @@ describe('automatic moat maintenance', () => {
       assert.equal(choose(now + 60000)?.lining, 'floor')
       assert.equal(choose(now + 151000), null)
       assert.equal(choose(now + 180001)?.lining, 'floor')
+      if (count === 1) {
+        const gap = choose(now + 180001)
+        const entry = { retired: true, tries: 8, ever: 8, why: 'unreachable', until: now }
+        st.blocked['200006:' + gap.idx] = entry
+        assert.equal(choose(now + 301000), null)
+        entry.why = 'protected'
+        assert.equal(choose(now + 601000), null)
+        entry.why = 'unreachable'
+        assert.equal(choose(now + 722000)?.idx, gap.idx)
+        assert.equal(entry.ever, 8)
+        assert.equal(entry.tries, 0)
+      }
       ctx.deforest = {}
-      assert.equal(choose(now + 180002), null)
+      assert.equal(choose(now + 722001), null)
     } finally {
       if (roster === undefined) delete process.env.BOT_FLEET
       else process.env.BOT_FLEET = roster
