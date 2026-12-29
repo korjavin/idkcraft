@@ -1938,3 +1938,33 @@ for (const kind of ['column', 'tree']) for (const blocked of [false, true]) test
   }
   assert.equal(ctx.deforest, null)
 })
+
+test('combat interrupts the active tree dig and preserves the same rung for resumption', async () => {
+  const { bot } = fixture()
+  const ticker = createTicker({ bot, brain: {} })
+  const ctx = bot._tickerCtx
+  handleChat(bot, ticker, 'Owner', 'deforest 8')
+  const job = ctx.deforest
+  let canDig
+  bot.dig = (block, look, face, valid) => new Promise((resolve, reject) => {
+    canDig = valid
+    bot.targetDigBlock = block
+    bot.stopDigging = () => {
+      bot.targetDigBlock = null
+      reject(new Error('aborted'))
+    }
+  })
+  for (let i = 0; i < 30 && !bot.targetDigBlock; i++) {
+    deforest.tick(bot, ctx, Date.now() + i * 1000)
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  assert.equal(ctx.deforestFlight, 'dig')
+  const before = job.logs.map(t => [t.rung, t.hold])
+  assert.equal(canDig(), true)
+  deforest.pause(ctx, bot)
+  assert.equal(canDig(), false)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(ctx.deforestFlight, null)
+  assert.equal(ctx.deforest, job)
+  assert.deepEqual(job.logs.map(t => [t.rung, t.hold]), before)
+})
