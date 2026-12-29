@@ -196,6 +196,10 @@ function chestState(ctx, want, bot, normalOnly = false) {
   const chestSeen = freshStock.size || reachable.size ? seen.filter((k) => !reopened(k)) : seen
   const takeReserve = !normalOnly && require('../reflexes').starving(bot) &&
     !countOf(bot, require('../reflexes').LAST_RESORT)
+  // A creeper at the destination can be outside the body’s flee radius.
+  const creepers = process.env.BOT_BODY === 'baritone' && bot?.health < 6
+    ? Object.values(bot.entities || {}).filter(e => e?.name === 'creeper' && e.position && e.isValid !== false)
+    : []
   let skippedDanger = false
   return {
     kind: 'food', survivalFood: true, phase: 'chestfetch', want, wants, drawWants: w(takeReserve ? orRotten : isEdible),
@@ -205,6 +209,11 @@ function chestState(ctx, want, bot, normalOnly = false) {
     chestAllowed: (p) => {
       if (process.env.BOT_BODY === 'baritone' && p && lidBlocked(bot, new Vec3(p.x, p.y, p.z))) return false
       const key = chestKeyOf(p)
+      if (creepers.some(({ position: q }) => Math.abs(q.y - p.y) <= 3 && Math.hypot(q.x - p.x, q.z - p.z) <= 8) &&
+          !directChest(bot, p)) {
+        skippedDanger = true
+        return false
+      }
       const danger = ctx.foodChestDanger?.get(key)
       if (danger?.repeated && danger.until > Date.now() && process.env.BOT_BODY === 'baritone' &&
           !needsFood(bot) && !directChest(bot, p)) {
