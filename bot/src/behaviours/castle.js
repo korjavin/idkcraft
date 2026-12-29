@@ -7927,7 +7927,9 @@ function repairStand(bot, st, c, bp, ctx, now) {
     const grade = fence || c.crown
     const high = grade ? 0 : c.lining ? st.site.y - c.y : 1
     // Look down to the next visible ledge before walking onto another scaffold.
-    for (let dy = grade ? 0 : towerLitter ? -4 : -1; dy <= high; dy++) {
+    // Mid-height wall holes can be reached from the canal bed several
+    // blocks below them, even when the lip is too high.
+    for (let dy = grade ? 0 : towerLitter || c.lining === 'wall' ? -4 : -1; dy <= high; dy++) {
       // Upper posts are clicked from the yard floor, one below the target.
       const p = new Vec3(c.x + dx, grade ? st.site.y : c.y + dy, c.z + dz)
       const feet = p.offset(0.5, 0, 0.5)
@@ -8081,14 +8083,15 @@ function repairApproach(bot, ctx, st, c, now) {
       // even when the next target has no strikes of its own.
       const litter = upkeepKind(st, c) === 'litter'
       const platform = walk.spiral || (litter && blueprint.isLighthouse(st.blueprintVersion))
-      if (platform || (stationary && litter)) {
+      if (platform || (stationary && (litter || c.lining))) {
         ctx.castleLandingHolds = (ctx.castleLandingHolds || []).filter(h => h.until > now && h.project === st)
         // Residence upkeep can resume just after 90s. Keep the failed
         // landing out of that retry without skipping the normal yield.
         const hold = platform ? 3 : 6
         ctx.castleLandingHolds.push({ project: st, to: walk.to, until: now + hold * BACKOFF_BASE_MS })
       }
-      if (stationary && !platform) ctx.castleRepairYieldUntil = now + BACKOFF_BASE_MS
+      // A rejected landing must not idle the rest of the canal.
+      if (stationary && !platform && !c.lining) ctx.castleRepairYieldUntil = now + BACKOFF_BASE_MS
       blockCell(ctx, st, c, stationary ? 'stance' : 'unreachable', now)
       return true
     }

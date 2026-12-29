@@ -498,6 +498,32 @@ describe('canal lining placement', () => {
     return { bot, st, ctx, c, cells }
   }
 
+  it('a stranded canal approach holds just that landing and tries the next gap immediately', quiet(async () => {
+    const { bot, ctx, st, c } = bank()
+    castle.repairApproach(bot, ctx, st, c, 1000)
+    const first = bot.pathfinder.goal
+    ctx.lastPathStatus = 'noPath'
+    castle.repairApproach(bot, ctx, st, c, 2000)
+    assert.equal(ctx.castleRepairYieldUntil, undefined)
+    assert.ok(ctx.castleLandingHolds[0].to.equals(new Vec3(first.x, first.y, first.z)))
+    const other = { ...c, x: c.x + 1, idx: c.idx + 1 }
+    castle.repairApproach(bot, ctx, st, other, 3000)
+    assert.ok(bot.pathfinder.goal)
+    assert.notDeepEqual(bot.pathfinder.goal, first)
+  }))
+
+  it('approaches a middle wall hole from the canal bed three blocks below', quiet(async () => {
+    const { bot, ctx, st, c, cells } = bank()
+    c.lining = 'wall'
+    for (let x = c.x + 1; x <= c.x + 3; x++) {
+      for (let y = c.y - 3; y < SITE.y; y++) cells.set(key(x, y, c.z), 'air')
+    }
+    bot.entity.position = new Vec3(c.x + 10, c.y - 3, c.z)
+    for (let x = c.x - 3; x <= c.x + 3; x++) for (let z = c.z - 3; z <= c.z + 3; z++) cells.set(key(x, SITE.y, z), 'stone')
+    assert.ok(castle.repairApproach(bot, ctx, st, c, 1000))
+    assert.equal(bot.pathfinder.goal.y, c.y - 3)
+  }))
+
   it('walks to the lip for a deep floor and can still place from below grade', quiet(async () => {
     const { bot, ctx, st, c } = bank()
     assert.equal(castle.repairApproach(bot, ctx, st, c, 1000), true)
