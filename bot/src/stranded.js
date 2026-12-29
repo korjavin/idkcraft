@@ -282,6 +282,12 @@ function drive(bot, ctx, st, p, now) {
     return
   }
   const side = bestSide(bot, p, st.forced ? REACH : 1)
+  // A forced route retry on a fleet roof can fire after seconds, long
+  // before the last-resort pillar escape. Yield to another route instead.
+  if (st.forced && ctx.castle?.fleetProject && side && !side.safe) {
+    finish(bot, ctx, 'unsafe-drop', now)
+    return
+  }
   if (st.mode === 'drop' && (!side || !side.safe)) { enter(bot, ctx, st, 'fall', now) }
   if (!side) return // walled in at feet level: nothing to step onto; the mode budget ends it
   // Walk only once facing the chosen side (the v2 turn is an async bridge call).
