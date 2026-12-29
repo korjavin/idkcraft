@@ -1533,6 +1533,13 @@ function fleetPrepChoice(bot, ctx, st, list, now, measure = readUntimed) {
   const threat = ctx.fleetCreeper?.until > now && ctx.fleetCreeper
   const exposed = c => threat && (c.x + 0.5 - threat.x) ** 2 + (c.z + 0.5 - threat.z) ** 2 <= threat.radius ** 2
   const priority = c => {
+    // A failed roof walk from a lower deck must yield to fresh work.
+    // Keep the column eligible when alternatives run out or the worker climbs.
+    if (st.blueprintVersion === 200006 && c.prep === 'obstruction' && pos &&
+        c.y + 0.5 > pos.y + 1.6 + flat.REACH_DIG) {
+      const hold = st.blocked?.[bkey(st, c.idx)]
+      if (hold?.why === 'unreachable' && hold.tries >= 2) return 2
+    }
     if (c.reclaim || c.prep === 'log' || c.prep === 'cut') {
       const hold = st.blocked?.[bkey(st, c.idx)]
       // A passing worker may have only this stance to finish a retired column.
