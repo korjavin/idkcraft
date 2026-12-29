@@ -180,3 +180,17 @@ test('under the stock-ahead window gather never targets a tree past the cap of t
   assert.strictEqual(w.ctx.stepStatus, 'done')
   assert.strictEqual(w.ctx.gather.pos, null)
 })
+
+test('flat scout hands the same fleet prep project back before another ring trip', () => {
+  const { applyCommit, commitFinished } = require('../src/task')
+  for (const same of [true, false]) {
+    const { bot, ctx } = state()
+    Object.assign(ctx.castle, { fleetProject: true, phase: 'prep' })
+    ctx.goal.kind = 'castle'
+    const bound = { project: same ? ctx.castle : {}, releaseUntil: Date.now() + 240_000 }
+    ctx.fleetPrepBound = bound
+    applyCommit(bot, ctx, 'castle', 'scout', 'explore', Date.now(), { scout: SCOUT_RADIUS })
+    commitFinished(bot, ctx, 'done')
+    assert.strictEqual(ctx.fleetPrepBound, same ? null : bound)
+  }
+})
