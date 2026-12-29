@@ -5941,8 +5941,10 @@ function placeCell(bot, ctx, st, c, item, now, independent = null, choice = {}) 
   // the body — inside the tower that is the wall, and Baritone's #goto x z
   // ends on its top (y+14): far() struck every stair 'unreachable'.
   const stand = !ent && c.kind === 'stairs' ? stairStance(bot, c) : galleryStance(bot, st, c)
-  // Upkeep fill in reach with a face: place from the stand, no fresh goal.
-  if (upkeepKind(st, c) && ctx.castleGoalIdx !== c.idx && reachable(bot, c) && build.findRef(bot, p)) {
+  // A fresh GoalPlaceBlock can send a worker off the gallery even
+  // when the recessed wall stone is already in reach (idkcraft-l6cc).
+  if (ctx.castleGoalIdx !== c.idx && reachable(bot, c) &&
+      (upkeepKind(st, c) || (!independent && galleryStance(bot, st, c, true))) && build.findRef(bot, p)) {
     ctx.castleGoalIdx = c.idx
     try { bot.pathfinder.setGoal(null) } catch (_) { /* place anyway */ }
   }
