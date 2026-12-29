@@ -498,6 +498,18 @@ describe('canal lining placement', () => {
     return { bot, st, ctx, c, cells }
   }
 
+  it('keeps walking to an open canal gap when another gap becomes closer', quiet(async () => {
+    const { bot, ctx, st, c, cells } = bank()
+    bot.entity.position = new Vec3(100, 64, 210)
+    const other = { ...c, x: 105, idx: c.idx + 1 }
+    cells.set(key(other.x, other.y, other.z), 'air')
+    assert.ok(castle.repairApproach(bot, ctx, st, c, 1000))
+    const choose = () => castle.nextFill(st, [other, c], 2000, bot, ctx)
+    assert.equal(choose(), c)
+    cells.set(key(c.x, c.y, c.z), 'stone')
+    assert.equal(choose(), other)
+  }))
+
   it('a stranded canal approach holds just that landing and tries the next gap immediately', quiet(async () => {
     const { bot, ctx, st, c } = bank()
     castle.repairApproach(bot, ctx, st, c, 1000)

@@ -3721,6 +3721,18 @@ function nextFill(st, list, now, bot = null, ctx = null) {
       const here = reachFirst(bot, ctx, ordinary, true)
       if (here) return here
     }
+    // work() records castleUpkeep only after arrival. Keep the actual walk
+    // pinned en route, including the tick that must handle a failed path.
+    const goal = bot.pathfinder?.goal
+    const walk = goal && goal === ctx?.castleGoal && repairWalks.get(goal)
+    if (walk && walk.project === st && walk.gen === stepGen(ctx)) {
+      const current = ready.find(c => c.idx === walk.idx)
+      if (current) {
+        const feet = bodyPos(bot)
+        const local = ready.filter(c => reachable(bot, c, feet) && liningReach(bot, c, feet))
+        return reachFirst(bot, ctx, local, true) || local[0] || current
+      }
+    }
     open = ready.length ? ready : ordinary
   }
   if (!open.length) return null
