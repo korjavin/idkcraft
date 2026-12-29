@@ -528,3 +528,12 @@ test('etg4: masonry backoff cannot chain short descents away from the build', t 
   assert.equal(tidy.tidyFeasible({ time: 'day' }, bot, ctx), false)
   assert.equal(ctx.litter[0], e)
 })
+
+test('zj3s: temporary blocks sealing the Gothic moat become permanent lining', () => {
+  const ctx = { castle: { site: { x: 143, y: 64, z: -13 }, rot: 1, blueprintVersion: 200006, fleetProject: 23, phase: 'body' } }
+  const protectedAt = (x, y, z) => litter.planned(ctx, new Vec3(x, y, z), 'cobblestone', 'pillar_up')
+  assert.equal(protectedAt(210, 57, 24), true)
+  assert.equal(protectedAt(208, 60, 19), true)
+  assert.equal(protectedAt(210, 56, 24), false)
+  assert.equal(protectedAt(207, 60, 19), false)
+})

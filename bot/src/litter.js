@@ -47,6 +47,14 @@ function planned(ctx, pos, name, reason) {
       if (reason === 'pillar_up' && c.fleetProject && !castle.isLighthouse(c.blueprintVersion) &&
           pos.y < c.site.y && pos.y >= c.site.y - 2 &&
           castle.inFootprint(c, { ...pos, y: c.site.y })) return true
+      // A scaffold sealing a moat face is now part of the bank or floor.
+      if (c.fleetProject && !castle.isLighthouse(c.blueprintVersion) && castle.groundCell(c, pos)) {
+        const { at } = castle.absPlan(c.site, c.rot, c.blueprintVersion)
+        const { x, y, z } = pos
+        const dig = (a, b, d) => at.get(`${a},${b},${d}`)?.kind === 'dig'
+        if (dig(x, y + 1, z) || dig(x + 1, y, z) || dig(x - 1, y, z) ||
+            dig(x, y, z + 1) || dig(x, y, z - 1)) return true
+      }
       if (!castle.inFootprint(c, pos)) return false
       if (!towerAccess || !castle.isLighthouse(c.blueprintVersion)) return true
       const k = key(pos)
