@@ -1699,21 +1699,25 @@ async function withdrawEdible(bot, ctx, count, at = null, valid = null, wants = 
       const wanted = (n) => typeof wants === 'function' && wants(n)
       // good food, then wheat (bread), then whatever else wants allows (rotten flesh)
       const first = find((n) => edible.has(n)) || find((n) => n === 'wheat' && wanted(n)) || find(wanted)
-      // dry (h0lo.26): a verified read with nothing any diet could eat or bake (food, wheat, last-resort flesh)
-      if (!first) return { got: 0, name: null, ...(window.inventoryStart === 54 ? { double: true } : {}), dry: !find((n) => edible.has(n) || n === 'wheat' || n === require('../reflexes').LAST_RESORT) }
       // A bridge withdrawal requires a free slot even for one meal. Bank
-      // one surplus mining stack in this stocked chest before drawing food.
+      // one surplus mining stack for food or a blocked bread craft.
+      const recovery = ctx?.foodRecovery
+      const bake = !first && recovery?.bread?.item === 'bread' && !recovery.breadBanked &&
+        bot.inventory.items().some(s => s.name === 'wheat' && s.count >= 3)
       if (valid && valid() && ctx.step === 'foodRecovery' && process.env.BOT_BODY === 'baritone' &&
-          edible.has(first.name) && count > 0 && bot.inventory.emptySlotCount?.() === 0 &&
+          (edible.has(first?.name) || first?.name === 'wheat' || bake) && count > 0 && bot.inventory.emptySlotCount?.() === 0 &&
           [27, 54].includes(window.inventoryStart) && stacks.length < window.inventoryStart &&
           !ctx.gearFinished?.cobblestone && Array.isArray(window.slots)) {
         const stone = window.slots.slice(window.inventoryStart, window.inventoryEnd)
           .filter(s => s?.name === 'cobblestone')
         if (stone.length >= 3 && stone.every(s => !s.nbt) && stone.slice(1).reduce((n, s) => n + s.count, 0) >= 128) {
           const moved = await capacityDeposit(bot, window, stone[0].type, stone[0].count, true)
+          if (moved && bake && valid() && ctx.foodRecovery === recovery) recovery.breadBanked = true
           if (moved) console.log(`food recovery bank cobblestone=${moved}`)
         }
       }
+      // dry (h0lo.26): a verified read with nothing any diet could eat or bake (food, wheat, last-resort flesh)
+      if (!first) return { got: 0, name: null, ...(window.inventoryStart === 54 ? { double: true } : {}), dry: !find((n) => edible.has(n) || n === 'wheat' || n === require('../reflexes').LAST_RESORT) }
       let want = first.name === 'wheat' ? Math.max(3, count * 3) : count // 3 wheat per bread
       let got = 0
       for (const s of stacks) {

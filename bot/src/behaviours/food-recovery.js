@@ -588,6 +588,19 @@ function run(bot, ctx) {
       }
       return
     }
+    // Retry once after a confirmed deposit and a fresh pack read.
+    if (r.breadBanked && !r.breadRetried && bot.inventory.emptySlotCount?.() > 0 && noMeal(bot, ctx)) {
+      r.breadRetried = true
+      const retryAt = ctx.foodBreadRetryAt
+      ctx.foodBreadRetryAt = 0
+      if (breadReady(bot, ctx)) {
+        r.phase = 'bread'
+        r.bread = null
+        ctx.lastGoalKey = ''
+        return
+      }
+      ctx.foodBreadRetryAt = retryAt
+    }
     // Drawn food counts once eaten (bot.food > startFood ends the run above):
     // wait for the eat reflex, bounded, instead of "acquired" with food uneaten.
     // Prefer real food until the emergency chest search times out
