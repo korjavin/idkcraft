@@ -234,3 +234,20 @@ test('shelved residence repairs the flush slab and upstairs landing again after 
   await tick()
   assert.equal(blocks.get(holes[0]), 'white_carpet')
 })
+
+test('full pack defers surplus wool until there is room for the carpets', t => {
+  const { bot, ctx } = setup(t, { white_wool: 5 })
+  bot.inventory.emptySlotCount = () => 0
+  const now = Date.now()
+  assert.equal(ready(bot, ctx, { beds: 'one' }, now), false)
+  bot.inventory.emptySlotCount = () => 1
+  assert.equal(ready(bot, ctx, { beds: 'one' }, now + 31000), true)
+})
+
+test('full pack can still lay carried carpets or consume the last two wool', t => {
+  for (const stock of [{ white_carpet: 1 }, { white_wool: 2 }]) {
+    const { bot, ctx } = setup(t, stock)
+    bot.inventory.emptySlotCount = () => 0
+    assert.equal(ready(bot, ctx, facts, Date.now()), true)
+  }
+})

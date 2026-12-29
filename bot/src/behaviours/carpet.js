@@ -113,8 +113,13 @@ function material(counts, beds) {
 }
 
 function source(bot, ctx, job) {
-  const pack = stock(bot.inventory.items())
+  const items = bot.inventory.items()
+  const pack = stock(items)
   const carried = material(pack, job.beds)
+  // Guarded carpet crafting cannot bank or discard items. A full pack
+  // needs the first matching stack to empty when two wool are consumed.
+  if (carried?.endsWith('_wool') && bot.inventory.emptySlotCount?.() === 0 &&
+      items.find(i => i.name === carried).count > 2) return null
   if (carried) return { name: carried }
   if (!(bot.inventory.emptySlotCount?.() > 0)) return null
   const reads = new Map()
