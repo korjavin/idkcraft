@@ -168,6 +168,7 @@ test('only manual grounds passes whisper the online owner and unchanged retries 
 test('automatic scaffold sweep gets the crew before optional flock work', async t => {
   const { ctx, bot } = setup()
   Object.assign(ctx.castle, { fleetProject: 23, blueprintVersion: 200006 })
+  t.mock.method(goal.MENU.gocastle, 'feasible', () => true)
   t.mock.method(castle, 'menuFact', () => {
     ctx.castleWord = { word: 'clear', scaffoldSweep: true }
     return 'clear'
