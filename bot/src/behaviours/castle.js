@@ -1835,19 +1835,22 @@ function fleetPrepChoice(bot, ctx, st, list, now, measure = readUntimed) {
     (offer?.funded || independent?.funded || !fetchHeld(ctx, demand, now))
   // Without a valid root the picker cannot see any demand, so a repair needs none.
   const departure = waiting && !job && (bedDeparture || demandedDeparture || supportDeparture?.repair) ? supportDeparture : null
-  // A dependent peer can keep a stair reserved for the whole moat dig.
-  // Borrow only the normal body picker’s moat work, keeping prep and its
-  // cleanup journal live so descent/cleanup wins again on the next read.
+  // Keep the cleanup journal live. While an unreachable stair backs off,
+  // use stocked planks outside reserved columns. A dependent peer still
+  // allows only the usual moat work when descent is unavailable.
   if (waiting && !offer && !departure && !relocate && !independent.cell && !access.error && !policy?.error &&
-      bot.supportsGuardedDig && pos?.y <= st.site.y && cleanupWaiting(bot, ctx, st, job)) {
-    // Independent structure selection already ruled out the unfinished
-    // walls. Filter before nearest() so those cells cannot mask moat work.
-    const missing = missingColumn(bot, st, now)
-    const protectedColumns = new Set([...reserved].map(k => k.replace(/,-?\d+,/, ',')))
-    const unavailable = c => c.kind !== 'dig' || c.y > pos.y || protectedColumns.has(`${c.x},${c.z}`) ||
-      policy?.columns.has(`${c.x},${c.z}`) || missing(c)
-    const body = peekPlan(bot, { ...st, phase: 'body' }, now, ctx, measure, unavailable)
-    if (body.cell?.kind === 'dig') return { cell: body.cell, job, cells: body.cells }
+      bot.supportsGuardedDig && pos?.y <= st.site.y && job?.mode === 'clean' && !job.error) {
+    const repair = wallAccess.cooling(ctx, job, now) && !wallAccess.depends(bot, st, job) &&
+      usable(bot, 'planks', ctx) > 0
+    if (repair || cleanupWaiting(bot, ctx, st, job)) {
+      const missing = missingColumn(bot, st, now)
+      const protectedColumns = new Set([...reserved].map(k => k.replace(/,-?\d+,/, ',')))
+      const unavailable = c => (repair ? c.kind !== 'planks' || nameAt(bot, c) !== 'air' : c.kind !== 'dig' || c.y > pos.y) ||
+        protectedColumns.has(`${c.x},${c.z}`) ||
+        policy?.columns.has(`${c.x},${c.z}`) || missing(c)
+      const body = peekPlan(bot, { ...st, phase: 'body' }, now, ctx, measure, unavailable)
+      if (body.cell?.kind === (repair ? 'planks' : 'dig')) return { cell: body.cell, job, cells: body.cells }
+    }
   }
   return { cell: null, waiting, reason, independent, job, offer, hooks, departure, bedDeparture, relocate: departure ? null : relocate, access, policy, cells: list }
 }
