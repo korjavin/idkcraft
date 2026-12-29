@@ -3621,7 +3621,7 @@ function standFill(bot, st, p) {
 // Only add one skin of blocks, never backfill a cavern behind the wall.
 const liningFaces = [[0, -1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]]
 function addMoatLining(bot, st, list, d, sillKey) {
-  if (st.phase !== 'complete' || blueprint.isLighthouse(st.blueprintVersion)) return
+  if (blueprint.isLighthouse(st.blueprintVersion)) return
   const { site } = st
   const { cells, at } = blueprint.absPlan(site, st.rot, st.blueprintVersion)
   const existing = new Map(list.map(c => [c.idx, c]))
@@ -3930,8 +3930,16 @@ function maintenanceProgress(ctx, st, now, c) {
 // Keep automatic lining out of the ordinary floor demand. A sealed or
 // unfunded cavity must never request terrain mining or a walk back home.
 const moatVisits = new WeakMap()
+// A few inaccessible facade cells can outlast the entire excavation.
+// Let one worker line the open canal while the others finish the structure.
+function moatFinisher(bot, st) {
+  if (st.phase !== 'body' || !st.fleetProject || st.blueprintVersion !== 200006 ||
+      !st.progress?.total || st.progress.total - st.progress.done > BATCH) return false
+  const crew = fleetCastle.roster()
+  return crew.length > 1 && crew[crew.length - 1] === bot.username
+}
 function moatEligible(bot, ctx, st) {
-  return st.phase === 'complete' && !st.parked && !blueprint.isLighthouse(st.blueprintVersion) &&
+  return (st.phase === 'complete' || moatFinisher(bot, st)) && !st.parked && !blueprint.isLighthouse(st.blueprintVersion) &&
     bot.time?.timeOfDay < 12000 && ctx.castle === st && !ctx.castleCarry && !ctx.castlePickup &&
     require('./packroom').ordinaryStorageWork(ctx) && nearSite(bot, st) && siteLoaded(bot, st)
 }
@@ -3941,25 +3949,37 @@ function moatStock(bot, ctx, now) {
   const stock = [...(ctx.chests || []), ...(ctx.peerChests || [])]
   const dirt = SHELTER_RESERVE - dirtOnHand(bot)
   const stone = reserveOf('stone') - held(bot, 'stone')
-  const enough = k => stock.find(b => supply.chestKeyOf(b) === k &&
-    (b.contents?.dirt > dirt || b.contents?.cobblestone > stone))
-  const found = supply.nearest(bot, ctx, n => n === 'dirt' || n === 'cobblestone', 32, (p, k) =>
-    !enough(k) || !['chest', 'trapped_chest', 'barrel'].includes(nameAt(bot, p)))
+  const available = k => {
+    const items = stock.find(b => supply.chestKeyOf(b) === k)?.contents || {}
+    return Object.keys(items).find(n => ITEM.stone(n) && items[n] > Math.max(0, stone)) ||
+      (items.dirt > Math.max(0, dirt) && 'dirt')
+  }
+  const found = supply.nearest(bot, ctx, n => n === 'dirt' || ITEM.stone(n), 32, (p, k) =>
+    !available(k) || !['chest', 'trapped_chest', 'barrel'].includes(nameAt(bot, p)))
   if (!found) return {}
-  const soil = enough(found.k).contents.dirt > dirt
-  return { at: found.c, until: now + 15000, name: soil ? 'dirt' : 'cobblestone', reserve: soil ? dirt : stone }
+  const name = available(found.k)
+  return { at: found.c, until: now + 15000, name, reserve: name === 'dirt' ? dirt : stone }
 }
 
 function moatChoice(bot, ctx, st, cell, now) {
   const ms = tidyMs()
-  if (!ms || !moatEligible(bot, ctx, st) || (cell && cell.kind !== 'torch' && !shortOf(bot, ctx, cell)) ||
+  if (!ms || !moatEligible(bot, ctx, st) || (st.phase === 'complete' && cell && cell.kind !== 'torch' && !shortOf(bot, ctx, cell)) ||
       (ctx.step === 'castlefetch' && !isFinished(ctx.stepStatus))) return null
   let visit = moatVisits.get(st)
   if (!visit || now >= visit.retry) {
     const { d } = blueprint.siteDimensions(st.rot, st.blueprintVersion)
     const s = sillOf(st)
     visit = { list: [], until: now + 90000, retry: now + Math.max(ms, 120000) }
+    if (st.phase === 'body' && blueprint.absPlan(st.site, st.rot, st.blueprintVersion).cells
+      .some(c => c.kind === 'dig' && !done(bot, c))) {
+      moatVisits.set(st, { list: [], until: now, retry: now + FULL_RESCAN_MS })
+      return null
+    }
     addMoatLining(bot, st, visit.list, d, [s.x, s.y, s.z].join())
+    if (visit.list.length >= BATCH) {
+      visit.retry = now + 120000
+      console.log(`castle moat lining gaps=${visit.list.length} floor=${visit.list.filter(c => c.lining === 'floor').length}`)
+    }
     moatVisits.set(st, visit)
   }
   if (now >= visit.until) return null
@@ -8180,7 +8200,7 @@ function work(bot, ctx, st, c, now, status) {
   if (st.fleetProject && st.phase === 'complete' && blueprint.isLighthouse(st.blueprintVersion) &&
       upkeepKind(st, c) === 'litter' && c.y >= st.site.y + 2 && fleetCastle.memberIndex(bot) !== 0 &&
       (aboveTowerFloor(st, c) || !inReach(bot, c))) return
-  if ((st.fleetProject || c.crown) && st.phase === 'complete' && repairApproach(bot, ctx, st, c, now)) return
+  if ((st.fleetProject || c.crown) && (st.phase === 'complete' || c.moatUntil) && repairApproach(bot, ctx, st, c, now)) return
   if (upkeepDone(bot, ctx, st, now, c)) return
   if (upkeepKind(st, c)) ctx.castleUpkeep = c
   if (c && !c.prep && Number.isInteger(c.idx) && c.idx < LITTER_BOX_BASE) (ctx.castleTouched || (ctx.castleTouched = new Set())).add(c.idx)
