@@ -609,9 +609,25 @@ function run(bot, ctx) {
       }
       r.phase = ripeCrop(bot, ctx) ? 'harvest' : 'hunt'; ctx.lastGoalKey = ''; return
     }
-    const { wants, drawWants, chestAllowed, chestSeen, freshStock, skippedDanger } = chestState(ctx, r.chest.want, bot)
+    const { wants, drawWants, chestAllowed, chestSeen, freshStock, skippedDanger, stocked } = chestState(ctx, r.chest.want, bot)
     Object.assign(r.chest, { wants, drawWants, chestAllowed, chestSeen, freshStock, skippedDanger })
     ctx.foodRecoveryChestSeen = chestSeen
+    // A long chest tour can load a field that was invisible at the start.
+    // Probe once per new miss and keep confirmed food and openable chests first.
+    if (!r.harvest && chestSeen.length >= 3 && r.cropProbe !== chestSeen.length) {
+      r.cropProbe = chestSeen.length
+      const next = bring.pickChest(bot, ctx, r.chest)?.pos
+      if (next && !directChest(bot, next) && !stocked(next) && ripeCrop(bot, ctx)) {
+        if (ctx.foodChestGoal && ctx.foodChestGoal === bot.pathfinder?.goal) bot.pathfinder.setGoal(null)
+        ctx.foodChestGoal = null
+        r.chest.foodChestTarget = null
+        r.cropFirst = true
+        r.phase = 'harvest'
+        ctx.lastGoalKey = ''
+        source('chest', 'field', ` seen=${chestSeen.length}`)
+        return
+      }
+    }
     // A full bridge pack refuses even a one-item withdrawal. Two singletons
     // leave room for both the 2x2 result and a meal, without a drop or deposit.
     if (r.chest.phase === 'chestfetch' && !r.roomTried && bot.health < 6 && process.env.BOT_BODY === 'baritone' &&
