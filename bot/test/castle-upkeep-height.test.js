@@ -524,6 +524,25 @@ describe('canal lining placement', () => {
     assert.notDeepEqual(bot.pathfinder.goal, first)
   }))
 
+  it('defers a canal landing inside the flee radius without a strike', quiet(async () => {
+    const { bot, ctx, st, c } = bank()
+    ctx.fleetCreeper = { x: c.x, z: c.z + 7, radius: 9, until: 31000 }
+    assert.ok(castle.repairApproach(bot, ctx, st, c, 1000))
+    assert.ok(!bot.pathfinder.goal)
+    assert.deepEqual(Object.values(st.blocked), [{ tries: 0, until: 31000, why: 'creeper' }])
+    assert.ok(castle.repairApproach(bot, ctx, st, c, 31001))
+    assert.ok(bot.pathfinder.goal)
+  }))
+
+  it('prefers the open canal bed over climbing back to the bank for a wall', quiet(async () => {
+    const { bot, ctx, st, c, cells } = bank()
+    c.lining = 'wall'
+    for (let y = c.y - 3; y < SITE.y; y++) cells.set(key(c.x + 1, y, c.z), 'air')
+    bot.entity.position = new Vec3(c.x + 40, c.y - 3, c.z)
+    assert.ok(castle.repairApproach(bot, ctx, st, c, 1000))
+    assert.equal(bot.pathfinder.goal.y, c.y - 3)
+  }))
+
   it('approaches a middle wall hole from the canal bed three blocks below', quiet(async () => {
     const { bot, ctx, st, c, cells } = bank()
     c.lining = 'wall'
