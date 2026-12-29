@@ -348,3 +348,15 @@ test('6tni: Y74 suspended prep ledge permits a bounded east drop after repeated 
   assert.equal(calls.forward, true)
   assert.equal(calls.dig, 0)
 })
+
+test('forced fleet return backs off before walking off a roof with a 25-block drop', async () => {
+  const { bot, calls } = mkBot((x, y, z) => y < 64 || (y === 88 && Math.abs(x) <= 2 && Math.abs(z) <= 2) ? 'stone' : 'air',
+    { x: 0.5, y: 89, z: 0.5 })
+  const ctx = { step: 'gohome', castle: { fleetProject: 23 } }
+  assert.ok(stranded.force(bot, ctx, 65, 0))
+  stranded.tick(bot, ctx, 1)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.strictEqual(calls.forward, false)
+  assert.strictEqual(ctx.stranded, null)
+  assert.strictEqual(stranded.force(bot, ctx, 65, 2), false)
+})
