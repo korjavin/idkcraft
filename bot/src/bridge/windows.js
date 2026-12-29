@@ -144,9 +144,9 @@ function installWindows(bot) {
         }
       }
       // Bridge items carry no components, so a same-type stack that differs
-      // in them swaps instead of merging: an unchanged cursor would lap forever.
+      // in them can swap forever. A real merge strictly reduces the cursor.
       const now = window.selectedItem
-      if (now && now.type === sel.type && now.count === sel.count) {
+      if (now && (now.type !== sel.type || now.count >= sel.count)) {
         throw new Error('putSelectedItemRange: cursor did not move')
       }
     }
