@@ -1813,6 +1813,18 @@ function fleetPrepChoice(bot, ctx, st, list, now, measure = readUntimed) {
     (offer?.funded || independent?.funded || !fetchHeld(ctx, demand, now))
   // Without a valid root the picker cannot see any demand, so a repair needs none.
   const departure = waiting && !job && (bedDeparture || demandedDeparture || supportDeparture?.repair) ? supportDeparture : null
+  // A dependent peer can keep a stair reserved for the whole moat dig.
+  // Borrow only the normal body picker’s moat work, keeping prep and its
+  // cleanup journal live so descent/cleanup wins again on the next read.
+  if (waiting && !offer && !departure && !relocate && !independent.cell && !access.error && !policy?.error &&
+      bot.supportsGuardedDig && pos?.y <= st.site.y && cleanupWaiting(bot, ctx, st, job)) {
+    const body = peekPlan(bot, { ...st, phase: 'body' }, now, ctx, measure, missingColumn(bot, st, now))
+    const c = body.cell
+    if (c?.kind === 'dig' && pos.y >= c.y && !policy?.columns.has(`${c.x},${c.z}`) &&
+        ![...reserved].some(k => k.startsWith(c.x + ',') && k.endsWith(',' + c.z))) {
+      return { cell: c, job, cells: body.cells }
+    }
+  }
   return { cell: null, waiting, reason, independent, job, offer, hooks, departure, bedDeparture, relocate: departure ? null : relocate, access, policy, cells: list }
 }
 
@@ -8493,7 +8505,7 @@ function castle(bot, ctx, _target, _state, measure = readUntimed) {
         const n = (p) => list.filter((o) => o.prep === p).length
         try { bot.chat(blueprint.say(st.blueprintVersion, `preparing the castle site: ${n('log')} logs to chop, ${n('cut')} blocks to cut, ${n('fill')} holes to fill`)) } catch (_) { /* chat best-effort */ }
       }
-      if (choice) prepWorkNote(ctx, c, now)
+      if (choice && c.prep) prepWorkNote(ctx, c, now)
       work(bot, ctx, st, c, now, 'preparing the site')
       return
     }
