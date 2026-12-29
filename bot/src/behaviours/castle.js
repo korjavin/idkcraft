@@ -5238,6 +5238,16 @@ function sidestepStances(bot, c, bp) {
 // Self-occupancy (flat SELF_OCC_LIMIT): standing in our own target steps
 // aside; a body that cannot get out blocks the cell instead of orbiting,
 // as 'self-stance' (vmzq.53: it logged as a player 'occupied').
+// A Baritone bridge to the next cut or its drops can refill the moat.
+// Apply before setGoal sends settings, then keep the guard on refresh.
+function setCastleWalk(bot, ctx, moat) {
+  if (moat && ctx.castle?.fleetProject && process.env.BOT_BODY === 'baritone') {
+    ctx.castleGoal.moatWalk = true
+    body.claimBody(bot, ctx, ctx.body?.owner || 'work', { moatWalk: true })
+  }
+  bot.pathfinder.setGoal(ctx.castleGoal)
+}
+
 function sidestep(bot, ctx, st, c, now, why = 'self-stance') {
   const so = ctx.castleSelfOcc && ctx.castleSelfOcc.idx === c.idx ? ctx.castleSelfOcc : { idx: c.idx, n: 0 }
   so.n++
@@ -5262,7 +5272,7 @@ function sidestep(bot, ctx, st, c, now, why = 'self-stance') {
       const s = SIDESTEPS[so.n % SIDESTEPS.length]
       const t = ok.length ? ok[(so.n - 1) % ok.length] : { x: Math.floor(bp.x) + s[0], y: Math.floor(bp.y), z: Math.floor(bp.z) + s[1] }
       ctx.castleGoal = new goals.GoalBlock(t.x, t.y, t.z)
-      bot.pathfinder.setGoal(ctx.castleGoal)
+      setCastleWalk(bot, ctx, c.kind === 'dig')
     }
   } catch (_) { /* retry next tick */ }
 }
@@ -5749,7 +5759,7 @@ function approach(bot, ctx, c, make) {
   try {
     ctx.castleGoal = make()
     if (ctx.castle?.phase === 'complete' && fenceDecor(c)) ctx.castleGoal.repairGen = stepGen(ctx)
-    bot.pathfinder.setGoal(ctx.castleGoal)
+    setCastleWalk(bot, ctx, c.kind === 'dig')
   } catch (_) { /* retry next tick */ }
   return true
 }
@@ -6686,7 +6696,7 @@ function pickup(bot, ctx) {
     try {
       ctx.castleGoal = new goals.GoalNear(p.x, p.y, p.z, 1)
       ctx.castleGoalIdx = -1
-      bot.pathfinder.setGoal(ctx.castleGoal)
+      setCastleWalk(bot, ctx, p.y < ctx.castle.site.y)
     } catch (_) { ctx.castlePickup = null; return false }
     return true
   }
