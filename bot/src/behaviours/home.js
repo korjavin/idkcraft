@@ -2048,11 +2048,13 @@ function stay(bot, ctx, target, state) {
   }
   if (st.phase === 'close') {
     const door = doorBlock(bot, home)
+    // Already outside at dawn. A failed gate click must not suppress
+    // combat or pin the whole fleet in stay through daylight.
+    ctx.inShelter = false
     if (!door) { failNoDoor(ctx, st, 'stay-close'); return }
     if (!doorOpen(door)) {
       st.phase = 'done'
       stepDone(ctx)
-      ctx.inShelter = false
       // Compose before snapshotting: the line reads the opening, then the
       // report becomes the next opening (haul spans dawn to dawn).
       let line = ''
@@ -2067,7 +2069,12 @@ function stay(bot, ctx, target, state) {
       try { if (line) bot.chat(line) } catch (_) { /* chat best-effort */ }
       return
     }
-    tryToggle(bot, ctx, st, door)
+    if ((st.closeTicks = (st.closeTicks || 0) + 1) > OPEN_TICKS) {
+      st.phase = 'failed'
+      stepFailed(ctx, 'door-stuck')
+      return
+    }
+    if (prepareGohomeDoor(bot, ctx)) tryToggle(bot, ctx, st, door)
   }
 
 }

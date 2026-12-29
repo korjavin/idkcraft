@@ -830,6 +830,18 @@ describe('neuc.65.7 night-entry fight hold (door legs stamp, drags walk back)', 
 describe('rw4.14 dawn report (night tally)', () => {
   const { createLifecycle } = require('../src/index')
 
+  it('releases the exposed worker when a dawn gate never closes', () => {
+    const bot = mockBot({ at: { ...OUTSIDE }, timeOfDay: 1000, doorOpen: true })
+    bot.activateBlock = () => {}
+    const ctx = { home: ctxHome(), step: 'stay', stepStatus: 'running', stay: { phase: 'close' }, inShelter: true }
+    home.stay(bot, ctx)
+    assert.equal(ctx.inShelter, false)
+    assert.equal(ctx.stay.phase, 'close')
+    for (let i = 0; i < 10; i++) home.stay(bot, ctx)
+    assert.equal(ctx.stay.phase, 'failed')
+    assert.equal(require('../src/step').failReason(ctx.stepStatus), 'door-stuck')
+  })
+
   function stayDone(at, setupCtx, atNight) {
     // Drive stay to the close-done chat: hold at dusk, exit at day.
     const bot = mockBot({ at, timeOfDay: 12500, doorOpen: false })
