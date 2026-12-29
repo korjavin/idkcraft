@@ -7977,6 +7977,7 @@ function repairStand(bot, st, c, bp, ctx, now) {
   const exterior = p => p.x < st.site.x || p.z < st.site.z || p.x >= st.site.x + w || p.z >= st.site.z + d
   const outside = fence && exterior(bp)
   const towerLitter = c.sweepName && bot.world?.raycast && blueprint.isLighthouse(st.blueprintVersion)
+  const canal = c.lining === 'wall' && blueprint.absPlan(st.site, st.rot, st.blueprintVersion).at
   const support = c.lining && build.findRef(bot, new Vec3(c.x, c.y, c.z))
   let best = null, cost = Infinity
   for (let dx = -radius; dx <= radius; dx++) for (let dz = -radius; dz <= radius; dz++) {
@@ -7997,7 +7998,10 @@ function repairStand(bot, st, c, bp, ctx, now) {
       // centre. GoalBlock can finish anywhere on the requested tile.
       if (c.lining && p.equals(bp.floored())) continue
       if (c.lining ? !liningReach(bot, c, feet, support) : !reachable(bot, c, feet)) continue
-      const score = dist + (exterior(p) !== outside ? 8 : 0) +
+      // Under bridges a closer two-block cavity behind the wall can be sealed.
+      // Prefer the excavated canal or bank while retaining other fallbacks.
+      const pocket = canal && bp.y >= st.site.y && p.y < st.site.y && canal.get(`${p.x},${p.y},${p.z}`)?.kind !== 'dig'
+      const score = dist + (pocket ? 16 : 0) + (exterior(p) !== outside ? 8 : 0) +
         (c.lining ? dx * dx + dz * dz + (p.y !== Math.min(st.site.y, Math.floor(bp.y)) ? 8 : 0) : 0)
       if (score >= cost || heldLanding(ctx, st, p, now) || !repairLanding(bot, p)) continue
       if (fence && !stoneStance.seesTop(bot, feet, c)) continue
