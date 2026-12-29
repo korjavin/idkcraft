@@ -1836,20 +1836,21 @@ function fleetPrepChoice(bot, ctx, st, list, now, measure = readUntimed) {
   // Without a valid root the picker cannot see any demand, so a repair needs none.
   const departure = waiting && !job && (bedDeparture || demandedDeparture || supportDeparture?.repair) ? supportDeparture : null
   // Keep the cleanup journal live. While an unreachable stair backs off,
-  // use stocked planks outside reserved columns. A dependent peer still
-  // allows only the usual moat work when descent is unavailable.
+  // or a peer needs it, work outside reserved columns from grade.
   if (waiting && !offer && !departure && !relocate && !independent.cell && !access.error && !policy?.error &&
       bot.supportsGuardedDig && pos?.y <= st.site.y && job?.mode === 'clean' && !job.error) {
-    const repair = wallAccess.cooling(ctx, job, now) && !wallAccess.depends(bot, st, job) &&
+    const held = cleanupWaiting(bot, ctx, st, job)
+    const repair = (held || (wallAccess.cooling(ctx, job, now) && !wallAccess.depends(bot, st, job))) &&
       usable(bot, 'planks', ctx) > 0
-    if (repair || cleanupWaiting(bot, ctx, st, job)) {
+    if (repair || held) {
       const missing = missingColumn(bot, st, now)
       const protectedColumns = new Set([...reserved].map(k => k.replace(/,-?\d+,/, ',')))
-      const unavailable = c => (repair ? c.kind !== 'planks' || nameAt(bot, c) !== 'air' : c.kind !== 'dig' || c.y > pos.y) ||
+      const unavailable = c => (!(repair && c.kind === 'planks' && nameAt(bot, c) === 'air') &&
+        !(held && c.kind === 'dig' && c.y <= pos.y)) ||
         protectedColumns.has(`${c.x},${c.z}`) ||
         policy?.columns.has(`${c.x},${c.z}`) || missing(c)
       const body = peekPlan(bot, { ...st, phase: 'body' }, now, ctx, measure, unavailable)
-      if (body.cell?.kind === (repair ? 'planks' : 'dig')) return { cell: body.cell, job, cells: body.cells }
+      if (body.cell && !unavailable(body.cell)) return { cell: body.cell, job, cells: body.cells }
     }
   }
   return { cell: null, waiting, reason, independent, job, offer, hooks, departure, bedDeparture, relocate: departure ? null : relocate, access, policy, cells: list }

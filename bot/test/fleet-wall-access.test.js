@@ -1063,3 +1063,19 @@ test('wall cleanup cooldown leaves independent roof repairs available', t => {
   assert.equal(st.phase, 'prep')
   assert.ok(rec.protects(bot, st, f.first.pos))
 })
+
+test('grounded cleaner can repair independent planks while a guest needs the stair', t => {
+  const f = occupiedPeerAid(t, true)
+  const { bot, ctx } = f.owner
+  const st = ctx.castle
+  f.select(f.owner)
+  bot.entity.position = f.geometry.start.offset(0.5, 0, 0.5)
+  assert.ok(access.depends(bot, st, f.job))
+  const items = bot.inventory.items()
+  bot.inventory.items = () => [...items, { name: 'oak_planks', count: 64 }]
+  const choice = castle.peek(bot, st, Date.now(), ctx)
+  assert.equal(choice.cell?.kind, 'planks', choice.reason)
+  assert.equal(choice.job.id, f.job.id)
+  assert.equal(st.phase, 'prep')
+  assert.ok(rec.protects(bot, st, f.first.pos))
+})
