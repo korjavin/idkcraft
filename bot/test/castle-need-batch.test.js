@@ -90,6 +90,13 @@ describe('castle batch capped by need', () => {
     assert.deepEqual(targets(), [])
     st.phase = 'complete'
     assert.ok(targets().length)
+    st.progress = { done: 28171, total: 28254 }
+    assert.equal(targets().length, 0)
+    member.mock.mockImplementation(() => 0)
+    assert.ok(targets().length)
+    member.mock.mockImplementation(() => 2)
+    st.progress.done = st.progress.total
+    assert.ok(targets().length)
   })
   it('dark cells past the gocastle leash are not targets', () => {
     const bot = { blockAt: (p) => ({ name: p.y === 63 ? 'stone' : 'air', boundingBox: p.y === 63 ? 'block' : 'empty', light: 0 }) }
