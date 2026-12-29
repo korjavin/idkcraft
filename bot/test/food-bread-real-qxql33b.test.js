@@ -264,3 +264,17 @@ for (const variant of ['alternate', 'flee', 'only', 'expired', 'foreign']) it('i
   assert.equal(bot.pathfinder.goal.x, ['alternate', 'flee'].includes(variant) ? alternate.x : ctx.claimedTable.x)
   assert.ok(!ctx.foodBreadRetryAt && !ctx.foodRecoveryRetryAt && !ctx.equipTableUnreachable)
 })
+
+it('bread keeps the active bench route when distances change until the bench disappears', () => {
+  const { bot, ctx } = breadWalk()
+  const first = bot.pathfinder.goal
+  const alternate = new Vec3(12, 64, 0)
+  const read = bot.blockAt
+  ctx.home = { table: alternate }
+  bot.blockAt = p => p.equals(alternate) ? { name: 'crafting_table', position: p } : read(p)
+  fr.run(bot, ctx)
+  assert.equal(bot.pathfinder.goal, first)
+  bot.blockAt = p => p.equals(alternate) ? { name: 'crafting_table', position: p } : null
+  fr.run(bot, ctx)
+  assert.equal(bot.pathfinder.goal.x, alternate.x)
+})
