@@ -230,3 +230,32 @@ test('fleet prep fetch and equip avoid cave walks but retain usable stations (vd
   assert.equal(tableStation(bot, ctx).pos.y, 52)
   assert.equal(tableStation(bot, equip).pos.y, 52)
 })
+
+test('portable bench refreshes the slot and never places a sword after failed equip', async t => {
+  const prior = process.env.BOT_BODY
+  t.after(() => { if (prior === undefined) delete process.env.BOT_BODY; else process.env.BOT_BODY = prior })
+  process.env.BOT_BODY = 'baritone'
+  const blocks = { '1,63,0': 'stone' }
+  const bot = fakeBot(blocks)
+  bot.heldItem = { name: 'stone_sword' }
+  let slot = 36
+  const slots = []
+  bot.inventory.items = () => [{ name: 'crafting_table', slot, count: 1 }]
+  bot.equip = async item => {
+    slots.push(item.slot)
+    if (slot++ === 36) throw new Error('slot changed')
+    if (item.slot === 39) bot.heldItem = item
+  }
+  let places = 0
+  bot.placeBlock = async () => {
+    places++
+    blocks['1,64,0'] = bot.heldItem.name
+  }
+  const ctx = {}
+  await assert.rejects(tableFor(bot, ctx), /table-equip/)
+  assert.equal(places, 0)
+  assert.equal(ctx.equipTableSkip.size, 0)
+  assert.equal((await tableFor(bot, ctx)).block.name, 'crafting_table')
+  assert.deepEqual(slots, [36, 37, 38, 39])
+  assert.equal(places, 1)
+})

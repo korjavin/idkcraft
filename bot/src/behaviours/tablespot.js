@@ -268,7 +268,20 @@ function tableFor(bot, ctx, { local = false, active = null, allowDig = true, ski
   const run = async () => {
     if (!canPlace()) return null
     if (digCell) await bot.dig(digCell)
-    if (typeof bot.equip === 'function') {
+    if (!canPlace()) return null
+    if (process.env.BOT_BODY === 'baritone' && typeof bot.equip === 'function') {
+      // Digging can swap hotbar slots. Re-read the pack on each attempt.
+      for (let attempt = 0; attempt < 2 && bot.heldItem?.name !== 'crafting_table'; attempt++) {
+        const item = itemsOf(bot).find(i => i?.name === 'crafting_table')
+        if (!item) break
+        try {
+          await bot.equip(item, 'hand')
+        } catch (err) {
+          if (attempt && bot.heldItem?.name !== 'crafting_table') throw err
+        }
+        if (!canPlace()) return null
+      }
+    } else if (typeof bot.equip === 'function') {
       try {
         await bot.equip(tableItem, 'hand')
       } catch (_) { /* held already or bust: placement decides */ }
@@ -278,6 +291,7 @@ function tableFor(bot, ctx, { local = false, active = null, allowDig = true, ski
       // Another builder can finish placing while we equip.
       const shared = tableStation(bot, ctx, { local: true })
       if (shared) return shared
+      if (bot.heldItem?.name !== 'crafting_table') throw new Error('table-equip')
     }
     try {
       await bot.placeBlock(ref, face)
