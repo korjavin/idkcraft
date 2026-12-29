@@ -421,6 +421,20 @@ describe('g0z.2 castle executor', () => {
     }
   })
 
+  it('issb: approaches an isolated moat block from the dry bank three columns away', async () => {
+    const { m, world, bot, ctx } = moatStance()
+    for (let dx = -3; dx <= 3; dx++) for (let dz = -3; dz <= 3; dz++) {
+      if (!dx && !dz) continue
+      for (let dy = -1; dy <= 3; dy++) world.set(m.x + dx, m.y + dy, m.z + dz, 'air')
+    }
+    world.set(m.x - 3, m.y, m.z, 'grass_block')
+    await run(bot, ctx, 4)
+    const g = bot.calls.goals[0]
+    assert.equal(g.constructor.name, 'GoalBlock')
+    assert.deepEqual([g.x, g.y, g.z], [m.x - 3, m.y + 1, m.z])
+    assert.equal(world.get(m.x, m.y, m.z), 'air')
+  })
+
   it('vmzq.53: standing on a moat dig cell, the dug row around it, steps to a standable stance and digs it', async () => {
     const { m, world, bot, ctx } = moatStance()
     await run(bot, ctx, 12)
