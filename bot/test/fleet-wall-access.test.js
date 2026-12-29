@@ -1046,3 +1046,20 @@ test('a dismantled straight stair releases its gallery landing while the lower s
   job.stages[1] = 'removing'
   assert.ok(rec.reservations(job).has(key(landing)))
 })
+
+test('wall cleanup cooldown leaves independent roof repairs available', t => {
+  const f = occupiedPeerAid(t, true)
+  const { bot, ctx } = f.owner
+  const st = ctx.castle
+  f.select(f.owner)
+  bot.entity.position = f.geometry.start.offset(0.5, 0, 0.5)
+  bot.players[f.guest.bot.username].entity.position = bot.entity.position.offset(10, 0, 0)
+  t.mock.method(access, 'cooling', () => true)
+  const items = bot.inventory.items()
+  bot.inventory.items = () => [...items, { name: 'oak_planks', count: 64 }]
+  const choice = castle.peek(bot, st, Date.now(), ctx)
+  assert.equal(choice.cell?.kind, 'planks', choice.reason)
+  assert.equal(choice.job.id, f.job.id)
+  assert.equal(st.phase, 'prep')
+  assert.ok(rec.protects(bot, st, f.first.pos))
+})
