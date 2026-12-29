@@ -1311,8 +1311,15 @@ function prepTargets(bot, ctx, st, now, refresh = false) {
   const vegetation = /^(short_grass|tall_grass|fern|large_fern|dead_bush|.+_leaves)$/
   const prior = st.remodelFrom && blueprint.isRemodel(st.remodelFrom, st.blueprintVersion) &&
     blueprint.absPlan(st.site, st.rot, st.remodelFrom).at
+  let carpetCells
   const laid = st.fleetProject && ((x, y, z, name) => {
     const p = at.get(`${x},${y},${z}`)
+    // Use the furnishing worker's exact floor and reservation rules.
+    if (st.blueprintVersion === 200006 && !p && name.endsWith('_carpet')) {
+      const { floorCells } = require('./carpet')
+      carpetCells ??= new Set(floorCells(require('../residence').castleHome(st)).map(c => `${c.x},${c.y},${c.z}`))
+      if (carpetCells.has(`${x},${y},${z}`)) return true
+    }
     // Keep lighting allowed by darkTargets. Otherwise prep carries each
     // torch outside and the lighting worker immediately replaces it.
     if (blueprint.matches('torch', name) && !p && y >= sy && st.blueprintVersion === 200006 &&

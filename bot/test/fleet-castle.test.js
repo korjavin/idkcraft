@@ -4177,6 +4177,17 @@ test('fleet prep leaves a lift intact while a teammate stands several blocks abo
   assert.equal(c.bot.blockAt(dig).name, 'dirt')
 })
 
+test('Gothic prep preserves furnished floor carpets but clears blocked stairs', t => {
+  const { client, blocks } = setup(t)
+  const { bot } = client(names[0])
+  const st = { fleetProject: 23, site: { x: 143, y: 64, z: -13 }, rot: 1, blueprintVersion: 200006, phase: 'prep' }
+  blocks.set('167,64,42', 'white_carpet')
+  blocks.set('194,64,21', 'red_carpet')
+  const work = castle.prepTargets(bot, {}, st, Date.now())
+  assert.equal(work.find(c => key(c) === '194,64,21')?.obstruction, 'red_carpet')
+  assert.ok(!work.some(c => key(c) === '167,64,42'))
+})
+
 test('Gothic prep keeps floor lighting but clears a torch in a planned stair', t => {
   const { client, blocks } = setup(t)
   const { bot } = client(names[0])
