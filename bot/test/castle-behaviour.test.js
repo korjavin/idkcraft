@@ -410,6 +410,17 @@ describe('g0z.2 castle executor', () => {
     return { m, world, bot, ctx }
   }
 
+  it('t3uf: a guarded moat picker cuts the adjacent floor before requesting a sidestep', () => {
+    const { m, world, bot, ctx } = moatStance()
+    bot.supportsGuardedDig = true
+    world.set(m.x + 1, m.y, m.z, 'stone')
+    for (const dx of [0, 1]) {
+      bot.entity.position = { x: m.x + dx + 0.5, y: m.y + 1, z: m.z + 0.5 }
+      const { cell } = castle.peek(bot, ctx.castle, Date.now(), ctx)
+      assert.deepEqual([cell.x, cell.y, cell.z], [m.x + 1 - dx, m.y, m.z])
+    }
+  })
+
   it('vmzq.53: standing on a moat dig cell, the dug row around it, steps to a standable stance and digs it', async () => {
     const { m, world, bot, ctx } = moatStance()
     await run(bot, ctx, 12)

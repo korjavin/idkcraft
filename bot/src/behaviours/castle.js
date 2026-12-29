@@ -713,7 +713,10 @@ function nearest(bot, ctx, st, cells, order, i, now, missing) {
   if (!p || c0.idx === keepIdx) return c0
   const blocked = st.blocked || {}
   const held = (c) => clearing(c) || usable(bot, c.kind, ctx) > 0
-  const d2 = (c) => (c.x + 0.5 - p.x) ** 2 + (c.y + 0.5 - p.y) ** 2 + (c.z + 0.5 - p.z) ** 2
+  // A fresh prep peek after each sidestep otherwise selects the new floor
+  // again. Prefer a nearby cut, retaining the lone floor for a guarded step.
+  const d2 = (c) => (c.x + 0.5 - p.x) ** 2 + (c.y + 0.5 - p.y) ** 2 + (c.z + 0.5 - p.z) ** 2 +
+    (c.kind === 'dig' && bot.supportsGuardedDig && flat.threatenedSelf(bot, c.x, c.y, c.z) ? 4 : 0)
   let best = held(c0) ? c0 : null
   let bd = best ? d2(c0) : Infinity
   for (let j = i + 1, seen = 0; j < order.length && seen < NEAR_WINDOW; j++) {
