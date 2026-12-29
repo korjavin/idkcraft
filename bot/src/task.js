@@ -3405,6 +3405,13 @@ function endCommit(bot, ctx, kind, state, c, result, now) {
     }
     const choice = (c && (c.optionId || c.step)) || '?'
     const k = kind || (c && c.kind) || '?'
+    // A ring trip can outlast the idle prep retry. Recheck the site on
+    // return instead of spending the rest of the release scouting again.
+    if (k === 'castle' && choice === 'scout' && result === 'flat' &&
+        ctx.castle?.fleetProject && ctx.castle.phase === 'prep' &&
+        ctx.fleetPrepBound?.project === ctx.castle && ctx.fleetPrepBound.releaseUntil > t) {
+      ctx.fleetPrepBound = null
+    }
     let unlock = '-'
     try {
       const u = c && c.unlock
