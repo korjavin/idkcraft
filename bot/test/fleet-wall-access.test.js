@@ -1020,8 +1020,6 @@ test('grounded cleaner can dig planned moat while a guest needs the stair', asyn
   const st = ctx.castle
   f.select(f.owner)
   bot.entity.position = f.geometry.start.offset(0.5, 0, 0.5)
-  const { cells } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
-  for (const c of cells) if (c.kind !== 'dig') st.blocked[`${st.blueprintVersion}:${c.idx}`] = { retired: true }
   assert.ok(access.depends(bot, st, f.job))
   const choice = castle.peek(bot, st, Date.now(), ctx)
   assert.equal(choice.cell?.kind, 'dig', choice.reason)

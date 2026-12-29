@@ -1818,12 +1818,14 @@ function fleetPrepChoice(bot, ctx, st, list, now, measure = readUntimed) {
   // cleanup journal live so descent/cleanup wins again on the next read.
   if (waiting && !offer && !departure && !relocate && !independent.cell && !access.error && !policy?.error &&
       bot.supportsGuardedDig && pos?.y <= st.site.y && cleanupWaiting(bot, ctx, st, job)) {
-    const body = peekPlan(bot, { ...st, phase: 'body' }, now, ctx, measure, missingColumn(bot, st, now))
-    const c = body.cell
-    if (c?.kind === 'dig' && pos.y >= c.y && !policy?.columns.has(`${c.x},${c.z}`) &&
-        ![...reserved].some(k => k.startsWith(c.x + ',') && k.endsWith(',' + c.z))) {
-      return { cell: c, job, cells: body.cells }
-    }
+    // Independent structure selection already ruled out the unfinished
+    // walls. Filter before nearest() so those cells cannot mask moat work.
+    const missing = missingColumn(bot, st, now)
+    const protectedColumns = new Set([...reserved].map(k => k.replace(/,-?\d+,/, ',')))
+    const unavailable = c => c.kind !== 'dig' || c.y > pos.y || protectedColumns.has(`${c.x},${c.z}`) ||
+      policy?.columns.has(`${c.x},${c.z}`) || missing(c)
+    const body = peekPlan(bot, { ...st, phase: 'body' }, now, ctx, measure, unavailable)
+    if (body.cell?.kind === 'dig') return { cell: body.cell, job, cells: body.cells }
   }
   return { cell: null, waiting, reason, independent, job, offer, hooks, departure, bedDeparture, relocate: departure ? null : relocate, access, policy, cells: list }
 }
