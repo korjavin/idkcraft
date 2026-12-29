@@ -4229,3 +4229,35 @@ test('Gothic door approach stays two blocks outside the sill on every rotation',
     assert.deepEqual([g.x, g.y, g.z], [c.x + dx, c.y, c.z + dz])
   }
 })
+
+test('a grounded worker can place wall stone from an independently rooted deck', async t => {
+  const { c, st, pos, put, tick } = heldGroundCourse(t), { bot, ctx } = c
+  const { cells } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
+  const board = pos(34, 3, 26), target = pos(34, 3, 27), root = pos(35, 3, 27)
+  put(pos(35, 3, 26), 'oak_planks')
+  for (const cell of cells) if (key(cell) !== key(target)) st.blocked[st.blueprintVersion + ':' + cell.idx] = { retired: true }
+  for (let i = 0; i <= 3; i++) {
+    put(root.offset(0, -i, 0), 'granite')
+    if (i) put(target.offset(0, -i, 0), 'granite')
+  }
+  put(board, 'oak_planks')
+  const data = require('minecraft-data')('26.1.2'), read = bot.blockAt.bind(bot)
+  bot.blockAt = p => {
+    const b = read(p)
+    return b && { ...b, stateId: data.blocksByName[b.name]?.defaultState, shapes: b.boundingBox === 'block' ? [[0, 0, 0, 1, 1, 1]] : [] }
+  }
+  bot.inventory.items = () => [{ name: 'cobblestone', count: 64 }]
+  bot.equip = async item => { bot.heldItem = item }
+  bot.entity.position = board.offset(0.5, 1, 0.5)
+  bot.entity.onGround = true
+  assert.ok(castle.peek(bot, st, Date.now(), ctx).independent.rootedFooting)
+  bot.placeBlock = async (ref, face, { canPlace }) => {
+    assert.equal(canPlace(), true)
+    put(root, 'air')
+    assert.equal(canPlace(), false)
+    put(root, 'granite')
+    bot.placed.push(ref.position.plus(face))
+  }
+  for (let i = 0; i < 4 && !bot.placed.length; i++) await tick()
+  assert.deepEqual(bot.placed.map(key), [key(target)])
+})
