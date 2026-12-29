@@ -170,3 +170,14 @@ it('only repeated hostile interruptions of a live owned walk count, with bounded
   advance(61000)
   assert.ok(available())
 })
+
+it('critical recovery bypasses a chest with a creeper just beyond it before aggro', async t => {
+  const { bot, ctx, ticker, near, far } = await world(t)
+  bot.health = 4.85
+  bot.food = 17
+  ctx.chests[1] = far.offset(-24, 0, 24)
+  bot.entities = { 7: { id: 7, name: 'creeper', type: 'mob', position: near.offset(6, 0, -4), height: 1.8 } }
+  assert.equal((await ticker.tick()).decision.action, 'foodRecovery')
+  assert.equal(bot.pathfinder.goal.z, ctx.chests[1].z)
+  assert.ok(!ctx.foodChestDryUntil && !near.failAt)
+})
