@@ -3806,7 +3806,10 @@ function darkOf(st, idx) {
 function darkTargets(bot, ctx, st, now) {
   // One lighting worker during large builds. Otherwise the same danger
   // report diverts the whole crew from masonry, even with torches in hand.
-  if (st?.fleetProject && st.phase === 'body' && largeCastle(st.blueprintVersion) && fleetCastle.memberIndex(bot) !== 0) return []
+  // A damaged Gothic roof still reports complete while repairs are owed.
+  const repairing = st?.phase === 'complete' && st.blueprintVersion === 200006 &&
+    st.progress && st.progress.done < st.progress.total
+  if (st?.fleetProject && (st.phase === 'body' || repairing) && largeCastle(st.blueprintVersion) && fleetCastle.memberIndex(bot) !== 0) return []
   const site = st && st.site
   const key = site && typeof site.x === 'number' ? `${site.x},${site.y},${site.z},${st.rot | 0},v${ver(st)}` : null
   const c0 = ctx && ctx.castleDark
