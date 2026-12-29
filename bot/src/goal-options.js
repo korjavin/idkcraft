@@ -556,8 +556,12 @@ function readGoalOptions(bot, ctx, kind, logSkip) {
       const facts = require('./goal').goalFacts(bot, ctx)
       hasPick = ((facts && facts.pickaxe) || 0) > 0
     } catch (_) { /* readable pickaxe */ }
+    const castle = require('./behaviours/castle')
     if (!registered('castlefetch')) {
       skip('castlefetch-far', 'castlefetch off')
+    } else if (demand === 'stone' && ctx.castle?.fleetProject && ctx.castleWord.left > 0 &&
+        castle.usable(bot, demand, ctx) >= ctx.castleWord.left) {
+      skip('castlefetch-far', 'enough stone for all remaining cells')
     } else if (demand === 'stone' && ctx.castle?.fleetProject && bot.supportsGuardedDig &&
         out.some(o => o.id === 'acquire-cobblestone') && require('./behaviours/packroom').ordinaryStorageWork(ctx)) {
       // verifiedQuarryTick searches locally even with a far candidate.

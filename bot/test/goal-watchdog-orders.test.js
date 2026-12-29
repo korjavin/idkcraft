@@ -437,6 +437,12 @@ describe('option table (acceptance 2, findings 1+3)', () => {
     assert.ok(far, `castlefetch-far offered: ${opts.map((o) => o.id)}`)
     assert.equal(far.step, 'castlefetch')
     assert.deepEqual(far.unlock.candidate, { x: 100, y: 64, z: 136 })
+
+    ctx.castle.fleetProject = 23
+    ctx.castleWord.left = 5
+    assert.ok(!goalOptions(bot, ctx, 'castle').some(o => o.id === 'castlefetch-far'))
+    ctx.castleCarry = { items: [{ name: 'cobblestone', count: 73 }] }
+    assert.ok(goalOptions(bot, ctx, 'castle').some(o => o.id === 'castlefetch-far'))
   })
 
   it('fleet guarded stone fetch keeps local choices without a duplicate far quarry leg', () => {
