@@ -558,6 +558,11 @@ function readGoalOptions(bot, ctx, kind, logSkip) {
     } catch (_) { /* readable pickaxe */ }
     if (!registered('castlefetch')) {
       skip('castlefetch-far', 'castlefetch off')
+    } else if (demand === 'stone' && ctx.castle?.fleetProject && bot.supportsGuardedDig &&
+        out.some(o => o.id === 'acquire-cobblestone') && require('./behaviours/packroom').ordinaryStorageWork(ctx)) {
+      // verifiedQuarryTick searches locally even with a far candidate.
+      // Let the watchdog try acquisition before repeating the same quarry.
+      skip('castlefetch-far', 'guarded quarry ignores far stone coordinates')
     } else if (!cand) {
       skip('castlefetch-far', (found && found.why) || 'no far candidate')
     } else if (demand === 'stone' && !hasPick) {

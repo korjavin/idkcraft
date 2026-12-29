@@ -439,6 +439,28 @@ describe('option table (acceptance 2, findings 1+3)', () => {
     assert.deepEqual(far.unlock.candidate, { x: 100, y: 64, z: 136 })
   })
 
+  it('fleet guarded stone fetch keeps local choices without a duplicate far quarry leg', () => {
+    const { bot, ctx } = castleFixture()
+    bot.registry = { blocksByName: { stone: { id: 1 } } }
+    bot.findBlocks = () => [{ x: 100, y: 64, z: 136 }]
+    stoneWorld(bot, [[100, 64, 136]])
+    ctx.goal = { id: 'castle-1', kind: 'castle', generation: 1 }
+    ctx.castle.fleetProject = 23
+    bot.supportsGuardedDig = true
+    const before = process.env.BOT_BODY
+    try {
+      process.env.BOT_BODY = 'baritone'
+      const ids = goalOptions(bot, ctx, 'castle').map(o => o.id)
+      assert.ok(ids.includes('acquire-cobblestone'))
+      assert.ok(!ids.includes('castlefetch-far'))
+      process.env.BOT_BODY = 'mineflayer'
+      assert.ok(goalOptions(bot, ctx, 'castle').some(o => o.id === 'castlefetch-far'))
+    } finally {
+      if (before == null) delete process.env.BOT_BODY
+      else process.env.BOT_BODY = before
+    }
+  })
+
   it('cave hit at site.y-15 is NOT a castlefetch-far candidate (R2 core-2)', () => {
     const { bot, ctx } = castleFixture()
     bot.registry = { blocksByName: { stone: { id: 1 } } }
