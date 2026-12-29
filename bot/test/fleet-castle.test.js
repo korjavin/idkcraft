@@ -4278,3 +4278,36 @@ test('Gothic prep prefers a fresh same-deck obstruction to repeated routes throu
   blocks.set('202,86,48', 'air')
   assert.equal(key(pick()), '168,108,-1')
 })
+
+test('Gothic wall worker in the bottom gap can rise level with the gallery', async t => {
+  t.mock.method(fleet, 'isCurrent', () => true)
+  const st = { fleetProject: true, blueprintVersion: 200006, site: new Vec3(143, 64, -13), rot: 1 }
+  const c = blueprint.absPlan(st.site, 1, 200006).cells.find(b => b.x === 194 && b.y === 84 && b.z === 22)
+  const floor = new Map([['194,83,22', 'tuff'], ['194,84,21', 'dirt'], ['193,84,22', 'stone'], ['195,84,22', 'stone']])
+  for (const x of [193, 194, 195]) floor.set([x, 84, 23].join(), 'oak_planks')
+  const pos = new Vec3(194.5, 84, 22.5)
+  const placed = []
+  const bot = {
+    entity: { position: pos, height: 1.8, width: 0.6 }, entities: {}, players: {},
+    blockAt(p) {
+      const name = floor.get([p.x, p.y, p.z].join()) || 'air'
+      return { name, position: p, boundingBox: name === 'air' ? 'empty' : 'block' }
+    },
+    pathfinder: { setGoal() {}, isMoving: () => false },
+    async equip() {},
+    setControlState(k, v) { if (k === 'jump' && v) pos.y = 85.1 },
+    async placeBlock(ref, face, opts) {
+      if (opts.canPlace()) placed.push(ref.position.plus(face).toArray())
+    },
+  }
+  async function attempt() {
+    castle.placeCell(bot, { castle: st, castleGoalIdx: c.idx }, st, c, { name: 'cobblestone' }, Date.now())
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  floor.set('194,86,22', 'stone')
+  await attempt()
+  assert.equal(pos.y, 84)
+  floor.delete('194,86,22')
+  await attempt()
+  assert.deepEqual(placed, [[194, 84, 22]])
+})
