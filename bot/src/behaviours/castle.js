@@ -7990,7 +7990,8 @@ function repairStand(bot, st, c, bp, ctx, now) {
   // through a guarded gate. Prefer an exposed face on the current side.
   const exterior = p => p.x < st.site.x || p.z < st.site.z || p.x >= st.site.x + w || p.z >= st.site.z + d
   const outside = fence && exterior(bp)
-  const towerLitter = c.sweepName && bot.world?.raycast && blueprint.isLighthouse(st.blueprintVersion)
+  const towerLitter = c.sweepName && bot.world?.raycast &&
+    (blueprint.isLighthouse(st.blueprintVersion) || st.blueprintVersion === 200006)
   const canal = c.lining === 'wall' && blueprint.absPlan(st.site, st.rot, st.blueprintVersion).at
   const support = c.lining && build.findRef(bot, new Vec3(c.x, c.y, c.z))
   let best = null, cost = Infinity
