@@ -736,6 +736,29 @@ describe('Baritone farm flock', () => {
     assert.equal(doors.held('12,64,0'), false)
   })
 
+  it('retries a nearby sheep that walked back out once within the original time limit', () => {
+    const { bot, fb, ctx } = setup([['wheat', 1]], 0)
+    fb.site = { ...SITE, x: 8 }
+    fb.pasture = true
+    bot.entity.position = GATE.offset(0.5, 0, -2)
+    bot.setGate(false)
+    animal(bot, 6, 'sheep', 12.5, -3)
+    const start = now - 26000
+    fb.pen = { done: { id: 6, name: 'sheep', food: 'wheat', phase: 'exit', start, returns: 0, aligned: true } }
+    const failed = fb.pen.done
+    pen.tick(bot, ctx, fb)
+    assert.ok(!fb.pen.ep) // failed approach never reached the pen
+    fb.pen.done = { ...failed, settleAt: now - 5000 }
+    pen.tick(bot, ctx, fb)
+    assert.equal(fb.pen.ep.phase, 'approach')
+    assert.equal(fb.pen.ep.start, start)
+    assert.ok(!fb.pen.ep.aligned)
+    fb.pen.done = { ...fb.pen.ep, phase: 'exit', settleAt: now }
+    fb.pen.ep = null
+    pen.tick(bot, ctx, fb)
+    assert.equal(fb.pen.ep, null)
+  })
+
   it('draws a distant sheep past the gate and puts wheat away before walking out', () => {
     const { bot, fb, ctx } = setup([['wheat', 1]], 0)
     fb.site = { ...SITE, x: 8 }
