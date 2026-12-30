@@ -291,6 +291,10 @@ function findAnimal(bot, drop, opts) {
     if (drop && PREY_DROPS[e.name] !== drop) continue
     if (o && o.skipIds && typeof o.skipIds.has === 'function' && o.skipIds.has(e.id)) continue
     if (o && e.name === 'sheep') {
+      // A cave sheep can be closer than the next surface flock. Don't
+      // path down into water for wool, but allow shearing within reach.
+      if (process.env.BOT_BODY === 'baritone' && bp.y - e.position.y > 3 &&
+          bot.blockAt?.(e.position)?.name === 'water') continue
       const skipColors = o.skipColors && typeof o.skipColors.has === 'function' && o.skipColors.size ? o.skipColors : null
       if (o.skipSheared || o.color || skipColors) {
         const w = woolMod.sheepWool(bot, e)

@@ -985,6 +985,18 @@ describe('Baritone keeps sheep alive across shared wool orders and food tasks', 
     assert.deepEqual(bot.attackCalls, [])
   })
 
+  it('chooses surface wool over a flooded shaft, even after a partial descent', t => {
+    const { bot } = fixture(t)
+    bot.entities = { 11: sheep(11, 1, 0, 46), 12: sheep(12, 22, 0, 64) }
+    bot.blockAt = p => ({ name: p.y === 46 ? 'water' : 'air' })
+    const pick = () => bring.findAnimal(bot, null, { prey: ['sheep'], skipSheared: true })?.id
+    assert.equal(pick(), 12)
+    bot.entity.position = pos(0, 50, 0)
+    assert.equal(pick(), 12)
+    bot.entity.position = pos(0, 47, 0)
+    assert.equal(pick(), 11)
+  })
+
   it('excludes sheep from food, replanning a stale sheep target without attacking', async t => {
     const { bot, o, tick } = fixture(t)
     bot.entities[12] = { ...sheep(12, 8), name: 'cow' }
