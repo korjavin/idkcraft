@@ -281,7 +281,10 @@ function finish(bot, ctx, fb, p, why) {
 function episode(bot, ctx, fb, p, now) {
   const ep = p.ep
   // Renew only while actively leading. A night retreat must not leave the gate held.
-  if (ep.phase !== 'exit') doors.holdGate(gateKey(fb), 3000)
+  const pastureSheep = fb.pasture && ep.name === 'sheep'
+  const wheatLure = pastureSheep && !ep.lead && process.env.BOT_BODY === 'baritone'
+  if (wheatLure && (!ep.aligned || ep.waitAt)) doors.releaseGate(gateKey(fb))
+  else if (ep.phase !== 'exit') doors.holdGate(gateKey(fb), 3000)
   if (ep.phase === 'exit') {
     doors.releaseGate(gateKey(fb))
     putAway(bot)
@@ -306,7 +309,7 @@ function episode(bot, ctx, fb, p, now) {
   const me = bot.entity.position
   const far = me.distanceTo(t.position)
   if (ep.phase === 'approach') {
-    const w = walk(bot, fb, `pen-approach-${ep.id}-${ep.returns}`, t.position.floored(), LURE_NEAR)
+    const w = walk(bot, fb, `pen-approach-${ep.id}-${ep.returns}`, t.position.floored(), wheatLure && ep.returns ? 2 : LURE_NEAR)
     if (w === 'stuck') { finish(bot, ctx, fb, p, 'no-path'); return true }
     if (w) return true
     ep.phase = 'lead'
@@ -315,7 +318,6 @@ function episode(bot, ctx, fb, p, now) {
   const stand = standPos(fb)
   const onStand = Math.hypot(stand.x + 0.5 - me.x, stand.z + 0.5 - me.z) <= 2
   const entered = inside(fb, t.position)
-  const pastureSheep = fb.pasture && ep.name === 'sheep'
   // A distant approach can exhaust the entry timer before the gate.
   // Draw sheep away from the opening before turning around.
   if (!entered) ep.enteredAt = null
@@ -332,15 +334,19 @@ function episode(bot, ctx, fb, p, now) {
     ep.phase = 'exit'
     return true
   }
-  if (far > LURE_KEEP && !inside(fb, t.position)) {
-    if (!ep.waitAt) { ep.waitAt = now; fb.walkKey = null; clearGoal(bot, ctx); return true }
-    if (now - ep.waitAt < LURE_WAIT_MS) return true
-    ep.waitAt = null
+  function retryApproach() {
+    if (wheatLure) doors.releaseGate(gateKey(fb))
     if (++ep.returns >= LURE_RETURNS) { finish(bot, ctx, fb, p, 'slow'); return true }
     ep.phase = 'approach'
     ep.aligned = false
     ep.alignAt = null
     return true
+  }
+  if (far > LURE_KEEP && !inside(fb, t.position)) {
+    if (!ep.waitAt) { ep.waitAt = now; fb.walkKey = null; clearGoal(bot, ctx); return true }
+    if (now - ep.waitAt < LURE_WAIT_MS) return true
+    ep.waitAt = null
+    return retryApproach()
   }
   ep.waitAt = null
   // The sheep follows wheat in a straight line. Bring it to the mouth
@@ -349,7 +355,10 @@ function episode(bot, ctx, fb, p, now) {
     const w = walk(bot, fb, 'pen-line-up', outsidePos(fb), OUT_RANGE, 0)
     if (w === true) return true
     if (!w && far > 3 && now - (ep.alignAt ||= now) < LURE_WAIT_MS) return true
+    // Never cross with wheat while the next sheep is still outside lure range.
+    if (wheatLure && (w === 'stuck' || far > 3)) return retryApproach()
     ep.aligned = true
+    if (wheatLure) doors.holdGate(gateKey(fb), 3000)
   }
   if (walk(bot, fb, 'pen-lead', stand, 1, 0) === 'stuck') finish(bot, ctx, fb, p, 'no-path')
   return true
