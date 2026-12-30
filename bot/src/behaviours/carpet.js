@@ -11,6 +11,7 @@ const { WOOL_COLORS } = require('./wool')
 const { withChest, ordinaryStorageWork } = require('./packroom')
 const { clearGoal, issueGoal, isInteractRef } = require('./util')
 const { chestKeyOf, distance } = require('../supply-chests')
+const { wallLight } = require('../wall-light')
 const { floorCells } = require('../carpet-floor')
 
 const up = new Vec3(0, 1, 0)
@@ -38,8 +39,13 @@ function floor(bot, p) {
   return !/(?:stairs|fence|wall|trapdoor|carpet|bed|farmland|path)$/.test(base.name)
 }
 
-function open(bot, p) {
-  return floor(bot, p) && bot.blockAt(p)?.name === 'air' && bot.blockAt(p.plus(up))?.name === 'air'
+const weeds = new Set(['short_grass', 'tall_grass', 'fern', 'large_fern', 'dead_bush'])
+
+function open(bot, p, prepare = false) {
+  const name = bot.blockAt(p)?.name
+  if (name !== 'air' && !(prepare && bot.dig && (weeds.has(name) || name === 'torch'))) return false
+  const head = bot.blockAt(p.plus(up))?.name
+  return (head === 'air' || head === 'wall_torch' || (weeds.has(name) && head === name)) && floor(bot, p)
 }
 
 // A near goal can stop underneath a landing or on the last bare tile.
@@ -67,10 +73,10 @@ function material(counts, beds) {
   for (const color of WOOL_COLORS) if (counts[color + '_wool'] >= 2 + reserve) return color + '_wool'
 }
 
-function source(bot, ctx, job) {
+function source(bot, ctx, job, lighting = false) {
   const items = bot.inventory.items()
   const pack = stock(items)
-  const carried = material(pack, job.beds)
+  const carried = lighting ? undefined : material(pack, job.beds)
   // Guarded carpet crafting cannot bank or discard items. A full pack
   // needs the first matching stack to empty when two wool are consumed.
   if (carried?.endsWith('_wool') && bot.inventory.emptySlotCount?.() === 0 &&
@@ -87,7 +93,7 @@ function source(bot, ctx, job) {
   for (const chest of [...reads.values()].sort((a, b) => d(a) - d(b))) {
     const combined = { ...pack }
     for (const [name, n] of Object.entries(chest.contents)) combined[name] = (combined[name] || 0) + n
-    const name = material(combined, job.beds)
+    const name = lighting ? chest.contents.torch > 0 && 'torch' : material(combined, job.beds)
     if (name) return { name, chest }
   }
 }
@@ -105,7 +111,16 @@ function ready(bot, ctx, facts, now, castleOnly = false) {
   if (!homes.length) return false
   job.supply = source(bot, ctx, job)
   if (!job.supply) return false
-  job.cells = homes.flatMap(floorCells).filter(p => open(bot, p))
+  // Temporary scaffolds disappear during the next sweep. Only mount
+  // castle lighting on permanent walls, away from planned windows.
+  job.walls = (ref, pos) => homes.every(h => {
+    const st = h.castle
+    if (!st || !castle.inFootprint(st, ref)) return true
+    const plan = castle.absPlan(st.site, st.rot, st.blueprintVersion).at
+    return ['stone', 'frame', 'planks'].includes(plan.get(chestKeyOf(ref))?.kind) &&
+      !plan.has(chestKeyOf(pos)) && !castle.decorPlan(st.site, st.rot, st.blueprintVersion).at.has(chestKeyOf(pos))
+  })
+  job.cells = homes.flatMap(home => floorCells(home, bot)).filter(p => open(bot, p, true))
   if (!job.cells.length) return false
   job.until = now + 90000
   return true
@@ -131,7 +146,7 @@ function run(bot, ctx) {
   if (Date.now() > job.until || job.laid >= MAX_TILES) return finish('batch')
   if (!valid()) return
   const here = bot.entity.position
-  job.cells = job.cells.filter(p => open(bot, p))
+  job.cells = job.cells.filter(p => open(bot, p, true))
   if (!job.cells.length) return finish('batch-ended')
   const supply = job.supply || source(bot, ctx, job)
   if (!supply) return finish('no-stock')
@@ -140,7 +155,25 @@ function run(bot, ctx) {
   // Cover adjacent holes before moving off a bare tile underfoot.
   const feet = here.floored()
   const score = p => p.equals(feet) ? REACH : distance(p, here)
-  const p = chest || (!craft && job.cells.sort((a, b) => score(a) - score(b))[0])
+  const tile = !chest && !craft && (job.cells.find(q => q === job.pinned) || job.cells.sort((a, b) => score(a) - score(b))[0])
+  const block = tile && bot.blockAt(tile)
+  const mount = block?.name === 'torch' && wallLight(bot, tile, true, job.walls)
+  const torch = mount && !mount.lit && bot.inventory.items().find(i => i.name === 'torch')
+  const skipTile = () => {
+    job.cells = job.cells.filter(q => q !== tile)
+    job.pinned = null
+  }
+  if (block?.name === 'torch' && !torch && !mount?.lit) {
+    const refill = mount && source(bot, ctx, job, true)
+    if (!refill) return skipTile()
+    job.pinned = tile
+    job.supply = refill
+    return
+  }
+  // Keep the original floor task while walking to its replacement light.
+  const lighting = mount && !mount.lit
+  if (lighting) job.pinned = tile
+  const p = chest || (lighting ? new Vec3(mount.pos.x, tile.y, mount.pos.z) : tile)
   // Upper floors can be within click distance through a ceiling. Walk
   // to the same level first, rather than consuming an unreachable cell.
   if (p && (distance(p, here) > REACH || (!chest && (Math.abs(p.y - here.y) > 0.6 || p.equals(feet))))) {
@@ -153,7 +186,7 @@ function run(bot, ctx) {
     } else if (Date.now() - job.walkAt > 30000 || (ctx.lastPathStatus === 'noPath' && !bot.pathfinder.isMoving())) {
       stop()
       job.skip.add(job.key)
-      if (!chest) job.cells.shift()
+      if (!chest) skipTile()
       job.supply = null
     } else if (bot.pathfinder.goal !== job.goal) {
       issueGoal(bot, ctx, job.goal, 'carpet:' + job.key, false)
@@ -184,7 +217,23 @@ function run(bot, ctx) {
       if (!(stock(bot.inventory.items())[carpet] > n)) return finish('craft-missed')
       console.log(`carpet craft=${carpet}`)
     } else {
-      job.cells.shift()
+      if (lighting) {
+        const canPlace = () => valid() && bot.heldItem?.name === 'torch' && bot.blockAt(tile)?.name === 'torch' &&
+          wallLight(bot, tile, true, job.walls)?.ref?.equals(mount.ref)
+        await bot.equip(torch, 'hand')
+        if (canPlace()) await bot.placeBlock(bot.blockAt(mount.ref), mount.face, { canPlace })
+        if (bot.blockAt(mount.pos)?.name !== 'wall_torch') skipTile()
+        else console.log(`carpet wall torch=${chestKeyOf(mount.pos)} floor=${chestKeyOf(tile)}`)
+        return
+      }
+      skipTile()
+      if (block.name !== 'air') {
+        const canDig = () => valid() && bot.blockAt(p)?.name === block.name && open(bot, p, true) &&
+          (weeds.has(block.name) || (block.name === 'torch' && !!wallLight(bot, p)))
+        if (!canDig()) return
+        await bot.dig(block, undefined, undefined, canDig)
+        if (!valid() || !open(bot, p)) return
+      }
       const item = bot.inventory.items().find(i => i.name === name)
       if (!item) return
       await bot.equip(item, 'hand')
@@ -200,6 +249,7 @@ function run(bot, ctx) {
   act().catch(err => {
     if (valid()) {
       console.log(`carpet failed=${err.code || err.name} target=${p ? chestKeyOf(p) : name}`)
+      if (lighting) skipTile()
       if (craft) finish('craft-failed')
     }
   }).finally(() => { job.busy = false })

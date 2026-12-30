@@ -142,7 +142,9 @@ function blockNameAt(bot, p) {
 // (light 14). Redstone/soul torches do not count — too dim to hold the
 // ring — and neither do lanterns the bot never places.
 function spotLit(bot, home, spot) {
-  const name = blockNameAt(bot, spotAbs(home, spot))
+  const pos = spotAbs(home, spot)
+  const name = blockNameAt(bot, pos)
+  if (name?.endsWith('_carpet')) return !!require('../wall-light').wallLight(bot, pos)
   return name === 'torch' || name === 'wall_torch'
 }
 

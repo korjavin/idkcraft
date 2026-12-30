@@ -7,13 +7,18 @@ const { chestKeyOf } = require('./supply-chests')
 
 // Only the living floors, never the towers, attic, partitions or approach
 // lane. Keep furnishing slots free even when those blocks are still missing.
-function floorCells(home) {
+function floorCells(home, bot) {
   const desc = residence.of(home)
   const { site } = home
   const key = chestKeyOf
   const reserved = new Set([desc.entrance(home).inside, desc.table(home)].filter(Boolean).map(key))
   const at = c => new Vec3(site.x + c.dx, site.y + (c.dy || 0), site.z + c.dz)
-  for (const c of [...desc.lights(home), ...desc.chest(home), ...desc.furnace(home)]) reserved.add(key(at(c)))
+  // Missing blueprint lights must be installed before the tile is covered.
+  if (bot) for (const c of desc.lights(home)) {
+    const p = at(c)
+    if (bot.blockAt(p)?.name !== 'torch' && !require('./wall-light').wallLight(bot, p)) reserved.add(key(p))
+  }
+  for (const c of [...desc.chest(home), ...desc.furnace(home)]) reserved.add(key(at(c)))
   for (const b of desc.beds(home)) for (const p of [b.head, b.foot, b.sleep]) if (p) reserved.add(key(p))
   const cells = []
   if (home.kind === 'castle') {
@@ -31,7 +36,7 @@ function floorCells(home) {
       }
     }
     for (const c of castle.absPlan(site, home.rot, v).cells) {
-      reserved.add(key(c))
+      if (c.kind !== 'torch') reserved.add(key(c))
       if (c.kind === 'stairs') {
         // Leave the flight and its approach clear. Flat landing tiles
         // beside the top tread are one level higher than the approach.
