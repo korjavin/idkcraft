@@ -4569,8 +4569,8 @@ function supplyTower(bot, ctx, now) {
   const gen = stepGen(ctx)
   // A short kit cannot reach the remaining exterior bands around Y104.
   // Top up near the tower, keeping the smaller departure minimum at home.
-  const tall = dirtOnHand(bot) >= SHELTER_RESERVE + 8
-  const target = SHELTER_RESERVE + (tall && !cleanup ? 35 : 8)
+  const tall = !cleanup && dirtOnHand(bot) >= SHELTER_RESERVE + 8
+  const target = SHELTER_RESERVE + (cleanup ? postLift.GOTHIC_LIFT : tall ? 35 : 8)
   const valid = () => require('./packroom').ordinaryStorageWork(ctx) && ctx.body?.owner === 'work' && !ctx.retreat && !ctx.breath &&
     !ctx.castleCarry && !ctx.castlePickup && bot.health >= 16 && bot.food >= 14 &&
     bot.time?.timeOfDay < 9000 && !bot.entity.isInWater && stepGen(ctx) === gen && fleetWorking(bot, ctx, st) &&
@@ -4590,7 +4590,7 @@ function supplyTower(bot, ctx, now) {
       if (!['stance', 'unreachable'].includes(b?.why) || !liftEligible(b, now)) return false
       const [version, idx] = key.split(':').map(Number)
       const c = version === ver(st) && bandOf(st, idx)
-      return c && c.dy >= 6 && c.dy <= 12 && blueprint.inFootprint(st, c)
+      return c && c.dy >= 6 && c.dy <= postLift.GOTHIC_LIFT + 4 && blueprint.inFootprint(st, c)
     })) return false
     const stocked = (c, radius, minimum) => c?.contents?.dirt >= minimum - dirtOnHand(bot) + 2 &&
       c.y === st.site.y && Math.hypot(c.x - p.x, c.z - p.z) <= radius &&
@@ -4730,7 +4730,7 @@ function startExterior(bot, ctx, st, now) {
   for (const c of litterTargets(bot, ctx, st, now, !cleanup)) {
     const b = st.blocked?.[bkey(st, c.idx)]
     if (c.y < st.site.y + 6 || c.y > st.site.y + postLift.MAX_TOWER_LIFT + 4 || !liftEligible(b, now)) continue
-    if (cleanup && (c.y > st.site.y + 12 || !['stance', 'unreachable'].includes(b?.why) ||
+    if (cleanup && (c.y > st.site.y + postLift.GOTHIC_LIFT + 4 || !['stance', 'unreachable'].includes(b?.why) ||
         !blueprint.inFootprint(st, c) || accessRecord.protects(bot, st, c))) continue
     const sweepName = cleanup ? nameAt(bot, c) : c.sweepName
     if (away(c, players) && post(c, sweepName)) candidates.push(cleanup ? { ...c, sweepName } : c)
