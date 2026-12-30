@@ -77,7 +77,9 @@ function mealFor(bot, ctx, items) {
   const stalled = ctx?.foodRecoveryFails >= 2 && ctx.foodRecoveryRetryAt > Date.now() && !ctx.foodRecoveryFlight
   // Unread chests can keep a critically hurt worker walking for minutes.
   const run = ctx?.foodRecovery
-  const touring = run?.valid && run.phase === 'chest' && Date.now() - run.at >= 60000 && !ctx.foodRecoveryFlight
+  // Hostile retreats restart the chest run without ending the hunger episode.
+  const since = ctx?.foodEpisodeAt || run?.at
+  const touring = run?.valid && run.phase === 'chest' && Date.now() - since >= 60000 && !ctx.foodRecoveryFlight
   if (starving(bot) && (touring || stalled || require('./danger').clusterHoldsWork(bot, ctx))) return pickEdible(items, true)
   return lastResortOk(bot, ctx) ? pickEdible(items, true) : null
 }
