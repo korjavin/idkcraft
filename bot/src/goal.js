@@ -4572,9 +4572,11 @@ async function decide(bot, ctx, timing) {
         facts.castle === 'blocked' && facts.health >= 16 && !opInFlight(ctx) &&
         ctx.farmBuild?.pasture && ctx.farmBuild.built && bot.inventory.items().some(i => i.name === 'wheat' && i.count > 0) &&
         require('./behaviours/farmbuild').visitDue(bot, ctx.farmBuild) &&
-        MENU.farmbuild.feasible(facts, bot, ctx) && !failHolds(ctx, 'farmbuild', text, bot)) {
+        !nightHurt(facts) && !failHolds(ctx, 'farmbuild', text, bot)) {
       const choice = { step: 'farmbuild', source: 'goal-fsm', fsm: 'farmbuild' }
       applyChoice(bot, ctx, facts, choice, prev, finished, 'flock-upkeep', text)
+      // Bind this single visit to the released project. A new castle still takes priority.
+      ctx.stepPick.pastureProject = st.fleetId
       noteChoice(bot, ctx, facts, ['farmbuild'], choice, prev, status, 'flock-upkeep', null, text, 0)
       return { action: 'farmbuild', sprint: false, source: 'goal-fsm' }
     }
