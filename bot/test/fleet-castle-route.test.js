@@ -649,6 +649,22 @@ test('a stalled fence exit yields without striking the interior job', async t =>
   assert.deepEqual(st.blocked, {})
 })
 
+test('repair waits out a creeper at the inside gate landing without retiring the roof target', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 100000 })
+  const { bot, ctx, st, tick } = await gateFixture(t)
+  bot.entity.position = new Vec3(15.5, 64, -0.5)
+  ctx.fleetCreeper = { x: 18.5, z: 10.5, radius: 10, until: 130000 }
+  tick()
+  await settle()
+  assert.equal(bot.pathfinder.goal, null)
+  assert.equal(ctx.castleRepairYieldUntil, 130000)
+  assert.deepEqual(st.blocked, {})
+  t.mock.timers.tick(30001)
+  tick()
+  await settle()
+  assert.equal(bot.pathfinder.goal.z, 1)
+})
+
 test('a solid obstruction behind the gate prevents the entry walk', async t => {
   const { bot, ctx, st, tick, world, dig } = await gateFixture(t)
   world.set('15,64,1', 'cobblestone')

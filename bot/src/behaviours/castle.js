@@ -8396,8 +8396,14 @@ function repairApproach(bot, ctx, st, c, now) {
     return true
   }
   // A flee cancels the goal before the failed-landing hold can run.
-  // Leave escape and entry routes alone, defer only the work stance.
+  // A new roof target can send us straight back through the same gate.
   const threat = ctx.fleetCreeper
+  if (entry && !exit && !wet && threat?.until > now &&
+      Math.hypot(to.x + 0.5 - threat.x, to.z + 0.5 - threat.z) <= threat.radius) {
+    ctx.castleRepairYieldUntil = threat.until
+    console.log(`castle repair route ${target} result=yield entry=true reason=creeper`)
+    return true
+  }
   if (c.lining && !wet && !entry && threat?.until > now &&
       Math.hypot(to.x + 0.5 - threat.x, to.z + 0.5 - threat.z) <= threat.radius) {
     pauseCell(ctx, st, c, now, 'creeper', threat.until - now)
