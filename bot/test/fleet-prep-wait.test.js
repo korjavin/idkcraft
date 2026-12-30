@@ -506,3 +506,23 @@ test('running daytime rest yields when clear prep is released after shelter', as
   now += 31_000
   assert.equal((await goal.decide(bot, ctx)).action, 'castle')
 })
+
+test('only a supplied resting visitor uses a blocked prep release for the pasture', async t => {
+  const { bot, ctx, items } = fleet(t)
+  ctx.farmBuild = { built: true, pasture: true, site: { x: 80, y: 63, z: 100 } }
+  ctx.fleetPrepBound = { project: ctx.castle, releaseUntil: Date.now() + 60000 }
+  ctx.step = 'rest'
+  assert.notEqual((await goal.decide(bot, ctx)).action, 'farmbuild')
+  items.push({ name: 'wheat', count: 23 })
+  ctx.farmBuild.fleetFarm = true
+  const roster = t.mock.method(require('../src/fleet-castle'), 'roster', () => ['Other'])
+  ctx.step = 'rest'
+  assert.notEqual((await goal.decide(bot, ctx)).action, 'farmbuild')
+  roster.mock.mockImplementation(() => [bot.username])
+  ctx.step = 'rest'
+  assert.equal((await goal.decide(bot, ctx)).action, 'farmbuild')
+  ctx.farmBuild.walkKey = 'pasture'
+  ctx.fleetPrepBlocked = ctx.castle
+  ctx.fleetPrepBound.releaseUntil = 0
+  assert.equal((await goal.decide(bot, ctx)).action, 'farmbuild')
+})
