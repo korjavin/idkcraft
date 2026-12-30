@@ -451,6 +451,9 @@ test('completed fleet keeps working above a shallow intact roof but guards breac
     if (q.y < roof.y) return { name: 'air', boundingBox: 'empty', shapes: [] }
     return read(q)
   }
+  ctx.step = 'farmbuild'
+  assert.ok(fleeReflex(bot, ctx))
+  ctx.step = 'castle'
   assert.equal(fleeReflex(bot, ctx), false)
   gap = true
   assert.ok(fleeReflex(bot, ctx))

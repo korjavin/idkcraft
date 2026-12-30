@@ -647,7 +647,7 @@ function endFleetFlee(ctx) {
 // Relax only the expanded guard band under a courtyard floor or in a sealed pocket.
 // A two-block ceiling prevents stepping onto a one-block wall. Any higher
 // ceiling, open shaft, partial block or unloaded boundary keeps the escape.
-function sealedBelow(bot, creeper, distance, ground) {
+function sealedBelow(bot, creeper, distance, ctx) {
   const feet = bot.entity.position
   const p = creeper.position
   if (!(distance > CREEPER_FLEE_RANGE && distance <= CASTLE_CREEPER_RANGE &&
@@ -660,7 +660,8 @@ function sealedBelow(bot, creeper, distance, ground) {
     // A broad cave under the finished courtyard can pin several workers
     // at once. Recheck the entire 3x3 ceiling on each outer-band pass.
     if (feet.y - p.y < 6) {
-      if (start.y + 2 !== ground - 1) return false
+      if (ctx.castle.phase !== 'complete' || ctx.step !== 'castle' || ctx.farmBuild?.ordered ||
+          start.y + 2 !== ctx.castle.site.y - 1) return false
       for (let x = -1; x <= 1; x++) {
         for (let z = -1; z <= 1; z++) {
           if (!solid(bot.blockAt(start.offset(x, 2, z)))) return false
@@ -783,7 +784,7 @@ function fleeReflex(bot, ctx, state) {
     if (tunnelTrip && dist > CREEPER_FLEE_RANGE && dist <= CASTLE_CREEPER_RANGE &&
         (bp.y <= ground - CASTLE_CREEPER_RANGE || shelf) && e.position.y <= ground - CASTLE_CREEPER_RANGE &&
         entityVisible(bot, e) === false) return true
-    return hiddenFarmThreat(bot, ctx, e, dist) || sealedBelow(bot, e, dist, ground) ||
+    return hiddenFarmThreat(bot, ctx, e, dist) || sealedBelow(bot, e, dist, ctx) ||
       (dist > 8 && returns?.threat === e && returns.count >= 3 && Date.now() < returns.until &&
         ctx.fleetFlee?.key !== `flee:${e.id}` && entityVisible(bot, e) === false)
   }
