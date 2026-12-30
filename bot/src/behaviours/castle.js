@@ -2623,7 +2623,8 @@ const RELOCATE_RECHECK_MS = 5000
 const RELOCATE_WALK_MS = 60000
 
 function cleanupWaiting(bot, ctx, st, job) {
-  return job?.mode === 'clean' && !job.error && wallAccess.depends(bot, st, job) && !wallAccess.descentStand(bot, ctx, job)
+  return job?.mode === 'clean' && !job.error && (wallAccess.suspendedStart(bot, st, job) ||
+    (wallAccess.depends(bot, st, job) && !wallAccess.descentStand(bot, ctx, job)))
 }
 
 // relocate-stance (h0lo.8): a dry, no-edit standable cell in a ring around the

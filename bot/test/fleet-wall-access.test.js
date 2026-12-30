@@ -1098,3 +1098,27 @@ test('a distant rooftop spider cannot hold cleanup but nearby mobs and visitors 
   bot.entities = { visitor: { type: 'player', username: 'spider', position: roof } }
   assert.ok(access.depends(bot, st, f.job))
 })
+
+test('a suspended last wall step cannot recall a grounded worker until its start floor returns', t => {
+  const f = occupiedPeerAid(t, false)
+  const { bot, ctx } = f.owner
+  f.select(f.owner)
+  const start = f.geometry.start
+  const floor = key(start.offset(0, -1, 0))
+  bot.entity.position = start.offset(-2.5, -1, 0.5)
+  bot.players[f.guest.bot.username].entity.position = bot.entity.position.offset(10, 0, 0)
+  assert.equal(castle.menuFact(bot, ctx), 'clear')
+  f.blocks.set(floor, 'air')
+  const st = ctx.castle
+  for (const stage of ['removing', 'placing']) {
+    assert.equal(access.suspendedStart(bot, st, { ...f.job, stages: ['owned', stage] }), false)
+  }
+  assert.equal(castle.peek(bot, st, Date.now(), ctx).cell?.kind, 'dig')
+  for (const c of blueprint.absPlan(st.site, st.rot, st.blueprintVersion).cells) {
+    if (c.kind === 'dig') st.blocked[st.blueprintVersion + ':' + c.idx] = { until: Date.now() + 60000 }
+  }
+  assert.equal(castle.menuFact(bot, ctx), 'blocked')
+  assert.ok(rec.protects(bot, st, f.first.pos))
+  f.blocks.set(floor, 'dirt')
+  assert.equal(castle.menuFact(bot, ctx), 'clear')
+})
