@@ -644,19 +644,30 @@ function endFleetFlee(ctx) {
   ctx.fleetFlee = null
 }
 
-// Only relax the expanded castle guard band for a verified sealed pocket.
+// Relax only the expanded guard band under a courtyard floor or in a sealed pocket.
 // A two-block ceiling prevents stepping onto a one-block wall. Any higher
 // ceiling, open shaft, partial block or unloaded boundary keeps the escape.
-function sealedBelow(bot, creeper, distance) {
+function sealedBelow(bot, creeper, distance, ground) {
   const feet = bot.entity.position
   const p = creeper.position
   if (!(distance > CREEPER_FLEE_RANGE && distance <= CASTLE_CREEPER_RANGE &&
-        feet.y - p.y >= 6 && bot.entity.onGround === true) || entityVisible(bot, creeper) !== false) return false
+        feet.y - p.y >= 3 && bot.entity.onGround === true) || entityVisible(bot, creeper) !== false) return false
   try {
     const start = p.floored()
     const air = b => b?.name === 'air' || b?.name === 'cave_air'
     const solid = b => b?.boundingBox === 'block' && fullBlock(b) && String(b.getProperties?.()?.waterlogged) !== 'true'
     if (!solid(bot.blockAt(feet.floored().offset(0, -1, 0)))) return false
+    // A broad cave under the finished courtyard can pin several workers
+    // at once. Recheck the entire 3x3 ceiling on each outer-band pass.
+    if (feet.y - p.y < 6) {
+      if (start.y + 2 !== ground - 1) return false
+      for (let x = -1; x <= 1; x++) {
+        for (let z = -1; z <= 1; z++) {
+          if (!solid(bot.blockAt(start.offset(x, 2, z)))) return false
+        }
+      }
+      return true
+    }
     const queue = [start]
     for (const q of queue) {
       if (!solid(bot.blockAt(q.offset(0, -1, 0))) || !air(bot.blockAt(q)) ||
@@ -772,7 +783,7 @@ function fleeReflex(bot, ctx, state) {
     if (tunnelTrip && dist > CREEPER_FLEE_RANGE && dist <= CASTLE_CREEPER_RANGE &&
         (bp.y <= ground - CASTLE_CREEPER_RANGE || shelf) && e.position.y <= ground - CASTLE_CREEPER_RANGE &&
         entityVisible(bot, e) === false) return true
-    return hiddenFarmThreat(bot, ctx, e, dist) || sealedBelow(bot, e, dist) ||
+    return hiddenFarmThreat(bot, ctx, e, dist) || sealedBelow(bot, e, dist, ground) ||
       (dist > 8 && returns?.threat === e && returns.count >= 3 && Date.now() < returns.until &&
         ctx.fleetFlee?.key !== `flee:${e.id}` && entityVisible(bot, e) === false)
   }
