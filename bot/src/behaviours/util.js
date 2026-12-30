@@ -594,6 +594,10 @@ function installDigGuard(bot, ctx) {
     let props = null
     try { props = block && typeof block.getProperties === 'function' ? block.getProperties() : null } catch (_) { props = null }
     let owner = structureOwner(ctx, pos, block && block.name, props)
+    // A verified replacement may release just this floor torch. The
+    // normal fleet access reservation below still applies.
+    if (owner === 'castle' && ctx.step === 'carpet' && block.name === 'torch' &&
+        typeof rest[2] === 'function' && rest[2]() && require('../wall-light').wallLight(bot, pos)) owner = null
     if (owner === 'farm' && ctx.step === 'farmbuild' && rest[4]?.rotatePastureGate &&
         require('../farm-plan').sidewaysGate(ctx.farmBuild, block)) owner = null
     // Fleet access steps remain protected even when a different work step

@@ -287,6 +287,7 @@ function done(bot, c) {
     return st.facing === blueprint.faceName(c.face) && st.half === 'bottom'
   }
   const name = nameAt(bot, c)
+  if (c.kind === 'torch' && name?.endsWith('_carpet')) return !!require('../wall-light').wallLight(bot, c)
   return blueprint.matches(c.kind, name) || (c.windowPane === true && blueprint.matches('pane', name))
 }
 

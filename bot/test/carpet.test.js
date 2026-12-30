@@ -251,3 +251,93 @@ test('full pack can still lay carried carpets or consume the last two wool', t =
     assert.equal(ready(bot, ctx, facts, Date.now()), true)
   }
 })
+
+test('clears only floor weeds and verifies the tile before laying carpet', async t => {
+  const { bot, ctx, blocks, tick } = setup(t, { white_carpet: 4 })
+  const slots = floorCells(ctx.home)
+  for (const p of slots) blocks.set(key(p), 'poppy')
+  const p = slots[0]
+  bot.entity.position = p.offset(1.5, 0, 0.5)
+  blocks.set(key(p), 'short_grass')
+  bot.dig = async (b, _, face, guard) => {
+    assert.ok(guard())
+    assert.equal(b.name, 'short_grass')
+    blocks.delete(key(p))
+  }
+  assert.ok(ready(bot, ctx, facts, Date.now()))
+  await tick()
+  assert.equal(blocks.get(key(p)), 'white_carpet')
+  assert.equal(blocks.get(key(slots[1])), 'poppy')
+})
+
+test('wall light is confirmed before lifting a floor torch and both repair checks accept the result', async t => {
+  const { bot, ctx, blocks, tick } = setup(t, { red_carpet: 4, torch: 2 })
+  for (const q of floorCells(ctx.home)) blocks.set(key(q), 'blue_carpet')
+  const p = new Vec3(2, 65, 2)
+  blocks.set(key(p), 'torch')
+  const wall = p.offset(2, 2, 0)
+  blocks.set(key(wall), 'stone')
+  const mount = p.offset(1, 2, 0)
+  const place = bot.placeBlock.bind(bot)
+  bot.placeBlock = async (ref, face, opts) => {
+    if (bot.heldItem.name !== 'torch') return place(ref, face, opts)
+    assert.ok(opts.canPlace())
+    assert.equal(key(ref.position.plus(face)), key(mount))
+    assert.equal(blocks.get(key(p)), 'torch')
+    blocks.set(key(mount), 'wall_torch')
+  }
+  bot.dig = async (b, _, face, guard) => {
+    assert.equal(blocks.get(key(mount)), 'wall_torch')
+    assert.ok(guard())
+    blocks.delete(key(b.position))
+  }
+  assert.ok(ready(bot, ctx, facts, Date.now()))
+  await tick()
+  assert.equal(blocks.get(key(p)), 'torch')
+  await tick()
+  assert.equal(blocks.get(key(p)), 'red_carpet')
+  assert.ok(require('../src/behaviours/light').spotLit(bot, ctx.home, { dx: 2, dz: 2 }))
+  const torch = { x: 2, y: 65, z: 2, kind: 'torch' }
+  assert.ok(require('../src/behaviours/castle').done(bot, torch))
+  blocks.delete(key(mount))
+  assert.ok(!require('../src/behaviours/castle').done(bot, torch))
+})
+
+test('withdraws a spare torch first and preserves the original when a wall click fails', async t => {
+  const { bot, ctx, blocks, items, tick } = setup(t, { red_carpet: 4 })
+  for (const q of floorCells(ctx.home)) blocks.set(key(q), 'blue_carpet')
+  blocks.set('2,65,2', 'torch')
+  blocks.set('4,67,2', 'stone')
+  blocks.set('4,65,1', 'chest')
+  ctx.chests.push({ x: 4, y: 65, z: 1, contents: { torch: 2 } })
+  bot.openChest = async () => ({
+    containerItems: () => [{ name: 'torch', count: 2, type: registry.itemsByName.torch.id }],
+    async withdraw(type, _, n) { items.push({ name: 'torch', type, count: n }) },
+    async close() {},
+  })
+  let clicks = 0
+  bot.placeBlock = async () => { clicks++ }
+  bot.dig = async () => { blocks.delete('2,65,2') }
+  assert.ok(ready(bot, ctx, facts, Date.now()))
+  await tick()
+  await tick()
+  assert.equal(items.at(-1).name, 'torch')
+  await tick()
+  assert.equal(clicks, 1)
+  assert.equal(blocks.get('2,65,2'), 'torch')
+})
+
+test('installed castle guard releases only a live floor torch after wall lighting is verified', async t => {
+  const { bot, ctx, blocks } = setup(t)
+  ctx.castle = { site: { x: 143, y: 64, z: -13 }, phase: 'complete', blueprintVersion: 200006, rot: 1 }
+  const p = new Vec3(181, 64, 17)
+  blocks.set(key(p), 'torch')
+  const b = bot.blockAt(p)
+  bot.dig = async () => blocks.delete(key(p))
+  require('../src/behaviours/util').installDigGuard(bot, ctx)
+  await assert.rejects(bot.dig(b, undefined, undefined, () => true), /protected/)
+  blocks.set('179,66,17', 'wall_torch')
+  await assert.rejects(bot.dig(b, undefined, undefined, () => false), /protected/)
+  await bot.dig(b, undefined, undefined, () => true)
+  assert.ok(!blocks.has(key(p)))
+})
