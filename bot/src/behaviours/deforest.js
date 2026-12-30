@@ -1353,7 +1353,7 @@ function climbBase(bot, ctx, job, pos, feet) {
     for (const y of heights) {
       const p = new Vec3(pos.x + dx, y, pos.z + dz)
       if (p.x < minX || p.x > maxX || p.z < minZ || p.z > maxZ || y > pos.y) continue
-      if (column && job.target.failedBase?.equals(p)) continue
+      if (job.target?.failedBase?.equals(p)) continue
       if (standable(bot, p) && solidBelow(bot, p) && !bot.blockAt(p.offset(0, -1, 0))?.name?.endsWith('_leaves') &&
           clearColumn(bot, ctx, job, p, Math.max(y, pos.y - 3))) options.push(p)
     }
@@ -1393,13 +1393,13 @@ function ladder(bot, ctx, job, t, block, deny, now, advance) {
   if (approach) t.base ??= climbBase(bot, ctx, job, pos, feet)
   // When the canopy seals every column, tree work can still use the
   // ordinary ladder to trim reachable wild leaves. Tidy keeps foliage.
-  if (approach && (t.base || job.tidy)) {
+  if (approach && (t.base || job.tidy || t.failedBase)) {
     const s = t.base
     if (!s || !feet.equals(s)) {
       const far = s && t.kind === 'column' && feet.distanceTo(s) > 8
       if (s && walk(bot, ctx, job, s, 0, `deforest:stance:${s}${far ? ':approach' : ''}`, now,
         new goals.GoalNear(s.x, s.y, s.z, far ? 4 : 0), far ? WALK_MS : STANCE_MS)) return
-      if (s && t.kind === 'column' && !t.failedBase) {
+      if (s && !t.failedBase) {
         logLine(t, 'a', `alternate-base feet=${feet} base=${s} path=${ctx.lastPathStatus}`)
         t.failedBase = s
         t.base = null
