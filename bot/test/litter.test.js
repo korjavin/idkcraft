@@ -537,3 +537,19 @@ test('zj3s: temporary blocks sealing the Gothic moat become permanent lining', (
   assert.equal(protectedAt(210, 56, 24), false)
   assert.equal(protectedAt(207, 60, 19), false)
 })
+
+test('fleet cleanup interrupts ambient scaffold trips without losing the target', () => {
+  const goal = require('../src/goal')
+  const w = world()
+  const ctx = { step: 'gather', castle: { fleetProject: 23 } }
+  place(w, ctx, new Vec3(0, 64, 0), 'dirt')
+  w.bot.entity.position = new Vec3(10, 64, 0)
+  const available = () => goal.MENU.tidy.feasible({ time: 'day' }, w.bot, ctx)
+  assert.equal(available(), true)
+  ctx.step = 'tidy'
+  goal._applyChoice(w.bot, ctx, {}, { step: 'castle', source: 'castle-rule' }, 'tidy', false, 'facts-changed', '')
+  assert.equal(ctx.step, 'castle')
+  assert.equal(available(), false)
+  ctx.tidyRetryAt -= 180_001
+  assert.equal(available(), true)
+})
