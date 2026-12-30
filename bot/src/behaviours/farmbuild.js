@@ -866,3 +866,4 @@ module.exports.fenceSweep = fenceSweep
 module.exports.walk = walk
 module.exports.upkeepStatus = upkeepStatus
 module.exports.RING_RETRY_MS = RING_RETRY_MS
+module.exports.visitDue = visitDue

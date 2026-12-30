@@ -4382,7 +4382,8 @@ async function decide(bot, ctx, timing) {
       prepWaitReleased(ctx) && ctx.fleetPrepBound.releaseUntil - Date.now() <= PREP_RELEASE_MS - 30_000 &&
       fleetPrepWaiting(bot, ctx, true)
   if (prepResume) ctx.fleetPrepBound = null
-  const prepWaiting = !stallHeld && fleetPrepWaiting(bot, ctx) && !prepWaitReleased(ctx)
+  const prepWaiting = !stallHeld && !(activePasture(ctx, facts) && !finished && ctx.farmBuild.built) &&
+    fleetPrepWaiting(bot, ctx) && !prepWaitReleased(ctx)
   // The ordinary stone leg checks the bank first. A failed quarry entrance
   // can be bypassed only by the same verified prep-supply approach scout.
   const stoneFailure = ctx.stepFail?.castlefetch
@@ -4560,6 +4561,18 @@ async function decide(bot, ctx, timing) {
     }
     const carpet = require('./behaviours/carpet')
     if (prev === 'carpet' && !finished) return { action: prev, sprint: false, source: 'goal-fsm' }
+    // A blocked fleet helper can spend its rest window on its scheduled
+    // pasture visit. Leave active prep and unsupplied workers alone.
+    if (prev === 'rest' && st?.phase === 'prep' && st.fleetProject && prepWaitReleased(ctx) &&
+        facts.castle === 'blocked' && facts.health >= 16 && !opInFlight(ctx) &&
+        ctx.farmBuild?.pasture && ctx.farmBuild.built && bot.inventory.items().some(i => i.name === 'wheat' && i.count > 0) &&
+        require('./behaviours/farmbuild').visitDue(bot, ctx.farmBuild) &&
+        MENU.farmbuild.feasible(facts, bot, ctx) && !failHolds(ctx, 'farmbuild', text, bot)) {
+      const choice = { step: 'farmbuild', source: 'goal-fsm', fsm: 'farmbuild' }
+      applyChoice(bot, ctx, facts, choice, prev, finished, 'flock-upkeep', text)
+      noteChoice(bot, ctx, facts, ['farmbuild'], choice, prev, status, 'flock-upkeep', null, text, 0)
+      return { action: 'farmbuild', sprint: false, source: 'goal-fsm' }
+    }
     if (free &&
         (!st || st.parked || st.phase === 'complete')) {
       const feed = !opInFlight(ctx) && require('./behaviours/nearby-feed').ready(bot, ctx, now)
