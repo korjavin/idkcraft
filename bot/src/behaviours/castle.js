@@ -4671,8 +4671,8 @@ function startPrepLift(bot, ctx, st, choice, now) {
   })
 }
 
-function liftEquipped(bot, st, now) {
-  return st?.phase === 'complete' && st.fleetProject && !st.parked && blueprint.isLighthouse(st.blueprintVersion) &&
+function liftEquipped(bot, st, now, cleanup = false) {
+  return st?.phase === 'complete' && st.fleetProject && !st.parked && (cleanup || blueprint.isLighthouse(st.blueprintVersion)) &&
     bot.supportsGuardedDig && bot.health >= 16 &&
     bot.time?.timeOfDay < 9000 && !(exteriorVisits.get(st)?.retry > now) &&
     // A helper carrying a lift kit need not wait for the two suppliers.
@@ -4681,8 +4681,8 @@ function liftEquipped(bot, st, now) {
     fleetCastle.memberIndex(bot) >= 0 && dirtOnHand(bot) >= SHELTER_RESERVE + (liftSupplier(bot) ? 2 : 8)
 }
 
-function exteriorReady(bot, ctx, st, now) {
-  if (!liftEquipped(bot, st, now) || !siteLoaded(bot, st) || !nearSite(bot, st) || !(Math.abs(bodyPos(bot)?.y - st.site.y) <= 1)) return false
+function exteriorReady(bot, ctx, st, now, cleanup = false) {
+  if (!liftEquipped(bot, st, now, cleanup) || !siteLoaded(bot, st) || !nearSite(bot, st) || !(Math.abs(bodyPos(bot)?.y - st.site.y) <= 1)) return false
   if (liftSupplier(bot)) return true
   const limit = Math.min(postLift.MAX_TOWER_LIFT, dirtOnHand(bot) - SHELTER_RESERVE)
   return litterTargets(bot, ctx, st, now, true).filter(c => c.sweepName && !aboveTowerFloor(st, c) &&
@@ -4696,7 +4696,9 @@ function liftEligible(b, now) {
 }
 
 function startExterior(bot, ctx, st, now) {
-  if (!exteriorReady(bot, ctx, st, now) || !bot.entity.onGround || bot.entity.isInWater) return false
+  // Only the lead retries failed Gothic walks. Do not schedule extra visits.
+  const cleanup = st.blueprintVersion === 200006 && fleetCastle.roster()[0] === bot.username && !manualActive(st, now)
+  if (!exteriorReady(bot, ctx, st, now, cleanup) || !bot.entity.onGround || bot.entity.isInWater) return false
   const visit = { retry: now + 30000 }
   exteriorVisits.set(st, visit)
   const { w, d } = blueprint.siteDimensions(st.rot, st.blueprintVersion)
@@ -4706,16 +4708,21 @@ function startExterior(bot, ctx, st, now) {
   const post = (p, name) => SCAFFOLD_MATS.has(name) && nameAt(bot, p) === name &&
     !aboveTowerFloor(st, p) && !flat.threatenedByPlayer(othersOnly(bot), p.x, p.y, p.z) &&
     isLitter(bot, ctx, st, p.x, p.y, p.z, w, d)
-  const candidates = litterTargets(bot, ctx, st, now, true).filter(c => {
+  const candidates = []
+  for (const c of litterTargets(bot, ctx, st, now, !cleanup)) {
     const b = st.blocked?.[bkey(st, c.idx)]
-    return c.y >= st.site.y + 6 && c.y <= st.site.y + postLift.MAX_TOWER_LIFT + 4 && liftEligible(b, now) &&
-      away(c, players) && post(c, c.sweepName)
-  })
+    if (c.y < st.site.y + 6 || c.y > st.site.y + postLift.MAX_TOWER_LIFT + 4 || !liftEligible(b, now)) continue
+    if (cleanup && (c.y > st.site.y + 12 || !['stance', 'unreachable'].includes(b?.why) ||
+        !blueprint.inFootprint(st, c) || accessRecord.protects(bot, st, c))) continue
+    const sweepName = cleanup ? nameAt(bot, c) : c.sweepName
+    if (away(c, players) && post(c, sweepName)) candidates.push(cleanup ? { ...c, sweepName } : c)
+  }
   const slot = fleetCastle.memberIndex(bot)
   // The planner keeps insertion order for equally productive bases.
   if (slot === 3) candidates.reverse()
   return postLift.startTower(bot, ctx, st, visit, candidates, {
     current: () => fleetWorking(bot, ctx, st) && exteriorVisits.get(st) === visit,
+    cleanup,
     released: () => fleetCastle.memberIndex(bot) !== slot,
     dirt: () => dirtOnHand(bot) - SHELTER_RESERVE,
     post: (p, name) => away(p, nearby()) && post(p, name),
