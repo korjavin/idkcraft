@@ -40,6 +40,17 @@ function quiet(fn) {
 }
 
 describe('neuc.65.6 fall death marks a small danger disc', () => {
+  it('onf7 marks a fall even with a nearby Enderman, retaining the hostile count', () => {
+    const { bot, ctx } = deathBot({ x: 192, y: 64, z: 56 }, {
+      lastHostileSnap: { count: 1, name: 'enderman', dist: 2.9 },
+    })
+    bot.entity.velocity = { y: -1.5 }
+    const lines = quiet(() => handleDeath(bot, null))
+    assert.ok(lines.some(line => line.includes('hostiles=1') && line.endsWith('cause=fall')))
+    assert.ok(lines.includes('danger: fall death marked'))
+    assert.equal(ctx.danger.spots[0].fall, true)
+  })
+
   it('a hostile-free death marks a fall disc of FALL_RADIUS; a hostile death does not', () => {
     const { bot, ctx } = deathBot(CELL)
     assert.equal(danger.markFallDeath(bot, ctx, 0), true)
@@ -58,6 +69,8 @@ describe('neuc.65.6 fall death marks a small danger disc', () => {
     assert.equal(danger.count(fall.ctx), 1)
     assert.ok(lines.includes('danger: fall death marked'))
     const mob = deathBot(CELL, { lastHostileSnap: { count: 1, name: 'zombie', dist: 2 } })
+    mob.ctx.deathMsg = { at: Date.now() - 6000, cause: 'fall' }
+    mob.ctx.hurtLog = [{ at: Date.now() - 3000, cause: 'fall', drop: 2 }]
     const mobLines = quiet(() => handleDeath(mob.bot, null))
     assert.equal(danger.count(mob.ctx), 1, 'a mob death marks its own wide disc')
     assert.equal(mob.ctx.danger.spots[0].fall, undefined)

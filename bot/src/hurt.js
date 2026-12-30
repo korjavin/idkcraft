@@ -182,11 +182,15 @@ function evidence(bot, ctx, now = Date.now()) {
   } catch (_) { return 'err' }
 }
 
+function freshDeathMessage(ctx, now = Date.now()) {
+  const dm = ctx && ctx.deathMsg
+  return dm && now - dm.at <= DEATH_CAUSE_MS ? dm.cause : null
+}
+
 function deathCause(bot, ctx, now = Date.now()) {
   const log = (ctx && ctx.hurtLog) || []
   const last = log[log.length - 1]
-  const dm = ctx && ctx.deathMsg
-  let cause = dm && now - dm.at <= DEATH_CAUSE_MS ? dm.cause : null
+  let cause = freshDeathMessage(ctx, now)
   if (!cause && last && now - last.at <= DEATH_CAUSE_MS && last.cause !== 'unknown') cause = last.cause
   if (!cause) { try { cause = classify(bot, ctx || {}, 20, now) } catch (_) { cause = 'unknown' } }
   if (cause === 'unknown') cause += `/${evidence(bot, ctx || {}, now).replace(/ /g, ',')}`
@@ -196,4 +200,4 @@ function deathCause(bot, ctx, now = Date.now()) {
   return cause
 }
 
-module.exports = { install, noteHurt, deathCause, classify, causeOfMessage }
+module.exports = { install, noteHurt, deathCause, freshDeathMessage, classify, causeOfMessage }
