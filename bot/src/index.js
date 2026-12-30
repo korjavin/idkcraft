@@ -2270,7 +2270,11 @@ function deathHostiles(bot) {
   return hostiles
 }
 
-function deathLine(bot) {
+function readDeathCause(bot) {
+  try { return require('./hurt').deathCause(bot, bot._tickerCtx) } catch (_) { return 'unknown' }
+}
+
+function deathLine(bot, cause = readDeathCause(bot)) {
   let health = typeof bot.health === 'number' ? bot.health : 20
   let hostiles = 0
   let nearest = null
@@ -2287,8 +2291,6 @@ function deathLine(bot) {
   const at = pos ? `${Math.floor(pos.x)} ${Math.floor(pos.y)} ${Math.floor(pos.z)}` : 'unknown'
   let line = `death health=${health} hostiles=${hostiles} at ${at}`
   if (nearest && nearest.name) line += ` nearest=${nearest.name} ${nearest.dist.toFixed(1)}`
-  let cause = 'unknown'
-  try { cause = require('./hurt').deathCause(bot, bot._tickerCtx) } catch (_) { /* cause best-effort */ }
   return line + deathFacts(bot, pos) + ` cause=${cause}`
 }
 
@@ -2376,7 +2378,9 @@ function handleDeath(bot, ticker) {
   if (ticker && typeof ticker.clearLead === 'function') ticker.clearLead()
   if (ticker && typeof ticker.cancelGreet === 'function') ticker.cancelGreet()
   try { fightMod.endFight(bot, bot._tickerCtx || {}, 'died') } catch (_) { /* fight log best-effort */ }
-  console.log(deathLine(bot))
+  const fallMessage = require('./hurt').freshDeathMessage(bot._tickerCtx) === 'fall'
+  const cause = readDeathCause(bot)
+  console.log(deathLine(bot, cause))
   require('./food-rate').note(bot._tickerCtx, 'deaths')
   // 9kd: a water death (guardian/drowned) bans the swim, so the sheep
   // search rings never walk the same monument cell twice in a day. The
@@ -2395,7 +2399,10 @@ function handleDeath(bot, ticker) {
     // neuc.65.6: a dry, hostile-free death is a fall — the small disc keeps
     // the next life's paths off the drop (prod v2: ten at one doorstep).
     else {
-      const n = deathHostiles(bot)
+      // A nearby mob alone must not turn a lethal drop into a wide mob disc.
+      // The hurt log can describe a previous hit. Require current evidence.
+      const dropped = cause === 'fall' && (fallMessage || require('./hurt').classify(bot, ctx || {}, 20) === 'fall')
+      const n = dropped ? 0 : deathHostiles(bot)
       if (dangerMod.markFallDeath(bot, ctx, n)) console.log('danger: fall death marked')
       else if (dangerMod.markMobDeath(bot, ctx, n)) console.log('danger: mob death marked')
     }
