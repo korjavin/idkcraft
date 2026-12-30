@@ -448,3 +448,31 @@ it('Gothic routes cross each moat edge through a clear gate in every rotation', 
     }
   }
 })
+
+it('lights every two-high standing cell on the Gothic lofts, pitches and cap', () => {
+  const b = bp.blueprintOf(200006)
+  const key = (x, y, z) => [x, y, z].join()
+  const solid = new Set([...b.PLAN, ...b.DECOR].filter(c => !['air', 'torch'].includes(c.kind))
+    .map(c => key(c.dx, c.dy, c.dz)))
+  const queue = []
+  for (const { dx, dy, dz, kind } of b.PLAN) {
+    if (kind !== 'torch' || dy <= b.LEVELS.attic || dy > b.LEVELS.cap + 1) continue
+    assert.ok(solid.has(key(dx, dy - 1, dz)))
+    queue.push([dx, dy, dz, 14])
+  }
+  const lit = new Set()
+  for (let i = 0; i < queue.length; i++) {
+    const [x, y, z, level] = queue[i]
+    const k = key(x, y, z)
+    if (solid.has(k) || lit.has(k)) continue
+    lit.add(k)
+    if (level > 1) for (const [a, b, d] of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]) {
+      queue.push([x + a, y + b, z + d, level - 1])
+    }
+  }
+  for (const { dx, dy, dz, kind } of b.PLAN) {
+    if (dy < b.LEVELS.attic || dy > b.LEVELS.cap || !['stone', 'planks', 'frame'].includes(kind)) continue
+    const feet = key(dx, dy + 1, dz)
+    if (!solid.has(feet) && !solid.has(key(dx, dy + 2, dz))) assert.ok(lit.has(feet), feet)
+  }
+})

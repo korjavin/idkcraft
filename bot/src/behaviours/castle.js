@@ -4136,7 +4136,38 @@ function moatSupply(bot, ctx, st, c) {
 
 // Both the menu and executor use the ordinary guarded sweep and bottom-up
 // fill selectors. A funded structural repair keeps its normal plan path.
+// The normal dark scan stops below the Gothic attic. Light the roof
+// before scaffold cleanup, without pulling the repair crew off masonry.
+function roofLighting(bot, ctx, st, now) {
+  if (st.blueprintVersion !== 200006 || st.phase !== 'complete' || !st.fleetProject ||
+      (ctx.step === 'castlefetch' && !isFinished(ctx.stepStatus) && !(ctx.castleWord?.lightingProject === st &&
+        (!ctx.castleFetch || ctx.castleFetch.kind === 'torch')))) return null
+  const p = bodyPos(bot)
+  if (!p) return null
+  const held = usable(bot, 'torch', ctx)
+  const lead = fleetCastle.memberIndex(bot) === 0
+  if (!held && (!lead || fetchHeld(ctx, 'torch', now))) return null
+  if (!held) {
+    const storage = require('./packroom')
+    const wait = storage.acquireCapacity(ctx, 'torch')
+    if (wait?.chest && !storage.acquireCanResume(bot, ctx, wait)) return null
+  }
+  const { roofLights } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
+  let best = null, distance = Infinity, left = 0
+  for (const c of roofLights) {
+    const b = st.blocked?.[bkey(st, c.idx)]
+    if (b?.retired || b?.until > now || (!lead && !inReach(bot, c)) ||
+        !openForPlace(bot, c) || blockAtXYZ(bot, c.x, c.y - 1, c.z)?.boundingBox !== 'block') continue
+    left++
+    const d = Math.hypot(c.x + 0.5 - p.x, c.z + 0.5 - p.z, 3 * (c.y - p.y))
+    if (d < distance) { best = c; distance = d }
+  }
+  return best && darkAskOpen(ctx, held, now) ? { ...best, roofLighting: left } : null
+}
+
 function maintenanceChoice(bot, ctx, st, cell, now) {
+  const lighting = roofLighting(bot, ctx, st, now)
+  if (lighting) return lighting
   if (!manualActive(st, now)) {
     const moat = moatChoice(bot, ctx, st, cell, now)
     if ((ctx.step === 'castlefetch' && !isFinished(ctx.stepStatus)) ||
@@ -5005,6 +5036,10 @@ function menuWord(bot, ctx, now, measure) {
           return stockWord(bot, 'stone', ctx.castleWord.left, ctx)
         }
       }
+    }
+    if (priority?.roofLighting) {
+      ctx.castleWord = { kind: 'torch', left: priority.roofLighting, lightingProject: st, repair: true }
+      return stockWord(bot, 'torch', priority.roofLighting, ctx)
     }
     if (fenceDecor(priority) && priority.idx >= blueprint.DECOR_BASE) {
       const kind = priority.kind
@@ -8824,6 +8859,10 @@ function castle(bot, ctx, _target, _state, measure = readUntimed) {
   // in the dark site by day); none on hand, menuFact words torch-none.
   const priority = maintenanceChoice(bot, ctx, st, cells[r.idx], now)
   if (priority && priority !== cells[r.idx]) {
+    if (priority.roofLighting) {
+      if (!findItem(bot, 'torch', ctx)) return stepDone(ctx)
+      return work(bot, ctx, st, priority, now, 'lighting the Gothic roof')
+    }
     if (priority.moatUntil && !fillItem(bot, ctx)) return moatSupply(bot, ctx, st, priority)
     if (fenceDecor(priority)) {
       if (shortOf(bot, ctx, priority)) stepDone(ctx)
