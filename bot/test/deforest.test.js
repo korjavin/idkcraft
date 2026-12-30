@@ -1995,3 +1995,36 @@ test('floating oak retries a different climb base once after noPath', t => {
   assert.ok(target.noColumnPath)
   assert.equal(tower.length, 0)
 })
+
+test('unreachable raised stump retries from grade under the oak canopy', t => {
+  const { game, tower } = nativeForest(t)
+  const { bot, natural, blocks, place } = game
+  const ticker = createTicker({ bot, brain: {} })
+  t.after(() => ticker.destroy())
+  const ctx = bot._tickerCtx
+  blocks.clear()
+  const grade = natural[0], stump = grade.offset(0, 7, 0), high = stump.offset(0, 5, 0)
+  place(high, 'oak_log')
+  place(stump.offset(0, -1, 0), 'dirt')
+  for (let x = -2; x <= 2; x++) for (let z = -2; z <= 2; z++) {
+    if (x || z) place(high.offset(x, -2, z), 'oak_leaves')
+  }
+  bot.entity.position = grade.offset(1.5, 0, 0.5)
+  const move = bot.pathfinder.setGoal
+  bot.pathfinder.setGoal = function (goal) {
+    if (goal?.y === stump.y) this.goal = goal
+    else move.call(this, goal)
+  }
+  assert.ok(deforest.startTree(bot, ctx, { logs: [high], name: 'oak_log', stump, floating: true }))
+  const now = Date.now()
+  deforest.tick(bot, ctx, now)
+  ctx.lastPathStatus = 'noPath'
+  deforest.tick(bot, ctx, now + 3000)
+  ctx.lastPathStatus = null
+  deforest.tick(bot, ctx, now + 4000)
+  deforest.tick(bot, ctx, now + 5000)
+  assert.equal(tower.length, 8)
+  assert.equal(bot.entity.position.y, high.y - 4)
+  assert.equal(bot.blockAt(stump.offset(0, -1, 0)).name, 'dirt')
+  assert.equal(bot.blockAt(high.offset(1, -2, 0)).name, 'oak_leaves')
+})
