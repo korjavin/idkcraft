@@ -967,13 +967,13 @@ it('routes level Gothic obstructions across a roof gap to visible footing', () =
   }
 })
 
-it('Gothic sweep retries from visible grade below a floating scaffold after noPath', () => {
+for (const recorded of [true, false]) it(`Gothic sweep retries from visible grade after noPath (recorded=${recorded})`, () => {
   const st = own({ fleetProject: 23, blueprintVersion: 200006 })
   const bot = worldBot(new Map([[key(113, 63, 214), 'stone'], [key(114, 67, 215), 'dirt']]), new Vec3(101, 64, 214))
   const read = bot.blockAt
   bot.blockAt = p => ({ ...read(p), shapes: [[0, 0, 0, 1, 1, 1]] })
   const c = castle.litterCell(st, 81, 115, 68, 214)
-  c.sweepName = 'tuff'
+  if (recorded) c.sweepName = 'tuff'
   bot.world = { raycast: eye => ({ position: eye.y < 66 && eye.z === 214.5 ? new Vec3(115, 68, 214) : new Vec3(114, 68, 214) }) }
   const ctx = { castle: st, castleGoalIdx: c.idx, lastPathStatus: 'noPath' }
   ctx.castleGoal = bot.pathfinder.goal = {}
