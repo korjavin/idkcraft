@@ -1118,6 +1118,16 @@ test('a suspended last wall step cannot recall a grounded worker until its start
     if (c.kind === 'dig') st.blocked[st.blueprintVersion + ':' + c.idx] = { until: Date.now() + 60000 }
   }
   assert.equal(castle.menuFact(bot, ctx), 'blocked')
+  // A worker on the canal bed can clear the next layer without leaving the moat.
+  const ledge = blueprint.absPlan(st.site, st.rot, st.blueprintVersion).cells.find(c => c.kind === 'dig' && c.y === st.site.y - 1)
+  const id = st.blueprintVersion + ':' + ledge.idx
+  const blocked = st.blocked[id]
+  delete st.blocked[id]
+  f.blocks.set(key(ledge), 'cobblestone')
+  bot.entity.position = new Vec3(ledge.x + 1.5, ledge.y - 1, ledge.z + 0.5)
+  assert.equal(castle.peek(bot, st, Date.now(), ctx).cell?.idx, ledge.idx)
+  st.blocked[id] = blocked
+  bot.entity.position = start.offset(-2.5, -1, 0.5)
   assert.ok(rec.protects(bot, st, f.first.pos))
   f.blocks.set(floor, 'dirt')
   assert.equal(castle.menuFact(bot, ctx), 'clear')
