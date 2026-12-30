@@ -4521,6 +4521,12 @@ async function decide(bot, ctx, timing) {
   if (upkeep && st?.phase === 'complete' && !opInFlight(ctx)) {
     const castle = require('./behaviours/castle')
     const requested = castle.manualGrounds(st, now)
+    // Crossing the castle visit radius must not turn a shepherd around
+    // mid-trip or leave an animal midway through an open gate.
+    const pen = ctx.farmBuild?.pen
+    const tending = inspection && (ctx.farmBuild.walkKey === 'pasture' ||
+      pen?.ep || pen?.breed || pen?.shut || pen?.done || pen?.breedShut || pen?.supply)
+    if (tending && !requested && !ownerBuild) return { action: prev, sprint: false, source: 'goal-fsm' }
     if (!ownerBuild && !require('./castle').isLighthouse(st.blueprintVersion) &&
         (requested || free || inspection || prev === 'gocastle') &&
         gocastleGo(facts, bot, ctx) && !failHolds(ctx, 'gocastle', text, bot)) {

@@ -119,6 +119,21 @@ test('distant manual and due visits bring a distracted farm worker back before f
   }
 })
 
+test('routine grounds visits let a shepherd reach the flock and shut the gate', async () => {
+  for (const work of [{ walkKey: 'pasture' }, { visitAt: Date.now() + 60000, pen: { shut: { tries: 0 } } }, { pen: { ep: { name: 'sheep' } } }, { pen: { breedShut: true } }]) {
+    const { ctx, bot } = setup()
+    bot.entity.position = new Vec3(84, 63, 99)
+    bot.blockAt = () => null
+    ctx.castle.visitedAt = 0
+    ctx.farmBuild = { pasture: true, built: true, site: { x: 80, y: 63, z: 100 }, ...work }
+    ctx.step = 'farmbuild'
+    ctx.stepStatus = 'running'
+    assert.equal((await goal.decide(bot, ctx)).action, 'farmbuild')
+    castle.manualTidy(ctx.castle, true)
+    assert.equal((await goal.decide(bot, ctx)).action, 'gocastle')
+  }
+})
+
 test('full packs can work on a column, but rotation leaves an active climber alone', () => {
   const { ctx, bot, column } = setup('A')
   column(-15, 9)
