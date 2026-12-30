@@ -1340,7 +1340,7 @@ function fenceBounds({ site, rot, blueprintVersion }) {
 // Fence band (idkcraft-g0z.44): cells within 1 of the fence ring line,
 // both sides, dy 0..3 — the post-complete sweep band. Absolute
 // {x,y,z} cells, deduped. Pure.
-function fenceBandCells(state) {
+function fenceBandCells(state, secondRow = false) {
   try {
     const site = state && state.site
     if (!site || typeof site.x !== 'number') return []
@@ -1355,6 +1355,16 @@ function fenceBandCells(state) {
     }
     for (let dy = 0; dy <= 3; dy++) {
       const y = site.y + dy
+      if (secondRow) {
+        for (let x = x0 - 2; x <= x1 + 2; x++) {
+          push(x, y, z0 - 2)
+          push(x, y, z1 + 2)
+        }
+        for (let z = z0 - 1; z <= z1 + 1; z++) {
+          push(x0 - 2, y, z)
+          push(x1 + 2, y, z)
+        }
+      }
       for (let x = x0 - 1; x <= x1 + 1; x++) {
         for (const z of [z0 - 1, z0, z0 + 1, z1 - 1, z1, z1 + 1]) push(x, y, z)
       }
