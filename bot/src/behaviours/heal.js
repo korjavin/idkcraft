@@ -137,6 +137,9 @@ function plan(bot, ctx, h, cap) {
   const minY = minWorkY(bot, ctx)
   const inRange = workHeight(bot, ctx, minY)
   const due = [...own, ...due0].filter((e) => inRange(e) && (e.fails || 0) < MAX_FAILS)
+  // Distance ranks can flip each tick. Revalidate the active group first.
+  const active = h.approach ? due.findIndex(e => key3(e) === h.approach) : -1
+  if (active > 0) due.unshift(...due.splice(active, 1))
   const seen = new Set()
   for (const c0 of due) {
     if (seen.has(c0)) continue

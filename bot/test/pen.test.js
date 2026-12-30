@@ -721,6 +721,29 @@ describe('Baritone farm flock', () => {
     assert.equal(pen.ready(bot, fb), true)
   })
 
+  it('draws a distant sheep past the gate and puts wheat away before walking out', () => {
+    const { bot, fb, ctx } = setup([['wheat', 1]], 0)
+    fb.site = { ...SITE, x: 8 }
+    fb.pasture = true
+    const sheep = animal(bot, 6, 'sheep', 12.5, 1.5)
+    bot.entity.position = GATE.offset(0.5, 0, 1.5)
+    bot.heldItem = { name: 'wheat' }
+    fb.pen = { ep: { id: 6, name: 'sheep', food: 'wheat', phase: 'lead', start: now - 30000, leadAt: now - 25000 } }
+    pen.tick(bot, ctx, fb)
+    assert.equal(fb.pen.ep.phase, 'lead')
+    assert.ok(bot.entity.position.z > 5)
+    sheep.position = GATE.offset(0.5, 0, 4.5)
+    now += 1000
+    pen.tick(bot, ctx, fb)
+    assert.equal(bot.heldItem, null)
+    now += 1000
+    pen.tick(bot, ctx, fb)
+    assert.ok(bot.entity.position.z > 5)
+    now += 1000
+    pen.tick(bot, ctx, fb)
+    assert.ok(bot.entity.position.z < 0)
+  })
+
   it('prefers a sheep founder to a closer cow, even with four mixed residents', async () => {
     const { bot, fb, ctx } = setup([['wheat', 1]], 1)
     for (let i = 2; i < 5; i++) animal(bot, i, 'pig', 11.5, 2.5)
