@@ -4403,3 +4403,13 @@ test('Gothic crew keeps newly furnished cuts and recovers stacked stow rugs from
   assert.ok(!ctx.castleCarry)
   assert.equal(key(ctx.castlePickup), '141,65,40')
 })
+
+test('late Gothic prep salvages old gate rails instead of stowing them outside', t => {
+  const { client, blocks } = setup(t)
+  const { bot } = client(names[0])
+  const st = { fleetProject: 1, site: { x: 1, y: 64, z: 2 }, rot: 1, blueprintVersion: 200006, phase: 'prep' }
+  const gate = blueprint.gatesFor(st)[0]
+  blocks.set(key(gate), 'birch_fence')
+  const work = castle.prepTargets(bot, {}, st, Date.now())
+  assert.equal(work.find(c => key(c) === key(gate))?.reclaim, 'birch_fence')
+})

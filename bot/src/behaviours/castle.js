@@ -1462,7 +1462,12 @@ function prepTargets(bot, ctx, st, now, refresh = false) {
         const toDoor = c.x >= Math.min(entry.x, door.x) && c.x <= Math.max(entry.x, door.x) &&
           c.z >= Math.min(entry.z, door.z) && c.z <= Math.max(entry.z, door.z)
         const path = onPath(c.x, c.z) && (c.prep !== 'obstruction' || vegetation.test(c.obstruction))
-        const old = prior && prior.get(`${c.x},${c.y},${c.z}`)
+        // A prep worker may reach a new portal before the repair crew.
+        // Reuse the old rail instead of planting it outside the castle.
+        const cellKey = `${c.x},${c.y},${c.z}`
+        const target = at.get(cellKey)
+        if ((target?.kind === 'gate' || target?.gateHead) && blueprint.matches('fence', c.obstruction)) c.reclaim = c.obstruction
+        const old = prior && prior.get(cellKey)
         if (old && ['planks', 'stairs', 'frame', 'fence', 'stone'].includes(old.kind)) {
           const n = nameAt(bot, c)
           if (c.prep !== 'fill' && blueprint.matches(old.kind, n)) c.reclaim = n
