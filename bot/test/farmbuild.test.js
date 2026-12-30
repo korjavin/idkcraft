@@ -1205,6 +1205,16 @@ describe('pasture gate alignment (idkcraft-swoj)', () => {
     return { bot, fb, ctx, gate, w, counts: () => [digs, places] }
   }
 
+  it('keeps solid logs under the pen when prep replaces a footing check', () => {
+    const { bot, fb, w } = fixture('south')
+    fb.site.prep = [{ dx: 7, dy: -1, dz: 6, kind: 'ground', phase: 'prep' }]
+    const [cell] = fp.planFor(fb)
+    w.set(87, 63, 106, 'oak_log')
+    assert.equal(build.cellDone(bot, fb, cell), true)
+    w.set(87, 63, 106, 'air')
+    assert.equal(build.cellDone(bot, fb, cell), false)
+  })
+
   it('levels a bare escape step beside the fence without opening the pasture floor', async () => {
     const { bot, fb, ctx, w } = fixture('south')
     const cell = fp.planFor(fb).find(c => c.dx === 1 && c.dz === 2 && c.dy === 0)
