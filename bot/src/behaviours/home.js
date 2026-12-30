@@ -652,7 +652,7 @@ function clearReturnGate(bot, ctx) {
       ctx.step !== 'gohome' || ctx.body?.owner !== 'work' || ctx.paused || ctx.breath) return false
   if (st.gateDigging) return true
   if (st.gateTried || ctx.digInFlight) return false
-  const gate = castleData.decorPlan(castle.site, castle.rot, castle.blueprintVersion).cells.find(c => c.kind === 'gate')
+  const gate = castleData.nearestGate(castle, bot.entity.position)
   if (!gate?.face) return false
   const panel = new Vec3(gate.x, gate.y, gate.z)
   const head = panel.offset(0, 1, 0)

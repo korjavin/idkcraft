@@ -354,6 +354,16 @@ function nearFarm(p, ctx) {
   return p.x >= s.x - FARM_MARGIN && p.x <= s.x + width + FARM_MARGIN &&
     p.z >= s.z - FARM_MARGIN && p.z <= s.z + D + FARM_MARGIN && Math.abs(p.y - s.y) <= FARM_MARGIN
 }
+// A large hall's corners extend past CASTLE_ROCK_RANGE. Guard the
+// actual fence line during transit, including the approach from outside.
+function nearHallFence(p, ctx) {
+  if (!p || ctx?.castleBuildFlight || ctx?.buildCellsInFlight || ctx?.farmBuilderFlight) return false
+  return !!castle.anyCastle(ctx, st => {
+    if (st.blueprintVersion !== 200006 || Math.abs(p.y - st.site.y) > 3) return false
+    const { x0, x1, z0, z1 } = castle.fenceBounds(st)
+    return Math.abs(Math.min(p.x - x0, x1 + 1 - p.x, p.z - z0, z1 + 1 - p.z)) <= 6
+  })
+}
 function nearAnyCastle(bot, ctx) {
   try {
     // Site prep levels the site: Baritone scaffold placed inside it is a new
@@ -419,7 +429,8 @@ function movementsFor(owner, bot, ctx, extra) {
   // Keep Baritone transit from mining below a fence or building a stile.
   // Explicit builder batches still own their break/place operations.
   const farmWalk = process.env.BOT_BODY === 'baritone' && !ctx?.farmBuilderFlight && (bot.pathfinder?.goal?.penWalk || nearFarm(bodyPos(bot), ctx))
-  const noEditWalk = farmWalk || grading || (forest && !pillar) || maintenance || extra?.noEditWalk || (ctx?.demolish?.goal && ctx.demolish.goal === bot.pathfinder?.goal && !demolishBuild) || (ctx?.patch?.goal && ctx.patch.goal === bot.pathfinder?.goal) ||
+  const hallWalk = process.env.BOT_BODY === 'baritone' && nearHallFence(bodyPos(bot), ctx)
+  const noEditWalk = hallWalk || farmWalk || grading || (forest && !pillar) || maintenance || extra?.noEditWalk || (ctx?.demolish?.goal && ctx.demolish.goal === bot.pathfinder?.goal && !demolishBuild) || (ctx?.patch?.goal && ctx.patch.goal === bot.pathfinder?.goal) ||
     (pickup && pickup === bot.pathfinder?.goal) ||
     bot.pathfinder?.goal?.shareRetreat || bot.pathfinder?.goal?.tidyWalk || // h0lo.64: tidy walks never edit the world
     bot.pathfinder?.goal?.hostileClusterExit ||

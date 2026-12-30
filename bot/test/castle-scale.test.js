@@ -423,3 +423,28 @@ it('Gothic spire has a two-way walking route all the way to the tip after glazin
   assert.ok(route(b.ENTRANCE, summit), 'bridge to summit')
   assert.ok(route(summit, b.ENTRANCE), 'summit to bridge')
 })
+
+it('Gothic routes cross each moat edge through a clear gate in every rotation', () => {
+  for (const rot of [0, 1, 2, 3]) {
+    const site = { x: 100, y: 64, z: -30 }, blueprintVersion = 200006
+    const st = { site, rot, blueprintVersion }
+    const gates = bp.gatesFor(st)
+    assert.equal(new Set(gates.map(g => bp.faceName(g.face))).size, 4)
+    const { at } = bp.absPlan(site, rot, blueprintVersion)
+    const decor = bp.decorPlan(site, rot, blueprintVersion)
+    for (const g of gates) {
+      const { dx, dz } = g.face
+      const bot = facing => ({ blockAt: () => ({ name: 'oak_fence_gate', getProperties: () => ({ facing }) }) })
+      assert.ok(castleMod.done(bot(dx ? 'east' : 'south'), g))
+      assert.ok(castleMod.done(bot(dx ? 'west' : 'north'), g))
+      assert.ok(!castleMod.done(bot(dx ? 'north' : 'east'), g))
+      assert.equal(bp.nearestGate(st, { x: g.x - dx, z: g.z - dz }), g)
+      assert.ok(!decor.at.has([g.x, g.y + 1, g.z].join()))
+      for (let i = 3; i <= 8; i++) for (let j = -1; j <= 1; j++) {
+        const x = g.x + i * dx + j * dz, z = g.z + i * dz - j * dx
+        assert.equal(at.get([x, g.y - 1, z].join())?.kind, 'planks')
+        assert.equal(at.get([x, g.y - 2, z].join())?.kind, 'dig')
+      }
+    }
+  }
+})

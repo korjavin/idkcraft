@@ -281,6 +281,10 @@ function done(bot, c) {
     const n = nameAt(bot, c)
     return n != null && !AIR.has(n) && n !== 'water' && !build.isReplaceable(n) && !(NATURAL_SOLID.has(n) && !build.SILL_KEEP.has(n))
   }
+  if (c.kind === 'gate' && c.face) {
+    const st = stateAt(bot, c)
+    return blueprint.matches('gate', st?.name) && !blueprint.sidewaysGate(c.face, st.facing)
+  }
   if (c.kind === 'stairs' && c.face) {
     const st = stateAt(bot, c)
     if (!st || !blueprint.matches('stairs', st.name)) return false
@@ -637,7 +641,7 @@ function sayHoles(bot, ctx, st, holes, now) {
 // Torches (g0z.17) go after every other place cell, before the door: no
 // cell leans on a torch, and a torch-none word (no coal for the craft)
 // must never hold the stone and planks behind it.
-const RANK = { torch: 0.5, lamp: 0.5, door: 1, air: 2, dig: 3, fence: 4 }
+const RANK = { torch: 0.5, lamp: 0.5, door: 1, air: 2, dig: 3, fence: 4, gate: 4 }
 function rank(c) { return RANK[c.kind] || 0 }
 // Interior work (g0z.6): an undone cell ranked before the moat. While one
 // is left, no moat cell is dug, so the bot never has to cross a dug moat
@@ -846,7 +850,7 @@ function pick(bot, ctx, st, cells, key, now) {
       // The stairs relay (g0z.48) converts place cells only: a complete
       // castle's decor sits on plan air cells (glazed panes), and the moat
       // is dug — re-clearing them would strike 44 protected panes.
-      if (clearing(c) && (complete || st.upgrade)) continue
+      if (clearing(c) && (complete || st.upgrade) && !(c.gateHead && blueprint.matches('fence', nameAt(bot, c)))) continue
       if (done(bot, c)) continue
       if (first < 0) first = i
       if (missing(c) || placementDeferred(bot, c) || leadStripeRepair(bot, st, c)) { waiting = waiting || c; continue }
@@ -914,7 +918,7 @@ function peekPlan(bot, st, now, ctx, measure, missing) {
     const c = cells[order[i]]
     // Same relay skip as pick(): the arbiter's word never reads 'clear'
     // for a glazed window mid-upgrade.
-    if (clearing(c) && (complete || st.upgrade)) continue
+    if (clearing(c) && (complete || st.upgrade) && !(c.gateHead && blueprint.matches('fence', nameAt(bot, c)))) continue
     if (done(bot, c)) continue
     if (missing(c) || placementDeferred(bot, c) || leadStripeRepair(bot, st, c)) { waiting = waiting || c; continue }
     if (waitsForFloor(bot, st, c)) continue
@@ -1064,7 +1068,7 @@ function coreOf(rot, version) {
   if (coreCache.has(key)) return coreCache.get(key)
   const set = new Set()
   for (const c of blueprint.rotatePlan(bp.PLAN, rot | 0, bp.version)) {
-    if (c.dy >= 0 && c.kind !== 'fence') set.add(`${c.dx},${c.dz}`)
+    if (c.dy >= 0 && !fenceDecor(c) && !c.gateHead) set.add(`${c.dx},${c.dz}`)
   }
   // Nearest-first candidates alternate facings. Keep all four orientations
   // without retaining a full plan for every scale requested over time.
@@ -3912,7 +3916,7 @@ const BATCH = 16
 // sand ladder, g0z.38). banner (g0z.32): same. bookshelf and
 // enchanting_table (g0z.49): same — chest-supplied attic decor.
 // blast_furnace (g0z.50): same — one kitchen cell.
-const BATCH_OF = { frame: 14, torch: 1, lamp: 1, pane: 1, banner: 1, bookshelf: 1, enchanting_table: 1, blast_furnace: 1 }
+const BATCH_OF = { gate: 1, frame: 14, torch: 1, lamp: 1, pane: 1, banner: 1, bookshelf: 1, enchanting_table: 1, blast_furnace: 1 }
 function batchOf(kind) { return BATCH_OF[kind] || BATCH }
 
 // The castle word for the goal facts text (g0z.3): 'none' | 'parked' |
@@ -4494,7 +4498,7 @@ function clearDeparture(bot, ctx, now) {
   if (!bot.supportsGuardedDig || !require('../house-priority').towerCleanup(ctx) ||
       home?.phase !== 'complete' || !home.site || !p || Math.abs(p.y - home.site.y) > 1 ||
       !blueprint.inFootprint(home, p) || ctx.body?.owner !== 'work') return false
-  const gate = blueprint.decorPlan(home.site, home.rot, home.blueprintVersion).cells.find(c => c.kind === 'gate')
+  const gate = blueprint.nearestGate(home, p)
   if (!gate?.face) return false
   const panel = new Vec3(gate.x, gate.y, gate.z)
   const head = panel.offset(0, 1, 0)
@@ -6415,7 +6419,9 @@ function digCell(bot, ctx, st, c, now, approved = null) {
   // foreign build and block its cell.
   // Apron litter (g0z.61) was judged ours by litterTargets (own or shape);
   // beds, castle cells and the trap rules still refuse in denyReason.
-  let ours = name === 'cobblestone' || bandId(st, c.idx) || upkeepKind(st, c) === 'fill'
+  let ours = ((c.kind === 'gate' || c.gateHead) && blueprint.matches('fence', name)) ||
+    (c.kind === 'gate' && blueprint.matches('gate', name)) ||
+    name === 'cobblestone' || bandId(st, c.idx) || upkeepKind(st, c) === 'fill'
   try { ours = ours || (ctx.placedByBot instanceof Set && ctx.placedByBot.has(`${c.x},${c.y},${c.z}`)) } catch (_) { /* name rule stands */ }
   // Air/dig cells (moat, keep-clear, prep logs) take any natural block —
   // ores and every NATURAL_SOLID (idkcraft-g0z.13: an ore in a moat cell
@@ -6578,7 +6584,7 @@ function digCell(bot, ctx, st, c, now, approved = null) {
         // Stairs relay (g0z.47): digging a mis-faced stair keeps the
         // wrong-facing strikes, so a placement bug blocks after STRIKES
         // instead of digging/relaying forever. Any other dig resets.
-        const relay = c.kind === 'stairs' && c.face && blueprint.matches('stairs', name)
+        const relay = (c.kind === 'stairs' || c.kind === 'gate') && c.face && blueprint.matches(c.kind, name)
         if (!relay) ctx.castleFails = null
         // A landed prep cut is progress for every stall clock (h0lo.16: a site that
         // levels for minutes read as standing idle, castle progress stays 0 in prep).
@@ -8113,7 +8119,7 @@ function repairEntry(bot, ctx, st, bp, c, now, leaving = false) {
   const { x, y, z } = st.site
   const { w, d } = blueprint.siteDimensions(st.rot, st.blueprintVersion)
   if (Math.abs(bp.y - y) > 0.2 || (!leaving && (c.x <= x || c.x >= x + w - 1 || c.z <= z || c.z >= z + d - 1))) return null
-  const gate = blueprint.decorPlan(st.site, st.rot, st.blueprintVersion).cells.find(g => g.kind === 'gate')
+  const gate = blueprint.nearestGate(st, bp)
   if (!gate?.face) return null
   const dx = leaving ? -gate.face.dx : gate.face.dx
   const dz = leaving ? -gate.face.dz : gate.face.dz
@@ -8453,7 +8459,7 @@ function fenceDecor(c) { return c?.kind === 'fence' || c?.kind === 'gate' }
 // The base course is already in plan progress. Count only the additional
 // fence cells and the gate here, including blocked gaps, for honest status.
 function fenceStatus(bot, st, by) {
-  let posts = 0, laid = 0, gates = 0, closed = 0
+  let posts = 0, laid = 0, gates = by?.gate?.total || 0, closed = by?.gate?.done || 0
   let unseenPosts = false, unseenGate = false, empty = 0, obstructed = 0, example
   for (const c of blueprint.decorPlan(st.site, st.rot, st.blueprintVersion).cells) {
     if (!fenceDecor(c)) continue
