@@ -1207,6 +1207,10 @@ describe('pasture gate alignment (idkcraft-swoj)', () => {
   it('repairs a tunnel under an intact pasture fence', async () => {
     const { bot, fb, ctx, w } = fixture('south')
     const cell = fp.planFor(fb).find(c => c.dx === 8 && c.dz === 2 && c.dy === -1)
+    w.set(88, 63, 102, 'oak_log')
+    assert.equal(build.cellDone(bot, fb, cell), true)
+    w.set(88, 63, 102, 'water')
+    assert.equal(build.cellDone(bot, fb, cell), false)
     w.set(88, 63, 102, 'air')
     bot.inventory.items().push({ name: 'dirt', count: 10 })
     assert.equal(build.cellDone(bot, fb, cell), false)

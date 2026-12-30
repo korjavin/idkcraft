@@ -439,6 +439,8 @@ function cellDone(bot, home, cell) {
   if (cell.kind === 'block') return name === cell.block
   if (cell.kind === 'table') return name === 'crafting_table'
   if (cell.kind === 'door') return name.endsWith('_door')
+  // A pre-existing solid floor (including logs) already seals the pen.
+  if (cell.phase === 'footing') return fillGround(bot, home, cell, name)
   if (FARM_KINDS[cell.kind]) return FARM_KINDS[cell.kind](name)
   if (cell.kind === 'fill') {
     if (name === 'crafting_table') return false
@@ -1516,7 +1518,7 @@ function build(bot, ctx, target, state, acquireMaterial, noteDig) {
           // cell above it — GoalPlaceBlock's bridge side pick aims at a wall
           // column, and sight is not needed (place.once checks reach only,
           // baritone/bridge/PROTOCOL.md dig/place table).
-          : (cell.floor || cell.bed || cell.kind === 'farmland' || cell.kind === 'water') ? new goals.GoalNear(p.x, p.y + 1, p.z, cell.kind === 'water' ? 1 : 2) // water must see into the pit
+          : (cell.floor || cell.bed || cell.phase === 'footing' || cell.kind === 'farmland' || cell.kind === 'water') ? new goals.GoalNear(p.x, p.y + 1, p.z, cell.kind === 'water' ? 1 : 2) // water must see into the pit
           : new goals.GoalPlaceBlock(p, bot.world, { range: PLACE_RANGE })
       bot.pathfinder.setGoal(goal)
     } catch (_) { /* retry next tick */ }
