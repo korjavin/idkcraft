@@ -2010,10 +2010,14 @@ test('unreachable raised stump retries from grade under the oak canopy', t => {
     if (x || z) place(high.offset(x, -2, z), 'oak_leaves')
   }
   bot.entity.position = grade.offset(1.5, 0, 0.5)
+  const rises = []
   const move = bot.pathfinder.setGoal
   bot.pathfinder.setGoal = function (goal) {
     if (goal?.y === stump.y) this.goal = goal
-    else move.call(this, goal)
+    else {
+      if (goal) rises.push(goal.y - bot.entity.position.y)
+      move.call(this, goal)
+    }
   }
   assert.ok(deforest.startTree(bot, ctx, { logs: [high], name: 'oak_log', stump, floating: true }))
   const now = Date.now()
@@ -2023,6 +2027,8 @@ test('unreachable raised stump retries from grade under the oak canopy', t => {
   ctx.lastPathStatus = null
   deforest.tick(bot, ctx, now + 4000)
   deforest.tick(bot, ctx, now + 5000)
+  for (let i = 6; i <= 8; i++) deforest.tick(bot, ctx, now + i * 1000)
+  assert.deepEqual(rises, [2, 2, 2, 2])
   assert.equal(tower.length, 8)
   assert.equal(bot.entity.position.y, high.y - 4)
   assert.equal(bot.blockAt(stump.offset(0, -1, 0)).name, 'dirt')

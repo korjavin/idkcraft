@@ -1466,6 +1466,10 @@ function ladder(bot, ctx, job, t, block, deny, now, advance) {
     return
   }
   if (rung === 'd') {
+    // Keep the canopy clearance from the chosen base as the climber rises.
+    const shelf = shelfRetry(job, t.base || feet)
+    const top = pos.y - (shelf ? 4 : 3)
+    const staged = t.kind === 'column' || shelf
     if (native && job.pillarGoal) {
       const g = job.pillarGoal
       const why = deny || (!block ? 'unloaded' : !reach.live(ctx) ? 'expired' :
@@ -1479,13 +1483,12 @@ function ladder(bot, ctx, job, t, block, deny, now, advance) {
         } else nextRung(job, t, 'pillar-interrupted')
         return
       }
-      if (t.kind === 'column' && feet.y === g.y && g.y < pos.y - 3 && bot.entity.onGround) {
+      if (staged && feet.y === g.y && g.y < top && bot.entity.onGround) {
         logLine(t, 'd', `climbing feet=${feet} supports=${job.supports.size}`)
         job.endPillar()
       }
     }
     if (native && !job.pillarGoal) {
-      const top = pos.y - (shelfRetry(job, feet) ? 4 : 3)
       // Only ascend the current column. Never grant a distant bridge or a
       // second tower while supports from the previous climb remain.
       if (!block || deny || !job.unwatch || bot.supportsNativePlacement !== true ||
@@ -1503,7 +1506,7 @@ function ladder(bot, ctx, job, t, block, deny, now, advance) {
       // Long vertical searches send Baritone sideways onto nearby roofs
       // and trees. Establish the shaft first, then extend it in short legs.
       const rise = job.supports.size >= 10 ? 8 : 2
-      const y = t.kind === 'column' ? Math.min(top, feet.y + rise) : top
+      const y = staged ? Math.min(top, feet.y + rise) : top
       t.pillar = new goals.GoalBlock(feet.x, y, feet.z)
     }
     const planks = bot.inventory.items().some(i => i.name.endsWith('_planks') && i.count >= 2)
