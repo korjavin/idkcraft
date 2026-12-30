@@ -113,6 +113,9 @@ function depends(bot, st, job) {
         !livingTypes.has(e.type) && !e.username) continue
     const p = vec(e.position).floored()
     if (steps.some(s => s.pos.distanceTo(p) <= 1.8)) return true
+    // A hostile on a distant roof does not need the stair to descend.
+    // Keep the proximity guard above for every occupant during removal.
+    if (job.mode === 'clean' && !e.username && e.type !== 'player' && require('./perception').HOSTILE_NAMES.has(e.name)) continue
     if (p.y > start.y && blueprint.inFootprint(st, p)) return true
   }
   return false
