@@ -165,6 +165,20 @@ const WALK_MS = 60000 // h0lo.58: crop walk bound
 function walk(bot, fb, key, p, range, near = 2) {
   const bp = bot.entity && bot.entity.position
   if (!bp) return true
+  if (process.env.BOT_BODY === 'baritone' && fb.site && key.startsWith('pen-') &&
+      doors.isHandGate(blockAt(bot, gatePos(fb))?.name || '')) {
+    const gate = gatePos(fb)
+    const entering = inside(fb, p)
+    // Commit to a cell just beyond the panel, even for an animal in a
+    // corner. Continue to the original target once across.
+    const crossing = Math.floor(bp.x) === gate.x && Math.floor(bp.z) === gate.z
+    if (entering !== inside(fb, bp) || (crossing && fb.walkKey === key + '-leave')) {
+      key += entering ? '-enter' : '-leave'
+      p = gate.offset(0, 0, entering ? 1 : -1)
+      range = 0.45
+      near = 0
+    }
+  }
   const distance = Math.hypot(bp.x - (p.x + 0.5), bp.y - p.y, bp.z - (p.z + 0.5))
   if (distance <= range) { fb.walkKey = null; return false }
   const now = Date.now()
@@ -199,6 +213,7 @@ function walk(bot, fb, key, p, range, near = 2) {
   if (!fb.walkGoal || bot.pathfinder?.goal !== fb.walkGoal) {
     try {
       const goal = new goals.GoalNear(p.x, p.y, p.z, near)
+      goal.penWalk = true
       bot.pathfinder.setGoal(goal)
       fb.walkGoal = goal
     } catch (_) { /* next tick retries */ }

@@ -1180,7 +1180,7 @@ describe('pasture gate alignment (idkcraft-swoj)', () => {
     const fb = { kind: 'farm', built: true, pasture: true, ordered: true, site: { x: 80, y: 64, z: 100, prep: [] } }
     const ctx = { step: 'farmbuild', farmBuild: fb, work: true }
     const plan = fp.planFor(fb), gate = plan.find(c => c.kind === 'gate')
-    for (const c of plan) w.set(80 + c.dx, 64, 100 + c.dz, c === gate ? 'oak_fence_gate' : 'oak_fence')
+    for (const c of plan) w.set(80 + c.dx, 64 + c.dy, 100 + c.dz, c.dy < 0 ? 'dirt' : c === gate ? 'oak_fence_gate' : 'oak_fence')
     w.set(84, 65, 99, 'oak_leaves')
     w.set(84, 64, 101, 'oak_log')
     bot.entity.position = new Vec3(87.5, 64, 100.5)
@@ -1203,6 +1203,16 @@ describe('pasture gate alignment (idkcraft-swoj)', () => {
     require('../src/behaviours/util').installDigGuard(bot, ctx)
     return { bot, fb, ctx, gate, w, counts: () => [digs, places] }
   }
+
+  it('repairs a tunnel under an intact pasture fence', async () => {
+    const { bot, fb, ctx, w } = fixture('south')
+    const cell = fp.planFor(fb).find(c => c.dx === 8 && c.dz === 2 && c.dy === -1)
+    w.set(88, 63, 102, 'air')
+    bot.inventory.items().push({ name: 'dirt', count: 10 })
+    assert.equal(build.cellDone(bot, fb, cell), false)
+    for (let i = 0; i < 10 && !build.cellDone(bot, fb, cell); i++) { farmbuild(bot, ctx); await tick() }
+    assert.equal(build.cellDone(bot, fb, cell), true)
+  })
 
   it('recovers the original sideways gate without a spare and replaces from the clear north stand', async () => {
     const { bot, fb, ctx, gate, counts } = fixture('west')

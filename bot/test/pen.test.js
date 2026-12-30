@@ -853,3 +853,18 @@ describe('Baritone farm flock', () => {
     assert.equal(farmbuild.flockReady(bot, ctx), false)
   })
 })
+
+it('routes corner visits through the gate in both directions without mining', t => {
+  t.mock.property(process, 'env', { ...process.env, BOT_BODY: 'baritone' })
+  const bot = mk(), fb = { site: SITE }
+  bot.entity.position = new Vec3(17, 64, 6)
+  const target = new Vec3(15, 64, 6)
+  const walk = p => pen.walk(bot, fb, 'pen-corner', p, 1, 0)
+  walk(target)
+  assert.equal(bot.pathfinder.goal.penWalk, true)
+  assert.deepEqual(bot.entity.position, new Vec3(12.5, 64, 1.5))
+  walk(target)
+  assert.deepEqual(bot.entity.position, new Vec3(15.5, 64, 6.5))
+  walk(new Vec3(18, 64, 6))
+  assert.deepEqual(bot.entity.position, new Vec3(12.5, 64, -0.5))
+})
