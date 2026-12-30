@@ -65,6 +65,7 @@ function visible(bot, feet, pos, face) {
 }
 
 const MAX_TOWER_LIFT = 60
+const GOTHIC_LIFT = 12
 // Prefer another guarded approach after a failed jump. Keep the original
 // column available if it is the only safe way to reach a mandatory cut.
 const prepJumpFailures = new WeakMap()
@@ -75,7 +76,7 @@ function startTower(bot, ctx, st, visit, list, hooks) {
   const cleanup = hooks.cleanup && st.fleetProject && st.phase === 'complete' && st.blueprintVersion === 200006
   const inside = prep || cleanup
   if ((!inside && !plan.isLighthouse(st.blueprintVersion)) || bot.time?.timeOfDay >= 9000 || bot.health < 16 || !bot.world?.raycast) return false
-  const limit = Math.min(cleanup ? 8 : MAX_TOWER_LIFT, hooks.dirt())
+  const limit = Math.min(cleanup ? GOTHIC_LIFT : MAX_TOWER_LIFT, hooks.dirt())
   const at = inside && plan.absPlan(st.site, st.rot, st.blueprintVersion).at
   const groups = new Map()
   for (const c of list) {
@@ -402,4 +403,4 @@ function start(bot, ctx, st, visit, c, hooks, tower) {
   return true
 }
 
-module.exports = { start, startTower, MAX_TOWER_LIFT }
+module.exports = { start, startTower, MAX_TOWER_LIFT, GOTHIC_LIFT }

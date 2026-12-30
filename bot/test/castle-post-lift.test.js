@@ -349,7 +349,8 @@ for (const jam of ['none', 'once', 'persistent', 'cleanup']) test('Gothic lift r
   blocks.clear()
   Object.assign(st, { site: { x: 0, y: 65, z: 0 }, blueprintVersion: 200006, rot: 1, phase: 'prep', fleetProject: true })
   const visit = {}, jobs = [], removed = []
-  const list = [71, 72, 73].map(y => ({ x: 29, y, z: 26, prep: 'log', sweepName: 'oak_log' }))
+  const heights = jam === 'cleanup' ? [78, 79, 81] : [71, 72, 73]
+  const list = heights.map(y => ({ x: 29, y, z: 26, prep: 'log', sweepName: 'oak_log' }))
   for (const c of list) blocks.set([c.x, c.y, c.z].join(','), c.sweepName)
   const hooks = {
     current: () => true,
@@ -361,6 +362,7 @@ for (const jam of ['none', 'once', 'persistent', 'cleanup']) test('Gothic lift r
   const start = () => require('../src/behaviours/castle-post-lift').startTower(bot, ctx, st, visit, list, hooks)
   assert.equal(start(), false, 'ordinary exterior cleanup cannot modify a castle site')
   if (jam === 'cleanup') {
+    bot.inventory.items()[0].count = 20
     hooks.cleanup = true
     assert.equal(start(), false, 'cleanup requires completed construction')
     st.phase = 'complete'
@@ -419,11 +421,11 @@ for (const jam of ['none', 'once', 'persistent', 'cleanup']) test('Gothic lift r
   const goal = bot.pathfinder.goal
   assert.ok(blueprint.inFootprint(st, goal))
   bot.entity.position = new Vec3(goal.x + 0.5, goal.y, goal.z + 0.5)
-  for (let i = 0; i < 24 && visit.lift; i++) {
+  for (let i = 0; i < 60 && visit.lift; i++) {
     visit.lift()
     await Promise.all(jobs.splice(0))
   }
-  assert.deepEqual(removed.sort(), [71, 72, 73])
+  assert.deepEqual(removed.sort(), heights)
   assert.equal(bot.entity.position.y, 65)
   assert.ok(actions.some(a => a.startsWith('place ')))
   assert.equal([...blocks.values()].includes('dirt'), false)
