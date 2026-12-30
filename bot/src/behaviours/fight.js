@@ -53,6 +53,24 @@ function fight(bot, ctx, target, state) {
   trackFight(bot, ctx, hostile)
   const key = `fight:${hostile.id}`
   const inRange = bot.entity.position.distanceTo(hostile.position) <= SWING_RANGE
+  // A pacing spider can reset both melee and pursuit on each range crossing.
+  if (!target && ctx.work && hostile.name === 'spider') {
+    const now = Date.now()
+    const watch = ctx.fightRec.spider
+    if (!watch || (!watch.until && now - watch.last > 5000) || now - ctx.lastHurtAt < 5000 ||
+        watch.pos.distanceTo(bot.entity.position) >= 2) {
+      ctx.fightRec.spider = { pos: bot.entity.position.clone(), at: now, last: now }
+    } else {
+      watch.last = now
+      if (!inRange && now - watch.at >= 45000) {
+        watch.until = now + 30000
+        ctx.fightId = null
+        if (ctx.lastGoalKey === key) clearGoal(bot, ctx)
+        console.log(`fight pursuit=give-up branch=pacing-spider target=${hostile.id}`)
+        return
+      }
+    }
+  }
   // A hungry worker can pace above an unreachable mob indefinitely.
   // Stop only our own failed chase. Keep the mob in the danger snapshot.
   if (!target && ctx.work && ctx.lastGoalKey === key && ctx.lastPathStatus === 'noPath' &&
@@ -214,6 +232,13 @@ function spentMelee(bot, ctx) {
     ctx.coveredChase = null
   }
   const rec = ctx.fightRec
+  if (rec?.spider?.until) {
+    const mob = bot.entities?.[rec.id]
+    const now = Date.now()
+    if (now >= rec.spider.until || now - ctx.lastHurtAt < 5000 || !mob?.position) {
+      rec.spider = null
+    } else if (mob.position.distanceTo(bot.entity.position) > SWING_RANGE) return rec.id
+  }
   const m = rec?.melee
   if (!m?.until) return null
   const mob = bot.entities?.[rec.id]
