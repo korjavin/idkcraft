@@ -519,6 +519,7 @@ function heal(bot, ctx) {
   if (h.approach && (!cells || key3(cells[0].e) !== h.approach)) {
     stopGoal(bot, ctx)
     h.approach = null
+    h.walkRetry = null
   }
   if (!cells && source(bot, ctx, h)) return
   if (h.src) { stopGoal(bot, ctx); h.src = null }
@@ -534,6 +535,14 @@ function heal(bot, ctx) {
       h.target = new Set([...(h.target || []), ...h.wait, ...cells.map(c => key3(c.e))])
       const key = `heal-fill:${h.approach}` + (cells[0].rim ? `:${key3(cells[0].rim)}` : '')
       if (ctx.lastGoalKey !== key || !bot.pathfinder.goal) {
+        // A finished Baritone goal may still leave the repair out of reach.
+        const feet = key3(p.floored())
+        if (h.walkRetry?.key !== key || h.walkRetry.feet !== feet) h.walkRetry = { key, feet, tries: 0 }
+        if (++h.walkRetry.tries > 4) {
+          h.ended = true
+          ctx.healHoldUntil = now + HOLD_MS
+          return finish(bot, ctx, h, gen, 'approach-stalled')
+        }
         const goal = cells[0].rim || new (require('mineflayer-pathfinder').goals.GoalNear)(e.x, e.y + 1, e.z, 2)
         goal.tidyWalk = true
         require('../body').claimBody(bot, ctx, (ctx.body && ctx.body.owner) || 'work', { noEditWalk: true })
@@ -541,7 +550,7 @@ function heal(bot, ctx) {
       }
       return
     }
-    if (h.approach) { stopGoal(bot, ctx); h.approach = null }
+    if (h.approach) { stopGoal(bot, ctx); h.approach = null; h.walkRetry = null }
     const far = cells.findIndex(c => !near(c))
     if (far > 0) cells = cells.slice(0, far)
   }

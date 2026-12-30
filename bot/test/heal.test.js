@@ -368,3 +368,17 @@ test('tilling waits when the cell above the soil unloads before or during equip'
   assert.equal(calls, 0)
   assert.deepEqual(w.ctx.scars, [scar])
 })
+
+test('heal releases repeated stationary approaches after a chest draw without losing the repair', async () => {
+  const w = sideHole()
+  await tick(w)
+  w.ctx.heal.chests = 1
+  for (let i = 0; i < 5; i++) {
+    w.bot.pathfinder.goal = null
+    await tick(w)
+  }
+  assert.ok(w.ctx.healHoldUntil > Date.now())
+  assert.equal(w.ctx.heal.ended, true)
+  assert.equal(w.ctx.scars.length, 1)
+  assert.equal(w.blocks.get('41,64,20'), 'air')
+})
