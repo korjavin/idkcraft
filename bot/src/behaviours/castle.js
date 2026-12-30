@@ -1271,15 +1271,42 @@ function prepIndex(site, depth, x, y, z) {
   return 1000000 + ((x - site.x) * depth + (z - site.z)) * 80 + (y - site.y + 12)
 }
 
+function displacedRugs(bot, st) {
+  try {
+    const file = fleetCastle.workFile(bot, st)
+    if (!file) return []
+    const doc = JSON.parse(require('node:fs').readFileSync(file + '.rugs.json', 'utf8'))
+    if (st.fleetId && doc.fleetId === st.fleetId && Date.now() < doc.until && Array.isArray(doc.cells)) return doc.cells.filter(Boolean)
+  } catch (_) { /* no survey for this project */ }
+  return []
+}
+
+function looseRug(bot, st, { x, y, z }, w, d) {
+  if (![x, y, z].every(Number.isSafeInteger) || y < st.site.y || y > st.site.y + 2) return false
+  const dx = x - st.site.x, dz = z - st.site.z
+  if (Math.max(-dx, -dz, dx - w + 1, dz - d + 1) !== 2 || onDoorPath(st, x, z)) return false
+  if (nameAt(bot, { x, y, z }) !== 'white_carpet' || !AIR.has(nameAt(bot, { x, y: y + 1, z }))) return false
+  let base = y - 1
+  while (base >= st.site.y && nameAt(bot, { x, y: base, z }) === 'white_carpet') base--
+  return ['grass_block', 'cobblestone'].includes(nameAt(bot, { x, y: base, z }))
+}
+
 function prepTargets(bot, ctx, st, now, refresh = false) {
   const key = `${st.site.x},${st.site.y},${st.site.z},${st.rot | 0},v${ver(st)},${st.fleetId || ''}`
   const c0 = ctx && ctx.castlePrep
   const seen = ctx && ctx.castlePrepRecur && ctx.castlePrepRecur.key === key ? ctx.castlePrepRecur : { key, done: new Set(), n: {} }
   const { at, cells } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
+  // A peer can lay a carpet on a pending cut during the scan cache window.
+  let carpetCells
+  const furnished = (x, y, z, name) => {
+    if (!st.fleetProject || st.blueprintVersion !== 200006 || !name?.endsWith('_carpet')) return false
+    carpetCells ??= new Set(require('../carpet-floor').floorCells(require('../residence').castleHome(st)).map(c => `${c.x},${c.y},${c.z}`))
+    return carpetCells.has(`${x},${y},${z}`)
+  }
   const peerLaid = (c) => {
     if (!st.fleetProject) return false
     const p = at.get(`${c.x},${c.y},${c.z}`)
-    return p && blueprint.isPlaceTarget(p.kind) && done(bot, p)
+    return p ? blueprint.isPlaceTarget(p.kind) && done(bot, p) : furnished(c.x, c.y, c.z, nameAt(bot, c))
   }
   if (ctx) ctx.castlePrepRecur = seen
   if (!refresh && c0 && c0.key === key && now - c0.at < FULL_RESCAN_MS && !c0.unknown) {
@@ -1311,15 +1338,9 @@ function prepTargets(bot, ctx, st, now, refresh = false) {
   const vegetation = /^(short_grass|tall_grass|fern|large_fern|dead_bush|.+_leaves)$/
   const prior = st.remodelFrom && blueprint.isRemodel(st.remodelFrom, st.blueprintVersion) &&
     blueprint.absPlan(st.site, st.rot, st.remodelFrom).at
-  let carpetCells
   const laid = st.fleetProject && ((x, y, z, name) => {
     const p = at.get(`${x},${y},${z}`)
-    // Use the furnishing worker's exact floor and reservation rules.
-    if (st.blueprintVersion === 200006 && !p && name.endsWith('_carpet')) {
-      const { floorCells } = require('../carpet-floor')
-      carpetCells ??= new Set(floorCells(require('../residence').castleHome(st)).map(c => `${c.x},${c.y},${c.z}`))
-      if (carpetCells.has(`${x},${y},${z}`)) return true
-    }
+    if (furnished(x, y, z, name)) return true
     // Keep lighting allowed by darkTargets. Otherwise prep carries each
     // torch outside and the lighting worker immediately replaces it.
     if (blueprint.matches('torch', name) && !p && y >= sy && st.blueprintVersion === 200006 &&
@@ -1411,6 +1432,15 @@ function prepTargets(bot, ctx, st, now, refresh = false) {
         }
         fills.push({ x, y, z, kind: 'stone', prep: 'fill', idx: idx(x, y, z) })
       }
+    }
+  }
+  // Recover only surveyed stow piles in this remodel, never every rug
+  // outside the walls. The next survey pass exposes the next layer.
+  if (st.fleetProject && st.remodelFrom && st.blueprintVersion === 200006) {
+    for (const pos of displacedRugs(bot, st)) {
+      if (!looseRug(bot, st, pos, w, d)) continue
+      cuts.push({ ...litterCell(st, d, pos.x, pos.y, pos.z), prep: 'obstruction',
+        obstruction: 'white_carpet', reclaim: 'white_carpet', rug: true })
     }
   }
   // A cell done once and back again is recreated by something (a cut<->fill
@@ -6501,6 +6531,10 @@ function digCell(bot, ctx, st, c, now, approved = null) {
         if (!activeFlight(bot, ctx, st, token)) return false // superseded, not a blocker
         if (accessRecord.protects(bot, st, c, !!c.prep && c.prep !== 'fill')) return no('access-protects')
         if (nameAt(bot, c) !== name) return no('changed')
+        if (c.rug) {
+          const { w, d } = blueprint.siteDimensions(st.rot | 0, st.blueprintVersion)
+          if (!looseRug(bot, st, c, w, d) || !displacedRugs(bot, st).some(p => p.x === c.x && p.y === c.y && p.z === c.z)) return no('rug-changed')
+        }
         if (c.sweepName) {
           const { w, d } = blueprint.siteDimensions(st.rot | 0, st.blueprintVersion)
           if (name !== c.sweepName || (c.sweepStand && !inReach(bot, c)) || !isLitter(bot, ctx, st, c.x, c.y, c.z, w, d)) return no('scaffold-changed')
@@ -6554,7 +6588,12 @@ function digCell(bot, ctx, st, c, now, approved = null) {
           const n = ctx.castleRedig[rk] || (ctx.castleRedig[rk] = { digs: 0, blocks: 0 })
           n.digs++
         }
-        if (restore && !ctx.castleCarry) {
+        if ((restore || c.reclaim) && name?.endsWith('_carpet')) {
+          // Reuse loose carpet as furnishing stock. Restoring it like a
+          // workstation creates a new outdoor carpet pile on every pass.
+          ctx.castlePickup = { x: c.x, y: c.y, z: c.z, ticks: 0 }
+          console.log(`castle reclaimed ${name} at ${c.x},${c.y},${c.z}`)
+        } else if (restore && !ctx.castleCarry) {
           ctx.castleCarry = { name: dropName, items: [{ name: dropName, count: 1, box: true }], noBox: 0 }
           ctx.castlePickup = { x: c.x, y: c.y, z: c.z, ticks: 0 }
           console.log(`castle prep cleared ${name} at a required cell, restoring nearby`)
