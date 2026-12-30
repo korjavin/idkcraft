@@ -4177,6 +4177,17 @@ test('fleet prep leaves a lift intact while a teammate stands several blocks abo
   assert.equal(c.bot.blockAt(dig).name, 'dirt')
 })
 
+test('Gothic prep leaves bedroom beds in place but clears an unrelated bed', t => {
+  const { client, blocks } = setup(t)
+  const { bot } = client(names[0])
+  const st = { fleetProject: 23, site: { x: 143, y: 64, z: -13 }, rot: 1, blueprintVersion: 200006, phase: 'prep' }
+  const beds = ['172,70,25', '171,70,25', '172,70,39', '171,70,39']
+  for (const pos of [...beds, '173,70,25']) blocks.set(pos, 'white_bed')
+  const work = castle.prepTargets(bot, {}, st, Date.now())
+  assert.ok(work.some(c => key(c) === '173,70,25'))
+  assert.deepEqual(work.map(key).filter(k => beds.includes(k)), [])
+})
+
 test('Gothic prep preserves furnished floor carpets but clears blocked stairs', t => {
   const { client, blocks } = setup(t)
   const { bot } = client(names[0])

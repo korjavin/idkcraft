@@ -1305,10 +1305,14 @@ function prepTargets(bot, ctx, st, now, refresh = false) {
   const c0 = ctx && ctx.castlePrep
   const seen = ctx && ctx.castlePrepRecur && ctx.castlePrepRecur.key === key ? ctx.castlePrepRecur : { key, done: new Set(), n: {} }
   const { at, cells } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
-  // A peer can lay a carpet on a pending cut during the scan cache window.
+  // A peer can furnish a pending cut during the scan cache window.
   let carpetCells
   const furnished = (x, y, z, name) => {
-    if (!st.fleetProject || st.blueprintVersion !== 200006 || !name?.endsWith('_carpet')) return false
+    if (!st.fleetProject || st.blueprintVersion !== 200006) return false
+    if (name?.endsWith('_bed') && !at.has(`${x},${y},${z}`)) {
+      return require('./bedfacts').isBedroomCell(require('../residence').castleHome(st), x, y, z)
+    }
+    if (!name?.endsWith('_carpet')) return false
     carpetCells ??= new Set(require('../carpet-floor').floorCells(require('../residence').castleHome(st)).map(c => `${c.x},${c.y},${c.z}`))
     return carpetCells.has(`${x},${y},${z}`)
   }
