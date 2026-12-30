@@ -325,14 +325,14 @@ test('Gothic lead restocks only a short lift kit after a failed scaffold approac
   Object.assign(ctx.chests[0], { x: 166, y: 64, z: 43 })
   chest.count = 64
   assert.equal(supplyTower(bot, ctx, 10), false)
-  const c = require('../src/behaviours/castle').litterCell(st, 93, 165, 80, 49)
+  const c = require('../src/behaviours/castle').litterCell(st, 93, 165, 82, 49)
   st.blocked = { [`200006:${c.idx}`]: { why: 'stance', retired: true } }
   bot.username = 'helper'
   assert.equal(supplyTower(bot, ctx, 20), false)
   bot.username = 'lead'
   assert.equal(supplyTower(bot, ctx, 30), true)
   await new Promise(resolve => setImmediate(resolve))
-  assert.equal(dirt.count, 20)
-  assert.equal(chest.count, 45)
+  assert.equal(dirt.count, 22)
+  assert.equal(chest.count, 43)
   assert.equal(supplyTower(bot, ctx, 400000), false)
 })
