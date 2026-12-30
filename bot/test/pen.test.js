@@ -721,6 +721,21 @@ describe('Baritone farm flock', () => {
     assert.equal(pen.ready(bot, fb), true)
   })
 
+  it('reapproaches a lagging sheep without drawing residents through the gate', () => {
+    const { bot, fb, ctx } = setup([['wheat', 1]], 1)
+    fb.site = { ...SITE, x: 8 }
+    fb.pasture = true
+    animal(bot, 6, 'sheep', 12.5, -6.5)
+    bot.entity.position = GATE.offset(0.5, 0, -1.5)
+    fb.pen = { ep: { id: 6, name: 'sheep', food: 'wheat', phase: 'lead', start: now, returns: 0 } }
+    pen.tick(bot, ctx, fb)
+    now += pen.LURE_WAIT_MS + 1
+    pen.tick(bot, ctx, fb)
+    assert.equal(fb.pen.ep.phase, 'approach')
+    assert.ok(bot.entity.position.z < 0)
+    assert.equal(doors.held('12,64,0'), false)
+  })
+
   it('draws a distant sheep past the gate and puts wheat away before walking out', () => {
     const { bot, fb, ctx } = setup([['wheat', 1]], 0)
     fb.site = { ...SITE, x: 8 }
