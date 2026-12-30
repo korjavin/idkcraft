@@ -1079,3 +1079,22 @@ test('grounded cleaner can repair independent planks while a guest needs the sta
   assert.equal(st.phase, 'prep')
   assert.ok(rec.protects(bot, st, f.first.pos))
 })
+
+test('a distant rooftop spider cannot hold cleanup but nearby mobs and visitors still can', t => {
+  const f = occupiedPeerAid(t, true)
+  const { bot, ctx } = f.owner
+  const st = ctx.castle
+  const roof = f.geometry.start.offset(0, 15, 0)
+  assert.ok(blueprint.inFootprint(st, roof))
+  bot.players = {}
+  const mob = { type: 'mob', name: 'spider', position: roof }
+  bot.entities = { mob }
+  assert.equal(access.depends(bot, st, f.job), false)
+  mob.position = f.first.pos.offset(0, 1, 0)
+  assert.ok(access.depends(bot, st, f.job))
+  mob.position = roof
+  mob.name = 'sheep'
+  assert.ok(access.depends(bot, st, f.job))
+  bot.entities = { visitor: { type: 'player', username: 'spider', position: roof } }
+  assert.ok(access.depends(bot, st, f.job))
+})
