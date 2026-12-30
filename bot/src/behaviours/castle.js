@@ -4545,11 +4545,16 @@ function clearDeparture(bot, ctx, now) {
   return true
 }
 
+function gothicLead(bot, st, now) {
+  return st.blueprintVersion === 200006 && fleetCastle.roster()[0] === bot.username && !manualActive(st, now)
+}
+
 const liftSupply = new WeakMap()
 function supplyTower(bot, ctx, now) {
   const st = ctx.castle
-  if (!st?.fleetProject || ctx.stepPick?.source !== 'castle-rule' ||
-      !require('../house-priority').towerCleanup(ctx) || !bot.supportsGuardedDig) return false
+  if (!st?.fleetProject || ctx.stepPick?.source !== 'castle-rule' || !bot.supportsGuardedDig) return false
+  const cleanup = st.phase === 'complete' && ctx.step === 'castle' && gothicLead(bot, st, now)
+  if (!cleanup && !require('../house-priority').towerCleanup(ctx)) return false
   let trip = liftSupply.get(st)
   if (trip?.busy || trip?.retry > now) return !!trip.busy
   if (trip?.retry) trip = null
@@ -4558,7 +4563,7 @@ function supplyTower(bot, ctx, now) {
   // A short kit cannot reach the remaining exterior bands around Y104.
   // Top up near the tower, keeping the smaller departure minimum at home.
   const tall = dirtOnHand(bot) >= SHELTER_RESERVE + 8
-  const target = SHELTER_RESERVE + (tall ? 35 : 8)
+  const target = SHELTER_RESERVE + (tall && !cleanup ? 35 : 8)
   const valid = () => require('./packroom').ordinaryStorageWork(ctx) && ctx.body?.owner === 'work' && !ctx.retreat && !ctx.breath &&
     !ctx.castleCarry && !ctx.castlePickup && bot.health >= 16 && bot.food >= 14 &&
     bot.time?.timeOfDay < 9000 && !bot.entity.isInWater && stepGen(ctx) === gen && fleetWorking(bot, ctx, st) &&
@@ -4574,6 +4579,12 @@ function supplyTower(bot, ctx, now) {
   }
   if (!trip) {
     if (!bot.entity.onGround || !bot.inventory.emptySlotCount?.()) return false
+    if (cleanup && !Object.entries(st.blocked || {}).some(([key, b]) => {
+      if (!['stance', 'unreachable'].includes(b?.why) || !liftEligible(b, now)) return false
+      const [version, idx] = key.split(':').map(Number)
+      const c = version === ver(st) && bandOf(st, idx)
+      return c && c.dy >= 6 && c.dy <= 12 && blueprint.inFootprint(st, c)
+    })) return false
     const stocked = (c, radius, minimum) => c?.contents?.dirt >= minimum - dirtOnHand(bot) + 2 &&
       c.y === st.site.y && Math.hypot(c.x - p.x, c.z - p.z) <= radius &&
       (!tall || blueprint.apronOf(st, c)) &&
@@ -4591,8 +4602,8 @@ function supplyTower(bot, ctx, now) {
     // Only extend the search on departure from the residence. A short
     // stack isn't worth a detour to the outlying shared store.
     const home = ctx.castleShelf
-    const nearby = findStock(tall ? 20 : 14, target)
-    const chest = nearby || (!tall && home?.phase === 'complete' && home.site &&
+    const nearby = findStock(cleanup || tall ? 20 : 14, target)
+    const chest = nearby || (!cleanup && !tall && home?.phase === 'complete' && home.site &&
       blueprint.inFootprint(home, p) && findStock(32, SHELTER_RESERVE + 35))
     if (!chest || bot.currentWindow || bot.pathfinder.goal) return false
     // On leaving home the shelter lease can outlast the goal switch by
@@ -4622,7 +4633,7 @@ function supplyTower(bot, ctx, now) {
     const stack = stacks[0]
     const before = dirtOnHand(bot)
     const available = stacks.reduce((sum, i) => sum + i.count, 0)
-    const n = Math.min(available - 2, 64 - before)
+    const n = Math.min(available - 2, (cleanup ? target : 64) - before)
     if (!stack || n < trip.minimum - before || n <= 0 || !valid()) return
     await win.withdraw(stack.type, stack.metadata, n)
     console.log(`castle lift supply dirt=${dirtOnHand(bot) - before} wanted=${n}`)
@@ -4697,7 +4708,7 @@ function liftEligible(b, now) {
 
 function startExterior(bot, ctx, st, now) {
   // Only the lead retries failed Gothic walks. Do not schedule extra visits.
-  const cleanup = st.blueprintVersion === 200006 && fleetCastle.roster()[0] === bot.username && !manualActive(st, now)
+  const cleanup = gothicLead(bot, st, now)
   if (!exteriorReady(bot, ctx, st, now, cleanup) || !bot.entity.onGround || bot.entity.isInWater) return false
   const visit = { retry: now + 30000 }
   exteriorVisits.set(st, visit)
