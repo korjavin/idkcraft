@@ -50,6 +50,12 @@ const pasturePlan = [...PASTURE]
 for (let dx = 0; dx <= PEN.x1 - PEN.x0; dx++) for (let dz = 0; dz <= PEN.z1; dz++) {
   pasturePlan.push({ dx, dy: -1, dz, kind: 'ground', phase: 'footing' })
 }
+// A full block just inside the fence lets sheep jump out over a closed ring.
+for (let dx = 1; dx < PEN.x1 - PEN.x0; dx++) for (let dz = 1; dz < PEN.z1; dz++) {
+  if (dx === 1 || dx === PEN.x1 - PEN.x0 - 1 || dz === 1 || dz === PEN.z1 - 1) {
+    pasturePlan.push({ dx, dy: 0, dz, kind: 'clear', phase: 'escapeStep' })
+  }
+}
 const PLANS = new WeakMap()
 function planFor(fb) {
   const prep = fb && fb.site && fb.site.prep

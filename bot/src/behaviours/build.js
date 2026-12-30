@@ -440,6 +440,13 @@ function cellDone(bot, home, cell) {
   if (cell.kind === 'table') return name === 'crafting_table'
   if (cell.kind === 'door') return name.endsWith('_door')
   // A pre-existing solid floor (including logs) already seals the pen.
+  if (cell.phase === 'escapeStep') {
+    if (name !== 'grass_block' || blockNameAt(bot, p.offset(0, 1, 0)) !== 'air') return true
+    const below = p.offset(0, -1, 0)
+    if (!isSolidGround(blockNameAt(bot, below) || '') || !hasCollision(bot, below)) return true
+    const above = p.offset(0, 1, 0)
+    return [bot.entity, ...Object.values(bot.entities || {})].some(e => e?.position && above.equals(e.position.floored()))
+  }
   if (cell.phase === 'footing') return fillGround(bot, home, cell, name)
   if (FARM_KINDS[cell.kind]) return FARM_KINDS[cell.kind](name)
   if (cell.kind === 'fill') {
