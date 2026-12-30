@@ -149,6 +149,16 @@ const borrowedWalk = (bot, ctx) => bot.pathfinder.goal && bot.pathfinder.goal !=
 function groundedRejoin(bot, here, target, safe) {
   return bot.entity.onGround === true && standing(bot, here) && stance.rejoinLanding(bot, here, target, safe)
 }
+function suspendedStart(bot, st, job) {
+  // A peer may have swept the temporary floor under the original dig stance.
+  // Keep the receipt and recheck the floor on every read from grade.
+  if (job.v !== 1 || job.continuation || job.mode !== 'clean' || job.stages[0] !== 'owned' ||
+      !job.stages.slice(1).every(stage => stage === 'restored' || stage === 'air') ||
+      bot.entity.onGround !== true || bot.entity.position.y > st.site.y || job.start.y <= st.site.y) return false
+  const { start, steps } = geometry(job)
+  return exact(bot, steps[0]) && air(bot.blockAt(start.offset(0, -1, 0)))
+}
+
 // A bridge noPath, changed stance or lost face cannot own the goal menu
 // continuously. Keep the durable steps protected while other work runs.
 function cooling(ctx, job, now) {
@@ -681,7 +691,7 @@ function tick(bot, ctx, st, choice, job, hooks) {
       return true
     }
   }
-  if (cooling(ctx, job, Date.now())) return !choice.cell && !choice.waiting
+  if (cooling(ctx, job, Date.now()) || suspendedStart(bot, st, job)) return !choice.cell && !choice.waiting
   const g = geometry(job), { steps, landing, start } = g
   // After restart an in-flight packet cannot prove ownership. Air needs no
   // cleanup; a remaining ambiguous or changed block is left untouched.
@@ -779,4 +789,4 @@ function tick(bot, ctx, st, choice, job, hooks) {
   return true
 }
 
-module.exports = { plan, tick, depends, descentStand, cooling, yieldPeerAid, obsoleteUse }
+module.exports = { plan, tick, depends, descentStand, cooling, suspendedStart, yieldPeerAid, obsoleteUse }
