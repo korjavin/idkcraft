@@ -515,7 +515,10 @@ describe('pen breeding (qphv.9)', () => {
     animal(bot, 1, 'cow', 10.5, 1.5)
     animal(bot, 2, 'cow', 11.5, 1.5)
     // the body walking in leaves the gate open (Baritone through a gate)
-    const logs = await run(bot, ctx, fb, 120, () => { if (fb.pen.breed && fb.pen.breed.via === 'inside') bot.setGate(true) })
+    let entered = false
+    const logs = await run(bot, ctx, fb, 120, () => {
+      if (!entered && fb.pen.breed?.via === 'inside') { bot.setGate(true); entered = true }
+    })
     assert.equal(ctx.stepStatus, 'done')
     assert.ok(logs.some((l) => /^pen breed species=cow fed=2 in=2 via=inside$/.test(l)), logs.join('\n'))
     assert.equal(bot.gateOpen(), false)
@@ -773,6 +776,26 @@ describe('Baritone farm flock', () => {
     assert.equal(pen.ready(bot, fb), false)
   })
 
+  it('shuts the gate from inside before shearing and never holds it during the round', async () => {
+    const { bot, fb, ctx } = setup([['shears', 1]], 3)
+    fb.pen = { breedAt: { sheep: now + 60000 } }
+    pen.tick(bot, ctx, fb)
+    assert.equal(fb.pen.breed.shear, true)
+    assert.equal(doors.held('12,64,0'), false)
+    bot.entity.position = new Vec3(12.5, 64, 1.5)
+    bot.setGate(true)
+    let uses = 0
+    bot.activateEntity = async () => { uses++; assert.equal(bot.gateOpen(), false) }
+    for (let i = 0; i < 6 && !uses; i++) {
+      now += 1000
+      pen.tick(bot, ctx, fb)
+      await Promise.resolve()
+      assert.ok(bot.entity.position.z > 0)
+    }
+    assert.equal(bot.gateOpen(), false)
+    assert.equal(uses, 1)
+  })
+
   it('uses chest shears, collects delayed wool and counts no-effect attempts only once', async t => {
     const inv = [['white_wool', 1]]
     const { bot, fb, ctx } = setup(inv, 3)
@@ -783,14 +806,14 @@ describe('Baritone farm flock', () => {
       inv.push(['shears', 1])
       return 'running'
     })
-    let drop = false
+    let drop = false, entered = false
     bot.activateEntity = async e => {
       assert.equal(bot.heldItem.name, 'shears')
       seen.push(e.id)
       if (e.id !== 2) drop = true
     }
     const logs = await run(bot, ctx, fb, 50, () => {
-      if (fb.pen.breed && fb.pen.breed.phase !== 'exit') bot.setGate(true)
+      if (!entered && fb.pen.breed && fb.pen.breed.phase !== 'exit') { bot.setGate(true); entered = true }
       if (drop && bot.entity.position.distanceTo(fb.pen.breed.pending.pos.offset(0.5, 0, 0.5)) < 0.9) { inv[0][1] += 2; drop = false }
     })
     assert.deepEqual(seen.sort(), [1, 2, 3])

@@ -280,14 +280,16 @@ function finish(bot, ctx, fb, p, why) {
 
 function episode(bot, ctx, fb, p, now) {
   const ep = p.ep
+  // Renew only while actively leading. A night retreat must not leave the gate held.
+  if (ep.phase !== 'exit') doors.holdGate(gateKey(fb), 3000)
   if (ep.phase === 'exit') {
+    doors.releaseGate(gateKey(fb))
     putAway(bot)
     const w = walk(bot, fb, 'pen-exit', outsidePos(fb), OUT_RANGE, 0)
     if (w === true && now - ep.start <= LURE_MAX_MS + 60000) return true
     // out, or no path out (shutting from inside is fine), or past the cap
     fb.walkKey = null
     clearGoal(bot, ctx)
-    doors.releaseGate(gateKey(fb))
     p.ep = null
     p.shut = { tries: 0, at: 0 }
     p.done = ep
@@ -447,6 +449,15 @@ function breedStep(bot, ctx, fb, p, now) {
     p.breedShut = true // step done once the gate reads shut
     return true
   }
+  // Only an animal following us through needs a hold. Close from inside
+  // before spending a whole shearing/feeding round with the flock.
+  if (b.via === 'inside' && inside(fb, bot.entity?.position) && gateOpen(bot, fb)) {
+    b.shut ||= { tries: 0, at: 0 }
+    const gate = { ...penGate(fb), out: gatePos(fb).offset(0, 0, 2) }
+    if (shutStep(bot, ctx, fb, b, now, gate)) return true
+    if (gateOpen(bot, fb)) return breedEnd(bot, ctx, fb, p, 'gate-open')
+  }
+  b.shut = null
   if (b.shear) return shearStep(bot, ctx, fb, p, now)
   if (b.pending) {
     const r = feedSettled(bot, b.pending)
@@ -483,7 +494,6 @@ function breedStep(bot, ctx, fb, p, now) {
     b.misses = 0
     b.struck = [] // fence misses are mostly reach: try those animals once more up close
     fb.walkKey = null
-    doors.holdGate(gateKey(fb), BREED_MAX_MS + 60000)
   }
   if (b.via === 'inside' && b.misses >= 2) return breedEnd(bot, ctx, fb, p, 'unconfirmed')
   const t = breedTargets(bot, fb, b).find(e => !b.meal || (e.id === b.meal.ids[b.fed.length] &&
@@ -722,7 +732,6 @@ function leadTry(bot, ctx, fb, p, now) {
     }
   }
   p.ep = { id: t.id, name: t.name, lead: true, start: now, phase: 'approach', tries: 0, leads0: countOf(bot, 'lead'), pending: null, pos: t.position }
-  doors.holdGate(gateKey(fb), LURE_MAX_MS + LEAD_RECOVER_MS + 60000)
   console.log(`pen lead start species=${t.name}`)
   return episode(bot, ctx, fb, p, now)
 }
@@ -854,7 +863,6 @@ function tick(bot, ctx, fb) {
   }
   if (task?.shear) {
     p.breed = { name: 'sheep', via: 'inside', start: now, fed: [], struck: [], ...task, before: woolCount(bot) }
-    doors.holdGate(gateKey(fb), BREED_MAX_MS + 60000)
     return breedStep(bot, ctx, fb, p, now)
   }
   const got = task?.e ? task : !task && c.in < PEN_LURE_TARGET ? pick(bot, fb, now) : null
@@ -885,7 +893,6 @@ function tick(bot, ctx, fb) {
   }
   const d = Math.round(bot.entity.position.distanceTo(got.e.position))
   p.ep = { id: got.e.id, name: got.e.name, food: got.food, start: now, phase: 'approach', returns: 0, leadAt: 0, waitAt: null }
-  doors.holdGate(gateKey(fb), LURE_MAX_MS + 60000)
   console.log(`pen lure start species=${got.e.name} dist=${d}`)
   chatStep(bot, ctx, `on my own: bringing a ${got.e.name} to the pen`)
   return episode(bot, ctx, fb, p, now)
