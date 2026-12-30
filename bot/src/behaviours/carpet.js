@@ -98,7 +98,7 @@ function source(bot, ctx, job, lighting = false) {
   }
 }
 
-function ready(bot, ctx, facts, now, castleOnly = false, allowWeeding = false) {
+function ready(bot, ctx, facts, now, castleOnly = false, allowPrep = false) {
   if (!ordinaryStorageWork(ctx) || !bot.entity?.position || !bot.inventory?.items || !bot.pathfinder ||
       !bot.placeBlock || !bot.blockAt || bot.entity.isInWater || bot.currentWindow || ctx.placeInFlight ||
       ctx.digInFlight || ctx.castleBuildFlight || ctx.buildCellsInFlight) return false
@@ -110,8 +110,8 @@ function ready(bot, ctx, facts, now, castleOnly = false, allowWeeding = false) {
   const homes = rooms(ctx).filter(h => (!castleOnly || h.kind === 'castle') && distance(h.site, pos) <= 96)
   if (!homes.length) return false
   job.supply = source(bot, ctx, job)
-  if (!job.supply && !allowWeeding) return false
-  job.weeding = !job.supply
+  if (!job.supply && !allowPrep) return false
+  job.prepOnly = !job.supply
   job.cleared = 0
   // Temporary scaffolds disappear during the next sweep. Only mount
   // castle lighting on permanent walls, away from planned windows.
@@ -123,7 +123,16 @@ function ready(bot, ctx, facts, now, castleOnly = false, allowWeeding = false) {
       !plan.has(chestKeyOf(pos)) && !castle.decorPlan(st.site, st.rot, st.blueprintVersion).at.has(chestKeyOf(pos))
   })
   job.cells = homes.flatMap(home => floorCells(home, bot)).filter(p => open(bot, p, true))
-  if (job.weeding) job.cells = job.cells.filter(p => weeds.has(bot.blockAt(p)?.name))
+  if (job.prepOnly) {
+    // A blueprint light still needs a finished rug for the repair pass.
+    // Extra lighting and vegetation can move while wool is being gathered.
+    const planned = new Set(homes.flatMap(h => residence.of(h).lights(h)
+      .map(c => [h.site.x + c.dx, h.site.y + (c.dy || 0), h.site.z + c.dz].join())))
+    job.cells = job.cells.filter(p => {
+      const n = bot.blockAt(p)?.name
+      return !planned.has(chestKeyOf(p)) && (weeds.has(n) || n === 'torch')
+    })
+  }
   if (!job.cells.length) return false
   job.until = now + 90000
   return true
@@ -150,10 +159,10 @@ function run(bot, ctx) {
   if (Date.now() > job.until || job.laid + job.cleared >= MAX_TILES) return finish('batch')
   if (!valid()) return
   const here = bot.entity.position
-  job.cells = job.cells.filter(p => open(bot, p, true) && (!job.weeding || weeds.has(bot.blockAt(p)?.name)))
+  job.cells = job.cells.filter(p => open(bot, p, true) && (!job.prepOnly || bot.blockAt(p)?.name !== 'air'))
   if (!job.cells.length) return finish('batch-ended')
-  const supply = !job.weeding && (job.supply || source(bot, ctx, job))
-  if (!supply && !job.weeding) return finish('no-stock')
+  const supply = job.supply || (!job.prepOnly && source(bot, ctx, job))
+  if (!supply && !job.prepOnly) return finish('no-stock')
   const { chest, name } = supply
   const craft = !chest && name?.endsWith('_wool')
   // Cover adjacent holes before moving off a bare tile underfoot.
@@ -237,12 +246,10 @@ function run(bot, ctx) {
         if (!canDig()) return
         await bot.dig(block, undefined, undefined, canDig)
         if (!valid() || !open(bot, p)) return
-        if (weeds.has(block.name)) {
-          job.cleared++
-          console.log(`carpet cleared=${chestKeyOf(p)} weed=${block.name}`)
-        }
+        job.cleared++
+        console.log(`carpet cleared=${chestKeyOf(p)} block=${block.name}`)
       }
-      if (job.weeding) return
+      if (job.prepOnly) return
       const item = bot.inventory.items().find(i => i.name === name)
       if (!item) return
       await bot.equip(item, 'hand')

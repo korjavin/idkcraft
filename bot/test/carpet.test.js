@@ -366,3 +366,35 @@ test('one Gothic helper can weed a floor without wool, then yields to the sweep'
   await tick()
   assert.equal((await goal.decide(bot, ctx)).action, 'castle')
 })
+
+test('without wool a helper can fetch lighting and move an extra torch, leaving planned lights intact', async t => {
+  const { ctx, bot, blocks, items, tick } = setup(t)
+  ctx.home = castleHome({ site: { x: 143, y: 64, z: -13 }, phase: 'complete', blueprintVersion: 200006, rot: 1 })
+  const p = new Vec3(187, 64, 9)
+  const planned = new Vec3(181, 64, 17)
+  bot.entity.position = p.offset(1.5, 0, 0.5)
+  for (const q of [p, planned]) {
+    blocks.set(key(q), 'torch')
+    blocks.set(key(q.offset(0, -1, 0)), 'grass_block')
+  }
+  const plan = require('../src/castle').absPlan(ctx.home.site, 1, 200006)
+  for (const c of plan.cells) if (c.kind === 'stone' && c.y >= 65) blocks.set(key(c), 'stone')
+  const chest = p.offset(1, 0, 1)
+  blocks.set(key(chest), 'chest')
+  ctx.chests.push({ x: chest.x, y: chest.y, z: chest.z, contents: { torch: 3 } })
+  bot.openChest = async () => ({
+    containerItems: () => [{ name: 'torch', count: 3, type: registry.itemsByName.torch.id }],
+    async withdraw(type, _, n) { items.push({ name: 'torch', type, count: n }) },
+    async close() {},
+  })
+  bot.placeBlock = async (ref, face, { canPlace }) => {
+    assert.ok(canPlace())
+    blocks.set(key(ref.position.plus(face)), 'wall_torch')
+  }
+  bot.dig = async (b, _, face, guard) => { if (guard()) blocks.set(key(b.position), 'air') }
+  assert.ok(ready(bot, ctx, facts, Date.now(), true, true))
+  for (let i = 0; i < 5; i++) await tick()
+  assert.equal(items.at(-1)?.name, 'torch')
+  assert.equal(blocks.get(key(p)), 'air')
+  assert.equal(blocks.get(key(planned)), 'torch')
+})
