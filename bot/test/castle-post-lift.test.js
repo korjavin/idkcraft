@@ -371,6 +371,20 @@ for (const jam of ['none', 'once', 'persistent', 'cleanup']) test('Gothic lift r
     }
   } else hooks.prep = true
   assert.ok(start())
+  if (jam === 'cleanup') {
+    const first = bot.pathfinder.goal
+    let now = Date.now()
+    t.mock.method(Date, 'now', () => now)
+    bot.pathfinder.setGoal(null)
+    now += 31000
+    visit.lift()
+    assert.equal(visit.lift, null)
+    for (const k of Object.keys(visit)) delete visit[k]
+    assert.equal(start(), false, 'do not walk back into the same failed approach')
+    now += 120001
+    assert.ok(start())
+    assert.equal(bot.pathfinder.goal.x, first.x)
+  }
   if (jam === 'once') {
     const control = bot.setControlState
     bot.setControlState = (k, on) => {
