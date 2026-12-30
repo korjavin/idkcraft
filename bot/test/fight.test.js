@@ -1094,3 +1094,23 @@ it('a failed covered chase yields to food and stays visible to danger checks', t
     assert.equal(fight.spentMelee(bot, ctx), null)
   }
 })
+
+it('releases work after a spider paces across swing range without a hit', t => {
+  let now = 100000
+  t.mock.method(Date, 'now', () => now)
+  const bot = mockBot()
+  const ctx = { work: true }
+  for (let i = 0; i <= 46; i++) {
+    const hostile = bot.entities[1] = mobEntity(1, 'spider', i % 2 ? 2.9 : 3.6)
+    fight(bot, ctx, null, { hostile })
+    now += 1000
+  }
+  assert.equal(fight.spentMelee(bot, ctx), 1)
+  bot.entities[1] = mobEntity(1, 'spider', 2)
+  assert.equal(fight.spentMelee(bot, ctx), null)
+  fight(bot, ctx, null, { hostile: bot.entities[1] })
+  bot.entities[1] = mobEntity(1, 'spider', 4)
+  assert.equal(fight.spentMelee(bot, ctx), 1)
+  ctx.lastHurtAt = now
+  assert.equal(fight.spentMelee(bot, ctx), null)
+})
