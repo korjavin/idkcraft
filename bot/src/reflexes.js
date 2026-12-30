@@ -743,6 +743,11 @@ function fleeReflex(bot, ctx, state) {
       return !building && ctx.step !== 'shelter' && guardCandidate(e) && dist > 8 && returns?.threat === e && returns.count >= 3 &&
         Date.now() < returns.until && ctx.fleetFlee?.key !== `flee:${e.id}` && entityVisible(bot, e) === false
     }
+    // After handover the extra castle perimeter repeatedly drove repair
+    // crews off the attic for creepers behind the pitched roof.
+    if (fleet && ctx.castle.phase === 'complete' && ctx.step === 'castle' &&
+        bp.y >= ctx.castle.site.y + CASTLE_CREEPER_RANGE &&
+        dist > CREEPER_FLEE_RANGE && entityVisible(bot, e) === false) return true
     if (delivery && coveredDayThreat(bot, ctx, e, dist)) return true
     if (!fleet) return false
     // A hidden outer guard held B3 underwater until it drowned (n84z).
