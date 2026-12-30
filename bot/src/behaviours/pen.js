@@ -868,6 +868,17 @@ function tick(bot, ctx, fb) {
     const ep = p.done
     p.done = null
     const c = censusLog(bot, fb, p, now)
+    // A sheep can follow the shepherd back out during the exit walk.
+    // Retry that same nearby animal once, keeping the original deadline.
+    const sheep = bot.entities?.[ep.id]
+    if (fb.pasture && !ep.lead && ep.name === 'sheep' && ep.settleAt != null && !ep.retriedExit && c?.in === 0 &&
+        now - ep.start < LURE_MAX_MS && sheep?.name === 'sheep' && sheep.isValid !== false &&
+        sheep.position && !inside(fb, sheep.position) && gatePos(fb).distanceTo(sheep.position) <= 10 &&
+        enclosed(bot, fb) && !gateOpen(bot, fb) && !peerAtPen(bot, fb)) {
+      p.ep = { id: ep.id, name: ep.name, food: ep.food, start: ep.start, returns: ep.returns, phase: 'approach', retriedExit: true }
+      console.log('pen lure retry species=sheep reason=empty-after-exit')
+      return true
+    }
     console.log(`pen ${ep.lead ? 'lead' : 'lure'} done species=${ep.name} in=${c ? c.in : '?'} ms=${now - ep.start}`)
     if (ep.lead && ep.in && now >= (p.leadChatAt || 0)) {
       p.leadChatAt = now + 60 * 60 * 1000
