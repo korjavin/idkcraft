@@ -981,3 +981,19 @@ it('Gothic sweep retries from visible grade below a floating scaffold after noPa
   const { x, y, z } = bot.pathfinder.goal
   assert.deepEqual([x, y, z], [113, 64, 214])
 })
+
+it('avoids the same failed Gothic landing when the approach reverses after cooldown', () => {
+  const cell = { x: 194, y: 91, z: 21, idx: -123, kind: 'air', prep: 'obstruction', obstruction: 'dirt' }
+  const st = own({ fleetProject: 23, phase: 'prep', blueprintVersion: 200006 })
+  const blocks = new Map([['194,91,21', 'dirt'], ['193,88,21', 'oak_planks'], ['195,88,21', 'oak_planks']])
+  const now = Date.now()
+  for (const [x, expected] of [[188, 193], [201, 195]]) {
+    const bot = worldBot(blocks, new Vec3(x, 89, 9))
+    bot.world = { raycast: () => ({ position: new Vec3(194, 91, 21) }) }
+    const ctx = { castle: st }
+    castle.digCell(bot, ctx, st, cell, now + (x - 188) * 10000)
+    assert.equal(bot.pathfinder.goal.x, expected)
+    ctx.lastPathStatus = 'noPath'
+    castle.blockCell(ctx, st, cell, 'unreachable', now)
+  }
+})
