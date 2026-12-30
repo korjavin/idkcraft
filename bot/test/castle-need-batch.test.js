@@ -276,3 +276,28 @@ describe('hot castle lighting on a full pack', () => {
     assert.equal(castle.menuFact(bot, ctx), 'stone-none')
   })
 })
+
+it('requests roof lights ahead of cleanup and skips unsupported lights after a blast', t => {
+  t.mock.method(require('../src/fleet-castle'), 'isCurrent', () => true)
+  const st = { site: SITE, blueprintVersion: 200006, rot: 1, phase: 'complete', fleetProject: true, blocked: {} }
+  const { cells, roofLights } = blueprint.absPlan(SITE, 1, 200006)
+  const world = new Map(cells.map(c => [key(c.x, c.y, c.z), LAID[c.kind] || 'air']))
+  const items = []
+  const bot = worldBot(world, items)
+  const ctx = { castle: st }
+  const target = roofLights.at(-1)
+  world.set(key(target.x, target.y, target.z), 'air')
+  bot.entity.position = new Vec3(target.x + 2, target.y, target.z)
+  const word = () => quiet(() => castle.menuFact(bot, ctx, Date.now()))
+  assert.equal(word(), 'torch-none')
+  assert.equal(ctx.castleWord.lightingProject, st)
+  ctx.step = 'castlefetch'
+  ctx.stepStatus = 'running'
+  assert.equal(word(), 'torch-none')
+  ctx.castleFetch = { kind: 'torch' }
+  assert.equal(word(), 'torch-none')
+  items.push({ name: 'torch', count: 8 })
+  assert.equal(word(), 'torch-batch')
+  world.set(key(target.x, target.y - 1, target.z), 'air')
+  assert.ok(!word().startsWith('torch-'))
+})

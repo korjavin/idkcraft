@@ -830,6 +830,15 @@ function buildScaledBlueprint(f, hall, cathedral = false) {
     .concat(fence.filter(([x, z]) => !portal(x, z)).map(([x, z]) => ({ dx: x, dy: 1, dz: z, kind: 'fence' })))
     .concat((cathedral ? [1] : [0, 1]).flatMap((dy) => gap.map((x) => ({ dx: x, dy, dz: inset, kind: 'fence' }))))
     .concat(cathedral ? [] : [{ dx: doorX, dy: 0, dz: inset, kind: 'gate', face: { dx: 0, dz: 1 } }])
+  // Append so an existing Gothic project retains every old repair index.
+  // Three enclosed lofts, the cap, and both pitches need separate lights.
+  if (cathedral) {
+    for (const y of [26, 29, 32, 36]) {
+      for (const x of [40, 52]) for (const z of y === 26 ? [28, 52] : [30, 50]) add({ x, y, z, kind: 'torch' })
+      for (const x of y === 26 ? [66] : [28, 46, 64]) add({ x, y, z: 40, kind: 'torch' })
+    }
+    for (const x of [40, 52]) for (const z of [24, 56]) add({ x, y: roofY(z) + 1, z, kind: 'torch' })
+  }
   return {
     scale: f, W, D, ...(hall && { fence: { inset, right, back } }), PLAN: plan, DECOR: decor, LEVELS: { floors: floorAt.slice(0, n), attic: A, cap, towerLanding: S },
     ENTRANCE: { dx: doorX, dy: 0, dz: X(5) }, DOOR: { dx: doorX, dy: 0, dz: bz0 },
@@ -1080,7 +1089,9 @@ function absPlan(site, rot, version) {
     const head = at.get(`${g.x},${g.y + 1},${g.z}`)
     if (head?.kind === 'air') head.gateHead = true
   }
-  return rememberLayout(absCache, { key, cells, at, gates })
+  const roofLights = version === gothic.VERSION ? cells.filter(c => c.kind === 'torch' &&
+    c.dy > bp.LEVELS.attic && c.dy <= bp.LEVELS.cap + 1) : []
+  return rememberLayout(absCache, { key, cells, at, gates, roofLights })
 }
 
 function sidewaysGate(face, facing) {
