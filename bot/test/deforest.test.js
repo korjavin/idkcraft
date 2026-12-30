@@ -1968,3 +1968,30 @@ test('combat interrupts the active tree dig and preserves the same rung for resu
   assert.equal(ctx.deforest, job)
   assert.deepEqual(job.logs.map(t => [t.rung, t.hold]), before)
 })
+
+test('floating oak retries a different climb base once after noPath', t => {
+  const { game, tower } = nativeForest(t)
+  const { bot, natural, blocks } = game
+  const ticker = createTicker({ bot, brain: {} })
+  t.after(() => ticker.destroy())
+  const ctx = bot._tickerCtx
+  const high = natural.at(-1), stump = natural[0]
+  for (const p of natural.slice(0, -1)) blocks.delete(String(p))
+  bot.entity.position = stump.offset(5.5, 0, 0.5)
+  bot.pathfinder.setGoal = function (goal) { this.goal = goal }
+  assert.ok(deforest.startTree(bot, ctx, { logs: [high], name: 'oak_log', stump, floating: true }))
+  const now = Date.now()
+  deforest.tick(bot, ctx, now)
+  const target = ctx.deforest.target
+  const first = target.base
+  assert.ok(first)
+  ctx.lastPathStatus = 'noPath'
+  deforest.tick(bot, ctx, now + 3000)
+  deforest.tick(bot, ctx, now + 4000)
+  assert.ok(target.failedBase?.equals(first))
+  assert.ok(target.base && !target.base.equals(first))
+  ctx.lastPathStatus = 'noPath'
+  deforest.tick(bot, ctx, now + 7000)
+  assert.ok(target.noColumnPath)
+  assert.equal(tower.length, 0)
+})
