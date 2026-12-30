@@ -44,12 +44,22 @@ function pickSite(bot, around, avoid = [], skipWalk = null) {
 function siteFor(bot, around, avoid) { return pickSite(bot, around, avoid).site }
 
 // The farm's plan on its site: prep cells first, then the static PLAN.
+// Append permanent footing checks so saved ring indices stay stable. Prep
+// alone cannot see tunnels under an already standing fence.
+const pasturePlan = [...PASTURE]
+for (let dx = 0; dx <= PEN.x1 - PEN.x0; dx++) for (let dz = 0; dz <= PEN.z1; dz++) {
+  pasturePlan.push({ dx, dy: -1, dz, kind: 'ground', phase: 'footing' })
+}
 const PLANS = new WeakMap()
 function planFor(fb) {
   const prep = fb && fb.site && fb.site.prep
-  const plan = fb?.pasture ? PASTURE : PLAN
+  const plan = fb?.pasture ? pasturePlan : PLAN
   if (!Array.isArray(prep) || !prep.length) return plan
-  if (!PLANS.has(prep)) PLANS.set(prep, [...prep, ...plan])
+  if (!PLANS.has(prep)) {
+    const cells = fb.pasture ? plan.filter(c => c.dy !== -1 ||
+      !prep.some(p => p.dy === -1 && p.dx === c.dx && p.dz === c.dz && p.kind === 'ground')) : plan
+    PLANS.set(prep, [...prep, ...cells])
+  }
   return PLANS.get(prep)
 }
 

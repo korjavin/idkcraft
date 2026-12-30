@@ -349,8 +349,9 @@ const FARM_MARGIN = 8
 function nearFarm(p, ctx) {
   const s = ctx && !ctx.farmBuilderFlight && ctx.farmBuild && ctx.farmBuild.site
   if (!s || !p) return false
-  const { W, D } = require('./farm-plan')
-  return p.x >= s.x - FARM_MARGIN && p.x <= s.x + W + FARM_MARGIN &&
+  const { W, D, PEN } = require('./farm-plan')
+  const width = ctx.farmBuild.pasture ? PEN.x1 - PEN.x0 + 1 : W
+  return p.x >= s.x - FARM_MARGIN && p.x <= s.x + width + FARM_MARGIN &&
     p.z >= s.z - FARM_MARGIN && p.z <= s.z + D + FARM_MARGIN && Math.abs(p.y - s.y) <= FARM_MARGIN
 }
 function nearAnyCastle(bot, ctx) {
@@ -415,7 +416,10 @@ function movementsFor(owner, bot, ctx, extra) {
   // fill must not excavate its own tunnel below the work site.
   const grading = process.env.BOT_BODY === 'baritone' && owner === 'work' && ctx?.step === 'castle' &&
     ctx.castle?.fleetProject && ctx.castle.phase === 'prep'
-  const noEditWalk = grading || (forest && !pillar) || maintenance || extra?.noEditWalk || (ctx?.demolish?.goal && ctx.demolish.goal === bot.pathfinder?.goal && !demolishBuild) || (ctx?.patch?.goal && ctx.patch.goal === bot.pathfinder?.goal) ||
+  // Keep Baritone transit from mining below a fence or building a stile.
+  // Explicit builder batches still own their break/place operations.
+  const farmWalk = process.env.BOT_BODY === 'baritone' && !ctx?.farmBuilderFlight && (bot.pathfinder?.goal?.penWalk || nearFarm(bodyPos(bot), ctx))
+  const noEditWalk = farmWalk || grading || (forest && !pillar) || maintenance || extra?.noEditWalk || (ctx?.demolish?.goal && ctx.demolish.goal === bot.pathfinder?.goal && !demolishBuild) || (ctx?.patch?.goal && ctx.patch.goal === bot.pathfinder?.goal) ||
     (pickup && pickup === bot.pathfinder?.goal) ||
     bot.pathfinder?.goal?.shareRetreat || bot.pathfinder?.goal?.tidyWalk || // h0lo.64: tidy walks never edit the world
     bot.pathfinder?.goal?.hostileClusterExit ||
