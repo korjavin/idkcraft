@@ -4612,7 +4612,19 @@ function supplyTower(bot, ctx, now) {
   // A short kit cannot reach the remaining exterior bands around Y104.
   // Top up near the tower, keeping the smaller departure minimum at home.
   const tall = !cleanup && dirtOnHand(bot) >= SHELTER_RESERVE + 8
-  const target = SHELTER_RESERVE + (cleanup ? postLift.GOTHIC_LIFT : tall ? 35 : 8)
+  let kit = tall ? 35 : 8
+  if (cleanup) {
+    kit = 0
+    for (const [key, b] of Object.entries(st.blocked || {})) {
+      if (!['stance', 'unreachable'].includes(b?.why) || !liftEligible(b, now)) continue
+      const [version, idx] = key.split(':').map(Number)
+      const c = version === ver(st) && bandOf(st, idx)
+      if (c && c.dy >= 6 && c.dy <= postLift.GOTHIC_LIFT + 4 && blueprint.inFootprint(st, c)) {
+        kit = Math.max(kit, 17, c.dy - 4)
+      }
+    }
+  }
+  const target = SHELTER_RESERVE + kit
   const valid = () => require('./packroom').ordinaryStorageWork(ctx) && ctx.body?.owner === 'work' && !ctx.retreat && !ctx.breath &&
     !ctx.castleCarry && !ctx.castlePickup && bot.health >= 16 && bot.food >= 14 &&
     bot.time?.timeOfDay < 9000 && !bot.entity.isInWater && stepGen(ctx) === gen && fleetWorking(bot, ctx, st) &&
@@ -4621,19 +4633,13 @@ function supplyTower(bot, ctx, now) {
     if (trip.goal && bot.pathfinder.goal === trip.goal) require('./util').clearGoal(bot, ctx)
     trip.retry = now + 300000
   }
-  if (dirtOnHand(bot) >= target || Math.abs(p.y - st.site.y) > 1 ||
+  if (!kit || dirtOnHand(bot) >= target || Math.abs(p.y - st.site.y) > 1 ||
       (trip && (trip.gen !== gen || now >= trip.until || !valid()))) {
     if (trip) release()
     return false
   }
   if (!trip) {
     if (!bot.entity.onGround || !bot.inventory.emptySlotCount?.()) return false
-    if (cleanup && !Object.entries(st.blocked || {}).some(([key, b]) => {
-      if (!['stance', 'unreachable'].includes(b?.why) || !liftEligible(b, now)) return false
-      const [version, idx] = key.split(':').map(Number)
-      const c = version === ver(st) && bandOf(st, idx)
-      return c && c.dy >= 6 && c.dy <= postLift.GOTHIC_LIFT + 4 && blueprint.inFootprint(st, c)
-    })) return false
     const stocked = (c, radius, minimum) => c?.contents?.dirt >= minimum - dirtOnHand(bot) + 2 &&
       c.y === st.site.y && Math.hypot(c.x - p.x, c.z - p.z) <= radius &&
       (!tall || blueprint.apronOf(st, c)) &&
