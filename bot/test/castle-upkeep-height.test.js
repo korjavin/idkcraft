@@ -997,3 +997,19 @@ it('avoids the same failed Gothic landing when the approach reverses after coold
     castle.blockCell(ctx, st, cell, 'unreachable', now)
   }
 })
+
+it('Gothic cleanup prefers a supported bank to a nearer floating scaffold', () => {
+  const st = own({ fleetProject: 23, blueprintVersion: 200006 })
+  const bot = worldBot(new Map([
+    [key(113, 66, 214), 'andesite'],
+    [key(117, 66, 214), 'grass_block'], [key(117, 65, 214), 'dirt']
+  ]), new Vec3(101, 64, 214))
+  const read = bot.blockAt
+  bot.blockAt = p => ({ ...read(p), shapes: [[0, 0, 0, 1, 1, 1]] })
+  const c = castle.litterCell(st, 81, 115, 70, 214)
+  bot.world = { raycast: () => ({ position: new Vec3(115, 70, 214) }) }
+  const ctx = { castle: st, castleGoalIdx: c.idx, lastPathStatus: 'noPath' }
+  ctx.castleGoal = bot.pathfinder.goal = {}
+  castle.repairApproach(bot, ctx, st, c, Date.now())
+  assert.equal(bot.pathfinder.goal.x, 117)
+})
