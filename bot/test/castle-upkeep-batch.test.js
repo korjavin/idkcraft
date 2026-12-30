@@ -36,3 +36,16 @@ describe('castle upkeep spatial batch', () => {
     assert.equal(ctx.castleUpkeepRate.fail, 1)
   })
 })
+
+it('Gothic cleanup switches to lower work after a failed high approach', () => {
+  const st = { ...st3(), fleetProject: true, blueprintVersion: 200006 }
+  const bot = { entity: { position: new Vec3(100, 64, 200) } }
+  const ctx = {}
+  const high = cell(12, 11, 0, 1), low = cell(30, 1, 0, 2)
+  const pick = (list, now = Date.now()) => castle.nextLitter(st, list, now, bot, ctx)
+  assert.equal(pick([high, low]), high)
+  castle.upkeepLog(ctx, st, cell(12, 10, 0, 3), 'fail:unreachable,retired')
+  assert.equal(pick([high, low]), low)
+  assert.equal(pick([high]), high)
+  assert.equal(pick([high, low], Date.now() + 61000), high)
+})

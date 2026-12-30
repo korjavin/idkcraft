@@ -3531,6 +3531,13 @@ function nextLitter(st, list, now, bot = null, ctx = null) {
   }
   const bp = bot && bodyPos(bot)
   if (!bp || open.length === 1) return open[0]
+  // Adjacent scaffold cells often share the same failed climb. Give
+  // lower work one minute of priority without retiring the upper cells.
+  const retry = ctx?.castleHighRetry
+  if (retry?.project === st && now < retry.until) {
+    const lower = open.filter(o => Math.abs(o.y - bp.y) <= 3)
+    if (lower.length) open = lower
+  }
   // A canopy can produce hundreds of nearby high targets. Prefer a
   // verified log that can be cut from grade over a leaf behind a wall.
   if (bot.world?.raycast && open.some(c => c.crown)) {
@@ -7436,6 +7443,10 @@ function upkeepLog(ctx, st, c, result) {
   if (kind) console.log(`castle upkeep kind=${kind} cell=${c.x},${c.y},${c.z} result=${result}${c.stair ? ' spiral' : ''}${c.lining ? ` moat=${c.lining}` : ''}`)
   if (kind) upkeepRate(ctx, result === 'ok' ? 'ok' : 'fail')
   if (kind === 'litter') access.done(ctx, c, result)
+  if (kind === 'litter' && st.fleetProject && st.blueprintVersion === 200006 &&
+      c.y > st.site.y + 5 && /^fail:(unreachable|stance)\b/.test(result)) {
+    ctx.castleHighRetry = { project: st, until: Date.now() + 60000 }
+  }
   if (kind && result === 'ok') ctx.progressMarks = (ctx.progressMarks || 0) + 1 // generic stall clock (task.js)
   // Flip-flop guard: a cell upkeep "fixes" UPKEEP_OK_MAX times is being
   // undone by something (its own other rule, a player, a mob): retire it.
