@@ -4369,3 +4369,37 @@ test('Gothic wall worker in the bottom gap can rise level with the gallery', asy
   assert.deepEqual(placed.at(-1), [194, 88, 22])
   assert.equal(bot.pathfinder.goal, null)
 })
+
+test('Gothic crew keeps newly furnished cuts and recovers stacked stow rugs from the top', async t => {
+  t.mock.method(fleet, 'isCurrent', () => true)
+  const { client, blocks, dir } = setup(t)
+  const { bot, ctx } = client(names[0])
+  const file = path.join(dir, 'remodel')
+  t.mock.method(fleet, 'workFile', () => file)
+  const cells = [new Vec3(141, 64, 40), new Vec3(141, 65, 40), new Vec3(141, 64, 41)]
+  fs.writeFileSync(file + '.rugs.json', JSON.stringify({ fleetId: 'hall', until: Date.now() + 60000, cells }))
+  const st = { fleetProject: 23, fleetId: 'hall', site: { x: 143, y: 64, z: -13 }, rot: 1, blueprintVersion: 200006, remodelFrom: 200003, phase: 'prep', blocked: {} }
+  Object.assign(ctx, { castle: st, step: 'castle', work: true, body: { owner: 'work' } })
+  bot.entity.position = new Vec3(143, 64, 40)
+  bot.inventory.emptySlotCount = () => 6
+  bot.dig = async (b, _, face, guard) => { if (guard()) blocks.delete(key(b.position)) }
+  blocks.set('167,64,42', 'dirt')
+  blocks.set('141,63,40', 'grass_block')
+  blocks.set('141,64,40', 'white_carpet')
+  blocks.set('141,65,40', 'white_carpet')
+  blocks.set('141,63,41', 'oak_planks')
+  blocks.set('141,64,41', 'white_carpet')
+  const scan = () => castle.prepTargets(bot, ctx, st, Date.now())
+  const work = scan()
+  assert.ok(work.some(c => key(c) === '167,64,42'))
+  blocks.set('167,64,42', 'red_carpet')
+  assert.ok(!scan().some(c => key(c) === '167,64,42'))
+  assert.deepEqual(work.filter(c => c.reclaim === 'white_carpet').map(key), ['141,65,40'])
+  const rug = castle.peek(bot, st, Date.now(), ctx).cell
+  assert.equal(key(rug), '141,65,40')
+  castle.digCell(bot, ctx, st, rug, Date.now())
+  await new Promise(resolve => setImmediate(resolve))
+  assert.ok(!blocks.has('141,65,40'))
+  assert.ok(!ctx.castleCarry)
+  assert.equal(key(ctx.castlePickup), '141,65,40')
+})
