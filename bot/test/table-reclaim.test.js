@@ -259,3 +259,13 @@ test('portable bench refreshes the slot and never places a sword after failed eq
   assert.deepEqual(slots, [36, 37, 38, 39])
   assert.equal(places, 1)
 })
+
+test('portable table on carpet targets the landing at carpet level', async t => {
+  const { bot, ctx } = await fieldTable(t, new Vec3(199, 65, 32))
+  Object.assign(ctx.roadsideTable, { dug: 10000, before: 0 })
+  bot.entity.position = new Vec3(200.5, 64.0625, 32.5)
+  bot.blockAt = p => ({ name: p.y === 64 ? 'white_carpet' : 'air' })
+  bot.pathfinder = { setGoal(goal) { this.goal = goal } }
+  assert.equal(reclaimTable(bot, ctx, 11000), true)
+  assert.equal(bot.pathfinder.goal.y, 64)
+})

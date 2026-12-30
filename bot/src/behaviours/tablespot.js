@@ -581,7 +581,10 @@ function reclaimTable(bot, ctx, now = Date.now()) {
         const key = `reclaim-table:${r.x},${r.y},${r.z}`
         if (d > 1 && !r.walked && bot.pathfinder && !bot.pathfinder.goal) {
           r.walked = true
-          issueGoal(bot, ctx, new goals.GoalNear(r.x, r.y, r.z, 0), key, false)
+          // A drop on carpet lands one feet cell below the former table.
+          const below = bot.blockAt(pos.offset(0, -1, 0))
+          const y = below?.name?.endsWith('_carpet') ? r.y - 1 : r.y
+          issueGoal(bot, ctx, new goals.GoalNear(r.x, y, r.z, 0), key, false)
         }
         return !bot.pathfinder?.goal || ctx.lastGoalKey === key
       }

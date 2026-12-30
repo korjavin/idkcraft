@@ -447,7 +447,7 @@ function cellDone(bot, home, cell) {
     const above = p.offset(0, 1, 0)
     return [bot.entity, ...Object.values(bot.entities || {})].some(e => e?.position && above.equals(e.position.floored()))
   }
-  if (cell.phase === 'footing') return fillGround(bot, home, cell, name)
+  if (cell.phase === 'footing' || (home.pasture && cell.kind === 'ground' && cell.dy === -1)) return fillGround(bot, home, cell, name)
   if (FARM_KINDS[cell.kind]) return FARM_KINDS[cell.kind](name)
   if (cell.kind === 'fill') {
     if (name === 'crafting_table') return false
