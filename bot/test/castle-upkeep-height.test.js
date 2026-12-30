@@ -1029,3 +1029,21 @@ it('Gothic cleanup can stand directly under suspended andesite with headroom', (
   const { x, y, z } = bot.pathfinder.goal
   assert.deepEqual([x, y, z], [172, 77, 57])
 })
+
+it('Gothic sweep sees a scaffold two below the roof lip beside an isolated stack', () => {
+  const st = own({ site: { x: 143, y: 64, z: -13 }, rot: 1, fleetProject: 23, blueprintVersion: 200006 })
+  const bot = worldBot(new Map([
+    [key(167, 107, 22), 'granite'], [key(167, 106, 22), 'cobblestone'], [key(167, 105, 22), 'cobblestone'],
+    [key(168, 105, 23), 'andesite'], [key(168, 104, 23), 'dirt'],
+    [key(167, 106, 23), 'diorite']
+  ]), new Vec3(189, 107, 21))
+  const read = bot.blockAt
+  bot.blockAt = p => ({ ...read(p), shapes: [[0, 0, 0, 1, 1, 1]] })
+  const c = castle.litterCell(st, 81, 167, 106, 23)
+  bot.world = { raycast: () => ({ position: new Vec3(167, 106, 23) }) }
+  const ctx = { castle: st, castleGoalIdx: c.idx, lastPathStatus: 'noPath' }
+  ctx.castleGoal = bot.pathfinder.goal = {}
+  castle.repairApproach(bot, ctx, st, c, Date.now())
+  const { x, y, z } = bot.pathfinder.goal
+  assert.deepEqual([x, y, z], [167, 108, 22])
+})

@@ -8192,7 +8192,9 @@ function repairStand(bot, st, c, bp, ctx, now) {
     // Include the dry bank for a sunken wall or floor, even when the
     // target is several levels below the yard.
     const grade = fence || c.crown
-    const high = grade ? 0 : c.lining ? st.site.y - c.y : 1
+    // An adjacent roof lip two above the target can still see its top.
+    const gothicSweep = towerLitter && st.blueprintVersion === 200006
+    const high = grade ? 0 : c.lining ? st.site.y - c.y : gothicSweep ? 2 : 1
     // Look down to the next visible ledge before walking onto another scaffold.
     // Mid-height wall holes can be reached from the canal bed several
     // blocks below them, even when the lip is too high.
@@ -8215,8 +8217,9 @@ function repairStand(bot, st, c, bp, ctx, now) {
       if (score >= cost || heldLanding(ctx, st, p, now) || !repairLanding(bot, p)) continue
       // A floating scaffold can be visible but unreachable from grade.
       // Prefer a bank within the same reach, keeping a lone ledge as fallback.
-      if (towerLitter && st.blueprintVersion === 200006 && nameAt(bot, p.offset(0, -2, 0)) === 'air') {
-        score += 8
+      if (gothicSweep) {
+        if (nameAt(bot, p.offset(0, -2, 0)) === 'air') score += 8
+        else if (nameAt(bot, p.offset(0, -3, 0)) === 'air') score += 4
         if (score >= cost) continue
       }
       if (fence && !stoneStance.seesTop(bot, feet, c)) continue
