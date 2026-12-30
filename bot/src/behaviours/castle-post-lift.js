@@ -68,6 +68,7 @@ const MAX_TOWER_LIFT = 60
 // Prefer another guarded approach after a failed jump. Keep the original
 // column available if it is the only safe way to reach a mandatory cut.
 const prepJumpFailures = new WeakMap()
+const cleanupWalkFailures = new WeakMap()
 
 function startTower(bot, ctx, st, visit, list, hooks) {
   const prep = hooks.prep && st.fleetProject && st.phase === 'prep' && !plan.isLighthouse(st.blueprintVersion)
@@ -88,11 +89,14 @@ function startTower(bot, ctx, st, visit, list, hooks) {
       groups.get(id).cells.push(c)
     }
   }
+  const recent = cleanup && cleanupWalkFailures.get(st)?.filter(f => f.until > Date.now())
   const failures = prep ? prepJumpFailures.get(st) : undefined
   const rank = group => failures?.get(key(group.base)) || 0
   const ordered = [...groups.values()].sort((a, b) => rank(a) - rank(b) || Number(a.adjacent) - Number(b.adjacent) || b.cells.length - a.cells.length)
   for (const { base, cells } of ordered) {
     if (!prep && cells.length < 2) break
+    // Nearby bases share the same approach past a threat. Try another cluster.
+    if (recent?.length && recent.some(f => f.base.distanceTo(base) <= 2 * Math.sqrt(10))) continue
     // Inside a live build use only unplanned, dry columns. In particular
     // don't build on a moat that still needs excavating.
     if (inside ? !plan.inFootprint(st, base) || at.has(key(base.minus(up))) : plan.inFootprint(st, base)) continue
@@ -220,6 +224,11 @@ function start(bot, ctx, st, visit, c, hooks, tower) {
     if (!visit.lift) return
     releaseJump()
     if (walk && bot.pathfinder.goal === walk) bot.pathfinder.setGoal(null)
+    if (why === 'walk-timeout' && tower && hooks.cleanup) {
+      const now = Date.now()
+      const recent = (cleanupWalkFailures.get(st) || []).filter(f => f.until > now)
+      cleanupWalkFailures.set(st, [...recent, { base, until: now + 120000 }])
+    }
     visit.lift = visit.cancelLift = null
     console.log(`castle post lift end=${why} remaining=${owned.length} base=${key(base)}`)
   }
