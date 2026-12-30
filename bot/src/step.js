@@ -162,21 +162,35 @@ function idleRunGuard(bot, ctx, now = Date.now(), onIdle) {
   try {
     const p = bot.entity && bot.entity.position
     const pf = bot.pathfinder
+    // A reached route inherited from rest can block every fleet prep probe.
+    // Preserve the castle step and its own arrival operations.
+    const orphan = ctx.step === 'castle' && ctx.castle?.fleetProject && ctx.castle.phase === 'prep' &&
+      !ctx.lastGoalKey && pf?.goal && pf.goal !== ctx.castleGoal && !ctx.fleetCastleWalk &&
+      !ctx.castleCarry && !ctx.castlePickup && !ctx.retreat && (!ctx.idleWhy || ctx.idleWhy === 'fleet-prep-wait')
     const still = ctx.work && ctx.stepStatus === 'running' && ctx.step && !IDLE_RUN_EXEMPT.has(ctx.step) && p &&
       pf && !(typeof pf.isMoving === 'function' && pf.isMoving()) &&
-      !ctx.idleWhy && !(ctx.step === 'castle' && ctx.castleFlight) && !bot.targetDigBlock && !bot.currentWindow && !bot._build && !bot._mine &&
+      (!ctx.idleWhy || orphan) && !(ctx.step === 'castle' && ctx.castleFlight) && !bot.targetDigBlock && !bot.currentWindow && !bot._build && !bot._mine &&
       !(ctx.recovery && ctx.recovery.action)
     // castle: its prep/place ops run between ticks in the reached stance (matrix prep rows; h0lo.78 owns it).
-    if (still && ctx.step !== 'castle' && reachedGoal(bot, pf, p)) {
+    if (still && (ctx.step !== 'castle' || orphan) && reachedGoal(bot, pf, p)) {
       resetIdleRun(ctx)
-      if (anyInFlight(ctx) || stepBusy(ctx)) return false
+      if (anyInFlight(ctx) || stepBusy(ctx)) {
+        if (orphan) ctx.reachedIdle = null
+        return false
+      }
       const q = ctx.reachedIdle
       const sig = workSig(bot, ctx)
       if (!q || q.step !== ctx.step || q.gen !== stepGen(ctx) || q.goal !== pf.goal || q.sig !== sig) {
         ctx.reachedIdle = { step: ctx.step, gen: stepGen(ctx), goal: pf.goal, since: now, sig }
         return false
       }
-      if (now - q.since < REACHED_IDLE_MS) return false
+      if (now - q.since < (orphan ? IDLE_RUN_MS : REACHED_IDLE_MS)) return false
+      if (orphan) {
+        ctx.reachedIdle = null
+        pf.setGoal(null)
+        console.log('fleet prep released stale reached goal')
+        return false
+      }
       ctx.reachedIdle = null
       console.log(`idle running step=${ctx.step} in reached goal -> failed:goal-reached-idle`)
       try { pf.setGoal(null) } catch (_) { /* goal clear best-effort */ }

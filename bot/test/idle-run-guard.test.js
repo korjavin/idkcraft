@@ -70,3 +70,26 @@ test('h0lo.79: standing in a reached goal yields on the next tick; an unreached 
   for (let t = 0; t < 5000; t += 1000) idleRunGuard(w.bot, w.ctx, t)
   assert.equal(w.ctx.stepStatus, 'running')
 })
+
+test('fleet prep releases only a stale unowned reached route without dropping the project', () => {
+  for (const hold of ['none', 'moving', 'flight', 'owned', 'key', 'complete', 'unreached', 'entity']) {
+    const { bot, ctx } = rig()
+    ctx.step = 'castle'
+    ctx.castle = { phase: hold === 'complete' ? 'complete' : 'prep', fleetProject: true }
+    ctx.idleWhy = 'fleet-prep-wait'
+    const goal = { isEnd: () => hold !== 'unreached', entity: hold === 'entity' }
+    bot.pathfinder.goal = goal
+    bot.pathfinder.setGoal = g => { bot.pathfinder.goal = g }
+    bot.pathfinder.isMoving = () => hold === 'moving'
+    if (hold === 'owned') ctx.castleGoal = goal
+    if (hold === 'key') ctx.lastGoalKey = 'walk'
+    if (hold === 'flight') ctx.digInFlight = true
+    for (const now of [0, IDLE_RUN_MS - 1]) {
+      idleRunGuard(bot, ctx, now)
+      assert.equal(bot.pathfinder.goal, goal)
+    }
+    idleRunGuard(bot, ctx, IDLE_RUN_MS)
+    assert.equal(bot.pathfinder.goal, hold === 'none' ? null : goal, hold)
+    assert.equal(ctx.stepStatus, 'running')
+  }
+})
