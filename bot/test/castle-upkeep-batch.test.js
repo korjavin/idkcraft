@@ -49,3 +49,13 @@ it('Gothic cleanup switches to lower work after a failed high approach', () => {
   assert.equal(pick([high]), high)
   assert.equal(pick([high, low], Date.now() + 61000), high)
 })
+
+it('Gothic repair idle clock resets on confirmed litter removal only', () => {
+  const st = { ...st3(), fleetProject: true, blueprintVersion: 200006 }
+  const ctx = { castleRepairIdle: { ms: 295000 } }
+  const target = cell(12, 10, 0, 3)
+  castle.upkeepLog(ctx, st, target, 'fail:stance')
+  assert.equal(ctx.castleRepairIdle.ms, 295000)
+  castle.upkeepLog(ctx, st, target, 'ok')
+  assert.equal(ctx.castleRepairIdle, null)
+})
