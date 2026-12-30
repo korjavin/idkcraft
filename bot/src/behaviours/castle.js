@@ -458,6 +458,10 @@ function blockCell(ctx, st, c, why, now) {
   e.ever = (e.ever | 0) + 1 // lifetime strikes: requeue resets tries, never this
   e.until = now + backoffMs(e.tries)
   e.why = String(why)
+  const goal = ctx.castleGoal
+  if (why === 'unreachable' && ctx.lastPathStatus === 'noPath' && c.prep === 'obstruction' && goal && goal.obstructionIdx === c.idx) {
+    e.failedLanding = [goal.x, goal.y, goal.z].join(',')
+  }
   // Consecutive-protected streak (idkcraft-v0vy): only unbroken protected
   // evidence retires fast — a transient fail in between resets the streak.
   if (why === 'protected') e.prot = (e.prot | 0) + 1
@@ -6371,8 +6375,14 @@ function obstructionLanding(bot, st, c) {
   }
   if (!stands.length) return null
   stands.sort((a, b) => feet.distanceTo(a) - feet.distanceTo(b))
-  const best = stands[retry % stands.length]
-  return new goals.GoalBlock(best.x, best.y, best.z)
+  // Distance sorting changes after a detour. Rotation alone can repeat the failed tile.
+  let best = stands[retry % stands.length]
+  if (retry && failure.failedLanding === [best.x, best.y, best.z].join(',')) {
+    best = stands[(retry + 1) % stands.length]
+  }
+  const goal = new goals.GoalBlock(best.x, best.y, best.z)
+  if (deck && c.prep === 'obstruction') goal.obstructionIdx = c.idx
+  return goal
 }
 
 function digCell(bot, ctx, st, c, now, approved = null) {
