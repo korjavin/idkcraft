@@ -8112,9 +8112,15 @@ function repairStand(bot, st, c, bp, ctx, now) {
       // Under bridges a closer two-block cavity behind the wall can be sealed.
       // Prefer the excavated canal or bank while retaining other fallbacks.
       const pocket = canal && bp.y >= st.site.y && p.y < st.site.y && canal.get(`${p.x},${p.y},${p.z}`)?.kind !== 'dig'
-      const score = dist + (pocket ? 16 : 0) + (exterior(p) !== outside ? 8 : 0) +
+      let score = dist + (pocket ? 16 : 0) + (exterior(p) !== outside ? 8 : 0) +
         (c.lining ? dx * dx + dz * dz + (p.y !== Math.min(st.site.y, Math.floor(bp.y)) ? 8 : 0) : 0)
       if (score >= cost || heldLanding(ctx, st, p, now) || !repairLanding(bot, p)) continue
+      // A floating scaffold can be visible but unreachable from grade.
+      // Prefer a bank within the same reach, keeping a lone ledge as fallback.
+      if (towerLitter && st.blueprintVersion === 200006 && nameAt(bot, p.offset(0, -2, 0)) === 'air') {
+        score += 8
+        if (score >= cost) continue
+      }
       if (fence && !stoneStance.seesTop(bot, feet, c)) continue
       if ((c.crown || towerLitter) && !crownSight(bot, feet, c)) continue
       best = p
