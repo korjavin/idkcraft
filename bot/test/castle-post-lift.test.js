@@ -344,7 +344,7 @@ test('a remaining pair above water can be cut from a short dry lift with complet
   assert.equal([...blocks.values()].includes('dirt'), false)
 })
 
-for (const jam of ['none', 'once', 'persistent']) test('prep lift removes suspended oak and all supports, fourth jump jam=' + jam, async t => {
+for (const jam of ['none', 'once', 'persistent', 'cleanup']) test('Gothic lift removes suspended blocks and all supports, scenario=' + jam, async t => {
   const { bot, st, ctx, blocks, actions } = fixture(t)
   blocks.clear()
   Object.assign(st, { site: { x: 0, y: 65, z: 0 }, blueprintVersion: 200006, rot: 1, phase: 'prep', fleetProject: true })
@@ -360,7 +360,16 @@ for (const jam of ['none', 'once', 'persistent']) test('prep lift removes suspen
   }
   const start = () => require('../src/behaviours/castle-post-lift').startTower(bot, ctx, st, visit, list, hooks)
   assert.equal(start(), false, 'ordinary exterior cleanup cannot modify a castle site')
-  hooks.prep = true
+  if (jam === 'cleanup') {
+    hooks.cleanup = true
+    assert.equal(start(), false, 'cleanup requires completed construction')
+    st.phase = 'complete'
+    for (const c of list) {
+      delete c.prep
+      c.sweepName = 'tuff'
+      blocks.set([c.x, c.y, c.z].join(','), c.sweepName)
+    }
+  } else hooks.prep = true
   assert.ok(start())
   if (jam === 'once') {
     const control = bot.setControlState
