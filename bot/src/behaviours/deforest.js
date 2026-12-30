@@ -1339,11 +1339,18 @@ function clearColumn(bot, ctx, job, feet, top) {
   return true
 }
 
+// A floating stump can sit on an unreachable shelf. On the single retry
+// climb from local grade and stop one lower to fit under the crown.
+function shelfRetry(job, feet) {
+  return job.tree && job.target?.failedBase && job.tree.stump?.y > feet.y + 2
+}
+
 function climbBase(bot, ctx, job, pos, feet) {
   const { minX, maxX, minY, minZ, maxZ } = job.bounds
   // Tree jobs use wide vertical bounds (12 below the stump). Look for
   // level ground beside the trunk, not an underground stance at minY.
-  const ground = job.tree?.stump?.y ?? feet.y
+  const retry = shelfRetry(job, feet)
+  const ground = retry ? feet.y : job.tree?.stump?.y ?? feet.y
   const heights = job.tree ? [ground, ground - 1, ground + 1, ground - 2, ground + 2] : [minY, minY + 1, minY + 2]
   const column = job.target?.kind === 'column'
   const radius = column ? 3 : 2
@@ -1355,7 +1362,7 @@ function climbBase(bot, ctx, job, pos, feet) {
       if (p.x < minX || p.x > maxX || p.z < minZ || p.z > maxZ || y > pos.y) continue
       if (job.target?.failedBase?.equals(p)) continue
       if (standable(bot, p) && solidBelow(bot, p) && !bot.blockAt(p.offset(0, -1, 0))?.name?.endsWith('_leaves') &&
-          clearColumn(bot, ctx, job, p, Math.max(y, pos.y - 3))) options.push(p)
+          clearColumn(bot, ctx, job, p, Math.max(y, pos.y - (retry ? 4 : 3)))) options.push(p)
     }
   }
   if (column) {
@@ -1478,7 +1485,7 @@ function ladder(bot, ctx, job, t, block, deny, now, advance) {
       }
     }
     if (native && !job.pillarGoal) {
-      const top = pos.y - 3
+      const top = pos.y - (shelfRetry(job, feet) ? 4 : 3)
       // Only ascend the current column. Never grant a distant bridge or a
       // second tower while supports from the previous climb remain.
       if (!block || deny || !job.unwatch || bot.supportsNativePlacement !== true ||
