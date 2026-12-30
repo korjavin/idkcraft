@@ -344,13 +344,14 @@ test('a remaining pair above water can be cut from a short dry lift with complet
   assert.equal([...blocks.values()].includes('dirt'), false)
 })
 
-for (const jam of ['none', 'once', 'persistent', 'cleanup']) test('Gothic lift removes suspended blocks and all supports, scenario=' + jam, async t => {
+for (const jam of ['none', 'once', 'persistent', 'cleanup', 'upper']) test('Gothic lift removes suspended blocks and all supports, scenario=' + jam, async t => {
   const { bot, st, ctx, blocks, actions } = fixture(t)
   blocks.clear()
   Object.assign(st, { site: { x: 0, y: 65, z: 0 }, blueprintVersion: 200006, rot: 1, phase: 'prep', fleetProject: true })
   const visit = {}, jobs = [], removed = []
-  const heights = jam === 'cleanup' ? [84, 85, 86] : [71, 72, 73]
-  const list = heights.map(y => ({ x: 29, y, z: 26, prep: 'log', sweepName: 'oak_log' }))
+  const upper = jam === 'upper'
+  const heights = upper ? [98, 101, 102] : jam === 'cleanup' ? [84, 85, 86] : [71, 72, 73]
+  const list = heights.map(y => ({ x: upper ? (y === 98 ? 56 : 55) : 29, y, z: upper ? 34 : 26, prep: 'log', sweepName: 'oak_log' }))
   for (const c of list) blocks.set([c.x, c.y, c.z].join(','), c.sweepName)
   const hooks = {
     current: () => true,
@@ -361,8 +362,8 @@ for (const jam of ['none', 'once', 'persistent', 'cleanup']) test('Gothic lift r
   }
   const start = () => require('../src/behaviours/castle-post-lift').startTower(bot, ctx, st, visit, list, hooks)
   assert.equal(start(), false, 'ordinary exterior cleanup cannot modify a castle site')
-  if (jam === 'cleanup') {
-    bot.inventory.items()[0].count = 25
+  if (upper || jam === 'cleanup') {
+    bot.inventory.items()[0].count = upper ? 41 : 25
     hooks.cleanup = true
     assert.equal(start(), false, 'cleanup requires completed construction')
     st.phase = 'complete'
@@ -421,11 +422,11 @@ for (const jam of ['none', 'once', 'persistent', 'cleanup']) test('Gothic lift r
   const goal = bot.pathfinder.goal
   assert.ok(blueprint.inFootprint(st, goal))
   bot.entity.position = new Vec3(goal.x + 0.5, goal.y, goal.z + 0.5)
-  for (let i = 0; i < 60 && visit.lift; i++) {
+  for (let i = 0; i < 120 && visit.lift; i++) {
     visit.lift()
     await Promise.all(jobs.splice(0))
   }
-  assert.deepEqual(removed.sort(), heights)
+  assert.deepEqual(removed.sort((a, b) => a - b), heights)
   assert.equal(bot.entity.position.y, 65)
   assert.ok(actions.some(a => a.startsWith('place ')))
   assert.equal([...blocks.values()].includes('dirt'), false)
