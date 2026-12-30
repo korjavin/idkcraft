@@ -400,3 +400,18 @@ test('high fleet deck skips a hidden outer guard but keeps visible and closer cr
   threat.position = bot.entity.position.offset(7, 0, 0)
   assert.ok(fleeReflex(bot, ctx))
 })
+
+test('roof maintenance keeps working above hidden creepers outside normal flee range', t => {
+  const { bot, ctx, threat } = course(t)
+  ctx.step = 'castle'
+  ctx.castle.phase = 'complete'
+  bot.entity.position = bot.entity.position.offset(0, 30, 0)
+  threat.position = bot.entity.position.offset(6, -3, 0)
+  bot.world.raycast = () => ({})
+  assert.equal(fleeReflex(bot, ctx), false)
+  bot.world.raycast = () => null
+  assert.ok(fleeReflex(bot, ctx))
+  bot.world.raycast = () => ({})
+  threat.position = bot.entity.position.offset(6, 0, 0)
+  assert.ok(fleeReflex(bot, ctx))
+})
