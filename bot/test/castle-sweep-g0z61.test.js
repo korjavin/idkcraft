@@ -486,3 +486,53 @@ it('completed Gothic crew removes elevated debris before fetching torches', t =>
   ctx.stepStatus = 'running'
   assert.equal(castle.menuFact(bot, ctx), 'torch-none')
 })
+
+it('Gothic upkeep clears two outside rows and corners at grade, preserving equipment and the path floor', t => {
+  t.mock.method(require('../src/fleet-castle'), 'isCurrent', () => true)
+  const st = st3({ blueprintVersion: 200006, rot: 1, fleetProject: 23 })
+  const ctx = { castle: st }
+  const { x0, x1, z0, z1 } = blueprint.fenceBounds(st)
+  const cells = new Map()
+  const y = SITE.y
+  const bot = worldBot(cells)
+  const targets = [[x0 - 1, z0], [x1 + 2, z0 - 2], [x0, z1 + 2], [x0 - 2, z1 + 1]]
+  for (const [x, z] of targets) cells.set(key(x, y, z), 'stone')
+  cells.set(key(x0, y, z0), 'oak_fence')
+  cells.set(key(x0, y, z0 - 2), 'short_grass')
+  cells.set(key(x0, y, z0 - 3), 'short_grass')
+  cells.set(key(x1, y, z1 + 1), 'grass_block')
+  cells.set(key(x1, y + 1, z1 + 1), 'dirt')
+  cells.set(key(x1, y + 2, z1 + 1), 'blast_furnace')
+  const list = castle.litterTargets(bot, ctx, st, Date.now())
+  assert.equal(ctx.castleLitter.next, 1)
+  assert.equal(list.length, 5)
+  assert.ok(list.every(c => c.verge && c.y === y))
+  for (const [x, z] of targets) assert.ok(has(list, x, y, z))
+  assert.ok(has(list, x0, y, z0 - 2))
+  cells.set(key(x0 - 1, y + 1, z0), 'chest')
+  assert.ok(!has(castle.litterTargets(bot, ctx, st, Date.now() + 10000), x0 - 1, y, z0))
+})
+
+it('routine Gothic upkeep finds a hanging log but leaves a grounded tree alone', () => {
+  const st = st3({ blueprintVersion: 200006, fleetProject: 23 })
+  const ctx = { castle: st }
+  const cells = new Map()
+  const bot = worldBot(cells)
+  const read = bot.blockAt
+  bot.blockAt = p => {
+    const b = read(p)
+    b.getProperties = () => b.name === 'oak_leaves' ? { persistent: false, distance: 1 } : { axis: 'y' }
+    return b
+  }
+  const x = SITE.x + 3, y = SITE.y + 5, z = SITE.z + 12
+  for (const pos of [z, z + 10]) {
+    for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
+      cells.set(key(x + dx, y + 1, pos + dz), 'oak_leaves')
+    }
+    cells.set(key(x, y, pos), 'oak_log')
+  }
+  for (let h = SITE.y; h < y; h++) cells.set(key(x, h, z + 10), 'oak_log')
+  const list = castle.litterTargets(bot, ctx, st, Date.now(), true).filter(o => o.crown)
+  assert.equal(list.length, 1)
+  assert.ok(has(list, x, y, z))
+})

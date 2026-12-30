@@ -3195,6 +3195,19 @@ function carpeted(bot, x, y, z) {
   return blockAtXYZ(bot, x, y + 1, z)?.name?.endsWith('_carpet')
 }
 
+function fenceDistance(r, x, z) {
+  return Math.max(r.x0 - x, x - r.x1, r.z0 - z, z - r.z1)
+}
+
+function gothicGrounds(st) {
+  return st.blueprintVersion === 200006 && st.phase === 'complete' && st.fleetProject
+}
+
+function treeVisit(ctx, st) {
+  if (manualActive(st, Date.now())) return repairSupply.has(st) ? null : manualReport.get(st)
+  return gothicGrounds(st) && tidyMs() ? ctx.castleLitter : null
+}
+
 // One cell's verdict on a complete castle. The scan and the read-time
 // re-check share it (g0z.53: a block a player swapped inside the cache
 // window is judged again, never dug on the old verdict).
@@ -3214,9 +3227,24 @@ function isLitter(bot, ctx, st, x, y, z, w, d) {
   // The worker itself can ride down one block at a time (checked before digging).
   if (n && !AIR.has(n) && playerAbove(bot, x, y, z, true)) return false
   const inside = y >= st.site.y && x >= st.site.x && x < st.site.x + w && z >= st.site.z && z < st.site.z + d
-  if (inside && !pc && y >= st.site.y + 2 && isTreeBlock(n) && manualActive(st, Date.now()) &&
-      !repairSupply.has(st) && !blueprint.isLighthouse(st.blueprintVersion)) {
-    return crown.member(bot, ctx, st, manualReport.get(st), new Vec3(x, y, z))
+  if (inside && !pc && y >= st.site.y + 2 && isTreeBlock(n) && !blueprint.isLighthouse(st.blueprintVersion)) {
+    // During routine upkeep inspect only logs. Wild leaves decay once their
+    // last log is gone. Explicit tidy can also remove the surveyed leaves.
+    const visit = treeVisit(ctx, st)
+    return !!visit && (isLogName(n) || visit !== ctx.castleLitter) &&
+      crown.member(bot, ctx, st, visit, new Vec3(x, y, z))
+  }
+  if (inside && !pc && gothicGrounds(st) && (CLEAR_FLORA.has(n) || NATURAL_SOLID.has(n) || SCAFFOLD_MATS.has(n))) {
+    const distance = fenceDistance(blueprint.fenceBounds(st), x, z)
+    if (distance === 1 || distance === 2) {
+      // Keep pedestals under chests, workstations and lights intact.
+      for (let h = y + 1; h <= st.site.y + 5; h++) {
+        const above = blockAtXYZ(bot, x, h, z)?.name
+        if (AIR.has(above)) break
+        if (!CLEAR_FLORA.has(above) && !NATURAL_SOLID.has(above) && !SCAFFOLD_MATS.has(above)) return false
+      }
+      if (CLEAR_FLORA.has(n)) return true
+    }
   }
   if (inside && !pc && n?.endsWith('_planks')) return moatPost(bot, st, x, y, z, n)
   if (inside && (SCAFFOLD_MATS.has(n) || NATURAL_SOLID.has(n)) && (!pc || pc.kind === 'air')) {
@@ -3297,8 +3325,9 @@ function litterCell(st, d, x, y, z) {
 // cells stay lone).
 function litterSlice(bot, ctx, st, s, w, d) {
   const out = []
+  const outer = gothicGrounds(st) ? 2 : 1
   if (s === 0) {
-    for (const c of blueprint.fenceBandCells(st)) {
+    for (const c of blueprint.fenceBandCells(st, outer === 2)) {
       const hit = isLitter(bot, ctx, st, c.x, c.y, c.z, w, d)
       scanNote(bot, ctx, st, c.x, c.y, c.z, hit)
       if (hit) out.push(litterCell(st, d, c.x, c.y, c.z))
@@ -3309,10 +3338,10 @@ function litterSlice(bot, ctx, st, s, w, d) {
   const x0 = st.site.x, z0 = st.site.z, z1 = z0 + d - 1
   const x = x0 - R + s - 1
   const ring = blueprint.fenceBounds(st)
-  const nearX = x >= ring.x0 - 1 && x <= ring.x1 + 1
+
   for (let z = z0 - R; z <= z1 + R; z++) {
-    // Slice 0's cells (fenceBandCells: within 1 of the ring line, dy 0..3).
-    const inBand = nearX && z >= ring.z0 - 1 && z <= ring.z1 + 1 && (x <= ring.x0 + 1 || x >= ring.x1 - 1 || z <= ring.z0 + 1 || z >= ring.z1 - 1)
+    const distance = fenceDistance(ring, x, z)
+    const inBand = distance >= -1 && distance <= outer
     for (let dy = blueprint.siteTop(st.blueprintVersion); dy >= -LITTER_BELOW; dy--) {
       if (inBand && dy >= 0 && dy <= 3) continue
       const y = st.site.y + dy
@@ -3327,7 +3356,6 @@ function litterSlice(bot, ctx, st, s, w, d) {
       scanNote(bot, ctx, st, x, y, z, hit)
       if (hit) {
         const c = litterCell(st, d, x, y, z)
-        if (manualReport.get(st)?.crowns?.has(`${x},${y},${z}`)) c.crown = true
         if (manualReport.get(st)?.posts?.get(`${x},${z}`)?.ys.has(y)) c.moatPost = true
         out.push(c)
       }
@@ -3378,10 +3406,13 @@ function litterTargets(bot, ctx, st, now, wholePass = false) {
     if (!pending) { pending = pendingOf(); c.pendAt = now }
     while (c.next <= last) {
       if (c.next === 0) ctx.castleScan = { cand: 0, litter: 0, mats: {}, rejected: {} }
+      const ring = gothicGrounds(st) && blueprint.fenceBounds(st)
       for (const o of litterSlice(bot, ctx, st, c.next, w, d)) {
+        if (treeVisit(ctx, st)?.crowns?.has(`${o.x},${o.y},${o.z}`)) o.crown = true
+        if (ring && o.y >= st.site.y && [1, 2].includes(fenceDistance(ring, o.x, o.z))) o.verge = true
         if (st.fleetProject) {
           const n = nameAt(bot, o)
-          if (blueprint.isLighthouse(st.blueprintVersion) || savedScaffold(bot, ctx, o.x, o.y, o.z, n, false)) o.sweepName = n
+          if (o.verge || blueprint.isLighthouse(st.blueprintVersion) || savedScaffold(bot, ctx, o.x, o.y, o.z, n, false)) o.sweepName = n
         }
         o.slice = c.next
         c.acc.push(o)
@@ -3503,6 +3534,8 @@ function nextLitter(st, list, now, bot = null, ctx = null, access = bot && st.fl
   if (access?.error) return null
   let open = list.filter((o) => {
     if (access?.reserved.has(`${o.x},${o.y},${o.z}`)) return false
+    // Strip the slope from the top without dropping gravel on the worker.
+    if (o.verge && bot && !o.crown && !AIR.has(blockAtXYZ(bot, o.x, o.y + 1, o.z)?.name)) return false
     // A broad GoalNear on an outside pillar can also terminate on
     // the spiral. Never route a helper to a high cell, even outside.
     if (outsideOnly && o.y >= st.site.y + 2 && (aboveTowerFloor(st, o) || !inReach(bot, o))) return false
@@ -4179,13 +4212,18 @@ function maintenanceChoice(bot, ctx, st, cell, now) {
         moat || !tidyMs() || !st.fleetProject || st.phase !== 'complete' || st.blueprintVersion !== 200006 ||
         (cell && cell.kind !== 'torch') || !siteLoaded(bot, st)) return moat
     // Finish raised construction debris before starting a torch supply trip.
-    // Keep grade-level landscaping on the ordinary upkeep schedule.
-    const raised = litterTargets(bot, ctx, st, now).filter(o => o.y >= st.site.y + 3 && !o.crown)
+    const pending = litterTargets(bot, ctx, st, now)
+    const raised = pending.filter(o => o.y >= st.site.y + 3 || o.crown)
     // The outer ring includes entire hills. Clear the hall, walls and
     // towers before routing across the moat to landscape those slopes.
     const core = coreOf(st.rot, st.blueprintVersion).set
     const building = raised.filter(o => core.has(`${o.x - st.site.x},${o.z - st.site.z}`))
-    const target = nextLitter(st, building, now, bot, ctx) || nextLitter(st, raised, now, bot, ctx)
+    const border = pending.filter(o => o.verge)
+    // Keep one worker on the outside path while the others finish the walls.
+    const first = fleetCastle.memberIndex(bot) === 0 ? border : building
+    const target = nextLitter(st, first, now, bot, ctx) ||
+      nextLitter(st, first === border ? building : border, now, bot, ctx) ||
+      nextLitter(st, raised, now, bot, ctx)
     return target && { ...target, scaffoldSweep: true }
   }
   if (!siteLoaded(bot, st)) return null
@@ -4196,7 +4234,10 @@ function maintenanceChoice(bot, ctx, st, cell, now) {
     if (!repairSupply.has(st)) return localTidy(bot, ctx, st, ring, now) || ring
     return ring
   }
-  const lit = nextLitter(st, litterTargets(bot, ctx, st, now), now, bot, ctx)
+  const pending = litterTargets(bot, ctx, st, now)
+  const border = gothicGrounds(st) && fleetCastle.memberIndex(bot) === 0 && !repairSupply.has(st) &&
+    nextLitter(st, pending.filter(o => o.verge), now, bot, ctx)
+  const lit = border || nextLitter(st, pending, now, bot, ctx)
   const fill = fillItem(bot, ctx) && nextFill(st, fillTargets(bot, ctx, st, now), now, bot, ctx)
   const yard = pickUpkeep(bot, ctx, lit, fill)
   const supply = fenceDecor(cell) ? cell : ring
@@ -6483,8 +6524,8 @@ function digCell(bot, ctx, st, c, now, approved = null) {
   if (approved && !governed?.receipt) return
   const name = nameAt(bot, c)
   const tree = upkeepKind(st, c) === 'litter' && isTreeBlock(name)
-  const treeSafe = () => manualActive(st, Date.now()) && !repairSupply.has(st) &&
-    crown.member(bot, ctx, st, manualReport.get(st), new Vec3(c.x, c.y, c.z), true)
+  const treeSafe = () => !!treeVisit(ctx, st) &&
+    crown.member(bot, ctx, st, treeVisit(ctx, st), new Vec3(c.x, c.y, c.z), true)
   if (tree && !treeSafe()) return
   const post = c.moatPost || (upkeepKind(st, c) === 'litter' && name?.endsWith('_planks'))
   if (post && !moatPost(bot, st, c.x, c.y, c.z, name)) return
