@@ -3724,6 +3724,11 @@ function forceName(bot, ctx, facts, prev, status, text, gateFired) {
 // gohome), ctx.stepStatus, ctx.stepPick, ctx.stockpilePierced,
 // ctx.goalText, ctx.heldText.
 function applyChoice(bot, ctx, facts, choice, prev, finished, why, text) {
+  // Fleet cleanup can alternate between done and clear as chunks load.
+  // Keep the scaffold ledger, but avoid repeating the same interrupted trip.
+  if (!finished && prev === 'tidy' && choice.step === 'castle' && ctx.castle?.fleetProject) {
+    ctx.tidyRetryAt = Date.now() + 2 * WORK_DWELL_MS
+  }
   // Give other work a turn instead of immediately walking back into danger.
   if (!finished && choice.step === 'gohome' && choice.source === 'survival' && why === 'hostiles') {
     // Underground returns took 70–80s, outlasting the old one-minute pause.
