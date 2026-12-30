@@ -7458,7 +7458,7 @@ function upkeepLog(ctx, st, c, result) {
   // Flip-flop guard: a cell upkeep "fixes" UPKEEP_OK_MAX times is being
   // undone by something (its own other rule, a player, a mob): retire it.
   if (kind && result === 'ok') {
-    if (st.fleetProject && blueprint.isLighthouse(st.blueprintVersion)) ctx.castleRepairIdle = null
+    if (st.fleetProject && (blueprint.isLighthouse(st.blueprintVersion) || (st.blueprintVersion === 200006 && kind === 'litter'))) ctx.castleRepairIdle = null
     maintenanceProgress(ctx, st, Date.now(), c)
     const oks = ctx.castleUpkeepOks || (ctx.castleUpkeepOks = {})
     const k = `${c.x},${c.y},${c.z}`
