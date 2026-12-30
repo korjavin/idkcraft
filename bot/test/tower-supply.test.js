@@ -313,3 +313,26 @@ test('understocked lead can reach a loaded peer chest from home only', async t =
   assert.equal(dirt.count, 64)
   assert.equal(chest.count, 10)
 })
+
+test('Gothic lead restocks only a short lift kit after a failed scaffold approach', async t => {
+  const { ctx, bot, dirt, chest } = setup(t)
+  const st = ctx.castle
+  Object.assign(st, { blueprintVersion: 200006, rot: 1, site: { x: 143, y: 64, z: -13 } })
+  bot.username = 'lead'
+  t.mock.method(fleet, 'roster', () => ['lead', 'helper'])
+  fleet.memberIndex.mock.mockImplementation(() => 0)
+  bot.entity.position = new Vec3(165, 64, 42)
+  Object.assign(ctx.chests[0], { x: 166, y: 64, z: 43 })
+  chest.count = 64
+  assert.equal(supplyTower(bot, ctx, 10), false)
+  const c = require('../src/behaviours/castle').litterCell(st, 93, 165, 73, 49)
+  st.blocked = { [`200006:${c.idx}`]: { why: 'stance', retired: true } }
+  bot.username = 'helper'
+  assert.equal(supplyTower(bot, ctx, 20), false)
+  bot.username = 'lead'
+  assert.equal(supplyTower(bot, ctx, 30), true)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(dirt.count, 16)
+  assert.equal(chest.count, 49)
+  assert.equal(supplyTower(bot, ctx, 400000), false)
+})
