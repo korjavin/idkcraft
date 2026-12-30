@@ -356,12 +356,17 @@ function nearFarm(p, ctx) {
 }
 // A large hall's corners extend past CASTLE_ROCK_RANGE. Guard the
 // actual fence line during transit, including the approach from outside.
-function nearHallFence(p, ctx) {
+function nearHallFence(p, ctx, treeGoal) {
   if (!p || ctx?.castleBuildFlight || ctx?.buildCellsInFlight || ctx?.farmBuilderFlight) return false
   return !!castle.anyCastle(ctx, st => {
     if (st.blueprintVersion !== 200006 || Math.abs(p.y - st.site.y) > 3) return false
     const { x0, x1, z0, z1 } = castle.fenceBounds(st)
-    return Math.abs(Math.min(p.x - x0, x1 + 1 - p.x, p.z - z0, z1 + 1 - p.z)) <= 6
+    const margin = Math.min(p.x - x0, x1 + 1 - p.x, p.z - z0, z1 + 1 - p.z)
+    // An attributed tree pillar can rise outside the perimeter. Keep the
+    // fence and its two adjacent lanes protected even during a climb.
+    if (treeGoal && margin < -2 && treeGoal.y > p.y &&
+        treeGoal.x === Math.floor(p.x) && treeGoal.z === Math.floor(p.z)) return false
+    return Math.abs(margin) <= 6
   })
 }
 function nearAnyCastle(bot, ctx) {
@@ -429,7 +434,8 @@ function movementsFor(owner, bot, ctx, extra) {
   // Keep Baritone transit from mining below a fence or building a stile.
   // Explicit builder batches still own their break/place operations.
   const farmWalk = process.env.BOT_BODY === 'baritone' && !ctx?.farmBuilderFlight && (bot.pathfinder?.goal?.penWalk || nearFarm(bodyPos(bot), ctx))
-  const hallWalk = process.env.BOT_BODY === 'baritone' && nearHallFence(bodyPos(bot), ctx)
+  const hallWalk = process.env.BOT_BODY === 'baritone' && nearHallFence(bodyPos(bot), ctx,
+    pillar && ctx.deforest.tree && ctx.deforest.pillarGoal)
   const noEditWalk = hallWalk || farmWalk || grading || (forest && !pillar) || maintenance || extra?.noEditWalk || (ctx?.demolish?.goal && ctx.demolish.goal === bot.pathfinder?.goal && !demolishBuild) || (ctx?.patch?.goal && ctx.patch.goal === bot.pathfinder?.goal) ||
     (pickup && pickup === bot.pathfinder?.goal) ||
     bot.pathfinder?.goal?.shareRetreat || bot.pathfinder?.goal?.tidyWalk || // h0lo.64: tidy walks never edit the world

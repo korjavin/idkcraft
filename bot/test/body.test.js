@@ -629,6 +629,32 @@ describe('castle break guard (g0z.55)', () => {
     })
   })
 
+  it('allows only the active vertical tree climb outside the Gothic fence buffer', () => {
+    withBody('baritone', () => {
+      const bot = v2Bot()
+      const goal = { x: 145, y: 66, z: 37 }
+      const ctx = {
+        castle: { site: { x: 143, y: 64, z: -13 }, rot: 1, blueprintVersion: 200006, phase: 'complete' },
+        deforest: { tree: {}, pillarGoal: goal }, reachBuild: { until: Date.now() + 60000 }
+      }
+      bot.entity = { position: { x: 145.5, y: 64, z: 37.5 } }
+      bot.pathfinder.goal = goal
+      const sync = () => {
+        body.movementsFor('deforest', bot, ctx)
+        const mov = bot.pathfinder.movements
+        assert.equal(mov.strictNoBreak, true)
+        return movementsToSettings(mov, registry).allowPlace
+      }
+      assert.equal(sync(), 'true')
+      goal.z++
+      assert.equal(sync(), 'false')
+      goal.z--
+      goal.x = 148
+      bot.entity.position.x = 148.5
+      assert.equal(sync(), 'false')
+    })
+  })
+
   it('keeps Gothic corner walks on the surface beyond the old radial guard', () => {
     withBody('baritone', () => {
       const bot = v2Bot()
