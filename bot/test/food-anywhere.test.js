@@ -127,6 +127,12 @@ it('low HP chest tour keeps one emergency reserve and eats it after a minute', (
   assert.ok(draw('bread'))
   ctx.foodRecovery.at -= 61000
   assert.equal(mealFor(bot, ctx, items), items[0])
+  ctx.foodEpisodeAt = ctx.foodRecovery.at
+  ctx.foodRecovery = { valid: true, phase: 'chest', at: Date.now() }
+  ctx.foodRecoveryFlight = true
+  assert.equal(mealFor(bot, ctx, items), null)
+  ctx.foodRecoveryFlight = false
+  assert.equal(mealFor(bot, ctx, items), items[0])
   bot.health = 10
   assert.equal(mealFor(bot, ctx, items), null)
 })
