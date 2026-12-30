@@ -356,6 +356,7 @@ function start(bot, ctx, st, visit, c, hooks, tower) {
         if (!walk) {
           walk = new goals.GoalBlock(base.x, base.y, base.z)
           if (tower) walk.tidyWalk = true
+          if (tower && hooks.cleanup) walk.cleanupLiftWalk = true
           bot.pathfinder.setGoal(walk)
         }
         return
