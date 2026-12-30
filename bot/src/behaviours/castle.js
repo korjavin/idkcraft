@@ -3479,7 +3479,7 @@ function aboveTowerFloor(st, p) {
 // next call, no strike): the menu and the tail share it. Retired band cells
 // stay listed by litterTargets (the status line reports them) but are never
 // re-worded or re-worked.
-function nextLitter(st, list, now, bot = null, ctx = null) {
+function nextLitter(st, list, now, bot = null, ctx = null, access = bot && st.fleetId && list.length ? accessRecord.snapshot(bot, st) : null) {
   const bl = st.blocked || {}
   let near = []
   try {
@@ -3494,7 +3494,10 @@ function nextLitter(st, list, now, bot = null, ctx = null) {
   // One body on the open spiral. Concurrent routes to the same stair
   // crowded bots over an unguarded shaft. Keep other work outside it.
   const outsideOnly = towerSweep && bot && fleetCastle.memberIndex(bot) !== 0
+  // The dig guard rejects reserved stairs. Avoid walking there in the first place.
+  if (access?.error) return null
   let open = list.filter((o) => {
+    if (access?.reserved.has(`${o.x},${o.y},${o.z}`)) return false
     // A broad GoalNear on an outside pillar can also terminate on
     // the spiral. Never route a helper to a high cell, even outside.
     if (outsideOnly && o.y >= st.site.y + 2 && (aboveTowerFloor(st, o) || !inReach(bot, o))) return false
@@ -4486,7 +4489,8 @@ function upkeep(bot, ctx, st, now = Date.now(), includeBlocked = false) {
 // Upkeep workability for the stall chooser's context (owner 2026-11-18,
 // bot3 clutter=573 standing): listed vs workable now vs retired vs backing off.
 function upkeepStats(bot, ctx, st, now = Date.now()) {
-  const list = litterTargets(bot, ctx, st, now).concat(fillTargets(bot, ctx, st, now))
+  const litter = litterTargets(bot, ctx, st, now)
+  const list = litter.concat(fillTargets(bot, ctx, st, now))
   let retired = 0
   let backoff = 0
   for (const o of list) {
@@ -4494,7 +4498,10 @@ function upkeepStats(bot, ctx, st, now = Date.now()) {
     if (b && b.retired) retired++
     else if (b && b.until > now) backoff++
   }
-  const workable = list.filter((o) => nextLitter(st, [o], now, bot) || nextFill(st, [o], now)).length
+  const access = st.fleetId && litter.length ? accessRecord.snapshot(bot, st) : null
+  const workable = list.filter((o, i) => i < litter.length
+    ? nextLitter(st, [o], now, bot, null, access)
+    : nextFill(st, [o], now)).length
   return { clutter: list.length, workable, retired, backoff }
 }
 
