@@ -723,8 +723,13 @@ function fleeReflex(bot, ctx, state) {
   // Keep the inner guard and rescan for other visible threats on the deck.
   const highDeck = (prep || building) && bp.y >= ctx.castle.site.y + CASTLE_CREEPER_RANGE
   const guardCandidate = e => ctx.castle.phase === 'complete' || ((prep || building) && bp.y - e.position.y >= 3)
+  // Only the approach uses the construction cover check. The lift clears
+  // its walk goal before jumping, and a surface threat still wins.
+  const liftWalk = fleet && ctx.castle.phase === 'complete' && ctx.step === 'castle' &&
+    bot.entity.onGround === true && bot.pathfinder?.goal?.cleanupLiftWalk
   const covered = (e, dist) => {
-    if (prep || building) {
+    const cave = liftWalk && dist > CREEPER_FLEE_RANGE && bp.y - e.position.y >= 3
+    if (prep || building || cave) {
       if (highDeck && dist > 8 && entityVisible(bot, e) === false) return true
       // A worker can cross directly over a cave during grading. Verify
       // both the roof and the worker's floor on every tick, since either
@@ -740,7 +745,7 @@ function fleeReflex(bot, ctx, state) {
         } catch (_) { /* unknown cover: keep guarding */ }
       }
       // Only yield the outer band after three distinct retreats above a hidden shelf.
-      return !building && ctx.step !== 'shelter' && guardCandidate(e) && dist > 8 && returns?.threat === e && returns.count >= 3 &&
+      return !cave && !building && ctx.step !== 'shelter' && guardCandidate(e) && dist > 8 && returns?.threat === e && returns.count >= 3 &&
         Date.now() < returns.until && ctx.fleetFlee?.key !== `flee:${e.id}` && entityVisible(bot, e) === false
     }
     // After handover the extra castle perimeter repeatedly drove repair

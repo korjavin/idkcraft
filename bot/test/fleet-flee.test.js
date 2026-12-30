@@ -415,3 +415,25 @@ test('roof maintenance keeps working above hidden creepers outside normal flee r
   threat.position = bot.entity.position.offset(6, 0, 0)
   assert.ok(fleeReflex(bot, ctx))
 })
+
+test('cleanup lift approach crosses a covered cave but keeps the inner guard and checks peers', t => {
+  const { bot, ctx, threat } = course(t)
+  ctx.castle.phase = 'complete'
+  ctx.step = 'castle'
+  const p = bot.entity.position
+  threat.position = p.offset(6, -5, 0)
+  bot.world = { raycast: () => ({}) }
+  const read = bot.blockAt
+  bot.blockAt = q => q.y === p.y - 1
+    ? { name: 'andesite', position: q, boundingBox: 'block', shapes: [[0, 0, 0, 1, 1, 1]] }
+    : read(q)
+  const walk = bot.pathfinder.goal = { cleanupLiftWalk: true }
+  assert.equal(fleeReflex(bot, ctx), false)
+  assert.equal(bot.pathfinder.goal, walk)
+  bot.entities[34] = { ...threat, id: 34, position: p.offset(8, 0, 0) }
+  assert.ok(fleeReflex(bot, ctx))
+  delete bot.entities[34]
+  bot.pathfinder.goal = walk
+  threat.position = p.offset(2, -5, 0)
+  assert.ok(fleeReflex(bot, ctx))
+})
