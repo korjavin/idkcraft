@@ -8092,7 +8092,8 @@ function repairStand(bot, st, c, bp, ctx, now) {
   const support = c.lining && build.findRef(bot, new Vec3(c.x, c.y, c.z))
   let best = null, cost = Infinity
   for (let dx = -radius; dx <= radius; dx++) for (let dz = -radius; dz <= radius; dz++) {
-    if (!dx && !dz && !c.crown) continue
+    const overhead = !dx && !dz && !c.crown
+    if (overhead && !(towerLitter && st.blueprintVersion === 200006)) continue
     // Include the dry bank for a sunken wall or floor, even when the
     // target is several levels below the yard.
     const grade = fence || c.crown
@@ -8101,6 +8102,8 @@ function repairStand(bot, st, c, bp, ctx, now) {
     // Mid-height wall holes can be reached from the canal bed several
     // blocks below them, even when the lip is too high.
     for (let dy = grade ? 0 : towerLitter || c.lining === 'wall' ? -4 : -1; dy <= high; dy++) {
+      // Only stand below the scaffold, never on it or in its head space.
+      if (overhead && dy > -3) continue
       // Upper posts are clicked from the yard floor, one below the target.
       const p = new Vec3(c.x + dx, grade ? st.site.y : c.y + dy, c.z + dz)
       const feet = p.offset(0.5, 0, 0.5)
