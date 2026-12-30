@@ -1904,6 +1904,11 @@ function fleetPrepChoice(bot, ctx, st, list, now, measure = readUntimed) {
         policy?.columns.has(`${c.x},${c.z}`) || missing(c)
       const body = peekPlan(bot, { ...st, phase: 'body' }, now, ctx, measure, unavailable)
       if (body.cell && !unavailable(body.cell)) return { cell: body.cell, job, cells: body.cells }
+      if (held && st.blueprintVersion === 200006 && tidyMs() && pos.y === st.site.y && bot.entity.onGround) {
+        const cell = prepVerge(bot, ctx, st, now, access, c => protectedColumns.has(`${c.x},${c.z}`) ||
+          policy?.columns.has(`${c.x},${c.z}`) || exposed(c) || missing(c))
+        if (cell) return { cell, job, cells: list }
+      }
     }
   }
   return { cell: null, waiting, reason, independent, job, offer, hooks, departure, bedDeparture, relocate: departure ? null : relocate, access, policy, cells: list }
@@ -3193,6 +3198,23 @@ function savedScaffold(bot, ctx, x, y, z, name, tower) {
 
 function carpeted(bot, x, y, z) {
   return blockAtXYZ(bot, x, y + 1, z)?.name?.endsWith('_carpet')
+}
+
+// Keep the stair journal in prep. Only exposed soil at grade can be
+// cleared here, using the same live litter guard as the completed hall.
+function prepVerge(bot, ctx, st, now, access, excluded) {
+  const ring = blueprint.fenceBounds(st)
+  const { w, d } = blueprint.siteDimensions(st.rot, st.blueprintVersion)
+  const open = []
+  for (const c of blueprint.fenceBandCells(st, true)) {
+    const { x, y, z } = c
+    if (y !== st.site.y) break
+    if (fenceDistance(ring, x, z) < 1) continue
+    const name = nameAt(bot, c)
+    if (!NATURAL_SOLID.has(name) || excluded(c) || !isLitter(bot, ctx, st, x, y, z, w, d)) continue
+    open.push({ ...litterCell(st, d, x, y, z), verge: true, sweepName: name })
+  }
+  return nextLitter(st, open, now, bot, ctx, access)
 }
 
 function fenceDistance(r, x, z) {
@@ -9221,3 +9243,5 @@ module.exports.clearDeparture = clearDeparture
 module.exports.supplyTower = supplyTower
 module.exports.liftEligible = liftEligible
 module.exports.startPrepLift = startPrepLift
+
+module.exports.prepVerge = prepVerge

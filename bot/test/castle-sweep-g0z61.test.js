@@ -536,3 +536,22 @@ it('routine Gothic upkeep finds a hanging log but leaves a grounded tree alone',
   assert.equal(list.length, 1)
   assert.ok(has(list, x, y, z))
 })
+
+it('yzwo: a grounded cleaner waiting on the stair can clear exposed outside soil only', () => {
+  const st = st3({ blueprintVersion: 200006, rot: 1, fleetProject: 23, phase: 'prep' })
+  const { x0, z0 } = blueprint.fenceBounds(st)
+  const cells = new Map()
+  const bot = worldBot(cells)
+  const access = { reserved: new Set() }
+  const pick = () => castle.prepVerge(bot, { castle: st }, st, Date.now(), access, () => false)
+  const y = SITE.y
+  for (const x of [x0, x0 - 1, x0 - 2, x0 - 3]) cells.set(key(x, y, z0), 'dirt')
+  cells.set(key(x0 - 1, y + 1, z0), 'chest')
+  assert.equal(pick()?.x, x0 - 2)
+  access.reserved.add(key(x0 - 2, y, z0))
+  assert.equal(pick(), null)
+  access.reserved.clear()
+  cells.set(key(x0 - 2, y, z0), 'crafting_table')
+  assert.equal(pick(), null)
+  assert.equal(st.phase, 'prep')
+})
