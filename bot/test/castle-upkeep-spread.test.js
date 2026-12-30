@@ -52,3 +52,16 @@ test('fill spreads by column and never skips a deeper bottom to find a near tie'
   const deep = cell(14, 11, 56)
   assert.equal(castle.nextFill(st, [top, a, b, deep], 100, bot('B5'), {}), a)
 })
+
+test('sweep routes around a reserved wall stair until its release', t => {
+  const st = { ...fleet(t), fleetId: '23', blueprintVersion: 200006 }
+  const stair = { ...cell(1, 195, 81), z: 21 }
+  const other = cell(2, 200)
+  const reserved = new Set(['195,81,21'])
+  t.mock.method(require('../src/fleet-access-record'), 'snapshot', () => ({ reserved }))
+  const pick = list => castle.nextLitter(st, list, 100, bot('B5'), {})
+  assert.equal(pick([stair]), null)
+  assert.equal(pick([stair, other]), other)
+  reserved.clear()
+  assert.equal(pick([stair]), stair)
+})
