@@ -1007,3 +1007,19 @@ test('5ioz: reclaim an isolated old ceiling tile only over verified grade', asyn
   await settle()
   assert.deepEqual(checks, [true, false, false])
 })
+
+test('0cac: outside Gothic prep backs off the east fence and enters before targeting the roof', async t => {
+  const { bot, ctx, st, world, dig } = await repairFixture(t)
+  Object.assign(st, { site: { x: 143, y: 64, z: -13 }, phase: 'prep', rot: 1, blueprintVersion: 200006 })
+  world.set('217,64,35', 'cherry_fence')
+  world.set('217,64,32', 'birch_fence_gate')
+  world.set('198,104,43', 'cobblestone')
+  const cell = { x: 198, y: 104, z: 43, kind: 'air', prep: 'obstruction', clearance: true, obstruction: 'cobblestone', idx: 123 }
+  for (const [x, z, tx, tz] of [[217.9, 35, 218, 35], [218.5, 35, 218, 32], [218.5, 32, 216, 32], [216.5, 32, 198, 43]]) {
+    bot.entity.isInWater = false
+    bot.entity.position = new Vec3(x, 64, z + 0.5)
+    castle.digCell(bot, ctx, st, cell, Date.now())
+    assert.deepEqual([bot.pathfinder.goal?.x, bot.pathfinder.goal?.z], [tx, tz])
+  }
+  assert.equal(dig.mock.callCount(), 0)
+})

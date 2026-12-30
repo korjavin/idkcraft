@@ -6556,6 +6556,25 @@ function digCell(bot, ctx, st, c, now, approved = null) {
     bot.pathfinder.setGoal(null)
     return // wait for the body to stop before checking the dig guards
   }
+  // A body pressed into a Gothic fence cannot start a distant dig route.
+  // Use the repair walk's checked gate landings, one leg at a time.
+  if (!approved && st.fleetProject && st.blueprintVersion === 200006 && c.prep &&
+      !bot.entity.isInWater && !inReach(bot, c) && !(ctx.prepEntryRetry > now)) {
+    const bp = bodyPos(bot)
+    const to = bp && repairEntry(bot, ctx, st, bp, c, now)?.to
+    if (to) {
+      const idx = 'prep-entry:' + to
+      if (approach(bot, ctx, { idx }, () => {
+        const goal = new goals.GoalBlock(to.x, to.y, to.z)
+        goal.tidyWalk = true
+        goal.entryUntil = now + 12000
+        body.claimBody(bot, ctx, ctx.body?.owner || 'work', { noEditWalk: true })
+        return goal
+      })) return
+      if (bot.pathfinder.goal === ctx.castleGoal && now < ctx.castleGoal?.entryUntil && ctx.lastPathStatus !== 'noPath') return
+      ctx.prepEntryRetry = now + 30000
+    }
+  }
   if (!approved && approach(bot, ctx, c, () => ent
     ? new goals.GoalBlock(ent.x, ent.y, ent.z)
     : moatBank(bot, c) || obstructionLanding(bot, st, c) || new goals.GoalNear(c.x, c.y, c.z, DIG_APPROACH))) return
