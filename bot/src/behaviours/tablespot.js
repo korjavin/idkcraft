@@ -584,7 +584,10 @@ function reclaimTable(bot, ctx, now = Date.now()) {
           // A drop on carpet lands one feet cell below the former table.
           const below = bot.blockAt(pos.offset(0, -1, 0))
           const y = below?.name?.endsWith('_carpet') ? r.y - 1 : r.y
-          issueGoal(bot, ctx, new goals.GoalNear(r.x, y, r.z, 0), key, false)
+          // A table fits under a one-block ceiling. The player can only reach the drop from beside it.
+          const ceiling = bot.blockAt(new Vec3(r.x, y + 1, r.z))
+          const range = ceiling?.boundingBox === 'block' ? 1 : 0
+          issueGoal(bot, ctx, new goals.GoalNear(r.x, y, r.z, range), key, false)
         }
         return !bot.pathfinder?.goal || ctx.lastGoalKey === key
       }

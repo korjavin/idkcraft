@@ -269,3 +269,14 @@ test('portable table on carpet targets the landing at carpet level', async t => 
   assert.equal(reclaimTable(bot, ctx, 11000), true)
   assert.equal(bot.pathfinder.goal.y, 64)
 })
+
+test('portable table under a low ceiling allows pickup from the adjacent cell', async t => {
+  const { bot, ctx } = await fieldTable(t, new Vec3(201, 90, 38))
+  Object.assign(ctx.roadsideTable, { dug: 10000, before: 0 })
+  bot.entity.position = new Vec3(199.5, 90, 38.5)
+  bot.blockAt = p => ({ boundingBox: p.x === 201 && p.z === 38 && p.y === 91 ? 'block' : 'empty' })
+  bot.pathfinder = { setGoal(goal) { this.goal = goal } }
+  assert.equal(reclaimTable(bot, ctx, 11000), true)
+  assert.equal(bot.pathfinder.goal.isEnd(new Vec3(200, 90, 38)), true)
+  assert.equal(bot.pathfinder.goal.isEnd(new Vec3(199, 90, 38)), false)
+})
