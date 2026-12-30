@@ -285,6 +285,8 @@ function episode(bot, ctx, fb, p, now) {
   if (ep.phase === 'exit') {
     doors.releaseGate(gateKey(fb))
     putAway(bot)
+    // Let the hand swap reach the server before crossing back with followers.
+    if (ep.settleAt && now - ep.settleAt < (isFood(bot.heldItem?.name) ? 5000 : 2000)) return true
     const w = walk(bot, fb, 'pen-exit', outsidePos(fb), OUT_RANGE, 0)
     if (w === true && now - ep.start <= LURE_MAX_MS + 60000) return true
     // out, or no path out (shutting from inside is fine), or past the cap
@@ -312,7 +314,20 @@ function episode(bot, ctx, fb, p, now) {
   }
   const stand = standPos(fb)
   const onStand = Math.hypot(stand.x + 0.5 - me.x, stand.z + 0.5 - me.z) <= 2
-  if (inside(fb, t.position) && (onStand || now - ep.leadAt > LURE_ENTER_MS)) {
+  const entered = inside(fb, t.position)
+  const pastureSheep = fb.pasture && ep.name === 'sheep'
+  // A distant approach can exhaust the entry timer before the gate.
+  // Draw sheep away from the opening before turning around.
+  if (!entered) ep.enteredAt = null
+  if (entered && (pastureSheep
+    ? (onStand && t.position.z >= gatePos(fb).z + 3) || now - (ep.enteredAt ||= now) > LURE_ENTER_MS
+    : onStand || now - ep.leadAt > LURE_ENTER_MS)) {
+    if (pastureSheep) {
+      clearGoal(bot, ctx)
+      putAway(bot)
+      doors.releaseGate(gateKey(fb))
+      ep.settleAt = now
+    }
     console.log(`pen lure in species=${ep.name}`)
     ep.phase = 'exit'
     return true

@@ -382,3 +382,19 @@ test('heal releases repeated stationary approaches after a chest draw without lo
   assert.equal(w.ctx.scars.length, 1)
   assert.equal(w.blocks.get('41,64,20'), 'air')
 })
+
+test('heal keeps a valid approach when two distant repairs trade distance rank', async () => {
+  const w = sideHole()
+  w.ctx.scars.push({ ...w.ctx.scars[0], x: 5 })
+  for (const y of [62, 63, 64]) w.blocks.set(w.k(5, y, 20), 'air')
+  w.blocks.set(w.k(6, 64, 20), 'grass_block')
+  w.bot.entity.position.x = 24
+  await tick(w)
+  assert.equal(w.ctx.heal.approach, '41,64,20')
+  w.bot.entity.position.x = 23
+  await tick(w)
+  assert.equal(w.ctx.heal.approach, '41,64,20')
+  w.blocks.set(w.k(41, 64, 20), 'stone')
+  await tick(w)
+  assert.equal(w.ctx.heal.approach, '5,64,20')
+})
