@@ -301,3 +301,23 @@ it('requests roof lights ahead of cleanup and skips unsupported lights after a b
   world.set(key(target.x, target.y - 1, target.z), 'air')
   assert.ok(!word().startsWith('torch-'))
 })
+
+it('a Gothic helper with materials repairs the blast before chasing an unrelated danger torch', t => {
+  const fleet = require('../src/fleet-castle')
+  t.mock.method(fleet, 'memberIndex', () => 2)
+  t.mock.method(fleet, 'isCurrent', () => true)
+  const st = { site: SITE, blueprintVersion: 200006, rot: 1, phase: 'complete', fleetProject: true, blocked: {} }
+  const plan = blueprint.absPlan(SITE, 1, 200006)
+  const names = { ...LAID, stairs: 'cobblestone_stairs', gate: 'oak_fence_gate' }
+  const world = new Map(plan.cells.map(c => [key(c.x, c.y, c.z), names[c.kind] || 'air']))
+  const torch = plan.cells.find(c => c.kind === 'torch' && c.dy === 21)
+  const board = plan.cells.find(c => c.kind === 'planks' && c.dy === 25)
+  for (const c of [torch, board]) world.set(key(c.x, c.y, c.z), 'air')
+  const bot = worldBot(world, [{ name: 'torch', count: 10 }, { name: 'oak_planks', count: 32 }])
+  const block = bot.blockAt
+  bot.blockAt = p => ({ ...block(p), getProperties: () => ({ half: "bottom", facing: blueprint.faceName(plan.at.get(key(p.x, p.y, p.z))?.face) }) })
+  const ctx = { castle: st, castleDangerAt: Date.now() }
+  assert.equal(quiet(() => castle.menuFact(bot, ctx)), 'planks-batch')
+  const selected = castle.pick(bot, ctx, st, plan.cells, plan.key, Date.now())
+  assert.equal(selected.idx, board.idx)
+})

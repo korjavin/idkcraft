@@ -827,7 +827,11 @@ function pick(bot, ctx, st, cells, key, now) {
     if (Number(v) !== ver(st) || (c ? done(bot, c) : st.blocked[k].until <= now)) { delete st.blocked[k]; continue }
   }
   // Light the site first while it is dangerous: dark interior spawns mobs.
-  if (!manualActive(st, now) && typeof ctx.castleDangerAt === 'number' && now - ctx.castleDangerAt < DANGER_MS && usable(bot, 'torch', ctx) > 0) {
+  // During Gothic repairs the dedicated roof-light pass already selects
+  // a worker. Forcing every mason onto the same torch here disagrees
+  // with peekPlan and turns a funded masonry job into scaffold cleanup.
+  const roofCrew = complete && st.fleetProject && st.blueprintVersion === 200006
+  if (!roofCrew && !manualActive(st, now) && typeof ctx.castleDangerAt === 'number' && now - ctx.castleDangerAt < DANGER_MS && usable(bot, 'torch', ctx) > 0) {
     for (const c of cells) {
       if (c.kind !== 'torch' || done(bot, c) || missing(c) || placementDeferred(bot, c)) continue
       const b = st.blocked[bkey(st, c.idx)]
