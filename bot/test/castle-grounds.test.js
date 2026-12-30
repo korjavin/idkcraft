@@ -178,3 +178,17 @@ test('automatic scaffold sweep gets the crew before optional flock work', async 
   assert.equal((await goal.decide(bot, ctx)).action, 'castle')
   assert.equal(ctx.stepPick.why, 'castle-cleanup')
 })
+
+test('automatic sweep lets the active sheep visitor finish the trip', async t => {
+  const { ctx, bot } = setup()
+  Object.assign(ctx.castle, { fleetProject: 23, blueprintVersion: 200006 })
+  ctx.farmBuild = { built: true, pasture: true, site: new Vec3(44, 65, 12) }
+  ctx.step = 'farmbuild'
+  ctx.stepStatus = 'running'
+  t.mock.method(castle, 'menuFact', () => {
+    ctx.castleWord = { word: 'clear', scaffoldSweep: true }
+    return 'clear'
+  })
+  t.mock.method(require('../src/behaviours/farmbuild'), 'flockReady', () => true)
+  assert.equal((await goal.decide(bot, ctx)).action, 'farmbuild')
+})
