@@ -1898,7 +1898,8 @@ function fleetPrepChoice(bot, ctx, st, list, now, measure = readUntimed) {
       const missing = missingColumn(bot, st, now)
       const protectedColumns = new Set([...reserved].map(k => k.replace(/,-?\d+,/, ',')))
       const unavailable = c => (!(repair && c.kind === 'planks' && nameAt(bot, c) === 'air') &&
-        !(held && c.kind === 'dig' && c.y <= pos.y)) ||
+        // From the moat bed the next planned dig can be at head height (0cac).
+        !(held && c.kind === 'dig' && c.y <= Math.min(st.site.y, Math.floor(pos.y) + 1))) ||
         protectedColumns.has(`${c.x},${c.z}`) ||
         policy?.columns.has(`${c.x},${c.z}`) || missing(c)
       const body = peekPlan(bot, { ...st, phase: 'body' }, now, ctx, measure, unavailable)
