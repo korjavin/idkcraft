@@ -4464,6 +4464,7 @@ async function decide(bot, ctx, timing) {
   // the retry until this project can actually run, including after an order.
   const st = ctx.castle
   const ownerBuild = ctx.home?.ownerRequestedBuild && !ctx.home.built
+  const inspection = !finished && activePasture(ctx, facts) && ctx.farmBuild.built
   const sweep = facts.castle === 'clear' && ctx.castleWord?.scaffoldSweep && !ownerBuild &&
     !ctx.taskPlanStep && !ctx.llmOrder && !opInFlight(ctx) && !ctx.deforest
   // The cleanup trip is part of the shared build. Use only
@@ -4472,6 +4473,23 @@ async function decide(bot, ctx, timing) {
       (facts.castle === 'clear' || facts.castle === 'tidy') && !needsFood(facts) && !threatNear(bot) &&
       !lowHpGated(bot, facts, ctx) && !(ctx.castleRepairYieldUntil > now)) {
     const menu = menuNames(facts, bot, ctx, text)
+    // A large sweep can last hours. Finish a started batch or pasture
+    // visit, and let one helper prepare floors while the rest keep digging.
+    if (sweep && !finished && (activeCarpet(ctx, facts) ||
+        (inspection && require('./behaviours/farmbuild').flockReady(bot, ctx)))) {
+      return { action: prev, sprint: false, source: 'goal-fsm' }
+    }
+    const crew = sweep && require('./fleet-castle').roster()
+    if (crew?.length > 1 && crew.at(-1) === bot.username && st?.phase === 'complete' &&
+        (finished || ['castle', 'rest', 'explore'].includes(prev)) && !bot.currentWindow &&
+        !ctx.castleFlight && !ctx.castlePickup && !ctx.castleCarry &&
+        !(ctx.castleGoal && bot.pathfinder?.goal === ctx.castleGoal && bot.pathfinder.isMoving()) &&
+        require('./behaviours/carpet').ready(bot, ctx, facts, now, true, true)) {
+      const choice = { step: 'carpet', source: 'goal-fsm', fsm: 'carpet' }
+      applyChoice(bot, ctx, facts, choice, prev, finished, 'carpet-floor', text)
+      noteChoice(bot, ctx, facts, ['carpet'], choice, prev, status, 'carpet-floor', null, text, 0)
+      return { action: 'carpet', sprint: false, source: 'goal-fsm' }
+    }
     // A loaded sweep can reach the apron beyond the return-to-centre
     // radius. Don't turn the worker around on every boundary crossing.
     const steps = sweep ? ['castle', 'gocastle'] : ['gocastle', 'castle']
@@ -4486,7 +4504,6 @@ async function decide(bot, ctx, timing) {
       return { action: step, sprint: false, source: 'goal-fsm' }
     }
   }
-  const inspection = !finished && activePasture(ctx, facts) && ctx.farmBuild.built
   const free = !prev || finished || ['rest', 'explore', 'fun'].includes(prev)
   const upkeep = process.env.BOT_BODY === 'baritone' && facts.time === 'day' && !order && !explicitPlan &&
     !needsFood(facts) && !ctx.taskPlanStep && !ctx.llmOrder && !(ctx.farm?.replantUntil > now) &&

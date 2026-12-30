@@ -341,3 +341,28 @@ test('installed castle guard releases only a live floor torch after wall lightin
   await bot.dig(b, undefined, undefined, () => true)
   assert.ok(!blocks.has(key(p)))
 })
+
+test('one Gothic helper can weed a floor without wool, then yields to the sweep', async t => {
+  const { ctx, bot, blocks, tick } = setup(t)
+  const fleet = require('../src/fleet-castle')
+  t.mock.method(fleet, 'roster', () => ['other', 'furnisher'])
+  bot.username = 'furnisher'
+  ctx.castleGoal = { stale: true }
+  ctx.castle = { site: { x: 8, y: 65, z: -12 }, rot: 2, blueprintVersion: 200006, fleetProject: 23, phase: 'complete' }
+  const p = floorCells(castleHome(ctx.castle))[0]
+  bot.entity.position = p.offset(1.5, 0, 0.5)
+  blocks.set(key(p), 'short_grass')
+  bot.dig = async (b, _, face, guard) => { if (guard()) blocks.delete(key(b.position)) }
+  t.mock.method(require('../src/behaviours/castle'), 'menuFact', () => {
+    ctx.castleWord = { word: 'clear', scaffoldSweep: true }
+    return 'clear'
+  })
+  ctx.step = 'rest'
+  stepDone(ctx)
+  assert.equal((await goal.decide(bot, ctx)).action, 'carpet')
+  assert.equal((await goal.decide(bot, ctx)).action, 'carpet')
+  await tick()
+  assert.ok(!blocks.has(key(p)))
+  await tick()
+  assert.equal((await goal.decide(bot, ctx)).action, 'castle')
+})
