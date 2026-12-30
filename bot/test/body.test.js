@@ -629,6 +629,22 @@ describe('castle break guard (g0z.55)', () => {
     })
   })
 
+  it('keeps Gothic corner walks on the surface beyond the old radial guard', () => {
+    withBody('baritone', () => {
+      const bot = v2Bot()
+      const ctx = { step: 'gather', castle: { site: { x: 0, y: 64, z: 0 }, rot: 1, blueprintVersion: 200006, phase: 'complete' } }
+      bot.entity = { position: { x: 4, y: 64, z: 6 } }
+      body.movementsFor('work', bot, ctx)
+      const mov = bot.pathfinder.movements
+      assert.equal(mov.strictNoBreak, true)
+      assert.equal(mov.canDig, false)
+      assert.equal(movementsToSettings(mov, registry).allowPlace, 'false')
+      bot.entity.position.x = -20
+      body.movementsFor('work', bot, ctx)
+      assert.equal(mov.strictNoBreak, false)
+    })
+  })
+
   it('h0lo.62 v2: no Baritone placing by the farm (walk the gate, no step blocks over the fence)', () => {
     withBody('baritone', () => {
       const bot = v2Bot()

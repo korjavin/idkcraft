@@ -799,10 +799,37 @@ function buildScaledBlueprint(f, hall, cathedral = false) {
 
   const gap = []
   for (let x = X(14); x <= E(16); x++) if (x !== doorX) gap.push(x)
+  // Gothic service gates. Reuse the old fence and top moat indices so
+  // saved progress on the existing hall stays aligned. Each three-wide
+  // deck spans only the trench, keeping both towpaths and all deeper digs.
+  const gates = cathedral ? [
+    [doorX, back, 0, -1],
+    [inset, X(17) - 1, 1, 0], // level approach beside the hillside
+    [right, X(13) + 1, -1, 0],
+  ] : []
+  const portal = (x, z) => gates.some(([gx, gz]) => gx === x && gz === z)
+  if (cathedral) {
+    for (const [gx, gz, dx, dz] of gates) {
+      for (const c of plan) {
+        if (c.kind === 'fence' && c.dx === gx && c.dz === gz) {
+          c.kind = 'gate'
+          c.face = { dx, dz }
+        }
+        if (c.kind !== 'dig' || c.dy !== -1) continue
+        const along = (c.dx - gx) * dx + (c.dz - gz) * dz
+        const across = (c.dx - gx) * dz - (c.dz - gz) * dx
+        if (along >= 3 && along < 3 + X(5) - X(3) && Math.abs(across) <= 1) c.kind = 'planks'
+      }
+    }
+    for (const [dx, dz] of gates) plan.push({ dx, dy: 1, dz, kind: 'air' })
+    // Ground-level entrances are usable before any decorative work.
+    for (const dx of gap) plan.push({ dx, dy: 0, dz: inset, kind: 'fence' })
+    plan.push({ dx: doorX, dy: 0, dz: inset, kind: 'gate', face: { dx: 0, dz: 1 } })
+  }
   const decor = windows.map((o) => ({ dx: o.x, dy: o.y, dz: o.z, kind: 'pane' }))
-    .concat(fence.map(([x, z]) => ({ dx: x, dy: 1, dz: z, kind: 'fence' })))
-    .concat([0, 1].flatMap((dy) => gap.map((x) => ({ dx: x, dy, dz: inset, kind: 'fence' }))))
-    .concat([{ dx: doorX, dy: 0, dz: inset, kind: 'gate', face: { dx: 0, dz: 1 } }])
+    .concat(fence.filter(([x, z]) => !portal(x, z)).map(([x, z]) => ({ dx: x, dy: 1, dz: z, kind: 'fence' })))
+    .concat((cathedral ? [1] : [0, 1]).flatMap((dy) => gap.map((x) => ({ dx: x, dy, dz: inset, kind: 'fence' }))))
+    .concat(cathedral ? [] : [{ dx: doorX, dy: 0, dz: inset, kind: 'gate', face: { dx: 0, dz: 1 } }])
   return {
     scale: f, W, D, ...(hall && { fence: { inset, right, back } }), PLAN: plan, DECOR: decor, LEVELS: { floors: floorAt.slice(0, n), attic: A, cap, towerLanding: S },
     ENTRANCE: { dx: doorX, dy: 0, dz: X(5) }, DOOR: { dx: doorX, dy: 0, dz: bz0 },
@@ -1048,7 +1075,27 @@ function absPlan(site, rot, version) {
       if (decor.kind === 'pane' && cell?.kind === 'air') cell.windowPane = true
     }
   }
-  return rememberLayout(absCache, { key, cells, at })
+  const gates = cells.filter(c => c.kind === 'gate')
+  for (const g of gates) {
+    const head = at.get(`${g.x},${g.y + 1},${g.z}`)
+    if (head?.kind === 'air') head.gateHead = true
+  }
+  return rememberLayout(absCache, { key, cells, at, gates })
+}
+
+function sidewaysGate(face, facing) {
+  return !!face && !!facing && ((face.dx !== 0) !== (facing === 'east' || facing === 'west'))
+}
+
+function gatesFor(st) {
+  const { site, rot, blueprintVersion } = st
+  const body = absPlan(site, rot, blueprintVersion).gates
+  return body.length ? body : decorPlan(site, rot, blueprintVersion).cells.filter(c => c.kind === 'gate')
+}
+
+function nearestGate(st, p) {
+  const dist = c => Math.abs(c.x + 0.5 - p.x) + Math.abs(c.z + 0.5 - p.z)
+  return gatesFor(st).reduce((best, c) => !best || dist(c) < dist(best) ? c : best, null)
 }
 
 // Decor layer (idkcraft-g0z.31): cosmetics laid after phase 'complete',
@@ -1146,6 +1193,7 @@ function protects(state, pos, name, props) {
     const k = `${Math.floor(pos.x)},${Math.floor(pos.y)},${Math.floor(pos.z)}`
     const c = absPlan(site, state.rot, state.blueprintVersion).at.get(k)
     if (!!c && isPlaceTarget(c.kind) && matches(c.kind, name)) {
+      if (c.kind === 'gate' && sidewaysGate(c.face, props?.facing)) return false
       if (c.kind === 'stairs' && c.face && props && typeof props.facing === 'string') {
         if (props.facing !== faceName(c.face) || props.half !== 'bottom') return false
       }
@@ -1399,7 +1447,7 @@ module.exports = {
   STONE_ITEMS,
   QUARRY_ROCK,
   isStone,
-  absPlan,
+  absPlan, gatesFor, nearestGate, sidewaysGate,
   DECOR,
   DECOR_BASE,
   decorPlan,
