@@ -1039,3 +1039,15 @@ test('0cac: outside Gothic prep backs off the east fence and enters before targe
   }
   assert.equal(dig.mock.callCount(), 0)
 })
+
+test('Gothic north apron stays outside for verge work but crosses for interior repairs', async t => {
+  const { bot, st, ctx, world } = await gateFixture(t)
+  Object.assign(st, { site: { x: 143, y: 64, z: -13 }, rot: 1, blueprintVersion: 200006 })
+  world.set('173,64,-7', 'birch_fence_gate')
+  bot.entity.position = new Vec3(173.5, 64, -7.5)
+  const approach = z => castle.repairApproach(bot, ctx, st, { x: 180, y: 65, z, kind: 'air', idx: 2200010 }, Date.now())
+  assert.equal(approach(-9), false)
+  assert.equal(approach(-8), false)
+  assert.ok(approach(5))
+  assert.equal(bot.pathfinder.goal.z, -6)
+})
