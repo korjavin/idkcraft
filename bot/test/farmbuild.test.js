@@ -1180,7 +1180,7 @@ describe('pasture gate alignment (idkcraft-swoj)', () => {
     const fb = { kind: 'farm', built: true, pasture: true, ordered: true, site: { x: 80, y: 64, z: 100, prep: [] } }
     const ctx = { step: 'farmbuild', farmBuild: fb, work: true }
     const plan = fp.planFor(fb), gate = plan.find(c => c.kind === 'gate')
-    for (const c of plan) w.set(80 + c.dx, 64 + c.dy, 100 + c.dz, c.dy < 0 ? 'dirt' : c === gate ? 'oak_fence_gate' : 'oak_fence')
+    for (const c of plan) w.set(80 + c.dx, 64 + c.dy, 100 + c.dz, c.kind === 'clear' ? 'air' : c.dy < 0 ? 'dirt' : c === gate ? 'oak_fence_gate' : 'oak_fence')
     w.set(84, 65, 99, 'oak_leaves')
     w.set(84, 64, 101, 'oak_log')
     bot.entity.position = new Vec3(87.5, 64, 100.5)
@@ -1188,6 +1188,7 @@ describe('pasture gate alignment (idkcraft-swoj)', () => {
     let digs = 0, places = 0
     const dig = bot.dig, place = bot.placeBlock
     bot.dig = async (b, force, face, safe) => {
+      if (b.name === 'grass_block') return dig(b)
       if (!safe()) return
       digs++
       await dig(b)
@@ -1203,6 +1204,30 @@ describe('pasture gate alignment (idkcraft-swoj)', () => {
     require('../src/behaviours/util').installDigGuard(bot, ctx)
     return { bot, fb, ctx, gate, w, counts: () => [digs, places] }
   }
+
+  it('levels a bare escape step beside the fence without opening the pasture floor', async () => {
+    const { bot, fb, ctx, w } = fixture('south')
+    const cell = fp.planFor(fb).find(c => c.dx === 1 && c.dz === 2 && c.dy === 0)
+    assert.ok(cell)
+    w.set(81, 64, 102, 'grass_block')
+    w.set(81, 63, 102, 'air')
+    assert.equal(build.cellDone(bot, fb, cell), true)
+    w.set(81, 63, 102, 'cobblestone')
+    w.set(81, 65, 102, 'torch')
+    assert.equal(build.cellDone(bot, fb, cell), true)
+    w.set(81, 65, 102, 'air')
+    w.set(81, 64, 102, 'crafting_table')
+    assert.equal(build.cellDone(bot, fb, cell), true)
+    w.set(81, 64, 102, 'grass_block')
+    assert.equal(build.cellDone(bot, fb, cell), false)
+    bot.entities = { 1: { name: 'sheep', position: new Vec3(81.5, 65, 102.5) } }
+    assert.equal(build.cellDone(bot, fb, cell), true)
+    bot.entities = {}
+    bot.entity.position = new Vec3(83.5, 64, 102.5)
+    for (let i = 0; i < 10 && !build.cellDone(bot, fb, cell); i++) { farmbuild(bot, ctx); await tick() }
+    assert.equal(bot.blockAt(new Vec3(81, 64, 102)).name, 'air')
+    assert.equal(bot.blockAt(new Vec3(81, 63, 102)).name, 'cobblestone')
+  })
 
   it('repairs a tunnel under an intact pasture fence', async () => {
     const { bot, fb, ctx, w } = fixture('south')
