@@ -7,6 +7,8 @@ const { fullBlock } = require('./block-shape')
 function farmDeferred(ctx) {
   const id = ctx?.farmBuild?.deferredForCastle
   const castle = ctx?.castle
+  if (id && ctx.step === 'farmbuild' && ctx.stepPick?.pastureProject === id &&
+      castle?.phase === 'prep' && ctx.farmBuild.built && ctx.farmBuild.pasture) return false
   return !!id && castle?.fleetId === id && !castle.parked && castle.phase !== 'complete'
 }
 
