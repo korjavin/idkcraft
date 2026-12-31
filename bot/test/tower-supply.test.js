@@ -345,9 +345,9 @@ test('second supplier stocks for attached debris before any failed walk, using t
   bot.entity.position = new Vec3(165, 64, 42)
   ctx.chests = [194, 166].map(x => ({ x, y: 65, z: 43, contents: { dirt: 64 } }))
   chest.count = 64
-  bot.blockAt = position => ({ position, name: position.y === 103 ? 'tuff' : 'chest' })
-  ctx.castleLitter = { pend: [{ x: 163, y: 103, z: 42, dy: 39, facade: true, sweepName: 'tuff' }] }
+  bot.blockAt = position => ({ position, name: position.y === 108 ? 'tuff' : 'chest' })
+  ctx.castleLitter = { pend: [{ x: 168, y: 108, z: 7, dy: 44, facade: true, sweepName: 'tuff' }] }
   assert.equal(supplyTower(bot, ctx, 10), true)
   await new Promise(resolve => setImmediate(resolve))
-  assert.equal(dirt.count, 43)
+  assert.equal(dirt.count, 48)
 })

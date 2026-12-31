@@ -65,7 +65,7 @@ function visible(bot, feet, pos, face) {
 }
 
 const MAX_TOWER_LIFT = 60
-const GOTHIC_LIFT = 35 // Reach the attached blocks at Y103 from grade Y64.
+const GOTHIC_LIFT = 40 // Reach the attached blocks at Y108 from grade Y64.
 // Prefer another guarded approach after a failed jump. Keep the original
 // column available if it is the only safe way to reach a mandatory cut.
 const prepJumpFailures = new WeakMap()
