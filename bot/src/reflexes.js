@@ -660,7 +660,7 @@ function sealedBelow(bot, creeper, distance, ctx) {
     // A broad cave under the finished courtyard can pin several workers
     // at once. Recheck the entire 3x3 ceiling on each outer-band pass.
     if (feet.y - p.y < 6) {
-      if (ctx.castle.phase !== 'complete' || ctx.step !== 'castle' || ctx.farmBuild?.ordered ||
+      if (ctx.castle.phase !== 'complete' || !['castle', 'gather'].includes(ctx.step) || ctx.farmBuild?.ordered ||
           start.y + 2 !== ctx.castle.site.y - 1) return false
       for (let x = -1; x <= 1; x++) {
         for (let z = -1; z <= 1; z++) {
