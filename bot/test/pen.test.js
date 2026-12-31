@@ -837,6 +837,44 @@ describe('Baritone farm flock', () => {
     assert.equal(pen.ready(bot, fb), false)
   })
 
+  it('lines up on top of raised grass outside the pen', () => {
+    const { bot, fb, ctx } = setup([['wheat', 1]], 0)
+    animal(bot, 6, 'sheep', 12.5, -4.5)
+    bot.entity.position = GATE.offset(0.5, 0, -3.5)
+    fb.pen = { ep: { id: 6, name: 'sheep', food: 'wheat', phase: 'lead', start: now, returns: 0 } }
+    const block = bot.blockAt
+    bot.blockAt = p => p.equals(new Vec3(12, 64, -2)) ? { name: 'grass_block', boundingBox: 'block' } : block(p)
+    pen.tick(bot, ctx, fb)
+    assert.deepEqual(bot.entity.position, new Vec3(12.5, 65, -1.5))
+  })
+
+  it('waits for the body to clear the gate before closing', () => {
+    const { bot, fb, ctx } = setup([['shears', 1]], 1)
+    fb.pen = { breed: { phase: 'exit', start: now } }
+    bot.entity.position = new Vec3(12.5, 64, -0.2)
+    bot.setGate(true)
+    bot.pathfinder.setGoal = g => { bot.pathfinder.goal = g }
+    pen.tick(bot, ctx, fb)
+    pen.tick(bot, ctx, fb)
+    assert.equal(bot.gateOpen(), true)
+  })
+
+  for (const phase of ['breed', 'ep']) it('shuts after ' + phase + ' without walking into raised grass beyond the gate', () => {
+    const { bot, fb, ctx } = setup([['shears', 1]], 1)
+    fb.pen = { [phase]: { phase: 'exit', start: now } }
+    bot.entity.position = new Vec3(12.5, 64, -0.5)
+    bot.setGate(true)
+    const block = bot.blockAt
+    bot.blockAt = p => p.equals(new Vec3(12, 64, -2)) ? { name: 'grass_block', boundingBox: 'block' } : block(p)
+    bot.pathfinder.setGoal = g => { bot.pathfinder.goal = g }
+    for (let i = 0; i < 2; i++) {
+      pen.tick(bot, ctx, fb)
+      now += 1000
+    }
+    assert.equal(bot.gateOpen(), false)
+    assert.equal(bot.pathfinder.goal, null)
+  })
+
   it('shuts the gate from inside before shearing and never holds it during the round', async () => {
     const { bot, fb, ctx } = setup([['shears', 1]], 3)
     fb.pen = { breedAt: { sheep: now + 60000 } }
