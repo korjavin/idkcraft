@@ -344,13 +344,19 @@ test('a remaining pair above water can be cut from a short dry lift with complet
   assert.equal([...blocks.values()].includes('dirt'), false)
 })
 
-for (const jam of ['none', 'once', 'persistent', 'cleanup', 'upper', 'facade', 'spire', 'shade', 'slope']) test('Gothic lift removes suspended blocks and all supports, scenario=' + jam, async t => {
+for (const jam of ['none', 'once', 'persistent', 'cleanup', 'upper', 'facade', 'spire', 'shade', 'slope', 'wide']) test('Gothic lift removes suspended blocks and all supports, scenario=' + jam, async t => {
   const { bot, st, ctx, blocks, actions } = fixture(t)
   blocks.clear()
   Object.assign(st, { site: { x: 0, y: 65, z: 0 }, blueprintVersion: 200006, rot: 1, phase: 'prep', fleetProject: true })
   const visit = {}, jobs = [], removed = []
   const upper = jam === 'upper'
-  const spire = jam === 'spire' || jam === 'shade' || jam === 'slope'
+  const spire = jam === 'spire' || jam === 'shade' || jam === 'slope' || jam === 'wide'
+  if (jam === 'wide') {
+    for (let x = 21; x <= 29; x++) for (let z = 16; z <= 24; z++) {
+      blocks.set([x, 65, z].join(','), 'grass_block')
+      if (Math.abs(x - 25) < 4 && Math.abs(z - 20) < 4) blocks.set([x, 66, z].join(','), 'stone')
+    }
+  }
   if (jam === 'slope') {
     for (let x = 22; x <= 28; x++) for (let z = 17; z <= 23; z++) {
       for (let y = 65; y <= 67; y++) blocks.set([x, y, z].join(','), 'grass_block')
@@ -440,7 +446,7 @@ for (const jam of ['none', 'once', 'persistent', 'cleanup', 'upper', 'facade', '
     blocks.delete(floor)
   }
   assert.deepEqual(removed.sort((a, b) => a - b), heights)
-  assert.equal(bot.entity.position.y, jam === 'slope' ? 68 : 65)
+  assert.equal(bot.entity.position.y, jam === 'slope' ? 68 : jam === 'wide' ? 66 : 65)
   assert.ok(actions.some(a => a.startsWith('place ')))
   assert.equal([...blocks.values()].includes('dirt'), false)
 })
