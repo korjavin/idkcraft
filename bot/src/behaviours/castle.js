@@ -3557,7 +3557,14 @@ function nextLitter(st, list, now, bot = null, ctx = null, access = bot && st.fl
   let open = list.filter((o) => {
     if (access?.reserved.has(`${o.x},${o.y},${o.z}`)) return false
     // Strip the slope from the top without dropping gravel on the worker.
-    if (o.verge && bot && !o.crown && !AIR.has(blockAtXYZ(bot, o.x, o.y + 1, o.z)?.name)) return false
+    if (o.verge && bot && !o.crown) {
+      // Short grass has no collision shape for crownSight. Cutting the
+      // already surveyed grass block clears its tuft in the same step.
+      if (o.sweepName === 'short_grass' && list.some(b => b.verge && b.sweepName === 'grass_block' &&
+        b.x === o.x && b.z === o.z && b.y === o.y - 1)) return false
+      const above = blockAtXYZ(bot, o.x, o.y + 1, o.z)?.name
+      if (!AIR.has(above) && !(above === 'short_grass' && o.sweepName === 'grass_block')) return false
+    }
     // A broad GoalNear on an outside pillar can also terminate on
     // the spiral. Never route a helper to a high cell, even outside.
     if (outsideOnly && o.y >= st.site.y + 2 && (aboveTowerFloor(st, o) || !inReach(bot, o))) return false
