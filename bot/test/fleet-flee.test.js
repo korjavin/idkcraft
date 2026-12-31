@@ -437,3 +437,31 @@ test('cleanup lift approach crosses a covered cave but keeps the inner guard and
   threat.position = p.offset(2, -5, 0)
   assert.ok(fleeReflex(bot, ctx))
 })
+
+test('completed fleet keeps working above a shallow intact roof but guards breaches and close or surface threats', t => {
+  const { bot, ctx, threat } = pocket(t)
+  const p = bot.entity.position
+  ctx.castle.site = { ...ctx.castle.site, y: p.y }
+  threat.position = p.offset(7, -3, 0)
+  const roof = threat.position.floored().offset(0, 2, 0)
+  let gap = false
+  const read = bot.blockAt
+  bot.blockAt = q => {
+    if (gap && q.equals(roof.offset(1, 0, 1))) return null
+    if (q.y < roof.y) return { name: 'air', boundingBox: 'empty', shapes: [] }
+    return read(q)
+  }
+  ctx.step = 'farmbuild'
+  assert.ok(fleeReflex(bot, ctx))
+  ctx.step = 'castle'
+  assert.equal(fleeReflex(bot, ctx), false)
+  gap = true
+  assert.ok(fleeReflex(bot, ctx))
+  gap = false
+  assert.equal(fleeReflex(bot, ctx), false)
+  bot.entities[34] = { ...threat, id: 34, position: p.offset(9, 0, 0) }
+  assert.ok(fleeReflex(bot, ctx))
+  delete bot.entities[34]
+  threat.position = p.offset(4, -3, 0)
+  assert.ok(fleeReflex(bot, ctx))
+})
