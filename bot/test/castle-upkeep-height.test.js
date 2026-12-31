@@ -843,6 +843,28 @@ it('a stationary residence litter failure changes the landing on the next retry'
   assert.equal(approach(104, now + 182000), 105)
 })
 
+it('ko6e: a failed Gothic climb prefers another landing next dawn', () => {
+  const st = own({ fleetProject: 23, blueprintVersion: 200006 })
+  const bot = worldBot(new Map([[key(105, 73, 205), 'dirt'], [key(106, 73, 205), 'diorite']]), new Vec3(98, 67, 205))
+  const read = bot.blockAt
+  bot.blockAt = p => ({ ...read(p), shapes: [[0, 0, 0, 1, 1, 1]] })
+  const ctx = { castle: st }
+  const now = Date.now()
+  function approach(x, time) {
+    const c = { x, y: 75, z: 206, kind: 'air', idx: 2100000 + x, sweepName: 'dirt' }
+    ctx.castleGoalIdx = c.idx
+    ctx.castleGoal = bot.pathfinder.goal ||= {}
+    ctx.lastPathStatus = 'noPath'
+    castle.repairApproach(bot, ctx, st, c, time)
+    return bot.pathfinder.goal?.x
+  }
+  assert.equal(approach(104, now), 105)
+  approach(104, now + 1000)
+  assert.equal(approach(104, now + 1200000), 106)
+  approach(104, now + 1201000)
+  assert.equal(approach(104, now + 2400000), 105)
+})
+
 it('assigns the elevated lighthouse interior to one member even when others latch the same target', t => {
   const prior = process.env.BOT_FLEET
   t.after(() => { if (prior === undefined) delete process.env.BOT_FLEET; else process.env.BOT_FLEET = prior })

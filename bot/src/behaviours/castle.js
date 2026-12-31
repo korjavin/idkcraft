@@ -8284,6 +8284,11 @@ function repairStand(bot, st, c, bp, ctx, now) {
       const pocket = canal && bp.y >= st.site.y && p.y < st.site.y && canal.get(`${p.x},${p.y},${p.z}`)?.kind !== 'dig'
       let score = dist + (pocket ? 16 : 0) + (exterior(p) !== outside ? 8 : 0) +
         (c.lining ? dx * dx + dz * dz + (p.y !== Math.min(st.site.y, Math.floor(bp.y)) ? 8 : 0) : 0)
+      // A day shift can outlast the landing hold. Prefer another visible
+      // ledge next dawn, but keep a lone approach available.
+      const failed = ctx?.castleFailedClimb
+      if (failed?.project === st && failed.idx === c.idx && failed.until > now &&
+          failed.to.equals(p) && p.y > bp.y + 1) score += 16
       if (score >= cost || heldLanding(ctx, st, p, now) || !repairLanding(bot, p)) continue
       // A floating scaffold can be visible but unreachable from grade.
       // Prefer a bank within the same reach, keeping a lone ledge as fallback.
@@ -8436,6 +8441,9 @@ function repairApproach(bot, ctx, st, c, now) {
       // even when the next target has no strikes of its own.
       const litter = upkeepKind(st, c) === 'litter'
       const platform = walk.spiral || (litter && blueprint.isLighthouse(st.blueprintVersion))
+      if (stationary && litter && !platform && st.blueprintVersion === 200006 && walk.to.y > bp.y + 1) {
+        ctx.castleFailedClimb = { project: st, idx: c.idx, to: walk.to, until: now + 30 * 60 * 1000 }
+      }
       if (platform || (stationary && (litter || c.lining))) {
         ctx.castleLandingHolds = (ctx.castleLandingHolds || []).filter(h => h.until > now && h.project === st)
         // Residence upkeep can resume just after 90s. Keep the failed
