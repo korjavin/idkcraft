@@ -845,7 +845,8 @@ it('a stationary residence litter failure changes the landing on the next retry'
 
 it('ko6e: a failed Gothic climb prefers another landing next dawn', () => {
   const st = own({ fleetProject: 23, blueprintVersion: 200006 })
-  const bot = worldBot(new Map([[key(105, 73, 205), 'dirt'], [key(106, 73, 205), 'diorite']]), new Vec3(98, 67, 205))
+  const blocks = new Map([[key(105, 73, 205), 'dirt'], [key(106, 73, 205), 'diorite']])
+  const bot = worldBot(blocks, new Vec3(98, 67, 205))
   const read = bot.blockAt
   bot.blockAt = p => ({ ...read(p), shapes: [[0, 0, 0, 1, 1, 1]] })
   const ctx = { castle: st }
@@ -865,6 +866,10 @@ it('ko6e: a failed Gothic climb prefers another landing next dawn', () => {
   approach(103, now + 61000)
   assert.equal(approach(104, now + 1200000), 106)
   approach(104, now + 1201000)
+  // A third landing becomes available while both previous failures are fresh.
+  blocks.set(key(107, 73, 205), 'stone')
+  assert.equal(approach(104, now + 1500000), 107)
+  approach(104, now + 1501000)
   assert.equal(approach(104, now + 2400000), 105)
 })
 
