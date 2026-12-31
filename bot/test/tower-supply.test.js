@@ -336,3 +336,18 @@ for (const [y, kit] of [[85, 25], [101, 41]]) test('Gothic lead sizes the lift k
   assert.equal(chest.count, 65 - kit)
   assert.equal(supplyTower(bot, ctx, 400000), false)
 })
+
+test('second supplier stocks for attached debris before any failed walk, using the nearest chest', async t => {
+  const { ctx, bot, dirt, chest } = setup(t)
+  Object.assign(ctx.castle, { blueprintVersion: 200006, rot: 1, site: { x: 143, y: 64, z: -13 } })
+  bot.username = 'helper'
+  t.mock.method(fleet, 'roster', () => ['lead', 'other', 'helper'])
+  bot.entity.position = new Vec3(165, 64, 42)
+  ctx.chests = [194, 166].map(x => ({ x, y: 65, z: 43, contents: { dirt: 64 } }))
+  chest.count = 64
+  bot.blockAt = position => ({ position, name: position.y === 103 ? 'tuff' : 'chest' })
+  ctx.castleLitter = { pend: [{ x: 163, y: 103, z: 42, dy: 39, facade: true, sweepName: 'tuff' }] }
+  assert.equal(supplyTower(bot, ctx, 10), true)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(dirt.count, 43)
+})

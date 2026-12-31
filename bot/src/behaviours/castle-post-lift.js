@@ -65,7 +65,7 @@ function visible(bot, feet, pos, face) {
 }
 
 const MAX_TOWER_LIFT = 60
-const GOTHIC_LIFT = 33 // Reach suspended Gothic scaffolds at Y101 from grade Y64.
+const GOTHIC_LIFT = 35 // Reach the attached blocks at Y103 from grade Y64.
 // Prefer another guarded approach after a failed jump. Keep the original
 // column available if it is the only safe way to reach a mandatory cut.
 const prepJumpFailures = new WeakMap()
@@ -92,10 +92,15 @@ function startTower(bot, ctx, st, visit, list, hooks) {
   }
   const recent = cleanup && cleanupWalkFailures.get(st)?.filter(f => f.until > Date.now())
   const failures = prep ? prepJumpFailures.get(st) : undefined
-  const rank = group => failures?.get(key(group.base)) || 0
+  // Split crews naturally by approach distance instead of sending every
+  // worker to the same largest cluster across the castle.
+  const rank = group => cleanup
+    ? Math.floor(group.base.distanceTo(bot.entity.position) / 12)
+    : failures?.get(key(group.base)) || 0
   const ordered = [...groups.values()].sort((a, b) => rank(a) - rank(b) || Number(a.adjacent) - Number(b.adjacent) || b.cells.length - a.cells.length)
   for (const { base, cells } of ordered) {
-    if (!prep && cells.length < 2) break
+    if (!inside && cells.length < 2) break
+    if (cleanup && cells.length < 2 && !cells[0].facade) continue
     // Nearby bases share the same approach past a threat. Try another cluster.
     if (recent?.length && recent.some(f => f.base.distanceTo(base) <= 2 * Math.sqrt(10))) continue
     // Inside a live build use only unplanned, dry columns. In particular
@@ -147,7 +152,7 @@ function startTower(bot, ctx, st, visit, list, hooks) {
       if (start(bot, ctx, st, visit, leaf.c, guarded, { base, height, targets })) return true
     }
     // Finish sparse pairs from a short dry lift. Keep the larger minimum for tall climbs.
-    if (seen.length >= (prep ? 1 : height <= 12 ? 2 : 3) && start(bot, ctx, st, visit, seen[0], hooks, { base, height, targets })) return true
+    if (seen.length >= (prep || (cleanup && seen.some(c => c.facade)) ? 1 : height <= 12 ? 2 : 3) && start(bot, ctx, st, visit, seen[0], hooks, { base, height, targets })) return true
   }
   return false
 }

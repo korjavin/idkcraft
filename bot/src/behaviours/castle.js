@@ -3434,12 +3434,17 @@ function litterTargets(bot, ctx, st, now, wholePass = false) {
     while (c.next <= last) {
       if (c.next === 0) ctx.castleScan = { cand: 0, litter: 0, mats: {}, rejected: {} }
       const ring = gothicGrounds(st) && blueprint.fenceBounds(st)
+      const wall = ring && blueprint.absPlan(st.site, st.rot, st.blueprintVersion).at
       for (const o of litterSlice(bot, ctx, st, c.next, w, d)) {
         if (treeVisit(ctx, st)?.crowns?.has(`${o.x},${o.y},${o.z}`)) o.crown = true
         if (ring && o.y >= st.site.y && [1, 2].includes(fenceDistance(ring, o.x, o.z))) o.verge = true
         if (st.fleetProject) {
           const n = nameAt(bot, o)
-          if (o.verge || blueprint.isLighthouse(st.blueprintVersion) || savedScaffold(bot, ctx, o.x, o.y, o.z, n, false)) o.sweepName = n
+          // A support beside a buttress sits outside the wall's plan column.
+          if (wall && o.dy > 0 && (SCAFFOLD_MATS.has(n) || n === 'grass_block') &&
+              SIDES4.some(([dx, dz]) => ['stone', 'planks', 'frame', 'stairs', 'pane'].includes(
+                wall.get(`${o.x + dx},${o.y},${o.z + dz}`)?.kind))) o.facade = true
+          if (o.facade || o.verge || blueprint.isLighthouse(st.blueprintVersion) || savedScaffold(bot, ctx, o.x, o.y, o.z, n, false)) o.sweepName = n
         }
         o.slice = c.next
         c.acc.push(o)
@@ -4255,7 +4260,8 @@ function maintenanceChoice(bot, ctx, st, cell, now) {
     const border = pending.filter(o => o.verge)
     // Keep one worker on the outside path while the others finish the walls.
     const first = fleetCastle.memberIndex(bot) === 0 ? border : building
-    const target = nextLitter(st, first, now, bot, ctx) ||
+    const target = nextLitter(st, pending.filter(o => o.facade), now, bot, ctx) ||
+      nextLitter(st, first, now, bot, ctx) ||
       nextLitter(st, first === border ? building : border, now, bot, ctx) ||
       nextLitter(st, raised, now, bot, ctx)
     return target && { ...target, scaffoldSweep: true }
@@ -4271,7 +4277,8 @@ function maintenanceChoice(bot, ctx, st, cell, now) {
   const pending = litterTargets(bot, ctx, st, now)
   const border = gothicGrounds(st) && fleetCastle.memberIndex(bot) === 0 && !repairSupply.has(st) &&
     nextLitter(st, pending.filter(o => o.verge), now, bot, ctx)
-  const lit = border || nextLitter(st, pending, now, bot, ctx)
+  const lit = nextLitter(st, pending.filter(o => o.facade), now, bot, ctx) ||
+    border || nextLitter(st, pending, now, bot, ctx)
   const fill = fillItem(bot, ctx) && nextFill(st, fillTargets(bot, ctx, st, now), now, bot, ctx)
   const yard = pickUpkeep(bot, ctx, lit, fill)
   const supply = fenceDecor(cell) ? cell : ring
@@ -4670,15 +4677,16 @@ function clearDeparture(bot, ctx, now) {
   return true
 }
 
-function gothicLead(bot, st, now) {
-  return st.blueprintVersion === 200006 && fleetCastle.roster()[0] === bot.username && !manualActive(st, now)
+function gothicCleaner(bot, st, now) {
+  return gothicGrounds(st) && fleetCastle.roster().includes(bot.username) &&
+    (!manualActive(st, now) || !repairSupply.has(st))
 }
 
 const liftSupply = new WeakMap()
 function supplyTower(bot, ctx, now) {
   const st = ctx.castle
   if (!st?.fleetProject || ctx.stepPick?.source !== 'castle-rule' || !bot.supportsGuardedDig) return false
-  const cleanup = st.phase === 'complete' && ctx.step === 'castle' && gothicLead(bot, st, now)
+  const cleanup = st.phase === 'complete' && ctx.step === 'castle' && gothicCleaner(bot, st, now)
   if (!cleanup && !require('../house-priority').towerCleanup(ctx)) return false
   let trip = liftSupply.get(st)
   if (trip?.busy || trip?.retry > now) return !!trip.busy
@@ -4691,6 +4699,15 @@ function supplyTower(bot, ctx, now) {
   let kit = tall ? 35 : 8
   if (cleanup) {
     kit = 0
+    // Size from visible facade work, even before a worker has failed a walk.
+    // Use the current scan, never start a second whole-site pass for supplies.
+    for (const c of ctx.castleLitter?.pend || []) {
+      if (c.facade && c.dy >= 6 && c.dy <= postLift.GOTHIC_LIFT + 4 && nameAt(bot, c) === c.sweepName) {
+        kit = Math.max(kit, 17, c.dy - 4)
+      }
+    }
+    // Only the lead stocks up for old failures unrelated to facade work.
+    if (!kit && fleetCastle.roster()[0] !== bot.username) return false
     for (const [key, b] of Object.entries(st.blocked || {})) {
       if (!['stance', 'unreachable'].includes(b?.why) || !liftEligible(b, now)) continue
       const [version, idx] = key.split(':').map(Number)
@@ -4717,7 +4734,7 @@ function supplyTower(bot, ctx, now) {
   if (!trip) {
     if (!bot.entity.onGround || !bot.inventory.emptySlotCount?.()) return false
     const stocked = (c, radius, minimum) => c?.contents?.dirt >= minimum - dirtOnHand(bot) + 2 &&
-      c.y === st.site.y && Math.hypot(c.x - p.x, c.z - p.z) <= radius &&
+      (c.y === st.site.y || (cleanup && c.y === st.site.y + 1)) && Math.hypot(c.x - p.x, c.z - p.z) <= radius &&
       (!tall || blueprint.apronOf(st, c)) &&
       nameAt(bot, c) === 'chest'
     // Peer reads only nominate a destination. Recheck the open inventory
@@ -4733,7 +4750,12 @@ function supplyTower(bot, ctx, now) {
     // Only extend the search on departure from the residence. A short
     // stack isn't worth a detour to the outlying shared store.
     const home = ctx.castleShelf
-    const nearby = findStock(cleanup || tall ? 20 : 14, target)
+    const distance = c => Math.hypot(c.x - p.x, c.z - p.z)
+    const nearby = cleanup
+      ? [...local, ...peers].filter(c => stocked(c, 48, target) &&
+        !local.some(o => o !== c && same(o, c) && o.at >= c.at) &&
+        !peers.some(o => same(o, c) && o.at > (c.at || 0))).sort((a, b) => distance(a) - distance(b))[0]
+      : findStock(tall ? 20 : 14, target)
     const chest = nearby || (!cleanup && !tall && home?.phase === 'complete' && home.site &&
       blueprint.inFootprint(home, p) && findStock(32, SHELTER_RESERVE + 35))
     if (!chest || bot.currentWindow || bot.pathfinder.goal) return false
@@ -4744,7 +4766,7 @@ function supplyTower(bot, ctx, now) {
       return true
     }
     if (!valid()) return false
-    trip = { chest, gen, minimum: nearby ? target : SHELTER_RESERVE + 35, until: now + (nearby ? 15000 : 30000) }
+    trip = { chest, gen, minimum: nearby ? target : SHELTER_RESERVE + 35, until: now + (nearby && !cleanup ? 15000 : 30000) }
     liftSupply.set(st, trip)
   }
   const c = trip.chest
@@ -4825,7 +4847,7 @@ function liftEquipped(bot, st, now, cleanup = false) {
 
 function exteriorReady(bot, ctx, st, now, cleanup = false) {
   if (!liftEquipped(bot, st, now, cleanup) || !siteLoaded(bot, st) || !nearSite(bot, st) || !(Math.abs(bodyPos(bot)?.y - st.site.y) <= 1)) return false
-  if (liftSupplier(bot)) return true
+  if (cleanup || liftSupplier(bot)) return true
   const limit = Math.min(postLift.MAX_TOWER_LIFT, dirtOnHand(bot) - SHELTER_RESERVE)
   return litterTargets(bot, ctx, st, now, true).filter(c => c.sweepName && !aboveTowerFloor(st, c) &&
     c.y >= st.site.y + 6 && c.y <= st.site.y + limit + 4 && liftEligible(st.blocked?.[bkey(st, c.idx)], now)).length >= 2
@@ -4838,8 +4860,8 @@ function liftEligible(b, now) {
 }
 
 function startExterior(bot, ctx, st, now) {
-  // Only the lead retries failed Gothic walks. Do not schedule extra visits.
-  const cleanup = gothicLead(bot, st, now)
+  // A stocked helper can clear an attached stack without a failed walk first.
+  const cleanup = gothicCleaner(bot, st, now)
   if (!exteriorReady(bot, ctx, st, now, cleanup) || !bot.entity.onGround || bot.entity.isInWater) return false
   const visit = { retry: now + 30000 }
   exteriorVisits.set(st, visit)
@@ -4847,14 +4869,14 @@ function startExterior(bot, ctx, st, now) {
   const nearby = () => Object.values(worker.players(bot)).map(player => player?.entity?.position).filter(Boolean)
   const away = (p, players) => !players.some(q => Math.hypot(q.x - p.x - 0.5, q.y - p.y - 0.5, q.z - p.z - 0.5) < LITTER_PLAYER_R)
   const players = nearby()
-  const post = (p, name) => SCAFFOLD_MATS.has(name) && nameAt(bot, p) === name &&
+  const post = (p, name) => (SCAFFOLD_MATS.has(name) || (cleanup && name === 'grass_block')) && nameAt(bot, p) === name &&
     !aboveTowerFloor(st, p) && !flat.threatenedByPlayer(othersOnly(bot), p.x, p.y, p.z) &&
     isLitter(bot, ctx, st, p.x, p.y, p.z, w, d)
   const candidates = []
   for (const c of litterTargets(bot, ctx, st, now, !cleanup)) {
     const b = st.blocked?.[bkey(st, c.idx)]
     if (c.y < st.site.y + 6 || c.y > st.site.y + postLift.MAX_TOWER_LIFT + 4 || !liftEligible(b, now)) continue
-    if (cleanup && (c.y > st.site.y + postLift.GOTHIC_LIFT + 4 || !['stance', 'unreachable'].includes(b?.why) ||
+    if (cleanup && (c.y > st.site.y + postLift.GOTHIC_LIFT + 4 || (!c.facade && !['stance', 'unreachable'].includes(b?.why)) ||
         !blueprint.inFootprint(st, c) || accessRecord.protects(bot, st, c))) continue
     const sweepName = cleanup ? nameAt(bot, c) : c.sweepName
     if (away(c, players) && post(c, sweepName)) candidates.push(cleanup ? { ...c, sweepName } : c)
