@@ -84,7 +84,12 @@ function startTower(bot, ctx, st, visit, list, hooks) {
     for (let x = -3; x <= 3; x++) for (let z = -3; z <= 3; z++) {
       const adjacent = prep && c.prep === 'log' && Math.max(Math.abs(x), Math.abs(z)) === 1
       if ((!adjacent && Math.max(Math.abs(x), Math.abs(z)) < 2) || x * x + z * z > 10) continue
-      const base = new Vec3(c.x + x, st.site.y, c.z + z)
+      let base = new Vec3(c.x + x, st.site.y, c.z + z)
+      // Follow shallow turf above yard level without excavating the slope.
+      if (cleanup && c.facade) {
+        while (base.y < st.site.y + 3 && ['dirt', 'grass_block'].includes(bot.blockAt(base)?.name) && !at.has(key(base))) base = base.plus(up)
+        if (base.y > st.site.y && bot.blockAt(base.minus(up))?.name !== 'grass_block') continue
+      }
       const id = key(base)
       if (!groups.has(id)) groups.set(id, { base, cells: [], adjacent })
       groups.get(id).cells.push(c)
