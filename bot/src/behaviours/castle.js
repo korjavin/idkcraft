@@ -3200,7 +3200,7 @@ function carpeted(bot, x, y, z) {
   return blockAtXYZ(bot, x, y + 1, z)?.name?.endsWith('_carpet')
 }
 
-// Keep the stair journal in prep. Only exposed soil at grade can be
+// Keep the stair journal in prep. Only exposed soil connected to grade can be
 // cleared here, using the same live litter guard as the completed hall.
 function prepVerge(bot, ctx, st, now, access, excluded) {
   const ring = blueprint.fenceBounds(st)
@@ -3208,9 +3208,14 @@ function prepVerge(bot, ctx, st, now, access, excluded) {
   const open = []
   for (const c of blueprint.fenceBandCells(st, true)) {
     const { x, y, z } = c
-    if (y !== st.site.y) break
+    if (y > st.site.y + 2) break
     if (fenceDistance(ring, x, z) < 1) continue
     const name = nameAt(bot, c)
+    if (y > st.site.y) {
+      if (name !== 'dirt' && name !== 'grass_block') continue
+      if (blockAtXYZ(bot, x, st.site.y, z)?.name !== 'dirt' ||
+          (y === st.site.y + 2 && blockAtXYZ(bot, x, y - 1, z)?.name !== 'dirt')) continue
+    }
     if (!NATURAL_SOLID.has(name) || excluded(c) || !isLitter(bot, ctx, st, x, y, z, w, d)) continue
     open.push({ ...litterCell(st, d, x, y, z), verge: true, sweepName: name })
   }
