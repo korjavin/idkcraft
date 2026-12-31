@@ -81,17 +81,19 @@ function startTower(bot, ctx, st, visit, list, hooks) {
   const groups = new Map()
   for (const c of list) {
     if (!c.sweepName || c.y < st.site.y + 6 || c.y > st.site.y + limit + 4) continue
-    for (let x = -3; x <= 3; x++) for (let z = -3; z <= 3; z++) {
+    const radius = cleanup && c.facade ? 4 : 3
+    for (let x = -radius; x <= radius; x++) for (let z = -radius; z <= radius; z++) {
+      const wide = x * x + z * z === 16
       const adjacent = prep && c.prep === 'log' && Math.max(Math.abs(x), Math.abs(z)) === 1
-      if ((!adjacent && Math.max(Math.abs(x), Math.abs(z)) < 2) || x * x + z * z > 10) continue
+      if ((!adjacent && Math.max(Math.abs(x), Math.abs(z)) < 2) || (!wide && x * x + z * z > 10)) continue
       let base = new Vec3(c.x + x, st.site.y, c.z + z)
       // Follow shallow turf above yard level without excavating the slope.
       if (cleanup && c.facade) {
         while (base.y < st.site.y + 3 && ['dirt', 'grass_block'].includes(bot.blockAt(base)?.name) && !at.has(key(base))) base = base.plus(up)
         if (base.y > st.site.y && bot.blockAt(base.minus(up))?.name !== 'grass_block') continue
       }
-      const id = key(base)
-      if (!groups.has(id)) groups.set(id, { base, cells: [], adjacent })
+      const id = wide ? 'wide:' + key(base) : key(base)
+      if (!groups.has(id)) groups.set(id, { base, cells: [], adjacent, wide })
       groups.get(id).cells.push(c)
     }
   }
@@ -102,8 +104,8 @@ function startTower(bot, ctx, st, visit, list, hooks) {
   const rank = group => cleanup
     ? Math.floor(group.base.distanceTo(bot.entity.position) / 12)
     : failures?.get(key(group.base)) || 0
-  const ordered = [...groups.values()].sort((a, b) => rank(a) - rank(b) || Number(a.adjacent) - Number(b.adjacent) || b.cells.length - a.cells.length)
-  for (const { base, cells } of ordered) {
+  const ordered = [...groups.values()].sort((a, b) => Number(a.wide) - Number(b.wide) || rank(a) - rank(b) || Number(a.adjacent) - Number(b.adjacent) || b.cells.length - a.cells.length)
+  for (const { base, cells, wide } of ordered) {
     if (!inside && cells.length < 2) break
     if (cleanup && cells.length < 2 && !cells[0].facade) continue
     // Nearby bases share the same approach past a threat. Try another cluster.
@@ -113,7 +115,10 @@ function startTower(bot, ctx, st, visit, list, hooks) {
     if (inside ? !plan.inFootprint(st, base) || at.has(key(base.minus(up))) : plan.inFootprint(st, base)) continue
     if (!['grass_block', 'dirt', 'cobblestone', 'stone'].includes(bot.blockAt(base.minus(up))?.name)) continue
     if (plan.anyCastle(ctx, (other, own) => !own && plan.apronOf(other, base))) continue
-    let height = Math.max(...cells.map(c => c.y)) - base.y - 4
+    // When stairs block the closer shafts, aim from four blocks out.
+    // Rise one extra step to keep the near face within guarded reach.
+    let height = Math.max(...cells.map(c => c.y)) - base.y - (wide ? 3 : 4)
+    if (height > limit) continue
     for (let h = 0; h <= height + 2; h++) {
       const q = base.offset(0, h, 0)
       if ((inside && at.has(key(q))) || (cleanup && plan.decorPlan(st.site, st.rot, st.blueprintVersion).at.has(key(q))) || inHouseFootprint(ctx.home, q) || structureOwner(ctx, q, 'dirt') || bot.blockAt(q)?.name !== 'air') {
