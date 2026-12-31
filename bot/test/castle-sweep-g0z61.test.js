@@ -587,3 +587,21 @@ it('yzwo: peel the grass-topped bank during stair waits without disturbing stati
   cells.delete(key(x, y + 2, z0))
   assert.equal(pick()?.y, y + 1)
 })
+
+it('Gothic sweep recognizes both low and suspended supports beside a wall, excluding the masonry', () => {
+  const st = st3({ blueprintVersion: 200006, rot: 1, fleetProject: 23 })
+  const ctx = { castle: st }
+  const plan = blueprint.absPlan(SITE, st.rot, st.blueprintVersion)
+  const cells = new Map()
+  for (const dy of [1, 17]) {
+    const wall = plan.cells.find(o => o.dy === dy && o.kind === 'stone' &&
+      !plan.at.has(key(o.x - 1, o.y, o.z)))
+    cells.set(key(wall.x, wall.y, wall.z), 'cobblestone')
+    cells.set(key(wall.x - 1, wall.y, wall.z), dy === 17 ? 'grass_block' : 'andesite')
+  }
+  const bot = worldBot(cells)
+  bot.blockDefinitionAt = p => ({ name: cells.get(key(p.x, p.y, p.z)) || 'air' })
+  const list = castle.litterTargets(bot, ctx, st, Date.now(), true).filter(o => o.facade)
+  assert.deepEqual(list.map(o => o.dy).sort((a, b) => a - b), [1, 17])
+  assert.deepEqual(list.map(o => o.sweepName).sort(), ['andesite', 'grass_block'])
+})
