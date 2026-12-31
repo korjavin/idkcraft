@@ -8310,6 +8310,8 @@ function repairEntry(bot, ctx, st, bp, c, now, leaving = false) {
   if (Math.abs(bp.y - y) > 0.2 || (!leaving && (c.x <= x || c.x >= x + w - 1 || c.z <= z || c.z >= z + d - 1))) return null
   const gate = blueprint.nearestGate(st, bp)
   if (!gate?.face) return null
+  // The footprint includes the outer verge. Crossing to work there loops back to the apron.
+  if (!leaving && (c.x - gate.x) * gate.face.dx + (c.z - gate.z) * gate.face.dz < 0) return null
   const dx = leaving ? -gate.face.dx : gate.face.dx
   const dz = leaving ? -gate.face.dz : gate.face.dz
   const p = new Vec3(Math.floor(bp.x), y, Math.floor(bp.z))
