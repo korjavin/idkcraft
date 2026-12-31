@@ -860,6 +860,9 @@ it('ko6e: a failed Gothic climb prefers another landing next dawn', () => {
   }
   assert.equal(approach(104, now), 105)
   approach(104, now + 1000)
+  // A neighbouring target fails on a different ledge before night.
+  assert.equal(approach(103, now + 60000), 106)
+  approach(103, now + 61000)
   assert.equal(approach(104, now + 1200000), 106)
   approach(104, now + 1201000)
   assert.equal(approach(104, now + 2400000), 105)
