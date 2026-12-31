@@ -555,3 +555,15 @@ it('yzwo: a grounded cleaner waiting on the stair can clear exposed outside soil
   assert.equal(pick(), null)
   assert.equal(st.phase, 'prep')
 })
+
+it('targets exposed verge soil under collisionless short grass, never under a station', () => {
+  const st = st3({ blueprintVersion: 200006, rot: 1, fleetProject: 23 })
+  const soil = { x: 219, y: 66, z: 37, idx: 123, verge: true, sweepName: 'grass_block' }
+  const tuft = { ...soil, y: 67, idx: 124, sweepName: 'short_grass' }
+  const cells = new Map([['219,66,37', 'grass_block'], ['219,67,37', 'short_grass']])
+  const bot = worldBot(cells)
+  const pick = () => castle.nextLitter(st, [tuft, soil], Date.now(), bot)
+  assert.equal(pick()?.idx, soil.idx)
+  cells.set('219,67,37', 'stonecutter')
+  assert.equal(castle.nextLitter(st, [soil], Date.now(), bot), null)
+})
