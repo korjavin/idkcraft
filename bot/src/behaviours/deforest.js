@@ -1469,7 +1469,7 @@ function ladder(bot, ctx, job, t, block, deny, now, advance) {
     // Keep the canopy clearance from the chosen base as the climber rises.
     const shelf = shelfRetry(job, t.base || feet)
     const top = pos.y - (shelf ? 4 : 3)
-    const staged = t.kind === 'column' || shelf
+    const staged = t.kind === 'column' || job.tree
     if (native && job.pillarGoal) {
       const g = job.pillarGoal
       const why = deny || (!block ? 'unloaded' : !reach.live(ctx) ? 'expired' :
