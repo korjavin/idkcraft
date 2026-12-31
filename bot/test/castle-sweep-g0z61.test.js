@@ -567,3 +567,23 @@ it('targets exposed verge soil under collisionless short grass, never under a st
   cells.set('219,67,37', 'stonecutter')
   assert.equal(castle.nextLitter(st, [soil], Date.now(), bot), null)
 })
+
+it('yzwo: peel the grass-topped bank during stair waits without disturbing stations or isolated blocks', () => {
+  const st = st3({ blueprintVersion: 200006, rot: 1, fleetProject: 23, phase: 'prep' })
+  const { x1, z0 } = blueprint.fenceBounds(st)
+  const x = x1 + 2, y = SITE.y
+  const cells = new Map()
+  const bot = worldBot(cells)
+  const pick = () => castle.prepVerge(bot, { castle: st }, st, Date.now(), { reserved: new Set() }, () => false)
+  cells.set(key(x, y + 2, z0), 'grass_block')
+  cells.set(key(x, y + 3, z0), 'short_grass')
+  assert.equal(pick(), null)
+  cells.set(key(x, y, z0), 'dirt')
+  cells.set(key(x, y + 1, z0), 'dirt')
+  assert.equal(pick()?.y, y + 2)
+  cells.set(key(x, y + 3, z0), 'stonecutter')
+  assert.equal(pick(), null)
+  cells.delete(key(x, y + 3, z0))
+  cells.delete(key(x, y + 2, z0))
+  assert.equal(pick()?.y, y + 1)
+})
