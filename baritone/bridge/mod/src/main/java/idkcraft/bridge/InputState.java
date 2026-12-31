@@ -35,6 +35,13 @@ public final class InputState {
         return true;
     }
 
+    InputState forTick(boolean ridingHorse) {
+        if (!ridingHorse) return this;
+        InputState exit = new InputState();
+        exit.apply(Map.of("sneak", true));
+        return exit;
+    }
+
     public synchronized void clear() {
         states.replaceAll((k, v) -> false);
     }

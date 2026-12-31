@@ -131,7 +131,10 @@ public final class Input {
             return;
         }
         LocalPlayer player = client.player;
-        if (state.anyHeld()) {
+        // Feeding can mount a horse even with no manual keys held. Let
+        // vanilla find a safe dismount, including after a reconnect.
+        InputState controls = state.forTick(player.getVehicle() instanceof net.minecraft.world.entity.animal.equine.AbstractHorse);
+        if (controls.anyHeld()) {
             if (adapter == null) {
                 adapter = new AdapterInput();
             }
@@ -141,7 +144,7 @@ public final class Input {
                 }
                 player.input = adapter;
             }
-            adapter.apply(state);
+            adapter.apply(controls);
         } else if (adapter != null && player.input == adapter) {
             player.input = original != null ? original : new net.minecraft.client.player.KeyboardInput(client.options);
             original = null;

@@ -9,6 +9,18 @@ import org.junit.jupiter.api.Test;
 
 class InputStateTest {
     @Test
+    void horseExitOverridesMovementForMountedTicksOnly() {
+        InputState s = new InputState();
+        assertTrue(s.forTick(true).get("sneak"));
+        assertFalse(s.forTick(false).anyHeld());
+        s.apply(Map.of("forward", true, "jump", true));
+        assertFalse(s.forTick(true).get("forward"));
+        assertFalse(s.forTick(true).get("jump"));
+        assertTrue(s.forTick(false).get("forward"));
+        assertFalse(s.forTick(false).get("sneak"));
+    }
+
+    @Test
     void partialSetLeavesAbsentUnchanged() {
         InputState s = new InputState();
         assertTrue(s.apply(Map.of("forward", true, "jump", true)));
