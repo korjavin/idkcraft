@@ -56,6 +56,14 @@ const gatePos = (fb) => at(fb, GATE.dx, GATE.dz)
 // two out from the gate (z0 side): arrival within OUT_RANGE leaves the body clear of the doorway
 const outsidePos = (fb) => at(fb, GATE.dx, GATE.dz - 2)
 const OUT_RANGE = 0.8
+// The second cell outside may be raised terrain. Once the whole body
+// clears the panel on the first cell, close before a sheep follows.
+function clearOutside(bot, fb) {
+  const pos = bot.entity?.position
+  const g = gatePos(fb)
+  return process.env.BOT_BODY === 'baritone' && pos && Math.floor(pos.x) === g.x &&
+    Math.floor(pos.y) === g.y && Math.floor(pos.z) === g.z - 1 && pos.z <= g.z - 0.4
+}
 const standPos = (fb) => at(fb, GATE.dx, PEN.z1 - 1) // interior cell farthest from the gate
 const gateKey = (fb) => { const g = gatePos(fb); return `${g.x},${g.y},${g.z}` }
 const blockAt = (bot, p) => { try { return bot.blockAt(p) } catch (_) { return null } }
@@ -245,7 +253,7 @@ function shutStep(bot, ctx, fb, p, now, gate = penGate(fb)) {
   const me = bot.entity && bot.entity.position
   const hd = me ? Math.hypot(g.x + 0.5 - me.x, g.z + 0.5 - me.z) : 0
   // out of reach, or in the doorway (never shut the gate into the body)
-  if (me && (hd <= doors.DOOR_CLOSE_DIST || Math.hypot(g.x + 0.5 - me.x, g.y + 0.5 - me.y, g.z + 0.5 - me.z) > doors.DOOR_REACH)) {
+  if (me && ((hd <= doors.DOOR_CLOSE_DIST && !(gate.name === 'pen' && clearOutside(bot, fb))) || Math.hypot(g.x + 0.5 - me.x, g.y + 0.5 - me.y, g.z + 0.5 - me.z) > doors.DOOR_REACH)) {
     const w = walk(bot, fb, `${gate.name}-gate`, gate.out, OUT_RANGE, 0)
     if (w === true) return true
     if (w === 'stuck') {
@@ -290,7 +298,7 @@ function episode(bot, ctx, fb, p, now) {
     putAway(bot)
     // Let the hand swap reach the server before crossing back with followers.
     if (ep.settleAt && now - ep.settleAt < (isFood(bot.heldItem?.name) ? 5000 : 2000)) return true
-    const w = walk(bot, fb, 'pen-exit', outsidePos(fb), OUT_RANGE, 0)
+    const w = !clearOutside(bot, fb) && walk(bot, fb, 'pen-exit', outsidePos(fb), OUT_RANGE, 0)
     if (w === true && now - ep.start <= LURE_MAX_MS + 60000) return true
     // out, or no path out (shutting from inside is fine), or past the cap
     fb.walkKey = null
@@ -352,7 +360,8 @@ function episode(bot, ctx, fb, p, now) {
   // The sheep follows wheat in a straight line. Bring it to the mouth
   // of the gate before crossing so it doesn't run into the side fence.
   if (ep.name === 'sheep' && process.env.BOT_BODY === 'baritone' && !ep.aligned && !inside(fb, t.position)) {
-    const w = walk(bot, fb, 'pen-line-up', outsidePos(fb), OUT_RANGE, 0)
+    const out = outsidePos(fb), raised = out.offset(0, 1, 0)
+    const w = walk(bot, fb, 'pen-line-up', require('../farm-plan').standable(bot, raised) ? raised : out, OUT_RANGE, 0)
     if (w === true) return true
     if (!w && far > 3 && now - (ep.alignAt ||= now) < LURE_WAIT_MS) return true
     // Never cross with wheat while the next sheep is still outside lure range.
@@ -463,7 +472,7 @@ function breedStep(bot, ctx, fb, p, now) {
   const b = p.breed
   if (b.phase === 'exit') {
     putAway(bot)
-    const w = walk(bot, fb, 'pen-breed-exit', outsidePos(fb), OUT_RANGE, 0)
+    const w = !clearOutside(bot, fb) && walk(bot, fb, 'pen-breed-exit', outsidePos(fb), OUT_RANGE, 0)
     if (w === true && now - b.start <= BREED_MAX_MS + 60000) return true
     fb.walkKey = null
     clearGoal(bot, ctx)
