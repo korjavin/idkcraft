@@ -1509,6 +1509,7 @@ test('one-tree cleanup walks beside a blocked column and removes every temporary
   assert.deepEqual([walks[0].goal.x, walks[0].goal.y, walks[0].goal.z], [0, 64, 0])
   assert.ok(tower.length)
   assert.ok(tower.every(p => p.x === 0 && p.z === 0))
+  assert.equal(walks.find(w => w.flags.allowPlace === 'true').goal.y, stump.y + 2)
   assert.deepEqual(removed, tower.slice().reverse())
   assert.equal(settings().allowPlace, 'false')
 })
