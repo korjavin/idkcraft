@@ -344,13 +344,13 @@ test('a remaining pair above water can be cut from a short dry lift with complet
   assert.equal([...blocks.values()].includes('dirt'), false)
 })
 
-for (const jam of ['none', 'once', 'persistent', 'cleanup', 'upper', 'facade', 'spire']) test('Gothic lift removes suspended blocks and all supports, scenario=' + jam, async t => {
+for (const jam of ['none', 'once', 'persistent', 'cleanup', 'upper', 'facade', 'spire', 'shade']) test('Gothic lift removes suspended blocks and all supports, scenario=' + jam, async t => {
   const { bot, st, ctx, blocks, actions } = fixture(t)
   blocks.clear()
   Object.assign(st, { site: { x: 0, y: 65, z: 0 }, blueprintVersion: 200006, rot: 1, phase: 'prep', fleetProject: true })
   const visit = {}, jobs = [], removed = []
   const upper = jam === 'upper'
-  const spire = jam === 'spire'
+  const spire = jam === 'spire' || jam === 'shade'
   const heights = spire ? [109] : jam === 'facade' ? [85] : upper ? [98, 101, 102] : jam === 'cleanup' ? [84, 85, 86] : [71, 72, 73]
   const list = heights.map(y => ({ x: spire ? 25 : upper ? (y === 98 ? 56 : 55) : 29, y, z: spire ? 20 : upper ? 34 : 26, prep: 'log', sweepName: 'oak_log' }))
   for (const c of list) blocks.set([c.x, c.y, c.z].join(','), c.sweepName)
@@ -424,9 +424,15 @@ for (const jam of ['none', 'once', 'persistent', 'cleanup', 'upper', 'facade', '
   const goal = bot.pathfinder.goal
   assert.ok(blueprint.inFootprint(st, goal))
   bot.entity.position = new Vec3(goal.x + 0.5, goal.y, goal.z + 0.5)
+  const floor = [goal.x, goal.y - 1, goal.z].join(',')
   for (let i = 0; i < 120 && visit.lift; i++) {
+    if (jam === 'shade' && i === 6) blocks.set(floor, 'dirt')
     visit.lift()
     await Promise.all(jobs.splice(0))
+  }
+  if (jam === 'shade') {
+    assert.equal(blocks.get(floor), 'dirt')
+    blocks.delete(floor)
   }
   assert.deepEqual(removed.sort((a, b) => a - b), heights)
   assert.equal(bot.entity.position.y, 65)

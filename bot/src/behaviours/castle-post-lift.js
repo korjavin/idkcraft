@@ -181,9 +181,10 @@ function start(bot, ctx, st, visit, c, hooks, tower) {
   const safe = (retreat = false) => {
     if (!current()) return false
     const floor = bot.blockAt(base.minus(up))
-    // Shaded grass can turn into dirt while the post stands. Stop climbing,
-    // but allow the guarded descent onto the same solid landing.
-    if (floor?.stateId !== bottom && !(tower && retreat && grass &&
+    // A confirmed Gothic post shades its grass footing. Solid dirt still
+    // supports the climb. Keep checking every owned step and the full shaft.
+    const shaded = hooks.cleanup && st.blueprintVersion === 200006 && owned.length > 0
+    if (floor?.stateId !== bottom && !(tower && (retreat || shaded) && grass &&
       floor?.name === 'dirt' && floor.boundingBox === 'block')) return false
     const entities = [...Object.values(bot.entities || {}), ...Object.values(bot.players || {}).map(p => p?.entity)]
     // A one-step descent only needs the confirmed block under our feet
@@ -343,7 +344,7 @@ function start(bot, ctx, st, visit, c, hooks, tower) {
       if (!owned.length) return finish('reassigned')
       retreat('reassigned')
     }
-    if (soilChanged && !owned.length && current() && landed(bot, base)) return finish('ground')
+    if ((soilChanged || (descending && hooks.cleanup && grass)) && !owned.length && current() && landed(bot, base)) return finish('ground')
     if (!safe()) {
       // Stop extending the column and recover confirmed steps immediately.
       if (tower && owned.length && current() && landed(bot, base.offset(0, owned.length, 0)) && Date.now() - since < budget + 30000) {
