@@ -8260,6 +8260,7 @@ function repairStand(bot, st, c, bp, ctx, now) {
   // through a guarded gate. Prefer an exposed face on the current side.
   const exterior = p => p.x < st.site.x || p.z < st.site.z || p.x >= st.site.x + w || p.z >= st.site.z + d
   const outside = fence && exterior(bp)
+  const failed = ctx?.castleFailedClimbs?.find(h => h.idx === c.idx)
   // Gothic cleanup also sees scaffolds absent from this worker's placement
   // history. Search visible lower landings without granting dig ownership.
   const towerLitter = bot.world?.raycast && (st.blueprintVersion === 200006
@@ -8298,7 +8299,6 @@ function repairStand(bot, st, c, bp, ctx, now) {
         (c.lining ? dx * dx + dz * dz + (p.y !== Math.min(st.site.y, Math.floor(bp.y)) ? 8 : 0) : 0)
       // A day shift can outlast the landing hold. Prefer another visible
       // ledge next dawn, but keep a lone approach available.
-      const failed = ctx?.castleFailedClimb
       if (failed?.project === st && failed.idx === c.idx && failed.until > now &&
           failed.to.equals(p) && p.y > bp.y + 1) score += 16
       if (score >= cost || heldLanding(ctx, st, p, now) || !repairLanding(bot, p)) continue
@@ -8454,7 +8454,9 @@ function repairApproach(bot, ctx, st, c, now) {
       const litter = upkeepKind(st, c) === 'litter'
       const platform = walk.spiral || (litter && blueprint.isLighthouse(st.blueprintVersion))
       if (stationary && litter && !platform && st.blueprintVersion === 200006 && walk.to.y > bp.y + 1) {
-        ctx.castleFailedClimb = { project: st, idx: c.idx, to: walk.to, until: now + 30 * 60 * 1000 }
+        // Interleaved targets must not erase each other's last failed ledge.
+        ctx.castleFailedClimbs = (ctx.castleFailedClimbs || []).filter(h => h.project === st && h.until > now && h.idx !== c.idx)
+        ctx.castleFailedClimbs.push({ project: st, idx: c.idx, to: walk.to, until: now + 30 * 60 * 1000 })
       }
       if (platform || (stationary && (litter || c.lining))) {
         ctx.castleLandingHolds = (ctx.castleLandingHolds || []).filter(h => h.until > now && h.project === st)
