@@ -4471,12 +4471,13 @@ async function decide(bot, ctx, timing) {
   const st = ctx.castle
   const ownerBuild = ctx.home?.ownerRequestedBuild && !ctx.home.built
   const inspection = !finished && activePasture(ctx, facts) && ctx.farmBuild.built
-  const sweep = facts.castle === 'clear' && ctx.castleWord?.scaffoldSweep && !ownerBuild &&
+  const glazing = !!st && ctx.castleWord?.glazing === st && ['pane-none', 'pane-batch'].includes(facts.castle)
+  const sweep = (glazing || (facts.castle === 'clear' && ctx.castleWord?.scaffoldSweep)) && !ownerBuild &&
     !ctx.taskPlanStep && !ctx.llmOrder && !opInFlight(ctx) && !ctx.deforest
   // The cleanup trip is part of the shared build. Use only
   // feasible steps so failed routes, survival and owner orders still win.
   if (facts.time === 'day' && !order && !explicitPlan && (sweep || towerCleanup(ctx)) &&
-      (facts.castle === 'clear' || facts.castle === 'tidy') && !needsFood(facts) && !threatNear(bot) &&
+      (glazing || facts.castle === 'clear' || facts.castle === 'tidy') && !needsFood(facts) && !threatNear(bot) &&
       !lowHpGated(bot, facts, ctx) && !(ctx.castleRepairYieldUntil > now)) {
     const menu = menuNames(facts, bot, ctx, text)
     // A large sweep can last hours. Finish a started batch or pasture
@@ -4498,12 +4499,13 @@ async function decide(bot, ctx, timing) {
     }
     // A loaded sweep can reach the apron beyond the return-to-centre
     // radius. Don't turn the worker around on every boundary crossing.
-    const steps = sweep ? ['castle', 'gocastle'] : ['gocastle', 'castle']
+    const steps = glazing ? [facts.castle === 'pane-none' ? 'castlefetch' : 'castle']
+      : sweep ? ['castle', 'gocastle'] : ['gocastle', 'castle']
     const step = steps.find(name => menu.includes(name))
     if (step && !picklessCastle(facts, menu)) {
       if (finished || prev !== step) {
         const choice = { step, source: 'castle-rule', fsm: step }
-        const why = sweep ? 'castle-cleanup' : 'tower-cleanup'
+        const why = glazing ? 'castle-glazing' : sweep ? 'castle-cleanup' : 'tower-cleanup'
         applyChoice(bot, ctx, facts, choice, prev, finished, why, text)
         noteChoice(bot, ctx, facts, menu, choice, prev, status, why, null, text, 0)
       }

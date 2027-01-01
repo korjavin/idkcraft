@@ -605,3 +605,42 @@ it('Gothic sweep recognizes both low and suspended supports beside a wall, exclu
   assert.deepEqual(list.map(o => o.dy).sort((a, b) => a - b), [1, 17])
   assert.deepEqual(list.map(o => o.sweepName).sort(), ['andesite', 'grass_block'])
 })
+
+it('a lagging Gothic helper verifies every cell, then glazes while peers still clean', t => {
+  const fleet = require('../src/fleet-castle')
+  t.mock.method(fleet, 'isCurrent', () => true)
+  t.mock.method(fleet, 'roster', () => ['lead', 'helper', 'other'])
+  t.mock.method(fleet, 'memberIndex', () => 1)
+  const st = st3({ blueprintVersion: 200006, phase: 'prep', fleetProject: 23 })
+  const ctx = { castle: st }
+  const plan = blueprint.absPlan(SITE, 0, 200006).cells
+  const cells = painted(200006)
+  const bot = worldBot(cells)
+  bot.username = 'helper'
+  const stairs = new Map(plan.filter(c => c.kind === 'stairs').map(c => [key(c.x, c.y, c.z), blueprint.faceName(c.face)]))
+  const read = bot.blockAt
+  bot.blockAt = p => {
+    const b = read(p)
+    if (b.name.endsWith('_stairs')) b.getProperties = () => ({ facing: stairs.get(key(p.x, p.y, p.z)), half: 'bottom' })
+    return b
+  }
+  for (const o of blueprint.decorPlan(SITE, 0, 200006).cells) {
+    if (o.kind === 'pane') cells.set(key(o.x, o.y, o.z), 'air')
+  }
+  for (const o of plan) if (o.kind === 'gate') cells.set(key(o.x, o.y, o.z), 'oak_fence_gate')
+  const gap = plan.find(c => c.kind === 'stone')
+  const k = key(gap.x, gap.y, gap.z)
+  cells.set(k, 'air')
+  const now = Date.now()
+  castle.menuFact(bot, ctx, now)
+  assert.equal(st.phase, 'prep')
+  cells.set(k, 'cobblestone')
+  cells.set(key(SITE.x + 15, SITE.y + 4, SITE.z + 13), 'dirt')
+  assert.equal(castle.menuFact(bot, ctx, now + 61000), 'pane-none')
+  assert.equal(st.phase, 'complete')
+  assert.equal(ctx.castleWord.glazing, st)
+  assert.equal(ctx.castleWord.left, 16)
+  assert.equal(require('../src/behaviours/castlefetch').paneNeed(bot, ctx, { short: 16 }).sandNeed, 6)
+  bot.inventory.items = () => [{ name: 'glass_pane', count: 16 }]
+  assert.equal(castle.menuFact(bot, ctx, now + 62000), 'pane-batch')
+})

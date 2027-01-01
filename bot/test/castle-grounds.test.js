@@ -207,3 +207,19 @@ test('automatic sweep lets the active sheep visitor finish the trip', async t =>
   t.mock.method(require('../src/behaviours/farmbuild'), 'flockReady', () => true)
   assert.equal((await goal.decide(bot, ctx)).action, 'farmbuild')
 })
+
+for (const [word, action] of [['pane-none', 'castlefetch'], ['pane-batch', 'castle']]) {
+  test('Gothic glazier chooses ' + action + ' before optional flock work', async t => {
+    const { ctx, bot } = setup()
+    Object.assign(ctx.castle, { fleetProject: 23, blueprintVersion: 200006 })
+    t.mock.method(castle, 'menuFact', () => {
+      ctx.castleWord = { glazing: ctx.castle, kind: 'pane', left: 524 }
+      return word
+    })
+    t.mock.method(goal.MENU[action], 'feasible', () => true)
+    t.mock.method(require('../src/behaviours/farmbuild'), 'flockReady', () => true)
+    t.mock.method(goal.MENU.farmbuild, 'feasible', () => true)
+    assert.equal((await goal.decide(bot, ctx)).action, action)
+    assert.equal(ctx.stepPick.why, 'castle-glazing')
+  })
+}

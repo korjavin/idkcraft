@@ -4242,9 +4242,34 @@ function roofLighting(bot, ctx, st, now) {
   return best && darkAskOpen(ctx, held, now) ? { ...best, roofLighting: left } : null
 }
 
+// Ground-level glazing can start while other workers finish the spire.
+// Keep one glazier on the nearest supported opening, bottom courses first.
+function glazingChoice(bot, ctx, st, now) {
+  if (!gothicGrounds(st) || !tidyMs() || manualActive(st, now) ||
+      fleetCastle.roster()[1] !== bot.username || !bot.username ||
+      (ctx.step === 'castlefetch' && !isFinished(ctx.stepStatus) &&
+        (ctx.castleWord?.glazing !== st || (ctx.castleFetch && ctx.castleFetch.kind !== 'pane')))) return null
+  const p = bodyPos(bot)
+  if (!p || (!usable(bot, 'pane', ctx) && fetchHeld(ctx, 'pane', now))) return null
+  const panes = decorOpen(bot, st, now).filter(c => c.kind === 'pane')
+  let best, distance = Infinity
+  for (const c of panes) {
+    const d = Math.hypot(c.x + 0.5 - p.x, c.z + 0.5 - p.z, 3 * (c.y - p.y))
+    if (d >= distance || !openForPlace(bot, c) || !build.findRef(bot, c)) continue
+    best = c
+    distance = d
+  }
+  // One recipe per trip. paneNeed smelts for the full advertised remainder.
+  return best && { ...best, glazing: Math.min(16, panes.length) }
+}
+
 function maintenanceChoice(bot, ctx, st, cell, now) {
   const lighting = roofLighting(bot, ctx, st, now)
   if (lighting) return lighting
+  if (!cell || cell.kind === 'torch') {
+    const window = glazingChoice(bot, ctx, st, now)
+    if (window) return window
+  }
   if (!manualActive(st, now)) {
     const moat = moatChoice(bot, ctx, st, cell, now)
     if ((ctx.step === 'castlefetch' && !isFinished(ctx.stepStatus)) ||
@@ -5034,6 +5059,20 @@ function menuWord(bot, ctx, now, measure) {
       const { cells, key } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
       return stockWord(bot, cells[workOrder(cells, key)[0]].kind, BATCH, ctx)
     }
+    // A peer may finish the entire shared castle during a long prep wait.
+    // Require every live placement and moat cut, never a retired-gap waiver.
+    if (st.phase === 'prep' && st.fleetProject && st.blueprintVersion === 200006 &&
+        !ctx.castleFlight && !ctx.castleCarry && !ctx.fleetCastleWalk &&
+        !(ctx.castleRecheckAt > now)) {
+      ctx.castleRecheckAt = now + 60000
+      const { cells } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
+      if (cells.every(c => !gauged(c) || done(bot, c))) {
+        ctx.castlePrep = null
+        ctx.castleWord = null
+        markComplete(bot, st, ctx)
+        console.log('castle prep caught up with completed Gothic project')
+      }
+    }
     // A blocked word prevents the executor from running. Request missing
     // interior columns during the live read, sharing one budget across rescans.
     const missing = missingColumn(bot, st, now)
@@ -5144,6 +5183,10 @@ function menuWord(bot, ctx, now, measure) {
           return stockWord(bot, 'stone', ctx.castleWord.left, ctx)
         }
       }
+    }
+    if (priority?.glazing) {
+      ctx.castleWord = { kind: 'pane', left: priority.glazing, glazing: st, repair: true }
+      return stockWord(bot, 'pane', priority.glazing, ctx)
     }
     if (priority?.roofLighting) {
       ctx.castleWord = { kind: 'torch', left: priority.roofLighting, lightingProject: st, repair: true }
@@ -8876,7 +8919,7 @@ function castle(bot, ctx, _target, _state, measure = readUntimed) {
   if (supplyTower(bot, ctx, now) || clearDeparture(bot, ctx, now)) return
   // The missing stripe used to monopolise the climb even when the
   // exterior worker was standing beside a full column of scaffolds.
-  if (startExterior(bot, ctx, st, now)) return
+  if (ctx.castleWord?.glazing !== st && startExterior(bot, ctx, st, now)) return
   if (st.phase === 'prep') {
     let list = measure('prep_targets', () => prepTargets(bot, ctx, st, now))
     const readChoice = () => measure('fleet_prep_choice', () => fleetPrepChoice(bot, ctx, st, list, now, measure))
@@ -9007,6 +9050,10 @@ function castle(bot, ctx, _target, _state, measure = readUntimed) {
   // in the dark site by day); none on hand, menuFact words torch-none.
   const priority = maintenanceChoice(bot, ctx, st, cells[r.idx], now)
   if (priority && priority !== cells[r.idx]) {
+    if (priority.glazing) {
+      if (!findItem(bot, 'pane', ctx)) return stepDone(ctx)
+      return work(bot, ctx, st, priority, now, 'glazing Gothic windows')
+    }
     if (priority.roofLighting) {
       if (!findItem(bot, 'torch', ctx)) return stepDone(ctx)
       return work(bot, ctx, st, priority, now, 'lighting the Gothic roof')
