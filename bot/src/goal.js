@@ -4262,7 +4262,7 @@ async function decide(bot, ctx, timing) {
   if (returning) {
     if (prev === 'foodRecovery') {
       const interruptedGoal = returning === 'hostiles' ? bot.pathfinder?.goal : null
-      require('./behaviours/food-recovery').invalidate(ctx, true, interruptedGoal)
+      require('./behaviours/food-recovery').invalidate(ctx, true, interruptedGoal, ctx.lastGoalKey, returning === 'hostiles')
     }
     if (ctx.chestSearch) ctx.chestSearch = null
     applyChoice(bot, ctx, facts, { step: 'gohome', source: 'survival', fsm: 'gohome' }, prev, finished, returning, text)

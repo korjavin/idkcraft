@@ -36,7 +36,7 @@ const HUNGRY_WANT = 8// bounded draw: a reserve, the rest stays for others
 // failAt TTL (markChestFailed) bounds the retries.
 const FOOD_CHEST_RADIUS = 256 // = explore MAX_RADIUS
 const HUNGRY_CHEST_RADIUS = 64
-const CHEST_DANGER_MS = 60000 // two interrupted walks within a minute, then try elsewhere for a minute
+const CHEST_DANGER_MS = 60000
 
 // Night is shelter time, except a starving body (health<LOW_HP_FOOD or food 0) eats first.
 const foodTime = (bot, facts) => facts.time === 'day' || facts.health < LOW_HP_FOOD || bot.food === 0
@@ -365,7 +365,7 @@ function available(bot, ctx, facts) {
 
 // safety = preempted by a fight/retreat/flee: not the source's fault, no strike
 // (prod 2026-11-20: every retreat tick struck a bread run, strikes=11, 15 min idle).
-function invalidate(ctx, safety = false, interruptedGoal = null, interruptedKey = ctx?.lastGoalKey) {
+function invalidate(ctx, safety = false, interruptedGoal = null, interruptedKey = ctx?.lastGoalKey, returningHome = false) {
   const r = ctx?.foodRecovery
   if (!r) return
   const key = safety && interruptedGoal && process.env.BOT_BODY === 'baritone' && activeChestKey(ctx, interruptedGoal)
@@ -374,7 +374,9 @@ function invalidate(ctx, safety = false, interruptedGoal = null, interruptedKey 
     const now = Date.now()
     const repeated = danger.get(key)?.until > now
     danger.delete(key)
-    danger.set(key, { repeated, until: now + CHEST_DANGER_MS })
+    // Gothic gate round trips take 63–67s. Remember the first interruption
+    // across the return walk, keeping the actual diversion at one minute.
+    danger.set(key, { repeated, until: now + (returningHome && !repeated ? 2 * CHEST_DANGER_MS : CHEST_DANGER_MS) })
     if (danger.size > CHEST_SIGHT_MAX + 1) danger.delete(danger.keys().next().value)
   }
   // A combat preemption resets the craft walk budget. Remember just the
