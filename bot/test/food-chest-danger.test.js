@@ -93,7 +93,7 @@ it('two hostile daytime returns divert the food walk without a stock strike', as
     }
     assert.equal((await ticker.tick()).decision.action, 'gohome')
     bot.entities = {}
-    advance(15000)
+    advance(i === 0 ? 66000 : 40000)
     stepDone(ctx)
   }
   assert.equal((await ticker.tick()).decision.action, 'foodRecovery')
