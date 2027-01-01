@@ -4163,6 +4163,13 @@ function moatChoice(bot, ctx, st, cell, now) {
       e.requeues = (e.requeues || 0) + 1
       console.log(`castle moat retry ${gap.lining}=${gap.x},${gap.y},${gap.z} round=${e.requeues}`)
     }
+    // A small breach used to get 90 seconds per hour, often entirely
+    // consumed by optional chores. Give just the lead another daylight pass.
+    if (visit.list.length && visit.list.length < BATCH && gothicGrounds(st) &&
+        bot.username && fleetCastle.roster()[0] === bot.username) {
+      visit.priority = true
+      visit.retry = Math.min(visit.retry, now + 300000)
+    }
     if (visit.list.length >= BATCH || (st.phase === 'body' && visit.list.length)) {
       visit.retry = now + 120000
       console.log(`castle moat lining gaps=${visit.list.length} floor=${visit.list.filter(c => c.lining === 'floor').length}`)
@@ -4178,7 +4185,7 @@ function moatChoice(bot, ctx, st, cell, now) {
     visit.trip ??= moatStock(bot, ctx, now)
     if (!visit.trip.at || now >= visit.trip.until) return null
   }
-  return { ...c, moatUntil: visit.until }
+  return { ...c, moatUntil: visit.until, scaffoldSweep: !!visit.priority }
 }
 
 function liningActive(bot, ctx, st, c, now) {
