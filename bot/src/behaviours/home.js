@@ -1785,17 +1785,30 @@ function fleetBedroom(bot, ctx, home, st, a, bed) {
     const inn = insidePos(home)
     const [dx, dz] = BED_DIRS[facingOf(home)]
     const lane = [1, -1, 2, -2][slot % 4]
-    const wait = inn.offset(dz * lane - dx * 2, 0, -dx * lane - dz * 2)
-    if (Math.floor(bp.x) === wait.x && Math.floor(bp.z) === wait.z) {
+    const { blockNameAt } = require('./bedfacts')
+    // A damaged hall may still have two clear air cells over a deep pit.
+    // Spread out sideways in the cathedral, keeping each member's own lane.
+    const offsets = ctx.castle?.blueprintVersion === 200006 ? [0, 2, 4] : [0]
+    let wait
+    for (const extra of offsets) {
+      const side = lane + Math.sign(lane) * extra
+      const p = inn.offset(dz * side - dx * 2, 0, -dx * side - dz * 2)
+      const feet = blockNameAt(bot, p)
+      if (!AIR_CELLS.has(feet) && !feet?.endsWith('_carpet')) continue
+      if (!AIR_CELLS.has(blockNameAt(bot, p.offset(0, 1, 0)))) continue
+      if (bot.blockAt(p.offset(0, -1, 0))?.boundingBox !== 'block') continue
+      wait = p
+      break
+    }
+    if (!wait) {
+      holdStill(bot, ctx)
+      return blocked
+    }
+    if (Math.floor(bp.x) === wait.x && Math.floor(bp.z) === wait.z && Math.abs(bp.y - wait.y) < 0.25) {
       if (blocked) holdStill(bot, ctx)
       return !!(bed || carried)
     }
-    const { blockNameAt } = require('./bedfacts')
-    if (!AIR_CELLS.has(blockNameAt(bot, wait)) || !AIR_CELLS.has(blockNameAt(bot, wait.offset(0, 1, 0)))) {
-      if (blocked) holdStill(bot, ctx)
-      return blocked
-    }
-    setGoal(bot, ctx, 'stay-hall', new goals.GoalBlock(wait.x, wait.y, wait.z))
+    setGoal(bot, ctx, `stay-hall-${wait.x},${wait.z}`, new goals.GoalBlock(wait.x, wait.y, wait.z))
     return true
   }
   const p = a.stage
