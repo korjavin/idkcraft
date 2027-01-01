@@ -642,6 +642,29 @@ describe('castle pane ladder (g0z.38)', () => {
   }
   const count = (items, name) => items.filter((i) => i.name === name).reduce((a, i) => a + i.count, 0)
 
+  for (const recover of [true, false]) it('lost furnace table retries the pane job, recovery=' + recover, async () => {
+    const { bot, ctx, items } = ladderBot({ items: [{ name: 'sand', count: 18 }, { name: 'coal', count: 3 }, { name: 'cobblestone', count: 12 }] })
+    let attempts = 0, crafts = 0
+    fetch.deps.driveFurnace = () => ++attempts === 1 ? 'failed:no-table' : null
+    fetch.deps.craftItem = (b, c, names, n, opts) => {
+      if (names[0] !== 'furnace') return { done: false }
+      assert.equal(opts.recoverTable, true)
+      if (++crafts === 1) return 'running'
+      if (recover) items.push({ name: 'furnace', count: 1 })
+      return { done: recover }
+    }
+    await run(bot, ctx, () => attempts > 1 || ctx.stepStatus)
+    assert.equal(crafts, 2)
+    if (recover) {
+      assert.equal(attempts, 2)
+      assert.equal(ctx.stepStatus, undefined)
+    } else {
+      assert.equal(ctx.stepStatus, 'failed:castlefetch-smelt-no-table')
+      assert.equal(castleMod.dryKinds(ctx).has('pane'), true)
+      assert.equal(castleMod.dryKinds(ctx, Date.now() + 301000).has('pane'), false)
+    }
+  })
+
   it('0 glass / 0 sand by day: a castle self sand order for 18; it holds while open; a refuse fails no-sand', async () => {
     const { bot, ctx, calls } = ladderBot()
     await run(bot, ctx, () => ctx.bring)

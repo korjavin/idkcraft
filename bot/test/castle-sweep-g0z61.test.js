@@ -644,3 +644,33 @@ it('a lagging Gothic helper verifies every cell, then glazes while peers still c
   bot.inventory.items = () => [{ name: 'glass_pane', count: 16 }]
   assert.equal(castle.menuFact(bot, ctx, now + 62000), 'pane-batch')
 })
+
+it('Gothic door repair bridges the sill over deep air before facade or glazing work', async t => {
+  const fleet = require('../src/fleet-castle')
+  t.mock.method(fleet, 'isCurrent', () => true)
+  const st = st3({ blueprintVersion: 200006, fleetProject: 23 })
+  const ctx = { castle: st, work: true, step: 'castle', stepStatus: 'running' }
+  const cells = painted(200006)
+  const door = blueprint.absPlan(SITE, 0, 200006).cells.find(c => c.kind === 'door')
+  const x = door.x, y = door.y - 1
+  const bot = worldBot(cells)
+  const apron = blueprint.rotatePlan([blueprint.blueprintOf(200006).ENTRANCE], 0, 200006)[0]
+  const sign = Math.sign(door.z - SITE.z - apron.dz)
+  const target = door.z + sign
+  cells.set(key(x, y, door.z), 'oak_planks')
+  for (let h = y; h >= y - 10; h--) cells.set(key(x, h, target), 'air')
+  bot.entity.position = new Vec3(x + 0.5, door.y, door.z - sign + 0.5)
+  bot.inventory.items = () => [{ name: 'cobblestone', count: 40 }]
+  bot.equip = async item => { bot.heldItem = item }
+  bot.placeBlock = async (ref, face) => {
+    const p = ref.position.plus(face)
+    cells.set(key(p.x, p.y, p.z), bot.heldItem.name)
+  }
+  assert.equal(castle.menuFact(bot, ctx), 'clear')
+  assert.ok(ctx.castleWord.entranceFloor)
+  castle(bot, ctx)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(cells.get(key(x, y, target)), 'cobblestone')
+  assert.equal(cells.get(key(x, y - 1, target)), 'air')
+  assert.equal(cells.get(key(x, y, door.z)), 'oak_planks')
+})
