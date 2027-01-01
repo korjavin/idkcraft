@@ -4871,7 +4871,16 @@ function liftEquipped(bot, st, now, cleanup = false) {
 }
 
 function exteriorReady(bot, ctx, st, now, cleanup = false) {
-  if (!liftEquipped(bot, st, now, cleanup) || !siteLoaded(bot, st) || !nearSite(bot, st) || !(Math.abs(bodyPos(bot)?.y - st.site.y) <= 1)) return false
+  if (!liftEquipped(bot, st, now, cleanup) || !siteLoaded(bot, st) || !nearSite(bot, st)) return false
+  const p = bodyPos(bot)
+  if (!p) return false
+  if (Math.abs(p.y - st.site.y) > 1) {
+    // A worker who dismantled a short lift can start the next one from the roof.
+    if (!cleanup || p.y < st.site.y + 26) return false
+    const floor = new Vec3(p.x, p.y, p.z).floored().offset(0, -1, 0)
+    if (blueprint.absPlan(st.site, st.rot, st.blueprintVersion).at.get(`${floor.x},${floor.y},${floor.z}`)?.kind !== 'planks' ||
+        !blueprint.matches('planks', nameAt(bot, floor))) return false
+  }
   if (cleanup || liftSupplier(bot)) return true
   const limit = Math.min(postLift.MAX_TOWER_LIFT, dirtOnHand(bot) - SHELTER_RESERVE)
   return litterTargets(bot, ctx, st, now, true).filter(c => c.sweepName && !aboveTowerFloor(st, c) &&

@@ -80,18 +80,31 @@ function startTower(bot, ctx, st, visit, list, hooks) {
   const at = inside && plan.absPlan(st.site, st.rot, st.blueprintVersion).at
   const groups = new Map()
   for (const c of list) {
-    if (!c.sweepName || c.y < st.site.y + 6 || c.y > st.site.y + limit + 4) continue
+    const aboveRoof = cleanup && c.facade && c.y >= st.site.y + 32
+    if (!c.sweepName || c.y < st.site.y + 6 || (!aboveRoof && c.y > st.site.y + limit + 4)) continue
     const radius = cleanup && c.facade ? 4 : 3
     for (let x = -radius; x <= radius; x++) for (let z = -radius; z <= radius; z++) {
       const wide = x * x + z * z === 16
       const adjacent = prep && c.prep === 'log' && Math.max(Math.abs(x), Math.abs(z)) === 1
       if ((!adjacent && Math.max(Math.abs(x), Math.abs(z)) < 2) || (!wide && x * x + z * z > 10)) continue
       let base = new Vec3(c.x + x, st.site.y, c.z + z)
+      // The pitched roof separates the upper tower face from the yard.
+      // Start on verified roof planks, leaving the roof itself untouched.
+      if (aboveRoof) {
+        for (let h = c.y - 1; h >= st.site.y + 25; h--) {
+          const q = new Vec3(base.x, h, base.z)
+          const b = bot.blockAt(q)
+          if (b?.name === 'air') continue
+          if (at.get(key(q))?.kind === 'planks' && plan.matches('planks', b?.name)) base = q.plus(up)
+          break
+        }
+      }
       // Follow shallow turf above yard level without excavating the slope.
-      if (cleanup && c.facade) {
+      if (cleanup && c.facade && base.y === st.site.y) {
         while (base.y < st.site.y + 3 && ['dirt', 'grass_block'].includes(bot.blockAt(base)?.name) && !at.has(key(base))) base = base.plus(up)
         if (base.y > st.site.y && bot.blockAt(base.minus(up))?.name !== 'grass_block') continue
       }
+      if (c.y > base.y + limit + (wide ? 3 : 4)) continue
       const id = wide ? 'wide:' + key(base) : key(base)
       if (!groups.has(id)) groups.set(id, { base, cells: [], adjacent, wide })
       groups.get(id).cells.push(c)
@@ -112,8 +125,11 @@ function startTower(bot, ctx, st, visit, list, hooks) {
     if (recent?.length && recent.some(f => f.base.distanceTo(base) <= 2 * Math.sqrt(10))) continue
     // Inside a live build use only unplanned, dry columns. In particular
     // don't build on a moat that still needs excavating.
-    if (inside ? !plan.inFootprint(st, base) || at.has(key(base.minus(up))) : plan.inFootprint(st, base)) continue
-    if (!['grass_block', 'dirt', 'cobblestone', 'stone'].includes(bot.blockAt(base.minus(up))?.name)) continue
+    const floor = base.minus(up)
+    const roof = cleanup && floor.y >= st.site.y + 25 && at.get(key(floor))?.kind === 'planks' &&
+      plan.matches('planks', bot.blockAt(floor)?.name)
+    if (inside ? !plan.inFootprint(st, base) || (!roof && at.has(key(floor))) : plan.inFootprint(st, base)) continue
+    if (!roof && !['grass_block', 'dirt', 'cobblestone', 'stone'].includes(bot.blockAt(floor)?.name)) continue
     if (plan.anyCastle(ctx, (other, own) => !own && plan.apronOf(other, base))) continue
     // When stairs block the closer shafts, aim from four blocks out.
     // Rise one extra step to keep the near face within guarded reach.

@@ -557,3 +557,38 @@ for (const offset of [0, 0.2]) test('prep reaches suspended birch from diagonal 
   assert.equal(blocks.get('159,70,72'), 'birch_leaves')
   assert.equal([...blocks.values()].includes('dirt'), false)
 })
+
+for (const [x, z, y, fx, fz, fy] of [[168, 23, 106, 165, 23, 91], [198, 43, 104, 196, 41, 96]]) {
+  test('Gothic facade lift uses the planned roof at ' + fx + ',' + fz + ' and removes every support', async t => {
+    const { bot, st, ctx, blocks } = fixture(t)
+    blocks.clear()
+    Object.assign(st, { site: { x: 143, y: 64, z: -13 }, blueprintVersion: 200006, rot: 1, fleetProject: 23 })
+    const floor = [fx, fy, fz].join(',')
+    const target = [x, y, z].join(',')
+    const jobs = [], visit = {}
+    blocks.set(target, 'cobblestone')
+    const start = () => require('../src/behaviours/castle-post-lift').startTower(bot, ctx, st, visit,
+      [{ x, y, z, facade: true, sweepName: 'cobblestone' }], {
+        cleanup: true, current: () => true,
+        post: (p, name) => bot.blockAt(p).name === name,
+        dirt: () => bot.inventory.items()[0].count - 8,
+        flight: (kind, run) => jobs.push(run(() => true)), progress() {},
+      })
+    bot.inventory.items()[0].count = 18
+    blocks.set(floor, 'chest')
+    assert.equal(start(), false)
+    blocks.set(floor, 'oak_planks')
+    assert.equal(start(), true)
+    const goal = bot.pathfinder.goal
+    assert.deepEqual([goal.x, goal.y, goal.z], [fx, fy + 1, fz])
+    bot.entity.position = new Vec3(goal.x + 0.5, goal.y, goal.z + 0.5)
+    for (let i = 0; i < 50 && visit.lift; i++) {
+      visit.lift()
+      await Promise.all(jobs.splice(0))
+    }
+    assert.equal(blocks.get(target), 'air')
+    assert.equal(blocks.get(floor), 'oak_planks')
+    assert.equal(bot.entity.position.y, fy + 1)
+    assert.equal([...blocks.values()].includes('dirt'), false)
+  })
+}
