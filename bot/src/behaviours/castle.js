@@ -4562,7 +4562,8 @@ function dryKinds(ctx, now = Date.now()) {
   if (v instanceof Set) return v
   return new Set(typeof v === 'string' && v ? [v] : [])
 }
-function noteDry(ctx, kind, ttlMs = 0) {
+// Pane failures also arrive through the cobble and dead-restart paths.
+function noteDry(ctx, kind, ttlMs = kind === 'pane' ? CASTLEFETCH_RETRY_MS : 0) {
   if (!ctx || typeof kind !== 'string' || !kind) return
   const s = dryKinds(ctx)
   s.add(kind)

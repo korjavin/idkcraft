@@ -831,8 +831,14 @@ describe('castle pane ladder (g0z.38)', () => {
       }
       return null
     }
-    fetch.deps.craftItem = (b, c, names, n) => { calls.crafts.push([names, n]); return items.some((i) => i.name === 'glass') ? 'running' : { done: false } }
+    let recovery
+    fetch.deps.craftItem = (b, c, names, n, opts) => {
+      recovery = opts?.recoverTable
+      calls.crafts.push([names, n])
+      return items.some((i) => i.name === 'glass') ? 'running' : { done: false }
+    }
     await run(bot, ctx, () => items.some((i) => i.name === 'glass') && calls.crafts.length > 1)
+    assert.equal(recovery, true)
     assert.equal(calls.furnace.length, 2, 'the settled run is consumed, never re-driven')
     assert.equal(ctx.furnace.result, null)
     assert.equal(ctx.stepStatus, undefined)

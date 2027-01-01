@@ -1617,7 +1617,7 @@ function craftTick(bot, ctx, f, d) {
   // ponytail: craftany may still pick the coal recipe when both are held — a reserve leak of one coal per 4 torches.
   if (d.kind === 'torch' && require('./light').spendableFuel(countItems(bot, (n) => n === 'coal'), countItems(bot, (n) => n === 'charcoal')) <= 0) return false
   let r = null
-  try { r = deps.craftItem(bot, ctx, names, CRAFT_COUNT[d.kind] || 1) } catch (_) { r = { done: false } }
+  try { r = deps.craftItem(bot, ctx, names, CRAFT_COUNT[d.kind] || 1, { recoverTable: d.kind === 'pane' }) } catch (_) { r = { done: false } }
   if (r === 'running') {
     const work = ctx.castleWord?.packCraft
     if (!f.prepCraft && work?.cell.kind === d.kind && isFence(ctx.craftany?.plan?.target || '')) {
@@ -1665,7 +1665,7 @@ function packFunds(bot, ctx, d) {
   if (d.kind === 'stairs') return craftNames(bot, 'stairs').length > 0 && stairsTableFunded(bot, ctx)
   const names = craftNames(bot, d.kind)
   if (names.length === 0) return false
-  try { return !!require('./craftany').planCraft(bot, ctx, names, CRAFT_COUNT[d.kind] || 1).ok } catch (_) { return false }
+  try { return !!require('./craftany').planCraft(bot, ctx, names, CRAFT_COUNT[d.kind] || 1, { recoverTable: d.kind === 'pane' }).ok } catch (_) { return false }
 }
 
 // A single recipe needs four matching boards, two sticks and possibly a table.
@@ -1808,7 +1808,7 @@ function fuelTick(bot, ctx, f, target, state, n, dry) {
 // tick. ponytail: no reopen counter — the 5-min failed-leg hold is the retry.
 function paneTick(bot, ctx, f, d, target, state) {
   if (ctx.bring) return // the ticker runs the sand order (ours or foreign)
-  const dry = (why) => { castleMod.noteDry(ctx, 'pane', require('../budget').CASTLEFETCH_RETRY_MS); finish(bot, ctx, `failed:castlefetch-${why}`) }
+  const dry = (why) => { castleMod.noteDry(ctx, 'pane'); finish(bot, ctx, `failed:castlefetch-${why}`) }
   // A preempted smelt (dusk, another step) resumes on the next leg instead
   // of reordering sand that sits in the furnace (revmux 01).
   const fr = ctx.furnace
