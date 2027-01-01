@@ -1252,6 +1252,7 @@ function liningLoad(ctx, kind, at) {
 }
 
 function pickChest(bot, ctx, f, kind) {
+  const glazing = kind === 'pane' && !!ctx.castleWord?.glazing
   const skipUnverified = kind === 'stone' && stoneChestsBarren(ctx)
   const checkRemembered = process.env.BOT_BODY === 'baritone' && !f.prepSupply
   const stoneFirst = checkRemembered && kind === 'stone'
@@ -1344,6 +1345,13 @@ function pickChest(bot, ctx, f, kind) {
     if (checkRemembered && (c.mem || stoneAt != null) && chestGoneAt(bot, c.at)) continue
     if (checkRemembered && supply.lidBlocked(bot, c.at)) continue
     const dist = bp ? supply.distance(bp, c.at) : 0
+    // During glazing a tour of unknown banks can consume the whole day.
+    // Prefer known stock, allow one local check, then use the sand ladder.
+    if (glazing && !stocked && (observed || tried.size || dist > 5)) continue
+    if (glazing && stocked && dist <= FAR_CHEST_RADIUS) {
+      if (!deposit || dist < deposit.dist) deposit = { ...c, k, dist, stockedAt: observed?.ts ?? c.stockedAt, far: dist > nearRadius }
+      continue
+    }
     if (stoneAt != null && dist <= FAR_CHEST_RADIUS) {
       if (!deposit || dist < deposit.dist) deposit = { ...c, k, dist, stockedAt: stoneAt, far: dist > nearRadius }
       continue
