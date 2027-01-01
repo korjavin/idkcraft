@@ -1601,7 +1601,8 @@ async function drawChest(bot, ctx, d, at, need) {
     }
   }
   // owner 2026-11-13 haul: a v2 castle trip also fills stone and planks to the keep from any chest it opens
-  if (seen && process.env.BOT_BODY === 'baritone') {
+  // Glazing needs spare slots for sand, glass and panes (fklm).
+  if (seen && d.kind !== 'pane' && process.env.BOT_BODY === 'baritone') {
     for (const k of ['stone', 'planks']) {
       if (k === d.kind || blueprint.LIGHTHOUSE_MATERIALS[d.kind]) continue
       const want = bankCap(bot, k)
