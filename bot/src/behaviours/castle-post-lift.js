@@ -110,7 +110,10 @@ function startTower(bot, ctx, st, visit, list, hooks) {
       groups.get(id).cells.push(c)
     }
   }
-  const recent = cleanup && cleanupWalkFailures.get(st)?.filter(f => f.until > Date.now())
+  // Ground crews repeatedly timed out walking to roof planks. Keep the
+  // longer cooldown only while still below the roof.
+  const recent = cleanup && cleanupWalkFailures.get(st)?.filter(f =>
+    f.until > Date.now() || (f.roofUntil > Date.now() && bot.entity.position.y < st.site.y + 25))
   const failures = prep ? prepJumpFailures.get(st) : undefined
   // Split crews naturally by approach distance instead of sending every
   // worker to the same largest cluster across the castle.
@@ -259,8 +262,9 @@ function start(bot, ctx, st, visit, c, hooks, tower) {
     if (walk && bot.pathfinder.goal === walk) bot.pathfinder.setGoal(null)
     if (why === 'walk-timeout' && tower && hooks.cleanup) {
       const now = Date.now()
-      const recent = (cleanupWalkFailures.get(st) || []).filter(f => f.until > now)
-      cleanupWalkFailures.set(st, [...recent, { base, until: now + 120000 }])
+      const recent = (cleanupWalkFailures.get(st) || []).filter(f => f.until > now || f.roofUntil > now)
+      const roofUntil = base.y > st.site.y + 25 ? now + 600000 : 0
+      cleanupWalkFailures.set(st, [...recent, { base, until: now + 120000, roofUntil }])
     }
     visit.lift = visit.cancelLift = null
     console.log(`castle post lift end=${why} remaining=${owned.length} base=${key(base)}`)

@@ -581,7 +581,19 @@ for (const [x, z, y, fx, fz, fy] of [[168, 23, 106, 165, 23, 91], [198, 43, 104,
     assert.equal(start(), true)
     const goal = bot.pathfinder.goal
     assert.deepEqual([goal.x, goal.y, goal.z], [fx, fy + 1, fz])
+    let now = Date.now()
+    t.mock.method(Date, 'now', () => now)
+    bot.pathfinder.setGoal(null)
+    now += 31000
+    visit.lift()
+    assert.equal(visit.lift, null)
+    now += 120001
+    for (const k of Object.keys(visit)) delete visit[k]
+    assert.equal(start(), false, 'avoid repeating the failed roof approach from below')
     bot.entity.position = new Vec3(goal.x + 0.5, goal.y, goal.z + 0.5)
+    bot.entity.position.x += 2
+    assert.equal(start(), true, 'resume when already on the roof')
+    bot.entity.position.x -= 2
     for (let i = 0; i < 50 && visit.lift; i++) {
       visit.lift()
       await Promise.all(jobs.splice(0))
