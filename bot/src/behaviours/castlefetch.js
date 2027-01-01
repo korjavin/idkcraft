@@ -1808,7 +1808,7 @@ function fuelTick(bot, ctx, f, target, state, n, dry) {
 // tick. ponytail: no reopen counter — the 5-min failed-leg hold is the retry.
 function paneTick(bot, ctx, f, d, target, state) {
   if (ctx.bring) return // the ticker runs the sand order (ours or foreign)
-  const dry = (why) => { castleMod.noteDry(ctx, 'pane'); finish(bot, ctx, `failed:castlefetch-${why}`) }
+  const dry = (why) => { castleMod.noteDry(ctx, 'pane', require('../budget').CASTLEFETCH_RETRY_MS); finish(bot, ctx, `failed:castlefetch-${why}`) }
   // A preempted smelt (dusk, another step) resumes on the next leg instead
   // of reordering sand that sits in the furnace (revmux 01).
   const fr = ctx.furnace
@@ -1876,6 +1876,17 @@ function cobbleTick(bot, ctx, f, target, state, dry, want = 8, kind = 'pane') {
 // passes, counted); pane never sets it, so sand is the default.
 function smeltTick(bot, ctx, f, dry) {
   ctx.castle.status = `fetching ${f.kind} (smelting)`
+  // A reclaimed table can disappear before the furnace is crafted.
+  // Use craftany's normal table recovery, then resume the same sand job.
+  if (f.paneFurnace) {
+    if (!countItems(bot, name => name === 'furnace')) {
+      let result
+      try { result = deps.craftItem(bot, ctx, ['furnace'], 1, { recoverTable: true }) } catch (_) { result = null }
+      if (result === 'running') return
+      if (!result?.done) return dry('smelt-no-table')
+    }
+    f.paneFurnace = false
+  }
   const job = f.smeltJob || SAND_JOB
   let out = null
   const fr = ctx.furnace
@@ -1894,6 +1905,11 @@ function smeltTick(bot, ctx, f, dry) {
   if (out === 'failed:no-cobble' && !f.cobble) { // g0z.39: dig the furnace's 8 cobble, then smelt again
     f.cobble = true
     try { console.log(`castlefetch ${f.kind}: no cobble for the furnace, digging 8`) } catch (_) { /* log best-effort */ }
+    return
+  }
+  if (out === 'failed:no-table' && f.kind === 'pane' && !f.paneTableTried) {
+    f.paneTableTried = f.paneFurnace = f.smelting = true
+    console.log('castlefetch pane: recovering workbench for furnace')
     return
   }
   dry(`smelt-${String(out).replace(/^failed:/, '')}`)

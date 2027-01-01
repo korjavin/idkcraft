@@ -4270,7 +4270,40 @@ function glazingChoice(bot, ctx, st, now) {
   return best && { ...best, glazing: Math.min(16, panes.length) }
 }
 
+// Bridge the walking surface inward from the sill before distant cleanup.
+// Keep helpers on the flanks while the lead opens the central path.
+function entranceFloor(bot, ctx, st, now) {
+  if (!gothicGrounds(st) || !fillItem(bot, ctx) || !tidyMs() ||
+      (ctx.step === 'castlefetch' && !isFinished(ctx.stepStatus))) return null
+  const sill = sillOf(st), apron = entrance(st)
+  const dx = Math.sign(sill.x - apron.x), dz = Math.sign(sill.z - apron.z)
+  const { at } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
+  const { d } = blueprint.siteDimensions(st.rot, st.blueprintVersion)
+  const y = sill.y
+  const edges = []
+  let center = null
+  for (let depth = 1; depth <= 10; depth++) {
+    for (let side = -4; side <= 4; side++) {
+      const x = sill.x + dx * depth - dz * side, z = sill.z + dz * depth + dx * side
+      if (!AIR.has(blockAtXYZ(bot, x, y, z)?.name) || at.has(`${x},${y},${z}`) ||
+          !AIR.has(blockAtXYZ(bot, x, y + 1, z)?.name)) continue
+      const idx = fillIdx(st, d, x - st.site.x, z - st.site.z, 1)
+      const c = { x, y, z, idx, kind: 'stone', prep: 'fill', entranceFloor: true, scaffoldSweep: true }
+      if (!liningOpen(bot, c) || placementDeferred(bot, c) || !build.findRef(bot, c)) continue
+      const b = st.blocked?.[bkey(st, idx)]
+      if (b?.retired || b?.until > now) continue
+      if (!side) {
+        if (fleetCastle.memberIndex(bot) === 0) return c
+        center ??= c
+      } else edges.push(c)
+    }
+  }
+  return nextFill(st, edges, now, bot, ctx) || center
+}
+
 function maintenanceChoice(bot, ctx, st, cell, now) {
+  const floor = entranceFloor(bot, ctx, st, now)
+  if (floor) return floor
   const lighting = roofLighting(bot, ctx, st, now)
   if (lighting) return lighting
   if (!cell || cell.kind === 'torch') {
@@ -5216,7 +5249,7 @@ function menuWord(bot, ctx, now, measure) {
       return sw.endsWith('-some') && !fetching ? 'clear' : sw
     }
     if (priority && priority !== r.cell) {
-      ctx.castleWord = priority.scaffoldSweep ? { word: 'clear', scaffoldSweep: true } : { word: 'clear' }
+      ctx.castleWord = priority.scaffoldSweep ? { word: 'clear', scaffoldSweep: true, ...(priority.entranceFloor && { entranceFloor: true }) } : { word: 'clear' }
       return 'clear'
     }
     // Dark cells (lighting): held torches word torch-batch so the castle
@@ -8932,10 +8965,10 @@ function castle(bot, ctx, _target, _state, measure = readUntimed) {
   if (st.announce) arrive(bot, st)
   if (ctx.castlePickup && pickup(bot, ctx)) return
   if (ctx.castleCarry && stow(bot, ctx, st, now)) return
-  if (supplyTower(bot, ctx, now) || clearDeparture(bot, ctx, now)) return
+  if (!ctx.castleWord?.entranceFloor && (supplyTower(bot, ctx, now) || clearDeparture(bot, ctx, now))) return
   // The missing stripe used to monopolise the climb even when the
   // exterior worker was standing beside a full column of scaffolds.
-  if (ctx.castleWord?.glazing !== st && startExterior(bot, ctx, st, now)) return
+  if (!ctx.castleWord?.entranceFloor && ctx.castleWord?.glazing !== st && startExterior(bot, ctx, st, now)) return
   if (st.phase === 'prep') {
     let list = measure('prep_targets', () => prepTargets(bot, ctx, st, now))
     const readChoice = () => measure('fleet_prep_choice', () => fleetPrepChoice(bot, ctx, st, list, now, measure))
