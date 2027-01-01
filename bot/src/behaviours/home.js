@@ -791,6 +791,20 @@ function gohomeTick(bot, ctx, target, state) {
     // sprint gate.
     try { body.claimBody(bot, ctx, (ctx.body && ctx.body.owner) || 'work', { walk: true }) } catch (_) { /* lease best-effort */ }
     try { ctx.shelterLeg = out } catch (_) { /* lease stash best-effort */ }
+    // A long door or detour goal can pin Baritone against the outer fence.
+    // Use the repair crew's checked crossing before planning the indoor leg.
+    if (home.kind === 'castle' && home.castle?.blueprintVersion === require('../castle-gothic').VERSION &&
+        process.env.BOT_BODY === 'baritone' && ctx.step === 'gohome' && bot.entity.onGround &&
+        !bot.entity.isInWater && !(mark?.until > Date.now()) && (st.gateTicks || 0) < 30) {
+      const to = require('./castle').repairEntry(bot, ctx, home.castle, botPos(bot), out, Date.now())?.to
+      if (to) {
+        st.gateTicks = (st.gateTicks || 0) + 1
+        st.via = undefined // replan any danger detour from the new side
+        ctx.shelterLeg = to
+        setGoal(bot, ctx, `gohome-gate-${to.x},${to.z}`, new goals.GoalBlock(to.x, to.y, to.z))
+        return
+      }
+    }
     // rw4.12: a live mark on the leg diverts via a waypoint first; a dead
     // detour leg falls back to direct once (never noPath instead of home).
     if (st.via === undefined) {

@@ -535,3 +535,30 @@ for (const phase of ['prep', 'body']) test(phase + ' fleet ignores only confirme
   buried.position = bot.entity.position.offset(1, 0, 1)
   assert.equal(target(), buried)
 })
+
+test('Gothic return backs off the north fence and crosses at the loaded gate', t => {
+  const { bot, ctx } = fixture(t)
+  ctx.step = 'gohome'
+  ctx.castle = { phase: 'complete', fleetProject: 1, site: { x: 143, y: 64, z: -13 }, rot: 1, blueprintVersion: 200006 }
+  ctx.home = require('../src/residence').castleHome(ctx.castle)
+  bot.time.timeOfDay = 15000
+  const read = bot.blockAt
+  bot.blockAt = p => {
+    const b = read(p)
+    if (p.y === 63) b.shapes = [[0, 0, 0, 1, 1, 1]]
+    if (p.y === 64 && p.z === -7) b.name = p.x === 173 ? 'birch_fence_gate' : 'birch_fence'
+    return b
+  }
+  function walk(x, z) {
+    bot.entity.position = new Vec3(x, 64, z)
+    home.gohome(bot, ctx)
+    const g = bot.pathfinder.goal
+    return [g.x, g.z]
+  }
+  assert.deepEqual(walk(200.5, -6.9), [200, -8])
+  ctx.gohome.via = new Vec3(211, 64, -9)
+  ctx.gohome.viaDone = false
+  assert.deepEqual(walk(200.5, -7.5), [173, -8])
+  assert.deepEqual(walk(173.5, -7.5), [173, -6])
+  assert.deepEqual(walk(173.5, -5.5), [208, 32])
+})
