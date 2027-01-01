@@ -1077,3 +1077,28 @@ it('Gothic sweep sees a scaffold two below the roof lip beside an isolated stack
   const { x, y, z } = bot.pathfinder.goal
   assert.deepEqual([x, y, z], [167, 108, 22])
 })
+
+it('only the lead prioritizes a small completed Gothic moat breach and revisits it after five minutes', t => {
+  const prior = process.env.BOT_BODY
+  process.env.BOT_BODY = 'baritone'
+  t.after(() => { if (prior === undefined) delete process.env.BOT_BODY; else process.env.BOT_BODY = prior })
+  t.mock.method(require('../src/fleet-castle'), 'roster', () => ['Lead', 'Helper'])
+  const now = Date.now()
+  for (const username of ['Lead', 'Helper']) {
+    const st = own({ blueprintVersion: 200006, fleetProject: 23 })
+    const dig = blueprint.absPlan(SITE, 0, st.blueprintVersion).cells.filter(c => c.kind === 'dig')
+    const cells = new Map(dig.map(c => [key(c.x, c.y, c.z), 'air']))
+    const floor = dig.find(c => c.y === SITE.y - 6)
+    cells.set(key(floor.x, floor.y - 1, floor.z), 'air')
+    const bot = worldBot(cells, new Vec3(SITE.x + 40, SITE.y, SITE.z + 40))
+    bot.time = { timeOfDay: 500 }
+    bot.username = username
+    const ctx = { castle: st, work: true, step: 'castle' }
+    const choose = ms => castle.moatChoice(bot, ctx, st, null, now + ms)
+    assert.equal(choose(0)?.scaffoldSweep, username === 'Lead')
+    assert.equal(choose(120000), null)
+    assert.equal(!!choose(300001), username === 'Lead')
+    cells.set(key(floor.x, floor.y - 1, floor.z), 'stone')
+    assert.equal(choose(300002), null)
+  }
+})
