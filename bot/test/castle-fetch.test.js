@@ -192,21 +192,22 @@ describe('castlefetch sources (g0z.4)', () => {
     castleMod.menuFact = realFact
   })
 
-  it('banks after a full-pack torch draw instead of touring more chests', async t => {
+  for (const kind of ['torch', 'pane']) it(`banks after a full-pack ${kind} draw instead of touring more chests`, async t => {
     const old = process.env.BOT_BODY
     process.env.BOT_BODY = 'baritone'
     t.after(() => { if (old === undefined) delete process.env.BOT_BODY; else process.env.BOT_BODY = old })
     const stockpile = require('../src/behaviours/stockpile')
     const draw = t.mock.method(stockpile, 'withdrawAnyFromChest', async () => ({ got: 0, why: 'pack-full' }))
-    castleMod.menuFact = (bot, ctx) => { ctx.castleWord = { kind: 'torch', left: 1 }; return 'torch-none' }
+    castleMod.menuFact = (bot, ctx) => { ctx.castleWord = { kind, left: 1 }; return `${kind}-none` }
     const set = new Map([[`${SITE.x},${SITE.y},${SITE.z}`, 'chest']])
     const bot = makeBot({ items: TOOLS(), set, at: pos(SITE.x + 1.5, 64, SITE.z - 0.5) })
+    bot.registry.itemsByName.glass_pane = {}
     const ctx = { castle: castleState(), work: true, step: 'castlefetch', stepStatus: 'running' }
     fetch(bot, ctx)
     await settle()
     fetch(bot, ctx)
     assert.equal(draw.mock.callCount(), 1)
-    assert.ok(stockpile.acquireCapacity(ctx, 'torch')?.chest)
+    assert.ok(stockpile.acquireCapacity(ctx, kind)?.chest)
   })
 
   it('missing stone: withdraws cobble from the castle chest (explicit position, home chest untouched)', async () => {
