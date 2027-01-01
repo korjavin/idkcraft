@@ -891,3 +891,18 @@ describe('castle pane ladder (g0z.38)', () => {
     assert.equal(ctx.bring, undefined)
   })
 })
+
+it('glazing checks known glass before a local unknown bank and falls through instead of touring distant banks', () => {
+  const bot = castleBot({ items: [] })
+  const castle = completeState()
+  castle.siteChest = new Vec3(116, 64, 213)
+  const ctx = { castle, castleWord: { glazing: castle }, home: { chest: new Vec3(128, 64, 213) },
+    castleChestState: { '128,64,213': { ts: Date.now(), counts: { glass: 6 } } } }
+  const f = {}
+  assert.equal(fetch.pickChest(bot, ctx, f, 'pane').k, '128,64,213')
+  assert.equal(fetch.pickChest(bot, ctx, f, 'pane'), null)
+  ctx.castleChestState = {}
+  const fresh = {}
+  assert.ok(fetch.pickChest(bot, ctx, fresh, 'pane').dist <= 5)
+  assert.equal(fetch.pickChest(bot, ctx, fresh, 'pane'), null)
+})
