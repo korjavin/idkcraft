@@ -428,3 +428,18 @@ it('reroutes a night wait when the Gothic hall floor collapses', () => {
   assert.notDeepEqual(xyz(next), xyz(first))
   assert.equal(world.blockAt(new Vec3(next.x, next.y - 1, next.z)).boundingBox, 'block')
 })
+
+it('releases the crew for repairs before walking across a collapsed entrance at dawn', () => {
+  const st = { site: { ...SITE }, rot: 1, blueprintVersion: 200006, phase: 'complete' }
+  const world = castleWorld(st)
+  const home = { ...residence.castleHome(st), memberIndex: 1 }
+  const inn = residence.CASTLE.entrance(home).inside
+  const bot = mockBot(world, inn.offset(-8.5, 0, 0.5), [])
+  const ctx = { home, castle: st, stay: { phase: 'hold' } }
+  bot.time.timeOfDay = 1000
+  world.cells.set(k3(inn.x, inn.y - 1, inn.z), 'air')
+  homeMod.stay(bot, ctx)
+  assert.equal(ctx.stepStatus, 'done')
+  assert.equal(ctx.inShelter, false)
+  assert.equal(bot.calls.goals.length, 0)
+})

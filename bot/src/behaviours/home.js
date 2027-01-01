@@ -2019,6 +2019,17 @@ function stay(bot, ctx, target, state) {
     }
     return
   }
+  // The dawn walk is sticky. Release the crew to repair a missing
+  // landing before the straight-line exit walks everyone into the pit.
+  if (home.kind === 'castle' && ctx.castle?.blueprintVersion === 200006 &&
+      st.phase !== 'close' && AIR_CELLS.has(require('./bedfacts').blockNameAt(bot, inn.offset(0, -1, 0)))) {
+    holdStill(bot, ctx)
+    ctx.inShelter = false
+    st.phase = 'done'
+    stepDone(ctx)
+    console.log('stay: skipping dawn exit over broken castle floor')
+    return
+  }
   if (st.phase === 'hold' && fleetRoom(home) && botPos(bot)?.y > inn.y + 1) {
     st.downWait ??= home.memberIndex * 4
     if (st.downWait-- > 0) { holdStill(bot, ctx); return }
