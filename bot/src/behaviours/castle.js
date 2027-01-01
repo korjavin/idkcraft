@@ -9388,3 +9388,4 @@ module.exports.liftEligible = liftEligible
 module.exports.startPrepLift = startPrepLift
 
 module.exports.prepVerge = prepVerge
+module.exports.repairEntry = repairEntry
