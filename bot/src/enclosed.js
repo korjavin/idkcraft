@@ -846,8 +846,17 @@ function runUp(bot, ctx, ep, feet, walk, finish, fail) {
   ctx.recovery = ep.rec
   const r = module.exports.pillar(bot, ctx)
   // A missed jump otherwise costs a full enclosure cooldown on a protected wall.
-  if (r === 'failed:place-error' && !ep.retriedPlacement && ctx.step === 'castle' &&
-      ctx.castle?.fleetProject && ctx.castle.phase === 'prep' && ctx.castle.blueprintVersion === 200006) {
+  const trench = ctx.castle?.phase === 'complete' && u.c === 0 && u.h === feet.y + 2 &&
+    at(bot, u.x, u.h - 1, u.z)?.name === 'grass_block' && air(at(bot, u.x, feet.y, u.z))
+  if (trench && r === 'failed:place-error') {
+    const err = ep.rec.st?.placeErr || ''
+    const kind = /protect|guard|refus/i.test(err) ? 'guard' : /timeout|timed.out/i.test(err) ? 'timeout' :
+      /equip|held|hand/i.test(err) ? 'equip' : /intersect|collision/i.test(err) ? 'collision' : 'other'
+    log(`enclosed trench placement failure=${kind}`)
+    if (kind === 'guard') return drop('place-error')
+  }
+  if (r === 'failed:place-error' && !ep.retriedPlacement && (ctx.step === 'castle' || (trench && ctx.step === 'rest')) &&
+      ctx.castle?.fleetProject && (ctx.castle.phase === 'prep' || trench) && ctx.castle.blueprintVersion === 200006) {
     ep.retriedPlacement = true
     ep.rec.st = null
     log('enclosed escape up retry=place-error')

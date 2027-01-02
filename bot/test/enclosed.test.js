@@ -1122,7 +1122,8 @@ describe('Gothic scaffold descent (8oof)', () => {
   })
 })
 
-for (const roof of [false, true]) it('Gothic trench climb onto a hollow grass rim, roof=' + roof, t => {
+for (const mode of ['clear', 'roof', 'miss', 'persistent', 'protected', 'guard', 'rest']) it('Gothic trench climb onto a hollow grass rim ' + mode, t => {
+  const roof = mode === 'roof'
   const { bot, ctx, blocks } = world()
   Object.assign(ctx.castle, { fleetProject: true, phase: 'complete', blueprintVersion: 200006 })
   blocks.clear()
@@ -1131,13 +1132,27 @@ for (const roof of [false, true]) it('Gothic trench climb onto a hollow grass ri
   if (roof) blocks.set('3,66,8', 'dirt')
   const dig = t.mock.method(bot, 'dig')
   bot.inventory = { items: () => [{ name: 'dirt', count: 33 }] }
+  ctx.step = mode === 'rest' ? 'rest' : 'castle'
+  let calls = 0
   t.mock.method(enclosed, 'pillar', () => {
+    calls++
+    if (mode === 'protected') return 'failed:place-protected'
+    if (mode === 'persistent' || mode === 'guard' || (['miss', 'rest'].includes(mode) && calls === 1)) {
+      ctx.recovery.st = { placeError: true, placeErr: mode === 'guard' ? 'guard refused' : 'timeout' }
+      return 'failed:place-error'
+    }
+    if (mode === 'miss' && calls === 2) assert.equal(ctx.recovery.st, null)
     bot.entity.position.y++
     return 'done'
   })
-  for (let i = 0; i < 6; i++) {
+  for (let i = 0; i < 7; i++) {
     if (i < 3) bot.pathfinder.setGoal({ x: i * 10, y: 64, z: 50 })
     enclosed.tick(bot, ctx, 1000 + i)
+  }
+  if (['persistent', 'protected', 'guard'].includes(mode)) {
+    assert.equal(calls, mode === 'persistent' ? 2 : 1)
+    assert.equal(dig.mock.callCount(), 0)
+    return
   }
   if (roof) {
     assert.equal(dig.mock.callCount(), 0)
