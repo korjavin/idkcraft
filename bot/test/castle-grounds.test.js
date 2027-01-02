@@ -361,3 +361,19 @@ test('retired Gothic tower pane uses a clear stair landing when no deck is in re
   const g = ctx.castleGoal
   assert.deepEqual([g.x, g.y, g.z], [165, 97, 54])
 })
+
+test('unreachable Gothic pane alternates to a lower clear gallery within reach', () => {
+  for (const [tries, obstructed, expected] of [[0, false, 92], [1, false, 90], [1, true, 92], [2, false, 92]]) {
+    const { ctx, bot, blocks } = setup('B')
+    const st = Object.assign(ctx.castle, { site: { x: 143, y: 64, z: -13 }, rot: 1, fleetProject: 23, blueprintVersion: 200006, blocked: {} })
+    const c = require('../src/castle').decorPlan(st.site, 1, 200006).cells.find(p => p.kind === 'pane' && p.x === 202 && p.y === 92 && p.z === 48)
+    st.blocked['200006:' + c.idx] = { tries, why: 'unreachable' }
+    bot.entity.position = new Vec3(201.3, 80, 43.3)
+    blocks.set(String(new Vec3(201, 91, 43)), 'oak_planks')
+    blocks.set(String(new Vec3(200, 89, 43)), 'oak_planks')
+    blocks.set(String(new Vec3(199, 88, 43)), 'oak_planks') // beyond reach
+    if (obstructed) blocks.set(String(new Vec3(200, 91, 43)), 'stone')
+    castle.placeCell(bot, ctx, st, { ...c, glazing: 16 }, {}, Date.now())
+    assert.equal(ctx.castleGoal.y, expected)
+  }
+})
