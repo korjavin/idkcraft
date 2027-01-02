@@ -275,6 +275,7 @@ function installWindows(bot) {
     win.fuelItem = function () { return this.slots[1] }
     win.outputItem = function () { return this.slots[2] }
     const take = async (item) => {
+      if (bot.currentWindow !== win) throw new Error('furnace: window changed')
       if (!item) throw new Error('furnace: nothing to take')
       await bot.putAway(item.slot)
       return item
