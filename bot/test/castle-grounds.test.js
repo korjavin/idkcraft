@@ -249,3 +249,19 @@ test('Gothic glazier retries retired entrance panes from the carpeted gallery', 
     blocks.clear()
   }
 })
+
+test('retired Gothic west window can use the gallery five blocks along the wall', () => {
+  const { ctx, bot, blocks } = setup('B')
+  const st = Object.assign(ctx.castle, { site: { x: 143, y: 64, z: -13 }, rot: 1, fleetProject: 23, blueprintVersion: 200006, blocked: {} })
+  const now = Date.now()
+  const c = require('../src/castle').decorPlan(st.site, 1, 200006).cells.find(p => p.x === 164 && p.y === 71 && p.z === 48)
+  st.blocked['200006:' + c.idx] = { retired: true, retiredAt: now - 660000, tries: 8, why: 'unreachable', until: 0 }
+  const open = () => castle.decorOpen(bot, st, now, true).includes(c)
+  blocks.set(String(new Vec3(165, 69, 42)), 'birch_planks')
+  assert.equal(open(), false)
+  blocks.set(String(new Vec3(165, 69, 43)), 'birch_planks')
+  assert.equal(open(), true)
+  castle.placeCell(bot, ctx, st, { ...c, glazing: 16 }, {}, now)
+  const g = ctx.castleGoal
+  assert.deepEqual([g.x, g.y, g.z], [165, 70, 43])
+})
