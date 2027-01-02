@@ -6359,6 +6359,7 @@ function paneDeck(bot, st, c) {
   if (!gothicGrounds(st) || c.kind !== 'pane' || c.y <= st.site.y + build.PLACE_RANGE) return null
   // Match far()'s eye-to-cell reach. The west gallery ends five blocks
   // along the wall from the window, outside the pathfinder's search range.
+  let edge, edgeDistance = build.PLACE_REACH + 0.5
   let stair, stairDistance = build.PLACE_REACH
   let best, distance = build.PLACE_REACH
   const radius = Math.floor(build.PLACE_REACH)
@@ -6368,15 +6369,31 @@ function paneDeck(bot, st, c) {
   // the lowest, so returning to nearest repeats the failed route.
   const blocked = st.blocked?.[bkey(st, c.idx)]
   const retry = blocked?.why === 'unreachable' ? blocked.tries : 0
+  const tryEdge = retry > 0 && retry % 3 === 0
   for (let i = 0; i < 8; i++) {
     const dy = retry > 0 && retry % 2 === 0 ? 3 - i : i - 4
     for (let dx = -radius; dx <= radius; dx++) {
       for (let dz = -radius; dz <= radius; dz++) {
         const d = Math.hypot(dx, dy + 1.1, dz)
-        if (d >= distance || (!dx && !dz)) continue
+        if (!dx && !dz) continue
+        const beyond = d >= build.PLACE_REACH
+        if (beyond ? d >= edgeDistance || (best && !tryEdge) : d >= distance) continue
         const p = new Vec3(c.x + dx, c.y + dy, c.z + dz)
         // The east gallery continues over carpeted masonry past the last boards.
         const floor = nameAt(bot, p.offset(0, -1, 0))
+        // Match placeCell's face click when the window centre is just too far.
+        if (beyond) {
+          if (!/_(planks|stairs)$/.test(floor) || !safeStoneStand(bot, p)) continue
+          const target = new Vec3(c.x, c.y, c.z)
+          const feet = p.offset(0.5, 0, 0.5)
+          const inReach = (_, face) => reachable(bot, target.minus(face.scaled(0.5)), feet)
+          const ref = build.findRef(bot, target, { prefer: inReach })
+          if (ref && inReach(ref.ref, ref.face)) {
+            edge = p
+            edgeDistance = d
+          }
+          continue
+        }
         // Some tower windows only face the stair flight. Prefer a level deck.
         if (!best && d < stairDistance && /_stairs$/.test(floor) && safeStoneStand(bot, p)) {
           stair = p
@@ -6388,9 +6405,12 @@ function paneDeck(bot, st, c) {
         distance = d
       }
     }
-    if (retry && best) break
+    if (retry && best) {
+      if (!tryEdge) break
+      distance = 0 // Keep the first deck as fallback while looking for a new face.
+    }
   }
-  return best || stair
+  return (tryEdge && edge) || best || stair || edge
 }
 
 // A wall gap beside a gallery can be the exterior scaffold's only exit.
