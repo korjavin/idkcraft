@@ -207,6 +207,14 @@ describe('bridge container windows (idkcraft-neuc.11)', () => {
       await bot.start({ pollMs: 0 })
     })
 
+    it('rejects cached furnace output after the window closes without clicking inventory', async () => {
+      const win = await bot.openFurnace(bot.blockAt(new Vec3(-2, 64, 0)))
+      transport.inject('window.slot', { windowId: win.id, slot: 2, item: { slot: 2, name: 'glass', count: 6 } })
+      await win.close()
+      await assert.rejects(win.takeOutput(), /window changed/)
+      assert.equal(transport.state.clickLog?.length ?? 0, 0)
+    })
+
     it('a refused click (raw iron into the fuel slot) fails instead of spinning', async () => {
       const win = await bot.openFurnace(bot.blockAt(new Vec3(-2, 64, 0)))
       await assert.rejects(win.putFuel(id('raw_iron'), null, 1), /moved nothing/)
