@@ -266,6 +266,22 @@ test('retired Gothic west window can use the gallery five blocks along the wall'
   assert.deepEqual([g.x, g.y, g.z], [165, 70, 43])
 })
 
+test('retired Gothic east window uses the carpeted stone gallery beyond the boards', () => {
+  const { ctx, bot, blocks } = setup('B')
+  const st = Object.assign(ctx.castle, { site: { x: 143, y: 64, z: -13 }, rot: 1, fleetProject: 23, blueprintVersion: 200006, blocked: {} })
+  const now = Date.now()
+  const c = require('../src/castle').decorPlan(st.site, 1, 200006).cells.find(p => p.x === 202 && p.y === 83 && p.z === 31)
+  st.blocked['200006:' + c.idx] = { retired: true, retiredAt: now - 660000, tries: 8, why: 'unreachable', until: 0 }
+  const open = () => castle.decorOpen(bot, st, now, true).includes(c)
+  blocks.set(String(new Vec3(201, 79, 26)), 'birch_planks')
+  blocks.set(String(new Vec3(201, 79, 31)), 'tuff')
+  blocks.set(String(new Vec3(201, 80, 31)), 'white_carpet')
+  assert.equal(open(), true)
+  castle.placeCell(bot, ctx, st, { ...c, glazing: 16 }, {}, now)
+  const g = ctx.castleGoal
+  assert.deepEqual([g.x, g.y, g.z], [201, 80, 31])
+})
+
 test('retired Gothic tower pane can be glazed from the roof three blocks above', () => {
   const { ctx, bot, blocks } = setup('B')
   const st = Object.assign(ctx.castle, { site: { x: 143, y: 64, z: -13 }, rot: 1, fleetProject: 23, blueprintVersion: 200006, blocked: {} })
