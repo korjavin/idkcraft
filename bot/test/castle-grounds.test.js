@@ -281,3 +281,22 @@ test('retired Gothic tower pane can be glazed from the roof three blocks above',
   const g = ctx.castleGoal
   assert.deepEqual([g.x, g.y, g.z], [201, 107, 12])
 })
+
+test('Gothic glazier prefers a usable gallery over a nearer suspended pane', () => {
+  const { ctx, bot, blocks } = setup('B')
+  const st = Object.assign(ctx.castle, { site: { x: 143, y: 64, z: -13 }, rot: 1, fleetProject: 23, blueprintVersion: 200006 })
+  bot.entity.position = new Vec3(187.3, 80.1, 9.7)
+  const panes = require('../src/castle').decorPlan(st.site, 1, 200006).cells
+  for (const p of panes) {
+    if (p.kind !== 'pane') continue
+    const open = (p.x === 198 && p.y === 80 && p.z === 8) || (p.x === 202 && p.y === 104 && p.z === 12)
+    if (!open) blocks.set(String(new Vec3(p.x, p.y, p.z)), 'glass_pane')
+  }
+  for (const p of [new Vec3(198, 79, 8), new Vec3(202, 103, 12)]) blocks.set(String(p), 'stone')
+  const pick = () => castle.glazingChoice(bot, ctx, st, Date.now()).y
+  assert.equal(pick(), 80)
+  blocks.set(String(new Vec3(200, 106, 12)), 'oak_planks')
+  assert.equal(pick(), 104)
+  bot.entity.position = new Vec3(196, 79, 8)
+  assert.equal(pick(), 80)
+})

@@ -4259,12 +4259,17 @@ function glazingChoice(bot, ctx, st, now) {
   const p = bodyPos(bot)
   if (!p || (!usable(bot, 'pane', ctx) && fetchHeld(ctx, 'pane', now))) return null
   const panes = decorOpen(bot, st, now, true).filter(c => c.kind === 'pane')
-  let best, distance = Infinity
-  for (const c of panes) {
-    const d = Math.hypot(c.x + 0.5 - p.x, c.z + 0.5 - p.z, 3 * (c.y - p.y))
-    if (d >= distance || !openForPlace(bot, c) || !build.findRef(bot, c)) continue
-    best = c
-    distance = d
+  // A closer window over open air can consume the whole repair window.
+  // Keep the ordinary approach as a fallback when no gallery is loaded.
+  const distance = c => Math.hypot(c.x + 0.5 - p.x, c.z + 0.5 - p.z, 3 * (c.y - p.y))
+  let best
+  for (const c of panes.sort((a, b) => distance(a) - distance(b))) {
+    if (!openForPlace(bot, c) || !build.findRef(bot, c)) continue
+    best ??= c
+    if (reachable(bot, c, p) || c.y <= st.site.y + build.PLACE_RANGE || paneDeck(bot, st, c)) {
+      best = c
+      break
+    }
   }
   // One recipe per trip. paneNeed smelts for the full advertised remainder.
   return best && { ...best, glazing: Math.min(16, panes.length) }
@@ -9329,6 +9334,7 @@ module.exports.fenceGaps = fenceGaps
 module.exports.fenceStatus = fenceStatus
 module.exports.maintenanceFence = maintenanceFence
 module.exports.decorOpen = decorOpen
+module.exports.glazingChoice = glazingChoice
 module.exports.reopenRepairs = reopenRepairs
 module.exports.builtOut = builtOut
 module.exports.checkBuilt = checkBuilt

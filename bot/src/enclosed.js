@@ -184,7 +184,14 @@ function planUp(bot, ctx, feet) {
     const x = feet.x + dx, z = feet.z + dz
     for (let h = feet.y + 1; h <= feet.y + UP_MAX; h++) {
       const floor = at(bot, x, h - 1, z)
-      if (air(floor)) break // a gap below the top: not a wall to stand on
+      if (air(floor)) {
+        // A two-block trench can have an intact grass rim over a hollow.
+        // Only climb through clear air, without opening a ceiling.
+        if (h === feet.y + 1 && ctx.castle?.fleetProject && ctx.castle.blueprintVersion === 200006 &&
+            ctx.castle.phase === 'complete' && cost(h + 1) === 0 && at(bot, x, h, z)?.name === 'grass_block' &&
+            air(at(bot, x, h + 1, z)) && air(at(bot, x, h + 2, z))) continue
+        break
+      }
       if (!air(at(bot, x, h, z)) || !air(at(bot, x, h + 1, z))) continue
       const c = cost(h)
       // Prefer a solid rim, but keep the bed as a last resort over digging through crops.
