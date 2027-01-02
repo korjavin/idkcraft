@@ -4275,6 +4275,8 @@ function glazingChoice(bot, ctx, st, now) {
   return best && { ...best, glazing: Math.min(16, panes.length) }
 }
 
+const hallFloors = new WeakMap()
+
 // Bridge the walking surface inward from the sill before distant cleanup.
 // Keep helpers on the flanks while the lead opens the central path.
 function entranceFloor(bot, ctx, st, now) {
@@ -4285,25 +4287,44 @@ function entranceFloor(bot, ctx, st, now) {
   const { at } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
   const { d } = blueprint.siteDimensions(st.rot, st.blueprintVersion)
   const y = sill.y
+  function candidate(x, z) {
+    if (!AIR.has(blockAtXYZ(bot, x, y, z)?.name) || at.has(`${x},${y},${z}`) ||
+        !AIR.has(blockAtXYZ(bot, x, y + 1, z)?.name)) return null
+    const idx = fillIdx(st, d, x - st.site.x, z - st.site.z, 1)
+    const c = { x, y, z, idx, kind: 'stone', prep: 'fill', entranceFloor: true, scaffoldSweep: true }
+    if (!liningOpen(bot, c) || placementDeferred(bot, c) || !build.findRef(bot, c)) return null
+    const b = st.blocked?.[bkey(st, idx)]
+    if (b?.retired || b?.until > now) return null
+    return c
+  }
   const edges = []
   let center = null
   for (let depth = 1; depth <= 10; depth++) {
     for (let side = -4; side <= 4; side++) {
       const x = sill.x + dx * depth - dz * side, z = sill.z + dz * depth + dx * side
-      if (!AIR.has(blockAtXYZ(bot, x, y, z)?.name) || at.has(`${x},${y},${z}`) ||
-          !AIR.has(blockAtXYZ(bot, x, y + 1, z)?.name)) continue
-      const idx = fillIdx(st, d, x - st.site.x, z - st.site.z, 1)
-      const c = { x, y, z, idx, kind: 'stone', prep: 'fill', entranceFloor: true, scaffoldSweep: true }
-      if (!liningOpen(bot, c) || placementDeferred(bot, c) || !build.findRef(bot, c)) continue
-      const b = st.blocked?.[bkey(st, idx)]
-      if (b?.retired || b?.until > now) continue
+      const c = candidate(x, z)
+      if (!c) continue
       if (!side) {
         if (fleetCastle.memberIndex(bot) === 0) return c
         center ??= c
       } else edges.push(c)
     }
   }
-  return nextFill(st, edges, now, bot, ctx) || center
+  if (edges.length || center) return nextFill(st, edges, now, bot, ctx) || center
+  // Leave the glazier on windows once the doorway is safe. Only bridge
+  // ground-floor tiles, never the open space above the cathedral nave.
+  if (fleetCastle.memberIndex(bot) === 1) return null
+  let hall = hallFloors.get(at)
+  if (!hall) {
+    const home = require('../residence').castleHome(st)
+    hall = require('../carpet-floor').floorCells(home).filter(p => p.y === y + 1)
+    hallFloors.set(at, hall)
+  }
+  for (const p of hall) {
+    const c = candidate(p.x, p.z)
+    if (c) edges.push(c)
+  }
+  return nextFill(st, edges, now, bot, ctx)
 }
 
 function maintenanceChoice(bot, ctx, st, cell, now) {

@@ -674,3 +674,35 @@ it('Gothic door repair bridges the sill over deep air before facade or glazing w
   assert.equal(cells.get(key(x, y - 1, target)), 'air')
   assert.equal(cells.get(key(x, y, door.z)), 'oak_planks')
 })
+
+it('bridges deep hall damage beyond the entrance without diverting the glazier', async t => {
+  const fleet = require('../src/fleet-castle')
+  t.mock.method(fleet, 'isCurrent', () => true)
+  let member = 1
+  t.mock.method(fleet, 'memberIndex', () => member)
+  const st = st3({ blueprintVersion: 200006, fleetProject: 23 })
+  const ctx = { castle: st, work: true, step: 'castle', stepStatus: 'running' }
+  const cells = painted(200006)
+  const door = blueprint.absPlan(SITE, 0, 200006).cells.find(c => c.kind === 'door')
+  const home = require('../src/residence').castleHome(st)
+  const p = require('../src/carpet-floor').floorCells(home).find(c =>
+    c.y === SITE.y && Math.abs(c.z - door.z) > 14 && Math.abs(c.x - door.x) < 3)
+  const bot = worldBot(cells)
+  for (let h = 1; h <= 10; h++) cells.set(key(p.x, p.y - h, p.z), 'air')
+  bot.entity.position = p.offset(1.5, 0, 0.5)
+  bot.inventory.items = () => [{ name: 'cobblestone', count: 40 }]
+  bot.equip = async item => { bot.heldItem = item }
+  bot.placeBlock = async (ref, face) => {
+    const q = ref.position.plus(face)
+    cells.set(key(q.x, q.y, q.z), bot.heldItem.name)
+  }
+  castle.menuFact(bot, ctx)
+  assert.ok(!ctx.castleWord?.entranceFloor)
+  member = 0
+  assert.equal(castle.menuFact(bot, ctx), 'clear')
+  assert.ok(ctx.castleWord.entranceFloor)
+  castle(bot, ctx)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(cells.get(key(p.x, p.y - 1, p.z)), 'cobblestone')
+  assert.equal(cells.get(key(p.x, p.y - 2, p.z)), 'air')
+})
