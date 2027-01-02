@@ -1492,6 +1492,11 @@ function pickChest(bot, ctx, o) {
     const hope = p => {
       if (!sharedFood) {
         const supply = require('../supply-chests')
+        // A self-directed food search followed blind sightings from Y64 to Y38.
+        if (o.self && o.kind === 'food' && !o.survivalFood && supply.deepSupply(bot, p)) {
+          const meal = n => o.drop ? n === o.drop : require('../reflexes').EDIBLE_FOODS.has(n)
+          return supply.sharedHope(ctx, p, meal) === 2 ? 2 : 0
+        }
         const rank = wants ? supply.sharedHope(ctx, p, wants) : 1
         // Castle prerequisites can fall through to crafting after nearby probes.
         if (rank === 1 && o.self && o.peerChests && ctx.castle?.fleetProject &&
