@@ -377,3 +377,18 @@ test('unreachable Gothic pane alternates to a lower clear gallery within reach',
     assert.equal(ctx.castleGoal.y, expected)
   }
 })
+
+test('third Gothic pane route tries the higher board when nearest and lowest coincide', () => {
+  for (const [tries, obstructed, expected] of [[0, false, 92], [1, false, 92], [2, false, 93], [2, true, 92], [3, false, 92], [4, false, 93], [6, false, 93]]) {
+    const { ctx, bot, blocks } = setup('B')
+    const st = Object.assign(ctx.castle, { site: { x: 143, y: 64, z: -13 }, rot: 1, fleetProject: 23, blueprintVersion: 200006, blocked: {} })
+    const c = require('../src/castle').decorPlan(st.site, 1, 200006).cells.find(p => p.kind === 'pane' && p.x === 164 && p.y === 95 && p.z === 48)
+    st.blocked['200006:' + c.idx] = { tries, why: 'unreachable' }
+    bot.entity.position = new Vec3(167.5, 92, 57.5)
+    blocks.set(String(new Vec3(165, 91, 43)), 'birch_planks')
+    blocks.set(String(new Vec3(166, 92, 43)), 'oak_planks')
+    if (obstructed) blocks.set(String(new Vec3(166, 94, 43)), 'stone')
+    castle.placeCell(bot, ctx, st, { ...c, glazing: 14 }, {}, Date.now())
+    assert.equal(ctx.castleGoal.y, expected)
+  }
+})

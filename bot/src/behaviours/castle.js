@@ -6364,10 +6364,12 @@ function paneDeck(bot, st, c) {
   const radius = Math.floor(build.PLACE_REACH)
   // The tower roof at Y107 also serves the windows at Y104.
   // The closest roof boards can be two blocks above the connected gallery.
-  // On alternate path failures try the lowest safe deck in reach.
+  // Try low then high after noPath. At Y95 the nearest deck is also
+  // the lowest, so returning to nearest repeats the failed route.
   const blocked = st.blocked?.[bkey(st, c.idx)]
-  const lower = blocked?.why === 'unreachable' && blocked.tries % 2 === 1
-  for (let dy = -4; dy <= 3; dy++) {
+  const retry = blocked?.why === 'unreachable' ? blocked.tries : 0
+  for (let i = 0; i < 8; i++) {
+    const dy = retry > 0 && retry % 2 === 0 ? 3 - i : i - 4
     for (let dx = -radius; dx <= radius; dx++) {
       for (let dz = -radius; dz <= radius; dz++) {
         const d = Math.hypot(dx, dy + 1.1, dz)
@@ -6386,7 +6388,7 @@ function paneDeck(bot, st, c) {
         distance = d
       }
     }
-    if (lower && best) break
+    if (retry && best) break
   }
   return best || stair
 }
