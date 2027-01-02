@@ -27,6 +27,7 @@
 
 const Vec3 = require('vec3')
 const crown = require('./castle-crown')
+const grounds = require('./castle-yard')
 const danger = require('../danger')
 const { goals } = require('mineflayer-pathfinder')
 const blueprint = require('../castle')
@@ -3434,17 +3435,19 @@ function litterTargets(bot, ctx, st, now, wholePass = false) {
     while (c.next <= last) {
       if (c.next === 0) ctx.castleScan = { cand: 0, litter: 0, mats: {}, rejected: {} }
       const ring = gothicGrounds(st) && blueprint.fenceBounds(st)
+      const yard = ring && grounds.yard(st)
       const wall = ring && blueprint.absPlan(st.site, st.rot, st.blueprintVersion).at
       for (const o of litterSlice(bot, ctx, st, c.next, w, d)) {
         if (treeVisit(ctx, st)?.crowns?.has(`${o.x},${o.y},${o.z}`)) o.crown = true
         if (ring && o.y >= st.site.y && [1, 2].includes(fenceDistance(ring, o.x, o.z))) o.verge = true
         if (st.fleetProject) {
           const n = nameAt(bot, o)
+          if (yard && o.dy >= 0 && yard.contains(o.x, o.z) && (NATURAL_SOLID.has(n) || n === 'cobblestone')) o.yard = true
           // A support beside a buttress sits outside the wall's plan column.
           if (wall && o.dy > 0 && (SCAFFOLD_MATS.has(n) || n === 'grass_block') &&
               SIDES4.some(([dx, dz]) => ['stone', 'planks', 'frame', 'stairs', 'pane'].includes(
                 wall.get(`${o.x + dx},${o.y},${o.z + dz}`)?.kind))) o.facade = true
-          if (o.facade || o.verge || blueprint.isLighthouse(st.blueprintVersion) || savedScaffold(bot, ctx, o.x, o.y, o.z, n, false)) o.sweepName = n
+          if (o.yard || o.facade || o.verge || blueprint.isLighthouse(st.blueprintVersion) || savedScaffold(bot, ctx, o.x, o.y, o.z, n, false)) o.sweepName = n
         }
         o.slice = c.next
         c.acc.push(o)
@@ -3566,6 +3569,7 @@ function nextLitter(st, list, now, bot = null, ctx = null, access = bot && st.fl
   if (access?.error) return null
   let open = list.filter((o) => {
     if (access?.reserved.has(`${o.x},${o.y},${o.z}`)) return false
+    if (o.yard && bot && !grounds.exposed(bot, o)) return false
     // Strip the slope from the top without dropping gravel on the worker.
     if (o.verge && bot && !o.crown) {
       // Short grass has no collision shape for crownSight. Cutting the
@@ -4324,6 +4328,12 @@ function entranceFloor(bot, ctx, st, now) {
     const c = candidate(p.x, p.z)
     if (c) edges.push(c)
   }
+  if (!edges.length && fleetCastle.memberIndex(bot) === 2) {
+    for (const p of grounds.yard(st).tiles) {
+      const c = candidate(p.x, p.z)
+      if (c) edges.push(c)
+    }
+  }
   return nextFill(st, edges, now, bot, ctx)
 }
 
@@ -4336,6 +4346,13 @@ function maintenanceChoice(bot, ctx, st, cell, now) {
     const window = glazingChoice(bot, ctx, st, now)
     if (window) return window
   }
+  // One groundskeeper keeps leveling even when another worker is
+  // fetching a missing structural part or trying a high facade route.
+  if (gothicGrounds(st) && tidyMs() && fleetCastle.memberIndex(bot) === 2 &&
+      !repairSupply.has(st) && siteLoaded(bot, st) && !(ctx.step === 'castlefetch' && !isFinished(ctx.stepStatus))) {
+    const cut = nextLitter(st, litterTargets(bot, ctx, st, now).filter(o => o.yard), now, bot, ctx)
+    if (cut) return { ...cut, scaffoldSweep: true }
+  }
   if (!manualActive(st, now)) {
     const moat = moatChoice(bot, ctx, st, cell, now)
     if ((ctx.step === 'castlefetch' && !isFinished(ctx.stepStatus)) ||
@@ -4343,6 +4360,7 @@ function maintenanceChoice(bot, ctx, st, cell, now) {
         (cell && cell.kind !== 'torch') || !siteLoaded(bot, st)) return moat
     // Finish raised construction debris before starting a torch supply trip.
     const pending = litterTargets(bot, ctx, st, now)
+    const yard = pending.filter(o => o.yard)
     const raised = pending.filter(o => o.y >= st.site.y + 3 || o.crown)
     // The outer ring includes entire hills. Clear the hall, walls and
     // towers before routing across the moat to landscape those slopes.
@@ -4352,6 +4370,7 @@ function maintenanceChoice(bot, ctx, st, cell, now) {
     // Keep one worker on the outside path while the others finish the walls.
     const first = fleetCastle.memberIndex(bot) === 0 ? border : building
     const target = nextLitter(st, pending.filter(o => o.facade), now, bot, ctx) ||
+      nextLitter(st, yard, now, bot, ctx) ||
       nextLitter(st, first, now, bot, ctx) ||
       nextLitter(st, first === border ? building : border, now, bot, ctx) ||
       nextLitter(st, raised, now, bot, ctx)
@@ -4369,7 +4388,7 @@ function maintenanceChoice(bot, ctx, st, cell, now) {
   const border = gothicGrounds(st) && fleetCastle.memberIndex(bot) === 0 && !repairSupply.has(st) &&
     nextLitter(st, pending.filter(o => o.verge), now, bot, ctx)
   const lit = nextLitter(st, pending.filter(o => o.facade), now, bot, ctx) ||
-    border || nextLitter(st, pending, now, bot, ctx)
+    nextLitter(st, pending.filter(o => o.yard), now, bot, ctx) || border || nextLitter(st, pending, now, bot, ctx)
   const fill = fillItem(bot, ctx) && nextFill(st, fillTargets(bot, ctx, st, now), now, bot, ctx)
   const yard = pickUpkeep(bot, ctx, lit, fill)
   const supply = fenceDecor(cell) ? cell : ring
@@ -4971,6 +4990,7 @@ function startExterior(bot, ctx, st, now) {
   const away = (p, players) => !players.some(q => Math.hypot(q.x - p.x - 0.5, q.y - p.y - 0.5, q.z - p.z - 0.5) < LITTER_PLAYER_R)
   const players = nearby()
   const post = (p, name) => (SCAFFOLD_MATS.has(name) || (cleanup && name === 'grass_block')) && nameAt(bot, p) === name &&
+    (!gothicGrounds(st) || !grounds.yard(st).contains(p.x, p.z) || grounds.exposed(bot, p)) &&
     !aboveTowerFloor(st, p) && !flat.threatenedByPlayer(othersOnly(bot), p.x, p.y, p.z) &&
     isLitter(bot, ctx, st, p.x, p.y, p.z, w, d)
   const candidates = []
@@ -5276,7 +5296,7 @@ function menuWord(bot, ctx, now, measure) {
       return sw.endsWith('-some') && !fetching ? 'clear' : sw
     }
     if (priority && priority !== r.cell) {
-      ctx.castleWord = priority.scaffoldSweep ? { word: 'clear', scaffoldSweep: true, ...(priority.entranceFloor && { entranceFloor: true }) } : { word: 'clear' }
+      ctx.castleWord = priority.scaffoldSweep ? { word: 'clear', scaffoldSweep: true, ...((priority.entranceFloor || priority.yard) && { groundWork: true }), ...(priority.entranceFloor && { entranceFloor: true }) } : { word: 'clear' }
       return 'clear'
     }
     // Dark cells (lighting): held torches word torch-batch so the castle
@@ -6946,6 +6966,7 @@ function digCell(bot, ctx, st, c, now, approved = null) {
         }
         if (c.sweepName) {
           const { w, d } = blueprint.siteDimensions(st.rot | 0, st.blueprintVersion)
+          if (c.yard && !grounds.exposed(bot, c)) return no('yard-covered')
           if (name !== c.sweepName || (c.sweepStand && !inReach(bot, c)) || !isLitter(bot, ctx, st, c.x, c.y, c.z, w, d)) return no('scaffold-changed')
         }
         if (c.stair && (ctx.step !== 'castle' || stepGen(ctx) !== gen || !stairClear(bot, ctx, st, c))) return no('stair-changed')
@@ -6972,6 +6993,11 @@ function digCell(bot, ctx, st, c, now, approved = null) {
         if (!dispatched || !AIR.has(nameAt(bot, c))) return
         console.log(`castle approved soil cap confirmed at ${c.x} ${c.y} ${c.z}`)
       } else await bot.dig(b, undefined, undefined, canDig)
+      if (c.yard && activeFlight(bot, ctx, st, token)) {
+        try {
+          await grounds.plant(bot, st, c, () => activeFlight(bot, ctx, st, token) && stepGen(ctx) === gen)
+        } catch (_) { /* optional planting cannot fail a completed cut */ }
+      }
       if (activeFlight(bot, ctx, st, token)) {
         // Stairs relay (g0z.47): digging a mis-faced stair keeps the
         // wrong-facing strikes, so a placement bug blocks after STRIKES
@@ -9071,10 +9097,10 @@ function castle(bot, ctx, _target, _state, measure = readUntimed) {
   if (st.announce) arrive(bot, st)
   if (ctx.castlePickup && pickup(bot, ctx)) return
   if (ctx.castleCarry && stow(bot, ctx, st, now)) return
-  if (!ctx.castleWord?.entranceFloor && (supplyTower(bot, ctx, now) || clearDeparture(bot, ctx, now))) return
+  if (!ctx.castleWord?.groundWork && (supplyTower(bot, ctx, now) || clearDeparture(bot, ctx, now))) return
   // The missing stripe used to monopolise the climb even when the
   // exterior worker was standing beside a full column of scaffolds.
-  if (!ctx.castleWord?.entranceFloor && ctx.castleWord?.glazing !== st && startExterior(bot, ctx, st, now)) return
+  if (!ctx.castleWord?.groundWork && ctx.castleWord?.glazing !== st && startExterior(bot, ctx, st, now)) return
   if (st.phase === 'prep') {
     let list = measure('prep_targets', () => prepTargets(bot, ctx, st, now))
     const readChoice = () => measure('fleet_prep_choice', () => fleetPrepChoice(bot, ctx, st, list, now, measure))
