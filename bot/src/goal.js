@@ -775,6 +775,12 @@ function coveredCastleThreat(bot, ctx, e, distance) {
   // endermen. Keep the whole close band and all visible threats.
   const below = (e.name === 'skeleton' || e.name === 'drowned') && distance > 10 && bot.entity.position.y - e.position.y >= 4
   if (ctx.stepStatus !== 'running' || !ctx.castle?.site) return false
+  // Glazing supply walks cross caves. Keep the retreat for any exposed
+  // or close mob, including when only part of a group is under cover.
+  if (ctx.step === 'castlefetch' && ctx.stepPick?.why === 'castle-glazing' &&
+      ctx.castleFetch?.kind === 'pane' && bot.health >= 16) {
+    return coveredOnRoute(bot, ctx, e, distance)
+  }
   // Distant helpers still see the body phase until they reach the loaded
   // tower. A mixed group under the road used to reset every departure.
   if ((ctx.step === 'castle' || ctx.step === 'gocastle') && ctx.castle.phase === 'body' &&
@@ -4266,7 +4272,7 @@ async function decide(bot, ctx, timing) {
     }
     if (ctx.chestSearch) ctx.chestSearch = null
     applyChoice(bot, ctx, facts, { step: 'gohome', source: 'survival', fsm: 'gohome' }, prev, finished, returning, text)
-    if (returning === 'hostiles' && prev === 'castle') {
+    if (returning === 'hostiles' && (prev === 'castle' || prev === 'castlefetch')) {
       const p = bot.entity.position
       const nearby = Object.values(bot.entities || {}).filter(e => e?.position && e.isValid !== false &&
         HOSTILE_NAMES.has(e.name) && p.distanceTo(e.position) <= 16)
