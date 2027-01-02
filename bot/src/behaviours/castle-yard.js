@@ -3,6 +3,8 @@
 const blueprint = require('../castle')
 const { Vec3 } = require('vec3')
 
+const { isFlower } = require('../flowers')
+
 const layouts = new WeakMap()
 
 // The rectangular dry strip ends at the inner bank. The second layer of
@@ -44,14 +46,14 @@ function exposed(bot, c) {
   const name = bot.blockAt(new Vec3(c.x, c.y + 1, c.z))?.name
   return name === 'air' || name === 'cave_air' || name === 'short_grass' ||
     name === 'tall_grass' || name === 'sunflower' || name === 'red_mushroom' ||
-    (name && require('./fun-nature').isFlower(name))
+    (name && isFlower(name))
 }
 
 // Plant from the pack only, as part of the final cut. Small patches
 // separated by clear lawn, away from the bridge and service gates.
 async function plant(bot, st, c, active) {
   if (c.y !== st.site.y || (c.x - st.site.x) % 7 > 1 || (c.z - st.site.z) % 7 > 1) return
-  const flower = bot.inventory.items().find(i => require('./fun-nature').isFlower(i.name))
+  const flower = bot.inventory.items().find(i => isFlower(i.name))
   if (!flower) return
   const { cells, at } = blueprint.absPlan(st.site, st.rot, st.blueprintVersion)
   if (at.has([c.x, c.y, c.z].join()) || cells.some(p => p.kind === 'gate' &&
