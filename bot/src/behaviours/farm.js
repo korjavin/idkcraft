@@ -337,8 +337,17 @@ function orderedPass(ctx) {
 
 function farmState(ctx) {
   const pass = ctx.step === 'farm' && orderedPass(ctx)
-  if (pass) ctx.farm = pass.farm ||= { ordered: true }
-  else if (ctx.farm?.ordered) ctx.farm = null
+  if (pass) {
+    const run = pass.farm ||= { ordered: true }
+    const now = Date.now()
+    // A fresh pick after shelter restores the same unfinished crop. Exclude
+    // the interruption from this pass only, keeping the order deadline.
+    if (ctx.farm !== run && run.replant && Number.isFinite(run.lastFarmAt)) {
+      run.t0 += Math.max(0, now - run.lastFarmAt)
+    }
+    run.lastFarmAt = now
+    ctx.farm = run
+  } else if (ctx.farm?.ordered) ctx.farm = null
   let f = null
   try { f = ctx.farm } catch (_) { f = null }
   if (!f || typeof f !== 'object') {

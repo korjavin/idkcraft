@@ -821,6 +821,25 @@ describe('explicit farm harvest cycle', () => {
     return { bot, ctx }
   }
 
+  it('excludes a night away from pending replant time but still bounds active work', async t => {
+    const { bot, ctx } = order(t)
+    let now = Date.now()
+    t.mock.method(Date, 'now', () => now)
+    await farm(bot, ctx)
+    assert.ok(ctx.farm.replant)
+    const start = ctx.farm.t0
+    now += 30000
+    await farm(bot, ctx)
+    ctx.farm = null
+    now += 160000
+    await farm(bot, ctx)
+    assert.equal(ctx.farm?.t0, start + 160000)
+    assert.equal(bot.ops.dig.length, 1)
+    now += 151000
+    await farm(bot, ctx)
+    assert.match(ctx.llmOrder.cur.farmPartial, /replant timed out/)
+  })
+
   it('restores each cell before harvesting again, retaining the eight-crop budget after a light step', async t => {
     const { bot, ctx } = order(t)
     await farm(bot, ctx)
