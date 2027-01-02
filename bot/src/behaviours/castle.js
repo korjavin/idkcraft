@@ -6335,7 +6335,8 @@ function paneDeck(bot, st, c) {
   // along the wall from the window, outside the pathfinder's search range.
   let best, distance = build.PLACE_REACH
   const radius = Math.floor(build.PLACE_REACH)
-  for (let dy = -4; dy <= 2; dy++) {
+  // The tower roof at Y107 also serves the windows at Y104.
+  for (let dy = -4; dy <= 3; dy++) {
     for (let dx = -radius; dx <= radius; dx++) {
       for (let dz = -radius; dz <= radius; dz++) {
         const d = Math.hypot(dx, dy + 1.1, dz)
