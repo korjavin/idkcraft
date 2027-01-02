@@ -45,8 +45,8 @@ function tick(bot, ctx, now = Date.now()) {
   // A Baritone mine's marker goal (bridge/mine.js) is not a path: the mine
   // owns its own noPath/stall/leash ends, and clearing it here cancelled
   // every mine ~2 s in (prod bot2: mine-stopped -> walk-and-dig per block).
-  // Combat owns pursuit timeouts. Its path says nothing about the food source.
-  const pursuit = ctx.step === 'foodRecovery' && g?.constructor?.name === 'GoalFollow'
+  // Combat owns pursuit timeouts. Its path says nothing about food or castle supplies.
+  const pursuit = (ctx.step === 'foodRecovery' || ctx.step === 'castlefetch') && g?.constructor?.name === 'GoalFollow'
   if (pursuit || !g || g.mine === true || ctx.lastPathStatus !== 'noPath') { w.goal = null; w.n = 0; return false }
   if (w.goal !== g) { w.goal = g; w.n = 0 }
   w.n++

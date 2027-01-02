@@ -100,3 +100,18 @@ test('failed pursuit leaves food recovery running and its next walk gets full gr
   assert.strictEqual(unreachable.tick(bot, ctx), false)
   assert.strictEqual(unreachable.tick(bot, ctx), true)
 })
+
+test('combat pursuit cannot mark castle pane supply dry, but a failed supply walk can', () => {
+  const { bot, ctx, goal } = rig()
+  ctx.step = 'castlefetch'
+  ctx.castleFetch = { kind: 'pane' }
+  class GoalFollow {}
+  bot.pathfinder.goal = new GoalFollow()
+  for (let i = 0; i < 4; i++) assert.strictEqual(unreachable.tick(bot, ctx), false)
+  assert.strictEqual(ctx.stepStatus, 'running')
+  assert.strictEqual(ctx.castleFetchDryUntil, undefined)
+  bot.pathfinder.goal = goal
+  assert.strictEqual(unreachable.tick(bot, ctx), false)
+  assert.strictEqual(unreachable.tick(bot, ctx), true)
+  assert.ok(ctx.castleFetchDryUntil > Date.now())
+})
