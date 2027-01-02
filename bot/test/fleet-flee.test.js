@@ -453,6 +453,11 @@ test('completed fleet keeps working above a shallow intact roof but guards breac
   }
   ctx.step = 'farmbuild'
   assert.ok(fleeReflex(bot, ctx))
+  ctx.step = 'foodRecovery'
+  assert.equal(fleeReflex(bot, ctx), false)
+  gap = true
+  assert.ok(fleeReflex(bot, ctx))
+  gap = false
   ctx.step = 'gather'
   assert.equal(fleeReflex(bot, ctx), false)
   gap = true
