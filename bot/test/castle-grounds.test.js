@@ -392,3 +392,35 @@ test('third Gothic pane route tries the higher board when nearest and lowest coi
     assert.equal(ctx.castleGoal.y, expected)
   }
 })
+
+test('retired Y74 pane reopens only with a reachable supporting face from the gallery', () => {
+  const { ctx, bot, blocks } = setup('B')
+  const st = Object.assign(ctx.castle, { site: { x: 143, y: 64, z: -13 }, rot: 1, fleetProject: 23, blueprintVersion: 200006, blocked: {} })
+  const now = Date.now()
+  const c = require('../src/castle').decorPlan(st.site, 1, 200006).cells.find(p => p.kind === 'pane' && p.x === 164 && p.y === 74 && p.z === 48)
+  st.blocked['200006:' + c.idx] = { retired: true, retiredAt: now - 660000, tries: 8, why: 'unreachable', until: 0 }
+  const open = () => castle.decorOpen(bot, st, now, true).includes(c)
+  blocks.set(String(new Vec3(165, 74, 43)), 'oak_planks')
+  blocks.set(String(new Vec3(164, 73, 48)), 'andesite')
+  assert.equal(open(), false)
+  blocks.set(String(new Vec3(164, 74, 47)), 'andesite')
+  assert.equal(open(), true)
+  castle.placeCell(bot, ctx, st, { ...c, glazing: 14 }, {}, now)
+  const g = ctx.castleGoal
+  assert.deepEqual([g.x, g.y, g.z], [165, 75, 43])
+})
+
+test('Y95 retry can change to a face route after both gallery paths fail', () => {
+  for (const [tries, expected] of [[0, 92], [3, 91], [6, 91]]) {
+    const { ctx, bot, blocks } = setup('B')
+    const st = Object.assign(ctx.castle, { site: { x: 143, y: 64, z: -13 }, rot: 1, fleetProject: 23, blueprintVersion: 200006, blocked: {} })
+    const c = require('../src/castle').decorPlan(st.site, 1, 200006).cells.find(p => p.kind === 'pane' && p.x === 164 && p.y === 95 && p.z === 48)
+    st.blocked['200006:' + c.idx] = { tries, why: 'unreachable' }
+    blocks.set(String(new Vec3(165, 91, 43)), 'birch_planks')
+    blocks.set(String(new Vec3(166, 92, 43)), 'oak_planks')
+    blocks.set(String(new Vec3(164, 90, 43)), 'oak_planks')
+    blocks.set(String(new Vec3(164, 95, 47)), 'cobblestone')
+    castle.placeCell(bot, ctx, st, { ...c, glazing: 14 }, {}, Date.now())
+    assert.equal(ctx.castleGoal.y, expected)
+  }
+})
