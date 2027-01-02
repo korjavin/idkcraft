@@ -503,7 +503,10 @@ function run(bot, ctx) {
     // A stocked or directly accessible chest beats harvest. A distant
     // unread chest can wait until the local field has been checked.
     const cropFirst = sources.includes('crop') && !chest.first
-    const skipChest = !hasChest && (chestsDry(ctx) || chest.skippedDanger())
+    // A field source can reopen an expired tour. Use it before another blind walk.
+    const fieldFirst = hungryRun && !chest.first && ctx.foodEpisodeAt && Date.now() - ctx.foodEpisodeAt > EPISODE_MS &&
+      stockpile.anyFoodDry(ctx) && sources.some(key => /^(hunt|plant):/.test(key))
+    const skipChest = fieldFirst || (!hasChest && (chestsDry(ctx) || chest.skippedDanger()))
     const phase = sources.includes('bread') || sources.includes('stew') ? 'bread' : cropFirst ? 'harvest' : skipChest ? 'hunt' : 'chest'
     // A brief fight can interrupt pickup. Resume just the nearby seed
     // action, never a cancelled walk or any previous break target.

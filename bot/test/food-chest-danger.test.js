@@ -181,3 +181,16 @@ it('critical recovery bypasses a chest with a creeper just beyond it before aggr
   assert.equal(bot.pathfinder.goal.z, ctx.chests[1].z)
   assert.ok(!ctx.foodChestDryUntil && !near.failAt)
 })
+
+it('an expired dry chest tour uses the prey that reopened recovery', async t => {
+  const { bot, ctx, ticker } = await world(t)
+  bot.health = 10
+  bot.food = 15
+  ctx.foodEpisodeAt = Date.now() - food.EPISODE_MS - 1
+  ctx.foodDryChests = { '9,64,9': Date.now() }
+  const position = bot.entity.position.offset(-8, 0, 0)
+  bot.entities = { 8: { id: 8, name: 'cow', type: 'mob', position, height: 1.4 } }
+  await ticker.tick()
+  assert.equal(bot.pathfinder.goal.x, position.x)
+  assert.equal(ctx.foodChestDryUntil, undefined)
+})
