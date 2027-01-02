@@ -706,3 +706,60 @@ it('bridges deep hall damage beyond the entrance without diverting the glazier',
   assert.equal(cells.get(key(p.x, p.y - 1, p.z)), 'cobblestone')
   assert.equal(cells.get(key(p.x, p.y - 2, p.z)), 'air')
 })
+
+it('Gothic inner bank strips low clay and stone top-down, preserving the ground and chest stands', async t => {
+  const fleet = require('../src/fleet-castle')
+  t.mock.method(fleet, 'isCurrent', () => true)
+  t.mock.method(fleet, 'memberIndex', () => 2)
+  const st = st3({ blueprintVersion: 200006, fleetProject: 23 })
+  const ctx = { castle: st, work: true, step: 'castle', stepStatus: 'running' }
+  const cells = painted(200006)
+  const { x, z } = require('../src/behaviours/castle-yard').yard(st).tiles[0]
+  const y = SITE.y
+  const bot = worldBot(cells)
+  bot.entity.position = new Vec3(x + 2.5, y, z + 0.5)
+  cells.set(key(x, y, z), 'stone')
+  cells.set(key(x, y + 1, z), 'clay')
+  cells.set(key(x + 1, y, z), 'dirt')
+  cells.set(key(x + 1, y + 1, z), 'chest')
+  bot.dig = async (b, _, face, canDig) => {
+    if (canDig()) cells.set(key(b.position.x, b.position.y, b.position.z), 'air')
+  }
+  castle.litterTargets(bot, ctx, st, Date.now(), true)
+  for (const h of [y + 1, y]) {
+    assert.equal(castle.menuFact(bot, ctx), 'clear')
+    assert.ok(ctx.castleWord.groundWork)
+    castle(bot, ctx)
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(cells.get(key(x, h, z)), 'air')
+  }
+  assert.equal(cells.get(key(x + 1, y, z)), 'dirt')
+  assert.equal(bot.blockAt(new Vec3(x, y - 1, z)).name, 'dirt')
+})
+
+it('inner bank excludes the moat and wall in all rotations and plants only on level soil', async () => {
+  const grounds = require('../src/behaviours/castle-yard')
+  for (const rot of [0, 1, 2, 3]) {
+    const st = st3({ blueprintVersion: 200006, rot })
+    const { tiles, contains } = grounds.yard(st)
+    assert.equal(tiles.length, 1173)
+    const plan = blueprint.absPlan(SITE, rot, 200006).cells
+    assert.ok(!plan.some(p => (p.kind === 'dig' || (p.kind === 'stone' && p.y === SITE.y)) && contains(p.x, p.z)))
+  }
+  const st = st3({ blueprintVersion: 200006 })
+  const cells = painted(200006)
+  const bot = worldBot(cells)
+  bot.inventory.items = () => [{ name: 'poppy', count: 2 }]
+  bot.equip = async item => { bot.heldItem = item }
+  bot.placeBlock = async (ref, face, { canPlace }) => {
+    if (!canPlace()) return
+    const p = ref.position.plus(face)
+    cells.set(key(p.x, p.y, p.z), 'poppy')
+  }
+  const sites = grounds.yard(st).tiles.map(p => ({ ...p, y: SITE.y }))
+  for (const p of sites) await grounds.plant(bot, st, p, () => false)
+  assert.ok(![...cells.values()].includes('poppy'))
+  for (const p of sites) await grounds.plant(bot, st, p, () => true)
+  const planted = [...cells.values()].filter(n => n === 'poppy')
+  assert.ok(planted.length && planted.length < sites.length / 10)
+})
