@@ -6347,7 +6347,10 @@ function paneDeck(bot, st, c) {
         const d = Math.hypot(dx, dy + 1.1, dz)
         if (d >= distance || (!dx && !dz)) continue
         const p = new Vec3(c.x + dx, c.y + dy, c.z + dz)
-        if (!/_planks$/.test(nameAt(bot, p.offset(0, -1, 0))) || !safeStoneStand(bot, p, 'white_carpet')) continue
+        // The east gallery continues over carpeted masonry past the last boards.
+        const floor = nameAt(bot, p.offset(0, -1, 0))
+        if (!/_planks$/.test(floor) && !(['tuff', 'andesite'].includes(floor) && nameAt(bot, p) === 'white_carpet')) continue
+        if (!safeStoneStand(bot, p, 'white_carpet')) continue
         best = p
         distance = d
       }
