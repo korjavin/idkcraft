@@ -194,3 +194,22 @@ it('an expired dry chest tour uses the prey that reopened recovery', async t => 
   assert.equal(bot.pathfinder.goal.x, position.x)
   assert.equal(ctx.foodChestDryUntil, undefined)
 })
+
+it('critical recovery diverts repeated walks but keeps the only food route (jxl1)', async t => {
+  const { bot, ctx, ticker, near, far, advance } = await world(t)
+  bot.health = 4
+  bot.food = 8
+  for (let i = 0; i < 2; i++) {
+    ctx.lastGoalKey = ''
+    await ticker.tick()
+    assert.equal(bot.pathfinder.goal.x, near.x)
+    food.invalidate(ctx, true, bot.pathfinder.goal, ctx.lastGoalKey, true)
+    advance(53000)
+  }
+  ctx.lastGoalKey = ''
+  await ticker.tick()
+  assert.equal(bot.pathfinder.goal.x, far.x)
+  ctx.chests = [near]
+  await ticker.tick()
+  assert.equal(bot.pathfinder.goal.x, near.x)
+})
