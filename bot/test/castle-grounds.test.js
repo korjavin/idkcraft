@@ -223,3 +223,29 @@ for (const [word, action] of [['pane-none', 'castlefetch'], ['pane-batch', 'cast
     assert.equal(ctx.stepPick.why, 'castle-glazing')
   })
 }
+
+test('Gothic glazier retries retired entrance panes from the carpeted gallery', () => {
+  const { ctx, bot, blocks } = setup('B')
+  const st = Object.assign(ctx.castle, { site: { x: 143, y: 64, z: -13 }, rot: 1, fleetProject: 23, blueprintVersion: 200006, blocked: {} })
+  bot.entity.position = new Vec3(203.5, 64, 33.5)
+  const now = Date.now()
+  const cells = require('../src/castle').decorPlan(st.site, 1, 200006).cells
+  for (const z of [31, 32, 33]) {
+    const c = cells.find(p => p.kind === 'pane' && p.x === 202 && p.y === 71 && p.z === z)
+    const b = st.blocked['200006:' + c.idx] = { retired: true, retiredAt: now - 660000, tries: 8, why: 'unreachable', until: 0 }
+    const open = () => castle.decorOpen(bot, st, now, true).includes(c)
+    assert.equal(open(), false)
+    const side = z === 33 ? 34 : 30
+    blocks.set(String(new Vec3(200, 69, side)), 'oak_planks')
+    blocks.set(String(new Vec3(200, 70, side)), 'white_carpet')
+    b.why = 'protected'
+    assert.equal(open(), false)
+    b.why = 'unreachable'
+    assert.equal(open(), true)
+    assert.equal(b.tries, 0)
+    castle.placeCell(bot, ctx, st, { ...c, glazing: 16 }, {}, now)
+    const g = ctx.castleGoal
+    assert.deepEqual([g.x, g.y, g.z], [200, 70, side])
+    blocks.clear()
+  }
+})

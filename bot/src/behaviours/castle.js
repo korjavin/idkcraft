@@ -4258,7 +4258,7 @@ function glazingChoice(bot, ctx, st, now) {
         (ctx.castleWord?.glazing !== st || (ctx.castleFetch && ctx.castleFetch.kind !== 'pane')))) return null
   const p = bodyPos(bot)
   if (!p || (!usable(bot, 'pane', ctx) && fetchHeld(ctx, 'pane', now))) return null
-  const panes = decorOpen(bot, st, now).filter(c => c.kind === 'pane')
+  const panes = decorOpen(bot, st, now, true).filter(c => c.kind === 'pane')
   let best, distance = Infinity
   for (const c of panes) {
     const d = Math.hypot(c.x + 0.5 - p.x, c.z + 0.5 - p.z, 3 * (c.y - p.y))
@@ -6327,6 +6327,26 @@ function reachable(bot, c, bp = bodyPos(bot)) {
   return !!bp && Math.hypot(bp.x - (c.x + 0.5), (bp.y + 1.6) - (c.y + 0.5), bp.z - (c.z + 0.5)) <= build.PLACE_REACH
 }
 
+// The entrance windows face an open stairwell. Aim at the gallery beside
+// the void, including carpeted boards that the generic bridge skips.
+function paneDeck(bot, st, c) {
+  if (!gothicGrounds(st) || c.kind !== 'pane' || c.y <= st.site.y + build.PLACE_RANGE) return null
+  let best, distance = build.PLACE_RANGE
+  for (let dy = -4; dy <= 2; dy++) {
+    for (let dx = -3; dx <= 3; dx++) {
+      for (let dz = -3; dz <= 3; dz++) {
+        const d = Math.hypot(dx, dy + 1.1, dz)
+        if (d >= distance || (!dx && !dz)) continue
+        const p = new Vec3(c.x + dx, c.y + dy, c.z + dz)
+        if (!/_planks$/.test(nameAt(bot, p.offset(0, -1, 0))) || !safeStoneStand(bot, p, 'white_carpet')) continue
+        best = p
+        distance = d
+      }
+    }
+  }
+  return best
+}
+
 // A wall gap beside a gallery can be the exterior scaffold's only exit.
 // Approach from the continuous deck before the gap closes (idkcraft-l6cc).
 function galleryStance(bot, st, c, mode = 'walk') {
@@ -6367,7 +6387,7 @@ function placeCell(bot, ctx, st, c, item, now, independent = null, choice = {}) 
   // flight. GoalPlaceBlock on v2 picks the column beside the cell toward
   // the body — inside the tower that is the wall, and Baritone's #goto x z
   // ends on its top (y+14): far() struck every stair 'unreachable'.
-  const stand = !ent && c.kind === 'stairs' ? stairStance(bot, c) : galleryStance(bot, st, c)
+  const stand = !ent && c.kind === 'stairs' ? stairStance(bot, c) : c.glazing && !reachable(bot, c) ? paneDeck(bot, st, c) : galleryStance(bot, st, c)
   // B5 repeatedly reversed its flee on the gallery. Leave the stone
   // pending until the same guard expires, without spending a path retry.
   const threat = ctx.fleetCreeper
@@ -8861,11 +8881,21 @@ function maintenanceFence(bot, ctx, st, now = Date.now()) {
   return null
 }
 
-function decorOpen(bot, st, now) {
+function decorOpen(bot, st, now, glazing = false) {
   const bl = st.blocked || {}
   return blueprint.decorPlan(st.site, st.rot, st.blueprintVersion).cells.filter((c) => {
     const b = bl[bkey(st, c.idx)]
-    return AIR.has(nameAt(bot, c)) && !(b && (b.retired || b.until > now))
+    if (!AIR.has(nameAt(bot, c)) || b?.until > now) return false
+    if (!b?.retired) return true
+    if (!glazing || b.why !== 'unreachable' ||
+        now < (b.retiredAt ?? b.until ?? now) + RETIRE_MS * 2 ** Math.min(b.requeues || 0, 4) ||
+        !paneDeck(bot, st, c)) return false
+    b.retired = false
+    b.tries = b.until = 0
+    delete b.retiredAt
+    b.requeues = (b.requeues || 0) + 1
+    console.log(`castle gallery retry pane=${c.x},${c.y},${c.z} round=${b.requeues}`)
+    return true
   })
 }
 
