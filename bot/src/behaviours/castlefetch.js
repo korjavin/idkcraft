@@ -1645,6 +1645,7 @@ function craftTick(bot, ctx, f, d) {
     // (warped_fence) — name the real gap instead.
     const woodless = WOOD.has(d.kind) && countItems(bot, (n) => n.endsWith('_planks') || n.endsWith('_log')) === 0
     const line = woodless ? `can't craft ${d.kind}: no planks or logs` : WOOD.has(d.kind) ? r.line.replace(/(\d+\/\d+) \w+_(log|planks)\b/, '$1 any $2') : r.line // any wood serves, never one variant
+    if (d.kind === 'pane') f.paneNeedsTable = r.fail === 'no-table'
     f.craftLine = line
     // Keep the bank gate keyed to the craft result instead of its wording.
     f.craftCanRedraw = !woodless && ['missing', 'craft', 'no-recipe'].includes(r.fail)
@@ -1825,6 +1826,24 @@ function paneTick(bot, ctx, f, d, target, state) {
   if (f.smelting) { smeltTick(bot, ctx, f, dry); return } // sand sits in the furnace: never reorder it
   const n = paneNeed(bot, ctx, d)
   const back = selfOrderBack(f)
+  // The smelt can leave six glass but no wood and only buried benches.
+  // Stop gathering as soon as the pack funds a portable table. Retry once.
+  if (n.glass >= 6 && f.paneNeedsTable && !f.fundedRetry) {
+    const ca = require('./craftany')
+    if (!countItems(bot, name => name === 'crafting_table') && !ca.tableWood(ca.packCounts(bot))) {
+      f.brokeUnfunded = true
+      deps.gather(bot, ctx, target, state)
+      if (gatherBlockedByCapacity(bot, ctx)) return
+      if (failReason(ctx.stepStatus) !== null) { dry('craft-pane'); return }
+      if (isFinished(ctx.stepStatus)) ctx.castleFetch = null
+      return
+    }
+    if (f.brokeUnfunded) {
+      f.fundedRetry = true
+      f.craftOut = false
+      return
+    }
+  }
   if (n.glass >= 6) { dry('craft-pane'); return } // glass on hand, craft failed (table, reach): never a sand order
   // A full pack: the craft shed would toss the sand (craft.js dropRank);
   // fail so the stockpile banks first (the stone roomForDrop line).

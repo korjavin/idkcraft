@@ -861,6 +861,34 @@ describe('castle pane ladder (g0z.38)', () => {
     assert.equal(ctx.stepStatus, undefined)
   })
 
+  it('retries six glass with a portable bench after gathering one log', async () => {
+    const { bot, ctx, items, calls } = ladderBot({ items: [{ name: 'glass', count: 6 }] })
+    let crafts = 0
+    fetch.deps.craftItem = () => {
+      crafts++
+      if (!count(items, 'oak_log')) return { fail: 'no-table', line: 'crafting table: 0/1 ready' }
+      items.push({ name: 'glass_pane', count: 16 })
+      return { done: true }
+    }
+    await run(bot, ctx, () => calls.gather || ctx.stepStatus)
+    assert.equal(calls.gather, 1)
+    items.push({ name: 'oak_log', count: 1 })
+    await run(bot, ctx, () => count(items, 'glass_pane') || ctx.stepStatus)
+    assert.equal(count(items, 'glass_pane'), 16)
+    assert.equal(crafts, 3)
+    assert.equal(ctx.bring, undefined)
+  })
+
+  it('holds pane supply when the portable bench has no wood source', async () => {
+    const { stepFailed, failReason } = require('../src/step')
+    const { bot, ctx } = ladderBot({ items: [{ name: 'glass', count: 6 }] })
+    fetch.deps.craftItem = () => ({ fail: 'no-table', line: 'crafting table: 0/1 ready' })
+    fetch.deps.gather = () => stepFailed(ctx, 'no-trees')
+    await run(bot, ctx, () => failReason(ctx.stepStatus))
+    assert.equal(failReason(ctx.stepStatus), 'castlefetch-craft-pane')
+    assert.equal(castleMod.dryKinds(ctx).has('pane'), true)
+  })
+
   it('6 glass on hand, the craft fails: failed:castlefetch-craft-pane, no sand order', async () => {
     const { bot, ctx } = ladderBot({ items: [{ name: 'glass', count: 6 }] })
     await run(bot, ctx, () => ctx.stepStatus)
