@@ -11,12 +11,9 @@ const castle = require('../castle')
 const { isStructureMarker } = require('./flat')
 const { protectedReason } = require('./util')
 
-// Single-block flowers only: two-tall flowers need a second cell.
-const FLOWERS = new Set(['dandelion', 'poppy', 'blue_orchid', 'allium', 'azure_bluet', 'red_tulip', 'orange_tulip',
-  'white_tulip', 'pink_tulip', 'oxeye_daisy', 'cornflower', 'lily_of_the_valley', 'torchflower'])
+const { FLOWERS, isFlower } = require('../flowers')
 // A lone dark oak never grows (2x2 only), as in reforest.
 const isSapling = (n) => isSaplingName(n) && n !== 'dark_oak_sapling'
-const isFlower = (n) => FLOWERS.has(n)
 
 // [{ name, count }] of matching items in the pack and remembered chests, most first.
 // extra: { name: count } on top of the stock (wild flowers the acquirer can pick).
