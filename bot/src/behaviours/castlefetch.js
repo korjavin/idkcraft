@@ -3914,6 +3914,8 @@ function castlefetch(bot, ctx, target, state) {
   if (tower && !d.acquire) { lighthouseFetch(bot, ctx, f, d, tower); return }
   // Held/loop-blocked kind with no known chest: acquire() owns the leg.
   if (d.acquire) {
+    // A parked sand source still leaves a full pane recipe in the pack.
+    if (d.kind === 'pane' && !f.acquire && countItems(bot, n => n === 'glass') >= 6 && craftTick(bot, ctx, f, d)) return
     if (acquireTick(bot, ctx, f, d)) return
     finish(bot, ctx, f.acquireDone ? 'done' : `failed:castlefetch-no-${d.kind}`)
     return

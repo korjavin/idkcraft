@@ -172,6 +172,19 @@ describe('klh2 same-kind tick hop', () => {
     }
   })
 
+  it('crafts held glass before searching for panes when the world source is blocked', t => {
+    castleMod.menuFact = (bot, ctx) => { ctx.castleWord = { kind: 'pane', left: 16 }; return 'pane-none' }
+    const bot = makeBot({ items: [{ name: 'glass', count: 8 }, { name: 'crafting_table', count: 1 }] })
+    bot.registry.itemsByName.glass_pane = {}
+    const ctx = { castle: castleState(), loopBlocked: { pane: Date.now() + 60000 } }
+    const craft = t.mock.method(fetch.deps, 'craftItem', () => 'running')
+    const acquire = t.mock.method(require('../src/behaviours/acquire'), 'acquire', () => 'running')
+    fetch(bot, ctx)
+    assert.equal(acquire.mock.callCount(), 0)
+    assert.equal(craft.mock.callCount(), 1)
+    assert.deepEqual(craft.mock.calls[0].arguments[2], ['glass_pane'])
+  })
+
   it('a hop leg whose chests drew 0 falls through to acquire, never a 0-gain done', () => {
     castleMod.menuFact = (bot, ctx) => { ctx.castleWord = { kind: 'pane', left: 100 }; return 'pane-none' }
     const acquireMod = require('../src/behaviours/acquire')
