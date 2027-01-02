@@ -6331,10 +6331,13 @@ function reachable(bot, c, bp = bodyPos(bot)) {
 // the void, including carpeted boards that the generic bridge skips.
 function paneDeck(bot, st, c) {
   if (!gothicGrounds(st) || c.kind !== 'pane' || c.y <= st.site.y + build.PLACE_RANGE) return null
-  let best, distance = build.PLACE_RANGE
+  // Match far()'s eye-to-cell reach. The west gallery ends five blocks
+  // along the wall from the window, outside the pathfinder's search range.
+  let best, distance = build.PLACE_REACH
+  const radius = Math.floor(build.PLACE_REACH)
   for (let dy = -4; dy <= 2; dy++) {
-    for (let dx = -3; dx <= 3; dx++) {
-      for (let dz = -3; dz <= 3; dz++) {
+    for (let dx = -radius; dx <= radius; dx++) {
+      for (let dz = -radius; dz <= radius; dz++) {
         const d = Math.hypot(dx, dy + 1.1, dz)
         if (d >= distance || (!dx && !dz)) continue
         const p = new Vec3(c.x + dx, c.y + dy, c.z + dz)
