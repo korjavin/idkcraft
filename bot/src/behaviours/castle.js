@@ -5741,10 +5741,10 @@ function sidestep(bot, ctx, st, c, now, why = 'self-stance') {
 // stops getting closer counts, on its own streak that proven reach resets
 // (build buildFarFails: long walks cross idle ticks between A* segments,
 // and preemptions with returns in between must never add up).
-function far(bot, ctx, st, c, reach, now) {
+function far(bot, ctx, st, c, reach, now, hit = c) {
   const bp = bodyPos(bot)
   if (!bp) return false
-  const dist = Math.hypot(bp.x - (c.x + 0.5), (bp.y + 1.6) - (c.y + 0.5), bp.z - (c.z + 0.5))
+  const dist = Math.hypot(bp.x - (hit.x + 0.5), (bp.y + 1.6) - (hit.y + 0.5), bp.z - (hit.z + 0.5))
   if (dist <= reach) {
     if (reachArmedFor(ctx, c)) {
       access.done(ctx, c, 'ok', now) // the access build put the cell in reach
@@ -6485,7 +6485,16 @@ function placeCell(bot, ctx, st, c, item, now, independent = null, choice = {}) 
     return
   }
   if (flat.cellOccupiedByPlayer(othersOnly(bot), c.x, c.y, c.z)) { occupied(ctx, st, c, now); return }
-  if (far(bot, ctx, st, c, build.PLACE_REACH, now)) return
+  // Baritone can stop short of the gallery centre. Measure the actual
+  // clickable face and keep that same support through the placement.
+  let paneRef, hit
+  if (c.glazing && c.kind === 'pane' && !reachable(bot, c)) {
+    paneRef = build.findRef(bot, p, {
+      prefer: (_, face) => reachable(bot, p.minus(face.scaled(0.5))),
+    })
+    if (paneRef) hit = p.minus(paneRef.face.scaled(0.5))
+  }
+  if (far(bot, ctx, st, c, build.PLACE_REACH, now, hit)) return
   if (deferTrap(bot, ctx, st, c, now)) return // goal idx kept: no re-approach back into the pocket
   let ref = null
   if (side) {
@@ -6510,7 +6519,7 @@ function placeCell(bot, ctx, st, c, item, now, independent = null, choice = {}) 
       prefer: (block, face) => feet && stoneStance.fullBlock(block) && stoneStance.seesFace(bot, feet, block.position, face),
     })
   } else {
-    ref = build.findRef(bot, p, c.kind === 'stairs' ? { excludeTop: true } : undefined)
+    ref = paneRef || build.findRef(bot, p, c.kind === 'stairs' ? { excludeTop: true } : undefined)
   }
   if (!ref) {
     ctx.castleGoalIdx = -1

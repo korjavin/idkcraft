@@ -316,3 +316,30 @@ test('Gothic glazier prefers a usable gallery over a nearer suspended pane', () 
   bot.entity.position = new Vec3(196, 79, 8)
   assert.equal(pick(), 80)
 })
+
+test('Y83 gallery stop can reach the side face but not the pane centre', async t => {
+  t.mock.method(require('../src/fleet-castle'), 'isCurrent', () => true)
+  const { ctx, bot, blocks } = setup('B')
+  const st = Object.assign(ctx.castle, { site: { x: 143, y: 64, z: -13 }, rot: 1, fleetProject: 23, blueprintVersion: 200006, blocked: {} })
+  const cell = require('../src/castle').decorPlan(st.site, 1, 200006).cells.find(p => p.x === 202 && p.y === 83 && p.z === 48)
+  const c = { ...cell, glazing: 16 }
+  ctx.step = 'castle'
+  ctx.castleGoalIdx = c.idx
+  bot.entity.position = new Vec3(201.3, 80, 43.3)
+  blocks.set(String(new Vec3(201, 79, 43)), 'birch_planks')
+  blocks.set(String(new Vec3(202, 82, 48)), 'andesite')
+  const clicks = []
+  bot.equip = async item => { bot.heldItem = item }
+  bot.placeBlock = async (block, face) => { clicks.push([block.position, face]) }
+  const attempt = async () => {
+    castle.placeCell(bot, ctx, st, c, { name: 'glass_pane' }, Date.now())
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  await attempt()
+  assert.equal(clicks.length, 0)
+  const side = new Vec3(202, 83, 47)
+  blocks.set(String(side), 'andesite')
+  ctx.castleGoalIdx = c.idx
+  await attempt()
+  assert.deepEqual(clicks, [[side, new Vec3(0, 0, 1)]])
+})
