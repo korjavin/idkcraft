@@ -562,3 +562,18 @@ test('Gothic return backs off the north fence and crosses at the loaded gate', t
   assert.deepEqual(walk(173.5, -7.5), [173, -6])
   assert.deepEqual(walk(173.5, -5.5), [208, 32])
 })
+
+for (const mode of ['covered', 'visible', 'near', 'hurt', 'weak', 'other']) {
+  test('glazing supply route above cave mobs ' + mode, async t => {
+    const { bot, ctx } = fenceWalk(t)
+    ctx.step = 'castlefetch'
+    ctx.stepPick = { step: ctx.step, why: 'castle-glazing' }
+    ctx.castleFetch = { kind: mode === 'other' ? 'stairs' : 'pane' }
+    bot.entities.b = { name: 'creeper', position: new Vec3(40, 58, 12) }
+    if (mode === 'visible') bot.world.raycast = () => null
+    if (mode === 'near') bot.entities.b.position = new Vec3(31, 61, 13)
+    if (mode === 'hurt') ctx.lastHurtAt = Date.now()
+    if (mode === 'weak') bot.health = 12
+    assert.equal((await goal.decide(bot, ctx)).action === 'gohome', mode !== 'covered')
+  })
+}
