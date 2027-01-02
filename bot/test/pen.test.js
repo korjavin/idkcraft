@@ -570,6 +570,8 @@ it('allows long field trips only while closing distance, with a three-minute cap
     ['farm-field', [245, 200, 150, 100], [true, true, true, 'stuck']],
     ['pasture', [130, 77, 42, 2], [true, true, true, false]],
     ['pasture', [130, 128], [true, 'stuck']],
+    ['pen-gate', [107, 8, 2], [true, true, false]],
+    ['pen-gate', [9, 8], [true, 'stuck']],
     ['farm-barn', [245, 132], [true, 'stuck']],
   ]) {
     const fb = {}
