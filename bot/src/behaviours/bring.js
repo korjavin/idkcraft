@@ -1527,7 +1527,16 @@ function pickChest(bot, ctx, o) {
       // A fresh positive read can redirect a rescue. Equally promising
       // sightings must not trade places on every step around an obstacle.
       if (current && (!sharedFood || !candidates.some(c => hope(c.pos) > hope(current.pos)))) return current
-      candidates.sort((a, b) => (sharedFood && hope(b.pos) - hope(a.pos)) || distance(a.pos) - distance(b.pos))
+      // Critical hunger keeps contested chests eligible. Break ties on a
+      // new walk without abandoning a confirmed meal or the only route.
+      const now = Date.now()
+      const contested = p => {
+        if (!sharedFood || process.env.BOT_BODY !== 'baritone' || distance(p) <= 4) return 0
+        const danger = ctx.foodChestDanger?.get(stockpileMod.chestKeyOf(p))
+        return danger?.repeated && danger.until > now ? 1 : 0
+      }
+      candidates.sort((a, b) => (sharedFood && hope(b.pos) - hope(a.pos)) ||
+        contested(a.pos) - contested(b.pos) || distance(a.pos) - distance(b.pos))
       return candidates[0]
     }
     // Armor trim chest scan (idkcraft-3dkc): when searching for armor trims,
