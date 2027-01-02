@@ -207,9 +207,9 @@ function walk(bot, fb, key, p, range, near = 2) {
     fb.walkDistance = distance
     fb.walkGoal = null
   } else if (expired || now - (fb.walkSince || 0) > WALK_MS) {
-    // The shared field can be 300 blocks away. Grant another minute only
+    // The shared field or pen gate can be 300 blocks away. Grant another minute only
     // after a full chunk of net progress, even if a flee replaced the goal.
-    const progressing = remote && distance <= fb.walkDistance - 16
+    const progressing = (remote || key === 'pen-gate') && distance <= fb.walkDistance - 16
     if (expired || !progressing) {
       fb.walkKey = null
       return 'stuck'
