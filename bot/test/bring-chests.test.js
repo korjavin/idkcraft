@@ -468,3 +468,20 @@ it('castle self supply bounds blind walks but keeps fresh stock and player searc
   Object.assign(chest, { at: Date.now(), contents: { cobblestone_stairs: 16 } })
   assert.ok(bring.pickChest(bot, ctx, o))
 })
+
+it('self food skips blind descents but keeps confirmed food and player requests', t => {
+  const prior = process.env.BOT_BODY
+  process.env.BOT_BODY = 'baritone'
+  t.after(() => { if (prior === undefined) delete process.env.BOT_BODY; else process.env.BOT_BODY = prior })
+  const bot = { entity: { position: pos(101, 64, 70) } }
+  const chest = { x: 102, y: 38, z: 56 }
+  const ctx = { chests: [chest] }
+  const o = { self: true, kind: 'food', drop: null }
+  assert.ok(bring.pickChest(bot, ctx, { ...o, self: false }))
+  assert.equal(bring.pickChest(bot, ctx, o), null)
+  Object.assign(chest, { at: Date.now(), contents: { bread: 3 } })
+  assert.ok(bring.pickChest(bot, ctx, o))
+  delete chest.contents
+  chest.y = 64
+  assert.ok(bring.pickChest(bot, ctx, o))
+})
