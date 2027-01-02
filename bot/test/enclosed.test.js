@@ -1121,3 +1121,30 @@ describe('Gothic scaffold descent (8oof)', () => {
     }
   })
 })
+
+for (const roof of [false, true]) it('Gothic trench climb onto a hollow grass rim, roof=' + roof, t => {
+  const { bot, ctx, blocks } = world()
+  Object.assign(ctx.castle, { fleetProject: true, phase: 'complete', blueprintVersion: 200006 })
+  blocks.clear()
+  blocks.set('3,63,8', 'grass_block')
+  blocks.set('4,65,8', 'grass_block')
+  if (roof) blocks.set('3,66,8', 'dirt')
+  const dig = t.mock.method(bot, 'dig')
+  bot.inventory = { items: () => [{ name: 'dirt', count: 33 }] }
+  t.mock.method(enclosed, 'pillar', () => {
+    bot.entity.position.y++
+    return 'done'
+  })
+  for (let i = 0; i < 6; i++) {
+    if (i < 3) bot.pathfinder.setGoal({ x: i * 10, y: 64, z: 50 })
+    enclosed.tick(bot, ctx, 1000 + i)
+  }
+  if (roof) {
+    assert.equal(dig.mock.callCount(), 0)
+    assert.equal(bot.entity.position.y, 64)
+    return
+  }
+  const g = bot.pathfinder.goal
+  assert.deepStrictEqual([g.x, g.y, g.z], [4, 66, 8])
+  assert.equal(blocks.get('4,65,8'), 'grass_block')
+})
