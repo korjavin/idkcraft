@@ -6390,8 +6390,11 @@ function paneDeck(bot, st, c) {
   const blocked = st.blocked?.[bkey(st, c.idx)]
   const retry = blocked?.why === 'unreachable' ? blocked.tries : 0
   const tryEdge = retry > 0 && retry % 3 === 0
+  // At Y95 the nearer face route ends at Y91. Alternate with the
+  // upper roof on requeue after the lower approach has failed.
+  const highEdge = retry === 3 && blocked.requeues > 0
   for (let i = 0; i < 8; i++) {
-    const dy = retry > 0 && retry % 2 === 0 ? 3 - i : i - 4
+    const dy = highEdge || (retry > 0 && retry % 2 === 0) ? 3 - i : i - 4
     for (let dx = -radius; dx <= radius; dx++) {
       for (let dz = -radius; dz <= radius; dz++) {
         const d = Math.hypot(dx, dy + 1.1, dz)
@@ -6403,7 +6406,7 @@ function paneDeck(bot, st, c) {
         const floor = nameAt(bot, p.offset(0, -1, 0))
         // Match placeCell's face click when the window centre is just too far.
         if (beyond) {
-          if (!/_(planks|stairs)$/.test(floor) || !safeStoneStand(bot, p)) continue
+          if (!/_(planks|stairs)$/.test(floor) || !safeStoneStand(bot, p, 'white_carpet')) continue
           const target = new Vec3(c.x, c.y, c.z)
           const feet = p.offset(0.5, 0, 0.5)
           const inReach = (_, face) => reachable(bot, target.minus(face.scaled(0.5)), feet)
@@ -6425,6 +6428,7 @@ function paneDeck(bot, st, c) {
         distance = d
       }
     }
+    if (highEdge && edge) return edge
     if (retry && best) {
       if (!tryEdge) break
       distance = 0 // Keep the first deck as fallback while looking for a new face.

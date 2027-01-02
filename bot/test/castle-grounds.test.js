@@ -424,3 +424,32 @@ test('Y95 retry can change to a face route after both gallery paths fail', () =>
     assert.equal(ctx.castleGoal.y, expected)
   }
 })
+
+test('Y74 glazing can reach a side face from carpeted boards with headroom', () => {
+  const { ctx, bot, blocks } = setup('B')
+  const st = Object.assign(ctx.castle, { site: { x: 143, y: 64, z: -13 }, rot: 1, fleetProject: 23, blueprintVersion: 200006, blocked: {} })
+  const c = require('../src/castle').decorPlan(st.site, 1, 200006).cells.find(p => p.kind === 'pane' && p.x === 202 && p.y === 74 && p.z === 18)
+  const now = Date.now()
+  st.blocked['200006:' + c.idx] = { retired: true, retiredAt: now - 660000, why: 'unreachable' }
+  blocks.set(String(new Vec3(201, 74, 23)), 'cherry_planks')
+  blocks.set(String(new Vec3(201, 75, 23)), 'white_carpet')
+  blocks.set(String(new Vec3(202, 74, 19)), 'cobblestone')
+  const head = String(new Vec3(201, 76, 23))
+  blocks.set(head, 'stone')
+  assert.equal(castle.decorOpen(bot, st, now, true).includes(c), false)
+  blocks.delete(head)
+  assert.equal(castle.decorOpen(bot, st, now, true).includes(c), true)
+})
+
+test('requeued Y95 face retry can use the higher roof board after the low route failed', () => {
+  for (const [tries, requeues, expected] of [[3, 0, 91], [3, 1, 94], [3, 4, 94], [6, 4, 91]]) {
+    const { ctx, bot, blocks } = setup('B')
+    const st = Object.assign(ctx.castle, { site: { x: 143, y: 64, z: -13 }, rot: 1, fleetProject: 23, blueprintVersion: 200006, blocked: {} })
+    const c = require('../src/castle').decorPlan(st.site, 1, 200006).cells.find(p => p.kind === 'pane' && p.x === 202 && p.y === 95 && p.z === 48)
+    st.blocked['200006:' + c.idx] = { tries, requeues, why: 'unreachable' }
+    for (let i = 0; i < 4; i++) blocks.set(String(new Vec3(202 - i, 90 + i, 43)), 'oak_planks')
+    blocks.set(String(new Vec3(202, 95, 47)), 'cobblestone')
+    castle.placeCell(bot, ctx, st, { ...c, glazing: 14 }, {}, Date.now())
+    assert.equal(ctx.castleGoal.y, expected)
+  }
+})
