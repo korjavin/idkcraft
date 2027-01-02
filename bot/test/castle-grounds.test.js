@@ -343,3 +343,21 @@ test('Y83 gallery stop can reach the side face but not the pane centre', async t
   await attempt()
   assert.deepEqual(clicks, [[side, new Vec3(0, 0, 1)]])
 })
+
+test('retired Gothic tower pane uses a clear stair landing when no deck is in reach', () => {
+  const { ctx, bot, blocks } = setup('B')
+  const st = Object.assign(ctx.castle, { site: { x: 143, y: 64, z: -13 }, rot: 1, fleetProject: 23, blueprintVersion: 200006, blocked: {} })
+  const now = Date.now()
+  const c = require('../src/castle').decorPlan(st.site, 1, 200006).cells.find(p => p.kind === 'pane' && p.x === 164 && p.y === 101 && p.z === 54)
+  st.blocked['200006:' + c.idx] = { retired: true, retiredAt: now - 660000, tries: 8, why: 'unreachable', until: 0 }
+  const open = () => castle.decorOpen(bot, st, now, true).includes(c)
+  blocks.set(String(new Vec3(165, 96, 54)), 'oak_stairs')
+  const head = String(new Vec3(165, 98, 54))
+  blocks.set(head, 'stone')
+  assert.equal(open(), false)
+  blocks.delete(head)
+  assert.equal(open(), true)
+  castle.placeCell(bot, ctx, st, { ...c, glazing: 16 }, {}, now)
+  const g = ctx.castleGoal
+  assert.deepEqual([g.x, g.y, g.z], [165, 97, 54])
+})

@@ -6359,6 +6359,7 @@ function paneDeck(bot, st, c) {
   if (!gothicGrounds(st) || c.kind !== 'pane' || c.y <= st.site.y + build.PLACE_RANGE) return null
   // Match far()'s eye-to-cell reach. The west gallery ends five blocks
   // along the wall from the window, outside the pathfinder's search range.
+  let stair, stairDistance = build.PLACE_REACH
   let best, distance = build.PLACE_REACH
   const radius = Math.floor(build.PLACE_REACH)
   // The tower roof at Y107 also serves the windows at Y104.
@@ -6370,6 +6371,11 @@ function paneDeck(bot, st, c) {
         const p = new Vec3(c.x + dx, c.y + dy, c.z + dz)
         // The east gallery continues over carpeted masonry past the last boards.
         const floor = nameAt(bot, p.offset(0, -1, 0))
+        // Some tower windows only face the stair flight. Prefer a level deck.
+        if (!best && d < stairDistance && /_stairs$/.test(floor) && safeStoneStand(bot, p)) {
+          stair = p
+          stairDistance = d
+        }
         if (!/_planks$/.test(floor) && !(['tuff', 'andesite'].includes(floor) && nameAt(bot, p) === 'white_carpet')) continue
         if (!safeStoneStand(bot, p, 'white_carpet')) continue
         best = p
@@ -6377,7 +6383,7 @@ function paneDeck(bot, st, c) {
       }
     }
   }
-  return best
+  return best || stair
 }
 
 // A wall gap beside a gallery can be the exterior scaffold's only exit.
